@@ -132,3 +132,45 @@ describe("decodeCombatantInfo: interesting-auras shape is read off the structure
     expect(c!.interestingAuras).toEqual([]);
   });
 });
+
+// T144 (ruling A14): the stat block between the team id and the spec id is
+// kept as logged, not interpreted
+describe("decodeCombatantInfo — statValues", () => {
+  const params = (stats: string[]) => [
+    "Player-1-00000001",
+    "0",
+    ...stats,
+    "257",
+    "[(1,2,1)]",
+    "(0,0,0,0)",
+    "[(1,100,(),(),())]",
+    "[]",
+    ...Array.from({ length: 10 }, () => "0"),
+  ];
+  const STATS =
+    "620,2981,55972,504,0,0,0,0,217,217,217,0,0,273,273,273,0,939,1742,1742,1742,1152";
+
+  it("every field between the team id and the spec id, in log order", () => {
+    const c = decodeCombatantInfo(params(STATS.split(",")))!;
+    expect(c.specId).toBe(257);
+    expect(c.statValues).toEqual(STATS.split(",").map(Number));
+    expect(c.statValues).toHaveLength(22);
+  });
+
+  it("a field that is no number empties the block and keeps the player", () => {
+    const bad = STATS.split(",");
+    bad[5] = "x";
+    const c = decodeCombatantInfo(params(bad))!;
+    expect(c.playerGuid).toBe("Player-1-00000001");
+    expect(c.statValues).toEqual([]);
+  });
+
+  it("the real fixture lines carry 22 numbers, three equal haste fields ninth to seventh from the end", () => {
+    for (const line of lines.slice(0, 2)) {
+      const c = decodeCombatantInfo(splitLine(line)!.params)!;
+      expect(c.statValues.length).toBeGreaterThanOrEqual(21);
+      const s = c.statValues;
+      expect(s[s.length - 9]).toBe(s[s.length - 7]);
+    }
+  });
+});

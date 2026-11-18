@@ -157,6 +157,9 @@ export interface CombatantInfo {
   teamId: string;
   specId: string;
   personalRating: number;
+  /** COMBATANT_INFO's stat block as logged (`GladCombatantInfo.statValues`);
+   * undefined on a document parsed before 2026-11-18. */
+  statValues?: number[];
   talents: { id1: number; id2: number; count: number }[];
   pvpTalents: string[];
   equipment: {

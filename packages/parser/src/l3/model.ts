@@ -7,6 +7,13 @@ export interface GladCombatantInfo {
   teamId: number;
   specId: number;
   personalRating: number;
+  /** COMBATANT_INFO's stat block as logged: the numbers between the team id
+   * and the spec id, in log order (primary stats, then the secondary
+   * ratings, armor last). Not interpreted here — the field positions are
+   * read by `@gladlog/analysis` (`combatantStats`), anchored from the end.
+   * Empty when a field of the block is not a number; absent on documents
+   * composed before 2026-11-18. */
+  statValues?: number[];
   talents: unknown[];
   pvpTalents: unknown[];
   equipment: unknown[];

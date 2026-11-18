@@ -105,6 +105,7 @@ function convertCombatantInfo(
     teamId: String(info.teamId),
     specId: String(info.specId),
     personalRating: info.personalRating,
+    ...(info.statValues ? { statValues: [...info.statValues] } : {}),
     talents: (info.talents as unknown as number[][]).map((arr) => ({
       id1: arr[0] ?? 0,
       id2: arr[1] ?? 0,
