@@ -2,6 +2,7 @@ import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import {
   castsOfTalentEffectAura,
+  castsOwningEffectAura,
   effectAurasOfCast,
 } from "../data/castEffectAuras";
 import {
@@ -164,6 +165,53 @@ export const GENERIC_PRESS_AFTER_MS = 1000;
  * press (0 of 619; the 67 a later press follows have 68–1,030 rows
  * between). */
 export const PRESS_ROW_ADJACENT_LINES = 2;
+
+/**
+ * T255 (ruling R108, user 2026-11-22: Kingsbane 385627 / 394095 is one
+ * ability, joined through the cast→effect table, not the display name).
+ * A cast's OWN effect under another id (`castsOwningEffectAura`) can go up
+ * well after the press: Kingsbane's stacking buff 394095 comes with the first
+ * poison application after the press, 0–13 s later (0a7730e7 r6: pressed
+ * 0:40.18, 394095 at 0:46.03 — past `GENERIC_PRESS_AFTER_MS`, and read as a
+ * `Kingsbane (no press)` proc beside the press). Such an application is the
+ * press's while the press's own aura — the cast's id on the caster, put up
+ * within `TWIN_CAST_BEFORE_S` / `TWIN_CAST_AFTER_S` of a press of that cast —
+ * is still running. Returns that press's instant, else undefined: with no
+ * same-id aura of the cast up, nothing in the log ties the application to a
+ * press, and it stays the cast-less occurrence it was.
+ */
+export function pressRunOwningEffectAt(
+  auraSpellId: string,
+  startMs: number,
+  /** the caster's own aura intervals on itself */
+  intervals: ReadonlyArray<{
+    spellId: string;
+    startMs: number;
+    endMs: number;
+  }>,
+  /** the caster's SPELL_CAST_SUCCESS rows */
+  successes: ReadonlyArray<{
+    spellId?: string | null;
+    logLine: { timestamp: number };
+  }>,
+): number | undefined {
+  for (const cast of castsOwningEffectAura(auraSpellId)) {
+    if (cast === auraSpellId) continue;
+    for (const run of intervals) {
+      if (run.spellId !== cast) continue;
+      if (run.startMs > startMs || run.endMs < startMs) continue;
+      const press = successes.find(
+        (c) =>
+          c.spellId === cast &&
+          c.logLine.timestamp >= run.startMs - TWIN_CAST_BEFORE_S * 1000 &&
+          c.logLine.timestamp <= run.startMs + TWIN_CAST_AFTER_S * 1000 &&
+          c.logLine.timestamp <= startMs,
+      );
+      if (press) return press.logLine.timestamp;
+    }
+  }
+  return undefined;
+}
 
 function genericCdOfAura(
   auraSpellId: string,
@@ -389,6 +437,15 @@ export interface IAuraOccurrenceResult {
   /** aura intervals that belong to a LOGGED press (the timeline already has
    * the cast) — the aura path still needs them as "active" */
   castCovered: Array<{ spellId: string; startMs: number; endMs: number }>;
+  /** applications of a press's own effect under another id that went up
+   * while that press's own aura was running (`pressRunOwningEffectAt`):
+   * the press's, never an occurrence (T255) */
+  pressOwnEffects: Array<{
+    cooldownId: string;
+    auraId: string;
+    startMs: number;
+    pressMs: number;
+  }>;
 }
 
 type Bounds = { startTime: number; endTime: number };
@@ -450,6 +507,7 @@ export function auraOffensiveOccurrences(
     observedEndOfCast: new Map(),
     officialEndOfCast: new Map(),
     castCovered: [],
+    pressOwnEffects: [],
   };
   const events = (unit.auraEvents ?? []).filter(
     (a) =>
@@ -526,6 +584,11 @@ export function auraOffensiveOccurrences(
   const successes = (unit.spellCastEvents ?? []).filter(
     (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS && !!c.spellId,
   );
+  const ownRuns = intervals.map((iv) => ({
+    spellId: iv.spellId,
+    startMs: bounds.startTime + iv.fromS * 1000,
+    endMs: bounds.startTime + iv.toS * 1000,
+  }));
   for (const iv of intervals) {
     const startMs = bounds.startTime + iv.fromS * 1000;
     let endMs = bounds.startTime + iv.toS * 1000;
@@ -643,6 +706,23 @@ export function auraOffensiveOccurrences(
             effectAurasOfCast(c.spellId!).includes(iv.spellId)),
       );
       if (pressed) continue;
+      // the press's own effect under another id, gone up while the press's
+      // own aura runs: that press's (T255 / R108)
+      const ownerPressMs = pressRunOwningEffectAt(
+        iv.spellId,
+        startMs,
+        ownRuns,
+        successes,
+      );
+      if (ownerPressMs !== undefined) {
+        result.pressOwnEffects.push({
+          cooldownId: genericCd,
+          auraId: iv.spellId,
+          startMs,
+          pressMs: ownerPressMs,
+        });
+        continue;
+      }
       // the press row stands right after the aura row in the file, its
       // stamp late: a log-write stall (`PRESS_ROW_ADJACENT_LINES`)
       const auraLine = events.find(

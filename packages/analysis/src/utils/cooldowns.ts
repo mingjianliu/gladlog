@@ -9209,11 +9209,23 @@ interface IOffensiveAuraRow {
   cdId: string;
   casterSpec: unknown;
 }
+/** An effect aura logged this long before the cast's own-id aura of the
+ * same press still went up beside it (one instant, either order). */
+const OWN_EFFECT_SAME_PRESS_MS = 100;
 const OFFENSIVE_AURA_ROWS = new WeakMap<
   object,
-  { unitId: string; spec: unknown; n: number; rows: IOffensiveAuraRow[] }
+  {
+    unitId: string;
+    spec: unknown;
+    n: number;
+    rows: IOffensiveAuraRow[];
+    shadowed: IOffensiveAuraRow[];
+  }
 >();
-function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
+function offensiveAuraRowSplit(unit: ICombatUnit): {
+  rows: IOffensiveAuraRow[];
+  shadowed: IOffensiveAuraRow[];
+} {
   const seen = OFFENSIVE_AURA_ROWS.get(unit.auraEvents);
   if (
     seen &&
@@ -9221,10 +9233,10 @@ function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
     seen.spec === unit.spec &&
     seen.n === unit.auraEvents.length
   )
-    return seen.rows;
+    return seen;
   // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
   const notTheEnd = supersededAuraBreaks(unit.auraEvents);
-  const rows: IOffensiveAuraRow[] = [];
+  const all: IOffensiveAuraRow[] = [];
   for (const aura of unit.auraEvents) {
     const spellId = aura.spellId;
     // the aura's own id or the cast it is the effect of (fact2 C10:
@@ -9236,15 +9248,94 @@ function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
     if (!spellId || cdId === undefined) continue;
     if (notTheEnd.has(aura)) continue;
     if (OFFENSIVE_AURA_EVIDENCE.has(spellId)) continue;
-    rows.push({ aura, spellId, cdId, casterSpec });
+    all.push({ aura, spellId, cdId, casterSpec });
   }
-  OFFENSIVE_AURA_ROWS.set(unit.auraEvents, {
+  // T255 (ruling R108, user 2026-11-22: Kingsbane's stacking buff 394095
+  // never stretches the 385627 press's span; codex 85-tk-L4-T255-1 #1,
+  // 18e3feae r4: 385627 ended at 55.6 s, 394095 ran to 62.0 s, and a Divine
+  // Shield at 57.4 s read `[friendly offensive CD active]`). A cast's own
+  // effect under ANOTHER id stands for the cooldown unless it went up beside
+  // the cast's own-id aura: Colossus Smash 167105 runs as 208086 and nothing
+  // else, so 208086 is the span; Kingsbane 385627 puts its own 385627 on the
+  // rogue, so that aura is the span and a 394095 applied while it runs —
+  // from the same source — is not. Asked per application (codex
+  // 85-tk-L4-T255-1b #1, 1d9b0cbe r4: an Execution Sentence 343527 on a unit
+  // at 17 s hid the 1260251 a press on ANOTHER target left on it at 84 s):
+  // an application with no own-id aura of that source running on this unit
+  // when it went up is the cooldown's span here, as before. The own-id aura
+  // is of the effect's own kind, buff or debuff (codex 85-tk-L4-T255-1c #2,
+  // 5443c00c r1: a reflected Execution Sentence put the 343527 DEBUFF on
+  // the paladin 1 ms after his own 1234189 buff and hid it from the readers
+  // that drop debuffs), and a row the log repeats for an application that
+  // is still open keeps that application's answer (#1, 73296efc r4: 394095
+  // listed again at 36.7 s, after 385627 ended at 36.2 s, read as a new
+  // span of Kingsbane).
+  const ownRuns = new Map<string, Array<{ from: number; to: number }>>();
+  for (const r of all) {
+    if (r.spellId !== r.cdId) continue;
+    const key = `${r.cdId}|${r.aura.srcUnitId}|${r.aura.auraType}`;
+    const runs = ownRuns.get(key) ?? [];
+    const last = runs.at(-1);
+    const event = r.aura.logLine.event;
+    if (event === LogEvent.SPELL_AURA_REMOVED) {
+      if (last && last.to === Infinity) last.to = r.aura.timestamp;
+    } else if (!last || last.to !== Infinity) {
+      runs.push({ from: r.aura.timestamp, to: Infinity });
+    }
+    ownRuns.set(key, runs);
+  }
+  const shadowedRows = new Set<IOffensiveAuraRow>();
+  // the open application of each effect id per source: its rows share the
+  // answer given when it went up
+  const openEffect = new Map<string, boolean>();
+  for (const r of all) {
+    if (
+      r.spellId === r.cdId ||
+      !castsOwningEffectAura(r.spellId).includes(r.cdId)
+    )
+      continue;
+    const key = `${r.spellId}|${r.aura.srcUnitId}`;
+    const event = r.aura.logLine.event;
+    let hidden = openEffect.get(key);
+    if (hidden === undefined || event === LogEvent.SPELL_AURA_APPLIED) {
+      const t = r.aura.timestamp;
+      hidden =
+        hidden === true ||
+        (
+          ownRuns.get(`${r.cdId}|${r.aura.srcUnitId}|${r.aura.auraType}`) ?? []
+        ).some(
+          (run) => run.from <= t + OWN_EFFECT_SAME_PRESS_MS && t <= run.to,
+        );
+    }
+    if (event === LogEvent.SPELL_AURA_REMOVED) openEffect.delete(key);
+    else openEffect.set(key, hidden);
+    if (hidden) shadowedRows.add(r);
+  }
+  const isShadowed = (r: IOffensiveAuraRow) => shadowedRows.has(r);
+  const split = {
     unitId: unit.id,
     spec: unit.spec,
     n: unit.auraEvents.length,
-    rows,
-  });
-  return rows;
+    rows: all.filter((r) => !isShadowed(r)),
+    shadowed: all.filter(isShadowed),
+  };
+  OFFENSIVE_AURA_ROWS.set(unit.auraEvents, split);
+  return split;
+}
+function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
+  return offensiveAuraRowSplit(unit).rows;
+}
+
+/** The aura rows `hasOffensiveSpellActive` leaves to the cast's own aura on
+ * this unit (a cast's own effect under another id, beside the cast's
+ * own-id aura from the same source) — the scan's view of that selection
+ * (scan5/t255). */
+export function shadowedOwnEffectAuraRows(unit: ICombatUnit): ReadonlyArray<{
+  aura: ICombatUnit["auraEvents"][number];
+  spellId: string;
+  cdId: string;
+}> {
+  return offensiveAuraRowSplit(unit).shadowed;
 }
 
 export function hasOffensiveSpellActive(
