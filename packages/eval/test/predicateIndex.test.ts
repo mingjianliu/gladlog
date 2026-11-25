@@ -5263,6 +5263,11 @@ const INDEX: PredicateRow[] = [
     mod: castEffectAuras,
   },
   {
+    file: `${A}/utils/auraIntervals.ts`,
+    symbol: "tickingRestatement",
+    mod: auraIntervals,
+  },
+  {
     file: `${A}/utils/buffDuration.ts`,
     symbol: "ownAuraRuns",
     mod: buffDuration,

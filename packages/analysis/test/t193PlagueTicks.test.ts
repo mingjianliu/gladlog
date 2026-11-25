@@ -15,7 +15,13 @@ const at = (s: number) => T0 + Math.round(s * 1000);
 const PLAGUE = "191587";
 const EBON_FEVER = { id1: 76197, id2: 96334, count: 1 };
 
-function round(tickSeconds: number[], applied: number[], removed?: number) {
+function round(
+  tickSeconds: number[],
+  applied: number[],
+  removed?: number,
+  /** a batch re-stating the holder at this second (six other auras) */
+  batchAt?: number,
+) {
   const dk = makeUnit("dk", {
     spec: CombatUnitSpec.DeathKnight_Unholy,
     info: { talents: [EBON_FEVER], pvpTalents: [] },
@@ -34,6 +40,18 @@ function round(tickSeconds: number[], applied: number[], removed?: number) {
       ...applied.map((s) =>
         makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, PLAGUE, at(s), "dk", "t1"),
       ),
+      ...(batchAt === undefined
+        ? []
+        : ["1", "2", "3", "4", "5", "6"].map((id) =>
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_APPLIED,
+              `99990${id}`,
+              at(batchAt),
+              "t1",
+              "t1",
+              "BUFF",
+            ),
+          )),
       ...(removed === undefined
         ? []
         : [
@@ -95,9 +113,18 @@ describe("T193: an inferred aura end follows the source's ticks", () => {
 
   // codex 85-tk-L3-T193-1c #1: the tick before the batch lies BEFORE the cap
   // (capped at 27.012; ticks 26.9 and 28.4, the batch at 28.3)
-  it("re-stated just past the cap, the last tick just before it", () => {
+  it("re-stated in a batch just past the cap, the last tick just before it", () => {
+    expect(round([24, 26.9, 28.4, 31], [9.012, 28.3], undefined, 28.3)).toEqual(
+      [[9.012, 31, true, 9.012, 27.012]],
+    );
+  });
+
+  // codex 85-tk-L3-T193-1d #1 (287ee68f r0, Expurgation): the same rows with
+  // no batch are a re-application — every DoT ticks in its last seconds
+  it("applied again just past the cap, no batch: a new run", () => {
     expect(round([24, 26.9, 28.4, 31], [9.012, 28.3])).toEqual([
-      [9.012, 31, true, 9.012, 27.012],
+      [9.012, 27.012, true, 9.012, undefined],
+      [28.3, 46.3, true, 28.3, undefined],
     ]);
   });
 

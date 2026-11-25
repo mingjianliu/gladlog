@@ -530,7 +530,12 @@ export function buildAuraIntervalsUncached(
         caster !== undefined &&
         dOpen !== null &&
         (t <= existing.lastSeenS + dOpen ||
-          (tickBefore !== undefined && t - tickBefore <= TICKING_RESTATED_S)) &&
+          tickingRestatement(tickBefore, existing.lastSeenS + dOpen, t, () =>
+            isResyncBatchAt(
+              { id: unit.id, auraEvents: resyncRows ?? unit.auraEvents },
+              a.timestamp,
+            ),
+          )) &&
         // Fear casts 5782 and applies 118699 (codex review of batch 9: a
         // real second Fear was swallowed as a rebroadcast)
         !sourcePressedAuraNear(caster.spellCastEvents ?? [], id, a.timestamp);
@@ -729,6 +734,32 @@ export function buildAuraIntervalsUncached(
  * of an aura past its official length is still that aura — one base period
  * of the slowest tracked plague (3 s); haste only shortens it. */
 export const TICKING_RESTATED_S = 3;
+
+/**
+ * pipeline T193: is an APPLIED past its open run's official length that
+ * run re-stated, not a new application? Yes when the source's last tick
+ * before the row (`lastTickS`, since the run's duration anchor) lies within
+ * `TICKING_RESTATED_S` of it and
+ *  - that tick is itself past the cap (`capS`): the aura provably outlived
+ *    its length (Virulent Plague, kept running with no REFRESH row), or
+ *  - the row sits in a batch re-stating its holder (`inResyncBatch`): every
+ *    DoT ticks in its last seconds, so a tick before the cap alone would
+ *    join a real re-application whose press carries another id (codex
+ *    85-tk-L3-T193-1d #1, 287ee68f r0: Expurgation's last tick 72.108 s,
+ *    cap 72.808 s, Blade of Justice re-applying it at 74.984 s).
+ * One definition for the builder and the scans' clean-run reader
+ * (`builderNewApplication`). Same unit on every argument (s or ms).
+ */
+export function tickingRestatement(
+  lastTickS: number | undefined,
+  capS: number,
+  atS: number,
+  inResyncBatch: () => boolean,
+  withinS: number = TICKING_RESTATED_S,
+): boolean {
+  if (lastTickS === undefined || atS - lastTickS > withinS) return false;
+  return lastTickS > capS || inResyncBatch();
+}
 
 /** How close to an aura's start its cast is logged, either side. The same
  * pairing radius the external branch uses to tie a cast to its aura. */
