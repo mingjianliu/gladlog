@@ -17,6 +17,7 @@ import { wearsSetBonus } from "../src/data/classSetBonuses";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { isWeaponClassAttackRow } from "../src/data/spellDamageClass";
 import {
+  castDoseTriggerTimesMs,
   castTargetTickTriggers,
   EVENT_COOLDOWN_REDUCTIONS,
   hostileTakenTriggers,
@@ -607,6 +608,78 @@ describe("Havoc 4pc — Essence Break counts the press's own Cycle of Hatred dos
         gate,
       ),
     ).toBe(false);
+  });
+});
+
+describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam's cooldown (T264)", () => {
+  const EYE_BEAM = "198013";
+  const ESSENCE_BREAK = "258860";
+  const STACKS = "1214887";
+  const SET = ["271535", "271536", "271537", "271538"];
+  // Eye Beam at 13 s with `before` stacks up (its own dose 10 ms later),
+  // Essence Break at 20 s adding one more unless the buff is full
+  const havoc = (before: number, pieces = 4, ebDoses = true) => {
+    const own = Math.min(4, before + 1);
+    const afterEb = Math.min(4, own + 1);
+    return makeUnit(PID, {
+      class: CombatUnitClass.DemonHunter,
+      spec: CombatUnitSpec.DemonHunter_Havoc,
+      info: {
+        talents: [{ id1: 91032, id2: 112955, count: 1 }],
+        pvpTalents: [],
+        equipment: SET.slice(0, pieces).map((id) => ({ id })),
+      },
+      spellCastEvents: [
+        makeSpellCastEvent(EYE_BEAM, T0 + 13_000, ""),
+        makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_000, ""),
+      ],
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, STACKS, 5_000),
+        ...(before > 1
+          ? [
+              row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 6_000, {
+                amount: before,
+              }),
+            ]
+          : []),
+        ...(own > before
+          ? [
+              row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 13_010, {
+                amount: own,
+              }),
+            ]
+          : []),
+        ...(ebDoses && afterEb > own
+          ? [
+              row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 20_010, {
+                amount: afterEb,
+              }),
+            ]
+          : []),
+      ],
+    } as any);
+  };
+  const backAt = (u: ReturnType<typeof havoc>) => {
+    const entry = unitCooldownEntry(u, combatOf(u), EYE_BEAM)!;
+    return pressReadyAgainAtSeconds(entry, 13)! - 13 - entry.cooldownSeconds;
+  };
+  it("the trigger is the cast whose own dose left 2 or 3 stacks", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    const at = (u: ReturnType<typeof havoc>) =>
+      castDoseTriggerTimesMs(u, t).map((ms) => ms - T0);
+    expect(at(havoc(1))).toEqual([20_000]); // 2 → 3
+    expect(at(havoc(2))).toEqual([]); // 3 → 4: the stack that fills it
+    expect(at(havoc(3))).toEqual([]); // full, no dose
+    expect(at(havoc(1, 4, false))).toEqual([]); // no dose logged
+  });
+  it("776c428b r589 0:13: 1 stack before, Essence Break to 3 — 25 s, not 27.5", () => {
+    expect(backAt(havoc(1))).toBeCloseTo(-5, 6);
+  });
+  it("2 stacks before, Essence Break fills the fourth: the press's own 25 s", () => {
+    expect(backAt(havoc(2))).toBeCloseTo(-5, 6);
+  });
+  it("fewer than 4 pieces: the dose row alone takes nothing off", () => {
+    expect(backAt(havoc(1, 3))).toBeCloseTo(-2.5, 6);
   });
 });
 

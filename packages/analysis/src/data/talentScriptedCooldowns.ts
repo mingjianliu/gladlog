@@ -312,6 +312,17 @@ export interface IEventCooldownReduction {
    * that id within `AURA_WITHOUT_CAST_ROW_MS` of it: the cast row the log
    * left out. Beside `triggerCastIds`, never instead of it. */
   triggerSelfAuraAppliedNoCastIds?: readonly string[];
+  /** "X now applies <a stacking buff of the unit's own>", where the stack
+   * it adds is what takes time off: the unit's own cast of `byCastIds`
+   * whose own dose of `auraId` — a stack gained within
+   * `PER_PRESS_OWN_DOSE_MS` of the cast — left the buff at
+   * `maxStacksAfter` or fewer (`castDoseTriggerTimesMs`). A cast that
+   * added no stack (the buff at its cap) is no trigger. */
+  triggerCastDose?: {
+    byCastIds: readonly string[];
+    auraId: string;
+    maxStacksAfter: number;
+  };
   /** What one trigger gives back. Not always one number, so no reader takes
    * it from here: `eventTriggersFor` hands every trigger out with its own
    * seconds (`eventReductionSecondsAt`). `Infinity` is a RESET: the spell is
@@ -587,6 +598,41 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: 1.25,
     ownedBySetBonus: { itemSetId: "1990", pieces: 4, specs: ["72"] },
     note: "Fury 12.0 4pc — Rampage: Odyn's Fury −1.25 s",
+  },
+  // Havoc 12.1 4pc 1296612 (set 2056, spec 577; pipeline T264): 「Essence
+  // Break now applies and benefits from the effects of Cycle of Hatred」 —
+  // scripted, no cooldown row in DB2 (Cycle of Hatred 258887 is two dummies,
+  // 2500 ms and 10 s; build 12.1.5.70391). Applying it while Eye Beam is on
+  // cooldown takes its 2.5 s off the cooldown under way — the stack a press
+  // of Eye Beam adds itself never does (`PER_PRESS_STACK_COOLDOWNS`: the
+  // stacks BEFORE the press). Corpus, raw rows of the 285 12.1.5-manifest
+  // logs, 481 Eye Beam recast pairs with no Metamorphosis between, every
+  // Havoc a 4-piece holder; smallest gap by stacks before the press and
+  // where the Essence Break dose inside the cooldown left the buff:
+  //   0 before, dose to 2: 27.86 s (n 11; 30.0 with no dose, n 23)
+  //   1 before, dose to 3: 25.17 s (n 30, 13 under 27.5; 30.03 with none, n 4)
+  //   2 before, dose to 4: 25.05 s (n 22) against 25.01 with none (n 77)
+  //   3 / 4 before (no dose possible): 22.47 (n 96) / 19.98 (n 218)
+  // so a dose to 2 or 3 gives 2.5 s and the dose that fills the fourth
+  // stack gives nothing (`maxStacksAfter` 3 — the corpus chose it; with 4
+  // those 22 presses would read ready 2.5 s before any of them was pressed).
+  // Stacks before only: 18 of the 481 recasts impossible (gaps 25.2–29.4 s
+  // against 27.5 / 30); with the row 0, the tightest 0.17 s after its
+  // return, 41 presses repriced. Control: the 605 manifest (12.1.0, where
+  // an Essence Break dose inside an Eye Beam cooldown occurs 3 times in 705
+  // pairs) — 151 pairs at 1 stack before, floor 27.48 s; 0 repriced.
+  "1296612": {
+    targets: ["198013", "452497"],
+    triggerCastIds: [],
+    triggerCastDose: {
+      byCastIds: ["258860"],
+      auraId: "1214887",
+      maxStacksAfter: 3,
+    },
+    seconds: 2.5,
+    ownedBySetBonus: { itemSetId: "2056", pieces: 4, specs: ["577"] },
+    requiresTalentId: "258887",
+    note: "Havoc 12.1 4pc — Essence Break's Cycle of Hatred stack (to 2 or 3): Eye Beam −2.5 s",
   },
   // Slipstream (Scalecommander, 441257; T137): 「$?s403631[Breath of Eons]
   // [Deep Breath] resets a charge of Hover」 — a dummy; the press of the
@@ -2274,6 +2320,16 @@ export function eventTriggersFor(
             ...(r.triggerBuffedUseTargets
               ? buffedUseTargetTriggers(unit, r)
               : []),
+            ...(r.triggerCastDose
+              ? castDoseTriggerTimesMs(unit, r.triggerCastDose).map((atMs) => ({
+                  atMs,
+                  seconds: eventReductionSecondsAt(
+                    r,
+                    holderSpec,
+                    logInstantOf(unit, atMs),
+                  ),
+                }))
+              : []),
             ...(r.triggerHostileTaken ? hostileTakenTriggers(unit, r) : []),
             ...(r.triggerCastTargetTicks
               ? castTargetTickTriggers(unit, r, holderSpec)
@@ -2362,6 +2418,37 @@ export function castIntoChannelTimesMs(
         ccSpellIds.has(String(a.spellId)),
     );
     if (!controlled) out.push(atMs);
+  }
+  return out;
+}
+
+/** When a cast of `t.byCastIds` added its own stack of the unit's
+ * `t.auraId` and left it at `t.maxStacksAfter` or fewer
+ * (`triggerCastDose`): the cast's millisecond. The stacks are
+ * `ownStacksBefore`'s, read strictly before the cast and again
+ * `PER_PRESS_OWN_DOSE_MS` after it. */
+export function castDoseTriggerTimesMs(
+  unit: Pick<ICombatUnit, "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "auraEvents" | "id">>,
+  t: NonNullable<IEventCooldownReduction["triggerCastDose"]>,
+): number[] {
+  if (unit.id === undefined) return [];
+  const holder = { id: unit.id, auraEvents: unit.auraEvents };
+  const out: number[] = [];
+  for (const e of unit.spellCastEvents) {
+    if (
+      e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+      !t.byCastIds.includes(String(e.spellId))
+    )
+      continue;
+    const atMs = e.logLine.timestamp;
+    const before = ownStacksBefore(holder, t.auraId, atMs);
+    const after = ownStacksBefore(
+      holder,
+      t.auraId,
+      atMs + PER_PRESS_OWN_DOSE_MS,
+    );
+    if (after > before && after <= t.maxStacksAfter) out.push(atMs);
   }
   return out;
 }

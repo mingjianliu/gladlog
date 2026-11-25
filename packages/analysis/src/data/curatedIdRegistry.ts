@@ -1673,6 +1673,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...(r.triggerSelfAuraAppliedIds ?? []),
         ...(r.triggerSelfAuraAppliedNoCastIds ?? []),
         ...(r.triggerEnergizeIds ?? []),
+        ...(r.triggerCastDose?.byCastIds ?? []),
+        ...(r.triggerCastDose ? [r.triggerCastDose.auraId] : []),
         // weekly review 2026-10-24: the id fields 5dcd31c added — a
         // renumbered Sudden Death aura silently dropped Unrelenting
         // Onslaught's reductions with no scan seeing it
