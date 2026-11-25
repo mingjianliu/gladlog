@@ -97,12 +97,16 @@ export function run(ctx: IRoundCtx): void {
     if (!cdAvailableAt(prior, t - REFUSED_SLACK_S - CD_INSTANT_SLACK_S))
       continue;
     const last = prior.casts[prior.casts.length - 1]!.timeSeconds;
+    // how long the model has had it back (T272: the size of the over-credit)
+    let backFor = REFUSED_SLACK_S + CD_INSTANT_SLACK_S;
+    while (backFor < t - last && cdAvailableAt(prior, t - backFor - 0.5))
+      backFor += 0.5;
     ctx.violate(
       "restlessBladesRefusedAfterBack",
       nameOf(id),
       ctx.start + t * 1000,
       `${ctx.roundKey}|${owner.id}|${id}|${Math.floor(t)}`,
-      `${nameOf(id)} refused at ${t.toFixed(2)}s (${f.reason}), ${(t - last).toFixed(1)}s after the press before; the model has it back`,
+      `${nameOf(id)} refused at ${t.toFixed(2)}s (${f.reason}), ${(t - last).toFixed(1)}s after the press before; the model has had it back ${backFor.toFixed(1)}s`,
     );
   }
 }
