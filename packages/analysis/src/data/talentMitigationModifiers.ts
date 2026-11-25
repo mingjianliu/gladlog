@@ -173,10 +173,18 @@ export const TALENT_MITIGATION_MODIFIERS: readonly ITalentMitigationModifier[] =
       auraSpellId: "264735",
       talentSpellId: "472707",
       schoolMask: 127,
-      modPct: 10,
-      validation: "unvalidated",
+      // DB2 472707 effect #0 (aura 107, op 3, −10, mask reaches 264735) adds
+      // to the wall's own −30 BEFORE the wall's PvpMultiplier 0.8333 prices
+      // the sum: (30 + 10) × 0.8333 = 33.33, so the talent is worth 8.33
+      // points in PvP, not 10 (pipeline T247). The 2026-09-13 scan had it to
+      // the digit — holders 0.667 (0.667–0.667) — and was demoted for not
+      // reconciling with 0.65; `MITIGATION_TABLE`'s 25 is the same product
+      // (2026-09-04 user ruling "PvP 值为官方值"). Whole points, like every
+      // row a line prints: 33, the floor of 33.33 — a lower bound either way
+      modPct: 8,
+      validation: "promoted",
       evidence:
-        "Survival of the Fittest + Shell Cover: holders 0.667 (0.667–0.667), 230 units, non-holders 0.752 (217), expected 0.65; S2 archive every 30, run 2 2026-09-13. Passed the ±0.04 band but DEMOTED after review (codex astra + agy, 2026-09-13): a zero-width interval at 0.667 that excludes 0.650 says the talent is worth ~8.3 points, not 10, and pricing 35 % can cross a counterfactual decision boundary that 33.3 % does not. Unexplained until the arithmetic reconciles (PvP scaling? a second effect index on the pet?).",
+        "Survival of the Fittest + Shell Cover: holders 0.667 (0.667–0.667), 230 units, non-holders 0.752 (217), expected (1 − 40 × 0.8333 / 100) = 0.667; S2 archive every 30, run 2 2026-09-13. Demoted that day against an expected 0.65 (10 points added after the PvP multiplier); promoted 2026-11-25 (pipeline T247) once the arithmetic reconciled: the PvP multiplier applies to base + talent. scan5 talentWallPrinted read at the wall's edges: 112 of the 184 disputed walls on the 605 measured 33 % against a printed 25 %.",
     },
     {
       auraSpellId: "363916",
