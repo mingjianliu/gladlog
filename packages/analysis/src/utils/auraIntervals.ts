@@ -87,6 +87,10 @@ export interface IAuraInterval {
    * instead of re-reading the rows (T84, codex 85-tk-G-T84-1c: a scan that
    * re-derived it anchored a joined interval on its first piece). */
   capFromS?: number;
+  /** With `capFromS`, when the source's ticks carried the end past the
+   * official-length cap (pipeline T193): where that cap fell. The official
+   * length is `(capToS ?? toS) − capFromS`. */
+  capToS?: number;
   /** The row that closed it (REMOVED / BROKEN), when one did: what was
    * logged in its millisecond BEFORE it happened under the aura (fact9 D2,
    * 03cba5ac 2:09: a Shadow Word: Madness tick under Time Dilation, logged
@@ -485,12 +489,24 @@ export function buildAuraIntervalsUncached(
             combat.startTime + existing.lastSeenS * 1000,
           )
         : null;
+      // …or past it, while the source's ticks have carried the aura to
+      // within `TICKING_RESTATED_S` of this row: an aura kept running with no
+      // REFRESH row (Virulent Plague) is re-stated like any other (54c07981
+      // r5: ticks at 106.042 and 107.502, the batch at 107.468)
+      const tickedTo =
+        existing !== undefined &&
+        ev === LogEvent.SPELL_AURA_APPLIED &&
+        dOpen !== null &&
+        t > existing.lastSeenS + dOpen
+          ? lastTickPastCap(key, existing.lastSeenS + dOpen, t)
+          : undefined;
       const rebroadcast =
         existing !== undefined &&
         ev === LogEvent.SPELL_AURA_APPLIED &&
         caster !== undefined &&
         dOpen !== null &&
-        t <= existing.lastSeenS + dOpen &&
+        (t <= existing.lastSeenS + dOpen ||
+          (tickedTo !== undefined && t - tickedTo <= TICKING_RESTATED_S)) &&
         // Fear casts 5782 and applies 118699 (codex review of batch 9: a
         // real second Fear was swallowed as a rebroadcast)
         !sourcePressedAuraNear(caster.spellCastEvents ?? [], id, a.timestamp);
@@ -509,8 +525,6 @@ export function buildAuraIntervalsUncached(
           combat.startTime + existing.lastSeenS * 1000,
         );
         const capS = existing.lastSeenS + (d ?? 0);
-        const tickedTo =
-          d === null || capS >= t ? undefined : lastTickPastCap(key, capS, t);
         out.push({
           spellId: id,
           spellName: existing.spellName,
@@ -520,8 +534,8 @@ export function buildAuraIntervalsUncached(
           toS: d === null ? t : (tickedTo ?? Math.min(t, capS)),
           inferredStart: existing.inferredStart,
           inferredEnd: true,
-          // `toS − capFromS` is the official length only on a capped end
-          ...(tickedTo === undefined ? { capFromS: existing.lastSeenS } : {}),
+          capFromS: existing.lastSeenS,
+          ...(tickedTo === undefined ? {} : { capToS: capS }),
         });
         open.set(key, {
           fromS: t,
@@ -662,7 +676,8 @@ export function buildAuraIntervalsUncached(
       toS: d === null ? durationS : (tickedTo ?? Math.min(durationS, capS)),
       inferredStart: o.inferredStart,
       inferredEnd: true,
-      ...(tickedTo === undefined ? { capFromS: o.lastSeenS } : {}),
+      capFromS: o.lastSeenS,
+      ...(tickedTo === undefined ? {} : { capToS: capS }),
     });
   }
 
@@ -677,6 +692,11 @@ export function buildAuraIntervalsUncached(
   endKarmaAtItsShield(joined);
   return joined;
 }
+
+/** pipeline T193: how long after its source's last tick a re-stated APPLIED
+ * of an aura past its official length is still that aura — one base period
+ * of the slowest tracked plague (3 s); haste only shortens it. */
+export const TICKING_RESTATED_S = 3;
 
 /** How close to an aura's start its cast is logged, either side. The same
  * pairing radius the external branch uses to tie a cast to its aura. */
@@ -741,6 +761,8 @@ export function joinReappliedIntervals(
       // …and is capped from where the later one was
       if (iv.capFromS !== undefined) prev.capFromS = iv.capFromS;
       else delete prev.capFromS;
+      if (iv.capToS !== undefined) prev.capToS = iv.capToS;
+      else delete prev.capToS;
       // the joined interval ends at the later one's closing row (codex
       // 20-F24-15 #3: fact9 D2's same-ms rows were lost on this path)
       if (iv.toRow) prev.toRow = iv.toRow;
@@ -827,6 +849,8 @@ function endKarmaAtItsShield(out: IAuraInterval[]): void {
     // the end is the shield's now, and so is where its cap was counted from
     if (shield.capFromS !== undefined) iv.capFromS = shield.capFromS;
     else delete iv.capFromS;
+    if (shield.capToS !== undefined) iv.capToS = shield.capToS;
+    else delete iv.capToS;
     if (shield.toRow) iv.toRow = shield.toRow;
     else delete iv.toRow;
   }
@@ -842,6 +866,7 @@ interface AuraIntervalsEntry {
   unitId: string;
   len: number;
   dmgLen: number;
+  missLen: number;
   startTime: number;
   endTime: number;
   castsFp: number;
@@ -917,12 +942,15 @@ export function buildAuraIntervals(
     byCasters.set(casters, entries);
   }
   // the close rows read the holder's killing blows (`auraCloseRow`)
+  // …and an inferred end reads its periodic rows, missed ones too (T193)
   const dmgLen = unit.damageIn?.length ?? -1;
+  const missLen = unit.missesIn?.length ?? -1;
   const hit = entries.find(
     (e) =>
       e.unitId === unit.id &&
       e.len === events.length &&
       e.dmgLen === dmgLen &&
+      e.missLen === missLen &&
       e.startTime === combat.startTime &&
       e.endTime === combat.endTime &&
       e.castsFp === castsFp,
@@ -934,6 +962,7 @@ export function buildAuraIntervals(
     unitId: unit.id,
     len: events.length,
     dmgLen,
+    missLen,
     startTime: combat.startTime,
     endTime: combat.endTime,
     castsFp,

@@ -3,11 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src";
 import { buildAuraIntervals } from "../src/utils/auraIntervals";
-import {
-  makeAuraEvent,
-  makeDamageEvent,
-  makeUnit,
-} from "./ported/testHelpers";
+import { makeAuraEvent, makeDamageEvent, makeUnit } from "./ported/testHelpers";
 
 // pipeline T193 (codex 85-tk-L3-T193-1 #1): Virulent Plague is 18 s for an
 // Ebon Fever holder and is kept running with no REFRESH row. An end the log
@@ -55,7 +51,7 @@ function round(tickSeconds: number[], applied: number[], removed?: number) {
   const combat = { startTime: T0, endTime: at(120), units: { dk, t1: target } };
   return buildAuraIntervals(target, combat)
     .filter((i) => i.spellId === PLAGUE)
-    .map((i) => [i.fromS, i.toS, i.inferredEnd, i.capFromS]);
+    .map((i) => [i.fromS, i.toS, i.inferredEnd, i.capFromS, i.capToS]);
 }
 
 beforeAll(async () => {
@@ -65,26 +61,80 @@ beforeAll(async () => {
 describe("T193: an inferred aura end follows the source's ticks", () => {
   it("no tick past the cap: the holder's 18 s", () => {
     expect(round([12, 15, 18, 21, 24, 27], [9.012])).toEqual([
-      [9.012, 27.012, true, 9.012],
+      [9.012, 27.012, true, 9.012, undefined],
     ]);
   });
 
   it("ticking past the cap with no REFRESH row: up to the last tick", () => {
     expect(round([12, 27, 29.268, 32.3], [9.012])).toEqual([
-      [9.012, 32.3, true, undefined],
+      // the official length stays readable: capToS − capFromS = 18
+      [9.012, 32.3, true, 9.012, 27.012],
     ]);
   });
 
   it("a later application bounds the ticks of the run before it", () => {
     expect(round([29.268, 41, 62], [9.012, 40], 50)).toEqual([
-      [9.012, 29.268, true, undefined],
-      [40, 50, false, undefined],
+      [9.012, 29.268, true, 9.012, 27.012],
+      [40, 50, false, undefined, undefined],
     ]);
   });
 
   it("a logged REMOVED is the end, whatever ticks follow", () => {
     expect(round([20, 26], [9.012], 22)).toEqual([
-      [9.012, 22, false, undefined],
+      [9.012, 22, false, undefined, undefined],
     ]);
+  });
+
+  // codex 85-tk-L3-T193-1b #1 (real shape: ticks at 106.042 and 107.502, a
+  // batch re-stating the plague at 107.468): one aura, no gap at 107.0
+  it("re-stated past its length while ticking: the same run", () => {
+    expect(round([27, 30, 33, 34.5, 36], [9.012, 34.4], 40)).toEqual([
+      [9.012, 40, false, undefined, undefined],
+    ]);
+  });
+
+  it("applied again long after its last tick: a new run", () => {
+    expect(round([27, 30], [9.012, 34.4], 40)).toEqual([
+      [9.012, 30, true, 9.012, 27.012],
+      [34.4, 40, false, undefined, undefined],
+    ]);
+  });
+
+  // codex 85-tk-L3-T193-1b #3: the memo sees a missed tick added later
+  it("the memo is keyed on the missed-tick stream too", () => {
+    const dk = makeUnit("dk", {
+      spec: CombatUnitSpec.DeathKnight_Unholy,
+      info: { talents: [EBON_FEVER], pvpTalents: [] },
+    });
+    const target = makeUnit("t1", {
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          PLAGUE,
+          at(9.012),
+          "dk",
+          "t1",
+        ),
+      ],
+      damageIn: [],
+    });
+    const misses: unknown[] = [];
+    (target as unknown as { missesIn: unknown[] }).missesIn = misses;
+    const combat = {
+      startTime: T0,
+      endTime: at(120),
+      units: { dk, t1: target },
+    };
+    const end = () =>
+      buildAuraIntervals(target, combat).find((i) => i.spellId === PLAGUE)!.toS;
+    expect(end()).toBeCloseTo(27.012);
+    const miss = makeDamageEvent(at(29.268), 0, "t1");
+    misses.push({
+      ...miss,
+      logLine: { ...miss.logLine, event: LogEvent.SPELL_PERIODIC_MISSED },
+      spellId: PLAGUE,
+      srcUnitId: "dk",
+    });
+    expect(end()).toBeCloseTo(29.268);
   });
 });

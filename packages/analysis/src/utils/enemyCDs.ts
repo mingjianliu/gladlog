@@ -932,7 +932,8 @@ function observedEffectEndOn(
   ): boolean => {
     if (!prev.inferredEnd || prev.capFromS === undefined) return false;
     if (next.spellId !== prev.spellId || next.inferredStart) return false;
-    const officialS = prev.toS - prev.capFromS;
+    // ticks may have carried the end past the cap (T193)
+    const officialS = (prev.capToS ?? prev.toS) - prev.capFromS;
     if (officialS <= 0 || next.fromS > prev.toS + officialS) return false;
     // the caster's next press logs its aura up to `EFFECT_START_BEFORE_S`
     // ahead of its cast row: that application is the next press's (codex
