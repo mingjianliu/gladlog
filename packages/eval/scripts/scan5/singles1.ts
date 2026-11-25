@@ -103,7 +103,10 @@ import { countsAsKillWindowDefensiveInHand } from "@gladlog/analysis/src/data/ab
 import { BACKLASH_AURA_CC_TYPE } from "@gladlog/analysis/src/data/backlashCc";
 import spellEffectGenerated from "@gladlog/analysis/src/data/spellEffectGenerated.json";
 import spellMechanicsGenerated from "@gladlog/analysis/src/data/spellMechanicsGenerated.json";
-import { PRESS_ENDED_CC_LAG_MS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import {
+  PRESS_ENDED_CC_LAG_MS,
+  TRINKET_BREAK_AFTER_REMOVAL_MS,
+} from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   canonicalSpellId,
   entryAvailabilityTransitions,
@@ -151,6 +154,7 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "allyOnlySelfSave|unknownTarget",
   "pressMultiBreak|ccCreditWording",
   "pressMultiBreak|noLine",
+  "pressMultiBreak|enemy noLine",
   "deathBreakableCc|rootAtDeath",
 ]);
 
@@ -888,7 +892,11 @@ function pressMultiBreak(ctx: IRoundCtx): void {
   const C = "pressMultiBreak";
   const natural = naturalLengths(ctx);
   for (const u of ctx.players) {
-    if (u.reaction !== ctx.owner.reaction) continue;
+    // T252: an enemy's `[DISARM]` line carries the same tail (its other
+    // controls print as `[CC ON ENEMY]`, another wording — not read here);
+    // its kinds are prefixed `enemy `
+    const foe = u.reaction !== ctx.owner.reaction;
+    const side = foe ? "enemy " : "";
     const pid = ctx.pidOf(u.name);
     if (!pid) continue;
     // the press instant is the Medallion's own buff row (`pvpTrinketUses`,
@@ -896,35 +904,40 @@ function pressMultiBreak(ctx: IRoundCtx): void {
     // just before that row and the cast row up to 300 ms after it (605
     // s1/53-1 0:19: Dismantle REMOVED 8 ms before the buff row, 11 ms before
     // the cast row, read as a false credit off the cast row)
-    const presses = pvpTrinketUses(u)
+    const roundPresses = pvpTrinketUses(u)
       .filter((x) => x.kind === "medallion")
       .map((x) => x.atMs)
-      .filter((t) => t >= ctx.start && t <= ctx.roundEndAt);
+      .filter((t) => t >= ctx.start);
+    const presses = roundPresses.filter((t) => t <= ctx.roundEndAt);
     const runs = controlRuns(ctx, u);
     const auras = (u.auraEvents ?? []) as any[];
     const dispels = ((u.actionIn ?? []) as any[]).filter((a) =>
       /DISPEL/.test(ev(a) ?? ""),
     );
-    const ended = (r: IControlRun, p: number) =>
-      r.to !== undefined &&
-      r.to >= p - PRESS_LEAD_MS &&
-      r.to <= p + PRESS_LEAD_MS &&
-      !ranFull(r, natural, drFraction(runs, r)) &&
-      !auras.some(
+    /** a damage break or a dispel took the run off */
+    const broken = (r: IControlRun) =>
+      auras.some(
         (b) =>
           b.spellId === r.spellId &&
           BROKEN_EVENTS.has(ev(b)) &&
           tsOf(b) <= r.to! &&
           r.to! - tsOf(b) <= 300,
-      ) &&
-      !dispels.some(
+      ) ||
+      dispels.some(
         (d) =>
           String(d.extraSpellId) === r.spellId &&
           Math.abs(tsOf(d) - r.to!) <= 100,
       );
+    const ended = (r: IControlRun, p: number) =>
+      r.to !== undefined &&
+      r.to >= p - PRESS_LEAD_MS &&
+      r.to <= p + PRESS_LEAD_MS &&
+      !ranFull(r, natural, drFraction(runs, r)) &&
+      !broken(r);
     for (const p of presses) {
       for (const r of runs) {
         if (r.cls === "root" || !ended(r, p)) continue;
+        if (foe && r.cls !== "disarm") continue;
         ctx.bump(C);
         const tag = LINE_TAG[r.cls];
         const fromS = Math.floor((r.from - ctx.start) / 1000);
@@ -953,7 +966,7 @@ function pressMultiBreak(ctx: IRoundCtx): void {
         const fact = `${u.id}:${r.spellId}:${r.from}`;
         const what = `${pid}'s ${r.name} ${fmtS((r.from - ctx.start) / 1000)}→${fmtS((r.to! - ctx.start) / 1000)} ended by the Medallion at ${fmtS((p - ctx.start) / 1000)}`;
         if (!line) {
-          ctx.violate(C, "noLine", p, fact, `${what}: no [${tag}] line`);
+          ctx.violate(C, `${side}noLine`, p, fact, `${what}: no [${tag}] line`);
           continue;
         }
         if (creditRe.test(line)) continue;
@@ -969,7 +982,7 @@ function pressMultiBreak(ctx: IRoundCtx): void {
         else
           ctx.violate(
             C,
-            `${r.cls}NoCredit`,
+            `${side}${r.cls}NoCredit`,
             p,
             fact,
             `${what}: the line does not say the trinket broke it`,
@@ -986,18 +999,49 @@ function pressMultiBreak(ctx: IRoundCtx): void {
       if (!m || m[2] !== pid) continue;
       ctx.bump(C);
       const at = ctx.start + (secOf(m[1]!) + Number(m[4])) * 1000;
-      const ok = presses.some(
+      // T252: the tail is checked against every press of the round — the
+      // timeline prints a disarm after the end of play too (12.1.5 5e649e0d
+      // r1 0:21, a Medallion in the deciding death's own second) — and
+      // against the product's two documented readings the forward check
+      // does not use: the binder's window, a removal up to
+      // `TRINKET_BREAK_AFTER_REMOVAL_MS` before the press (605 5bd3f471 r5
+      // 0:48, Faerie Swarm off 52 ms before the Medallion's row), and a
+      // disarm that outlived its DB2 length and came off in the press's own
+      // ms — something lengthened it (Oppressing Roar, 12.1.5 ef085806 r6
+      // 0:24: a 4 s Sticky Tar Bomb 5.127 s long), it did not run out
+      const endedLoose = (r: IControlRun, p: number) => {
+        if (r.to === undefined || broken(r)) return false;
+        const d = DURATION[r.spellId]?.durationSeconds;
+        const lengthened =
+          d !== undefined &&
+          (r.to - r.from) / 1000 > d + 0.15 &&
+          Math.abs(r.to - p) <= PRESS_LEAD_MS;
+        return (
+          r.to >= p - TRINKET_BREAK_AFTER_REMOVAL_MS &&
+          r.to <= p + PRESS_LEAD_MS &&
+          (lengthened || !ranFull(r, natural, drFraction(runs, r)))
+        );
+      };
+      const ok = roundPresses.some(
         (p) =>
           Math.abs(p - at) <= 2000 &&
-          runs.some((r) => r.cls === "disarm" && ended(r, p)),
+          runs.some((r) => r.cls === "disarm" && endedLoose(r, p)),
       );
       if (!ok)
         ctx.violate(
           C,
-          "disarmFalseCredit",
+          `${side}disarmFalseCredit`,
           at,
           `${u.id}:${m[1]}:${m[3]}`,
-          `${pid}'s ${m[3]} at ${m[1]}: no Medallion press ended a disarm of theirs near ${fmtS((at - ctx.start) / 1000)}`,
+          `${pid}'s ${m[3]} at ${m[1]}: no Medallion press ended a disarm of theirs near ${fmtS((at - ctx.start) / 1000)} (presses ${presses.map((p) => ((p - ctx.start) / 1000).toFixed(3)).join(", ") || "none"}; disarm runs ${
+            runs
+              .filter((r) => r.cls === "disarm")
+              .map(
+                (r) =>
+                  `${r.spellId} ${((r.from - ctx.start) / 1000).toFixed(3)}→${r.to === undefined ? "?" : ((r.to - ctx.start) / 1000).toFixed(3)}${ranFull(r, natural, drFraction(runs, r)) ? " ran full" : ""}`,
+              )
+              .join(", ") || "none"
+          })`,
           l,
         );
     }

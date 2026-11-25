@@ -192,6 +192,7 @@ import {
   DEATH_BREAKABLE_CC_LOOKBACK_S,
   DEATH_BREAKABLE_CC_MIN_S,
   DEATH_CUT_CC_TAG_RE_SRC,
+  DISARM_TRINKET_BROKE_HEAD,
   renderedCcSpanSeconds,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { spanHoldsGhostSecond } from "@gladlog/analysis/src/utils/combatStates";
@@ -2752,7 +2753,11 @@ export function checkDeathTrinketCcConsistency(lines: string[]): string[] {
 const DISARM_LINE =
   /^\s*(\d+):(\d{2})\s+\[DISARM\]\s+(\S+) ← (.+?) \(by .*?\) \| (.*)$/;
 const TRINKET_USE_LINE =
-  /^\s*(\d+):(\d{2})\s+\[TRINKET\]\s+(\S+) used PvP trinket(?: out of (.+?) \(by )?/;
+  /^\s*(\d+):(\d{2})\s+\[(?:ENEMY )?TRINKET\]\s+(\S+) used PvP trinket(?: out of (.+?) \((?:by |reflected back\)))?/;
+/** `[trinket broke this disarm after ]Ns` — the producer's own head */
+const DISARM_TAIL_SPAN = new RegExp(
+  String.raw`^(?:${DISARM_TRINKET_BROKE_HEAD} after )?(<1|\d+)s\b`,
+);
 let disarmOfficialByName: Map<string, number> | undefined;
 function disarmOfficialSeconds(name: string): number | undefined {
   if (!disarmOfficialByName?.size) {
@@ -2809,9 +2814,7 @@ export function checkDisarmTrinketTail(lines: string[]): string[] {
   lines.forEach((line, i) => {
     const d = line.match(DISARM_LINE);
     if (!d) return;
-    const span = d[5]!.match(
-      /^(?:trinket broke this disarm after )?(<1|\d+)s\b/,
-    );
+    const span = d[5]!.match(DISARM_TAIL_SPAN);
     const at = Number(d[1]) * 60 + Number(d[2]);
     disarms.set(i, {
       unit: d[3]!,
@@ -2824,7 +2827,7 @@ export function checkDisarmTrinketTail(lines: string[]): string[] {
     const d = line.match(DISARM_LINE);
     if (!d) return;
     const tail = d[5]!;
-    if (/^trinket broke this disarm\b/.test(tail)) return;
+    if (tail.startsWith(DISARM_TRINKET_BROKE_HEAD)) return;
     const span = tail.match(/^(<1|\d+)s\b/);
     if (!span) return; // still on at the round end: nothing cut it
     const at = Number(d[1]) * 60 + Number(d[2]);
@@ -2880,17 +2883,15 @@ function unitKitsOf(lines: string[]): Array<{
         kit === null
           ? null
           : new Map<string, string>(
-              kit
-                .split(/\](?:, )/)
-                .map(
-                  (e) =>
-                    [
-                      // by the spell's own name (R74: a no-wall tag may
-                      // stand between the name and its bracket)
-                      kitNameWithoutNoWallTag(e.slice(0, e.indexOf(" ["))),
-                      e,
-                    ] as [string, string],
-                ),
+              kit.split(/\](?:, )/).map(
+                (e) =>
+                  [
+                    // by the spell's own name (R74: a no-wall tag may
+                    // stand between the name and its bracket)
+                    kitNameWithoutNoWallTag(e.slice(0, e.indexOf(" ["))),
+                    e,
+                  ] as [string, string],
+              ),
             ),
     });
   });
@@ -3001,9 +3002,7 @@ export function checkKitUnusedNote(lines: string[]): string[] {
     for (const entry of kit.split(/\](?:, )/)) {
       const at = entry.indexOf("[UNUSED");
       if (at < 0) continue;
-      const name = kitNameWithoutNoWallTag(
-        entry.slice(0, entry.indexOf(" [")),
-      );
+      const name = kitNameWithoutNoWallTag(entry.slice(0, entry.indexOf(" [")));
       const fail = (why: string) =>
         failures.push(
           `line ${i + 1}: <cooldowns> 的 ${name} [UNUSED…] ${why} —— ${entry.slice(at, at + 140)}`,

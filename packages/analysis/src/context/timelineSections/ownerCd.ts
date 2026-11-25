@@ -13,6 +13,7 @@
  */
 
 import { saveCoversPressureOn } from "../../analysis/candidates/cooldownTiming";
+import { disarmSpellIds } from "../../data/spellTags";
 import { reachesAlly } from "../../data/spellTargeting";
 import { allyCopyClause } from "../../utils/allyCopyWall";
 import {
@@ -362,9 +363,21 @@ export function emitOwnerCdEntries(
               // (26bfd4f3 0:39 Summon Darkglare `[IMMUNE]`); fact6 D14: a
               // line that names nobody asks the press's own cast-row target,
               // when it is an enemy
-              named.size > 0
-              ? ownerCcImmuneTag(cd.spellId, cast.timeSeconds, named)
-              : ownerCcImmuneTag(cd.spellId, cast.timeSeconds, undefined, true);
+              (named.size > 0
+                ? ownerCcImmuneTag(cd.spellId, cast.timeSeconds, named)
+                : ownerCcImmuneTag(
+                    cd.spellId,
+                    cast.timeSeconds,
+                    undefined,
+                    true,
+                  )) +
+              // T252 (ruling R105, user 2026-11-22): a disarm the log
+              // refused says so with the miss row's own word, the control
+              // lines' tag (`[PARRIED by X]`, `[MISSED on X]`, …) — a fact of
+              // the press, no control reading
+              (disarmSpellIds.has(cd.spellId)
+                ? ownerCcMissTag(cd.spellId, cast.timeSeconds)
+                : "");
       // cc-dr F-NE1 (wording ruling A55): an aimed CC cast that left no CC
       // aura on its target and no miss either is said to have no logged
       // effect — an absence of evidence, never "it missed". Probe p12's rule:

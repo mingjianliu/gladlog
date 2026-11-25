@@ -1654,6 +1654,11 @@ export function findBrokenDisarm(
  * disarm's and the CC's: an end estimated from the official length or cut
  * at the round's end is no removal (codex 20-F20-37 / 38).
  */
+/** The head of a `[DISARM]` line's tail when a PvP trinket press ended the
+ * disarm — one wording for both sides' lines (`trinketCcOnTeam.ts`,
+ * `ccOnEnemy.ts`) and the gate that re-reads them
+ * (`checkDisarmTrinketTail`). */
+export const DISARM_TRINKET_BROKE_HEAD = "trinket broke this disarm";
 export function disarmsRemovedByPress(
   instances: IRootInstance[],
   matchStartMs: number,

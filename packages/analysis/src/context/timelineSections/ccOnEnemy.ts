@@ -29,6 +29,8 @@ import {
   ccEndedBySanctuary,
   ccLoggedEnd,
   ccUnloggedEarlyEnd,
+  DISARM_TRINKET_BROKE_HEAD,
+  disarmsRemovedByPress,
   findBrokenCC,
   findBrokenDisarm,
   findBrokenRoot,
@@ -69,9 +71,13 @@ export function emitCcOnEnemyEntries(
     | "enemyCcDrTag"
     | "rosterSides"
     | "silenceLineCount"
+    | "disarmLineCount"
     | "allUnits"
   >,
-): Pick<TimelineCtx, "enemyTrinketCount" | "silenceLineCount"> {
+): Pick<
+  TimelineCtx,
+  "enemyTrinketCount" | "silenceLineCount" | "disarmLineCount"
+> {
   const {
     allUnits,
     enemyCCSummaries,
@@ -91,7 +97,7 @@ export function emitCcOnEnemyEntries(
   // the units `[CC REMOVED]`'s Sanctuary pairing reads
   const sanctuaryUnits = allUnits ?? [...friends, ...(enemies ?? [])];
   // threaded: read from ctx, returned to the caller (GH #116)
-  let { enemyTrinketCount, silenceLineCount } = ctx;
+  let { enemyTrinketCount, silenceLineCount, disarmLineCount } = ctx;
 
   if (enemyCCSummaries) {
     for (const summary of enemyCCSummaries) {
@@ -297,6 +303,39 @@ export function emitCcOnEnemyEntries(
               : undefined),
         );
       }
+      // T252 (ruling R105, user 2026-11-22): our disarm on an enemy gets the
+      // line a disarm on our team has (A54, `trinketCcOnTeam.ts`) — target,
+      // by whom, length, and the tail of a trinket press that ended it, asked
+      // per disarm of the same predicate (`disarmsRemovedByPress`). A fact
+      // line only: no DR tier, no control reading.
+      for (const d of summary.disarmInstances ?? []) {
+        const brokeAt = summary.trinketUseTimes.find((t) =>
+          disarmsRemovedByPress(
+            summary.disarmInstances,
+            matchStartMs,
+            matchStartMs + Math.round(t * 1000),
+            summary.ccInstances,
+          ).includes(d),
+        );
+        const tail =
+          brokeAt !== undefined
+            ? ` | ${DISARM_TRINKET_BROKE_HEAD} after ${(brokeAt - d.atSeconds).toFixed(0)}s (cut short — it had not expired)`
+            : ` | ${renderedCcSpan(d)}`;
+        // the source's side by the roster: a disarm from the enemy's own
+        // side (a charmed teammate's) is not labelled ours
+        const bySide =
+          d.sourceId !== undefined &&
+          rosterSides?.get(d.sourceId) === CombatUnitReaction.Hostile
+            ? "enemy"
+            : "friendly";
+        if (
+          addEntry(
+            d.atSeconds,
+            `${fmtTime(d.atSeconds)}  [DISARM]   ${enemyPid(summary.playerName)} ← ${d.spellName} (by ${actorLabel(d.sourceName, bySide, d.sourceId)})${tail}`,
+          )
+        )
+          disarmLineCount++;
+      }
       for (const cc of summary.ccInstances) {
         // F148: Cleanse Success Verification — check if this CC was removed by an enemy dispel
         const isCleansed = enemyDispelSummary
@@ -442,5 +481,5 @@ export function emitCcOnEnemyEntries(
     }
   }
 
-  return { enemyTrinketCount, silenceLineCount };
+  return { enemyTrinketCount, silenceLineCount, disarmLineCount };
 }

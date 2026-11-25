@@ -1,0 +1,240 @@
+import {
+  CombatUnitClass,
+  CombatUnitReaction,
+  CombatUnitSpec,
+  CombatUnitType,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { ensureAnalysisData } from "../src";
+import {
+  buildMatchTimeline,
+  type BuildMatchTimelineParams,
+} from "../src/context/matchTimeline";
+
+// Pipeline T252 (ruling R105, user 2026-11-22): our disarm on an enemy gets
+// the `[DISARM]` line a disarm on our team has, and a disarm press the log
+// refused carries the miss row's own word. Fact lines only.
+
+const DISMANTLE = "207777";
+const END_MS = 120_000;
+const NAME: Record<string, string> = {
+  o: "Me-Realm",
+  m: "Mate-Realm",
+  e: "Enemy-Realm",
+};
+
+function mkUnit(id: string, overrides: Partial<ICombatUnit> = {}): ICombatUnit {
+  return {
+    id,
+    name: NAME[id]!,
+    ownerId: "",
+    isWellFormed: true,
+    type: CombatUnitType.Player,
+    class: CombatUnitClass.Rogue,
+    spec: CombatUnitSpec.Rogue_Subtlety,
+    reaction: CombatUnitReaction.Friendly,
+    damageIn: [],
+    damageOut: [],
+    healIn: [],
+    healOut: [],
+    absorbsIn: [],
+    absorbsOut: [],
+    auraEvents: [],
+    spellCastEvents: [],
+    castStartEvents: [],
+    petSpellCastEvents: [],
+    actionIn: [],
+    actionOut: [],
+    deathRecords: [],
+    advancedActions: [],
+    ...overrides,
+  };
+}
+const row = (event: LogEvent, t: number, src: string, dest: string) => ({
+  spellId: DISMANTLE,
+  spellName: "Dismantle",
+  timestamp: t,
+  srcUnitFlags: 0,
+  destUnitFlags: 0,
+  srcUnitId: src,
+  srcUnitName: NAME[src]!,
+  destUnitId: dest,
+  destUnitName: NAME[dest]!,
+  logLine: { event, timestamp: t, parameters: [] },
+});
+const ledger = (atS: number) => ({
+  spellId: DISMANTLE,
+  spellName: "Dismantle",
+  tag: "Utility",
+  cooldownSeconds: 45,
+  maxChargesDetected: 1,
+  casts: [{ timeSeconds: atS, targetName: NAME.e }],
+  availableWindows: [],
+  neverUsed: false,
+});
+const disarm = (over: object) => ({
+  atSeconds: 10,
+  durationSeconds: 5,
+  spellId: DISMANTLE,
+  spellName: "Dismantle",
+  sourceName: NAME.o,
+  sourceId: "o",
+  sourceSpec: "Subtlety Rogue",
+  ...over,
+});
+
+function timelineOf(opts: {
+  owner?: Partial<ICombatUnit>;
+  mate?: Partial<ICombatUnit>;
+  ownerCDs?: unknown;
+  teammateCDs?: (mate: ICombatUnit) => unknown;
+  disarms?: object[];
+  trinketUseTimes?: number[];
+}): string[] {
+  const owner = mkUnit("o", opts.owner);
+  const mate = mkUnit("m", opts.mate);
+  const enemy = mkUnit("e", { reaction: CombatUnitReaction.Hostile });
+  const params: BuildMatchTimelineParams = {
+    owner,
+    ownerSpec: "Rogue_Subtlety",
+    ownerCDs: (opts.ownerCDs ?? []) as never,
+    teammateCDs: (opts.teammateCDs?.(mate) ?? []) as never,
+    enemyCDTimeline: { players: [], alignedBurstWindows: [] },
+    ccTrinketSummaries: [],
+    dispelSummary: {
+      allyCleanse: [],
+      ourPurges: [],
+      hostilePurges: [],
+      missedCleanseWindows: [],
+      lateCleanseWindows: [],
+      ccEfficiency: [],
+      missedPurgeWindows: [],
+    },
+    enemyCCSummaries: [
+      {
+        playerName: NAME.e,
+        playerSpec: "Arms",
+        trinketType: "Gladiator",
+        trinketCooldownSeconds: 120,
+        ccInstances: [],
+        trinketUseTimes: opts.trinketUseTimes ?? [],
+        missedTrinketWindows: [],
+        rootInstances: [],
+        disarmInstances: opts.disarms ?? [],
+        interruptInstances: [],
+        ccAvoidedInstances: [],
+      },
+    ] as never,
+    friendlyDeaths: [],
+    enemyDeaths: [],
+    pressureWindows: [],
+    healingGaps: [],
+    friends: [owner, mate],
+    enemies: [enemy],
+    allUnits: [owner, mate, enemy],
+    matchStartMs: 0,
+    matchEndMs: END_MS,
+    isHealer: false,
+    criticalWindowSeconds: new Set<number>(),
+  };
+  return buildMatchTimeline(params).split("\n");
+}
+const disarmLines = (lines: string[]) =>
+  lines.filter((l) => /^\d+:\d{2}\s+\[DISARM\]/.test(l));
+
+beforeAll(async () => {
+  await ensureAnalysisData();
+});
+
+describe("T252: our disarm on an enemy", () => {
+  it("prints a [DISARM] line with target, source and length, and the legend", () => {
+    const lines = timelineOf({ disarms: [disarm({})] });
+    expect(disarmLines(lines)).toEqual([
+      "0:10  [DISARM]   Enemy ← Dismantle (by Me) | 5s",
+    ]);
+    expect(lines.some((l) => l.includes("[DISARM] = a disarm on"))).toBe(true);
+  });
+
+  it("a teammate's disarm names the teammate", () => {
+    expect(
+      disarmLines(
+        timelineOf({
+          disarms: [disarm({ sourceName: NAME.m, sourceId: "m" })],
+        }),
+      ),
+    ).toEqual(["0:10  [DISARM]   Enemy ← Dismantle (by Mate) | 5s"]);
+  });
+
+  it("the enemy's trinket press that ended it takes the tail", () => {
+    expect(
+      disarmLines(
+        timelineOf({
+          disarms: [disarm({ durationSeconds: 2 })],
+          trinketUseTimes: [12],
+        }),
+      ),
+    ).toEqual([
+      "0:10  [DISARM]   Enemy ← Dismantle (by Me) | trinket broke this disarm after 2s (cut short — it had not expired)",
+    ]);
+  });
+
+  it("no disarm, no line and no legend", () => {
+    const lines = timelineOf({});
+    expect(disarmLines(lines)).toEqual([]);
+    expect(lines.some((l) => l.includes("[DISARM] ="))).toBe(false);
+  });
+});
+
+describe("T252: a disarm press the log refused", () => {
+  const refused = (src: string, missType: string) => ({
+    spellCastEvents: [row(LogEvent.SPELL_CAST_SUCCESS, 30_000, src, "e")],
+    missesOut: [
+      {
+        ...row(LogEvent.SPELL_MISSED, 30_000, src, "e"),
+        missType,
+        amount: 0,
+      },
+    ],
+  });
+  it("the owner's press line carries the miss word", () => {
+    for (const [type, tag] of [
+      ["PARRY", "[PARRIED by Enemy]"],
+      ["DODGE", "[DODGED by Enemy]"],
+      ["MISS", "[MISSED on Enemy]"],
+    ] as const) {
+      const press = timelineOf({
+        owner: refused("o", type) as never,
+        ownerCDs: [ledger(30)],
+      }).filter((l) => l.includes("[YOU] [CD]"));
+      expect(press).toHaveLength(1);
+      expect(press[0]).toContain(`Dismantle → Enemy`);
+      expect(press[0]).toContain(tag);
+    }
+  });
+
+  it("a teammate's press line carries it too", () => {
+    const press = timelineOf({
+      mate: refused("m", "PARRY") as never,
+      teammateCDs: (mate) => [
+        { player: mate, spec: "Subtlety Rogue", cds: [ledger(30)] },
+      ],
+    }).filter((l) => l.includes("[TEAM] [CD]"));
+    expect(press).toHaveLength(1);
+    expect(press[0]).toContain("Dismantle");
+    expect(press[0]).toContain("[PARRIED by Enemy]");
+  });
+
+  it("a press that landed carries no tag", () => {
+    const press = timelineOf({
+      owner: {
+        spellCastEvents: [row(LogEvent.SPELL_CAST_SUCCESS, 30_000, "o", "e")],
+      } as never,
+      ownerCDs: [ledger(30)],
+    }).filter((l) => l.includes("[YOU] [CD]"));
+    expect(press).toHaveLength(1);
+    expect(press[0]).not.toMatch(/PARRIED|DODGED|MISSED/);
+  });
+});

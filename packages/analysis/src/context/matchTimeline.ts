@@ -946,26 +946,28 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ownerCDs.filter((cd) => isControlCast(cd.spellId)).map((cd) => cd.spellId),
   );
   let enemyTrinketCount = 0;
-  ({ enemyTrinketCount, silenceLineCount } = emitCcOnEnemyEntries({
-    allUnits,
-    enemyCCSummaries,
-    enemies,
-    friends,
-    matchStartMs,
-    actorLabel,
-    roundBounds,
-    addEntry,
-    enemyPid,
-    enemyTrinketCount,
-    matchEndSeconds,
-    enemyDispelSummary,
-    params,
-    owner,
-    ownerRenderedCcIds,
-    enemyCcDrTag,
-    rosterSides,
-    silenceLineCount,
-  }));
+  ({ enemyTrinketCount, silenceLineCount, disarmLineCount } =
+    emitCcOnEnemyEntries({
+      allUnits,
+      enemyCCSummaries,
+      enemies,
+      friends,
+      matchStartMs,
+      actorLabel,
+      roundBounds,
+      addEntry,
+      enemyPid,
+      enemyTrinketCount,
+      matchEndSeconds,
+      enemyDispelSummary,
+      params,
+      owner,
+      ownerRenderedCcIds,
+      enemyCcDrTag,
+      rosterSides,
+      silenceLineCount,
+      disarmLineCount,
+    }));
 
   // ── Spell outcomes the log records and the timeline did not state ─────────
   // User ruling 2026-09-26 (reliability round 3 N10 / N18, ASK-batch10 with

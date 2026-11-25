@@ -5917,6 +5917,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "disarmsRemovedByPress",
     mod: ccTrinketAnalysis,
   },
+  // T252: the tail's words, shared by both sides' [DISARM] lines and the gate
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "DISARM_TRINKET_BROKE_HEAD",
+    mod: ccTrinketAnalysis,
+  },
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "breakableCcBeforeDeath",

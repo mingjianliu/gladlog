@@ -591,7 +591,7 @@ export function formatTimeline(
       : []),
     ...(disarmLineCount > 0
       ? [
-          "  [DISARM] = a disarm on a player of your team: weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.",
+          "  [DISARM] = a disarm on that player (your team's or an enemy): weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.",
         ]
       : []),
     ...(gripLineCount > 0
