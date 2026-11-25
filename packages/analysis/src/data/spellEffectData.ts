@@ -1602,14 +1602,21 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
   ],
   // pipeline T193. Ebon Fever's second encoding: DB2 207269 aura 108 misc 1
   // −25 % whose class mask covers both plagues (the label row above covers
-  // Infected Claws). 441277 is in the mask too and has no corpus occurrence —
-  // not listed.
+  // Infected Claws) — and the 27 s Virulent Plague variant 441277.
   "191587": [
     {
       talentSpellId: "207269",
       untalentedBaseSeconds: 24,
       pct: -25,
-      note: "Ebon Fever — REDUCTION with mechanism: DB2 aura 108 −25 % on the class mask, Death Knight/Unholy[spec] (maxRanks 1), mask covers Virulent Plague; 24 × 0.75 = 18. 605-file scan5 shortenedDuration (2026-11-24): 1,399 holder lives, 149 at 18 s against 36 at 24 s; raw histogram of 3,016 lives with no REFRESH row peaks at 18 s (176; 48–88 on the neighbouring seconds) and has no peak at 24 s (53, as 23 s). No non-holder observed (taken by every Unholy in the corpus). Lives run past 18 s with no REFRESH row (1,256 of the 3,016) — something extends the plague without one; that is the same under either length.",
+      note: "Ebon Fever — REDUCTION with mechanism: DB2 aura 108 −25 % on the class mask, Death Knight/Unholy[spec] (maxRanks 1), mask covers Virulent Plague; 24 × 0.75 = 18. 605-file scan5 shortenedDuration (2026-11-24): 1,399 holder lives, 149 at 18 s against 36 at 24 s; raw histogram of 3,016 lives with no REFRESH row peaks at 18 s (176; 48–88 on the neighbouring seconds) and has no peak at 24 s (53, as 23 s). No non-holder observed (taken by every Unholy in the corpus). Lives run past 18.6 s with no REFRESH row (1,249 of the 3,016) — something extends the plague without one, under either length; an end the log never showed follows the ticks (buildAuraIntervals).",
+    },
+  ],
+  "441277": [
+    {
+      talentSpellId: "207269",
+      untalentedBaseSeconds: 27,
+      pct: -25,
+      note: "Ebon Fever — REDUCTION with mechanism: the same DB2 aura 108 −25 % row, mask covers this Virulent Plague variant (DB2 27 s); 27 × 0.75 = 20.25. No corpus leg: its one occurrence on the 605 files ended 1.0 s in with its carrier's death. Listed on the mechanism (rule 7).",
     },
   ],
   "1240996": [

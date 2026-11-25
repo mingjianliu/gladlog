@@ -124,7 +124,10 @@ describe("context.timelineSections.test.ts", () => {
         );
       const tick = (id: string, ms: number) => ({
         spellId: id,
+        // a real row carries its source's id; the interval builder keys on it
+        srcUnitId: "enemy-1",
         srcUnitName: "enemy-1",
+        timestamp: ms,
         logLine: {
           timestamp: ms,
           event: LogEvent.SPELL_PERIODIC_DAMAGE,

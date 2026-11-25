@@ -6,7 +6,7 @@ import { isNotMajorDefensive } from "../data/abilityProfile";
 import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import { PERIODIC_DAMAGE_AURA_IDS } from "../data/periodicAuraGenerated";
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { buildAuraIntervals, type IAuraInterval } from "../utils/auraIntervals";
+import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
 import {
   breakableCcBeforeDeath,
@@ -156,65 +156,13 @@ function extractPlayerDotIntervals(
       spellId: iv.spellId,
       spellName: getEnglishSpellName(iv.spellId, iv.spellName),
       startMs,
-      // An official-length cap is a guess the ticks can overrule: Deadly
-      // Poison re-applied writes no REFRESH, so a run the round's end left
-      // open read 12 s from its APPLIED while it ticked on (0a7d35e2: 264.3 s,
-      // capped at 276.3, last tick 281.5).
-      endMs: iv.inferredEnd
-        ? Math.max(cappedEndMs, lastDotTickMs(player, iv, runs, matchStartMs))
-        : cappedEndMs,
+      // An official-length cap is a guess the ticks overrule — in the
+      // interval builder, for every reader (pipeline T193; first met here:
+      // Deadly Poison re-applied writes no REFRESH, 0a7d35e2 capped at 276.3
+      // with its last tick at 281.5).
+      endMs: cappedEndMs,
     };
   });
-}
-
-/** The run's last periodic tick on the unit, bounded by that source's next
- * run of the spell; 0 with none. A tick a shield ate whole, or an immunity
- * refused, is a tick: its row is SPELL_PERIODIC_MISSED, on `missesIn` (GH
- * #173 item 19: a Vampiric Touch whose last two ticks read DAMAGE at 2:05.3
- * and MISSED at 2:06.4 was off the 2:06 count, its REMOVED lost). */
-function lastDotTickMs(
-  player: ICombatUnit,
-  run: IAuraInterval,
-  runs: readonly IAuraInterval[],
-  matchStartMs: number,
-): number {
-  const fromMs = matchStartMs + run.fromS * 1000;
-  const nextFromS = Math.min(
-    Infinity,
-    ...runs
-      .filter(
-        (r) =>
-          r.spellId === run.spellId &&
-          r.srcUnitName === run.srcUnitName &&
-          r.fromS > run.fromS,
-      )
-      .map((r) => r.fromS),
-  );
-  const untilMs = matchStartMs + nextFromS * 1000;
-  let last = 0;
-  for (const d of player.damageIn ?? []) {
-    const ts = d.logLine.timestamp;
-    if (
-      d.spellId === run.spellId &&
-      d.srcUnitName === run.srcUnitName &&
-      d.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE &&
-      ts >= fromMs &&
-      ts < untilMs
-    )
-      last = Math.max(last, ts);
-  }
-  for (const m of player.missesIn ?? []) {
-    const ts = m.logLine.timestamp;
-    if (
-      m.spellId === run.spellId &&
-      m.srcUnitName === run.srcUnitName &&
-      m.logLine.event === LogEvent.SPELL_PERIODIC_MISSED &&
-      ts >= fromMs &&
-      ts < untilMs
-    )
-      last = Math.max(last, ts);
-  }
-  return last;
 }
 
 /** [ROT PRESSURE]'s four numbers — the predicate below and the legend that

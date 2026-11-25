@@ -770,10 +770,13 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
     const dkEf = u("dk-ef2", CombatUnitSpec.DeathKnight_Unholy, [
       B2.EBON_FEVER,
     ]);
-    // an explicit non-holder needs a resolvable talent that is not this one
+    // a confirmed non-holder: Scourge Strike's node resolves on Unholy
     const dkNone = u("dk-none", CombatUnitSpec.DeathKnight_Unholy, [
-      B2.QUIETUS,
+      { id1: 76190, id2: 96327, count: 1 },
     ]);
+    expect(talentModifierOwnershipOf(dkNone, "207269")).toBe("no");
+    expect(d("441277", dkEf)).toBeCloseTo(20.25);
+    expect(d("441277", dkNone)).toBeCloseTo(27);
     for (const plague of ["191587", "1240996"]) {
       expect(d(plague, dkEf)).toBeCloseTo(18);
       expect(d(plague, dkNone)).toBeCloseTo(24);

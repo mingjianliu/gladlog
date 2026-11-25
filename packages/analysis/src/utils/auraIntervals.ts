@@ -364,6 +364,46 @@ export function buildAuraIntervalsUncached(
   const keyOf = (spellId: string, srcUnitId: string) =>
     `${spellId}:${srcUnitId}`;
   const out: IAuraInterval[] = [];
+  /** pipeline T193: an official-length cap is a guess the ticks can overrule.
+   * A periodic row of the aura's own id, from its source, on this unit says
+   * the aura is still up: Virulent Plague is kept running with no REFRESH
+   * row (1,249 of 3,016 lives on the 605 files pass its length), so an open
+   * run capped 18 s after its APPLIED ended while it went on ticking. The
+   * last such row between the cap and `untilS` (the source's next
+   * application, or the round's end), in round seconds; undefined with none.
+   * A tick a shield ate whole or an immunity refused is a tick
+   * (SPELL_PERIODIC_MISSED, GH #173 item 19). */
+  let tickSecondsByKey: Map<string, number[]> | undefined;
+  const lastTickPastCap = (
+    key: string,
+    capS: number,
+    untilS: number,
+  ): number | undefined => {
+    if (!tickSecondsByKey) {
+      tickSecondsByKey = new Map();
+      const add = (
+        row: { spellId?: string | null; srcUnitId?: string; timestamp: number },
+        event: string,
+        want: LogEvent,
+      ) => {
+        if (event !== want || !row.spellId) return;
+        const k = keyOf(row.spellId, row.srcUnitId ?? "");
+        const list = tickSecondsByKey!.get(k);
+        const at = (row.timestamp - combat.startTime) / 1000;
+        if (list) list.push(at);
+        else tickSecondsByKey!.set(k, [at]);
+      };
+      for (const d of unit.damageIn ?? [])
+        add(d, d.logLine.event, LogEvent.SPELL_PERIODIC_DAMAGE);
+      for (const m of unit.missesIn ?? [])
+        add(m, m.logLine.event, LogEvent.SPELL_PERIODIC_MISSED);
+    }
+    let last: number | undefined;
+    for (const at of tickSecondsByKey.get(key) ?? [])
+      if (at > capS && at < untilS && at <= durationS && at > (last ?? capS))
+        last = at;
+    return last;
+  };
   // BACKLOG #28: most recent emitted-CLOSE instant per spellId (any source),
   // whether from a real pairing or an earlier fallback — see module header.
   const lastCloseToSBySpellId = new Map<string, number>();
@@ -468,16 +508,20 @@ export function buildAuraIntervalsUncached(
           casterOf(a.srcUnitId),
           combat.startTime + existing.lastSeenS * 1000,
         );
+        const capS = existing.lastSeenS + (d ?? 0);
+        const tickedTo =
+          d === null || capS >= t ? undefined : lastTickPastCap(key, capS, t);
         out.push({
           spellId: id,
           spellName: existing.spellName,
           srcUnitName: existing.srcUnitName,
           srcUnitId: existing.srcUnitId,
           fromS: existing.fromS,
-          toS: d === null ? t : Math.min(t, existing.lastSeenS + d),
+          toS: d === null ? t : (tickedTo ?? Math.min(t, capS)),
           inferredStart: existing.inferredStart,
           inferredEnd: true,
-          capFromS: existing.lastSeenS,
+          // `toS − capFromS` is the official length only on a capped end
+          ...(tickedTo === undefined ? { capFromS: existing.lastSeenS } : {}),
         });
         open.set(key, {
           fromS: t,
@@ -604,16 +648,21 @@ export function buildAuraIntervalsUncached(
       casterOf(srcUnitId),
       combat.startTime + o.lastSeenS * 1000,
     );
+    const capS = o.lastSeenS + (d ?? 0);
+    const tickedTo =
+      d === null || capS >= durationS
+        ? undefined
+        : lastTickPastCap(key, capS, Infinity);
     out.push({
       spellId: id,
       spellName: o.spellName,
       srcUnitName: o.srcUnitName,
       srcUnitId: o.srcUnitId,
       fromS: o.fromS,
-      toS: d === null ? durationS : Math.min(durationS, o.lastSeenS + d),
+      toS: d === null ? durationS : (tickedTo ?? Math.min(durationS, capS)),
       inferredStart: o.inferredStart,
       inferredEnd: true,
-      capFromS: o.lastSeenS,
+      ...(tickedTo === undefined ? { capFromS: o.lastSeenS } : {}),
     });
   }
 
