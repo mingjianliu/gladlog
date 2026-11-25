@@ -93,6 +93,21 @@ describe("T193: an inferred aura end follows the source's ticks", () => {
     ]);
   });
 
+  // codex 85-tk-L3-T193-1c #1: the tick before the batch lies BEFORE the cap
+  // (capped at 27.012; ticks 26.9 and 28.4, the batch at 28.3)
+  it("re-stated just past the cap, the last tick just before it", () => {
+    expect(round([24, 26.9, 28.4, 31], [9.012, 28.3])).toEqual([
+      [9.012, 31, true, 9.012, 27.012],
+    ]);
+  });
+
+  // codex 85-tk-L3-T193-1c #3: the re-statement itself is evidence
+  it("re-stated after its last tick: up at least to that row", () => {
+    expect(round([27, 30, 33], [9.012, 34])).toEqual([
+      [9.012, 34, true, 9.012, 27.012],
+    ]);
+  });
+
   it("applied again long after its last tick: a new run", () => {
     expect(round([27, 30], [9.012, 34.4], 40)).toEqual([
       [9.012, 30, true, 9.012, 27.012],

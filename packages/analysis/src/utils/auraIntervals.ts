@@ -363,6 +363,9 @@ export function buildAuraIntervalsUncached(
     spellName: string;
     srcUnitName: string;
     srcUnitId?: string;
+    /** the last re-stated APPLIED accepted past the official length (T193):
+     * the aura was up then, whatever the ticks say */
+    restatedS?: number;
   }
   const open = new Map<string, Open>();
   const keyOf = (spellId: string, srcUnitId: string) =>
@@ -373,14 +376,14 @@ export function buildAuraIntervalsUncached(
    * the aura is still up: Virulent Plague is kept running with no REFRESH
    * row (1,249 of 3,016 lives on the 605 files pass its length), so an open
    * run capped 18 s after its APPLIED ended while it went on ticking. The
-   * last such row between the cap and `untilS` (the source's next
+   * last such row after `afterS` and before `untilS` (the source's next
    * application, or the round's end), in round seconds; undefined with none.
    * A tick a shield ate whole or an immunity refused is a tick
    * (SPELL_PERIODIC_MISSED, GH #173 item 19). */
   let tickSecondsByKey: Map<string, number[]> | undefined;
-  const lastTickPastCap = (
+  const lastTickIn = (
     key: string,
-    capS: number,
+    afterS: number,
     untilS: number,
   ): number | undefined => {
     if (!tickSecondsByKey) {
@@ -404,9 +407,28 @@ export function buildAuraIntervalsUncached(
     }
     let last: number | undefined;
     for (const at of tickSecondsByKey.get(key) ?? [])
-      if (at > capS && at < untilS && at <= durationS && at > (last ?? capS))
+      if (
+        at > afterS &&
+        at < untilS &&
+        at <= durationS &&
+        at > (last ?? afterS)
+      )
         last = at;
     return last;
+  };
+  /** Where the evidence carries an end the log never showed, past its cap:
+   * the later of the source's last tick and the last accepted re-statement. */
+  const carriedPastCap = (
+    key: string,
+    o: Open,
+    capS: number,
+    untilS: number,
+  ): number | undefined => {
+    const tick = lastTickIn(key, capS, untilS);
+    const restated =
+      o.restatedS !== undefined && o.restatedS > capS ? o.restatedS : undefined;
+    if (tick === undefined) return restated;
+    return restated === undefined ? tick : Math.max(tick, restated);
   };
   // BACKLOG #28: most recent emitted-CLOSE instant per spellId (any source),
   // whether from a real pairing or an earlier fallback — see module header.
@@ -492,26 +514,32 @@ export function buildAuraIntervalsUncached(
       // …or past it, while the source's ticks have carried the aura to
       // within `TICKING_RESTATED_S` of this row: an aura kept running with no
       // REFRESH row (Virulent Plague) is re-stated like any other (54c07981
-      // r5: ticks at 106.042 and 107.502, the batch at 107.468)
-      const tickedTo =
+      // r5: capped at 106.165, ticks at 106.042 and 107.502, the batch at
+      // 107.468 — the tick before the row may itself lie before the cap)
+      const pastCap =
         existing !== undefined &&
         ev === LogEvent.SPELL_AURA_APPLIED &&
         dOpen !== null &&
-        t > existing.lastSeenS + dOpen
-          ? lastTickPastCap(key, existing.lastSeenS + dOpen, t)
-          : undefined;
+        t > existing.lastSeenS + dOpen;
+      const tickBefore = pastCap
+        ? lastTickIn(key, existing.lastSeenS, t)
+        : undefined;
       const rebroadcast =
         existing !== undefined &&
         ev === LogEvent.SPELL_AURA_APPLIED &&
         caster !== undefined &&
         dOpen !== null &&
         (t <= existing.lastSeenS + dOpen ||
-          (tickedTo !== undefined && t - tickedTo <= TICKING_RESTATED_S)) &&
+          (tickBefore !== undefined && t - tickBefore <= TICKING_RESTATED_S)) &&
         // Fear casts 5782 and applies 118699 (codex review of batch 9: a
         // real second Fear was swallowed as a rebroadcast)
         !sourcePressedAuraNear(caster.spellCastEvents ?? [], id, a.timestamp);
       if (rebroadcast) {
-        // keep the interval open; its duration cap stays anchored where it was
+        // keep the interval open; its duration cap stays anchored where it
+        // was — and past that cap the row itself says the aura was up
+        // (codex 85-tk-L3-T193-1c #3: d9aa790f r5, a tick at 228.527 and the
+        // re-statement at 229.292 ended the run at the tick)
+        if (pastCap && existing) existing.restatedS = t;
       } else if (existing && ev === LogEvent.SPELL_AURA_APPLIED) {
         // 2026-08-21 防伪规则(自 utils.buildFilteredAuraIntervals 上移,
         // GH #17 burst-into-immunity 伪影追查):同 key 再次 **APPLIED** =
@@ -525,6 +553,10 @@ export function buildAuraIntervalsUncached(
           combat.startTime + existing.lastSeenS * 1000,
         );
         const capS = existing.lastSeenS + (d ?? 0);
+        const tickedTo =
+          d === null || capS >= t
+            ? undefined
+            : carriedPastCap(key, existing, capS, t);
         out.push({
           spellId: id,
           spellName: existing.spellName,
@@ -666,7 +698,7 @@ export function buildAuraIntervalsUncached(
     const tickedTo =
       d === null || capS >= durationS
         ? undefined
-        : lastTickPastCap(key, capS, Infinity);
+        : carriedPastCap(key, o, capS, Infinity);
     out.push({
       spellId: id,
       spellName: o.spellName,

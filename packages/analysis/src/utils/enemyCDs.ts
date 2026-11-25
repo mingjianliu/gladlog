@@ -934,7 +934,10 @@ function observedEffectEndOn(
     if (next.spellId !== prev.spellId || next.inferredStart) return false;
     // ticks may have carried the end past the cap (T193)
     const officialS = (prev.capToS ?? prev.toS) - prev.capFromS;
-    if (officialS <= 0 || next.fromS > prev.toS + officialS) return false;
+    // …and the cutoff is counted from that cap, not from the last tick
+    // (codex 85-tk-L3-T193-1c #2)
+    const capEndS = prev.capToS ?? prev.toS;
+    if (officialS <= 0 || next.fromS > capEndS + officialS) return false;
     // the caster's next press logs its aura up to `EFFECT_START_BEFORE_S`
     // ahead of its cast row: that application is the next press's (codex
     // 85-tk-KICK-T150-1 #1)
