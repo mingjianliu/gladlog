@@ -766,6 +766,18 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
         u("dk-ef", CombatUnitSpec.DeathKnight_Unholy, [B2.EBON_FEVER]),
       ),
     ).toBeCloseTo(9);
+    // pipeline T193: the same talent's class-mask row cuts both plagues, 24 → 18
+    const dkEf = u("dk-ef2", CombatUnitSpec.DeathKnight_Unholy, [
+      B2.EBON_FEVER,
+    ]);
+    // an explicit non-holder needs a resolvable talent that is not this one
+    const dkNone = u("dk-none", CombatUnitSpec.DeathKnight_Unholy, [
+      B2.QUIETUS,
+    ]);
+    for (const plague of ["191587", "1240996"]) {
+      expect(d(plague, dkEf)).toBeCloseTo(18);
+      expect(d(plague, dkNone)).toBeCloseTo(24);
+    }
   });
 
   it("2026-09-22 第三批(GH #65 第 2/3/5 项 + §51):按施加者拆出来的时长", () => {

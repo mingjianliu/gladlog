@@ -1600,6 +1600,26 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       note: "Blind Fury — DB2 aura 108 +10 %, Demon Hunter/Havoc[spec] (maxRanks 2), mask covers Fel Devastation; PER RANK by the rank read: rank-2 cells 21/21 at 2.5 s (2 × 1.2 = 2.4), rank-1 cells 7/7 at 2.0 s (2.2 rounds down on the 0.5 s grid), 10/10 non-holders at 2.0 s = DB2. Small numbers on a 2 s channel — registered because the split is exact, no consumer depends on it.",
     },
   ],
+  // pipeline T193. Ebon Fever's second encoding: DB2 207269 aura 108 misc 1
+  // −25 % whose class mask covers both plagues (the label row above covers
+  // Infected Claws). 441277 is in the mask too and has no corpus occurrence —
+  // not listed.
+  "191587": [
+    {
+      talentSpellId: "207269",
+      untalentedBaseSeconds: 24,
+      pct: -25,
+      note: "Ebon Fever — REDUCTION with mechanism: DB2 aura 108 −25 % on the class mask, Death Knight/Unholy[spec] (maxRanks 1), mask covers Virulent Plague; 24 × 0.75 = 18. 605-file scan5 shortenedDuration (2026-11-24): 1,399 holder lives, 149 at 18 s against 36 at 24 s; raw histogram of 3,016 lives with no REFRESH row peaks at 18 s (176; 48–88 on the neighbouring seconds) and has no peak at 24 s (53, as 23 s). No non-holder observed (taken by every Unholy in the corpus). Lives run past 18 s with no REFRESH row (1,256 of the 3,016) — something extends the plague without one; that is the same under either length.",
+    },
+  ],
+  "1240996": [
+    {
+      talentSpellId: "207269",
+      untalentedBaseSeconds: 24,
+      pct: -25,
+      note: "Ebon Fever — REDUCTION with mechanism: the same DB2 aura 108 −25 % row, mask covers Dread Plague; 24 × 0.75 = 18. Corpus leg is thin: 460 holder lives, 14 at 18 s against 9 at 24 s, no peak at either in the raw histogram (1,143 lives) — the plague is spread and re-applied too often to live out. Listed on the mechanism (rule 7).",
+    },
+  ],
   "1241786": [
     {
       talentSpellId: "207269",
