@@ -85,14 +85,11 @@ export const INTERP_MAX_GAP_MS = 1_500;
 export const MAX_INTERPOLATION_SPAN_MS = 2 * INTERP_MAX_GAP_MS;
 
 /**
- * How old a position sample may be and still be the reading at an instant
- * (milliseconds) — the log's row lag, not movement. A distance that only a
- * staler sample gives cannot stand against a reach (T280, codex
- * 85-tk-L3-T280-1b: the landings whose nearer sample was 11–54 ms old are
- * readings at the landing; a Sap read on a sample 1.2 s or 1.3 s away
- * printed 19.7 / 41.6 yd, and no walking allowance tells those apart).
+ * How fast a unit moves on foot (yards per second) — the bound on how far
+ * a unit free to move can be from a position sample taken that long before
+ * or after (T280; kick-priority's `KICK_RUN_SPEED_YD_S` is this number).
  */
-export const HELD_SAMPLE_FRESH_MS = 100;
+export const RUN_SPEED_YD_S = 7;
 
 // ---------------------------------------------------------------------------
 // The two upper bounds on CC distance — these are two facts, not one

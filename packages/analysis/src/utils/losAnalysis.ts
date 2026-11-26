@@ -155,15 +155,16 @@ export function positionSampleSpanMs(
 }
 
 /**
- * How old the sample is that a guarded position read at the instant takes
- * across a span of the log with no position between (over
- * `MAX_INTERPOLATION_SPAN_MS`): the time to the nearer of the two samples —
- * a spot the unit held that long before or after, not one it was seen at
- * then. 0 where the read is on a sample or a straight line across a shorter
- * span, and outside the unit's samples (T280). The bracket is the one
+ * Where in time the sample lies that a guarded position read at the instant
+ * takes across a span of the log with no position between (over
+ * `MAX_INTERPOLATION_SPAN_MS`): the nearer sample's timestamp minus the
+ * instant — negative for the sample before, positive for the one after; a
+ * spot the unit held then, not one it was seen at at the instant. 0 where the
+ * read is on a sample or a straight line across a shorter span, and outside
+ * the unit's samples (T280). The bracket and the tie are the ones
  * `getUnitPositionAtTime` reads.
  */
-export function longSpanSampleAgeMs(
+export function longSpanSampleOffsetMs(
   unit: ICombatUnit,
   timestampMs: number,
 ): number {
@@ -181,10 +182,13 @@ export function longSpanSampleAgeMs(
   for (let i = Math.max(start, 0); i < actions.length - 1; i++) {
     const curr = actions[i];
     const next = actions[i + 1];
-    if (curr.timestamp <= timestampMs && next.timestamp > timestampMs)
-      return next.timestamp - curr.timestamp > MAX_INTERPOLATION_SPAN_MS
-        ? Math.min(timestampMs - curr.timestamp, next.timestamp - timestampMs)
-        : 0;
+    if (curr.timestamp <= timestampMs && next.timestamp > timestampMs) {
+      if (next.timestamp - curr.timestamp <= MAX_INTERPOLATION_SPAN_MS)
+        return 0;
+      const sincePrev = timestampMs - curr.timestamp;
+      const toNext = next.timestamp - timestampMs;
+      return sincePrev <= toNext ? -sincePrev : toNext;
+    }
   }
   return 0;
 }

@@ -62,6 +62,15 @@ export function auraTakesControl(spellId: string): boolean | undefined {
   return e === undefined ? undefined : (e.ctrlAura?.length ?? 0) > 0;
 }
 
+/** Does this aura hold its holder on one spot: every control effect it
+ * applies is MOD_STUN (12; stuns and the incapacitates built on it — Sap,
+ * Cyclone, Imprison). A confuse or a fear (MOD_CONFUSE 5 / MOD_FEAR 7:
+ * Polymorph, Blind, Sleep Walk, Fear) moves it; unknown is not held. */
+export function auraHoldsInPlace(spellId: string): boolean {
+  const c = SPELLS[spellId]?.ctrlAura;
+  return !!c && c.length > 0 && c.every((t) => t === 12);
+}
+
 /** True only when DB2 says the base cast time is 0. Unknown is not instant. */
 export function isInstantCast(spellId: string): boolean {
   return SPELLS[spellId]?.castMs === 0;

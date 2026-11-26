@@ -129,14 +129,14 @@ import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
   distanceBetween,
   getUnitPositionAtTime,
-  longSpanSampleAgeMs,
+  longSpanSampleOffsetMs,
   losBlockedOnBothReadings,
   positionSampleSpanMs,
 } from "./losAnalysis";
 import { commandReflectRows, petCommands } from "./petCommands";
 import {
   CC_MAX_PLAUSIBLE_RANGE_YARDS,
-  HELD_SAMPLE_FRESH_MS,
+  RUN_SPEED_YD_S,
   INTERP_MAX_GAP_MS,
   LOS_SWEEP_GAP_MS,
 } from "./positionSampling";
@@ -156,6 +156,7 @@ import {
   sanctuaryRemovalPairs,
 } from "./sanctuaryRemovals";
 import {
+  auraHoldsInPlace,
   baseCastSeconds,
   ccMechanicOf,
   isSchoolLockableCast,
@@ -3677,6 +3678,45 @@ export function summonNameThroughOwner(
   return `${owner.name}'s ${summonKindWord(unit.id, { unit })}`;
 }
 
+/**
+ * How far (yards) either unit of a control landing may stand from the
+ * position sample its read takes across a long span of the log
+ * (`longSpanSampleOffsetMs`), at `RUN_SPEED_YD_S`: the caster for the whole
+ * time to its sample; the holder for the time to a sample before the landing,
+ * and for one after it only past the control's end — unless the control moves
+ * its holder (`auraHoldsInPlace` false: a fear, a confuse), then for all of
+ * it. 0 where neither read is across a long span. A `[CC ON TEAM]` distance
+ * beyond the control's reach is not printed where this exceeds
+ * `RANGE_HITBOX_SLACK_YD`: the sample cannot place the unit within the slack
+ * (T280, 12.1.5 audit 16-6cc00636 D2: a stealthed rogue's Sap read on its
+ * sample 1.2 s after the landing, 19.7 yd away — interpolated, 33.7). Codex
+ * 85-tk-L3-T280-1 .. -1d, real landings: kept — the caster sampled 11–94 ms
+ * from the landing (3435d009 r1 1:38 Hammer of Justice, 9bd4c01f r1 2:23
+ * Cyclone), the holder 150–254 ms before it (169ee83b r1 1:45 Cyclone) or
+ * through its stun (176ed919 r1 0:31); withheld — the caster 1.2–1.3 s away
+ * (6cc00636, f0882be6 r1 0:04 Sap 41.6 yd), the holder 824 ms before a
+ * Blinding Sleet with a Death Grip between (51acab47 r1 1:30), 1.4 s before a
+ * Blinding Light (51acab47 r4 0:27), after a Sleep Walk walked it (be27ee5f
+ * r9 0:08, 1f8d1620 r5 0:29).
+ */
+export function ccLongSpanDriftYd(
+  caster: ICombatUnit,
+  holder: ICombatUnit,
+  spellId: string,
+  applyMs: number,
+  removeMs: number,
+): number {
+  const casterMs = Math.abs(longSpanSampleOffsetMs(caster, applyMs));
+  const off = longSpanSampleOffsetMs(holder, applyMs);
+  const holderMs =
+    off <= 0
+      ? -off
+      : auraHoldsInPlace(spellId)
+        ? Math.max(0, applyMs + off - removeMs)
+        : off;
+  return (RUN_SPEED_YD_S * Math.max(casterMs, holderMs)) / 1000;
+}
+
 export function analyzePlayerCCAndTrinket(
   player: ICombatUnit,
   enemies: ICombatUnit[],
@@ -4623,24 +4663,20 @@ function analyzePlayerCCAndTrinketUncached(
             e.timestamp <= w.applyMs &&
             e.timestamp >= w.applyMs - PRE_TELEPORT_STALE_MS,
         );
-      // …and so is a distance beyond reach read on the caster's stale
-      // sample: the caster read on its nearer sample across a span with no
-      // position rows (`longSpanSampleAgeMs`), older than
-      // `HELD_SAMPLE_FRESH_MS` (T280, 12.1.5 audit 16-6cc00636 D2: a
-      // stealthed rogue's Sap read on its sample 1.2 s after the landing,
-      // 19.7 yd away; interpolated it had printed 33.7; f0882be6 r1 0:04, a
-      // Sap 41.6 yd on a sample 1.3 s away). The holder's age does not
-      // count: a held unit stands where its sample says (codex
-      // 85-tk-L3-T280-1c: 176ed919 r1 0:31, the stunned holder logging one
-      // spot through the stun; 169ee83b r1 1:45 Cyclone). A fresh caster
-      // sample keeps its distance (codex 85-tk-L3-T280-1 #1, -1b #2:
-      // 3435d009 r1 1:38 Hammer of Justice, 9bd4c01f r1 2:23 Cyclone).
+      // …and so is a distance beyond reach read on a spot either unit may
+      // have left by more than the hitbox slack (`ccLongSpanDriftYd`, T280).
       const staleAcrossLongSpan =
         rawDistance !== null &&
         reach !== null &&
         !!casterUnit &&
         rawDistance > reach + RANGE_HITBOX_SLACK_YD &&
-        longSpanSampleAgeMs(casterUnit, w.applyMs) > HELD_SAMPLE_FRESH_MS;
+        ccLongSpanDriftYd(
+          casterUnit,
+          player,
+          w.spellId,
+          w.applyMs,
+          w.removeMs,
+        ) > RANGE_HITBOX_SLACK_YD;
       const distanceYards =
         rawDistance !== null &&
         rawDistance <= CC_MAX_PLAUSIBLE_RANGE_YARDS &&

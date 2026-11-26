@@ -20,15 +20,14 @@
  *    `CC_POSITION_MAX_GAP_MS`) and any other its guarded point;
  *  - `beyond the control's reach across a long span`: the printed distance
  *    exceeds the caster's reach for the control (`spellReachForCaster`) by
- *    more than `RANGE_HITBOX_SLACK_YD` while the caster's held sample
- *    (`longSpanSampleAgeMs`) is older than `HELD_SAMPLE_FRESH_MS` — a
- *    distance only a stale spot gives (position F-D1). A fresh caster sample
- *    beyond reach is no violation (codex 85-tk-L3-T280-1 #1, -1b #2), nor is
- *    a held holder's (-1c: a controlled unit stands where it was).
+ *    more than `RANGE_HITBOX_SLACK_YD` while a unit may have left its read
+ *    sample by more than that slack (`ccLongSpanDriftYd`, the producer's own
+ *    predicate) — a distance only a stale spot gives (position F-D1).
  */
 import {
   analyzePlayerCCAndTrinket,
   CC_POSITION_MAX_GAP_MS,
+  ccLongSpanDriftYd,
   type ICCInstance,
   rendersCcOnTeamLine,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
@@ -36,13 +35,9 @@ import {
   distanceBetween,
   getUnitPositionAtTime,
   getUnitRawPositionAtTime,
-  longSpanSampleAgeMs,
   positionSampleSpanMs,
 } from "@gladlog/analysis/src/utils/losAnalysis";
-import {
-  HELD_SAMPLE_FRESH_MS,
-  MAX_INTERPOLATION_SPAN_MS,
-} from "@gladlog/analysis/src/utils/positionSampling";
+import { MAX_INTERPOLATION_SPAN_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import {
   RANGE_HITBOX_SLACK_YD,
   spellReachForCaster,
@@ -134,18 +129,24 @@ export function run(ctx: IRoundCtx): void {
         `${any[3]} on ${holder.name}: ${printed} yd printed, ${read ?? "no"} yd on the nearer samples (${who}; ${spans})`,
         line.trim().slice(0, 240),
       );
-    const heldS = longSpanSampleAgeMs(caster, ms) / 1000;
+    const driftYd = ccLongSpanDriftYd(
+      caster,
+      holder,
+      inst!.spellId,
+      ms,
+      ms + inst!.durationSeconds * 1000,
+    );
     if (
       reach !== null &&
       printed > reach + RANGE_HITBOX_SLACK_YD &&
-      heldS * 1000 > HELD_SAMPLE_FRESH_MS
+      driftYd > RANGE_HITBOX_SLACK_YD
     )
       ctx.violate(
         "ccDistanceLongSpan",
         KINDS[1],
         ms,
         fact,
-        `${any[3]} on ${holder.name}: ${printed} yd printed, reach ${reach} yd, caster sample held ${heldS.toFixed(2)} s (${who}; ${spans})`,
+        `${any[3]} on ${holder.name}: ${printed} yd printed, reach ${reach} yd, a sample up to ${driftYd.toFixed(1)} yd stale (${who}; ${spans})`,
         line.trim().slice(0, 240),
       );
   }

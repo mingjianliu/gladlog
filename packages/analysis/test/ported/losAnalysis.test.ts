@@ -4,7 +4,7 @@ import {
   distanceToNearestObstacleEdge,
   getUnitPositionAtTime,
   hasLineOfSight,
-  longSpanSampleAgeMs,
+  longSpanSampleOffsetMs,
   nearestLosBreakOption,
 } from "../../src/utils/losAnalysis";
 import { MAX_INTERPOLATION_SPAN_MS } from "../../src/utils/positionSampling";
@@ -102,16 +102,17 @@ describe("losAnalysis — position interpolation", () => {
       });
       // the guard still refuses the middle
       expect(getUnitPositionAtTime(rogue as any, 4500, 1500)).toBeNull();
-      expect(longSpanSampleAgeMs(rogue as any, 7057)).toBe(1209);
-      expect(longSpanSampleAgeMs(rogue as any, 8266)).toBe(0);
-      expect(longSpanSampleAgeMs(rogue as any, 9000)).toBe(0);
+      expect(longSpanSampleOffsetMs(rogue as any, 7057)).toBe(1209);
+      expect(longSpanSampleOffsetMs(rogue as any, 2000)).toBe(-920);
+      expect(longSpanSampleOffsetMs(rogue as any, 8266)).toBe(0);
+      expect(longSpanSampleOffsetMs(rogue as any, 9000)).toBe(0);
       // the legacy (unguarded) reading still interpolates
       const legacy = getUnitPositionAtTime(rogue as any, 7057)!;
       expect(legacy.x).toBeCloseTo(562.92, 1);
     });
 
     // codex 85-tk-L3-T280-1b #3: the age reads the reader's own bracket
-    it("longSpanSampleAgeMs reads the bracket getUnitPositionAtTime reads (out-of-order stream)", () => {
+    it("longSpanSampleOffsetMs reads the bracket getUnitPositionAtTime reads (out-of-order stream)", () => {
       const unit = makeUnit("u1", {
         advancedActions: [
           makeAdvancedAction(0, 0, 0),
@@ -123,7 +124,7 @@ describe("losAnalysis — position interpolation", () => {
         x: 5,
         y: 5,
       });
-      expect(longSpanSampleAgeMs(unit as any, 7000)).toBe(0);
+      expect(longSpanSampleOffsetMs(unit as any, 7000)).toBe(0);
     });
 
     it("interpolates near either edge of a span no wider than MAX_INTERPOLATION_SPAN_MS", () => {
@@ -137,7 +138,7 @@ describe("losAnalysis — position interpolation", () => {
         x: 3,
         y: 0,
       });
-      expect(longSpanSampleAgeMs(unit as any, 1300)).toBe(0);
+      expect(longSpanSampleOffsetMs(unit as any, 1300)).toBe(0);
       const wider = makeUnit("u2", {
         advancedActions: [
           makeAdvancedAction(1000, 0, 0),

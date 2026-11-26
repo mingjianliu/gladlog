@@ -24,6 +24,7 @@
  * The thresholds are hypotheses, not facts (skill: 用户给的数字是假设):
  * the probe reports sensitivity; the product keys on the constants here.
  */
+import { RUN_SPEED_YD_S } from "../../utils/positionSampling";
 import { hardcastHealSpell } from "../../data/kickPriorityHealSpells";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { MELEE_RANGE_YD, spellRangeYards } from "../../data/spellReach";
@@ -92,7 +93,7 @@ export const KICK_MELEE_REACH_YD = 20;
  * KICK_MELEE_REACH_YD (gap closers beyond that are not demonstrated).
  * Base 8 yd = the p50 of landed melee kicks (model centres + hitbox). */
 export const KICK_MELEE_BASE_YD = 8;
-export const KICK_RUN_SPEED_YD_S = 7;
+export const KICK_RUN_SPEED_YD_S = RUN_SPEED_YD_S;
 
 /**
  * A melee kicker's reach for a cast: the run envelope when they could run at
