@@ -57,9 +57,16 @@ function firstSampleAfter(
  * so an idle unit (drinking, stealthed, out of combat) produces none — the
  * straight line interpolated across such a gap is fabricated, not observed.
  * Pass `maxGapMs` to return null when the query time is further than maxGapMs
- * from the NEAREST recorded snapshot (interpolation error is bounded by
- * movement speed × that distance, so proximity to either bracketing snapshot
- * keeps the estimate honest; also applies past the last snapshot).
+ * from the NEAREST recorded snapshot (also past the last snapshot). A guarded
+ * read between two snapshots further apart than `MAX_INTERPOLATION_SPAN_MS`
+ * takes the nearer snapshot, not the straight line: the line stands for
+ * movement the log never showed, and near the edge of a long span it can be
+ * far from both the unit's real spot and the nearer sample (T280: a rogue's
+ * 7.2 s stealth span put a Sap 33.7 yd from its caster; the sample 1.2 s
+ * later says 19.7). The guard only accepts or refuses — the value at an
+ * instant never depends on it, so a looser guard reads every instant a
+ * stricter one does, at the same point (positioningScan's TRAINED gate leans
+ * on this).
  * Omitted = legacy behavior: interpolate any gap, hold the last position forever.
  */
 export function getUnitPositionAtTime(
@@ -91,12 +98,17 @@ export function getUnitPositionAtTime(
     const curr = actions[i];
     const next = actions[i + 1];
     if (curr.timestamp <= timestampMs && next.timestamp > timestampMs) {
-      if (
-        maxGapMs !== undefined &&
-        Math.min(timestampMs - curr.timestamp, next.timestamp - timestampMs) >
-          maxGapMs
-      ) {
-        return null;
+      if (maxGapMs !== undefined) {
+        const sincePrev = timestampMs - curr.timestamp;
+        const toNext = next.timestamp - timestampMs;
+        if (Math.min(sincePrev, toNext) > maxGapMs) return null;
+        if (next.timestamp - curr.timestamp > MAX_INTERPOLATION_SPAN_MS) {
+          const near = sincePrev <= toNext ? curr : next;
+          return {
+            x: near.advancedActorPositionX,
+            y: near.advancedActorPositionY,
+          };
+        }
       }
       const t =
         (timestampMs - curr.timestamp) / (next.timestamp - curr.timestamp);

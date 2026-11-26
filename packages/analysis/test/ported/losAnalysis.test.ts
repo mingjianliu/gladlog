@@ -4,8 +4,10 @@ import {
   distanceToNearestObstacleEdge,
   getUnitPositionAtTime,
   hasLineOfSight,
+  longSpanSampleAgeMs,
   nearestLosBreakOption,
 } from "../../src/utils/losAnalysis";
+import { MAX_INTERPOLATION_SPAN_MS } from "../../src/utils/positionSampling";
 import { makeAdvancedAction, makeUnit } from "./testHelpers";
 
 describe("losAnalysis — position interpolation", () => {
@@ -76,6 +78,105 @@ describe("losAnalysis — position interpolation", () => {
         x: 10,
         y: 10,
       });
+    });
+
+    // T280 (12.1.5 audit 16-6cc00636 D2): a stealthed rogue logged no
+    // position between 1.080 s and 8.266 s; its Sap at 7.057 s is 1.2 s from
+    // the later sample, and the straight line across the 7.2 s span put it
+    // 33.7 yd from the paladin it sapped (a ~10 yd control).
+    it("reads the nearer sample across a span wider than MAX_INTERPOLATION_SPAN_MS (T280)", () => {
+      const rogue = makeUnit("rogue", {
+        advancedActions: [
+          makeAdvancedAction(1080, 631.75, 630.43),
+          makeAdvancedAction(8266, 548.99, 621.4),
+        ],
+      });
+      expect(MAX_INTERPOLATION_SPAN_MS).toBe(3000);
+      expect(getUnitPositionAtTime(rogue as any, 7057, 1500)).toEqual({
+        x: 548.99,
+        y: 621.4,
+      });
+      expect(getUnitPositionAtTime(rogue as any, 1500, 1500)).toEqual({
+        x: 631.75,
+        y: 630.43,
+      });
+      // the guard still refuses the middle
+      expect(getUnitPositionAtTime(rogue as any, 4500, 1500)).toBeNull();
+      expect(longSpanSampleAgeMs(rogue as any, 7057)).toBe(1209);
+      expect(longSpanSampleAgeMs(rogue as any, 8266)).toBe(0);
+      expect(longSpanSampleAgeMs(rogue as any, 9000)).toBe(0);
+      // the legacy (unguarded) reading still interpolates
+      const legacy = getUnitPositionAtTime(rogue as any, 7057)!;
+      expect(legacy.x).toBeCloseTo(562.92, 1);
+    });
+
+    // codex 85-tk-L3-T280-1b #3: the age reads the reader's own bracket
+    it("longSpanSampleAgeMs reads the bracket getUnitPositionAtTime reads (out-of-order stream)", () => {
+      const unit = makeUnit("u1", {
+        advancedActions: [
+          makeAdvancedAction(0, 0, 0),
+          makeAdvancedAction(12_000, 10, 0),
+          makeAdvancedAction(7000, 5, 5),
+        ],
+      });
+      expect(getUnitPositionAtTime(unit as any, 7000, 1500)).toEqual({
+        x: 5,
+        y: 5,
+      });
+      expect(longSpanSampleAgeMs(unit as any, 7000)).toBe(0);
+    });
+
+    it("interpolates near either edge of a span no wider than MAX_INTERPOLATION_SPAN_MS", () => {
+      const unit = makeUnit("u1", {
+        advancedActions: [
+          makeAdvancedAction(1000, 0, 0),
+          makeAdvancedAction(4000, 30, 0),
+        ],
+      });
+      expect(getUnitPositionAtTime(unit as any, 1300, 1500)).toEqual({
+        x: 3,
+        y: 0,
+      });
+      expect(longSpanSampleAgeMs(unit as any, 1300)).toBe(0);
+      const wider = makeUnit("u2", {
+        advancedActions: [
+          makeAdvancedAction(1000, 0, 0),
+          makeAdvancedAction(4001, 30, 0),
+        ],
+      });
+      expect(getUnitPositionAtTime(wider as any, 1300, 1500)).toEqual({
+        x: 0,
+        y: 0,
+      });
+      // a tie goes to the earlier sample, as the raw nearest-sample read
+      expect(getUnitPositionAtTime(wider as any, 2500.5, 3000)).toEqual({
+        x: 0,
+        y: 0,
+      });
+    });
+
+    // positioningScan's TRAINED gate (3000 ms) relies on reading every
+    // instant the producer (1500 ms) reads, at the same point
+    it("a looser guard reads every instant a stricter one does, at the same point", () => {
+      const unit = makeUnit("u1", {
+        advancedActions: [
+          makeAdvancedAction(0, 0, 0),
+          makeAdvancedAction(2500, 10, 5),
+          makeAdvancedAction(9000, 40, 40),
+          makeAdvancedAction(11_000, 42, 30),
+          makeAdvancedAction(16_500, 0, 0),
+        ],
+      });
+      let both = 0;
+      for (let t = 0; t <= 18_000; t += 50) {
+        const strict = getUnitPositionAtTime(unit as any, t, 1500);
+        const loose = getUnitPositionAtTime(unit as any, t, 3000);
+        if (strict) {
+          both++;
+          expect(loose).toEqual(strict);
+        }
+      }
+      expect(both).toBeGreaterThan(100);
     });
 
     it("preserves legacy behavior when maxGapMs is omitted", () => {

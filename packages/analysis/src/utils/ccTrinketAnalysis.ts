@@ -129,12 +129,14 @@ import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
   distanceBetween,
   getUnitPositionAtTime,
+  longSpanSampleAgeMs,
   losBlockedOnBothReadings,
   positionSampleSpanMs,
 } from "./losAnalysis";
 import { commandReflectRows, petCommands } from "./petCommands";
 import {
   CC_MAX_PLAUSIBLE_RANGE_YARDS,
+  HELD_SAMPLE_FRESH_MS,
   INTERP_MAX_GAP_MS,
   LOS_SWEEP_GAP_MS,
 } from "./positionSampling";
@@ -244,8 +246,10 @@ export const TRINKET_BREAK_AFTER_REMOVAL_MS = CAST_ROW_LAG_MAX_MS;
 // T3 grounding guard: 8s allowed linear interpolation through the middle of a
 // stealth/teleport sampling gap, fabricating positions that never existed (a
 // full-corpus scan proved 16 fake distances, with a melee Cheap Shot labelled
-// 17-21yd). Queries near either edge, within 1.5s, remain valid; the middle of a
-// gap is always suppressed (better to make no claim than a false one).
+// 17-21yd). Queries near either edge, within 1.5s, remain valid — on the
+// nearer sample when the gap is wider than `MAX_INTERPOLATION_SPAN_MS` (T280);
+// the middle of a gap is always suppressed (better to make no claim than a
+// false one).
 export const CC_POSITION_MAX_GAP_MS = INTERP_MAX_GAP_MS;
 // A recomputed distance above CC_MAX_PLAUSIBLE_RANGE_YARDS is bad data and that
 // distance is suppressed (100-match scan: 0:06 Sap "64.7yd", 0:11 Sleep Walk
@@ -4619,10 +4623,27 @@ function analyzePlayerCCAndTrinketUncached(
             e.timestamp <= w.applyMs &&
             e.timestamp >= w.applyMs - PRE_TELEPORT_STALE_MS,
         );
+      // …and so is a distance beyond reach read on a stale sample: either
+      // unit read on its nearer sample across a span with no position rows
+      // (`longSpanSampleAgeMs`), older than `HELD_SAMPLE_FRESH_MS` (T280,
+      // 12.1.5 audit 16-6cc00636 D2: a stealthed rogue's Sap read on its
+      // sample 1.2 s after the landing, 19.7 yd away; interpolated it had
+      // printed 33.7). A fresh sample keeps its distance (codex
+      // 85-tk-L3-T280-1 #1, -1b #2: 3435d009 r1 1:38 Hammer of Justice,
+      // 9bd4c01f r1 2:23 Cyclone, samples 11 / 54 ms old).
+      const staleAcrossLongSpan =
+        rawDistance !== null &&
+        reach !== null &&
+        rawDistance > reach + RANGE_HITBOX_SLACK_YD &&
+        Math.max(
+          casterUnit ? longSpanSampleAgeMs(casterUnit, w.applyMs) : 0,
+          longSpanSampleAgeMs(player, w.applyMs),
+        ) > HELD_SAMPLE_FRESH_MS;
       const distanceYards =
         rawDistance !== null &&
         rawDistance <= CC_MAX_PLAUSIBLE_RANGE_YARDS &&
-        !staleAfterTeleport
+        !staleAfterTeleport &&
+        !staleAcrossLongSpan
           ? Math.round(rawDistance * 10) / 10
           : null;
 
