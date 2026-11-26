@@ -241,10 +241,15 @@ function run1(ctx: IRoundCtx, line: string): void {
               const t = d.logLine.timestamp;
               if (t < tsOf(c) || t > endMs || !enemyIds.has(d.destUnitId))
                 continue;
+              // what it SENT, a deferral shield's row with its sign, as the
+              // producer ranks it (T283 review 1c #4)
               dealt.set(
                 d.destUnitId,
                 (dealt.get(d.destUnitId) ?? 0) +
-                  Math.abs(d.effectiveAmount ?? 0),
+                  damageSentAmount({
+                    ...d,
+                    effectiveAmount: d.effectiveAmount ?? 0,
+                  }),
               );
             }
             const onTarget = dealt.get(target.id) ?? 0;

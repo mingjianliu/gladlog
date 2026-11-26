@@ -116,10 +116,15 @@ import {
 import {
   DEFERRAL_SHIELD_DAMAGE_IDS,
   isAttackerSideAbsorb,
+  isRedistributionRow,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import { withoutDeferralTag } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import { isAutomaticCastRow } from "@gladlog/analysis/src/utils/pressRow";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
+import {
+  buildRosterSides,
+  type RosterSides,
+} from "@gladlog/analysis/src/utils/rosterSide";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
@@ -195,10 +200,24 @@ const landedOn = (
   b: number,
   src?: Set<string>,
   close?: CloseRow,
+  /** with the roster's sides, only a row its own side moved onto it is
+   * redistribution (`isRedistributionRow`); without, any row of those ids */
+  sides?: RosterSides,
 ): number =>
   ((v.damageIn ?? []) as any[])
     .filter((d) => inSpan(d, a, b, close) && (!src || src.has(d.srcUnitId)))
-    .filter((d) => !REDISTRIBUTION_IDS.has(String(d.spellId)))
+    .filter((d) =>
+      sides
+        ? !isRedistributionRow(
+            v,
+            String(d.spellId),
+            d.srcUnitId,
+            d.srcUnitFlags,
+            d.destUnitFlags,
+            sides,
+          )
+        : !REDISTRIBUTION_IDS.has(String(d.spellId)),
+    )
     .reduce((n, d) => n + Math.abs(d.effectiveAmount ?? 0), 0);
 const absorbedOn = (
   v: any,
@@ -206,11 +225,23 @@ const absorbedOn = (
   b: number,
   src?: Set<string>,
   close?: CloseRow,
+  sides?: RosterSides,
 ): number =>
   ((v.absorbsIn ?? []) as any[])
     .filter((r) => inSpan(r, a, b, close) && (!src || src.has(r.attackerId)))
     .filter((r) => !DEFERRAL_SHIELDS.has(String(r.spellId)))
-    .filter((r) => !REDISTRIBUTION_IDS.has(String(r.attackSpellId)))
+    .filter((r) =>
+      sides
+        ? !isRedistributionRow(
+            v,
+            String(r.attackSpellId),
+            r.attackerId,
+            undefined,
+            undefined,
+            sides,
+          )
+        : !REDISTRIBUTION_IDS.has(String(r.attackSpellId)),
+    )
     // what the unit TOOK leaves out an absorb that sat on the attacker; a
     // sum over given attackers is what THEY SENT and keeps it — the
     // product's two readings (`isDamageTakenRow` / `damageSentAmount`,
@@ -502,11 +533,14 @@ function duringExternalShare(ctx: IRoundCtx): void {
 const BURST_HEAD = /^\s*Burst #\d+ — (\d+):(\d\d)–(\d+):(\d\d)/;
 // items are joined with "; " (`formatAllyOverlaps`); a ", " read only the
 // first of a line (codex 85-tk-I-T94-1b #1)
+// the cooldown's name may carry parentheses (`Malevolence (no press)`):
+// an item runs to the next `; ` (T283 review 1c #1, 3c66550b r1)
 export const ALLY_ITEM =
-  /(?:: |; )(\S+) ([^(),]+?) (\d+(?:\.\d+)?)s \(their top target in it: (\S+) ([\d.]+)M\)/g;
+  /(?:: |; )(\S+) ([^;]+?) (\d+(?:\.\d+)?)s \(their top target in it: (\S+) ([\d.]+)M\)/g;
 
 function allyOverlapDeferral(ctx: IRoundCtx): void {
   let burst: [number, number] | undefined;
+  const sides = buildRosterSides(ctx.units as any[]);
   // the producer's own ledger, built once and only for a round that prints
   // an overlap: its entries carry the span each figure was summed over
   let ledger: ReturnType<typeof analyzeBurstLedger> | undefined;
@@ -548,6 +582,7 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
       const printed = +m[5]! * 1e6;
       const src = attackersOf(ctx, ally);
       const seconds = +m[3]!;
+      const pressName = m[2]!.replace(/ \(no press\)$/, "");
       const fromB = ctx.start + burst[0] * 1000;
       const toB = ctx.start + burst[1] * 1000;
       // the header's seconds are floored: the burst opened at the owner's press
@@ -557,7 +592,8 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
       const press = successesOf(ally)
         .filter(
           (c) =>
-            nameOf(c.spellId, c.spellName) === m[2] && tsOf(c) <= toB + 1000,
+            nameOf(c.spellId, c.spellName) === pressName &&
+            tsOf(c) <= toB + 1000,
         )
         .map(tsOf);
       // the overlap opens at the burst or at the press, closes at either end;
@@ -599,8 +635,11 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
       // T283; `damageSentAmount`). Two wrong readings of the deferral rows:
       // by magnitude (fact7 D22, a Fel Armor correction counted twice) and
       // left out (before the ruling)
+      // an ally's Void Leech on an enemy is damage it sent: only health a
+      // side moves onto its own is left out (1c #3)
       const plainOf = (v: any, a: number, b: number): number =>
-        landedOn(v, a, b + 1, src) + absorbedOn(v, a, b + 1, src);
+        landedOn(v, a, b + 1, src, undefined, sides) +
+        absorbedOn(v, a, b + 1, src, undefined, sides);
       const sentOf = (v: any, a: number, b: number): number =>
         plainOf(v, a, b) + deferredOn(v, a, b + 1, src);
       const enemies = ctx.players.filter(
@@ -630,8 +669,12 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
       for (const [a, b] of spans) {
         const plain = plainOf(target, a, b);
         const signed = deferredOn(target, a, b + 1, src);
+        const topSent = Math.max(...enemies.map((e) => sentOf(e, a, b)));
+        // the figure read on the printed target but another one led, or the
+        // leader's figure printed under the wrong name (1c #2)
         const kind =
-          fmtLedger(plain + signed) === m[5]
+          fmtLedger(plain + signed) === m[5] ||
+          (!isTop(a, b) && fmtLedger(topSent) === m[5])
             ? "wrongTopTarget"
             : abs(a, b) !== signed && fmtLedger(plain + abs(a, b)) === m[5]
               ? "summedByMagnitude"

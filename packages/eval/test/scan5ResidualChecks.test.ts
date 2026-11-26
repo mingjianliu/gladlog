@@ -631,6 +631,53 @@ describe("allyOverlapDeferral", () => {
       of(scan(runDamageBasis, rows, right), "allyOverlapDeferral"),
     ).toEqual([]);
   });
+
+  it("T283 review 1c: a cooldown named with parentheses is read; the leader's figure under another name is flagged; an ally's Void Leech counts", () => {
+    const rows = [
+      ...players([landed(15_500, "Ally", 450_000)], [], 15_471),
+      unit("Other", "3", 2, {
+        damageIn: [landed(16_000, "Ally", 300_000)],
+      }),
+    ];
+    const item = (spell: string, name: string, printed: string) => [
+      "Burst #1 — 0:10–0:30",
+      `  Ally CDs overlapping: Ally ${spell} 10.0s (their top target in it: ${name} ${printed}M)`,
+    ];
+    // #1: `Avatar (no press)` is an item: its wrong target is seen
+    expect(
+      of(
+        scan(runDamageBasis, rows, item("Avatar (no press)", "Other", "0.30")),
+        "allyOverlapDeferral",
+      ),
+    ).toHaveLength(1);
+    // #2: the leader's 0.45M printed under the other enemy's name
+    expect(
+      of(
+        scan(runDamageBasis, rows, item("Avatar", "Other", "0.45")),
+        "allyOverlapDeferral",
+      ),
+    ).toHaveLength(1);
+    // #3: Void Leech the ally put on the enemy is damage it sent
+    const leech = [
+      ...players(
+        [
+          landed(15_500, "Ally", 449_000),
+          { ...landed(15_600, "Ally", 4_000), spellId: "451963" },
+        ],
+        [],
+        15_471,
+      ),
+      unit("Other", "3", 2, {
+        damageIn: [landed(16_000, "Ally", 451_000)],
+      }),
+    ];
+    expect(
+      of(
+        scan(runDamageBasis, leech, item("Avatar", "Target", "0.45")),
+        "allyOverlapDeferral",
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("abilityIntoWallShare", () => {
