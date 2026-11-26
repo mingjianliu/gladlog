@@ -325,6 +325,83 @@ describe("hpAtPress", () => {
     const once = { ...u, healIn: [u.healIn[0]] };
     expect(hpAtPress(once as never, T0 + 70_951, press)).toBe(88);
   });
+  it("T286：触发的治疗比按键光环行早 1 毫秒（不同毫秒），按规律成对时也认（dac75479 r5 0:13 Enraged Regeneration → Invigorating Fury，81 % 不是 91 %）", () => {
+    const ER = "184364";
+    const IF = "385174";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", ms / 1000, cur, 1_269_820),
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    // as logged at 0:13: Lifebloom tick .595 (1,028,016), Invigorating Fury
+    // .623 (1,157,157), the 184364 APPLIED .624, the cast row .625; the same
+    // pairing at 2:17 (heal .283, aura .284, cast .285)
+    const presses = [
+      { heal: 13_623, aura: 13_624, cast: 13_625, line: 10 },
+      { heal: 137_283, aura: 137_284, cast: 137_285, line: 50 },
+    ];
+    const u = {
+      ...unit(
+        [
+          row(13_595, 8, 1_028_016),
+          row(13_623, 10, 1_157_157),
+          row(137_200, 48, 1_168_234),
+          row(137_283, 50, 1_257_122),
+        ],
+        presses.map((p) => ({
+          spellId: IF,
+          srcUnitId: "P",
+          logLine: {
+            event: "SPELL_HEAL",
+            timestamp: T0 + p.heal,
+            parameters: [],
+            lineIndex: p.line,
+          },
+        })),
+      ),
+      auraEvents: presses.map((p) => ({
+        spellId: ER,
+        srcUnitId: "P",
+        destUnitId: "P",
+        logLine: {
+          event: LogEvent.SPELL_AURA_APPLIED,
+          timestamp: T0 + p.aura,
+          parameters: [],
+          lineIndex: p.line + 1,
+        },
+      })),
+      spellCastEvents: presses.map((p) => ({
+        spellId: ER,
+        srcUnitId: "P",
+        logLine: {
+          event: LogEvent.SPELL_CAST_SUCCESS,
+          timestamp: T0 + p.cast,
+          parameters: [],
+          lineIndex: p.line + 2,
+        },
+      })),
+    };
+    const press = { spellId: ER, srcUnitId: "P" };
+    expect(hpAtPress(u as never, T0 + 13_625, press)).toBe(81);
+    expect(hpAtPress(u as never, T0 + 137_285, press)).toBe(92);
+    // one press in the round is one coincidence, no rule: the cut stays at
+    // the cast row, as before
+    const once = {
+      ...u,
+      healIn: [u.healIn[0]],
+      auraEvents: [u.auraEvents[0]],
+      spellCastEvents: [u.spellCastEvents[0]],
+    };
+    expect(hpAtPress(once as never, T0 + 13_625, press)).toBe(91);
+    // an aura row past the cast row is not this pairing's
+    const auraLate = {
+      ...u,
+      auraEvents: u.auraEvents.map((a) => ({
+        ...a,
+        logLine: { ...a.logLine, timestamp: a.logLine.timestamp + 5 },
+      })),
+    };
+    expect(hpAtPress(auraLate as never, T0 + 13_625, press)).toBe(91);
+  });
   it("without an own heal: the last sample strictly before the press", () => {
     const u = unit([
       sample("P", 10.0, 500),

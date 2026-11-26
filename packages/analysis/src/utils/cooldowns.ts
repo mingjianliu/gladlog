@@ -2220,7 +2220,14 @@ export function hpAtPress(
       !(cast.pressSpellId !== undefined && cast.srcUnitId !== unit.id) &&
       h.srcUnitId === cast.srcUnitId &&
       (auraRowAfter ||
-        (pressAuraRows.some((a) => a.logLine.timestamp === t) &&
+        // …or the press's aura row in a later ms, up to the cast row: the
+        // same pairing a millisecond apart, so it too needs the rule
+        // (pipeline T286, audit-1215 03 D1: dac75479 r5 0:13, Invigorating
+        // Fury at .623, the 184364 APPLIED at .624, the cast row at .625 —
+        // read the healed 91 % for an 81 % press)
+        (pressAuraRows.some(
+          (a) => a.logLine.timestamp >= t && a.logLine.timestamp <= pressMs,
+        ) &&
           pairedAsRule()));
     if (!(ownEffect || triggeredByPress) || h.srcUnitId !== cast.srcUnitId)
       continue;
