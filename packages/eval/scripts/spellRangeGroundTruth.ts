@@ -1,4 +1,3 @@
- 
 /**
  * spellRangeGroundTruth.ts — every targeted cast's range model against the
  * game's own verdict (range audit, user 2026-09-26 "做更全面射程审查").
@@ -22,6 +21,19 @@
  *   PLACEHOLDER  the model is ≥ 100 yd (DB2's vision-range row / unlimited):
  *                the row is not a cast range; the observed p99 is printed
  *                instead.
+ * An ally buff is measured to the unit it lands on, not to the cast row's
+ * destination (T298): Prescience 409311's row names the caster's enemy
+ * target while its aura 410089 goes to an ally. A cast whose row names an
+ * enemy, and whose caster applies the cast's aura (its own id or
+ * `effectAurasOfCast`, the official cast → aura table) as a BUFF on a
+ * friendly player other than itself from `RECIPIENT_LEAD_MS` before to
+ * `RECIPIENT_MS` after the cast, is measured to that player; several of
+ * them is no reading. A spell shown to land on an ally that way (on any cast
+ * of the run) does not count a cast whose row names an enemy and whose
+ * recipient the log does not show (it went to the caster, or unlogged). A
+ * row that names an ally keeps it: a heal's aura can land under another id
+ * (Rejuvenation 774 → Germination 155777) while a proc puts the cast's own id
+ * on someone else.
  * Distances are between model centres; the game measures to the hitbox edge
  * and the target sample can be up to TARGET_TOL_MS away, so a few yards past
  * the nominal range is expected (default --slack 5).
@@ -38,6 +50,7 @@
  *     [--spells 433895,375576] [--out <json>]
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { getSortedAdvancedActions } from "@gladlog/analysis/src/utils/advancedActions";
 import { binarySearchClosest } from "@gladlog/analysis/src/utils/binarySearch";
@@ -45,6 +58,7 @@ import { specToString } from "@gladlog/analysis/src/utils/cooldowns";
 import { spellRangeForCaster } from "@gladlog/analysis/src/utils/spellRange";
 import { GladLogParser } from "@gladlog/parser";
 import {
+  type ICombatUnit,
   LogEvent,
   toLegacyMatch,
   toLegacyShuffle,
@@ -61,6 +75,73 @@ const num = (f: string, d: number) => Number(flag(f) ?? d);
 const TARGET_TOL_MS = 500;
 const CASTER_TOL_MS = 50;
 const PLACEHOLDER_YD = 100;
+/** how long after the cast its aura's landing on an ally names the target */
+export const RECIPIENT_MS = 500;
+/** …and before it: the landing can be logged ahead of its cast row (1 ms) */
+export const RECIPIENT_LEAD_MS = 100;
+const BUFF_LANDING = new Set<string>([
+  LogEvent.SPELL_AURA_APPLIED,
+  LogEvent.SPELL_AURA_REFRESH,
+]);
+
+/** a caster's BUFF landing on a friendly player other than itself */
+export interface IAllyLanding {
+  ms: number;
+  spellId: string;
+  destId: string;
+}
+
+/** caster id → its BUFF landings on friendly players other than itself,
+ * in time order (the units' own aura rows) */
+export function allyLandingsByCaster(
+  players: readonly Pick<ICombatUnit, "id" | "info" | "auraEvents">[],
+): Map<string, IAllyLanding[]> {
+  const team = new Map(players.map((u) => [u.id, String(u.info?.teamId)]));
+  const out = new Map<string, IAllyLanding[]>();
+  for (const u of players)
+    for (const a of u.auraEvents ?? []) {
+      if (a.destUnitId !== u.id || a.srcUnitId === u.id) continue;
+      if (a.auraType !== "BUFF" || !BUFF_LANDING.has(a.logLine?.event))
+        continue;
+      const src = team.get(a.srcUnitId);
+      if (src === undefined || src !== team.get(u.id)) continue;
+      const l = out.get(a.srcUnitId) ?? [];
+      l.push({
+        ms: a.logLine.timestamp,
+        spellId: String(a.spellId),
+        destId: u.id,
+      });
+      out.set(a.srcUnitId, l);
+    }
+  for (const l of out.values()) l.sort((x, y) => x.ms - y.ms);
+  return out;
+}
+
+/**
+ * The ally an enemy-row cast's buff landed on: `undefined` when the cast's
+ * aura landed on no other friendly player in the window, `null` when it
+ * landed on several (no reading).
+ */
+export function buffRecipientOf(
+  landings: readonly IAllyLanding[] | undefined,
+  spellId: string,
+  castMs: number,
+): string | null | undefined {
+  if (!landings?.length) return undefined;
+  const ids = new Set([spellId, ...effectAurasOfCast(spellId)]);
+  const to = new Set(
+    landings
+      .filter(
+        (l) =>
+          ids.has(l.spellId) &&
+          l.ms >= castMs - RECIPIENT_LEAD_MS &&
+          l.ms <= castMs + RECIPIENT_MS,
+      )
+      .map((l) => l.destId),
+  );
+  if (to.size === 0) return undefined;
+  return to.size === 1 ? [...to][0]! : null;
+}
 
 function sampleAt(u: any, ms: number, tol: number) {
   const s: any = binarySearchClosest(
@@ -97,6 +178,17 @@ async function main(): Promise<void> {
 
   type Agg = { dist: number[]; model: number[]; beyond: number };
   const agg = new Map<string, Agg>();
+  /** enemy-row casts with no recipient shown, held until the run says
+   * whether their spell is an ally buff */
+  const unresolved = new Map<string, { dist: number; model: number }[]>();
+  /** spells whose aura landed on an ally (T298) */
+  const allyBuffSpells = new Set<string>();
+  /** per spell: casts measured to the recipient instead of the row's
+   * enemy / other ally, and casts with several recipients (no reading) */
+  const redirected = new Map<string, number>();
+  const ambiguous = new Map<string, number>();
+  const bump = (m: Map<string, number>, k: string) =>
+    m.set(k, (m.get(k) ?? 0) + 1);
   const names = new Map<string, string>();
   let casts = 0;
   let scanned = 0;
@@ -127,33 +219,82 @@ async function main(): Promise<void> {
         (u: any) => u.info,
       );
       const byId = new Map(players.map((u) => [u.id, u]));
+      const landings = allyLandingsByCaster(players);
       for (const caster of players) {
         const spec = specToString(caster.spec);
         for (const c of (caster.spellCastEvents ?? []) as any[]) {
           if (c.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
-          const target = byId.get(c.destUnitId);
-          if (!target || target.id === caster.id) continue;
+          const dest = byId.get(c.destUnitId);
+          if (!dest || dest.id === caster.id) continue;
           const spellId = String(c.spellId);
           const model = spellRangeForCaster(caster, spellId);
           if (model === null) continue;
+          // an ally buff is measured to the ally it landed on (T298)
+          const enemyRow =
+            String(dest.info?.teamId) !== String(caster.info?.teamId);
+          const recipient = enemyRow
+            ? buffRecipientOf(
+                landings.get(caster.id),
+                spellId,
+                c.logLine.timestamp,
+              )
+            : undefined;
+          if (recipient === null) {
+            allyBuffSpells.add(spellId);
+            bump(ambiguous, spellId);
+            continue;
+          }
+          if (recipient !== undefined) {
+            allyBuffSpells.add(spellId);
+            bump(redirected, spellId);
+          }
+          const target = recipient ? byId.get(recipient)! : dest;
           const a = sampleAt(caster, c.logLine.timestamp, CASTER_TOL_MS);
           const b = sampleAt(target, c.logLine.timestamp, TARGET_TOL_MS);
           if (!a || !b) continue;
           const dist = Math.hypot(a.x - b.x, a.y - b.y);
           const key = `${spellId}\u0000${spec}`;
+          if (!names.has(spellId))
+            names.set(spellId, getEnglishSpellName(spellId, c.spellName));
+          if (enemyRow && !recipient) {
+            unresolved.set(key, [
+              ...(unresolved.get(key) ?? []),
+              { dist, model },
+            ]);
+            continue;
+          }
           const g = agg.get(key) ?? { dist: [], model: [], beyond: 0 };
           g.dist.push(dist);
           g.model.push(model);
           if (model < PLACEHOLDER_YD && dist > model + slack) g.beyond++;
           agg.set(key, g);
-          if (!names.has(spellId))
-            names.set(spellId, getEnglishSpellName(spellId, c.spellName));
           casts++;
         }
       }
     }
     if (scanned % 100 === 0)
       console.error(`… ${scanned} files, ${casts} casts, ${agg.size} keys`);
+  }
+
+  // an enemy-row cast counts unless its spell is an ally buff (T298)
+  const droppedUnresolved = new Map<string, number>();
+  for (const [key, list] of unresolved) {
+    const spellId = key.split("\u0000")[0]!;
+    if (allyBuffSpells.has(spellId)) {
+      droppedUnresolved.set(
+        spellId,
+        (droppedUnresolved.get(spellId) ?? 0) + list.length,
+      );
+      continue;
+    }
+    const g = agg.get(key) ?? { dist: [], model: [], beyond: 0 };
+    for (const { dist, model } of list) {
+      g.dist.push(dist);
+      g.model.push(model);
+      if (model < PLACEHOLDER_YD && dist > model + slack) g.beyond++;
+      casts++;
+    }
+    agg.set(key, g);
   }
 
   type Row = {
@@ -205,6 +346,22 @@ async function main(): Promise<void> {
   console.log(
     `files ${scanned}/${files.length}, targeted casts measured ${casts}, spell×spec keys ${agg.size}, reported (n ≥ ${minN}) ${rows.length}`,
   );
+  const allyRows = [...allyBuffSpells]
+    .map((id) => ({
+      id,
+      redirected: redirected.get(id) ?? 0,
+      ambiguous: ambiguous.get(id) ?? 0,
+      dropped: droppedUnresolved.get(id) ?? 0,
+    }))
+    .filter((r) => r.redirected || r.ambiguous || r.dropped)
+    .sort((x, y) => y.redirected + y.dropped - (x.redirected + x.dropped));
+  console.log(
+    `\n== ALLY BUFF (measured to the recipient; T298): ${allyRows.length} spells with a moved, ambiguous or dropped cast`,
+  );
+  for (const r of allyRows)
+    console.log(
+      `${r.id.padEnd(8)} ${(names.get(r.id) ?? r.id).slice(0, 26).padEnd(26)} to recipient instead of row ${r.redirected}, several recipients ${r.ambiguous}, enemy row without recipient dropped ${r.dropped}`,
+    );
   for (const f of ["SHORT", "PLACEHOLDER", "LONG"]) {
     const hit = rows.filter((r) => r.flags.includes(f));
     console.log(`\n== ${f}: ${hit.length}`);
@@ -218,7 +375,8 @@ async function main(): Promise<void> {
   if (out) writeFileSync(out, JSON.stringify({ slack, rows }, null, 1));
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (process.argv[1]?.endsWith("spellRangeGroundTruth.ts"))
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
