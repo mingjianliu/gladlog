@@ -304,3 +304,43 @@ describe("A4 — killWindowAcquittal keeps the press-only qualification beside a
     expect(killWindowAcquittal(facts({}))).toBe("no offensive CD was ready");
   });
 });
+
+// codex 85-tk-L4-T255-1d #4 (73296efc r4 timings): a press's own effect the
+// active reader leaves to the cast's own-id aura starts no burst — the log
+// re-listing Kingsbane's 394095 after 385627 ended does not excuse a Barkskin
+describe("T255: a shadowed re-listing of a press's own effect is no burst starting", () => {
+  const BARKSKIN = "22812";
+  const own = (event: LogEvent, spellId: string, s: number) => ({
+    ...makeAuraEvent(event, spellId, at(s), "enemy-1", "enemy-1", "BUFF"),
+    auraType: "BUFF" as const,
+  });
+  it("Barkskin 0.3 s after Kingsbane ended stays a panic press", () => {
+    const druid = makeUnit("druid-1", {
+      name: "Druid",
+      spec: CombatUnitSpec.Druid_Balance,
+      spellCastEvents: [
+        makeSpellCastEvent(BARKSKIN, at(36.5), "druid-1", "Druid", "druid-1"),
+      ] as never,
+      damageIn: [],
+    });
+    const rogue = makeUnit("enemy-1", {
+      reaction: CombatUnitReaction.Hostile,
+      spec: CombatUnitSpec.Rogue_Assassination,
+      auraEvents: [
+        own(LogEvent.SPELL_AURA_APPLIED, "385627", 25),
+        own(LogEvent.SPELL_AURA_APPLIED, "394095", 25.4),
+        own(LogEvent.SPELL_AURA_REMOVED, "385627", 36.183),
+        own(LogEvent.SPELL_AURA_APPLIED, "394095", 36.737),
+        own(LogEvent.SPELL_AURA_REMOVED, "394095", 42),
+      ] as never,
+      spellCastEvents: [
+        makeSpellCastEvent("385627", at(25), "enemy-1", "Rogue", "druid-1"),
+      ] as never,
+    });
+    const result = detectPanicDefensives([druid], [rogue], {
+      startTime: T0,
+      endTime: at(120),
+    });
+    expect(result.map((r) => r.spellId)).toEqual([BARKSKIN]);
+  });
+});

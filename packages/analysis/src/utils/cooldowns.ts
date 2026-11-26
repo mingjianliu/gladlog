@@ -9248,6 +9248,14 @@ function offensiveAuraRowSplit(unit: ICombatUnit): {
     if (!spellId || cdId === undefined) continue;
     if (notTheEnd.has(aura)) continue;
     if (OFFENSIVE_AURA_EVIDENCE.has(spellId)) continue;
+    // a DEBUFF a unit put on itself is its own cast reflected back (a Spell
+    // Reflection), never its cooldown running on it: neither an offensive
+    // span here nor the own-id run that shadows an effect (codex
+    // 85-tk-L4-T255-1d #1, be070452 r3: The Hunt's 370969 reflected onto
+    // the demon hunter kept `[friendly offensive CD active]` on a Dark Pact
+    // 2.4 s after 370965 ended; 5443c00c r1: the reflected Execution
+    // Sentence 343527 on the paladin)
+    if (aura.auraType === "DEBUFF" && aura.srcUnitId === unit.id) continue;
     all.push({ aura, spellId, cdId, casterSpec });
   }
   // T255 (ruling R108, user 2026-11-22: Kingsbane's stacking buff 394095
@@ -9645,8 +9653,16 @@ function offensiveThreatStartedAfter(
   const windowEnd = castMs + windowMs;
 
   for (const enemy of enemies) {
+    // a press's own effect the active reader leaves to the cast's own-id aura
+    // starts nothing (`shadowedOwnEffectAuraRows`; codex 85-tk-L4-T255-1d #4:
+    // Kingsbane's 394095 listed again at 36.7 s, after 385627 ended at 36.2 s
+    // in 73296efc r4, read as a new offensive start)
+    const shadowed = new Set(
+      shadowedOwnEffectAuraRows(enemy).map((r) => r.aura),
+    );
     for (const aura of enemy.auraEvents) {
       if (aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
+      if (shadowed.has(aura)) continue;
       if (
         !aura.spellId ||
         offensiveCdOfAura(

@@ -39,19 +39,20 @@
  *    cooldown and aura id — which casts the rule fires for.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { analyzePlayerCCAndTrinket } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   friendlyOffensiveCdActiveAt,
+  offensiveCdOfAura,
   shadowedOwnEffectAuraRows,
 } from "@gladlog/analysis/src/utils/cooldowns";
-import {
-  auraOffensiveOccurrences,
-  NO_PRESS_SUFFIX,
-} from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
-import { analyzePlayerCCAndTrinket } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   enemyDefensiveEvents,
   immunityPressesWithoutAura,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
+import {
+  auraOffensiveOccurrences,
+  NO_PRESS_SUFFIX,
+} from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
@@ -69,6 +70,7 @@ export const CHECKS = [
   "pressOwnEffectNoPress",
   "offensiveTagNoCooldownUp",
   "shadowedOwnEffectAura",
+  "selfDebuffOffensive",
 ] as const;
 const TAG = "[friendly offensive CD active]";
 /** 1 = m:ss, 2 = the pid of the unit the line is about, when it leads */
@@ -121,6 +123,7 @@ export function run(ctx: IRoundCtx): void {
   const enemies = ctx.players.filter((p: any) => p.reaction === other);
   const friendlyIds = new Set<string>(friends.map((f: any) => f.id));
   const round = { startTime: ctx.start, endTime: ctx.end };
+  const seenKeys = new Map<string, number>();
   for (const raw of ctx.lines) {
     const line = raw.trim();
     if (!line.includes(TAG)) continue;
@@ -156,10 +159,15 @@ export function run(ctx: IRoundCtx): void {
               (u) => u.ownerId && oppIds.has(u.ownerId),
             ),
           );
-          for (const t of summary.trinketUseTimes)
-            if (inSecond(t)) resolved.push(msOf(t));
+          // the press the line names: the trinket's, or the break
+          // ability's (codex 85-tk-L4-T255-1d #3, 1dda8246 r4: a Medallion
+          // and a Blink in one second)
+          if (line.includes(" used PvP trinket"))
+            for (const t of summary.trinketUseTimes)
+              if (inSecond(t)) resolved.push(msOf(t));
           for (const b of summary.breakAbilityUses ?? [])
-            if (inSecond(b.atSeconds)) resolved.push(msOf(b.atSeconds));
+            if (inSecond(b.atSeconds) && line.includes(` used ${b.name}`))
+              resolved.push(msOf(b.atSeconds));
         } else if (/\[ENEMY (?:DEF|CD)\]/.test(line)) {
           const legacy: any = ctx.legacy;
           const team = (ctx.players as any[]).filter(
@@ -192,6 +200,18 @@ export function run(ctx: IRoundCtx): void {
         // an unresolved line falls back below
       }
     }
+    // two lines of one kind in one second (codex 85-tk-L4-T255-1d #3,
+    // b2219b52 r3: two Survival of the Fittest lines, events at 138.178 and
+    // 138.990 s): the k-th such line is the k-th event, in log order
+    resolved.sort((a, b) => a - b);
+    const sameKey = `${s}|${m[2] ?? ""}|${line
+      .replace(/^\S+\s+/, "")
+      .replace(/ \[friendly offensive CD active\].*$/, "")
+      .replace(/\(target at .*$/, "")}`;
+    const k = seenKeys.get(sameKey) ?? 0;
+    seenKeys.set(sameKey, k + 1);
+    if (resolved.length > 1 && k < resolved.length)
+      resolved.splice(0, resolved.length, resolved[k]!);
     const instants = resolved.length
       ? resolved
       : unit
@@ -218,6 +238,31 @@ export function run(ctx: IRoundCtx): void {
   }
 
   if (!ctx.firstOwnerOfRound) return;
+  // the self-sourced DEBUFF rows the active reader leaves out as a cast
+  // reflected back (codex 85-tk-L4-T255-1d #1): inventory, by aura id, out
+  // of the total — a real self-debuff cooldown would show here
+  for (const u of ctx.players) {
+    const ids = new Map<string, number>();
+    for (const a of (u.auraEvents ?? []) as any[])
+      if (
+        ev(a) === APPLIED &&
+        a.auraType === "DEBUFF" &&
+        a.srcUnitId === u.id &&
+        a.spellId &&
+        offensiveCdOfAura(String(a.spellId)) !== undefined
+      )
+        ids.set(String(a.spellId), (ids.get(String(a.spellId)) ?? 0) + 1);
+    for (const [id, n] of ids) {
+      ctx.bump("selfDebuffOffensive");
+      ctx.violate(
+        "selfDebuffOffensive",
+        `${getEnglishSpellName(offensiveCdOfAura(id)!, "")} ${offensiveCdOfAura(id)} ← ${id}`,
+        ctx.start,
+        `${u.id}|${id}`,
+        `${u.name}: ${n} self-applied DEBUFF ${id}`,
+      );
+    }
+  }
   for (const u of ctx.players) {
     const pairs = new Map<
       string,

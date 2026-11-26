@@ -206,6 +206,22 @@ describe("friendlyOffensiveCdActiveAt — [friendly offensive CD active] (fact7 
     const up = (sec: number) => hasOffensiveSpellActive(unit, at(sec), null);
     expect([up(85), up(90), up(97)]).toEqual([false, true, false]);
   });
+  // codex 85-tk-L4-T255-1d #1 (be070452 r3): The Hunt's 370969 reflected
+  // onto the demon hunter is his own cast coming back, not his cooldown
+  // running: the tag ends with the 370965 buff
+  it("a reflected effect debuff on its own caster is no offensive span (The Hunt 370969)", () => {
+    const unit = friendly({
+      spec: CombatUnitSpec.DemonHunter_Havoc,
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "370965", at(17.488), "f1", "f1", "BUFF"),
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "370969", at(17.6), "f1", "f1", "DEBUFF"),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "370965", at(17.939), "f1", "f1", "BUFF"),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "370969", at(23.6), "f1", "f1", "DEBUFF"),
+      ],
+      spellCastEvents: [makeSpellCastEvent("370965", at(17.488), "f1", "F", "e1", "E")],
+    });
+    expect([ask(unit, 17.7), ask(unit, 20.346)]).toEqual([true, false]);
+  });
   it("an own effect under another id with no same-id aura of the cast is still the span (Colossus Smash 208086)", () => {
     const unit = friendly({
       spec: CombatUnitSpec.Warrior_Arms,
