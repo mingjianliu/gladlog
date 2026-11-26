@@ -140,7 +140,10 @@ export function run(ctx: IRoundCtx): void {
       const spell =
         tag === "ENEMY TRINKET"
           ? / used (.+?)(?= out of | \(| \[|$)/.exec(line)?.[1]
-          : /\): ([^([]+?)(?= \(| \[|$)/.exec(line)?.[1];
+          : // a self-save and its external line share the spell (codex
+            // 85-tk-L4-T255-1f #4, c1dd6341 r1: Blessing of Sacrifice
+            // `→ 5(AWarrior)`)
+            /\): ([^([→]+?)(?= \(| \[| →|$)/.exec(line)?.[1];
       const key = `${m[1]}|${m[2] ?? ""}|${tag}|${spell ?? ""}`;
       const n = seen.get(key) ?? 0;
       seen.set(key, n + 1);
@@ -227,8 +230,9 @@ export function run(ctx: IRoundCtx): void {
     // two lines of one spell in one second (codex 85-tk-L4-T255-1d #3 /
     // 1e #5, b2219b52 r3: two Survival of the Fittest lines, events at
     // 138.178 and 138.990 s): the k-th such line, tagged or not, is the
-    // k-th event in the producer's order (`atSeconds`)
-    resolved.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    // k-th event in the producer's order (`atSeconds`, ties kept in event
+    // order — a stable sort; codex 85-tk-L4-T255-1f #5)
+    resolved.sort((a, b) => a[0] - b[0]);
     const k = ordinal.get(i) ?? 0;
     const picked =
       resolved.length > 1 && k < resolved.length
