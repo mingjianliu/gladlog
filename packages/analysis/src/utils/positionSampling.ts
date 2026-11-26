@@ -70,6 +70,30 @@ export function ccDistanceClaimWindowS(renderedSecond: number): {
  */
 export const INTERP_MAX_GAP_MS = 1_500;
 
+/**
+ * The widest span between two position samples that a guarded position read
+ * draws a straight line across (milliseconds; twice `INTERP_MAX_GAP_MS`, so
+ * every instant of such a span lies within the guard of a sample). Across a
+ * wider span the unit logged nothing — idle, stealthed, or held in a control
+ * — and the line is made up even near its edges, so a guarded read takes the
+ * nearer sample instead (T280, 12.1.5 audit 16-6cc00636 D2: a rogue's Sap
+ * read 1.2 s before the end of a 7.2 s stealth span, interpolated, printed
+ * "33.7yd from caster"). Fixed, not a multiple of each reader's own guard,
+ * so the value at an instant is the same under every guard and a looser
+ * guard reads every instant a stricter one does, at the same point.
+ */
+export const MAX_INTERPOLATION_SPAN_MS = 2 * INTERP_MAX_GAP_MS;
+
+/**
+ * How old a position sample may be and still be the reading at an instant
+ * (milliseconds) — the log's row lag, not movement. A distance that only a
+ * staler sample gives cannot stand against a reach (T280, codex
+ * 85-tk-L3-T280-1b: the landings whose nearer sample was 11–54 ms old are
+ * readings at the landing; a Sap read on a sample 1.2 s or 1.3 s away
+ * printed 19.7 / 41.6 yd, and no walking allowance tells those apart).
+ */
+export const HELD_SAMPLE_FRESH_MS = 100;
+
 // ---------------------------------------------------------------------------
 // The two upper bounds on CC distance — these are two facts, not one
 // ---------------------------------------------------------------------------

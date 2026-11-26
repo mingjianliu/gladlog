@@ -1,7 +1,11 @@
 import { ICombatUnit } from "@gladlog/parser-compat";
 
 import { ArenaObstacle, arenaObstacles } from "../data/arenaGeometry";
-import { LOS_SWEEP_GAP_MS, LOS_SWEEP_SLACK_S } from "./positionSampling";
+import {
+  LOS_SWEEP_GAP_MS,
+  LOS_SWEEP_SLACK_S,
+  MAX_INTERPOLATION_SPAN_MS,
+} from "./positionSampling";
 
 // ---------------------------------------------------------------------------
 // Position interpolation
@@ -136,6 +140,41 @@ export function positionSampleSpanMs(
         : next.timestamp - curr.timestamp;
   }
   return null;
+}
+
+/**
+ * How old the sample is that a guarded position read at the instant takes
+ * across a span of the log with no position between (over
+ * `MAX_INTERPOLATION_SPAN_MS`): the time to the nearer of the two samples —
+ * a spot the unit held that long before or after, not one it was seen at
+ * then. 0 where the read is on a sample or a straight line across a shorter
+ * span, and outside the unit's samples (T280). The bracket is the one
+ * `getUnitPositionAtTime` reads.
+ */
+export function longSpanSampleAgeMs(
+  unit: ICombatUnit,
+  timestampMs: number,
+): number {
+  const actions = unit.advancedActions;
+  if (
+    actions.length === 0 ||
+    !(timestampMs >= actions[0].timestamp) ||
+    timestampMs >= actions[actions.length - 1].timestamp
+  )
+    return 0;
+  // the bracket `getUnitPositionAtTime` reads (codex 85-tk-L3-T280-1b #3)
+  const start = isTimeOrdered(actions)
+    ? firstSampleAfter(actions, timestampMs) - 1
+    : 0;
+  for (let i = Math.max(start, 0); i < actions.length - 1; i++) {
+    const curr = actions[i];
+    const next = actions[i + 1];
+    if (curr.timestamp <= timestampMs && next.timestamp > timestampMs)
+      return next.timestamp - curr.timestamp > MAX_INTERPOLATION_SPAN_MS
+        ? Math.min(timestampMs - curr.timestamp, next.timestamp - timestampMs)
+        : 0;
+  }
+  return 0;
 }
 
 /**
