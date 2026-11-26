@@ -255,10 +255,12 @@ export function isAttackerSideAbsorb(a: { spellId?: string | null }): boolean {
  *    `their top target`, KILL ATTEMPTS `team focus P%` and the target
  *    ranking, the healer-offence holder damage. `during it`'s `P% of their
  *    enemy-player damage` (`externalDamage.ts`) keeps its own signed
- *    `deferred`, the same reading. Not moved by the ruling, and still
- *    leaving the row out (`isDeferralDamageRow`): offensive waste's 5 %
- *    share (`getHighValueSpellIds`, fact7 D53) and the trainer's top target
- *    (`positionAnalysis`). (22-3-229: a warrior swinging at the
+ *    `deferred`, the same reading. The enemy melee's top target
+ *    (`positionAnalysis`, `healerWasTopTarget`) reads the same, on its
+ *    `amount` field. Not moved (user ruling
+ *    2026-11-26, scope): offensive waste's 5 % share
+ *    (`getHighValueSpellIds`, fact7 D53) keeps leaving the row out
+ *    (`isDeferralDamageRow`). (22-3-229: a warrior swinging at the
  *    team's focus with the enemy priest's Mindgames on him was called
  *    off-target once his eaten swings stopped counting.)
  *
