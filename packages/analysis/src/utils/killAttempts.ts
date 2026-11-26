@@ -137,9 +137,9 @@ import {
   wallTableIdOfAura,
 } from "./enemyDefensives";
 import {
+  damageSentAmount,
   documentRecordsAttackSpell,
   incomingPressureBySchool,
-  isDamageSentRow,
   isDamageTakenRow,
 } from "./incomingPressure";
 import {
@@ -857,7 +857,9 @@ export function extractKillAttempts(
 
       // 3) Team damage inside the span (target + all enemies, one pass).
       // `teamDamageToTarget` is what the target TOOK (`isDamageTakenRow`);
-      // the focus share is of what the team SENT (`isDamageSentRow`) — R87
+      // the focus share is of what the team SENT (`damageSentAmount`) — R87,
+      // user ruling 2026-11-26 (T283): a deferral shield's row is sent
+      // damage, and none the target took yet
       let teamDamageToTarget = 0;
       let teamSentToTarget = 0;
       let teamDamageTotal = 0;
@@ -867,14 +869,12 @@ export function extractKillAttempts(
           const ts = d.logLine.timestamp;
           if (ts < spanFromMs || ts > spanToMs) continue;
           if (!enemyIds.has(d.destUnitId)) continue;
-          // a deferral shield's SPELL_ABSORBED row only delayed the hit: it
-          // is counted when it lands (FT-T02b)
-          if (!isDamageSentRow(d)) continue;
-          const amount = Math.abs(d.effectiveAmount);
-          teamDamageTotal += amount;
+          const sent = damageSentAmount(d);
+          teamDamageTotal += sent;
           if (d.destUnitId !== target.id) continue;
-          teamSentToTarget += amount;
-          if (isDamageTakenRow(d)) teamDamageToTarget += amount;
+          teamSentToTarget += sent;
+          if (isDamageTakenRow(d))
+            teamDamageToTarget += Math.abs(d.effectiveAmount);
         }
       }
       // CC without real damage behind it is peel/setup, not a kill attempt —
@@ -1206,7 +1206,7 @@ export function extractKillAttempts(
       fromMs: number,
       toMs: number,
     ): {
-      /** what the team SENT each enemy (`isDamageSentRow`): the ranking
+      /** what the team SENT each enemy (`damageSentAmount`): the ranking
        * and the focus share */
       byEnemy: Map<string, number>;
       /** what each enemy TOOK (`isDamageTakenRow`): the M figure, the floor */
@@ -1221,16 +1221,16 @@ export function extractKillAttempts(
           const ts = d.logLine.timestamp;
           if (ts < fromMs || ts > toMs) continue;
           if (!enemyIds.has(d.destUnitId)) continue;
-          // the burst floor's measure, as the bracket sum above reads it: a
-          // deferral shield's row is no damage yet (codex 20-F16-08 #1)
-          if (!isDamageSentRow(d)) continue;
-          const amount = Math.abs(d.effectiveAmount);
-          total += amount;
-          byEnemy.set(d.destUnitId, (byEnemy.get(d.destUnitId) ?? 0) + amount);
+          // a deferral shield's row is sent damage (user ruling 2026-11-26,
+          // T283) and none the enemy took yet: the floor reads `takenByEnemy`
+          const sent = damageSentAmount(d);
+          total += sent;
+          byEnemy.set(d.destUnitId, (byEnemy.get(d.destUnitId) ?? 0) + sent);
           if (isDamageTakenRow(d))
             takenByEnemy.set(
               d.destUnitId,
-              (takenByEnemy.get(d.destUnitId) ?? 0) + amount,
+              (takenByEnemy.get(d.destUnitId) ?? 0) +
+                Math.abs(d.effectiveAmount),
             );
         }
       }
@@ -1424,12 +1424,11 @@ export function extractKillAttempts(
       for (const d of f.damageOut) {
         const ts = d.logLine.timestamp;
         if (ts < fromMs || ts > toMs || !enemyIds.has(d.destUnitId)) continue;
-        if (!isDamageSentRow(d)) continue;
-        const amount = Math.abs(d.effectiveAmount);
-        total += amount;
+        const sent = damageSentAmount(d);
+        total += sent;
         if (d.destUnitId !== a.targetUnitId) continue;
-        sentOnTarget += amount;
-        if (isDamageTakenRow(d)) onTarget += amount;
+        sentOnTarget += sent;
+        if (isDamageTakenRow(d)) onTarget += Math.abs(d.effectiveAmount);
       }
     return { onTarget, sentOnTarget, total };
   };

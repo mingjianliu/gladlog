@@ -1,0 +1,81 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the legacy damageOut rows */
+/**
+ * scan5/t283.ts — ticket T283, user ruling 2026-11-26: a deferral shield's
+ * absorb row (`DEFERRAL_SHIELD_DAMAGE_IDS`: Stagger, Time Dilation, Fel
+ * Armor, Stretch Time, Refractive Images) is damage the attacker SENT, with
+ * its sign (`damageSentAmount`), and none the target took yet
+ * (`isDamageTakenRow`). The part that lands later is the holder's own tick.
+ *
+ *  - `deferredTickSent`: a row of a player's `damageOut` under a deferred
+ *    tick id (`isDeferredTickId`) whose target is on the other side — a tick
+ *    an attacker-side sum would count beside the absorb row it repays (a
+ *    double count). 0: the log writes the tick with the holder as its
+ *    source and target. Counted: every deferred tick row in a `damageOut`.
+ *  - `deferralRowsSent`: inventory, never a failure — per round and shield,
+ *    the deferral rows players put on the other side (rows, signed sum,
+ *    negative rows). Kind = the shield.
+ */
+import {
+  damageSentAmount,
+  DEFERRAL_SHIELD_DAMAGE_IDS,
+  isDeferralDamageRow,
+  isDeferredTickId,
+} from "@gladlog/analysis/src/utils/incomingPressure";
+
+import { type IRoundCtx, nameOf } from "./ctx";
+
+export const CHECKS = ["deferredTickSent", "deferralRowsSent"] as const;
+
+export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
+  Object.keys(DEFERRAL_SHIELD_DAMAGE_IDS).map(
+    (id) => `deferralRowsSent|${nameOf(id, id)}`,
+  ),
+);
+
+export function run(ctx: IRoundCtx): void {
+  if (!ctx.firstOwnerOfRound) return;
+  const sideOf = new Map<string, unknown>(
+    ctx.players.map((p: any) => [p.id, p.reaction]),
+  );
+  const sent = new Map<string, { rows: number; sum: number; neg: number }>();
+  const firstAt = new Map<string, number>();
+  for (const p of ctx.players as any[]) {
+    for (const d of (p.damageOut ?? []) as any[]) {
+      const destSide = sideOf.get(d.destUnitId);
+      const across = destSide !== undefined && destSide !== p.reaction;
+      if (isDeferredTickId(d.spellId)) {
+        ctx.bump("deferredTickSent");
+        if (across)
+          ctx.violate(
+            "deferredTickSent",
+            nameOf(d.spellId, String(d.spellId)),
+            d.logLine.timestamp,
+            `${p.name}#${d.destUnitId}#${d.logLine.timestamp}`,
+            `a ${d.spellId} tick from ${p.name} on the other side`,
+          );
+        continue;
+      }
+      if (!across || !isDeferralDamageRow(d)) continue;
+      const k = String(d.spellId);
+      const s = sent.get(k) ?? { rows: 0, sum: 0, neg: 0 };
+      s.rows++;
+      s.sum += damageSentAmount({
+        ...d,
+        effectiveAmount: d.effectiveAmount ?? 0,
+      });
+      if ((d.effectiveAmount ?? 0) < 0) s.neg++;
+      sent.set(k, s);
+      if (!firstAt.has(k)) firstAt.set(k, d.logLine.timestamp);
+    }
+  }
+  for (const [k, s] of sent) {
+    ctx.bump("deferralRowsSent");
+    ctx.violate(
+      "deferralRowsSent",
+      nameOf(k, k),
+      firstAt.get(k)!,
+      `${k}#round`,
+      `${s.rows} rows, ${Math.round(s.sum)} signed, ${s.neg} negative`,
+    );
+  }
+}

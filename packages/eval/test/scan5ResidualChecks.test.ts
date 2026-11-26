@@ -46,6 +46,7 @@ import {
   OUT_OF_TOTAL as T05_OUT_OF_TOTAL,
   run as runT05,
 } from "../scripts/scan5/t05";
+import { run as runT283 } from "../scripts/scan5/t283";
 
 // fact7 r1: six corpus checks that kept firing after their 15-round fixes hit 0.
 // Each `reads` case is a shape the raw log proved right while the check flagged
@@ -1121,18 +1122,26 @@ describe("killFocusOverSpan", () => {
     ).toEqual([]);
   });
 
-  it("a deferral shield's row is no damage yet (5c48e842 1:09, Stretch Time)", () => {
+  it("a deferral shield's row is sent damage, with its sign (user ruling 2026-11-26, T283; before it 5c48e842 1:09, Stretch Time, left it out)", () => {
     const held = rowOf(LogEvent.SPELL_ABSORBED, 114_600, {
       destUnitId: "Target",
       effectiveAmount: 400,
       spellId: "410355",
     });
+    // 490 of 520 sent, the held 400 in
+    expect(
+      of(
+        scan(runKillAttemptFacts, team([...rows, held]), [line(94)]),
+        "killFocusOverSpan",
+      ),
+    ).toEqual([]);
+    // the old reading, without the held part, is now the wrong figure
     expect(
       of(
         scan(runKillAttemptFacts, team([...rows, held]), [line(75)]),
         "killFocusOverSpan",
-      ),
-    ).toEqual([]);
+      ).length,
+    ).toBe(1);
   });
 
   it("flags a figure no span of those seconds reaches (D67)", () => {
@@ -3582,5 +3591,49 @@ describe("unusedPressedBeforeRoundEnd — a press up before the round's end (T05
         "unusedPressedBeforeRoundEnd",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("t283 deferredTickSent / deferralRowsSent (user ruling 2026-11-26)", () => {
+  const run = (ctx: any) => runT283({ ...ctx, firstOwnerOfRound: true });
+  const held = (ms: number, amount: number, spellId = "115069") =>
+    rowOf(LogEvent.SPELL_ABSORBED, ms, {
+      destUnitId: "Monk",
+      spellId,
+      effectiveAmount: amount,
+    });
+  const tick = (ms: number, dest: string) =>
+    rowOf(LogEvent.SPELL_PERIODIC_DAMAGE, ms, {
+      destUnitId: dest,
+      spellId: "124255",
+      effectiveAmount: -500,
+    });
+  it("the holder's own tick is no attacker's row; the held rows are inventoried with their sign", () => {
+    const players = [
+      unit("Owner", "1", 1, {
+        info: {},
+        damageOut: [held(1_000, 4_000), held(2_000, -1_000, "386124")],
+      }),
+      unit("Monk", "2", 2, {
+        info: {},
+        damageOut: [tick(1_500, "Monk")],
+      }),
+    ];
+    const seen = scan(run, players, []);
+    expect(of(seen, "deferredTickSent")).toEqual([]);
+    expect(of(seen, "deferralRowsSent").sort()).toEqual([
+      "1 rows, -1000 signed, 1 negative",
+      "1 rows, 4000 signed, 0 negative",
+    ]);
+  });
+  it("flags a deferred tick in an attacker's rows", () => {
+    const players = [
+      unit("Owner", "1", 1, {
+        info: {},
+        damageOut: [tick(1_500, "Monk")],
+      }),
+      unit("Monk", "2", 2, { info: {} }),
+    ];
+    expect(of(scan(run, players, []), "deferredTickSent")).toHaveLength(1);
   });
 });

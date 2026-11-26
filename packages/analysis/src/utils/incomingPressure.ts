@@ -176,12 +176,12 @@ export function isDeferralAbsorb(a: { spellId?: string | null }): boolean {
 
 /**
  * A row of an attacker's `damageOut` that is a deferral shield's own absorb
- * row: the hit counts when it lands, not here, and a Fel Armor correction is
- * negative, so summed by magnitude it counted twice over. The one test of
- * every reader that sums what an attacker dealt (`burstLedger`,
- * `killAttempts`, `healerOffenseAnalysis`, `positionAnalysis`; fact7 D22,
- * d2e6e70b: `their top target in it: 1.29M` for 1,278,729 plus 8,476 of Fel
- * Armor rows).
+ * row: the hit it held back. What the TARGET took leaves it out — the hit
+ * counts there when it lands, as the holder's own tick (`isDamageTakenRow`);
+ * what the attacker SENT keeps it, with its sign (`damageSentAmount`: a Fel
+ * Armor correction is negative, and summed by magnitude it counted twice
+ * over — fact7 D22, d2e6e70b: `their top target in it: 1.29M` for 1,278,729
+ * plus 8,476 of Fel Armor rows).
  */
 export function isDeferralDamageRow(d: {
   spellId?: string | null;
@@ -231,28 +231,36 @@ export function isAttackerSideAbsorb(a: { spellId?: string | null }): boolean {
 
 /**
  * The two readings of a row of an attacker's `damageOut` (pipeline T160,
- * user ruling R87, 2026-11-19 — split by what the sentence states). Both
- * leave out a deferral shield's own absorb row (`isDeferralDamageRow`: the
- * hit counts when it lands); they differ on an absorb that sat on the
- * ATTACKER (`isAttackerSideAbsorb`):
+ * user ruling R87, 2026-11-19 — split by what the sentence states; user
+ * ruling 2026-11-26, pipeline T283 — a deferral shield's absorb row):
  *
  *  - `isDamageTakenRow` — what the row's target TOOK: health lost or eaten
  *    by the target's own shields. An absorb on the attacker is left out —
- *    the hit never reached the target. Read by the sentences that state
- *    damage on a unit: a kill window's team burst, the burst ledger's `your
- *    damage X (Y of it absorbed)`, the M figures of KILL ATTEMPTS (the 30k
- *    floor with them), and on the incoming side `incomingPressureEvents`,
+ *    the hit never reached the target — and so is a deferral shield's own
+ *    absorb row (`isDeferralDamageRow`: the hit counts when it lands, as the
+ *    holder's tick). Read by the sentences that state damage on a unit: a
+ *    kill window's team burst, the burst ledger's `your damage X (Y of it
+ *    absorbed)`, the M figures of KILL ATTEMPTS (the 30k floor with them),
+ *    and on the incoming side `incomingPressureEvents`,
  *    `incomingPressureBySchool`, the top-source labels,
  *    `absorbContributionsInWindow`, the `[ENEMY DEF]` dealt sum.
- *  - `isDamageSentRow` — where the attacker SENT its damage: every hit it
- *    aimed, one eaten on its own side included. Read by the sentences that
- *    state focus: the ledger's `Off-target` share and its
- *    `followedTeamFocus`, an ally cooldown's `their top target`, KILL
- *    ATTEMPTS `team focus P%` and the target ranking, `during it`'s `P% of
- *    their enemy-player damage`, the healer-offence holder damage, offensive
- *    waste. (22-3-229: a warrior swinging at the team's focus with the enemy
- *    priest's Mindgames on him was called off-target once his eaten swings
- *    stopped counting.)
+ *  - `damageSentAmount` — where the attacker SENT its damage: every hit it
+ *    aimed, one eaten on its own side included, and the part a deferral
+ *    shield held back, with its sign. The tick that lands later is the
+ *    holder's own (its source is the holder), so leaving the absorb row out
+ *    lost that part of the attacker's damage for good (41243fd2: a team's
+ *    damage into a Brewmaster's Stagger; most of what Stagger holds never
+ *    lands at all). Read by the sentences that state focus: the ledger's
+ *    `Off-target` share and its `followedTeamFocus`, an ally cooldown's
+ *    `their top target`, KILL ATTEMPTS `team focus P%` and the target
+ *    ranking, the healer-offence holder damage. `during it`'s `P% of their
+ *    enemy-player damage` (`externalDamage.ts`) keeps its own signed
+ *    `deferred`, the same reading. Not moved by the ruling, and still
+ *    leaving the row out (`isDeferralDamageRow`): offensive waste's 5 %
+ *    share (`getHighValueSpellIds`, fact7 D53) and the trainer's top target
+ *    (`positionAnalysis`). (22-3-229: a warrior swinging at the
+ *    team's focus with the enemy priest's Mindgames on him was called
+ *    off-target once his eaten swings stopped counting.)
  *
  * No reader re-derives either: import the one its sentence needs.
  */
@@ -266,12 +274,18 @@ export function isDamageTakenRow(d: {
   );
 }
 
-/** See `isDamageTakenRow`. */
-export function isDamageSentRow(d: {
+/** What a row of an attacker's `damageOut` adds to the damage it SENT — see
+ * `isDamageTakenRow`: a deferral shield's absorb row with its sign (a Fel
+ * Armor correction is negative), every other row by magnitude (a landed hit
+ * is logged negative, an absorb positive). */
+export function damageSentAmount(d: {
   spellId?: string | null;
   logLine?: { event: string };
-}): boolean {
-  return !isDeferralDamageRow(d);
+  effectiveAmount: number;
+}): number {
+  return isDeferralDamageRow(d)
+    ? d.effectiveAmount
+    : Math.abs(d.effectiveAmount);
 }
 
 /** A deferral shield's delayed damage landing (or being eaten by a real

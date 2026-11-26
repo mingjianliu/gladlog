@@ -213,7 +213,7 @@ const absorbedOn = (
     .filter((r) => !REDISTRIBUTION_IDS.has(String(r.attackSpellId)))
     // what the unit TOOK leaves out an absorb that sat on the attacker; a
     // sum over given attackers is what THEY SENT and keeps it — the
-    // product's two readings (`isDamageTakenRow` / `isDamageSentRow`,
+    // product's two readings (`isDamageTakenRow` / `damageSentAmount`,
     // pipeline T160, user rulings R84, R87)
     .filter((r) => !!src || !isAttackerSideAbsorb(r))
     .reduce((n, r) => n + Math.abs(r.absorbedAmount ?? 0), 0);
@@ -597,9 +597,21 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
             ...opens.map((a) => [a, a + seconds * 1000] as const),
             [toB - seconds * 1000, toB] as const,
           ];
-      const cleanOf = (a: number, b: number): number =>
+      // the figure is what the ally SENT the target: landed, absorbed and
+      // the part a deferral shield held back, with its sign (user ruling
+      // 2026-11-26, T283; `damageSentAmount`). Two wrong readings of the
+      // deferral rows: by magnitude (fact7 D22, a Fel Armor correction
+      // counted twice) and left out (before the ruling)
+      const plainOf = (a: number, b: number): number =>
         landedOn(target, a, b + 1, src) + absorbedOn(target, a, b + 1, src);
-      if (spans.some(([a, b]) => fmtLedger(cleanOf(a, b)) === m[5])) continue;
+      const signedOf = (a: number, b: number): number =>
+        deferredOn(target, a, b + 1, src);
+      if (
+        spans.some(
+          ([a, b]) => fmtLedger(plainOf(a, b) + signedOf(a, b)) === m[5],
+        )
+      )
+        continue;
       const abs = (a: number, b: number): number =>
         ((target.absorbsIn ?? []) as any[])
           .filter(
@@ -611,15 +623,21 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
           )
           .reduce((n, r) => n + Math.abs(r.absorbedAmount ?? 0), 0);
       for (const [a, b] of spans) {
-        const clean = cleanOf(a, b);
+        const plain = plainOf(a, b);
         if (abs(a, b) < MIN_ABSORBED) continue;
-        if (fmtLedger(clean + abs(a, b)) !== m[5]) continue;
+        const kind =
+          fmtLedger(plain + abs(a, b)) === m[5]
+            ? "summedByMagnitude"
+            : fmtLedger(plain) === m[5]
+              ? "deferralLeftOut"
+              : undefined;
+        if (!kind) continue;
         ctx.violate(
           "allyOverlapDeferral",
-          "summedByMagnitude",
+          kind,
           a,
           `${ally.name}#${m[2]}#${burst[0]}`,
-          `printed ${(printed / 1e6).toFixed(2)}M = ${Math.round(clean)} + ${Math.round(abs(a, b))} deferral rows`,
+          `printed ${(printed / 1e6).toFixed(2)}M = ${Math.round(plain)} + ${kind === "summedByMagnitude" ? `${Math.round(abs(a, b))} deferral rows by magnitude` : `0 of ${Math.round(signedOf(a, b))} held back by a deferral shield`}`,
           line.trim().slice(0, 200),
         );
         break;

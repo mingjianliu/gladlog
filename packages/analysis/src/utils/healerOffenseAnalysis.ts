@@ -47,8 +47,8 @@ import {
   isInterruptUsable,
 } from "./enemyInterrupts";
 import {
+  damageSentAmount,
   isAttackerSideAbsorb,
-  isDamageSentRow,
   isDeferralAbsorb,
 } from "./incomingPressure";
 import {
@@ -300,16 +300,13 @@ export function computeSlackSegments(
         return t >= s.fromSeconds && t < s.toSeconds;
       };
       const ownerDamage = owner.damageOut
-        .filter(
-          (d) =>
-            inSeg(d.logLine.timestamp) &&
-            enemyIds.has(d.destUnitId) &&
-            isDamageSentRow(d),
-        )
+        .filter((d) => inSeg(d.logLine.timestamp) && enemyIds.has(d.destUnitId))
         // Damage events carry NEGATIVE effectiveAmount (absorbs positive);
         // max(0,·) counted absorbed-only damage — "your damage 0k" while
         // Starsurges landed (invariant sweep, raw-log verified 2026-07-16).
-        .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
+        // What was sent (`damageSentAmount`, a deferral shield's row with
+        // its sign — user ruling 2026-11-26, T283).
+        .reduce((sum, d) => sum + damageSentAmount(d), 0);
       const casts = owner.spellCastEvents.filter(
         (e) =>
           e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -441,16 +438,13 @@ export function computeContestedSegments(
         return t >= s.fromSeconds && t < s.toSeconds;
       };
       const ownerDamage = owner.damageOut
-        .filter(
-          (d) =>
-            inSeg(d.logLine.timestamp) &&
-            enemyIds.has(d.destUnitId) &&
-            isDamageSentRow(d),
-        )
+        .filter((d) => inSeg(d.logLine.timestamp) && enemyIds.has(d.destUnitId))
         // Damage events carry NEGATIVE effectiveAmount (absorbs positive);
         // max(0,·) counted absorbed-only damage — "your damage 0k" while
         // Starsurges landed (invariant sweep, raw-log verified 2026-07-16).
-        .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
+        // What was sent (`damageSentAmount`, a deferral shield's row with
+        // its sign — user ruling 2026-11-26, T283).
+        .reduce((sum, d) => sum + damageSentAmount(d), 0);
       const casts = owner.spellCastEvents.filter(
         (e) =>
           e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&

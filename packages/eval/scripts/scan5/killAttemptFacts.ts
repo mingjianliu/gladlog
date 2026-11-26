@@ -24,6 +24,7 @@ import {
   ENEMY_IMMUNITY_SAVE_AURAS,
 } from "@gladlog/analysis/src/data/spellIdLists";
 import { IMMUNITY_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { damageSentAmount } from "@gladlog/analysis/src/utils/incomingPressure";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
   isOffensiveSpell,
@@ -32,7 +33,6 @@ import {
 import { CombatUnitSpec } from "@gladlog/parser-compat";
 
 import {
-  ABSORBED,
   APPLIED,
   deathMs,
   ev,
@@ -42,7 +42,6 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
-import { DEFERRAL_SHIELDS } from "./damageBasis";
 
 export const CHECKS = [
   "killAnchorSkippedOpener",
@@ -297,15 +296,15 @@ function run1(ctx: IRoundCtx, line: string): void {
       (d) =>
         d.logLine.timestamp >= fromMs &&
         d.logLine.timestamp <= endTo &&
-        enemyIds.has(d.destUnitId) &&
-        // a deferral shield held the hit back: it counts when it lands, not
-        // here (FT-T02b; 5c48e842 1:09: 0.41M of Stretch Time rows, 50 % with
-        // them out, 62 % in)
-        !(ev(d) === ABSORBED && DEFERRAL_SHIELDS.has(String(d.spellId))),
+        enemyIds.has(d.destUnitId),
     )
+    // the share is of what the team SENT: the product's own reading, a
+    // deferral shield's row with its sign (user ruling 2026-11-26, T283 —
+    // before it, FT-T02b left the row out: 5c48e842 1:09, 0.41M of Stretch
+    // Time rows, 50 % with them out, 62 % in)
     .map((d) => ({
       t: d.logLine.timestamp as number,
-      v: Math.abs(d.effectiveAmount ?? 0),
+      v: damageSentAmount({ ...d, effectiveAmount: d.effectiveAmount ?? 0 }),
       on: d.destUnitId === target.id,
     }));
   const shareOver = (startMs: number, endMs: number) => {

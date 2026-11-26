@@ -50,7 +50,7 @@ import {
   immunityStopsSpellSchool,
   wallStopsEveryHit,
 } from "./enemyDefensives";
-import { isDamageSentRow, isDeferralAbsorb } from "./incomingPressure";
+import { isDeferralAbsorb, isDeferralDamageRow } from "./incomingPressure";
 import { isAutomaticCastRow } from "./pressRow";
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
@@ -276,7 +276,10 @@ export function getHighValueSpellIds(
   );
 
   for (const dmg of unit.damageOut) {
-    if (ownTeamIds.has(dmg.destUnitId) || !isDamageSentRow(dmg)) continue;
+    // a deferral shield's row stays out of the 5 % share (fact7 D53): the
+    // 2026-11-26 ruling (T283, `damageSentAmount`) moved the focus readers,
+    // not this one
+    if (ownTeamIds.has(dmg.destUnitId) || isDeferralDamageRow(dmg)) continue;
     // An absorbed hit is a row of its own in damageOut, keyed by the SHIELD's
     // spell id (convert.ts) — not a spell of this unit.
     const absorbed = (dmg.logLine?.event as string) === LogEvent.SPELL_ABSORBED;

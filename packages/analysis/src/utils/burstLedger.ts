@@ -73,8 +73,8 @@ import {
 import {
   absorbedHitSchoolMask,
   documentRecordsAttackSpell,
+  damageSentAmount,
   hitSchoolId,
-  isDamageSentRow,
   isDamageTakenRow,
   logSchoolMask,
 } from "./incomingPressure";
@@ -1717,10 +1717,10 @@ export function analyzeBurstLedgerUncached(
         for (const d of s.ally.damageOut ?? []) {
           const ts = d.logLine.timestamp;
           if (ts < oFromMs || ts > oToMs) continue;
-          if (!enemyById.has(d.destUnitId) || !isDamageSentRow(d)) continue;
+          if (!enemyById.has(d.destUnitId)) continue;
           byEnemy.set(
             d.destUnitId,
-            (byEnemy.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+            (byEnemy.get(d.destUnitId) ?? 0) + damageSentAmount(d),
           );
         }
         let topTarget: IBurstTargetDamage | null = null;
@@ -1849,10 +1849,10 @@ export function auditWindowTargeting(
     const damageMap = new Map<string, number>();
     for (const d of player.damageOut) {
       if (d.logLine.timestamp < fromMs || d.logLine.timestamp > toMs) continue;
-      if (!enemyById.has(d.destUnitId) || !isDamageSentRow(d)) continue;
+      if (!enemyById.has(d.destUnitId)) continue;
       damageMap.set(
         d.destUnitId,
-        (damageMap.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+        (damageMap.get(d.destUnitId) ?? 0) + damageSentAmount(d),
       );
     }
     const total = [...damageMap.values()].reduce((s, v) => s + v, 0);
@@ -1878,10 +1878,10 @@ export function auditWindowTargeting(
       for (const d of u.damageOut ?? []) {
         if (d.logLine.timestamp < fromMs || d.logLine.timestamp > toMs)
           continue;
-        if (!enemyById.has(d.destUnitId) || !isDamageSentRow(d)) continue;
+        if (!enemyById.has(d.destUnitId)) continue;
         teamDamage.set(
           d.destUnitId,
-          (teamDamage.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+          (teamDamage.get(d.destUnitId) ?? 0) + damageSentAmount(d),
         );
       }
     }
