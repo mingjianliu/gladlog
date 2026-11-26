@@ -14,6 +14,10 @@ import {
   type BuildMatchTimelineParams,
 } from "../src/context/matchTimeline";
 import { isDisarmPress } from "../src/utils/castMissRows";
+import {
+  findBrokenDisarm,
+  findBrokenRoot,
+} from "../src/utils/ccTrinketAnalysis";
 
 // Pipeline T252 (ruling R105, user 2026-11-22): our disarm on an enemy gets
 // the `[DISARM]` line a disarm on our team has, and a disarm press the log
@@ -94,6 +98,9 @@ function timelineOf(opts: {
   teammateCDs?: (mate: ICombatUnit) => unknown;
   disarms?: object[];
   trinketUseTimes?: number[];
+  /** a disarm summary of our owner's (the friendly [DISARM] / [TRINKET]) */
+  ownDisarms?: object[];
+  ownTrinketUseTimes?: number[];
 }): string[] {
   const owner = mkUnit("o", opts.owner);
   const mate = mkUnit("m", opts.mate);
@@ -104,7 +111,23 @@ function timelineOf(opts: {
     ownerCDs: (opts.ownerCDs ?? []) as never,
     teammateCDs: (opts.teammateCDs?.(mate) ?? []) as never,
     enemyCDTimeline: { players: [], alignedBurstWindows: [] },
-    ccTrinketSummaries: [],
+    ccTrinketSummaries: (opts.ownDisarms
+      ? [
+          {
+            playerName: NAME.o,
+            playerSpec: "Subtlety",
+            trinketType: "Gladiator",
+            trinketCooldownSeconds: 120,
+            ccInstances: [],
+            trinketUseTimes: opts.ownTrinketUseTimes ?? [],
+            missedTrinketWindows: [],
+            rootInstances: [],
+            disarmInstances: opts.ownDisarms,
+            interruptInstances: [],
+            ccAvoidedInstances: [],
+          },
+        ]
+      : []) as never,
     dispelSummary: {
       allyCleanse: [],
       ourPurges: [],
@@ -195,6 +218,31 @@ describe("T252: our disarm on an enemy", () => {
     ).toEqual([
       "0:10  [DISARM]   Enemy ← Dismantle (by Me) | still on them when the round ended, 1s in",
     ]);
+  });
+
+  it("T297: a disarm on our team the round ended on takes no tail, and the press names no disarm", () => {
+    const enemyDisarm = {
+      ...disarm({ durationSeconds: 1.3, stillOnAtRoundEnd: true }),
+      sourceName: NAME.e,
+      sourceId: "e",
+    };
+    const lines = timelineOf({
+      ownDisarms: [enemyDisarm],
+      ownTrinketUseTimes: [11.25],
+    });
+    expect(disarmLines(lines)).toEqual([
+      "0:10  [DISARM]   Me ← Dismantle (by Enemy) | still on them when the round ended, 1s in",
+    ]);
+    expect(lines.filter((l) => /^\d+:\d{2}\s+\[TRINKET\]/.test(l))).toEqual([
+      "0:11  [TRINKET]   Me used PvP trinket",
+    ]);
+    // the binder itself, and the root binder that shares it
+    expect(findBrokenDisarm([enemyDisarm as never], 0, 11_250)).toBeUndefined();
+    expect(findBrokenRoot([enemyDisarm as never], 0, 11_250)).toBeUndefined();
+    // the same window without the round's end is the press's
+    const { stillOnAtRoundEnd: _, ...open } = enemyDisarm;
+    void _;
+    expect(findBrokenDisarm([open as never], 0, 11_250)).toBe(open);
   });
 
   it("no disarm, no line and no legend", () => {

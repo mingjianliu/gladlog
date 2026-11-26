@@ -1603,31 +1603,42 @@ export function pressEndedSilence(
  * (the CC binder, same tolerances) over the disarm windows. A disarm has no
  * official end here, so the ranking is ended-at-the-press, then on-the-unit,
  * then the longer window. Also the `[DISARM]` line's trinket tail (cc-dr
- * F-DA1). */
+ * F-DA1), through `disarmsRemovedByPress`, on both sides.
+ *
+ * A disarm the round ended on (`stillOnAtRoundEnd`: its removal was logged
+ * after the round's end, or never) was not removed by any press, and is not
+ * bound (pipeline T297; the enemy side's codex 85-tk-L4-T252-1 #1: 605
+ * 1405c83e r1 2:54, a Disarm on at the deciding death 175.750 s, its
+ * removal and a Medallion both logged at 175.782 s, printed `trinket broke
+ * this disarm`). Its window ends at the round's end, so a press just after
+ * it fell inside the binder's after-removal allowance. The same for a root
+ * (`findBrokenRoot`). */
 export function findBrokenDisarm(
   instances: IRootInstance[],
   matchStartMs: number,
   castTsMs: number,
 ): IRootInstance | undefined {
-  const breakable = instances.map((d) => {
-    const applyMs = matchStartMs + Math.round(d.atSeconds * 1000);
-    // a disarm that lasted its official length ran out (codex 20-F16-02 #2:
-    // Dismantle 10–15 s then a Medallion at 15.001 read `out of Dismantle`);
-    // undiminished, so a DR-shortened one is still read as before. The
-    // length as it landed when the instance carries it (codex 20-F16-08 #2)
-    const official = d.fullDurationSeconds ?? ccFullDurationSeconds(d.spellId);
-    return {
-      d,
-      applyMs,
-      removeMs:
-        matchStartMs + Math.round((d.atSeconds + d.durationSeconds) * 1000),
-      ...(official !== undefined
-        ? { officialEndMs: applyMs + official * 1000 }
-        : {}),
-      ...(d.stillOnAtRoundEnd ? { noRemoved: true as const } : {}),
-      ...(d.endedByLoggedCause ? { endedByLoggedCause: true as const } : {}),
-    };
-  });
+  const breakable = instances
+    .filter((d) => !d.stillOnAtRoundEnd)
+    .map((d) => {
+      const applyMs = matchStartMs + Math.round(d.atSeconds * 1000);
+      // a disarm that lasted its official length ran out (codex 20-F16-02 #2:
+      // Dismantle 10–15 s then a Medallion at 15.001 read `out of Dismantle`);
+      // undiminished, so a DR-shortened one is still read as before. The
+      // length as it landed when the instance carries it (codex 20-F16-08 #2)
+      const official =
+        d.fullDurationSeconds ?? ccFullDurationSeconds(d.spellId);
+      return {
+        d,
+        applyMs,
+        removeMs:
+          matchStartMs + Math.round((d.atSeconds + d.durationSeconds) * 1000),
+        ...(official !== undefined
+          ? { officialEndMs: applyMs + official * 1000 }
+          : {}),
+        ...(d.endedByLoggedCause ? { endedByLoggedCause: true as const } : {}),
+      };
+    });
   return bindBreakToWindow(breakable, castTsMs)?.d;
 }
 

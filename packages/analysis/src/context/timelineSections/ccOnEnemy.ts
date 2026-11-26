@@ -309,20 +309,16 @@ export function emitCcOnEnemyEntries(
       // per disarm of the same predicate (`disarmsRemovedByPress`). A fact
       // line only: no DR tier, no control reading.
       for (const d of summary.disarmInstances ?? []) {
-        // a disarm the round ended on was not removed in the round: the
-        // press that follows the round's end takes no tail (605 1405c83e r1
-        // 2:54: Disarm on at the deciding death 175.750 s, its removal and
-        // the Medallion both logged at 175.782 s)
-        const brokeAt = d.stillOnAtRoundEnd
-          ? undefined
-          : summary.trinketUseTimes.find((t) =>
-              disarmsRemovedByPress(
-                summary.disarmInstances,
-                matchStartMs,
-                matchStartMs + Math.round(t * 1000),
-                summary.ccInstances,
-              ).includes(d),
-            );
+        // a disarm the round ended on takes no tail: the predicate itself
+        // leaves it out (`findBrokenDisarm`, T297; 605 1405c83e r1 2:54)
+        const brokeAt = summary.trinketUseTimes.find((t) =>
+          disarmsRemovedByPress(
+            summary.disarmInstances,
+            matchStartMs,
+            matchStartMs + Math.round(t * 1000),
+            summary.ccInstances,
+          ).includes(d),
+        );
         const tail =
           brokeAt !== undefined
             ? ` | ${DISARM_TRINKET_BROKE_HEAD} after ${(brokeAt - d.atSeconds).toFixed(0)}s (cut short — it had not expired)`
