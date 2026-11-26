@@ -1472,13 +1472,20 @@ export const GUARDIAN_ANGEL_LOGGED_EXPIRY_LAG_S = 1;
  * buff's end, not the press: (buff end − lag − press) + `fastCooldownSeconds`,
  * the latter being the entry-level value `CUSTOM_TALENT_MODIFIERS["47788"]`
  * already resolves to (180 − 120). The buff's end is this priest's first
- * SPELL_AURA_REMOVED of 47788 after the press, capped at the caster's full
+ * SPELL_AURA_REMOVED of 47788 after the press ON THE PRESS'S TARGET (the
+ * press's own SPELL_CAST_SUCCESS names it), capped at the caster's full
  * buff duration (`buffFullDurationForCaster`: 10 + Foreseen Circumstances 2);
- * the full duration when no removal is logged.
+ * the full duration when no removal is logged. Only when no press row is
+ * found does any unit's removal count. Pipeline T282 (audit-1215
+ * 19-a8512cca r1 D1): the copy a Divine Hymn press puts on the priest
+ * (`[YOU] [PROC] Guardian Spirit (no press)`) went up 1.7 s after a press on
+ * an ally and was removed when the Hymn was kicked, 2.7 s after the press;
+ * read on any unit, that removal started the 60 s, ~9 s before the pressed
+ * buff on the ally expired.
  */
 export function guardianSpiritCastCooldownSeconds(
   caster: ICombatUnit,
-  units: Iterable<Pick<ICombatUnit, "auraEvents">>,
+  units: Iterable<Pick<ICombatUnit, "id" | "auraEvents">>,
   castTimeSeconds: number,
   matchStartMs: number,
   baseCooldownSeconds: number,
@@ -1490,18 +1497,27 @@ export function guardianSpiritCastCooldownSeconds(
   const full =
     buffFullDurationForCaster(GUARDIAN_SPIRIT_SPELL_ID, caster, castMs) ?? 0;
   let buffSeconds = full;
-  for (const u of units)
+  const targetId = (caster.spellCastEvents ?? []).find(
+    (e) =>
+      e.spellId === GUARDIAN_SPIRIT_SPELL_ID &&
+      e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      Math.abs(e.logLine.timestamp - castMs) <= 1,
+  )?.destUnitId;
+  for (const u of units) {
+    if (targetId && u.id !== targetId) continue;
     // a re-broadcast's REMOVED is not the buff's end (work order
     // 2026-10-14d #9 — `dropAuraRebroadcasts`)
     for (const a of dropAuraRebroadcasts(u.auraEvents))
       if (
         a.spellId === GUARDIAN_SPIRIT_SPELL_ID &&
         a.srcUnitId === caster.id &&
-        a.logLine.event === LogEvent.SPELL_AURA_REMOVED
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        (!targetId || a.destUnitId === targetId)
       ) {
         const s = (a.timestamp - castMs) / 1000;
         if (s >= 0 && s < buffSeconds) buffSeconds = s;
       }
+  }
   return buffSeconds - GUARDIAN_ANGEL_LOGGED_EXPIRY_LAG_S + fastCooldownSeconds;
 }
 
