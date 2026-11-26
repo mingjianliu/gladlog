@@ -26,16 +26,19 @@
  * target while its aura 410089 goes to an ally.
  *   - A talent-shared wall (Obsidian Scales 363916's ally copy) is measured
  *     to the ally the product says its copy went to (`allyCopyRecipient`,
- *     the `[YOU] [CD]` / `[TEAM] [CD]` reading); a press whose copy went
- *     nowhere is no reading (nothing landed on the row's unit).
+ *     the `[YOU] [CD]` / `[TEAM] [CD]` reading), whatever the row names; a
+ *     press whose copy went nowhere is no reading.
+ *   - Any other row naming nobody or the caster is no reading, as before
+ *     (a party-wide buff — Bloodlust, Wild Growth — lands on an ally too).
  *   - Otherwise, for a cast inside its round whose row names an enemy (the
  *     row's own reaction flags: a mind-controlled player is read as what it
  *     was at the cast), the landings it owns are the caster's BUFF
  *     applications of the cast's aura (its own id or `effectAurasOfCast`, the
  *     official cast → aura table) from `RECIPIENT_LEAD_MS` before to
  *     `RECIPIENT_MS` after the cast for which this cast is the caster's
- *     nearest cast able to produce that aura (a landing of another cast is
- *     not this one's):
+ *     nearest cast able to produce that aura with the landing in its own
+ *     window (a landing of another cast is not this one's); an ally is a
+ *     player on the caster's side by the landing row's reaction flags:
  *       on the row's destination itself: measured to it, as before;
  *       on one friendly player other than the caster: measured to that
  *       player; on several: no reading;
@@ -48,7 +51,8 @@
  *       another cast of the run: no reading (the recipient is not logged).
  * A row that names an ally keeps it (a heal's aura can land under another id
  * — Rejuvenation 774 → Germination 155777 — while a proc puts the cast's own
- * id on someone else), and so does a cast outside its round (a solo-shuffle
+ * id on someone else; Rescue, Lifebloom and Prayer of Mending put an aura on
+ * the caster as well), and so does a cast outside its round (a solo-shuffle
  * preparation cast is read against the previous round's teams).
  * Distances are between model centres; the game measures to the hitbox edge
  * and the target sample can be up to TARGET_TOL_MS away, so a few yards past
@@ -112,26 +116,34 @@ export interface IBuffLanding {
   ms: number;
   spellId: string;
   destId: string;
+  /** the recipient was on the caster's side when it landed (the row's own
+   * reaction flags; the roster's teams without them) */
+  friendly: boolean;
 }
 
 /** caster id → its BUFF landings on players inside [fromMs, toMs], in time
  * order (the units' own aura rows) */
 export function buffLandingsByCaster(
-  players: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
+  players: readonly Pick<ICombatUnit, "id" | "info" | "auraEvents">[],
   fromMs: number,
   toMs: number,
 ): Map<string, IBuffLanding[]> {
-  const ids = new Set(players.map((u) => u.id));
+  const team = new Map(players.map((u) => [u.id, String(u.info?.teamId)]));
   const out = new Map<string, IBuffLanding[]>();
   for (const u of players)
     for (const a of u.auraEvents ?? []) {
-      if (a.destUnitId !== u.id || !ids.has(a.srcUnitId)) continue;
+      if (a.destUnitId !== u.id || !team.has(a.srcUnitId)) continue;
       if (a.auraType !== "BUFF" || !BUFF_LANDING.has(a.logLine?.event))
         continue;
       const ms = a.logLine.timestamp;
       if (ms < fromMs || ms > toMs) continue;
       const l = out.get(a.srcUnitId) ?? [];
-      l.push({ ms, spellId: String(a.spellId), destId: u.id });
+      l.push({
+        ms,
+        spellId: String(a.spellId),
+        destId: u.id,
+        friendly: !isEnemyRow(a, team.get(a.srcUnitId) === team.get(u.id)),
+      });
       out.set(a.srcUnitId, l);
     }
   for (const l of out.values()) l.sort((x, y) => x.ms - y.ms);
@@ -184,34 +196,41 @@ export function buffRecipientOf(
   castMs: number,
   casts: readonly ICasterCast[],
   casterId: string,
-  destId: string,
-  isFriendly: (unitId: string) => boolean,
+  destId: string | undefined,
 ): BuffRecipient {
-  const ids = new Set([spellId, ...effectAurasOfCast(spellId)]);
+  const inWindow = (ms: number, c: number) =>
+    ms >= c - RECIPIENT_LEAD_MS && ms <= c + RECIPIENT_MS;
+  const produces = (cast: string, aura: string) =>
+    cast === aura || effectAurasOfCast(cast).includes(aura);
+  // the landing's owner: the nearest of the caster's casts able to produce
+  // it whose window holds it; a tie to the earlier cast, then the lower id
   const owns = (l: IBuffLanding): boolean => {
-    let best: ICasterCast = { spellId, ms: castMs };
-    for (const c of casts) {
-      if (
-        c.spellId !== l.spellId &&
-        !effectAurasOfCast(c.spellId).includes(l.spellId)
-      )
-        continue;
+    let best: ICasterCast | undefined;
+    for (const c of [...casts, { spellId, ms: castMs }]) {
+      if (!produces(c.spellId, l.spellId) || !inWindow(l.ms, c.ms)) continue;
       const d = Math.abs(c.ms - l.ms);
-      const bd = Math.abs(best.ms - l.ms);
-      if (d < bd || (d === bd && c.ms < best.ms)) best = c;
+      const bd = best ? Math.abs(best.ms - l.ms) : Infinity;
+      if (
+        d < bd ||
+        (d === bd &&
+          (c.ms < best!.ms || (c.ms === best!.ms && c.spellId < best!.spellId)))
+      )
+        best = c;
     }
-    return best.ms === castMs && best.spellId === spellId;
+    return best?.ms === castMs && best.spellId === spellId;
   };
   const owned = (landings ?? []).filter(
-    (l) =>
-      ids.has(l.spellId) &&
-      l.ms >= castMs - RECIPIENT_LEAD_MS &&
-      l.ms <= castMs + RECIPIENT_MS &&
-      owns(l),
+    (l) => produces(spellId, l.spellId) && inWindow(l.ms, castMs) && owns(l),
   );
   const to = new Set(owned.map((l) => l.destId));
-  if (to.has(destId)) return { kind: "dest" };
-  const allies = [...to].filter((id) => id !== casterId && isFriendly(id));
+  if (destId !== undefined && to.has(destId)) return { kind: "dest" };
+  const allies = [
+    ...new Set(
+      owned
+        .filter((l) => l.destId !== casterId && l.friendly)
+        .map((l) => l.destId),
+    ),
+  ];
   if (allies.length === 1) return { kind: "ally", id: allies[0]! };
   if (allies.length > 1) return { kind: "several" };
   return to.has(casterId) ? { kind: "self" } : { kind: "none" };
@@ -319,37 +338,38 @@ async function main(): Promise<void> {
           }));
         for (const c of (caster.spellCastEvents ?? []) as any[]) {
           if (c.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
-          const dest = byId.get(c.destUnitId);
-          if (!dest || dest.id === caster.id) continue;
+          const named = byId.get(c.destUnitId);
+          const dest = named && named.id !== caster.id ? named : undefined;
           const spellId = String(c.spellId);
           const model = spellRangeForCaster(caster, spellId);
           if (model === null) continue;
           // an ally buff is measured to the ally it landed on (T298)
           const ts = c.logLine.timestamp;
-          let r: BuffRecipient = { kind: "dest" };
-          if (isAllyCopyWallId(spellId)) {
-            // the product's own reading of where the copy went
-            const copy = allyCopyRecipient(caster.id, c, players);
-            if (!copy) {
-              bump(copyStayed, spellId);
-              continue;
-            }
-            if (copy.id !== dest.id) r = { kind: "ally", id: copy.id };
-          } else if (
-            ts >= combat.startTime &&
-            ts <= combat.endTime &&
-            isEnemyRow(c, isFriendly(dest.id))
-          )
-            r = buffRecipientOf(
+          const inRound = ts >= combat.startTime && ts <= combat.endTime;
+          const allyReaching = spellReachesAllies(spellId);
+          const resolve = () =>
+            buffRecipientOf(
               landings.get(caster.id),
               spellId,
               ts,
               casterCasts,
               caster.id,
-              dest.id,
-              isFriendly,
+              dest?.id,
             );
-          const allyReaching = spellReachesAllies(spellId);
+          let r: BuffRecipient = { kind: "dest" };
+          if (isAllyCopyWallId(spellId)) {
+            // the product's own reading of where the copy went, whatever the
+            // row names (the caster, nobody, an ally)
+            const copy = allyCopyRecipient(caster.id, c, players);
+            if (!copy) {
+              bump(copyStayed, spellId);
+              continue;
+            }
+            if (copy.id !== dest?.id) r = { kind: "ally", id: copy.id };
+          } else if (!dest) continue;
+          // a row naming nobody or the caster is no reading, as before: a
+          // party-wide buff (Bloodlust, Wild Growth) lands on an ally too
+          else if (inRound && isEnemyRow(c, isFriendly(dest.id))) r = resolve();
           if (r.kind === "several") {
             allyBuffSpells.add(spellId);
             bump(ambiguous, spellId);
@@ -360,7 +380,7 @@ async function main(): Promise<void> {
             continue;
           }
           if (r.kind === "ally") allyBuffSpells.add(spellId);
-          const target = r.kind === "ally" ? byId.get(r.id)! : dest;
+          const target = r.kind === "ally" ? byId.get(r.id)! : dest!;
           const a = sampleAt(caster, c.logLine.timestamp, CASTER_TOL_MS);
           const b = sampleAt(target, c.logLine.timestamp, TARGET_TOL_MS);
           if (!a || !b) continue;

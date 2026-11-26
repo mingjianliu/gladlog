@@ -29,9 +29,12 @@ const aura = (
   auraType,
   logLine: { event, timestamp: ms },
 });
-const unit = (id: string, auraEvents: unknown[] = []) => ({ id, auraEvents });
 const TEAM: Record<string, string> = { E: "0", A: "0", B: "0", X: "1" };
-const friendly = (id: string) => TEAM[id] === "0";
+const unit = (id: string, auraEvents: unknown[] = []) => ({
+  id,
+  info: { teamId: TEAM[id] },
+  auraEvents,
+});
 const landingsOf = (players: unknown[], from = 0, to = 1e9) =>
   buffLandingsByCaster(players as Players, from, to).get("E");
 /** the evoker E casts Prescience 409311 at the enemy X */
@@ -49,7 +52,6 @@ const recipient = (
     [...castsMs.map((ms) => ({ spellId, ms })), ...others],
     "E",
     "X",
-    friendly,
   );
 
 describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
@@ -172,5 +174,44 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
     expect(spellReachesAllies("406732")).toBe(true); // Spatial Paradox → 406789
     expect(spellReachesAllies("1269383")).toBe(false); // Heroic Strike → own buff
     expect(spellReachesAllies("36554")).toBe(false); // Shadowstep
+  });
+
+  it("ownership: equal timestamps and the other cast's window (review 1c #5, #6)", () => {
+    const ve = (ms: number) => [
+      unit("E"),
+      unit("A", [aura("E", "A", "409895", ms)]),
+    ];
+    // two cast ids at one ms: exactly one of them owns the landing
+    const at = (spell: string) =>
+      recipient(ve(1_010), 1_000, [1_000], spell, [
+        { spellId: spell === "360995" ? "361195" : "360995", ms: 1_000 },
+      ]).kind;
+    expect([at("360995"), at("361195")].sort()).toEqual(["ally", "none"]);
+    // a later cast whose window does not hold the landing does not take it
+    expect(
+      recipient(ve(1_400), 1_000, [1_000], "360995", [
+        { spellId: "361195", ms: 1_600 },
+      ]).kind,
+    ).toBe("ally");
+  });
+
+  it("a landing's side comes from its own reaction flags (review 1c #4)", () => {
+    // the recipient is on the other roster team but friendly at the landing
+    const mc = [
+      unit("E"),
+      unit("X", []),
+      {
+        id: "Y",
+        info: { teamId: "1" },
+        auraEvents: [
+          {
+            ...aura("E", "Y", "410089", 1_000),
+            srcUnitFlags: 0x10,
+            destUnitFlags: 0x10,
+          },
+        ],
+      },
+    ];
+    expect(recipient(mc, 1_000)).toEqual({ kind: "ally", id: "Y" });
   });
 });
