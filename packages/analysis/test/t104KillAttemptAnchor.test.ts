@@ -338,3 +338,38 @@ describe("T104 D12 — the bracket opens at the press it is named for", () => {
     expect(b.fromSeconds).toBe(46);
   });
 });
+
+describe("T283 review 1b #2 — the pick's floor is what the target took", () => {
+  // A takes 20k inside the Recklessness bracket and Time Dilation holds 15k
+  // more of what the team sent it (sent 35k, taken 20k); B takes 60k in the
+  // credit seconds after the bracket. The inside pick must clear the floor
+  // on what A TOOK, as the attempt's own floor reads it — else it chooses A
+  // and then drops the attempt
+  const held = (destUnitId: string, atS: number, amount: number): any => ({
+    spellId: "357170",
+    spellName: "Time Dilation",
+    destUnitId,
+    effectiveAmount: amount,
+    logLine: {
+      event: LogEvent.SPELL_ABSORBED,
+      timestamp: ms(atS),
+      parameters: [],
+    },
+  });
+  it("a pick held up by a deferral shield's rows falls back to the whole span's", () => {
+    const arms = unit("f1", {
+      spellCastEvents: [press(RECK, "Recklessness", 40)],
+      auraEvents: [applied(RECK, "f1", 40)],
+      damageOut: [
+        dmg("e1", 45, 20_000),
+        held("e1", 46, 15_000),
+        dmg("e2", 53, 60_000),
+      ],
+    });
+    const out = run(
+      [arms],
+      [unit("e1", { reaction: 2 }), unit("e2", { reaction: 2 })],
+    );
+    expect(out.map((a: any) => a.targetName)).toEqual(["e2"]);
+  });
+});

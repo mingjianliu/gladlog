@@ -1075,9 +1075,11 @@ export function extractKillAttempts(
           d.logLine.timestamp <= bracketToMs &&
           enemies.some((e) => e.id === d.destUnitId)
         )
+          // where the buffed damage was SENT (`damageSentAmount`: a
+          // deferral shield's row with its sign — T283 review 1b #6)
           onEnemy.set(
             d.destUnitId,
-            (onEnemy.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+            (onEnemy.get(d.destUnitId) ?? 0) + damageSentAmount(d),
           );
       const onTarget = onEnemy.get(target.id) ?? 0;
       return [...onEnemy.values()].every((v) => v <= onTarget);
@@ -1262,12 +1264,17 @@ export function extractKillAttempts(
         return best;
       };
       const insideTop = topOf(inside.byEnemy);
+      // the ranking is of what was sent; the floor is of what the target
+      // TOOK (`takenByEnemy`, as the attempt's own floor below reads it —
+      // T283 review 1b #2: a pick held up by a deferral shield's rows alone
+      // passed here and failed there, and the cluster lost its attempt)
       const pick =
-        insideTop && insideTop.dmg >= KW_BURST_MIN_DAMAGE
+        insideTop &&
+        (inside.takenByEnemy.get(insideTop.unit.id) ?? 0) >= KW_BURST_MIN_DAMAGE
           ? insideTop
           : topOf(whole.byEnemy);
       const target: ICombatUnit | null = pick?.unit ?? null;
-      const most = pick ? (whole.byEnemy.get(pick.unit.id) ?? 0) : 0;
+      const most = pick ? (whole.takenByEnemy.get(pick.unit.id) ?? 0) : 0;
       if (!target || most < KW_BURST_MIN_DAMAGE) continue;
       // F17 (user ruling 2026-10-11): the bracket on a priest ends where its
       // Spirit of Redemption form begins (and starts where a form it opened

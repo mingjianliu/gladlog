@@ -534,8 +534,12 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
     // target, in print order (the ledger's order)
     const printedTimes = new Map<string, number>();
     const items = [...line.matchAll(ALLY_ITEM)];
+    // an item is matched to the ledger by burst second, ally, cooldown and
+    // printed length — never by the printed target: a reading that changes
+    // the winner must not lose the item's span (T283 review 1b #1, 127a193d
+    // r1: Time Dilation's held rows moved the top target)
     const keyOf = (m: RegExpMatchArray) =>
-      `${m[1]}|${m[2]}|${(+m[3]!).toFixed(1)}|${m[4]}`;
+      `${m[1]}|${m[2]}|${(+m[3]!).toFixed(1)}`;
     for (const m of items) {
       const ally = ctx.byName.get(m[1]!);
       const target = ctx.byName.get(m[4]!);
@@ -558,13 +562,9 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
         .map(tsOf);
       // the overlap opens at the burst or at the press, closes at either end;
       // which of them is the real one the line does not say, so a span that
-      // reads the printed figure with no deferral row clears the item
+      // reads the printed figure clears the item
       const opens = [fromB, ...opened, ...press.filter((t) => t >= fromB)];
       // T94: the span the producer summed, when its ledger holds this item
-      // (same burst second, ally, cooldown, printed length and target) — the
-      // guessed spans below are a tenth of a second and a floored burst end
-      // loose, and a hit on that edge was read as "only matches with the
-      // deferral rows" (Goremaw's Bite 1.2 s, 133,692 + 1,463)
       const summed = ledgerOf()
         .filter((e) => toRenderSecond(e.fromSeconds) === burst![0])
         .flatMap((e) => e.allyCDsOverlapping)
@@ -572,15 +572,12 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
           (a) =>
             a.playerName === ally.name &&
             a.spellName === m[2] &&
-            a.overlapSeconds.toFixed(1) === (+m[3]!).toFixed(1) &&
-            a.topTarget?.unitName === target.name,
+            a.overlapSeconds.toFixed(1) === (+m[3]!).toFixed(1),
         );
       // two overlaps of one cooldown can print alike (Soul Immolation,
-      // [11, 14.04] and [14.04, 17.08], both `3.0s` on one target): the
-      // n-th such item of the line is the n-th such ledger entry — any of
-      // them would let the second one's clean sum clear the first one's
-      // corrupted figure (codex 85-tk-I-T94-1 #1). A line and a ledger
-      // that do not count alike keep every span.
+      // [11, 14.04] and [14.04, 17.08], both `3.0s`): the n-th such item of
+      // the line is the n-th such ledger entry (codex 85-tk-I-T94-1 #1). A
+      // line and a ledger that do not count alike keep every span.
       const nth = printedTimes.get(keyOf(m)) ?? 0;
       printedTimes.set(keyOf(m), nth + 1);
       const alike = items.filter((x) => keyOf(x) === keyOf(m)).length;
@@ -597,18 +594,26 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
             ...opens.map((a) => [a, a + seconds * 1000] as const),
             [toB - seconds * 1000, toB] as const,
           ];
-      // the figure is what the ally SENT the target: landed, absorbed and
-      // the part a deferral shield held back, with its sign (user ruling
-      // 2026-11-26, T283; `damageSentAmount`). Two wrong readings of the
-      // deferral rows: by magnitude (fact7 D22, a Fel Armor correction
-      // counted twice) and left out (before the ruling)
-      const plainOf = (a: number, b: number): number =>
-        landedOn(target, a, b + 1, src) + absorbedOn(target, a, b + 1, src);
-      const signedOf = (a: number, b: number): number =>
-        deferredOn(target, a, b + 1, src);
+      // the figure is what the ally SENT: landed, absorbed and the part a
+      // deferral shield held back, with its sign (user ruling 2026-11-26,
+      // T283; `damageSentAmount`). Two wrong readings of the deferral rows:
+      // by magnitude (fact7 D22, a Fel Armor correction counted twice) and
+      // left out (before the ruling)
+      const plainOf = (v: any, a: number, b: number): number =>
+        landedOn(v, a, b + 1, src) + absorbedOn(v, a, b + 1, src);
+      const sentOf = (v: any, a: number, b: number): number =>
+        plainOf(v, a, b) + deferredOn(v, a, b + 1, src);
+      const enemies = ctx.players.filter(
+        (u) => u.reaction !== ctx.owner.reaction,
+      );
+      // …and the printed target is the one the ally sent the most
+      const isTop = (a: number, b: number): boolean =>
+        enemies.every(
+          (e) => e === target || sentOf(e, a, b) <= sentOf(target, a, b) + 1,
+        );
       if (
         spans.some(
-          ([a, b]) => fmtLedger(plainOf(a, b) + signedOf(a, b)) === m[5],
+          ([a, b]) => fmtLedger(sentOf(target, a, b)) === m[5] && isTop(a, b),
         )
       )
         continue;
@@ -623,21 +628,28 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
           )
           .reduce((n, r) => n + Math.abs(r.absorbedAmount ?? 0), 0);
       for (const [a, b] of spans) {
-        const plain = plainOf(a, b);
-        if (abs(a, b) < MIN_ABSORBED) continue;
+        const plain = plainOf(target, a, b);
+        const signed = deferredOn(target, a, b + 1, src);
         const kind =
-          fmtLedger(plain + abs(a, b)) === m[5]
-            ? "summedByMagnitude"
-            : fmtLedger(plain) === m[5]
-              ? "deferralLeftOut"
-              : undefined;
+          fmtLedger(plain + signed) === m[5]
+            ? "wrongTopTarget"
+            : abs(a, b) !== signed && fmtLedger(plain + abs(a, b)) === m[5]
+              ? "summedByMagnitude"
+              : signed !== 0 && fmtLedger(plain) === m[5]
+                ? "deferralLeftOut"
+                : undefined;
         if (!kind) continue;
+        const top = enemies
+          .map((e) => [e, sentOf(e, a, b)] as const)
+          .sort((x, y) => y[1] - x[1])[0];
         ctx.violate(
           "allyOverlapDeferral",
           kind,
           a,
           `${ally.name}#${m[2]}#${burst[0]}`,
-          `printed ${(printed / 1e6).toFixed(2)}M = ${Math.round(plain)} + ${kind === "summedByMagnitude" ? `${Math.round(abs(a, b))} deferral rows by magnitude` : `0 of ${Math.round(signedOf(a, b))} held back by a deferral shield`}`,
+          kind === "wrongTopTarget"
+            ? `printed ${target.name} ${(printed / 1e6).toFixed(2)}M, but ${top?.[0].name} was sent ${Math.round(top?.[1] ?? 0)}`
+            : `printed ${(printed / 1e6).toFixed(2)}M = ${Math.round(plain)} + ${kind === "summedByMagnitude" ? `${Math.round(abs(a, b))} deferral rows by magnitude` : `0 of ${Math.round(signed)} held back by a deferral shield`}`,
           line.trim().slice(0, 200),
         );
         break;

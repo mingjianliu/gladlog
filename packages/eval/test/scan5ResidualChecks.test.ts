@@ -610,6 +610,27 @@ describe("allyOverlapDeferral", () => {
       of(scan(runDamageBasis, rows, lines("1.29")), "allyOverlapDeferral"),
     ).toHaveLength(1);
   });
+
+  it("flags a printed target another enemy was sent more than (T283 review 1b #1, 127a193d r1)", () => {
+    const rows = [
+      ...players([landed(15_500, "Ally", 450_000)], [], 15_471),
+      unit("Other", "3", 2, {
+        damageIn: [landed(16_000, "Ally", 420_000)],
+        absorbsIn: [absorbed(17_000, "Ally", 160_000, "357170")],
+      }),
+    ];
+    expect(
+      of(scan(runDamageBasis, rows, lines("0.45")), "allyOverlapDeferral"),
+    ).toHaveLength(1);
+    // the line that names the enemy sent the most clears
+    const right = [
+      "Burst #1 — 0:10–0:30",
+      "  Ally CDs overlapping: Ally Avatar 10.0s (their top target in it: Other 0.58M)",
+    ];
+    expect(
+      of(scan(runDamageBasis, rows, right), "allyOverlapDeferral"),
+    ).toEqual([]);
+  });
 });
 
 describe("abilityIntoWallShare", () => {
@@ -3632,6 +3653,21 @@ describe("t283 deferredTickSent / deferralRowsSent (user ruling 2026-11-26)", ()
         info: {},
         damageOut: [tick(1_500, "Monk")],
       }),
+      unit("Monk", "2", 2, { info: {} }),
+    ];
+    expect(of(scan(run, players, []), "deferredTickSent")).toHaveLength(1);
+  });
+  it("flags a deferred tick a shield ate in an attacker's rows (T283 review 1b #5: the tick is the absorb row's attackSpellId)", () => {
+    const eaten = {
+      ...rowOf(LogEvent.SPELL_ABSORBED, 1_500, {
+        destUnitId: "Monk",
+        spellId: "17",
+        effectiveAmount: 500,
+      }),
+      attackSpellId: "124255",
+    };
+    const players = [
+      unit("Owner", "1", 1, { info: {}, damageOut: [eaten] }),
       unit("Monk", "2", 2, { info: {} }),
     ];
     expect(of(scan(run, players, []), "deferredTickSent")).toHaveLength(1);

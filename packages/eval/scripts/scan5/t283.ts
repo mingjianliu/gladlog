@@ -10,7 +10,9 @@
  *    tick id (`isDeferredTickId`) whose target is on the other side — a tick
  *    an attacker-side sum would count beside the absorb row it repays (a
  *    double count). 0: the log writes the tick with the holder as its
- *    source and target. Counted: every deferred tick row in a `damageOut`.
+ *    source and target. Counted: every deferred tick row in a `damageOut`,
+ *    landed or eaten by a shield (an absorb row whose `attackSpellId` is
+ *    the tick).
  *  - `deferralRowsSent`: inventory, never a failure — per round and shield,
  *    the deferral rows players put on the other side (rows, signed sum,
  *    negative rows). Kind = the shield.
@@ -43,15 +45,24 @@ export function run(ctx: IRoundCtx): void {
     for (const d of (p.damageOut ?? []) as any[]) {
       const destSide = sideOf.get(d.destUnitId);
       const across = destSide !== undefined && destSide !== p.reaction;
-      if (isDeferredTickId(d.spellId)) {
+      // a tick that landed carries its id as `spellId`; one a shield ate
+      // is an absorb row whose `attackSpellId` is the tick (T283 review 1b
+      // #5)
+      const tickId = isDeferredTickId(d.spellId)
+        ? d.spellId
+        : (d.logLine?.event as string) === "SPELL_ABSORBED" &&
+            isDeferredTickId(d.attackSpellId)
+          ? d.attackSpellId
+          : undefined;
+      if (tickId !== undefined) {
         ctx.bump("deferredTickSent");
         if (across)
           ctx.violate(
             "deferredTickSent",
-            nameOf(d.spellId, String(d.spellId)),
+            nameOf(tickId, String(tickId)),
             d.logLine.timestamp,
             `${p.name}#${d.destUnitId}#${d.logLine.timestamp}`,
-            `a ${d.spellId} tick from ${p.name} on the other side`,
+            `a ${tickId} tick from ${p.name} on the other side`,
           );
         continue;
       }
