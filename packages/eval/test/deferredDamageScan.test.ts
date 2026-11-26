@@ -121,6 +121,40 @@ describe("scanLegacy — RECONCILE and DOUBLE", () => {
     expect(t.byShield.get(TIME_DILATION)!.delayed).toBe(1_000);
   });
 
+  it("a tick id is the shield's only on a unit that held the shield this round (T283 review: a Mistweaver's Fortifying Brew staggers into 124255 too)", () => {
+    const STAGGER = "115069";
+    const FORTIFYING_BREW_MW = "120954";
+    const tick = TABLE[STAGGER]!;
+    const brewmaster = {
+      ...unit,
+      absorbsIn: [
+        absorb(STAGGER, 4_000, "133", 1_000),
+        absorb("17", 500, tick, 3_000),
+      ],
+      damageIn: [damage(tick, -1_000, 3_000)],
+    } as unknown as ICombatUnit;
+    const mistweaver = {
+      ...unit,
+      id: "p3",
+      absorbsIn: [
+        // Fortifying Brew's hold is not a table shield
+        absorb(FORTIFYING_BREW_MW, 2_000, "133", 1_000),
+        absorb("17", 300, tick, 3_000),
+      ],
+      damageIn: [damage(tick, -700, 3_000)],
+    } as unknown as ICombatUnit;
+    const t = scanLegacy({ units: { p1: brewmaster, p3: mistweaver } });
+    expect(t.byShield.get(STAGGER)).toEqual({
+      delayed: 4_000,
+      ticksLanded: 1_000,
+      ticksAbsorbed: 500,
+      rounds: 1,
+    });
+    // the Mistweaver alone: nothing of Stagger's at all
+    const mw = scanLegacy({ units: { p3: mistweaver } });
+    expect(mw.byShield.get(STAGGER)).toBeUndefined();
+  });
+
   it("DOUBLE: a pressure predicate that still returns the deferral absorb", () => {
     const stale = (u: { absorbsIn?: unknown[] }): IPressureEvent[] =>
       (u.absorbsIn ?? []).map((a) => {

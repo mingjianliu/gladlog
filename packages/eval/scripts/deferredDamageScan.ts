@@ -139,13 +139,27 @@ export function scanLegacy(
   const seen = new Set<string>();
   for (const u of Object.values(legacy.units)) {
     if (!u.info) continue;
+    // a tick is the shield's only on a unit that held that shield this
+    // round: two shields can share a tick id (Stagger 124255 is a
+    // Brewmaster's 115069 and a Mistweaver's Fortifying Brew, which is not
+    // in the table — T283 review: the Mistweaver ticks read as 784,851 of
+    // Stagger's came-back on a 605 with no Brewmaster)
+    const held = new Set(
+      (u.absorbsIn ?? [])
+        .map((a) => a.spellId ?? "")
+        .filter((id) => id in TABLE),
+    );
+    const shieldOfTick = (tickId: string | null | undefined) => {
+      const shield = SHIELD_OF_TICK.get(tickId ?? "");
+      return shield && held.has(shield) ? shield : undefined;
+    };
     for (const a of u.absorbsIn ?? []) {
       const amount = Math.abs(Number(a.absorbedAmount) || 0);
       if (a.spellId && a.spellId in TABLE) {
         tally(a.spellId).delayed += amount;
         seen.add(a.spellId);
       }
-      const shield = SHIELD_OF_TICK.get(a.attackSpellId ?? "");
+      const shield = shieldOfTick(a.attackSpellId);
       if (!shield) continue;
       const s = tally(shield);
       if (a.spellId && a.spellId in TABLE)
@@ -153,7 +167,7 @@ export function scanLegacy(
       else s.ticksAbsorbed += amount;
     }
     for (const d of u.damageIn ?? []) {
-      const shield = SHIELD_OF_TICK.get(d.spellId ?? "");
+      const shield = shieldOfTick(d.spellId);
       if (shield) tally(shield).ticksLanded += Math.abs(d.effectiveAmount);
     }
     for (const e of pressureEventsOf(u)) {
