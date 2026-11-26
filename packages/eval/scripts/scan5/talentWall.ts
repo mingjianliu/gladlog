@@ -70,6 +70,10 @@
  *    ended in play;
  *  - a line reads the application that opens in its second, and a line
  *    that starts inside a run owns that run's end only.
+ * Review 85-tk-L3-T247-1d: where a line starts inside its run is read from
+ * its printed length when the run ended in play (b2219b52 r3: a proc and
+ * its refresh in one printed second). Recorded, constructed: two distinct
+ * applications opening in one printed second with one print are one check.
  * KNOWN LIMIT (same review, #2): the hits either side of an edge are
  * compared whatever else changed between them — a damage-taken debuff
  * landing (Sphere of Despair), a second defensive outside the reduction
@@ -102,6 +106,9 @@ const TOLERANCE_PTS = 7;
 export const AGREE_SHARE = 3 / 4;
 /** a printed length this much short of its run's end is a segment */
 const SEGMENT_SLACK_MS = 1500;
+/** a line whose printed length puts its start this far into its run does
+ * not own the run's opening (lengths print to 0.1 s) */
+const OPENING_SLACK_MS = 500;
 /** every aura the data prices as a reduction: the table's walls and the
  * official own-aura reductions outside it (Roar of Sacrifice 53480) */
 const REDUCTION_AURA_IDS: ReadonlySet<string> = new Set([
@@ -296,7 +303,16 @@ export function run(ctx: IRoundCtx): void {
     if (m[6] && run[1] - at - +m[6] * 1000 > SEGMENT_SLACK_MS + 1000) continue;
     // …and a line that starts inside a run (the press that refreshed a
     // proc) owns the run's end, not its opening (1c #5)
-    const ownsOpening = at - run[0] <= SEGMENT_SLACK_MS;
+    // The printed length says where the line starts when the run ended in
+    // play (1d #1: a proc at 138.178 s and its refresh at 138.990 s both
+    // print 2:18; the 8.0 s line starts 8.0 s before the removal, 0.8 s
+    // into the run). Otherwise the printed second does.
+    const lineStart =
+      m[6] && endedInPlay ? run[1] - +m[6] * 1000 : Math.min(at, run[0]);
+    const ownsOpening =
+      m[6] && endedInPlay
+        ? lineStart - run[0] <= OPENING_SLACK_MS
+        : at - run[0] <= SEGMENT_SLACK_MS;
     const runKey = `${unit.id}|${aura}|${run[0]}|${printed}`;
     if (measuredRuns.has(runKey)) continue;
     measuredRuns.add(runKey);
