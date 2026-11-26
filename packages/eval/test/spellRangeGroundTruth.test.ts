@@ -9,6 +9,7 @@ import {
   buffLandingsByCaster,
   buffRecipientOf,
   isEnemyRow,
+  leavesAllyAura,
   RECIPIENT_LEAD_MS,
   RECIPIENT_MS,
   spellReachesAllies,
@@ -37,22 +38,21 @@ const unit = (id: string, auraEvents: unknown[] = []) => ({
 });
 const landingsOf = (players: unknown[], from = 0, to = 1e9) =>
   buffLandingsByCaster(players as Players, from, to).get("E");
-/** the evoker E casts Prescience 409311 at the enemy X */
+/** the evoker E casts Prescience 409311 at the enemy X; `others` are E's
+ * other cast rows (the list is in log order, ties to the earlier row) */
 const recipient = (
   players: unknown[],
   castMs: number,
   castsMs: number[] = [castMs],
   spellId = "409311",
   others: { spellId: string; ms: number }[] = [],
-) =>
-  buffRecipientOf(
-    landingsOf(players),
-    spellId,
-    castMs,
-    [...castsMs.map((ms) => ({ spellId, ms })), ...others],
-    "E",
-    "X",
+) => {
+  const casts = [...castsMs.map((ms) => ({ spellId, ms })), ...others].sort(
+    (a, b) => a.ms - b.ms,
   );
+  const cast = casts.find((c) => c.spellId === spellId && c.ms === castMs)!;
+  return buffRecipientOf(landingsOf(players), cast, casts, "E", "X");
+};
 
 describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
   const onA = [
@@ -181,12 +181,26 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
       unit("E"),
       unit("A", [aura("E", "A", "409895", ms)]),
     ];
-    // two cast ids at one ms: exactly one of them owns the landing
-    const at = (spell: string) =>
-      recipient(ve(1_010), 1_000, [1_000], spell, [
-        { spellId: spell === "360995" ? "361195" : "360995", ms: 1_000 },
-      ]).kind;
-    expect([at("360995"), at("361195")].sort()).toEqual(["ally", "none"]);
+    // two cast rows at one ms (one list, as the scan builds it): exactly
+    // one of them owns the landing
+    const rows = [
+      { spellId: "360995", ms: 1_000 },
+      { spellId: "361195", ms: 1_000 },
+    ];
+    const kinds = rows.map(
+      (row) => buffRecipientOf(landingsOf(ve(1_010)), row, rows, "E", "X").kind,
+    );
+    expect(kinds).toEqual(["ally", "none"]);
+    // two rows of one spell id at one ms (review 1d #4): one owner too
+    const same = [
+      { spellId: "409311", ms: 1_000 },
+      { spellId: "409311", ms: 1_000 },
+    ];
+    expect(
+      same.map(
+        (row) => buffRecipientOf(landingsOf(onA), row, same, "E", "X").kind,
+      ),
+    ).toEqual(["ally", "none"]);
     // a later cast whose window does not hold the landing does not take it
     expect(
       recipient(ve(1_400), 1_000, [1_000], "360995", [
@@ -213,5 +227,13 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
       },
     ];
     expect(recipient(mc, 1_000)).toEqual({ kind: "ally", id: "Y" });
+  });
+
+  it("leaves an ally-reaching aura: DB2 on the effect aura (review 1d #1, #2)", () => {
+    expect(leavesAllyAura("409311")).toBe(true); // Prescience → 410089
+    expect(leavesAllyAura("406732")).toBe(true); // Spatial Paradox → 406789
+    for (const id of ["370665", "33763", "204361", "48438", "10060", "20473"])
+      expect(leavesAllyAura(id)).toBe(false); // Rescue, Lifebloom, Bloodlust,
+    // Wild Growth, Power Infusion, Holy Shock
   });
 });
