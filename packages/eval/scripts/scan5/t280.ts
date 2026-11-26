@@ -20,10 +20,11 @@
  *    `CC_POSITION_MAX_GAP_MS`) and any other its guarded point;
  *  - `beyond the control's reach across a long span`: the printed distance
  *    exceeds the caster's reach for the control (`spellReachForCaster`) by
- *    more than `RANGE_HITBOX_SLACK_YD` while a unit's held sample
+ *    more than `RANGE_HITBOX_SLACK_YD` while the caster's held sample
  *    (`longSpanSampleAgeMs`) is older than `HELD_SAMPLE_FRESH_MS` — a
- *    distance only a stale spot gives (position F-D1). A fresh sample beyond
- *    reach is no violation (codex 85-tk-L3-T280-1 #1, -1b #2).
+ *    distance only a stale spot gives (position F-D1). A fresh caster sample
+ *    beyond reach is no violation (codex 85-tk-L3-T280-1 #1, -1b #2), nor is
+ *    a held holder's (-1c: a controlled unit stands where it was).
  */
 import {
   analyzePlayerCCAndTrinket,
@@ -133,11 +134,7 @@ export function run(ctx: IRoundCtx): void {
         `${any[3]} on ${holder.name}: ${printed} yd printed, ${read ?? "no"} yd on the nearer samples (${who}; ${spans})`,
         line.trim().slice(0, 240),
       );
-    const heldS =
-      Math.max(
-        longSpanSampleAgeMs(caster, ms),
-        longSpanSampleAgeMs(holder, ms),
-      ) / 1000;
+    const heldS = longSpanSampleAgeMs(caster, ms) / 1000;
     if (
       reach !== null &&
       printed > reach + RANGE_HITBOX_SLACK_YD &&
@@ -148,7 +145,7 @@ export function run(ctx: IRoundCtx): void {
         KINDS[1],
         ms,
         fact,
-        `${any[3]} on ${holder.name}: ${printed} yd printed, reach ${reach} yd, samples held ${heldS.toFixed(2)} s (${who}; ${spans})`,
+        `${any[3]} on ${holder.name}: ${printed} yd printed, reach ${reach} yd, caster sample held ${heldS.toFixed(2)} s (${who}; ${spans})`,
         line.trim().slice(0, 240),
       );
   }

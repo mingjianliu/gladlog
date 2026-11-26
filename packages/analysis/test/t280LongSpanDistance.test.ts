@@ -83,13 +83,18 @@ describe("[CC ON TEAM] distance across a long position span (T280)", () => {
   });
 
   // codex 85-tk-L3-T280-1 #1 / -1b #2 (3435d009 r1 1:38 Hammer of Justice,
-  // 9bd4c01f r1 2:23 Cyclone, samples 11 / 54 ms old): a fresh sample keeps
-  // its distance
-  it("beyond reach on fresh samples (both within HELD_SAMPLE_FRESH_MS): the distance stays", () => {
+  // 9bd4c01f r1 2:23 Cyclone, samples 11 / 54 ms old): a fresh caster
+  // sample keeps its distance
+  it("beyond reach on a fresh caster sample (within HELD_SAMPLE_FRESH_MS): the distance stays", () => {
     const late = { x: 548.99, y: 621.4 };
     expect(sapOf(late, 7060, 7000).distanceYards).toBeCloseTo(19.7, 1);
-    // the holder's sample 127 ms old is stale
-    expect(sapOf(late, 7060).distanceYards).toBeNull();
+  });
+
+  // codex 85-tk-L3-T280-1c (176ed919 r1 0:31, 169ee83b r1 1:45): the
+  // holder's age does not count, a held unit stands where it was
+  it("beyond reach on a stale holder sample only: the distance stays", () => {
+    const late = { x: 548.99, y: 621.4 };
+    expect(sapOf(late, 7060, 5600).distanceYards).toBeCloseTo(19.7, 1);
   });
 
   it("a nearer sample within reach is the distance printed, not the line across the span", () => {

@@ -4623,22 +4623,24 @@ function analyzePlayerCCAndTrinketUncached(
             e.timestamp <= w.applyMs &&
             e.timestamp >= w.applyMs - PRE_TELEPORT_STALE_MS,
         );
-      // …and so is a distance beyond reach read on a stale sample: either
-      // unit read on its nearer sample across a span with no position rows
-      // (`longSpanSampleAgeMs`), older than `HELD_SAMPLE_FRESH_MS` (T280,
-      // 12.1.5 audit 16-6cc00636 D2: a stealthed rogue's Sap read on its
-      // sample 1.2 s after the landing, 19.7 yd away; interpolated it had
-      // printed 33.7). A fresh sample keeps its distance (codex
-      // 85-tk-L3-T280-1 #1, -1b #2: 3435d009 r1 1:38 Hammer of Justice,
-      // 9bd4c01f r1 2:23 Cyclone, samples 11 / 54 ms old).
+      // …and so is a distance beyond reach read on the caster's stale
+      // sample: the caster read on its nearer sample across a span with no
+      // position rows (`longSpanSampleAgeMs`), older than
+      // `HELD_SAMPLE_FRESH_MS` (T280, 12.1.5 audit 16-6cc00636 D2: a
+      // stealthed rogue's Sap read on its sample 1.2 s after the landing,
+      // 19.7 yd away; interpolated it had printed 33.7; f0882be6 r1 0:04, a
+      // Sap 41.6 yd on a sample 1.3 s away). The holder's age does not
+      // count: a held unit stands where its sample says (codex
+      // 85-tk-L3-T280-1c: 176ed919 r1 0:31, the stunned holder logging one
+      // spot through the stun; 169ee83b r1 1:45 Cyclone). A fresh caster
+      // sample keeps its distance (codex 85-tk-L3-T280-1 #1, -1b #2:
+      // 3435d009 r1 1:38 Hammer of Justice, 9bd4c01f r1 2:23 Cyclone).
       const staleAcrossLongSpan =
         rawDistance !== null &&
         reach !== null &&
+        !!casterUnit &&
         rawDistance > reach + RANGE_HITBOX_SLACK_YD &&
-        Math.max(
-          casterUnit ? longSpanSampleAgeMs(casterUnit, w.applyMs) : 0,
-          longSpanSampleAgeMs(player, w.applyMs),
-        ) > HELD_SAMPLE_FRESH_MS;
+        longSpanSampleAgeMs(casterUnit, w.applyMs) > HELD_SAMPLE_FRESH_MS;
       const distanceYards =
         rawDistance !== null &&
         rawDistance <= CC_MAX_PLAUSIBLE_RANGE_YARDS &&
