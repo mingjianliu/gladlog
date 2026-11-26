@@ -14,6 +14,7 @@ import {
 } from "../data/auraActivation";
 import baselineDefensivesGenerated from "../data/baselineDefensivesGenerated.json";
 import {
+  castsOfEffectAura,
   castsOfTalentEffectAura,
   castsOwningEffectAura,
   effectAuraHitShare,
@@ -2253,13 +2254,21 @@ export function hpAtPress(
               a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
         )
         .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+      // the presses of the aura: its own SUCCESS rows and those of a cast
+      // it is the effect of (Reversion 366155 refreshing its Echo copy
+      // 367364 — codex 85-tk-L1-T286-1c #1, 8c449c7d r3)
+      const runCastMs = [
+        ...successMs,
+        ...castsOfEffectAura(cast.spellId).flatMap((id) => successMsOf(id)),
+      ];
       // an APPLIED while the aura is up (no REMOVED since the run's last row,
-      // within the aura's official duration of it), or within
-      // `PRESS_EFFECT_LEAD_MS` of its REMOVED, with no cast of the spell next
+      // within the aura's official duration priced at that row), or within
+      // `PRESS_EFFECT_LEAD_MS` of its REMOVED, with no press of the aura next
       // to it that is not the run's own, is the game re-announcing one press
       // — the rule of `joinReappliedIntervals` (352b7bd2: Ancient of Lore
       // logs REMOVED + APPLIED 1 ms apart, again and again, through one
-      // press)
+      // press). A REFRESH continues the run unless such a press backs it; a
+      // run's first row may be a REFRESH (its APPLIED unlogged — 1c #2)
       const nearMs = SAVE_CAST_AURA_PAIR_S * 1000;
       const runStartOf = (ms: number): number => {
         let start: number | undefined;
@@ -2272,21 +2281,30 @@ export function hpAtPress(
             removedAt = t;
             continue;
           }
-          if (a.logLine.event === LogEvent.SPELL_AURA_REFRESH) {
-            if (removedAt === undefined) lastAt = t;
+          const pressedAnew =
+            start !== undefined &&
+            runCastMs.some(
+              (c) => Math.abs(c - t) <= nearMs && Math.abs(c - start!) > nearMs,
+            );
+          if (
+            a.logLine.event === LogEvent.SPELL_AURA_REFRESH &&
+            removedAt === undefined
+          ) {
+            if (start === undefined || pressedAnew) start = t;
+            lastAt = t;
             continue;
           }
-          const d = officialDurationS(cast.spellId, unit, t);
+          // the expiry tested is the one of the run's last row, priced there
+          // (an empowered aura's duration is read off its own cast — 1c #3)
+          const d =
+            start === undefined
+              ? null
+              : officialDurationS(cast.spellId, unit, lastAt);
           const contiguous =
             removedAt === undefined
               ? d === null || t - lastAt <= d * 1000
               : t - removedAt <= PRESS_EFFECT_LEAD_MS;
-          const reannounced =
-            start !== undefined &&
-            contiguous &&
-            !successMs.some(
-              (c) => Math.abs(c - t) <= nearMs && Math.abs(c - start!) > nearMs,
-            );
+          const reannounced = start !== undefined && contiguous && !pressedAnew;
           if (!reannounced) start = t;
           lastAt = t;
           removedAt = undefined;
@@ -2294,17 +2312,17 @@ export function hpAtPress(
         return start ?? ms;
       };
       const activationOf = (healMs: number): string | undefined => {
-        const s = successMs.find((ms) => inLead(healMs, ms));
+        const s = runCastMs.find((ms) => inLead(healMs, ms));
         if (s !== undefined) return `cast ${s}`;
         const a = pressAuraRows.find((r) =>
           inLead(healMs, r.logLine.timestamp),
         );
         if (a === undefined) return undefined;
         const ms = a.logLine.timestamp;
-        // a row of a running aura is that run's activation: the cast row of
+        // a row of a running aura is that run's activation: the press row of
         // its start, if it has one
         const start = runStartOf(ms);
-        const own = successMs.find(
+        const own = runCastMs.find(
           (c) => Math.abs(c - start) <= AURA_BEFORE_CAST_ROW_MAX_MS,
         );
         return own !== undefined ? `cast ${own}` : `run ${start}`;

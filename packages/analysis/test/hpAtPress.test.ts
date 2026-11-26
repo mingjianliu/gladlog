@@ -480,7 +480,76 @@ describe("hpAtPress", () => {
         aura(LogEvent.SPELL_AURA_APPLIED, 24_937, 11),
       ],
     };
-    expect(hpAtPress(twice as never, T0 + 18_354, press)).toBe(46);
+    // codex 85-tk-L1-T286-1c #2: a run whose APPLIED is unlogged starts at
+    // its first REFRESH, and the next REFRESH continues it
+    const refreshOnly = {
+      ...u,
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_REFRESH, 18_354, 4),
+        aura(LogEvent.SPELL_AURA_REFRESH, 24_937, 11),
+      ],
+    };
+    expect(hpAtPress(refreshOnly as never, T0 + 18_354, press)).toBe(56);
+  });
+
+  it("T286 审查 1c：另一个施法 id 按出的同一光环刷新是第二次激活（8c449c7d r3 Reversion 366155 刷新回响 367364）", () => {
+    const ECHO_REVERSION = "367364";
+    const REVERSION = "366155";
+    // a heal no table knows: only the log's pairing can carry it
+    const GOLDEN_HOUR = "999001";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", ms / 1000, cur, 1_000_000),
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const aura = (event: LogEvent, ms: number, lineIndex: number) => ({
+      spellId: ECHO_REVERSION,
+      srcUnitId: "P",
+      destUnitId: "P",
+      logLine: { event, timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const heal = (ms: number, lineIndex: number) => ({
+      spellId: GOLDEN_HOUR,
+      srcUnitId: "P",
+      logLine: {
+        event: "SPELL_HEAL",
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const u = {
+      ...unit(
+        [
+          row(20_000, 1, 440_000),
+          row(20_065, 3, 540_000),
+          row(27_895, 9, 600_000),
+        ],
+        [heal(20_065, 3), heal(27_895, 9)],
+      ),
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 20_066, 4),
+        aura(LogEvent.SPELL_AURA_REFRESH, 27_896, 11),
+      ],
+      spellCastEvents: [
+        {
+          spellId: REVERSION,
+          srcUnitId: "P",
+          logLine: {
+            event: LogEvent.SPELL_CAST_SUCCESS,
+            timestamp: T0 + 27_895,
+            parameters: [],
+            lineIndex: 8,
+          },
+        },
+      ],
+    };
+    const press = { spellId: ECHO_REVERSION, srcUnitId: "P" };
+    // two activations carry the heal: the reading is before it
+    expect(hpAtPress(u as never, T0 + 20_066, press)).toBe(44);
+    // …one activation does not: the heal 1 ms before the aura row is
+    // nobody's, and the press reads after it
+    const once = { ...u, healIn: u.healIn.slice(0, 1) };
+    expect(hpAtPress(once as never, T0 + 20_066, press)).toBe(54);
   });
   it("T286 审查：同一次激活的多条治疗只算一次，不能凭一次触发成「规律」（edbc1d19 r2 0:19 Blood Draw ×4 + Anti-Magic Shell，28 % 不是 30 %）", () => {
     const AMS = "410358";
