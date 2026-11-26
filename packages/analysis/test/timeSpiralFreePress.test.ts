@@ -152,9 +152,10 @@ describe("Time Spiral — the free movement press", () => {
       10 + plain * 0.85,
       6,
     );
-    // Between the Eyes at 20 s with 5 combo points: 5 s off the priced cooldown
+    // Between the Eyes at 20 s with 5 combo points: 4 s off the priced
+    // cooldown (0.8 s a point, R119)
     expect(pressReadyAgainAtSeconds(withBronze(true), 10)).toBeCloseTo(
-      10 + plain * 0.85 - 5,
+      10 + plain * 0.85 - 4,
       6,
     );
   });

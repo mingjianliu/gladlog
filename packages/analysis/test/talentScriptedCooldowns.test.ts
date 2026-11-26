@@ -1241,7 +1241,7 @@ describe("power-spend give-backs (Anger Management, Red Thirst, Restless Blades)
     ).toBeCloseTo((300 * 0.67) / 200, 6);
   });
 
-  it("Restless Blades is an Outlaw baseline: 1.0 s per combo point (the dummy's base; the PvP multiplier does not reach the script)", () => {
+  it("Restless Blades is an Outlaw baseline: 0.8 s per combo point (the dummy with its PvP multiplier, user ruling R119)", () => {
     const r = EVENT_COOLDOWN_REDUCTIONS["79096"]!;
     expect(r.ownedBySpecIds).toEqual(["260"]);
     const u = {
@@ -1254,7 +1254,7 @@ describe("power-spend give-backs (Anger Management, Red Thirst, Restless Blades)
     } as never;
     expect(
       powerSpendTriggers(u, r.triggerPowerSpend!, "260")[0]!.seconds,
-    ).toBeCloseTo(6, 6);
+    ).toBeCloseTo(4.8, 6);
   });
 });
 

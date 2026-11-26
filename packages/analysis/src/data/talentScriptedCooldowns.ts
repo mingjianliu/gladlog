@@ -1641,12 +1641,22 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // Restless Blades (Outlaw baseline 79096): finishers reduce "many Rogue
   // skills" by `$<cdr>` sec per combo point — dummy 10 (1.0 s), PvpMultiplier
   // 0.8. Combo points are the finisher row's second cost (whole points).
-  // DB2 leaves two readings, 1.0 s and 0.8 s; the corpus picks 1.0 — the
-  // server script reads the dummy's base, the PvP multiplier does not reach
-  // it (GH #179, 2026-11-03). Outlaw files of the 08-28 manifest, every 5th
-  // (13 files, 1,064 checked `back`s): presses the model calls impossible on
-  // the Restless Blades kit 39 at 0.8 → 3 at 1.0; hold-out, every 5th from
-  // the 3rd (12 files, 516): 23 → 2. What is left is ≤ 5.5 s, one each.
+  // DB2 leaves two readings, 1.0 s and 0.8 s. User ruling R119 (2026-11-25,
+  // T272): 0.8 s per point — the dummy with its PvP multiplier — for every
+  // log. GH #179 (2026-11-03) had picked 1.0 on 12.1.0 logs by one direction
+  // alone, the presses the model calls impossible (39 at 0.8 → 3 at 1.0 on
+  // 13 files); the other direction — the game refusing a press, `Not yet
+  // recovered`, after the model has the spell back — is logged for the
+  // log's owner only and was not countable there (6 judged refusals on the
+  // 605 logs). On the 285 12.1.5 logs it is: 45 of 305 judged refusals at
+  // 1.0 (0cf7193d r4: Sprint pressed 25.6 s, refused through 47.87 s with
+  // 33 points spent under Jackpot, pressed 48.10 s right after the next
+  // Dispatch — under 1.14 s a point with the boost, where 1.0 × 1.4 gives
+  // 1.4), 0 at 0.8. An over-credit prints "ready" for a spell that was
+  // not; the under-credit left at 0.8 (most 1–4 s short; scan5/t136
+  // `restlessBladesPressBeforeBack`) prints a later `back` than the truth.
+  // DB2 is the same in 12.1.0 and 12.1.5. Open: 0.8 × 1.4 and about
+  // 0.86 × 1.3 fit the tight brackets alike — most are one player's.
   "79096": {
     targets: [
       "13750",
@@ -1663,7 +1673,8 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     ownedBySpecIds: ["260"],
     triggerPowerSpend: {
       powerType: 4,
-      unitsPerSecond: { base: 1 },
+      // points per second given back: 1 / 0.8 s (R119)
+      unitsPerSecond: { base: 1.25 },
       // Triple Threat 1214935 / Jackpot 1214937 (Roll the Bones outcomes,
       // GH #176): aura 108 +30 % on mask 0/0/8192/0 — Restless Blades' own
       // Dragon-Bone Dice 1259481 (T136): 「Bonuses to Restless Blades
@@ -1695,8 +1706,8 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       // PvpMultiplier 1. The Coup de Grace row 441776 states the 7 points it
       // spent. 0284fcd9 r4: Blade Flurry pressed 108.50 s and again
       // 118.12 s on the 30 s model with a Dispatch (7) and a Coup de Grace
-      // (7) between them under Jackpot — 18.6 s given back, 1.8 s short;
-      // with the 5 more, 25.3 s.
+      // (7) between them under Jackpot — at 1.0 s a point 18.6 s given
+      // back, 1.8 s short; with the 5 more, 25.3 s.
       extraSpends: [{ castIds: ["441776"], extra: 5 }],
       // the ids and the amounts are the duration model's table
       // (`SUPERCHARGED_FINISHERS`): one fact, two readers
@@ -1716,15 +1727,18 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       // at the maximum. 11 Outlaw logs, 39 Sprint intervals: recasts before
       // the model 2 → 1 (the third needs a finisher logged ≤ 0.1 s before
       // the press). The opposite side — 7–8 intervals where Sprint failed
-      // `not yet recovered` after the model called it back — stays open.
+      // `not yet recovered` after the model called it back — was the rate
+      // (R119). User ruling R120 (2026-11-25, T272): a Coup de Grace under
+      // Fang Strike logs no cost either and counts the same way — the
+      // maximum, plus its 5 (`extraSpends`).
       freeSpendAsMax: {
-        castIds: ["2098"],
+        castIds: ["2098", "441776"],
         consumedAuraId: "1301405",
         withinMs: 100,
       },
     },
     seconds: 0,
-    note: "Restless Blades — Outlaw finishers: −1 s per combo point on Adrenaline Rush and the Outlaw kit",
+    note: "Restless Blades — Outlaw finishers: −0.8 s per combo point on Adrenaline Rush and the Outlaw kit",
   },
   // Brewmaster brews (pipeline T270). Tooltips at 12.1.5.70391:
   //  - Keg Smash 121253 `$?a322120[… reduces the remaining cooldown on all
