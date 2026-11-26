@@ -42,7 +42,6 @@ import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData"
 import { analyzePlayerCCAndTrinket } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   friendlyOffensiveCdActiveAt,
-  offensiveCdOfAura,
   shadowedOwnEffectAuraRows,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import {
@@ -70,8 +69,11 @@ export const CHECKS = [
   "pressOwnEffectNoPress",
   "offensiveTagNoCooldownUp",
   "shadowedOwnEffectAura",
-  "selfDebuffOffensive",
 ] as const;
+/** the inventory is no defect count (codex 85-tk-L4-T255-1e #6) */
+export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
+  "shadowedOwnEffectAura|inventory",
+]);
 const TAG = "[friendly offensive CD active]";
 /** 1 = m:ss, 2 = the pid of the unit the line is about, when it leads */
 const TAG_LINE = /^(\d+:\d\d) {2}\[[A-Z ]+\](?: {3}(\d+)\()?/;
@@ -123,8 +125,29 @@ export function run(ctx: IRoundCtx): void {
   const enemies = ctx.players.filter((p: any) => p.reaction === other);
   const friendlyIds = new Set<string>(friends.map((f: any) => f.id));
   const round = { startTime: ctx.start, endTime: ctx.end };
-  const seenKeys = new Map<string, number>();
-  for (const raw of ctx.lines) {
+  // each line's place among the lines of its tag, unit and spell in its
+  // second, untagged ones included
+  const ordinal = new Map<number, number>();
+  {
+    const seen = new Map<string, number>();
+    for (const [i, raw] of ctx.lines.entries()) {
+      const line = raw.trim();
+      const m = TAG_LINE.exec(line);
+      const tag = /^\S+ {2}\[(ENEMY DEF|ENEMY CD|ENEMY TRINKET)\]/.exec(
+        line,
+      )?.[1];
+      if (!m || !tag) continue;
+      const spell =
+        tag === "ENEMY TRINKET"
+          ? / used (.+?)(?= out of | \(| \[|$)/.exec(line)?.[1]
+          : /\): ([^([]+?)(?= \(| \[|$)/.exec(line)?.[1];
+      const key = `${m[1]}|${m[2] ?? ""}|${tag}|${spell ?? ""}`;
+      const n = seen.get(key) ?? 0;
+      seen.set(key, n + 1);
+      ordinal.set(i, n);
+    }
+  }
+  for (const [i, raw] of ctx.lines.entries()) {
     const line = raw.trim();
     if (!line.includes(TAG)) continue;
     const m = TAG_LINE.exec(line);
@@ -141,7 +164,8 @@ export function run(ctx: IRoundCtx): void {
     const unit = m[2] ? ctx.unitOfPid(m[2]) : undefined;
     // the producer's own event behind the line: its instant, as the
     // producer rounds it
-    const resolved: number[] = [];
+    // [order, ms]: order = the producer's own sort key for its lines
+    const resolved: Array<[number, number]> = [];
     if (unit) {
       const inSecond = (sec: number) => Math.floor(sec) === s;
       const msOf = (sec: number) => ctx.start + Math.round(sec * 1000);
@@ -164,10 +188,10 @@ export function run(ctx: IRoundCtx): void {
           // and a Blink in one second)
           if (line.includes(" used PvP trinket"))
             for (const t of summary.trinketUseTimes)
-              if (inSecond(t)) resolved.push(msOf(t));
+              if (inSecond(t)) resolved.push([t, msOf(t)]);
           for (const b of summary.breakAbilityUses ?? [])
             if (inSecond(b.atSeconds) && line.includes(` used ${b.name}`))
-              resolved.push(msOf(b.atSeconds));
+              resolved.push([b.atSeconds, msOf(b.atSeconds)]);
         } else if (/\[ENEMY (?:DEF|CD)\]/.test(line)) {
           const legacy: any = ctx.legacy;
           const team = (ctx.players as any[]).filter(
@@ -186,7 +210,7 @@ export function run(ctx: IRoundCtx): void {
           );
           for (const d of events)
             if (inSecond(d.atSeconds) && line.includes(`: ${d.spellName}`))
-              resolved.push(msOf(d.pressSeconds ?? d.atSeconds));
+              resolved.push([d.atSeconds, msOf(d.pressSeconds ?? d.atSeconds)]);
           for (const p of immunityPressesWithoutAura(
             unit,
             events,
@@ -194,26 +218,24 @@ export function run(ctx: IRoundCtx): void {
             roundEndMs(legacy),
           ))
             if (inSecond(p.atSeconds) && line.includes(`: ${p.spellName}`))
-              resolved.push(msOf(p.atSeconds));
+              resolved.push([p.atSeconds, msOf(p.atSeconds)]);
         }
       } catch {
         // an unresolved line falls back below
       }
     }
-    // two lines of one kind in one second (codex 85-tk-L4-T255-1d #3,
-    // b2219b52 r3: two Survival of the Fittest lines, events at 138.178 and
-    // 138.990 s): the k-th such line is the k-th event, in log order
-    resolved.sort((a, b) => a - b);
-    const sameKey = `${s}|${m[2] ?? ""}|${line
-      .replace(/^\S+\s+/, "")
-      .replace(/ \[friendly offensive CD active\].*$/, "")
-      .replace(/\(target at .*$/, "")}`;
-    const k = seenKeys.get(sameKey) ?? 0;
-    seenKeys.set(sameKey, k + 1);
-    if (resolved.length > 1 && k < resolved.length)
-      resolved.splice(0, resolved.length, resolved[k]!);
-    const instants = resolved.length
-      ? resolved
+    // two lines of one spell in one second (codex 85-tk-L4-T255-1d #3 /
+    // 1e #5, b2219b52 r3: two Survival of the Fittest lines, events at
+    // 138.178 and 138.990 s): the k-th such line, tagged or not, is the
+    // k-th event in the producer's order (`atSeconds`)
+    resolved.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const k = ordinal.get(i) ?? 0;
+    const picked =
+      resolved.length > 1 && k < resolved.length
+        ? [resolved[k]![1]]
+        : resolved.map((r) => r[1]);
+    const instants = picked.length
+      ? picked
       : unit
         ? [
             ...successesOf(unit).map(tsOf),
@@ -229,40 +251,15 @@ export function run(ctx: IRoundCtx): void {
     if (!up)
       ctx.violate(
         T,
-        `${/\[(ENEMY DEF|ENEMY TRINKET|ENEMY CD)\]/.exec(line)?.[1] ?? "other line"}${resolved.length ? "" : " (unresolved)"}`,
+        `${/\[(ENEMY DEF|ENEMY TRINKET|ENEMY CD)\]/.exec(line)?.[1] ?? "other line"}${picked.length ? "" : " (unresolved)"}`,
         ctx.start + s * 1000,
         `${(ctx.owner as any).id}|${line.slice(0, 60)}`,
-        `tagged at ${fmtS(s)} with no spent friendly cooldown up at ${resolved.length ? `the line's own event (${resolved.map((t) => ((t - ctx.start) / 1000).toFixed(3)).join(", ")} s)` : instants.length ? `any of the unit's ${instants.length} logged instants of the second` : "any quarter of the second"}`,
+        `tagged at ${fmtS(s)} with no spent friendly cooldown up at ${picked.length ? `the line's own event (${picked.map((t) => ((t - ctx.start) / 1000).toFixed(3)).join(", ")} s)` : instants.length ? `any of the unit's ${instants.length} logged instants of the second` : "any quarter of the second"}`,
         line,
       );
   }
 
   if (!ctx.firstOwnerOfRound) return;
-  // the self-sourced DEBUFF rows the active reader leaves out as a cast
-  // reflected back (codex 85-tk-L4-T255-1d #1): inventory, by aura id, out
-  // of the total — a real self-debuff cooldown would show here
-  for (const u of ctx.players) {
-    const ids = new Map<string, number>();
-    for (const a of (u.auraEvents ?? []) as any[])
-      if (
-        ev(a) === APPLIED &&
-        a.auraType === "DEBUFF" &&
-        a.srcUnitId === u.id &&
-        a.spellId &&
-        offensiveCdOfAura(String(a.spellId)) !== undefined
-      )
-        ids.set(String(a.spellId), (ids.get(String(a.spellId)) ?? 0) + 1);
-    for (const [id, n] of ids) {
-      ctx.bump("selfDebuffOffensive");
-      ctx.violate(
-        "selfDebuffOffensive",
-        `${getEnglishSpellName(offensiveCdOfAura(id)!, "")} ${offensiveCdOfAura(id)} ← ${id}`,
-        ctx.start,
-        `${u.id}|${id}`,
-        `${u.name}: ${n} self-applied DEBUFF ${id}`,
-      );
-    }
-  }
   for (const u of ctx.players) {
     const pairs = new Map<
       string,
@@ -279,10 +276,10 @@ export function run(ctx: IRoundCtx): void {
       ctx.bump("shadowedOwnEffectAura");
       ctx.violate(
         "shadowedOwnEffectAura",
-        `${getEnglishSpellName(p.cdId, "")} ${p.cdId} ← ${p.auraId}`,
+        "inventory",
         ctx.start,
         `${u.id}|${p.cdId}|${p.auraId}`,
-        `${u.name}: ${p.n} applications of ${p.auraId} beside the cast's own ${p.cdId} aura`,
+        `${getEnglishSpellName(p.cdId, "")} ${p.cdId} ← ${p.auraId}: ${u.name}, ${p.n} applications beside the cast's own aura`,
       );
     }
   }

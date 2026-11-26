@@ -344,3 +344,42 @@ describe("T255: a shadowed re-listing of a press's own effect is no burst starti
     expect(result.map((r) => r.spellId)).toEqual([BARKSKIN]);
   });
 });
+
+// codex 85-tk-L4-T255-1e #3: the same on the defensive's target — Execution
+// Sentence's 1260251 re-listed on the druid after the 343527 debuff ended
+describe("T255: a shadowed re-listing on the defensive's target is no burst starting", () => {
+  const BARKSKIN = "22812";
+  const onDruid = (event: LogEvent, spellId: string, s: number) => ({
+    ...makeAuraEvent(event, spellId, at(s), "enemy-1", "druid-1", "DEBUFF"),
+    auraType: "DEBUFF" as const,
+  });
+  it("Barkskin 0.5 s after Execution Sentence ended stays a panic press", () => {
+    const druid = makeUnit("druid-1", {
+      name: "Druid",
+      spec: CombatUnitSpec.Druid_Balance,
+      spellCastEvents: [
+        makeSpellCastEvent(BARKSKIN, at(20.5), "druid-1", "Druid", "druid-1"),
+      ] as never,
+      auraEvents: [
+        onDruid(LogEvent.SPELL_AURA_APPLIED, "343527", 10),
+        onDruid(LogEvent.SPELL_AURA_APPLIED, "1260251", 10),
+        onDruid(LogEvent.SPELL_AURA_REMOVED, "343527", 20),
+        onDruid(LogEvent.SPELL_AURA_APPLIED, "1260251", 20.737),
+        onDruid(LogEvent.SPELL_AURA_REMOVED, "1260251", 25),
+      ] as never,
+      damageIn: [],
+    });
+    const paladin = makeUnit("enemy-1", {
+      reaction: CombatUnitReaction.Hostile,
+      spec: CombatUnitSpec.Paladin_Retribution,
+      spellCastEvents: [
+        makeSpellCastEvent("343527", at(10), "enemy-1", "Paladin", "druid-1"),
+      ] as never,
+    });
+    const result = detectPanicDefensives([druid], [paladin], {
+      startTime: T0,
+      endTime: at(120),
+    });
+    expect(result.map((r) => r.spellId)).toEqual([BARKSKIN]);
+  });
+});
