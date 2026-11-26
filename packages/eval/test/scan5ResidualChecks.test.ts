@@ -1954,11 +1954,16 @@ describe("rotDotCount", () => {
     rowOf(LogEvent.SPELL_PERIODIC_DAMAGE, ms, { spellId, srcUnitId: src });
   const line = (n: number) =>
     `0:40  [ROT PRESSURE]   1(FMage) (Fire Mage) at 22% HP with ${n} active DoTs`;
-  const seen = (more: any, n: number, rawLines: string[] = []) =>
+  const seen = (
+    more: any,
+    n: number,
+    rawLines: string[] = [],
+    others: ReturnType<typeof unit>[] = [],
+  ) =>
     of(
       scan(
         runSingles14b,
-        [unit("Mage", "1", 1, more)],
+        [unit("Mage", "1", 1, more), ...others],
         [line(n)],
         "",
         rawLines,
@@ -2060,6 +2065,7 @@ describe("rotDotCount", () => {
   // pipeline T193 rework: an APPLIED of a DoT still ticking past its length
   // is the run re-stated (`builderNewApplication`), as the product reads it
   const held = (rows: any[]) => rows.map((r) => ({ ...r, destUnitId: "Mage" }));
+  const rogue = unit("Rogue", "2", 2);
   const ticksOf = (spellId: string, from: number, to: number, step: number) => {
     const out = [];
     for (let ms = from; ms <= to; ms += step)
@@ -2080,8 +2086,10 @@ describe("rotDotCount", () => {
         tick(41_500, "703", "Rogue"),
       ],
     };
-    expect(seen(rows, 1)).toEqual([]);
-    expect(seen(rows, 0)).toHaveLength(1);
+    // the caster is on the roster, as in the log (codex 85-tk-L3-T193-2 #4:
+    // without it the builder splits the run)
+    expect(seen(rows, 1, [], [rogue])).toEqual([]);
+    expect(seen(rows, 0, [], [rogue])).toHaveLength(1);
   });
   it("a re-statement does not restart the run's length (T193, cb6f3e66 r5 2:26 Agony)", () => {
     // Agony 18 s from 10 s, re-stated at 30 s while ticking past its cap, its
@@ -2093,8 +2101,8 @@ describe("rotDotCount", () => {
       ]),
       damageIn: ticksOf("980", 11_000, 34_600, 1_200),
     };
-    expect(seen(rows, 0)).toEqual([]);
-    expect(seen(rows, 1)).toHaveLength(1);
+    expect(seen(rows, 0, [], [rogue])).toEqual([]);
+    expect(seen(rows, 1, [], [rogue])).toHaveLength(1);
   });
 
   it("flags a DoT ended a millisecond before the second and still counted", () => {
