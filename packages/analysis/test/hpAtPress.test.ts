@@ -383,15 +383,25 @@ describe("hpAtPress", () => {
     const press = { spellId: ER, srcUnitId: "P" };
     expect(hpAtPress(u as never, T0 + 13_625, press)).toBe(81);
     expect(hpAtPress(u as never, T0 + 137_285, press)).toBe(92);
-    // one press in the round is one coincidence, no rule: the cut stays at
-    // the cast row, as before
+    // one press in the round: Invigorating Fury is Enraged Regeneration's
+    // known heal (`PRESS_TRIGGERED_HEAL_IDS`; codex 85-tk-L1-T286-1 #2,
+    // dac75479 r2 0:36), so it is cut there too…
     const once = {
       ...u,
       healIn: [u.healIn[0]],
       auraEvents: [u.auraEvents[0]],
       spellCastEvents: [u.spellCastEvents[0]],
     };
-    expect(hpAtPress(once as never, T0 + 13_625, press)).toBe(91);
+    expect(hpAtPress(once as never, T0 + 13_625, press)).toBe(81);
+    // …while a heal the table does not know is one coincidence, no rule: the
+    // cut stays at the cast row, as before
+    const unknownHeal = (hs: unknown) =>
+      (hs as Array<Record<string, unknown>>).map((h) => ({
+        ...h,
+        spellId: "999001",
+      }));
+    const onceUnknown = { ...once, healIn: unknownHeal(once.healIn) };
+    expect(hpAtPress(onceUnknown as never, T0 + 13_625, press)).toBe(91);
     // an aura row past the cast row is not this pairing's
     const auraLate = {
       ...u,
@@ -400,7 +410,16 @@ describe("hpAtPress", () => {
         logLine: { ...a.logLine, timestamp: a.logLine.timestamp + 5 },
       })),
     };
-    expect(hpAtPress(auraLate as never, T0 + 13_625, press)).toBe(91);
+    expect(
+      hpAtPress(
+        {
+          ...auraLate,
+          healIn: unknownHeal(auraLate.healIn),
+        } as never,
+        T0 + 13_625,
+        press,
+      ),
+    ).toBe(91);
   });
   it("T286 审查：同一次激活的多条治疗只算一次，不能凭一次触发成「规律」（edbc1d19 r2 0:19 Blood Draw ×4 + Anti-Magic Shell，28 % 不是 30 %）", () => {
     const AMS = "410358";

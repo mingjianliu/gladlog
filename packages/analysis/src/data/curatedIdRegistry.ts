@@ -120,6 +120,7 @@ import {
   NON_SUBSTITUTE_DEFENSIVE_IDS,
   NOT_DEFENSIVE_BY_NAME_IDS,
   PASSIVE_PROC_CAST_IDS,
+  PRESS_TRIGGERED_HEAL_IDS,
   PROC_ONLY_ACTIVATION_IDS,
   RESPONSE_ONLY_DEFENSIVE_IDS,
   SELF_CAST_NOOP_EXTERNAL_IDS,
@@ -1121,6 +1122,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("REDISTRIBUTION_DAMAGE_IDS", "utils/incomingPressure.ts", "cast", () =>
     set(REDISTRIBUTION_DAMAGE_IDS),
   ),
+  t("PRESS_TRIGGERED_HEAL_IDS", "utils/cooldowns.ts", "mixed", () => [
+    ...keys(PRESS_TRIGGERED_HEAL_IDS),
+    ...Object.values(PRESS_TRIGGERED_HEAL_IDS).flat(),
+  ]),
   t("DEFERRAL_SHIELD_DAMAGE_IDS", "utils/incomingPressure.ts", "aura", () =>
     keys(DEFERRAL_SHIELD_DAMAGE_IDS),
   ),

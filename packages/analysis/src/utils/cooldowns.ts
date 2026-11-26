@@ -2046,6 +2046,35 @@ export function unitHpSampleAt(
 export const PRESS_EFFECT_LEAD_MS = 50;
 
 /**
+ * A press's instant heal that the log writes under ANOTHER id than the
+ * press's, with no DB2 trigger link between them (a scripted talent heal):
+ * press id → its heal ids. `hpAtPress` takes such a heal in the press's lead
+ * as the press's own, as it does a heal under the press's own id — without
+ * it, a round with one press is one coincidence and the rule
+ * (`pairedAsRule`) cannot pair it (pipeline T286, codex 85-tk-L1-T286-1 #2:
+ * dac75479 r2 0:36, the 50 % after the heal printed for a 40 % press).
+ *
+ * Evidence (Game-Behaviour Rule):
+ *  - Invigorating Fury 383468 (Warrior talent), tooltip, live 12.1.5.70391:
+ *    「狂怒回复的持续时间延长${$s1/1000}秒，并立即回复$s2%的最大生命值」
+ *    (Enraged Regeneration lasts longer and instantly heals for $s2 % of
+ *    maximum health). DB2: its effect 0 (aura 107) class mask covers both
+ *    184364 and 385174; effect 1 (a dummy, bp 10) is the scripted heal; the
+ *    heal 385174 bears the talent's name (`castEffectNominations`: via
+ *    name, 383468).
+ *  - corpus (605 + the 285-file 12.1.5 set, 74 archives): 100 of 100
+ *    self-heals 385174 lie within `PRESS_EFFECT_LEAD_MS` before an
+ *    Enraged Regeneration 184364 SUCCESS / APPLIED / REFRESH of the same
+ *    warrior; 0 elsewhere.
+ * Registered in curatedIdRegistry.
+ */
+export const PRESS_TRIGGERED_HEAL_IDS: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "184364": ["385174"], // Enraged Regeneration → Invigorating Fury
+};
+
+/**
  * The timeline tags whose inline HP number is the HP AT THE PRESS
  * (`hpAtPress`), not the `[STATE]` reading of the displayed second — the one
  * signed exception to "HP is sampled on the rendered whole-second grid"
@@ -2121,7 +2150,10 @@ export function hpAtPress(
           getEnglishSpellName(pressId, "")));
   const isOwnEffect = (h: { spellId?: string | null }) =>
     isEffectOf(cast.spellId, h) ||
-    (cast.pressSpellId !== undefined && isEffectOf(cast.pressSpellId, h));
+    (cast.pressSpellId !== undefined && isEffectOf(cast.pressSpellId, h)) ||
+    // a press's known heal under another id (`PRESS_TRIGGERED_HEAL_IDS`)
+    (!!h.spellId &&
+      (PRESS_TRIGGERED_HEAL_IDS[cast.spellId]?.includes(h.spellId) ?? false));
   // …a heal under the press's own id in its ms names the press's heal: a
   // trigger guess (below) stands down — fact8 D14, an Embrace the Shadow proc
   // logged before Desperate Prayer's aura read as the prayer's own heal
