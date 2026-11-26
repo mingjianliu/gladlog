@@ -13,7 +13,6 @@
  */
 
 import { saveCoversPressureOn } from "../../analysis/candidates/cooldownTiming";
-import { disarmSpellIds } from "../../data/spellTags";
 import { reachesAlly } from "../../data/spellTargeting";
 import { allyCopyClause } from "../../utils/allyCopyWall";
 import {
@@ -30,7 +29,7 @@ import {
   channelEndSeconds,
   channelOverBeforeRoundEnd,
 } from "../../utils/castCommitSpans";
-import { printsAsControlPress } from "../../utils/castMissRows";
+import { isDisarmPress, printsAsControlPress } from "../../utils/castMissRows";
 import {
   castSpellName,
   cdIsProcOnly,
@@ -375,7 +374,7 @@ export function emitOwnerCdEntries(
               // refused says so with the miss row's own word, the control
               // lines' tag (`[PARRIED by X]`, `[MISSED on X]`, …) — a fact of
               // the press, no control reading
-              (disarmSpellIds.has(cd.spellId)
+              (isDisarmPress(cd.spellId)
                 ? ownerCcMissTag(cd.spellId, cast.timeSeconds)
                 : "");
       // cc-dr F-NE1 (wording ruling A55): an aimed CC cast that left no CC

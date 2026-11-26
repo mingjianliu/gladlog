@@ -5923,6 +5923,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "DISARM_TRINKET_BROKE_HEAD",
     mod: ccTrinketAnalysis,
   },
+  // T252: which press is a disarm (a cast whose effect aura is the disarm)
+  {
+    file: `${A}/utils/castMissRows.ts`,
+    symbol: "isDisarmPress",
+    mod: castMissRows,
+  },
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "breakableCcBeforeDeath",

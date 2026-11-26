@@ -14,11 +14,10 @@
  * the caller passes its current value and assigns back the returned one. Output
  * is pinned by the 605-file acceptanceCapture context hash.
  */
-import { disarmSpellIds } from "../../data/spellTags";
 import { reachesAlly } from "../../data/spellTargeting";
 import { allyCopyClause } from "../../utils/allyCopyWall";
 import { auraMasteryPressTag } from "../../utils/auraMasteryBranch";
-import { printsAsControlPress } from "../../utils/castMissRows";
+import { isDisarmPress, printsAsControlPress } from "../../utils/castMissRows";
 import {
   castSpellName,
   cdIsProcOnly,
@@ -213,7 +212,7 @@ export function emitTeamCdEntries(
           // T252 (ruling R105): a disarm the log refused carries the miss
           // row's own word, as on the owner's line
           const disarmMissPart =
-            !isProc && disarmSpellIds.has(cd.spellId)
+            !isProc && isDisarmPress(cd.spellId)
               ? ccMissTagFor(player, cd.spellId, cast.timeSeconds)
               : "";
           line = `${fmtTime(cast.timeSeconds)}  [TEAM] ${isProc ? "[PROC]" : "[CD]"}   ${pid(player.name)} (${spec}): ${castSpellName(cd, cast)}${auraMasteryPressTag(cd.spellId, player, matchStartMs + cast.timeSeconds * 1000)}${castProcWith ? ` (with ${castProcWith})` : ""}${recipientPart}${groundingNote}${immunePart}${disarmMissPart}${saveNote}${unnecessaryNote}`;

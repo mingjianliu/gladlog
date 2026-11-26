@@ -118,6 +118,7 @@ import {
 } from "@gladlog/analysis/src/utils/drAnalysis";
 import { DEFERRAL_SHIELD_DAMAGE_IDS } from "@gladlog/analysis/src/utils/incomingPressure";
 import { pvpTrinketUses } from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
   APPLIED,
@@ -1022,10 +1023,17 @@ function pressMultiBreak(ctx: IRoundCtx): void {
           (lengthened || !ranFull(r, natural, drFraction(runs, r)))
         );
       };
+      // … and never a removal logged after the round's end (`roundEndMs`,
+      // the control windows' own end): the round ended on that disarm (605
+      // 1405c83e r1 2:54, removal and Medallion 32 ms after the deciding
+      // death)
+      const roundEnd = roundEndMs(ctx.legacy as any);
       const ok = roundPresses.some(
         (p) =>
           Math.abs(p - at) <= 2000 &&
-          runs.some((r) => r.cls === "disarm" && endedLoose(r, p)),
+          runs.some(
+            (r) => r.cls === "disarm" && r.to! <= roundEnd && endedLoose(r, p),
+          ),
       );
       if (!ok)
         ctx.violate(

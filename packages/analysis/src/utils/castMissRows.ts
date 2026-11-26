@@ -23,7 +23,7 @@ import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
 import { PRESS_TRIGGERED_CAST_IDS } from "../data/pressTriggeredCastsGenerated";
 import { ROOT_SPELL_IDS } from "../data/rootSpells";
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { ccSpellIds } from "../data/spellTags";
+import { ccSpellIds, disarmSpellIds } from "../data/spellTags";
 import { toRenderSecond } from "./renderGrid";
 
 /** How often a cast's control effect must follow the cast for a miss of the
@@ -137,6 +137,19 @@ export const CAST_MISS_LEAD_MS = 100;
 /** … and follow it by this much: an instant control misses on the same
  * instant, a Polymorph projectile lands up to ~1.5 s later. */
 export const CAST_MISS_WINDOW_MS = 2500;
+
+/**
+ * T252 (ruling R105): whether a press is a disarm — its cast id or an effect
+ * aura of it (`castAndEffectIds`) is a disarm. Sticky Tar Bomb is pressed as
+ * 407028 and disarms through 407032; asked of the cast id alone, its presses
+ * never carried a refusal tag. One test for the press lines (`ownerCd.ts`,
+ * `teamCd.ts`) and the scan that re-reads them (scan5/t252 `disarmMissTag`).
+ */
+export function isDisarmPress(castSpellId: string): boolean {
+  for (const id of castAndEffectIds(castSpellId))
+    if (disarmSpellIds.has(id)) return true;
+  return false;
+}
 
 /** The fields of a `SPELL_MISSED` row the twin test asks. */
 export interface IMissTwinRow {

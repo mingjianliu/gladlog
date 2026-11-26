@@ -13,6 +13,7 @@ import {
   buildMatchTimeline,
   type BuildMatchTimelineParams,
 } from "../src/context/matchTimeline";
+import { isDisarmPress } from "../src/utils/castMissRows";
 
 // Pipeline T252 (ruling R105, user 2026-11-22): our disarm on an enemy gets
 // the `[DISARM]` line a disarm on our team has, and a disarm press the log
@@ -181,6 +182,21 @@ describe("T252: our disarm on an enemy", () => {
     ]);
   });
 
+  it("a disarm the round ended on takes no tail from a press after it", () => {
+    // 605 1405c83e r1 2:54: Disarm on at the deciding death, its removal
+    // and the Medallion logged 32 ms later
+    expect(
+      disarmLines(
+        timelineOf({
+          disarms: [disarm({ durationSeconds: 1.3, stillOnAtRoundEnd: true })],
+          trinketUseTimes: [11.332],
+        }),
+      ),
+    ).toEqual([
+      "0:10  [DISARM]   Enemy ← Dismantle (by Me) | still on them when the round ended, 1s in",
+    ]);
+  });
+
   it("no disarm, no line and no legend", () => {
     const lines = timelineOf({});
     expect(disarmLines(lines)).toEqual([]);
@@ -225,6 +241,35 @@ describe("T252: a disarm press the log refused", () => {
     expect(press).toHaveLength(1);
     expect(press[0]).toContain("Dismantle");
     expect(press[0]).toContain("[PARRIED by Enemy]");
+  });
+
+  it("a press whose disarm is an effect aura of the cast carries it", () => {
+    // Sticky Tar Bomb: pressed as 407028, refused under its disarm 407032
+    // (12.1.5 69372d87 r1: the press lines carried no tag at all)
+    expect(isDisarmPress("407028")).toBe(true);
+    expect(isDisarmPress(DISMANTLE)).toBe(true);
+    expect(isDisarmPress("408")).toBe(false);
+    const tar = { spellId: "407028", spellName: "Sticky Tar Bomb" };
+    const press = timelineOf({
+      owner: {
+        spellCastEvents: [
+          { ...row(LogEvent.SPELL_CAST_SUCCESS, 30_000, "o", "e"), ...tar },
+        ],
+        missesOut: [
+          {
+            ...row(LogEvent.SPELL_MISSED, 30_000, "o", "e"),
+            spellId: "407032",
+            spellName: "Sticky Tar Bomb",
+            missType: "MISS",
+            amount: 0,
+          },
+        ],
+      } as never,
+      ownerCDs: [{ ...ledger(30), ...tar }],
+    }).filter((l) => l.includes("[YOU] [CD]"));
+    expect(press).toHaveLength(1);
+    expect(press[0]).toContain("Sticky Tar Bomb");
+    expect(press[0]).toContain("[MISSED on Enemy]");
   });
 
   it("a press that landed carries no tag", () => {
