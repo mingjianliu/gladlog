@@ -1647,13 +1647,14 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // alone, the presses the model calls impossible (39 at 0.8 → 3 at 1.0 on
   // 13 files); the other direction — the game refusing a press, `Not yet
   // recovered`, after the model has the spell back — is logged for the
-  // log's owner only and was not countable there (6 judged refusals on the
-  // 605 logs). On the 285 12.1.5 logs it is: 45 of 305 judged refusals at
-  // 1.0 (0cf7193d r4: Sprint pressed 25.6 s, refused through 47.87 s with
-  // 33 points spent under Jackpot, pressed 48.10 s right after the next
-  // Dispatch — under 1.14 s a point with the boost, where 1.0 × 1.4 gives
-  // 1.4), 0 at 0.8. An over-credit prints "ready" for a spell that was
-  // not; the under-credit left at 0.8 (most 1–4 s short; scan5/t136
+  // log's owner only and hardly shows there (6 judged refusals on the 605
+  // logs, none after the model's return at either rate). On the 285 12.1.5
+  // logs it does: 45 of 305 judged refusals at 1.0, 0 at 0.8 (0cf7193d r4:
+  // Sprint pressed 25.6 s with 33 points spent under Jackpot before its
+  // last judged refusal at 46.59 s — under 1.19 s a point with the boost,
+  // where 1.0 × 1.4 gives 1.4 — and pressed 48.10 s right after the next
+  // Dispatch). An over-credit prints "ready" for a spell that was not; the
+  // under-credit left at 0.8 (most 1–4 s short; scan5/t136
   // `restlessBladesPressBeforeBack`) prints a later `back` than the truth.
   // DB2 is the same in 12.1.0 and 12.1.5. Open: 0.8 × 1.4 and about
   // 0.86 × 1.3 fit the tight brackets alike — most are one player's.
@@ -1706,8 +1707,9 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       // PvpMultiplier 1. The Coup de Grace row 441776 states the 7 points it
       // spent. 0284fcd9 r4: Blade Flurry pressed 108.50 s and again
       // 118.12 s on the 30 s model with a Dispatch (7) and a Coup de Grace
-      // (7) between them under Jackpot — at 1.0 s a point 18.6 s given
-      // back, 1.8 s short; with the 5 more, 25.3 s.
+      // (7) between them under Jackpot with Dragon-Bone Dice (40 %) — at
+      // 0.8 s a point 15.7 s given back, 4.7 s short; with the 5 more,
+      // 21.3 s.
       extraSpends: [{ castIds: ["441776"], extra: 5 }],
       // the ids and the amounts are the duration model's table
       // (`SUPERCHARGED_FINISHERS`): one fact, two readers
@@ -1727,8 +1729,9 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       // at the maximum. 11 Outlaw logs, 39 Sprint intervals: recasts before
       // the model 2 → 1 (the third needs a finisher logged ≤ 0.1 s before
       // the press). The opposite side — 7–8 intervals where Sprint failed
-      // `not yet recovered` after the model called it back — was the rate
-      // (R119). User ruling R120 (2026-11-25, T272): a Coup de Grace under
+      // `not yet recovered` after the model called it back — was left open
+      // then; at R119's rate no judged refusal on the 12.1.5 logs comes
+      // after the model's return. User ruling R120 (2026-11-25, T272): a Coup de Grace under
       // Fang Strike logs no cost either and counts the same way — the
       // maximum, plus its 5 (`extraSpends`).
       freeSpendAsMax: {
