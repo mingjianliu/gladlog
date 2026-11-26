@@ -402,6 +402,63 @@ describe("hpAtPress", () => {
     };
     expect(hpAtPress(auraLate as never, T0 + 13_625, press)).toBe(91);
   });
+  it("T286 审查：同一次激活的多条治疗只算一次，不能凭一次触发成「规律」（edbc1d19 r2 0:19 Blood Draw ×4 + Anti-Magic Shell，28 % 不是 30 %）", () => {
+    const AMS = "410358";
+    const BD = "374606";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", ms / 1000, cur, 1_000_000),
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    // Blood Draw's four self-heals at .254, the strike at .263 (28 %), the
+    // shell's APPLIED at .262 (before the strike) and its cast row at .287
+    const heals = [0, 1, 2, 3].map((i) => ({
+      spellId: BD,
+      srcUnitId: "P",
+      logLine: {
+        event: "SPELL_HEAL",
+        timestamp: T0 + 19_254,
+        parameters: [],
+        lineIndex: 10 + i,
+      },
+    }));
+    const u = {
+      ...unit(
+        [
+          row(19_200, 8, 250_000),
+          row(19_254, 13, 300_000),
+          row(19_263, 16, 280_000),
+        ],
+        heals,
+      ),
+      auraEvents: [
+        {
+          spellId: AMS,
+          srcUnitId: "P",
+          destUnitId: "P",
+          logLine: {
+            event: LogEvent.SPELL_AURA_APPLIED,
+            timestamp: T0 + 19_262,
+            parameters: [],
+            lineIndex: 15,
+          },
+        },
+      ],
+      spellCastEvents: [
+        {
+          spellId: AMS,
+          srcUnitId: "P",
+          logLine: {
+            event: LogEvent.SPELL_CAST_SUCCESS,
+            timestamp: T0 + 19_287,
+            parameters: [],
+            lineIndex: 18,
+          },
+        },
+      ],
+    };
+    const press = { spellId: AMS, srcUnitId: "P" };
+    expect(hpAtPress(u as never, T0 + 19_287, press)).toBe(28);
+  });
   it("without an own heal: the last sample strictly before the press", () => {
     const u = unit([
       sample("P", 10.0, 500),

@@ -2199,8 +2199,20 @@ export function hpAtPress(
       );
       const inLead = (healMs: number, ms: number) =>
         ms >= healMs && ms - healMs <= PRESS_EFFECT_LEAD_MS;
+      // …at least twice means two ACTIVATIONS, not two heal rows: one proc
+      // can log several heals in one ms (T286 review, edbc1d19 r2 0:19:
+      // four Blood Draw heals at .254 beside one Anti-Magic Shell read the
+      // shell's 28 % as 30 %). Heal rows closer than one activation's own
+      // spread (its aura row up to `AURA_BEFORE_CAST_ROW_MAX_MS` ahead of
+      // its cast row, plus the lead) are one activation's.
+      const activationGapMs =
+        AURA_BEFORE_CAST_ROW_MAX_MS + PRESS_EFFECT_LEAD_MS;
+      const healMs = same.map((x) => x.logLine.timestamp).sort((a, b) => a - b);
+      const activations = healMs.filter(
+        (ms, i) => i === 0 || ms - healMs[i - 1]! > activationGapMs,
+      ).length;
       return (
-        same.length >= 2 &&
+        activations >= 2 &&
         same.every(
           (x) =>
             pressMs.some((ms) => inLead(x.logLine.timestamp, ms)) &&
