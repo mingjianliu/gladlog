@@ -130,6 +130,7 @@ import {
   distanceBetween,
   getUnitPositionAtTime,
   longSpanSampleOffsetMs,
+  longSpanSampleSpeedYdS,
   losBlockedOnBothReadings,
   positionSampleSpanMs,
 } from "./losAnalysis";
@@ -3681,7 +3682,9 @@ export function summonNameThroughOwner(
 /**
  * How far (yards) either unit of a control landing may stand from the
  * position sample its read takes across a long span of the log
- * (`longSpanSampleOffsetMs`), at `RUN_SPEED_YD_S`: the caster for the whole
+ * (`longSpanSampleOffsetMs`), at `RUN_SPEED_YD_S` or the faster pace the log
+ * shows it moving into that sample (`longSpanSampleSpeedYdS`; codex
+ * 85-tk-L3-T280-1e #1, 285aa6d2 r2 1:42: a holder on Divine Steed): the caster for the whole
  * time to its sample; the holder for the time to a sample before the landing,
  * and for one after it only past the control's end — unless the control moves
  * its holder (`auraHoldsInPlace` false: a fear, a confuse), then for all of
@@ -3706,6 +3709,8 @@ export function ccLongSpanDriftYd(
   applyMs: number,
   removeMs: number,
 ): number {
+  const pace = (u: ICombatUnit) =>
+    Math.max(RUN_SPEED_YD_S, longSpanSampleSpeedYdS(u, applyMs));
   const casterMs = Math.abs(longSpanSampleOffsetMs(caster, applyMs));
   const off = longSpanSampleOffsetMs(holder, applyMs);
   const holderMs =
@@ -3714,7 +3719,10 @@ export function ccLongSpanDriftYd(
       : auraHoldsInPlace(spellId)
         ? Math.max(0, applyMs + off - removeMs)
         : off;
-  return (RUN_SPEED_YD_S * Math.max(casterMs, holderMs)) / 1000;
+  return Math.max(
+    (pace(caster) * casterMs) / 1000,
+    (pace(holder) * holderMs) / 1000,
+  );
 }
 
 export function analyzePlayerCCAndTrinket(

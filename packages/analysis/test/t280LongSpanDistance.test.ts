@@ -135,6 +135,32 @@ describe("[CC ON TEAM] distance across a long position span (T280)", () => {
     expect(
       ccLongSpanDriftYd(caster, holder, "360806", T0 + 7000, T0 + 9000),
     ).toBeCloseTo(7, 5);
+    // codex 85-tk-L3-T280-1e #1 (285aa6d2 r2 1:42): a holder on Divine
+    // Steed, 2.09 yd in the 161 ms into its sample 205 ms before the landing
+    const mounted = makeUnit("m", {
+      advancedActions: [
+        makeAdvancedAction(T0 + 6800, 0, 0),
+        makeAdvancedAction(T0 + 6961, 2.09, 0),
+        // the millisecond logged twice, as in the log
+        makeAdvancedAction(T0 + 6961, 2.09, 0),
+        makeAdvancedAction(T0 + 12_000, 9, 0),
+      ],
+    });
+    const atCaster = makeUnit("c2", {
+      advancedActions: [
+        makeAdvancedAction(T0, 0, 0),
+        makeAdvancedAction(T0 + 7166, 0, 0),
+      ],
+    });
+    const drift = ccLongSpanDriftYd(
+      atCaster,
+      mounted,
+      SAP,
+      T0 + 7166,
+      T0 + 9000,
+    );
+    expect(drift).toBeCloseTo((2.09 / 0.161) * 0.205, 5);
+    expect(drift).toBeGreaterThan(2);
     expect(auraHoldsInPlace(SAP)).toBe(true);
     expect(auraHoldsInPlace("853")).toBe(true);
     expect(auraHoldsInPlace("118")).toBe(false);

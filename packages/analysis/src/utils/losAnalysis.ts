@@ -2,6 +2,7 @@ import { ICombatUnit } from "@gladlog/parser-compat";
 
 import { ArenaObstacle, arenaObstacles } from "../data/arenaGeometry";
 import {
+  INTERP_MAX_GAP_MS,
   LOS_SWEEP_GAP_MS,
   LOS_SWEEP_SLACK_S,
   MAX_INTERPOLATION_SPAN_MS,
@@ -168,13 +169,52 @@ export function longSpanSampleOffsetMs(
   unit: ICombatUnit,
   timestampMs: number,
 ): number {
+  return longSpanNearerSample(unit, timestampMs)?.offsetMs ?? 0;
+}
+
+/**
+ * The speed (yards per second) the log shows the unit moving at into the
+ * nearer sample of `longSpanSampleOffsetMs`'s read, from that sample's other
+ * neighbour when it lies within `INTERP_MAX_GAP_MS` — the unit's own pace
+ * then (a mount, a sprint), not a table of speed buffs. 0 where the read is
+ * not across a long span or the neighbour is further (T280, codex
+ * 85-tk-L3-T280-1e #1: 285aa6d2 r2 1:42, a holder on Divine Steed 2.09 yd in
+ * the 161 ms before its sample).
+ */
+export function longSpanSampleSpeedYdS(
+  unit: ICombatUnit,
+  timestampMs: number,
+): number {
+  const near = longSpanNearerSample(unit, timestampMs);
+  if (!near) return 0;
+  const actions = unit.advancedActions;
+  const a = actions[near.index];
+  // past the rows a millisecond logs twice (285aa6d2 r2 1:42)
+  const step = near.offsetMs <= 0 ? -1 : 1;
+  let j = near.index + step;
+  while (actions[j] && actions[j].timestamp === a.timestamp) j += step;
+  const b = actions[j];
+  if (!b) return 0;
+  const dt = Math.abs(a.timestamp - b.timestamp);
+  if (!(dt > 0) || dt > INTERP_MAX_GAP_MS) return 0;
+  const d = Math.hypot(
+    a.advancedActorPositionX - b.advancedActorPositionX,
+    a.advancedActorPositionY - b.advancedActorPositionY,
+  );
+  return (d * 1000) / dt;
+}
+
+function longSpanNearerSample(
+  unit: ICombatUnit,
+  timestampMs: number,
+): { index: number; offsetMs: number } | null {
   const actions = unit.advancedActions;
   if (
     actions.length === 0 ||
     !(timestampMs >= actions[0].timestamp) ||
     timestampMs >= actions[actions.length - 1].timestamp
   )
-    return 0;
+    return null;
   // the bracket `getUnitPositionAtTime` reads (codex 85-tk-L3-T280-1b #3)
   const start = isTimeOrdered(actions)
     ? firstSampleAfter(actions, timestampMs) - 1
@@ -184,13 +224,15 @@ export function longSpanSampleOffsetMs(
     const next = actions[i + 1];
     if (curr.timestamp <= timestampMs && next.timestamp > timestampMs) {
       if (next.timestamp - curr.timestamp <= MAX_INTERPOLATION_SPAN_MS)
-        return 0;
+        return null;
       const sincePrev = timestampMs - curr.timestamp;
       const toNext = next.timestamp - timestampMs;
-      return sincePrev <= toNext ? -sincePrev : toNext;
+      return sincePrev <= toNext
+        ? { index: i, offsetMs: -sincePrev }
+        : { index: i + 1, offsetMs: toNext };
     }
   }
-  return 0;
+  return null;
 }
 
 /**
