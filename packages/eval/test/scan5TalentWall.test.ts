@@ -10,6 +10,7 @@ import {
   EDGE_MS,
   edgeReadings,
   type IWallHit,
+  nameToAuras,
 } from "../scripts/scan5/talentWall";
 
 const RUN: [number, number] = [100_000, 112_000];
@@ -200,5 +201,16 @@ describe("scan5 talentWallPrinted — edge comparator", () => {
         yes,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("scan5 talentWallPrinted — printed name to aura ids (T295)", () => {
+  it("a name printed for several talented auras keeps every id", () => {
+    // Holy's Divine Protection 498 and Protection / Retribution's 403876
+    // print under one name; a one-id map dropped 498
+    expect([...(nameToAuras.get("Divine Protection") ?? [])].sort()).toEqual([
+      "403876",
+      "498",
+    ]);
   });
 });

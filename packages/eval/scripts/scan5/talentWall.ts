@@ -144,7 +144,14 @@ const loggedIdsOf = (key: string): Set<string> =>
       .map(([aura]) => aura),
   ]);
 const TALENTED = new Set(TALENT_MITIGATION_MODIFIERS.map((m) => m.auraSpellId));
-const nameToAura = new Map([...TALENTED].map((id) => [nameOf(id), id]));
+/**
+ * name → every talented aura id printed under it. One name can carry several
+ * ids (Divine Protection: 498 Holy, 403876 Protection / Retribution); a
+ * one-id map kept the last and never checked the other (T295).
+ */
+export const nameToAuras = new Map<string, string[]>();
+for (const id of TALENTED)
+  nameToAuras.set(nameOf(id), [...(nameToAuras.get(nameOf(id)) ?? []), id]);
 const median = (xs: number[]): number =>
   [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
 
@@ -276,21 +283,26 @@ export function run(ctx: IRoundCtx): void {
   for (const line of ctx.lines) {
     const m = LINE.exec(line);
     if (!m) continue;
-    const aura = nameToAura.get(m[4]!);
-    if (!aura) continue;
+    const auras = nameToAuras.get(m[4]!);
+    if (!auras) continue;
     const unit = m[3] ? ctx.unitOfPid(m[3]) : ctx.owner;
     if (!unit) continue;
     const printed = +m[5]!;
     const t = +m[1]! * 60 + +m[2]!;
     const at = ctx.start + t * 1000;
-    const wallIds = loggedIdsOf(aura);
-    const wallRuns = runsOf(unit, wallIds, ctx.roundEndAt, true);
-    // the application that opens in the printed second before one that
-    // merely reaches into it (1c #4: a proc 0.8 s after the press's end)
-    const logged =
-      wallRuns.find(([a]) => a >= at && a < at + 1000) ??
-      wallRuns.find(([a, b]) => b >= at && a < at + 1000);
-    if (!logged) continue;
+    // the printed name's id with a run on the unit at the line (T295)
+    const found = auras.flatMap((aura) => {
+      const wallIds = loggedIdsOf(aura);
+      const wallRuns = runsOf(unit, wallIds, ctx.roundEndAt, true);
+      // the application that opens in the printed second before one that
+      // merely reaches into it (1c #4: a proc 0.8 s after the press's end)
+      const logged =
+        wallRuns.find(([a]) => a >= at && a < at + 1000) ??
+        wallRuns.find(([a, b]) => b >= at && a < at + 1000);
+      return logged ? [{ aura, wallIds, wallRuns, logged }] : [];
+    })[0];
+    if (!found) continue;
+    const { aura, wallIds, wallRuns, logged } = found;
     // the wall the line describes ends with play (1c #3: a removal logged
     // 5 s after the round's end made a 1.6 s line look like a segment)
     const endedInPlay = logged[1] < ctx.roundEndAt;
