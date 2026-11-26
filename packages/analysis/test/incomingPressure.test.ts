@@ -250,14 +250,19 @@ describe("incomingPressure — a deferral shield delays damage, it does not abso
       srcUnitId: "enemy-1",
     }) as never;
 
-  it("表:Time Dilation 357170 → 361029,Stretch Time 410355 → 413924,Fel Armor 386124 → 387846,Refractive Images 1309497 → 1309786", () => {
+  it("表:Time Dilation 357170 → 361029,Stretch Time 410355 → 413924,Fel Armor 386124 → 387846,Refractive Images 1309497 → 1309786,Stagger 115069 → 124255", () => {
     expect(DEFERRAL_SHIELD_DAMAGE_IDS).toEqual({
       "357170": "361029",
       "410355": "413924",
       "386124": "387846",
       "1309497": "1309786",
+      "115069": "124255",
     });
     expect(isDeferralAbsorb({ spellId: "1309497" })).toBe(true);
+    expect(isDeferralAbsorb({ spellId: "115069" })).toBe(true);
+    // a Mistweaver's Fortifying Brew staggers into 124255 too, but its
+    // absorb rows do not reconcile with the ticks (T283): not a deferral
+    expect(isDeferralAbsorb({ spellId: "120954" })).toBe(false);
     expect(isDeferralAbsorb({ spellId: "357170" })).toBe(true);
     expect(isDeferralAbsorb({ spellId: "17" })).toBe(false);
   });

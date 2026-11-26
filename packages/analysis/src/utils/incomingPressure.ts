@@ -126,6 +126,31 @@ export const DEFERRAL_SHIELD_DAMAGE_IDS: Readonly<Record<string, string>> = {
   // selfDamageScan) read the tick alone, without the absorb rows that hold
   // it.
   "1309497": "1309786", // Refractive Images → Refraction, its deferred damage
+  // Stagger (Brewmaster Monk; pipeline T283, audit-1215 01 D1: 41243fd2 r5
+  // `your damage 1.21M (0.88M of it absorbed)`, 0.47M of the 0.88M Stagger).
+  // Tooltip, live 12.1.5.70391: "You shrug off attacks, delaying a portion
+  // of Physical damage based on your Agility, instead taking it over
+  // $124273d. Affects magical attacks at $s5% effectiveness." DB2: 115069
+  // carries two absorb auras (69: physical, and the magic schools) beside
+  // its dummies; 124255 Stagger is a periodic damage aura on the monk itself
+  // (aura 3, 0.5 s). A passive, as Refractive Images: no cast, no aura row —
+  // the shield of SPELL_ABSORBED rows only. Corpus: the 605 has no
+  // Brewmaster; the 285-file 12.1.5 set has one (one archive, 6 Solo
+  // Shuffle rounds): 3,455 absorb rows held back 21,162,376, none negative;
+  // 1,299 tick rows carry 5,275,547 landed and 2,202,338 absorbed = 35.3 %
+  // of what was held (per round 0.25–0.39), every round with Purifying Brew
+  // casts. Unlike the four above most of it never lands: Purifying Brew
+  // clears part of what is held ("Clears 50% of your damage delayed with
+  // Stagger"), so deferredDamageScan's RECONCILE flags it (report only).
+  // Read as absorbed, the held part read as a shield's and the landed part
+  // again as the tick; read as a deferral, the cleared part is the
+  // mitigation it is and counts nowhere. Not here: a Mistweaver's
+  // Fortifying Brew 120954, which also staggers ("…and Staggering
+  // $451029s1% of incoming damage") into the same 124255 — its absorb rows
+  // do not reconcile with the ticks (605: 0.72M held, 0.78M back over 15
+  // unit-rounds; 12.1.5 0.11M held, 0.27M back over 4), and 120954 is a
+  // mitigation-table defensive this table's readers would re-price.
+  "115069": "124255", // Stagger → Stagger, its deferred damage
 };
 
 const DEFERRED_TICK_IDS: ReadonlySet<string> = new Set(
