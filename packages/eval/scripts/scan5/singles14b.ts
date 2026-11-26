@@ -13,7 +13,11 @@
  *    debuffs of the unit open at the printed second that ticked (a
  *    SPELL_PERIODIC_DAMAGE row of the id, or a SPELL_PERIODIC_MISSED one, from
  *    the same source) in the round, or that DB2 calls a DoT and whose run
- *    ended too soon for a tick. Kinds `undercount` / `overcount`.
+ *    ended too soon for a tick. Kinds `undercount` / `overcount`. An APPLIED
+ *    of an open run is a new application only by the scans' one reading of
+ *    that (`builderNewApplication`, pipeline T193): a re-statement of a DoT
+ *    still ticking past its length neither restarts the run's length nor
+ *    ends the run.
  *  - `nextSpikeNotNearest` (D50): `next spike in Ns on X` against the nearest
  *    window of the whole walk (`selectPressureWindows` with its unlisted
  *    windows, read as a lookup: the audited fact is which of them the line
@@ -93,7 +97,9 @@ import {
 } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import { LOS_SWEEP_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { LogEvent } from "@gladlog/parser-compat";
 
+import { builderNewApplication } from "../lib/auraRuns";
 import {
   ABSORBED,
   APPLIED,
@@ -233,9 +239,20 @@ function checkRotDots(ctx: IRoundCtx): void {
     const unit = name;
     const atMs = ctx.start + secOf(m[1]!) * 1000;
     const open = new Map<string, number>();
+    // the length's anchor per open run: its APPLIED, moved by a REFRESH or
+    // a dose (`cleanAuraRuns`' builder reading) — not by a re-statement
+    const anchors = new Map<string, number>();
     const debuffRows = ((unit.auraEvents ?? []) as any[]).filter(
       (a) => a.logLine?.parameters?.[11] !== "BUFF",
     );
+    const byId: Record<string, any> = {};
+    for (const u of ctx.units) byId[u.id] = u;
+    const newOf = new Map<string, ReturnType<typeof builderNewApplication>>();
+    const isNewOf = (id: string) => {
+      let f = newOf.get(id);
+      if (!f) newOf.set(id, (f = builderNewApplication(byId, id)));
+      return f;
+    };
     for (const a of debuffRows) {
       if (tsOf(a) > atMs) break;
       const key = `${a.spellId}|${a.srcUnitId}`;
@@ -248,8 +265,22 @@ function checkRotDots(ctx: IRoundCtx): void {
         const run = open.has(key)
           ? key
           : [...open.keys()].find((k) => k.startsWith(`${a.spellId}|`));
-        if (run !== undefined) open.delete(run);
-      } else if (ev(a) === APPLIED) open.set(key, tsOf(a));
+        if (run !== undefined) {
+          open.delete(run);
+          anchors.delete(run);
+        }
+      } else if (ev(a) === APPLIED) {
+        // T193: a re-statement keeps the run it re-states
+        if (open.has(key) && !isNewOf(a.spellId)(a, anchors.get(key)!))
+          continue;
+        open.set(key, tsOf(a));
+        anchors.set(key, tsOf(a));
+      } else if (
+        (ev(a) === REFRESH ||
+          ev(a) === (LogEvent.SPELL_AURA_APPLIED_DOSE as string)) &&
+        anchors.has(key)
+      )
+        anchors.set(key, tsOf(a));
     }
     const eaten = periodicMissedRows(ctx);
     const ticked = (id: string, src: string): boolean =>
@@ -279,15 +310,8 @@ function checkRotDots(ctx: IRoundCtx): void {
     // second means it was gone (7-1-45: Shadow Word: Pain APPLIED 9.6, next row
     // APPLIED 38.4, no tick from 29.1 to 41.2 on any DoT, 7 "open" at 0:34)
     const lapsed = (id: string, src: string): boolean => {
-      const from = open.get(`${id}|${src}`)!;
       const caster = ctx.players.find((p: any) => p.id === src);
-      const rows = debuffRows.filter(
-        (a) => a.spellId === id && a.srcUnitId === src,
-      );
-      const anchor = Math.max(
-        from,
-        ...rows.filter((a) => tsOf(a) <= atMs).map((a) => tsOf(a)),
-      );
+      const anchor = anchors.get(`${id}|${src}`)!;
       // priced by the application it runs from, not by the printed second: a
       // combo-point length (Rip, Rupture) read at the second is the next
       // finisher's (GH #173 item 19: a 5-point Rip refreshed at 0:37, lost
@@ -307,11 +331,15 @@ function checkRotDots(ctx: IRoundCtx): void {
               ev(b) === APPLIED &&
               tsOf(b) <= tsOf(a),
           ));
+      // …and a re-statement after the second is not where the run ended
       const next = debuffRows.find(
         (a) =>
           tsOf(a) > atMs &&
           (endsRun(a) ||
-            (ev(a) === APPLIED && a.spellId === id && a.srcUnitId === src)),
+            (ev(a) === APPLIED &&
+              a.spellId === id &&
+              a.srcUnitId === src &&
+              isNewOf(id)(a, anchor))),
       );
       // its own REMOVED was logged: the run's end is known, not a guess
       if (next !== undefined && ev(next) === REMOVED) return false;
