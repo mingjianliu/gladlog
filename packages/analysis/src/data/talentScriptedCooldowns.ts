@@ -315,12 +315,13 @@ export interface IEventCooldownReduction {
   /** "X now applies <a stacking buff of the unit's own>", where the stack
    * it adds is what takes time off: the unit's own cast of `byCastIds`
    * whose own dose of `auraId` — a stack gained within
-   * `PER_PRESS_OWN_DOSE_MS` of the cast — left the buff at
-   * `maxStacksAfter` or fewer (`castDoseTriggerTimesMs`). A cast that
-   * added no stack (the buff at its cap) is no trigger. */
+   * `PER_PRESS_OWN_DOSE_MS` of the cast — left the buff between
+   * `minStacksAfter` and `maxStacksAfter` (`castDoseTriggerTimesMs`). A
+   * cast that added no stack (the buff at its cap) is no trigger. */
   triggerCastDose?: {
     byCastIds: readonly string[];
     auraId: string;
+    minStacksAfter: number;
     maxStacksAfter: number;
   };
   /** What one trigger gives back. Not always one number, so no reader takes
@@ -614,8 +615,17 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   //   2 before, dose to 4: 25.05 s (n 22) against 25.01 with none (n 77)
   //   3 / 4 before (no dose possible): 22.47 (n 96) / 19.98 (n 218)
   // so a dose to 2 or 3 gives 2.5 s and the dose that fills the fourth
-  // stack gives nothing (`maxStacksAfter` 3 — the corpus chose it; with 4
-  // those 22 presses would read ready 2.5 s before any of them was pressed).
+  // stack gives nothing (`maxStacksAfter` 3). The corpus chose it on thin
+  // evidence, no mechanism known: of those 22 pairs, 10 have the dose early
+  // enough for 2.5 s to move the return, and none of the 10 was pressed
+  // before the uncredited 25 s (the earliest 0.2 s after it, 4 within 1 s
+  // of it) — where the dose to 2 was pressed before its uncredited
+  // cooldown in 6 of 9 such pairs and the dose to 3 in 12 of 27. No
+  // refusal lies in the 2.5 s between the two readings; the row keeps the
+  // later one (a later `back` than the truth, never an early "ready").
+  // A first application (0 → 1, an Essence Break before any Eye Beam: 1 in
+  // the 285 logs, no Eye Beam on cooldown) is outside what was measured —
+  // `minStacksAfter` 2.
   // Stacks before only: 18 of the 481 recasts impossible (gaps 25.2–29.4 s
   // against 27.5 / 30); with the row 0, the tightest 0.17 s after its
   // return, 41 presses repriced. Control: the 605 manifest (12.1.0, where
@@ -627,6 +637,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     triggerCastDose: {
       byCastIds: ["258860"],
       auraId: "1214887",
+      minStacksAfter: 2,
       maxStacksAfter: 3,
     },
     seconds: 2.5,
@@ -2423,7 +2434,7 @@ export function castIntoChannelTimesMs(
 }
 
 /** When a cast of `t.byCastIds` added its own stack of the unit's
- * `t.auraId` and left it at `t.maxStacksAfter` or fewer
+ * `t.auraId` and left it between `t.minStacksAfter` and `t.maxStacksAfter`
  * (`triggerCastDose`): the cast's millisecond. The stacks are
  * `ownStacksBefore`'s, read strictly before the cast and again
  * `PER_PRESS_OWN_DOSE_MS` after it. */
@@ -2448,7 +2459,12 @@ export function castDoseTriggerTimesMs(
       t.auraId,
       atMs + PER_PRESS_OWN_DOSE_MS,
     );
-    if (after > before && after <= t.maxStacksAfter) out.push(atMs);
+    if (
+      after > before &&
+      after >= t.minStacksAfter &&
+      after <= t.maxStacksAfter
+    )
+      out.push(atMs);
   }
   return out;
 }
@@ -3073,7 +3089,7 @@ export const PER_PRESS_STACK_COOLDOWNS: Readonly<
   // The one 0-piece player (73 Havoc logs) got no dose from Essence Break,
   // gaps 43.7–55.8 s with 3–4 stacks up — a single-player control.
   // fact12 D4 (T16): the press's own dose counts — it applies the stack and
-  // benefits from it (`ownDoseCounts`; the dose row 0–60 ms after the
+  // benefits from it (`ownDoseCounts`; the dose row 0–117 ms after the
   // SUCCESS). 584 downloaded logs, 61 recast gaps of presses that add a
   // dose: stacks strictly before the press call 14 recasts impossible (12 at
   // 1 stack, up to 3.2 s early: 1d26a991 r0 0:17, 1 stack, recast 34.3 s
@@ -3097,9 +3113,12 @@ export const PER_PRESS_STACK_COOLDOWNS: Readonly<
 };
 
 /** How long after a press its own dose of a `PER_PRESS_STACK_COOLDOWNS`
- * aura is still that press's (`ownDoseCounts`): the 1214887 dose row comes
- * 0–60 ms after Essence Break's SUCCESS (61 presses, 584 logs). */
-export const PER_PRESS_OWN_DOSE_MS = 100;
+ * aura is still that press's (`ownDoseCounts`, `triggerCastDose`): the
+ * 1214887 dose row comes with Essence Break's hit, 0–117 ms after its
+ * SUCCESS — 168 doses in the 285 12.1.5-manifest logs: 165 within 60 ms,
+ * 2 more within 100, one at 117 (c964b67e r5 0:31), none from there to 1 s
+ * (pipeline T264, codex review). */
+export const PER_PRESS_OWN_DOSE_MS = 150;
 
 /**
  * A buff that shortens the OWN cooldown of the press that spends it — keyed

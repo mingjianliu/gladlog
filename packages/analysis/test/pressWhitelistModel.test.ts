@@ -618,7 +618,12 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
   const SET = ["271535", "271536", "271537", "271538"];
   // Eye Beam at 13 s with `before` stacks up (its own dose 10 ms later),
   // Essence Break at 20 s adding one more unless the buff is full
-  const havoc = (before: number, pieces = 4, ebDoses = true) => {
+  const havoc = (
+    before: number,
+    pieces = 4,
+    ebDoses = true,
+    ebDoseDelayMs = 10,
+  ) => {
     const own = Math.min(4, before + 1);
     const afterEb = Math.min(4, own + 1);
     return makeUnit(PID, {
@@ -651,9 +656,14 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
           : []),
         ...(ebDoses && afterEb > own
           ? [
-              row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 20_010, {
-                amount: afterEb,
-              }),
+              row(
+                LogEvent.SPELL_AURA_APPLIED_DOSE,
+                STACKS,
+                20_000 + ebDoseDelayMs,
+                {
+                  amount: afterEb,
+                },
+              ),
             ]
           : []),
       ],
@@ -671,6 +681,21 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
     expect(at(havoc(2))).toEqual([]); // 3 → 4: the stack that fills it
     expect(at(havoc(3))).toEqual([]); // full, no dose
     expect(at(havoc(1, 4, false))).toEqual([]); // no dose logged
+  });
+  it("c964b67e r5 0:31: the dose comes with the hit, 117 ms after the cast — still that cast's; a row 160 ms after is not", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    expect(castDoseTriggerTimesMs(havoc(1, 4, true, 117), t)).toEqual([
+      T0 + 20_000,
+    ]);
+    expect(castDoseTriggerTimesMs(havoc(1, 4, true, 160), t)).toEqual([]);
+  });
+  it("a first application (0 → 1) is no trigger (389530da r2 0:21)", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    const u = makeUnit(PID, {
+      spellCastEvents: [makeSpellCastEvent(ESSENCE_BREAK, T0 + 21_568, "")],
+      auraEvents: [row(LogEvent.SPELL_AURA_APPLIED, STACKS, 21_577)],
+    } as any);
+    expect(castDoseTriggerTimesMs(u, t)).toEqual([]);
   });
   it("776c428b r589 0:13: 1 stack before, Essence Break to 3 — 25 s, not 27.5", () => {
     expect(backAt(havoc(1))).toBeCloseTo(-5, 6);
