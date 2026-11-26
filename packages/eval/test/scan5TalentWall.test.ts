@@ -144,4 +144,46 @@ describe("scan5 talentWallPrinted — edge comparator", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("a component votes once, whichever number of edges read it (review 1b #3)", () => {
+    // one real component (0.7) and one damage copy read at BOTH edges
+    const hits = [
+      hit(98_000, "real", 0.9),
+      hit(101_000, "real", 0.63),
+      hit(98_500, "copy", 0.8),
+      hit(101_500, "copy", 0.8),
+      hit(111_500, "copy", 0.8),
+      hit(113_000, "copy", 0.8),
+    ];
+    // two distinct components: no reading, though three ratios exist
+    expect(edgeReduction(hits, RUN, yes, yes)).toBeUndefined();
+  });
+
+  it("three of four components agreeing is a reading, two of three is not", () => {
+    const pair = (c: string, inside: number) => [
+      hit(98_000, c, 1),
+      hit(101_000, c, inside),
+    ];
+    expect(
+      edgeReduction(
+        [
+          ...pair("A", 0.7),
+          ...pair("B", 0.7),
+          ...pair("C", 0.7),
+          ...pair("D", 0.99),
+        ],
+        RUN,
+        yes,
+        yes,
+      )?.components,
+    ).toBe(4);
+    expect(
+      edgeReduction(
+        [...pair("A", 0.7), ...pair("B", 0.99), ...pair("C", 0.99)],
+        RUN,
+        yes,
+        yes,
+      ),
+    ).toBeUndefined();
+  });
 });

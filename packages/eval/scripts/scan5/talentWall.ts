@@ -45,8 +45,28 @@
  *  - a row inside `EDGE_GUARD_MS` of EITHER edge is left out of both passes;
  *  - one run is measured once, whatever number of lines print it (a proc
  *    and the press that refreshed it).
+ * Review 85-tk-L3-T247-1b (real rounds each):
+ *  - a row keyed by its cast is read under the aura the log carries
+ *    (`SELF_WALL_AURA_TO_CAST_ID`: Anti-Magic Zone 145629 sat in a Divine
+ *    Protection's baseline; Blur 212800 and Fortifying Brew 120954 were
+ *    never measured);
+ *  - an aura still up at the end of play runs to it (an Obsidian Scales
+ *    re-applied 2.5 s before the end read as removed);
+ *  - only a BUFF is a reduction on its carrier (Demolish 436358 is a debuff
+ *    on the warrior's victim);
+ *  - a component votes once: its two edge ratios are one reading, and
+ *    `AGREE_SHARE` of the components has to agree (two Void Shield ratios
+ *    were the whole majority against one real component);
+ *  - a miss row has no block field: a component with a blocked hit in the
+ *    window is read from its damage rows only (absorbed / base 0.285
+ *    against 0.444 with the block);
+ *  - a line whose printed length ends before its run does is a segment of
+ *    a longer run (a 0.5 s proc the press refreshed) and is not measured.
  */
-import { MITIGATION_TABLE } from "@gladlog/analysis/src/data/mitigationData";
+import {
+  MITIGATION_TABLE,
+  SELF_WALL_AURA_TO_CAST_ID,
+} from "@gladlog/analysis/src/data/mitigationData";
 import talentMitigationGenerated from "@gladlog/analysis/src/data/talentMitigationGenerated.json";
 import { TALENT_MITIGATION_MODIFIERS } from "@gladlog/analysis/src/data/talentMitigationModifiers";
 import { wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
@@ -64,11 +84,15 @@ const MIN_COMPONENTS = 3;
 const TOLERANCE_PTS = 7;
 /** the share of the component ratios that has to sit within `TOLERANCE_PTS`
  * of their median for the median to be a reading */
-export const AGREE_SHARE = 2 / 3;
+export const AGREE_SHARE = 3 / 4;
+/** a printed length this much short of its run's end is a segment */
+const SEGMENT_SLACK_MS = 1500;
 /** every aura the data prices as a reduction: the table's walls and the
  * official own-aura reductions outside it (Roar of Sacrifice 53480) */
 const REDUCTION_AURA_IDS: ReadonlySet<string> = new Set([
   ...Object.keys(MITIGATION_TABLE),
+  // the aura the log carries for a row keyed by its cast
+  ...Object.keys(SELF_WALL_AURA_TO_CAST_ID),
   ...Object.values(
     (
       talentMitigationGenerated as {
@@ -88,7 +112,15 @@ export const EDGE_GUARD_MS = 100;
 /** a REMOVED → APPLIED of the wall this close together is one run */
 export const REBROADCAST_MS = 100;
 const LINE =
-  /^\s*(\d+):(\d\d)\s+\[(?:ENEMY DEF|YOU\] \[CD|TEAM\] \[CD)\]\s+(?:(\d+)\([^)]*\)(?: \([^)]*\))?: )?(.+?) \((\d+)%, /;
+  /^\s*(\d+):(\d\d)\s+\[(?:ENEMY DEF|YOU\] \[CD|TEAM\] \[CD)\]\s+(?:(\d+)\([^)]*\)(?: \([^)]*\))?: )?(.+?) \((\d+)%, (?:(\d+(?:\.\d+)?)s)?/;
+/** the ids a wall's run is logged under: its key and its carrier auras */
+const loggedIdsOf = (key: string): Set<string> =>
+  new Set([
+    key,
+    ...Object.entries(SELF_WALL_AURA_TO_CAST_ID)
+      .filter(([, cast]) => cast === key)
+      .map(([aura]) => aura),
+  ]);
 const TALENTED = new Set(TALENT_MITIGATION_MODIFIERS.map((m) => m.auraSpellId));
 const nameToAura = new Map([...TALENTED].map((id) => [nameOf(id), id]));
 const median = (xs: number[]): number =>
@@ -96,12 +128,19 @@ const median = (xs: number[]): number =>
 
 /** [from, to] runs of `id` on the unit, from its own aura rows; a run the
  * log re-states (REMOVED and APPLIED inside `REBROADCAST_MS`) is one run */
-function runsOf(unit: any, ids: ReadonlySet<string>): [number, number][] {
+function runsOf(
+  unit: any,
+  ids: ReadonlySet<string>,
+  endOfPlayMs: number,
+  oneWall = false,
+): [number, number][] {
   const out: [number, number][] = [];
   // one opening per aura: two of them overlapping are two runs
   const opens = new Map<string, number>();
   for (const a of (unit.auraEvents ?? []) as any[]) {
     if (!ids.has(a.spellId) || a.destUnitId !== unit.id) continue;
+    // the same id as a DEBUFF is something done to the unit, not its wall
+    if (a.auraType === "DEBUFF") continue;
     const open = opens.get(a.spellId);
     if (ev(a) === APPLIED && open === undefined) opens.set(a.spellId, tsOf(a));
     else if (ev(a) === REMOVED && open !== undefined) {
@@ -111,12 +150,21 @@ function runsOf(unit: any, ids: ReadonlySet<string>): [number, number][] {
       const from = wallStartOfRowMs(String(a.spellId), unit, open);
       if (from !== undefined && from < tsOf(a)) {
         const last = out[out.length - 1];
-        if (ids.size === 1 && last && from - last[1] <= REBROADCAST_MS)
+        if (oneWall && last && from - last[1] <= REBROADCAST_MS)
           last[1] = tsOf(a);
         else out.push([from, tsOf(a)]);
       }
       opens.delete(a.spellId);
     }
+  }
+  // still up at the end of play: the run reaches it
+  for (const [id, open] of opens) {
+    const from = wallStartOfRowMs(id, unit, open);
+    if (from === undefined || from >= endOfPlayMs) continue;
+    const last = out[out.length - 1];
+    if (oneWall && last && from - last[1] <= REBROADCAST_MS)
+      last[1] = endOfPlayMs;
+    else out.push([from, endOfPlayMs]);
   }
   return out;
 }
@@ -127,6 +175,8 @@ export interface IWallHit {
   component: string;
   /** (amount + absorbed + blocked) / base */
   ratio: number;
+  /** read from a fully absorbed hit's miss row (no block field) */
+  fromMiss?: true;
 }
 
 /**
@@ -141,7 +191,7 @@ export function edgeReduction(
   soleWall: (ms: number) => boolean,
   clean: (ms: number) => boolean,
 ): { reduction: number; components: number } | undefined {
-  const ratios: number[] = [];
+  const byComponent = new Map<string, number[]>();
   for (const [edge, insideAfter] of [
     [run[0], true],
     [run[1], false],
@@ -173,9 +223,17 @@ export function edgeReduction(
       const b = median(outs);
       // a component the target's mitigation never touches measures nothing
       if (Math.abs(a - 1) < 1e-6 && Math.abs(b - 1) < 1e-6) continue;
-      if (b > 0) ratios.push(a / b);
+      if (b > 0)
+        byComponent.set(component, [
+          ...(byComponent.get(component) ?? []),
+          a / b,
+        ]);
     }
   }
+  // a component is one reading, whichever number of edges gave it a ratio
+  const ratios = [...byComponent.values()].map(
+    (rs) => rs.reduce((x, y) => x + y, 0) / rs.length,
+  );
   if (ratios.length < MIN_COMPONENTS) return undefined;
   const mid = median(ratios);
   const agreeing = ratios.filter(
@@ -197,18 +255,22 @@ export function run(ctx: IRoundCtx): void {
     const printed = +m[5]!;
     const t = +m[1]! * 60 + +m[2]!;
     const at = ctx.start + t * 1000;
-    const run = runsOf(unit, new Set([aura])).find(
-      ([a, b]) => b >= at && a < at + 1000,
-    );
+    const wallIds = loggedIdsOf(aura);
+    const wallRuns = runsOf(unit, wallIds, ctx.roundEndAt, true);
+    const run = wallRuns.find(([a, b]) => b >= at && a < at + 1000);
     if (!run) continue;
+    // a printed length that ends before the run does is one segment of it
+    if (m[6] && run[1] - at - +m[6] * 1000 > SEGMENT_SLACK_MS + 1000) continue;
     const runKey = `${unit.id}|${aura}|${run[0]}|${printed}`;
     if (measuredRuns.has(runKey)) continue;
     measuredRuns.add(runKey);
     const others = runsOf(
       unit,
-      new Set([...REDUCTION_AURA_IDS].filter((id) => id !== aura)),
+      new Set([...REDUCTION_AURA_IDS].filter((id) => !wallIds.has(id))),
+      ctx.roundEndAt,
     );
-    const anyWall = [...others, ...runsOf(unit, new Set([aura]))];
+    const anyWall = [...others, ...wallRuns];
+    const blockedComponents = new Set<string>();
     const hits: IWallHit[] = [];
     for (const raw of ctx.rawLines) {
       if (!raw.includes(unit.id)) continue;
@@ -232,20 +294,18 @@ export function run(ctx: IRoundCtx): void {
         if (miss[3] === "1" || !+miss[2]!) continue;
         ratio = +miss[1]! / +miss[2]!;
       } else {
-        if (!pl.damage || pl.damage.critical || !pl.damage.baseAmount)
-          continue;
+        if (!pl.damage || pl.damage.critical || !pl.damage.baseAmount) continue;
         ratio =
           (pl.damage.amount + pl.damage.absorbed + pl.damage.blocked) /
           pl.damage.baseAmount;
       }
-      hits.push({
-        ms,
-        component: `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}`,
-        ratio,
-      });
+      const component = `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}`;
+      if (!miss && pl.damage.blocked > 0) blockedComponents.add(component);
+      hits.push({ ms, component, ratio, ...(miss ? { fromMiss: true } : {}) });
     }
     const read = edgeReduction(
-      hits,
+      // a miss row cannot say what was blocked
+      hits.filter((h) => !h.fromMiss || !blockedComponents.has(h.component)),
       run,
       (ms) => !others.some(([a, b]) => ms >= a && ms <= b),
       (ms) => !anyWall.some(([a, b]) => ms >= a && ms <= b),
