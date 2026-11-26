@@ -2057,6 +2057,46 @@ describe("rotDotCount", () => {
     ).toEqual([]);
   });
 
+  // pipeline T193 rework: an APPLIED of a DoT still ticking past its length
+  // is the run re-stated (`builderNewApplication`), as the product reads it
+  const held = (rows: any[]) => rows.map((r) => ({ ...r, destUnitId: "Mage" }));
+  const ticksOf = (spellId: string, from: number, to: number, step: number) => {
+    const out = [];
+    for (let ms = from; ms <= to; ms += step)
+      out.push(tick(ms, spellId, "Rogue"));
+    return out;
+  };
+  it("a re-statement after the second is not where the run ended (T193, 497b28e8 r1 2:50 Garrote)", () => {
+    // Garrote 18 s from 10 s, ticking on with no REFRESH; re-stated at 40.9 s
+    // past its cap, after the 0:40 second; REMOVED at 45 s
+    const rows = {
+      auraEvents: held([
+        debuff(LogEvent.SPELL_AURA_APPLIED, 10_000, "703", "Rogue"),
+        debuff(LogEvent.SPELL_AURA_APPLIED, 40_900, "703", "Rogue"),
+        debuff(LogEvent.SPELL_AURA_REMOVED, 45_000, "703", "Rogue"),
+      ]),
+      damageIn: [
+        ...ticksOf("703", 11_000, 39_000, 2_000),
+        tick(41_500, "703", "Rogue"),
+      ],
+    };
+    expect(seen(rows, 1)).toEqual([]);
+    expect(seen(rows, 0)).toHaveLength(1);
+  });
+  it("a re-statement does not restart the run's length (T193, cb6f3e66 r5 2:26 Agony)", () => {
+    // Agony 18 s from 10 s, re-stated at 30 s while ticking past its cap, its
+    // last tick 34.6 s: gone at 0:40, as the product prints
+    const rows = {
+      auraEvents: held([
+        debuff(LogEvent.SPELL_AURA_APPLIED, 10_000, "980", "Rogue"),
+        debuff(LogEvent.SPELL_AURA_APPLIED, 30_000, "980", "Rogue"),
+      ]),
+      damageIn: ticksOf("980", 11_000, 34_600, 1_200),
+    };
+    expect(seen(rows, 0)).toEqual([]);
+    expect(seen(rows, 1)).toHaveLength(1);
+  });
+
   it("flags a DoT ended a millisecond before the second and still counted", () => {
     expect(
       seen(

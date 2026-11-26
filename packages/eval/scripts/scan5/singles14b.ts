@@ -242,6 +242,7 @@ function checkRotDots(ctx: IRoundCtx): void {
     // the length's anchor per open run: its APPLIED, moved by a REFRESH or
     // a dose (`cleanAuraRuns`' builder reading) — not by a re-statement
     const anchors = new Map<string, number>();
+    const endedAtTheSecond = new Set<string>();
     const debuffRows = ((unit.auraEvents ?? []) as any[]).filter(
       (a) => a.logLine?.parameters?.[11] !== "BUFF",
     );
@@ -258,7 +259,11 @@ function checkRotDots(ctx: IRoundCtx): void {
       const key = `${a.spellId}|${a.srcUnitId}`;
       // the product's `floor(end)` counts a run through its last millisecond:
       // 3-6-36 r6, Shared Fate REMOVED at exactly 1:33.000, back at 1:33.335
-      if (ev(a) === REMOVED && tsOf(a) === atMs) continue;
+      // — and its end is logged, not a guess for `lapsed` below
+      if (ev(a) === REMOVED && tsOf(a) === atMs) {
+        endedAtTheSecond.add(key);
+        continue;
+      }
       if (ev(a) === REMOVED) {
         // a Mind-Controlled caster's DoT: APPLIED under the controlled unit,
         // its ticks and REMOVED under the controller
@@ -310,6 +315,7 @@ function checkRotDots(ctx: IRoundCtx): void {
     // second means it was gone (7-1-45: Shadow Word: Pain APPLIED 9.6, next row
     // APPLIED 38.4, no tick from 29.1 to 41.2 on any DoT, 7 "open" at 0:34)
     const lapsed = (id: string, src: string): boolean => {
+      if (endedAtTheSecond.has(`${id}|${src}`)) return false;
       const caster = ctx.players.find((p: any) => p.id === src);
       const anchor = anchors.get(`${id}|${src}`)!;
       // priced by the application it runs from, not by the printed second: a
