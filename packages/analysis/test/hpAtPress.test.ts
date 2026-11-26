@@ -480,6 +480,7 @@ describe("hpAtPress", () => {
         aura(LogEvent.SPELL_AURA_APPLIED, 24_937, 11),
       ],
     };
+    expect(hpAtPress(twice as never, T0 + 18_354, press)).toBe(46);
     // codex 85-tk-L1-T286-1c #2: a run whose APPLIED is unlogged starts at
     // its first REFRESH, and the next REFRESH continues it
     const refreshOnly = {
@@ -548,7 +549,7 @@ describe("hpAtPress", () => {
     expect(hpAtPress(u as never, T0 + 20_066, press)).toBe(44);
     // …one activation does not: the heal 1 ms before the aura row is
     // nobody's, and the press reads after it
-    const once = { ...u, healIn: u.healIn.slice(0, 1) };
+    const once = { ...u, healIn: [heal(20_065, 3)] };
     expect(hpAtPress(once as never, T0 + 20_066, press)).toBe(54);
   });
   it("T286 审查：同一次激活的多条治疗只算一次，不能凭一次触发成「规律」（edbc1d19 r2 0:19 Blood Draw ×4 + Anti-Magic Shell，28 % 不是 30 %）", () => {
