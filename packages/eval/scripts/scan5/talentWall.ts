@@ -27,10 +27,33 @@
  *    mitigation at all (#22: Shadow Blades' copy) and is no measurement.
  * Needs ≥ `MIN_COMPONENTS` such ratios; a wall whose measured reduction (the
  * median ratio) sits within `TOLERANCE_PTS` of the print passes.
+ *
+ * Review 85-tk-L3-T247-1 (real rounds each):
+ *  - "outside every reduction" reads the official own-aura reductions
+ *    beside the table (`talentMitigationGenerated`: Roar of Sacrifice ran
+ *    across a Survival of the Fittest and the pair of single-wall
+ *    populations read 0 %), and each other aura keeps its own run (one
+ *    shared `open` closed Blessing of Sacrifice at Ironbark's removal);
+ *  - a fully absorbed hit is a hit: its `_MISSED … ABSORB` row carries the
+ *    absorbed amount and the base (a Barkskin read 22 % on 10 ratios without
+ *    them, 26 % on 32 with);
+ *  - deferred and redistributed damage is no hit of an attacker (Fel
+ *    Armor's own tick read 0.996 across an Unending Resolve);
+ *  - components that disagree measure nothing: fewer than `AGREE_SHARE` of
+ *    the ratios within `TOLERANCE_PTS` of their median is no reading (two
+ *    hits at 0.62 / 0.65 beside three damage-copies at 1.00 said 0 %);
+ *  - a row inside `EDGE_GUARD_MS` of EITHER edge is left out of both passes;
+ *  - one run is measured once, whatever number of lines print it (a proc
+ *    and the press that refreshed it).
  */
 import { MITIGATION_TABLE } from "@gladlog/analysis/src/data/mitigationData";
+import talentMitigationGenerated from "@gladlog/analysis/src/data/talentMitigationGenerated.json";
 import { TALENT_MITIGATION_MODIFIERS } from "@gladlog/analysis/src/data/talentMitigationModifiers";
 import { wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
+import {
+  isDeferredTickId,
+  REDISTRIBUTION_DAMAGE_IDS,
+} from "@gladlog/analysis/src/utils/incomingPressure";
 import { parseLine } from "@gladlog/parser";
 
 import { APPLIED, ev, type IRoundCtx, nameOf, REMOVED, tsOf } from "./ctx";
@@ -39,6 +62,25 @@ export const CHECKS = ["talentWallPrinted"] as const;
 
 const MIN_COMPONENTS = 3;
 const TOLERANCE_PTS = 7;
+/** the share of the component ratios that has to sit within `TOLERANCE_PTS`
+ * of their median for the median to be a reading */
+export const AGREE_SHARE = 2 / 3;
+/** every aura the data prices as a reduction: the table's walls and the
+ * official own-aura reductions outside it (Roar of Sacrifice 53480) */
+const REDUCTION_AURA_IDS: ReadonlySet<string> = new Set([
+  ...Object.keys(MITIGATION_TABLE),
+  ...Object.values(
+    (
+      talentMitigationGenerated as {
+        entries: Record<string, { pct: number; auraSpellId: string }>;
+      }
+    ).entries,
+  )
+    .filter((r) => r.pct > 0 && !!r.auraSpellId)
+    .map((r) => r.auraSpellId),
+]);
+/** `…,ABSORB,<off hand>,<absorbed>,<base>,<critical>` of a `_MISSED` row */
+const ABSORB_MISS = /,ABSORB,[^,]*,(\d+),(\d+),(nil|1)/;
 /** how far from a wall's edge a hit is still "at the edge" */
 export const EDGE_MS = 6000;
 /** rows this close to the edge are on the side the row order put them */
@@ -56,10 +98,12 @@ const median = (xs: number[]): number =>
  * log re-states (REMOVED and APPLIED inside `REBROADCAST_MS`) is one run */
 function runsOf(unit: any, ids: ReadonlySet<string>): [number, number][] {
   const out: [number, number][] = [];
-  let open: number | undefined;
+  // one opening per aura: two of them overlapping are two runs
+  const opens = new Map<string, number>();
   for (const a of (unit.auraEvents ?? []) as any[]) {
     if (!ids.has(a.spellId) || a.destUnitId !== unit.id) continue;
-    if (ev(a) === APPLIED && open === undefined) open = tsOf(a);
+    const open = opens.get(a.spellId);
+    if (ev(a) === APPLIED && open === undefined) opens.set(a.spellId, tsOf(a));
     else if (ev(a) === REMOVED && open !== undefined) {
       // a run is a wall from the product's one reading of it
       // (`wallStartOfRowMs`: an Aura Mastery run from its switch to
@@ -71,7 +115,7 @@ function runsOf(unit: any, ids: ReadonlySet<string>): [number, number][] {
           last[1] = tsOf(a);
         else out.push([from, tsOf(a)]);
       }
-      open = undefined;
+      opens.delete(a.spellId);
     }
   }
   return out;
@@ -106,7 +150,12 @@ export function edgeReduction(
     const outside = new Map<string, number[]>();
     for (const h of hits) {
       const d = h.ms - edge;
-      if (Math.abs(d) < EDGE_GUARD_MS || Math.abs(d) > EDGE_MS) continue;
+      if (Math.abs(d) > EDGE_MS) continue;
+      if (
+        Math.abs(h.ms - run[0]) < EDGE_GUARD_MS ||
+        Math.abs(h.ms - run[1]) < EDGE_GUARD_MS
+      )
+        continue;
       const isInside = insideAfter ? d > 0 : d < 0;
       if (isInside) {
         if (h.ms < run[0] || h.ms > run[1] || !soleWall(h.ms)) continue;
@@ -128,11 +177,16 @@ export function edgeReduction(
     }
   }
   if (ratios.length < MIN_COMPONENTS) return undefined;
-  return { reduction: 1 - median(ratios), components: ratios.length };
+  const mid = median(ratios);
+  const agreeing = ratios.filter(
+    (r) => Math.abs(r - mid) * 100 <= TOLERANCE_PTS,
+  ).length;
+  if (agreeing < ratios.length * AGREE_SHARE) return undefined;
+  return { reduction: 1 - mid, components: ratios.length };
 }
 
 export function run(ctx: IRoundCtx): void {
-  const allTable = new Set(Object.keys(MITIGATION_TABLE));
+  const measuredRuns = new Set<string>();
   for (const line of ctx.lines) {
     const m = LINE.exec(line);
     if (!m) continue;
@@ -147,27 +201,47 @@ export function run(ctx: IRoundCtx): void {
       ([a, b]) => b >= at && a < at + 1000,
     );
     if (!run) continue;
+    const runKey = `${unit.id}|${aura}|${run[0]}|${printed}`;
+    if (measuredRuns.has(runKey)) continue;
+    measuredRuns.add(runKey);
     const others = runsOf(
       unit,
-      new Set([...allTable].filter((id) => id !== aura)),
+      new Set([...REDUCTION_AURA_IDS].filter((id) => id !== aura)),
     );
     const anyWall = [...others, ...runsOf(unit, new Set([aura]))];
     const hits: IWallHit[] = [];
     for (const raw of ctx.rawLines) {
-      if (!raw.includes("_DAMAGE,") || !raw.includes(unit.id)) continue;
+      if (!raw.includes(unit.id)) continue;
+      const isDamage = raw.includes("_DAMAGE,");
+      // a fully absorbed hit has no damage row: its miss row is the hit
+      const miss = isDamage ? null : ABSORB_MISS.exec(raw);
+      if (!isDamage && (!miss || !raw.includes("_MISSED,"))) continue;
       const pl: any = parseLine(raw);
-      if (!pl?.damage || !pl.base || pl.base.destGuid !== unit.id) continue;
+      if (!pl?.base || pl.base.destGuid !== unit.id) continue;
       if (pl.eventName === "DAMAGE_SPLIT" || pl.eventName.startsWith("SWING"))
         continue;
-      if (pl.damage.critical || !pl.damage.baseAmount) continue;
       const ms = pl.timestamp as number;
       if (ms < run[0] - EDGE_MS || ms > run[1] + EDGE_MS) continue;
+      const spellId = String(pl.spell?.spellId ?? "");
+      // damage held back earlier and handed on, or moved between allies,
+      // is not a hit the wall prices
+      if (isDeferredTickId(spellId) || REDISTRIBUTION_DAMAGE_IDS.has(spellId))
+        continue;
+      let ratio: number;
+      if (miss) {
+        if (miss[3] === "1" || !+miss[2]!) continue;
+        ratio = +miss[1]! / +miss[2]!;
+      } else {
+        if (!pl.damage || pl.damage.critical || !pl.damage.baseAmount)
+          continue;
+        ratio =
+          (pl.damage.amount + pl.damage.absorbed + pl.damage.blocked) /
+          pl.damage.baseAmount;
+      }
       hits.push({
         ms,
-        component: `${pl.base.srcGuid}|${pl.eventName}|${pl.spell?.spellId ?? ""}`,
-        ratio:
-          (pl.damage.amount + pl.damage.absorbed + pl.damage.blocked) /
-          pl.damage.baseAmount,
+        component: `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}`,
+        ratio,
       });
     }
     const read = edgeReduction(

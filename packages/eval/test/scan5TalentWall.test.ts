@@ -107,4 +107,41 @@ describe("scan5 talentWallPrinted — edge comparator", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("divided components are no reading (review 85-tk-L3-T247-1 #5)", () => {
+    // two hits the wall cut by a third, three damage copies it never touched
+    const read = edgeReduction(
+      [
+        hit(98_000, "A", 0.9),
+        hit(101_000, "A", 0.56),
+        hit(99_000, "B", 0.8),
+        hit(102_000, "B", 0.52),
+        hit(98_500, "X", 0.9),
+        hit(101_500, "X", 0.9),
+        hit(98_600, "Y", 0.8),
+        hit(101_600, "Y", 0.8),
+        hit(98_700, "Z", 0.7),
+        hit(101_700, "Z", 0.7),
+      ],
+      RUN,
+      yes,
+      yes,
+    );
+    expect(read).toBeUndefined(); // 3 of 5 at 1.00: under AGREE_SHARE
+  });
+
+  it("a hit at the other edge's own millisecond is on neither side (#6)", () => {
+    const short: [number, number] = [100_000, 103_000];
+    expect(
+      edgeReduction(
+        ["A", "B", "C"].flatMap((c) => [
+          hit(99_000, c, 0.8),
+          hit(103_000, c, 0.8),
+        ]),
+        short,
+        yes,
+        yes,
+      ),
+    ).toBeUndefined();
+  });
 });
