@@ -616,13 +616,14 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   //   3 / 4 before (no dose possible): 22.47 (n 96) / 19.98 (n 218)
   // so a dose to 2 or 3 gives 2.5 s and the dose that fills the fourth
   // stack gives nothing (`maxStacksAfter` 3). The corpus chose it on thin
-  // evidence, no mechanism known: of those 22 pairs, 10 have the dose early
-  // enough for 2.5 s to move the return, and none of the 10 was pressed
-  // before the uncredited 25 s (the earliest 0.2 s after it, 4 within 1 s
-  // of it) — where the dose to 2 was pressed before its uncredited
-  // cooldown in 6 of 9 such pairs and the dose to 3 in 12 of 27. No
-  // refusal lies in the 2.5 s between the two readings; the row keeps the
-  // later one (a later `back` than the truth, never an early "ready").
+  // evidence, no mechanism known: crediting it would move the return in 17
+  // of those 22 pairs (the full 2.5 s in 11, less in 6 where the dose is
+  // late), and none of the 17 was pressed before the uncredited 25 s
+  // (e34064e8 r3: 52 ms after it) — where, of the Eye Beam pairs with the
+  // dose early enough for the full 2.5 s, the dose to 2 was pressed
+  // before its uncredited cooldown in 6 of 9 and the dose to 3 in 12 of
+  // 27. No refusal lies between the two readings; the row keeps the later
+  // one (a later `back` than the truth, never an early "ready").
   // A first application (0 → 1, an Essence Break before any Eye Beam: 1 in
   // the 285 logs, no Eye Beam on cooldown) is outside what was measured —
   // `minStacksAfter` 2.
