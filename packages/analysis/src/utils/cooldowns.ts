@@ -2231,20 +2231,90 @@ export function hpAtPress(
       );
       const inLead = (healMs: number, ms: number) =>
         ms >= healMs && ms - healMs <= PRESS_EFFECT_LEAD_MS;
-      // …at least twice means two ACTIVATIONS, not two heal rows: one proc
-      // can log several heals in one ms (T286 review, edbc1d19 r2 0:19:
-      // four Blood Draw heals at .254 beside one Anti-Magic Shell read the
-      // shell's 28 % as 30 %). Heal rows closer than one activation's own
-      // spread (its aura row up to `AURA_BEFORE_CAST_ROW_MAX_MS` ahead of
-      // its cast row, plus the lead) are one activation's.
-      const activationGapMs =
-        AURA_BEFORE_CAST_ROW_MAX_MS + PRESS_EFFECT_LEAD_MS;
-      const healMs = same.map((x) => x.logLine.timestamp).sort((a, b) => a - b);
-      const activations = healMs.filter(
-        (ms, i) => i === 0 || ms - healMs[i - 1]! > activationGapMs,
-      ).length;
+      // …at least twice means two ACTIVATIONS of the press, not two heal
+      // rows. One proc can log several heals in one ms (T286 review,
+      // edbc1d19 r2 0:19: four Blood Draw heals at .254 beside one
+      // Anti-Magic Shell read the shell's 28 % as 30 %), and one aura can be
+      // logged again while it runs (T286 review 1b, 352b7bd2 r5: Ancient of
+      // Lore's aura row at 18.354 and its re-announcement at 24.937, each
+      // after a Regrowth — read 46 % for a 56 % line). A heal's activation is
+      // the press's cast row it leads (a cast row and its own aura row, up
+      // to `AURA_BEFORE_CAST_ROW_MAX_MS` apart, are one), else the run of
+      // the press's aura its row belongs to (from its APPLIED to its
+      // REMOVED).
+      const successMs = successMsOf(cast.spellId);
+      const runRows = (unit.auraEvents ?? [])
+        .filter(
+          (a) =>
+            a.spellId === cast.spellId &&
+            a.srcUnitId === cast.srcUnitId &&
+            (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+              a.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
+              a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+        )
+        .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+      // an APPLIED while the aura is up (no REMOVED since the run's last row,
+      // within the aura's official duration of it), or within
+      // `PRESS_EFFECT_LEAD_MS` of its REMOVED, with no cast of the spell next
+      // to it that is not the run's own, is the game re-announcing one press
+      // — the rule of `joinReappliedIntervals` (352b7bd2: Ancient of Lore
+      // logs REMOVED + APPLIED 1 ms apart, again and again, through one
+      // press)
+      const nearMs = SAVE_CAST_AURA_PAIR_S * 1000;
+      const runStartOf = (ms: number): number => {
+        let start: number | undefined;
+        let lastAt = 0;
+        let removedAt: number | undefined;
+        for (const a of runRows) {
+          const t = a.logLine.timestamp;
+          if (t > ms) break;
+          if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+            removedAt = t;
+            continue;
+          }
+          if (a.logLine.event === LogEvent.SPELL_AURA_REFRESH) {
+            if (removedAt === undefined) lastAt = t;
+            continue;
+          }
+          const d = officialDurationS(cast.spellId, unit, t);
+          const contiguous =
+            removedAt === undefined
+              ? d === null || t - lastAt <= d * 1000
+              : t - removedAt <= PRESS_EFFECT_LEAD_MS;
+          const reannounced =
+            start !== undefined &&
+            contiguous &&
+            !successMs.some(
+              (c) => Math.abs(c - t) <= nearMs && Math.abs(c - start!) > nearMs,
+            );
+          if (!reannounced) start = t;
+          lastAt = t;
+          removedAt = undefined;
+        }
+        return start ?? ms;
+      };
+      const activationOf = (healMs: number): string | undefined => {
+        const s = successMs.find((ms) => inLead(healMs, ms));
+        if (s !== undefined) return `cast ${s}`;
+        const a = pressAuraRows.find((r) =>
+          inLead(healMs, r.logLine.timestamp),
+        );
+        if (a === undefined) return undefined;
+        const ms = a.logLine.timestamp;
+        // a row of a running aura is that run's activation: the cast row of
+        // its start, if it has one
+        const start = runStartOf(ms);
+        const own = successMs.find(
+          (c) => Math.abs(c - start) <= AURA_BEFORE_CAST_ROW_MAX_MS,
+        );
+        return own !== undefined ? `cast ${own}` : `run ${start}`;
+      };
+      const activations = new Set(
+        same.map((x) => activationOf(x.logLine.timestamp)),
+      );
+      activations.delete(undefined);
       return (
-        activations >= 2 &&
+        activations.size >= 2 &&
         same.every(
           (x) =>
             pressMs.some((ms) => inLead(x.logLine.timestamp, ms)) &&

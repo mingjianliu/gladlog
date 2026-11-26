@@ -383,6 +383,17 @@ describe("hpAtPress", () => {
     const press = { spellId: ER, srcUnitId: "P" };
     expect(hpAtPress(u as never, T0 + 13_625, press)).toBe(81);
     expect(hpAtPress(u as never, T0 + 137_285, press)).toBe(92);
+    // the same two presses with a heal the table does not know: the log's
+    // pairing, two activations, carries it (codex 85-tk-L1-T286-1b #2 — the
+    // later-ms aura row's own path, not the table's)
+    const unknownHeal = (hs: unknown) =>
+      (hs as Array<Record<string, unknown>>).map((h) => ({
+        ...h,
+        spellId: "999001",
+      }));
+    const unlisted = { ...u, healIn: unknownHeal(u.healIn) };
+    expect(hpAtPress(unlisted as never, T0 + 13_625, press)).toBe(81);
+    expect(hpAtPress(unlisted as never, T0 + 137_285, press)).toBe(92);
     // one press in the round: Invigorating Fury is Enraged Regeneration's
     // known heal (`PRESS_TRIGGERED_HEAL_IDS`; codex 85-tk-L1-T286-1 #2,
     // dac75479 r2 0:36), so it is cut there too…
@@ -395,11 +406,6 @@ describe("hpAtPress", () => {
     expect(hpAtPress(once as never, T0 + 13_625, press)).toBe(81);
     // …while a heal the table does not know is one coincidence, no rule: the
     // cut stays at the cast row, as before
-    const unknownHeal = (hs: unknown) =>
-      (hs as Array<Record<string, unknown>>).map((h) => ({
-        ...h,
-        spellId: "999001",
-      }));
     const onceUnknown = { ...once, healIn: unknownHeal(once.healIn) };
     expect(hpAtPress(onceUnknown as never, T0 + 13_625, press)).toBe(91);
     // an aura row past the cast row is not this pairing's
@@ -420,6 +426,61 @@ describe("hpAtPress", () => {
         press,
       ),
     ).toBe(91);
+  });
+  it("T286 审查 1b：同一次按键的光环重播（REMOVED + APPLIED 隔 1 毫秒）不算第二次激活（352b7bd2 r5 0:18 Ancient of Lore，56 % 不是 46 %）", () => {
+    const AOL = "473909";
+    const REGROWTH = "8936";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", ms / 1000, cur, 1_000_000),
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const aura = (event: LogEvent, ms: number, lineIndex: number) => ({
+      spellId: AOL,
+      srcUnitId: "P",
+      destUnitId: "P",
+      logLine: { event, timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    // a Regrowth lands 1 ms before the form's aura row, and again 1 ms
+    // before the game re-announces the same form 6.6 s later
+    const heal = (ms: number, lineIndex: number) => ({
+      spellId: REGROWTH,
+      srcUnitId: "P",
+      logLine: {
+        event: "SPELL_HEAL",
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const u = {
+      ...unit(
+        [
+          row(18_000, 1, 460_000),
+          row(18_353, 3, 560_000),
+          row(24_936, 9, 600_000),
+        ],
+        [heal(18_353, 3), heal(24_936, 9)],
+      ),
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 18_354, 4),
+        aura(LogEvent.SPELL_AURA_REMOVED, 24_936, 10),
+        aura(LogEvent.SPELL_AURA_APPLIED, 24_937, 11),
+      ],
+      spellCastEvents: [],
+    };
+    const press = { spellId: AOL, srcUnitId: "P" };
+    expect(hpAtPress(u as never, T0 + 18_354, press)).toBe(56);
+    // two real activations (the second one opened by its own cast row) are
+    // the rule, and the Regrowth would be read as the form's
+    const twice = {
+      ...u,
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 18_354, 4),
+        aura(LogEvent.SPELL_AURA_REMOVED, 20_000, 6),
+        aura(LogEvent.SPELL_AURA_APPLIED, 24_937, 11),
+      ],
+    };
+    expect(hpAtPress(twice as never, T0 + 18_354, press)).toBe(46);
   });
   it("T286 审查：同一次激活的多条治疗只算一次，不能凭一次触发成「规律」（edbc1d19 r2 0:19 Blood Draw ×4 + Anti-Magic Shell，28 % 不是 30 %）", () => {
     const AMS = "410358";
