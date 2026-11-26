@@ -23,20 +23,29 @@
  *                instead.
  * An ally buff is measured to the unit it lands on, not to the cast row's
  * destination (T298): Prescience 409311's row names the caster's enemy
- * target while its aura 410089 goes to an ally. For a cast inside its round
- * whose row names an enemy, the landings it owns are the caster's BUFF
- * applications of the cast's aura (its own id or `effectAurasOfCast`, the
- * official cast → aura table) from `RECIPIENT_LEAD_MS` before to
- * `RECIPIENT_MS` after the cast for which this cast is the caster's nearest
- * cast of the spell (a landing of the previous cast is not this one's):
- *   - on the row's destination itself: measured to it, as before;
- *   - on one friendly player other than the caster: measured to that player;
- *     on several: no reading;
- *   - on the caster only, for a spell DB2 says reaches allies (`reachesAlly`):
- *     no reading (an enemy-target spell's self buff — Shadowstep — keeps its
- *     reading);
- *   - none, for a spell that reaches allies and landed on an ally on another
- *     cast of the run: no reading (the recipient is not in the log).
+ * target while its aura 410089 goes to an ally.
+ *   - A talent-shared wall (Obsidian Scales 363916's ally copy) is measured
+ *     to the ally the product says its copy went to (`allyCopyRecipient`,
+ *     the `[YOU] [CD]` / `[TEAM] [CD]` reading); a press whose copy went
+ *     nowhere is no reading (nothing landed on the row's unit).
+ *   - Otherwise, for a cast inside its round whose row names an enemy (the
+ *     row's own reaction flags: a mind-controlled player is read as what it
+ *     was at the cast), the landings it owns are the caster's BUFF
+ *     applications of the cast's aura (its own id or `effectAurasOfCast`, the
+ *     official cast → aura table) from `RECIPIENT_LEAD_MS` before to
+ *     `RECIPIENT_MS` after the cast for which this cast is the caster's
+ *     nearest cast able to produce that aura (a landing of another cast is
+ *     not this one's):
+ *       on the row's destination itself: measured to it, as before;
+ *       on one friendly player other than the caster: measured to that
+ *       player; on several: no reading;
+ *       on the caster only: no reading for a spell that reaches allies
+ *       (`spellReachesAllies`: DB2 says the spell or its effect aura does —
+ *       Prescience; Spatial Paradox 406732 → 406789 on the evoker itself);
+ *       an enemy-target spell's own self buff (Shadowstep 36554, Heroic
+ *       Strike 1269383 → 1269394) keeps its reading;
+ *       none, for a spell that reaches allies and landed on an ally on
+ *       another cast of the run: no reading (the recipient is not logged).
  * A row that names an ally keeps it (a heal's aura can land under another id
  * — Rejuvenation 774 → Germination 155777 — while a proc puts the cast's own
  * id on someone else), and so does a cast outside its round (a solo-shuffle
@@ -61,11 +70,17 @@ import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { reachesAlly } from "@gladlog/analysis/src/data/spellTargeting";
 import { getSortedAdvancedActions } from "@gladlog/analysis/src/utils/advancedActions";
+import {
+  allyCopyRecipient,
+  isAllyCopyWallId,
+} from "@gladlog/analysis/src/utils/allyCopyWall";
 import { binarySearchClosest } from "@gladlog/analysis/src/utils/binarySearch";
 import { specToString } from "@gladlog/analysis/src/utils/cooldowns";
 import { spellRangeForCaster } from "@gladlog/analysis/src/utils/spellRange";
 import { GladLogParser } from "@gladlog/parser";
 import {
+  CombatUnitReaction,
+  getUnitReaction,
   type ICombatUnit,
   LogEvent,
   toLegacyMatch,
@@ -130,41 +145,71 @@ export type BuffRecipient =
   | { kind: "self" }
   | { kind: "none" };
 
+/** the cast row names an enemy of the caster: its own reaction flags (what
+ * the units were at the cast — a mind-controlled player reads as the
+ * caster's), the roster's teams when the row carries no reaction */
+export function isEnemyRow(
+  row: { srcUnitFlags?: number; destUnitFlags?: number },
+  destOnCasterTeam: boolean,
+): boolean {
+  const src = getUnitReaction(row.srcUnitFlags ?? 0);
+  const dest = getUnitReaction(row.destUnitFlags ?? 0);
+  if (src === CombatUnitReaction.Neutral || dest === CombatUnitReaction.Neutral)
+    return !destOnCasterTeam;
+  return src !== dest;
+}
+
+/** DB2 says the spell, or an aura its cast leaves (`effectAurasOfCast`),
+ * reaches a friendly unit other than the caster: Prescience 409311 itself,
+ * Spatial Paradox 406732 through its ally aura 406789 — not Heroic Strike
+ * 1269383, whose effect aura is the warrior's own buff */
+export function spellReachesAllies(spellId: string): boolean {
+  return reachesAlly(spellId) || effectAurasOfCast(spellId).some(reachesAlly);
+}
+
+/** a caster's cast, for the landing-ownership test */
+export interface ICasterCast {
+  spellId: string;
+  ms: number;
+}
+
 /**
- * Where an enemy-row cast's buff landed (see the header). `castsMs` are the
- * caster's casts of the same spell (any order): a landing belongs to the
- * nearest of them, a tie to the earlier one.
+ * Where an enemy-row cast's buff landed (see the header). `casts` are the
+ * caster's casts (any order): a landing belongs to the nearest of those able
+ * to produce its aura, a tie to the earlier one.
  */
 export function buffRecipientOf(
   landings: readonly IBuffLanding[] | undefined,
   spellId: string,
   castMs: number,
-  castsMs: readonly number[],
+  casts: readonly ICasterCast[],
   casterId: string,
   destId: string,
   isFriendly: (unitId: string) => boolean,
 ): BuffRecipient {
   const ids = new Set([spellId, ...effectAurasOfCast(spellId)]);
-  const owner = (ms: number) =>
-    castsMs.reduce(
-      (best, c) =>
-        Math.abs(c - ms) < Math.abs(best - ms) ||
-        (Math.abs(c - ms) === Math.abs(best - ms) && c < best)
-          ? c
-          : best,
-      castMs,
-    );
-  const to = new Set(
-    (landings ?? [])
-      .filter(
-        (l) =>
-          ids.has(l.spellId) &&
-          l.ms >= castMs - RECIPIENT_LEAD_MS &&
-          l.ms <= castMs + RECIPIENT_MS &&
-          owner(l.ms) === castMs,
+  const owns = (l: IBuffLanding): boolean => {
+    let best: ICasterCast = { spellId, ms: castMs };
+    for (const c of casts) {
+      if (
+        c.spellId !== l.spellId &&
+        !effectAurasOfCast(c.spellId).includes(l.spellId)
       )
-      .map((l) => l.destId),
+        continue;
+      const d = Math.abs(c.ms - l.ms);
+      const bd = Math.abs(best.ms - l.ms);
+      if (d < bd || (d === bd && c.ms < best.ms)) best = c;
+    }
+    return best.ms === castMs && best.spellId === spellId;
+  };
+  const owned = (landings ?? []).filter(
+    (l) =>
+      ids.has(l.spellId) &&
+      l.ms >= castMs - RECIPIENT_LEAD_MS &&
+      l.ms <= castMs + RECIPIENT_MS &&
+      owns(l),
   );
+  const to = new Set(owned.map((l) => l.destId));
   if (to.has(destId)) return { kind: "dest" };
   const allies = [...to].filter((id) => id !== casterId && isFriendly(id));
   if (allies.length === 1) return { kind: "ally", id: allies[0]! };
@@ -218,6 +263,8 @@ async function main(): Promise<void> {
   const redirected = new Map<string, number>();
   const ambiguous = new Map<string, number>();
   const selfLanded = new Map<string, number>();
+  /** talent-shared wall presses whose copy went to no ally */
+  const copyStayed = new Map<string, number>();
   const bump = (m: Map<string, number>, k: string) =>
     m.set(k, (m.get(k) ?? 0) + 1);
   const names = new Map<string, string>();
@@ -260,17 +307,16 @@ async function main(): Promise<void> {
         const casterTeam = String(caster.info?.teamId);
         const isFriendly = (id: string) =>
           String(byId.get(id)?.info?.teamId) === casterTeam;
-        const castsOf = new Map<string, number[]>();
         const allCasts: {
           spellId: string;
           logLine?: { event: string; timestamp: number };
         }[] = caster.spellCastEvents ?? [];
-        for (const c of allCasts)
-          if (c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS)
-            castsOf.set(String(c.spellId), [
-              ...(castsOf.get(String(c.spellId)) ?? []),
-              c.logLine.timestamp,
-            ]);
+        const casterCasts: ICasterCast[] = allCasts
+          .filter((c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS)
+          .map((c) => ({
+            spellId: String(c.spellId),
+            ms: c.logLine!.timestamp,
+          }));
         for (const c of (caster.spellCastEvents ?? []) as any[]) {
           if (c.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
           const dest = byId.get(c.destUnitId);
@@ -280,22 +326,30 @@ async function main(): Promise<void> {
           if (model === null) continue;
           // an ally buff is measured to the ally it landed on (T298)
           const ts = c.logLine.timestamp;
-          const enemyRow =
+          let r: BuffRecipient = { kind: "dest" };
+          if (isAllyCopyWallId(spellId)) {
+            // the product's own reading of where the copy went
+            const copy = allyCopyRecipient(caster.id, c, players);
+            if (!copy) {
+              bump(copyStayed, spellId);
+              continue;
+            }
+            if (copy.id !== dest.id) r = { kind: "ally", id: copy.id };
+          } else if (
             ts >= combat.startTime &&
             ts <= combat.endTime &&
-            !isFriendly(dest.id);
-          const r: BuffRecipient = enemyRow
-            ? buffRecipientOf(
-                landings.get(caster.id),
-                spellId,
-                ts,
-                castsOf.get(spellId) ?? [],
-                caster.id,
-                dest.id,
-                isFriendly,
-              )
-            : { kind: "dest" };
-          const allyReaching = reachesAlly(spellId);
+            isEnemyRow(c, isFriendly(dest.id))
+          )
+            r = buffRecipientOf(
+              landings.get(caster.id),
+              spellId,
+              ts,
+              casterCasts,
+              caster.id,
+              dest.id,
+              isFriendly,
+            );
+          const allyReaching = spellReachesAllies(spellId);
           if (r.kind === "several") {
             allyBuffSpells.add(spellId);
             bump(ambiguous, spellId);
@@ -405,22 +459,27 @@ async function main(): Promise<void> {
   console.log(
     `files ${scanned}/${files.length}, targeted casts measured ${casts}, spell×spec keys ${agg.size}, reported (n ≥ ${minN}) ${rows.length}`,
   );
-  const allyRows = [...new Set([...allyBuffSpells, ...selfLanded.keys()])]
+  const allyRows = [
+    ...new Set([...allyBuffSpells, ...selfLanded.keys(), ...copyStayed.keys()]),
+  ]
     .map((id) => ({
       id,
       redirected: redirected.get(id) ?? 0,
       ambiguous: ambiguous.get(id) ?? 0,
       self: selfLanded.get(id) ?? 0,
+      stayed: copyStayed.get(id) ?? 0,
       dropped: droppedUnresolved.get(id) ?? 0,
     }))
-    .filter((r) => r.redirected || r.ambiguous || r.self || r.dropped)
+    .filter(
+      (r) => r.redirected || r.ambiguous || r.self || r.stayed || r.dropped,
+    )
     .sort((x, y) => y.redirected + y.dropped - (x.redirected + x.dropped));
   console.log(
     `\n== ALLY BUFF (measured to the recipient; T298): ${allyRows.length} spells with a moved or dropped cast`,
   );
   for (const r of allyRows)
     console.log(
-      `${r.id.padEnd(8)} ${(names.get(r.id) ?? r.id).slice(0, 26).padEnd(26)} measured to the recipient instead of the row ${r.redirected}, several recipients ${r.ambiguous}, landed on the caster ${r.self}, enemy row without recipient dropped ${r.dropped}`,
+      `${r.id.padEnd(8)} ${(names.get(r.id) ?? r.id).slice(0, 26).padEnd(26)} measured to the recipient instead of the row ${r.redirected}, several recipients ${r.ambiguous}, landed on the caster ${r.self}, ally copy on no ally ${r.stayed}, enemy row without recipient dropped ${r.dropped}`,
     );
   for (const f of ["SHORT", "PLACEHOLDER", "LONG"]) {
     const hit = rows.filter((r) => r.flags.includes(f));

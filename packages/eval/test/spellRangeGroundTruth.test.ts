@@ -8,8 +8,10 @@ import { describe, expect, it } from "vitest";
 import {
   buffLandingsByCaster,
   buffRecipientOf,
+  isEnemyRow,
   RECIPIENT_LEAD_MS,
   RECIPIENT_MS,
+  spellReachesAllies,
 } from "../scripts/spellRangeGroundTruth";
 
 type Players = Parameters<typeof buffLandingsByCaster>[0];
@@ -38,12 +40,13 @@ const recipient = (
   castMs: number,
   castsMs: number[] = [castMs],
   spellId = "409311",
+  others: { spellId: string; ms: number }[] = [],
 ) =>
   buffRecipientOf(
     landingsOf(players),
     spellId,
     castMs,
-    castsMs,
+    [...castsMs.map((ms) => ({ spellId, ms })), ...others],
     "E",
     "X",
     friendly,
@@ -100,10 +103,18 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
         1_000,
       ),
     ).toEqual({ kind: "dest" });
-    // on the caster only (review #3)
+    // on the caster only (review #3): the effect aura, or the cast's own id
     expect(
-      recipient([unit("E", [aura("E", "E", "410089", 999)])], 1_000).kind,
-    ).toBe("self");
+      recipient([unit("E", [aura("E", "E", "410089", 999)])], 1_000),
+    ).toEqual({ kind: "self" });
+    expect(
+      recipient(
+        [unit("E", [aura("E", "E", "36554", 1_000)])],
+        1_000,
+        [1_000],
+        "36554",
+      ),
+    ).toEqual({ kind: "self" });
     expect(
       recipient(
         [
@@ -128,5 +139,38 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
   it("landings outside the round's bounds are not read (review #1)", () => {
     expect(landingsOf(onA, 2_000, 9_000)).toBeUndefined();
     expect(landingsOf(onA, 0, 9_000)?.map((l) => l.destId)).toEqual(["A"]);
+  });
+
+  it("a landing another cast id can produce belongs to the nearer cast (review 1b #4)", () => {
+    // Verdant Embrace: an enemy-row 360995 at 1 000, then 361195 on A at
+    // 1 050; their shared aura 409895 lands on A at 1 061
+    const ve = [unit("E"), unit("A", [aura("E", "A", "409895", 1_061)])];
+    expect(
+      recipient(ve, 1_000, [1_000], "360995", [
+        { spellId: "361195", ms: 1_050 },
+      ]).kind,
+    ).toBe("none");
+  });
+
+  it("the row's own reaction flags decide an enemy row (review 1b #3)", () => {
+    const FRIENDLY = 0x10;
+    const HOSTILE = 0x40;
+    // a mind-controlled enemy reads friendly at the cast
+    expect(
+      isEnemyRow({ srcUnitFlags: FRIENDLY, destUnitFlags: FRIENDLY }, false),
+    ).toBe(false);
+    expect(
+      isEnemyRow({ srcUnitFlags: HOSTILE, destUnitFlags: FRIENDLY }, true),
+    ).toBe(true);
+    // no reaction on the row: the roster's teams
+    expect(isEnemyRow({}, false)).toBe(true);
+    expect(isEnemyRow({}, true)).toBe(false);
+  });
+
+  it("reaches allies: the spell or its effect aura, by DB2 (review 1b #1)", () => {
+    expect(spellReachesAllies("409311")).toBe(true); // Prescience
+    expect(spellReachesAllies("406732")).toBe(true); // Spatial Paradox → 406789
+    expect(spellReachesAllies("1269383")).toBe(false); // Heroic Strike → own buff
+    expect(spellReachesAllies("36554")).toBe(false); // Shadowstep
   });
 });
