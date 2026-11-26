@@ -30,8 +30,9 @@
  *     press whose copy went nowhere is no reading.
  *   - Any other row naming nobody or the caster is no reading, as before:
  *     no official field separates a targeted ally buff from a party-wide one
- *     (Divine Hymn 64843 → 64844 has Prescience's shape); the report counts
- *     the ally-aura casts this leaves out.
+ *     (Divine Hymn 64843 → 64844 has Prescience's shape in the generated
+ *     tables); the report counts the rows naming nobody whose ally-aura cast
+ *     landed on one ally.
  *   - For a cast inside its round, the landings it owns are the caster's
  *     BUFF applications of the cast's aura (its own id or
  *     `effectAurasOfCast`, the official cast → aura table) from
@@ -56,9 +57,9 @@
  *   - A row naming an ally keeps it (a heal's aura can land under another id
  *     — Rejuvenation 774 → Germination 155777 — while a proc puts the cast's
  *     own id on someone else), except a cast whose own id does not reach
- *     allies but whose effect aura does (Spatial Paradox 406732 → 406789)
- *     and whose landings went to the caster alone: no reading (the
- *     self-cast). Rescue, Lifebloom and Prayer of Mending, which also put an
+ *     allies but whose effect aura does (Spatial Paradox 406732 → 406789):
+ *     read like an enemy row (the self-cast, landings on the caster alone,
+ *     is no reading; another ally is measured). Rescue, Lifebloom and Prayer of Mending, which also put an
  *     aura on the caster, reach allies on their cast id and keep theirs.
  *   - A cast outside its round keeps its row (a solo-shuffle preparation
  *     cast is read against the previous round's teams).
@@ -371,7 +372,8 @@ async function main(): Promise<void> {
             moved = copy.id !== dest?.id;
             target = copy;
           } else if (!dest) {
-            if (inRound && leavesAllyAura(spellId)) {
+            // counted, not read: a row naming nobody (not the caster)
+            if (!named && inRound && leavesAllyAura(spellId)) {
               const r = resolve();
               if (r.kind === "ally") bump(noDestLanded, spellId);
             }
@@ -397,12 +399,19 @@ async function main(): Promise<void> {
           } else if (
             inRound &&
             !reachesAlly(spellId) &&
-            leavesAllyAura(spellId) &&
-            resolve().kind === "self"
+            leavesAllyAura(spellId)
           ) {
-            // the self-cast of an ally-aura spell aimed at an ally
-            bump(selfLanded, spellId);
-            continue;
+            // a cast reaching allies only through its effect aura (Spatial
+            // Paradox 406732 → 406789), aimed at an ally: where the aura went
+            const r = resolve();
+            if (r.kind === "self" || r.kind === "several") {
+              bump(r.kind === "self" ? selfLanded : ambiguous, spellId);
+              continue;
+            }
+            if (r.kind === "ally") {
+              moved = true;
+              target = byId.get(r.id)!;
+            }
           }
           if (!target) continue;
           const a = sampleAt(caster, c.logLine.timestamp, CASTER_TOL_MS);
