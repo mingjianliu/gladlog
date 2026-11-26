@@ -196,6 +196,9 @@ import {
 import { auraIsImmunityForm } from "@gladlog/analysis/src/utils/combatStates";
 import {
   canonicalSpellId,
+  castSpellName,
+  extractMajorCooldowns,
+  type IMajorCooldownInfo,
   isHealerSpec,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
@@ -219,6 +222,8 @@ import {
   variantSharesCooldownAt,
 } from "@gladlog/analysis/src/utils/overrideVariantEra";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
+import { isOffensiveCdFor } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
 
 import {
@@ -1252,6 +1257,53 @@ function noTeamBurstPress(ctx: IRoundCtx, name: string, atS: number): boolean {
 // on `pressed inside` (the producer's `PRESS_ONLY_TAG`): the same cooldown
 const PRESS_ONLY_SUFFIX = ` ${PRESS_ONLY_TAG}`;
 
+const teamCache = new WeakMap<
+  object,
+  Array<{ cd: IMajorCooldownInfo; holder: any }>
+>();
+/** The producer's `teamCds` (`createKillWindowFactsComputer`): every
+ * friendly's offensive ledger rows (`extractMajorCooldowns` ×
+ * `isOffensiveCdFor`), the rows its ready / back lists and its presses are
+ * read from. */
+export function teamCdsOf(
+  ctx: IRoundCtx,
+): Array<{ cd: IMajorCooldownInfo; holder: any }> {
+  const key = ctx.owner as object;
+  const hit = teamCache.get(key);
+  if (hit) return hit;
+  const out = (ctx.players as any[])
+    .filter((u) => u.reaction === ctx.owner.reaction)
+    .flatMap((f) => {
+      try {
+        return extractMajorCooldowns(f, ctx.legacy)
+          .filter((cd) => isOffensiveCdFor(String(cd.spellId), f.spec))
+          .map((cd) => ({ cd, holder: f }));
+      } catch {
+        return [];
+      }
+    });
+  teamCache.set(key, out);
+  return out;
+}
+
+/** T275: the ledger rows whose press of `name` the sentence prints in
+ * second `atS` — the producer names a press `castSpellName` (a variant that
+ * shares the row's cooldown keeps its own name: Predator's Wake 1259431 on
+ * The Hunt's 1246167 row on 12.1.5, user 2026-10-28) and its row on the
+ * ready / back lists `spellName`. The row's own names, as the lists print
+ * them. */
+function pressRowNames(ctx: IRoundCtx, name: string, atS: number): string[] {
+  if (!ctx.owner) return [];
+  return teamCdsOf(ctx).flatMap(({ cd }) =>
+    cd.casts.some(
+      (c) =>
+        castSpellName(cd, c) === name && toRenderSecond(c.timeSeconds) === atS,
+    )
+      ? [cd.spellName]
+      : [],
+  );
+}
+
 /** A `pressed inside` entry of a `team offensive CDs ready at …` sentence
  * whose cooldown the sentence names on no ready / back / at-start list. */
 export interface IPressedInsideOffList {
@@ -1306,7 +1358,13 @@ export function* pressedInsideEntries(
       // B3iii: a healer's own offensive cooldown that is no team burst
       // (`countsAsTeamBurst`) is pressed, never on a ready / back list
       if (atS !== null && noTeamBurstPress(ctx, name, atS)) continue;
-      yield { line: l, readyAt: m[1]!, name, atS, offList: !known.has(name) };
+      // T275: a press listed under its row's name (a variant's press: the
+      // row is on a list as `The Hunt`, its press prints `Predator's Wake`)
+      const offList =
+        !known.has(name) &&
+        (atS === null ||
+          !pressRowNames(ctx, name, atS).some((n) => known.has(n)));
+      yield { line: l, readyAt: m[1]!, name, atS, offList };
     }
   }
 }
