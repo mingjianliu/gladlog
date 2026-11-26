@@ -1,14 +1,14 @@
 /**
  * scan5 `talentWallPrinted` (pipeline T247): the wall's reduction is read
- * from the hits at its two edges, component by component — not from the
- * round's median.
+ * from the hits at each of its edges, component by component — not from the
+ * round's median, and never the two edges pooled.
  */
 import { describe, expect, it } from "vitest";
 
 import {
   EDGE_GUARD_MS,
   EDGE_MS,
-  edgeReduction,
+  edgeReadings,
   type IWallHit,
 } from "../scripts/scan5/talentWall";
 
@@ -19,121 +19,178 @@ const hit = (ms: number, component: string, ratio: number): IWallHit => ({
   component,
   ratio,
 });
+/** one component across the opening edge: `outside` before, `inside` after */
+const open = (c: string, inside: number, outside = 1) => [
+  hit(98_000, c, outside),
+  hit(101_000, c, inside),
+];
+/** …and across the closing edge */
+const close = (c: string, inside: number, outside = 1) => [
+  hit(111_000, c, inside),
+  hit(113_000, c, outside),
+];
 
 describe("scan5 talentWallPrinted — edge comparator", () => {
-  it("three components either side of the edges: the median ratio", () => {
-    const read = edgeReduction(
+  it("three components across one edge: that edge's median ratio", () => {
+    const r = edgeReadings(
+      [...open("A", 0.63, 0.9), ...open("B", 0.56, 0.8), ...open("C", 0.7)],
+      RUN,
+      yes,
+      yes,
+    );
+    expect(r).toHaveLength(1);
+    expect(r[0]!.edge).toBe("open");
+    expect(r[0]!.components).toBe(3);
+    expect(r[0]!.reduction).toBeCloseTo(0.3, 2);
+  });
+
+  it("the edges are read apart, never pooled (review 1c #1)", () => {
+    // two components at the start and one at the end: three ratios, but no
+    // edge has three
+    expect(
+      edgeReadings(
+        [...open("A", 0.7), ...open("B", 0.7), ...close("C", 0.7)],
+        RUN,
+        yes,
+        yes,
+      ),
+    ).toEqual([]);
+    // each edge with its own three: two readings
+    const both = edgeReadings(
       [
-        // start edge: A 0.9 → 0.63, B 0.8 → 0.56
-        hit(98_000, "A", 0.9),
-        hit(101_000, "A", 0.63),
-        hit(99_000, "B", 0.8),
-        hit(102_000, "B", 0.56),
-        // end edge: C 0.5 inside, 0.714 outside
-        hit(111_000, "C", 0.5),
-        hit(113_000, "C", 0.714),
+        ...open("A", 0.67),
+        ...open("B", 0.67),
+        ...open("C", 0.67),
+        ...close("A", 0.6),
+        ...close("B", 0.6),
+        ...close("C", 0.6),
       ],
       RUN,
       yes,
       yes,
     );
-    expect(read?.components).toBe(3);
-    expect(read!.reduction).toBeCloseTo(0.3, 2);
+    expect(both.map((r) => r.edge)).toEqual(["open", "close"]);
+    expect(both[0]!.reduction).toBeCloseTo(0.33, 2);
+    expect(both[1]!.reduction).toBeCloseTo(0.4, 2);
+  });
+
+  it("only the edges the line owns are read (review 1c #3, #5)", () => {
+    const hits = [
+      ...open("A", 0.7),
+      ...open("B", 0.7),
+      ...open("C", 0.7),
+      ...close("A", 0.85),
+      ...close("B", 0.85),
+      ...close("C", 0.85),
+    ];
+    expect(
+      edgeReadings(hits, RUN, yes, yes, { open: false, close: true }).map(
+        (r) => r.edge,
+      ),
+    ).toEqual(["close"]);
+    expect(
+      edgeReadings(hits, RUN, yes, yes, { open: true, close: false }).map(
+        (r) => r.edge,
+      ),
+    ).toEqual(["open"]);
   });
 
   it("the round's other hits of the spell are not read", () => {
     // far from both edges: a 0.4 outside 30 s earlier would have said 0 %
     expect(
-      edgeReduction(
-        [hit(70_000, "A", 0.63), hit(106_000, "A", 0.63)],
+      edgeReadings(
+        ["A", "B", "C"].flatMap((c) => [
+          hit(70_000, c, 0.63),
+          hit(106_000, c, 0.63),
+        ]),
         RUN,
         yes,
         yes,
       ),
-    ).toBeUndefined();
+    ).toEqual([]);
     expect(EDGE_MS).toBeLessThan(30_000);
   });
 
   it("a component at 1.0 on both sides measures nothing", () => {
-    const base = [
-      hit(98_000, "A", 0.9),
-      hit(101_000, "A", 0.63),
-      hit(99_000, "B", 0.8),
-      hit(102_000, "B", 0.56),
-    ];
     expect(
-      edgeReduction(
-        [...base, hit(99_500, "copy", 1), hit(100_500, "copy", 1)],
+      edgeReadings(
+        [...open("A", 0.63, 0.9), ...open("B", 0.56, 0.8), ...open("copy", 1)],
         RUN,
         yes,
         yes,
       ),
-    ).toBeUndefined(); // two real components only
+    ).toEqual([]); // two real components only
   });
 
   it("rows on the edge itself, under another wall, or outside but not clean are left out", () => {
-    const three = [
-      hit(98_000, "A", 0.9),
-      hit(101_000, "A", 0.63),
-      hit(99_000, "B", 0.8),
-      hit(102_000, "B", 0.56),
-      hit(111_000, "C", 0.5),
+    const two = [
+      ...close("A", 0.7),
+      ...close("B", 0.7),
+      hit(111_000, "C", 0.7),
     ];
     // C's outside row sits inside the guard
     expect(
-      edgeReduction(
-        [...three, hit(RUN[1] + EDGE_GUARD_MS - 1, "C", 0.714)],
+      edgeReadings(
+        [...two, hit(RUN[1] + EDGE_GUARD_MS - 1, "C", 1)],
         RUN,
         yes,
         yes,
       ),
-    ).toBeUndefined();
-    // C's outside row lies under another table aura
+    ).toEqual([]);
+    // C's outside row lies under another reduction
     expect(
-      edgeReduction(
-        [...three, hit(113_000, "C", 0.714)],
+      edgeReadings(
+        [...two, hit(113_500, "C", 1)],
         RUN,
         yes,
-        (ms) => ms !== 113_000,
+        (ms) => ms !== 113_500,
       ),
-    ).toBeUndefined();
+    ).toEqual([]);
     // C's inside row shares the wall with another one
     expect(
-      edgeReduction(
-        [...three, hit(113_000, "C", 0.714)],
+      edgeReadings(
+        [...two, hit(113_500, "C", 1)],
         RUN,
         (ms) => ms !== 111_000,
         yes,
       ),
-    ).toBeUndefined();
+    ).toEqual([]);
+    // …and with all three clean it is a reading
+    expect(
+      edgeReadings([...two, hit(113_500, "C", 1)], RUN, yes, yes),
+    ).toHaveLength(1);
   });
 
-  it("divided components are no reading (review 85-tk-L3-T247-1 #5)", () => {
-    // two hits the wall cut by a third, three damage copies it never touched
-    const read = edgeReduction(
-      [
-        hit(98_000, "A", 0.9),
-        hit(101_000, "A", 0.56),
-        hit(99_000, "B", 0.8),
-        hit(102_000, "B", 0.52),
-        hit(98_500, "X", 0.9),
-        hit(101_500, "X", 0.9),
-        hit(98_600, "Y", 0.8),
-        hit(101_600, "Y", 0.8),
-        hit(98_700, "Z", 0.7),
-        hit(101_700, "Z", 0.7),
-      ],
-      RUN,
-      yes,
-      yes,
-    );
-    expect(read).toBeUndefined(); // 3 of 5 at 1.00: under AGREE_SHARE
+  it("divided components are no reading (review 1 #5, 1b #3)", () => {
+    // three of four agreeing is a reading
+    expect(
+      edgeReadings(
+        [
+          ...open("A", 0.7),
+          ...open("B", 0.7),
+          ...open("C", 0.7),
+          ...open("D", 0.99),
+        ],
+        RUN,
+        yes,
+        yes,
+      )[0]?.components,
+    ).toBe(4);
+    // two of three is not: a real component beside two damage copies
+    expect(
+      edgeReadings(
+        [...open("A", 0.7), ...open("B", 0.99), ...open("C", 0.99)],
+        RUN,
+        yes,
+        yes,
+      ),
+    ).toEqual([]);
   });
 
-  it("a hit at the other edge's own millisecond is on neither side (#6)", () => {
+  it("a hit at the other edge's own millisecond is on neither side (review 1 #6)", () => {
     const short: [number, number] = [100_000, 103_000];
     expect(
-      edgeReduction(
+      edgeReadings(
         ["A", "B", "C"].flatMap((c) => [
           hit(99_000, c, 0.8),
           hit(103_000, c, 0.8),
@@ -142,48 +199,6 @@ describe("scan5 talentWallPrinted — edge comparator", () => {
         yes,
         yes,
       ),
-    ).toBeUndefined();
-  });
-
-  it("a component votes once, whichever number of edges read it (review 1b #3)", () => {
-    // one real component (0.7) and one damage copy read at BOTH edges
-    const hits = [
-      hit(98_000, "real", 0.9),
-      hit(101_000, "real", 0.63),
-      hit(98_500, "copy", 0.8),
-      hit(101_500, "copy", 0.8),
-      hit(111_500, "copy", 0.8),
-      hit(113_000, "copy", 0.8),
-    ];
-    // two distinct components: no reading, though three ratios exist
-    expect(edgeReduction(hits, RUN, yes, yes)).toBeUndefined();
-  });
-
-  it("three of four components agreeing is a reading, two of three is not", () => {
-    const pair = (c: string, inside: number) => [
-      hit(98_000, c, 1),
-      hit(101_000, c, inside),
-    ];
-    expect(
-      edgeReduction(
-        [
-          ...pair("A", 0.7),
-          ...pair("B", 0.7),
-          ...pair("C", 0.7),
-          ...pair("D", 0.99),
-        ],
-        RUN,
-        yes,
-        yes,
-      )?.components,
-    ).toBe(4);
-    expect(
-      edgeReduction(
-        [...pair("A", 0.7), ...pair("B", 0.99), ...pair("C", 0.99)],
-        RUN,
-        yes,
-        yes,
-      ),
-    ).toBeUndefined();
+    ).toEqual([]);
   });
 });

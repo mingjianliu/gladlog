@@ -54,14 +54,29 @@
  *    re-applied 2.5 s before the end read as removed);
  *  - only a BUFF is a reduction on its carrier (Demolish 436358 is a debuff
  *    on the warrior's victim);
- *  - a component votes once: its two edge ratios are one reading, and
- *    `AGREE_SHARE` of the components has to agree (two Void Shield ratios
- *    were the whole majority against one real component);
+ *  - each edge is read on its own and `AGREE_SHARE` of its components has
+ *    to agree (two Void Shield ratios, one per edge, were the whole
+ *    majority against one real component);
  *  - a miss row has no block field: a component with a blocked hit in the
  *    window is read from its damage rows only (absorbed / base 0.285
  *    against 0.444 with the block);
  *  - a line whose printed length ends before its run does is a segment of
  *    a longer run (a 0.5 s proc the press refreshed) and is not measured.
+ * Review 85-tk-L3-T247-1c (real rounds each):
+ *  - the edges are never pooled (`edgeReadings`): a wall is disputed when
+ *    every edge with a reading disputes the print, passes when none does,
+ *    and is no verdict when they disagree;
+ *  - a run is cut at the end of play, and has a closing edge only when it
+ *    ended in play;
+ *  - a line reads the application that opens in its second, and a line
+ *    that starts inside a run owns that run's end only.
+ * KNOWN LIMIT (same review, #2): the hits either side of an edge are
+ * compared whatever else changed between them — a damage-taken debuff
+ * landing (Sphere of Despair), a second defensive outside the reduction
+ * tables (Windveil, Predictive Training, an ally's Aura Mastery), a
+ * drifting baseline. Eight facts of the 605 are that, each with the print
+ * confirmed on a narrower pair (the review's table); a dispute from this
+ * scan is a lead to replay, not a verdict.
  */
 import {
   MITIGATION_TABLE,
@@ -179,23 +194,35 @@ export interface IWallHit {
   fromMiss?: true;
 }
 
+export interface IEdgeReading {
+  edge: "open" | "close";
+  /** the reduction the edge's components measure, as a fraction */
+  reduction: number;
+  components: number;
+}
+
 /**
- * The reduction the hits at a wall's two edges measure, as a fraction, with
- * the number of component ratios behind it — undefined below
- * `MIN_COMPONENTS`. `clean(ms)` says the instant lies outside every table
- * aura; `soleWall(ms)` that no other table aura is up inside the run.
+ * What the hits at each of a wall's edges measure — one reading per edge
+ * that has `MIN_COMPONENTS` component ratios of which `AGREE_SHARE` agree,
+ * never the two pooled (review 85-tk-L3-T247-1c #1: 32.7 % and 33.3 % at the
+ * two edges of one wall averaged per component to 31.6 % and passed a
+ * printed 25 %). `clean(ms)` says the instant lies outside every reduction;
+ * `soleWall(ms)` that no other one is up inside the run; `which` names the
+ * edges that are this line's own.
  */
-export function edgeReduction(
+export function edgeReadings(
   hits: readonly IWallHit[],
   run: readonly [number, number],
   soleWall: (ms: number) => boolean,
   clean: (ms: number) => boolean,
-): { reduction: number; components: number } | undefined {
-  const byComponent = new Map<string, number[]>();
-  for (const [edge, insideAfter] of [
-    [run[0], true],
-    [run[1], false],
+  which: { open: boolean; close: boolean } = { open: true, close: true },
+): IEdgeReading[] {
+  const out: IEdgeReading[] = [];
+  for (const [name, edge, insideAfter] of [
+    ["open", run[0], true],
+    ["close", run[1], false],
   ] as const) {
+    if (!which[name]) continue;
     const inside = new Map<string, number[]>();
     const outside = new Map<string, number[]>();
     for (const h of hits) {
@@ -216,6 +243,7 @@ export function edgeReduction(
           h.ratio,
         ]);
     }
+    const ratios: number[] = [];
     for (const [component, ins] of inside) {
       const outs = outside.get(component);
       if (!outs) continue;
@@ -223,24 +251,17 @@ export function edgeReduction(
       const b = median(outs);
       // a component the target's mitigation never touches measures nothing
       if (Math.abs(a - 1) < 1e-6 && Math.abs(b - 1) < 1e-6) continue;
-      if (b > 0)
-        byComponent.set(component, [
-          ...(byComponent.get(component) ?? []),
-          a / b,
-        ]);
+      if (b > 0) ratios.push(a / b);
     }
+    if (ratios.length < MIN_COMPONENTS) continue;
+    const mid = median(ratios);
+    const agreeing = ratios.filter(
+      (r) => Math.abs(r - mid) * 100 <= TOLERANCE_PTS,
+    ).length;
+    if (agreeing < ratios.length * AGREE_SHARE) continue;
+    out.push({ edge: name, reduction: 1 - mid, components: ratios.length });
   }
-  // a component is one reading, whichever number of edges gave it a ratio
-  const ratios = [...byComponent.values()].map(
-    (rs) => rs.reduce((x, y) => x + y, 0) / rs.length,
-  );
-  if (ratios.length < MIN_COMPONENTS) return undefined;
-  const mid = median(ratios);
-  const agreeing = ratios.filter(
-    (r) => Math.abs(r - mid) * 100 <= TOLERANCE_PTS,
-  ).length;
-  if (agreeing < ratios.length * AGREE_SHARE) return undefined;
-  return { reduction: 1 - mid, components: ratios.length };
+  return out;
 }
 
 export function run(ctx: IRoundCtx): void {
@@ -257,10 +278,25 @@ export function run(ctx: IRoundCtx): void {
     const at = ctx.start + t * 1000;
     const wallIds = loggedIdsOf(aura);
     const wallRuns = runsOf(unit, wallIds, ctx.roundEndAt, true);
-    const run = wallRuns.find(([a, b]) => b >= at && a < at + 1000);
-    if (!run) continue;
+    // the application that opens in the printed second before one that
+    // merely reaches into it (1c #4: a proc 0.8 s after the press's end)
+    const logged =
+      wallRuns.find(([a]) => a >= at && a < at + 1000) ??
+      wallRuns.find(([a, b]) => b >= at && a < at + 1000);
+    if (!logged) continue;
+    // the wall the line describes ends with play (1c #3: a removal logged
+    // 5 s after the round's end made a 1.6 s line look like a segment)
+    const endedInPlay = logged[1] < ctx.roundEndAt;
+    const run: [number, number] = [
+      logged[0],
+      Math.min(logged[1], ctx.roundEndAt),
+    ];
+    if (run[1] <= run[0]) continue;
     // a printed length that ends before the run does is one segment of it
     if (m[6] && run[1] - at - +m[6] * 1000 > SEGMENT_SLACK_MS + 1000) continue;
+    // …and a line that starts inside a run (the press that refreshed a
+    // proc) owns the run's end, not its opening (1c #5)
+    const ownsOpening = at - run[0] <= SEGMENT_SLACK_MS;
     const runKey = `${unit.id}|${aura}|${run[0]}|${printed}`;
     if (measuredRuns.has(runKey)) continue;
     measuredRuns.add(runKey);
@@ -303,23 +339,34 @@ export function run(ctx: IRoundCtx): void {
       if (!miss && pl.damage.blocked > 0) blockedComponents.add(component);
       hits.push({ ms, component, ratio, ...(miss ? { fromMiss: true } : {}) });
     }
-    const read = edgeReduction(
+    const readings = edgeReadings(
       // a miss row cannot say what was blocked
       hits.filter((h) => !h.fromMiss || !blockedComponents.has(h.component)),
       run,
       (ms) => !others.some(([a, b]) => ms >= a && ms <= b),
       (ms) => !anyWall.some(([a, b]) => ms >= a && ms <= b),
+      { open: ownsOpening, close: endedInPlay },
     );
-    if (!read) continue;
+    if (readings.length === 0) continue;
+    const off = readings.filter(
+      (r) => Math.abs(Math.round(r.reduction * 100) - printed) > TOLERANCE_PTS,
+    );
+    // two edges that disagree about the print are no verdict
+    if (off.length > 0 && off.length < readings.length) continue;
     ctx.bump("talentWallPrinted");
-    const measured = Math.round(read.reduction * 100);
-    if (Math.abs(measured - printed) <= TOLERANCE_PTS) continue;
+    if (off.length === 0) continue;
+    const words = off
+      .map(
+        (r) =>
+          `${Math.round(r.reduction * 100)}% at its ${r.edge === "open" ? "start" : "end"} (${r.components} components)`,
+      )
+      .join(", ");
     ctx.violate(
       "talentWallPrinted",
       m[4]!,
       at,
       `${unit.name}#${aura}#${run[0]}`,
-      `${unit.name} ${m[4]} printed ${printed}%, measured ${measured}% at its edges (${read.components} components)`,
+      `${unit.name} ${m[4]} printed ${printed}%, measured ${words}`,
       line,
     );
   }
