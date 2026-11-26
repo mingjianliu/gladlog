@@ -33,15 +33,16 @@
 import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
 import { disarmSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import {
-  CAST_MISS_LEAD_MS,
   CC_MISS_TAG_WORD,
   isCountedReflectRow,
   isDisarmPress,
+  missBelongsToCast,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import {
   analyzePlayerCCAndTrinket,
   DISARM_TRINKET_BROKE_HEAD,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { fmtS, type IRoundCtx, nameOf, secOf, successesOf } from "./ctx";
@@ -81,6 +82,7 @@ export function run(ctx: IRoundCtx): void {
     const key = `${secOf(m[1]!)}|${m[2]}|${m[3]}`;
     left.set(key, [...(left.get(key) ?? []), l.trim()]);
   }
+  const roundEnd = roundEndMs(ctx.legacy as any);
   for (const e of enemies) {
     const summary = analyzePlayerCCAndTrinket(
       e,
@@ -93,10 +95,12 @@ export function run(ctx: IRoundCtx): void {
       if (d.atSeconds < 0) continue;
       const s = Math.floor(d.atSeconds);
       const lines = left.get(`${s}|${ctx.pidOf(e.name)}|${d.spellName}`);
-      // a disarm after the end of play is not asked for a line, but the line
-      // the timeline still prints for it is its own (605 45dda1d9 r1 2:14: a
-      // Dismantle after the deciding death read as a line with no row)
-      if (atMs > ctx.roundEndAt) {
+      // the summary's own round end (`roundEndMs`, the control windows'
+      // end; in 3v3 the match end, past the deciding death): every row it
+      // keeps is asked for its line (codex 85-tk-L4-T252-1b #2: 605
+      // 45dda1d9 r1 2:14, a Dismantle after the deciding death, went
+      // unchecked at the end of play)
+      if (atMs >= roundEnd) {
         lines?.shift();
         continue;
       }
@@ -184,11 +188,20 @@ export function run(ctx: IRoundCtx): void {
         m.timestamp > ctx.roundEndAt
       )
         continue;
+      // the press lines' own attribution (`missBelongsToCast`: the cast's
+      // window, no later press of that spell before the row; codex
+      // 85-tk-L4-T252-1b #4)
       const press = casts
         .filter(
           (c) =>
             castAndEffectIds(c.spellId).has(m.spellId) &&
-            c.timestamp <= m.timestamp + CAST_MISS_LEAD_MS,
+            missBelongsToCast(
+              casts
+                .filter((x) => x.spellId === c.spellId)
+                .map((x) => x.timestamp),
+              c.timestamp,
+              m.timestamp,
+            ),
         )
         .at(-1);
       if (!press) {

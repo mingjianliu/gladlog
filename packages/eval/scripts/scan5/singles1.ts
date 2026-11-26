@@ -909,7 +909,13 @@ function pressMultiBreak(ctx: IRoundCtx): void {
       .filter((x) => x.kind === "medallion")
       .map((x) => x.atMs)
       .filter((t) => t >= ctx.start);
-    const presses = roundPresses.filter((t) => t <= ctx.roundEndAt);
+    // the summary's own round end (`roundEndMs`, the control windows' end;
+    // in 3v3 the match end): a press after the deciding death still owes its
+    // tail (codex 85-tk-L4-T252-1b #2: 12.1.5 5e649e0d r1, a Medallion after
+    // the 22.122 s death), and a run removed after it was on at the round's
+    // end (#3), as the inverse below reads
+    const roundEnd = roundEndMs(ctx.legacy as any);
+    const presses = roundPresses.filter((t) => t <= roundEnd);
     const runs = controlRuns(ctx, u);
     const auras = (u.auraEvents ?? []) as any[];
     const dispels = ((u.actionIn ?? []) as any[]).filter((a) =>
@@ -931,6 +937,7 @@ function pressMultiBreak(ctx: IRoundCtx): void {
       );
     const ended = (r: IControlRun, p: number) =>
       r.to !== undefined &&
+      r.to <= roundEnd &&
       r.to >= p - PRESS_LEAD_MS &&
       r.to <= p + PRESS_LEAD_MS &&
       !ranFull(r, natural, drFraction(runs, r)) &&
@@ -1027,7 +1034,6 @@ function pressMultiBreak(ctx: IRoundCtx): void {
       // the control windows' own end): the round ended on that disarm (605
       // 1405c83e r1 2:54, removal and Medallion 32 ms after the deciding
       // death)
-      const roundEnd = roundEndMs(ctx.legacy as any);
       const ok = roundPresses.some(
         (p) =>
           Math.abs(p - at) <= 2000 &&
