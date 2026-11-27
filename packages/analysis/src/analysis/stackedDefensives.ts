@@ -19,8 +19,9 @@
  *    D77, 831c3fd5 0:23: 96k landed + 234k into Matted Fur priced ~6 % on the
  *    96k alone), b = pctMin of B; the same over B's full run;
  *  - deferral shield (`DEFERRAL_SHIELD_DAMAGE_IDS`: Time Dilation, Stretch
- *    Time): what the log records it held back (its own SPELL_ABSORBED rows,
- *    `isDeferralAbsorb`) — the 50 % the mitigation table prices Time
+ *    Time; `isDeferralWall` — not Fortifying Brew, a wall priced by its own
+ *    reduction): what the log records it held back (its own SPELL_ABSORBED
+ *    rows, `isDeferralAbsorb`) — the 50 % the mitigation table prices Time
  *    Dilation at (user rulings 2026-07-30, kept 2026-10-20), measured
  *    instead of back-computed from damage that includes its own delayed
  *    ticks (fact1215 retest idx 10: `~20%` read the 361029 ticks as damage
@@ -45,10 +46,7 @@ import spellIdLists, { isInvisibilityPress } from "../data/spellIdLists";
 import { buildAuraIntervals, type IAuraInterval } from "../utils/auraIntervals";
 import { withoutImmunityBranchWalls } from "../utils/auraMasteryBranch";
 import { isCasterSideLinkAura } from "../utils/brokenRowBreaker";
-import {
-  isDeferralAbsorb,
-  sumIncomingPressure,
-} from "../utils/incomingPressure";
+import { isDeferralWall, sumIncomingPressure } from "../utils/incomingPressure";
 import { buildRosterSides } from "../utils/rosterSide";
 import { roundEndMs } from "../utils/roundEnd";
 
@@ -290,7 +288,7 @@ export function stackedDefensivePairs(
         let unpricedReason: StackedDefensivePair["unpricedReason"] = null;
         let blockedOverlapPct: number | null = null;
         let blockedFullPct: number | null = null;
-        if (isDeferralAbsorb({ spellId: second.spellId })) {
+        if (isDeferralWall(second.spellId)) {
           pricing = "deferred";
           blockedOverlapPct = Math.round((absorbed / maxHp) * 100);
           blockedFullPct = Math.round(

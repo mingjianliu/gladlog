@@ -41,7 +41,11 @@ import { type IArenaMatch, toLegacyMatch } from "@gladlog/parser-compat";
 export const TABLE: Readonly<Record<string, string>> = (
   incomingPressure as { DEFERRAL_SHIELD_DAMAGE_IDS?: Record<string, string> }
 ).DEFERRAL_SHIELD_DAMAGE_IDS ?? { "357170": "361029", "410355": "413924" };
-const SHIELD_OF_TICK = new Map(Object.entries(TABLE).map(([s, t]) => [t, s]));
+/** tick id → the shields that land as it (Stagger 124255: Stagger and a
+ * Mistweaver's Fortifying Brew, pipeline T303) */
+const SHIELDS_OF_TICK = new Map<string, string[]>();
+for (const [s, t] of Object.entries(TABLE))
+  SHIELDS_OF_TICK.set(t, [...(SHIELDS_OF_TICK.get(t) ?? []), s]);
 
 /** RECONCILE is reported only; a ratio under this is flagged. */
 export const RECONCILE_FLAG_BELOW = 0.9;
@@ -141,17 +145,16 @@ export function scanLegacy(
     if (!u.info) continue;
     // a tick is the shield's only on a unit that held that shield this
     // round: two shields can share a tick id (Stagger 124255 is a
-    // Brewmaster's 115069 and a Mistweaver's Fortifying Brew, which is not
-    // in the table — T283 review: the Mistweaver ticks read as 784,851 of
-    // Stagger's came-back on a 605 with no Brewmaster)
+    // Brewmaster's 115069 and a Mistweaver's Fortifying Brew 120954 — T283
+    // review: the Mistweaver ticks read as 784,851 of Stagger's came-back on
+    // a 605 with no Brewmaster; a unit holding both reads as Stagger's)
     const held = new Set(
       (u.absorbsIn ?? [])
         .map((a) => a.spellId ?? "")
         .filter((id) => id in TABLE),
     );
     const shieldOfTick = (tickId: string | null | undefined) => {
-      const shield = SHIELD_OF_TICK.get(tickId ?? "");
-      return shield && held.has(shield) ? shield : undefined;
+      return (SHIELDS_OF_TICK.get(tickId ?? "") ?? []).find((s) => held.has(s));
     };
     for (const a of u.absorbsIn ?? []) {
       const amount = Math.abs(Number(a.absorbedAmount) || 0);

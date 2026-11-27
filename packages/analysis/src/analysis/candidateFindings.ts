@@ -148,7 +148,7 @@ import { forcedMovesText } from "../utils/forcedDisplacement";
 import { detectHealingGaps, type IHealingGap } from "../utils/healingGaps";
 import {
   documentRecordsAttackSpell,
-  isDeferralAbsorb,
+  isDeferralWall,
 } from "../utils/incomingPressure";
 import { fmtKickLockoutSeconds, kickTextLockEndMs } from "../utils/kickLockout";
 import { extractKillAttempts } from "../utils/killAttempts";
@@ -5233,9 +5233,7 @@ function dpsOwnerEvents(
       // Time Dilation reduces nothing (user 2026-10-30): what it held back
       // during the burst replaces the table's 50 %, as on its [ENEMY DEF] line
       const deferralKey = wallTableIdOfAura(hitDef.spellId);
-      const mitStrength: Record<string, string> = isDeferralAbsorb({
-        spellId: deferralKey,
-      })
+      const mitStrength: Record<string, string> = isDeferralWall(deferralKey)
         ? {
             mitDefers: enemyDefDefersLabel(
               absorbContributionsInWindow(

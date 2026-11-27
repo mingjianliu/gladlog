@@ -169,6 +169,7 @@ import { PASSIVE_ABSORB_PROC_AURAS } from "@gladlog/analysis/src/utils/enemyDefe
 import {
   DEFERRAL_SHIELD_DAMAGE_IDS,
   isDamageTakenRow,
+  isDeferralWall,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import { extractKillAttempts } from "@gladlog/analysis/src/utils/killAttempts";
 import { withoutDeferralTag } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
@@ -1630,7 +1631,11 @@ function staleMaxTickRescaled(ctx: IRoundCtx): void {
  */
 function deferralFiledAsWall(ctx: IRoundCtx): void {
   const names = new Set(
-    Object.keys(DEFERRAL_SHIELD_DAMAGE_IDS).map((id) => nameOf(id)),
+    // a wall that only delays (`isDeferralWall`): not Fortifying Brew, a
+    // deferral shield's rows on a wall priced by its own 20 % (T303)
+    Object.keys(DEFERRAL_SHIELD_DAMAGE_IDS)
+      .filter((id) => isDeferralWall(id))
+      .map((id) => nameOf(id)),
   );
   for (const l of ctx.lines) {
     const m = INTO.exec(l);

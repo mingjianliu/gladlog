@@ -144,14 +144,53 @@ export const DEFERRAL_SHIELD_DAMAGE_IDS: Readonly<Record<string, string>> = {
   // Stagger"), so deferredDamageScan's RECONCILE flags it (report only).
   // Read as absorbed, the held part read as a shield's and the landed part
   // again as the tick; read as a deferral, the cleared part is the
-  // mitigation it is and counts nowhere. Not here: a Mistweaver's
-  // Fortifying Brew 120954, which also staggers ("…and Staggering
-  // $451029s1% of incoming damage") into the same 124255 — its absorb rows
-  // do not reconcile with the ticks (605: 0.72M held, 0.78M back over 15
-  // unit-rounds; 12.1.5 0.11M held, 0.27M back over 4), and 120954 is a
-  // mitigation-table defensive this table's readers would re-price.
+  // mitigation it is and counts nowhere.
   "115069": "124255", // Stagger → Stagger, its deferred damage
+  // Fortifying Brew (Monk; pipeline T303, found under T283) — the buff
+  // 120954, on a Mistweaver who took Mantra of Tenacity (Master of Harmony
+  // choice node 101229, entry 125041; talent 451029): the brew "Staggers
+  // $451029s1% of incoming damage" into the same 124255. DB2 12.1.5.70391:
+  // 120954 effect #6 is an absorb aura (aura 69, all schools, base 0 — the
+  // amount is scripted); 451029 has one effect, a dummy of 20 (no mask, no
+  // label: the script reads it). Corpus, 605 + the 1215 supplement: every
+  // Mistweaver who held the talent and put up the brew has its absorb rows
+  // (18 of 18), none of the 48 who took the other choice (Mantra of
+  // Purity) nor the 8 on the other hero tree, nor any Windwalker (228
+  // applications) or Brewmaster (2). Per hit, after the brew's own 20 %
+  // reduction, 20 % of what is left is held (fedec810 Volley: 5,872 landed
+  // + 1,467 held); the brew also holds back 20 % of its own ticks again
+  // (1,004 of a 5,021 tick). Back as ticks, per file: 605 14 files, 810,492
+  // held, 776,955 back (95.9 %, per file 0.59–1.00); 1215 910b936e 0.94,
+  // ea483266 0.81.
+  // FLAG (known open deviation, Game-Behaviour rule 8): in two 1215 files
+  // the pool is already large within 0.8 s of the brew going up — first
+  // tick 1,764 (fedec810) and 5,021 (3c66550b) while the brew had held
+  // ~4.3k and ~0.6k — and the ticks give back more than any absorb row
+  // held: fedec810 68,938 vs 37,956 (30,982 over), 3c66550b 144,606 vs
+  // 44,808 (99,798 over), ≈131k, half the 1215's 267k of these ticks. Not a
+  // second holder (one brew, one Mistweaver per file), not the brew's own
+  // dispel (Strangulate only in fedec810; reconciled files dispel too) and
+  // not its re-holding of its own ticks (counted, a part only). The tick
+  // stays the holder's damage whatever seeded the pool; the unseen seed has
+  // no absorb row, so no reader counts it as anyone's sent damage.
+  // The aura is also a mitigation-table wall (`115203`, 20 %): only its
+  // absorb rows are a deferral — the wall keeps its price
+  // (`DEFERRAL_ROW_ONLY_SHIELD_IDS`, `isDeferralWall`).
+  "120954": "124255", // Fortifying Brew (Mantra of Tenacity) → Stagger
 };
+
+/**
+ * Deferral shields whose aura is a mitigation-table wall priced by its own
+ * reduction (pipeline T303: Fortifying Brew's 20 %): their absorb rows are a
+ * deferral like any other (`isDeferralAbsorb`, `isDeferralDamageRow`), but
+ * the wall is not re-priced as one — a reader that asks whether a WALL only
+ * delays (`[ENEMY DEF]`'s defers label, the stacked-defensive and
+ * unused-wall pricing, the `(deferral)` mark into a wall) reads
+ * `isDeferralWall`.
+ */
+export const DEFERRAL_ROW_ONLY_SHIELD_IDS: ReadonlySet<string> = new Set([
+  "120954",
+]);
 
 const DEFERRED_TICK_IDS: ReadonlySet<string> = new Set(
   Object.values(DEFERRAL_SHIELD_DAMAGE_IDS),
@@ -172,6 +211,17 @@ export function deferralShieldNames(): string {
  * the damage is the tick that lands later, not this. */
 export function isDeferralAbsorb(a: { spellId?: string | null }): boolean {
   return !!a.spellId && a.spellId in DEFERRAL_SHIELD_DAMAGE_IDS;
+}
+
+/** A wall (an aura id, or the mitigation table's key) that reduces nothing
+ * and only delays: a deferral shield that is not also a priced wall
+ * (`DEFERRAL_ROW_ONLY_SHIELD_IDS`). */
+export function isDeferralWall(spellId: string | null | undefined): boolean {
+  return (
+    !!spellId &&
+    spellId in DEFERRAL_SHIELD_DAMAGE_IDS &&
+    !DEFERRAL_ROW_ONLY_SHIELD_IDS.has(spellId)
+  );
 }
 
 /**

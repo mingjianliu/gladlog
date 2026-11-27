@@ -197,6 +197,7 @@ import {
 } from "../utils/hiddenPress";
 import {
   ATTACKER_SIDE_ABSORB_IDS,
+  DEFERRAL_ROW_ONLY_SHIELD_IDS,
   DEFERRAL_SHIELD_DAMAGE_IDS,
   REDISTRIBUTION_DAMAGE_IDS,
 } from "../utils/incomingPressure";
@@ -1128,6 +1129,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ]),
   t("DEFERRAL_SHIELD_DAMAGE_IDS", "utils/incomingPressure.ts", "aura", () =>
     keys(DEFERRAL_SHIELD_DAMAGE_IDS),
+  ),
+  t("DEFERRAL_ROW_ONLY_SHIELD_IDS", "utils/incomingPressure.ts", "aura", () =>
+    set(DEFERRAL_ROW_ONLY_SHIELD_IDS),
   ),
   t("ATTACKER_SIDE_ABSORB_IDS", "utils/incomingPressure.ts", "aura", () =>
     set(ATTACKER_SIDE_ABSORB_IDS),

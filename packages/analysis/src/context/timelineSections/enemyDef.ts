@@ -44,6 +44,7 @@ import {
 import {
   isAttackerSideAbsorb,
   isDeferralAbsorb,
+  isDeferralWall,
   sumIncomingPressure,
 } from "../../utils/incomingPressure";
 import {
@@ -383,9 +384,7 @@ export function emitEnemyDefEntries(
             ?.deflectsDirectAttacks === true;
         // Time Dilation (user 2026-10-30): what it held back while up, not
         // the table's 50 % — the damage lands later as the unit's own
-        const deferral = isDeferralAbsorb({
-          spellId: wallTableIdOfAura(d.spellId),
-        });
+        const deferral = isDeferralWall(wallTableIdOfAura(d.spellId));
         const strength = deflects
           ? ENEMY_DEF_DEFLECTS_WORDS
           : deferral

@@ -99,7 +99,7 @@ import {
   ownAuraUpBeforeRow,
   unseenLeadMs,
 } from "./hiddenPress";
-import { isDeferralAbsorb } from "./incomingPressure";
+import { isDeferralWall } from "./incomingPressure";
 import { TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { CHANNEL_STOPPED_MAX_SHARE } from "./kickAudit";
 import {
@@ -963,7 +963,7 @@ export function deflectionNames(): ReadonlySet<string> {
 export function deferralWallNames(): ReadonlySet<string> {
   return new Set(
     Object.keys(MITIGATION_TABLE)
-      .filter((id) => isDeferralAbsorb({ spellId: id }))
+      .filter((id) => isDeferralWall(id))
       .map((id) => getEnglishSpellName(id, ""))
       .filter((n) => n !== ""),
   );

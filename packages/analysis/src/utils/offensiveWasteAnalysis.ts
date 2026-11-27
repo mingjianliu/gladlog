@@ -51,7 +51,7 @@ import {
   immunityStopsSpellSchool,
   wallStopsEveryHit,
 } from "./enemyDefensives";
-import { isDeferralAbsorb, isDeferralDamageRow } from "./incomingPressure";
+import { isDeferralDamageRow, isDeferralWall } from "./incomingPressure";
 import { isAutomaticCastRow } from "./pressRow";
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
@@ -105,7 +105,7 @@ interface IOffensiveWasteEvent {
   /** 该减伤在裁定册里的类别 —— 决定这条是不是无条件出面。 */
   verdict: Extract<MitigationVerdict, "unconditional" | "kill-live-gated">;
   defenseName: string;
-  /** a deferral shield (`isDeferralAbsorb`): no reduction */
+  /** a deferral shield (`isDeferralWall`): no reduction */
   deferral?: true;
   defenseWindowSeconds: [number, number];
   wasteCasts: IOffensiveWasteCast[];
@@ -605,7 +605,7 @@ export function buildOffensiveWasteSummary(
             targetSpec: window.unitSpec,
             verdict: window.verdict,
             defenseName: window.defenseName,
-            ...(isDeferralAbsorb({ spellId: window.spellId })
+            ...(isDeferralWall(window.spellId)
               ? { deferral: true as const }
               : {}),
             defenseWindowSeconds: [window.fromSeconds, window.toSeconds],
