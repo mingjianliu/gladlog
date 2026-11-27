@@ -200,11 +200,13 @@ function pressWallSpansMs(
         Math.round(c.logLine.timestamp) !== press,
     )
     .map((c) => Math.round(c.logLine.timestamp));
-  // an unanchored event belongs to the latest press at or before it: not to
-  // this one when another press lies between them, nor when it is anchored
-  // on another press
-  const anotherPressOwns = (at: number) =>
-    otherPresses.some((o) => o === at || (o > press && o <= at) || (o < press && o >= at));
+  // an unanchored event belongs to the latest press of the spell at or
+  // before it (the earliest one after it when none is before)
+  const allPresses = [...otherPresses, press].sort((a, b) => a - b);
+  const anotherPressOwns = (at: number) => {
+    const before = allPresses.filter((o) => o <= at);
+    return (before.length ? before[before.length - 1]! : allPresses[0]!) !== press;
+  };
   const walls = enemyDefensiveEvents(caster, team, combat).filter(
     (x) =>
       (x.pressSpellId ?? x.spellId) === spellId &&
