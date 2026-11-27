@@ -38,9 +38,11 @@ import {
   avoidanceBuffCoversCc,
   ccAvoidanceBuffsUpAt,
   IPlayerCCTrinketSummary,
+  isGroundCc,
   pvpTrinketRemainingSecondsAt,
   rendersCcOnTeamLine,
 } from "./ccTrinketAnalysis";
+import { charmedAt } from "./charmedPlayer";
 import { auraIsImmunityForm } from "./combatStates";
 import {
   cdWholeSecond,
@@ -393,16 +395,28 @@ export function healerDeadAtExposureWindow(
  *    centred on its caster still does (`isCasterCentredSpell`; codex
  *    85-tk-L3-T305-1 #1, 310e5c6d r5 0:08: Blinding Light 4 yd from a
  *    Prowling healer). 5376e795 r1 0:02 (codex 85-tk-L3-T280-1g): Cyclone and
- *    Hammer of Justice listed against a druid in Prowl.
- * `spellId` names the aura. Undefined when it is a target.
+ *    Hammer of Justice listed against a druid in Prowl. A ground control
+ *    (`isGroundCc`: a trap, Ring of Frost) needs no target either (codex
+ *    85-tk-L3-T305-1b #3, 58a92059 r1 0:08: Freezing Trap 37.8 yd from a
+ *    Prowling healer); a control read by its effect aura is judged by its
+ *    cast (`castsOfEffectAura`: Shockwave's stun 132168 is the 46968 cone —
+ *    -1b #2, 352b7bd2 r3 0:06);
+ *  - `charmed` — nothing lands: the healer is the enemy's own for the span
+ *    (`charmedAt`, the unit's flags; codex -1b #1, 2c207b38 r5 2:35: seven
+ *    controls listed against a Mind Controlled healer).
+ * `spellId` names the aura (empty for `charmed`). Undefined when it is a
+ * target.
  */
 export function healerTargetabilityAt(
   healer: ICombatUnit,
   ms: number,
   combat?: Parameters<typeof buildAuraIntervals>[1],
   units?: Iterable<ICombatUnit>,
-): { kind: "untargetable" | "stealthed"; spellId: string } | undefined {
+):
+  | { kind: "untargetable" | "stealthed" | "charmed"; spellId: string }
+  | undefined {
   const all = [...(units ?? [])];
+  if (charmedAt(healer, ms)) return { kind: "charmed", spellId: "" };
   const cyclone = damageImmuneControlUpAt(healer, ms, (id, src) =>
     ccFullDurationForCaster(
       id,
@@ -432,7 +446,11 @@ export function controlLandsOnHealer(
   spellId: string,
 ): boolean {
   if (!state) return true;
-  return state.kind === "stealthed" && isCasterCentredSpell(spellId);
+  if (state.kind !== "stealthed") return false;
+  return (
+    isGroundCc(spellId) ||
+    [spellId, ...castsOfEffectAura(spellId)].some(isCasterCentredSpell)
+  );
 }
 
 /**

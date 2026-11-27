@@ -937,12 +937,12 @@ describe('healerExposureAnalysis — formatting', () => {
 
 describe('healerExposureAnalysis — the healer must be a target (T305)', () => {
   // one enemy 5 yd away whose kit (seen on a teammate) is `spellId`; window at 0:06
-  const setup = (spellId: string, spellName: string, healerOver: Record<string, unknown> = {}) => {
-    const healer = makeUnit('h', {
+  const setup = (spellId: string, spellName: string, healerOver: Record<string, unknown> = {}, hid = 'h') => {
+    const healer = makeUnit(hid, {
       advancedActions: [makeAdvancedAction(MATCH_START + 6_000, 0, 0)],
       ...healerOver,
     });
-    for (const a of healer.advancedActions) (a as any).advancedActorId = 'h';
+    for (const a of healer.advancedActions) (a as any).advancedActorId = hid;
     const enemy = makeUnit('e', {
       name: 'E1',
       spec: CombatUnitSpec.Rogue_Subtlety,
@@ -952,7 +952,7 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     for (const a of enemy.advancedActions) (a as any).advancedActorId = 'e';
     const friendCCSummary: any = { ccInstances: [{ sourceName: 'E1', sourceId: 'e', spellId, spellName }] };
     const units = [healer, enemy];
-    const combat = { startTime: MATCH_START, endTime: MATCH_START + 60_000, units: { h: healer, e: enemy } } as any;
+    const combat = { startTime: MATCH_START, endTime: MATCH_START + 60_000, units: { [hid]: healer, e: enemy } } as any;
     return () =>
       analyzeHealerExposureAtBurst(
         [{ fromSeconds: 6 }] as any,
@@ -975,6 +975,27 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
 
   it('codex T305-1 #1, 310e5c6d r5 0:08: a control centred on its caster (Blinding Light) still lands on a healer in Prowl', () => {
     expect(setup('105421', 'Blinding Light', { auraEvents: [prowl(1_000)] })()).toEqual(['Blinding Light']);
+  });
+
+  it('codex T305-1b #2/#3: a control read by its stun aura is judged by its cast (Shockwave 132168 → 46968 cone); a ground control (Freezing Trap) lands under Prowl; Storm Bolt does not', () => {
+    expect(setup('132168', 'Shockwave', { auraEvents: [prowl(1_000)] })()).toEqual(['Shockwave']);
+    expect(setup('3355', 'Freezing Trap', { auraEvents: [prowl(1_000)] })()).toEqual(['Freezing Trap']);
+    expect(setup('132169', 'Storm Bolt', { auraEvents: [prowl(1_000)] })()).toEqual([]);
+    expect(setup('132169', 'Storm Bolt')()).toEqual(['Storm Bolt']);
+  });
+
+  it('codex T305-1b #1, 2c207b38 r5 2:35: a Mind Controlled healer (flags read as a pet) is exposed to nothing', () => {
+    const charmedRow = (ms: number, flags: number) => ({
+      ...makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '1', MATCH_START + ms, 'e', 'Player-h'),
+      destUnitFlags: flags,
+    });
+    const run = (rows: any[]) => {
+      const go = setup('5211', 'Mighty Bash', { auraEvents: rows }, 'Player-h');
+      return go();
+    };
+    // 0x1148: hostile, player-controlled pet; 0x511: a friendly player
+    expect(run([charmedRow(4_000, 0x1148), charmedRow(8_000, 0x511)])).toEqual([]);
+    expect(run([charmedRow(4_000, 0x1148), charmedRow(5_000, 0x511)])).toEqual(['Mighty Bash']);
   });
 
   it('codex T305-1 #2, 18e3feae r1 0:30: a Cycloned healer is exposed to nothing; its Cyclone removed, it is', () => {
