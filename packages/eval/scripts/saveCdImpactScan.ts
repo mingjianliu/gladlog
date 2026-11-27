@@ -180,17 +180,33 @@ function pressWallSpansMs(
   combat: { startTime: number; endTime: number; units?: Record<string, ICombatUnit> },
 ): { spans: Array<{ fromMs: number; toMs: number }>; pct?: number } | undefined {
   const startMs: number = combat.startTime;
-  const fromS = (wallFromMs - startMs) / 1000;
-  const gap = (x: { atSeconds: number; pressSeconds?: number }) =>
-    Math.abs((x.pressSeconds ?? x.atSeconds) - fromS);
-  const candidates = enemyDefensiveEvents(caster, team, combat).filter(
+  // match the press before ranking by coverage, in integer log ms: an
+  // event anchored on this press's own row (or, for an Aura Mastery that
+  // switched, on the switch) is this press's; failing that, an event within
+  // SAVE_CAST_AURA_PAIR_S that is not anchored on another press of the
+  // same spell (an aura-only external of a press with no destination)
+  const anchorMs = (x: { atSeconds: number; pressSeconds?: number }) =>
+    Math.round(startMs + (x.pressSeconds ?? x.atSeconds) * 1000);
+  const gap = (x: { atSeconds: number; pressSeconds?: number }) => Math.abs(anchorMs(x) - Math.round(wallFromMs));
+  const otherPresses = new Set(
+    (caster.spellCastEvents ?? [])
+      .filter(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          String(c.spellId) === spellId &&
+          Math.round(c.logLine.timestamp) !== Math.round(wallFromMs),
+      )
+      .map((c) => Math.round(c.logLine.timestamp)),
+  );
+  const walls = enemyDefensiveEvents(caster, team, combat).filter(
     (x) =>
       (x.pressSpellId ?? x.spellId) === spellId &&
-      (x.kind === "self" || x.kind === "immune" || x.kind === "external" || x.kind === "area") &&
-      // an external is anchored on its own cast row: only that press's
-      // (a missed charge must not borrow the next charge's event)
-      (x.kind === "external" ? Math.abs(x.atSeconds - fromS) <= 0.001 : gap(x) <= SAVE_CAST_AURA_PAIR_S),
+      (x.kind === "self" || x.kind === "immune" || x.kind === "external" || x.kind === "area"),
   );
+  const own = walls.filter((x) => gap(x) === 0);
+  const candidates = own.length
+    ? own
+    : walls.filter((x) => gap(x) <= SAVE_CAST_AURA_PAIR_S * 1000 && !otherPresses.has(anchorMs(x)));
   if (candidates.length === 0) return undefined;
   const ivs = () => saveAuraIntervals(target, team, combat);
   const spansOf = (d: (typeof candidates)[number]): Array<{ from: number; to: number }> => {
