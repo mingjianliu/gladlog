@@ -249,6 +249,32 @@ describe("crisisAnswerEvidence: counterexample fixtures", () => {
     expect(Object.keys(e)).not.toContain("verdict");
   });
 
+  it("Survival Instincts is priced for its caster and date (T296 review #1: a context-free lookup read 40 % for an August Oakskin holder)", () => {
+    const r = baseRound();
+    // the fixture clock is 1970: before the 2026-09-01 Feral hotfix
+    Object.assign(r.units[OWNER], {
+      spec: "103",
+      logClockOffsetMs: 0,
+      info: {
+        talents: [{ id1: 100176, id2: 123795, count: 1 }],
+        pvpTalents: [],
+      },
+    });
+    r.units[OWNER].auraEvents.push(
+      ev("SPELL_AURA_APPLIED", T - 2000, {
+        src: OWNER,
+        dest: OWNER,
+        spellId: "61336",
+        spellName: "Survival Instincts",
+        auraType: "BUFF",
+      }),
+    );
+    const mit = evidence(r).items.find(
+      (i) => i.kind === "mitigation" && i.spellId === "61336",
+    );
+    expect(mit?.amount).toBe(60);
+  });
+
   it("an Aura Mastery pressed under Concentration Aura prices nothing (ruling R53; codex 85-tk-WIN-T213-3 #4) — under Devotion it is the wall", () => {
     const press = (immunity: boolean) => {
       const r = baseRound();

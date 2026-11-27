@@ -170,8 +170,11 @@ function applyTalentModifiers(
     // the modifier is then as unsettled as an unvalidated one
     const rollout =
       m.datedModPct !== undefined && logDatedInRolloutAt(m.datedModPct, at);
-    const certain =
-      m.validation === "promoted" && own === "yes" && !allyCopy && !rollout;
+    const promoted =
+      m.validation === "promoted" &&
+      (m.promotedSpecIds === undefined ||
+        m.promotedSpecIds.includes(String(ctx.caster?.spec)));
+    const certain = promoted && own === "yes" && !allyCopy && !rollout;
     const modPct = m.datedModPct
       ? logDatedNumberAt(m.datedModPct, at)
       : m.modPct;
@@ -182,11 +185,13 @@ function applyTalentModifiers(
             ? "unvalidated"
             : !ctx.caster
               ? "caster unknown"
-              : own !== "yes"
-                ? "ownership unknown"
-                : allyCopy
-                  ? "ally-carried copy"
-                  : "hotfix rollout window"
+              : !promoted
+                ? "unvalidated for this spec"
+                : own !== "yes"
+                  ? "ownership unknown"
+                  : allyCopy
+                    ? "ally-carried copy"
+                    : "hotfix rollout window"
         }`,
       );
     if (m.ownEffectSlot) {

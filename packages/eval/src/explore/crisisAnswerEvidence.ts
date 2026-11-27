@@ -26,6 +26,7 @@ import { ENEMY_BURST_LOOKBACK_MS } from "@gladlog/analysis/src/analysis/crisisDe
 import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { castsOfEffectAura } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
+  type IMitigationContext,
   resolveMitigation,
   strongestComponentPct,
 } from "@gladlog/analysis/src/data/mitigationComponents";
@@ -170,10 +171,16 @@ const nameOf = (id: string, raw: string): string =>
   getEnglishSpellName(id, raw ?? "");
 
 /** Official function of a spell, for casts and applied auras. */
-function functionOf(spellId: string): string[] {
+function functionOf(
+  spellId: string,
+  // the caster and the instant price a talent or dated modifier the way the
+  // product does (T296 review: a context-free lookup printed Feral Survival
+  // Instincts at 40 % for an Oakskin holder of either era)
+  ctx: IMitigationContext = { carrierIsCaster: true },
+): string[] {
   const p = abilityProfile(spellId);
   const f: string[] = [];
-  const selfRes = resolveMitigation(spellId, { carrierIsCaster: true });
+  const selfRes = resolveMitigation(spellId, ctx);
   if (selfRes)
     f.push(
       `${strongestComponentPct(selfRes, { includeImmunity: true })!.pctMin}% mitigation`,
@@ -325,6 +332,8 @@ export function buildCrisisAnswerEvidence(
       ? undefined
       : resolveMitigation(wallTableIdOfAura(iv.spellId), {
           carrierIsCaster: fromSelf,
+          ...(srcUnit ? { caster: srcUnit } : {}),
+          atMs: appliedMs,
         });
     const prof = abilityProfile(iv.spellId);
     const srcIsEnemy = [...enemyIds].some((id) => nameById.get(id) === src);
@@ -656,9 +665,12 @@ export function buildCrisisAnswerEvidence(
       a.destUnitId !== ownerId
     )
       continue;
-    const f = functionOf(a.spellId).filter(
-      (x) => x !== "damage" && x !== "heals",
-    );
+    const auraCaster = (win.round.units ?? {})[a.srcUnitId ?? ""];
+    const f = functionOf(a.spellId, {
+      carrierIsCaster: a.srcUnitId === ownerId,
+      ...(auraCaster ? { caster: auraCaster } : {}),
+      atMs: a.timestamp,
+    }).filter((x) => x !== "damage" && x !== "heals");
     if (f.length === 0 || [...enemyIds].includes(playerOf(a.srcUnitId)))
       continue;
     items.push({
@@ -678,7 +690,11 @@ export function buildCrisisAnswerEvidence(
   for (const c of ownerWin.spellCastEvents ?? []) {
     if (!inWin(c.timestamp) || c.logLine.event !== "SPELL_CAST_SUCCESS")
       continue;
-    const f = functionOf(c.spellId);
+    const f = functionOf(c.spellId, {
+      carrierIsCaster: true,
+      caster: ownerWin,
+      atMs: c.timestamp,
+    });
     const tgt =
       c.destUnitName && c.destUnitName !== "nil"
         ? ` → ${c.destUnitId === ownerId ? "self" : c.destUnitName}`

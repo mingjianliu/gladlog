@@ -28,6 +28,7 @@ import {
   HOTFIX_2026_09_01_FERAL_SI_UNTIL_EPOCH_MS as UNTIL,
 } from "../src/data/talentMitigationModifiers";
 import {
+  LOG_ZONE_LATE_UNCERTAINTY_MS,
   LOG_ZONE_UNCERTAINTY_MS,
   STATED_ZONE_UNCERTAINTY_MS,
 } from "../src/utils/logEra";
@@ -39,12 +40,7 @@ const OCT_18 = Date.UTC(2026, 9, 18, 0, 5, 0);
 
 /** a caster whose log states its clock (`logClockOffsetMs`), asked at `atMs`
  * — or, with `bare`, a document that kept no offset */
-const ctx = (
-  spec: string,
-  holds: string[],
-  atMs: number,
-  bare = false,
-) => ({
+const ctx = (spec: string, holds: string[], atMs: number, bare = false) => ({
   carrierIsCaster: true,
   caster: {
     spec,
@@ -81,11 +77,15 @@ describe("Survival Instincts by date (T296, 2026-09-01 Feral PvP hotfix)", () =>
     expect(range(ctx("103", [], OCT_18))).toEqual({ pctMin: 40, pctMax: 40 });
   });
 
-  it("the hotfix is Feral's: a Guardian with Oakskin keeps 60 % after it", () => {
-    expect(range(ctx("104", [OAKSKIN], OCT_18))).toEqual({
-      pctMin: 60,
-      pctMax: 60,
-    });
+  it("the hotfix is Feral's: a Guardian keeps 50 %, Oakskin on it a range (unmeasured)", () => {
+    for (const at of [AUG_20, OCT_18]) {
+      const c = ctx("104", [OAKSKIN], at);
+      expect(range(c)).toEqual({ pctMin: 50, pctMax: 60 });
+      expect(resolveMitigation("61336", c)!.unresolved).toEqual([
+        "talent 449191 on 61336: unvalidated for this spec",
+      ]);
+    }
+    expect(range(ctx("104", [], OCT_18))).toEqual({ pctMin: 50, pctMax: 50 });
   });
 
   it("inside the regional rollout no number is settled: 50–60 %, and it says why", () => {
@@ -121,7 +121,15 @@ describe("Survival Instincts by date (T296, 2026-09-01 Feral PvP hotfix)", () =>
       pctMax: 60,
     });
     expect(bare(UNTIL - MIN)).toEqual({ pctMin: 50, pctMax: 60 });
-    expect(bare(UNTIL)).toEqual({ pctMin: 50, pctMax: 50 });
+    // parsed late by up to 26 h (an eastern line read on a western machine)
+    expect(bare(UNTIL + LOG_ZONE_LATE_UNCERTAINTY_MS - MIN)).toEqual({
+      pctMin: 50,
+      pctMax: 60,
+    });
+    expect(bare(UNTIL + LOG_ZONE_LATE_UNCERTAINTY_MS)).toEqual({
+      pctMin: 50,
+      pctMax: 50,
+    });
   });
 
   it("Barkskin + Oakskin keeps its 30 %", () => {

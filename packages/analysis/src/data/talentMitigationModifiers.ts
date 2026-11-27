@@ -78,6 +78,10 @@ interface ITalentMitigationModifier {
    * `modPct`): the resolver reads it at the match's date */
   datedModPct?: ILogDatedNumber;
   validation: TalentMitigationValidation;
+  /** "promoted" holds for casters of these specs only (the ones the scan
+   * measured); any other spec reads the row as "unvalidated". Absent = every
+   * spec. */
+  promotedSpecIds?: string[];
   /** the modifier fills an aura 87 slot of its own (a different effect index
    * from the one the table row prices), so the game multiplies the two
    * instead of adding points: Evasion's magic with Elusiveness 20 and Bait
@@ -250,6 +254,9 @@ export const TALENT_MITIGATION_MODIFIERS: readonly ITalentMitigationModifier[] =
       schoolMask: 127,
       modPct: 10,
       validation: "promoted",
+      // user ruling 2026-11-26 (T296): measured on Feral; Oakskin on a
+      // Guardian's Survival Instincts keeps a range
+      promotedSpecIds: ["103"],
       evidence:
         "Survival Instincts + Oakskin, Feral holders by date (`mitigationTalentScan --split-spec`, 2026-10-31): Aug 13–23 0.400 (24 units / 21 players) = 1 − (50 + 10) %, Sep 0.500 (16 / 8), Oct 1–9 0.514 (15 / 11), Oct 10–19 0.509 (25 / 11), Oct 20–25 0.497 (5 / 4) = 1 − (40 + 10) % after the 2026-09-01 hotfix to Feral's base (next row); Barkskin + Oakskin 0.70 in every slice. Earlier pooled: holders 0.401 (0.400–0.405), 103 units / 80 players, new-season archive every 10 (1,814 files), talent impact audit 2026-09-26. Per hit after the hotfix (fact7, 2026-10-29): 0.376 / 0.743 in Bear, 0.383 / 0.767 in Cat. T296 count (2026-11-26): every self-applied 61336 of the 605 (54) and the 12.1.5 set (47) is a Feral Oakskin holder; Guardian 0 applications (unmeasured: the DB2 row is the only leg)",
     },

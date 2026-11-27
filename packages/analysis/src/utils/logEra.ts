@@ -229,8 +229,8 @@ export function logDatedAt<T>(dated: ILogDated<T>, at: LogInstant): T {
  * line states its instant that much late); one before the cutover is before
  * it, as in `logDatedAt`. A bare timestamp is inside unless it is before the
  * cutover in every zone (`LOG_ZONE_UNCERTAINTY_MS` earlier) or at or after
- * the rollout's end in every zone. A timestamp that is not a number is not
- * a date and is inside.
+ * the rollout's end in every zone (`LOG_ZONE_LATE_UNCERTAINTY_MS` later). A
+ * timestamp that is not a number is not a date and is inside.
  */
 export function logDatedInRolloutAt<T>(
   dated: ILogDated<T>,
@@ -249,7 +249,7 @@ export function logDatedInRolloutAt<T>(
   if (!Number.isFinite(logEpochMs)) return true;
   return (
     logIsFrom(logEpochMs, dated.cutoverEpochMs - LOG_ZONE_UNCERTAINTY_MS) &&
-    !logIsFrom(logEpochMs, end)
+    !logIsFrom(logEpochMs, end + LOG_ZONE_LATE_UNCERTAINTY_MS)
   );
 }
 
@@ -268,6 +268,16 @@ export function logDatedNumberAt(
  * early by (machine − recorder) hours at most — 14.
  */
 export const LOG_ZONE_UNCERTAINTY_MS = 14 * 60 * 60 * 1000;
+
+/**
+ * How far the parser's date of a line without a signed offset can lie AFTER
+ * the instant the line states: recorded at UTC+0…+14 and read in a machine
+ * zone as far west as UTC−12, the parsed epoch is late by (recorder −
+ * machine) hours — 26 at most (codex 85-tk-L1-T296-1 #3: `13:00:00.0002`
+ * parsed on a UTC machine is 13:00 UTC for a line stating 11:00). Only
+ * `logDatedInRolloutAt` asks it: a rollout's end must not be passed early.
+ */
+export const LOG_ZONE_LATE_UNCERTAINTY_MS = 26 * 60 * 60 * 1000;
 
 /**
  * How far the instant a line STATES can lie AFTER the instant it was
