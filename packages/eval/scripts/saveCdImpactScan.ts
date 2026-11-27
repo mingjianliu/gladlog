@@ -50,6 +50,11 @@ import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData"
 import TALENT_ID_MAP from "@gladlog/analysis/src/data/talentIdMap.json";
 import { wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { PATCH_121_GOLIVE_EPOCH_MS } from "@gladlog/analysis/src/utils/drAnalysis";
+import {
+  AURA_EMPOWERING_WALLS,
+  empoweredAuraSpansOnS,
+  saveAuraIntervals,
+} from "@gladlog/analysis/src/utils/enemyDefensives";
 import { GladLogParser } from "@gladlog/parser";
 import {
   CombatUnitReaction,
@@ -114,9 +119,9 @@ function protectionIn(
   fromMs: number,
   toMs: number,
   mitigationPct: number | undefined,
-  /** the mitigation holds from here on (an Aura Mastery switched to the wall
-   * mid-press: from the switch) */
-  mitFromMs: number = fromMs,
+  /** the spans (ms) in which the mitigation covered `target`; default the
+   * whole window */
+  mitSpans: ReadonlyArray<{ fromMs: number; toMs: number }> = [{ fromMs, toMs }],
 ): { heal: number; absorb: number; prevented: number; firstMs: number | null } {
   let heal = 0;
   let absorb = 0;
@@ -135,7 +140,8 @@ function protectionIn(
     if ((e.absorbedAmount ?? 0) > 0 && (firstMs === null || e.timestamp < firstMs)) firstMs = e.timestamp;
   }
   for (const e of target.damageIn ?? []) {
-    if (e.timestamp < Math.max(fromMs, mitFromMs) || e.timestamp > toMs) continue;
+    if (e.timestamp < fromMs || e.timestamp > toMs) continue;
+    if (!mitSpans.some((m) => e.timestamp >= m.fromMs && e.timestamp <= m.toMs)) continue;
     taken += Math.abs(e.effectiveAmount ?? e.amount ?? 0);
   }
   const prevented =
@@ -225,12 +231,33 @@ function scan(): void {
           // utils/auraMasteryBranch): an Aura Mastery pressed under
           // Concentration Aura is the immunity — no reduction (ruling R53) —
           // and one that switched to Devotion Aura is the wall from the
-          // switch; every other spell from its press (pipeline T299)
-          const wallFromMs = wallStartOfRowMs(String(e.spellId), h, t);
+          // switch; every other spell from its press. A wall that empowers
+          // an aura its caster puts on allies (Aura Mastery -> Devotion Aura)
+          // reaches another unit only while it carries that aura
+          // (`empoweredAuraSpansOnS`, the product's reading). Pipeline T299.
+          const spellId = String(e.spellId);
+          const winEnd = t + IMPACT_WINDOW_MS;
+          const wallFromMs = wallStartOfRowMs(spellId, h, t);
           const mit = reaches && wallFromMs !== undefined ? p.mitigationPct : undefined;
-          const w = protectionIn(h, target, t, t + IMPACT_WINDOW_MS, mit, wallFromMs);
+          const mitSpans =
+            wallFromMs === undefined
+              ? []
+              : AURA_EMPOWERING_WALLS.has(spellId) && target.id !== h.id
+                ? empoweredAuraSpansOnS(
+                    { spellId, casterId: h.id },
+                    { from: (wallFromMs - startMs) / 1000, to: (winEnd - startMs) / 1000 },
+                    target.id,
+                    saveAuraIntervals(target, friends, c),
+                  ).map((r) => ({ fromMs: startMs + r.from * 1000, toMs: startMs + r.to * 1000 }))
+                : wallFromMs <= winEnd
+                  ? [{ fromMs: wallFromMs, toMs: winEnd }]
+                  : [];
+          const w = protectionIn(h, target, t, winEnd, mit, mitSpans);
           const firstS = w.firstMs === null ? null : (w.firstMs - t) / 1000;
-          const wallS = mit && mit > 0 && wallFromMs !== undefined ? (wallFromMs - t) / 1000 : null;
+          const wallS =
+            mit && mit > 0 && mitSpans.length
+              ? (Math.min(...mitSpans.map((m) => m.fromMs)) - t) / 1000
+              : null;
           const latencyS = wallS === null ? firstS : firstS === null ? wallS : Math.min(wallS, firstS);
           // controls: same healer, lowest friendly within ±5 pp, no candidate press within ±5 s, ≥10 s from this press
           const ctrl: Array<{ protectionPct: number; died10: boolean }> = [];
