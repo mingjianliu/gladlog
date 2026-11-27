@@ -551,6 +551,50 @@ describe("hpAtPress", () => {
     // nobody's, and the press reads after it
     const once = { ...u, healIn: [heal(20_065, 3)] };
     expect(hpAtPress(once as never, T0 + 20_066, press)).toBe(54);
+    const success = (spellId: string, ms: number, lineIndex: number) => ({
+      spellId,
+      srcUnitId: "P",
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    // codex 85-tk-L1-T286-1d #1 (2e512b3e r0): a third heal led by a later
+    // Reversion cast row is that press's — it does not veto the pairing
+    const third = {
+      ...u,
+      healIn: [...u.healIn, heal(40_000, 20)],
+      spellCastEvents: [...u.spellCastEvents, success(REVERSION, 40_001, 21)],
+    };
+    expect(hpAtPress(third as never, T0 + 20_066, press)).toBe(44);
+    // 1d #3: a second press 1 s after the first, each before its own
+    // REFRESH and heal, is a second activation
+    const charges = {
+      ...u,
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 20_066, 4),
+        aura(LogEvent.SPELL_AURA_REFRESH, 21_066, 11),
+      ],
+      healIn: [heal(20_065, 3), heal(21_065, 9)],
+      spellCastEvents: [success(REVERSION, 21_064, 8)],
+    };
+    expect(hpAtPress(charges as never, T0 + 20_066, press)).toBe(44);
+    // 1d #2 (2202981c r1): a heal whose own spell was pressed there under
+    // another id of its name is that press's, no activation of ours
+    const named = {
+      ...u,
+      healIn: [heal(20_065, 3), heal(27_895, 9)].map((x) => ({
+        ...x,
+        spellName: "Golden Hour",
+      })),
+      spellCastEvents: [
+        ...u.spellCastEvents,
+        { ...success("999002", 20_066, 5), spellName: "Golden Hour" },
+      ],
+    };
+    expect(hpAtPress(named as never, T0 + 20_066, press)).toBe(54);
   });
   it("T286 审查：同一次激活的多条治疗只算一次，不能凭一次触发成「规律」（edbc1d19 r2 0:19 Blood Draw ×4 + Anti-Magic Shell，28 % 不是 30 %）", () => {
     const AMS = "410358";

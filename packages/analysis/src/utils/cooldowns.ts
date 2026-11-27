@@ -113,7 +113,6 @@ import {
   type IAuraInterval,
   isAuraCloseEvent,
   officialDurationS,
-  SAVE_CAST_AURA_PAIR_S,
   supersededAuraBreaks,
 } from "./auraIntervals";
 import {
@@ -2223,7 +2222,17 @@ export function hpAtPress(
         ...successMsOf(cast.spellId),
         ...pressAuraRows.map((a) => a.logLine.timestamp),
       ];
-      const healPressMs = successMsOf(h.spellId ?? undefined);
+      // a press of the heal's own spell — under its id, or under another id
+      // of the same name (Impending Victory heals as 202166 and is cast as
+      // 202168: codex 85-tk-L1-T286-1d #2, 2202981c r1)
+      const healPressMs = (unit.spellCastEvents ?? [])
+        .filter(
+          (c) =>
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            (c.spellId === h.spellId ||
+              (!!h.spellName && c.spellName === h.spellName)),
+        )
+        .map((c) => c.logLine.timestamp);
       const same = (unit.healIn ?? []).filter(
         (x) =>
           x.spellId === h.spellId &&
@@ -2260,7 +2269,28 @@ export function hpAtPress(
       const runCastMs = [
         ...successMs,
         ...castsOfEffectAura(cast.spellId).flatMap((id) => successMsOf(id)),
-      ];
+      ].sort((a, b) => a - b);
+      // one press logged under two of those ids a few ms apart is one press
+      // (Greater Invisibility 110960 + 110959 — 1d #4): its key is the
+      // first row of a chain of rows each within
+      // `AURA_BEFORE_CAST_ROW_MAX_MS` of the one before
+      const pressKeyOf = (c: number): number => {
+        let k = c;
+        for (let i = runCastMs.indexOf(c) - 1; i >= 0; i--) {
+          if (k - runCastMs[i]! > AURA_BEFORE_CAST_ROW_MAX_MS) break;
+          k = runCastMs[i]!;
+        }
+        return k;
+      };
+      // the press a row is the aura's of: one logged within
+      // `AURA_BEFORE_CAST_ROW_MAX_MS` of it (two real presses 1.4 s apart are
+      // two — 1d #3, 85a6cad9 r4 Prayer of Mending)
+      const pressBacking = (t: number): number | undefined => {
+        const c = runCastMs.find(
+          (x) => Math.abs(x - t) <= AURA_BEFORE_CAST_ROW_MAX_MS,
+        );
+        return c === undefined ? undefined : pressKeyOf(c);
+      };
       // an APPLIED while the aura is up (no REMOVED since the run's last row,
       // within the aura's official duration priced at that row), or within
       // `PRESS_EFFECT_LEAD_MS` of its REMOVED, with no press of the aura next
@@ -2268,8 +2298,9 @@ export function hpAtPress(
       // — the rule of `joinReappliedIntervals` (352b7bd2: Ancient of Lore
       // logs REMOVED + APPLIED 1 ms apart, again and again, through one
       // press). A REFRESH continues the run unless such a press backs it; a
-      // run's first row may be a REFRESH (its APPLIED unlogged — 1c #2)
-      const nearMs = SAVE_CAST_AURA_PAIR_S * 1000;
+      // run's first row may be a REFRESH (its APPLIED unlogged — 1c #2).
+      // Every press of the aura counts, its other cast ids too (1d #1:
+      // 2e512b3e r0, a later Reversion 366155 vetoed the Echo's pairing)
       const runStartOf = (ms: number): number => {
         let start: number | undefined;
         let lastAt = 0;
@@ -2281,11 +2312,11 @@ export function hpAtPress(
             removedAt = t;
             continue;
           }
+          const backing = pressBacking(t);
           const pressedAnew =
             start !== undefined &&
-            runCastMs.some(
-              (c) => Math.abs(c - t) <= nearMs && Math.abs(c - start!) > nearMs,
-            );
+            backing !== undefined &&
+            backing !== pressBacking(start);
           if (
             a.logLine.event === LogEvent.SPELL_AURA_REFRESH &&
             removedAt === undefined
@@ -2313,7 +2344,7 @@ export function hpAtPress(
       };
       const activationOf = (healMs: number): string | undefined => {
         const s = runCastMs.find((ms) => inLead(healMs, ms));
-        if (s !== undefined) return `cast ${s}`;
+        if (s !== undefined) return `cast ${pressKeyOf(s)}`;
         const a = pressAuraRows.find((r) =>
           inLead(healMs, r.logLine.timestamp),
         );
@@ -2322,9 +2353,7 @@ export function hpAtPress(
         // a row of a running aura is that run's activation: the press row of
         // its start, if it has one
         const start = runStartOf(ms);
-        const own = runCastMs.find(
-          (c) => Math.abs(c - start) <= AURA_BEFORE_CAST_ROW_MAX_MS,
-        );
+        const own = pressBacking(start);
         return own !== undefined ? `cast ${own}` : `run ${start}`;
       };
       const activations = new Set(
@@ -2335,7 +2364,9 @@ export function hpAtPress(
         activations.size >= 2 &&
         same.every(
           (x) =>
-            pressMs.some((ms) => inLead(x.logLine.timestamp, ms)) &&
+            [...pressMs, ...runCastMs].some((ms) =>
+              inLead(x.logLine.timestamp, ms),
+            ) &&
             !healPressMs.some(
               (ms) =>
                 Math.abs(ms - x.logLine.timestamp) <= PRESS_EFFECT_LEAD_MS,
