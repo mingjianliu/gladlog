@@ -48,6 +48,7 @@ import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import ROSTER from "@gladlog/analysis/src/data/healerSaveCdGenerated.json";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import TALENT_ID_MAP from "@gladlog/analysis/src/data/talentIdMap.json";
+import { wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { PATCH_121_GOLIVE_EPOCH_MS } from "@gladlog/analysis/src/utils/drAnalysis";
 import { GladLogParser } from "@gladlog/parser";
 import {
@@ -113,6 +114,9 @@ function protectionIn(
   fromMs: number,
   toMs: number,
   mitigationPct: number | undefined,
+  /** the mitigation holds from here on (an Aura Mastery switched to the wall
+   * mid-press: from the switch) */
+  mitFromMs: number = fromMs,
 ): { heal: number; absorb: number; prevented: number; firstMs: number | null } {
   let heal = 0;
   let absorb = 0;
@@ -131,7 +135,7 @@ function protectionIn(
     if ((e.absorbedAmount ?? 0) > 0 && (firstMs === null || e.timestamp < firstMs)) firstMs = e.timestamp;
   }
   for (const e of target.damageIn ?? []) {
-    if (e.timestamp < fromMs || e.timestamp > toMs) continue;
+    if (e.timestamp < Math.max(fromMs, mitFromMs) || e.timestamp > toMs) continue;
     taken += Math.abs(e.effectiveAmount ?? e.amount ?? 0);
   }
   const prevented =
@@ -217,9 +221,17 @@ function scan(): void {
           if (!maxHp) continue;
           const p = abilityProfile(e.spellId);
           const reaches = p.reachesAlly || target.id === h.id;
-          const mit = reaches ? p.mitigationPct : undefined;
-          const w = protectionIn(h, target, t, t + IMPACT_WINDOW_MS, mit);
-          const latencyS = mit && mit > 0 ? 0 : w.firstMs === null ? null : (w.firstMs - t) / 1000;
+          // the press's wall as the product reads it (`wallStartOfRowMs`,
+          // utils/auraMasteryBranch): an Aura Mastery pressed under
+          // Concentration Aura is the immunity — no reduction (ruling R53) —
+          // and one that switched to Devotion Aura is the wall from the
+          // switch; every other spell from its press (pipeline T299)
+          const wallFromMs = wallStartOfRowMs(String(e.spellId), h, t);
+          const mit = reaches && wallFromMs !== undefined ? p.mitigationPct : undefined;
+          const w = protectionIn(h, target, t, t + IMPACT_WINDOW_MS, mit, wallFromMs);
+          const firstS = w.firstMs === null ? null : (w.firstMs - t) / 1000;
+          const wallS = mit && mit > 0 && wallFromMs !== undefined ? (wallFromMs - t) / 1000 : null;
+          const latencyS = wallS === null ? firstS : firstS === null ? wallS : Math.min(wallS, firstS);
           // controls: same healer, lowest friendly within ±5 pp, no candidate press within ±5 s, ≥10 s from this press
           const ctrl: Array<{ protectionPct: number; died10: boolean }> = [];
           const order = [...Array(lastSec + 1).keys()].sort((a, b) => Math.abs(a - sec) - Math.abs(b - sec));
