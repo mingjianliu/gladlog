@@ -66,7 +66,10 @@ import {
   ownWallSpanS,
   saveAuraIntervals,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
-import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
+import {
+  DEFERRAL_ROW_ONLY_SHIELD_IDS,
+  isDeferralAbsorb,
+} from "@gladlog/analysis/src/utils/incomingPressure";
 import { GladLogParser } from "@gladlog/parser";
 import {
   CombatUnitReaction,
@@ -152,6 +155,7 @@ function protectionIn(
   let heal = 0;
   let absorb = 0;
   let taken = 0;
+  let heldAfterReduction = 0;
   let firstMs: number | null = null;
   for (const e of healer.healOut ?? []) {
     if (e.destUnitId !== target.id) continue;
@@ -163,8 +167,14 @@ function protectionIn(
   }
   for (const e of target.absorbsIn ?? []) {
     if (e.timestamp < fromMs || e.timestamp > toMs) continue;
-    // a deferral shield only held the damage back (T303 review)
-    if (isDeferralAbsorb(e)) continue;
+    // a deferral shield only held the damage back (T303 review); a
+    // Fortifying Brew's held part came after every reduction and is in the
+    // base a percentage prices (`DEFERRAL_ROW_ONLY_SHIELD_IDS`)
+    if (isDeferralAbsorb(e)) {
+      if (DEFERRAL_ROW_ONLY_SHIELD_IDS.has(String(e.spellId)))
+        heldAfterReduction += e.absorbedAmount ?? 0;
+      continue;
+    }
     absorb += Math.max(0, e.absorbedAmount ?? 0);
     if (
       (e.absorbedAmount ?? 0) > 0 &&
@@ -179,7 +189,7 @@ function protectionIn(
   }
   const prevented =
     mitigationPct && mitigationPct > 0 && mitigationPct < 100
-      ? (taken * mitigationPct) / (100 - mitigationPct)
+      ? ((taken + heldAfterReduction) * mitigationPct) / (100 - mitigationPct)
       : mitigationPct === 100
         ? taken
         : 0;

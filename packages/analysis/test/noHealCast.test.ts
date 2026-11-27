@@ -101,7 +101,9 @@ function round(
       spellId: id,
       spellName: "",
       srcUnitId: "healer",
-      destUnitId: "healer",
+      // the parser's absorbsOut row names the ATTACKER as its destination
+      // (codex 85-tk-L1-T303-1b #1: fedec810, 60 of 89 brew rows)
+      destUnitId: "enemy-1",
       logLine: { event: "SPELL_ABSORBED", timestamp: at(sec), parameters: [] },
     }),
   );

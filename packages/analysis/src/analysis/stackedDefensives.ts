@@ -288,6 +288,15 @@ export function stackedDefensivePairs(
             )
             .reduce((n, e) => n + (e.absorbedAmount ?? 0), 0);
         const absorbed = absorbedBetween(fromMs, toMs);
+        const rowOnlyHeldBetween = (a: number, z: number) =>
+          ((target.absorbsIn ?? []) as any[])
+            .filter(
+              (e) =>
+                e.timestamp >= a &&
+                e.timestamp <= z &&
+                DEFERRAL_ROW_ONLY_SHIELD_IDS.has(String(e.spellId)),
+            )
+            .reduce((n, e) => n + (e.absorbedAmount ?? 0), 0);
         let pricing: StackedDefensivePair["pricing"] = "unpriced";
         let unpricedReason: StackedDefensivePair["unpricedReason"] = null;
         let blockedOverlapPct: number | null = null;
@@ -306,16 +315,15 @@ export function stackedDefensivePairs(
         else if (res && pct && pct.pctMin > 0) {
           const b = pct.pctMin / 100;
           pricing = "pct";
-          // a wall whose own absorb rows hold part of each hit back
-          // (Fortifying Brew, `DEFERRAL_ROW_ONLY_SHIELD_IDS`): its reduction
-          // came off the whole hit, the held part included — the held part
-          // is no damage taken yet, so it is added back to the base (T303
-          // review: 64k landed + 16k held priced 16 %, not 20 %)
+          // a wall prices the hit as it reached it: a Fortifying Brew's held
+          // part (`DEFERRAL_ROW_ONLY_SHIELD_IDS`) is no damage taken yet but
+          // came after every reduction — the brew's own 20 % and the other
+          // wall's alike — so it is added back to the base, whichever of the
+          // two walls is the brew (T303 review: 64k landed + 16k held priced
+          // the brew 16 %, not 20 %; Pain Suppression after a brew 26 %, not
+          // 32 %)
           const base = (a: number, z: number) =>
-            dmgBetween(a, z) +
-            (DEFERRAL_ROW_ONLY_SHIELD_IDS.has(second.spellId)
-              ? absorbedBetween(a, z)
-              : 0);
+            dmgBetween(a, z) + rowOnlyHeldBetween(a, z);
           blockedOverlapPct = Math.round(
             ((base(fromMs, toMs) * b) / (1 - b) / maxHp) * 100,
           );

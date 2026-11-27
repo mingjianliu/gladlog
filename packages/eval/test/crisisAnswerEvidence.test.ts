@@ -403,6 +403,40 @@ describe("crisisAnswerEvidence: counterexample fixtures", () => {
     expect(shield.text).toContain("damage absorbed by Power Word: Shield");
   });
 
+  it("T303 (codex 1b #6): a Fel Armor correction row nets against what it held", () => {
+    const r = baseRound();
+    const o = r.units[OWNER];
+    const row = (amount: number) => ({
+      ...ev("SPELL_ABSORBED", T + 1000, { src: OWNER, dest: OWNER }),
+      spellId: "386124",
+      spellName: "Fel Armor",
+      absorbedAmount: amount,
+    });
+    o.absorbsIn.push(row(20_000), row(-18_090));
+    const fel = evidence(r).items.find((i) => i.spellId === "386124")!;
+    expect(fel.kind).toBe("deferred-damage");
+    expect(fel.amount).toBe(1910);
+  });
+
+  it("T303 (codex 1b #3): the brew's aura reads as its 20 % wall that holds damage back, not as an absorb", () => {
+    const r = baseRound();
+    r.units[OWNER].auraEvents.push(
+      ev("SPELL_AURA_APPLIED", T + 300, {
+        src: OWNER,
+        dest: OWNER,
+        spellId: "120954",
+        spellName: "Fortifying Brew",
+        auraType: "BUFF",
+      }),
+    );
+    const item = evidence(r).items.find(
+      (i) => i.kind === "aura-applied" && i.spellId === "120954",
+    );
+    expect(item?.text).toContain("20% mitigation");
+    expect(item?.text).toContain("holds damage back");
+    expect(item?.text).not.toMatch(/\babsorb\b/);
+  });
+
   it("an aura whose first tick comes after t is NOT classified as a HoT at t", () => {
     const r = baseRound();
     const o = r.units[OWNER];

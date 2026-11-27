@@ -24,7 +24,7 @@ const T0 = 1_000_000;
 const BREW = "120954";
 const PAIN_SUPPRESSION = "33206";
 
-const pairs = (held: number) => {
+const pairs = (held: number, brewFirst = false) => {
   const aura = (t: number, event: string, spellId: string, src: string) => ({
     spellId,
     spellName: spellId,
@@ -92,10 +92,30 @@ const pairs = (held: number) => {
           ]
         : [],
     auraEvents: [
-      aura(10_000, LogEvent.SPELL_AURA_APPLIED, PAIN_SUPPRESSION, "P"),
-      aura(12_000, LogEvent.SPELL_AURA_APPLIED, BREW, "M"),
-      aura(18_000, LogEvent.SPELL_AURA_REMOVED, PAIN_SUPPRESSION, "P"),
-      aura(20_000, LogEvent.SPELL_AURA_REMOVED, BREW, "M"),
+      aura(
+        10_000,
+        LogEvent.SPELL_AURA_APPLIED,
+        brewFirst ? BREW : PAIN_SUPPRESSION,
+        brewFirst ? "M" : "P",
+      ),
+      aura(
+        12_000,
+        LogEvent.SPELL_AURA_APPLIED,
+        brewFirst ? PAIN_SUPPRESSION : BREW,
+        brewFirst ? "P" : "M",
+      ),
+      aura(
+        18_000,
+        LogEvent.SPELL_AURA_REMOVED,
+        brewFirst ? BREW : PAIN_SUPPRESSION,
+        brewFirst ? "M" : "P",
+      ),
+      aura(
+        20_000,
+        LogEvent.SPELL_AURA_REMOVED,
+        brewFirst ? PAIN_SUPPRESSION : BREW,
+        brewFirst ? "P" : "M",
+      ),
     ],
   });
   return stackedDefensivePairs(
@@ -117,6 +137,18 @@ describe("[STACKED DEFENSIVES] — Fortifying Brew is priced on what reached it,
       pricing: "pct",
       blockedOverlapPct: 20,
     });
+  });
+
+  it("the brew first, Pain Suppression later: its 40 % is priced on the held part too (codex 1b #2)", () => {
+    // 64k landed + 16k held = 80k after both walls' reductions came off:
+    // Pain Suppression blocked 80k × 0.4 / 0.6 ≈ 53 % of max HP
+    const [p] = pairs(16_000, true);
+    expect(p).toMatchObject({
+      second: { spellId: PAIN_SUPPRESSION },
+      pricing: "pct",
+      blockedOverlapPct: 53,
+    });
+    expect(pairs(0, true)[0]).toMatchObject({ blockedOverlapPct: 43 });
   });
 
   it("with nothing held the base is what landed (16 %)", () => {

@@ -999,20 +999,21 @@ function stackedWallPrice(ctx: IRoundCtx): void {
       : undefined;
     if (!pct || pct.pctMin <= 0 || pct.pctMin >= 100) continue;
     if (isDeferralWall(auraId)) continue;
-    // a priced wall's own held part is in its base, as the product reads it
-    // (`DEFERRAL_ROW_ONLY_SHIELD_IDS`)
-    const ownHeld = (a: number, z: number) =>
-      DEFERRAL_ROW_ONLY_SHIELD_IDS.has(auraId)
-        ? ((unit.absorbsIn ?? []) as any[])
-            .filter(
-              (r) =>
-                String(r.spellId) === auraId &&
-                tsOf(r) >= a &&
-                tsOf(r) <= z &&
-                (!laterFrom || r.srcUnitId === laterFrom.id),
-            )
-            .reduce((n, r) => n + (r.absorbedAmount ?? 0), 0)
-        : 0;
+    // a Fortifying Brew's held part (`DEFERRAL_ROW_ONLY_SHIELD_IDS`) came
+    // after every reduction: it is in the base whichever wall is the brew,
+    // as the product reads it
+    const rowOnlyHeld = (a: number, z: number) =>
+      ((unit.absorbsIn ?? []) as any[])
+        .filter(
+          (r) =>
+            DEFERRAL_ROW_ONLY_SHIELD_IDS.has(String(r.spellId)) &&
+            tsOf(r) >= a &&
+            tsOf(r) <= z,
+        )
+        .reduce((n, r) => n + (r.absorbedAmount ?? 0), 0);
+    // only health the unit's own side moved onto it is redistribution: a
+    // hostile Void Leech is damage (T303 review 1b #5)
+    const sides = buildRosterSides(ctx.units as any[]);
     const b = pct.pctMin / 100;
     const auras = ((unit.auraEvents ?? []) as any[]).filter(
       (a) => a.spellId === carrierAura.spellId && ofLater(a),
@@ -1032,9 +1033,9 @@ function stackedWallPrice(ctx: IRoundCtx): void {
     );
     const priceTo = (to: number) => {
       const dmg =
-        landedOn(unit, fromMs, to) +
-        absorbedOn(unit, fromMs, to) +
-        ownHeld(fromMs, to);
+        landedOn(unit, fromMs, to, undefined, undefined, sides) +
+        absorbedOn(unit, fromMs, to, undefined, undefined, sides) +
+        rowOnlyHeld(fromMs, to);
       return { dmg, pct: ((dmg * b) / (1 - b) / maxHp) * 100 };
     };
     const { dmg, pct: truth } = priceTo(hi);

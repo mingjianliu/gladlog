@@ -43,6 +43,7 @@ import {
   matchPendingCcKey,
   reAppliedIsSameApplication,
 } from "./drAnalysis";
+import { isDeferralAbsorb } from "./incomingPressure";
 import { kickLockoutSecondsFor } from "./kickLockout";
 import {
   type LateOverrideSpan,
@@ -333,7 +334,13 @@ export function healNamesOf(
   unit: Pick<ICombatUnit, "id" | "healOut" | "absorbsOut">,
 ): Set<string> {
   return new Set(
-    [...(unit.healOut ?? []), ...(unit.absorbsOut ?? [])]
+    [
+      ...(unit.healOut ?? []),
+      // a deferral shield's rows held damage back: no heal (T303 review —
+      // a Mistweaver's Fortifying Brew row names the attacker as its
+      // destination and made the brew a heal)
+      ...(unit.absorbsOut ?? []).filter((r) => !isDeferralAbsorb(r)),
+    ]
       .filter((r) => r.destUnitId !== unit.id)
       .map((r) => getEnglishSpellName(r.spellId ?? "", ""))
       .filter((n) => n !== ""),

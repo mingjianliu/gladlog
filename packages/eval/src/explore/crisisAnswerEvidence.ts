@@ -182,7 +182,9 @@ function functionOf(
 ): string[] {
   const p = abilityProfile(spellId);
   const f: string[] = [];
-  const selfRes = resolveMitigation(spellId, ctx);
+  // an aura is priced by its table key (Fortifying Brew runs as 120954, the
+  // table holds 115203 — T303 review 1b #3)
+  const selfRes = resolveMitigation(wallTableIdOfAura(spellId), ctx);
   if (selfRes)
     f.push(
       `${strongestComponentPct(selfRes, { includeImmunity: true })!.pctMin}% mitigation`,
@@ -194,7 +196,9 @@ function functionOf(
     f.push(`school immunity (mask ${p.immuneSchools})`);
   else if (!p.hitsEnemy && (p.immuneMechanics?.length ?? 0) > 0)
     f.push(`mechanic immunity (ids ${p.immuneMechanics!.join(", ")})`);
-  if (p.absorbs) f.push("absorb");
+  // a deferral shield's absorb only holds damage back (`isDeferralAbsorb`)
+  if (p.absorbs)
+    f.push(isDeferralAbsorb({ spellId }) ? "holds damage back" : "absorb");
   if (p.healingReceivedPct !== undefined)
     f.push(
       `+${p.healingReceivedPct}% ${p.healingReceivedPeriodicOnly ? "periodic " : ""}healing received`,
@@ -646,30 +650,32 @@ export function buildCrisisAnswerEvidence(
     { amount: number; ts: number[]; deferred: boolean }
   >();
   for (const a of ownerWin.absorbsIn ?? []) {
-    if (!inWin(a.timestamp) || !(a.absorbedAmount > 0)) continue;
+    if (!inWin(a.timestamp)) continue;
     const key = a.shieldSpellId ?? a.spellId ?? "?";
-    const g = absorbGroups.get(key) ?? {
-      amount: 0,
-      ts: [],
-      deferred: isDeferralAbsorb({ spellId: key }),
-    };
+    const deferred = isDeferralAbsorb({ spellId: key });
+    // a deferral shield's rows carry their sign (a Fel Armor correction is
+    // negative, `damageSentAmount`): summed signed, the net held back
+    // (T303 review 1b #6)
+    if (!deferred && !(a.absorbedAmount > 0)) continue;
+    const g = absorbGroups.get(key) ?? { amount: 0, ts: [], deferred };
     g.amount += a.absorbedAmount;
     g.ts.push(a.timestamp);
     absorbGroups.set(key, g);
   }
   for (const [sid, g] of absorbGroups)
-    items.push({
-      phase: "window",
-      kind: g.deferred ? "deferred-damage" : "absorbed-damage",
-      status: "known",
-      amount: g.amount,
-      spellId: sid,
-      atMs: g.ts,
-      text: g.deferred
-        ? `${k(g.amount)} damage held back by ${nameOf(sid, "")} (not absorbed: it lands later as the holder's own ticks)`
-        : `${k(g.amount)} damage absorbed by ${nameOf(sid, "")}`,
-      source: "absorbsIn (t, t + 3 s]",
-    });
+    if (g.amount > 0)
+      items.push({
+        phase: "window",
+        kind: g.deferred ? "deferred-damage" : "absorbed-damage",
+        status: "known",
+        amount: g.amount,
+        spellId: sid,
+        atMs: g.ts,
+        text: g.deferred
+          ? `${k(g.amount)} damage held back by ${nameOf(sid, "")} (net; not absorbed — what of it lands, lands later as the holder's own damage)`
+          : `${k(g.amount)} damage absorbed by ${nameOf(sid, "")}`,
+        source: "absorbsIn (t, t + 3 s]",
+      });
 
   // ── window: relevant auras applied to the owner ───────────────────────────
   for (const a of ownerWin.auraEvents ?? []) {
