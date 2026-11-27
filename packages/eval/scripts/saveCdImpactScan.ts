@@ -183,38 +183,41 @@ function pressWallSpansMs(
   const fromS = (wallFromMs - startMs) / 1000;
   const gap = (x: { atSeconds: number; pressSeconds?: number }) =>
     Math.abs((x.pressSeconds ?? x.atSeconds) - fromS);
-  const d = enemyDefensiveEvents(caster, team, combat)
-    .filter(
-      (x) =>
-        (x.pressSpellId ?? x.spellId) === spellId &&
-        (x.kind === "self" || x.kind === "immune" || x.kind === "external" || x.kind === "area") &&
-        gap(x) <= SAVE_CAST_AURA_PAIR_S,
-    )
-    .sort((a, b) => gap(a) - gap(b))[0];
-  if (!d) return undefined;
+  const candidates = enemyDefensiveEvents(caster, team, combat).filter(
+    (x) =>
+      (x.pressSpellId ?? x.spellId) === spellId &&
+      (x.kind === "self" || x.kind === "immune" || x.kind === "external" || x.kind === "area") &&
+      // an external is anchored on its own cast row: only that press's
+      // (a missed charge must not borrow the next charge's event)
+      (x.kind === "external" ? Math.abs(x.atSeconds - fromS) <= 0.001 : gap(x) <= SAVE_CAST_AURA_PAIR_S),
+  );
+  if (candidates.length === 0) return undefined;
   const ivs = () => saveAuraIntervals(target, team, combat);
-  let spansS: Array<{ from: number; to: number }> = [];
-  if (d.kind === "self" || d.kind === "immune") {
-    const own = ownWallSpanS({ ...d, kind: "self" }, false);
-    spansS =
-      target.id === caster.id
-        ? own
-          ? [own]
-          : []
-        : empoweredAuraSpansOnS(d, own, target.id, ivs());
-  } else if (d.kind === "external") {
-    if (d.recipientId === target.id && d.pairedToS !== undefined)
-      spansS = [{ from: d.auraFromS ?? d.atSeconds, to: d.pairedToS }];
-  } else if (d.kind === "area") {
+  const spansOf = (d: (typeof candidates)[number]): Array<{ from: number; to: number }> => {
+    if (d.kind === "self" || d.kind === "immune") {
+      const own = ownWallSpanS({ ...d, kind: "self" }, false);
+      if (target.id === caster.id) return own ? [own] : [];
+      return empoweredAuraSpansOnS(d, own, target.id, ivs());
+    }
+    if (d.kind === "external") {
+      // the paired aura's end, or the aura-only event's (`renderedExternalSpanS`)
+      const to = d.pairedToS ?? d.auraToS;
+      return d.recipientId === target.id && to !== undefined ? [{ from: d.auraFromS ?? d.atSeconds, to }] : [];
+    }
     const units = Object.values(combat.units ?? {});
     const fromCaster = (src: string | undefined) =>
       src === caster.id || (!!src && units.some((u) => u.id === src && u.ownerId === caster.id));
     const lifetimeS = buffFullDurationForCaster(spellId, caster, startMs) ?? SAVE_CAST_AURA_PAIR_S;
-    spansS = areaSaveSpansOnS(d, ivs(), fromCaster, lifetimeS);
-  }
+    return areaSaveSpansOnS(d, ivs(), fromCaster, lifetimeS);
+  };
+  // one press can carry several events (a talent-shared wall: the caster's
+  // self wall and its ally copy): the one that covered `target`, nearest first
+  const read = candidates
+    .map((d) => ({ d, spans: spansOf(d) }))
+    .sort((x, y) => Number(y.spans.length > 0) - Number(x.spans.length > 0) || gap(x.d) - gap(y.d))[0]!;
   return {
-    spans: spansS.map((r) => ({ fromMs: startMs + r.from * 1000, toMs: startMs + r.to * 1000 })),
-    ...(d.pct !== undefined ? { pct: d.pct } : {}),
+    spans: read.spans.map((r) => ({ fromMs: startMs + r.from * 1000, toMs: startMs + r.to * 1000 })),
+    ...(read.d.pct !== undefined ? { pct: read.d.pct } : {}),
   };
 }
 
@@ -293,7 +296,6 @@ function scan(): void {
           const maxHp = maxHpAt(target, t);
           if (!maxHp) continue;
           const p = abilityProfile(e.spellId);
-          const reaches = p.reachesAlly || target.id === h.id;
           // Where the press's wall covered `target` (pipeline T299): the
           // product's own reading of that press — its `[ENEMY DEF]` event
           // (`enemyDefensiveEvents`) and the span readers the kill windows
@@ -303,14 +305,14 @@ function scan(): void {
           const winEnd = t + IMPACT_WINDOW_MS;
           const wallFromMs = wallStartOfRowMs(spellId, h, t);
           const covered =
-            reaches && wallFromMs !== undefined && p.mitigationPct
+            wallFromMs !== undefined && p.mitigationPct
               ? pressWallSpansMs(h, spellId, wallFromMs, target, friends, c)
               : undefined;
           const mitSpans = (covered?.spans ?? [])
             .map((m) => ({ fromMs: Math.max(m.fromMs, t, wallFromMs ?? t), toMs: Math.min(m.toMs, winEnd) }))
             .filter((m) => m.fromMs <= m.toMs);
           const mit = mitSpans.length ? (covered?.pct ?? p.mitigationPct) : undefined;
-          if (reaches && wallFromMs !== undefined && p.mitigationPct && !covered) noWallEvent++;
+          if (wallFromMs !== undefined && p.mitigationPct && !covered) noWallEvent++;
           const w = protectionIn(h, target, t, winEnd, mit, mitSpans);
           const firstS = w.firstMs === null ? null : (w.firstMs - t) / 1000;
           const wallS =
