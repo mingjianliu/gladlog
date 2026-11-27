@@ -72,8 +72,8 @@ import {
 } from "./enemyDefensives";
 import {
   absorbedHitSchoolMask,
-  documentRecordsAttackSpell,
   damageSentAmount,
+  documentRecordsAttackSpell,
   hitSchoolId,
   isDamageTakenRow,
   logSchoolMask,
