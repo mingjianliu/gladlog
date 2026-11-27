@@ -221,8 +221,8 @@ import {
   OVERRIDE_VARIANT_SHARES_BY_ERA,
   variantSharesCooldownAt,
 } from "@gladlog/analysis/src/utils/overrideVariantEra";
-import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { isOffensiveCdFor } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
 
