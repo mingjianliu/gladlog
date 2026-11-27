@@ -288,6 +288,38 @@ export function isCompanionCastRow<
  * companion of another press (`COMPANION_CAST_ROWS`)? The row-level half of
  * `filterRealPresses`, for a reader that must keep two quick presses of one
  * spell apart (a second Throw Glaive charge 1.0 s after the first). */
+/** The companion row riding on `press` (`isCompanionCastRow`, the inverse
+ * reading), or undefined — the nearest companion-id row at the press's target
+ * inside the companion's window. A reader that needs what the press DID
+ * reads it: Felblade's school is its hit 213243's (Fire), not the button
+ * 232893's (Physical) — codex T288-1 #2, 96ada059 r4 130.465 s, a Felblade
+ * into Blessing of Spellwarding. */
+export function companionRowOf<
+  T extends {
+    spellId?: string;
+    destUnitId?: string;
+    logLine: { timestamp: number; event?: string };
+  },
+>(press: T, rows: readonly T[]): T | undefined {
+  if (!press.spellId) return undefined;
+  const t = press.logLine.timestamp;
+  let best: T | undefined;
+  for (const c of rows) {
+    if (c === press || !c.spellId) continue;
+    if (COMPANION_CAST_ROWS.get(c.spellId) !== press.spellId) continue;
+    if (c.destUnitId !== press.destUnitId) continue;
+    const lead = Math.max(
+      COMPANION_LEAD_MS.get(c.spellId) ?? 0,
+      COMPANION_CAST_ROW_MS,
+    );
+    const d = t - c.logLine.timestamp;
+    if (d > lead || d < -COMPANION_CAST_ROW_MS) continue;
+    if (!isCompanionCastRow(c, rows)) continue;
+    if (!best || Math.abs(d) < Math.abs(t - best.logLine.timestamp)) best = c;
+  }
+  return best;
+}
+
 export function isNoPressRow<
   T extends {
     spellId?: string;

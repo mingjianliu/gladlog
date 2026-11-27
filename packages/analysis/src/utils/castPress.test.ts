@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  companionRowOf,
   COPY_CAST_IDS,
   filterRealPresses,
   FORM_COOLDOWN_BUFF_PAIR_MS,
@@ -170,6 +171,20 @@ describe("castPress — the lines no test pinned", () => {
     expect(isNoPressRow(hit, [hit, row("232893", T, "t2")])).toBe(false);
     expect(isNoPressRow(hit, [hit])).toBe(false);
     expect(isNoPressRow(hit, [hit, row("232893", T + 100, "t1")])).toBe(false);
+  });
+  it("companionRowOf: a press finds the hit riding on it, the nearest one (T288 codex #2)", () => {
+    const hit = row("213243", T - 30, "t1");
+    const press = row("232893", T, "t1");
+    expect(companionRowOf(press, [hit, press])).toBe(hit);
+    // a second press 953 ms later keeps its own hit
+    const hit2 = row("213243", T + 952, "t1");
+    const press2 = row("232893", T + 953, "t1");
+    const rows = [hit, press, hit2, press2];
+    expect(companionRowOf(press, rows)).toBe(hit);
+    expect(companionRowOf(press2, rows)).toBe(hit2);
+    // none at another target, none for a press with no companion id
+    expect(companionRowOf(row("232893", T, "t2"), [hit])).toBeUndefined();
+    expect(companionRowOf(row("2061", T), [row("2061", T)])).toBeUndefined();
   });
   it("Germination's companion keeps its own 5 ms both ways", () => {
     const rejuv = row("774", T, "t1");

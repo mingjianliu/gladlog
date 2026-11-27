@@ -29,29 +29,33 @@ export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
   for (const u of ctx.players as any[]) {
     const rows = successesOf(u);
-    const presses = rows.filter(
-      (r) => !!r.spellId && !!r.destUnitId && !isNoPressRow(r, rows),
-    );
+    // in time order (codex T288-1 #4: a row logged out of order read a
+    // pair 1 s apart as `-1000 ms`)
+    const presses = rows
+      .filter((r) => !!r.spellId && !!r.destUnitId && !isNoPressRow(r, rows))
+      .sort((x, y) => tsOf(x) - tsOf(y));
     for (const [i, a] of presses.entries()) {
       ctx.bump("pressTwinRow");
       const name = nameOf(a.spellId, a.spellName ?? "");
       if (!name) continue;
       // the pair is reported once, from its earlier row
-      const b = presses.find(
-        (o, j) =>
-          j > i &&
+      const j = presses.findIndex(
+        (o, k) =>
+          k > i &&
           o.spellId !== a.spellId &&
           o.destUnitId === a.destUnitId &&
           tsOf(o) - tsOf(a) <= TWIN_MS &&
           nameOf(o.spellId, o.spellName ?? "") === name,
       );
-      if (!b) continue;
+      if (j < 0) continue;
+      const b = presses[j];
       const ids = [String(a.spellId), String(b.spellId)].sort();
       ctx.violate(
         "pressTwinRow",
         `${name} ${ids.join("+")}`,
         tsOf(a),
-        `${ctx.roundKey}|${u.id}|${tsOf(a)}`,
+        // both rows' log lines (codex #5: two pairs at one ms of one target)
+        `${ctx.roundKey}|${u.id}|${a.logLine?.lineIndex ?? tsOf(a)}|${b.logLine?.lineIndex ?? tsOf(b)}`,
         `${name}: ${a.spellId} and ${b.spellId} ${tsOf(b) - tsOf(a)} ms apart at ${a.destUnitName ?? a.destUnitId} (${((tsOf(a) - ctx.start) / 1000).toFixed(2)}s), both read as presses`,
       );
     }

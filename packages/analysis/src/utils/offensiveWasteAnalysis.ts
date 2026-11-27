@@ -24,6 +24,7 @@ import { empowerSpans, type EmpowerSpanUnit } from "./castCommitSpans";
 import { isControlCast } from "./castMissRows";
 import {
   COMPANION_CAST_ROW_MS,
+  companionRowOf,
   isNoPressRow,
   isPressImpactRow,
   pressImpactRow,
@@ -486,13 +487,17 @@ export function buildOffensiveWasteSummary(
             // Sword, signed unconditional — ruling C3) keeps its verdict.
             // fact11 D20: a school-limited immunity with no DB2 mask (Cloak
             // of Shadows) reads its hand mask (`immunityStopsSpellSchool`)
-            const covers = immunityStopsSpellSchool(window.spellId, e.spellId);
+            // T288 (codex #2): a press whose effect logs its own row under
+            // another id is judged by that row's school — Felblade's hit
+            // 213243 is Fire, its button 232893 Physical
+            const schoolId =
+              companionRowOf(e, successRows)?.spellId ?? e.spellId;
+            const covers = immunityStopsSpellSchool(window.spellId, schoolId);
             if (covers === false) return false;
             // pipeline T124: a school-limited damage-reduction wall reduces
             // only its schools — a Mortal Strike into Anti-Magic Zone
             // (magic only) landed at full value
-            if (drWallMissesSpellSchool(window.spellId, e.spellId))
-              return false;
+            if (drWallMissesSpellSchool(window.spellId, schoolId)) return false;
             if (landedThroughWall(window.spellId, landings.get(e)!))
               return false;
             // pipeline T281: a row logged before the wall's own APPLIED row
