@@ -451,9 +451,13 @@ function auraNoLine(ctx: IRoundCtx): void {
       // a REMOVED then APPLIED of one source in one instant is the same run,
       // extended (Dragonrage by Animosity)
       if (continuesRemovedRun(auraRows, a)) continue;
+      // the row itself: its own millisecond (the product's startMs is that
+      // row's, rebuilt from seconds -- round off the float), never a nearby
+      // one (a re-application 1 ms after a break is its own row; codex
+      // 80-WSL-BW57-1)
       if (
         ownEffects.some(
-          (o) => o.auraId === a.spellId && Math.abs(o.startMs - ms) <= 1,
+          (o) => o.auraId === a.spellId && Math.round(o.startMs) === ms,
         )
       )
         continue;

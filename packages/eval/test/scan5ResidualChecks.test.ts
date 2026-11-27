@@ -3734,7 +3734,7 @@ describe("auraActivationNoLine: a press's own effect under another id (T255 / R1
       destUnitName: "Rogue",
       auraType: "BUFF",
     });
-  const rogue = (ownTo: number) =>
+  const rogue = (ownTo: number, more: any[] = []) =>
     unit("Rogue", "2", 0, {
       spec: CombatUnitSpec.Rogue_Assassination,
       spellCastEvents: [cast(40_200, "Rogue", "385627", "Kingsbane", "X")],
@@ -3742,7 +3742,9 @@ describe("auraActivationNoLine: a press's own effect under another id (T255 / R1
         self(LogEvent.SPELL_AURA_APPLIED, 40_200, "385627"),
         self(LogEvent.SPELL_AURA_REMOVED, ownTo, "385627"),
         self(LogEvent.SPELL_AURA_APPLIED, 46_000, "394095"),
-        self(LogEvent.SPELL_AURA_REMOVED, 60_000, "394095"),
+        ...(more.length > 0
+          ? more
+          : [self(LogEvent.SPELL_AURA_REMOVED, 60_000, "394095")]),
       ].sort((a, b) => a.timestamp - b.timestamp),
     });
   const viol = (ownTo: number) =>
@@ -3755,5 +3757,27 @@ describe("auraActivationNoLine: a press's own effect under another id (T255 / R1
   });
   it("after the press's run ended it is an activation, still caught", () => {
     expect(viol(45_000)).toHaveLength(1);
+  });
+  it("a re-application 1 ms after a break, the press's run over, is its own activation (codex 80-WSL-BW57-1)", () => {
+    // the stack goes up at 46.000 inside the press's run and is broken in
+    // that millisecond, the owning aura ends with it; the stack comes back
+    // at 46.001, no longer inside the run -- the product prints it
+    // `Kingsbane (no press)`, so the check must not take it for the 46.000 row
+    const seen = of(
+      scan(
+        runFact8,
+        [
+          unit("Me", "1", 0),
+          rogue(46_000, [
+            self(LogEvent.SPELL_AURA_BROKEN_SPELL, 46_000, "394095"),
+            self(LogEvent.SPELL_AURA_APPLIED, 46_001, "394095"),
+            self(LogEvent.SPELL_AURA_REMOVED, 60_000, "394095"),
+          ]),
+        ],
+        ["0:40  [STATE] x"],
+      ),
+      "auraActivationNoLine",
+    );
+    expect(seen).toHaveLength(1);
   });
 });
