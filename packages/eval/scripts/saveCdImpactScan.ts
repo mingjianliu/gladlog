@@ -174,6 +174,7 @@ function protectionIn(
 function pressWallSpansMs(
   caster: ICombatUnit,
   spellId: string,
+  pressMs: number,
   wallFromMs: number,
   target: ICombatUnit,
   team: ICombatUnit[],
@@ -187,17 +188,23 @@ function pressWallSpansMs(
   // same spell (an aura-only external of a press with no destination)
   const anchorMs = (x: { atSeconds: number; pressSeconds?: number }) =>
     Math.round(startMs + (x.pressSeconds ?? x.atSeconds) * 1000);
-  const gap = (x: { atSeconds: number; pressSeconds?: number }) => Math.abs(anchorMs(x) - Math.round(wallFromMs));
-  const otherPresses = new Set(
-    (caster.spellCastEvents ?? [])
-      .filter(
-        (c) =>
-          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-          String(c.spellId) === spellId &&
-          Math.round(c.logLine.timestamp) !== Math.round(wallFromMs),
-      )
-      .map((c) => Math.round(c.logLine.timestamp)),
-  );
+  const press = Math.round(pressMs);
+  const wallFrom = Math.round(wallFromMs);
+  const gap = (x: { atSeconds: number; pressSeconds?: number }) =>
+    Math.min(Math.abs(anchorMs(x) - press), Math.abs(anchorMs(x) - wallFrom));
+  const otherPresses = (caster.spellCastEvents ?? [])
+    .filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        String(c.spellId) === spellId &&
+        Math.round(c.logLine.timestamp) !== press,
+    )
+    .map((c) => Math.round(c.logLine.timestamp));
+  // an unanchored event belongs to the latest press at or before it: not to
+  // this one when another press lies between them, nor when it is anchored
+  // on another press
+  const anotherPressOwns = (at: number) =>
+    otherPresses.some((o) => o === at || (o > press && o <= at) || (o < press && o >= at));
   const walls = enemyDefensiveEvents(caster, team, combat).filter(
     (x) =>
       (x.pressSpellId ?? x.spellId) === spellId &&
@@ -206,7 +213,7 @@ function pressWallSpansMs(
   const own = walls.filter((x) => gap(x) === 0);
   const candidates = own.length
     ? own
-    : walls.filter((x) => gap(x) <= SAVE_CAST_AURA_PAIR_S * 1000 && !otherPresses.has(anchorMs(x)));
+    : walls.filter((x) => gap(x) <= SAVE_CAST_AURA_PAIR_S * 1000 && !anotherPressOwns(anchorMs(x)));
   if (candidates.length === 0) return undefined;
   const ivs = () => saveAuraIntervals(target, team, combat);
   const spansOf = (d: (typeof candidates)[number]): Array<{ from: number; to: number }> => {
@@ -322,7 +329,7 @@ function scan(): void {
           const wallFromMs = wallStartOfRowMs(spellId, h, t);
           const covered =
             wallFromMs !== undefined && p.mitigationPct
-              ? pressWallSpansMs(h, spellId, wallFromMs, target, friends, c)
+              ? pressWallSpansMs(h, spellId, t, wallFromMs, target, friends, c)
               : undefined;
           const mitSpans = (covered?.spans ?? [])
             .map((m) => ({ fromMs: Math.max(m.fromMs, t, wallFromMs ?? t), toMs: Math.min(m.toMs, winEnd) }))
