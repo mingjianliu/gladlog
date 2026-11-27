@@ -973,6 +973,28 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     expect(setup('5211', 'Mighty Bash', { auraEvents: [prowl(1_000)] })()).toEqual([]);
   });
 
+  it('codex T305-1 #1, 310e5c6d r5 0:08: a control centred on its caster (Blinding Light) still lands on a healer in Prowl', () => {
+    expect(setup('105421', 'Blinding Light', { auraEvents: [prowl(1_000)] })()).toEqual(['Blinding Light']);
+  });
+
+  it('codex T305-1 #2, 18e3feae r1 0:30: a Cycloned healer is exposed to nothing; its Cyclone removed, it is', () => {
+    const cyc = (removeMs: number) =>
+      setup('5211', 'Mighty Bash', {
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '33786', MATCH_START + 5_000, 'x', 'h'),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, '33786', MATCH_START + removeMs, 'x', 'h'),
+        ],
+      })();
+    expect(cyc(9_000)).toEqual([]);
+    expect(cyc(5_500)).toEqual(['Mighty Bash']);
+    // and a caster-centred control does not land in it either
+    expect(
+      setup('105421', 'Blinding Light', {
+        auraEvents: [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '33786', MATCH_START + 5_000, 'x', 'h')],
+      })(),
+    ).toEqual([]);
+  });
+
   it('Prowl is over at the healer\'s first own press, or at its logged REMOVED', () => {
     const pressed = setup('5211', 'Mighty Bash', {
       auraEvents: [prowl(1_000)],

@@ -2251,7 +2251,12 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/healerExposureAnalysis.ts`,
-    symbol: "healerUntargetableAt",
+    symbol: "healerTargetabilityAt",
+    mod: healerExposureAnalysis,
+  },
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "controlLandsOnHealer",
     mod: healerExposureAnalysis,
   },
   {

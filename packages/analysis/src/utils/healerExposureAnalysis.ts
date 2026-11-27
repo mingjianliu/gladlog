@@ -21,6 +21,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { damageImmuneControlUpAt } from "../analysis/candidates/massDispel";
 import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import { castsOfEffectAura, effectAuraViaName } from "../data/castEffectAuras";
 import { getEnglishSpellName } from "../data/spellEffectData";
@@ -31,6 +32,7 @@ import {
   missPressCount,
   missReportsControl,
 } from "./castMissRows";
+import { ccFullDurationForCaster } from "./ccDuration";
 import {
   analyzePlayerCCAndTrinket,
   avoidanceBuffCoversCc,
@@ -67,7 +69,7 @@ import {
 } from "./losAnalysis";
 import { CC_MAX_CAST_RANGE_YARDS, INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
-import { ccThreatRadiusYards } from "./spellRange";
+import { ccThreatRadiusYards, isCasterCentredSpell } from "./spellRange";
 import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
 import {
   firstHostileInteractionMs,
@@ -377,32 +379,60 @@ export function healerDeadAtExposureWindow(
 }
 
 /**
- * Is the healer no target at `ms` — stealthed (`stealthedAt`: Prowl,
- * Shadowmeld) or under an aura that makes it no target
- * (`KW_UNTARGETABLE_AURA_IDS`: Mass Invisibility, Phase Shift;
- * `SAVE_AURA_END_UNSEEN_IDS`: Vanish, Burrow, Greater Invisibility), each
- * to the end the CC samplers read (`untargetableEndS`, as
- * `ccTargetBlockerIntervals`). No control the exposure line lists can be
- * aimed at it then (pipeline T305, codex 85-tk-L3-T280-1g: 5376e795 r1 0:02,
- * Cyclone and Hammer of Justice listed against a druid in Prowl).
+ * Can a listed control be aimed at the healer at `ms`? (pipeline T305)
+ *  - `untargetable` — nothing lands: an aura that makes it no target
+ *    (`KW_UNTARGETABLE_AURA_IDS`: Mass Invisibility, Phase Shift;
+ *    `SAVE_AURA_END_UNSEEN_IDS`: Vanish, Burrow, Greater Invisibility) to
+ *    the end the CC samplers read (`untargetableEndS`, as
+ *    `ccTargetBlockerIntervals`), or a Cyclone on it (immune to everything;
+ *    `damageImmuneControlUpAt`, capped at its applier's full length — codex
+ *    85-tk-L3-T305-1 #2, 18e3feae r1 0:30: Cheap Shot and Blind listed
+ *    against a Cycloned priest);
+ *  - `stealthed` — Prowl or Shadowmeld (`stealthedAt`, over at the holder's
+ *    first own action): no control that needs a target lands, a control
+ *    centred on its caster still does (`isCasterCentredSpell`; codex
+ *    85-tk-L3-T305-1 #1, 310e5c6d r5 0:08: Blinding Light 4 yd from a
+ *    Prowling healer). 5376e795 r1 0:02 (codex 85-tk-L3-T280-1g): Cyclone and
+ *    Hammer of Justice listed against a druid in Prowl.
+ * `spellId` names the aura. Undefined when it is a target.
  */
-export function healerUntargetableAt(
+export function healerTargetabilityAt(
   healer: ICombatUnit,
   ms: number,
   combat?: Parameters<typeof buildAuraIntervals>[1],
   units?: Iterable<ICombatUnit>,
-): boolean {
+): { kind: "untargetable" | "stealthed"; spellId: string } | undefined {
   const all = [...(units ?? [])];
-  if (stealthedAt(healer, ms, all)) return true;
-  if (!combat) return false;
-  const s = (ms - combat.startTime) / 1000;
-  return buildAuraIntervals(healer, combat).some(
-    (iv) =>
-      (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
-        SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId)) &&
-      iv.fromS <= s &&
-      s < untargetableEndS(healer, iv, combat.startTime, all),
+  const cyclone = damageImmuneControlUpAt(healer, ms, (id, src) =>
+    ccFullDurationForCaster(
+      id,
+      all.find((u) => u.id === src),
+    ),
   );
+  if (cyclone) return { kind: "untargetable", spellId: cyclone.spellId };
+  if (combat) {
+    const s = (ms - combat.startTime) / 1000;
+    const iv = buildAuraIntervals(healer, combat).find(
+      (iv) =>
+        (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
+          SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId)) &&
+        iv.fromS <= s &&
+        s < untargetableEndS(healer, iv, combat.startTime, all),
+    );
+    if (iv) return { kind: "untargetable", spellId: iv.spellId };
+  }
+  const hidden = stealthedAt(healer, ms, all);
+  return hidden ? { kind: "stealthed", spellId: hidden } : undefined;
+}
+
+/** Does `spellId` land on the healer in the state `healerTargetabilityAt`
+ * read? */
+export function controlLandsOnHealer(
+  state: ReturnType<typeof healerTargetabilityAt>,
+  spellId: string,
+): boolean {
+  if (!state) return true;
+  return state.kind === "stealthed" && isCasterCentredSpell(spellId);
 }
 
 /**
@@ -489,8 +519,13 @@ export function analyzeHealerExposureAtBurst(
     )
       continue;
 
-    // a healer nobody can target is exposed to no listed control (T305)
-    if (healerUntargetableAt(healer, windowMs, combat, allUnits)) continue;
+    // a healer a control cannot be aimed at (T305): per control below
+    const targetability = healerTargetabilityAt(
+      healer,
+      windowMs,
+      combat,
+      allUnits,
+    );
 
     // a dead healer is exposed to nothing (T173, round 14 D18: 95d4affb
     // 6:43, "healer trinket ready … LoS break" 1 s after the healer died in
@@ -590,6 +625,8 @@ export function analyzeHealerExposureAtBurst(
           )
         )
           continue;
+        // a control that cannot be aimed at the healer then (T305)
+        if (!controlLandsOnHealer(targetability, spellId)) continue;
         // a control for targets out of combat only (Sap) once the healer
         // has traded a blow with the enemy team (T305)
         if (

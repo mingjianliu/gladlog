@@ -11,37 +11,35 @@
  *    the line's second — `reconstructEnemyCDTimeline`, what
  *    `computeHealerExposureEvents` reads; not its exposure entries, which the
  *    T305 fix drops).
- *    · kind `healer not targetable: <aura>` — the producer's own predicate
- *      (`healerUntargetableAt`: stealthed — Prowl, Shadowmeld, over at the
- *      holder's first own action — or under an untargetable / unseen aura)
- *      says the healer was no target at the instant; <aura> names the aura
- *      up then (count first, 605 4fbd93ad8: 43 lines on the wider reading
- *      of every `STEALTH_STATE_AURA_IDS` interval).
+ *    · kind `healer not targetable: <aura>` — the producer's own predicates
+ *      (`healerTargetabilityAt` + `controlLandsOnHealer`: untargetable /
+ *      unseen aura or Cyclone, nothing lands; Prowl / Shadowmeld, only a
+ *      caster-centred control lands) say the threat could not be aimed at
+ *      the healer at the instant; <aura> names what the predicate read
+ *      (count first, 605 4fbd93ad8: 43 lines on the wider reading of every
+ *      `STEALTH_STATE_AURA_IDS` interval).
  *      5376e795 r1 0:02: Cyclone and Hammer of Justice listed against a
  *      druid in Prowl (0:00.042–0:03.601).
  *    · kind `out-of-combat control on a healer in combat` — Sap (the one
  *      `OUT_OF_COMBAT_ONLY_CONTROL_IDS` control) listed at or after the
  *      healer's first blow with the enemy team (`healerInCombatFromMs`, the
  *      producer's own; user ruling 2026-11-27, option 1 「首次交手起就算」).
- *      3bb93589 r4 0:25. Count first, on a 6 s "acted" proxy that also took
+ *      0284fcd9 r1 1:09 (3bb93589 r4 keeps 0:25 — its first blow is at 0:32
+ *      — and loses 1:10). Count first, on a 6 s "acted" proxy that also took
  *      own casts: 605 304 lines, 1215 195.
  *    · kind `ambiguous` — the producer returns no window, or more than one
  *      instant, for that second.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
-import { SAVE_AURA_END_UNSEEN_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  controlLandsOnHealer,
   healerInCombatFromMs,
-  healerUntargetableAt,
+  healerTargetabilityAt,
 } from "@gladlog/analysis/src/utils/healerExposureAnalysis";
-import { KW_UNTARGETABLE_AURA_IDS } from "@gladlog/analysis/src/utils/stealthActionEnd";
-import {
-  OUT_OF_COMBAT_ONLY_CONTROL_IDS,
-  STEALTH_STATE_AURA_IDS,
-} from "@gladlog/analysis/src/utils/stealthControl";
+import { OUT_OF_COMBAT_ONLY_CONTROL_IDS } from "@gladlog/analysis/src/utils/stealthControl";
 
 import { type IRoundCtx, secOf } from "./ctx";
 
@@ -54,6 +52,19 @@ const SAP_NAME = getEnglishSpellName(SAP, "Sap");
 const LINE =
   /^\s*(\d+:\d\d)\s+\[HEALER EXPOSURE\]\s.*?\| IN LoS: (.*?)(?: \| Pillar-blocked: .*?)?(?: \| → .*)?$/;
 const SPELL = /^(.+?) (?:Full|50%) DR$/;
+
+// the producer's control domain by printed name (as scan5/t128)
+let idsByName: Map<string, string[]> | undefined;
+const idsOf = (name: string): string[] => {
+  if (!idsByName) {
+    idsByName = new Map();
+    for (const id of Object.keys(DR_CATEGORY_MAP)) {
+      const n = getEnglishSpellName(id, "");
+      if (n) idsByName.set(n, [...(idsByName.get(n) ?? []), id]);
+    }
+  }
+  return idsByName.get(name) ?? [];
+};
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
@@ -88,16 +99,6 @@ export function run(ctx: IRoundCtx): void {
     }
     return [...new Set(instants.get(sec) ?? [])];
   };
-  let hidden: ReturnType<typeof buildAuraIntervals> | undefined;
-  const hiddenAt = (s: number) => {
-    hidden ??= buildAuraIntervals(healer, ctx.legacy as any).filter(
-      (iv) =>
-        STEALTH_STATE_AURA_IDS.has(iv.spellId) ||
-        KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
-        SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId),
-    );
-    return hidden.find((iv) => iv.fromS <= s && s < iv.toS);
-  };
   const enemies = (ctx.players as any[]).filter(
     (u) => u.reaction !== ctx.owner!.reaction,
   );
@@ -127,17 +128,26 @@ export function run(ctx: IRoundCtx): void {
           continue;
         }
         const instMs = ctx.start + Math.round(inst[0]! * 1000);
+        const state = healerTargetabilityAt(
+          healer,
+          instMs,
+          ctx.legacy as any,
+          ctx.units,
+        );
+        const ids = idsOf(s[1]!);
         if (
-          healerUntargetableAt(healer, instMs, ctx.legacy as any, ctx.units)
+          state &&
+          !(ids.length ? ids : [""]).some((id) =>
+            controlLandsOnHealer(state, id),
+          )
         ) {
-          const h = hiddenAt(inst[0]!);
-          const name = h ? getEnglishSpellName(h.spellId, h.spellName) : "?";
+          const name = getEnglishSpellName(state.spellId, state.spellId);
           ctx.violate(
             "exposureThreatUntargetable",
             `healer not targetable: ${name}`,
             instMs,
             fact(s[1]!),
-            `${s[1]} listed against ${healer.name} in ${name}${h ? ` (${h.fromS.toFixed(2)}–${h.toS.toFixed(2)} s)` : ""}, window ${inst[0]!.toFixed(2)} s`,
+            `${s[1]} listed against ${healer.name} in ${name} (${state.kind}), window ${inst[0]!.toFixed(2)} s`,
             line.trim().slice(0, 240),
           );
           continue;

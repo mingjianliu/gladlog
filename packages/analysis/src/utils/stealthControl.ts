@@ -109,7 +109,7 @@ function stealthAuraUpAt(
   ms: number,
   units: readonly ICombatUnit[],
   ids: ReadonlySet<string> = STEALTH_STATE_AURA_IDS,
-): boolean {
+): string | undefined {
   const open = new Map<string, number>();
   for (const a of unit.auraEvents ?? []) {
     if (a.logLine.timestamp > ms) break;
@@ -124,8 +124,8 @@ function stealthAuraUpAt(
       (holderFirstOwnActionAfterMs(unit, from, id, units) > ms &&
         !unseenEndBrokenByHit(unit, id, from, ms, units))
     )
-      return true;
-  return false;
+      return id;
+  return undefined;
 }
 
 /** A stealth run of `id` from `from` that the log never ends, with a hit on
@@ -159,12 +159,13 @@ function unseenEndBrokenByHit(
  * over by the holder's first own action (`BROKEN_BY_ACTION_IDS`, the reading
  * above). The buffs a stealth-only control also comes out under
  * (Incarnation, Sudden Ambush) hide nobody. Pipeline T305: a stealthed
- * healer is no target for the controls `[HEALER EXPOSURE]` lists. */
+ * healer is no target for the controls `[HEALER EXPOSURE]` lists. Returns
+ * the stealth aura's id, undefined when not stealthed. */
 export function stealthedAt(
   unit: ICombatUnit,
   ms: number,
   units: Iterable<ICombatUnit> = [],
-): boolean {
+): string | undefined {
   return stealthAuraUpAt(unit, ms, [...units], BROKEN_BY_ACTION_IDS);
 }
 
@@ -217,7 +218,7 @@ export function stealthControlUsableAt(
 ): boolean {
   if (!STEALTH_ONLY_CONTROL_IDS.has(spellId)) return true;
   return (
-    stealthAuraUpAt(unit, ms, [...units]) ||
+    !!stealthAuraUpAt(unit, ms, [...units]) ||
     meansInHandAt(unit, INCARNATION_ASHAMANE, ms) ||
     meansInHandAt(unit, SHADOWMELD, ms)
   );
