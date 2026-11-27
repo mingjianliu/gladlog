@@ -2066,5 +2066,13 @@
  *  ends on an action-bar override gained after the kicked cast began; a
  *  proc's healing after a break press is no self-heal answer. See
  *  docs/prompt-version-history.md.
+ * v686 (2026-11-28; pipeline batch B269, WSL bundles W5 + W6 + W7: T193,
+ *  T264 T255, T272 T283): Ebon Fever cuts Virulent / Dread Plague to 18 s and
+ *  a re-stated dot is the run it re-states ([ROT PRESSURE]); Eye Beam's
+ *  Cycle of Hatred back times; Kingsbane's stacking buff is its press's own
+ *  effect, not a second `(no press)` cooldown; the Outlaw cooldown ledger
+ *  credits Restless Blades per press (user rulings R119 / R120); a deferral
+ *  shield's absorb rows count as the attacker's damage (user ruling
+ *  2026-11-26). See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 685;
+export const PROMPT_VERSION = 686;

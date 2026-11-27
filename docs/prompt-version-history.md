@@ -9158,3 +9158,109 @@ T293 (a proc's healing after a break press is no self-heal answer; the owner's
 own press of the proc's spell keeps its credit) changes no printed line on 605
 or 1215; T339 (cooldownRecastScan: no recast gap ends on an aura-only entry) is
 eval-only.
+
+v686 (pipeline batch B269, WSL bundles W5 + W6 + W7 pushed together; user
+ruling 2026-11-26: bundled). Each bundle was checked on its own by wsl2, one
+on top of the other (BW-5-W5, BW-6-W6, BW-7-W7: parent = the bundle below,
+both sides on one machine, 605 | 1215); the numbers below are each check's.
+W5 — T193: Ebon Fever cuts Virulent Plague and Dread Plague to 18 s, and a
+re-stated dot is the run it re-states. [ROT PRESSURE] lines changed: 8 | 12
+timed rows (plus 6 legend headings on 1215); scan5 rotDotCount overcount 3 -> 0 (605), undercount 6 -> 0 (1215); nothing
+rose; gates identical.
+W6 — T264: Eye Beam's cooldown under Cycle of Hatred. In the bundle check,
+120 [PRESS] / [YOU] [PRESS] lines changed on 1215: 117 Eye Beam back times 2-3
+s earlier and 3 Essence Break rows (e.g. c964b67e r5, Essence Break's own
+cooldown 35 -> 32.5 s). The lane's own measurement (its base): cooldownRecastScan
+Eye Beam model-impossible recasts 16 / 662 -> 0 / 662 on 1215. T255 (user ruling R108):
+Kingsbane's stacking buff 394095 is the 385627 press's own effect, so the
+`Kingsbane (no press)` [ENEMY CD] / [TEAM] / [YOU] [PROC] lines go
+(pressOwnEffectNoPress 40 | 27 -> 0). scan5 in-total 28,268 -> 28,244 |
+32,724 -> 32,659; the one rise, auraActivationNoLine Kingsbane 0 -> 40 | 0 ->
+27, was the check lagging (it saw the press's own effect as an activation
+with no line once the wrong line went) and is fixed in this batch by an
+eval-only change that skips exactly the rows the product files under
+pressOwnEffects, matched on their own millisecond (40 | 27 -> 0, measured on
+T255's own captures); gates identical.
+W7 — T272 (user rulings R119 / R120): the Outlaw cooldown ledger credits
+Restless Blades per press: every changed [PRESS] / [YOU] [PRESS] line names an
+Outlaw ability (605 755 + 214, 1215 2,369 + 1,054), as do 218 of 221 | 1,155
+of 1,206 [RES] lines (wsl2's per-class split of the full diff). The lane's own
+measurement (its base): scan5 restlessBladesRefusedAfterBack 45 -> 0 (1215).
+In the bundle check the rises are the ruled under-credit direction (backBeforeNextSplit Sprint 0
+-> 27, Grappling Hook 0 -> 6, Adrenaline Rush pressedInside 0 -> 12,
+resCdBeforeNextPress 0 -> 6, offListPressLine backBeforeNextPress 150 ->
+180). T283 (user ruling 2026-11-26): a deferral shield's absorb rows are the
+attacker's damage; the deferred-damage legend wording changes in every context
+(about 11,400 | 10,300 legend lines); allyOverlapDeferral deferralLeftOut 437
+-> 0 | 749 -> 0, killFocusOverSpan open 227 -> 0 | 519 -> 0. scan5 in-total
+28,773 -> 28,250 | 33,521 -> 32,749; gates identical.
+T283's kill-attempt pick, when deferral rows make an enemy's damage sent
+differ from what it took, takes the most-sent enemy inside the bracket that
+clears the 30k taken floor (fact2 2026-10-20: the target is the one hit most
+inside the bracket) instead of dropping the attempt: measured by the lane's
+probe on T283's captures, 605 0 | 1215 2 kill attempts change target
+(cfe9ade3 r4, a5680ac0 r2), no attempt is newly dropped (90 | 40 dropped by
+the floor, as before). Review follow-ups to that pick: a fallback re-cut
+judges its rivals inside the bracket by the pick's own rule; the team focus
+share a kill attempt, the burst ledger and the DPS metrics print is one
+predicate (sentSharePct) held to 0-100 when deferral corrections net a
+target's taken damage below what was sent (every printed share reading on
+T283's and T303's captures, 29,263 | 24,459, was already inside 0-100: 0 | 0
+printed lines change; when a share would leave 0-100, the clamped value is
+what the KILL ATTEMPTS line, the burst ledger and the desktop cards print). The lane's probe after these:
+kill attempts 605 0 | 1215 2 retargeted, 90 | 40 dropped by the floor, as
+above. The kill-attempt gates (fact2Scan killTargetInside, scan5
+killFocusOverSpan) now read the pick's rule, measured: killTargetInside 605 2,344 checked / 6
+violations -> 8,797 / 0, 1215 1,347 / 3 -> 6,858 / 0 (the 9 were the gate's
+own misreads), killFocusOverSpan 28,750 / 0 | 23,922 / 0. The gates still
+re-implement the pick and disagree with the product in three constructed
+shapes (the primary threshold read over the bracket plus 5 s, the Spirit of
+Redemption form cut, a death in the second after the bracket), gate-side
+only, 0 | 0 on the corpora; tracked as T326 (the gates call the product's
+pick).
+T272 on top of T273 (W4) corrects one W4 test expectation to R119's 0.8 s a
+point (a supercharged Between the Eyes pair: [10, 6] -> [8, 4.8] s).
+The bundle checks ran before v678's eval changes reached their base, so they
+do not measure v678's channel-tail and external-share scan readers together
+with T283. Re-picked onto v682 (842058d06), then onto v683 (688756324, B265)
+v684 (e2ff2b94a, B268) and v685 (c7c07f9e0, B270), with every changed line identical (the
+predicate-index tables only re-padded around B265's rows). On top of v683 two of the pair's readings had to meet:
+Kingsbane's stacking buff is owned by its press over the press's whole life as
+the timeline prints it, T308's run-on included (otherwise a 394095 inside the
+run-on printed a second `Kingsbane (no press)` line, on the enemy and the
+friendly timeline), every reader of an aura's life or ownership takes the
+printer's bounds (with the units T308's run-on needs), and every pairing that
+decides whether an APPLIED opens a new life reads one predicate,
+`appliedRestatesRun` (T193's re-statement, inside or past the official length;
+otherwise a re-stated, still-ticking dot with no REMOVED ended its burst at the
+re-statement; the run's anchor moves on an APPLIED, a REFRESH or an
+APPLIED_DOSE, as the interval builder's). T255 changes the timeline only (user
+ruling 2026-11-28): the readers that ask whether an offensive cooldown was
+active or started (the pre-wall panic check, [friendly offensive CD active],
+the threat / under-fire checks) keep dev's reading, every 394095 stack its own
+offensive aura, because their own pairing of the stack to its press kept
+producing false panics that dev does not (sol reviews 80-WSL-BW57-8 to -11);
+ownership reaches them with one aura-life source in T340, and the pre-existing
+shapes of BW57-9 are T340 / T341.
+Three readings sol found worse than dev in BW57-12 are fixed on top: a stack row
+first seen as a REMOVED_DOSE is not read as a gain (T264: a cast-dose trigger
+needs a row that adds a stack); past the official length the ticks carry an old
+run only up to the press its re-APPLIED pairs with, the source's latest SUCCESS
+on the holder within enemyCDs' own 2 s press-aura window (The Hunt re-cast 1.6 s
+before its APPLIED ran its burst 91 s long); and the re-announce join keys on
+the caster's GUID, so a same-name summon or player never lends its run to
+another's (T193 on B269; corpus intervals changed 0 / 102,805 units on the 605,
+2 / 77,850 on the 1215: a Necrotic Bolt of two same-name summons, corrected, and
+a Virulent Plague split while it ticked through Outbreak, which prints nothing).
+That Virulent Plague split stays open: on the 1215 edbc1d19 round 4 the run
+breaks at 67.702–70.666 s although ticks at 69.172 and 70.664 s continue it with
+no REMOVED. Dev leaves a wider gap there and the round-12 candidate kept the run
+whole; no [ROT PRESSURE] line prints on any of the three, and the shape goes to
+T341. One stack gained credits one cast of a cast-dose trigger, so the duplicate
+SUCCESS row of one Essence Break gives Eye Beam its 2.5 s once (BW57-13 #3; 0 | 0
+such row pairs on the corpora); a stack count that bounces 2 → 3 → 2 → 3 between
+the two rows still credits two (BW57-14 #1). That one and two BW57-13 findings
+(a Hunt re-cast aimed at another unit; a tick logged after the round's end) hold
+only on constructed inputs, print nothing on the 605 or the 1215 and are
+recorded in CODEX-DEFERRED, not fixed: each fix attempt on the BW57-13 pair
+turned a real reading wrong.
