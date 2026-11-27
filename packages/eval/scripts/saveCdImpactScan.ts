@@ -48,16 +48,21 @@ import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import ROSTER from "@gladlog/analysis/src/data/healerSaveCdGenerated.json";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import TALENT_ID_MAP from "@gladlog/analysis/src/data/talentIdMap.json";
+import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/auraIntervals";
 import { wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { PATCH_121_GOLIVE_EPOCH_MS } from "@gladlog/analysis/src/utils/drAnalysis";
 import {
-  AURA_EMPOWERING_WALLS,
+  areaSaveSpansOnS,
   empoweredAuraSpansOnS,
+  enemyDefensiveEvents,
+  ownWallSpanS,
   saveAuraIntervals,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { GladLogParser } from "@gladlog/parser";
 import {
   CombatUnitReaction,
+  type ICombatUnit,
   LogEvent,
   toLegacyMatch,
   toLegacyShuffle,
@@ -153,6 +158,64 @@ function protectionIn(
   return { heal, absorb, prevented, firstMs };
 }
 
+/** The spans (epoch ms) in which `caster`'s press of `spellId` whose wall
+ * began at `wallFromMs` (`wallStartOfRowMs`: the press, or an Aura Mastery's
+ * switch to Devotion Aura) covered `target`, read off the product's wall
+ * event nearest that instant (`enemyDefensiveEvents`: its kind, recipient
+ * and paired aura; a `self-save` / `passive` event is no wall) with the
+ * kill windows' span readers — a self wall on its caster (`ownWallSpanS`),
+ * an aura-empowering wall on the allies carrying the aura
+ * (`empoweredAuraSpansOnS`), an external on its recipient for its paired
+ * aura, an area save on each carrier for each visit (`areaSaveSpansOnS`).
+ * `pct` is the event's own price when it carries one (an ally copy's 15 %).
+ * Undefined when the product has no event for the press. */
+function pressWallSpansMs(
+  caster: ICombatUnit,
+  spellId: string,
+  wallFromMs: number,
+  target: ICombatUnit,
+  team: ICombatUnit[],
+  combat: { startTime: number; endTime: number; units?: Record<string, ICombatUnit> },
+): { spans: Array<{ fromMs: number; toMs: number }>; pct?: number } | undefined {
+  const startMs: number = combat.startTime;
+  const fromS = (wallFromMs - startMs) / 1000;
+  const gap = (x: { atSeconds: number; pressSeconds?: number }) =>
+    Math.abs((x.pressSeconds ?? x.atSeconds) - fromS);
+  const d = enemyDefensiveEvents(caster, team, combat)
+    .filter(
+      (x) =>
+        (x.pressSpellId ?? x.spellId) === spellId &&
+        (x.kind === "self" || x.kind === "immune" || x.kind === "external" || x.kind === "area") &&
+        gap(x) <= SAVE_CAST_AURA_PAIR_S,
+    )
+    .sort((a, b) => gap(a) - gap(b))[0];
+  if (!d) return undefined;
+  const ivs = () => saveAuraIntervals(target, team, combat);
+  let spansS: Array<{ from: number; to: number }> = [];
+  if (d.kind === "self" || d.kind === "immune") {
+    const own = ownWallSpanS({ ...d, kind: "self" }, false);
+    spansS =
+      target.id === caster.id
+        ? own
+          ? [own]
+          : []
+        : empoweredAuraSpansOnS(d, own, target.id, ivs());
+  } else if (d.kind === "external") {
+    if (d.recipientId === target.id && d.pairedToS !== undefined)
+      spansS = [{ from: d.auraFromS ?? d.atSeconds, to: d.pairedToS }];
+  } else if (d.kind === "area") {
+    const units = Object.values(combat.units ?? {});
+    const fromCaster = (src: string | undefined) =>
+      src === caster.id || (!!src && units.some((u) => u.id === src && u.ownerId === caster.id));
+    const lifetimeS = buffFullDurationForCaster(spellId, caster, startMs) ?? SAVE_CAST_AURA_PAIR_S;
+    spansS = areaSaveSpansOnS(d, ivs(), fromCaster, lifetimeS);
+  }
+  return {
+    spans: spansS.map((r) => ({ fromMs: startMs + r.from * 1000, toMs: startMs + r.to * 1000 })),
+    ...(d.pct !== undefined ? { pct: d.pct } : {}),
+  };
+}
+
 function diedWithin(unit: any, fromMs: number, toMs: number): boolean {
   return (unit.deathRecords ?? []).some((d: any) => d.timestamp > fromMs && d.timestamp <= toMs);
 }
@@ -173,6 +236,8 @@ function scan(): void {
   if (limit) files = files.slice(0, limit);
   let scanned = 0;
   let rows = 0;
+  /** mitigation presses the product has no wall event for (no reduction counted) */
+  let noWallEvent = 0;
   for (const path of files) {
     let text: string;
     try {
@@ -227,35 +292,27 @@ function scan(): void {
           if (!maxHp) continue;
           const p = abilityProfile(e.spellId);
           const reaches = p.reachesAlly || target.id === h.id;
-          // the press's wall as the product reads it (`wallStartOfRowMs`,
-          // utils/auraMasteryBranch): an Aura Mastery pressed under
-          // Concentration Aura is the immunity — no reduction (ruling R53) —
-          // and one that switched to Devotion Aura is the wall from the
-          // switch; every other spell from its press. A wall that empowers
-          // an aura its caster puts on allies (Aura Mastery -> Devotion Aura)
-          // reaches another unit only while it carries that aura
-          // (`empoweredAuraSpansOnS`, the product's reading). Pipeline T299.
+          // Where the press's wall covered `target` (pipeline T299): the
+          // product's own reading of that press — its `[ENEMY DEF]` event
+          // (`enemyDefensiveEvents`) and the span readers the kill windows
+          // use (`pressWallSpansMs`). An Aura Mastery pressed under
+          // Concentration Aura is no wall (`wallStartOfRowMs`, ruling R53).
           const spellId = String(e.spellId);
           const winEnd = t + IMPACT_WINDOW_MS;
           const wallFromMs = wallStartOfRowMs(spellId, h, t);
-          const mit = reaches && wallFromMs !== undefined ? p.mitigationPct : undefined;
-          const mitSpans =
-            wallFromMs === undefined
-              ? []
-              : AURA_EMPOWERING_WALLS.has(spellId) && target.id !== h.id
-                ? empoweredAuraSpansOnS(
-                    { spellId, casterId: h.id },
-                    { from: (wallFromMs - startMs) / 1000, to: (winEnd - startMs) / 1000 },
-                    target.id,
-                    saveAuraIntervals(target, friends, c),
-                  ).map((r) => ({ fromMs: startMs + r.from * 1000, toMs: startMs + r.to * 1000 }))
-                : wallFromMs <= winEnd
-                  ? [{ fromMs: wallFromMs, toMs: winEnd }]
-                  : [];
+          const covered =
+            reaches && wallFromMs !== undefined && p.mitigationPct
+              ? pressWallSpansMs(h, spellId, wallFromMs, target, friends, c)
+              : undefined;
+          const mitSpans = (covered?.spans ?? [])
+            .map((m) => ({ fromMs: Math.max(m.fromMs, t, wallFromMs ?? t), toMs: Math.min(m.toMs, winEnd) }))
+            .filter((m) => m.fromMs <= m.toMs);
+          const mit = mitSpans.length ? (covered?.pct ?? p.mitigationPct) : undefined;
+          if (reaches && wallFromMs !== undefined && p.mitigationPct && !covered) noWallEvent++;
           const w = protectionIn(h, target, t, winEnd, mit, mitSpans);
           const firstS = w.firstMs === null ? null : (w.firstMs - t) / 1000;
           const wallS =
-            mit && mit > 0 && mitSpans.length
+            mit && mit > 0
               ? (Math.min(...mitSpans.map((m) => m.fromMs)) - t) / 1000
               : null;
           const latencyS = wallS === null ? firstS : firstS === null ? wallS : Math.min(wallS, firstS);
@@ -310,7 +367,9 @@ function scan(): void {
     if (lines.length) appendFileSync(out, lines.join("\n") + "\n");
     if (scanned % 200 === 0) console.error(`scanned ${scanned} files, ${rows} presses`);
   }
-  console.error(`done: ${scanned} files, ${rows} presses → ${out}`);
+  console.error(
+    `done: ${scanned} files, ${rows} presses → ${out}; mitigation presses with no product wall event: ${noWallEvent}`,
+  );
 }
 
 /** Stream the rows file: the full-archive run is 860k rows / >512 MB, past
