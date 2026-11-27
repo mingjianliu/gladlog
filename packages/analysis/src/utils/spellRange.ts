@@ -309,6 +309,22 @@ export function isCasterCentredSpell(spellId: string): boolean {
   return !!e && !(e.rangeYards > 0) && e.radiusYards > 0;
 }
 
+/** Does the spell reach only the one unit it is aimed at — a cast range,
+ * no effect radius (Hammer of Justice 853: 10 / 0)? False when the table has
+ * no row. Pipeline T305: such a control needs its target in sight. */
+export function isSingleTargetSpell(spellId: string): boolean {
+  const e = SPELLS[spellId];
+  return !!e && e.rangeYards > 0 && !(e.radiusYards > 0);
+}
+
+/** Does any effect of the spell spread over a radius (a cone, a ring, a
+ * placed trap, a tether — Binding Shot 109248: 30 / 5)? False when the table
+ * has no row. */
+export function spellHasAreaEffect(spellId: string): boolean {
+  const e = SPELLS[spellId];
+  return !!e && e.radiusYards > 0;
+}
+
 /** The spell's effect radius in yards with the caster's radius talents
  * applied (DB2 SpellEffect radius — Freezing Trap 3, Capacitor Totem 8,
  * Ring of Frost 8), or null when the table has none / only the placeholder.

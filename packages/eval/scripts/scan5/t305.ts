@@ -14,8 +14,8 @@
  *    · kind `healer not targetable: <aura>` — the producer's own predicates
  *      (`healerTargetabilityAt` + `controlLandsOnHealer`: untargetable /
  *      unseen aura, Cyclone or a charm, nothing lands — <aura> `charmed`
- *      for the charm; Prowl / Shadowmeld, only a caster-centred or ground
- *      control lands) say the threat could not be aimed at
+ *      for the charm; Prowl / Shadowmeld, only a control that needs no
+ *      unit target lands — `controlNeedsUnitTarget`) say the threat could not be aimed at
  *      the healer at the instant; <aura> names what the predicate read
  *      (count first, 605 4fbd93ad8: 43 lines on the wider reading of every
  *      `STEALTH_STATE_AURA_IDS` interval).

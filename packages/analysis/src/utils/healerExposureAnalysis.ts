@@ -71,7 +71,11 @@ import {
 } from "./losAnalysis";
 import { CC_MAX_CAST_RANGE_YARDS, INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
-import { ccThreatRadiusYards, isCasterCentredSpell } from "./spellRange";
+import {
+  ccThreatRadiusYards,
+  isSingleTargetSpell,
+  spellHasAreaEffect,
+} from "./spellRange";
 import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
 import {
   firstHostileInteractionMs,
@@ -391,16 +395,10 @@ export function healerDeadAtExposureWindow(
  *    85-tk-L3-T305-1 #2, 18e3feae r1 0:30: Cheap Shot and Blind listed
  *    against a Cycloned priest);
  *  - `stealthed` — Prowl or Shadowmeld (`stealthedAt`, over at the holder's
- *    first own action): no control that needs a target lands, a control
- *    centred on its caster still does (`isCasterCentredSpell`; codex
- *    85-tk-L3-T305-1 #1, 310e5c6d r5 0:08: Blinding Light 4 yd from a
- *    Prowling healer). 5376e795 r1 0:02 (codex 85-tk-L3-T280-1g): Cyclone and
- *    Hammer of Justice listed against a druid in Prowl. A ground control
- *    (`isGroundCc`: a trap, Ring of Frost) needs no target either (codex
- *    85-tk-L3-T305-1b #3, 58a92059 r1 0:08: Freezing Trap 37.8 yd from a
- *    Prowling healer); a control read by its effect aura is judged by its
- *    cast (`castsOfEffectAura`: Shockwave's stun 132168 is the 46968 cone —
- *    -1b #2, 352b7bd2 r3 0:06);
+ *    first own action): a control that needs a unit target does not land,
+ *    an area control still does (`controlNeedsUnitTarget`). 5376e795 r1 0:02
+ *    (codex 85-tk-L3-T280-1g): Cyclone and Hammer of Justice listed against
+ *    a druid in Prowl;
  *  - `charmed` — nothing lands: the healer is the enemy's own for the span
  *    (`charmedAt`, the unit's flags; codex -1b #1, 2c207b38 r5 2:35: seven
  *    controls listed against a Mind Controlled healer).
@@ -439,18 +437,36 @@ export function healerTargetabilityAt(
   return hidden ? { kind: "stealthed", spellId: hidden } : undefined;
 }
 
+/**
+ * Does a control need a unit target — the one it is aimed at — to land? By
+ * the official reach of the id and of the casts whose effect it is
+ * (`castsOfEffectAura`: a landed control is often logged under its effect
+ * aura — Shockwave's stun 132168 is the 46968 cone): yes when one of them is
+ * single-target (`isSingleTargetSpell`) and none spreads over a radius
+ * (`spellHasAreaEffect`) and it is no ground control (`isGroundCc`). An
+ * area control — caster-centred (Blinding Light), a cone, a placed trap or
+ * ring, a tether (Binding Shot), a path (Deep Breath's Terror of the Skies)
+ * — needs none; a control with a secondary radius (Storm Bolt 107570 20 /
+ * 10) is kept as one, the listing it had before T305. Unknown reach: no.
+ * Pipeline T305, codex 85-tk-L3-T305-1, -1b, -1c (310e5c6d r5 0:08, 352b7bd2
+ * r3 0:06, 58a92059 r1 0:08, d9aa790f r2 0:09, 50b433c2 r5 0:09).
+ */
+export function controlNeedsUnitTarget(spellId: string): boolean {
+  if (isGroundCc(spellId)) return false;
+  const ids = [spellId, ...castsOfEffectAura(spellId)];
+  return ids.some(isSingleTargetSpell) && !ids.some(spellHasAreaEffect);
+}
+
 /** Does `spellId` land on the healer in the state `healerTargetabilityAt`
- * read? */
+ * read? Stealthed: a control that needs no unit target. Untargetable or
+ * charmed: none. */
 export function controlLandsOnHealer(
   state: ReturnType<typeof healerTargetabilityAt>,
   spellId: string,
 ): boolean {
   if (!state) return true;
   if (state.kind !== "stealthed") return false;
-  return (
-    isGroundCc(spellId) ||
-    [spellId, ...castsOfEffectAura(spellId)].some(isCasterCentredSpell)
-  );
+  return !controlNeedsUnitTarget(spellId);
 }
 
 /**

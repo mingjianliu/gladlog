@@ -5,6 +5,7 @@ import * as drAnalysis from '../../src/utils/drAnalysis';
 import {
   analyzeHealerExposureAtBurst,
   buildHealerCCReceivedEvents,
+  controlNeedsUnitTarget,
   formatEnemyCCKitHeader,
   formatHealerCCReceivedForContext,
   formatHealerExposureEntries,
@@ -980,8 +981,20 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
   it('codex T305-1b #2/#3: a control read by its stun aura is judged by its cast (Shockwave 132168 → 46968 cone); a ground control (Freezing Trap) lands under Prowl; Storm Bolt does not', () => {
     expect(setup('132168', 'Shockwave', { auraEvents: [prowl(1_000)] })()).toEqual(['Shockwave']);
     expect(setup('3355', 'Freezing Trap', { auraEvents: [prowl(1_000)] })()).toEqual(['Freezing Trap']);
-    expect(setup('132169', 'Storm Bolt', { auraEvents: [prowl(1_000)] })()).toEqual([]);
-    expect(setup('132169', 'Storm Bolt')()).toEqual(['Storm Bolt']);
+    // Hammer of Justice (10 yd, no radius) needs its target
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [prowl(1_000)] })()).toEqual([]);
+  });
+
+  it('codex T305-1c #3, d9aa790f r2 0:09: a tether (Binding Shot) lands on a healer in Prowl; controlNeedsUnitTarget by the official reach', () => {
+    expect(setup('117526', 'Binding Shot', { auraEvents: [prowl(1_000)] })()).toEqual(['Binding Shot']);
+    expect(controlNeedsUnitTarget('853')).toBe(true); // Hammer of Justice 10 / 0
+    expect(controlNeedsUnitTarget('33786')).toBe(true); // Cyclone 20 / 0
+    expect(controlNeedsUnitTarget('109248')).toBe(false); // Binding Shot 30 / 5
+    expect(controlNeedsUnitTarget('372245')).toBe(false); // Terror of the Skies ← Deep Breath 50 / 6
+    expect(controlNeedsUnitTarget('132168')).toBe(false); // Shockwave stun ← 46968 0 / 10
+    expect(controlNeedsUnitTarget('3355')).toBe(false); // Freezing Trap (ground)
+    expect(controlNeedsUnitTarget('132169')).toBe(false); // Storm Bolt ← 107570 20 / 10: kept as before T305
+    expect(controlNeedsUnitTarget('999999999')).toBe(false); // no reach row
   });
 
   it('codex T305-1b #1, 2c207b38 r5 2:35: a Mind Controlled healer (flags read as a pet) is exposed to nothing', () => {
