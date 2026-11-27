@@ -418,7 +418,7 @@ describe("crisisAnswerEvidence: counterexample fixtures", () => {
     expect(fel.amount).toBe(1910);
   });
 
-  it("T303 (codex 1b #3): the brew's aura reads as its 20 % wall that holds damage back, not as an absorb", () => {
+  it("T303 (codex 1b #3, 1c #4): the brew's aura reads as its 20 % wall, not as an absorb", () => {
     const r = baseRound();
     r.units[OWNER].auraEvents.push(
       ev("SPELL_AURA_APPLIED", T + 300, {
@@ -433,7 +433,6 @@ describe("crisisAnswerEvidence: counterexample fixtures", () => {
       (i) => i.kind === "aura-applied" && i.spellId === "120954",
     );
     expect(item?.text).toContain("20% mitigation");
-    expect(item?.text).toContain("holds damage back");
     expect(item?.text).not.toMatch(/\babsorb\b/);
   });
 

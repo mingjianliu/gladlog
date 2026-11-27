@@ -12,6 +12,7 @@
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
+import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
 
 export const CHECKS = ["lockoutWhileHealing"] as const;
 
@@ -30,7 +31,12 @@ export function run(ctx: IRoundCtx): void {
     const healer = ctx.byName.get(m[1]!);
     if (!healer) continue;
     const healNames = new Set(
-      [...(healer.healOut ?? []), ...(healer.absorbsOut ?? [])].map((r: any) =>
+      [
+        ...(healer.healOut ?? []),
+        // a deferral shield's rows are no heal (`isDeferralAbsorb`, as the
+        // product's healNamesOf — T303 review 1c #9)
+        ...(healer.absorbsOut ?? []).filter((r: any) => !isDeferralAbsorb(r)),
+      ].map((r: any) =>
         getEnglishSpellName(r.spellId ?? "", r.spellName ?? ""),
       ),
     );

@@ -196,9 +196,11 @@ function functionOf(
     f.push(`school immunity (mask ${p.immuneSchools})`);
   else if (!p.hitsEnemy && (p.immuneMechanics?.length ?? 0) > 0)
     f.push(`mechanic immunity (ids ${p.immuneMechanics!.join(", ")})`);
-  // a deferral shield's absorb only holds damage back (`isDeferralAbsorb`)
-  if (p.absorbs)
-    f.push(isDeferralAbsorb({ spellId }) ? "holds damage back" : "absorb");
+  // a deferral shield's absorb only holds damage back, and only on a holder
+  // the log shows doing so (a Mistweaver's Mantra of Tenacity; a Windwalker's
+  // brew holds nothing — T303 review 1c #4): no label from the aura id; the
+  // window's `deferred-damage` item reports what it held
+  if (p.absorbs && !isDeferralAbsorb({ spellId })) f.push("absorb");
   if (p.healingReceivedPct !== undefined)
     f.push(
       `+${p.healingReceivedPct}% ${p.healingReceivedPeriodicOnly ? "periodic " : ""}healing received`,

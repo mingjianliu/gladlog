@@ -239,7 +239,7 @@ async function main(): Promise<void> {
     const { ratio, flag } = reconcile(s);
     console.log(
       `RECONCILE shield ${shield} → tick ${TABLE[shield]}: delayed ${Math.round(s.delayed)} · came back ${Math.round(back)} ` +
-        `(landed ${Math.round(s.ticksLanded)} + absorbed by a real shield ${Math.round(s.ticksAbsorbed)} + held back again by another deferral shield ${Math.round(s.ticksRedeferred ?? 0)}) = ${(ratio * 100).toFixed(1)}% ` +
+        `(landed ${Math.round(s.ticksLanded)} + absorbed by a real shield ${Math.round(s.ticksAbsorbed)} + held back again by a deferral shield (the same one or another) ${Math.round(s.ticksRedeferred ?? 0)}) = ${(ratio * 100).toFixed(1)}% ` +
         `over ${s.rounds} rounds${flag ? "  FLAG" : ""}`,
     );
   }
