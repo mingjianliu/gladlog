@@ -160,6 +160,17 @@ describe("castPress — the lines no test pinned", () => {
       false,
     ]);
   });
+  it("Felblade's hit row rides its button up to 250 ms ahead (T288)", () => {
+    const hit = row("213243", T - 199, "t1");
+    const rows = [hit, row("232893", T, "t1")];
+    expect(isNoPressRow(hit, rows)).toBe(true);
+    expect(filterRealPresses(rows)).toHaveLength(1);
+    // never after its button, never at another target, never alone
+    expect(isNoPressRow(hit, [hit, row("232893", T - 220, "t1")])).toBe(false);
+    expect(isNoPressRow(hit, [hit, row("232893", T, "t2")])).toBe(false);
+    expect(isNoPressRow(hit, [hit])).toBe(false);
+    expect(isNoPressRow(hit, [hit, row("232893", T + 100, "t1")])).toBe(false);
+  });
   it("Germination's companion keeps its own 5 ms both ways", () => {
     const rejuv = row("774", T, "t1");
     expect(isCompanionCastRow(rejuv, [rejuv, row("155777", T + 5, "t1")])).toBe(
