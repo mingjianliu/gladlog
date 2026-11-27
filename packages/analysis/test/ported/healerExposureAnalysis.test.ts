@@ -985,16 +985,18 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     expect(setup('853', 'Hammer of Justice', { auraEvents: [prowl(1_000)] })()).toEqual([]);
   });
 
-  it('codex T305-1c #3, d9aa790f r2 0:09: a tether (Binding Shot) lands on a healer in Prowl; controlNeedsUnitTarget by the official reach', () => {
+  it('codex T305-1c #3, d9aa790f r2 0:09: a tether (Binding Shot) lands on a healer in Prowl; controlNeedsUnitTarget by the official targeting', () => {
     expect(setup('117526', 'Binding Shot', { auraEvents: [prowl(1_000)] })()).toEqual(['Binding Shot']);
-    expect(controlNeedsUnitTarget('853')).toBe(true); // Hammer of Justice 10 / 0
-    expect(controlNeedsUnitTarget('33786')).toBe(true); // Cyclone 20 / 0
-    expect(controlNeedsUnitTarget('109248')).toBe(false); // Binding Shot 30 / 5
-    expect(controlNeedsUnitTarget('372245')).toBe(false); // Terror of the Skies ← Deep Breath 50 / 6
-    expect(controlNeedsUnitTarget('132168')).toBe(false); // Shockwave stun ← 46968 0 / 10
+    expect(controlNeedsUnitTarget('853')).toBe(true); // Hammer of Justice, aimed (6)
+    expect(controlNeedsUnitTarget('33786')).toBe(true); // Cyclone, aimed (6)
+    expect(controlNeedsUnitTarget('109248')).toBe(false); // Binding Shot, placed (138 / 87)
+    expect(controlNeedsUnitTarget('372245')).toBe(false); // Terror of the Skies ← Deep Breath, a path
+    expect(controlNeedsUnitTarget('132168')).toBe(false); // Shockwave stun ← 46968, a cone (104)
     expect(controlNeedsUnitTarget('3355')).toBe(false); // Freezing Trap (ground)
-    expect(controlNeedsUnitTarget('132169')).toBe(false); // Storm Bolt ← 107570 20 / 10: kept as before T305
-    expect(controlNeedsUnitTarget('999999999')).toBe(false); // no reach row
+    expect(controlNeedsUnitTarget('132169')).toBe(true); // Storm Bolt ← 107570, a missile at the target
+    expect(controlNeedsUnitTarget('5246')).toBe(true); // Intimidating Shout, aimed at its target
+    expect(controlNeedsUnitTarget('255723')).toBe(false); // Bull Rush stun ← 255654, a charge (codex T305-1d #1)
+    expect(controlNeedsUnitTarget('999999999')).toBe(false); // no targeting row
   });
 
   it('codex T305-1b #1, 2c207b38 r5 2:35: a Mind Controlled healer (flags read as a pet) is exposed to nothing', () => {

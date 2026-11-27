@@ -28,11 +28,17 @@
  *      0284fcd9 r1 1:09 (3bb93589 r4 keeps 0:25 — its first blow is at 0:32
  *      — and loses 1:10). Count first, on a 6 s "acted" proxy that also took
  *      own casts: 605 304 lines, 1215 195.
+ *    A printed name is read as the ids of that name the listed enemy (or its
+ *    summons) cast or applied this round, all of the name's DR ids when none
+ *    (codex 85-tk-L3-T305-1d #3).
  *    · kind `ambiguous` — the producer returns no window, or more than one
  *      instant, for that second.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  isHealerSpec,
+  specToString,
+} from "@gladlog/analysis/src/utils/cooldowns";
 import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
 import {
@@ -104,6 +110,35 @@ export function run(ctx: IRoundCtx): void {
     (u) => u.reaction !== ctx.owner!.reaction,
   );
   const inCombatFromMs = healerInCombatFromMs(healer, enemies, ctx.units);
+  // the ids a listed enemy (or its summons) put out this round: a printed
+  // name maps to every DR id of that name, and an unrelated one with unknown
+  // targeting would mask the one it used (codex 85-tk-L3-T305-1d #3,
+  // d9aa790f r2 0:09: Intimidation 24394 vs 120558)
+  const usedBy = new Map<string, Set<string>>();
+  const usedOf = (enemy: any): Set<string> => {
+    let set = usedBy.get(enemy.id);
+    if (!set) {
+      const side = new Set<string>([enemy.id]);
+      for (const u of ctx.units as any[])
+        if (u.ownerId === enemy.id) side.add(u.id);
+      set = new Set<string>();
+      for (const u of ctx.units as any[]) {
+        for (const c of u.spellCastEvents ?? [])
+          if (side.has(c.srcUnitId ?? u.id) && c.spellId) set.add(c.spellId);
+        for (const a of u.auraEvents ?? [])
+          if (side.has(a.srcUnitId) && a.spellId) set.add(a.spellId);
+      }
+      usedBy.set(enemy.id, set);
+    }
+    return set;
+  };
+  const enemyOf = (ref: string): any => {
+    const pid = /\((\d+)\(/.exec(ref);
+    if (pid) return ctx.unitOfPid(pid[1]);
+    const spec = ref.replace(/\s*\(.*$/, "").trim();
+    const of = enemies.filter((u: any) => specToString(u.spec) === spec);
+    return of.length === 1 ? of[0] : undefined;
+  };
   ctx.lines.forEach((line) => {
     const m = LINE.exec(line);
     if (!m) return;
@@ -112,6 +147,7 @@ export function run(ctx: IRoundCtx): void {
     const fact = (what: string) =>
       `${ctx.roundKey}:${healer.id}:${sec}:${what}`;
     for (const group of m[2]!.split("; ")) {
+      const enemy = enemyOf(group.slice(0, group.indexOf(": ")));
       const spells = group.slice(group.indexOf(": ") + 2).split(", ");
       for (const sp of spells) {
         const s = SPELL.exec(sp.trim());
@@ -135,7 +171,9 @@ export function run(ctx: IRoundCtx): void {
           ctx.legacy as any,
           ctx.units,
         );
-        const ids = idsOf(s[1]!);
+        const named = idsOf(s[1]!);
+        const used = enemy ? named.filter((id) => usedOf(enemy).has(id)) : [];
+        const ids = used.length > 0 ? used : named;
         if (
           state &&
           !(ids.length ? ids : [""]).some((id) =>

@@ -132,6 +132,11 @@
       "unit": 367,
       "bytes": 8100
     },
+    "spellAimedAtEnemyGenerated.json": {
+      "entries": 125,
+      "aimed": 81,
+      "bytes": 1762
+    },
     "drCategoriesGenerated.ts": {
       "byCategory": {
         "disorient": 226,

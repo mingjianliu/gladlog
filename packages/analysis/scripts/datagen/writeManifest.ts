@@ -319,6 +319,23 @@ export async function main(): Promise<void> {
         ).filter((k) => k === "unit").length,
         bytes: statSync(dataDir + "spellAllyTargetKindGenerated.json").size,
       },
+      "spellAimedAtEnemyGenerated.json": {
+        entries: Object.keys(
+          (
+            readJson("spellAimedAtEnemyGenerated.json") as {
+              spells: Record<string, boolean>;
+            }
+          ).spells,
+        ).length,
+        aimed: Object.values(
+          (
+            readJson("spellAimedAtEnemyGenerated.json") as {
+              spells: Record<string, boolean>;
+            }
+          ).spells,
+        ).filter(Boolean).length,
+        bytes: statSync(dataDir + "spellAimedAtEnemyGenerated.json").size,
+      },
       "drCategoriesGenerated.ts": {
         byCategory: generatedGroupCounts("drCategoriesGenerated.ts"),
       },

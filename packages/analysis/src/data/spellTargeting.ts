@@ -29,6 +29,7 @@
  * table has no row for (never mined, or a brand-new spell) still counts as
  * ally-reaching when the list names it.
  */
+import aimedRaw from "./spellAimedAtEnemyGenerated.json";
 import spellIdLists from "./spellIdLists";
 import { SPELL_REACHES_OTHERS_GENERATED } from "./spellTargetingGenerated";
 
@@ -65,4 +66,23 @@ export function reachesAlly(spellId: string): boolean {
  *  every Defensive-tagged cooldown in `classMetadata` is covered. */
 export function hasOfficialTargeting(spellId: string): boolean {
   return SPELL_REACHES_OTHERS_GENERATED[spellId] !== undefined;
+}
+
+const AIMED_AT_ENEMY = (
+  aimedRaw as unknown as { spells: Record<string, boolean> }
+).spells;
+
+/**
+ * Is the press aimed at an enemy unit — does it need one selected to land?
+ * DB2 SpellEffect.ImplicitTarget (TARGET_UNIT_TARGET_ENEMY 6 /
+ * TARGET_DEST_TARGET_ENEMY 53) on any effect row of the spell itself;
+ * generated for the controls and their presses by
+ * `scripts/datagen/genSpellTargeting.ts` (both directions asserted). False
+ * for a press aimed at the caster, an area around it, a cone, a placed
+ * destination or a path (Bull Rush 255654, Deep Breath 357210, Binding Shot
+ * 109248, Freezing Trap 187650). Undefined when the table has no row.
+ * Pipeline T305.
+ */
+export function aimedAtEnemyUnit(spellId: string): boolean | undefined {
+  return AIMED_AT_ENEMY[spellId];
 }

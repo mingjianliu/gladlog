@@ -25,6 +25,7 @@ import { damageImmuneControlUpAt } from "../analysis/candidates/massDispel";
 import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import { castsOfEffectAura, effectAuraViaName } from "../data/castEffectAuras";
 import { getEnglishSpellName } from "../data/spellEffectData";
+import { aimedAtEnemyUnit } from "../data/spellTargeting";
 import { buildAuraIntervals } from "./auraIntervals";
 import { hardCcAuraAt } from "./cannotCastIntervals";
 import {
@@ -71,11 +72,7 @@ import {
 } from "./losAnalysis";
 import { CC_MAX_CAST_RANGE_YARDS, INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
-import {
-  ccThreatRadiusYards,
-  isSingleTargetSpell,
-  spellHasAreaEffect,
-} from "./spellRange";
+import { ccThreatRadiusYards } from "./spellRange";
 import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
 import {
   firstHostileInteractionMs,
@@ -438,23 +435,26 @@ export function healerTargetabilityAt(
 }
 
 /**
- * Does a control need a unit target — the one it is aimed at — to land? By
- * the official reach of the id and of the casts whose effect it is
- * (`castsOfEffectAura`: a landed control is often logged under its effect
- * aura — Shockwave's stun 132168 is the 46968 cone): yes when one of them is
- * single-target (`isSingleTargetSpell`) and none spreads over a radius
- * (`spellHasAreaEffect`) and it is no ground control (`isGroundCc`). An
- * area control — caster-centred (Blinding Light), a cone, a placed trap or
- * ring, a tether (Binding Shot), a path (Deep Breath's Terror of the Skies)
- * — needs none; a control with a secondary radius (Storm Bolt 107570 20 /
- * 10) is kept as one, the listing it had before T305. Unknown reach: no.
- * Pipeline T305, codex 85-tk-L3-T305-1, -1b, -1c (310e5c6d r5 0:08, 352b7bd2
- * r3 0:06, 58a92059 r1 0:08, d9aa790f r2 0:09, 50b433c2 r5 0:09).
+ * Does a control need a unit target — the one it is aimed at — to land? The
+ * official targeting of its press (`aimedAtEnemyUnit`, DB2 ImplicitTarget):
+ * a landed control is often logged under its effect aura, whose own row is
+ * aimed at each unit it lands on, so an aura is judged by the casts whose
+ * effect it is (`castsOfEffectAura`: Shockwave's stun 132168 ← the 46968
+ * cone, Freezing Trap 3355 ← 187650, Binding Shot 117526 ← 109248, Bull Rush
+ * 255723 ← 255654, Terror of the Skies 372245 ← Deep Breath). Yes only when
+ * every such press with a row is aimed at an enemy unit (Hammer of Justice,
+ * Cyclone, Storm Bolt, Intimidating Shout); a ground control (`isGroundCc`)
+ * or unknown targeting: no. Pipeline T305, codex 85-tk-L3-T305-1 to -1d
+ * (310e5c6d r5 0:08, 352b7bd2 r3 0:06, 58a92059 r1 0:08, d9aa790f r2 0:09,
+ * 50b433c2 r5 0:09, eee45a66 r3 0:10).
  */
 export function controlNeedsUnitTarget(spellId: string): boolean {
   if (isGroundCc(spellId)) return false;
-  const ids = [spellId, ...castsOfEffectAura(spellId)];
-  return ids.some(isSingleTargetSpell) && !ids.some(spellHasAreaEffect);
+  const presses = castsOfEffectAura(spellId).filter(
+    (p) => aimedAtEnemyUnit(p) !== undefined,
+  );
+  const read = presses.length > 0 ? presses : [spellId];
+  return read.every((p) => aimedAtEnemyUnit(p) === true);
 }
 
 /** Does `spellId` land on the healer in the state `healerTargetabilityAt`

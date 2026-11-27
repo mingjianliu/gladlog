@@ -140,6 +140,45 @@ function allyTargetKind(
   return undefined;
 }
 
+/**
+ * Third artifact (pipeline T305, codex 85-tk-L3-T305-1d): is a press AIMED
+ * AT AN ENEMY UNIT — does it need one selected to land? True iff an effect
+ * row of the spell itself (dummy rows included: Storm Bolt's and
+ * Intimidation's target lives on one) has an ImplicitTarget in
+ * `ENEMY_UNIT_IMPLICIT_TARGETS`. A press aimed only at the caster, an area
+ * around it, a cone, a placed destination or a path is not (Bull Rush
+ * 255654: caster only, its stun 255723 is what lands). The decode set is an
+ * official enum, asserted both ways below.
+ */
+const ENEMY_UNIT_IMPLICIT_TARGETS: ReadonlySet<string> = new Set([
+  "6", // TARGET_UNIT_TARGET_ENEMY
+  "53", // TARGET_DEST_TARGET_ENEMY (a missile at the target: Storm Bolt)
+]);
+/** Ground truth D — presses that need an enemy selected: must be `true`. */
+const MUST_AIM_AT_ENEMY = [
+  "853", // Hammer of Justice
+  "33786", // Cyclone
+  "6770", // Sap
+  "118", // Polymorph
+  "2094", // Blind
+  "107570", // Storm Bolt (missile at the target, 53)
+  "5246", // Intimidating Shout (the target cowers, the rest flee)
+  "408", // Kidney Shot
+  "19577", // Intimidation (the pet's target, a dummy row)
+];
+/** Ground truth E — presses that land with no target: must be `false`. */
+const MUST_NOT_AIM_AT_ENEMY = [
+  "46968", // Shockwave (cone)
+  "255654", // Bull Rush (a charge along a path)
+  "357210", // Deep Breath (a path)
+  "109248", // Binding Shot (placed)
+  "187650", // Freezing Trap (placed)
+  "8122", // Psychic Scream (around the caster)
+  "119381", // Leg Sweep
+  "20549", // War Stomp
+  "115750", // Blinding Light
+];
+
 type EffectRow = {
   effect: string;
   trigger: string;
@@ -227,6 +266,61 @@ async function main(): Promise<void> {
     if (list) list.push(row);
     else bySpell.set(sid, [row]);
   };
+  // the controls and their presses (T305): every control aura and every cast
+  // whose effect aura one is, so the aimed-at-enemy table covers both ends
+  const mech = JSON.parse(
+    fs.readFileSync(
+      new URL("../../src/data/spellMechanicsGenerated.json", import.meta.url)
+        .pathname,
+      "utf8",
+    ),
+  ) as { spells: Record<string, { ctrlAura?: unknown[] }> };
+  const castEff = JSON.parse(
+    fs.readFileSync(
+      new URL("../../src/data/castEffectAuraGenerated.json", import.meta.url)
+        .pathname,
+      "utf8",
+    ),
+  ) as { casts: Record<string, Array<{ aura: string }>> };
+  const controls = new Set(
+    Object.entries(mech.spells)
+      .filter(([, v]) => (v.ctrlAura?.length ?? 0) > 0)
+      .map(([id]) => id),
+  );
+  for (const [cast, rows] of Object.entries(castEff.casts))
+    if (rows.some((r) => controls.has(r.aura))) controls.add(cast);
+  for (const id of [...MUST_AIM_AT_ENEMY, ...MUST_NOT_AIM_AT_ENEMY])
+    controls.add(id);
+  const aimed: Record<string, boolean> = {};
+  for (const r of parsed.rows) {
+    if (r.DifficultyID !== "0" || !controls.has(r.SpellID)) continue;
+    const hit = [r.ImplicitTarget_0, r.ImplicitTarget_1].some((t) =>
+      ENEMY_UNIT_IMPLICIT_TARGETS.has(t),
+    );
+    aimed[r.SpellID] = (aimed[r.SpellID] ?? false) || hit;
+  }
+  const aimWrong = [
+    ...MUST_AIM_AT_ENEMY.filter((id) => aimed[id] !== true),
+    ...MUST_NOT_AIM_AT_ENEMY.filter((id) => aimed[id] !== false),
+  ];
+  if (aimWrong.length > 0)
+    throw new Error(
+      `genSpellTargeting: aimed-at-enemy ground truth failed for [${aimWrong.join(", ")}] — ` +
+        `ENEMY_UNIT_IMPLICIT_TARGETS no longer decodes the enemy-unit targets.`,
+    );
+  const aimedSorted: Record<string, boolean> = {};
+  for (const id of Object.keys(aimed).sort((a, b) => Number(a) - Number(b)))
+    aimedSorted[id] = aimed[id]!;
+  writeArtifact(
+    new URL("../../src/data/spellAimedAtEnemyGenerated.json", import.meta.url)
+      .pathname,
+    JSON.stringify({ build, spells: aimedSorted }) + "\n",
+  );
+  console.log(
+    `spellAimedAtEnemyGenerated: ${Object.keys(aimed).length} control ids, ` +
+      `${Object.values(aimed).filter(Boolean).length} aimed at an enemy unit (build ${build})`,
+  );
+
   const rowOf = (r: Record<string, string>): EffectRow => ({
     effect: r.Effect,
     trigger: r.EffectTriggerSpell,
