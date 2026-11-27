@@ -240,7 +240,10 @@ describe("T252: our disarm on an enemy", () => {
     expect(findBrokenDisarm([enemyDisarm as never], 0, 11_250)).toBeUndefined();
     expect(findBrokenRoot([enemyDisarm as never], 0, 11_250)).toBeUndefined();
     // the same window without the round's end is the press's
-    const { stillOnAtRoundEnd: _, ...open } = enemyDisarm;
+    const { stillOnAtRoundEnd: _, ...open } =
+      enemyDisarm as typeof enemyDisarm & {
+        stillOnAtRoundEnd?: true;
+      };
     void _;
     expect(findBrokenDisarm([open as never], 0, 11_250)).toBe(open);
   });
