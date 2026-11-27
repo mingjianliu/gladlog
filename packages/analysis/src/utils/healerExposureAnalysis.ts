@@ -56,6 +56,7 @@ import {
   getDRLevelAtTime,
 } from "./drAnalysis";
 import { IAlignedBurstWindow, reconstructEnemyCDTimeline } from "./enemyCDs";
+import { SAVE_AURA_END_UNSEEN_IDS } from "./enemyDefensives";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -67,7 +68,13 @@ import {
 import { CC_MAX_CAST_RANGE_YARDS, INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
 import { ccThreatRadiusYards } from "./spellRange";
-import { stealthControlUsableAt } from "./stealthControl";
+import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
+import {
+  firstHostileInteractionMs,
+  OUT_OF_COMBAT_ONLY_CONTROL_IDS,
+  stealthControlUsableAt,
+  stealthedAt,
+} from "./stealthControl";
 import { summonOwnerById } from "./summonOwner";
 
 // An enemy standing outside cast range cannot land a CC, line of sight or not.
@@ -369,6 +376,56 @@ export function healerDeadAtExposureWindow(
   );
 }
 
+/**
+ * Is the healer no target at `ms` — stealthed (`stealthedAt`: Prowl,
+ * Shadowmeld) or under an aura that makes it no target
+ * (`KW_UNTARGETABLE_AURA_IDS`: Mass Invisibility, Phase Shift;
+ * `SAVE_AURA_END_UNSEEN_IDS`: Vanish, Burrow, Greater Invisibility), each
+ * to the end the CC samplers read (`untargetableEndS`, as
+ * `ccTargetBlockerIntervals`). No control the exposure line lists can be
+ * aimed at it then (pipeline T305, codex 85-tk-L3-T280-1g: 5376e795 r1 0:02,
+ * Cyclone and Hammer of Justice listed against a druid in Prowl).
+ */
+export function healerUntargetableAt(
+  healer: ICombatUnit,
+  ms: number,
+  combat?: Parameters<typeof buildAuraIntervals>[1],
+  units?: Iterable<ICombatUnit>,
+): boolean {
+  const all = [...(units ?? [])];
+  if (stealthedAt(healer, ms, all)) return true;
+  if (!combat) return false;
+  const s = (ms - combat.startTime) / 1000;
+  return buildAuraIntervals(healer, combat).some(
+    (iv) =>
+      (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
+        SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId)) &&
+      iv.fromS <= s &&
+      s < untargetableEndS(healer, iv, combat.startTime, all),
+  );
+}
+
+/**
+ * From when the healer is in combat: its first direct hostile interaction
+ * with the enemy team — a hit on, or a hit from, an enemy player or an enemy
+ * player's summon (`firstHostileInteractionMs`) — to the end of the round. An
+ * out-of-combat-only control (`OUT_OF_COMBAT_ONLY_CONTROL_IDS`: Sap) is no
+ * exposure threat from then on. User ruling 2026-11-27 (pipeline T305,
+ * option 1, 「首次交手起就算」); own casts and heals before the gate are no
+ * interaction. Infinity when the healer never traded a blow.
+ */
+export function healerInCombatFromMs(
+  healer: ICombatUnit,
+  enemies: readonly Pick<ICombatUnit, "id">[],
+  allUnits?: Iterable<Pick<ICombatUnit, "id" | "ownerId">>,
+): number {
+  const enemyIds = new Set(enemies.map((e) => e.id));
+  const side = new Set<string>(enemyIds);
+  for (const u of allUnits ?? [])
+    if (u.ownerId && enemyIds.has(u.ownerId)) side.add(u.id);
+  return firstHostileInteractionMs(healer, side);
+}
+
 export function analyzeHealerExposureAtBurst(
   burstWindows: readonly IAlignedBurstWindow[],
   enemies: ICombatUnit[],
@@ -420,6 +477,7 @@ export function analyzeHealerExposureAtBurst(
         auraIsImmunityForm(iv.spellId),
       )
     : [];
+  const inCombatFromMs = healerInCombatFromMs(healer, enemies, allUnits);
   for (const window of burstWindows) {
     const windowMs = matchStartMs + window.fromSeconds * 1000;
     // T128: a control the healer's up avoidance aura would stop is no threat
@@ -430,6 +488,9 @@ export function analyzeHealerExposureAtBurst(
       )
     )
       continue;
+
+    // a healer nobody can target is exposed to no listed control (T305)
+    if (healerUntargetableAt(healer, windowMs, combat, allUnits)) continue;
 
     // a dead healer is exposed to nothing (T173, round 14 D18: 95d4affb
     // 6:43, "healer trinket ready … LoS break" 1 s after the healer died in
@@ -527,6 +588,13 @@ export function analyzeHealerExposureAtBurst(
             window.fromSeconds,
             allUnits ?? [healer],
           )
+        )
+          continue;
+        // a control for targets out of combat only (Sap) once the healer
+        // has traded a blow with the enemy team (T305)
+        if (
+          OUT_OF_COMBAT_ONLY_CONTROL_IDS.has(spellId) &&
+          windowMs >= inCombatFromMs
         )
           continue;
         // a stealth-only control (Rake's stun) only with stealth up or a

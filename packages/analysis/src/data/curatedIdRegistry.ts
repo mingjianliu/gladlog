@@ -250,6 +250,7 @@ import {
   HEALER_REACH_SPELLS,
 } from "../utils/spellRange";
 import {
+  OUT_OF_COMBAT_ONLY_CONTROL_IDS,
   STEALTH_ONLY_CONTROL_IDS,
   STEALTH_STATE_AURA_IDS,
 } from "../utils/stealthControl";
@@ -1226,6 +1227,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("STEALTH_STATE_AURA_IDS", "utils/stealthControl.ts", "aura", () =>
     set(STEALTH_STATE_AURA_IDS),
+  ),
+  t("OUT_OF_COMBAT_ONLY_CONTROL_IDS", "utils/stealthControl.ts", "cast", () =>
+    set(OUT_OF_COMBAT_ONLY_CONTROL_IDS),
   ),
   t(
     "ENEMY_UTILITY_EXTRA_IDS",

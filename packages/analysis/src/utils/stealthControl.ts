@@ -47,6 +47,44 @@ export const STEALTH_STATE_AURA_IDS: ReadonlySet<string> = new Set([
   "1244483",
 ]);
 
+/** Controls that land only on a target out of combat: DB2 SpellMisc
+ * Attributes_1 bit 0x100 (only peaceful targets; build 12.1.5.70783) — of
+ * every control with a control aura (`spellMechanicsGenerated` ctrlAura)
+ * only Sap carries it. Pipeline T305, user ruling 2026-11-27 (option 1,
+ * 「首次交手起就算」): a unit is in combat from its first direct hostile
+ * interaction with the other team (`firstHostileInteractionMs`) to the end
+ * of the round. Registered in curatedIdRegistry. */
+export const OUT_OF_COMBAT_ONLY_CONTROL_IDS: ReadonlySet<string> = new Set([
+  "6770", // Sap
+]);
+
+/** When `unit` first hit, or was hit by, a unit of `otherSide` (a player or
+ * its summon: damage rows, misses included — an absorbed or dodged hit is
+ * still a blow). Its own casts and heals are not an interaction (user ruling
+ * 2026-11-27, T305: "首次交手起就算"). Infinity when it never did. */
+export function firstHostileInteractionMs(
+  unit: ICombatUnit,
+  otherSide: ReadonlySet<string>,
+): number {
+  let first = Infinity;
+  const rows: ReadonlyArray<
+    | ReadonlyArray<{
+        timestamp: number;
+        srcUnitId?: string;
+        destUnitId?: string;
+      }>
+    | undefined
+  > = [unit.damageOut, unit.damageIn, unit.missesOut, unit.missesIn];
+  for (const list of rows)
+    for (const r of list ?? []) {
+      if (r.timestamp >= first) continue;
+      const other = r.srcUnitId === unit.id ? r.destUnitId : r.srcUnitId;
+      if (other && other !== unit.id && otherSide.has(other))
+        first = r.timestamp;
+    }
+  return first;
+}
+
 const INCARNATION_ASHAMANE = "102543";
 const SHADOWMELD = "58984";
 
@@ -70,11 +108,12 @@ function stealthAuraUpAt(
   unit: ICombatUnit,
   ms: number,
   units: readonly ICombatUnit[],
+  ids: ReadonlySet<string> = STEALTH_STATE_AURA_IDS,
 ): boolean {
   const open = new Map<string, number>();
   for (const a of unit.auraEvents ?? []) {
     if (a.logLine.timestamp > ms) break;
-    if (!a.spellId || !STEALTH_STATE_AURA_IDS.has(a.spellId)) continue;
+    if (!a.spellId || !ids.has(a.spellId)) continue;
     if (a.destUnitId !== unit.id) continue;
     if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) open.delete(a.spellId);
     else open.set(a.spellId, a.logLine.timestamp);
@@ -114,6 +153,19 @@ function unseenEndBrokenByHit(
   const ended = next?.logLine.event === LogEvent.SPELL_AURA_REMOVED;
   if (ended) return false;
   return stealthImmunityHitMs(unit, from, ms, units) !== undefined;
+}
+
+/** Is `unit` itself stealthed at `ms` — Prowl (both ids) or Shadowmeld up,
+ * over by the holder's first own action (`BROKEN_BY_ACTION_IDS`, the reading
+ * above). The buffs a stealth-only control also comes out under
+ * (Incarnation, Sudden Ambush) hide nobody. Pipeline T305: a stealthed
+ * healer is no target for the controls `[HEALER EXPOSURE]` lists. */
+export function stealthedAt(
+  unit: ICombatUnit,
+  ms: number,
+  units: Iterable<ICombatUnit> = [],
+): boolean {
+  return stealthAuraUpAt(unit, ms, [...units], BROKEN_BY_ACTION_IDS);
 }
 
 function meansInHandAt(

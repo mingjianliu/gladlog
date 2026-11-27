@@ -8,8 +8,9 @@ import {
   formatEnemyCCKitHeader,
   formatHealerCCReceivedForContext,
   formatHealerExposureEntries,
+  healerInCombatFromMs,
 } from '../../src/utils/healerExposureAnalysis';
-import { makeAdvancedAction, makeAuraEvent, makeSpellCastEvent, makeUnit } from './testHelpers';
+import { makeAdvancedAction, makeAuraEvent, makeDamageEvent, makeSpellCastEvent, makeUnit } from './testHelpers';
 
 const MATCH_START = 1_000_000;
 
@@ -931,5 +932,98 @@ describe('healerExposureAnalysis — formatting', () => {
     expect(events[0].avoidanceToolsAvailable).toHaveLength(1);
     expect(events[0].avoidanceToolsAvailable[0].spellName).toBe('Fade');
     expect(events[0].avoidanceToolsAvailable[0].idleForSeconds).toBeCloseTo(5);
+  });
+});
+
+describe('healerExposureAnalysis — the healer must be a target (T305)', () => {
+  // one enemy 5 yd away whose kit (seen on a teammate) is `spellId`; window at 0:06
+  const setup = (spellId: string, spellName: string, healerOver: Record<string, unknown> = {}) => {
+    const healer = makeUnit('h', {
+      advancedActions: [makeAdvancedAction(MATCH_START + 6_000, 0, 0)],
+      ...healerOver,
+    });
+    for (const a of healer.advancedActions) (a as any).advancedActorId = 'h';
+    const enemy = makeUnit('e', {
+      name: 'E1',
+      spec: CombatUnitSpec.Rogue_Subtlety,
+      info: { talents: [], pvpTalents: [] },
+      advancedActions: [makeAdvancedAction(MATCH_START + 6_000, 5, 0)],
+    });
+    for (const a of enemy.advancedActions) (a as any).advancedActorId = 'e';
+    const friendCCSummary: any = { ccInstances: [{ sourceName: 'E1', sourceId: 'e', spellId, spellName }] };
+    const units = [healer, enemy];
+    const combat = { startTime: MATCH_START, endTime: MATCH_START + 60_000, units: { h: healer, e: enemy } } as any;
+    return () =>
+      analyzeHealerExposureAtBurst(
+        [{ fromSeconds: 6 }] as any,
+        [enemy],
+        healer,
+        { trinketUseTimes: [], ccInstances: [] } as any,
+        [friendCCSummary],
+        '1505',
+        MATCH_START,
+        units,
+        combat,
+      ).flatMap((r) => r.threats.map((t) => t.ccSpellName));
+  };
+  const prowl = (ms: number) => makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '5215', MATCH_START + ms, 'h', 'h', 'BUFF');
+
+  it('5376e795 r1 0:02: no control threatens a healer in Prowl', () => {
+    expect(setup('5211', 'Mighty Bash')()).toEqual(['Mighty Bash']);
+    expect(setup('5211', 'Mighty Bash', { auraEvents: [prowl(1_000)] })()).toEqual([]);
+  });
+
+  it('Prowl is over at the healer\'s first own press, or at its logged REMOVED', () => {
+    const pressed = setup('5211', 'Mighty Bash', {
+      auraEvents: [prowl(1_000)],
+      spellCastEvents: [makeSpellCastEvent('774', MATCH_START + 4_000, 'h', 'H', 'h', 'H')],
+    });
+    expect(pressed()).toEqual(['Mighty Bash']);
+    const removed = setup('5211', 'Mighty Bash', {
+      auraEvents: [prowl(1_000), makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, '5215', MATCH_START + 5_000, 'h', 'h', 'BUFF')],
+    });
+    expect(removed()).toEqual(['Mighty Bash']);
+  });
+
+  it('an untargetable aura (Mass Invisibility) up at the window: no threat; removed before it: listed', () => {
+    const mi = (removeMs: number) =>
+      setup('5211', 'Mighty Bash', {
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '414664', MATCH_START + 5_000, 'm', 'h', 'BUFF'),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, '414664', MATCH_START + removeMs, 'm', 'h', 'BUFF'),
+        ],
+      })();
+    expect(mi(9_000)).toEqual([]);
+    expect(mi(5_500)).toEqual(['Mighty Bash']);
+  });
+
+  it('Sap (out-of-combat targets only) is no threat once the healer traded a blow with the enemy team (user ruling 2026-11-27)', () => {
+    const hit = (ms: number, src: string) => ({ ...makeDamageEvent(MATCH_START + ms, 1000, 'h'), srcUnitId: src });
+    // never touched: listed
+    expect(setup('6770', 'Sap')()).toEqual(['Sap']);
+    // hit by the rogue at 0:03: in combat, Sap gone
+    expect(setup('6770', 'Sap', { damageIn: [hit(3_000, 'e')] })()).toEqual([]);
+    // the first blow comes after the window: still listed
+    expect(setup('6770', 'Sap', { damageIn: [hit(8_000, 'e')] })()).toEqual(['Sap']);
+    // its own heal is no interaction
+    expect(
+      setup('6770', 'Sap', { spellCastEvents: [makeSpellCastEvent('774', MATCH_START + 3_000, 'h', 'H', 'h', 'H')] })(),
+    ).toEqual(['Sap']);
+    // a hit from a unit outside the enemy team is none either
+    expect(setup('6770', 'Sap', { damageIn: [hit(3_000, 'x')] })()).toEqual(['Sap']);
+    // the in-combat read leaves other controls alone
+    expect(setup('5211', 'Mighty Bash', { damageIn: [hit(3_000, 'e')] })()).toEqual(['Mighty Bash']);
+  });
+
+  it('healerInCombatFromMs: a hit on or from an enemy or its summon, the earliest; Infinity without one', () => {
+    const healer = makeUnit('h', {
+      damageIn: [{ ...makeDamageEvent(MATCH_START + 7_000, 10, 'h'), srcUnitId: 'e' }],
+      damageOut: [{ ...makeDamageEvent(MATCH_START + 5_000, 10, 'pet'), srcUnitId: 'h' }],
+    });
+    const enemy = { id: 'e' };
+    const pet = { id: 'pet', ownerId: 'e' };
+    expect(healerInCombatFromMs(healer, [enemy], [pet])).toBe(MATCH_START + 5_000);
+    expect(healerInCombatFromMs(healer, [enemy], [])).toBe(MATCH_START + 7_000);
+    expect(healerInCombatFromMs(makeUnit('h'), [enemy], [pet])).toBe(Infinity);
   });
 });
