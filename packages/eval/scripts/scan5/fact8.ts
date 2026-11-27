@@ -20,7 +20,9 @@
  *    of a tracked cooldown goes up with no press of it near, and no line of a
  *    press tag names it for that unit. Kind = `<side>/<spell>`. Log rows only:
  *    a row of the batch that re-states a unit (`RESTATE_BATCH` self rows,
- *    each within `RESTATE_BATCH_GAP_MS` of the one before) is no activation. Kind `unlogged press (dated)` (not
+ *    each within `RESTATE_BATCH_GAP_MS` of the one before) is no activation.
+ *    Nor is a press's own effect under another id that the product files
+ *    under `auraOffensiveOccurrences(…).pressOwnEffects` (T255 / R108). Kind `unlogged press (dated)` (not
  *    in the total): a cooldown whose aura stands for an unlogged press on
  *    the log's date (`AURA_PRESS_BY_ERA`, `auraStandsForPressAt`: Doom Winds
  *    before 12.1.5, fact11 D44 / user ruling 2026-11-05 — our side prints no
@@ -60,7 +62,9 @@ import {
 import { hpReadingMaxHp } from "@gladlog/analysis/src/utils/advancedActions";
 import { SELF_SAVE_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { auraOffensiveOccurrences } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
 
@@ -388,7 +392,17 @@ function auraNoLine(ctx: IRoundCtx): void {
     if (m && PRESS_LINE.test(l))
       timed.push({ t: +m[1]! * 60 + +m[2]!, text: l });
   }
+  const bounds = { startTime: ctx.start, endTime: roundEndMs(ctx.legacy) };
   for (const u of ctx.players) {
+    // the product's own selection of a press's own effect under another id,
+    // gone up while that press's aura ran (T255 / R108: Kingsbane's stacking
+    // 394095 inside the 385627 press) -- the press's, no activation
+    let ownEffects: { auraId: string; startMs: number }[] = [];
+    try {
+      ownEffects = auraOffensiveOccurrences(u, bounds).pressOwnEffects ?? [];
+    } catch {
+      ownEffects = [];
+    }
     const self = ((u.auraEvents ?? []) as any[]).filter(
       (a) =>
         ev(a) === APPLIED &&
@@ -437,6 +451,12 @@ function auraNoLine(ctx: IRoundCtx): void {
       // a REMOVED then APPLIED of one source in one instant is the same run,
       // extended (Dragonrage by Animosity)
       if (continuesRemovedRun(auraRows, a)) continue;
+      if (
+        ownEffects.some(
+          (o) => o.auraId === a.spellId && Math.abs(o.startMs - ms) <= 1,
+        )
+      )
+        continue;
       const buttons = new Set([
         cast,
         a.spellId,

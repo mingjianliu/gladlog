@@ -3720,3 +3720,40 @@ describe("t283 deferredTickSent / deferralRowsSent (user ruling 2026-11-26)", ()
     expect(of(scan(run, players, []), "deferredTickSent")).toHaveLength(1);
   });
 });
+
+describe("auraActivationNoLine: a press's own effect under another id (T255 / R108, BW-6)", () => {
+  // Kingsbane 385627 pressed at 0:40, its own buff on the rogue for 14 s, the
+  // stacking buff 394095 up at 0:46 -- outside the check's 3 s press window
+  const self = (event: string, ms: number, spellId: string) =>
+    rowOf(event, ms, {
+      spellId,
+      spellName: "Kingsbane",
+      srcUnitId: "Rogue",
+      srcUnitName: "Rogue",
+      destUnitId: "Rogue",
+      destUnitName: "Rogue",
+      auraType: "BUFF",
+    });
+  const rogue = (ownTo: number) =>
+    unit("Rogue", "2", 0, {
+      spec: CombatUnitSpec.Rogue_Assassination,
+      spellCastEvents: [cast(40_200, "Rogue", "385627", "Kingsbane", "X")],
+      auraEvents: [
+        self(LogEvent.SPELL_AURA_APPLIED, 40_200, "385627"),
+        self(LogEvent.SPELL_AURA_REMOVED, ownTo, "385627"),
+        self(LogEvent.SPELL_AURA_APPLIED, 46_000, "394095"),
+        self(LogEvent.SPELL_AURA_REMOVED, 60_000, "394095"),
+      ].sort((a, b) => a.timestamp - b.timestamp),
+    });
+  const viol = (ownTo: number) =>
+    of(
+      scan(runFact8, [unit("Me", "1", 0), rogue(ownTo)], ["0:40  [STATE] x"]),
+      "auraActivationNoLine",
+    );
+  it("inside the press's own run it is the press's: no activation", () => {
+    expect(viol(54_200)).toEqual([]);
+  });
+  it("after the press's run ended it is an activation, still caught", () => {
+    expect(viol(45_000)).toHaveLength(1);
+  });
+});
