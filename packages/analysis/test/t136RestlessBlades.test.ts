@@ -99,7 +99,8 @@ describe("Supercharger — the point in hand (codex 85-tk-CD-T136-1 #2 #3)", () 
       spellCastEvents: [cast(AR, 10), cast(BTE, 11, 7), cast(BTE, 12, 6)],
       auraEvents: [],
     };
-    expect(seconds(u, holds("470347", "470668"))).toEqual([10, 6]);
+    // 7 + 3 supercharged points, then the stated 6, at R119's 0.8 s a point
+    expect(seconds(u, holds("470347", "470668"))).toEqual([8, 4.8]);
   });
 });
 
