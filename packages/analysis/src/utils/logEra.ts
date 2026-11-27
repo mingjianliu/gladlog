@@ -138,6 +138,13 @@ export interface ILogDated<T> {
    * measurement); the hotfix cutovers leave it unset and keep the reading
    * codex 45-FT-101 asked for. */
   zoneBandTakes?: "before" | "since";
+  /** A change that went live region by region: `cutoverEpochMs` is the
+   * last instant a log is known to carry the old value and this the first
+   * it is known to carry the new one in every region. A timestamp between
+   * them is on neither side (`logDatedInRolloutAt`): the reader says the
+   * value is unsettled instead of picking one. `logDatedAt` still answers
+   * with the side it would give without it. */
+  rolloutEndEpochMs?: number;
 }
 /** A number the game changed at a dated cutover (`ILogDated`). */
 export type ILogDatedNumber = ILogDated<number>;
@@ -210,6 +217,40 @@ export function logDatedAt<T>(dated: ILogDated<T>, at: LogInstant): T {
     return dated.before;
   if (logIsFrom(logEpochMs, dated.cutoverEpochMs)) return dated.since;
   return band();
+}
+
+/**
+ * Is a log timestamp inside a dated change's regional rollout
+ * (`ILogDated.rolloutEndEpochMs`) — neither the old value nor the new one
+ * certain? False for a change without one.
+ *
+ * A stated instant is inside from the cutover to
+ * `STATED_ZONE_UNCERTAINTY_MS` past the rollout's end (a fractional-offset
+ * line states its instant that much late); one before the cutover is before
+ * it, as in `logDatedAt`. A bare timestamp is inside unless it is before the
+ * cutover in every zone (`LOG_ZONE_UNCERTAINTY_MS` earlier) or at or after
+ * the rollout's end in every zone. A timestamp that is not a number is not
+ * a date and is inside.
+ */
+export function logDatedInRolloutAt<T>(
+  dated: ILogDated<T>,
+  at: LogInstant,
+): boolean {
+  const end = dated.rolloutEndEpochMs;
+  if (end === undefined) return false;
+  if (typeof at === "object" && at !== null) {
+    if (!Number.isFinite(at.statedMs)) return true;
+    return (
+      at.statedMs >= dated.cutoverEpochMs &&
+      at.statedMs < end + STATED_ZONE_UNCERTAINTY_MS
+    );
+  }
+  const logEpochMs: number = at;
+  if (!Number.isFinite(logEpochMs)) return true;
+  return (
+    logIsFrom(logEpochMs, dated.cutoverEpochMs - LOG_ZONE_UNCERTAINTY_MS) &&
+    !logIsFrom(logEpochMs, end)
+  );
 }
 
 /** `logDatedAt` of a dated number. */

@@ -33,6 +33,7 @@ import type { LogInstant } from "../utils/logEra";
 import { logInstantOf } from "../utils/logEra";
 import { UNDATED_LOG_INSTANT } from "../utils/logEra";
 import { logDatedNumberAt } from "../utils/logEra";
+import { logDatedInRolloutAt } from "../utils/logEra";
 import { specPassiveOwnership } from "../utils/talentModifiers";
 import { talentModifierOwnershipOf } from "../utils/talentOwnership";
 import { unitLogInstant } from "../utils/talents";
@@ -164,9 +165,15 @@ function applyTalentModifiers(
         ? specPassiveOwnership(m.specIds, ctx.caster.spec)
         : talentModifierOwnershipOf(ctx.caster, m.talentSpellId);
     if (own === "no") continue;
-    const certain = m.validation === "promoted" && own === "yes" && !allyCopy;
+    const at = m.datedModPct ? mitigationLogMs(ctx) : UNDATED_LOG_INSTANT;
+    // a log inside a regional hotfix's rollout is on neither side (T296):
+    // the modifier is then as unsettled as an unvalidated one
+    const rollout =
+      m.datedModPct !== undefined && logDatedInRolloutAt(m.datedModPct, at);
+    const certain =
+      m.validation === "promoted" && own === "yes" && !allyCopy && !rollout;
     const modPct = m.datedModPct
-      ? logDatedNumberAt(m.datedModPct, mitigationLogMs(ctx))
+      ? logDatedNumberAt(m.datedModPct, at)
       : m.modPct;
     if (!certain)
       unresolved.push(
@@ -177,7 +184,9 @@ function applyTalentModifiers(
               ? "caster unknown"
               : own !== "yes"
                 ? "ownership unknown"
-                : "ally-carried copy"
+                : allyCopy
+                  ? "ally-carried copy"
+                  : "hotfix rollout window"
         }`,
       );
     if (m.ownEffectSlot) {

@@ -32,6 +32,36 @@ type TalentMitigationValidation = "promoted" | "unvalidated";
  */
 export const HOTFIX_2026_08_25_EPOCH_MS = Date.UTC(2026, 7, 25, 15, 0, 0);
 
+/**
+ * The 2026-09-01 PvP hotfix to Feral's Survival Instincts (Blizzard, "Hotfixes:
+ * September 1, 2026", section "September 1, 2026" > Player versus Player >
+ * Druid > Feral: "Survival Instincts reduces damage taken by 40% in PvP
+ * combat (was 50%)." — server-side, not in DB2: build 12.1.5.70391 still
+ * has 50322 at −50 and Feral's PvP aura 1256992 reaches no Survival
+ * Instincts). It went live region by region; read off Feral Oakskin
+ * holders' pass-through (codex 85-tk-L3-T247-1): US 0.400 at 13:40 UTC and
+ * 0.500 at 16:13 UTC on 09-01, EU still 0.406 at 20:39 UTC on 09-01 and
+ * 0.500 at 12:00 UTC on 09-02. So a log before 13:40 is before it, one from
+ * 09-02 12:00 after it, and one between is neither (`rolloutEndEpochMs`):
+ * user ruling via the coordinator, T296.
+ */
+export const HOTFIX_2026_09_01_FERAL_SI_FROM_EPOCH_MS = Date.UTC(
+  2026,
+  8,
+  1,
+  13,
+  40,
+  0,
+);
+export const HOTFIX_2026_09_01_FERAL_SI_UNTIL_EPOCH_MS = Date.UTC(
+  2026,
+  8,
+  2,
+  12,
+  0,
+  0,
+);
+
 interface ITalentMitigationModifier {
   auraSpellId: string;
   talentSpellId: string;
@@ -210,13 +240,38 @@ export const TALENT_MITIGATION_MODIFIERS: readonly ITalentMitigationModifier[] =
         "Astral Shift + Astral Bulwark: holders 0.400 (0.398–0.409), 34 units, non-holders 0.600 (171), expected 0.40; S2 archive every 30, run 2 2026-09-13",
     },
     {
+      // Oakskin −10 on Survival Instincts' reduction (DB2 449191 effect #0,
+      // aura 107 op 3, class mask [0,262144,128,0] reaching 50322 / 61336:
+      // talentEffectInventoryGenerated row 1148134). Demoted 2026-10-30 when
+      // the September and later logs read 0.50 for holders; that was Feral's
+      // own 50 → 40 hotfix (next row), not the talent.
       auraSpellId: "61336",
       talentSpellId: "449191",
       schoolMask: 127,
       modPct: 10,
-      validation: "unvalidated",
+      validation: "promoted",
       evidence:
-        "Survival Instincts + Oakskin: holders 0.401 (0.400–0.405), 103 units / 80 players, expected 0.40; new-season archive every 10 (1,814 files), talent impact audit 2026-09-26; Feral alone 0.400 (24 units, 2026-10-27, same archive). DEMOTED 2026-10-30 (fact7 D39 / D57): DB2 and the tooltip still say -10 on 50322 (build 12.1.5.70575, op 3, no hotfix row), but the 2026-10-29 logs measure 0.50, not 0.40: holders 0.500 (0.495–0.548), 5 units / 2 players, every unit a Feral holder, same scan on the 15 fact7 logs; per hit, same form, 0.376 / 0.743 in Bear, 0.383 / 0.767 in Cat, with Barkskin + Oakskin on the same druids still 0.70 (0.537 / 0.767). The 12.1.0 archive and the 12.1.5 logs disagree and no mechanism is known yet, so no claim rests on the extra 10 points. By date, Feral holders (`mitigationTalentScan --split-spec`, 2026-10-31): Aug 13–23 0.400 (24 units / 21 players), Sep 0.500 (16 / 8), Oct 1–9 0.514 (15 / 11), Oct 10–19 0.509 (25 / 11), Oct 20–25 0.497 (5 / 4); Barkskin + Oakskin 0.70 in every slice. The cutover falls after Aug 23 with no DB2 row: August logs print 50 where they measured 60.",
+        "Survival Instincts + Oakskin, Feral holders by date (`mitigationTalentScan --split-spec`, 2026-10-31): Aug 13–23 0.400 (24 units / 21 players) = 1 − (50 + 10) %, Sep 0.500 (16 / 8), Oct 1–9 0.514 (15 / 11), Oct 10–19 0.509 (25 / 11), Oct 20–25 0.497 (5 / 4) = 1 − (40 + 10) % after the 2026-09-01 hotfix to Feral's base (next row); Barkskin + Oakskin 0.70 in every slice. Earlier pooled: holders 0.401 (0.400–0.405), 103 units / 80 players, new-season archive every 10 (1,814 files), talent impact audit 2026-09-26. Per hit after the hotfix (fact7, 2026-10-29): 0.376 / 0.743 in Bear, 0.383 / 0.767 in Cat. T296 count (2026-11-26): every self-applied 61336 of the 605 (54) and the 12.1.5 set (47) is a Feral Oakskin holder; Guardian 0 applications (unmeasured: the DB2 row is the only leg)",
+    },
+    {
+      // T296: the 2026-09-01 PvP hotfix (HOTFIX_2026_09_01_FERAL_SI_*), Feral
+      // only — server-side, so no DB2 row; carried on Feral's PvP aura
+      // 1256992 (the Restoration Barkskin precedent: 1256995) so it reaches
+      // Feral alone. Before it 0, from it −10; inside the rollout unsettled.
+      auraSpellId: "61336",
+      talentSpellId: "1256992",
+      specIds: ["103"],
+      schoolMask: 127,
+      modPct: -10,
+      datedModPct: {
+        cutoverEpochMs: HOTFIX_2026_09_01_FERAL_SI_FROM_EPOCH_MS,
+        before: 0,
+        since: -10,
+        rolloutEndEpochMs: HOTFIX_2026_09_01_FERAL_SI_UNTIL_EPOCH_MS,
+      },
+      validation: "promoted",
+      evidence:
+        'Feral Survival Instincts 50 → 40 % in PvP (Blizzard "Hotfixes: September 1, 2026", section September 1, 2026 > Player versus Player > Druid > Feral). Feral Oakskin holders (base + Oakskin): Aug 13–23 0.400 (24 units / 21 players), Sep–Oct 0.497–0.514 (61 units); rollout per region from codex 85-tk-L3-T247-1: US 0.400 at 09-01 13:40 UTC / 0.500 at 16:13, EU 0.406 at 09-01 20:39 / 0.500 at 09-02 12:00. T296 count (log-stated UTC instants, 2026-11-26): the 605 54 applications all before 09-01 13:40, the 12.1.5 set 47 all from 09-02 12:00, 0 inside the rollout',
     },
     {
       auraSpellId: "186265",
