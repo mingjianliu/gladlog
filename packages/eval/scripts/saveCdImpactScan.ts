@@ -36,8 +36,10 @@
  *
  * Shared predicates: target selection is `lowestFriendlyGridHp` (the
  * [CD PRIOR] engine's, i.e. the [STATE] tick's sampler), the "somebody
- * needed it" door is `CD_TRIGGER_NEEDED_HP_PCT`, mitigation % is the
- * official `abilityProfile`.
+ * needed it" door is `CD_TRIGGER_NEEDED_HP_PCT`; a wall counts only where
+ * and while the product's event for that press covered the unit
+ * (`pressWallSpansMs`), at that event's own price (the talent-aware wall
+ * price; the official `abilityProfile` % when the event carries none).
  */
 import { ensureAnalysisData, heroBuildGroupOf, isHealerSpec, specToString } from "@gladlog/analysis";
 import {
