@@ -40,6 +40,8 @@ function round(
     effectHeals?: Array<[string, number, string]>;
     /** a spell id with one heal row on the healer itself */
     selfHeal?: string;
+    /** absorb rows of the healer's own shields: [shield id, second] */
+    absorbsOut?: Array<[string, number]>;
     rawStreams?: Parameters<
       typeof noHealStretchesBeforeFirstDeath
     >[0]["rawStreams"];
@@ -91,6 +93,18 @@ function round(
     auraEvents: opts.healerAuras ?? [],
     advancedActions: positions(0),
   });
+  // makeUnit leaves absorbsOut empty
+  (owner as { absorbsOut: unknown[] }).absorbsOut = (opts.absorbsOut ?? []).map(
+    ([id, sec]) => ({
+      timestamp: at(sec),
+      absorbedAmount: 1000,
+      spellId: id,
+      spellName: "",
+      srcUnitId: "healer",
+      destUnitId: "healer",
+      logLine: { event: "SPELL_ABSORBED", timestamp: at(sec), parameters: [] },
+    }),
+  );
   const mate = makeUnit("mate", {
     name: "Mate",
     advancedActions: positions(10, opts.mateFar, opts.flatHp),
@@ -241,6 +255,17 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
       ],
     });
     expect(out[0]!.pressed).toEqual(["Moonfire", "Cyclone", "Moonfire"]);
+  });
+
+  it("T303:Fortifying Brew 的延后吸收行不让这次按键变成治疗按键", () => {
+    const out = round({
+      otherPresses: [["115203", 24, "healer"]],
+      absorbsOut: [["120954", 24.5]],
+    });
+    expect(out.map((s) => [s.fromMs - T0, s.toMs - T0])).toEqual([
+      [21_000, 28_000],
+    ]);
+    expect(out[0]!.pressed).toEqual(["Fortifying Brew"]);
   });
 
   it("一次按键写两行(给队友和自己各一行)只算一次(codex 80-PIPE-49-B49-v1-T88)", () => {

@@ -88,6 +88,7 @@
  *    100 shares on 20 rounds wrong, the product none.
  *    Counted: every `[ENEMY DEF]` line with a `| during it:`.
  */
+import { stackedDefensiveKeyOf } from "@gladlog/analysis/src/analysis/stackedDefensives";
 import {
   resolveMitigation,
   strongestComponentPct,
@@ -114,8 +115,10 @@ import {
   immunityStopsSpellSchool,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  DEFERRAL_ROW_ONLY_SHIELD_IDS,
   DEFERRAL_SHIELD_DAMAGE_IDS,
   isAttackerSideAbsorb,
+  isDeferralWall,
   isRedistributionRow,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import { withoutDeferralTag } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
@@ -983,7 +986,11 @@ function stackedWallPrice(ctx: IRoundCtx): void {
       (!laterFrom || a.srcUnitId === laterFrom.id);
     const carrierAura = ((unit.auraEvents ?? []) as any[]).find(ofLater);
     if (!carrierAura) continue;
-    const res = resolveMitigation(String(carrierAura.spellId), {
+    // the product's key (`stackedDefensiveKeyOf`: Fortifying Brew runs as
+    // 120954, the table holds 115203 — keyed on the aura the line went
+    // unchecked, T303 review)
+    const auraId = String(carrierAura.spellId);
+    const res = resolveMitigation(stackedDefensiveKeyOf(auraId) ?? auraId, {
       carrierIsCaster: carrierAura.srcUnitId === unit.id,
       caster: ctx.units.find((u) => u.id === carrierAura.srcUnitId),
     });
@@ -991,7 +998,21 @@ function stackedWallPrice(ctx: IRoundCtx): void {
       ? strongestComponentPct(res, { includeImmunity: true })
       : undefined;
     if (!pct || pct.pctMin <= 0 || pct.pctMin >= 100) continue;
-    if (DEFERRAL_SHIELDS.has(String(carrierAura.spellId))) continue;
+    if (isDeferralWall(auraId)) continue;
+    // a priced wall's own held part is in its base, as the product reads it
+    // (`DEFERRAL_ROW_ONLY_SHIELD_IDS`)
+    const ownHeld = (a: number, z: number) =>
+      DEFERRAL_ROW_ONLY_SHIELD_IDS.has(auraId)
+        ? ((unit.absorbsIn ?? []) as any[])
+            .filter(
+              (r) =>
+                String(r.spellId) === auraId &&
+                tsOf(r) >= a &&
+                tsOf(r) <= z &&
+                (!laterFrom || r.srcUnitId === laterFrom.id),
+            )
+            .reduce((n, r) => n + (r.absorbedAmount ?? 0), 0)
+        : 0;
     const b = pct.pctMin / 100;
     const auras = ((unit.auraEvents ?? []) as any[]).filter(
       (a) => a.spellId === carrierAura.spellId && ofLater(a),
@@ -1010,7 +1031,10 @@ function stackedWallPrice(ctx: IRoundCtx): void {
       ),
     );
     const priceTo = (to: number) => {
-      const dmg = landedOn(unit, fromMs, to) + absorbedOn(unit, fromMs, to);
+      const dmg =
+        landedOn(unit, fromMs, to) +
+        absorbedOn(unit, fromMs, to) +
+        ownHeld(fromMs, to);
       return { dmg, pct: ((dmg * b) / (1 - b) / maxHp) * 100 };
     };
     const { dmg, pct: truth } = priceTo(hi);

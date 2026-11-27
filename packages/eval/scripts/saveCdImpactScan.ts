@@ -41,7 +41,12 @@
  * (`pressWallSpansMs`), at that event's own price (the talent-aware wall
  * price; the official `abilityProfile` % when the event carries none).
  */
-import { ensureAnalysisData, heroBuildGroupOf, isHealerSpec, specToString } from "@gladlog/analysis";
+import {
+  ensureAnalysisData,
+  heroBuildGroupOf,
+  isHealerSpec,
+  specToString,
+} from "@gladlog/analysis";
 import {
   CD_TRIGGER_NEEDED_HP_PCT,
   lowestFriendlyGridHp,
@@ -61,6 +66,7 @@ import {
   ownWallSpanS,
   saveAuraIntervals,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
 import { GladLogParser } from "@gladlog/parser";
 import {
   CombatUnitReaction,
@@ -69,7 +75,13 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import { appendFileSync, closeSync, openSync, readFileSync, readSync } from "fs";
+import {
+  appendFileSync,
+  closeSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from "fs";
 import { basename } from "path";
 import { gunzipSync } from "zlib";
 
@@ -100,7 +112,14 @@ interface Row {
    * talent-enhancement split (report `talents`): which talents shift Δ */
   talents: number[];
   heroTree: string;
-  press: { protectionPct: number; healPct: number; absorbPct: number; preventedPct: number; latencyS: number | null; died10: boolean };
+  press: {
+    protectionPct: number;
+    healPct: number;
+    absorbPct: number;
+    preventedPct: number;
+    latencyS: number | null;
+    died10: boolean;
+  };
   control: { protectionPct: number; died10: number; n: number } | null;
 }
 
@@ -139,12 +158,19 @@ function protectionIn(
     if (e.timestamp < fromMs || e.timestamp > toMs) continue;
     const amt = Math.max(0, e.effectiveAmount ?? e.amount ?? 0);
     heal += amt;
-    if (amt > 0 && (firstMs === null || e.timestamp < firstMs)) firstMs = e.timestamp;
+    if (amt > 0 && (firstMs === null || e.timestamp < firstMs))
+      firstMs = e.timestamp;
   }
   for (const e of target.absorbsIn ?? []) {
     if (e.timestamp < fromMs || e.timestamp > toMs) continue;
+    // a deferral shield only held the damage back (T303 review)
+    if (isDeferralAbsorb(e)) continue;
     absorb += Math.max(0, e.absorbedAmount ?? 0);
-    if ((e.absorbedAmount ?? 0) > 0 && (firstMs === null || e.timestamp < firstMs)) firstMs = e.timestamp;
+    if (
+      (e.absorbedAmount ?? 0) > 0 &&
+      (firstMs === null || e.timestamp < firstMs)
+    )
+      firstMs = e.timestamp;
   }
   for (const e of target.damageIn ?? []) {
     if (e.timestamp < fromMs || e.timestamp > toMs) continue;
@@ -247,17 +273,24 @@ function pressWallSpansMs(
 }
 
 function diedWithin(unit: any, fromMs: number, toMs: number): boolean {
-  return (unit.deathRecords ?? []).some((d: any) => d.timestamp > fromMs && d.timestamp <= toMs);
+  return (unit.deathRecords ?? []).some(
+    (d: any) => d.timestamp > fromMs && d.timestamp <= toMs,
+  );
 }
 
 function scan(): void {
   const manifest = flag("--manifest");
   const out = flag("--out");
   if (!manifest || !out) {
-    console.error("usage: scan --manifest <file> --out <rows.jsonl> [--every N] [--offset N] [--limit N]");
+    console.error(
+      "usage: scan --manifest <file> --out <rows.jsonl> [--every N] [--offset N] [--limit N]",
+    );
     process.exit(1);
   }
-  let files = readFileSync(manifest, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+  let files = readFileSync(manifest, "utf8")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
   const every = num("--every", 1);
   const offset = num("--offset", 0);
   const limit = num("--limit", 0);
@@ -298,19 +331,33 @@ function scan(): void {
       const units: any[] = Object.values(c.units ?? {});
       for (const h of units) {
         if (!h.info || !isHealerSpec(h.spec)) continue;
-        if (h.reaction !== CombatUnitReaction.Friendly && h.reaction !== CombatUnitReaction.Hostile) continue;
+        if (
+          h.reaction !== CombatUnitReaction.Friendly &&
+          h.reaction !== CombatUnitReaction.Hostile
+        )
+          continue;
         const spec = specToString(h.spec);
         const cands = candidatesOf(spec);
         if (cands.size === 0) continue;
-        const friends = units.filter((u) => u.info && u.reaction === h.reaction);
+        const friends = units.filter(
+          (u) => u.info && u.reaction === h.reaction,
+        );
         const presses = (h.spellCastEvents ?? [])
-          .filter((e: any) => e.logLine?.event === LogEvent.SPELL_CAST_SUCCESS && e.spellId && cands.has(e.spellId))
+          .filter(
+            (e: any) =>
+              e.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
+              e.spellId &&
+              cands.has(e.spellId),
+          )
           .sort((a: any, b: any) => a.timestamp - b.timestamp);
         if (presses.length === 0) continue;
-        const pressSecs = presses.map((e: any) => (e.timestamp - startMs) / 1000);
+        const pressSecs = presses.map(
+          (e: any) => (e.timestamp - startMs) / 1000,
+        );
         // lowest-friendly series once per healer (friends differ by side)
         const series: Array<{ hpPct: number; unit: any } | null> = [];
-        for (let s = 0; s <= lastSec; s++) series.push(lowestFriendlyGridHp(friends, startMs, s));
+        for (let s = 0; s <= lastSec; s++)
+          series.push(lowestFriendlyGridHp(friends, startMs, s));
         for (const e of presses) {
           const t = e.timestamp;
           const sec = Math.floor((t - startMs) / 1000);
@@ -347,17 +394,30 @@ function scan(): void {
           const latencyS = wallS === null ? firstS : firstS === null ? wallS : Math.min(wallS, firstS);
           // controls: same healer, lowest friendly within ±5 pp, no candidate press within ±5 s, ≥10 s from this press
           const ctrl: Array<{ protectionPct: number; died10: boolean }> = [];
-          const order = [...Array(lastSec + 1).keys()].sort((a, b) => Math.abs(a - sec) - Math.abs(b - sec));
+          const order = [...Array(lastSec + 1).keys()].sort(
+            (a, b) => Math.abs(a - sec) - Math.abs(b - sec),
+          );
           for (const s of order) {
             if (ctrl.length >= CONTROLS_PER_PRESS) break;
             if (Math.abs(s - sec) < 10) continue;
             const l = series[s];
             if (!l || Math.abs(l.hpPct - low.hpPct) > CONTROL_HP_TOL) continue;
-            if (pressSecs.some((ps: number) => Math.abs(ps - s) <= CONTROL_QUIET_S)) continue;
+            if (
+              pressSecs.some(
+                (ps: number) => Math.abs(ps - s) <= CONTROL_QUIET_S,
+              )
+            )
+              continue;
             const tm = startMs + s * 1000;
             const mh = maxHpAt(l.unit, tm);
             if (!mh) continue;
-            const cw = protectionIn(h, l.unit, tm, tm + IMPACT_WINDOW_MS, undefined);
+            const cw = protectionIn(
+              h,
+              l.unit,
+              tm,
+              tm + IMPACT_WINDOW_MS,
+              undefined,
+            );
             ctrl.push({
               protectionPct: (100 * (cw.heal + cw.absorb)) / mh,
               died10: diedWithin(l.unit, tm, tm + OUTCOME_WINDOW_MS),
@@ -370,7 +430,9 @@ function scan(): void {
             spellName: getEnglishSpellName(e.spellId, e.spellName),
             hp0: low.hpPct,
             targetIsSelf: target.id === h.id,
-            talents: (h.info?.talents ?? []).filter(Boolean).map((t: any) => t.id2),
+            talents: (h.info?.talents ?? [])
+              .filter(Boolean)
+              .map((t: any) => t.id2),
             heroTree: heroBuildGroupOf(h.info?.talents),
             press: {
               protectionPct: (100 * (w.heal + w.absorb + w.prevented)) / maxHp,
@@ -382,7 +444,8 @@ function scan(): void {
             },
             control: ctrl.length
               ? {
-                  protectionPct: ctrl.reduce((a, x) => a + x.protectionPct, 0) / ctrl.length,
+                  protectionPct:
+                    ctrl.reduce((a, x) => a + x.protectionPct, 0) / ctrl.length,
                   died10: ctrl.filter((x) => x.died10).length / ctrl.length,
                   n: ctrl.length,
                 }
@@ -394,7 +457,8 @@ function scan(): void {
       }
     }
     if (lines.length) appendFileSync(out, lines.join("\n") + "\n");
-    if (scanned % 200 === 0) console.error(`scanned ${scanned} files, ${rows} presses`);
+    if (scanned % 200 === 0)
+      console.error(`scanned ${scanned} files, ${rows} presses`);
   }
   console.error(
     `done: ${scanned} files, ${rows} presses → ${out}; mitigation presses with no product wall event: ${noWallEvent}`,
@@ -403,7 +467,10 @@ function scan(): void {
 
 /** Stream the rows file: the full-archive run is 860k rows / >512 MB, past
  * Node's single-string limit, so `readFileSync` cannot be used here. */
-function readRowsSync(inPath: string, keep: (r: Row) => boolean = () => true): Row[] {
+function readRowsSync(
+  inPath: string,
+  keep: (r: Row) => boolean = () => true,
+): Row[] {
   const rows: Row[] = [];
   const fd = openSync(inPath, "r");
   const buf = Buffer.alloc(1 << 24);
@@ -457,9 +524,13 @@ function report(): void {
     const k = `${r.spec}|${r.spellName} (${r.spellId})`;
     (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
   }
-  console.log(`presses ${rows.length} (lowest friendly < ${CD_TRIGGER_NEEDED_HP_PCT}% at the press)`);
+  console.log(
+    `presses ${rows.length} (lowest friendly < ${CD_TRIGGER_NEEDED_HP_PCT}% at the press)`,
+  );
   console.log("");
-  console.log("| spec | spell | n | hp0 p50 | protection 5s p50 (% max HP) | of which heal / absorb / prevented | control 5s p50 | Δ (press − control) | latency p50 s | died ≤10s press | died ≤10s control |");
+  console.log(
+    "| spec | spell | n | hp0 p50 | protection 5s p50 (% max HP) | of which heal / absorb / prevented | control 5s p50 | Δ (press − control) | latency p50 s | died ≤10s press | died ≤10s control |",
+  );
   console.log("|---|---|---|---|---|---|---|---|---|---|---|");
   const keys = [...groups.keys()].sort((a, b) => {
     const sa = a.split("|")[0]!;
@@ -476,10 +547,16 @@ function report(): void {
     const abs = median(g.map((r) => r.press.absorbPct));
     const prev = median(g.map((r) => r.press.preventedPct));
     const withCtrl = g.filter((r) => r.control);
-    const ctrl = withCtrl.length ? median(withCtrl.map((r) => r.control!.protectionPct)) : NaN;
-    const lat = g.filter((r) => r.press.latencyS !== null).map((r) => r.press.latencyS as number);
+    const ctrl = withCtrl.length
+      ? median(withCtrl.map((r) => r.control!.protectionPct))
+      : NaN;
+    const lat = g
+      .filter((r) => r.press.latencyS !== null)
+      .map((r) => r.press.latencyS as number);
     const died = g.filter((r) => r.press.died10).length / g.length;
-    const diedC = withCtrl.length ? withCtrl.reduce((a, r) => a + r.control!.died10, 0) / withCtrl.length : NaN;
+    const diedC = withCtrl.length
+      ? withCtrl.reduce((a, r) => a + r.control!.died10, 0) / withCtrl.length
+      : NaN;
     const f = (x: number, d = 1) => (Number.isNaN(x) ? "—" : x.toFixed(d));
     console.log(
       `| ${spec} | ${spell} | ${g.length} | ${f(median(g.map((r) => r.hp0)), 0)} | ${f(prot)} | ${f(heal)} / ${f(abs)} / ${f(prev)} | ${f(ctrl)} | ${f(prot - ctrl)} | ${lat.length ? f(median(lat)) : "—"} (${lat.length}/${g.length} landed) | ${f(100 * died)}% | ${f(100 * diedC)}% |`,
@@ -492,9 +569,16 @@ function report(): void {
 function talentEntryNames(): Map<number, string> {
   const out = new Map<number, string>();
   for (const tree of TALENT_ID_MAP as any[])
-    for (const bucket of ["classNodes", "specNodes", "heroNodes", "subTreeNodes"])
+    for (const bucket of [
+      "classNodes",
+      "specNodes",
+      "heroNodes",
+      "subTreeNodes",
+    ])
       for (const node of tree[bucket] ?? [])
-        for (const e of node.entries ?? []) if (e?.id) out.set(e.id, `${e.name}${e.spellId ? ` [${e.spellId}]` : ""}`);
+        for (const e of node.entries ?? [])
+          if (e?.id)
+            out.set(e.id, `${e.name}${e.spellId ? ` [${e.spellId}]` : ""}`);
   return out;
 }
 
@@ -517,36 +601,64 @@ function talents(): void {
   }
   const delta = (g: Row[]): number => {
     const withCtrl = g.filter((r) => r.control);
-    return median(g.map((r) => r.press.protectionPct)) - median(withCtrl.map((r) => r.control!.protectionPct));
+    return (
+      median(g.map((r) => r.press.protectionPct)) -
+      median(withCtrl.map((r) => r.control!.protectionPct))
+    );
   };
   const names = talentEntryNames();
   console.log(`presses with talent data: ${rows.length}`);
   console.log("");
-  console.log("| spec | spell | n | Δ all | talent entry (id2) | n with / without | Δ with | Δ without | shift |");
+  console.log(
+    "| spec | spell | n | Δ all | talent entry (id2) | n with / without | Δ with | Δ without | shift |",
+  );
   console.log("|---|---|---|---|---|---|---|---|---|");
-  for (const [k, g] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length)) {
+  for (const [k, g] of [...groups.entries()].sort(
+    (a, b) => b[1].length - a[1].length,
+  )) {
     if (g.length < 2 * minN) continue;
     const [spec, spell] = k.split("|");
     const all = delta(g);
     const ids = new Map<number, number>();
-    for (const r of g) for (const t of new Set(r.talents)) ids.set(t, (ids.get(t) ?? 0) + 1);
-    const shifts: Array<{ id: number; nWith: number; nWithout: number; dWith: number; dWithout: number }> = [];
+    for (const r of g)
+      for (const t of new Set(r.talents)) ids.set(t, (ids.get(t) ?? 0) + 1);
+    const shifts: Array<{
+      id: number;
+      nWith: number;
+      nWithout: number;
+      dWith: number;
+      dWithout: number;
+    }> = [];
     for (const [id, nWith] of ids) {
       const nWithout = g.length - nWith;
       if (nWith < minN || nWithout < minN) continue;
       const w = g.filter((r) => r.talents.includes(id));
       const wo = g.filter((r) => !r.talents.includes(id));
-      shifts.push({ id, nWith, nWithout, dWith: delta(w), dWithout: delta(wo) });
+      shifts.push({
+        id,
+        nWith,
+        nWithout,
+        dWith: delta(w),
+        dWithout: delta(wo),
+      });
     }
-    shifts.sort((a, b) => Math.abs(b.dWith - b.dWithout) - Math.abs(a.dWith - a.dWithout));
+    shifts.sort(
+      (a, b) => Math.abs(b.dWith - b.dWithout) - Math.abs(a.dWith - a.dWithout),
+    );
     // hero tree split as well (the study's own axis)
     const trees = new Map<string, Row[]>();
-    for (const r of g) (trees.get(r.heroTree) ?? trees.set(r.heroTree, []).get(r.heroTree)!).push(r);
+    for (const r of g)
+      (
+        trees.get(r.heroTree) ?? trees.set(r.heroTree, []).get(r.heroTree)!
+      ).push(r);
     const treeNote = [...trees.entries()]
       .filter(([, rs]) => rs.length >= minN)
       .map(([t, rs]) => `${t}: Δ${delta(rs).toFixed(1)} (n=${rs.length})`)
       .join("; ");
-    if (treeNote) console.log(`| ${spec} | ${spell} | ${g.length} | ${all.toFixed(1)} | hero tree | — | — | — | ${treeNote} |`);
+    if (treeNote)
+      console.log(
+        `| ${spec} | ${spell} | ${g.length} | ${all.toFixed(1)} | hero tree | — | — | — | ${treeNote} |`,
+      );
     const shown = shifts.slice(0, top);
     if (forced !== null) {
       const f = shifts.find((x) => x.id === forced);

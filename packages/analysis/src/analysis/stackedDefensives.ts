@@ -46,7 +46,11 @@ import spellIdLists, { isInvisibilityPress } from "../data/spellIdLists";
 import { buildAuraIntervals, type IAuraInterval } from "../utils/auraIntervals";
 import { withoutImmunityBranchWalls } from "../utils/auraMasteryBranch";
 import { isCasterSideLinkAura } from "../utils/brokenRowBreaker";
-import { isDeferralWall, sumIncomingPressure } from "../utils/incomingPressure";
+import {
+  DEFERRAL_ROW_ONLY_SHIELD_IDS,
+  isDeferralWall,
+  sumIncomingPressure,
+} from "../utils/incomingPressure";
 import { buildRosterSides } from "../utils/rosterSide";
 import { roundEndMs } from "../utils/roundEnd";
 
@@ -302,11 +306,21 @@ export function stackedDefensivePairs(
         else if (res && pct && pct.pctMin > 0) {
           const b = pct.pctMin / 100;
           pricing = "pct";
+          // a wall whose own absorb rows hold part of each hit back
+          // (Fortifying Brew, `DEFERRAL_ROW_ONLY_SHIELD_IDS`): its reduction
+          // came off the whole hit, the held part included — the held part
+          // is no damage taken yet, so it is added back to the base (T303
+          // review: 64k landed + 16k held priced 16 %, not 20 %)
+          const base = (a: number, z: number) =>
+            dmgBetween(a, z) +
+            (DEFERRAL_ROW_ONLY_SHIELD_IDS.has(second.spellId)
+              ? absorbedBetween(a, z)
+              : 0);
           blockedOverlapPct = Math.round(
-            ((dmgBetween(fromMs, toMs) * b) / (1 - b) / maxHp) * 100,
+            ((base(fromMs, toMs) * b) / (1 - b) / maxHp) * 100,
           );
           blockedFullPct = Math.round(
-            ((dmgBetween(fromMs, bEndMs) * b) / (1 - b) / maxHp) * 100,
+            ((base(fromMs, bEndMs) * b) / (1 - b) / maxHp) * 100,
           );
         } else if (absorbed > 0) {
           pricing = "absorb";

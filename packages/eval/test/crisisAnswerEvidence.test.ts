@@ -381,6 +381,28 @@ describe("crisisAnswerEvidence: counterexample fixtures", () => {
     expect(hot.atMs.every((ms) => ms <= T)).toBe(true);
   });
 
+  it("T303: a deferral shield's rows are damage held back, not absorbed (Fortifying Brew on a Mistweaver)", () => {
+    const r = baseRound();
+    const o = r.units[OWNER];
+    const row = (spellId: string, spellName: string, amount: number) => ({
+      ...ev("SPELL_ABSORBED", T + 1000, { src: OWNER, dest: OWNER }),
+      spellId,
+      spellName,
+      absorbedAmount: amount,
+    });
+    o.absorbsIn.push(
+      row("120954", "Fortifying Brew", 14_000),
+      row("17", "Power Word: Shield", 9_000),
+    );
+    const e = evidence(r);
+    const brew = e.items.find((i) => i.spellId === "120954")!;
+    expect(brew.kind).toBe("deferred-damage");
+    expect(brew.text).toContain("14k damage held back by Fortifying Brew");
+    const shield = e.items.find((i) => i.spellId === "17")!;
+    expect(shield.kind).toBe("absorbed-damage");
+    expect(shield.text).toContain("damage absorbed by Power Word: Shield");
+  });
+
   it("an aura whose first tick comes after t is NOT classified as a HoT at t", () => {
     const r = baseRound();
     const o = r.units[OWNER];

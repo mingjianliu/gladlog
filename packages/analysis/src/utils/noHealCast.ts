@@ -65,6 +65,7 @@ import {
 } from "./combatStates";
 import { gridHpPct } from "./cooldowns";
 import { occupancyIntervalsWithin, pairInReachAt } from "./dispelAnalysis";
+import { isDeferralAbsorb } from "./incomingPressure";
 import { CC_MAX_CAST_RANGE_YARDS } from "./positionSampling";
 import { foldSamePressRows, isNoPlayerPressRow } from "./pressRow";
 import { manaPct, type RawStreams } from "./rawStreams";
@@ -285,7 +286,12 @@ export function noHealStretchesBeforeFirstDeath(params: {
   // … on anyone, the healer included: a heal pressed on oneself is a heal
   // pressed (the line says "no heal pressed", and names every other press)
   const healNames = healNamesOf(owner);
-  for (const r of [...(owner.healOut ?? []), ...(owner.absorbsOut ?? [])]) {
+  for (const r of [
+    ...(owner.healOut ?? []),
+    // a deferral shield's rows held damage back, no heal (T303 review: a
+    // Mistweaver's Fortifying Brew row made the brew a heal press)
+    ...(owner.absorbsOut ?? []).filter((r) => !isDeferralAbsorb(r)),
+  ]) {
     const n = getEnglishSpellName(r.spellId ?? "", "");
     if (n !== "") healNames.add(n);
   }

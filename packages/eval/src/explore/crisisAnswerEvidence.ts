@@ -41,6 +41,7 @@ import {
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
 import { offensiveCdOfAura } from "@gladlog/analysis/src/utils/cooldowns";
 import { wallTableIdOfAura } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
 import {
   getUnitPositionAtTime,
   getUnitRawPositionAtTime,
@@ -68,6 +69,7 @@ type EvidenceKind =
   | "cc-on-owner"
   | "healing"
   | "absorbed-damage"
+  | "deferred-damage"
   | "aura-applied"
   | "cast"
   | "cc-on-attacker"
@@ -636,11 +638,21 @@ export function buildCrisisAnswerEvidence(
   if (smallSummary) items.push(smallSummary);
 
   // ── window: damage absorbed on the owner ──────────────────────────────────
-  const absorbGroups = new Map<string, { amount: number; ts: number[] }>();
+  // a deferral shield's rows held the damage back, they did not absorb it
+  // (`isDeferralAbsorb`: it lands later as the holder's own ticks — T303
+  // review, fedec810 66.6 s read `14k damage absorbed by Fortifying Brew`)
+  const absorbGroups = new Map<
+    string,
+    { amount: number; ts: number[]; deferred: boolean }
+  >();
   for (const a of ownerWin.absorbsIn ?? []) {
     if (!inWin(a.timestamp) || !(a.absorbedAmount > 0)) continue;
     const key = a.shieldSpellId ?? a.spellId ?? "?";
-    const g = absorbGroups.get(key) ?? { amount: 0, ts: [] };
+    const g = absorbGroups.get(key) ?? {
+      amount: 0,
+      ts: [],
+      deferred: isDeferralAbsorb({ spellId: key }),
+    };
     g.amount += a.absorbedAmount;
     g.ts.push(a.timestamp);
     absorbGroups.set(key, g);
@@ -648,12 +660,14 @@ export function buildCrisisAnswerEvidence(
   for (const [sid, g] of absorbGroups)
     items.push({
       phase: "window",
-      kind: "absorbed-damage",
+      kind: g.deferred ? "deferred-damage" : "absorbed-damage",
       status: "known",
       amount: g.amount,
       spellId: sid,
       atMs: g.ts,
-      text: `${k(g.amount)} damage absorbed by ${nameOf(sid, "")}`,
+      text: g.deferred
+        ? `${k(g.amount)} damage held back by ${nameOf(sid, "")} (not absorbed: it lands later as the holder's own ticks)`
+        : `${k(g.amount)} damage absorbed by ${nameOf(sid, "")}`,
       source: "absorbsIn (t, t + 3 s]",
     });
 
