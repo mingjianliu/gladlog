@@ -541,41 +541,54 @@ export function killTargetReading(
   }
   // a cut at index i: rows [0, i) are before it. Starts: any cut inside the
   // first second; ends: any cut inside the last (exclusive of later rows)
+  // a bracket is an inclusive millisecond span: a start s in [a, a + 999]
+  // takes every row with ts >= s, an end e in [b − 1000, b − 1] every row
+  // with ts <= e — rows of one millisecond are never split (codex
+  // 85-tk-L1-T283-b263l #1)
   const firstAt = (ms: number) => {
     const i = rows.findIndex((r) => r.ts >= ms);
     return i < 0 ? rows.length : i;
   };
-  const cuts = (fromMs: number, toMs: number) => {
-    const lo = firstAt(fromMs);
-    const hi = firstAt(toMs);
-    return Array.from({ length: hi - lo + 1 }, (_, x) => lo + x);
-  };
-  const starts = cuts(aMs, aMs + 1000);
-  const ends = cuts(bMs - 1000, bMs);
+  const tsIn = (fromMs: number, toMs: number) => [
+    ...new Set(
+      rows.filter((r) => r.ts >= fromMs && r.ts <= toMs).map((r) => r.ts),
+    ),
+  ];
+  const starts = [
+    ...new Set([aMs, ...tsIn(aMs, aMs + 998).map((t) => t + 1)].map(firstAt)),
+  ];
+  const ends = [
+    ...new Set(
+      [bMs - 1000, ...tsIn(bMs - 1000, bMs - 1)].map((e) => firstAt(e + 1)),
+    ),
+  ];
   const ti = enemyIds.indexOf(targetId);
   let any = false;
   for (const si of starts)
     for (const ei of ends) {
       if (ei < si) continue;
       any = true;
+      const eligibleK = (k: number) =>
+        takenP[ei]![k]! - takenP[si]![k]! >= KW_BURST_MIN_DAMAGE;
       let top = -1;
       let topSent = -Infinity;
       for (let k = 0; k < n; k++) {
-        if (takenP[ei]![k]! - takenP[si]![k]! < KW_BURST_MIN_DAMAGE) continue;
+        if (!eligibleK(k)) continue;
         const v = sentP[ei]![k]! - sentP[si]![k]!;
         if (v > topSent) {
           top = k;
           topSent = v;
         }
       }
-      // a span with no candidate, or one the printed target reads first or
-      // near-first on, is one the line can be right over
-      if (top < 0 || top === ti) return { ...wide, wrong: false };
-      const onPrinted =
-        ti >= 0 && takenP[ei]![ti]! - takenP[si]![ti]! >= KW_BURST_MIN_DAMAGE
-          ? sentP[ei]![ti]! - sentP[si]![ti]!
-          : 0;
-      if (onPrinted >= 0.8 * topSent) return { ...wide, wrong: false };
+      // a span with no candidate is one the line can be right over
+      if (top < 0) return { ...wide, wrong: false };
+      // the printed target must be a candidate there (b263l #2: a 0 stood in
+      // for an ineligible target and met 0.8 × a zero top); a tie is the
+      // producer's own order, and the tolerance applies to a positive top
+      if (ti < 0 || !eligibleK(ti)) continue;
+      const onPrinted = sentP[ei]![ti]! - sentP[si]![ti]!;
+      if (onPrinted >= topSent || (topSent > 0 && onPrinted >= 0.8 * topSent))
+        return { ...wide, wrong: false };
     }
   return { top: wide.top, byEnemy: wide.byEnemy, wrong: any };
 }

@@ -143,4 +143,85 @@ describe("fact2Scan killTargetInside — the producer's pick rule", () => {
       false,
     );
   });
+
+  it("rows of one millisecond are never split, and an instant every bracket holds is never cut away (codex b263l #1)", () => {
+    // printed [0:30–0:42]: e2 60k at 35 s, then e1 70k and e2 60k at 42.5 s
+    const sameMs = [
+      {
+        id: "f1",
+        damageOut: [
+          row("e2", 35_000, -60_000),
+          row("e1", 42_500, -70_000),
+          row("e2", 42_500, -60_000),
+        ],
+      },
+    ];
+    expect(
+      killTargetReading(sameMs, units, 1, 30_000, 43_000, "e1").wrong,
+    ).toBe(true);
+    // a hit at 42.000 / 30.999 is inside every bracket the seconds print
+    for (const ts of [42_000, 30_999]) {
+      const held = [
+        {
+          id: "f1",
+          damageOut: [
+            row("e2", 35_000, -40_000),
+            row("e2", ts, -60_000),
+            row("e1", 36_000, -70_000),
+          ],
+        },
+      ];
+      expect(
+        killTargetReading(held, units, 1, 30_000, 43_000, "e1").wrong,
+      ).toBe(true);
+    }
+  });
+
+  it("the printed target must be a candidate; an exact tie is the producer's order (codex b263l #2)", () => {
+    // e2 took 40k with a −40k correction: eligible on 0 sent; e1 took nothing
+    const zero = [
+      {
+        id: "f1",
+        damageOut: [
+          row("e2", 33_000, -40_000),
+          row("e2", 33_500, -40_000, {
+            spellId: "410355",
+            logLine: {
+              event: LogEvent.SPELL_ABSORBED,
+              timestamp: 33_500,
+              parameters: [],
+            },
+          }),
+        ],
+      },
+    ];
+    expect(killTargetReading(zero, units, 1, 30_000, 43_000, "e1").wrong).toBe(
+      true,
+    );
+    // both took 30k with a −40k correction each: a −10k tie, either is right
+    const corr = (id: string, ms: number) =>
+      row(id, ms, -40_000, {
+        spellId: "410355",
+        logLine: {
+          event: LogEvent.SPELL_ABSORBED,
+          timestamp: ms,
+          parameters: [],
+        },
+      });
+    const tie = [
+      {
+        id: "f1",
+        damageOut: [
+          row("e1", 33_000, -30_000),
+          corr("e1", 33_500),
+          row("e2", 34_000, -30_000),
+          corr("e2", 34_500),
+        ],
+      },
+    ];
+    for (const t of ["e1", "e2"])
+      expect(killTargetReading(tie, units, 1, 30_000, 43_000, t).wrong).toBe(
+        false,
+      );
+  });
 });
