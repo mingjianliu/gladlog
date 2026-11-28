@@ -84,6 +84,7 @@ describe("T337 — demonFormSeconds", () => {
       seconds: 20,
       startMs: s(30),
       pressed: true,
+      chainEndMs: s(50),
     });
     const gaze = beam(43, 1.5, "452497");
     const eye = beam(52, 1.5);
@@ -132,6 +133,21 @@ describe("T337 — demonFormSeconds", () => {
     );
     // the Demonic form itself keeps its own length
     expect(demonFormSeconds(u, s(12)).seconds).toBeCloseTo(6.6, 3);
+    // a reader that takes the pair for one run (the interval builder drops
+    // a same-millisecond REMOVED / APPLIED) reads to the press form's end:
+    // the press is still an occurrence of its own, to that end (cover
+    // s2/18-1-42: `Metamorphosis 2:30–2:52` had gone)
+    const end = 14.75 + 20 + (6.6 - 4.75);
+    expect(buffDurationOfApplication("162264", u, s(10))).toBeCloseTo(
+      end - 10,
+      3,
+    );
+    const occ = auraOffensiveOccurrences(u, {
+      startTime: START,
+      endTime: s(170),
+    }).occurrences;
+    expect(occ.map((o) => o.spellId)).toEqual(["162264", "191427"]);
+    expect(occ[1]!.endMs).toBeCloseTo(s(end), 0);
   });
 
   it("a stop inside the run reads the run's start", () => {

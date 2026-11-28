@@ -321,9 +321,11 @@ function talentedDuration(
     if (atMs === undefined) return METAMORPHOSIS_PRESS_SECONDS;
     const form = demonFormSeconds(caster, atMs);
     if (!(form.seconds > 0)) return METAMORPHOSIS_PRESS_SECONDS;
-    // a reader can ask at the press's landing row, logged after the form
-    // went up: what is left of it from there
-    return Math.max(0, form.seconds - Math.max(0, atMs - form.startMs) / 1000);
+    // to the end of the form and of the ones that took it over (the
+    // interval builder reads a press into a Demonic form as one run); a
+    // reader can ask at the press's landing row, logged after the form went
+    // up: what is left of it from there
+    return Math.max(0, (form.chainEndMs - Math.max(atMs, form.startMs)) / 1000);
   }
   const noCasterValue =
     SPELL_DURATION_OVERRIDES[spellId] ??

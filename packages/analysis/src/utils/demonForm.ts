@@ -201,7 +201,13 @@ const median = (xs: number[]): number | undefined => {
 export function demonFormSeconds(
   unit: FormUnit,
   atMs: number,
-): { seconds: number; startMs: number; pressed: boolean } {
+): {
+  seconds: number;
+  startMs: number;
+  pressed: boolean;
+  /** where the form, and every form that took it over, is due to end */
+  chainEndMs: number;
+} {
   const runs = ownRuns(unit, DEMON_FORM_AURA_ID);
   const presses = castsOf(unit, PRESS_ROW_IDS);
   const refreshes = (unit.auraEvents ?? [])
@@ -290,10 +296,29 @@ export function demonFormSeconds(
     )
       k = i;
   });
-  if (k >= 0) return { ...lengthOf(k, runs[k]!), startMs: runs[k]!.fromMs };
+  if (k >= 0) {
+    // …and the forms that took it over, each in the millisecond the one
+    // before ended (a reader that drops such a REMOVED / APPLIED pair as a
+    // re-statement sees them as one run)
+    let last = k;
+    while (
+      runs[last]!.toMs !== undefined &&
+      runs[last + 1] !== undefined &&
+      runs[last + 1]!.fromMs - runs[last]!.toMs! >= 0 &&
+      runs[last + 1]!.fromMs - runs[last]!.toMs! <= HANDOVER_MS
+    )
+      last++;
+    return {
+      ...lengthOf(k, runs[k]!),
+      startMs: runs[k]!.fromMs,
+      chainEndMs:
+        runs[last]!.fromMs + lengthOf(last, runs[last]!).seconds * 1000,
+    };
+  }
   // no logged run: what a form opened here would get
   const virtual: IRun = { fromMs: atMs };
   const prior = runs.filter((r) => r.fromMs < atMs).length;
   runs.splice(prior, 0, virtual);
-  return { ...lengthOf(prior, virtual), startMs: atMs };
+  const own = lengthOf(prior, virtual);
+  return { ...own, startMs: atMs, chainEndMs: atMs + own.seconds * 1000 };
 }
