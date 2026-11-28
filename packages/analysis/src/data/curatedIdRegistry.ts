@@ -188,7 +188,10 @@ import {
   SPEC_PRIMARY_CC,
   TALENT_TRIGGERED_CONTROL_BUTTONS,
 } from "../utils/healerExposureAnalysis";
-import { HEALER_AVOIDANCE_SPELLS } from "../utils/healerExposureAnalysis";
+import {
+  HEALER_AVOIDANCE_SPELLS,
+  INVISIBLE_NOT_UNTARGETABLE_AURA_IDS,
+} from "../utils/healerExposureAnalysis";
 import {
   CAST_BORNE_AURA_IDS,
   HERALD_PROC_BUNDLE_IDS,
@@ -1230,6 +1233,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("OUT_OF_COMBAT_ONLY_CONTROL_IDS", "utils/stealthControl.ts", "cast", () =>
     set(OUT_OF_COMBAT_ONLY_CONTROL_IDS),
+  ),
+  t(
+    "INVISIBLE_NOT_UNTARGETABLE_AURA_IDS",
+    "utils/healerExposureAnalysis.ts",
+    "aura",
+    () => set(INVISIBLE_NOT_UNTARGETABLE_AURA_IDS),
   ),
   t(
     "ENEMY_UTILITY_EXTRA_IDS",

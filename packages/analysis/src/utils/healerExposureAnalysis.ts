@@ -384,15 +384,16 @@ export function healerDeadAtExposureWindow(
 /**
  * Can a listed control be aimed at the healer at `ms`? (pipeline T305)
  *  - `untargetable` — nothing lands: an aura that makes it no target
- *    (`KW_UNTARGETABLE_AURA_IDS`: Mass Invisibility, Phase Shift;
- *    `SAVE_AURA_END_UNSEEN_IDS`: Vanish, Burrow, Greater Invisibility) to
- *    the end the CC samplers read (`untargetableEndS`, as
+ *    (`KW_UNTARGETABLE_AURA_IDS`: Phase Shift; `SAVE_AURA_END_UNSEEN_IDS`:
+ *    Vanish, Burrow) to the end the CC samplers read (`untargetableEndS`, as
  *    `ccTargetBlockerIntervals`), or a Cyclone on it (immune to everything;
  *    `damageImmuneControlUpAt`, capped at its applier's full length — codex
  *    85-tk-L3-T305-1 #2, 18e3feae r1 0:30: Cheap Shot and Blind listed
  *    against a Cycloned priest);
  *  - `stealthed` — Prowl or Shadowmeld (`stealthedAt`, over at the holder's
- *    first own action): a control that needs a unit target does not land,
+ *    first own action), or an invisibility (`INVISIBLE_NOT_UNTARGETABLE_AURA_IDS`,
+ *    same interval and end as `untargetable`): a control that needs a unit
+ *    target does not land,
  *    an area control still does (`controlNeedsUnitTarget`). 5376e795 r1 0:02
  *    (codex 85-tk-L3-T280-1g): Cyclone and Hammer of Justice listed against
  *    a druid in Prowl;
@@ -402,6 +403,18 @@ export function healerDeadAtExposureWindow(
  * `spellId` names the aura (empty for `charmed`). Undefined when it is a
  * target.
  */
+/** The unseen auras an area or ground control still lands under: Mass
+ * Invisibility and Greater Invisibility hide the unit, they do not make it
+ * immune. Measured (stealthActionEnd.ts, user ruling 2026-10-21): every
+ * landed hit > 0.5 s into a Mass Invisibility was area damage; codex
+ * 85-tk-L3-T305-1f #1 (REAL-LOG, 91864a9e r3 0:41.351): a Freezing Trap
+ * landed on a healer under Mass Invisibility (up 0:40.853–0:47.539), and
+ * 374b434a r1 0:13 lost its Freezing Trap line to the `untargetable` read.
+ * Registered in curatedIdRegistry. */
+export const INVISIBLE_NOT_UNTARGETABLE_AURA_IDS: ReadonlySet<string> = new Set(
+  ["414664", "110960"], // Mass Invisibility, Greater Invisibility
+);
+
 export function healerTargetabilityAt(
   healer: ICombatUnit,
   ms: number,
@@ -428,7 +441,13 @@ export function healerTargetabilityAt(
         iv.fromS <= s &&
         s < untargetableEndS(healer, iv, combat.startTime, all),
     );
-    if (iv) return { kind: "untargetable", spellId: iv.spellId };
+    if (iv)
+      return {
+        kind: INVISIBLE_NOT_UNTARGETABLE_AURA_IDS.has(iv.spellId)
+          ? "stealthed"
+          : "untargetable",
+        spellId: iv.spellId,
+      };
   }
   const hidden = stealthedAt(healer, ms, all);
   return hidden ? { kind: "stealthed", spellId: hidden } : undefined;

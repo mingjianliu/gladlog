@@ -1059,6 +1059,19 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     expect(mi(5_500)).toEqual(['Mighty Bash']);
   });
 
+  it('codex T305-1f #1: Mass Invisibility hides, it does not immune — a ground control (Freezing Trap) still lands; Phase Shift drops it', () => {
+    const under = (aura: string, spellId: string, name: string) =>
+      setup(spellId, name, {
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, aura, MATCH_START + 5_000, 'm', 'h', 'BUFF'),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, aura, MATCH_START + 9_000, 'm', 'h', 'BUFF'),
+        ],
+      })();
+    expect(under('414664', '3355', 'Freezing Trap')).toEqual(['Freezing Trap']);
+    expect(under('414664', '853', 'Hammer of Justice')).toEqual([]);
+    expect(under('408558', '3355', 'Freezing Trap')).toEqual([]);
+  });
+
   it('Sap (out-of-combat targets only) is no threat once the healer traded a blow with the enemy team (user ruling 2026-11-27)', () => {
     const hit = (ms: number, src: string) => ({ ...makeDamageEvent(MATCH_START + ms, 1000, 'h'), srcUnitId: src });
     // never touched: listed
