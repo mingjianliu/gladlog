@@ -45,6 +45,7 @@
 import fs from "fs-extra";
 
 import { classMetadata } from "../../src/data/classSpells";
+import { spellClassMap } from "../../src/data/drCategories";
 import spellIdLists from "../../src/data/spellIdLists";
 import {
   ALLY_IMPLICIT_TARGETS,
@@ -287,6 +288,14 @@ async function main(): Promise<void> {
       .filter(([, v]) => (v.ctrlAura?.length ?? 0) > 0)
       .map(([id]) => id),
   );
+  // every control with a DR family — the exposure threat domain
+  // (`DR_CATEGORY_MAP` reads this map); Mind Control and Asphyxiate carry
+  // no ctrlAura row and read as unknown without it (codex 85-tk-L3-T305-1d
+  // follow-up, r3 -> r4 605: 5 + 3 lines)
+  for (const entries of Object.values(
+    spellClassMap.diminishingReturns as Record<string, { spellId: string }[]>,
+  ))
+    for (const e of entries) controls.add(e.spellId);
   for (const [cast, rows] of Object.entries(castEff.casts))
     if (rows.some((r) => controls.has(r.aura))) controls.add(cast);
   for (const id of [...MUST_AIM_AT_ENEMY, ...MUST_NOT_AIM_AT_ENEMY])
