@@ -58,8 +58,24 @@ export const FURIOUS_THROWS_TALENT_ID = "393029";
  * the 605 files | the 1215-set: 9,147 of 9,147 | 6,123 of 6,123. Glaive
  * Tempest 342817 (25), Fel Barrage 258925 (10) and Fel Eruption 211881 (10)
  * are in DB2 and in neither set: not listed until a log shows one. The
- * model reads the row's own stated cost (`furySpends`); this table prices
- * a row that carries none.
+ * model reads the row's own stated cost (`furySpends`), the game's own
+ * record of the Fury spent; this table prices a row that carries none
+ * (coordinator ruling 2026-11-28).
+ *
+ * Why the row and not this table plus the talent: Throw Glaive costs 25
+ * with Furious Throws only, and of its holders' Throw Glaive rows 295 of
+ * 2,746 | 160 of 1,862 state 25, the rest 0. Pricing every holder's throw
+ * at 25 read 145 of the 725 closed lives of the 605 files short (545
+ * within 0.5 s, against 656 with the row's own number).
+ *
+ * Talents that change these costs, both encodings (DB2 12.1.5.70391,
+ * SpellModOp 14 / 34 / 35 / 40): by label (aura 218 / 219) none — 10 such
+ * effects in the build, none on a label these spells carry (16, 66, 186,
+ * 292, 3022, 3597); by class mask (aura 107 / 108) five cover them
+ * (Unleashed Power 206477, Wide Eyes 238045, Thirsting Blades 278736,
+ * Revolving Blades 279584, Blade Rhapsody 454628) and none is on a live
+ * talent node, PvP talent or spec spell. `talentEffectInventoryGenerated`
+ * agrees: 27 mask rows and 2 label rows cover these spells, no cost op.
  */
 export const HAVOC_FURY_COSTS: Readonly<Record<string, number>> = {
   "162794": 40, // Chaos Strike
