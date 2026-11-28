@@ -25,7 +25,7 @@ import { dropAuraRebroadcasts } from "./auraRebroadcast";
 import { pressLandedOn } from "./castMissRows";
 import { castParamBaseSeconds, type CastParamCaster } from "./castParam";
 import {
-  demonFormHasNoFixedEnd,
+  demonFormGrowsWithFury,
   demonFormSeconds,
   isDemonFormSpell,
   METAMORPHOSIS_PRESS_SECONDS,
@@ -157,9 +157,10 @@ export function buffDurationIsFloorForCaster(
   return (
     (caster?.spec === CombatUnitSpec.Evoker_Augmentation &&
       TIMEWALKER_LENGTHENED_IDS.has(spellId)) ||
-    // T337: Shattered Destiny lengthens a demon form by Fury spent, which
-    // the log does not write
-    (isDemonFormSpell(spellId, caster) && demonFormHasNoFixedEnd(caster))
+    // T337: Shattered Destiny lengthens a demon form by the Fury spent in
+    // it — the number with no application to read it on is the least a
+    // press gives
+    (isDemonFormSpell(spellId, caster) && demonFormGrowsWithFury(caster))
   );
 }
 

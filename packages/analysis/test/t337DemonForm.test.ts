@@ -5,7 +5,6 @@
  * Destiny holder's has no fixed end.
  */
 import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
-import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   buffDurationIsFloorForCaster,
@@ -13,12 +12,9 @@ import {
   buffFullDurationForCaster,
 } from "../src/utils/buffDuration";
 import {
-  demonFormHasNoFixedEnd,
+  demonFormGrowsWithFury,
   demonFormSeconds,
 } from "../src/utils/demonForm";
-import { buildResourceSnapshot } from "../src/context/resourceSnapshot";
-import { ensureAnalysisData } from "../src/data/ensure";
-import { reconstructEnemyCDTimeline } from "../src/utils/enemyCDs";
 import { auraOffensiveOccurrences } from "../src/utils/offensiveAuraOccurrences";
 import {
   makeAuraEvent,
@@ -36,6 +32,7 @@ const cast = (id: string, sec: number) =>
   makeSpellCastEvent(id, s(sec), "dh", "Self", "dh");
 const DEMONIC = { id1: 90922, id2: 112831, count: 1 };
 const SHATTERED_DESTINY = { id1: 91031, id2: 112954, count: 1 };
+const FURIOUS_THROWS = { id1: 93013, id2: 115244, count: 1 };
 const havoc = (casts: any[], auras: any[], talents: any[] = [DEMONIC]) =>
   makeUnit("dh", {
     name: "Havoc",
@@ -54,27 +51,6 @@ const beam = (sec: number, len = 1.6, id = "198013") => ({
     aura(APPLIED, sec + 0.25, id),
     aura(REMOVED, sec + len, id),
   ],
-});
-
-/** the `enemy:` field of the `[RES]` row at `t` s, the slice `endS` long */
-const resEnemy = (u: any, t: number, endS = 200) =>
-  buildResourceSnapshot({
-    timeSeconds: t,
-    ownerCDs: [],
-    ownerName: "Owner",
-    ownerSpec: "Restoration Druid",
-    teammateCDs: [],
-    ccTrinketSummaries: [],
-    enemyCDTimeline: reconstructEnemyCDTimeline([u], {
-      startTime: START,
-      endTime: s(endS),
-      units: { [u.id]: u },
-    } as any),
-    matchStartMs: START,
-  }).match(/enemy:(.+)$/)?.[1];
-
-beforeAll(async () => {
-  await ensureAnalysisData();
 });
 
 describe("T337 — demonFormSeconds", () => {
@@ -134,7 +110,7 @@ describe("T337 — demonFormSeconds", () => {
     const u = havoc(
       [cast("200166", 30.9), ...b.casts],
       [aura(APPLIED, 30), ...b.auras],
-      [SHATTERED_DESTINY],
+      [FURIOUS_THROWS],
     );
     expect(demonFormSeconds(u, s(30)).seconds).toBe(20);
   });
@@ -218,24 +194,132 @@ describe("T337 — the readers", () => {
     expect(o.officialEndMs).toBe(s(56.5));
   });
 
-  it("a Shattered Destiny holder's form is a floor; a non-holder's is not", () => {
+  it("a Shattered Destiny holder's time-less 20 s is the least a press gives; a non-holder's is exact", () => {
     const holder = havoc(
       press,
       [aura(APPLIED, 30)],
       [DEMONIC, SHATTERED_DESTINY],
     );
-    expect(demonFormHasNoFixedEnd(holder)).toBe(true);
+    expect(demonFormGrowsWithFury(holder)).toBe(true);
     expect(buffDurationIsFloorForCaster("191427", holder)).toBe(true);
     expect(buffDurationIsFloorForCaster("162264", holder)).toBe(true);
-    expect(demonFormHasNoFixedEnd(u)).toBe(false);
+    expect(demonFormGrowsWithFury(u)).toBe(false);
     expect(buffDurationIsFloorForCaster("191427", u)).toBe(false);
-    // talents the log does not give: not known to have an end
+    // talents the log does not give: read as a holder, the longer way
     const unread = makeUnit("dh", {
       spec: CombatUnitSpec.DemonHunter_Havoc,
       spellCastEvents: press,
       auraEvents: [aura(APPLIED, 30)],
     });
-    expect(demonFormHasNoFixedEnd(unread)).toBe(true);
+    expect(demonFormGrowsWithFury(unread)).toBe(true);
+  });
+
+  describe("Shattered Destiny: 0.1 s per 12 Fury spent in the form (user ruling 2026-11-28)", () => {
+    const SD = [DEMONIC, SHATTERED_DESTINY];
+    it("a press: 20 s and the Fury of the casts inside it; a non-holder's same rows read 20 s", () => {
+      // Annihilation 40 + Death Sweep 35 + Chaos Nova 25 = 100 Fury
+      const rows = [
+        cast("200166", 10.9),
+        cast("201427", 12),
+        cast("210152", 14),
+        cast("179057", 16),
+      ];
+      const up = [aura(APPLIED, 10)];
+      expect(demonFormSeconds(havoc(rows, up, SD), s(10)).seconds).toBeCloseTo(
+        20 + 100 / 120,
+        6,
+      );
+      expect(demonFormSeconds(havoc(rows, up), s(10)).seconds).toBe(20);
+    });
+
+    it("the Eye Beam that opens a Demonic form is spent in it", () => {
+      const b = beam(10.001);
+      const u = havoc(b.casts, [aura(APPLIED, 10), ...b.auras], SD);
+      expect(demonFormSeconds(u, s(10)).seconds).toBeCloseTo(6.6 + 30 / 120, 3);
+    });
+
+    it("the seconds a cast adds admit the next cast, and a beam past the press's own 20 s", () => {
+      // 20 s; an Annihilation every second from 11 s to 29 s (19 × 40 Fury =
+      // 6.33 s) carries the form past 30 s, where an Abyssal Gaze at 30.5 s
+      // (inside 36.33 s) adds 5 s + its 2 s channel and its own 30 Fury
+      const rows = [
+        cast("200166", 10.9),
+        ...Array.from({ length: 19 }, (_, i) => cast("201427", 11 + i)),
+        cast("452497", 30.5),
+      ];
+      const u = havoc(rows, [aura(APPLIED, 10)], SD);
+      expect(demonFormSeconds(u, s(10)).seconds).toBeCloseTo(
+        20 + (19 * 40 + 30) / 120 + 7,
+        6,
+      );
+      // a non-holder's form was over at 30 s: the Gaze is no part of it
+      expect(
+        demonFormSeconds(havoc(rows, [aura(APPLIED, 10)]), s(10)).seconds,
+      ).toBe(20);
+    });
+
+    it("a cast after the form's end adds nothing; Throw Glaive spends only with Furious Throws", () => {
+      const late = havoc(
+        [cast("200166", 10.9), cast("201427", 31)],
+        [aura(APPLIED, 10)],
+        SD,
+      );
+      expect(demonFormSeconds(late, s(10)).seconds).toBe(20);
+      const rows = [cast("200166", 10.9), cast("185123", 12)];
+      const up = [aura(APPLIED, 10)];
+      expect(demonFormSeconds(havoc(rows, up, SD), s(10)).seconds).toBe(20);
+      expect(
+        demonFormSeconds(havoc(rows, up, [...SD, FURIOUS_THROWS]), s(10))
+          .seconds,
+      ).toBeCloseTo(20 + 25 / 120, 6);
+    });
+
+    it("the cast row's own stated cost is the reading: a Throw Glaive that states 0 spent nothing, whatever the talent", () => {
+      const stated = (id: string, sec: number, cost: number) => ({
+        ...cast(id, sec),
+        powerCosts: [{ type: 17, cost }],
+      });
+      const up = [aura(APPLIED, 10)];
+      const talents = [...SD, FURIOUS_THROWS];
+      const free = havoc(
+        [cast("200166", 10.9), stated("185123", 12, 0)],
+        up,
+        talents,
+      );
+      expect(demonFormSeconds(free, s(10)).seconds).toBe(20);
+      const paid = havoc(
+        [cast("200166", 10.9), stated("185123", 12, 25)],
+        up,
+        talents,
+      );
+      expect(demonFormSeconds(paid, s(10)).seconds).toBeCloseTo(
+        20 + 25 / 120,
+        6,
+      );
+    });
+
+    it("a form taken over carries what it had left, its Fury included", () => {
+      // a Demonic form from 10 s: 5 + 2 s and (30 + 40) Fury = 7.583 s, taken
+      // over by a press at 12 s with 5.583 s left
+      const u = havoc(
+        [cast("198013", 10.001), cast("201427", 11), cast("200166", 12.9)],
+        [aura(APPLIED, 10), aura(REMOVED, 12), aura(APPLIED, 12)],
+        SD,
+      );
+      expect(demonFormSeconds(u, s(12)).seconds).toBeCloseTo(
+        20 + 7 + 70 / 120 - 2,
+        6,
+      );
+    });
+
+    it("the enemy timeline's official end is the same number", () => {
+      const rows = [cast("200166", 10.9), cast("201427", 12)];
+      const o = auraOffensiveOccurrences(havoc(rows, [aura(APPLIED, 10)], SD), {
+        startTime: START,
+        endTime: s(170),
+      }).occurrences.find((x) => x.spellId === "191427")!;
+      expect(o.officialEndMs! - s(10)).toBeCloseTo(20_000 + 40_000 / 120, 3);
+    });
   });
 });
 
@@ -275,53 +359,15 @@ describe("T337 — codex 85-tk-L6-T337-1", () => {
     expect(o.officialEndMs).toBe(s(30));
   });
 
-  it("#3: a Shattered Destiny holder's official end is a floor and says so; `[RES]` counts to it with `≥` where the log shows no end", () => {
-    const talents = [DEMONIC, SHATTERED_DESTINY];
-    const rows = [cast("200166", 10.9), cast("198013", 50.001)];
-    const holder = havoc(
-      rows,
-      [
-        aura(APPLIED, 10),
-        aura(REMOVED, 16),
-        aura(APPLIED, 50),
-        aura(REMOVED, 58),
-      ],
-      talents,
-    );
-    expect(occ(holder).map((o) => o.officialEndIsFloor)).toEqual([true, true]);
-    expect(
-      occ(havoc(rows, [aura(APPLIED, 10)])).map((o) => o.officialEndIsFloor),
-    ).toEqual([undefined]);
-    // cut by the holder's death at 16.04 s: the row before it counted to
-    // an end that was at least the press's 20 s away
-    (holder as any).deathRecords = [{ timestamp: s(16.04) }];
-    expect(resEnemy(holder, 12)).toContain(
-      "Metamorphosis/Havoc Demon Hunter(≥18s left)",
-    );
-    // still up as the slice ends (T41): the floor, not the slice's end
-    const open = havoc([cast("200166", 10.9)], [aura(APPLIED, 10)], talents);
-    expect(resEnemy(open, 12, 14)).toContain("(≥18s left)");
-    // an end the log shows is exact, whoever holds the talent
-    const seen = havoc(
-      [cast("200166", 10.9)],
-      [aura(APPLIED, 10), aura(REMOVED, 33)],
-      talents,
-    );
-    expect(resEnemy(seen, 12)).toContain("(21s left)");
-    // …and a unit with a fixed end prints it bare
-    const fixed = havoc([cast("200166", 10.9)], [aura(APPLIED, 10)]);
-    expect(resEnemy(fixed, 12, 14)).toContain("(18s left)");
-  });
-
   it("#4: past the nominal end a beam holds the form the model's own amount, and nothing without Demonic", () => {
     const rows = [cast("200166", 10.9), cast("452497", 34), cast("201427", 35)];
     const up = [aura(APPLIED, 10)];
     const end = (talents: any[]) =>
       occ(havoc(rows, up, talents)).find((x) => x.spellId === "191427")!.endMs;
     expect(end([DEMONIC])).toBe(s(41));
-    expect(end([SHATTERED_DESTINY])).toBe(s(35));
+    expect(end([FURIOUS_THROWS])).toBe(s(35));
     const early = havoc([cast("200166", 10.9), cast("452497", 29)], up, [
-      SHATTERED_DESTINY,
+      FURIOUS_THROWS,
     ]);
     expect(occ(early).find((x) => x.spellId === "191427")!.endMs).toBe(s(30));
   });
@@ -367,5 +413,80 @@ describe("T337 — codex 85-tk-L6-T337-1", () => {
       [aura(APPLIED, 10)],
     );
     expect(demonFormSeconds(u, s(10)).seconds).toBe(20);
+  });
+});
+
+describe("T337 — codex 85-tk-L6-T337-2", () => {
+  const occ = (u: any, endSec = 170) =>
+    auraOffensiveOccurrences(u, { startTime: START, endTime: s(endSec) })
+      .occurrences;
+
+  it("#1: a channel whose REMOVED the log lost is not read to a later channel's end", () => {
+    const u = havoc(
+      [cast("198013", 10.001), cast("198013", 50.001)],
+      [
+        aura(APPLIED, 10),
+        aura(REMOVED, 16.6),
+        aura(APPLIED, 10.001, "198013"),
+        aura(APPLIED, 50),
+        aura(APPLIED, 50.001, "198013"),
+        aura(REMOVED, 51.6, "198013"),
+      ],
+    );
+    // the second beam's own 1.6 s; the first reads the unit's typical one
+    expect(demonFormSeconds(u, s(50)).seconds).toBeCloseTo(6.6, 2);
+    expect(demonFormSeconds(u, s(10)).seconds).toBeCloseTo(6.6, 2);
+  });
+
+  it("#4: a channel after the slice's end does not change a length read inside it", () => {
+    const late = beam(60, 1.2);
+    const rows = [cast("200166", 10.9), cast("198013", 18)];
+    const bare = havoc(rows, [aura(APPLIED, 10)]);
+    const withLate = havoc(
+      [...rows, ...late.casts],
+      [aura(APPLIED, 10), ...late.auras],
+    );
+    expect(demonFormSeconds(withLate, s(10), s(20)).seconds).toBe(
+      demonFormSeconds(bare, s(10), s(20)).seconds,
+    );
+  });
+
+  it("#6: a press with no form row does not read the next form's own millisecond", () => {
+    const u = havoc(
+      [cast("200166", 10), cast("198013", 15)],
+      [aura(REMOVED, 13), aura(APPLIED, 15)],
+    );
+    expect(demonFormSeconds(u, s(10)).seconds).toBe(20);
+  });
+
+  it("#8: a re-stated APPLIED is the form up at that instant, not a fresh 5 s", () => {
+    // a beam and its form at 10 s (5 s + the 2 s channel: due at 17 s), the
+    // form written again at 15.2 s, the slice over at 16 s
+    const u = havoc(
+      [cast("198013", 10.001)],
+      [aura(APPLIED, 10), aura(APPLIED, 15.2)],
+    );
+    const o = occ(u, 16).find((x) => x.spellId === "162264")!;
+    expect(o.officialEndMs).toBe(s(17));
+  });
+
+  it("#9: a REMOVED written with no source ends the run for the model as for the timeline", () => {
+    const u = havoc(
+      [cast("200166", 10.9), cast("198013", 20)],
+      [
+        aura(APPLIED, 10),
+        makeAuraEvent(
+          REMOVED,
+          "162264",
+          s(14),
+          "0000000000000000",
+          "dh",
+          "BUFF",
+        ),
+      ],
+    );
+    const o = occ(u).find((x) => x.spellId === "191427")!;
+    expect(o.endMs).toBe(s(14));
+    expect(o.officialEndMs).toBe(s(30));
   });
 });

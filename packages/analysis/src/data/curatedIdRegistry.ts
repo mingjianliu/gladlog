@@ -139,6 +139,8 @@ import {
 } from "../utils/deathOutcomeAnalysis";
 import {
   DEMON_FORM_BEAM_IDS,
+  FURIOUS_THROWS_TALENT_ID,
+  HAVOC_FURY_COSTS,
   SHATTERED_DESTINY_TALENT_ID,
 } from "../utils/demonForm";
 import {
@@ -1532,13 +1534,20 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     DEMONIC_TALENT_ID,
   ]),
   // T337: what gives a Havoc demon form its length (`demonFormSeconds`) —
-  // Eye Beam and what it becomes in the form (Abyssal Gaze), and the talent
-  // whose holder's form has no fixed end
+  // Eye Beam and what it becomes in the form (Abyssal Gaze), the talent
+  // whose holder's form grows with the Fury spent in it, and what each cast
+  // spends (DB2 SpellPower)
   t("DEMON_FORM_BEAM_IDS", "utils/demonForm.ts", "cast", () => [
     ...DEMON_FORM_BEAM_IDS,
   ]),
   t("SHATTERED_DESTINY_TALENT_ID", "utils/demonForm.ts", "talent", () => [
     SHATTERED_DESTINY_TALENT_ID,
+  ]),
+  t("HAVOC_FURY_COSTS", "utils/demonForm.ts", "cast", () =>
+    keys(HAVOC_FURY_COSTS),
+  ),
+  t("FURIOUS_THROWS_TALENT_ID", "utils/demonForm.ts", "talent", () => [
+    FURIOUS_THROWS_TALENT_ID,
   ]),
   // CC full-duration predicate (GH #44 tail, 2026-09-02): the corpus-vs-DB2
   // duration corrections and the one aura that lengthens CC in arena. Both are

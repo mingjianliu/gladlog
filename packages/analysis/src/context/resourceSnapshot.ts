@@ -45,7 +45,6 @@ import {
 import { positionalWallReach } from "../utils/deathOutcomeAnalysis";
 import { isStunCcInstance } from "../utils/drAnalysis";
 import {
-  enemyEffectLeftIsLowerBound,
   enemyEffectLeftIsUpperBound,
   enemyEffectOwnEndSeconds,
   IEnemyCDTimeline,
@@ -1402,9 +1401,6 @@ function buildResourceSnapshotOnce({
         /** `leftEnd` is an upper bound (T140: a proc's effect still up as
          * the slice ended) — true only while no exact end reaches as far */
         leftIsUpperBound: boolean;
-        /** `leftEnd` is a lower bound (T337: a Shattered Destiny holder's
-         * demon form), by the same rule */
-        leftIsLowerBound: boolean;
       }
     >();
     // fact7 class 3: a fact row runs too, the [ENEMY CD] line beside this row
@@ -1487,31 +1483,22 @@ function buildResourceSnapshotOnce({
           : ownLeftEnd === prev.leftEnd
             ? prev.leftIsUpperBound && ownUpper
             : prev.leftIsUpperBound;
-      const ownLower = enemyEffectLeftIsLowerBound(cd);
-      const leftIsLowerBound =
-        prev === undefined || ownLeftEnd > prev.leftEnd
-          ? ownLower
-          : ownLeftEnd === prev.leftEnd
-            ? prev.leftIsLowerBound && ownLower
-            : prev.leftIsLowerBound;
       if (prev === undefined || end > prev.end)
         windows.set(key, {
           spellName: cd.spellName,
           end,
           leftEnd,
           leftIsUpperBound,
-          leftIsLowerBound,
         });
       else {
         prev.leftEnd = leftEnd;
         prev.leftIsUpperBound = leftIsUpperBound;
-        prev.leftIsLowerBound = leftIsLowerBound;
       }
     }
     for (const w of windows.values()) {
       const remainingSeconds = Math.max(1, Math.round(w.leftEnd - timeSeconds));
       enemyActiveParts.push(
-        `${w.spellName}/${player.specName}(${w.leftIsUpperBound ? "≤" : w.leftIsLowerBound ? "≥" : ""}${remainingSeconds}s left)`,
+        `${w.spellName}/${player.specName}(${w.leftIsUpperBound ? "≤" : ""}${remainingSeconds}s left)`,
       );
     }
   }

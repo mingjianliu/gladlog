@@ -31,7 +31,6 @@ import {
 import {
   DEMON_FORM_BEAM_IDS,
   demonFormBeamSeconds,
-  demonFormHasNoFixedEnd,
   demonFormSeconds,
   DEMONIC_FORM_SECONDS,
   DEMONIC_TALENT_ID,
@@ -421,11 +420,6 @@ export interface IAuraOffensiveOccurrence {
    * talent proc). A death-cut observed end keeps it for "time left" (GH
    * #167, codex 20-G167-06). */
   officialEndMs?: number;
-  /** `officialEndMs` is the least the effect was due to run, not where it
-   * was due to end: a Shattered Destiny holder's demon form, which Fury
-   * spent — never logged — lengthens (`demonFormHasNoFixedEnd`, T337; codex
-   * 85-tk-L6-T337-1 #3). A reader that counts down to it owes `≥`. */
-  officialEndIsFloor?: true;
   /** 0 when no cooldown was spent (a proc / unresolved form) */
   cooldownSeconds: number;
   /** when the cooldown comes back; null = no button (proc) */
@@ -844,8 +838,7 @@ export function auraOffensiveOccurrences(
     }
 
     if (iv.spellId === "162264") {
-      const noFixedEnd = demonFormHasNoFixedEnd(unit);
-      const beamSeconds = demonFormBeamSeconds(unit);
+      const beamSeconds = demonFormBeamSeconds(unit, bounds.endTime);
       const press = near(pressCasts, startMs, -W, endMs - startMs);
       const formOccurrence = (
         fromMs: number,
@@ -860,14 +853,16 @@ export function auraOffensiveOccurrences(
         );
         const role = OFFENSIVE_AURA_FLAGS.demonic;
         // inferred end: what the form's Eye Beam gave it — Demonic's 5 s
-        // past the beam's channel (`demonFormSeconds`, T337) — and never
-        // before Demonic's own 5 s from the LATEST evidence the form was up
-        // (an APPLIED / REFRESH inside the segment; codex review: a REFRESH
-        // at 16 s after an application at 10 s proves the form at 16 s)
+        // past the beam's channel (`demonFormSeconds`, T337, which reads a
+        // REFRESH as 5 s more at the least) — and never before the LATEST
+        // row that shows the form up. A re-stated APPLIED is the form at
+        // that instant and no fresh 5 s: of the 16 inside a Demonic form
+        // (605 files and the 1215-set) 12 ended sooner than 5 s after it,
+        // each within 0.5 s of the model (codex 85-tk-L6-T337-2 #8)
         const demonicEnd = Math.max(
           fromMs +
             demonFormSeconds(unit, fromMs, bounds.endTime).seconds * 1000,
-          lastEvidenceMs("162264", fromMs, toMs) + DEMONIC_FORM_SECONDS * 1000,
+          lastEvidenceMs("162264", fromMs, toMs),
         );
         const end = toObserved ? toMs : Math.min(toMs, demonicEnd);
         result.occurrences.push({
@@ -890,15 +885,10 @@ export function auraOffensiveOccurrences(
                 : 0,
           burstRole: role === "fact" ? "fact" : "burst",
           provenance: eyeBeam !== undefined ? "proc" : "unresolved",
-          // a Demonic form runs 5 s past its beam's channel; one with no
-          // Eye Beam has no known length. A Shattered Destiny holder's is
-          // a floor, and says so (codex 85-tk-L6-T337-1 #3)
-          ...(eyeBeam !== undefined
-            ? {
-                officialEndMs: demonicEnd,
-                ...(noFixedEnd ? { officialEndIsFloor: true as const } : {}),
-              }
-            : {}),
+          // a Demonic form runs 5 s past its beam's channel (and what
+          // Shattered Destiny adds); one with no Eye Beam has no known
+          // length
+          ...(eyeBeam !== undefined ? { officialEndMs: demonicEnd } : {}),
         });
       };
       if (press === undefined) {
@@ -922,8 +912,8 @@ export function auraOffensiveOccurrences(
           .sort((a, b) => a - b)[0] ?? bounds.endTime;
       // T337: the form's own length — the press's 20 s, each Eye Beam's
       // 5 s past its channel, what a form it took over had left — from its
-      // own APPLIED (`demonFormSeconds`); a floor for a Shattered Destiny
-      // holder, whose form says nothing of an official end
+      // own APPLIED, and Shattered Destiny's 0.1 s per 12 Fury spent in it
+      // (`demonFormSeconds`)
       // …read to the end of a form that took it over, and on this slice's
       // rows only (codex 85-tk-L6-T337-1 #6 / #2)
       const form = demonFormSeconds(unit, splitAt, bounds.endTime);
@@ -988,7 +978,6 @@ export function auraOffensiveOccurrences(
         burstRole: "burst",
         provenance: "press-inferred",
         officialEndMs: splitAt + metaFull * 1000,
-        ...(noFixedEnd ? { officialEndIsFloor: true as const } : {}),
       });
       continue;
     }

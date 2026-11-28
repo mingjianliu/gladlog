@@ -48,6 +48,11 @@ const havoc = (casts: any[], auras: any[]) =>
   makeUnit("dh", {
     name: "Havoc",
     spec: CombatUnitSpec.DemonHunter_Havoc,
+    // Demonic, no Shattered Destiny: no Fury added to the form (T337)
+    info: {
+      talents: [{ id1: 90922, id2: 112831, count: 1 }],
+      pvpTalents: [],
+    } as any,
     spellCastEvents: casts,
     auraEvents: auras,
   });

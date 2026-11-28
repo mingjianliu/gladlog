@@ -30,14 +30,6 @@
  * running past it — that print an exact `(Ns left)`: the aura's official end
  * is only an upper bound for a proc's effect, the line owes `(≤Ns left)`.
  * Checked = those entries, exact or bounded.
- *
- * Check `resFloorExactLeft` (T337): a Havoc demon form's entry whose holder's
- * form has no fixed end (`demonFormHasNoFixedEnd`: Shattered Destiny, Fury
- * spent lengthens it and is not logged), the form still up when the slice
- * ends and its floor running past it, that prints an exact `(Ns left)`: the
- * line owes `(≥Ns left)`. Checked = those entries; and a `≥` on an entry of
- * a holder whose form has a fixed end is a violation of its own
- * (`bounded with a fixed end`, counted on every `≥` entry).
  */
 import {
   parseResRow,
@@ -47,10 +39,6 @@ import { HASTE_DURATION_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGe
 import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffDurationOfApplication } from "@gladlog/analysis/src/utils/buffDuration";
 import { pressSpentBy } from "@gladlog/analysis/src/utils/cooldowns";
-import {
-  DEMON_FORM_AURA_ID,
-  demonFormHasNoFixedEnd,
-} from "@gladlog/analysis/src/utils/demonForm";
 import {
   EFFECT_START_AFTER_S,
   EFFECT_START_BEFORE_S,
@@ -74,7 +62,6 @@ import {
 export const CHECKS = [
   "resEnemyLeftPastLogEnd",
   "resNoPressExactLeft",
-  "resFloorExactLeft",
 ] as const;
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "resEnemyLeftPastLogEnd|outran its length",
@@ -88,7 +75,7 @@ export const PRESS_PAIR_MS = 1500;
 
 const ROSTER =
   /<unit\s+id="(\d+)"\s+name="[^"]+"\s+spec="([^"]+)"\s+role="enemy"/;
-const ENTRY = /^(.*)\/([^/]+?)\([≤≥]?(\d+)s left\)$/;
+const ENTRY = /^(.*)\/([^/]+?)\(≤?(\d+)s left\)$/;
 
 export interface IOpenAura {
   /** last APPLIED / REFRESH at or before the slice's end */
@@ -362,39 +349,6 @@ export function run(ctx: IRoundCtx): void {
               rowMs,
               `${holder.id}|${name}|${open.appliedMs}`,
               `${name} (no press): applied ${rel(open.lastSeenMs)}s, still up at the log end ${rel(ctx.end)}s; the ${atS}s row prints an exact ${left}s left`,
-              l.trim().slice(0, 220),
-            );
-        }
-      }
-      const floored = /\(≥\d+s left\)$/.test(entry.trim());
-      const noFixedEnd = demonFormHasNoFixedEnd(holder);
-      if (floored && !noFixedEnd) {
-        ctx.bump("resFloorExactLeft");
-        ctx.violate(
-          "resFloorExactLeft",
-          "bounded with a fixed end",
-          rowMs,
-          `${holder.id}|${name}|${atS}`,
-          `${name}: the ${atS}s row prints ≥${left}s left for a holder whose form has a fixed end`,
-          l.trim().slice(0, 220),
-        );
-      }
-      if (noFixedEnd && !noPress) {
-        const open = up.find((o) => {
-          if (o.spellId !== DEMON_FORM_AURA_ID) return false;
-          const anchorMs = applicationAnchorMs(o, pressesMs, rowMs, ctx.start);
-          const full = buffDurationOfApplication(o.spellId, holder, anchorMs);
-          return full !== undefined && anchorMs + full * 1000 > ctx.end;
-        });
-        if (open) {
-          ctx.bump("resFloorExactLeft");
-          if (!floored)
-            ctx.violate(
-              "resFloorExactLeft",
-              name,
-              rowMs,
-              `${holder.id}|${name}|${open.appliedMs}`,
-              `${name}: no fixed end (Shattered Destiny), applied ${rel(open.lastSeenMs)}s, still up at the log end ${rel(ctx.end)}s; the ${atS}s row prints an exact ${left}s left`,
               l.trim().slice(0, 220),
             );
         }

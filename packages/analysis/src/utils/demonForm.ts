@@ -1,4 +1,9 @@
-import { CombatUnitSpec, ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import {
+  CombatUnitPowerType,
+  CombatUnitSpec,
+  ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import { talentOwnershipOf } from "./talentOwnership";
 
@@ -16,13 +21,15 @@ import { talentOwnershipOf } from "./talentOwnership";
  *    hunter's Eye Beam is Abyssal Gaze 452497 (its own cast row, the same
  *    channel), and it counts alike.
  *  - Shattered Destiny 388116: 「每消耗$s2点恶魔之怒，你激活的恶魔形态的
- *    持续时间就会延长${$s1/1000}.1秒」 (dummies 100 ms / 12 Fury): its
- *    holder's form has NO fixed end the log can price — Fury spent is not
- *    logged (`demonFormHasNoFixedEnd`).
+ *    持续时间就会延长${$s1/1000}.1秒」 (dummies 100 ms / 12 Fury,
+ *    scripted): 0.1 s per 12 Fury its holder spends while the form is up
+ *    (user ruling 2026-11-28: model it). What a cast spends is DB2's
+ *    `SpellPower` cost (`HAVOC_FURY_COSTS`), which is also what the cast
+ *    row states.
  *
  * Raw rows, every closed own run of 162264 not ended by its holder's death
- * or the round's end, non-holders of Shattered Destiny, logged life against
- * `demonFormSeconds` — see the table at its definition.
+ * or the round's end, logged life against `demonFormSeconds` — see the
+ * table at its definition.
  */
 export const DEMON_FORM_AURA_ID = "162264";
 export const METAMORPHOSIS_ID = "191427";
@@ -38,6 +45,33 @@ export const DEMON_FORM_BEAM_IDS: ReadonlySet<string> = new Set([
 /** Demonic (213410): the talent that makes Eye Beam open a demon form. */
 export const DEMONIC_TALENT_ID = "213410";
 export const SHATTERED_DESTINY_TALENT_ID = "388116";
+/** Shattered Destiny 388116, effect 0 (ms) per effect 1 (Fury). */
+export const SHATTERED_DESTINY_MS_PER_FURY = 100 / 12;
+/** Furious Throws 393029: Throw Glaive costs Fury only with it (DB2
+ * `SpellPower.RequiredAuraSpellID`). */
+const THROW_GLAIVE_ID = "185123";
+export const FURIOUS_THROWS_TALENT_ID = "393029";
+/**
+ * What a Havoc cast spends, in Fury: DB2 `SpellPower` (`PowerType` 17,
+ * `ManaCost`), the spells the corpus shows a Havoc demon hunter cast. A
+ * cast row that states a Fury cost states this number, every Havoc row of
+ * the 605 files | the 1215-set: 9,147 of 9,147 | 6,123 of 6,123. Glaive
+ * Tempest 342817 (25), Fel Barrage 258925 (10) and Fel Eruption 211881 (10)
+ * are in DB2 and in neither set: not listed until a log shows one. The
+ * model reads the row's own stated cost (`furySpends`); this table prices
+ * a row that carries none.
+ */
+export const HAVOC_FURY_COSTS: Readonly<Record<string, number>> = {
+  "162794": 40, // Chaos Strike
+  "344862": 40, // Chaos Strike (its second id)
+  "201427": 40, // Annihilation
+  "188499": 35, // Blade Dance
+  "210152": 35, // Death Sweep
+  "198013": 30, // Eye Beam
+  "452497": 30, // Abyssal Gaze
+  "179057": 25, // Chaos Nova
+  "185123": 25, // Throw Glaive, with Furious Throws only
+};
 /** DB2: 162264's own duration — what one Metamorphosis press gives. */
 export const METAMORPHOSIS_PRESS_SECONDS = 20;
 /** Demonic's own duration (213410: dummy aura, 5000 ms), counted from the
@@ -46,6 +80,8 @@ export const DEMONIC_FORM_SECONDS = 5;
 /** DB2: Eye Beam's unhasted channel — the reading for a unit none of whose
  * channels the log shows. */
 const BEAM_CHANNEL_FALLBACK_S = 2;
+/** No channel runs longer than this (the unhasted 2 s and the row lag). */
+const BEAM_CHANNEL_MAX_S = 2.5;
 /** A press's landing row is logged this long after the form it opened
  * (0.3–1 s on 258 of 266, 605 files). */
 export const PRESS_LANDING_LAG_S = 1.5;
@@ -78,12 +114,13 @@ export function isDemonFormSpell(
 }
 
 /**
- * Is this unit's demon form one with no end the log can price — a holder of
- * Shattered Destiny, or a Havoc demon hunter whose talents cannot be read?
- * `demonFormSeconds` is then a floor: nothing is said to have ended early or
- * late against it.
+ * Does Fury spent lengthen this unit's demon form — a holder of Shattered
+ * Destiny, or a Havoc demon hunter whose talents cannot be read (none in
+ * the 605 files or the 1215-set; read as a holder, the longer way)? The
+ * length with no application to read it on (`buffFullDurationForCaster`'s
+ * 20 s) is then the least a press gives.
  */
-export function demonFormHasNoFixedEnd(
+export function demonFormGrowsWithFury(
   unit:
     | (Pick<ICombatUnit, "spec"> & Partial<Pick<ICombatUnit, "info">>)
     | undefined,
@@ -109,12 +146,18 @@ interface IRun {
   untilMs: number;
 }
 
+/** A row written with no source (a REMOVED in a teardown names none). */
+const NO_SOURCE_ID = "0000000000000000";
 const ownRows = (unit: FormUnit, auraId: string) =>
   (unit.auraEvents ?? [])
     .filter(
       (a) =>
         a.spellId === auraId &&
-        a.srcUnitId === unit.id &&
+        (a.srcUnitId === unit.id ||
+          // …a REMOVED on the unit with no source ends its own run, as it
+          // does for the timeline (codex 85-tk-L6-T337-2 #9)
+          (a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+            (!a.srcUnitId || a.srcUnitId === NO_SOURCE_ID))) &&
         (a.destUnitId === undefined || a.destUnitId === unit.id),
     )
     .sort(
@@ -163,6 +206,37 @@ const castsOf = (unit: FormUnit, ids: ReadonlySet<string>): number[] =>
     .map((c) => c.logLine.timestamp)
     .sort((a, b) => a - b);
 
+/**
+ * The unit's Fury-spending casts, in time order: what the cast row states
+ * it cost, and `HAVOC_FURY_COSTS` for a row that states no cost at all.
+ * The row is the reading for Throw Glaive: DB2 prices it with Furious
+ * Throws only, and of that talent's holders' rows 295 of 2,746 | 160 of
+ * 1,862 state the 25 (605 files | the 1215-set) — the rest state 0 and
+ * spent nothing.
+ */
+function furySpends(unit: FormUnit): Array<{ t: number; fury: number }> {
+  const throws =
+    talentOwnershipOf(
+      { spellCastEvents: [], ...unit } as Parameters<
+        typeof talentOwnershipOf
+      >[0],
+      FURIOUS_THROWS_TALENT_ID,
+    ) !== "no";
+  const out: Array<{ t: number; fury: number }> = [];
+  for (const c of unit.spellCastEvents ?? []) {
+    if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
+    const id = c.spellId ?? "";
+    const fury = c.powerCosts
+      ? (c.powerCosts.find((p) => p.type === CombatUnitPowerType.Fury)?.cost ??
+        0)
+      : id === THROW_GLAIVE_ID && !throws
+        ? 0
+        : (HAVOC_FURY_COSTS[id] ?? 0);
+    if (fury > 0) out.push({ t: c.logLine.timestamp, fury });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
 const PRESS_ROW_IDS: ReadonlySet<string> = new Set([
   METAMORPHOSIS_ID,
   METAMORPHOSIS_LANDING_ID,
@@ -184,11 +258,17 @@ function pressesOf(unit: FormUnit): number[] {
 
 /** The channel each beam of the unit ran, in seconds, by its cast instant:
  * its own channel aura from the cast to the REMOVED that closed it. */
-function beamChannels(unit: FormUnit): Map<number, number> {
+function beamChannels(unit: FormUnit, untilMs: number): Map<number, number> {
   const out = new Map<number, number>();
-  const beams = castsOf(unit, DEMON_FORM_BEAM_IDS);
+  const beams = castsOf(unit, DEMON_FORM_BEAM_IDS).filter((t) => t <= untilMs);
   const segs = [...DEMON_FORM_BEAM_IDS]
-    .flatMap((id) => ownRuns(unit, id))
+    .flatMap((id) =>
+      // an APPLIED beside a cast is that cast's channel, whatever the log
+      // lost of the one before
+      ownRuns(unit, id, (ms) =>
+        beams.some((t) => Math.abs(t - ms) <= BEAM_ROW_LAG_MS),
+      ),
+    )
     .sort((a, b) => a.fromMs - b.fromMs);
   beams.forEach((t, i) => {
     const next = beams[i + 1] ?? Number.POSITIVE_INFINITY;
@@ -197,7 +277,16 @@ function beamChannels(unit: FormUnit): Map<number, number> {
       if (s.fromMs < t - BEAM_ROW_LAG_MS || s.fromMs >= next - BEAM_ROW_LAG_MS)
         continue;
       if (end !== undefined && s.fromMs - end > CHANNEL_SEGMENT_GAP_MS) break;
-      if (s.toMs === undefined) break;
+      // a segment whose REMOVED the log lost closes on a later channel's:
+      // no channel runs past the next cast, the slice, or its own unhasted
+      // length (codex 85-tk-L6-T337-2 #1)
+      if (
+        s.toMs === undefined ||
+        s.toMs > next ||
+        s.toMs > untilMs ||
+        s.toMs - t > BEAM_CHANNEL_MAX_S * 1000
+      )
+        break;
       end = s.toMs;
     }
     if (end !== undefined && end > t) out.set(t, (end - t) / 1000);
@@ -224,9 +313,13 @@ const holdsDemonic = (unit: FormUnit): boolean =>
  * not less (c27cae13 r4: a channel stopped after 0.08 s, the form ran
  * 6.67 s). 0 for a unit known not to hold Demonic.
  */
-export function demonFormBeamSeconds(unit: FormUnit): (ms: number) => number {
+export function demonFormBeamSeconds(
+  unit: FormUnit,
+  /** rows after this (the reader's slice end) are not read */
+  untilMs: number = Number.POSITIVE_INFINITY,
+): (ms: number) => number {
   if (!holdsDemonic(unit)) return () => 0;
-  const channels = beamChannels(unit);
+  const channels = beamChannels(unit, untilMs);
   const typical = median([...channels.values()]) ?? BEAM_CHANNEL_FALLBACK_S;
   return (ms) =>
     DEMONIC_FORM_SECONDS + Math.max(channels.get(ms) ?? 0, typical);
@@ -238,18 +331,24 @@ export function demonFormBeamSeconds(unit: FormUnit): (ms: number) => number {
  *   what the form it took over from had left (a press into a Demonic form
  *   ends that one and puts up its own in one millisecond)
  *   + 20 s per Metamorphosis press inside it (`pressesOf`)
- *   + `demonFormBeamSeconds` per Eye Beam / Abyssal Gaze cast inside it.
+ *   + `demonFormBeamSeconds` per Eye Beam / Abyssal Gaze cast inside it
+ *   + for a `demonFormGrowsWithFury` unit, 0.1 s per 12 Fury spent inside
+ *     it (`furySpends`; "inside" reads on the length this gives, so the
+ *     seconds a cast adds admit the next cast).
  *
  * Read on the unit's own run of 162264 that is up at `atMs`; with no such
  * run, on what a form opened at `atMs` would get. `startMs` is the run's
  * APPLIED. Rows after `untilMs` (the reader's slice end) are not read. For
- * a `demonFormHasNoFixedEnd` unit the number is a floor.
+ *
  *
  * Raw rows (see the header), life within 0.5 s of this — 605 files | the
  * 1215-set: 202 of 218 | 108 of 116 (at the old 5 s per Demonic form and a
  * hand 24 s per press: 0 | 1). FLAG, known open: the other 16 | 8 run
- * 0.5–1.0 s LONGER (one 1.01 s), none shorter. Shattered Destiny holders
- * never run under it: 725 of 725 | 541 of 541 within 0.5 s or longer.
+ * 0.5–1.0 s LONGER (one 1.01 s), none shorter. Shattered Destiny holders,
+ * within 0.5 s: 656 of 725 | 485 of 541 (within 1 s: 699 | 525); 68 | 56
+ * run more than 0.5 s longer and 1 | 0 shorter — the same unexplained
+ * second, which here can also keep one more cast (twice on the 605 files a
+ * second Eye Beam) out of the form.
  */
 export function demonFormSeconds(
   unit: FormUnit,
@@ -263,9 +362,12 @@ export function demonFormSeconds(
   chainEndMs: number;
 } {
   const presses = pressesOf(unit).filter((t) => t <= untilMs);
-  const beamSeconds = demonFormBeamSeconds(unit);
+  const beamSeconds = demonFormBeamSeconds(unit, untilMs);
   const beams = holdsDemonic(unit)
     ? castsOf(unit, DEMON_FORM_BEAM_IDS).filter((t) => t <= untilMs)
+    : [];
+  const spends = demonFormGrowsWithFury(unit)
+    ? furySpends(unit).filter((f) => f.t <= untilMs)
     : [];
   const opensAt = (ms: number) =>
     presses.some((t) => t >= ms && t <= ms + PRESS_LANDING_LAG_S * 1000) ||
@@ -308,6 +410,26 @@ export function demonFormSeconds(
           (handedOn && e.press ? e.t < run.untilMs : e.t <= run.untilMs),
       )
       .sort((a, b) => a.t - b.t);
+    // Shattered Destiny: the Fury spent while the form is up, the form's
+    // own first row on (the Eye Beam that opens a Demonic form is logged
+    // with it, and counts); a hand-over's millisecond is the form's before
+    const fury = spends.filter(
+      (f) =>
+        f.t >= run.fromMs &&
+        (handedOver ? f.t > prev!.toMs! : true) &&
+        f.t <= run.untilMs,
+    );
+    /** `ms` and what the Fury spent inside the result adds to it */
+    const withFury = (): number => {
+      let end = ms;
+      for (;;) {
+        let spent = 0;
+        for (const f of fury) if (f.t <= run.fromMs + end) spent += f.fury;
+        const next = ms + spent * SHATTERED_DESTINY_MS_PER_FURY;
+        if (!(next > end)) return end;
+        end = next;
+      }
+    };
     let pressed = false;
     // to a fixed point: the row that opened the form is logged after it,
     // and a beam logged before the landing counts once the press does
@@ -319,7 +441,7 @@ export function demonFormSeconds(
         const opener =
           e.t <=
           run.fromMs + (e.press ? PRESS_LANDING_LAG_S * 1000 : BEAM_ROW_LAG_MS);
-        if (!opener && e.t > run.fromMs + ms) continue;
+        if (!opener && e.t > run.fromMs + withFury()) continue;
         if (e.press) {
           pressed = true;
           ms += METAMORPHOSIS_PRESS_SECONDS * 1000;
@@ -332,10 +454,11 @@ export function demonFormSeconds(
     // a REFRESH of the form is the form up at that instant, good for
     // Demonic's 5 s from there at the least (no such row in the 605 files
     // or the 1215-set; kept for a log that writes one)
+    let total = withFury();
     for (const t of refreshes)
       if (t >= run.fromMs && t <= run.untilMs)
-        ms = Math.max(ms, t - run.fromMs + DEMONIC_FORM_SECONDS * 1000);
-    return { seconds: ms / 1000, pressed };
+        total = Math.max(total, t - run.fromMs + DEMONIC_FORM_SECONDS * 1000);
+    return { seconds: total / 1000, pressed };
   };
 
   // the run that holds `atMs`; else the one a row just ahead of it opened
@@ -350,9 +473,10 @@ export function demonFormSeconds(
     // no logged run: what a form opened here would get, up to the next
     // logged one (codex 85-tk-L6-T337-1 #5)
     k = runs.filter((r) => r.fromMs < atMs).length;
+    // …its own millisecond not included (85-tk-L6-T337-2 #6)
     runs.splice(k, 0, {
       fromMs: atMs,
-      untilMs: runs[k]?.fromMs ?? Number.POSITIVE_INFINITY,
+      untilMs: runs[k] ? runs[k]!.fromMs - 1 : Number.POSITIVE_INFINITY,
     });
   }
   // …and the forms that took it over, each in the millisecond the one

@@ -41,7 +41,7 @@ export function durationPairCarriedBy(
   )
     return "tooltip";
   // T337: a Havoc demon form's length is `demonFormSeconds` — Demonic's
-  // 5 s per Eye Beam priced, Shattered Destiny's holder read as a floor
+  // 5 s per Eye Beam and Shattered Destiny's 0.1 s per 12 Fury priced
   if (
     (target === DEMON_FORM_AURA_ID || target === METAMORPHOSIS_ID) &&
     (talent === DEMONIC_TALENT_ID || talent === SHATTERED_DESTINY_TALENT_ID)

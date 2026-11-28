@@ -295,7 +295,7 @@ function resChannel(ctx: IRoundCtx): void {
     if (!f) continue;
     const usedInRow = new Set<string>();
     for (const e of f[1]!.split(/(?<=s left\)),/)) {
-      const x = /^(.*)\/([^/(]+)\([≤≥]?(\d+)s left\)$/.exec(e.trim());
+      const x = /^(.*)\/([^/(]+)\(≤?(\d+)s left\)$/.exec(e.trim());
       if (!x) continue;
       const rowMs = ctx.start + s * 1000;
       const latestPressOf = (u: any) =>
