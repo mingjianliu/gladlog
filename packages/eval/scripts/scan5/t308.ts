@@ -42,6 +42,7 @@ import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
 import { observedEffectCopy } from "@gladlog/analysis/src/utils/enemyCDs";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
+import { builderNewApplication } from "../lib/auraRuns";
 import { APPLIED, ev, type IRoundCtx, REFRESH, REMOVED, tsOf } from "./ctx";
 
 export const CHECKS = ["burstAuraPastSpan"] as const;
@@ -68,6 +69,39 @@ const loggedBefore = (a: any, b: any): boolean =>
     : lineOf(a) !== undefined &&
       lineOf(b) !== undefined &&
       lineOf(a)! < lineOf(b)!;
+
+/** The owner's next APPLIED of `app`'s aura that starts a new life as the
+ * builder reads one: not re-sent inside the life (`resent`), and not the run
+ * re-stated past its length while it still ticked (pipeline T193,
+ * `builderNewApplication` → `tickingRestatement`; codex 80-WSL-BW57-6 #3: a
+ * Feral Frenzy bleed ticking past its cap, re-stated, then REMOVED — one
+ * span in the builder and the ledger, a counted violation here). An APPLIED
+ * after a REMOVED is always new; a re-statement keeps the run and its
+ * duration anchor (singles14b's reading), a REFRESH / dose moves it. */
+export function nextNewApplication(
+  units: Record<string, any>,
+  ownerId: string,
+  auraRows: readonly any[],
+  app: any,
+  resent: ReadonlySet<any>,
+): any {
+  const isNew = builderNewApplication(units, app.spellId);
+  let anchorMs = tsOf(app);
+  let ended = false;
+  for (const r of auraRows) {
+    if (tsOf(r) <= tsOf(app) || r.srcUnitId !== ownerId) continue;
+    if (ev(r) === REMOVED) {
+      ended = true;
+      continue;
+    }
+    if (ev(r) !== APPLIED) {
+      anchorMs = tsOf(r);
+      continue;
+    }
+    if (!resent.has(r) && (ended || isNew(r, anchorMs))) return r;
+  }
+  return undefined;
+}
 
 export function run(ctx: IRoundCtx): void {
   const owner = ctx.owner;
@@ -202,12 +236,13 @@ export function run(ctx: IRoundCtx): void {
     // c1dd6341: Avatar re-sent 2.7 s in, removed at its 20 s, read as lost)
     const auraRows = own.filter((r) => r.spellId === app.spellId);
     const resent = resentAuraApplications(owner, auraRows, app.spellId);
-    const nextApplied = auraRows.find(
-      (r) =>
-        ev(r) === APPLIED &&
-        r.srcUnitId === owner.id &&
-        tsOf(r) > tsOf(app) &&
-        !resent.has(r),
+    // …nor the run re-stated past its length while it ticked (T193)
+    const nextApplied = nextNewApplication(
+      (ctx.legacy as any).units ?? {},
+      owner.id,
+      auraRows,
+      app,
+      resent,
     );
     // …in log order: a REMOVED in the new APPLIED's own millisecond closes
     // this life only when logged before it (codex 80-PIPE-259 (a))
