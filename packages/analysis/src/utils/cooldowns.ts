@@ -162,6 +162,8 @@ import {
   castRowActivationMs,
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
+  ownedEffectLifeOfRow,
+  ownedEffectLivesOf,
 } from "./offensiveAuraOccurrences";
 import {
   OVERRIDE_VARIANT_SHARES_BY_ERA,
@@ -9812,7 +9814,19 @@ export function hasOffensiveSpellActive(
   const cdOfRun = new Map<string, string>();
   /** runKey → does the question's source / type / spell filter admit it */
   const admitted = new Map<string, boolean>();
-  const allRows = offensiveAuraRowsOf(unit);
+  // T340 (ruling R108): a press's own effect under another id is that
+  // press's, never a span of its own — Kingsbane's stacks 394095 running on
+  // after the 385627 aura ended keep nothing up. Which lives those are is
+  // the timeline's own answer (`ownedEffectLivesOf`: the lives the interval
+  // builder pairs, T308's run-on included, over the same bounds as the
+  // occurrence path above), not a pairing of this reader's.
+  const ownedLives = ownedEffectLivesOf(unit, combat);
+  const allRows =
+    ownedLives.length === 0
+      ? offensiveAuraRowsOf(unit)
+      : offensiveAuraRowsOf(unit).filter(
+          (r) => ownedEffectLifeOfRow(unit, r.aura, combat) === undefined,
+        );
   const continuous = new Set(dropAuraRebroadcasts(allRows.map((r) => r.aura)));
   const unitsOfCombat = (
     combat as { units?: Record<string, ICombatUnit> } | undefined
@@ -10078,12 +10092,23 @@ function offensiveThreatStartedAfter(
   enemyIds: Set<string>,
   castMs: number,
   windowMs: number,
+  /** the round, when the caller has it (the occurrence reader's bounds) */
+  round?: { startTime: number; endTime: number },
 ): boolean {
   const windowEnd = castMs + windowMs;
 
   for (const enemy of enemies) {
     for (const aura of enemy.auraEvents) {
       if (aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
+      // a press's own effect is its press's (T340, `ownedEffectLivesOf`):
+      // the life's first row stands for that press, at the press's instant
+      // (sol 80-WSL-BW57-10 #2: Kingsbane cast 30.970 s, 394095 at 30.980 s,
+      // the own-id aura at 31.030 s, past a window that ended at 31 s), and
+      // a row that lists the life again starts nothing (73296efc r4: 394095
+      // listed again at 36.7 s, after 385627 ended at 36.2 s)
+      const owned = ownedEffectLifeOfRow(enemy, aura, round);
+      if (owned !== undefined && aura.timestamp !== owned.startMs) continue;
+      const atMs = owned?.pressMs ?? aura.timestamp;
       if (
         !aura.spellId ||
         offensiveCdOfAura(
@@ -10100,7 +10125,7 @@ function offensiveThreatStartedAfter(
       // `hasOffensiveSpellActive` applies to the same question (codex
       // 20-F16-01 #1)
       if (aura.auraType === "DEBUFF") continue;
-      if (aura.timestamp > castMs && aura.timestamp <= windowEnd) return true;
+      if (atMs > castMs && atMs <= windowEnd) return true;
     }
   }
 
@@ -10326,6 +10351,7 @@ export function panicPressVerdicts(
             enemyIds,
             castMs,
             Math.min(ENEMY_BURST_POST_CAST_WINDOW_MS, threatUntilMs - castMs),
+            round,
           ));
       if ((recipients.length ? recipients : [undefined]).some(threatened))
         continue;

@@ -5109,6 +5109,11 @@ const INDEX_B: PredicateRow[] = [
     mod: offensiveAuraOccurrences,
   },
   {
+    file: `${A}/utils/offensiveAuraOccurrences.ts`,
+    symbol: "ownedEffectLivesOf",
+    mod: offensiveAuraOccurrences,
+  },
+  {
     file: `${A}/context/timelineSections/friendlyCheatDeath.ts`,
     symbol: "emitFriendlyFormEntries",
     mod: friendlyCheatDeath,

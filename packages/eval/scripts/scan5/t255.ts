@@ -30,14 +30,16 @@
  *    `immunityPressesWithoutAura`). A line whose event the scan cannot
  *    resolve falls back to the unit's logged instants of the second (the
  *    quarters when it logged none) under the kind `… (unresolved)`.
- *    The predicate is the tag's own, so the check follows whatever it
- *    reads: since B267 (user ruling 2026-11-28: T255 changes the timeline
- *    only) that is the reading from before T255 — every 394095 stack is an
- *    offensive aura of its own, also after the 385627 aura ended, and such
- *    a tag is no violation. Counted: every tagged line.
- *
- * The inventory of auras the active reader left to the cast's own aura
- * (`shadowedOwnEffectAura`) went with that selection: no reader makes it.
+ *    On a capture from before T340 these are the tags a press's own
+ *    effect alone kept up — 394095 running on after the 385627 press's life
+ *    ended (`ownedEffectLivesOf`, the timeline's lives). Counted: every
+ *    tagged line.
+ *  - `ownedEffectLife` (an inventory, not a defect count; every player,
+ *    once per round): the lives the readers leave to a press
+ *    (`ownedEffectLivesOf` on the timeline's bounds — the producer's own
+ *    selection), by cooldown and aura id; the kind says whether the life
+ *    outlived its press's own aura rows (`runs past the press` — where the
+ *    reading from before T340 kept the cooldown up) or not.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
@@ -50,6 +52,7 @@ import {
 import {
   auraOffensiveOccurrences,
   NO_PRESS_SUFFIX,
+  ownedEffectLivesOf,
 } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
@@ -59,7 +62,15 @@ import { fmtS, type IRoundCtx, secOf, successesOf, tsOf } from "./ctx";
 export const CHECKS = [
   "pressOwnEffectNoPress",
   "offensiveTagNoCooldownUp",
+  "ownedEffectLife",
 ] as const;
+const PAST = "runs past the press";
+const WITHIN = "ends with the press";
+/** the inventory is no defect count */
+export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
+  `ownedEffectLife|${PAST}`,
+  `ownedEffectLife|${WITHIN}`,
+]);
 const TAG = "[friendly offensive CD active]";
 /** 1 = m:ss, 2 = the pid of the unit the line is about, when it leads */
 const TAG_LINE = /^(\d+:\d\d) {2}\[[A-Z ]+\](?: {3}(\d+)\()?/;
@@ -259,5 +270,36 @@ export function run(ctx: IRoundCtx): void {
         `tagged at ${fmtS(s)} with no spent friendly cooldown up at ${picked.length ? `the line's own event (${picked.map((t) => ((t - ctx.start) / 1000).toFixed(3)).join(", ")} s)` : instants.length ? `any of the unit's ${instants.length} logged instants of the second` : "any quarter of the second"}`,
         line,
       );
+  }
+
+  if (!ctx.firstOwnerOfRound) return;
+  for (const u of ctx.players) {
+    let lives: ReturnType<typeof ownedEffectLivesOf>;
+    try {
+      lives = ownedEffectLivesOf(u, bounds);
+    } catch {
+      continue;
+    }
+    for (const l of lives) {
+      ctx.bump("ownedEffectLife");
+      // the last row of the press's own-id aura on the unit: past it, only
+      // the effect is left
+      const ownEnd = ((u.auraEvents ?? []) as any[])
+        .filter(
+          (a) =>
+            a.spellId === l.cooldownId &&
+            a.srcUnitId === u.id &&
+            tsOf(a) >= l.pressMs &&
+            tsOf(a) <= l.endMs,
+        )
+        .reduce((m, a) => Math.max(m, tsOf(a)), l.pressMs);
+      ctx.violate(
+        "ownedEffectLife",
+        l.endMs > ownEnd + 1000 ? PAST : WITHIN,
+        l.startMs,
+        `${u.id}|${l.auraId}|${l.startMs}`,
+        `${getEnglishSpellName(l.cooldownId, "")} ${l.cooldownId} ← ${l.auraId}: ${u.name}, up ${fmtS(Math.floor((l.startMs - ctx.start) / 1000))}–${fmtS(Math.floor((l.endMs - ctx.start) / 1000))}, the press at ${fmtS(Math.floor((l.pressMs - ctx.start) / 1000))}`,
+      );
+    }
   }
 }

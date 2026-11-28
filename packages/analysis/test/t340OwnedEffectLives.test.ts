@@ -1,0 +1,303 @@
+/**
+ * Pipeline T340: one life source for the ownership of a press's own effect.
+ * The timeline's lives (`auraOffensiveOccurrences`: the interval builder's
+ * pairing over every source's rows, T308's run-on) say which applications
+ * of an effect under another id are a press's own (`ownedEffectLives`), and
+ * every reader that asks whether an offensive cooldown is active or started
+ * — the pre-wall panic check, `[friendly offensive CD active]`,
+ * `threatActiveAt`, the under-fire check, through `hasOffensiveSpellActive`
+ * — leaves those rows to the press (ruling R108: Kingsbane's stacks 394095
+ * never stretch the 385627 press).
+ *
+ * The shapes are sol's from 80-WSL-BW57-8 #1, -9 #1 #2 #3, -10 #1 #2 and
+ * -11 #1 #2. No panic press that the tree before T255 did not give
+ * (e2ff2b94a: none on any of them).
+ */
+import {
+  CombatUnitReaction,
+  CombatUnitSpec,
+  LogEvent,
+} from "@gladlog/parser-compat";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { ensureAnalysisData } from "../src/data/ensure";
+import {
+  detectPanicDefensives,
+  friendlyOffensiveCdActiveAt,
+} from "../src/utils/cooldowns";
+import { auraOffensiveOccurrences } from "../src/utils/offensiveAuraOccurrences";
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
+
+beforeAll(async () => {
+  await ensureAnalysisData();
+});
+
+const T0 = 1_000_000;
+const at = (s: number) => T0 + s * 1000;
+const NO_SOURCE = "0000000000000000";
+const { SPELL_AURA_APPLIED: ON, SPELL_AURA_REMOVED: OFF } = LogEvent;
+const A = (ev: LogEvent, id: string, s: number, src = "rogue") =>
+  makeAuraEvent(ev, id, at(s), src, "rogue", "BUFF");
+type Row = ReturnType<typeof A>;
+
+const rogueOf = (
+  rows: Row[],
+  casts: number[],
+  hostile: boolean,
+  tickAt?: number,
+) => {
+  const u = makeUnit("rogue", {
+    spec: CombatUnitSpec.Rogue_Assassination,
+    ...(hostile ? { reaction: CombatUnitReaction.Hostile } : {}),
+    auraEvents: [...rows].sort((a, b) => a.timestamp - b.timestamp),
+    spellCastEvents: casts.map((c) =>
+      makeSpellCastEvent("385627", at(c), "rogue", "R", "pal", "P"),
+    ),
+  });
+  // a Kingsbane tick: the evidence T308 runs an unclosed press on with
+  if (tickAt !== undefined)
+    (u as { damageOut: object[] }).damageOut = [
+      {
+        srcUnitId: "rogue",
+        destUnitId: "pal",
+        spellId: "385627",
+        spellName: "Kingsbane",
+        logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: at(tickAt) },
+      },
+    ];
+  return u;
+};
+const palOf = (shieldAt: number) =>
+  makeUnit("pal", {
+    spec: CombatUnitSpec.Paladin_Holy,
+    spellCastEvents: [
+      makeSpellCastEvent("642", at(shieldAt), "pal", "P", "pal", "P"),
+    ],
+  });
+/** Divine Shield at `shieldAt` against a hostile rogue with these rows */
+const panics = (
+  shieldAt: number,
+  rows: Row[],
+  casts: number[],
+  tickAt?: number,
+) => {
+  const pal = palOf(shieldAt);
+  const enemy = rogueOf(rows, casts, true, tickAt);
+  return detectPanicDefensives([pal as never], [enemy as never], {
+    startTime: T0,
+    endTime: at(120),
+    units: { pal, rogue: enemy },
+  } as never).map((p) => p.spellId);
+};
+/** `[friendly offensive CD active]` at `s`, the rogue on the paladin's side */
+const tagAt = (s: number, rows: Row[], casts: number[], tickAt?: number) => {
+  const pal = palOf(s);
+  const rogue = rogueOf(rows, casts, false, tickAt);
+  return friendlyOffensiveCdActiveAt(
+    [pal, rogue] as never,
+    [],
+    new Set(["pal", "rogue"]),
+    at(s),
+    { startTime: T0, endTime: at(120), units: { pal, rogue } } as never,
+  );
+};
+
+// the shapes
+const s8n1 = (src: string) => [
+  A(ON, "385627", 10),
+  A(OFF, "385627", 17, src),
+  A(ON, "394095", 29),
+  A(OFF, "394095", 43),
+];
+const s9n1 = [A(ON, "385627", 10), A(ON, "394095", 26), A(OFF, "394095", 40)];
+const s9n2 = [
+  A(ON, "385627", 10),
+  A(ON, "385627", 70),
+  A(ON, "394095", 76),
+  A(OFF, "394095", 98),
+];
+const s10n1 = (end: LogEvent) => [
+  A(ON, "385627", 10),
+  A(ON, "394095", 16),
+  A(OFF, "385627", 24),
+  A(end, "394095", 26),
+  A(ON, "394095", 29),
+  A(OFF, "394095", 43),
+];
+const s10n2 = (ownAt: number) => [
+  A(ON, "394095", 30.98),
+  A(ON, "385627", ownAt),
+  A(OFF, "385627", ownAt + 14),
+  A(OFF, "394095", 45),
+];
+const s11n1 = (firstStackRemoved: boolean) => [
+  A(ON, "385627", 10),
+  A(ON, "394095", 16),
+  A(OFF, "385627", 24),
+  ...(firstStackRemoved ? [A(OFF, "394095", 30)] : []),
+  A(ON, "394095", 70.98),
+  A(ON, "385627", 71.03),
+  A(OFF, "385627", 85.03),
+  A(OFF, "394095", 90),
+];
+const s11n2 = (src: string) => [
+  A(ON, "385627", 10),
+  A(ON, "394095", 16),
+  A(OFF, "385627", 24),
+  A(OFF, "394095", 26, src),
+  A(ON, "394095", 29),
+  A(OFF, "394095", 43),
+];
+const relisted = [
+  A(ON, "385627", 10),
+  A(ON, "394095", 16),
+  A(OFF, "385627", 24),
+  A(ON, "394095", 30.5),
+  A(OFF, "394095", 44),
+];
+
+const withinLife = [
+  A(ON, "385627", 25),
+  A(ON, "394095", 25.4),
+  A(OFF, "385627", 36.183),
+  A(ON, "394095", 36.737),
+  A(OFF, "394095", 42),
+];
+/** the timeline's answer for the rogue's rows */
+const timeline = (rows: Row[], casts: number[], tickAt?: number) => {
+  const rogue = rogueOf(rows, casts, false, tickAt);
+  const r = auraOffensiveOccurrences(
+    rogue as never,
+    {
+      startTime: T0,
+      endTime: at(120),
+      units: { rogue },
+    } as never,
+  );
+  const secs = (xs: Array<{ startMs: number }>) =>
+    xs.map((x) => (x.startMs - T0) / 1000);
+  return {
+    noPress: secs(r.occurrences),
+    owned: r.ownedEffectLives.map((l) => [
+      (l.startMs - T0) / 1000,
+      (l.pressMs - T0) / 1000,
+    ]),
+  };
+};
+
+describe("a stack that is no press's own is an offensive start: no panic press ahead of it", () => {
+  it("BW57-8 #1: the press ended at 17 s (a REMOVED with or without its source), a stack at 29 s", () => {
+    for (const src of [NO_SOURCE, "rogue"]) {
+      expect(timeline(s8n1(src), [10]), src).toEqual({
+        noPress: [29],
+        owned: [],
+      });
+      expect(panics(28, s8n1(src), [10]), src).toEqual([]);
+    }
+  });
+  it("BW57-10 #1: a stack ended at 26 s by any closing row, a fresh one at 29 s", () => {
+    for (const end of [
+      LogEvent.SPELL_AURA_REMOVED,
+      LogEvent.SPELL_AURA_BROKEN,
+      LogEvent.SPELL_AURA_BROKEN_SPELL,
+    ]) {
+      expect(timeline(s10n1(end), [10]), end).toEqual({
+        noPress: [29],
+        owned: [[16, 10]],
+      });
+      expect(panics(28, s10n1(end), [10]), end).toEqual([]);
+    }
+  });
+  it("BW57-11 #2: a stack ended by a REMOVED with no source, a fresh one at 29 s", () => {
+    for (const src of [NO_SOURCE, "rogue"]) {
+      expect(timeline(s11n2(src), [10]), src).toEqual({
+        noPress: [29],
+        owned: [[16, 10]],
+      });
+      expect(panics(28, s11n2(src), [10]), src).toEqual([]);
+    }
+  });
+});
+
+describe("a press's own stack stands for its press, at the press's instant", () => {
+  it("BW57-10 #2: cast 30.970 s, the stack 30.980 s, the own-id aura 31.030 s or 30.990 s — inside Divine Shield's window (29 s)", () => {
+    for (const ownAt of [31.03, 30.99]) {
+      expect(timeline(s10n2(ownAt), [30.97]), String(ownAt)).toEqual({
+        noPress: [],
+        owned: [[30.98, 30.97]],
+      });
+      expect(panics(29, s10n2(ownAt), [30.97]), String(ownAt)).toEqual([]);
+    }
+  });
+  it("BW57-11 #1: a recast whose first stack's REMOVED is missing — the 70.980 s stack is the 70.970 s press's", () => {
+    for (const removed of [false, true]) {
+      expect(timeline(s11n1(removed), [10, 70.97]).owned).toEqual([
+        [16, 10],
+        [70.98, 70.97],
+      ]);
+      expect(panics(69, s11n1(removed), [10, 70.97])).toEqual([]);
+    }
+  });
+});
+
+describe("a press's own stack keeps nothing up past the press's life (R108)", () => {
+  it("BW57-9 #1: pressed at 10 s with no REMOVED, a tick at 28 s runs the press on — the 26 s stack is its own, the tag is off at 31 s", () => {
+    expect(timeline(s9n1, [10], 28)).toEqual({
+      noPress: [],
+      owned: [[26, 10]],
+    });
+    expect([tagAt(27, s9n1, [10], 28), tagAt(31, s9n1, [10], 28)]).toEqual([
+      true,
+      false,
+    ]);
+    // with no tick the press ended at its official 24 s: the stack at 26 s
+    // is no press's, `Kingsbane (no press)` on the timeline and up here
+    expect(timeline(s9n1, [10])).toEqual({ noPress: [26], owned: [] });
+    expect(tagAt(31, s9n1, [10])).toBe(true);
+  });
+  it("BW57-9 #2: presses at 10 s and 70 s, neither own-id removal logged — the 76 s stack is the second press's; the tag is off at 90 s", () => {
+    expect(timeline(s9n2, [10, 70])).toEqual({
+      noPress: [],
+      owned: [[76, 70]],
+    });
+    expect([tagAt(80, s9n2, [10, 70]), tagAt(90, s9n2, [10, 70])]).toEqual([
+      true,
+      false,
+    ]);
+  });
+  it("73296efc r4's rows: the stack listed again inside its life, after the own-id aura ended, starts nothing", () => {
+    expect(timeline(withinLife, [25])).toEqual({
+      noPress: [],
+      owned: [[25.4, 25]],
+    });
+    expect([tagAt(30, withinLife, [25]), tagAt(37, withinLife, [25])]).toEqual([
+      true,
+      false,
+    ]);
+  });
+  it("…and one listed again past its official length is a new life: `Kingsbane (no press)`, an offensive start", () => {
+    expect(timeline(relisted, [10])).toEqual({
+      noPress: [30.5],
+      owned: [[16, 10]],
+    });
+    expect(panics(29, relisted, [10])).toEqual([]);
+  });
+});
+
+describe("lives are paired across every source's rows, then the unit's own kept (BW57-9 #3)", () => {
+  it("an opposing rogue's Kingsbane debuff from 8 s, the holder's buff from 10 s, a REMOVED with no source at 17 s: the oldest copy closes, the holder's stack at 20 s is his press's", () => {
+    const rows = [
+      makeAuraEvent(ON, "385627", at(8), "other", "rogue", "DEBUFF"),
+      A(ON, "385627", 10),
+      makeAuraEvent(OFF, "385627", at(17), NO_SOURCE, "rogue", "DEBUFF"),
+      A(ON, "394095", 20),
+      A(OFF, "385627", 24),
+      A(OFF, "394095", 34),
+    ];
+    expect(timeline(rows, [10])).toEqual({ noPress: [], owned: [[20, 10]] });
+  });
+});
