@@ -146,7 +146,6 @@ import { distanceBetween, getUnitPositionAtTime } from "./losAnalysis";
 import {
   auraOffensiveActiveAt,
   castRowActivationMs,
-  isSourcelessLifeClose,
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
 } from "./offensiveAuraOccurrences";
@@ -9211,23 +9210,11 @@ interface IOffensiveAuraRow {
   cdId: string;
   casterSpec: unknown;
 }
-/** An effect aura logged this long before the cast's own-id aura of the
- * same press still went up beside it (one instant, either order). */
-const OWN_EFFECT_SAME_PRESS_MS = 100;
 const OFFENSIVE_AURA_ROWS = new WeakMap<
   object,
-  {
-    unitId: string;
-    spec: unknown;
-    n: number;
-    rows: IOffensiveAuraRow[];
-    shadowed: Array<IOffensiveAuraRow & { ownerPressMs: number }>;
-  }
+  { unitId: string; spec: unknown; n: number; rows: IOffensiveAuraRow[] }
 >();
-function offensiveAuraRowSplit(unit: ICombatUnit): {
-  rows: IOffensiveAuraRow[];
-  shadowed: Array<IOffensiveAuraRow & { ownerPressMs: number }>;
-} {
+function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
   const seen = OFFENSIVE_AURA_ROWS.get(unit.auraEvents);
   if (
     seen &&
@@ -9235,10 +9222,10 @@ function offensiveAuraRowSplit(unit: ICombatUnit): {
     seen.spec === unit.spec &&
     seen.n === unit.auraEvents.length
   )
-    return seen;
+    return seen.rows;
   // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
   const notTheEnd = supersededAuraBreaks(unit.auraEvents);
-  const all: IOffensiveAuraRow[] = [];
+  const rows: IOffensiveAuraRow[] = [];
   for (const aura of unit.auraEvents) {
     const spellId = aura.spellId;
     // the aura's own id or the cast it is the effect of (fact2 C10:
@@ -9250,147 +9237,15 @@ function offensiveAuraRowSplit(unit: ICombatUnit): {
     if (!spellId || cdId === undefined) continue;
     if (notTheEnd.has(aura)) continue;
     if (OFFENSIVE_AURA_EVIDENCE.has(spellId)) continue;
-    all.push({ aura, spellId, cdId, casterSpec });
+    rows.push({ aura, spellId, cdId, casterSpec });
   }
-  // T255 (ruling R108, user 2026-11-22: Kingsbane's stacking buff 394095
-  // never stretches the 385627 press's span; codex 85-tk-L4-T255-1 #1,
-  // 18e3feae r4: 385627 ended at 55.6 s, 394095 ran to 62.0 s, and a Divine
-  // Shield at 57.4 s read `[friendly offensive CD active]`). A cast's own
-  // effect under ANOTHER id stands for the cooldown unless it went up beside
-  // the cast's own-id aura: Colossus Smash 167105 runs as 208086 and nothing
-  // else, so 208086 is the span; Kingsbane 385627 puts its own 385627 on the
-  // rogue, so that aura is the span and a 394095 applied while it runs —
-  // from the same source — is not. Asked per application (codex
-  // 85-tk-L4-T255-1b #1, 1d9b0cbe r4: an Execution Sentence 343527 on a unit
-  // at 17 s hid the 1260251 a press on ANOTHER target left on it at 84 s):
-  // an application with no own-id aura of that source running on this unit
-  // when it went up is the cooldown's span here, as before. The own-id aura
-  // is of the effect's own kind, buff or debuff (codex 85-tk-L4-T255-1c #2,
-  // 5443c00c r1: a reflected Execution Sentence put the 343527 DEBUFF on
-  // the paladin 1 ms after his own 1234189 buff and hid it from the readers
-  // that drop debuffs), and a row the log repeats for an application that
-  // is still open keeps that application's answer (#1, 73296efc r4: 394095
-  // listed again at 36.7 s, after 385627 ended at 36.2 s, read as a new
-  // span of Kingsbane).
-  // …and an own-id run ends where the timeline's life of it ends (sol
-  // 80-WSL-BW57-8 #1: 385627 pressed at 10 s and closed by a REMOVED written
-  // with no source at 17 s stayed open here, so a 394095 at 29 s — the
-  // timeline's `Kingsbane (no press)` — read as that ended press's, and a
-  // Divine Shield at 28 s as a panic press):
-  //  - a closing row with no source closes the OLDEST open run of the spell
-  //    on this unit, whoever cast it (`isSourcelessLifeClose`, the interval
-  //    builder's rule);
-  //  - a run of the unit's own cast the log never closes ends at its official
-  //    end from its start (`buffDurationOfApplication`, the builder's cap).
-  //    T308's run-on past that end is read on the round's bounds
-  //    (`auraOffensiveOccurrences`), which this row split does not have: in
-  //    the run-on an effect reads un-owned here — an offensive start, never
-  //    a press's own.
-  const ownRuns = new Map<string, Array<{ from: number; to: number }>>();
-  for (const r of all) {
-    if (r.spellId !== r.cdId) continue;
-    if (isSourcelessLifeClose(r.aura, unit.id)) {
-      let oldest: { from: number; to: number } | undefined;
-      for (const [k, runs] of ownRuns) {
-        const [cd, , type] = k.split("|");
-        const open = runs.at(-1);
-        if (cd !== r.cdId || type !== String(r.aura.auraType)) continue;
-        if (
-          open &&
-          open.to === Infinity &&
-          (!oldest || open.from < oldest.from)
-        )
-          oldest = open;
-      }
-      if (oldest) oldest.to = r.aura.timestamp;
-      continue;
-    }
-    const key = `${r.cdId}|${r.aura.srcUnitId}|${r.aura.auraType}`;
-    const runs = ownRuns.get(key) ?? [];
-    const last = runs.at(-1);
-    const event = r.aura.logLine.event;
-    // every row the interval builder closes a life on (`isAuraCloseEvent`:
-    // REMOVED, BROKEN, BROKEN_SPELL — sol 80-WSL-BW57-10 #1)
-    if (isAuraCloseEvent(event)) {
-      if (last && last.to === Infinity) last.to = r.aura.timestamp;
-    } else if (!last || last.to !== Infinity) {
-      runs.push({ from: r.aura.timestamp, to: Infinity });
-    }
-    ownRuns.set(key, runs);
-  }
-  for (const [k, runs] of ownRuns) {
-    const [cd, src] = k.split("|");
-    if (src !== unit.id) continue;
-    for (const run of runs) {
-      if (run.to !== Infinity) continue;
-      const full = buffDurationOfApplication(cd!, unit, run.from);
-      if (full !== undefined) run.to = run.from + full * 1000;
-    }
-  }
-  /** a shadowed row → the instant its owning press went up: the earlier of
-   * the own-id run's start and the effect's own application (the log can
-   * write the effect a few ms before the own-id aura) */
-  const shadowedRows = new Map<IOffensiveAuraRow, number>();
-  // the open application of each effect id per source: its rows share the
-  // answer given when it went up
-  const openEffect = new Map<string, number | undefined>();
-  for (const r of all) {
-    if (
-      r.spellId === r.cdId ||
-      !castsOwningEffectAura(r.spellId).includes(r.cdId)
-    )
-      continue;
-    const key = `${r.spellId}|${r.aura.srcUnitId}`;
-    const event = r.aura.logLine.event;
-    // the owning press's instant while the application is open, else none
-    let owner = openEffect.get(key);
-    if (
-      !openEffect.has(key) ||
-      (owner === undefined && event === LogEvent.SPELL_AURA_APPLIED)
-    ) {
-      const t = r.aura.timestamp;
-      const run = (
-        ownRuns.get(`${r.cdId}|${r.aura.srcUnitId}|${r.aura.auraType}`) ?? []
-      ).find((o) => o.from <= t + OWN_EFFECT_SAME_PRESS_MS && t <= o.to);
-      owner = run ? Math.min(run.from, t) : undefined;
-    }
-    // the application ends on every row the builder closes a life on — a
-    // stack ended by a BROKEN_SPELL row is over, and the next one is asked
-    // afresh (sol 80-WSL-BW57-10 #1)
-    if (isAuraCloseEvent(event)) openEffect.delete(key);
-    else openEffect.set(key, owner);
-    if (owner !== undefined) shadowedRows.set(r, owner);
-  }
-  const isShadowed = (r: IOffensiveAuraRow) => shadowedRows.has(r);
-  const split = {
+  OFFENSIVE_AURA_ROWS.set(unit.auraEvents, {
     unitId: unit.id,
     spec: unit.spec,
     n: unit.auraEvents.length,
-    rows: all.filter((r) => !isShadowed(r)),
-    shadowed: all
-      .filter(isShadowed)
-      .map((r) => ({ ...r, ownerPressMs: shadowedRows.get(r)! })),
-  };
-  OFFENSIVE_AURA_ROWS.set(unit.auraEvents, split);
-  return split;
-}
-function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
-  return offensiveAuraRowSplit(unit).rows;
-}
-
-/** The aura rows `hasOffensiveSpellActive` leaves to the cast's own aura on
- * this unit (a cast's own effect under another id, beside the cast's
- * own-id aura from the same source) — the scan's view of that selection
- * (scan5/t255). */
-export function shadowedOwnEffectAuraRows(unit: ICombatUnit): ReadonlyArray<{
-  aura: ICombatUnit["auraEvents"][number];
-  spellId: string;
-  cdId: string;
-  /** when the press that owns this row went up: the earlier of its own-id
-   * aura's start and the effect's application */
-  ownerPressMs: number;
-}> {
-  return offensiveAuraRowSplit(unit).shadowed;
+    rows,
+  });
+  return rows;
 }
 
 export function hasOffensiveSpellActive(
@@ -9709,21 +9564,8 @@ function offensiveThreatStartedAfter(
   const windowEnd = castMs + windowMs;
 
   for (const enemy of enemies) {
-    // a press's own effect the active reader leaves to the cast's own-id aura
-    // starts nothing (`shadowedOwnEffectAuraRows`; codex 85-tk-L4-T255-1d #4:
-    // Kingsbane's 394095 listed again at 36.7 s, after 385627 ended at 36.2 s
-    // in 73296efc r4, read as a new offensive start)
-    // …but it stands for its owning press, at that press's instant (sol
-    // 80-WSL-BW57-10 #2: Kingsbane cast 30.970 s, 394095 at 30.980 s, the
-    // own-id aura at 31.030 s — past a window that ended at 31 s; the stack
-    // dropped as owned, the press was missed and Divine Shield at 29 s read
-    // as a panic press)
-    const shadowed = new Map(
-      shadowedOwnEffectAuraRows(enemy).map((r) => [r.aura, r.ownerPressMs]),
-    );
     for (const aura of enemy.auraEvents) {
       if (aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
-      const atMs = shadowed.get(aura) ?? aura.timestamp;
       if (
         !aura.spellId ||
         offensiveCdOfAura(
@@ -9740,19 +9582,12 @@ function offensiveThreatStartedAfter(
       // `hasOffensiveSpellActive` applies to the same question (codex
       // 20-F16-01 #1)
       if (aura.auraType === "DEBUFF") continue;
-      if (atMs > castMs && atMs <= windowEnd) return true;
+      if (aura.timestamp > castMs && aura.timestamp <= windowEnd) return true;
     }
   }
 
-  // the same on the target: a press's own effect re-listed there starts
-  // nothing (codex 85-tk-L4-T255-1e #3)
-  // (…at its owning press's instant, as above)
-  const targetShadowed = new Map(
-    shadowedOwnEffectAuraRows(target).map((r) => [r.aura, r.ownerPressMs]),
-  );
   for (const aura of target.auraEvents) {
     if (aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
-    const atMs = targetShadowed.get(aura) ?? aura.timestamp;
     if (
       !aura.spellId ||
       offensiveCdOfAura(
@@ -9762,7 +9597,7 @@ function offensiveThreatStartedAfter(
     )
       continue;
     if (!enemyIds.has(aura.srcUnitId)) continue;
-    if (atMs > castMs && atMs <= windowEnd) return true;
+    if (aura.timestamp > castMs && aura.timestamp <= windowEnd) return true;
   }
 
   return false;

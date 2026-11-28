@@ -29,22 +29,20 @@
  *    the line names (`enemyDefensiveEvents`: `pressSeconds ?? atSeconds`;
  *    `immunityPressesWithoutAura`). A line whose event the scan cannot
  *    resolve falls back to the unit's logged instants of the second (the
- *    quarters when it logged none) under the kind `… (unresolved)`. On a
- *    capture from before the fix these are the tags a shadowed own-effect
- *    aura alone kept up — 394095 running on after the 385627 aura ended.
- *    Counted: every tagged line.
- *  - `shadowedOwnEffectAura` (an inventory, not a defect count: the same
- *    on a capture from before and after; every player, once per round): the own-effect auras `hasOffensiveSpellActive` leaves
- *    to the cast's own aura on that unit (`shadowedOwnEffectAuraRows`), by
- *    cooldown and aura id — which casts the rule fires for.
+ *    quarters when it logged none) under the kind `… (unresolved)`.
+ *    The predicate is the tag's own, so the check follows whatever it
+ *    reads: since B267 (user ruling 2026-11-28: T255 changes the timeline
+ *    only) that is the reading from before T255 — every 394095 stack is an
+ *    offensive aura of its own, also after the 385627 aura ended, and such
+ *    a tag is no violation. Counted: every tagged line.
+ *
+ * The inventory of auras the active reader left to the cast's own aura
+ * (`shadowedOwnEffectAura`) went with that selection: no reader makes it.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import { analyzePlayerCCAndTrinket } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
-import {
-  friendlyOffensiveCdActiveAt,
-  shadowedOwnEffectAuraRows,
-} from "@gladlog/analysis/src/utils/cooldowns";
+import { friendlyOffensiveCdActiveAt } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   enemyDefensiveEvents,
   immunityPressesWithoutAura,
@@ -56,25 +54,12 @@ import {
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
-import {
-  APPLIED,
-  ev,
-  fmtS,
-  type IRoundCtx,
-  secOf,
-  successesOf,
-  tsOf,
-} from "./ctx";
+import { fmtS, type IRoundCtx, secOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = [
   "pressOwnEffectNoPress",
   "offensiveTagNoCooldownUp",
-  "shadowedOwnEffectAura",
 ] as const;
-/** the inventory is no defect count (codex 85-tk-L4-T255-1e #6) */
-export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
-  "shadowedOwnEffectAura|inventory",
-]);
 const TAG = "[friendly offensive CD active]";
 /** 1 = m:ss, 2 = the pid of the unit the line is about, when it leads */
 const TAG_LINE = /^(\d+:\d\d) {2}\[[A-Z ]+\](?: {3}(\d+)\()?/;
@@ -274,30 +259,5 @@ export function run(ctx: IRoundCtx): void {
         `tagged at ${fmtS(s)} with no spent friendly cooldown up at ${picked.length ? `the line's own event (${picked.map((t) => ((t - ctx.start) / 1000).toFixed(3)).join(", ")} s)` : instants.length ? `any of the unit's ${instants.length} logged instants of the second` : "any quarter of the second"}`,
         line,
       );
-  }
-
-  if (!ctx.firstOwnerOfRound) return;
-  for (const u of ctx.players) {
-    const pairs = new Map<
-      string,
-      { cdId: string; auraId: string; n: number }
-    >();
-    for (const r of shadowedOwnEffectAuraRows(u)) {
-      if (ev(r.aura) !== APPLIED) continue;
-      const k = `${r.cdId}|${r.spellId}`;
-      const p = pairs.get(k) ?? { cdId: r.cdId, auraId: r.spellId, n: 0 };
-      p.n++;
-      pairs.set(k, p);
-    }
-    for (const p of pairs.values()) {
-      ctx.bump("shadowedOwnEffectAura");
-      ctx.violate(
-        "shadowedOwnEffectAura",
-        "inventory",
-        ctx.start,
-        `${u.id}|${p.cdId}|${p.auraId}`,
-        `${getEnglishSpellName(p.cdId, "")} ${p.cdId} ← ${p.auraId}: ${u.name}, ${p.n} applications beside the cast's own aura`,
-      );
-    }
   }
 }

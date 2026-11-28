@@ -38,10 +38,7 @@ import {
   auraMasteryPressWallStartMs,
 } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
-import {
-  offensiveCdOfAura,
-  shadowedOwnEffectAuraRows,
-} from "@gladlog/analysis/src/utils/cooldowns";
+import { offensiveCdOfAura } from "@gladlog/analysis/src/utils/cooldowns";
 import { wallTableIdOfAura } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   getUnitPositionAtTime,
@@ -426,28 +423,11 @@ export function buildCrisisAnswerEvidence(
   const attackerIds = [...attackers.keys()];
   const attackerNameSet = new Set(attackerIds.map((id) => nameById.get(id)));
   const seenOff = new Set<string>();
-  /** an application the active reader leaves to its press's own-id aura
-   * (`shadowedOwnEffectAuraRows`, T255 / R108: Kingsbane's 394095 after
-   * 385627 ended, 73296efc r4 37 s; codex 85-tk-L4-T255-1e #2) */
-  const shadowedStart = (
-    unit: ICombatUnit,
-    iv: ReturnType<typeof buildAuraIntervals>[number],
-  ) =>
-    shadowedOwnEffectAuraRows(unit).some(
-      (r) =>
-        r.spellId === iv.spellId &&
-        r.aura.srcUnitId === iv.srcUnitId &&
-        r.aura.logLine.event === "SPELL_AURA_APPLIED" &&
-        Math.abs(r.aura.timestamp - (atT.round.startTime + iv.fromS * 1000)) <=
-          1,
-    );
   const pushOffensive = (
     iv: ReturnType<typeof buildAuraIntervals>[number],
     recipient: string,
-    unit: ICombatUnit,
   ) => {
     if (offensiveCdOfAura(iv.spellId) === undefined) return;
-    if (shadowedStart(unit, iv)) return;
     if (!(iv.fromS <= tRel && iv.toS >= tRel)) return;
     const key = `${iv.spellId}|${iv.srcUnitName}|${recipient}`;
     if (seenOff.has(key)) return;
@@ -478,11 +458,10 @@ export function buildCrisisAnswerEvidence(
     const au = atT.round.units[aid];
     if (!au) continue;
     for (const iv of buildAuraIntervals(au, atT.round))
-      if (enemyTeamNames.has(iv.srcUnitName)) pushOffensive(iv, au.name, au);
+      if (enemyTeamNames.has(iv.srcUnitName)) pushOffensive(iv, au.name);
   }
   for (const iv of buildAuraIntervals(ownerAtT, atT.round)) {
-    if (attackerNameSet.has(iv.srcUnitName))
-      pushOffensive(iv, ownerAtT.name, ownerAtT);
+    if (attackerNameSet.has(iv.srcUnitName)) pushOffensive(iv, ownerAtT.name);
   }
   const offensiveCasts = (
     round: Round,

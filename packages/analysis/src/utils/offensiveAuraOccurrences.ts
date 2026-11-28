@@ -468,7 +468,7 @@ function isSourceless(srcUnitId: string | undefined): boolean {
  * source: the interval builder closes the OLDEST open life of that spell on
  * the holder with it, whoever cast it — the life the timeline prints. One
  * predicate for every reader that ends a life by its rows (the occurrences
- * here; `offensiveAuraRowSplit`'s own-id runs, sol 80-WSL-BW57-8 #1).
+ * here).
  */
 export function isSourcelessLifeClose(
   a: {

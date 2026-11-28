@@ -329,10 +329,11 @@ describe("friendlyOffensiveCdActiveAt — [friendly offensive CD active] (fact7 
     });
     expect([ask(unit, 15), ask(unit, 23)]).toEqual([true, false]);
   });
-  // T255 / R108 (codex 85-tk-L4-T255-1 #1): Kingsbane's stacking buff
-  // 394095 is not the cooldown's span when the cast's own 385627 aura is on
-  // the rogue — the tag ends with that aura
-  it("Kingsbane: the tag ends with the 385627 aura, not with the 394095 stacks", () => {
+  // B267 (user ruling 2026-11-28: T255 changes the timeline only): for the
+  // tag every 394095 stack is an offensive aura of its own, as before T255 —
+  // it reads on while the stacks run, past the 385627 aura's end. Ownership
+  // comes to this reader with one life source (T340).
+  it("Kingsbane: the tag reads the 394095 stacks as their own offensive aura, past the 385627 aura's end", () => {
     const unit = friendly({
       spec: CombatUnitSpec.Rogue_Assassination,
       auraEvents: [
@@ -378,7 +379,8 @@ describe("friendlyOffensiveCdActiveAt — [friendly offensive CD active] (fact7 
       ask(unit, 47),
       ask(unit, 53.9),
       ask(unit, 57),
-    ]).toEqual([false, true, true, false]);
+      ask(unit, 61),
+    ]).toEqual([false, true, true, true, false]);
   });
   // codex 85-tk-L4-T255-1b #1 (1d9b0cbe r4): asked per application — an
   // own-id aura earlier in the round does not hide a later effect aura that
@@ -427,9 +429,9 @@ describe("friendlyOffensiveCdActiveAt — [friendly offensive CD active] (fact7 
       false,
     ]);
   });
-  // codex 85-tk-L4-T255-1c #1 (73296efc r4): the log lists 394095 again
-  // after the 385627 aura ended — the open application keeps its answer
-  it("a repeated APPLIED of the stacking buff after the own aura ended opens no new span", () => {
+  // 73296efc r4's rows: the log lists 394095 again after the 385627 aura
+  // ended — the stacks are up until their own REMOVED (B267: as before T255)
+  it("the stacking buff listed again after the own aura ended is still up until its own REMOVED", () => {
     const unit = friendly({
       spec: CombatUnitSpec.Rogue_Assassination,
       auraEvents: [
@@ -478,11 +480,12 @@ describe("friendlyOffensiveCdActiveAt — [friendly offensive CD active] (fact7 
         makeSpellCastEvent("385627", at(25), "f1", "F", "e1", "E"),
       ],
     });
-    expect([ask(unit, 30), ask(unit, 37), ask(unit, 41)]).toEqual([
-      true,
-      false,
-      false,
-    ]);
+    expect([
+      ask(unit, 30),
+      ask(unit, 37),
+      ask(unit, 41),
+      ask(unit, 43),
+    ]).toEqual([true, true, true, false]);
   });
   // codex 85-tk-L4-T255-1c #2 (5443c00c r1): a reflected Execution Sentence
   // leaves the 343527 DEBUFF on the paladin beside his own 1234189 buff —

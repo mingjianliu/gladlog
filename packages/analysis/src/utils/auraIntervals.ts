@@ -152,9 +152,8 @@ const CLOSE_EVENTS = new Set<string>([
   LogEvent.SPELL_AURA_BROKEN_SPELL,
 ]);
 /** Does this row end an aura's life — the interval builder's own closing
- * set, for every reader that pairs rows itself (sol 80-WSL-BW57-10 #1: the
- * offensive row split closed on REMOVED alone, and a stack ended by a
- * BROKEN_SPELL row stayed "open" into the next press). A BROKEN row its
+ * set, for every reader that pairs rows itself (the offensive occurrences,
+ * `hasOffensiveSpellActive`). A BROKEN row its
  * aura's own REMOVED follows is dropped before pairing
  * (`supersededAuraBreaks`). */
 export function isAuraCloseEvent(event: string): boolean {
