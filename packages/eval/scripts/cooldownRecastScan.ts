@@ -73,6 +73,7 @@ import {
 } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
 import {
+  canonicalSpellId,
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdMaybeAvailableAt,
@@ -84,6 +85,7 @@ import {
   unitCooldownEntry,
   unitCooldownOf,
 } from "@gladlog/analysis/src/utils/cooldowns";
+import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import {
   parseRawTimestamp,
   splitRawLine,
@@ -337,7 +339,9 @@ for (const f of files) {
         reason,
       },
     ]);
-    if (!onlySpells.has(id)) continue;
+    // a refused variant is its row's refusal (T310: `canonicalSpellId`)
+    if (!onlySpells.has(id) && !onlySpells.has(canonicalSpellId(id, at)))
+      continue;
     if (!NOT_READY_REASONS.has(reason)) continue;
     const bySpellId =
       rejected.get(params[0] ?? "") ?? new Map<string, number[]>();
@@ -368,24 +372,42 @@ for (const f of files) {
       } catch {
         continue;
       }
-      type Presses = { name: string; t: number[] };
+      // T310: presses grouped on the cooldown they spend — the product's
+      // own id for it (`canonicalSpellId`, dated as `unitCooldownEntry`
+      // matches its ledger rows): an override variant sharing its button's
+      // cooldown (Abyssal Gaze 452497 on Eye Beam 198013) is read on that
+      // row, as every reader reads it — never as an entry of its own, which
+      // lacks the row's per-press effects (Cycle of Hatred's stack row is
+      // keyed on 198013; T294-1)
+      type Presses = { name: string; t: number[]; ids: Set<string> };
       const bySpell = new Map<string, Presses>();
+      const instant = logInstantOf(legacy, legacy.startTime);
       for (const e of u.spellCastEvents ?? []) {
         if (e.logLine.event !== "SPELL_CAST_SUCCESS") continue;
         if (e.logLine.timestamp > endMs) continue;
-        const id = String(e.spellId);
+        const pressId = String(e.spellId);
         if (isFormReshiftCast(u, e)) continue;
+        const id = canonicalSpellId(pressId, instant);
         const g: Presses = bySpell.get(id) ?? {
           name: String(e.spellName),
           t: [],
+          ids: new Set(),
         };
+        // the row's own name when one of its presses is the row's id
+        if (pressId === id) g.name = String(e.spellName);
+        g.ids.add(pressId);
         g.t.push((e.logLine.timestamp - legacy.startTime) / 1000);
         bySpell.set(id, g);
       }
       const sets = playerTalentIdSets(u);
       for (const [id, g] of bySpell) {
         if (g.t.length < 2) continue;
-        if (onlySpells.size && !onlySpells.has(id)) continue;
+        if (
+          onlySpells.size &&
+          !onlySpells.has(id) &&
+          ![...g.ids].some((x) => onlySpells.has(x))
+        )
+          continue;
         // a hand alias is a press of its canonical button and has no row of
         // its own worth reading (Heroic Leap's logged 52174 read −10.5 s and
         // was skipped while the model priced it as 6544: codex
@@ -561,14 +583,17 @@ for (const f of files) {
             units,
             false,
           );
-          for (const ms of rejected.get(u.id)?.get(id) ?? []) {
+          const refusals = [...g.ids].flatMap((rid) =>
+            (rejected.get(u.id)?.get(rid) ?? []).map((ms) => ({ rid, ms })),
+          );
+          for (const { rid, ms } of refusals) {
             if ((entry.charges ?? 1) > 1) break;
             if (ms < legacy.startTime || ms > endMs) continue;
             // the global cooldown refuses only an on-GCD spell (codex -7 #3:
             // Unending Resolve refused 916 ms after a Conflagrate, its own
             // cooldown 0.45 s from its end, fddc9b24)
             if (
-              !OFF_GCD_SPELL_IDS.has(id) &&
+              !OFF_GCD_SPELL_IDS.has(rid) &&
               ownCastMs.some((c) => c <= ms && ms - c < REJECT_GCD_MS)
             )
               continue;
@@ -579,7 +604,7 @@ for (const f of files) {
                   logLine: { event: string; timestamp: number };
                 }) =>
                   c.logLine.event === "SPELL_CAST_SUCCESS" &&
-                  String(c.spellId) === id &&
+                  g.ids.has(String(c.spellId)) &&
                   c.logLine.timestamp >= ms &&
                   c.logLine.timestamp - ms <= REJECT_QUEUED_MS,
               )
@@ -587,7 +612,7 @@ for (const f of files) {
               continue;
             if (!ridesAlong && casting.some(([a, b]) => a <= ms && ms < b))
               continue;
-            if (blockedAt(id, ms)) continue;
+            if (blockedAt(rid, ms)) continue;
             const rt = (ms - legacy.startTime) / 1000;
             const before = {
               ...entry,
@@ -735,6 +760,8 @@ for (const f of files) {
             unit: u.id,
             spec: u.spec,
             spellId: id,
+            // the logged ids of its presses (T310: a variant's on its row)
+            pressedIds: [...g.ids].sort(),
             onLedger: ledgerIds.has(id),
             cooldownSeconds: cd,
             charges: cap,
