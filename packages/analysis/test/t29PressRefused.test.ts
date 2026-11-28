@@ -659,7 +659,11 @@ describe("T29 R15 — a refused press's intent facts", () => {
   });
 
   const at = START + 10_000;
-  const failed = (spellId: string, tSeconds: number, reason = NOT_READY_REASON_ZH) => ({
+  const failed = (
+    spellId: string,
+    tSeconds: number,
+    reason = NOT_READY_REASON_ZH,
+  ) => ({
     tSeconds,
     unitGuid: "e1",
     spellId: Number(spellId),
@@ -754,7 +758,16 @@ describe("T29 R15 — a refused press's intent facts", () => {
         spec: CombatUnitSpec.Rogue_Assassination,
         presses: [[DEATHMARK, at]],
         misses,
-        hits: [{ ...hit("1329", at + 2_000), amount: 60_000 }],
+        // a 60k hit as the parser logs it (negative `effectiveAmount`): the
+        // burst floor reads it (B263 — the row without it summed to NaN,
+        // which passed a floor written as `< floor` by accident)
+        hits: [
+          {
+            ...hit("1329", at + 2_000),
+            amount: -60_000,
+            effectiveAmount: -60_000,
+          },
+        ],
       });
       return {
         cd: cdOf(s.tl, "Deathmark"),
@@ -771,9 +784,17 @@ describe("T29 R15 — a refused press's intent facts", () => {
     expect(refused.cd.refusedOfficialEndSeconds).toBe(landed.cd.buffEndSeconds);
     expect(landed.attempts).toHaveLength(1);
     expect(
-      refused.attempts.map((a) => [a.anchorSpellName, a.fromSeconds, a.toSeconds]),
+      refused.attempts.map((a) => [
+        a.anchorSpellName,
+        a.fromSeconds,
+        a.toSeconds,
+      ]),
     ).toEqual(
-      landed.attempts.map((a) => [a.anchorSpellName, a.fromSeconds, a.toSeconds]),
+      landed.attempts.map((a) => [
+        a.anchorSpellName,
+        a.fromSeconds,
+        a.toSeconds,
+      ]),
     );
   });
 
@@ -884,7 +905,10 @@ describe("T29 R15 — a refused press's intent facts", () => {
       neverUsed: false,
       charges: 1,
       refusedAt: new Map([
-        [64_984, { marker: "(refused: IMMUNE; cooldown spent)", officialEndS: 76.984 }],
+        [
+          64_984,
+          { marker: "(refused: IMMUNE; cooldown spent)", officialEndS: 76.984 },
+        ],
       ]),
     } as never;
     expect(
