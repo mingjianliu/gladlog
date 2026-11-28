@@ -164,7 +164,7 @@ MATCH TIMELINE
     the abilities the game data marks as not stopped by a silence (many melee strikes, forms, some defensives and
     racials) still go out (the [CC ON TEAM] / [CC ON ENEMY] lines do not include silences). `trinket broke this silence` =
     a PvP trinket ended it early.
-  [DISARM] = a disarm on a player of your team: weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.
+  [DISARM] = a disarm on that player (your team's or an enemy): weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.
   `the round ended` on any line (`still up …`, `still on them …`, `still channeling …`, `no end logged; …`) = one instant:
     the end of the log, the second the timeline's last line (MATCH END) prints.
   [PRESS] = a player pressed a button that no other line names — one with a cooldown of 45 s or more, or one of
