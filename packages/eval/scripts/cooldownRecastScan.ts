@@ -654,14 +654,41 @@ for (const f of files) {
                 continue;
               const upTo = (c: { timeSeconds: number }) =>
                 c.timeSeconds <= o.atSeconds + 0.05;
-              const back = entryAvailabilityTransitions(
-                {
-                  ...entry,
-                  casts: entry.casts.filter(upTo),
-                  sharedCasts: (entry.sharedCasts ?? []).filter(upTo),
-                },
-                o.atSeconds + horizon,
-              ).find((x) => x.available && x.atSeconds > o.atSeconds);
+              const backOf = (casts: typeof entry.casts) =>
+                entryAvailabilityTransitions(
+                  {
+                    ...entry,
+                    casts: casts.filter(upTo),
+                    sharedCasts: (entry.sharedCasts ?? []).filter(upTo),
+                  },
+                  o.atSeconds + horizon,
+                ).find((x) => x.available && x.atSeconds > o.atSeconds);
+              const back = backOf(entry.casts);
+              // an older undated press can still reach this spend through
+              // later spends that keep one recharge timer running (codex
+              // 85-claude-b-T339-1b #1: 82e9c56d r1, Shadow Dance's undated
+              // entry at 72.293 s, 46 s before the 118.201 s spend; without
+              // it a charge was left, ratio 1.536 to nothing): the dated
+              // history alone must give the same last-charge spend and the
+              // same return
+              if (undated.size > 0) {
+                const dated = entry.casts.filter((c) => !c.timedAtLatest);
+                const datedOut = entryAvailabilityTransitions(
+                  { ...entry, casts: dated },
+                  o.atSeconds + 0.1,
+                ).some(
+                  (x) =>
+                    !x.available && Math.abs(x.atSeconds - o.atSeconds) <= 0.05,
+                );
+                const datedBack = backOf(dated);
+                if (
+                  !datedOut ||
+                  !back ||
+                  !datedBack ||
+                  Math.abs(datedBack.atSeconds - back.atSeconds) > 0.05
+                )
+                  continue;
+              }
               const own = back ? back.atSeconds - o.atSeconds : 0;
               if (own > 0) modelChargeRatios.push((next - o.atSeconds) / own);
             }
