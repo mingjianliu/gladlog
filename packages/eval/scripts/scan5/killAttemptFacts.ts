@@ -58,8 +58,10 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "killFocusOverSpan|open",
 ]);
 
+// the focus may print signed: a negative figure is a range violation, not a
+// line the check skips (codex 85-tk-L1-T283-b263i)
 const LINE =
-  /^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S.*?) — (.+?)(?: opener \([^)]*\), \d+ stuns?| burst \(no stun\)) \| .*team focus (\d+)% .*\| (.*)$/;
+  /^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S.*?) — (.+?)(?: opener \([^)]*\), \d+ stuns?| burst \(no stun\)) \| .*team focus (-?\d+)% .*\| (.*)$/;
 const NIL = "0000000000000000";
 /** Gladiator's Medallion's press, Adaptation's logged trigger aura */
 const MEDALLION = "336126";
