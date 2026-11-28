@@ -189,6 +189,17 @@ function anchoredOnUndatedPress(
   );
 }
 
+/** Is every press at `pt` undated (`timedAtLatest`, an aura-only entry)?
+ * Such a press proves no press at that time, so it is never judged
+ * impossible (pipeline T339, codex 85-claude-b-T339-1 #2: 3409b19c r1, the
+ * Malevolence aura at 38.378 s read as an impossible press). */
+function onlyUndatedAt(
+  entry: NonNullable<ReturnType<typeof unitCooldownEntry>>,
+  pt: number,
+): boolean {
+  return !entry.casts.some((c) => c.timeSeconds === pt && !c.timedAtLatest);
+}
+
 /** the presses the model says were impossible (the loop below, without its
  * floor and ratio bookkeeping) */
 function modelImpossibleTimes(
@@ -204,6 +215,7 @@ function modelImpossibleTimes(
     .map((c) => c.timeSeconds)
     .sort((x, y) => x - y)) {
     if (free.has(pt)) continue;
+    if (onlyUndatedAt(entry, pt)) continue;
     const before = {
       ...entry,
       casts: entry.casts.filter((c) => c.timeSeconds < pt),
@@ -448,6 +460,7 @@ for (const f of files) {
           const freePresses = freePressTimes(entry);
           for (const pt of presses) {
             if (freePresses.has(pt)) continue;
+            if (onlyUndatedAt(entry, pt)) continue;
             const before = {
               ...entry,
               casts: entry.casts.filter((c) => c.timeSeconds < pt),
@@ -632,8 +645,11 @@ for (const f of files) {
               if (next === undefined) continue;
               // a charge's return reads the spends of one recharge horizon
               // before it, so only an undated press inside it voids the ratio
+              // — the next press itself included (codex 85-claude-b-T339-1
+              // #1: dac75479, Blink's aura-only entry at 157.504 s read as the
+              // next press, modelChargeMinRatio 0.718)
               if (
-                [...undated].some((u) => u > o.atSeconds - horizon && u < next)
+                [...undated].some((u) => u > o.atSeconds - horizon && u <= next)
               )
                 continue;
               const upTo = (c: { timeSeconds: number }) =>
