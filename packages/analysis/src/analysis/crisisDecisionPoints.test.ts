@@ -718,6 +718,95 @@ describe("crisisDecisionPoints", () => {
     expect(p.responded).toBe(true);
   });
 
+  it("T293: a break press's follow-up does not take a proc's healing for a self-heal; the same heals with no proc marker are one", () => {
+    const marker = (atMs: number) => ({
+      timestamp: T0 + atMs,
+      spellId: "382912",
+      srcUnitId: "H",
+      destUnitId: "H",
+      logLine: { event: LogEvent.SPELL_AURA_APPLIED, timestamp: T0 + atMs },
+    });
+    // crossing at t = 2 s, trinket at 4.5 s → its follow-up reads to 7.5 s;
+    // Frenzied Regeneration heals 20 % at 6 s, past the crisis window (5 s)
+    const fields = (procAtMs?: number) => ({
+      auraEvents: procAtMs === undefined ? [] : [marker(procAtMs)],
+      spellCastEvents: [{ timestamp: T0 + 4500, spellId: "336126" }],
+      healIn: [
+        {
+          timestamp: T0 + 6000,
+          srcUnitId: "H",
+          spellId: "22842",
+          amount: 20,
+          effectiveAmount: 20,
+        },
+      ],
+    });
+    // the proc fired inside the crisis window
+    const inWindow = unit(fields(2100));
+    const p = crisisDecisionPoints(inWindow, combat(inWindow))[0]!;
+    expect(p.responses.proc).toBe(true);
+    expect(p.responses.selfHeal).toBe(false);
+    // the proc fired after the window, inside the press's follow-up
+    const late = unit(fields(5800));
+    const q = crisisDecisionPoints(late, combat(late))[0]!;
+    expect(q.responses.selfHeal).toBe(false);
+    expect(q.responded).toBe(false);
+    // no proc: the heal after the break press is the owner's
+    const none = unit(fields());
+    const r = crisisDecisionPoints(none, combat(none))[0]!;
+    expect(r.responses.selfHeal).toBe(true);
+  });
+
+  it("T293: the owner's own press of the proc's spell — its own cast row and aura, apart from the proc's — keeps its ticks (codex 85-tk-L9-T293-1 #1)", () => {
+    const aura = (spellId: string, event: LogEvent, atMs: number) => ({
+      timestamp: T0 + atMs,
+      spellId,
+      srcUnitId: "H",
+      destUnitId: "H",
+      logLine: { event, timestamp: T0 + atMs },
+    });
+    const tick = (atMs: number, amount: number) => ({
+      timestamp: T0 + atMs,
+      srcUnitId: "H",
+      spellId: "22842",
+      amount,
+      effectiveAmount: amount,
+      logLine: { event: LogEvent.SPELL_PERIODIC_HEAL, timestamp: T0 + atMs },
+    });
+    // 47955c2f r5 1:12: trinket, Well-Honed Instincts and its Frenzied
+    // Regeneration, that aura gone 0.25 s later, then the druid's own press
+    const procAuras = [
+      aura("382912", LogEvent.SPELL_AURA_APPLIED, 1_820),
+      aura("22842", LogEvent.SPELL_AURA_APPLIED, 1_820),
+      aura("22842", LogEvent.SPELL_AURA_REMOVED, 2_067),
+    ];
+    const pressed = unit({
+      auraEvents: [
+        ...procAuras,
+        aura("22842", LogEvent.SPELL_AURA_APPLIED, 2_300),
+      ],
+      spellCastEvents: [
+        { timestamp: T0 + 1_708, spellId: "336126" },
+        // the cast row a millisecond after its aura, as the log has it
+        { timestamp: T0 + 2_301, spellId: "22842" },
+      ],
+      healIn: [tick(1_900, 5), tick(3_300, 10), tick(4_300, 10)],
+    });
+    const p = crisisDecisionPoints(pressed, combat(pressed))[0]!;
+    expect(p.responses.proc).toBe(true);
+    expect(p.responses.selfHeal).toBe(true);
+    expect(p.selfHealFreshPct).toBe(20);
+    expect(p.selfHealCasts).toBe(1);
+    // the same ticks with no press of the owner's: the proc's, no self-heal
+    const procOnly = unit({
+      auraEvents: procAuras,
+      spellCastEvents: [{ timestamp: T0 + 1_708, spellId: "336126" }],
+      healIn: [tick(1_900, 5), tick(3_300, 10), tick(4_300, 10)],
+    });
+    const q = crisisDecisionPoints(procOnly, combat(procOnly))[0]!;
+    expect(q.responses.selfHeal).toBe(false);
+  });
+
   it("mobility press late in the window counts when distance opens within 3 s of the press", () => {
     const o = unit({
       advancedActions: [

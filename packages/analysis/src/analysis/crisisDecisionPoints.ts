@@ -61,7 +61,11 @@ import {
   incomingPressureBySchool,
 } from "../utils/incomingPressure";
 import { PVP_TRINKET_SPELL_IDS } from "../utils/killWindowTargetSelection";
-import { ownProcMarkers } from "../utils/procTriggeredCast";
+import {
+  isProcOwnActivationAt,
+  ownProcMarkers,
+  PROC_OWN_ACTIVATION_PAIR_MS,
+} from "../utils/procTriggeredCast";
 import { rootIntervalsOf } from "../utils/rootReachability";
 import { buildRosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
@@ -928,6 +932,25 @@ export function crisisDecisionPoints(
   // reading, shared with the cooldown ledger (`ownProcMarkers`, T134)
   const procMarkers = ownProcMarkers(owner);
 
+  /**
+   * The owner's own press of a spell a proc also casts (Frenzied
+   * Regeneration beside Well-Honed Instincts): the cast row `c` has its own
+   * application on the owner (`applied`, or any within one log batch of the
+   * row) and that application is not the proc's own activation
+   * (`isProcOwnActivationAt`). 47955c2f r5 1:12: the proc's Frenzied
+   * Regeneration ended 0.25 s after it fired and the druid pressed the spell
+   * again — a new aura and a SUCCESS row (codex 85-tk-L9-T293-1 #1).
+   */
+  const ownPressOfProcSpell = (
+    c: { t: number; id: string },
+    applied?: { t: number; id: string },
+  ): boolean =>
+    (applied ? [applied] : ownHotApplies).some(
+      (a) =>
+        a.id === c.id &&
+        Math.abs(a.t - c.t) <= PROC_OWN_ACTIVATION_PAIR_MS &&
+        !isProcOwnActivationAt(owner, a.id, a.t),
+    );
   const out: DecisionPoint[] = [];
   const emittedSeconds = new Set<number>();
   for (const x of crossings) {
@@ -980,30 +1003,56 @@ export function crisisDecisionPoints(
     // BACKLOG #43: a proc that fired in the window, and the cast(s) it made —
     // those casts are the proc's, not the owner's press
     const procsIn = procMarkers.filter((m) => inWin(m.t));
+    // the spells the procs of a span healed with: never the owner's press
+    // (one reading for the window's own heals and a break press's follow-up)
+    const procHealIdsUpTo = (toMs: number): Set<string> =>
+      new Set(
+        procMarkers
+          .filter((m) => m.t >= w0 && m.t <= toMs)
+          .flatMap((m) => [...m.triggers]),
+      );
     const procTriggered = (c: { t: number; id: string }) =>
       procsIn.some(
         (m) =>
           m.triggers.has(c.id) &&
           Math.abs(c.t - m.t) <= CRISIS_PROC_TRIGGER_TOL_MS,
       );
-    const castsIn = ownerCasts.filter((c) => inWin(c.t) && !procTriggered(c));
+    const castsIn = ownerCasts.filter(
+      (c) => inWin(c.t) && (!procTriggered(c) || ownPressOfProcSpell(c)),
+    );
     const ownHealInWin = healIn.filter(
       (h) => h.t > t && h.t <= w1 && h.src === owner.id,
     );
-    const procHealIds = new Set(procsIn.flatMap((m) => [...m.triggers]));
+    const procHealIds = procHealIdsUpTo(w1);
+    /** the owner's own press of the proc's spell a tick belongs to: the
+     * cast row paired with the tick's application (`ownPressOfProcSpell`;
+     * the row may sit a millisecond after its aura, where `pressOf` — the
+     * latest press before the evidence — misses it: 47955c2f r5, aura
+     * 72.939 s, SUCCESS 72.940 s, codex 85-tk-L9-T293-1b #1) */
+    const ownPressOfProcTick = (h: (typeof healIn)[number]) => {
+      const applied = h.periodic ? hotAppliedFor(h) : undefined;
+      return applied
+        ? ownerCasts.find(
+            (c) => c.id === h.id && ownPressOfProcSpell(c, applied),
+          )
+        : undefined;
+    };
+    /** a heal row a proc of `ids` made: its spell is one the proc heals
+     * with, and it is no tick of the owner's own press of that spell */
+    const isProcHeal = (h: (typeof healIn)[number], ids: Set<string>) =>
+      ids.has(h.id) && !ownPressOfProcTick(h);
     const selfHeal = ownHealInWin.reduce((n, h) => n + h.a, 0) / x.max;
     // healing the proc produced is neither a press nor a carried HoT
     const selfHealOwn =
       ownHealInWin
-        .filter((h) => !procHealIds.has(h.id))
+        .filter((h) => !isProcHeal(h, procHealIds))
         .reduce((n, h) => n + h.a, 0) / x.max;
     // GH #93: only heals from spells the owner cast inside the window are a
     // press; the rest was already ticking
     // a heal is fresh when the press it belongs to (`pressOf`) is one of
     // the owner's presses inside the window (U3 + codex 20-F15-20)
     const freshPressOf = (h: (typeof healIn)[number]) => {
-      if (procHealIds.has(h.id)) return undefined;
-      const p = pressOf(h);
+      const p = procHealIds.has(h.id) ? ownPressOfProcTick(h) : pressOf(h);
       return p && castsIn.includes(p) ? p : undefined;
     };
     const freshHeals = ownHealInWin
@@ -1070,9 +1119,18 @@ export function crisisDecisionPoints(
           followUp.external ||= k.external;
           followUp.control ||= k.control;
         }
+        // a proc's healing is no answer of the press either (pipeline T293):
+        // the procs from the crisis window's start to this follow-up's end
+        const followUpProcHealIds = procHealIdsUpTo(p1);
         const heal =
           healIn
-            .filter((h) => h.t > press.t && h.t <= p1 && h.src === owner.id)
+            .filter(
+              (h) =>
+                h.t > press.t &&
+                h.t <= p1 &&
+                h.src === owner.id &&
+                !isProcHeal(h, followUpProcHealIds),
+            )
             .reduce((n, h) => n + h.a, 0) / x.max;
         followUp.selfHeal ||= heal >= SELF_HEAL_BIG;
       }
