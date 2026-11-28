@@ -301,6 +301,13 @@ describe("the press is up from its press to the end of its own life, whatever ro
     expect(tagAt(16, rows, [10])).toBe(true);
     expect(panics(16, rows, [10])).toEqual([]);
     expect(tagAt(25, rows, [10])).toBe(false);
+    // …not before the log shows an aura (codex -3 #3), and off at the own
+    // aura's closing instant itself (-3 #1, 4b54036e r6)
+    expect(tagAt(11.5, rows, [10])).toBe(false);
+    expect([tagAt(23.999, rows, [10]), tagAt(24, rows, [10])]).toEqual([
+      true,
+      false,
+    ]);
   });
   it("BW57-10 #2's rows: up at 30.990 s, between the stack (30.980 s) and the own-id aura (31.030 s)", () => {
     expect(tagAt(30.99, s10n2(31.03), [30.97])).toBe(true);

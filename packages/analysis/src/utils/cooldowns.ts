@@ -9842,17 +9842,21 @@ export function hasOffensiveSpellActive(
     reading?.ownedEffectsToPress === true
       ? ownedEffectLivesOf(unit, combat)
       : [];
-  // …and the press they belong to is up from its press to the end of its
-  // own-id life, whatever rows of that life the log has: with the stack's
-  // rows left out, a press whose own APPLIED was lost (or written 50 ms
-  // after the stack) must not read as nothing up (codex 85-tk-L4-T340-1 #2)
+  // …and the press they belong to is up while its own-id life runs,
+  // whatever rows of that life the log has: with the stack's rows left out,
+  // a press whose own APPLIED was lost (or written 50 ms after the stack)
+  // must not read as nothing up (codex 85-tk-L4-T340-1 #2). From the
+  // stack's own first row, never before the log shows an aura (-3 #3), to
+  // the own-id life's end — the end row's instant itself is already off, as
+  // a REMOVED reads everywhere here (-3 #1, 4b54036e r6: 385627 and 394095
+  // both removed at 71.381 s).
   if (
     !holderDead &&
     (requiredSourceIds === null || requiredSourceIds.has(unit.id)) &&
     ownedLives.some(
       (l) =>
-        l.pressMs <= timestampMs &&
-        timestampMs <= l.ownerEndMs &&
+        l.startMs <= timestampMs &&
+        timestampMs < l.ownerEndMs &&
         (spellIdFilter === undefined ||
           spellIdFilter(l.cooldownId, unit.spec) ||
           spellIdFilter(l.auraId, unit.spec)),
