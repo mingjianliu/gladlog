@@ -10,7 +10,7 @@ import {
   getEnglishSpellName,
 } from "../data/spellEffectData";
 import { auraStandsForPressAt } from "./auraActivationEra";
-import { buildAuraIntervals } from "./auraIntervals";
+import { buildAuraIntervals, isAuraCloseEvent } from "./auraIntervals";
 import {
   auraLifeLastPress,
   auraSurelyUpEndMs,
@@ -463,11 +463,6 @@ function castTimes(unit: ICombatUnit, ids: ReadonlySet<string>): number[] {
 function isSourceless(srcUnitId: string | undefined): boolean {
   return !srcUnitId || srcUnitId === "0000000000000000";
 }
-const CLOSING_EVENTS: ReadonlySet<string> = new Set([
-  LogEvent.SPELL_AURA_REMOVED,
-  LogEvent.SPELL_AURA_BROKEN,
-  LogEvent.SPELL_AURA_BROKEN_SPELL,
-]);
 /**
  * A closing row (REMOVED / BROKEN) of an aura on `holderId` written with no
  * source: the interval builder closes the OLDEST open life of that spell on
@@ -486,7 +481,7 @@ export function isSourcelessLifeClose(
   return (
     isSourceless(a.srcUnitId) &&
     a.destUnitId === holderId &&
-    CLOSING_EVENTS.has(a.logLine.event)
+    isAuraCloseEvent(a.logLine.event)
   );
 }
 

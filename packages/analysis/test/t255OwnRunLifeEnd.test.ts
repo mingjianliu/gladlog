@@ -98,3 +98,103 @@ describe("an own-id run ends with the timeline's life (sol 80-WSL-BW57-8 #1)", (
     expect(panics("no source")).toEqual([]);
   });
 });
+
+describe("the pre-wall window and a press's own effect (sol 80-WSL-BW57-10)", () => {
+  const A = (ev: LogEvent, id: string, s: number) =>
+    makeAuraEvent(ev, id, at(s), "rogue", "rogue", "BUFF");
+  /** Divine Shield at `shieldAt` against a hostile rogue with these rows */
+  const panics = (
+    shieldAt: number,
+    rows: ReturnType<typeof A>[],
+    casts: number[],
+  ) => {
+    const pal = makeUnit("pal", {
+      spec: CombatUnitSpec.Paladin_Holy,
+      spellCastEvents: [
+        makeSpellCastEvent("642", at(shieldAt), "pal", "P", "pal", "P"),
+      ],
+    });
+    const enemy = makeUnit("rogue", {
+      spec: CombatUnitSpec.Rogue_Assassination,
+      reaction: CombatUnitReaction.Hostile,
+      auraEvents: rows.sort((a, b) => a.timestamp - b.timestamp),
+      spellCastEvents: casts.map((c) =>
+        makeSpellCastEvent("385627", at(c), "rogue", "R", "pal", "P"),
+      ),
+    });
+    return detectPanicDefensives([pal as never], [enemy as never], {
+      startTime: T0,
+      endTime: at(120),
+      units: { pal, rogue: enemy },
+    } as never).map((p) => p.spellId);
+  };
+
+  // #1: pressed at 10 s, the stack from 16 s, the own-id aura off at 24 s,
+  // the stack ended at 26 s; Divine Shield at 28 s; a fresh stack at 29 s
+  const brokenStack = (end: LogEvent) => [
+    A(LogEvent.SPELL_AURA_APPLIED, "385627", 10),
+    A(LogEvent.SPELL_AURA_APPLIED, "394095", 16),
+    A(LogEvent.SPELL_AURA_REMOVED, "385627", 24),
+    A(end, "394095", 26),
+    A(LogEvent.SPELL_AURA_APPLIED, "394095", 29),
+    A(LogEvent.SPELL_AURA_REMOVED, "394095", 43),
+  ];
+  it("#1: a stack ended by a BROKEN row is over — the next one is a new start, as after a REMOVED", () => {
+    for (const end of [
+      LogEvent.SPELL_AURA_REMOVED,
+      LogEvent.SPELL_AURA_BROKEN,
+      LogEvent.SPELL_AURA_BROKEN_SPELL,
+    ]) {
+      expect(panics(28, brokenStack(end), [10]), end).toEqual([]);
+      const u = makeUnit("rogue", {
+        spec: CombatUnitSpec.Rogue_Assassination,
+        auraEvents: brokenStack(end),
+      });
+      expect(
+        shadowedOwnEffectAuraRows(u as never)
+          .filter((r) => r.aura.logLine.event === LogEvent.SPELL_AURA_APPLIED)
+          .map((r) => (r.aura.timestamp - T0) / 1000),
+        end,
+      ).toEqual([16]);
+    }
+  });
+
+  // #2: Divine Shield at 29 s (the window ends at 31 s); Kingsbane cast
+  // 30.970 s, the stack 30.980 s, the own-id aura `ownAt`
+  const lateOwnAura = (ownAt: number) => [
+    A(LogEvent.SPELL_AURA_APPLIED, "394095", 30.98),
+    A(LogEvent.SPELL_AURA_APPLIED, "385627", ownAt),
+    A(LogEvent.SPELL_AURA_REMOVED, "385627", ownAt + 14),
+    A(LogEvent.SPELL_AURA_REMOVED, "394095", 45),
+  ];
+  it("#2: an owned stack inside the window stands for its press, wherever the own-id aura lands", () => {
+    expect(panics(29, lateOwnAura(31.03), [30.97])).toEqual([]);
+    expect(panics(29, lateOwnAura(30.99), [30.97])).toEqual([]);
+    // the owner's instant: the earlier of the two rows
+    const u = makeUnit("rogue", {
+      spec: CombatUnitSpec.Rogue_Assassination,
+      auraEvents: lateOwnAura(31.03),
+    });
+    expect(
+      shadowedOwnEffectAuraRows(u as never)
+        .filter((r) => r.aura.logLine.event === LogEvent.SPELL_AURA_APPLIED)
+        .map((r) => r.ownerPressMs - T0),
+    ).toEqual([30_980]);
+  });
+  it("…and a stack re-listed long after its press still starts nothing", () => {
+    // pressed at 10 s, the stack from 16 s, listed again at 30.5 s while open
+    expect(
+      panics(
+        29,
+        [
+          A(LogEvent.SPELL_AURA_APPLIED, "385627", 10),
+          A(LogEvent.SPELL_AURA_APPLIED, "394095", 16),
+          A(LogEvent.SPELL_AURA_REMOVED, "385627", 24),
+          A(LogEvent.SPELL_AURA_APPLIED, "394095", 30.5),
+          A(LogEvent.SPELL_AURA_REMOVED, "394095", 44),
+        ],
+        [10],
+      ),
+    ).toEqual(["642"]);
+  });
+});
