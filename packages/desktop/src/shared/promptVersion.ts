@@ -2059,5 +2059,12 @@
  *  ranged kit entry's soonest return is never above the unit's own shortest
  *  recast, and the kit legend no longer says it is the [RES] range. See
  *  docs/prompt-version-history.md.
+ *
+ * v685 (2026-11-28; Mac bundle M6: T334 T339 T318 T293 T322): a teammate's
+ *  Lead the Charge gives a nearby unit's movement cooldown 3 s back; the
+ *  rescued unit's Rescue row is not its press; a kick-eaten lock no longer
+ *  ends on an action-bar override gained after the kicked cast began; a
+ *  proc's healing after a break press is no self-heal answer. See
+ *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 684;
+export const PROMPT_VERSION = 685;

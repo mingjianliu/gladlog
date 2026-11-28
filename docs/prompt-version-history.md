@@ -9139,3 +9139,22 @@ Not attributed per ticket: [RES] lines +-812 | +-708, [OFFENSIVE WINDOW]
 T314 (scan5 accounting: measurement and model-gap checks out of the total),
 T329, T330 (scan predicates shared with the product: reflectRowsByCaster,
 reflectedCopyUp) and T274 (timewalkerCap) change no prompt line.
+
+v685 (Mac bundle M6: T334 T339 T318 T293 T322, on dev e2ff2b94a). Full check on
+wsl2 (BM-6-M6, e2ff2b94a -> 296cabd50; 605 | 1215, contexts 3,519 | 2,955):
+changed context files 94 | 41, menu files 6 | 1; scan5 in-total 1,770 ->
+1,755 | 1,845 -> 1,839, rose 0 of 765 | 738 kinds; gates identical. Per ticket
+(the runner's line diff):
+T318 — a teammate's Lead the Charge (Divine Steed, within 12 yd) gives 3 s back
+to a unit's movement cooldown: [PRESS] / [YOU] [PRESS] lines with an earlier
+`back` (or `a charge left`), Divine Steed 128 | 59, Shimmer 54 | 42;
+backBeforeNextSplit Divine Steed 6 -> 0 | 3 -> 0.
+T334 — Rescue 420217 is the rescued unit's own row, not a press: [YOU] [CAST]
+Rescue lines -2 | -4.
+T322 — a kick-eaten lock no longer ends on an action-bar override gained after
+the kicked cast began: kick-eaten menu rows 6 | 2 changed (e.g. ourLowPct 36 ->
+14).
+T293 (a proc's healing after a break press is no self-heal answer; the owner's
+own press of the proc's spell keeps its credit) changes no printed line on 605
+or 1215; T339 (cooldownRecastScan: no recast gap ends on an aura-only entry) is
+eval-only.
