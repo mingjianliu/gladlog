@@ -109,6 +109,7 @@ function stealthAuraUpAt(
   ms: number,
   units: readonly ICombatUnit[],
   ids: ReadonlySet<string> = STEALTH_STATE_AURA_IDS,
+  minAgeMs = 0,
 ): string | undefined {
   const open = new Map<string, number>();
   for (const a of unit.auraEvents ?? []) {
@@ -119,7 +120,8 @@ function stealthAuraUpAt(
     else open.set(a.spellId, a.logLine.timestamp);
   }
   for (const [id, from] of open)
-    if (
+    if (ms - from < minAgeMs) continue;
+    else if (
       !BROKEN_BY_ACTION_IDS.has(id) ||
       (holderFirstOwnActionAfterMs(unit, from, id, units) > ms &&
         !unseenEndBrokenByHit(unit, id, from, ms, units))
@@ -165,8 +167,31 @@ export function stealthedAt(
   unit: ICombatUnit,
   ms: number,
   units: Iterable<ICombatUnit> = [],
+  /** up at least this long by `ms` (a fresh hide is no shield yet) */
+  minAgeMs = 0,
 ): string | undefined {
-  return stealthAuraUpAt(unit, ms, [...units], BROKEN_BY_ACTION_IDS);
+  return stealthAuraUpAt(unit, ms, [...units], BROKEN_BY_ACTION_IDS, minAgeMs);
+}
+
+/** Auras that let their holder see stealthed and invisible units: Spectral
+ * Sight (codex 85-tk-L3-T305-1g #1, 7710b7e8 r5: up 0:03.381, Imprison
+ * landed on a Prowling druid 0:06.360). Registered in curatedIdRegistry. */
+export const SEES_HIDDEN_AURA_IDS: ReadonlySet<string> = new Set([
+  "188501", // Spectral Sight
+]);
+
+/** Is a `SEES_HIDDEN_AURA_IDS` aura of `unit`'s own up on it at `ms`? */
+export function seesHiddenAt(unit: ICombatUnit, ms: number): boolean {
+  const open = new Set<string>();
+  for (const a of unit.auraEvents ?? []) {
+    if (a.logLine.timestamp > ms) break;
+    if (!a.spellId || !SEES_HIDDEN_AURA_IDS.has(a.spellId)) continue;
+    if (a.destUnitId !== unit.id) continue;
+    if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) open.delete(a.spellId);
+    else if (a.logLine.event === LogEvent.SPELL_AURA_APPLIED)
+      open.add(a.spellId);
+  }
+  return open.size > 0;
 }
 
 function meansInHandAt(

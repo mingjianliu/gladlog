@@ -254,6 +254,7 @@ import {
 } from "../utils/spellRange";
 import {
   OUT_OF_COMBAT_ONLY_CONTROL_IDS,
+  SEES_HIDDEN_AURA_IDS,
   STEALTH_ONLY_CONTROL_IDS,
   STEALTH_STATE_AURA_IDS,
 } from "../utils/stealthControl";
@@ -1233,6 +1234,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("OUT_OF_COMBAT_ONLY_CONTROL_IDS", "utils/stealthControl.ts", "cast", () =>
     set(OUT_OF_COMBAT_ONLY_CONTROL_IDS),
+  ),
+  t("SEES_HIDDEN_AURA_IDS", "utils/stealthControl.ts", "aura", () =>
+    set(SEES_HIDDEN_AURA_IDS),
   ),
   t(
     "INVISIBLE_NOT_UNTARGETABLE_AURA_IDS",

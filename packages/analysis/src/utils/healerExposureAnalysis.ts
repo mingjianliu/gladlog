@@ -77,6 +77,7 @@ import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
 import {
   firstHostileInteractionMs,
   OUT_OF_COMBAT_ONLY_CONTROL_IDS,
+  seesHiddenAt,
   stealthControlUsableAt,
   stealthedAt,
 } from "./stealthControl";
@@ -421,37 +422,57 @@ export function healerTargetabilityAt(
   combat?: Parameters<typeof buildAuraIntervals>[1],
   units?: Iterable<ICombatUnit>,
 ):
-  | { kind: "untargetable" | "stealthed" | "charmed"; spellId: string }
+  | {
+      kind: "untargetable" | "stealthed" | "charmed";
+      spellId: string;
+      atMs: number;
+    }
   | undefined {
   const all = [...(units ?? [])];
-  if (charmedAt(healer, ms)) return { kind: "charmed", spellId: "" };
-  const cyclone = damageImmuneControlUpAt(healer, ms, (id, src) =>
+  // the state BEFORE the window's own millisecond: an aura applied in it,
+  // logged after the opener, is the window's outcome (codex
+  // 85-tk-L3-T305-1g #2, 7e113dc8 r1 0:35.905: the Cyclone a press of that
+  // ms put on the healer suppressed its own threat)
+  const at = ms - 1;
+  if (charmedAt(healer, at)) return { kind: "charmed", spellId: "", atMs: ms };
+  const cyclone = damageImmuneControlUpAt(healer, at, (id, src) =>
     ccFullDurationForCaster(
       id,
       all.find((u) => u.id === src),
     ),
   );
-  if (cyclone) return { kind: "untargetable", spellId: cyclone.spellId };
+  if (cyclone)
+    return { kind: "untargetable", spellId: cyclone.spellId, atMs: ms };
   if (combat) {
-    const s = (ms - combat.startTime) / 1000;
-    const iv = buildAuraIntervals(healer, combat).find(
+    const s = (at - combat.startTime) / 1000;
+    const up = buildAuraIntervals(healer, combat).filter(
       (iv) =>
         (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
           SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId)) &&
         iv.fromS <= s &&
         s < untargetableEndS(healer, iv, combat.startTime, all),
     );
-    if (iv)
-      return {
-        kind: INVISIBLE_NOT_UNTARGETABLE_AURA_IDS.has(iv.spellId)
-          ? "stealthed"
-          : "untargetable",
-        spellId: iv.spellId,
-      };
+    // nothing lands wins over hidden (codex -1g #3, bdd3f01c r4 0:10.5: a
+    // Phase Shift inside an earlier Mass Invisibility)
+    const immune = up.find(
+      (iv) => !INVISIBLE_NOT_UNTARGETABLE_AURA_IDS.has(iv.spellId),
+    );
+    if (immune)
+      return { kind: "untargetable", spellId: immune.spellId, atMs: ms };
+    const unseen = up.find((iv) => (s - iv.fromS) * 1000 >= HIDE_SETTLE_MS);
+    if (unseen) return { kind: "stealthed", spellId: unseen.spellId, atMs: ms };
   }
-  const hidden = stealthedAt(healer, ms, all);
-  return hidden ? { kind: "stealthed", spellId: hidden } : undefined;
+  const hidden = stealthedAt(healer, at, all, HIDE_SETTLE_MS);
+  return hidden ? { kind: "stealthed", spellId: hidden, atMs: ms } : undefined;
 }
+
+/** A hide (stealth, invisibility) is no shield in its first half second: a
+ * press the server took before it lands. Measured (stealthActionEnd.ts,
+ * ruling 2026-10-21): direct single-target hits on a unit under Mass
+ * Invisibility all within 0.5 s of it going up but area damage; codex
+ * 85-tk-L3-T305-1g #1 (d9aa790f r6): Hammer of Justice cast and landed
+ * 227 ms into a Shadowmeld. Over-listing direction. */
+export const HIDE_SETTLE_MS = 500;
 
 /**
  * Does a control need a unit target — the one it is aimed at — to land, and
@@ -487,9 +508,13 @@ export function controlNeedsUnitTarget(spellId: string): boolean {
 export function controlLandsOnHealer(
   state: ReturnType<typeof healerTargetabilityAt>,
   spellId: string,
+  /** the enemy pressing it: one that sees hidden units (`seesHiddenAt`:
+   * Spectral Sight) aims at a stealthed or invisible healer as at any */
+  caster?: ICombatUnit,
 ): boolean {
   if (!state) return true;
   if (state.kind !== "stealthed") return false;
+  if (caster && seesHiddenAt(caster, state.atMs)) return true;
   return !controlNeedsUnitTarget(spellId);
 }
 
@@ -684,7 +709,7 @@ export function analyzeHealerExposureAtBurst(
         )
           continue;
         // a control that cannot be aimed at the healer then (T305)
-        if (!controlLandsOnHealer(targetability, spellId)) continue;
+        if (!controlLandsOnHealer(targetability, spellId, enemy)) continue;
         // a control for targets out of combat only (Sap) once the healer
         // has traded a blow with the enemy team (T305)
         if (

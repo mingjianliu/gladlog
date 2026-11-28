@@ -177,7 +177,7 @@ export function run(ctx: IRoundCtx): void {
         if (
           state &&
           !(ids.length ? ids : [""]).some((id) =>
-            controlLandsOnHealer(state, id),
+            controlLandsOnHealer(state, id, enemy),
           )
         ) {
           const name = state.spellId

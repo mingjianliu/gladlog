@@ -938,7 +938,13 @@ describe('healerExposureAnalysis — formatting', () => {
 
 describe('healerExposureAnalysis — the healer must be a target (T305)', () => {
   // one enemy 5 yd away whose kit (seen on a teammate) is `spellId`; window at 0:06
-  const setup = (spellId: string, spellName: string, healerOver: Record<string, unknown> = {}, hid = 'h') => {
+  const setup = (
+    spellId: string,
+    spellName: string,
+    healerOver: Record<string, unknown> = {},
+    hid = 'h',
+    enemyOver: Record<string, unknown> = {},
+  ) => {
     const healer = makeUnit(hid, {
       advancedActions: [makeAdvancedAction(MATCH_START + 6_000, 0, 0)],
       ...healerOver,
@@ -949,6 +955,7 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
       spec: CombatUnitSpec.Rogue_Subtlety,
       info: { talents: [], pvpTalents: [] },
       advancedActions: [makeAdvancedAction(MATCH_START + 6_000, 5, 0)],
+      ...enemyOver,
     });
     for (const a of enemy.advancedActions) (a as any).advancedActorId = 'e';
     const friendCCSummary: any = { ccInstances: [{ sourceName: 'E1', sourceId: 'e', spellId, spellName }] };
@@ -1057,6 +1064,33 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
       })();
     expect(mi(9_000)).toEqual([]);
     expect(mi(5_500)).toEqual(['Mighty Bash']);
+  });
+
+  it('codex T305-1g: a fresh hide is no shield; Spectral Sight sees through; an aura of the window ms is its outcome; Phase Shift beats Mass Invisibility', () => {
+    const meld = (ms: number) => makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '58984', MATCH_START + ms, 'h', 'h', 'BUFF');
+    // #1 Shadowmeld 0.2 s before the window: Hammer still lands; 1 s before: dropped
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld(5_800)] })()).toEqual(['Hammer of Justice']);
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld(5_000)] })()).toEqual([]);
+    // #1 an enemy under Spectral Sight aims at a Prowling healer
+    const sight = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '188501', MATCH_START + 2_000, 'e', 'e', 'BUFF');
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [prowl(1_000)] }, 'h', { auraEvents: [sight] })()).toEqual([
+      'Hammer of Justice',
+    ]);
+    // #2 a Cyclone applied in the window's own ms: still listed
+    const cyc = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '33786', MATCH_START + 6_000, 'e', 'h', 'DEBUFF');
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [cyc] })()).toEqual(['Hammer of Justice']);
+    // #3 Phase Shift inside a Mass Invisibility: nothing lands
+    const ev = (e: LogEvent, id: string, ms: number) => makeAuraEvent(e, id, MATCH_START + ms, 'm', 'h', 'BUFF');
+    expect(
+      setup('3355', 'Freezing Trap', {
+        auraEvents: [
+          ev(LogEvent.SPELL_AURA_APPLIED, '414664', 4_000),
+          ev(LogEvent.SPELL_AURA_APPLIED, '408558', 5_500),
+          ev(LogEvent.SPELL_AURA_REMOVED, '408558', 6_500),
+          ev(LogEvent.SPELL_AURA_REMOVED, '414664', 9_000),
+        ],
+      })(),
+    ).toEqual([]);
   });
 
   it('codex T305-1f #1: Mass Invisibility hides, it does not immune — a ground control (Freezing Trap) still lands; Phase Shift drops it', () => {
