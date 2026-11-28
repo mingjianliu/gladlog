@@ -28,11 +28,14 @@
  *     to the ally the product says its copy went to (`allyCopyRecipient`,
  *     the `[YOU] [CD]` / `[TEAM] [CD]` reading), whatever the row names; a
  *     press whose copy went nowhere is no reading.
- *   - Any other row naming nobody or the caster is no reading, as before:
- *     no official field separates a targeted ally buff from a party-wide one
- *     (Divine Hymn 64843 → 64844 has Prescience's shape in the generated
- *     tables); the report counts the rows naming nobody whose ally-aura cast
- *     landed on one ally.
+ *   - A row naming nobody (not the caster) whose ally-aura cast landed on
+ *     one ally is measured to that ally when DB2 says the press is put on
+ *     one ally (`allyTargetKind` "unit", its own rows' ImplicitTarget:
+ *     Prescience, Spatial Paradox, Prayer of Mending — T302); for an area
+ *     press (Angelic Feather, a placed feather) or one with no ally target
+ *     on its own rows (Divine Hymn 64843, which reaches allies only through
+ *     64844) it is counted, not read. Any other row naming nobody or the
+ *     caster is no reading, as before.
  *   - For a cast inside its round, the landings it owns are the caster's
  *     BUFF applications of the cast's aura (its own id or
  *     `effectAurasOfCast`, the official cast → aura table) from
@@ -80,6 +83,7 @@
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
+import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { reachesAlly } from "@gladlog/analysis/src/data/spellTargeting";
 import { getSortedAdvancedActions } from "@gladlog/analysis/src/utils/advancedActions";
@@ -194,6 +198,15 @@ export function leavesAllyAura(spellId: string): boolean {
   return effectAurasOfCast(spellId).some(reachesAlly);
 }
 
+/** a cast row naming nobody is measured to the one ally its buff landed on
+ * (T302): the cast leaves an ally aura and DB2 says the press is put on one
+ * ally — Prescience, Spatial Paradox, Prayer of Mending; not an area press
+ * (Angelic Feather) or one reaching allies only through a triggered spell
+ * (Divine Hymn) */
+export function readsNoDestRow(spellId: string): boolean {
+  return leavesAllyAura(spellId) && allyTargetKind(spellId) === "unit";
+}
+
 /** one of a caster's cast rows, for the landing-ownership test */
 export interface ICasterCast {
   spellId: string;
@@ -289,6 +302,8 @@ async function main(): Promise<void> {
   const noRecipient = new Map<string, number>();
   const copyStayed = new Map<string, number>();
   const noDestLanded = new Map<string, number>();
+  /** rows naming nobody read to the one ally a "unit" press landed on (T302) */
+  const noDestRead = new Map<string, number>();
   const bump = (m: Map<string, number>, k: string) =>
     m.set(k, (m.get(k) ?? 0) + 1);
   const names = new Map<string, string>();
@@ -361,6 +376,7 @@ async function main(): Promise<void> {
             );
           let target = dest;
           let moved = false;
+          let noDestPending: string | null = null;
           if (isAllyCopyWallId(spellId)) {
             // the product's own reading of where the copy went, whatever the
             // row names (the caster, nobody, an ally)
@@ -372,12 +388,20 @@ async function main(): Promise<void> {
             moved = copy.id !== dest?.id;
             target = copy;
           } else if (!dest) {
-            // counted, not read: a row naming nobody (not the caster)
-            if (!named && inRound && leavesAllyAura(spellId)) {
-              const r = resolve();
-              if (r.kind === "ally") bump(noDestLanded, spellId);
+            // a row naming nobody (not the caster) whose buff landed on one
+            // ally: read for a press DB2 puts on one ally (T302), counted
+            // and not read for an area press (Angelic Feather, Divine Hymn)
+            if (named || !inRound || !leavesAllyAura(spellId)) continue;
+            const r = resolve();
+            if (r.kind !== "ally") continue;
+            if (!readsNoDestRow(spellId)) {
+              bump(noDestLanded, spellId);
+              continue;
             }
-            continue;
+            // counted at the reading (a cast whose recipient has no sample
+            // is no reading, as for every other row)
+            noDestPending = spellId;
+            target = byId.get(r.id)!;
           } else if (inRound && isEnemyRow(c, isFriendly(dest.id))) {
             const r = resolve();
             if (r.kind === "several") {
@@ -420,6 +444,7 @@ async function main(): Promise<void> {
           const dist = Math.hypot(a.x - b.x, a.y - b.y);
           const key = `${spellId}\u0000${spec}`;
           if (moved) bump(redirected, spellId);
+          if (noDestPending) bump(noDestRead, noDestPending);
           const g = agg.get(key) ?? { dist: [], model: [], beyond: 0 };
           g.dist.push(dist);
           g.model.push(model);
@@ -491,6 +516,7 @@ async function main(): Promise<void> {
         noRecipient,
         copyStayed,
         noDestLanded,
+        noDestRead,
       ].flatMap((m) => [...m.keys()]),
     ),
   ]
@@ -502,6 +528,7 @@ async function main(): Promise<void> {
       none: noRecipient.get(id) ?? 0,
       stayed: copyStayed.get(id) ?? 0,
       noDest: noDestLanded.get(id) ?? 0,
+      noDestRead: noDestRead.get(id) ?? 0,
     }))
     .sort((x, y) => y.redirected - x.redirected || x.id.localeCompare(y.id));
   console.log(
@@ -509,7 +536,7 @@ async function main(): Promise<void> {
   );
   for (const r of allyRows)
     console.log(
-      `${r.id.padEnd(8)} ${(names.get(r.id) ?? r.id).slice(0, 26).padEnd(26)} to the recipient instead of the row ${r.redirected} | no reading: several recipients ${r.ambiguous}, landed on the caster ${r.self}, enemy row without recipient ${r.none}, ally copy on no ally ${r.stayed} | row naming nobody with one ally landing (not read) ${r.noDest}`,
+      `${r.id.padEnd(8)} ${(names.get(r.id) ?? r.id).slice(0, 26).padEnd(26)} to the recipient instead of the row ${r.redirected} | no reading: several recipients ${r.ambiguous}, landed on the caster ${r.self}, enemy row without recipient ${r.none}, ally copy on no ally ${r.stayed} | row naming nobody with one ally landing: read (one-ally press) ${r.noDestRead}, not read (area press) ${r.noDest}`,
     );
   for (const f of ["SHORT", "PLACEHOLDER", "LONG"]) {
     const hit = rows.filter((r) => r.flags.includes(f));

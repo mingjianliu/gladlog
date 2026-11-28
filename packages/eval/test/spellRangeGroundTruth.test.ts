@@ -10,6 +10,7 @@ import {
   buffRecipientOf,
   isEnemyRow,
   leavesAllyAura,
+  readsNoDestRow,
   RECIPIENT_LEAD_MS,
   RECIPIENT_MS,
   spellReachesAllies,
@@ -174,6 +175,14 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
     expect(spellReachesAllies("406732")).toBe(true); // Spatial Paradox → 406789
     expect(spellReachesAllies("1269383")).toBe(false); // Heroic Strike → own buff
     expect(spellReachesAllies("36554")).toBe(false); // Shadowstep
+  });
+
+  it("a row naming nobody is read only for a one-ally press, by DB2 (T302)", () => {
+    expect(readsNoDestRow("409311")).toBe(true); // Prescience (21 beside an area dummy)
+    expect(readsNoDestRow("406732")).toBe(true); // Spatial Paradox (a 21 dummy)
+    expect(readsNoDestRow("33076")).toBe(true); // Prayer of Mending
+    expect(readsNoDestRow("121536")).toBe(false); // Angelic Feather (placed, 31)
+    expect(readsNoDestRow("64843")).toBe(false); // Divine Hymn (caster rows only)
   });
 
   it("ownership: equal timestamps and the other cast's window (review 1c #5, #6)", () => {

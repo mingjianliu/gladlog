@@ -302,6 +302,23 @@ export async function main(): Promise<void> {
         ).filter(Boolean).length,
         bytes: statSync(dataDir + "spellTargetingGenerated.json").size,
       },
+      "spellAllyTargetKindGenerated.json": {
+        entries: Object.keys(
+          (
+            readJson("spellAllyTargetKindGenerated.json") as {
+              spells: Record<string, string>;
+            }
+          ).spells,
+        ).length,
+        unit: Object.values(
+          (
+            readJson("spellAllyTargetKindGenerated.json") as {
+              spells: Record<string, string>;
+            }
+          ).spells,
+        ).filter((k) => k === "unit").length,
+        bytes: statSync(dataDir + "spellAllyTargetKindGenerated.json").size,
+      },
       "drCategoriesGenerated.ts": {
         byCategory: generatedGroupCounts("drCategoriesGenerated.ts"),
       },

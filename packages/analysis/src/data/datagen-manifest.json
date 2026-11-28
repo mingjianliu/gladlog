@@ -127,6 +127,11 @@
       "reaching": 531,
       "bytes": 80185
     },
+    "spellAllyTargetKindGenerated.json": {
+      "entries": 507,
+      "unit": 367,
+      "bytes": 8100
+    },
     "drCategoriesGenerated.ts": {
       "byCategory": {
         "disorient": 226,

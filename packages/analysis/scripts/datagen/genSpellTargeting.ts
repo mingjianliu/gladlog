@@ -46,7 +46,10 @@ import fs from "fs-extra";
 
 import { classMetadata } from "../../src/data/classSpells";
 import spellIdLists from "../../src/data/spellIdLists";
-import { ALLY_IMPLICIT_TARGETS } from "./lib/allyTargets";
+import {
+  ALLY_IMPLICIT_TARGETS,
+  ALLY_UNIT_IMPLICIT_TARGETS,
+} from "./lib/allyTargets";
 import { writeArtifact } from "./lib/emit";
 import {
   assertColumns,
@@ -96,6 +99,46 @@ const MUST_NOT_REACH_ALLY = [
   "20549", // War Stomp (Tauren racial) — enemy CC
   "6544", // Heroic Leap (Warrior) — mobility, damages enemies at the landing point
 ];
+
+/**
+ * Second artifact (pipeline T302): HOW the press reaches an ally — one
+ * selected ally unit ("unit") or an area / party / point ("area") — read off
+ * the press's OWN effect rows, dummy rows included and no trigger hop: the
+ * rows that say what the button is aimed at. Not the aura's: an aura is
+ * always applied to the unit (Angelic Feather's 121557 carries 21 while the
+ * press 121536 is a placed area, 31). Prescience 409311 carries both an area
+ * dummy (18/31) and a unit one (21) and reads "unit"; Divine Hymn 64843,
+ * whose own rows are the caster's, has no kind (it reaches allies only
+ * through its triggered heal). Absent = no ally target on the press's rows.
+ * Consumer: spellRangeGroundTruth, which measures a cast row naming nobody
+ * to the one ally its buff landed on only for a "unit" press.
+ */
+const MUST_TARGET_ALLY_UNIT = [
+  "33206", // Pain Suppression (21)
+  "102342", // Ironbark (21)
+  "357170", // Time Dilation (21)
+  "1022", // Blessing of Protection (57)
+  "6940", // Blessing of Sacrifice (57 beside its caster row)
+  "409311", // Prescience (21 beside an 18/31 dummy)
+  "406732", // Spatial Paradox (a 21 dummy beside its caster rows)
+  "33076", // Prayer of Mending
+];
+const MUST_TARGET_ALLY_AREA = [
+  "62618", // Power Word: Barrier (31)
+  "97462", // Rallying Cry (56)
+  "196718", // Darkness (62)
+  "740", // Tranquility (29)
+  "121536", // Angelic Feather (31, a placed feather)
+];
+
+function allyTargetKind(
+  rows: EffectRow[] | undefined,
+): "unit" | "area" | undefined {
+  const targets = (rows ?? []).flatMap((r) => r.targets);
+  if (targets.some((t) => ALLY_UNIT_IMPLICIT_TARGETS.has(t))) return "unit";
+  if (targets.some((t) => ALLY_IMPLICIT_TARGETS.has(t))) return "area";
+  return undefined;
+}
 
 type EffectRow = {
   effect: string;
@@ -247,6 +290,31 @@ async function main(): Promise<void> {
     console.log(
       `  (curated floor carries: ${floorOnly.join(", ")} — official targeting cannot see these)`,
     );
+
+  // ── the press's ally-target kind (T302), off the same rows ──────────────
+  const kinds: Record<string, "unit" | "area"> = {};
+  for (const id of [...universe].sort((a, b) => Number(a) - Number(b))) {
+    const k = allyTargetKind(bySpell.get(id));
+    if (k) kinds[id] = k;
+  }
+  const kindWrong = [
+    ...MUST_TARGET_ALLY_UNIT.filter((id) => kinds[id] !== "unit"),
+    ...MUST_TARGET_ALLY_AREA.filter((id) => kinds[id] !== "area"),
+  ];
+  if (kindWrong.length > 0)
+    throw new Error(
+      `genSpellTargeting: ally-target kind ground truth failed for [${kindWrong.join(", ")}] — ` +
+        `ALLY_UNIT_IMPLICIT_TARGETS no longer separates a selected ally from an area.`,
+    );
+  writeArtifact(
+    new URL("../../src/data/spellAllyTargetKindGenerated.json", import.meta.url)
+      .pathname,
+    JSON.stringify({ build, spells: kinds }) + "\n",
+  );
+  const units = Object.values(kinds).filter((k) => k === "unit").length;
+  console.log(
+    `spellAllyTargetKindGenerated: ${Object.keys(kinds).length} ids, ${units} aimed at one ally (build ${build})`,
+  );
 
   const reaching = Object.values(out).filter(Boolean).length;
   const jsonPath = new URL(

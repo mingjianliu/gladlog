@@ -425,7 +425,11 @@ npx tsx packages/analysis/scripts/datagen/genUsableWhileCc.ts
 #      every externalDefensiveSpellIds entry must come out ally-reaching, and a control set
 #      of personal defensives must come out self-only. Non-zero exit = a patch introduced a
 #      SpellImplicitTarget value the decode table does not know; add it there with evidence,
-#      do NOT relax the assertion.)
+#      do NOT relax the assertion. The same walk also writes spellAllyTargetKindGenerated.json
+#      (T302): "unit" when a press's own rows name one ally (ImplicitTarget 21 / 57), "area"
+#      for any other ally target — read by spellRangeGroundTruth's readsNoDestRow. It asserts
+#      a one-ally list (Pain Suppression, Prescience, Spatial Paradox, …) and an area list
+#      (Power Word: Barrier, Angelic Feather, …) the same way.)
 npx tsx packages/analysis/scripts/datagen/genSpellTargeting.ts
 # 6j. Official school / immunity facts (GH #29 阶段 1; SpellMisc.SchoolMask +
 #      SpellEffect aura 39/77 —— 「这法术是什么学派」与「这个免疫挡哪些学派/机制」。
