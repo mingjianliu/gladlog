@@ -691,6 +691,17 @@ export function pressIsSelfBuffNamingEnemy(
     });
 }
 
+/** `teamOnTargetPct`: the share of the team's sent damage that went into
+ * the target, 0–100. Sent damage is signed for a deferral shield's rows
+ * (T283), so a target's net can fall below zero, or past the team's, over a
+ * span whose corrections land on it (codex 85-tk-L1-T283-b263f: a Fel Armor
+ * +40k / −40k pair across a re-cut's start printed `team focus -100%`); the
+ * share is held to its range. */
+function teamFocusPct(sentOnTarget: number, total: number): number {
+  if (!(total > 0)) return 0;
+  return Math.min(100, Math.max(0, Math.round((100 * sentOnTarget) / total)));
+}
+
 /**
  * Extracts stun-anchored kill attempts. `friendlies` are the attackers,
  * `enemies` the potential targets — pass them exactly as the other
@@ -898,10 +909,7 @@ export function extractKillAttempts(
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
         teamDamageTotal,
-        teamOnTargetPct:
-          teamDamageTotal > 0
-            ? Math.round((100 * teamSentToTarget) / teamDamageTotal)
-            : 0,
+        teamOnTargetPct: teamFocusPct(teamSentToTarget, teamDamageTotal),
         killed,
       };
       if (deathMs !== undefined) creditedDeathMs.set(attempt, deathMs);
@@ -1483,10 +1491,7 @@ export function extractKillAttempts(
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
         teamDamageTotal,
-        teamOnTargetPct:
-          teamDamageTotal > 0
-            ? Math.round((100 * teamSentToTarget) / teamDamageTotal)
-            : 0,
+        teamOnTargetPct: teamFocusPct(teamSentToTarget, teamDamageTotal),
         killed,
       };
       if (deathMs !== undefined) creditedDeathMs.set(attempt, deathMs);
@@ -1529,7 +1534,7 @@ export function extractKillAttempts(
     return { onTarget, sentOnTarget, total };
   };
   const onTargetPct = (s: { sentOnTarget: number; total: number }) =>
-    s.total > 0 ? Math.round((100 * s.sentOnTarget) / s.total) : 0;
+    teamFocusPct(s.sentOnTarget, s.total);
 
   // One death, one KILL (from the T2 session; 605 files: 44 (owner, target)
   // pairs with two or more KILL rows). Attempts credit a death anywhere in
