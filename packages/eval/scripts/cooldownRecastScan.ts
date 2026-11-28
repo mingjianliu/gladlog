@@ -597,13 +597,17 @@ for (const f of files) {
               if (undated.has(presses[i]!))
                 modelUndatedEndAt.push(Math.round(presses[i]! * 1000) / 1000);
               // no ratio measured across an undated press: the pair's first
-              // press, or one between them (a free press between hides it);
-              // one cooldown's ratio reads its own press only, so an older
+              // press, one between them (a free press between hides it), or
+              // its last — an undated press proves no return either, the rule
+              // `ownShortestRecast` reads (T316, codex 85-tk-L8-T316-1b #3;
+              // pipeline T339: 3409b19c r1 Malevolence, an aura-only entry at
+              // 38.378 s ended a 22.887 s "recast" against 60 s). One
+              // cooldown's ratio reads its own press only, so an older
               // undated press does not void it (codex -2 #5: Demonic
               // Circle's undated 0.080 placement voided 6.719 -> 73.060)
               if (
                 [...undated].some(
-                  (u) => u >= presses[i - 1]! && u < presses[i]!,
+                  (u) => u >= presses[i - 1]! && u <= presses[i]!,
                 )
               )
                 continue;
