@@ -8,7 +8,7 @@ import { makeSpellCastEvent } from "./ported/testHelpers";
 /**
  * Pipeline T334 (found by T329, 8f110f66 r1 3:28): the unit an Evoker's
  * Rescue 370665 carried logs its own SPELL_CAST_SUCCESS 420217 "Rescue",
- * no target, 0.7–1.2 s after the press; the timeline printed
+ * no target, 0.27–1.46 s after the press; the timeline printed
  * `[YOU] [CAST]   Rescue` for the rescued healer.
  */
 describe("T334: Rescue 420217 is the rescued unit's row, not a press", () => {

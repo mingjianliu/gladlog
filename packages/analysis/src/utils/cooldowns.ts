@@ -1558,7 +1558,7 @@ export const PASSIVE_PROC_CAST_IDS: ReadonlyMap<string, string> = new Map([
   ],
   [
     "420217",
-    "Rescue (the rescued unit's row) — written by the unit an Evoker's Rescue 370665 carried, with no target, 0.7–1.2 s after the press (the 370665 debuff on it, then 370667, then this row); no DB2 SpellCooldowns row (`isButtonPress` false). DB2 links no press to it: its only trigger edge is 411226's JUMP_DEST effect, an id the corpus never logs, so no official trigger link applies. In a 400-archive sample, 10 of 10 rows followed a teammate's 370665 on the writer (pipeline T334, 8f110f66 r1 3:28: `[YOU] [CAST]   Rescue` for a healer the Evoker rescued); scan5 castLineNoButton is this list's forward check",
+    "Rescue (the rescued unit's row) — written by the unit an Evoker's Rescue 370665 carried, with no target, 0.27–1.46 s after the press (the 370665 debuff on it, then 370667, then this row); no DB2 SpellCooldowns row (`isButtonPress` false). DB2 links no press to it: its only trigger edge is 411226's JUMP_DEST effect, an id the corpus never logs, and dropping children of unlogged JUMP_DEST parents would also drop Heroic Leap's 52174 (codex 85-claude-b-T334-1). On the 605, 12.1.5 and cover manifests all 42 rows, and 80 of 80 on the wide 728, followed a same-team Evoker's 370665 on the writer, Evoker writers included (pipeline T334, 8f110f66 r1 3:28: `[YOU] [CAST]   Rescue` for a healer the Evoker rescued); scan5 castLineNoButton is this list's forward check",
   ],
 ]);
 
