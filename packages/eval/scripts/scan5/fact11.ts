@@ -175,6 +175,8 @@ import {
 import { ENEMY_AREA_SAVE_IDS } from "@gladlog/analysis/src/data/spellIdLists";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { auraStandsForPressAt } from "@gladlog/analysis/src/utils/auraActivationEra";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import { allyOverlapSpan } from "@gladlog/analysis/src/utils/burstLedger";
 import {
   CHANNEL_AURA_TAIL,
   isButtonPress,
@@ -192,7 +194,10 @@ import {
   readyTrinketRacialNameAt,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { auraIsImmunityForm } from "@gladlog/analysis/src/utils/combatStates";
-import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  canonicalSpellId,
+  isHealerSpec,
+} from "@gladlog/analysis/src/utils/cooldowns";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
 import {
   holderFirstOwnActionAfterMs,
@@ -859,6 +864,7 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       string,
       { ally: string; name: string; s: number; n: number; max: number }
     >();
+    const entryLens = new Map<string, number[]>();
     for (const part of o[1]!.split("; ")) {
       const e = ALLY_ENTRY.exec(part.trim());
       if (!e) continue;
@@ -866,6 +872,7 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       const key = `${e[1]}|${name}`;
       const cur = sums.get(key) ?? { ally: e[1]!, name, s: 0, n: 0, max: 0 };
       cur.s += Number(e[3]);
+      entryLens.set(key, [...(entryLens.get(key) ?? []), Number(e[3])]);
       cur.max = Math.max(cur.max, Number(e[3]));
       cur.n += 1;
       sums.set(key, cur);
@@ -881,20 +888,45 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       if (!u) continue;
       // entries that are each their own press are no run credited twice
       // (pipeline T315, B-report: Frostwyrm's Fury 279302 at 0:10.8 and its
-      // variant 1265384 at 0:16.4, two casts): the ledger's own entries
-      // (`reconstructEnemyCDTimeline`, the producer's press reading) that
-      // overlap the burst, `(no press)` ones aside
-      const ownPresses = (
-        reconstructEnemyCDTimeline([u], ctx.legacy).players[0]?.offensiveCDs ??
-        []
-      ).filter(
-        (cd) =>
-          cd.spellName === name &&
-          !cd.refusedAtPress &&
-          cd.castTimeSeconds <= burst!.toS + 1 &&
-          Math.max(cd.buffEndSeconds, cd.castTimeSeconds) >= burst!.fromS - 1,
-      ).length;
-      if (ownPresses >= n) continue;
+      // variant 1265384 at 0:16.4, two casts): each printed entry must fit
+      // a distinct one of the ledger's own presses — its span as the ledger
+      // reads it (`allyOverlapSpan`, cut at the next press of the same
+      // canonical cooldown, as `spansOf` does), longest entry against
+      // longest span. A copy of one entry fits no second press (codex
+      // 85-claude-b-T315-1 #2: a 10.6 s entry duplicated over a 10.0 s one)
+      const instant = logInstantOf(ctx.legacy, ctx.start);
+      const cds = (
+        reconstructEnemyCDTimeline([u], ctx.legacy).players[0]
+          ?.offensiveCDs ?? []
+      ).filter((cd) => !cd.refusedAtPress);
+      const spanLens = cds
+        .filter(
+          (cd) =>
+            cd.spellName === name &&
+            cd.castTimeSeconds <= burst!.toS + 1 &&
+            Math.max(cd.buffEndSeconds, cd.castTimeSeconds) >= burst!.fromS - 1,
+        )
+        .map((cd) => {
+          const key = canonicalSpellId(cd.spellId, instant);
+          const next = cds
+            .filter(
+              (c) =>
+                c.castTimeSeconds > cd.castTimeSeconds &&
+                canonicalSpellId(c.spellId, instant) === key,
+            )
+            .reduce((m, c) => Math.min(m, c.castTimeSeconds), Infinity);
+          const span = allyOverlapSpan(cd, u, ctx.owner.id, ctx.legacy, next);
+          return Math.max(0, Math.min(span.to, next) - span.from);
+        })
+        .sort((a, b) => b - a);
+      const printed = [...entryLens.get(`${ally}|${name}`)!].sort(
+        (a, b) => b - a,
+      );
+      if (
+        spanLens.length >= printed.length &&
+        printed.every((len, k) => len <= spanLens[k]! + 0.15)
+      )
+        continue;
       // the ally's runs of the name on any unit (GH #196: Colossus Smash and
       // Feral Frenzy run as the debuff / bleed on the target, their own
       // aura on the ally a blip), unioned and clipped to the burst. The
@@ -1049,7 +1081,19 @@ function answeredByOldSummonPulse(ctx: IRoundCtx): void {
           tsOf(summonedMs),
           tsOf(aura),
         );
-        if (moved !== undefined && moved >= ctx.start + openS * 1000) continue;
+        // …provided the printed latency is the relocation's: the opening it
+        // implies (`moved` − latency) falls in the line's own rendered
+        // second, fmtS's 0.1 s rounding aside (codex 85-claude-b-T315-1 #12;
+        // an error inside that second needs the opening's ms, which the line
+        // does not carry)
+        if (moved !== undefined && moved >= ctx.start + openS * 1000) {
+          const impliedOpen = moved - Number(m[4]) * 1000;
+          if (
+            impliedOpen >= ctx.start + openS * 1000 - 50 &&
+            impliedOpen < ctx.start + (openS + 1) * 1000 + 50
+          )
+            continue;
+        }
         ctx.violate(
           "answeredByOldSummonPulse",
           name,
@@ -1437,7 +1481,17 @@ function areaCarryInDefenseless(ctx: IRoundCtx): void {
               ENEMY_AREA_SAVE_IDS.has(String(c.spellId)) &&
               nameOf(c.spellId, c.spellName) === name &&
               tsOf(c) <= on + 500 &&
-              tsOf(c) >= on - 15000,
+              // …inside the save's own lifetime, as `areaSaveSpansOnS` pairs
+              // a nil-source carry (codex 85-claude-b-T315-1 #11: a 6 s zone
+              // expired 10 s before the aura)
+              on <=
+                tsOf(c) +
+                  (buffFullDurationForCaster(
+                    String(c.spellId),
+                    p,
+                    ctx.start,
+                  ) ?? SAVE_CAST_AURA_PAIR_S) *
+                    1000,
           ),
       );
     for (const a of rows) {
@@ -1446,9 +1500,10 @@ function areaCarryInDefenseless(ctx: IRoundCtx): void {
       if (nilId(a.srcUnitId)) {
         if (!sidePressed(nameOf(a.spellId, ""), on)) continue;
       } else {
+        // an unresolved source (a pet or totem whose owner the log did not
+        // name) is no proof of the holder's side (codex #11)
         const t = teamOf(a.srcUnitId);
-        if (t !== undefined && holderTeam !== undefined && t !== holderTeam)
-          continue;
+        if (holderTeam !== undefined && t !== holderTeam) continue;
       }
       const off = rows.find(
         (b) =>

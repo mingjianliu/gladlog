@@ -1401,14 +1401,13 @@ function killAttemptTrinketOutMissed(ctx: IRoundCtx): void {
           ev(a) === REMOVED &&
           !ccSpellIds.has(id) &&
           (rootSpellIds.has(id) || disarmSpellIds.has(id)) &&
-          // the press's instant is its aura's APPLIED, logged in the
-          // control's own removal ms (`pvpTrinketUses`): a removal before it
-          // is not the press's (pipeline T315, B-report: 0284fcd9 r5, Earthgrab
-          // cleansed 14.960, Medallion 15.206)…
-          tsOf(a) >= use.atMs &&
-          tsOf(a) - use.atMs <= 300 &&
-          // …nor is one the product reads to another cause — a dispel, a
-          // break (`ccRemovalCause`)
+          Math.abs(tsOf(a) - use.atMs) <= 300 &&
+          // a removal the product reads to another cause — a dispel, a
+          // break (`ccRemovalCause`) — is not the press's (pipeline T315,
+          // B-report: 0284fcd9 r5, Earthgrab cleansed 14.960, Medallion
+          // 15.206). One logged just before the press stays its own: a
+          // Medallion logs its removals before its buff row
+          // (`disarmsRemovedByPress`; codex 85-claude-b-T315-1 #3)
           !otherRemovalCause(u, a)
         )
           outs.push({

@@ -23,13 +23,25 @@ import {
   ENEMY_AREA_SAVE_IDS,
   ENEMY_IMMUNITY_SAVE_AURAS,
 } from "@gladlog/analysis/src/data/spellIdLists";
-import { IMMUNITY_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/auraIntervals";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import {
+  areaSaveSpansOnS,
+  enemyDefensiveEvents,
+  IMMUNITY_IDS,
+  saveAuraIntervals,
+} from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   damageSentAmount,
   sentSharePct,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import { extractKillAttempts } from "@gladlog/analysis/src/utils/killAttempts";
+import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import {
+  BLESSING_OF_SANCTUARY_ID,
+  sanctuaryRemovalPairs,
+} from "@gladlog/analysis/src/utils/sanctuaryRemovals";
 import {
   isOffensiveSpell,
   offensiveEffectCdId,
@@ -132,27 +144,25 @@ function causeOutranksInRows(
   const broke = /^broke out \(([^)]*)\)/.exec(clause);
   if (broke) {
     const names = broke[1]!.split("/");
-    // a breaker is the target's own press, a teammate's press on it, or its
-    // aura on it (pipeline T315, B-report: 73296efc r3, a paladin's
-    // Blessing of Sanctuary on the shaman 1 ms before Kidney Shot came off)
+    // a breaker is the target's own press, or an ally's Blessing of
+    // Sanctuary that took a control off it — the [CC REMOVED] line's pairing
+    // the product credits it by (`sanctuaryRemovalPairs`; pipeline T315,
+    // B-report: 73296efc r3, Sanctuary on the shaman 1 ms before Kidney Shot
+    // came off). A Sanctuary cast with no removal paired is no break (codex
+    // 85-claude-b-T315-1 #10)
+    const sanctuary = getEnglishSpellName(
+      BLESSING_OF_SANCTUARY_ID,
+      "Blessing of Sanctuary",
+    );
     return (
       pressedIn((n) => names.includes(n)) ||
-      players.some((p) =>
-        successesOf(p).some(
-          (c) =>
-            c.destUnitId === target.id &&
-            tsOf(c) >= fromMs &&
-            tsOf(c) < toMs + 5000 &&
-            names.includes(getEnglishSpellName(c.spellId, c.spellName ?? "")),
-        ),
-      ) ||
-      auraUpIn(
-        target,
-        (a) =>
-          names.includes(getEnglishSpellName(a.spellId, a.spellName ?? "")),
-        fromMs,
-        toMs + 5000,
-      )
+      (names.includes(sanctuary) &&
+        sanctuaryRemovalPairs(players).some(
+          (r) =>
+            r.target.id === target.id &&
+            r.castMs >= fromMs &&
+            r.castMs < toMs + 5000,
+        ))
     );
   }
   if (clause.startsWith("forced a full immunity"))
@@ -398,35 +408,47 @@ function run1(ctx: IRoundCtx, line: string): void {
     );
 
   if (!tail.startsWith("FAILED")) return;
-  // the attempt's own milliseconds, as the product brackets it (GH #191, as
-  // fact10's killAttemptTrinketOutMissed reads them): a save pressed in the
-  // bracket's last rendered second after the attempt ended is not its
-  // (T315 cover residual 3016f007 r1: Spirit Link Totem at 0:51.935)
-  let saveToMs: number | undefined;
-  const saveEndMs = (): number => {
-    if (saveToMs === undefined) {
-      const attempt = attemptsOf(ctx).find(
-        (x) =>
-          x.targetName === target.name &&
-          Math.floor(x.fromSeconds) === fromSec &&
-          Math.floor(x.toSeconds) === toSec,
-      );
-      saveToMs = attempt ? ctx.start + attempt.toSeconds * 1000 : toMs;
-    }
-    return saveToMs;
-  };
-  for (const c of successesOf(target)) {
-    const id = String(c.spellId);
+  // the target's own area saves as the product reads them on it
+  // (`areaSaveSpansOnS` over `saveAuraIntervals`, the `areaSavesOn` reading
+  // of `attributeFailure`): a span on the target whose start renders inside
+  // the bracket (before the round's end), or that was up when the attempt
+  // began. T315 cover residual 3016f007 r1: a Spirit Link Totem pressed at
+  // 0:51.935 whose link on the target starts 0:52.048; codex
+  // 85-claude-b-T315-1 #9: the save's boundary is the rendered second, not
+  // the attempt's millisecond
+  const attempt = attemptsOf(ctx).find(
+    (x) =>
+      x.targetName === target.name &&
+      Math.floor(x.fromSeconds) === fromSec &&
+      Math.floor(x.toSeconds) === toSec,
+  );
+  const attemptFromMs = attempt
+    ? ctx.start + attempt.fromSeconds * 1000
+    : fromMs;
+  const mates = ctx.players.filter((u) => u.reaction === target.reaction);
+  const roundEndAt = roundEndMs(ctx.legacy);
+  const ivs = saveAuraIntervals(target, mates, ctx.legacy);
+  const units = ctx.units as any[];
+  for (const d of enemyDefensiveEvents(target, mates, ctx.legacy)) {
+    if (d.kind !== "area" || d.casterId !== target.id) continue;
+    const id = String(d.spellId);
     if (!ENEMY_AREA_SAVE_IDS.has(id)) continue;
-    if (tsOf(c) < fromMs || tsOf(c) >= toMs || tsOf(c) > saveEndMs()) continue;
-    const effects = new Set(effectAurasOfCast(id));
-    const onIt = (target.auraEvents ?? []).some(
-      (a: any) =>
-        effects.has(String(a.spellId)) &&
-        a.destUnitId === target.id &&
-        Math.abs(tsOf(a) - tsOf(c)) <= 1000,
-    );
-    if (!onIt) continue;
+    const fromCaster = (src: string | undefined) =>
+      src === d.casterId ||
+      (!!src && units.some((u) => u.id === src && u.ownerId === d.casterId));
+    const lifetimeS =
+      buffFullDurationForCaster(id, target, ctx.start) ??
+      SAVE_CAST_AURA_PAIR_S;
+    const met = areaSaveSpansOnS(d, ivs, fromCaster, lifetimeS).some((sp) => {
+      const at = ctx.start + sp.from * 1000;
+      const r = toRenderSecond(sp.from);
+      return (
+        (at < roundEndAt && r >= fromSec && r <= toSec) ||
+        (at < attemptFromMs && ctx.start + sp.to * 1000 > attemptFromMs)
+      );
+    });
+    if (!met) continue;
+    const c = { spellId: id, spellName: d.spellName, at: ctx.start + d.atSeconds * 1000 };
     ctx.bump("killOwnAreaSaveUncredited");
     const saveName = getEnglishSpellName(id, c.spellName ?? "");
     // the clause is the first cause of `primary`'s order, not a list (B16b:
@@ -440,9 +462,9 @@ function run1(ctx: IRoundCtx, line: string): void {
       ctx.violate(
         "killOwnAreaSaveUncredited",
         tail.includes("not enough damage") ? "readAsPressure" : "other",
-        tsOf(c),
-        `${m[5]}|${id}|${tsOf(c)}`,
-        `${saveName} pressed ${((tsOf(c) - ctx.start) / 1000).toFixed(1)}s, clause: ${tail.slice(0, 60)}`,
+        c.at,
+        `${m[5]}|${id}|${c.at}`,
+        `${saveName} pressed ${((c.at - ctx.start) / 1000).toFixed(1)}s, clause: ${tail.slice(0, 60)}`,
         line,
       );
   }

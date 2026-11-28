@@ -146,10 +146,14 @@ function troughPastRoundEndReaders(ctx: IRoundCtx): void {
     ctx.bump("troughPastRoundEndReaders");
     const pid = ctx.pidOf(unit.name);
     let low = liveMin(unit, ctx.start + from * 1000, endAt);
-    // a death at or before the round's end is a 0 % reading (`liveMin`
-    // reads living rows only, `[STATE]` prints `dead`): pipeline T315,
-    // B-report — four STAYED IN lines whose `→0%` was the owner's death
+    // STAYED IN's `(min over window)` reads a death at or before the
+    // round's end as 0 % (`liveMin` reads living rows only, `[STATE]` prints
+    // `dead`): pipeline T315, B-report — four `→0%` that were the owner's
+    // death. `[BURST ANSWERED] bottomed at` prints the lowest LIVING HP and
+    // says the death apart (`still died`) — no 0 there (codex
+    // 85-claude-b-T315-1 #5)
     if (
+      kind === "stayedIn" &&
       ((unit.deathRecords ?? []) as any[]).some((d) => {
         const t = d.timestamp ?? tsOf(d);
         return t >= ctx.start + from * 1000 && t <= endAt;

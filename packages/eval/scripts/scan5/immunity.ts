@@ -89,7 +89,6 @@
  * never explain a miss.
  */
 import { isControlSpell } from "@gladlog/analysis/src/context/spellOutcomeLines";
-import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
 import { DR_CATEGORIES_GENERATED } from "@gladlog/analysis/src/data/drCategoriesGenerated";
 import mechanicsRaw from "@gladlog/analysis/src/data/spellMechanicsGenerated.json";
@@ -104,6 +103,7 @@ import {
   refusedComponentLandedBefore,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
+import { isImmuneHitRow } from "@gladlog/analysis/src/utils/externalDamage";
 import { killAttemptAllImmuneClause } from "@gladlog/analysis/src/utils/killAttempts";
 
 import {
@@ -887,6 +887,13 @@ export function run(ctx: IRoundCtx): void {
   }
 
   // ── F: an enemy immunity our side ran into, with no [ENEMY DEF] line ──
+  let damaging: Set<string> | undefined;
+  const observedDamaging = (): Set<string> =>
+    (damaging ??= new Set(
+      ctx.units.flatMap((x) =>
+        ((x.damageOut ?? []) as any[]).map((d) => String(d.spellId)),
+      ),
+    ));
   for (const u of ctx.players.filter((x) => !ours(x))) {
     const pid = ctx.pidOf(u.name);
     for (const r of tRuns(u, (c) => c.mask !== 0)) {
@@ -908,11 +915,13 @@ export function run(ctx: IRoundCtx): void {
           tsOf(m) <= r.to &&
           // a hit or a control the immunity stopped — a taunt refused is no
           // attack on it (pipeline T315, B-report: 8919f02e r2, Phase Shift
-          // and a Demon Hunter's Torment its only IMMUNE row). A swing row
-          // carries no spell id; the generated damage flag and the control
-          // reading are the product's
-          (!m.spellId ||
-            abilityProfile(String(m.spellId)).dealsDamage ||
+          // and a Demon Hunter's Torment its only IMMUNE row). A hit is the
+          // product's `isImmuneHitRow` (a swing by its event, a spell by the
+          // DB2 damage flag) or a spell the round logs damage rows of (codex
+          // 85-claude-b-T315-1 #4: Shadow Word: Madness 335467, damage flag
+          // false); a control by the product's control readings
+          (isImmuneHitRow(m) ||
+            observedDamaging().has(String(m.spellId)) ||
             ccSpellIds.has(String(m.spellId)) ||
             isControlSpell(String(m.spellId))),
       ).length;

@@ -1303,6 +1303,7 @@ describe("killOwnAreaSaveUncredited", () => {
       auraEvents: [
         {
           ...aura(APPLIED_ROW, 27_590, "97463", "Rallying Cry"),
+          srcUnitId: "Target",
           destUnitId: "Target",
         },
         ...auraEvents,
@@ -1332,6 +1333,29 @@ describe("killOwnAreaSaveUncredited", () => {
         "killOwnAreaSaveUncredited",
       ),
     ).toHaveLength(1);
+  });
+
+  it("a save whose span on the target starts past the bracket's last second is not its (3016f007: Spirit Link Totem 0:51.935, link 0:52.048)", () => {
+    const late = [
+      unit("Owner", "1", 1, { info: {} }),
+      unit("Target", "2", 2, {
+        info: {},
+        spellCastEvents: [cast(39_935, "Target", "97462", "Rallying Cry")],
+        auraEvents: [
+          {
+            ...aura(APPLIED_ROW, 40_048, "97463", "Rallying Cry"),
+            srcUnitId: "Target",
+            destUnitId: "Target",
+          },
+        ],
+      }),
+    ];
+    expect(
+      of(
+        scan(runKillAttemptFacts, late, [line("not enough damage")]),
+        "killOwnAreaSaveUncredited",
+      ),
+    ).toEqual([]);
   });
 
   it("flags the save read as pressure (D10)", () => {

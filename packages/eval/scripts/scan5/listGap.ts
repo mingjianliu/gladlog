@@ -88,14 +88,12 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   // R55, `isHealerHeldOffensive`); the kit row keeps it, and one the kit
   // row lacks too stays a gap (codex 85-tk-L5-T243-1 #1)
   ...SIDES.map((side) => `listGapPress|healerRacial/${side}/kitOnly`),
-  // T315: a press the game refused (`pressEffectRefusedAtCast`, the
+  // T315: an enemy's press the game refused (`pressEffectRefusedAtCast`, the
   // product's one refusal reading, T29) ran nothing — the aura-anchored
   // `[ENEMY DEF]` family never prints one, the class `immunityPressTag|no
   // press line` already keeps out (B-report rank 14: 25 rows / 9 facts of
   // the 605 — Pain Suppression into a Freezing Trap, Touch of Karma MISS)
-  ...SIDES.flatMap((side) =>
-    SHOWN.map((shown) => `listGapPress|refused/${side}/${shown}`),
-  ),
+  ...SHOWN.map((shown) => `listGapPress|refused/enemy/${shown}`),
 ]);
 
 const LINE_AT = /^\s*(\d+):(\d\d)\s+(.*)$/;
@@ -216,7 +214,13 @@ export function run(ctx: IRoundCtx): void {
       );
       if (pressLine) continue;
       const inKit = kit.includes(name);
-      const off = pressEffectRefusedAtCast(unit, id, at, Infinity, ctx.legacy)
+      // a refusal excuses only the enemy side's lines, whose families are
+      // aura-anchored; our own press lines print a refused press, tagged
+      // `[IMMUNE]` (codex 85-claude-b-T315-1 #1: an owner's Hammer of
+      // Justice line deleted read `refused`)
+      const off =
+        side === "enemy" &&
+        pressEffectRefusedAtCast(unit, id, at, Infinity, ctx.legacy)
         ? "refused"
         : OFFENSIVE_PRESS_FACT_IDS.has(id) || FILLED_HEAL_IDS.has(id)
           ? "filled"
