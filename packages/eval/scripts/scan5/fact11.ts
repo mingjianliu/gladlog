@@ -172,7 +172,10 @@ import {
   effectiveCooldownSeconds,
   spellEffectData,
 } from "@gladlog/analysis/src/data/spellEffectData";
-import { ENEMY_AREA_SAVE_IDS } from "@gladlog/analysis/src/data/spellIdLists";
+import {
+  ENEMY_AREA_SAVE_IDS,
+  ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS,
+} from "@gladlog/analysis/src/data/spellIdLists";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { auraStandsForPressAt } from "@gladlog/analysis/src/utils/auraActivationEra";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
@@ -1994,7 +1997,15 @@ function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
         )
           return true;
       }
-      if (!KW_UNTARGETABLE_AURA_IDS.has(id)) return false;
+      // fact11 D47 (2026-11-06) for Mass Invisibility / Phase Shift, and the
+      // user's 2026-11-27 ruling (pipeline T325) for every stealth-kind
+      // immunity: an unseen-end one its holder ended with its own action —
+      // a Vanish broken by the rogue's own opener — forced nothing
+      if (
+        !KW_UNTARGETABLE_AURA_IDS.has(id) &&
+        !ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(id)
+      )
+        return false;
       const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
       if (
         auras.some(

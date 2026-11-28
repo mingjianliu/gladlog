@@ -77,7 +77,10 @@ import {
   strongestComponentPct,
 } from "../data/mitigationComponents";
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { ENEMY_AREA_SAVE_IDS } from "../data/spellIdLists";
+import {
+  ENEMY_AREA_SAVE_IDS,
+  ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS,
+} from "../data/spellIdLists";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { burstCastSpan, KILL_CREDIT_SLACK_S } from "./burstLedger";
 import { enemySourceIds, silenceIntervals } from "./cannotCastIntervals";
@@ -2588,10 +2591,15 @@ function attributeFailure(
     // that ends it, not how soon.
     // GH #195 (user ruling 2026-11-07): one a single-target hit ended past
     // its first second (`endedByHit`) did not hold either — the attackers
-    // reached the unit; faede60a 0:35, a Mass Invisibility hit 2.06 s in
+    // reached the unit; faede60a 0:35, a Mass Invisibility hit 2.06 s in.
+    // User ruling 2026-11-27 (pipeline T325): every stealth-kind immunity
+    // (`ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`), not only the two D47 named — a
+    // Vanish its holder broke with its own opener (45e12c2b r1: pressed at
+    // 96 % HP after the window, broken 1.3 s later) was not forced
     const brokeItself =
       !!iv.endedByHit ||
-      (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) &&
+      ((KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
+        ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(iv.spellId)) &&
         !!iv.inferredEnd &&
         untargetableEndS(target, iv, matchStartMs, roundUnits) < iv.toS);
     if (

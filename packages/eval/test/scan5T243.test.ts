@@ -366,6 +366,43 @@ describe("immunityBaitedSelfBroken (T243)", () => {
   });
 });
 
+describe("immunityBaitedSelfBroken — every stealth-kind immunity (T325)", () => {
+  // a Vanish at 56.0 s with no REMOVED; the rogue's own Cheap Shot at 57.3 s,
+  // inside the 1.5 s official length (user ruling 2026-11-27)
+  const scanVanish = (actMs: number): string[] => {
+    const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
+    const rogue = {
+      id: "r",
+      name: "Rogue",
+      pid: "4",
+      reaction: 2,
+      info: {},
+      spellCastEvents: [cast(actMs, "r", "1833", "Cheap Shot")],
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 56_000, "r", "11327", "Vanish"),
+      ],
+      damageOut: [],
+    };
+    return of(
+      scan(
+        runFact11,
+        [owner, rogue],
+        ["  [0:55–0:58] on Rogue — burst | FAILED: forced a full immunity"],
+        at(65_000),
+      ),
+      "immunityBaitedSelfBroken",
+    );
+  };
+
+  it("flags a Vanish its holder ended with its own action", () => {
+    expect(scanVanish(57_300)).toEqual(["Vanish"]);
+  });
+
+  it("leaves one that ran its length", () => {
+    expect(scanVanish(58_000)).toEqual([]);
+  });
+});
+
 describe("staleDipWithDamage (T243)", () => {
   // a 60k hit, then the current falls with a max-HP buff (1,000k → 900k):
   // the last row before the 0:20 tick is logged over the old max

@@ -1859,6 +1859,31 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       );
       expect(unseen.attribution?.immunityBaited, id).toBe(false);
     }
+    // User ruling 2026-11-27 (pipeline T325): a Vanish pressed inside the
+    // attempt whose end the log never shows, and whose holder then acted —
+    // its own opener 1.3 s in, before the 1.5 s official length — forced
+    // nothing (D47's rule, beyond Mass Invisibility). With no own action it
+    // ran its length and still counts.
+    const vanishPress = (acted: boolean) =>
+      run(
+        stunned({
+          auraEvents: [
+            ...stunAuras("e1", KIDNEY, 10, 5),
+            auraEv("11327", "e1", "e1", 12.5, LogEvent.SPELL_AURA_APPLIED),
+          ],
+          spellCastEvents: acted
+            ? [
+                {
+                  ...press("1833", "f1", 13.8),
+                  srcUnitId: "e1",
+                  srcUnitName: "e1",
+                },
+              ]
+            : [],
+        }),
+      );
+    expect(vanishPress(true).attribution?.immunityBaited).toBe(false);
+    expect(vanishPress(false).attribution?.immunityBaited).toBe(true);
     // a pct-100 table row keeps the cap: a Divine Shield with no logged
     // REMOVED is still why the attempt failed
     const shieldUnseen = run(
