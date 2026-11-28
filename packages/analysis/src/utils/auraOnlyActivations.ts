@@ -27,7 +27,11 @@ import {
   SAVE_CAST_AURA_PAIR_S,
   SELF_SAVE_IDS,
 } from "./enemyDefensives";
-import { isResyncBatchAt } from "./hiddenPress";
+import {
+  chargelessBatchAuraMs,
+  isResyncBatchAt,
+  relistedRunAt,
+} from "./hiddenPress";
 import { logInstantOf } from "./logEra";
 import {
   auraOffensiveOccurrences,
@@ -101,7 +105,17 @@ export function castlessHealCdAuras(
     const castId = a.spellId ? castOf.get(a.spellId) : undefined;
     if (castId === undefined) continue;
     const ms = a.logLine.timestamp;
-    if (ms < matchStartMs || ms > endMs || isResyncBatchAt(unit, ms)) continue;
+    if (ms < matchStartMs || ms > endMs) continue;
+    // a batch row is the hidden-press reading's — but for one it found no
+    // charge for and that lists no run under way again (T276)
+    if (
+      isResyncBatchAt(unit, ms) &&
+      !(
+        chargelessBatchAuraMs(unit, castId, matchStartMs).includes(ms) &&
+        !relistedRunAt(unit, a.spellId!, ms)
+      )
+    )
+      continue;
     if (
       pressesOf(castId, a.spellId!).some(
         (p) => Math.abs(p - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,

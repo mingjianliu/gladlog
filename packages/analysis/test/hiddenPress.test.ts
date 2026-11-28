@@ -11,11 +11,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { selfSaveCasts } from "../src/utils/enemyDefensives";
 import {
+  chargelessBatchAuraMs,
   hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
   isResyncBatchAt,
   pressRowsWithHidden,
+  relistedRunAt,
   RESYNC_BATCH_MIN_APPLIED,
   RESYNC_BATCH_SPAN_MS,
 } from "../src/utils/hiddenPress";
@@ -212,6 +214,37 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
     // the cooldown ran out before the batch: a press made unseen
     const back = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 121_000)]);
     expect(hiddenPressMs(back, EVASION, T0)).toEqual([BATCH_MS]);
+  });
+  it("T276: 没有充能的批次行归它的读者 — 之前的一段没 REMOVED 就是续列,没有自己的一段就是别的技能带起的光环", () => {
+    // pressed 30 s before (its aura row beside the cast, never REMOVED),
+    // listed again in the batch past its 10 s length: the run under way
+    const pressAt = BATCH_MS - 30_000;
+    const under = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt),
+        ...batchAt(30, BATCH_MS),
+      ],
+      [cast(pressAt)],
+    );
+    expect(hiddenPressMs(under, EVASION, T0)).toEqual([]);
+    expect(chargelessBatchAuraMs(under, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(relistedRunAt(under, EVASION, BATCH_MS)).toBe(true);
+    // the press put no aura on the unit itself (Guardian Spirit on an ally):
+    // the batch's aura lists no run of the unit's again
+    const other = rogue(batchAt(30, BATCH_MS), [cast(pressAt)]);
+    expect(chargelessBatchAuraMs(other, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(relistedRunAt(other, EVASION, BATCH_MS)).toBe(false);
+    // with a charge back it is a press made unseen, and no re-listing
+    const back = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, BATCH_MS - 121_000),
+        ...batchAt(30, BATCH_MS),
+      ],
+      [cast(BATCH_MS - 121_000)],
+    );
+    expect(hiddenPressMs(back, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(chargelessBatchAuraMs(back, EVASION, T0)).toEqual([]);
+    expect(relistedRunAt(back, EVASION, BATCH_MS)).toBe(false);
   });
   it("re-stated exactly SPAN ms later is a re-statement, not a press", () => {
     const u = rogue([

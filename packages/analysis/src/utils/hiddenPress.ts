@@ -335,7 +335,8 @@ function relistsRunUnderWay(
  * went up with no press" ask here before calling it one.
  */
 export function relistedRunAt(
-  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  unit: Pick<ICombatUnit, "id" | "auraEvents"> &
+    Partial<Pick<ICombatUnit, "spellCastEvents">>,
   auraId: string,
   appliedMs: number,
 ): boolean {
@@ -355,9 +356,22 @@ export function relistedRunAt(
   if (j <= 0) return false;
   // the run under way: its last row is no REMOVED
   if (rows[j - 1]!.logLine.event === LogEvent.SPELL_AURA_REMOVED) return false;
-  return relistsRunUnderWay(rows, kept, j - 1, j, (id, ms) =>
-    hiddenAuraLifeMs(id, unit as never, ms),
-  );
+  if (
+    relistsRunUnderWay(rows, kept, j - 1, j, (id, ms) =>
+      hiddenAuraLifeMs(id, unit as never, ms),
+    )
+  )
+    return true;
+  // T276: or the unit had no charge to press it with — the run it listed
+  // before, never REMOVED, is the one up (Malevolence 1215 3409b19c r1:
+  // APPLIED 15.3 s, listed again 38.2 s, REMOVED 67.4 s — past a press's
+  // length from either row, so the REMOVED test above cannot tell)
+  const at = rows[j]!.logLine.timestamp;
+  return chargelessBatchAuraMs(
+    { spellCastEvents: [], ...unit },
+    auraId,
+    -Infinity,
+  ).some((ms) => ms === at);
 }
 
 /**
@@ -375,6 +389,38 @@ export function hiddenPressMs(
   fromMs: number,
   toMs: number = Infinity,
 ): number[] {
+  return batchAuraReadings(unit, spellId, fromMs, toMs)
+    .filter((r) => !r.noCharge)
+    .map((r) => r.ms);
+}
+
+/**
+ * The batch rows `hiddenPressMs` would read as a press but for the charge
+ * (T276): the unit's logged presses in the cooldown before them had spent
+ * every charge. No press was made there; what the row is, its readers say —
+ * the run under way listed again (`relistedRunAt`), or an aura another spell
+ * put up, which gets the `(no press)` line every such aura gets (Divine
+ * Hymn's Guardian Spirit on the priest).
+ */
+export function chargelessBatchAuraMs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  spellId: string,
+  fromMs: number,
+  toMs: number = Infinity,
+): number[] {
+  return batchAuraReadings(unit, spellId, fromMs, toMs)
+    .filter((r) => r.noCharge)
+    .map((r) => r.ms);
+}
+
+function batchAuraReadings(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  spellId: string,
+  fromMs: number,
+  toMs: number,
+): { ms: number; noCharge: boolean }[] {
   const rows = (unit.auraEvents ?? []).filter(
     (a) => a.logLine.timestamp >= fromMs && a.logLine.timestamp <= toMs,
   );
@@ -446,7 +492,7 @@ export function hiddenPressMs(
         (SUMMON_BORNE_AURA_IDS.get(b.spellId) ?? []).includes(id) &&
         Math.abs(b.logLine.timestamp - ms) <= RESYNC_BATCH_SPAN_MS,
     );
-  const out: number[] = [];
+  const out: { ms: number; noCharge: boolean }[] = [];
   // up until its REMOVED — or, when the log lost the REMOVED, until the
   // aura's official length (+ 1 s) after its last (re)application (codex
   // 21-R12-a #3: an Evasion APPLIED at 10 s with no REMOVED kept `up` true
@@ -554,10 +600,9 @@ export function hiddenPressMs(
         // an aura that on this log's date stands for no press (Doom Winds
         // from 12.1.5, `auraStandsForPressAt`) proves no press lost while
         // unseen either: the round reads it `(no press)` (fact11 D44)
-        auraStandsForPressAt(spellId, logInstantOf(unit, ms)) &&
-        !noChargeAt(ms)
+        auraStandsForPressAt(spellId, logInstantOf(unit, ms))
       )
-        out.push(ms);
+        out.push({ ms, noCharge: noChargeAt(ms) });
       upUntilMs.set(a.spellId!, untilOf(i, ms));
     } else upUntilMs.set(a.spellId!, untilOf(i, ms)); // a REFRESH / dose row: it is up
   }
