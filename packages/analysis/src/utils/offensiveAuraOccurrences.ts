@@ -468,6 +468,27 @@ const CLOSING_EVENTS: ReadonlySet<string> = new Set([
   LogEvent.SPELL_AURA_BROKEN,
   LogEvent.SPELL_AURA_BROKEN_SPELL,
 ]);
+/**
+ * A closing row (REMOVED / BROKEN) of an aura on `holderId` written with no
+ * source: the interval builder closes the OLDEST open life of that spell on
+ * the holder with it, whoever cast it — the life the timeline prints. One
+ * predicate for every reader that ends a life by its rows (the occurrences
+ * here; `offensiveAuraRowSplit`'s own-id runs, sol 80-WSL-BW57-8 #1).
+ */
+export function isSourcelessLifeClose(
+  a: {
+    srcUnitId?: string;
+    destUnitId?: string;
+    logLine: { event: string };
+  },
+  holderId: string,
+): boolean {
+  return (
+    isSourceless(a.srcUnitId) &&
+    a.destUnitId === holderId &&
+    CLOSING_EVENTS.has(a.logLine.event)
+  );
+}
 
 const cache = new WeakMap<object, Map<string, IAuraOccurrenceResult>>();
 const boundsCache = new WeakMap<object, Bounds | null>();
@@ -521,10 +542,7 @@ export function auraOffensiveOccurrences(
       // interval builder closes the oldest open life of the spell with it,
       // as the timeline does (codex 85-tk-L5-T308-1c #2: dropped here, the
       // life ran on to the round's end)
-      (a.srcUnitId === unit.id ||
-        (isSourceless(a.srcUnitId) &&
-          a.destUnitId === unit.id &&
-          CLOSING_EVENTS.has(a.logLine.event))) &&
+      (a.srcUnitId === unit.id || isSourcelessLifeClose(a, unit.id)) &&
       a.logLine.timestamp >= bounds.startTime &&
       a.logLine.timestamp <= bounds.endTime,
   );

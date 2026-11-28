@@ -145,6 +145,7 @@ import { distanceBetween, getUnitPositionAtTime } from "./losAnalysis";
 import {
   auraOffensiveActiveAt,
   castRowActivationMs,
+  isSourcelessLifeClose,
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
 } from "./offensiveAuraOccurrences";
@@ -9270,9 +9271,39 @@ function offensiveAuraRowSplit(unit: ICombatUnit): {
   // is still open keeps that application's answer (#1, 73296efc r4: 394095
   // listed again at 36.7 s, after 385627 ended at 36.2 s, read as a new
   // span of Kingsbane).
+  // …and an own-id run ends where the timeline's life of it ends (sol
+  // 80-WSL-BW57-8 #1: 385627 pressed at 10 s and closed by a REMOVED written
+  // with no source at 17 s stayed open here, so a 394095 at 29 s — the
+  // timeline's `Kingsbane (no press)` — read as that ended press's, and a
+  // Divine Shield at 28 s as a panic press):
+  //  - a closing row with no source closes the OLDEST open run of the spell
+  //    on this unit, whoever cast it (`isSourcelessLifeClose`, the interval
+  //    builder's rule);
+  //  - a run of the unit's own cast the log never closes ends at its official
+  //    end from its start (`buffDurationOfApplication`, the builder's cap).
+  //    T308's run-on past that end is read on the round's bounds
+  //    (`auraOffensiveOccurrences`), which this row split does not have: in
+  //    the run-on an effect reads un-owned here — an offensive start, never
+  //    a press's own.
   const ownRuns = new Map<string, Array<{ from: number; to: number }>>();
   for (const r of all) {
     if (r.spellId !== r.cdId) continue;
+    if (isSourcelessLifeClose(r.aura, unit.id)) {
+      let oldest: { from: number; to: number } | undefined;
+      for (const [k, runs] of ownRuns) {
+        const [cd, , type] = k.split("|");
+        const open = runs.at(-1);
+        if (cd !== r.cdId || type !== String(r.aura.auraType)) continue;
+        if (
+          open &&
+          open.to === Infinity &&
+          (!oldest || open.from < oldest.from)
+        )
+          oldest = open;
+      }
+      if (oldest) oldest.to = r.aura.timestamp;
+      continue;
+    }
     const key = `${r.cdId}|${r.aura.srcUnitId}|${r.aura.auraType}`;
     const runs = ownRuns.get(key) ?? [];
     const last = runs.at(-1);
@@ -9283,6 +9314,15 @@ function offensiveAuraRowSplit(unit: ICombatUnit): {
       runs.push({ from: r.aura.timestamp, to: Infinity });
     }
     ownRuns.set(key, runs);
+  }
+  for (const [k, runs] of ownRuns) {
+    const [cd, src] = k.split("|");
+    if (src !== unit.id) continue;
+    for (const run of runs) {
+      if (run.to !== Infinity) continue;
+      const full = buffDurationOfApplication(cd!, unit, run.from);
+      if (full !== undefined) run.to = run.from + full * 1000;
+    }
   }
   const shadowedRows = new Set<IOffensiveAuraRow>();
   // the open application of each effect id per source: its rows share the
