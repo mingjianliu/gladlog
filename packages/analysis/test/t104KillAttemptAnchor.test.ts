@@ -444,6 +444,68 @@ describe("B263 review (85-tk-L1-T283-b263) — the fallback pick when no sent le
     ]);
   });
 
+  it("a fallback pick keeps the re-cut only by the pick's own rule read on it, one interval for it and its rivals (codex 85-tk-L1-T283-b263d)", () => {
+    // Malevolence opens the cluster at 20 s on e1; a mate's plain hit on e2
+    // at 25 s, before the Recklessness the bracket re-cuts at
+    const lock = (onB: number) => [
+      unit("f1", {
+        spec: "267",
+        spellCastEvents: [press(MALEVOLENCE, "Malevolence", 20)],
+        auraEvents: [applied(MALEVOLENCE, "f1", 20)],
+        damageOut: [dmg("e1", 21, 1_000, MALEVOLENCE)],
+      }),
+      unit("f2", { damageOut: [dmg("e2", 25, onB)] }),
+    ];
+    const war = (rows: any[]) =>
+      unit("f3", {
+        spellCastEvents: [press(RECK, "Recklessness", 30)],
+        auraEvents: [applied(RECK, "f3", 30)],
+        damageOut: rows,
+      });
+    const enemies = () => [
+      unit("e1", { reaction: 2 }),
+      unit("e2", { reaction: 2 }),
+      unit("e3", { reaction: 2 }),
+    ];
+    const spans = (f: any[]) =>
+      run(f, enemies()).map((a: any) => [
+        a.targetName,
+        a.fromSeconds,
+        a.toSeconds,
+      ]);
+    // inside the 30 s re-cut only e3 clears the floor (30k); e2 took 20k
+    // there and 10k only after the bracket: e2 keeps the cluster's span,
+    // the 25 s hit that put it over the floor inside its bracket kept
+    expect(
+      spans([
+        ...lock(10_000),
+        war([
+          dmg("e1", 33, 20_000),
+          held("e1", 34, 40_000),
+          dmg("e2", 35, 20_000),
+          held("e2", 36, 20_000),
+          dmg("e3", 37, 30_000),
+          dmg("e1", 44, 10_000),
+          dmg("e2", 44, 10_000),
+        ]),
+      ]),
+    ).toEqual([["e2", 20, 42]]);
+    // nobody clears inside the re-cut; over re-cut + slack e1 leads on sent
+    // damage among those that do: e2 keeps the cluster's span
+    expect(
+      spans([
+        ...lock(30_000),
+        war([
+          dmg("e1", 33, 20_000),
+          held("e1", 34, 40_000),
+          dmg("e2", 35, 5_000),
+          dmg("e1", 44, 10_000),
+          dmg("e2", 44, 25_000),
+        ]),
+      ]),
+    ).toEqual([["e2", 20, 42]]);
+  });
+
   it("an enemy that clears the floor inside the bracket is the pick over the slack's leader (B263 foreman ruling 2026-11-27, fact2)", () => {
     // e1 leads the bracket on sent damage (40k) but took 20k, Time Dilation
     // holding the rest; e3 took 31k inside it; e2 took 60k only in the

@@ -1362,21 +1362,33 @@ export function extractKillAttempts(
           );
           const inRecut = inRecutSums.byEnemy;
           const credited = damageOver(fromMs, creditEndMs(recut.toSeconds));
+          // A fallback pick holds the re-cut by the pick's own rule read on
+          // it: the most sent among the enemies that clear the floor on what
+          // they took inside the re-cut, and over re-cut + slack only when
+          // none does — one interval for the target and its rivals (codex
+          // sol 80-WSL-BW57-3: a 10k hit at 44 s on a bracket ending 42 s
+          // made a rival of A and pulled the go on B back to a 20 s press on
+          // A; codex 85-tk-L1-T283-b263d: B kept a re-cut where only C
+          // cleared the floor inside it, B only through the slack)
+          if (fallback) {
+            const clearing = (sums: ReturnType<typeof damageOver>) =>
+              [...sums.byEnemy].filter(
+                ([id]) =>
+                  (sums.takenByEnemy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE,
+              );
+            const inside = clearing(inRecutSums);
+            const pool = inside.length ? inside : clearing(credited);
+            const onPick = pool.find(([id]) => id === target.id)?.[1];
+            return (
+              onPick !== undefined &&
+              onPick > 0 &&
+              pool.every(([, v]) => v <= onPick)
+            );
+          }
           const onTarget = inRecut.get(target.id) ?? 0;
-          // a fallback pick is weighed against the enemies that clear the
-          // floor on what they took INSIDE the re-cut — the slack credits a
-          // late kill, it does not make a rival of a hit after the bracket
-          // (codex sol 80-WSL-BW57-3: a 10k hit at 44 s on a bracket ending
-          // 42 s pulled the go on B back to a 20 s press on A)
           return (
             onTarget > 0 &&
-            [...inRecut].every(
-              ([id, v]) =>
-                v <= onTarget ||
-                (fallback &&
-                  (inRecutSums.takenByEnemy.get(id) ?? 0) <
-                    KW_BURST_MIN_DAMAGE),
-            ) &&
+            [...inRecut].every(([, v]) => v <= onTarget) &&
             (credited.takenByEnemy.get(target.id) ?? 0) >= KW_BURST_MIN_DAMAGE
           );
         })();
