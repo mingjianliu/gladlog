@@ -94,6 +94,7 @@ import {
   hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
+  isCastBorneAuraAt,
   isResyncBatchAt,
   ownAuraUpBeforeRow,
   unseenLeadMs,
@@ -487,7 +488,8 @@ export function ownPressedShieldSpansMs(
     if (
       presses.length > 0 &&
       presses.every(
-        (c) => c.logLine.timestamp > loggedStartMs + AURA_BEFORE_CAST_ROW_MAX_MS,
+        (c) =>
+          c.logLine.timestamp > loggedStartMs + AURA_BEFORE_CAST_ROW_MAX_MS,
       ) &&
       !(caster.spellCastEvents ?? []).some(
         (c) =>
@@ -1573,7 +1575,16 @@ export function selfSaveCasts(
         continue;
     } else {
       if (refresh) continue;
-      if (isResyncBatchAt(enemy, ms)) continue; // the hidden-press reading's
+      // the hidden-press reading's — but not the copy another cast of the
+      // unit brought (Divine Hymn's Guardian Spirit, `isCastBorneAuraAt`):
+      // that reading refuses it, and its batch is the cast's own aura rows,
+      // so it is stated here (codex 85-tk-L8-T336-1 #1: b81efd46 r1 61.8 s,
+      // e7444643 r5 94.0 s, a431153b r2 98.5 s lost their line)
+      if (
+        isResyncBatchAt(enemy, ms) &&
+        !isCastBorneAuraAt(enemy, a.spellId!, ms)
+      )
+        continue;
       if (pressedNear(castId, a.spellId!, ms)) continue;
     }
     out.push({

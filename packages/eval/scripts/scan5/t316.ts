@@ -41,6 +41,8 @@
  *  - Guardian Spirit 3 | 0 — Divine Hymn 64843 (`You gain Guardian Spirit
  *    while channeling Divine Hymn`): 2 of the 3 have Divine Hymn going up
  *    in the 3 s before; the third has none.
+ *    Closed by T336 (`CAST_BORNE_AURA_IDS`, scan5/t335): the third's Hymn
+ *    sits at the press before; 3 | 0 → 0 | 0.
  *  - Dark Harvest 6 | 1 — each short by one 1.5 s trigger of Cull the Weak
  *    (0.8–1.5 s). In the gap: 5–11 SPELL_CAST_START and 4–9
  *    SPELL_CAST_SUCCESS rows of Unstable Affliction 1259790 (the scan

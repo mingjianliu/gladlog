@@ -180,6 +180,7 @@ import {
 } from "../utils/healerExposureAnalysis";
 import { HEALER_AVOIDANCE_SPELLS } from "../utils/healerExposureAnalysis";
 import {
+  CAST_BORNE_AURA_IDS,
   HERALD_PROC_BUNDLE_IDS,
   PRESS_PROOF_AURA_IDS,
   SUMMON_BORNE_AURA_IDS,
@@ -805,9 +806,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     ...PASSIVE_PROC_CAST_IDS.keys(),
   ]),
   // scan5 castLineNoButton's reviewed buttons (no product reader; pipeline T329)
-  t("NO_COOLDOWN_ROW_BUTTON_IDS", "data/noCooldownRowButtons.ts", "cast", () => [
-    ...NO_COOLDOWN_ROW_BUTTON_IDS.keys(),
-  ]),
+  t(
+    "NO_COOLDOWN_ROW_BUTTON_IDS",
+    "data/noCooldownRowButtons.ts",
+    "cast",
+    () => [...NO_COOLDOWN_ROW_BUTTON_IDS.keys()],
+  ),
   // scan5 burstRatioOwnSideDamage's enemy-caused own rows (no product
   // reader; pipeline T330, user ruling 2026-11-28)
   t(
@@ -1123,6 +1127,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     set([
       ...PRESS_PROOF_AURA_IDS.keys(),
       ...[...PRESS_PROOF_AURA_IDS.values()].flat(),
+    ]),
+  ),
+  t("CAST_BORNE_AURA_IDS", "utils/hiddenPress.ts", "aura", () =>
+    set([
+      ...CAST_BORNE_AURA_IDS.keys(),
+      ...[...CAST_BORNE_AURA_IDS.values()].flat(),
     ]),
   ),
   t("SUMMON_BORNE_AURA_IDS", "utils/hiddenPress.ts", "aura", () =>

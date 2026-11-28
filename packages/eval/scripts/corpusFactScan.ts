@@ -139,6 +139,7 @@ import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDurat
 import {
   HERALD_PROC_BUNDLE_IDS,
   hiddenAuraLifeMs,
+  isCastBorneAuraAt,
   SUMMON_BORNE_AURA_IDS,
 } from "@gladlog/analysis/src/utils/hiddenPress";
 import { DEFERRAL_SHIELD_DAMAGE_IDS } from "@gladlog/analysis/src/utils/incomingPressure";
@@ -603,6 +604,12 @@ function runRound(ctx: IContext): void {
         );
         if (summonBorne) {
           bump("hiddenPressUnused:summonBorneSkipped");
+          continue;
+        }
+        // T336: an aura another cast of the unit brings (Divine Hymn's
+        // Guardian Spirit) — the product's own reading
+        if (isCastBorneAuraAt(u, String(a.spellId), ta)) {
+          bump("hiddenPressUnused:castBorneSkipped");
           continue;
         }
         const relisting = sameMs.length >= 4;

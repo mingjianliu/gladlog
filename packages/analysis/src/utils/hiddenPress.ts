@@ -37,6 +37,7 @@ import { getEnglishSpellName, spellEffectData } from "../data/spellEffectData";
 import { auraStandsForPressAt } from "./auraActivationEra";
 import { dropAuraRebroadcasts } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { logInstantOf } from "./logEra";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
 import {
@@ -112,6 +113,49 @@ function pressesProvenBy(auraId: string): string[] {
 
 export const SUMMON_BORNE_AURA_IDS: ReadonlyMap<string, readonly string[]> =
   new Map([["434132", ["432502"]]]);
+
+/**
+ * Cast → the auras that cast itself puts on its caster, each the aura of
+ * ANOTHER cooldown: no press of that cooldown, lost or logged. Divine Hymn
+ * 64843 (DB2 description: "You gain Guardian Spirit while channeling Divine
+ * Hymn") puts Guardian Spirit 47788 on the priest with no cast row of it;
+ * the Hymn's aura batch re-lists enough rows to read as a re-stated unit, and
+ * the copy read as a Guardian Spirit press made unseen — one the cooldown
+ * cannot have had (pipeline T336, scan5/t316 `cdResidual`: 3 presses on the
+ * 605 capture, 2.4 / 8.5 / 38.8 s after or before a real one; scan5/t335
+ * `pressRow`: every one sits on a Divine Hymn cast row). The enemy side
+ * already reads the copy as a save with no press (`enemyDefensives`, user
+ * ruling 2026-10-27).
+ */
+export const CAST_BORNE_AURA_IDS: ReadonlyMap<string, readonly string[]> =
+  new Map([["64843", ["47788"]]]);
+
+/** A cast-borne aura goes up with its cast: this long after the cast's row,
+ * and no earlier before it than an aura is logged ahead of its own cast row
+ * (`AURA_BEFORE_CAST_ROW_MAX_MS`; the copies on both manifests sit 1–12 ms
+ * before the Hymn's row, none more than 1 s after — codex
+ * 85-tk-L8-T336-1). */
+const CAST_BORNE_PAIR_MS = 1000;
+
+/** Is the unit's own aura `auraId` that went up at `ms` one another cast of
+ * the unit brought (`CAST_BORNE_AURA_IDS`)? One reading for the hidden-press
+ * reader (no press was lost), the save reader (the copy is stated as a save
+ * with no press even inside a re-stating batch — `selfSaveCasts`) and the
+ * gate (`corpusFactScan` hiddenPressUnused). */
+export function isCastBorneAuraAt(
+  unit: Pick<ICombatUnit, "spellCastEvents">,
+  auraId: string,
+  ms: number,
+): boolean {
+  return (unit.spellCastEvents ?? []).some(
+    (e) =>
+      e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      !!e.spellId &&
+      (CAST_BORNE_AURA_IDS.get(e.spellId) ?? []).includes(auraId) &&
+      ms - e.logLine.timestamp <= CAST_BORNE_PAIR_MS &&
+      ms - e.logLine.timestamp >= -AURA_BEFORE_CAST_ROW_MAX_MS,
+  );
+}
 
 /** A press row this close to the aura is the aura's own press, not a lost
  * one. */
@@ -481,6 +525,7 @@ export function hiddenPressMs(
         // the proc spends no charge
         !isProcOwnActivationAt(unit, spellId, ms) &&
         !summonBorne(a.spellId!, ms) &&
+        !isCastBorneAuraAt(unit, a.spellId!, ms) &&
         !formBuffUpBefore(ms) &&
         // an aura that on this log's date stands for no press (Doom Winds
         // from 12.1.5, `auraStandsForPressAt`) proves no press lost while

@@ -2848,6 +2848,11 @@ const INDEX: PredicateRow[] = [
   },
   {
     file: `${A}/utils/hiddenPress.ts`,
+    symbol: "isCastBorneAuraAt",
+    mod: hiddenPress,
+  },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
     symbol: "isPressVariantOf",
     mod: hiddenPress,
   },

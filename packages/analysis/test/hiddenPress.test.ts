@@ -471,3 +471,61 @@ describe("isResyncBatchAt — a row in the batch that re-lists an unseen unit (h
     expect(isResyncBatchAt(unit(elsewhere), BATCH_MS)).toBe(false);
   });
 });
+
+describe("hiddenPressMs — an aura another cast of the unit brings (CAST_BORNE_AURA_IDS, T336)", () => {
+  const GS = "47788";
+  const HYMN = "64843";
+  /** a Divine Hymn's aura batch on the priest, Guardian Spirit among it */
+  const hymnBatch = (): any[] => [
+    ...Array.from({ length: 29 }, (_, i) =>
+      aura(LogEvent.SPELL_AURA_APPLIED, String(900_000 + i), BATCH_MS, "x"),
+    ),
+    aura(LogEvent.SPELL_AURA_APPLIED, GS, BATCH_MS),
+  ];
+  const cast = (id: string, ms: number): any => ({
+    spellId: id,
+    spellName: id,
+    srcUnitId: "rogue",
+    destUnitId: "",
+    timestamp: ms,
+    logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms },
+  });
+  it("神圣赞美诗施法行旁边升起的守护之魂:不是按键", () => {
+    const u = rogue(hymnBatch(), [cast(HYMN, BATCH_MS)]);
+    expect(hiddenPressMs(u, GS, T0)).toEqual([]);
+  });
+  it("HAS TEETH:没有赞美诗施法行,或施法行在 1 秒之外:仍是一次没看见的按键", () => {
+    expect(hiddenPressMs(rogue(hymnBatch()), GS, T0)).toEqual([BATCH_MS]);
+    expect(
+      hiddenPressMs(rogue(hymnBatch(), [cast(HYMN, BATCH_MS - 1_500)]), GS, T0),
+    ).toEqual([BATCH_MS]);
+    // a cast row logged after the aura, later than an aura runs ahead of its
+    // own cast row: not its bearer
+    expect(
+      hiddenPressMs(rogue(hymnBatch(), [cast(HYMN, BATCH_MS + 200)]), GS, T0),
+    ).toEqual([BATCH_MS]);
+    expect(
+      hiddenPressMs(rogue(hymnBatch(), [cast(HYMN, BATCH_MS + 12)]), GS, T0),
+    ).toEqual([]);
+  });
+  it("存档读者仍把这份副本写成一次没有按键的救命技(批次里也不跳过)", () => {
+    const u = rogue(hymnBatch(), [cast(HYMN, BATCH_MS + 1)]);
+    expect(selfSaveCasts(u, T0)).toEqual([
+      {
+        atSeconds: 70.516,
+        spellId: GS,
+        spellName: "Guardian Spirit",
+        noPressLogged: true,
+      },
+    ]);
+    // HAS TEETH: with no Hymn row it is the hidden press, as before
+    expect(selfSaveCasts(rogue(hymnBatch()), T0)).toEqual([
+      {
+        atSeconds: 70.516,
+        spellId: GS,
+        spellName: "Guardian Spirit",
+        unseenPress: true,
+      },
+    ]);
+  });
+});
