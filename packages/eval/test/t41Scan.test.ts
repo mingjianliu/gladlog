@@ -35,12 +35,15 @@ beforeAll(async () => {
   await ensureAnalysisData();
 });
 
-const dh = (removedS?: number): any =>
+const DEMONIC = { id1: 90922, id2: 112831, count: 1 };
+const SHATTERED_DESTINY = { id1: 91031, id2: 112954, count: 1 };
+const dh = (removedS?: number, talents: any[] = [DEMONIC]): any =>
   makeUnit("Player-4", {
     name: "Dh",
     class: CombatUnitClass.DemonHunter,
     spec: CombatUnitSpec.DemonHunter_Havoc,
-    info: {} as never,
+    // Demonic, no Shattered Destiny: a form with a fixed end (T337)
+    info: { talents, pvpTalents: [] } as never,
     auraEvents: [
       makeAuraEvent(
         LogEvent.SPELL_AURA_APPLIED,
@@ -92,6 +95,31 @@ function scan(
   } as any);
   return { checked, seen };
 }
+
+describe("scan5/t41 resFloorExactLeft (T337)", () => {
+  const holder = (removedS?: number) =>
+    dh(removedS, [DEMONIC, SHATTERED_DESTINY]);
+  const floor = (r: { seen: string[] }) =>
+    r.seen.filter((x) => /no fixed end|fixed end$/.test(x));
+
+  it("a Shattered Destiny holder's form up at the slice's end owes `≥`", () => {
+    const exact = scan(holder(39.48), 20);
+    expect(floor(exact)).toHaveLength(1);
+    expect(floor(exact)[0]).toMatch(
+      /^Metamorphosis: Metamorphosis: no fixed end/,
+    );
+    expect(floor(scan(holder(39.48), "≥20"))).toEqual([]);
+    expect(floor(scan(holder(), "≥20"))).toEqual([]);
+  });
+
+  it("a form removed inside the slice is not counted; nor is a holder's with a fixed end, whose `≥` is a violation", () => {
+    expect(scan(holder(35), 2).checked).toBe(0);
+    expect(floor(scan(dh(39.48), 20))).toEqual([]);
+    const wrong = scan(dh(39.48), "≥20");
+    expect(floor(wrong)).toHaveLength(1);
+    expect(floor(wrong)[0]).toMatch(/^bounded with a fixed end/);
+  });
+});
 
 describe("scan5/t41 resEnemyLeftPastLogEnd", () => {
   it("52a97230 r0: REMOVED after the slice's end, `3s left` printed", () => {

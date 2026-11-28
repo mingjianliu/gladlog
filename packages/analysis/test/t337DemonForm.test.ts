@@ -5,6 +5,7 @@
  * Destiny holder's has no fixed end.
  */
 import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   buffDurationIsFloorForCaster,
@@ -15,6 +16,9 @@ import {
   demonFormHasNoFixedEnd,
   demonFormSeconds,
 } from "../src/utils/demonForm";
+import { buildResourceSnapshot } from "../src/context/resourceSnapshot";
+import { ensureAnalysisData } from "../src/data/ensure";
+import { reconstructEnemyCDTimeline } from "../src/utils/enemyCDs";
 import { auraOffensiveOccurrences } from "../src/utils/offensiveAuraOccurrences";
 import {
   makeAuraEvent,
@@ -50,6 +54,27 @@ const beam = (sec: number, len = 1.6, id = "198013") => ({
     aura(APPLIED, sec + 0.25, id),
     aura(REMOVED, sec + len, id),
   ],
+});
+
+/** the `enemy:` field of the `[RES]` row at `t` s, the slice `endS` long */
+const resEnemy = (u: any, t: number, endS = 200) =>
+  buildResourceSnapshot({
+    timeSeconds: t,
+    ownerCDs: [],
+    ownerName: "Owner",
+    ownerSpec: "Restoration Druid",
+    teammateCDs: [],
+    ccTrinketSummaries: [],
+    enemyCDTimeline: reconstructEnemyCDTimeline([u], {
+      startTime: START,
+      endTime: s(endS),
+      units: { [u.id]: u },
+    } as any),
+    matchStartMs: START,
+  }).match(/enemy:(.+)$/)?.[1];
+
+beforeAll(async () => {
+  await ensureAnalysisData();
 });
 
 describe("T337 — demonFormSeconds", () => {
@@ -250,21 +275,42 @@ describe("T337 — codex 85-tk-L6-T337-1", () => {
     expect(o.officialEndMs).toBe(s(30));
   });
 
-  it("#3: a Shattered Destiny holder's occurrence carries no official end", () => {
+  it("#3: a Shattered Destiny holder's official end is a floor and says so; `[RES]` counts to it with `≥` where the log shows no end", () => {
+    const talents = [DEMONIC, SHATTERED_DESTINY];
+    const rows = [cast("200166", 10.9), cast("198013", 50.001)];
     const holder = havoc(
-      [cast("200166", 10.9), cast("198013", 50.001)],
+      rows,
       [
         aura(APPLIED, 10),
         aura(REMOVED, 16),
         aura(APPLIED, 50),
         aura(REMOVED, 58),
       ],
-      [DEMONIC, SHATTERED_DESTINY],
+      talents,
     );
-    expect(occ(holder).map((o) => o.officialEndMs)).toEqual([
-      undefined,
-      undefined,
-    ]);
+    expect(occ(holder).map((o) => o.officialEndIsFloor)).toEqual([true, true]);
+    expect(
+      occ(havoc(rows, [aura(APPLIED, 10)])).map((o) => o.officialEndIsFloor),
+    ).toEqual([undefined]);
+    // cut by the holder's death at 16.04 s: the row before it counted to
+    // an end that was at least the press's 20 s away
+    (holder as any).deathRecords = [{ timestamp: s(16.04) }];
+    expect(resEnemy(holder, 12)).toContain(
+      "Metamorphosis/Havoc Demon Hunter(≥18s left)",
+    );
+    // still up as the slice ends (T41): the floor, not the slice's end
+    const open = havoc([cast("200166", 10.9)], [aura(APPLIED, 10)], talents);
+    expect(resEnemy(open, 12, 14)).toContain("(≥18s left)");
+    // an end the log shows is exact, whoever holds the talent
+    const seen = havoc(
+      [cast("200166", 10.9)],
+      [aura(APPLIED, 10), aura(REMOVED, 33)],
+      talents,
+    );
+    expect(resEnemy(seen, 12)).toContain("(21s left)");
+    // …and a unit with a fixed end prints it bare
+    const fixed = havoc([cast("200166", 10.9)], [aura(APPLIED, 10)]);
+    expect(resEnemy(fixed, 12, 14)).toContain("(18s left)");
   });
 
   it("#4: past the nominal end a beam holds the form the model's own amount, and nothing without Demonic", () => {

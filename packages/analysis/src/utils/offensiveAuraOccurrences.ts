@@ -421,6 +421,11 @@ export interface IAuraOffensiveOccurrence {
    * talent proc). A death-cut observed end keeps it for "time left" (GH
    * #167, codex 20-G167-06). */
   officialEndMs?: number;
+  /** `officialEndMs` is the least the effect was due to run, not where it
+   * was due to end: a Shattered Destiny holder's demon form, which Fury
+   * spent — never logged — lengthens (`demonFormHasNoFixedEnd`, T337; codex
+   * 85-tk-L6-T337-1 #3). A reader that counts down to it owes `≥`. */
+  officialEndIsFloor?: true;
   /** 0 when no cooldown was spent (a proc / unresolved form) */
   cooldownSeconds: number;
   /** when the cooldown comes back; null = no button (proc) */
@@ -886,10 +891,13 @@ export function auraOffensiveOccurrences(
           burstRole: role === "fact" ? "fact" : "burst",
           provenance: eyeBeam !== undefined ? "proc" : "unresolved",
           // a Demonic form runs 5 s past its beam's channel; one with no
-          // Eye Beam has no known length, nor has a Shattered Destiny
-          // holder's (a floor is not an end: codex 85-tk-L6-T337-1 #3)
-          ...(eyeBeam !== undefined && !noFixedEnd
-            ? { officialEndMs: demonicEnd }
+          // Eye Beam has no known length. A Shattered Destiny holder's is
+          // a floor, and says so (codex 85-tk-L6-T337-1 #3)
+          ...(eyeBeam !== undefined
+            ? {
+                officialEndMs: demonicEnd,
+                ...(noFixedEnd ? { officialEndIsFloor: true as const } : {}),
+              }
             : {}),
         });
       };
@@ -979,7 +987,8 @@ export function auraOffensiveOccurrences(
         dangerWeight: metaWeight,
         burstRole: "burst",
         provenance: "press-inferred",
-        ...(noFixedEnd ? {} : { officialEndMs: splitAt + metaFull * 1000 }),
+        officialEndMs: splitAt + metaFull * 1000,
+        ...(noFixedEnd ? { officialEndIsFloor: true as const } : {}),
       });
       continue;
     }

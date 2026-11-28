@@ -193,6 +193,12 @@ export interface IEnemyCDCast {
    * proc's effect is no longer than the button's. `[RES]` prints
    * `(≤Ns left)` (`enemyEffectLeftIsUpperBound`). */
   ownEndIsUpperBound?: true;
+  /** T337: the end `[RES]` counts to is a lower bound — a demon form of a
+   * Shattered Destiny holder (`officialEndIsFloor`: Fury spent, which the
+   * log does not show, lengthens it) whose end the log does not show: still
+   * up when the slice ended, or cut by a death. `[RES]` prints
+   * `(≥Ns left)` (`enemyEffectLeftIsLowerBound`). */
+  ownEndIsLowerBound?: true;
   /** Inside `reconstructEnemyCDTimeline` only — never on a returned cast:
    * the end `buffEndSeconds` goes back to once the builder's own steps
    * (death cut, round-end cut) have read the effect's own end. */
@@ -1542,6 +1548,14 @@ export function enemyEffectLeftIsUpperBound(
   return cd.ownEndIsUpperBound === true;
 }
 
+/** Is the `[RES]` row's `Ns left` of this effect only a lower bound
+ * (`ownEndIsLowerBound`, T337)? */
+export function enemyEffectLeftIsLowerBound(
+  cd: Pick<IEnemyCDCast, "ownEndIsLowerBound">,
+): boolean {
+  return cd.ownEndIsLowerBound === true;
+}
+
 /**
  * T28: does a Solo Shuffle round's end (`endMs`) end `caster`'s effect
  * (`cooldownEffectAuras`)? Every aura of it the caster put on any unit
@@ -2626,6 +2640,12 @@ function reconstructEnemyCDTimelineUncached(
         ((upAtSliceEnd && o.officialEndMs! > o.endMs) ||
           "deathCutOfficialEndSeconds" in cut)
           ? { ownEndIsUpperBound: true as const }
+          : {}),
+        // …and a floor is a bound the other way (T337), wherever the end
+        // is not one the log shows: inferred, or cut by a death
+        ...(o.officialEndIsFloor &&
+        (!o.endObserved || "deathCutOfficialEndSeconds" in cut)
+          ? { ownEndIsLowerBound: true as const }
           : {}),
         dangerWeight: o.dangerWeight,
         ...(o.burstRole === "fact" ? { burstRole: "fact" as const } : {}),
