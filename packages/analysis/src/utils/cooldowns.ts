@@ -1556,6 +1556,10 @@ export const PASSIVE_PROC_CAST_IDS: ReadonlyMap<string, string> = new Map([
     "1250385",
     "Spectral Illusion (Priest) — the Spectral Illusion talent 1250378's row behind a Fade press (DB2: the passive talent triggers 1250385, a 4 s summon + aura; no SpellCooldowns row, `isButtonPress` false): 79 rows by 13 priests in 15 of the 605 archives, every one after a Fade 586 of the same caster — 66 in its millisecond, 13 one millisecond later, none without one (pipeline T245, b14ac981 r1 0:53: `[YOU] [CAST]   Spectral Illusion` beside the Fade); scan5 castLineNoButton is this list's forward check",
   ],
+  [
+    "420217",
+    "Rescue (the rescued unit's row) — written by the unit an Evoker's Rescue 370665 carried, with no target, 0.7–1.2 s after the press (the 370665 debuff on it, then 370667, then this row); no DB2 SpellCooldowns row (`isButtonPress` false). DB2 links no press to it: its only trigger edge is 411226's JUMP_DEST effect, an id the corpus never logs, so no official trigger link applies. In a 400-archive sample, 10 of 10 rows followed a teammate's 370665 on the writer (pipeline T334, 8f110f66 r1 3:28: `[YOU] [CAST]   Rescue` for a healer the Evoker rescued); scan5 castLineNoButton is this list's forward check",
+  ],
 ]);
 
 /**
