@@ -484,10 +484,12 @@ export function insideBracketKillTop(
  * `m:ss` start and the end's second + 1 s. The bracket opened somewhere in its
  * first second and closed somewhere in its last, so a wrong target is one
  * every such span reads wrong (codex 85-tk-L1-T283-b263k #2: a hit at 42.5 s
- * after a bracket that closed at 42.0 s flagged the right one), and the 0.8
- * tolerance is among the floor's candidates — a printed target under it on
- * what it took is no near-top pick (b263k #1). `top` / `byEnemy` are the
- * widest span's, for the message.
+ * after a bracket that closed at 42.0 s flagged the right one) — every cut a
+ * row of the two boundary seconds allows, not only their corners (843c7fff
+ * r1 1:06–1:12: the producer's 66.128–72.891 reads the printed target first,
+ * every corner span the other). The 0.8 tolerance is among the floor's
+ * candidates — a printed target under it on what it took is no near-top pick
+ * (b263k #1). `top` / `byEnemy` are the widest span's, for the message.
  */
 export function killTargetReading(
   ours: readonly any[],
@@ -501,23 +503,81 @@ export function killTargetReading(
   byEnemy: Map<string, number>;
   wrong: boolean;
 } {
-  const spans = [aMs, aMs + 999].flatMap((s) =>
-    [bMs - 1000, bMs].filter((e) => e > s).map((e) => [s, e] as const),
-  );
-  const readings = spans.map(([s, e]) =>
-    insideBracketKillTop(ours, units, ownerReaction, s, e),
-  );
   const wide = insideBracketKillTop(ours, units, ownerReaction, aMs, bMs);
-  const wrongOver = (r: ReturnType<typeof insideBracketKillTop>) =>
-    !!r.top &&
-    r.top[0] !== targetId &&
-    (r.eligible(targetId) ? (r.byEnemy.get(targetId) ?? 0) : 0) <
-      0.8 * r.top[1];
-  return {
-    top: wide.top,
-    byEnemy: wide.byEnemy,
-    wrong: readings.length > 0 && readings.every(wrongOver),
+  const enemyIds = [
+    ...new Set(
+      units
+        .filter((u) => u.reaction !== ownerReaction && u.info)
+        .map((u) => u.id as string),
+    ),
+  ];
+  // each row inside [a, b), in time order, as its per-enemy (sent, taken)
+  const rows: { ts: number; k: number; sent: number; taken: number }[] = [];
+  for (const f of ours)
+    for (const d of (f.damageOut ?? []) as any[]) {
+      const ts = d.logLine.timestamp;
+      const k = enemyIds.indexOf(d.destUnitId);
+      if (ts < aMs || ts >= bMs || k < 0) continue;
+      const row = { ...d, effectiveAmount: d.effectiveAmount ?? 0 };
+      rows.push({
+        ts,
+        k,
+        sent: damageSentAmount(row),
+        taken: isDamageTakenRow(row) ? Math.abs(row.effectiveAmount) : 0,
+      });
+    }
+  rows.sort((x, y) => x.ts - y.ts);
+  // prefix sums: P[i][k] = enemy k's (sent, taken) over rows[0, i)
+  const n = enemyIds.length;
+  const sentP: number[][] = [new Array(n).fill(0)];
+  const takenP: number[][] = [new Array(n).fill(0)];
+  for (const r of rows) {
+    const s = [...sentP[sentP.length - 1]!];
+    const t = [...takenP[takenP.length - 1]!];
+    s[r.k] += r.sent;
+    t[r.k] += r.taken;
+    sentP.push(s);
+    takenP.push(t);
+  }
+  // a cut at index i: rows [0, i) are before it. Starts: any cut inside the
+  // first second; ends: any cut inside the last (exclusive of later rows)
+  const firstAt = (ms: number) => {
+    const i = rows.findIndex((r) => r.ts >= ms);
+    return i < 0 ? rows.length : i;
   };
+  const cuts = (fromMs: number, toMs: number) => {
+    const lo = firstAt(fromMs);
+    const hi = firstAt(toMs);
+    return Array.from({ length: hi - lo + 1 }, (_, x) => lo + x);
+  };
+  const starts = cuts(aMs, aMs + 1000);
+  const ends = cuts(bMs - 1000, bMs);
+  const ti = enemyIds.indexOf(targetId);
+  let any = false;
+  for (const si of starts)
+    for (const ei of ends) {
+      if (ei < si) continue;
+      any = true;
+      let top = -1;
+      let topSent = -Infinity;
+      for (let k = 0; k < n; k++) {
+        if (takenP[ei]![k]! - takenP[si]![k]! < KW_BURST_MIN_DAMAGE) continue;
+        const v = sentP[ei]![k]! - sentP[si]![k]!;
+        if (v > topSent) {
+          top = k;
+          topSent = v;
+        }
+      }
+      // a span with no candidate, or one the printed target reads first or
+      // near-first on, is one the line can be right over
+      if (top < 0 || top === ti) return { ...wide, wrong: false };
+      const onPrinted =
+        ti >= 0 && takenP[ei]![ti]! - takenP[si]![ti]! >= KW_BURST_MIN_DAMAGE
+          ? sentP[ei]![ti]! - sentP[si]![ti]!
+          : 0;
+      if (onPrinted >= 0.8 * topSent) return { ...wide, wrong: false };
+    }
+  return { top: wide.top, byEnemy: wide.byEnemy, wrong: any };
 }
 
 function runRound(ctx: IContext): void {

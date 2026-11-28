@@ -118,4 +118,29 @@ describe("fact2Scan killTargetInside — the producer's pick rule", () => {
       true,
     );
   });
+
+  it("every cut a boundary-second row allows, not only the corners (843c7fff r1 1:06–1:12)", () => {
+    // printed [1:06–1:12]; the producer's bracket closed between 72.6 and
+    // 72.93 s, where e1 leads 69k to 66k; [66, 72) reads e2 46k vs 36k and
+    // [66, 73) e2 99k vs 69k
+    const ours = [
+      {
+        id: "f1",
+        damageOut: [
+          row("e1", 67_000, -36_000),
+          row("e2", 68_000, -46_000),
+          row("e1", 72_500, -33_000),
+          row("e2", 72_600, -20_000),
+          row("e2", 72_930, -33_000),
+        ],
+      },
+    ];
+    expect(killTargetReading(ours, units, 1, 66_000, 73_000, "e1").wrong).toBe(
+      false,
+    );
+    // e2's line is right over [66, 72) — not wrong either
+    expect(killTargetReading(ours, units, 1, 66_000, 73_000, "e2").wrong).toBe(
+      false,
+    );
+  });
 });
