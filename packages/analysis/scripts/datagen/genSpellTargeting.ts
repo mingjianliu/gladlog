@@ -142,18 +142,24 @@ function allyTargetKind(
 }
 
 /**
- * Third artifact (pipeline T305, codex 85-tk-L3-T305-1d): is a press AIMED
- * AT AN ENEMY UNIT — does it need one selected to land? True iff an effect
- * row of the spell itself (dummy rows included: Storm Bolt's and
- * Intimidation's target lives on one) has an ImplicitTarget in
- * `ENEMY_UNIT_IMPLICIT_TARGETS`. A press aimed only at the caster, an area
- * around it, a cone, a placed destination or a path is not (Bull Rush
- * 255654: caster only, its stun 255723 is what lands). The decode set is an
- * official enum, asserted both ways below.
+ * Third artifact (pipeline T305, codex 85-tk-L3-T305-1d / -1e): does a
+ * press reach ONLY the enemy unit it is aimed at — so it lands on nobody
+ * the caster cannot select? True iff an effect row of the spell itself
+ * (dummy rows included: Intimidation's target lives on one) has an
+ * ImplicitTarget in `ENEMY_UNIT_IMPLICIT_TARGETS` and every target of every
+ * row is one of those or the caster (`CASTER_IMPLICIT_TARGETS`). A press
+ * with any other recipient — an area around the caster or the target, a
+ * cone, a placed destination, a path — is not: Intimidating Shout (5246,
+ * rows 22/15 fear the units around), Void Nova (1234195, 53/16), Storm Bolt
+ * (107570, 53/16), Bull Rush (255654, caster only; its stun 255723 lands on
+ * the path). The decode sets are an official enum, asserted both ways below.
  */
 const ENEMY_UNIT_IMPLICIT_TARGETS: ReadonlySet<string> = new Set([
   "6", // TARGET_UNIT_TARGET_ENEMY
-  "53", // TARGET_DEST_TARGET_ENEMY (a missile at the target: Storm Bolt)
+  "53", // TARGET_DEST_TARGET_ENEMY (a missile at the target)
+]);
+const CASTER_IMPLICIT_TARGETS: ReadonlySet<string> = new Set([
+  "1", // TARGET_UNIT_CASTER (the press's own resource / self rows)
 ]);
 /** Ground truth D — presses that need an enemy selected: must be `true`. */
 const MUST_AIM_AT_ENEMY = [
@@ -162,8 +168,6 @@ const MUST_AIM_AT_ENEMY = [
   "6770", // Sap
   "118", // Polymorph
   "2094", // Blind
-  "107570", // Storm Bolt (missile at the target, 53)
-  "5246", // Intimidating Shout (the target cowers, the rest flee)
   "408", // Kidney Shot
   "19577", // Intimidation (the pet's target, a dummy row)
 ];
@@ -178,6 +182,9 @@ const MUST_NOT_AIM_AT_ENEMY = [
   "119381", // Leg Sweep
   "20549", // War Stomp
   "115750", // Blinding Light
+  "5246", // Intimidating Shout (the target cowers, the units around flee: 22/15)
+  "107570", // Storm Bolt (53/16: the area around the target)
+  "1234195", // Void Nova (53/16)
 ];
 
 type EffectRow = {
@@ -298,16 +305,25 @@ async function main(): Promise<void> {
     for (const e of entries) controls.add(e.spellId);
   for (const [cast, rows] of Object.entries(castEff.casts))
     if (rows.some((r) => controls.has(r.aura))) controls.add(cast);
+  // the class presses: a control a talent puts on another button
+  // (Absolute Zero 377048 on Frostwyrm's Fury 279302) is judged by that press
+  for (const c of classMetadata)
+    for (const a of c.abilities) controls.add(a.spellId);
   for (const id of [...MUST_AIM_AT_ENEMY, ...MUST_NOT_AIM_AT_ENEMY])
     controls.add(id);
-  const aimed: Record<string, boolean> = {};
+  const hits = new Map<string, { aimed: boolean; other: boolean }>();
   for (const r of parsed.rows) {
     if (r.DifficultyID !== "0" || !controls.has(r.SpellID)) continue;
-    const hit = [r.ImplicitTarget_0, r.ImplicitTarget_1].some((t) =>
-      ENEMY_UNIT_IMPLICIT_TARGETS.has(t),
-    );
-    aimed[r.SpellID] = (aimed[r.SpellID] ?? false) || hit;
+    const h = hits.get(r.SpellID) ?? { aimed: false, other: false };
+    for (const t of [r.ImplicitTarget_0, r.ImplicitTarget_1]) {
+      if (!t || t === "0") continue;
+      if (ENEMY_UNIT_IMPLICIT_TARGETS.has(t)) h.aimed = true;
+      else if (!CASTER_IMPLICIT_TARGETS.has(t)) h.other = true;
+    }
+    hits.set(r.SpellID, h);
   }
+  const aimed: Record<string, boolean> = {};
+  for (const [id, h] of hits) aimed[id] = h.aimed && !h.other;
   const aimWrong = [
     ...MUST_AIM_AT_ENEMY.filter((id) => aimed[id] !== true),
     ...MUST_NOT_AIM_AT_ENEMY.filter((id) => aimed[id] !== false),

@@ -435,24 +435,29 @@ export function healerTargetabilityAt(
 }
 
 /**
- * Does a control need a unit target — the one it is aimed at — to land? The
+ * Does a control need a unit target — the one it is aimed at — to land, and
+ * reach nobody else? The
  * official targeting of its press (`aimedAtEnemyUnit`, DB2 ImplicitTarget):
  * a landed control is often logged under its effect aura, whose own row is
  * aimed at each unit it lands on, so an aura is judged by the casts whose
  * effect it is (`castsOfEffectAura`: Shockwave's stun 132168 ← the 46968
  * cone, Freezing Trap 3355 ← 187650, Binding Shot 117526 ← 109248, Bull Rush
- * 255723 ← 255654, Terror of the Skies 372245 ← Deep Breath). Yes only when
- * every such press with a row is aimed at an enemy unit (Hammer of Justice,
- * Cyclone, Storm Bolt, Intimidating Shout); a ground control (`isGroundCc`)
- * or unknown targeting: no. Pipeline T305, codex 85-tk-L3-T305-1 to -1d
+ * 255723 ← 255654, Terror of the Skies 372245 ← Deep Breath; a talent's
+ * control on another button by `TALENT_TRIGGERED_CONTROL_BUTTONS`: Absolute
+ * Zero 377048 ← Frostwyrm's Fury, codex -1e #3). Yes only when every such
+ * press with a row reaches only its aimed enemy (Hammer of Justice, Cyclone,
+ * Polymorph); a press with an area recipient too (Intimidating Shout, Void
+ * Nova, Storm Bolt — codex -1e #1 #2), a ground control (`isGroundCc`) or
+ * unknown targeting: no. Pipeline T305, codex 85-tk-L3-T305-1 to -1d
  * (310e5c6d r5 0:08, 352b7bd2 r3 0:06, 58a92059 r1 0:08, d9aa790f r2 0:09,
  * 50b433c2 r5 0:09, eee45a66 r3 0:10).
  */
 export function controlNeedsUnitTarget(spellId: string): boolean {
   if (isGroundCc(spellId)) return false;
-  const presses = castsOfEffectAura(spellId).filter(
-    (p) => aimedAtEnemyUnit(p) !== undefined,
-  );
+  const presses = [
+    ...castsOfEffectAura(spellId),
+    ...(TALENT_TRIGGERED_CONTROL_BUTTONS[spellId] ?? []),
+  ].filter((p) => aimedAtEnemyUnit(p) !== undefined);
   const read = presses.length > 0 ? presses : [spellId];
   return read.every((p) => aimedAtEnemyUnit(p) === true);
 }

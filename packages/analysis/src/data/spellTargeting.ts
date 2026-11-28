@@ -73,14 +73,15 @@ const AIMED_AT_ENEMY = (
 ).spells;
 
 /**
- * Is the press aimed at an enemy unit — does it need one selected to land?
- * DB2 SpellEffect.ImplicitTarget (TARGET_UNIT_TARGET_ENEMY 6 /
- * TARGET_DEST_TARGET_ENEMY 53) on any effect row of the spell itself;
+ * Does the press reach only the enemy unit it is aimed at — does it need
+ * one selected to land, with no other recipient? DB2
+ * SpellEffect.ImplicitTarget: some row TARGET_UNIT_TARGET_ENEMY 6 /
+ * TARGET_DEST_TARGET_ENEMY 53, every other target the caster (1);
  * generated for the controls and their presses by
  * `scripts/datagen/genSpellTargeting.ts` (both directions asserted). False
- * for a press aimed at the caster, an area around it, a cone, a placed
- * destination or a path (Bull Rush 255654, Deep Breath 357210, Binding Shot
- * 109248, Freezing Trap 187650). Undefined when the table has no row.
+ * for a press with any other recipient — an area, a cone, a placed
+ * destination, a path (Bull Rush 255654, Deep Breath 357210, Binding Shot
+ * 109248, Freezing Trap 187650, Intimidating Shout 5246, Storm Bolt 107570). Undefined when the table has no row.
  * Pipeline T305.
  */
 export function aimedAtEnemyUnit(spellId: string): boolean | undefined {

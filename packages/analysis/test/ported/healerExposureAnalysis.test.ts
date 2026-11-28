@@ -993,8 +993,12 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     expect(controlNeedsUnitTarget('372245')).toBe(false); // Terror of the Skies ← Deep Breath, a path
     expect(controlNeedsUnitTarget('132168')).toBe(false); // Shockwave stun ← 46968, a cone (104)
     expect(controlNeedsUnitTarget('3355')).toBe(false); // Freezing Trap (ground)
-    expect(controlNeedsUnitTarget('132169')).toBe(true); // Storm Bolt ← 107570, a missile at the target
-    expect(controlNeedsUnitTarget('5246')).toBe(true); // Intimidating Shout, aimed at its target
+    expect(controlNeedsUnitTarget('132169')).toBe(false); // Storm Bolt ← 107570, 53/16: the area around the target too
+    expect(controlNeedsUnitTarget('5246')).toBe(false); // Intimidating Shout: the units around flee too (codex T305-1e #1)
+    expect(controlNeedsUnitTarget('1234195')).toBe(false); // Void Nova 53/16 (codex T305-1e #2)
+    expect(controlNeedsUnitTarget('377048')).toBe(false); // Absolute Zero ← Frostwyrm's Fury (codex T305-1e #3)
+    expect(controlNeedsUnitTarget('605')).toBe(true); // Mind Control
+    expect(controlNeedsUnitTarget('24394')).toBe(true); // Intimidation's stun ← 19577 / 474421, the pet's target
     expect(controlNeedsUnitTarget('255723')).toBe(false); // Bull Rush stun ← 255654, a charge (codex T305-1d #1)
     expect(controlNeedsUnitTarget('999999999')).toBe(false); // no targeting row
   });
