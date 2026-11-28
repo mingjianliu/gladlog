@@ -265,6 +265,7 @@ import {
   extractKillAttempts,
   pressIsSelfBuffNamingEnemy,
 } from "@gladlog/analysis/src/utils/killAttempts";
+import { KW_BURST_MIN_DAMAGE } from "@gladlog/analysis/src/utils/offensiveWindows";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
@@ -279,7 +280,6 @@ import {
   isMainScan,
   runScanCli,
 } from "./verify/scan";
-import { KW_BURST_MIN_DAMAGE } from "@gladlog/analysis/src/utils/offensiveWindows";
 
 let EXAMPLES = 5;
 

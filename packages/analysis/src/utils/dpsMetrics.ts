@@ -5,9 +5,9 @@ import {
 } from "@gladlog/parser-compat";
 
 import { analyzeBurstLedger, auditWindowTargeting } from "./burstLedger";
+import { sentSharePct } from "./incomingPressure";
 import { analyzeKickAudit } from "./kickAudit";
 import { computeOffensiveWindows } from "./offensiveWindows";
-import { sentSharePct } from "./incomingPressure";
 
 /** Criterion for a burst having "converted": the dominant target died inside the
  *  window, or its net HP drop was ≥ this many percentage points. */
