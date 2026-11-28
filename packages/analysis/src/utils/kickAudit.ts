@@ -36,8 +36,12 @@ import {
   targetDropInstantsMs,
 } from "./castStopEvidence";
 import { TARGETED_CC_DODGE_SPELLS } from "./ccTrinketAnalysis";
-import { kickCastSpellId, LANDED_PAIR_MS } from "./enemyInterrupts";
-import { PET_COMMAND_MS, petCommands } from "./petCommands";
+import {
+  isPetCommandKickId,
+  kickCastSpellId,
+  LANDED_PAIR_MS,
+} from "./enemyInterrupts";
+import { PET_COMMAND_MS } from "./petCommands";
 import type { RawStreams } from "./rawStreams";
 import { firstDeathMs } from "./unitDeath";
 
@@ -183,9 +187,17 @@ const KICK_MISS_WORD: Readonly<Record<string, string>> = {
  * (`kickMissTag`) is the whole statement. */
 export const KICK_HIT_NOTHING = "hit nothing";
 export function missedKickText(
-  k: Pick<IKickAuditEntry, "refusedAtCastSpellName">,
+  k: Pick<
+    IKickAuditEntry,
+    "refusedAtCastSpellName" | "unfinishedCastSpellName"
+  >,
 ): string {
-  return k.refusedAtCastSpellName ? "" : KICK_HIT_NOTHING;
+  // an IMMUNE kick at a bar with no end row (`unfinishedCastSpellName`):
+  // whether there was nothing to kick the log does not say — the miss tag
+  // stands alone there too (pipeline T279, 11333a32 round 1 0:15)
+  return k.refusedAtCastSpellName || k.unfinishedCastSpellName
+    ? ""
+    : KICK_HIT_NOTHING;
 }
 
 /** What a `missed` kick is called where no miss tag is printed beside it
@@ -198,8 +210,17 @@ export function missedKickText(
  * candidate reads this. */
 export type MissedKickKind = "immune" | "reflected" | "missed";
 export function missedKickKind(
-  k: Pick<IKickAuditEntry, "kickMiss" | "refusedAtCastSpellName" | "targetId">,
+  k: Pick<
+    IKickAuditEntry,
+    | "kickMiss"
+    | "refusedAtCastSpellName"
+    | "unfinishedCastSpellName"
+    | "targetId"
+  >,
 ): MissedKickKind {
+  // `unfinishedCastSpellName` (pipeline T279) is set only beside an IMMUNE
+  // row on the unit whose bar it is: the label says what that row says
+  if (k.unfinishedCastSpellName && k.kickMiss) return "immune";
   if (!k.refusedAtCastSpellName || !k.kickMiss) return "missed";
   // the row has to be on the unit whose bar was running: a kick aimed at a
   // caster and taken by another unit (Grounding Totem logs the IMMUNE) says
@@ -268,19 +289,16 @@ type KickCastRow = ICombatUnit["spellCastEvents"][number];
  *    out (codex 20-F17-02 #2: the pet's IMMUNE row 476 ms after the command
  *    is that kick's outcome);
  *  - NOT an owner's command no row of the pet carried out. A command is
- *    `petCommands`' relation, the one the control and reflect readers use:
- *    an owner id a pet of theirs logged the same-named spell beside at least
- *    once this round (Command Demon's Spell Lock 119910 — the kick is the
- *    Felhunter's 19647; never Grimoire of Sacrifice's 132409, which the
- *    owner casts with no pet). With no cast or miss row of the pet
- *    (`carriedOutBy`) and no interrupt of a pet in the command's window, no
- *    Spell Lock went out, and the pet's cooldown
+ *    `isPetCommandKickId` (Command Demon's Spell Lock 119910 — the kick is
+ *    the Felhunter's 19647; not Grimoire of Sacrifice's 132409, which the
+ *    owner casts), in a round where a pet of the owner cast that kick. Each
+ *    cast of the pet answers the nearest press in `PET_COMMAND_MS`, once; a
+ *    command left without one — and without a miss or interrupt row of the
+ *    pet's kick in its window — sent no Spell Lock, and the pet's cooldown
  *    (`interruptCooldownRemainingMs`, the `[RES]` ledger — both read the
  *    pet's casts) was not spent. Audit 16-6cc00636 D1: the press at
  *    7:44.696 read "[KICK] your Spell Lock … hit nothing", the pet locked
- *    6.9 s later. 605 files: 11 of 587 command presses (7 of them 0.5–2 s
- *    before the pet's cast, which is its own row); 12.1.5 captures: 26 of
- *    739.
+ *    6.9 s later.
  *  - two cast rows of one kick are one (Skull Bash logs its cast and effect
  *    ids 1 ms apart, `DUPLICATE_KICK_ID_MS`); of a pair the row that names
  *    a target is kept.
@@ -295,58 +313,74 @@ export function kickPressRows(
   const pets = allUnits.filter((u) => u.ownerId === player.id);
   const sameKick = (a: string | undefined, b: string | undefined) =>
     kickCastSpellId(a ?? "") === kickCastSpellId(b ?? "");
-  const petCastRows = pets.flatMap((u) => u.spellCastEvents.filter(isKickRow));
-  // a pet's interrupt beside the command is that command carried out, cast
-  // row or none (one press of 739 on the 12.1.5 captures)
-  const petInterruptMs = pets.flatMap((u) =>
-    (u.actionOut ?? [])
-      .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
-      .map((a) => a.logLine.timestamp),
-  );
-  const ownOutcomeMs = [
-    ...(player.actionOut ?? [])
-      .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
-      .map((a) => ({ ms: a.logLine.timestamp, spellId: a.spellId })),
-    ...(player.missesOut ?? []).map((m) => ({
-      ms: m.timestamp,
-      spellId: m.spellId,
-    })),
-  ];
-  // the one command relation (`petCommands`): an owner id a pet logged the
-  // same-named spell beside at least once this round is a command, every
-  // row of it
-  const commands = petCommands(player, { units: allUnits });
-  const ownKickRows = player.spellCastEvents.filter(isKickRow).filter((o) => {
-    const ms = o.logLine.timestamp;
-    if (!commands.isCommandRow(o.spellId ?? "", ms)) return true;
-    const name = getEnglishSpellName(o.spellId ?? "", o.spellName ?? "");
-    return (
-      commands.carriedOutBy(ms, name) !== undefined ||
-      petInterruptMs.some((t) => Math.abs(t - ms) <= PET_COMMAND_MS) ||
-      // the owner's own interrupt or miss row of this kick: the owner cast
-      // it (Grimoire of Sacrifice's Spell Lock 132409, be070452 round 3)
-      ownOutcomeMs.some(
-        (r) =>
-          sameKick(r.spellId, o.spellId) &&
-          Math.abs(r.ms - ms) <= PET_COMMAND_MS,
-      )
-    );
-  });
+  const petCastRows = pets
+    .flatMap((u) => u.spellCastEvents.filter(isKickRow))
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+  const outcomesOf = (units: readonly ICombatUnit[]) =>
+    units.flatMap((u) => [
+      ...(u.actionOut ?? [])
+        .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
+        .map((a) => ({ ms: a.logLine.timestamp, spellId: a.spellId })),
+      ...(u.missesOut ?? []).map((m) => ({
+        ms: m.timestamp,
+        spellId: m.spellId,
+      })),
+    ]);
+  const petOutcomes = outcomesOf(pets);
+  const ownRows = player.spellCastEvents.filter(isKickRow);
+  // A command (`isPetCommandKickId`: Command Demon's Spell Lock 119910,
+  // never Grimoire of Sacrifice's own 132409), in a round where a pet of
+  // the owner cast that kick — the kit's evidence for a pet interrupt:
+  // observed, never assumed
+  const isCommand = (o: KickCastRow) =>
+    isPetCommandKickId(o.spellId ?? "") &&
+    petCastRows.some((e) => sameKick(e.spellId, o.spellId));
+  // One execution of the pet answers one press: each pet cast takes the
+  // owner row of its kick nearest to it inside the command's own window
+  // (`PET_COMMAND_MS`, the CC USE reading: the Felhunter's Spell Lock
+  // 476 ms after the warlock's Command Demon row is that press — fact4, b46
+  // s2/159-1-983 0:57), and no row twice (d86164f1 round 2: presses at
+  // 155.795 and 156.138, one Spell Lock at 156.138 — one kick)
   const petExecMsOf = new Map<KickCastRow, number>();
+  const window = Math.max(DUPLICATE_KICK_ID_MS, PET_COMMAND_MS);
   const petKickRows = petCastRows.filter((e) => {
-    const press = ownKickRows.find(
-      (o) =>
-        // the command's own window (`PET_COMMAND_MS`, the CC USE
-        // reading): the Felhunter's Spell Lock 476 ms after the
-        // warlock's Command Demon row is that press (fact4, b46
-        // s2/159-1-983 0:57 — two `[KICK] … hit nothing` lines)
-        Math.abs(o.logLine.timestamp - e.logLine.timestamp) <=
-          Math.max(DUPLICATE_KICK_ID_MS, PET_COMMAND_MS) &&
-        sameKick(o.spellId, e.spellId),
-    );
-    if (press && !petExecMsOf.has(press))
-      petExecMsOf.set(press, e.logLine.timestamp);
+    const press = ownRows
+      .filter(
+        (o) =>
+          !petExecMsOf.has(o) &&
+          sameKick(o.spellId, e.spellId) &&
+          Math.abs(o.logLine.timestamp - e.logLine.timestamp) <= window,
+      )
+      .sort(
+        (x, y) =>
+          Math.abs(x.logLine.timestamp - e.logLine.timestamp) -
+          Math.abs(y.logLine.timestamp - e.logLine.timestamp),
+      )[0];
+    if (press) petExecMsOf.set(press, e.logLine.timestamp);
     return press === undefined;
+  });
+  // a command no cast of the pet answered: kept when a miss or interrupt
+  // row of the pet's kick with no cast row of its own lies in the window
+  // (one press of 739 on the 12.1.5 captures), each such row once
+  const looseOutcomes = petOutcomes.filter(
+    (r) =>
+      !petCastRows.some(
+        (e) =>
+          sameKick(e.spellId, r.spellId) &&
+          Math.abs(e.logLine.timestamp - r.ms) <= window,
+      ),
+  );
+  const usedOutcome = new Set<(typeof looseOutcomes)[number]>();
+  const ownKickRows = ownRows.filter((o) => {
+    if (petExecMsOf.has(o) || !isCommand(o)) return true;
+    const r = looseOutcomes.find(
+      (x) =>
+        !usedOutcome.has(x) &&
+        sameKick(x.spellId, o.spellId) &&
+        Math.abs(x.ms - o.logLine.timestamp) <= PET_COMMAND_MS,
+    );
+    if (r) usedOutcome.add(r);
+    return r !== undefined;
   });
   const kickRows = [...ownKickRows, ...petKickRows].sort(
     (a, b) => a.logLine.timestamp - b.logLine.timestamp,
@@ -905,24 +939,38 @@ export function analyzeKickAudit(
     // says nothing of the aimed one.
     // 605 files: 46 `juked` entries; 12.1.5 captures: 51.
     const noEndRow = { is: false };
+    let jukedUnit: ICombatUnit | undefined;
     for (const enemy of candidates) {
       jukedBy = openCastOf(enemy, kickMs, "faked", petExecMs, noEndRow);
-      if (jukedBy) break;
+      if (jukedBy) {
+        jukedUnit = enemy;
+        break;
+      }
     }
-    const unfinishedCast =
+    if (
       jukedBy !== undefined &&
+      jukedUnit &&
       noEndRow.is &&
-      missLine !== undefined &&
-      missLine.missType === "IMMUNE" &&
-      candidates.some((e) => e.id === missLine.destUnitId)
-        ? jukedBy
-        : undefined;
-    if (unfinishedCast) {
+      missLine?.missType === "IMMUNE" &&
+      // the row is on the unit whose bar it is
+      missLine.destUnitId === jukedUnit.id
+    ) {
+      // a bar the log shows running at the miss row itself (a pet carried
+      // the command out later, another bar had begun) is T52's reading
+      const running = runningCastOf(
+        jukedUnit,
+        missLine.timestamp,
+        typeof missLine.logLine?.lineIndex === "number"
+          ? missLine.logLine.lineIndex
+          : undefined,
+      );
       entries.push({
         ...base,
         ...missed,
         result: "missed",
-        unfinishedCastSpellName: unfinishedCast,
+        ...(running
+          ? { refusedAtCastSpellName: running }
+          : { unfinishedCastSpellName: jukedBy }),
       });
       continue;
     }

@@ -2,7 +2,12 @@
 import { LogEvent } from "@gladlog/parser-compat";
 
 import { formatBurstLedgerForContext } from "../../src/utils/burstLedger";
-import { analyzeKickAudit, kickPressRows } from "../../src/utils/kickAudit";
+import {
+  analyzeKickAudit,
+  kickPressRows,
+  missedKickKind,
+  missedKickText,
+} from "../../src/utils/kickAudit";
 import type { RawStreams } from "../../src/utils/rawStreams";
 import {
   makeInterruptEvent,
@@ -106,7 +111,11 @@ describe("kickAudit — a pet's own kick (fact3 D28)", () => {
     // fact4 (b46 s2/159-1-983 0:57): the Felhunter's row 476 ms after the
     // command is still that press (`PET_COMMAND_MS`); one 2 s later is not
     expect(run([ownerRow], t + 476)).toHaveLength(1);
-    expect(run([ownerRow], t + 2000)).toHaveLength(2);
+    // pipeline T279: the command no row of the pet answered sent no Spell
+    // Lock — the pet's cast 2 s later is the one kick, at its own instant
+    const late = run([ownerRow], t + 2000);
+    expect(late).toHaveLength(1);
+    expect(late[0]!.kickSpellId).toBe(SPELL_LOCK_PET);
   });
 
   describe("T279: a command no row of the pet carried out is no kick", () => {
@@ -244,10 +253,41 @@ describe("kickAudit — a pet's own kick (fact3 D28)", () => {
       ]);
     });
 
-    it("an id no pet row ever sat beside is no command: the owner's row is all the log has", () => {
+    it("d7fbdf1a round 2: three presses, the pet's one cast 870 ms after the last — one kick, with no paired press anywhere in the round", () => {
+      const player = warlock([cmd(t), cmd(t + 244), cmd(t + 487)]);
+      expect(ids(player, felhunter([t + 1_357]))).toEqual([
+        `${SPELL_LOCK_PET}@1357`,
+      ]);
+    });
+
+    it("d86164f1 round 2: two presses in the window of one Spell Lock — the pet's cast answers the nearest, once", () => {
+      const player = warlock([cmd(t), cmd(t + 343)]);
+      expect(ids(player, felhunter([t + 343]))).toEqual([
+        `${COMMAND_DEMON}@343`,
+      ]);
+    });
+
+    it("a summon's interrupt with another kick does not carry a Spell Lock command out", () => {
+      const player = warlock([cmd(t), cmd(t + 30_000)]);
+      const pet = felhunter([t], {
+        actionOut: [
+          makeInterruptEvent(
+            "89766",
+            "Axe Toss",
+            "118",
+            "Polymorph",
+            t + 30_020,
+            "Pet-1",
+            "Felhunter",
+          ),
+        ],
+      });
+      expect(ids(player, pet)).toEqual([`${COMMAND_DEMON}@0`]);
+    });
+
+    it("with no pet casting that kick in the round the owner's row is all the log has and stays", () => {
       const player = warlock([cmd(t)]);
       expect(kickPressRows(player, [player]).kicks).toHaveLength(1);
-      expect(ids(player, felhunter([t + 40_000]))).toHaveLength(2);
     });
   });
 
@@ -1244,6 +1284,9 @@ describe("kickAudit — a kick its target refused is no juke (pipeline T279)", (
     // the bar is kept as a fact; the desktop's mistake list reads it
     expect(e.unfinishedCastSpellName).toBeTruthy();
     expect(run([]).unfinishedCastSpellName).toBeUndefined();
+    // the miss tag is the whole statement: not "hit nothing", not "missed"
+    expect(missedKickText(e)).toBe("");
+    expect(missedKickKind(e)).toBe("immune");
   });
 
   it("a reflected kick keeps the reading it had (GH #225 A5's default)", () => {

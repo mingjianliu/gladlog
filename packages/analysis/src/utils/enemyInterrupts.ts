@@ -3,6 +3,7 @@ import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { setPiecesWorn } from "../data/classSetBonuses";
 import kitRaw from "../data/interruptKitGenerated.json";
 import { spellEffectData } from "../data/spellEffectData";
+import { SPELL_EFFECTS_GENERATED } from "../data/spellEffectGenerated";
 import {
   eventReductionsFor,
   eventTriggersFor,
@@ -101,6 +102,27 @@ export function kickCastSpellId(eventSpellId: string): string {
     ([id, k]) => id !== eventSpellId && k.name === e.name && castable(k),
   );
   return twins.length === 1 ? twins[0]![0] : eventSpellId;
+}
+
+/**
+ * Whether a kick id is an owner's COMMAND to a pet (pipeline T279): an
+ * effect-only kit row whose one castable twin (`kickCastSpellId`) lives on a
+ * pet's skill line, and whose own DB2 row carries no cooldown — the press is
+ * an order, the kick and its cooldown are the pet's spell. Command Demon's
+ * Spell Lock 119910 (DB2: no cooldown, no duration, the 50,000 yd
+ * placeholder range) → the Felhunter's 19647. Not Grimoire of Sacrifice's
+ * Spell Lock 132409, the same shape in the kit but a spell the owner casts
+ * (DB2: 24 s cooldown, 40 yd, a mana cost; be070452 round 3 logs a
+ * player-sourced SPELL_INTERRUPT 2 ms after it). The generated table is
+ * asked, not `spellEffectData`, whose hand row gives 119910 the pet's 24 s.
+ */
+export function isPetCommandKickId(spellId: string): boolean {
+  const castId = kickCastSpellId(spellId);
+  return (
+    castId !== spellId &&
+    KIT[castId]?.pet === true &&
+    SPELL_EFFECTS_GENERATED[spellId]?.cooldownSeconds === undefined
+  );
 }
 
 /** Exact ms of cooldown left on `spellId` for this unit at `atMs` (0 = ready),
