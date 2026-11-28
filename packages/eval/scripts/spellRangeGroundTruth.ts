@@ -207,6 +207,13 @@ export function readsNoDestRow(spellId: string): boolean {
   return leavesAllyAura(spellId) && allyTargetKind(spellId) === "unit";
 }
 
+/** the cast row's destination is the log's empty GUID: the row names
+ * nobody. A row naming a unit the scan has no player for (a pet, a totem) is
+ * not one (review 85-tk-L7-T302-1 #1) */
+export function rowNamesNobody(destUnitId: string | null | undefined): boolean {
+  return !destUnitId || /^0+$/.test(destUnitId);
+}
+
 /** one of a caster's cast rows, for the landing-ownership test */
 export interface ICasterCast {
   spellId: string;
@@ -391,7 +398,13 @@ async function main(): Promise<void> {
             // a row naming nobody (not the caster) whose buff landed on one
             // ally: read for a press DB2 puts on one ally (T302), counted
             // and not read for an area press (Angelic Feather, Divine Hymn)
-            if (named || !inRound || !leavesAllyAura(spellId)) continue;
+            if (
+              named ||
+              !rowNamesNobody(c.destUnitId) ||
+              !inRound ||
+              !leavesAllyAura(spellId)
+            )
+              continue;
             const r = resolve();
             if (r.kind !== "ally") continue;
             if (!readsNoDestRow(spellId)) {

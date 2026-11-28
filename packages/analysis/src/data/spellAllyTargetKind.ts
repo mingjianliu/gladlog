@@ -17,7 +17,11 @@ const KINDS = (raw as { spells: Record<string, "unit" | "area"> }).spells;
  * Spatial Paradox); "area" — it reaches allies around the caster or a point
  * (Rallying Cry, Power Word: Barrier, Angelic Feather); undefined — no ally
  * target on the press's own rows (a self spell, an enemy spell, or one that
- * reaches allies only through a triggered spell, like Divine Hymn). */
+ * reaches allies only through a triggered spell, like Divine Hymn, or Raise
+ * Ally). It is what the press's own effect rows name, not how the button is
+ * aimed: a dummy row counts (Shadowmeld's one 18/31 dummy reads "area"), so
+ * a caller reads it beside the fact it needs — the range scan only for a
+ * cast that leaves an ally aura (review 85-tk-L7-T302-1 #3). */
 export function allyTargetKind(spellId: string): "unit" | "area" | undefined {
   return KINDS[spellId];
 }

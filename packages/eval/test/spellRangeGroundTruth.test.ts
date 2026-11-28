@@ -13,6 +13,7 @@ import {
   readsNoDestRow,
   RECIPIENT_LEAD_MS,
   RECIPIENT_MS,
+  rowNamesNobody,
   spellReachesAllies,
 } from "../scripts/spellRangeGroundTruth";
 
@@ -183,6 +184,16 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
     expect(readsNoDestRow("33076")).toBe(true); // Prayer of Mending
     expect(readsNoDestRow("121536")).toBe(false); // Angelic Feather (placed, 31)
     expect(readsNoDestRow("64843")).toBe(false); // Divine Hymn (caster rows only)
+  });
+
+  it("a row naming nobody is the empty GUID, not a unit without a player (review 85-tk-L7-T302-1 #1)", () => {
+    expect(rowNamesNobody("0000000000000000")).toBe(true);
+    expect(rowNamesNobody("")).toBe(true);
+    expect(rowNamesNobody(undefined)).toBe(true);
+    expect(rowNamesNobody("Pet-0-1234-0-5678-416-0100ABCDEF")).toBe(false);
+    expect(rowNamesNobody("Creature-0-1234-0-5678-5925-0000ABCDEF")).toBe(
+      false,
+    );
   });
 
   it("ownership: equal timestamps and the other cast's window (review 1c #5, #6)", () => {
