@@ -584,12 +584,9 @@ export function auraOffensiveOccurrences(
   const successes = (unit.spellCastEvents ?? []).filter(
     (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS && !!c.spellId,
   );
-  const ownRuns = intervals.map((iv) => ({
-    spellId: iv.spellId,
-    startMs: bounds.startTime + iv.fromS * 1000,
-    endMs: bounds.startTime + iv.toS * 1000,
-  }));
-  for (const iv of intervals) {
+  /** one life's span, read once: the start, the end — T308's run-on
+   * included — and its own official end (both readers below take it) */
+  const lifeOf = (iv: (typeof intervals)[number]) => {
     const startMs = bounds.startTime + iv.fromS * 1000;
     let endMs = bounds.startTime + iv.toS * 1000;
     const endObserved = !iv.inferredEnd;
@@ -661,6 +658,21 @@ export function auraOffensiveOccurrences(
       else if (life.pressMs > startMs)
         endMs = Math.max(endMs, Math.min(life.capMs, roundEnd, nextPressMs));
     }
+    return { startMs, endMs, endObserved, auraOfficialEndMs };
+  };
+  const lives = intervals.map(lifeOf);
+  // T255's ownership reads the same life the occurrence prints: a press
+  // T308 ran on past its official end still owns an effect that went up in
+  // the run-on (sol 80-WSL-BW57-6 #1: Kingsbane pressed at 10 s with no
+  // REMOVED, 394095 at 26 s, a tick at 28 s — owned against the old 24 s
+  // cap, it printed beside the press as `Kingsbane (no press)` 26–40)
+  const ownRuns = intervals.map((iv, i) => ({
+    spellId: iv.spellId,
+    startMs: lives[i]!.startMs,
+    endMs: lives[i]!.endMs,
+  }));
+  for (const [i, iv] of intervals.entries()) {
+    const { startMs, endMs, endObserved, auraOfficialEndMs } = lives[i]!;
     const formName = OFFENSIVE_FORM_FACT_AURAS.get(iv.spellId);
     if (formName !== undefined) {
       if (iv.inferredStart) continue;

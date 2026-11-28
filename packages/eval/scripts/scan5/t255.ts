@@ -39,6 +39,7 @@
  *    cooldown and aura id — which casts the rule fires for.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import { analyzePlayerCCAndTrinket } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   friendlyOffensiveCdActiveAt,
@@ -82,7 +83,16 @@ const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function run(ctx: IRoundCtx): void {
   const C = "pressOwnEffectNoPress";
-  const bounds = { startTime: ctx.start, endTime: roundEndMs(ctx.legacy) };
+  // the timeline's own bounds, with the round's players and bracket
+  // (`offensiveReadBounds`, setup.ts `roundBounds`, the bounds
+  // reconstructEnemyCDTimeline reads): T308's run-on reads only on bounds
+  // that carry the units (sol 80-WSL-BW57-6 #2, rule 7)
+  const bounds = offensiveReadBounds(
+    ctx.start,
+    ctx.end,
+    ctx.players,
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   for (const u of ctx.players) {
     let own: ReturnType<typeof auraOffensiveOccurrences>["pressOwnEffects"];
     try {
@@ -124,7 +134,10 @@ export function run(ctx: IRoundCtx): void {
   const friends = ctx.players.filter((p: any) => p.reaction === side);
   const enemies = ctx.players.filter((p: any) => p.reaction === other);
   const friendlyIds = new Set<string>(friends.map((f: any) => f.id));
-  const round = { startTime: ctx.start, endTime: ctx.end };
+  // …the same bounds the tag reads (sol 80-WSL-BW57-6 #2: Breath of
+  // Sindragosa ran on to a hit at 22 s past its 10 s, and the scan, on bounds
+  // without the units, read Divine Shield's tag at 21.5 s as no burst up)
+  const round = bounds;
   // each line's place among the lines of its tag, unit and spell in its
   // second, untagged ones included
   const ordinal = new Map<number, number>();
