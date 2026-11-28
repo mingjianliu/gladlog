@@ -141,6 +141,7 @@ import {
   documentRecordsAttackSpell,
   incomingPressureBySchool,
   isDamageTakenRow,
+  sentSharePct,
 } from "./incomingPressure";
 import {
   accountedSave,
@@ -698,8 +699,7 @@ export function pressIsSelfBuffNamingEnemy(
  * +40k / −40k pair across a re-cut's start printed `team focus -100%`); the
  * share is held to its range. */
 function teamFocusPct(sentOnTarget: number, total: number): number {
-  if (!(total > 0)) return 0;
-  return Math.min(100, Math.max(0, Math.round((100 * sentOnTarget) / total)));
+  return Math.round(sentSharePct(sentOnTarget, total));
 }
 
 /**

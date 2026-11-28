@@ -77,6 +77,7 @@ import {
   hitSchoolId,
   isDamageTakenRow,
   logSchoolMask,
+  sentSharePct,
 } from "./incomingPressure";
 import {
   type IKickAuditEntry,
@@ -1901,7 +1902,8 @@ export function auditWindowTargeting(
       windowTargetName: w.targetName,
       playerDamageTotal: total,
       playerDamageToTarget: onTarget,
-      onTargetPct: Math.round((100 * onTarget) / total),
+      // held to 0–100 over signed deferral rows (`sentSharePct`)
+      onTargetPct: Math.round(sentSharePct(onTarget, total)),
       topOffTarget,
       followedTeamFocus,
     });

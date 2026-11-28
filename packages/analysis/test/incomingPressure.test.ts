@@ -9,6 +9,7 @@ import {
   incomingPressureEvents,
   isDeferralAbsorb,
   logSchoolMask,
+  sentSharePct,
   sumAbsorbedPressure,
   sumIncomingPressure,
   sumLandedPressure,
@@ -319,5 +320,15 @@ describe("incomingPressure — a deferral shield delays damage, it does not abso
     expect(incomingPressureBySchool(unit, 0, 10_000, undefined, true)).toEqual({
       "4": 1000,
     });
+  });
+});
+
+describe("sentSharePct (codex 85-tk-L1-T283-b263f/g)", () => {
+  it("is the share of sent damage held to 0–100, 0 when nothing was sent", () => {
+    expect(sentSharePct(30, 120)).toBe(25);
+    expect(sentSharePct(-10_000, 10_000)).toBe(0);
+    expect(sentSharePct(15_000, 10_000)).toBe(100);
+    expect(sentSharePct(5, 0)).toBe(0);
+    expect(sentSharePct(5, -3)).toBe(0);
   });
 });

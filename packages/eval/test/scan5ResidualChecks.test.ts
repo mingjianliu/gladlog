@@ -1212,6 +1212,29 @@ describe("killFocusOverSpan", () => {
     ).toBe(1);
   });
 
+  it("reads the producer's share held to 0–100: a deferral correction inside the span and its row before it (codex 85-tk-L1-T283-b263g)", () => {
+    const deferral = (ms: number, amount: number) =>
+      rowOf(LogEvent.SPELL_ABSORBED, ms, {
+        destUnitId: "Target",
+        effectiveAmount: amount,
+        spellId: "410355",
+      });
+    // +400 held before the bracket, its −400 correction inside it, then 300
+    // on Target and 200 elsewhere: −100 of +100 sent — `team focus 0%`
+    const signed = [
+      deferral(112_500, 400),
+      deferral(114_100, -400),
+      hit(114_200, "Target", 300),
+      hit(114_300, "Other", 200),
+    ];
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(signed), [line(0)]),
+        "killFocusOverSpan",
+      ),
+    ).toEqual([]);
+  });
+
   it("flags a figure no span of those seconds reaches (D67)", () => {
     expect(
       of(

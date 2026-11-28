@@ -24,7 +24,10 @@ import {
   ENEMY_IMMUNITY_SAVE_AURAS,
 } from "@gladlog/analysis/src/data/spellIdLists";
 import { IMMUNITY_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
-import { damageSentAmount } from "@gladlog/analysis/src/utils/incomingPressure";
+import {
+  damageSentAmount,
+  sentSharePct,
+} from "@gladlog/analysis/src/utils/incomingPressure";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
   isOffensiveSpell,
@@ -320,7 +323,8 @@ function run1(ctx: IRoundCtx, line: string): void {
       all += r.v;
       if (r.on) on += r.v;
     }
-    return all > 0 ? (100 * on) / all : 0;
+    // the producer's share, held to 0–100 (`sentSharePct`)
+    return sentSharePct(on, all);
   };
   const starts = [
     fromMs,

@@ -290,6 +290,20 @@ export function damageSentAmount(d: {
     : Math.abs(d.effectiveAmount);
 }
 
+/** The share, in percent, of `total` sent damage (`damageSentAmount` sums)
+ * that went into one target — held to 0–100, 0 when nothing was sent. A
+ * deferral shield's rows are signed, so over a span a correction lands in and
+ * its row does not, a target's net can fall below zero or past the team's
+ * (codex 85-tk-L1-T283-b263f: a Fel Armor +40k / −40k pair across a re-cut's
+ * start printed `team focus -100%`). Unrounded: the KILL ATTEMPTS focus, the
+ * burst ledger's per-window share and the DPS on-target ratio round or scale
+ * it; the gate (`scan5/killAttemptFacts.ts` `killFocusOverSpan`) reads it
+ * raw against its tolerance. */
+export function sentSharePct(onTarget: number, total: number): number {
+  if (!(total > 0)) return 0;
+  return Math.min(100, Math.max(0, (100 * onTarget) / total));
+}
+
 /** A deferral shield's delayed damage landing (or being eaten by a real
  * shield): the attacking spell is one of the deferred ids. */
 export function isDeferredTickId(spellId: string | null | undefined): boolean {
