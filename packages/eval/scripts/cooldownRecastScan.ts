@@ -75,6 +75,7 @@ import {
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
 import {
   canonicalSpellId,
+  castSpellName,
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdMaybeAvailableAt,
@@ -436,7 +437,13 @@ for (const f of files) {
           ![...(rejected.get(u.id) ?? [])].some(
             ([rid, list]) =>
               onlySpells.has(rid) &&
-              list.some((ms) => groupIdOf(rid, ms) === id),
+              // this round's refusals only (codex T310-1c #4)
+              list.some(
+                (ms) =>
+                  ms >= legacy.startTime &&
+                  ms <= endMs &&
+                  groupIdOf(rid, ms) === id,
+              ),
           )
         )
           continue;
@@ -446,15 +453,12 @@ for (const f of files) {
         // 85-tk-L10-T359-1b #7, 49643222 r0)
         const own = unitCooldownOf(u, HAND_CANONICAL_IDS[id] ?? id);
         if (!own || !(own.cooldownSeconds >= minCd)) continue;
-        // two presses of the cooldown, not of the logged id: an entry that
-        // carries another id's press (Pierce the Veil's own entry counts a
-        // Voidblade press — codex T310-1b #1, 90c57b63 r6) is judged with
-        // one press of its own group
-        if (
-          g.t.length < 2 &&
-          (unitCooldownEntry(u, legacy, id)?.casts.length ?? 0) < 2
-        )
-          continue;
+        // two logged presses of the group (known gap, as on base — codex
+        // T310-1b #1: an entry that counts another id's press, Pierce the
+        // Veil's own entry with a Voidblade press, is not judged on one
+        // press of its own; admitting the entry's casts admitted aura-read
+        // and other-cooldown rows too, codex T310-1c #1 / #3)
+        if (g.t.length < 2) continue;
         const cd = own.cooldownSeconds;
         const cap = Math.max(1, own.charges);
         const t = g.t.sort((a, b) => a - b);
@@ -548,8 +552,13 @@ for (const f of files) {
             }
             modelImpossibleAt.push(Math.round(pt * 10) / 10);
             // one press, once in the total, whichever entries judged it
-            // (codex T310-1b #3: Immolation Aura 258920 / 427917)
-            modelImpossibleDistinct.add(`${f}|${rounds}|${u.id}|${pt}`);
+            // (codex T310-1b #3: Immolation Aura 258920 / 427917) — keyed on
+            // the press's own name too, so two spells' presses in one ms stay
+            // two (codex T310-1c #2: Holy Fire and Prayer of Mending)
+            const judged = entry.casts.find((c) => c.timeSeconds === pt);
+            modelImpossibleDistinct.add(
+              `${f}|${rounds}|${u.id}|${pt}|${judged ? castSpellName(entry, judged) : entry.spellName}`,
+            );
           }
           // what else the game can refuse a press for (codex
           // 85-tk-L6-T266-3): the global cooldown of a cast of its own; a
