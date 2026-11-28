@@ -1979,9 +1979,20 @@ function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
       const id = String(a.spellId);
       // GH #195: one an aimed hit ended past its first second did not hold
       if (STEALTH_IMMUNE_AURAS[id]) {
+        // this application's own REMOVED: one logged after the holder's next
+        // application of it closes that one (pipeline T325, 45e12c2b r1
+        // 2:05: a Vanish with no REMOVED read its window up to the next
+        // Vanish's 36 s later, and any hit in between "ended" it)
+        const nextApplied = auras.find(
+          (r) =>
+            ev(r) === APPLIED && String(r.spellId) === id && tsOf(r) > tsOf(a),
+        );
         const removed = auras.find(
           (r) =>
-            ev(r) === REMOVED && String(r.spellId) === id && tsOf(r) > tsOf(a),
+            ev(r) === REMOVED &&
+            String(r.spellId) === id &&
+            tsOf(r) > tsOf(a) &&
+            (!nextApplied || tsOf(r) <= tsOf(nextApplied)),
         );
         const endMs = removed
           ? tsOf(removed)

@@ -401,6 +401,42 @@ describe("immunityBaitedSelfBroken — every stealth-kind immunity (T325)", () =
   it("leaves one that ran its length", () => {
     expect(scanVanish(58_000)).toEqual([]);
   });
+
+  // 45e12c2b r1 2:05: the Vanish has no REMOVED; a swing lands at 60.0 s
+  // and the rogue's next Vanish (90.0 s) is the one REMOVED at 91.0 s
+  const scanLaterRemoved = (): string[] => {
+    const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
+    const rogue = {
+      id: "r",
+      name: "Rogue",
+      pid: "4",
+      reaction: 2,
+      info: {},
+      spellCastEvents: [cast(58_000, "r", "1833", "Cheap Shot")],
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 56_000, "r", "11327", "Vanish"),
+        aura(LogEvent.SPELL_AURA_APPLIED, 90_000, "r", "11327", "Vanish"),
+        aura(LogEvent.SPELL_AURA_REMOVED, 91_000, "r", "11327", "Vanish"),
+      ],
+      damageIn: [
+        rowOf("SWING_DAMAGE", 60_000, { srcUnitId: "o", destUnitId: "r" }),
+      ],
+      damageOut: [],
+    };
+    return of(
+      scan(
+        runFact11,
+        [owner, rogue],
+        ["  [0:55–0:58] on Rogue — burst | FAILED: forced a full immunity"],
+        at(120_000),
+      ),
+      "immunityBaitedSelfBroken",
+    );
+  };
+
+  it("ends one with no REMOVED at its length, not at the next one's", () => {
+    expect(scanLaterRemoved()).toEqual([]);
+  });
 });
 
 describe("staleDipWithDamage (T243)", () => {
