@@ -87,8 +87,10 @@
  *    second (it landed after the press and ran out) is wrong.
  *
  *  - `deferredBreaker` (R4): a `<pid>(…) ← X … broken by <pid>(…)'s Time
- *    Dilation` line. Time Dilation goes on an ally, never on its caster, so
- *    the breaker named for its delayed damage (361029) cannot be the holder.
+ *    Dilation` line. The breaker named for the delayed damage (361029) is
+ *    the caster of the Time Dilation, so the line names the holder only when
+ *    the latest Time Dilation 357170 put on the holder before the break was
+ *    its own (T276: a Preservation Evoker casts it on itself too).
  *
  *  - `riderPassive` (C5): a `[MINOR DISPELS]` part `X (passive)` of a unit
  *    every one of whose X SPELL_DISPEL rows this round sits within 50 ms of
@@ -266,6 +268,7 @@ import {
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  DEFERRAL_SHIELD_DAMAGE_IDS,
   isAttackerSideAbsorb,
   isDeferralAbsorb,
 } from "@gladlog/analysis/src/utils/incomingPressure";
@@ -291,6 +294,10 @@ import {
 } from "./verify/scan";
 
 let EXAMPLES = 5;
+
+/** Time Dilation, the shield `DEFERRAL_SHIELD_DAMAGE_IDS` keys its delayed
+ * damage 361029 on */
+const TIME_DILATION = "357170";
 
 const CHECKS = [
   "vulnAbsorbed",
@@ -1089,12 +1096,44 @@ function runRound(ctx: IContext): void {
   }
   for (const l of lines) {
     const bm =
-      /\[CC ON (?:TEAM|ENEMY)\] {3}(\d+)\(.*broken by (\d+)\([^)]*\)'s Time Dilation/.exec(
+      /^(\d+):(\d\d) {2}\[CC ON (?:TEAM|ENEMY)\] {3}(\d+)\(.*broken by (\d+)\([^)]*\)'s Time Dilation/.exec(
         l,
       );
     if (!bm) continue;
     bump("deferredBreaker");
-    if (bm[1] === bm[2]) miss("deferredBreaker", `${where} ${l.slice(0, 120)}`);
+    if (bm[3] !== bm[4]) continue;
+    // the holder named: right only when the Time Dilation whose delayed
+    // damage broke the control was the holder's own on itself (T276: a
+    // Preservation Evoker's self-cast, e47305ab r1 2:30 — 357170 on itself
+    // at 2:22, its 361029 breaking Sleep Walk at 2:30; 28 of 383 Time
+    // Dilation casts on 605 and 42 of 879 on 1215 are on the caster). The
+    // log rows: the first break by 361029 on the holder from the line's
+    // second on, and the latest Time Dilation application on it before that
+    const holder = byName.get(pidName.get(bm[3]!) ?? "");
+    const fromMs = start + (+bm[1]! * 60 + +bm[2]!) * 1000;
+    const rows = ((holder?.auraEvents ?? []) as any[]).filter(
+      (a) => a.destUnitId === holder!.id,
+    );
+    const brk = rows.find(
+      (a) =>
+        a.logLine.event === "SPELL_AURA_BROKEN_SPELL" &&
+        a.logLine.timestamp >= fromMs &&
+        String(a.logLine.parameters?.[11] ?? "") ===
+          DEFERRAL_SHIELD_DAMAGE_IDS[TIME_DILATION],
+    );
+    const shield = brk
+      ? rows
+          .filter(
+            (a) =>
+              a.spellId === TIME_DILATION &&
+              a.logLine.timestamp <= brk.logLine.timestamp &&
+              (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+          )
+          .pop()
+      : undefined;
+    if (!shield || shield.srcUnitId !== holder!.id)
+      miss("deferredBreaker", `${where} ${l.slice(0, 120)}`);
   }
   for (const l of lines) {
     const mm =
