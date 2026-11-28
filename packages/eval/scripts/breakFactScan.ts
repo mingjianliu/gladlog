@@ -234,7 +234,7 @@ function runRound(ctx: IContext): void {
         (y: any) =>
           y.logLine.event === LogEvent.SPELL_DISPEL &&
           y.srcUnitId === owner.id &&
-          y.spellId === x.spellId,
+          getEnglishSpellName(y.spellId, y.spellName as string) === spell,
       );
       if (ownerCastsIt) continue;
       bump("petDispel");
