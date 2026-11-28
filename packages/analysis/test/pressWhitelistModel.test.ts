@@ -697,6 +697,44 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
     } as any);
     expect(castDoseTriggerTimesMs(u, t)).toEqual([]);
   });
+  it("一条命的第一行是层数行时不算获得层数:REMOVED_DOSE 剩 2 层不触发,Eye Beam 仍在 43 s 回来 (codex 80-WSL-BW57-12 #3)", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    const unit = (ev: LogEvent, amount: number) =>
+      makeUnit(PID, {
+        class: CombatUnitClass.DemonHunter,
+        spec: CombatUnitSpec.DemonHunter_Havoc,
+        info: {
+          talents: [{ id1: 91032, id2: 112955, count: 1 }],
+          pvpTalents: [],
+          equipment: SET.map((id) => ({ id })),
+        },
+        spellCastEvents: [
+          makeSpellCastEvent(EYE_BEAM, T0 + 13_000, ""),
+          makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_000, ""),
+        ],
+        auraEvents: [row(ev, STACKS, 20_010, { amount })],
+      } as any);
+    const readyAt = (u: ReturnType<typeof unit>) =>
+      pressReadyAgainAtSeconds(
+        unitCooldownEntry(u, combatOf(u), EYE_BEAM)!,
+        13,
+      );
+    const lost = unit(LogEvent.SPELL_AURA_REMOVED_DOSE, 2);
+    expect(castDoseTriggerTimesMs(lost, t)).toEqual([]);
+    expect(readyAt(lost)).toBe(43);
+    // a first-seen APPLIED_DOSE states a count too: the stack before it is
+    // not in the log
+    const first = unit(LogEvent.SPELL_AURA_APPLIED_DOSE, 2);
+    expect(castDoseTriggerTimesMs(first, t)).toEqual([]);
+    expect(readyAt(first)).toBe(43);
+    // a REMOVED_DOSE after a seen count is a loss, whatever follows it in
+    // the press's window
+    const u = havoc(1);
+    (u.auraEvents as any[]).push(
+      row(LogEvent.SPELL_AURA_REMOVED_DOSE, STACKS, 20_020, { amount: 2 }),
+    );
+    expect(castDoseTriggerTimesMs(u, t)).toEqual([]);
+  });
   it("776c428b r589 0:13: 1 stack before, Essence Break to 3 — 25 s, not 27.5", () => {
     expect(backAt(havoc(1))).toBeCloseTo(-5, 6);
   });
