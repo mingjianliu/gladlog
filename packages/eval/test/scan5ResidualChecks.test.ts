@@ -1464,6 +1464,42 @@ describe("killOwnAreaSaveUncredited", () => {
       ),
     ).toEqual([]);
   });
+
+  // pipeline T325, user ruling 2026-11-28 (option 2): a stealth-kind
+  // immunity the target's own action ended hides nothing below it — the
+  // causes after it are what outranks the own save
+  it("a stealth clause the target's own action ended: the causes after it decide", () => {
+    const vanish = "Vanish (0:12) ended by the target's own action 1.3 s in";
+    const rows = [
+      onTarget(APPLIED_ROW, 12_000, "11327", "Vanish"),
+      suppression,
+    ];
+    // alone it outranks nothing: the own save was read as no cause
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(rows), [line(vanish)]),
+        "killOwnAreaSaveUncredited",
+      ),
+    ).toHaveLength(1);
+    // a wall after it the rows hold outranks the own save
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(rows), [
+          line(`${vanish}; popped Pain Suppression`),
+        ]),
+        "killOwnAreaSaveUncredited",
+      ),
+    ).toEqual([]);
+    // …and one the rows do not hold does not
+    expect(
+      of(
+        scan(runKillAttemptFacts, team([rows[0]!]), [
+          line(`${vanish}; popped Pain Suppression`),
+        ]),
+        "killOwnAreaSaveUncredited",
+      ),
+    ).toHaveLength(1);
+  });
 });
 
 describe("killAnchorSkippedOpener", () => {

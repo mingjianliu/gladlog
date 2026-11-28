@@ -17,6 +17,7 @@ import {
   attemptSpanOutsideForm,
   extractKillAttempts,
   formatKillAttemptsForContext,
+  type IKillAttemptAttribution,
   KILL_ATTEMPT_IMMUNITY_ALREADY_UP_NAME,
   KILL_ATTEMPTS_ALREADY_UP_LEGEND,
   KILL_ATTEMPTS_END_UNSEEN_LEGEND,
@@ -1897,6 +1898,37 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in",
     );
     expect(actedText).toContain(KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND);
+    // User ruling 2026-11-28 (option 2): the causes below the immunity are
+    // listed after the clause, as beside a trinket — not hidden as a forced
+    // immunity hides them; `not enough damage` is not added
+    expect(actedText).not.toMatch(/FAILED: Vanish[^\n|]*not enough damage/);
+    const withCauses = (extra: Partial<IKillAttemptAttribution>) =>
+      formatKillAttemptsForContext([
+        { ...acted, attribution: { ...acted.attribution!, ...extra } },
+      ]).join("\n");
+    expect(
+      withCauses({
+        defensivePopped: ["Crimson Vial"],
+        defensivePoppedAtS: [13],
+      }),
+    ).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in; popped Crimson Vial",
+    );
+    expect(
+      withCauses({
+        externalReceived: ["Guardian Spirit"],
+        externalReceivedAtS: [13],
+      }),
+    ).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in; saved by external (Guardian Spirit)",
+    );
+    expect(withCauses({ outhealed: true })).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in; healed through",
+    );
+    // …while a forced full immunity beside it still stands alone
+    expect(withCauses({ immunityBaited: true, outhealed: true })).toContain(
+      "FAILED: forced a full immunity (a win — re-open after it drops); Vanish (0:12) ended by the target's own action 1.3 s in\n",
+    );
     expect(vanishPress(false).attribution?.stealthSelfEnded).toBeUndefined();
     expect(
       formatKillAttemptsForContext([vanishPress(false)]).join("\n"),

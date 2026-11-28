@@ -214,7 +214,9 @@ export interface IKillAttemptAttribution {
    * immunities that would have stood here as the full immunity but whose
    * unseen end was the target's own action (`untargetableEndS`) — each
    * rendered `stealthSelfEndedClause` in the immunity's place, with its
-   * precedence. Absent when there is none. */
+   * precedence; the causes below the immunity are listed after it (user
+   * ruling 2026-11-28, option 2), not hidden as a forced immunity hides
+   * them. Absent when there is none. */
   stealthSelfEnded?: IStealthSelfEnded[];
   defensivePopped: string[];
   /** round seconds of each `defensivePopped` entry's aura start (parallel array) */
@@ -1891,6 +1893,27 @@ export const STEALTH_SELF_ENDED_WORDS = "ended by the target's own action";
 export const KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND =
   "`S (m:ss) ended by the target's own action N.N s in` = a stealth-kind immunity on the target (Vanish, Mass Invisibility, Burrow, Phase Shift) whose end the log never showed and that the target's own press, cast bar or hit ended N.N s after it went up at m:ss, before its official length ran out; it stands where a full immunity would, and is not counted as `forced a full immunity`.";
 
+/** `primary`'s order below the immunity: the first of the target's own
+ * defensive, an external, a self-save, healing, else `"pressure"`. One
+ * function for `attributeFailure`'s `primary` and for the causes
+ * `failureText` lists after a `stealthSelfEndedClause` (T325 option 2). */
+function causeAfterImmunity(
+  attr: Pick<
+    IKillAttemptAttribution,
+    "defensivePopped" | "externalReceived" | "selfSaved" | "outhealed"
+  >,
+): IKillAttemptAttribution["primary"] {
+  return attr.defensivePopped.length > 0
+    ? "defensive"
+    : attr.externalReceived.length > 0
+      ? "external"
+      : attr.selfSaved.length > 0
+        ? "self-saved"
+        : attr.outhealed
+          ? "outhealed"
+          : "pressure";
+}
+
 /** Short English cause for prompt/facts rendering. immunity-baited is worded
  * as a win per the user ruling — never a reproach. */
 function failureText(
@@ -1970,8 +1993,28 @@ function failureText(
       ]
         .filter(Boolean)
         .join("; ");
-    case "immunity-baited":
-      return immunitySlot();
+    case "immunity-baited": {
+      // A forced full immunity stands alone: what came after it did not
+      // decide the attempt. A stealth-kind immunity the target's own action
+      // ended (T325, user ruling 2026-11-28 option 2) takes the same slot,
+      // and the causes below it are listed after it, as beside a trinket —
+      // `not enough damage` is not: the clause already says why.
+      if (attr.immunityBaited || !attr.stealthSelfEnded?.length)
+        return immunitySlot();
+      const after = causeAfterImmunity(attr);
+      return [
+        immunitySlot(),
+        after === "pressure"
+          ? ""
+          : failureText(
+              { ...attr, primary: after },
+              spanFromSeconds,
+              alreadyUp,
+            ),
+      ]
+        .filter(Boolean)
+        .join("; ");
+    }
     case "defensive":
     case "external":
     case "self-saved": {
@@ -1989,8 +2032,13 @@ function failureText(
         spanFromSeconds,
         externalUp,
         // One spell the target also put on itself (two Barkskins are one
-        // name) is not named a second time as the external beside it.
-        attr.defensivePopped,
+        // name) is not named a second time as the external beside it — nor
+        // the stealth-kind immunity a line names before it (T325, as
+        // `besideBreak`).
+        [
+          ...attr.defensivePopped,
+          ...(attr.stealthSelfEnded ?? []).map((x) => x.name),
+        ],
       );
       // The target's own defensive outside the wall table is worded
       // `popped X`, as a wall is (user ruling 2026-10-11): the log shows the
@@ -3107,15 +3155,12 @@ function attributeFailure(
       ? "broke-out"
       : immunityBaited || stealthSelfEnded.length > 0
         ? "immunity-baited"
-        : defensivePopped.length > 0
-          ? "defensive"
-          : externalReceived.length > 0
-            ? "external"
-            : selfSaved.length > 0
-              ? "self-saved"
-              : outhealed
-                ? "outhealed"
-                : "pressure";
+        : causeAfterImmunity({
+            defensivePopped,
+            externalReceived,
+            selfSaved,
+            outhealed,
+          });
 
   return {
     trinketed,

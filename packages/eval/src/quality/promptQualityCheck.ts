@@ -5000,9 +5000,11 @@ const ENEMY_DEF_LEGEND = /^\s*\[ENEMY DEF\] = /;
  * a trinket or a break (`target trinketed out; [forced a full immunity …; ]
  * saved by external (B)`): that lead is skipped and the save clause read —
  * and so is each `S (m:ss) ended by the target's own action N.N s in` in the
- * immunity's place (pipeline T325, user-approved wording 2026-11-28). */
+ * immunity's place (pipeline T325, user-approved wording 2026-11-28), which
+ * also leads a cause on its own (`Vanish (m:ss) ended by …; popped A`, user
+ * ruling 2026-11-28 option 2). */
 const KILL_ATTEMPT_DEFENSIVE = new RegExp(
-  String.raw`^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S+) — .*\| FAILED: (?:(?:target trinketed out|broke out \([^()|]+\)); (?:(?:forced a full immunity|[A-Z][^;|()]*\(\d+:\d\d\) ${STEALTH_SELF_ENDED_WORDS})[^;|]*; )*)?((?:popped |saved by external \(|self-saved \()[^|]+?)(?: \| ${KILL_ATTEMPT_OWN_CONTROL_LEAD}[^|]+)?\s*$`,
+  String.raw`^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S+) — .*\| FAILED: (?:(?:target trinketed out|broke out \([^()|]+\)); )?(?:(?:forced a full immunity|[A-Z][^;|()]*\(\d+:\d\d\) ${STEALTH_SELF_ENDED_WORDS})[^;|]*; )*((?:popped |saved by external \(|self-saved \()[^|]+?)(?: \| ${KILL_ATTEMPT_OWN_CONTROL_LEAD}[^|]+)?\s*$`,
 );
 const KILL_ATTEMPT_SAVE_CLAUSE =
   /^(?:popped ([^()]+?)|saved by external \(([^()]+)\)|self-saved \(([^()]+)\))$/;
