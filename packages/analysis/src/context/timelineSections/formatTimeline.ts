@@ -18,6 +18,7 @@ import {
 } from "../../utils/cooldowns";
 import { PURGE_PRESS_REMOVALS_TEXT } from "../../utils/dispelAnalysis";
 import {
+  CHEAT_DEATH_PROC_NAMES,
   ENEMY_DEF_DEFLECTS_WORDS,
   ENEMY_DEF_END_NOT_LOGGED,
   ENEMY_DEF_ENDED_BY_HIT,
@@ -518,8 +519,8 @@ export function formatTimeline(
       : []),
     "    `(absorb Nk, Ts)` = a shield, not an immunity — the unit can still be hit; Nk = what it absorbed while up (no",
     "    figure = the log shows none; a bare `(absorb)` states the mechanism only). `(heal proc)` = Nature's Guardian",
-    "    healed its owner; `(cheat-death proc)` = Cheat Death / Cauterize refused a killing blow — passives nobody pressed,",
-    "    and the unit can still be hit. KILL ATTEMPTS counts an `immune` line as a forced immunity (an `immune to …` one only against a go in its schools), names the three procs",
+    `    healed its owner; \`(cheat-death proc)\` = a talent (${CHEAT_DEATH_PROC_NAMES.join(" / ")}) refused a killing blow — passives nobody pressed,`,
+    "    and the unit can still be hit. KILL ATTEMPTS counts an `immune` line as a forced immunity (an `immune to …` one only against a go in its schools), names the procs",
     "    `self-saved (X)` and words a unit's own press of anything else here `popped X`.",
     "    An aura that ended before its full duration says why when the log does: `— dispelled by X's Spell` /",
     "    `— stolen by …`, `— ended at death` / `— its target died`, `— used up, absorbed Nk` / `— used up` (an absorb eaten through);",
@@ -742,7 +743,7 @@ export function formatTimeline(
     ...(drClashEntries.length > 0 ? DR_CLASH_LEGEND : []),
     ...(procLinesEmitted
       ? [
-          `[PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; \`(no press)\` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. \`(with X)\` = it went out together with that player's press of X (within ${PROC_TRIGGER_LEAD_MS} ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. \`(cheat-death proc)\` = Cauterize / Cheat Death refused a killing blow on that player — a passive, not a press, and they could still be hit.`,
+          `[PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; \`(no press)\` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. \`(with X)\` = it went out together with that player's press of X (within ${PROC_TRIGGER_LEAD_MS} ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. \`(cheat-death proc)\` = a talent (${CHEAT_DEATH_PROC_NAMES.join(" / ")}) refused a killing blow on that player — a passive, not a press, and they could still be hit.`,
         ]
       : []),
     "",

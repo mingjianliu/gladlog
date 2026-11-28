@@ -12,7 +12,7 @@
  *    Purgatory 114556, Last Resort 209258, Defy Fate 404195, Kill or Be
  *    Killed 1265361; not Spirit of Redemption 20711, whose absorb is the
  *    death into the on-death form), inside the round, one per unit and
- *    talent per `PROC_ROWS_ONE_MS`. Checked against the rendered timeline:
+ *    talent per `PROC_ROWS_SPAN_MS` from the proc's first row. Checked against the rendered timeline:
  *    a `<talent's name> (cheat-death proc)` line of that unit — `[YOU] [PROC]` for
  *    the owner, `[TEAM] [PROC] <pid>` for a teammate, `[ENEMY DEF] <pid>` for
  *    an enemy — in the absorb's second or the one beside it. A violation
@@ -48,8 +48,13 @@ export const CHEAT_DEATH_TALENT_IDS: ReadonlySet<string> = new Set(
     .map((r) => r.spellId),
 );
 
-/** one proc's absorb rows (a hit split over rows) stand this close */
-const PROC_ROWS_ONE_MS = 1000;
+/** one proc's absorb rows lie within this span of its first: a hit split
+ * over rows, and every later hit the talent eats in its survival window
+ * (Kill or Be Killed's 8 s, 1265600; Purgatory's 3 s, 116888) — codex
+ * 85-tk-L4-T320-1 #3 (13dfa29f r1: one proc at 1:39.876, absorbs to
+ * 1:47.083, read as three). Two procs of one talent cannot stand this close:
+ * each one's lockout is minutes (Perdition 240 s, 1265598 300 s). */
+const PROC_ROWS_SPAN_MS = 10_000;
 
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -65,11 +70,11 @@ export function run(ctx: IRoundCtx): void {
       }))
       .filter((a) => a.ms >= ctx.start && a.ms <= ctx.roundEndAt)
       .sort((a, b) => a.ms - b.ms);
-    const last = new Map<string, number>();
+    const first = new Map<string, number>();
     for (const r of rows) {
-      const prev = last.get(r.id);
-      last.set(r.id, r.ms);
-      if (prev !== undefined && r.ms - prev <= PROC_ROWS_ONE_MS) continue;
+      const prev = first.get(r.id);
+      if (prev !== undefined && r.ms - prev <= PROC_ROWS_SPAN_MS) continue;
+      first.set(r.id, r.ms);
       const pid = ctx.pidOf(u.name);
       if (pid === undefined) continue;
       const side =

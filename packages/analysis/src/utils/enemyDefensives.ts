@@ -755,6 +755,17 @@ export const ENEMY_PROC_SAVE_NAMES: ReadonlySet<string> = new Set(
   Object.values(ENEMY_PROC_SAVES).map((p) => p.name),
 );
 
+/** the talents a `(cheat-death proc)` line can name, sorted — read off the
+ * table so the legends name every one (codex 85-tk-L4-T320-1 #6: they said
+ * "Cheat Death / Cauterize" beside a Purgatory line) */
+export const CHEAT_DEATH_PROC_NAMES: readonly string[] = [
+  ...new Set(
+    Object.values(ENEMY_PROC_SAVES)
+      .filter((p) => p.effect === "cheat-death proc")
+      .map((p) => p.name),
+  ),
+].sort();
+
 /** One effect save of a unit (`effectSaves`). */
 export interface IEffectSave {
   /** seconds from match start: the aura's start, or the heal's instant */

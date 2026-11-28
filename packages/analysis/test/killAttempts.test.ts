@@ -2599,7 +2599,9 @@ describe("FAILED cause: own save + external in one attempt (B16b)", () => {
       "Cauterize",
       "Cheat Death",
       "Defy Fate",
+      "Kill or Be Killed",
       "Nature's Guardian",
+      "Purgatory",
     ]);
     // beside an external it is named after it, as before
     expect(
