@@ -36,12 +36,8 @@ import {
   targetDropInstantsMs,
 } from "./castStopEvidence";
 import { TARGETED_CC_DODGE_SPELLS } from "./ccTrinketAnalysis";
-import {
-  isPetCommandKickId,
-  kickCastSpellId,
-  LANDED_PAIR_MS,
-} from "./enemyInterrupts";
-import { PET_COMMAND_MS } from "./petCommands";
+import { kickCastSpellId, LANDED_PAIR_MS } from "./enemyInterrupts";
+import { PET_COMMAND_MS, petCommands } from "./petCommands";
 import type { RawStreams } from "./rawStreams";
 import { firstDeathMs } from "./unitDeath";
 
@@ -262,18 +258,20 @@ type KickCastRow = ICombatUnit["spellCastEvents"][number];
  *    counted once, and `petExecMsOf` holds the instant the pet carried it
  *    out (codex 20-F17-02 #2: the pet's IMMUNE row 476 ms after the command
  *    is that kick's outcome);
- *  - NOT an owner's command no row of the pet carried out
- *    (`isPetCommandKickId`: Command Demon's Spell Lock 119910 — the kick is
- *    the Felhunter's 19647): with no cast, miss or interrupt row of the pet
- *    in the command's window no Spell Lock went out, and the pet's cooldown
+ *  - NOT an owner's command no row of the pet carried out. A command is
+ *    `petCommands`' relation, the one the control and reflect readers use:
+ *    an owner id a pet of theirs logged the same-named spell beside at least
+ *    once this round (Command Demon's Spell Lock 119910 — the kick is the
+ *    Felhunter's 19647; never Grimoire of Sacrifice's 132409, which the
+ *    owner casts with no pet). With no cast or miss row of the pet
+ *    (`carriedOutBy`) and no interrupt of a pet in the command's window, no
+ *    Spell Lock went out, and the pet's cooldown
  *    (`interruptCooldownRemainingMs`, the `[RES]` ledger — both read the
  *    pet's casts) was not spent. Audit 16-6cc00636 D1: the press at
  *    7:44.696 read "[KICK] your Spell Lock … hit nothing", the pet locked
- *    6.9 s later. Held to an owner whose pet cast that kick in the round
- *    (the kit's own evidence for a pet interrupt: observed, never assumed)
- *    — with no pet doing so the row is all the log has and stays.
- *    605 files: 11 of 587 command presses (7 of them 0.5–2 s before the
- *    pet's cast, which is its own row); 12.1.5 captures: 27 of 739.
+ *    6.9 s later. 605 files: 11 of 587 command presses (7 of them 0.5–2 s
+ *    before the pet's cast, which is its own row); 12.1.5 captures: 26 of
+ *    739.
  *  - two cast rows of one kick are one (Skull Bash logs its cast and effect
  *    ids 1 ms apart, `DUPLICATE_KICK_ID_MS`); of a pair the row that names
  *    a target is kept.
@@ -289,33 +287,24 @@ export function kickPressRows(
   const sameKick = (a: string | undefined, b: string | undefined) =>
     kickCastSpellId(a ?? "") === kickCastSpellId(b ?? "");
   const petCastRows = pets.flatMap((u) => u.spellCastEvents.filter(isKickRow));
-  // every row of a pet that says it acted on a command: its cast, the miss
-  // row of its kick (logged with no cast row for some refusals), its
-  // interrupt
-  const petOutcomeMs = (spellId: string | undefined): number[] => [
-    ...petCastRows
-      .filter((e) => sameKick(e.spellId, spellId))
-      .map((e) => e.logLine.timestamp),
-    ...pets.flatMap((u) =>
-      (u.missesOut ?? [])
-        .filter((m) => sameKick(m.spellId, spellId))
-        .map((m) => m.timestamp),
-    ),
-    ...pets.flatMap((u) =>
-      (u.actionOut ?? [])
-        .filter(
-          (a) =>
-            a.logLine.event === LogEvent.SPELL_INTERRUPT &&
-            sameKick(a.spellId, spellId),
-        )
-        .map((a) => a.logLine.timestamp),
-    ),
-  ];
+  // a pet's interrupt beside the command is that command carried out, cast
+  // row or none (one press of 739 on the 12.1.5 captures)
+  const petInterruptMs = pets.flatMap((u) =>
+    (u.actionOut ?? [])
+      .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
+      .map((a) => a.logLine.timestamp),
+  );
+  // the one command relation (`petCommands`): an owner id a pet logged the
+  // same-named spell beside at least once this round is a command, every
+  // row of it
+  const commands = petCommands(player, { units: allUnits });
   const ownKickRows = player.spellCastEvents.filter(isKickRow).filter((o) => {
-    if (!isPetCommandKickId(o.spellId ?? "")) return true;
-    if (!petCastRows.some((e) => sameKick(e.spellId, o.spellId))) return true;
-    return petOutcomeMs(o.spellId).some(
-      (ms) => Math.abs(ms - o.logLine.timestamp) <= PET_COMMAND_MS,
+    const ms = o.logLine.timestamp;
+    if (!commands.isCommandRow(o.spellId ?? "", ms)) return true;
+    const name = getEnglishSpellName(o.spellId ?? "", o.spellName ?? "");
+    return (
+      commands.carriedOutBy(ms, name) !== undefined ||
+      petInterruptMs.some((t) => Math.abs(t - ms) <= PET_COMMAND_MS)
     );
   });
   const petExecMsOf = new Map<KickCastRow, number>();

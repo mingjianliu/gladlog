@@ -103,18 +103,6 @@ export function kickCastSpellId(eventSpellId: string): string {
   return twins.length === 1 ? twins[0]![0] : eventSpellId;
 }
 
-/**
- * Whether a kick id is an owner's COMMAND to a pet: an effect-only kit row
- * whose one castable twin (`kickCastSpellId`) lives on a pet's skill line
- * (Command Demon's Spell Lock 119910 / 132409 → the Felhunter's 19647). The
- * owner's row of such an id is the order; the kick, its cooldown and its
- * outcome are the pet's rows (pipeline T279 — `kickPressRows` reads this).
- */
-export function isPetCommandKickId(spellId: string): boolean {
-  const castId = kickCastSpellId(spellId);
-  return castId !== spellId && KIT[castId]?.pet === true;
-}
-
 /** Exact ms of cooldown left on `spellId` for this unit at `atMs` (0 = ready),
  * from its most recent successful cast (own or pet) and the official
  * cooldown. The one predicate behind both the timeline's whole-second display

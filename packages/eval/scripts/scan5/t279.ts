@@ -4,12 +4,13 @@
  * (`analyzeKickAudit`, the call the `[KICK] your …` lines and the `Kicks:`
  * ledger are rendered from) held against the log's own rows.
  *
- *  - `kickCommandNoPetRow`: an audit entry whose kick id is an owner's
- *    command to a pet (`isPetCommandKickId`: Command Demon's Spell Lock
- *    119910 → the Felhunter's 19647), in a round where a pet of the owner
- *    cast that kick. The pet's rows are read here off the log: its
- *    SPELL_CAST_SUCCESS of the kick, its SPELL_MISSED of it, its
- *    SPELL_INTERRUPT, within `PET_COMMAND_MS` of the entry.
+ *  - `kickCommandNoPetRow`: an audit entry at an owner's command to a pet —
+ *    an owner kick id that, somewhere in the round, has a pet's cast of that
+ *    kick within `PET_COMMAND_MS` of an owner row of the same id (Command
+ *    Demon's Spell Lock 119910 → the Felhunter's 19647). The pet's rows are
+ *    read here off the log: its SPELL_CAST_SUCCESS of the kick, its
+ *    SPELL_MISSED of it, its SPELL_INTERRUPT, within `PET_COMMAND_MS` of the
+ *    entry.
  *    Population (`bump`): every such entry.
  *    Kind `command entry, no row of the pet in its window` — no Spell Lock
  *    went out and the pet's cooldown was not spent, yet the audit counts a
@@ -33,7 +34,6 @@
  *       keeps its reading, GH #225 A5's default).
  */
 import {
-  isPetCommandKickId,
   kickCastSpellId,
   LANDED_PAIR_MS,
 } from "@gladlog/analysis/src/utils/enemyInterrupts";
@@ -64,13 +64,19 @@ export function run(ctx: IRoundCtx): void {
     const kickMs = ctx.start + Math.round(k.atSeconds * 1000);
     const head = `${fmtTime(k.atSeconds)}  [KICK]   your ${k.kickSpellName}`;
     const line = () => ctx.lines.find((l) => l.trimStart().startsWith(head));
-    if (isPetCommandKickId(k.kickSpellId)) {
+    const ownRows = ((owner.spellCastEvents ?? []) as any[]).filter(
+      (e) => ev(e) === SUCCESS && String(e.spellId) === k.kickSpellId,
+    );
+    if (ownRows.length > 0) {
       const petCasts = pets.flatMap((u) =>
         ((u.spellCastEvents ?? []) as any[]).filter(
           (e) => ev(e) === SUCCESS && same(e.spellId, k.kickSpellId),
         ),
       );
-      if (petCasts.length > 0) {
+      const commanded = ownRows.some((o) =>
+        petCasts.some((p) => Math.abs(tsOf(p) - tsOf(o)) <= PET_COMMAND_MS),
+      );
+      if (commanded) {
         ctx.bump(CN);
         const rows = [
           ...petCasts,
