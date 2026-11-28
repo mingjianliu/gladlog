@@ -221,8 +221,8 @@ function owningRunOfEffect(
     logLine: { timestamp: number };
   }>,
   /** how long after the effect the cast's own aura and its cast row may be
-   * written and still be the same instant (`OWN_EFFECT_SAME_PRESS_MS`); the
-   * timeline asks with none — its press pairing reads that instant */
+   * written and still be the same press (`GENERIC_PRESS_AFTER_MS`); the
+   * timeline's fold asks with none — its press pairing reads that instant */
   leadMs = 0,
   /** the effect's own kind: the cast's own-id aura that owns it is of the
    * same kind (codex 85-tk-L4-T255-1c #2, 5443c00c r1: a reflected Execution
@@ -254,21 +254,15 @@ function owningRunOfEffect(
   return undefined;
 }
 
-/** A press's own effect logged this long before the cast's own-id aura of
- * the same press still went up beside it (one instant, either order). 394095
- * before its 385627: 6 of 480 Kingsbane presses on the 605 files and 2 of
- * 165 on the 1215, each by 1 ms. */
-export const OWN_EFFECT_SAME_PRESS_MS = 100;
-
 /**
- * The effects the readers of "is an offensive cooldown active / did one
- * start" leave to their press (pipeline T340) — the ones a ruling says are
- * nothing of their own: Kingsbane's stacking buff 394095 counts the poison
- * applications that raise the 385627 damage and does nothing once that is
- * over (ruling R108, user 2026-11-22). NOT every effect the timeline folds
- * into its press: Bestial Wrath's 1285912 carries a damage modifier of its
- * own and outlives 19574 by 2 s (b81efd46 r1: 19574 off 100.570 s, 1285912
- * off 102.579 s — codex 85-tk-L4-T340-1 #1), and stays an offensive aura.
+ * The effects the `[friendly offensive CD active]` tag leaves to their press
+ * (pipeline T340) — the ones a ruling says are nothing of their own:
+ * Kingsbane's stacking buff 394095 counts the poison applications that raise
+ * the 385627 damage and does nothing once that is over (ruling R108, user
+ * 2026-11-22). NOT every effect the timeline folds into its press: Bestial
+ * Wrath's 1285912 carries a damage modifier of its own and outlives 19574 by
+ * 2 s (b81efd46 r1: 19574 off 100.570 s, 1285912 off 102.579 s — codex
+ * 85-tk-L4-T340-1 #1), and stays an offensive aura.
  */
 export const PRESS_OWNED_INERT_EFFECT_AURA_IDS: ReadonlySet<string> = new Set([
   "394095",
@@ -509,10 +503,10 @@ export interface IAuraOccurrenceResult {
   /**
    * Every life of an inert own effect (`PRESS_OWNED_INERT_EFFECT_AURA_IDS`)
    * that belongs to a press whose own-id aura was running when it went up
-   * (or went up beside it, `OWN_EFFECT_SAME_PRESS_MS`) — the one ownership
-   * the readers use (pipeline T340): those that ask whether an offensive
-   * cooldown is active or started (`hasOffensiveSpellActive`, the pre-wall
-   * check) leave its rows to the press and read the press's own life.
+   * (or went up with it, inside the timeline's own press pairing) — the
+   * ownership the `[friendly offensive CD active]` tag reads (pipeline
+   * T340, `TAG_OFFENSIVE_READING`): it leaves the life's rows to the press
+   * and reads the press's own life.
    */
   ownedEffectLives: Array<{
     cooldownId: string;
@@ -822,14 +816,17 @@ export function auraOffensiveOccurrences(
       );
       // the one ownership the readers take (T340): this life is a press's
       // own effect, that press's own-id aura running — or written within
-      // `OWN_EFFECT_SAME_PRESS_MS` after it
+      // the timeline's own press pairing after it
       const lifeOwner = PRESS_OWNED_INERT_EFFECT_AURA_IDS.has(iv.spellId)
         ? owningRunOfEffect(
             iv.spellId,
             startMs,
             ownRuns,
             successes,
-            OWN_EFFECT_SAME_PRESS_MS,
+            // the timeline's own press pairing just above (`pressed`): the
+            // cast row and the cast's own aura up to this long after the
+            // effect are the same press (codex 85-tk-L4-T340-2 #6)
+            GENERIC_PRESS_AFTER_MS,
             auraTypeOf(iv.spellId, startMs),
           )
         : undefined;
@@ -1288,10 +1285,10 @@ function occurrenceBoundsOf(
 
 const NO_OWNED_LIVES: IAuraOccurrenceResult["ownedEffectLives"] = [];
 /**
- * The lives of a press's own effect that belong to that press, on `unit`
+ * The lives of an inert own effect that belong to a press, on `unit`
  * (`IAuraOccurrenceResult.ownedEffectLives`) — read over the same bounds as
- * `auraOffensiveActiveAt`. One source for the timeline and for every reader
- * that asks whether an offensive cooldown is active or started (T340).
+ * `auraOffensiveActiveAt`. One source for the timeline and for the tag
+ * (T340).
  */
 export function ownedEffectLivesOf(
   unit: ICombatUnit,

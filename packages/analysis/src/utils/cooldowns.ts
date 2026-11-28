@@ -162,6 +162,7 @@ import {
   castRowActivationMs,
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
+  type IAuraOccurrenceResult,
   ownedEffectLifeOfRow,
   ownedEffectLivesOf,
 } from "./offensiveAuraOccurrences";
@@ -9644,6 +9645,11 @@ export function offensiveSummonActiveAt(
  * window test, so a buff with no cooldown is no cooldown (fact7 D11: Archangel,
  * a healing buff), and a summon counts for its run.
  */
+/** How the `[friendly offensive CD active]` tag reads an offensive cooldown
+ * (pipeline T340): an inert own effect belongs to its press. One constant
+ * for the tag and for the scans that re-ask its reader per aura. */
+export const TAG_OFFENSIVE_READING = { ownedEffectsToPress: true } as const;
+
 export function friendlyOffensiveCdActiveAt(
   friends: readonly ICombatUnit[],
   enemies: readonly ICombatUnit[],
@@ -9667,6 +9673,7 @@ export function friendlyOffensiveCdActiveAt(
             isEnemyCdWindowSpell(id, spec) &&
             !isHealerHeldOffensive(id, f.spec),
           round,
+          TAG_OFFENSIVE_READING,
         ) || offensiveSummonActiveAt(f, timestampMs),
     ) ||
     enemies.some((e) =>
@@ -9676,6 +9683,7 @@ export function friendlyOffensiveCdActiveAt(
         friendlyIds,
         isEnemyCdWindowSpell,
         round,
+        TAG_OFFENSIVE_READING,
       ),
     )
   );
@@ -9778,6 +9786,8 @@ export function hasOffensiveSpellActive(
   /** the round, when the caller has it (GH #119: the aura-evidenced effects
    * are read over the same bounds the enemy-CD timeline uses) */
   combat?: { startTime: number; endTime: number },
+  /** `TAG_OFFENSIVE_READING` for the `[friendly offensive CD active]` tag */
+  reading?: { ownedEffectsToPress?: boolean },
 ): boolean {
   // GH #119: the aura-evidenced offensive effects (Havoc Metamorphosis,
   // Doom Winds) are answered from the SAME occurrence intervals the enemy-CD
@@ -9814,13 +9824,24 @@ export function hasOffensiveSpellActive(
   const cdOfRun = new Map<string, string>();
   /** runKey → does the question's source / type / spell filter admit it */
   const admitted = new Map<string, boolean>();
-  // T340 (ruling R108): an inert own effect is its press's, never a span of
-  // its own — Kingsbane's stacks 394095 running on after the 385627 aura
-  // ended keep nothing up. Which lives those are is the timeline's own
-  // answer (`ownedEffectLivesOf`: the lives the interval builder pairs,
-  // T308's run-on included, over the same bounds as the occurrence path
-  // above), not a pairing of this reader's.
-  const ownedLives = ownedEffectLivesOf(unit, combat);
+  // T340 (ruling R108), for the `[friendly offensive CD active]` tag alone
+  // (`TAG_OFFENSIVE_READING`): an inert own effect is its press's, never a
+  // span of its own — Kingsbane's stacks 394095 running on after the 385627
+  // aura ended keep the tag up no longer. Which lives those are is the
+  // timeline's own answer (`ownedEffectLivesOf`: the lives the interval
+  // builder pairs, T308's run-on included, over the same bounds as the
+  // occurrence path above), not a pairing of this reader's.
+  // Every other reader — the panic check, `threatActiveAt`, the under-fire
+  // check — keeps the stack as an offensive aura of its own (user ruling
+  // 2026-11-28, option B: on 2,568 Kingsbane presses the ownership turned
+  // four real defensives into panic presses, none of them one — 18e3feae r4
+  // 0:57, a Divine Shield that broke Polymorph and took a Glacial Spike; the
+  // stack was covering what the panic check does not read, a burst on a
+  // teammate and a hit the defensive stopped).
+  const ownedLives: IAuraOccurrenceResult["ownedEffectLives"] =
+    reading?.ownedEffectsToPress === true
+      ? ownedEffectLivesOf(unit, combat)
+      : [];
   // …and the press they belong to is up from its press to the end of its
   // own-id life, whatever rows of that life the log has: with the stack's
   // rows left out, a press whose own APPLIED was lost (or written 50 ms
@@ -10109,23 +10130,12 @@ function offensiveThreatStartedAfter(
   enemyIds: Set<string>,
   castMs: number,
   windowMs: number,
-  /** the round, when the caller has it (the occurrence reader's bounds) */
-  round?: { startTime: number; endTime: number },
 ): boolean {
   const windowEnd = castMs + windowMs;
 
   for (const enemy of enemies) {
     for (const aura of enemy.auraEvents) {
       if (aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
-      // a press's own effect is its press's (T340, `ownedEffectLivesOf`):
-      // the life's first row stands for that press, at the press's instant
-      // (sol 80-WSL-BW57-10 #2: Kingsbane cast 30.970 s, 394095 at 30.980 s,
-      // the own-id aura at 31.030 s, past a window that ended at 31 s), and
-      // a row that lists the life again starts nothing (73296efc r4: 394095
-      // listed again at 36.7 s, after 385627 ended at 36.2 s)
-      const owned = ownedEffectLifeOfRow(enemy, aura, round);
-      if (owned !== undefined && aura.timestamp !== owned.startMs) continue;
-      const atMs = owned?.pressMs ?? aura.timestamp;
       if (
         !aura.spellId ||
         offensiveCdOfAura(
@@ -10142,7 +10152,7 @@ function offensiveThreatStartedAfter(
       // `hasOffensiveSpellActive` applies to the same question (codex
       // 20-F16-01 #1)
       if (aura.auraType === "DEBUFF") continue;
-      if (atMs > castMs && atMs <= windowEnd) return true;
+      if (aura.timestamp > castMs && aura.timestamp <= windowEnd) return true;
     }
   }
 
@@ -10368,7 +10378,6 @@ export function panicPressVerdicts(
             enemyIds,
             castMs,
             Math.min(ENEMY_BURST_POST_CAST_WINDOW_MS, threatUntilMs - castMs),
-            round,
           ));
       if ((recipients.length ? recipients : [undefined]).some(threatened))
         continue;

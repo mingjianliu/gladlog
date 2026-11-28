@@ -35,7 +35,7 @@
  *    ended (`ownedEffectLivesOf`, the timeline's lives). Counted: every
  *    tagged line.
  *  - `ownedEffectLife` (an inventory, not a defect count; every player,
- *    once per round): the lives the readers leave to a press
+ *    once per round): the lives the tag leaves to a press
  *    (`ownedEffectLivesOf` on the timeline's bounds — the producer's own
  *    selection), by cooldown and aura id; the kind says whether the life
  *    outlived its press's own life by over a second (`runs past the press`

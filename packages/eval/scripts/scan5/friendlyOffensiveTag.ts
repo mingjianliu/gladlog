@@ -38,6 +38,7 @@ import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffect
 import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   hasOffensiveSpellActive,
+  TAG_OFFENSIVE_READING,
   isEnemyCdWindowSpell,
   offensiveCdOfAura,
   offensiveSummonActiveAt,
@@ -110,6 +111,7 @@ function offensiveAurasUp(
           (s: string) =>
             talentCasts.includes(s) && isEnemyCdWindowSpell(s, unit.spec),
           round,
+          TAG_OFFENSIVE_READING,
         )
       )
         up.delete(key);
@@ -143,7 +145,16 @@ function offensiveAurasUp(
       ? (s: string, sSpec?: unknown) =>
           ids.has(s) && isEnemyCdWindowSpell(s, sSpec)
       : (s: string) => ids.has(s);
-    if (!hasOffensiveSpellActive(unit, ms, new Set([src]), asked, round))
+    if (
+      !hasOffensiveSpellActive(
+        unit,
+        ms,
+        new Set([src]),
+        asked,
+        round,
+        TAG_OFFENSIVE_READING,
+      )
+    )
       up.delete(key);
   }
   // an aura whose cast is logged apart (Arcane Surge 365362, Ascendance

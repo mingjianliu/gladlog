@@ -1,17 +1,19 @@
 /**
  * Pipeline T340: one life source for the ownership of a press's own effect.
  * The timeline's lives (`auraOffensiveOccurrences`: the interval builder's
- * pairing over every source's rows, T308's run-on) say which applications
- * of an effect under another id are a press's own (`ownedEffectLives`), and
- * every reader that asks whether an offensive cooldown is active or started
- * — the pre-wall panic check, `[friendly offensive CD active]`,
- * `threatActiveAt`, the under-fire check, through `hasOffensiveSpellActive`
- * — leaves those rows to the press (ruling R108: Kingsbane's stacks 394095
- * never stretch the 385627 press).
+ * pairing, T308's run-on) say which applications of an inert own effect are
+ * a press's own (`ownedEffectLives`; ruling R108: Kingsbane's stacks 394095
+ * never stretch the 385627 press), and the `[friendly offensive CD active]`
+ * tag (`friendlyOffensiveCdActiveAt`, `TAG_OFFENSIVE_READING`) leaves those
+ * rows to the press.
+ *
+ * Only the tag (user ruling 2026-11-28, option B): the panic check,
+ * `threatActiveAt` and the under-fire check keep the stack as an offensive
+ * aura of its own — on real logs the ownership made panic presses of four
+ * defensives that were none.
  *
  * The shapes are sol's from 80-WSL-BW57-8 #1, -9 #1 #2, -10 #1 #2 and
- * -11 #1 #2. No panic press that the tree before T255 did not give
- * (e2ff2b94a: none on any of them).
+ * -11 #1 #2, and codex 85-tk-L4-T340-1 / -2's.
  */
 import {
   CombatUnitReaction,
@@ -24,6 +26,7 @@ import { ensureAnalysisData } from "../src/data/ensure";
 import {
   detectPanicDefensives,
   friendlyOffensiveCdActiveAt,
+  hasOffensiveSpellActive,
 } from "../src/utils/cooldowns";
 import { auraOffensiveOccurrences } from "../src/utils/offensiveAuraOccurrences";
 import {
@@ -346,5 +349,40 @@ describe("only an inert effect is left to its press (codex 85-tk-L4-T340-1 #1)",
         { startTime: T0, endTime: at(120), units: { hunter } } as never,
       );
     expect([up(90), up(101.575), up(103)]).toEqual([true, true, false]);
+  });
+});
+
+describe("only the tag leaves the stack to its press; the panic check and the threat readers keep it (option B)", () => {
+  it("BW57-9 #1 with the run-on tick: the tag is off at 31 s, the threat reading is up, Divine Shield at 32 s is no panic press", () => {
+    expect(tagAt(31, s9n1, [10], 28)).toBe(false);
+    const rogue = rogueOf(s9n1, [10], true, 28);
+    expect(
+      hasOffensiveSpellActive(rogue as never, at(31), null, undefined, {
+        startTime: T0,
+        endTime: at(120),
+        units: { rogue },
+      } as never),
+    ).toBe(true);
+    expect(panics(32, s9n1, [10], 28)).toEqual([]);
+  });
+  it("73296efc r4's rows: a defensive 0.3 s after the press ended, the stack still up, is no panic press", () => {
+    expect(panics(36.5, withinLife, [25])).toEqual([]);
+    expect(tagAt(36.5, withinLife, [25])).toBe(false);
+  });
+  it("codex -2 #2 / #3: the cast row after the stack; a stack that opens on a DOSE row — no panic press", () => {
+    const lateCast = [
+      A(ON, "394095", 30.98),
+      A(ON, "385627", 31.03),
+      A(OFF, "385627", 45.03),
+      A(OFF, "394095", 45.5),
+    ];
+    expect(panics(29, lateCast, [31.02])).toEqual([]);
+    const doseFirst = [
+      A(LogEvent.SPELL_AURA_APPLIED_DOSE, "394095", 10.7),
+      A(ON, "394095", 11),
+      A(OFF, "385627", 24),
+      A(OFF, "394095", 25),
+    ];
+    expect(panics(9.1, doseFirst, [10])).toEqual([]);
   });
 });

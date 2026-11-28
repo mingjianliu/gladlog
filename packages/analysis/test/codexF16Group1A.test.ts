@@ -305,16 +305,18 @@ describe("A4 — killWindowAcquittal keeps the press-only qualification beside a
   });
 });
 
-// codex 85-tk-L4-T255-1d #4 (73296efc r4 timings): a press's own effect the
-// active reader leaves to the cast's own-id aura starts no burst — the log
-// re-listing Kingsbane's 394095 after 385627 ended does not excuse a Barkskin
-describe("T255: a shadowed re-listing of a press's own effect is no burst starting", () => {
+// 73296efc r4 timings. The panic check reads every 394095 application as an
+// offensive aura and start of its own (user ruling 2026-11-28, T340 option
+// B: only the `[friendly offensive CD active]` tag leaves the stack to its
+// press) — the log listing Kingsbane's stack again after 385627 ended
+// excuses the Barkskin.
+describe("an own effect listed again is an offensive start for the pre-wall check", () => {
   const BARKSKIN = "22812";
   const own = (event: LogEvent, spellId: string, s: number) => ({
     ...makeAuraEvent(event, spellId, at(s), "enemy-1", "enemy-1", "BUFF"),
     auraType: "BUFF" as const,
   });
-  it("Barkskin 0.3 s after Kingsbane ended stays a panic press", () => {
+  it("Barkskin 0.3 s after Kingsbane ended, 0.2 s before the stack is listed again: no panic press", () => {
     const druid = makeUnit("druid-1", {
       name: "Druid",
       spec: CombatUnitSpec.Druid_Balance,
@@ -341,16 +343,14 @@ describe("T255: a shadowed re-listing of a press's own effect is no burst starti
       startTime: T0,
       endTime: at(120),
     });
-    expect(result.map((r) => r.spellId)).toEqual([BARKSKIN]);
+    expect(result.map((r) => r.spellId)).toEqual([]);
   });
 });
 
 // An effect on ANOTHER unit — Execution Sentence's 1260251 listed again on
-// the druid after the 343527 debuff ended. The one life source (T340,
-// `ownedEffectLivesOf`) holds a caster's own auras on itself; a debuff on a
-// target has no life there, so the pre-wall check reads the row as a start,
-// as before T255.
-describe("an own effect listed again on the defensive's target is an offensive start (no life source for it)", () => {
+// the druid after the 343527 debuff ended: a start for the pre-wall check,
+// the same reading
+describe("an own effect listed again on the defensive's target is an offensive start", () => {
   const BARKSKIN = "22812";
   const onDruid = (event: LogEvent, spellId: string, s: number) => ({
     ...makeAuraEvent(event, spellId, at(s), "enemy-1", "druid-1", "DEBUFF"),
