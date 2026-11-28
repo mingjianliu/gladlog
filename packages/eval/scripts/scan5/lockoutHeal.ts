@@ -10,9 +10,9 @@
  * span of a spell whose name is on one of the healer's heal or absorb rows.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
-import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
 
 export const CHECKS = ["lockoutWhileHealing"] as const;
 

@@ -33,6 +33,8 @@
  * Only pairs the OWNER took part in (cast A or B, or is the target) are
  * returned — the card is owner-anchored like every other context line.
  */
+import type { IAbsorbEvent } from "@gladlog/parser-compat";
+
 import { isNotMajorDefensive } from "../data/abilityProfile";
 import { castKeyOfAura } from "../data/castEffectAuras";
 import {
@@ -277,7 +279,7 @@ export function stackedDefensivePairs(
         const dmgBetween = (a: number, b: number) =>
           sumIncomingPressure(target, a, b, sides);
         const absorbedBetween = (a: number, b: number) =>
-          ((target.absorbsIn ?? []) as any[])
+          ((target.absorbsIn ?? []) as IAbsorbEvent[])
             .filter(
               (e) =>
                 e.timestamp >= a &&
@@ -289,7 +291,7 @@ export function stackedDefensivePairs(
             .reduce((n, e) => n + (e.absorbedAmount ?? 0), 0);
         const absorbed = absorbedBetween(fromMs, toMs);
         const rowOnlyHeldBetween = (a: number, z: number) =>
-          ((target.absorbsIn ?? []) as any[])
+          ((target.absorbsIn ?? []) as IAbsorbEvent[])
             .filter(
               (e) =>
                 e.timestamp >= a &&
