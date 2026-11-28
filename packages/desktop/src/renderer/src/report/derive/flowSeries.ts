@@ -1,3 +1,5 @@
+import { buildAbsorbsByVictim } from "@gladlog/parser-compat";
+
 import {
   type Language,
   type MessageKey,
@@ -76,6 +78,28 @@ const arr = <T>(v: T[] | undefined): T[] => v ?? [];
 
 /** Pets are attributed to their owner — the same rule the leaderboard uses, so
  * both consumers agree on whose damage a warlock's felhunter is. */
+/** The absorbs that protected each unit, by victim — parser-compat's own
+ * grouping (`buildAbsorbsByVictim`, the analysis side's `absorbsIn`), once
+ * per units object. L3 `unit.absorbsIn` is keyed by the ATTACKER (damage the
+ * unit dealt that a shield ate), so summing it credited the enemy's shields
+ * to whoever hit them (pipeline T327: 98.9 % of the 605's player-rounds moved,
+ * a hunter with 675 healing taken shown 1.28M). */
+const absorbsByVictimMemo = new WeakMap<
+  ReportSource["units"],
+  ReturnType<typeof buildAbsorbsByVictim>
+>();
+function absorbsTakenOf(
+  units: ReportSource["units"],
+  unitId: string,
+): ReadonlyArray<{ timestamp: number; absorbedAmount: number }> {
+  let byVictim = absorbsByVictimMemo.get(units);
+  if (!byVictim) {
+    byVictim = buildAbsorbsByVictim(units);
+    absorbsByVictimMemo.set(units, byVictim);
+  }
+  return byVictim.get(unitId) ?? [];
+}
+
 export const petsOf = <T extends { ownerId?: string | null }>(
   units: T[],
   unitId: string,
@@ -99,12 +123,16 @@ export const petsOf = <T extends { ownerId?: string | null }>(
  * Asymmetry worth knowing: the *Done bases fold in pets, the *Taken bases do
  * not — damage a pet soaks is the pet's, not its owner's. That matches the
  * leaderboard's 承伤 column.
+ *
+ * `units` is the whole match's: `absorbsTaken` is grouped by victim across
+ * every unit's absorb rows (`absorbsTakenOf`), not read off `unit` alone.
  */
 export function forEachContribution(
   unit: Unit,
   pets: Unit[],
   basis: FlowBasis,
   visit: (e: { timestamp: number }, amount: number) => void,
+  units: ReportSource["units"],
 ): void {
   switch (basis) {
     case "damageDone":
@@ -129,7 +157,8 @@ export function forEachContribution(
       for (const e of arr(unit.healIn)) visit(e, e.effectiveAmount);
       return;
     case "absorbsTaken":
-      for (const e of arr(unit.absorbsIn)) visit(e, e.absorbedAmount);
+      for (const e of absorbsTakenOf(units, unit.id))
+        visit(e, e.absorbedAmount);
       return;
   }
 }
@@ -183,18 +212,24 @@ export function deriveFlowSeries(
       const buckets = new Array<number>(bucketCount).fill(0);
       let total = 0;
       for (const basis of METRIC_BASES[metric]) {
-        forEachContribution(u, pets, basis, (e, amount) => {
-          // Clamped, not dropped: deriveSummary over the whole match counts
-          // every event whatever its timestamp, so an out-of-bounds (or
-          // missing) one has to land in an edge bucket or sum(buckets) would
-          // stop matching the leaderboard.
-          const raw = Math.floor((e.timestamp - m.startTime) / BUCKET_MS);
-          const i = Number.isFinite(raw)
-            ? Math.min(bucketCount - 1, Math.max(0, raw))
-            : 0;
-          buckets[i] = (buckets[i] ?? 0) + amount;
-          total += amount;
-        });
+        forEachContribution(
+          u,
+          pets,
+          basis,
+          (e, amount) => {
+            // Clamped, not dropped: deriveSummary over the whole match counts
+            // every event whatever its timestamp, so an out-of-bounds (or
+            // missing) one has to land in an edge bucket or sum(buckets) would
+            // stop matching the leaderboard.
+            const raw = Math.floor((e.timestamp - m.startTime) / BUCKET_MS);
+            const i = Number.isFinite(raw)
+              ? Math.min(bucketCount - 1, Math.max(0, raw))
+              : 0;
+            buckets[i] = (buckets[i] ?? 0) + amount;
+            total += amount;
+          },
+          m.units,
+        );
       }
       return {
         unitId: u.id,

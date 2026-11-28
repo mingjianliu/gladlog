@@ -286,15 +286,23 @@ function convertParams(params: string[] | undefined): (string | number)[] {
  * An event is reachable whenever either the attacker or the shield owner is a
  * tracked unit, so both arrays are scanned and `lineIndex` (unique per line
  * within a match, and untouched by params slimming) removes the overlap.
+ *
+ * Exported for the desktop report's 受疗 (healed) curve, which reads the L3
+ * document directly (pipeline T327: it summed the attacker-keyed array, a
+ * hunter's 675 healing taken shown as 1.28M) — one grouping for both readers.
+ * A trimmed document may lack either array; it reads as empty.
  */
-function buildAbsorbsByVictim(
+export function buildAbsorbsByVictim(
   allUnits: Record<string, GladUnit> | undefined,
 ): Map<string, GladAbsorbEvent[]> {
   const byVictim = new Map<string, GladAbsorbEvent[]>();
   if (!allUnits) return byVictim;
   const seen = new Set<string>();
   for (const unit of Object.values(allUnits)) {
-    for (const event of [...unit.absorbsIn, ...unit.absorbsOut]) {
+    for (const event of [
+      ...(unit.absorbsIn ?? []),
+      ...(unit.absorbsOut ?? []),
+    ]) {
       const victimId = event.victimId;
       if (!victimId || victimId === "0000000000000000") continue;
       const key =

@@ -6470,6 +6470,11 @@ const INDEX: PredicateRow[] = [
     symbol: "forEachContribution",
     mod: flowSeries,
   },
+  {
+    file: "packages/parser-compat/src/convert.ts",
+    symbol: "buildAbsorbsByVictim",
+    mod: convertMod,
+  },
   { file: `${D}/derive/flowSeries.ts`, symbol: "petsOf", mod: flowSeries },
   {
     file: `${D}/derive/flowSeries.ts`,

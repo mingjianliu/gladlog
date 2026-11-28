@@ -39,9 +39,15 @@ function deriveSummaryUncached(
     const pets = petsOf(units, u.id);
     const total = (basis: FlowBasis): number => {
       let acc = 0;
-      forEachContribution(u, pets, basis, (e, amount) => {
-        if (inR(e)) acc += amount;
-      });
+      forEachContribution(
+        u,
+        pets,
+        basis,
+        (e, amount) => {
+          if (inR(e)) acc += amount;
+        },
+        m.units,
+      );
       return acc;
     };
     const damageDone = total("damageDone");
@@ -73,5 +79,7 @@ export function deriveSummary(
   range?: TimeRange | null,
 ): ReturnType<typeof deriveSummaryUncached> {
   if (range != null) return deriveSummaryUncached(source, range);
-  return sourceMemo(source, "deriveSummary", () => deriveSummaryUncached(source, range));
+  return sourceMemo(source, "deriveSummary", () =>
+    deriveSummaryUncached(source, range),
+  );
 }
