@@ -728,8 +728,10 @@ function runRound(ctx: IContext): void {
       ];
       const enemy = u.reaction !== owner.reaction;
       /** the control's own `[CC ON …]` line: the one for the landing (the
-       * APPLIED this REMOVED closes) at its second ± 1 — not a later
-       * re-application of the same control (154-1-863 5:03 / 5:04) */
+       * APPLIED this REMOVED closes, or the REFRESH of a re-landing — the
+       * product writes that one its own line, T276: 1215 5 rounds read the
+       * first landing's) at its second ± 1 — not a later re-application of
+       * the same control (154-1-863 5:03 / 5:04) */
       const ccLineOf = (b: any): string | undefined => {
         const k = rows.indexOf(b);
         let landed: number | undefined;
@@ -737,7 +739,7 @@ function runRound(ctx: IContext): void {
           if (
             rows[j].spellId === b.spellId &&
             rows[j].srcUnitId === b.srcUnitId &&
-            ev(rows[j]) === APPLIED
+            (ev(rows[j]) === APPLIED || ev(rows[j]) === REFRESH)
           ) {
             landed = tsOf(rows[j]);
             break;
@@ -794,7 +796,7 @@ function runRound(ctx: IContext): void {
           if (
             rows[j].spellId === b.spellId &&
             rows[j].srcUnitId === b.srcUnitId &&
-            ev(rows[j]) === APPLIED
+            (ev(rows[j]) === APPLIED || ev(rows[j]) === REFRESH)
           ) {
             landed = tsOf(rows[j]);
             break;
