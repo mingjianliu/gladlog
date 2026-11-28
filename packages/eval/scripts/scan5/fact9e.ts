@@ -210,7 +210,11 @@ const UNSEEN_AURAS = new Set([
 
 /** [fromMs, toMs) the unit was out of sight: APPLIED to REMOVED, else to
  * its first own press after the APPLIED */
-function unseenSpans(u: any, endMs: number): Array<[number, number]> {
+function unseenSpans(
+  u: any,
+  endMs: number,
+  units: readonly any[],
+): Array<[number, number]> {
   const out: Array<[number, number]> = [];
   const rows = ((u.auraEvents ?? []) as any[])
     .filter((a) => UNSEEN_AURAS.has(a.spellId) && a.destUnitId === u.id)
@@ -224,11 +228,14 @@ function unseenSpans(u: any, endMs: number): Array<[number, number]> {
         tsOf(r) >= tsOf(a),
     );
     // its first own action: a press, a hit, or an aura it put on another
-    // unit (a Cheap Shot from stealth logs no SUCCESS, only its stun)
+    // unit (a Cheap Shot from stealth logs no SUCCESS, only its stun). The
+    // parser keeps each aura row on its recipient, so those rows are the
+    // other units' (pipeline T315, B-report: de880322 r6, Garrote and its
+    // silence APPLIED on the enemy healer 0.26 s after Vanish)
     const act = [
       ...successesOf(u),
       ...((u.damageOut ?? []) as any[]),
-      ...((u.auraEvents ?? []) as any[]).filter(
+      ...units.flatMap((o) => (o.auraEvents ?? []) as any[]).filter(
         (x) =>
           x.srcUnitId === u.id &&
           x.destUnitId !== u.id &&
@@ -268,7 +275,7 @@ function peel(ctx: IRoundCtx): void {
       ),
       Infinity,
     );
-    const spans = unseenSpans(target, ctx.start + 1e9);
+    const spans = unseenSpans(target, ctx.start + 1e9, ctx.units as any[]);
     const bad = counted.filter((s) => {
       const from = ctx.start + s * 1000;
       const to = from + 1000;
@@ -307,6 +314,9 @@ function resChannel(ctx: IRoundCtx): void {
       if (!x) continue;
       const rowMs = ctx.start + s * 1000;
       for (const u of ctx.players) {
+        // an `enemy:` entry is an enemy's (pipeline T315, B-report:
+        // f08c748e r1 0:23, a mirror Affliction Warlock on our side matched)
+        if (u.info?.teamId === ctx.owner.info?.teamId) continue;
         if (specToString(u.spec) !== x[2]) continue;
         const press = successesOf(u)
           .filter(

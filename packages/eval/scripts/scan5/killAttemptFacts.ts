@@ -104,6 +104,7 @@ function causeOutranksInRows(
   tail: string,
   fromMs: number,
   toMs: number,
+  players: readonly any[] = [target],
 ): boolean {
   const clause = tail.replace(/^FAILED: /, "");
   const pressedIn = (test: (name: string, id: string) => boolean) =>
@@ -130,7 +131,27 @@ function causeOutranksInRows(
   const broke = /^broke out \(([^)]*)\)/.exec(clause);
   if (broke) {
     const names = broke[1]!.split("/");
-    return pressedIn((n) => names.includes(n));
+    // a breaker is the target's own press, a teammate's press on it, or its
+    // aura on it (pipeline T315, B-report: 73296efc r3, a paladin's
+    // Blessing of Sanctuary on the shaman 1 ms before Kidney Shot came off)
+    return (
+      pressedIn((n) => names.includes(n)) ||
+      players.some((p) =>
+        successesOf(p).some(
+          (c) =>
+            c.destUnitId === target.id &&
+            tsOf(c) >= fromMs &&
+            tsOf(c) < toMs + 5000 &&
+            names.includes(getEnglishSpellName(c.spellId, c.spellName ?? "")),
+        ),
+      ) ||
+      auraUpIn(
+        target,
+        (a) => names.includes(getEnglishSpellName(a.spellId, a.spellName ?? "")),
+        fromMs,
+        toMs + 5000,
+      )
+    );
   }
   if (clause.startsWith("forced a full immunity"))
     return auraUpIn(
@@ -378,7 +399,7 @@ function run1(ctx: IRoundCtx, line: string): void {
     // rows. 287ee68f r3: its Rallying Cry 0:27, Pain Suppression on it 0:34.
     if (
       !tail.includes(saveName) &&
-      !causeOutranksInRows(target, tail, fromMs, toMs)
+      !causeOutranksInRows(target, tail, fromMs, toMs, ctx.players)
     )
       ctx.violate(
         "killOwnAreaSaveUncredited",

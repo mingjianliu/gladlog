@@ -24,6 +24,15 @@ import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { APPLIED, ev, type IRoundCtx, nameOf, REMOVED, tsOf } from "./ctx";
 
 export const CHECKS = ["reannounceSplit"] as const;
+/** the class the check was written for is a defensive / immunity read as two
+ * (GH #136.3); a non-defensive aura split at a re-announcement — Cat Form
+ * re-shifted with its REMOVED unlogged, a DoT re-cast logged as APPLIED, a
+ * Prayer of Mending bounce — is two presses or meets end to end, and no
+ * rendered line was shown to change (pipeline T315, B-report rank 19: 77/77
+ * of the 605's were `other-*`). Kept in the report, out of the total. */
+export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
+  ["resyncBatch", "single"].map((k) => `reannounceSplit|other-${k}`),
+);
 
 const BROKEN = new Set([
   REMOVED,

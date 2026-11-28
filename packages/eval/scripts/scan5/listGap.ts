@@ -48,6 +48,7 @@ import {
   MIN_CD_SECONDS,
   unreleasedHoldMs,
 } from "@gladlog/analysis/src/utils/cooldowns";
+import { pressEffectRefusedAtCast } from "@gladlog/analysis/src/utils/enemyCDs";
 import {
   auraOffensiveOccurrences,
   NO_PRESS_SUFFIX,
@@ -87,6 +88,14 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   // R55, `isHealerHeldOffensive`); the kit row keeps it, and one the kit
   // row lacks too stays a gap (codex 85-tk-L5-T243-1 #1)
   ...SIDES.map((side) => `listGapPress|healerRacial/${side}/kitOnly`),
+  // T315: a press the game refused (`pressEffectRefusedAtCast`, the
+  // product's one refusal reading, T29) ran nothing — the aura-anchored
+  // `[ENEMY DEF]` family never prints one, the class `immunityPressTag|no
+  // press line` already keeps out (B-report rank 14: 25 rows / 9 facts of
+  // the 605 — Pain Suppression into a Freezing Trap, Touch of Karma MISS)
+  ...SIDES.flatMap((side) =>
+    SHOWN.map((shown) => `listGapPress|refused/${side}/${shown}`),
+  ),
 ]);
 
 const LINE_AT = /^\s*(\d+):(\d\d)\s+(.*)$/;
@@ -207,8 +216,9 @@ export function run(ctx: IRoundCtx): void {
       );
       if (pressLine) continue;
       const inKit = kit.includes(name);
-      const off =
-        OFFENSIVE_PRESS_FACT_IDS.has(id) || FILLED_HEAL_IDS.has(id)
+      const off = pressEffectRefusedAtCast(unit, id, at, Infinity, ctx.legacy)
+        ? "refused"
+        : OFFENSIVE_PRESS_FACT_IDS.has(id) || FILLED_HEAL_IDS.has(id)
           ? "filled"
           : side === "enemy" && isControlCast(id)
             ? "control"

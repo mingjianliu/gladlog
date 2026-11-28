@@ -88,6 +88,8 @@
  * rows (a DoT tick says nothing of a press); runs longer than 30 s (passives)
  * never explain a miss.
  */
+import { isControlSpell } from "@gladlog/analysis/src/context/spellOutcomeLines";
+import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
 import { DR_CATEGORIES_GENERATED } from "@gladlog/analysis/src/data/drCategoriesGenerated";
 import mechanicsRaw from "@gladlog/analysis/src/data/spellMechanicsGenerated.json";
@@ -903,7 +905,16 @@ export function run(ctx: IRoundCtx): void {
           ev(m) !== PERIODIC_MISS &&
           crossSide(m) &&
           tsOf(m) >= r.from &&
-          tsOf(m) <= r.to,
+          tsOf(m) <= r.to &&
+          // a hit or a control the immunity stopped — a taunt refused is no
+          // attack on it (pipeline T315, B-report: 8919f02e r2, Phase Shift
+          // and a Demon Hunter's Torment its only IMMUNE row). A swing row
+          // carries no spell id; the generated damage flag and the control
+          // reading are the product's
+          (!m.spellId ||
+            abilityProfile(String(m.spellId)).dealsDamage ||
+            ccSpellIds.has(String(m.spellId)) ||
+            isControlSpell(String(m.spellId))),
       ).length;
       if (hits === 0) continue;
       ctx.bump("immunityEnemyDef");

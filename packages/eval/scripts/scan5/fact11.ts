@@ -112,9 +112,10 @@
  *    save. Counted: every defenseless span.
  *  - ownerGroundedUnstated (D8): the owner's own control whose cast row
  *    names an enemy Grounding Totem (`groundingRedirects` via "cast", a
- *    lookup of the log's own redirect) with neither a `[GROUNDED]` line nor
- *    an `[absorbed: Grounding Totem]` tag in its second. Counted: every
- *    such redirect of the owner's.
+ *    lookup of the log's own redirect) with neither a `[GROUNDED]` line, an
+ *    `[absorbed: Grounding Totem]` tag nor the owner's own press line naming
+ *    the totem as its target (`[YOU] [CC]   Hex → Grounding Totem`, T315)
+ *    in its second. Counted: every such redirect of the owner's.
  *  - variantSpentButton (D22 D25 D29): on a log from before a dated
  *    override variant's cutover (`OVERRIDE_VARIANT_SHARES_BY_ERA`: Predator's
  *    Wake 1259431 → The Hunt 1246167 before 12.1.5), a `[RES]` `cd:` entry of
@@ -143,6 +144,7 @@
  *    `SAVE_CAST_AURA_PAIR_S`, and no line naming it in its second. Counted:
  *    every such aura.
  */
+import { latestTotemRelocationMs } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import { countsAsTeamBurst } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import { isDamageImmuneControl } from "@gladlog/analysis/src/analysis/candidates/massDispel";
 import {
@@ -191,6 +193,7 @@ import {
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { auraIsImmunityForm } from "@gladlog/analysis/src/utils/combatStates";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
 import {
   holderFirstOwnActionAfterMs,
   immunityStopsSpellSchool,
@@ -876,6 +879,22 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       if (n < 2) continue;
       const u = ctx.byName.get(ally);
       if (!u) continue;
+      // entries that are each their own press are no run credited twice
+      // (pipeline T315, B-report: Frostwyrm's Fury 279302 at 0:10.8 and its
+      // variant 1265384 at 0:16.4, two casts): the ledger's own entries
+      // (`reconstructEnemyCDTimeline`, the producer's press reading) that
+      // overlap the burst, `(no press)` ones aside
+      const ownPresses = (
+        reconstructEnemyCDTimeline([u], ctx.legacy).players[0]
+          ?.offensiveCDs ?? []
+      ).filter(
+        (cd) =>
+          cd.spellName === name &&
+          !cd.refusedAtPress &&
+          cd.castTimeSeconds <= burst!.toS + 1 &&
+          Math.max(cd.buffEndSeconds, cd.castTimeSeconds) >= burst!.fromS - 1,
+      ).length;
+      if (ownPresses >= n) continue;
       // the ally's runs of the name on any unit (GH #196: Colossus Smash and
       // Feral Frenzy run as the debuff / bleed on the target, their own
       // aura on the ally a blip), unioned and clipped to the burst. The
@@ -1014,6 +1033,23 @@ function answeredByOldSummonPulse(ctx: IRoundCtx): void {
         );
         if (!summonedMs || tsOf(summonedMs) >= ctx.start + openS * 1000)
           continue;
+        // a relocation press (Totemic Projection) between the summon and the
+        // pulse is the answer's time — the product's own reading
+        // (`latestTotemRelocationMs`, T184; pipeline T315, B-report:
+        // 823c3f89 r1, Earthgrab Totem 51.922, Projection 63.552)
+        const moved = latestTotemRelocationMs(
+          successesOf(answerer)
+            .map((c) => ({
+              unitId: answerer.id,
+              spellId: String(c.spellId),
+              tMs: tsOf(c),
+            }))
+            .sort((x, y) => x.tMs - y.tMs),
+          answerer.id,
+          tsOf(summonedMs),
+          tsOf(aura),
+        );
+        if (moved !== undefined && moved >= ctx.start + openS * 1000) continue;
         ctx.violate(
           "answeredByOldSummonPulse",
           name,
@@ -1378,9 +1414,42 @@ function areaCarryInDefenseless(ctx: IRoundCtx): void {
     const rows = ((u.auraEvents ?? []) as any[]).filter(
       (a) => a.destUnitId === u.id && areaNames.has(nameOf(a.spellId, "")),
     );
+    // the save is the holder's side's (pipeline T315, B-report: two Mind
+    // Control carries — an enemy priest under our DK's Anti-Magic Zone, our
+    // paladin's Devotion Aura on the enemy priest): a source's side is its
+    // own or its owner's (a totem's); a source-nil row (Anti-Magic Zone's
+    // 145629) needs a same-name area-save press of the holder's side
+    const teamOf = (id: unknown): unknown => {
+      const x = (ctx.units as any[]).find((v) => v.id === id);
+      if (!x) return undefined;
+      if (x.info?.teamId !== undefined) return x.info.teamId;
+      const o = (ctx.units as any[]).find((v) => v.id === x.ownerId);
+      return o?.info?.teamId;
+    };
+    const holderTeam = u.info?.teamId;
+    const nilId = (id: unknown) => !id || /^0+$/.test(String(id));
+    const sidePressed = (name: string, on: number) =>
+      ctx.players.some(
+        (p) =>
+          p.info?.teamId === holderTeam &&
+          successesOf(p).some(
+            (c) =>
+              ENEMY_AREA_SAVE_IDS.has(String(c.spellId)) &&
+              nameOf(c.spellId, c.spellName) === name &&
+              tsOf(c) <= on + 500 &&
+              tsOf(c) >= on - 15000,
+          ),
+      );
     for (const a of rows) {
       if (ev(a) !== APPLIED) continue;
       const on = tsOf(a);
+      if (nilId(a.srcUnitId)) {
+        if (!sidePressed(nameOf(a.spellId, ""), on)) continue;
+      } else {
+        const t = teamOf(a.srcUnitId);
+        if (t !== undefined && holderTeam !== undefined && t !== holderTeam)
+          continue;
+      }
       const off = rows.find(
         (b) =>
           String(b.spellId) === String(a.spellId) &&
@@ -1404,6 +1473,8 @@ function areaCarryInDefenseless(ctx: IRoundCtx): void {
     // carried (no REMOVED of it on u before the wall's start)
     for (const p of ctx.players) {
       if (p.id === u.id) continue;
+      // the wall is the holder's side's (T315, as above)
+      if (p.info?.teamId !== u.info?.teamId) continue;
       const am = ((p.auraEvents ?? []) as any[]).filter(
         (a) =>
           String(a.spellId) === "31821" &&
@@ -1457,13 +1528,19 @@ function ownerGroundedUnstated(ctx: IRoundCtx): void {
     if (sec < 0 || g.timestampMs > ctx.roundEndAt) continue;
     ctx.bump("ownerGroundedUnstated");
     const at = fmtS(sec);
+    const name = nameOf(g.spellId, g.spellName ?? "");
     const stated = ctx.lines.some(
       (l) =>
         l.startsWith(`${at} `) &&
-        (l.includes("[GROUNDED]") || l.includes("[absorbed: Grounding Totem]")),
+        (l.includes("[GROUNDED]") ||
+          l.includes("[absorbed: Grounding Totem]") ||
+          // the owner's own press line naming the totem as its target
+          // states the redirect (pipeline T315, B-report ownerGrounded
+          // 22/22: `Hex → Grounding Totem [IMMUNE]`)
+          (l.includes("[YOU]") &&
+            l.includes(`${name} → Grounding Totem`))),
     );
     if (stated) continue;
-    const name = nameOf(g.spellId, g.spellName ?? "");
     ctx.violate(
       "ownerGroundedUnstated",
       name,

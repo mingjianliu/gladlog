@@ -150,7 +150,10 @@ import {
 import { PRESS_TRIGGERED_CAST_IDS } from "@gladlog/analysis/src/utils/castMissRows";
 import { STOPPED_JUST_BEFORE_S } from "@gladlog/analysis/src/utils/castStopEvidence";
 import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration";
-import { CC_AVOIDANCE_BUFF_SPELLS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import {
+  CC_AVOIDANCE_BUFF_SPELLS,
+  ccRemovalCause,
+} from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   effectEvidenceCastSeconds,
   isHealerSpec,
@@ -1351,6 +1354,30 @@ const KILL_ATTEMPT_LINE =
 const ENEMY_TRINKET_OUT =
   /^(\d+):(\d{2})\s+\[ENEMY TRINKET\]\s+(\d+)\([^)]*\) used PvP trinket out of (.+?) \(by /;
 
+/** the product's cause of a control's REMOVED, when it is not a trinket */
+function otherRemovalCause(u: any, rem: any): boolean {
+  const id = String(rem.spellId);
+  const applied = ((u.auraEvents ?? []) as any[])
+    .filter(
+      (x) =>
+        x.destUnitId === u.id &&
+        String(x.spellId) === id &&
+        ev(x) === APPLIED &&
+        tsOf(x) <= tsOf(rem),
+    )
+    .sort((x, y) => tsOf(y) - tsOf(x))[0];
+  if (!applied) return false;
+  const cause = ccRemovalCause(
+    u,
+    id,
+    tsOf(applied),
+    tsOf(rem),
+    undefined,
+    rem.srcUnitId,
+  );
+  return cause !== undefined && cause.kind !== "trinket";
+}
+
 function killAttemptTrinketOutMissed(ctx: IRoundCtx): void {
   const outs: Array<{ sec: number; unit: any; name: string }> = [];
   for (const l of ctx.lines) {
@@ -1374,7 +1401,15 @@ function killAttemptTrinketOutMissed(ctx: IRoundCtx): void {
           ev(a) === REMOVED &&
           !ccSpellIds.has(id) &&
           (rootSpellIds.has(id) || disarmSpellIds.has(id)) &&
-          Math.abs(tsOf(a) - use.atMs) <= 300
+          // the press's instant is its aura's APPLIED, logged in the
+          // control's own removal ms (`pvpTrinketUses`): a removal before it
+          // is not the press's (pipeline T315, B-report: 0284fcd9 r5, Earthgrab
+          // cleansed 14.960, Medallion 15.206)…
+          tsOf(a) >= use.atMs &&
+          tsOf(a) - use.atMs <= 300 &&
+          // …nor is one the product reads to another cause — a dispel, a
+          // break (`ccRemovalCause`)
+          !otherRemovalCause(u, a)
         )
           outs.push({
             sec: Math.floor((use.atMs - ctx.start) / 1000),

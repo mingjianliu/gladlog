@@ -52,7 +52,10 @@ import {
   schoolLockedBy,
   spellSchoolMask,
 } from "@gladlog/analysis/src/data/spellSchools";
-import { castBlockingAuraIntervals } from "@gladlog/analysis/src/utils/cannotCastIntervals";
+import {
+  castBlockingAuraIntervals,
+  isSilenceOnlyAura,
+} from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import {
   CAST_INTERRUPTED_REASONS,
   castBarOutcomesOf,
@@ -272,6 +275,10 @@ function rootAuras(ctx: IRoundCtx): void {
     const id = String(a.spellId ?? "");
     if (SPELL_CATEGORIES[id]?.type !== "interrupts") continue;
     if (!isCastBlockingAuraType("interrupts")) continue;
+    // a real silence (the official DR silence family, `isSilenceOnlyAura`)
+    // blocks casts by right — the class is a root typed `interrupts`
+    // (pipeline T315, B-report: Garrote - Silence 1330, 2/2 of the 605's)
+    if (isSilenceOnlyAura(id)) continue;
     if (ev(a) === APPLIED && enemySide.has(a.srcUnitId)) open.set(id, a);
     else if (
       (ev(a) === REMOVED || ev(a)?.startsWith("SPELL_AURA_BROKEN")) &&
