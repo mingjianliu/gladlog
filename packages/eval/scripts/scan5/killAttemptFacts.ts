@@ -28,6 +28,7 @@ import {
   damageSentAmount,
   sentSharePct,
 } from "@gladlog/analysis/src/utils/incomingPressure";
+import { extractKillAttempts } from "@gladlog/analysis/src/utils/killAttempts";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
   isOffensiveSpell,
@@ -147,7 +148,8 @@ function causeOutranksInRows(
       ) ||
       auraUpIn(
         target,
-        (a) => names.includes(getEnglishSpellName(a.spellId, a.spellName ?? "")),
+        (a) =>
+          names.includes(getEnglishSpellName(a.spellId, a.spellName ?? "")),
         fromMs,
         toMs + 5000,
       )
@@ -173,6 +175,23 @@ function causeOutranksInRows(
       toMs,
     );
   });
+}
+
+let attemptsMemo:
+  { ctx: IRoundCtx; list: ReturnType<typeof extractKillAttempts> } | undefined;
+/** the round's kill attempts as the product extracts them (our side on the
+ * enemies, fact10's reading), once per round context */
+function attemptsOf(ctx: IRoundCtx): ReturnType<typeof extractKillAttempts> {
+  if (attemptsMemo?.ctx !== ctx)
+    attemptsMemo = {
+      ctx,
+      list: extractKillAttempts(
+        ctx.players.filter((u) => u.reaction === ctx.owner.reaction),
+        ctx.players.filter((u) => u.reaction !== ctx.owner.reaction),
+        ctx.legacy,
+      ),
+    };
+  return attemptsMemo.list;
 }
 
 function run1(ctx: IRoundCtx, line: string): void {
@@ -379,10 +398,27 @@ function run1(ctx: IRoundCtx, line: string): void {
     );
 
   if (!tail.startsWith("FAILED")) return;
+  // the attempt's own milliseconds, as the product brackets it (GH #191, as
+  // fact10's killAttemptTrinketOutMissed reads them): a save pressed in the
+  // bracket's last rendered second after the attempt ended is not its
+  // (T315 cover residual 3016f007 r1: Spirit Link Totem at 0:51.935)
+  let saveToMs: number | undefined;
+  const saveEndMs = (): number => {
+    if (saveToMs === undefined) {
+      const attempt = attemptsOf(ctx).find(
+        (x) =>
+          x.targetName === target.name &&
+          Math.floor(x.fromSeconds) === fromSec &&
+          Math.floor(x.toSeconds) === toSec,
+      );
+      saveToMs = attempt ? ctx.start + attempt.toSeconds * 1000 : toMs;
+    }
+    return saveToMs;
+  };
   for (const c of successesOf(target)) {
     const id = String(c.spellId);
     if (!ENEMY_AREA_SAVE_IDS.has(id)) continue;
-    if (tsOf(c) < fromMs || tsOf(c) >= toMs) continue;
+    if (tsOf(c) < fromMs || tsOf(c) >= toMs || tsOf(c) > saveEndMs()) continue;
     const effects = new Set(effectAurasOfCast(id));
     const onIt = (target.auraEvents ?? []).some(
       (a: any) =>

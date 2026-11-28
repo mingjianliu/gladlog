@@ -885,8 +885,8 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       // (`reconstructEnemyCDTimeline`, the producer's press reading) that
       // overlap the burst, `(no press)` ones aside
       const ownPresses = (
-        reconstructEnemyCDTimeline([u], ctx.legacy).players[0]
-          ?.offensiveCDs ?? []
+        reconstructEnemyCDTimeline([u], ctx.legacy).players[0]?.offensiveCDs ??
+        []
       ).filter(
         (cd) =>
           cd.spellName === name &&
@@ -1529,6 +1529,14 @@ function ownerGroundedUnstated(ctx: IRoundCtx): void {
     ctx.bump("ownerGroundedUnstated");
     const at = fmtS(sec);
     const name = nameOf(g.spellId, g.spellName ?? "");
+    // the totem as the press line names it: the client's own name for it
+    // (`→ Totem der Erdung`, a German client — T315 605 residual 5c48e842 r6)
+    const totemNames = new Set(
+      [
+        "Grounding Totem",
+        (ctx.units as any[]).find((x) => x.id === g.totemId)?.name,
+      ].filter((x): x is string => typeof x === "string" && x !== ""),
+    );
     const stated = ctx.lines.some(
       (l) =>
         l.startsWith(`${at} `) &&
@@ -1538,7 +1546,7 @@ function ownerGroundedUnstated(ctx: IRoundCtx): void {
           // states the redirect (pipeline T315, B-report ownerGrounded
           // 22/22: `Hex → Grounding Totem [IMMUNE]`)
           (l.includes("[YOU]") &&
-            l.includes(`${name} → Grounding Totem`))),
+            [...totemNames].some((t) => l.includes(`${name} → ${t}`)))),
     );
     if (stated) continue;
     ctx.violate(

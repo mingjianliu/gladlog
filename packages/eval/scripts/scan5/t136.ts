@@ -68,6 +68,22 @@ export function run(ctx: IRoundCtx): void {
           const t = c.timeSeconds;
           const prior = before(cd, t);
           if (cdAvailableAt(prior, t) || cdMaybeAvailableAt(prior, t)) continue;
+          // an entry no cast row dates (`timedAtLatest`: a re-stated aura,
+          // an effect's first row) is an upper bound — a gap from it reads
+          // short, and it may be another spell's doing — the reading
+          // `ownShortestRecast` keeps (pipeline T315, B-report: 8c70dc85
+          // r3, Sprint re-stated in a resync batch at 15.338 s). Judge on
+          // the dated presses alone; this press itself must be dated too.
+          if (c.timedAtLatest) continue;
+          const dated = {
+            ...prior,
+            casts: prior.casts.filter((x) => !x.timedAtLatest),
+          };
+          if (
+            dated.casts.length < prior.casts.length &&
+            (cdAvailableAt(dated, t) || cdMaybeAvailableAt(dated, t))
+          )
+            continue;
           const last = prior.casts[prior.casts.length - 1]!.timeSeconds;
           ctx.violate(
             "restlessBladesPressBeforeBack",

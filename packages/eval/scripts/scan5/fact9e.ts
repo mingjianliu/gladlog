@@ -221,11 +221,22 @@ function unseenSpans(
     .sort((a, b) => tsOf(a) - tsOf(b));
   for (const a of rows) {
     if (a.logLine?.event !== APPLIED) continue;
+    // its own run's REMOVED: not one past the next APPLIED of the spell
+    // (T315 1215 residual 6cc00636 r1: a Mass Invisibility at 2:00 with its
+    // end unlogged took the 8:18 run's REMOVED, the rogue "unseen" 6 min)
+    const next = rows.find(
+      (r) =>
+        r !== a &&
+        r.spellId === a.spellId &&
+        r.logLine?.event === APPLIED &&
+        tsOf(r) >= tsOf(a),
+    );
     const rem = rows.find(
       (r) =>
         r.spellId === a.spellId &&
         r.logLine?.event === REMOVED &&
-        tsOf(r) >= tsOf(a),
+        tsOf(r) >= tsOf(a) &&
+        (next === undefined || tsOf(r) <= tsOf(next)),
     );
     // its first own action: a press, a hit, or an aura it put on another
     // unit (a Cheap Shot from stealth logs no SUCCESS, only its stun). The
@@ -235,12 +246,14 @@ function unseenSpans(
     const act = [
       ...successesOf(u),
       ...((u.damageOut ?? []) as any[]),
-      ...units.flatMap((o) => (o.auraEvents ?? []) as any[]).filter(
-        (x) =>
-          x.srcUnitId === u.id &&
-          x.destUnitId !== u.id &&
-          x.logLine?.event === APPLIED,
-      ),
+      ...units
+        .flatMap((o) => (o.auraEvents ?? []) as any[])
+        .filter(
+          (x) =>
+            x.srcUnitId === u.id &&
+            x.destUnitId !== u.id &&
+            x.logLine?.event === APPLIED,
+        ),
     ]
       .map(tsOf)
       .filter((t) => t > tsOf(a) + 100)
@@ -313,12 +326,8 @@ function resChannel(ctx: IRoundCtx): void {
       const x = /^(.*)\/([^/(]+)\(≤?(\d+)s left\)$/.exec(e.trim());
       if (!x) continue;
       const rowMs = ctx.start + s * 1000;
-      for (const u of ctx.players) {
-        // an `enemy:` entry is an enemy's (pipeline T315, B-report:
-        // f08c748e r1 0:23, a mirror Affliction Warlock on our side matched)
-        if (u.info?.teamId === ctx.owner.info?.teamId) continue;
-        if (specToString(u.spec) !== x[2]) continue;
-        const press = successesOf(u)
+      const latestPressOf = (u: any) =>
+        successesOf(u)
           .filter(
             (c) =>
               CHANNELED_SPELL_IDS.has(c.spellId) &&
@@ -326,7 +335,22 @@ function resChannel(ctx: IRoundCtx): void {
               tsOf(c) <= rowMs + 999,
           )
           .sort((a, b) => tsOf(b) - tsOf(a))[0];
-        if (!press) continue;
+      // an `enemy:` entry is an enemy's (pipeline T315, B-report: f08c748e
+      // r1 0:23, a mirror Affliction Warlock on our side matched); of two
+      // enemies of the spec, the window is the latest press's (T315 1215
+      // residual 5a29248f r6: two Frost Mages, the 2:46 Ray of Frost the
+      // other's)
+      const candidates = ctx.players
+        .filter(
+          (u) =>
+            u.info?.teamId !== ctx.owner.info?.teamId &&
+            specToString(u.spec) === x[2],
+        )
+        .map((u) => ({ u, press: latestPressOf(u) }))
+        .filter((c) => c.press !== undefined);
+      const latestAt = Math.max(...candidates.map((c) => tsOf(c.press)));
+      for (const { u, press } of candidates) {
+        if (tsOf(press) < latestAt) continue;
         const p = tsOf(press);
         // the window is this press's only when the press can reach the row
         // (a window an aura-only occurrence opened later is another's)
