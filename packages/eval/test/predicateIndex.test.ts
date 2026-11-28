@@ -6599,6 +6599,13 @@ const INDEX_B: PredicateRow[] = [
     symbol: "forEachContribution",
     mod: flowSeries,
   },
+  // whether an absorb row is credited (治疗 / 受疗): analysis's
+  // isDeferralAbsorb, imported (pipeline T313)
+  {
+    file: `${D}/derive/flowSeries.ts`,
+    symbol: "isAbsorbCredit",
+    mod: flowSeries,
+  },
   {
     file: "packages/parser-compat/src/convert.ts",
     symbol: "buildAbsorbsByVictim",
