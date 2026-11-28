@@ -123,8 +123,8 @@ MATCH TIMELINE
     `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding);
     `(absorb Nk, Ts)` = a shield, not an immunity — the unit can still be hit; Nk = what it absorbed while up (no
     figure = the log shows none; a bare `(absorb)` states the mechanism only). `(heal proc)` = Nature's Guardian
-    healed its owner; `(cheat-death proc)` = Cheat Death / Cauterize refused a killing blow — passives nobody pressed,
-    and the unit can still be hit. KILL ATTEMPTS counts an `immune` line as a forced immunity (an `immune to …` one only against a go in its schools), names the three procs
+    healed its owner; `(cheat-death proc)` = a talent (Cauterize / Cheat Death / Defy Fate / Kill or Be Killed / Purgatory) refused a killing blow — passives nobody pressed,
+    and the unit can still be hit. KILL ATTEMPTS counts an `immune` line as a forced immunity (an `immune to …` one only against a go in its schools), names the procs
     `self-saved (X)` and words a unit's own press of anything else here `popped X`.
     An aura that ended before its full duration says why when the log does: `— dispelled by X's Spell` /
     `— stolen by …`, `— ended at death` / `— its target died`, `— used up, absorbed Nk` / `— used up` (an absorb eaten through);
@@ -209,7 +209,7 @@ MATCH TIMELINE
     at the press, even for spells that are folded `(xN over Ns)` elsewhere; the fold still counts them.
   [STACKED DEFENSIVES] = two major defensives from two different players were up on the same friendly at once; the line says who cast each and what the later one blocked (a Time Dilation / Stretch Time: what it held back, which lands later) — a fact about the stack, not a verdict (the later aura often keeps working after the first expires).
     At most 2 per round.
-[PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; `(no press)` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. `(with X)` = it went out together with that player's press of X (within 50 ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. `(cheat-death proc)` = Cauterize / Cheat Death refused a killing blow on that player — a passive, not a press, and they could still be hit.
+[PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; `(no press)` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. `(with X)` = it went out together with that player's press of X (within 50 ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. `(cheat-death proc)` = a talent (Cauterize / Cheat Death / Defy Fate / Kill or Be Killed / Purgatory) refused a killing blow on that player — a passive, not a press, and they could still be hit.
 
 [PERSPECTIVE: Log Owner - Discipline Priest]
 (You are the Discipline Priest in this match. Your actions and effects on you are marked with [YOU].)

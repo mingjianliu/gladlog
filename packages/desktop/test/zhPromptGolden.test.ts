@@ -11,6 +11,9 @@
 // The loadout's ownership note got the same treatment from pipeline T254
 // (ruling R107: "…or a defensive or a silence every player of that spec owns
 // without a talent").
+// Pipeline T320 edited the `(cheat-death proc)` legends the same way (the
+// [ENEMY DEF] one and the [PROC] one now name the table's talents, and "names
+// the three procs" became "names the procs"): the producer's edit, in place.
 //
 // One fixture (real-match-sample, with one injected death so it yields
 // candidates — it is trimmed to 90 s and has no player death) feeds all three
