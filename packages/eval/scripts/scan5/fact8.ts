@@ -51,20 +51,20 @@ import {
   getEnglishSpellName,
   spellEffectData,
 } from "@gladlog/analysis/src/data/spellEffectData";
+import { hpReadingMaxHp } from "@gladlog/analysis/src/utils/advancedActions";
 import {
   AURA_PRESS_BY_ERA,
   auraStandsForPressAt,
 } from "@gladlog/analysis/src/utils/auraActivationEra";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   isFormReshiftCast,
   isNoPressRow,
 } from "@gladlog/analysis/src/utils/castPress";
-import { hpReadingMaxHp } from "@gladlog/analysis/src/utils/advancedActions";
 import { SELF_SAVE_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { auraOffensiveOccurrences } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
-import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
 
@@ -392,7 +392,15 @@ function auraNoLine(ctx: IRoundCtx): void {
     if (m && PRESS_LINE.test(l))
       timed.push({ t: +m[1]! * 60 + +m[2]!, text: l });
   }
-  const bounds = { startTime: ctx.start, endTime: roundEndMs(ctx.legacy) };
+  // the product's own bounds, with the round's players and bracket
+  // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+  // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+  const bounds = offensiveReadBounds(
+    ctx.start,
+    ctx.end,
+    ctx.players,
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   for (const u of ctx.players) {
     // the product's own selection of a press's own effect under another id,
     // gone up while that press's aura ran (T255 / R108: Kingsbane's stacking

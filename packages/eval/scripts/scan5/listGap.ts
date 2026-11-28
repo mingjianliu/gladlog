@@ -41,6 +41,7 @@
 import { isHealerHeldOffensive } from "@gladlog/analysis/src/data/healerHeldOffensive";
 import { OFFENSIVE_RACIAL_WINDOW_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
 import {
@@ -114,10 +115,15 @@ export function run(ctx: IRoundCtx): void {
   const ownerPid = ctx.pidOf(ctx.owner.name);
   const formEndAt = roundEndMs(ctx.legacy);
   // the round's bounds, as the enemy timeline reads the occurrences
-  const bounds = {
-    startTime: ctx.legacy.startTime,
-    endTime: ctx.legacy.endTime,
-  };
+  // the product's own bounds, with the round's players and bracket
+  // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+  // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+  const bounds = offensiveReadBounds(
+    ctx.legacy.startTime,
+    ctx.legacy.endTime,
+    ctx.players,
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   const friendly = new Set(
     ctx.players
       .filter((u) => u.info?.teamId === ctx.owner.info?.teamId)

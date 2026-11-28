@@ -22,11 +22,11 @@
  *    `PRESS_ROW_ADJACENT_LINES`.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   auraOffensiveOccurrences,
   NO_PRESS_SUFFIX,
 } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
-import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { APPLIED, ev, type IRoundCtx, successesOf, tsOf } from "./ctx";
 
@@ -97,7 +97,15 @@ function rowMs(ctx: IRoundCtx): number[] {
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
   const C = "noPressBesideLatePress";
-  const bounds = { startTime: ctx.start, endTime: roundEndMs(ctx.legacy) };
+  // the product's own bounds, with the round's players and bracket
+  // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+  // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+  const bounds = offensiveReadBounds(
+    ctx.start,
+    ctx.end,
+    ctx.players,
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   for (const u of ctx.players) {
     const own = successesOf(u);
     for (const a of (u.auraEvents ?? []) as any[]) {

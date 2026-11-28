@@ -46,6 +46,7 @@ import {
   crisisDecisionPoints,
   DMG_WINDOW_MS,
 } from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   enemyBurstFilterOf,
   getPressureThreshold,
@@ -173,7 +174,15 @@ export function run(ctx: IRoundCtx): void {
 
   // ── unitUnderFireAt / threatActiveAt
   {
-    const round = { startTime: ctx.start, endTime: ctx.end };
+    // the product's own bounds, with the round's players and bracket
+    // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+    // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+    const round = offensiveReadBounds(
+      ctx.start,
+      ctx.end,
+      ctx.players,
+      (ctx.legacy as any)?.startInfo?.bracket,
+    );
     const thr = new Map<string, number>(
       friends.map((u) => [u.id, getPressureThreshold(u)]),
     );

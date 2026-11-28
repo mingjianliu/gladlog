@@ -724,6 +724,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     matchStartMs,
     matchEndSeconds,
     roundEndAtMs,
+    roundBounds,
     pid,
     addEntry,
   });
@@ -738,6 +739,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       matchStartMs,
       matchEndSeconds,
       roundEndAtMs,
+      roundBounds,
       pid,
       addEntry,
     })

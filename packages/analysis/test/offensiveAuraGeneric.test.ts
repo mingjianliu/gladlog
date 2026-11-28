@@ -8,6 +8,7 @@ import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
+import { auraOnlyActivations } from "../src/utils/auraOnlyActivations";
 import { offensiveReadBounds } from "../src/utils/auraSurelyUp";
 import {
   friendlyOffensiveCdActiveAt,
@@ -176,6 +177,64 @@ describe("auraOffensiveOccurrences — a press's own effect under another id (T2
         pressMs: at(10),
       },
     ]);
+  });
+  it("the friendly renderer reads the same run-on: no `Kingsbane (no press)` activation (sol 80-WSL-BW57-7 #1)", () => {
+    const u = makeUnit("f1", {
+      spec: CombatUnitSpec.Rogue_Assassination,
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "385627",
+          at(10),
+          "f1",
+          "f1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "394095",
+          at(26),
+          "f1",
+          "f1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "394095",
+          at(40),
+          "f1",
+          "f1",
+          "BUFF",
+        ),
+      ],
+      spellCastEvents: [
+        makeSpellCastEvent("385627", at(10), "f1", "F", "e2", "X"),
+      ],
+    });
+    (u as { damageOut: object[] }).damageOut = [
+      {
+        srcUnitId: "f1",
+        destUnitId: "e2",
+        spellId: "385627",
+        spellName: "Kingsbane",
+        logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: at(28) },
+      },
+    ];
+    const names = (b?: { startTime: number; endTime: number }) =>
+      auraOnlyActivations(
+        u as never,
+        [u as never],
+        T0,
+        at(120),
+        at(120),
+        b,
+      ).map((a) => `${a.family}:${a.spellName}`);
+    // on the timeline's own bounds the 394095 at 26 s is the press's
+    expect(
+      names(offensiveReadBounds(T0, at(120), [u as never], "3v3")),
+    ).toEqual([]);
+    // (unit-less bounds still read the official 24 s end: the line the fix removes)
+    expect(names()).toEqual(["offensive:Kingsbane"]);
   });
   it("after the press's own aura ended it is no longer that press's", () => {
     const r = auraOffensiveOccurrences(

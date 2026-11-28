@@ -129,9 +129,16 @@ export function auraOnlyActivations(
   matchStartMs: number,
   endMs: number,
   logEndMs: number = endMs,
+  /** the bounds the offensive occurrences are read over: the timeline's
+   * own (`roundBounds`, with the round's players and bracket), so a life
+   * T308 runs on past its official end owns its own effect here as on the
+   * enemy side (sol 80-WSL-BW57-7 #1: Kingsbane 10 s / 394095 26 s / a tick
+   * 28 s printed `0:26 [YOU] [PROC] Kingsbane (no press)` on unit-less
+   * bounds). Without it: the round's span, no units (T308's run-on off). */
+  readBounds?: { startTime: number; endTime: number },
 ): IAuraOnlyActivation[] {
   const out = castlessHealCdAuras(unit, matchStartMs, endMs);
-  const bounds = { startTime: matchStartMs, endTime: endMs };
+  const bounds = readBounds ?? { startTime: matchStartMs, endTime: endMs };
   const saves = enemyDefensiveEvents(
     unit,
     [...units],

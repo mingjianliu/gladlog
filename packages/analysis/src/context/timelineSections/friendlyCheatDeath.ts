@@ -96,6 +96,8 @@ export function emitFriendlyFormEntries(ctx: {
   matchStartMs: number;
   matchEndSeconds: number;
   roundEndAtMs?: number;
+  /** the timeline's bounds (`roundBounds`: the round's players and bracket) */
+  roundBounds?: { startTime: number; endTime: number };
   pid: (name: string) => string;
   addEntry: (atSeconds: number, line: string) => void;
 }): void {
@@ -109,10 +111,11 @@ export function emitFriendlyFormEntries(ctx: {
     // form, whatever restates it while it runs (codex 85-tk-L6-T291-1 #1:
     // 20c23c12 r1, Shadowmeld 3:17.089 restated the form entered at
     // 3:12.378 — a second APPLIED with no REMOVED, read as a second press)
-    const { occurrences } = auraOffensiveOccurrences(u, {
-      startTime: matchStartMs,
-      endTime: endMs,
-    });
+    // …on the timeline's own bounds (the class of sol 80-WSL-BW57-7 #1)
+    const { occurrences } = auraOffensiveOccurrences(
+      u,
+      ctx.roundBounds ?? { startTime: matchStartMs, endTime: endMs },
+    );
     for (const o of occurrences) {
       const name = OFFENSIVE_FORM_FACT_AURAS.get(o.spellId);
       if (name === undefined) continue;
@@ -154,6 +157,8 @@ export function emitFriendlyAuraOnlyEntries(ctx: {
   matchStartMs: number;
   matchEndSeconds: number;
   roundEndAtMs?: number;
+  /** the timeline's bounds (`roundBounds`), read by `auraOnlyActivations` */
+  roundBounds?: { startTime: number; endTime: number };
   pid: (name: string) => string;
   addEntry: (atSeconds: number, line: string) => void;
 }): boolean {
@@ -175,6 +180,7 @@ export function emitFriendlyAuraOnlyEntries(ctx: {
       matchStartMs,
       endMs,
       matchStartMs + ctx.matchEndSeconds * 1000,
+      ctx.roundBounds,
     )) {
       // …except beside a proc's own activation (the producer's `procOwned`,
       // T259 B194 review), where a logged press of the same button is a
