@@ -2,7 +2,7 @@
 import { LogEvent } from "@gladlog/parser-compat";
 
 import { formatBurstLedgerForContext } from "../../src/utils/burstLedger";
-import { analyzeKickAudit } from "../../src/utils/kickAudit";
+import { analyzeKickAudit, kickPressRows } from "../../src/utils/kickAudit";
 import type { RawStreams } from "../../src/utils/rawStreams";
 import {
   makeInterruptEvent,
@@ -106,7 +106,112 @@ describe("kickAudit — a pet's own kick (fact3 D28)", () => {
     // fact4 (b46 s2/159-1-983 0:57): the Felhunter's row 476 ms after the
     // command is still that press (`PET_COMMAND_MS`); one 2 s later is not
     expect(run([ownerRow], t + 476)).toHaveLength(1);
-    expect(run([ownerRow], t + 2000)).toHaveLength(2);
+    // pipeline T279 (audit 16-6cc00636 D1, 7:44.696 / 7:51.586): a command
+    // no row of the pet carried out sent no Spell Lock — the pet's later
+    // cast is the one kick, at its own instant
+    const late = run([ownerRow], t + 2000);
+    expect(late).toHaveLength(1);
+    expect(late[0]!.atSeconds).toBeCloseTo((t + 2000 - MATCH_START) / 1000);
+    expect(late[0]!.kickSpellId).toBe(SPELL_LOCK_PET);
+  });
+  it("T279: three command presses before one late Spell Lock are one kick; the stats table's list is the same", () => {
+    const t = MATCH_START + 58_024;
+    const cmd = (ms: number) =>
+      makeSpellCastEvent(
+        COMMAND_DEMON,
+        ms,
+        "e1",
+        "Enemy",
+        "p1",
+        "Warlock",
+        0,
+        "Spell Lock",
+      );
+    const rows = [cmd(t), cmd(t + 244), cmd(t + 487)];
+    expect(run(rows, t + 1_360)).toHaveLength(1);
+    const player = makeUnit("p1", {
+      name: "Warlock",
+      info,
+      spellCastEvents: rows,
+    } as any);
+    const { kicks } = kickPressRows(player, [player, pet(t + 1_360)]);
+    expect(kicks.map((k) => k.spellId)).toEqual([SPELL_LOCK_PET]);
+  });
+  it("T279: a command the pet answered with a miss row only, or an interrupt only, is still that kick", () => {
+    const t = MATCH_START + 20_000;
+    const ownerRow = makeSpellCastEvent(
+      COMMAND_DEMON,
+      t,
+      "e1",
+      "Enemy",
+      "p1",
+      "Warlock",
+      0,
+      "Spell Lock",
+    );
+    const player = makeUnit("p1", {
+      name: "Warlock",
+      info,
+      spellCastEvents: [ownerRow],
+    } as any);
+    // the pet locks elsewhere in the round, 40 s later
+    const missOnly = pet(t + 40_000);
+    missOnly.missesOut = [
+      {
+        timestamp: t + 300,
+        spellId: SPELL_LOCK_PET,
+        srcUnitId: "pet1",
+        destUnitId: "e1",
+        destUnitName: "Enemy",
+        missType: "IMMUNE",
+      },
+    ] as any;
+    expect(
+      kickPressRows(player, [player, missOnly]).kicks.map((k) => k.spellId),
+    ).toEqual([COMMAND_DEMON, SPELL_LOCK_PET]);
+    const interruptOnly = pet(t + 40_000);
+    interruptOnly.actionOut = [
+      makeInterruptEvent(
+        SPELL_LOCK_PET,
+        "Spell Lock",
+        "118",
+        "Polymorph",
+        t + 2,
+        "pet1",
+        "Felhunter",
+      ),
+    ] as any;
+    expect(
+      kickPressRows(player, [player, interruptOnly]).kicks.map(
+        (k) => k.spellId,
+      ),
+    ).toEqual([COMMAND_DEMON, SPELL_LOCK_PET]);
+    // no row of the pet in the window: no kick at the command
+    expect(
+      kickPressRows(player, [player, pet(t + 40_000)]).kicks.map(
+        (k) => k.spellId,
+      ),
+    ).toEqual([SPELL_LOCK_PET]);
+  });
+  it("T279: with no pet casting that kick in the round the owner's row is all the log has and stays", () => {
+    const t = MATCH_START + 20_000;
+    const player = makeUnit("p1", {
+      name: "Warlock",
+      info,
+      spellCastEvents: [
+        makeSpellCastEvent(
+          COMMAND_DEMON,
+          t,
+          "e1",
+          "Enemy",
+          "p1",
+          "Warlock",
+          0,
+          "Spell Lock",
+        ),
+      ],
+    } as any);
+    expect(kickPressRows(player, [player]).kicks).toHaveLength(1);
   });
   it("the pet's IMMUNE row at its own instant is that kick's outcome (codex 20-F17-02 #2)", () => {
     const t = MATCH_START + 10_000;
@@ -1053,5 +1158,61 @@ describe("kickAudit — a bar the target left is no fake (fact10 D22 / D5)", () 
     };
     const [e] = analyzeKickAudit(player, [enemy], combat);
     expect(e!.result).toBe("missed");
+  });
+});
+
+describe("kickAudit — a kick its target refused is no juke (pipeline T279)", () => {
+  const kickTs = MATCH_START + 104_031;
+  const SLEEP_WALK = "360806";
+  const miss = (missType: string, destUnitId = "e1") => ({
+    timestamp: kickTs,
+    spellId: WIND_SHEAR,
+    srcUnitId: "p1",
+    destUnitId,
+    destUnitName: destUnitId === "e1" ? "Enemy" : "Other",
+    missType,
+    logLine: { event: "SPELL_MISSED", timestamp: kickTs, parameters: [] },
+  });
+  const run = (missesOut: any[]) => {
+    const player = makeKicker(kickTs);
+    player.missesOut = missesOut as any;
+    // a bar begun 31 ms before the kick, with no end row
+    const enemy = makeUnit("e1", {
+      name: "Enemy",
+      info,
+      castStartEvents: [castStart(SLEEP_WALK, kickTs - 31, "e1")],
+    } as any);
+    const other = makeUnit("e2", { name: "Other", info } as any);
+    const combat = {
+      ...makeCombat(),
+      units: { p1: player, e1: enemy, e2: other },
+    };
+    return analyzeKickAudit(player, [enemy, other], combat)[0]!;
+  };
+
+  it("with no miss row the bar with no end row is the fake", () => {
+    const e = run([]);
+    expect(e.result).toBe("juked");
+    expect(e.jukedBySpellName).toBeTruthy();
+  });
+
+  it("audit 20-11333a32-r0 D1: IMMUNE on the kicked unit 31 ms into the bar — missed with its miss row, no fake named", () => {
+    const e = run([miss("IMMUNE")]);
+    expect(e.result).toBe("missed");
+    expect(e.jukedBySpellName).toBeUndefined();
+    expect(e.kickMiss?.missType).toBe("IMMUNE");
+    // the bar has no end row: the log does not show it ran on (T52)
+    expect(e.refusedAtCastSpellName).toBeUndefined();
+  });
+
+  it("a reflected kick keeps the reading it had (GH #225 A5's default)", () => {
+    const e = run([miss("REFLECT")]);
+    expect(e.result).toBe("juked");
+    expect(e.kickMiss?.missType).toBe("REFLECT");
+  });
+
+  it("a miss row on another unit says nothing of the aimed one — still a juke", () => {
+    const e = run([miss("IMMUNE", "e2")]);
+    expect(e.result).toBe("juked");
   });
 });

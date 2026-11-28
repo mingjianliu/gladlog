@@ -287,14 +287,18 @@ describe("kickAudit: the miss line the log wrote for the kick (FT-T11)", () => {
         l.includes("Kicks:"),
       ),
     ).toBe("  Kicks: 0:44 Mind Freeze → hit nothing [IMMUNE: Priest]");
-    // the bar never went off: the audit's juke reading, as before
-    const [juked] = analyzeKickAudit(
+    // the bar never went off: no bar the log shows running on — and, with
+    // the IMMUNE row on the kicked unit, no fake read into it either
+    // (pipeline T279)
+    const [open] = analyzeKickAudit(
       kickerWith(43.391, immune),
       [withCast(null)],
       combat,
     );
-    expect(juked!.result).toBe("juked");
-    expect(juked!.refusedAtCastSpellName).toBeUndefined();
+    expect(open!.result).toBe("missed");
+    expect(open!.jukedBySpellName).toBeUndefined();
+    expect(open!.kickMiss?.missType).toBe("IMMUNE");
+    expect(open!.refusedAtCastSpellName).toBeUndefined();
   });
 
   describe("T52 review (codex 85-tk-F-T52-1)", () => {

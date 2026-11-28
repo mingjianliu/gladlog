@@ -631,6 +631,13 @@ const INDEX_A: PredicateRow[] = [
     symbol: "targetDropInstantsMs",
     mod: castStopEvidence,
   },
+  // pipeline T279: the kicks a unit sent out, for the kick audit and the
+  // stats table's "interrupts cast"
+  {
+    file: `${A}/utils/kickAudit.ts`,
+    symbol: "kickPressRows",
+    mod: kickAudit,
+  },
   // fact11 D5 / D6: the aura-less silence and the [SILENCE] set
   {
     file: `${A}/utils/unloggedSilence.ts`,
