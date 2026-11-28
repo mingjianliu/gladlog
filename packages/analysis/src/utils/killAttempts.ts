@@ -1263,16 +1263,42 @@ export function extractKillAttempts(
         }
         return best;
       };
-      const insideTop = topOf(inside.byEnemy);
       // the ranking is of what was sent; the floor is of what the target
       // TOOK (`takenByEnemy`, as the attempt's own floor below reads it —
       // T283 review 1b #2: a pick held up by a deferral shield's rows alone
-      // passed here and failed there, and the cluster lost its attempt)
-      const pick =
-        insideTop &&
-        (inside.takenByEnemy.get(insideTop.unit.id) ?? 0) >= KW_BURST_MIN_DAMAGE
-          ? insideTop
-          : topOf(whole.byEnemy);
+      // passed here and failed there, and the cluster lost its attempt).
+      // When neither leader clears the floor, the pick is the most-sent enemy
+      // whose taken does — inside the bracket first, else over bracket +
+      // slack: a leader held up by a deferral shield's rows does not take
+      // the cluster's attempt with it (B263 assembly review, codex sol
+      // 80-WSL-BW57-1/-2: 40k sent into an enemy that took 20k, the rest held
+      // by Time Dilation, and the 35k the other enemy took lost its attempt
+      // and the Mass Dispel line on it). With one map for both, as before
+      // T283, a leader under the floor means nobody clears it.
+      const clears = (
+        sums: ReturnType<typeof damageOver>,
+        top: { unit: ICombatUnit; dmg: number } | null,
+      ) =>
+        top !== null &&
+        (sums.takenByEnemy.get(top.unit.id) ?? 0) >= KW_BURST_MIN_DAMAGE;
+      const firstClearing = (
+        sums: ReturnType<typeof damageOver>,
+      ): { unit: ICombatUnit; dmg: number } | null => {
+        let best: { unit: ICombatUnit; dmg: number } | null = null;
+        for (const [id, dmg] of sums.byEnemy) {
+          if ((sums.takenByEnemy.get(id) ?? 0) < KW_BURST_MIN_DAMAGE) continue;
+          const unit = enemies.find((e) => e.id === id);
+          if (unit && (!best || dmg > best.dmg)) best = { unit, dmg };
+        }
+        return best;
+      };
+      const insideTop = topOf(inside.byEnemy);
+      const wholeTop = topOf(whole.byEnemy);
+      const pick = clears(inside, insideTop)
+        ? insideTop
+        : clears(whole, wholeTop)
+          ? wholeTop
+          : (firstClearing(inside) ?? firstClearing(whole));
       const target: ICombatUnit | null = pick?.unit ?? null;
       const most = pick ? (whole.takenByEnemy.get(pick.unit.id) ?? 0) : 0;
       if (!target || most < KW_BURST_MIN_DAMAGE) continue;
