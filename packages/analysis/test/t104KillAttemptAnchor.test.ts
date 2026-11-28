@@ -415,6 +415,31 @@ describe("B263 review (85-tk-L1-T283-b263) — the fallback pick when no sent le
     ]);
   });
 
+  it("an enemy that clears the floor inside the bracket is the pick over the slack's leader (B263 foreman ruling 2026-11-27, fact2)", () => {
+    // e1 leads the bracket on sent damage (40k) but took 20k, Time Dilation
+    // holding the rest; e3 took 31k inside it; e2 took 60k only in the
+    // credit seconds after it. The go was on e3, not on e2
+    const war = unit("f3", {
+      spellCastEvents: [press(RECK, "Recklessness", 40)],
+      auraEvents: [applied(RECK, "f3", 40)],
+      damageOut: [
+        dmg("e3", 44, 31_000),
+        dmg("e1", 45, 20_000),
+        held("e1", 46, 20_000),
+        dmg("e2", 53, 60_000),
+      ],
+    });
+    const out = run(
+      [war],
+      [
+        unit("e1", { reaction: 2 }),
+        unit("e2", { reaction: 2 }),
+        unit("e3", { reaction: 2 }),
+      ],
+    );
+    expect(out.map((a: any) => a.targetName)).toEqual(["e3"]);
+  });
+
   it("#2 a fallback candidate a Spirit of Redemption form cuts under the floor passes the attempt to the next", () => {
     // e1 sent 45k, took 22.5k; e3 takes 31k at 31.5 s; priest e2 takes 38k
     // at 39.5 s after its form of 32–38 s — the form cuts e2's span at 32 s

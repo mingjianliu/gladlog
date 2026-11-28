@@ -1267,14 +1267,17 @@ export function extractKillAttempts(
       // TOOK (`takenByEnemy`, as the attempt's own floor below reads it —
       // T283 review 1b #2: a pick held up by a deferral shield's rows alone
       // passed here and failed there, and the cluster lost its attempt).
-      // When neither leader clears the floor, the pick is the most-sent enemy
-      // whose taken does — inside the bracket first, else over bracket +
-      // slack: a leader held up by a deferral shield's rows does not take
-      // the cluster's attempt with it (B263 assembly review, codex sol
-      // 80-WSL-BW57-1/-2: 40k sent into an enemy that took 20k, the rest held
-      // by Time Dilation, and the 35k the other enemy took lost its attempt
-      // and the Mass Dispel line on it). With one map for both, as before
-      // T283, a leader under the floor means nobody clears it.
+      // The pick is the most-sent enemy whose taken clears the floor inside
+      // the bracket; only when none does, over bracket + slack (fact2: the
+      // target is who the team hit inside the bracket — B263 foreman ruling
+      // 2026-11-27, 1215: 2 clusters whose bracket leader a deferral shield
+      // held under the floor named the slack's leader over an enemy that
+      // cleared it inside). A leader held up by a deferral shield's rows
+      // does not take the cluster's attempt with it (B263 assembly review,
+      // codex sol 80-WSL-BW57-1/-2: 40k sent into an enemy that took 20k,
+      // the rest held by Time Dilation, and the 35k the other enemy took
+      // lost its attempt and the Mass Dispel line on it). With one map for
+      // both, as before T283, this is the old pick.
       const clears = (
         sums: ReturnType<typeof damageOver>,
         top: { unit: ICombatUnit; dmg: number } | null,
@@ -1292,13 +1295,18 @@ export function extractKillAttempts(
           )
           .sort((x, y) => y[1] - x[1])
           .flatMap(([id]) => enemies.filter((e) => e.id === id));
-      const insideTop = topOf(inside.byEnemy);
-      const wholeTop = topOf(whole.byEnemy);
-      const primary = clears(inside, insideTop)
-        ? insideTop!.unit
-        : clears(whole, wholeTop)
-          ? wholeTop!.unit
-          : null;
+      const insideClearing = clearingByMostSent(inside);
+      const wholeClearing = clearingByMostSent(whole);
+      // the sent leader of the list the pick is read from, when it clears
+      const leaderOf = (
+        sums: ReturnType<typeof damageOver>,
+      ): ICombatUnit | null => {
+        const top = topOf(sums.byEnemy);
+        return clears(sums, top) ? top!.unit : null;
+      };
+      const primary = insideClearing.length
+        ? leaderOf(inside)
+        : leaderOf(whole);
       /** The attempt's span and sums on `target`, or null where it is no
        * attempt (a Spirit of Redemption form leaves no span, or the floor
        * fails over the span). `fallback`: a target that is not the team's
@@ -1394,7 +1402,7 @@ export function extractKillAttempts(
           teamDamageToTarget,
         };
       };
-      // The leader that clears the floor stands or falls alone, as before
+      // A sent leader that clears the floor stands or falls alone, as before
       // T283. Without one, the fallback's candidates are tried in order, and
       // one that fails over its own span (a form cut, the floor) passes the
       // cluster to the next (85-tk-L1-T283-b263 #2: a priest's form cut its
@@ -1402,10 +1410,7 @@ export function extractKillAttempts(
       let plan: ReturnType<typeof planOn> = null;
       if (primary) plan = planOn(primary, false);
       else
-        for (const c of [
-          ...clearingByMostSent(inside),
-          ...clearingByMostSent(whole),
-        ]) {
+        for (const c of [...insideClearing, ...wholeClearing]) {
           plan = planOn(c, true);
           if (plan) break;
         }
