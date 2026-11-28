@@ -8,7 +8,7 @@
 import { LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
-import { insideBracketKillTop } from "../scripts/fact2Scan";
+import { insideBracketKillTop, killTargetReading } from "../scripts/fact2Scan";
 
 const row = (
   destUnitId: string,
@@ -75,5 +75,47 @@ describe("fact2Scan killTargetInside — the producer's pick rule", () => {
         43_000,
       ).top,
     ).toBeUndefined();
+  });
+
+  it("a printed target under the floor is not let through on what it was sent (codex b263k #1)", () => {
+    const ours = [
+      {
+        id: "f1",
+        damageOut: [
+          row("e1", 31_000, -20_000),
+          held("e1", 31_500, 40_000),
+          row("e2", 33_000, -35_000),
+        ],
+      },
+    ];
+    // printed [0:30–0:42]
+    const r = (t: string) =>
+      killTargetReading(ours, units, 1, 30_000, 43_000, t).wrong;
+    expect(r("e1")).toBe(true);
+    expect(r("e2")).toBe(false);
+  });
+
+  it("a wrong target is one every span of the printed seconds reads wrong (codex b263k #2)", () => {
+    // the bracket closed at 42.000; e1 took 80k at 42.5 s, inside the
+    // printed 0:42 but past the producer's end
+    const ours = [
+      {
+        id: "f1",
+        damageOut: [row("e2", 33_000, -35_000), row("e1", 42_500, -80_000)],
+      },
+    ];
+    const r = (t: string) =>
+      killTargetReading(ours, units, 1, 30_000, 43_000, t).wrong;
+    expect(r("e2")).toBe(false);
+    // …and with e1's hit at 35 s, every span reads e1: e2 is wrong
+    const early = [
+      {
+        id: "f1",
+        damageOut: [row("e2", 33_000, -35_000), row("e1", 35_000, -80_000)],
+      },
+    ];
+    expect(killTargetReading(early, units, 1, 30_000, 43_000, "e2").wrong).toBe(
+      true,
+    );
   });
 });

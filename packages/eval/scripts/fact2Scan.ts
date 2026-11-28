@@ -479,6 +479,47 @@ export function insideBracketKillTop(
   };
 }
 
+/**
+ * `killTargetInside` over a printed bracket: `aMs` / `bMs` are the floored
+ * `m:ss` start and the end's second + 1 s. The bracket opened somewhere in its
+ * first second and closed somewhere in its last, so a wrong target is one
+ * every such span reads wrong (codex 85-tk-L1-T283-b263k #2: a hit at 42.5 s
+ * after a bracket that closed at 42.0 s flagged the right one), and the 0.8
+ * tolerance is among the floor's candidates — a printed target under it on
+ * what it took is no near-top pick (b263k #1). `top` / `byEnemy` are the
+ * widest span's, for the message.
+ */
+export function killTargetReading(
+  ours: readonly any[],
+  units: readonly any[],
+  ownerReaction: number,
+  aMs: number,
+  bMs: number,
+  targetId: string,
+): {
+  top: [string, number] | undefined;
+  byEnemy: Map<string, number>;
+  wrong: boolean;
+} {
+  const spans = [aMs, aMs + 999].flatMap((s) =>
+    [bMs - 1000, bMs].filter((e) => e > s).map((e) => [s, e] as const),
+  );
+  const readings = spans.map(([s, e]) =>
+    insideBracketKillTop(ours, units, ownerReaction, s, e),
+  );
+  const wide = insideBracketKillTop(ours, units, ownerReaction, aMs, bMs);
+  const wrongOver = (r: ReturnType<typeof insideBracketKillTop>) =>
+    !!r.top &&
+    r.top[0] !== targetId &&
+    (r.eligible(targetId) ? (r.byEnemy.get(targetId) ?? 0) : 0) <
+      0.8 * r.top[1];
+  return {
+    top: wide.top,
+    byEnemy: wide.byEnemy,
+    wrong: readings.length > 0 && readings.every(wrongOver),
+  };
+}
+
 function runRound(ctx: IContext): void {
   const { f, ownerName, legacy, lines, units, byName } = ctx;
   contexts++;
@@ -1054,7 +1095,9 @@ function runRound(ctx: IContext): void {
     if (!target) continue;
     const a = start + secOf(km[1]!) * 1000;
     const b = start + (secOf(km[2]!) + 1) * 1000;
-    if (!km[4]!.includes("(cast into")) {
+    // the opener's own check; leaving it never skips the target check below
+    // (codex 85-tk-L1-T283-b263k #5: an untargeted opener did)
+    anchorInto: if (!km[4]!.includes("(cast into")) {
       const name = km[4]!;
       const hostile = (id: string | undefined) =>
         !!id && units.some((u) => u.id === id && u.reaction !== owner.reaction);
@@ -1070,7 +1113,7 @@ function runRound(ctx: IContext): void {
         ),
       );
       // (an aura-only occurrence — Demonic's Metamorphosis — has no cast row)
-      if (!castsOfName.some((c) => hostile(c.destUnitId))) continue;
+      if (!castsOfName.some((c) => hostile(c.destUnitId))) break anchorInto;
       // …and a self-buff whose cast row names an enemy only as its caster's
       // current target (Voidform) is the producer's own reading
       // (`pressIsSelfBuffNamingEnemy`, T104): it never prints such a press
@@ -1115,12 +1158,13 @@ function runRound(ctx: IContext): void {
           );
       }
     }
-    const { top, byEnemy, eligible } = insideBracketKillTop(
+    const { top, byEnemy, wrong } = killTargetReading(
       ours,
       units,
       owner.reaction,
       a,
       b,
+      target.id,
     );
     if (!top) continue;
     // a one-second bracket (`[m:ss–m:ss]`, one press) holds no span to
@@ -1128,10 +1172,7 @@ function runRound(ctx: IContext): void {
     // it` and the target is the 5 s slack's
     if (km[1] === km[2]) continue;
     bump("killTargetInside");
-    // the tolerance is among the candidates: a printed target under the floor
-    // on what it took is no near-top pick (codex 85-tk-L1-T283-b263k #1)
-    const onPrinted = eligible(target.id) ? (byEnemy.get(target.id) ?? 0) : 0;
-    if (top[0] !== target.id && onPrinted < 0.8 * top[1])
+    if (wrong)
       miss(
         "killTargetInside",
         `${where} ${km[1]}–${km[2]} on ${target.name}: inside the bracket ${Math.round((byEnemy.get(target.id) ?? 0) / 1000)}k vs ${byName.size ? units.find((u) => u.id === top[0])?.name : ""} ${Math.round(top[1] / 1000)}k`,
