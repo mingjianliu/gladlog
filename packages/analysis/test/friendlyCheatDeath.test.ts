@@ -119,4 +119,33 @@ describe("emitFriendlyCheatDeathEntries", () => {
       "1:08  [YOU] [PROC]   Defy Fate (cheat-death proc)",
     ]);
   });
+
+  // T320 (scan5 t190 `cheatDeathProcNoLine`): Kill or Be Killed (e2d58f88 r1
+  // 1:47) and Purgatory (3942e462 r1 0:25) -- the killing blow absorbed under
+  // the talent, the unit's own short aura in that ms beside a long lockout
+  // (1265598 300 s / Perdition 123981 240 s)
+  it("Kill or Be Killed and Purgatory: one line each, from the survival aura -- not the lockout", () => {
+    const owner = unit("o", [
+      aura("1265598", "o", "o", 107.61),
+      aura("1265600", "o", "o", 107.611),
+    ]);
+    const mate = unit("m", [
+      aura("123981", "m", "m", 25.468),
+      aura("116888", "m", "m", 25.468),
+    ]);
+    const lines: string[] = [];
+    emitFriendlyCheatDeathEntries({
+      owner,
+      friends: [owner, mate],
+      matchStartMs: T0,
+      matchEndSeconds: 200,
+      roundEndAtMs: T0 + 180_000,
+      pid: (n) => `[${n}]`,
+      addEntry: (_t, l) => lines.push(l),
+    });
+    expect(lines).toEqual([
+      "1:47  [YOU] [PROC]   Kill or Be Killed (cheat-death proc)",
+      "0:25  [TEAM] [PROC]   [m-R-US] (Fire Mage): Purgatory (cheat-death proc)",
+    ]);
+  });
 });

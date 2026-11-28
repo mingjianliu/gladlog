@@ -458,6 +458,33 @@ export const ENEMY_PROC_SAVES: Readonly<
   // 127, like Cheat Death and Cauterize; the log names it on the absorb row
   // of the killing blow and puts 404381 on the evoker, self → self.
   "404381": { name: "Defy Fate", effect: "cheat-death proc", via: "aura" },
+  // T320 (scan5 t190 `cheatDeathProcNoLine`, the forward check's residue):
+  // the two DB2 passive aura-316 talents left as gaps by T190. Each proc is
+  // the killing blow's SPELL_ABSORBED row under the talent (114556 / 1265361)
+  // with the unit's own short aura in that millisecond -- the survival state,
+  // like Cheating Death's 3 s (the 240 s / 300 s lockouts beside them,
+  // Perdition 123981 and 1265598, are not the save). DB2 links no talent to
+  // its marker (no EffectTriggerSpell on the aura-316 row -- the same as
+  // Cheat Death 31230 and Defy Fate 404195); the marker is read off the logs.
+  // Raw scan of 605 + 1215 + the 749 downloaded logs (2026-11-28):
+  //  - Kill or Be Killed: 1265600 applied self -> self 10 times, 10 with the
+  //    talent's absorb row in that ms (1 on the 605, 9 downloaded); all 377
+  //    absorb rows lie inside a 1265600 window (one proc absorbs for its 8 s).
+  //    The lockout 1265598: 1 of 10 with no proc -- not the marker.
+  //  - Purgatory: THIN CORPUS, n = 1 (3942e462 r1 0:25) in all of them.
+  //    116888 Shroud of Purgatory is DB2 aura 301 (a heal absorb) + 260, and
+  //    the log puts SPELL_HEAL_ABSORBED rows under it right after the proc --
+  //    the talent's debt to heal off; its 1 application is the proc, and the
+  //    talent's 10 absorb rows lie inside its 3 s. Perdition 123981 is no
+  //    marker: 16 applications in the downloads, none with a proc. Taken on
+  //    the foreman's call (2026-11-28): 116888 exists only as Purgatory's
+  //    proc; scan5 t190's forward check flags any proc the table misses.
+  "116888": { name: "Purgatory", effect: "cheat-death proc", via: "aura" }, // Shroud of Purgatory, 3 s
+  "1265600": {
+    name: "Kill or Be Killed",
+    effect: "cheat-death proc",
+    via: "aura",
+  }, // 8 s
 };
 
 /**

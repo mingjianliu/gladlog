@@ -119,7 +119,15 @@ describe("ruling D8: the effect saves sit in no immunity / wall set another read
     ...Object.keys(ENEMY_PROC_SAVES),
   ];
   // Feign Death's cast, and the talents behind the three procs
-  const UNLOGGED = ["5384", "30884", "31230", "86949", "404195"];
+  const UNLOGGED = [
+    "5384",
+    "30884",
+    "31230",
+    "86949",
+    "404195",
+    "114556", // Purgatory (T320)
+    "1265361", // Kill or Be Killed (T320)
+  ];
 
   beforeAll(async () => {
     await ensureAnalysisData();
@@ -127,6 +135,9 @@ describe("ruling D8: the effect saves sit in no immunity / wall set another read
 
   it("the logged ids are the ones the ruling names (+ Cauterize's own heal, fact4 D61)", () => {
     expect([...LOGGED].sort()).toEqual([
+      // T320: Purgatory's Shroud of Purgatory, Kill or Be Killed's 8 s buff
+      "116888",
+      "1265600",
       "1286444",
       "202748",
       "31616",
@@ -151,7 +162,11 @@ describe("ruling D8: the effect saves sit in no immunity / wall set another read
     expect(isKillWindowMajorDefensive(id)).toBe(false);
     // DB2: no school immunity (aura 39) and no mechanic immunity on it
     expect(immunitySchoolMask(id)).toBeUndefined();
-    expect(immunityMechanics(id)).toBeUndefined();
+    // Kill or Be Killed's 8 s buff frees the warrior from roots and snares
+    // (DB2 mechanics 7, 11) -- a movement freedom, no control or damage
+    // immunity; every reader of it reads DB2, not the proc table (T320)
+    if (id === "1265600") expect(immunityMechanics(id)).toEqual([7, 11]);
+    else expect(immunityMechanics(id)).toBeUndefined();
   });
 
   it("immunityBreak: a cast of one of them at the instant a CC ended is not 'an immunity press ended it' (Divine Shield is)", () => {

@@ -305,6 +305,11 @@ describe("[ENEMY DEF] names an effect save by its effect (FT-T07, ruling D8)", (
         // Defy Fate (T190)
         applied("404381", 120),
         removed("404381", 128),
+        // Purgatory, Kill or Be Killed (T320)
+        applied("116888", 130),
+        removed("116888", 133),
+        applied("1265600", 140),
+        removed("1265600", 148),
       ],
       healIn: [selfHeal("31616", 77)],
     });

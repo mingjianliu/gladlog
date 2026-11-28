@@ -52,7 +52,8 @@ export interface CrisisProcAnswer {
 //   Cauterize 87023         aura 251/251 self, 244 ≤ 40 % (HP set to 35 %) → cheatDeath
 //   Cheat Death 45182       aura 25/25 self, 23 in the 0s bucket (7 % HP)  → cheatDeath
 // Rejected: Defy Fate (8 events, 1 unit, heals allies too — listed since T190,
-// 2026-11-24: its self → self aura is the marker), Purgatory (1),
+// 2026-11-24: its self → self aura is the marker), Purgatory (1 — listed
+// since T320, 2026-11-28, on DB2 aura 301 + its 1 proc; see ENEMY_PROC_SAVES),
 // Last Resort 209261 (0), Battle-Scarred Veteran (0), Elixir of Determination
 // (2), Whirling Steel (15, only 2 ≤ 40 %), Dream Guide (hand-out buff),
 // Guided Prayer (no sibling id).
@@ -160,6 +161,28 @@ export const CRISIS_PROC_ANSWERS: ReadonlyMap<string, CrisisProcAnswer> =
         kind: "cheatDeath",
         via: "aura",
         triggers: new Set(["404381"]),
+      },
+    ],
+    // T320: Purgatory (Blood DK, talent 114556) and Kill or Be Killed
+    // (Warrior, talent 1265361) -- DB2 aura 316, the killing blow absorbed
+    // under the talent; the marker is the unit's own short aura in that
+    // millisecond (see the entries in `ENEMY_PROC_SAVES`)
+    [
+      "116888",
+      {
+        name: "Purgatory",
+        kind: "cheatDeath",
+        via: "aura",
+        triggers: new Set(["116888"]),
+      },
+    ],
+    [
+      "1265600",
+      {
+        name: "Kill or Be Killed",
+        kind: "cheatDeath",
+        via: "aura",
+        triggers: new Set(["1265600"]),
       },
     ],
   ]);

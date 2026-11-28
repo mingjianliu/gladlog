@@ -1028,13 +1028,14 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
       "31230": "45182", // Cheat Death → Cheating Death
       "86949": "87023", // Cauterize → its burn (and its heal 1286444)
       "404195": "404381", // Defy Fate → its own aura, self → self
+      // T320: the survival-state aura in the absorb's millisecond
+      "114556": "116888", // Purgatory → Shroud of Purgatory (3 s)
+      "1265361": "1265600", // Kill or Be Killed → its 8 s buff
     };
-    // not read: too few procs on the 605 files to tell the marker from a
-    // coincidence (crisisProcMarkerProbe 2026-11-24, 1,270 rounds); scan5
-    // t190 `cheatDeathProcNoLine` keeps flagging each proc of them
+    // not read: no proc in the 605 files nor the 749 downloaded logs
+    // (T320 raw scan, 2026-11-28); scan5 t190 `cheatDeathProcNoLine` keeps
+    // flagging any proc of them
     const GAPS = [
-      "114556", // Purgatory (Blood DK): 1 proc (116888 / 123981)
-      "1265361", // Kill or Be Killed (Warrior): 1 proc (1265598 / 1265600)
       "209258", // Last Resort (Vengeance DH): 0 procs (209261)
       "20711", // Spirit of Redemption (Holy Priest): 1 — the priest dies into the form
     ];
@@ -1106,7 +1107,9 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
       ["Cheat Death", "cheat-death proc"],
       ["Defy Fate", "cheat-death proc"],
       ["Feign Death", "absorb"],
+      ["Kill or Be Killed", "cheat-death proc"],
       ["Nature's Guardian", "heal proc"],
+      ["Purgatory", "cheat-death proc"],
       // a rider absorb shield (RIDER_ABSORB_SAVE_AURAS, user ruling 2026-10-20)
       ["Shield of Vengeance", "absorb"],
     ]);
