@@ -415,6 +415,35 @@ describe("B263 review (85-tk-L1-T283-b263) — the fallback pick when no sent le
     ]);
   });
 
+  it("a rival of the re-cut clears the floor on what it took inside it, not in the slack after (codex sol 80-WSL-BW57-3)", () => {
+    // #1's round, and a 10k hit on e1 at 44 s, after the bracket ended: e1's
+    // 30k over the re-cut + slack makes no rival of it, the go on e2 still
+    // opens at the Recklessness
+    const lock = unit("f1", {
+      spec: "267",
+      spellCastEvents: [press(MALEVOLENCE, "Malevolence", 20)],
+      auraEvents: [applied(MALEVOLENCE, "f1", 20)],
+      damageOut: [dmg("e1", 21, 5_000, MALEVOLENCE)],
+    });
+    const war = unit("f3", {
+      spellCastEvents: [press(RECK, "Recklessness", 30)],
+      auraEvents: [applied(RECK, "f3", 30)],
+      damageOut: [
+        dmg("e2", 33, 35_000),
+        dmg("e1", 35, 20_000),
+        held("e1", 36, 20_000),
+        dmg("e1", 44, 10_000),
+      ],
+    });
+    const out = run(
+      [lock, war],
+      [unit("e1", { reaction: 2 }), unit("e2", { reaction: 2 })],
+    );
+    expect(out.map((a: any) => [a.targetName, a.fromSeconds])).toEqual([
+      ["e2", 30],
+    ]);
+  });
+
   it("an enemy that clears the floor inside the bracket is the pick over the slack's leader (B263 foreman ruling 2026-11-27, fact2)", () => {
     // e1 leads the bracket on sent damage (40k) but took 20k, Time Dilation
     // holding the rest; e3 took 31k inside it; e2 took 60k only in the

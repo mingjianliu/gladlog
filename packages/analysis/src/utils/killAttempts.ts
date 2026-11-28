@@ -1356,19 +1356,26 @@ export function extractKillAttempts(
           const fromMs = matchStartMs + recut.fromSeconds * 1000;
           // a target tied for the most stays the most-hit one, whatever the
           // order the team's rows were summed in (codex 85-tk-L-T104-1b)
-          const inRecut = damageOver(
+          const inRecutSums = damageOver(
             fromMs,
             matchStartMs + recut.toSeconds * 1000,
-          ).byEnemy;
+          );
+          const inRecut = inRecutSums.byEnemy;
           const credited = damageOver(fromMs, creditEndMs(recut.toSeconds));
           const onTarget = inRecut.get(target.id) ?? 0;
+          // a fallback pick is weighed against the enemies that clear the
+          // floor on what they took INSIDE the re-cut — the slack credits a
+          // late kill, it does not make a rival of a hit after the bracket
+          // (codex sol 80-WSL-BW57-3: a 10k hit at 44 s on a bracket ending
+          // 42 s pulled the go on B back to a 20 s press on A)
           return (
             onTarget > 0 &&
             [...inRecut].every(
               ([id, v]) =>
                 v <= onTarget ||
                 (fallback &&
-                  (credited.takenByEnemy.get(id) ?? 0) < KW_BURST_MIN_DAMAGE),
+                  (inRecutSums.takenByEnemy.get(id) ?? 0) <
+                    KW_BURST_MIN_DAMAGE),
             ) &&
             (credited.takenByEnemy.get(target.id) ?? 0) >= KW_BURST_MIN_DAMAGE
           );
