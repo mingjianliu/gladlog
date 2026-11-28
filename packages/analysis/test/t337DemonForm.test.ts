@@ -490,3 +490,42 @@ describe("T337 — codex 85-tk-L6-T337-2", () => {
     expect(o.officialEndMs).toBe(s(30));
   });
 });
+
+describe("T337 — codex 85-tk-L6-T337-3", () => {
+  const SD = [DEMONIC, SHATTERED_DESTINY];
+
+  it("#2: the beam and Fury that open a new form are not the lost-REMOVED form's before it", () => {
+    // a press form from 10 s (20 s + 40 Fury: due at 30.333 s) loses its
+    // REMOVED; a beam opens a new form at 30.2 s
+    const u = havoc(
+      [cast("200166", 10.9), cast("201427", 15), cast("198013", 30.2)],
+      [aura(APPLIED, 10), aura(APPLIED, 30.2)],
+      SD,
+    );
+    expect(demonFormSeconds(u, s(10)).seconds).toBeCloseTo(20 + 40 / 120, 6);
+    expect(demonFormSeconds(u, s(30.2)).seconds).toBeCloseTo(7 + 30 / 120, 6);
+  });
+
+  it("#4: a channel still open at the slice's end is no measured channel", () => {
+    const b = beam(10.001);
+    const u = havoc(b.casts, [aura(APPLIED, 10), ...b.auras]);
+    // 10.6 s: the first segment closed at 10.25 s, the second is open
+    expect(demonFormSeconds(u, s(10), s(10.6)).seconds).toBe(
+      demonFormSeconds(u, s(10), s(10.1)).seconds,
+    );
+    expect(demonFormSeconds(u, s(10), s(10.6)).seconds).toBe(7);
+  });
+
+  it("#7: a hand-over after the slice's end does not move the form's end", () => {
+    const rows = [cast("200166", 10.9)];
+    const bare = havoc(rows, [aura(APPLIED, 10)]);
+    const later = havoc(rows, [
+      aura(APPLIED, 10),
+      aura(REMOVED, 30.6),
+      aura(APPLIED, 30.6),
+    ]);
+    expect(demonFormSeconds(later, s(10), s(25)).chainEndMs).toBe(
+      demonFormSeconds(bare, s(10), s(25)).chainEndMs,
+    );
+  });
+});

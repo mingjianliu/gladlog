@@ -178,14 +178,21 @@ function ownRuns(
   unit: FormUnit,
   auraId: string,
   opensAt: (ms: number) => boolean = () => false,
+  /** rows after this (the reader's slice end) are not read */
+  lastMs: number = Number.POSITIVE_INFINITY,
 ): IRun[] {
   const runs: IRun[] = [];
   let open: IRun | undefined;
   for (const a of ownRows(unit, auraId)) {
     const t = a.logLine.timestamp;
+    // a hand-over past the slice is no part of this reading (codex
+    // 85-tk-L6-T337-3 #7)
+    if (t > lastMs) break;
     if (a.logLine.event === LogEvent.SPELL_AURA_APPLIED) {
       if (open && !opensAt(t)) continue;
-      if (open) open.untilMs = t;
+      // …the new form's own millisecond, and the beam and Fury that open
+      // it, are the new form's (85-tk-L6-T337-3 #2)
+      if (open) open.untilMs = t - 1;
       runs.push((open = { fromMs: t, untilMs: Number.POSITIVE_INFINITY }));
     } else if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED && open) {
       open.toMs = t;
@@ -285,8 +292,12 @@ function beamChannels(unit: FormUnit, untilMs: number): Map<number, number> {
         s.toMs > next ||
         s.toMs > untilMs ||
         s.toMs - t > BEAM_CHANNEL_MAX_S * 1000
-      )
+      ) {
+        // …and a channel still open has no length yet: the segment before
+        // it is not one (85-tk-L6-T337-3 #4)
+        end = undefined;
         break;
+      }
       end = s.toMs;
     }
     if (end !== undefined && end > t) out.set(t, (end - t) / 1000);
@@ -372,7 +383,7 @@ export function demonFormSeconds(
   const opensAt = (ms: number) =>
     presses.some((t) => t >= ms && t <= ms + PRESS_LANDING_LAG_S * 1000) ||
     beams.some((t) => t >= ms && t <= ms + BEAM_ROW_LAG_MS);
-  const runs = ownRuns(unit, DEMON_FORM_AURA_ID, opensAt);
+  const runs = ownRuns(unit, DEMON_FORM_AURA_ID, opensAt, untilMs);
   const refreshes = ownRows(unit, DEMON_FORM_AURA_ID)
     .filter((a) => a.logLine.event === LogEvent.SPELL_AURA_REFRESH)
     .map((a) => a.logLine.timestamp);
