@@ -440,7 +440,12 @@ export function insideBracketKillTop(
   ownerReaction: number,
   aMs: number,
   bMs: number,
-): { top: [string, number] | undefined; byEnemy: Map<string, number> } {
+): {
+  top: [string, number] | undefined;
+  byEnemy: Map<string, number>;
+  /** whether the unit cleared the floor on what it took — the candidates */
+  eligible: (id: string) => boolean;
+} {
   const byEnemy = new Map<string, number>();
   const takenBy = new Map<string, number>();
   for (const f of ours)
@@ -467,7 +472,11 @@ export function insideBracketKillTop(
         ),
     )
     .sort((x, y) => y[1] - x[1])[0];
-  return { top, byEnemy };
+  return {
+    top,
+    byEnemy,
+    eligible: (id) => (takenBy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE,
+  };
 }
 
 function runRound(ctx: IContext): void {
@@ -1106,7 +1115,7 @@ function runRound(ctx: IContext): void {
           );
       }
     }
-    const { top, byEnemy } = insideBracketKillTop(
+    const { top, byEnemy, eligible } = insideBracketKillTop(
       ours,
       units,
       owner.reaction,
@@ -1119,7 +1128,10 @@ function runRound(ctx: IContext): void {
     // it` and the target is the 5 s slack's
     if (km[1] === km[2]) continue;
     bump("killTargetInside");
-    if (top[0] !== target.id && (byEnemy.get(target.id) ?? 0) < 0.8 * top[1])
+    // the tolerance is among the candidates: a printed target under the floor
+    // on what it took is no near-top pick (codex 85-tk-L1-T283-b263k #1)
+    const onPrinted = eligible(target.id) ? (byEnemy.get(target.id) ?? 0) : 0;
+    if (top[0] !== target.id && onPrinted < 0.8 * top[1])
       miss(
         "killTargetInside",
         `${where} ${km[1]}–${km[2]} on ${target.name}: inside the bracket ${Math.round((byEnemy.get(target.id) ?? 0) / 1000)}k vs ${byName.size ? units.find((u) => u.id === top[0])?.name : ""} ${Math.round(top[1] / 1000)}k`,
