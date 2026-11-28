@@ -3433,3 +3433,122 @@ export function eventReducedCooldownSeconds(
   }
   return ready - pressSeconds;
 }
+
+/**
+ * A talent of a TEAMMATE's that shortens this unit's cooldown (pipeline
+ * T318) — keyed by the talent, held by the unit whose cast triggers it, not
+ * by the unit whose cooldown drops.
+ *
+ * Lead the Charge (Paladin, 469780): "Divine Steed reduces the cooldown of
+ * $s1 nearby ally's major movement ability by ${$s2/-1000}.1 sec." DB2
+ * 12.1.5.70391: four dummy effects (aura 4, no mask, no label — a server
+ * script), base points 4 (allies) / −3000 (ms, PvpMultiplier 1) / 12 / 3
+ * (the tooltip's speed %). GH #179 batch 3c left it unmodelled: no spell
+ * list, no range. Both are read here as DB2 nominates them and the corpus
+ * chose (scan5 `t318`, 605 + 12.1.5 files, wsl2 base e479d06d8):
+ *
+ *  - the range is the unnamed third number, 12 yd, between the two units at
+ *    the Divine Steed cast. Presses of the listed movement spells the model
+ *    has impossible: 173 with no give-back; 129 at 12 yd, 124 at 20 yd, 118
+ *    at 30 yd, 114 at any distance — and past 12 yd what is gained is Sprint
+ *    and Chi Torpedo, which have gaps of their own on teams with no paladin
+ *    (Sprint 26 + 37 presses there). The log owner's refused presses
+ *    ("not yet recovered") the model has back: a Divine Steed with a 30 yd
+ *    trigger and a Hover with 46 / 19 / 17 yd ones appear only without the
+ *    12 yd bound. A distance the log does not give is no trigger: the
+ *    official number stays.
+ *  - the spell list is Time Spiral's per-class "major movement ability"
+ *    (`TIME_SPIRAL_FREE_PRESSES`, the list DB2 does carry), a class at a
+ *    time, for the classes whose impossible presses the 12 yd give-back
+ *    explains more than once and with no new refusal: Demon Hunter (Fel
+ *    Rush 8 of 8), Evoker (Hover 9 of 25), Mage (Shimmer 3 of 5), Monk
+ *    (Roll 11 of 22, Chi Torpedo 2 of 15), Paladin (Divine Steed 7 of 8).
+ *    Left at the official number, open: Rogue (Sprint 3 of 81 explained
+ *    and 2 new refusals, both Outlaw), Shaman (Spirit Walk 1 of 1), and the
+ *    classes with no such press (Death Knight, Druid, Hunter, Priest,
+ *    Warlock, Warrior).
+ *
+ * c96dcb74 r1: Shimmer pressed 11.78 / 19.99 s, the Holy Paladin's Divine
+ * Steed 15.58 s and 21.97 s (both inside 12 yd), Shimmer pressed again 34.272 s —
+ * 28.5 − 6 = 22.5 s after the first press, to 8 ms.
+ */
+export interface IAllyCastCooldownReduction {
+  /** the holder's own successful casts that give the reduction */
+  triggerCastIds: readonly string[];
+  /** the teammates' spells whose remaining cooldown drops */
+  targets: readonly string[];
+  /** "nearby": the teammate is at most this far from the holder at the
+   * cast (a distance the log does not give is no trigger) */
+  withinYards: number;
+  seconds: number;
+  note: string;
+}
+/** the Time Spiral class rows Lead the Charge is established for: Demon
+ * Hunter, Evoker, Mage, Monk, Paladin */
+const LEAD_THE_CHARGE_CLASS_ROWS = [
+  "375229",
+  "375234",
+  "375240",
+  "375252",
+  "375253",
+] as const;
+export const ALLY_CAST_COOLDOWN_REDUCTIONS: Readonly<
+  Record<string, IAllyCastCooldownReduction>
+> = {
+  "469780": {
+    triggerCastIds: ["190784"],
+    targets: LEAD_THE_CHARGE_CLASS_ROWS.flatMap(
+      (row) => TIME_SPIRAL_FREE_PRESSES[row]!.spellIds,
+    ),
+    withinYards: 12,
+    seconds: 3,
+    note: "Lead the Charge — a teammate's Divine Steed within 12 yd takes 3 s off the major movement ability",
+  },
+};
+
+/** two SUCCESS rows of a teammate's trigger cast closer than this are one
+ * press logged twice (the ledger's `MULTI_CHARGE_MIN_GAP_S`, 0.05 s) */
+export const ALLY_CAST_SAME_PRESS_MS = 50;
+
+/**
+ * Every trigger the unit's teammates gave `spellId`, ascending: a
+ * successful cast of a row's `triggerCastIds` by a teammate holding the
+ * row's talent, at most the row's `withinYards` from the unit. `mates` are the unit's teammates (never the unit itself:
+ * "nearby ally's"), each with its own talent lookup.
+ */
+export function allyCastTriggersFor(
+  spellId: string,
+  mates: ReadonlyArray<{
+    unit: Pick<ICombatUnit, "spellCastEvents">;
+    holds: (talentSpellId: string) => boolean;
+    /** yards between this teammate and the unit at `atMs`; undefined when
+     * the log places either of them nowhere near that instant */
+    yardsAt: (atMs: number) => number | undefined;
+  }>,
+): IEventTrigger[] {
+  const out: IEventTrigger[] = [];
+  for (const [talent, r] of Object.entries(ALLY_CAST_COOLDOWN_REDUCTIONS)) {
+    if (!r.targets.includes(spellId)) continue;
+    for (const m of mates) {
+      if (!m.holds(talent)) continue;
+      // one press logged twice is one press (the ledger's own fold of two
+      // rows of a charge spell, `ALLY_CAST_SAME_PRESS_MS` apart)
+      let lastMs = Number.NEGATIVE_INFINITY;
+      const rows = (m.unit.spellCastEvents ?? [])
+        .filter(
+          (c) =>
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            r.triggerCastIds.includes(c.spellId ?? ""),
+        )
+        .map((c) => c.logLine.timestamp)
+        .sort((x, y) => x - y);
+      for (const atMs of rows) {
+        if (atMs - lastMs < ALLY_CAST_SAME_PRESS_MS) continue;
+        lastMs = atMs;
+        if ((m.yardsAt(atMs) ?? Number.POSITIVE_INFINITY) <= r.withinYards)
+          out.push({ atMs, seconds: r.seconds });
+      }
+    }
+  }
+  return out.sort((a, b) => a.atMs - b.atMs);
+}

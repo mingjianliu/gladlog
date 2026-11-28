@@ -64,6 +64,7 @@ import { SUMMON_SPELL_IDS } from "../data/summonGenerated";
 import { replacedSpellIds } from "../data/talentReplaces";
 import { TALENT_REPLACE_VARIANT_IDS } from "../data/talentReplaceVariants";
 import {
+  allyCastTriggersFor,
   consumedBuffPressCooldownFor,
   consumedBuffPressMs,
   eventReducedCooldownSeconds,
@@ -71,6 +72,7 @@ import {
   eventTriggersFor,
   freeRecastWindowFor,
   idleCreditCapFor,
+  type IEventTrigger,
   type IFreeRecastWindow,
   onInterruptReductionFor,
   ownStacksBefore,
@@ -139,6 +141,7 @@ import type { LogInstant } from "./logEra";
 import { UNDATED_LOG_INSTANT } from "./logEra";
 import { logInstantOf } from "./logEra";
 import { logDatedNumberAt } from "./logEra";
+import { distanceBetween, getUnitPositionAtTime } from "./losAnalysis";
 import {
   auraOffensiveActiveAt,
   castRowActivationMs,
@@ -150,6 +153,7 @@ import {
   ownCooldownVariantOf,
   variantSharesCooldownAt,
 } from "./overrideVariantEra";
+import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
@@ -6831,6 +6835,58 @@ function talentHoldsFor(
     pvpTalentIds.has(t);
 }
 
+/** Yards between two units at an instant, each placed by its own position
+ * samples (`getUnitPositionAtTime` within `INTERP_MAX_GAP_MS`); undefined
+ * when the log places either of them nowhere near it. The one distance the
+ * teammate triggers read (`allyCooldownTriggersOf`) and scan5 `t318` prints. */
+export function yardsBetweenAt(
+  a: ICombatUnit,
+  b: ICombatUnit,
+  atMs: number,
+): number | undefined {
+  const pa = getUnitPositionAtTime(a, atMs, INTERP_MAX_GAP_MS);
+  const pb = getUnitPositionAtTime(b, atMs, INTERP_MAX_GAP_MS);
+  return pa && pb ? distanceBetween(pa, pb) : undefined;
+}
+
+/**
+ * The triggers `unit`'s teammates gave its `spellId` cooldown
+ * (`ALLY_CAST_COOLDOWN_REDUCTIONS`: Lead the Charge, pipeline T318) — the
+ * round's other players of the unit's side, each asked for its own talents
+ * the way the ledger asks (`talentHoldsFor`), inside the round only (its
+ * start to `roundEndMs`: the ledger drops a press after the round's end,
+ * and so does this reader).
+ */
+export function allyCooldownTriggersOf(
+  unit: ICombatUnit,
+  combat: Pick<AtomicArenaCombat, "startTime" | "endTime"> & {
+    startInfo?: { bracket?: string };
+    units?: Record<string, unknown> | ReadonlyArray<unknown>;
+  },
+  spellId: string,
+): IEventTrigger[] {
+  const mates = (
+    (combat.units ? Object.values(combat.units) : []) as ICombatUnit[]
+  ).filter((u) => u.info && u.id !== unit.id && u.reaction === unit.reaction);
+  const endMs = roundEndMs(combat);
+  return allyCastTriggersFor(
+    spellId,
+    mates.map((m) => {
+      const sets = playerTalentIdSets(m);
+      return {
+        unit: m,
+        yardsAt: (atMs: number) => yardsBetweenAt(m, unit, atMs),
+        holds: talentHoldsFor(
+          m,
+          parseInt(m.spec, 10),
+          sets.talentedSpellIds,
+          sets.pvpTalentIds,
+        ),
+      };
+    }),
+  ).filter((g) => g.atMs >= combat.startTime && g.atMs <= endMs);
+}
+
 function buildCooldownEntry(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
@@ -7521,8 +7577,15 @@ function buildCooldownEntry(
     spiralFree.add(c);
     c.bonusChargeSpent = true;
   }
+  // A teammate's talent on this cooldown (`ALLY_CAST_COOLDOWN_REDUCTIONS`:
+  // Lead the Charge's Divine Steed, pipeline T318) — the same give-back as
+  // the unit's own triggers, read off the teammates' casts
+  const allyTriggers = allyCooldownTriggersOf(unit, combat, spell.spellId);
   let chargeEffects: IChargeEffects | undefined;
-  if ((reductions.length || idleCap > 0) && baselineCharges <= 1) {
+  if (
+    (reductions.length || idleCap > 0 || allyTriggers.length) &&
+    baselineCharges <= 1
+  ) {
     // The Thunder Focus Tea that a tea-empowered kick spent was pressed
     // before that kick, also when the two share a millisecond: the kick could
     // not have spent a stack of it otherwise. Its reset is the old
@@ -7578,40 +7641,52 @@ function buildCooldownEntry(
     applyEventReductions(
       casts.filter((c) => !spiralFree.has(c)),
       cooldownSeconds,
-      eventTriggersFor(
-        unit,
-        reductions,
-        holds,
-        rankOf,
-        roundEndAtMs,
-        otherUnitById,
-      ).map((g) => ({
-        atSeconds: (g.atMs - matchStartMs) / 1000,
-        seconds: g.seconds,
-        ...(precededItsPress(g.atMs)
-          ? { beforeOwnMsPress: true as const }
-          : {}),
-      })),
+      [
+        ...eventTriggersFor(
+          unit,
+          reductions,
+          holds,
+          rankOf,
+          roundEndAtMs,
+          otherUnitById,
+        ),
+        ...allyTriggers,
+      ]
+        // one stream in time order: a reader of a press's `reductions`
+        // stops at the first one still ahead (`cdSecondsUntilReady`)
+        .sort((x, y) => x.atMs - y.atMs)
+        .map((g) => ({
+          atSeconds: (g.atMs - matchStartMs) / 1000,
+          seconds: g.seconds,
+          ...(precededItsPress(g.atMs)
+            ? { beforeOwnMsPress: true as const }
+            : {}),
+        })),
       idleCap,
       rateWindows ? warpClock(rateWindows) : undefined,
     );
-  } else if (reductions.length || idleCap > 0) {
+  } else if (reductions.length || idleCap > 0 || allyTriggers.length) {
     // a charge spell: the same triggers and credit, run through the charge
     // simulation (`IChargeEffects`) — the give-back pulls in the charge
     // recharging then; the idle credit is the time spent at full charges
     chargeEffects = {
-      reductions: eventTriggersFor(
-        unit,
-        reductions,
-        holds,
-        rankOf,
-        roundEndAtMs,
-        otherUnitById,
-      ).map((g) => ({
-        atSeconds: (g.atMs - matchStartMs) / 1000,
-        seconds: g.seconds,
-        ...(g.oneCharge ? { oneCharge: g.oneCharge } : {}),
-      })),
+      reductions: [
+        ...eventTriggersFor(
+          unit,
+          reductions,
+          holds,
+          rankOf,
+          roundEndAtMs,
+          otherUnitById,
+        ),
+        ...allyTriggers,
+      ]
+        .sort((x, y) => x.atMs - y.atMs)
+        .map((g) => ({
+          atSeconds: (g.atMs - matchStartMs) / 1000,
+          seconds: g.seconds,
+          ...(g.oneCharge ? { oneCharge: g.oneCharge } : {}),
+        })),
       ...(idleCap > 0 ? { idleCapSeconds: idleCap } : {}),
     };
   }

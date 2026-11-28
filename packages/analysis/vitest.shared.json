@@ -2,7 +2,7 @@
   "$comment": [
     "Test files allowed to share the vitest module cache in LOCAL runs (fail-closed; CI is always fully isolated).",
     "Not listed = runs isolated, exactly as before. Add a new test file here only if it does not mutate module,",
-    "global or process state; a listed file that starts to (vi.mock, spyOn, process.env writes, …) is vetoed",
+    "global or process state; a listed file that starts to (vi.mock, spyOn, process.env writes, \u2026) is vetoed",
     "automatically. Stale entries fail test/testIsolation.test.ts. See packages/analysis/test/support/testIsolation.ts."
   ],
   "files": [
@@ -81,6 +81,7 @@
     "test/absorbShields.test.ts",
     "test/absorbedHitSchool.test.ts",
     "test/advancedActions.test.ts",
+    "test/allyCastCooldown.test.ts",
     "test/allyCopyWall.test.ts",
     "test/aoeCcFolding.sameName.test.ts",
     "test/archetypeLabelAlignment.test.ts",

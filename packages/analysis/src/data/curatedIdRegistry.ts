@@ -367,6 +367,7 @@ import { TALENT_MITIGATION_MODIFIERS } from "./talentMitigationModifiers";
 import { TALENT_REPLACES } from "./talentReplaces";
 import { TALENT_REPLACE_VARIANT_IDS } from "./talentReplaceVariants";
 import {
+  ALLY_CAST_COOLDOWN_REDUCTIONS,
   CONSUMED_BUFF_PRESS_COOLDOWNS,
   EVENT_COOLDOWN_REDUCTIONS,
   eventReductionOwner,
@@ -1612,6 +1613,20 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     () => [
       ...Object.keys(TIME_SPIRAL_FREE_PRESSES),
       ...Object.values(TIME_SPIRAL_FREE_PRESSES).flatMap((r) => r.spellIds),
+    ],
+  ),
+  // T318: a teammate's talent on this unit's cooldown (Lead the Charge);
+  // the targets are TIME_SPIRAL_FREE_PRESSES' own, registered above
+  t(
+    "ALLY_CAST_COOLDOWN_REDUCTIONS",
+    "data/talentScriptedCooldowns.ts",
+    "mixed",
+    () => [
+      ...Object.keys(ALLY_CAST_COOLDOWN_REDUCTIONS),
+      ...Object.values(ALLY_CAST_COOLDOWN_REDUCTIONS).flatMap((r) => [
+        ...r.triggerCastIds,
+        ...r.targets,
+      ]),
     ],
   ),
   // T135: "up to N %" cooldown talents (Healing Hands on Lay on Hands)
