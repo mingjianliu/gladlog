@@ -213,3 +213,113 @@ describe("T337 — the readers", () => {
     expect(demonFormHasNoFixedEnd(unread)).toBe(true);
   });
 });
+
+describe("T337 — codex 85-tk-L6-T337-1", () => {
+  const occ = (u: any, endSec = 170) =>
+    auraOffensiveOccurrences(u, { startTime: START, endTime: s(endSec) })
+      .occurrences;
+
+  it("#1: a form whose REMOVED the log lost does not swallow the next one", () => {
+    const u = havoc(
+      [cast("200166", 10.7), cast("198013", 60.001)],
+      [aura(APPLIED, 10), aura(APPLIED, 60)],
+    );
+    // the new Demonic form: 5 s and the channel (none logged: 2 s)
+    expect(buffDurationOfApplication("162264", u, s(60))).toBeCloseTo(7, 3);
+    expect(demonFormSeconds(u, s(10)).seconds).toBe(20);
+  });
+
+  it("#1: an APPLIED written again inside a form with nothing opening it is the same form", () => {
+    // 17664ae3 r3: the form re-stated 5.2 s in, one REMOVED for both
+    const u = havoc(
+      [cast("200166", 10.9)],
+      [aura(APPLIED, 10), aura(APPLIED, 15.2), aura(REMOVED, 30)],
+    );
+    expect(demonFormSeconds(u, s(16))).toMatchObject({
+      seconds: 20,
+      startMs: s(10),
+    });
+  });
+
+  it("#2: a cast after the slice's end does not move the form's end", () => {
+    const u = havoc(
+      [cast("200166", 10.9), cast("198013", 24)],
+      [aura(APPLIED, 10)],
+    );
+    const o = occ(u, 20).find((x) => x.spellId === "191427")!;
+    expect(o.officialEndMs).toBe(s(30));
+  });
+
+  it("#3: a Shattered Destiny holder's occurrence carries no official end", () => {
+    const holder = havoc(
+      [cast("200166", 10.9), cast("198013", 50.001)],
+      [
+        aura(APPLIED, 10),
+        aura(REMOVED, 16),
+        aura(APPLIED, 50),
+        aura(REMOVED, 58),
+      ],
+      [DEMONIC, SHATTERED_DESTINY],
+    );
+    expect(occ(holder).map((o) => o.officialEndMs)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("#4: past the nominal end a beam holds the form the model's own amount, and nothing without Demonic", () => {
+    const rows = [cast("200166", 10.9), cast("452497", 34), cast("201427", 35)];
+    const up = [aura(APPLIED, 10)];
+    const end = (talents: any[]) =>
+      occ(havoc(rows, up, talents)).find((x) => x.spellId === "191427")!.endMs;
+    expect(end([DEMONIC])).toBe(s(41));
+    expect(end([SHATTERED_DESTINY])).toBe(s(35));
+    const early = havoc([cast("200166", 10.9), cast("452497", 29)], up, [
+      SHATTERED_DESTINY,
+    ]);
+    expect(occ(early).find((x) => x.spellId === "191427")!.endMs).toBe(s(30));
+  });
+
+  it("#5: a press with no form row reads up to the next logged form only", () => {
+    const u = havoc(
+      [cast("200166", 10), cast("198013", 15.001)],
+      [aura(REMOVED, 13), aura(APPLIED, 15)],
+    );
+    expect(demonFormSeconds(u, s(10)).seconds).toBe(20);
+  });
+
+  it("#6: a hand-over's beam counts once, and the press's official end is the chain's", () => {
+    const pair = [aura(APPLIED, 10), aura(REMOVED, 15), aura(APPLIED, 15)];
+    const mid = havoc([cast("200166", 10.9), cast("452497", 22)], pair);
+    expect(demonFormSeconds(mid, s(10)).chainEndMs).toBe(s(37));
+    const o = occ(mid).find((x) => x.spellId === "191427")!;
+    expect([o.endMs, o.officialEndMs]).toEqual([s(37), s(37)]);
+    const edge = havoc([cast("200166", 10.9), cast("452497", 15)], pair);
+    expect(demonFormSeconds(edge, s(10)).chainEndMs).toBe(s(37));
+  });
+
+  it("#8: a beam logged before the landing counts once the press does; a stop just before a hand-over reads the form it is in", () => {
+    const u = havoc(
+      [cast("198013", 10.4), cast("200166", 10.8)],
+      [aura(APPLIED, 10)],
+    );
+    expect(demonFormSeconds(u, s(10))).toMatchObject({
+      seconds: 27,
+      pressed: true,
+    });
+    const b = beam(10.001);
+    const handed = havoc(
+      [...b.casts, cast("200166", 15.9)],
+      [aura(APPLIED, 10), ...b.auras, aura(REMOVED, 15), aura(APPLIED, 15)],
+    );
+    expect(demonFormSeconds(handed, s(14.975)).startMs).toBe(s(10));
+  });
+
+  it("#9: a logged button row and its landing are one press", () => {
+    const u = havoc(
+      [cast("191427", 10), cast("200166", 11)],
+      [aura(APPLIED, 10)],
+    );
+    expect(demonFormSeconds(u, s(10)).seconds).toBe(20);
+  });
+});

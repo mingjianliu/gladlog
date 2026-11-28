@@ -27,6 +27,11 @@ const havoc = (casts: any[], auras: any[]) =>
   makeUnit("dh", {
     name: "Havoc",
     spec: CombatUnitSpec.DemonHunter_Havoc,
+    // Demonic, no Shattered Destiny: a form with a fixed end (T337)
+    info: {
+      talents: [{ id1: 90922, id2: 112831, count: 1 }],
+      pvpTalents: [],
+    } as any,
     spellCastEvents: casts,
     auraEvents: auras,
   });
@@ -84,7 +89,8 @@ describe("a pressed Metamorphosis with no logged end (T212)", () => {
       ],
       up,
     );
-    expect(pressOf(u, 170).endMs).toBe(s(due + 7 + DEMONIC_FORM_SECONDS));
+    // Demonic's 5 s past the beam's channel (no channel row: 2 s)
+    expect(pressOf(u, 170).endMs).toBe(s(due + 7 + DEMONIC_FORM_SECONDS + 2));
     expect(pressOf(u, due + 11.4).endMs).toBe(s(due + 11.4));
   });
 

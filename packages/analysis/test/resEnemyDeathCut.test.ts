@@ -322,6 +322,11 @@ describe("[RES] enemy: time left of an effect its holder's death cut short (GH #
       const u = makeUnit("e1", {
         name: "Dh",
         spec: CombatUnitSpec.DemonHunter_Havoc,
+        // Demonic, no Shattered Destiny: a form with a fixed end (T337)
+        info: {
+          talents: [{ id1: 90922, id2: 112831, count: 1 }],
+          pvpTalents: [],
+        } as any,
         spellCastEvents: [
           makeSpellCastEvent("200166", START + 10_400, "e1", "Dh", "e1", "Dh"),
         ],
@@ -363,6 +368,11 @@ describe("[RES] enemy: time left of an effect its holder's death cut short (GH #
     const u = makeUnit("e1", {
       name: "Dh",
       spec: CombatUnitSpec.DemonHunter_Havoc,
+      // Demonic, no Shattered Destiny: a form with a fixed end (T337)
+      info: {
+        talents: [{ id1: 90922, id2: 112831, count: 1 }],
+        pvpTalents: [],
+      } as any,
       spellCastEvents: [
         // the measured shape: the cast logged just after its Demonic row
         // (T05 a2: 815 of 816 on 605 files 0–86 ms after)

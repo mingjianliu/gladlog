@@ -102,11 +102,15 @@ export function demonFormHasNoFixedEnd(
 
 interface IRun {
   fromMs: number;
+  /** its REMOVED; none when the log lost it or the form is still up */
   toMs?: number;
+  /** nothing after this is the run's: the next form's APPLIED when this
+   * one's REMOVED was lost, the reader's own bound */
+  untilMs: number;
 }
 
-function ownRuns(unit: FormUnit, auraId: string): IRun[] {
-  const rows = (unit.auraEvents ?? [])
+const ownRows = (unit: FormUnit, auraId: string) =>
+  (unit.auraEvents ?? [])
     .filter(
       (a) =>
         a.spellId === auraId &&
@@ -118,14 +122,31 @@ function ownRuns(unit: FormUnit, auraId: string): IRun[] {
         x.logLine.timestamp - y.logLine.timestamp ||
         (x.logLine.lineIndex ?? 0) - (y.logLine.lineIndex ?? 0),
     );
+
+/**
+ * The unit's own runs of an aura, APPLIED to the REMOVED that follows. An
+ * APPLIED while one is up is a re-statement of it (17664ae3 r3: the form
+ * written again 5.2 s in, one REMOVED for both) — unless `opensAt` says a
+ * press or a beam opened a form there: then the run before lost its REMOVED
+ * and ends, for this reading, where the new one starts (codex
+ * 85-tk-L6-T337-1 #1).
+ */
+function ownRuns(
+  unit: FormUnit,
+  auraId: string,
+  opensAt: (ms: number) => boolean = () => false,
+): IRun[] {
   const runs: IRun[] = [];
   let open: IRun | undefined;
-  for (const a of rows) {
+  for (const a of ownRows(unit, auraId)) {
     const t = a.logLine.timestamp;
     if (a.logLine.event === LogEvent.SPELL_AURA_APPLIED) {
-      if (!open) runs.push((open = { fromMs: t }));
+      if (open && !opensAt(t)) continue;
+      if (open) open.untilMs = t;
+      runs.push((open = { fromMs: t, untilMs: Number.POSITIVE_INFINITY }));
     } else if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED && open) {
       open.toMs = t;
+      open.untilMs = t;
       open = undefined;
     }
   }
@@ -146,6 +167,20 @@ const PRESS_ROW_IDS: ReadonlySet<string> = new Set([
   METAMORPHOSIS_ID,
   METAMORPHOSIS_LANDING_ID,
 ]);
+
+/** The unit's Metamorphosis presses: one per activation — a logged button
+ * row and the landing row after it are one press (codex 85-tk-L6-T337-1
+ * #9), dated at the later row. */
+function pressesOf(unit: FormUnit): number[] {
+  const out: number[] = [];
+  for (const t of castsOf(unit, PRESS_ROW_IDS)) {
+    const last = out[out.length - 1];
+    if (last !== undefined && t - last <= 2 * PRESS_LANDING_LAG_S * 1000)
+      out[out.length - 1] = t;
+    else out.push(t);
+  }
+  return out;
+}
 
 /** The channel each beam of the unit ran, in seconds, by its cast instant:
  * its own channel aura from the cast to the REMOVED that closed it. */
@@ -176,21 +211,39 @@ const median = (xs: number[]): number | undefined => {
   return s[Math.floor(s.length / 2)];
 };
 
+const holdsDemonic = (unit: FormUnit): boolean =>
+  talentOwnershipOf(
+    { spellCastEvents: [], ...unit } as Parameters<typeof talentOwnershipOf>[0],
+    DEMONIC_TALENT_ID,
+  ) !== "no";
+
+/**
+ * What one Eye Beam / Abyssal Gaze cast at `ms` adds to a form of this
+ * unit, in seconds: Demonic's 5 s and the beam's channel — the channel as
+ * cast: a beam cut short gives what the unit's beams run (their median),
+ * not less (c27cae13 r4: a channel stopped after 0.08 s, the form ran
+ * 6.67 s). 0 for a unit known not to hold Demonic.
+ */
+export function demonFormBeamSeconds(unit: FormUnit): (ms: number) => number {
+  if (!holdsDemonic(unit)) return () => 0;
+  const channels = beamChannels(unit);
+  const typical = median([...channels.values()]) ?? BEAM_CHANNEL_FALLBACK_S;
+  return (ms) =>
+    DEMONIC_FORM_SECONDS + Math.max(channels.get(ms) ?? 0, typical);
+}
+
 /**
  * The seconds the demon form up at `atMs` runs from its own APPLIED:
  *
  *   what the form it took over from had left (a press into a Demonic form
  *   ends that one and puts up its own in one millisecond)
- *   + 20 s per Metamorphosis press inside it (its landing row, or a logged
- *     button row)
- *   + per Eye Beam / Abyssal Gaze cast inside it by a Demonic holder, 5 s
- *     and the beam's channel — the channel as cast: a beam cut short gives
- *     what the unit's beams run (their median), not less (c27cae13 r4: a
- *     channel stopped after 0.08 s, the form ran 6.67 s).
+ *   + 20 s per Metamorphosis press inside it (`pressesOf`)
+ *   + `demonFormBeamSeconds` per Eye Beam / Abyssal Gaze cast inside it.
  *
  * Read on the unit's own run of 162264 that is up at `atMs`; with no such
  * run, on what a form opened at `atMs` would get. `startMs` is the run's
- * APPLIED. For a `demonFormHasNoFixedEnd` unit the number is a floor.
+ * APPLIED. Rows after `untilMs` (the reader's slice end) are not read. For
+ * a `demonFormHasNoFixedEnd` unit the number is a floor.
  *
  * Raw rows (see the header), life within 0.5 s of this — 605 files | the
  * 1215-set: 202 of 218 | 108 of 116 (at the old 5 s per Demonic form and a
@@ -201,6 +254,7 @@ const median = (xs: number[]): number | undefined => {
 export function demonFormSeconds(
   unit: FormUnit,
   atMs: number,
+  untilMs: number = Number.POSITIVE_INFINITY,
 ): {
   seconds: number;
   startMs: number;
@@ -208,117 +262,107 @@ export function demonFormSeconds(
   /** where the form, and every form that took it over, is due to end */
   chainEndMs: number;
 } {
-  const runs = ownRuns(unit, DEMON_FORM_AURA_ID);
-  const presses = castsOf(unit, PRESS_ROW_IDS);
-  const refreshes = (unit.auraEvents ?? [])
-    .filter(
-      (a) =>
-        a.spellId === DEMON_FORM_AURA_ID &&
-        a.srcUnitId === unit.id &&
-        a.logLine.event === LogEvent.SPELL_AURA_REFRESH,
-    )
+  const presses = pressesOf(unit).filter((t) => t <= untilMs);
+  const beamSeconds = demonFormBeamSeconds(unit);
+  const beams = holdsDemonic(unit)
+    ? castsOf(unit, DEMON_FORM_BEAM_IDS).filter((t) => t <= untilMs)
+    : [];
+  const opensAt = (ms: number) =>
+    presses.some((t) => t >= ms && t <= ms + PRESS_LANDING_LAG_S * 1000) ||
+    beams.some((t) => t >= ms && t <= ms + BEAM_ROW_LAG_MS);
+  const runs = ownRuns(unit, DEMON_FORM_AURA_ID, opensAt);
+  const refreshes = ownRows(unit, DEMON_FORM_AURA_ID)
+    .filter((a) => a.logLine.event === LogEvent.SPELL_AURA_REFRESH)
     .map((a) => a.logLine.timestamp);
-  const demonic =
-    talentOwnershipOf(
-      { spellCastEvents: [], ...unit } as Parameters<
-        typeof talentOwnershipOf
-      >[0],
-      DEMONIC_TALENT_ID,
-    ) !== "no";
-  const beams = demonic ? castsOf(unit, DEMON_FORM_BEAM_IDS) : [];
-  const channels = beamChannels(unit);
-  const typical = median([...channels.values()]) ?? BEAM_CHANNEL_FALLBACK_S;
-  const channelOf = (t: number) => Math.max(channels.get(t) ?? 0, typical);
-
-  const lengthOf = (
-    k: number,
-    run: IRun,
-  ): { seconds: number; pressed: boolean } => {
-    const prev = k > 0 ? runs[k - 1] : undefined;
-    const handedOver =
+  /** did run `k` take over from the one before, in its millisecond? */
+  const tookOver = (k: number) => {
+    const prev = runs[k - 1];
+    const run = runs[k];
+    return (
       prev?.toMs !== undefined &&
+      run !== undefined &&
       run.fromMs - prev.toMs >= 0 &&
-      run.fromMs - prev.toMs <= HANDOVER_MS;
+      run.fromMs - prev.toMs <= HANDOVER_MS
+    );
+  };
+
+  const lengthOf = (k: number): { seconds: number; pressed: boolean } => {
+    const run = runs[k]!;
+    const prev = runs[k - 1];
+    const handedOver = tookOver(k);
     let ms = handedOver
-      ? Math.max(
-          0,
-          prev!.fromMs + lengthOf(k - 1, prev!).seconds * 1000 - prev!.toMs!,
-        )
+      ? Math.max(0, prev!.fromMs + lengthOf(k - 1).seconds * 1000 - prev!.toMs!)
       : 0;
-    const floorMs = handedOver ? prev!.toMs! : Number.NEGATIVE_INFINITY;
-    const toMs = run.toMs ?? Number.POSITIVE_INFINITY;
-    // a press that ended this form opened the next: its row in the
-    // hand-over's own millisecond is the next form's (08d8c005 r4: the
-    // landing logged with the REMOVED / APPLIED pair)
-    const next = runs[k + 1];
-    const handedOn =
-      next !== undefined &&
-      run.toMs !== undefined &&
-      next.fromMs - run.toMs >= 0 &&
-      next.fromMs - run.toMs <= HANDOVER_MS;
-    const events = [
+    const handedOn = tookOver(k + 1);
+    // the rows of a hand-over's own millisecond: the press is the next
+    // form's (08d8c005 r4: the landing logged with the REMOVED / APPLIED
+    // pair), a beam the form's before it (codex 85-tk-L6-T337-1 #6)
+    const pending = [
       ...presses.map((t) => ({ t, press: true })),
       ...beams.map((t) => ({ t, press: false })),
     ]
       .filter(
         (e) =>
           e.t >= run.fromMs &&
-          e.t >= floorMs &&
-          (handedOn && e.press ? e.t < toMs : e.t <= toMs),
+          (handedOver && !e.press ? e.t > prev!.toMs! : true) &&
+          (handedOn && e.press ? e.t < run.untilMs : e.t <= run.untilMs),
       )
       .sort((a, b) => a.t - b.t);
     let pressed = false;
-    for (const e of events) {
-      // the row that opened the form is logged after it
-      const opener =
-        e.t <=
-        run.fromMs + (e.press ? PRESS_LANDING_LAG_S * 1000 : BEAM_ROW_LAG_MS);
-      if (!opener && e.t > run.fromMs + ms) break;
-      if (e.press) {
-        pressed = true;
-        ms += METAMORPHOSIS_PRESS_SECONDS * 1000;
-      } else ms += (DEMONIC_FORM_SECONDS + channelOf(e.t)) * 1000;
+    // to a fixed point: the row that opened the form is logged after it,
+    // and a beam logged before the landing counts once the press does
+    // (codex 85-tk-L6-T337-1 #8)
+    for (let moved = true; moved;) {
+      moved = false;
+      for (let i = 0; i < pending.length; i++) {
+        const e = pending[i]!;
+        const opener =
+          e.t <=
+          run.fromMs + (e.press ? PRESS_LANDING_LAG_S * 1000 : BEAM_ROW_LAG_MS);
+        if (!opener && e.t > run.fromMs + ms) continue;
+        if (e.press) {
+          pressed = true;
+          ms += METAMORPHOSIS_PRESS_SECONDS * 1000;
+        } else ms += beamSeconds(e.t) * 1000;
+        pending.splice(i, 1);
+        moved = true;
+        break;
+      }
     }
     // a REFRESH of the form is the form up at that instant, good for
     // Demonic's 5 s from there at the least (no such row in the 605 files
     // or the 1215-set; kept for a log that writes one)
     for (const t of refreshes)
-      if (t >= run.fromMs && t <= toMs)
+      if (t >= run.fromMs && t <= run.untilMs)
         ms = Math.max(ms, t - run.fromMs + DEMONIC_FORM_SECONDS * 1000);
     return { seconds: ms / 1000, pressed };
   };
 
-  let k = -1;
-  runs.forEach((r, i) => {
-    if (
-      r.fromMs <= atMs + HANDOVER_MS &&
-      (r.toMs === undefined || atMs <= r.toMs)
-    )
-      k = i;
-  });
-  if (k >= 0) {
-    // …and the forms that took it over, each in the millisecond the one
-    // before ended (a reader that drops such a REMOVED / APPLIED pair as a
-    // re-statement sees them as one run)
-    let last = k;
-    while (
-      runs[last]!.toMs !== undefined &&
-      runs[last + 1] !== undefined &&
-      runs[last + 1]!.fromMs - runs[last]!.toMs! >= 0 &&
-      runs[last + 1]!.fromMs - runs[last]!.toMs! <= HANDOVER_MS
-    )
-      last++;
-    return {
-      ...lengthOf(k, runs[k]!),
-      startMs: runs[k]!.fromMs,
-      chainEndMs:
-        runs[last]!.fromMs + lengthOf(last, runs[last]!).seconds * 1000,
-    };
+  // the run that holds `atMs`; else the one a row just ahead of it opened
+  // (a reader's press time can sit a few ms before the form's own row)
+  let k = runs.findIndex((r) => r.fromMs <= atMs && atMs < r.untilMs);
+  if (k < 0)
+    k = runs.findIndex(
+      (r) => r.fromMs > atMs && r.fromMs <= atMs + HANDOVER_MS,
+    );
+  if (k < 0) k = runs.findIndex((r) => r.fromMs <= atMs && atMs <= r.untilMs);
+  if (k < 0) {
+    // no logged run: what a form opened here would get, up to the next
+    // logged one (codex 85-tk-L6-T337-1 #5)
+    k = runs.filter((r) => r.fromMs < atMs).length;
+    runs.splice(k, 0, {
+      fromMs: atMs,
+      untilMs: runs[k]?.fromMs ?? Number.POSITIVE_INFINITY,
+    });
   }
-  // no logged run: what a form opened here would get
-  const virtual: IRun = { fromMs: atMs };
-  const prior = runs.filter((r) => r.fromMs < atMs).length;
-  runs.splice(prior, 0, virtual);
-  const own = lengthOf(prior, virtual);
-  return { ...own, startMs: atMs, chainEndMs: atMs + own.seconds * 1000 };
+  // …and the forms that took it over, each in the millisecond the one
+  // before ended (a reader that drops such a REMOVED / APPLIED pair as a
+  // re-statement sees them as one run)
+  let last = k;
+  while (tookOver(last + 1)) last++;
+  return {
+    ...lengthOf(k),
+    startMs: runs[k]!.fromMs,
+    chainEndMs: runs[last]!.fromMs + lengthOf(last).seconds * 1000,
+  };
 }

@@ -30,6 +30,8 @@ import {
 } from "./cooldowns";
 import {
   DEMON_FORM_BEAM_IDS,
+  demonFormBeamSeconds,
+  demonFormHasNoFixedEnd,
   demonFormSeconds,
   DEMONIC_FORM_SECONDS,
   DEMONIC_TALENT_ID,
@@ -837,6 +839,8 @@ export function auraOffensiveOccurrences(
     }
 
     if (iv.spellId === "162264") {
+      const noFixedEnd = demonFormHasNoFixedEnd(unit);
+      const beamSeconds = demonFormBeamSeconds(unit);
       const press = near(pressCasts, startMs, -W, endMs - startMs);
       const formOccurrence = (
         fromMs: number,
@@ -856,7 +860,8 @@ export function auraOffensiveOccurrences(
         // (an APPLIED / REFRESH inside the segment; codex review: a REFRESH
         // at 16 s after an application at 10 s proves the form at 16 s)
         const demonicEnd = Math.max(
-          fromMs + demonFormSeconds(unit, fromMs).seconds * 1000,
+          fromMs +
+            demonFormSeconds(unit, fromMs, bounds.endTime).seconds * 1000,
           lastEvidenceMs("162264", fromMs, toMs) + DEMONIC_FORM_SECONDS * 1000,
         );
         const end = toObserved ? toMs : Math.min(toMs, demonicEnd);
@@ -880,9 +885,12 @@ export function auraOffensiveOccurrences(
                 : 0,
           burstRole: role === "fact" ? "fact" : "burst",
           provenance: eyeBeam !== undefined ? "proc" : "unresolved",
-          // a Demonic form runs 5 s from its last evidence; one with no Eye
-          // Beam has no known length
-          ...(eyeBeam !== undefined ? { officialEndMs: demonicEnd } : {}),
+          // a Demonic form runs 5 s past its beam's channel; one with no
+          // Eye Beam has no known length, nor has a Shattered Destiny
+          // holder's (a floor is not an end: codex 85-tk-L6-T337-1 #3)
+          ...(eyeBeam !== undefined && !noFixedEnd
+            ? { officialEndMs: demonicEnd }
+            : {}),
         });
       };
       if (press === undefined) {
@@ -908,10 +916,12 @@ export function auraOffensiveOccurrences(
       // 5 s past its channel, what a form it took over had left — from its
       // own APPLIED (`demonFormSeconds`); a floor for a Shattered Destiny
       // holder, whose form says nothing of an official end
-      const form = demonFormSeconds(unit, splitAt);
+      // …read to the end of a form that took it over, and on this slice's
+      // rows only (codex 85-tk-L6-T337-1 #6 / #2)
+      const form = demonFormSeconds(unit, splitAt, bounds.endTime);
       const formEndMs =
         form.pressed && form.seconds > 0
-          ? form.startMs + form.seconds * 1000
+          ? form.chainEndMs
           : splitAt + (buffFullDurationForCaster("191427", unit) ?? 0) * 1000;
       const metaFull = (formEndMs - splitAt) / 1000;
       let pressEnd = endObserved
@@ -942,10 +952,13 @@ export function auraOffensiveOccurrences(
         for (let moved = true; moved;) {
           moved = false;
           for (const e of evidence) {
+            // a beam in the form holds it Demonic's 5 s past its channel,
+            // for a Demonic holder (`demonFormBeamSeconds`, the model's own
+            // amount: codex 85-tk-L6-T337-1 #4)
             const to = !e.eyeBeam
               ? e.t
               : e.t <= pressEnd
-                ? Math.min(limit, e.t + DEMONIC_FORM_SECONDS * 1000)
+                ? Math.min(limit, e.t + beamSeconds(e.t) * 1000)
                 : pressEnd;
             if (to > pressEnd) {
               pressEnd = to;
@@ -966,7 +979,7 @@ export function auraOffensiveOccurrences(
         dangerWeight: metaWeight,
         burstRole: "burst",
         provenance: "press-inferred",
-        officialEndMs: splitAt + metaFull * 1000,
+        ...(noFixedEnd ? {} : { officialEndMs: splitAt + metaFull * 1000 }),
       });
       continue;
     }
