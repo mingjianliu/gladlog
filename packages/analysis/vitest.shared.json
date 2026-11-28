@@ -227,6 +227,7 @@
     "test/kitRateWindowRange.test.ts",
     "test/kitUnusedNote.test.ts",
     "test/ledgerEnemyOnlySaves.test.ts",
+    "test/lockLateOverride.test.ts",
     "test/logEra.test.ts",
     "test/logShapeMatrix.test.ts",
     "test/matchNarrative.arc.test.ts",

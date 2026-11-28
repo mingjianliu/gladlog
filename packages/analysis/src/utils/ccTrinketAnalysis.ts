@@ -124,11 +124,12 @@ import {
 import { type GapCloserState, gapCloserStateOver } from "./gapClosers";
 import { groundingRedirects as groundingRedirectsOf } from "./groundingRedirects";
 import { kickLockoutSecondsFor } from "./kickLockout";
+import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
   distanceBetween,
   getUnitPositionAtTime,
-  positionSampleSpanMs,
   losBlockedOnBothReadings,
+  positionSampleSpanMs,
 } from "./losAnalysis";
 import { commandReflectRows, petCommands } from "./petCommands";
 import {
@@ -1870,7 +1871,9 @@ export interface IInterruptInstance {
    * modelled lockout for [RES], CONSEQ and the cannot-cast intervals.
    * null / absent = the log shows no such cast. Never set by a cast that does
    * not prove it: `LOCK_IGNORING_CAST_IDS`, a Stasis replay
-   * (`stasisReplayWindows`), or a spell DB2 does not say a lockout prevents. */
+   * (`stasisReplayWindows`), a spell a buff put on the button after the
+   * kicked cast began (`isLockLateOverrideCast`, T322), or a spell DB2 does
+   * not say a lockout prevents. */
   lockEndedBySuccessS?: number | null;
   /** The spells the player got out inside the modelled lockout: spell id →
    * seconds after the kick of its first SPELL_CAST_SUCCESS there (a Stasis
@@ -2256,7 +2259,8 @@ export const POST_KICK_WINDOW_S = 5;
  *    that row.
  * Left off, evidence mixed: Benediction 1262763 (24 in-lock successes but 47
  * lock-free rejects), Void Shield 1253593 (7 / 6), Glacial Spike 199786
- * (6 / 3). Lightning Bolt / Chain Lightning are the Storm Conduit lockout
+ * (6 / 3) — explained since by when their buff went up
+ * (`isLockLateOverrideCast`, pipeline T322), not by this list. Lightning Bolt / Chain Lightning are the Storm Conduit lockout
  * (F-K8), a real shorter lock.
  * Being on the list restores the modelled lockout for that spell — what the
  * line did before the cut existed — so a wrong member costs one missed cut,
@@ -5447,6 +5451,10 @@ function analyzePlayerCCAndTrinketUncached(
         /* no aura/interrupt streams → unknown, field stays absent */
       }
       const lockedMask = spellSchoolMask(inst.interruptedSpellId);
+      const lockKick = {
+        atMs: Math.round(matchStartMs + inst.atSeconds * 1000),
+        interruptedSpellId: inst.interruptedSpellId,
+      };
       // agy 40-FT-94 #1: the lock-end and went-out readings do not depend on
       // the 5 s post-kick window — an idle window (no press in 5 s) of a
       // longer lock still reads a SUCCESS / cast bar past 5 s inside it
@@ -5472,6 +5480,9 @@ function analyzePlayerCCAndTrinketUncached(
                 schoolLockedBy(m, lockedMask) &&
                 isSchoolLockableCast(c.spellId) &&
                 !LOCK_IGNORING_CAST_IDS.has(c.spellId) &&
+                // a spell a buff put on the button after the kick was never
+                // under this lock (pipeline T322)
+                !isLockLateOverrideCast(player, c.spellId, c.ms, lockKick) &&
                 !isReplay(c)
               );
             });
@@ -5489,6 +5500,12 @@ function analyzePlayerCCAndTrinketUncached(
                 schoolLockedBy(m, lockedMask) &&
                 isSchoolLockableCast(st.spellId) &&
                 !LOCK_IGNORING_CAST_IDS.has(st.spellId) &&
+                !isLockLateOverrideCast(
+                  player,
+                  st.spellId,
+                  matchStartMs + st.t * 1000,
+                  lockKick,
+                ) &&
                 !replays.some(
                   (w) =>
                     matchStartMs + st.t * 1000 >= w.from &&

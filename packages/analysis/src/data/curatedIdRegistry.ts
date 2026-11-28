@@ -201,6 +201,7 @@ import {
   EXECUTE_KILLING_BLOW_IDS,
 } from "../utils/killingBlow";
 import { PVP_TRINKET_SPELL_IDS } from "../utils/killWindowTargetSelection";
+import { LOCK_LATE_OVERRIDE_BUFFS } from "../utils/lockLateOverride";
 import {
   ASCENDANCE_ENH_ID,
   DEMONIC_TALENT_ID,
@@ -1249,6 +1250,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("LOCK_IGNORING_CAST_IDS", "utils/ccTrinketAnalysis.ts", "cast", () =>
     set(LOCK_IGNORING_CAST_IDS),
   ),
+  // pipeline T322: the spells a buff puts on a button, and those buffs —
+  // not held by a lock that landed before the buff
+  t("LOCK_LATE_OVERRIDE_BUFFS", "utils/lockLateOverride.ts", "mixed", () => [
+    ...keys(LOCK_LATE_OVERRIDE_BUFFS),
+    ...Object.values(LOCK_LATE_OVERRIDE_BUFFS).flat(),
+  ]),
   // context/
   t("HIGH_VALUE_PURGEABLE_BUFFS", "data/purgeWhitelist.ts", "aura", () =>
     set(HIGH_VALUE_PURGEABLE_BUFFS),

@@ -187,6 +187,7 @@ import * as killWindowFactsMod from "@gladlog/analysis/src/utils/killWindowFacts
 import * as killWindowTargetSelection from "@gladlog/analysis/src/utils/killWindowTargetSelection";
 import * as kwAuraReadPresses from "@gladlog/analysis/src/utils/kwAuraReadPresses";
 import * as localizedText from "@gladlog/analysis/src/utils/localizedText";
+import * as lockLateOverride from "@gladlog/analysis/src/utils/lockLateOverride";
 import * as logEra from "@gladlog/analysis/src/utils/logEra";
 import * as losAnalysis from "@gladlog/analysis/src/utils/losAnalysis";
 import * as offensiveAuraOccurrences from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
@@ -1773,6 +1774,11 @@ const INDEX: PredicateRow[] = [
     file: `${A}/utils/combatStates.ts`,
     symbol: "isStasisReplayCast",
     mod: combatStates,
+  },
+  {
+    file: `${A}/utils/lockLateOverride.ts`,
+    symbol: "isLockLateOverrideCast",
+    mod: lockLateOverride,
   },
   {
     file: `${A}/utils/cooldowns.ts`,
