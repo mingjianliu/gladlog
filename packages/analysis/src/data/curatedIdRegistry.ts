@@ -222,6 +222,7 @@ import {
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
   OFFENSIVE_FORM_FACT_AURAS,
+  PRESS_OWNED_INERT_EFFECT_AURA_IDS,
 } from "../utils/offensiveAuraOccurrences";
 import {
   PRESS_LINE_WHITELIST_IDS,
@@ -1549,6 +1550,13 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       DOOM_WINDS_PRESS_ID,
       ASCENDANCE_ENH_ID,
     ],
+  ),
+  // T340: own effects the active / started readers leave to their press
+  t(
+    "PRESS_OWNED_INERT_EFFECT_AURA_IDS",
+    "utils/offensiveAuraOccurrences.ts",
+    "aura",
+    () => set(PRESS_OWNED_INERT_EFFECT_AURA_IDS),
   ),
   // T05 a2 (2026-11-08): the talent that makes Eye Beam open a demon form —
   // `metamorphosisPressActivationMs` lets an Eye Beam explain a form row only

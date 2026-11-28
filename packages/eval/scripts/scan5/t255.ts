@@ -38,8 +38,8 @@
  *    once per round): the lives the readers leave to a press
  *    (`ownedEffectLivesOf` on the timeline's bounds — the producer's own
  *    selection), by cooldown and aura id; the kind says whether the life
- *    outlived its press's own aura rows (`runs past the press` — where the
- *    reading from before T340 kept the cooldown up) or not.
+ *    outlived its press's own life by over a second (`runs past the press`
+ *    — where the reading from before T340 kept the cooldown up) or not.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
@@ -282,20 +282,10 @@ export function run(ctx: IRoundCtx): void {
     }
     for (const l of lives) {
       ctx.bump("ownedEffectLife");
-      // the last row of the press's own-id aura on the unit: past it, only
-      // the effect is left
-      const ownEnd = ((u.auraEvents ?? []) as any[])
-        .filter(
-          (a) =>
-            a.spellId === l.cooldownId &&
-            a.srcUnitId === u.id &&
-            tsOf(a) >= l.pressMs &&
-            tsOf(a) <= l.endMs,
-        )
-        .reduce((m, a) => Math.max(m, tsOf(a)), l.pressMs);
       ctx.violate(
         "ownedEffectLife",
-        l.endMs > ownEnd + 1000 ? PAST : WITHIN,
+        // past the press's own life, only the effect is left
+        l.endMs > l.ownerEndMs + 1000 ? PAST : WITHIN,
         l.startMs,
         `${u.id}|${l.auraId}|${l.startMs}`,
         `${getEnglishSpellName(l.cooldownId, "")} ${l.cooldownId} ← ${l.auraId}: ${u.name}, up ${fmtS(Math.floor((l.startMs - ctx.start) / 1000))}–${fmtS(Math.floor((l.endMs - ctx.start) / 1000))}, the press at ${fmtS(Math.floor((l.pressMs - ctx.start) / 1000))}`,

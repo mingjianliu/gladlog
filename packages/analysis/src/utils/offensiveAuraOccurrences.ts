@@ -195,28 +195,41 @@ export function pressRunOwningEffectAt(
   auraSpellId: string,
   startMs: number,
   /** the caster's own aura intervals on itself */
-  intervals: ReadonlyArray<{
-    spellId: string;
-    startMs: number;
-    endMs: number;
-    /** buff or debuff, when the rows say */
-    auraType?: string;
-  }>,
+  intervals: ReadonlyArray<IOwnRun>,
   /** the caster's SPELL_CAST_SUCCESS rows */
   successes: ReadonlyArray<{
     spellId?: string | null;
     logLine: { timestamp: number };
   }>,
-  /** how long after the effect the cast's own aura may be written and
-   * still have gone up with it (`OWN_EFFECT_SAME_PRESS_MS`); the timeline
-   * asks with none — its press pairing reads that instant */
+): number | undefined {
+  return owningRunOfEffect(auraSpellId, startMs, intervals, successes)?.pressMs;
+}
+interface IOwnRun {
+  spellId: string;
+  startMs: number;
+  endMs: number;
+  /** buff or debuff, when the rows say */
+  auraType?: string;
+}
+/** `pressRunOwningEffectAt` with the run itself. */
+function owningRunOfEffect(
+  auraSpellId: string,
+  startMs: number,
+  intervals: ReadonlyArray<IOwnRun>,
+  successes: ReadonlyArray<{
+    spellId?: string | null;
+    logLine: { timestamp: number };
+  }>,
+  /** how long after the effect the cast's own aura and its cast row may be
+   * written and still be the same instant (`OWN_EFFECT_SAME_PRESS_MS`); the
+   * timeline asks with none — its press pairing reads that instant */
   leadMs = 0,
   /** the effect's own kind: the cast's own-id aura that owns it is of the
    * same kind (codex 85-tk-L4-T255-1c #2, 5443c00c r1: a reflected Execution
    * Sentence put the 343527 DEBUFF on the paladin 1 ms after his own 1234189
    * buff — a debuff does not stand in for the buff) */
   auraType?: string,
-): number | undefined {
+): { pressMs: number; run: IOwnRun } | undefined {
   for (const cast of castsOwningEffectAura(auraSpellId)) {
     if (cast === auraSpellId) continue;
     for (const run of intervals) {
@@ -233,9 +246,9 @@ export function pressRunOwningEffectAt(
           c.spellId === cast &&
           c.logLine.timestamp >= run.startMs - TWIN_CAST_BEFORE_S * 1000 &&
           c.logLine.timestamp <= run.startMs + TWIN_CAST_AFTER_S * 1000 &&
-          c.logLine.timestamp <= startMs,
+          c.logLine.timestamp <= startMs + leadMs,
       );
-      if (press) return press.logLine.timestamp;
+      if (press) return { pressMs: press.logLine.timestamp, run };
     }
   }
   return undefined;
@@ -246,6 +259,20 @@ export function pressRunOwningEffectAt(
  * before its 385627: 6 of 480 Kingsbane presses on the 605 files and 2 of
  * 165 on the 1215, each by 1 ms. */
 export const OWN_EFFECT_SAME_PRESS_MS = 100;
+
+/**
+ * The effects the readers of "is an offensive cooldown active / did one
+ * start" leave to their press (pipeline T340) — the ones a ruling says are
+ * nothing of their own: Kingsbane's stacking buff 394095 counts the poison
+ * applications that raise the 385627 damage and does nothing once that is
+ * over (ruling R108, user 2026-11-22). NOT every effect the timeline folds
+ * into its press: Bestial Wrath's 1285912 carries a damage modifier of its
+ * own and outlives 19574 by 2 s (b81efd46 r1: 19574 off 100.570 s, 1285912
+ * off 102.579 s — codex 85-tk-L4-T340-1 #1), and stays an offensive aura.
+ */
+export const PRESS_OWNED_INERT_EFFECT_AURA_IDS: ReadonlySet<string> = new Set([
+  "394095",
+]);
 
 function genericCdOfAura(
   auraSpellId: string,
@@ -480,22 +507,23 @@ export interface IAuraOccurrenceResult {
     pressMs: number;
   }>;
   /**
-   * Every life of a press's own effect under another id that belongs to a
-   * press whose own-id aura was running when it went up (or went up beside
-   * it, `OWN_EFFECT_SAME_PRESS_MS`) — the one ownership every reader uses
-   * (pipeline T340): the timeline prints no line for it, and the readers
-   * that ask whether an offensive cooldown is active or started
-   * (`hasOffensiveSpellActive`, the pre-wall check) leave its rows to the
-   * press. `pressOwnEffects` is the part of these with no press row in the
-   * application's own second.
+   * Every life of an inert own effect (`PRESS_OWNED_INERT_EFFECT_AURA_IDS`)
+   * that belongs to a press whose own-id aura was running when it went up
+   * (or went up beside it, `OWN_EFFECT_SAME_PRESS_MS`) — the one ownership
+   * the readers use (pipeline T340): those that ask whether an offensive
+   * cooldown is active or started (`hasOffensiveSpellActive`, the pre-wall
+   * check) leave its rows to the press and read the press's own life.
    */
   ownedEffectLives: Array<{
     cooldownId: string;
     auraId: string;
     startMs: number;
-    /** the life's end as the timeline reads it (T308's run-on included) */
+    /** the life's end as the timeline reads it */
     endMs: number;
     pressMs: number;
+    /** the end of the press's own-id aura life (T308's run-on included):
+     * the cooldown is up from the press to here */
+    ownerEndMs: number;
   }>;
 }
 
@@ -579,55 +607,33 @@ export function auraOffensiveOccurrences(
   };
   // a reflected copy on its own caster is no occurrence of his (T301)
   const reflected = reflectedOffensiveAuraRows(unit);
-  const inBounds = (a: { logLine: { timestamp: number } }) =>
-    a.logLine.timestamp >= bounds.startTime &&
-    a.logLine.timestamp <= bounds.endTime;
-  const isAsked = (a: { spellId?: string | null; destUnitId?: string }) =>
-    !!a.spellId &&
-    (OFFENSIVE_AURA_EVIDENCE.has(a.spellId) ||
-      OFFENSIVE_FORM_FACT_AURAS.has(a.spellId) ||
-      // a generic one: the unit's own buff on itself
-      (a.destUnitId === unit.id &&
-        genericCdOfAura(a.spellId, unit.spec) !== undefined));
-  /** the unit's own rows of the asked auras, and a REMOVED written with no
-   * source of one on the unit (the interval builder closes the oldest open
-   * life of the spell with it — codex 85-tk-L5-T308-1c #2) */
   const events = (unit.auraEvents ?? []).filter(
     (a) =>
       !reflected.has(a) &&
-      isAsked(a) &&
+      a.spellId !== undefined &&
+      (OFFENSIVE_AURA_EVIDENCE.has(a.spellId) ||
+        OFFENSIVE_FORM_FACT_AURAS.has(a.spellId) ||
+        // a generic one: the unit's own buff on itself
+        (a.destUnitId === unit.id &&
+          genericCdOfAura(a.spellId, unit.spec) !== undefined)) &&
+      // …and a REMOVED written with no source of an aura on the unit: the
+      // interval builder closes the oldest open life of the spell with it,
+      // as the timeline does (codex 85-tk-L5-T308-1c #2: dropped here, the
+      // life ran on to the round's end)
       (a.srcUnitId === unit.id || isSourcelessLifeClose(a, unit.id)) &&
-      inBounds(a),
+      a.logLine.timestamp >= bounds.startTime &&
+      a.logLine.timestamp <= bounds.endTime,
   );
   if (events.length === 0) {
     byKey.set(key, result);
     return result;
   }
-  // …paired across EVERY source's rows of those auras on the unit, then the
-  // unit's own lives kept (pipeline T340, sol 80-WSL-BW57-9 #3: an opposing
-  // rogue's Kingsbane debuff from 8 s, the holder's own buff from 10 s, a
-  // REMOVED with no source at 17 s — the full builder closes the 8 s copy,
-  // the oldest; paired on the holder's rows alone it closed his buff, and
-  // his stack at 20 s printed as `Kingsbane (no press)`)
-  const askedIds = new Set(events.map((a) => a.spellId));
-  const pairedRows = (unit.auraEvents ?? []).filter(
-    (a) =>
-      askedIds.has(a.spellId) &&
-      inBounds(a) &&
-      (a.srcUnitId === unit.id ||
-        isSourcelessLifeClose(a, unit.id) ||
-        a.destUnitId === unit.id),
-  );
-  const roundUnits = (bounds as { units?: Record<string, ICombatUnit> }).units;
   const intervals = buildAuraIntervals(
-    { ...unit, auraEvents: pairedRows } as ICombatUnit,
+    { ...unit, auraEvents: events } as ICombatUnit,
     bounds,
-    new Map<string, ICombatUnit>([
-      ...Object.entries(roundUnits ?? {}),
-      [unit.id, unit],
-    ]),
+    new Map([[unit.id, unit]]),
     unit.auraEvents,
-  ).filter((iv) => iv.srcUnitId === unit.id || isSourceless(iv.srcUnitId));
+  );
   const pressCasts = castTimes(unit, METAMORPHOSIS_PRESS_CAST_IDS);
   const landings = new Set(
     castTimes(unit, new Set([METAMORPHOSIS_LANDING_ID])),
@@ -817,21 +823,24 @@ export function auraOffensiveOccurrences(
       // the one ownership the readers take (T340): this life is a press's
       // own effect, that press's own-id aura running — or written within
       // `OWN_EFFECT_SAME_PRESS_MS` after it
-      const lifeOwnerMs = pressRunOwningEffectAt(
-        iv.spellId,
-        startMs,
-        ownRuns,
-        successes,
-        OWN_EFFECT_SAME_PRESS_MS,
-        auraTypeOf(iv.spellId, startMs),
-      );
-      if (lifeOwnerMs !== undefined)
+      const lifeOwner = PRESS_OWNED_INERT_EFFECT_AURA_IDS.has(iv.spellId)
+        ? owningRunOfEffect(
+            iv.spellId,
+            startMs,
+            ownRuns,
+            successes,
+            OWN_EFFECT_SAME_PRESS_MS,
+            auraTypeOf(iv.spellId, startMs),
+          )
+        : undefined;
+      if (lifeOwner !== undefined)
         result.ownedEffectLives.push({
           cooldownId: genericCd,
           auraId: iv.spellId,
           startMs,
           endMs,
-          pressMs: lifeOwnerMs,
+          pressMs: lifeOwner.pressMs,
+          ownerEndMs: lifeOwner.run.endMs,
         });
       if (pressed) continue;
       // the press's own effect under another id, gone up while the press's
@@ -841,8 +850,6 @@ export function auraOffensiveOccurrences(
         startMs,
         ownRuns,
         successes,
-        0,
-        auraTypeOf(iv.spellId, startMs),
       );
       if (ownerPressMs !== undefined) {
         result.pressOwnEffects.push({
@@ -1299,16 +1306,27 @@ export function ownedEffectLivesOf(
  * Returns the life. */
 export function ownedEffectLifeOfRow(
   unit: ICombatUnit,
-  aura: { spellId?: string | null; srcUnitId?: string; timestamp: number },
+  aura: {
+    spellId?: string | null;
+    srcUnitId?: string;
+    timestamp: number;
+    logLine: { event: string };
+  },
   combat?: Bounds,
 ): IAuraOccurrenceResult["ownedEffectLives"][number] | undefined {
   if (aura.srcUnitId !== unit.id) return undefined;
   const lives = ownedEffectLivesOf(unit, combat);
   if (lives.length === 0) return undefined;
+  const t = aura.timestamp;
+  // the life's own rows: from its start up to its end; AT the end only the
+  // row that closes it — an application there opens the next life (codex
+  // 85-tk-L4-T340-1 #3: a stack removed and applied again in one instant)
   return lives.find(
     (l) =>
       l.auraId === aura.spellId &&
-      aura.timestamp >= l.startMs &&
-      aura.timestamp <= l.endMs,
+      t >= l.startMs &&
+      (t < l.endMs ||
+        (t === l.endMs &&
+          (t === l.startMs || isAuraCloseEvent(aura.logLine.event)))),
   );
 }

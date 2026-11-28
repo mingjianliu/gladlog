@@ -9814,13 +9814,30 @@ export function hasOffensiveSpellActive(
   const cdOfRun = new Map<string, string>();
   /** runKey → does the question's source / type / spell filter admit it */
   const admitted = new Map<string, boolean>();
-  // T340 (ruling R108): a press's own effect under another id is that
-  // press's, never a span of its own — Kingsbane's stacks 394095 running on
-  // after the 385627 aura ended keep nothing up. Which lives those are is
-  // the timeline's own answer (`ownedEffectLivesOf`: the lives the interval
-  // builder pairs, T308's run-on included, over the same bounds as the
-  // occurrence path above), not a pairing of this reader's.
+  // T340 (ruling R108): an inert own effect is its press's, never a span of
+  // its own — Kingsbane's stacks 394095 running on after the 385627 aura
+  // ended keep nothing up. Which lives those are is the timeline's own
+  // answer (`ownedEffectLivesOf`: the lives the interval builder pairs,
+  // T308's run-on included, over the same bounds as the occurrence path
+  // above), not a pairing of this reader's.
   const ownedLives = ownedEffectLivesOf(unit, combat);
+  // …and the press they belong to is up from its press to the end of its
+  // own-id life, whatever rows of that life the log has: with the stack's
+  // rows left out, a press whose own APPLIED was lost (or written 50 ms
+  // after the stack) must not read as nothing up (codex 85-tk-L4-T340-1 #2)
+  if (
+    !holderDead &&
+    (requiredSourceIds === null || requiredSourceIds.has(unit.id)) &&
+    ownedLives.some(
+      (l) =>
+        l.pressMs <= timestampMs &&
+        timestampMs <= l.ownerEndMs &&
+        (spellIdFilter === undefined ||
+          spellIdFilter(l.cooldownId, unit.spec) ||
+          spellIdFilter(l.auraId, unit.spec)),
+    )
+  )
+    return true;
   const allRows =
     ownedLives.length === 0
       ? offensiveAuraRowsOf(unit)

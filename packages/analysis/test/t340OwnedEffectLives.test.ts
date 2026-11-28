@@ -9,7 +9,7 @@
  * — leaves those rows to the press (ruling R108: Kingsbane's stacks 394095
  * never stretch the 385627 press).
  *
- * The shapes are sol's from 80-WSL-BW57-8 #1, -9 #1 #2 #3, -10 #1 #2 and
+ * The shapes are sol's from 80-WSL-BW57-8 #1, -9 #1 #2, -10 #1 #2 and
  * -11 #1 #2. No panic press that the tree before T255 did not give
  * (e2ff2b94a: none on any of them).
  */
@@ -288,16 +288,63 @@ describe("a press's own stack keeps nothing up past the press's life (R108)", ()
   });
 });
 
-describe("lives are paired across every source's rows, then the unit's own kept (BW57-9 #3)", () => {
-  it("an opposing rogue's Kingsbane debuff from 8 s, the holder's buff from 10 s, a REMOVED with no source at 17 s: the oldest copy closes, the holder's stack at 20 s is his press's", () => {
+describe("the press is up from its press to the end of its own life, whatever rows the log has (codex 85-tk-L4-T340-1 #2)", () => {
+  it("the press's own APPLIED lost: cast 10 s, the stack 12 s, 385627 off 24 s — up at 16 s, no panic press", () => {
     const rows = [
-      makeAuraEvent(ON, "385627", at(8), "other", "rogue", "DEBUFF"),
-      A(ON, "385627", 10),
-      makeAuraEvent(OFF, "385627", at(17), NO_SOURCE, "rogue", "DEBUFF"),
-      A(ON, "394095", 20),
+      A(ON, "394095", 12),
       A(OFF, "385627", 24),
-      A(OFF, "394095", 34),
+      A(OFF, "394095", 26),
     ];
-    expect(timeline(rows, [10])).toEqual({ noPress: [], owned: [[20, 10]] });
+    expect(tagAt(16, rows, [10])).toBe(true);
+    expect(panics(16, rows, [10])).toEqual([]);
+    expect(tagAt(25, rows, [10])).toBe(false);
+  });
+  it("BW57-10 #2's rows: up at 30.990 s, between the stack (30.980 s) and the own-id aura (31.030 s)", () => {
+    expect(tagAt(30.99, s10n2(31.03), [30.97])).toBe(true);
+    expect(tagAt(30.96, s10n2(31.03), [30.97])).toBe(false);
+  });
+});
+
+describe("a life's rows end with the row that closes it (codex 85-tk-L4-T340-1 #3)", () => {
+  it("a stack removed with no source and applied again in one instant (29 s): the new one is `Kingsbane (no press)`, a start", () => {
+    const rows = [
+      A(ON, "385627", 10),
+      A(ON, "394095", 16),
+      A(OFF, "385627", 24),
+      A(OFF, "394095", 29, NO_SOURCE),
+      A(ON, "394095", 29),
+      A(OFF, "394095", 43),
+    ];
+    expect(timeline(rows, [10])).toEqual({ noPress: [29], owned: [[16, 10]] });
+    expect(panics(28, rows, [10])).toEqual([]);
+    expect(tagAt(35, rows, [10])).toBe(true);
+  });
+});
+
+describe("only an inert effect is left to its press (codex 85-tk-L4-T340-1 #1)", () => {
+  it("Bestial Wrath's 1285912 has a modifier of its own: up for its own 2 s past 19574 (b81efd46 r1's rows)", () => {
+    const H = (ev: LogEvent, id: string, s: number) =>
+      makeAuraEvent(ev, id, at(s), "hunter", "hunter", "BUFF");
+    const hunter = makeUnit("hunter", {
+      spec: CombatUnitSpec.Hunter_BeastMastery,
+      auraEvents: [
+        H(ON, "19574", 85.57),
+        H(ON, "1285912", 85.6),
+        H(OFF, "19574", 100.57),
+        H(OFF, "1285912", 102.579),
+      ],
+      spellCastEvents: [
+        makeSpellCastEvent("19574", at(85.57), "hunter", "H", "pal", "P"),
+      ],
+    });
+    const up = (s: number) =>
+      friendlyOffensiveCdActiveAt(
+        [hunter] as never,
+        [],
+        new Set(["hunter"]),
+        at(s),
+        { startTime: T0, endTime: at(120), units: { hunter } } as never,
+      );
+    expect([up(90), up(101.575), up(103)]).toEqual([true, true, false]);
   });
 });
