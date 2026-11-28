@@ -256,7 +256,9 @@ import {
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  damageSentAmount,
   isAttackerSideAbsorb,
+  isDamageTakenRow,
   isDeferralAbsorb,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import {
@@ -277,6 +279,7 @@ import {
   isMainScan,
   runScanCli,
 } from "./verify/scan";
+import { KW_BURST_MIN_DAMAGE } from "@gladlog/analysis/src/utils/offensiveWindows";
 
 let EXAMPLES = 5;
 
@@ -422,6 +425,51 @@ const VULN =
 const BURST =
   /^ {2}\[KILL WINDOW\] (\d+:\d\d)–(\d+:\d\d) on [^(]+\(([^)]+)\): team burst (\d+)k(?: \(\+(\d+)k absorbed\))?/;
 let contexts = 0;
+/**
+ * `killTargetInside`'s reading of who the team hit inside a KILL ATTEMPTS
+ * bracket [aMs, bMs): the producer's pick rule (`extractKillAttempts`, B263)
+ * — the most SENT (`damageSentAmount`, a deferral shield's row signed, T283)
+ * among the enemy players whose TAKEN (`isDamageTakenRow`) clears
+ * `KW_BURST_MIN_DAMAGE` there (codex 85-tk-L1-T283-b263j: 40k Time Dilation
+ * held on e1, which took 20k, was counted as e1's 60k against e2's 35k).
+ * With no deferral row sent and taken are one sum, as before.
+ */
+export function insideBracketKillTop(
+  ours: readonly any[],
+  units: readonly any[],
+  ownerReaction: number,
+  aMs: number,
+  bMs: number,
+): { top: [string, number] | undefined; byEnemy: Map<string, number> } {
+  const byEnemy = new Map<string, number>();
+  const takenBy = new Map<string, number>();
+  for (const f of ours)
+    for (const d of (f.damageOut ?? []) as any[]) {
+      const ts = d.logLine.timestamp;
+      if (ts < aMs || ts >= bMs) continue;
+      const row = { ...d, effectiveAmount: d.effectiveAmount ?? 0 };
+      byEnemy.set(
+        d.destUnitId,
+        (byEnemy.get(d.destUnitId) ?? 0) + damageSentAmount(row),
+      );
+      if (isDamageTakenRow(row))
+        takenBy.set(
+          d.destUnitId,
+          (takenBy.get(d.destUnitId) ?? 0) + Math.abs(row.effectiveAmount),
+        );
+    }
+  const top = [...byEnemy]
+    .filter(
+      ([id]) =>
+        (takenBy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE &&
+        units.some(
+          (u) => u.id === id && u.reaction !== ownerReaction && u.info,
+        ),
+    )
+    .sort((x, y) => y[1] - x[1])[0];
+  return { top, byEnemy };
+}
+
 function runRound(ctx: IContext): void {
   const { f, ownerName, legacy, lines, units, byName } = ctx;
   contexts++;
@@ -1058,24 +1106,14 @@ function runRound(ctx: IContext): void {
           );
       }
     }
-    const byEnemy = new Map<string, number>();
-    for (const f of ours)
-      for (const d of (f.damageOut ?? []) as any[]) {
-        const ts = d.logLine.timestamp;
-        if (ts < a || ts >= b) continue;
-        byEnemy.set(
-          d.destUnitId,
-          (byEnemy.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
-        );
-      }
-    const top = [...byEnemy]
-      .filter(([id]) =>
-        units.find(
-          (u) => u.id === id && u.reaction !== owner.reaction && u.info,
-        ),
-      )
-      .sort((x, y) => y[1] - x[1])[0];
-    if (!top || top[1] < 30_000) continue;
+    const { top, byEnemy } = insideBracketKillTop(
+      ours,
+      units,
+      owner.reaction,
+      a,
+      b,
+    );
+    if (!top) continue;
     // a one-second bracket (`[m:ss–m:ss]`, one press) holds no span to
     // measure on the grid: the line itself says `0.00M on target inside
     // it` and the target is the 5 s slack's

@@ -1,0 +1,79 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- hand-built legacy units and rows */
+/**
+ * B263 review (codex 85-tk-L1-T283-b263j): `fact2Scan` `killTargetInside`
+ * reads who the team hit inside a KILL ATTEMPTS bracket by the producer's
+ * pick rule — the most sent among the enemies that clear the burst floor on
+ * what they took — not by every row's magnitude.
+ */
+import { LogEvent } from "@gladlog/parser-compat";
+import { describe, expect, it } from "vitest";
+
+import { insideBracketKillTop } from "../scripts/fact2Scan";
+
+const row = (
+  destUnitId: string,
+  ms: number,
+  effectiveAmount: number,
+  over: Record<string, unknown> = {},
+): any => ({
+  destUnitId,
+  effectiveAmount,
+  spellId: "1",
+  logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: ms, parameters: [] },
+  ...over,
+});
+const held = (destUnitId: string, ms: number, amount: number): any =>
+  row(destUnitId, ms, amount, {
+    spellId: "357170",
+    logLine: {
+      event: LogEvent.SPELL_ABSORBED,
+      timestamp: ms,
+      parameters: [],
+    },
+  });
+const units = [
+  { id: "f1", reaction: 1, info: {} },
+  { id: "e1", reaction: 2, info: {} },
+  { id: "e2", reaction: 2, info: {} },
+];
+
+describe("fact2Scan killTargetInside — the producer's pick rule", () => {
+  it("an enemy held up by a deferral shield's rows under the taken floor is no rival", () => {
+    // e1 took 20k, Time Dilation held 40k more; e2 took 35k
+    const ours = [
+      {
+        id: "f1",
+        damageOut: [
+          row("e1", 31_000, -20_000),
+          held("e1", 31_500, 40_000),
+          row("e2", 33_000, -35_000),
+        ],
+      },
+    ];
+    expect(insideBracketKillTop(ours, units, 1, 30_000, 43_000).top?.[0]).toBe(
+      "e2",
+    );
+  });
+
+  it("without deferral rows the most-hit enemy over the floor, as before", () => {
+    const ours = [
+      {
+        id: "f1",
+        damageOut: [row("e1", 31_000, -60_000), row("e2", 33_000, -35_000)],
+      },
+    ];
+    expect(insideBracketKillTop(ours, units, 1, 30_000, 43_000).top?.[0]).toBe(
+      "e1",
+    );
+    // nobody over the floor: no reading
+    expect(
+      insideBracketKillTop(
+        [{ id: "f1", damageOut: [row("e1", 31_000, -20_000)] }],
+        units,
+        1,
+        30_000,
+        43_000,
+      ).top,
+    ).toBeUndefined();
+  });
+});

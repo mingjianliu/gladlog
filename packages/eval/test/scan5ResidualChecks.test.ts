@@ -1268,12 +1268,12 @@ describe("killFocusOverSpan", () => {
 
   it("flags a negative printed figure, which the line pattern used to skip (codex 85-tk-L1-T283-b263i)", () => {
     const offTarget = [hit(113_500, "Other", 150)];
+    // counted (`outOfRange`), not the out-of-total `open` kind
     expect(
-      of(
-        scan(runKillAttemptFacts, team(offTarget), [line(-1)]),
-        "killFocusOverSpan",
-      ),
-    ).toHaveLength(1);
+      scan(runKillAttemptFacts, team(offTarget), [line(-1)])
+        .filter((v) => v.check === "killFocusOverSpan")
+        .map((v) => v.kind),
+    ).toEqual(["outOfRange"]);
     expect(
       of(
         scan(runKillAttemptFacts, team(offTarget), [line(0)]),

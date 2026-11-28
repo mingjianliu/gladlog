@@ -344,10 +344,13 @@ function run1(ctx: IRoundCtx, line: string): void {
   // 85-tk-L1-T283-b263h: `team focus 103%` passed 100 + 3)
   const lo = Math.max(0, Math.min(...shares) - 3);
   const hi = Math.min(100, Math.max(...shares) + 3);
+  // a figure outside 0–100 is wrong over every span: counted, whatever the
+  // bracket (codex 85-tk-L1-T283-b263j — `open` is out of the total)
+  const outOfRange = focus < 0 || focus > 100;
   if (focus < lo || focus > hi)
     ctx.violate(
       "killFocusOverSpan",
-      inside ? "bracketCutAtDeath" : "open",
+      outOfRange ? "outOfRange" : inside ? "bracketCutAtDeath" : "open",
       fromMs,
       `${m[5]}|${m[1]}:${m[2]}`,
       `printed ${focus}%, rows ${Math.min(...shares).toFixed(0)}–${Math.max(...shares).toFixed(0)}%`,
