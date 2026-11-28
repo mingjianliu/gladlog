@@ -88,6 +88,7 @@ import {
   unitCooldownOf,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { castRowActivationMs } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import {
   isLedgerDroppedRosterPress,
   isOffListPressId,
@@ -412,10 +413,15 @@ for (const f of files) {
       };
       for (const e of u.spellCastEvents ?? []) {
         if (e.logLine.event !== "SPELL_CAST_SUCCESS") continue;
-        if (e.logLine.timestamp > endMs) continue;
         const pressId = String(e.spellId);
+        // a press dated as the ledger dates it (`castRowActivationMs`): a
+        // Havoc Metamorphosis landing 200166 logged after the round's end
+        // was pressed inside it (codex T310-1d, c964b67e r3: 185.545 s
+        // activation, 186.471 s landing, round end 185.725 s)
+        const pressMs = castRowActivationMs(u, pressId, e.logLine.timestamp);
+        if (pressMs > endMs) continue;
         if (isFormReshiftCast(u, e)) continue;
-        const id = groupIdOf(pressId, e.logLine.timestamp);
+        const id = groupIdOf(pressId, pressMs);
         const g: Presses = bySpell.get(id) ?? {
           // the row's own name (codex #7: a variant's press first)
           name: getEnglishSpellName(id, String(e.spellName)),
@@ -423,7 +429,7 @@ for (const f of files) {
           ids: new Set(),
         };
         g.ids.add(pressId);
-        g.t.push((e.logLine.timestamp - legacy.startTime) / 1000);
+        g.t.push((pressMs - legacy.startTime) / 1000);
         bySpell.set(id, g);
       }
       const sets = playerTalentIdSets(u);
