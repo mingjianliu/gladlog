@@ -35,6 +35,7 @@
  * id. A press some other family carries (a press tag of its own) is no gap:
  * `PRESS_LINE_TAG` lists them; a PvP trinket's line names no spell, its tag
  * does. A press that spent no cooldown (`unreleasedHoldMs`) is no press.
+ * A Stasis replay of a stored spell (`isStasisReplayCast`) is no press.
  * The rosters, the tags and the caster reading are the renderer's own
  * (`utils/offListPress.ts`: `isRosterPressId`, `lineStatesPress`).
  */
@@ -44,6 +45,7 @@ import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffect
 import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
+import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
   MIN_CD_SECONDS,
   unreleasedHoldMs,
@@ -201,6 +203,11 @@ export function run(ctx: IRoundCtx): void {
       // T205: 82 Incarnation: Tree of Life facts of the 605 were re-shifts
       // inside the Incarnation the line before them had printed)
       if (isFormReshiftCast(unit, c)) continue;
+      // …and Stasis replaying a stored spell is its copy, not a press (the
+      // renderer's own exclusion, `isStasisReplayCast`, GH #176 — pipeline
+      // T317: 2e512b3e r1, a Cauterizing Flame stored at 2:24 and replayed
+      // by the release at 2:53 read as a press with no line)
+      if (isStasisReplayCast(unit, id, at)) continue;
       ctx.bump("listGapPress");
       const name = nameOf(id, c.spellName ?? "");
       const sec = Math.floor((at - ctx.start) / 1000);
