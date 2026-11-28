@@ -106,6 +106,22 @@ export function charmedAt(unit: ICombatUnit, ms: number): boolean {
 }
 
 /**
+ * `charmedAt` with both ends open: charmed strictly after the first
+ * controlled row and strictly before the first ordinary one — at that row
+ * the unit is its own again (pipeline T305, codex 85-tk-L3-T305-1h #2:
+ * ba4a6967 r1 3:51.087, a Chastise cast on the healer at its first
+ * ordinary-flag row read as charmed).
+ */
+export function charmedStrictlyAt(unit: ICombatUnit, ms: number): boolean {
+  let spans = charmedSpansMemo.get(unit);
+  if (!spans) {
+    spans = charmedSpans(unit);
+    charmedSpansMemo.set(unit, spans);
+  }
+  return spans.some((sp) => sp.from < ms && ms < sp.to);
+}
+
+/**
  * Was `unit` charmed for all but less than `freeMs` of [fromMs, toMs]? A
  * 34 s Curse of Tongues with a 3 s Mind Control in the middle is not a
  * charmed window — the target was cleansable for 31 s of it (443-2-2611).

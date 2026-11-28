@@ -111,6 +111,16 @@ function stealthAuraUpAt(
   ids: ReadonlySet<string> = STEALTH_STATE_AURA_IDS,
   minAgeMs = 0,
 ): string | undefined {
+  return stealthRunUpAt(unit, ms, units, ids, minAgeMs)?.spellId;
+}
+
+function stealthRunUpAt(
+  unit: ICombatUnit,
+  ms: number,
+  units: readonly ICombatUnit[],
+  ids: ReadonlySet<string>,
+  minAgeMs: number,
+): { spellId: string; fromMs: number } | undefined {
   const open = new Map<string, number>();
   for (const a of unit.auraEvents ?? []) {
     if (a.logLine.timestamp > ms) break;
@@ -126,7 +136,7 @@ function stealthAuraUpAt(
       (holderFirstOwnActionAfterMs(unit, from, id, units) > ms &&
         !unseenEndBrokenByHit(unit, id, from, ms, units))
     )
-      return id;
+      return { spellId: id, fromMs: from };
   return undefined;
 }
 
@@ -170,7 +180,17 @@ export function stealthedAt(
   /** up at least this long by `ms` (a fresh hide is no shield yet) */
   minAgeMs = 0,
 ): string | undefined {
-  return stealthAuraUpAt(unit, ms, [...units], BROKEN_BY_ACTION_IDS, minAgeMs);
+  return stealthedSinceAt(unit, ms, units, minAgeMs)?.spellId;
+}
+
+/** `stealthedAt` with the run's start. */
+export function stealthedSinceAt(
+  unit: ICombatUnit,
+  ms: number,
+  units: Iterable<ICombatUnit> = [],
+  minAgeMs = 0,
+): { spellId: string; fromMs: number } | undefined {
+  return stealthRunUpAt(unit, ms, [...units], BROKEN_BY_ACTION_IDS, minAgeMs);
 }
 
 /** Auras that let their holder see stealthed and invisible units: Spectral

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { CombatUnitSpec, LogEvent } from '@gladlog/parser-compat';
+import { CombatUnitReaction, CombatUnitSpec, LogEvent } from '@gladlog/parser-compat';
 
 import * as drAnalysis from '../../src/utils/drAnalysis';
 import {
@@ -953,6 +953,7 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     const enemy = makeUnit('e', {
       name: 'E1',
       spec: CombatUnitSpec.Rogue_Subtlety,
+      reaction: CombatUnitReaction.Hostile,
       info: { talents: [], pvpTalents: [] },
       advancedActions: [makeAdvancedAction(MATCH_START + 6_000, 5, 0)],
       ...enemyOver,
@@ -1022,6 +1023,22 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     // 0x1148: hostile, player-controlled pet; 0x511: a friendly player
     expect(run([charmedRow(4_000, 0x1148), charmedRow(8_000, 0x511)])).toEqual([]);
     expect(run([charmedRow(4_000, 0x1148), charmedRow(5_000, 0x511)])).toEqual(['Mighty Bash']);
+    // codex T305-1h #2: the first ordinary row in the window's own ms — its own again
+    expect(run([charmedRow(4_000, 0x1148), charmedRow(6_000, 0x511)])).toEqual(['Mighty Bash']);
+  });
+
+  it('codex T305-1h #1, e7264a66 r4: a hide whose REMOVED was lost is over once a hostile cast was aimed at the healer', () => {
+    const meld = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '58984', MATCH_START + 1_000, 'h', 'h', 'BUFF');
+    const cheap = makeSpellCastEvent('1833', MATCH_START + 3_000, 'h', 'H', 'e', 'E1');
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld] })()).toEqual([]);
+    expect(
+      setup('853', 'Hammer of Justice', { auraEvents: [meld] }, 'h', { spellCastEvents: [cheap] })(),
+    ).toEqual(['Hammer of Justice']);
+    // …aimed inside its first half second (in flight): still hidden
+    const early = makeSpellCastEvent('1833', MATCH_START + 1_200, 'h', 'H', 'e', 'E1');
+    expect(
+      setup('853', 'Hammer of Justice', { auraEvents: [meld] }, 'h', { spellCastEvents: [early] })(),
+    ).toEqual([]);
   });
 
   it('codex T305-1 #2, 18e3feae r1 0:30: a Cycloned healer is exposed to nothing; its Cyclone removed, it is', () => {

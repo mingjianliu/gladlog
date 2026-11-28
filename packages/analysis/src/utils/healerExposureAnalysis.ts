@@ -43,7 +43,7 @@ import {
   pvpTrinketRemainingSecondsAt,
   rendersCcOnTeamLine,
 } from "./ccTrinketAnalysis";
-import { charmedAt } from "./charmedPlayer";
+import { charmedStrictlyAt } from "./charmedPlayer";
 import { auraIsImmunityForm } from "./combatStates";
 import {
   cdWholeSecond,
@@ -61,7 +61,10 @@ import {
   getDRLevelAtTime,
 } from "./drAnalysis";
 import { IAlignedBurstWindow, reconstructEnemyCDTimeline } from "./enemyCDs";
-import { SAVE_AURA_END_UNSEEN_IDS } from "./enemyDefensives";
+import {
+  SAVE_AURA_END_UNSEEN_IDS,
+  stealthImmunityHitMs,
+} from "./enemyDefensives";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -79,7 +82,7 @@ import {
   OUT_OF_COMBAT_ONLY_CONTROL_IDS,
   seesHiddenAt,
   stealthControlUsableAt,
-  stealthedAt,
+  stealthedSinceAt,
 } from "./stealthControl";
 import { summonOwnerById } from "./summonOwner";
 
@@ -399,7 +402,7 @@ export function healerDeadAtExposureWindow(
  *    (codex 85-tk-L3-T280-1g): Cyclone and Hammer of Justice listed against
  *    a druid in Prowl;
  *  - `charmed` — nothing lands: the healer is the enemy's own for the span
- *    (`charmedAt`, the unit's flags; codex -1b #1, 2c207b38 r5 2:35: seven
+ *    (`charmedStrictlyAt`, the unit's flags; codex -1b #1, 2c207b38 r5 2:35: seven
  *    controls listed against a Mind Controlled healer).
  * `spellId` names the aura (empty for `charmed`). Undefined when it is a
  * target.
@@ -434,7 +437,10 @@ export function healerTargetabilityAt(
   // 85-tk-L3-T305-1g #2, 7e113dc8 r1 0:35.905: the Cyclone a press of that
   // ms put on the healer suppressed its own threat)
   const at = ms - 1;
-  if (charmedAt(healer, at)) return { kind: "charmed", spellId: "", atMs: ms };
+  // …a charm by its open span: the window's own ms is outside it when it is
+  // the first controlled row, and so is the first ordinary row (codex -1h #2)
+  if (charmedStrictlyAt(healer, ms))
+    return { kind: "charmed", spellId: "", atMs: ms };
   const cyclone = damageImmuneControlUpAt(healer, at, (id, src) =>
     ccFullDurationForCaster(
       id,
@@ -459,11 +465,54 @@ export function healerTargetabilityAt(
     );
     if (immune)
       return { kind: "untargetable", spellId: immune.spellId, atMs: ms };
-    const unseen = up.find((iv) => (s - iv.fromS) * 1000 >= HIDE_SETTLE_MS);
+    const unseen = up.find(
+      (iv) =>
+        (s - iv.fromS) * 1000 >= HIDE_SETTLE_MS &&
+        !hideRevealedBefore(
+          healer,
+          combat.startTime + iv.fromS * 1000,
+          ms,
+          all,
+        ),
+    );
     if (unseen) return { kind: "stealthed", spellId: unseen.spellId, atMs: ms };
   }
-  const hidden = stealthedAt(healer, at, all, HIDE_SETTLE_MS);
-  return hidden ? { kind: "stealthed", spellId: hidden, atMs: ms } : undefined;
+  const hidden = stealthedSinceAt(healer, at, all, HIDE_SETTLE_MS);
+  return hidden && !hideRevealedBefore(healer, hidden.fromMs, ms, all)
+    ? { kind: "stealthed", spellId: hidden.spellId, atMs: ms }
+    : undefined;
+}
+
+/**
+ * Was a hidden healer shown a target before `ms`, after its hide settled? A
+ * hostile unit's successful cast aimed at it (`SPELL_CAST_SUCCESS` with the
+ * healer as its target), or a hit that makes a stealthed unit a target
+ * (`stealthImmunityHitMs`: a swing, or a spell its caster aimed at it).
+ * Codex 85-tk-L3-T305-1h #1 (REAL-LOG, e7264a66 r4: Shadowmeld up 2:04.526,
+ * its REMOVED never logged, Cheap Shot cast and landed on the healer at
+ * 2:06.569 — the 2:07.171 window still read it hidden). Over-listing
+ * direction.
+ */
+function hideRevealedBefore(
+  healer: ICombatUnit,
+  fromMs: number,
+  ms: number,
+  all: readonly ICombatUnit[],
+): boolean {
+  const settled = fromMs + HIDE_SETTLE_MS;
+  const aimed = all.some(
+    (u) =>
+      u.id !== healer.id &&
+      u.reaction !== healer.reaction &&
+      (u.spellCastEvents ?? []).some(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          c.destUnitId === healer.id &&
+          c.logLine.timestamp > settled &&
+          c.logLine.timestamp < ms,
+      ),
+  );
+  return aimed || stealthImmunityHitMs(healer, settled, ms, all) !== undefined;
 }
 
 /** A hide (stealth, invisibility) is no shield in its first half second: a
