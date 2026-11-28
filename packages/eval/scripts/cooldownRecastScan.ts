@@ -58,6 +58,7 @@ import {
   OFF_GCD_SPELL_IDS,
   ON_GCD_SPELL_IDS,
 } from "@gladlog/analysis/src/data/offGcdGenerated";
+import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   enemySourceIds,
   spellPressBlockedAt,
@@ -86,6 +87,10 @@ import {
   unitCooldownOf,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import {
+  isLedgerDroppedRosterPress,
+  isOffListPressId,
+} from "@gladlog/analysis/src/utils/offListPress";
 import {
   parseRawTimestamp,
   splitRawLine,
@@ -339,9 +344,8 @@ for (const f of files) {
         reason,
       },
     ]);
-    // a refused variant is its row's refusal (T310: `canonicalSpellId`)
-    if (!onlySpells.has(id) && !onlySpells.has(canonicalSpellId(id, at)))
-      continue;
+    // every not-ready refusal: the round's grouping decides whose press it
+    // was (T310 codex #4 — a variant's refusal is its row's)
     if (!NOT_READY_REASONS.has(reason)) continue;
     const bySpellId =
       rejected.get(params[0] ?? "") ?? new Map<string, number[]>();
@@ -379,22 +383,42 @@ for (const f of files) {
       // row, as every reader reads it — never as an entry of its own, which
       // lacks the row's per-press effects (Cycle of Hatred's stack row is
       // keyed on 198013; T294-1)
+      //
+      // …except a press the product reads on an entry of its own id: the
+      // `[PRESS]` line (`extractOffListPresses`) asks `unitCooldownEntry`
+      // for the logged id of every press `isOffListPressId` /
+      // `isLedgerDroppedRosterPress` hands it (codex T310-1 #1: Pierce the
+      // Veil 1245483, whose own entry gives a later ready time than the
+      // Voidblade 1245412 row) — those keep their own group, so the scan
+      // audits the entry that reader prints. Each press is dated at its own
+      // row (`isPressOfCooldown`'s reading, codex #6).
       type Presses = { name: string; t: number[]; ids: Set<string> };
       const bySpell = new Map<string, Presses>();
-      const instant = logInstantOf(legacy, legacy.startTime);
+      const ownEntry = new Map<string, boolean>();
+      const groupIdOf = (pressId: string, atMs: number): string => {
+        let own = ownEntry.get(pressId);
+        if (own === undefined) {
+          own =
+            isOffListPressId(pressId) ||
+            isLedgerDroppedRosterPress(u, legacy, pressId);
+          ownEntry.set(pressId, own);
+        }
+        return own
+          ? pressId
+          : canonicalSpellId(pressId, logInstantOf(legacy, atMs));
+      };
       for (const e of u.spellCastEvents ?? []) {
         if (e.logLine.event !== "SPELL_CAST_SUCCESS") continue;
         if (e.logLine.timestamp > endMs) continue;
         const pressId = String(e.spellId);
         if (isFormReshiftCast(u, e)) continue;
-        const id = canonicalSpellId(pressId, instant);
+        const id = groupIdOf(pressId, e.logLine.timestamp);
         const g: Presses = bySpell.get(id) ?? {
-          name: String(e.spellName),
+          // the row's own name (codex #7: a variant's press first)
+          name: getEnglishSpellName(id, String(e.spellName)),
           t: [],
           ids: new Set(),
         };
-        // the row's own name when one of its presses is the row's id
-        if (pressId === id) g.name = String(e.spellName);
         g.ids.add(pressId);
         g.t.push((e.logLine.timestamp - legacy.startTime) / 1000);
         bySpell.set(id, g);
@@ -583,8 +607,14 @@ for (const f of files) {
             units,
             false,
           );
-          const refusals = [...g.ids].flatMap((rid) =>
-            (rejected.get(u.id)?.get(rid) ?? []).map((ms) => ({ rid, ms })),
+          // every refused id of the unit whose press would be this group's,
+          // pressed in the round or not (codex #4: a Metamorphosis 191427
+          // refusal beside 200166 landings)
+          const refusals = [...(rejected.get(u.id) ?? [])].flatMap(
+            ([rid, list]) =>
+              list
+                .filter((ms) => groupIdOf(rid, ms) === id)
+                .map((ms) => ({ rid, ms })),
           );
           for (const { rid, ms } of refusals) {
             if ((entry.charges ?? 1) > 1) break;
@@ -604,7 +634,7 @@ for (const f of files) {
                   logLine: { event: string; timestamp: number };
                 }) =>
                   c.logLine.event === "SPELL_CAST_SUCCESS" &&
-                  g.ids.has(String(c.spellId)) &&
+                  String(c.spellId) === rid &&
                   c.logLine.timestamp >= ms &&
                   c.logLine.timestamp - ms <= REJECT_QUEUED_MS,
               )
@@ -762,7 +792,11 @@ for (const f of files) {
             spellId: id,
             // the logged ids of its presses (T310: a variant's on its row)
             pressedIds: [...g.ids].sort(),
-            onLedger: ledgerIds.has(id),
+            // the entry read is a ledger row (codex #2: Deep Breath's row is
+            // 433874, its group 357210)
+            onLedger:
+              ledgerIds.has(id) ||
+              (!!entry && ledgerIds.has(String(entry.spellId))),
             cooldownSeconds: cd,
             charges: cap,
             talentsKnown: own.talentsKnown,
