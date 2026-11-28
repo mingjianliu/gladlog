@@ -142,6 +142,15 @@ export interface IKickAuditEntry {
    * (pipeline T52). The result stays `missed` (nothing was stopped); the
    * renderings do not say "hit nothing" of it (`missedKickText`). */
   refusedAtCastSpellName?: string;
+  /** missed, with an IMMUNE row on the kicked unit (`kickMiss`): the bar
+   * that unit had begun before the kick and that has no end row in the log
+   * — the bar a kick with no miss row is `juked` by. With the IMMUNE row
+   * the log states why the kick stopped nothing, and the fake is only an
+   * inference, so the entry is `missed`; whether the bar was still up the
+   * log does not say, so it is no `refusedAtCastSpellName` either
+   * (pipeline T279). No `beatenBy` beside it. The desktop's mistake list
+   * leaves such a kick out, as it did while it read `juked`. */
+  unfinishedCastSpellName?: string;
   /** silenced: who carried the kick's aura. */
   silencedTargetName?: string;
   /** silenced: the cast that target had open AT the kick and never finished
@@ -294,6 +303,15 @@ export function kickPressRows(
       .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
       .map((a) => a.logLine.timestamp),
   );
+  const ownOutcomeMs = [
+    ...(player.actionOut ?? [])
+      .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
+      .map((a) => ({ ms: a.logLine.timestamp, spellId: a.spellId })),
+    ...(player.missesOut ?? []).map((m) => ({
+      ms: m.timestamp,
+      spellId: m.spellId,
+    })),
+  ];
   // the one command relation (`petCommands`): an owner id a pet logged the
   // same-named spell beside at least once this round is a command, every
   // row of it
@@ -304,7 +322,14 @@ export function kickPressRows(
     const name = getEnglishSpellName(o.spellId ?? "", o.spellName ?? "");
     return (
       commands.carriedOutBy(ms, name) !== undefined ||
-      petInterruptMs.some((t) => Math.abs(t - ms) <= PET_COMMAND_MS)
+      petInterruptMs.some((t) => Math.abs(t - ms) <= PET_COMMAND_MS) ||
+      // the owner's own interrupt or miss row of this kick: the owner cast
+      // it (Grimoire of Sacrifice's Spell Lock 132409, be070452 round 3)
+      ownOutcomeMs.some(
+        (r) =>
+          sameKick(r.spellId, o.spellId) &&
+          Math.abs(r.ms - ms) <= PET_COMMAND_MS,
+      )
     );
   });
   const petExecMsOf = new Map<KickCastRow, number>();
@@ -514,6 +539,8 @@ export function analyzeKickAudit(
      * commanded pet's own cast, `petExecMsOf`): a stop is "after the kick"
      * only past this */
     kickLandMs: number = kickMs,
+    /** out: whether the named bar is one with no end row */
+    noEndRow?: { is: boolean },
   ) => {
     const kickS = (kickMs - matchStartMs) / 1000;
     let last: CastBarOutcome | undefined;
@@ -621,7 +648,9 @@ export function analyzeKickAudit(
               Math.max(kickMs, kickLandMs) -
                 matchStartMs +
                 Math.round(CANCEL_CC_NEAR_S * 1000);
-    return open ? getEnglishSpellName(last.id, last.name) : undefined;
+    if (!open) return undefined;
+    if (noEndRow) noEndRow.is = end.kind === "none";
+    return getEnglishSpellName(last.id, last.name);
   };
 
   /** The cast bar `enemy` had running when a row at `atMs` (log line
@@ -869,20 +898,34 @@ export function analyzeKickAudit(
     // refused IMMUNE 31 ms into a Sleep Walk bar that has no end row; the
     // same IMMUNE came back later with no bar at all), and
     // `refusedAtCastSpellName` still asks for a bar the log shows running
-    // on (T52). A channel the log shows stopped before the kick keeps its
-    // juke beside the miss row (above), and a REFLECT keeps the reading it
-    // had (GH #225 A5's default). A row on another unit (a bounced
-    // Avenger's Shield) says nothing of the aimed one.
+    // on (T52). A stop the log shows before the kick — a stopped channel
+    // (above), a recorder's bar with its own stop row — keeps its juke
+    // beside the miss row, and a REFLECT keeps the reading it had (GH #225
+    // A5's default). A row on another unit (a bounced Avenger's Shield)
+    // says nothing of the aimed one.
     // 605 files: 46 `juked` entries; 12.1.5 captures: 51.
-    const immuneOnTarget =
+    const noEndRow = { is: false };
+    for (const enemy of candidates) {
+      jukedBy = openCastOf(enemy, kickMs, "faked", petExecMs, noEndRow);
+      if (jukedBy) break;
+    }
+    const unfinishedCast =
+      jukedBy !== undefined &&
+      noEndRow.is &&
       missLine !== undefined &&
       missLine.missType === "IMMUNE" &&
-      candidates.some((e) => e.id === missLine.destUnitId);
-    if (!immuneOnTarget)
-      for (const enemy of candidates) {
-        jukedBy = openCastOf(enemy, kickMs, "faked", petExecMs);
-        if (jukedBy) break;
-      }
+      candidates.some((e) => e.id === missLine.destUnitId)
+        ? jukedBy
+        : undefined;
+    if (unfinishedCast) {
+      entries.push({
+        ...base,
+        ...missed,
+        result: "missed",
+        unfinishedCastSpellName: unfinishedCast,
+      });
+      continue;
+    }
 
     if (jukedBy) {
       entries.push({

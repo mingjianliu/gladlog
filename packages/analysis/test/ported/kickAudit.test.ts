@@ -224,6 +224,26 @@ describe("kickAudit — a pet's own kick (fact3 D28)", () => {
       ]);
     });
 
+    it("be070452 round 3: an owner row with its own interrupt is the owner's kick, whatever a pet logged beside another row of that id", () => {
+      // 132409 twice; the Felhunter's autocast sits 300 ms from the first
+      const player = warlock([cmd(t, "132409"), cmd(t + 30_000, "132409")]);
+      player.actionOut = [
+        makeInterruptEvent(
+          "132409",
+          "Spell Lock",
+          "118",
+          "Polymorph",
+          t + 30_002,
+          "p1",
+          "Warlock",
+        ),
+      ] as any;
+      expect(ids(player, felhunter([t + 300]))).toEqual([
+        "132409@0",
+        "132409@30000",
+      ]);
+    });
+
     it("an id no pet row ever sat beside is no command: the owner's row is all the log has", () => {
       const player = warlock([cmd(t)]);
       expect(kickPressRows(player, [player]).kicks).toHaveLength(1);
@@ -1221,6 +1241,9 @@ describe("kickAudit — a kick its target refused is no juke (pipeline T279)", (
     expect(e.kickMiss?.missType).toBe("IMMUNE");
     // the bar has no end row: the log does not show it ran on (T52)
     expect(e.refusedAtCastSpellName).toBeUndefined();
+    // the bar is kept as a fact; the desktop's mistake list reads it
+    expect(e.unfinishedCastSpellName).toBeTruthy();
+    expect(run([]).unfinishedCastSpellName).toBeUndefined();
   });
 
   it("a reflected kick keeps the reading it had (GH #225 A5's default)", () => {

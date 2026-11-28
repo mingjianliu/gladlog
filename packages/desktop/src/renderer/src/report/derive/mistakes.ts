@@ -695,6 +695,9 @@ export function deriveMistakesUncached(
         // 会把整个 deriveMistakes 在外层 try 里炸掉(连别的来源一起消失),
         // 退役时差点复现这个事故,故收窄成只取 missed 一种。
         if (k.result !== "missed") continue;
+        // pipeline T279: a kick refused IMMUNE at a bar with no end row
+        // read `juked` until then and was never listed; it stays out
+        if (k.unfinishedCastSpellName) continue;
         const rule = RULE_BY_TYPE.get("missed-kick")!;
         // A12 (user ruling 2026-11-17): a kick the log refused at a live
         // cast stays listed, and is not called missed — the card says what
