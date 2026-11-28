@@ -1041,6 +1041,49 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     ).toEqual([]);
   });
 
+  it('codex T305-1i #1, 49643222 r2: a Mind Control removal still flagged controlled ends the charm; another aura removed then does not', () => {
+    const row = (e: LogEvent, id: string, ms: number, flags: number) => ({
+      ...makeAuraEvent(e, id, MATCH_START + ms, 'e', 'Player-h'),
+      destUnitFlags: flags,
+    });
+    const run = (rows: any[]) => setup('5211', 'Mighty Bash', { auraEvents: rows }, 'Player-h')();
+    const open = row(LogEvent.SPELL_AURA_APPLIED, '1', 4_000, 0x1148);
+    const free = row(LogEvent.SPELL_AURA_APPLIED, '1', 8_000, 0x511);
+    expect(run([open, row(LogEvent.SPELL_AURA_REMOVED, '605', 5_000, 0x1148), free])).toEqual(['Mighty Bash']);
+    expect(run([open, row(LogEvent.SPELL_AURA_REMOVED, '774', 5_000, 0x1148), free])).toEqual([]);
+  });
+
+  it('codex T305-1i #2 #3: a hide is over at a swing past its settle, and at a press aimed at the healer in the window ms', () => {
+    const meld = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '58984', MATCH_START + 4_000, 'h', 'h', 'BUFF');
+    const swing = (ms: number) => {
+      const d = makeDamageEvent(MATCH_START + ms, 100, 'h');
+      d.logLine.event = LogEvent.SWING_DAMAGE;
+      d.srcUnitId = 'e';
+      return d;
+    };
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld] })()).toEqual([]);
+    // #2 800 ms in: past HIDE_SETTLE_MS, short of the old 500 + 1,000
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld], damageIn: [swing(4_800)] })()).toEqual([
+      'Hammer of Justice',
+    ]);
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld], damageIn: [swing(4_300)] })()).toEqual([]);
+    // #3 a press aimed at the healer in the window's own ms
+    const fear = makeSpellCastEvent('5782', MATCH_START + 6_000, 'h', 'H', 'e', 'E1');
+    expect(
+      setup('853', 'Hammer of Justice', { auraEvents: [meld] }, 'h', { spellCastEvents: [fear] })(),
+    ).toEqual(['Hammer of Justice']);
+  });
+
+  it('codex T305-1i #4, 50b433c2 r5 0:49.601: a Cyclone removed in the window ms no longer shields', () => {
+    const cyc = setup('853', 'Hammer of Justice', {
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '33786', MATCH_START + 3_000, 'x', 'h'),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, '33786', MATCH_START + 6_000, 'x', 'h'),
+      ],
+    });
+    expect(cyc()).toEqual(['Hammer of Justice']);
+  });
+
   it('codex T305-1 #2, 18e3feae r1 0:30: a Cycloned healer is exposed to nothing; its Cyclone removed, it is', () => {
     const cyc = (removeMs: number) =>
       setup('5211', 'Mighty Bash', {

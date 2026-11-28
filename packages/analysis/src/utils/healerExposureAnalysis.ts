@@ -441,16 +441,23 @@ export function healerTargetabilityAt(
   // the first controlled row, and so is the first ordinary row (codex -1h #2)
   if (charmedStrictlyAt(healer, ms))
     return { kind: "charmed", spellId: "", atMs: ms };
-  const cyclone = damageImmuneControlUpAt(healer, at, (id, src) =>
+  // …and a Cyclone or an untargetable aura only when it is up both just
+  // before the window's ms and at it: one removed in that ms, logged before
+  // a press of it, did not stop the press (codex -1i #4, 50b433c2 r5
+  // 0:49.601: Cyclone REMOVED, then Sleep Walk's SUCCESS, same ms)
+  const fullFor = (id: string, src: string) =>
     ccFullDurationForCaster(
       id,
       all.find((u) => u.id === src),
-    ),
-  );
+    );
+  const cyclone =
+    damageImmuneControlUpAt(healer, ms, fullFor) &&
+    damageImmuneControlUpAt(healer, at, fullFor);
   if (cyclone)
     return { kind: "untargetable", spellId: cyclone.spellId, atMs: ms };
   if (combat) {
     const s = (at - combat.startTime) / 1000;
+    const sMs = (ms - combat.startTime) / 1000;
     const up = buildAuraIntervals(healer, combat).filter(
       (iv) =>
         (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
@@ -461,7 +468,9 @@ export function healerTargetabilityAt(
     // nothing lands wins over hidden (codex -1g #3, bdd3f01c r4 0:10.5: a
     // Phase Shift inside an earlier Mass Invisibility)
     const immune = up.find(
-      (iv) => !INVISIBLE_NOT_UNTARGETABLE_AURA_IDS.has(iv.spellId),
+      (iv) =>
+        !INVISIBLE_NOT_UNTARGETABLE_AURA_IDS.has(iv.spellId) &&
+        sMs < untargetableEndS(healer, iv, combat.startTime, all),
     );
     if (immune)
       return { kind: "untargetable", spellId: immune.spellId, atMs: ms };
@@ -500,6 +509,9 @@ function hideRevealedBefore(
   all: readonly ICombatUnit[],
 ): boolean {
   const settled = fromMs + HIDE_SETTLE_MS;
+  // through the window's own ms: a press aimed at the healer then shows it a
+  // target (codex -1i #3, ca8f595d r6 1:48.682: Fear's SUCCESS and APPLIED
+  // on the Shadowmelded healer in that ms)
   const aimed = all.some(
     (u) =>
       u.id !== healer.id &&
@@ -509,10 +521,23 @@ function hideRevealedBefore(
           c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
           c.destUnitId === healer.id &&
           c.logLine.timestamp > settled &&
-          c.logLine.timestamp < ms,
+          c.logLine.timestamp <= ms,
       ),
   );
-  return aimed || stealthImmunityHitMs(healer, settled, ms, all) !== undefined;
+  // a hit counts from the hide's own settle, not a second after it (codex
+  // -1i #2, b07dba73 r4 0:28.462: a pet's swing 1,363 ms into a Mass
+  // Invisibility)
+  return (
+    aimed ||
+    stealthImmunityHitMs(
+      healer,
+      fromMs,
+      ms + 1,
+      all,
+      undefined,
+      HIDE_SETTLE_MS,
+    ) !== undefined
+  );
 }
 
 /** A hide (stealth, invisibility) is no shield in its first half second: a

@@ -35,6 +35,9 @@ const CONFUSE_MECHANICS = new Set([2]); // disoriented
 
 /** SpellMechanic SNARED: a movement slow — the carrier can still move. */
 export const SNARED_MECHANIC = 11;
+/** DB2 SpellMechanic 1, "charmed": Mind Control 605 and Dominant Mind
+ * 205364 are the two spells DB2 labels with it. */
+export const CHARMED_MECHANIC = 1;
 /** DB2 SpellMechanic 12, "stunned" (F15 C9: a stun with no DR family —
  * Infernal Awakening 22703 — is a stun by its mechanic). */
 export const STUNNED_MECHANIC = 12;

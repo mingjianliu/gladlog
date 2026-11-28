@@ -2098,6 +2098,10 @@ export function stealthImmunityHitMs(
   toMs: number,
   units: readonly ICombatUnit[],
   toRow?: { ms: number; lineIndex: number },
+  /** the first stretch after `fromMs` in which a hit is no evidence; the
+   * healer-exposure hide reads its own `HIDE_SETTLE_MS` (codex
+   * 85-tk-L3-T305-1i #2) */
+  inFlightMs: number = STEALTH_IMMUNITY_IN_FLIGHT_MS,
 ): number | undefined {
   const byId = new Map(units.map((u) => [u.id, u]));
   const beforeEnd = (t: number, lineIndex: number | undefined): boolean =>
@@ -2117,7 +2121,7 @@ export function stealthImmunityHitMs(
   for (const r of rows) {
     const t = r.logLine.timestamp;
     if (
-      t <= fromMs + STEALTH_IMMUNITY_IN_FLIGHT_MS ||
+      t <= fromMs + inFlightMs ||
       !beforeEnd(t, r.logLine.lineIndex)
     )
       continue;
