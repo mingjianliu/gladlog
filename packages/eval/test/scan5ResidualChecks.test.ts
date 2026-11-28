@@ -1235,6 +1235,37 @@ describe("killFocusOverSpan", () => {
     ).toEqual([]);
   });
 
+  it("flags a printed figure outside 0–100 whatever the tolerance (codex 85-tk-L1-T283-b263h)", () => {
+    // 150 on Target; an off-target −50 correction whose +50 row is before
+    // the bracket: every span reads 100 %
+    const signed = [
+      rowOf(LogEvent.SPELL_ABSORBED, 112_500, {
+        destUnitId: "Other",
+        effectiveAmount: 50,
+        spellId: "410355",
+      }),
+      rowOf(LogEvent.SPELL_ABSORBED, 114_100, {
+        destUnitId: "Other",
+        effectiveAmount: -50,
+        spellId: "410355",
+      }),
+      hit(114_200, "Target", 150),
+    ];
+    for (const printed of [101, 103])
+      expect(
+        of(
+          scan(runKillAttemptFacts, team(signed), [line(printed)]),
+          "killFocusOverSpan",
+        ),
+      ).toHaveLength(1);
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(signed), [line(100)]),
+        "killFocusOverSpan",
+      ),
+    ).toEqual([]);
+  });
+
   it("flags a figure no span of those seconds reaches (D67)", () => {
     expect(
       of(

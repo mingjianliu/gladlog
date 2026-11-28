@@ -337,15 +337,18 @@ function run1(ctx: IRoundCtx, line: string): void {
     ...rows.filter((r) => r.t >= endFrom).map((r) => r.t - 1),
   ];
   const shares = starts.flatMap((a) => ends.map((b) => shareOver(a, b)));
-  const lo = Math.min(...shares) - 3;
-  const hi = Math.max(...shares) + 3;
+  // the tolerance is of the span, not of the range: a share is 0–100
+  // (`sentSharePct`), so no printed figure outside it is right (codex
+  // 85-tk-L1-T283-b263h: `team focus 103%` passed 100 + 3)
+  const lo = Math.max(0, Math.min(...shares) - 3);
+  const hi = Math.min(100, Math.max(...shares) + 3);
   if (focus < lo || focus > hi)
     ctx.violate(
       "killFocusOverSpan",
       inside ? "bracketCutAtDeath" : "open",
       fromMs,
       `${m[5]}|${m[1]}:${m[2]}`,
-      `printed ${focus}%, rows ${(lo + 3).toFixed(0)}–${(hi - 3).toFixed(0)}%`,
+      `printed ${focus}%, rows ${Math.min(...shares).toFixed(0)}–${Math.max(...shares).toFixed(0)}%`,
       line,
     );
 
