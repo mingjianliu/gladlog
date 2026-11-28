@@ -21,6 +21,7 @@ import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   ENEMY_AREA_SAVE_IDS,
+  ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS,
   ENEMY_IMMUNITY_SAVE_AURAS,
 } from "@gladlog/analysis/src/data/spellIdLists";
 import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/auraIntervals";
@@ -39,6 +40,7 @@ import {
   extractKillAttempts,
   killCreditEndMs,
   killTeamDamageOver,
+  STEALTH_SELF_ENDED_WORDS,
 } from "@gladlog/analysis/src/utils/killAttempts";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -50,6 +52,7 @@ import {
   isOffensiveSpell,
   offensiveEffectCdId,
 } from "@gladlog/analysis/src/utils/spellDanger";
+import { KW_UNTARGETABLE_AURA_IDS } from "@gladlog/analysis/src/utils/stealthActionEnd";
 import { CombatUnitSpec } from "@gladlog/parser-compat";
 
 import {
@@ -169,6 +172,21 @@ function causeOutranksInRows(
         ))
     );
   }
+  // pipeline T325: a stealth-kind immunity the target's own action ended
+  // stands in the immunity's place (user-approved wording 2026-11-28)
+  if (
+    new RegExp(
+      String.raw`^[A-Z][^;|()]*\(\d+:\d\d\) ${STEALTH_SELF_ENDED_WORDS}`,
+    ).test(clause)
+  )
+    return auraUpIn(
+      target,
+      (a) =>
+        KW_UNTARGETABLE_AURA_IDS.has(String(a.spellId)) ||
+        ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(String(a.spellId)),
+      fromMs,
+      toMs + 5000,
+    );
   if (clause.startsWith("forced a full immunity"))
     return auraUpIn(
       target,

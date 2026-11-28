@@ -264,6 +264,7 @@ import {
   killAttemptAlreadyUpFact,
   killAttemptBracketMeetsControl,
   killAttemptOwnControlClause,
+  STEALTH_SELF_ENDED_WORDS,
 } from "@gladlog/analysis/src/utils/killAttempts";
 import { wallInHandKitNames } from "@gladlog/analysis/src/utils/killWindowTargetSelection";
 import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
@@ -4997,9 +4998,11 @@ const ENEMY_DEF_LEGEND = /^\s*\[ENEMY DEF\] = /;
  * `| target in your team's …` fact clause, which is not part of the cause.
  * Since T235 (rulings R98 + R115, 2026-11-24) an external is also named after
  * a trinket or a break (`target trinketed out; [forced a full immunity …; ]
- * saved by external (B)`): that lead is skipped and the save clause read. */
+ * saved by external (B)`): that lead is skipped and the save clause read —
+ * and so is each `S (m:ss) ended by the target's own action N.N s in` in the
+ * immunity's place (pipeline T325, user-approved wording 2026-11-28). */
 const KILL_ATTEMPT_DEFENSIVE = new RegExp(
-  String.raw`^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S+) — .*\| FAILED: (?:(?:target trinketed out|broke out \([^()|]+\)); (?:forced a full immunity[^;|]*; )?)?((?:popped |saved by external \(|self-saved \()[^|]+?)(?: \| ${KILL_ATTEMPT_OWN_CONTROL_LEAD}[^|]+)?\s*$`,
+  String.raw`^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S+) — .*\| FAILED: (?:(?:target trinketed out|broke out \([^()|]+\)); (?:(?:forced a full immunity|[A-Z][^;|()]*\(\d+:\d\d\) ${STEALTH_SELF_ENDED_WORDS})[^;|]*; )*)?((?:popped |saved by external \(|self-saved \()[^|]+?)(?: \| ${KILL_ATTEMPT_OWN_CONTROL_LEAD}[^|]+)?\s*$`,
 );
 const KILL_ATTEMPT_SAVE_CLAUSE =
   /^(?:popped ([^()]+?)|saved by external \(([^()]+)\)|self-saved \(([^()]+)\))$/;

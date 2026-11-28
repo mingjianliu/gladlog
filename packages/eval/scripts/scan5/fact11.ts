@@ -215,7 +215,11 @@ import {
   wallStopsEveryHit,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { groundingRedirects } from "@gladlog/analysis/src/utils/groundingRedirects";
-import { extractKillAttempts } from "@gladlog/analysis/src/utils/killAttempts";
+import {
+  extractKillAttempts,
+  STEALTH_SELF_ENDED_WORDS,
+  stealthSelfEndedClause as stealthSelfEndedText,
+} from "@gladlog/analysis/src/utils/killAttempts";
 import { PRESS_ONLY_TAG } from "@gladlog/analysis/src/utils/killWindowFacts";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { isGuardianRowOf } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
@@ -228,6 +232,7 @@ import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { isOffensiveCdFor } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
+import { untargetableEndS } from "@gladlog/analysis/src/utils/stealthActionEnd";
 
 import {
   ABSORBED,
@@ -269,6 +274,7 @@ export const CHECKS = [
   "immunityCopyUnstated",
   "auraOnlyPressNoLine",
   "immunityBaitedSelfBroken",
+  "stealthSelfEndedClause",
   "primeRacialReadyUnstated",
   "stealthImmuneThroughHit",
 ] as const;
@@ -298,6 +304,7 @@ export function run(ctx: IRoundCtx): void {
   immunityCopyUnstated(ctx);
   auraOnlyPressNoLine(ctx);
   immunityBaitedSelfBroken(ctx);
+  stealthSelfEndedClause(ctx);
   primeRacialReadyUnstated(ctx);
   stealthImmuneThroughHit(ctx);
   ownShieldNotPopped(ctx);
@@ -2045,6 +2052,108 @@ function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
       `${target.name}'s ${nameOf(ups[0].spellId, "")} at ${fmtS((tsOf(ups[0]) - ctx.start) / 1000)} ended at its own action; the attempt reads forced a full immunity`,
       l,
     );
+  }
+}
+
+const SELF_ENDED_CLAUSE = new RegExp(
+  `([A-Z][A-Za-z' :]*?) \\((\\d+:\\d\\d)\\) ${STEALTH_SELF_ENDED_WORDS} (\\d+\\.\\d) s in`,
+  "g",
+);
+
+/**
+ * Pipeline T325 (user-approved wording 2026-11-28): a KILL ATTEMPTS line's
+ * `<Spell> (m:ss) ended by the target's own action N.N s in` against the
+ * log. Each stealth-kind immunity (Mass Invisibility / Phase Shift, and
+ * `ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`) applied on the target inside the
+ * bracket + 5 s with no REMOVED inside its official length, no aimed hit
+ * past its first second (GH #195: that one did not hold, and is not named
+ * so) and the target's own action before that length ran out
+ * (`untargetableEndS`, the producer's reading) is the clause
+ * `stealthSelfEndedClause` writes for it. Kind `wrong`: a printed clause no
+ * such application gives; `missing`: such an application the line does not
+ * name.
+ */
+function stealthSelfEndedClause(ctx: IRoundCtx): void {
+  const roundEnd = roundEndMs(ctx.legacy);
+  for (const l of ctx.lines) {
+    const m = KILL_ATTEMPT_LINE.exec(l);
+    if (!m || /^KILL/.test(m[4]!)) continue;
+    const target = ctx.byName.get(m[3]!) as any;
+    if (!target) continue;
+    const fromMs = ctx.start + secOf(m[1]!) * 1000;
+    const toMs = ctx.start + (secOf(m[2]!) + 1) * 1000 + 5000;
+    const auras = ((target.auraEvents ?? []) as any[]).filter(
+      (a) => a.destUnitId === target.id,
+    );
+    const expected: Array<{ text: string; ms: number }> = [];
+    for (const a of auras) {
+      const id = String(a.spellId);
+      if (ev(a) !== APPLIED) continue;
+      if (
+        !KW_UNTARGETABLE_AURA_IDS.has(id) &&
+        !ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(id)
+      )
+        continue;
+      if (!isImmunitySaveAura(id) || tsOf(a) < fromMs || tsOf(a) >= toMs)
+        continue;
+      const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
+      const capMs = Math.min(tsOf(a) + lenMs, roundEnd);
+      if (
+        auras.some(
+          (r) =>
+            ev(r) === REMOVED &&
+            String(r.spellId) === id &&
+            tsOf(r) >= tsOf(a) &&
+            tsOf(r) <= tsOf(a) + lenMs,
+        )
+      )
+        continue;
+      if (aimedHitAfterMs(ctx, target, tsOf(a), capMs) !== undefined) continue;
+      const fromS = (tsOf(a) - ctx.start) / 1000;
+      const endS = untargetableEndS(
+        target,
+        {
+          spellId: id,
+          srcUnitId: a.srcUnitId,
+          fromS,
+          toS: (capMs - ctx.start) / 1000,
+          inferredEnd: true,
+        },
+        ctx.start,
+        ctx.units as any,
+      );
+      if (ctx.start + endS * 1000 >= capMs) continue;
+      expected.push({
+        text: stealthSelfEndedText(nameOf(id, a.spellName ?? ""), fromS, endS),
+        ms: tsOf(a),
+      });
+    }
+    const printed = [...m[4]!.matchAll(SELF_ENDED_CLAUSE)].map((x) => x[0]);
+    if (printed.length === 0 && expected.length === 0) continue;
+    ctx.bump("stealthSelfEndedClause");
+    for (const p of printed)
+      if (!expected.some((e) => e.text === p))
+        ctx.violate(
+          "stealthSelfEndedClause",
+          "wrong",
+          fromMs,
+          `${target.name}:${m[1]}:${p}`,
+          `${target.name} [${m[1]}–${m[2]}]: "${p}" — the log gives ${expected.map((e) => `"${e.text}"`).join(", ") || "none"}`,
+          l,
+        );
+    // one printed for the same application (spell and second) with another
+    // time is the `wrong` above, not also missing
+    const head = (t: string) => t.slice(0, t.indexOf(")") + 1);
+    for (const e of expected)
+      if (!printed.some((p) => head(p) === head(e.text)))
+        ctx.violate(
+          "stealthSelfEndedClause",
+          "missing",
+          e.ms,
+          `${target.name}:${m[1]}:${e.text}`,
+          `${target.name} [${m[1]}–${m[2]}]: the log gives "${e.text}", the line reads ${m[4]!.slice(0, 120)}`,
+          l,
+        );
   }
 }
 

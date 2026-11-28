@@ -23,6 +23,7 @@ import {
   KILL_ATTEMPTS_OWN_CONTROL_LEGEND,
   KILL_ATTEMPTS_POPPED_LEGEND,
   KILL_ATTEMPTS_PROC_LEGEND,
+  KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND,
   killAttemptBracketMeetsControl,
   killAttemptOwnControlClause,
   ownImmuneControlsOverBracket,
@@ -1884,6 +1885,22 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       );
     expect(vanishPress(true).attribution?.immunityBaited).toBe(false);
     expect(vanishPress(false).attribution?.immunityBaited).toBe(true);
+    // …and is named as that, in the immunity's place (user-approved wording
+    // 2026-11-28), not left to fall through to `not enough damage`
+    const acted = vanishPress(true);
+    expect(acted.attribution?.stealthSelfEnded).toEqual([
+      { name: "Vanish", fromS: 12.5, endS: 13.8 },
+    ]);
+    expect(acted.attribution?.primary).toBe("immunity-baited");
+    const actedText = formatKillAttemptsForContext([acted]).join("\n");
+    expect(actedText).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in",
+    );
+    expect(actedText).toContain(KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND);
+    expect(vanishPress(false).attribution?.stealthSelfEnded).toBeUndefined();
+    expect(
+      formatKillAttemptsForContext([vanishPress(false)]).join("\n"),
+    ).not.toContain(KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND);
     // a pct-100 table row keeps the cap: a Divine Shield with no logged
     // REMOVED is still why the attempt failed
     const shieldUnseen = run(

@@ -439,6 +439,58 @@ describe("immunityBaitedSelfBroken — every stealth-kind immunity (T325)", () =
   });
 });
 
+describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () => {
+  // the Vanish at 56.0 s with no REMOVED, the rogue's Cheap Shot at 57.3 s
+  const scanClause = (failed: string, hitMs?: number): string[] => {
+    const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
+    const rogue = {
+      id: "r",
+      name: "Rogue",
+      pid: "4",
+      reaction: 2,
+      info: {},
+      spellCastEvents: [cast(57_300, "r", "1833", "Cheap Shot")],
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 56_000, "r", "11327", "Vanish"),
+      ],
+      damageIn:
+        hitMs === undefined
+          ? []
+          : [rowOf("SWING_DAMAGE", hitMs, { srcUnitId: "o", destUnitId: "r" })],
+      damageOut: [],
+    };
+    return of(
+      scan(
+        runFact11,
+        [owner, rogue],
+        [`  [0:55–0:58] on Rogue — burst | FAILED: ${failed}`],
+        at(65_000),
+      ),
+      "stealthSelfEndedClause",
+    );
+  };
+
+  it("reads the clause the log gives", () => {
+    expect(
+      scanClause("Vanish (0:56) ended by the target's own action 1.3 s in"),
+    ).toEqual([]);
+  });
+
+  it("flags a clause with another time", () => {
+    expect(
+      scanClause("Vanish (0:56) ended by the target's own action 1.5 s in"),
+    ).toEqual(["wrong"]);
+  });
+
+  it("flags a line that falls through past it", () => {
+    expect(scanClause("not enough damage")).toEqual(["missing"]);
+  });
+
+  it("leaves one an aimed hit ended (GH #195)", () => {
+    expect(scanClause("not enough damage", 57_200)).toEqual([]);
+  });
+});
+
 describe("staleDipWithDamage (T243)", () => {
   // a 60k hit, then the current falls with a max-HP buff (1,000k → 900k):
   // the last row before the 0:20 tick is logged over the old max

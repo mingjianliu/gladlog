@@ -74,6 +74,8 @@ describe("checkEnemyDefRefConsistency", () => {
       "target trinketed out",
       "broke out (Will of the Forsaken)",
       "target trinketed out; forced a full immunity (a win — re-open after it drops)",
+      // pipeline T325: the immunity's place, user-approved wording 2026-11-28
+      "target trinketed out; Vanish (1:32) ended by the target's own action 1.3 s in",
     ]) {
       expect(checkEnemyDefRefConsistency(lines(lead, true)), lead).toEqual([]);
       // HAS TEETH: the external needs its own [ENEMY DEF] line

@@ -210,6 +210,12 @@ export interface IKillAttemptAttribution {
    * external beside a trinket or a break (T235). Optional for hand-built
    * fixtures. */
   immunityNames?: string[];
+  /** Pipeline T325 (user-approved wording 2026-11-28): the stealth-kind
+   * immunities that would have stood here as the full immunity but whose
+   * unseen end was the target's own action (`untargetableEndS`) — each
+   * rendered `stealthSelfEndedClause` in the immunity's place, with its
+   * precedence. Absent when there is none. */
+  stealthSelfEnded?: IStealthSelfEnded[];
   defensivePopped: string[];
   /** round seconds of each `defensivePopped` entry's aura start (parallel array) */
   defensivePoppedAtS: number[];
@@ -1852,6 +1858,39 @@ function externalClause(
   return `saved by external (${externalNames})`;
 }
 
+/** A stealth-kind immunity on the kill target that its own action ended
+ * (`IKillAttemptAttribution.stealthSelfEnded`): the aura's rendered name,
+ * the round second it went up and the round second of that action. */
+export interface IStealthSelfEnded {
+  name: string;
+  fromS: number;
+  endS: number;
+}
+
+/**
+ * Pipeline T325 (user-approved wording 2026-11-28): `<Spell> (m:ss) ended by
+ * the target's own action N.N s in` — m:ss the second the aura went up
+ * (`fmtTime`, floored like its `[ENEMY DEF]` line), N.N the whole
+ * milliseconds from it to the target's first own action, to 0.1 s. One
+ * writer for the line and for scan5 fact11's `stealthSelfEndedClause` gate.
+ */
+export function stealthSelfEndedClause(
+  name: string,
+  fromS: number,
+  endS: number,
+): string {
+  const ms = Math.round((endS - fromS) * 1000);
+  return `${name} (${fmtTime(fromS)}) ended by the target's own action ${(Math.round(ms / 100) / 10).toFixed(1)} s in`;
+}
+
+/** The `FAILED:` words of `stealthSelfEndedClause`, as a line carries them. */
+export const STEALTH_SELF_ENDED_WORDS = "ended by the target's own action";
+
+/** The legend sentence for `stealthSelfEndedClause` (user-approved wording
+ * 2026-11-28), in the `FAILED: X` paragraph when a line carries it. */
+export const KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND =
+  "`S (m:ss) ended by the target's own action N.N s in` = a stealth-kind immunity on the target (Vanish, Mass Invisibility, Burrow, Phase Shift) whose end the log never showed and that the target's own press, cast bar or hit ended N.N s after it went up at m:ss, before its official length ran out; it stands where a full immunity would, and is not counted as `forced a full immunity`.";
+
 /** Short English cause for prompt/facts rendering. immunity-baited is worded
  * as a win per the user ruling — never a reproach. */
 function failureText(
@@ -1879,6 +1918,17 @@ function failureText(
       });
     return immunityText;
   };
+  /** the immunity's place: the forced one, then each one the target's own
+   * action ended (T325) */
+  const immunitySlot = (): string =>
+    [
+      attr.immunityBaited ? immunity() : "",
+      ...(attr.stealthSelfEnded ?? []).map((x) =>
+        stealthSelfEndedClause(x.name, x.fromS, x.endS),
+      ),
+    ]
+      .filter(Boolean)
+      .join("; ");
   // User rulings R98 + R115 (2026-11-24, T235): an external the target
   // received beside its trinket or break is named after it — and after the
   // immunity, when there is one — in the clause every other line uses. The
@@ -1896,6 +1946,7 @@ function failureText(
       [
         ...(attr.primary === "broke-out" ? (attr.brokeOut ?? []) : []),
         ...(attr.immunityBaited ? (attr.immunityNames ?? []) : []),
+        ...(attr.stealthSelfEnded ?? []).map((x) => x.name),
       ],
       true,
     );
@@ -1906,11 +1957,7 @@ function failureText(
     case "trinketed":
       // User ruling A29 (2026-09-30, "两个都写"): an attempt that met both a
       // trinket bound to one of its stuns and an immunity names both.
-      return [
-        "target trinketed out",
-        attr.immunityBaited ? immunity() : "",
-        besideBreak(),
-      ]
+      return ["target trinketed out", immunitySlot(), besideBreak()]
         .filter(Boolean)
         .join("; ");
     case "broke-out":
@@ -1918,13 +1965,13 @@ function failureText(
       // listed with it, as for the trinket (A29).
       return [
         `broke out (${(attr.brokeOut ?? []).join("/")})`,
-        attr.immunityBaited ? immunity() : "",
+        immunitySlot(),
         besideBreak(),
       ]
         .filter(Boolean)
         .join("; ");
     case "immunity-baited":
-      return immunity();
+      return immunitySlot();
     case "defensive":
     case "external":
     case "self-saved": {
@@ -2074,7 +2121,11 @@ export function formatKillAttemptsForContext(
   // cause — the legend states that order and no longer says "cause" /
   // "reason". The selection itself is untouched (A29 / A′4 / B16b).
   lines.push(
-    "  `FAILED: X` names what the attempt ran into — the first that applies, in this fixed order: the target's trinket, a break ability, a full immunity, a wall of its own, an external (an ally's wall on it counts here), another defensive of the target's own, `healed through` (over the attempt and the next 5 s the target received more healing than damage), `not enough damage` (none of the above). It is what was pressed or up, picked in that order — not a measurement of what stopped the kill. A wall / external / own defensive is named when it went up inside the attempt, or was already up when it began (`[up since m:ss]`) — one pressed after the attempt was over is not named; an immunity, the trinket or a break in the next 5 s still is. An external already up when the attempt began is named only when the log's damage shows the target would have died without it (its percentage put back on the hits it reduced, or what its shield absorbed, inside the attempt and the next 5 s); `X [up since m:ss] + Y together` = no one of them would have, all of them together would. An already-up external that is neither a percentage nor a shield (Guardian Spirit, Blessing of Sacrifice, Time Dilation, Rallying Cry …) is named as up. An external under the " +
+    "  `FAILED: X` names what the attempt ran into — the first that applies, in this fixed order: the target's trinket, a break ability, a full immunity, a wall of its own, an external (an ally's wall on it counts here), another defensive of the target's own, `healed through` (over the attempt and the next 5 s the target received more healing than damage), `not enough damage` (none of the above). " +
+      (attempts.some((a) => a.attribution?.stealthSelfEnded?.length)
+        ? KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND + " "
+        : "") +
+      "It is what was pressed or up, picked in that order — not a measurement of what stopped the kill. A wall / external / own defensive is named when it went up inside the attempt, or was already up when it began (`[up since m:ss]`) — one pressed after the attempt was over is not named; an immunity, the trinket or a break in the next 5 s still is. An external already up when the attempt began is named only when the log's damage shows the target would have died without it (its percentage put back on the hits it reduced, or what its shield absorbed, inside the attempt and the next 5 s); `X [up since m:ss] + Y together` = no one of them would have, all of them together would. An already-up external that is neither a percentage nor a shield (Guardian Spirit, Blessing of Sacrifice, Time Dilation, Rallying Cry …) is named as up. An external under the " +
       MITIGATION_AURA_MIN_PCT +
       "% wall floor (an ally's 15% copy of Obsidian Scales) is not named. An immunity met along with the trinket or a break is named beside it, and so is an external, and so is an external beside the target's own defensive (`popped X; saved by external (Y)`): the attempt met both. A teammate's area save whose aura was on the target (Spirit Link Totem, Anti-Magic Zone, Darkness, Rallying Cry, Power Word: Barrier) is named as an external. `target trinketed out` / `broke out (X)` = the trinket / a racial or class ability removed a control of this attempt — the target's own, or an ally's Blessing of Sanctuary on it (`broke out (Blessing of Sanctuary)`).",
   );
@@ -2543,6 +2594,7 @@ function attributeFailure(
   let immunityUpSinceS: number | undefined;
   const immunityNames = new Set<string>();
   const immunityIvs = new Set<ISaveAuraInterval>();
+  const stealthSelfEnded: IStealthSelfEnded[] = [];
   const defensivePopped: string[] = [];
   const defensivePoppedAtS: number[] = [];
   /** a wall aura another unit of the target's side put on it */
@@ -2596,18 +2648,28 @@ function attributeFailure(
     // (`ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`), not only the two D47 named — a
     // Vanish its holder broke with its own opener (45e12c2b r1: pressed at
     // 96 % HP after the window, broken 1.3 s later) was not forced
-    const brokeItself =
-      !!iv.endedByHit ||
-      ((KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
+    // The one its own action ended is named as that, in the immunity's
+    // place (user-approved wording 2026-11-28); one a hit ended (GH #195)
+    // is not.
+    const ownEndS =
+      (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
         ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(iv.spellId)) &&
-        !!iv.inferredEnd &&
-        untargetableEndS(target, iv, matchStartMs, roundUnits) < iv.toS);
-    if (
-      !brokeItself &&
+      iv.inferredEnd
+        ? untargetableEndS(target, iv, matchStartMs, roundUnits)
+        : undefined;
+    const endedByOwnAction = ownEndS !== undefined && ownEndS < iv.toS;
+    const brokeItself = !!iv.endedByHit || endedByOwnAction;
+    const immunityWouldCount =
       isImmunitySaveAura(iv.spellId) &&
       (immunityInSpan || (upAtStart && immunityCountsWhenAlreadyUp(iv))) &&
-      immunityCovers(iv.spellId)
-    ) {
+      immunityCovers(iv.spellId);
+    if (immunityWouldCount && !iv.endedByHit && endedByOwnAction)
+      stealthSelfEnded.push({
+        name: getEnglishSpellName(iv.spellId, iv.spellName),
+        fromS: iv.fromS,
+        endS: ownEndS,
+      });
+    if (!brokeItself && immunityWouldCount) {
       immunityBaited = true;
       immunityNames.add(getEnglishSpellName(iv.spellId, iv.spellName));
       immunityIvs.add(iv);
@@ -3043,7 +3105,7 @@ function attributeFailure(
     ? "trinketed"
     : brokeOut.length > 0
       ? "broke-out"
-      : immunityBaited
+      : immunityBaited || stealthSelfEnded.length > 0
         ? "immunity-baited"
         : defensivePopped.length > 0
           ? "defensive"
@@ -3060,6 +3122,7 @@ function attributeFailure(
     brokeOut,
     immunityBaited,
     ...(immunityNames.size ? { immunityNames: [...immunityNames] } : {}),
+    ...(stealthSelfEnded.length ? { stealthSelfEnded } : {}),
     ...(immunityBaited && !immunityInside && immunityUpSinceS !== undefined
       ? { immunityUpSinceS }
       : {}),
