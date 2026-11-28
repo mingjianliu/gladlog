@@ -295,6 +295,8 @@ type IEraCounts = Record<
   number
 >;
 const eraTotals: Partial<Record<LogEra, IEraCounts>> = {};
+/** every model-impossible press once: file | round | unit | its exact time */
+const modelImpossibleDistinct = new Set<string>();
 const agg = new Map<string, Agg>();
 let rounds = 0;
 let fileNo = 0;
@@ -425,11 +427,17 @@ for (const f of files) {
       }
       const sets = playerTalentIdSets(u);
       for (const [id, g] of bySpell) {
-        if (g.t.length < 2) continue;
+        // selected by its id, a logged id of its presses, or a refused id
+        // that falls in it (codex T310-1b #2)
         if (
           onlySpells.size &&
           !onlySpells.has(id) &&
-          ![...g.ids].some((x) => onlySpells.has(x))
+          ![...g.ids].some((x) => onlySpells.has(x)) &&
+          ![...(rejected.get(u.id) ?? [])].some(
+            ([rid, list]) =>
+              onlySpells.has(rid) &&
+              list.some((ms) => groupIdOf(rid, ms) === id),
+          )
         )
           continue;
         // a hand alias is a press of its canonical button and has no row of
@@ -438,6 +446,15 @@ for (const f of files) {
         // 85-tk-L10-T359-1b #7, 49643222 r0)
         const own = unitCooldownOf(u, HAND_CANONICAL_IDS[id] ?? id);
         if (!own || !(own.cooldownSeconds >= minCd)) continue;
+        // two presses of the cooldown, not of the logged id: an entry that
+        // carries another id's press (Pierce the Veil's own entry counts a
+        // Voidblade press — codex T310-1b #1, 90c57b63 r6) is judged with
+        // one press of its own group
+        if (
+          g.t.length < 2 &&
+          (unitCooldownEntry(u, legacy, id)?.casts.length ?? 0) < 2
+        )
+          continue;
         const cd = own.cooldownSeconds;
         const cap = Math.max(1, own.charges);
         const t = g.t.sort((a, b) => a - b);
@@ -530,6 +547,9 @@ for (const f of files) {
               continue;
             }
             modelImpossibleAt.push(Math.round(pt * 10) / 10);
+            // one press, once in the total, whichever entries judged it
+            // (codex T310-1b #3: Immolation Aura 258920 / 427917)
+            modelImpossibleDistinct.add(`${f}|${rounds}|${u.id}|${pt}`);
           }
           // what else the game can refuse a press for (codex
           // 85-tk-L6-T266-3): the global cooldown of a cast of its own; a
@@ -871,7 +891,13 @@ console.log(
       rounds,
       totalPairs: rows.reduce((s, r) => s + r.pairs, 0),
       totalImpossible: rows.reduce((s, r) => s + r.impossible, 0),
-      totalModelImpossible: rows.reduce((s, r) => s + r.modelImpossible, 0),
+      // each press once across the entries that judged it impossible (T310
+      // codex #3); the per-entry sum beside it
+      totalModelImpossible: modelImpossibleDistinct.size,
+      totalModelImpossibleByEntry: rows.reduce(
+        (s, r) => s + r.modelImpossible,
+        0,
+      ),
       totalModelFloorExplained: rows.reduce(
         (s, r) => s + r.modelFloorExplained,
         0,
