@@ -20,7 +20,6 @@ import {
   effectAurasOfCast,
   effectAuraViaName,
   isCastOrEffect,
-  sourcePressedAuraNear,
 } from "../data/castEffectAuras";
 import CD_RECAST_FLOORS from "../data/cdRecastFloorGenerated.json";
 import {
@@ -99,6 +98,7 @@ import {
   auraStandsForPressAt,
 } from "./auraActivationEra";
 import {
+  appliedRestatesRun,
   buildAuraIntervals,
   dropAuraRebroadcasts,
   type IAuraInterval,
@@ -9449,15 +9449,21 @@ export function hasOffensiveSpellActive(
         run && caster
           ? officialDurationS(spellId, caster, run.lastSeenMs)
           : null;
+      // the run re-stated — inside its length, or past it while its
+      // source's ticks carried it (`appliedRestatesRun`, pipeline T193 ×
+      // T308; codex 80-WSL-BW57-7 #2: a Feral Frenzy bleed re-stated past
+      // its cap read as a new life)
       if (
         run !== undefined &&
         caster !== undefined &&
-        dOpen !== null &&
-        aura.timestamp <= run.lastSeenMs + dOpen * 1000 &&
-        !sourcePressedAuraNear(
+        appliedRestatesRun(
           caster.spellCastEvents ?? [],
+          unit,
           spellId,
+          aura.srcUnitId,
           aura.timestamp,
+          run.lastSeenMs,
+          dOpen,
         )
       )
         continue;

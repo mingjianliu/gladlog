@@ -66,6 +66,20 @@ describe("scan5/t308 nextNewApplication (T193 re-statement)", () => {
     ).toBeUndefined();
   });
 
+  it("BW57-7 #2: the same re-statement with no REMOVED, ticking on to 21 s, is no new life either", () => {
+    const app = row(LogEvent.SPELL_AURA_APPLIED, 10, 1);
+    const rows = [app, row(LogEvent.SPELL_AURA_APPLIED, 18.25, 2)];
+    expect(
+      nextNewApplication(
+        units([12, 14, 16, 18, 21]),
+        "o",
+        rows,
+        app,
+        new Set(),
+      ),
+    ).toBeUndefined();
+  });
+
   it("with no tick past the cap the late APPLIED is a new life", () => {
     const app = row(LogEvent.SPELL_AURA_APPLIED, 10, 1);
     const late = row(LogEvent.SPELL_AURA_APPLIED, 18.25, 2);

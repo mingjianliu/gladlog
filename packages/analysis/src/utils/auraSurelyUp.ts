@@ -5,10 +5,9 @@ import {
   castsOfEffectAura,
   castsOfTalentEffectAura,
   effectSpanIdsOfCast,
-  sourcePressedAuraNear,
 } from "../data/castEffectAuras";
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { officialDurationS } from "./auraIntervals";
+import { appliedRestatesRun, officialDurationS } from "./auraIntervals";
 import { dropAuraRebroadcasts } from "./auraRebroadcast";
 import { COPY_CAST_IDS } from "./castPress";
 import { isVariantPress } from "./cooldowns";
@@ -116,11 +115,18 @@ export function otherEffectAurasOf(
 export function resentAuraApplications<
   R extends {
     logLine: { event: string; timestamp: number };
+    srcUnitId?: string;
   },
 >(
   caster: Partial<Pick<ICombatUnit, "spec" | "info" | "spellCastEvents">>,
   rows: readonly R[],
   auraId: string,
+  /** the unit the rows sit on: its ticks carry a run re-stated past its
+   * length (pipeline T193 × T308, `appliedRestatesRun`; codex
+   * 80-WSL-BW57-7 #2). Without it, only the re-sends inside the length. */
+  holder?: Partial<
+    Pick<ICombatUnit, "id" | "auraEvents" | "damageIn" | "missesIn">
+  >,
 ): ReadonlySet<R> {
   const out = new Set<R>();
   let lastSeenMs: number | undefined;
@@ -131,9 +137,15 @@ export function resentAuraApplications<
       if (lastSeenMs !== undefined) {
         const d = officialDurationS(auraId, caster as never, lastSeenMs);
         if (
-          d !== null &&
-          t <= lastSeenMs + d * 1000 &&
-          !sourcePressedAuraNear(caster.spellCastEvents ?? [], auraId, t)
+          appliedRestatesRun(
+            caster.spellCastEvents ?? [],
+            holder,
+            auraId,
+            a.srcUnitId,
+            t,
+            lastSeenMs,
+            d,
+          )
         ) {
           out.add(a);
           continue;
@@ -208,7 +220,8 @@ export function auraLifeLastPress(
 export function auraSurelyUpEndMs(
   caster: Pick<ICombatUnit, "id" | "damageOut" | "healOut"> &
     Partial<Pick<ICombatUnit, "spec" | "info" | "spellCastEvents">>,
-  holder: Pick<ICombatUnit, "id" | "auraEvents">,
+  holder: Pick<ICombatUnit, "id" | "auraEvents"> &
+    Partial<Pick<ICombatUnit, "damageIn" | "missesIn">>,
   auraId: string,
   castSpellId: string,
   capMs: number,
@@ -258,7 +271,7 @@ export function auraSurelyUpEndMs(
   // a lost end: applied again with nothing closing the life before it —
   // unless it is the aura re-sent, as the interval builder reads one
   // (`resentAuraApplications`; codex 85-tk-L5-T308-1d #3)
-  const resent = resentAuraApplications(caster, own, auraId);
+  const resent = resentAuraApplications(caster, own, auraId, holder);
   if (
     rows.some(
       (a) => a.logLine.event === LogEvent.SPELL_AURA_APPLIED && !resent.has(a),
@@ -285,9 +298,15 @@ export function auraSurelyUpEndMs(
   let lastOwnMs = -Infinity;
   for (const a of own) {
     const t = a.logLine.timestamp;
-    if (t < lifeStartMs || pastUntil(a) || !renewing(a.logLine.event)) continue;
+    // …a re-statement of the life (`resent`) is the aura up at its row and
+    // renews nothing: the builder keeps its cap where it was (T193)
+    const restated =
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED && resent.has(a);
+    if (t < lifeStartMs || pastUntil(a)) continue;
+    if (!renewing(a.logLine.event) && !restated) continue;
     lastOwnMs = t;
     if (t > deadline + AURA_SURELY_UP_PAST_MS) surely = true;
+    if (restated) continue;
     const d = officialDurationS(auraId, caster as never, t);
     if (d !== null && t + d * 1000 > deadline) {
       deadline = t + d * 1000;

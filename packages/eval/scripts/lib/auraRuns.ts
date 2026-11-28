@@ -12,13 +12,11 @@
  */
 import { sourcePressedAuraNear } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
+  appliedRestatesRun,
   dropAuraRebroadcasts,
   supersededAuraBreaks,
-  TICKING_RESTATED_S,
-  tickingRestatement,
 } from "@gladlog/analysis/src/utils/auraIntervals";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
-import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { LogEvent } from "@gladlog/parser-compat";
 
 export interface IAuraRunRow {
@@ -117,34 +115,18 @@ export function builderNewApplication(
       return true;
     const d = buffFullDurationForCaster(spellId, src, anchorMs);
     const atMs = a.logLine.timestamp;
-    if (d === undefined || atMs <= anchorMs + d * 1000) return false;
-    // …unless the run was still ticking there: the builder keeps it one run
-    // (pipeline T193, codex 85-tk-L3-T193-1d #2: 54c07981 r5 read 41.4 s
-    // here against the builder's 60.7 s)
-    const holder = units[a.destUnitId ?? ""];
-    let lastTick: number | undefined;
-    for (const [rows, event] of [
-      [holder?.damageIn, LogEvent.SPELL_PERIODIC_DAMAGE],
-      [holder?.missesIn, LogEvent.SPELL_PERIODIC_MISSED],
-    ] as const)
-      for (const r of rows ?? []) {
-        const ts = r.logLine.timestamp;
-        if (
-          r.logLine.event === event &&
-          String(r.spellId) === spellId &&
-          r.srcUnitId === a.srcUnitId &&
-          ts > anchorMs &&
-          ts < atMs &&
-          ts > (lastTick ?? anchorMs)
-        )
-          lastTick = ts;
-      }
-    return !tickingRestatement(
-      lastTick,
-      anchorMs + d * 1000,
+    if (d === undefined) return false;
+    // …inside its length, or past it while the run still ticked: the run
+    // re-stated (pipeline T193, codex 85-tk-L3-T193-1d #2: 54c07981 r5 read
+    // 41.4 s here against the builder's 60.7 s) — the one predicate
+    return !appliedRestatesRun(
+      src?.spellCastEvents ?? [],
+      units[a.destUnitId ?? ""],
+      spellId,
+      a.srcUnitId,
       atMs,
-      () => !!holder && isResyncBatchAt(holder, atMs),
-      TICKING_RESTATED_S * 1000,
+      anchorMs,
+      d,
     );
   };
 }

@@ -761,6 +761,79 @@ export function tickingRestatement(
   return lastTickS > capS || inResyncBatch();
 }
 
+/** pipeline T193 × T308: the last periodic tick (a damage tick, or one a
+ * shield ate / an immunity refused) of `auraId` from `srcUnitId` on `holder`
+ * after `afterMs` and before `beforeMs` — the builder's `lastTickIn` over
+ * one unit's rows. Undefined with none. */
+export function lastPeriodicTickMs(
+  holder: Partial<Pick<ICombatUnit, "damageIn" | "missesIn">> | undefined,
+  auraId: string,
+  srcUnitId: string | undefined,
+  afterMs: number,
+  beforeMs: number,
+): number | undefined {
+  let last: number | undefined;
+  for (const [rows, event] of [
+    [holder?.damageIn, LogEvent.SPELL_PERIODIC_DAMAGE],
+    [holder?.missesIn, LogEvent.SPELL_PERIODIC_MISSED],
+  ] as const)
+    for (const r of rows ?? []) {
+      const ts = r.logLine.timestamp;
+      if (
+        r.logLine.event === event &&
+        String(r.spellId) === auraId &&
+        r.srcUnitId === srcUnitId &&
+        ts > afterMs &&
+        ts < beforeMs &&
+        ts > (last ?? afterMs)
+      )
+        last = ts;
+    }
+  return last;
+}
+
+/**
+ * pipeline T193 × T308 (codex 80-WSL-BW57-6 #3, BW57-7 #2): is an APPLIED of
+ * an OPEN run of `auraId` that run re-stated, not a new life — the
+ * builder's `rebroadcast` reading: inside the open run's official length
+ * `durationS` from its anchor `anchorMs` (its last real APPLIED / REFRESH /
+ * DOSE), or past it while the source's ticks carried the aura
+ * (`tickingRestatement`); never a row its source pressed
+ * (`sourcePressedAuraNear`). No length, no re-statement. One definition for
+ * every reader that pairs an aura's lives outside the builder:
+ * `resentAuraApplications` (the T308 evidence predicate and scan5/t308),
+ * the offensive-aura-up reader in cooldowns.ts, and the scans'
+ * `builderNewApplication`.
+ */
+export function appliedRestatesRun(
+  pressRows: Parameters<typeof sourcePressedAuraNear>[0],
+  holder:
+    | Partial<Pick<ICombatUnit, "id" | "auraEvents" | "damageIn" | "missesIn">>
+    | undefined,
+  auraId: string,
+  srcUnitId: string | undefined,
+  atMs: number,
+  anchorMs: number,
+  durationS: number | null | undefined,
+): boolean {
+  if (durationS === null || durationS === undefined) return false;
+  if (sourcePressedAuraNear(pressRows, auraId, atMs)) return false;
+  const capMs = anchorMs + durationS * 1000;
+  if (atMs <= capMs) return true;
+  return tickingRestatement(
+    lastPeriodicTickMs(holder, auraId, srcUnitId, anchorMs, atMs),
+    capMs,
+    atMs,
+    () =>
+      !!holder?.id &&
+      isResyncBatchAt(
+        { id: holder.id, auraEvents: holder.auraEvents ?? [] },
+        atMs,
+      ),
+    TICKING_RESTATED_S * 1000,
+  );
+}
+
 /** How close to an aura's start its cast is logged, either side. The same
  * pairing radius the external branch uses to tie a cast to its aura. */
 export const SAVE_CAST_AURA_PAIR_S = 1.5;

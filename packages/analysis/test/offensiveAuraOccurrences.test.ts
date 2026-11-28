@@ -10,6 +10,10 @@ import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 
 import { effectiveCooldownSeconds } from "../src/data/spellEffectData";
 import {
+  appliedRestatesRun,
+  officialDurationS,
+} from "../src/utils/auraIntervals";
+import {
   auraSurelyUpEndMs,
   auraSurelyUpPastMs,
   nextAuraPressMs,
@@ -1235,5 +1239,87 @@ describe("T308 (codex 80-PIPE-259): `untilLine` — the next life's millisecond 
   });
   it("without a line the whole millisecond counts, as before", () => {
     expect(read(unit([hit(22.7, 501)]))).toBe(s(22.7));
+  });
+});
+
+describe("T193 × T308 (codex 80-WSL-BW57-7 #2): a run re-stated past its length while it ticks is one life, no REMOVED", () => {
+  // Feral Frenzy's bleed 274838 from druid d on target t: applied 10 s,
+  // ticks to 18 s past its official end, re-stated 18.25 s, ticks at 21 s,
+  // never REMOVED
+  const BLEED = "274838";
+  const tick = (sec: number, i: number) => ({
+    srcUnitId: "d",
+    destUnitId: "t",
+    spellId: BLEED,
+    spellName: "Feral Frenzy",
+    logLine: {
+      event: LogEvent.SPELL_PERIODIC_DAMAGE,
+      timestamp: s(sec),
+      lineIndex: i,
+    },
+  });
+  const ticks = [12, 14, 16, 18, 21].map((t, i) => tick(t, 10 + i));
+  const rows = [
+    makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      BLEED,
+      s(10),
+      "d",
+      "t",
+      "DEBUFF",
+    ),
+    makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      BLEED,
+      s(18.25),
+      "d",
+      "t",
+      "DEBUFF",
+    ),
+  ];
+  const druid = makeUnit("d", {
+    name: "Feral",
+    spec: CombatUnitSpec.Druid_Feral,
+    spellCastEvents: [makeSpellCastEvent("274837", s(10), "d", "t", "t")],
+  });
+  (druid as any).damageOut = ticks;
+  const target = makeUnit("t", { name: "Target" });
+  (target as any).auraEvents = rows;
+  (target as any).damageIn = ticks;
+  const d = officialDurationS(BLEED, druid as any, s(10))!;
+
+  it("the bleed's official length ends before the 18 s tick", () => {
+    expect(d).not.toBeNull();
+    expect(10 + d).toBeLessThan(18);
+  });
+
+  it("appliedRestatesRun: the re-statement re-states the run (ticks carried it); no tick past the cap, a new life", () => {
+    expect(appliedRestatesRun([], target, BLEED, "d", s(18.25), s(10), d)).toBe(
+      true,
+    );
+    const bare = makeUnit("t", { name: "Target" });
+    (bare as any).damageIn = ticks.slice(0, 2);
+    expect(appliedRestatesRun([], bare, BLEED, "d", s(18.25), s(10), d)).toBe(
+      false,
+    );
+  });
+
+  it("resentAuraApplications reads the re-statement as resent once given the holder", () => {
+    expect(
+      resentAuraApplications(druid, rows as any, BLEED, target).has(
+        rows[1] as any,
+      ),
+    ).toBe(true);
+    expect(
+      resentAuraApplications(druid, rows as any, BLEED).has(rows[1] as any),
+    ).toBe(false);
+  });
+
+  it("auraSurelyUpEndMs: no lost end at the re-statement; the life runs to its last tick (21 s)", () => {
+    expect(
+      auraSurelyUpEndMs(druid, target, BLEED, "274837", s(10 + d), s(60), {
+        lifeStartMs: s(10),
+      }),
+    ).toBe(s(21));
   });
 });

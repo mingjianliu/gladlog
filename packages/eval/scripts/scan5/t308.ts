@@ -235,7 +235,7 @@ export function run(ctx: IRoundCtx): void {
     // life (`resentAuraApplications`) is none (codex 85-tk-L5-T308-1e #2,
     // c1dd6341: Avatar re-sent 2.7 s in, removed at its 20 s, read as lost)
     const auraRows = own.filter((r) => r.spellId === app.spellId);
-    const resent = resentAuraApplications(owner, auraRows, app.spellId);
+    const resent = resentAuraApplications(owner, auraRows, app.spellId, holder);
     // …nor the run re-stated past its length while it ticked (T193)
     const nextApplied = nextNewApplication(
       (ctx.legacy as any).units ?? {},
