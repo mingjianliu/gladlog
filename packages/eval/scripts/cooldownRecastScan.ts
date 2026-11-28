@@ -253,6 +253,9 @@ interface Agg {
   modelFloorExplained: number;
   /** presses judged against a cooldown an undated press started */
   modelUndatedAnchor: number;
+  /** single-charge recast gaps whose END is an undated press
+   * (`timedAtLatest`, an aura-only entry) — pipeline T339 */
+  modelUndatedEnd: number;
   modelRatios: number[];
   modelChargeRatios: number[];
   /** the model's presses of this spell, and those it reads as free by
@@ -389,6 +392,7 @@ for (const f of files) {
           modelImpossible: 0,
           modelFloorExplained: 0,
           modelUndatedAnchor: 0,
+          modelUndatedEnd: 0,
           modelRatios: [],
           modelChargeRatios: [],
           modelPresses: 0,
@@ -422,6 +426,8 @@ for (const f of files) {
           : undefined;
         const modelImpossibleAt: number[] = [];
         const modelUndatedAnchorAt: number[] = [];
+        // pipeline T339: a recast gap that ends on an undated press
+        const modelUndatedEndAt: number[] = [];
         // the opposite error (pipeline T266): a press the game refused as
         // "not ready" — no cast of the unit's in the 1.6 s before it, so no
         // global cooldown — at a time the model calls the spell ready
@@ -588,6 +594,8 @@ for (const f of files) {
           }
           if ((entry.charges ?? 1) <= 1)
             for (let i = 1; i < presses.length; i++) {
+              if (undated.has(presses[i]!))
+                modelUndatedEndAt.push(Math.round(presses[i]! * 1000) / 1000);
               // no ratio measured across an undated press: the pair's first
               // press, or one between them (a free press between hides it);
               // one cooldown's ratio reads its own press only, so an older
@@ -642,6 +650,7 @@ for (const f of files) {
         a.modelImpossible += modelImpossibleAt.length;
         a.modelFloorExplained += modelFloorExplained;
         a.modelUndatedAnchor += modelUndatedAnchorAt.length;
+        a.modelUndatedEnd += modelUndatedEndAt.length;
         a.modelRatios.push(...modelRatios);
         a.modelChargeRatios.push(...modelChargeRatios);
         const freeAt = freePressesBySource(entry);
@@ -684,6 +693,7 @@ for (const f of files) {
             impossibleAt,
             modelImpossibleAt,
             modelUndatedAnchorAt,
+            modelUndatedEndAt,
             rejectedOnCooldown,
             modelReadyAtRejected,
             freeAt,
@@ -757,6 +767,7 @@ console.log(
         (s, r) => s + r.modelUndatedAnchor,
         0,
       ),
+      totalModelUndatedEnd: rows.reduce((s, r) => s + r.modelUndatedEnd, 0),
       totalFree: rows.reduce(
         (s, r) => {
           for (const k of Object.keys(s) as FreeSource[]) s[k] += r.free[k];
