@@ -1281,101 +1281,140 @@ export function extractKillAttempts(
       ) =>
         top !== null &&
         (sums.takenByEnemy.get(top.unit.id) ?? 0) >= KW_BURST_MIN_DAMAGE;
-      const firstClearing = (
+      // the fallback's candidates: every enemy whose taken clears the floor,
+      // most sent first — inside the bracket first, then over bracket + slack
+      const clearingByMostSent = (
         sums: ReturnType<typeof damageOver>,
-      ): { unit: ICombatUnit; dmg: number } | null => {
-        let best: { unit: ICombatUnit; dmg: number } | null = null;
-        for (const [id, dmg] of sums.byEnemy) {
-          if ((sums.takenByEnemy.get(id) ?? 0) < KW_BURST_MIN_DAMAGE) continue;
-          const unit = enemies.find((e) => e.id === id);
-          if (unit && (!best || dmg > best.dmg)) best = { unit, dmg };
-        }
-        return best;
-      };
+      ): ICombatUnit[] =>
+        [...sums.byEnemy]
+          .filter(
+            ([id]) => (sums.takenByEnemy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE,
+          )
+          .sort((x, y) => y[1] - x[1])
+          .flatMap(([id]) => enemies.filter((e) => e.id === id));
       const insideTop = topOf(inside.byEnemy);
       const wholeTop = topOf(whole.byEnemy);
-      const pick = clears(inside, insideTop)
-        ? insideTop
+      const primary = clears(inside, insideTop)
+        ? insideTop!.unit
         : clears(whole, wholeTop)
-          ? wholeTop
-          : (firstClearing(inside) ?? firstClearing(whole));
-      const target: ICombatUnit | null = pick?.unit ?? null;
-      const most = pick ? (whole.takenByEnemy.get(pick.unit.id) ?? 0) : 0;
-      if (!target || most < KW_BURST_MIN_DAMAGE) continue;
-      // F17 (user ruling 2026-10-11): the bracket on a priest ends where its
-      // Spirit of Redemption form begins (and starts where a form it opened
-      // in ends) — the cluster's own reach is the team's, the stretch its
-      // target could be hit in is the target's. The sums, the floor, the
-      // kill credit and the attribution all read the cut span, as they read
-      // a span cut at the round's end; a cluster left under the floor is no
-      // attempt. Untouched when no form meets the span.
-      const formSpan = attemptSpanOutsideForm(
-        formsOf(target),
-        cl.from,
-        clusterTo,
-      );
-      if (!formSpan) continue;
-      const intoOf = anchorNameOf(
-        cl,
-        target,
-        creditEndMs(formSpan.toSeconds),
-        matchStartMs + formSpan.toSeconds * 1000,
-      );
-      // T104 (fact13 D12, 54251a4b-r0 1:57): the go on the target opens at
-      // the press the line names. A cluster opened by presses that went
-      // elsewhere (a Malevolence whose warlock hit another enemy) and named
-      // for a later press into the target (Volley, 18 s on) printed
-      // `[1:57–2:30] … Volley burst`: a Volley opener at 1:57 the log does
-      // not have. The bracket starts at the anchor's press; the sums, floor
-      // and kill credit read that span.
-      // The re-cut span stands only while it is still a go on this target:
-      // the target is the team's most-hit enemy inside it and the burst
-      // floor holds there. A target nominated by damage the re-cut drops
-      // keeps the cluster's span (codex 85-tk-L-T104-1 #1: 1M on e1 before
-      // the Recklessness, then 300k of its go on e2 — the re-cut read 14 %
-      // focus on e1, or fell under the floor and dropped the attempt).
-      const recut =
-        intoOf.cast > formSpan.fromSeconds
-          ? attemptSpanOutsideForm(formsOf(target), intoOf.cast, clusterTo)
+          ? wholeTop!.unit
           : null;
-      const recutHolds = (() => {
-        if (!recut) return false;
-        const fromMs = matchStartMs + recut.fromSeconds * 1000;
-        // a target tied for the most stays the most-hit one, whatever the
-        // order the team's rows were summed in (codex 85-tk-L-T104-1b)
-        const inRecut = damageOver(
-          fromMs,
-          matchStartMs + recut.toSeconds * 1000,
-        ).byEnemy;
-        const onTarget = inRecut.get(target.id) ?? 0;
-        return (
-          onTarget > 0 &&
-          [...inRecut.values()].every((v) => v <= onTarget) &&
-          (damageOver(fromMs, creditEndMs(recut.toSeconds)).takenByEnemy.get(
-            target.id,
-          ) ?? 0) >= KW_BURST_MIN_DAMAGE
+      /** The attempt's span and sums on `target`, or null where it is no
+       * attempt (a Spirit of Redemption form leaves no span, or the floor
+       * fails over the span). `fallback`: a target that is not the team's
+       * sent leader — its re-cut is compared only with the enemies that
+       * clear the floor there (B263 assembly review 85-tk-L1-T283-b263 #1:
+       * a leader held up by a deferral shield rejected the re-cut and the
+       * attempt opened at a press that went elsewhere). */
+      const planOn = (target: ICombatUnit, fallback: boolean) => {
+        // F17 (user ruling 2026-10-11): the bracket on a priest ends where its
+        // Spirit of Redemption form begins (and starts where a form it opened
+        // in ends) — the cluster's own reach is the team's, the stretch its
+        // target could be hit in is the target's. The sums, the floor, the
+        // kill credit and the attribution all read the cut span, as they read
+        // a span cut at the round's end; a cluster left under the floor is no
+        // attempt. Untouched when no form meets the span.
+        const formSpan = attemptSpanOutsideForm(
+          formsOf(target),
+          cl.from,
+          clusterTo,
         );
-      })();
-      // T166 (GH #221 group 1): where the re-cut does not hold the bracket
-      // keeps the cluster's span, and a line named for the later press read
-      // `[1:12–…] Avatar burst` over an Avatar pressed at 1:25. The bracket
-      // that opens with the cluster is named for the press that opened it,
-      // in the form a cluster with no press into the target already has
-      // (`X burst` / `X (cast into Y) burst`).
-      const anchorOf =
-        recut && !recutHolds ? openerNameOf(cl, formSpan.fromSeconds) : intoOf;
-      const span = recutHolds ? recut! : formSpan;
+        if (!formSpan) return null;
+        const intoOf = anchorNameOf(
+          cl,
+          target,
+          creditEndMs(formSpan.toSeconds),
+          matchStartMs + formSpan.toSeconds * 1000,
+        );
+        // T104 (fact13 D12, 54251a4b-r0 1:57): the go on the target opens at
+        // the press the line names. A cluster opened by presses that went
+        // elsewhere (a Malevolence whose warlock hit another enemy) and named
+        // for a later press into the target (Volley, 18 s on) printed
+        // `[1:57–2:30] … Volley burst`: a Volley opener at 1:57 the log does
+        // not have. The bracket starts at the anchor's press; the sums, floor
+        // and kill credit read that span.
+        // The re-cut span stands only while it is still a go on this target:
+        // the target is the team's most-hit enemy inside it and the burst
+        // floor holds there. A target nominated by damage the re-cut drops
+        // keeps the cluster's span (codex 85-tk-L-T104-1 #1: 1M on e1 before
+        // the Recklessness, then 300k of its go on e2 — the re-cut read 14 %
+        // focus on e1, or fell under the floor and dropped the attempt).
+        const recut =
+          intoOf.cast > formSpan.fromSeconds
+            ? attemptSpanOutsideForm(formsOf(target), intoOf.cast, clusterTo)
+            : null;
+        const recutHolds = (() => {
+          if (!recut) return false;
+          const fromMs = matchStartMs + recut.fromSeconds * 1000;
+          // a target tied for the most stays the most-hit one, whatever the
+          // order the team's rows were summed in (codex 85-tk-L-T104-1b)
+          const inRecut = damageOver(
+            fromMs,
+            matchStartMs + recut.toSeconds * 1000,
+          ).byEnemy;
+          const credited = damageOver(fromMs, creditEndMs(recut.toSeconds));
+          const onTarget = inRecut.get(target.id) ?? 0;
+          return (
+            onTarget > 0 &&
+            [...inRecut].every(
+              ([id, v]) =>
+                v <= onTarget ||
+                (fallback &&
+                  (credited.takenByEnemy.get(id) ?? 0) < KW_BURST_MIN_DAMAGE),
+            ) &&
+            (credited.takenByEnemy.get(target.id) ?? 0) >= KW_BURST_MIN_DAMAGE
+          );
+        })();
+        // T166 (GH #221 group 1): where the re-cut does not hold the bracket
+        // keeps the cluster's span, and a line named for the later press read
+        // `[1:12–…] Avatar burst` over an Avatar pressed at 1:25. The bracket
+        // that opens with the cluster is named for the press that opened it,
+        // in the form a cluster with no press into the target already has
+        // (`X burst` / `X (cast into Y) burst`).
+        const anchorOf =
+          recut && !recutHolds
+            ? openerNameOf(cl, formSpan.fromSeconds)
+            : intoOf;
+        const span = recutHolds ? recut! : formSpan;
+        const spanFromMs = matchStartMs + span.fromSeconds * 1000;
+        const spanToMs = creditEndMs(span.toSeconds);
+        const sums =
+          span.fromSeconds === cl.from && span.toSeconds === clusterTo
+            ? whole
+            : damageOver(spanFromMs, spanToMs);
+        const teamDamageToTarget = sums.takenByEnemy.get(target.id) ?? 0;
+        if (teamDamageToTarget < KW_BURST_MIN_DAMAGE) return null;
+        return {
+          target,
+          anchorOf,
+          span,
+          spanFromMs,
+          spanToMs,
+          sums,
+          teamDamageToTarget,
+        };
+      };
+      // The leader that clears the floor stands or falls alone, as before
+      // T283. Without one, the fallback's candidates are tried in order, and
+      // one that fails over its own span (a form cut, the floor) passes the
+      // cluster to the next (85-tk-L1-T283-b263 #2: a priest's form cut its
+      // hit out of the span, and the enemy that took 31k lost the attempt).
+      let plan: ReturnType<typeof planOn> = null;
+      if (primary) plan = planOn(primary, false);
+      else
+        for (const c of [
+          ...clearingByMostSent(inside),
+          ...clearingByMostSent(whole),
+        ]) {
+          plan = planOn(c, true);
+          if (plan) break;
+        }
+      if (!plan) continue;
+      const { target, anchorOf, span, spanFromMs, spanToMs, sums } = plan;
       const { fromSeconds, toSeconds } = span;
-      const spanFromMs = matchStartMs + fromSeconds * 1000;
-      const spanToMs = creditEndMs(toSeconds);
-      const sums =
-        fromSeconds === cl.from && toSeconds === clusterTo
-          ? whole
-          : damageOver(spanFromMs, spanToMs);
-      const teamDamageToTarget = sums.takenByEnemy.get(target.id) ?? 0;
+      const { teamDamageToTarget } = plan;
       const teamSentToTarget = sums.byEnemy.get(target.id) ?? 0;
       const teamDamageTotal = sums.total;
-      if (teamDamageToTarget < KW_BURST_MIN_DAMAGE) continue;
       const covered = attempts.some(
         (a) =>
           a.targetUnitId === target!.id &&

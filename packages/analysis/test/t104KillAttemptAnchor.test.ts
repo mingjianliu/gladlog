@@ -373,3 +373,78 @@ describe("T283 review 1b #2 — the pick's floor is what the target took", () =>
     expect(out.map((a: any) => a.targetName)).toEqual(["e2"]);
   });
 });
+
+describe("B263 review (85-tk-L1-T283-b263) — the fallback pick when no sent leader clears the floor", () => {
+  const held = (destUnitId: string, atS: number, amount: number): any => ({
+    spellId: "357170",
+    spellName: "Time Dilation",
+    destUnitId,
+    effectiveAmount: amount,
+    logLine: {
+      event: LogEvent.SPELL_ABSORBED,
+      timestamp: ms(atS),
+      parameters: [],
+    },
+  });
+  it("#1 the re-cut of a fallback pick is weighed only against enemies that clear the floor", () => {
+    // Malevolence at 20 s hits only e1; from the Recklessness at 30 s e1 is
+    // sent 40k and takes 20k (Time Dilation holds the rest), e2 takes 35k.
+    // e2 is the pick; e1 leads the re-cut on sent damage but clears no
+    // floor, so the go on e2 opens at 30 s, not at the Malevolence
+    const lock = unit("f1", {
+      spec: "267",
+      spellCastEvents: [press(MALEVOLENCE, "Malevolence", 20)],
+      auraEvents: [applied(MALEVOLENCE, "f1", 20)],
+      damageOut: [dmg("e1", 21, 5_000, MALEVOLENCE)],
+    });
+    const war = unit("f3", {
+      spellCastEvents: [press(RECK, "Recklessness", 30)],
+      auraEvents: [applied(RECK, "f3", 30)],
+      damageOut: [
+        dmg("e2", 33, 35_000),
+        dmg("e1", 35, 20_000),
+        held("e1", 36, 20_000),
+      ],
+    });
+    const out = run(
+      [lock, war],
+      [unit("e1", { reaction: 2 }), unit("e2", { reaction: 2 })],
+    );
+    expect(out.map((a: any) => [a.targetName, a.fromSeconds])).toEqual([
+      ["e2", 30],
+    ]);
+  });
+
+  it("#2 a fallback candidate a Spirit of Redemption form cuts under the floor passes the attempt to the next", () => {
+    // e1 sent 45k, took 22.5k; e3 takes 31k at 31.5 s; priest e2 takes 38k
+    // at 39.5 s after its form of 32–38 s — the form cuts e2's span at 32 s
+    // and its hit falls outside it: the attempt goes to e3
+    const form = (event: LogEvent, atS: number): any => ({
+      ...applied(SPIRIT_FORM, "e2", atS),
+      logLine: { event, timestamp: ms(atS), parameters: [] },
+    });
+    const war = unit("f3", {
+      spellCastEvents: [press(RECK, "Recklessness", 30)],
+      auraEvents: [applied(RECK, "f3", 30)],
+      damageOut: [
+        dmg("e3", 31.5, 31_000),
+        dmg("e1", 35, 22_500),
+        held("e1", 36, 22_500),
+        dmg("e2", 39.5, 38_000),
+      ],
+    });
+    const priest = unit("e2", {
+      reaction: 2,
+      spec: "257",
+      auraEvents: [
+        form(LogEvent.SPELL_AURA_APPLIED, 32),
+        form(LogEvent.SPELL_AURA_REMOVED, 38),
+      ],
+    });
+    const out = run(
+      [war],
+      [unit("e1", { reaction: 2 }), priest, unit("e3", { reaction: 2 })],
+    );
+    expect(out.map((a: any) => a.targetName)).toEqual(["e3"]);
+  });
+});
