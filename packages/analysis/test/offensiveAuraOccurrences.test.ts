@@ -204,14 +204,15 @@ describe("Havoc Metamorphosis 162264", () => {
     ]);
   });
 
-  it("a Demonic form with no logged removal ends at Demonic's own 5 s, never at a cast's duration", () => {
+  it("a Demonic form with no logged removal ends Demonic's 5 s past the beam's channel (T337), never at a cast's duration", () => {
     const u = havoc(
       [cast("198013", 60)],
       [aura(LogEvent.SPELL_AURA_APPLIED, "162264", 60)],
     );
     const [o] = auraOffensiveOccurrences(u, COMBAT).occurrences;
     expect(o!.endObserved).toBe(false);
-    expect(o!.endMs).toBe(s(60 + DEMONIC_FORM_SECONDS));
+    // no channel row in the log: Eye Beam's own 2 s (DB2)
+    expect(o!.endMs).toBe(s(60 + DEMONIC_FORM_SECONDS + 2));
   });
 
   it("auras outside the round are not evidence (round-bounded stream)", () => {
@@ -258,8 +259,18 @@ describe("codex review 2026-09-26 — the four reproduced failures", () => {
       [aura(LogEvent.SPELL_AURA_APPLIED, "162264", 30)],
     );
     const [o] = auraOffensiveOccurrences(u, COMBAT).occurrences;
-    expect(o!.endMs).toBeGreaterThan(s(50));
+    // the press's own 20 s (T337: DB2's, the hand 24 s gone)…
+    expect(o!.endMs).toBe(s(50));
     expect(o!.endObserved).toBe(false);
+    // …and an Eye Beam inside it adds Demonic's 5 s past its channel
+    const [b] = auraOffensiveOccurrences(
+      havoc(
+        [cast("200166", 30.6), cast("198013", 40)],
+        [aura(LogEvent.SPELL_AURA_APPLIED, "162264", 30)],
+      ),
+      COMBAT,
+    ).occurrences;
+    expect(b!.endMs).toBe(s(57));
   });
 
   it("4: a logged 191427 button and its aura are ONE occurrence", () => {

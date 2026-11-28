@@ -15,6 +15,12 @@ import {
   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
 } from "@gladlog/analysis/src/data/talentDurationTooltips";
+import {
+  DEMON_FORM_AURA_ID,
+  DEMONIC_TALENT_ID,
+  METAMORPHOSIS_ID,
+  SHATTERED_DESTINY_TALENT_ID,
+} from "@gladlog/analysis/src/utils/demonForm";
 
 /** The product tables that price a talent's effect on an aura's duration. */
 export function durationPairCarriedBy(
@@ -34,6 +40,13 @@ export function durationPairCarriedBy(
     )
   )
     return "tooltip";
+  // T337: a Havoc demon form's length is `demonFormSeconds` — Demonic's
+  // 5 s per Eye Beam priced, Shattered Destiny's holder read as a floor
+  if (
+    (target === DEMON_FORM_AURA_ID || target === METAMORPHOSIS_ID) &&
+    (talent === DEMONIC_TALENT_ID || talent === SHATTERED_DESTINY_TALENT_ID)
+  )
+    return "per-event";
   const perEvent = TOOLTIP_PER_EVENT_DURATIONS[target];
   if (
     perEvent?.talentSpellId === talent ||

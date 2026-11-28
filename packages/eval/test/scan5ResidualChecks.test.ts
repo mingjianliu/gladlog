@@ -2046,7 +2046,8 @@ describe("offensiveTagWrong", () => {
   });
   // the product's window, not a copy of it (codex 85-tk-D-T30-1 / -1b): a
   // Metamorphosis form with no press runs Demonic's 5 s; one pressed into it
-  // at 20 s is the press's occurrence, 20 s to 44 s
+  // at 20 s is the press's occurrence, 20 s to 40 s (T337: the press's
+  // own 20 s)
   const meta = (at: string, pressMs?: number) =>
     of(
       scan(
@@ -2075,8 +2076,8 @@ describe("offensiveTagWrong", () => {
       "offensiveTagWrong",
     );
   it("a Metamorphosis form is up while the product's occurrence is (codex 85-tk-D-T30-1 / -1b)", () => {
-    expect(meta("0:40", 20_000)).toHaveLength(1);
-    expect(meta("0:45", 20_000)).toEqual([]);
+    expect(meta("0:36", 20_000)).toHaveLength(1);
+    expect(meta("0:41", 20_000)).toEqual([]);
   });
   // user ruling 2026-11-09 (pipeline T30): the tag reads spent cooldowns
   // only, and a Demonic form (no press) spends none — inside its 5 s too

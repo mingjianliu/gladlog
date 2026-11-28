@@ -63,9 +63,10 @@ describe("a pressed Metamorphosis with no logged end (T212)", () => {
     expect(o.officialEndMs).toBe(s(due));
   });
 
-  it("an Eye Beam while the form is up holds it Demonic's 5 s; one after it ended does not", () => {
+  it("an Eye Beam while the form is up adds Demonic's 5 s past its channel (T337); one after it ended does not", () => {
     const held = pressOf(havoc([...press, cast("198013", due - 1)], up), 170);
-    expect(held.endMs).toBe(s(due - 1 + DEMONIC_FORM_SECONDS));
+    // no channel row in the fixture: Eye Beam's own 2 s (DB2)
+    expect(held.endMs).toBe(s(due + DEMONIC_FORM_SECONDS + 2));
     const late = pressOf(havoc([...press, cast("198013", due + 3)], up), 170);
     expect(late.endMs).toBe(s(due));
   });

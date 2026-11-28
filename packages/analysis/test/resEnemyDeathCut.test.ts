@@ -396,7 +396,9 @@ describe("[RES] enemy: time left of an effect its holder's death cut short (GH #
       ...(tl.players[0]!.offensiveFacts ?? []),
     ].find((c) => c.spellId === "162264")!;
     expect(form.buffEndSeconds).toBeCloseTo(13, 3);
-    expect(form.deathCutOfficialEndSeconds).toBeCloseTo(15, 3);
+    // Demonic's 5 s past the beam's channel (T337; no channel row in the
+    // fixture: Eye Beam's own 2 s)
+    expect(form.deathCutOfficialEndSeconds).toBeCloseTo(17, 3);
   });
 
   it("codex 20-G167-06 #3: a natural expiry at the aura's own end beside a Shuffle round's death is no cut (the press logged after its aura)", () => {

@@ -138,6 +138,10 @@ import {
   IMMUNITY_SPELLS,
 } from "../utils/deathOutcomeAnalysis";
 import {
+  DEMON_FORM_BEAM_IDS,
+  SHATTERED_DESTINY_TALENT_ID,
+} from "../utils/demonForm";
+import {
   BACKLASH_CC_SPELL_IDS,
   CLEANSE_SPELLS_BY_TYPE,
   COMP_DEPENDENT_PURGE_TARGETS,
@@ -1526,6 +1530,15 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // for a unit that may hold it
   t("DEMONIC_TALENT_ID", "utils/offensiveAuraOccurrences.ts", "talent", () => [
     DEMONIC_TALENT_ID,
+  ]),
+  // T337: what gives a Havoc demon form its length (`demonFormSeconds`) —
+  // Eye Beam and what it becomes in the form (Abyssal Gaze), and the talent
+  // whose holder's form has no fixed end
+  t("DEMON_FORM_BEAM_IDS", "utils/demonForm.ts", "cast", () => [
+    ...DEMON_FORM_BEAM_IDS,
+  ]),
+  t("SHATTERED_DESTINY_TALENT_ID", "utils/demonForm.ts", "talent", () => [
+    SHATTERED_DESTINY_TALENT_ID,
   ]),
   // CC full-duration predicate (GH #44 tail, 2026-09-02): the corpus-vs-DB2
   // duration corrections and the one aura that lengthens CC in arena. Both are

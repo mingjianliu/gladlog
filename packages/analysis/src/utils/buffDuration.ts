@@ -24,6 +24,12 @@ import {
 import { dropAuraRebroadcasts } from "./auraRebroadcast";
 import { pressLandedOn } from "./castMissRows";
 import { castParamBaseSeconds, type CastParamCaster } from "./castParam";
+import {
+  demonFormHasNoFixedEnd,
+  demonFormSeconds,
+  isDemonFormSpell,
+  METAMORPHOSIS_PRESS_SECONDS,
+} from "./demonForm";
 import { talentModifierOwnershipOf, talentRankOf } from "./talentOwnership";
 
 /**
@@ -144,11 +150,16 @@ export const TIMEWALKER_LENGTHENED_IDS: ReadonlySet<string> = new Set([
  * do not hold the aura's logged life to it. */
 export function buffDurationIsFloorForCaster(
   spellId: string,
-  caster: Pick<ICombatUnit, "spec"> | undefined,
+  caster:
+    | (Pick<ICombatUnit, "spec"> & Partial<Pick<ICombatUnit, "info">>)
+    | undefined,
 ): boolean {
   return (
-    caster?.spec === CombatUnitSpec.Evoker_Augmentation &&
-    TIMEWALKER_LENGTHENED_IDS.has(spellId)
+    (caster?.spec === CombatUnitSpec.Evoker_Augmentation &&
+      TIMEWALKER_LENGTHENED_IDS.has(spellId)) ||
+    // T337: Shattered Destiny lengthens a demon form by Fury spent, which
+    // the log does not write
+    (isDemonFormSpell(spellId, caster) && demonFormHasNoFixedEnd(caster))
   );
 }
 
@@ -304,6 +315,16 @@ function talentedDuration(
   paramAtMs?: number,
 ): number | undefined {
   if (NO_FIXED_DURATION_IDS.has(spellId)) return undefined;
+  // T337: a Havoc demon form runs what its presses and Eye Beams gave it
+  // (`demonFormSeconds`); with no application, one press's 20 s
+  if (caster && isDemonFormSpell(spellId, caster)) {
+    if (atMs === undefined) return METAMORPHOSIS_PRESS_SECONDS;
+    const form = demonFormSeconds(caster, atMs);
+    if (!(form.seconds > 0)) return METAMORPHOSIS_PRESS_SECONDS;
+    // a reader can ask at the press's landing row, logged after the form
+    // went up: what is left of it from there
+    return Math.max(0, form.seconds - Math.max(0, atMs - form.startMs) / 1000);
+  }
   const noCasterValue =
     SPELL_DURATION_OVERRIDES[spellId] ??
     summonedEffectSeconds(spellId) ??

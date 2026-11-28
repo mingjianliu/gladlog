@@ -28,6 +28,15 @@ import {
   isEnemyCdWindowSpell,
   offensiveCdOfAura,
 } from "./cooldowns";
+import {
+  DEMON_FORM_BEAM_IDS,
+  demonFormSeconds,
+  DEMONIC_FORM_SECONDS,
+  DEMONIC_TALENT_ID,
+  EYE_BEAM_ID,
+  METAMORPHOSIS_LANDING_ID,
+  PRESS_LANDING_LAG_S,
+} from "./demonForm";
 import { relistedRunAt } from "./hiddenPress";
 import { logInstantOf } from "./logEra";
 import { isResyncBatchAt } from "./resyncBatch";
@@ -233,7 +242,6 @@ function genericCdOfAura(
 /** Cast ids read as evidence (registered with the table above). */
 /** The leap landing: how a Metamorphosis press shows up, logged after the
  * form went up — the one cast row `metamorphosisPressActivationMs` dates. */
-export const METAMORPHOSIS_LANDING_ID = "200166";
 export const METAMORPHOSIS_PRESS_CAST_IDS: ReadonlySet<string> = new Set([
   // the button — no SUCCESS row of it on the 605 files (2026-11-08), kept
   // for safety; a logged one is its own press instant on both sides (the
@@ -241,7 +249,6 @@ export const METAMORPHOSIS_PRESS_CAST_IDS: ReadonlySet<string> = new Set([
   "191427",
   METAMORPHOSIS_LANDING_ID,
 ]);
-export const EYE_BEAM_ID = "198013";
 /** Annihilation and Death Sweep — what Chaos Strike and Blade Dance become
  * in demon form and only there (162264's own aura text: "Chaos Strike and
  * Blade Dance upgraded to Annihilation and Death Sweep"): a logged cast of
@@ -253,17 +260,18 @@ export const METAMORPHOSIS_FORM_CAST_IDS: ReadonlySet<string> = new Set([
 export const DOOM_WINDS_PRESS_ID = "384352";
 export const ASCENDANCE_ENH_ID = "114051";
 
-/** Demonic's official duration (213410: dummy aura, 5000 ms) — the inferred
- * end of a Demonic form whose removal was never logged. */
-export const DEMONIC_FORM_SECONDS = 5;
 /** A Metamorphosis press is logged by its landing 0.3–1 s after the aura
  * goes up (258 of 266 in 605 files; 3 at 1–3 s). A press later than this
  * after the interval start is a press INTO a form Demonic already opened:
  * the interval is split there, and the press occurrence starts at the press
  * (agy review: never anchor a later commitment at the earlier start). */
-export const PRESS_LANDING_LAG_S = 1.5;
-/** Demonic (213410): the talent that makes Eye Beam open a demon form. */
-export const DEMONIC_TALENT_ID = "213410";
+export { PRESS_LANDING_LAG_S };
+export {
+  DEMONIC_FORM_SECONDS,
+  DEMONIC_TALENT_ID,
+  EYE_BEAM_ID,
+  METAMORPHOSIS_LANDING_ID,
+};
 /**
  * When a Metamorphosis press went up: the press's OWN 162264 row — an
  * APPLIED (the press opened the form) or a REFRESH (a press into a form
@@ -557,6 +565,8 @@ export function auraOffensiveOccurrences(
   );
   const pressIsLanding = (ms: number) => landings.has(ms);
   const eyeBeams = castTimes(unit, new Set([EYE_BEAM_ID]));
+  /** …and what Eye Beam becomes in the form (Abyssal Gaze) */
+  const formBeams = castTimes(unit, DEMON_FORM_BEAM_IDS);
   const formCasts = castTimes(unit, METAMORPHOSIS_FORM_CAST_IDS);
   const doomWindsPresses = castTimes(unit, new Set([DOOM_WINDS_PRESS_ID]));
   const ascendances = castTimes(unit, new Set([ASCENDANCE_ENH_ID]));
@@ -840,12 +850,15 @@ export function auraOffensiveOccurrences(
           EYE_BEAM_AFTER_S * 1000,
         );
         const role = OFFENSIVE_AURA_FLAGS.demonic;
-        // inferred end: Demonic's own 5 s from the LATEST evidence the form
-        // was up (an APPLIED / REFRESH inside the segment), never from the
-        // first application alone (codex review: a REFRESH at 16 s after an
-        // application at 10 s proves the form at 16 s)
-        const demonicEnd =
-          lastEvidenceMs("162264", fromMs, toMs) + DEMONIC_FORM_SECONDS * 1000;
+        // inferred end: what the form's Eye Beam gave it — Demonic's 5 s
+        // past the beam's channel (`demonFormSeconds`, T337) — and never
+        // before Demonic's own 5 s from the LATEST evidence the form was up
+        // (an APPLIED / REFRESH inside the segment; codex review: a REFRESH
+        // at 16 s after an application at 10 s proves the form at 16 s)
+        const demonicEnd = Math.max(
+          fromMs + demonFormSeconds(unit, fromMs).seconds * 1000,
+          lastEvidenceMs("162264", fromMs, toMs) + DEMONIC_FORM_SECONDS * 1000,
+        );
         const end = toObserved ? toMs : Math.min(toMs, demonicEnd);
         result.occurrences.push({
           spellId: "162264",
@@ -891,17 +904,19 @@ export function auraOffensiveOccurrences(
           .filter((o) => o.spellId === "162264" && o.fromS > iv.fromS)
           .map((o) => bounds.startTime + o.fromS * 1000)
           .sort((a, b) => a - b)[0] ?? bounds.endTime;
-      const metaFull = buffFullDurationForCaster("191427", unit);
+      // T337: the form's own length — the press's 20 s, each Eye Beam's
+      // 5 s past its channel, what a form it took over had left — from its
+      // own APPLIED (`demonFormSeconds`); a floor for a Shattered Destiny
+      // holder, whose form says nothing of an official end
+      const form = demonFormSeconds(unit, splitAt);
+      const formEndMs =
+        form.pressed && form.seconds > 0
+          ? form.startMs + form.seconds * 1000
+          : splitAt + (buffFullDurationForCaster("191427", unit) ?? 0) * 1000;
+      const metaFull = (formEndMs - splitAt) / 1000;
       let pressEnd = endObserved
         ? endMs
-        : Math.max(
-            endMs,
-            Math.min(
-              nextStartMs,
-              bounds.endTime,
-              splitAt + (metaFull ?? 0) * 1000,
-            ),
-          );
+        : Math.max(endMs, Math.min(nextStartMs, bounds.endTime, formEndMs));
       // T212 (round-14 D33): with no end in the log the nominal length is
       // only where the form was DUE to end. Later evidence of the form moves
       // the end out, never past the next application or the round: a cast
@@ -914,7 +929,7 @@ export function auraOffensiveOccurrences(
         const limit = Math.min(nextStartMs, bounds.endTime);
         const evidence = [
           ...formCasts.map((t) => ({ t, eyeBeam: false })),
-          ...eyeBeams.map((t) => ({ t, eyeBeam: true })),
+          ...formBeams.map((t) => ({ t, eyeBeam: true })),
         ]
           .filter((e) => e.t > splitAt && e.t <= limit)
           .sort((a, b) => a.t - b.t);
@@ -951,9 +966,7 @@ export function auraOffensiveOccurrences(
         dangerWeight: metaWeight,
         burstRole: "burst",
         provenance: "press-inferred",
-        ...(metaFull !== undefined
-          ? { officialEndMs: splitAt + metaFull * 1000 }
-          : {}),
+        officialEndMs: splitAt + metaFull * 1000,
       });
       continue;
     }
