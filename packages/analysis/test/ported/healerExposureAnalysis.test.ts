@@ -1074,6 +1074,29 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     ).toEqual(['Hammer of Justice']);
   });
 
+  it('codex T305-1j #1, 2c207b38 r1 2:32.500: a Mind Control removal that is the first controlled row ends the charm', () => {
+    const row = (e: LogEvent, id: string, ms: number, flags: number) => ({
+      ...makeAuraEvent(e, id, MATCH_START + ms, 'e', 'Player-h'),
+      destUnitFlags: flags,
+    });
+    const run = (rows: any[]) => setup('5211', 'Mighty Bash', { auraEvents: rows }, 'Player-h')();
+    const free = row(LogEvent.SPELL_AURA_APPLIED, '1', 8_000, 0x511);
+    expect(run([row(LogEvent.SPELL_AURA_REMOVED, '605', 4_000, 0x1148), free])).toEqual(['Mighty Bash']);
+    expect(run([row(LogEvent.SPELL_AURA_REMOVED, '774', 4_000, 0x1148), free])).toEqual([]);
+  });
+
+  it('codex T305-1j #2, 374b434a r1 0:13.728 / 310e5c6d r4 0:07.485: a hide removed in the window ms is over', () => {
+    const rows = (id: string, removeMs: number) => [
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, MATCH_START + 1_000, 'h', 'h', 'BUFF'),
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, id, MATCH_START + removeMs, 'h', 'h', 'BUFF'),
+    ];
+    for (const id of ['414664', '5215']) {
+      // Mass Invisibility (the interval path), Prowl (the stealth run)
+      expect(setup('853', 'Hammer of Justice', { auraEvents: rows(id, 6_001) })()).toEqual([]);
+      expect(setup('853', 'Hammer of Justice', { auraEvents: rows(id, 6_000) })()).toEqual(['Hammer of Justice']);
+    }
+  });
+
   it('codex T305-1i #4, 50b433c2 r5 0:49.601: a Cyclone removed in the window ms no longer shields', () => {
     const cyc = setup('853', 'Hammer of Justice', {
       auraEvents: [

@@ -127,7 +127,9 @@ export function charmedStrictlyAt(unit: ICombatUnit, ms: number): boolean {
         (a) =>
           a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
           a.destUnitId === unit.id &&
-          a.timestamp > sp.from &&
+          // …the span's first controlled row itself (codex -1j #1, 2c207b38
+          // r1: Mind Control's REMOVED at 2:32.470 was the first)
+          a.timestamp >= sp.from &&
           a.timestamp <= sp.to &&
           !!a.spellId &&
           ccMechanicOf(a.spellId) === CHARMED_MECHANIC,

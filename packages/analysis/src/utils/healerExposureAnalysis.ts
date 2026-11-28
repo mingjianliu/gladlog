@@ -474,8 +474,12 @@ export function healerTargetabilityAt(
     );
     if (immune)
       return { kind: "untargetable", spellId: immune.spellId, atMs: ms };
+    // …and a hide, like a Cyclone, only while still up at the window's ms:
+    // one removed in it is over (codex -1j #2, 374b434a r1 0:13.728: Mass
+    // Invisibility removed in that ms, Intimidation dropped)
     const unseen = up.find(
       (iv) =>
+        sMs < untargetableEndS(healer, iv, combat.startTime, all) &&
         (s - iv.fromS) * 1000 >= HIDE_SETTLE_MS &&
         !hideRevealedBefore(
           healer,
@@ -486,8 +490,12 @@ export function healerTargetabilityAt(
     );
     if (unseen) return { kind: "stealthed", spellId: unseen.spellId, atMs: ms };
   }
+  // (the same for a stealth run: 310e5c6d r4 0:07.485, Prowl removed in
+  // the window's ms, Mortal Coil dropped — codex -1j #2)
   const hidden = stealthedSinceAt(healer, at, all, HIDE_SETTLE_MS);
-  return hidden && !hideRevealedBefore(healer, hidden.fromMs, ms, all)
+  return hidden &&
+    stealthedSinceAt(healer, ms, all) !== undefined &&
+    !hideRevealedBefore(healer, hidden.fromMs, ms, all)
     ? { kind: "stealthed", spellId: hidden.spellId, atMs: ms }
     : undefined;
 }
