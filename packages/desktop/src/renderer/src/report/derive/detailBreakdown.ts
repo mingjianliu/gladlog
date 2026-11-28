@@ -1,7 +1,7 @@
 import { decodeHpTail } from "@gladlog/parser";
 
 import { type Language, translate } from "../../../../shared/i18n";
-import { petsOf } from "./flowSeries";
+import { isAbsorbCredit, petsOf } from "./flowSeries";
 import { spellLabel } from "./spellLabel";
 import { shortUnitName } from "./teamSide";
 import { eventInRange, type TimeRange } from "./timeRange";
@@ -174,6 +174,7 @@ export function deriveDetailBreakdown(
       }
       if (mode === "healing") {
         for (const e of (unit.absorbsOut ?? []).filter(inR)) {
+          if (!isAbsorbCredit(e)) continue;
           const key = `ab:${prefix}${e.spellId}`;
           const a = acc(map, key, {
             label: `${prefix}${spellLabel(e.spellId, e.spellName, lang) || translate(lang, "report.spell.absorb")}`,

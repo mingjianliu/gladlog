@@ -1,3 +1,4 @@
+import { isDeferralAbsorb } from "@gladlog/analysis";
 import { buildAbsorbsByVictim } from "@gladlog/parser-compat";
 
 import {
@@ -76,6 +77,23 @@ export const METRIC_BASES: Record<FlowMetric, FlowBasis[]> = {
  * panel. Every read goes through here. */
 const arr = <T>(v: T[] | undefined): T[] => v ?? [];
 
+/**
+ * Whether an absorb row counts as an absorb — given out (治疗) or received
+ * (受疗). A deferral shield's row (analysis `isDeferralAbsorb`: Time Dilation,
+ * Stretch Time, Fel Armor, Refractive Images, Stagger, a Mantra of Tenacity
+ * Fortifying Brew) only delayed the hit: the damage lands later as the
+ * holder's own tick, so it protected nobody and is no heal (pipeline T313).
+ * The brew's own 20 % reduction writes no absorb row and is untouched; only
+ * its held part is left out, the reading `isDeferralWall` keeps for the wall.
+ * Consumers: forEachContribution here (absorbs given, and absorbs taken read
+ * by victim) and detailBreakdown's healing rows, so the breakdown still sums
+ * to the meter.
+ */
+export const isAbsorbCredit = (e: {
+  spellId?: string | number | null;
+}): boolean =>
+  !isDeferralAbsorb({ spellId: e.spellId == null ? null : String(e.spellId) });
+
 /** Pets are attributed to their owner — the same rule the leaderboard uses, so
  * both consumers agree on whose damage a warlock's felhunter is. */
 /** The absorbs that protected each unit, by victim — parser-compat's own
@@ -91,7 +109,11 @@ const absorbsByVictimMemo = new WeakMap<
 function absorbsTakenOf(
   units: ReportSource["units"],
   unitId: string,
-): ReadonlyArray<{ timestamp: number; absorbedAmount: number }> {
+): ReadonlyArray<{
+  timestamp: number;
+  absorbedAmount: number;
+  spellId?: string | number | null;
+}> {
   let byVictim = absorbsByVictimMemo.get(units);
   if (!byVictim) {
     byVictim = buildAbsorbsByVictim(units);
@@ -146,9 +168,11 @@ export function forEachContribution(
         for (const e of arr(p.healOut)) visit(e, e.effectiveAmount);
       return;
     case "absorbsDone":
-      for (const e of arr(unit.absorbsOut)) visit(e, e.absorbedAmount);
+      for (const e of arr(unit.absorbsOut))
+        if (isAbsorbCredit(e)) visit(e, e.absorbedAmount);
       for (const p of pets)
-        for (const e of arr(p.absorbsOut)) visit(e, e.absorbedAmount);
+        for (const e of arr(p.absorbsOut))
+          if (isAbsorbCredit(e)) visit(e, e.absorbedAmount);
       return;
     case "damageTaken":
       for (const e of arr(unit.damageIn)) visit(e, e.effectiveAmount);
@@ -158,7 +182,7 @@ export function forEachContribution(
       return;
     case "absorbsTaken":
       for (const e of absorbsTakenOf(units, unit.id))
-        visit(e, e.absorbedAmount);
+        if (isAbsorbCredit(e)) visit(e, e.absorbedAmount);
       return;
   }
 }

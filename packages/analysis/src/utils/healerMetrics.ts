@@ -24,6 +24,7 @@ import {
 } from "./cooldowns";
 import { reconstructEnemyCDTimeline } from "./enemyCDs";
 import { detectHealingGaps } from "./healingGaps";
+import { isDeferralAbsorb } from "./incomingPressure";
 import { medianFinite } from "./stats";
 
 // The median goes through the shared predicate -- do not sort locally here;
@@ -117,13 +118,16 @@ export function computeHealerMetrics(
   // shift — the exact scenario this once-per-patch offline tool runs in.
   // amount - overheal === effectiveAmount, so the fallback is equivalent today
   // and robust to drift. absorbsOut carries absorbedAmount, not effectiveAmount.
+  // A deferral shield's absorb row (`isDeferralAbsorb`: Time Dilation, Stagger,
+  // …) only delayed the hit, so it is no healing (pipeline T313).
   const totalHealOut =
     healerUnit.healOut.reduce(
       (sum: number, a: any) => sum + Math.abs(a.effectiveAmount),
       0,
     ) +
     healerUnit.absorbsOut.reduce(
-      (sum: number, a: any) => sum + Math.abs(a.absorbedAmount),
+      (sum: number, a: any) =>
+        isDeferralAbsorb(a) ? sum : sum + Math.abs(a.absorbedAmount),
       0,
     );
   const offensiveIndex = totalHealOut > 0 ? totalDamageOut / totalHealOut : 0;

@@ -1,9 +1,11 @@
 import { buildAbsorbsByVictim } from "@gladlog/parser-compat";
 
+import { deriveDetailBreakdown } from "../src/renderer/src/report/derive/detailBreakdown";
 import {
   deriveFlowSeries,
   type FlowMetric,
   forEachContribution,
+  isAbsorbCredit,
   petsOf,
   smoothRate,
 } from "../src/renderer/src/report/derive/flowSeries";
@@ -110,7 +112,9 @@ describe("deriveFlowSeries", () => {
       const unit = all.find((x) => x.id === u.unitId)!;
       const expected =
         unit.healIn.reduce((a, e) => a + e.effectiveAmount, 0) +
-        (byVictim.get(unit.id) ?? []).reduce((a, e) => a + e.absorbedAmount, 0);
+        (byVictim.get(unit.id) ?? [])
+          .filter(isAbsorbCredit)
+          .reduce((a, e) => a + e.absorbedAmount, 0);
       expect(u.total, u.name).toBe(expected);
     }
   });
@@ -209,6 +213,53 @@ describe("deriveFlowSeries", () => {
     );
     expect(taken).toBe(
       owner!.damageIn.reduce((a, e) => a + e.effectiveAmount, 0),
+    );
+  });
+
+  // T313:延迟盾(时间膨胀、醉拳……)的吸收行只是把伤害推后,不算治疗/受疗。
+  // 受疗读 parser-compat 的按受害者分组(T327),所以行要带 victimId;
+  // 分组按 units 对象缓存,每次改完都另起一份 clone。
+  it("延迟盾的吸收行不进治疗、受疗;明细仍与榜单对账", () => {
+    const base = Object.values(m.units);
+    const giver = base.find(
+      (u) => u.kind === "Player" && u.info && u.absorbsOut.length > 0,
+    )!;
+    const byVictim = buildAbsorbsByVictim(m.units);
+    const victim = base.find(
+      (u) =>
+        u.kind === "Player" && u.info && (byVictim.get(u.id) ?? []).length > 0,
+    )!;
+    expect(giver && victim, "fixture 应含吸收行").toBeTruthy();
+    const total = (src: ReportSource, metric: FlowMetric, id: string) =>
+      deriveFlowSeries(src, metric).units.find((u) => u.unitId === id)!.total;
+    const healBefore = total(m, "healing", giver.id);
+    const healedBefore = total(m, "healed", victim.id);
+    const withRow = (spellId: number): ReportSource => {
+      const clone = JSON.parse(JSON.stringify(m)) as ReportSource;
+      const g = clone.units[giver.id]!;
+      g.absorbsOut.push({
+        ...g.absorbsOut[0]!,
+        spellId,
+        spellName: spellId === 17 ? "Power Word: Shield" : "Time Dilation",
+        victimId: victim.id,
+        timestamp: clone.startTime + 7_400,
+        absorbedAmount: 9_000,
+        lineIndex: 99_999_999,
+      });
+      return clone;
+    };
+    const dilated = withRow(357170); // Time Dilation
+    expect(total(dilated, "healing", giver.id)).toBe(healBefore);
+    expect(total(dilated, "healed", victim.id)).toBe(healedBefore);
+    // 有牙:同一行换成真盾(真言术:盾)就要计入,两边都是
+    const shielded = withRow(17);
+    expect(total(shielded, "healing", giver.id)).toBe(healBefore + 9_000);
+    expect(total(shielded, "healed", victim.id)).toBe(healedBefore + 9_000);
+    const t = deriveSummary(dilated).find((r) => r.unitId === giver.id)!;
+    const { rows } = deriveDetailBreakdown(dilated, giver.id, "healing");
+    expect(rows.some((r) => r.spellId === "357170")).toBe(false);
+    expect(Math.round(rows.reduce((a, r) => a + r.total, 0))).toBe(
+      Math.round(meterValue(t, "healing")),
     );
   });
 
