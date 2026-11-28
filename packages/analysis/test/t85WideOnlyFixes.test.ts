@@ -91,8 +91,13 @@ describe("a run listed twice before its REMOVED is no press (T85, wide s0/68 r1)
       ...batch(first),
       aura(LogEvent.SPELL_AURA_REMOVED, EVASION, first + life),
     ]);
-    expect(hiddenPressMs(u, EVASION, T0)).toEqual([first]);
     expect(relistedRunAt(u, EVASION, first)).toBe(false);
+    // with the logged press 13 s before on Evasion's 120 s cooldown no
+    // charge was back (T276): a press only where no press row spent it
+    expect(hiddenPressMs(u, EVASION, T0)).toEqual([]);
+    expect(hiddenPressMs({ ...u, spellCastEvents: [] }, EVASION, T0)).toEqual([
+      first,
+    ]);
   });
 
   it("an application after a REMOVED re-lists nothing", () => {

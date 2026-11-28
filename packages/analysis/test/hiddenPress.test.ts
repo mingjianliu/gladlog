@@ -201,8 +201,17 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
   it("a press row exactly PAIR ms away is the aura's own press", () => {
     const u = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 1000)]);
     expect(hiddenPressMs(u, EVASION, T0)).toEqual([]);
+  });
+  it("T276: no press without a charge — a logged press inside the cooldown before the batch spent it", () => {
+    // Evasion: 120 s, one charge. Past the pair window, inside the cooldown:
+    // the batch is the latest the press can have been, so no charge was back
     const far = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 1001)]);
-    expect(hiddenPressMs(far, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(hiddenPressMs(far, EVASION, T0)).toEqual([]);
+    const within = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 119_000)]);
+    expect(hiddenPressMs(within, EVASION, T0)).toEqual([]);
+    // the cooldown ran out before the batch: a press made unseen
+    const back = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 121_000)]);
+    expect(hiddenPressMs(back, EVASION, T0)).toEqual([BATCH_MS]);
   });
   it("re-stated exactly SPAN ms later is a re-statement, not a press", () => {
     const u = rogue([

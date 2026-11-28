@@ -38,6 +38,8 @@ import { auraStandsForPressAt } from "./auraActivationEra";
 import { dropAuraRebroadcasts } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
+// a call-time use only (cooldowns.ts imports this module)
+import { unitCooldownOf } from "./cooldowns";
 import { logInstantOf } from "./logEra";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
 import {
@@ -507,6 +509,28 @@ export function hiddenPressMs(
     }
     return ms <= upUntil;
   };
+  // T276: no press without a charge. The batch is the latest the press can
+  // have been made; when the unit's logged presses in the cooldown before it
+  // already spent every charge, none was back at the batch nor at any instant
+  // since the last of them — the aura is the run under way listed again (a
+  // proc or a talent took it past its length: Malevolence up 52 s, 1215
+  // 3409b19c r1, re-listed 22.9 s after its press on a 60 s cooldown and
+  // read `cast 2 of 3 [pressed while unseen]`) or another spell's copy
+  // (Divine Hymn's Guardian Spirit on the priest 2.4 s after the press on an
+  // ally, 605 e7444643 r5). The unit's own cooldown and charges, talents
+  // applied (`unitCooldownOf`); a reset or reduction an event grants is not
+  // read here. 605 + 1215: 45 hidden presses that are not their spell's
+  // first, 4 without a charge by this count — the 4 the ledger's own model
+  // has impossible after a logged press (scan5/t276).
+  const ownCd = unitCooldownOf(unit as ICombatUnit, spellId);
+  const noChargeAt = (ms: number): boolean => {
+    if (!ownCd || !(ownCd.cooldownSeconds > 0)) return false;
+    const fromMs = ms - ownCd.cooldownSeconds * 1000;
+    return (
+      pressMs.filter((p) => p > fromMs && p < ms - PRESS_ROW_PAIR_MS).length >=
+      Math.max(1, ownCd.charges)
+    );
+  };
   for (const [i, a] of own.entries()) {
     if (!kept.has(a)) continue;
     const ms = a.logLine.timestamp;
@@ -530,7 +554,8 @@ export function hiddenPressMs(
         // an aura that on this log's date stands for no press (Doom Winds
         // from 12.1.5, `auraStandsForPressAt`) proves no press lost while
         // unseen either: the round reads it `(no press)` (fact11 D44)
-        auraStandsForPressAt(spellId, logInstantOf(unit, ms))
+        auraStandsForPressAt(spellId, logInstantOf(unit, ms)) &&
+        !noChargeAt(ms)
       )
         out.push(ms);
       upUntilMs.set(a.spellId!, untilOf(i, ms));
