@@ -1379,11 +1379,11 @@ export function extractKillAttempts(
             const inside = clearing(inRecutSums);
             const pool = inside.length ? inside : clearing(credited);
             const onPick = pool.find(([id]) => id === target.id)?.[1];
-            return (
-              onPick !== undefined &&
-              onPick > 0 &&
-              pool.every(([, v]) => v <= onPick)
-            );
+            // no "sent > 0" here: the pool already cleared the floor on what
+            // it took, and a signed deferral correction can net its sent to
+            // nothing (codex 85-tk-L1-T283-b263e: a Fel Armor +30k / −30k
+            // pair across the re-cut's start)
+            return onPick !== undefined && pool.every(([, v]) => v <= onPick);
           }
           const onTarget = inRecut.get(target.id) ?? 0;
           return (

@@ -506,6 +506,34 @@ describe("B263 review (85-tk-L1-T283-b263) — the fallback pick when no sent le
     ).toEqual([["e2", 20, 42]]);
   });
 
+  it("a fallback pick whose sent nets to nothing inside the re-cut still holds it on what it took (codex 85-tk-L1-T283-b263e)", () => {
+    // e1 leads the cluster (55k sent, 5k taken); e2's deferral row of +30k
+    // at 29.999 s is corrected −30k at 30 s, then a 30k hit at 31 s: e2
+    // alone clears the floor inside the 30 s re-cut, with zero net sent
+    const lock = unit("f1", {
+      spec: "267",
+      spellCastEvents: [press(MALEVOLENCE, "Malevolence", 20)],
+      auraEvents: [applied(MALEVOLENCE, "f1", 20)],
+      damageOut: [
+        dmg("e1", 21, 5_000, MALEVOLENCE),
+        held("e1", 22, 50_000),
+        held("e2", 29.999, 30_000),
+      ],
+    });
+    const war = unit("f3", {
+      spellCastEvents: [press(RECK, "Recklessness", 30)],
+      auraEvents: [applied(RECK, "f3", 30)],
+      damageOut: [held("e2", 30, -30_000), dmg("e2", 31, 30_000)],
+    });
+    const out = run(
+      [lock, war],
+      [unit("e1", { reaction: 2 }), unit("e2", { reaction: 2 })],
+    );
+    expect(out.map((a: any) => [a.targetName, a.fromSeconds])).toEqual([
+      ["e2", 30],
+    ]);
+  });
+
   it("an enemy that clears the floor inside the bracket is the pick over the slack's leader (B263 foreman ruling 2026-11-27, fact2)", () => {
     // e1 leads the bracket on sent damage (40k) but took 20k, Time Dilation
     // holding the rest; e3 took 31k inside it; e2 took 60k only in the
