@@ -44,6 +44,7 @@ import {
   EFFECT_START_BEFORE_S,
   ownCompletedRunSeconds,
 } from "@gladlog/analysis/src/utils/enemyCDs";
+import { LogEvent } from "@gladlog/parser-compat";
 
 import { builderNewApplication } from "../lib/auraRuns";
 import {
@@ -118,6 +119,10 @@ export function aurasUpAtLogEnd(
     // the holder's run by default (1b #3: two casters' copies on one unit,
     // the other's source-less REMOVED closed the holder's too)
     const open = new Map<string, Array<IOpenAura & { src: string }>>();
+    // each run's duration anchor as the interval builder moves it — a new
+    // APPLIED, a REFRESH, an APPLIED_DOSE; a re-statement keeps it (B267,
+    // codex 80-WSL-BW57-8 #2: the anchor `builderNewApplication` reads)
+    const anchorOf = new Map<object, number>();
     // re-broadcast pairs dropped first, as the product's interval builder
     // and `pressAppliedS` do (codex 85-tk-G-T76-1d #2: a REMOVED + APPLIED
     // 1 ms apart restarted the run's clock — a correct `2s left` flagged —
@@ -152,21 +157,30 @@ export function aurasUpAtLogEnd(
         // beside it stays the press's (it left the check: its restarted
         // `appliedMs` paired with no press).
         if (o) {
-          if (e === APPLIED && isNew(id)(a, o.lastSeenMs)) {
+          const isNewRow =
+            e === APPLIED && isNew(id)(a, anchorOf.get(o) ?? o.lastSeenMs);
+          if (isNewRow) {
             o.appliedMs = t;
             o.seenMs = [];
           }
+          if (e === REFRESH || isNewRow) anchorOf.set(o, t);
           o.lastSeenMs = t;
           o.seenMs.push(t);
-        } else
-          runs.push({
+        } else {
+          const run = {
             appliedMs: t,
             lastSeenMs: t,
             seenMs: [t],
             spellId: id,
             unitId: String(u.id),
             src,
-          });
+          };
+          anchorOf.set(run, t);
+          runs.push(run);
+        }
+      } else if (e === (LogEvent.SPELL_AURA_APPLIED_DOSE as string)) {
+        const o = runs.find((r) => r.src === src && r.removedMs === undefined);
+        if (o && t <= endMs) anchorOf.set(o, t);
       } else if (e === REMOVED) {
         const o = runs.find(
           (r) => r.removedMs === undefined && (sourceless || r.src === src),

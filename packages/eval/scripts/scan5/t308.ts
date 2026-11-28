@@ -41,6 +41,7 @@ import { buffDurationOfApplication } from "@gladlog/analysis/src/utils/buffDurat
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
 import { observedEffectCopy } from "@gladlog/analysis/src/utils/enemyCDs";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { LogEvent } from "@gladlog/parser-compat";
 
 import { builderNewApplication } from "../lib/auraRuns";
 import { APPLIED, ev, type IRoundCtx, REFRESH, REMOVED, tsOf } from "./ctx";
@@ -95,7 +96,9 @@ export function nextNewApplication(
       continue;
     }
     if (ev(r) !== APPLIED) {
-      anchorMs = tsOf(r);
+      // the builder's anchor: a REFRESH or a stack, not one falling off
+      if (ev(r) === REFRESH || ev(r) === LogEvent.SPELL_AURA_APPLIED_DOSE)
+        anchorMs = tsOf(r);
       continue;
     }
     if (!resent.has(r) && (ended || isNew(r, anchorMs))) return r;

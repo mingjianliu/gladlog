@@ -9471,7 +9471,13 @@ export function hasOffensiveSpellActive(
       // builder's `Map.set` does
       open.set(runKey, { lastSeenMs: aura.timestamp });
       applied.set(runKey, [...(applied.get(runKey) ?? []), aura.timestamp]);
-    } else if (ev === LogEvent.SPELL_AURA_REFRESH) {
+    } else if (
+      ev === LogEvent.SPELL_AURA_REFRESH ||
+      // …and a stack, as the builder moves its duration anchor on one (B267,
+      // codex 80-WSL-BW57-8 #2: Reaper's Mark stacked at 20 s, re-stated at
+      // 25 s, read as a new life off the 10 s anchor)
+      ev === LogEvent.SPELL_AURA_APPLIED_DOSE
+    ) {
       const run = open.get(runKey);
       // a REFRESH with no open run opens one, as the builder's does (an
       // aura already up before its first row): a source-less REMOVED then

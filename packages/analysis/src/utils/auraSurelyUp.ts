@@ -153,9 +153,10 @@ export function resentAuraApplications<
       }
       lastSeenMs = t;
     } else if (
+      // the builder's anchor: a REFRESH or a stack; a stack falling off
+      // (REMOVED_DOSE) moves no cap (B267, codex 80-WSL-BW57-8 #2)
       ev === LogEvent.SPELL_AURA_REFRESH ||
-      ev === LogEvent.SPELL_AURA_APPLIED_DOSE ||
-      ev === LogEvent.SPELL_AURA_REMOVED_DOSE
+      ev === LogEvent.SPELL_AURA_APPLIED_DOSE
     ) {
       lastSeenMs = t;
     } else if (

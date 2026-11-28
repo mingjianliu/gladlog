@@ -1323,3 +1323,67 @@ describe("T193 × T308 (codex 80-WSL-BW57-7 #2): a run re-stated past its length
     ).toBe(s(21));
   });
 });
+
+describe("B267 (codex 80-WSL-BW57-8 #2): a stack moves the anchor a re-statement is read against", () => {
+  // Reaper's Mark (press 439843, debuff 434765, 12 s) from DK dk on paladin
+  // p: applied 10 s, a stack at 20 s, re-stated at 25 s, REMOVED at 29 s —
+  // one life through 29 s
+  const MARK = "434765";
+  const dk = makeUnit("dk", {
+    name: "DK",
+    spec: CombatUnitSpec.DeathKnight_Unholy,
+    spellCastEvents: [
+      makeSpellCastEvent("439843", s(10), "p", "Pal", "dk", "DK"),
+    ],
+  });
+  const row = (ev: LogEvent, sec: number) =>
+    makeAuraEvent(ev, MARK, s(sec), "dk", "p", "DEBUFF");
+  const pal = (rows: any[]) => {
+    const p = makeUnit("p", { name: "Pal", spec: CombatUnitSpec.Paladin_Holy });
+    (p as any).auraEvents = rows;
+    return p;
+  };
+  const d = officialDurationS(MARK, dk as any, s(10))!;
+
+  it("the shape: the 25 s row lies past the 10 s anchor's length and inside the 20 s stack's", () => {
+    expect(d).not.toBeNull();
+    expect(10 + d + 1).toBeLessThan(24);
+    expect(20 + d).toBeGreaterThanOrEqual(25);
+  });
+
+  it("hasOffensiveSpellActive: up at 24 s (the 25 s row re-states the run, the 29 s REMOVED closes it)", () => {
+    const rows = [
+      row(LogEvent.SPELL_AURA_APPLIED, 10),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, 20),
+      row(LogEvent.SPELL_AURA_APPLIED, 25),
+      row(LogEvent.SPELL_AURA_REMOVED, 29),
+    ];
+    const p = pal(rows);
+    const combat = { ...COMBAT, units: { p, dk } };
+    expect(
+      hasOffensiveSpellActive(p, s(24), new Set(["dk"]), undefined, combat),
+    ).toBe(true);
+    expect(
+      hasOffensiveSpellActive(p, s(30), new Set(["dk"]), undefined, combat),
+    ).toBe(false);
+  });
+
+  it("resentAuraApplications: the stack is the anchor; a stack falling off is not", () => {
+    const rows = [
+      row(LogEvent.SPELL_AURA_APPLIED, 10),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, 20),
+      row(LogEvent.SPELL_AURA_APPLIED, 25),
+    ];
+    expect(
+      resentAuraApplications(dk, rows as any, MARK).has(rows[2] as any),
+    ).toBe(true);
+    const off = [
+      row(LogEvent.SPELL_AURA_APPLIED, 10),
+      row(LogEvent.SPELL_AURA_REMOVED_DOSE, 20),
+      row(LogEvent.SPELL_AURA_APPLIED, 25),
+    ];
+    expect(
+      resentAuraApplications(dk, off as any, MARK).has(off[2] as any),
+    ).toBe(false);
+  });
+});
