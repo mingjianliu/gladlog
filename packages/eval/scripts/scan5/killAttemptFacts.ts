@@ -385,20 +385,30 @@ function run1(ctx: IRoundCtx, line: string): void {
         d.logLine.timestamp <= endTo &&
         enemyIds.has(d.destUnitId),
     )
-    .map((d) => ({
-      ...d,
-      effectiveAmount: d.effectiveAmount ?? 0,
-      t: d.logLine.timestamp as number,
-    }));
+    .map((d) => {
+      const t = d.logLine.timestamp as number;
+      // each row's part of the producer's sums, read once: the spans below
+      // add these in the producer's own row order, so a span's figures are
+      // the very floats `killTeamDamageOver` returns over it (re-summing the
+      // rows per span cost 13× the scan: 12.6 s → 166.5 s on 605)
+      const one = killTeamDamageOver(
+        [{ damageOut: [{ ...d, effectiveAmount: d.effectiveAmount ?? 0 }] }],
+        enemyIds,
+        t,
+        t,
+      );
+      return { t, sent: one.total, on: one.byEnemy.get(target.id) ?? 0 };
+    });
   const shareOver = (startMs: number, endMs: number) => {
-    const sums = killTeamDamageOver(
-      [{ damageOut: rows }] as never,
-      enemyIds,
-      startMs,
-      endMs,
-    );
+    let on = 0;
+    let all = 0;
+    for (const r of rows) {
+      if (r.t < startMs || r.t > endMs) continue;
+      all += r.sent;
+      on += r.on;
+    }
     // the producer's share, held to 0–100 (`sentSharePct`)
-    return sentSharePct(sums.byEnemy.get(target.id) ?? 0, sums.total);
+    return sentSharePct(on, all);
   };
   const starts = [
     fromMs,

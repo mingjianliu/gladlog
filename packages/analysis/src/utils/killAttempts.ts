@@ -1361,9 +1361,8 @@ export function extractKillAttempts(
       // The rule itself is `killPickOf` (exported: the gates read it too).
       const unitOf = (id: string) => enemies.filter((e) => e.id === id);
       const pick = killPickOf(inside, whole);
-      const primary = pick.primaryId
-        ? (unitOf(pick.primaryId)[0] ?? null)
-        : null;
+      const primary =
+        pick.primaryId !== null ? (unitOf(pick.primaryId)[0] ?? null) : null;
       const fallbackOrder = pick.fallbackIds.flatMap(unitOf);
       /** The attempt's span and sums on `target`, or null where it is no
        * attempt (a Spirit of Redemption form leaves no span, or the floor

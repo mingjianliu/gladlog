@@ -508,12 +508,19 @@ export function killTargetReading(
   wrong: boolean;
 } {
   const wide = insideBracketKillTop(ours, units, ownerReaction, aMs, bMs);
-  // the rows inside [a, b), once: every cut below sums these alone
+  // the rows inside [a, b) on an enemy player, once: every cut below sums
+  // these alone, and only their milliseconds make cuts that differ (a pet's
+  // or a totem's row adds nothing to any sum — codex 85-tk-L7-T326-1 #3: 100
+  // pet-hit milliseconds in each boundary second made 10,201 cuts of one span)
+  const players = enemyPlayerIds(units, ownerReaction);
   const inside = [
     {
       damageOut: ours.flatMap((f) =>
         ((f.damageOut ?? []) as any[]).filter(
-          (d) => d.logLine.timestamp >= aMs && d.logLine.timestamp < bMs,
+          (d) =>
+            d.logLine.timestamp >= aMs &&
+            d.logLine.timestamp < bMs &&
+            players.has(d.destUnitId),
         ),
       ),
     },
