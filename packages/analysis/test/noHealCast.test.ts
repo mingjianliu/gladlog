@@ -60,6 +60,7 @@ function round(
   });
   const owner = makeUnit("healer", {
     name: "Healer",
+    // in time order, as the log writes them
     spellCastEvents: [
       ...presses.map((s) =>
         makeSpellCastEvent(REJUV, at(s), "mate", "Mate", "healer", "Healer"),
@@ -74,7 +75,7 @@ function round(
           "Healer",
         ),
       ),
-    ],
+    ].sort((a, b) => a.timestamp - b.timestamp),
     healOut: [
       ...presses.map(heal),
       ...(opts.effectHeals ?? []).map(([id, sec, dest]) => ({
@@ -397,6 +398,31 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
         ],
         interruptsIn: [["605", 28.3]],
         rawStreams,
+      }),
+    ).toEqual([]);
+  });
+
+  // codex 85-tk-L4-T373-9: two refusal rows written out of time order
+  // (22.001 then 21.999) — the bar ends at the first in log order across
+  // its window, as before T373, not at the first one before the press
+  it("时间倒序写出的两条被拒行,读条按日志顺序的第一条结束,和 T373 之前一样(T373)", () => {
+    const los = (tSeconds: number) => ({
+      tSeconds,
+      unitGuid: "healer",
+      spellId: 33786,
+      spellName: "Cyclone",
+      reason: "Target not in line of sight",
+    });
+    expect(
+      round({
+        presses: [25, 27, 29],
+        castStarts: [["33786", 21]],
+        otherPresses: [["8921", 22]],
+        rawStreams: {
+          available: true,
+          manaSamples: [],
+          castFailed: [los(22.001), los(21.999)],
+        },
       }),
     ).toEqual([]);
   });

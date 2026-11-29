@@ -170,6 +170,15 @@ export interface CastBarOutcome extends CastBarStart {
    * bar's refusal (`readAsRefusal`), else the first such row; `afterPressS`
    * the press; `rows` all of them.
    */
+  /**
+   * The bar's refusal as read before T373: the first refusal row of the
+   * spell in log order anywhere in the bar's window, the rows after the
+   * T148 press included. Only on a bar no row of another kind ended. The
+   * no-heal reader's occupancy keeps this reading (noHealCast.ts) — every
+   * way of ending the bar at the press there moved its stretch boundaries
+   * (codex 85-tk-L4-T373-3 to -9).
+   */
+  windowRefusalS?: number;
   laterPress?: {
     row: CastFailedEvent;
     readAsRefusal: boolean;
@@ -429,6 +438,9 @@ export function castBarOutcomesOf(params: {
       const reason = e.reason.trim();
       return !NOT_READY_REASONS.has(reason) && !busyReasons.has(reason);
     };
+    const windowRefusal = windowFails.find(isRefusal);
+    if (windowRefusal)
+      outcomes[i] = { ...outcomes[i]!, windowRefusalS: windowRefusal.tSeconds };
     const refusal = fails.find(isRefusal);
     if (refusal) {
       outcomes[i] = {

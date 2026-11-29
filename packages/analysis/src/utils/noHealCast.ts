@@ -253,20 +253,19 @@ export function noHealStretchesBeforeFirstDeath(params: {
   const bars = castBarOutcomesOf({ unit: owner, startMs, failed });
   bars.forEach((b, i) => {
     const from = startMs + b.t * 1000;
-    // a bar whose late row the reader set aside as a later press's (T373
-    // `laterPress`) is read here as it was before T373: to that row when it
-    // was read as the bar's refusal, else to the next bar or the cap. This
+    // a bar's end as read before T373 (`windowRefusalS`: the first refusal
+    // in log order in the bar's window, the rows T373 sets aside after a
+    // press included), else its end row, else the next bar or the cap. This
     // reader's occupancy has two halves (this one and the missed-cleanse
-    // reader's hard-cast intervals below); moving one of them alone moved
-    // the stretch boundaries and printed new lines in replays (codex
-    // 85-tk-L4-T373-3 #1 / -4 #1 / -5 / -6 / -7 / -8), so the no-heal
-    // reading of those bars stays the base reading
+    // reader's hard-cast intervals below); ending a set-aside bar at the
+    // press in either moved the stretch boundaries and printed new lines in
+    // replays (codex 85-tk-L4-T373-3 #1 / -4 #1 / -5 to -9), so the no-heal
+    // reading of every bar stays the base reading
     const endS =
-      "atS" in b.end
+      b.windowRefusalS ??
+      ("atS" in b.end
         ? b.end.atS
-        : b.laterPress?.readAsRefusal
-          ? b.laterPress.row.tSeconds
-          : Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000);
+        : Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000));
     blocked.push({ from, to: Math.max(from, startMs + endS * 1000) });
   });
   // … and every other commitment the missed-cleanse occupancy reader counts
