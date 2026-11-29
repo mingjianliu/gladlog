@@ -752,7 +752,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   emitCcCastEntries({
     aoeCCEvents,
     consumedAoeEvents,
-    pid,
+    actorLabel,
     enemyPid,
     addEntry,
   });
