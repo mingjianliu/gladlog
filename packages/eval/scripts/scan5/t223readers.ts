@@ -29,12 +29,14 @@
  *    `unqualified segment differs` (out of the total: a piece the raw rows
  *    bound that is no segment of the product's — dropped by the builder's
  *    qualification, or, once the product reads the shared rows, never made).
- *  - `crisisDmgRedistribution` — a crisis point's `dmg2s` and its
- *    `dangerous` gate (crisisDecisionPoints.ts). The window's exact end is
- *    the HP sample's own millisecond, which the point does not carry, so
- *    this is a BOUND: every redistribution row of the unit inside
- *    `(tMs − DMG_WINDOW_MS − 1000, tMs + 999]` is taken off. Kinds: `holds a
- *    redistribution row` (out of the total), `dangerous may flip`.
+ *  - `crisisDmgRedistribution` — a crisis point's `dmg2s`
+ *    (crisisDecisionPoints.ts), which since pipeline T227 leaves the moved
+ *    health out. The window's exact end is the HP sample's own millisecond,
+ *    which the point does not carry, so this is a BOUND over the widest
+ *    window it can be, `(tMs − DMG_WINDOW_MS − 1000, tMs + 999]`. Kinds: `a
+ *    redistribution row beside it` (out of the total: the points the change
+ *    can touch), `dmg2s exceeds the hits` (the number is more than every
+ *    hit of that window together — moved health is back inside it).
  */
 import {
   boundBurstWindow,
@@ -42,7 +44,6 @@ import {
   markRoundEndingDeathSecond,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import {
-  CRISIS_MIN_DMG2S,
   crisisDecisionPoints,
   DMG_WINDOW_MS,
 } from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
@@ -81,11 +82,7 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "underFireRedistribution|unit-second flips",
   "healingGapRedistribution|amount differs",
   "burstSegmentRedistribution|unqualified segment differs",
-  "crisisDmgRedistribution|holds a redistribution row",
-  // T223 leaves the crisis `dmg2s` as it is: the crisis reference tables
-  // were generated with the moved health inside it, and the two change
-  // together (pipeline T227, GH #115). Counted, not a violation here.
-  "crisisDmgRedistribution|dangerous may flip",
+  "crisisDmgRedistribution|a redistribution row beside it",
 ]);
 
 type Series = { t: number[]; pre: number[] };
@@ -390,31 +387,54 @@ export function run(ctx: IRoundCtx): void {
       points = [];
     }
     const max = maxHpOf(u);
+    let minMax = max;
+    for (const a of (u?.advancedActions ?? []) as any[])
+      if (a.advancedActorMaxHp > 0 && a.advancedActorMaxHp < minMax)
+        minMax = a.advancedActorMaxHp;
+    // the unit's own hits, with the amount the crisis reads
+    const hits = seriesOf(
+      ((u.damageIn ?? []) as any[])
+        .filter(
+          (d) =>
+            !isRedistributionRow(
+              u,
+              d.spellId,
+              d.srcUnitId,
+              d.srcUnitFlags,
+              d.destUnitFlags,
+              sides,
+            ),
+        )
+        .map((d) => ({
+          t: d.timestamp as number,
+          a: Math.abs(d.effectiveAmount ?? d.amount ?? 0),
+        })),
+    );
     for (const p of points) {
       ctx.bump("crisisDmgRedistribution");
       if (!(max > 0)) continue;
-      const r = sumIn(
-        moved.get(u.id)!,
-        p.tMs - DMG_WINDOW_MS - 1000 + 1,
-        p.tMs + 999,
-      );
+      const from = p.tMs - DMG_WINDOW_MS - 1000 + 1;
+      const to = p.tMs + 999;
+      const r = sumIn(moved.get(u.id)!, from, to);
       if (!(r > 0)) continue;
       const id = `${u.name}#${p.tSec}`;
-      const detail = `${u.name} crisis at ${fmtS(p.tSec)}: dmg2s ${(p.dmg2s * 100).toFixed(0)} %${p.dangerous ? " [dangerous]" : ""}; up to ${(r / 1000).toFixed(0)}k (${((r / max) * 100).toFixed(0)} % of max HP) of it is redistribution`;
+      const widest = sumIn(hits, from, to);
+      const detail = `${u.name} crisis at ${fmtS(p.tSec)}: dmg2s ${(p.dmg2s * 100).toFixed(0)} %${p.dangerous ? " [dangerous]" : ""}; ${(r / 1000).toFixed(0)}k moved onto it and ${(widest / 1000).toFixed(0)}k of hits in the widest window`;
       ctx.violate(
         "crisisDmgRedistribution",
-        "holds a redistribution row",
+        "a redistribution row beside it",
         p.tMs,
-        `${id}#holds`,
+        `${id}#beside`,
         detail,
       );
-      if (
-        p.dangerous &&
-        Math.round((p.dmg2s - r / max) * 100) / 100 < CRISIS_MIN_DMG2S
-      )
+      // `dmg2s` is a share of the max HP of the point's own HP sample,
+      // rounded to a whole percent: the unit's SMALLEST logged max HP keeps
+      // this a bound (c38eae19 r1 4:32 — 50 % of a max HP a fifth under the
+      // round's largest)
+      if ((p.dmg2s - 0.005) * minMax > widest + 1)
         ctx.violate(
           "crisisDmgRedistribution",
-          "dangerous may flip",
+          "dmg2s exceeds the hits",
           p.tMs,
           id,
           detail,

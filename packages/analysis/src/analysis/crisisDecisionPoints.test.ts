@@ -610,7 +610,10 @@ describe("crisisDecisionPoints", () => {
           {
             timestamp: T0 + 2800,
             spellId: "33891",
-            logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: T0 + 2800 },
+            logLine: {
+              event: LogEvent.SPELL_CAST_SUCCESS,
+              timestamp: T0 + 2800,
+            },
           },
         ],
         auraEvents: [
@@ -868,7 +871,10 @@ describe("crisisDecisionPoints", () => {
     });
     // crossing second = 2 s; the stun lands 79 ms in and runs past t + 3 s
     const o = unit({
-      auraEvents: [at(2079, "SPELL_AURA_APPLIED"), at(6096, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        at(2079, "SPELL_AURA_APPLIED"),
+        at(6096, "SPELL_AURA_REMOVED"),
+      ],
     });
     const p = crisisDecisionPoints(o, combat(o, [enemy()]))[0]!;
     expect(p.tSec).toBe(2);
@@ -879,12 +885,18 @@ describe("crisisDecisionPoints", () => {
     // the same stun from a FRIEND is no cannot-cast interval (the predicate
     // cd-hoarded reads counts enemy sources only)
     const f = unit({
-      auraEvents: [at(2079, "SPELL_AURA_APPLIED"), at(6096, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        at(2079, "SPELL_AURA_APPLIED"),
+        at(6096, "SPELL_AURA_REMOVED"),
+      ],
     });
     expect(crisisDecisionPoints(f, combat(f))[0]!.feasible).toBe(true);
     // a stun of 1.5 s inside the window leaves the 1 s REACTION_WINDOW_S free
     const short = unit({
-      auraEvents: [at(2079, "SPELL_AURA_APPLIED"), at(3579, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        at(2079, "SPELL_AURA_APPLIED"),
+        at(3579, "SPELL_AURA_REMOVED"),
+      ],
     });
     const ps = crisisDecisionPoints(short, combat(short, [enemy()]))[0]!;
     expect(ps.couldActInWindow).toBe(true);
@@ -1015,7 +1027,10 @@ describe("crisisDecisionPoints", () => {
     // pressed 0.5 s, its aura up to 30 s: running at the 2 s crossing
     const e = enemy("E1", {
       spellCastEvents: [cast(500)],
-      auraEvents: [aura(500, "SPELL_AURA_APPLIED"), aura(30_000, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        aura(500, "SPELL_AURA_APPLIED"),
+        aura(30_000, "SPELL_AURA_REMOVED"),
+      ],
     });
     expect(crisisDecisionPoints(o, combat(o, [e]))[0]!.enemyBurst).toBe(true);
     // pressed 0.5 s, its aura gone at 1.5 s: inside the old 8 s lookback,
@@ -1023,7 +1038,10 @@ describe("crisisDecisionPoints", () => {
     const ended = enemy("E1", {
       type: CombatUnitType.Player, // the effect-end index reads player units
       spellCastEvents: [cast(500)],
-      auraEvents: [aura(500, "SPELL_AURA_APPLIED"), aura(1_500, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        aura(500, "SPELL_AURA_APPLIED"),
+        aura(1_500, "SPELL_AURA_REMOVED"),
+      ],
     });
     expect(crisisDecisionPoints(o, combat(o, [ended]))[0]!.enemyBurst).toBe(
       false,
@@ -1533,7 +1551,7 @@ describe("dmg2sBySchool — what was aimed at the unit, shields included (user r
     expect(p.dmg2sBySchool).toEqual({ "1": 30 });
   });
 
-  it("a teammate's Void Leech is not a school the enemy was throwing (dmg2s keeps it: landed HP loss)", () => {
+  it("a teammate's Void Leech is no hit: out of the school split and, since T227, out of dmg2s and its attackers", () => {
     const mate = {
       id: "M",
       name: "Mate-R",
@@ -1553,7 +1571,17 @@ describe("dmg2sBySchool — what was aimed at the unit, shields included (user r
       ],
     });
     const p = crisisDecisionPoints(o, combat(o, [enemy(), mate]))[0]!;
-    expect(p.dmg2s).toBe(0.5);
+    expect(p.dmg2s).toBe(0.3);
     expect(p.dmg2sBySchool).toEqual({ "1": 30 });
+    // the same row from an ENEMY is a hit (the predicate asks whose side)
+    const hostile = unit({
+      damageIn: [
+        row(1500, 30, "0x1"),
+        row(1600, 20, "0x20", { spellId: "451963" }),
+      ],
+    });
+    expect(
+      crisisDecisionPoints(hostile, combat(hostile, [enemy(), mate]))[0]!.dmg2s,
+    ).toBe(0.5);
   });
 });

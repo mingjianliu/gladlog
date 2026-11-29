@@ -60,6 +60,7 @@ import { reconstructEnemyCDTimeline } from "../utils/enemyCDs";
 import {
   documentRecordsAttackSpell,
   incomingPressureBySchool,
+  isRedistributedDamageRow,
 } from "../utils/incomingPressure";
 import { PVP_TRINKET_SPELL_IDS } from "../utils/killWindowTargetSelection";
 import {
@@ -670,15 +671,22 @@ export function crisisDecisionPoints(
         ? (unitById.get(srcUnitId).ownerId as string)
         : undefined;
 
-  const dmgIn = ((owner.damageIn ?? []) as any[]).map((d) => ({
-    t: d.timestamp,
-    src: d.srcUnitId,
-    a: Math.abs(d.effectiveAmount ?? d.amount ?? 0),
-  }));
-  // the school split's inputs (`incomingPressureBySchool`): whose side a
-  // redistribution row's source is on, and whether this document records an
-  // absorbed attack's spell — both read off the round, not the crisis unit
+  // whose side a redistribution row's source is on — read off the round, not
+  // the crisis unit; the school split (`incomingPressureBySchool`) reads it too
   const rosterSides = units.length > 0 ? buildRosterSides(units) : undefined;
+  // health MOVED onto the unit by its own side (Spirit Link, Void Leech,
+  // Tempered in Battle) is no hit it took: out of `dmg2s` and its attackers,
+  // as out of every other landed-damage reader (`isRedistributedDamageRow`,
+  // pipeline T223; here with pipeline T227 — the crisis reference tables are
+  // regenerated with it, GH #115)
+  const dmgIn = ((owner.damageIn ?? []) as any[])
+    .filter((d) => !isRedistributedDamageRow(owner, d, rosterSides))
+    .map((d) => ({
+      t: d.timestamp,
+      src: d.srcUnitId,
+      a: Math.abs(d.effectiveAmount ?? d.amount ?? 0),
+    }));
+  // …and whether this document records an absorbed attack's spell
   const recordsAttackSpell =
     units.length > 0 ? documentRecordsAttackSpell(units) : undefined;
   const healIn = ((owner.healIn ?? []) as any[]).map((h) => ({

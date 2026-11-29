@@ -3,8 +3,8 @@
  * Link, Tempered in Battle) is no hit it took. One row test,
  * `isRedistributedDamageRow`, for every reader that sums a side's landed
  * damage — the burst windows, `unitUnderFireAt`, the healing gap — as
- * `incomingPressureEvents` already read it. The crisis's `dmg2s` keeps the
- * moved health until its reference tables are regenerated (T227).
+ * `incomingPressureEvents` already read it. The crisis's `dmg2s` joined them
+ * with pipeline T227 (crisisDecisionPoints.test.ts).
  */
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";

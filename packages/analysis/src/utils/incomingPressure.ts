@@ -368,10 +368,10 @@ export function isDeferredTickId(spellId: string | null | undefined): boolean {
  * aligned burst window's damage, its slice average and its pressured-unit
  * pick (`enemyCDs.ts`), the bounded burst's per-second pressure
  * (`burstWindowDecisionPoints.ts`), `unitUnderFireAt`
- * (`threatAssessment.ts`) and the healing gap's pressure check
- * (`healingGaps.ts`). The crisis's `dmg2s` (`crisisDecisionPoints.ts`) is
- * NOT one of them: it keeps the moved health, as the crisis reference
- * tables were generated with it (pipeline T227 changes both together). Without `sides`
+ * (`threatAssessment.ts`), the healing gap's pressure check
+ * (`healingGaps.ts`) and, since pipeline T227, the crisis's `dmg2s` and its
+ * attackers (`crisisDecisionPoints.ts`; the crisis reference tables are
+ * regenerated with it, GH #115). Without `sides`
  * the row's own reaction flags decide, wrong only while someone is charmed.
  */
 export function isRedistributedDamageRow(
