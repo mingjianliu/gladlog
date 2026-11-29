@@ -3,8 +3,11 @@
  * aura 411 / 500 on charge category 1518 — makes the next Rising Sun Kick /
  * Rushing Wind Kick ignore the cooldown: a free press, neither spending the
  * charge nor restarting the recharge (`TIME_SPIRAL_FREE_PRESSES`). The press
- * is the cast row the aura's REMOVED follows within `TIME_SPIRAL_PAIR_MS`
- * (1215: 678 of 681 REMOVED rows 0–50 ms after one, median 14 ms).
+ * is the cast row the aura's REMOVED follows within the row's `pairMs`, 100 ms
+ * (1215: 681 of 704 REMOVED rows 0–74 ms after one, median 14 ms; none at
+ * 80–1000 ms). Codex T360-1: a press after the free one is its own (#1),
+ * the kick is in hand while the aura is up (#2), 52 / 74 ms pairs (#3), the
+ * pool-mate's free press spends no shared charge (#5).
  */
 import {
   type AtomicArenaCombat,
@@ -15,6 +18,7 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
+import { TIME_SPIRAL_FREE_PRESSES } from "../src/data/talentScriptedCooldowns";
 import {
   cdAvailableAt,
   CD_INSTANT_SLACK_S,
@@ -62,8 +66,7 @@ describe("the Mistweaver 4pc proc's kick is a free press (T360)", () => {
         spec: CombatUnitSpec.Monk_Mistweaver,
         spellCastEvents: [cast(id, 10)] as never,
       });
-      const cd = unitCooldownEntry(probe, combatOf(probe), id)!
-        .cooldownSeconds;
+      const cd = unitCooldownEntry(probe, combatOf(probe), id)!.cooldownSeconds;
       expect(cd).toBeGreaterThan(2);
       const q = 10 + cd + 0.5; // after the paid press's return, before 12.5 + cd
       const build = (withProc: boolean) =>
@@ -89,4 +92,78 @@ describe("the Mistweaver 4pc proc's kick is a free press (T360)", () => {
       // back at q
       expect(readyAtQ(false)).toBe(false);
     });
+
+  const mw = (casts: unknown[], auras: unknown[]) =>
+    makeUnit("M", {
+      class: CombatUnitClass.Monk,
+      spec: CombatUnitSpec.Monk_Mistweaver,
+      spellCastEvents: casts as never,
+      auraEvents: auras as never,
+    });
+  const RSK = "107428";
+  const RWK = "467307";
+  const entryOf = (u: ReturnType<typeof mw>, id = RSK) =>
+    unitCooldownEntry(u, combatOf(u), id)!;
+  const exact = (e: ReturnType<typeof entryOf>, s: number) =>
+    cdAvailableAt(
+      { ...e, casts: e.casts.filter((c) => c.timeSeconds <= s) },
+      s - CD_INSTANT_SLACK_S,
+    );
+
+  it("#1: a paid press 1.5 s after a free one stays a press (a2541aff r1)", () => {
+    const u = mw(
+      [cast(RSK, 10), cast(RSK, 11.5)],
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, 5),
+        aura(LogEvent.SPELL_AURA_REMOVED, 10.014),
+      ],
+    );
+    const e = entryOf(u);
+    expect(e.casts.map((c) => c.timeSeconds)).toEqual([10, 11.5]);
+    expect(exact(e, 13)).toBe(false);
+  });
+
+  it("#2: the kick is in hand while the proc is up (1f7baf49 r1)", () => {
+    const u = mw(
+      [cast(RSK, 10), cast(RSK, 16)],
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, 12),
+        aura(LogEvent.SPELL_AURA_REMOVED, 16.014),
+      ],
+    );
+    const e = entryOf(u);
+    expect(exact(e, 11)).toBe(false);
+    expect(exact(e, 14)).toBe(true);
+    expect(exact(e, 15.9)).toBe(true);
+    // and spent again once the proc went
+    expect(exact(e, 17)).toBe(false);
+  });
+
+  it("#3: a REMOVED 74 ms after the kick pairs (7ab0339e r2 / r6)", () => {
+    const cd = entryOf(mw([cast(RSK, 10)], [])).cooldownSeconds;
+    const u = mw(
+      [cast(RSK, 10), cast(RSK, 12.5)],
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, 11),
+        aura(LogEvent.SPELL_AURA_REMOVED, 12.574),
+      ],
+    );
+    expect(exact(entryOf(u), 10 + cd + 0.5)).toBe(true);
+  });
+
+  it("#5: a pool-mate's free press spends no shared charge", () => {
+    const u = mw(
+      [cast(RWK, 20)],
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, 15),
+        aura(LogEvent.SPELL_AURA_REMOVED, 20.014),
+      ],
+    );
+    const e = entryOf(u, RSK);
+    expect((e.sharedCasts ?? []).map((c) => c.timeSeconds)).not.toContain(20);
+  });
+
+  it("#4: the row is no movement ability", () => {
+    expect(TIME_SPIRAL_FREE_PRESSES["1296687"]!.notMovement).toBe(true);
+  });
 });

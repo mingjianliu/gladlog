@@ -91,6 +91,7 @@ import {
   STACKED_RATE_CARRIERS,
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
+  timeSpiralHeldWindows,
   upToCooldownPctFor,
 } from "../data/talentScriptedCooldowns";
 import {
@@ -7869,7 +7870,11 @@ function buildCooldownEntry(
       last.unreleased === true ||
       // a Time Spiral free press after an ordinary one is its own press
       // (the row echoing one is out already, `timeSpiralEchoMs`)
-      spiralFree.has(c);
+      spiralFree.has(c) ||
+      // and so is a press after a free one, which spent no charge (pipeline
+      // T360, codex -1 #1, a2541aff r1: Rushing Wind Kick free at 267.191 s
+      // on the Mistweaver set proc, paid at 268.687 s)
+      spiralFree.has(last);
     if (
       (baselineCharges > 1 && pressesInWindow < baselineCharges) ||
       otherReason
@@ -7892,8 +7897,28 @@ function buildCooldownEntry(
 
   // Presses of another spell from the same DB2 charge pool
   // (`spendsSharedChargeOf`): not X's casts, but they spend X's charge.
-  const sharedCasts: ICooldownCast[] = unit.spellCastEvents
-    .filter((e) => spendsSharedChargeOf(e, spell.spellId, unit.spec))
+  // A pool-mate's free press (a Time Spiral-encoded proc it consumed) spends
+  // no charge of the pool either (pipeline T360, codex -1 #5, 1f7baf49 r1:
+  // the 161.745 s Rushing Wind Kick, free on its own entry, spent Rising Sun
+  // Kick's charge)
+  const sharedEvents = unit.spellCastEvents.filter((e) =>
+    spendsSharedChargeOf(e, spell.spellId, unit.spec),
+  );
+  const poolMateFreeMs = new Set<number>();
+  for (const id of new Set(sharedEvents.map((e) => e.spellId ?? "")))
+    for (const ms of timeSpiralFreePressMs(
+      unit,
+      id,
+      unit.spellCastEvents
+        .filter(
+          (e) =>
+            e.spellId === id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+        )
+        .map((e) => e.logLine.timestamp),
+    ))
+      poolMateFreeMs.add(ms);
+  const sharedCasts: ICooldownCast[] = sharedEvents
+    .filter((e) => !poolMateFreeMs.has(e.logLine.timestamp))
     .map((e) => ({
       timeSeconds: (e.logLine.timestamp - matchStartMs) / 1000,
     }))
@@ -8080,6 +8105,32 @@ function buildCooldownEntry(
   for (const c of capFunded) {
     spiralFree.add(c);
     c.bonusChargeSpent = true;
+  }
+  // A proc that lets the spell be pressed whatever its cooldown while it is
+  // up (`readyWhileUp`: the Mistweaver set's 1296687 — pipeline T360, codex
+  // -1 #2, 1f7baf49 r1: applied 12.717 s, consumed by the 17.342 s kick,
+  // read 8.6 s from ready at 16 s): the charge in hand after each press, to
+  // the next press or the aura's end — the same span a buff's bonus charge
+  // carries (`bonusChargeHeld`, T292)
+  const heldWindows = timeSpiralHeldWindows(unit, spell.spellId);
+  if (heldWindows.length && baselineCharges <= 1) {
+    const lock = [...casts, ...sharedCasts].sort(
+      (a, b) => a.timeSeconds - b.timeSeconds,
+    );
+    for (let i = 0; i < lock.length; i++) {
+      const c = lock[i]!;
+      if (c.bonusChargeHeld) continue;
+      const next = lock[i + 1]?.timeSeconds ?? matchDurationSeconds;
+      for (const [fromMs, toMs] of heldWindows) {
+        const from = Math.max(c.timeSeconds, (fromMs - matchStartMs) / 1000);
+        const to = Math.min(next, (toMs - matchStartMs) / 1000);
+        // past the consuming press's own aura row (≤ 74 ms on the 1215)
+        if (to > from + 0.1) {
+          c.bonusChargeHeld = { fromSeconds: from, toSeconds: to };
+          break;
+        }
+      }
+    }
   }
   // A teammate's talent on this cooldown (`ALLY_CAST_COOLDOWN_REDUCTIONS`:
   // Lead the Charge's Divine Steed, pipeline T318) — the same give-back as

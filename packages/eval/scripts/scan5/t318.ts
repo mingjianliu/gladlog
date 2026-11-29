@@ -125,9 +125,11 @@ function triggerList(ctx: IRoundCtx, u: any, id: string, toS: number): string {
 }
 
 export function run(ctx: IRoundCtx): void {
-  const targets = Object.values(TIME_SPIRAL_FREE_PRESSES).flatMap(
-    (r) => r.spellIds,
-  );
+  // movement abilities only: a `notMovement` row (the Mistweaver set's
+  // kicks, pipeline T360 codex -1 #4) is not one Lead the Charge reads
+  const targets = Object.values(TIME_SPIRAL_FREE_PRESSES)
+    .filter((r) => !r.notMovement)
+    .flatMap((r) => r.spellIds);
   const groupOf = (u: any, id: string, t: number) =>
     allyCooldownTriggersOf(u, ctx.legacy, id).some(
       (g) => (g.atMs - ctx.start) / 1000 < t,

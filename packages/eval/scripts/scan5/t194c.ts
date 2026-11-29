@@ -259,7 +259,11 @@ function timeSpiralFreeRows(unit: any): {
     [];
   const echoMs = new Set<number>();
   const casts = successesOf(unit);
-  for (const row of Object.values(TIME_SPIRAL_FREE_PRESSES))
+  // movement rows only (a `notMovement` row — the Mistweaver set's kicks,
+  // pipeline T360 codex -1 #4 — is no gap closer)
+  for (const row of Object.values(TIME_SPIRAL_FREE_PRESSES).filter(
+    (r) => !r.notMovement,
+  ))
     for (const spellId of row.spellIds) {
       const ids = GAP_CLOSER_BUTTONS.find((b) => b.includes(spellId)) ?? [
         spellId,
