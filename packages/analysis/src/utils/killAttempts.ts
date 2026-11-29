@@ -1888,6 +1888,55 @@ export function stealthSelfEndedClause(
 /** The `FAILED:` words of `stealthSelfEndedClause`, as a line carries them. */
 export const STEALTH_SELF_ENDED_WORDS = "ended by the target's own action";
 
+/**
+ * Pipeline T325: the instant (seconds since the match start) a stealth-kind
+ * immunity's holder ended it with its own action (`untargetableEndS`), when
+ * the log never showed its end and that action came before the interval's
+ * end and before the round's (`roundEndMs`: one after a Solo Shuffle round's
+ * ending death ended nothing in it, codex 85-tk-L1-T325-2 #1) — compared in
+ * whole milliseconds, so an action at the aura's own expiry is not before it
+ * (codex 85-tk-L1-T325-3 #3: 14.502 + 1.5 read 16.002000000000002 s).
+ * Otherwise undefined. The one reading of KILL ATTEMPTS' attribution and of
+ * scan5's `stealthSelfEndedClause` / `immunityBaitedSelfBroken`.
+ */
+export function stealthOwnActionEndS(
+  target: ICombatUnit,
+  iv: ISaveAuraInterval,
+  matchStartMs: number,
+  roundEndAtMs: number,
+  units: readonly ICombatUnit[],
+): number | undefined {
+  if (
+    !iv.inferredEnd ||
+    !(
+      KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
+      ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(iv.spellId)
+    )
+  )
+    return undefined;
+  const endS = untargetableEndS(target, iv, matchStartMs, units);
+  const actMs = Math.round(matchStartMs + endS * 1000);
+  return actMs < Math.round(matchStartMs + iv.toS * 1000) &&
+    actMs < roundEndAtMs
+    ? endS
+    : undefined;
+}
+
+/** GH #195 inside the round: a stealth-kind immunity a single-target hit
+ * ended past its first second (`endedByHit`, its `toS` the hit) before the
+ * round's end — a hit after a Solo Shuffle round's ending death ended
+ * nothing in it (codex 85-tk-L1-T325-3 #2). The one reading of KILL
+ * ATTEMPTS and of scan5's stealth checks. */
+export function stealthEndedByHitInRound(
+  iv: ISaveAuraInterval,
+  matchStartMs: number,
+  roundEndAtMs: number,
+): boolean {
+  return (
+    !!iv.endedByHit && Math.round(matchStartMs + iv.toS * 1000) < roundEndAtMs
+  );
+}
+
 /** The legend sentence for `stealthSelfEndedClause` (user-approved wording
  * 2026-11-28), in the `FAILED: X` paragraph when a line carries it. */
 export const KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND =
@@ -2704,26 +2753,24 @@ function attributeFailure(
     // interval is cut at it, the protection was over at the action) does
     // not change what ended it: its `[ENEMY DEF]` line reads `end not
     // logged`, not the hit, and the clause names the action.
-    const ownEndS =
-      (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
-        ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(iv.spellId)) &&
-      iv.inferredEnd
-        ? untargetableEndS(target, iv, matchStartMs, roundUnits)
-        : undefined;
-    // …inside the round (`roundEndAt`): an action after a Solo Shuffle
-    // round's ending death ended nothing in it (codex 85-tk-L1-T325-2 #1)
-    const endedByOwnAction =
-      ownEndS !== undefined &&
-      ownEndS < iv.toS &&
-      Math.round(matchStartMs + ownEndS * 1000) < roundEndAt;
-    const brokeItself = !!iv.endedByHit || endedByOwnAction;
+    // …inside the round (`stealthOwnActionEndS`, `stealthEndedByHitInRound`)
+    const ownEndS = stealthOwnActionEndS(
+      target,
+      iv,
+      matchStartMs,
+      roundEndAt,
+      roundUnits,
+    );
+    const endedByOwnAction = ownEndS !== undefined;
+    const endedByHit = stealthEndedByHitInRound(iv, matchStartMs, roundEndAt);
+    const brokeItself = endedByHit || endedByOwnAction;
     const immunityWouldCount =
       isImmunitySaveAura(iv.spellId) &&
       (immunityInSpan || (upAtStart && immunityCountsWhenAlreadyUp(iv))) &&
       immunityCovers(iv.spellId);
     if (
       immunityWouldCount &&
-      (!iv.endedByHit || iv.overBeforeHit) &&
+      (!endedByHit || iv.overBeforeHit) &&
       endedByOwnAction
     )
       stealthSelfEnded.push({

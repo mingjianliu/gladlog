@@ -1961,23 +1961,33 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     // …and inside the round: an opener after a Solo Shuffle round's ending
     // death (another player's, at 13.6 s) ended nothing in it (codex
     // 85-tk-L1-T325-2 #1); the Vanish up at that death counts
-    const inShuffle = (deathS: number) => {
+    const inShuffle = (
+      deathS: number,
+      { swingS, vanishS = 12.5, actS = 13.8 } = {} as {
+        swingS?: number;
+        vanishS?: number;
+        actS?: number;
+      },
+    ) => {
       const f1 = attacker();
       const e1 = {
         ...stunned({
           auraEvents: [
             ...stunAuras("e1", KIDNEY, 10, 5),
-            auraEv("11327", "e1", "e1", 12.5, LogEvent.SPELL_AURA_APPLIED),
+            auraEv("11327", "e1", "e1", vanishS, LogEvent.SPELL_AURA_APPLIED),
           ],
           spellCastEvents: [
             {
-              ...press("1833", "f1", 13.8),
+              ...press("1833", "f1", actS),
               srcUnitId: "e1",
               srcUnitName: "e1",
             },
           ],
         }),
-        damageIn: f1.damageOut,
+        damageIn: [
+          ...f1.damageOut,
+          ...(swingS === undefined ? [] : [swingAt(swingS)]),
+        ],
       };
       const e2 = unit("e2", { deathRecords: [{ timestamp: ms(deathS) }] });
       return extractKillAttempts([f1], [e1, e2], {
@@ -1991,6 +2001,21 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     const afterRound = inShuffle(13.6);
     expect(afterRound.attribution?.stealthSelfEnded).toBeUndefined();
     expect(afterRound.attribution?.immunityBaited).toBe(true);
+    // …nor a swing after that death (codex 85-tk-L1-T325-3 #2): the Vanish
+    // still counts, it does not fall through to `not enough damage`
+    const hitAfterRound = inShuffle(13.6, { swingS: 13.9 });
+    expect(hitAfterRound.attribution?.immunityBaited).toBe(true);
+    expect(hitAfterRound.attribution?.stealthSelfEnded).toBeUndefined();
+    // an opener at the Vanish's own expiry, in whole ms (codex
+    // 85-tk-L1-T325-3 #3: 14.502 + 1.5 read 16.002000000000002 s), is not
+    // before it
+    const atExpiry = inShuffle(30, { vanishS: 14.502, actS: 16.002 });
+    expect(atExpiry.attribution?.stealthSelfEnded).toBeUndefined();
+    expect(atExpiry.attribution?.immunityBaited).toBe(true);
+    expect(
+      inShuffle(30, { vanishS: 14.502, actS: 16.001 }).attribution
+        ?.stealthSelfEnded,
+    ).toEqual([{ name: "Vanish", fromS: 14.502, endS: 16.001 }]);
     expect(vanishPress(false).attribution?.stealthSelfEnded).toBeUndefined();
     expect(
       formatKillAttemptsForContext([vanishPress(false)]).join("\n"),
