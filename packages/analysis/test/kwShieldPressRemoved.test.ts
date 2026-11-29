@@ -139,6 +139,10 @@ describe("computeOffensiveWindows — R50: a broken Anti-Magic Shell is down", (
   it("an aura applied 20 ms before the press: the own-save cut ends at the REMOVED too, not 20 ms past it (codex 85-claude-b-T350-1 #2)", () => {
     expect(firstFrom(dk(SPELLWARDEN_AMS, 2.99, 1.98))).toBeCloseTo(2.99, 6);
   });
+  it("an aura applied 0.2 s after the press and REMOVED past press + official: the span opens at the REMOVED, not while the shield is up (codex 85-claude-b-T350-2 #1)", () => {
+    const end = 2.2 + official(SPELLWARDEN_AMS);
+    expect(firstFrom(dk(SPELLWARDEN_AMS, end, 2.2))).toBeCloseTo(end, 6);
+  });
   it("the same shield with no REMOVED keeps the official hold", () => {
     expect(firstFrom(dk(AMS))).toBeCloseTo(2 + official(AMS), 6);
   });

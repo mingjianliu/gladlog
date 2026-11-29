@@ -49,18 +49,13 @@ export function run(ctx: IRoundCtx): void {
         (isNilSource(c.destUnitId) || c.destUnitId === u.id),
     );
     if (presses.length === 0) continue;
+    // the holder's aura rows in log order (a stable sort by timestamp keeps
+    // the order of one millisecond's rows)
     const onHolder = ((u.auraEvents ?? []) as any[])
       .filter((a) => a.destUnitId === u.id)
-      .sort((a, b) => tsOf(a) - tsOf(b));
-    // the holder's own applications; a close may carry no source (codex
-    // 85-claude-b-T350-1 #6: an all-zero-source REMOVED closes the one run)
-    const ownApplied = onHolder.filter(
-      (a) => ev(a) === APPLIED && a.srcUnitId === u.id,
-    );
-    const closes = onHolder.filter(
-      (a) =>
-        ev(a) === REMOVED && (a.srcUnitId === u.id || isNilSource(a.srcUnitId)),
-    );
+      .map((a, i) => ({ a, i }))
+      .sort((x, y) => tsOf(x.a) - tsOf(y.a) || x.i - y.i)
+      .map((x) => x.a);
     const team = ctx.players.filter((p) => p.info?.teamId === u.info?.teamId);
     const others = ctx.players.filter((p) => p.info?.teamId !== u.info?.teamId);
     let windows: any[] | undefined;
@@ -72,28 +67,7 @@ export function run(ctx: IRoundCtx): void {
       const castS = (castMs - ctx.start) / 1000;
       const endS = castS + officialS;
       const ids = castAndEffectIds(id);
-      // the application nearest the press, not the first in reach (#4: an
-      // earlier run 9.0–9.2 s beside a press at 10 s)
-      let applied: any;
-      for (const a of ownApplied) {
-        if (!ids.has(String(a.spellId))) continue;
-        const gap = Math.abs(tsOf(a) - castMs);
-        if (gap > SAVE_CAST_AURA_PAIR_S * 1000) continue;
-        if (!applied || gap < Math.abs(tsOf(applied) - castMs)) applied = a;
-      }
-      if (!applied) continue;
-      const auraId = String(applied.spellId);
-      // its own close: the first REMOVED after it, before the next
-      // application of the same aura
-      const nextApplied = ownApplied.find(
-        (a) => String(a.spellId) === auraId && tsOf(a) > tsOf(applied),
-      );
-      const removed = closes.find(
-        (a) =>
-          String(a.spellId) === auraId &&
-          tsOf(a) >= tsOf(applied) &&
-          (!nextApplied || tsOf(a) <= tsOf(nextApplied)),
-      );
+      const removed = closeOfPress(onHolder, u.id, ids, castMs);
       if (!removed) continue;
       const removedS = (tsOf(removed) - ctx.start) / 1000;
       if (removedS >= endS - END_SLACK_S) continue;
@@ -127,4 +101,67 @@ export function run(ctx: IRoundCtx): void {
       );
     }
   }
+}
+
+/**
+ * The REMOVED that closed this press's own run on its holder, or undefined:
+ * the holder's own APPLIED nearest the press within `SAVE_CAST_AURA_PAIR_S`
+ * whose run was still open at the press, closed by the first REMOVED of the
+ * aura after it in log order — the holder's own, or one with no source when
+ * no other caster's run of the aura is open then (an ambiguous close is not
+ * read).
+ *  - nearest, not first in reach (codex 85-claude-b-T350-1 #4);
+ *  - a run closed before the press is an earlier shield's, also when its
+ *    REMOVED shares a millisecond with the new APPLIED (85-claude-b-T350-2
+ *    #2);
+ *  - a repeated APPLIED inside the run does not end it (#4 of -2: the
+ *    product joins it into one run);
+ *  - a source-less close with another caster's run open is ambiguous (#3).
+ */
+export function closeOfPress(
+  onHolder: readonly any[],
+  holderId: string,
+  ids: ReadonlySet<string>,
+  castMs: number,
+): any {
+  const closeAfter = (i: number, auraId: string): number => {
+    for (let j = i + 1; j < onHolder.length; j++) {
+      const r = onHolder[j];
+      if (ev(r) !== REMOVED || String(r.spellId) !== auraId) continue;
+      if (r.srcUnitId === holderId || isNilSource(r.srcUnitId)) return j;
+    }
+    return -1;
+  };
+  const candidates = onHolder
+    .map((a, i) => ({ a, i }))
+    .filter(
+      ({ a }) =>
+        ev(a) === APPLIED &&
+        a.srcUnitId === holderId &&
+        ids.has(String(a.spellId)) &&
+        Math.abs(tsOf(a) - castMs) <= SAVE_CAST_AURA_PAIR_S * 1000,
+    )
+    .sort(
+      (x, y) => Math.abs(tsOf(x.a) - castMs) - Math.abs(tsOf(y.a) - castMs),
+    );
+  for (const { a, i } of candidates) {
+    const auraId = String(a.spellId);
+    const j = closeAfter(i, auraId);
+    if (j >= 0 && tsOf(onHolder[j]) < castMs) continue;
+    if (j < 0) return undefined;
+    const close = onHolder[j];
+    if (!isNilSource(close.srcUnitId)) return close;
+    // another caster's run of the aura open at the close: whose it was is
+    // not known
+    const otherOpen = new Map<string, boolean>();
+    for (let k = 0; k < j; k++) {
+      const r = onHolder[k];
+      if (String(r.spellId) !== auraId || isNilSource(r.srcUnitId)) continue;
+      if (r.srcUnitId === holderId) continue;
+      if (ev(r) === APPLIED) otherOpen.set(r.srcUnitId, true);
+      else if (ev(r) === REMOVED) otherOpen.set(r.srcUnitId, false);
+    }
+    return [...otherOpen.values()].some(Boolean) ? undefined : close;
+  }
+  return undefined;
 }

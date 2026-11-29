@@ -52,6 +52,8 @@ function scan(dk: any) {
 
 const aura = (event: LogEvent, s: number, src = "dk") =>
   makeAuraEvent(event, "410358", at(s), src, "dk", "BUFF");
+const A = LogEvent.SPELL_AURA_APPLIED;
+const R = LogEvent.SPELL_AURA_REMOVED;
 
 function dk(auras: ReturnType<typeof aura>[]) {
   const u: any = makeUnit("dk", {
@@ -96,5 +98,22 @@ describe("scan5/t350 kwAbsorbShieldHeldPastRemoved", () => {
       ]),
     );
     expect(r.checked).toBe(1);
+  });
+  it("an earlier run 9.0–9.2 s and a press at 10 s with no aura rows of its own: nothing to check (codex 85-claude-b-T350-2 #2)", () => {
+    expect(scan(dk([aura(A, 9), aura(R, 9.2)])).checked).toBe(0);
+  });
+  it("the earlier run's REMOVED logged before the new APPLIED in the press's millisecond is not this run's close (-2 #2)", () => {
+    expect(scan(dk([aura(A, 9), aura(R, 10), aura(A, 10)])).checked).toBe(0);
+  });
+  it("a source-less close while an ally's run of the shield is open is ambiguous (-2 #3)", () => {
+    expect(
+      scan(dk([aura(A, 9, "ally"), aura(A, 10), aura(R, 11, NIL)])).checked,
+    ).toBe(0);
+  });
+  it("a repeated APPLIED inside the run does not end it (-2 #4)", () => {
+    expect(scan(dk([aura(A, 10), aura(A, 12), aura(R, 13)]))).toEqual({
+      checked: 1,
+      seen: [],
+    });
   });
 });

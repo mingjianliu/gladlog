@@ -693,10 +693,13 @@ export function computeOffensiveWindowsUncached(
     }
     return bySpell.get(spellId) ?? [];
   };
-  // R50 (GitHub #223): an Anti-Magic Shell's own aura cut ends at the
+  // R50 (GitHub #223): an Anti-Magic Shell's own aura cut runs to the
   // paired run's REMOVED itself — the self-save line's length is counted
-  // from the press, and an aura applied a few ms before it would carry the
-  // cut past the REMOVED (codex 85-claude-b-T350-1 #2)
+  // from the press, so an aura applied a few ms before it carried the cut
+  // past the REMOVED (codex 85-claude-b-T350-1 #2), and one applied after
+  // it stopped the cut short of the REMOVED, the span opening while the
+  // shield was still up (85-claude-b-T350-2 #1: pressed 10.9 s, applied
+  // 11.1 s, REMOVED 16.1 s, the span opened at 15.9 s)
   const r50ShieldCut = (
     span: { from: number; to: number } | undefined,
     d: { spellId: string; atSeconds: number; pressSeconds?: number },
@@ -709,7 +712,7 @@ export function computeOffensiveWindowsUncached(
       d.pressSeconds ?? d.atSeconds,
       holderIntervals(caster),
     );
-    if (removedS === undefined || removedS >= span.to) return span;
+    if (removedS === undefined) return span;
     return removedS > span.from ? { from: span.from, to: removedS } : undefined;
   };
   for (const caster of enemies) {
