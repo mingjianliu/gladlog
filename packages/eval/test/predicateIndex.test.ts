@@ -4180,6 +4180,12 @@ const INDEX: PredicateRow[] = [
     symbol: "checkNoWindowAcrossOwnSave",
     mod: promptQualityCheck,
   },
+  // R50 (GitHub #223): an Anti-Magic Shell press's hold ends at its REMOVED
+  {
+    file: `${A}/utils/offensiveWindows.ts`,
+    symbol: "kwShieldPressRemovedS",
+    mod: offensiveWindows,
+  },
   // fact1215 R4 / C4: who broke an aura; the caster-side link aura
   {
     file: `${A}/utils/brokenRowBreaker.ts`,

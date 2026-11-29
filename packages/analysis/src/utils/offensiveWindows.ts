@@ -481,6 +481,49 @@ export function kwTimedPressLengthS(
   return b && b > 0 ? b : DEFAULT_BUFF_DURATION_S;
 }
 
+/**
+ * User ruling R50 (2026-11-18, GitHub #223): the absorb shields whose press
+ * the span machine holds only until their own REMOVED row — Anti-Magic
+ * Shell, both ids. A broken shield is down (605: a Spellwarden shield
+ * REMOVED ~1 s after its press held `defenseless` off for 5 s more and
+ * dropped the burst inside it, 1005k → 624k). Every other timed press keeps
+ * D6 / D76's official length.
+ */
+export const KW_HOLD_ENDS_AT_REMOVED_IDS: ReadonlySet<string> = new Set([
+  "48707",
+  "410358",
+]);
+
+/**
+ * Where an R50 shield's press (`KW_HOLD_ENDS_AT_REMOVED_IDS`) by `holderId`
+ * at `castS` (seconds from the round's start) ends the span machine's hold:
+ * its own aura run on the holder — the holder's own application nearest the
+ * press within `SAVE_CAST_AURA_PAIR_S` — at that run's logged end, in seconds.
+ * Undefined for every other spell, for a press with no such run, and for a
+ * run whose end the log never showed (an inferred end is no REMOVED: the
+ * official hold stands). `intervals` = the holder's `saveAuraIntervals`. The
+ * one reading for the machine and corpusFactScan4's
+ * `defenselessExternalCaster` / scan5 t350.
+ */
+export function kwShieldPressRemovedS(
+  spellId: string,
+  holderId: string,
+  castS: number,
+  intervals: readonly ISaveAuraInterval[],
+): number | undefined {
+  if (!KW_HOLD_ENDS_AT_REMOVED_IDS.has(spellId)) return undefined;
+  const auraId = WALL_CAST_TO_AURA_ID[spellId] ?? spellId;
+  let best: ISaveAuraInterval | undefined;
+  for (const iv of intervals) {
+    if (iv.spellId !== auraId) continue;
+    if (iv.srcUnitId !== undefined && iv.srcUnitId !== holderId) continue;
+    const gap = Math.abs(iv.fromS - castS);
+    if (gap > SAVE_CAST_AURA_PAIR_S) continue;
+    if (!best || gap < Math.abs(best.fromS - castS)) best = iv;
+  }
+  return best && !best.inferredEnd ? best.toS : undefined;
+}
+
 export function computeOffensiveWindows(
   enemies: ICombatUnit[],
   friendlies: ICombatUnit[],
@@ -993,9 +1036,10 @@ export function computeOffensiveWindowsUncached(
         }
         // A wall whose DB2 duration sits on its logged aura, not on the cast
         // (Greater Invisibility 110959 → 110960, 20 s), is timed by that
-        // aura's OFFICIAL length. This state machine never reads the aura
-        // interval — every press, whatever the log shows of its end, holds
-        // "not defenseless" for the official length — so ruling D6 (an aura
+        // aura's OFFICIAL length. This state machine reads the aura
+        // interval for no wall but the R50 shields below — every other
+        // press, whatever the log shows of its end, holds "not defenseless"
+        // for the official length (D76) — so ruling D6 (an aura
         // the log never shows end is no cause "already up" in KILL ATTEMPTS,
         // and prints `end not logged`) leaves it as it is, on purpose:
         // "defenseless" claims the wall was DOWN, and for a mage who went
@@ -1018,10 +1062,24 @@ export function computeOffensiveWindowsUncached(
           castTimeSeconds,
           spellId,
         );
-        const buffDuration =
+        // …and an Anti-Magic Shell is over at its own REMOVED row (user
+        // ruling R50, GitHub #223: a broken absorb shield is down; D76's
+        // official length stays for every other wall)
+        const shieldRemovedS = kwShieldPressRemovedS(
+          spellId,
+          enemy.id,
+          castTimeSeconds,
+          holderIntervals(enemy),
+        );
+        const heldS = Math.min(
           actionEndS === undefined
             ? officialS
-            : Math.min(officialS, Math.max(0, actionEndS - castTimeSeconds));
+            : Math.max(0, actionEndS - castTimeSeconds),
+          shieldRemovedS === undefined
+            ? officialS
+            : Math.max(0, shieldRemovedS - castTimeSeconds),
+        );
+        const buffDuration = Math.min(officialS, heldS);
         // over at the press itself (the holder acted in its own press's
         // millisecond): it spent the button and held nothing — a zero-length
         // pair would sort its expiry first and leave the unit protected for

@@ -93,6 +93,7 @@ import {
 import {
   holderFirstOwnActionAfterMs,
   SAVE_AURA_END_UNSEEN_IDS,
+  saveAuraIntervals,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   isAttackerSideAbsorb,
@@ -108,7 +109,10 @@ import {
   withoutDeferralTag,
 } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import {} from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
-import { kwTimedPressLengthS } from "@gladlog/analysis/src/utils/offensiveWindows";
+import {
+  kwShieldPressRemovedS,
+  kwTimedPressLengthS,
+} from "@gladlog/analysis/src/utils/offensiveWindows";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { parseRawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
@@ -990,7 +994,22 @@ function runRound(ctx: IContext): void {
           // not time (an offensive cooldown is no defence that ran out)
           const d = kwTimedPressLengthS(u, id, tsOf(c));
           if (d === null) return false;
-          const end = tsOf(c) + d * 1000;
+          // an Anti-Magic Shell's hold ends at its own REMOVED (user ruling
+          // R50, GitHub #223) — the machine's one reading of it
+          const removedS = kwShieldPressRemovedS(
+            id,
+            u.id,
+            (tsOf(c) - start) / 1000,
+            saveAuraIntervals(
+              u,
+              players.filter((p) => p.info?.teamId === u.info?.teamId),
+              legacy,
+            ),
+          );
+          const end =
+            removedS === undefined
+              ? tsOf(c) + d * 1000
+              : Math.min(tsOf(c) + d * 1000, start + removedS * 1000);
           return end >= aMs - 1500 && end < aMs + 1000;
         })
       )
