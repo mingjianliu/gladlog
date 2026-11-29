@@ -312,6 +312,16 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
       [cast(BATCH_MS + 8_500), carrier],
     );
     expect(hiddenPressMs(lateEnd, EVASION, T0)).toEqual([BATCH_MS]);
+    // …but a press made on an ally puts nothing on the unit: the unit's own
+    // aura ending after it still dates the batch row (-1c #1)
+    const allyPress = rogue(
+      [
+        ...batchAt(30, BATCH_MS),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS + 2_501),
+      ],
+      [{ ...cast(BATCH_MS + 2_500), destUnitId: "ally" }, carrier],
+    );
+    expect(hiddenPressMs(allyPress, EVASION, T0)).toEqual([]);
     // the batch is only the latest the press can have been: with no end of
     // the aura logged, how long before it is unknown, and a later press
     // refuses nothing

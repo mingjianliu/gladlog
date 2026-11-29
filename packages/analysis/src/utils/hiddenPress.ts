@@ -583,7 +583,19 @@ function batchAuraReadings(
    * life before its REMOVED (an aura cannot outlive its length); with no
    * REMOVED of it logged, unknown — and a REMOVED past the button's next
    * logged press may be that press's own (its APPLIED lost; codex
-   * 85-tk-L2-T276-1b #2) */
+   * 85-tk-L2-T276-1b #2) — a press on the unit itself or with no target:
+   * one made on an ally puts nothing on the unit to remove (-1c #1) */
+  const selfPressMs = (unit.spellCastEvents ?? [])
+    .filter(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        !!e.spellId &&
+        (e.spellId === spellId || isPressVariantOf(e.spellId, spellId)) &&
+        (!e.destUnitId ||
+          e.destUnitId === unit.id ||
+          e.destUnitId === "0000000000000000"),
+    )
+    .map((e) => e.logLine.timestamp);
   const earliestPressMs = (i: number): number | undefined => {
     const id = own[i]!.spellId!;
     const at = own[i]!.logLine.timestamp;
@@ -591,7 +603,7 @@ function batchAuraReadings(
       const b = own[j]!;
       if (b.spellId !== id || !kept.has(b)) continue;
       return b.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
-        !pressMs.some(
+        !selfPressMs.some(
           (p) => p > at + PRESS_ROW_PAIR_MS && p <= b.logLine.timestamp,
         )
         ? Math.min(

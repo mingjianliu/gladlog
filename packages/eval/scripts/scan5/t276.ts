@@ -95,10 +95,20 @@ export function run(ctx: IRoundCtx): void {
         // -1b #7), any of them (a second charge can cover the first, -1b #5)
         const explained = cd.casts.some((next) => {
           if (!(next.timeSeconds > t) || next.timedAtLatest) return false;
-          const withRow = before(cd, next.timeSeconds);
-          withRow.casts = [...withRow.casts, { timeSeconds: t }].sort(
-            (a, b) => a.timeSeconds - b.timeSeconds,
-          );
+          // …that the row itself takes the charge from: without it the
+          // model has one for that press (-1c #2)
+          const without = before(cd, next.timeSeconds);
+          if (
+            !cdAvailableAt(without, next.timeSeconds) &&
+            !cdMaybeAvailableAt(without, next.timeSeconds)
+          )
+            return false;
+          const withRow = {
+            ...without,
+            casts: [...without.casts, { timeSeconds: t }].sort(
+              (a, b) => a.timeSeconds - b.timeSeconds,
+            ),
+          };
           return (
             !cdAvailableAt(withRow, next.timeSeconds) &&
             !cdMaybeAvailableAt(withRow, next.timeSeconds)
