@@ -12,8 +12,8 @@
  *
  *  - `refusedAfterPress` (from the printed line): every `[CAST STOPPED]
  *    <spell> — refused N.Ns in` line. A violation: a bar of that spell begun
- *    in that second set the row N.N s in aside as a later press's
- *    (`laterPress`, to the line's one decimal) and no bar of it there is
+ *    in that second set a row N.N s in aside as a later press's
+ *    (any of `laterPress.rows`, to the line's one decimal) and no bar of it there is
  *    refused at N.N — the line states a later press's refusal as the bar's
  *    end. Kind = the refusal's words.
  *  - `castBarRowSorting` (inventory, out of the total; once per round): every
@@ -120,8 +120,10 @@ export function run(ctx: IRoundCtx): void {
         Math.floor(o.t + offS) === sec &&
         nameOf(o.id, o.id).toLowerCase() === spell.toLowerCase(),
     );
-    const setAside = ofLine.find(
-      (o) => o.laterPress && sameTenth(stated, o.laterPress.row.tSeconds - o.t),
+    // any row the bar set aside, not only the representative one (codex
+    // 85-tk-L4-T373-2 #4: 7b14969f R3, two line-of-sight rows after Quell)
+    const setAside = ofLine.find((o) =>
+      o.laterPress?.rows.some((r) => sameTenth(stated, r.tSeconds - o.t)),
     );
     if (!setAside) continue;
     if (

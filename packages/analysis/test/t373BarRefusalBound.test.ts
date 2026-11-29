@@ -80,7 +80,24 @@ describe("T373: 读条中按了它活不过的键之后,同技能的失败行是
       row: fail(POLYMORPH, 22.0, LOS),
       readAsRefusal: true,
       afterPressS: 20.7,
+      rows: [fail(POLYMORPH, 22.0, LOS)],
     });
+    // the row set aside is not a row inside the bar (codex 85-tk-L4-T373-2 #5)
+    expect(o.earlierFailure).toBe(false);
+  });
+
+  it("两条被搁置的行都记下;按键前的「尚未恢复」行仍算 earlierFailure", () => {
+    const o = barAt20({
+      pressAt: 20.7,
+      failed: [
+        fail(POLYMORPH, 20.4, "Not yet recovered"),
+        fail(POLYMORPH, 21.0, LOS),
+        fail(POLYMORPH, 21.2, LOS),
+      ],
+    });
+    expect(o.end.kind).toBe("none");
+    expect(o.laterPress?.rows.map((r) => r.tSeconds)).toEqual([21.0, 21.2]);
+    expect(o.earlierFailure).toBe(true);
   });
 
   it("中间没有这样的按键:晚到的拒绝照旧是读条的结局(被减速的读条能读过 DB2 时间)", () => {

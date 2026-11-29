@@ -168,12 +168,14 @@ export interface CastBarOutcome extends CastBarStart {
    * refusal nor a row that keeps it from being `superseded`. Only on a bar
    * no other row ended. `row` is the one the reading before T373 took as the
    * bar's refusal (`readAsRefusal`), else the first such row; `afterPressS`
-   * the press.
+   * the press; `rows` all of them.
    */
   laterPress?: {
     row: CastFailedEvent;
     readAsRefusal: boolean;
     afterPressS: number;
+    /** every row set aside, in log order (`row` is one of them) */
+    rows: CastFailedEvent[];
   };
 }
 
@@ -441,10 +443,15 @@ export function castBarOutcomesOf(params: {
     if (laterRows.length > 0 && pressS !== undefined)
       outcomes[i] = {
         ...outcomes[i]!,
+        // a row set aside is no row inside this bar (codex
+        // 85-tk-L4-T373-2 #5: 7a24f4b3 R5, Polymorph's only row came after
+        // Counterspell and still read `earlierFailure`)
+        earlierFailure: fails.length > 0,
         laterPress: {
           row: laterRefusal ?? laterRows[0]!,
           readAsRefusal: laterRefusal !== undefined,
           afterPressS: pressS,
+          rows: laterRows,
         },
       };
     // T47: no row of the spell at all, and the unit's next bar began inside
