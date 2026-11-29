@@ -40,6 +40,7 @@ import {
 } from "./auraIntervals";
 import {
   auraLifeLastPress,
+  auraRunCapOf,
   auraSurelyUpEndMs,
   auraSurelyUpUntilMs,
 } from "./auraSurelyUp";
@@ -1213,11 +1214,17 @@ function observedEffectEndOn(
   // Recklessness pressed 102.84, refreshed 139.975 by the next press, capped
   // 24 s after it — the press read the official 126.8).
   const nextSameMs = combat.startTime + nextSameCastS * 1000;
+  // Pipeline T341: the run is the interval builder's — the chain's last,
+  // unclosed one (`run`), its anchor and cap (`auraRunCapOf`) — and the
+  // reading never runs past the builder's next run of the aura on the
+  // holder (`nextRunS`).
   const surelyUpEndS = (b: {
     end: number;
     destId: string;
     lastFromS: number;
     auraId: string;
+    run: IAuraInterval;
+    nextRunS: number;
   }): number | undefined => {
     const appliedS = pressAppliedS(b);
     const ownFull = buffDurationOfApplication(
@@ -1249,7 +1256,11 @@ function observedEffectEndOn(
     const untilMs = auraSurelyUpUntilMs(
       holder,
       combat.startTime + appliedS * 1000,
-      Math.min(roundEndMs(combat), nextPressMs),
+      Math.min(
+        roundEndMs(combat),
+        nextPressMs,
+        combat.startTime + b.nextRunS * 1000,
+      ),
     );
     const otherAuraIds = new Set(ids);
     otherAuraIds.delete(b.auraId);
@@ -1264,6 +1275,7 @@ function observedEffectEndOn(
             capMs,
             untilMs,
             {
+              run: auraRunCapOf(b.run, combat.startTime, caster),
               nextPressMs,
               otherAuraIds,
               lifeStartMs: combat.startTime + appliedS * 1000,
@@ -1365,6 +1377,10 @@ function observedEffectEndOn(
         last = iv;
       }
     }
+    /** the builder's next run of the chain's aura after its last one */
+    const nextRunS = ivs
+      .filter((o) => o.spellId === last.spellId && o.fromS > last.fromS)
+      .reduce((m, o) => Math.min(m, o.fromS), Infinity);
     const surelyUp = observed
       ? undefined
       : surelyUpEndS({
@@ -1372,6 +1388,8 @@ function observedEffectEndOn(
           destId: dest,
           lastFromS,
           auraId: ivs[first]!.spellId,
+          run: last,
+          nextRunS,
         });
     if (surelyUp !== undefined) {
       chainEnd = surelyUp;

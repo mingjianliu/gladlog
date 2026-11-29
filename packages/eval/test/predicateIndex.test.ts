@@ -1657,6 +1657,17 @@ const INDEX_A: PredicateRow[] = [
     symbol: "auraSurelyUpEndMs",
     mod: auraSurelyUp,
   },
+  // pipeline T341: the run the evidence reader reads is the interval builder's
+  {
+    file: `${A}/utils/auraSurelyUp.ts`,
+    symbol: "auraRunCapOf",
+    mod: auraSurelyUp,
+  },
+  {
+    file: `${A}/utils/auraSurelyUp.ts`,
+    symbol: "auraRunCapAt",
+    mod: auraSurelyUp,
+  },
   {
     file: `${A}/utils/enemyCDs.ts`,
     symbol: "observedEffectCopy",

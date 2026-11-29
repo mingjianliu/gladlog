@@ -14,6 +14,7 @@ import {
   officialDurationS,
 } from "../src/utils/auraIntervals";
 import {
+  auraRunCapAt,
   auraSurelyUpEndMs,
   auraSurelyUpPastMs,
   nextAuraPressMs,
@@ -39,6 +40,22 @@ import {
 const START = 1_000_000;
 const COMBAT = { startTime: START, endTime: START + 180_000 } as any;
 const s = (sec: number) => START + sec * 1000;
+/** pipeline T341: the builder's run of `auraId` from `casterId` on `holder`
+ * holding `atS` — the deadline every producer hands the evidence reader */
+const runAt = (
+  holder: any,
+  casterId: string,
+  auraId: string,
+  atS: number,
+  units: Record<string, any> = { [holder.id]: holder },
+) =>
+  auraRunCapAt(
+    holder,
+    { startTime: START, endTime: s(60), units },
+    casterId,
+    auraId,
+    s(atS),
+  );
 
 const aura = (ev: LogEvent, id: string, sec: number, who = "dh") =>
   makeAuraEvent(ev, id, s(sec), who, who, "BUFF");
@@ -963,9 +980,11 @@ describe("T308 round 4 (codex 85-tk-L5-T308-1d)", () => {
       ],
       damageOut: [hit("dk", "1249658", "Breath of Sindragosa", 29)],
     } as any);
-    expect(auraSurelyUpPastMs(u, u, "1249658", "152279", s(18), s(60))).toBe(
-      true,
-    );
+    expect(
+      auraSurelyUpPastMs(u, u, "1249658", "152279", s(18), s(60), {
+        run: runAt(u, "dk", "1249658", 10),
+      }),
+    ).toBe(true);
   });
   it("#4: an aura-only life with no REMOVED ends at its holder's death, refreshed or not", () => {
     const u = enh(
@@ -1189,13 +1208,30 @@ describe("T308 round 8 (codex 85-tk-L5-T308-1h)", () => {
     ];
     (u as any).auraEvents = rows;
     const args = [u, u, "466772", "384352", s(18), s(60)] as const;
-    expect(auraSurelyUpPastMs(...args, { lifeStartMs: s(t) })).toBe(false);
-    // …a refresh after the renewed deadline is the evidence (1 #4)
+    // the builder's run: anchored on each REFRESH in turn, capped at 43 s
+    const anchors = runAt(u, "sh", "466772", t)?.anchors;
+    expect(anchors?.map((a) => a.atMs)).toEqual(
+      [10, 15, 20, 25, 30, 35].map(s),
+    );
+    expect(anchors?.at(-1)?.capMs).toBe(s(43));
+    expect(
+      auraSurelyUpPastMs(...args, {
+        run: runAt(u, "sh", "466772", t),
+        lifeStartMs: s(t),
+      }),
+    ).toBe(false);
+    // …a refresh after the renewed deadline is the evidence (1 #4): the
+    // builder's anchor, past the press's own 18 s
     (u as any).auraEvents = [
       ...rows,
       aura(LogEvent.SPELL_AURA_REFRESH, "466772", 45, "sh"),
     ];
-    expect(auraSurelyUpPastMs(...args, { lifeStartMs: s(t) })).toBe(true);
+    expect(
+      auraSurelyUpPastMs(...args, {
+        run: runAt(u, "sh", "466772", t),
+        lifeStartMs: s(t),
+      }),
+    ).toBe(true);
   });
 });
 
@@ -1218,6 +1254,7 @@ describe("T308 round 9 (codex 85-tk-L5-T308-1i)", () => {
     // 8 s from 10 s: due off at 18 s; a hit at 21 s; the next life at 22.7 s
     expect(
       auraSurelyUpEndMs(u, u, "466772", "384352", s(18), s(22.7), {
+        run: runAt(u, "sh", "466772", 10),
         lifeStartMs: s(10),
       }),
     ).toBe(s(21));
@@ -1244,6 +1281,7 @@ describe("T308 (codex 80-PIPE-259): `untilLine` — the next life's millisecond 
   // 8 s from 10 s: due off at 18 s; the next life's APPLIED at 22.7 s, line 500
   const read = (u: ReturnType<typeof unit>, untilLine?: number) =>
     auraSurelyUpEndMs(u, u, "466772", "384352", s(18), s(22.7), {
+      run: runAt(u, "sh", "466772", 10),
       lifeStartMs: s(10),
       ...(untilLine !== undefined ? { untilLine } : {}),
     });
@@ -1334,6 +1372,7 @@ describe("T193 × T308 (codex 80-WSL-BW57-7 #2): a run re-stated past its length
   it("auraSurelyUpEndMs: no lost end at the re-statement; the life runs to its last tick (21 s)", () => {
     expect(
       auraSurelyUpEndMs(druid, target, BLEED, "274837", s(10 + d), s(60), {
+        run: runAt(target, "d", BLEED, 10, { d: druid, t: target }),
         lifeStartMs: s(10),
       }),
     ).toBe(s(21));
@@ -1378,6 +1417,55 @@ describe("B267 (codex 80-WSL-BW57-8 #2): a stack moves the anchor a re-statement
     const combat = { ...COMBAT, units: { p, dk } };
     expect(
       hasOffensiveSpellActive(p, s(24), new Set(["dk"]), undefined, combat),
+    ).toBe(true);
+    expect(
+      hasOffensiveSpellActive(p, s(30), new Set(["dk"]), undefined, combat),
+    ).toBe(false);
+  });
+
+  it("T341 (codex 80-WSL-BW57-9 #5): a run first seen as a stack is the builder's run — up at 14 s, off after its 17 s REMOVED", () => {
+    const p = pal([
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, 11),
+      row(LogEvent.SPELL_AURA_REMOVED, 17),
+    ]);
+    const combat = { ...COMBAT, units: { p, dk } };
+    expect(
+      hasOffensiveSpellActive(p, s(14), new Set(["dk"]), undefined, combat),
+    ).toBe(true);
+    expect(
+      hasOffensiveSpellActive(p, s(18), new Set(["dk"]), undefined, combat),
+    ).toBe(false);
+  });
+
+  it("T341 (codex 80-WSL-BW57-9 #4): a falling stack renews nothing — the run's cap is its 12 s stack's, the 26 s REMOVED_DOSE no fresh length", () => {
+    const p = pal([
+      row(LogEvent.SPELL_AURA_APPLIED, 10),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, 12),
+      row(LogEvent.SPELL_AURA_REMOVED_DOSE, 26),
+    ]);
+    const run = runAt(p, "dk", MARK, 10, { p, dk });
+    // the stack is an anchor; the falling stack is none
+    expect(run?.anchors).toEqual([
+      { atMs: s(10), capMs: s(10 + d) },
+      { atMs: s(12), capMs: s(12 + d) },
+    ]);
+    // the evidence reader: nothing past the run's cap (was 26 + d)
+    expect(
+      auraSurelyUpEndMs(dk, p, MARK, "439843", s(10 + d), s(60), {
+        run,
+        lifeStartMs: s(10),
+      }),
+    ).toBeUndefined();
+    // the active reader: up to the cap (+1 s), not on to 26 + d
+    const combat = { ...COMBAT, units: { p, dk } };
+    expect(
+      hasOffensiveSpellActive(
+        p,
+        s(12 + d + 0.5),
+        new Set(["dk"]),
+        undefined,
+        combat,
+      ),
     ).toBe(true);
     expect(
       hasOffensiveSpellActive(p, s(30), new Set(["dk"]), undefined, combat),

@@ -12,9 +12,10 @@
  * Check `burstAuraPastSpan`, kind = the evidence (the spell in the detail;
  * `report()` splits per spell):
  *  - `surely up` (in the total) — the producer's own reading
- *    (`auraSurelyUpPastMs`: the aura's REFRESH / DOSE rows, or the owner's
- *    damage / heal rows under its name, more than 1 s past the printed
- *    end): the span should have run on (T308);
+ *    (`auraSurelyUpPastMs`: the builder's run of the aura shown up — its
+ *    last REFRESH / APPLIED / DOSE, the end its ticks carried it to — or
+ *    the owner's damage / heal rows under its name, more than 1 s past the
+ *    printed end; pipeline T341): the span should have run on (T308);
  *  - `lost: re-applied` — an APPLIED of the aura on the owner later in the
  *    round with no REMOVED before it: the first life ended unlogged — and
  *    the predicate, read up to that APPLIED, shows nothing of it past its
@@ -32,6 +33,7 @@ import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcas
 import {
   AURA_SURELY_UP_PAST_MS,
   auraLifeLastPress,
+  auraRunCapAt,
   auraSurelyUpEndMs,
   auraSurelyUpUntilMs,
   otherEffectAurasOf,
@@ -321,6 +323,9 @@ export function run(ctx: IRoundCtx): void {
       capMs,
       reappliedRow ? Math.min(untilMs, tsOf(reappliedRow)) : untilMs,
       {
+        // the builder's run the life is (pipeline T341): the producers'
+        // deadline, from the run's own anchor and cap
+        run: auraRunCapAt(holder, ctx.legacy as never, owner.id, app.spellId, tsOf(app)),
         // …by log line: a row in the new APPLIED's millisecond logged after
         // it is the new life's (codex 80-PIPE-259 (b))
         ...(reappliedRow && lineOf(reappliedRow) !== undefined

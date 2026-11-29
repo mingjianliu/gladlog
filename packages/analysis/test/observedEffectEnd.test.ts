@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   AURA_SURELY_UP_NEXT_PRESS_LEAD_MS,
+  auraRunCapAt,
   auraSurelyUpPastMs,
   auraSurelyUpUntilMs,
 } from "../src/utils/auraSurelyUp";
@@ -546,15 +547,24 @@ describe("T308: a life the log never closes, shown still up past its official en
     expect(observedEffectEndSeconds(caster, AVATAR, 10, 34, combat)).toBeNull();
   });
 
-  it("evidence inside the cap's own second is none; a re-APPLIED is a lost end", () => {
+  /** the builder's run of the life applied at 10 s (pipeline T341) */
+  const runOf = (u: ReturnType<typeof open>) =>
+    auraRunCapAt(u.caster, u.combat, "c1", AVATAR, T0 + 10_000);
+
+  it("evidence inside the cap's own second is none; a re-APPLIED opens the builder's next run — read up to it, nothing past it", () => {
+    const none = open([]);
+    expect(runOf(none)).toEqual({
+      anchors: [{ atMs: T0 + 10_000, capMs: T0 + 30_000 }],
+    });
     expect(
       auraSurelyUpPastMs(
-        open([]).caster,
-        open([]).caster,
+        none.caster,
+        none.caster,
         AVATAR,
         AVATAR,
         T0 + 30_000,
         T0 + 60_000,
+        { run: runOf(none) },
       ),
     ).toBe(false);
     const near = open([], [30.6]);
@@ -566,9 +576,13 @@ describe("T308: a life the log never closes, shown still up past its official en
         AVATAR,
         T0 + 30_000,
         T0 + 60_000,
+        { run: runOf(near) },
       ),
     ).toBe(false);
+    // the 40 s APPLIED is a run of its own (the builder's split): the caller
+    // reads up to it, and the 45 s row is that run's
     const lost = open([[LogEvent.SPELL_AURA_APPLIED, 40]], [45]);
+    expect(runOf(lost)?.anchors.at(-1)?.capMs).toBe(T0 + 30_000);
     expect(
       auraSurelyUpPastMs(
         lost.caster,
@@ -576,9 +590,22 @@ describe("T308: a life the log never closes, shown still up past its official en
         AVATAR,
         AVATAR,
         T0 + 30_000,
-        T0 + 60_000,
+        T0 + 40_000,
+        { run: runOf(lost) },
       ),
     ).toBe(false);
+    const before = open([[LogEvent.SPELL_AURA_APPLIED, 40]], [35]);
+    expect(
+      auraSurelyUpPastMs(
+        before.caster,
+        before.caster,
+        AVATAR,
+        AVATAR,
+        T0 + 30_000,
+        T0 + 40_000,
+        { run: runOf(before) },
+      ),
+    ).toBe(true);
   });
 });
 
@@ -609,7 +636,7 @@ describe("T308: what is and is not evidence (codex 85-tk-L5-T308-1)", () => {
         AVATAR,
         CAP,
         next,
-        { nextPressMs: next },
+        { run: undefined, nextPressMs: next },
       ),
     ).toBe(false);
     expect(
@@ -620,7 +647,7 @@ describe("T308: what is and is not evidence (codex 85-tk-L5-T308-1)", () => {
         AVATAR,
         CAP,
         next,
-        { nextPressMs: next },
+        { run: undefined, nextPressMs: next },
       ),
     ).toBe(true);
   });
@@ -628,8 +655,13 @@ describe("T308: what is and is not evidence (codex 85-tk-L5-T308-1)", () => {
     const holder = { id: "e1", auraEvents: [] } as never;
     const other = { id: "e2", auraEvents: [] } as never;
     const c = caster([row(40)]);
-    expect(auraSurelyUpPastMs(c, holder, AVATAR, AVATAR, CAP, END)).toBe(true);
-    expect(auraSurelyUpPastMs(c, other, AVATAR, AVATAR, CAP, END)).toBe(false);
+    const none = { run: undefined };
+    expect(auraSurelyUpPastMs(c, holder, AVATAR, AVATAR, CAP, END, none)).toBe(
+      true,
+    );
+    expect(auraSurelyUpPastMs(c, other, AVATAR, AVATAR, CAP, END, none)).toBe(
+      false,
+    );
   });
   it("#8: an absorbed swing names the victim's shield, no row of the caster's", () => {
     const absorbed = row(40, {
@@ -643,24 +675,39 @@ describe("T308: what is and is not evidence (codex 85-tk-L5-T308-1)", () => {
         AVATAR,
         CAP,
         END,
+        { run: undefined },
       ),
     ).toBe(false);
   });
-  it("#7: a re-broadcast pair mid-life is no lost end", () => {
+  it("#7: a re-broadcast pair mid-life is no lost end — the builder's run, refreshed at 40 s, is the evidence", () => {
     const a = (ev: LogEvent, s: number) => ({
       ...makeAuraEvent(ev, AVATAR, T0 + s * 1000, "c1", "c1", "BUFF"),
+      srcUnitName: "Caster",
     });
-    const holder = caster(
-      [],
-      [
+    const holder = makeUnit("c1", {
+      name: "Caster",
+      auraEvents: [
+        a(LogEvent.SPELL_AURA_APPLIED, 10),
         a(LogEvent.SPELL_AURA_REMOVED, 35),
         a(LogEvent.SPELL_AURA_APPLIED, 35),
         a(LogEvent.SPELL_AURA_REFRESH, 40),
       ],
+    } as never);
+    const run = auraRunCapAt(
+      holder,
+      { startTime: T0, endTime: END, units: { c1: holder } },
+      "c1",
+      AVATAR,
+      T0 + 10_000,
     );
-    expect(auraSurelyUpPastMs(holder, holder, AVATAR, AVATAR, CAP, END)).toBe(
-      true,
-    );
+    // the re-broadcast pair is no anchor; the 40 s REFRESH is
+    expect(run?.anchors).toEqual([
+      { atMs: T0 + 10_000, capMs: T0 + 30_000 },
+      { atMs: T0 + 40_000, capMs: T0 + 60_000 },
+    ]);
+    expect(
+      auraSurelyUpPastMs(holder, holder, AVATAR, AVATAR, CAP, END, { run }),
+    ).toBe(true);
   });
 });
 
@@ -721,6 +768,7 @@ describe("T308 round 2: the predicate's own limits (codex 85-tk-L5-T308-1b)", ()
     } as never;
     const read = (other?: ReadonlySet<string>) =>
       auraSurelyUpPastMs(c, c, "274837", "274837", T0 + 11_000, T0 + 60_000, {
+        run: undefined,
         otherAuraIds: other,
       });
     expect(read()).toBe(true);

@@ -92,6 +92,20 @@ export interface IAuraInterval {
    * official-length cap (pipeline T193): where that cap fell. The official
    * length is `(capToS ?? toS) − capFromS`. */
   capToS?: number;
+  /** With `inferredEnd`: every row the cap was anchored on in turn — the
+   * run's opening row, then each REFRESH / APPLIED_DOSE that moved the
+   * anchor (`capFromS` is the last; a falling stack moves nothing), the
+   * later piece's appended when two pieces were joined. The run's cap
+   * history: a reader asking whether the aura outlived the length it was
+   * due to run (`auraSurelyUpEndMs`) reads it here instead of re-walking
+   * the rows (pipeline T341, codex 80-WSL-BW57-9 #4). */
+  anchorsS?: number[];
+  /** With `inferredStart`: the run's first row the log shows — the REFRESH
+   * that opened it, or the lone close. `fromS` backs it up by the official
+   * length, a guess; a reader asserting the aura up from the log reads it
+   * from here (pipeline T341: "not before the log shows an aura", codex
+   * 85-tk-L4-T340-3 #3). */
+  seenFromS?: number;
   /** The row that closed it (REMOVED / BROKEN), when one did: what was
    * logged in its millisecond BEFORE it happened under the aura (fact9 D2,
    * 03cba5ac 2:09: a Shadow Word: Madness tick under Time Dilation, logged
@@ -368,7 +382,11 @@ export function buildAuraIntervalsUncached(
     /** 最后一次 APPLIED/REFRESH/DOSE 的时刻 —— 官方时长封顶的锚点(2026-08-21
      * 防伪规则上移,见下)。 */
     lastSeenS: number;
+    /** every `lastSeenS` in turn (`anchorsS`) */
+    anchorsS: number[];
     inferredStart: boolean;
+    /** with `inferredStart`: the row that opened it (`seenFromS`) */
+    seenFromS?: number;
     spellName: string;
     srcUnitName: string;
     srcUnitId?: string;
@@ -606,13 +624,18 @@ export function buildAuraIntervalsUncached(
           fromS: existing.fromS,
           toS: d === null ? t : (tickedTo ?? Math.min(t, capS)),
           inferredStart: existing.inferredStart,
+          ...(existing.seenFromS === undefined
+            ? {}
+            : { seenFromS: existing.seenFromS }),
           inferredEnd: true,
           capFromS: existing.lastSeenS,
+          anchorsS: existing.anchorsS,
           ...(tickedTo === undefined ? {} : { capToS: capS }),
         });
         open.set(key, {
           fromS: t,
           lastSeenS: t,
+          anchorsS: [t],
           inferredStart: false,
           spellName: a.spellName ?? existing.spellName,
           srcUnitName: a.srcUnitName,
@@ -620,6 +643,7 @@ export function buildAuraIntervalsUncached(
         });
       } else if (existing) {
         existing.lastSeenS = t; // DOSE 叠层:活动证据,只挪封顶锚
+        existing.anchorsS.push(t);
       } else {
         // fact9 D19 (5f992d25 1:26): an aura first shown inside a batch that
         // re-states its holder (`isResyncBatchAt` — the holder was unseen:
@@ -637,6 +661,7 @@ export function buildAuraIntervalsUncached(
         open.set(key, {
           fromS: fromS ?? t,
           lastSeenS: fromS ?? t,
+          anchorsS: [fromS ?? t],
           inferredStart: false,
           spellName: a.spellName ?? "",
           srcUnitName: a.srcUnitName,
@@ -648,6 +673,7 @@ export function buildAuraIntervalsUncached(
       const t = rel(a.timestamp);
       if (existing) {
         existing.lastSeenS = t; // 续时:同段延长,挪封顶锚
+        existing.anchorsS.push(t);
       } else {
         // Already up but no APPLIED was seen: back up by at most the official
         // duration
@@ -655,7 +681,9 @@ export function buildAuraIntervalsUncached(
         open.set(key, {
           fromS: d === null ? 0 : Math.max(0, t - d),
           lastSeenS: t,
+          anchorsS: [t],
           inferredStart: true,
+          seenFromS: t,
           spellName: a.spellName ?? "",
           srcUnitName: a.srcUnitName,
           srcUnitId: a.srcUnitId,
@@ -685,6 +713,7 @@ export function buildAuraIntervalsUncached(
           fromS: o.fromS,
           toS,
           inferredStart: o.inferredStart,
+          ...(o.seenFromS === undefined ? {} : { seenFromS: o.seenFromS }),
           inferredEnd: false,
           ...closeRowOf(a, unit),
         });
@@ -715,6 +744,7 @@ export function buildAuraIntervalsUncached(
             fromS: d === null ? 0 : Math.max(0, t - d),
             toS: t,
             inferredStart: true,
+            seenFromS: t,
             inferredEnd: false,
             ...closeRowOf(a, unit),
           });
@@ -748,8 +778,10 @@ export function buildAuraIntervalsUncached(
       fromS: o.fromS,
       toS: d === null ? durationS : (tickedTo ?? Math.min(durationS, capS)),
       inferredStart: o.inferredStart,
+      ...(o.seenFromS === undefined ? {} : { seenFromS: o.seenFromS }),
       inferredEnd: true,
       capFromS: o.lastSeenS,
+      anchorsS: o.anchorsS,
       ...(tickedTo === undefined ? {} : { capToS: capS }),
     });
   }
@@ -946,6 +978,9 @@ export function joinReappliedIntervals(
       else delete prev.capFromS;
       if (iv.capToS !== undefined) prev.capToS = iv.capToS;
       else delete prev.capToS;
+      if (iv.anchorsS !== undefined)
+        prev.anchorsS = [...(prev.anchorsS ?? []), ...iv.anchorsS];
+      else delete prev.anchorsS;
       // the joined interval ends at the later one's closing row (codex
       // 20-F24-15 #3: fact9 D2's same-ms rows were lost on this path)
       if (iv.toRow) prev.toRow = iv.toRow;
@@ -1034,6 +1069,8 @@ function endKarmaAtItsShield(out: IAuraInterval[]): void {
     else delete iv.capFromS;
     if (shield.capToS !== undefined) iv.capToS = shield.capToS;
     else delete iv.capToS;
+    if (shield.anchorsS !== undefined) iv.anchorsS = shield.anchorsS;
+    else delete iv.anchorsS;
     if (shield.toRow) iv.toRow = shield.toRow;
     else delete iv.toRow;
   }

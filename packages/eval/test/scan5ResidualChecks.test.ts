@@ -1959,19 +1959,28 @@ describe("intoDefenseLanded: the wall's span is its own rows", () => {
 describe("offensiveTagWrong", () => {
   const line =
     "0:27  [ENEMY DEF]   2(RPaladin) (Retribution Paladin): Divine Protection (20%, 8.0s) [friendly offensive CD active] (at 71% HP)";
-  const up = (spellId: string) =>
+  // a row in a unit's aura list is a row ON that unit — the interval builder
+  // the offensive reader takes its runs from reads only those (pipeline T341)
+  const up = (destUnitId: string) => (spellId: string) =>
     rowOf(LogEvent.SPELL_AURA_APPLIED, 12_000, {
       spellId,
       spellName: "x",
       srcUnitId: "Ally",
+      destUnitId,
     });
   const seen = (allyAuras: string[], enemyAuras: string[]) =>
     of(
       scan(
         runFriendlyOffensiveTag,
         [
-          unit("Ally", "1", 1, { info: {}, auraEvents: allyAuras.map(up) }),
-          unit("Enemy", "2", 2, { info: {}, auraEvents: enemyAuras.map(up) }),
+          unit("Ally", "1", 1, {
+            info: {},
+            auraEvents: allyAuras.map(up("Ally")),
+          }),
+          unit("Enemy", "2", 2, {
+            info: {},
+            auraEvents: enemyAuras.map(up("Enemy")),
+          }),
         ],
         [line],
       ),
@@ -2002,7 +2011,7 @@ describe("offensiveTagWrong", () => {
             unit("Ally", "1", 1, {
               info: {},
               spec: "102",
-              auraEvents: [up("81700")],
+              auraEvents: [up("Ally")("81700")],
               spellCastEvents: [
                 rowOf(LogEvent.SPELL_CAST_SUCCESS, pressMs, {
                   spellId: "205636",
@@ -2033,8 +2042,14 @@ describe("offensiveTagWrong", () => {
       scan(
         runFriendlyOffensiveTag,
         [
-          unit("Ally", "1", 1, { info: {}, auraEvents: allyAuras.map(up) }),
-          unit("Enemy", "2", 2, { info: {}, auraEvents: enemyAuras.map(up) }),
+          unit("Ally", "1", 1, {
+            info: {},
+            auraEvents: allyAuras.map(up("Ally")),
+          }),
+          unit("Enemy", "2", 2, {
+            info: {},
+            auraEvents: enemyAuras.map(up("Enemy")),
+          }),
         ],
         lines,
       ),
@@ -2056,7 +2071,7 @@ describe("offensiveTagWrong", () => {
           unit("Ally", "1", 1, {
             info: {},
             auraEvents: [
-              { ...up("162264"), destUnitId: "Ally", auraType: "BUFF" },
+              { ...up("Ally")("162264"), auraType: "BUFF" },
             ],
             spellCastEvents:
               pressMs === undefined

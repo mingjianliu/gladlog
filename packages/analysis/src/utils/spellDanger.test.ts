@@ -181,6 +181,7 @@ describe("both consumers read the canonical table", () => {
           {
             spellId: "274838",
             srcUnitId: "F1",
+            destUnitId: "E1",
             auraType,
             timestamp: 1_000,
             logLine: { event: LogEvent.SPELL_AURA_APPLIED, timestamp: 1_000 },

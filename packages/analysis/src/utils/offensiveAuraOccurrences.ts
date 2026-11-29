@@ -13,6 +13,7 @@ import { auraStandsForPressAt } from "./auraActivationEra";
 import { buildAuraIntervals, isAuraCloseEvent } from "./auraIntervals";
 import {
   auraLifeLastPress,
+  auraRunCapOf,
   auraSurelyUpEndMs,
   auraSurelyUpUntilMs,
   otherEffectAurasOf,
@@ -739,7 +740,13 @@ export function auraOffensiveOccurrences(
         pressId ?? iv.spellId,
         capMs,
         untilMs,
-        { nextPressMs, otherAuraIds, lifeStartMs: startMs },
+        {
+          // the builder's run this life is (pipeline T341)
+          run: auraRunCapOf(iv, bounds.startTime, unit),
+          nextPressMs,
+          otherAuraIds,
+          lifeStartMs: startMs,
+        },
       );
       // (it holds the renewed length already; shorter only where the next
       // press, a death or the round's end cuts it)

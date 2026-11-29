@@ -7,8 +7,11 @@ import {
   effectSpanIdsOfCast,
 } from "../data/castEffectAuras";
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { appliedRestatesRun, officialDurationS } from "./auraIntervals";
-import { dropAuraRebroadcasts } from "./auraRebroadcast";
+import {
+  appliedRestatesRun,
+  buildAuraIntervals,
+  officialDurationS,
+} from "./auraIntervals";
 import { COPY_CAST_IDS } from "./castPress";
 import { isVariantPress } from "./cooldowns";
 
@@ -200,34 +203,131 @@ export function auraLifeLastPress(
   }
 }
 
+/** T341: what the interval builder says of a run the log never closed, in
+ * absolute ms — the reader's whole knowledge of the run's rows
+ * (`auraRunCapOf`). */
+export interface IAuraRunCap {
+  /** the rows the builder anchored the run's cap on in turn
+   * (`IAuraInterval.anchorsS`: its opening row, each REFRESH / DOSE), each
+   * with the official-length cap counted from it */
+  anchors: ReadonlyArray<{ atMs: number; capMs: number }>;
+  /** with the source's ticks carrying the run past its cap (pipeline T193,
+   * `capToS` set): where the builder ended it */
+  carriedToMs?: number;
+}
+
+/**
+ * T341: the cap history of a run `buildAuraIntervals` left unclosed, read
+ * off the interval itself — undefined for a closed run or an aura of no
+ * official length. `startTime` is the bounds the builder was asked over;
+ * `caster` prices each length, as the builder's `casterOf` does.
+ */
+export function auraRunCapOf(
+  iv: {
+    spellId: string;
+    toS: number;
+    inferredEnd: boolean;
+    anchorsS?: readonly number[];
+    capToS?: number;
+  },
+  startTime: number,
+  caster: Parameters<typeof officialDurationS>[1],
+): IAuraRunCap | undefined {
+  if (!iv.inferredEnd || !iv.anchorsS?.length) return undefined;
+  const anchors: Array<{ atMs: number; capMs: number }> = [];
+  for (const s of iv.anchorsS) {
+    const atMs = Math.round(startTime + s * 1000);
+    const d = officialDurationS(iv.spellId, caster, atMs);
+    if (d === null) return undefined;
+    anchors.push({ atMs, capMs: atMs + d * 1000 });
+  }
+  return {
+    anchors,
+    ...(iv.capToS === undefined
+      ? {}
+      : { carriedToMs: Math.round(startTime + iv.toS * 1000) }),
+  };
+}
+
+/**
+ * T341: the builder's run of `auraId` from `casterId` on `holder` that
+ * holds the instant `atMs` (a life's application) — `buildAuraIntervals`
+ * over `bounds`, its units pricing the length — as `auraRunCapOf` reads it.
+ * For a reader that holds no interval of its own (scan5/t308); the
+ * producers pass the interval they already read.
+ */
+export function auraRunCapAt(
+  holder: ICombatUnit,
+  bounds: {
+    startTime: number;
+    endTime: number;
+    units?: Record<string, ICombatUnit>;
+  },
+  casterId: string,
+  auraId: string,
+  atMs: number,
+): IAuraRunCap | undefined {
+  const at = (atMs - bounds.startTime) / 1000;
+  const iv = buildAuraIntervals(holder, bounds)
+    .filter(
+      (o) =>
+        o.spellId === auraId &&
+        o.srcUnitId === casterId &&
+        o.fromS <= at + 0.001 &&
+        at <= o.toS + 0.001,
+    )
+    .pop();
+  if (!iv) return undefined;
+  return auraRunCapOf(
+    iv,
+    bounds.startTime,
+    bounds.units?.[casterId] ?? (holder.id === casterId ? holder : undefined),
+  );
+}
+
 /**
  * T308 (user 2026-11-27): does the log show `auraId` (the caster's, on
  * `holder`) still up more than `AURA_SURELY_UP_PAST_MS` past `capMs` — the
  * official end of a life with no REMOVED — and before `untilMs` (the round's
- * end, or the caster's next press `nextPressMs`)? Positive evidence only:
- * - the aura's own REFRESH / APPLIED_DOSE / REMOVED_DOSE on the holder by the
- *   caster, up to `untilMs` (a REFRESH by the next press says the aura was
- *   still up for it to refresh — an ended one is APPLIED);
+ * end, or the caster's next press `nextPressMs`)? Positive evidence only.
+ *
+ * Pipeline T341 (B267, codex 80-WSL-BW57-9 #4): the run is the interval
+ * builder's (`run`, `auraRunCapOf`) — its pairing, its anchors and its
+ * caps; this reader walks none of the aura's own rows. The deadline runs
+ * with the run's anchors from the life's start: one inside the life's
+ * current length renews it from there and proves nothing past it; one
+ * logged more than the slack past that deadline is the aura up after it
+ * was due off — the evidence (a REFRESH by the next press says the aura
+ * was still up for it to refresh — an ended one is APPLIED; codex
+ * 85-tk-L5-T308-1 #4: a refresh 5 s past an 8 s Doom Winds; 1h #2:
+ * a52e5d1d r1's Ignite, refreshed to 185.3 s, its 9 s due off at 194.3 s,
+ * read up to the round's end off its own routine refreshes). A falling
+ * stack is no anchor: it renews nothing (Reaper's Mark stacked at 12 s, a
+ * stack lost at 26 s, had read up to 38 s). The end the source's ticks
+ * carried the run to (`run.carriedToMs`) is evidence as well. Then:
  * - the caster's own damage / heal rows under the aura's or the press's
- *   English name, before `nextPressMs − AURA_SURELY_UP_NEXT_PRESS_LEAD_MS`
- *   (codex 85-tk-L5-T308-1 #1), and ON the holder when the holder is not the
+ *   English name, past the deadline, before
+ *   `nextPressMs − AURA_SURELY_UP_NEXT_PRESS_LEAD_MS` (codex
+ *   85-tk-L5-T308-1 #1), and ON the holder when the holder is not the
  *   caster — a target's debuff is read off its own hits, not another copy's
  *   (#2: Temporal Wound on a pet); an absorbed melee swing names the
  *   victim's shield, not an ability of the attacker, and is no row of it (#8).
- * A re-APPLIED of the aura (re-broadcast pairs dropped, as the interval
- * builder does — #7) is a lost end, not evidence. Shared with scan5/t308
+ * A new run the builder opened is the caller's bound: `untilMs` never runs
+ * past the next run of the aura from this source. Shared with scan5/t308
  * `burstAuraPastSpan`.
  */
 export function auraSurelyUpEndMs(
-  caster: Pick<ICombatUnit, "id" | "damageOut" | "healOut"> &
-    Partial<Pick<ICombatUnit, "spec" | "info" | "spellCastEvents">>,
-  holder: Pick<ICombatUnit, "id" | "auraEvents"> &
-    Partial<Pick<ICombatUnit, "damageIn" | "missesIn">>,
+  caster: Pick<ICombatUnit, "id" | "damageOut" | "healOut">,
+  holder: Pick<ICombatUnit, "id">,
   auraId: string,
   castSpellId: string,
   capMs: number,
   untilMs: number,
   opts: {
+    /** the builder's run this life is (`auraRunCapOf`); undefined when the
+     * builder closed it or knows no length for it — then only rows past
+     * `capMs` */
+    run: IAuraRunCap | undefined;
     /** the caster's next press of the spell (Infinity when none) */
     nextPressMs?: number;
     /** the press's OTHER effect auras — each has a life of its own, and a
@@ -235,15 +335,16 @@ export function auraSurelyUpEndMs(
      * (codex 85-tk-L5-T308-1b #1: Feral Frenzy's bleed 274838 ticking
      * past the caster's own 1 s 274837, both named "Feral Frenzy") */
     otherAuraIds?: ReadonlySet<string>;
-    /** the life's start: its own REFRESH / DOSE rows from here on renew the
-     * deadline (codex 85-tk-L5-T308-1h #2); unset, only rows past `capMs` */
+    /** the life's start: the run's anchors and the caster's rows from here
+     * on are this life's (codex 85-tk-L5-T308-1h #2); unset, only those
+     * past `capMs` */
     lifeStartMs?: number;
     /** the log line `untilMs` stands for (the next life's APPLIED row): a
      * row in that millisecond is this life's only when logged before it
      * (codex 80-PIPE-259: a hit of the new life in its APPLIED's own
      * millisecond read as the old one up) */
     untilLine?: number;
-  } = {},
+  },
 ): number | undefined {
   const nextPressMs = opts.nextPressMs ?? Infinity;
   const pastUntil = (r: {
@@ -253,72 +354,39 @@ export function auraSurelyUpEndMs(
     (opts.untilLine !== undefined &&
       r.logLine.timestamp === untilMs &&
       (r.logLine.lineIndex ?? -1) >= opts.untilLine);
-  const fromMs = capMs + AURA_SURELY_UP_PAST_MS;
-  if (!(untilMs > fromMs)) return undefined;
-  // a re-broadcast REMOVED + APPLIED pair is one aura, not a lost end
-  // (`dropAuraRebroadcasts`, as the interval builder reads it)
-  const own = dropAuraRebroadcasts(
-    (holder.auraEvents ?? []).filter(
-      (a) => a.spellId === auraId && a.srcUnitId === caster.id,
-    ),
-  );
-  // …before `untilMs`: an APPLIED at it is the next life that bounds this
-  // one, not a lost end of it (codex 85-tk-L5-T308-1i #1, 63d890de r5: an
-  // Ignite tick at 69.3 s, past its 67.3 s, read off by the 71.0 s
-  // application that ends the window)
-  const rows = own.filter(
-    (a) => a.logLine.timestamp > capMs && a.logLine.timestamp < untilMs,
-  );
-  // a lost end: applied again with nothing closing the life before it —
-  // unless it is the aura re-sent, as the interval builder reads one
-  // (`resentAuraApplications`; codex 85-tk-L5-T308-1d #3)
-  const resent = resentAuraApplications(caster, own, auraId, holder);
-  if (
-    rows.some(
-      (a) => a.logLine.event === LogEvent.SPELL_AURA_APPLIED && !resent.has(a),
-    )
-  )
-    return undefined;
-  // the deadline runs with the life's own refreshes: a REFRESH / DOSE inside
-  // the life's current length renews it from there (the builder's cap) and
-  // proves nothing past it; one logged more than the slack past that
-  // deadline is the aura up after it was due off — the evidence (codex
-  // 85-tk-L5-T308-1 #4: a refresh 5 s past an 8 s Doom Winds; 1h #2:
-  // a52e5d1d r1's Ignite, refreshed to 185.3 s, its 9 s due off at 194.3 s,
-  // had read up to the round's end off its own routine refreshes)
-  const renewing = (ev: string) =>
-    ev === LogEvent.SPELL_AURA_REFRESH ||
-    ev === LogEvent.SPELL_AURA_APPLIED_DOSE ||
-    ev === LogEvent.SPELL_AURA_REMOVED_DOSE;
+  if (!(untilMs > capMs + AURA_SURELY_UP_PAST_MS)) return undefined;
   const lifeStartMs = opts.lifeStartMs ?? capMs;
-  /** [row ms, deadline from that row on] */
+  /** an instant of the builder's run inside this life: from its start, by
+   * `untilMs` — an anchor in that millisecond only with no line to split it
+   * (the builder keeps none) */
+  const inLife = (t: number) =>
+    t >= lifeStartMs &&
+    (t < untilMs || (t === untilMs && opts.untilLine === undefined));
+  /** [anchor ms, deadline from that anchor on] */
   const deadlines: [number, number][] = [];
   let deadline = capMs;
   let surely = false;
-  /** the life's last row of its own (REFRESH / DOSE) up to `untilMs` */
-  let lastOwnMs = -Infinity;
-  for (const a of own) {
-    const t = a.logLine.timestamp;
-    // …a re-statement of the life (`resent`) is the aura up at its row and
-    // renews nothing: the builder keeps its cap where it was (T193)
-    const restated =
-      a.logLine.event === LogEvent.SPELL_AURA_APPLIED && resent.has(a);
-    if (t < lifeStartMs || pastUntil(a)) continue;
-    if (!renewing(a.logLine.event) && !restated) continue;
-    lastOwnMs = t;
-    if (t > deadline + AURA_SURELY_UP_PAST_MS) surely = true;
-    if (restated) continue;
-    const d = officialDurationS(auraId, caster as never, t);
-    if (d !== null && t + d * 1000 > deadline) {
-      deadline = t + d * 1000;
-      deadlines.push([t, deadline]);
-    }
-  }
+  /** the run's last instant shown up by `untilMs` */
+  let lastRunMs = -Infinity;
   const deadlineAt = (t: number): number => {
     let at = capMs;
     for (const [r, dl] of deadlines) if (r <= t) at = dl;
     return at;
   };
+  for (const a of opts.run?.anchors ?? []) {
+    if (!inLife(a.atMs)) continue;
+    lastRunMs = a.atMs;
+    if (a.atMs > deadline + AURA_SURELY_UP_PAST_MS) surely = true;
+    if (a.capMs > deadline) {
+      deadline = a.capMs;
+      deadlines.push([a.atMs, deadline]);
+    }
+  }
+  const carried = opts.run?.carriedToMs;
+  if (carried !== undefined && inLife(carried)) {
+    if (carried > lastRunMs) lastRunMs = carried;
+    if (carried > deadlineAt(carried) + AURA_SURELY_UP_PAST_MS) surely = true;
+  }
   const names = new Set([
     getEnglishSpellName(auraId, ""),
     getEnglishSpellName(castSpellId, ""),
@@ -351,12 +419,12 @@ export function auraSurelyUpEndMs(
   }
   // ruling (B) (coordinator 2026-11-27, codex 85-tk-L5-T308-1h #1): a life
   // shown up past its deadline ends at its LAST evidence — its last row of
-  // it, or the official length its last REFRESH / DOSE renewed it for (the
-  // interval builder's own reading of any unclosed life) — never past what
-  // the log shows, nor `untilMs` (7abf7067 r6: The Hunt's DoT ticked to
-  // 74.6 s and the span had run on to the 94.7 s death)
+  // it, or the length the run's last anchor renewed it for (the interval
+  // builder's own reading of any unclosed life) — never past what the log
+  // shows, nor `untilMs` (7abf7067 r6: The Hunt's DoT ticked to 74.6 s and
+  // the span had run on to the 94.7 s death)
   return surely
-    ? Math.min(untilMs, Math.max(deadline, lastOwnMs, lastRowMs))
+    ? Math.min(untilMs, Math.max(deadline, lastRunMs, lastRowMs))
     : undefined;
 }
 

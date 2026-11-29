@@ -18,6 +18,18 @@ import {
 const T0 = 1_000_000;
 
 function makeUnit(overrides: Partial<ICombatUnit> = {}): ICombatUnit {
+  // a row in a unit's aura list is a row ON that unit — the interval
+  // builder reads only those (pipeline T341: the offensive reader takes
+  // its runs from it)
+  const id = overrides.id ?? "P1";
+  if (overrides.auraEvents)
+    overrides = {
+      ...overrides,
+      auraEvents: overrides.auraEvents.map((a) => ({
+        ...a,
+        destUnitId: a.destUnitId ?? id,
+      })),
+    };
   return {
     id: "P1",
     name: "OwnerPlayer",

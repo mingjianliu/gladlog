@@ -107,11 +107,9 @@ import {
   auraStandsForPressAt,
 } from "./auraActivationEra";
 import {
-  appliedRestatesRun,
   buildAuraIntervals,
   dropAuraRebroadcasts,
   type IAuraInterval,
-  isAuraCloseEvent,
   officialDurationS,
   SAVE_CAST_AURA_PAIR_S,
   supersededAuraBreaks,
@@ -121,8 +119,10 @@ import {
   auraMasteryPressWallStartMs,
 } from "./auraMasteryBranch";
 import {
+  auraRunCapOf,
   auraSurelyUpEndMs,
   auraSurelyUpUntilMs,
+  type IAuraRunCap,
   nextAuraPressMs,
   otherEffectAurasOf,
 } from "./auraSurelyUp";
@@ -9776,6 +9776,153 @@ function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
   return rows;
 }
 
+/** One run of an offensive cooldown's effect aura on a unit, as the interval
+ * builder pairs it (`buildAuraIntervals`: re-broadcast pairs, a source-less
+ * REMOVED closing the oldest open run of the spell, a re-statement inside
+ * its length or carried past it by its source's ticks, a run first seen as
+ * a REFRESH or a stack, a stack moving the cap's anchor, a lost REMOVED's
+ * official-length cap — pipeline T341, B267 codex 80-WSL-BW57-9 #5: this
+ * reader pairs no rows of its own; a Reaper's Mark first seen as a stack
+ * at 11 s and removed at 17 s is up at 14 s, as the timeline shows it). */
+interface IOffensiveRun {
+  spellId: string;
+  cdId: string;
+  srcUnitId: string | undefined;
+  casterSpec: unknown;
+  /** every opening row of this aura from this source is a DEBUFF */
+  debuffOnly: boolean;
+  startMs: number;
+  /** the closing row's instant, or the builder's inferred end */
+  endMs: number;
+  inferredEnd: boolean;
+  /** with `inferredEnd`: the builder's cap of it (`auraRunCapOf`) */
+  cap?: IAuraRunCap;
+  /** the next run of the same aura from the same source (Infinity: none) */
+  nextStartMs: number;
+}
+interface IOffensiveRunsEntry {
+  unitId: string;
+  spec: unknown;
+  n: number;
+  startTime: number;
+  endTime: number;
+  units: unknown;
+  runs: IOffensiveRun[];
+}
+const OFFENSIVE_RUNS = new WeakMap<object, IOffensiveRunsEntry[]>();
+const OFFENSIVE_RUNS_ENTRIES_MAX = 4;
+/** no round given: the whole log is the window */
+const NO_ROUND = { startTime: 0, endTime: Number.MAX_SAFE_INTEGER };
+function offensiveRunsOf(
+  unit: ICombatUnit,
+  combat: { startTime: number; endTime: number } | undefined,
+): IOffensiveRun[] {
+  const bounds = combat ?? NO_ROUND;
+  const units = (bounds as { units?: Record<string, ICombatUnit> }).units;
+  let entries = OFFENSIVE_RUNS.get(unit.auraEvents);
+  if (!entries) {
+    entries = [];
+    OFFENSIVE_RUNS.set(unit.auraEvents, entries);
+  }
+  const hit = entries.find(
+    (e) =>
+      e.unitId === unit.id &&
+      e.spec === unit.spec &&
+      e.n === unit.auraEvents.length &&
+      e.startTime === bounds.startTime &&
+      e.endTime === bounds.endTime &&
+      e.units === units,
+  );
+  if (hit) return hit.runs;
+  // the caster this reader can see: the unit itself, or the combat's unit
+  // of that id — its talents price the aura
+  const intervals =
+    units !== undefined && units[unit.id] === unit
+      ? buildAuraIntervals(unit, bounds)
+      : buildAuraIntervals(
+          unit,
+          bounds,
+          new Map([
+            ...Object.values(units ?? {}).map((u) => [u.id, u] as const),
+            [unit.id, unit] as const,
+          ]),
+        );
+  /** `spellId|src` → is every opening row a DEBUFF */
+  const debuffOnly = new Map<string, boolean>();
+  for (const { aura, spellId } of offensiveAuraRowsOf(unit)) {
+    const ev = aura.logLine.event as string;
+    if (
+      ev !== LogEvent.SPELL_AURA_APPLIED &&
+      ev !== LogEvent.SPELL_AURA_REFRESH &&
+      ev !== LogEvent.SPELL_AURA_APPLIED_DOSE
+    )
+      continue;
+    const k = `${spellId}|${aura.srcUnitId ?? ""}`;
+    debuffOnly.set(
+      k,
+      (debuffOnly.get(k) ?? true) && aura.auraType === "DEBUFF",
+    );
+  }
+  const runs: IOffensiveRun[] = [];
+  const casterOf = (srcId: string | undefined): ICombatUnit | undefined =>
+    srcId === unit.id ? unit : units?.[srcId ?? ""];
+  for (const iv of intervals) {
+    if (OFFENSIVE_AURA_EVIDENCE.has(iv.spellId)) continue;
+    const casterSpec = iv.srcUnitId === unit.id ? unit.spec : undefined;
+    const cdId = offensiveCdOfAura(iv.spellId, casterSpec);
+    if (cdId === undefined) continue;
+    const cap = iv.inferredEnd
+      ? auraRunCapOf(iv, bounds.startTime, casterOf(iv.srcUnitId))
+      : undefined;
+    runs.push({
+      spellId: iv.spellId,
+      cdId,
+      srcUnitId: iv.srcUnitId,
+      casterSpec,
+      debuffOnly:
+        debuffOnly.get(`${iv.spellId}|${iv.srcUnitId ?? ""}`) ?? false,
+      // a run the builder backed up (a REFRESH with nothing open, a lone
+      // close) is up from its first row, never before the log shows the
+      // aura (codex 85-tk-L4-T340-3 #3): a lone REMOVED is no span at all
+      startMs: Math.round(
+        bounds.startTime + (iv.seenFromS ?? iv.fromS) * 1000,
+      ),
+      endMs:
+        (!iv.inferredEnd ? iv.toRow?.ms : undefined) ??
+        Math.round(bounds.startTime + iv.toS * 1000),
+      inferredEnd: iv.inferredEnd,
+      ...(cap === undefined ? {} : { cap }),
+      nextStartMs: Infinity,
+    });
+  }
+  runs.sort((a, b) => a.startMs - b.startMs);
+  for (const [i, r] of runs.entries()) {
+    const next = runs.find(
+      (o, j) =>
+        j > i &&
+        o.spellId === r.spellId &&
+        o.srcUnitId === r.srcUnitId &&
+        o.startMs > r.startMs,
+    );
+    if (next) r.nextStartMs = next.startMs;
+  }
+  if (entries.length >= OFFENSIVE_RUNS_ENTRIES_MAX) entries.shift();
+  entries.push({
+    unitId: unit.id,
+    spec: unit.spec,
+    n: unit.auraEvents.length,
+    startTime: bounds.startTime,
+    endTime: bounds.endTime,
+    units,
+    runs,
+  });
+  return runs;
+}
+
+/** how long past its official-length cap a run the log never closed still
+ * reads up (codex R6C-12 #2: its official length +1 s) */
+const OFFENSIVE_RUN_CAP_SLACK_MS = 1000;
+
 export function hasOffensiveSpellActive(
   unit: ICombatUnit,
   timestampMs: number,
@@ -9789,10 +9936,11 @@ export function hasOffensiveSpellActive(
   /** `TAG_OFFENSIVE_READING` for the `[friendly offensive CD active]` tag */
   reading?: { ownedEffectsToPress?: boolean },
 ): boolean {
+  const selfAsked =
+    requiredSourceIds === null || requiredSourceIds.has(unit.id);
   // GH #119: the aura-evidenced offensive effects (Havoc Metamorphosis,
   // Doom Winds) are answered from the SAME occurrence intervals the enemy-CD
-  // timeline uses — observed end, else a duration cap — never by the open-
-  // ended "applied, no removal = active forever" loop below. They are
+  // timeline uses — observed end, else a duration cap. They are
   // self-sourced, so only a filter that admits the unit itself sees them.
   // …not once its holder is dead: an occurrence's inferred end keeps the
   // length it was due to run (the countdown must not know a death still to
@@ -9807,23 +9955,10 @@ export function hasOffensiveSpellActive(
     );
   if (
     !holderDead &&
-    (requiredSourceIds === null || requiredSourceIds.has(unit.id)) &&
+    selfAsked &&
     auraOffensiveActiveAt(unit, timestampMs, spellIdFilter, combat)
   )
     return true;
-
-  const applied = new Map<string, number[]>();
-  const removed = new Map<string, number[]>();
-  const refreshed = new Map<string, number[]>();
-  /** T308: rows are paired as the interval builder pairs them (codex
-   * 85-tk-L5-T308-1b #7, 1c #3 / #7): a re-broadcast REMOVED + APPLIED pair
-   * is one aura; a REMOVED written with no source closes the OLDEST open run
-   * of the spell, not every one; an APPLIED while the run is open, inside
-   * its official length and with no press of it near, is the aura re-sent
-   * (`sourcePressedAuraNear`), not a new run. */
-  const cdOfRun = new Map<string, string>();
-  /** runKey → does the question's source / type / spell filter admit it */
-  const admitted = new Map<string, boolean>();
   // T340 (ruling R108), for the `[friendly offensive CD active]` tag alone
   // (`TAG_OFFENSIVE_READING`): an inert own effect is its press's, never a
   // span of its own — Kingsbane's stacks 394095 running on after the 385627
@@ -9852,7 +9987,7 @@ export function hasOffensiveSpellActive(
   // both removed at 71.381 s).
   if (
     !holderDead &&
-    (requiredSourceIds === null || requiredSourceIds.has(unit.id)) &&
+    selfAsked &&
     ownedLives.some(
       (l) =>
         l.startMs <= timestampMs &&
@@ -9863,222 +9998,138 @@ export function hasOffensiveSpellActive(
     )
   )
     return true;
-  const allRows =
-    ownedLives.length === 0
-      ? offensiveAuraRowsOf(unit)
-      : offensiveAuraRowsOf(unit).filter(
-          (r) => ownedEffectLifeOfRow(unit, r.aura, combat) === undefined,
-        );
-  const continuous = new Set(dropAuraRebroadcasts(allRows.map((r) => r.aura)));
   const unitsOfCombat = (
     combat as { units?: Record<string, ICombatUnit> } | undefined
   )?.units;
-  const casterOfRun = (srcId: string): ICombatUnit | undefined =>
-    srcId === unit.id ? unit : unitsOfCombat?.[srcId];
-  /** runKey → open since (ms), its last application / refresh (ms) */
-  const open = new Map<string, { lastSeenMs: number }>();
-  const isClose = isAuraCloseEvent;
-
-  for (const { aura, spellId, cdId, casterSpec } of allRows) {
-    if (!continuous.has(aura)) continue;
-    const ev = aura.logLine.event as string;
-    if (
-      (!aura.srcUnitId || aura.srcUnitId === "0000000000000000") &&
-      isClose(ev)
-    ) {
-      for (const k of open.keys())
-        if (k.startsWith(`${spellId}|`)) {
-          open.delete(k);
-          removed.set(k, [...(removed.get(k) ?? []), aura.timestamp]);
-          break;
-        }
-      continue;
-    }
-    // the question's filters pick which runs ANSWER, after every source's
-    // rows are paired — a source-less REMOVED closes the oldest open run of
-    // the spell whoever's it is, as the builder pairs it (codex
-    // 85-tk-L5-T308-1g #4: asked of mage B alone, the 13 s removal closed
-    // B's copy, A's having been filtered out)
+  // pipeline T341: the runs are the interval builder's (`offensiveRunsOf`);
+  // the question's filters pick which of them ANSWER, after every source's
+  // rows are paired — a source-less REMOVED closes the oldest open run of
+  // the spell whoever's it is (codex 85-tk-L5-T308-1g #4: asked of mage B
+  // alone, the 13 s removal closed B's copy, A's having been filtered out).
+  // One run per aura AND source: two mages' Touch of the Magi on one target
+  // are two debuffs, and the first one's REMOVED does not end the second
+  // (5-2 2:55: Blãýsiêß's 210824 removed at 2:55.25 ended Thermia's, up to
+  // 3:01.0, and Touch of Karma's press lost its `[friendly offensive CD
+  // active]` — fact2Scan offensiveTag)
+  for (const run of offensiveRunsOf(unit, combat)) {
+    if (run.startMs > timestampMs) break;
     const admits =
-      (requiredSourceIds === null || requiredSourceIds.has(aura.srcUnitId)) &&
+      (requiredSourceIds === null ||
+        requiredSourceIds.has(run.srcUnitId as string)) &&
       // fact2 (2026-10-20): asked of ANY source, the unit's own offensive
       // cooldown is a buff on it — a DEBUFF is an opponent's (once C10
       // resolved Feral Frenzy's 274838 to its cast, the friendly druid's
       // bleed on the enemy rogue read as the rogue's burst and the threat
       // gate dropped two uncleansed fears, ab7fbe2e 0:17)
-      !(requiredSourceIds === null && aura.auraType === "DEBUFF") &&
+      !(requiredSourceIds === null && run.debuffOnly) &&
       (spellIdFilter === undefined ||
-        spellIdFilter(spellId, casterSpec) ||
-        spellIdFilter(cdId, casterSpec));
-
-    // one run per aura AND source: two mages' Touch of the Magi on one
-    // target are two debuffs, and the first one's REMOVED does not end the
-    // second (5-2 2:55: Blãýsiêß's 210824 removed at 2:55.25 ended
-    // Thermia's, up to 3:01.0, and Touch of Karma's press lost its
-    // `[friendly offensive CD active]` — fact2Scan offensiveTag)
-    const runKey = `${spellId}|${aura.srcUnitId ?? ""}`;
-    cdOfRun.set(runKey, cdId);
+        spellIdFilter(run.spellId, run.casterSpec) ||
+        spellIdFilter(run.cdId, run.casterSpec));
+    if (!admits) continue;
+    // T340: a life the timeline gives its press is no span of its own
     if (
-      ev === LogEvent.SPELL_AURA_APPLIED ||
-      ev === LogEvent.SPELL_AURA_REFRESH
+      ownedLives.length > 0 &&
+      ownedEffectLifeOfRow(
+        unit,
+        {
+          spellId: run.spellId,
+          srcUnitId: run.srcUnitId,
+          timestamp: run.startMs,
+          logLine: { event: LogEvent.SPELL_AURA_APPLIED },
+        },
+        combat,
+      ) !== undefined
     )
-      admitted.set(runKey, admits || admitted.get(runKey) === true);
-    if (ev === LogEvent.SPELL_AURA_APPLIED) {
-      const run = open.get(runKey);
-      const caster = casterOfRun(aura.srcUnitId ?? "");
-      const dOpen =
-        run && caster
-          ? officialDurationS(spellId, caster, run.lastSeenMs)
-          : null;
-      // the run re-stated — inside its length, or past it while its
-      // source's ticks carried it (`appliedRestatesRun`, pipeline T193 ×
-      // T308; codex 80-WSL-BW57-7 #2: a Feral Frenzy bleed re-stated past
-      // its cap read as a new life)
-      if (
-        run !== undefined &&
-        caster !== undefined &&
-        appliedRestatesRun(
-          caster.spellCastEvents ?? [],
-          unit,
-          spellId,
-          aura.srcUnitId,
-          aura.timestamp,
-          run.lastSeenMs,
-          dOpen,
-        )
-      )
-        continue;
-      // a new run keeps the key's place in the open order, as the
-      // builder's `Map.set` does
-      open.set(runKey, { lastSeenMs: aura.timestamp });
-      applied.set(runKey, [...(applied.get(runKey) ?? []), aura.timestamp]);
-    } else if (
-      ev === LogEvent.SPELL_AURA_REFRESH ||
-      // …and a stack, as the builder moves its duration anchor on one (B267,
-      // codex 80-WSL-BW57-8 #2: Reaper's Mark stacked at 20 s, re-stated at
-      // 25 s, read as a new life off the 10 s anchor)
-      ev === LogEvent.SPELL_AURA_APPLIED_DOSE
-    ) {
-      const run = open.get(runKey);
-      // a REFRESH with no open run opens one, as the builder's does (an
-      // aura already up before its first row): a source-less REMOVED then
-      // closes it first (codex 85-tk-L5-T308-1d #5); the run starts there
-      // for the reading below too (1e #5: Touch of the Magi first seen as a
-      // REFRESH, re-sent, then REMOVED, read off while the builder paired it)
-      if (run) run.lastSeenMs = aura.timestamp;
-      else {
-        open.set(runKey, { lastSeenMs: aura.timestamp });
-        applied.set(runKey, [...(applied.get(runKey) ?? []), aura.timestamp]);
-      }
-      refreshed.set(runKey, [...(refreshed.get(runKey) ?? []), aura.timestamp]);
-    } else if (isClose(ev)) {
-      open.delete(runKey);
-      removed.set(runKey, [...(removed.get(runKey) ?? []), aura.timestamp]);
+      continue;
+    if (!run.inferredEnd) {
+      if (timestampMs < run.endMs) return true;
+      continue;
     }
-  }
-
-  for (const [runKey, applications] of Array.from(applied)) {
-    if (admitted.get(runKey) !== true) continue;
-    const [spellId, srcId] = runKey.split("|") as [string, string];
-    const removals = [...(removed.get(runKey) ?? [])].sort((a, b) => a - b);
-    const refreshes = refreshed.get(runKey) ?? [];
-    for (const applyTs of applications) {
-      if (applyTs > timestampMs) continue;
-      // fact8 D18: a REMOVED past the next APPLIED is that later run's
-      // (34d5e5bc: the first Deathmark, its REMOVED lost, stayed "up" to the
-      // second one's end 175 s later), as `buildAuraIntervals` splits a run
-      const nextApply = applications.find((a) => a > applyTs) ?? Infinity;
-      const removeTs = removals.find((r) => r > applyTs);
-      if (removeTs !== undefined && removeTs <= nextApply) {
-        if (removeTs > timestampMs) return true;
-        continue;
-      }
-      if (timestampMs >= nextApply) continue;
-      // a life with no REMOVED ends at its holder's death, as the timeline
-      // and the ledger end it (codex 85-tk-L5-T308-1c #5)
-      if (
-        (unit.deathRecords ?? []).some(
-          (d) => d.timestamp > applyTs && d.timestamp <= timestampMs,
-        )
+    // fact8 D18: a REMOVED past the next run's start is that later run's
+    // (34d5e5bc: the first Deathmark, its REMOVED lost, stayed "up" to the
+    // second one's end 175 s later) — the builder splits the run there
+    if (timestampMs >= run.nextStartMs) continue;
+    // a life with no REMOVED ends at its holder's death, as the timeline
+    // and the ledger end it (codex 85-tk-L5-T308-1c #5)
+    if (
+      (unit.deathRecords ?? []).some(
+        (d) => d.timestamp > run.startMs && d.timestamp <= timestampMs,
       )
-        continue;
-      // a REMOVED the log never wrote: up for its official length (+1 s)
-      // from its last (re)application, not for the rest of the round (codex
-      // R6C-12 #2: a Colossus Smash applied at 2:26 with no REMOVED tagged a
-      // Barkskin at 2:52 `[friendly offensive CD active]`); the length the
-      // caster's talents give it when the caster is this unit (codex
-      // 20-F19-01 #1: a 30 s talented Avenging Wrath read as 20 s), from
-      // the latest REFRESH (#2: an Ignite refreshed at 173 s); unknown
-      // length → up, as before
-      const anchor = Math.max(
-        applyTs,
-        ...refreshes.filter((r) => r >= applyTs && r <= timestampMs),
-      );
-      // the caster this reader can see: the unit itself, or the combat's
-      // unit of that id — its talents price the aura (codex
-      // 85-tk-L5-T308-1b #9: Circle of Life and Death's 4.8 s bleed read 6)
-      const caster = casterOfRun(srcId);
-      const fullS = buffFullDurationForCaster(spellId, caster, applyTs);
-      if (fullS === undefined || timestampMs <= anchor + (fullS + 1) * 1000)
-        return true;
-      // T308 (user 2026-11-27): …unless the log shows it still up past that
-      // length — the burst ledger's and the timeline's own reading
-      // (`auraSurelyUpEndMs`): then it ran on to its last evidence row,
-      // ruling (B), never past its next application or the round's end
-      // (codex 85-tk-L5-T308-1 #6: a Breath of Sindragosa
-      // ticking 4 s past its 8 s, no REMOVED, read off by the threat gate
-      // while the timeline ran it on). The round's end only on the combat
-      // itself (its units); a caster this reader does not hold, no reading.
-      if (
-        fullS !== undefined &&
-        caster !== undefined &&
-        combat !== undefined &&
-        (combat as { units?: unknown }).units !== undefined
-      ) {
-        // the press the life stands for at the instant: a later press of
-        // the spell inside the run (its aura REFRESHed) opens a life of its
-        // own, read from its own press as the timeline reads it (codex
-        // 85-tk-L5-T308-1c #6); the next press is the caster's next cast
-        // row of a button that puts the aura up, or the next application
-        // (1b #2, `nextAuraPressMs`)
-        const cdId = cdOfRun.get(runKey) ?? spellId;
-        let pressMs = applyTs;
-        for (
-          let q = nextAuraPressMs(caster, spellId, cdId, pressMs);
-          q <= timestampMs && q < nextApply;
-          q = nextAuraPressMs(caster, spellId, cdId, pressMs)
-        )
-          pressMs = q;
-        const pressFullS =
-          pressMs === applyTs
-            ? fullS
-            : (buffFullDurationForCaster(spellId, caster, pressMs) ?? fullS);
-        const nextPressMs = Math.min(
-          nextApply,
-          nextAuraPressMs(caster, spellId, cdId, pressMs),
-        );
-        const capMs = pressMs + pressFullS * 1000;
-        // never past the holder's death (#4)
-        const untilMs = auraSurelyUpUntilMs(
-          unit,
-          applyTs,
-          Math.min(roundEndMs(combat as never), nextPressMs),
-        );
-        const otherAuraIds = otherEffectAurasOf(cdId, spellId);
-        // …to its last evidence row (ruling (B), codex 85-tk-L5-T308-1h #1)
-        const evidenceEndMs = auraSurelyUpEndMs(
-          caster,
-          unit,
-          spellId,
-          cdId,
-          capMs,
-          untilMs,
-          { nextPressMs, otherAuraIds, lifeStartMs: applyTs },
-        );
-        if (evidenceEndMs !== undefined && timestampMs <= evidenceEndMs)
-          return true;
-      }
-    }
+    )
+      continue;
+    // a REMOVED the log never wrote: up to the builder's cap — its official
+    // length from its last (re)application, priced by the caster's talents
+    // (codex R6C-12 #2: a Colossus Smash applied at 2:26 with no REMOVED
+    // tagged a Barkskin at 2:52; 20-F19-01 #1 / #2: a 30 s talented
+    // Avenging Wrath, an Ignite refreshed at 173 s) — +1 s; no known length
+    // → up to the next run or the round's end, as the builder runs it
+    if (
+      timestampMs <=
+      run.endMs + (run.cap === undefined ? 0 : OFFENSIVE_RUN_CAP_SLACK_MS)
+    )
+      return true;
+    // T308 (user 2026-11-27): …unless the log shows it still up past that
+    // length — the burst ledger's and the timeline's own reading
+    // (`auraSurelyUpEndMs`): then it ran on to its last evidence row,
+    // ruling (B), never past its next run or the round's end (codex
+    // 85-tk-L5-T308-1 #6: a Breath of Sindragosa ticking 4 s past its 8 s,
+    // no REMOVED, read off by the threat gate while the timeline ran it
+    // on). The round's end only on the combat itself (its units); a caster
+    // this reader does not hold, no reading.
+    const caster =
+      run.srcUnitId === unit.id ? unit : unitsOfCombat?.[run.srcUnitId ?? ""];
+    const fullS = buffFullDurationForCaster(run.spellId, caster, run.startMs);
+    if (
+      fullS === undefined ||
+      caster === undefined ||
+      combat === undefined ||
+      unitsOfCombat === undefined
+    )
+      continue;
+    // the press the life stands for at the instant: a later press of the
+    // spell inside the run (its aura REFRESHed) opens a life of its own,
+    // read from its own press as the timeline reads it (codex
+    // 85-tk-L5-T308-1c #6); the next press is the caster's next cast row of
+    // a button that puts the aura up, or the next run (1b #2,
+    // `nextAuraPressMs`)
+    let pressMs = run.startMs;
+    for (
+      let q = nextAuraPressMs(caster, run.spellId, run.cdId, pressMs);
+      q <= timestampMs && q < run.nextStartMs;
+      q = nextAuraPressMs(caster, run.spellId, run.cdId, pressMs)
+    )
+      pressMs = q;
+    const pressFullS =
+      pressMs === run.startMs
+        ? fullS
+        : (buffFullDurationForCaster(run.spellId, caster, pressMs) ?? fullS);
+    const nextPressMs = Math.min(
+      run.nextStartMs,
+      nextAuraPressMs(caster, run.spellId, run.cdId, pressMs),
+    );
+    // never past the holder's death (#4)
+    const untilMs = auraSurelyUpUntilMs(
+      unit,
+      run.startMs,
+      Math.min(roundEndMs(combat as never), nextPressMs),
+    );
+    // …to its last evidence row (ruling (B), codex 85-tk-L5-T308-1h #1)
+    const evidenceEndMs = auraSurelyUpEndMs(
+      caster,
+      unit,
+      run.spellId,
+      run.cdId,
+      pressMs + pressFullS * 1000,
+      untilMs,
+      {
+        run: run.cap,
+        nextPressMs,
+        otherAuraIds: otherEffectAurasOf(run.cdId, run.spellId),
+        lifeStartMs: run.startMs,
+      },
+    );
+    if (evidenceEndMs !== undefined && timestampMs <= evidenceEndMs)
+      return true;
   }
   return false;
 }
