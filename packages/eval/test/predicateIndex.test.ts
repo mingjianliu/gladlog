@@ -318,7 +318,7 @@ const DS = "packages/desktop/src";
  * change in `docs/predicate-index.md` and `docs/predicate-index.zh-CN.md`, and
  * vice versa — the three-way consistency cases below watch for that.
  */
-const INDEX: PredicateRow[] = [
+const INDEX_A: PredicateRow[] = [
   // Time and the render grid
   { file: `${A}/utils/renderGrid.ts`, symbol: "fmtTime", mod: renderGrid },
   { file: `${A}/context/resRow.ts`, symbol: "parseResRow", mod: resRowMod },
@@ -3307,6 +3307,10 @@ const INDEX: PredicateRow[] = [
     symbol: "checkKillAttemptUpSinceEndLogged",
     mod: promptQualityCheck,
   },
+];
+
+// Split in two so tsc can type each literal (one 1,200-row literal hits TS2590).
+const INDEX_B: PredicateRow[] = [
   // WP-C (FT-T15): a legend interpolates its predicate's constants
   {
     file: `${A}/utils/cooldowns.ts`,
@@ -6576,6 +6580,8 @@ const INDEX: PredicateRow[] = [
     mod: pvpTalentReplacesGenerated,
   },
 ];
+
+const INDEX: PredicateRow[] = [...INDEX_A, ...INDEX_B];
 
 const rowKey = (r: { file: string; symbol: string }): string =>
   `${r.file} → ${r.symbol}`;
