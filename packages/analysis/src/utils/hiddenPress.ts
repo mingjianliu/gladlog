@@ -162,6 +162,10 @@ export function isCastBorneAuraAt(
 /** A press row this close to the aura is the aura's own press, not a lost
  * one. */
 const PRESS_ROW_PAIR_MS = 1000;
+/** A carrier's press row beside the aura it put up: the same instant, the
+ * rows' own order apart (Divine Hymn's cast 1 ms after its Guardian Spirit,
+ * b81efd46 r1). */
+const CARRIER_PRESS_PAIR_MS = 50;
 
 const HIDDEN_AURA_LIFE_SLACK_MS = 1000;
 
@@ -586,6 +590,30 @@ function batchAuraReadings(
     mayReturnEarly ??= cooldownMayReturnEarlyFor(unit as ICombatUnit, spellId);
     return !mayReturnEarly;
   };
+  // The count alone refuses no press: the static number is wrong where a
+  // source the model lacks brings the button back (605 capture: 165 of 258
+  // gaps between a unit's logged Blur presses in a round are under 58 s of
+  // its 60). It refuses one where the log shows what the aura is instead —
+  // the run a press began, never REMOVED since (Malevolence), or a press of
+  // another spell in the batch row's own instant, its carrier (Divine Hymn's
+  // Guardian Spirit).
+  const runUnderWayAt = (i: number): boolean => {
+    for (let k = i - 1; k >= 0; k--) {
+      const b = own[k]!;
+      if (b.spellId !== own[i]!.spellId || !kept.has(b)) continue;
+      return b.logLine.event !== LogEvent.SPELL_AURA_REMOVED;
+    }
+    return false;
+  };
+  const otherPressAt = (ms: number): boolean =>
+    (unit.spellCastEvents ?? []).some(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        !!e.spellId &&
+        e.spellId !== spellId &&
+        !isPressVariantOf(e.spellId, spellId) &&
+        Math.abs(e.logLine.timestamp - ms) <= CARRIER_PRESS_PAIR_MS,
+    );
   for (const [i, a] of own.entries()) {
     if (!kept.has(a)) continue;
     const ms = a.logLine.timestamp;
@@ -611,7 +639,10 @@ function batchAuraReadings(
         // unseen either: the round reads it `(no press)` (fact11 D44)
         auraStandsForPressAt(spellId, logInstantOf(unit, ms))
       )
-        out.push({ ms, noCharge: noChargeAt(ms) });
+        out.push({
+          ms,
+          noCharge: noChargeAt(ms) && (runUnderWayAt(i) || otherPressAt(ms)),
+        });
       upUntilMs.set(a.spellId!, untilOf(i, ms));
     } else upUntilMs.set(a.spellId!, untilOf(i, ms)); // a REFRESH / dose row: it is up
   }

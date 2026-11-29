@@ -205,16 +205,32 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
     const u = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 1000)]);
     expect(hiddenPressMs(u, EVASION, T0)).toEqual([]);
   });
-  it("T276: no press without a charge — a logged press inside the cooldown before the batch spent it", () => {
-    // Evasion: 120 s, one charge. Past the pair window, inside the cooldown:
-    // the batch is the latest the press can have been, so no charge was back
-    const far = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 1001)]);
-    expect(hiddenPressMs(far, EVASION, T0)).toEqual([]);
-    const within = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 119_000)]);
-    expect(hiddenPressMs(within, EVASION, T0)).toEqual([]);
+  it("T276: no press without a charge — where the log shows what the aura is instead", () => {
+    // Evasion: 120 s, one charge. A logged press inside the cooldown before
+    // the batch spent it, and the run that press began was never REMOVED
+    const run = (pressAt: number) =>
+      rogue(
+        [aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt), ...batch(30)],
+        [cast(pressAt)],
+      );
+    expect(hiddenPressMs(run(BATCH_MS - 30_000), EVASION, T0)).toEqual([]);
+    expect(hiddenPressMs(run(BATCH_MS - 119_000), EVASION, T0)).toEqual([]);
     // the cooldown ran out before the batch: a press made unseen
-    const back = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 121_000)]);
-    expect(hiddenPressMs(back, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(hiddenPressMs(run(BATCH_MS - 121_000), EVASION, T0)).toEqual([
+      BATCH_MS,
+    ]);
+    // the count alone refuses nothing: the run ended in the log and no other
+    // press stands in the batch's instant
+    const ended = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, BATCH_MS - 30_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS - 20_000),
+        ...batch(30),
+      ],
+      [cast(BATCH_MS - 30_000)],
+    );
+    expect(hiddenPressMs(ended, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(chargelessBatchAuraMs(ended, EVASION, T0)).toEqual([]);
   });
   it("T276: a cooldown the ledger can bring back early is not refused on the static number", () => {
     // Sprint: a conditional rate row (`cooldownMayReturnEarlyFor`) — a press
@@ -254,9 +270,18 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
     expect(relistedRunAt(under, EVASION, BATCH_MS)).toBe(true);
     // the press put no aura on the unit itself (Guardian Spirit on an ally):
     // the batch's aura lists no run of the unit's again
-    const other = rogue(batchAt(30, BATCH_MS), [cast(pressAt)]);
+    // and another spell pressed in the batch row's instant, its carrier
+    const carrier = {
+      spellId: "64843",
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: BATCH_MS + 1 },
+    };
+    const other = rogue(batchAt(30, BATCH_MS), [cast(pressAt), carrier]);
+    expect(hiddenPressMs(other, EVASION, T0)).toEqual([]);
     expect(chargelessBatchAuraMs(other, EVASION, T0)).toEqual([BATCH_MS]);
     expect(relistedRunAt(other, EVASION, BATCH_MS)).toBe(false);
+    // with no carrier beside it the count proves nothing: a press
+    const alone = rogue(batchAt(30, BATCH_MS), [cast(pressAt)]);
+    expect(hiddenPressMs(alone, EVASION, T0)).toEqual([BATCH_MS]);
     // with a charge back it is a press made unseen, and no re-listing
     const back = rogue(
       [
