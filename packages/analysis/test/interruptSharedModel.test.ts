@@ -11,7 +11,7 @@ import {
   CombatUnitSpec,
   LogEvent,
 } from "@gladlog/parser-compat";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
@@ -234,6 +234,25 @@ describe("the model's remaining time is whole ms (T366: codex -1e #1)", () => {
           interruptCooldownRemainingMs(u, COUNTER_SHOT, ms, { kicksBefore }),
         );
       }
+    }
+  });
+});
+
+describe("only float noise is snapped (T366: codex -1f)", () => {
+  it("a sub-millisecond time left the model really has is kept", async () => {
+    const cooldowns = await import("../src/utils/cooldowns");
+    const u = hunter([26.853]);
+    const c = combatOf(u);
+    const spy = vi
+      .spyOn(cooldowns, "unitCooldownExactAt")
+      .mockReturnValue({ remainingS: 0.0004, readySinceS: null } as never);
+    try {
+      const v = interruptCooldownRemainingMs(u, COUNTER_SHOT, T0 + 60_000, {
+        combat: c,
+      });
+      expect(v).toBeCloseTo(0.4, 6);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

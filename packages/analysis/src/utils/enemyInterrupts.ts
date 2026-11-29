@@ -451,12 +451,16 @@ export function interruptCooldownRemainingMs(
       (atMs - opts.combat.startTime) / 1000,
       { pressesBefore: opts.kicksBefore },
     );
-    // whole ms, as the back / ready-since readings below: float noise in
-    // the model's seconds (11850.000000000002) won over the cast list's
-    // 11850 and printed 11.9 s for 11.8 (codex 85-tk-L10-T366-1e #1,
-    // b54eb6bd r1, Counterspell at 39.003 s)
-    if (m && Number.isFinite(m.remainingS))
-      return Math.max(castList, Math.round(m.remainingS * 1000));
+    // float noise snapped to the whole ms it sits on: the model's
+    // 11850.000000000002 won over the cast list's 11850 and printed 11.9 s
+    // for 11.8 (codex 85-tk-L10-T366-1e #1, b54eb6bd r1, Counterspell at
+    // 39.003 s). Only noise: a real 0.4 ms left stays (-1f, constructed:
+    // rounding it read the kick ready a millisecond early)
+    if (m && Number.isFinite(m.remainingS)) {
+      const ms = m.remainingS * 1000;
+      const whole = Math.round(ms);
+      return Math.max(castList, Math.abs(ms - whole) < 1e-6 ? whole : ms);
+    }
   }
   return castList;
 }
