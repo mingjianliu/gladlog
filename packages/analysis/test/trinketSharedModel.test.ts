@@ -25,11 +25,16 @@ import {
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
 import {
+  analyzePlayerCCAndTrinket,
   breakAbilityPresses,
+  hiddenTrinketPressRemainingSeconds,
   pvpTrinketRemainingSecondsAt,
+  readyTrinketRacialNameAt,
   trinketRacialReadyMs,
 } from "../src/utils/ccTrinketAnalysis";
+import { formatKillAttemptsForContext } from "../src/utils/killAttempts";
 import {
+  medallionHiddenPressLeadMs,
   medallionHiddenPressMs,
   pvpTrinketUses,
   trinketUseRemainingSeconds,
@@ -224,13 +229,19 @@ describe("where only one side sees the press (T368, codex 85-tk-L10-T368-1)", ()
         (ms) => (ms - T0) / 1000,
       ),
     };
-    for (const s of [13, 13.745, 38.042, 133.744, 133.746]) {
+    // the press lies in [13.745 − lead, 13.745] (lead 1.1 s): spent from
+    // the batch instant, back from the earliest (codex -1b #2) — where the
+    // model (timed at the latest) still holds it, this reading is ready
+    expect(medallionHiddenPressLeadMs()).toBe(1100);
+    for (const s of [13, 13.745, 38.042, 132.6]) {
       const remaining = pvpTrinketRemainingSecondsAt(summary, s)!;
       expect([s, remaining <= 0]).toEqual([
         s,
         modelInHand(u, c, MEDALLION, s),
       ]);
     }
+    expect(pvpTrinketRemainingSecondsAt(summary, 132.7)).toBe(0);
+    expect(modelInHand(u, c, MEDALLION, 132.7)).toBe(false);
     // without it the trinket read ready at Scatter Shot (the bug)
     expect(
       pvpTrinketRemainingSecondsAt(
@@ -238,5 +249,121 @@ describe("where only one side sees the press (T368, codex 85-tk-L10-T368-1)", ()
         38.042,
       ),
     ).toBe(0);
+  });
+});
+
+describe("an unseen Medallion press through the readers (T368, codex -1b)", () => {
+  const PARALYSIS = "115078";
+  const WOTF = "7744";
+  const ccOn = (fromS: number, toS: number) =>
+    (["SPELL_AURA_APPLIED", "SPELL_AURA_REMOVED"] as const).map((ev, k) => ({
+      spellId: PARALYSIS,
+      spellName: "Paralysis",
+      srcUnitId: "E",
+      destUnitId: "U",
+      timestamp: T0 + (k ? toS : fromS) * 1000,
+      logLine: {
+        event: LogEvent[ev],
+        timestamp: T0 + (k ? toS : fromS) * 1000,
+        parameters: [],
+      },
+    }));
+  const unseen = (atS: number, extra: object = {}) =>
+    makeUnit("U", {
+      class: CombatUnitClass.Rogue,
+      spec: CombatUnitSpec.Rogue_Subtlety,
+      auraEvents: [
+        aura(MEDALLION, atS),
+        ...Array.from({ length: RESYNC_BATCH_MIN_APPLIED }, (_, k) =>
+          aura(String(900_000 + k), atS),
+        ),
+        ...ccOn(38.042, 41),
+      ] as never,
+      ...extra,
+    });
+  const enemy = makeUnit("E", {
+    class: CombatUnitClass.Monk,
+    spec: CombatUnitSpec.Monk_Windwalker,
+  });
+  const combat = {
+    startTime: T0,
+    endTime: T0 + 300_000,
+    startInfo: { zoneId: "1672" },
+  };
+
+  it("#6: the summary carries it and the control reads the trinket spent", () => {
+    const r = analyzePlayerCCAndTrinket(unseen(13.745), [enemy], combat);
+    expect(r.trinketHiddenPressTimes).toEqual([13.745]);
+    expect(r.ccInstances[0]?.trinketState).toBe("on_cooldown");
+  });
+
+  it("#2 / #3: spent from the batch instant (never floored), back from the earliest press", () => {
+    const summary = {
+      trinketType: "Gladiator" as const,
+      trinketUseTimes: [],
+      trinketCooldownSeconds: DPS_TRINKET_CD_S,
+      trinketHiddenPressTimes: [11.025],
+    };
+    // back at 11.025 − 1.1 + cd at the earliest
+    const back = 11.025 - 1.1 + DPS_TRINKET_CD_S;
+    expect(hiddenTrinketPressRemainingSeconds(summary, back - 0.5)).toBeCloseTo(
+      0.5,
+      6,
+    );
+    expect(hiddenTrinketPressRemainingSeconds(summary, back)).toBe(0);
+    // no rendered line to align with: second 11 is before the batch
+    expect(pvpTrinketRemainingSecondsAt(summary, 11, { renderGrid: true })).toBe(
+      0,
+    );
+    expect(
+      pvpTrinketRemainingSecondsAt(summary, 12, { renderGrid: true }),
+    ).toBeGreaterThan(0);
+  });
+
+  it("#4: the racial the unseen press locks — not ready (claim from the latest), locked (claim from the earliest)", () => {
+    const withWotf = () =>
+      unseen(13.745, { spellCastEvents: [row(WOTF, 80, "U")] as never });
+    const u = withWotf();
+    // ready claim: held to 13.745 + 30 s
+    expect(readyTrinketRacialNameAt(u, T0 + 38_042)).toBeUndefined();
+    expect(readyTrinketRacialNameAt(u, T0 + 43_700)).toBeUndefined();
+    expect(readyTrinketRacialNameAt(u, T0 + 43_800)).toBeDefined();
+    // the control at 38.042 s: locked to 12.645 + 30 = 42.645 s → 5 s left
+    const r = analyzePlayerCCAndTrinket(withWotf(), [enemy], combat);
+    expect(r.ccInstances[0]?.breakRacialOnCd?.secondsLeft).toBe(5);
+  });
+
+  it("#1: a locked tier whose trinket an unseen press holds does not print `trinket up`", () => {
+    const attempt = (hiddenBack?: number): any => ({
+      targetUnitId: "e1",
+      targetName: "Priest-H",
+      anchor: "stun",
+      anchorSpellName: "Kidney Shot",
+      openingDrLevel: "full",
+      fromSeconds: 63.983,
+      toSeconds: 70,
+      stuns: [{}],
+      opportunity: { tier: "locked", wallsInHand: [] },
+      teamDamageToTarget: 1_000_000,
+      teamDamageToTargetInBracket: 1_000_000,
+      teamDamageTotal: 1_500_000,
+      teamOnTargetPct: 66,
+      killed: true,
+      ...(hiddenBack === undefined
+        ? {}
+        : { trinketHiddenPressBackSeconds: hiddenBack }),
+    });
+    const lines = formatKillAttemptsForContext([attempt(132.645)]);
+    const line = lines.find((l) => l.includes("Priest-H"))!;
+    expect(line).toContain("trinket pressed unseen (back 2:12; ");
+    expect(line).not.toContain("trinket up");
+    expect(lines.some((l) => l.includes("`trinket pressed unseen (back m:ss"))).toBe(
+      true,
+    );
+    expect(
+      formatKillAttemptsForContext([attempt()]).find((l) =>
+        l.includes("Priest-H"),
+      ),
+    ).toContain("trinket up (");
   });
 });

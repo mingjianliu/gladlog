@@ -31,7 +31,7 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { spellEffectData } from "../data/spellEffectData";
 import { unitMemo } from "./combatMemo";
-import { hiddenPressMs } from "./hiddenPress";
+import { hiddenAuraLifeMs, hiddenPressMs } from "./hiddenPress";
 import { deathTeardownWindowsMs, removedInDeathTeardown } from "./unitDeath";
 
 /** Gladiator's Medallion (active break-CC). */
@@ -158,6 +158,20 @@ export function medallionHiddenPressMs(unit: ICombatUnit): number[] {
   return unitMemo(unit, "medallionHiddenPressMs", () =>
     hiddenPressMs(unit, MEDALLION_SPELL_ID, Number.NEGATIVE_INFINITY),
   );
+}
+
+/**
+ * How long before its re-stated aura a hidden Medallion press can have been
+ * (ms): the aura is re-listed while it runs, so within its life
+ * (`hiddenAuraLifeMs`: 0.1 s + the lost-REMOVED slack) of the press. A
+ * hidden press at `t` lies in [t − lead, t] — the ledger's `timedAtLatest`.
+ * Pipeline T368 (codex -1b #2): a reading that claims the trinket SPENT
+ * counts the press from `t` and has it back from `t − lead + cd`; one that
+ * claims a lock-free READY counts it from `t − lead` and holds it to
+ * `t + cd`.
+ */
+export function medallionHiddenPressLeadMs(): number {
+  return hiddenAuraLifeMs(MEDALLION_SPELL_ID);
 }
 
 /**

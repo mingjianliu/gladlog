@@ -91,6 +91,7 @@ import {
   ccsRemovedByPress,
   disarmsRemovedByPress,
   type ICCInstance,
+  hiddenTrinketPressRemainingSeconds,
   type IPlayerCCTrinketSummary,
   pressEndedSilence,
   racialTrinketLockUntilSeconds,
@@ -291,6 +292,11 @@ export interface IKillAttempt {
    * stays (ruling P-b7: a racial press does not make the target PRIME); only
    * the words beside it say so (user ruling 2026-10-30, fact7 D17 / D43). */
   trinketRacialLockUntilSeconds?: number;
+  /** pipeline T368 (codex -1b #1, ccada8e6 r0): the round second a
+   * Medallion pressed unseen (`hiddenTrinketPressRemainingSeconds`) holds
+   * the trinket until, on a `locked` tier with no racial lock — the tier
+   * stays (a hidden press must not widen PRIME), the words say it */
+  trinketHiddenPressBackSeconds?: number;
   /** the target holds no PvP trinket to press (`hasPressablePvpTrinket`) */
   noPressableTrinket?: boolean;
   /** A `prime` tier whose target held a trinket-equivalent racial ready at
@@ -469,6 +475,10 @@ export const TRINKET_RACIAL_LOCK_WORDS = "trinket locked by a racial";
  * (`hasPressablePvpTrinket`): the same tier, printed true. */
 export const NO_PRESSABLE_TRINKET_WORDS = "no pressable PvP trinket";
 export const KILL_ATTEMPTS_NO_TRINKET_LEGEND = `  \`${NO_PRESSABLE_TRINKET_WORDS}\` = the target's trinket slots hold no PvP trinket it can press: the same reading as \`trinket up\` for the attempt's tier, but there is no trinket to bait.`;
+/** T368: the tier `trinket up` on a target whose Medallion was pressed out
+ * of sight (`trinketHiddenPressBackSeconds`). */
+export const TRINKET_HIDDEN_PRESS_WORDS = "trinket pressed unseen";
+export const KILL_ATTEMPTS_HIDDEN_PRESS_LEGEND = `  \`${TRINKET_HIDDEN_PRESS_WORDS} (back m:ss; …)\` = the target's Medallion was pressed where the log has no cast row for it (its aura shows when the target is back in sight): the same reading as \`trinket up\` for the attempt's tier, but the trinket could not be pressed again before m:ss.`;
 export const KILL_ATTEMPTS_RACIAL_LOCK_LEGEND = `  \`${TRINKET_RACIAL_LOCK_WORDS} (back m:ss; …)\` = the target pressed a racial that shares the trinket's lock: the same reading as \`trinket up\` for the attempt's tier, but the trinket itself could not be pressed before m:ss.`;
 /** fact11 D11: the ready racial beside a PRIME tier — `PRIME (no trinket,
  * no 20-99% wall in hand; Will to Survive ready)`. */
@@ -1658,6 +1668,13 @@ export function extractKillAttempts(
           a.fromSeconds,
         );
       if (lockUntil !== undefined) a.trinketRacialLockUntilSeconds = lockUntil;
+      else if (unit) {
+        const left = hiddenTrinketPressRemainingSeconds(
+          readingsOf(unit).ccSummary(),
+          a.fromSeconds,
+        );
+        if (left > 0) a.trinketHiddenPressBackSeconds = a.fromSeconds + left;
+      }
       if (unit && !hasPressablePvpTrinket(unit, combat))
         a.noPressableTrinket = true;
     }
@@ -2258,6 +2275,8 @@ export function formatKillAttemptsForContext(
     lines.push(KILL_ATTEMPTS_NO_TRINKET_LEGEND);
   if (attempts.some((a) => a.trinketRacialLockUntilSeconds !== undefined))
     lines.push(KILL_ATTEMPTS_RACIAL_LOCK_LEGEND);
+  if (attempts.some((a) => a.trinketHiddenPressBackSeconds !== undefined))
+    lines.push(KILL_ATTEMPTS_HIDDEN_PRESS_LEGEND);
   if (attempts.some((a) => a.readyTrinketRacial !== undefined))
     lines.push(KILL_ATTEMPTS_RACIAL_READY_LEGEND);
   let kills = 0;
@@ -2291,7 +2310,9 @@ export function formatKillAttemptsForContext(
           : a.noPressableTrinket
             ? `${NO_PRESSABLE_TRINKET_WORDS} (${[...up, softer].join("; ")})`
             : a.trinketRacialLockUntilSeconds === undefined
-              ? `trinket up (${[...up, softer].join("; ")})`
+              ? a.trinketHiddenPressBackSeconds === undefined
+                ? `trinket up (${[...up, softer].join("; ")})`
+                : `${TRINKET_HIDDEN_PRESS_WORDS} (${[`back ${fmtTime(cdWholeSecond(a.trinketHiddenPressBackSeconds))}`, ...up, softer].join("; ")})`
               : `${TRINKET_RACIAL_LOCK_WORDS} (${[`back ${fmtTime(cdWholeSecond(a.trinketRacialLockUntilSeconds))}`, ...up, softer].join("; ")})`;
     const outcome = failure ? `FAILED: ${failure.text}` : "KILL";
     const opener =

@@ -146,6 +146,7 @@ import { isNoPlayerPressRow } from "./pressRow";
 import {
   type IPvpTrinketUse,
   MEDALLION_SPELL_ID,
+  medallionHiddenPressLeadMs,
   medallionHiddenPressMs,
   pvpTrinketUses,
   trinketUseRemainingSeconds,
@@ -3337,8 +3338,23 @@ export function trinketRacialReadyMs(
   trinketCastTimestamps: readonly number[],
   isHealer: boolean,
   atMs: number,
+  /** hidden Medallion presses (ms, ascending; `medallionHiddenPressMs`),
+   * read for the claim the caller makes (`medallionHiddenPressLeadMs`):
+   * `out` = the racial is locked (counted from the batch instant, held from
+   * the earliest press), `ready` = it is ready (counted from the earliest,
+   * held from the batch instant) — T368, codex -1b #4 */
+  hidden?: { ms: readonly number[]; claim: "out" | "ready" },
 ): number {
   let readyMs = Number.NEGATIVE_INFINITY;
+  if (hidden) {
+    const lead = medallionHiddenPressLeadMs();
+    const lock = racialTrinketLockoutMs(racialId, isHealer);
+    for (const ms of hidden.ms) {
+      const [countFrom, holdFrom] =
+        hidden.claim === "out" ? [ms, ms - lead] : [ms - lead, ms];
+      if (countFrom <= atMs) readyMs = Math.max(readyMs, holdFrom + lock);
+    }
+  }
   const cd = effectiveCooldownSeconds(racialId);
   for (const press of breakPresses) {
     if (press.ts > atMs) break;
@@ -3372,7 +3388,8 @@ export function readyTrinketRacialNameAt(
     SHARED_CD_RACIAL_SPELL_IDS.has(p.spellId),
   )?.spellId;
   if (id === undefined) return undefined;
-  const trinketTs = getTrinketUses(unit, detectTrinketType(unit))
+  const type = detectTrinketType(unit);
+  const trinketTs = getTrinketUses(unit, type)
     .map((u) => u.atMs)
     .sort((a, b) => a - b);
   const ready = trinketRacialReadyMs(
@@ -3381,6 +3398,13 @@ export function readyTrinketRacialNameAt(
     trinketTs,
     isHealerSpec(unit.spec),
     atMs,
+    {
+      ms:
+        type === "Relentless" || type === "None"
+          ? []
+          : medallionHiddenPressMs(unit),
+      claim: "ready",
+    },
   );
   return ready <= atMs ? (ccBreakAbilityName(id) ?? id) : undefined;
 }
@@ -3447,25 +3471,47 @@ export function pvpTrinketRemainingSecondsAt(
     return null;
   const happened = (t: number) =>
     opts.renderGrid ? Math.floor(t) <= atS : t <= atS;
-  let remaining = trinketUseRemainingSeconds(
-    [
-      ...summary.trinketUseTimes.map((u, i) => ({
+  let remaining = Math.max(
+    trinketUseRemainingSeconds(
+      summary.trinketUseTimes.map((u, i) => ({
         atSeconds: u,
         readyAtSeconds: summary.trinketReadyAt?.[i],
       })),
-      // a press made unseen spends it too (GH #159 family 5, T368)
-      ...(summary.trinketHiddenPressTimes ?? []).map((u) => ({
-        atSeconds: u,
-      })),
-    ],
-    summary.trinketCooldownSeconds,
-    atS,
-    opts.renderGrid === true,
+      summary.trinketCooldownSeconds,
+      atS,
+      opts.renderGrid === true,
+    ),
+    hiddenTrinketPressRemainingSeconds(summary, atS),
   );
   for (const l of summary.racialTrinketLocks ?? [])
     if (happened(l.atSeconds))
       remaining = Math.max(remaining, l.atSeconds + l.lockSeconds - atS);
   return remaining;
+}
+
+/**
+ * A press made unseen spends the trinket too (GH #159 family 5, pipeline
+ * T368): the seconds it holds the trinket at `atS`, read as a claim the
+ * trinket is spent — counted from the batch instant it is timed at (the
+ * latest it can have been; never floored: no line renders it, codex -1b #3),
+ * back from the earliest (`medallionHiddenPressLeadMs`, codex -1b #2). 0 =
+ * no hidden press holds it then.
+ */
+export function hiddenTrinketPressRemainingSeconds(
+  summary: Pick<IPlayerCCTrinketSummary, "trinketCooldownSeconds"> &
+    Partial<Pick<IPlayerCCTrinketSummary, "trinketHiddenPressTimes">>,
+  atS: number,
+): number {
+  const leadS = medallionHiddenPressLeadMs() / 1000;
+  return trinketUseRemainingSeconds(
+    (summary.trinketHiddenPressTimes ?? []).map((u) => ({
+      atSeconds: u,
+      readyAtSeconds: u - leadS + summary.trinketCooldownSeconds,
+    })),
+    summary.trinketCooldownSeconds,
+    atS,
+    false,
+  );
 }
 
 /**
@@ -4862,6 +4908,10 @@ function analyzePlayerCCAndTrinketUncached(
             trinketCastTimestamps,
             isHealer,
             w.applyMs,
+            {
+              ms: trinketHiddenPressTimesS.map((s) => matchStartMs + s * 1000),
+              claim: "out",
+            },
           ) - w.applyMs;
         if (leftMs > 0)
           breakRacialOnCd = {
