@@ -3,7 +3,8 @@
  * re-press:
  *  - Penance: Discipline's passive recovers its charges by haste (DB2 aura
  *    457 on charge category 1230), so it is in the haste-scaled set and no
- *    line prints an exact return for it;
+ *    line prints an exact return for it (T363: the Priest class passive's
+ *    aura 416 reaches it for every priest spec too);
  *  - Swiftmend: Renewing Surge takes 15 % off its cooldown (a dummy aura,
  *    the hand row in scripts/datagen/customTalentModifiers.ts).
  */
@@ -28,16 +29,22 @@ beforeAll(async () => {
 });
 
 describe("T267 — charges a spec passive recovers by haste (DB2 aura 457)", () => {
-  it("Penance for Discipline, not for the other priest specs", () => {
-    expect(
-      isHasteScaledCooldown(PENANCE, CombatUnitSpec.Priest_Discipline),
-    ).toBe(true);
-    expect(isHasteScaledCooldown(PENANCE, CombatUnitSpec.Priest_Holy)).toBe(
-      false,
-    );
-    expect(isHasteScaledCooldown(PENANCE, CombatUnitSpec.Priest_Shadow)).toBe(
-      false,
-    );
+  it("Penance for Discipline through its spec passive; the Priest class passive reaches every priest spec (T363)", () => {
+    // Discipline's 457 row (category 1230) is a spec-passive row; since T363
+    // the Priest class passive 137030's aura 416 row 179714 covers Penance's
+    // mask for every priest spec. Holy and Shadow press no Penance in the
+    // 605 + 1215 sets, so no line of theirs changes.
+    const { meta } = raw as {
+      meta: { rows: string[]; classPassiveRows: string[] };
+    };
+    expect(meta.rows).toContain("869197(137032)");
+    expect(meta.classPassiveRows).toContain("179714(137030)");
+    for (const spec of [
+      CombatUnitSpec.Priest_Discipline,
+      CombatUnitSpec.Priest_Holy,
+      CombatUnitSpec.Priest_Shadow,
+    ])
+      expect(isHasteScaledCooldown(PENANCE, spec)).toBe(true);
   });
   it("a row of basePoints 0 counts (Holy's Prayer of Mending) as one of 100 (Retribution's Judgment)", () => {
     expect(isHasteScaledCooldown("33076", CombatUnitSpec.Priest_Holy)).toBe(
@@ -52,17 +59,19 @@ describe("T267 — charges a spec passive recovers by haste (DB2 aura 457)", () 
       isHasteScaledCooldown(SWIFTMEND, CombatUnitSpec.Druid_Restoration),
     ).toBe(false);
   });
-  it("a charge category no other row resolves is listed, not dropped silently", () => {
+  it("a charge category resolves through DB2 SpellCategories; one DB2 gives no spell is listed, not dropped silently (T363)", () => {
     // Preservation's Reversion (category 2010): no other row of the
-    // inventory reaches it, so the table cannot name the spell — and says so
+    // inventory reaches it; SpellCategories does. Category 2298 (Havoc /
+    // Vengeance) has no spell in SpellCategories, and the table says so.
     const { meta, bySpec } = raw as {
       meta: { unresolvedChargeCategories: string[] };
       bySpec: Record<string, string[]>;
     };
-    expect(bySpec[String(CombatUnitSpec.Evoker_Preservation)]).not.toContain(
+    expect(bySpec[String(CombatUnitSpec.Evoker_Preservation)]).toContain(
       "366155",
     );
-    expect(meta.unresolvedChargeCategories).toContain("2010(356810)");
+    expect(meta.unresolvedChargeCategories).not.toContain("2010(356810)");
+    expect(meta.unresolvedChargeCategories).toContain("2298(212612)");
   });
   it("the manifest counts the table's specs", () => {
     expect(
@@ -70,6 +79,49 @@ describe("T267 — charges a spec passive recovers by haste (DB2 aura 457)", () 
         "hasteScaledCooldownsGenerated.json"
       ]!.specs,
     ).toBe(Object.keys((raw as { bySpec: object }).bySpec).length);
+  });
+});
+
+describe("T363 — haste-scaled cooldowns on class passives (GH #219)", () => {
+  it("Monk's class passive recovers Rising Sun Kick / Rushing Wind Kick charges by haste (row 1319513, category 1518)", () => {
+    const { meta } = raw as { meta: { classPassiveRows: string[] } };
+    expect(meta.classPassiveRows).toContain("1319513(137022)");
+    for (const spec of [
+      CombatUnitSpec.Monk_Mistweaver,
+      CombatUnitSpec.Monk_Windwalker,
+    ]) {
+      expect(isHasteScaledCooldown("467307", spec)).toBe(true);
+      expect(isHasteScaledCooldown("107428", spec)).toBe(true);
+    }
+    // another class's spec is not reached
+    expect(
+      isHasteScaledCooldown("467307", CombatUnitSpec.Priest_Discipline),
+    ).toBe(false);
+  });
+  it("Fire Blast (Mage class passive), Kill Command (Hunter), Flurry (newly resolved category 2031)", () => {
+    expect(isHasteScaledCooldown("108853", CombatUnitSpec.Mage_Fire)).toBe(
+      true,
+    );
+    expect(
+      isHasteScaledCooldown("34026", CombatUnitSpec.Hunter_BeastMastery),
+    ).toBe(true);
+    expect(isHasteScaledCooldown("44614", CombatUnitSpec.Mage_Frost)).toBe(
+      true,
+    );
+  });
+  it("a hunter pet's skill line is no class's: Hunter Pet 34902 is not a source", () => {
+    const { meta } = raw as { meta: { classPassiveRows: string[] } };
+    expect(meta.classPassiveRows.some((r) => r.endsWith("(34902)"))).toBe(
+      false,
+    );
+  });
+  it("a spell no haste row reaches stays out (Swiftmend, Overpower)", () => {
+    expect(
+      isHasteScaledCooldown(SWIFTMEND, CombatUnitSpec.Druid_Restoration),
+    ).toBe(false);
+    expect(isHasteScaledCooldown("7384", CombatUnitSpec.Warrior_Arms)).toBe(
+      false,
+    );
   });
 });
 

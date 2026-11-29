@@ -16,6 +16,11 @@
  * Pipeline T267: charges a spec passive recovers by haste (DB2 aura 457 on
  * the spell's charge category) are the same fact — Discipline's Penance, 9 s
  * modelled, re-pressed on a 7.0 s median — and sit in the same set.
+ *
+ * Pipeline T363 (GH #219): the class's own passive carries the same rows
+ * (Monk 137022: Rising Sun Kick / Rushing Wind Kick; Mage 137018: Fire Blast;
+ * Hunter 137014: Kill Command, Barbed Shot, …) and reaches every spec of the
+ * class; charge categories resolve through DB2 `SpellCategories`.
  */
 import raw from "./hasteScaledCooldownsGenerated.json";
 

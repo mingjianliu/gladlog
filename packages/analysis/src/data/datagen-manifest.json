@@ -176,8 +176,8 @@
       "producer": "packages/eval/scripts/castEffectAuraScan.ts --emit"
     },
     "hasteScaledCooldownsGenerated.json": {
-      "specs": 15,
-      "producer": "packages/eval/scripts/hasteScaledCooldownGen.ts (reads talentEffectInventoryGenerated.json; --check verifies)"
+      "specs": 34,
+      "producer": "packages/eval/scripts/hasteScaledCooldownGen.ts (reads talentEffectInventoryGenerated.json and DB2 SpellEffect / SpellClassOptions / SpellCategories / SpellCooldowns / SkillLineAbility / SkillRaceClassInfo / ChrSpecialization at its build; --check verifies)"
     },
     "ownShieldLinksGenerated.json": {
       "riders": 15,
