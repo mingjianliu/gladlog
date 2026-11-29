@@ -1866,13 +1866,24 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     // its own opener 1.3 s in, before the 1.5 s official length — forced
     // nothing (D47's rule, beyond Mass Invisibility). With no own action it
     // ran its length and still counts.
-    const vanishPress = (acted: boolean) =>
+    const swingAt = (atS: number): any => ({
+      srcUnitId: "f1",
+      destUnitId: "e1",
+      timestamp: ms(atS),
+      logLine: {
+        event: LogEvent.SWING_DAMAGE,
+        timestamp: ms(atS),
+        parameters: [],
+      },
+    });
+    const vanishPress = (acted: boolean, swingS?: number) =>
       run(
         stunned({
           auraEvents: [
             ...stunAuras("e1", KIDNEY, 10, 5),
             auraEv("11327", "e1", "e1", 12.5, LogEvent.SPELL_AURA_APPLIED),
           ],
+          ...(swingS === undefined ? {} : { damageIn: [swingAt(swingS)] }),
           spellCastEvents: acted
             ? [
                 {
@@ -1928,6 +1939,23 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     // …while a forced full immunity beside it still stands alone
     expect(withCauses({ immunityBaited: true, outhealed: true })).toContain(
       "FAILED: forced a full immunity (a win — re-open after it drops); Vanish (0:12) ended by the target's own action 1.3 s in\n",
+    );
+    // A swing after the opener (`overBeforeHit`, pipeline T113) came when
+    // the Vanish was already over: the action ended it, and it is named so;
+    // one at or before the opener (GH #195) ended it, and it is not
+    expect(vanishPress(true, 13.9).attribution?.stealthSelfEnded).toEqual([
+      { name: "Vanish", fromS: 12.5, endS: 13.8 },
+    ]);
+    expect(
+      formatKillAttemptsForContext([vanishPress(true, 13.9)]).join("\n"),
+    ).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in",
+    );
+    const hitFirst = vanishPress(true, 13.7);
+    expect(hitFirst.attribution?.stealthSelfEnded).toBeUndefined();
+    expect(hitFirst.attribution?.immunityBaited).toBe(false);
+    expect(formatKillAttemptsForContext([hitFirst]).join("\n")).not.toContain(
+      KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND,
     );
     expect(vanishPress(false).attribution?.stealthSelfEnded).toBeUndefined();
     expect(

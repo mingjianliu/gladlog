@@ -2163,22 +2163,8 @@ export function formatKillAttemptsForContext(
   lines.push(
     `  \`(A M on target inside it, B M incl. the ${KILL_CREDIT_SLACK_S} s after)\` = the team's damage on the target — what landed plus what the target's shields absorbed: A inside the printed bracket, B over the bracket and the ${KILL_CREDIT_SLACK_S} s after it (never past the round's end). A death in those ${KILL_CREDIT_SLACK_S} s is still this attempt's KILL, and \`team focus P%\`, \`healed through\` and \`not enough damage\` are read over that longer span (B), not over the bracket alone.`,
   );
-  // F-E22 / F-E22b (rulings A29, A′4): what may be named after FAILED.
-  // FT-T15 ⑦ (user ruling 2026-10-10): the text after FAILED is the first
-  // match of `attributeFailure`'s fixed `primary` order, not a measured
-  // cause — the legend states that order and no longer says "cause" /
-  // "reason". The selection itself is untouched (A29 / A′4 / B16b).
-  lines.push(
-    "  `FAILED: X` names what the attempt ran into — the first that applies, in this fixed order: the target's trinket, a break ability, a full immunity, a wall of its own, an external (an ally's wall on it counts here), another defensive of the target's own, `healed through` (over the attempt and the next 5 s the target received more healing than damage), `not enough damage` (none of the above). " +
-      (attempts.some((a) => a.attribution?.stealthSelfEnded?.length)
-        ? KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND + " "
-        : "") +
-      "It is what was pressed or up, picked in that order — not a measurement of what stopped the kill. A wall / external / own defensive is named when it went up inside the attempt, or was already up when it began (`[up since m:ss]`) — one pressed after the attempt was over is not named; an immunity, the trinket or a break in the next 5 s still is. An external already up when the attempt began is named only when the log's damage shows the target would have died without it (its percentage put back on the hits it reduced, or what its shield absorbed, inside the attempt and the next 5 s); `X [up since m:ss] + Y together` = no one of them would have, all of them together would. An already-up external that is neither a percentage nor a shield (Guardian Spirit, Blessing of Sacrifice, Time Dilation, Rallying Cry …) is named as up. An external under the " +
-      MITIGATION_AURA_MIN_PCT +
-      "% wall floor (an ally's 15% copy of Obsidian Scales) is not named. An immunity met along with the trinket or a break is named beside it, and so is an external, and so is an external beside the target's own defensive (`popped X; saved by external (Y)`): the attempt met both. A teammate's area save whose aura was on the target (Spirit Link Totem, Anti-Magic Zone, Darkness, Rallying Cry, Power Word: Barrier) is named as an external. `target trinketed out` / `broke out (X)` = the trinket / a racial or class ability removed a control of this attempt — the target's own, or an ally's Blessing of Sanctuary on it (`broke out (Blessing of Sanctuary)`).",
-  );
-  // User ruling 2026-10-11: the two words for the target's own defensive,
-  // each explained only when a line of this block carries it.
+  // Each FAILED line's text, read before the legend: a sentence is there
+  // when a line carries its words (a KILL line carries none of them).
   const failureOf = new Map<
     IKillAttempt,
     { text: string; alreadyUp: IKillAttemptAlreadyUp[] }
@@ -2190,6 +2176,22 @@ export function formatKillAttemptsForContext(
     failureOf.set(a, { text, alreadyUp });
   }
   const failed = [...failureOf.values()].map((f) => f.text);
+  // F-E22 / F-E22b (rulings A29, A′4): what may be named after FAILED.
+  // FT-T15 ⑦ (user ruling 2026-10-10): the text after FAILED is the first
+  // match of `attributeFailure`'s fixed `primary` order, not a measured
+  // cause — the legend states that order and no longer says "cause" /
+  // "reason". The selection itself is untouched (A29 / A′4 / B16b).
+  lines.push(
+    "  `FAILED: X` names what the attempt ran into — the first that applies, in this fixed order: the target's trinket, a break ability, a full immunity, a wall of its own, an external (an ally's wall on it counts here), another defensive of the target's own, `healed through` (over the attempt and the next 5 s the target received more healing than damage), `not enough damage` (none of the above). " +
+      (failed.some((f) => f.includes(STEALTH_SELF_ENDED_WORDS))
+        ? KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND + " "
+        : "") +
+      "It is what was pressed or up, picked in that order — not a measurement of what stopped the kill. A wall / external / own defensive is named when it went up inside the attempt, or was already up when it began (`[up since m:ss]`) — one pressed after the attempt was over is not named; an immunity, the trinket or a break in the next 5 s still is. An external already up when the attempt began is named only when the log's damage shows the target would have died without it (its percentage put back on the hits it reduced, or what its shield absorbed, inside the attempt and the next 5 s); `X [up since m:ss] + Y together` = no one of them would have, all of them together would. An already-up external that is neither a percentage nor a shield (Guardian Spirit, Blessing of Sacrifice, Time Dilation, Rallying Cry …) is named as up. An external under the " +
+      MITIGATION_AURA_MIN_PCT +
+      "% wall floor (an ally's 15% copy of Obsidian Scales) is not named. An immunity met along with the trinket or a break is named beside it, and so is an external, and so is an external beside the target's own defensive (`popped X; saved by external (Y)`): the attempt met both. A teammate's area save whose aura was on the target (Spirit Link Totem, Anti-Magic Zone, Darkness, Rallying Cry, Power Word: Barrier) is named as an external. `target trinketed out` / `broke out (X)` = the trinket / a racial or class ability removed a control of this attempt — the target's own, or an ally's Blessing of Sanctuary on it (`broke out (Blessing of Sanctuary)`).",
+  );
+  // User ruling 2026-10-11: the two words for the target's own defensive,
+  // each explained only when a line of this block carries it.
   if (failed.some((f) => f.includes(KILL_ATTEMPT_POPPED_WORD)))
     lines.push(KILL_ATTEMPTS_POPPED_LEGEND);
   if (failed.some((f) => f.includes(KILL_ATTEMPT_PROC_WORD)))
@@ -2698,7 +2700,10 @@ function attributeFailure(
     // 96 % HP after the window, broken 1.3 s later) was not forced
     // The one its own action ended is named as that, in the immunity's
     // place (user-approved wording 2026-11-28); one a hit ended (GH #195)
-    // is not.
+    // is not. A hit after that action (`overBeforeHit`, pipeline T113: the
+    // interval is cut at it, the protection was over at the action) does
+    // not change what ended it: its `[ENEMY DEF]` line reads `end not
+    // logged`, not the hit, and the clause names the action.
     const ownEndS =
       (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
         ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(iv.spellId)) &&
@@ -2711,7 +2716,11 @@ function attributeFailure(
       isImmunitySaveAura(iv.spellId) &&
       (immunityInSpan || (upAtStart && immunityCountsWhenAlreadyUp(iv))) &&
       immunityCovers(iv.spellId);
-    if (immunityWouldCount && !iv.endedByHit && endedByOwnAction)
+    if (
+      immunityWouldCount &&
+      (!iv.endedByHit || iv.overBeforeHit) &&
+      endedByOwnAction
+    )
       stealthSelfEnded.push({
         name: getEnglishSpellName(iv.spellId, iv.spellName),
         fromS: iv.fromS,
