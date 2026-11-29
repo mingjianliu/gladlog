@@ -27,6 +27,7 @@ import {
   cdRealisedSecondsUntilReady,
   cdRemainingWholeSeconds,
   cdSecondsUntilReady,
+  CD_SECONDS_FLOAT_NOISE,
   cdWholeSecond,
   GUARDIAN_SPIRIT_SPELL_ID,
   IMajorCooldownInfo,
@@ -405,9 +406,11 @@ export function buildPlayerLoadout(
     // reads is a floor-derived bound, not a figure the line states, and an
     // entry nothing else shortens stays its one number
     const stated = cd.unhastedCooldownSeconds ?? cd.cooldownSeconds;
+    // (within the cooldown arithmetic's float noise: a rate window's warped
+    // clock inverts to a hair under — codex 85-claude-b-T369-1 #5)
     if (
       cd.unhastedCooldownSeconds !== undefined &&
-      modelled >= cd.cooldownSeconds
+      modelled >= cd.cooldownSeconds - CD_SECONDS_FLOAT_NOISE
     )
       return `${stated}s`;
     const soonest = cdWholeSecond(
@@ -550,7 +553,9 @@ export function buildPlayerLoadout(
           ? `${cd.spellName} [?]`
           : cd.availableAgainAtSeconds === null
             ? `${cd.spellName} [proc]`
-            : `${cd.spellName} [${cd.cooldownSeconds}s]`,
+            : // T369: the stated cooldown, not the rating-hasted one
+              // (codex 85-claude-b-T369-1 #4)
+              `${cd.spellName} [${cd.statedCooldownSeconds ?? cd.cooldownSeconds}s]`,
       );
     }
     const enemyUnit = enemyUnitFor(player.playerName);

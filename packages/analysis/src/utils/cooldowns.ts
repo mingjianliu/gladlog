@@ -4314,16 +4314,28 @@ function cdChargesReadyAtConsumed(
 
 /** Corpus floor of a spell's recast for a spec, as a fraction of the unit's
  *  modelled cooldown (GH #106 step 3; cdRecastFloorScan.ts, hold-out
- *  validated). Undefined = no dynamic shortening measured. */
+ *  validated). Undefined = no dynamic shortening measured.
+ *
+ *  T369 (codex 85-claude-b-T369-1 #3): the ratios were fitted against the
+ *  stated (talent-resolved, unhasted) cooldown, so they multiply that one
+ *  (`statedCooldownSeconds`, `unhastedCooldownSeconds` where the ledger
+ *  priced rating haste); the floor never exceeds the hasted cooldown it
+ *  sits under. */
 export function earliestCooldownSecondsFor(
   spellId: string,
   spec: string,
   cooldownSeconds: number,
+  statedCooldownSeconds: number = cooldownSeconds,
 ): number | undefined {
   const f = (CD_RECAST_FLOORS.floors as Record<string, { floorRatio: number }>)[
     `${spellId}|${spec}`
   ];
-  return f ? Math.round(cooldownSeconds * f.floorRatio * 10) / 10 : undefined;
+  return f
+    ? Math.min(
+        cooldownSeconds,
+        Math.round(statedCooldownSeconds * f.floorRatio * 10) / 10,
+      )
+    : undefined;
 }
 
 /**
@@ -7577,7 +7589,11 @@ function buildCooldownEntry(
       ? effectEvidenceCastSeconds(
           unit,
           spell.spellId,
-          cooldownSeconds,
+          // T369 (codex 85-claude-b-T369-1 #2): which aura applications
+          // are separate presses is decided on the stated cooldown, never
+          // the rating-hasted one — a shorter spacing turned one Prayer of
+          // Mending bounce into a second press
+          unhastedCooldownSeconds ?? cooldownSeconds,
           combat,
         ).map((timeSeconds) => ({ timeSeconds, timedAtLatest: true as const }))
       : [];
@@ -8456,6 +8472,7 @@ function buildCooldownEntry(
               spell.spellId,
               unit.spec,
               cooldownSeconds,
+              unhastedCooldownSeconds,
             );
             const upToPct = upToCooldownPctFor(spell.spellId, holds);
             const upTo =

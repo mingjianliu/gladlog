@@ -21,7 +21,20 @@
  */
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
+import { unitLogInstant } from "../utils/talents";
 import raw from "./hasteRatingGenerated.json";
+
+/**
+ * The first instant a character could be above level 80: Midnight's early
+ * access, 2026-02-26 15:00 PT (Blizzard, "Midnight Goes Live March 2
+ * Worldwide: Early Access Goes Live February 26"). The table is the level-90
+ * row; a log from before is a level-80 one, whose rating buys a percent at
+ * another rate (The War Within: 660 at level 80 — codex 85-claude-b-T369-1
+ * #1, an 11.2 Holy Priest's 5,290 read as 86 % here, 8 % there). Its rating
+ * is not read. A log of unknown date reads as current, as the talent map
+ * does (`unitLogInstant`).
+ */
+export const LEVEL_90_ERA_EPOCH_MS = Date.UTC(2026, 1, 26, 23, 0, 0);
 
 /** the stat block's length this reader knows */
 export const STAT_BLOCK_LENGTH = 22;
@@ -36,12 +49,29 @@ const TABLE = raw as unknown as {
 /** The unit's haste rating as logged at the round's start; undefined when
  * the stat block is absent or not the known length. */
 export function hasteRatingOf(
-  unit: Pick<ICombatUnit, "info"> | undefined,
+  unit:
+    | (Pick<ICombatUnit, "info"> & Parameters<typeof unitLogInstant>[0])
+    | undefined,
 ): number | undefined {
   const s = unit?.info?.statValues;
   if (!s || s.length !== STAT_BLOCK_LENGTH) return undefined;
+  if (isBeforeLevel90Era(unit!)) return undefined;
   const v = s[s.length - HASTE_SPELL_FROM_END];
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+const eraCache = new WeakMap<object, boolean>();
+function isBeforeLevel90Era(
+  unit: Parameters<typeof unitLogInstant>[0],
+): boolean {
+  let v = eraCache.get(unit);
+  if (v === undefined) {
+    const at = unitLogInstant(unit);
+    const ms = typeof at === "object" && at !== null ? at.statedMs : at;
+    v = Number.isFinite(ms) && ms < LEVEL_90_ERA_EPOCH_MS;
+    eraCache.set(unit, v);
+  }
+  return v;
 }
 
 /** The percent a rating buys after the diminishing curve (piecewise linear
@@ -62,7 +92,7 @@ export function hastePercentFromRating(rating: number): number {
 /** 1 + the haste the unit's logged rating alone gives (≥ 1); undefined
  * when the log carries no readable stat block. */
 export function ratingHasteFactorOf(
-  unit: Pick<ICombatUnit, "info"> | undefined,
+  unit: Parameters<typeof hasteRatingOf>[0],
 ): number | undefined {
   const r = hasteRatingOf(unit);
   return r === undefined ? undefined : 1 + hastePercentFromRating(r) / 100;

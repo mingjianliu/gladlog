@@ -1795,8 +1795,12 @@ function enemyCcOnCooldownAt(
   // certainly down only until its measured recast floor — the reading the
   // [RES] rows' `a–b s` range gives (`earliestCooldownSecondsFor`)
   const certainS =
-    earliestCooldownSecondsFor(cdId!, enemy.spec, cd.cooldownSeconds) ??
-    cd.cooldownSeconds;
+    earliestCooldownSecondsFor(
+      cdId!,
+      enemy.spec,
+      cd.cooldownSeconds,
+      cd.unhastedCooldownSeconds,
+    ) ?? cd.cooldownSeconds;
   return inHandSince(presses, certainS, cd.charges, atSeconds) === null;
 }
 

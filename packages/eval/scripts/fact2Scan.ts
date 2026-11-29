@@ -1586,6 +1586,7 @@ function runRound(ctx: IContext): void {
               last.spellId,
               enemy.spec,
               cd.cooldownSeconds,
+              cd.unhastedCooldownSeconds,
             ) ?? cd.cooldownSeconds;
           // the printed second is the window's floor: spent to its end
           if (last.logLine.timestamp + certainS * 1000 > tMs + 999)

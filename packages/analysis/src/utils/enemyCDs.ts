@@ -128,6 +128,10 @@ export interface IEnemyCDCast {
   /** this id's own cooldown; 0 for an activation of another cooldown's
    * effect (Radiant Glory's 454351 has none — GH #115) */
   cooldownSeconds: number;
+  /** T369: the stated cooldown when `cooldownSeconds` was priced with the
+   * enemy's rating haste (`unitCooldownOf`'s `unhastedCooldownSeconds`) —
+   * the figure a printed `[Ns]` states */
+  statedCooldownSeconds?: number;
   /** When this CD will be available again (may exceed match duration);
    * null for an activation, which has no button to come back (GH #115) */
   availableAgainAtSeconds: number | null;
@@ -2356,11 +2360,11 @@ function reconstructEnemyCDTimelineUncached(
         ) ?? spellId;
       // the enemy's own talent-resolved cooldown (`unitCooldownOf`: Summon
       // Infernal 90 with Inferno, not 120) — talent impact audit 2026-09-26
+      const ownCd = isActivation ? undefined : unitCooldownOf(enemy, cdId);
       const cooldownSeconds = isActivation
         ? 0
-        : (unitCooldownOf(enemy, cdId)?.cooldownSeconds ??
-          effectiveCooldownSeconds(cdId) ??
-          0);
+        : (ownCd?.cooldownSeconds ?? effectiveCooldownSeconds(cdId) ?? 0);
+      const statedCooldownSeconds = ownCd?.unhastedCooldownSeconds;
 
       const castTimeSeconds = (cast.logLine.timestamp - matchStartMs) / 1000;
       // Caster-aware: DB2 base + the caster's duration talents (the same
@@ -2391,6 +2395,9 @@ function reconstructEnemyCDTimelineUncached(
         spellName: effectData.name,
         castTimeSeconds,
         cooldownSeconds,
+        ...(statedCooldownSeconds !== undefined
+          ? { statedCooldownSeconds }
+          : {}),
         availableAgainAtSeconds: isActivation
           ? null
           : ((entry && pressReadyAgainAtSeconds(entry, castTimeSeconds)) ??
@@ -2934,10 +2941,10 @@ function reconstructEnemyCDTimelineUncached(
         )
       )
         continue;
+      const ownCd = unitCooldownOf(enemy, spellId);
       const cooldownSeconds =
-        unitCooldownOf(enemy, spellId)?.cooldownSeconds ??
-        effectiveCooldownSeconds(spellId) ??
-        0;
+        ownCd?.cooldownSeconds ?? effectiveCooldownSeconds(spellId) ?? 0;
+      const statedCooldownSeconds = ownCd?.unhastedCooldownSeconds;
       const entry = unitCooldownEntry(enemy, combat, spellId);
       const effectEnd = pressEffectEndSeconds(
         enemy,
@@ -2964,6 +2971,9 @@ function reconstructEnemyCDTimelineUncached(
         spellName: name,
         castTimeSeconds,
         cooldownSeconds,
+        ...(statedCooldownSeconds !== undefined
+          ? { statedCooldownSeconds }
+          : {}),
         availableAgainAtSeconds:
           (entry && pressReadyAgainAtSeconds(entry, castTimeSeconds)) ??
           castTimeSeconds + cooldownSeconds,

@@ -8,12 +8,16 @@ import { CombatUnitClass, CombatUnitSpec } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import {
-  hasteRatingOf,
   hastePercentFromRating,
+  hasteRatingOf,
+  LEVEL_90_ERA_EPOCH_MS,
   ratingHasteFactorOf,
 } from "../src/data/hasteRating";
 import raw from "../src/data/hasteRatingGenerated.json";
-import { unitCooldownOf } from "../src/utils/cooldowns";
+import {
+  earliestCooldownSecondsFor,
+  unitCooldownOf,
+} from "../src/utils/cooldowns";
 import { makeUnit } from "./ported/testHelpers";
 
 // a 22-field block, spell haste 7th from the end (layout: T144)
@@ -104,5 +108,32 @@ describe("T369 — unitCooldownOf divides a haste-scaled cooldown by the rating 
   it("no stat block: the unhasted number", () => {
     const u = unit(CombatUnitSpec.Monk_Windwalker, CombatUnitClass.Monk);
     expect(unitCooldownOf(u, "113656")!.hasteFactor).toBeUndefined();
+  });
+});
+
+describe("T369 — codex 85-claude-b-T369-1", () => {
+  const dated = (ms: number) =>
+    makeUnit("p", {
+      class: CombatUnitClass.Monk,
+      spec: CombatUnitSpec.Monk_Windwalker,
+      info: { statValues: block(880) },
+      spellCastEvents: [{ logLine: { timestamp: ms } }],
+    } as never);
+  it("#1 a log from before level 90 (early access 2026-02-26) reads no rating", () => {
+    expect(LEVEL_90_ERA_EPOCH_MS).toBe(Date.UTC(2026, 1, 26, 23, 0, 0));
+    const old = dated(Date.UTC(2025, 9, 1));
+    expect(hasteRatingOf(old)).toBeUndefined();
+    expect(unitCooldownOf(old, "113656")!.hasteFactor).toBeUndefined();
+    const now = dated(Date.UTC(2026, 10, 1));
+    expect(hasteRatingOf(now)).toBe(880);
+    expect(unitCooldownOf(now, "113656")!.hasteFactor).toBeCloseTo(1.2, 9);
+  });
+  it("#3 a recast floor multiplies the stated cooldown it was fitted on, under the hasted one", () => {
+    // Feral's Frenzied Regeneration floor ratio 0.8: 36 s stated → 28.8
+    expect(earliestCooldownSecondsFor("22842", "103", 30, 36)).toBe(28.8);
+    // never above the hasted cooldown
+    expect(earliestCooldownSecondsFor("22842", "103", 20, 36)).toBe(20);
+    // without a stated one: as before
+    expect(earliestCooldownSecondsFor("22842", "103", 36)).toBe(28.8);
   });
 });
