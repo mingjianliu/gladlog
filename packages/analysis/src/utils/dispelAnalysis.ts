@@ -648,8 +648,11 @@ function purgeRecoveryOf(
   unit: ICombatUnit,
   spellId: string,
 ): { cooldownSeconds: number; charges: number } {
+  // a free base still takes the talents: Improved Spellsteal 1270827 (aura
+  // 107 misc 11, +4000 ms on Spellsteal 30449) gives the free spell a 4 s
+  // cooldown — the ledger read it, this did not (codex 85-tk-L10-T367-1b
+  // #1, 1ed23e4a r0: Spellsteal at 25.428 s read ready again at 25.5 s)
   const base = effectiveCooldownSeconds(spellId) ?? 0;
-  if (!(base > 0)) return { cooldownSeconds: 0, charges: 1 };
   const t = playerTalentIdSets(unit);
   return applyCdTalentModifiers(
     spellId,

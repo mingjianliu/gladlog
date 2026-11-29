@@ -19,7 +19,11 @@ import {
   CD_INSTANT_SLACK_S,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
-import { purgeReadyAtSeconds, purgeSpellOf } from "../src/utils/dispelAnalysis";
+import {
+  isCdGatedPurger,
+  purgeReadyAtSeconds,
+  purgeSpellOf,
+} from "../src/utils/dispelAnalysis";
 import { makeUnit } from "./ported/testHelpers";
 
 beforeAll(async () => {
@@ -86,4 +90,52 @@ describe("purge readiness: own reader and shared model agree (T367)", () => {
         expect([s, model]).toEqual([s, own]);
       }
     });
+});
+
+describe("where the readers part (T367, codex 85-tk-L10-T367-1b)", () => {
+  const SPELLSTEAL = "30449";
+  const mage = (talented: boolean) => {
+    const u = makeUnit("M", {
+      class: CombatUnitClass.Mage,
+      spec: CombatUnitSpec.Mage_Frost,
+      spellCastEvents: [row(SPELLSTEAL, 25.428, "M")] as never,
+    });
+    // Improved Spellsteal 1270827: node 110082, entry 136581
+    (u as { info: unknown }).info = {
+      talents: talented ? [{ id1: 110082, id2: 136581, count: 1 }] : [],
+      pvpTalents: [],
+    };
+    return u;
+  };
+  it("Improved Spellsteal gives the free Spellsteal its 4 s, as the ledger reads it (#1, 1ed23e4a r0: 25.428 s)", () => {
+    for (const talented of [true, false]) {
+      const u = mage(talented);
+      const c = combatOf(u);
+      const e = unitCooldownEntry(u, c, SPELLSTEAL)!;
+      expect(e.cooldownSeconds).toBe(talented ? 4 : 0);
+      expect(isCdGatedPurger(u)).toBe(talented);
+      for (const s of [25.5, 26, 29.3, 29.5, 30]) {
+        const view = { ...e, casts: e.casts.filter((x) => x.timeSeconds < s) };
+        const model = cdAvailableAt(view, s - CD_INSTANT_SLACK_S);
+        const own = purgeReadyAtSeconds(u, new Set(), T0 + s * 1000, T0) <= s;
+        expect([talented, s, own]).toEqual([talented, s, model]);
+      }
+    }
+  });
+  it("a Felhunter's Devour Magic spends the warlock's purge; the model holds no pet press (#3, ec7bd3f5 r0: 45.582 s)", () => {
+    const DEVOUR_MAGIC = "19505";
+    const u = makeUnit("W", {
+      class: CombatUnitClass.Warlock,
+      spec: CombatUnitSpec.Warlock_Affliction,
+      petSpellCastEvents: [row(DEVOUR_MAGIC, 45.582, "Pet-1")] as never,
+    });
+    const back = purgeReadyAtSeconds(
+      u,
+      new Set([DEVOUR_MAGIC]),
+      T0 + 46_000,
+      T0,
+    );
+    expect(back).toBeGreaterThan(46);
+    expect(unitCooldownEntry(u, combatOf(u), DEVOUR_MAGIC)?.casts.length ?? 0).toBe(0);
+  });
 });
