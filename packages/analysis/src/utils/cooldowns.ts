@@ -3410,6 +3410,12 @@ export interface IMajorCooldownInfo {
   listedSpellName?: string;
   tag: string;
   cooldownSeconds: number;
+  /** Set when `cooldownSeconds` is priced with the unit's rating haste
+   * (pipeline T369, `unitCooldownOf`): the talent-resolved cooldown before
+   * it — the spell's stated cooldown, which the printed spec figures (the
+   * kit's `[Ns]`, a press's `Ns cd`) keep while the return arithmetic reads
+   * the hasted one. */
+  unhastedCooldownSeconds?: number;
   /** Observed maximum charge count. >1 when casts occur faster than a single charge allows (e.g. double Pain Suppression via PvP talent). */
   maxChargesDetected: number;
   /** Talent-resolved charge cap (official `charges` + `applyCdTalentModifiers`).
@@ -7385,10 +7391,11 @@ function buildCooldownEntry(
 
   // Talent-resolved cooldown + charge cap: the one per-spell arithmetic,
   // shared with every consumer outside the ledger (`unitCooldownOf`).
-  const { cooldownSeconds, charges: baselineCharges } = unitCooldownOf(
-    unit,
-    spell.spellId,
-  )!;
+  const {
+    cooldownSeconds,
+    charges: baselineCharges,
+    unhastedCooldownSeconds,
+  } = unitCooldownOf(unit, spell.spellId)!;
 
   // A shift back into Tree of Life form while its buff runs logs a cast of
   // the cooldown's id and is no press (`isFormReshiftCast`; F15 C6 gave
@@ -8404,6 +8411,9 @@ function buildCooldownEntry(
         : {}),
       tag: spell.tags[0] as string,
       cooldownSeconds,
+      ...(unhastedCooldownSeconds !== undefined
+        ? { unhastedCooldownSeconds }
+        : {}),
       maxChargesDetected,
       charges: baselineCharges,
       casts,

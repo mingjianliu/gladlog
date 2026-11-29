@@ -400,6 +400,16 @@ export function buildPlayerLoadout(
     // is the round's line and reads the whole round; a [RES] row is a
     // moment's, read beside `cdMaybeAvailableAt`, and stays on the corpus
     // floor (coordinator ruling 2026-11-28)
+    // T369: a haste-scaled entry prints the spell's stated cooldown at the
+    // top (`unhastedCooldownSeconds`); the rating-hasted one the ledger
+    // reads is a floor-derived bound, not a figure the line states, and an
+    // entry nothing else shortens stays its one number
+    const stated = cd.unhastedCooldownSeconds ?? cd.cooldownSeconds;
+    if (
+      cd.unhastedCooldownSeconds !== undefined &&
+      modelled >= cd.cooldownSeconds
+    )
+      return `${stated}s`;
     const soonest = cdWholeSecond(
       cdWholeSecond(modelled) < cd.cooldownSeconds
         ? Math.min(
@@ -411,9 +421,9 @@ export function buildPlayerLoadout(
     );
     if (soonest < cd.cooldownSeconds) {
       shortenedPrinted = true;
-      return `${Math.max(0, soonest)}–${cd.cooldownSeconds}s`;
+      return `${Math.max(0, soonest)}–${stated}s`;
     }
-    return `${cd.cooldownSeconds}s`;
+    return `${stated}s`;
   };
   const fmtCDLabel = (cd: IMajorCooldownInfo, caster?: ICombatUnit) =>
     // a proc-only entry's "charges" are inferred from how often it procced

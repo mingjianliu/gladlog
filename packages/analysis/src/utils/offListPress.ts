@@ -1544,7 +1544,11 @@ export function extractOffListPresses(
         cooldownSeconds:
           entry.casts.find(
             (k) => !k.unreleased && Math.abs(k.timeSeconds - t) < 0.05,
-          )?.baseCooldownSeconds ?? entry.cooldownSeconds,
+          )?.baseCooldownSeconds ??
+          // T369: the spell's stated cooldown, not the rating-hasted one
+          // the return reads (the line says it shortens with haste)
+          entry.unhastedCooldownSeconds ??
+          entry.cooldownSeconds,
         charges: entry.charges ?? 1,
         readyAgainAtSeconds: pressReadyAgainAtSeconds(upToPress(entry, t), t),
         ...(holdsUnpricedCooldownTalent(unit, c.spellId)
@@ -1607,7 +1611,10 @@ export function extractOffListPresses(
           unit,
           spellId: id,
           timeSeconds: k.timeSeconds,
-          cooldownSeconds: k.baseCooldownSeconds ?? entry.cooldownSeconds,
+          cooldownSeconds:
+            k.baseCooldownSeconds ??
+            entry.unhastedCooldownSeconds ??
+            entry.cooldownSeconds,
           charges: entry.charges ?? 1,
           readyAgainAtSeconds: pressReadyAgainAtSeconds(
             upToPress(entry, k.timeSeconds),
