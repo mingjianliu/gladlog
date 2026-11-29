@@ -343,6 +343,53 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
     ).toEqual([]);
   });
 
+  // codex 85-tk-L4-T373-5: the missed-cleanse occupancy reader skips the
+  // off-GCD Skull Bash and held Cyclone to Moonfire (22.6), burying the
+  // refused Rejuvenation at 22.0 — the bar the reader above set aside at
+  // 20.7 is held to that press there too
+  it("第二个占用读者也在按键处结束被搁置的读条,不越过不占公共冷却的按键(T373)", () => {
+    const rawStreams = {
+      available: true,
+      manaSamples: [
+        { tSeconds: 20, unitGuid: "healer", mana: 1, manaMax: 100 },
+      ],
+      castFailed: [
+        {
+          tSeconds: 20.1,
+          unitGuid: "healer",
+          spellId: 33786,
+          spellName: "Cyclone",
+          reason: "Not yet recovered",
+        },
+        {
+          tSeconds: 22,
+          unitGuid: "healer",
+          spellId: 774,
+          spellName: "Rejuvenation",
+          reason: "Not enough mana",
+        },
+        {
+          tSeconds: 23,
+          unitGuid: "healer",
+          spellId: 33786,
+          spellName: "Cyclone",
+          reason: "Not yet recovered",
+        },
+      ],
+    };
+    expect(
+      round({
+        presses: [29],
+        castStarts: [["33786", 20.1]],
+        otherPresses: [
+          ["106839", 20.7],
+          ["8921", 22.6],
+        ],
+        rawStreams,
+      }),
+    ).toEqual([]);
+  });
+
   it("空档里按的别的键按顺序列出来,治疗按键不在其中", () => {
     const out = round({
       otherPresses: [

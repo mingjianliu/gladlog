@@ -270,7 +270,29 @@ export function noHealStretchesBeforeFirstDeath(params: {
   });
   // … and every other commitment the missed-cleanse occupancy reader counts
   // (`occupancyIntervalsWithin`: channels by their aura or their last tick,
-  // an empower being held, drinking)
+  // an empower being held, drinking). Its own reading of a hard-cast bar
+  // skips off-GCD presses, so a bar the reader above found over at a later
+  // press (`laterPress`) is held to that press here too, or it buries the
+  // refused heal again (codex 85-tk-L4-T373-5: Hex 20.1, Wind Shear 20.7,
+  // Healing Surge refused 22.0, Flame Shock 22.6). Only those bars: the
+  // missed-cleanse reader itself is unchanged.
+  const pressEnds = bars.flatMap((b) =>
+    b.laterPress === undefined
+      ? []
+      : [
+          {
+            id: b.id,
+            fromMs: startMs + b.t * 1000,
+            toMs: startMs + b.laterPress.afterPressS * 1000,
+          },
+        ],
+  );
+  const heldToPress = (o: { kind: string; spellId: string; from: number }) =>
+    o.kind !== "hardcast"
+      ? undefined
+      : pressEnds.find(
+          (p) => p.id === o.spellId && Math.abs(p.fromMs - o.from) <= 1,
+        )?.toMs;
   for (const o of occupancyIntervalsWithin(
     owner,
     enemyIds,
@@ -280,8 +302,13 @@ export function noHealStretchesBeforeFirstDeath(params: {
       spellId: String(f.spellId),
       ms: startMs + f.tSeconds * 1000,
     })),
-  ) ?? [])
-    blocked.push({ from: o.from, to: o.to });
+  ) ?? []) {
+    const cap = heldToPress(o);
+    blocked.push({
+      from: o.from,
+      to: cap === undefined ? o.to : Math.max(o.from, Math.min(o.to, cap)),
+    });
+  }
   // door 3: reach, on the whole seconds of the render grid
   for (
     let t = startMs + Math.floor((fromMs - startMs) / 1000) * 1000;
