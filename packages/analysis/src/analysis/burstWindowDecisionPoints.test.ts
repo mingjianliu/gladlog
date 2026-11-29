@@ -36,6 +36,7 @@ import {
   burstTroughReadEnd,
   burstWindowDecisionPoints,
   canBeWallResponse,
+  controlAnswersBurstOn,
   controlLandedResponses,
   landedControlInstantMs,
   landedPreOpenerStillUp,
@@ -1926,8 +1927,11 @@ describe("controlLandedResponses — a totem's own pulse (fact11 D28)", () => {
   // stunned then silenced, no press of his in the fuse
   const EARTHGRAB_ROOT = "64695";
   const TOTEM = "Creature-0-F1-Earthgrab";
+  // T370 (user ruling 2026-11-29): a root answers only on a melee spec — the
+  // holder here is melee so the test keeps reading the timing alone
   const aura = {
     id: "E1",
+    spec: CombatUnitSpec.Warrior_Arms,
     auraEvents: [
       {
         timestamp: 17_501,
@@ -1988,6 +1992,7 @@ describe("controlLandedResponses — a totem's own pulse (fact11 D28)", () => {
       [
         {
           id: "E1",
+          spec: CombatUnitSpec.Warrior_Arms,
           auraEvents: [
             {
               timestamp: 103_216,
@@ -2032,6 +2037,7 @@ describe("controlLandedResponses — a totem's own pulse (fact11 D28)", () => {
       [
         {
           id: "E1",
+          spec: CombatUnitSpec.Warrior_Arms,
           auraEvents: [
             {
               timestamp: 150_379,
@@ -2067,6 +2073,7 @@ describe("controlLandedResponses — a totem's own pulse (fact11 D28)", () => {
       [
         {
           id: "E1",
+          spec: CombatUnitSpec.Warrior_Arms,
           auraEvents: [
             {
               timestamp: 14_815,
@@ -2160,11 +2167,56 @@ describe("landedControlInstantMs — the one printed instant of a landed control
   });
 });
 
+describe("controlAnswersBurstOn — a root answers a burst only on a melee spec (T370)", () => {
+  // user ruling 2026-11-29 (GH #143 item 4); 5bd3f471 r1 1:05: a Balance
+  // Druid under Earthgrab cast Starsurge twice inside the 1.5 s root
+  const EARTHGRAB = "64695";
+  const ROOTS = "339";
+  const POLYMORPH = "118";
+  it("a root on a melee spec answers; on a ranged or a healer spec it does not", () => {
+    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Warrior_Arms })).toBe(true);
+    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Shaman_Enhancement })).toBe(true);
+    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Hunter_Survival })).toBe(true);
+    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Druid_Balance })).toBe(false);
+    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Shaman_Elemental })).toBe(false);
+    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Hunter_BeastMastery })).toBe(false);
+    expect(controlAnswersBurstOn(ROOTS, { spec: CombatUnitSpec.Priest_Discipline })).toBe(false);
+  });
+  it("a unit with no spec of its own (a pet) is not a melee spec; an unknown holder is not either", () => {
+    expect(controlAnswersBurstOn(ROOTS, {})).toBe(false);
+    expect(controlAnswersBurstOn(ROOTS, undefined)).toBe(false);
+  });
+  it("a hard CC or an interrupt answers on any spec", () => {
+    expect(controlAnswersBurstOn(POLYMORPH, { spec: CombatUnitSpec.Druid_Balance })).toBe(true);
+    expect(controlAnswersBurstOn("2139", { spec: CombatUnitSpec.Priest_Discipline })).toBe(true);
+  });
+  it("controlLandedResponses drops a root that landed on a ranged spec and keeps the one on a melee spec", () => {
+    const on = (id: string, spec: CombatUnitSpec) => ({
+      id,
+      spec,
+      auraEvents: [
+        {
+          timestamp: 12_000,
+          spellId: EARTHGRAB,
+          srcUnitId: "F1",
+          logLine: { event: "SPELL_AURA_APPLIED" },
+        },
+      ],
+    });
+    const run = (holder: ReturnType<typeof on>) =>
+      controlLandedResponses([holder], new Set([holder.id]), (id) => (id === "F1" ? "F1" : undefined), [], 10_000, 18_000);
+    expect(run(on("E1", CombatUnitSpec.Druid_Balance))).toEqual([]);
+    expect(run(on("E2", CombatUnitSpec.Rogue_Assassination))).toMatchObject([{ unitId: "F1", spellId: EARTHGRAB }]);
+  });
+});
+
 describe("controlLandedResponses — which cast times a landed control (F-B8)", () => {
   const LASSO_CAST = "305483";
   const LASSO_AURA = "305485";
   const auraOn = (spellId: string, tMs: number) => ({
     id: "E1",
+    // T370: a melee holder, so a root is still an answer here
+    spec: CombatUnitSpec.Warrior_Arms,
     auraEvents: [
       {
         timestamp: tMs,
@@ -2316,6 +2368,7 @@ describe("controlLandedResponses — which cast times a landed control (F-B8)", 
     // Mass Entanglement at E1 9.0 s; its root on E2 9.001–9.5 s; burst at 10 s
     const holder = {
       id: "E2",
+      spec: CombatUnitSpec.Warrior_Arms,
       auraEvents: [
         {
           timestamp: 9_001,

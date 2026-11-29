@@ -484,6 +484,10 @@ describe("the legends say what counts as a control answer (FT-T12 D3)", () => {
     expect(BURST_ANSWERED_CONTROL_RULE_LEGEND).toContain(
       "an enemy healer who only pressed a cooldown",
     );
+    // T370 (user ruling 2026-11-29): a root answers only on a melee spec
+    expect(BURST_ANSWERED_CONTROL_RULE_LEGEND).toContain(
+      "(that enemy's pets count as that enemy); a root counts only on a melee-spec enemy — a root on a ranged or healer enemy is not listed as the answer; a control on any other enemy",
+    );
     expect(BURST_ANSWERED_CONTROL_RULE_LEGEND).toContain(
       "neither is one whose target neither damaged that player nor had a hit on them stopped by an immunity in the window, even if the control is why",
     );
@@ -514,6 +518,10 @@ describe("the legends say what counts as a control answer (FT-T12 D3)", () => {
       .find((l) => l.startsWith('- "slow-defensive-response"'))!;
     expect(legend).toContain(
       "a control on an enemy who pressed a cooldown in that window and dealt damage to facts.pressured inside it or had a hit on them stopped by an immunity, that enemy's pets counting as that enemy",
+    );
+    // T370 (user ruling 2026-11-29)
+    expect(legend).toContain(
+      "that enemy's pets counting as that enemy (a root only on a melee-spec enemy) — a control on any other enemy",
     );
     expect(legend).toContain(
       "a control on any other enemy, an enemy healer who only pressed a cooldown, is not an answer",

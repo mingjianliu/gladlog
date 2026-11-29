@@ -27,7 +27,7 @@
  * seconds, and never at a second `isDeadAtRenderSecond` says the unit did not
  * live to see. `tSec`/`endSec` are the seconds `fmtTime` will display.
  */
-import { type ICombatUnit } from "@gladlog/parser-compat";
+import { type CombatUnitSpec, type ICombatUnit } from "@gladlog/parser-compat";
 
 import { ABILITY_EFFECTS_GENERATED } from "../data/abilityEffectsGenerated";
 import { AURA_ONLY_ACTIVATION_IDS } from "../data/auraActivation";
@@ -66,6 +66,7 @@ import {
   hpTroughInWindow,
   type IMajorCooldownInfo,
   isDeadAtRenderSecond,
+  isMeleeSpec,
   RESPONSE_ONLY_DEFENSIVE_IDS,
   roundClippedTroughSpan,
   secondsPastRoundEnd,
@@ -1133,6 +1134,32 @@ const CONTROL_IDS = new Set<string>([
 ]);
 
 /**
+ * Whether a control on `holder` can be a burst's control answer. A hard CC
+ * or an interrupt always can; a root (a `rootSpellIds` id that is neither)
+ * only on a melee spec (`isMeleeSpec`) — pipeline T370 (GH #143 item 4),
+ * user ruling 2026-11-29: "a landed root counts as the control answer only
+ * when the rooted burst caster is a melee spec; a root on a ranged or healer
+ * spec is no answer". A rooted caster keeps casting: 5bd3f471 r1 1:05, a
+ * Balance Druid under Earthgrab cast Starsurge twice inside the 1.5 s root
+ * and read "answered with Earthgrab". A unit with no melee spec of its own
+ * (a pet, a totem) is not one either. Only this reader changes: the crisis
+ * `control` response, the trinket / [RES] / death-setup root facts and the
+ * burst ledger keep every root.
+ */
+export function controlAnswersBurstOn(
+  spellId: string,
+  holder: { spec?: CombatUnitSpec } | undefined,
+): boolean {
+  if (
+    !rootSpellIds.has(spellId) ||
+    ccSpellIds.has(spellId) ||
+    INTERRUPT_IDS.has(spellId)
+  )
+    return true;
+  return holder?.spec !== undefined && isMeleeSpec(holder.spec);
+}
+
+/**
  * How far before a control aura landed a friendly's untargeted / ground cast
  * may be and still be the cast that produced it. Capacitor Totem's fuse is
  * 2 s (61740741: cast 318.844, stun 320.856); an AoE fear or stun lands on
@@ -1327,6 +1354,7 @@ export function latestTotemRelocationMs(
 export function controlLandedResponses(
   casters: ReadonlyArray<{
     id?: string;
+    spec?: CombatUnitSpec;
     auraEvents?: ReadonlyArray<{
       timestamp: number;
       spellId?: string;
@@ -1358,6 +1386,8 @@ export function controlLandedResponses(
       if (a.logLine.event !== "SPELL_AURA_APPLIED") continue;
       const sid = a.spellId ?? "";
       if (!ccSpellIds.has(sid) && !rootSpellIds.has(sid)) continue;
+      // T370: a root on a ranged or healer spec is no answer
+      if (!controlAnswersBurstOn(sid, caster)) continue;
       if (a.timestamp < w0 || a.timestamp > w1 + GROUND_CONTROL_FUSE_MS)
         continue;
       const unitId = friendlyPlayerOf(a.srcUnitId);
@@ -2311,7 +2341,13 @@ export function burstWindowDecisionPoints(
                 ? "healCd"
                 : CONTROL_IDS.has(c.spellId) &&
                     c.dest != null &&
-                    answerCasterIdSet.has(c.dest)
+                    answerCasterIdSet.has(c.dest) &&
+                    // T370: a root aimed at a ranged or healer spec is no
+                    // answer
+                    controlAnswersBurstOn(
+                      c.spellId,
+                      units.find((u) => u.id === c.dest),
+                    )
                   ? "control"
                   : BURST_EXTRA_ANSWER_IDS.has(c.spellId) &&
                       // T182 (ruling A6): a redirect on its own caster that

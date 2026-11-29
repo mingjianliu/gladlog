@@ -3,6 +3,7 @@
  * cast that made it even when that cast's SUCCESS row is logged just after
  * its own aura — never by an earlier untargeted press of the same player.
  */
+import { CombatUnitSpec } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -20,8 +21,10 @@ const HUNT_PRESS = "1246167";
 const HUNT_IMPACT = "1246169";
 const HUNT_ROOT = "370970";
 
+// a melee holder: a root answers a burst only on a melee spec (T370)
 const stunOnE1 = (tMs: number, spellId = RAKE_STUN) => ({
   id: "E1",
+  spec: CombatUnitSpec.Warrior_Arms,
   auraEvents: [
     {
       timestamp: tMs,
