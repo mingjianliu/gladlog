@@ -1209,6 +1209,38 @@ export function roundDamageEvidenceOf(
         : undefined;
 }
 
+/**
+ * The end of a target's defensive interval as the burst ledger's
+ * `Target had a major defensive up: … active ON THE TARGET N.Ns` reads it
+ * (fact2Scan `invisAfterAction` imports it, GH #210). A logged end stands,
+ * for the unseen-end auras too: Burrow 409293 has no SpellInterrupts row in
+ * DB2 12.1.5.70391 (no aura-interrupt flag: nothing the holder does ends
+ * it) and its own aura 60 (MOD_PACIFY_SILENCE) stops the holder casting or
+ * attacking; in the 605 + 1215 runs whose REMOVED is logged the holder's own
+ * rows inside the run are procs, ground effects, damage redirects and failed
+ * casts, never a press, a cast bar or a swing. Only an end the builder
+ * inferred (`inferredEnd`) of a `SAVE_AURA_END_UNSEEN_IDS` aura is cut at the
+ * holder's first own action (`holderFirstOwnActionAfterMs`, round-1 retest
+ * 62fdbf2e-r0).
+ */
+export function ledgerDefensiveEndMs(
+  holder: ICombatUnit,
+  iv: {
+    spellId: string;
+    startMs: number;
+    endMs: number;
+    inferredEnd?: boolean;
+  },
+  units: readonly ICombatUnit[],
+): number {
+  if (!iv.inferredEnd || !SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId))
+    return iv.endMs;
+  return Math.min(
+    iv.endMs,
+    holderFirstOwnActionAfterMs(holder, iv.startMs, iv.spellId, units),
+  );
+}
+
 export function analyzeBurstLedger(
   player: ICombatUnit,
   allies: ICombatUnit[],
@@ -1498,18 +1530,11 @@ export function analyzeBurstLedgerUncached(
         // 15.1s". A logged end stands; the holder's own action is the one
         // `untargetableEndS` reads (its pet's hits and its DoT ticks are
         // not — a Water Elemental's swing cut a Greater Invisibility short)
-        const endMs =
-          iv.inferredEnd && SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId)
-            ? Math.min(
-                iv.endMs,
-                holderFirstOwnActionAfterMs(
-                  target,
-                  iv.startMs,
-                  iv.spellId,
-                  Object.values(combat.units ?? {}),
-                ),
-              )
-            : iv.endMs;
+        const endMs = ledgerDefensiveEndMs(
+          target,
+          iv,
+          Object.values(combat.units ?? {}),
+        );
         const overlapMs = Math.min(endMs, toMs) - Math.max(iv.startMs, fromMs);
         if (overlapMs / 1000 < MIN_DEFENSIVE_OVERLAP_S) continue;
         // T166 (user ruling R102): a wall that reaches none of the holder's

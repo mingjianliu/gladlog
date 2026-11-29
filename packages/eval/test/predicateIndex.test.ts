@@ -3157,6 +3157,11 @@ const INDEX: PredicateRow[] = [
     mod: enemyDefensives,
   },
   {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "ledgerDefensiveEndMs",
+    mod: burstLedger,
+  },
+  {
     file: `${A}/utils/auraMasteryBranch.ts`,
     symbol: "auraMasteryPressIsImmunityBranch",
     mod: auraMasteryBranch,

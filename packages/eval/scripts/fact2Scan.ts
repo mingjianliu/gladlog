@@ -203,9 +203,10 @@
  *    (Greater Invisibility, Vanish, Mass Invisibility, Burrow — the
  *    auras whose end the log does not show). N may not exceed the time from
  *    the aura's APPLIED (inside the burst, or the last before it) to the
- *    holder's first own action after it (`holderFirstOwnActionAfterMs`: its
- *    press or own hit, not a pet's hit or a DoT tick), clipped to the burst
- *    (± 1 s).
+ *    aura's end as the producer reads it (`ledgerDefensiveEndMs`, GH #210:
+ *    a logged REMOVED stands; an end the builder inferred is cut at the
+ *    holder's first own action, `holderFirstOwnActionAfterMs`: its press or
+ *    own hit, not a pet's hit or a DoT tick), clipped to the burst (± 1 s).
  *
  *   npx tsx packages/eval/scripts/fact2Scan.ts <captureDir> [--examples N] [--archive-dir <dir>]
  */
@@ -229,7 +230,10 @@ import {
   hpReadingRows,
 } from "@gladlog/analysis/src/utils/advancedActions";
 import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
-import { KILL_CREDIT_SLACK_S } from "@gladlog/analysis/src/utils/burstLedger";
+import {
+  KILL_CREDIT_SLACK_S,
+  ledgerDefensiveEndMs,
+} from "@gladlog/analysis/src/utils/burstLedger";
 import {
   CONTROL_FAILED_MISS_TYPES,
   isControlCast,
@@ -252,7 +256,6 @@ import { MOVEMENT_ROOT_BREAK_DISPEL_IDS } from "@gladlog/analysis/src/utils/disp
 import {
   holderFirstOwnActionAfterMs,
   isExternalSaveId,
-  SAVE_AURA_END_UNSEEN_IDS,
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
@@ -2074,58 +2077,68 @@ function runRound(ctx: IContext): void {
         // the second (codex 85-tk-I-T94-1 #2: Vanish up from 77.9, ended by
         // an action at 78.3, re-applied 78.8 — the re-application is the
         // producer's "pressed 0.6s after", and taking it hid the action).
+        // the producer's own intervals and its own end
+        // (`ledgerDefensiveEndMs`: a logged end stands; an unseen holder's
+        // inferred end is cut at its first own action — codex
+        // 85-tk-I-T94-1b #4, GH #210: a Burrow REMOVED 5.0 s after its
+        // press read as over at a proc 2.1 s in)
+        const ivs = buildAuraIntervals(tgt, legacy as never)
+          .filter((x) => getEnglishSpellName(x.spellId, x.spellName) === im[1])
+          .map((x) => {
+            const timestamp = Math.round(start + x.fromS * 1000);
+            return {
+              timestamp,
+              spellId: x.spellId,
+              endMs: ledgerDefensiveEndMs(
+                tgt,
+                {
+                  spellId: x.spellId,
+                  startMs: start + x.fromS * 1000,
+                  endMs: start + x.toS * 1000,
+                  inferredEnd: x.inferredEnd,
+                },
+                units,
+              ),
+            };
+          })
+          .sort((x, y) => x.timestamp - y.timestamp);
+        // T94: `bFrom` is the burst's opening second floored, the burst
+        // itself opens somewhere inside it — an aura put up earlier in that
+        // same second is the "already up" one (Greater Invisibility at
+        // 1:18.448, burst open 1:18.768: reading `<= bFrom` took the press
+        // of a minute before). But an aura still on the target when that
+        // second begins (its removal, or an unseen holder's first own
+        // action, is later) is the one already up, whatever is applied in
+        // the second (codex 85-tk-I-T94-1 #2: Vanish up from 77.9, ended by
+        // an action at 78.3, re-applied 78.8 — the re-application is the
+        // producer's "pressed 0.6s after", and taking it hid the action).
+        const pressedAt = bFrom + Number(im[4]) * 1000;
         const applyRow =
           im[3] === "already up"
-            ? alreadyUpApplication(
-                // the producer's own intervals and its own end for an
-                // unseen holder (`analyzeBurstLedger`: the builder's
-                // duration cap, cut at the holder's first own action —
-                // codex 85-tk-I-T94-1b #4)
-                buildAuraIntervals(tgt, legacy as never)
-                  .filter(
-                    (x) =>
-                      getEnglishSpellName(x.spellId, x.spellName) === im[1],
-                  )
-                  .map((x) => {
-                    const timestamp = Math.round(start + x.fromS * 1000);
-                    const builtEnd = start + x.toS * 1000;
-                    return {
-                      timestamp,
-                      spellId: x.spellId,
-                      endMs:
-                        x.inferredEnd && SAVE_AURA_END_UNSEEN_IDS.has(x.spellId)
-                          ? Math.min(
-                              builtEnd,
-                              holderFirstOwnActionAfterMs(
-                                tgt,
-                                timestamp,
-                                x.spellId,
-                                units,
-                              ),
-                            )
-                          : builtEnd,
-                    };
-                  })
-                  .sort((x, y) => x.timestamp - y.timestamp),
-                bFrom,
-              )
-            : applies.find(
-                (a) =>
-                  Math.abs(a.timestamp - (bFrom + Number(im[4]) * 1000)) <=
-                  1500,
-              );
+            ? alreadyUpApplication(ivs, bFrom)
+            : (ivs.find((a) => Math.abs(a.timestamp - pressedAt) <= 1500) ??
+              // an application the builder joined into an earlier run: the
+              // holder's first own action still bounds it
+              (() => {
+                const a = applies.find(
+                  (x) => Math.abs(x.timestamp - pressedAt) <= 1500,
+                );
+                return a
+                  ? {
+                      timestamp: a.timestamp as number,
+                      spellId: String(a.spellId),
+                      endMs: holderFirstOwnActionAfterMs(
+                        tgt,
+                        a.timestamp,
+                        String(a.spellId),
+                        units,
+                      ),
+                    }
+                  : undefined;
+              })());
         if (applyRow === undefined) continue;
-        const apply = applyRow.timestamp as number;
-        // the holder's own action (its press or own hit — not its pet's
-        // hits nor its DoT ticks: 6804c59a5, GH #173 `invisAfterAction`
-        // was still reading every damageOut row)
-        const firstAction = holderFirstOwnActionAfterMs(
-          tgt,
-          apply,
-          String(applyRow.spellId),
-          units,
-        );
-        const end = Math.min(firstAction, bTo);
+        const apply = applyRow.timestamp;
+        const end = Math.min(applyRow.endMs, bTo);
         const maxS = Math.max(0, (end - Math.max(apply, bFrom)) / 1000);
         bump("invisAfterAction");
         if (Number(im[2]) > maxS + 1)
