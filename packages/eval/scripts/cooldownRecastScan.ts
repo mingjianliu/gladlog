@@ -78,6 +78,7 @@ import {
   cdMaybeAvailableAt,
   entryAvailabilityTransitions,
   extractMajorCooldowns,
+  HAND_CANONICAL_IDS,
   playerTalentIdSets,
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
@@ -385,7 +386,11 @@ for (const f of files) {
       for (const [id, g] of bySpell) {
         if (g.t.length < 2) continue;
         if (onlySpells.size && !onlySpells.has(id)) continue;
-        const own = unitCooldownOf(u, id);
+        // a hand alias is a press of its canonical button and has no row of
+        // its own worth reading (Heroic Leap's logged 52174 read −10.5 s and
+        // was skipped while the model priced it as 6544: codex
+        // 85-tk-L10-T359-1b #7, 49643222 r0)
+        const own = unitCooldownOf(u, HAND_CANONICAL_IDS[id] ?? id);
         if (!own || !(own.cooldownSeconds >= minCd)) continue;
         const cd = own.cooldownSeconds;
         const cap = Math.max(1, own.charges);

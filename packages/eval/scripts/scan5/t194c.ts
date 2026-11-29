@@ -26,10 +26,10 @@
  *
  *  - `timeSpiralFreePressOnCooldown` (GH #179, "readers that rebuild press
  *    lists from raw rows"): the one reader of a Time Spiral spell that counts
- *    charges from raw cast rows is `gapCloserStateAt` (utils/gapClosers.ts,
- *    through `gapCloserStateOver` into kick-eaten's `outRangeable`); the
- *    cooldown ledger, `[PRESS] … back`, `[RES]` and the kit read the
- *    free-press-aware model. Population (`bump`, once per round): every Time
+ *    charges from raw cast rows was `gapCloserStateAt` (utils/gapClosers.ts,
+ *    through `gapCloserStateOver` into kick-eaten's `outRangeable`); since
+ *    pipeline T359 it reads the free-press-aware model too, like the
+ *    cooldown ledger, `[PRESS] … back`, `[RES]` and the kit. Population (`bump`, once per round): every Time
  *    Spiral free press of a player (`timeSpiralFreePressMs` over
  *    `TIME_SPIRAL_FREE_PRESSES`, a gap closer's rows by its whole button).
  *    The statement is a kick-eaten menu row printing `outRangeable=yes (…
@@ -286,7 +286,7 @@ function timeSpiralFreePressOnCooldown(ctx: IRoundCtx): void {
           TS_EXPOSURE,
           f.ms,
           `${u.id}#${f.spellId}#${f.ms}`,
-          `${u.name} ${nameOf(f.spellId)} free under Time Spiral at ${fmtS((f.ms - ctx.start) / 1000)}: gapCloserStateAt counts the row as a spent charge`,
+          `${u.name} ${nameOf(f.spellId)} free under Time Spiral at ${fmtS((f.ms - ctx.start) / 1000)}`,
         );
       }
   for (const row of (ctx.menu ?? "").split("\n")) {
@@ -308,7 +308,7 @@ function timeSpiralFreePressOnCooldown(ctx: IRoundCtx): void {
     const toMs = ctx.start + Number(t) * 1000;
     // the product's own answer over the row's span, as parsed (the row's
     // instants are printed to 0.1 s, so both answers are read the same way)
-    if (gapCloserStateOver(unit, fromMs, toMs, ctx.start) !== null) continue;
+    if (gapCloserStateOver(unit, fromMs, toMs, ctx.legacy) !== null) continue;
     const isFreeRow = (c: any) =>
       GAP_CLOSER_SPELL_IDS.has(String(c.spellId)) &&
       (echoMs.has(tsOf(c)) ||
@@ -324,7 +324,7 @@ function timeSpiralFreePressOnCooldown(ctx: IRoundCtx): void {
       },
       fromMs,
       toMs,
-      ctx.start,
+      ctx.legacy,
     );
     const factId = `${unit.id}#kick-eaten#${t}`;
     if (cut !== null) {

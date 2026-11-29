@@ -4248,6 +4248,14 @@ export const HAND_CANONICAL_IDS: Readonly<Record<string, string>> = {
   // the friendly ledger had no row for it, so a Havoc DH's Metamorphosis had
   // no kit row, no [TEAM] / [YOU] [CD] line and no [RES] entry (26bfd4f3).
   "200166": "191427",
+  // Heroic Leap (GH #159 / pipeline T359, 2026-11-29): the same shape — the
+  // 6544 button carries the cooldown row but never logs a cast; a press logs
+  // SPELL_CAST_SUCCESS 52174 (the leap's landing). Without the alias the
+  // shared model had no Heroic Leap press at all (66 rounds of the 605:
+  // 22 presses by 11 Warriors, 0 in their 6544 entries), so the gap-closer
+  // reader on it would call every leap ready, and Time Spiral's Heroic Leap
+  // row (375258 → 6544) never matched a press.
+  "52174": "6544",
 };
 
 /**
@@ -6379,6 +6387,17 @@ export function unitCooldownEntry(
       ).includes(spellId),
   );
   let entry = fromLedger;
+  // An alias the ledger does not carry is its canonical id's entry — never a
+  // second one built from the alias's own row (codex 85-tk-L10-T359-1 #4:
+  // 49643222 r0, a Warrior's 52174 read 6544's 34.5 s, unavailable, asked as
+  // 6544, and a −10.5 s cooldown, available, asked as 52174 — the same two
+  // presses).
+  const canon = canonicalSpellId(
+    spellId,
+    logInstantOf(combat, combat.startTime),
+  );
+  if (!entry && canon !== spellId)
+    entry = unitCooldownEntry(unit, combat, canon);
   if (!entry && spellEffectData[spellId]) {
     const specIdNum = parseInt(unit.spec, 10);
     const { talentedSpellIds, pvpTalentIds } = playerTalentIdSets(unit);

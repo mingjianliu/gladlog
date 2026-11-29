@@ -1,4 +1,5 @@
 import {
+  type AtomicArenaCombat,
   CombatExtraSpellAction,
   CombatUnitClass,
   CombatUnitReaction,
@@ -5069,7 +5070,9 @@ function analyzePlayerCCAndTrinketUncached(
           sourceUnit,
           castStartMs,
           action.timestamp,
-          matchStartMs,
+          // the round itself in production (every caller hands the parsed
+          // combat); the shared cooldown model reads its start, end and units
+          combat as unknown as AtomicArenaCombat,
         );
       }
 
