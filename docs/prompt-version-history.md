@@ -9273,7 +9273,7 @@ total); gates identical; no coverage drop. Per ticket (the runner's line diff,
 split by the lines each ticket writes; the lanes' own measurements where named):
 T254 (user ruling R107) — silences with a cooldown of their own (Shadow Priest
 Silence, Strangulate, ...) are controls in the kit: [YOU] [CC] +523 | +232 and
-[TEAM] [CC] +988 | +464 press lines, each with its [STATE] tick; the old
+[TEAM] [CC] +988 | +464 press lines; the old
 [YOU] [PRESS] / [PRESS] lines of those silences go; [CC NOT LANDED] silence rows
 move onto the press line as `[IMMUNE — ...]` (48 | 15) or `[MISSED on ... —
 ...]` (14 | 6), and the legend line goes with them (31 | 18); [CC ON TEAM] /
@@ -9319,8 +9319,11 @@ Holy Armaments alias now prices on one entry); kick-eaten menu reasons only,
 0 outRangeable verdict flips; cooldownRecastScan impossible gap-closer recasts
 1,388 | 1,191 -> 917 | 583. T347 — a kick's lock does not stop a late override
 while it sits on the bar: lockStopsLateOverride 104 | 104 -> 0,
-healerLockLateOverride 36 | 18 -> 0; the menu rows changed by T347 and T359
-together are 8 | 4.
+healerLockLateOverride 36 | 18 -> 0. Menu rows changed in the bundle: 8 | 4.
+T359's own check counted 5 | 3 kick-eaten reason rows; one 1215 row
+(30ffed47 r1, Mind Freeze on Cyclone at 68.2 s) is T337's (`enemyBurst=
+Metamorphosis (source unknown)` -> `Metamorphosis`); the rest are not split by
+ticket here.
 T346 and T353 (desktop panic badges: a defensive that covered something is no
 panic press; a press past the round's end is not judged) change no prompt line:
 panic-badged presses 1,336 | 652 -> 500 | 167. T327 (desktop 受疗 reads the
