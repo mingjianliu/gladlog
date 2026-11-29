@@ -3707,6 +3707,16 @@ const INDEX_B: PredicateRow[] = [
     mod: killAttempts,
   },
   {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "stealthOwnActionEndS",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "stealthEndedByHitInRound",
+    mod: killAttempts,
+  },
+  {
     file: `${E}/quality/promptQualityCheck.ts`,
     symbol: "checkKillAttemptStealthSelfEndedLegend",
     mod: promptQualityCheck,

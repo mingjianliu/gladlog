@@ -105,7 +105,20 @@ describe("ownShieldNotPopped (T262)", () => {
  * producer's attempt puts outside its window is no clause of the line. The
  * attempt is [0:10–0:15], ending at 15.000 s: its window runs to 20.000 s;
  * a Vanish at 20.036 s, the rogue's Cheap Shot 0.3 s later. */
-function scanStealth(failed: string): string[] {
+function scanStealth(
+  failed: string,
+  {
+    check = "stealthSelfEndedClause",
+    vanishMs = 20_036,
+    actMs = 20_336,
+    shieldMs,
+  } = {} as {
+    check?: string;
+    vanishMs?: number;
+    actMs?: number;
+    shieldMs?: number;
+  },
+): string[] {
   const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
   let line = 0;
   const row = (event: string, ms: number, extra: Record<string, unknown>) => ({
@@ -120,15 +133,27 @@ function scanStealth(failed: string): string[] {
     reaction: 2,
     info: {},
     auraEvents: [
-      row(LogEvent.SPELL_AURA_APPLIED, 20_036, {
+      row(LogEvent.SPELL_AURA_APPLIED, vanishMs, {
         srcUnitId: "r",
+        srcUnitName: "Rogue",
         destUnitId: "r",
         spellId: "11327",
         spellName: "Vanish",
       }),
+      ...(shieldMs === undefined
+        ? []
+        : [
+            row(LogEvent.SPELL_AURA_APPLIED, shieldMs, {
+              srcUnitId: "r",
+              srcUnitName: "Rogue",
+              destUnitId: "r",
+              spellId: "642",
+              spellName: "Divine Shield",
+            }),
+          ]),
     ],
     spellCastEvents: [
-      row(LogEvent.SPELL_CAST_SUCCESS, 20_336, {
+      row(LogEvent.SPELL_CAST_SUCCESS, actMs, {
         srcUnitId: "r",
         spellId: "1833",
         spellName: "Cheap Shot",
@@ -159,8 +184,8 @@ function scanStealth(failed: string): string[] {
     end: START + 600_000,
     roundEndAt: START + 600_000,
     bump: () => {},
-    violate: (check: string, kind: string) => {
-      if (check === "stealthSelfEndedClause") kinds.push(kind);
+    violate: (c: string, kind: string) => {
+      if (c === check) kinds.push(kind);
     },
   } as any);
   return kinds;
@@ -186,5 +211,33 @@ describe("stealthSelfEndedClause — the producer's window (T325)", () => {
     produced.attempts = [{ ...attempt, toSeconds: 15.5 }];
     expect(scanStealth("not enough damage")).toEqual(["missing"]);
     expect(scanStealth(clause)).toEqual([]);
+  });
+});
+
+describe("immunityBaitedSelfBroken — the producer's window (T325)", () => {
+  // codex 85-tk-L1-T325-3 #9: the Vanish at 12.0 s ended by the Cheap Shot
+  // at 12.7 s; a Divine Shield at 20.036 s, past the attempt's credit
+  // (15.000 + 5 s), is no immunity of it
+  const line =
+    "forced a full immunity (a win — re-open after it drops); Vanish (0:12) ended by the target's own action 0.7 s in";
+  const opts = {
+    check: "immunityBaitedSelfBroken",
+    vanishMs: 12_000,
+    actMs: 12_700,
+    shieldMs: 20_036,
+  };
+
+  it("flags the forced immunity when the only other one lies past the credit", () => {
+    produced.attempts = [
+      { targetName: "Rogue", fromSeconds: 10.2, toSeconds: 15 },
+    ];
+    expect(scanStealth(line, opts)).toEqual(["Vanish"]);
+  });
+
+  it("holds it when the attempt's bounds take that one in", () => {
+    produced.attempts = [
+      { targetName: "Rogue", fromSeconds: 10.2, toSeconds: 15.5 },
+    ];
+    expect(scanStealth(line, opts)).toEqual([]);
   });
 });

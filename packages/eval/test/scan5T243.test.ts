@@ -449,6 +449,7 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
       bracket = "0:55–0:58",
       tail = "",
       more = [] as Array<[string, number, string?]>,
+      vanishCasts = [] as number[],
     } = {},
   ): string[] => {
     const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
@@ -458,9 +459,21 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
       pid: "4",
       reaction: 2,
       info: {},
-      spellCastEvents: [cast(vanishMs + 1_300, "r", "1833", "Cheap Shot")],
+      spellCastEvents: [
+        ...vanishCasts.map((ms) => cast(ms, "r", "1856", "Vanish")),
+        cast(vanishMs + 1_300, "r", "1833", "Cheap Shot"),
+      ],
       auraEvents: [
-        aura(LogEvent.SPELL_AURA_APPLIED, vanishMs, "r", "11327", "Vanish"),
+        {
+          ...aura(
+            LogEvent.SPELL_AURA_APPLIED,
+            vanishMs,
+            "r",
+            "11327",
+            "Vanish",
+          ),
+          srcUnitName: "r",
+        },
         ...more.map(([e, ms, src]) => ({
           ...aura(e, ms, "r", "11327", "Vanish"),
           srcUnitId: src ?? "r",
@@ -577,6 +590,37 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
         { more },
       ),
     ).toEqual(["wrong"]);
+  });
+
+  it("each printed clause answers one application (codex 85-tk-L1-T325-3 #10)", () => {
+    // a second source's Vanish at 56.2 s: the Cheap Shot at 57.3 s ended
+    // both, 1.3 s and 1.1 s in
+    const more: Array<[string, number, string?]> = [
+      [LogEvent.SPELL_AURA_APPLIED, 56_200, "m"],
+    ];
+    const first = "Vanish (0:56) ended by the target's own action 1.3 s in";
+    const second = "Vanish (0:56) ended by the target's own action 1.1 s in";
+    expect(scanClause(`${first}; ${second}`, undefined, { more })).toEqual([]);
+    expect(scanClause(first, undefined, { more })).toEqual(["missing"]);
+  });
+
+  it("splits a cast-backed REFRESH as the producer does (codex 85-tk-L1-T325-3 #4)", () => {
+    // pressed at 56.0 s, pressed again at 56.95 s (a REFRESH beside the
+    // cast): the first press ended at the second, the Cheap Shot at 57.3 s
+    // ended the second 0.4 s in
+    const opts = {
+      vanishCasts: [56_000, 56_950],
+      more: [[LogEvent.SPELL_AURA_REFRESH, 56_950]] as Array<
+        [string, number, string?]
+      >,
+    };
+    expect(
+      scanClause(
+        "forced a full immunity (a win — re-open after it drops); Vanish (0:56) ended by the target's own action 0.4 s in",
+        undefined,
+        opts,
+      ),
+    ).toEqual([]);
   });
 
   it("a hit after the holder's own action does not change what ended it (T113 overBeforeHit)", () => {

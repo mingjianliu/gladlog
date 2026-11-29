@@ -168,20 +168,10 @@ import { healerSaveCdRoster } from "@gladlog/analysis/src/data/healerSaveCd";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import { OVERRIDE_VARIANTS_GENERATED } from "@gladlog/analysis/src/data/overrideVariantsGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
-import {
-  effectiveCooldownSeconds,
-  spellEffectData,
-} from "@gladlog/analysis/src/data/spellEffectData";
-import {
-  ENEMY_AREA_SAVE_IDS,
-  ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS,
-} from "@gladlog/analysis/src/data/spellIdLists";
+import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import { ENEMY_AREA_SAVE_IDS } from "@gladlog/analysis/src/data/spellIdLists";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { auraStandsForPressAt } from "@gladlog/analysis/src/utils/auraActivationEra";
-import {
-  buildAuraIntervals,
-  type IAuraInterval,
-} from "@gladlog/analysis/src/utils/auraIntervals";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import {
   allyOverlapSpan,
@@ -213,18 +203,20 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
 import {
-  holderFirstOwnActionAfterMs,
   immunityStopsSpellSchool,
+  type ISaveAuraInterval,
   isImmunitySaveAura,
   KW_OWN_ROTATIONAL_ABSORB_AURA_IDS,
-  KW_UNTARGETABLE_AURA_IDS,
   SAVE_CAST_AURA_PAIR_S,
+  saveAuraIntervals,
   wallStopsEveryHit,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { groundingRedirects } from "@gladlog/analysis/src/utils/groundingRedirects";
 import {
   extractKillAttempts,
   STEALTH_SELF_ENDED_WORDS,
+  stealthEndedByHitInRound,
+  stealthOwnActionEndS,
   stealthSelfEndedClause as stealthSelfEndedText,
 } from "@gladlog/analysis/src/utils/killAttempts";
 import { PRESS_ONLY_TAG } from "@gladlog/analysis/src/utils/killWindowFacts";
@@ -239,7 +231,6 @@ import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { isOffensiveCdFor } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
-import { untargetableEndS } from "@gladlog/analysis/src/utils/stealthActionEnd";
 
 import {
   ABSORBED,
@@ -1871,35 +1862,79 @@ const SWINGS = new Set([
   "RANGE_MISSED",
 ]);
 
-/** The stealth-kind immunities (Mass Invisibility / Phase Shift and
- * `ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`) on `unit`, paired as the producer
- * pairs them (`buildAuraIntervals` with the unit's own side as the casters,
- * what `saveAuraIntervals` reads): an application's REMOVED or BROKEN by
- * source, falling back to any source of the spell, however late; a
- * re-announcement inside the length one aura. Pipeline T325 (codex
- * 85-tk-L1-T325-2 #3–#5): a hand pairing of APPLIED and REMOVED rows gave
- * one mage's REMOVED to another's application, read a re-announcement as a
- * second application, and missed a `SPELL_AURA_BROKEN_SPELL` end; before
- * that (45e12c2b r1 2:05) it read a Vanish's end off the next Vanish's
- * REMOVED, 36 s later. */
-function stealthIntervalsOf(ctx: IRoundCtx, unit: any): IAuraInterval[] {
-  const stealthKind = (id: string): boolean =>
-    KW_UNTARGETABLE_AURA_IDS.has(id) ||
-    ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(id);
+/** The target's save auras as KILL ATTEMPTS reads them — the producer's own
+ * selection (`saveAuraIntervals` with the owner's enemies as the team, what
+ * `extractKillAttempts`' `saveIntervals` reading passes), with a logged
+ * application. Pipeline T325 (codex 85-tk-L1-T325-2 #3–#5, -3 #4–#8): a
+ * hand pairing of the rows, and then the bare interval builder, each
+ * re-derived a piece of it — a REMOVED given to another source's
+ * application, a re-announcement read as a second press, a cast-backed
+ * REFRESH not split, a hit under a cast's effect id missed. */
+function producerSaveIntervalsOf(
+  ctx: IRoundCtx,
+  unit: any,
+): ISaveAuraInterval[] {
   if (
     !((unit.auraEvents ?? []) as any[]).some(
-      (a) => a.destUnitId === unit.id && stealthKind(String(a.spellId)),
+      (a) => a.destUnitId === unit.id && isImmunitySaveAura(String(a.spellId)),
     )
   )
     return [];
-  const team = (ctx.players as any[]).filter(
-    (u) => u.reaction === unit.reaction,
-  );
-  return buildAuraIntervals(
+  return saveAuraIntervals(
     unit,
+    (ctx.players as any[]).filter((u) => u.reaction !== ctx.owner.reaction),
     ctx.legacy,
-    new Map(team.map((u) => [u.id, u])) as any,
-  ).filter((iv) => !iv.inferredStart && stealthKind(iv.spellId));
+  ).filter((iv) => !iv.inferredStart);
+}
+
+/** Where a KILL ATTEMPTS line's instant lies against the producer's window:
+ * "in" / "out" of its attempt's own milliseconds ([from, to + slack] capped
+ * at the round's end, `inCredit`; the attempt read for its bounds only, the
+ * `ownShieldNotPopped` pattern), or "maybe" when no single attempt has the
+ * printed bracket and the instant sits in its first printed second or in the
+ * last second of the slack — either reading holds there (605 f966f2d1 r1
+ * [2:19–2:24], Mass Invisibility at 2:29.036, 36 ms past it). One the
+ * attempt's bounds put outside is no part of the line (codex
+ * 85-tk-L1-T325-2 #2, -3 #9). */
+function attemptWindowPlacer(
+  ctx: IRoundCtx,
+): (
+  targetName: string,
+  fromSec: number,
+  toSec: number,
+) => (ms: number) => "in" | "out" | "maybe" {
+  const roundEnd = roundEndMs(ctx.legacy);
+  let attempts: ReturnType<typeof extractKillAttempts> | undefined;
+  return (targetName, fromSec, toSec) => {
+    const fromMs = ctx.start + fromSec * 1000;
+    const toMs = ctx.start + (toSec + 1) * 1000 + KILL_CREDIT_SLACK_S * 1000;
+    let attempt: (typeof attempts & object)[number] | null | undefined;
+    return (ms) => {
+      if (ms < fromMs || ms >= toMs) return "out";
+      if (ms >= fromMs + 1000 && ms < toMs - 1000) return "in";
+      if (attempt === undefined) {
+        attempts ??= extractKillAttempts(
+          ctx.players.filter((u: any) => u.reaction === ctx.owner.reaction),
+          ctx.players.filter((u: any) => u.reaction !== ctx.owner.reaction),
+          ctx.legacy,
+        );
+        const hits = attempts.filter(
+          (x) =>
+            x.targetName === targetName &&
+            Math.floor(x.fromSeconds) === fromSec &&
+            Math.floor(x.toSeconds) === toSec,
+        );
+        attempt = hits.length === 1 ? hits[0]! : null;
+      }
+      if (!attempt) return "maybe";
+      const lo = ctx.start + attempt.fromSeconds * 1000;
+      const hi = Math.min(
+        ctx.start + (attempt.toSeconds + KILL_CREDIT_SLACK_S) * 1000,
+        roundEnd,
+      );
+      return ms >= lo && ms <= hi ? "in" : "out";
+    };
+  };
 }
 
 /** GH #195 (user ruling 2026-11-07): the first aimed hit on `unit` in
@@ -2001,6 +2036,12 @@ function stealthImmuneThroughHit(ctx: IRoundCtx): void {
 const KILL_ATTEMPT_CAUSE = / \| (FAILED: |KILL)([^|]*)/;
 
 function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
+  // the kill attempts' own round end (`roundEndMs`): a hit or an action
+  // after it ended nothing inside the round (T243: a Mass Invisibility up
+  // at the last death, its holder's next cast between the rounds; codex
+  // 85-tk-L5-T243-1 #4: both readings, on the producer's boundary)
+  const roundEnd = roundEndMs(ctx.legacy);
+  const placer = attemptWindowPlacer(ctx);
   for (const l of ctx.lines) {
     const m = KILL_ATTEMPT_LINE.exec(l);
     const cause = KILL_ATTEMPT_CAUSE.exec(l);
@@ -2008,92 +2049,39 @@ function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
     if (/forced a full immunity \[up since/.test(cause[2]!)) continue;
     const target = ctx.byName.get(m[3]!) as any;
     if (!target) continue;
-    const fromMs = ctx.start + secOf(m[1]!) * 1000;
-    const toMs = ctx.start + (secOf(m[2]!) + 1) * 1000 + 5000;
-    const auras = ((target.auraEvents ?? []) as any[]).filter(
-      (a) => a.destUnitId === target.id,
-    );
-    const ups = auras.filter(
-      (a) =>
-        ev(a) === APPLIED &&
-        isImmunitySaveAura(String(a.spellId)) &&
-        tsOf(a) >= fromMs &&
-        tsOf(a) < toMs,
+    const place = placer(m[3]!, secOf(m[1]!), secOf(m[2]!));
+    // the immunities applied inside the producer's window, as it pairs them
+    // (`producerSaveIntervalsOf`)
+    const ups = producerSaveIntervalsOf(ctx, target).filter(
+      (iv) =>
+        isImmunitySaveAura(iv.spellId) &&
+        place(Math.round(ctx.start + iv.fromS * 1000)) !== "out",
     );
     if (ups.length === 0) continue;
     ctx.bump("immunityBaitedSelfBroken");
-    // the kill attempts' own round end (`roundEndMs`): a hit or an action
-    // after it ended nothing inside the round (T243: a Mass Invisibility up
-    // at the last death, its holder's next cast between the rounds; codex
-    // 85-tk-L5-T243-1 #4: both readings, on the producer's boundary)
-    const roundEnd = roundEndMs(ctx.legacy);
-    // each application's own interval, as the producer pairs it
-    // (`stealthIntervalsOf`): a re-announcement is the aura it re-announces
-    let stealthIvs: IAuraInterval[] | undefined;
-    const ivOf = (a: any): IAuraInterval | undefined => {
-      stealthIvs ??= stealthIntervalsOf(ctx, target);
-      const id = String(a.spellId);
-      const at = tsOf(a);
-      const covering = stealthIvs.filter(
-        (iv) =>
-          iv.spellId === id &&
-          Math.round(ctx.start + iv.fromS * 1000) <= at &&
-          at <= Math.round(ctx.start + iv.toS * 1000),
-      );
-      return (
-        covering.find((iv) => iv.srcUnitName === a.srcUnitName) ?? covering[0]
-      );
-    };
-    const selfBroken = (a: any): boolean => {
-      const id = String(a.spellId);
-      const iv = STEALTH_IMMUNE_AURAS[id] ? ivOf(a) : undefined;
-      const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
-      const appMs = iv ? Math.round(ctx.start + iv.fromS * 1000) : tsOf(a);
-      // GH #195: one an aimed hit ended past its first second did not hold
-      if (iv) {
-        // up to the end the log showed (its closing row), else its length
-        const endMs = iv.inferredEnd
-          ? appMs + lenMs
-          : (iv.toRow?.ms ?? Math.round(ctx.start + iv.toS * 1000));
-        if (
-          aimedHitAfterMs(
-            ctx,
-            target,
-            appMs,
-            Math.min(endMs, roundEnd),
-            endMs <= roundEnd && !iv.inferredEnd
-              ? iv.toRow?.lineIndex
-              : undefined,
-          ) !== undefined
-        )
-          return true;
-      }
-      // fact11 D47 (2026-11-06) for Mass Invisibility / Phase Shift, and the
-      // user's 2026-11-27 ruling (pipeline T325) for every stealth-kind
-      // immunity: an unseen-end one its holder ended with its own action —
-      // a Vanish broken by the rogue's own opener — forced nothing
-      if (
-        !KW_UNTARGETABLE_AURA_IDS.has(id) &&
-        !ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(id)
-      )
-        return false;
-      const own = iv ?? ivOf(a);
-      if (!own || !own.inferredEnd) return false;
-      const first = holderFirstOwnActionAfterMs(
+    // GH #195: one an aimed hit ended past its first second did not hold;
+    // fact11 D47 (2026-11-06) and the user's 2026-11-27 ruling (pipeline
+    // T325): an unseen-end stealth-kind immunity its holder ended with its
+    // own action — a Vanish broken by the rogue's own opener — forced
+    // nothing. Both inside the round, on the producer's own reading
+    // (`stealthEndedByHitInRound`, `stealthOwnActionEndS`).
+    const selfBroken = (iv: ISaveAuraInterval): boolean =>
+      stealthEndedByHitInRound(iv, ctx.start, roundEnd) ||
+      stealthOwnActionEndS(
         target,
-        Math.round(ctx.start + own.fromS * 1000),
-        id,
+        iv,
+        ctx.start,
+        roundEnd,
         ctx.units as any,
-      );
-      return first < Math.min(Math.round(ctx.start + own.toS * 1000), roundEnd);
-    };
+      ) !== undefined;
     if (!ups.every(selfBroken)) continue;
+    const first = ups[0]!;
     ctx.violate(
       "immunityBaitedSelfBroken",
-      nameOf(ups[0].spellId, ups[0].spellName ?? ""),
-      tsOf(ups[0]),
+      nameOf(first.spellId, first.spellName ?? ""),
+      Math.round(ctx.start + first.fromS * 1000),
       `${target.name}:${m[1]}`,
-      `${target.name}'s ${nameOf(ups[0].spellId, "")} at ${fmtS((tsOf(ups[0]) - ctx.start) / 1000)} ended at its own action; the attempt reads forced a full immunity`,
+      `${target.name}'s ${nameOf(first.spellId, "")} at ${fmtS(first.fromS)} ended at its own action; the attempt reads forced a full immunity`,
       l,
     );
   }
@@ -2107,118 +2095,50 @@ const SELF_ENDED_CLAUSE = new RegExp(
 /**
  * Pipeline T325 (user-approved wording 2026-11-28): a KILL ATTEMPTS line's
  * `<Spell> (m:ss) ended by the target's own action N.N s in` against the
- * log. Each stealth-kind immunity (Mass Invisibility / Phase Shift, and
- * `ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`) applied on the target inside the
- * bracket + 5 s whose end the log never showed (`stealthIntervalsOf`, the
- * producer's pairing), the target's
- * own action before that length ran out (`untargetableEndS`, the
- * producer's reading) and no aimed hit past its first second at or before
- * that action (GH #195: that one did not hold, and is not named so; a hit
- * after it, `overBeforeHit`, does not change what ended it) is the clause
+ * producer's own reading. Each immunity save on the target
+ * (`producerSaveIntervalsOf`) applied inside the producer's window
+ * (`attemptWindowPlacer`) that its holder ended with its own action inside
+ * the round (`stealthOwnActionEndS`), and that no aimed hit ended at or
+ * before that action (GH #195, `stealthEndedByHitInRound`; a hit after it,
+ * `overBeforeHit`, does not change what ended it), is the clause
  * `stealthSelfEndedClause` writes for it. Kind `wrong`: a printed clause no
  * such application gives; `missing`: such an application the line does not
- * name, inside the producer's window — its attempt's own milliseconds
- * (`extractKillAttempts`, for the bounds only; one those bounds put outside
- * is no clause of the line), or where no single attempt has that bracket,
- * wherever the rendered bracket places it.
+ * name — each printed clause answers one application (codex
+ * 85-tk-L1-T325-3 #10) — where the window surely holds it.
  */
 function stealthSelfEndedClause(ctx: IRoundCtx): void {
   const roundEnd = roundEndMs(ctx.legacy);
-  // the producer's own attempt, for its bounds only (`ownShieldNotPopped`'s
-  // reading): the one whose floored bracket the line prints, when only one
-  // does
-  let attempts: ReturnType<typeof extractKillAttempts> | undefined;
-  const attemptOf = (targetName: string, a: number, b: number) => {
-    attempts ??= extractKillAttempts(
-      ctx.players.filter((u: any) => u.reaction === ctx.owner.reaction),
-      ctx.players.filter((u: any) => u.reaction !== ctx.owner.reaction),
-      ctx.legacy,
-    );
-    const hits = attempts.filter(
-      (x) =>
-        x.targetName === targetName &&
-        Math.floor(x.fromSeconds) === a &&
-        Math.floor(x.toSeconds) === b,
-    );
-    return hits.length === 1 ? hits[0] : undefined;
-  };
+  const placer = attemptWindowPlacer(ctx);
   for (const l of ctx.lines) {
     const m = KILL_ATTEMPT_LINE.exec(l);
     const cause = KILL_ATTEMPT_CAUSE.exec(l);
     if (!m || !cause || cause[1] === "KILL") continue;
     const target = ctx.byName.get(m[3]!) as any;
     if (!target) continue;
-    // The bracket is printed on the floored grid: the attempt began inside
-    // its first printed second and ended inside its last, and an immunity
-    // counts to 5 s after that end. The producer's window is its attempt's
-    // own milliseconds, [from, to + 5 s] capped at the round's end
-    // (`inCredit`): an application in the first printed second, or in the
-    // last second of the 5 s, lies on either side of it — 605 f966f2d1 r1
-    // [2:19–2:24], Mass Invisibility at 2:29.036, 36 ms past it. With no
-    // single attempt of that bracket to read, either reading of such an
-    // application holds (`sure` false).
-    const fromMs = ctx.start + secOf(m[1]!) * 1000;
-    const toMs = ctx.start + (secOf(m[2]!) + 1) * 1000 + 5000;
-    let attempt: ReturnType<typeof attemptOf> | null = null;
-    // "in" / "out" of the producer's window, or "maybe" where no single
-    // attempt has the bracket and the rendered second sits on its edge: one
-    // the attempt's own bounds put outside is no clause of it (codex
-    // 85-tk-L1-T325-2 #2: a Vanish 20.036 s into a [0:10–0:15] attempt
-    // ending at 15.000 s validated a printed clause)
-    const place = (ms: number): "in" | "out" | "maybe" => {
-      if (ms >= fromMs + 1000 && ms < toMs - 1000) return "in";
-      attempt ??= attemptOf(m[3]!, secOf(m[1]!), secOf(m[2]!));
-      if (!attempt) return "maybe";
-      const lo = ctx.start + attempt.fromSeconds * 1000;
-      const hi = Math.min(
-        ctx.start + (attempt.toSeconds + KILL_CREDIT_SLACK_S) * 1000,
-        roundEnd,
-      );
-      return ms >= lo && ms <= hi ? "in" : "out";
-    };
-    const auras = ((target.auraEvents ?? []) as any[]).filter(
-      (a) => a.destUnitId === target.id,
-    );
+    const place = placer(m[3]!, secOf(m[1]!), secOf(m[2]!));
     const expected: Array<{ text: string; ms: number; sure: boolean }> = [];
-    // the producer's pairing (`stealthIntervalsOf`): one whose end the log
-    // showed (a REMOVED or BROKEN row) is not the holder's action
-    for (const iv of stealthIntervalsOf(ctx, target)) {
-      const id = iv.spellId;
-      if (!iv.inferredEnd || !isImmunitySaveAura(id)) continue;
+    for (const iv of producerSaveIntervalsOf(ctx, target)) {
+      if (!isImmunitySaveAura(iv.spellId)) continue;
       const appMs = Math.round(ctx.start + iv.fromS * 1000);
-      if (appMs < fromMs || appMs >= toMs) continue;
       const where = place(appMs);
       if (where === "out") continue;
-      const a = auras.find(
-        (r) =>
-          ev(r) === APPLIED && String(r.spellId) === id && tsOf(r) === appMs,
-      );
-      const capMs = Math.min(Math.round(ctx.start + iv.toS * 1000), roundEnd);
-      const fromS = iv.fromS;
-      const endS = untargetableEndS(
+      const endS = stealthOwnActionEndS(
         target,
-        {
-          spellId: id,
-          srcUnitId: a?.srcUnitId,
-          fromS,
-          toS: (capMs - ctx.start) / 1000,
-          inferredEnd: true,
-        },
+        iv,
         ctx.start,
+        roundEnd,
         ctx.units as any,
       );
-      const actMs = Math.round(ctx.start + endS * 1000);
-      if (actMs >= capMs) continue;
-      // GH #195: an aimed hit past its first second, at or before that
-      // action, ended it (`endedByHit`) and it is not named so; one after
-      // the action came when it was already over (`overBeforeHit`, pipeline
-      // T113) and the action is what ended it
-      if (aimedHitAfterMs(ctx, target, appMs, actMs + 1) !== undefined)
+      if (endS === undefined) continue;
+      if (
+        stealthEndedByHitInRound(iv, ctx.start, roundEnd) &&
+        !iv.overBeforeHit
+      )
         continue;
       expected.push({
         text: stealthSelfEndedText(
-          nameOf(id, a?.spellName ?? iv.spellName ?? ""),
-          fromS,
+          nameOf(iv.spellId, iv.spellName ?? ""),
+          iv.fromS,
           endS,
         ),
         ms: appMs,
@@ -2228,7 +2148,18 @@ function stealthSelfEndedClause(ctx: IRoundCtx): void {
     const printed = [...cause[2]!.matchAll(SELF_ENDED_CLAUSE)].map((x) => x[0]);
     if (printed.length === 0 && expected.length === 0) continue;
     ctx.bump("stealthSelfEndedClause");
-    for (const p of printed)
+    // each printed clause answers one application: the one it reads exactly,
+    // else (a `wrong` time) the same spell and second
+    const left = [...printed];
+    const take = (pred: (p: string) => boolean): boolean => {
+      const i = left.findIndex(pred);
+      if (i < 0) return false;
+      left.splice(i, 1);
+      return true;
+    };
+    const unmatched = expected.filter((e) => !take((p) => p === e.text));
+    const fromMs = ctx.start + secOf(m[1]!) * 1000;
+    for (const p of left)
       if (!expected.some((e) => e.text === p))
         ctx.violate(
           "stealthSelfEndedClause",
@@ -2238,11 +2169,11 @@ function stealthSelfEndedClause(ctx: IRoundCtx): void {
           `${target.name} [${m[1]}–${m[2]}]: "${p}" — the log gives ${expected.map((e) => `"${e.text}"`).join(", ") || "none"}`,
           l,
         );
-    // one printed for the same application (spell and second) with another
-    // time is the `wrong` above, not also missing
+    // one printed for the same application with another time is the
+    // `wrong` above, not also missing
     const head = (t: string) => t.slice(0, t.indexOf(")") + 1);
-    for (const e of expected)
-      if (e.sure && !printed.some((p) => head(p) === head(e.text)))
+    for (const e of unmatched)
+      if (!take((p) => head(p) === head(e.text)) && e.sure)
         ctx.violate(
           "stealthSelfEndedClause",
           "missing",
