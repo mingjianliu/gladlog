@@ -149,6 +149,11 @@ describe("T363 — haste-scaled cooldowns on class passives (GH #219)", () => {
       isHasteScaledCooldown("373862", CombatUnitSpec.Evoker_Preservation),
     ).toBe(false);
   });
+  it("a spec-passive 416 mask resolves over the class family's DB2 spells: Empowered Void Spear for Devourer (row 1195347; codex 85-claude-b-T363-3 #1)", () => {
+    expect(
+      isHasteScaledCooldown("1217611", CombatUnitSpec.DemonHunter_Devourer),
+    ).toBe(true);
+  });
   it("a hunter pet's skill line is no class's: Hunter Pet 34902 is not a source", () => {
     const { meta } = raw as { meta: { classPassiveRows: string[] } };
     expect(meta.classPassiveRows.some((r) => r.endsWith("(34902)"))).toBe(

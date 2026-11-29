@@ -267,7 +267,9 @@ const maskTargets = (classId: number, masks: readonly number[]): string[] => {
 const pctFactor = new Map<string, number>();
 const flatCut = new Map<string, number>();
 for (const r of inv.rows) {
-  if (r.misc0 !== SPELLMOD_COOLDOWN || r.basePoints >= 0) continue;
+  // both signs reach the sums (codex 85-claude-b-T363-3 #2: a +5 s row
+  // beside a -15 s one leaves a cooldown)
+  if (r.misc0 !== SPELLMOD_COOLDOWN || r.basePoints === 0) continue;
   const pct = PCT_MODIFIER_AURAS.has(r.aura);
   if (!pct && !FLAT_MODIFIER_AURAS.has(r.aura)) continue;
   const specs = specsOf.get(r.spellId);
@@ -310,23 +312,38 @@ const addTargets = (specs: Iterable<number>, targets: readonly string[]) => {
   }
 };
 for (const r of inv.rows) {
-  let targets: string[];
-  if (r.aura === AURA_COOLDOWN_BY_HASTE) {
-    // a target with no cooldown or charges has nothing to scale (codex
-    // 85-claude-b-T363-2 #3: Temporal Anomaly's absorb aura 373862)
-    targets = r.targets
-      .map((t) => t.spellId)
-      .filter((id) => hasRecovery.has(id));
-  } else if (r.aura === AURA_CHARGE_RECOVERY_BY_HASTE) {
-    targets = [...(categorySpells.get(r.misc0) ?? [])];
-    if (targets.length === 0 && specsOf.has(r.spellId))
-      unresolved.add(`${r.misc0}(${r.spellId})`);
-  } else continue;
-  if (targets.length === 0) continue;
   const specs = specsOf.get(r.spellId);
+  let targetsOf: (spec: number) => string[];
+  if (r.aura === AURA_COOLDOWN_BY_HASTE) {
+    // the inventory's targets and, for a mask row, every DB2 spell of the
+    // spec's class family the mask covers (codex 85-claude-b-T363-3 #1:
+    // Devourer row 1195347 on Empowered Void Spear 1217611), the candidates
+    // a class passive's row is resolved over; a target with no cooldown or
+    // charges has nothing to scale (85-claude-b-T363-2 #3: Temporal
+    // Anomaly's absorb aura 373862)
+    const listed = r.targets.map((t) => t.spellId);
+    targetsOf = (spec) => {
+      const classId = classOfSpec.get(spec);
+      const all = new Set(listed);
+      if (classId !== undefined)
+        for (const id of maskTargets(classId, r.masks ?? [])) all.add(id);
+      return [...all].filter((id) => hasRecovery.has(id));
+    };
+  } else if (r.aura === AURA_CHARGE_RECOVERY_BY_HASTE) {
+    const targets = [...(categorySpells.get(r.misc0) ?? [])];
+    if (targets.length === 0 && specs)
+      unresolved.add(`${r.misc0}(${r.spellId})`);
+    targetsOf = () => targets;
+  } else continue;
   if (!specs) continue;
-  rows.push(`${r.rowId}(${r.spellId})`);
-  addTargets(specs, targets);
+  let reached = false;
+  for (const spec of specs) {
+    const targets = targetsOf(spec);
+    if (targets.length === 0) continue;
+    reached = true;
+    addTargets([spec], targets);
+  }
+  if (reached) rows.push(`${r.rowId}(${r.spellId})`);
 }
 
 // class-passive rows (T363)
