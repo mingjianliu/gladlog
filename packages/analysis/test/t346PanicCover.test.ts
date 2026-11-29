@@ -508,7 +508,9 @@ describe("what a no-threat defensive press was covering (T346)", () => {
     // a press before the death is judged; a hit on it after the death is no
     // threat (codex -1 #1)
     const hitAfter = presser({ casts: [self(BARKSKIN, 58)] });
-    hitAfter.damageIn = [makeDamageEvent(at(61), 5_000_000, "player-1")];
+    (hitAfter as any).damageIn = [
+      makeDamageEvent(at(61), 5_000_000, "player-1"),
+    ];
     expect(
       panicPressVerdicts([hitAfter], [enemy()], round).map((v) => v.cover),
     ).toEqual([undefined]);
