@@ -42,6 +42,8 @@ function round(
     selfHeal?: string;
     /** absorb rows of the healer's own shields: [shield id, second] */
     absorbsOut?: Array<[string, number]>;
+    /** cast-bar START rows of the healer: [spell id, second] */
+    castStarts?: Array<[string, number]>;
     rawStreams?: Parameters<
       typeof noHealStretchesBeforeFirstDeath
     >[0]["rawStreams"];
@@ -92,6 +94,21 @@ function round(
     ],
     auraEvents: opts.healerAuras ?? [],
     advancedActions: positions(0),
+    castStartEvents: (opts.castStarts ?? []).map(([id, sec]) => ({
+      ...makeSpellCastEvent(
+        id,
+        at(sec),
+        "enemy-1",
+        "Enemy",
+        "healer",
+        "Healer",
+      ),
+      logLine: {
+        event: LogEvent.SPELL_CAST_START,
+        timestamp: at(sec),
+        parameters: [],
+      },
+    })),
   });
   // makeUnit leaves absorbsOut empty
   (owner as { absorbsOut: unknown[] }).absorbsOut = (opts.absorbsOut ?? []).map(
@@ -246,6 +263,42 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
       [24_500, 28_000],
     ]);
     expect(round({ rawStreams: refused(5) })).toEqual([]);
+  });
+
+  // codex 85-tk-L4-T373-3 #1: a Cyclone bar over at Moonfire (20.7) ends
+  // there — kept to its 4 s cap it buried the refused Rejuvenation at 22.0
+  // (no mana), and 24.1 → 29 printed as a stretch with no heal pressed
+  it("被按键顶掉的读条在那一刻就结束,不把之后被拒的治疗按键埋进占用里(T373)", () => {
+    const rawStreams = {
+      available: true,
+      manaSamples: [
+        { tSeconds: 20, unitGuid: "healer", mana: 1, manaMax: 100 },
+      ],
+      castFailed: [
+        {
+          tSeconds: 21,
+          unitGuid: "healer",
+          spellId: 33786,
+          spellName: "Cyclone",
+          reason: "Target not in line of sight",
+        },
+        {
+          tSeconds: 22,
+          unitGuid: "healer",
+          spellId: 774,
+          spellName: "Rejuvenation",
+          reason: "Not enough mana",
+        },
+      ],
+    };
+    expect(
+      round({
+        presses: [29],
+        castStarts: [["33786", 20.1]],
+        otherPresses: [["8921", 20.7]],
+        rawStreams,
+      }),
+    ).toEqual([]);
   });
 
   it("空档里按的别的键按顺序列出来,治疗按键不在其中", () => {

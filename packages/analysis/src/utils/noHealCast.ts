@@ -253,10 +253,16 @@ export function noHealStretchesBeforeFirstDeath(params: {
   const bars = castBarOutcomesOf({ unit: owner, startMs, failed });
   bars.forEach((b, i) => {
     const from = startMs + b.t * 1000;
+    // a bar with no end row ended at the instant the reader says it was
+    // over (`superseded`: the next bar's start, or a press it cannot
+    // outlive), else at the window's end (codex 85-tk-L4-T373-3 #1: a
+    // Cyclone over at Moonfire, kept to its 4 s cap, buried a refused heal
+    // and printed "no heal pressed")
     const endS =
       "atS" in b.end
         ? b.end.atS
-        : Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000);
+        : (b.end.superseded?.atS ??
+          Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000));
     blocked.push({ from, to: Math.max(from, startMs + endS * 1000) });
   });
   // … and every other commitment the missed-cleanse occupancy reader counts
