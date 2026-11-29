@@ -31,12 +31,12 @@
  *    qualification, or, once the product reads the shared rows, never made).
  *  - `crisisDmgRedistribution` — a crisis point's `dmg2s`
  *    (crisisDecisionPoints.ts), which since pipeline T227 leaves the moved
- *    health out. The window's exact end is the HP sample's own millisecond,
- *    which the point does not carry, so this is a BOUND over the widest
- *    window it can be, `(tMs − DMG_WINDOW_MS − 1000, tMs + 999]`. Kinds: `a
- *    redistribution row beside it` (out of the total: the points the change
- *    can touch), `dmg2s exceeds the hits` (the number is more than every
- *    hit of that window together — moved health is back inside it).
+ *    health out. Kinds: `a redistribution row beside it` (out of the total:
+ *    a moved row inside `(tMs − DMG_WINDOW_MS − 1000, tMs + 999]`, the
+ *    points the change can touch), `dmg2s exceeds the hits` (the number is
+ *    more than every hit of the point's own window together — the 2 s
+ *    before the HP sample its second reads, `gridHpSample` — on the unit's
+ *    smallest logged max HP: moved health is back inside it).
  */
 import {
   boundBurstWindow,
@@ -51,6 +51,7 @@ import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   enemyBurstFilterOf,
   getPressureThreshold,
+  gridHpSample,
   hasOffensiveSpellActive,
   isHealerSpec,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -418,8 +419,15 @@ export function run(ctx: IRoundCtx): void {
       const r = sumIn(moved.get(u.id)!, from, to);
       if (!(r > 0)) continue;
       const id = `${u.name}#${p.tSec}`;
-      const widest = sumIn(hits, from, to);
-      const detail = `${u.name} crisis at ${fmtS(p.tSec)}: dmg2s ${(p.dmg2s * 100).toFixed(0)} %${p.dangerous ? " [dangerous]" : ""}; ${(r / 1000).toFixed(0)}k moved onto it and ${(widest / 1000).toFixed(0)}k of hits in the widest window`;
+      // the point's own window: the 2 s before the HP sample its second
+      // reads, never past the second (`gridHpSample`, the pick the crisis
+      // anchors on — codex 85-tk-L6-T227-1 #1: the sample can sit more than
+      // a second before the tick)
+      const sample = gridHpSample(u, p.tMs);
+      if (!sample) continue;
+      const dmgEnd = Math.min(sample.sampleMs, to);
+      const widest = sumIn(hits, dmgEnd - DMG_WINDOW_MS + 1, dmgEnd);
+      const detail = `${u.name} crisis at ${fmtS(p.tSec)}: dmg2s ${(p.dmg2s * 100).toFixed(0)} %${p.dangerous ? " [dangerous]" : ""}; ${(r / 1000).toFixed(0)}k moved onto it and ${(widest / 1000).toFixed(0)}k of hits in its window`;
       ctx.violate(
         "crisisDmgRedistribution",
         "a redistribution row beside it",
