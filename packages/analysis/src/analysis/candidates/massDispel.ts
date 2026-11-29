@@ -118,9 +118,6 @@ export function damageImmuneControlUpAt(
   return on;
 }
 export { ICE_BLOCK_SPELL_ID };
-/** Ice Cold — the talent that replaces Ice Block with a damage reduction (no
- * immunity, nothing for Mass Dispel to be held for). */
-export const ICE_COLD_SPELL_ID = "414658";
 export const DIVINE_SHIELD_SPELL_ID = "642";
 
 /** User-ruled on GH #25 (2026-08-21) as part of the four-gate sign-off: an MD
@@ -170,9 +167,9 @@ export interface IStrategicHolder {
   resetSeconds?: number[];
   /** The shared cooldown model's answer to gate 3 (GH #159 family 2,
    * pipeline T365): was the immunity out of hand from `fromS` through
-   * `toS`, its presses up to `fromS` alone (`immunityDownThrough`: the
-   * holder's `unitCooldownEntry` — talents, charges, Cold Snap's reset).
-   * Undefined → the static reading above. */
+   * `toS` (`unitCooldownDownThrough`: the holder's `unitCooldownEntry` —
+   * talents, charges, Cold Snap's reset). Read on top of the static reading:
+   * false takes a "spent" away, it never adds one. */
   downThrough?: (fromS: number, toS: number) => boolean | undefined;
 }
 
@@ -203,11 +200,12 @@ function allStrategicsSpent(
     // loadout that holds it, and an unknown loadout must not read spent
     const last = Math.max(...before);
     if ((h.resetSeconds ?? []).some((r) => r > last && r <= toS)) return false;
-    const modelled = h.downThrough?.(fromS, toS);
-    if (modelled !== undefined) return modelled;
     // spent = no charge in hand at fromS, and none recharges by toS (charges
     // only grow without presses) — the shared sequential-recharge simulation
-    return chargesAvailableAt(before, cd, h.charges ?? 1, toS) === 0;
+    if (chargesAvailableAt(before, cd, h.charges ?? 1, toS) !== 0) return false;
+    // …and the shared cooldown model agrees: it can only take a "spent" away
+    // (GH #159 family 2, pipeline T365; codex 85-tk-L10-T365-1d)
+    return h.downThrough?.(fromS, toS) !== false;
   });
 }
 
@@ -232,9 +230,9 @@ export function mdCycloneWindowEvents(opts: {
      * cd-hoarded crisis predicate). A real gate, not an annotation. */
     crisisMomentAt: (fromS: number, toS: number) => ICrisisMoment | null;
     /** Gate 4 on the shared cooldown model (GH #159 family 2, pipeline
-     * T365): the owner's Mass Dispel in hand at `atS`, presses before it
-     * (`unitCooldownAvailableAt(…, { before: true })`). Undefined → the
-     * static reading (no press within the cooldown before `atS`). */
+     * T365): the owner's Mass Dispel in hand at `atS`. Read on top of the
+     * static reading (no press within the cooldown before `atS`): false
+     * takes a "ready" away, it never adds one. */
     mdReadyAt?: (atS: number) => boolean | undefined;
     /** Wired to an overlap lookup over `extractKillAttempts(enemies,
      * friends, combat)` — enemy attempts on the owner's team. Returns a
@@ -279,8 +277,8 @@ export function mdCycloneWindowEvents(opts: {
     // Improved Mass Dispel takes 75 s off it since 12.1.5, read from DB2)…
     const mdCooldownS = opts.ownerMdCooldownS ?? MD_COOLDOWN_S;
     const mdReady =
-      opts.probes.mdReadyAt?.(fromS) ??
-      !ownerMdCastSeconds.some((c) => c > fromS - mdCooldownS && c <= fromS);
+      !ownerMdCastSeconds.some((c) => c > fromS - mdCooldownS && c <= fromS) &&
+      opts.probes.mdReadyAt?.(fromS) !== false;
     if (!mdReady) continue;
     // …not pressed during the window or the follow-up grace…
     const mdUsedNearby = ownerMdCastSeconds.some(

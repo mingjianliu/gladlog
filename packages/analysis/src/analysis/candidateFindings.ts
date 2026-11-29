@@ -105,7 +105,6 @@ import {
   isTeamSaveCD,
   kitSpellIdOf,
   kitSpellReadyAt,
-  lockCastsOf,
   lockoutDebuffStopsPress,
   lockoutDebuffStopsPressAtDeath,
   lowestHpTroughInEventSpan,
@@ -251,7 +250,6 @@ import {
   CYCLONE_SPELL_ID,
   DIVINE_SHIELD_SPELL_ID,
   ICE_BLOCK_SPELL_ID,
-  ICE_COLD_SPELL_ID,
   type IStrategicHolder,
   MD_SPELL_ID,
   mdCycloneWindowEvents,
@@ -4274,30 +4272,21 @@ function teamPlayEvents(
         if (spellId === null) return [];
         // An Ice Cold mage (414658 replaces Ice Block) carries NO immunity to
         // hold Mass Dispel for — not "spent", not "ready": out of the list.
-        // An Ice Cold press in the log says so too when the loadout is
-        // unknown (codex 85-tk-L10-T365-1 #4: the shared entry keeps it as
-        // an Ice Block press)
         if (
           spellId === ICE_BLOCK_SPELL_ID &&
-          (talentReplacementsOf(e).pressedAs.has(ICE_BLOCK_SPELL_ID) ||
-            (e.spellCastEvents ?? []).some(
-              (c: any) =>
-                c.spellId === ICE_COLD_SPELL_ID &&
-                c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
-                // this round's press: a Solo Shuffle unit keeps the next
-                // preparation phase's rows (codex 85-tk-L10-T365-1b #1)
-                c.timestamp >= combat.startTime &&
-                c.timestamp <= roundEndMs,
-            ))
+          talentReplacementsOf(e).pressedAs.has(ICE_BLOCK_SPELL_ID)
         )
           return [];
         // The holder's own cooldown / charges (Winter's Protection, Glacial
         // Bulwark, Unbreakable Spirit …) and Cold Snap resets — talent impact
         // audit 2026-09-26 (base 240 / 300 called a returned immunity spent).
         const own = unitCooldownOf(e, spellId);
-        // GH #159 family 2 (pipeline T365): the presses and the gate read the
-        // shared model — the holder's ledger presses, and "down through the
-        // window" by `unitCooldownDownThrough` (talents, charges, Cold Snap)
+        // GH #159 family 2 (pipeline T365): the shared model must agree too —
+        // "down through the window" by `unitCooldownDownThrough` (talents,
+        // charges, Cold Snap) on top of the holder's own rows below; it can
+        // only take a "spent" away (codex 85-tk-L10-T365-1d: the ledger's
+        // presses — a name-matched variant, a pre-round row kept over an
+        // in-round one — are no proof of their own)
         const entry = unitCooldownEntry(e, combat, spellId);
         const secondsOf = (id: string) =>
           (e.spellCastEvents ?? [])
@@ -4311,15 +4300,9 @@ function teamPlayEvents(
           {
             unitName: e.name as string,
             spellId,
-            // the dated presses: "spent at" names one the log dates
-            castSeconds: entry
-              ? lockCastsOf(entry)
-                  .filter((c) => !c.timedAtLatest && c.timeSeconds >= 0)
-                  .map((c) => c.timeSeconds)
-                  .sort((a, b) => a - b)
-              : (e.spellCastEvents ?? [])
-                  .filter((c: any) => c.spellId === spellId)
-                  .map((c: any) => (c.timestamp - combat.startTime) / 1000),
+            castSeconds: (e.spellCastEvents ?? [])
+              .filter((c: any) => c.spellId === spellId)
+              .map((c: any) => (c.timestamp - combat.startTime) / 1000),
             ...(entry
               ? {
                   downThrough: (from: number, to: number) =>
@@ -4355,7 +4338,8 @@ function teamPlayEvents(
             // GH #159 family 2 (pipeline T365): the shared model's answer at
             // the instant itself — without the rendered-second slack, which
             // would read a Mass Dispel back 0.4 s into the window as ready
-            // at its start (codex 85-tk-L10-T365-1 #3)
+            // at its start (codex 85-tk-L10-T365-1 #3); it can only take a
+            // "ready" away (codex -1d #1)
             mdReadyAt: (at) =>
               unitCooldownAvailableAt(
                 owner as ICombatUnit,

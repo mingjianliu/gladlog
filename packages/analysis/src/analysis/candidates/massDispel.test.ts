@@ -224,6 +224,7 @@ describe("the shared cooldown model's answers (GH #159 family 2, pipeline T365)"
   const withProbe = (
     mdReadyAt: ((atS: number) => boolean | undefined) | undefined,
     strategics: IStrategicHolder[] = [],
+    ownerMdCastSeconds: number[] = [40],
   ) =>
     mdCycloneWindowEvents({
       owner: PRIEST,
@@ -231,7 +232,7 @@ describe("the shared cooldown model's answers (GH #159 family 2, pipeline T365)"
         { atS: 100, targetName: "AllyA" },
         { atS: 106, targetName: "AllyB" },
       ],
-      ownerMdCastSeconds: [40],
+      ownerMdCastSeconds,
       enemyStrategics: strategics,
       chainGapS: CHAIN_GAP_S,
       probes: {
@@ -240,12 +241,31 @@ describe("the shared cooldown model's answers (GH #159 family 2, pipeline T365)"
         ...(mdReadyAt ? { mdReadyAt } : {}),
       },
     });
-  it("gate 4 reads mdReadyAt when it answers: the model's ready beats the static 120 s from a press at 40 s", () => {
+  it("gate 4: the model can take a ready away, never add one (codex 85-tk-L10-T365-1d #1)", () => {
+    // static: MD pressed at 40 s, inside the 120 s before 100 s → not ready
     expect(withProbe(undefined)).toEqual([]);
-    expect(withProbe(() => true)).toHaveLength(1);
-    expect(withProbe(() => undefined)).toEqual([]);
+    expect(withProbe(() => true)).toEqual([]);
+    const staticReady = (mdReadyAt?: (atS: number) => boolean | undefined) =>
+      mdCycloneWindowEvents({
+        owner: PRIEST,
+        cycloneHits: [
+          { atS: 100, targetName: "AllyA" },
+          { atS: 106, targetName: "AllyB" },
+        ],
+        ownerMdCastSeconds: [],
+        enemyStrategics: [],
+        chainGapS: CHAIN_GAP_S,
+        probes: {
+          crisisMomentAt: crisisAt({ t: 104, unitName: "AllyA", hpPct: 28 }),
+          enemyAttemptOverlapping: noAttempt,
+          ...(mdReadyAt ? { mdReadyAt } : {}),
+        },
+      });
+    expect(staticReady(() => true)).toHaveLength(1);
+    expect(staticReady(() => undefined)).toHaveLength(1);
+    expect(staticReady(() => false)).toEqual([]);
   });
-  it("gate 3 reads downThrough when it answers, and still needs a press before the window", () => {
+  it("gate 3: the model can take a spent away, never add one; a press before the window is still needed", () => {
     const spent = (down: boolean | undefined): IStrategicHolder => ({
       unitName: "EnemyMage",
       spellId: "45438",
@@ -253,12 +273,17 @@ describe("the shared cooldown model's answers (GH #159 family 2, pipeline T365)"
       downThrough: () => down,
     });
     const mdReady = () => true;
-    expect(withProbe(mdReady, [spent(true)])).toHaveLength(1);
-    expect(withProbe(mdReady, [spent(false)])).toEqual([]);
-    // undefined → the static reading (cast at 50 s, 240 s: down) fires
-    expect(withProbe(mdReady, [spent(undefined)])).toHaveLength(1);
+    expect(withProbe(mdReady, [spent(true)], [])).toHaveLength(1);
+    // a press 300 s before: back by the window on the static reading — a
+    // static "not spent" stays not spent whatever the model says
     expect(
-      withProbe(mdReady, [{ ...spent(true), castSeconds: [] }]),
+      withProbe(mdReady, [{ ...spent(true), castSeconds: [-300] }], []),
+    ).toEqual([]);
+    expect(withProbe(mdReady, [spent(false)], [])).toEqual([]);
+    // undefined → the static reading (cast at 50 s, 240 s: down) fires
+    expect(withProbe(mdReady, [spent(undefined)], [])).toHaveLength(1);
+    expect(
+      withProbe(mdReady, [{ ...spent(true), castSeconds: [] }], []),
     ).toEqual([]);
   });
 });
