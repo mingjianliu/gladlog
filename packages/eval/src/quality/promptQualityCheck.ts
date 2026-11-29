@@ -1672,11 +1672,11 @@ const BRACKET_HEADER = /\|\s+Bracket: (.+?)\s+\|\s+Result:/;
 /** `1:40  [MATCH END]   damp: 27%` — the log's end. */
 const MATCH_END_LINE = /^\d+:\d{2}\s+\[MATCH END\]/;
 /** A `[KILL WINDOW]` / `[VULNERABLE]` line of either view, with its span. */
-const KILL_WINDOW_SPAN =
+export const KILL_WINDOW_SPAN =
   /^\s*\[(KILL WINDOW|VULNERABLE)\] (\d+):(\d{2})–(\d+):(\d{2})/;
 /** The vulnerability span a `[KILL WINDOW]` line names beside its burst:
  *  `(defenseless a–b)` (DPS view) / `; target defenseless a–b` (healer view). */
-const DEFENSELESS_SPAN = /\bdefenseless (\d+):(\d{2})–(\d+):(\d{2})/;
+export const DEFENSELESS_SPAN = /\bdefenseless (\d+):(\d{2})–(\d+):(\d{2})/;
 
 /**
  * The round's end as the prompt states it, on the render grid — what the
@@ -4458,7 +4458,7 @@ export function checkKillAttemptBracketEnd(lines: string[]): string[] {
  *  parentheses (`Target-Aggra(Português)-EU`) — one nested group is allowed,
  *  or the line was skipped and both window gates below silently passed
  *  (codex post-hoc review U1). */
-const KILL_WINDOW_TARGET =
+export const KILL_WINDOW_TARGET =
   /^\s*\[(?:KILL WINDOW|VULNERABLE)\] \d+:\d{2}–\d+:\d{2}(?: \(\d+s\))? on [^(]+ \(([^()]+(?:\([^()]*\)[^()]*)*)\):/;
 
 /**

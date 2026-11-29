@@ -441,7 +441,14 @@ export type EnemyProcSaveEffect = "heal proc" | "cheat-death proc";
 export const ENEMY_PROC_SAVES: Readonly<
   Record<
     string,
-    { name: string; effect: EnemyProcSaveEffect; via: "aura" | "heal" }
+    {
+      name: string;
+      effect: EnemyProcSaveEffect;
+      via: "aura" | "heal";
+      /** the proc's aura makes its holder unkillable for as long as it is
+       * up — `procSaveLastsItsAura` */
+      lastsItsAura?: true;
+    }
   >
 > = {
   "31616": { name: "Nature's Guardian", effect: "heal proc", via: "heal" }, // 306 heals in 107 files, no cast, no aura
@@ -479,13 +486,37 @@ export const ENEMY_PROC_SAVES: Readonly<
   //    marker: 16 applications in the downloads, none with a proc. Taken on
   //    the foreman's call (2026-11-28): 116888 exists only as Purgatory's
   //    proc; scan5 t190's forward check flags any proc the table misses.
-  "116888": { name: "Purgatory", effect: "cheat-death proc", via: "aura" }, // Shroud of Purgatory, 3 s
+  "116888": {
+    name: "Purgatory",
+    effect: "cheat-death proc",
+    via: "aura",
+    lastsItsAura: true,
+  }, // Shroud of Purgatory, 3 s
   "1265600": {
     name: "Kill or Be Killed",
     effect: "cheat-death proc",
     via: "aura",
+    lastsItsAura: true,
   }, // 8 s
 };
+
+/**
+ * Is `spellId` a cheat-death proc whose aura keeps its holder alive for as
+ * long as it is up? User ruling 2026-11-28 (pipeline T328, narrowing D8):
+ * 「改：光环期间都算保命」 — only for the cheat-death talents whose aura makes
+ * the holder unkillable, Kill or Be Killed's 1265600 (8 s) and Purgatory's
+ * Shroud 116888 (3 s): the aura's run is not `defenseless`
+ * (`ownSaveSpanS`), and a kill attempt that overlaps it reads self-saved
+ * (KILL ATTEMPTS rule 2, "already up when the attempt began"). efb05ce2 r3:
+ * the warrior sat at 1 HP through the 8 s while 89 hits were absorbed under
+ * the talent, inside `defenseless 3:01–3:07`. The others stay a moment
+ * under D8 — the aura they leave is a damage reduction or a burn (Cheating
+ * Death's 3 s, Cauterize's 6 s), not a state the unit cannot die in. Read
+ * off `ENEMY_PROC_SAVES`, the one table of these procs.
+ */
+export function procSaveLastsItsAura(spellId: string): boolean {
+  return ENEMY_PROC_SAVES[spellId]?.lastsItsAura === true;
+}
 
 /**
  * The `ENEMY_IMMUNITY_SAVE_AURAS` whose immunity holds for as long as the

@@ -46,6 +46,7 @@ import spellIdListsData, {
   ENEMY_INVISIBILITY_AURAS,
   ENEMY_ONLY_SAVE_IDS,
   ENEMY_PROC_SAVES,
+  procSaveLastsItsAura,
   ENEMY_REDIRECT_SAVE_IDS,
   type EnemyProcSaveEffect,
 } from "../data/spellIdLists";
@@ -1786,7 +1787,9 @@ export function ownWallSpanS(
  * says nothing was up (3867e9ef: Vanish inside `defenseless 1:27–2:21`;
  * 1120cb61: a 494k Anti-Magic Shell inside 0:29–0:55). A heal, a rewind, a
  * heal or cheat-death proc is no defense that was up (the 1215 verification:
- * Crimson Vial / Healthstone, Alter Time) and cuts nothing. The same reading
+ * Crimson Vial / Healthstone, Alter Time) and cuts nothing — but the two
+ * cheat-death procs whose aura makes the holder unkillable cut for that
+ * aura's run (`procSaveLastsItsAura`, `unkillableSeconds`). The same reading
  * as `ownWallSpanS` (a press the state machine times keeps its
  * official-length hold, past which a logged end counts; an end the log never
  * showed is the interval builder's official-length cap).
@@ -1800,9 +1803,16 @@ export function ownSaveSpanS(
     | "observedSeconds"
     | "effect"
     | "mechanism"
+    | "unkillableSeconds"
   >,
   pressIsTimed: boolean,
 ): { from: number; to: number } | undefined {
+  // a cheat-death proc whose aura keeps its holder alive: the aura's run
+  // (user ruling 2026-11-28, pipeline T328)
+  if (d.kind === "self-save" && d.unkillableSeconds !== undefined)
+    return d.unkillableSeconds > 0
+      ? { from: d.atSeconds, to: d.atSeconds + d.unkillableSeconds }
+      : undefined;
   const cuts =
     d.kind === "immune" ||
     (d.kind === "self-save" &&
@@ -2034,6 +2044,11 @@ export interface IEnemyDefensiveEvent {
   /** who received an external */
   recipientName?: string;
   recipientId?: string;
+  /** A cheat-death proc whose aura keeps its holder alive
+   * (`procSaveLastsItsAura`, user ruling 2026-11-28, pipeline T328): how
+   * long that aura ran inside the round. Not printed — the line stays
+   * `(cheat-death proc)`; read by `ownSaveSpanS`. */
+  unkillableSeconds?: number;
   /** Length of the paired aura interval in seconds; undefined when no
    * interval could be paired. The OBSERVED duration — except with
    * `endNotLogged`, where it is only the interval builder's cap. */
@@ -3220,6 +3235,14 @@ export function enemyDefensiveEventsUncached(
             ...earlyEndOf(enemy, shield, shield.spellId),
           }
         : { removedEarly: false }),
+      ...(s.interval && procSaveLastsItsAura(s.spellId)
+        ? {
+            unkillableSeconds: Math.max(
+              0,
+              inRound(s.interval).toS - s.interval.fromS,
+            ),
+          }
+        : {}),
     });
   }
 

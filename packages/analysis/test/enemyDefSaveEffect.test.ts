@@ -10,10 +10,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { emitEnemyDefEntries } from "../src/context/timelineSections/enemyDef";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { procSaveLastsItsAura } from "../src/data/spellIdLists";
 import {
   ENEMY_DEF_NO_PRESS_TAG,
   ENEMY_SAVE_EFFECT_BY_NAME,
+  enemyDefensiveEvents,
   enemySaveEffectOfNote,
+  ownSaveSpanS,
   selfSaveMechanismOfName,
 } from "../src/utils/enemyDefensives";
 import { statesSelfDefensiveLabel } from "../src/utils/selfDefensiveMechanism";
@@ -333,6 +336,57 @@ describe("[ENEMY DEF] names an effect save by its effect (FT-T07, ruling D8)", (
       expect(mechanism, b).toEqual({ kind: "absorb" });
       expect(statesSelfDefensiveLabel(note, mechanism!), b).toBe(true);
       expect(enemySaveEffectOfNote(note), b).toBe("absorb");
+    }
+  });
+});
+
+describe("T328: a cheat-death proc whose aura makes the holder unkillable is a save for the aura's run", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+  const events = (auraEvents: any[], endS = 300) => {
+    const e = unit("e1", { auraEvents });
+    return enemyDefensiveEvents(
+      e,
+      [e],
+      { startTime: ms(0), endTime: ms(endS) },
+      ms(endS),
+    ).filter((d) => d.kind === "self-save");
+  };
+
+  it("Kill or Be Killed 8 s / Purgatory 3 s:事件带光环时长,defenseless 在这段被切;台词不变", () => {
+    for (const [id, len] of [
+      ["1265600", 8],
+      ["116888", 3],
+    ] as const) {
+      const [d] = events([applied(id, 140), removed(id, 140 + len)]);
+      expect(d!.effect, id).toBe("cheat-death proc");
+      expect(d!.unkillableSeconds, id).toBeCloseTo(len, 6);
+      expect(d!.observedSeconds, id).toBeUndefined();
+      const span = ownSaveSpanS(d!, false)!;
+      expect(span.from, id).toBeCloseTo(140, 6);
+      expect(span.to, id).toBeCloseTo(140 + len, 6);
+    }
+    const [line] = render([
+      unit("e1", {
+        auraEvents: [applied("1265600", 100), removed("1265600", 108)],
+      }),
+    ]);
+    expect(body(line!)).toBe("Kill or Be Killed (cheat-death proc)");
+  });
+
+  it("光环跨过回合结束:只算到回合结束", () => {
+    const [d] = events([applied("1265600", 140)], 143);
+    expect(d!.unkillableSeconds).toBeCloseTo(3, 6);
+  });
+
+  it("其余假死类(Cheat Death / Cauterize / Defy Fate)仍是一瞬间,不切 defenseless(D8)", () => {
+    for (const id of ["45182", "87023", "404381"]) {
+      const [d] = events([applied(id, 40), removed(id, 46)]);
+      expect(d!.effect, id).toBe("cheat-death proc");
+      expect(d!.unkillableSeconds, id).toBeUndefined();
+      expect(ownSaveSpanS(d!, false), id).toBeUndefined();
+      expect(procSaveLastsItsAura(id), id).toBe(false);
     }
   });
 });

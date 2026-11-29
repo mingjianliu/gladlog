@@ -80,6 +80,7 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import {
   ENEMY_AREA_SAVE_IDS,
   ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS,
+  procSaveLastsItsAura,
 } from "../data/spellIdLists";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { burstCastSpan, KILL_CREDIT_SLACK_S } from "./burstLedger";
@@ -3333,7 +3334,13 @@ function attributeFailure(
     const atMs = matchStartMs + s.atSeconds * 1000;
     if (!inSave(atMs)) {
       if (atMs >= fromMs) continue; // after the span: not its cause
-      if (s.effect !== "absorb" || !s.interval || !upAtFrom(s.interval))
+      // …or a cheat-death proc whose aura keeps its holder alive (user
+      // ruling 2026-11-28, pipeline T328: Kill or Be Killed, Purgatory)
+      if (
+        (s.effect !== "absorb" && !procSaveLastsItsAura(s.spellId)) ||
+        !s.interval ||
+        !upAtFrom(s.interval)
+      )
         continue;
     }
     if (selfSaved.includes(s.spellName)) continue;

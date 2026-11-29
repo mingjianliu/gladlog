@@ -1483,6 +1483,39 @@ describe("extractKillAttempts — immunity-kind saves are immunity-baited; the e
     }
   });
 
+  it("T328 (user ruling 2026-11-28): 不死光环在尝试开始时还在 → self-saved;光环已经结束 → 不算", async () => {
+    await ensureAnalysisData();
+    for (const [id, name, len] of [
+      ["1265600", "Kill or Be Killed", 8],
+      ["116888", "Purgatory", 3],
+    ] as const) {
+      // fired before the attempt (10–15 s), the aura still up at its start
+      const up = attempt(
+        unit("e1", {
+          auraEvents: [
+            ...stunAuras("e1", KIDNEY, 10, 5),
+            auraOn(id, "e1", 9),
+            auraOff(id, "e1", 9 + len),
+          ],
+        }),
+      );
+      expect(up.attribution?.selfSaved, id).toEqual([name]);
+      expect(up.attribution?.primary, id).toBe("self-saved");
+      expect(up.attribution?.immunityBaited, id).toBe(false);
+      // the aura ended before the attempt began: not its cause
+      const over = attempt(
+        unit("e1", {
+          auraEvents: [
+            ...stunAuras("e1", KIDNEY, 10, 5),
+            auraOn(id, "e1", 9 - len - 1),
+            auraOff(id, "e1", 8.5),
+          ],
+        }),
+      );
+      expect(over.attribution?.selfSaved, id).toEqual([]);
+    }
+  });
+
   it("ruling D8: the existing order holds — a real immunity or a wall in the same attempt still comes first; self-saves list in log order", async () => {
     await ensureAnalysisData();
     const withShield = attempt(

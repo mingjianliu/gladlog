@@ -3194,6 +3194,11 @@ const INDEX_A: PredicateRow[] = [
     symbol: "ENEMY_PROC_SAVES",
     mod: spellIdLists,
   },
+  {
+    file: `${A}/data/spellIdLists.ts`,
+    symbol: "procSaveLastsItsAura",
+    mod: spellIdLists,
+  },
   // WO3 #11 / #13 (2026-10-14): self-removals and a cleanse's dispel types
   {
     file: `${A}/data/selfRemovals.ts`,
