@@ -1110,7 +1110,8 @@ export function getAuraType(aura: {
   auraType?: string;
   logLine: { event?: string; parameters: (string | number)[] };
 }): "BUFF" | "DEBUFF" | null {
-  const isBrokenSpell = aura.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
+  const isBrokenSpell =
+    aura.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
   const raw =
     aura.logLine.parameters[
       isBrokenSpell ? AURA_MARKER_PARAM_BROKEN_SPELL : AURA_MARKER_PARAM
@@ -2322,13 +2323,6 @@ export function occupancyWithin(
  * overlaps the window, unclipped, in start order — for a reader that needs
  * WHEN the unit was committed, not how long (T88: the no-heal stretch ends
  * where a cast or channel begins). null like `occupancyWithin`.
- *
- * `barEnds`: bars a caller already knows were over at a moment (noHealCast:
- * a bar `castBarOutcomesOf` found over at a later press, T373 `laterPress`)
- * — matched by spell and START ms, held to that moment unless a channel
- * of the spell starts where this reader closed the bar (codex
- * 85-tk-L4-T373-6 / -7). Left out, nothing changes (the missed-cleanse
- * reader).
  */
 export function occupancyIntervalsWithin(
   unit: ICombatUnit,
@@ -2336,7 +2330,6 @@ export function occupancyIntervalsWithin(
   windowStartMs: number,
   windowEndMs: number,
   failedCasts?: ReadonlyArray<{ spellId: string; ms: number }>,
-  barEnds?: ReadonlyArray<{ spellId: string; fromMs: number; toMs: number }>,
 ): Array<IOccupancyInterval & { kind: OccupancyKind }> | null {
   const bars = hardCastBarsWithin(
     unit,
@@ -2367,28 +2360,6 @@ export function occupancyIntervalsWithin(
           Math.abs(h.startMs - c.startMs) <= EMPOWER_PRESS_MATCH_MS,
       ),
   );
-  // a bar the caller knows was over at a moment (`barEnds`) is held there —
-  // unless a channel of its spell starts where this reader closed it: then
-  // the log shows the cast going out and its channel following, and held
-  // the bar would drop the channel (codex 85-tk-L4-T373-6: Mind Control
-  // 20.1, Pain Suppression 20.7, SUCCESS 24.5, the channel to 28.3). An
-  // instant of the spell later on is no such reading and the bar is held
-  // (codex -7: Lava Burst 20.1, Wind Shear 20.7, a Lava Surge instant 24.5)
-  for (const b of barItems) {
-    const end = barEnds?.find(
-      (e) => e.spellId === b.spellId && Math.abs(e.fromMs - b.from) <= 1,
-    )?.toMs;
-    if (end === undefined) continue;
-    if (
-      channels.some(
-        (c) =>
-          c.spellId === b.spellId &&
-          Math.abs(b.to - c.startMs) <= CHANNEL_AURA_LAG_MS,
-      )
-    )
-      continue;
-    b.to = Math.max(b.from, Math.min(b.to, end));
-  }
   const noBar: Array<IOccupancyInterval & { kind: OccupancyKind }> = [];
   // A bar takes at most ONE channel: once extended, its `to` is the channel's
   // end, and a second channel of the same spell starting right there is a
@@ -3721,7 +3692,11 @@ function reconstructDispelSummaryUncached(
               (d) =>
                 d.logLine.timestamp >= ts &&
                 d.logLine.timestamp <= ts + PENALTY_WINDOW_MS &&
-                !isRedistributedDamageRow(targetUnitForPenalty, d, rosterSides),
+                !isRedistributedDamageRow(
+                  targetUnitForPenalty,
+                  d,
+                  rosterSides,
+                ),
             )
             .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
           event.penaltyDamageBaseline = targetUnitForPenalty.damageIn
@@ -3729,7 +3704,11 @@ function reconstructDispelSummaryUncached(
               (d) =>
                 d.logLine.timestamp >= ts - PENALTY_WINDOW_MS &&
                 d.logLine.timestamp < ts &&
-                !isRedistributedDamageRow(targetUnitForPenalty, d, rosterSides),
+                !isRedistributedDamageRow(
+                  targetUnitForPenalty,
+                  d,
+                  rosterSides,
+                ),
             )
             .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
         }

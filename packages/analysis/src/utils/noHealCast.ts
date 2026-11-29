@@ -253,43 +253,25 @@ export function noHealStretchesBeforeFirstDeath(params: {
   const bars = castBarOutcomesOf({ unit: owner, startMs, failed });
   bars.forEach((b, i) => {
     const from = startMs + b.t * 1000;
-    // a bar with no end row runs to the next bar or the window's cap —
-    // except one whose late row the reader set aside as a later press's
-    // (T373 `laterPress`): it was over at that press. Kept to the cap it
-    // buried a refused heal and printed "no heal pressed" (codex
-    // 85-tk-L4-T373-3 #1: Cyclone 20.1, Moonfire 20.7, a refused retry 21.0,
-    // Rejuvenation refused 22.0). Only those bars: on any other the log's
-    // own reading stands as before (codex -4 #1: f281cc6f R5, a druid who
-    // did not record the log — its refused heals are not in it)
+    // a bar whose late row the reader set aside as a later press's (T373
+    // `laterPress`) is read here as it was before T373: to that row when it
+    // was read as the bar's refusal, else to the next bar or the cap. This
+    // reader's occupancy has two halves (this one and the missed-cleanse
+    // reader's hard-cast intervals below); moving one of them alone moved
+    // the stretch boundaries and printed new lines in replays (codex
+    // 85-tk-L4-T373-3 #1 / -4 #1 / -5 / -6 / -7 / -8), so the no-heal
+    // reading of those bars stays the base reading
     const endS =
       "atS" in b.end
         ? b.end.atS
-        : (b.laterPress?.afterPressS ??
-          Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000));
+        : b.laterPress?.readAsRefusal
+          ? b.laterPress.row.tSeconds
+          : Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000);
     blocked.push({ from, to: Math.max(from, startMs + endS * 1000) });
   });
   // … and every other commitment the missed-cleanse occupancy reader counts
   // (`occupancyIntervalsWithin`: channels by their aura or their last tick,
-  // an empower being held, drinking). Its own reading of a hard-cast bar
-  // skips off-GCD presses, so a bar the reader above found over at a later
-  // press (`laterPress`) is held to that press there too (`barEnds`), or it
-  // buries the refused heal again (codex 85-tk-L4-T373-5: Hex 20.1, Wind
-  // Shear 20.7, Healing Surge refused 22.0, Flame Shock 22.6) — unless a
-  // channel of the spell starts where that reader closed the bar (codex -6:
-  // Mind Control 20.1, SUCCESS 24.5, the channel to 28.3 — held, it dropped
-  // the channel; codex -7: a later instant of the spell does not count).
-  // Only those bars: the missed-cleanse reader passes none.
-  const barEnds = bars.flatMap((b) =>
-    b.laterPress === undefined
-      ? []
-      : [
-          {
-            spellId: b.id,
-            fromMs: startMs + b.t * 1000,
-            toMs: startMs + b.laterPress.afterPressS * 1000,
-          },
-        ],
-  );
+  // an empower being held, drinking)
   for (const o of occupancyIntervalsWithin(
     owner,
     enemyIds,
@@ -299,7 +281,6 @@ export function noHealStretchesBeforeFirstDeath(params: {
       spellId: String(f.spellId),
       ms: startMs + f.tSeconds * 1000,
     })),
-    barEnds,
   ) ?? [])
     blocked.push({ from: o.from, to: o.to });
   // door 3: reach, on the whole seconds of the render grid

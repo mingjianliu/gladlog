@@ -362,58 +362,11 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
     ).toEqual([]);
   });
 
-  // codex 85-tk-L4-T373-5: the missed-cleanse occupancy reader skips the
-  // off-GCD Skull Bash and held Cyclone to Moonfire (22.6), burying the
-  // refused Rejuvenation at 22.0 — the bar the reader above set aside at
-  // 20.7 is held to that press there too
-  it("第二个占用读者也在按键处结束被搁置的读条,不越过不占公共冷却的按键(T373)", () => {
-    const rawStreams = {
-      available: true,
-      manaSamples: [
-        { tSeconds: 20, unitGuid: "healer", mana: 1, manaMax: 100 },
-      ],
-      castFailed: [
-        {
-          tSeconds: 20.1,
-          unitGuid: "healer",
-          spellId: 33786,
-          spellName: "Cyclone",
-          reason: "Not yet recovered",
-        },
-        {
-          tSeconds: 22,
-          unitGuid: "healer",
-          spellId: 774,
-          spellName: "Rejuvenation",
-          reason: "Not enough mana",
-        },
-        {
-          tSeconds: 23,
-          unitGuid: "healer",
-          spellId: 33786,
-          spellName: "Cyclone",
-          reason: "Not yet recovered",
-        },
-      ],
-    };
-    expect(
-      round({
-        presses: [29],
-        castStarts: [["33786", 20.1]],
-        otherPresses: [
-          ["106839", 20.7],
-          ["8921", 22.6],
-        ],
-        rawStreams,
-      }),
-    ).toEqual([]);
-  });
-
-  // codex 85-tk-L4-T373-6: the bar held to its press must not take the
-  // spell's later channel with it — Mind Control 20.1, Skull Bash 20.7, a
-  // refused retry 22.0, the channel 24.5 → Wind Shear 28.3 (with
-  // Rejuvenation refused at 24.5, line of sight) stays occupied
-  it("被搁置的读条截到按键处,同一技能之后的引导仍算占用(T373)", () => {
+  // codex 85-tk-L4-T373-6: a set-aside bar reads as before T373 here, so
+  // the spell's later channel stays occupied — Mind Control 20.1, Skull
+  // Bash 20.7, a refused retry 22.0, the channel 24.5 → Wind Shear 28.3
+  // (with Rejuvenation refused at 24.5, line of sight)
+  it("被搁置的读条按 T373 之前的读法算,同一技能之后的引导仍算占用(T373)", () => {
     const rawStreams = {
       available: true,
       manaSamples: [],
@@ -443,45 +396,6 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
           ["605", 24.5],
         ],
         interruptsIn: [["605", 28.3]],
-        rawStreams,
-      }),
-    ).toEqual([]);
-  });
-
-  // codex 85-tk-L4-T373-7: a later instant of the spell (a proc) is no
-  // channel following the cast — the bar is still held to the press, and
-  // the refused Rejuvenation at 22.0 (1% mana) stays a boundary
-  it("之后同一技能的瞬发不让被搁置的读条延长到那一刻(T373)", () => {
-    const rawStreams = {
-      available: true,
-      manaSamples: [
-        { tSeconds: 20, unitGuid: "healer", mana: 1, manaMax: 100 },
-      ],
-      castFailed: [
-        {
-          tSeconds: 21.8,
-          unitGuid: "healer",
-          spellId: 5176,
-          spellName: "Wrath",
-          reason: "Target not in line of sight",
-        },
-        {
-          tSeconds: 22,
-          unitGuid: "healer",
-          spellId: 774,
-          spellName: "Rejuvenation",
-          reason: "Not enough mana",
-        },
-      ],
-    };
-    expect(
-      round({
-        presses: [29],
-        castStarts: [["5176", 20.1]],
-        otherPresses: [
-          ["106839", 20.7],
-          ["5176", 24.5],
-        ],
         rawStreams,
       }),
     ).toEqual([]);
