@@ -67,10 +67,12 @@ describe("T111 — the haste-scaled set is DB2's aura 416, by spec", () => {
       isHasteScaledCooldown(EYE_BEAM, CombatUnitSpec.DemonHunter_Havoc),
     ).toBe(false);
   });
-  it("a 0 % row scales nothing (Preservation 356810)", () => {
+  it("aura 416 is a flag: a row carrying 0 scales too (Preservation 356810 → Temporal Anomaly; pipeline T363, codex 85-claude-b-T363-1 #1)", () => {
+    // T111 read basePoints 0 as "scales nothing"; Fists of Fury under a
+    // 0-row is re-pressed below its unhasted base in 268 of 782 presses
     expect(
       isHasteScaledCooldown("373861", CombatUnitSpec.Evoker_Preservation),
-    ).toBe(false);
+    ).toBe(true);
   });
 });
 
