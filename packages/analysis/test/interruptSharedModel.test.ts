@@ -214,3 +214,26 @@ describe("an effect id with no castable twin keeps the cast-list reading (T366: 
     );
   });
 });
+
+describe("the model's remaining time is whole ms (T366: codex -1e #1)", () => {
+  it("float noise in the model's seconds does not win over the cast list's whole ms", () => {
+    // b54eb6bd r1: Counterspell 11,850 ms left at a cast start; the model's
+    // 11850.000000000002 printed 11.9 s for 11.8
+    // (26.853 + cd − 39.003) × 1000 carries the noise for any cd
+    for (const at of [39.003, 30, 45.5]) {
+      const u = hunter([26.853]);
+      const c = combatOf(u);
+      const ms = T0 + at * 1000;
+      for (const kicksBefore of [false, true]) {
+        const v = interruptCooldownRemainingMs(u, COUNTER_SHOT, ms, {
+          combat: c,
+          kicksBefore,
+        });
+        expect(Number.isInteger(v)).toBe(true);
+        expect(v).toBe(
+          interruptCooldownRemainingMs(u, COUNTER_SHOT, ms, { kicksBefore }),
+        );
+      }
+    }
+  });
+});
