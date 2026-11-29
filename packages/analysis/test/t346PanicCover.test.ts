@@ -484,6 +484,36 @@ describe("what a no-threat defensive press was covering (T346)", () => {
     ).toHaveLength(1);
   });
 
+  it("a Solo Shuffle round ends at its deciding death, not at the log's end (codex 85-claude-b-T353-1 #2)", () => {
+    const dead = makeUnit("player-3", {
+      spec: CombatUnitSpec.Mage_Frost,
+      reaction: CombatUnitReaction.Hostile,
+    });
+    (dead as any).info = {};
+    (dead as any).deathRecords = [{ timestamp: at(60) }];
+    const round = {
+      startTime: START,
+      endTime: at(62),
+      startInfo: { bracket: "Rated Solo Shuffle" },
+      units: { "player-3": dead },
+    };
+    // pressed after the death, before the log ends: not judged
+    expect(
+      panicPressVerdicts(
+        [presser({ casts: [self(BARKSKIN, 60.6)] })],
+        [enemy()],
+        round,
+      ),
+    ).toHaveLength(0);
+    // a press before the death is judged; a hit on it after the death is no
+    // threat (codex -1 #1)
+    const hitAfter = presser({ casts: [self(BARKSKIN, 58)] });
+    hitAfter.damageIn = [makeDamageEvent(at(61), 5_000_000, "player-1")];
+    expect(
+      panicPressVerdicts([hitAfter], [enemy()], round).map((v) => v.cover),
+    ).toEqual([undefined]);
+  });
+
   it("panicPressVerdicts names what each press covered", () => {
     expect(coverOf([presser({ casts: [self(BARKSKIN, 60)] })])).toBeUndefined();
     expect(

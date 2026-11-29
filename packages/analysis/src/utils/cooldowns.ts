@@ -9866,8 +9866,13 @@ export function panicPressVerdicts(
           ) >= pressureThreshold
         );
       };
+      // the threat read after the press stops at the round's end too: a hit
+      // or a burst after a Solo Shuffle round's deciding death is not this
+      // press's threat (codex 85-claude-b-T353-1 #1: Blessing of Protection
+      // 3.4 s before the death, read as threatened off post-death hits)
+      const threatUntilMs = round ? roundEndAtMs : Number.POSITIVE_INFINITY;
       const threatened = (u: ICombatUnit | undefined): boolean =>
-        underPressure(u) ||
+        underPressure(u, wallStartMs, threatUntilMs) ||
         // 4. Enemy burst started within 2s after the cast — valid pre-wall, not a panic
         (!!u &&
           offensiveThreatStartedAfter(
@@ -9875,7 +9880,7 @@ export function panicPressVerdicts(
             enemies,
             enemyIds,
             castMs,
-            ENEMY_BURST_POST_CAST_WINDOW_MS,
+            Math.min(ENEMY_BURST_POST_CAST_WINDOW_MS, threatUntilMs - castMs),
           ));
       if ((recipients.length ? recipients : [undefined]).some(threatened))
         continue;
