@@ -176,7 +176,11 @@ if (args.fromDump) {
           };
           for (let i = 0; i + cap < ts.length; i++)
             cell.ratios[half]!.push(
-              (ts[i + cap]! - ts[i]!) / cd.cooldownSeconds,
+              // T369: on the stated cooldown — the ratio
+              // `earliestCooldownSecondsFor` multiplies back (a rating-
+              // hasted one is not the same denominator across units)
+              (ts[i + cap]! - ts[i]!) /
+                (cd.unhastedCooldownSeconds ?? cd.cooldownSeconds),
             );
           cells.set(key, cell);
         }
