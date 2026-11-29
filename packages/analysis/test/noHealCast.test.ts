@@ -44,6 +44,8 @@ function round(
     absorbsOut?: Array<[string, number]>;
     /** cast-bar START rows of the healer: [spell id, second] */
     castStarts?: Array<[string, number]>;
+    /** SPELL_INTERRUPT rows on the healer: [interrupted spell id, second] */
+    interruptsIn?: Array<[string, number]>;
     rawStreams?: Parameters<
       typeof noHealStretchesBeforeFirstDeath
     >[0]["rawStreams"];
@@ -93,6 +95,23 @@ function round(
         : []),
     ],
     auraEvents: opts.healerAuras ?? [],
+    actionIn: (opts.interruptsIn ?? []).map(([id, sec]) => ({
+      ...makeSpellCastEvent(
+        "57994",
+        at(sec),
+        "healer",
+        "Healer",
+        "enemy-1",
+        "Enemy",
+      ),
+      logLine: {
+        event: LogEvent.SPELL_INTERRUPT,
+        timestamp: at(sec),
+        parameters: [],
+      },
+      extraSpellId: id,
+      extraSpellName: "",
+    })),
     advancedActions: positions(0),
     castStartEvents: (opts.castStarts ?? []).map(([id, sec]) => ({
       ...makeSpellCastEvent(
@@ -385,6 +404,45 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
           ["106839", 20.7],
           ["8921", 22.6],
         ],
+        rawStreams,
+      }),
+    ).toEqual([]);
+  });
+
+  // codex 85-tk-L4-T373-6: the bar held to its press must not take the
+  // spell's later channel with it — Mind Control 20.1, Skull Bash 20.7, a
+  // refused retry 22.0, the channel 24.5 → Wind Shear 28.3 (with
+  // Rejuvenation refused at 24.5, line of sight) stays occupied
+  it("被搁置的读条截到按键处,同一技能之后的引导仍算占用(T373)", () => {
+    const rawStreams = {
+      available: true,
+      manaSamples: [],
+      castFailed: [
+        {
+          tSeconds: 22,
+          unitGuid: "healer",
+          spellId: 605,
+          spellName: "Mind Control",
+          reason: "Target not in line of sight",
+        },
+        {
+          tSeconds: 24.5,
+          unitGuid: "healer",
+          spellId: 774,
+          spellName: "Rejuvenation",
+          reason: "Target not in line of sight",
+        },
+      ],
+    };
+    expect(
+      round({
+        presses: [29],
+        castStarts: [["605", 20.1]],
+        otherPresses: [
+          ["106839", 20.7],
+          ["605", 24.5],
+        ],
+        interruptsIn: [["605", 28.3]],
         rawStreams,
       }),
     ).toEqual([]);

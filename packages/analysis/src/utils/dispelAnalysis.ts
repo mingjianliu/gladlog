@@ -1110,8 +1110,7 @@ export function getAuraType(aura: {
   auraType?: string;
   logLine: { event?: string; parameters: (string | number)[] };
 }): "BUFF" | "DEBUFF" | null {
-  const isBrokenSpell =
-    aura.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
+  const isBrokenSpell = aura.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
   const raw =
     aura.logLine.parameters[
       isBrokenSpell ? AURA_MARKER_PARAM_BROKEN_SPELL : AURA_MARKER_PARAM
@@ -2323,6 +2322,15 @@ export function occupancyWithin(
  * overlaps the window, unclipped, in start order — for a reader that needs
  * WHEN the unit was committed, not how long (T88: the no-heal stretch ends
  * where a cast or channel begins). null like `occupancyWithin`.
+ *
+ * `barEnds`: bars a caller already knows were over at a moment (noHealCast:
+ * a bar `castBarOutcomesOf` found over at a later press, T373 `laterPress`)
+ * — matched by spell and START ms, held to that moment unless this
+ * reader closed the bar at a SUCCESS of its own spell. A later channel of
+ * the spell is merged only into a bar ending at that SUCCESS, so a held
+ * bar never swallows one (codex 85-tk-L4-T373-6: Mind Control 20.1, Pain
+ * Suppression 20.7, the channel 24.5 → 28.3). Left out, nothing changes
+ * (the missed-cleanse reader).
  */
 export function occupancyIntervalsWithin(
   unit: ICombatUnit,
@@ -2330,6 +2338,7 @@ export function occupancyIntervalsWithin(
   windowStartMs: number,
   windowEndMs: number,
   failedCasts?: ReadonlyArray<{ spellId: string; ms: number }>,
+  barEnds?: ReadonlyArray<{ spellId: string; fromMs: number; toMs: number }>,
 ): Array<IOccupancyInterval & { kind: OccupancyKind }> | null {
   const bars = hardCastBarsWithin(
     unit,
@@ -2339,10 +2348,25 @@ export function occupancyIntervalsWithin(
     failedCasts,
   );
   if (bars === null && !Array.isArray(unit.auraEvents)) return null;
-  const barItems = (bars ?? []).map((b) => ({
-    ...b,
-    kind: "hardcast" as OccupancyKind,
-  }));
+  // a bar this reader closed at its own spell's SUCCESS keeps that reading:
+  // the log says the cast went out there (codex 85-tk-L4-T373-6: held to
+  // the press, the channel-less stretch up to that SUCCESS read free)
+  const ownSuccessAt = (spellId: string, ms: number) =>
+    (unit.spellCastEvents ?? []).some(
+      (e) => e.spellId === spellId && e.timestamp === ms,
+    );
+  const barItems = (bars ?? []).map((b) => {
+    const end = ownSuccessAt(b.spellId, b.to)
+      ? undefined
+      : barEnds?.find(
+          (e) => e.spellId === b.spellId && Math.abs(e.fromMs - b.from) <= 1,
+        )?.toMs;
+    return {
+      ...b,
+      to: end === undefined ? b.to : Math.max(b.from, Math.min(b.to, end)),
+      kind: "hardcast" as OccupancyKind,
+    };
+  });
   const cutters = buildCannotCastIntervals(unit, enemyIds)
     .map((iv) => iv.from)
     .sort((a, b) => a - b);
@@ -3692,11 +3716,7 @@ function reconstructDispelSummaryUncached(
               (d) =>
                 d.logLine.timestamp >= ts &&
                 d.logLine.timestamp <= ts + PENALTY_WINDOW_MS &&
-                !isRedistributedDamageRow(
-                  targetUnitForPenalty,
-                  d,
-                  rosterSides,
-                ),
+                !isRedistributedDamageRow(targetUnitForPenalty, d, rosterSides),
             )
             .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
           event.penaltyDamageBaseline = targetUnitForPenalty.damageIn
@@ -3704,11 +3724,7 @@ function reconstructDispelSummaryUncached(
               (d) =>
                 d.logLine.timestamp >= ts - PENALTY_WINDOW_MS &&
                 d.logLine.timestamp < ts &&
-                !isRedistributedDamageRow(
-                  targetUnitForPenalty,
-                  d,
-                  rosterSides,
-                ),
+                !isRedistributedDamageRow(targetUnitForPenalty, d, rosterSides),
             )
             .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
         }
