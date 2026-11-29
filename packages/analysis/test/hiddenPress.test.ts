@@ -298,6 +298,20 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
       [cast(BATCH_MS + 8_500)],
     );
     expect(hiddenPressMs(afterAlone, EVASION, T0)).toEqual([BATCH_MS]);
+    // a cast kept past the reading's own window (the round's end) is no
+    // press of the round (codex 85-tk-L2-T276-1b #3)
+    expect(hiddenPressMs(after, EVASION, T0, BATCH_MS + 5_000)).toEqual([
+      BATCH_MS,
+    ]);
+    // a REMOVED past the next logged press may be that press's own (-1b #2)
+    const lateEnd = rogue(
+      [
+        ...batchAt(30, BATCH_MS),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS + 18_500),
+      ],
+      [cast(BATCH_MS + 8_500), carrier],
+    );
+    expect(hiddenPressMs(lateEnd, EVASION, T0)).toEqual([BATCH_MS]);
     // the batch is only the latest the press can have been: with no end of
     // the aura logged, how long before it is unknown, and a later press
     // refuses nothing

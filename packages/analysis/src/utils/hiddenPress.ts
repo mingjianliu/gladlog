@@ -581,13 +581,19 @@ function batchAuraReadings(
   let mayReturnEarly: boolean | undefined;
   /** the earliest the press of the batch row `i` can have been: the aura's
    * life before its REMOVED (an aura cannot outlive its length); with no
-   * REMOVED of it logged, unknown */
+   * REMOVED of it logged, unknown — and a REMOVED past the button's next
+   * logged press may be that press's own (its APPLIED lost; codex
+   * 85-tk-L2-T276-1b #2) */
   const earliestPressMs = (i: number): number | undefined => {
     const id = own[i]!.spellId!;
+    const at = own[i]!.logLine.timestamp;
     for (let j = i + 1; j < own.length; j++) {
       const b = own[j]!;
       if (b.spellId !== id || !kept.has(b)) continue;
-      return b.logLine.event === LogEvent.SPELL_AURA_REMOVED
+      return b.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        !pressMs.some(
+          (p) => p > at + PRESS_ROW_PAIR_MS && p <= b.logLine.timestamp,
+        )
         ? Math.min(
             own[i]!.logLine.timestamp,
             b.logLine.timestamp - lifeMs(id, own[i]!.logLine.timestamp),
@@ -614,8 +620,11 @@ function batchAuraReadings(
       pressMs.filter((p) => p > ms - cdMs && p < ms - PRESS_ROW_PAIR_MS)
         .length < charges &&
       (earliest === undefined ||
-        pressMs.filter((p) => p > ms + PRESS_ROW_PAIR_MS && p < earliest + cdMs)
-          .length < charges)
+        // (the presses of this reading's own window: a cast kept past
+        // `toMs`, the round's end, is no press of the round — -1b #3)
+        pressMs.filter(
+          (p) => p > ms + PRESS_ROW_PAIR_MS && p < earliest + cdMs && p <= toMs,
+        ).length < charges)
     )
       return false;
     mayReturnEarly ??= cooldownMayReturnEarlyFor(unit as ICombatUnit, spellId);

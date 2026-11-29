@@ -91,18 +91,20 @@ export function run(ctx: IRoundCtx): void {
         // a charge was there, then: the refusal stands only on the logged
         // press that follows — with a press at the row, the ledger's own
         // model must have none for that one (codex 85-tk-L2-T276-1 #7)
-        const next = cd.casts.find((c) => c.timeSeconds > t);
-        if (next) {
+        // — a press with a row of its own (never one placed at its latest,
+        // -1b #7), any of them (a second charge can cover the first, -1b #5)
+        const explained = cd.casts.some((next) => {
+          if (!(next.timeSeconds > t) || next.timedAtLatest) return false;
           const withRow = before(cd, next.timeSeconds);
           withRow.casts = [...withRow.casts, { timeSeconds: t }].sort(
             (a, b) => a.timeSeconds - b.timeSeconds,
           );
-          if (
+          return (
             !cdAvailableAt(withRow, next.timeSeconds) &&
             !cdMaybeAvailableAt(withRow, next.timeSeconds)
-          )
-            continue;
-        }
+          );
+        });
+        if (explained) continue;
         const last = prior.casts[prior.casts.length - 1];
         ctx.violate(
           "chargelessBatchHasCharge",
