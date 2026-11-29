@@ -30,6 +30,7 @@ import {
   ownImmuneControlsOverBracket,
   softerTargetAt,
 } from "../src/utils/killAttempts";
+import { SOLO_SHUFFLE_BRACKET } from "../src/utils/roundEnd";
 
 /**
  * 钉的是四条会静默出错的边界,不是 happy path:
@@ -1957,6 +1958,39 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(formatKillAttemptsForContext([hitFirst]).join("\n")).not.toContain(
       KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND,
     );
+    // …and inside the round: an opener after a Solo Shuffle round's ending
+    // death (another player's, at 13.6 s) ended nothing in it (codex
+    // 85-tk-L1-T325-2 #1); the Vanish up at that death counts
+    const inShuffle = (deathS: number) => {
+      const f1 = attacker();
+      const e1 = {
+        ...stunned({
+          auraEvents: [
+            ...stunAuras("e1", KIDNEY, 10, 5),
+            auraEv("11327", "e1", "e1", 12.5, LogEvent.SPELL_AURA_APPLIED),
+          ],
+          spellCastEvents: [
+            {
+              ...press("1833", "f1", 13.8),
+              srcUnitId: "e1",
+              srcUnitName: "e1",
+            },
+          ],
+        }),
+        damageIn: f1.damageOut,
+      };
+      const e2 = unit("e2", { deathRecords: [{ timestamp: ms(deathS) }] });
+      return extractKillAttempts([f1], [e1, e2], {
+        ...makeCombat(f1, e1, [e2]),
+        startInfo: { zoneId: "1505", bracket: SOLO_SHUFFLE_BRACKET },
+      })[0]!;
+    };
+    expect(inShuffle(14.5).attribution?.stealthSelfEnded).toEqual([
+      { name: "Vanish", fromS: 12.5, endS: 13.8 },
+    ]);
+    const afterRound = inShuffle(13.6);
+    expect(afterRound.attribution?.stealthSelfEnded).toBeUndefined();
+    expect(afterRound.attribution?.immunityBaited).toBe(true);
     expect(vanishPress(false).attribution?.stealthSelfEnded).toBeUndefined();
     expect(
       formatKillAttemptsForContext([vanishPress(false)]).join("\n"),

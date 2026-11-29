@@ -2710,7 +2710,12 @@ function attributeFailure(
       iv.inferredEnd
         ? untargetableEndS(target, iv, matchStartMs, roundUnits)
         : undefined;
-    const endedByOwnAction = ownEndS !== undefined && ownEndS < iv.toS;
+    // …inside the round (`roundEndAt`): an action after a Solo Shuffle
+    // round's ending death ended nothing in it (codex 85-tk-L1-T325-2 #1)
+    const endedByOwnAction =
+      ownEndS !== undefined &&
+      ownEndS < iv.toS &&
+      Math.round(matchStartMs + ownEndS * 1000) < roundEndAt;
     const brokeItself = !!iv.endedByHit || endedByOwnAction;
     const immunityWouldCount =
       isImmunitySaveAura(iv.spellId) &&
