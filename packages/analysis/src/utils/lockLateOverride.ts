@@ -25,8 +25,10 @@
  * under a Flash Heal bar, Comet Storm in the first millisecond of a Ray of
  * Frost channel.) Void Shield alone: 25 out, all with the buff after; 34
  * refused, all with it before. Benediction 7 out after, 41 refused before.
- * The six refusals after a late buff are all Heart of the Wild (a two
- * minute cooldown of its own: "not ready" is that); the eight successes
+ * The six refusals after a late buff are all Heart of the Wild — the only
+ * counter-examples, their cause not established (the spell has a 120 s
+ * cooldown of its own, but the rounds show no earlier cast of it; codex
+ * 85-tk-L9-T322-1e #2); the eight successes
  * behind an early buff are Tempest ×4, Merithra's Blessing ×3 and Hammer of
  * Wrath — not this mechanism, left to `lockedWentOut` (scan5 `t46`).
  * Tempest is not in the table for that reason: its buff was up before the
@@ -46,6 +48,7 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { castsOfEffectAura } from "../data/castEffectAuras";
 import { CHANNELED_SPELL_IDS } from "../data/channeledGenerated";
 import { dropAuraRebroadcasts } from "./auraRebroadcast";
+import { isResyncBatchAt } from "./resyncBatch";
 
 /** the spell a buff puts on a button → the buffs that put it there */
 export const LOCK_LATE_OVERRIDE_BUFFS: Readonly<
@@ -125,13 +128,71 @@ export function kickedCastStartMs(
   );
 }
 
+/** one stay of an override's buff on the unit: gained at `from`, removed at
+ * `to` (absent: never seen removed) */
+interface OverrideBuffGain {
+  from: number;
+  to?: number;
+}
+
 /**
- * When `unit` last gained one of `buffs` at or before `atMs`: its last
- * SPELL_AURA_APPLIED there, a REMOVED → APPLIED rebroadcast of a buff that
- * stayed up left out (`dropAuraRebroadcasts`; 7dc02282 r1: Tempest's buff,
- * up before the kicked Hex began, re-sent 0.5 s after the kick — codex
- * 85-tk-L9-T322-1 #2). A refresh or a dose keeps the older application.
- * The one reading of the product's predicate and of scan5 `t322`.
+ * When `unit` GAINED the override `buffs` put on its bar, each stay with its
+ * end: a SPELL_AURA_APPLIED of one of them while none was up, until the last
+ * of them is removed. Not a gain: a REMOVED → APPLIED rebroadcast of a buff
+ * that stayed up (`dropAuraRebroadcasts`; 7dc02282 r1: Tempest's buff, up
+ * before the kicked Hex began, re-sent 0.5 s after the kick — codex
+ * 85-tk-L9-T322-1 #2); an APPLIED while one of the buffs is up — the log
+ * stating again a buff it already showed (a761a4b2 r1: Benediction's buff up
+ * at 18.4 s, re-stated at 46.5 s with the priest's other auras, Benediction
+ * itself kicked at 47.5 s; codex 85-tk-L9-T347-1 #1), or a second buff of a
+ * spell that was on the bar already; and an APPLIED inside a batch that
+ * re-states the unit after it was unseen (`isResyncBatchAt`: when the log
+ * showed the buff again, not when it went up). A refresh or a dose is no
+ * gain, and shows a buff up whose application the log does not have. The
+ * one reading of the product's predicates and of scan5 `t322`.
+ */
+function overrideBuffGains(
+  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  buffs: readonly string[],
+): OverrideBuffGain[] {
+  const gains: OverrideBuffGain[] = [];
+  // the buffs that are up, and the stay they make — a gain, or null for one
+  // whose start the log does not give
+  const up = new Set<string>();
+  let stay: OverrideBuffGain | null = null;
+  for (const e of dropAuraRebroadcasts(
+    (unit.auraEvents ?? []).filter(
+      (a) => a.destUnitId === unit.id && buffs.includes(a.spellId ?? ""),
+    ),
+  )) {
+    const t = e.logLine.timestamp;
+    const buff = e.spellId ?? "";
+    const event = e.logLine.event;
+    if (event === LogEvent.SPELL_AURA_REMOVED) {
+      if (!up.delete(buff) || up.size > 0) continue;
+      if (stay) stay.to = t;
+      stay = null;
+    } else if (
+      event === LogEvent.SPELL_AURA_APPLIED ||
+      event === LogEvent.SPELL_AURA_REFRESH ||
+      event === LogEvent.SPELL_AURA_APPLIED_DOSE
+    ) {
+      if (up.size === 0) {
+        stay =
+          event === LogEvent.SPELL_AURA_APPLIED && !isResyncBatchAt(unit, t)
+            ? { from: t }
+            : null;
+        if (stay) gains.push(stay);
+      }
+      up.add(buff);
+    }
+  }
+  return gains;
+}
+
+/**
+ * When `unit` last gained one of `buffs` at or before `atMs`
+ * (`overrideBuffGains`), whether or not that buff is still up at `atMs`.
  */
 export function lastOverrideBuffAppliedMs(
   unit: Pick<ICombatUnit, "id" | "auraEvents">,
@@ -139,20 +200,58 @@ export function lastOverrideBuffAppliedMs(
   atMs: number,
 ): number | undefined {
   let last: number | undefined;
-  for (const a of dropAuraRebroadcasts(
-    (unit.auraEvents ?? []).filter(
-      (e) => e.destUnitId === unit.id && buffs.includes(e.spellId ?? ""),
-    ),
-  )) {
-    const t = a.logLine.timestamp;
-    if (
-      a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-      t <= atMs &&
-      (last === undefined || t > last)
-    )
-      last = t;
-  }
+  for (const g of overrideBuffGains(unit, buffs))
+    if (g.from <= atMs && (last === undefined || g.from > last)) last = g.from;
   return last;
+}
+
+/** a stretch of a lock in which a late override sat on the unit's bar */
+export interface LateOverrideSpan {
+  from: number;
+  to: number;
+}
+
+/**
+ * The stretches of one kick's lock, `[kick.atMs, lockEndMs)`, in which each
+ * table spell was on the unit's bar through a buff gained after the kicked
+ * cast began: from that buff's gain (`overrideBuffGains`: a re-sent or
+ * re-stated buff is the same one) to its removal — the press that spends the
+ * buff takes the spell off the bar again. Spell id → spans, only spells with
+ * one. The reading `isLockLateOverrideCast` has for a cast, as intervals,
+ * for the readers that ask whether the lock stopped the spell
+ * (`intervalBlocksSpellAt`, pipeline T347).
+ */
+export function lateOverrideSpansInLock(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "castStartEvents"> &
+    Partial<Pick<ICombatUnit, "spellCastEvents">>,
+  kick: { atMs: number; interruptedSpellId: string },
+  lockEndMs: number,
+): Map<string, LateOverrideSpan[]> {
+  const out = new Map<string, LateOverrideSpan[]>();
+  if (!unit.auraEvents?.length) return out;
+  let castFrom: number | undefined;
+  for (const [spellId, buffs] of Object.entries(LOCK_LATE_OVERRIDE_BUFFS)) {
+    const gains = overrideBuffGains(unit, buffs);
+    if (gains.length === 0) continue;
+    castFrom ??= kickedCastStartMs(unit, kick.interruptedSpellId, kick.atMs);
+    const spans: LateOverrideSpan[] = [];
+    for (const g of gains) {
+      if (g.from < castFrom) continue;
+      const from = Math.max(g.from, kick.atMs);
+      // the removal's own millisecond is inside: the press that spends the
+      // buff shares it, logged before or after the removal (fc0bed09 r1:
+      // Void Shield's SUCCESS two rows before the REMOVED; codex
+      // 85-tk-L9-T347-1 #4, 1b #7)
+      const to = Math.min(g.to === undefined ? lockEndMs : g.to + 1, lockEndMs);
+      if (to > from) spans.push({ from, to });
+    }
+    if (spans.length > 0)
+      out.set(
+        spellId,
+        spans.sort((x, y) => x.from - y.from),
+      );
+  }
+  return out;
 }
 
 /**

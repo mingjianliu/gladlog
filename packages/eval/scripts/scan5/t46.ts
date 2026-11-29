@@ -13,7 +13,7 @@
  *
  *  - `lockedWentOut`: an in-school SPELL_CAST_SUCCESS of the player in the
  *    deep part of a lock, of a spell the product's reading
- *    (`intervalBlocksSpell` on that lock) says the lock stops. Kind = the
+ *    (`intervalBlocksSpellAt` on that lock) says the lock stops. Kind = the
  *    spell's silence class (`silenceable` / `unsilenceable` / `no row`).
  *    Counted: every in-school deep SUCCESS.
  *  - `notStoppedNeverOut` (judged on the whole run): a "not ready" refusal
@@ -33,11 +33,14 @@ import {
   schoolLockedBy,
   spellSchoolMask,
 } from "@gladlog/analysis/src/data/spellSchools";
-import { intervalBlocksSpell } from "@gladlog/analysis/src/utils/cannotCastIntervals";
+import { intervalBlocksSpellAt } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import { LOCK_IGNORING_CAST_IDS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import { kickLockoutSecondsFor } from "@gladlog/analysis/src/utils/kickLockout";
-import { isLockLateOverrideCast } from "@gladlog/analysis/src/utils/lockLateOverride";
+import {
+  isLockLateOverrideCast,
+  lateOverrideSpansInLock,
+} from "@gladlog/analysis/src/utils/lockLateOverride";
 import {
   isSilenceableCast,
   isUnsilenceableCast,
@@ -168,7 +171,18 @@ export function run(ctx: IRoundCtx): void {
       const to = tsOf(k) + lockMs * DEEP_FRACTION;
       const end = tsOf(k) + lockMs - EDGE_MS;
       if (to <= from) continue;
-      const iv = { lockout: true as const, lockedSchoolMask: lockedMask };
+      // the producer's own reading of this lock for a spell at an instant
+      // (`intervalBlocksSpellAt`): the school mask and the stretches a late
+      // override sat on the bar (`lateOverrideSpansInLock`, T347)
+      const iv = {
+        lockout: true as const,
+        lockedSchoolMask: lockedMask,
+        lateOverrideSpans: lateOverrideSpansInLock(
+          p,
+          { atMs: tsOf(k), interruptedSpellId: String(k.extraSpellId) },
+          tsOf(k) + lockMs,
+        ),
+      };
       const inSchool = (id: string) => {
         const m = spellSchoolMask(id);
         return m !== undefined && schoolLockedBy(m, lockedMask);
@@ -201,11 +215,11 @@ export function run(ctx: IRoundCtx): void {
         r.out++;
         if (!seenOut.has(id)) r.outLocks++;
         seenOut.add(id);
-        if (!intervalBlocksSpell(iv, id)) continue;
-        // a late override is counted like any cast that went out, its row
-        // outside the total: `intervalBlocksSpell` answers for a spell the
-        // unit had at the kick and still says "stopped" of this one (codex
-        // 85-tk-L9-T322-1 #5, 1b #4)
+        if (!intervalBlocksSpellAt(iv, id, tsOf(c))) continue;
+        // a late override the product still reads as stopped at its own
+        // instant (its buff's REMOVED logged before the cast row) keeps a
+        // kind of its own, outside the total (codex 85-tk-L9-T322-1 #5,
+        // 1b #4; the product reads the bar's stretch since T347)
         ctx.violate(
           "lockedWentOut",
           lateOverride ? LATE_OVERRIDE : r.klass,
@@ -225,7 +239,7 @@ export function run(ctx: IRoundCtx): void {
         r.refused++;
         if (!seenRefused.has(id)) r.refusedLocks++;
         seenRefused.add(id);
-        if (intervalBlocksSpell(iv, id)) continue;
+        if (intervalBlocksSpellAt(iv, id, at)) continue;
         ctx.bump("notStoppedNeverOut");
         r.notStopped.push({
           ref: ctx.ref,

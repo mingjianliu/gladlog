@@ -27,6 +27,7 @@ import { castingLockIntervalsOf } from "./castingLocks";
 import { isCompanionCastRow } from "./castPress";
 import { charmedAt } from "./charmedPlayer";
 import {
+  lockCastsOf,
   playerTalentIdSets,
   pressReadyAgainAtSeconds,
   REACTION_WINDOW_S,
@@ -43,6 +44,10 @@ import {
   reAppliedIsSameApplication,
 } from "./drAnalysis";
 import { kickLockoutSecondsFor } from "./kickLockout";
+import {
+  type LateOverrideSpan,
+  lateOverrideSpansInLock,
+} from "./lockLateOverride";
 import {
   ccMechanicOf,
   isSchoolLockExemptCast,
@@ -119,6 +124,11 @@ export interface NamedCannotCastInterval {
    * The lock sits on the unit's own cast bar and stops none of them, whatever
    * their school. */
   petCastSpellIds?: ReadonlySet<string>;
+  /** for a lockout: the spells a buff put on the unit's bar after the
+   * kicked cast began, and when inside this lock each sat there
+   * (`lateOverrideSpansInLock`, pipeline T347) — the lock never held them.
+   * Absent when there is none. */
+  lateOverrideSpans?: ReadonlyMap<string, readonly LateOverrideSpan[]>;
   /** set by `cannotCastIntervalsForSpells` on an interval that sits on a PET
    * of the unit asked about (the pet that casts the spell asked about), not
    * on the unit: that pet's id. A fact naming what blocked "the owner" must
@@ -383,18 +393,46 @@ export function pressedHeals(
  * press resets that kick and the kick it empowers is back 3 s later, which
  * the static 12 s could not see.
  */
-function healSpentAcross(
+export function healSpentAcross(
   unit: ICombatUnit,
   spellId: string,
   presses: readonly number[],
   iv: Pick<NamedCannotCastInterval, "from" | "to">,
   combat?: AtomicArenaCombat,
 ): boolean {
-  const cd = unitCooldownOf(unit, spellId);
-  if (!cd || cd.charges > 1) return false;
+  const model = healCooldownModel(unit, spellId, combat);
+  if (!model) return false;
   if (presses.some((t) => t >= iv.from && t <= iv.to)) return false;
+  // the LAST press before the interval is the one whose cooldown runs into
+  // it: a press before that one was back, or the later press could not have
+  // been made (codex 85-tk-L3-T240-1 #2, c47ee283: a 70.2 s kick the model
+  // folds, on the static 12 s, outlasted the 73.7 s kick's own 3 s)
+  const last = presses.reduce(
+    (m, t) => (t < iv.from && t > m ? t : m),
+    Number.NEGATIVE_INFINITY,
+  );
+  return Number.isFinite(last) && model.readyAgainMs(last) >= iv.to;
+}
+
+/**
+ * `healSpentAcross`' cooldown reading of one single-charge heal: when a
+ * press of it is back in hand, and the ledger's presses that spend its
+ * cooldown (`lockCastsOf`: its own, an alias of its button, a spell sharing
+ * the cooldown). Null for a spell with no
+ * cooldown here or with charges — nothing here counts those.
+ */
+function healCooldownModel(
+  unit: ICombatUnit,
+  spellId: string,
+  combat?: AtomicArenaCombat,
+): {
+  readyAgainMs: (pressMs: number) => number;
+  ledgerPressesMs: number[];
+} | null {
+  const cd = unitCooldownOf(unit, spellId);
+  if (!cd || cd.charges > 1) return null;
   const entry = combat ? unitCooldownEntry(unit, combat, spellId) : undefined;
-  if (entry && (entry.charges ?? 1) > 1) return false;
+  if (entry && (entry.charges ?? 1) > 1) return null;
   const readyAgainMs = (pressMs: number): number => {
     const pressS = combat ? (pressMs - combat.startTime) / 1000 : 0;
     // the entry as it stood at that press: a later press must not lend its
@@ -420,15 +458,38 @@ function healSpentAcross(
       ? pressMs + cd.cooldownSeconds * 1000
       : combat.startTime + modelled * 1000;
   };
-  // the LAST press before the interval is the one whose cooldown runs into
-  // it: a press before that one was back, or the later press could not have
-  // been made (codex 85-tk-L3-T240-1 #2, c47ee283: a 70.2 s kick the model
-  // folds, on the static 12 s, outlasted the 73.7 s kick's own 3 s)
-  const last = presses.reduce(
-    (m, t) => (t < iv.from && t > m ? t : m),
-    Number.NEGATIVE_INFINITY,
-  );
-  return Number.isFinite(last) && readyAgainMs(last) >= iv.to;
+  return {
+    readyAgainMs,
+    ledgerPressesMs:
+      entry && combat
+        ? lockCastsOf(entry).map((c) => combat.startTime + c.timeSeconds * 1000)
+        : [],
+  };
+}
+
+/**
+ * The stretches in which a single-charge heal was cooling down: after each
+ * press of it, or of a spell sharing its cooldown, until that press is back
+ * in hand (`healCooldownModel`). The press's own instant is outside — the
+ * press is the proof it was in hand then. What `healerLockIntervals` takes
+ * off a late override's stretch (codex 85-tk-L9-T347-1 #2, 1b #1 / #2), and
+ * scan5 `t347` with it.
+ */
+export function healCoolingRuns(
+  unit: ICombatUnit,
+  spellId: string,
+  presses: readonly number[],
+  combat?: AtomicArenaCombat,
+): Array<{ from: number; to: number }> {
+  const model = healCooldownModel(unit, spellId, combat);
+  if (!model) return [];
+  // the ledger's presses hold the heal's own and those logged under another
+  // id of its button or cooldown (Power Word: Shield's under Void Shield's
+  // entry, `pressedId` 17 — codex 85-tk-L9-T347-1c #1); `presses` are the
+  // heal's own again, the same instant to the millisecond
+  return [...new Set([...presses, ...model.ledgerPressesMs])]
+    .map((t) => ({ from: t + 1, to: model.readyAgainMs(t) }))
+    .filter((r) => r.to > r.from);
 }
 
 /**
@@ -451,14 +512,72 @@ export function healerLockIntervals<
   combat?: AtomicArenaCombat,
 ): T[] {
   const heals = [...pressedHeals(unit)];
-  return named.filter(
-    (iv) =>
-      !iv.lockout ||
-      heals.every(
-        ([id, presses]) =>
-          intervalBlocksSpell(iv, id) ||
-          healSpentAcross(unit, id, presses, iv, combat),
-      ),
+  return named.flatMap((iv) => {
+    if (!iv.lockout) return [iv];
+    // a heal a buff put on the bar after the kicked cast began was
+    // pressable while it sat there (`lateOverrideSpans`, pipeline T347):
+    // the lock is "no heal could be pressed" less those stretches — and
+    // less the time the heal was cooling down in them (`healCoolingRuns`)
+    const free: LateOverrideSpan[] = [];
+    for (const [id, presses] of heals) {
+      const spent = healSpentAcross(unit, id, presses, iv, combat);
+      if (!intervalBlocksSpell(iv, id) && !spent) return [];
+      const spans = spent ? undefined : lateOverrideSpansOf(iv, id);
+      if (!spans?.length) continue;
+      const cooling = healCoolingRuns(unit, id, presses, combat);
+      for (const s of spans) free.push(...lessSpans(s, cooling));
+    }
+    return free.length > 0 ? lessSpans(iv, free) : [iv];
+  });
+}
+
+/** the stretches of a lockout in which `spellId` sat on the unit's bar as a
+ * late override (`lateOverrideSpansInLock`); undefined when there is none */
+function lateOverrideSpansOf(
+  iv: Parameters<typeof intervalBlocksSpell>[0],
+  spellId: string,
+): readonly LateOverrideSpan[] | undefined {
+  return iv.lockout
+    ? (
+        iv as Partial<Pick<NamedCannotCastInterval, "lateOverrideSpans">>
+      ).lateOverrideSpans?.get(spellId)
+    : undefined;
+}
+
+/** `iv` less `spans`: the pieces left, each a copy of `iv` with its bounds */
+function lessSpans<T extends { from: number; to: number }>(
+  iv: T,
+  spans: readonly LateOverrideSpan[],
+): T[] {
+  const out: T[] = [];
+  let from = iv.from;
+  for (const s of [...spans].sort((x, y) => x.from - y.from)) {
+    if (s.to <= from) continue;
+    if (s.from >= iv.to) break;
+    if (s.from > from) out.push({ ...iv, from, to: s.from });
+    from = Math.max(from, s.to);
+  }
+  if (iv.to > from) out.push({ ...iv, from, to: iv.to });
+  return out;
+}
+
+/**
+ * `intervalBlocksSpell` at an instant: a lockout does not stop a spell while
+ * a buff gained after the kicked cast began has it on the unit's bar
+ * (`lateOverrideSpans`, pipeline T347; the kick-eaten side of the same fact
+ * is `isLockLateOverrideCast`). The per-time readers
+ * (`blockedForEverySpell`, `healerLockIntervals`) cut the same stretches
+ * out; this is the reading for one press (scan5 `t46`).
+ */
+export function intervalBlocksSpellAt(
+  iv: Parameters<typeof intervalBlocksSpell>[0],
+  spellId: string | undefined,
+  atMs: number,
+): boolean {
+  if (!intervalBlocksSpell(iv, spellId)) return false;
+  if (spellId === undefined) return true;
+  return !lateOverrideSpansOf(iv, spellId)?.some(
+    (s) => atMs >= s.from && atMs < s.to,
   );
 }
 
@@ -833,11 +952,19 @@ export function blockedForEverySpell(
   ) => boolean = intervalBlocksSpell,
 ): NamedCannotCastInterval[] {
   if (!spellIds?.length) return [...named];
-  if (spellIds.length === 1)
-    return named.filter((iv) => blocks(iv, spellIds[0]!));
-  const perSpell = spellIds.map((id) => named.filter((iv) => blocks(iv, id)));
+  // the pieces of an interval in which it stops one spell: the interval
+  // itself, or a lockout less the stretches that spell sat on the bar as a
+  // late override (pipeline T347)
+  const stopped = (id: string): NamedCannotCastInterval[] =>
+    named.flatMap((iv) => {
+      if (!blocks(iv, id)) return [];
+      const spans = lateOverrideSpansOf(iv, id);
+      return spans?.length ? lessSpans(iv, spans) : [iv];
+    });
+  if (spellIds.length === 1) return stopped(spellIds[0]!);
+  const perSpell = spellIds.map(stopped);
   return clipToRuns(
-    named.filter((iv) => perSpell.some((list) => list.includes(iv))),
+    named.filter((iv) => spellIds.some((id) => blocks(iv, id))),
     commonRuns(perSpell),
   );
 }
@@ -931,20 +1058,31 @@ export function namedCannotCastIntervals(
     // holder's interrupted Lightning Bolt locks for ×0.35 before the
     // 2026-08-18 hotfix and ×0.6 since
     const interrupted = (action as { extraSpellId?: string }).extraSpellId;
+    const lockEndMs =
+      action.timestamp +
+      kickLockoutSecondsFor(
+        kickSpellId,
+        unit,
+        interrupted,
+        action.timestamp,
+        units?.find((u) => u.id === action.srcUnitId),
+      ) *
+        1000;
+    const lateOverrides = interrupted
+      ? lateOverrideSpansInLock(
+          unit,
+          { atMs: action.timestamp, interruptedSpellId: String(interrupted) },
+          lockEndMs,
+        )
+      : undefined;
     intervals.push({
       from: action.timestamp,
-      to:
-        action.timestamp +
-        kickLockoutSecondsFor(
-          kickSpellId,
-          unit,
-          interrupted,
-          action.timestamp,
-          units?.find((u) => u.id === action.srcUnitId),
-        ) *
-          1000,
+      to: lockEndMs,
       spellId: kickSpellId,
       lockout: true,
+      ...(lateOverrides && lateOverrides.size > 0
+        ? { lateOverrideSpans: lateOverrides }
+        : {}),
       ...(interrupted && spellSchoolMask(String(interrupted)) !== undefined
         ? { lockedSchoolMask: spellSchoolMask(String(interrupted)) }
         : {}),

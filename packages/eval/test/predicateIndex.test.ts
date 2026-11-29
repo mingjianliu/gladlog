@@ -1786,6 +1786,11 @@ const INDEX: PredicateRow[] = [
     mod: lockLateOverride,
   },
   {
+    file: `${A}/utils/lockLateOverride.ts`,
+    symbol: "lateOverrideSpansInLock",
+    mod: lockLateOverride,
+  },
+  {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "unreleasedHoldMs",
     mod: cooldowns,

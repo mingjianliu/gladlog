@@ -13,6 +13,7 @@ import {
   KICKED_CAST_START_LOOKBACK_MS,
   kickedCastStartMs,
   lastOverrideBuffAppliedMs,
+  lateOverrideSpansInLock,
   LOCK_LATE_OVERRIDE_BUFFS,
 } from "../src/utils/lockLateOverride";
 import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
@@ -89,6 +90,7 @@ describe("isLockLateOverrideCast — 打断之后才换上按钮的法术", () =
     const u = priest([
       buff(LogEvent.SPELL_AURA_APPLIED, MASTER_THE_DARKNESS, 2_000),
       buff(LogEvent.SPELL_AURA_REFRESH, MASTER_THE_DARKNESS, 8_500),
+      buff(LogEvent.SPELL_AURA_REMOVED, MASTER_THE_DARKNESS, 9_000),
       buff(LogEvent.SPELL_AURA_APPLIED, MASTER_THE_DARKNESS, 11_000),
     ]);
     const k = kick(8_000, MIND_BLAST);
@@ -194,6 +196,110 @@ describe("isLockLateOverrideCast — 打断之后才换上按钮的法术", () =
     // of it is a finished cast
     const v = makeUnit(PID, { spellCastEvents: [success(MIND_BLAST, 6_317)] });
     expect(kickedCastStartMs(v, MIND_BLAST, T0 + 8_000)).toBe(T0 + 8_000);
+  });
+
+  it("锁内可用的时段:从 buff 到手到 buff 消失;打断前就有的 buff 没有时段(T347)", () => {
+    // kick at 8.0 s, a 5 s lock; the buff 0.15 s after the kick, spent 2 s in
+    const u = priest(
+      [
+        buff(LogEvent.SPELL_AURA_APPLIED, MASTER_THE_DARKNESS, 8_150),
+        buff(LogEvent.SPELL_AURA_REMOVED, MASTER_THE_DARKNESS, 10_020),
+      ],
+      [start(MIND_BLAST, 7_000)],
+    );
+    expect(
+      lateOverrideSpansInLock(u, kick(8_000, MIND_BLAST), T0 + 13_000),
+    ).toEqual(
+      new Map([[VOID_SHIELD, [{ from: T0 + 8_150, to: T0 + 10_021 }]]]),
+    );
+    // gained during the kicked cast, never removed: from the kick to the
+    // lock's end
+    const during = priest(
+      [buff(LogEvent.SPELL_AURA_APPLIED, MASTER_THE_DARKNESS, 7_500)],
+      [start(MIND_BLAST, 7_000)],
+    );
+    expect(
+      lateOverrideSpansInLock(during, kick(8_000, MIND_BLAST), T0 + 13_000),
+    ).toEqual(
+      new Map([[VOID_SHIELD, [{ from: T0 + 8_000, to: T0 + 13_000 }]]]),
+    );
+    // up before the kicked cast began: the lock holds the spell throughout
+    const early = priest(
+      [buff(LogEvent.SPELL_AURA_APPLIED, MASTER_THE_DARKNESS, 3_000)],
+      [start(MIND_BLAST, 7_000)],
+    );
+    expect(
+      lateOverrideSpansInLock(early, kick(8_000, MIND_BLAST), T0 + 13_000).size,
+    ).toBe(0);
+  });
+
+  it("已经在身上的 buff 被日志再报一次不算新获得(a761a4b2 r1 的形状)", () => {
+    // Benediction's buff up at 18.4 s, stated again at 46.5 s with no
+    // removal between, Benediction itself kicked at 47.5 s
+    const u = priest(
+      [
+        buff(LogEvent.SPELL_AURA_APPLIED, BENEDICTION_BUFF, 18_388),
+        buff(LogEvent.SPELL_AURA_APPLIED, BENEDICTION_BUFF, 46_538),
+      ],
+      [start(BENEDICTION, 46_000)],
+    );
+    expect(
+      lateOverrideSpansInLock(u, kick(47_466, BENEDICTION), T0 + 53_466).size,
+    ).toBe(0);
+    expect(
+      isLockLateOverrideCast(
+        u,
+        BENEDICTION,
+        T0 + 49_000,
+        kick(47_466, BENEDICTION),
+      ),
+    ).toBe(false);
+    // removed and gained again after the kicked cast began: a new gain
+    const again = priest(
+      [
+        buff(LogEvent.SPELL_AURA_APPLIED, BENEDICTION_BUFF, 18_388),
+        buff(LogEvent.SPELL_AURA_REMOVED, BENEDICTION_BUFF, 30_000),
+        buff(LogEvent.SPELL_AURA_APPLIED, BENEDICTION_BUFF, 46_538),
+      ],
+      [start(FLASH_HEAL, 46_000)],
+    );
+    expect(
+      lateOverrideSpansInLock(again, kick(47_466, FLASH_HEAL), T0 + 53_466),
+    ).toEqual(
+      new Map([[BENEDICTION, [{ from: T0 + 47_466, to: T0 + 53_466 }]]]),
+    );
+  });
+
+  it("刷新说明 buff 早就在;另一个 buff 让同一个技能留在动作条上不算新获得", () => {
+    // the first row of the buff is a refresh before the kicked cast: it was
+    // up, a later lone APPLIED states it again
+    const refreshed = priest(
+      [
+        buff(LogEvent.SPELL_AURA_REFRESH, MASTER_THE_DARKNESS, 8_000),
+        buff(LogEvent.SPELL_AURA_APPLIED, MASTER_THE_DARKNESS, 10_500),
+      ],
+      [start(MIND_BLAST, 9_000)],
+    );
+    expect(
+      lateOverrideSpansInLock(refreshed, kick(10_000, MIND_BLAST), T0 + 15_000)
+        .size,
+    ).toBe(0);
+    // Void Volley has two buffs: one up since 6 s, the other applied 11 s
+    const [volley, buffs] = Object.entries(LOCK_LATE_OVERRIDE_BUFFS).find(
+      ([, b]) => b.length === 2,
+    )!;
+    const two = priest(
+      [
+        buff(LogEvent.SPELL_AURA_APPLIED, buffs[0]!, 6_000),
+        buff(LogEvent.SPELL_AURA_APPLIED, buffs[1]!, 11_000),
+      ],
+      [start(MIND_BLAST, 9_000)],
+    );
+    expect(
+      lateOverrideSpansInLock(two, kick(10_000, MIND_BLAST), T0 + 15_000).has(
+        volley,
+      ),
+    ).toBe(false);
   });
 
   it("表登记在 curatedIdRegistry,法术和 buff 都在", () => {
