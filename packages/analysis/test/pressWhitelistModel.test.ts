@@ -735,6 +735,28 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
     );
     expect(castDoseTriggerTimesMs(u, t)).toEqual([]);
   });
+  it("一次按键记成两条 SUCCESS 行:一层只记给第一条,Eye Beam 只早回 2.5 s (codex 80-WSL-BW57-13 #3)", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    const single = havoc(1);
+    const twice = havoc(1);
+    (twice.spellCastEvents as any[]).push(
+      makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_001, ""),
+    );
+    expect(castDoseTriggerTimesMs(twice, t)).toEqual([T0 + 20_000]);
+    expect(backAt(twice)).toBeCloseTo(backAt(single), 6);
+    // two presses, a dose each: both count
+    const two = havoc(1);
+    (two.spellCastEvents as any[]).push(
+      makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_200, ""),
+    );
+    (two.auraEvents as any[]).pop();
+    (two.auraEvents as any[]).push(
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 20_010, { amount: 3 }),
+      row(LogEvent.SPELL_AURA_REMOVED_DOSE, STACKS, 20_160, { amount: 2 }),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 20_210, { amount: 3 }),
+    );
+    expect(castDoseTriggerTimesMs(two, t)).toEqual([T0 + 20_000, T0 + 20_200]);
+  });
   it("776c428b r589 0:13: 1 stack before, Essence Break to 3 — 25 s, not 27.5", () => {
     expect(backAt(havoc(1))).toBeCloseTo(-5, 6);
   });

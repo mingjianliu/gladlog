@@ -2464,6 +2464,12 @@ export function castDoseTriggerTimesMs(
   if (unit.id === undefined) return [];
   const holder = { id: unit.id, auraEvents: unit.auraEvents };
   const out: number[] = [];
+  // one stack gained is one cast's: a press logged as two SUCCESS rows (the
+  // ledger folds them into one press) reads the same dose row from both —
+  // the row credits the first only (codex 80-WSL-BW57-13 #3: Essence Break
+  // 20.000 and 20.001 s, one dose to 3 at 20.010 s, Eye Beam back 5 s early
+  // instead of 2.5; 0 such row pairs within 2 s on the 605 and 1215 manifests)
+  const credited = new Set<unknown>();
   for (const e of unit.spellCastEvents) {
     if (
       e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
@@ -2478,29 +2484,38 @@ export function castDoseTriggerTimesMs(
       atMs + PER_PRESS_OWN_DOSE_MS,
     );
     if (
-      after > before &&
-      after >= t.minStacksAfter &&
-      after <= t.maxStacksAfter &&
-      ownStackGainedIn(holder, t.auraId, atMs, atMs + PER_PRESS_OWN_DOSE_MS)
+      !(after > before) ||
+      after < t.minStacksAfter ||
+      after > t.maxStacksAfter
     )
-      out.push(atMs);
+      continue;
+    const gain = ownStackGainRowIn(
+      holder,
+      t.auraId,
+      atMs,
+      atMs + PER_PRESS_OWN_DOSE_MS,
+    );
+    if (gain === undefined || credited.has(gain)) continue;
+    credited.add(gain);
+    out.push(atMs);
   }
   return out;
 }
 
-/** Does a row of `unit`'s own `auraId` in [`fromMs`, `toMs`) ADD a stack:
+/** The first row of `unit`'s own `auraId` in [`fromMs`, `toMs`) that ADDS a
+ * stack:
  * an APPLIED of a buff that was not up, or an APPLIED_DOSE above the count
  * the rows before it state. A REMOVED_DOSE never does, and a dose row that
  * is the first row seen of its life states a count whose predecessor the
  * log does not hold — `ownStacksBefore` reads 0 there, which is "not
  * seen", not "none" (codex 80-WSL-BW57-12 #3: a REMOVED_DOSE leaving 2 as
  * the life's first row read as a gain of two). */
-function ownStackGainedIn(
+function ownStackGainRowIn(
   unit: Pick<ICombatUnit, "id"> & Partial<Pick<ICombatUnit, "auraEvents">>,
   auraId: string,
   fromMs: number,
   toMs: number,
-): boolean {
+): object | undefined {
   let stacks = 0;
   let up = false;
   for (const e of unit.auraEvents ?? []) {
@@ -2516,18 +2531,18 @@ function ownStackGainedIn(
       up = true;
     } else if (ev === LogEvent.SPELL_AURA_APPLIED_DOSE) {
       const to = e.amount ?? stacks;
-      if (up && to > stacks && ms >= fromMs) return true;
+      if (up && to > stacks && ms >= fromMs) return e;
       stacks = to;
       up = true;
     } else if (ev === LogEvent.SPELL_AURA_APPLIED) {
       if (!up) {
-        if (ms >= fromMs) return true;
+        if (ms >= fromMs) return e;
         stacks = e.amount ?? 1;
       }
       up = true;
     }
   }
-  return false;
+  return undefined;
 }
 
 /** The triggers of a channel's ticks on its cast's target
