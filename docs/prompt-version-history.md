@@ -9296,13 +9296,14 @@ an aura still up at the slice's end past its own length, where the line's end
 is the least the log shows) is not split by ticket here: the scan JSONs stay on
 wsl2, and T337's own cover check had no rise in it.
 T350 (GH #223, ruling R50) — a kill-window hold of an Anti-Magic Shell press ends
-at the shield's own REMOVED: 605 [KILL WINDOW] lines 23 old -> 20 new (none on
-1215); scan5/t350 kwAbsorbShieldHeldPastRemoved 8 / 221 -> 0 | 2 / 63 -> 0.
+at the shield's own REMOVED: 605 [KILL WINDOW] lines 20 old -> 20 new in four
+Death Knight rounds (none on 1215); scan5/t350 kwAbsorbShieldHeldPastRemoved 8 / 221 -> 0 | 2 / 63 -> 0.
 T336 — a Guardian Spirit Divine Hymn puts on the priest is no press, in three
 605 rounds: e7444643 (the owner's [YOU] [CD] Guardian Spirit at 1:34 becomes
 [YOU] [PROC] `(no press)` and its [BUFF FADED] line at 1:36 goes), b81efd46
 ([ENEMY DEF] `[no press logged]` at 1:01, and the [VULNERABLE] window moves
-1:59–2:04 -> 1:06–1:34), a431153b ([ENEMY DEF] at 1:38); cdResidual Guardian
+1:59–2:04 -> 1:06–1:34, and its 1:42–1:58 [KILL WINDOW] on the Holy Priest
+goes in all three owner views), a431153b ([ENEMY DEF] at 1:38); cdResidual Guardian
 Spirit 3 -> 0 (605).
 T317 — a Stasis replay is read off the storing aura's doses and the cast's
 cost: Evoker [PRESS] lines +40 / -29 on 1215 (Dream Breath +40 / -26; three
