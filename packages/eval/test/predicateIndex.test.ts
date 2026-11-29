@@ -97,6 +97,7 @@ import * as mitigationComponents from "@gladlog/analysis/src/data/mitigationComp
 import * as mitigationData from "@gladlog/analysis/src/data/mitigationData";
 import * as offGcdGenerated from "@gladlog/analysis/src/data/offGcdGenerated";
 import * as overrideVariantsGenerated from "@gladlog/analysis/src/data/overrideVariantsGenerated";
+import * as ownCooldownSilences from "@gladlog/analysis/src/data/ownCooldownSilences";
 import * as ownShieldLinks from "@gladlog/analysis/src/data/ownShieldLinks";
 import * as periodicAuraGenerated from "@gladlog/analysis/src/data/periodicAuraGenerated";
 import * as purgeRemovalsGenerated from "@gladlog/analysis/src/data/purgeRemovalsGenerated";
@@ -2700,6 +2701,11 @@ const INDEX: PredicateRow[] = [
     file: `${A}/data/spellCategories.ts`,
     symbol: "isKickSpellId",
     mod: spellCategories,
+  },
+  {
+    file: `${A}/data/ownCooldownSilences.ts`,
+    symbol: "OWN_COOLDOWN_SILENCE_IDS",
+    mod: ownCooldownSilences,
   },
   {
     file: `${A}/utils/cannotCastIntervals.ts`,

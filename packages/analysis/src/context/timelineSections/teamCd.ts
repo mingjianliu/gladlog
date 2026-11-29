@@ -17,7 +17,7 @@
 import { reachesAlly } from "../../data/spellTargeting";
 import { allyCopyClause } from "../../utils/allyCopyWall";
 import { auraMasteryPressTag } from "../../utils/auraMasteryBranch";
-import { isControlCast } from "../../utils/castMissRows";
+import { printsAsControlPress } from "../../utils/castMissRows";
 import {
   castSpellName,
   cdIsProcOnly,
@@ -71,7 +71,7 @@ export function emitTeamCdEntries(
 
   for (const { player, spec, cds } of teammateCDs) {
     for (const cd of cds) {
-      const isCC = isControlCast(cd.spellId);
+      const isCC = printsAsControlPress(cd.spellId);
       // Same as the owner loop: a proc-only entry's activations are not presses.
       const isProc = cdIsProcOnly(cd);
       if (isProc) procLinesEmitted = true;

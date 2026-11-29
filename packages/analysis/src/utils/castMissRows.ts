@@ -19,6 +19,7 @@ import {
   effectAurasOfCast,
   effectAuraViaName,
 } from "../data/castEffectAuras";
+import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
 import { PRESS_TRIGGERED_CAST_IDS } from "../data/pressTriggeredCastsGenerated";
 import { ROOT_SPELL_IDS } from "../data/rootSpells";
 import { getEnglishSpellName } from "../data/spellEffectData";
@@ -64,6 +65,21 @@ export function missReportsControl(missSpellId: string): boolean {
  */
 export function isControlCast(castSpellId: string): boolean {
   return castControlsIn(castSpellId, ccSpellIds);
+}
+
+/**
+ * Does a cooldown line print this press as a control — `[YOU] [CC]` /
+ * `[TEAM] [CC]`, with its target, DR and miss tags? A control cast
+ * (`isControlCast`), or a silence with a cooldown of its own
+ * (`OWN_COOLDOWN_SILENCE_IDS`; pipeline T254, user ruling 2026-11-29 on
+ * R107: 「印成 [CC]」 — as `[CD]` a teammate's Silence named no target, and a
+ * silence logged IMMUNE lost the enemy's name with its `[CC NOT LANDED]`
+ * line). The line kind only: the hard-CC readers keep `isControlCast`.
+ */
+export function printsAsControlPress(castSpellId: string): boolean {
+  return (
+    isControlCast(castSpellId) || OWN_COOLDOWN_SILENCE_IDS.has(castSpellId)
+  );
 }
 
 /**

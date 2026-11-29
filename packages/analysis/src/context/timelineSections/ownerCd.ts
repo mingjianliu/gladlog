@@ -29,7 +29,7 @@ import {
   channelEndSeconds,
   channelOverBeforeRoundEnd,
 } from "../../utils/castCommitSpans";
-import { isControlCast } from "../../utils/castMissRows";
+import { printsAsControlPress } from "../../utils/castMissRows";
 import {
   castSpellName,
   cdIsProcOnly,
@@ -232,7 +232,7 @@ export function emitOwnerCdEntries(
         forceSelf,
       );
 
-      const isCC = isControlCast(cd.spellId);
+      const isCC = printsAsControlPress(cd.spellId);
       const extraLines: (string | DeferredSnapshot)[] = [
         // T3: delta form (non-CC used to force a full snapshot, the main source of
         // [RES] tokens; full snapshots are reserved for death snapshots and the
@@ -306,7 +306,7 @@ export function emitOwnerCdEntries(
 
       const prefix = isProc
         ? "[YOU] [PROC]"
-        : isControlCast(cd.spellId)
+        : printsAsControlPress(cd.spellId)
           ? "[YOU] [CC]"
           : "[YOU] [CD]";
       let effectiveTargetPart = cast.allyCopyOn

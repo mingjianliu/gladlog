@@ -20,6 +20,7 @@ import {
   CRISIS_PROC_TRIGGER_TOL_MS,
   type CrisisProcAnswer,
 } from "../data/crisisProcAnswers";
+import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
 import { BREAK_RACIAL_SPELL_IDS } from "../data/racialAbilities";
 import spellIdLists from "../data/spellIdLists";
 import {
@@ -916,7 +917,12 @@ export function crisisDecisionPoints(
         !cdIsProcOnly(cd) &&
         PERSONAL_WALL_IDS.has(cd.spellId),
     );
-    controlCds = cds.filter((cd) => cd.tag === "Control");
+    // the silences R107 added to the kit (pipeline T254) are not read as a
+    // tool here: the ruling names CC USE and the kit, and this reading
+    // feeds the crisis candidates and their reference table
+    controlCds = cds.filter(
+      (cd) => cd.tag === "Control" && !OWN_COOLDOWN_SILENCE_IDS.has(cd.spellId),
+    );
   }
 
   const friendControlCasts: { t: number; dest: string }[] = [];

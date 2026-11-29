@@ -46,6 +46,7 @@ import {
   MITIGATION_TABLE,
 } from "../data/mitigationData";
 import { OVERRIDE_VARIANTS_GENERATED } from "../data/overrideVariantsGenerated";
+import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
 import { PVP_TALENT_REPLACES_GENERATED } from "../data/pvpTalentReplacesGenerated";
 import { OFFENSIVE_RACIAL_SPELL_IDS } from "../data/racialAbilities";
 import { SHARED_CHARGE_CATEGORY } from "../data/sharedChargeGenerated";
@@ -5985,6 +5986,31 @@ export function extractMajorCooldownsUncached(
       spellId,
       name: effectData.name,
       tags: [SpellTag.Offensive],
+    });
+    seen.add(spellId);
+  }
+
+  // --- Silences with a cooldown of their own (pipeline T254, user ruling
+  // R107, GH #225-A3) --- a control in the kit: Priest Silence, Strangulate
+  // (`OWN_COOLDOWN_SILENCE_IDS`, DB2-derived). On the unit's own evidence, as
+  // every row outside the roster: a cast, the talent, or the PvP-talent pick
+  // — a Death Knight who took Strangulate lost Asphyxiate from the ledger
+  // (`replacedByTalent`) and got nothing in its place.
+  for (const spellId of OWN_COOLDOWN_SILENCE_IDS) {
+    if (seen.has(spellId) || replacedByTalent.has(spellId)) continue;
+    if (
+      !castSpellIds.has(spellId) &&
+      !pvpTalentIds.has(spellId) &&
+      !talentedSpellIds?.has(spellId)
+    )
+      continue;
+    const effectData = spellEffectData[spellId];
+    if (!effectData) continue;
+    if ((effectiveCooldownSeconds(spellId) ?? 0) < MIN_CD_SECONDS) continue;
+    majorSpells.push({
+      spellId,
+      name: effectData.name,
+      tags: [SpellTag.Control],
     });
     seen.add(spellId);
   }
