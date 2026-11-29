@@ -52,6 +52,7 @@ import {
 } from "../utils/enemyCDs";
 import { sumIncomingPressure } from "../utils/incomingPressure";
 import { logInstantOf } from "../utils/logEra";
+import { NO_PRESS_SUFFIX } from "../utils/offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "../utils/overrideVariantEra";
 import { ownerPetGoneAt, PET_COMMAND_SPELL_IDS } from "../utils/petPresence";
 import type { CastFailedEvent } from "../utils/rawStreams";
@@ -535,11 +536,27 @@ export function buildPlayerLoadout(
     );
     const observedOnly: string[] = [];
     const seen = new Set<string>();
+    // one ability is one entry: an occurrence the timeline names
+    // `X (no press)` (an aura with no press of it) is the X the kit or a
+    // pressed occurrence already lists, and one the timeline has a press
+    // of later stands for it (GH #225 B1, pipeline T375 — 2c47e3d5:
+    // `Malevolence [60s], … Malevolence (no press) [?]`)
+    const abilityOf = (name: string) =>
+      name.endsWith(NO_PRESS_SUFFIX)
+        ? name.slice(0, -NO_PRESS_SUFFIX.length)
+        : name;
+    const pressedNames = new Set(
+      player.offensiveCDs
+        .map((cd) => cd.spellName)
+        .filter((n) => !n.endsWith(NO_PRESS_SUFFIX)),
+    );
     for (const cd of player.offensiveCDs) {
+      const ability = abilityOf(cd.spellName);
       if (
-        kitNames.has(cd.spellName) ||
+        kitNames.has(ability) ||
         (canonicalSpellId(cd.spellId, logEpochMs) !== cd.spellId &&
           kitIds.has(canonicalSpellId(cd.spellId, logEpochMs))) ||
+        (ability !== cd.spellName && pressedNames.has(ability)) ||
         seen.has(cd.spellName)
       )
         continue;

@@ -27,6 +27,14 @@
  *    fact's source). A violation when the product's own aura-less silence
  *    reading (`unloggedSilencesOnOwner`, the `[SILENCE]` line's) places a
  *    silence of that kicker at that kick's instant.
+ *
+ * B1 (2c47e3d5): a Warlock's kit read `Malevolence [60s], … Malevolence
+ * (no press) [?]` — the timeline's no-press occurrence joined the kit by
+ * its suffixed name. 605 off3 capture: 525 such groups in 469 prompts.
+ *
+ *  - `kitDuplicateAbility`: every `<cooldowns>` row; a violation when two
+ *    of its entries name one ability (the name before its ` [` tag and the
+ *    ` (no press)` suffix). Rendered text only.
  */
 import { ownerCastCancels } from "@gladlog/analysis/src/utils/castCancels";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -35,7 +43,11 @@ import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 import { fmtS, type IRoundCtx } from "./ctx";
 
-export const CHECKS = ["ccCastCasterLabel", "baitedKickSilenced"] as const;
+export const CHECKS = [
+  "ccCastCasterLabel",
+  "baitedKickSilenced",
+  "kitDuplicateAbility",
+] as const;
 
 /** two instants are the same event when this close (seconds) */
 const SAME_S = 0.002;
@@ -48,6 +60,58 @@ const LANDING =
 export function run(ctx: IRoundCtx): void {
   ccCastCaster(ctx);
   baitedKickSilenced(ctx);
+  kitDuplicateAbility(ctx);
+}
+
+const KIT_ROW = /<cooldowns>(.*?)<\/cooldowns>/;
+
+/** a kit row's entries: split at the commas outside brackets */
+export function kitEntries(row: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of row) {
+    if (ch === "[" || ch === "(") depth++;
+    if (ch === "]" || ch === ")") depth--;
+    if (ch === "," && depth === 0) {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** the ability an entry names: before its tag and the no-press suffix */
+export function kitAbility(entry: string): string {
+  return entry.replace(/\s*(?:\[.*|\(no press\).*)$/, "").trim();
+}
+
+function kitDuplicateAbility(ctx: IRoundCtx): void {
+  ctx.lines.forEach((l, i) => {
+    const m = KIT_ROW.exec(l);
+    if (!m || m[1] === "none tracked") return;
+    ctx.bump("kitDuplicateAbility");
+    const entries = kitEntries(m[1]!);
+    const seen = new Map<string, string>();
+    for (const e of entries) {
+      const a = kitAbility(e);
+      const first = seen.get(a);
+      if (first === undefined) {
+        seen.set(a, e);
+        continue;
+      }
+      ctx.violate(
+        "kitDuplicateAbility",
+        /\(no press\)/.test(first + e) ? "noPress" : "other",
+        ctx.start,
+        `${i}:${a}`,
+        `kit lists ${a} twice: "${first}" and "${e}"`,
+        l.trim().slice(0, 240),
+      );
+      break;
+    }
+  });
 }
 
 function baitedKickSilenced(ctx: IRoundCtx): void {

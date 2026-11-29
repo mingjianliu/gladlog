@@ -439,6 +439,70 @@ describe("context.resourceSnapshot unit tests", () => {
       expect(res.text).toMatch(/Astral Shift \[30s[^\]]*\] \[UNUSED\]/);
     });
 
+    it("GH #225 B1: 无施放记录的 (no press) 出现与同名技能是一个条目", () => {
+      // 2c47e3d5: Malevolence 的光环先在无施放时出现(0:13),0:28 才按下
+      const owner = makeUnit("player-1", { name: "Player1" });
+      const occ = (spellName: string, unknown: boolean) => ({
+        spellId: "442726",
+        spellName,
+        cooldownSeconds: 60,
+        castTimeSeconds: unknown ? 13 : 28,
+        buffEndSeconds: unknown ? 33 : 48,
+        availableAgainAtSeconds: unknown ? null : 88,
+        ...(unknown ? { availabilityUnknown: true } : {}),
+      });
+      const enemies = [makeUnit("enemy-1", { name: "Enemy1" })];
+      const kitOf = (
+        offensiveCDs: unknown[],
+        kit: IMajorCooldownInfo[] = [],
+      ) => {
+        const res = buildPlayerLoadout(
+          owner,
+          "Restoration Druid",
+          [],
+          [],
+          {
+            players: [
+              {
+                playerName: "Enemy1",
+                specName: "Affliction Warlock",
+                offensiveCDs,
+              },
+            ],
+            alignedBurstWindows: [],
+          } as unknown as IEnemyCDTimeline,
+          enemies,
+          kit.length ? [{ player: enemies[0]!, cds: kit }] : [],
+        );
+        return /role="enemy">\s*<cooldowns>(.*?)<\/cooldowns>/s.exec(
+          res.text,
+        )?.[1];
+      };
+      // the kit lists it: the no-press occurrence adds nothing
+      expect(
+        kitOf(
+          [occ("Malevolence (no press)", true), occ("Malevolence", false)],
+          [
+            {
+              spellId: "442726",
+              spellName: "Malevolence",
+              cooldownSeconds: 60,
+              maxChargesDetected: 1,
+              neverUsed: false,
+            } as unknown as IMajorCooldownInfo,
+          ],
+        ),
+      ).toBe("Malevolence [60s]");
+      // no kit row: the pressed occurrence stands for both
+      expect(
+        kitOf([occ("Malevolence (no press)", true), occ("Malevolence", false)]),
+      ).toBe("Malevolence [60s]");
+      // never pressed: the no-press entry is all there is
+      expect(kitOf([occ("Malevolence (no press)", true)])).toBe(
+        "Malevolence (no press) [?]",
+      );
+    });
+
     it("典型态: 携带天赋/PVP技能、未使用CD标签、队友CD、敌方CD时间轴与技能组", () => {
       // 1246126 Call of Ohn'ahra (Restoration Druid PvP Talent), maps to abilitySpellId: 33786
       const owner = makeUnit("player-1", {
