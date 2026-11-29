@@ -1029,3 +1029,58 @@ describe("hpAtPress — T189: the press is a cast of another spell than the aura
     ).toBe(100);
   });
 });
+
+// GH #225 B4 (pipeline T375, 3c8cd2a3 r0 2:36.072): an enemy priest's Leap
+// of Faith onto a druid. A Devour reading of the druid's 8.5 % is logged in
+// the press's ms before the priest's cast row; the line read the 15 % of an
+// earlier sample, because the same-ms rule (fact4 D31) found a press row only
+// on a self-press.
+describe("hpAtPress — a press onto another unit finds its row on the presser", () => {
+  const LEAP = "73325";
+  const hp = (t: number, cur: number, line: number) => ({
+    ...sample("druid", t, cur),
+    logLine: { ...sample("druid", t, cur).logLine, lineIndex: line },
+  });
+  const target = {
+    ...unit([hp(135.9, 150, 15095), hp(136.072, 85, 15100)]),
+    id: "druid",
+  };
+  const priest = {
+    id: "priest",
+    spellCastEvents: [
+      {
+        ...makeSpellCastEvent(LEAP, T0 + 136_072, "druid"),
+        logLine: {
+          event: LogEvent.SPELL_CAST_SUCCESS,
+          timestamp: T0 + 136_072,
+          parameters: [],
+          lineIndex: 15101,
+        },
+      },
+    ] as never,
+  };
+  const cast = { spellId: LEAP, srcUnitId: "priest" };
+  it("the target's reading logged before the presser's cast row is the HP at the press", () => {
+    expect(hpAtPress(target, T0 + 136_072, { ...cast, presser: priest })).toBe(
+      9,
+    );
+  });
+  it("without the presser, or with another unit as presser, the older sample stands", () => {
+    expect(hpAtPress(target, T0 + 136_072, cast)).toBe(15);
+    expect(
+      hpAtPress(target, T0 + 136_072, {
+        ...cast,
+        presser: { ...priest, id: "someone-else" },
+      }),
+    ).toBe(15);
+  });
+  it("a reading logged after the cast row carries the press: not counted", () => {
+    const late = {
+      ...unit([hp(135.9, 150, 15095), hp(136.072, 85, 15102)]),
+      id: "druid",
+    };
+    expect(hpAtPress(late, T0 + 136_072, { ...cast, presser: priest })).toBe(
+      15,
+    );
+  });
+});

@@ -400,6 +400,7 @@ export function emitHealerCastGapFillerEntries(
     const hp = hpAtPress(unit, e.timestamp, {
       spellId: e.spellId ?? "",
       srcUnitId: owner.id,
+      presser: owner,
     });
     return hp === null ? "" : ` (${hp}% HP)`;
   };

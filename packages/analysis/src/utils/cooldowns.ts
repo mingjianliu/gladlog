@@ -2347,6 +2347,13 @@ export function hpAtPress(
      * row (ruling 2026-10-23; codex 85-tk-L1-T189-1 #1, 517810f2 r6 0:42 —
      * a Garrote tick 85 % in Restoral's ms read 87 %) */
     pressLineIndex?: number;
+    /** the unit that pressed it, when it is not `unit` (a press onto an
+     * ally or an enemy): its own cast row at `pressMs` is the press's row,
+     * found as a self-press's is — the target's reading of the press's ms
+     * logged before that row is the HP at the press too (GH #225 B4,
+     * pipeline T375: 3c8cd2a3 r0 2:36.072, a Leap of Faith onto a druid at
+     * 8.5 % by the Devour reading logged before the cast row read 15 %) */
+    presser?: Pick<ICombatUnit, "id" | "spellCastEvents">;
   },
 ): number | null {
   let cutMs = pressMs;
@@ -2663,12 +2670,18 @@ export function hpAtPress(
   // carry the press's own cost (Dark Pact's row reads 88 % for a 100 %
   // press), so they never count; neither does a document whose samples
   // carry no line (stored before 2026-10-24).
+  const presserRows =
+    cast.srcUnitId === unit.id
+      ? unit.spellCastEvents
+      : cast.presser?.id === cast.srcUnitId
+        ? cast.presser.spellCastEvents
+        : undefined;
   const pressLine =
     cutMs !== pressMs
       ? undefined
-      : cast.srcUnitId !== unit.id
+      : cast.srcUnitId !== unit.id && cast.pressLineIndex !== undefined
         ? cast.pressLineIndex
-        : (unit.spellCastEvents ?? []).find(
+        : (presserRows ?? []).find(
             (c) =>
               c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
               !!c.spellId &&
@@ -7702,6 +7715,8 @@ function buildCooldownEntry(
           const hp = hpAtPress(targetUnit, e.logLine.timestamp, {
             spellId: String(e.spellId ?? spell.spellId),
             srcUnitId: unit.id,
+            // its cast row, for a reading logged before it (GH #225 B4)
+            presser: unit,
           });
           if (hp !== null) cast.targetHpPct = hp;
         }

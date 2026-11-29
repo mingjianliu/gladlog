@@ -238,6 +238,8 @@ export function emitEnemyDefEntries(
               ...(d.pressLineIndex !== undefined
                 ? { pressLineIndex: d.pressLineIndex }
                 : {}),
+              // an external's cast row is the caster's (GH #225 B4)
+              presser: enemy,
             },
           )
         : null;

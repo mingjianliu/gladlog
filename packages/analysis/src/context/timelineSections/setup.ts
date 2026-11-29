@@ -1640,7 +1640,9 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     // velocity, the 2 s DPS window) is anchored on that one instant, so a line
     // never mixes two.
     const castMs = matchStartMs + Math.round(rawTimeSeconds * 1000);
-    const press = { spellId, srcUnitId: owner.id };
+    // the owner's cast row is the press's, on whatever unit the HP is read
+    // (GH #225 B4: a reading logged before it in its ms is the press's HP)
+    const press = { spellId, srcUnitId: owner.id, presser: owner };
     // B112/B127: self-only defensives (Obsidian Scales, Divine Shield, Ice Block, …) log whatever
     // unit the caster was targeting — often an enemy — as their "target". forceSelf overrides that so
     // the line renders (self) with the caster's own HP, never "→ <enemy>" with that enemy's HP.
