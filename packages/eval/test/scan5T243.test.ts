@@ -448,7 +448,7 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
       vanishMs = 56_000,
       bracket = "0:55–0:58",
       tail = "",
-      more = [] as Array<[string, number]>,
+      more = [] as Array<[string, number, string?]>,
     } = {},
   ): string[] => {
     const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
@@ -461,7 +461,11 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
       spellCastEvents: [cast(vanishMs + 1_300, "r", "1833", "Cheap Shot")],
       auraEvents: [
         aura(LogEvent.SPELL_AURA_APPLIED, vanishMs, "r", "11327", "Vanish"),
-        ...more.map(([e, ms]) => aura(e, ms, "r", "11327", "Vanish")),
+        ...more.map(([e, ms, src]) => ({
+          ...aura(e, ms, "r", "11327", "Vanish"),
+          srcUnitId: src ?? "r",
+          srcUnitName: src ?? "r",
+        })),
       ],
       damageIn:
         hitMs === undefined
@@ -526,6 +530,53 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
         ],
       }),
     ).toEqual(["missing"]);
+  });
+
+  it("pairs a REMOVED with its own source's application (codex 85-tk-L1-T325-2 #3)", () => {
+    // a second Vanish from another source at 56.2 s, its REMOVED at 57.45 s:
+    // the first, from the rogue, never showed its end
+    const more: Array<[string, number, string?]> = [
+      [LogEvent.SPELL_AURA_APPLIED, 56_200, "m"],
+      [LogEvent.SPELL_AURA_REMOVED, 57_450, "m"],
+    ];
+    expect(
+      scanClause(
+        "Vanish (0:56) ended by the target's own action 1.3 s in",
+        undefined,
+        { more },
+      ),
+    ).toEqual([]);
+    expect(scanClause("not enough damage", undefined, { more })).toEqual([
+      "missing",
+    ]);
+  });
+
+  it("reads a re-announcement as the aura it re-announces (codex 85-tk-L1-T325-2 #4)", () => {
+    // the rogue's Vanish re-announced at 57.0 s, no cast, no REMOVED
+    const more: Array<[string, number, string?]> = [
+      [LogEvent.SPELL_AURA_APPLIED, 57_000],
+    ];
+    expect(
+      scanClause(
+        "Vanish (0:56) ended by the target's own action 1.3 s in",
+        undefined,
+        { more },
+      ),
+    ).toEqual([]);
+  });
+
+  it("a logged break is the end the log showed (codex 85-tk-L1-T325-2 #5)", () => {
+    const more: Array<[string, number, string?]> = [
+      [LogEvent.SPELL_AURA_BROKEN_SPELL, 56_500],
+    ];
+    expect(scanClause("not enough damage", undefined, { more })).toEqual([]);
+    expect(
+      scanClause(
+        "Vanish (0:56) ended by the target's own action 1.3 s in",
+        undefined,
+        { more },
+      ),
+    ).toEqual(["wrong"]);
   });
 
   it("a hit after the holder's own action does not change what ended it (T113 overBeforeHit)", () => {

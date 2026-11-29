@@ -100,3 +100,91 @@ describe("ownShieldNotPopped (T262)", () => {
     expect(scanAt(178_000)).toEqual(["Dark Pact"]);
   });
 });
+
+/** Pipeline T325 (codex 85-tk-L1-T325-2 #2): a stealth-kind immunity the
+ * producer's attempt puts outside its window is no clause of the line. The
+ * attempt is [0:10–0:15], ending at 15.000 s: its window runs to 20.000 s;
+ * a Vanish at 20.036 s, the rogue's Cheap Shot 0.3 s later. */
+function scanStealth(failed: string): string[] {
+  const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
+  let line = 0;
+  const row = (event: string, ms: number, extra: Record<string, unknown>) => ({
+    timestamp: START + ms,
+    logLine: { event, timestamp: START + ms, lineIndex: line++ },
+    ...extra,
+  });
+  const rogue = {
+    id: "r",
+    name: "Rogue",
+    pid: "4",
+    reaction: 2,
+    info: {},
+    auraEvents: [
+      row(LogEvent.SPELL_AURA_APPLIED, 20_036, {
+        srcUnitId: "r",
+        destUnitId: "r",
+        spellId: "11327",
+        spellName: "Vanish",
+      }),
+    ],
+    spellCastEvents: [
+      row(LogEvent.SPELL_CAST_SUCCESS, 20_336, {
+        srcUnitId: "r",
+        spellId: "1833",
+        spellName: "Cheap Shot",
+      }),
+    ],
+    damageIn: [],
+    damageOut: [],
+  };
+  const players = [owner, rogue];
+  const kinds: string[] = [];
+  runFact11({
+    lines: [`  [0:10–0:15] on Rogue — burst | FAILED: ${failed}`],
+    text: "",
+    menu: "",
+    rawLines: [],
+    legacy: {
+      startTime: START,
+      endTime: START + 600_000,
+      units: Object.fromEntries(players.map((p) => [p.id, p])),
+    },
+    players,
+    units: players,
+    byName: new Map(players.map((p) => [p.name, p])),
+    owner,
+    unitOfPid: (pid: string | undefined) => players.find((p) => p.pid === pid),
+    pidOf: (name: string) => players.find((p) => p.name === name)?.pid,
+    start: START,
+    end: START + 600_000,
+    roundEndAt: START + 600_000,
+    bump: () => {},
+    violate: (check: string, kind: string) => {
+      if (check === "stealthSelfEndedClause") kinds.push(kind);
+    },
+  } as any);
+  return kinds;
+}
+
+describe("stealthSelfEndedClause — the producer's window (T325)", () => {
+  const attempt = { targetName: "Rogue", fromSeconds: 10.2, toSeconds: 15 };
+  const clause = "Vanish (0:20) ended by the target's own action 0.3 s in";
+
+  it("flags a clause for an application the attempt's bounds put outside", () => {
+    produced.attempts = [attempt];
+    expect(scanStealth(clause)).toEqual(["wrong"]);
+    expect(scanStealth("not enough damage")).toEqual([]);
+  });
+
+  it("holds either reading when no single attempt has the bracket", () => {
+    produced.attempts = [];
+    expect(scanStealth(clause)).toEqual([]);
+    expect(scanStealth("not enough damage")).toEqual([]);
+  });
+
+  it("requires it when the attempt's bounds hold it", () => {
+    produced.attempts = [{ ...attempt, toSeconds: 15.5 }];
+    expect(scanStealth("not enough damage")).toEqual(["missing"]);
+    expect(scanStealth(clause)).toEqual([]);
+  });
+});
