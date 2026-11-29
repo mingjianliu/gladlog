@@ -22,8 +22,9 @@
  *    producer refused a press for (`chargelessBatchAuraMs`, its own
  *    selection) of every ledger entry: with the presses before it the
  *    ledger's model HAS a charge (`cdAvailableAt` or `cdMaybeAvailableAt`) —
- *    the refusal read a cooldown the ledger does not. Checked = the rows
- *    refused.
+ *    the refusal read a cooldown the ledger does not — unless, with a
+ *    press at the row, the model has none for the entry's next logged press
+ *    (the producer's forward look). Checked = the rows refused.
  */
 import { appendFileSync } from "node:fs";
 
@@ -38,6 +39,8 @@ import {
   chargelessBatchAuraMs,
   hiddenPressMs,
 } from "@gladlog/analysis/src/utils/hiddenPress";
+
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { type IRoundCtx } from "./ctx";
 
@@ -58,6 +61,7 @@ function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
+  const endMs = roundEndMs(ctx.legacy as never);
   for (const u of ctx.players as any[]) {
     let entries: IMajorCooldownInfo[];
     try {
@@ -67,7 +71,10 @@ export function run(ctx: IRoundCtx): void {
     }
     for (const cd of entries) {
       if (cd.isProcOnly) continue;
-      for (const ms of chargelessBatchAuraMs(u, cd.spellId, ctx.start)) {
+      // the ledger's own bounds: the round's playable end (`roundEndMs`,
+      // codex 85-tk-L2-T276-1 #9: a cast kept past the round judged a row
+      // the ledger never read)
+      for (const ms of chargelessBatchAuraMs(u, cd.spellId, ctx.start, endMs)) {
         const t = (ms - ctx.start) / 1000;
         ctx.bump("chargelessBatchHasCharge");
         const prior = before(cd, t);
@@ -82,6 +89,21 @@ export function run(ctx: IRoundCtx): void {
         }
         const sure = cdAvailableAt(prior, t);
         if (!sure && !cdMaybeAvailableAt(prior, t)) continue;
+        // a charge was there, then: the refusal stands only on the logged
+        // press that follows — with a press at the row, the ledger's own
+        // model must have none for that one (codex 85-tk-L2-T276-1 #7)
+        const next = cd.casts.find((c) => c.timeSeconds > t);
+        if (next) {
+          const withRow = before(cd, next.timeSeconds);
+          withRow.casts = [...withRow.casts, { timeSeconds: t }].sort(
+            (a, b) => a.timeSeconds - b.timeSeconds,
+          );
+          if (
+            !cdAvailableAt(withRow, next.timeSeconds) &&
+            !cdMaybeAvailableAt(withRow, next.timeSeconds)
+          )
+            continue;
+        }
         const last = prior.casts[prior.casts.length - 1];
         ctx.violate(
           "chargelessBatchHasCharge",
@@ -92,7 +114,23 @@ export function run(ctx: IRoundCtx): void {
         );
       }
       if (!cd.casts.some((c) => c.timedAtLatest)) continue;
-      const hidden = hiddenPressMs(u, cd.spellId, ctx.start).map(
+      if (process.env.T276_INVENTORY)
+        for (const ms of hiddenPressMs(u, cd.spellId, ctx.start, endMs)) {
+          // a hidden press with another spell's press in its instant: is the
+          // aura that press's rider? (codex 85-tk-L2-T276-1 #7)
+          const beside = ((u.spellCastEvents ?? []) as any[]).find(
+            (c) =>
+              c.logLine.event === "SPELL_CAST_SUCCESS" &&
+              c.spellId !== cd.spellId &&
+              Math.abs(c.logLine.timestamp - ms) <= 50,
+          );
+          if (beside)
+            appendFileSync(
+              process.env.T276_INVENTORY,
+              `beside\t${ctx.roundKey}\t${u.name}\t${u.spec}\t${cd.spellName}\t${cd.spellId}\t${((ms - ctx.start) / 1000).toFixed(2)}\t${beside.spellName} ${beside.spellId}\t${beside.logLine.timestamp - ms}\n`,
+            );
+        }
+      const hidden = hiddenPressMs(u, cd.spellId, ctx.start, endMs).map(
         (ms) => (ms - ctx.start) / 1000,
       );
       if (hidden.length === 0) continue;

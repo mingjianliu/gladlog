@@ -281,6 +281,31 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
     expect(hiddenPressMs(other, EVASION, T0)).toEqual([]);
     expect(chargelessBatchAuraMs(other, EVASION, T0)).toEqual([BATCH_MS]);
     expect(relistedRunAt(other, EVASION, BATCH_MS)).toBe(false);
+    // …or the button is pressed again inside the cooldown AFTER the batch:
+    // a press at the batch would leave that logged press without a charge
+    // (codex 85-tk-L2-T276-1 #7; 605 a431153b r2, Guardian Spirit in Divine
+    // Hymn's instant, pressed on an ally 8.5 s later)
+    const gone = aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS + 1_200);
+    const after = rogue(
+      [...batchAt(30, BATCH_MS), gone],
+      [cast(BATCH_MS + 8_500), carrier],
+    );
+    expect(hiddenPressMs(after, EVASION, T0)).toEqual([]);
+    expect(chargelessBatchAuraMs(after, EVASION, T0)).toEqual([BATCH_MS]);
+    // (alone, the later press proves nothing either)
+    const afterAlone = rogue(
+      [...batchAt(30, BATCH_MS), gone],
+      [cast(BATCH_MS + 8_500)],
+    );
+    expect(hiddenPressMs(afterAlone, EVASION, T0)).toEqual([BATCH_MS]);
+    // the batch is only the latest the press can have been: with no end of
+    // the aura logged, how long before it is unknown, and a later press
+    // refuses nothing
+    const noEnd = rogue(batchAt(30, BATCH_MS), [
+      cast(BATCH_MS + 8_500),
+      carrier,
+    ]);
+    expect(hiddenPressMs(noEnd, EVASION, T0)).toEqual([BATCH_MS]);
     // with no carrier beside it the count proves nothing: a press
     const alone = rogue(batchAt(30, BATCH_MS), [cast(pressAt)]);
     expect(hiddenPressMs(alone, EVASION, T0)).toEqual([BATCH_MS]);

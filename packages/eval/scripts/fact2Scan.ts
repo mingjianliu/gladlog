@@ -1101,14 +1101,15 @@ function runRound(ctx: IContext): void {
       );
     if (!bm) continue;
     bump("deferredBreaker");
-    if (bm[3] !== bm[4]) continue;
-    // the holder named: right only when the Time Dilation whose delayed
-    // damage broke the control was the holder's own on itself (T276: a
+    // the breaker printed must be the caster of the Time Dilation whose
+    // delayed damage broke the control: the latest one put on the holder
+    // before the break — the holder itself when that was its own (T276: a
     // Preservation Evoker's self-cast, e47305ab r1 2:30 — 357170 on itself
     // at 2:22, its 361029 breaking Sleep Walk at 2:30; 28 of 383 Time
-    // Dilation casts on 605 and 42 of 879 on 1215 are on the caster). The
-    // log rows: the first break by 361029 on the holder from the line's
-    // second on, and the latest Time Dilation application on it before that
+    // Dilation casts on 605 and 42 of 879 on 1215 are on the caster), an
+    // ally otherwise (codex 85-tk-L2-T276-1 #6: both directions). The log
+    // rows: the first break by 361029 on the holder from the line's second
+    // on, and the latest Time Dilation application on it before that
     const holder = byName.get(pidName.get(bm[3]!) ?? "");
     const fromMs = start + (+bm[1]! * 60 + +bm[2]!) * 1000;
     const rows = ((holder?.auraEvents ?? []) as any[]).filter(
@@ -1132,7 +1133,13 @@ function runRound(ctx: IContext): void {
           )
           .pop()
       : undefined;
-    if (!shield || shield.srcUnitId !== holder!.id)
+    const printed = byName.get(pidName.get(bm[4]!) ?? "");
+    if (!shield || !printed) {
+      // nothing in the log to hold the line to: only a holder named with no
+      // shield of its own is known wrong
+      if (bm[3] === bm[4])
+        miss("deferredBreaker", `${where} ${l.slice(0, 120)}`);
+    } else if (shield.srcUnitId !== printed.id)
       miss("deferredBreaker", `${where} ${l.slice(0, 120)}`);
   }
   for (const l of lines) {

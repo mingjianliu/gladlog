@@ -579,12 +579,43 @@ function batchAuraReadings(
   // the press before, its cooldown 90 s here and 55 s on that press).
   const ownCd = unitCooldownOf(unit as ICombatUnit, spellId);
   let mayReturnEarly: boolean | undefined;
-  const noChargeAt = (ms: number): boolean => {
+  /** the earliest the press of the batch row `i` can have been: the aura's
+   * life before its REMOVED (an aura cannot outlive its length); with no
+   * REMOVED of it logged, unknown */
+  const earliestPressMs = (i: number): number | undefined => {
+    const id = own[i]!.spellId!;
+    for (let j = i + 1; j < own.length; j++) {
+      const b = own[j]!;
+      if (b.spellId !== id || !kept.has(b)) continue;
+      return b.logLine.event === LogEvent.SPELL_AURA_REMOVED
+        ? Math.min(
+            own[i]!.logLine.timestamp,
+            b.logLine.timestamp - lifeMs(id, own[i]!.logLine.timestamp),
+          )
+        : undefined;
+    }
+    return undefined;
+  };
+  const noChargeAt = (i: number, ms: number): boolean => {
     if (!ownCd || !(ownCd.cooldownSeconds > 0)) return false;
-    const fromMs = ms - ownCd.cooldownSeconds * 1000;
+    const cdMs = ownCd.cooldownSeconds * 1000;
+    const charges = Math.max(1, ownCd.charges);
+    // …nor one a logged press after it could not follow: pressed at the
+    // earliest instant the aura's own end allows, it would still leave the
+    // unit's next logged presses without a charge (605 a431153b r2:
+    // Guardian Spirit up on the priest in Divine Hymn's instant at 98.5 s
+    // and gone with the channel 1.2 s later, the button pressed on an ally
+    // 8.5 s after that — codex 85-tk-L2-T276-1 #7). The batch is only the
+    // LATEST the press can have been (605 ba1c3609 r1: Shadow Blades listed
+    // at 7.9 s, up its 16 s, pressed again 89.97 s after the batch on a
+    // 90 s cooldown — a press made a moment before the batch).
+    const earliest = earliestPressMs(i);
     if (
-      pressMs.filter((p) => p > fromMs && p < ms - PRESS_ROW_PAIR_MS).length <
-      Math.max(1, ownCd.charges)
+      pressMs.filter((p) => p > ms - cdMs && p < ms - PRESS_ROW_PAIR_MS)
+        .length < charges &&
+      (earliest === undefined ||
+        pressMs.filter((p) => p > ms + PRESS_ROW_PAIR_MS && p < earliest + cdMs)
+          .length < charges)
     )
       return false;
     mayReturnEarly ??= cooldownMayReturnEarlyFor(unit as ICombatUnit, spellId);
@@ -641,7 +672,7 @@ function batchAuraReadings(
       )
         out.push({
           ms,
-          noCharge: noChargeAt(ms) && (runUnderWayAt(i) || otherPressAt(ms)),
+          noCharge: noChargeAt(i, ms) && (runUnderWayAt(i) || otherPressAt(ms)),
         });
       upUntilMs.set(a.spellId!, untilOf(i, ms));
     } else upUntilMs.set(a.spellId!, untilOf(i, ms)); // a REFRESH / dose row: it is up
