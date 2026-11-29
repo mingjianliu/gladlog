@@ -82,14 +82,18 @@ benchmark cells (used for verified comparison). See `corpus-tools/src/feedClient
 
 ## 5. Reference Corpus Refresh
 
-`WOW_PATCH` is the live game build the corpus logs come from; it is stamped into the output as
-`wowPatchVersion`. The desktop compares its major.minor with the running game's build to flag a stale
-corpus, and a cached comparison is reused only while it matches exactly — so set it to a **live**
-(`wow`) build, never a test-realm (`wowt`) one. Look it up with:
+`WOW_PATCH` is the live game build the corpus logs were recorded on; it is stamped into the output as
+`wowPatchVersion` (the builder does not filter logs by build, so the stamp is only as true as this
+value). The desktop compares its major.minor with the game data build it ships (the bundled datagen
+manifest's `build`, not the running client) to flag a stale corpus, and — when a corpus is loaded — reuses
+a cached comparison only while the stamp matches exactly. So set it to a **live** (`wow`) build, never a
+test-realm (`wowt`) one. When the input logs come from the current retail build, this prints it:
 
 ```bash
 curl -s https://wago.tools/api/builds/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["wow"]["version"])'
 ```
+
+For older logs (after a patch has gone live), use the build they were recorded on instead.
 
 ```bash
 # Full rebuild (2300+, 1200 matches per each of the three brackets, ~1h; LOG_CACHE_DIR caches raw logs to accelerate re-runs)
