@@ -83,12 +83,31 @@ const KIT = (kitRaw as unknown as { interrupts: Record<string, KitEntry> })
  * resolves official cast ranges for. */
 export const INTERRUPT_SPELL_IDS: readonly string[] = Object.keys(KIT);
 
-/** The kit's pet interrupts (Spell Lock, Axe Toss): the pet casts them, the
- * cooldown is the owner's to read — the shared model takes the pet's rows of
- * them as the owner's presses (GH #159 family 3, pipeline T366). */
+/** The kit's pet interrupts (Spell Lock): the pet casts them, the cooldown
+ * is the owner's. The interrupt readers do not ask the shared model about
+ * them (`interruptModelAt`). */
 export const PET_INTERRUPT_SPELL_IDS: ReadonlySet<string> = new Set(
   Object.keys(KIT).filter((id) => KIT[id]!.pet),
 );
+
+/**
+ * The shared model's exact reading of an interrupt (`unitCooldownExactAt`),
+ * or undefined for a pet interrupt, which keeps the cast-list reading: whose
+ * press a Spell Lock row is — the pet's cast, the owner's Command Demon with
+ * or without the pet's row, Grimoire of Sacrifice's own Spell Lock on its own
+ * cooldown — the ledger's owner entry cannot tell (codex 85-tk-L10-T366-1 #1,
+ * -1b #1: be070452 r2, -1c #1: be070452 r0). GH #159 family 3, pipeline T366.
+ */
+function interruptModelAt(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  spellId: string,
+  tSeconds: number,
+  opts?: { pressesBefore?: boolean },
+): ReturnType<typeof unitCooldownExactAt> {
+  if (PET_INTERRUPT_SPELL_IDS.has(kickCastSpellId(spellId))) return undefined;
+  return unitCooldownExactAt(unit, combat, spellId, tSeconds, opts);
+}
 
 const castable = (e: KitEntry): boolean =>
   e.classBaseline.length > 0 ||
@@ -278,7 +297,10 @@ export function interruptBackAtMs(
     cooldownSeconds,
   );
   const castId = kickCastSpellId(eventSpellId);
-  const entry = combat ? unitCooldownEntry(unit, combat, castId) : undefined;
+  const entry =
+    combat && !PET_INTERRUPT_SPELL_IDS.has(castId)
+      ? unitCooldownEntry(unit, combat, castId)
+      : undefined;
   if (combat && entry) {
     const atS = (interruptMs + PRESS_ROW_PAIR_MS - combat.startTime) / 1000;
     const pressS = lockCastsOf(entry)
@@ -287,7 +309,7 @@ export function interruptBackAtMs(
       .sort((a, b) => a - b)
       .pop();
     if (pressS !== undefined) {
-      const m = unitCooldownExactAt(unit, combat, castId, pressS);
+      const m = interruptModelAt(unit, combat, castId, pressS);
       const backMs =
         m && Number.isFinite(m.remainingS)
           ? Math.round(combat.startTime + (pressS + m.remainingS) * 1000)
@@ -407,7 +429,7 @@ export function interruptCooldownRemainingMs(
     opts?.kicksBefore,
   );
   if (opts?.combat) {
-    const m = unitCooldownExactAt(
+    const m = interruptModelAt(
       unit,
       opts.combat,
       spellId,
@@ -470,7 +492,7 @@ export function interruptReadySinceMs(
 ): number | null {
   const castList = interruptReadySinceMsFromCasts(unit, spellId, atMs);
   if (castList === null || !combat) return castList;
-  const m = unitCooldownExactAt(
+  const m = interruptModelAt(
     unit,
     combat,
     spellId,

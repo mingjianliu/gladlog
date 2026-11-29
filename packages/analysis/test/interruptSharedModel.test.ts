@@ -142,51 +142,41 @@ describe("the model can only add time left (codex 85-tk-L10-T366-1)", () => {
   });
 });
 
-describe("a pet interrupt's pet rows are the owner's presses (T366)", () => {
+describe("a pet interrupt keeps the cast-list reading (T366: codex -1 #1, -1b #1, -1c #1)", () => {
   const SPELL_LOCK = "19647";
   const COMMAND_DEMON = "119910";
+  const GRIMOIRE_SPELL_LOCK = "132409";
   const warlock = () =>
     makeUnit("W", {
       class: CombatUnitClass.Warlock,
       spec: CombatUnitSpec.Warlock_Affliction,
-      // the warlock commands one Spell Lock (84.353 s); the felhunter casts
-      // it then and twice on its own
-      spellCastEvents: [row(COMMAND_DEMON, 84.353, "W")] as never,
-      petSpellCastEvents: [
-        row(SPELL_LOCK, 46.275, "Pet-1"),
-        row(SPELL_LOCK, 84.4, "Pet-1"),
-        row(SPELL_LOCK, 135.323, "Pet-1"),
+      // a command whose pet row is missing (be070452 r0), Grimoire of
+      // Sacrifice's own Spell Lock (be070452 r2), the pet's own casts
+      spellCastEvents: [
+        row(COMMAND_DEMON, 30, "W"),
+        row(GRIMOIRE_SPELL_LOCK, 108.298, "W"),
       ] as never,
-    });
-  it("one press per Spell Lock, the commanded one once, dated at the pet's row (codex 85-tk-L10-T366-1 #1)", () => {
-    const u = warlock();
-    expect(
-      unitCooldownEntry(u, combatOf(u), SPELL_LOCK)!.casts.map(
-        (c) => c.timeSeconds,
-      ),
-    ).toEqual([46.275, 84.4, 135.323]);
-  });
-  it("the owner's own Spell Lock (Grimoire of Sacrifice 132409) is not the pet's press (codex 85-tk-L10-T366-1b #1)", () => {
-    const u = makeUnit("W", {
-      class: CombatUnitClass.Warlock,
-      spec: CombatUnitSpec.Warlock_Affliction,
-      spellCastEvents: [row("132409", 108.298, "W")] as never,
       petSpellCastEvents: [
-        row(SPELL_LOCK, 46.275, "Pet-1"),
+        row(SPELL_LOCK, 9.111, "Pet-1"),
         row(SPELL_LOCK, 110.428, "Pet-2"),
       ] as never,
     });
-    expect(
-      unitCooldownEntry(u, combatOf(u), SPELL_LOCK)!.casts.map(
-        (c) => c.timeSeconds,
-      ),
-    ).toEqual([46.275, 110.428]);
-  });
-  it("the pet's own Spell Lock spends the owner's cooldown in the model", () => {
+  it("remaining, ready-since and the return equal the cast-list reading at every instant", () => {
     const u = warlock();
     const c = combatOf(u);
-    expect(
-      interruptCooldownRemainingMs(u, SPELL_LOCK, T0 + 50_000, { combat: c }),
-    ).toBeGreaterThan(0);
+    for (const s of [5, 9.5, 20, 31, 40, 54, 109, 110.426, 111, 120, 140]) {
+      const ms = T0 + s * 1000;
+      for (const id of [SPELL_LOCK, COMMAND_DEMON, GRIMOIRE_SPELL_LOCK]) {
+        expect(
+          interruptCooldownRemainingMs(u, id, ms, { combat: c }),
+        ).toBe(interruptCooldownRemainingMs(u, id, ms));
+        expect(interruptReadySinceMs(u, id, ms, c)).toBe(
+          interruptReadySinceMs(u, id, ms),
+        );
+      }
+    }
+    expect(interruptBackAtMs(u, SPELL_LOCK, T0 + 110_430, 24, c)).toBe(
+      interruptBackAtMs(u, SPELL_LOCK, T0 + 110_430, 24),
+    );
   });
 });

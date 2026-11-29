@@ -148,10 +148,7 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
-import {
-  interruptPressCooldownSeconds,
-  PET_INTERRUPT_SPELL_IDS,
-} from "./enemyInterrupts";
+import { interruptPressCooldownSeconds } from "./enemyInterrupts";
 import { hiddenPressMs, isPressVariantOf } from "./hiddenPress";
 import {
   incomingPressureEvents,
@@ -7546,23 +7543,7 @@ function buildCooldownEntry(
   // A shift back into Tree of Life form while its buff runs logs a cast of
   // the cooldown's id and is no press (`isFormReshiftCast`; F15 C6 gave
   // 33891 a roster row, so the ledger reads its casts now).
-  // A pet interrupt's press is the pet's row as often as the owner's
-  // (Spell Lock: the felhunter casts 19647 itself, the warlock's Command
-  // Demon logs 119910) — the cooldown is one, the owner's (GH #159 family 3,
-  // pipeline T366: 4d147ebf r0, five Spell Locks, the model held the two
-  // Command Demon presses only)
-  const petRows = PET_INTERRUPT_SPELL_IDS.has(spell.spellId)
-    ? (unit.petSpellCastEvents ?? [])
-        .filter((e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
-        .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp)
-    : [];
-  // …and when the pet casts it, its rows ARE the presses: the owner's
-  // same-named rows are its command, logged before the pet's (codex
-  // 85-tk-L10-T366-1 #1: 3b523b6b r0, Command Demon 57.160 s, the
-  // felhunter's Spell Lock 57.641 s), or a spell of its own on its own
-  // cooldown (-1b #1: be070452 r2, Grimoire of Sacrifice's Spell Lock 132409
-  // at 108.298 s, the resummoned felhunter's 19647 interrupting at 110.428 s)
-  const castEvents = (petRows.length ? petRows : unit.spellCastEvents).filter(
+  const castEvents = unit.spellCastEvents.filter(
     (e) =>
       isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
       !isFormReshiftCast(unit, e),
