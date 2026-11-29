@@ -13,10 +13,25 @@
  * (Judgment, Raging Blow, Blade of Justice).
  *
  * Spec passives are read off `talentEffectInventoryGenerated.json` — legs
- * (a)+(b) of the Game-Behaviour Rule: the DB2 SpellEffect row (aura 416,
- * basePoints > 0: a 0 rate scales nothing — 137041 / 356810 carry 0) and the
- * targets its class mask or SpellLabel resolves to, restricted to the specs
- * the row's source reaches through the inventory's `spec` edges.
+ * (a)+(b) of the Game-Behaviour Rule: the DB2 SpellEffect row (aura 416) and
+ * the targets its class mask or SpellLabel resolves to, restricted to the
+ * specs the row's source reaches through the inventory's `spec` edges.
+ *
+ * Aura 416 is a flag too (pipeline T363, codex 85-claude-b-T363-1 #1;
+ * SimulationCraft sets it to 1 whatever the row carries). T111 kept only
+ * rows with basePoints > 0, and the rows carrying 0 do scale. Corpus
+ * (`cooldownRecastScan` at c7c07f9e0), presses the unhasted model calls
+ * impossible, 605 | 1215: Fists of Fury (Windwalker, Monk 137022 row
+ * 179705) 268 of 782 | 229 of 785; Lava Lash (Enhancement) 114 of 380 |
+ * 63 of 265; Blizzard (Frost) 18 of 289 | 18 of 153.
+ *
+ * A spell the spec's own passives take the whole cooldown off is no
+ * haste-scaled cooldown for that spec (codex 85-claude-b-T363-1 #2). An
+ * example is Protection's Improved Execute 397708 (row 1040254, aura 108
+ * misc0 11, -100 %) on Execute, which the Warrior class passive's mask
+ * covers. The test runs on spec-edge rows of aura 107 / 108 on the cooldown
+ * (misc0 11): a percent sum of -100 % or less, or a flat sum at least the
+ * spell's DB2 recovery (spells with charges only by percent).
  *
  * Pipeline T363 (GH #219 step 2): two more sources, read from DB2 at the
  * inventory's own build (no hand list either way).
@@ -68,6 +83,11 @@ const AURA_COOLDOWN_BY_HASTE = 416;
  * category, whatever the row's basePoints (pipeline T267) */
 const AURA_CHARGE_RECOVERY_BY_HASTE = 457;
 
+/** SPELL_AURA_ADD_FLAT_MODIFIER / SPELL_AURA_ADD_PCT_MODIFIER, and the
+ * modifier's misc0 SPELLMOD_COOLDOWN */
+const AURA_FLAT_MODIFIER = 107;
+const AURA_PCT_MODIFIER = 108;
+const SPELLMOD_COOLDOWN = 11;
 /** SkillLineAbility.AcquireMethod: learned with the skill line itself */
 const ACQUIRE_ON_SKILL_LEARN = "2";
 
@@ -203,20 +223,61 @@ for (const [spellId, r] of lastOption) {
   spellsOfFamily.set(fam, l);
 }
 
+// cooldowns a spec's own passives take away whole (codex 85-claude-b-T363-1
+// #2): per `spec:spell`, the summed percent and flat (ms) cooldown modifiers
+const recoveryMs = new Map<string, number>();
+for (const r of cooldownRows) {
+  const ms = Math.max(toInt(r.RecoveryTime), toInt(r.CategoryRecoveryTime));
+  if (ms > 0) recoveryMs.set(r.SpellID!, ms);
+}
+const chargeSpells = new Set<string>();
+for (const r of categoryRows)
+  if (toInt(r.ChargeCategory) > 0) chargeSpells.add(r.SpellID!);
+const pctCut = new Map<string, number>();
+const flatCut = new Map<string, number>();
+for (const r of inv.rows) {
+  if (r.misc0 !== SPELLMOD_COOLDOWN || r.basePoints >= 0) continue;
+  const into =
+    r.aura === AURA_PCT_MODIFIER
+      ? pctCut
+      : r.aura === AURA_FLAT_MODIFIER
+        ? flatCut
+        : undefined;
+  const specs = specsOf.get(r.spellId);
+  if (!into || !specs) continue;
+  for (const spec of specs)
+    for (const t of r.targets) {
+      const k = `${spec}:${t.spellId}`;
+      into.set(k, (into.get(k) ?? 0) + r.basePoints);
+    }
+}
+const cooldownRemoved = (spec: number, spellId: string): boolean => {
+  const k = `${spec}:${spellId}`;
+  if ((pctCut.get(k) ?? 0) <= -100) return true;
+  const ms = recoveryMs.get(spellId);
+  return (
+    !chargeSpells.has(spellId) &&
+    ms !== undefined &&
+    ms + (flatCut.get(k) ?? 0) <= 0
+  );
+};
+
 const bySpec = new Map<number, Set<string>>();
 const rows: string[] = [];
 const unresolved = new Set<string>();
+const removed = new Set<string>();
 const addTargets = (specs: Iterable<number>, targets: readonly string[]) => {
   for (const spec of specs) {
     const set = bySpec.get(spec) ?? new Set<string>();
-    for (const t of targets) set.add(t);
+    for (const t of targets)
+      if (cooldownRemoved(spec, t)) removed.add(`${spec}:${t}`);
+      else set.add(t);
     bySpec.set(spec, set);
   }
 };
 for (const r of inv.rows) {
   let targets: string[];
   if (r.aura === AURA_COOLDOWN_BY_HASTE) {
-    if (r.basePoints <= 0) continue;
     targets = r.targets.map((t) => t.spellId);
   } else if (r.aura === AURA_CHARGE_RECOVERY_BY_HASTE) {
     targets = [...(categorySpells.get(r.misc0) ?? [])];
@@ -239,7 +300,6 @@ for (const r of effectRows) {
   const aura = toInt(r.EffectAura);
   let targets: string[];
   if (aura === AURA_COOLDOWN_BY_HASTE) {
-    if (Number(r.EffectBasePointsF) <= 0) continue;
     const masks = [0, 1, 2, 3].map((i) =>
       toInt(r[`EffectSpellClassMask_${i}`]),
     );
@@ -265,10 +325,11 @@ const out = {
   meta: {
     producer: "packages/eval/scripts/hasteScaledCooldownGen.ts",
     build: inv._meta.build,
-    rule: "aura 416 rows with basePoints > 0 (targets by class mask / SpellLabel) and aura 457 rows (the spells of the charge category in misc0, DB2 SpellCategories), on spec passives (talentEffectInventory spec edges: that spec) and on class passives (SkillLineAbility AcquireMethod 2 on a one-class skill line: every spec of the class; a 416 mask target needs a cooldown or charges)",
+    rule: "aura 416 rows (targets by class mask / SpellLabel) and aura 457 rows (the spells of the charge category in misc0, DB2 SpellCategories), whatever their basePoints, on spec passives (talentEffectInventory spec edges: that spec) and on class passives (SkillLineAbility AcquireMethod 2 on a one-class skill line: every spec of the class; a 416 mask target needs a cooldown or charges); minus a spell the spec's own passives take the whole cooldown off (aura 107 / 108 misc0 11: -100 % or a flat cut at least its recovery)",
     rows: rows.sort(),
     classPassiveRows: classRows.sort(),
     unresolvedChargeCategories: [...unresolved].sort(),
+    cooldownRemovedBySpec: [...removed].sort(),
   },
   bySpec: Object.fromEntries(
     [...bySpec]

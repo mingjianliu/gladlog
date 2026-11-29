@@ -109,6 +109,29 @@ describe("T363 — haste-scaled cooldowns on class passives (GH #219)", () => {
       true,
     );
   });
+  it("an aura 416 row with basePoints 0 scales too: Fists of Fury for Windwalker (Monk class passive row 179705)", () => {
+    const { meta } = raw as { meta: { classPassiveRows: string[] } };
+    expect(meta.classPassiveRows).toContain("179705(137022)");
+    expect(
+      isHasteScaledCooldown("113656", CombatUnitSpec.Monk_Windwalker),
+    ).toBe(true);
+    expect(
+      isHasteScaledCooldown("60103", CombatUnitSpec.Shaman_Enhancement),
+    ).toBe(true);
+  });
+  it("a cooldown the spec's own passive takes away whole is no haste-scaled cooldown: Execute for Protection (Improved Execute 397708, -100 %)", () => {
+    const { meta } = raw as { meta: { cooldownRemovedBySpec: string[] } };
+    expect(meta.cooldownRemovedBySpec).toContain(
+      `${CombatUnitSpec.Warrior_Protection}:163201`,
+    );
+    expect(
+      isHasteScaledCooldown("163201", CombatUnitSpec.Warrior_Protection),
+    ).toBe(false);
+    // Fury's Execute keeps its haste-scaled cooldown
+    expect(isHasteScaledCooldown("5308", CombatUnitSpec.Warrior_Fury)).toBe(
+      true,
+    );
+  });
   it("a hunter pet's skill line is no class's: Hunter Pet 34902 is not a source", () => {
     const { meta } = raw as { meta: { classPassiveRows: string[] } };
     expect(meta.classPassiveRows.some((r) => r.endsWith("(34902)"))).toBe(
