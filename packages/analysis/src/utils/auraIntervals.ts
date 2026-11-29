@@ -100,6 +100,10 @@ export interface IAuraInterval {
    * due to run (`auraSurelyUpEndMs`) reads it here instead of re-walking
    * the rows (pipeline T341, codex 80-WSL-BW57-9 #4). */
   anchorsS?: number[];
+  /** With `inferredEnd`: the run's last falling stack (APPLIED_DOSE's
+   * opposite, SPELL_AURA_REMOVED_DOSE) while it was open — the aura up at
+   * that row, no fresh length (pipeline T341, codex 85-tk-L2-T341-1 #6) */
+  doseLostS?: number;
   /** With `inferredStart`: the run's first row the log shows — the REFRESH
    * that opened it, or the lone close. `fromS` backs it up by the official
    * length, a guess; a reader asserting the aura up from the log reads it
@@ -384,6 +388,8 @@ export function buildAuraIntervalsUncached(
     lastSeenS: number;
     /** every `lastSeenS` in turn (`anchorsS`) */
     anchorsS: number[];
+    /** its last falling stack (`doseLostS`) */
+    doseLostS?: number;
     inferredStart: boolean;
     /** with `inferredStart`: the row that opened it (`seenFromS`) */
     seenFromS?: number;
@@ -630,6 +636,9 @@ export function buildAuraIntervalsUncached(
           inferredEnd: true,
           capFromS: existing.lastSeenS,
           anchorsS: existing.anchorsS,
+          ...(existing.doseLostS === undefined
+            ? {}
+            : { doseLostS: existing.doseLostS }),
           ...(tickedTo === undefined ? {} : { capToS: capS }),
         });
         open.set(key, {
@@ -689,6 +698,10 @@ export function buildAuraIntervalsUncached(
           srcUnitId: a.srcUnitId,
         });
       }
+    } else if (ev === LogEvent.SPELL_AURA_REMOVED_DOSE) {
+      // a falling stack moves no anchor; it is the aura up at its row
+      const existing = open.get(key);
+      if (existing) existing.doseLostS = rel(a.timestamp);
     } else if (CLOSE_EVENTS.has(ev)) {
       // Closing: exact key first, then fall back to any source of the same
       // spell (a REMOVED's src is often inconsistent with / missing from the
@@ -782,6 +795,7 @@ export function buildAuraIntervalsUncached(
       inferredEnd: true,
       capFromS: o.lastSeenS,
       anchorsS: o.anchorsS,
+      ...(o.doseLostS === undefined ? {} : { doseLostS: o.doseLostS }),
       ...(tickedTo === undefined ? {} : { capToS: capS }),
     });
   }
@@ -981,6 +995,8 @@ export function joinReappliedIntervals(
       if (iv.anchorsS !== undefined)
         prev.anchorsS = [...(prev.anchorsS ?? []), ...iv.anchorsS];
       else delete prev.anchorsS;
+      if (iv.doseLostS !== undefined) prev.doseLostS = iv.doseLostS;
+      else delete prev.doseLostS;
       // the joined interval ends at the later one's closing row (codex
       // 20-F24-15 #3: fact9 D2's same-ms rows were lost on this path)
       if (iv.toRow) prev.toRow = iv.toRow;
@@ -1071,6 +1087,8 @@ function endKarmaAtItsShield(out: IAuraInterval[]): void {
     else delete iv.capToS;
     if (shield.anchorsS !== undefined) iv.anchorsS = shield.anchorsS;
     else delete iv.anchorsS;
+    if (shield.doseLostS !== undefined) iv.doseLostS = shield.doseLostS;
+    else delete iv.doseLostS;
     if (shield.toRow) iv.toRow = shield.toRow;
     else delete iv.toRow;
   }

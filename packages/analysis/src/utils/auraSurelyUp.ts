@@ -214,6 +214,9 @@ export interface IAuraRunCap {
   /** with the source's ticks carrying the run past its cap (pipeline T193,
    * `capToS` set): where the builder ended it */
   carriedToMs?: number;
+  /** the run's last falling stack (`IAuraInterval.doseLostS`): the aura up
+   * at that row, no fresh length */
+  doseLostMs?: number;
 }
 
 /**
@@ -229,6 +232,7 @@ export function auraRunCapOf(
     inferredEnd: boolean;
     anchorsS?: readonly number[];
     capToS?: number;
+    doseLostS?: number;
   },
   startTime: number,
   caster: Parameters<typeof officialDurationS>[1],
@@ -246,6 +250,9 @@ export function auraRunCapOf(
     ...(iv.capToS === undefined
       ? {}
       : { carriedToMs: Math.round(startTime + iv.toS * 1000) }),
+    ...(iv.doseLostS === undefined
+      ? {}
+      : { doseLostMs: Math.round(startTime + iv.doseLostS * 1000) }),
   };
 }
 
@@ -303,8 +310,10 @@ export function auraRunCapAt(
  * a52e5d1d r1's Ignite, refreshed to 185.3 s, its 9 s due off at 194.3 s,
  * read up to the round's end off its own routine refreshes). A falling
  * stack is no anchor: it renews nothing (Reaper's Mark stacked at 12 s, a
- * stack lost at 26 s, had read up to 38 s). The end the source's ticks
- * carried the run to (`run.carriedToMs`) is evidence as well. Then:
+ * stack lost at 26 s, had read up to 38 s) — it is the aura up at its row
+ * (`run.doseLostMs`). The end the source's ticks carried the run to
+ * (`run.carriedToMs`) is evidence as well, outside the next press's lead.
+ * Then:
  * - the caster's own damage / heal rows under the aura's or the press's
  *   English name, past the deadline, before
  *   `nextPressMs − AURA_SURELY_UP_NEXT_PRESS_LEAD_MS` (codex
@@ -382,20 +391,26 @@ export function auraSurelyUpEndMs(
       deadlines.push([a.atMs, deadline]);
     }
   }
-  const carried = opts.run?.carriedToMs;
-  if (carried !== undefined && inLife(carried)) {
-    if (carried > lastRunMs) lastRunMs = carried;
-    if (carried > deadlineAt(carried) + AURA_SURELY_UP_PAST_MS) surely = true;
+  const rowsUntilMs = Math.min(
+    untilMs + 1,
+    nextPressMs - AURA_SURELY_UP_NEXT_PRESS_LEAD_MS,
+  );
+  // the end the source's ticks carried the run to is a tick row: inside the
+  // next press's lead it can be that press's own (codex 85-tk-L2-T341-1 #4);
+  // a falling stack is a row of the aura itself, read like an anchor (#6)
+  for (const [t, lead] of [
+    [opts.run?.carriedToMs, true],
+    [opts.run?.doseLostMs, false],
+  ] as const) {
+    if (t === undefined || !inLife(t) || (lead && t >= rowsUntilMs)) continue;
+    if (t > lastRunMs) lastRunMs = t;
+    if (t > deadlineAt(t) + AURA_SURELY_UP_PAST_MS) surely = true;
   }
   const names = new Set([
     getEnglishSpellName(auraId, ""),
     getEnglishSpellName(castSpellId, ""),
   ]);
   names.delete("");
-  const rowsUntilMs = Math.min(
-    untilMs + 1,
-    nextPressMs - AURA_SURELY_UP_NEXT_PRESS_LEAD_MS,
-  );
   // the caster's own rows of it: each is the aura up at its instant
   let lastRowMs = -Infinity;
   for (const r of [...(caster.damageOut ?? []), ...(caster.healOut ?? [])]) {

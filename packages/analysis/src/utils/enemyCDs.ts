@@ -1214,19 +1214,28 @@ function observedEffectEndOn(
   // Recklessness pressed 102.84, refreshed 139.975 by the next press, capped
   // 24 s after it — the press read the official 126.8).
   const nextSameMs = combat.startTime + nextSameCastS * 1000;
-  // Pipeline T341: the run is the interval builder's — the chain's last,
-  // unclosed one (`run`), its anchor and cap (`auraRunCapOf`) — and the
-  // reading never runs past the builder's next run of the aura on the
-  // holder (`nextRunS`).
+  // Pipeline T341: the run is the interval builder's — the one holding the
+  // press's own application (`runs`: the builder's runs of the chain's aura
+  // on the holder), its anchors and caps (`auraRunCapOf`); the next run is
+  // the next press as far as the evidence goes (codex 85-tk-L2-T341-1 #3:
+  // a later run's opening row proved nothing of this one; #5: a hit of the
+  // new run in its own millisecond read as this one up).
   const surelyUpEndS = (b: {
     end: number;
     destId: string;
     lastFromS: number;
     auraId: string;
-    run: IAuraInterval;
-    nextRunS: number;
+    runs: readonly IAuraInterval[];
   }): number | undefined => {
     const appliedS = pressAppliedS(b);
+    let run: IAuraInterval | undefined;
+    for (const iv of b.runs) if (iv.fromS <= appliedS + 0.001) run = iv;
+    const nextRunS =
+      run === undefined
+        ? Infinity
+        : b.runs
+            .filter((o) => o.fromS > run.fromS)
+            .reduce((m, o) => Math.min(m, o.fromS), Infinity);
     const ownFull = buffDurationOfApplication(
       b.auraId,
       caster,
@@ -1250,17 +1259,17 @@ function observedEffectEndOn(
     const capMs = life.capMs;
     const holder = combat.units?.[b.destId] as ICombatUnit | undefined;
     if (!holder) return undefined;
-    const nextPressMs = Math.min(nextSameMs, life.nextPressMs);
+    const nextPressMs = Math.min(
+      nextSameMs,
+      life.nextPressMs,
+      combat.startTime + nextRunS * 1000,
+    );
     // …and never past its holder's death, from the life's start (1b #4,
     // 1c #4)
     const untilMs = auraSurelyUpUntilMs(
       holder,
       combat.startTime + appliedS * 1000,
-      Math.min(
-        roundEndMs(combat),
-        nextPressMs,
-        combat.startTime + b.nextRunS * 1000,
-      ),
+      Math.min(roundEndMs(combat), nextPressMs),
     );
     const otherAuraIds = new Set(ids);
     otherAuraIds.delete(b.auraId);
@@ -1275,7 +1284,10 @@ function observedEffectEndOn(
             capMs,
             untilMs,
             {
-              run: auraRunCapOf(b.run, combat.startTime, caster),
+              run:
+                run === undefined
+                  ? undefined
+                  : auraRunCapOf(run, combat.startTime, caster),
               nextPressMs,
               otherAuraIds,
               lifeStartMs: combat.startTime + appliedS * 1000,
@@ -1377,10 +1389,6 @@ function observedEffectEndOn(
         last = iv;
       }
     }
-    /** the builder's next run of the chain's aura after its last one */
-    const nextRunS = ivs
-      .filter((o) => o.spellId === last.spellId && o.fromS > last.fromS)
-      .reduce((m, o) => Math.min(m, o.fromS), Infinity);
     const surelyUp = observed
       ? undefined
       : surelyUpEndS({
@@ -1388,8 +1396,7 @@ function observedEffectEndOn(
           destId: dest,
           lastFromS,
           auraId: ivs[first]!.spellId,
-          run: last,
-          nextRunS,
+          runs: ivs.filter((o) => o.spellId === ivs[first]!.spellId),
         });
     if (surelyUp !== undefined) {
       chainEnd = surelyUp;

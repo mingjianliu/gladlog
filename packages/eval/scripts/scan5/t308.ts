@@ -50,6 +50,10 @@ import { APPLIED, ev, type IRoundCtx, REFRESH, REMOVED, tsOf } from "./ctx";
 
 export const CHECKS = ["burstAuraPastSpan"] as const;
 
+/** a stack gained: the builder opens a run on it (`OPEN_EVENTS`) — the
+ * producer's copy can start there (codex 85-tk-L2-T341-1 #7) */
+const DOSE = LogEvent.SPELL_AURA_APPLIED_DOSE as string;
+
 const KINDS = ["surely up", "lost: re-applied", "can't tell"] as const;
 
 /** aura id → closed lives (s); spell name → official span (s) seen */
@@ -151,7 +155,9 @@ export function run(ctx: IRoundCtx): void {
         if (oldest === owner.id) keep.push(r);
         continue;
       }
-      if (ev(r) === APPLIED || ev(r) === REFRESH) {
+      // …a run first seen as a stack opens one too, as the builder's does
+      // (codex 85-tk-L2-T341-1 #7)
+      if (ev(r) === APPLIED || ev(r) === REFRESH || ev(r) === DOSE) {
         if (!runs.has(src)) runs.set(src, true);
       } else if (ev(r) === REMOVED) runs.delete(src);
       if (src === owner.id) keep.push(r);
@@ -194,7 +200,7 @@ export function run(ctx: IRoundCtx): void {
       ? own.find(
           (r) =>
             r.spellId === copy.auraId &&
-            (ev(r) === APPLIED || ev(r) === REFRESH) &&
+            (ev(r) === APPLIED || ev(r) === REFRESH || ev(r) === DOSE) &&
             Math.abs(tsOf(r) - (ctx.start + copy.appliedS * 1000)) <= 1,
         )
       : own.find(
@@ -202,7 +208,7 @@ export function run(ctx: IRoundCtx): void {
             (r.spellId === s.spellId ||
               getEnglishSpellName(r.spellId, r.spellName ?? "") ===
                 s.spellName) &&
-            (ev(r) === APPLIED || ev(r) === REFRESH) &&
+            (ev(r) === APPLIED || ev(r) === REFRESH || ev(r) === DOSE) &&
             Math.abs(tsOf(r) - castMs) <= 1000,
         );
     if (!app) continue;

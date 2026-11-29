@@ -9804,6 +9804,11 @@ interface IOffensiveRunsEntry {
   unitId: string;
   spec: unknown;
   n: number;
+  /** the builder's own cache inputs (`buildAuraIntervals`): the casters'
+   * cast rows, the holder's damage and miss rows (codex 85-tk-L2-T341-1 #8) */
+  castsFp: number;
+  dmgLen: number;
+  missLen: number;
   startTime: number;
   endTime: number;
   units: unknown;
@@ -9824,11 +9829,19 @@ function offensiveRunsOf(
     entries = [];
     OFFENSIVE_RUNS.set(unit.auraEvents, entries);
   }
+  let castsFp = unit.spellCastEvents?.length ?? 0;
+  for (const u of Object.values(units ?? {}))
+    if (u !== unit) castsFp += u.spellCastEvents?.length ?? 0;
+  const dmgLen = unit.damageIn?.length ?? -1;
+  const missLen = unit.missesIn?.length ?? -1;
   const hit = entries.find(
     (e) =>
       e.unitId === unit.id &&
       e.spec === unit.spec &&
       e.n === unit.auraEvents.length &&
+      e.castsFp === castsFp &&
+      e.dmgLen === dmgLen &&
+      e.missLen === missLen &&
       e.startTime === bounds.startTime &&
       e.endTime === bounds.endTime &&
       e.units === units,
@@ -9868,6 +9881,15 @@ function offensiveRunsOf(
     srcId === unit.id ? unit : units?.[srcId ?? ""];
   for (const iv of intervals) {
     if (OFFENSIVE_AURA_EVIDENCE.has(iv.spellId)) continue;
+    // a lone close (no row opened it) is no span: the log shows the aura
+    // only at its end — even clamped onto a round's end it was logged after
+    // (codex 85-tk-L2-T341-1 #9)
+    if (
+      !iv.inferredEnd &&
+      iv.seenFromS !== undefined &&
+      iv.seenFromS >= iv.toS
+    )
+      continue;
     const casterSpec = iv.srcUnitId === unit.id ? unit.spec : undefined;
     const cdId = offensiveCdOfAura(iv.spellId, casterSpec);
     if (cdId === undefined) continue;
@@ -9911,6 +9933,9 @@ function offensiveRunsOf(
     unitId: unit.id,
     spec: unit.spec,
     n: unit.auraEvents.length,
+    castsFp,
+    dmgLen,
+    missLen,
     startTime: bounds.startTime,
     endTime: bounds.endTime,
     units,
@@ -10057,17 +10082,24 @@ export function hasOffensiveSpellActive(
       )
     )
       continue;
-    // a REMOVED the log never wrote: up to the builder's cap — its official
-    // length from its last (re)application, priced by the caster's talents
-    // (codex R6C-12 #2: a Colossus Smash applied at 2:26 with no REMOVED
-    // tagged a Barkskin at 2:52; 20-F19-01 #1 / #2: a 30 s talented
-    // Avenging Wrath, an Ignite refreshed at 173 s) — +1 s; no known length
-    // → up to the next run or the round's end, as the builder runs it
-    if (
-      timestampMs <=
-      run.endMs + (run.cap === undefined ? 0 : OFFENSIVE_RUN_CAP_SLACK_MS)
-    )
-      return true;
+    // a REMOVED the log never wrote: up for its official length (+1 s) from
+    // the run's last (re)application BY the instant — the builder's anchor
+    // then, priced by the caster's talents (codex R6C-12 #2: a Colossus
+    // Smash applied at 2:26 with no REMOVED tagged a Barkskin at 2:52;
+    // 20-F19-01 #1 / #2: a 30 s talented Avenging Wrath, an Ignite refreshed
+    // at 173 s), never off a later press's anchor (codex 85-tk-L2-T341-1 #2:
+    // Combustion at 10 s, refreshed by the next press at 100.1 s, read up at
+    // 70 s). Past the official cap the ticks that carried the run are
+    // evidence, read below with their own bounds (#1, 776c428b r6: Ignite's
+    // ticks past its cap, a miss after the death — the second of slack
+    // belongs on the cap, not on the carried end). No known length → up to
+    // the next run or the round's end, as the builder runs it.
+    if (run.cap !== undefined) {
+      let anchor = run.cap.anchors[0]!;
+      for (const a of run.cap.anchors) if (a.atMs <= timestampMs) anchor = a;
+      if (timestampMs <= anchor.capMs + OFFENSIVE_RUN_CAP_SLACK_MS)
+        return true;
+    } else if (timestampMs <= run.endMs) return true;
     // T308 (user 2026-11-27): …unless the log shows it still up past that
     // length — the burst ledger's and the timeline's own reading
     // (`auraSurelyUpEndMs`): then it ran on to its last evidence row,

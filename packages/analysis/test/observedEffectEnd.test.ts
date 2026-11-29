@@ -609,6 +609,40 @@ describe("T308: a life the log never closes, shown still up past its official en
   });
 });
 
+describe("T341: the ledger reads the run that holds the press's application (codex 85-tk-L2-T341-1 #3 / #5)", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+  // Avatar 20 s pressed at 10 s, no REMOVED, APPLIED again at 35 s
+  const twice = (damage: number[]) => {
+    const { caster, combat } = scene([
+      [LogEvent.SPELL_AURA_APPLIED, 10],
+      [LogEvent.SPELL_AURA_APPLIED, 35],
+    ]);
+    (combat as any).endTime = T0 + 60_000;
+    (caster as any).damageOut = damage.map((sec) => ({
+      srcUnitId: "c1",
+      destUnitId: "e1",
+      spellId: AVATAR,
+      spellName: "Avatar",
+      logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: T0 + sec * 1000 },
+    }));
+    return { caster, combat };
+  };
+  it("the later run's opening row, and a hit in its own millisecond, prove nothing of the first", () => {
+    const none = twice([35]);
+    expect(
+      observedEffectEndSeconds(none.caster, AVATAR, 10, Infinity, none.combat),
+    ).toBeNull();
+  });
+  it("a hit of the first run before the second opened is evidence, to that hit", () => {
+    const one = twice([33]);
+    expect(
+      observedEffectEndSeconds(one.caster, AVATAR, 10, Infinity, one.combat),
+    ).toBe(33);
+  });
+});
+
 describe("T308: what is and is not evidence (codex 85-tk-L5-T308-1)", () => {
   beforeAll(async () => {
     await ensureAnalysisData();

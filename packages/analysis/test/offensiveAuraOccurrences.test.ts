@@ -1377,6 +1377,50 @@ describe("T193 × T308 (codex 80-WSL-BW57-7 #2): a run re-stated past its length
       }),
     ).toBe(s(21));
   });
+
+  it("T341 (codex 85-tk-L2-T341-1 #1, 776c428b r6 shape): the second of slack sits on the cap, not on the tick-carried end; the ticks are read to the holder's death", () => {
+    // one life: applied 10 s, ticking past its cap to 21.2 s, the holder
+    // dead at 20.5 s
+    const late = [12, 14, 16, 18, 20, 21.2].map((t, i) => tick(t, 10 + i));
+    const caster = makeUnit("d", {
+      name: "Feral",
+      spec: CombatUnitSpec.Druid_Feral,
+      spellCastEvents: [makeSpellCastEvent("274837", s(10), "d", "t", "t")],
+    });
+    (caster as any).damageOut = late;
+    const dying = makeUnit("t", { name: "Target" });
+    (dying as any).auraEvents = [rows[0]];
+    (dying as any).damageIn = late;
+    (dying as any).deathRecords = [{ timestamp: s(20.5) }];
+    const combat = {
+      startTime: START,
+      endTime: s(60),
+      units: { d: caster, t: dying },
+    };
+    const ask = (sec: number) =>
+      hasOffensiveSpellActive(dying, s(sec), new Set(["d"]), undefined, combat);
+    // the 20 s tick, past the cap, is evidence; the 21.2 s one is past the
+    // death — no second of slack on top of it
+    expect(ask(19.5)).toBe(true);
+    expect(ask(20.4)).toBe(false);
+  });
+
+  it("T341 (#4): a tick-carried end inside the next press's lead is that press's", () => {
+    const run = {
+      anchors: [{ atMs: s(10), capMs: s(16) }],
+      carriedToMs: s(39.9),
+    };
+    // a caster with no rows of its own: the carried end is the only evidence
+    const bare = { id: "d", damageOut: [], healOut: [] } as never;
+    const read = (carriedToMs: number) =>
+      auraSurelyUpEndMs(bare, target, BLEED, "274837", s(16), s(40), {
+        run: { ...run, carriedToMs },
+        nextPressMs: s(40),
+        lifeStartMs: s(10),
+      });
+    expect(read(s(39.9))).toBeUndefined();
+    expect(read(s(39))).toBe(s(39));
+  });
 });
 
 describe("B267 (codex 80-WSL-BW57-8 #2): a stack moves the anchor a re-statement is read against", () => {
@@ -1449,13 +1493,14 @@ describe("B267 (codex 80-WSL-BW57-8 #2): a stack moves the anchor a re-statement
       { atMs: s(10), capMs: s(10 + d) },
       { atMs: s(12), capMs: s(12 + d) },
     ]);
-    // the evidence reader: nothing past the run's cap (was 26 + d)
+    // the evidence reader: the falling stack is the mark up at 26 s — to
+    // there, no fresh length past it (was 26 + d; codex 85-tk-L2-T341-1 #6)
     expect(
       auraSurelyUpEndMs(dk, p, MARK, "439843", s(10 + d), s(60), {
         run,
         lifeStartMs: s(10),
       }),
-    ).toBeUndefined();
+    ).toBe(s(26));
     // the active reader: up to the cap (+1 s), not on to 26 + d
     const combat = { ...COMBAT, units: { p, dk } };
     expect(
@@ -1469,6 +1514,42 @@ describe("B267 (codex 80-WSL-BW57-8 #2): a stack moves the anchor a re-statement
     ).toBe(true);
     expect(
       hasOffensiveSpellActive(p, s(30), new Set(["dk"]), undefined, combat),
+    ).toBe(false);
+    // …but the falling stack is the mark up at its own row (codex
+    // 85-tk-L2-T341-1 #6)
+    expect(
+      hasOffensiveSpellActive(p, s(26), new Set(["dk"]), undefined, combat),
+    ).toBe(true);
+  });
+
+  it("T341 (codex 85-tk-L2-T341-1 #2): a later press's refresh is no anchor for an instant before it", () => {
+    // pressed again at 60 s, its REFRESH logged at 60.1 s
+    const rows = [
+      row(LogEvent.SPELL_AURA_APPLIED, 10),
+      row(LogEvent.SPELL_AURA_REFRESH, 60.1),
+    ];
+    const p = pal(rows);
+    const dk2 = makeUnit("dk", {
+      name: "DK",
+      spec: CombatUnitSpec.DeathKnight_Unholy,
+      spellCastEvents: [
+        makeSpellCastEvent("439843", s(10), "p", "Pal", "dk", "DK"),
+        makeSpellCastEvent("439843", s(60), "p", "Pal", "dk", "DK"),
+      ],
+    });
+    const combat = { ...COMBAT, units: { p, dk: dk2 } };
+    const ask = (sec: number) =>
+      hasOffensiveSpellActive(p, s(sec), new Set(["dk"]), undefined, combat);
+    expect(ask(10 + d)).toBe(true);
+    expect(ask(40)).toBe(false);
+    expect(ask(61)).toBe(true);
+  });
+
+  it("T341 (codex 85-tk-L2-T341-1 #9): a lone close logged after the round is no span", () => {
+    const p = pal([row(LogEvent.SPELL_AURA_REMOVED, 202)]);
+    const combat = { startTime: START, endTime: s(200), units: { p, dk } };
+    expect(
+      hasOffensiveSpellActive(p, s(200), new Set(["dk"]), undefined, combat),
     ).toBe(false);
   });
 
