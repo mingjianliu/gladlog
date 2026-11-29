@@ -105,6 +105,7 @@ import {
   type IAuraInterval,
   isAuraCloseEvent,
   officialDurationS,
+  SAVE_CAST_AURA_PAIR_S,
   supersededAuraBreaks,
 } from "./auraIntervals";
 import {
@@ -9815,46 +9816,115 @@ export function panicPressVerdicts(
         continue;
 
       // what the press covered with no threat on its recipient (T346)
+      // — the control at the PRESS (a switched Aura Mastery's wall starts
+      // later; codex 85-tk-L6-T346-1 #6)
+      const pressMs = action.timestamp;
+      const pressLine = action.logLine.lineIndex;
       const controlled = [...new Set([unit, ...recipients])].some((u) =>
-        namedCannotCastIntervals(u, enemySources, allUnits).some(
-          (iv) =>
-            !iv.lockout &&
-            !iv.self &&
-            !iv.disarm &&
-            iv.onPetId === undefined &&
-            iv.from < castMs &&
-            // the control a press breaks comes off just before the press's
-            // own cast row (`CAST_ROW_LAG_MAX_MS`, the removal-before-cast
-            // readers' bound): 12 | 2 broken controls ended there
-            iv.to >= castMs - CAST_ROW_LAG_MAX_MS,
-        ),
+        namedCannotCastIntervals(u, enemySources, allUnits).some((iv) => {
+          if (iv.lockout || iv.self || iv.disarm || iv.onPetId !== undefined)
+            return false;
+          const rowsAt = (ms: number, events: readonly LogEvent[]) =>
+            u.auraEvents.filter(
+              (a) =>
+                a.spellId === iv.spellId &&
+                a.timestamp === ms &&
+                events.includes(a.logLine.event as LogEvent),
+            );
+          // on before the press: in the press's own millisecond by row
+          // order, where the log gives one (#4)
+          if (iv.from > pressMs) return false;
+          if (iv.from === pressMs) {
+            const on = rowsAt(pressMs, [LogEvent.SPELL_AURA_APPLIED]);
+            if (
+              pressLine !== undefined &&
+              on.length > 0 &&
+              on.every(
+                (a) =>
+                  a.logLine.lineIndex !== undefined &&
+                  a.logLine.lineIndex > pressLine,
+              )
+            )
+              return false;
+          }
+          if (iv.to >= pressMs) return true;
+          // the control a press breaks comes off just before the press's
+          // own cast row (`CAST_ROW_LAG_MAX_MS`, the removal-before-cast
+          // readers' bound; 12 | 2 broken controls ended there) — a LOGGED
+          // removal: an end the reader inferred gets no such allowance (#4)
+          return (
+            iv.to >= pressMs - CAST_ROW_LAG_MAX_MS &&
+            rowsAt(iv.to, [
+              LogEvent.SPELL_AURA_REMOVED,
+              LogEvent.SPELL_AURA_BROKEN,
+              LogEvent.SPELL_AURA_BROKEN_SPELL,
+            ]).length > 0
+          );
+        }),
       );
+      // the immunity's own run on its recipient: the interval reader's (a
+      // lost removal, a re-application, a rebroadcast are its to read; #2),
+      // paired to the press as an external's aura is (`SAVE_CAST_AURA_PAIR_S`,
+      // this caster's, the nearest; #5). Its boundary milliseconds go by row
+      // order (#3).
       const blocked =
+        round !== undefined &&
         MITIGATION_TABLE[spellId]?.pct === 100 &&
         recipients.some((u) => {
-          const own = u.auraEvents.filter(
-            (a) => a.spellId === spellId && a.srcUnitId === unit.id,
-          );
-          const on = own.find(
+          const run = buildAuraIntervals(u, {
+            startTime: round.startTime,
+            endTime: round.endTime,
+            ...(roundUnits.length
+              ? {
+                  units: (combat as { units?: Record<string, ICombatUnit> })
+                    .units,
+                }
+              : {}),
+          })
+            .filter(
+              (iv) =>
+                iv.spellId === spellId &&
+                (iv.srcUnitId === undefined || iv.srcUnitId === unit.id) &&
+                Math.abs(round.startTime + iv.fromS * 1000 - pressMs) <=
+                  SAVE_CAST_AURA_PAIR_S * 1000,
+            )
+            .sort(
+              (x, y) =>
+                Math.abs(round.startTime + x.fromS * 1000 - pressMs) -
+                Math.abs(round.startTime + y.fromS * 1000 - pressMs),
+            )[0];
+          if (!run) return false;
+          const fromMs = Math.round(round.startTime + run.fromS * 1000);
+          const toMs = Math.round(round.startTime + run.toS * 1000);
+          const onLine = u.auraEvents.find(
             (a) =>
-              a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-              a.timestamp >= castMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
-              a.timestamp <= castMs + AURA_BEFORE_CAST_ROW_MAX_MS,
-          );
-          if (!on) return false;
-          const off = own.find(
-            (a) =>
-              a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
-              a.timestamp >= on.timestamp,
-          );
-          const untilMs = off?.timestamp ?? combat.endTime ?? Infinity;
-          return (u.missesIn ?? []).some(
-            (m) =>
-              m.timestamp >= on.timestamp &&
-              m.timestamp <= untilMs &&
-              enemySources.has(m.srcUnitId) &&
-              BLOCKED_MISS_TYPES.has(m.missType),
-          );
+              a.spellId === spellId &&
+              a.timestamp === fromMs &&
+              a.logLine.event === LogEvent.SPELL_AURA_APPLIED,
+          )?.logLine.lineIndex;
+          return (u.missesIn ?? []).some((m) => {
+            if (
+              !enemySources.has(m.srcUnitId) ||
+              !BLOCKED_MISS_TYPES.has(m.missType)
+            )
+              return false;
+            const line = m.logLine.lineIndex;
+            const ordered = (ref: number | undefined) =>
+              line !== undefined && ref !== undefined;
+            if (
+              m.timestamp < fromMs ||
+              (m.timestamp === fromMs && ordered(onLine) && line! < onLine!)
+            )
+              return false;
+            const close = run.toRow;
+            if (close)
+              return (
+                m.timestamp < close.ms ||
+                (m.timestamp === close.ms &&
+                  (line === undefined || line < close.lineIndex))
+              );
+            return m.timestamp <= toMs;
+          });
         });
       const cover: PanicPressCover | undefined = controlled
         ? "control"

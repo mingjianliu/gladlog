@@ -192,6 +192,10 @@ function deriveDeathRecapsUncached(
       // change fixes (once the check is silenced, the compiler can no longer
       // see that a nonexistent field is being read).
       startInfo: { zoneId: legacy.startInfo.zoneId },
+      // the round's units: the panic verdict reads an enemy PET's control or
+      // stopped hit, as the key-moment note (handed the whole match) does
+      // (T346, codex 85-tk-L6-T346-1 #1)
+      units: legacy.units,
     };
     const allUnits = Object.values(legacy.units);
     const ccSummaries = players.map((p) => {
@@ -345,8 +349,7 @@ function deriveDeathRecapsUncached(
     // "Unknown") is usually a guardian with a known owner: say whose it is.
     const nameOf = (id: string): string => {
       const u = legacy.units[id] as
-        | { name?: string; ownerId?: string }
-        | undefined;
+        { name?: string; ownerId?: string } | undefined;
       if (!u) return "unknown";
       const name = u.name ?? "";
       const ownerName = u.ownerId ? legacy.units[u.ownerId]?.name : undefined;

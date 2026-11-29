@@ -73,7 +73,12 @@ const ownBuff = (id: string, from: number, to: number) => [
     "BUFF",
   ),
 ];
-const miss = (sec: number, missType: string, srcUnitId = "enemy-1") => ({
+const miss = (
+  sec: number,
+  missType: string,
+  srcUnitId = "enemy-1",
+  lineIndex?: number,
+) => ({
   spellId: "116",
   spellName: "Frostbolt",
   timestamp: at(sec),
@@ -81,8 +86,18 @@ const miss = (sec: number, missType: string, srcUnitId = "enemy-1") => ({
   destUnitId: "player-1",
   missType,
   amount: 0,
-  logLine: { event: LogEvent.SPELL_MISSED, timestamp: at(sec), parameters: [] },
+  logLine: {
+    event: LogEvent.SPELL_MISSED,
+    timestamp: at(sec),
+    parameters: [],
+    ...(lineIndex !== undefined ? { lineIndex } : {}),
+  },
 });
+/** `row` with its place in the log. */
+const lined = <T extends { logLine: any }>(row: T, lineIndex: number): T => {
+  row.logLine.lineIndex = lineIndex;
+  return row;
+};
 const presser = (o: {
   spec?: CombatUnitSpec;
   casts: any[];
@@ -97,69 +112,115 @@ const presser = (o: {
   (u as any).missesIn = o.misses ?? [];
   return u;
 };
-const run = (friends: any[]) => ({
-  panics: detectPanicDefensives(friends, [enemy()], combat),
-  verdicts: panicPressVerdicts(friends, [enemy()], combat),
-});
+/** The detector's own answer: the presses still called a panic press. */
+const panics = (friends: any[], c: any = combat) =>
+  detectPanicDefensives(friends, [enemy()], c);
+const coverOf = (friends: any[]) =>
+  panicPressVerdicts(friends, [enemy()], combat)[0]?.cover;
 
 describe("what a no-threat defensive press was covering (T346)", () => {
   it("nothing: still a panic press", () => {
-    const r = run([presser({ casts: [self(BARKSKIN, 60)] })]);
-    expect(r.panics).toHaveLength(1);
-    expect(r.verdicts[0]!.cover).toBeUndefined();
+    expect(panics([presser({ casts: [self(BARKSKIN, 60)] })])).toHaveLength(1);
   });
 
   it("pressed inside an enemy's stun: no panic press", () => {
-    const r = run([
-      presser({ casts: [self(BARKSKIN, 60)], auras: stun(58, 62) }),
-    ]);
-    expect(r.panics).toHaveLength(0);
-    expect(r.verdicts[0]!.cover).toBe("control");
+    expect(
+      panics([presser({ casts: [self(BARKSKIN, 60)], auras: stun(58, 62) })]),
+    ).toHaveLength(0);
   });
 
   it("the press that ends the stun in its own millisecond: no panic press", () => {
-    const r = run([
-      presser({
-        casts: [self(DIVINE_SHIELD, 60)],
-        auras: [...stun(58, 60), ...ownBuff(DIVINE_SHIELD, 60, 68)],
-      }),
-    ]);
-    expect(r.panics).toHaveLength(0);
-    expect(r.verdicts[0]!.cover).toBe("control");
+    expect(
+      panics([
+        presser({
+          casts: [self(DIVINE_SHIELD, 60)],
+          auras: [...stun(58, 60), ...ownBuff(DIVINE_SHIELD, 60, 68)],
+        }),
+      ]),
+    ).toHaveLength(0);
   });
 
   it("a stun whose removal is logged just before the cast row was broken by the press", () => {
-    const r = run([
-      presser({
-        casts: [self(DIVINE_SHIELD, 60)],
-        auras: [...stun(58, 59.94), ...ownBuff(DIVINE_SHIELD, 59.94, 68)],
-      }),
-    ]);
-    expect(r.verdicts[0]!.cover).toBe("control");
+    expect(
+      panics([
+        presser({
+          casts: [self(DIVINE_SHIELD, 60)],
+          auras: [...stun(58, 59.94), ...ownBuff(DIVINE_SHIELD, 59.94, 68)],
+        }),
+      ]),
+    ).toHaveLength(0);
   });
 
   it("a stun that ended before the press, or began after it, is no cover", () => {
     for (const [from, to] of [
       [50, 59],
       [60.5, 63],
-    ] as const) {
-      const r = run([
-        presser({ casts: [self(BARKSKIN, 60)], auras: stun(from, to) }),
+    ] as const)
+      expect(
+        panics([
+          presser({ casts: [self(BARKSKIN, 60)], auras: stun(from, to) }),
+        ]),
+      ).toHaveLength(1);
+  });
+
+  it("a stun put on in the press's own millisecond counts by row order (codex -1 #4)", () => {
+    const at60 = (stunLine: number, castLine: number) =>
+      panics([
+        presser({
+          casts: [lined(self(BARKSKIN, 60), castLine)],
+          auras: [
+            lined(
+              makeAuraEvent(
+                LogEvent.SPELL_AURA_APPLIED,
+                HAMMER_OF_JUSTICE,
+                at(60),
+                "enemy-1",
+                "player-1",
+              ),
+              stunLine,
+            ),
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_REMOVED,
+              HAMMER_OF_JUSTICE,
+              at(63),
+              "enemy-1",
+              "player-1",
+            ),
+          ],
+        }),
       ]);
-      expect(r.panics).toHaveLength(1);
-    }
+    // the stun's row first: pressed inside it
+    expect(at60(10, 11)).toHaveLength(0);
+    // the press first: the stun came after
+    expect(at60(11, 10)).toHaveLength(1);
+  });
+
+  it("a control with no logged end gets no allowance past its inferred end (codex -1 #4)", () => {
+    const open = [
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        HAMMER_OF_JUSTICE,
+        at(40),
+        "enemy-1",
+        "player-1",
+      ),
+    ];
+    // long after any stun's length: over, with no removal row to say so
+    expect(
+      panics([presser({ casts: [self(BARKSKIN, 60)], auras: open })]),
+    ).toHaveLength(1);
   });
 
   it("an immunity that stopped an enemy ability while up: no panic press", () => {
-    const r = run([
-      presser({
-        casts: [self(DIVINE_SHIELD, 60)],
-        auras: ownBuff(DIVINE_SHIELD, 60, 68),
-        misses: [miss(63, "IMMUNE")],
-      }),
-    ]);
-    expect(r.panics).toHaveLength(0);
-    expect(r.verdicts[0]!.cover).toBe("blocked");
+    expect(
+      panics([
+        presser({
+          casts: [self(DIVINE_SHIELD, 60)],
+          auras: ownBuff(DIVINE_SHIELD, 60, 68),
+          misses: [miss(63, "IMMUNE")],
+        }),
+      ]),
+    ).toHaveLength(0);
   });
 
   it("an IMMUNE row after the immunity ended, from a friend, or of another kind is no cover", () => {
@@ -167,56 +228,162 @@ describe("what a no-threat defensive press was covering (T346)", () => {
       [miss(70, "IMMUNE")],
       [miss(63, "IMMUNE", "player-2")],
       [miss(63, "MISS")],
-    ]) {
-      const r = run([
+    ])
+      expect(
+        panics([
+          presser({
+            casts: [self(DIVINE_SHIELD, 60)],
+            auras: ownBuff(DIVINE_SHIELD, 60, 68),
+            misses,
+          }),
+        ]),
+      ).toHaveLength(1);
+  });
+
+  it("the boundary milliseconds go by row order (codex -1 #3)", () => {
+    const shield = () => {
+      const [on, off] = ownBuff(DIVINE_SHIELD, 60, 68);
+      return [lined(on!, 20), lined(off!, 40)];
+    };
+    const withMiss = (m: any) =>
+      panics([
         presser({
           casts: [self(DIVINE_SHIELD, 60)],
-          auras: ownBuff(DIVINE_SHIELD, 60, 68),
-          misses,
+          auras: shield(),
+          misses: [m],
         }),
       ]);
-      expect(r.panics).toHaveLength(1);
-    }
+    // logged before the shield went up, after it came off: not its doing
+    expect(withMiss(miss(60, "IMMUNE", "enemy-1", 19))).toHaveLength(1);
+    expect(withMiss(miss(68, "IMMUNE", "enemy-1", 41))).toHaveLength(1);
+    // inside those milliseconds, under the shield
+    expect(withMiss(miss(60, "IMMUNE", "enemy-1", 21))).toHaveLength(0);
+    expect(withMiss(miss(68, "IMMUNE", "enemy-1", 39))).toHaveLength(0);
+  });
+
+  it("a later press's immunity does not cover an earlier press whose removal was lost (codex -1 #2)", () => {
+    const [on1] = ownBuff(DIVINE_SHIELD, 10, 18);
+    const left = panics([
+      presser({
+        casts: [self(DIVINE_SHIELD, 10), self(DIVINE_SHIELD, 230)],
+        auras: [on1!, ...ownBuff(DIVINE_SHIELD, 230, 238)],
+        misses: [miss(232, "IMMUNE")],
+      }),
+    ]);
+    expect(left.map((p) => Math.round(p.timeSeconds))).toEqual([10]);
+  });
+
+  it("an external immunity applied a moment after its cast row is the press's own (codex -1 #5)", () => {
+    const BOP = "1022";
+    const paladin = makeUnit("player-2", {
+      spec: CombatUnitSpec.Paladin_Holy,
+      spellCastEvents: [
+        makeSpellCastEvent(BOP, at(60), "player-1", "player-1", "player-2"),
+      ],
+    });
+    const ally = makeUnit("player-1", {
+      spec: CombatUnitSpec.Mage_Frost,
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          BOP,
+          at(60.25),
+          "player-2",
+          "player-1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          BOP,
+          at(70),
+          "player-2",
+          "player-1",
+          "BUFF",
+        ),
+      ],
+    });
+    (ally as any).missesIn = [miss(61, "IMMUNE")];
+    expect(panics([paladin, ally])).toHaveLength(0);
+    (ally as any).missesIn = [];
+    expect(panics([paladin, ally])).toHaveLength(1);
+  });
+
+  it("an enemy pet's stopped hit counts when the round's units are handed in (codex -1 #1)", () => {
+    const pet = makeUnit("pet-1", { ownerId: "enemy-1" });
+    const friends = () => [
+      presser({
+        casts: [self(DIVINE_SHIELD, 60)],
+        auras: ownBuff(DIVINE_SHIELD, 60, 68),
+        misses: [miss(62, "IMMUNE", "pet-1")],
+      }),
+    ];
+    const units = (fs: any[]) =>
+      Object.fromEntries([...fs, enemy(), pet].map((u) => [u.id, u]));
+    const fs = friends();
+    expect(panics(fs, { ...combat, units: units(fs) })).toHaveLength(0);
   });
 
   it("a mitigation wall's IMMUNE row is not its doing: still a panic press", () => {
-    const r = run([
-      presser({
-        spec: CombatUnitSpec.Druid_Balance,
-        casts: [self(BARKSKIN, 60)],
-        auras: ownBuff(BARKSKIN, 60, 68),
-        misses: [miss(63, "IMMUNE")],
-      }),
-    ]);
-    expect(r.panics).toHaveLength(1);
-    expect(r.verdicts[0]!.cover).toBeUndefined();
+    expect(
+      panics([
+        presser({
+          spec: CombatUnitSpec.Druid_Balance,
+          casts: [self(BARKSKIN, 60)],
+          auras: ownBuff(BARKSKIN, 60, 68),
+          misses: [miss(63, "IMMUNE")],
+        }),
+      ]),
+    ).toHaveLength(1);
   });
 
   it("a teammate over its pressure threshold around the press: no panic press", () => {
-    const mate = makeUnit("player-2", {
-      spec: CombatUnitSpec.Mage_Frost,
-      damageIn: [makeDamageEvent(at(59), 500_000, "player-2")],
-    });
-    const r = run([presser({ casts: [self(BARKSKIN, 60)] }), mate]);
-    expect(r.panics).toHaveLength(0);
-    expect(r.verdicts[0]!.cover).toBe("teammate");
-    // …and a teammate hit long before is not
-    const calm = makeUnit("player-2", {
-      spec: CombatUnitSpec.Mage_Frost,
-      damageIn: [makeDamageEvent(at(40), 500_000, "player-2")],
-    });
+    const mate = (sec: number) =>
+      makeUnit("player-2", {
+        spec: CombatUnitSpec.Mage_Frost,
+        damageIn: [makeDamageEvent(at(sec), 500_000, "player-2")],
+      });
     expect(
-      run([presser({ casts: [self(BARKSKIN, 60)] }), calm]).panics,
+      panics([presser({ casts: [self(BARKSKIN, 60)] }), mate(59)]),
+    ).toHaveLength(0);
+    // …and a teammate hit long before is not
+    expect(
+      panics([presser({ casts: [self(BARKSKIN, 60)] }), mate(40)]),
     ).toHaveLength(1);
   });
 
   it("an invisibility is never judged", () => {
-    const r = run([
-      presser({
-        spec: CombatUnitSpec.Mage_Frost,
-        casts: [self(GREATER_INVISIBILITY, 60)],
-      }),
-    ]);
-    expect(r.verdicts).toHaveLength(0);
+    expect(
+      panics([
+        presser({
+          spec: CombatUnitSpec.Mage_Frost,
+          casts: [self(GREATER_INVISIBILITY, 60)],
+        }),
+      ]),
+    ).toHaveLength(0);
+  });
+
+  it("panicPressVerdicts names what each press covered", () => {
+    expect(coverOf([presser({ casts: [self(BARKSKIN, 60)] })])).toBeUndefined();
+    expect(
+      coverOf([presser({ casts: [self(BARKSKIN, 60)], auras: stun(58, 62) })]),
+    ).toBe("control");
+    expect(
+      coverOf([
+        presser({
+          casts: [self(DIVINE_SHIELD, 60)],
+          auras: ownBuff(DIVINE_SHIELD, 60, 68),
+          misses: [miss(63, "IMMUNE")],
+        }),
+      ]),
+    ).toBe("blocked");
+    expect(
+      coverOf([
+        presser({ casts: [self(BARKSKIN, 60)] }),
+        makeUnit("player-2", {
+          spec: CombatUnitSpec.Mage_Frost,
+          damageIn: [makeDamageEvent(at(59), 500_000, "player-2")],
+        }),
+      ]),
+    ).toBe("teammate");
   });
 });
