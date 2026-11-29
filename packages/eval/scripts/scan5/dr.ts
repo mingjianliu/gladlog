@@ -8,7 +8,8 @@
  * = the unit), `auraType` DEBUFF, an id with a DR family in
  * `DR_CATEGORY_MAP` (lookup; `spell:` fallbacks and roots are no family),
  * from EVERY source except a holder-self aura that is not a control
- * (`ccSpellIds`) — a control reflected back onto its caster, a pet's, a
+ * (`isDrHistorySource`, imported: `ccSpellIds` or a silence) — a control
+ * reflected back onto its caster, a pet's, a
  * teammate's while charmed all count (user default 2026-10-28). One
  * application per `spellId|source`: an APPLIED while it is open is the same
  * application (a re-send) unless its source (or its owner) recast it in
@@ -65,7 +66,6 @@
  */
 import { castsOfEffectAura } from "@gladlog/analysis/src/data/castEffectAuras";
 import { ccFullDurationSeconds } from "@gladlog/analysis/src/data/spellEffectData";
-import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { AURA_REBROADCAST_GAP_MS } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { ccLandingStateAt } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
@@ -75,6 +75,7 @@ import {
   DR_CATEGORY_MAP,
   drCategoryOfCast,
   drResetMsAt,
+  isDrHistorySource,
 } from "@gladlog/analysis/src/utils/drAnalysis";
 
 import {
@@ -260,7 +261,10 @@ export function run(ctx: IRoundCtx): void {
       const id = String(a.spellId ?? "");
       const cat = DR_CATEGORY_MAP[id];
       if (!cat || a.auraType !== "DEBUFF") return;
-      if (a.srcUnitId === u.id && !ccSpellIds.has(id)) return;
+      // the product's one DR-history source test (a holder-self control or
+      // silence DEBUFF counts — T364: a Strangulate sent back onto its
+      // caster)
+      if (!isDrHistorySource(u.id, a.srcUnitId, id, a.auraType)) return;
       const key = `${id}|${a.srcUnitId}`;
       const e = ev(a);
       const t = tsOf(a);

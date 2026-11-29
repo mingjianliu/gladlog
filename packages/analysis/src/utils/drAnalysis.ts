@@ -489,8 +489,9 @@ function chainAfterGap(
  * fact6 F20 (D10 D29): is an aura on `holderId` from `srcUnitId` DR history
  * on the holder? Every source counts — an opponent, its pet or summon, a
  * teammate while the holder is charmed, and the holder ITSELF when the aura
- * is a control (`ccSpellIds`: its own control reflected back onto it — the
- * game DRs it like any other); only a holder-self aura that is not a control
+ * is a control (`ccSpellIds`, or a silence — pipeline T364: a Strangulate
+ * sent back onto its Death Knight — its own control reflected back onto it:
+ * the game DRs it like any other); only a holder-self aura that is not a control
  * does not (user default 2026-10-28). A reflected control is a DEBUFF: the
  * holder's own BUFF under a control's id is the caster's side of its own
  * channel, not a control on it (F20 residual: Illidan's Grasp 205630 is a
@@ -507,7 +508,9 @@ export function isDrHistorySource(
   auraType: string | undefined,
 ): boolean {
   return (
-    srcUnitId !== holderId || (ccSpellIds.has(spellId) && auraType === "DEBUFF")
+    srcUnitId !== holderId ||
+    ((ccSpellIds.has(spellId) || DR_CATEGORY_MAP[spellId] === "Silence") &&
+      auraType === "DEBUFF")
   );
 }
 

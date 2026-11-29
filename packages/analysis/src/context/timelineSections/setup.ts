@@ -23,6 +23,7 @@ import {
   castAndEffectIds,
   nominatedEffectAurasOfCast,
 } from "../../data/castEffectAuras";
+import { OWN_COOLDOWN_SILENCE_IDS } from "../../data/ownCooldownSilences";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { immunityMechanics } from "../../data/spellSchools";
 import { offensiveReadBounds } from "../../utils/auraSurelyUp";
@@ -62,6 +63,7 @@ import {
   AOE_CC_SPELL_IDS,
   aoeCcLandingWindowFor,
   buildCcCategoryHistory,
+  drLevelAtLanding,
   drLevelNextAt,
   getDRCategory,
   isNamedDrCategory,
@@ -541,6 +543,49 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     return "";
   }
 
+  /** The owner's silence press on each enemy it landed on: the landing is
+   * the owner's own APPLIED of that id inside the press's window
+   * (`missBelongsToCast`), on a named unit when the line names any. */
+  function silencePressDrHits(
+    spellId: string,
+    castMs: number,
+    named?: ReadonlySet<string>,
+  ): Array<{ target: string; category: string; level: string }> {
+    const category = getDRCategory(spellId);
+    if (!isNamedDrCategory(category)) return [];
+    const out: Array<{ target: string; category: string; level: string }> = [];
+    for (const target of enemies ?? []) {
+      if (named !== undefined && named.size > 0 && !named.has(target.name))
+        continue;
+      const landing = target.auraEvents.find(
+        (a) =>
+          a.spellId === spellId &&
+          a.srcUnitId === owner.id &&
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          missBelongsToCast(owner, spellId, castMs, a.logLine.timestamp),
+      );
+      if (!landing) continue;
+      const history = buildCcCategoryHistory(
+        target,
+        category,
+        matchStartMs,
+        new Map(_allUnits.map((u) => [u.id, u])),
+        ccLengthIsDrEvidence,
+        roundEndMs({ endTime: matchEndMs, startInfo: { bracket } }, allPlayers),
+      );
+      out.push({
+        target: target.name,
+        category,
+        level: drLevelAtLanding(history, {
+          applyMs: landing.logLine.timestamp,
+          spellId,
+          srcUnitId: owner.id,
+        }),
+      });
+    }
+    return out;
+  }
+
   /** A DR family the tag can name — not the chain builder's placeholders
    * (`Unknown`, `spell:<id>` for a control that shares no family, e.g.
    * Infernal Awakening): round-1 retest idx 30 printed `[DR: Unknown Full]`;
@@ -589,6 +634,13 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
         });
       }
     }
+    // Pipeline T364: a silence with its own cooldown prints as a control
+    // press (T254) and is no hard CC, so the outgoing chains hold none of
+    // its applications. Its DR is read where every point DR query reads —
+    // the target's whole history of the family (`buildCcCategoryHistory`),
+    // at the landing this press made (`drLevelAtLanding`).
+    if (hits.length === 0 && OWN_COOLDOWN_SILENCE_IDS.has(spellId))
+      hits.push(...silencePressDrHits(spellId, castMs, named));
     if (hits.length === 0) return "";
     if (new Set(hits.map((h) => h.level)).size === 1)
       return ` [DR: ${hits[0]!.category} ${hits[0]!.level}]`;
