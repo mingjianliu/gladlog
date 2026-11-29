@@ -181,22 +181,6 @@ function deriveDeathRecapsUncached(
     const players = Object.values(legacy.units).filter((u) => u.info);
     if (players.length === 0) return [];
 
-    const combatLike = {
-      startTime: legacy.startTime,
-      endTime: legacy.endTime,
-      // legacy.startInfo.zoneId is a required string (toLegacyMatch builds
-      // IStartInfo unconditionally, see parser-compat/src/{types,convert}.ts)
-      // -- no optional fallback is needed. The previous version widened it to
-      // `{zoneId?: string} | undefined` and silenced the compiler with a
-      // forced type assertion, which reproduces exactly the class of bug this
-      // change fixes (once the check is silenced, the compiler can no longer
-      // see that a nonexistent field is being read).
-      startInfo: { zoneId: legacy.startInfo.zoneId },
-      // the round's units: the panic verdict reads an enemy PET's control or
-      // stopped hit, as the key-moment note (handed the whole match) does
-      // (T346, codex 85-tk-L6-T346-1 #1)
-      units: legacy.units,
-    };
     const allUnits = Object.values(legacy.units);
     const ccSummaries = players.map((p) => {
       const opponents = players.filter((o) => o.reaction !== p.reaction);
@@ -286,15 +270,19 @@ function deriveDeathRecapsUncached(
     // victim's faction (same reason as buildDeathOutcomeSummary above: the
     // function does no faction filtering internally, so friends/enemies must
     // each be fed their own faction pool).
+    // …handed the whole match, as the key-moment note hands it: the verdict
+    // reads the round's units (an enemy pet's control or stopped hit) and
+    // its bracket (a Solo Shuffle round's ending death) — T346, codex
+    // 85-tk-L6-T346-1 #1, -2 #2
     const panicsFriendly = detectPanicDefensives(
       friendlyPlayers,
       hostilePlayers,
-      combatLike,
+      legacy,
     );
     const panicsEnemy = detectPanicDefensives(
       hostilePlayers,
       friendlyPlayers,
-      combatLike,
+      legacy,
     );
     const panicsFor = (reaction: CombatUnitReaction) =>
       reaction === CombatUnitReaction.Friendly ? panicsFriendly : panicsEnemy;

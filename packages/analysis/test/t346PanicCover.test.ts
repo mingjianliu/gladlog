@@ -12,10 +12,13 @@ import {
 } from "@gladlog/parser-compat";
 
 import { ensureAnalysisData } from "../src";
+import { MITIGATION_TABLE } from "../src/data/mitigationData";
 import {
   detectPanicDefensives,
+  panicImmunityStopsSpell,
   panicPressVerdicts,
 } from "../src/utils/cooldowns";
+import { immunityStopsSpellSchool } from "../src/utils/enemyDefensives";
 import {
   makeAuraEvent,
   makeDamageEvent,
@@ -78,8 +81,9 @@ const miss = (
   missType: string,
   srcUnitId = "enemy-1",
   lineIndex?: number,
+  spellId = "116",
 ) => ({
-  spellId: "116",
+  spellId,
   spellName: "Frostbolt",
   timestamp: at(sec),
   srcUnitId,
@@ -94,8 +98,8 @@ const miss = (
   },
 });
 /** `row` with its place in the log. */
-const lined = <T extends { logLine: any }>(row: T, lineIndex: number): T => {
-  row.logLine.lineIndex = lineIndex;
+const lined = <T>(row: T, lineIndex: number): T => {
+  (row as any).logLine.lineIndex = lineIndex;
   return row;
 };
 const presser = (o: {
@@ -302,10 +306,85 @@ describe("what a no-threat defensive press was covering (T346)", () => {
         ),
       ],
     });
-    (ally as any).missesIn = [miss(61, "IMMUNE")];
+    // a physical hit (Mortal Strike) stopped by the physical immunity
+    (ally as any).missesIn = [
+      miss(61, "IMMUNE", "enemy-1", undefined, "12294"),
+    ];
     expect(panics([paladin, ally])).toHaveLength(0);
     (ally as any).missesIn = [];
     expect(panics([paladin, ally])).toHaveLength(1);
+    // a Frostbolt IMMUNE beside it is some other protection's doing
+    // (codex -2 #1)
+    (ally as any).missesIn = [miss(61, "IMMUNE")];
+    expect(panics([paladin, ally])).toHaveLength(1);
+  });
+
+  it("the school reading is immunityStopsSpellSchool's, row for row (codex -2 #1)", () => {
+    const immunities = Object.entries(MITIGATION_TABLE)
+      .filter(([, e]) => e.pct === 100)
+      .map(([id]) => id);
+    expect(immunities.length).toBeGreaterThan(3);
+    // physical, frost, holy, shadow, a multi-school one, nature
+    for (const id of immunities)
+      for (const spell of ["12294", "116", "20271", "589", "179057", "5176"])
+        expect([id, spell, panicImmunityStopsSpell(id, spell)]).toEqual([
+          id,
+          spell,
+          immunityStopsSpellSchool(id, spell) ?? true,
+        ]);
+  });
+
+  it("a control something else broke just before the press is no cover (codex -2 #4)", () => {
+    const POLYMORPH = "118";
+    const rows = (broken: boolean) => [
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        POLYMORPH,
+        at(58),
+        "enemy-1",
+        "player-1",
+      ),
+      ...(broken
+        ? [
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_BROKEN_SPELL,
+              POLYMORPH,
+              at(59.94),
+              "enemy-1",
+              "player-1",
+            ),
+          ]
+        : []),
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED,
+        POLYMORPH,
+        at(59.94),
+        "enemy-1",
+        "player-1",
+      ),
+    ];
+    const press = (broken: boolean) =>
+      panics([
+        presser({
+          spec: CombatUnitSpec.Druid_Balance,
+          casts: [self(BARKSKIN, 60)],
+          auras: rows(broken),
+        }),
+      ]);
+    expect(press(true)).toHaveLength(1);
+    expect(press(false)).toHaveLength(0);
+  });
+
+  it("a hit after the round is not the round's (codex -2 #3), and a caller with no end still reads the run (-2 #5)", () => {
+    const fs = () => [
+      presser({
+        casts: [self(DIVINE_SHIELD, 60)],
+        auras: ownBuff(DIVINE_SHIELD, 60, 68),
+        misses: [miss(67, "IMMUNE")],
+      }),
+    ];
+    expect(panics(fs(), { startTime: START, endTime: at(64) })).toHaveLength(1);
+    expect(panics(fs(), { startTime: START })).toHaveLength(0);
   });
 
   it("an enemy pet's stopped hit counts when the round's units are handed in (codex -1 #1)", () => {

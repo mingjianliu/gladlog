@@ -41,7 +41,10 @@ import {
   healerSaveCdStripDefensive,
 } from "../data/healerSaveCd";
 import { HEALER_SPECS } from "../data/healerSpecs";
-import { MITIGATION_TABLE } from "../data/mitigationData";
+import {
+  immunityMaskStopsSchool,
+  MITIGATION_TABLE,
+} from "../data/mitigationData";
 import { OVERRIDE_VARIANTS_GENERATED } from "../data/overrideVariantsGenerated";
 import { PVP_TALENT_REPLACES_GENERATED } from "../data/pvpTalentReplacesGenerated";
 import { OFFENSIVE_RACIAL_SPELL_IDS } from "../data/racialAbilities";
@@ -57,7 +60,7 @@ import spellIdListsData, {
   ENEMY_ONLY_SAVE_IDS,
   isInvisibilityPress,
 } from "../data/spellIdLists";
-import { spellSchoolMask } from "../data/spellSchools";
+import { immunityCoversSpell, spellSchoolMask } from "../data/spellSchools";
 import { hasOfficialTargeting, reachesAlly } from "../data/spellTargeting";
 import { SpellTag } from "../data/spellTypes";
 import { SUMMON_SPELL_IDS } from "../data/summonGenerated";
@@ -9142,6 +9145,31 @@ export interface IPanicPressVerdict extends IPanicDefensive {
   cover?: PanicPressCover;
 }
 
+/**
+ * Does the immunity `immunityId` (a pct-100 `MITIGATION_TABLE` row) stop
+ * `spellId` — a Frostbolt IMMUNE beside Blessing of Protection is some other
+ * protection's doing (codex 85-tk-L6-T346-2 #1)? `immunityStopsSpellSchool`'s
+ * reading (enemyDefensives.ts, which this module cannot import: it reads
+ * this one at load), from the same leaves — DB2's SCHOOL_IMMUNITY mask, else
+ * the row's own school mask; unknown counts. A row with no spell is a swing:
+ * physical. `test/t346PanicCover.test.ts` pins the two equal over every
+ * immunity row.
+ */
+export function panicImmunityStopsSpell(
+  immunityId: string,
+  spellId: string | undefined,
+): boolean {
+  const school = !spellId || spellId === "0" ? 0x1 : spellSchoolMask(spellId);
+  if (school === undefined) return true;
+  const official = spellId
+    ? immunityCoversSpell(immunityId, spellId)
+    : undefined;
+  if (official !== undefined) return official;
+  const mask = MITIGATION_TABLE[immunityId]?.schoolMask;
+  if (!mask || (mask & 0x7f) === 0x7f) return true;
+  return immunityMaskStopsSchool(mask, school);
+}
+
 /** Miss kinds that are an ability stopped by what the unit has up. */
 const BLOCKED_MISS_TYPES: ReadonlySet<string> = new Set([
   "IMMUNE",
@@ -9707,6 +9735,21 @@ export function panicPressVerdicts(
   );
   const allUnits = roundUnits.length ? roundUnits : [...friends, ...enemies];
   const enemySources = enemySourceIds(enemies, allUnits);
+  // what the aura reader is handed: the round, or — for a caller with no
+  // end — everything logged (codex 85-tk-L6-T346-2 #5), and the casters it
+  // prices a run by, the round's or the two teams' (-2 #6)
+  const lastLoggedMs = allUnits.reduce(
+    (max, u) =>
+      Math.max(max, u.auraEvents[u.auraEvents.length - 1]?.timestamp ?? 0),
+    combat.startTime,
+  );
+  const auraRound = {
+    startTime: combat.startTime,
+    endTime: round?.endTime ?? lastLoggedMs,
+  };
+  const castersById = new Map(allUnits.map((u) => [u.id, u]));
+  // a Solo Shuffle round's ending death ends the round (-2 #3)
+  const roundEndAtMs = round ? roundEndMs(round as never) : auraRound.endTime;
 
   for (const unit of friends) {
     // SPELL_CAST_SUCCESS events are in spellCastEvents, not actionOut
@@ -9777,7 +9820,10 @@ export function panicPressVerdicts(
               !isRedistributedDamageRow(u!, d, panicSides),
           )
           .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
-      const underPressure = (u: ICombatUnit | undefined): boolean => {
+      const underPressure = (
+        u: ICombatUnit | undefined,
+        castMs = wallStartMs,
+      ): boolean => {
         // 2. Offensive debuffs on the target from enemies: Deathmark, Colossus Smash, etc.
         if (u && hasOffensiveSpellActive(u, castMs, enemyIds, undefined, round))
           return true;
@@ -9824,11 +9870,13 @@ export function panicPressVerdicts(
         namedCannotCastIntervals(u, enemySources, allUnits).some((iv) => {
           if (iv.lockout || iv.self || iv.disarm || iv.onPetId !== undefined)
             return false;
+          // this control's own rows: the spell, from an enemy source (#8)
           const rowsAt = (ms: number, events: readonly LogEvent[]) =>
             u.auraEvents.filter(
               (a) =>
                 a.spellId === iv.spellId &&
                 a.timestamp === ms &&
+                enemySources.has(a.srcUnitId) &&
                 events.includes(a.logLine.event as LogEvent),
             );
           // on before the press: in the press's own millisecond by row
@@ -9851,86 +9899,99 @@ export function panicPressVerdicts(
           // the control a press breaks comes off just before the press's
           // own cast row (`CAST_ROW_LAG_MAX_MS`, the removal-before-cast
           // readers' bound; 12 | 2 broken controls ended there) — a LOGGED
-          // removal: an end the reader inferred gets no such allowance (#4)
+          // removal: an end the reader inferred gets no such allowance
+          // (#4), and neither does a control the log says something else
+          // broke (a BROKEN row beside the removal; -2 #4)
           return (
             iv.to >= pressMs - CAST_ROW_LAG_MAX_MS &&
+            rowsAt(iv.to, [LogEvent.SPELL_AURA_REMOVED]).length > 0 &&
             rowsAt(iv.to, [
-              LogEvent.SPELL_AURA_REMOVED,
               LogEvent.SPELL_AURA_BROKEN,
               LogEvent.SPELL_AURA_BROKEN_SPELL,
-            ]).length > 0
+            ]).length === 0
           );
         }),
       );
       // the immunity's own run on its recipient: the interval reader's (a
       // lost removal, a re-application, a rebroadcast are its to read; #2),
       // paired to the press as an external's aura is (`SAVE_CAST_AURA_PAIR_S`,
-      // this caster's, the nearest; #5). Its boundary milliseconds go by row
-      // order (#3).
+      // this caster's, the nearest; #5) and to no other press of it that
+      // sits nearer (-2 #7). A hit counts inside the run and the round
+      // (-2 #3), its boundary milliseconds by row order (#3), and only when
+      // the immunity stops that spell's school (-2 #1).
       const blocked =
-        round !== undefined &&
         MITIGATION_TABLE[spellId]?.pct === 100 &&
         recipients.some((u) => {
-          const run = buildAuraIntervals(u, {
-            startTime: round.startTime,
-            endTime: round.endTime,
-            ...(roundUnits.length
-              ? {
-                  units: (combat as { units?: Record<string, ICombatUnit> })
-                    .units,
-                }
-              : {}),
-          })
+          const startOf = (iv: IAuraInterval) =>
+            Math.round(auraRound.startTime + iv.fromS * 1000);
+          const samePresses = unit.spellCastEvents
+            .filter(
+              (c) =>
+                c.spellId === spellId &&
+                c.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+            )
+            .map((c) => c.timestamp);
+          const run = buildAuraIntervals(u, auraRound, castersById)
             .filter(
               (iv) =>
                 iv.spellId === spellId &&
                 (iv.srcUnitId === undefined || iv.srcUnitId === unit.id) &&
-                Math.abs(round.startTime + iv.fromS * 1000 - pressMs) <=
-                  SAVE_CAST_AURA_PAIR_S * 1000,
+                Math.abs(startOf(iv) - pressMs) <=
+                  SAVE_CAST_AURA_PAIR_S * 1000 &&
+                !samePresses.some(
+                  (t) =>
+                    Math.abs(startOf(iv) - t) < Math.abs(startOf(iv) - pressMs),
+                ),
             )
             .sort(
               (x, y) =>
-                Math.abs(round.startTime + x.fromS * 1000 - pressMs) -
-                Math.abs(round.startTime + y.fromS * 1000 - pressMs),
+                Math.abs(startOf(x) - pressMs) - Math.abs(startOf(y) - pressMs),
             )[0];
           if (!run) return false;
-          const fromMs = Math.round(round.startTime + run.fromS * 1000);
-          const toMs = Math.round(round.startTime + run.toS * 1000);
+          const fromMs = startOf(run);
+          const toMs = Math.min(
+            Math.round(auraRound.startTime + run.toS * 1000),
+            roundEndAtMs,
+          );
           const onLine = u.auraEvents.find(
             (a) =>
               a.spellId === spellId &&
+              a.srcUnitId === unit.id &&
               a.timestamp === fromMs &&
               a.logLine.event === LogEvent.SPELL_AURA_APPLIED,
           )?.logLine.lineIndex;
           return (u.missesIn ?? []).some((m) => {
             if (
               !enemySources.has(m.srcUnitId) ||
-              !BLOCKED_MISS_TYPES.has(m.missType)
+              !BLOCKED_MISS_TYPES.has(m.missType) ||
+              !panicImmunityStopsSpell(spellId, m.spellId)
             )
               return false;
             const line = m.logLine.lineIndex;
-            const ordered = (ref: number | undefined) =>
-              line !== undefined && ref !== undefined;
+            if (m.timestamp < fromMs || m.timestamp > toMs) return false;
             if (
-              m.timestamp < fromMs ||
-              (m.timestamp === fromMs && ordered(onLine) && line! < onLine!)
+              m.timestamp === fromMs &&
+              line !== undefined &&
+              onLine !== undefined &&
+              line < onLine
             )
               return false;
             const close = run.toRow;
-            if (close)
-              return (
-                m.timestamp < close.ms ||
-                (m.timestamp === close.ms &&
-                  (line === undefined || line < close.lineIndex))
-              );
-            return m.timestamp <= toMs;
+            return !(
+              close &&
+              m.timestamp === close.ms &&
+              line !== undefined &&
+              line >= close.lineIndex
+            );
           });
         });
       const cover: PanicPressCover | undefined = controlled
         ? "control"
         : blocked
           ? "blocked"
-          : friends.some((u) => !recipients.includes(u) && underPressure(u))
+          : friends.some(
+                (u) => !recipients.includes(u) && underPressure(u, pressMs),
+              )
             ? "teammate"
             : undefined;
 
