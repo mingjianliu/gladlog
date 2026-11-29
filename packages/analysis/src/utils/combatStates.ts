@@ -540,9 +540,12 @@ const stasisReplayRowsCache = new WeakMap<
 >();
 /**
  * The unit's cast rows that are Stasis replays, as `<spellId>@<ms>`. Each
- * stored spell comes back out once — not always in the order it went in
- * (37c9c76d r5: stored Dream Breath, Echo, Verdant Embrace; out Dream
- * Breath, Verdant Embrace, Echo): walking the casts after a ready aura came
+ * stored spell comes back out once, and the rows are matched to the doses
+ * without regard to order — another cast's row can sit between two replays
+ * (37c9c76d r5: a Verdant Embrace pressed 0.25 s before the release landed
+ * at +0.33 s, between the replayed Dream Breath and Echo; which of that
+ * round's two 361195 landings is the stored one the matcher cannot tell,
+ * and takes the first): walking the casts after a ready aura came
  * off (`STASIS_REPLAY_WINDOW_S`), a cast is the replay of the first dose
  * not yet replayed that names its spell (`stasisStoredDoses`) — a row that
  * cost nothing, the ones on the stored cast's own target first. A cast
@@ -609,7 +612,10 @@ function stasisReplayRowsOf(
     // take their doses first (fa06e324 r0: an Echo at +0.63 s spent a
     // stack, the stored Echo came back at +0.76 s). 605 files + the
     // 1215-set, free Echoes in the 1.5 s after a ready aura ends: 72 of the
-    // 97 presses sit within 5 ms of a spent stack, 9 of the 416 replays.
+    // 97 presses sit within 5 ms of a spent stack (counted by the aura's
+    // English name; by aura id, localised logs included, 12 replays sat
+    // there before this rule and 6 after — each of the 6 with a dose of its
+    // own, 3c66550b r1).
     const procSpends = (unit.auraEvents ?? [])
       .filter(
         (a) =>
