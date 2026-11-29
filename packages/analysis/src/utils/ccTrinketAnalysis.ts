@@ -5283,6 +5283,11 @@ function analyzePlayerCCAndTrinketUncached(
         // every kicker the sweep counted, so the source-pet fallback below
         // does not count one twice
         const sweptKickerIds = new Set<string>();
+        // …and every pet whose kick the sweep judged on its owner's cooldown:
+        // the fallback must not re-ask the pet's own (shorter) history and
+        // count a kicker the owner's reading turned away (codex
+        // 85-tk-L10-T366-1b #2)
+        const ownerJudgedPetIds = new Set<string>();
         for (const enemy of enemies) {
           const kit = interruptForUnit(enemy);
           if (!kit) continue;
@@ -5308,6 +5313,7 @@ function analyzePlayerCCAndTrinketUncached(
             kicker = at.caster;
             kickerIsPet = true;
           }
+          if (kickerIsPet) ownerJudgedPetIds.add(kicker.id);
           const cdLeft = kickCdLeftAtCastStartMs(
             enemy,
             kit.spellId,
@@ -5389,7 +5395,10 @@ function analyzePlayerCCAndTrinketUncached(
         // the enemies, or the pet's kick is not its owner's kit. Its own
         // position at cast start is the measurement.
         const petKicker = enemyPets.find(
-          (p) => p.id === action.srcUnitId && !sweptKickerIds.has(p.id),
+          (p) =>
+            p.id === action.srcUnitId &&
+            !sweptKickerIds.has(p.id) &&
+            !ownerJudgedPetIds.has(p.id),
         );
         // same contract as the player kickers above: ready at cast start
         // (codex review of 8513a101)

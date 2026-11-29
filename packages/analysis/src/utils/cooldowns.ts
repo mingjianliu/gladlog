@@ -7233,11 +7233,13 @@ export function unitCooldownExactAt(
 ): { remainingS: number; readySinceS: number | null } | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
   // no cooldown in the row (an effect id with a duration only: Shambling
-  // Rush 91807), or a free-recast window the flips do not model: no answer
-  // (codex 85-tk-L10-T366-1 #5 / #6)
+  // Rush 91807), a free-recast window the flips do not model, or a proc-only
+  // entry (no button until the proc): no answer (codex 85-tk-L10-T366-1 #5 /
+  // #6, -1b #5)
   if (
     !entry ||
     !(entry.cooldownSeconds > 0) ||
+    entry.isProcOnly ||
     entry.casts.some((c) => c.freeRecastUntil !== undefined)
   )
     return undefined;
@@ -7276,9 +7278,6 @@ export function unitCooldownExactAt(
 const EXACT_READ_HORIZON_S = 3600;
 /** Float noise on the flips' arithmetic, far below a logged millisecond. */
 const EXACT_READ_EPS_S = 1e-6;
-/** A commanded pet interrupt: the owner's command row, then the pet's cast
- * row of it this soon after (3b523b6b r0: 481 ms). */
-const PET_COMMAND_LAG_MS = 1500;
 
 /**
  * Availability flips of an entry up to `untilSeconds` under the shared model:
@@ -7553,29 +7552,17 @@ function buildCooldownEntry(
   // pipeline T366: 4d147ebf r0, five Spell Locks, the model held the two
   // Command Demon presses only)
   const petRows = PET_INTERRUPT_SPELL_IDS.has(spell.spellId)
-    ? (unit.petSpellCastEvents ?? []).filter(
-        (e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
-      )
+    ? (unit.petSpellCastEvents ?? [])
+        .filter((e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+        .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp)
     : [];
-  // …and when both log one press, the pet's row dates it: the owner's
-  // command lands before the pet casts (codex 85-tk-L10-T366-1 #1: 3b523b6b
-  // r0, Command Demon 57.160 s, the felhunter's Spell Lock 57.641 s)
-  const commandedByPet = (e: (typeof unit.spellCastEvents)[number]) =>
-    e.spellId !== spell.spellId &&
-    petRows.some(
-      (p) =>
-        p.spellId === spell.spellId &&
-        p.logLine.timestamp >= e.logLine.timestamp &&
-        p.logLine.timestamp - e.logLine.timestamp <= PET_COMMAND_LAG_MS,
-    );
-  const castEvents = (
-    petRows.length
-      ? [
-          ...unit.spellCastEvents.filter((e) => !commandedByPet(e)),
-          ...petRows,
-        ].sort((a, b) => a.logLine.timestamp - b.logLine.timestamp)
-      : unit.spellCastEvents
-  ).filter(
+  // …and when the pet casts it, its rows ARE the presses: the owner's
+  // same-named rows are its command, logged before the pet's (codex
+  // 85-tk-L10-T366-1 #1: 3b523b6b r0, Command Demon 57.160 s, the
+  // felhunter's Spell Lock 57.641 s), or a spell of its own on its own
+  // cooldown (-1b #1: be070452 r2, Grimoire of Sacrifice's Spell Lock 132409
+  // at 108.298 s, the resummoned felhunter's 19647 interrupting at 110.428 s)
+  const castEvents = (petRows.length ? petRows : unit.spellCastEvents).filter(
     (e) =>
       isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
       !isFormReshiftCast(unit, e),

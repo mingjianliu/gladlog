@@ -166,6 +166,22 @@ describe("a pet interrupt's pet rows are the owner's presses (T366)", () => {
       ),
     ).toEqual([46.275, 84.4, 135.323]);
   });
+  it("the owner's own Spell Lock (Grimoire of Sacrifice 132409) is not the pet's press (codex 85-tk-L10-T366-1b #1)", () => {
+    const u = makeUnit("W", {
+      class: CombatUnitClass.Warlock,
+      spec: CombatUnitSpec.Warlock_Affliction,
+      spellCastEvents: [row("132409", 108.298, "W")] as never,
+      petSpellCastEvents: [
+        row(SPELL_LOCK, 46.275, "Pet-1"),
+        row(SPELL_LOCK, 110.428, "Pet-2"),
+      ] as never,
+    });
+    expect(
+      unitCooldownEntry(u, combatOf(u), SPELL_LOCK)!.casts.map(
+        (c) => c.timeSeconds,
+      ),
+    ).toEqual([46.275, 110.428]);
+  });
   it("the pet's own Spell Lock spends the owner's cooldown in the model", () => {
     const u = warlock();
     const c = combatOf(u);
