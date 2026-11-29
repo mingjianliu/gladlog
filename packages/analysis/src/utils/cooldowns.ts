@@ -7151,6 +7151,38 @@ export function unitCooldownAvailableAt(
   );
 }
 /**
+ * Out of hand from `fromSeconds` through `toSeconds` on the presses made up
+ * to `fromSeconds` alone (a press inside the span means it was in hand
+ * there): unavailable at both ends of that view under the shared model
+ * (`cdAvailableAt` — talents, charges, a reset folded into the press it
+ * cut short, such as Cold Snap's on Ice Block). Between the ends a view with
+ * no later press only comes back, so the two ends answer for the span.
+ * Undefined when DB2 has no row for the spell. The md-cyclone-window
+ * strategic-reserve gate (GH #159 family 2, pipeline T365).
+ */
+export function unitCooldownDownThrough(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  spellId: string,
+  fromSeconds: number,
+  toSeconds: number,
+): boolean | undefined {
+  const entry = unitCooldownEntry(unit, combat, spellId);
+  if (!entry) return undefined;
+  const view = {
+    ...entry,
+    casts: entry.casts.filter((c) => c.timeSeconds <= fromSeconds),
+    ...(entry.sharedCasts
+      ? {
+          sharedCasts: entry.sharedCasts.filter(
+            (c) => c.timeSeconds <= fromSeconds,
+          ),
+        }
+      : {}),
+  };
+  return !cdAvailableAt(view, fromSeconds) && !cdAvailableAt(view, toSeconds);
+}
+/**
  * Availability flips of an entry up to `untilSeconds` under the shared model:
  * a single-charge entry goes out at a press made while in hand and comes
  * back at that press's realised ready instant (`pressReadyAgainAtSeconds` —

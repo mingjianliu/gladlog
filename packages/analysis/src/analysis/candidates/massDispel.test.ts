@@ -219,3 +219,46 @@ describe("cap", () => {
     expect(events[0].facts.cycloneHits).toBe("3");
   });
 });
+
+describe("the shared cooldown model's answers (GH #159 family 2, pipeline T365)", () => {
+  const withProbe = (
+    mdReadyAt: ((atS: number) => boolean | undefined) | undefined,
+    strategics: IStrategicHolder[] = [],
+  ) =>
+    mdCycloneWindowEvents({
+      owner: PRIEST,
+      cycloneHits: [
+        { atS: 100, targetName: "AllyA" },
+        { atS: 106, targetName: "AllyB" },
+      ],
+      ownerMdCastSeconds: [40],
+      enemyStrategics: strategics,
+      chainGapS: CHAIN_GAP_S,
+      probes: {
+        crisisMomentAt: crisisAt({ t: 104, unitName: "AllyA", hpPct: 28 }),
+        enemyAttemptOverlapping: noAttempt,
+        ...(mdReadyAt ? { mdReadyAt } : {}),
+      },
+    });
+  it("gate 4 reads mdReadyAt when it answers: the model's ready beats the static 120 s from a press at 40 s", () => {
+    expect(withProbe(undefined)).toEqual([]);
+    expect(withProbe(() => true)).toHaveLength(1);
+    expect(withProbe(() => undefined)).toEqual([]);
+  });
+  it("gate 3 reads downThrough when it answers, and still needs a press before the window", () => {
+    const spent = (down: boolean | undefined): IStrategicHolder => ({
+      unitName: "EnemyMage",
+      spellId: "45438",
+      castSeconds: [50],
+      downThrough: () => down,
+    });
+    const mdReady = () => true;
+    expect(withProbe(mdReady, [spent(true)])).toHaveLength(1);
+    expect(withProbe(mdReady, [spent(false)])).toEqual([]);
+    // undefined → the static reading (cast at 50 s, 240 s: down) fires
+    expect(withProbe(mdReady, [spent(undefined)])).toHaveLength(1);
+    expect(
+      withProbe(mdReady, [{ ...spent(true), castSeconds: [] }]),
+    ).toEqual([]);
+  });
+});

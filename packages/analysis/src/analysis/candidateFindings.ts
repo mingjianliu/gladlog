@@ -105,6 +105,7 @@ import {
   isTeamSaveCD,
   kitSpellIdOf,
   kitSpellReadyAt,
+  lockCastsOf,
   lockoutDebuffStopsPress,
   lockoutDebuffStopsPressAtDeath,
   lowestHpTroughInEventSpan,
@@ -113,6 +114,9 @@ import {
   sharesChargePool,
   specToString,
   talentReplacementsOf,
+  unitCooldownAvailableAt,
+  unitCooldownDownThrough,
+  unitCooldownEntry,
   unitCooldownOf,
   USABLE_WHILE_CONFUSED_SPELL_IDS,
   USABLE_WHILE_FEARED_SPELL_IDS,
@@ -4278,6 +4282,10 @@ function teamPlayEvents(
         // Bulwark, Unbreakable Spirit …) and Cold Snap resets — talent impact
         // audit 2026-09-26 (base 240 / 300 called a returned immunity spent).
         const own = unitCooldownOf(e, spellId);
+        // GH #159 family 2 (pipeline T365): the presses and the gate read the
+        // shared model — the holder's ledger presses, and "down through the
+        // window" by `unitCooldownDownThrough` (talents, charges, Cold Snap)
+        const entry = unitCooldownEntry(e, combat, spellId);
         const secondsOf = (id: string) =>
           (e.spellCastEvents ?? [])
             .filter(
@@ -4290,9 +4298,19 @@ function teamPlayEvents(
           {
             unitName: e.name as string,
             spellId,
-            castSeconds: (e.spellCastEvents ?? [])
-              .filter((c: any) => c.spellId === spellId)
-              .map((c: any) => (c.timestamp - combat.startTime) / 1000),
+            castSeconds: entry
+              ? lockCastsOf(entry)
+                  .map((c) => c.timeSeconds)
+                  .sort((a, b) => a - b)
+              : (e.spellCastEvents ?? [])
+                  .filter((c: any) => c.spellId === spellId)
+                  .map((c: any) => (c.timestamp - combat.startTime) / 1000),
+            ...(entry
+              ? {
+                  downThrough: (from: number, to: number) =>
+                    unitCooldownDownThrough(e, combat, spellId, from, to),
+                }
+              : {}),
             ...(own
               ? { cooldownSeconds: own.cooldownSeconds, charges: own.charges }
               : {}),
@@ -4319,6 +4337,14 @@ function teamPlayEvents(
           probes: {
             crisisMomentAt: (from, to) =>
               friendlyCrisisMomentInWindow(friends, combat, from, to),
+            // GH #159 family 2 (pipeline T365): the shared model's answer
+            mdReadyAt: (at) =>
+              unitCooldownAvailableAt(
+                owner as ICombatUnit,
+                combat,
+                MD_SPELL_ID,
+                at,
+              ),
             enemyAttemptOverlapping: (from, to) => {
               enemyAttempts ??= extractKillAttempts(enemies, friends, combat);
               // of the attempts overlapping the span, the one the enemy put

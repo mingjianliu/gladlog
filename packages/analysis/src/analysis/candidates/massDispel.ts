@@ -165,6 +165,12 @@ export interface IStrategicHolder {
   /** Reset presses that bring the immunity straight back (Cold Snap 235219
    * for Ice Block), seconds. */
   resetSeconds?: number[];
+  /** The shared cooldown model's answer to gate 3 (GH #159 family 2,
+   * pipeline T365): was the immunity out of hand from `fromS` through
+   * `toS`, its presses up to `fromS` alone (`immunityDownThrough`: the
+   * holder's `unitCooldownEntry` — talents, charges, Cold Snap's reset).
+   * Undefined → the static reading above. */
+  downThrough?: (fromS: number, toS: number) => boolean | undefined;
 }
 
 const STRATEGIC_CD_S: Record<string, number> = {
@@ -189,9 +195,13 @@ function allStrategicsSpent(
     const cd = h.cooldownSeconds ?? STRATEGIC_CD_S[h.spellId]!;
     const before = h.castSeconds.filter((c) => c <= fromS);
     if (!before.length) return false;
-    // a reset after the last press brings it back
+    // a reset after the last press brings it back — read off the reset's own
+    // rows ahead of the model too: the model applies Cold Snap only for a
+    // loadout that holds it, and an unknown loadout must not read spent
     const last = Math.max(...before);
     if ((h.resetSeconds ?? []).some((r) => r > last && r <= toS)) return false;
+    const modelled = h.downThrough?.(fromS, toS);
+    if (modelled !== undefined) return modelled;
     // spent = no charge in hand at fromS, and none recharges by toS (charges
     // only grow without presses) — the shared sequential-recharge simulation
     return chargesAvailableAt(before, cd, h.charges ?? 1, toS) === 0;
@@ -218,6 +228,11 @@ export function mdCycloneWindowEvents(opts: {
     /** Wired to `friendlyCrisisMomentInWindow` in production (the shared
      * cd-hoarded crisis predicate). A real gate, not an annotation. */
     crisisMomentAt: (fromS: number, toS: number) => ICrisisMoment | null;
+    /** Gate 4 on the shared cooldown model (GH #159 family 2, pipeline
+     * T365): the owner's Mass Dispel in hand at `atS`, presses before it
+     * (`unitCooldownAvailableAt(…, { before: true })`). Undefined → the
+     * static reading (no press within the cooldown before `atS`). */
+    mdReadyAt?: (atS: number) => boolean | undefined;
     /** Wired to an overlap lookup over `extractKillAttempts(enemies,
      * friends, combat)` — enemy attempts on the owner's team. Returns a
      * citable label ("kill attempt on X at Ns") or null. */
@@ -260,9 +275,9 @@ export function mdCycloneWindowEvents(opts: {
     // Gate 4: MD ready at window start (the owner's own cooldown —
     // Improved Mass Dispel takes 75 s off it since 12.1.5, read from DB2)…
     const mdCooldownS = opts.ownerMdCooldownS ?? MD_COOLDOWN_S;
-    const mdReady = !ownerMdCastSeconds.some(
-      (c) => c > fromS - mdCooldownS && c <= fromS,
-    );
+    const mdReady =
+      opts.probes.mdReadyAt?.(fromS) ??
+      !ownerMdCastSeconds.some((c) => c > fromS - mdCooldownS && c <= fromS);
     if (!mdReady) continue;
     // …not pressed during the window or the follow-up grace…
     const mdUsedNearby = ownerMdCastSeconds.some(
