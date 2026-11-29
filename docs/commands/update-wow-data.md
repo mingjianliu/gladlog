@@ -316,6 +316,11 @@ npx tsx packages/analysis/scripts/datagen/genSpellDamageClass.ts
 # 6f1a. spells that cannot target their caster (SpellMisc Attributes_1 bit 19 "Exclude Caster", observed
 #      universe) — the forward check of SELF_CAST_NOOP_EXTERNAL_IDS (test/selfCastNoopForward.test.ts, GH #167).
 npx tsx packages/analysis/scripts/datagen/genExcludeCaster.ts
+# 6f1a1. shapeshift aura → the creature type of its form (SpellEffect aura 36 → SpellShapeshiftForm.CreatureType,
+#      observed universe) — `playerCreatureTypeAt` (utils/creatureType.ts, pipeline T312): which players a
+#      creature-type-restricted control (`CONTROL_TARGET_CREATURE_TYPES`) lands on. After a refresh re-read the
+#      descriptions behind that hand table and run scan5/t312 `controlLandedCreatureType` (the forward check).
+npx tsx packages/analysis/scripts/datagen/genShapeshiftCreatureTypes.ts
 # 6f1a2. press → the id its effect triggers as a second SPELL_CAST_SUCCESS at the target (SpellEffect Effect 96
 #      CHARGE / 149 CHARGE_DEST with an EffectTriggerSpell, both ends observed) — `PRESS_TRIGGERED_CAST_IDS`
 #      (castMissRows.ts / castPress.ts; GH #167.21). A new edge changes which follow-up row is read as the

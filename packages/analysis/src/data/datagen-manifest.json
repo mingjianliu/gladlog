@@ -75,6 +75,9 @@
     "excludeCasterGenerated.ts": {
       "entries": 45
     },
+    "shapeshiftCreatureTypeGenerated.ts": {
+      "entries": 10
+    },
     "pressTriggeredCastsGenerated.ts": {
       "edges": 5
     },

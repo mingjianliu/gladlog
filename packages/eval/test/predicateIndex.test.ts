@@ -159,6 +159,7 @@ import * as charmedPlayer from "@gladlog/analysis/src/utils/charmedPlayer";
 import * as combatStates from "@gladlog/analysis/src/utils/combatStates";
 import * as cooldowns from "@gladlog/analysis/src/utils/cooldowns";
 import * as counterfactual from "@gladlog/analysis/src/utils/counterfactual";
+import * as creatureType from "@gladlog/analysis/src/utils/creatureType";
 import * as damagePress from "@gladlog/analysis/src/utils/damagePress";
 import * as dampening from "@gladlog/analysis/src/utils/dampening";
 import * as deathOutcomeAnalysis from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
@@ -2258,6 +2259,16 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/healerExposureAnalysis.ts`,
     symbol: "controlLandsOnHealer",
     mod: healerExposureAnalysis,
+  },
+  {
+    file: `${A}/utils/creatureType.ts`,
+    symbol: "controlLandsOnCreatureType",
+    mod: creatureType,
+  },
+  {
+    file: `${A}/utils/creatureType.ts`,
+    symbol: "playerCreatureTypeAt",
+    mod: creatureType,
   },
   {
     file: `${A}/utils/healerExposureAnalysis.ts`,

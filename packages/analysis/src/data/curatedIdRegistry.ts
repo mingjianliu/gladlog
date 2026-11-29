@@ -192,6 +192,7 @@ import {
   HEALER_AVOIDANCE_SPELLS,
   INVISIBLE_NOT_UNTARGETABLE_AURA_IDS,
 } from "../utils/healerExposureAnalysis";
+import { CONTROL_TARGET_CREATURE_TYPES } from "../utils/creatureType";
 import {
   CAST_BORNE_AURA_IDS,
   HERALD_PROC_BUNDLE_IDS,
@@ -1231,6 +1232,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("STEALTH_STATE_AURA_IDS", "utils/stealthControl.ts", "aura", () =>
     set(STEALTH_STATE_AURA_IDS),
+  ),
+  t("CONTROL_TARGET_CREATURE_TYPES", "utils/creatureType.ts", "aura", () =>
+    set(CONTROL_TARGET_CREATURE_TYPES.keys()),
   ),
   t("OUT_OF_COMBAT_ONLY_CONTROL_IDS", "utils/stealthControl.ts", "cast", () =>
     set(OUT_OF_COMBAT_ONLY_CONTROL_IDS),

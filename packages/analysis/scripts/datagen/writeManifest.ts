@@ -189,6 +189,10 @@ export async function main(): Promise<void> {
       "excludeCasterGenerated.ts": {
         entries: countQuotedIds("excludeCasterGenerated.ts"),
       },
+      // pipeline T312: shapeshift aura → the form's creature type
+      "shapeshiftCreatureTypeGenerated.ts": {
+        entries: countQuotedIds("shapeshiftCreatureTypeGenerated.ts"),
+      },
       // GH #167.21: press → triggered impact (SpellEffect charge effects)
       "pressTriggeredCastsGenerated.ts": {
         edges: countMapEntries("pressTriggeredCastsGenerated.ts"),

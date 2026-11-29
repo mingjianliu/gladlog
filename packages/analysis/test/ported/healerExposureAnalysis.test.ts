@@ -1207,6 +1207,32 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     expect(setup('5211', 'Mighty Bash', { damageIn: [hit(3_000, 'e')] })()).toEqual(['Mighty Bash']);
   });
 
+  it('T312, 7686e97d r5 1:33: 灰烬觉醒的昏迷只对恶魔 / 亡灵生效,人形治疗不列;巫妖之躯期间才列', () => {
+    const lich = (event: LogEvent, ms: number) => makeAuraEvent(event, '49039', MATCH_START + ms, 'h', 'h', 'BUFF');
+    // a Humanoid healer: no threat
+    expect(setup('255941', 'Wake of Ashes')()).toEqual([]);
+    // Undead while Lichborne is up at the window (0:06)
+    expect(
+      setup('255941', 'Wake of Ashes', { auraEvents: [lich(LogEvent.SPELL_AURA_APPLIED, 2_000)] })(),
+    ).toEqual(['Wake of Ashes']);
+    // Lichborne gone before the window: a Humanoid again
+    expect(
+      setup('255941', 'Wake of Ashes', {
+        auraEvents: [lich(LogEvent.SPELL_AURA_APPLIED, 2_000), lich(LogEvent.SPELL_AURA_REMOVED, 5_000)],
+      })(),
+    ).toEqual([]);
+    // a Beast (Cat Form) is neither
+    expect(
+      setup('255941', 'Wake of Ashes', {
+        auraEvents: [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '768', MATCH_START + 2_000, 'h', 'h', 'BUFF')],
+      })(),
+    ).toEqual([]);
+    // a control with no restriction is untouched by the form
+    expect(
+      setup('5211', 'Mighty Bash', { auraEvents: [lich(LogEvent.SPELL_AURA_APPLIED, 2_000)] })(),
+    ).toEqual(['Mighty Bash']);
+  });
+
   it('healerInCombatFromMs: a hit on or from an enemy or its summon, the earliest; Infinity without one', () => {
     const healer = makeUnit('h', {
       damageIn: [{ ...makeDamageEvent(MATCH_START + 7_000, 10, 'h'), srcUnitId: 'e' }],

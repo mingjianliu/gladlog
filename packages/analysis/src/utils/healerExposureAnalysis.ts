@@ -56,6 +56,10 @@ import {
   unitCooldownOf,
 } from "./cooldowns";
 import {
+  controlLandsOnCreatureType,
+  playerCreatureTypeAt,
+} from "./creatureType";
+import {
   AOE_CC_LANDING_WINDOW_S,
   DR_CATEGORY_MAP,
   DRLevel,
@@ -721,6 +725,9 @@ export function analyzeHealerExposureAtBurst(
       allUnits,
     );
 
+    // T312: the healer's creature type at the window (a form changes it)
+    const healerCreatureType = playerCreatureTypeAt(healer, windowMs);
+
     // a dead healer is exposed to nothing (T173, round 14 D18: 95d4affb
     // 6:43, "healer trinket ready … LoS break" 1 s after the healer died in
     // a 3v3 that went on). On the render grid, as the `[STATE]` tick prints
@@ -833,6 +840,9 @@ export function analyzeHealerExposureAtBurst(
           continue;
         // a control that cannot be aimed at the healer then (T305)
         if (!controlLandsOnHealer(targetability, spellId, enemy)) continue;
+        // a control that lands only on creature types the healer is not
+        // (T312: Wake of Ashes' stun, Demon / Undead)
+        if (!controlLandsOnCreatureType(spellId, healerCreatureType)) continue;
         // a control for targets out of combat only (Sap) once the healer
         // has traded a blow with the enemy team (T305)
         if (
