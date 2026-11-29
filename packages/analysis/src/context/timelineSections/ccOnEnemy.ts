@@ -50,6 +50,7 @@ import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
 import { MEDALLION_SPELL_ID } from "../../utils/pvpTrinketUses";
 import { fmtTime } from "../../utils/renderGrid";
 import type { TimelineCtx } from "./ctx";
+import { silenceEndedByBreakPress } from "./silence";
 
 export function emitCcOnEnemyEntries(
   ctx: Pick<
@@ -290,16 +291,34 @@ export function emitCcOnEnemyEntries(
         if (u.atSeconds < 0 || u.atSeconds > matchEndSeconds) continue;
         if (!BREAK_RACIAL_SPELL_IDS.has(u.spellId) && !u.brokenCc) continue;
         enemyTrinketCount++; // keeps the [ENEMY TRINKET] legend in the prompt
+        const pressMs = matchStartMs + Math.round(u.atSeconds * 1000);
+        // pipeline T370 (GH #143 item 2): a silence the press ended
+        // (Stoneform / Fireblood on a Magic or Poison silence), as the
+        // `[SILENCE]` line's tail reads it
+        const silence =
+          u.brokenCc || !enemyUnit
+            ? undefined
+            : silenceEndedByBreakPress(enemyUnit, friendAndSummonIds, {
+                ts: pressMs,
+                spellId: u.spellId,
+              });
         addEnemyBreakLine(
           u.atSeconds,
           u.name,
           u.spellId,
           u.brokenCc ??
+            (silence
+              ? {
+                  spellName: getEnglishSpellName(
+                    silence.spellId,
+                    silence.spellName,
+                  ),
+                  sourceName: silence.srcUnitName,
+                  sourceId: silence.srcUnitId,
+                }
+              : undefined) ??
             (BREAK_RACIAL_SPELL_IDS.has(u.spellId)
-              ? reflectedCcEndedBy(
-                  matchStartMs + Math.round(u.atSeconds * 1000),
-                  u.spellId,
-                )
+              ? reflectedCcEndedBy(pressMs, u.spellId)
               : undefined),
         );
       }

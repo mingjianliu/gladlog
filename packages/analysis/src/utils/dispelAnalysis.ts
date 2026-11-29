@@ -23,10 +23,10 @@ import {
 } from "../data/scopedPurges";
 import { SELF_REMOVAL_BY_TYPE } from "../data/selfRemovals";
 import { SPELL_CATEGORIES as spellsData } from "../data/spellCategories";
+import { officialDispelType } from "../data/spellDispelType";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
-  spellEffectData,
 } from "../data/spellEffectData";
 import spellIdListsData from "../data/spellIdLists";
 import {
@@ -1110,8 +1110,7 @@ export function getAuraType(aura: {
   auraType?: string;
   logLine: { event?: string; parameters: (string | number)[] };
 }): "BUFF" | "DEBUFF" | null {
-  const isBrokenSpell =
-    aura.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
+  const isBrokenSpell = aura.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
   const raw =
     aura.logLine.parameters[
       isBrokenSpell ? AURA_MARKER_PARAM_BROKEN_SPELL : AURA_MARKER_PARAM
@@ -1460,15 +1459,8 @@ const DISPEL_TYPE_FALLBACK: Record<string, DispelType> = {};
  * about.
  */
 export function getDispelType(spellId: string): DispelType | null {
-  const type = spellEffectData[spellId]?.dispelType;
-  if (
-    type === "Magic" ||
-    type === "Poison" ||
-    type === "Curse" ||
-    type === "Disease" ||
-    type === "Bleed"
-  )
-    return type;
+  const type = officialDispelType(spellId);
+  if (type !== null) return type;
   // Fall back to our curated map for CC spells missing from spellEffects.json.
   return DISPEL_TYPE_FALLBACK[spellId] ?? null;
 }
@@ -3692,11 +3684,7 @@ function reconstructDispelSummaryUncached(
               (d) =>
                 d.logLine.timestamp >= ts &&
                 d.logLine.timestamp <= ts + PENALTY_WINDOW_MS &&
-                !isRedistributedDamageRow(
-                  targetUnitForPenalty,
-                  d,
-                  rosterSides,
-                ),
+                !isRedistributedDamageRow(targetUnitForPenalty, d, rosterSides),
             )
             .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
           event.penaltyDamageBaseline = targetUnitForPenalty.damageIn
@@ -3704,11 +3692,7 @@ function reconstructDispelSummaryUncached(
               (d) =>
                 d.logLine.timestamp >= ts - PENALTY_WINDOW_MS &&
                 d.logLine.timestamp < ts &&
-                !isRedistributedDamageRow(
-                  targetUnitForPenalty,
-                  d,
-                  rosterSides,
-                ),
+                !isRedistributedDamageRow(targetUnitForPenalty, d, rosterSides),
             )
             .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
         }

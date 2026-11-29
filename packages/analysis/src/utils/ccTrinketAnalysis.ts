@@ -1588,20 +1588,51 @@ export function pressEndedSilence(
    * Prismatic Barrier on it shortens a Magic one (GH #126) */
   holder?: Pick<ICombatUnit, "id" | "auraEvents">,
 ): boolean {
-  const official = spellId
-    ? ccFullDurationForApplication(
-        spellId,
-        undefined,
-        holder
-          ? ccLandingStateAtMs(holder, spellId, fromMs)
-          : NO_CC_LANDING_STATE,
-      )
-    : undefined;
-  if (official !== undefined && endMs - fromMs >= official * 1000) return false;
+  if (spellId && silenceRanFullLength(fromMs, endMs, spellId, holder))
+    return false;
   return (
     pressMs >= fromMs &&
     pressMs <= endMs + TRINKET_BREAK_AFTER_REMOVAL_MS &&
     endMs - pressMs <= 300
+  );
+}
+
+/** A silence that lasted its official length (an Oppressing Roar on the
+ * holder at the landing lengthens it, a Prismatic Barrier shortens a Magic
+ * one) ran out: no press broke it. `pressEndedSilence`'s test, and
+ * `breakPressEndedSilence`'s. */
+function silenceRanFullLength(
+  fromMs: number,
+  endMs: number,
+  spellId: string,
+  holder?: Pick<ICombatUnit, "id" | "auraEvents">,
+): boolean {
+  const official = ccFullDurationForApplication(
+    spellId,
+    undefined,
+    holder ? ccLandingStateAtMs(holder, spellId, fromMs) : NO_CC_LANDING_STATE,
+  );
+  return official !== undefined && endMs - fromMs >= official * 1000;
+}
+
+/** Pipeline T370 (GH #143 item 2): did this break press (a racial or class
+ * break other than the PvP trinket, `breakAbilityPresses`) end this silence?
+ * The CC binder's three tests for a non-trinket break: the break removes it
+ * (`breakRemovesCc` — Stoneform / Fireblood a Magic or Poison silence, by
+ * dispel type), the press ended it (`castEndedCcWindow`), and it was cut
+ * short (`silenceRanFullLength`). 747e6472 r0 0:44: Fireblood's buff at
+ * .495, the Priest's Silence REMOVED at .496. */
+export function breakPressEndedSilence(
+  fromMs: number,
+  endMs: number,
+  press: { ts: number; spellId: string },
+  spellId: string,
+  holder?: Pick<ICombatUnit, "id" | "auraEvents">,
+): boolean {
+  return (
+    breakRemovesCc(press.spellId, spellId) &&
+    castEndedCcWindow({ applyMs: fromMs, removeMs: endMs }, press.ts) &&
+    !silenceRanFullLength(fromMs, endMs, spellId, holder)
   );
 }
 

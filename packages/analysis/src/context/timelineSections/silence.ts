@@ -13,10 +13,14 @@
  */
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
+import { ccBreakAbilityName } from "../../data/ccBreakAbilities";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { auraEndFromLog } from "../../utils/auraEndCause";
+import { silenceIntervals } from "../../utils/cannotCastIntervals";
 import { officialDurationS } from "../../utils/auraIntervals";
 import {
+  breakAbilityPresses,
+  breakPressEndedSilence,
   pressEndedSilence,
   renderedCcDuration,
   renderedCcSpan,
@@ -33,6 +37,21 @@ import {
   ownerPressesRejectedDuring,
 } from "../controlRejectedPresses";
 import type { TimelineCtx } from "./ctx";
+
+/** Pipeline T370 (GH #143 item 2): the silence on `unit` (cast by one of
+ * `attackerIds`) that this break press of its own ended
+ * (`breakPressEndedSilence`) — the `out of` clause of the `[TRINKET]` /
+ * `[ENEMY TRINKET]` line for a racial, read with the predicate the
+ * `[SILENCE]` line's tail uses. */
+export function silenceEndedByBreakPress(
+  unit: ICombatUnit,
+  attackerIds: Set<string>,
+  press: { ts: number; spellId: string },
+): ReturnType<typeof silenceIntervals>[number] | undefined {
+  return silenceIntervals(unit, attackerIds).find((s) =>
+    breakPressEndedSilence(s.from, s.removedMs ?? s.to, press, s.spellId, unit),
+  );
+}
 
 export function emitSilenceEntries(
   ctx: Pick<
@@ -172,6 +191,23 @@ export function emitSilenceEntries(
                   u,
                 ),
               );
+        // pipeline T370 (GH #143 item 2): the holder's own break press
+        // other than the trinket that ended it — Stoneform / Fireblood on a
+        // Magic or Poison silence (`breakPressEndedSilence`, the CC binder's
+        // tests for such a break). 747e6472 r0 0:44: the Fireblood that
+        // ended the Priest's Silence read only as a plain `| 2s`.
+        const breakPress =
+          trinketAt !== undefined || stillOnAtRoundEnd || dispelledEnd?.takenBy
+            ? undefined
+            : breakAbilityPresses(u).find((p) =>
+                breakPressEndedSilence(
+                  s.from,
+                  s.removedMs ?? s.to,
+                  p,
+                  s.spellId,
+                  u,
+                ),
+              );
         // FT-T08 step 3c: a dispel of the silence, or the unit's death at
         // its removal, is in the log (`auraEndFromLog`) — stated when no
         // trinket press already accounts for the end. Clamped to the round's
@@ -193,7 +229,10 @@ export function emitSilenceEntries(
               u,
             ),
           );
-        const end = trinketAt === undefined ? dispelledEnd : undefined;
+        const end =
+          trinketAt === undefined && breakPress === undefined
+            ? dispelledEnd
+            : undefined;
         const taker = end?.takenBy;
         const endNote = taker
           ? ` | dispelled by ${actorLabel(
@@ -211,12 +250,14 @@ export function emitSilenceEntries(
         const tail =
           trinketAt !== undefined
             ? ` | trinket broke this silence after ${renderedCcDuration({ durationSeconds: trinketAt - at })} (cut short — it had not expired)`
-            : ` | ${renderedCcSpan({
-                durationSeconds: durS,
-                ...(stillOnAtRoundEnd
-                  ? { stillOnAtRoundEnd: true as const }
-                  : {}),
-              })}${endNote}`;
+            : breakPress
+              ? ` | ${ccBreakAbilityName(breakPress.spellId) ?? breakPress.spellId} broke this silence after ${renderedCcDuration({ durationSeconds: (breakPress.ts - s.from) / 1000 })} (cut short — it had not expired)`
+              : ` | ${renderedCcSpan({
+                  durationSeconds: durS,
+                  ...(stillOnAtRoundEnd
+                    ? { stillOnAtRoundEnd: true as const }
+                    : {}),
+                })}${endNote}`;
         const who = side === "friendly" ? pid(u.name) : enemyPid(u.name);
         // cc-dr F-SR1: a silence the unit's own reflect sent back to it
         const by =

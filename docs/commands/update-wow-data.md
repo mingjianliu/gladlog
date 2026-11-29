@@ -350,6 +350,10 @@ npx tsx packages/analysis/scripts/datagen/genOverrideVariants.ts
 # 6f1b3. buffs one dispel press removes per target (SpellEffect Effect 38, Magic: base points — Greater Purge
 #      378773 and Fire Breath 357209 = 2). Read by the purge legend and the missed-purge menu definition (F20 D31).
 npx tsx packages/analysis/scripts/datagen/genPurgeRemovals.ts
+# 6f1b4. dispel types a press removes from its own caster (SpellEffect Effect 38, ImplicitTarget 1: Stoneform /
+#      Fireblood = Magic, Curse, Disease, Poison, Bleed). breakRemovesCc's second encoding: a self-cleansing break
+#      names the Magic / Poison silence it ended (T370, GH #143 item 2).
+npx tsx packages/analysis/scripts/datagen/genSelfDispelTypes.ts
 # 6f1c. summon spells (SpellEffect 28 SUMMON on the spell or one EffectTriggerSpell hop). CD_OUT_OF_RANGE
 #      abstains on them — the payoff is a pet, not the owner's position (reliability round 2 W1f).
 npx tsx packages/analysis/scripts/datagen/genSummonSpells.ts

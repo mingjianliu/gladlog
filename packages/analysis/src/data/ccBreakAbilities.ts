@@ -22,6 +22,8 @@ import {
   explicitlyBreaksMechanic,
 } from "../utils/spellMechanics";
 import { BREAK_RACIAL_SPELL_IDS, racialName } from "./racialAbilities";
+import { SELF_DISPEL_TYPES } from "./selfDispelTypesGenerated";
+import { officialDispelType } from "./spellDispelType";
 
 /** Class abilities with a DB2 mechanic-immunity aura (SpellEffect aura 77)
  * that the corpus shows ending a hard CC. Full immunities that also clear CC
@@ -64,17 +66,22 @@ export function ccBreakAbilityName(spellId: string): string | null {
 }
 
 /**
- * Can pressing this break end a CC of that spell? The official answer: the
- * CC's mechanic (`ccMechanicOf`) is on the break's own mechanic-immunity
- * aura (`explicitlyBreaksMechanic`). Unknown is no — a CC whose mechanic DB2
- * cannot give, or a break with no such aura, is never bound:
- *  - Stoneform / Fireblood remove effects by DISPEL TYPE, which this data
- *    does not carry, and Escape Artist removes roots and snares only. Their
- *    presses still render and still lock the trinket; they name no CC.
- *  - Axe Toss 89766 is a stun whose DB2 category mechanic is 26 (interrupt),
- *    so Blink out of it is not named (2 of 235 bound presses on 101 of the
- *    605 S2 files — the only two the check removes;
- *    fix-KA/breakMechProbe.ts, 2026-10-02).
+ * Can pressing this break end a CC of that spell? The official answer, two
+ * DB2 encodings:
+ *  - the CC's mechanic (`ccMechanicOf`) is on the break's own
+ *    mechanic-immunity aura (`explicitlyBreaksMechanic`) — Blink, Berserker
+ *    Rage, the trinket-sharing racials;
+ *  - or the CC's dispel type (`officialDispelType`) is one the break's own
+ *    DISPEL effect removes from its caster (`SELF_DISPEL_TYPES`, SpellEffect
+ *    38 on the caster) — Stoneform 20594 and Fireblood 265221 end a Magic or
+ *    Poison silence this way (pipeline T370, GH #143 item 2: 605 | 1215
+ *    files, of the presses with a control on, every Magic / Poison silence
+ *    came off within 2 ms — 6 | 1 presses — and every control with no dispel
+ *    type stayed: Garrote's silence, disarms, 7 | 6).
+ * Unknown is no — a CC whose mechanic and dispel type DB2 cannot give, or a
+ * break with neither effect, is never bound. Escape Artist 20589 removes
+ * roots and snares through a script effect (77) DB2 does not describe: its
+ * presses still render, they name no CC.
  * The timing test alone (`castEndedCcWindow`, 10 ms) cannot tell "Blink ended
  * the stun" from "the fear ran out and a queued Blink fired 4 ms later"; the
  * mechanic does. The PvP trinket is not asked: it removes every
@@ -85,5 +92,10 @@ export function breakRemovesCc(
   ccSpellId: string,
 ): boolean {
   const mech = ccMechanicOf(ccSpellId);
-  return mech !== undefined && explicitlyBreaksMechanic(breakSpellId, mech);
+  if (mech !== undefined && explicitlyBreaksMechanic(breakSpellId, mech))
+    return true;
+  const type = officialDispelType(ccSpellId);
+  return (
+    type !== null && (SELF_DISPEL_TYPES[breakSpellId] ?? []).includes(type)
+  );
 }

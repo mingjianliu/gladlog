@@ -112,6 +112,9 @@
     "purgeRemovalsGenerated.ts": {
       "entries": 35
     },
+    "selfDispelTypesGenerated.ts": {
+      "entries": 7
+    },
     "abilityEffectsGenerated.ts": {
       "entries": 2231,
       "absorbs": 109,

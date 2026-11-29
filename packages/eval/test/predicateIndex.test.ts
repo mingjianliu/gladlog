@@ -108,9 +108,11 @@ import * as racialAbilities from "@gladlog/analysis/src/data/racialAbilities";
 import * as rootAuraGenerated from "@gladlog/analysis/src/data/rootAuraGenerated";
 import * as scopedPurges from "@gladlog/analysis/src/data/scopedPurges";
 import * as secondStagePresses from "@gladlog/analysis/src/data/secondStagePresses";
+import * as selfDispelTypesGenerated from "@gladlog/analysis/src/data/selfDispelTypesGenerated";
 import * as selfRemovals from "@gladlog/analysis/src/data/selfRemovals";
 import * as sharedChargeGenerated from "@gladlog/analysis/src/data/sharedChargeGenerated";
 import * as spellCategories from "@gladlog/analysis/src/data/spellCategories";
+import * as spellDispelType from "@gladlog/analysis/src/data/spellDispelType";
 import * as spellEffectData from "@gladlog/analysis/src/data/spellEffectData";
 import * as spellIdLists from "@gladlog/analysis/src/data/spellIdLists";
 import * as spellManaCost from "@gladlog/analysis/src/data/spellManaCost";
@@ -1299,6 +1301,21 @@ const INDEX_A: PredicateRow[] = [
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "breakAbilityPresses",
+    mod: ccTrinketAnalysis,
+  },
+  {
+    file: `${A}/data/selfDispelTypesGenerated.ts`,
+    symbol: "SELF_DISPEL_TYPES",
+    mod: selfDispelTypesGenerated,
+  },
+  {
+    file: `${A}/data/spellDispelType.ts`,
+    symbol: "officialDispelType",
+    mod: spellDispelType,
+  },
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "breakPressEndedSilence",
     mod: ccTrinketAnalysis,
   },
   {

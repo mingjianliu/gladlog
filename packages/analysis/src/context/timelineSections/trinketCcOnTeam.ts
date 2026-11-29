@@ -13,6 +13,7 @@ import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { damageImmuneControlUpAt } from "../../analysis/candidates/massDispel";
 import { BACKLASH_AURA_CC_TYPE, backlashCcTag } from "../../data/backlashCc";
+import { getEnglishSpellName } from "../../data/spellEffectData";
 import { ccFullDurationForCaster } from "../../utils/ccDuration";
 import {
   CC_FROM_OWN_TEAM_TAG,
@@ -49,6 +50,7 @@ import {
 } from "../controlRejectedPresses";
 import { reflectLineRowKeys, reflectRowKey } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
+import { silenceEndedByBreakPress } from "./silence";
 
 export function emitTrinketCcOnTeamEntries(
   ctx: Pick<
@@ -113,6 +115,16 @@ export function emitTrinketCcOnTeamEntries(
       matchStartMs,
       matchEndSeconds,
     ));
+  // the enemies and their summons — a silence's casters (the `[SILENCE]`
+  // line's attacker set), built once and only when a racial asks
+  let enemyIdsMemo: Set<string> | undefined;
+  const enemyAndSummonIds = () => {
+    if (enemyIdsMemo) return enemyIdsMemo;
+    const ids = new Set((enemies ?? []).map((e) => e.id));
+    for (const x of allUnits ?? [])
+      if (x.ownerId && ids.has(x.ownerId)) ids.add(x.id);
+    return (enemyIdsMemo = ids);
+  };
   // the units `[CC REMOVED]`'s Sanctuary pairing reads
   const sanctuaryUnits = allUnits ?? [...friends, ...(enemies ?? [])];
   // threaded: read from ctx, returned to the caller (GH #116)
@@ -182,8 +194,32 @@ export function emitTrinketCcOnTeamEntries(
     // ON CD` it caused. A control it broke is named as the trinket's is.
     for (const u of summary.breakAbilityUses ?? []) {
       if (!u.sharesTrinketLock) continue;
-      const outOf = u.brokenCc
-        ? ` out of ${u.brokenCc.spellName} (by ${actorLabel(u.brokenCc.sourceName, "enemy", u.brokenCc.sourceId)})`
+      // pipeline T370 (GH #143 item 2): else the silence it ended
+      // (Stoneform / Fireblood on a Magic or Poison silence), as the
+      // `[SILENCE]` line's tail reads it
+      const holder = u.brokenCc
+        ? undefined
+        : friends.find((p) => p.name === summary.playerName);
+      const silence = holder
+        ? silenceEndedByBreakPress(holder, enemyAndSummonIds(), {
+            ts: matchStartMs + Math.round(u.atSeconds * 1000),
+            spellId: u.spellId,
+          })
+        : undefined;
+      const broke =
+        u.brokenCc ??
+        (silence
+          ? {
+              spellName: getEnglishSpellName(
+                silence.spellId,
+                silence.spellName,
+              ),
+              sourceName: silence.srcUnitName,
+              sourceId: silence.srcUnitId,
+            }
+          : undefined);
+      const outOf = broke
+        ? ` out of ${broke.spellName} (by ${actorLabel(broke.sourceName, "enemy", broke.sourceId)})`
         : "";
       addEntry(
         u.atSeconds,
