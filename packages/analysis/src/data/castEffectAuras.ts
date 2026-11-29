@@ -26,6 +26,8 @@
  * aura with an official DR category). Registered in `curatedIdRegistry.ts`; re-run
  * both stages at a season refresh (docs/commands/update-wow-data.md).
  */
+import { LogEvent } from "@gladlog/parser-compat";
+
 import generated from "./castEffectAuraGenerated.json";
 import nominations from "./castEffectNominationsGenerated.json";
 
@@ -238,6 +240,61 @@ export function sourcePressedAuraNear(
       isCastOrEffect(c.spellId, auraId) &&
       Math.abs(c.logLine.timestamp - atMs) <= REAPPLY_PRESS_PAIR_MS,
   );
+}
+
+/** How far around a press an aura of its name still belongs to that press:
+ * from `PRESS_EFFECT_AURA_LEAD_MS` before it to `PRESS_EFFECT_AURA_LAG_MS`
+ * after it (fact7 class 3, enemyCDs `pressEffectEndSeconds`; T193's carry cut
+ * below reads the same window). */
+export const PRESS_EFFECT_AURA_LEAD_MS = 1000;
+export const PRESS_EFFECT_AURA_LAG_MS = 2000;
+
+/**
+ * pipeline T193 (B269, codex 80-WSL-BW57-12 #1): the press an APPLIED at
+ * `atMs` stands for — the source's latest SUCCESS of `auraId` (the id or a
+ * cast whose effect aura it is) on the holder `holderId`, after an open run's
+ * anchor `afterMs` (its last APPLIED / REFRESH / DOSE), at or before `atMs`
+ * and at most `PRESS_EFFECT_AURA_LAG_MS` before it, the window the press
+ * facts pair a press with its aura in; undefined with none. Past the run's
+ * official length, its ticks carry it only up to that press: what ticks
+ * after it is the new copy. The Hunt is cast at 100 s, its new copy ticks at
+ * 101.599 s and is APPLIED at 101.600 s — 1.6 s after the cast, beyond
+ * `REAPPLY_PRESS_PAIR_MS` — and that tick read as the old run (applied at
+ * 10.4 s, REMOVED lost) still going. A press the APPLIED does not pair with
+ * cuts nothing: Outbreak re-presses Virulent Plague with no REFRESH row and
+ * its ticks run on (54c07981 r6: Outbreaks at 34.1, 47.8 and 92.9 s, the
+ * re-stated APPLIED at 107.5 s), and one on another unit is not this run's.
+ */
+export function sourcePressOfApplied(
+  casts: ReadonlyArray<{
+    spellId?: string | null;
+    destUnitId?: string;
+    logLine: { timestamp: number; event?: string };
+  }>,
+  auraId: string,
+  holderId: string | undefined,
+  afterMs: number,
+  atMs: number,
+): number | undefined {
+  let latest: number | undefined;
+  for (const c of casts) {
+    const ms = c.logLine.timestamp;
+    if (
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      !!holderId &&
+      c.destUnitId === holderId &&
+      !!c.spellId &&
+      isCastOrEffect(c.spellId, auraId) &&
+      // the run's own press may be its anchor (a re-stated APPLIED opens at
+      // its press, `restatedPressS`), read back from round seconds
+      ms - afterMs > 1e-3 &&
+      ms <= atMs &&
+      atMs - ms <= PRESS_EFFECT_AURA_LAG_MS &&
+      (latest === undefined || ms > latest)
+    )
+      latest = ms;
+  }
+  return latest;
 }
 
 /** Every [cast, effect aura] pair of the table — for the readers that build

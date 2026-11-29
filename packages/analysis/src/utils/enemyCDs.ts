@@ -10,6 +10,8 @@ import {
 import {
   castAndEffectIds,
   effectSpanIdsOfCast,
+  PRESS_EFFECT_AURA_LAG_MS,
+  PRESS_EFFECT_AURA_LEAD_MS,
   TALENT_EFFECT_AURAS_OF_CAST,
   triggeredEffectAurasOfCast,
 } from "../data/castEffectAuras";
@@ -1793,10 +1795,6 @@ export function observedCastEndMs(
   );
   return end === null ? null : matchStartMs + end * 1000;
 }
-
-/** how far around a press an aura of its name still belongs to that press */
-const PRESS_EFFECT_AURA_LEAD_MS = 1000;
-const PRESS_EFFECT_AURA_LAG_MS = 2000;
 
 /** How long after a press a damage row of its own name is still that
  * press's delivery. Not a travel-time table: one bound for every button,

@@ -6,6 +6,7 @@ import {
   castsOfEffectAura,
   isCastOrEffect,
   sourcePressedAuraNear,
+  sourcePressOfApplied,
 } from "../data/castEffectAuras";
 import { analysisDataReady } from "../data/ensure";
 import { CC_DURATION_TALENT_MODIFIERS } from "../data/spellEffectData";
@@ -442,6 +443,25 @@ export function buildAuraIntervalsUncached(
   // whether from a real pairing or an earlier fallback — see module header.
   const lastCloseToSBySpellId = new Map<string, number>();
 
+  /** The round second of the press of `caster` an APPLIED of `auraId` at
+   * `atMs` stands for, after an open run's anchor `anchorS`
+   * (`sourcePressOfApplied`). */
+  const pressAfterAnchorS = (
+    caster: Pick<ICombatUnit, "spellCastEvents">,
+    auraId: string,
+    anchorS: number,
+    atMs: number,
+  ): number | undefined => {
+    const ms = sourcePressOfApplied(
+      caster.spellCastEvents ?? [],
+      auraId,
+      unit.id,
+      combat.startTime + anchorS * 1000,
+      atMs,
+    );
+    return ms === undefined ? undefined : rel(ms);
+  };
+
   /** fact9 D19: the round second of the press a re-stated APPLIED stands
    * for — its source's SUCCESS of the aura (or its cast) on this unit,
    * the latest before the batch, inside the aura's official length and
@@ -529,9 +549,17 @@ export function buildAuraIntervalsUncached(
         ev === LogEvent.SPELL_AURA_APPLIED &&
         dOpen !== null &&
         t > existing.lastSeenS + dOpen;
-      const tickBefore = pastCap
-        ? lastTickIn(key, existing.lastSeenS, t)
-        : undefined;
+      // …but only up to the press this row stands for: what ticks after
+      // that press is its new copy (B269, codex 80-WSL-BW57-12 #1: The Hunt's new
+      // copy ticks at 101.599 s, APPLIED at 101.600 s, 1.6 s after its cast)
+      const pressAfterS =
+        existing !== undefined && caster !== undefined
+          ? pressAfterAnchorS(caster, id, existing.lastSeenS, a.timestamp)
+          : undefined;
+      const tickBefore =
+        pastCap && pressAfterS === undefined
+          ? lastTickIn(key, existing.lastSeenS, t)
+          : undefined;
       const rebroadcast =
         existing !== undefined &&
         ev === LogEvent.SPELL_AURA_APPLIED &&
@@ -569,7 +597,7 @@ export function buildAuraIntervalsUncached(
         const tickedTo =
           d === null || capS >= t
             ? undefined
-            : carriedPastCap(key, existing, capS, t);
+            : carriedPastCap(key, existing, capS, pressAfterS ?? t);
         out.push({
           spellId: id,
           spellName: existing.spellName,
@@ -814,7 +842,7 @@ export function lastPeriodicTickMs(
  * `builderNewApplication`.
  */
 export function appliedRestatesRun(
-  pressRows: Parameters<typeof sourcePressedAuraNear>[0],
+  pressRows: Parameters<typeof sourcePressOfApplied>[0],
   holder:
     | Partial<Pick<ICombatUnit, "id" | "auraEvents" | "damageIn" | "missesIn">>
     | undefined,
@@ -828,6 +856,13 @@ export function appliedRestatesRun(
   if (sourcePressedAuraNear(pressRows, auraId, atMs)) return false;
   const capMs = anchorMs + durationS * 1000;
   if (atMs <= capMs) return true;
+  // the ticks carry the run only up to the press this row stands for (B269,
+  // codex 80-WSL-BW57-12 #1)
+  if (
+    sourcePressOfApplied(pressRows, auraId, holder?.id, anchorMs, atMs) !==
+    undefined
+  )
+    return false;
   return tickingRestatement(
     lastPeriodicTickMs(holder, auraId, srcUnitId, anchorMs, atMs),
     capMs,
@@ -879,7 +914,11 @@ export function joinReappliedIntervals(
   const out: IAuraInterval[] = [];
   const lastOf = new Map<string, IAuraInterval>();
   for (const iv of intervals) {
-    const key = `${iv.spellId}:${iv.srcUnitName}`;
+    // …from one source: two units of one name are two sources (B269, codex
+    // 80-WSL-BW57-12 #2: a same-name Demon Hunter's Hunt joined to the
+    // other's run, read under its GUID, hid the player's copy from T323's
+    // own-GUID reader)
+    const key = `${iv.spellId}:${iv.srcUnitName}:${iv.srcUnitId ?? ""}`;
     const prev = lastOf.get(key);
     const casts =
       prev && prev.inferredEnd && Math.abs(prev.toS - iv.fromS) < 1e-6

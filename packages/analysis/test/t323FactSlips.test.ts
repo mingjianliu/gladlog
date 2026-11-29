@@ -530,6 +530,42 @@ describe("T323 (c) — codex 85-tk-L6-T323-2", () => {
     expect(s.to).toBeCloseTo(335.43, 2);
   });
 
+  // B269 (codex 80-WSL-BW57-12 #2): the same-name caster's copy on the player
+  // (REMOVED lost) last ticks in the ms this press's copy is APPLIED there,
+  // 1.9 s after its cast; T193 carries that copy to the tick, and the two
+  // abutting runs must not be joined under the other caster's GUID
+  it("a same-name caster's run ticking up to this press's player copy leaves that copy this press's", () => {
+    const tick = (s: number) => ({
+      spellId: "370969",
+      srcUnitId: "dh2",
+      destUnitId: "v",
+      amount: 100,
+      timestamp: T0 + s * 1000,
+      logLine: {
+        event: LogEvent.SPELL_PERIODIC_DAMAGE,
+        timestamp: T0 + s * 1000,
+      },
+    });
+    const v = {
+      ...holder("v", CombatUnitType.Player, [
+        {
+          ...aura("v", "370969", LogEvent.SPELL_AURA_APPLIED, 322),
+          srcUnitId: "dh2",
+        },
+        aura("v", "370969", LogEvent.SPELL_AURA_APPLIED, 330.95),
+        aura("v", "370969", LogEvent.SPELL_AURA_REMOVED, 334),
+      ]),
+      damageIn: [323, 325, 327, 329, 330.95].map(tick),
+    };
+    const dh2 = {
+      ...(huntCaster(321) as object),
+      id: "dh2",
+      spellCastEvents: [],
+    };
+    const s = huntSpan({ v, dh2, ...pet(dotRows("pet", 330.95, 337)) });
+    expect(s.to).toBeCloseTo(334, 2);
+  });
+
   // #3 / #4: an effect laid along the press's flight (Breath of Eons 442204,
   // Temporal Wound 409560, T122)
   const BOE = "442204";
