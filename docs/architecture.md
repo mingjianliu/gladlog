@@ -360,10 +360,10 @@ Generated artefacts are produced by `packages/analysis/scripts/datagen/` from wa
 | Artefact                          | Size / count                                        |
 | --------------------------------- | --------------------------------------------------- |
 | `spellNames.json`                 | 416,203 entries, 12,313,428 bytes                   |
-| `talentIdMap.json`                | 40 specs (3.2 MB on disk)                           |
-| `spellIconsGenerated.ts`          | 43,527 entries, 7,716 distinct icons, 824,557 bytes |
+| `talentIdMap.json`                | 40 specs (3.3 MB on disk)                           |
+| `spellIconsGenerated.json`        | 43,527 entries, 7,716 distinct icons, 824,557 bytes |
 | `spellNamesZhGenerated.json`      | 41,477 entries, 1,009,197 bytes                     |
-| `spellEffectGenerated.ts`         | 9,609 entries, 653,902 bytes                        |
+| `spellEffectGenerated.json`       | 9,609 entries, 653,902 bytes                        |
 | `mitigationGenerated.json`        | 20 entries (8 unresolved), 1,897 bytes              |
 | `parser-compat/enumsGenerated.ts` | 41 specs, 14 classes                                |
 

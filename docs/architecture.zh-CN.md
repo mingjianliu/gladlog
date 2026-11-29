@@ -360,10 +360,10 @@ analysis 的函数要的是旧的 `ICombatUnit` 形状。`parser-compat` 导出�
 | 生成物                            | 规模                                    |
 | --------------------------------- | --------------------------------------- |
 | `spellNames.json`                 | 416,203 条,12,313,428 字节              |
-| `talentIdMap.json`                | 40 个专精(磁盘 3.2 MB)                  |
-| `spellIconsGenerated.ts`          | 43,527 条,7,716 个不同图标,824,557 字节 |
+| `talentIdMap.json`                | 40 个专精(磁盘 3.3 MB)                  |
+| `spellIconsGenerated.json`        | 43,527 条,7,716 个不同图标,824,557 字节 |
 | `spellNamesZhGenerated.json`      | 41,477 条,1,009,197 字节                |
-| `spellEffectGenerated.ts`         | 9,609 条,653,902 字节                   |
+| `spellEffectGenerated.json`       | 9,609 条,653,902 字节                   |
 | `mitigationGenerated.json`        | 20 条(8 条未解析),1,897 字节            |
 | `parser-compat/enumsGenerated.ts` | 41 个专精,14 个职业                     |
 
