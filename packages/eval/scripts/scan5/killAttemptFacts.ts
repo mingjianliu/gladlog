@@ -35,7 +35,11 @@ import {
   damageSentAmount,
   sentSharePct,
 } from "@gladlog/analysis/src/utils/incomingPressure";
-import { extractKillAttempts } from "@gladlog/analysis/src/utils/killAttempts";
+import {
+  extractKillAttempts,
+  killCreditEndMs,
+  killTeamDamageOver,
+} from "@gladlog/analysis/src/utils/killAttempts";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
@@ -342,14 +346,24 @@ function run1(ctx: IRoundCtx, line: string): void {
   // (ec7bd3f5 1:53: 81 % from 1:53.0, 84 % from 1:53.999, 78 % from the stun's
   // own landing): every start and end those seconds allow, one per row they hold
   const inside = dead >= fromMs && dead < toMs;
-  // the 5 s after stop at the round's end (fact9 D16: `creditEndMs`, read
-  // through the product's `roundEndMs`)
-  const roundEnd = roundEndMs(ctx.legacy);
-  const endFrom = Math.min(
-    inside ? dead + 5000 : ctx.start + toSec * 1000 + 5000,
-    roundEnd,
-  );
-  const endTo = Math.min(inside ? dead + 5000 : toMs + 5000, roundEnd);
+  // the 5 s after stop, never past the round's end (fact9 D16: `creditEndMs`),
+  // through the producer's own end (`killCreditEndMs`, pipeline T326): a
+  // bracket the death cut ends at the death, an open one anywhere in its
+  // printed last second
+  const creditEnd = (toMsOfBracket: number) =>
+    Math.round(
+      killCreditEndMs(
+        ctx.legacy,
+        ctx.start,
+        (toMsOfBracket - ctx.start) / 1000,
+      ),
+    );
+  const endFrom = creditEnd(inside ? dead : ctx.start + toSec * 1000);
+  const endTo = creditEnd(inside ? dead : toMs);
+  // the share is of what the team SENT: the product's own sums
+  // (`killTeamDamageOver`), a deferral shield's row with its sign (user
+  // ruling 2026-11-26, T283 — before it, FT-T02b left the row out: 5c48e842
+  // 1:09, 0.41M of Stretch Time rows, 50 % with them out, 62 % in)
   const rows = friends
     .flatMap((f) => (f.damageOut ?? []) as any[])
     .filter(
@@ -358,25 +372,20 @@ function run1(ctx: IRoundCtx, line: string): void {
         d.logLine.timestamp <= endTo &&
         enemyIds.has(d.destUnitId),
     )
-    // the share is of what the team SENT: the product's own reading, a
-    // deferral shield's row with its sign (user ruling 2026-11-26, T283 —
-    // before it, FT-T02b left the row out: 5c48e842 1:09, 0.41M of Stretch
-    // Time rows, 50 % with them out, 62 % in)
     .map((d) => ({
+      ...d,
+      effectiveAmount: d.effectiveAmount ?? 0,
       t: d.logLine.timestamp as number,
-      v: damageSentAmount({ ...d, effectiveAmount: d.effectiveAmount ?? 0 }),
-      on: d.destUnitId === target.id,
     }));
   const shareOver = (startMs: number, endMs: number) => {
-    let on = 0;
-    let all = 0;
-    for (const r of rows) {
-      if (r.t < startMs || r.t > endMs) continue;
-      all += r.v;
-      if (r.on) on += r.v;
-    }
+    const sums = killTeamDamageOver(
+      [{ damageOut: rows }] as never,
+      enemyIds,
+      startMs,
+      endMs,
+    );
     // the producer's share, held to 0–100 (`sentSharePct`)
-    return sentSharePct(on, all);
+    return sentSharePct(sums.byEnemy.get(target.id) ?? 0, sums.total);
   };
   const starts = [
     fromMs,

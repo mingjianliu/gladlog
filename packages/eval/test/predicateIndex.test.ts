@@ -284,6 +284,7 @@ import * as swingTwins from "../../parser/src/l3/swingTwins";
 // (GH #76): the script is import-safe (its main() runs only when invoked as
 // argv[1]) and pulls nothing beyond storeAccess + analysis.
 import * as candidateDiagnostics from "../scripts/candidateDiagnostics";
+import * as fact2Scan from "../scripts/fact2Scan";
 import * as abCompareStats from "../src/ab/abCompareStats";
 import * as appCandidates from "../src/corpus/appCandidates";
 import * as baselineFindings from "../src/explore/baselineFindings";
@@ -3731,6 +3732,37 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/utils/killAttempts.ts`,
     symbol: "attemptSpanOutsideForm",
     mod: killAttempts,
+  },
+  // pipeline T326: the kill pick, its sums and its span end, read by fact2Scan killTargetInside and scan5 killFocusOverSpan
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killPickOf",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killClearingByMostSent",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killTeamDamageOver",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killCreditEndMs",
+    mod: killAttempts,
+  },
+  {
+    file: "packages/eval/scripts/fact2Scan.ts",
+    symbol: "insideBracketKillTop",
+    mod: fact2Scan,
+  },
+  {
+    file: "packages/eval/scripts/fact2Scan.ts",
+    symbol: "killTargetReading",
+    mod: fact2Scan,
   },
   {
     file: `${E}/quality/promptQualityCheck.ts`,

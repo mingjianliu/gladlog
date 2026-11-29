@@ -259,16 +259,15 @@ import {
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
-  damageSentAmount,
   isAttackerSideAbsorb,
-  isDamageTakenRow,
   isDeferralAbsorb,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import {
   extractKillAttempts,
+  killPickOf,
+  killTeamDamageOver,
   pressIsSelfBuffNamingEnemy,
 } from "@gladlog/analysis/src/utils/killAttempts";
-import { KW_BURST_MIN_DAMAGE } from "@gladlog/analysis/src/utils/offensiveWindows";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
@@ -428,14 +427,32 @@ const VULN =
 const BURST =
   /^ {2}\[KILL WINDOW\] (\d+:\d\d)–(\d+:\d\d) on [^(]+\(([^)]+)\): team burst (\d+)k(?: \(\+(\d+)k absorbed\))?/;
 let contexts = 0;
+/** the gate's rows as the producer's sums take them: hand-built and legacy
+ * rows may lack `effectiveAmount` */
+const withAmount = (ours: readonly any[]) =>
+  ours.map((f) => ({
+    damageOut: ((f.damageOut ?? []) as any[]).map((d) => ({
+      ...d,
+      effectiveAmount: d.effectiveAmount ?? 0,
+    })),
+  }));
+const enemyPlayerIds = (units: readonly any[], ownerReaction: number) =>
+  new Set(
+    units
+      .filter((u) => u.reaction !== ownerReaction && u.info)
+      .map((u) => u.id as string),
+  );
+
 /**
  * `killTargetInside`'s reading of who the team hit inside a KILL ATTEMPTS
- * bracket [aMs, bMs): the producer's pick rule (`extractKillAttempts`, B263)
- * — the most SENT (`damageSentAmount`, a deferral shield's row signed, T283)
- * among the enemy players whose TAKEN (`isDamageTakenRow`) clears
- * `KW_BURST_MIN_DAMAGE` there (codex 85-tk-L1-T283-b263j: 40k Time Dilation
- * held on e1, which took 20k, was counted as e1's 60k against e2's 35k).
- * With no deferral row sent and taken are one sum, as before.
+ * bracket [aMs, bMs): the producer's own pick (`killPickOf` over
+ * `killTeamDamageOver`, pipeline T326 — the gate re-implemented the rule
+ * through B263 and drew a new constructed edge every review round): the most
+ * SENT among the enemy players whose TAKEN clears the burst floor there
+ * (codex 85-tk-L1-T283-b263j: 40k Time Dilation held on e1, which took 20k,
+ * was counted as e1's 60k against e2's 35k). Only the inside-the-bracket
+ * list is read: the printed bracket is the line's, and the slack's leader
+ * is the producer's fallback, not a rival of the printed target.
  */
 export function insideBracketKillTop(
   ours: readonly any[],
@@ -449,36 +466,19 @@ export function insideBracketKillTop(
   /** whether the unit cleared the floor on what it took — the candidates */
   eligible: (id: string) => boolean;
 } {
-  const byEnemy = new Map<string, number>();
-  const takenBy = new Map<string, number>();
-  for (const f of ours)
-    for (const d of (f.damageOut ?? []) as any[]) {
-      const ts = d.logLine.timestamp;
-      if (ts < aMs || ts >= bMs) continue;
-      const row = { ...d, effectiveAmount: d.effectiveAmount ?? 0 };
-      byEnemy.set(
-        d.destUnitId,
-        (byEnemy.get(d.destUnitId) ?? 0) + damageSentAmount(row),
-      );
-      if (isDamageTakenRow(row))
-        takenBy.set(
-          d.destUnitId,
-          (takenBy.get(d.destUnitId) ?? 0) + Math.abs(row.effectiveAmount),
-        );
-    }
-  const top = [...byEnemy]
-    .filter(
-      ([id]) =>
-        (takenBy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE &&
-        units.some(
-          (u) => u.id === id && u.reaction !== ownerReaction && u.info,
-        ),
-    )
-    .sort((x, y) => y[1] - x[1])[0];
+  const sums = killTeamDamageOver(
+    withAmount(ours) as never,
+    enemyPlayerIds(units, ownerReaction),
+    aMs,
+    bMs - 1,
+  );
+  const { insideClearing } = killPickOf(sums, sums);
+  const topId = insideClearing[0];
   return {
-    top,
-    byEnemy,
-    eligible: (id) => (takenBy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE,
+    top:
+      topId === undefined ? undefined : [topId, sums.byEnemy.get(topId) ?? 0],
+    byEnemy: sums.byEnemy,
+    eligible: (id) => insideClearing.includes(id),
   };
 }
 
@@ -490,8 +490,9 @@ export function insideBracketKillTop(
  * after a bracket that closed at 42.0 s flagged the right one) — every cut a
  * row of the two boundary seconds allows, not only their corners (843c7fff
  * r1 1:06–1:12: the producer's 66.128–72.891 reads the printed target first,
- * every corner span the other). The 0.8 tolerance is among the floor's
- * candidates — a printed target under it on what it took is no near-top pick
+ * every corner span the other). Each span is read by the producer's pick
+ * (`insideBracketKillTop`). The 0.8 tolerance is among its candidates — a
+ * printed target under the floor on what it took is no near-top pick
  * (b263k #1). `top` / `byEnemy` are the widest span's, for the message.
  */
 export function killTargetReading(
@@ -507,89 +508,45 @@ export function killTargetReading(
   wrong: boolean;
 } {
   const wide = insideBracketKillTop(ours, units, ownerReaction, aMs, bMs);
-  const enemyIds = [
-    ...new Set(
-      units
-        .filter((u) => u.reaction !== ownerReaction && u.info)
-        .map((u) => u.id as string),
-    ),
+  // the rows inside [a, b), once: every cut below sums these alone
+  const inside = [
+    {
+      damageOut: ours.flatMap((f) =>
+        ((f.damageOut ?? []) as any[]).filter(
+          (d) => d.logLine.timestamp >= aMs && d.logLine.timestamp < bMs,
+        ),
+      ),
+    },
   ];
-  // each row inside [a, b), in time order, as its per-enemy (sent, taken)
-  const rows: { ts: number; k: number; sent: number; taken: number }[] = [];
-  for (const f of ours)
-    for (const d of (f.damageOut ?? []) as any[]) {
-      const ts = d.logLine.timestamp;
-      const k = enemyIds.indexOf(d.destUnitId);
-      if (ts < aMs || ts >= bMs || k < 0) continue;
-      const row = { ...d, effectiveAmount: d.effectiveAmount ?? 0 };
-      rows.push({
-        ts,
-        k,
-        sent: damageSentAmount(row),
-        taken: isDamageTakenRow(row) ? Math.abs(row.effectiveAmount) : 0,
-      });
-    }
-  rows.sort((x, y) => x.ts - y.ts);
-  // prefix sums: P[i][k] = enemy k's (sent, taken) over rows[0, i)
-  const n = enemyIds.length;
-  const sentP: number[][] = [new Array(n).fill(0)];
-  const takenP: number[][] = [new Array(n).fill(0)];
-  for (const r of rows) {
-    const s = [...sentP[sentP.length - 1]!];
-    const t = [...takenP[takenP.length - 1]!];
-    s[r.k] += r.sent;
-    t[r.k] += r.taken;
-    sentP.push(s);
-    takenP.push(t);
-  }
-  // a cut at index i: rows [0, i) are before it. Starts: any cut inside the
-  // first second; ends: any cut inside the last (exclusive of later rows)
   // a bracket is an inclusive millisecond span: a start s in [a, a + 999]
   // takes every row with ts >= s, an end e in [b − 1000, b − 1] every row
   // with ts <= e — rows of one millisecond are never split (codex
-  // 85-tk-L1-T283-b263l #1)
-  const firstAt = (ms: number) => {
-    const i = rows.findIndex((r) => r.ts >= ms);
-    return i < 0 ? rows.length : i;
-  };
+  // 85-tk-L1-T283-b263l #1). The cuts that differ are the rows' own
+  // milliseconds in the two boundary seconds.
   const tsIn = (fromMs: number, toMs: number) => [
     ...new Set(
-      rows.filter((r) => r.ts >= fromMs && r.ts <= toMs).map((r) => r.ts),
+      inside[0]!.damageOut
+        .map((d) => d.logLine.timestamp as number)
+        .filter((t) => t >= fromMs && t <= toMs),
     ),
   ];
-  const starts = [
-    ...new Set([aMs, ...tsIn(aMs, aMs + 998).map((t) => t + 1)].map(firstAt)),
-  ];
-  const ends = [
-    ...new Set(
-      [bMs - 1000, ...tsIn(bMs - 1000, bMs - 1)].map((e) => firstAt(e + 1)),
-    ),
-  ];
-  const ti = enemyIds.indexOf(targetId);
+  const starts = [aMs, ...tsIn(aMs, aMs + 998).map((t) => t + 1)];
+  const ends = [bMs - 1000, ...tsIn(bMs - 1000, bMs - 1)];
   let any = false;
-  for (const si of starts)
-    for (const ei of ends) {
-      if (ei < si) continue;
+  for (const s of starts)
+    for (const e of ends) {
+      if (e < s - 1) continue;
       any = true;
-      const eligibleK = (k: number) =>
-        takenP[ei]![k]! - takenP[si]![k]! >= KW_BURST_MIN_DAMAGE;
-      let top = -1;
-      let topSent = -Infinity;
-      for (let k = 0; k < n; k++) {
-        if (!eligibleK(k)) continue;
-        const v = sentP[ei]![k]! - sentP[si]![k]!;
-        if (v > topSent) {
-          top = k;
-          topSent = v;
-        }
-      }
+      // [s, e] inclusive: `insideBracketKillTop` reads [aMs, bMs)
+      const cut = insideBracketKillTop(inside, units, ownerReaction, s, e + 1);
       // a span with no candidate is one the line can be right over
-      if (top < 0) return { ...wide, wrong: false };
+      if (!cut.top) return { ...wide, wrong: false };
       // the printed target must be a candidate there (b263l #2: a 0 stood in
       // for an ineligible target and met 0.8 × a zero top); a tie is the
       // producer's own order, and the tolerance applies to a positive top
-      if (ti < 0 || !eligibleK(ti)) continue;
-      const onPrinted = sentP[ei]![ti]! - sentP[si]![ti]!;
+      if (!cut.eligible(targetId)) continue;
+      const topSent = cut.top[1];
+      const onPrinted = cut.byEnemy.get(targetId) ?? 0;
       if (onPrinted >= topSent || (topSent > 0 && onPrinted >= 0.8 * topSent))
         return { ...wide, wrong: false };
     }

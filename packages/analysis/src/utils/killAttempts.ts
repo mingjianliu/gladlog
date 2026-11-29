@@ -702,6 +702,110 @@ function teamFocusPct(sentOnTarget: number, total: number): number {
   return Math.round(sentSharePct(sentOnTarget, total));
 }
 
+/** The team's damage per enemy over one span — what the kill-attempt pick,
+ * its floor and its focus share are read from. */
+export interface IKillTeamDamageSums {
+  /** what the team SENT each enemy (`damageSentAmount`): the ranking
+   * and the focus share */
+  byEnemy: Map<string, number>;
+  /** what each enemy TOOK (`isDamageTakenRow`): the M figure, the floor */
+  takenByEnemy: Map<string, number>;
+  total: number;
+}
+
+/** Team damage per enemy inside [fromMs, toMs], both ends inclusive (one
+ * pass). The one sum the producer and its gates read (pipeline T326:
+ * fact2Scan `killTargetInside`, scan5 `killFocusOverSpan`). */
+export function killTeamDamageOver(
+  friendlies: readonly Pick<ICombatUnit, "damageOut">[],
+  enemyIds: ReadonlySet<string>,
+  fromMs: number,
+  toMs: number,
+): IKillTeamDamageSums {
+  const byEnemy = new Map<string, number>();
+  const takenByEnemy = new Map<string, number>();
+  let total = 0;
+  for (const f of friendlies) {
+    for (const d of f.damageOut) {
+      const ts = d.logLine.timestamp;
+      if (ts < fromMs || ts > toMs) continue;
+      if (!enemyIds.has(d.destUnitId)) continue;
+      // a deferral shield's row is sent damage (user ruling 2026-11-26,
+      // T283) and none the enemy took yet: the floor reads `takenByEnemy`
+      const sent = damageSentAmount(d);
+      total += sent;
+      byEnemy.set(d.destUnitId, (byEnemy.get(d.destUnitId) ?? 0) + sent);
+      if (isDamageTakenRow(d))
+        takenByEnemy.set(
+          d.destUnitId,
+          (takenByEnemy.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+        );
+    }
+  }
+  return { byEnemy, takenByEnemy, total };
+}
+
+/** The enemies whose TAKEN clears `KW_BURST_MIN_DAMAGE` over the sums' span,
+ * most SENT first (a tie keeps the order their rows were summed in). */
+export function killClearingByMostSent(sums: IKillTeamDamageSums): string[] {
+  return [...sums.byEnemy]
+    .filter(([id]) => (sums.takenByEnemy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE)
+    .sort((x, y) => y[1] - x[1])
+    .map(([id]) => id);
+}
+
+/**
+ * Whom a burst cluster's kill attempt is on, by enemy id — the one pick rule
+ * (`extractKillAttempts` and, pipeline T326, the gates that check its line).
+ * `inside` are the sums over the bracket, `whole` over bracket + kill-credit
+ * slack. `primaryId`: the most-sent enemy of the list the pick is read from
+ * (inside the bracket when anyone clears the floor there, else bracket +
+ * slack), when what it TOOK clears the floor — it stands or falls alone.
+ * `fallbackIds`: with no primary, the candidates tried in order — every
+ * enemy that clears the floor, most sent first, inside the bracket and then
+ * over bracket + slack. `insideClearing` is the first of those two lists.
+ */
+export function killPickOf(
+  inside: IKillTeamDamageSums,
+  whole: IKillTeamDamageSums,
+): {
+  primaryId: string | null;
+  fallbackIds: string[];
+  insideClearing: string[];
+} {
+  const insideClearing = killClearingByMostSent(inside);
+  const wholeClearing = killClearingByMostSent(whole);
+  // the sent leader of the list the pick is read from, when it clears
+  const leaderOf = (sums: IKillTeamDamageSums): string | null => {
+    let best: { id: string; dmg: number } | null = null;
+    for (const [id, dmg] of sums.byEnemy)
+      if (!best || dmg > best.dmg) best = { id, dmg };
+    return best !== null &&
+      (sums.takenByEnemy.get(best.id) ?? 0) >= KW_BURST_MIN_DAMAGE
+      ? best.id
+      : null;
+  };
+  return {
+    primaryId: insideClearing.length ? leaderOf(inside) : leaderOf(whole),
+    fallbackIds: [...insideClearing, ...wholeClearing],
+    insideClearing,
+  };
+}
+
+/** Where a bracket ending at `toSeconds` stops being read: the kill-credit
+ * slack after it, never past the round's end (fact9 D16). The one end of
+ * every sum, credit and attribution span. */
+export function killCreditEndMs(
+  combat: Parameters<typeof roundEndMs>[0],
+  matchStartMs: number,
+  toSeconds: number,
+): number {
+  return Math.min(
+    matchStartMs + (toSeconds + KILL_CREDIT_SLACK_S) * 1000,
+    roundEndMs(combat),
+  );
+}
+
 /**
  * Extracts stun-anchored kill attempts. `friendlies` are the attackers,
  * `enemies` the potential targets — pass them exactly as the other
@@ -798,10 +902,7 @@ export function extractKillAttempts(
   // team's damage in that tail: 53 % / 0.40M printed, 62 % / 0.36M up to
   // the death. The one end of every sum, credit and attribution span.
   const creditEndMs = (toSeconds: number) =>
-    Math.min(
-      matchStartMs + (toSeconds + KILL_CREDIT_SLACK_S) * 1000,
-      roundEndMs(combat),
-    );
+    killCreditEndMs(combat, matchStartMs, toSeconds);
 
   const attempts: IKillAttempt[] = [];
   for (const [targetName, stuns] of stunsByTarget) {
@@ -1212,40 +1313,8 @@ export function extractKillAttempts(
     };
     const enemyIds = new Set(enemies.map((e) => e.id));
     /** Team damage per enemy inside [fromMs, toMs] (one pass). */
-    const damageOver = (
-      fromMs: number,
-      toMs: number,
-    ): {
-      /** what the team SENT each enemy (`damageSentAmount`): the ranking
-       * and the focus share */
-      byEnemy: Map<string, number>;
-      /** what each enemy TOOK (`isDamageTakenRow`): the M figure, the floor */
-      takenByEnemy: Map<string, number>;
-      total: number;
-    } => {
-      const byEnemy = new Map<string, number>();
-      const takenByEnemy = new Map<string, number>();
-      let total = 0;
-      for (const f of friendlies) {
-        for (const d of f.damageOut) {
-          const ts = d.logLine.timestamp;
-          if (ts < fromMs || ts > toMs) continue;
-          if (!enemyIds.has(d.destUnitId)) continue;
-          // a deferral shield's row is sent damage (user ruling 2026-11-26,
-          // T283) and none the enemy took yet: the floor reads `takenByEnemy`
-          const sent = damageSentAmount(d);
-          total += sent;
-          byEnemy.set(d.destUnitId, (byEnemy.get(d.destUnitId) ?? 0) + sent);
-          if (isDamageTakenRow(d))
-            takenByEnemy.set(
-              d.destUnitId,
-              (takenByEnemy.get(d.destUnitId) ?? 0) +
-                Math.abs(d.effectiveAmount),
-            );
-        }
-      }
-      return { byEnemy, takenByEnemy, total };
-    };
+    const damageOver = (fromMs: number, toMs: number): IKillTeamDamageSums =>
+      killTeamDamageOver(friendlies, enemyIds, fromMs, toMs);
     for (const cl of clusters) {
       if (cl.from >= roundEndS) continue;
       const clusterTo = Math.min(cl.to, roundEndS);
@@ -1263,14 +1332,6 @@ export function extractKillAttempts(
         matchStartMs + cl.from * 1000,
         matchStartMs + clusterTo * 1000,
       );
-      const topOf = (byEnemy: Map<string, number>) => {
-        let best: { unit: ICombatUnit; dmg: number } | null = null;
-        for (const [id, dmg] of byEnemy) {
-          const unit = enemies.find((e) => e.id === id);
-          if (unit && (!best || dmg > best.dmg)) best = { unit, dmg };
-        }
-        return best;
-      };
       // the ranking is of what was sent; the floor is of what the target
       // TOOK (`takenByEnemy`, as the attempt's own floor below reads it —
       // T283 review 1b #2: a pick held up by a deferral shield's rows alone
@@ -1286,35 +1347,13 @@ export function extractKillAttempts(
       // the rest held by Time Dilation, and the 35k the other enemy took
       // lost its attempt and the Mass Dispel line on it). With one map for
       // both, as before T283, this is the old pick.
-      const clears = (
-        sums: ReturnType<typeof damageOver>,
-        top: { unit: ICombatUnit; dmg: number } | null,
-      ) =>
-        top !== null &&
-        (sums.takenByEnemy.get(top.unit.id) ?? 0) >= KW_BURST_MIN_DAMAGE;
-      // the fallback's candidates: every enemy whose taken clears the floor,
-      // most sent first — inside the bracket first, then over bracket + slack
-      const clearingByMostSent = (
-        sums: ReturnType<typeof damageOver>,
-      ): ICombatUnit[] =>
-        [...sums.byEnemy]
-          .filter(
-            ([id]) => (sums.takenByEnemy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE,
-          )
-          .sort((x, y) => y[1] - x[1])
-          .flatMap(([id]) => enemies.filter((e) => e.id === id));
-      const insideClearing = clearingByMostSent(inside);
-      const wholeClearing = clearingByMostSent(whole);
-      // the sent leader of the list the pick is read from, when it clears
-      const leaderOf = (
-        sums: ReturnType<typeof damageOver>,
-      ): ICombatUnit | null => {
-        const top = topOf(sums.byEnemy);
-        return clears(sums, top) ? top!.unit : null;
-      };
-      const primary = insideClearing.length
-        ? leaderOf(inside)
-        : leaderOf(whole);
+      // The rule itself is `killPickOf` (exported: the gates read it too).
+      const unitOf = (id: string) => enemies.filter((e) => e.id === id);
+      const pick = killPickOf(inside, whole);
+      const primary = pick.primaryId
+        ? (unitOf(pick.primaryId)[0] ?? null)
+        : null;
+      const fallbackOrder = pick.fallbackIds.flatMap(unitOf);
       /** The attempt's span and sums on `target`, or null where it is no
        * attempt (a Spirit of Redemption form leaves no span, or the floor
        * fails over the span). `fallback`: a target that is not the team's
@@ -1437,7 +1476,7 @@ export function extractKillAttempts(
       let plan: ReturnType<typeof planOn> = null;
       if (primary) plan = planOn(primary, false);
       else
-        for (const c of [...insideClearing, ...wholeClearing]) {
+        for (const c of fallbackOrder) {
           plan = planOn(c, true);
           if (plan) break;
         }
