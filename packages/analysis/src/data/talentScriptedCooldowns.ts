@@ -3088,6 +3088,20 @@ export const TIME_SPIRAL_FREE_PRESSES: Readonly<
   "375257": { spellIds: ["48020"], note: "Warlock — Demonic Circle: Teleport" },
   // charge category 1211
   "375258": { spellIds: ["6544"], note: "Warrior — Heroic Leap" },
+  // Not Time Spiral: the same encoding on another proc (pipeline T360, GH
+  // #231). The Mistweaver 12.1 class set 4pc 1296620 (「Rising Sun Kick and
+  // Rushing Wind Kick have a chance to cause their next cast to ignore
+  // their cooldown」, aura 4, 25 × PvpMultiplier 0.5) puts up 1296687
+  // (20 s), whose effects 0 / 1 are aura 411 (+1) and 500 on charge
+  // category 1518 — Rising Sun Kick 107428 and Rushing Wind Kick 467307
+  // (178341, the category's third member, has no corpus row). 1215 (285
+  // files): 234 Mistweavers, all wearing 4–5 pieces (no control group),
+  // 222 with the aura; 678 of its 681 REMOVED rows within 0–50 ms after
+  // one of those cast rows (median 14 ms, max 74), none before one.
+  "1296687": {
+    spellIds: ["107428", "467307"],
+    note: "Mistweaver 12.1 4pc — Rising Sun Kick / Rushing Wind Kick",
+  },
 };
 /**
  * A talent whose effect on a spell's cooldown the log does not let the
