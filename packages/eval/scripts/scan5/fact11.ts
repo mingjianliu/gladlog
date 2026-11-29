@@ -1956,11 +1956,18 @@ function stealthImmuneThroughHit(ctx: IRoundCtx): void {
   }
 }
 
+/** A KILL ATTEMPTS line's cause: its `FAILED: …` (or `KILL…`) segment, not
+ * a fact clause after it (`| target in your team's Cyclone m:ss–m:ss`) — which
+ * `KILL_ATTEMPT_LINE`'s last group reads on such a line (pipeline T325,
+ * 5bd3f471 r5 2:24). */
+const KILL_ATTEMPT_CAUSE = / \| (FAILED: |KILL)([^|]*)/;
+
 function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
   for (const l of ctx.lines) {
     const m = KILL_ATTEMPT_LINE.exec(l);
-    if (!m || !m[4]!.includes("forced a full immunity")) continue;
-    if (/forced a full immunity \[up since/.test(m[4]!)) continue;
+    const cause = KILL_ATTEMPT_CAUSE.exec(l);
+    if (!m || !cause || !cause[2]!.includes("forced a full immunity")) continue;
+    if (/forced a full immunity \[up since/.test(cause[2]!)) continue;
     const target = ctx.byName.get(m[3]!) as any;
     if (!target) continue;
     const fromMs = ctx.start + secOf(m[1]!) * 1000;
@@ -2071,21 +2078,30 @@ const SELF_ENDED_CLAUSE = new RegExp(
  * (`untargetableEndS`, the producer's reading) is the clause
  * `stealthSelfEndedClause` writes for it. Kind `wrong`: a printed clause no
  * such application gives; `missing`: such an application the line does not
- * name.
+ * name, where the rendered bracket places it inside the producer's window.
  */
 function stealthSelfEndedClause(ctx: IRoundCtx): void {
   const roundEnd = roundEndMs(ctx.legacy);
   for (const l of ctx.lines) {
     const m = KILL_ATTEMPT_LINE.exec(l);
-    if (!m || /^KILL/.test(m[4]!)) continue;
+    const cause = KILL_ATTEMPT_CAUSE.exec(l);
+    if (!m || !cause || cause[1] === "KILL") continue;
     const target = ctx.byName.get(m[3]!) as any;
     if (!target) continue;
+    // The bracket is printed on the floored grid: the attempt began inside
+    // its first printed second and ended inside its last, and an immunity
+    // counts to 5 s after that end. An application in the first second, or
+    // in the last second of the 5 s, may lie on either side of the
+    // producer's window: either reading of it holds (`sure` false) — 605
+    // f966f2d1 r1 [2:19–2:24], Mass Invisibility at 2:29.036.
     const fromMs = ctx.start + secOf(m[1]!) * 1000;
     const toMs = ctx.start + (secOf(m[2]!) + 1) * 1000 + 5000;
+    const sureFromMs = fromMs + 1000;
+    const sureToMs = toMs - 1000;
     const auras = ((target.auraEvents ?? []) as any[]).filter(
       (a) => a.destUnitId === target.id,
     );
-    const expected: Array<{ text: string; ms: number }> = [];
+    const expected: Array<{ text: string; ms: number; sure: boolean }> = [];
     for (const a of auras) {
       const id = String(a.spellId);
       if (ev(a) !== APPLIED) continue;
@@ -2126,9 +2142,10 @@ function stealthSelfEndedClause(ctx: IRoundCtx): void {
       expected.push({
         text: stealthSelfEndedText(nameOf(id, a.spellName ?? ""), fromS, endS),
         ms: tsOf(a),
+        sure: tsOf(a) >= sureFromMs && tsOf(a) < sureToMs,
       });
     }
-    const printed = [...m[4]!.matchAll(SELF_ENDED_CLAUSE)].map((x) => x[0]);
+    const printed = [...cause[2]!.matchAll(SELF_ENDED_CLAUSE)].map((x) => x[0]);
     if (printed.length === 0 && expected.length === 0) continue;
     ctx.bump("stealthSelfEndedClause");
     for (const p of printed)
@@ -2145,13 +2162,13 @@ function stealthSelfEndedClause(ctx: IRoundCtx): void {
     // time is the `wrong` above, not also missing
     const head = (t: string) => t.slice(0, t.indexOf(")") + 1);
     for (const e of expected)
-      if (!printed.some((p) => head(p) === head(e.text)))
+      if (e.sure && !printed.some((p) => head(p) === head(e.text)))
         ctx.violate(
           "stealthSelfEndedClause",
           "missing",
           e.ms,
           `${target.name}:${m[1]}:${e.text}`,
-          `${target.name} [${m[1]}–${m[2]}]: the log gives "${e.text}", the line reads ${m[4]!.slice(0, 120)}`,
+          `${target.name} [${m[1]}–${m[2]}]: the log gives "${e.text}", the line reads ${cause[2]!.slice(0, 120)}`,
           l,
         );
   }

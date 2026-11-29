@@ -441,7 +441,11 @@ describe("immunityBaitedSelfBroken — every stealth-kind immunity (T325)", () =
 
 describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () => {
   // the Vanish at 56.0 s with no REMOVED, the rogue's Cheap Shot at 57.3 s
-  const scanClause = (failed: string, hitMs?: number): string[] => {
+  const scanClause = (
+    failed: string,
+    hitMs?: number,
+    { vanishMs = 56_000, bracket = "0:55–0:58", tail = "" } = {},
+  ): string[] => {
     const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
     const rogue = {
       id: "r",
@@ -449,9 +453,9 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
       pid: "4",
       reaction: 2,
       info: {},
-      spellCastEvents: [cast(57_300, "r", "1833", "Cheap Shot")],
+      spellCastEvents: [cast(vanishMs + 1_300, "r", "1833", "Cheap Shot")],
       auraEvents: [
-        aura(LogEvent.SPELL_AURA_APPLIED, 56_000, "r", "11327", "Vanish"),
+        aura(LogEvent.SPELL_AURA_APPLIED, vanishMs, "r", "11327", "Vanish"),
       ],
       damageIn:
         hitMs === undefined
@@ -463,7 +467,7 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
       scan(
         runFact11,
         [owner, rogue],
-        [`  [0:55–0:58] on Rogue — burst | FAILED: ${failed}`],
+        [`  [${bracket}] on Rogue — burst | FAILED: ${failed}${tail}`],
         at(65_000),
       ),
       "stealthSelfEndedClause",
@@ -488,6 +492,39 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
 
   it("leaves one an aimed hit ended (GH #195)", () => {
     expect(scanClause("not enough damage", 57_200)).toEqual([]);
+  });
+
+  it("reads the cause, not a fact clause after it (5bd3f471 r5 2:24)", () => {
+    const tail = " | target in your team's Cyclone 0:57–0:59";
+    expect(
+      scanClause(
+        "Vanish (0:56) ended by the target's own action 1.3 s in",
+        undefined,
+        { tail },
+      ),
+    ).toEqual([]);
+    expect(scanClause("not enough damage", undefined, { tail })).toEqual([
+      "missing",
+    ]);
+  });
+
+  it("an application the floored bracket cannot place holds either reading", () => {
+    // in the first printed second, and in the last second of the 5 s after
+    // the printed end (f966f2d1 r1 [2:19–2:24]: Mass Invisibility 2:29.036)
+    for (const vanishMs of [55_400, 63_400]) {
+      const t = `Vanish (${vanishMs < 60_000 ? "0:55" : "1:03"}) ended by the target's own action 1.3 s in`;
+      expect(scanClause(t, undefined, { vanishMs }), String(vanishMs)).toEqual(
+        [],
+      );
+      expect(
+        scanClause("not enough damage", undefined, { vanishMs }),
+        String(vanishMs),
+      ).toEqual([]);
+    }
+    // …while one inside the sure part is still required
+    expect(
+      scanClause("not enough damage", undefined, { vanishMs: 62_900 }),
+    ).toEqual(["missing"]);
   });
 });
 
