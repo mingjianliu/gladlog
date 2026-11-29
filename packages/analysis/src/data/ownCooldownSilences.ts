@@ -1,4 +1,5 @@
 import kitRaw from "./interruptKitGenerated.json";
+import baselineRaw from "./ownCooldownSilencesGenerated.json";
 import { effectiveCooldownSeconds, spellEffectData } from "./spellEffectData";
 import { officialSilenceIds } from "./spellTags";
 
@@ -29,3 +30,23 @@ export const OWN_COOLDOWN_SILENCE_IDS: ReadonlySet<string> = new Set(
       (effectiveCooldownSeconds(id) ?? 0) > 0,
   ),
 );
+
+/**
+ * Does `spec` (a `CombatUnitSpec` value — the spec id) own the silence as a
+ * baseline button? DB2 SpecializationSpells (`genOwnCooldownSilences.ts` →
+ * `ownCooldownSilencesGenerated.json`): Shadow owns Silence, so a Shadow
+ * Priest who never pressed it still has it (codex 85-tk-L6-T254-1 #1:
+ * 2aded593 r13 had no row, r14 — five presses — had one).
+ */
+export function specOwnsCooldownSilence(
+  spellId: string,
+  spec: string | undefined,
+): boolean {
+  if (spec === undefined) return false;
+  const row = (
+    baselineRaw as {
+      specBaseline: Record<string, { specBaseline: number[] }>;
+    }
+  ).specBaseline[spellId];
+  return row?.specBaseline.includes(Number(spec)) ?? false;
+}

@@ -36,7 +36,7 @@ HEALER OFFENSE (each line states the condition it holds under):
 </healer_offense>
 
 <player_loadout>
-  NOTE: each unit's kit below lists only abilities there is evidence this player actually has THIS round (talent selection, PvP talents, casts, or a defensive every player of that spec owns without a talent). Do not base coaching on class/spec abilities absent from these lists — talents differ per player and, in Solo Shuffle, per round.
+  NOTE: each unit's kit below lists only abilities there is evidence this player actually has THIS round (talent selection, PvP talents, casts, or a defensive or a silence every player of that spec owns without a talent). Do not base coaching on class/spec abilities absent from these lists — talents differ per player and, in Solo Shuffle, per round.
   <unit id="1" name="Player3-Test" spec="Discipline Priest" role="log owner">
     <cooldowns>Pain Suppression [123–180s, 2 Charges, lasts 8s], Desperate Prayer [70s, lasts 20s] [UNUSED], Power Infusion [120s], Psychic Scream [30s] [UNUSED], Ultimate Penitence [240s, lasts 6.5s] [UNUSED], Evangelism [45s]</cooldowns>
     <pvp_toolkit>Phase Shift (Fade → ~1s untargetable / CC dodge)</pvp_toolkit>

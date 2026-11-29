@@ -8,6 +8,9 @@
 // goldens (findings.user, coach.user) by pipeline T235 (rulings R98 + R115:
 // "…is named beside it, and so is an external, …") — the same edit the
 // producer got, nothing regenerated.
+// The loadout's ownership note got the same treatment from pipeline T254
+// (ruling R107: "…or a defensive or a silence every player of that spec owns
+// without a talent").
 //
 // One fixture (real-match-sample, with one injected death so it yields
 // candidates — it is trimmed to 90 s and has no player death) feeds all three

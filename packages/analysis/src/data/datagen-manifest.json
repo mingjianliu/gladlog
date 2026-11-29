@@ -252,6 +252,10 @@
       "entries": 21,
       "producer": "packages/analysis/scripts/datagen/genBaselineDefensives.ts"
     },
+    "ownCooldownSilencesGenerated.json": {
+      "entries": 1,
+      "producer": "packages/analysis/scripts/datagen/genOwnCooldownSilences.ts"
+    },
     "kickPriorityPriorGenerated.json": {
       "entries": 1,
       "producer": "packages/eval/scripts/kickPriorityOutcomeProbe.ts emit-table"

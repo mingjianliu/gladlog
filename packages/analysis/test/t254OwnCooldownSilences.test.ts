@@ -9,7 +9,10 @@ import {
 } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
-import { OWN_COOLDOWN_SILENCE_IDS } from "../src/data/ownCooldownSilences";
+import {
+  OWN_COOLDOWN_SILENCE_IDS,
+  specOwnsCooldownSilence,
+} from "../src/data/ownCooldownSilences";
 import { isKickSpellId } from "../src/data/spellCategories";
 import { ccSpellIds } from "../src/data/spellTags";
 import { isControlCast, printsAsControlPress } from "../src/utils/castMissRows";
@@ -70,6 +73,30 @@ describe("silences with a cooldown of their own (T254)", () => {
     const row = ledger(priest).find((cd) => cd.spellId === SILENCE);
     expect(row?.tag).toBe("Control");
     expect(row?.casts).toHaveLength(2);
+  });
+
+  it("Shadow owns Silence by spec: a round with no press still has the row (codex -1 #1)", () => {
+    expect(specOwnsCooldownSilence(SILENCE, CombatUnitSpec.Priest_Shadow)).toBe(
+      true,
+    );
+    expect(
+      specOwnsCooldownSilence(SILENCE, CombatUnitSpec.Priest_Discipline),
+    ).toBe(false);
+    expect(
+      specOwnsCooldownSilence(STRANGULATE, CombatUnitSpec.DeathKnight_Unholy),
+    ).toBe(false);
+    const shadow = makeUnit("player-1", {
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Shadow,
+    });
+    const row = ledger(shadow).find((cd) => cd.spellId === SILENCE);
+    expect(row?.tag).toBe("Control");
+    expect(row?.casts).toHaveLength(0);
+    const disc = makeUnit("player-1", {
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Discipline,
+    });
+    expect(ledger(disc).some((cd) => cd.spellId === SILENCE)).toBe(false);
   });
 
   it("a death knight who pressed Strangulate has it too; one who did not has no row", () => {

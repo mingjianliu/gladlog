@@ -294,6 +294,9 @@ npx tsx packages/analysis/scripts/datagen/genInterruptKit.ts
 # with AcquireMethod != 3) → baselineDefensivesGenerated.json. Rerun after fetchTalents.ts and after any Defensive
 # row is added to classSpells.ts — a spell that moves INTO a talent tree must leave this table.
 npx tsx packages/analysis/scripts/datagen/genBaselineDefensives.ts
+# Silences with a cooldown of their own (pipeline T254, R107): which spec owns one as a baseline button
+# (SpecializationSpells over OWN_COOLDOWN_SILENCE_IDS) → ownCooldownSilencesGenerated.json. Shadow owns Silence.
+npx tsx packages/analysis/scripts/datagen/genOwnCooldownSilences.ts
 # 6f. off-GCD active abilities table (SpellCooldowns StartRecoveryTime==0; consumed by swimlane folding)
 npx tsx packages/analysis/scripts/datagen/genOffGcd.ts
 # 6f1. channelled spells (SpellMisc Attributes_1 bit 2 "Is Channelled"; kick-eaten's phase=channel,

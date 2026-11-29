@@ -43,6 +43,7 @@
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
+import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import type { IBurstLedgerEntry } from "../utils/burstLedger";
 import { enemySourceIds } from "../utils/cannotCastIntervals";
@@ -65,7 +66,11 @@ import { petCommands } from "../utils/petCommands";
 import { fmtTime } from "../utils/renderGrid";
 import { buildRosterSides } from "../utils/rosterSide";
 import { roundEndMs } from "../utils/roundEnd";
-import { ccMechanicOf, isInstantCast } from "../utils/spellMechanics";
+import {
+  ccMechanicOf,
+  isInstantCast,
+  isSilenceableCast,
+} from "../utils/spellMechanics";
 import { DMG_SPIKE_THRESHOLD } from "./timelineHelpers";
 
 /** A bookmark needs at least this many consecutive passing whole seconds. */
@@ -182,7 +187,11 @@ function sortControlCastBars(
   const ofCooldown = cds.map((cd) => castBarsOfCooldown(begun, owner, cd));
   const summonBars = cmd.summons.flatMap((u) =>
     castBarStartsInRound(u, combat).filter((b) =>
-      cmd.petRow(u, Math.round(start + b.t * 1000), getEnglishSpellName(b.id, b.name)),
+      cmd.petRow(
+        u,
+        Math.round(start + b.t * 1000),
+        getEnglishSpellName(b.id, b.name),
+      ),
     ),
   );
   const onLedger = new Set<CastBarStart>(ofCooldown.flat());
@@ -293,8 +302,7 @@ export function ccUseSummary(params: {
   const wentOffS = (englishName: string) =>
     [
       ...(owner.spellCastEvents ?? []).filter(
-        (e) =>
-          !cmd.commandRows.has(`${e.logLine.timestamp}|${e.spellId}`),
+        (e) => !cmd.commandRows.has(`${e.logLine.timestamp}|${e.spellId}`),
       ),
       ...cmd.summons.flatMap((u) =>
         (u.spellCastEvents ?? []).filter((e) => {
@@ -310,9 +318,7 @@ export function ccUseSummary(params: {
                 b.logLine.timestamp <= e.logLine.timestamp,
             )
             .sort((a, b) => b.logLine.timestamp - a.logLine.timestamp)[0];
-          return (
-            !!bar && cmd.petRow(u, bar.logLine.timestamp, name)
-          );
+          return !!bar && cmd.petRow(u, bar.logLine.timestamp, name);
         }),
       ),
     ]
@@ -365,8 +371,28 @@ export function ccUseSummary(params: {
     // User ruling 2026-09-25: a disarm is only worth a look against a melee
     // target (official mechanic 3 = disarmed).
     const isDisarm = ccMechanicOf(cd.spellId) === DISARM_MECHANIC;
+    // …and a silence against a target that cast something a silence stops
+    // inside the window (DB2 `isSilenceableCast`; pipeline T254, codex
+    // 85-tk-L6-T254-1 #2: s0/36-18-294 offered Silence on a Subtlety Rogue
+    // whose every cast of the spike was unsilenceable)
+    const isSilence = OWN_COOLDOWN_SILENCE_IDS.has(cd.spellId);
+    const castsSilenceable = (
+      target: ICombatUnit,
+      fromS: number,
+      toS: number,
+    ) =>
+      [
+        ...(target.spellCastEvents ?? []),
+        ...(target.castStartEvents ?? []),
+      ].some((c) => {
+        const t = (c.timestamp - start) / 1000;
+        return (
+          t >= fromS && t <= toS && !!c.spellId && isSilenceableCast(c.spellId)
+        );
+      });
     const scan = (target: ICombatUnit, fromS: number, toS: number) => {
       if (isDisarm && !isMeleeSpec(target.spec)) return [];
+      if (isSilence && !castsSilenceable(target, fromS, toS)) return [];
       const secs: number[] = [];
       const facts = new Map<number, { dist: number; dr: string }>();
       for (let s = Math.ceil(fromS); s <= Math.floor(toS); s++) {
