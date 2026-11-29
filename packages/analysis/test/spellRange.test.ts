@@ -14,6 +14,7 @@ vi.mock("../src/utils/talentOwnership", () => ({
 }));
 
 import closeIn from "../src/data/ccCloseInGenerated.json";
+import reachRaw from "../src/data/spellReachGenerated.json";
 import {
   CLEANSE_SPELLS_BY_TYPE,
   dispelReachYards,
@@ -29,6 +30,7 @@ import {
   ccThreatReachYards,
   healerReachToAccuse,
   healerReachYards,
+  placingPressesOf,
   RANGE_HITBOX_SLACK_YD,
   spellRangeForCaster,
   spellReachForCaster,
@@ -247,9 +249,8 @@ describe("ccThreatReachYards / ccThreatRadiusYards (GH #83)", () => {
   });
 
   it("T311: 光环自己有射程行时不换成按键的(电能图腾、恐惧)", () => {
-    // Capacitor Totem's stun 118905: 8 yd around the totem, kept (the 40 yd
-    // placement of the 192058 press waits on a ruling — codex
-    // 85-tk-L8-T311-1 #2)
+    // Capacitor Totem's stun 118905: 8 yd around the totem, kept while its
+    // press is not in hand (T356 below)
     expect(ccThreatReachYards(null, "118905")).toBe(8);
     expect(ccThreatRadiusYards(null, "118905")).toBe(8 + CC_CLOSE_IN_MELEE_YD);
     const p85 = (id: string) =>
@@ -258,6 +259,32 @@ describe("ccThreatReachYards / ccThreatRadiusYards (GH #83)", () => {
       30 + p85("118699"),
       5,
     );
+  });
+
+  it("T356: 电能图腾按键在手时,威胁半径是按键能放到的距离(40 码上限内)", () => {
+    // user ruling 2026-11-29: the press ready → the totem can go down
+    // anywhere in its 40 yd range, and stuns 8 yd around it
+    expect(placingPressesOf("118905")).toEqual(["192058"]);
+    const ready = ccThreatRadiusYards(null, "118905", (p) => p === "192058");
+    expect(ready).toBeGreaterThanOrEqual(CC_MAX_CAST_RANGE_YARDS);
+    expect(ready).toBeCloseTo(40 + 8 + CC_CLOSE_IN_RANGED_YD, 5);
+    // on cooldown (or no ledger): the totem's own 8 yd, as before
+    expect(ccThreatRadiusYards(null, "118905", () => false)).toBe(
+      8 + CC_CLOSE_IN_MELEE_YD,
+    );
+    // a control with a press of its own is not widened by a ready press
+    expect(ccThreatRadiusYards(null, "118699", () => true)).toBe(
+      ccThreatRadiusYards(null, "118699"),
+    );
+  });
+
+  it("T356: 「放下的东西周围」这一形状在数据里只有电能图腾", () => {
+    // every aura of the reach table: a new one is a reach the ruling did not
+    // cover — look at it before it widens a list
+    const ids = Object.keys(
+      (reachRaw as { spells: Record<string, unknown> }).spells,
+    ).filter((id) => placingPressesOf(id).length > 0);
+    expect(ids).toEqual(["118905"]);
   });
 
   it("T311: 缩短射程的天赋照它自己的射程算(codex 85-tk-L8-T311-1 #3)", () => {

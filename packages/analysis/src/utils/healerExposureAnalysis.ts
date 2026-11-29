@@ -52,6 +52,7 @@ import {
   isDeadAtRenderSecond,
   isHealerSpec,
   specToString,
+  unitCooldownAvailableAt,
   unitCooldownOf,
 } from "./cooldowns";
 import {
@@ -75,7 +76,7 @@ import {
 } from "./losAnalysis";
 import { CC_MAX_CAST_RANGE_YARDS, INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
-import { ccThreatRadiusYards } from "./spellRange";
+import { ccThreatRadiusYards, placingPressesOf } from "./spellRange";
 import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
 import {
   firstHostileInteractionMs,
@@ -601,6 +602,33 @@ export function controlLandsOnHealer(
 }
 
 /**
+ * Is the press that places a control (`placingPressesOf`: Capacitor Totem
+ * 192058) in the enemy's hand at a window's opening instant — the cooldown
+ * ledger's reading (`unitCooldownAvailableAt`, presses before the instant:
+ * one on the instant itself is the control being thrown), at the instant's
+ * rendered second as a `[RES]` row there reads it, so the ledger's 0.5 s
+ * slack never reaches past the printed second (scan5/controlCooldown
+ * `controlListedWhileSpent` holds a listed control spent to that second's
+ * end). Pipeline T356,
+ * user ruling 2026-11-29: with the press ready the totem's stun threatens
+ * within the 40 yd bound. False when the ledger has no row. The
+ * `[HEALER EXPOSURE]` gate (scan5/t356) reads this same predicate.
+ */
+export function placingPressReadyAt(
+  enemy: ICombatUnit,
+  combat: AtomicArenaCombat,
+  pressId: string,
+  atSeconds: number,
+): boolean {
+  return (
+    unitCooldownAvailableAt(enemy, combat, pressId, atSeconds, {
+      before: true,
+      atRenderSecond: true,
+    }) === true
+  );
+}
+
+/**
  * From when the healer is in combat: its first direct hostile interaction
  * with the enemy team — a hit on, or a hit from, an enemy player or an enemy
  * player's summon (`firstHostileInteractionMs`) — to the end of the round. An
@@ -632,8 +660,9 @@ export function analyzeHealerExposureAtBurst(
   /** every unit of the round, so a summon's CC is credited to its owner
    * (pets-summons F-PS3); absent = player-sourced CC only */
   allUnits?: Iterable<ICombatUnit>,
-  /** the round, for the healer's immunity-form spans; absent = none read */
-  combat?: Parameters<typeof buildAuraIntervals>[1],
+  /** the round, for the healer's immunity-form spans and the enemies'
+   * cooldown ledger (`placingPressReadyAt`); absent = neither read */
+  combat?: AtomicArenaCombat,
 ): IHealerExposureList {
   const enemyCCHistory = buildEnemyCCHistory(
     allFriendlyCCSummaries,
@@ -780,6 +809,17 @@ export function analyzeHealerExposureAtBurst(
         observedCCs.length > 0 ? observedCCs : primaryCC ? [primaryCC] : [];
 
       for (const { spellName, spellId, category } of ccSources) {
+        // a placed control's press in hand by the cooldown ledger (T356):
+        // the ledger reads the press's cooldown reductions (Storm Conduit's
+        // per-bolt seconds on Capacitor Totem), the gate below does not —
+        // its press rows are then the ledger's, its landings with no press
+        // row still its own (codex 85-tk-L8-T356-1 #1)
+        const pressReady = combat
+          ? (press: string) =>
+              placingPressReadyAt(enemy, combat, press, window.fromSeconds)
+          : undefined;
+        const placedReady =
+          !!pressReady && placingPressesOf(spellId).some(pressReady);
         if (
           enemyCcOnCooldownAt(
             enemy,
@@ -787,6 +827,7 @@ export function analyzeHealerExposureAtBurst(
             matchStartMs,
             window.fromSeconds,
             allUnits ?? [healer],
+            placedReady,
           )
         )
           continue;
@@ -807,7 +848,10 @@ export function analyzeHealerExposureAtBurst(
         // Shockwave kept a ready Storm Bolt off every list and out of the kit
         // (fact8 D25, 969a6b07: cast 8×, 0 listed). A second control of a
         // family carries the same DR, so the exposure label cannot move.
-        if (distance > ccThreatRadiusYards(enemy, spellId)) continue;
+        // a placed control (Capacitor Totem) reaches as far as its press
+        // could put it while that press is in hand (T356)
+        if (distance > ccThreatRadiusYards(enemy, spellId, pressReady))
+          continue;
         // Q2 at the window's instant — a control landing on that very ms is
         // on (fact6 D10: the window opened on the Cyclone's own ms; the line
         // said "already in Cyclone … the DR levels count it" and printed
@@ -1606,6 +1650,10 @@ function enemyCcOnCooldownAt(
   atSeconds: number,
   /** the units the control can have landed on */
   landingUnits: Iterable<ICombatUnit>,
+  /** the cooldown ledger has the button in hand (`placingPressReadyAt`,
+   * T356): its press rows are read there, with their cooldown reductions;
+   * only landings no press row explains still count here */
+  castsReadByLedger = false,
 ): boolean {
   // the casts this enemy pressed that ARE this control's button: its own
   // id, a cast whose effect it is by DB2 name (Ring of Frost 113724 →
@@ -1661,7 +1709,7 @@ function enemyCcOnCooldownAt(
       )
     )
       landingPresses.push(t);
-  const presses = [...castPresses, ...landingPresses]
+  const presses = [...(castsReadByLedger ? [] : castPresses), ...landingPresses]
     .filter((t) => t < atSeconds)
     .sort((a, b) => a - b);
   if (presses.length === 0) return false;

@@ -301,23 +301,64 @@ const CLOSE_IN = (
  * test/spellRange.test.ts.
  *
  * An aura with a reach row of its own keeps it, also where that row is the
- * effect's radius around a thing the press put elsewhere (Capacitor Totem's
- * stun 118905: 8 yd around a totem placed up to 40 yd away — codex
- * 85-tk-L8-T311-1 #2, recorded, waiting on a ruling: it widens the list).
+ * effect's radius around a thing a press put elsewhere (`placingPressesOf`:
+ * Capacitor Totem's stun 118905, 8 yd around a totem placed up to 40 yd
+ * away) — unless `pressReady` says such a press is in hand: the caster can
+ * still put the thing down anywhere in the press's reach, and the radius is
+ * then the press's (pipeline T356, user ruling 2026-11-29: "放图腾本身可以放
+ * 很远" — with the press ready it threatens within the 40 yd bound). A thing
+ * already down is not moved (Totemic Projection: out for now, same ruling).
  *
  * The generic CC_MAX_CAST_RANGE_YARDS when neither the id nor a press of it
  * has a reach. */
 export function ccThreatRadiusYards(
   caster: Caster | null | undefined,
   spellId: string | undefined,
+  /** is that press of the control in the caster's hand at the moment
+   * (`placingPressReadyAt` in healerExposureAnalysis); absent = no press is */
+  pressReady?: (pressId: string) => boolean,
 ): number {
   if (!spellId) return CC_MAX_CAST_RANGE_YARDS;
   const own = ownThreatRadiusYards(caster, spellId, false);
-  if (own !== null) return own;
+  if (own !== null) {
+    const placed = pressReady
+      ? placingPressesOf(spellId)
+          .filter((p) => pressReady(p))
+          .map((p) => ownThreatRadiusYards(caster, p, true))
+          .filter((r): r is number => r !== null)
+      : [];
+    return Math.max(own, ...placed);
+  }
   const byPress = castsOfEffectAura(spellId)
     .map((press) => ownThreatRadiusYards(caster, press, true))
     .filter((r): r is number => r !== null);
   return byPress.length > 0 ? Math.max(...byPress) : CC_MAX_CAST_RANGE_YARDS;
+}
+
+/** The presses that put down the thing a control aura's own reach row is
+ * the radius around: the aura's row is caster-centred (no range, a radius
+ * under the placeholder) and the press (`castsOfEffectAura`) is placed at a
+ * range, not aimed at an enemy unit. Capacitor Totem's stun 118905 (8 yd)
+ * ← 192058 (a totem placed up to 40 yd away) is the only such aura in the
+ * data (pinned in test/spellRange.test.ts); pipeline T356. */
+export function placingPressesOf(spellId: string): string[] {
+  const e = SPELLS[spellId];
+  if (
+    !e ||
+    !(e.rangeYards === 0) ||
+    !(e.radiusYards > 0 && e.radiusYards < PLACEHOLDER_RANGE_YD)
+  )
+    return [];
+  return castsOfEffectAura(spellId).filter((p) => {
+    const pe = SPELLS[p];
+    return (
+      p !== spellId &&
+      !!pe &&
+      pe.rangeYards > 0 &&
+      pe.rangeYards < PLACEHOLDER_RANGE_YD &&
+      aimedAtEnemyUnit(p) === false
+    );
+  });
 }
 
 /** A press's reach for `ccThreatRadiusYards`: `ccThreatReachYards`, and

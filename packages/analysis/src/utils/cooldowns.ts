@@ -7068,15 +7068,19 @@ export function pressReadyAgainAtSeconds(
 /**
  * "Did `unit` have `spellId` in hand at `tSeconds`" under the shared model
  * (`unitCooldownEntry` + `cdAvailableAt`); `before` drops presses at or
- * after t (a snapshot taken just before a window). Undefined when DB2 has no
- * row for the spell.
+ * after t (a snapshot taken just before a window); `atRenderSecond` reads
+ * the state at t's rendered second (`toRenderSecond`), the instant a `[RES]`
+ * row printed there reads, so a press the ledger's slack brings back inside
+ * the next second is not yet in hand (T356: 605 39-2 r2, Capacitor Totem
+ * back at 1:59.06 read ready at 1:58.67). Undefined when DB2 has no row for
+ * the spell.
  */
 export function unitCooldownAvailableAt(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
   spellId: string,
   tSeconds: number,
-  opts?: { before?: boolean },
+  opts?: { before?: boolean; atRenderSecond?: boolean },
 ): boolean | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
   if (!entry) return undefined;
@@ -7093,7 +7097,10 @@ export function unitCooldownAvailableAt(
           : {}),
       }
     : entry;
-  return cdAvailableAt(view, tSeconds);
+  return cdAvailableAt(
+    view,
+    opts?.atRenderSecond ? toRenderSecond(tSeconds) : tSeconds,
+  );
 }
 /**
  * Availability flips of an entry up to `untilSeconds` under the shared model:

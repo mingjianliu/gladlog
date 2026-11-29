@@ -11,7 +11,8 @@
  *    window's instant (the producer's own reading: `getUnitPositionAtTime`
  *    of both at the aligned burst window whose floored start is the line's
  *    second, `INTERP_MAX_GAP_MS`) against the control's threat radius — the
- *    producer's own `ccThreatRadiusYards` under its 40 yd outer bound, the
+ *    producer's own `ccThreatRadiusYards` under its 40 yd outer bound (with
+ *    the producer's `placingPressReadyAt` for a placed control, T356), the
  *    widest over the ids the printed name stands for (the ids of that name
  *    the listed enemy or its summons cast or applied this round; with none,
  *    the spec default's own id when the name is that, else all of the
@@ -32,7 +33,10 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
-import { SPEC_PRIMARY_CC } from "@gladlog/analysis/src/utils/healerExposureAnalysis";
+import {
+  placingPressReadyAt,
+  SPEC_PRIMARY_CC,
+} from "@gladlog/analysis/src/utils/healerExposureAnalysis";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -183,7 +187,14 @@ export function run(ctx: IRoundCtx): void {
             CC_MAX_CAST_RANGE_YARDS,
             Math.max(
               ...(ids.length ? ids : [undefined]).map((id) =>
-                ccThreatRadiusYards(enemy, id),
+                ccThreatRadiusYards(enemy, id, (press) =>
+                  placingPressReadyAt(
+                    enemy,
+                    ctx.legacy as any,
+                    press,
+                    inst[0]!,
+                  ),
+                ),
               ),
             ),
           );

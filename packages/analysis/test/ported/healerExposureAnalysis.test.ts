@@ -1219,3 +1219,89 @@ describe('healerExposureAnalysis — the healer must be a target (T305)', () => 
     expect(healerInCombatFromMs(makeUnit('h'), [enemy], [pet])).toBe(Infinity);
   });
 });
+
+describe('healerExposureAnalysis — Capacitor Totem by its press (T356)', () => {
+  // user ruling 2026-11-29: with the 192058 press in hand the totem can go
+  // down anywhere in its 40 yd range, so its stun threatens within the 40 yd
+  // bound; a totem already down is read by its own 8 yd (21 with close-in)
+  const run = (
+    enemyX: number,
+    opts: { withCombat?: boolean; pressedAtS?: number; windowS?: number; resto?: boolean; boltsFromS?: number } = {},
+  ) => {
+    const W = opts.windowS ?? 20;
+    const healer = makeUnit('h', { advancedActions: [makeAdvancedAction(MATCH_START + W * 1000, 0, 0)] });
+    for (const a of healer.advancedActions) (a as any).advancedActorId = 'h';
+    const shaman = makeUnit('e', {
+      name: 'E1',
+      spec: opts.resto ? CombatUnitSpec.Shaman_Restoration : CombatUnitSpec.Shaman_Elemental,
+      reaction: CombatUnitReaction.Hostile,
+      info: opts.resto
+        ? { teamId: '1', specId: '264', talents: [], pvpTalents: ['1217092'] } // Storm Conduit
+        : { teamId: '1', specId: '262', talents: [], pvpTalents: [] },
+      advancedActions: [makeAdvancedAction(MATCH_START + W * 1000, enemyX, 0)],
+      spellCastEvents: [
+        ...(opts.pressedAtS === undefined
+          ? []
+          : [makeSpellCastEvent('192058', MATCH_START + opts.pressedAtS * 1000, 'e', 'E1', 'e', 'E1')]),
+        // Lightning Bolts, 2 s apart (Storm Conduit takes seconds off the press)
+        ...(opts.boltsFromS === undefined
+          ? []
+          : Array.from({ length: 5 }, (_, k) =>
+              makeSpellCastEvent('188196', MATCH_START + (opts.boltsFromS! + 2 * k) * 1000, 'h', 'H', 'e', 'E1'),
+            )),
+      ],
+    } as any);
+    for (const a of shaman.advancedActions) (a as any).advancedActorId = 'e';
+    const friendCCSummary: any = {
+      ccInstances: [{ sourceName: 'E1', sourceId: 'e', spellId: '118905', spellName: 'Capacitor Totem' }],
+    };
+    const units = [healer, shaman];
+    const combat = { startTime: MATCH_START, endTime: MATCH_START + 120_000, units: { h: healer, e: shaman } } as any;
+    return analyzeHealerExposureAtBurst(
+      [{ fromSeconds: W }] as any,
+      [shaman],
+      healer,
+      { trinketUseTimes: [], ccInstances: [] } as any,
+      [friendCCSummary],
+      '1505',
+      MATCH_START,
+      units,
+      opts.withCombat === false ? undefined : combat,
+    ).flatMap((r) => r.threats.map((t) => t.ccSpellName));
+  };
+
+  it('按键在手:30 码外的萨满也列出电能图腾;45 码超出 40 码上限不列', () => {
+    expect(run(30)).toEqual(['Capacitor Totem']);
+    expect(run(45)).toEqual([]);
+  });
+
+  it('近处照旧:15 码内按键在不在手都列', () => {
+    expect(run(15)).toEqual(['Capacitor Totem']);
+  });
+
+  it('读不到冷却账本(没有对局对象)时只按图腾自己的 21 码', () => {
+    expect(run(30, { withCombat: false })).toEqual([]);
+    expect(run(15, { withCombat: false })).toEqual(['Capacitor Totem']);
+  });
+
+  it('按键刚按过(60 秒冷却内)不列,远近都一样', () => {
+    expect(run(30, { pressedAtS: 10 })).toEqual([]);
+    expect(run(15, { pressedAtS: 10 })).toEqual([]);
+  });
+
+  it('codex 85-tk-L8-T356-1 #1:风暴导管把冷却减到窗口前时,按账本算按键在手,照样列出', () => {
+    // pressed at 10 s (60 s), five bolts from 20 s: the ledger has it back
+    // before 55 s, the unreduced cooldown not until 70 s
+    expect(run(30, { resto: true, pressedAtS: 10, boltsFromS: 20, windowS: 55 })).toEqual(['Capacitor Totem']);
+    // without the bolts it is still down at 55 s
+    expect(run(30, { resto: true, pressedAtS: 10, windowS: 55 })).toEqual([]);
+  });
+
+  it('账本按打印秒读:冷却 1:10.0 转好,1:09.6 的窗口(打印 1:09)还不算在手', () => {
+    // 605 39-2 r2: back at 1:59.06, read ready at 1:58.67 through the
+    // ledger's 0.5 s slack, and listed at 1:58 (controlListedWhileSpent)
+    expect(run(30, { pressedAtS: 10, windowS: 69.6 })).toEqual([]);
+    expect(run(15, { pressedAtS: 10, windowS: 69.6 })).toEqual([]);
+    expect(run(30, { pressedAtS: 10, windowS: 70.2 })).toEqual(['Capacitor Totem']);
+  });
+});

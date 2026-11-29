@@ -4904,6 +4904,16 @@ const INDEX_B: PredicateRow[] = [
     mod: spellRange,
   },
   {
+    file: `${A}/utils/spellRange.ts`,
+    symbol: "placingPressesOf",
+    mod: spellRange,
+  },
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "placingPressReadyAt",
+    mod: healerExposureAnalysis,
+  },
+  {
     file: `${A}/data/kickPriorityHealSpells.ts`,
     symbol: "hardcastHealSpell",
     mod: kickPriorityHealSpells,
