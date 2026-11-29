@@ -6550,21 +6550,34 @@ function analyzePlayerCCAndTrinketUncached(
    * the window closed (fact10 D10, 11890839 1:35: a Capacitor Totem killed
    * 1.644 s after its summon, past the 1.5 s opening and before its ~2 s
    * pulse, logged no row and was read as a control that did not land). */
-  const summonKilledBeforeLanding = (
+  /** When a delayed control (`AOE_CC_LANDING_WINDOW_S`, `fromS` > 0) goes
+   * off: the pulse `pulseAssignment` gives the cast, never before its landing
+   * window opens — with none, the window's close. Undefined for a control
+   * that lands at its cast. */
+  const delayedControlGoesOffMs = (
     enemy: ICombatUnit,
     cast: ICombatUnit["spellCastEvents"][number],
-  ): boolean => {
+  ): number | undefined => {
     const landing = cast.spellId
       ? AOE_CC_LANDING_WINDOW_S[cast.spellId]
       : undefined;
-    if (!landing || landing.fromS <= 0) return false;
+    if (!landing || landing.fromS <= 0) return undefined;
     const castMs = cast.logLine.timestamp;
     const opensMs = castMs + landing.fromS * 1000;
-    const goesOffMs = Math.max(
+    return Math.max(
       opensMs,
       pulseAssignment(enemy, cast).get(castMs)?.ms ??
         castMs + landing.toS * 1000,
     );
+  };
+
+  const summonKilledBeforeLanding = (
+    enemy: ICombatUnit,
+    cast: ICombatUnit["spellCastEvents"][number],
+  ): boolean => {
+    const goesOffMs = delayedControlGoesOffMs(enemy, cast);
+    if (goesOffMs === undefined) return false;
+    const castMs = cast.logLine.timestamp;
     return enemyPets.some((u) => {
       if (u.ownerId !== enemy.id) return false;
       const at = summonedAtMs(u);
@@ -6778,6 +6791,16 @@ function analyzePlayerCCAndTrinketUncached(
           // avoided (0deb726b 0:12: the Capacitor Totem died 1.1 s after its
           // summon, and the paladin's Divine Steed was credited)
           if (!missRow && summonKilledBeforeLanding(enemy, cast)) continue;
+          // …nor did one that would go off only after the round ended
+          // (`roundEndMs`): the round's end censored it, and nothing was
+          // avoided (GH #225 B5, pipeline T375 — 3c8cd2a3 r0: a Capacitor
+          // Totem summoned at 2:57.627, the round over at 2:58.663, its
+          // landing window opening 2:59.13, read `did not land; Angel's
+          // Feather (own) active`)
+          if (!missRow) {
+            const goesOffMs = delayedControlGoesOffMs(enemy, cast);
+            if (goesOffMs !== undefined && goesOffMs > roundEnd) continue;
+          }
           // fact2 (2026-10-20): an untargeted / ground control that went
           // off on ANOTHER unit and logged no miss on this player caught
           // someone else. A player in it under an immunity logs the miss
