@@ -1121,6 +1121,7 @@
 
 **2026-11-30 记录(流水线 T345 B 批次审查,T331 中发现),未结(尚未开 issue)** —— 「某单位的一击命中了」有两种读法。`packages/analysis/src/data/talentScriptedCooldowns.ts` → `landedHitRows`(冷却触发、`ownAuraStacksLostTimesMs`)取命中 id 的 `SPELL_DAMAGE` 行和 `SPELL_MISSED` / ABSORB 行。`packages/analysis/src/utils/buffDuration.ts` → `perHitLandedRows`(`TOOLTIP_PER_HIT_DURATIONS` 的按命中时长计算,T345 起也给 Endless Gleam 的多目标判断用)取所有 `damageOut` 行和所有 ABSORB 未命中,不看事件类型;同文件的 `pressLanded` 为 `pressLandedOn` 就地拼出同样的行。两者只在带命中 id 的周期、远程或平砍行上不同。按命中计算这一份是 T290 实测过、B 批次审查要求 T345 共用的读法;要把任一方并到另一方，得先在 605 / 1215 上数一下事件过滤会去掉多少行，目前没有工单要求。按命中计算的这个函数在 tk/T345-bwb 里叫 `landedHitRows`,T331 里改了名，免得两者被当成同一个谓词。
 
+**2026-11-29 记录(T368,GH #159 第 5 族),刻意不迁到共享模型** —— PvP 饰品与饰品同效种族技能的就绪。`trinketUseRemainingSeconds`(基于 `pvpTrinketUses`,配 `HEALER_TRINKET_CD_S` / `DPS_TRINKET_CD_S`)和 `trinketRacialReadyMs` 的自身冷却一半读各自的按键;拿 `unitCooldownEntry` 和它们实测对比(605 每 15 个归档取 1 个,101 回合,0.5 s 采样):模型的冷却一致(Medallion 治疗 90 s / DPS 120 s,Will to Survive 180,Will of the Forsaken 120,Escape Artist 60),它们读在手的时刻模型从不读成在冷却,反过来有 841 个采样模型读在手而它们读在冷却 —— 全部是 Adaptation 触发(`pvpTrinketUses` 的 283167 触发光环),账本里没有。迁过去只会放宽。`packages/analysis/test/trinketSharedModel.test.ts` 钉住两边一致(Medallion 按键和破控种族技能的冷却与就绪);种族 ↔ 饰品共享锁仍归这些读者自己。
 ## 怎么保证这页不腐烂
 
 `packages/eval/test/predicateIndex.test.ts` 是这个页面可执行的另一半。它会:
