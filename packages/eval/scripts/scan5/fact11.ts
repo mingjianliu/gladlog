@@ -865,11 +865,13 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       { ally: string; name: string; s: number; n: number; max: number }
     >();
     const entryLens = new Map<string, number[]>();
+    const noPress = new Set<string>();
     for (const part of o[1]!.split("; ")) {
       const e = ALLY_ENTRY.exec(part.trim());
       if (!e) continue;
       const name = e[2]!.replace(/ \(no press\)$/, "");
       const key = `${e[1]}|${name}`;
+      if (name !== e[2]) noPress.add(key);
       const cur = sums.get(key) ?? { ally: e[1]!, name, s: 0, n: 0, max: 0 };
       cur.s += Number(e[3]);
       entryLens.set(key, [...(entryLens.get(key) ?? []), Number(e[3])]);
@@ -893,40 +895,52 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       // reads it (`allyOverlapSpan`, cut at the next press of the same
       // canonical cooldown, as `spansOf` does), longest entry against
       // longest span. A copy of one entry fits no second press (codex
-      // 85-claude-b-T315-1 #2: a 10.6 s entry duplicated over a 10.0 s one)
-      const instant = logInstantOf(ctx.legacy, ctx.start);
-      const cds = (
-        reconstructEnemyCDTimeline([u], ctx.legacy).players[0]
-          ?.offensiveCDs ?? []
-      ).filter((cd) => !cd.refusedAtPress);
-      const spanLens = cds
-        .filter(
-          (cd) =>
-            cd.spellName === name &&
-            cd.castTimeSeconds <= burst!.toS + 1 &&
-            Math.max(cd.buffEndSeconds, cd.castTimeSeconds) >= burst!.fromS - 1,
+      // 85-claude-b-T315-1 #2: a 10.6 s entry duplicated over a 10.0 s one).
+      // As the ledger prints them (agy 85-claude-b-T315-1b): presses inside
+      // the round (`pressedInRound`), each span clipped to the burst (its
+      // rendered seconds bound the ledger's exact ones), and a `(no press)`
+      // entry is no press of its own to fit
+      if (!noPress.has(`${ally}|${name}`)) {
+        const roundEndS = (roundEndMs(ctx.legacy) - ctx.start) / 1000;
+        const instant = logInstantOf(ctx.legacy, ctx.start);
+        const cds = (
+          reconstructEnemyCDTimeline([u], ctx.legacy).players[0]
+            ?.offensiveCDs ?? []
+        ).filter((cd) => !cd.refusedAtPress && cd.castTimeSeconds < roundEndS);
+        const spanLens = cds
+          .filter(
+            (cd) =>
+              cd.spellName === name &&
+              cd.castTimeSeconds <= burst!.toS + 1 &&
+              Math.max(cd.buffEndSeconds, cd.castTimeSeconds) >=
+                burst!.fromS - 1,
+          )
+          .map((cd) => {
+            const key = canonicalSpellId(cd.spellId, instant);
+            const next = cds
+              .filter(
+                (c) =>
+                  c.castTimeSeconds > cd.castTimeSeconds &&
+                  canonicalSpellId(c.spellId, instant) === key,
+              )
+              .reduce((m, c) => Math.min(m, c.castTimeSeconds), Infinity);
+            const span = allyOverlapSpan(cd, u, ctx.owner.id, ctx.legacy, next);
+            return Math.max(
+              0,
+              Math.min(span.to, next, burst!.toS) -
+                Math.max(span.from, burst!.fromS),
+            );
+          })
+          .sort((a, b) => b - a);
+        const printed = [...entryLens.get(`${ally}|${name}`)!].sort(
+          (a, b) => b - a,
+        );
+        if (
+          spanLens.length >= printed.length &&
+          printed.every((len, k) => len <= spanLens[k]! + 0.15)
         )
-        .map((cd) => {
-          const key = canonicalSpellId(cd.spellId, instant);
-          const next = cds
-            .filter(
-              (c) =>
-                c.castTimeSeconds > cd.castTimeSeconds &&
-                canonicalSpellId(c.spellId, instant) === key,
-            )
-            .reduce((m, c) => Math.min(m, c.castTimeSeconds), Infinity);
-          const span = allyOverlapSpan(cd, u, ctx.owner.id, ctx.legacy, next);
-          return Math.max(0, Math.min(span.to, next) - span.from);
-        })
-        .sort((a, b) => b - a);
-      const printed = [...entryLens.get(`${ally}|${name}`)!].sort(
-        (a, b) => b - a,
-      );
-      if (
-        spanLens.length >= printed.length &&
-        printed.every((len, k) => len <= spanLens[k]! + 0.15)
-      )
-        continue;
+          continue;
+      }
       // the ally's runs of the name on any unit (GH #196: Colossus Smash and
       // Feral Frenzy run as the debuff / bleed on the target, their own
       // aura on the ally a blip), unioned and clipped to the burst. The
@@ -1486,11 +1500,8 @@ function areaCarryInDefenseless(ctx: IRoundCtx): void {
               // expired 10 s before the aura)
               on <=
                 tsOf(c) +
-                  (buffFullDurationForCaster(
-                    String(c.spellId),
-                    p,
-                    ctx.start,
-                  ) ?? SAVE_CAST_AURA_PAIR_S) *
+                  (buffFullDurationForCaster(String(c.spellId), p, ctx.start) ??
+                    SAVE_CAST_AURA_PAIR_S) *
                     1000,
           ),
       );
