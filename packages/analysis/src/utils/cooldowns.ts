@@ -7163,7 +7163,7 @@ export function unitCooldownAvailableAt(
  * its latest (`timedAtLatest`, an aura seen after the press) is left out: it
  * went out earlier, so it cannot prove when it comes back (codex -1 #2).
  * Both ends are read at the instant, without the rendered-second slack
- * (codex -1b #2).
+ * (codex -1b #2); presses before the round's start are left out (-1c #1).
  * Undefined when DB2 has no row for the spell. The md-cyclone-window
  * strategic-reserve gate (GH #159 family 2, pipeline T365).
  */
@@ -7182,8 +7182,10 @@ export function unitCooldownDownThrough(
     )
   )
     return false;
+  // the round's own presses: one before its start (a preparation-phase row
+  // the ledger keeps) proves nothing about the round (codex -1c #1)
   const kept = (c: ICooldownCast) =>
-    c.timeSeconds <= fromSeconds && !c.timedAtLatest;
+    c.timeSeconds >= 0 && c.timeSeconds <= fromSeconds && !c.timedAtLatest;
   const view = {
     ...entry,
     casts: entry.casts.filter(kept),

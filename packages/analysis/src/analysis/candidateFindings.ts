@@ -4314,7 +4314,7 @@ function teamPlayEvents(
             // the dated presses: "spent at" names one the log dates
             castSeconds: entry
               ? lockCastsOf(entry)
-                  .filter((c) => !c.timedAtLatest)
+                  .filter((c) => !c.timedAtLatest && c.timeSeconds >= 0)
                   .map((c) => c.timeSeconds)
                   .sort((a, b) => a - b)
               : (e.spellCastEvents ?? [])
