@@ -7162,6 +7162,8 @@ export function unitCooldownAvailableAt(
  * 72.1–88 s inside two unavailable ends). A press the ledger dates only at
  * its latest (`timedAtLatest`, an aura seen after the press) is left out: it
  * went out earlier, so it cannot prove when it comes back (codex -1 #2).
+ * Both ends are read at the instant, without the rendered-second slack
+ * (codex -1b #2).
  * Undefined when DB2 has no row for the spell. The md-cyclone-window
  * strategic-reserve gate (GH #159 family 2, pipeline T365).
  */
@@ -7189,7 +7191,13 @@ export function unitCooldownDownThrough(
       ? { sharedCasts: entry.sharedCasts.filter(kept) }
       : {}),
   };
-  if (cdAvailableAt(view, fromSeconds) || cdAvailableAt(view, toSeconds))
+  // each end read at its instant itself — not through the rendered-second
+  // slack, which calls a return 0.4 s after the end back by then (codex
+  // 85-tk-L10-T365-1b #2: Ice Block back at 250.4 s, the window to 250 s)
+  if (
+    cdAvailableAt(view, fromSeconds - CD_INSTANT_SLACK_S) ||
+    cdAvailableAt(view, toSeconds - CD_INSTANT_SLACK_S)
+  )
     return false;
   return !entryAvailabilityTransitions(view, toSeconds).some(
     (f) => f.available && f.atSeconds > fromSeconds && f.atSeconds <= toSeconds,

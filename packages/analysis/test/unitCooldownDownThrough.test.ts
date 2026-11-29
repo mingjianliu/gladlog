@@ -91,6 +91,19 @@ describe("unitCooldownDownThrough (T365)", () => {
     expect(unitCooldownDownThrough(u, c, ICE_BLOCK, 20, 30)).toBe(true);
   });
 
+  it("both ends are read at the instant, not through the rendered-second slack (codex 85-tk-L10-T365-1b #2)", () => {
+    const u = mage([[ICE_BLOCK, 10.4]]);
+    const c = combatOf(u);
+    const cd = unitCooldownEntry(u, c, ICE_BLOCK)!.cooldownSeconds;
+    const back = 10.4 + cd;
+    expect(unitCooldownDownThrough(u, c, ICE_BLOCK, 20, Math.floor(back))).toBe(
+      true,
+    );
+    expect(
+      unitCooldownDownThrough(u, c, ICE_BLOCK, 20, Math.floor(back) + 1),
+    ).toBe(false);
+  });
+
   it("no DB2 row → undefined (the static reading stays)", () => {
     const u = mage([]);
     expect(

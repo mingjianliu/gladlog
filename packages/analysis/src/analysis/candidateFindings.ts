@@ -4283,7 +4283,11 @@ function teamPlayEvents(
             (e.spellCastEvents ?? []).some(
               (c: any) =>
                 c.spellId === ICE_COLD_SPELL_ID &&
-                c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS,
+                c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
+                // this round's press: a Solo Shuffle unit keeps the next
+                // preparation phase's rows (codex 85-tk-L10-T365-1b #1)
+                c.timestamp >= combat.startTime &&
+                c.timestamp <= roundEndMs,
             ))
         )
           return [];
