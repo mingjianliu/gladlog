@@ -180,3 +180,37 @@ describe("a pet interrupt keeps the cast-list reading (T366: codex -1 #1, -1b #1
     );
   });
 });
+
+describe("an effect id with no castable twin keeps the cast-list reading (T366: codex -1d #1)", () => {
+  // 944d21b0 r0: the Felguard's Axe Toss 89766, read through its interrupt
+  // effect 347008 at a later cast start
+  const AXE_TOSS_CAST = "89766";
+  const AXE_TOSS_EFFECT = "347008";
+  it("remaining, ready-since and the return equal the cast-list reading at every instant", () => {
+    const u = makeUnit("W", {
+      class: CombatUnitClass.Warlock,
+      spec: CombatUnitSpec.Warlock_Demonology,
+      spellCastEvents: [row(AXE_TOSS_CAST, 98.077, "W")] as never,
+      petSpellCastEvents: [row(AXE_TOSS_CAST, 98.077, "Pet-1")] as never,
+    });
+    const c = combatOf(u);
+    for (const s of [90, 98.1, 105, 119.426, 125, 140]) {
+      const ms = T0 + s * 1000;
+      for (const kicksBefore of [false, true])
+        expect(
+          interruptCooldownRemainingMs(u, AXE_TOSS_EFFECT, ms, {
+            combat: c,
+            kicksBefore,
+          }),
+        ).toBe(
+          interruptCooldownRemainingMs(u, AXE_TOSS_EFFECT, ms, { kicksBefore }),
+        );
+      expect(interruptReadySinceMs(u, AXE_TOSS_EFFECT, ms, c)).toBe(
+        interruptReadySinceMs(u, AXE_TOSS_EFFECT, ms),
+      );
+    }
+    expect(interruptBackAtMs(u, AXE_TOSS_EFFECT, T0 + 98_100, 30, c)).toBe(
+      interruptBackAtMs(u, AXE_TOSS_EFFECT, T0 + 98_100, 30),
+    );
+  });
+});

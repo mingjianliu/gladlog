@@ -85,14 +85,15 @@ export const INTERRUPT_SPELL_IDS: readonly string[] = Object.keys(KIT);
 
 /** The kit's pet interrupts (Spell Lock): the pet casts them, the cooldown
  * is the owner's. The interrupt readers do not ask the shared model about
- * them (`interruptModelAt`). */
+ * them (`modelReadsInterrupt`). */
 export const PET_INTERRUPT_SPELL_IDS: ReadonlySet<string> = new Set(
   Object.keys(KIT).filter((id) => KIT[id]!.pet),
 );
 
 /**
  * The shared model's exact reading of an interrupt (`unitCooldownExactAt`),
- * or undefined for a pet interrupt, which keeps the cast-list reading: whose
+ * or undefined where `modelReadsInterrupt` says no (a pet's interrupt, an
+ * effect id with no castable twin), which keeps the cast-list reading: whose
  * press a Spell Lock row is — the pet's cast, the owner's Command Demon with
  * or without the pet's row, Grimoire of Sacrifice's own Spell Lock on its own
  * cooldown — the ledger's owner entry cannot tell (codex 85-tk-L10-T366-1 #1,
@@ -105,7 +106,7 @@ function interruptModelAt(
   tSeconds: number,
   opts?: { pressesBefore?: boolean },
 ): ReturnType<typeof unitCooldownExactAt> {
-  if (PET_INTERRUPT_SPELL_IDS.has(kickCastSpellId(spellId))) return undefined;
+  if (!modelReadsInterrupt(spellId)) return undefined;
   return unitCooldownExactAt(unit, combat, spellId, tSeconds, opts);
 }
 
@@ -114,6 +115,20 @@ const castable = (e: KitEntry): boolean =>
   e.specBaseline.length > 0 ||
   Object.keys(e.talent).length > 0 ||
   e.pet;
+
+/** Whether the interrupt readers ask the shared model about this kick id:
+ * only when its cast id (`kickCastSpellId`) is a kit entry the player
+ * presses — a class / spec baseline or a talent, never a pet's. A pet's
+ * interrupt (Spell Lock) and an effect id with no castable twin (Axe Toss
+ * 347008, pressed by the Felguard as 89766 or by the owner's Command Demon;
+ * Shambling Rush 91807; Shield of Virtue 217824) keep the cast-list
+ * reading: the ledger matches the owner's entry by name, and whose press it
+ * was it cannot tell (codex 85-tk-L10-T366-1d #1, 944d21b0 r0: a Felguard
+ * Axe Toss at 98.077 s read 8.651 s left at 119.426 s). */
+function modelReadsInterrupt(spellId: string): boolean {
+  const k = KIT[kickCastSpellId(spellId)];
+  return !!k && !k.pet && castable(k);
+}
 
 /**
  * The CAST id behind a kick event's spell id. SPELL_INTERRUPT carries the
@@ -298,7 +313,7 @@ export function interruptBackAtMs(
   );
   const castId = kickCastSpellId(eventSpellId);
   const entry =
-    combat && !PET_INTERRUPT_SPELL_IDS.has(castId)
+    combat && modelReadsInterrupt(castId)
       ? unitCooldownEntry(unit, combat, castId)
       : undefined;
   if (combat && entry) {
