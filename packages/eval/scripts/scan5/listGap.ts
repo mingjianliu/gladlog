@@ -8,7 +8,9 @@
  *
  * Log truth, rows only: every player's SPELL_CAST_SUCCESS inside the round
  * whose official cooldown (DB2, `effectiveCooldownSeconds`, ≥ 30 s) makes it a
- * major button. Rendered truth, the context text only:
+ * major button — an id with no cooldown row of its own read as the button it
+ * aliases (`canonicalSpellId`: Heroic Leap 52174 → 6544, pipeline T375).
+ * Rendered truth, the context text only:
  *  - `pressLine`: a timeline line of a press tag within 1 s of the press that
  *    names the spell with this caster behind it (a damage / CC tag naming it —
  *    `[CC BROKEN] … ← Odyn's Fury` — is no press line, and another player's
@@ -47,6 +49,7 @@ import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
+  canonicalSpellId,
   MIN_CD_SECONDS,
   unreleasedHoldMs,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -192,7 +195,14 @@ export function run(ctx: IRoundCtx): void {
       const at = c.logLine?.timestamp ?? tsOf(c);
       if (at < ctx.start || at > ctx.roundEndAt) continue;
       const id = String(c.spellId);
-      const cd = effectiveCooldownSeconds(id) ?? 0;
+      // a logged id with no cooldown row of its own is its button's press
+      // (`canonicalSpellId`, the predicate's own alias reading — GH #225 B6,
+      // pipeline T375: Heroic Leap's 52174 is the 6544 button's press, and
+      // the gate never asked it)
+      const cd =
+        effectiveCooldownSeconds(id) ??
+        effectiveCooldownSeconds(canonicalSpellId(id)) ??
+        0;
       if (cd < MIN_CD_SECONDS) continue;
       // a press that spent nothing — a hold never released, a release that
       // hit nothing, a cleanse that removed nothing — owns no line (the

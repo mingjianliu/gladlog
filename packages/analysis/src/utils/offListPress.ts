@@ -170,8 +170,29 @@ export function isRosterPressId(id: string): boolean {
 
 /** A press of `id` is the `[PRESS]` line's to print, when no other line does:
  * a major official cooldown on no roster, not a trinket and not a press fact
- * another family already owns. */
+ * another family already owns.
+ *
+ * A logged id with no cooldown row of its own that aliases a button
+ * (`canonicalSpellId`) is decided on that button: the press the log writes
+ * as an activation the button itself never logs. GH #225 B6 (pipeline T375,
+ * 5f387759 r0 2:46.873): Heroic Leap logs its press as 52174, the 6544
+ * button carries the 45 s cooldown (`HAND_CANONICAL_IDS`, T359), and the
+ * id test read 52174 as no major cooldown — the leap printed no line while
+ * `gapClosers.ts` and the cooldown ledger already took 52174 as the press. */
 export function isOffListPressId(id: string): boolean {
+  if (offListPressIdOwn(id)) return true;
+  if (effectiveCooldownSeconds(id) !== undefined) return false;
+  const button = canonicalSpellId(id);
+  return (
+    button !== id &&
+    offListPressIdOwn(button) &&
+    !TRINKET_LINE_IDS.has(id) &&
+    !FILLED_HEAL_IDS.has(id) &&
+    !OFFENSIVE_PRESS_FACT_IDS.has(id)
+  );
+}
+
+function offListPressIdOwn(id: string): boolean {
   return (
     ((effectiveCooldownSeconds(id) ?? 0) >= PRESS_LINE_MIN_CD_SECONDS ||
       PRESS_LINE_WHITELIST_IDS.has(id)) &&

@@ -66,6 +66,37 @@ describe("[PRESS] — which presses (GH #176, user ruling 2026-11-02)", () => {
   });
 });
 
+describe("[PRESS] — a press logged under its button's alias (GH #225 B6, pipeline T375)", () => {
+  const PID = "player-1";
+  const T0 = 1_000_000;
+  const warrior = () =>
+    makeUnit(PID, {
+      class: CombatUnitClass.Warrior,
+      spec: CombatUnitSpec.Warrior_Arms,
+      info: { talents: [], pvpTalents: [] },
+      // Heroic Leap: the log writes the press as 52174, never as 6544
+      spellCastEvents: [makeSpellCastEvent("52174", T0 + 20_000, "")],
+    } as any);
+  const combatOf = (u: any) =>
+    ({
+      startTime: T0,
+      endTime: T0 + 120_000,
+      units: { [PID]: u },
+    }) as unknown as AtomicArenaCombat;
+
+  it("52174 has no cooldown row of its own and is decided on the 6544 button", () => {
+    expect(isOffListPressId("6544")).toBe(true);
+    expect(isOffListPressId("52174")).toBe(true);
+  });
+  it("the leap prints one press with the button's 45 s", () => {
+    const u = warrior();
+    const presses = extractOffListPresses([u], combatOf(u), T0 + 120_000);
+    expect(
+      presses.map((p) => [p.spellId, p.timeSeconds, p.cooldownSeconds]),
+    ).toEqual([["52174", 20, 45]]);
+  });
+});
+
 describe("[PRESS] — does a line already state the press", () => {
   it("reads the caster from (by N), N's, [YOU], or the first unit", () => {
     expect(
