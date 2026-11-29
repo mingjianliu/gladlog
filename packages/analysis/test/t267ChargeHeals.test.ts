@@ -89,10 +89,17 @@ describe("T363 — haste-scaled cooldowns on class passives (GH #219)", () => {
     for (const spec of [
       CombatUnitSpec.Monk_Mistweaver,
       CombatUnitSpec.Monk_Windwalker,
-    ]) {
-      expect(isHasteScaledCooldown("467307", spec)).toBe(true);
+    ])
       expect(isHasteScaledCooldown("107428", spec)).toBe(true);
-    }
+    expect(
+      isHasteScaledCooldown("467307", CombatUnitSpec.Monk_Mistweaver),
+    ).toBe(true);
+    // Windwalker's own passive 1258122 takes Rushing Wind Kick's cooldown
+    // off whole (row 1305800, aura 218 on label 6424, -100 %; codex
+    // 85-claude-b-T363-2 #1)
+    expect(
+      isHasteScaledCooldown("467307", CombatUnitSpec.Monk_Windwalker),
+    ).toBe(false);
     // another class's spec is not reached
     expect(
       isHasteScaledCooldown("467307", CombatUnitSpec.Priest_Discipline),
@@ -127,10 +134,20 @@ describe("T363 — haste-scaled cooldowns on class passives (GH #219)", () => {
     expect(
       isHasteScaledCooldown("163201", CombatUnitSpec.Warrior_Protection),
     ).toBe(false);
+    // the same -100 % row's mask resolved over the Warrior family's DB2
+    // spells, not only the inventory's list (codex 85-claude-b-T363-2 #2)
+    expect(
+      isHasteScaledCooldown("317349", CombatUnitSpec.Warrior_Protection),
+    ).toBe(false);
     // Fury's Execute keeps its haste-scaled cooldown
     expect(isHasteScaledCooldown("5308", CombatUnitSpec.Warrior_Fury)).toBe(
       true,
     );
+  });
+  it("a spec-passive 416 target with no cooldown or charges has nothing to scale: Temporal Anomaly's absorb 373862 (codex 85-claude-b-T363-2 #3)", () => {
+    expect(
+      isHasteScaledCooldown("373862", CombatUnitSpec.Evoker_Preservation),
+    ).toBe(false);
   });
   it("a hunter pet's skill line is no class's: Hunter Pet 34902 is not a source", () => {
     const { meta } = raw as { meta: { classPassiveRows: string[] } };

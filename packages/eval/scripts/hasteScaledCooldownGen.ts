@@ -29,9 +29,23 @@
  * haste-scaled cooldown for that spec (codex 85-claude-b-T363-1 #2). An
  * example is Protection's Improved Execute 397708 (row 1040254, aura 108
  * misc0 11, -100 %) on Execute, which the Warrior class passive's mask
- * covers. The test runs on spec-edge rows of aura 107 / 108 on the cooldown
- * (misc0 11): a percent sum of -100 % or less, or a flat sum at least the
- * spell's DB2 recovery (spells with charges only by percent).
+ * covers. The test runs on spec-edge rows of aura 107 / 108 (class mask)
+ * and 219 / 218 (SpellLabel: Windwalker's 1258122 row 1305800 on Rushing
+ * Wind Kick) on the cooldown (misc0 11). The spell drops when the percent
+ * factors multiply to 0, as `applyCdModifiers` multiplies them, or when the
+ * flat sum is at least the spell's DB2 recovery (spells with charges only by
+ * percent). A mask row's targets are resolved over the class family's DB2
+ * spells, the same candidates a class passive's 416 row is admitted from
+ * (codex 85-claude-b-T363-2 #1, #2, #4).
+ *
+ * An aura 416 target needs a cooldown or charges in DB2 on both paths
+ * (codex 85-claude-b-T363-2 #3: Temporal Anomaly's absorb 373862). The
+ * spec-passive targets this drops vs c7c07f9e0 are 62 pairs of sub-spells
+ * and no-cooldown spells (Consecration 81297, Holy Shock 25912, Throw
+ * Glaive 337819, Void Ray, Tiger Palm, …). The repo's cooldown model has no
+ * cooldown for any of them (`effectiveCooldownSeconds` undefined), and each
+ * pressed id that has one (Consecration 26573, Holy Shock 20473, Throw
+ * Glaive 185123, …) stays.
  *
  * Pipeline T363 (GH #219 step 2): two more sources, read from DB2 at the
  * inventory's own build (no hand list either way).
@@ -83,10 +97,11 @@ const AURA_COOLDOWN_BY_HASTE = 416;
  * category, whatever the row's basePoints (pipeline T267) */
 const AURA_CHARGE_RECOVERY_BY_HASTE = 457;
 
-/** SPELL_AURA_ADD_FLAT_MODIFIER / SPELL_AURA_ADD_PCT_MODIFIER, and the
- * modifier's misc0 SPELLMOD_COOLDOWN */
-const AURA_FLAT_MODIFIER = 107;
-const AURA_PCT_MODIFIER = 108;
+/** SPELL_AURA_ADD_FLAT_MODIFIER / SPELL_AURA_ADD_PCT_MODIFIER (class mask),
+ * their SpellLabel twins 219 / 218, and the modifier's misc0
+ * SPELLMOD_COOLDOWN */
+const FLAT_MODIFIER_AURAS = new Set([107, 219]);
+const PCT_MODIFIER_AURAS = new Set([108, 218]);
 const SPELLMOD_COOLDOWN = 11;
 /** SkillLineAbility.AcquireMethod: learned with the skill line itself */
 const ACQUIRE_ON_SKILL_LEARN = "2";
@@ -99,6 +114,7 @@ interface IInventory {
     aura: number;
     misc0: number;
     basePoints: number;
+    masks?: number[];
     targets: Array<{ spellId: string; via: string }>;
   }>;
   edges: Array<{
@@ -224,7 +240,13 @@ for (const [spellId, r] of lastOption) {
 }
 
 // cooldowns a spec's own passives take away whole (codex 85-claude-b-T363-1
-// #2): per `spec:spell`, the summed percent and flat (ms) cooldown modifiers
+// #2, -2 #1/#2/#4), read as the cooldown model reads them
+// (`applyCdModifiers`: (base - flat) × Π(1 - pct/100)): per `spec:spell`,
+// the summed flat cut (ms) and the product of the percent factors. A
+// mask-keyed row's targets are resolved over the class family's DB2 spells
+// (the same candidates a class passive's 416 row is admitted from), not only
+// the inventory's narrower list; a label-keyed row (218 / 219) keeps the
+// inventory's label targets.
 const recoveryMs = new Map<string, number>();
 for (const r of cooldownRows) {
   const ms = Math.max(toInt(r.RecoveryTime), toInt(r.CategoryRecoveryTime));
@@ -233,27 +255,39 @@ for (const r of cooldownRows) {
 const chargeSpells = new Set<string>();
 for (const r of categoryRows)
   if (toInt(r.ChargeCategory) > 0) chargeSpells.add(r.SpellID!);
-const pctCut = new Map<string, number>();
+const classOfSpec = new Map<number, number>();
+for (const r of chrSpecRows) classOfSpec.set(toInt(r.ID), toInt(r.ClassID));
+const maskTargets = (classId: number, masks: readonly number[]): string[] => {
+  const fam = inv._meta.classFamily[String(classId)];
+  if (fam === undefined || !masks.some((x) => x !== 0)) return [];
+  return (spellsOfFamily.get(fam) ?? [])
+    .filter(([, m]) => masks.some((x, i) => (x & m[i]!) !== 0))
+    .map(([id]) => id);
+};
+const pctFactor = new Map<string, number>();
 const flatCut = new Map<string, number>();
 for (const r of inv.rows) {
   if (r.misc0 !== SPELLMOD_COOLDOWN || r.basePoints >= 0) continue;
-  const into =
-    r.aura === AURA_PCT_MODIFIER
-      ? pctCut
-      : r.aura === AURA_FLAT_MODIFIER
-        ? flatCut
-        : undefined;
+  const pct = PCT_MODIFIER_AURAS.has(r.aura);
+  if (!pct && !FLAT_MODIFIER_AURAS.has(r.aura)) continue;
   const specs = specsOf.get(r.spellId);
-  if (!into || !specs) continue;
-  for (const spec of specs)
-    for (const t of r.targets) {
-      const k = `${spec}:${t.spellId}`;
-      into.set(k, (into.get(k) ?? 0) + r.basePoints);
+  if (!specs) continue;
+  for (const spec of specs) {
+    const targets = new Set(r.targets.map((t) => t.spellId));
+    const classId = classOfSpec.get(spec);
+    if (classId !== undefined)
+      for (const id of maskTargets(classId, r.masks ?? [])) targets.add(id);
+    for (const t of targets) {
+      const k = `${spec}:${t}`;
+      if (pct)
+        pctFactor.set(k, (pctFactor.get(k) ?? 1) * (1 + r.basePoints / 100));
+      else flatCut.set(k, (flatCut.get(k) ?? 0) + r.basePoints);
     }
+  }
 }
 const cooldownRemoved = (spec: number, spellId: string): boolean => {
   const k = `${spec}:${spellId}`;
-  if ((pctCut.get(k) ?? 0) <= -100) return true;
+  if ((pctFactor.get(k) ?? 1) <= 0) return true;
   const ms = recoveryMs.get(spellId);
   return (
     !chargeSpells.has(spellId) &&
@@ -278,7 +312,11 @@ const addTargets = (specs: Iterable<number>, targets: readonly string[]) => {
 for (const r of inv.rows) {
   let targets: string[];
   if (r.aura === AURA_COOLDOWN_BY_HASTE) {
-    targets = r.targets.map((t) => t.spellId);
+    // a target with no cooldown or charges has nothing to scale (codex
+    // 85-claude-b-T363-2 #3: Temporal Anomaly's absorb aura 373862)
+    targets = r.targets
+      .map((t) => t.spellId)
+      .filter((id) => hasRecovery.has(id));
   } else if (r.aura === AURA_CHARGE_RECOVERY_BY_HASTE) {
     targets = [...(categorySpells.get(r.misc0) ?? [])];
     if (targets.length === 0 && specsOf.has(r.spellId))
@@ -325,7 +363,7 @@ const out = {
   meta: {
     producer: "packages/eval/scripts/hasteScaledCooldownGen.ts",
     build: inv._meta.build,
-    rule: "aura 416 rows (targets by class mask / SpellLabel) and aura 457 rows (the spells of the charge category in misc0, DB2 SpellCategories), whatever their basePoints, on spec passives (talentEffectInventory spec edges: that spec) and on class passives (SkillLineAbility AcquireMethod 2 on a one-class skill line: every spec of the class; a 416 mask target needs a cooldown or charges); minus a spell the spec's own passives take the whole cooldown off (aura 107 / 108 misc0 11: -100 % or a flat cut at least its recovery)",
+    rule: "aura 416 rows (targets by class mask / SpellLabel) and aura 457 rows (the spells of the charge category in misc0, DB2 SpellCategories), whatever their basePoints, on spec passives (talentEffectInventory spec edges: that spec) and on class passives (SkillLineAbility AcquireMethod 2 on a one-class skill line: every spec of the class); a 416 target needs a cooldown or charges; minus a spell the spec's own passives take the whole cooldown off (aura 107 / 108 / 218 / 219 misc0 11: percent factors multiplying to 0, or a flat cut at least its recovery)",
     rows: rows.sort(),
     classPassiveRows: classRows.sort(),
     unresolvedChargeCategories: [...unresolved].sort(),
