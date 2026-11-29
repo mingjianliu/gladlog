@@ -6120,6 +6120,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/hiddenPress.ts`,
+    symbol: "chargelessBatchAuraMs",
+    mod: hiddenPress,
+  },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
     symbol: "isResyncBatchAt",
     mod: hiddenPress,
   },

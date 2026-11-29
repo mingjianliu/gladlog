@@ -25,6 +25,8 @@
  *    the refusal read a cooldown the ledger does not. Checked = the rows
  *    refused.
  */
+import { appendFileSync } from "node:fs";
+
 import {
   cdAvailableAt,
   cdMaybeAvailableAt,
@@ -69,6 +71,15 @@ export function run(ctx: IRoundCtx): void {
         const t = (ms - ctx.start) / 1000;
         ctx.bump("chargelessBatchHasCharge");
         const prior = before(cd, t);
+        // T276_INVENTORY=<file>: every refused row, one per line — the rows
+        // whose lines the no-charge reading changes
+        if (process.env.T276_INVENTORY) {
+          const lastPress = prior.casts[prior.casts.length - 1];
+          appendFileSync(
+            process.env.T276_INVENTORY,
+            `${ctx.roundKey}\t${u.name}\t${u.spec}\t${cd.spellName}\t${cd.spellId}\t${t.toFixed(2)}\t${lastPress ? (t - lastPress.timeSeconds).toFixed(1) : "-"}\t${cd.cooldownSeconds}x${cd.charges ?? 1}\n`,
+          );
+        }
         const sure = cdAvailableAt(prior, t);
         if (!sure && !cdMaybeAvailableAt(prior, t)) continue;
         const last = prior.casts[prior.casts.length - 1];
