@@ -355,16 +355,16 @@ analysis 的函数要的是旧的 `ICombatUnit` 形状。`parser-compat` 导出�
 
 两层,策展层恒赢。`spellEffectData.ts` 就是这个范式:`{...SPELL_EFFECTS_GENERATED, ...SPELL_EFFECT_OVERRIDES}`。
 
-生成物由 `packages/analysis/scripts/datagen/` 从 wago.tools 的 DB2 导出产出,来源 build 记在 `src/data/datagen-manifest.json`。按签入的 manifest(build `12.1.0.68629`,生成于 2026-08-01):
+生成物由 `packages/analysis/scripts/datagen/` 从 wago.tools 的 DB2 导出产出,来源 build 记在 `src/data/datagen-manifest.json`。按签入的 manifest(build `12.1.5.70391`,生成于 2026-10-16):
 
 | 生成物                            | 规模                                    |
 | --------------------------------- | --------------------------------------- |
-| `spellNames.json`                 | 413,355 条,12,223,778 字节              |
+| `spellNames.json`                 | 416,203 条,12,313,428 字节              |
 | `talentIdMap.json`                | 40 个专精(磁盘 3.2 MB)                  |
-| `spellIconsGenerated.json`        | 41,707 条,7,110 个不同图标,780,473 字节 |
-| `spellNamesZhGenerated.json`      | 39,668 条,960,177 字节                  |
-| `spellEffectGenerated.ts`         | 3,560 条,219,135 字节                   |
-| `mitigationGenerated.json`        | 15 条(3 条未解析),1,206 字节            |
+| `spellIconsGenerated.ts`          | 43,527 条,7,716 个不同图标,824,557 字节 |
+| `spellNamesZhGenerated.json`      | 41,477 条,1,009,197 字节                |
+| `spellEffectGenerated.ts`         | 9,609 条,653,902 字节                   |
+| `mitigationGenerated.json`        | 20 条(8 条未解析),1,897 字节            |
 | `parser-compat/enumsGenerated.ts` | 41 个专精,14 个职业                     |
 
 策展表(`spellCategories.ts`、`classSpells.ts`、`drCategories.ts`、`spellTags.ts`、`spellEffectOverrides.ts`、`mitigationData.ts`、`arenaGeometry.ts`、`zoneMetadata.ts`、`spellNameStopwords.ts` 等)是手工维护的白名单。它们每个补丁都会腐烂 —— 见 §9.7。
@@ -712,6 +712,6 @@ packages/desktop/src/main/learning.ts                              → analysis/
 
 - **文件数与行数** —— 2026-08-01、commit `375725b` 上跑 `find packages/*/src \( -name '*.ts' -o -name '*.tsx' \)` 接 `wc -l`。含同目录测试;不含独立的 `test/` 目录。
 - **对局库规模** —— 2026-08-01 在作者本机对 `~/Library/Application Support/gladlog/matches` 跑 `find` + `stat -f '%z'`。一台机器、一个玩家的历史。
-- **生成数据表的规模** —— 读自签入的 `packages/analysis/src/data/datagen-manifest.json`(build `12.1.0.68629`)。
+- **生成数据表的规模** —— 读自签入的 `packages/analysis/src/data/datagen-manifest.json`(build `12.1.5.70391`)。
 - **性能数字(22 秒 → 42 ms、预算表、瘦身 −35%)** —— 引自当初把它们锁定下来的仓内记录:`packages/desktop/electron.vite.config.ts`、`packages/desktop/qa/budgets.ts`、`docs/BACKLOG.md`、`CHANGELOG.md`。它们是在当时的硬件上测的,此处按数量级引用。
 - **本文未核实的部分** —— 私有 eval 仓的内容(`$GLADLOG_EVAL_HOME`,含 `audit/layerAAudit.mjs`)、parser 差分预言机的内容、Windows 上的行为,以及任何需要真正把应用跑起来才能确认的事。本文没有任何一条结论是通过启动 gladlog 得到的。

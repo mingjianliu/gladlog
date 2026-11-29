@@ -355,16 +355,16 @@ This is where analysis output becomes the text a model sees. There is no single 
 
 Two layers, and the curated one always wins. `spellEffectData.ts` is the pattern: `{...SPELL_EFFECTS_GENERATED, ...SPELL_EFFECT_OVERRIDES}`.
 
-Generated artefacts are produced by `packages/analysis/scripts/datagen/` from wago.tools DB2 dumps, and the build they came from is stamped in `src/data/datagen-manifest.json`. As of the checked-in manifest (build `12.1.0.68629`, generated 2026-08-01):
+Generated artefacts are produced by `packages/analysis/scripts/datagen/` from wago.tools DB2 dumps, and the build they came from is stamped in `src/data/datagen-manifest.json`. As of the checked-in manifest (build `12.1.5.70391`, generated 2026-10-16):
 
 | Artefact                          | Size / count                                        |
 | --------------------------------- | --------------------------------------------------- |
-| `spellNames.json`                 | 413,355 entries, 12,223,778 bytes                   |
+| `spellNames.json`                 | 416,203 entries, 12,313,428 bytes                   |
 | `talentIdMap.json`                | 40 specs (3.2 MB on disk)                           |
-| `spellIconsGenerated.json`        | 41,707 entries, 7,110 distinct icons, 780,473 bytes |
-| `spellNamesZhGenerated.json`      | 39,668 entries, 960,177 bytes                       |
-| `spellEffectGenerated.ts`         | 3,560 entries, 219,135 bytes                        |
-| `mitigationGenerated.json`        | 15 entries (3 unresolved), 1,206 bytes              |
+| `spellIconsGenerated.ts`          | 43,527 entries, 7,716 distinct icons, 824,557 bytes |
+| `spellNamesZhGenerated.json`      | 41,477 entries, 1,009,197 bytes                     |
+| `spellEffectGenerated.ts`         | 9,609 entries, 653,902 bytes                        |
+| `mitigationGenerated.json`        | 20 entries (8 unresolved), 1,897 bytes              |
 | `parser-compat/enumsGenerated.ts` | 41 specs, 14 classes                                |
 
 Curated tables (`spellCategories.ts`, `classSpells.ts`, `drCategories.ts`, `spellTags.ts`, `spellEffectOverrides.ts`, `mitigationData.ts`, `arenaGeometry.ts`, `zoneMetadata.ts`, `spellNameStopwords.ts`, …) are hand-maintained whitelists. They rot every patch — see §9.7.
@@ -712,6 +712,6 @@ packages/desktop/src/main/learning.ts                              → analysis/
 
 - **File and line counts** — `find packages/*/src \( -name '*.ts' -o -name '*.tsx' \)` piped through `wc -l`, on 2026-08-01 at commit `375725b`. Co-located tests are included; separate `test/` directories are not.
 - **Library size** — `find` + `stat -f '%z'` over `~/Library/Application Support/gladlog/matches` on the author's machine, 2026-08-01. One machine, one player's history.
-- **Generated data-table sizes** — read from the checked-in `packages/analysis/src/data/datagen-manifest.json` (build `12.1.0.68629`).
+- **Generated data-table sizes** — read from the checked-in `packages/analysis/src/data/datagen-manifest.json` (build `12.1.5.70391`).
 - **Performance figures (22 s → 42 ms, the budget table, the −35% slimming)** — quoted from the in-repo records that locked them: `packages/desktop/electron.vite.config.ts`, `packages/desktop/qa/budgets.ts`, `docs/BACKLOG.md`, `CHANGELOG.md`. They were measured then, on that hardware; they are cited as orders of magnitude.
 - **Not verified here** — the contents of the private eval repository (`$GLADLOG_EVAL_HOME`, including `audit/layerAAudit.mjs`) and of the parser differential oracle; behaviour on Windows; anything requiring the app to actually run. Nothing in this document was checked by launching gladlog.
