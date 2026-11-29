@@ -2074,5 +2074,14 @@
  *  credits Restless Blades per press (user rulings R119 / R120); a deferral
  *  shield's absorb rows count as the attacker's damage (user ruling
  *  2026-11-26). See docs/prompt-version-history.md.
+ * v687 (2026-11-29; Mac bundle M7: T254 T337 T350 T336 T317 T359 T347 and
+ *  seven eval / desktop / docs tickets): silences with a cooldown of their own
+ *  are controls in the kit ([YOU] / [TEAM] [CC], user ruling R107); a Havoc
+ *  demon form runs its presses, Eye Beams and Shattered Destiny's Fury; a
+ *  kill-window hold of an Anti-Magic Shell ends at its REMOVED (R50); a
+ *  Hymn's Guardian Spirit is no press; a Stasis replay reads the storing
+ *  aura's doses; gap-closer readiness reads the shared cooldown model; a
+ *  kick's lock does not stop a late override. See
+ *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 686;
+export const PROMPT_VERSION = 687;

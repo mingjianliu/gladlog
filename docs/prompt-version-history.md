@@ -9264,3 +9264,58 @@ the two rows still credits two (BW57-14 #1). That one and two BW57-13 findings
 only on constructed inputs, print nothing on the 605 or the 1215 and are
 recorded in CODEX-DEFERRED, not fixed: each fix attempt on the BW57-13 pair
 turned a real reading wrong.
+
+v687 (Mac bundle M7: GH233 T349 T351 T336 T327 T315 T337 T317 T350 T346 T353
+T347 T254 T359, on dev 7ae6a5ef8). Full check on wsl2 (BM-7-M7, 7ae6a5ef8 ->
+79c73a051; 605 | 1215, contexts 3,519 | 2,955): scan5 in-total 1,436 -> 1,375 |
+1,661 -> 1,503; rose 3 of 767 | 3 of 750 kinds, all inventory rows (not in the
+total); gates identical; no coverage drop. Per ticket (the runner's line diff,
+split by the lines each ticket writes; the lanes' own measurements where named):
+T254 (user ruling R107) — silences with a cooldown of their own (Shadow Priest
+Silence, Strangulate, ...) are controls in the kit: [YOU] [CC] +523 | +232 and
+[TEAM] [CC] +988 | +464 press lines, each with its [STATE] tick; the old
+[YOU] [PRESS] / [PRESS] lines of those silences go; [CC NOT LANDED] silence rows
+(-93 | -39) move onto the press line as `[IMMUNE — ...]`; [CC ON TEAM] /
+[SILENCE] gain `pressed during it: Silence ×N`; their [RES] entries follow the
+cooldown. Lane measurement: ledger rows Silence 0 -> 143 | 79, Strangulate 0 ->
+256 | 125; crisis points unchanged (7,948 | 6,513). The inventory rise
+controlNoPlayerEffect / undetermined 14,357 -> 14,368 | 11,756 -> 11,759 is the
+new silence controls entering that inventory.
+T337 — a Havoc demon form runs its presses and Eye Beams, and Shattered
+Destiny's Fury lengthens it (0.1 s per 12 Fury; a holder's form end is a floor,
+`(≥Ns left)`): [OFFENSIVE WINDOW] 14 | 21-24 and [ENEMY CD] (`Metamorphosis
+(source unknown)` fragments gone, `[friendly offensive CD active]` where a form
+now runs) lines, plus the Metamorphosis [RES] entries. Lane measurement:
+holders' closed forms within 0.5 s of the logged end 656 / 725 | 485 / 541.
+scan5 resEnemyLeftPastLogEnd never removed / removed after the log end 45 -> 0
+| 133 -> 0 and ledgerWallSchool 16 -> 0 | 8 -> 0; the inventory row
+resEnemyLeftPastLogEnd / outran its length 226 -> 235 is the floor reading.
+T350 (GH #223, ruling R50) — a kill-window hold of an Anti-Magic Shell press ends
+at the shield's own REMOVED: [KILL WINDOW] lines 23 -> 20 | 0 -> 3 changed;
+scan5/t350 kwAbsorbShieldHeldPastRemoved 8 / 221 -> 0 | 2 / 63 -> 0.
+T336 — a Guardian Spirit Divine Hymn puts on the priest is no press: one 605
+round's [YOU] [CD] / [ENEMY DEF] Guardian Spirit lines become `(no press)` /
+`[no press logged]`, its [BUFF FADED] line goes and its [VULNERABLE] window
+moves (1:59–2:04 -> 1:06–1:34); cdResidual Guardian Spirit 3 -> 0 (605).
+T317 — a Stasis replay is read off the storing aura's doses and the cast's
+cost: [PRESS] lines +40 / -26 on 1215 (Dream Breath, Verdant Embrace, Echo,
+Cauterizing Flame); listGapPress offList ally / enemy 8 / 6 -> 0 and
+offListPressLine noPress 3 -> 0 (1215); the inventory rise pressLastsCutShort
+456 -> 459 (1215) is one new Dream Breath [PRESS] line in three owner views,
+joining its siblings' class.
+T359 (GH #159.1) — gap-closer readiness reads the shared cooldown model:
+3 [PRESS] lines on 605 (one press, Sacred Weapon back 3:25 -> 3:18: the
+Holy Armaments alias now prices on one entry); kick-eaten menu reasons only,
+0 outRangeable verdict flips; cooldownRecastScan impossible gap-closer recasts
+1,388 | 1,191 -> 917 | 583. T347 — a kick's lock does not stop a late override
+while it sits on the bar: lockStopsLateOverride 104 | 104 -> 0,
+healerLockLateOverride 36 | 18 -> 0; the menu rows changed by T347 and T359
+together are 8 | 4.
+T346 and T353 (desktop panic badges: a defensive that covered something is no
+panic press; a press past the round's end is not judged) change no prompt line:
+panic-badged presses 1,336 | 652 -> 500 | 167. T327 (desktop 受疗 reads the
+by-victim absorbs: 0 / 7,036 | 0 / 5,910 totals off), T351 (GH #210, fact2Scan
+invisAfterAction 13 / 212 | 12 / 143 -> 0), T315 (scan5 class-C checks read the
+producer's own predicates: in-total 758 -> 525 | 922 -> 712 on its base), T349
+(GH #232, docs: the datagen build 12.1.5.70391) and GH233 (an e2e wait) are
+eval, desktop or docs only.
