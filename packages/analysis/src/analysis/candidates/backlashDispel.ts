@@ -61,7 +61,9 @@ import {
   distinctDispelPressSeconds,
   getDispelType,
   type IDispelEvent,
+  modelDispelBackAtSeconds,
   reconstructDispelSummary,
+  removalSpellIdsFor,
 } from "../../utils/dispelAnalysis";
 import { isDeliberateDispel } from "../../utils/dispelKind";
 import { getDRCategory } from "../../utils/drAnalysis";
@@ -325,6 +327,32 @@ export function backlashDispelDecisionPoints(
   };
   const offCd = (f: UnitLike, atRel: number): boolean =>
     readyAt(f, atRel) <= atRel;
+  // GH #159 family 4 (pipeline T367): the decision point's "a capable
+  // dispeller off cooldown" also asks the shared cooldown model, which can
+  // only take a dispeller away — every spell it holds for the type out at
+  // the instant (`modelDispelBackAtSeconds`: a press the removal list
+  // misses). The cooldown-CC fact below (`cdCcHit`) keeps the removal list's
+  // reading: there a dispeller read down longer adds to an accusation.
+  const offCdForPoint = (
+    f: UnitLike,
+    dtype: NonNullable<ReturnType<typeof getDispelType>>,
+    atRel: number,
+  ): boolean => {
+    if (!offCd(f, atRel)) return false;
+    const ids = removalSpellIdsFor(f as never, dtype);
+    return !(
+      ids.length > 0 &&
+      ids.every((id) => {
+        const back = modelDispelBackAtSeconds(
+          f as never,
+          combat as never,
+          id,
+          atRel,
+        );
+        return back !== undefined && back > atRel;
+      })
+    );
+  };
   const activeBuffIds = (u: UnitLike, atMs: number): Set<string> => {
     const on = new Map<string, boolean>();
     for (const b of u.auraEvents ?? []) {
@@ -386,7 +414,9 @@ export function backlashDispelDecisionPoints(
       if (!dtype) continue;
       const capable = capableFor(dtype);
       if (capable.length === 0) continue;
-      const available = capable.filter((f) => offCd(f, applyRel));
+      const available = capable.filter((f) =>
+        offCdForPoint(f, dtype, applyRel),
+      );
 
       const removals = cleanses.filter(
         (c) =>
