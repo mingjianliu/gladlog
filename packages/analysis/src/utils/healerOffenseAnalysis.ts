@@ -739,6 +739,8 @@ export function computeContestedTradeFacts(
       enemies,
       matchStartMs + seg.fromSeconds * 1000,
       combat.units ? Object.values(combat.units) : undefined,
+      // the shared cooldown model (GH #159 family 3, pipeline T366)
+      combat as AtomicArenaCombat,
     );
     const enemyInterruptsReady = interrupts.filter(isInterruptUsable).length;
 

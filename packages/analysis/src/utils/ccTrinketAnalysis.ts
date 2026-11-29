@@ -2293,9 +2293,13 @@ function kickCdLeftAtCastStartMs(
   unit: ICombatUnit,
   spellId: string,
   castStartMs: number,
+  /** the round: the shared cooldown model reads the kick (GH #159 family 3,
+   * pipeline T366) */
+  combat?: AtomicArenaCombat,
 ): number {
   return interruptCooldownRemainingMs(unit, spellId, castStartMs, {
     kicksBefore: true,
+    combat,
   });
 }
 
@@ -3900,6 +3904,9 @@ function analyzePlayerCCAndTrinketUncached(
 ): IPlayerCCTrinketSummary {
   const enemyIds = new Set([...enemies, ...enemyPets].map((u) => u.id));
   const matchStartMs = combat.startTime;
+  // the round as the shared cooldown model reads it (a kicker's interrupt,
+  // GH #159 family 3, pipeline T366)
+  const roundCombat = combat as unknown as AtomicArenaCombat;
 
   const trinketType = detectTrinketType(player);
   const isHealer = isHealerSpec(player.spec);
@@ -5239,6 +5246,7 @@ function analyzePlayerCCAndTrinketUncached(
           sourceUnit,
           kickCastSpellId(kickSpellId),
           castStartMs,
+          roundCombat,
         );
         // a modelled cooldown that ends after the kick landed contradicts
         // the kick itself: say nothing
@@ -5304,6 +5312,7 @@ function analyzePlayerCCAndTrinketUncached(
             enemy,
             kit.spellId,
             castStartMs,
+            roundCombat,
           );
           // on CD at cast start and still on CD when this kick landed: not
           // a kicker of this cast. Back in between (`late`): not one of the
@@ -5390,6 +5399,7 @@ function analyzePlayerCCAndTrinketUncached(
             petKicker,
             kickCastSpellId(kickSpellId),
             castStartMs,
+            roundCombat,
           ) <= 0 &&
           !castBlockingAuraAt(
             petKicker,

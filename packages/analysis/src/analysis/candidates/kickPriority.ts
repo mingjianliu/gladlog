@@ -640,7 +640,10 @@ export function kickPriorityDecisionPoints(
         if (!kit) continue;
         // exact ms — 0.4 s left is not ready (codex round-1)
         const cdRemainingS =
-          interruptCooldownRemainingMs(f as never, kit.spellId, sMs) / 1000;
+          interruptCooldownRemainingMs(f as never, kit.spellId, sMs, {
+            // the shared cooldown model, exact (GH #159 family 3, T366)
+            combat: combat as never,
+          }) / 1000;
         // a pet kick's casts are the pet's (`petSpellCastEvents`), as
         // `enemy interrupts UP`'s `seen` reads them (GH #180)
         const neverObserved = ![
@@ -656,7 +659,12 @@ export function kickPriorityDecisionPoints(
         // own ready instant, so it cannot disagree with `cdRemainingS`
         const readySinceMs = neverObserved
           ? null
-          : interruptReadySinceMs(f as never, kit.spellId, sMs);
+          : interruptReadySinceMs(
+              f as never,
+              kit.spellId,
+              sMs,
+              combat as never,
+            );
         const kickReadyForS =
           readySinceMs === null ? null : (sMs - readySinceMs) / 1000;
         // an unconfirmed kit (tree-availability fallback, pet) is

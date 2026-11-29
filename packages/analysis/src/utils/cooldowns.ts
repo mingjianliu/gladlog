@@ -148,7 +148,10 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
-import { interruptPressCooldownSeconds } from "./enemyInterrupts";
+import {
+  interruptPressCooldownSeconds,
+  PET_INTERRUPT_SPELL_IDS,
+} from "./enemyInterrupts";
 import { hiddenPressMs, isPressVariantOf } from "./hiddenPress";
 import {
   incomingPressureEvents,
@@ -7208,6 +7211,61 @@ export function unitCooldownDownThrough(
 }
 
 /**
+ * The shared model's state of `spellId` at `tSeconds` read EXACTLY — no
+ * rendered-second slack and no press clamped to its rendered second (0.4 s
+ * left is not ready): the flips of the unit's `unitCooldownEntry` up to the
+ * instant (`entryAvailabilityTransitions` — charges, per-press talent
+ * effects, the on-interrupt give-back, rate windows, bonus charges).
+ * `remainingS` is 0 when a charge is in hand, else the seconds to the next
+ * return (every reduction that happened counts, as `[KICK] … back` reads);
+ * `readySinceS` is the instant it last came back, null when it has not been
+ * out (never pressed, or charges never ran out). `pressesBefore` leaves out a
+ * press logged at the instant itself ("was it in hand when the cast
+ * began"). Undefined when DB2 has no row for the spell. The interrupt
+ * family's readiness (GH #159 family 3, pipeline T366).
+ */
+export function unitCooldownExactAt(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  spellId: string,
+  tSeconds: number,
+  opts?: { pressesBefore?: boolean },
+): { remainingS: number; readySinceS: number | null } | undefined {
+  const entry = unitCooldownEntry(unit, combat, spellId);
+  if (!entry) return undefined;
+  const kept = (c: ICooldownCast) =>
+    opts?.pressesBefore ? c.timeSeconds < tSeconds : c.timeSeconds <= tSeconds;
+  const view = {
+    ...entry,
+    casts: entry.casts.filter(kept),
+    ...(entry.sharedCasts
+      ? { sharedCasts: entry.sharedCasts.filter(kept) }
+      : {}),
+  };
+  let available = true;
+  let readySinceS: number | null = null;
+  let remainingS = 0;
+  for (const f of entryAvailabilityTransitions(
+    view,
+    tSeconds + EXACT_READ_HORIZON_S,
+  )) {
+    if (f.atSeconds <= tSeconds) {
+      available = f.available;
+      readySinceS = f.available ? f.atSeconds : null;
+      continue;
+    }
+    if (!available && f.available) {
+      remainingS = f.atSeconds - tSeconds;
+      break;
+    }
+  }
+  if (!available && remainingS === 0) remainingS = Number.POSITIVE_INFINITY;
+  return { remainingS: available ? 0 : remainingS, readySinceS };
+}
+/** How far past the instant `unitCooldownExactAt` looks for the return. */
+const EXACT_READ_HORIZON_S = 3600;
+
+/**
  * Availability flips of an entry up to `untilSeconds` under the shared model:
  * a single-charge entry goes out at a press made while in hand and comes
  * back at that press's realised ready instant (`pressReadyAgainAtSeconds` —
@@ -7474,7 +7532,21 @@ function buildCooldownEntry(
   // A shift back into Tree of Life form while its buff runs logs a cast of
   // the cooldown's id and is no press (`isFormReshiftCast`; F15 C6 gave
   // 33891 a roster row, so the ledger reads its casts now).
-  const castEvents = unit.spellCastEvents.filter(
+  // A pet interrupt's press is the pet's row as often as the owner's
+  // (Spell Lock: the felhunter casts 19647 itself, the warlock's Command
+  // Demon logs 119910) — the cooldown is one, the owner's (GH #159 family 3,
+  // pipeline T366: 4d147ebf r0, five Spell Locks, the model held the two
+  // Command Demon presses only)
+  const petRows = PET_INTERRUPT_SPELL_IDS.has(spell.spellId)
+    ? (unit.petSpellCastEvents ?? [])
+    : [];
+  const castEvents = (
+    petRows.length
+      ? [...unit.spellCastEvents, ...petRows].sort(
+          (a, b) => a.logLine.timestamp - b.logLine.timestamp,
+        )
+      : unit.spellCastEvents
+  ).filter(
     (e) =>
       isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
       !isFormReshiftCast(unit, e),

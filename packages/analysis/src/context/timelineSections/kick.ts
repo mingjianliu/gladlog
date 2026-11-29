@@ -157,6 +157,7 @@ export function emitKickEntries(
     | "_allUnits"
     | "matchEndMs"
     | "owner"
+    | "params"
   >,
 ): void {
   const { owner } = ctx;
@@ -293,6 +294,8 @@ export function emitKickEntries(
               action.spellId,
               action.logLine.timestamp,
               staticKickCd,
+              // the shared cooldown model (GH #159 family 3, pipeline T366)
+              ctx.params.combat,
             ) -
               matchStartMs) /
             1000

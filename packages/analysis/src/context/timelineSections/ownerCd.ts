@@ -688,6 +688,9 @@ export function emitOwnerCdEntries(
             enemies,
             matchStartMs + cast.timeSeconds * 1000,
             _allUnits,
+            // the shared cooldown model, as kick-priority reads it (GH #159
+            // family 3, pipeline T366)
+            ctx.params.combat,
           );
           const kickLabel = (s: (typeof states)[number]) =>
             s.assumedReady
