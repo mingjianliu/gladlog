@@ -448,6 +448,45 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
     ).toEqual([]);
   });
 
+  // codex 85-tk-L4-T373-7: a later instant of the spell (a proc) is no
+  // channel following the cast — the bar is still held to the press, and
+  // the refused Rejuvenation at 22.0 (1% mana) stays a boundary
+  it("之后同一技能的瞬发不让被搁置的读条延长到那一刻(T373)", () => {
+    const rawStreams = {
+      available: true,
+      manaSamples: [
+        { tSeconds: 20, unitGuid: "healer", mana: 1, manaMax: 100 },
+      ],
+      castFailed: [
+        {
+          tSeconds: 21.8,
+          unitGuid: "healer",
+          spellId: 5176,
+          spellName: "Wrath",
+          reason: "Target not in line of sight",
+        },
+        {
+          tSeconds: 22,
+          unitGuid: "healer",
+          spellId: 774,
+          spellName: "Rejuvenation",
+          reason: "Not enough mana",
+        },
+      ],
+    };
+    expect(
+      round({
+        presses: [29],
+        castStarts: [["5176", 20.1]],
+        otherPresses: [
+          ["106839", 20.7],
+          ["5176", 24.5],
+        ],
+        rawStreams,
+      }),
+    ).toEqual([]);
+  });
+
   it("空档里按的别的键按顺序列出来,治疗按键不在其中", () => {
     const out = round({
       otherPresses: [

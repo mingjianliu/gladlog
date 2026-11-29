@@ -2325,12 +2325,10 @@ export function occupancyWithin(
  *
  * `barEnds`: bars a caller already knows were over at a moment (noHealCast:
  * a bar `castBarOutcomesOf` found over at a later press, T373 `laterPress`)
- * — matched by spell and START ms, held to that moment unless this
- * reader closed the bar at a SUCCESS of its own spell. A later channel of
- * the spell is merged only into a bar ending at that SUCCESS, so a held
- * bar never swallows one (codex 85-tk-L4-T373-6: Mind Control 20.1, Pain
- * Suppression 20.7, the channel 24.5 → 28.3). Left out, nothing changes
- * (the missed-cleanse reader).
+ * — matched by spell and START ms, held to that moment unless a channel
+ * of the spell starts where this reader closed the bar (codex
+ * 85-tk-L4-T373-6 / -7). Left out, nothing changes (the missed-cleanse
+ * reader).
  */
 export function occupancyIntervalsWithin(
   unit: ICombatUnit,
@@ -2348,25 +2346,10 @@ export function occupancyIntervalsWithin(
     failedCasts,
   );
   if (bars === null && !Array.isArray(unit.auraEvents)) return null;
-  // a bar this reader closed at its own spell's SUCCESS keeps that reading:
-  // the log says the cast went out there (codex 85-tk-L4-T373-6: held to
-  // the press, the channel-less stretch up to that SUCCESS read free)
-  const ownSuccessAt = (spellId: string, ms: number) =>
-    (unit.spellCastEvents ?? []).some(
-      (e) => e.spellId === spellId && e.timestamp === ms,
-    );
-  const barItems = (bars ?? []).map((b) => {
-    const end = ownSuccessAt(b.spellId, b.to)
-      ? undefined
-      : barEnds?.find(
-          (e) => e.spellId === b.spellId && Math.abs(e.fromMs - b.from) <= 1,
-        )?.toMs;
-    return {
-      ...b,
-      to: end === undefined ? b.to : Math.max(b.from, Math.min(b.to, end)),
-      kind: "hardcast" as OccupancyKind,
-    };
-  });
+  const barItems = (bars ?? []).map((b) => ({
+    ...b,
+    kind: "hardcast" as OccupancyKind,
+  }));
   const cutters = buildCannotCastIntervals(unit, enemyIds)
     .map((iv) => iv.from)
     .sort((a, b) => a - b);
@@ -2384,6 +2367,28 @@ export function occupancyIntervalsWithin(
           Math.abs(h.startMs - c.startMs) <= EMPOWER_PRESS_MATCH_MS,
       ),
   );
+  // a bar the caller knows was over at a moment (`barEnds`) is held there —
+  // unless a channel of its spell starts where this reader closed it: then
+  // the log shows the cast going out and its channel following, and held
+  // the bar would drop the channel (codex 85-tk-L4-T373-6: Mind Control
+  // 20.1, Pain Suppression 20.7, SUCCESS 24.5, the channel to 28.3). An
+  // instant of the spell later on is no such reading and the bar is held
+  // (codex -7: Lava Burst 20.1, Wind Shear 20.7, a Lava Surge instant 24.5)
+  for (const b of barItems) {
+    const end = barEnds?.find(
+      (e) => e.spellId === b.spellId && Math.abs(e.fromMs - b.from) <= 1,
+    )?.toMs;
+    if (end === undefined) continue;
+    if (
+      channels.some(
+        (c) =>
+          c.spellId === b.spellId &&
+          Math.abs(b.to - c.startMs) <= CHANNEL_AURA_LAG_MS,
+      )
+    )
+      continue;
+    b.to = Math.max(b.from, Math.min(b.to, end));
+  }
   const noBar: Array<IOccupancyInterval & { kind: OccupancyKind }> = [];
   // A bar takes at most ONE channel: once extended, its `to` is the channel's
   // end, and a second channel of the same spell starting right there is a

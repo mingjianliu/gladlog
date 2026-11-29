@@ -274,11 +274,11 @@ export function noHealStretchesBeforeFirstDeath(params: {
   // skips off-GCD presses, so a bar the reader above found over at a later
   // press (`laterPress`) is held to that press there too (`barEnds`), or it
   // buries the refused heal again (codex 85-tk-L4-T373-5: Hex 20.1, Wind
-  // Shear 20.7, Healing Surge refused 22.0, Flame Shock 22.6) — unless that
-  // reader closed the bar at its own spell's SUCCESS, where the log says
-  // the cast went out and a channel of it may follow (codex -6: Mind
-  // Control 20.1, SUCCESS 24.5, the channel to 28.3 — held, it dropped the
-  // channel). Only those bars: the missed-cleanse reader passes none.
+  // Shear 20.7, Healing Surge refused 22.0, Flame Shock 22.6) — unless a
+  // channel of the spell starts where that reader closed the bar (codex -6:
+  // Mind Control 20.1, SUCCESS 24.5, the channel to 28.3 — held, it dropped
+  // the channel; codex -7: a later instant of the spell does not count).
+  // Only those bars: the missed-cleanse reader passes none.
   const barEnds = bars.flatMap((b) =>
     b.laterPress === undefined
       ? []
