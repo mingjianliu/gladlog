@@ -231,7 +231,7 @@ MATCH TIMELINE
 0:13  [ENEMY BUFF]   5(FMage): Power Infusion (purgeable; unpurged for 10s; purgers were CC'd/locked out for 7.2s of it — not actionable; 5 purgeable buffs on it then)
 0:13  [TEAM] [CC]   3(MHunter) (Marksmanship Hunter) cast Intimidation → 6(ARogue)
 0:13  [CC ON ENEMY]   6(ARogue) ← Intimidation (by 3(MHunter)) (1s) [DR: Stun Full] | ended by their PvP trinket
-0:13  [HEALER EXPOSURE]   Critical burst — healer trinket ready — healer already in Cheap Shot until 0:14 (the DR levels count it) — exposure: Full DR, trinket ready | IN LoS: Frost Mage: Ring of Frost Full DR | → Full-DR CC in LoS; healer trinket up (sole CC counter)
+0:13  [HEALER EXPOSURE]   Critical burst — healer trinket ready — healer already in Cheap Shot until 0:14 (the DR levels count it) — exposure: Full DR, trinket ready | IN LoS: Frost Mage: Ring of Frost Full DR, Polymorph Full DR | → Full-DR CC in LoS; healer trinket up (sole CC counter)
 0:14  [PRESS]   5(FMage) (Frost Mage): Shimmer (2 charges, 28.5s cd, a charge left)
 0:14  [CC REMOVED]   2(RPaladin)'s Blessing of Sanctuary removed 6(ARogue)'s Cheap Shot from 1(DPriest) after 1s (~3s of it left)
 0:14  [PRESS]   2(RPaladin) (Retribution Paladin): Blessing of Sanctuary (lasts 5s, 60s cd, back 1:14)
@@ -354,7 +354,7 @@ MATCH TIMELINE
 1:00  [CC ON TEAM]   3(MHunter) ← Psychic Scream (by 4(DPriest)) | 6s [DR: Disorient Full] | 6.4yd from caster
 1:01  [PRESS]   5(FMage) (Frost Mage): Shimmer (2 charges, 28.5s cd, back 1:11)
 1:02  [STATE]   friends 2(RPaladin):50 / enemies 5(FMage):56 6(ARogue):74
-1:02  [CC ON TEAM]   1(DPriest) ← Polymorph (by 5(FMage)) | 3s [DR: Incapacitate 50%] | 19.5yd from caster
+1:02  [CC ON TEAM]   1(DPriest) ← Polymorph (by 5(FMage)) | 3s [DR: Incapacitate 50%] | 20.1yd from caster
 1:05  [STATE]   friends 2(RPaladin):50 3(MHunter):99 / enemies 4(DPriest):99 5(FMage):61 6(ARogue):95
 1:05  [YOU] [CAST]   Power Word: Shield → 2(RPaladin)
 1:05  [PRESS]   4(DPriest) (Discipline Priest): Mass Dispel (120s cd, back 3:05)
