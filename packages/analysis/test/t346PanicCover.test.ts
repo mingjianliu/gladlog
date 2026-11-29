@@ -456,6 +456,34 @@ describe("what a no-threat defensive press was covering (T346)", () => {
     ).toHaveLength(0);
   });
 
+  it("a press after the round's end is not judged at all (T353, codex 85-tk-L6-T346-4 #2)", () => {
+    // the round ends at 60 s; a teammate takes a big hit at 60.3 s and the
+    // presser presses Barkskin at 60.6 s — neither a panic press nor a
+    // "teammate" cover: the round is over
+    const fs = () => [
+      presser({ casts: [self(BARKSKIN, 60.6)] }),
+      makeUnit("player-2", {
+        spec: CombatUnitSpec.Mage_Frost,
+        damageIn: [makeDamageEvent(at(60.3), 500_000, "player-2")],
+      }),
+    ];
+    const round = { startTime: START, endTime: at(60) };
+    expect(panicPressVerdicts(fs(), [enemy()], round)).toHaveLength(0);
+    expect(
+      panics([presser({ casts: [self(BARKSKIN, 60.6)] })], round),
+    ).toHaveLength(0);
+    // a press in the round's last millisecond is still judged
+    expect(
+      panics([presser({ casts: [self(BARKSKIN, 60)] })], round),
+    ).toHaveLength(1);
+    // a caller with no end judges every press, as before
+    expect(
+      panics([presser({ casts: [self(BARKSKIN, 60.6)] })], {
+        startTime: START,
+      }),
+    ).toHaveLength(1);
+  });
+
   it("panicPressVerdicts names what each press covered", () => {
     expect(coverOf([presser({ casts: [self(BARKSKIN, 60)] })])).toBeUndefined();
     expect(

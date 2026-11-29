@@ -9763,6 +9763,13 @@ export function panicPressVerdicts(
       if (action.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
       const spellId = action.spellId;
       if (!spellId || !MAJOR_DEFENSIVE_IDS.has(spellId)) continue;
+      // a press after the round's end (`roundEndMs`: a Solo Shuffle round
+      // is over at its deciding death) is not judged at all — neither a
+      // panic press nor a press that covered something (pipeline T353,
+      // codex 85-tk-L6-T346-4 #2: Barkskin 0.5 s past the deciding death
+      // read `teammate` off post-round damage). A caller with no end judges
+      // every press, as before.
+      if (round && action.timestamp > roundEndAtMs) continue;
       // fact9 D17: a heal is no "major defensive used with no threat"
       if (isNotMajorDefensive(spellId)) continue;
       // an invisibility reduces nothing (user ruling R58, the overlap
