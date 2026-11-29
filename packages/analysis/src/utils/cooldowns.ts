@@ -36,6 +36,8 @@ import {
   CURATED_ABILITY_FACTS,
 } from "../data/curatedAbilityFacts";
 import { DISCOVERY_TAG_RULES } from "../data/discoveryRules";
+import { ratingHasteFactorOf } from "../data/hasteRating";
+import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
 import { isHealerHeldOffensive } from "../data/healerHeldOffensive";
 import {
   healerSaveCdRoster,
@@ -5945,6 +5947,11 @@ export interface IUnitCooldown {
   cooldownSeconds: number;
   charges: number;
   talentsKnown: boolean;
+  /** Set when `cooldownSeconds` is priced with the unit's rating haste
+   * (pipeline T369): the talent-resolved cooldown before it, and the factor
+   * it was divided by. */
+  unhastedCooldownSeconds?: number;
+  hasteFactor?: number;
 }
 export function unitCooldownOf(
   unit: ICombatUnit,
@@ -5961,6 +5968,24 @@ export function unitCooldownOf(
     talentSets.pvpTalentIds,
     talentSets,
   );
+  // pipeline T369 (GH #219 step 3): a cooldown the unit's spec scales by
+  // haste (`isHasteScaledCooldown`, DB2 aura 416 / 457) recovers at least as
+  // fast as the unit's logged haste rating alone makes it
+  // (`ratingHasteFactorOf`, a floor on its haste): the number is still the
+  // latest it can be back, now nearer the truth. Divided here, the one
+  // per-unit arithmetic, so the ledger and every outside reader move
+  // together; a rate window of the unit's own multiplies on top.
+  const hasteFactor = isHasteScaledCooldown(spellId, unit.spec)
+    ? ratingHasteFactorOf(unit)
+    : undefined;
+  if (hasteFactor !== undefined && hasteFactor > 1 && cooldownSeconds > 0)
+    return {
+      cooldownSeconds: cooldownSeconds / hasteFactor,
+      charges,
+      talentsKnown: talentSets.talentedSpellIds !== null,
+      unhastedCooldownSeconds: cooldownSeconds,
+      hasteFactor,
+    };
   return {
     cooldownSeconds,
     charges,
