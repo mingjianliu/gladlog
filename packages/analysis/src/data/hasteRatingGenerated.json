@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "producer": "packages/analysis/scripts/datagen/genHasteRating.ts",
+    "build": "12.1.5.70391",
+    "source": "GameTable CombatRatings (FileDataID 1391669) level 90 Haste - Melee / Haste - Ranged / Haste - Spell; DB2 CurvePoint CurveID 21024 (checked by shape: the only curve that is the identity to 30 and below it after)"
+  },
+  "level": 90,
+  "hasteRatingPerPercent": 44,
+  "drCurveId": 21024,
+  "drCurve": [
+    [0, 0],
+    [30, 30],
+    [40, 39],
+    [50, 47],
+    [60, 54],
+    [80, 66],
+    [100, 76],
+    [200, 126]
+  ]
+}

@@ -257,6 +257,11 @@
       "entries": 20,
       "producer": "packages/eval/scripts/backlashDispelOutcomeProbe.ts emit-table"
     },
+    "hasteRatingGenerated.json": {
+      "ratingPerPercent": 44,
+      "curvePoints": 8,
+      "producer": "packages/analysis/scripts/datagen/genHasteRating.ts"
+    },
     "interruptKitGenerated.json": {
       "entries": 22,
       "producer": "packages/analysis/scripts/datagen/genInterruptKit.ts"

@@ -250,3 +250,36 @@ export function assertMinRows(
     );
   }
 }
+
+/**
+ * A client GameTable (tab-separated, one row per level) by its FileDataID, at
+ * `build`, through wago's CASC endpoint. An unknown build is a 400 there, so a
+ * mistyped pin fails here rather than returning another build's table (the
+ * endpoint without a version serves a different product's file).
+ */
+export async function fetchGameTable(
+  fileDataId: number,
+  name: string,
+  build: string,
+  cacheDir?: string,
+): Promise<string> {
+  const cacheFile = cacheDir
+    ? path.join(cacheDir, `gt-${name}-${build}.txt`)
+    : undefined;
+  if (cacheFile && fs.existsSync(cacheFile)) {
+    return fs.readFileSync(cacheFile, "utf8");
+  }
+  const url = `https://wago.tools/api/casc/${fileDataId}?version=${encodeURIComponent(build)}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Failed to fetch game table ${name} (${fileDataId}) for build ${build}: status ${res.status}`,
+    );
+  }
+  const text = await res.text();
+  if (cacheDir && cacheFile) {
+    fs.ensureDirSync(cacheDir);
+    fs.writeFileSync(cacheFile, text, "utf8");
+  }
+  return text;
+}

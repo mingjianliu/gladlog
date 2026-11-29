@@ -289,6 +289,12 @@ npx tsx packages/analysis/scripts/datagen/genSpellReach.ts
 # the talent trees (talentIdMap.json) → interruptKitGenerated.json. Rerun after fetchTalents.ts as well —
 # a moved talent node changes who can kick. Corpus cross-check: every spec with no entry casts none.
 npx tsx packages/analysis/scripts/datagen/genInterruptKit.ts
+# Haste rating → haste (pipeline T369, GH #219 step 3): GameTable CombatRatings (FileDataID 1391669, via wago's
+# CASC endpoint at the pinned build) level 90 haste columns, and DB2 CurvePoint 21024, the secondary-stat DR curve.
+# The curve id is checked by shape (the only curve on the identity to 30 and below it after); a failure means the
+# client renumbered it — find the new id by that shape, do not hand-copy points. A changed rating per percent or
+# curve moves every haste-priced cooldown in the ledger: read the diff, do not just commit it.
+npx tsx packages/analysis/scripts/datagen/genHasteRating.ts
 # Baseline defensives per spec (triage cd-hoarded F-W6, 2026-10-01): catalog Defensive ids (classSpells.ts) in no
 # talent tree of the spec that DB2 says the spec owns (SpecializationSpells, or SkillLineAbility on the class line
 # with AcquireMethod != 3) → baselineDefensivesGenerated.json. Rerun after fetchTalents.ts and after any Defensive

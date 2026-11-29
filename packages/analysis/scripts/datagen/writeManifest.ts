@@ -446,6 +446,15 @@ export async function main(): Promise<void> {
         ).filter((e) => e.bySpec).length,
         bytes: statSync(dataDir + "spellManaCostGenerated.json").size,
       },
+      // pipeline T369 (GH #219 step 3): haste rating per 1 % at the arena
+      // level (GameTable CombatRatings) and the secondary-stat DR curve
+      // (CurvePoint 21024, shape-checked by the generator).
+      "hasteRatingGenerated.json": {
+        ratingPerPercent: readJson("hasteRatingGenerated.json")
+          .hasteRatingPerPercent,
+        curvePoints: readJson("hasteRatingGenerated.json").drCurve.length,
+        producer: "packages/analysis/scripts/datagen/genHasteRating.ts",
+      },
       // The only artifact that does not live under analysis/src/data (the
       // enums belong to parser-compat). It is recorded here so that
       // update-wow-data also re-runs genCombatUnitEnums — the symptom of
