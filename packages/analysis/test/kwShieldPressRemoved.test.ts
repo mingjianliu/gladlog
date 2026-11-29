@@ -56,8 +56,16 @@ describe("kwShieldPressRemovedS", () => {
         iv({ fromS: 10.01, toS: 10.9 }),
       ]),
     ).toBe(10.9);
-    // REMOVED in the press's own millisecond: the hold ends there
-    expect(kwShieldPressRemovedS("48707", DK, 10, [iv({ toS: 10 })])).toBe(10);
+    // REMOVED in the press's own millisecond: an earlier shield's (-3 #2)
+    expect(
+      kwShieldPressRemovedS("48707", DK, 10, [iv({ toS: 10 })]),
+    ).toBeUndefined();
+    expect(
+      kwShieldPressRemovedS("48707", DK, 10, [
+        iv({ fromS: 9.9, toS: 10 }),
+        iv({ fromS: 10.2, toS: 11 }),
+      ]),
+    ).toBe(11);
   });
   it("a run that closed before the press is an earlier shield's (codex 85-claude-b-T350-1 #1)", () => {
     expect(
@@ -71,6 +79,38 @@ describe("kwShieldPressRemovedS", () => {
         iv({ fromS: 10, toS: 12.5 }),
       ]),
     ).toBe(12.5);
+  });
+  it("a run with no APPLIED to pair (inferred start) keeps the official hold (codex 85-claude-b-T350-3 #4)", () => {
+    expect(
+      kwShieldPressRemovedS("48707", DK, 10, [
+        iv({ fromS: 11, toS: 16, inferredStart: true }),
+      ]),
+    ).toBeUndefined();
+  });
+  it("a run the builder closed on another caster's REMOVED keeps the official hold (-3 #3)", () => {
+    const close = (src: string, srcName: string) => ({
+      spellId: "48707",
+      srcUnitId: src,
+      srcUnitName: srcName,
+      logLine: { event: "SPELL_AURA_REMOVED", timestamp: 15_700 },
+    });
+    const run = iv({ fromS: 10.2, toS: 15.7, toRow: { ms: 15_700 } });
+    expect(
+      kwShieldPressRemovedS(
+        "48707",
+        { ...DK, auraEvents: [close("ally", "AllyDK")] as any },
+        10,
+        [run],
+      ),
+    ).toBeUndefined();
+    expect(
+      kwShieldPressRemovedS(
+        "48707",
+        { ...DK, auraEvents: [close("dk", "EnemyDK")] as any },
+        10,
+        [run],
+      ),
+    ).toBe(15.7);
   });
   it("the holder's own run under another GUID of its name still counts (#3)", () => {
     expect(

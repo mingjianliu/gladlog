@@ -498,19 +498,23 @@ export const KW_HOLD_ENDS_AT_REMOVED_IDS: ReadonlySet<string> = new Set([
  * Where an R50 shield's press (`KW_HOLD_ENDS_AT_REMOVED_IDS`) by `holder` at
  * `castS` (seconds from the round's start) ends the span machine's hold: its
  * own aura run on the holder — the holder's own application nearest the
- * press within `SAVE_CAST_AURA_PAIR_S`, still up at the press (a run that
- * closed before it is an earlier shield's: codex 85-claude-b-T350-1 #1) — at
- * that run's logged end, in seconds. "Own" is the holder's GUID or its name:
- * `saveAuraIntervals` keys a source by the first GUID seen under its name
- * (#3). Undefined for every other spell, for a press with no such run, and
- * for a run whose end the log never showed (an inferred end is no REMOVED:
- * the official hold stands). `intervals` = the holder's `saveAuraIntervals`.
- * The one reading for the machine (the press's hold, step 1, and the shield's
- * own aura cut, step 2b) and corpusFactScan4's `defenselessExternalCaster`.
+ * press within `SAVE_CAST_AURA_PAIR_S`, still up after the press (a run that
+ * closed before it, or in its millisecond, is an earlier shield's: codex
+ * 85-claude-b-T350-1 #1, -3 #2) — at that run's logged end, in seconds.
+ * "Own" is the holder's GUID or its name: `saveAuraIntervals` keys a source
+ * by the first GUID seen under its name (-1 #3). Undefined for every other
+ * spell, for a press with no such run, for a run whose start or end the log
+ * never showed (no APPLIED to pair, no REMOVED to end at: the official hold
+ * stands, -3 #4), and for a run the builder closed on another caster's
+ * REMOVED (-3 #3: the holder's own close is what ends its shield).
+ * `intervals` = the holder's `saveAuraIntervals`. The one reading for the
+ * machine (the press's hold, step 1, and the shield's own aura cut, step 2b)
+ * and corpusFactScan4's `defenselessExternalCaster`.
  */
 export function kwShieldPressRemovedS(
   spellId: string,
-  holder: Pick<ICombatUnit, "id" | "name">,
+  holder: Pick<ICombatUnit, "id" | "name"> &
+    Partial<Pick<ICombatUnit, "auraEvents">>,
   castS: number,
   intervals: readonly ISaveAuraInterval[],
 ): number | undefined {
@@ -520,14 +524,29 @@ export function kwShieldPressRemovedS(
   for (const iv of intervals) {
     if (iv.spellId !== auraId) continue;
     if (iv.srcUnitId !== holder.id && iv.srcUnitName !== holder.name) continue;
-    // still up at the press (in whole ms: a REMOVED in the press's own
-    // millisecond holds nothing)
-    if (Math.round(iv.toS * 1000) < Math.round(castS * 1000)) continue;
+    // still up after the press, in whole ms
+    if (Math.round(iv.toS * 1000) <= Math.round(castS * 1000)) continue;
     const gap = Math.abs(iv.fromS - castS);
     if (gap > SAVE_CAST_AURA_PAIR_S) continue;
     if (!best || gap < Math.abs(best.fromS - castS)) best = iv;
   }
-  return best && !best.inferredEnd ? best.toS : undefined;
+  if (!best || best.inferredEnd || best.inferredStart) return undefined;
+  const closeMs = best.toRow?.ms;
+  if (closeMs !== undefined && holder.auraEvents) {
+    const closes = holder.auraEvents.filter(
+      (a) =>
+        a.logLine?.timestamp === closeMs &&
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        String(a.spellId) === auraId,
+    );
+    const own = (a: (typeof closes)[number]) =>
+      a.srcUnitId === holder.id ||
+      a.srcUnitName === holder.name ||
+      !a.srcUnitId ||
+      /^0+$/.test(a.srcUnitId);
+    if (closes.length > 0 && !closes.some(own)) return undefined;
+  }
+  return best.toS;
 }
 
 export function computeOffensiveWindows(

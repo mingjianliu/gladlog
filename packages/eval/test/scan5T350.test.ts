@@ -116,4 +116,21 @@ describe("scan5/t350 kwAbsorbShieldHeldPastRemoved", () => {
       seen: [],
     });
   });
+  it("an ally's shield closed source-less at 7 s leaves no open run at 11 s (codex 85-claude-b-T350-3 #6)", () => {
+    expect(
+      scan(
+        dk([
+          aura(A, 6, "ally"),
+          aura(R, 7, NIL),
+          aura(A, 10),
+          aura(R, 11, NIL),
+        ]),
+      ).checked,
+    ).toBe(1);
+  });
+  it("an old run whose REMOVED is in the press's millisecond is not the press's (-3 #2)", () => {
+    expect(
+      scan(dk([aura(A, 9.9), aura(R, 10), aura(A, 10.2), aura(R, 11)])),
+    ).toEqual({ checked: 1, seen: [] });
+  });
 });

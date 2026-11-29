@@ -147,21 +147,27 @@ export function closeOfPress(
   for (const { a, i } of candidates) {
     const auraId = String(a.spellId);
     const j = closeAfter(i, auraId);
-    if (j >= 0 && tsOf(onHolder[j]) < castMs) continue;
+    if (j >= 0 && tsOf(onHolder[j]) <= castMs) continue;
     if (j < 0) return undefined;
     const close = onHolder[j];
     if (!isNilSource(close.srcUnitId)) return close;
     // another caster's run of the aura open at the close: whose it was is
-    // not known
-    const otherOpen = new Map<string, boolean>();
+    // not known. Runs are followed in log order; a source-less close before
+    // it closes the one run then open, if only one is (codex
+    // 85-claude-b-T350-3 #6: an ally's shield closed so at 7 s is no open
+    // run at 11 s)
+    const open = new Set<string>();
     for (let k = 0; k < j; k++) {
       const r = onHolder[k];
-      if (String(r.spellId) !== auraId || isNilSource(r.srcUnitId)) continue;
-      if (r.srcUnitId === holderId) continue;
-      if (ev(r) === APPLIED) otherOpen.set(r.srcUnitId, true);
-      else if (ev(r) === REMOVED) otherOpen.set(r.srcUnitId, false);
+      if (String(r.spellId) !== auraId) continue;
+      if (ev(r) === APPLIED && !isNilSource(r.srcUnitId)) open.add(r.srcUnitId);
+      else if (ev(r) === REMOVED) {
+        if (!isNilSource(r.srcUnitId)) open.delete(r.srcUnitId);
+        else if (open.size === 1) open.clear();
+      }
     }
-    return [...otherOpen.values()].some(Boolean) ? undefined : close;
+    open.delete(holderId);
+    return open.size > 0 ? undefined : close;
   }
   return undefined;
 }
