@@ -82,9 +82,18 @@ benchmark cells (used for verified comparison). See `corpus-tools/src/feedClient
 
 ## 5. Reference Corpus Refresh
 
+`WOW_PATCH` is the live game build the corpus logs come from; it is stamped into the output as
+`wowPatchVersion`. The desktop compares its major.minor with the running game's build to flag a stale
+corpus, and a cached comparison is reused only while it matches exactly — so set it to a **live**
+(`wow`) build, never a test-realm (`wowt`) one. Look it up with:
+
+```bash
+curl -s https://wago.tools/api/builds/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["wow"]["version"])'
+```
+
 ```bash
 # Full rebuild (2300+, 1200 matches per each of the three brackets, ~1h; LOG_CACHE_DIR caches raw logs to accelerate re-runs)
-WOW_PATCH=12.1.0.68629 LOG_CACHE_DIR=$HOME/code/gladlog-eval-private/corpus/logcache \
+WOW_PATCH=<live build, e.g. 12.1.5.xxxxx> LOG_CACHE_DIR=$HOME/code/gladlog-eval-private/corpus/logcache \
   npm run corpus:build-reference
 ```
 
@@ -104,7 +113,7 @@ cat > ~/Library/LaunchAgents/com.gladlog.corpus-refresh.plist <<'PLIST'
   <key>ProgramArguments</key>
   <array>
     <string>/bin/zsh</string><string>-lc</string>
-    <string>cd $HOME/code/gladlog &amp;&amp; WOW_PATCH=12.1.0.68629 LOG_CACHE_DIR=$HOME/code/gladlog-eval-private/corpus/logcache npm run corpus:build-reference >> /tmp/gladlog-corpus-refresh.log 2>&amp;1</string>
+    <string>cd $HOME/code/gladlog &amp;&amp; WOW_PATCH=&lt;live build&gt; LOG_CACHE_DIR=$HOME/code/gladlog-eval-private/corpus/logcache npm run corpus:build-reference >> /tmp/gladlog-corpus-refresh.log 2>&amp;1</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
@@ -113,5 +122,9 @@ cat > ~/Library/LaunchAgents/com.gladlog.corpus-refresh.plist <<'PLIST'
 PLIST
 launchctl load ~/Library/LaunchAgents/com.gladlog.corpus-refresh.plist
 ```
+
+Replace `&lt;live build&gt;` with the build looked up above before loading it. The installed LaunchAgent
+keeps its own copy of the value: after a patch, edit `~/Library/LaunchAgents/com.gladlog.corpus-refresh.plist`
+by hand (then `launchctl unload` / `load` it) — this page does not reach it.
 
 Uninstall: `launchctl unload ~/Library/LaunchAgents/com.gladlog.corpus-refresh.plist && rm ~/Library/LaunchAgents/com.gladlog.corpus-refresh.plist`.
