@@ -22,6 +22,7 @@ import { immunityStopsSpellSchool } from "../src/utils/enemyDefensives";
 import {
   makeAuraEvent,
   makeDamageEvent,
+  makeDispelAction,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
@@ -363,15 +364,29 @@ describe("what a no-threat defensive press was covering (T346)", () => {
         "player-1",
       ),
     ];
-    const press = (broken: boolean) =>
-      panics([
-        presser({
-          spec: CombatUnitSpec.Druid_Balance,
-          casts: [self(BARKSKIN, 60)],
-          auras: rows(broken),
-        }),
-      ]);
+    const press = (broken: boolean, dispelled = false) => {
+      const druid = presser({
+        spec: CombatUnitSpec.Druid_Balance,
+        casts: [self(BARKSKIN, 60)],
+        auras: rows(broken),
+      });
+      if (dispelled)
+        (druid as any).actionIn = [
+          makeDispelAction(
+            at(59.94),
+            "player-2",
+            "player-1",
+            "527",
+            POLYMORPH,
+            "Polymorph",
+          ),
+        ];
+      return panics([druid]);
+    };
     expect(press(true)).toHaveLength(1);
+    // a teammate's dispel took it off (codex -3 #2)
+    expect(press(false, true)).toHaveLength(1);
+    // a plain removal just ahead of the cast row: the press's
     expect(press(false)).toHaveLength(0);
   });
 

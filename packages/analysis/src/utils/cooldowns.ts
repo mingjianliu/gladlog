@@ -9740,7 +9740,13 @@ export function panicPressVerdicts(
   // prices a run by, the round's or the two teams' (-2 #6)
   const lastLoggedMs = allUnits.reduce(
     (max, u) =>
-      Math.max(max, u.auraEvents[u.auraEvents.length - 1]?.timestamp ?? 0),
+      Math.max(
+        max,
+        u.auraEvents[u.auraEvents.length - 1]?.timestamp ?? 0,
+        ...(u.missesIn?.length
+          ? [u.missesIn[u.missesIn.length - 1]!.timestamp]
+          : []),
+      ),
     combat.startTime,
   );
   const auraRound = {
@@ -9823,6 +9829,9 @@ export function panicPressVerdicts(
       const underPressure = (
         u: ICombatUnit | undefined,
         castMs = wallStartMs,
+        /** damage after this is not read (the teammate reading stops at
+         * the round's end; codex 85-tk-L6-T346-3 #3) */
+        untilMs = Number.POSITIVE_INFINITY,
       ): boolean => {
         // 2. Offensive debuffs on the target from enemies: Deathmark, Colossus Smash, etc.
         if (u && hasOffensiveSpellActive(u, castMs, enemyIds, undefined, round))
@@ -9843,8 +9852,11 @@ export function panicPressVerdicts(
         if (preCastDamage >= pressureThreshold) return true;
         // 3. Post-cast pressure: if the target took significant damage in the 4s after, it was a pre-wall
         return (
-          damageIn(u, castMs, castMs + PANIC_PRESS_POST_CAST_WINDOW_MS) >=
-          pressureThreshold
+          damageIn(
+            u,
+            castMs,
+            Math.min(castMs + PANIC_PRESS_POST_CAST_WINDOW_MS, untilMs),
+          ) >= pressureThreshold
         );
       };
       const threatened = (u: ICombatUnit | undefined): boolean =>
@@ -9895,21 +9907,46 @@ export function panicPressVerdicts(
             )
               return false;
           }
-          if (iv.to >= pressMs) return true;
-          // the control a press breaks comes off just before the press's
-          // own cast row (`CAST_ROW_LAG_MAX_MS`, the removal-before-cast
-          // readers' bound; 12 | 2 broken controls ended there) — a LOGGED
-          // removal: an end the reader inferred gets no such allowance
-          // (#4), and neither does a control the log says something else
-          // broke (a BROKEN row beside the removal; -2 #4)
-          return (
-            iv.to >= pressMs - CAST_ROW_LAG_MAX_MS &&
-            rowsAt(iv.to, [LogEvent.SPELL_AURA_REMOVED]).length > 0 &&
-            rowsAt(iv.to, [
-              LogEvent.SPELL_AURA_BROKEN,
-              LogEvent.SPELL_AURA_BROKEN_SPELL,
-            ]).length === 0
+          // still on at the press: its end is later, or in the press's own
+          // millisecond with no removal row logged ahead of the press
+          const off = rowsAt(iv.to, [LogEvent.SPELL_AURA_REMOVED]);
+          const offBeforePress =
+            iv.to === pressMs &&
+            pressLine !== undefined &&
+            off.length > 0 &&
+            off.every(
+              (a) =>
+                a.logLine.lineIndex !== undefined &&
+                a.logLine.lineIndex < pressLine,
+            );
+          if (iv.to > pressMs || (iv.to === pressMs && !offBeforePress))
+            return true;
+          // off just ahead of the press's cast row (`CAST_ROW_LAG_MAX_MS`,
+          // the removal-before-cast readers' bound; 12 | 2 broken controls
+          // ended there, a Divine Shield's 1 ms before its own aura row) —
+          // a LOGGED removal (#4), and not one the log gives to something
+          // else: a BROKEN row of that control from any source in the
+          // bound, or another unit's dispel of it (codex 85-tk-L6-T346-2
+          // #4, -3 #1 #2)
+          if (iv.to < pressMs - CAST_ROW_LAG_MAX_MS || off.length === 0)
+            return false;
+          const nearEnd = (ms: number) =>
+            Math.abs(ms - iv.to) <= CAST_ROW_LAG_MAX_MS;
+          const brokenByElse = u.auraEvents.some(
+            (a) =>
+              a.spellId === iv.spellId &&
+              nearEnd(a.timestamp) &&
+              (a.logLine.event === LogEvent.SPELL_AURA_BROKEN ||
+                a.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL),
           );
+          const dispelledByElse = (u.actionIn ?? []).some(
+            (x) =>
+              (x.logLine.event as LogEvent) === LogEvent.SPELL_DISPEL &&
+              (x as { extraSpellId?: string }).extraSpellId === iv.spellId &&
+              x.srcUnitId !== unit.id &&
+              nearEnd(x.timestamp),
+          );
+          return !brokenByElse && !dispelledByElse;
         }),
       );
       // the immunity's own run on its recipient: the interval reader's (a
@@ -9940,7 +9977,12 @@ export function panicPressVerdicts(
                   SAVE_CAST_AURA_PAIR_S * 1000 &&
                 !samePresses.some(
                   (t) =>
-                    Math.abs(startOf(iv) - t) < Math.abs(startOf(iv) - pressMs),
+                    Math.abs(startOf(iv) - t) <
+                      Math.abs(startOf(iv) - pressMs) ||
+                    // a tie goes to the earlier press (-3 #6)
+                    (Math.abs(startOf(iv) - t) ===
+                      Math.abs(startOf(iv) - pressMs) &&
+                      t < pressMs),
                 ),
             )
             .sort(
@@ -9964,7 +10006,11 @@ export function panicPressVerdicts(
             if (
               !enemySources.has(m.srcUnitId) ||
               !BLOCKED_MISS_TYPES.has(m.missType) ||
-              !panicImmunityStopsSpell(spellId, m.spellId)
+              !panicImmunityStopsSpell(spellId, m.spellId) ||
+              // a deflection stops direct attacks only (Aspect of the
+              // Turtle, `deflectsDirectAttacks`; -3 #4)
+              (MITIGATION_TABLE[spellId]?.deflectsDirectAttacks === true &&
+                m.logLine.event === LogEvent.SPELL_PERIODIC_MISSED)
             )
               return false;
             const line = m.logLine.lineIndex;
@@ -9990,7 +10036,9 @@ export function panicPressVerdicts(
         : blocked
           ? "blocked"
           : friends.some(
-                (u) => !recipients.includes(u) && underPressure(u, pressMs),
+                (u) =>
+                  !recipients.includes(u) &&
+                  underPressure(u, pressMs, roundEndAtMs),
               )
             ? "teammate"
             : undefined;
