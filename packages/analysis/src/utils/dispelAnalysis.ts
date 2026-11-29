@@ -1,9 +1,4 @@
-import {
-  type AtomicArenaCombat,
-  CombatUnitSpec,
-  ICombatUnit,
-  LogEvent,
-} from "@gladlog/parser-compat";
+import { CombatUnitSpec, ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import {
   dispelVerdictOf,
@@ -68,12 +63,8 @@ import {
 } from "./combatMemo";
 import {
   applyCdTalentModifiers,
-  cdAvailableAt,
-  CD_INSTANT_SLACK_S,
   cdWholeSecond,
   chargeStateAt,
-  entryAvailabilityTransitions,
-  type ICooldownCast,
   getPressureThreshold,
   isHealerSpec,
   isMeleeSpec,
@@ -81,7 +72,6 @@ import {
   playerTalentIdSets,
   PVP_TALENT_REPLACES,
   specToString,
-  unitCooldownEntry,
 } from "./cooldowns";
 import {
   buildCcCategoryHistory,
@@ -379,46 +369,6 @@ export function cleanseRecoveryOf(
     { specId: casterSpecId, talentRanks: casterTalents?.talentRanks ?? null },
   );
 }
-
-/**
- * GH #159 family 4 (pipeline T367): when the shared cooldown model has
- * `spellId` back for `unit`, its presses before `atS` alone, read at the
- * instant itself (no rendered-second slack): −∞ = in hand at `atS`, else the
- * return instant; undefined = no answer (no DB2 row, no cooldown, no return
- * modelled). The cleanse / purge readers ask it on top of their own
- * readings and let it only take a "ready" away: their removal lists miss a
- * press the model has (0284fcd9 r1: Purify Spirit pressed at 16.31 s with no
- * SPELL_DISPEL, then CAST_FAILED "Not yet recovered" twice), while the
- * model holds no pet's press (a Felhunter's Devour Magic, an Imp's Singe
- * Magic) and no removal by another spell.
- */
-export function modelDispelBackAtSeconds(
-  unit: ICombatUnit,
-  combat: AtomicArenaCombat | undefined,
-  spellId: string,
-  atS: number,
-): number | undefined {
-  if (!combat?.units) return undefined;
-  // a cleanse the hand table calls free (Remove Curse, Remove Corruption)
-  // keeps that reading here; DB2 gives both 8 s — the table's own question,
-  // not this reader's
-  if (DISPEL_COOLDOWNS_BY_SPELL.get(spellId) === 0) return undefined;
-  const entry = unitCooldownEntry(unit, combat, spellId);
-  if (!entry || !(entry.cooldownSeconds > 0)) return undefined;
-  const kept = (c: ICooldownCast) => c.timeSeconds < atS;
-  const view = {
-    ...entry,
-    casts: entry.casts.filter(kept),
-    ...(entry.sharedCasts
-      ? { sharedCasts: entry.sharedCasts.filter(kept) }
-      : {}),
-  };
-  if (cdAvailableAt(view, atS - CD_INSTANT_SLACK_S)) return -Infinity;
-  return entryAvailabilityTransitions(view, atS + MODEL_READ_HORIZON_S).find(
-    (f) => f.available && f.atSeconds > atS,
-  )?.atSeconds;
-}
-const MODEL_READ_HORIZON_S = 3600;
 
 // Static spec → dispel-type maps. These represent specs whose cleanse ability is treated as
 // baseline (virtually always present in arena). A few cleanses are technically talent-gated
@@ -730,8 +680,6 @@ export function purgeReadyAtSeconds(
   extraSpellIds: ReadonlySet<string>,
   atMs: number,
   matchStartMs: number,
-  /** the round: the shared model is asked too (`modelDispelBackAtSeconds`) */
-  combat?: AtomicArenaCombat,
 ): number {
   // a removal the log names by the replaced id is still the talent's button
   const held = [...extraSpellIds].filter(
@@ -743,7 +691,6 @@ export function purgeReadyAtSeconds(
     new Set(held),
     atMs,
     matchStartMs,
-    combat,
   );
 }
 
@@ -771,9 +718,6 @@ function abilitiesReadyAtSeconds(
   extraSpellIds: ReadonlySet<string>,
   atMs: number,
   matchStartMs: number,
-  /** the round: each ability's return is also the shared model's, the later
-   * of the two (`modelDispelBackAtSeconds` — GH #159 family 4, T367) */
-  combat?: AtomicArenaCombat,
 ): number {
   const ids = new Set<string>([...available, ...extraSpellIds]);
   const casts = [
@@ -788,32 +732,20 @@ function abilitiesReadyAtSeconds(
   );
   const atS = (atMs - matchStartMs) / 1000;
   let back = -Infinity;
-  // the model can only put an ability's return later (−∞ = no answer or in
-  // hand)
-  const modelBack = (id: string): number => {
-    const m = modelDispelBackAtSeconds(unit, combat, id, atS);
-    return m !== undefined && m > atS ? m : -Infinity;
-  };
   for (const id of ids) {
     const times = casts
       .filter((c) => c.spellId === id)
       .map((c) => (c.logLine.timestamp - matchStartMs) / 1000);
-    let own: number;
     if (!times.length) {
-      if (!available.has(id)) continue; // a dispel spell it used elsewhere, no press on record
-      own = -Infinity; // held and never pressed
-    } else {
-      const { cooldownSeconds, charges } = purgeRecoveryOf(unit, id);
-      if (!(cooldownSeconds > 0)) {
-        own = -Infinity; // a free purge is always there
-      } else {
-        const st = chargeStateAt(times, cooldownSeconds, charges, atS);
-        own = st.charges > 0 ? -Infinity : st.nextRecharge;
-      }
+      if (available.has(id)) return -Infinity; // held and never pressed
+      continue; // a dispel spell it used elsewhere, no press on record
     }
-    const at = Math.max(own, modelBack(id));
-    if (at === -Infinity) return -Infinity;
-    back = back === -Infinity ? at : Math.min(back, at);
+    const { cooldownSeconds, charges } = purgeRecoveryOf(unit, id);
+    if (!(cooldownSeconds > 0)) return -Infinity; // a free purge is always there
+    const st = chargeStateAt(times, cooldownSeconds, charges, atS);
+    if (st.charges > 0) return -Infinity;
+    back =
+      back === -Infinity ? st.nextRecharge : Math.min(back, st.nextRecharge);
   }
   return back;
 }
@@ -3473,11 +3405,6 @@ function reconstructDispelSummaryUncached(
   // purges — completed symmetrically with friendlyPets.
   enemyPets: ICombatUnit[] = [],
 ): IDispelSummary {
-  // the round, for the shared cooldown model (`modelDispelBackAtSeconds`);
-  // a summary built from a bare window (no units) keeps its own readings
-  const roundCombat = combat.units
-    ? (combat as unknown as AtomicArenaCombat)
-    : undefined;
   const zoneId = combat.zoneId ?? combat.startInfo?.zoneId;
   const roundEnd = roundEndMs(combat);
   // Whose side a damage row's source is on, for `postCcDamage`'s
@@ -4478,28 +4405,6 @@ function reconstructDispelSummaryUncached(
                 .filter(([name, n]) => n >= (chargesByName.get(name) ?? 1))
                 .map(([name]) => name),
             );
-            // GH #159 family 4 (pipeline T367): the shared cooldown model can
-            // add a dispeller whose every spell for this type it has out at
-            // the application — a press the removal list misses (0284fcd9
-            // r1: Purify Spirit with no SPELL_DISPEL, then "Not yet
-            // recovered") — never take one away
-            for (const d of activeDispellers) {
-              if (dispellersWhoUsedCD.has(d.name)) continue;
-              const ids = removalSpellIdsFor(d, windowDispelType, charmed);
-              if (
-                ids.length > 0 &&
-                ids.every((id) => {
-                  const back = modelDispelBackAtSeconds(
-                    d,
-                    roundCombat,
-                    id,
-                    applyRelative,
-                  );
-                  return back !== undefined && back > applyRelative;
-                })
-              )
-                dispellersWhoUsedCD.add(d.name);
-            }
 
             // If every active dispeller who wasn't CC'd had used their cleanse recently...
             if (
@@ -4507,15 +4412,12 @@ function reconstructDispelSummaryUncached(
               activeDispellers.every((d) => dispellersWhoUsedCD.has(d.name))
             ) {
               cleanseWasOnCD = true;
-              // allyCleanse is sorted by timeSeconds; none when only the
-              // model has the press
-              const lastCleanse = recentCleanses.at(-1);
-              if (lastCleanse)
-                cdBurnedOn = {
-                  spellName: lastCleanse.removedSpellName,
-                  priority: lastCleanse.priority,
-                  secondsBefore: applyRelative - lastCleanse.timeSeconds,
-                };
+              const lastCleanse = recentCleanses[recentCleanses.length - 1]; // allyCleanse is sorted by timeSeconds
+              cdBurnedOn = {
+                spellName: lastCleanse.removedSpellName,
+                priority: lastCleanse.priority,
+                secondsBefore: applyRelative - lastCleanse.timeSeconds,
+              };
             }
           }
 
@@ -4873,7 +4775,6 @@ function reconstructDispelSummaryUncached(
                     new Set(),
                     applyTs,
                     combat.startTime,
-                    roundCombat,
                   )
                 : purgeReadyAtSeconds(
                     p,
@@ -4884,7 +4785,6 @@ function reconstructDispelSummaryUncached(
                     ),
                     applyTs,
                     combat.startTime,
-                    roundCombat,
                   );
             };
             const reachOf = (d: ICombatUnit): number => {
@@ -5043,7 +4943,6 @@ function reconstructDispelSummaryUncached(
                           new Set(),
                           applyTs,
                           combat.startTime,
-                          roundCombat,
                         );
                         return {
                           purgerName: unit.name,
