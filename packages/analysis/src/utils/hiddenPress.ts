@@ -39,7 +39,7 @@ import { dropAuraRebroadcasts } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 // a call-time use only (cooldowns.ts imports this module)
-import { unitCooldownOf } from "./cooldowns";
+import { cooldownMayReturnEarlyFor, unitCooldownOf } from "./cooldowns";
 import { logInstantOf } from "./logEra";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
 import {
@@ -568,14 +568,23 @@ function batchAuraReadings(
   // read here. 605 + 1215: 45 hidden presses that are not their spell's
   // first, 4 without a charge by this count — the 4 the ledger's own model
   // has impossible after a logged press (scan5/t276).
+  // A cooldown the ledger can bring back before that number (an event
+  // reduction, a conditional buff, a corpus floor —
+  // `cooldownMayReturnEarlyFor`) is not judged here: the count is no proof
+  // (43f2b54c r3: a Bladestorm pressed under Mass Invisibility 56.8 s after
+  // the press before, its cooldown 90 s here and 55 s on that press).
   const ownCd = unitCooldownOf(unit as ICombatUnit, spellId);
+  let mayReturnEarly: boolean | undefined;
   const noChargeAt = (ms: number): boolean => {
     if (!ownCd || !(ownCd.cooldownSeconds > 0)) return false;
     const fromMs = ms - ownCd.cooldownSeconds * 1000;
-    return (
-      pressMs.filter((p) => p > fromMs && p < ms - PRESS_ROW_PAIR_MS).length >=
+    if (
+      pressMs.filter((p) => p > fromMs && p < ms - PRESS_ROW_PAIR_MS).length <
       Math.max(1, ownCd.charges)
-    );
+    )
+      return false;
+    mayReturnEarly ??= cooldownMayReturnEarlyFor(unit as ICombatUnit, spellId);
+    return !mayReturnEarly;
   };
   for (const [i, a] of own.entries()) {
     if (!kept.has(a)) continue;

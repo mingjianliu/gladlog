@@ -9,6 +9,7 @@ import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
+import { cooldownMayReturnEarlyFor } from "../src/utils/cooldowns";
 import { selfSaveCasts } from "../src/utils/enemyDefensives";
 import {
   chargelessBatchAuraMs,
@@ -214,6 +215,28 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
     // the cooldown ran out before the batch: a press made unseen
     const back = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 121_000)]);
     expect(hiddenPressMs(back, EVASION, T0)).toEqual([BATCH_MS]);
+  });
+  it("T276: a cooldown the ledger can bring back early is not refused on the static number", () => {
+    // Sprint: a conditional rate row (`cooldownMayReturnEarlyFor`) — a press
+    // 30 s before proves no empty pool
+    const SPRINT = "2983";
+    const sprintBatch = [
+      ...batch(30, false),
+      aura(LogEvent.SPELL_AURA_APPLIED, SPRINT, BATCH_MS),
+    ];
+    const u = rogue(sprintBatch, [
+      {
+        spellId: SPRINT,
+        logLine: {
+          event: LogEvent.SPELL_CAST_SUCCESS,
+          timestamp: BATCH_MS - 30_000,
+        },
+      },
+    ]);
+    expect(cooldownMayReturnEarlyFor(u, SPRINT)).toBe(true);
+    expect(cooldownMayReturnEarlyFor(u, EVASION)).toBe(false);
+    expect(hiddenPressMs(u, SPRINT, T0)).toEqual([BATCH_MS]);
+    expect(chargelessBatchAuraMs(u, SPRINT, T0)).toEqual([]);
   });
   it("T276: 没有充能的批次行归它的读者 — 之前的一段没 REMOVED 就是续列,没有自己的一段就是别的技能带起的光环", () => {
     // pressed 30 s before (its aura row beside the cast, never REMOVED),

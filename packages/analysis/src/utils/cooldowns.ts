@@ -6017,6 +6017,47 @@ export function unitCooldownOf(
   };
 }
 
+/**
+ * T276: can a press of `spellId` by `unit` come back before
+ * `unitCooldownOf`'s number? True when the ledger's entry reads any source
+ * on top of that number that shortens a press's cooldown or adds a charge —
+ * a free-recast window, a scripted event reduction or reset, an
+ * on-interrupt give-back, a per-press stack or consumed-buff cooldown, a
+ * conditional buff (rate, snapshot, bonus charge), an idle credit, an
+ * "up to N %" talent, the spec's corpus recast floor, a second badge. A
+ * reader outside the ledger that refuses a press on `unitCooldownOf` alone
+ * (`hiddenPressMs`' "no charge") asks here first; scan5/t276
+ * `chargelessBatchHasCharge` holds the two to each other (43f2b54c r3: an
+ * Arms Bladestorm pressed under Mass Invisibility 56.8 s after the press
+ * before, 90 s on this number, 55 s on the press's own event-reduced one).
+ */
+export function cooldownMayReturnEarlyFor(
+  unit: ICombatUnit,
+  spellId: string,
+): boolean {
+  const specIdNum = parseInt(unit.spec, 10);
+  const { talentedSpellIds, pvpTalentIds } = playerTalentIdSets(unit);
+  const holds = talentHoldsFor(unit, specIdNum, talentedSpellIds, pvpTalentIds);
+  const stackCd = PER_PRESS_STACK_COOLDOWNS[spellId];
+  const own = unitCooldownOf(unit, spellId);
+  return (
+    freeRecastWindowFor(spellId, holds) !== undefined ||
+    eventReductionsFor(spellId, holds, String(specIdNum), (id) =>
+      setPiecesWorn(unit, id),
+    ).length > 0 ||
+    onInterruptReductionFor(spellId, holds) > 0 ||
+    (!!stackCd && holds(stackCd.talentSpellId)) ||
+    consumedBuffPressCooldownFor(spellId, String(specIdNum)) !== undefined ||
+    conditionalCooldownsOf(spellId).length > 0 ||
+    idleCreditCapFor(spellId, holds) > 0 ||
+    upToCooldownPctFor(spellId, holds) > 0 ||
+    (!!own &&
+      earliestCooldownSecondsFor(spellId, unit.spec, own.cooldownSeconds) !==
+        undefined) ||
+    (spellId === GLADIATOR_BADGE_SPELL_ID && equippedBadgeCount(unit) >= 2)
+  );
+}
+
 /** A per-stack rate carrier's intervals cut at each of the unit's own dose
  * rows of it (`STACKED_RATE_CARRIERS`): one window per stack count, at
  * 1 + pct × stacks. */
