@@ -7151,12 +7151,17 @@ export function unitCooldownAvailableAt(
   );
 }
 /**
- * Out of hand from `fromSeconds` through `toSeconds` on the presses made up
- * to `fromSeconds` alone (a press inside the span means it was in hand
- * there): unavailable at both ends of that view under the shared model
- * (`cdAvailableAt` — talents, charges, a reset folded into the press it
- * cut short, such as Cold Snap's on Ice Block). Between the ends a view with
- * no later press only comes back, so the two ends answer for the span.
+ * Proven out of hand from `fromSeconds` through `toSeconds` under the shared
+ * model (`unitCooldownEntry` — talents, charges, a reset folded into the
+ * press it cut short, such as Cold Snap's on Ice Block): no press of the
+ * entry inside the span (one there means it was in hand), and on the view of
+ * the dated presses up to `fromSeconds` it reads unavailable at both ends
+ * (`cdAvailableAt`) and never comes back between them
+ * (`entryAvailabilityTransitions` — a bonus charge or a free-recast window
+ * can, codex 85-tk-L10-T365-1 #5: 2c68ad74 r3, Frenzied Regeneration back
+ * 72.1–88 s inside two unavailable ends). A press the ledger dates only at
+ * its latest (`timedAtLatest`, an aura seen after the press) is left out: it
+ * went out earlier, so it cannot prove when it comes back (codex -1 #2).
  * Undefined when DB2 has no row for the spell. The md-cyclone-window
  * strategic-reserve gate (GH #159 family 2, pipeline T365).
  */
@@ -7169,19 +7174,28 @@ export function unitCooldownDownThrough(
 ): boolean | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
   if (!entry) return undefined;
+  if (
+    lockCastsOf(entry).some(
+      (c) => c.timeSeconds > fromSeconds && c.timeSeconds <= toSeconds,
+    )
+  )
+    return false;
+  const kept = (c: ICooldownCast) =>
+    c.timeSeconds <= fromSeconds && !c.timedAtLatest;
   const view = {
     ...entry,
-    casts: entry.casts.filter((c) => c.timeSeconds <= fromSeconds),
+    casts: entry.casts.filter(kept),
     ...(entry.sharedCasts
-      ? {
-          sharedCasts: entry.sharedCasts.filter(
-            (c) => c.timeSeconds <= fromSeconds,
-          ),
-        }
+      ? { sharedCasts: entry.sharedCasts.filter(kept) }
       : {}),
   };
-  return !cdAvailableAt(view, fromSeconds) && !cdAvailableAt(view, toSeconds);
+  if (cdAvailableAt(view, fromSeconds) || cdAvailableAt(view, toSeconds))
+    return false;
+  return !entryAvailabilityTransitions(view, toSeconds).some(
+    (f) => f.available && f.atSeconds > fromSeconds && f.atSeconds <= toSeconds,
+  );
 }
+
 /**
  * Availability flips of an entry up to `untilSeconds` under the shared model:
  * a single-charge entry goes out at a press made while in hand and comes

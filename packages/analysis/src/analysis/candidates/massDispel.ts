@@ -118,6 +118,9 @@ export function damageImmuneControlUpAt(
   return on;
 }
 export { ICE_BLOCK_SPELL_ID };
+/** Ice Cold — the talent that replaces Ice Block with a damage reduction (no
+ * immunity, nothing for Mass Dispel to be held for). */
+export const ICE_COLD_SPELL_ID = "414658";
 export const DIVINE_SHIELD_SPELL_ID = "642";
 
 /** User-ruled on GH #25 (2026-08-21) as part of the four-gate sign-off: an MD

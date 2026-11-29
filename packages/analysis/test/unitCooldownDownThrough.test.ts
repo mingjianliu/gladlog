@@ -81,6 +81,16 @@ describe("unitCooldownDownThrough (T365)", () => {
     expect(unitCooldownDownThrough(u, c, ICE_BLOCK, 40, 50)).toBe(false);
   });
 
+  it("a press inside the span proves it was in hand, whatever the model's count (codex 85-tk-L10-T365-1 #1)", () => {
+    const u = mage([
+      [ICE_BLOCK, 10],
+      [ICE_BLOCK, 45],
+    ]);
+    const c = combatOf(u);
+    expect(unitCooldownDownThrough(u, c, ICE_BLOCK, 40, 50)).toBe(false);
+    expect(unitCooldownDownThrough(u, c, ICE_BLOCK, 20, 30)).toBe(true);
+  });
+
   it("no DB2 row → undefined (the static reading stays)", () => {
     const u = mage([]);
     expect(

@@ -251,6 +251,7 @@ import {
   CYCLONE_SPELL_ID,
   DIVINE_SHIELD_SPELL_ID,
   ICE_BLOCK_SPELL_ID,
+  ICE_COLD_SPELL_ID,
   type IStrategicHolder,
   MD_SPELL_ID,
   mdCycloneWindowEvents,
@@ -4273,9 +4274,17 @@ function teamPlayEvents(
         if (spellId === null) return [];
         // An Ice Cold mage (414658 replaces Ice Block) carries NO immunity to
         // hold Mass Dispel for — not "spent", not "ready": out of the list.
+        // An Ice Cold press in the log says so too when the loadout is
+        // unknown (codex 85-tk-L10-T365-1 #4: the shared entry keeps it as
+        // an Ice Block press)
         if (
           spellId === ICE_BLOCK_SPELL_ID &&
-          talentReplacementsOf(e).pressedAs.has(ICE_BLOCK_SPELL_ID)
+          (talentReplacementsOf(e).pressedAs.has(ICE_BLOCK_SPELL_ID) ||
+            (e.spellCastEvents ?? []).some(
+              (c: any) =>
+                c.spellId === ICE_COLD_SPELL_ID &&
+                c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS,
+            ))
         )
           return [];
         // The holder's own cooldown / charges (Winter's Protection, Glacial
@@ -4298,8 +4307,10 @@ function teamPlayEvents(
           {
             unitName: e.name as string,
             spellId,
+            // the dated presses: "spent at" names one the log dates
             castSeconds: entry
               ? lockCastsOf(entry)
+                  .filter((c) => !c.timedAtLatest)
                   .map((c) => c.timeSeconds)
                   .sort((a, b) => a - b)
               : (e.spellCastEvents ?? [])
@@ -4337,13 +4348,16 @@ function teamPlayEvents(
           probes: {
             crisisMomentAt: (from, to) =>
               friendlyCrisisMomentInWindow(friends, combat, from, to),
-            // GH #159 family 2 (pipeline T365): the shared model's answer
+            // GH #159 family 2 (pipeline T365): the shared model's answer at
+            // the instant itself — without the rendered-second slack, which
+            // would read a Mass Dispel back 0.4 s into the window as ready
+            // at its start (codex 85-tk-L10-T365-1 #3)
             mdReadyAt: (at) =>
               unitCooldownAvailableAt(
                 owner as ICombatUnit,
                 combat,
                 MD_SPELL_ID,
-                at,
+                at - CD_INSTANT_SLACK_S,
               ),
             enemyAttemptOverlapping: (from, to) => {
               enemyAttempts ??= extractKillAttempts(enemies, friends, combat);
