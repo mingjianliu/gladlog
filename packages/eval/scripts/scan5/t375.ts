@@ -15,10 +15,30 @@
  *    rendered text — the landing's label is the producer's own caster
  *    reading of the aura's source (`actorLabel`), so the check re-derives
  *    nothing.
+ *
+ * B3 (3c8cd2a3 r0 2:33.46): a Solar Beam the log writes no aura for went
+ * out after the recorder stopped a bar; their Flash Heal was refused as
+ * silenced at 2:35, and the `[SILENCE] … no aura logged` line said so,
+ * while the kick-eaten menu fact counted the same Beam a baited kick
+ * (`baitedThisKickerT=153.4`).
+ *
+ *  - `baitedKickSilenced`: once per round, for the recorder: every baited
+ *    kick of the product's cancel ledger (`ownerCastCancels`, the menu
+ *    fact's source). A violation when the product's own aura-less silence
+ *    reading (`unloggedSilencesOnOwner`, the `[SILENCE]` line's) places a
+ *    silence of that kicker at that kick's instant.
  */
-import { type IRoundCtx } from "./ctx";
+import { ownerCastCancels } from "@gladlog/analysis/src/utils/castCancels";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { unloggedSilencesOnOwner } from "@gladlog/analysis/src/utils/unloggedSilence";
+import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
-export const CHECKS = ["ccCastCasterLabel"] as const;
+import { fmtS, type IRoundCtx } from "./ctx";
+
+export const CHECKS = ["ccCastCasterLabel", "baitedKickSilenced"] as const;
+
+/** two instants are the same event when this close (seconds) */
+const SAME_S = 0.002;
 
 const CC_CAST =
   /^\s*(\d+):(\d\d)\s+\[CC CAST\]\s+(.+?) \(by (.+?)\) → (.+?)(?: \[\d+ enemies\])?\s*$/;
@@ -26,6 +46,61 @@ const LANDING =
   /^\s*(\d+):(\d\d)\s+\[(?:CC ON ENEMY|SILENCE)\]\s+(.+?) ← (.+?) \(by (.+?)\)(?: |$)/;
 
 export function run(ctx: IRoundCtx): void {
+  ccCastCaster(ctx);
+  baitedKickSilenced(ctx);
+}
+
+function baitedKickSilenced(ctx: IRoundCtx): void {
+  if (!ctx.firstOwnerOfRound) return;
+  const streams = ctx.rawStreams();
+  if (!streams.available || streams.castFailed.length === 0) return;
+  const recorderId = streams.castFailed[0]!.unitGuid;
+  const rec = ctx.players.find((p) => p.id === recorderId) as
+    | ICombatUnit
+    | undefined;
+  if (!rec) return;
+  const combat = ctx.legacy as AtomicArenaCombat;
+  const friends = ctx.players.filter(
+    (p) => p.reaction === rec.reaction,
+  ) as ICombatUnit[];
+  const enemies = ctx.players.filter(
+    (p) => p.reaction !== rec.reaction,
+  ) as ICombatUnit[];
+  const ledger = ownerCastCancels({
+    owner: rec,
+    friends,
+    enemies,
+    combat,
+    rawStreams: streams,
+  });
+  if (!ledger || ledger.baitedKicks.length === 0) return;
+  const silences = unloggedSilencesOnOwner({
+    owner: rec,
+    allUnits: Object.values(combat.units) as ICombatUnit[],
+    enemies,
+    matchStartMs: combat.startTime,
+    roundEndAtMs: roundEndMs(combat),
+    rawStreams: streams,
+  });
+  for (const b of ledger.baitedKicks) {
+    ctx.bump("baitedKickSilenced");
+    const s = silences.find(
+      (x) =>
+        x.srcName === b.kickerName &&
+        Math.abs((x.castMs - combat.startTime) / 1000 - b.atSeconds) <= SAME_S,
+    );
+    if (s)
+      ctx.violate(
+        "baitedKickSilenced",
+        s.spellName,
+        s.castMs,
+        `${rec.name}#${Math.floor(b.atSeconds * 10)}`,
+        `${b.kickSpellName} by ${b.kickerName} at ${fmtS(b.atSeconds)} (${b.atSeconds.toFixed(2)}) is a baited kick; its silence is proven (${s.refusalSpellName} refused at ${((s.refusalMs - combat.startTime) / 1000).toFixed(2)})`,
+      );
+  }
+}
+
+function ccCastCaster(ctx: IRoundCtx): void {
   const landings: Array<{
     t: number;
     target: string;

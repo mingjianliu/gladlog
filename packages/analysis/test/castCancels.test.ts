@@ -154,6 +154,48 @@ describe("ownerCastCancels", () => {
     expect(r.baitedKicks.map((b) => b.atSeconds)).toEqual([50.6]);
   });
 
+  // GH #225 B3 (pipeline T375, 3c8cd2a3 r0 2:33.46): a Solar Beam the log
+  // writes no aura for, sent after the owner stopped a bar, silenced them —
+  // their next press was refused as silenced. The kick landed: the audit
+  // says so, and it is no baited kick.
+  it("a kick whose aura-less silence the owner's refusal proves is no bait", () => {
+    const druid = makeUnit("e1", {
+      name: "Enemy",
+      reaction: CombatUnitReaction.Hostile,
+      info: {},
+      spellCastEvents: [
+        makeSpellCastEvent("78675", at(50.6), "p1", "Me", "e1", "Enemy"),
+      ],
+    });
+    const run = (refused: boolean) => {
+      const rawStreams: RawStreams = {
+        ...streams,
+        castFailed: [
+          ...streams.castFailed,
+          ...(refused
+            ? [fail("2061", 51.2, "Can't do that while silenced")]
+            : []),
+        ],
+      };
+      const c = { ...combat, units: { p1: owner, e1: druid } };
+      return {
+        audit: analyzeKickAudit(druid, [owner], c, rawStreams).map(
+          (k) => k.result,
+        ),
+        baited: ownerCastCancels({
+          owner,
+          friends: [owner],
+          enemies: [druid],
+          combat: c,
+          rawStreams,
+        })!.baitedKicks.map((b) => b.atSeconds),
+      };
+    };
+    expect(run(true)).toEqual({ audit: ["silenced"], baited: [] });
+    // no refusal: nothing proves the silence, the stopped bar makes a juke
+    expect(run(false)).toEqual({ audit: ["juked"], baited: [50.6] });
+  });
+
   it("does not credit a juked kick that followed a CC'd or line-of-sight-failed cast", () => {
     // Kicks right after the stunned (30.5 s) and LoS-failed (40.9 s) casts:
     // kickAudit calls both "juked", neither follows a cancel.

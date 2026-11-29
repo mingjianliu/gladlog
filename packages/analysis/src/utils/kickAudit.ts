@@ -43,7 +43,12 @@ import {
 } from "./enemyInterrupts";
 import { PET_COMMAND_MS } from "./petCommands";
 import type { RawStreams } from "./rawStreams";
+import { roundEndMs } from "./roundEnd";
 import { firstDeathMs } from "./unitDeath";
+import {
+  type UnloggedSilenceOnOwner,
+  unloggedSilencesOnOwner,
+} from "./unloggedSilence";
 
 // `LANDED_PAIR_MS` (a landed kick's SPELL_INTERRUPT pairs with the cast
 // within it) lives in enemyInterrupts.ts, which also reads it for the
@@ -512,6 +517,28 @@ export function analyzeKickAudit(
     }
   }
   const kickerMisses = kickerUnits.flatMap((u) => u.missesOut ?? []);
+  /** the aura-less silences on a unit of the other side, read once each
+   * (`unloggedSilencesOnOwner`: the kicker's side is every player not on
+   * the unit's) */
+  const unloggedByUnit = new Map<string, UnloggedSilenceOnOwner[]>();
+  const unloggedSilencesOf = (u: ICombatUnit): UnloggedSilenceOnOwner[] => {
+    if (!rawStreams?.available) return [];
+    let got = unloggedByUnit.get(u.id);
+    if (!got) {
+      got = unloggedSilencesOnOwner({
+        owner: u,
+        allUnits,
+        enemies: allUnits.filter(
+          (x) => !!x.info && !enemyPlayers.some((e) => e.id === x.id),
+        ),
+        matchStartMs,
+        roundEndAtMs: roundEndMs(combat),
+        rawStreams,
+      });
+      unloggedByUnit.set(u.id, got);
+    }
+    return got;
+  };
 
   const { kicks, petExecMsOf, petExecIdOf } = kickPressRows(player, allUnits);
   if (kicks.length === 0) return [];
@@ -940,11 +967,26 @@ export function analyzeKickAudit(
     // enemies under one id (Avenger's Shield 31935 bounces) would otherwise
     // name whichever of them the unit list holds first.
     const aimed = enemyUnits.find((e) => e.id === kick.destUnitId);
+    // …or the kick's aura-less silence, proven on the unit by its own press
+    // refused as silenced (`unloggedSilencesOnOwner`, the `[SILENCE] … no
+    // aura logged` line's reading — only the log's recorder has refusal
+    // rows). GH #225 B3 (pipeline T375, 3c8cd2a3 r0 2:33.46): a Solar Beam
+    // that stopped no bar read "juked", a baited kick, while the line below
+    // it said the Beam silenced the owner (Flash Heal refused at 2:35)
+    const silencesUnlogged = (enemy: ICombatUnit) =>
+      unloggedSilencesOf(enemy).some(
+        (x) =>
+          kickerIds.has(x.srcId) &&
+          (x.castMs === kickMs || x.castMs === petExecMs),
+      );
     const silenced = !hasCastStartData
       ? undefined
       : aimed && carriesKickAura(aimed)
         ? aimed
-        : enemyPlayers.find(carriesKickAura);
+        : (enemyPlayers.find(carriesKickAura) ??
+          (aimed && silencesUnlogged(aimed)
+            ? aimed
+            : enemyPlayers.find(silencesUnlogged)));
     if (silenced) {
       const open = openCastOf(silenced, kickMs, "unfinished");
       // the aimed unit's miss stays beside "silenced <other>" — it is why
