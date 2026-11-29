@@ -1497,7 +1497,8 @@ export function extractOffListPresses(
         continue;
       // Stasis replaying a stored spell: its copy, not a press (the ledger's
       // own reading, `isStasisReplayCast`)
-      if (isStasisReplayCast(unit, c.spellId, at)) continue;
+      if (isStasisReplayCast(unit, c.spellId, at, c.logLine.lineIndex))
+        continue;
       // nor is a row echoing a Time Spiral free press (`timeSpiralEchoMs`)
       if (
         timeSpiralEchoMs(

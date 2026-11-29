@@ -207,7 +207,7 @@ export function run(ctx: IRoundCtx): void {
       // renderer's own exclusion, `isStasisReplayCast`, GH #176 — pipeline
       // T317: 2e512b3e r1, a Cauterizing Flame stored at 2:24 and replayed
       // by the release at 2:53 read as a press with no line)
-      if (isStasisReplayCast(unit, id, at)) continue;
+      if (isStasisReplayCast(unit, id, at, c.logLine?.lineIndex)) continue;
       ctx.bump("listGapPress");
       const name = nameOf(id, c.spellName ?? "");
       const sec = Math.floor((at - ctx.start) / 1000);

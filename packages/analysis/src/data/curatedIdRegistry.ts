@@ -97,6 +97,8 @@ import {
 } from "../utils/ccTrinketAnalysis";
 import {
   SPIRIT_OF_REDEMPTION_AURA_IDS,
+  ESSENCE_BURST_AURA_IDS,
+  STASIS_STORABLE_DISPEL_IDS,
   STASIS_STORABLE_HEAL_IDS,
 } from "../utils/combatStates";
 import {
@@ -1419,6 +1421,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("STASIS_STORABLE_HEAL_IDS", "utils/combatStates.ts", "cast", () =>
     set(STASIS_STORABLE_HEAL_IDS),
+  ),
+  t("ESSENCE_BURST_AURA_IDS", "utils/combatStates.ts", "aura", () =>
+    set(ESSENCE_BURST_AURA_IDS),
+  ),
+  t("STASIS_STORABLE_DISPEL_IDS", "utils/combatStates.ts", "cast", () =>
+    set(STASIS_STORABLE_DISPEL_IDS),
   ),
   t("SPIRIT_OF_REDEMPTION_AURA_IDS", "utils/combatStates.ts", "aura", () =>
     set(SPIRIT_OF_REDEMPTION_AURA_IDS),

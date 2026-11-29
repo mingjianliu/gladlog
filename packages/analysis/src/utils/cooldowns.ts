@@ -6950,7 +6950,13 @@ function buildCooldownEntry(
     .filter((e) => !COPY_CAST_IDS.has(String(e.spellId ?? "")))
     // Stasis replaying a stored spell is its copy, not a press (GH #176)
     .filter(
-      (e) => !isStasisReplayCast(unit, e.spellId ?? "", e.logLine.timestamp),
+      (e) =>
+        !isStasisReplayCast(
+          unit,
+          e.spellId ?? "",
+          e.logLine.timestamp,
+          e.logLine.lineIndex,
+        ),
     )
     // nor is the row echoing a Time Spiral free press (`timeSpiralEchoMs`)
     .filter((e) => !spiralEchoMs.has(e.logLine.timestamp))

@@ -258,6 +258,7 @@ export function castBarOutcomesOf(params: {
           unit as ICombatUnit,
           e.spellId,
           e.logLine.timestamp,
+          e.logLine.lineIndex,
         ),
     )
     .map((e) => ({ t: sec(e.logLine.timestamp), id: e.spellId }))

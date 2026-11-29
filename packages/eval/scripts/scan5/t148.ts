@@ -137,7 +137,12 @@ export function run(ctx: IRoundCtx): void {
     recRows.filter(
       (c) =>
         isNoPressRow(c, recRows) ||
-        isStasisReplayCast(rec as ICombatUnit, String(c.spellId), tsOf(c)),
+        isStasisReplayCast(
+          rec as ICombatUnit,
+          String(c.spellId),
+          tsOf(c),
+          c.logLine?.lineIndex,
+        ),
     ),
   );
   const successes = recRows

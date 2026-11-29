@@ -332,6 +332,217 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
     expect(isStasisReplayCast(v, "366155", 111_910)).toBe(true);
     expect(isStasisReplayCast(v, "366155", 112_300)).toBe(false);
   });
+  it("T317: a cast that took no dose while storing was not stored — pressed again after the release it is a press", () => {
+    const v = unit(
+      [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],
+      [
+        ...storedCasts,
+        // Hover between two stored casts: no dose of the storing aura
+        cast("358267", "Hover", 102_300),
+        ...replays(111_900),
+        cast("358267", "Hover", 112_855),
+      ],
+    );
+    expect(isStasisReplayCast(v, "358267", 112_855)).toBe(false);
+    expect(isStasisReplayCast(v, "364343", 112_610)).toBe(true);
+  });
+  it("T317: Verdant Embrace stores under its landing id — the dose falls with 361195, and a 360995 pressed after the release is a press", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 100_800),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 104_000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 104_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("360995", "Verdant Embrace", 100_400),
+        cast("361195", "Verdant Embrace", 100_800),
+        cast("361195", "Verdant Embrace", 112_290), // the replay
+        cast("360995", "Verdant Embrace", 112_700), // pressed again
+        cast("361195", "Verdant Embrace", 113_100), // …and its landing
+      ],
+    );
+    expect(isStasisReplayCast(v, "361195", 112_290)).toBe(true);
+    expect(isStasisReplayCast(v, "360995", 112_700)).toBe(false);
+    expect(isStasisReplayCast(v, "361195", 113_100)).toBe(false);
+  });
+  it("T317 (37c9c76d r5): the stored spells need not come out in the order they went in", () => {
+    const v = unit(
+      [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],
+      [
+        ...storedCasts,
+        // Echo (stored last) out before Reversion (stored first)
+        cast("364343", "Echo", 111_910),
+        cast("366155", "Reversion", 112_290),
+      ],
+    );
+    expect(isStasisReplayCast(v, "364343", 111_910)).toBe(true);
+    expect(isStasisReplayCast(v, "366155", 112_290)).toBe(true);
+  });
+  it("T317 (f68e62bc r2): a Hover pressed 0.68 s before the dose an Echo took is not that dose's — pressed first after the release it is a press", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_568),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 104_000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 104_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("358267", "Hover", 100_886),
+        cast("364343", "Echo", 101_542),
+        cast("358267", "Hover", 111_966),
+        cast("364343", "Echo", 112_348),
+      ],
+    );
+    expect(isStasisReplayCast(v, "358267", 111_966)).toBe(false);
+    expect(isStasisReplayCast(v, "364343", 112_348)).toBe(true);
+  });
+  it("T317 (2c8867a8 r2): the replay comes back on the stored cast's target — the same spell pressed on another ally first is a press", () => {
+    const on = (c: any, destUnitId: string): any => ({ ...c, destUnitId });
+    const v = unit(
+      [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("366155", "Reversion", 101_300),
+        cast("355936", "Dream Breath", 101_800),
+        on(cast("364343", "Echo", 102_900), "Player-1-0000000A"),
+        on(cast("364343", "Echo", 111_978), "Player-1-0000000B"),
+        on(cast("364343", "Echo", 112_656), "Player-1-0000000A"),
+      ],
+    );
+    expect(isStasisReplayCast(v, "364343", 111_978)).toBe(false);
+    expect(isStasisReplayCast(v, "364343", 112_656)).toBe(true);
+  });
+  it("T317 (96ada059 r0): a missile in flight when Stasis began is stored by the dose it lands on", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 100_382),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 100_474),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 104_000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 104_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("361509", "Living Flame", 100_135),
+        cast("370537", "Stasis", 100_383),
+        cast("361509", "Living Flame", 111_983),
+      ],
+    );
+    expect(isStasisReplayCast(v, "361509", 111_983)).toBe(true);
+  });
+  it("T317 (1e9169e3 r0): a replay costs nothing — the row that spent mana is the press, whichever target it is on", () => {
+    const row = (ms: number, destUnitId: string, cost: number): any => ({
+      ...cast("1256581", "Merithra's Blessing", ms),
+      destUnitId,
+      powerCosts: [{ type: 0, cost }],
+    });
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 104_000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 104_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        row(101_300, "Player-1-0000000A", 3850),
+        // out on the Evoker, free; then pressed on the stored ally
+        row(112_294, "evoker", 0),
+        row(112_755, "Player-1-0000000A", 3850),
+      ],
+    );
+    expect(isStasisReplayCast(v, "1256581", 112_294)).toBe(true);
+    expect(isStasisReplayCast(v, "1256581", 112_755)).toBe(false);
+  });
+  it("T317 (eded2603 r1): two rows of one spell in one millisecond are told apart by their log line", () => {
+    const row = (ms: number, lineIndex: number): any => ({
+      ...cast("366155", "Reversion", ms),
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: ms,
+        lineIndex,
+      },
+    });
+    const v = unit(
+      [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],
+      [...storedCasts, row(111_901, 500), row(111_901, 501)],
+    );
+    // one Reversion was stored: the first row is its replay
+    expect(isStasisReplayCast(v, "366155", 111_901, 500)).toBe(true);
+    expect(isStasisReplayCast(v, "366155", 111_901, 501)).toBe(false);
+    // a caller with no row in hand reads the millisecond
+    expect(isStasisReplayCast(v, "366155", 111_901)).toBe(true);
+  });
+  it("T317 (fa06e324 r0): a free Echo that spent an Essence Burst stack is the press — the stored Echo is the one after it", () => {
+    const v = unit(
+      [
+        ...storing,
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+        {
+          ...aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "369299", 112_530),
+          destUnitId: "evoker",
+        },
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("366155", "Reversion", 101_300),
+        cast("355936", "Dream Breath", 101_800),
+        cast("364343", "Echo", 102_900),
+        cast("364343", "Echo", 112_529),
+        cast("364343", "Echo", 112_657),
+      ],
+    );
+    expect(isStasisReplayCast(v, "364343", 112_529)).toBe(false);
+    expect(isStasisReplayCast(v, "364343", 112_657)).toBe(true);
+  });
+  it("T317: a missile takes its dose when it lands (Living Flame, 0.4 s after its row)", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_400),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 104_000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 104_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("361509", "Living Flame", 101_000),
+        // the same press under its second id, a millisecond later
+        cast("361469", "Living Flame", 101_001),
+        cast("361509", "Living Flame", 112_650),
+      ],
+    );
+    expect(isStasisReplayCast(v, "361509", 112_650)).toBe(true);
+  });
+  it("T317 (25388a88 r1): a cast with its own empower bar after the release is the player's, not the replay", () => {
+    const emp = (event: string, ms: number): any => ({
+      spellId: "355936",
+      timestamp: ms,
+      logLine: { event, timestamp: ms },
+    });
+    const v = {
+      ...unit(
+        [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],
+        [
+          ...storedCasts,
+          cast("366155", "Reversion", 111_910),
+          cast("364343", "Echo", 112_610),
+          // held again right after the replay went out under its own id
+          cast("355936", "Dream Breath", 113_200),
+        ],
+      ),
+      empowerStarts: [emp("SPELL_EMPOWER_START", 113_198)],
+      empowerEnds: [emp("SPELL_EMPOWER_END", 113_600)],
+      empowerInterrupts: [],
+    };
+    expect(isStasisReplayCast(v, "355936", 113_200)).toBe(false);
+    expect(isStasisReplayCast(v, "366155", 111_910)).toBe(true);
+  });
   it("a ready aura up before the log (no APPLIED) has no storing to check", () => {
     const v = unit(
       [aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],

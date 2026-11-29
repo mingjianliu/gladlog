@@ -228,7 +228,12 @@ export function matchPressLines(ctx: IRoundCtx): {
             (c) =>
               nameOf(c.spellId, c.spellName) === name &&
               (effectiveCooldownSeconds(String(c.spellId)) ?? 0) > 0 &&
-              !isStasisReplayCast(unit, String(c.spellId), tsOf(c)),
+              !isStasisReplayCast(
+                unit,
+                String(c.spellId),
+                tsOf(c),
+                c.logLine?.lineIndex,
+              ),
           )
           .sort((a, b) => tsOf(a) - tsOf(b))
       : [];
@@ -298,7 +303,12 @@ function backBeforeNext(
       String(c.spellId) !== String(press.spellId) &&
       pool !== undefined &&
       SHARED_CHARGE_CATEGORY[String(c.spellId)] === pool &&
-      !isStasisReplayCast(unit, String(c.spellId), tsOf(c)),
+      !isStasisReplayCast(
+        unit,
+        String(c.spellId),
+        tsOf(c),
+        c.logLine?.lineIndex,
+      ),
   );
   const next = [...presses, ...mates]
     .filter(
