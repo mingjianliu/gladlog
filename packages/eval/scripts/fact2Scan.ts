@@ -2067,16 +2067,6 @@ function runRound(ctx: IContext): void {
             a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
             getEnglishSpellName(a.spellId, "") === im[1],
         );
-        // T94: `bFrom` is the burst's opening second floored, the burst
-        // itself opens somewhere inside it — an aura put up earlier in that
-        // same second is the "already up" one (Greater Invisibility at
-        // 1:18.448, burst open 1:18.768: reading `<= bFrom` took the press
-        // of a minute before). But an aura still on the target when that
-        // second begins (its removal, or an unseen holder's first own
-        // action, is later) is the one already up, whatever is applied in
-        // the second (codex 85-tk-I-T94-1 #2: Vanish up from 77.9, ended by
-        // an action at 78.3, re-applied 78.8 — the re-application is the
-        // producer's "pressed 0.6s after", and taking it hid the action).
         // the producer's own intervals and its own end
         // (`ledgerDefensiveEndMs`: a logged end stands; an unseen holder's
         // inferred end is cut at its first own action — codex
