@@ -41,6 +41,7 @@ import {
   healerSaveCdStripDefensive,
 } from "../data/healerSaveCd";
 import { HEALER_SPECS } from "../data/healerSpecs";
+import { MITIGATION_TABLE } from "../data/mitigationData";
 import { OVERRIDE_VARIANTS_GENERATED } from "../data/overrideVariantsGenerated";
 import { PVP_TALENT_REPLACES_GENERATED } from "../data/pvpTalentReplacesGenerated";
 import { OFFENSIVE_RACIAL_SPELL_IDS } from "../data/racialAbilities";
@@ -121,6 +122,10 @@ import {
   buffDurationOfApplication,
   buffFullDurationForCaster,
 } from "./buffDuration";
+import {
+  enemySourceIds,
+  namedCannotCastIntervals,
+} from "./cannotCastIntervals";
 import { EMPOWER_MAX_HOLD_MS, empowerSpans } from "./castCommitSpans";
 import {
   CAST_MISS_WINDOW_MS,
@@ -128,7 +133,7 @@ import {
   isControlCast,
 } from "./castMissRows";
 import { COPY_CAST_IDS, isFormReshiftCast } from "./castPress";
-import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
+import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
@@ -9110,6 +9115,39 @@ export interface IPanicDefensive {
   targetSpec: string;
 }
 
+/**
+ * What a major defensive pressed with no threat on its recipient was
+ * covering all the same — pipeline T346, user ruling 2026-11-28 (asked with
+ * the counts on the 605 files | the 1215-set and three rendered presses):
+ * such a press is no panic press.
+ *  - `control`: an enemy's cast-blocking control sat on the presser or the
+ *    recipient at the press — one the press broke (Divine Shield out of a
+ *    Freezing Trap) or one it was pressed inside (Barkskin in a stun). The
+ *    control set is `namedCannotCastIntervals`' own, a kick's lockout, a
+ *    disarm and the unit's own state left out.
+ *  - `blocked`: an immunity (`MITIGATION_TABLE` pct 100) stopped an enemy
+ *    ability on its recipient while its own aura was up (an IMMUNE /
+ *    DEFLECT / REFLECT row). A mitigation wall's IMMUNE row is not its
+ *    doing and never counts: 116 of 229 | 33 of 76 such rows were on one.
+ *  - `teammate`: another friendly was under pressure at the press, by the
+ *    detector's own three readings (an enemy offensive debuff on it, damage
+ *    over its threshold in the 3 s before, or in the 4 s after).
+ */
+export type PanicPressCover = "control" | "blocked" | "teammate";
+
+/** A press `detectPanicDefensives` found no threat for, with what it was
+ * covering (`PanicPressCover`) when it was covering something. */
+export interface IPanicPressVerdict extends IPanicDefensive {
+  cover?: PanicPressCover;
+}
+
+/** Miss kinds that are an ability stopped by what the unit has up. */
+const BLOCKED_MISS_TYPES: ReadonlySet<string> = new Set([
+  "IMMUNE",
+  "DEFLECT",
+  "REFLECT",
+]);
+
 /** A press of an offensive summon of `unit` still running at `timestampMs`:
  * the summon has no aura for `hasOffensiveSpellActive` to read, so the run is
  * the press plus the spell's own length (fact7 D72 / D79: Force of Nature,
@@ -9624,6 +9662,18 @@ export function detectPanicDefensives(
   enemies: ICombatUnit[],
   combat: { startTime: number; endTime?: number },
 ): IPanicDefensive[] {
+  return panicPressVerdicts(friends, enemies, combat)
+    .filter((v) => v.cover === undefined)
+    .map(({ cover: _cover, ...panic }) => panic);
+}
+
+/** Every press `detectPanicDefensives` finds no threat for, the ones that
+ * covered something (`cover`) included — the detector keeps the rest. */
+export function panicPressVerdicts(
+  friends: ICombatUnit[],
+  enemies: ICombatUnit[],
+  combat: { startTime: number; endTime?: number },
+): IPanicPressVerdict[] {
   // …with its units when the caller has them: the occurrence reader runs
   // an aura shown still up to the ROUND's end (a Solo Shuffle round's ending
   // death, which `roundEndMs` reads off its units and bracket) only on the
@@ -9645,7 +9695,17 @@ export function detectPanicDefensives(
   const enemyIds = new Set(enemies.map((u) => u.id));
   const unitMap = new Map(friends.map((u) => [u.id, u]));
   const panicSides = buildRosterSides([...friends, ...enemies]);
-  const results: IPanicDefensive[] = [];
+  const results: IPanicPressVerdict[] = [];
+  // the enemy players and everything they summoned: a pet's stun is a
+  // control, a guardian's swing an ability
+  const roundUnits = Object.values(
+    ((combat as { units?: Record<string, ICombatUnit> }).units ?? {}) as Record<
+      string,
+      ICombatUnit
+    >,
+  );
+  const allUnits = roundUnits.length ? roundUnits : [...friends, ...enemies];
+  const enemySources = enemySourceIds(enemies, allUnits);
 
   for (const unit of friends) {
     // SPELL_CAST_SUCCESS events are in spellCastEvents, not actionOut
@@ -9655,6 +9715,11 @@ export function detectPanicDefensives(
       if (!spellId || !MAJOR_DEFENSIVE_IDS.has(spellId)) continue;
       // fact9 D17: a heal is no "major defensive used with no threat"
       if (isNotMajorDefensive(spellId)) continue;
+      // an invisibility reduces nothing (user ruling R58, the overlap
+      // reader's rule) and is no defensive to have pressed "with no threat"
+      // (T346, user ruling 2026-11-28 「不算，直接不标」): 259 | 179 of the
+      // 1,336 | 652 panic presses were Greater Invisibility
+      if (isInvisibilityPress(spellId)) continue;
       // an Aura Mastery press that was the silence / interrupt immunity
       // throughout is no damage defensive to have pressed "with no threat";
       // one that switched to the wall is judged at the switch, where the
@@ -9711,7 +9776,7 @@ export function detectPanicDefensives(
               !isRedistributedDamageRow(u!, d, panicSides),
           )
           .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
-      const threatened = (u: ICombatUnit | undefined): boolean => {
+      const underPressure = (u: ICombatUnit | undefined): boolean => {
         // 2. Offensive debuffs on the target from enemies: Deathmark, Colossus Smash, etc.
         if (u && hasOffensiveSpellActive(u, castMs, enemyIds, undefined, round))
           return true;
@@ -9730,27 +9795,77 @@ export function detectPanicDefensives(
           .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
         if (preCastDamage >= pressureThreshold) return true;
         // 3. Post-cast pressure: if the target took significant damage in the 4s after, it was a pre-wall
-        if (
+        return (
           damageIn(u, castMs, castMs + PANIC_PRESS_POST_CAST_WINDOW_MS) >=
           pressureThreshold
-        )
-          return true;
+        );
+      };
+      const threatened = (u: ICombatUnit | undefined): boolean =>
+        underPressure(u) ||
         // 4. Enemy burst started within 2s after the cast — valid pre-wall, not a panic
-        return (
-          !!u &&
+        (!!u &&
           offensiveThreatStartedAfter(
             u,
             enemies,
             enemyIds,
             castMs,
             ENEMY_BURST_POST_CAST_WINDOW_MS,
-          )
-        );
-      };
+          ));
       if ((recipients.length ? recipients : [undefined]).some(threatened))
         continue;
 
+      // what the press covered with no threat on its recipient (T346)
+      const controlled = [...new Set([unit, ...recipients])].some((u) =>
+        namedCannotCastIntervals(u, enemySources, allUnits).some(
+          (iv) =>
+            !iv.lockout &&
+            !iv.self &&
+            !iv.disarm &&
+            iv.onPetId === undefined &&
+            iv.from < castMs &&
+            // the control a press breaks comes off just before the press's
+            // own cast row (`CAST_ROW_LAG_MAX_MS`, the removal-before-cast
+            // readers' bound): 12 | 2 broken controls ended there
+            iv.to >= castMs - CAST_ROW_LAG_MAX_MS,
+        ),
+      );
+      const blocked =
+        MITIGATION_TABLE[spellId]?.pct === 100 &&
+        recipients.some((u) => {
+          const own = u.auraEvents.filter(
+            (a) => a.spellId === spellId && a.srcUnitId === unit.id,
+          );
+          const on = own.find(
+            (a) =>
+              a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+              a.timestamp >= castMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
+              a.timestamp <= castMs + AURA_BEFORE_CAST_ROW_MAX_MS,
+          );
+          if (!on) return false;
+          const off = own.find(
+            (a) =>
+              a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+              a.timestamp >= on.timestamp,
+          );
+          const untilMs = off?.timestamp ?? combat.endTime ?? Infinity;
+          return (u.missesIn ?? []).some(
+            (m) =>
+              m.timestamp >= on.timestamp &&
+              m.timestamp <= untilMs &&
+              enemySources.has(m.srcUnitId) &&
+              BLOCKED_MISS_TYPES.has(m.missType),
+          );
+        });
+      const cover: PanicPressCover | undefined = controlled
+        ? "control"
+        : blocked
+          ? "blocked"
+          : friends.some((u) => !recipients.includes(u) && underPressure(u))
+            ? "teammate"
+            : undefined;
+
       results.push({
+        ...(cover ? { cover } : {}),
         timeSeconds: castTimeSeconds,
         casterSpec: specToString(unit.spec),
         casterName: unit.name,

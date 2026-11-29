@@ -1110,6 +1110,11 @@ const INDEX: PredicateRow[] = [
     mod: cooldowns,
   },
   {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "panicPressVerdicts",
+    mod: cooldowns,
+  },
+  {
     file: `${A}/utils/threatAssessment.ts`,
     symbol: "threatActiveAt",
     mod: threatAssessment,
