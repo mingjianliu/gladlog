@@ -253,15 +253,18 @@ export function noHealStretchesBeforeFirstDeath(params: {
   const bars = castBarOutcomesOf({ unit: owner, startMs, failed });
   bars.forEach((b, i) => {
     const from = startMs + b.t * 1000;
-    // a bar with no end row ended at the instant the reader says it was
-    // over (`superseded`: the next bar's start, or a press it cannot
-    // outlive), else at the window's end (codex 85-tk-L4-T373-3 #1: a
-    // Cyclone over at Moonfire, kept to its 4 s cap, buried a refused heal
-    // and printed "no heal pressed")
+    // a bar with no end row runs to the next bar or the window's cap —
+    // except one whose late row the reader set aside as a later press's
+    // (T373 `laterPress`): it was over at that press. Kept to the cap it
+    // buried a refused heal and printed "no heal pressed" (codex
+    // 85-tk-L4-T373-3 #1: Cyclone 20.1, Moonfire 20.7, a refused retry 21.0,
+    // Rejuvenation refused 22.0). Only those bars: on any other the log's
+    // own reading stands as before (codex -4 #1: f281cc6f R5, a druid who
+    // did not record the log — its refused heals are not in it)
     const endS =
       "atS" in b.end
         ? b.end.atS
-        : (b.end.superseded?.atS ??
+        : (b.laterPress?.afterPressS ??
           Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000));
     blocked.push({ from, to: Math.max(from, startMs + endS * 1000) });
   });

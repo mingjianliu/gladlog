@@ -301,6 +301,48 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
     ).toEqual([]);
   });
 
+  // codex 85-tk-L4-T373-4 #3: a "Not yet recovered" row before the press
+  // keeps the bar from `superseded`, but the row after it is still set aside
+  it("按键前有「尚未恢复」行时,被搁置的那次按键照样是读条的终点(T373)", () => {
+    const busy = {
+      available: true,
+      manaSamples: [
+        { tSeconds: 20, unitGuid: "healer", mana: 1, manaMax: 100 },
+      ],
+      castFailed: [
+        {
+          tSeconds: 20.4,
+          unitGuid: "healer",
+          spellId: 33786,
+          spellName: "Cyclone",
+          reason: "Not yet recovered",
+        },
+        {
+          tSeconds: 21,
+          unitGuid: "healer",
+          spellId: 33786,
+          spellName: "Cyclone",
+          reason: "Target not in line of sight",
+        },
+        {
+          tSeconds: 22,
+          unitGuid: "healer",
+          spellId: 774,
+          spellName: "Rejuvenation",
+          reason: "Not enough mana",
+        },
+      ],
+    };
+    expect(
+      round({
+        presses: [29],
+        castStarts: [["33786", 20.1]],
+        otherPresses: [["8921", 20.7]],
+        rawStreams: busy,
+      }),
+    ).toEqual([]);
+  });
+
   it("空档里按的别的键按顺序列出来,治疗按键不在其中", () => {
     const out = round({
       otherPresses: [
