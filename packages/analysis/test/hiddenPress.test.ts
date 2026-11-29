@@ -213,10 +213,12 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
         [aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt), ...batch(30)],
         [cast(pressAt)],
       );
-    expect(hiddenPressMs(run(BATCH_MS - 30_000), EVASION, T0)).toEqual([]);
-    expect(hiddenPressMs(run(BATCH_MS - 119_000), EVASION, T0)).toEqual([]);
+    // (read from before the round's start: the rows of the run are in it)
+    const FROM = T0 - 200_000;
+    expect(hiddenPressMs(run(BATCH_MS - 30_000), EVASION, FROM)).toEqual([]);
+    expect(hiddenPressMs(run(BATCH_MS - 119_000), EVASION, FROM)).toEqual([]);
     // the cooldown ran out before the batch: a press made unseen
-    expect(hiddenPressMs(run(BATCH_MS - 121_000), EVASION, T0)).toEqual([
+    expect(hiddenPressMs(run(BATCH_MS - 121_000), EVASION, FROM)).toEqual([
       BATCH_MS,
     ]);
     // the count alone refuses nothing: the run ended in the log and no other
