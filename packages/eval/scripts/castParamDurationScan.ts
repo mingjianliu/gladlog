@@ -77,7 +77,7 @@ function paramAt(caster: ICombatUnit, auraId: string, t: number): string {
   if (p === null) return "?";
   // what the log states, then what the presses add with no row of their
   // own (a supercharged point): `CP7+3` is 7 points on the bar priced as 10
-  return `${AURAS[auraId]!.param === "empower" ? "L" : "CP"}${p.read}${p.inferred ? `+${p.inferred}` : ""}`;
+  return `${AURAS[auraId]!.param === "empower" ? "L" : "CP"}${p.read}${p.inferred ? `+${p.inferred}` : ""}${p.castId !== undefined && AURAS[auraId]!.byCastId?.[p.castId] ? ` via ${p.castId}` : ""}`;
 }
 
 for (const f of files) {
@@ -122,9 +122,13 @@ for (const f of files) {
             clean: true,
             p: caster ? paramAt(caster, spellId, t) : "?",
             // the PRODUCT's answer for this application (formula + talents)
-            pred: caster ? buffFullDurationForCaster(spellId, caster, t) : undefined,
+            pred: caster
+              ? buffFullDurationForCaster(spellId, caster, t)
+              : undefined,
             // the answer BEFORE this change (no application time)
-            old: caster ? buffFullDurationForCaster(spellId, caster) : undefined,
+            old: caster
+              ? buffFullDurationForCaster(spellId, caster)
+              : undefined,
           });
         } else if (
           ev === LogEvent.SPELL_AURA_REFRESH ||
@@ -143,7 +147,12 @@ for (const f of files) {
           const d = Math.round(((t - o.t) / 1000) * 2) / 2;
           if (d < 0 || d > 120) continue;
           if (o.p !== "?" && o.pred !== undefined) {
-            const r = repro.get(spellId) ?? { ok: 0, n: 0, longer: 0, oldOk: 0 };
+            const r = repro.get(spellId) ?? {
+              ok: 0,
+              n: 0,
+              longer: 0,
+              oldOk: 0,
+            };
             r.n++;
             if (Math.abs(d - o.pred) <= 0.6) r.ok++;
             // LONGER than the prediction cannot be an early removal (Rule 7)
@@ -163,7 +172,9 @@ for (const f of files) {
   }
 }
 
-console.log(`files=${files.length} rounds=${rounds} window=${CAST_PARAM_WINDOW_MS}ms`);
+console.log(
+  `files=${files.length} rounds=${rounds} window=${CAST_PARAM_WINDOW_MS}ms`,
+);
 for (const [aura, byP] of hist) {
   console.log(
     `\n== ${aura} ${getEnglishSpellName(aura, "")} (${AURAS[aura]!.param})`,

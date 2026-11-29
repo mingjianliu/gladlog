@@ -15,7 +15,7 @@
  * Dilation's three-tier ladder 8.0 / 9.2 / 10.4 at 0 / 1 / 2 ranks of the
  * maxRanks=2 Timeless Magic.
  */
-import { CombatUnitSpec } from "@gladlog/parser-compat";
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 
 import { CAST_PARAM_DURATIONS } from "../src/data/castParamDurations";
 import {
@@ -235,6 +235,227 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
     expect(buffFullDurationForCaster("391356", feral("f1", [OTHER]))).toBe(8);
     expect(buffFullDurationForCaster("391356", feral("f2", []))).toBe(8);
     expect(buffFullDurationForCaster("391356", undefined)).toBe(8);
+  });
+
+  it("pipeline T290:腐蚀术 14s;绝对腐蚀对玩家 24s;读不到天赋保持 14s", () => {
+    const ABSOLUTE_CORRUPTION = { id1: 72051, id2: 91572, count: 1 };
+    const OTHER = { id1: 82092, id2: 103152, count: 1 };
+    const lock = (id: string, talents: (typeof OTHER)[]) =>
+      makeUnit(id, {
+        spec: CombatUnitSpec.Warlock_Affliction,
+        info: { talents, pvpTalents: [] },
+      });
+    expect(buffFullDurationForCaster("146739", lock("wl0", [OTHER]))).toBe(14);
+    expect(
+      buffFullDurationForCaster("146739", lock("wl1", [ABSOLUTE_CORRUPTION])),
+    ).toBe(24);
+    expect(buffFullDurationForCaster("146739", lock("wl2", []))).toBe(14);
+    expect(buffFullDurationForCaster("146739", undefined)).toBe(14);
+  });
+
+  it("pipeline T290:月火 18s;平衡专精被动 +4 = 22s,读不到天赋也是 22s", () => {
+    const OTHER = { id1: 82092, id2: 103152, count: 1 };
+    const druid = (
+      id: string,
+      spec: CombatUnitSpec,
+      talents: (typeof OTHER)[],
+    ) => makeUnit(id, { spec, info: { talents, pvpTalents: [] } });
+    expect(
+      buffFullDurationForCaster(
+        "164812",
+        druid("d0", CombatUnitSpec.Druid_Balance, [OTHER]),
+      ),
+    ).toBe(22);
+    expect(
+      buffFullDurationForCaster(
+        "164812",
+        druid("d1", CombatUnitSpec.Druid_Balance, []),
+      ),
+    ).toBe(22);
+    expect(
+      buffFullDurationForCaster(
+        "164812",
+        druid("d2", CombatUnitSpec.Druid_Restoration, [OTHER]),
+      ),
+    ).toBe(18);
+    expect(buffFullDurationForCaster("164812", undefined)).toBe(18);
+  });
+
+  it("pipeline T290:暗言术:痛 16s;暗影的 Misery +5 = 21s;戒律不吃这一行", () => {
+    const MISERY = { id1: 82666, id2: 103809, count: 1 };
+    const OTHER = { id1: 82092, id2: 103152, count: 1 };
+    const priest = (
+      id: string,
+      spec: CombatUnitSpec,
+      talents: (typeof OTHER)[],
+    ) => makeUnit(id, { spec, info: { talents, pvpTalents: [] } });
+    expect(
+      buffFullDurationForCaster(
+        "589",
+        priest("p0", CombatUnitSpec.Priest_Shadow, [OTHER]),
+      ),
+    ).toBe(16);
+    expect(
+      buffFullDurationForCaster(
+        "589",
+        priest("p1", CombatUnitSpec.Priest_Shadow, [MISERY]),
+      ),
+    ).toBe(21);
+    expect(
+      buffFullDurationForCaster(
+        "589",
+        priest("p2", CombatUnitSpec.Priest_Discipline, [OTHER]),
+      ),
+    ).toBe(16);
+  });
+
+  it("pipeline T290:按命中延长——每发苦修 +1.5s、每个暗影幻灵 +1s,只算打在这个目标上、落在(变长的)时长内的", () => {
+    const PAINFUL_PUNISHMENT = { id1: 82597, id2: 103726, count: 1 };
+    const HAUNTING_SHADOWS = { id1: 82658, id2: 103799, count: 1 };
+    const T0 = 1_000_000;
+    const hit = (spellId: string, ms: number, dest = "enemy-1") => ({
+      spellId,
+      destUnitId: dest,
+      logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: T0 + ms },
+    });
+    const priest = (
+      spec: CombatUnitSpec,
+      talent: typeof PAINFUL_PUNISHMENT,
+      damageOut: ReturnType<typeof hit>[],
+      missesOut: object[] = [],
+    ) =>
+      Object.assign(
+        makeUnit("priest", {
+          spec,
+          info: { talents: [talent], pvpTalents: [] },
+          damageOut,
+        } as unknown as Parameters<typeof makeUnit>[1]),
+        { missesOut },
+      ) as unknown as Parameters<typeof buffFullDurationForCaster>[1];
+    const disc = priest(
+      CombatUnitSpec.Priest_Discipline,
+      PAINFUL_PUNISHMENT,
+      [
+        hit("47666", 1_000),
+        hit("1232571", 2_000),
+        hit("47666", 3_000, "enemy-2"), // another target's copy
+        hit("585", 4_000), // not a bolt
+        hit("47666", 18_500), // inside 16 + 3 s only because of the first two
+        hit("47666", 40_000), // past the end
+      ],
+      [
+        {
+          ...hit("47666", 5_000),
+          missType: "ABSORB",
+          logLine: { event: LogEvent.SPELL_MISSED, timestamp: T0 + 5_000 },
+        },
+        {
+          ...hit("47666", 6_000),
+          missType: "MISS",
+          logLine: { event: LogEvent.SPELL_MISSED, timestamp: T0 + 6_000 },
+        },
+      ],
+    );
+    // 16 + 1.5 × (two bolts + one absorbed + the late one inside the grown span)
+    expect(
+      buffFullDurationForCaster("589", disc, T0, { onUnitId: "enemy-1" }),
+    ).toBe(22);
+    // no unit named: the base
+    expect(buffFullDurationForCaster("589", disc, T0)).toBe(16);
+    const shadow = priest(CombatUnitSpec.Priest_Shadow, HAUNTING_SHADOWS, [
+      hit("413231", 2_000),
+      hit("413231", 21_500), // inside 21 + 1 s
+      hit("413231", 23_500), // past 23 s
+    ]);
+    expect(
+      buffFullDurationForCaster("34914", shadow, T0, { onUnitId: "enemy-1" }),
+    ).toBe(23);
+    expect(
+      buffFullDurationForCaster("589", shadow, T0, { onUnitId: "enemy-1" }),
+    ).toBe(17);
+    // codex 85-tk-L8-T290-1 #1: with the target's rows the walk runs on the
+    // application the log shows — a bolt after its REMOVED adds nothing, a
+    // bolt logged after the APPLIED in its own millisecond counts, one
+    // logged before it does not
+    const aura = (event: string, ms: number, lineIndex: number) => ({
+      spellId: "589",
+      srcUnitId: "priest",
+      destUnitId: "enemy-1",
+      logLine: { event, timestamp: T0 + ms, lineIndex },
+    });
+    const lined = (spellId: string, ms: number, lineIndex: number) => ({
+      ...hit(spellId, ms),
+      logLine: {
+        event: LogEvent.SPELL_DAMAGE,
+        timestamp: T0 + ms,
+        lineIndex,
+      },
+    });
+    const bounded = priest(
+      CombatUnitSpec.Priest_Discipline,
+      PAINFUL_PUNISHMENT,
+      [
+        lined("47666", 0, 9), // logged before the APPLIED row
+        lined("47666", 0, 12), // same millisecond, after it
+        lined("47666", 6_900, 31), // the REMOVED's millisecond, after it
+        lined("47666", 10_000, 40), // after the REMOVED
+      ],
+    );
+    const rows = [
+      aura("SPELL_AURA_APPLIED", 0, 10),
+      aura("SPELL_AURA_REMOVED", 6_900, 30),
+      aura("SPELL_AURA_APPLIED", 50_000, 60),
+    ] as unknown as NonNullable<
+      Parameters<typeof buffFullDurationForCaster>[3]
+    >["onUnitAuras"];
+    expect(
+      buffFullDurationForCaster("589", bounded, T0, {
+        onUnitId: "enemy-1",
+        onUnitAuras: rows,
+      }),
+    ).toBe(17.5);
+    // #3: a re-stated copy's carried share is inside the walk, not the answer
+    const late = priest(CombatUnitSpec.Priest_Discipline, PAINFUL_PUNISHMENT, [
+      hit("47666", 19_000),
+    ]);
+    expect(
+      buffFullDurationForCaster("589", late, T0, { onUnitId: "enemy-1" }),
+    ).toBe(16);
+    expect(
+      buffFullDurationForCaster("589", late, T0, {
+        onUnitId: "enemy-1",
+        carriedSeconds: 4.8,
+      }),
+    ).toBe(17.5);
+    // codex 85-tk-L8-T290-1b #1: a REMOVED + APPLIED re-broadcast inside the
+    // application is no end of it (a3876585 r0: the walk stopped at a pair
+    // 0.2 s in and missed six apparitions)
+    const timed = (event: string, ms: number, lineIndex: number) => ({
+      ...aura(event, ms, lineIndex),
+      timestamp: T0 + ms,
+    });
+    const rebroadcast = [
+      timed("SPELL_AURA_APPLIED", 0, 10),
+      timed("SPELL_AURA_REMOVED", 200, 20),
+      timed("SPELL_AURA_APPLIED", 200, 21),
+    ] as unknown as NonNullable<
+      Parameters<typeof buffFullDurationForCaster>[3]
+    >["onUnitAuras"];
+    const through = priest(
+      CombatUnitSpec.Priest_Discipline,
+      PAINFUL_PUNISHMENT,
+      [lined("47666", 5_000, 30), lined("47666", 6_000, 31)],
+    );
+    expect(
+      buffFullDurationForCaster("589", through, T0, {
+        onUnitId: "enemy-1",
+        onUnitAuras: rebroadcast,
+      }),
+    ).toBe(19);
+    // a Discipline priest's apparition-less kit never reads the Shadow row
+    expect(
+      buffFullDurationForCaster("34914", disc, T0, { onUnitId: "enemy-1" }),
+    ).toBe(21);
   });
 
   it("按级数生效:时间膨胀 0/1/2 级 = 8 / 9.2 / 10.4s", () => {

@@ -323,6 +323,16 @@ export interface ITooltipAuraGainDuration extends ITooltipPerEventBase {
 export type ITooltipPerEventDuration =
   ITooltipPerPressDuration | ITooltipPerCritDuration | ITooltipAuraGainDuration;
 
+/** The event is a hit of one of the caster's other spells on the unit the
+ * aura is on (`hitSpellIds`: the damage rows' ids) — a fully absorbed hit
+ * counts, a miss does not. Like a per-crit talent it is priced only for one
+ * application on one unit (`onUnitId`). No cap. Kept in its own table
+ * (`TOOLTIP_PER_HIT_DURATIONS`): one aura can carry a row per spec. */
+export interface ITooltipPerHitDuration extends ITooltipPerEventBase {
+  event: "hit-on-target";
+  hitSpellIds: ReadonlySet<string>;
+}
+
 // Spiritwalker's Momentum 443425: 「使用带有施法时间的法术会使灵魂行者的恩赐和
 // 灵魂行者的神盾的持续时间延长1秒，最多可延长4秒」. 605 files, per holder
 // application, base + min(4, qualifying presses) vs the logged lifetime:
@@ -610,4 +620,57 @@ export const TOOLTIP_PER_EVENT_DURATIONS: Readonly<
     addSecondsPerEvent: 2,
     specs: ["70"],
   },
+};
+
+/** Shadowy Apparition's damage row (the cast row is 341263). */
+const SHADOWY_APPARITION_HIT_IDS: ReadonlySet<string> = new Set(["413231"]);
+// Haunting Shadows 1279355: 「When Shadowy Apparitions deal damage, they
+// extend the duration of your Shadow Word: Pain and Vampiric Touch on the
+// target by ${$s2/1000}.1 sec」 (effect 1, aura 4 dummy, basePoints 1000;
+// maxRanks 1). Pipeline T290, scan5/t290, holder applications of the two
+// auras whose last tick lies past the priced length, before -> with one
+// second per apparition hit: 605 1,141 -> 836 of 2,983 (ended on the priced
+// length 112 -> 175); 12.1.5 556 -> 405 of 1,420 (43 -> 61). Upward
+// (Game-Behaviour rule 7). OPEN: what is still past — 172 / 90 of them by
+// more than 30 s — is FLAGged by scan5/t290 dotPastOfficial; something else
+// also keeps Vampiric Touch up (T332). Vampiric Touch alone, same code with
+// and without its row (scans T290-8 -> T290-7, after B269): fresh
+// applications past 711 -> 701 of 1,632 on the 605 (ended on length 26 ->
+// 29), 353 -> 347 of 783 on the 12.1.5 set; refreshed past x1.3 53 -> 48 /
+// 18 -> 12. Kept: the tooltip names the aura and it moves the right way; most
+// of what is still past follows a dropped REMOVED + APPLIED pair after a
+// Shadowy Apparition cast (296 of 701; T332 / T343).
+const HAUNTING_SHADOWS = {
+  event: "hit-on-target",
+  talentSpellId: "1279355",
+  addSecondsPerEvent: 1,
+  specs: ["258"],
+  hitSpellIds: SHADOWY_APPARITION_HIT_IDS,
+} as const;
+
+/** aura id → its per-hit extensions, one row per spec that has one */
+export const TOOLTIP_PER_HIT_DURATIONS: Readonly<
+  Record<string, readonly ITooltipPerHitDuration[]>
+> = {
+  "589": [
+    // Painful Punishment 390686: 「Each Penance bolt extends the duration of
+    // Shadow Word: Pain on enemies hit by ${$s1/1000}.1 sec」 (effect 0,
+    // aura 4 dummy, basePoints 1500; maxRanks 1). The bolts' damage rows are
+    // 47666 and 1232571 (Dark Reprimand's bolts log under the second).
+    // Pipeline T290, scan5/t290, holder applications past the priced length,
+    // before -> with 1.5 s per bolt: 605 68 -> 24 of 396 (ended on the
+    // priced length 53 -> 73); 12.1.5 312 -> 117 of 1,462 (294 -> 414).
+    // Upward (rule 7). OPEN: the 24 / 117 still past are FLAGged by
+    // scan5/t290 dotPastOfficial (T332).
+    {
+      event: "hit-on-target",
+      talentSpellId: "390686",
+      untalentedBaseSeconds: 16,
+      addSecondsPerEvent: 1.5,
+      specs: ["256"],
+      hitSpellIds: new Set(["47666", "1232571"]),
+    },
+    { ...HAUNTING_SHADOWS, untalentedBaseSeconds: 16 },
+  ],
+  "34914": [{ ...HAUNTING_SHADOWS, untalentedBaseSeconds: 21 }],
 };

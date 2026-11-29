@@ -58,6 +58,7 @@ import {
 import {
   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
+  TOOLTIP_PER_HIT_DURATIONS,
 } from "@gladlog/analysis/src/data/talentDurationTooltips";
 import talentIdMap from "@gladlog/analysis/src/data/talentIdMap.json";
 import {
@@ -90,7 +91,11 @@ const ABOUT_AFTER_NAME_RE =
  * keyword after one of its mentions, or a reset that names it? */
 function aboutSpell(sentence: string, name: string): boolean {
   if (sentence.includes("重置") && sentence.includes(name)) return true;
-  for (let i = sentence.indexOf(name); i >= 0; i = sentence.indexOf(name, i + 1))
+  for (
+    let i = sentence.indexOf(name);
+    i >= 0;
+    i = sentence.indexOf(name, i + 1)
+  )
     if (ABOUT_AFTER_NAME_RE.test(sentence.slice(i + name.length))) return true;
   return false;
 }
@@ -298,6 +303,12 @@ async function main(): Promise<void> {
       if (perEvent) {
         modelled.set(perEvent.talentSpellId, `duration per-event row${at}`);
         durationRows.push(`per-event${at} ${JSON.stringify(perEvent)}`);
+      }
+      for (const perHit of TOOLTIP_PER_HIT_DURATIONS[id] ?? []) {
+        modelled.set(perHit.talentSpellId, `duration per-hit row${at}`);
+        durationRows.push(
+          `per-hit${at} ${JSON.stringify({ ...perHit, hitSpellIds: [...perHit.hitSpellIds] })}`,
+        );
       }
     }
 

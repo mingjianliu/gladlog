@@ -109,7 +109,12 @@ export function castParamPartsAt(
   caster: CastParamCaster | undefined,
   auraId: string,
   atMs: number,
-): { read: number; inferred: number } | null {
+): {
+  read: number;
+  inferred: number;
+  /** combo only: the finisher the points were read at (`castIds`) */
+  castId?: string;
+} | null {
   const cfg = CAST_PARAM_DURATIONS[auraId];
   if (!cfg || !caster) return null;
   const read = (n: number | null) =>
@@ -165,7 +170,11 @@ export function castParamPartsAt(
       const n = Math.min(cp.current, cp.max);
       // a supercharged point counts on top of the points the bar held
       return n >= 1
-        ? { read: n, inferred: superchargedPointsAt(caster, castTs, castId) }
+        ? {
+            read: n,
+            inferred: superchargedPointsAt(caster, castTs, castId),
+            ...(castId !== undefined ? { castId } : {}),
+          }
         : null;
     }
   }
@@ -179,8 +188,11 @@ export function castParamBaseSeconds(
   atMs: number,
 ): number | null {
   const cfg = CAST_PARAM_DURATIONS[auraId];
-  const p = castParamAt(caster, auraId, atMs);
+  const p = castParamPartsAt(caster, auraId, atMs);
   if (!cfg || p === null) return null;
-  const d = cfg.baseSeconds + cfg.perUnitSeconds * p;
+  // the finisher that applied it sets the formula when it has its own
+  // (`byCastId`: Primal Wrath's Rip runs half of Rip's)
+  const f = (p.castId !== undefined && cfg.byCastId?.[p.castId]) || cfg;
+  const d = f.baseSeconds + f.perUnitSeconds * (p.read + p.inferred);
   return d > 0 ? d : null;
 }

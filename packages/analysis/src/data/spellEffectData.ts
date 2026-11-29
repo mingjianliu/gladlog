@@ -504,6 +504,18 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
      * with talent rows; `replaceSeconds` does not.
      */
     specBaseSeconds?: number;
+    /** The DB2 passive a `specBaseSeconds` row is read from (Balance's
+     * Moonfire 326646), when there is one: so the tools that list unpriced
+     * (aura, talent) pairs know the pair is carried
+     * (`durationPairCarriedBy`; codex 85-tk-L8-T290-1 #10). Not a gate. */
+    specPassiveSpellId?: string;
+    /** The row's length holds against PLAYERS only — on any other unit the
+     * aura is permanent (Absolute Corruption: `is now permanent … Duration
+     * reduced to N sec against players`). The model has no target type: a
+     * reader that prices an application on a pet or a totem asks
+     * `durationHoldsOnPlayersOnly` first (scan5/t290; codex
+     * 85-tk-L8-T290-1 #4: a Felhunter's Corruption ticking at 25.9 s). */
+    playerTargetsOnly?: true;
     /**
      * Restrict this modifier to these specs (`CombatUnitSpec` values). Needed
      * whenever a spell is shared by specs that modify it differently:
@@ -1167,6 +1179,13 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       addSeconds: 2,
       note: "Pain and Suffering — DB2 aura 107 +2000 ms, Priest/Discipline[spec] (maxRanks 2), mask covers the spell; 61 caster-cells at 20.0 s hold it 93 %, 34 at 16.0 s hold it 0 %; 16 + 2 × 2 = 20",
     },
+    {
+      talentSpellId: "238558",
+      specs: ["258"], // Priest_Shadow
+      untalentedBaseSeconds: 16,
+      addSeconds: 5,
+      note: "Misery on Shadow Word: Pain — DB2 effect 1, aura 107 misc 1 (duration) +5000 ms, class mask 32768 covers 589 (inventory target via mask), maxRanks 1, rank read from COMBATANT_INFO; pipeline T290, scan5/t290 on the 605 (the 12.1.5 files have no holder): 195 holder applications, last tick past the priced length 44 at 16 s -> 19 at 21 s, ended on the priced length 0 -> 13. Upward (Game-Behaviour rule 7). OPEN: the 19 still past (1-21 s over) are FLAGged by scan5/t290 dotPastOfficial, mechanism not identified (T332)",
+    },
   ],
   "262115": [
     {
@@ -1288,6 +1307,13 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
   ],
   "164812": [
     {
+      specs: ["102"], // Druid_Balance
+      specBaseSeconds: 22,
+      specPassiveSpellId: "326646",
+      untalentedBaseSeconds: 18,
+      note: "Moonfire from Balance runs 22 s — the spec passive Moonfire 326646: DB2 effect 0, aura 107 misc 1 (duration) +4000 ms, class mask covers 164812 (inventory target via mask). Not in a talent tree, so a spec base and no rank to read. Pipeline T290, scan5/t290, Balance applications whose last tick lies past the priced length, 18 s -> 22 s: 605 386 -> 2 of 1,757 (ended on the priced length 14 -> 336); 12.1.5 597 -> 5 of 2,742 (16 -> 541); the other specs 2 of 2,754 and 0 of 512 past 18 s. Upward (Game-Behaviour rule 7)",
+    },
+    {
       talentSpellId: "400320",
       untalentedBaseSeconds: 18,
       pct: -20,
@@ -1326,11 +1352,21 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       note: "Chi Wave on Path of Resurgence — REDUCTION with mechanism: DB2 aura 218 misc 1 −50 % on the aura's SpellLabel (label encoding); pipeline T48, scan5/t48 on the 605, holder lives at the cut length / at the uncut one / all: 13 / 0 / 13 (10 × 0.5 = 5)",
     },
   ],
+  "146739": [
+    {
+      talentSpellId: "196103",
+      untalentedBaseSeconds: 14,
+      addSeconds: 10,
+      playerTargetsOnly: true,
+      note: "Absolute Corruption on Corruption — against players it lasts 24 s, the same sentence and DB2 value as the Wither row below (`is now permanent … Duration reduced to $s1 sec against players`, effect 0 basePoints 24, a scripted dummy). Written as 14 + 10; maxRanks 1, rank read from COMBATANT_INFO, an unread loadout keeps 14 s. Pipeline T290, scan5/t290, holder applications whose last tick lies past the priced length, 14 s -> 24 s: 605 947 -> 33 of 1,854 (ended on the priced length 27 -> 480); 12.1.5 1,031 -> 29 of 2,008 (21 -> 548); non-holders 10 of 272 and 0 of 114 past 14 s. Upward (Game-Behaviour rule 7)",
+    },
+  ],
   "445474": [
     {
       talentSpellId: "196103",
       untalentedBaseSeconds: 18,
       addSeconds: 6,
+      playerTargetsOnly: true,
       note: "Absolute Corruption on Wither — against players it lasts 24 s (tooltip: `[Wither][Corruption] is now permanent … Duration reduced to $s1 sec against players`, $s1 = DB2 effect 0 basePoints 24; a scripted dummy, aura 4, so no aura-107/108 row carries it — the two aura-108 rows are damage). Written as 18 + 6 so the next row's percent applies to it. Corpus (codex 85-tk-G-T48-1c #1, 605): a holder of this and Hatefury Rituals, nine Wither lives at 20.36–20.48 s = 24 × 0.85 in two archives; without this row they were modelled 18 s, and 15.3 s once Hatefury's cut was priced alone. Upward (Game-Behaviour rule 7). Corruption 146739 under the same talent is not priced here (pipeline T48 scope: Wither, where the reduction row needs the right base)",
     },
     {
@@ -1712,4 +1748,15 @@ export function getEnglishSpellName(
       : undefined) ??
     spellId
   );
+}
+
+/** The talent under which this aura's priced length holds against players
+ * only (`playerTargetsOnly`), or undefined: on any other unit a holder's
+ * copy is permanent and no length is to be checked. */
+export function durationHoldsOnPlayersOnly(
+  auraSpellId: string,
+): string | undefined {
+  return (BUFF_DURATION_TALENT_MODIFIERS[auraSpellId] ?? []).find(
+    (m) => m.playerTargetsOnly,
+  )?.talentSpellId;
 }

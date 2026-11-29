@@ -18,8 +18,10 @@ import {
   type IHiddenCastEffect,
   type ITooltipAuraGainDuration,
   type ITooltipPerEventDuration,
+  type ITooltipPerHitDuration,
   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
+  TOOLTIP_PER_HIT_DURATIONS,
 } from "../data/talentDurationTooltips";
 import { dropAuraRebroadcasts } from "./auraRebroadcast";
 import { pressLandedOn } from "./castMissRows";
@@ -187,6 +189,13 @@ function summonedEffectSeconds(spellId: string): number | undefined {
   return best;
 }
 
+/** The share of its length a re-stated (refreshed) periodic aura can carry
+ * over from the copy it replaced — the pandemic window: up to 30 % of the
+ * new length (a refreshed copy runs at most 1.3 x). A per-hit talent's walk
+ * on a refreshed copy runs on its base plus this share (`carriedSeconds`);
+ * scan5/t290 and the interval builder read the same constant (T290). */
+export const PANDEMIC_CARRY_SHARE = 0.3;
+
 /**
  * Duration of a non-CC buff AS CAST BY THIS UNIT — the buff/CD twin of
  * `ccDuration.ts` → `ccFullDurationForCaster`, and the single predicate every
@@ -228,6 +237,17 @@ export function buffFullDurationForCaster(
      * (`ITooltipPerCritDuration`: Burn to Ash grows each Truth's Wake copy
      * by its own crit ticks); without it that talent adds nothing */
     onUnitId?: string;
+    /** that unit's aura rows, for a per-hit talent
+     * (`ITooltipPerHitDuration`): the walk runs on the application the log
+     * shows on the unit — from its APPLIED / REFRESH row to the next row of
+     * the aura there, by log line inside one millisecond. Without them the
+     * walk has only `atMs` as its start and no end. */
+    onUnitAuras?: ICombatUnit["auraEvents"];
+    /** seconds this application carried over from the copy it refreshed
+     * (the pandemic share): a per-hit talent's walk runs on the base plus
+     * these, and they are not in the answer (codex 85-tk-L8-T290-1 #3: a
+     * bolt 23.6 s into a refreshed 20 s Shadow Word: Pain is inside it) */
+    carriedSeconds?: number;
     /** the instant the cast parameter (empower level, combo points) is read
      * back from, when not `atMs`: an aura row logged ahead of its own cast
      * row (GH #179 3d) — `atMs` still bounds the per-event extensions */
@@ -241,6 +261,8 @@ export function buffFullDurationForCaster(
     opts?.pressed,
     opts?.onUnitId,
     opts?.paramAtMs,
+    opts?.onUnitAuras,
+    opts?.carriedSeconds,
   );
   // fact8 D15: a class set bonus, on top of everything the talents give
   return talented === undefined
@@ -314,6 +336,8 @@ function talentedDuration(
   pressed = false,
   onUnitId?: string,
   paramAtMs?: number,
+  onUnitAuras?: ICombatUnit["auraEvents"],
+  carriedSeconds = 0,
 ): number | undefined {
   if (NO_FIXED_DURATION_IDS.has(spellId)) return undefined;
   // T337: a Havoc demon form runs what its presses and Eye Beams gave it
@@ -352,7 +376,15 @@ function talentedDuration(
     return plain === undefined || !caster
       ? plain
       : plain +
-          perEventExtensionSeconds(spellId, caster, plain, atMs, onUnitId);
+          perEventExtensionSeconds(
+            spellId,
+            caster,
+            plain,
+            atMs,
+            onUnitId,
+            onUnitAuras,
+            carriedSeconds,
+          );
   }
 
   // With a caster we can price the talents exactly, so we start from the
@@ -424,7 +456,15 @@ function talentedDuration(
       return fallback === undefined
         ? undefined
         : fallback +
-            perEventExtensionSeconds(spellId, caster, fallback, atMs, onUnitId);
+            perEventExtensionSeconds(
+              spellId,
+              caster,
+              fallback,
+              atMs,
+              onUnitId,
+              onUnitAuras,
+              carriedSeconds,
+            );
     }
     // A proc-producing talent replaces the duration outright and does not
     // compose with anything (see `replaceSeconds`).
@@ -435,7 +475,16 @@ function talentedDuration(
   }
   const fixed = seconds * mult;
   return (
-    fixed + perEventExtensionSeconds(spellId, caster, fixed, atMs, onUnitId)
+    fixed +
+    perEventExtensionSeconds(
+      spellId,
+      caster,
+      fixed,
+      atMs,
+      onUnitId,
+      onUnitAuras,
+      carriedSeconds,
+    )
   );
 }
 
@@ -444,7 +493,11 @@ function talentedDuration(
 function perEventFor(
   spellId: string,
   caster: Pick<ICombatUnit, "spec" | "info" | "spellCastEvents">,
-): ITooltipPerEventDuration | ISetBonusPerPressDuration | undefined {
+):
+  | ITooltipPerEventDuration
+  | ITooltipPerHitDuration
+  | ISetBonusPerPressDuration
+  | undefined {
   const p = TOOLTIP_PER_EVENT_DURATIONS[spellId];
   if (
     p &&
@@ -458,6 +511,12 @@ function perEventFor(
           "yes"))
   )
     return p;
+  for (const h of TOOLTIP_PER_HIT_DURATIONS[spellId] ?? [])
+    if (
+      h.specs.includes(caster.spec) &&
+      talentModifierOwnershipOf(caster, h.talentSpellId) === "yes"
+    )
+      return h;
   return setBonusPerEventFor(spellId, caster);
 }
 
@@ -482,6 +541,8 @@ function perEventExtensionSeconds(
   baseSeconds: number,
   atMs: number | undefined,
   onUnitId: string | undefined,
+  onUnitAuras?: ICombatUnit["auraEvents"],
+  carriedSeconds = 0,
 ): number {
   if (atMs === undefined) return 0;
   const p = perEventFor(spellId, caster);
@@ -498,6 +559,18 @@ function perEventExtensionSeconds(
           baseSeconds,
           atMs,
           onUnitId,
+        );
+  if (p.event === "hit-on-target")
+    return onUnitId === undefined
+      ? 0
+      : perHitExtensionSeconds(
+          p,
+          spellId,
+          caster,
+          baseSeconds + carriedSeconds,
+          atMs,
+          onUnitId,
+          onUnitAuras,
         );
   const windowBase = baseSeconds + setBonusDurationSeconds(spellId, caster);
   // the walk runs on the application the log shows: readers pass the
@@ -1178,6 +1251,90 @@ function perCritExtensionSeconds(
   }
   return ext;
 }
+
+/**
+ * T290: a per-hit talent's seconds on one application — each hit of
+ * `hitSpellIds` by `caster` on `onUnitId` inside the (growing) duration adds
+ * `addSecondsPerEvent` (Painful Punishment: a Penance bolt on the target adds
+ * 1.5 s to its Shadow Word: Pain); a fully absorbed hit counts the same.
+ *
+ * The walk runs on the application the log shows on that unit
+ * (`onUnitAuras`): from the caster's APPLIED / REFRESH row of the aura
+ * nearest `atMs` to the next row of the aura there (a refresh starts a new
+ * length, a REMOVED ends it), by log line inside one millisecond — a bolt
+ * logged after the APPLIED in its own millisecond counts, a bolt after the
+ * REMOVED never does (codex 85-tk-L8-T290-1 #1: an application removed 6.9 s
+ * in read 24.5 s off bolts 10 s after it); a re-broadcast pair
+ * (`dropAuraRebroadcasts`) is no row of it. With no rows given, or no row of
+ * the aura near `atMs`, it starts after `atMs` and has no end.
+ */
+function perHitExtensionSeconds(
+  p: ITooltipPerHitDuration,
+  spellId: string,
+  caster: Partial<Pick<ICombatUnit, "id" | "damageOut" | "missesOut">>,
+  baseSeconds: number,
+  atMs: number,
+  onUnitId: string,
+  onUnitAuras?: ICombatUnit["auraEvents"],
+): number {
+  const key = (r: { logLine: { timestamp: number; lineIndex?: number } }) =>
+    [r.logLine.timestamp, r.logLine.lineIndex ?? -1] as const;
+  const before = (
+    a: readonly [number, number],
+    b: readonly [number, number],
+  ): boolean => (a[0] !== b[0] ? a[0] < b[0] : a[1] < b[1]);
+  // the pairs the interval builder reads as one aura (a REMOVED + APPLIED
+  // re-broadcast) are not this application's end either (codex
+  // 85-tk-L8-T290-1b #1: a3876585 r0, Vampiric Touch's walk stopped at a
+  // dropped pair 0.2 s in and missed six apparitions)
+  const rows = dropAuraRebroadcasts(onUnitAuras ?? [])
+    .filter(
+      (a) =>
+        a.spellId === spellId &&
+        a.destUnitId === onUnitId &&
+        (caster.id === undefined || a.srcUnitId === caster.id) &&
+        PER_HIT_RUN_EVENTS.has(a.logLine.event),
+    )
+    .sort((x, y) => (before(key(x), key(y)) ? -1 : 1));
+  let from = -1;
+  rows.forEach((a, k) => {
+    if (a.logLine.event === "SPELL_AURA_REMOVED") return;
+    const d = Math.abs(a.logLine.timestamp - atMs);
+    if (d > OWN_AURA_PAIR_MS) return;
+    if (from < 0 || d < Math.abs(rows[from]!.logLine.timestamp - atMs))
+      from = k;
+  });
+  const fromKey = from < 0 ? ([atMs, Infinity] as const) : key(rows[from]!);
+  const startMs = fromKey[0];
+  const next = from < 0 ? undefined : rows[from + 1];
+  const toKey = next ? key(next) : undefined;
+  const hits = [
+    ...(caster.damageOut ?? []),
+    ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
+  ]
+    .filter(
+      (e) =>
+        p.hitSpellIds.has(e.spellId ?? "") &&
+        e.destUnitId === onUnitId &&
+        before(fromKey, key(e)) &&
+        (!toKey || before(key(e), toKey)),
+    )
+    .map((e) => e.logLine.timestamp)
+    .sort((a, b) => a - b);
+  let ext = 0;
+  for (const t of hits) {
+    if (t > startMs + (baseSeconds + ext) * 1000) break;
+    ext += p.addSecondsPerEvent;
+  }
+  return ext;
+}
+
+/** the rows that open or close one length of an aura on a unit */
+const PER_HIT_RUN_EVENTS: ReadonlySet<string> = new Set([
+  "SPELL_AURA_APPLIED",
+  "SPELL_AURA_REFRESH",
+  "SPELL_AURA_REMOVED",
+]);
 
 /**
  * The span a caster's application of this aura can last, for a reader that

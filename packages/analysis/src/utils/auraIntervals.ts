@@ -11,7 +11,10 @@ import {
 import { analysisDataReady } from "../data/ensure";
 import { CC_DURATION_TALENT_MODIFIERS } from "../data/spellEffectData";
 import { dropAuraRebroadcasts, supersededAuraBreaks } from "./auraRebroadcast";
-import { buffFullDurationForCaster } from "./buffDuration";
+import {
+  buffFullDurationForCaster,
+  PANDEMIC_CARRY_SHARE,
+} from "./buffDuration";
 import type { CastParamCaster } from "./castParam";
 import { ccFullDurationForCaster } from "./ccDuration";
 import { isResyncBatchAt, lowerBound } from "./hiddenPress";
@@ -205,13 +208,23 @@ export function officialDurationS(
   /** The cap's anchor time — lets a cast-parameter aura (empower level, combo
    * points; GH #65 item 1) be priced by the cast that produced it. */
   atMs?: number,
+  /** the unit the aura is on and its rows, so a per-hit / per-crit talent
+   * (Painful Punishment, Haunting Shadows, Burn to Ash) prices this
+   * application (`buffFullDurationForCaster`'s `onUnitId` / `onUnitAuras`;
+   * pipeline T290, coordinator 2026-11-28: the builder's cap passes them) */
+  onUnit?: {
+    onUnitId: string;
+    onUnitAuras: ICombatUnit["auraEvents"];
+    /** a refreshed copy's carried-over seconds, for the per-hit walk only */
+    carriedSeconds?: number;
+  },
 ): number | null {
   // A CC aura is priced by the CC predicate (its talent table —
   // Boneshaker, Resonant Voice, Tar-Coated Bindings — lives there, and the
   // buff predicate never reads it); talent impact audit 2026-09-26.
   const d = CC_DURATION_TALENT_MODIFIERS[spellId]
     ? ccFullDurationForCaster(spellId, caster)
-    : buffFullDurationForCaster(spellId, caster, atMs);
+    : buffFullDurationForCaster(spellId, caster, atMs, onUnit);
   return typeof d === "number" && d > 0 ? d : null;
 }
 
@@ -377,6 +390,41 @@ export function buildAuraIntervalsUncached(
       : undefined);
   const casterOf = (srcUnitId: string | undefined) =>
     srcUnitId ? casters?.get(srcUnitId) : undefined;
+  // the cap prices the application on this unit: a per-hit talent's walk
+  // (Penance bolts, Shadowy Apparitions) reads the unit's own rows (T290)
+  const onUnit = { onUnitId: unit.id, onUnitAuras: unit.auraEvents };
+  // the APPLIED rows this builder accepted as a re-statement of an open run
+  // are no end of that run's walk either (codex 85-tk-L8-T290-1c #1:
+  // 06865b18, Shadow Word: Pain re-stated at 153.402 s stopped the walk
+  // before Penance bolts at 161.154 / 161.748 s — 20 s read, 23 s lived)
+  const restatedRows = new Set<(typeof unit.auraEvents)[number]>();
+  let walkRows = { size: 0, rows: unit.auraEvents };
+  const onUnitAt = () => {
+    if (walkRows.size !== restatedRows.size)
+      walkRows = {
+        size: restatedRows.size,
+        rows: unit.auraEvents.filter((r) => !restatedRows.has(r)),
+      };
+    return walkRows.size === 0
+      ? onUnit
+      : { ...onUnit, onUnitAuras: walkRows.rows };
+  };
+  /** the unit options for an open run's cap: a run anchored on a REFRESH
+   * walks its per-hit talent on base + the pandemic share, as scan5/t290
+   * does (codex 85-tk-L8-T290-1b #2: a bolt 19 s into a refreshed 16 s
+   * Shadow Word: Pain is inside it); the share is not in the answer */
+  const onUnitOf = (id: string, o: Open, srcUnitId: string | undefined) => {
+    const onUnit = onUnitAt();
+    if (!o.refreshed) return onUnit;
+    const plain = buffFullDurationForCaster(
+      id,
+      casterOf(srcUnitId),
+      combat.startTime + o.lastSeenS * 1000,
+    );
+    return plain === undefined
+      ? onUnit
+      : { ...onUnit, carriedSeconds: plain * PANDEMIC_CARRY_SHARE };
+  };
   const durationS = (combat.endTime - combat.startTime) / 1000;
   const rel = (ts: number) =>
     Math.min(durationS, Math.max(0, (ts - combat.startTime) / 1000));
@@ -399,6 +447,9 @@ export function buildAuraIntervalsUncached(
     /** the last re-stated APPLIED accepted past the official length (T193):
      * the aura was up then, whatever the ticks say */
     restatedS?: number;
+    /** `lastSeenS` is a REFRESH row: the copy carried over part of the one
+     * it replaced (T290: the per-hit walk runs on base + that share) */
+    refreshed?: boolean;
   }
   const open = new Map<string, Open>();
   const keyOf = (spellId: string, srcUnitId: string) =>
@@ -509,7 +560,7 @@ export function buildAuraIntervalsUncached(
       )
     )
       return undefined;
-    const d = officialDurationS(id, caster, a.timestamp);
+    const d = officialDurationS(id, caster, a.timestamp, onUnit);
     if (d === null) return undefined;
     let best: number | undefined;
     let bestMs = 0;
@@ -561,6 +612,7 @@ export function buildAuraIntervalsUncached(
             id,
             caster,
             combat.startTime + existing.lastSeenS * 1000,
+            onUnitOf(id, existing, a.srcUnitId),
           )
         : null;
       // …or past it, while the source's ticks have carried the aura to
@@ -605,6 +657,7 @@ export function buildAuraIntervalsUncached(
         // (codex 85-tk-L3-T193-1c #3: d9aa790f r5, a tick at 228.527 and the
         // re-statement at 229.292 ended the run at the tick)
         if (pastCap && existing) existing.restatedS = t;
+        restatedRows.add(a);
       } else if (existing && ev === LogEvent.SPELL_AURA_APPLIED) {
         // 2026-08-21 防伪规则(自 utils.buildFilteredAuraIntervals 上移,
         // GH #17 burst-into-immunity 伪影追查):同 key 再次 **APPLIED** =
@@ -616,6 +669,7 @@ export function buildAuraIntervalsUncached(
           id,
           casterOf(a.srcUnitId),
           combat.startTime + existing.lastSeenS * 1000,
+          onUnitOf(id, existing, a.srcUnitId),
         );
         const capS = existing.lastSeenS + (d ?? 0);
         const tickedTo =
@@ -653,6 +707,7 @@ export function buildAuraIntervalsUncached(
       } else if (existing) {
         existing.lastSeenS = t; // DOSE 叠层:活动证据,只挪封顶锚
         existing.anchorsS.push(t);
+        existing.refreshed = false;
       } else {
         // fact9 D19 (5f992d25 1:26): an aura first shown inside a batch that
         // re-states its holder (`isResyncBatchAt` — the holder was unseen:
@@ -683,6 +738,7 @@ export function buildAuraIntervalsUncached(
       if (existing) {
         existing.lastSeenS = t; // 续时:同段延长,挪封顶锚
         existing.anchorsS.push(t);
+        existing.refreshed = true;
       } else {
         // Already up but no APPLIED was seen: back up by at most the official
         // duration
@@ -696,6 +752,7 @@ export function buildAuraIntervalsUncached(
           spellName: a.spellName ?? "",
           srcUnitName: a.srcUnitName,
           srcUnitId: a.srcUnitId,
+          refreshed: true,
         });
       }
     } else if (ev === LogEvent.SPELL_AURA_REMOVED_DOSE) {
@@ -777,6 +834,7 @@ export function buildAuraIntervalsUncached(
       id,
       casterOf(srcUnitId),
       combat.startTime + o.lastSeenS * 1000,
+      onUnitOf(id, o, srcUnitId),
     );
     const capS = o.lastSeenS + (d ?? 0);
     const tickedTo =

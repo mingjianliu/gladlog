@@ -29,16 +29,29 @@ interface ICastParamDuration {
    * logs SPELL_CAST_SUCCESS and its effect with no SPELL_EMPOWER_START /
    * END (GH #183: 146 of 146 in 44 files consumed Tip the Scales 370553). */
   maxLevelByCastId?: Readonly<Record<string, number>>;
+  /** combo only: a finisher in `castIds` that applies the aura on its own
+   * formula, by cast id */
+  byCastId?: Readonly<
+    Record<string, { baseSeconds: number; perUnitSeconds: number }>
+  >;
   note: string;
 }
 
 export const CAST_PARAM_DURATIONS: Record<string, ICastParamDuration> = {
   "1079": {
     param: "combo",
-    castIds: ["1079"],
+    castIds: ["1079", "285381"],
     baseSeconds: 4,
     perUnitSeconds: 4,
-    note: "Rip — 4 × (CP + 1): CP1 8 s ×8/10, CP2 12 ×15/21, CP3 16 ×23/32, CP4 20 ×45/70, CP5 24 ×417/690; the CP5 second tier 19 s ×105 is Circle of Life and Death ×0.8 (24 × 0.8 = 19.2), Veinripper holders sit at 24 = 24 × 0.8 × 1.25 (talent layer, multiplicative). DB2's 4 s is the 0-point base.",
+    // Primal Wrath 285381: 「applies Rip to all enemies within $A1 yards …
+    // 1 point: Rip for ${$s2*2} sec … 5 points: ${$s2*6} sec」, effect 1
+    // basePoints 2 — 2 × (CP + 1), half of Rip's own. Pipeline T290,
+    // scan5/t290: every Rip applied with no Rip press beside it had a
+    // Primal Wrath press there (605 11 of 11, 12.1.5 176 of 179) and was
+    // priced at DB2's 4 s; 11 and 144 of them ticked past that, the longest
+    // run 12 s (43 applications) = the 5-point length.
+    byCastId: { "285381": { baseSeconds: 2, perUnitSeconds: 2 } },
+    note: "Rip — 4 × (CP + 1): CP1 8 s ×8/10, CP2 12 ×15/21, CP3 16 ×23/32, CP4 20 ×45/70, CP5 24 ×417/690; the CP5 second tier 19 s ×105 is Circle of Life and Death ×0.8 (24 × 0.8 = 19.2), Veinripper holders sit at 24 = 24 × 0.8 × 1.25 (talent layer, multiplicative). DB2's 4 s is the 0-point base. Applied by Primal Wrath it runs 2 × (CP + 1) (`byCastId`).",
   },
   "1943": {
     param: "combo",

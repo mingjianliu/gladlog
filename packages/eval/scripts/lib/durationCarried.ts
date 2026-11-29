@@ -14,6 +14,7 @@ import {
 import {
   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
+  TOOLTIP_PER_HIT_DURATIONS,
 } from "@gladlog/analysis/src/data/talentDurationTooltips";
 import {
   DEMON_FORM_AURA_ID,
@@ -31,7 +32,11 @@ export function durationPairCarriedBy(
     [
       ...(BUFF_DURATION_TALENT_MODIFIERS[target] ?? []),
       ...(CC_DURATION_TALENT_MODIFIERS[target] ?? []),
-    ].some((m) => m.talentSpellId === talent)
+    ].some(
+      (m) =>
+        m.talentSpellId === talent ||
+        ("specPassiveSpellId" in m && m.specPassiveSpellId === talent),
+    )
   )
     return "hand";
   if (
@@ -55,6 +60,12 @@ export function durationPairCarriedBy(
       perEvent.startStacks?.talentSpellId === talent)
   )
     return "per-event";
+  if (
+    (TOOLTIP_PER_HIT_DURATIONS[target] ?? []).some(
+      (r) => r.talentSpellId === talent,
+    )
+  )
+    return "per-event";
   return undefined;
 }
 
@@ -69,6 +80,7 @@ export function durationAuraCarryingTalent(talent: string): string | undefined {
     ...Object.keys(CC_DURATION_TALENT_MODIFIERS),
     ...Object.keys(TOOLTIP_DURATION_ROWS),
     ...Object.keys(TOOLTIP_PER_EVENT_DURATIONS),
+    ...Object.keys(TOOLTIP_PER_HIT_DURATIONS),
   ]);
   for (const aura of auras)
     if (durationPairCarriedBy(aura, talent) !== undefined) return aura;

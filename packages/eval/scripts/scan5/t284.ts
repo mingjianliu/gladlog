@@ -179,6 +179,7 @@ function presses(ctx: IRoundCtx): void {
         const windowS = buffFullDurationForCaster(r.spellId, caster, tsOf(r), {
           pressed: true,
           onUnitId: u.id,
+          onUnitAuras: u.auraEvents,
         });
         if (windowS === undefined) continue;
         const handoff = pressEffectHandoffRow(
@@ -196,7 +197,11 @@ function presses(ctx: IRoundCtx): void {
           handoff.row.spellId!,
           caster,
           tsOf(handoff.row),
-          { pressed: true, onUnitId: handoff.unit.id },
+          {
+            pressed: true,
+            onUnitId: handoff.unit.id,
+            onUnitAuras: handoff.unit.auraEvents,
+          },
         );
         if (nextS === undefined) continue;
         found = { window: r, windowS, next: handoff.row, nextS };

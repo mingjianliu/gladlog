@@ -39,6 +39,7 @@ import {
 import { CORPUS_DURATION_PATCHES } from "@gladlog/analysis/src/data/spellEffectOverrides";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import { castParamAt } from "@gladlog/analysis/src/utils/castParam";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
@@ -218,7 +219,10 @@ function perAppRuns(
           (r) => Math.abs((r.timestamp as number) - t) < 1000,
         );
       if (cut) continue;
-      const atApp = buffFullDurationForCaster(spellId, src, o.t);
+      // on the unit the copy is on: a per-hit / per-crit talent reads its
+      // rows there (codex 85-tk-L8-T290-1 #7)
+      const onUnit = { onUnitId: unit.id, onUnitAuras: unit.auraEvents };
+      const atApp = buffFullDurationForCaster(spellId, src, o.t, onUnit);
       const flat = buffFullDurationForCaster(spellId, src);
       if (atApp === undefined || flat === undefined) continue;
       const holder = `${Math.max(0, ...Object.values(classSetPiecesOf(src)))} pieces`;
@@ -226,6 +230,7 @@ function perAppRuns(
         spellId,
         { ...src, info: { ...src.info, equipment: [] } },
         o.t,
+        onUnit,
       );
       const obs = (t - o.t) / 1000;
       const diff = obs - atApp;
@@ -238,8 +243,12 @@ function perAppRuns(
       // pet, while talents and gear are its owner's (codex
       // 85-tk-EVAL-T204-1 #1: 23 Felstorm runs of the 605 read as procs)
       const pressUnit = legacy.units[srcId] ?? src;
+      // …or by a cast the parameter table reads the length from (Primal
+      // Wrath's Rip: the cast-effect table has no row for it; codex
+      // 85-tk-L8-T290-1 #6)
       if (
-        !sourcePressedAuraNear(pressUnit.spellCastEvents ?? [], spellId, o.t)
+        !sourcePressedAuraNear(pressUnit.spellCastEvents ?? [], spellId, o.t) &&
+        castParamAt(pressUnit, spellId, o.t) === null
       ) {
         perAppBump(
           spellId,

@@ -376,6 +376,7 @@ import {
   PRESS_OUTCOME_AURAS,
   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
+  TOOLTIP_PER_HIT_DURATIONS,
 } from "./talentDurationTooltips";
 import { TALENT_MITIGATION_MODIFIERS } from "./talentMitigationModifiers";
 import { TALENT_REPLACES } from "./talentReplaces";
@@ -746,6 +747,17 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
               ...(e.otherTriggerIds ?? []),
             ])
           : [],
+      ),
+    ],
+  ),
+  t(
+    "TOOLTIP_PER_HIT_DURATIONS",
+    "data/talentDurationTooltips.ts",
+    "mixed",
+    () => [
+      ...Object.keys(TOOLTIP_PER_HIT_DURATIONS),
+      ...Object.values(TOOLTIP_PER_HIT_DURATIONS).flatMap((rows) =>
+        rows.flatMap((p) => [p.talentSpellId, ...p.hitSpellIds]),
       ),
     ],
   ),

@@ -788,7 +788,11 @@ export function pressEffectCutShort(
       c.row.spellId!,
       caster,
       c.row.logLine.timestamp,
-      { pressed: true, onUnitId: c.unit.id },
+      {
+        pressed: true,
+        onUnitId: c.unit.id,
+        onUnitAuras: c.unit.auraEvents,
+      },
     );
     return len === undefined
       ? c.row
@@ -1357,6 +1361,7 @@ export function pressDuration(
       {
         pressed: true,
         onUnitId: unit.id,
+        onUnitAuras: unit.auraEvents,
         paramAtMs: Math.max(row.logLine.timestamp, landAt),
       },
     );
@@ -1427,7 +1432,11 @@ export function pressDuration(
           f.spellId,
           f.source,
           (f.applied ?? row).logLine.timestamp,
-          { pressed: true, onUnitId: unit.id },
+          {
+            pressed: true,
+            onUnitId: unit.id,
+            onUnitAuras: unit.auraEvents,
+          },
         ) ?? 0;
       if (!f.applied) {
         len += plain;

@@ -85,6 +85,27 @@ describe("buffFullDurationForCaster(…, atMs) — formula base + talent layer",
     expect(buffFullDurationForCaster("1079", cp3, T)).toBeCloseTo(12.8);
   });
 
+  it("pipeline T290:原始之怒上的撕扯按 2 × (CP + 1),撕扯自己按 4 × (CP + 1)", () => {
+    const CIRCLE = { id1: 82092, id2: 103152, count: 1 };
+    const feral = (castId: string, cp: number) =>
+      makeUnit("f", {
+        spec: CombatUnitSpec.Druid_Feral,
+        info: { talents: [CIRCLE], pvpTalents: [] },
+        spellCastEvents: [cast(castId, T)],
+        advancedActions: [sample(T, cp)],
+      });
+    // 2 × 6 = 12, × 0.8 Circle of Life and Death
+    expect(
+      buffFullDurationForCaster("1079", feral("285381", 5), T + 20),
+    ).toBeCloseTo(9.6);
+    expect(
+      buffFullDurationForCaster("1079", feral("285381", 2), T + 20),
+    ).toBeCloseTo(4.8);
+    expect(
+      buffFullDurationForCaster("1079", feral("1079", 5), T + 20),
+    ).toBeCloseTo(19.2);
+  });
+
   it("Rupture 7 CP = 32; Envenom 7 CP = 7", () => {
     const rogue = makeUnit("r1", {
       spec: CombatUnitSpec.Rogue_Subtlety,
