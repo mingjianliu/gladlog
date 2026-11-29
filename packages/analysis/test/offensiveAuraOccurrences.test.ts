@@ -11,6 +11,7 @@ import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { effectiveCooldownSeconds } from "../src/data/spellEffectData";
 import {
   appliedRestatesRun,
+  buildAuraIntervals,
   officialDurationS,
 } from "../src/utils/auraIntervals";
 import {
@@ -1381,7 +1382,13 @@ describe("T193 × T308 (codex 80-WSL-BW57-7 #2): a run re-stated past its length
   it("T341 (codex 85-tk-L2-T341-1 #1, 776c428b r6 shape): the second of slack sits on the cap, not on the tick-carried end; the ticks are read to the holder's death", () => {
     // one life: applied 10 s, ticking past its cap to 21.2 s, the holder
     // dead at 20.5 s
-    const late = [12, 14, 16, 18, 20, 21.2].map((t, i) => tick(t, 10 + i));
+    // the builder reads a row's top-level timestamp (codex
+    // 85-tk-L2-T341-1b #8: without it the run never carried past its cap
+    // and the test passed on the broken revision)
+    const late = [12, 14, 16, 18, 20, 21.2].map((t, i) => ({
+      ...tick(t, 10 + i),
+      timestamp: s(t),
+    }));
     const caster = makeUnit("d", {
       name: "Feral",
       spec: CombatUnitSpec.Druid_Feral,
@@ -1399,6 +1406,12 @@ describe("T193 × T308 (codex 80-WSL-BW57-7 #2): a run re-stated past its length
     };
     const ask = (sec: number) =>
       hasOffensiveSpellActive(dying, s(sec), new Set(["d"]), undefined, combat);
+    // the builder carries the run on its ticks (to 21.2 s) — the shape
+    expect(
+      buildAuraIntervals(dying, combat as never).find(
+        (iv) => iv.spellId === BLEED,
+      )?.toS,
+    ).toBeGreaterThan(20);
     // the 20 s tick, past the cap, is evidence; the 21.2 s one is past the
     // death — no second of slack on top of it
     expect(ask(19.5)).toBe(true);
