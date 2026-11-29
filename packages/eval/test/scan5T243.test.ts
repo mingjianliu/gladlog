@@ -494,6 +494,17 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
     expect(scanClause("not enough damage", 57_200)).toEqual([]);
   });
 
+  it("a hit after the holder's own action does not change what ended it (T113 overBeforeHit)", () => {
+    // the Cheap Shot at 57.3 s, a swing at 57.4 s inside the 1.5 s length
+    expect(scanClause("not enough damage", 57_400)).toEqual(["missing"]);
+    expect(
+      scanClause(
+        "Vanish (0:56) ended by the target's own action 1.3 s in",
+        57_400,
+      ),
+    ).toEqual([]);
+  });
+
   it("reads the cause, not a fact clause after it (5bd3f471 r5 2:24)", () => {
     const tail = " | target in your team's Cyclone 0:57–0:59";
     expect(

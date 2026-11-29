@@ -261,6 +261,7 @@ import {
   KILL_ATTEMPT_OWN_CONTROL_LEAD,
   KILL_ATTEMPTS_ALREADY_UP_LEGEND,
   KILL_ATTEMPTS_OWN_CONTROL_LEGEND,
+  KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND,
   killAttemptAlreadyUpFact,
   killAttemptBracketMeetsControl,
   killAttemptOwnControlClause,
@@ -5740,6 +5741,35 @@ export function checkKillAttemptOwnControlClause(lines: string[]): string[] {
   return failures;
 }
 
+/**
+ * Pipeline T325: the KILL ATTEMPTS legend explains `<Spell> (m:ss) ended by
+ * the target's own action N.N s in` (`KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND`)
+ * exactly when a line's `FAILED:` cause carries those words — a KILL line, or
+ * an attempt whose clause is not printed, gives no sentence. Its count at
+ * the commit: 605 3519/3519 and 1215 2955/2955 contexts hold it both ways.
+ */
+export function checkKillAttemptStealthSelfEndedLegend(
+  lines: string[],
+): string[] {
+  const carried = lines.some(
+    (l) =>
+      KILL_ATTEMPT_SPAN_LINE.test(l) &&
+      / \| FAILED: [^|]*/.exec(l)?.[0].includes(STEALTH_SELF_ENDED_WORDS),
+  );
+  const legend = lines.some((l) =>
+    l.includes(KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND),
+  );
+  if (carried && !legend)
+    return [
+      `KILL ATTEMPTS 有行的 FAILED 带 \`${STEALTH_SELF_ENDED_WORDS}\`,图例里没有解释它的那一句`,
+    ];
+  if (!carried && legend)
+    return [
+      `KILL ATTEMPTS 的图例解释了 \`${STEALTH_SELF_ENDED_WORDS}\`,却没有一行的 FAILED 带它`,
+    ];
+  return [];
+}
+
 /** The label an own-press `[ENEMY DEF]` line may open its parenthesis with
  * when its ability is neither an effect save nor a pressed self defensive:
  * a wall's `(N%…`, an immunity's `(immune…`, an area save's `(area)`. */
@@ -9118,6 +9148,7 @@ export function checkMatch(
   hardFailures.push(...checkKillAttemptBracketEnd(lines));
   hardFailures.push(...checkKillAttemptAlreadyUpStated(lines));
   hardFailures.push(...checkKillAttemptOwnControlClause(lines));
+  hardFailures.push(...checkKillAttemptStealthSelfEndedLegend(lines));
   hardFailures.push(...checkNoWindowAcrossSpiritOfRedemption(lines));
   hardFailures.push(...checkNoWindowAcrossOwnWall(lines));
   hardFailures.push(...checkNoWindowAcrossOwnSave(lines));

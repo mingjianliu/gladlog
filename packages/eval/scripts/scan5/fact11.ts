@@ -179,7 +179,10 @@ import {
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { auraStandsForPressAt } from "@gladlog/analysis/src/utils/auraActivationEra";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
-import { allyOverlapSpan } from "@gladlog/analysis/src/utils/burstLedger";
+import {
+  allyOverlapSpan,
+  KILL_CREDIT_SLACK_S,
+} from "@gladlog/analysis/src/utils/burstLedger";
 import {
   CHANNEL_AURA_TAIL,
   isButtonPress,
@@ -1864,6 +1867,34 @@ const SWINGS = new Set([
   "RANGE_MISSED",
 ]);
 
+/** The REMOVED that closes the application `a` among `auras`, the
+ * producer's pairing (`buildAuraIntervals`: by spell and source): the first
+ * logged after it, not past that source's next application of the spell
+ * (pipeline T325, 45e12c2b r1 2:05: a Vanish with no REMOVED read the next
+ * Vanish's, 36 s later). */
+function ownRemovedOf(auras: any[], a: any): any {
+  const id = String(a.spellId);
+  const same = (r: any): boolean =>
+    String(r.spellId) === id &&
+    (a.srcUnitId === undefined || r.srcUnitId === a.srcUnitId);
+  const after = (r: any): boolean =>
+    tsOf(r) > tsOf(a) ||
+    (tsOf(r) === tsOf(a) &&
+      r.logLine?.lineIndex !== undefined &&
+      a.logLine?.lineIndex !== undefined &&
+      r.logLine.lineIndex > a.logLine.lineIndex);
+  const nextApplied = auras.find(
+    (r) => r !== a && ev(r) === APPLIED && same(r) && after(r),
+  );
+  return auras.find(
+    (r) =>
+      ev(r) === REMOVED &&
+      same(r) &&
+      after(r) &&
+      (!nextApplied || tsOf(r) <= tsOf(nextApplied)),
+  );
+}
+
 /** GH #195 (user ruling 2026-11-07): the first aimed hit on `unit` in
  * (`appliedMs` + 1 s, `untilMs`) — a swing or ranged auto-attack, hit or
  * missed but not IMMUNE, or a spell hit / miss whose source pressed a
@@ -1993,21 +2024,9 @@ function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
       const id = String(a.spellId);
       // GH #195: one an aimed hit ended past its first second did not hold
       if (STEALTH_IMMUNE_AURAS[id]) {
-        // this application's own REMOVED: one logged after the holder's next
-        // application of it closes that one (pipeline T325, 45e12c2b r1
-        // 2:05: a Vanish with no REMOVED read its window up to the next
-        // Vanish's 36 s later, and any hit in between "ended" it)
-        const nextApplied = auras.find(
-          (r) =>
-            ev(r) === APPLIED && String(r.spellId) === id && tsOf(r) > tsOf(a),
-        );
-        const removed = auras.find(
-          (r) =>
-            ev(r) === REMOVED &&
-            String(r.spellId) === id &&
-            tsOf(r) > tsOf(a) &&
-            (!nextApplied || tsOf(r) <= tsOf(nextApplied)),
-        );
+        // this application's own REMOVED (`ownRemovedOf`): any hit before
+        // a later application's "ended" it otherwise
+        const removed = ownRemovedOf(auras, a);
         const endMs = removed
           ? tsOf(removed)
           : tsOf(a) + (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
@@ -2032,16 +2051,8 @@ function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
       )
         return false;
       const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
-      if (
-        auras.some(
-          (r) =>
-            ev(r) === REMOVED &&
-            String(r.spellId) === id &&
-            tsOf(r) >= tsOf(a) &&
-            tsOf(r) <= tsOf(a) + lenMs,
-        )
-      )
-        return false;
+      const removed = ownRemovedOf(auras, a);
+      if (removed && tsOf(removed) <= tsOf(a) + lenMs) return false;
       const first = holderFirstOwnActionAfterMs(
         target,
         tsOf(a),
@@ -2072,16 +2083,37 @@ const SELF_ENDED_CLAUSE = new RegExp(
  * `<Spell> (m:ss) ended by the target's own action N.N s in` against the
  * log. Each stealth-kind immunity (Mass Invisibility / Phase Shift, and
  * `ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`) applied on the target inside the
- * bracket + 5 s with no REMOVED inside its official length, no aimed hit
- * past its first second (GH #195: that one did not hold, and is not named
- * so) and the target's own action before that length ran out
- * (`untargetableEndS`, the producer's reading) is the clause
+ * bracket + 5 s with no REMOVED inside its official length, the target's
+ * own action before that length ran out (`untargetableEndS`, the
+ * producer's reading) and no aimed hit past its first second at or before
+ * that action (GH #195: that one did not hold, and is not named so; a hit
+ * after it, `overBeforeHit`, does not change what ended it) is the clause
  * `stealthSelfEndedClause` writes for it. Kind `wrong`: a printed clause no
  * such application gives; `missing`: such an application the line does not
- * name, where the rendered bracket places it inside the producer's window.
+ * name, inside the producer's window — its attempt's own milliseconds
+ * (`extractKillAttempts`, for the bounds only), or where no single attempt
+ * has that bracket, wherever the rendered bracket places it.
  */
 function stealthSelfEndedClause(ctx: IRoundCtx): void {
   const roundEnd = roundEndMs(ctx.legacy);
+  // the producer's own attempt, for its bounds only (`ownShieldNotPopped`'s
+  // reading): the one whose floored bracket the line prints, when only one
+  // does
+  let attempts: ReturnType<typeof extractKillAttempts> | undefined;
+  const attemptOf = (targetName: string, a: number, b: number) => {
+    attempts ??= extractKillAttempts(
+      ctx.players.filter((u: any) => u.reaction === ctx.owner.reaction),
+      ctx.players.filter((u: any) => u.reaction !== ctx.owner.reaction),
+      ctx.legacy,
+    );
+    const hits = attempts.filter(
+      (x) =>
+        x.targetName === targetName &&
+        Math.floor(x.fromSeconds) === a &&
+        Math.floor(x.toSeconds) === b,
+    );
+    return hits.length === 1 ? hits[0] : undefined;
+  };
   for (const l of ctx.lines) {
     const m = KILL_ATTEMPT_LINE.exec(l);
     const cause = KILL_ATTEMPT_CAUSE.exec(l);
@@ -2090,14 +2122,27 @@ function stealthSelfEndedClause(ctx: IRoundCtx): void {
     if (!target) continue;
     // The bracket is printed on the floored grid: the attempt began inside
     // its first printed second and ended inside its last, and an immunity
-    // counts to 5 s after that end. An application in the first second, or
-    // in the last second of the 5 s, may lie on either side of the
-    // producer's window: either reading of it holds (`sure` false) — 605
-    // f966f2d1 r1 [2:19–2:24], Mass Invisibility at 2:29.036.
+    // counts to 5 s after that end. The producer's window is its attempt's
+    // own milliseconds, [from, to + 5 s] capped at the round's end
+    // (`inCredit`): an application in the first printed second, or in the
+    // last second of the 5 s, lies on either side of it — 605 f966f2d1 r1
+    // [2:19–2:24], Mass Invisibility at 2:29.036, 36 ms past it. With no
+    // single attempt of that bracket to read, either reading of such an
+    // application holds (`sure` false).
     const fromMs = ctx.start + secOf(m[1]!) * 1000;
     const toMs = ctx.start + (secOf(m[2]!) + 1) * 1000 + 5000;
-    const sureFromMs = fromMs + 1000;
-    const sureToMs = toMs - 1000;
+    let attempt: ReturnType<typeof attemptOf> | null = null;
+    const sure = (ms: number): boolean => {
+      if (ms >= fromMs + 1000 && ms < toMs - 1000) return true;
+      attempt ??= attemptOf(m[3]!, secOf(m[1]!), secOf(m[2]!));
+      if (!attempt) return false;
+      const lo = ctx.start + attempt.fromSeconds * 1000;
+      const hi = Math.min(
+        ctx.start + (attempt.toSeconds + KILL_CREDIT_SLACK_S) * 1000,
+        roundEnd,
+      );
+      return ms >= lo && ms <= hi;
+    };
     const auras = ((target.auraEvents ?? []) as any[]).filter(
       (a) => a.destUnitId === target.id,
     );
@@ -2114,17 +2159,8 @@ function stealthSelfEndedClause(ctx: IRoundCtx): void {
         continue;
       const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
       const capMs = Math.min(tsOf(a) + lenMs, roundEnd);
-      if (
-        auras.some(
-          (r) =>
-            ev(r) === REMOVED &&
-            String(r.spellId) === id &&
-            tsOf(r) >= tsOf(a) &&
-            tsOf(r) <= tsOf(a) + lenMs,
-        )
-      )
-        continue;
-      if (aimedHitAfterMs(ctx, target, tsOf(a), capMs) !== undefined) continue;
+      const removed = ownRemovedOf(auras, a);
+      if (removed && tsOf(removed) <= tsOf(a) + lenMs) continue;
       const fromS = (tsOf(a) - ctx.start) / 1000;
       const endS = untargetableEndS(
         target,
@@ -2138,11 +2174,18 @@ function stealthSelfEndedClause(ctx: IRoundCtx): void {
         ctx.start,
         ctx.units as any,
       );
-      if (ctx.start + endS * 1000 >= capMs) continue;
+      const actMs = Math.round(ctx.start + endS * 1000);
+      if (actMs >= capMs) continue;
+      // GH #195: an aimed hit past its first second, at or before that
+      // action, ended it (`endedByHit`) and it is not named so; one after
+      // the action came when it was already over (`overBeforeHit`, pipeline
+      // T113) and the action is what ended it
+      if (aimedHitAfterMs(ctx, target, tsOf(a), actMs + 1) !== undefined)
+        continue;
       expected.push({
         text: stealthSelfEndedText(nameOf(id, a.spellName ?? ""), fromS, endS),
         ms: tsOf(a),
-        sure: tsOf(a) >= sureFromMs && tsOf(a) < sureToMs,
+        sure: sure(tsOf(a)),
       });
     }
     const printed = [...cause[2]!.matchAll(SELF_ENDED_CLAUSE)].map((x) => x[0]);

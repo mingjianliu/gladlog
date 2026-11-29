@@ -1,10 +1,14 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { KILL_ATTEMPTS_OWN_CONTROL_LEGEND } from "@gladlog/analysis/src/utils/killAttempts";
+import {
+  KILL_ATTEMPTS_OWN_CONTROL_LEGEND,
+  KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND,
+} from "@gladlog/analysis/src/utils/killAttempts";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   checkEnemyDefRefConsistency,
   checkKillAttemptOwnControlClause,
+  checkKillAttemptStealthSelfEndedLegend,
 } from "../src/quality/promptQualityCheck";
 
 // I10 (user ruling 2026-10-11, option b): a KILL ATTEMPTS line whose bracket
@@ -153,5 +157,33 @@ describe("the clause after FAILED does not hide the cause from the [ENEMY DEF] g
         checkEnemyDefRefConsistency([...ROSTER, LEGEND, popped(tail)]),
       ).toHaveLength(1);
     }
+  });
+});
+
+// Pipeline T325: the stealth clause's legend sentence is there exactly when a
+// line's FAILED cause carries the clause.
+describe("checkKillAttemptStealthSelfEndedLegend", () => {
+  const CLAUSE_T325 =
+    "FAILED: Vanish (0:41) ended by the target's own action 1.3 s in";
+  const LEGEND_T325 = `  \`FAILED: X\` names … ${KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND} It is …`;
+  const line = attempt("0:40–0:45", "4(DPriest)", CLAUSE_T325);
+  it("passes with both, and with neither", () => {
+    expect(checkKillAttemptStealthSelfEndedLegend([LEGEND_T325, line])).toEqual(
+      [],
+    );
+    expect(
+      checkKillAttemptStealthSelfEndedLegend([
+        attempt("0:40–0:45", "4(DPriest)", "FAILED: not enough damage"),
+      ]),
+    ).toEqual([]);
+  });
+  it("fails a clause with no sentence, and a sentence with no clause", () => {
+    expect(checkKillAttemptStealthSelfEndedLegend([line])).toHaveLength(1);
+    expect(
+      checkKillAttemptStealthSelfEndedLegend([
+        LEGEND_T325,
+        attempt("0:40–0:45", "4(DPriest)", "FAILED: not enough damage"),
+      ]),
+    ).toHaveLength(1);
   });
 });

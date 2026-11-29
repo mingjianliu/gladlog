@@ -3691,6 +3691,26 @@ const INDEX_B: PredicateRow[] = [
     symbol: "checkKillAttemptOwnControlClause",
     mod: promptQualityCheck,
   },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "stealthSelfEndedClause",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "STEALTH_SELF_ENDED_WORDS",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND",
+    mod: killAttempts,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkKillAttemptStealthSelfEndedLegend",
+    mod: promptQualityCheck,
+  },
   // F17: no kill window / bracket across Spirit of Redemption form
   {
     file: `${A}/utils/combatStates.ts`,
