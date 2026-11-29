@@ -9275,31 +9275,40 @@ T254 (user ruling R107) — silences with a cooldown of their own (Shadow Priest
 Silence, Strangulate, ...) are controls in the kit: [YOU] [CC] +523 | +232 and
 [TEAM] [CC] +988 | +464 press lines, each with its [STATE] tick; the old
 [YOU] [PRESS] / [PRESS] lines of those silences go; [CC NOT LANDED] silence rows
-(-93 | -39) move onto the press line as `[IMMUNE — ...]`; [CC ON TEAM] /
+move onto the press line as `[IMMUNE — ...]` (48 | 15) or `[MISSED on ... —
+...]` (14 | 6), and the legend line goes with them (31 | 18); [CC ON TEAM] /
 [SILENCE] gain `pressed during it: Silence ×N`; their [RES] entries follow the
 cooldown. Lane measurement: ledger rows Silence 0 -> 143 | 79, Strangulate 0 ->
 256 | 125; crisis points unchanged (7,948 | 6,513). The inventory rise
 controlNoPlayerEffect / undetermined 14,357 -> 14,368 | 11,756 -> 11,759 is the
 new silence controls entering that inventory.
 T337 — a Havoc demon form runs its presses and Eye Beams, and Shattered
-Destiny's Fury lengthens it (0.1 s per 12 Fury; a holder's form end is a floor,
-`(≥Ns left)`): [OFFENSIVE WINDOW] 14 | 21-24 and [ENEMY CD] (`Metamorphosis
+Destiny's Fury lengthens it (0.1 s per 12 Fury; a holder's loadout duration,
+printed without an application time, is a floor): [OFFENSIVE WINDOW] 14 | 21-24
+and [ENEMY CD] (`Metamorphosis
 (source unknown)` fragments gone, `[friendly offensive CD active]` where a form
 now runs) lines, plus the Metamorphosis [RES] entries. Lane measurement:
 holders' closed forms within 0.5 s of the logged end 656 / 725 | 485 / 541.
 scan5 resEnemyLeftPastLogEnd never removed / removed after the log end 45 -> 0
-| 133 -> 0 and ledgerWallSchool 16 -> 0 | 8 -> 0; the inventory row
-resEnemyLeftPastLogEnd / outran its length 226 -> 235 is the floor reading.
+| 133 -> 0 and ledgerWallSchool 16 -> 0 | 8 -> 0. The inventory row
+resEnemyLeftPastLogEnd / outran its length 226 -> 235 (605; out of the total:
+an aura still up at the slice's end past its own length, where the line's end
+is the least the log shows) is not split by ticket here: the scan JSONs stay on
+wsl2, and T337's own cover check had no rise in it.
 T350 (GH #223, ruling R50) — a kill-window hold of an Anti-Magic Shell press ends
-at the shield's own REMOVED: [KILL WINDOW] lines 23 -> 20 | 0 -> 3 changed;
-scan5/t350 kwAbsorbShieldHeldPastRemoved 8 / 221 -> 0 | 2 / 63 -> 0.
-T336 — a Guardian Spirit Divine Hymn puts on the priest is no press: one 605
-round's [YOU] [CD] / [ENEMY DEF] Guardian Spirit lines become `(no press)` /
-`[no press logged]`, its [BUFF FADED] line goes and its [VULNERABLE] window
-moves (1:59–2:04 -> 1:06–1:34); cdResidual Guardian Spirit 3 -> 0 (605).
+at the shield's own REMOVED: 605 [KILL WINDOW] lines 23 old -> 20 new (none on
+1215); scan5/t350 kwAbsorbShieldHeldPastRemoved 8 / 221 -> 0 | 2 / 63 -> 0.
+T336 — a Guardian Spirit Divine Hymn puts on the priest is no press, in three
+605 rounds: e7444643 (the owner's [YOU] [CD] Guardian Spirit at 1:34 becomes
+[YOU] [PROC] `(no press)` and its [BUFF FADED] line at 1:36 goes), b81efd46
+([ENEMY DEF] `[no press logged]` at 1:01, and the [VULNERABLE] window moves
+1:59–2:04 -> 1:06–1:34), a431153b ([ENEMY DEF] at 1:38); cdResidual Guardian
+Spirit 3 -> 0 (605).
 T317 — a Stasis replay is read off the storing aura's doses and the cast's
-cost: [PRESS] lines +40 / -26 on 1215 (Dream Breath, Verdant Embrace, Echo,
-Cauterizing Flame); listGapPress offList ally / enemy 8 / 6 -> 0 and
+cost: Evoker [PRESS] lines +40 / -29 on 1215 (Dream Breath +40 / -26; three
+Cauterizing Flame lines at 0:27 in 1a3e867a, one per owner view, go); one
+1215 [KILL WINDOW] window (d9ed7bd2 r1, 1:13–1:17 on the Preservation Evoker,
+three owner views) is new; listGapPress offList ally / enemy 8 / 6 -> 0 and
 offListPressLine noPress 3 -> 0 (1215); the inventory rise pressLastsCutShort
 456 -> 459 (1215) is one new Dream Breath [PRESS] line in three owner views,
 joining its siblings' class.
