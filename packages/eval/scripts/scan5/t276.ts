@@ -18,6 +18,12 @@
  *    before it is itself placed at its latest: the model's "not back" then
  *    rests on a placement, not on a row). Checked = the hidden presses
  *    judged. Once per round (`firstOwnerOfRound`).
+ *  - `chargelessBatchHasCharge`: the other direction — every batch row the
+ *    producer refused a press for (`chargelessBatchAuraMs`, its own
+ *    selection) of every ledger entry: with the presses before it the
+ *    ledger's model HAS a charge (`cdAvailableAt` or `cdMaybeAvailableAt`) —
+ *    the refusal read a cooldown the ledger does not. Checked = the rows
+ *    refused.
  */
 import {
   cdAvailableAt,
@@ -26,11 +32,17 @@ import {
   extractMajorCooldowns,
   type IMajorCooldownInfo,
 } from "@gladlog/analysis/src/utils/cooldowns";
-import { hiddenPressMs } from "@gladlog/analysis/src/utils/hiddenPress";
+import {
+  chargelessBatchAuraMs,
+  hiddenPressMs,
+} from "@gladlog/analysis/src/utils/hiddenPress";
 
 import { type IRoundCtx } from "./ctx";
 
-export const CHECKS = ["hiddenPressBeforeBack"] as const;
+export const CHECKS = [
+  "hiddenPressBeforeBack",
+  "chargelessBatchHasCharge",
+] as const;
 
 /** the entry with only the presses before `t` */
 function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
@@ -53,6 +65,21 @@ export function run(ctx: IRoundCtx): void {
     }
     for (const cd of entries) {
       if (cd.isProcOnly) continue;
+      for (const ms of chargelessBatchAuraMs(u, cd.spellId, ctx.start)) {
+        const t = (ms - ctx.start) / 1000;
+        ctx.bump("chargelessBatchHasCharge");
+        const prior = before(cd, t);
+        const sure = cdAvailableAt(prior, t);
+        if (!sure && !cdMaybeAvailableAt(prior, t)) continue;
+        const last = prior.casts[prior.casts.length - 1];
+        ctx.violate(
+          "chargelessBatchHasCharge",
+          sure ? "ready" : "maybeReady",
+          ms,
+          `${ctx.roundKey}|${u.id}|${cd.spellId}|${Math.floor(t)}`,
+          `${u.name} ${u.spec} ${cd.spellName} ${cd.spellId} batch row at ${t.toFixed(2)}s refused: ${last ? (t - last.timeSeconds).toFixed(1) + "s after the press before" : "no press before"}, model ${cd.cooldownSeconds}s x${cd.charges ?? 1}, earliest ${cd.earliestCooldownSeconds ?? "-"}, last override ${last?.cooldownSecondsOverride ?? "-"}`,
+        );
+      }
       if (!cd.casts.some((c) => c.timedAtLatest)) continue;
       const hidden = hiddenPressMs(u, cd.spellId, ctx.start).map(
         (ms) => (ms - ctx.start) / 1000,
