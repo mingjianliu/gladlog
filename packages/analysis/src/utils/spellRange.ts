@@ -24,8 +24,10 @@
  */
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
+import { castsOfEffectAura } from "../data/castEffectAuras";
 import closeInRaw from "../data/ccCloseInGenerated.json";
 import raw from "../data/spellReachGenerated.json";
+import { aimedAtEnemyUnit } from "../data/spellTargeting";
 import { CC_MAX_CAST_RANGE_YARDS } from "./positionSampling";
 import { specPassiveOwned } from "./talentModifiers";
 import { talentModifierOwnershipOf } from "./talentOwnership";
@@ -282,21 +284,100 @@ const CLOSE_IN = (
 /** How close an enemy has to be for this CC of theirs to be a threat around
  * a moment: its reach (`ccThreatReachYards`) plus how far such casters close
  * in (measured per spell, else the reach split).
- * The generic CC_MAX_CAST_RANGE_YARDS when the reach is unknown. */
+ *
+ * A landed control is often logged under an effect aura with no reach row of
+ * its own (Shockwave's stun 132168, Freezing Trap 3355, Wake of Ashes' stun
+ * 255941): the threat's reach is then the press's — the casts whose effect
+ * the aura is (`castsOfEffectAura`), the widest of those with a reach (the
+ * over-listing direction: Terror of the Skies 372245 by Deep Breath 357210,
+ * not by a breath with no row). A press not aimed at an enemy unit that is
+ * placed at a range and has an area there (`aimedAtEnemyUnit` false, a
+ * range and a radius) reaches the range plus the radius: Ring of Frost
+ * 30 + 8, Binding Shot 30 + 5. Pipeline T311, codex 85-tk-L3-T305-1c #1
+ * (dc14b796 r1 0:08: a warrior 37.75 yd from the healer listed with a 10 yd
+ * Shockwave, 23 with the close-in allowance) and 85-tk-L8-T311-1 #1
+ * (227fb570 r1 2:22 Ring of Frost at 35.50 yd, 1f7baf49 r1 6:05 Binding
+ * Shot at 34.72 yd). The 11 control auras this resolves are pinned in
+ * test/spellRange.test.ts.
+ *
+ * An aura with a reach row of its own keeps it, also where that row is the
+ * effect's radius around a thing the press put elsewhere (Capacitor Totem's
+ * stun 118905: 8 yd around a totem placed up to 40 yd away — codex
+ * 85-tk-L8-T311-1 #2, recorded, waiting on a ruling: it widens the list).
+ *
+ * The generic CC_MAX_CAST_RANGE_YARDS when neither the id nor a press of it
+ * has a reach. */
 export function ccThreatRadiusYards(
   caster: Caster | null | undefined,
   spellId: string | undefined,
 ): number {
-  const reach = spellId ? ccThreatReachYards(caster, spellId) : null;
-  if (reach === null) return CC_MAX_CAST_RANGE_YARDS;
-  const measured = spellId ? CLOSE_IN[spellId]?.p85 : undefined;
-  return (
-    reach +
+  if (!spellId) return CC_MAX_CAST_RANGE_YARDS;
+  const own = ownThreatRadiusYards(caster, spellId, false);
+  if (own !== null) return own;
+  const byPress = castsOfEffectAura(spellId)
+    .map((press) => ownThreatRadiusYards(caster, press, true))
+    .filter((r): r is number => r !== null);
+  return byPress.length > 0 ? Math.max(...byPress) : CC_MAX_CAST_RANGE_YARDS;
+}
+
+/** A press's reach for `ccThreatRadiusYards`: `ccThreatReachYards`, and
+ * - for a placed area (not aimed at an enemy unit, a range and a radius, no
+ *   ruled reach) the range plus the radius;
+ * - null for a press that is neither aimed at one enemy unit nor has an
+ *   area of its own — a charge along a path, whose range is not how far the
+ *   control lands: Bull Rush 255654 "charges forward for 1 s" with a 6 yd
+ *   range and stunned a healer 23.38 yd from the press (482fcaab r5 1:39,
+ *   codex 85-tk-L8-T311-1b #1); Overrun 202246 the same shape. Their
+ *   auras keep the generic bound. */
+function pressThreatReachYards(
+  caster: Caster | null | undefined,
+  spellId: string,
+): number | null {
+  const reach = ccThreatReachYards(caster, spellId);
+  const e = SPELLS[spellId];
+  if (
+    reach === null ||
+    !e ||
+    CC_THREAT_REACH_RULED_YD[spellId] !== undefined ||
+    aimedAtEnemyUnit(spellId) !== false
+  )
+    return reach;
+  const area = e.radiusYards > 0 && e.radiusYards < PLACEHOLDER_RANGE_YD;
+  if (!area) return null;
+  return e.rangeYards > 0 && e.rangeYards < PLACEHOLDER_RANGE_YD
+    ? reach + modified(e.radiusYards, e.radiusMods, caster)
+    : reach;
+}
+
+/** The radius of one id's own reach row, null without one. A talent that
+ * lengthens the reach past the melee split never shrinks the radius:
+ * Shockwave with Rumbling Earth reaches 16 yd, and 16 + the ranged close-in
+ * is 17 where the 10 yd one is 23 (job T311-1: 28-1 r1 0:35, the warrior
+ * 21.06 yd away) — a lengthened reach's radius is no smaller than the
+ * untalented one. A shortened reach keeps its own (Perpetual Paralysis:
+ * 15 yd, codex 85-tk-L8-T311-1 #3). */
+function ownThreatRadiusYards(
+  caster: Caster | null | undefined,
+  spellId: string,
+  asPress: boolean,
+): number | null {
+  const reachOf = (c: Caster | null | undefined) =>
+    asPress
+      ? pressThreatReachYards(c, spellId)
+      : ccThreatReachYards(c, spellId);
+  const reach = reachOf(caster);
+  if (reach === null) return null;
+  const measured = CLOSE_IN[spellId]?.p85;
+  const radiusOf = (r: number) =>
+    r +
     (measured ??
-      (reach <= CC_MELEE_REACH_MAX_YD
+      (r <= CC_MELEE_REACH_MAX_YD
         ? CC_CLOSE_IN_MELEE_YD
-        : CC_CLOSE_IN_RANGED_YD))
-  );
+        : CC_CLOSE_IN_RANGED_YD));
+  const base = reachOf(null);
+  return base !== null && reach > base
+    ? Math.max(radiusOf(reach), radiusOf(base))
+    : radiusOf(reach);
 }
 
 /** Is the spell centred on its caster — no cast range, only a radius (Ebon
