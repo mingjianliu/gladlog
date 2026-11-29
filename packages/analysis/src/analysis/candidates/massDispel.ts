@@ -190,6 +190,8 @@ function allStrategicsSpent(
   holders: IStrategicHolder[],
   fromS: number,
   toS: number,
+  /** ask the shared cooldown model too (`downThrough`) */
+  withModel = true,
 ): boolean {
   return holders.every((h) => {
     const cd = h.cooldownSeconds ?? STRATEGIC_CD_S[h.spellId]!;
@@ -205,7 +207,7 @@ function allStrategicsSpent(
     if (chargesAvailableAt(before, cd, h.charges ?? 1, toS) !== 0) return false;
     // …and the shared cooldown model agrees: it can only take a "spent" away
     // (GH #159 family 2, pipeline T365; codex 85-tk-L10-T365-1d)
-    return h.downThrough?.(fromS, toS) !== false;
+    return !withModel || h.downThrough?.(fromS, toS) !== false;
   });
 }
 
@@ -260,7 +262,10 @@ export function mdCycloneWindowEvents(opts: {
   }
   chains.push(current);
 
-  const out: CandidateEvent[] = [];
+  // windows the shared model vetoes (gates 3 / 4 below) still compete for the
+  // cap and are dropped after it: the model can only take a row away, never
+  // promote one the static gates ranked below it (codex 85-tk-L10-T365-1e #1)
+  const out: Array<CandidateEvent & { modelVeto?: true }> = [];
   for (const chain of chains) {
     if (chain.length < 2) continue;
 
@@ -276,9 +281,9 @@ export function mdCycloneWindowEvents(opts: {
     // Gate 4: MD ready at window start (the owner's own cooldown —
     // Improved Mass Dispel takes 75 s off it since 12.1.5, read from DB2)…
     const mdCooldownS = opts.ownerMdCooldownS ?? MD_COOLDOWN_S;
-    const mdReady =
-      !ownerMdCastSeconds.some((c) => c > fromS - mdCooldownS && c <= fromS) &&
-      opts.probes.mdReadyAt?.(fromS) !== false;
+    const mdReady = !ownerMdCastSeconds.some(
+      (c) => c > fromS - mdCooldownS && c <= fromS,
+    );
     if (!mdReady) continue;
     // …not pressed during the window or the follow-up grace…
     const mdUsedNearby = ownerMdCastSeconds.some(
@@ -300,7 +305,11 @@ export function mdCycloneWindowEvents(opts: {
     if (!chain.some((h) => h.targetName !== owner.name)) continue;
 
     // Gate 3: strategic reserve demonstrably moot.
-    if (!allStrategicsSpent(enemyStrategics, fromS, toS)) continue;
+    if (!allStrategicsSpent(enemyStrategics, fromS, toS, false)) continue;
+    // the shared model's veto on gates 3 and 4 (applied after the cap)
+    const modelVeto =
+      opts.probes.mdReadyAt?.(fromS) === false ||
+      !allStrategicsSpent(enemyStrategics, fromS, toS);
 
     // Gate 2: real pressure inside the window.
     const attempt = opts.probes.enemyAttemptOverlapping(fromS, toS);
@@ -315,6 +324,7 @@ export function mdCycloneWindowEvents(opts: {
 
     const targets = [...new Set(chain.map((h) => h.targetName))];
     out.push({
+      ...(modelVeto ? { modelVeto: true as const } : {}),
       id: `md-cyclone-${tS}`,
       type: "md-cyclone-window",
       t: tS,
@@ -353,5 +363,8 @@ export function mdCycloneWindowEvents(opts: {
     (a, b) =>
       Number(b.facts.cycloneHits) - Number(a.facts.cycloneHits) || a.t - b.t,
   );
-  return out.slice(0, MD_CYCLONE_CAP);
+  return out
+    .slice(0, MD_CYCLONE_CAP)
+    .filter((e) => !e.modelVeto)
+    .map(({ modelVeto: _v, ...e }) => e);
 }

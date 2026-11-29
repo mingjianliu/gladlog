@@ -104,10 +104,10 @@ describe("unitCooldownDownThrough (T365)", () => {
     ).toBe(false);
   });
 
-  it("a press before the round's start proves nothing (codex 85-tk-L10-T365-1c #1)", () => {
-    const u = mage([[ICE_BLOCK, -1]]);
+  it("a press logged before the round's start still spends it (codex 85-tk-L10-T365-1e #2)", () => {
+    const u = mage([[ICE_BLOCK, -0.1]]);
     expect(unitCooldownDownThrough(u, combatOf(u), ICE_BLOCK, 40, 51)).toBe(
-      false,
+      true,
     );
   });
 

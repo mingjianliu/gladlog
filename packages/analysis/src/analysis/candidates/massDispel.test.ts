@@ -265,6 +265,34 @@ describe("the shared cooldown model's answers (GH #159 family 2, pipeline T365)"
     expect(staticReady(() => undefined)).toHaveLength(1);
     expect(staticReady(() => false)).toEqual([]);
   });
+  it("a model-vetoed window is dropped after the cap, never replaced by a lower-ranked one (codex 85-tk-L10-T365-1e #1)", () => {
+    const run = (vetoAt?: number) =>
+      mdCycloneWindowEvents({
+        owner: PRIEST,
+        // a three-landing chain at 40 s, a two-landing one at 100 s
+        cycloneHits: [
+          { atS: 40, targetName: "AllyA" },
+          { atS: 46, targetName: "AllyB" },
+          { atS: 52, targetName: "AllyA" },
+          { atS: 100, targetName: "AllyA" },
+          { atS: 106, targetName: "AllyB" },
+        ],
+        ownerMdCastSeconds: [],
+        enemyStrategics: [],
+        chainGapS: CHAIN_GAP_S,
+        probes: {
+          crisisMomentAt: () => ({ t: 50, unitName: "AllyA", hpPct: 20 }),
+          enemyAttemptOverlapping: noAttempt,
+          ...(vetoAt !== undefined
+            ? { mdReadyAt: (at: number) => at !== vetoAt }
+            : {}),
+        },
+      });
+    expect(run().map((e) => e.id)).toEqual(["md-cyclone-46"]);
+    expect(run(40)).toEqual([]);
+    expect(run(100).map((e) => e.id)).toEqual(["md-cyclone-46"]);
+  });
+
   it("gate 3: the model can take a spent away, never add one; a press before the window is still needed", () => {
     const spent = (down: boolean | undefined): IStrategicHolder => ({
       unitName: "EnemyMage",
