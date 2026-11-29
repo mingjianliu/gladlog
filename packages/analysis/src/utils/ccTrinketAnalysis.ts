@@ -1337,7 +1337,11 @@ export interface ICCInstance {
     | "racial_break"
     | "available_unused"
     | "on_cooldown"
-    | "passive_trinket";
+    | "passive_trinket"
+    /** an unseen Medallion press leaves the trinket's return uncertain at
+     * this instant (`pvpTrinketStateAt`, T368): neither ready nor on
+     * cooldown is claimed */
+    | "uncertain";
   /** Which racial — or, since enemy-def F-E21 / ruling A′15, class ability
    * (Blink, Berserker Shout …) — removed it. Only set when trinketState ===
    * "racial_break". */
@@ -3398,13 +3402,9 @@ export function readyTrinketRacialNameAt(
     trinketTs,
     isHealerSpec(unit.spec),
     atMs,
-    {
-      ms:
-        type === "Relentless" || type === "None"
-          ? []
-          : medallionHiddenPressMs(unit),
-      claim: "ready",
-    },
+    // the observed aura proves the press whatever the equipment reads
+    // (codex T368-1c #3: a stale slot classified None)
+    { ms: medallionHiddenPressMs(unit), claim: "ready" },
   );
   return ready <= atMs ? (ccBreakAbilityName(id) ?? id) : undefined;
 }
@@ -3464,8 +3464,11 @@ export function pvpTrinketRemainingSecondsAt(
   atS: number,
   /** renderGrid: a press counts from the whole second it prints at (a use at
    * 10.8 s prints as 0:10, so from second 10 it is spent) — the PEEL OPTION /
-   * CC BOOKMARK lines, whose gate re-parses the rendered second. */
-  opts: { renderGrid?: boolean } = {},
+   * CC BOOKMARK lines, whose gate re-parses the rendered second.
+   * hiddenClaim: the claim the caller makes from the number, for the unseen
+   * presses (`hiddenTrinketPressRemainingSeconds`): `out` (default) when a
+   * positive number is what it prints, `ready` when 0 is (T368, codex -1c #1). */
+  opts: { renderGrid?: boolean; hiddenClaim?: "out" | "ready" } = {},
 ): number | null {
   if (summary.trinketType === "Relentless" || summary.trinketType === "None")
     return null;
@@ -3481,7 +3484,7 @@ export function pvpTrinketRemainingSecondsAt(
       atS,
       opts.renderGrid === true,
     ),
-    hiddenTrinketPressRemainingSeconds(summary, atS),
+    hiddenTrinketPressRemainingSeconds(summary, atS, opts.hiddenClaim),
   );
   for (const l of summary.racialTrinketLocks ?? [])
     if (happened(l.atSeconds))
@@ -3490,24 +3493,61 @@ export function pvpTrinketRemainingSecondsAt(
 }
 
 /**
+ * The PvP trinket's state at round second `atS`, for a reader that prints
+ * either state: `ready`, `out` (with the seconds left, read as the `out`
+ * claim), or `uncertain` when an unseen press leaves its return between the
+ * two readings (`hiddenTrinketPressRemainingSeconds`) — such a reader prints
+ * neither then (T368, codex -1c #1). null = no PvP trinket to press.
+ */
+export function pvpTrinketStateAt(
+  summary: Parameters<typeof pvpTrinketRemainingSecondsAt>[0],
+  atS: number,
+  opts: { renderGrid?: boolean } = {},
+):
+  | { state: "ready" }
+  | { state: "out"; remainingS: number }
+  | { state: "uncertain" }
+  | null {
+  const out = pvpTrinketRemainingSecondsAt(summary, atS, {
+    ...opts,
+    hiddenClaim: "out",
+  });
+  if (out === null) return null;
+  if (out > 0) return { state: "out", remainingS: out };
+  const ready = pvpTrinketRemainingSecondsAt(summary, atS, {
+    ...opts,
+    hiddenClaim: "ready",
+  });
+  return ready !== null && ready <= 0
+    ? { state: "ready" }
+    : { state: "uncertain" };
+}
+
+/**
  * A press made unseen spends the trinket too (GH #159 family 5, pipeline
- * T368): the seconds it holds the trinket at `atS`, read as a claim the
- * trinket is spent — counted from the batch instant it is timed at (the
- * latest it can have been; never floored: no line renders it, codex -1b #3),
- * back from the earliest (`medallionHiddenPressLeadMs`, codex -1b #2). 0 =
- * no hidden press holds it then.
+ * T368): the seconds it holds the trinket at `atS`, read for the claim the
+ * caller makes. The press lies somewhere in [batch − lead, batch]
+ * (`medallionHiddenPressLeadMs`). `out` (the trinket is spent): counted from
+ * the batch instant (the latest it can have been; never floored: no line
+ * renders it, codex -1b #3), back from the earliest (codex -1b #2). `ready`
+ * (the trinket is up): counted from the earliest, back from the latest
+ * (codex -1c #1: a press at 13.700 s fits a 13.745 s batch and holds the
+ * trinket to 133.700 s). 0 = no hidden press holds it then.
  */
 export function hiddenTrinketPressRemainingSeconds(
   summary: Pick<IPlayerCCTrinketSummary, "trinketCooldownSeconds"> &
     Partial<Pick<IPlayerCCTrinketSummary, "trinketHiddenPressTimes">>,
   atS: number,
+  claim: "out" | "ready" = "out",
 ): number {
   const leadS = medallionHiddenPressLeadMs() / 1000;
+  const cd = summary.trinketCooldownSeconds;
   return trinketUseRemainingSeconds(
-    (summary.trinketHiddenPressTimes ?? []).map((u) => ({
-      atSeconds: u,
-      readyAtSeconds: u - leadS + summary.trinketCooldownSeconds,
-    })),
+    (summary.trinketHiddenPressTimes ?? []).map((u) =>
+      claim === "out"
+        ? { atSeconds: u, readyAtSeconds: u - leadS + cd }
+        : { atSeconds: u - leadS, readyAtSeconds: u + cd },
+    ),
     summary.trinketCooldownSeconds,
     atS,
     false,
@@ -4791,23 +4831,24 @@ function analyzePlayerCCAndTrinketUncached(
         // no trinket to press: Relentless is passive, "None" has none
         trinketState = "passive_trinket";
       } else {
-        const remainingMs =
-          (pvpTrinketRemainingSecondsAt(
-            {
-              trinketType,
-              trinketUseTimes: trinketUseTimesS,
-              trinketReadyAt: trinketReadyAtS,
-              trinketCooldownSeconds,
-              racialTrinketLocks: racialTrinketLocksS,
-              trinketHiddenPressTimes: trinketHiddenPressTimesS,
-            },
-            (w.applyMs - matchStartMs) / 1000,
-          ) ?? 0) * 1000;
-        if (remainingMs <= 0) {
-          trinketState = "available_unused";
-        } else {
+        const st = pvpTrinketStateAt(
+          {
+            trinketType,
+            trinketUseTimes: trinketUseTimesS,
+            trinketReadyAt: trinketReadyAtS,
+            trinketCooldownSeconds,
+            racialTrinketLocks: racialTrinketLocksS,
+            trinketHiddenPressTimes: trinketHiddenPressTimesS,
+          },
+          (w.applyMs - matchStartMs) / 1000,
+        );
+        if (st?.state === "out") {
           trinketState = "on_cooldown";
-          trinketCDSecondsLeft = Math.ceil(remainingMs / 1000);
+          trinketCDSecondsLeft = Math.ceil(st.remainingS);
+        } else if (st?.state === "uncertain") {
+          trinketState = "uncertain";
+        } else {
+          trinketState = "available_unused";
         }
       }
 
@@ -4908,10 +4949,9 @@ function analyzePlayerCCAndTrinketUncached(
             trinketCastTimestamps,
             isHealer,
             w.applyMs,
-            {
-              ms: trinketHiddenPressTimesS.map((s) => matchStartMs + s * 1000),
-              claim: "out",
-            },
+            // the observed aura proves the press whatever the equipment
+            // reads (codex T368-1c #3); the trinket readers keep the gate
+            { ms: medallionHiddenPressMs(player), claim: "out" },
           ) - w.applyMs;
         if (leftMs > 0)
           breakRacialOnCd = {

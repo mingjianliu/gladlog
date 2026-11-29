@@ -29,10 +29,15 @@ import {
   breakAbilityPresses,
   hiddenTrinketPressRemainingSeconds,
   pvpTrinketRemainingSecondsAt,
+  pvpTrinketStateAt,
   readyTrinketRacialNameAt,
   trinketRacialReadyMs,
 } from "../src/utils/ccTrinketAnalysis";
-import { formatKillAttemptsForContext } from "../src/utils/killAttempts";
+import { pvpTrinketReadyAtSecond } from "../src/utils/ccTargetState";
+import {
+  formatKillAttemptsForContext,
+  lockedTierTrinketHold,
+} from "../src/utils/killAttempts";
 import {
   medallionHiddenPressLeadMs,
   medallionHiddenPressMs,
@@ -113,9 +118,10 @@ describe("the PvP trinket: own reader and shared model agree (T368)", () => {
         atSeconds: (x.atMs - T0) / 1000,
       }));
       for (const s of SAMPLES)
-        expect(
-          [s, modelInHand(u, c, MEDALLION, s)],
-        ).toEqual([s, trinketUseRemainingSeconds(uses, cd, s, false) <= 0]);
+        expect([s, modelInHand(u, c, MEDALLION, s)]).toEqual([
+          s,
+          trinketUseRemainingSeconds(uses, cd, s, false) <= 0,
+        ]);
     });
 });
 
@@ -235,13 +241,26 @@ describe("where only one side sees the press (T368, codex 85-tk-L10-T368-1)", ()
     expect(medallionHiddenPressLeadMs()).toBe(1100);
     for (const s of [13, 13.745, 38.042, 132.6]) {
       const remaining = pvpTrinketRemainingSecondsAt(summary, s)!;
-      expect([s, remaining <= 0]).toEqual([
-        s,
-        modelInHand(u, c, MEDALLION, s),
-      ]);
+      expect([s, remaining <= 0]).toEqual([s, modelInHand(u, c, MEDALLION, s)]);
     }
+    // the out claim is 0 at 132.7 s, but a press at 13.700 s fits the batch
+    // and holds it to 133.700 s: a ready claim reads it held, and a reader
+    // printing either state prints neither (codex -1c #1)
     expect(pvpTrinketRemainingSecondsAt(summary, 132.7)).toBe(0);
     expect(modelInHand(u, c, MEDALLION, 132.7)).toBe(false);
+    expect(
+      pvpTrinketRemainingSecondsAt(summary, 132.7, { hiddenClaim: "ready" }),
+    ).toBeCloseTo(1.045, 6);
+    expect(pvpTrinketStateAt(summary, 132.7)).toEqual({ state: "uncertain" });
+    expect(pvpTrinketStateAt(summary, 132.6)?.state).toBe("out");
+    expect(pvpTrinketStateAt(summary, 133.745)).toEqual({ state: "ready" });
+    // before the batch: the out claim has no press yet, the ready claim does
+    expect(pvpTrinketStateAt(summary, 13)).toEqual({ state: "uncertain" });
+    expect(pvpTrinketStateAt(summary, 12.6)).toEqual({ state: "ready" });
+    // PEEL / BOOKMARK on the render grid: on cooldown, then neither, then ready
+    expect(pvpTrinketReadyAtSecond(summary, 132)).toBe(false);
+    expect(pvpTrinketReadyAtSecond(summary, 133)).toBeNull();
+    expect(pvpTrinketReadyAtSecond(summary, 134)).toBe(true);
     // without it the trinket read ready at Scatter Shot (the bug)
     expect(
       pvpTrinketRemainingSecondsAt(
@@ -291,6 +310,64 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
     startInfo: { zoneId: "1672" },
   };
 
+  it("-1c #1: a CC inside the uncertain return is neither available_unused nor on_cooldown", () => {
+    const at = (ccS: number) =>
+      analyzePlayerCCAndTrinket(
+        makeUnit("U", {
+          class: CombatUnitClass.Rogue,
+          spec: CombatUnitSpec.Rogue_Subtlety,
+          auraEvents: [
+            aura(MEDALLION, 13.745),
+            ...Array.from({ length: RESYNC_BATCH_MIN_APPLIED }, (_, k) =>
+              aura(String(900_000 + k), 13.745),
+            ),
+            ...ccOn(ccS, ccS + 3),
+          ] as never,
+        }),
+        [enemy],
+        combat,
+      ).ccInstances[0]?.trinketState;
+    expect(at(132.6)).toBe("on_cooldown");
+    expect(at(132.7)).toBe("uncertain");
+    expect(at(133.8)).toBe("available_unused");
+  });
+
+  it("-1c #2: a racial lock that ends first does not name the hold", () => {
+    const u = unseen(13.745, {
+      spellCastEvents: [row(WOTF, 45, "U")] as never,
+    });
+    const r = analyzePlayerCCAndTrinket(u, [enemy], combat);
+    expect(r.racialTrinketLocks?.length).toBe(1);
+    // 63.983 s: the racial lock ends at 75 s, the unseen press at 132.645 s
+    const hold = lockedTierTrinketHold(r, 63.983);
+    expect(hold.trinketRacialLockUntilSeconds).toBeUndefined();
+    expect(hold.trinketHiddenPressBackSeconds).toBeCloseTo(132.645, 6);
+    // a racial lock that outlasts it names it
+    const late = analyzePlayerCCAndTrinket(
+      unseen(13.745, { spellCastEvents: [row(WOTF, 120, "U")] as never }),
+      [enemy],
+      combat,
+    );
+    expect(lockedTierTrinketHold(late, 125)).toEqual({
+      trinketRacialLockUntilSeconds: 150,
+    });
+  });
+
+  it("-1c #3: the racial readers read the unseen press under a stale slot list (None)", () => {
+    const u = unseen(13.745, {
+      spellCastEvents: [row(WOTF, 80, "U")] as never,
+      info: {
+        equipment: Array.from({ length: 14 }, (_, i) => ({
+          id: String(1 + i),
+        })),
+      },
+    });
+    const r = analyzePlayerCCAndTrinket(u, [enemy], combat);
+    expect(r.trinketType).toBe("None");
+    expect(readyTrinketRacialNameAt(u, T0 + 38_042)).toBeUndefined();
+    expect(r.ccInstances[0]?.breakRacialOnCd?.secondsLeft).toBe(5);
+  });
+
   it("#6: the summary carries it and the control reads the trinket spent", () => {
     const r = analyzePlayerCCAndTrinket(unseen(13.745), [enemy], combat);
     expect(r.trinketHiddenPressTimes).toEqual([13.745]);
@@ -312,9 +389,9 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
     );
     expect(hiddenTrinketPressRemainingSeconds(summary, back)).toBe(0);
     // no rendered line to align with: second 11 is before the batch
-    expect(pvpTrinketRemainingSecondsAt(summary, 11, { renderGrid: true })).toBe(
-      0,
-    );
+    expect(
+      pvpTrinketRemainingSecondsAt(summary, 11, { renderGrid: true }),
+    ).toBe(0);
     expect(
       pvpTrinketRemainingSecondsAt(summary, 12, { renderGrid: true }),
     ).toBeGreaterThan(0);
@@ -357,9 +434,9 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
     const line = lines.find((l) => l.includes("Priest-H"))!;
     expect(line).toContain("trinket pressed unseen (back 2:12; ");
     expect(line).not.toContain("trinket up");
-    expect(lines.some((l) => l.includes("`trinket pressed unseen (back m:ss"))).toBe(
-      true,
-    );
+    expect(
+      lines.some((l) => l.includes("`trinket pressed unseen (back m:ss")),
+    ).toBe(true);
     expect(
       formatKillAttemptsForContext([attempt()]).find((l) =>
         l.includes("Priest-H"),

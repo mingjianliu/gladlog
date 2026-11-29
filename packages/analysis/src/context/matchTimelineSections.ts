@@ -1059,8 +1059,11 @@ export function emitFriendlyDeathEntries<S>(params: {
       ) {
         // The one readiness predicate (W1j): own cooldown AND the racial lock
         // (e10c6bea: Will to Survive locked the Medallion past this line).
+        // A ready claim: an unseen press holds it to its latest return (T368).
         trinketAvailable =
-          pvpTrinketRemainingSecondsAt(summary, death.atSeconds) === 0;
+          pvpTrinketRemainingSecondsAt(summary, death.atSeconds, {
+            hiddenClaim: "ready",
+          }) === 0;
       }
 
       // F145: Teammate Defensive Persistence Check — find big buttons that were available at death

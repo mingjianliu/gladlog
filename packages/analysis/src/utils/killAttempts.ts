@@ -475,6 +475,36 @@ export const TRINKET_RACIAL_LOCK_WORDS = "trinket locked by a racial";
  * (`hasPressablePvpTrinket`): the same tier, printed true. */
 export const NO_PRESSABLE_TRINKET_WORDS = "no pressable PvP trinket";
 export const KILL_ATTEMPTS_NO_TRINKET_LEGEND = `  \`${NO_PRESSABLE_TRINKET_WORDS}\` = the target's trinket slots hold no PvP trinket it can press: the same reading as \`trinket up\` for the attempt's tier, but there is no trinket to bait.`;
+/**
+ * What holds a `locked` attempt's PvP trinket at `fromS`, as the one field
+ * its clause prints: the lock that holds it longer — a category-1166
+ * racial's (`racialTrinketLockUntilSeconds`) or an unseen Medallion press's
+ * (`hiddenTrinketPressRemainingSeconds`, the `out` claim). Codex T368-1c #2:
+ * a Will of the Forsaken at 45 s ends at 75 s while a Medallion pressed
+ * unseen at 13.745 s holds the trinket to 132.645 s — the racial clause
+ * printed `back 1:15`. Empty when neither holds it.
+ */
+export function lockedTierTrinketHold(
+  summary: Parameters<typeof racialTrinketLockUntilSeconds>[0] &
+    Parameters<typeof hiddenTrinketPressRemainingSeconds>[0],
+  fromS: number,
+): Pick<
+  IKillAttempt,
+  "trinketRacialLockUntilSeconds" | "trinketHiddenPressBackSeconds"
+> {
+  const lockUntil = racialTrinketLockUntilSeconds(summary, fromS);
+  const left = hiddenTrinketPressRemainingSeconds(summary, fromS);
+  const hiddenBack = left > 0 ? fromS + left : undefined;
+  if (
+    hiddenBack !== undefined &&
+    (lockUntil === undefined || hiddenBack > lockUntil)
+  )
+    return { trinketHiddenPressBackSeconds: hiddenBack };
+  return lockUntil === undefined
+    ? {}
+    : { trinketRacialLockUntilSeconds: lockUntil };
+}
+
 /** T368: the tier `trinket up` on a target whose Medallion was pressed out
  * of sight (`trinketHiddenPressBackSeconds`). */
 export const TRINKET_HIDDEN_PRESS_WORDS = "trinket pressed unseen";
@@ -1661,22 +1691,18 @@ export function extractKillAttempts(
   for (const a of attempts) {
     if (a.opportunity.tier === "locked") {
       const unit = enemies.find((e) => e.id === a.targetUnitId);
-      const lockUntil =
-        unit &&
-        racialTrinketLockUntilSeconds(
-          readingsOf(unit).ccSummary(),
-          a.fromSeconds,
-        );
-      if (lockUntil !== undefined) a.trinketRacialLockUntilSeconds = lockUntil;
-      else if (unit) {
-        const left = hiddenTrinketPressRemainingSeconds(
-          readingsOf(unit).ccSummary(),
-          a.fromSeconds,
-        );
-        if (left > 0) a.trinketHiddenPressBackSeconds = a.fromSeconds + left;
-      }
+      // One clause prints, and its legend follows the field it reads (codex
+      // T368-1c #4): no pressable trinket first; else the lock that holds
+      // the trinket longer — a racial's or an unseen press's (codex
+      // T368-1c #2: a Will of the Forsaken at 45 s ends at 75 s, the
+      // Medallion pressed unseen at 13.745 s holds to 132.645 s).
       if (unit && !hasPressablePvpTrinket(unit, combat))
         a.noPressableTrinket = true;
+      else if (unit)
+        Object.assign(
+          a,
+          lockedTierTrinketHold(readingsOf(unit).ccSummary(), a.fromSeconds),
+        );
     }
     if (a.opportunity.tier === "prime") {
       const unit = enemies.find((e) => e.id === a.targetUnitId);

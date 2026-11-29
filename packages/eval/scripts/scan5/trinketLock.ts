@@ -581,8 +581,12 @@ function pressVsModel(ctx: IRoundCtx): void {
     } catch {
       continue;
     }
-    const remAt = (t: number) =>
-      pvpTrinketRemainingSecondsAt(summary, (t - ctx.start) / 1000) ?? 0;
+    // An S tests the model's out claim, an F its ready claim (an unseen
+    // press is read for the claim each makes — T368, codex -1c #1).
+    const remAt = (t: number, hiddenClaim: "out" | "ready" = "out") =>
+      pvpTrinketRemainingSecondsAt(summary, (t - ctx.start) / 1000, {
+        hiddenClaim,
+      }) ?? 0;
     for (const s of e.S) {
       ctx.bump(C);
       const rem = remAt(s - MEDALLION_AURA_LEAD_S * 1000);
@@ -597,7 +601,7 @@ function pressVsModel(ctx: IRoundCtx): void {
     }
     for (const f of e.F) {
       ctx.bump(C);
-      const rem = remAt(f);
+      const rem = remAt(f, "ready");
       if (rem <= 0)
         ctx.violate(
           C,
