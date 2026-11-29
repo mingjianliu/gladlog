@@ -1,9 +1,12 @@
 /**
  * GH #159 family 5 (pipeline T368): the PvP trinket and the break racials
  * keep their own readiness readers (docs/predicate-index.md, "Not yet
- * unified", T368) — the shared model holds no Adaptation proc, so moving
- * them would only widen. This pins that the two agree where both see the
- * press: the cooldown, and in hand / out at every instant.
+ * unified", T368) — the shared model holds no Adaptation proc and no
+ * aura-only racial press, so moving them would only widen. The one press
+ * the model held and they did not — a Medallion pressed while unseen — they
+ * now read through the ledger's own `hiddenPressMs`. This pins: the
+ * cooldown, in hand / out where both see a cast row, the aura-first
+ * boundary, the presses only the own readers see, and the unseen press.
  */
 import {
   type AtomicArenaCombat,
@@ -21,11 +24,17 @@ import {
   CD_INSTANT_SLACK_S,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
-import { trinketRacialReadyMs } from "../src/utils/ccTrinketAnalysis";
 import {
+  breakAbilityPresses,
+  pvpTrinketRemainingSecondsAt,
+  trinketRacialReadyMs,
+} from "../src/utils/ccTrinketAnalysis";
+import {
+  medallionHiddenPressMs,
   pvpTrinketUses,
   trinketUseRemainingSeconds,
 } from "../src/utils/pvpTrinketUses";
+import { RESYNC_BATCH_MIN_APPLIED } from "../src/utils/resyncBatch";
 import {
   DPS_TRINKET_CD_S,
   HEALER_TRINKET_CD_S,
@@ -129,4 +138,105 @@ describe("the break racials: own reader and shared model agree (T368)", () => {
         expect([s, modelInHand(u, c, id, s)]).toEqual([s, own]);
       }
     });
+});
+
+const aura = (spellId: string, s: number, u = "U") => ({
+  spellId,
+  spellName: "x",
+  srcUnitId: u,
+  destUnitId: u,
+  timestamp: T0 + s * 1000,
+  logLine: {
+    event: LogEvent.SPELL_AURA_APPLIED,
+    timestamp: T0 + s * 1000,
+    parameters: [],
+  },
+});
+
+describe("where only one side sees the press (T368, codex 85-tk-L10-T368-1)", () => {
+  it("the Medallion's aura before its cast row: the own reader spends it from the aura, the model from the row (#3, 0284fcd9 r0: 14.925 / 14.928 s)", () => {
+    const u = makeUnit("U", {
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Discipline,
+      spellCastEvents: [row(MEDALLION, 14.928, "U")] as never,
+      auraEvents: [aura(MEDALLION, 14.925)] as never,
+    });
+    const c = combatOf(u);
+    const uses = pvpTrinketUses(u).map((x) => ({
+      atSeconds: (x.atMs - T0) / 1000,
+    }));
+    const own = (s: number) =>
+      trinketUseRemainingSeconds(uses, HEALER_TRINKET_CD_S, s, false) <= 0;
+    // the 3 ms between: own out, model still in hand
+    expect([own(14.926), modelInHand(u, c, MEDALLION, 14.926)]).toEqual([
+      false,
+      true,
+    ]);
+    // from the row on both out; back 90 s after each one's own instant
+    for (const s of [14.928, 60, 104.92])
+      expect([s, own(s), modelInHand(u, c, MEDALLION, s)]).toEqual([
+        s,
+        false,
+        false,
+      ]);
+    expect(own(104.926)).toBe(true);
+  });
+
+  it("an aura-only Fireblood: the own reader spends it, the model has no press (#2, 0284fcd9 r0: 273104 at 42.936 s)", () => {
+    const FIREBLOOD = "265221";
+    const u = makeUnit("U", {
+      class: CombatUnitClass.Warrior,
+      spec: CombatUnitSpec.Warrior_Arms,
+      auraEvents: [aura("273104", 42.936)] as never,
+    });
+    const presses = breakAbilityPresses(u);
+    expect(presses.map((p) => p.spellId)).toContain(FIREBLOOD);
+    const atMs = T0 + 60_000;
+    expect(
+      trinketRacialReadyMs(FIREBLOOD, presses, [], false, atMs),
+    ).toBeGreaterThan(atMs);
+    const e = unitCooldownEntry(u, combatOf(u), FIREBLOOD);
+    expect(e?.casts.length ?? 0).toBe(0);
+  });
+
+  it("a Medallion pressed unseen spends the trinket (#1, ccada8e6 r0: aura at 13.745 s in the re-stating batch, no cast row)", () => {
+    const batch = Array.from({ length: RESYNC_BATCH_MIN_APPLIED }, (_, k) =>
+      aura(String(900_000 + k), 13.745),
+    );
+    const u = makeUnit("U", {
+      class: CombatUnitClass.Rogue,
+      spec: CombatUnitSpec.Rogue_Subtlety,
+      auraEvents: [aura(MEDALLION, 13.745), ...batch] as never,
+    });
+    const c = combatOf(u);
+    expect(pvpTrinketUses(u)).toEqual([]);
+    expect(medallionHiddenPressMs(u)).toEqual([T0 + 13_745]);
+    // the model holds the same press, timed at the latest it can have been
+    const e = unitCooldownEntry(u, c, MEDALLION)!;
+    expect(e.casts.map((x) => [x.timeSeconds, x.timedAtLatest])).toEqual([
+      [13.745, true],
+    ]);
+    const summary = {
+      trinketType: "Gladiator" as const,
+      trinketUseTimes: [],
+      trinketCooldownSeconds: DPS_TRINKET_CD_S,
+      trinketHiddenPressTimes: medallionHiddenPressMs(u).map(
+        (ms) => (ms - T0) / 1000,
+      ),
+    };
+    for (const s of [13, 13.745, 38.042, 133.744, 133.746]) {
+      const remaining = pvpTrinketRemainingSecondsAt(summary, s)!;
+      expect([s, remaining <= 0]).toEqual([
+        s,
+        modelInHand(u, c, MEDALLION, s),
+      ]);
+    }
+    // without it the trinket read ready at Scatter Shot (the bug)
+    expect(
+      pvpTrinketRemainingSecondsAt(
+        { ...summary, trinketHiddenPressTimes: [] },
+        38.042,
+      ),
+    ).toBe(0);
+  });
 });

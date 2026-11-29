@@ -146,6 +146,7 @@ import { isNoPlayerPressRow } from "./pressRow";
 import {
   type IPvpTrinketUse,
   MEDALLION_SPELL_ID,
+  medallionHiddenPressMs,
   pvpTrinketUses,
   trinketUseRemainingSeconds,
 } from "./pvpTrinketUses";
@@ -3237,6 +3238,12 @@ export interface IPlayerCCTrinketSummary {
   /** Racial presses that lock the trinket (round seconds, lock length).
    * Optional so hand-built fixtures stay valid. */
   racialTrinketLocks?: Array<{ atSeconds: number; lockSeconds: number }>;
+  /** Medallion presses made while the player was unseen
+   * (`medallionHiddenPressMs`, round seconds, timed at the latest they can
+   * have been): readiness only — `pvpTrinketRemainingSecondsAt` spends the
+   * trinket at them; no use line, no break binder, no "last used" reads them.
+   * Optional so hand-built fixtures stay valid. */
+  trinketHiddenPressTimes?: number[];
   /** Presses of a CC-break ability other than the trinket (`CC_BREAK_CAST_IDS`
    * and the aura-keyed racials), ascending, each with the CC the break binder
    * tied it to — none when it broke no tracked hard CC, or when the trinket
@@ -3424,7 +3431,10 @@ export function pvpTrinketRemainingSecondsAt(
     Partial<
       Pick<
         IPlayerCCTrinketSummary,
-        "trinketType" | "racialTrinketLocks" | "trinketReadyAt"
+        | "trinketType"
+        | "racialTrinketLocks"
+        | "trinketReadyAt"
+        | "trinketHiddenPressTimes"
       >
     >,
   atS: number,
@@ -3438,10 +3448,16 @@ export function pvpTrinketRemainingSecondsAt(
   const happened = (t: number) =>
     opts.renderGrid ? Math.floor(t) <= atS : t <= atS;
   let remaining = trinketUseRemainingSeconds(
-    summary.trinketUseTimes.map((u, i) => ({
-      atSeconds: u,
-      readyAtSeconds: summary.trinketReadyAt?.[i],
-    })),
+    [
+      ...summary.trinketUseTimes.map((u, i) => ({
+        atSeconds: u,
+        readyAtSeconds: summary.trinketReadyAt?.[i],
+      })),
+      // a press made unseen spends it too (GH #159 family 5, T368)
+      ...(summary.trinketHiddenPressTimes ?? []).map((u) => ({
+        atSeconds: u,
+      })),
+    ],
     summary.trinketCooldownSeconds,
     atS,
     opts.renderGrid === true,
@@ -3503,8 +3519,9 @@ export function lastTrinketPressBefore(
   atS: number,
   matchStartMs: number,
 ): { atSeconds: number; brokeSpellName?: string } | null {
+  // the logged presses only: an unseen press has no instant to name
   const ownRemaining = pvpTrinketRemainingSecondsAt(
-    { ...summary, racialTrinketLocks: [] },
+    { ...summary, racialTrinketLocks: [], trinketHiddenPressTimes: [] },
     atS,
   );
   if (ownRemaining === null || !(ownRemaining > 0)) return null;
@@ -3918,6 +3935,10 @@ function analyzePlayerCCAndTrinketUncached(
 
   const trinketUses = getTrinketUses(player, trinketType);
   const trinketCastTimestamps = trinketUses.map((u) => u.atMs);
+  const trinketHiddenPressTimesS =
+    trinketType === "Relentless" || trinketType === "None"
+      ? []
+      : medallionHiddenPressMs(player).map((ms) => (ms - matchStartMs) / 1000);
 
   // Build a map of CC apply → remove timestamps for this player from enemies
   // spellId → list of { applyMs, removeMs }
@@ -4732,6 +4753,7 @@ function analyzePlayerCCAndTrinketUncached(
               trinketReadyAt: trinketReadyAtS,
               trinketCooldownSeconds,
               racialTrinketLocks: racialTrinketLocksS,
+              trinketHiddenPressTimes: trinketHiddenPressTimesS,
             },
             (w.applyMs - matchStartMs) / 1000,
           ) ?? 0) * 1000;
@@ -6989,6 +7011,7 @@ function analyzePlayerCCAndTrinketUncached(
     trinketUseTimes: trinketUseTimesS,
     trinketReadyAt: trinketReadyAtS,
     racialTrinketLocks: racialTrinketLocksS,
+    trinketHiddenPressTimes: trinketHiddenPressTimesS,
     breakAbilityUses: breakPresses.map((press, k): IBreakAbilityUse => {
       const idx = breakUseWindowIdx.get(k);
       const w = idx === undefined ? undefined : filteredCCWindows[idx];

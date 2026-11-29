@@ -31,6 +31,7 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { spellEffectData } from "../data/spellEffectData";
 import { unitMemo } from "./combatMemo";
+import { hiddenPressMs } from "./hiddenPress";
 import { deathTeardownWindowsMs, removedInDeathTeardown } from "./unitDeath";
 
 /** Gladiator's Medallion (active break-CC). */
@@ -137,6 +138,26 @@ export function pvpTrinketUsesUncached(unit: ICombatUnit): IPvpTrinketUse[] {
     });
   }
   return out.sort((a, b) => a.atMs - b.atMs);
+}
+
+/**
+ * The Medallion presses the unit made while unseen (log ms): no cast row,
+ * its 336126 self-aura listed new in the batch that re-states the unit — the
+ * shared cooldown ledger's own `hiddenPressMs`, so the trinket's readiness
+ * and `unitCooldownEntry` read the same presses (GH #159 family 5, pipeline
+ * T368; codex 85-tk-L10-T368-1 #1, ccada8e6 r0: the rogue's aura at 13.745 s
+ * as it came out of stealth, no cast row; the CC analysis read Scatter Shot
+ * at 38.042 s and three later controls "trinket available, unused").
+ * Timed at the batch, the latest the press can have been: READINESS only —
+ * the trinket readers add them as spends (`pvpTrinketRemainingSecondsAt`,
+ * `getTrinketStateAtTime`). They are no `pvpTrinketUses`: every reader of
+ * those dates a press (what it broke, the [TRINKET] line, a key moment),
+ * which a batch instant cannot.
+ */
+export function medallionHiddenPressMs(unit: ICombatUnit): number[] {
+  return unitMemo(unit, "medallionHiddenPressMs", () =>
+    hiddenPressMs(unit, MEDALLION_SPELL_ID, Number.NEGATIVE_INFINITY),
+  );
 }
 
 /**
