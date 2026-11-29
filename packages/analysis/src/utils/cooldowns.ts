@@ -7232,7 +7232,15 @@ export function unitCooldownExactAt(
   opts?: { pressesBefore?: boolean },
 ): { remainingS: number; readySinceS: number | null } | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
-  if (!entry) return undefined;
+  // no cooldown in the row (an effect id with a duration only: Shambling
+  // Rush 91807), or a free-recast window the flips do not model: no answer
+  // (codex 85-tk-L10-T366-1 #5 / #6)
+  if (
+    !entry ||
+    !(entry.cooldownSeconds > 0) ||
+    entry.casts.some((c) => c.freeRecastUntil !== undefined)
+  )
+    return undefined;
   const kept = (c: ICooldownCast) =>
     opts?.pressesBefore ? c.timeSeconds < tSeconds : c.timeSeconds <= tSeconds;
   const view = {
@@ -7249,7 +7257,9 @@ export function unitCooldownExactAt(
     view,
     tSeconds + EXACT_READ_HORIZON_S,
   )) {
-    if (f.atSeconds <= tSeconds) {
+    // a flip at the instant itself, to well below the log's millisecond
+    // (codex -1 #7: 10.096 + 24 read 7e-12 s left at 34.096 s)
+    if (f.atSeconds <= tSeconds + EXACT_READ_EPS_S) {
       available = f.available;
       readySinceS = f.available ? f.atSeconds : null;
       continue;
@@ -7264,6 +7274,11 @@ export function unitCooldownExactAt(
 }
 /** How far past the instant `unitCooldownExactAt` looks for the return. */
 const EXACT_READ_HORIZON_S = 3600;
+/** Float noise on the flips' arithmetic, far below a logged millisecond. */
+const EXACT_READ_EPS_S = 1e-6;
+/** A commanded pet interrupt: the owner's command row, then the pet's cast
+ * row of it this soon after (3b523b6b r0: 481 ms). */
+const PET_COMMAND_LAG_MS = 1500;
 
 /**
  * Availability flips of an entry up to `untilSeconds` under the shared model:
@@ -7538,13 +7553,27 @@ function buildCooldownEntry(
   // pipeline T366: 4d147ebf r0, five Spell Locks, the model held the two
   // Command Demon presses only)
   const petRows = PET_INTERRUPT_SPELL_IDS.has(spell.spellId)
-    ? (unit.petSpellCastEvents ?? [])
+    ? (unit.petSpellCastEvents ?? []).filter(
+        (e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+      )
     : [];
+  // …and when both log one press, the pet's row dates it: the owner's
+  // command lands before the pet casts (codex 85-tk-L10-T366-1 #1: 3b523b6b
+  // r0, Command Demon 57.160 s, the felhunter's Spell Lock 57.641 s)
+  const commandedByPet = (e: (typeof unit.spellCastEvents)[number]) =>
+    e.spellId !== spell.spellId &&
+    petRows.some(
+      (p) =>
+        p.spellId === spell.spellId &&
+        p.logLine.timestamp >= e.logLine.timestamp &&
+        p.logLine.timestamp - e.logLine.timestamp <= PET_COMMAND_LAG_MS,
+    );
   const castEvents = (
     petRows.length
-      ? [...unit.spellCastEvents, ...petRows].sort(
-          (a, b) => a.logLine.timestamp - b.logLine.timestamp,
-        )
+      ? [
+          ...unit.spellCastEvents.filter((e) => !commandedByPet(e)),
+          ...petRows,
+        ].sort((a, b) => a.logLine.timestamp - b.logLine.timestamp)
       : unit.spellCastEvents
   ).filter(
     (e) =>

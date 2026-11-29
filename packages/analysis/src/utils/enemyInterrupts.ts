@@ -264,13 +264,19 @@ export function interruptBackAtMs(
   eventSpellId: string,
   interruptMs: number,
   cooldownSeconds: number,
-  /** the round: the press and its return read the shared cooldown model
-   * (`unitCooldownExactAt` at the press — the instant
-   * `interruptCooldownRemainingMs` reads it back; GH #159 family 3, pipeline
-   * T366). Without it, or with no modelled press behind the interrupt, the
-   * cast-list reading below. */
+  /** the round: the shared cooldown model is asked too (`unitCooldownExactAt`
+   * at the press behind the interrupt; GH #159 family 3, pipeline T366) and
+   * can only put the return later — the cast-list reading below stays the
+   * floor (codex 85-tk-L10-T366-1: the model's rate windows and dating
+   * moved `[KICK] … back` off the `[RES]` row). */
   combat?: AtomicArenaCombat,
 ): number {
+  const castList = interruptBackAtMsFromCasts(
+    unit,
+    eventSpellId,
+    interruptMs,
+    cooldownSeconds,
+  );
   const castId = kickCastSpellId(eventSpellId);
   const entry = combat ? unitCooldownEntry(unit, combat, castId) : undefined;
   if (combat && entry) {
@@ -288,9 +294,20 @@ export function interruptBackAtMs(
           : undefined;
       // a press that had already come back before this interrupt is not the
       // press behind it (as below)
-      if (backMs !== undefined && backMs > interruptMs) return backMs;
+      if (backMs !== undefined && backMs > interruptMs)
+        return Math.max(castList, backMs);
     }
   }
+  return castList;
+}
+
+function interruptBackAtMsFromCasts(
+  unit: ICombatUnit,
+  eventSpellId: string,
+  interruptMs: number,
+  cooldownSeconds: number,
+): number {
+  const castId = kickCastSpellId(eventSpellId);
   // the interrupt line can precede its cast line inside the ms
   const casts = interruptCastsUpTo(
     unit,
@@ -374,12 +391,21 @@ export function interruptCooldownRemainingMs(
   atMs: number,
   /** kick-eaten F-K5c: count only kicks logged strictly BEFORE `atMs` ("was
    * the kick in hand when the cast began"); cooldown reductions up to and at
-   * `atMs` still apply. Default: kicks at `atMs` are spent. `combat`: read
-   * the shared cooldown model (`unitCooldownExactAt` — the unit's
-   * `unitCooldownEntry`, exact; GH #159 family 3, pipeline T366); without
-   * it, or for a spell DB2 has no row for, the cast-list reading below. */
+   * `atMs` still apply. Default: kicks at `atMs` are spent. `combat`: ask
+   * the shared cooldown model too (`unitCooldownExactAt` — the unit's
+   * `unitCooldownEntry`, exact; GH #159 family 3, pipeline T366), which can
+   * only add time left: the cast-list reading below counts the reductions
+   * earned by `atMs`, the model's the ones earned later too (codex
+   * 85-tk-L10-T366-1 #2: 18703d63 r0, Wind Shear 1.917 s left at 130.3 s
+   * read 0.395 s). */
   opts?: { kicksBefore?: boolean; combat?: AtomicArenaCombat },
 ): number {
+  const castList = interruptCooldownRemainingMsFromCasts(
+    unit,
+    spellId,
+    atMs,
+    opts?.kicksBefore,
+  );
   if (opts?.combat) {
     const m = unitCooldownExactAt(
       unit,
@@ -388,12 +414,21 @@ export function interruptCooldownRemainingMs(
       (atMs - opts.combat.startTime) / 1000,
       { pressesBefore: opts.kicksBefore },
     );
-    // a return beyond the look-ahead (none modelled): the cast-list reading
-    if (m && Number.isFinite(m.remainingS)) return m.remainingS * 1000;
+    if (m && Number.isFinite(m.remainingS))
+      return Math.max(castList, m.remainingS * 1000);
   }
+  return castList;
+}
+
+function interruptCooldownRemainingMsFromCasts(
+  unit: ICombatUnit,
+  spellId: string,
+  atMs: number,
+  kicksBefore: boolean | undefined,
+): number {
   const cooldownSeconds = interruptCooldownSeconds(spellId, unit) ?? 15;
   const charges = unitCooldownOf(unit, spellId)?.charges ?? 1;
-  const castMs = interruptCastsUpTo(unit, spellId, atMs, opts?.kicksBefore);
+  const castMs = interruptCastsUpTo(unit, spellId, atMs, kicksBefore);
   if (!castMs.length) return 0;
   if (charges > 1) {
     // the shared sequential-recharge simulation, in seconds from atMs
@@ -429,21 +464,30 @@ export function interruptReadySinceMs(
   unit: ICombatUnit,
   spellId: string,
   atMs: number,
-  /** read the shared cooldown model, as `interruptCooldownRemainingMs` */
+  /** ask the shared cooldown model too, as `interruptCooldownRemainingMs`:
+   * it can only take the readiness away or start it later */
   combat?: AtomicArenaCombat,
 ): number | null {
-  if (combat) {
-    const m = unitCooldownExactAt(
-      unit,
-      combat,
-      spellId,
-      (atMs - combat.startTime) / 1000,
-    );
-    if (m && Number.isFinite(m.remainingS))
-      return m.remainingS > 0 || m.readySinceS === null
-        ? null
-        : Math.round(combat.startTime + m.readySinceS * 1000);
-  }
+  const castList = interruptReadySinceMsFromCasts(unit, spellId, atMs);
+  if (castList === null || !combat) return castList;
+  const m = unitCooldownExactAt(
+    unit,
+    combat,
+    spellId,
+    (atMs - combat.startTime) / 1000,
+  );
+  if (!m || !Number.isFinite(m.remainingS)) return castList;
+  if (m.remainingS > 0) return null;
+  return m.readySinceS === null
+    ? castList
+    : Math.max(castList, Math.round(combat.startTime + m.readySinceS * 1000));
+}
+
+function interruptReadySinceMsFromCasts(
+  unit: ICombatUnit,
+  spellId: string,
+  atMs: number,
+): number | null {
   if (interruptCooldownRemainingMs(unit, spellId, atMs) > 0) return null;
   const castMs = interruptCastsUpTo(unit, spellId, atMs);
   if (!castMs.length) return null;

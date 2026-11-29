@@ -114,6 +114,34 @@ describe("unitCooldownExactAt (T366)", () => {
   });
 });
 
+describe("the model can only add time left (codex 85-tk-L10-T366-1)", () => {
+  it("a model return earlier than the cast-list reading does not make the kick ready", () => {
+    // Shambling Rush 91807: a DB2 row without a cooldown — no model answer,
+    // the cast-list reading's 15 s fallback stays (#5)
+    const SHAMBLING_RUSH = "91807";
+    const dk = makeUnit("D", {
+      class: CombatUnitClass.DeathKnight,
+      spec: CombatUnitSpec.DeathKnight_Unholy,
+      spellCastEvents: [row(SHAMBLING_RUSH, 10, "D")] as never,
+    });
+    const c = combatOf(dk);
+    expect(unitCooldownExactAt(dk, c, SHAMBLING_RUSH, 11)).toBeUndefined();
+    expect(
+      interruptCooldownRemainingMs(dk, SHAMBLING_RUSH, T0 + 11_000, {
+        combat: c,
+      }),
+    ).toBe(interruptCooldownRemainingMs(dk, SHAMBLING_RUSH, T0 + 11_000));
+  });
+  it("float noise at the return millisecond is ready (#7)", () => {
+    const u = hunter([10.096]);
+    const c = combatOf(u);
+    const cd = unitCooldownEntry(u, c, COUNTER_SHOT)!.cooldownSeconds;
+    expect(
+      unitCooldownExactAt(u, c, COUNTER_SHOT, 10.096 + cd)!.remainingS,
+    ).toBe(0);
+  });
+});
+
 describe("a pet interrupt's pet rows are the owner's presses (T366)", () => {
   const SPELL_LOCK = "19647";
   const COMMAND_DEMON = "119910";
@@ -130,13 +158,13 @@ describe("a pet interrupt's pet rows are the owner's presses (T366)", () => {
         row(SPELL_LOCK, 135.323, "Pet-1"),
       ] as never,
     });
-  it("one press per Spell Lock, the commanded one once", () => {
+  it("one press per Spell Lock, the commanded one once, dated at the pet's row (codex 85-tk-L10-T366-1 #1)", () => {
     const u = warlock();
     expect(
       unitCooldownEntry(u, combatOf(u), SPELL_LOCK)!.casts.map(
         (c) => c.timeSeconds,
       ),
-    ).toEqual([46.275, 84.353, 135.323]);
+    ).toEqual([46.275, 84.4, 135.323]);
   });
   it("the pet's own Spell Lock spends the owner's cooldown in the model", () => {
     const u = warlock();
