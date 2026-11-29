@@ -168,7 +168,14 @@ export default function App({
     // does not coexist with scroll-triggered loading — two drivers trip over each
     // other on hasMore and the cursor (agy review, item 1).
     void (async () => {
-      const first = await bridge().matches.page({ limit: PAGE });
+      let first: StoredMatchMeta[];
+      try {
+        first = await bridge().matches.page({ limit: PAGE });
+      } finally {
+        // answered or failed, the library has been asked: the boot pane
+        // gives way to the list / the onboarding / the empty state
+        if (!cancelled) setListReady(true);
+      }
       if (cancelled) return;
       setMetas(first);
       setHasMore(first.length === PAGE);
@@ -219,6 +226,10 @@ export default function App({
   }, []);
 
   const [isLoading, setIsLoading] = useState(false);
+  // false until the first page of the library has answered: until then an
+  // empty `metas` means "not read yet", not "no matches" (the onboarding
+  // used to flash here on every start of a non-empty library).
+  const [listReady, setListReady] = useState(false);
 
   // perf-1: prefer the lazy per-round open (only round 0 parsed for a shuffle
   // with a ready sidecar); feature-detected so fixture/test bridge stubs that
@@ -575,6 +586,11 @@ export default function App({
                 />
               ) : isLoading ? (
                 <div className="empty-state">{t("nav.loading")}</div>
+              ) : !listReady ? (
+                <div className="empty-state boot-pane" data-testid="boot-pane">
+                  <span role="status">{t("nav.readingLibrary")}</span>
+                  <span className="rpt-fill-line boot-pane-line" aria-hidden />
+                </div>
               ) : metas.length === 0 ? (
                 <div className="onboard" data-testid="onboard">
                   <h2>{t("nav.onboard.welcome")}</h2>

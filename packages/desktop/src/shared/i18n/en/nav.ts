@@ -6,6 +6,7 @@ export const enNav = {
   "nav.tab.settings": "Settings",
   "nav.tab.radar": "Timing radar",
   "nav.tab.dev": "Developer",
+  "nav.readingLibrary": "Reading your match library…",
   "nav.loading": "Loading...",
   "nav.selectMatch": "Select a match",
   "nav.onboard.welcome": "Welcome to gladlog",

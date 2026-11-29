@@ -97,6 +97,10 @@ export const zhReportAi = {
   "report.ai.reviewing": "首轮已出结果,正在 AI 自查(多一次 AI 调用)",
 
   // ── StructuredAnalysisPanel.tsx (running status) ──
+  "report.ai.stepFirst": "首轮分析",
+  "report.ai.stepReview": "AI 自查",
+  "report.ai.waitElsewhere":
+    "分析在后台跑,可以先去看战报或回放,切回来不会中断。",
   "report.ai.running": "分析中",
   // ── fix round 1: English left in migrated files ──
   "report.finding.evidence": "证据",

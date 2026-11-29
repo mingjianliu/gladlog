@@ -111,6 +111,10 @@ export const enReportAi = {
     "First results are in; running the AI self-review (one more AI call)",
 
   // ── StructuredAnalysisPanel.tsx (running status) ──
+  "report.ai.stepFirst": "First pass",
+  "report.ai.stepReview": "AI self-review",
+  "report.ai.waitElsewhere":
+    "This runs in the background — read the report or the replay meanwhile; coming back does not interrupt it.",
   "report.ai.running": "Analyzing",
   // ── fix round 1: English left in migrated files ──
   "report.finding.evidence": "Evidence",

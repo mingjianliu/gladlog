@@ -3,9 +3,69 @@
   <head>
     <meta charset="UTF-8" />
     <title>gladlog</title>
+    <!-- Boot splash: painted from this file alone, before the bundle has been
+         read (the window used to sit white, then empty, for that stretch).
+         React's first render replaces #root's children. One animation, on
+         transform only, so it keeps moving while the main thread parses JS. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #17191e;
+      }
+      .boot {
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        color: #e7e2d7;
+        font:
+          600 22px/1 -apple-system,
+          "Segoe UI",
+          system-ui,
+          sans-serif;
+      }
+      .boot-line {
+        position: relative;
+        width: 160px;
+        height: 2px;
+        overflow: hidden;
+        background: #2a2e37;
+      }
+      .boot-line::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        width: 40%;
+        background: #e7e2d7;
+        transform: translateX(-100%);
+        animation: boot-sweep 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      @keyframes boot-sweep {
+        to {
+          transform: translateX(250%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-line::after {
+          animation: none;
+          transform: none;
+          width: 100%;
+          opacity: 0.4;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot" role="status" aria-label="gladlog">
+        <span>gladlog</span>
+        <span class="boot-line"></span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -8037,3 +8037,129 @@ td.radar-matrix-spec {
   font: inherit;
   min-height: 30px;
 }
+
+/* ════════════════════════════════════════════════════════════════════════
+   Waiting states (2026-11-29). One rule: a wait shows that work is going on
+   with ONE transform-only animation (compositor thread: it keeps moving while
+   the main thread parses a log) plus a true status line — never a spinner
+   with nothing behind it. prefers-reduced-motion: the status text carries it.
+   ════════════════════════════════════════════════════════════════════════ */
+/* app start: the library has not answered yet */
+.boot-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-2);
+}
+.boot-pane-line {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: 160px;
+  height: 2px;
+}
+/* opening a match: a playhead sweeps the empty plot */
+.rpt-skel-plot {
+  position: relative;
+  overflow: hidden;
+}
+.rpt-skel-scan {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent calc(100% - 120px),
+    rgb(231 226 215 / 7%) calc(100% - 2px),
+    rgb(231 226 215 / 55%) calc(100% - 2px),
+    rgb(231 226 215 / 55%) 100%
+  );
+  transform: translateX(-100%);
+  animation: rpt-skel-scan 2.2s linear infinite;
+  will-change: transform;
+}
+@keyframes rpt-skel-scan {
+  to {
+    transform: translateX(0);
+  }
+}
+/* AI analysis running */
+.rpt-ai-wait {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  margin-top: 12px;
+  padding: 18px 22px 20px;
+  background: var(--surface-hero);
+  border-radius: 6px;
+  max-width: var(--measure);
+  overflow: hidden;
+}
+.rpt-ai-wait-time {
+  font-family: var(--font-num);
+  font-weight: 600;
+  font-size: 44px;
+  line-height: 1;
+  color: var(--ink);
+  min-width: 2.6em;
+  font-variant-numeric: tabular-nums;
+}
+.rpt-ai-wait-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.rpt-ai-wait-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.rpt-ai-wait-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  gap: 18px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.rpt-ai-wait-steps li::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--mute);
+}
+.rpt-ai-wait-steps li.done::before {
+  background: var(--mute);
+}
+.rpt-ai-wait-steps li.now {
+  color: var(--ink);
+}
+.rpt-ai-wait-steps li.now::before {
+  background: var(--win);
+  border-color: var(--win);
+}
+.rpt-ai-wait-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.rpt-ai-wait > .rpt-fill-line {
+  bottom: 0;
+  height: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rpt-skel-scan {
+    animation: none;
+    display: none;
+  }
+}

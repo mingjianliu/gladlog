@@ -1246,44 +1246,50 @@ export function StructuredAnalysisPanel({
       )}
 
       {state === "running" && (
-        // 状态行:计时 + 实际后端/模型 + CLI 假流式说明 + 重试标注。CLI 后端
-        // 全程无 delta,这一行是用户唯一的「没卡死」证据;API 后端另有下面的
-        // preview 流式预览,这行只补计时。
-        <p
-          className="rpt-ai-none"
-          data-testid="analysis-running-status"
-          style={{ color: "var(--ink-2)", fontSize: "12px", marginTop: "8px" }}
-        >
-          {[
-            runMeta?.backend && runMeta?.model
-              ? t("report.ai.runningWith", {
-                  model: backendModelLabel(
-                    runMeta.backend,
-                    runMeta.model,
-                    lang,
-                  ),
-                })
-              : t("report.ai.running"),
-            elapsedS != null
-              ? t("report.pro.elapsed", { t: fmtElapsed(elapsedS) })
-              : null,
-            cliWaitHint(runMeta?.backend, lang),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-          {retrying && (
-            <>
-              <br />
-              {t("report.ai.retrying")}
-            </>
+        // 等待区:计时(每秒跳一次,是「没卡死」的证据——CLI 后端全程无 delta)
+        // + 实际后端/模型 + 当前步骤 + 一句「可以先去看别的」。唯一的动效是
+        // 底边那条扫线(transform,走合成线程)。
+        <div className="rpt-ai-wait" data-testid="analysis-running-status">
+          {elapsedS != null && (
+            <span className="rpt-ai-wait-time" aria-hidden="true">
+              {fmtElapsed(elapsedS)}
+            </span>
           )}
-          {reviewing && (
-            <>
-              <br />
-              {t("report.ai.reviewing")}
-            </>
-          )}
-        </p>
+          <div className="rpt-ai-wait-body">
+            <p className="rpt-ai-wait-title" role="status">
+              {runMeta?.backend && runMeta?.model
+                ? t("report.ai.runningWith", {
+                    model: backendModelLabel(
+                      runMeta.backend,
+                      runMeta.model,
+                      lang,
+                    ),
+                  })
+                : t("report.ai.running")}
+            </p>
+            <ol className="rpt-ai-wait-steps">
+              <li className={reviewing ? "done" : "now"}>
+                {t("report.ai.stepFirst")}
+              </li>
+              {reviewing && (
+                <li className="now">{t("report.ai.stepReview")}</li>
+              )}
+            </ol>
+            {retrying && (
+              <p className="rpt-ai-wait-note">{t("report.ai.retrying")}</p>
+            )}
+            {reviewing && (
+              <p className="rpt-ai-wait-note">{t("report.ai.reviewing")}</p>
+            )}
+            {cliWaitHint(runMeta?.backend, lang) && (
+              <p className="rpt-ai-wait-note">
+                {cliWaitHint(runMeta?.backend, lang)}
+              </p>
+            )}
+            <p className="rpt-ai-wait-note">{t("report.ai.waitElsewhere")}</p>
+          </div>
+          <span className="rpt-fill-line" aria-hidden="true" />
+        </div>
       )}
       {state === "running" && preview && (
         <pre className="rpt-ai-preview" data-testid="ai-preview">

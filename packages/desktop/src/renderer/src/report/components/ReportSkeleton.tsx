@@ -112,22 +112,28 @@ export function SkelChart() {
         <span className="rpt-card-label">{t("report.timeline.label")}</span>
         <SkelBar w={64} h={24} className="rpt-skel-ctl" />
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="rpt-timeline">
-        {[0, 0.5, 1].map((p) => (
-          <g key={p}>
-            <line
-              x1={PAD.l}
-              x2={W - PAD.r}
-              y1={y(p)}
-              y2={y(p)}
-              className="rpt-tl-grid"
-            />
-            <text x={4} y={y(p) + 4} className="rpt-tl-axis">
-              {`${Math.round(p * 100)}%`}
-            </text>
-          </g>
-        ))}
-      </svg>
+      {/* The one moving thing on a loading report: a playhead sweeping the
+          empty plot (transform only — it runs on the compositor while the
+          main thread derives). */}
+      <div className="rpt-skel-plot">
+        <span className="rpt-skel-scan" />
+        <svg viewBox={`0 0 ${W} ${H}`} className="rpt-timeline">
+          {[0, 0.5, 1].map((p) => (
+            <g key={p}>
+              <line
+                x1={PAD.l}
+                x2={W - PAD.r}
+                y1={y(p)}
+                y2={y(p)}
+                className="rpt-tl-grid"
+              />
+              <text x={4} y={y(p) + 4} className="rpt-tl-axis">
+                {`${Math.round(p * 100)}%`}
+              </text>
+            </g>
+          ))}
+        </svg>
+      </div>
       <div className="rpt-tl-legend rpt-skel-legend">
         {[56, 64, 52, 60, 58, 54].map((w, i) => (
           <SkelBar key={i} w={w} />
@@ -279,14 +285,20 @@ export function ReportBodySkeleton({
   const { t } = useT();
   return (
     <div className="rpt-body" data-testid="rpt-body-skeleton">
-      <SkelKpiRow />
+      {/* Same order as the report since the direction pass: the raised
+          surface with the curve first, the KPI row under it. */}
+      <div className="rpt-summary rpt-death-hero">
+        <div className="rpt-hero-curve">
+          <SkelToolbar />
+          <SkelChart />
+          <SkelWindows />
+        </div>
+      </div>
+      <div className="rpt-kpi-strip">
+        <SkelKpiRow />
+      </div>
       <div className="rpt-report-grid">
         <div className="rpt-col-main">
-          <div>
-            <SkelToolbar />
-            <SkelChart />
-            <SkelWindows />
-          </div>
           <div className="rpt-body-cols">
             <SkelMeters teamSizes={teamSizes} />
             <SkelEngage />

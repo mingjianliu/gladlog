@@ -475,6 +475,9 @@ function createWindow(): BrowserWindow {
     ...(posValid ? { x: saved!.x, y: saved!.y } : {}),
     minWidth: MIN_WINDOW.width,
     minHeight: MIN_WINDOW.height,
+    // --bg (styles.css): the frame is this colour from its first paint, not
+    // white until the renderer's stylesheet arrives.
+    backgroundColor: "#17191e",
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
       contextIsolation: true,

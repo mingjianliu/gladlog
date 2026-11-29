@@ -6,6 +6,7 @@ export const zhNav = {
   "nav.tab.settings": "设置",
   "nav.tab.radar": "择时雷达",
   "nav.tab.dev": "开发者",
+  "nav.readingLibrary": "正在读取对局库…",
   "nav.loading": "加载中...",
   "nav.selectMatch": "选择一场对局",
   "nav.onboard.welcome": "欢迎使用 gladlog",
