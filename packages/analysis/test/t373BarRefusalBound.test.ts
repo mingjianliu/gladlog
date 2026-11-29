@@ -1,22 +1,22 @@
 /**
  * Pipeline T373 (GH #225 comment D, Fable deep audit 2026-11-28): a
- * SPELL_CAST_FAILED of the spell later than the bar can have run is a later,
- * separate press — not the bar's refusal. Shape of 2c47e3d5: a Polymorph bar
- * begun 112.48 s, Counterspell pressed 0.70 s in, no end row, a line-of-sight
- * refusal 2.0 s in, the next Polymorph bar 3.09 s in; the round's completed
- * Polymorph bars took 1.37 / 1.39 s and DB2 gives 1.7 s. The reader called
- * the bar `refused` by that row.
+ * SPELL_CAST_FAILED of the spell after the unit pressed something a cast bar
+ * cannot outlive (T148's press) is a later, separate press — not the bar's
+ * refusal. Shape of 2c47e3d5: a Polymorph bar begun 112.48 s, Counterspell
+ * pressed 0.70 s in, no end row, a line-of-sight refusal 2.0 s in, the next
+ * Polymorph bar 3.09 s in. The reader called the bar `refused` by that row.
+ *
+ * The ticket asked for a bound from the DB2 cast time; codex 85-tk-L4-T373-1
+ * #1 found bars still running past it on real logs (a761a4b2: Benediction
+ * interrupted 2.294 s in; 79df940a: Smite completed 1.828 s in under Curse of
+ * Tongues, its unslowed bar 1.395 s), so a late refusal with no press before
+ * it stays the bar's.
  */
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src";
-import { officialCastTimeS } from "../src/data/spellCastTimes";
-import {
-  BAR_END_ROW_SLACK_S,
-  castBarLastEndS,
-  castBarOutcomesOf,
-} from "../src/utils/castBarOutcomes";
+import { castBarOutcomesOf } from "../src/utils/castBarOutcomes";
 import type { CastFailedEvent } from "../src/utils/rawStreams";
 import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
@@ -25,6 +25,7 @@ const at = (s: number) => T0 + s * 1000;
 const POLYMORPH = "118";
 const COUNTERSPELL = "2139";
 const LOS = "Target not in line of sight";
+// makeSpellCastEvent(spell, ts, destId, destName, srcId, srcName)
 const start = (spellId: string, s: number) => ({
   ...makeSpellCastEvent(spellId, at(s), "e1", "Enemy", "p1", "Me"),
   logLine: {
@@ -43,115 +44,72 @@ const fail = (spellId: string, s: number, reason: string): CastFailedEvent => ({
   reason,
 });
 
-/** two completed Polymorph bars (1.37 / 1.39 s), then the bar at 20 s */
-function outcomesOf(opts: {
-  barAt?: number;
-  completed?: Array<[number, number]>;
-  extraCasts?: ReturnType<typeof success>[];
-  nextBarAt?: number;
-  failed: CastFailedEvent[];
-  spell?: string;
-}) {
-  const spell = opts.spell ?? POLYMORPH;
-  const completed = opts.completed ?? [
-    [0, 1.37],
-    [10, 1.39],
-  ];
-  const barAt = opts.barAt ?? 20;
+/** two completed Polymorph bars (1.37 / 1.39 s), then the bar at 20 s and
+ * the next one at 23.09 s */
+function barAt20(opts: { pressAt?: number; failed: CastFailedEvent[] }) {
   const unit = makeUnit("p1", {
     name: "Me",
     reaction: CombatUnitReaction.Friendly,
     info: {},
-    castStartEvents: [
-      ...completed.map(([s]) => start(spell, s)),
-      start(spell, barAt),
-      ...(opts.nextBarAt !== undefined ? [start(spell, opts.nextBarAt)] : []),
-    ],
+    castStartEvents: [0, 10, 20, 23.09].map((s) => start(POLYMORPH, s)),
     spellCastEvents: [
-      ...completed.map(([s, d]) => success(spell, s + d)),
-      ...(opts.extraCasts ?? []),
+      success(POLYMORPH, 1.37),
+      success(POLYMORPH, 11.39),
+      ...(opts.pressAt !== undefined
+        ? [success(COUNTERSPELL, opts.pressAt)]
+        : []),
     ],
   });
-  const r = castBarOutcomesOf({ unit, startMs: T0, failed: opts.failed });
-  return r.find((o) => o.t === barAt)!;
+  return castBarOutcomesOf({ unit, startMs: T0, failed: opts.failed }).find(
+    (o) => o.t === 20,
+  )!;
 }
 
 beforeAll(async () => {
   await ensureAnalysisData();
 });
 
-describe("T373: 读条的拒绝行不能晚于这条读条最长能读的时间", () => {
-  it("DB2 读条时间就是表里的值(变形术 1.7 s);没有读条时间的技能是 null", () => {
-    expect(officialCastTimeS(POLYMORPH)).toBe(1.7);
-    expect(officialCastTimeS("999999999")).toBeNull();
-  });
-
-  it("2c47e3d5 的形状:2.0 s 后的视野拒绝是后来的另一次按键,读条记为被顶掉,不是被拒", () => {
-    const o = outcomesOf({
-      extraCasts: [success(COUNTERSPELL, 20.7)],
-      nextBarAt: 23.09,
-      failed: [fail(POLYMORPH, 22.0, LOS)],
+describe("T373: 读条中按了它活不过的键之后,同技能的失败行是后来那次按键的", () => {
+  it("2c47e3d5 的形状:反制之后 2.0 s 的视野拒绝不是这条读条的结局,读条在反制那一刻被顶掉", () => {
+    const o = barAt20({ pressAt: 20.7, failed: [fail(POLYMORPH, 22.0, LOS)] });
+    expect(o.end).toEqual({
+      kind: "none",
+      superseded: { atS: 20.7, near: null },
     });
-    expect(o.end.kind).toBe("none");
-    expect(o.end.kind === "none" && o.end.superseded).toBeTruthy();
     expect(o.laterPress).toEqual({
       row: fail(POLYMORPH, 22.0, LOS),
       readAsRefusal: true,
+      afterPressS: 20.7,
     });
   });
 
-  it("读条时间之内的拒绝照旧是这条读条的结局", () => {
-    const o = outcomesOf({
-      nextBarAt: 23.09,
-      failed: [fail(POLYMORPH, 21.6, LOS)],
-    });
+  it("中间没有这样的按键:晚到的拒绝照旧是读条的结局(被减速的读条能读过 DB2 时间)", () => {
+    const o = barAt20({ failed: [fail(POLYMORPH, 22.3, LOS)] });
     expect(o.end).toEqual({
       kind: "refused",
-      atS: 21.6,
-      row: fail(POLYMORPH, 21.6, LOS),
+      atS: 22.3,
+      row: fail(POLYMORPH, 22.3, LOS),
     });
     expect(o.laterPress).toBeUndefined();
   });
 
-  it("边界:DB2 读条时间 + 余量之内算,超过就不算", () => {
-    const edge = 20 + 1.7 + BAR_END_ROW_SLACK_S;
-    expect(castBarLastEndS([], POLYMORPH, 20)).toBeCloseTo(edge, 9);
-    const inside = outcomesOf({
-      nextBarAt: 23.5,
-      failed: [fail(POLYMORPH, edge - 0.001, LOS)],
-    });
-    expect(inside.end.kind).toBe("refused");
-    const past = outcomesOf({
-      nextBarAt: 23.5,
-      failed: [fail(POLYMORPH, edge + 0.01, LOS)],
-    });
-    expect(past.end.kind).toBe("none");
+  it("拒绝在按键之前:是这条读条的", () => {
+    const o = barAt20({ pressAt: 20.7, failed: [fail(POLYMORPH, 20.5, LOS)] });
+    expect(o.end.kind).toBe("refused");
+    expect(o.laterPress).toBeUndefined();
   });
 
-  it("本局读完的同技能读条比 DB2 长(被减速)时,上限取那条读条的长度", () => {
-    const o = outcomesOf({
-      completed: [[0, 2.2]],
-      nextBarAt: 23.5,
-      failed: [fail(POLYMORPH, 22.3, LOS)],
-    });
+  it("拒绝和按键在同一毫秒:行没有先后,算这条读条的", () => {
+    const o = barAt20({ pressAt: 20.7, failed: [fail(POLYMORPH, 20.7, LOS)] });
     expect(o.end.kind).toBe("refused");
   });
 
-  it("DB2 没有读条时间的技能不设上限,和以前一样", () => {
-    const o = outcomesOf({
-      spell: "999999999",
-      completed: [],
-      failed: [fail("999999999", 23.5, LOS)],
-    });
-    expect(o.end.kind).toBe("refused");
-  });
-
-  it("晚到的「尚未恢复」行也不挡被顶掉:记下来,readAsRefusal = false", () => {
-    const o = outcomesOf({
-      nextBarAt: 23.09,
+  it("按键之后只有「尚未恢复」行:也不挡被顶掉,记下来,readAsRefusal = false", () => {
+    const o = barAt20({
+      pressAt: 20.7,
       failed: [fail(POLYMORPH, 22.5, "Not yet recovered")],
     });
-    expect(o.end.kind === "none" && o.end.superseded).toBeTruthy();
+    expect(o.end.kind === "none" && o.end.superseded?.atS).toBe(20.7);
     expect(o.laterPress?.readAsRefusal).toBe(false);
   });
 });

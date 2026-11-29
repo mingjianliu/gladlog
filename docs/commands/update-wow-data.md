@@ -437,12 +437,6 @@ npx tsx packages/analysis/scripts/datagen/genSpellTargeting.ts
 #      「你本可以用 X 躲这个控」。非零退出 = 学派/免疫真值对照组不匹配(如
 #      保护祝福不再是纯物理免疫),按实测改对照组,不要放宽断言。)
 npx tsx packages/analysis/scripts/datagen/genSpellSchools.ts
-# 6j'. Official cast times (T373; SpellMisc.CastingTimeIndex → SpellCastTimes.Base,
-#      haste 前的读条时间)。消费方 data/spellCastTimes.ts 的 officialCastTimeS,给读条
-#      结局判定(castBarOutcomes.ts 的 castBarLastEndS)一个上限:晚于它的拒绝行是后来
-#      另一次按键,不是这条读条的结局。非零退出 = 读条时间对照组(变形术 1.7 s 等)
-#      不匹配,按实测改对照组,不要放宽断言。
-npx tsx packages/analysis/scripts/datagen/genSpellCastTimes.ts
 # 6k. Ability effect facts (GH #29 阶段 2 地基;SpellEffect aura69 吸收 /
 #      Effect 10,136 + aura 8,20 治疗(按 ImplicitTarget 分自愈与他愈)/ aura118,259
 #      受治疗增益 / aura31 加速。消费方 data/abilityProfile.ts。非零退出 = 正反

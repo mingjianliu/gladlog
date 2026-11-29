@@ -18,7 +18,6 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { NOT_READY_REASONS } from "../analysis/candidates/shared";
-import { officialCastTimeS } from "../data/spellCastTimes";
 import { rowIsPressEndingCast } from "./castCommitSpans";
 import { CANCEL_CC_NEAR_S, forcedStopInstantsMs } from "./castStopEvidence";
 import { isStasisReplayCast } from "./combatStates";
@@ -163,45 +162,19 @@ export interface CastBarOutcome extends CastBarStart {
   earlierFailure: boolean;
   /**
    * T373: a SPELL_CAST_FAILED of the spell inside the bar's window that came
-   * after the bar could still have been running (`castBarLastEndS`) — a
-   * later, separate press of the same spell, set aside: neither the bar's
+   * after the unit pressed something a cast bar cannot outlive (the T148
+   * press, `rowIsPressEndingCast`) — the bar was over by then, so the row is
+   * a later, separate press of the spell, set aside: neither the bar's
    * refusal nor a row that keeps it from being `superseded`. Only on a bar
    * no other row ended. `row` is the one the reading before T373 took as the
-   * bar's refusal (`readAsRefusal`), else the first such row.
+   * bar's refusal (`readAsRefusal`), else the first such row; `afterPressS`
+   * the press.
    */
-  laterPress?: { row: CastFailedEvent; readAsRefusal: boolean };
-}
-
-/**
- * T373: how late a refusal row may come after the end of the longest bar the
- * spell can run and still be that bar's — the log's own jitter between a
- * START row and the end row of the same bar (see `castBarLastEndS`).
- */
-export const BAR_END_ROW_SLACK_S = 0.25;
-
-/**
- * T373 (GH #225 comment D): the last instant a bar of `spellId` begun at
- * `startS` can still have been running — its official cast time before haste
- * (`officialCastTimeS`; haste only shortens a bar) or, when longer, the
- * longest bar of the spell the unit completed in `outcomes` (a slowed cast,
- * a talent), plus `BAR_END_ROW_SLACK_S`. Infinity when DB2 gives the spell no
- * cast time (unknown: no bound, the reading before T373). A SPELL_CAST_FAILED
- * of the spell past it is a later press, not the bar's end (2c47e3d5: a
- * Polymorph bar begun 112.48 s, a line-of-sight refusal 2.0 s in; DB2 1.7 s,
- * the round's two completed Polymorph bars 1.37 / 1.39 s).
- */
-export function castBarLastEndS(
-  outcomes: readonly Pick<CastBarOutcome, "id" | "t" | "end">[],
-  spellId: string,
-  startS: number,
-): number {
-  const official = officialCastTimeS(spellId);
-  if (official === null) return Infinity;
-  let longest = official;
-  for (const o of outcomes)
-    if (o.id === spellId && o.end.kind === "completed")
-      longest = Math.max(longest, o.end.atS - o.t);
-  return startS + longest + BAR_END_ROW_SLACK_S;
+  laterPress?: {
+    row: CastFailedEvent;
+    readAsRefusal: boolean;
+    afterPressS: number;
+  };
 }
 
 /**
@@ -222,7 +195,9 @@ export function castBarLastEndS(
  *     own global cooldown), and one for a reason this same log shows on a
  *     press before a bar's SUCCESS or interruption row ("Another action is
  *     in progress" — learned from the log's rows, no table of client
- *     strings);
+ *     strings) — and one after the unit pressed something a cast bar cannot
+ *     outlive (T148's press): the bar was over then, the row is a later
+ *     press's (T373, `laterPress`);
  *  6. else none — `superseded` when no failure row of the spell sits in the
  *     window at all and the unit's next bar's start closed it (T47), that
  *     next bar not an instant one, or a press a cast bar cannot outlive came
@@ -422,10 +397,32 @@ export function castBarOutcomesOf(params: {
     return { ...s, end: { kind: "none" }, earlierFailure: fails.length > 0 };
   });
   for (const [i, windowFails] of undecided) {
-    // T373: a row past the bar's longest possible run is a later press of
-    // the spell, not this bar's row — for the refusal and for `superseded`
-    const lastEndS = castBarLastEndS(outcomes, starts[i]!.id, starts[i]!.t);
-    const fails = windowFails.filter((e) => e.tSeconds <= lastEndS);
+    const s = starts[i]!;
+    const nextBarS = starts[i + 1]?.t;
+    // T148: the unit pressed something a cast bar cannot outlive
+    // (`rowIsPressEndingCast`, the kick audit's open-bar reading). A SUCCESS
+    // of the previous bar's spell inside the queue tolerance of this START is
+    // that bar's queued completion, no new press.
+    const prevBar = starts[i - 1];
+    const pressS = pressEndingCastS.find(
+      (p) =>
+        p.t > s.t &&
+        p.id !== s.id &&
+        !(
+          prevBar !== undefined &&
+          p.id === prevBar.id &&
+          p.t <= s.t + CAST_QUEUE_TOLERANCE_MS / 1000
+        ),
+    )?.t;
+    // T373 (GH #225 comment D): the bar was over at that press, so a row of
+    // the spell after it is a later press's — neither this bar's refusal nor
+    // a row that keeps it from `superseded` (2c47e3d5: a Polymorph bar begun
+    // 112.48 s, Counterspell 0.70 s in, a line-of-sight refusal 2.0 s in that
+    // the reader took as the bar's end). A row in the press's own instant
+    // stays the bar's (the rows carry no order).
+    const fails = windowFails.filter(
+      (e) => pressS === undefined || e.tSeconds <= pressS,
+    );
     const isRefusal = (e: CastFailedEvent) => {
       const reason = e.reason.trim();
       return !NOT_READY_REASONS.has(reason) && !busyReasons.has(reason);
@@ -439,35 +436,20 @@ export function castBarOutcomesOf(params: {
       };
       continue;
     }
-    const laterRows = windowFails.filter((e) => e.tSeconds > lastEndS);
+    const laterRows = windowFails.filter((e) => !fails.includes(e));
     const laterRefusal = laterRows.find(isRefusal);
-    if (laterRows.length > 0)
+    if (laterRows.length > 0 && pressS !== undefined)
       outcomes[i] = {
         ...outcomes[i]!,
         laterPress: {
           row: laterRefusal ?? laterRows[0]!,
           readAsRefusal: laterRefusal !== undefined,
+          afterPressS: pressS,
         },
       };
     // T47: no row of the spell at all, and the unit's next bar began inside
-    // this one's cap — it had ended by then (`superseded`)
-    const s = starts[i]!;
-    const nextBarS = starts[i + 1]?.t;
-    // T148: …or the unit pressed something a cast bar cannot outlive
-    // (`rowIsPressEndingCast`, the kick audit's open-bar reading) before
-    // that. A SUCCESS of the previous bar's spell inside the queue tolerance
-    // of this START is that bar's queued completion, no new press.
-    const prevBar = starts[i - 1];
-    const pressS = pressEndingCastS.find(
-      (p) =>
-        p.t > s.t &&
-        p.id !== s.id &&
-        !(
-          prevBar !== undefined &&
-          p.id === prevBar.id &&
-          p.t <= s.t + CAST_QUEUE_TOLERANCE_MS / 1000
-        ),
-    )?.t;
+    // this one's cap — it had ended by then (`superseded`) — or (T148) the
+    // press above came before that
     const byPress =
       pressS !== undefined && (nextBarS === undefined || pressS < nextBarS);
     const nextS = byPress ? pressS : nextBarS;
