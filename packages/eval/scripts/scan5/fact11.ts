@@ -1867,32 +1867,34 @@ const SWINGS = new Set([
   "RANGE_MISSED",
 ]);
 
-/** The REMOVED that closes the application `a` among `auras`, the
- * producer's pairing (`buildAuraIntervals`: by spell and source): the first
- * logged after it, not past that source's next application of the spell
- * (pipeline T325, 45e12c2b r1 2:05: a Vanish with no REMOVED read the next
- * Vanish's, 36 s later). */
+/** The REMOVED that closes the application `a` among `auras`, as the
+ * producer pairs them (`buildAuraIntervals`): the first of the spell logged
+ * after it, from any source (a close falls back to any source of the
+ * spell), however late — the log showed that end — and none past a later
+ * application of the spell after the official length, where the aura had
+ * dropped unseen (pipeline T325, 45e12c2b r1 2:05: a Vanish with no REMOVED
+ * read the next Vanish's, 36 s later). One re-announced inside the length
+ * is the same aura (605 1405c83e r4 0:32, b81efd46 r1 1:58: Mass
+ * Invisibility APPLIED twice, one REMOVED); a REMOVED a few ms past the
+ * length is its end (3f5210f3 r4 1:29: Burrow's at 5.010 s). */
 function ownRemovedOf(auras: any[], a: any): any {
   const id = String(a.spellId);
-  const same = (r: any): boolean =>
-    String(r.spellId) === id &&
-    (a.srcUnitId === undefined || r.srcUnitId === a.srcUnitId);
-  const after = (r: any): boolean =>
-    tsOf(r) > tsOf(a) ||
-    (tsOf(r) === tsOf(a) &&
-      r.logLine?.lineIndex !== undefined &&
-      a.logLine?.lineIndex !== undefined &&
-      r.logLine.lineIndex > a.logLine.lineIndex);
-  const nextApplied = auras.find(
-    (r) => r !== a && ev(r) === APPLIED && same(r) && after(r),
-  );
-  return auras.find(
-    (r) =>
-      ev(r) === REMOVED &&
-      same(r) &&
-      after(r) &&
-      (!nextApplied || tsOf(r) <= tsOf(nextApplied)),
-  );
+  const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
+  const line = (r: any): number => r.logLine?.lineIndex ?? -1;
+  const later = auras
+    .filter(
+      (r) =>
+        r !== a &&
+        String(r.spellId) === id &&
+        (tsOf(r) > tsOf(a) ||
+          (tsOf(r) === tsOf(a) && line(r) > line(a) && line(a) >= 0)),
+    )
+    .sort((x, y) => tsOf(x) - tsOf(y) || line(x) - line(y));
+  for (const r of later) {
+    if (ev(r) === APPLIED && tsOf(r) > tsOf(a) + lenMs) return undefined;
+    if (ev(r) === REMOVED) return r;
+  }
+  return undefined;
 }
 
 /** GH #195 (user ruling 2026-11-07): the first aimed hit on `unit` in
@@ -2051,8 +2053,7 @@ function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
       )
         return false;
       const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
-      const removed = ownRemovedOf(auras, a);
-      if (removed && tsOf(removed) <= tsOf(a) + lenMs) return false;
+      if (ownRemovedOf(auras, a)) return false;
       const first = holderFirstOwnActionAfterMs(
         target,
         tsOf(a),
@@ -2159,8 +2160,7 @@ function stealthSelfEndedClause(ctx: IRoundCtx): void {
         continue;
       const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
       const capMs = Math.min(tsOf(a) + lenMs, roundEnd);
-      const removed = ownRemovedOf(auras, a);
-      if (removed && tsOf(removed) <= tsOf(a) + lenMs) continue;
+      if (ownRemovedOf(auras, a)) continue;
       const fromS = (tsOf(a) - ctx.start) / 1000;
       const endS = untargetableEndS(
         target,

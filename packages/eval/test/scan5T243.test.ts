@@ -444,7 +444,12 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
   const scanClause = (
     failed: string,
     hitMs?: number,
-    { vanishMs = 56_000, bracket = "0:55–0:58", tail = "" } = {},
+    {
+      vanishMs = 56_000,
+      bracket = "0:55–0:58",
+      tail = "",
+      more = [] as Array<[string, number]>,
+    } = {},
   ): string[] => {
     const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
     const rogue = {
@@ -456,6 +461,7 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
       spellCastEvents: [cast(vanishMs + 1_300, "r", "1833", "Cheap Shot")],
       auraEvents: [
         aura(LogEvent.SPELL_AURA_APPLIED, vanishMs, "r", "11327", "Vanish"),
+        ...more.map(([e, ms]) => aura(e, ms, "r", "11327", "Vanish")),
       ],
       damageIn:
         hitMs === undefined
@@ -492,6 +498,34 @@ describe("stealthSelfEndedClause (T325, user-approved wording 2026-11-28)", () =
 
   it("leaves one an aimed hit ended (GH #195)", () => {
     expect(scanClause("not enough damage", 57_200)).toEqual([]);
+  });
+
+  it("a REMOVED the log shows is the end, as the producer pairs it", () => {
+    // a few ms past the official 1.5 s (3f5210f3 r4: Burrow's at 5.010 s)
+    expect(
+      scanClause("not enough damage", 57_400, {
+        more: [[LogEvent.SPELL_AURA_REMOVED, 57_510]],
+      }),
+    ).toEqual([]);
+    // after a re-announcement inside the length (1405c83e r4: Mass
+    // Invisibility APPLIED twice, one REMOVED)
+    expect(
+      scanClause("not enough damage", 57_400, {
+        more: [
+          [LogEvent.SPELL_AURA_APPLIED, 56_100],
+          [LogEvent.SPELL_AURA_REMOVED, 57_450],
+        ],
+      }),
+    ).toEqual([]);
+    // …but not past a later application after the length: that one's
+    expect(
+      scanClause("not enough damage", undefined, {
+        more: [
+          [LogEvent.SPELL_AURA_APPLIED, 92_000],
+          [LogEvent.SPELL_AURA_REMOVED, 93_000],
+        ],
+      }),
+    ).toEqual(["missing"]);
   });
 
   it("a hit after the holder's own action does not change what ended it (T113 overBeforeHit)", () => {
