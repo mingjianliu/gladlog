@@ -496,57 +496,93 @@ export const KW_HOLD_ENDS_AT_REMOVED_IDS: ReadonlySet<string> = new Set([
 
 /**
  * Where an R50 shield's press (`KW_HOLD_ENDS_AT_REMOVED_IDS`) by `holder` at
- * `castS` (seconds from the round's start) ends the span machine's hold: its
- * own aura run on the holder — the holder's own application nearest the
- * press within `SAVE_CAST_AURA_PAIR_S`, still up after the press (a run that
- * closed before it, or in its millisecond, is an earlier shield's: codex
- * 85-claude-b-T350-1 #1, -3 #2) — at that run's logged end, in seconds.
- * "Own" is the holder's GUID or its name: `saveAuraIntervals` keys a source
- * by the first GUID seen under its name (-1 #3). Undefined for every other
- * spell, for a press with no such run, for a run whose start or end the log
- * never showed (no APPLIED to pair, no REMOVED to end at: the official hold
- * stands, -3 #4), and for a run the builder closed on another caster's
- * REMOVED (-3 #3: the holder's own close is what ends its shield).
- * `intervals` = the holder's `saveAuraIntervals`. The one reading for the
- * machine (the press's hold, step 1, and the shield's own aura cut, step 2b)
- * and corpusFactScan4's `defenselessExternalCaster`.
+ * `castMs` ends the span machine's hold, in seconds from `matchStartMs`: the
+ * REMOVED that closed the press's own aura run, read from the holder's rows
+ * in log order (not from the interval builder, which joins a REMOVED and a
+ * re-APPLIED of one millisecond, closes a run on another caster's row, and
+ * infers starts — codex 85-claude-b-T350-1…-4):
+ *  - the run: the holder's own APPLIED (its GUID or its name) of the shield
+ *    nearest the press within `SAVE_CAST_AURA_PAIR_S`, still open after the
+ *    press — a run whose close is logged in or before the press's
+ *    millisecond is an earlier shield's;
+ *  - its close: the first REMOVED of the shield after it in log order that
+ *    is the holder's own, or has no source while no other caster's run of
+ *    the shield (an APPLIED or REFRESH with no REMOVED of its own yet) is
+ *    open; a source-less close that is ambiguous is passed over; another
+ *    caster's REMOVED never closes it.
+ * Undefined for every other spell, for a press with no own APPLIED to pair,
+ * and for a run with no close of its own logged: the official hold stands.
+ * The one reading for the machine (the press's hold, step 1, and the
+ * shield's own aura cut, step 2b), corpusFactScan4's
+ * `defenselessExternalCaster` and scan5 t350.
  */
-export function kwShieldPressRemovedS(
+export function kwShieldPressCloseS(
+  holder: Pick<ICombatUnit, "id" | "name" | "auraEvents">,
   spellId: string,
-  holder: Pick<ICombatUnit, "id" | "name"> &
-    Partial<Pick<ICombatUnit, "auraEvents">>,
-  castS: number,
-  intervals: readonly ISaveAuraInterval[],
+  castMs: number,
+  matchStartMs: number,
 ): number | undefined {
   if (!KW_HOLD_ENDS_AT_REMOVED_IDS.has(spellId)) return undefined;
   const auraId = WALL_CAST_TO_AURA_ID[spellId] ?? spellId;
-  let best: ISaveAuraInterval | undefined;
-  for (const iv of intervals) {
-    if (iv.spellId !== auraId) continue;
-    if (iv.srcUnitId !== holder.id && iv.srcUnitName !== holder.name) continue;
-    // still up after the press, in whole ms
-    if (Math.round(iv.toS * 1000) <= Math.round(castS * 1000)) continue;
-    const gap = Math.abs(iv.fromS - castS);
-    if (gap > SAVE_CAST_AURA_PAIR_S) continue;
-    if (!best || gap < Math.abs(best.fromS - castS)) best = iv;
-  }
-  if (!best || best.inferredEnd || best.inferredStart) return undefined;
-  const closeMs = best.toRow?.ms;
-  if (closeMs !== undefined && holder.auraEvents) {
-    const closes = holder.auraEvents.filter(
-      (a) =>
-        a.logLine?.timestamp === closeMs &&
-        a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
-        String(a.spellId) === auraId,
+  const rows = (holder.auraEvents ?? [])
+    .map((r, i) => ({ r, i }))
+    .filter(
+      ({ r }) => r.destUnitId === holder.id && String(r.spellId) === auraId,
+    )
+    .sort((x, y) => x.r.logLine.timestamp - y.r.logLine.timestamp || x.i - y.i)
+    .map(({ r }) => r);
+  const tsOf = (r: (typeof rows)[number]) => r.logLine.timestamp;
+  const evOf = (r: (typeof rows)[number]) => r.logLine.event;
+  const nil = (src: string | undefined) => !src || /^0+$/.test(src);
+  const own = (r: (typeof rows)[number]) =>
+    r.srcUnitId === holder.id || r.srcUnitName === holder.name;
+  /** another caster's run open just before row `j` */
+  const otherOpenBefore = (j: number): boolean => {
+    const open = new Set<string>();
+    for (let k = 0; k < j; k++) {
+      const r = rows[k]!;
+      const e = evOf(r);
+      if (
+        (e === LogEvent.SPELL_AURA_APPLIED ||
+          e === LogEvent.SPELL_AURA_REFRESH) &&
+        !nil(r.srcUnitId)
+      )
+        open.add(own(r) ? "\u0000own" : r.srcUnitId);
+      else if (e === LogEvent.SPELL_AURA_REMOVED) {
+        if (!nil(r.srcUnitId)) open.delete(own(r) ? "\u0000own" : r.srcUnitId);
+        else if (open.size === 1) open.clear();
+      }
+    }
+    open.delete("\u0000own");
+    return open.size > 0;
+  };
+  const closeAfter = (i: number): number => {
+    for (let j = i + 1; j < rows.length; j++) {
+      const r = rows[j]!;
+      if (evOf(r) !== LogEvent.SPELL_AURA_REMOVED) continue;
+      if (own(r)) return j;
+      if (nil(r.srcUnitId) && !otherOpenBefore(j)) return j;
+    }
+    return -1;
+  };
+  const candidates = rows
+    .map((r, i) => ({ r, i }))
+    .filter(
+      ({ r }) =>
+        evOf(r) === LogEvent.SPELL_AURA_APPLIED &&
+        own(r) &&
+        Math.abs(tsOf(r) - castMs) <= SAVE_CAST_AURA_PAIR_S * 1000,
+    )
+    .sort(
+      (x, y) => Math.abs(tsOf(x.r) - castMs) - Math.abs(tsOf(y.r) - castMs),
     );
-    const own = (a: (typeof closes)[number]) =>
-      a.srcUnitId === holder.id ||
-      a.srcUnitName === holder.name ||
-      !a.srcUnitId ||
-      /^0+$/.test(a.srcUnitId);
-    if (closes.length > 0 && !closes.some(own)) return undefined;
+  for (const { i } of candidates) {
+    const j = closeAfter(i);
+    if (j < 0) return undefined;
+    if (tsOf(rows[j]!) <= castMs) continue;
+    return (tsOf(rows[j]!) - matchStartMs) / 1000;
   }
-  return best.toS;
+  return undefined;
 }
 
 export function computeOffensiveWindows(
@@ -724,15 +760,25 @@ export function computeOffensiveWindowsUncached(
     d: { spellId: string; atSeconds: number; pressSeconds?: number },
     caster: ICombatUnit,
   ): { from: number; to: number } | undefined => {
-    if (!span) return span;
-    const removedS = kwShieldPressRemovedS(
-      d.spellId,
+    if (!span || !KW_HOLD_ENDS_AT_REMOVED_IDS.has(d.spellId)) return span;
+    const pressS = d.pressSeconds ?? d.atSeconds;
+    const pressMs = Math.round(matchStartMs + pressS * 1000);
+    const closeS = kwShieldPressCloseS(
       caster,
-      d.pressSeconds ?? d.atSeconds,
-      holderIntervals(caster),
+      d.spellId,
+      pressMs,
+      matchStartMs,
     );
-    if (removedS === undefined) return span;
-    return removedS > span.from ? { from: span.from, to: removedS } : undefined;
+    // no close of its own logged: nothing past the official hold — an end
+    // the builder read off another caster's row is not the shield's (codex
+    // 85-claude-b-T350-4 #4)
+    const to =
+      closeS ??
+      Math.min(
+        span.to,
+        pressS + (kwTimedPressLengthS(caster, d.spellId, pressMs) ?? 0),
+      );
+    return to > span.from ? { from: span.from, to } : undefined;
   };
   for (const caster of enemies) {
     for (const d of enemyDefensiveEvents(caster, enemies, combat)) {
@@ -1112,11 +1158,11 @@ export function computeOffensiveWindowsUncached(
         // …and an Anti-Magic Shell is over at its own REMOVED row (user
         // ruling R50, GitHub #223: a broken absorb shield is down; D76's
         // official length stays for every other wall)
-        const shieldRemovedS = kwShieldPressRemovedS(
-          spellId,
+        const shieldRemovedS = kwShieldPressCloseS(
           enemy,
-          castTimeSeconds,
-          holderIntervals(enemy),
+          spellId,
+          Math.round(matchStartMs + castTimeSeconds * 1000),
+          matchStartMs,
         );
         const heldS = Math.min(
           actionEndS === undefined

@@ -93,7 +93,6 @@ import {
 import {
   holderFirstOwnActionAfterMs,
   SAVE_AURA_END_UNSEEN_IDS,
-  saveAuraIntervals,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   isAttackerSideAbsorb,
@@ -110,7 +109,7 @@ import {
 } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import {} from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import {
-  kwShieldPressRemovedS,
+  kwShieldPressCloseS,
   kwTimedPressLengthS,
 } from "@gladlog/analysis/src/utils/offensiveWindows";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
@@ -996,16 +995,7 @@ function runRound(ctx: IContext): void {
           if (d === null) return false;
           // an Anti-Magic Shell's hold ends at its own REMOVED (user ruling
           // R50, GitHub #223) — the machine's one reading of it
-          const removedS = kwShieldPressRemovedS(
-            id,
-            u,
-            (tsOf(c) - start) / 1000,
-            saveAuraIntervals(
-              u,
-              players.filter((p) => p.info?.teamId === u.info?.teamId),
-              legacy,
-            ),
-          );
+          const removedS = kwShieldPressCloseS(u, id, tsOf(c), start);
           const end =
             removedS === undefined
               ? tsOf(c) + d * 1000

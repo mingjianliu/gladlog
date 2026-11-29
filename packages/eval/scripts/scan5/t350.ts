@@ -6,30 +6,28 @@
  * D76's official length.
  *
  *  - `kwAbsorbShieldHeldPastRemoved`: a self press of one of those shields
- *    the span machine times (`kwTimedPressLengthS`), whose own aura run on
- *    its holder (the APPLIED within `SAVE_CAST_AURA_PAIR_S` of the press,
- *    then its first REMOVED) ended before press + official length — against
- *    the producer's own kill windows on that holder (`computeOffensiveWindows`):
- *    one opening at press + official itself, later than the REMOVED, read
- *    the broken shield as up to its official end. Unless something else held
- *    the unit to there: the producer, asked to read this press as holding
- *    nothing (`computeOffensiveWindowsUncached`'s exclusion), still opens a
- *    span at the same instant (t113's counterfactual). Checked = those
- *    presses with an early REMOVED (each round once); kind = spell id.
- *    The shield ids are the product's set (`KW_HOLD_ENDS_AT_REMOVED_IDS`,
- *    registered in curatedIdRegistry); the REMOVED is read from the raw rows,
- *    independently of the product's interval reading.
+ *    (`KW_HOLD_ENDS_AT_REMOVED_IDS`) the span machine times
+ *    (`kwTimedPressLengthS`), whose own run closed before press + official
+ *    length (`kwShieldPressCloseS`, the machine's one reading of the close)
+ *    — against the producer's own kill windows on that holder
+ *    (`computeOffensiveWindows`): one opening at press + official itself,
+ *    later than the close, read the broken shield as up to its official
+ *    end. Unless something else held the unit to there: the producer, asked
+ *    to read this press as holding nothing (`computeOffensiveWindowsUncached`'s
+ *    exclusion), still opens a span at the same instant (t113's
+ *    counterfactual). Checked = those presses (each round once); kind =
+ *    spell id. On c7c07f9e0 (no predicate there) the count used the same
+ *    raw-row reading inlined.
  */
-import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
-import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/auraIntervals";
 import {
   computeOffensiveWindows,
   computeOffensiveWindowsUncached,
   KW_HOLD_ENDS_AT_REMOVED_IDS,
+  kwShieldPressCloseS,
   kwTimedPressLengthS,
 } from "@gladlog/analysis/src/utils/offensiveWindows";
 
-import { APPLIED, ev, type IRoundCtx, REMOVED, successesOf, tsOf } from "./ctx";
+import { type IRoundCtx, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = ["kwAbsorbShieldHeldPastRemoved"] as const;
 
@@ -49,13 +47,6 @@ export function run(ctx: IRoundCtx): void {
         (isNilSource(c.destUnitId) || c.destUnitId === u.id),
     );
     if (presses.length === 0) continue;
-    // the holder's aura rows in log order (a stable sort by timestamp keeps
-    // the order of one millisecond's rows)
-    const onHolder = ((u.auraEvents ?? []) as any[])
-      .filter((a) => a.destUnitId === u.id)
-      .map((a, i) => ({ a, i }))
-      .sort((x, y) => tsOf(x.a) - tsOf(y.a) || x.i - y.i)
-      .map((x) => x.a);
     const team = ctx.players.filter((p) => p.info?.teamId === u.info?.teamId);
     const others = ctx.players.filter((p) => p.info?.teamId !== u.info?.teamId);
     let windows: any[] | undefined;
@@ -66,10 +57,8 @@ export function run(ctx: IRoundCtx): void {
       if (officialS === null) continue;
       const castS = (castMs - ctx.start) / 1000;
       const endS = castS + officialS;
-      const ids = castAndEffectIds(id);
-      const removed = closeOfPress(onHolder, u.id, ids, castMs);
-      if (!removed) continue;
-      const removedS = (tsOf(removed) - ctx.start) / 1000;
+      const removedS = kwShieldPressCloseS(u, id, castMs, ctx.start);
+      if (removedS === undefined) continue;
       if (removedS >= endS - END_SLACK_S) continue;
       ctx.bump(C);
       // this holder's windows only (#5: a same-named teammate's)
@@ -95,79 +84,10 @@ export function run(ctx: IRoundCtx): void {
       ctx.violate(
         C,
         id,
-        tsOf(removed),
+        Math.round(ctx.start + removedS * 1000),
         `${u.id}#${id}#${Math.floor(castS)}`,
         `${u.name} ${id} pressed ${castS.toFixed(3)} s, REMOVED ${removedS.toFixed(3)} s, official end ${endS.toFixed(3)} s; kill window opens ${w.fromSeconds.toFixed(3)} s`,
       );
     }
   }
-}
-
-/**
- * The REMOVED that closed this press's own run on its holder, or undefined:
- * the holder's own APPLIED nearest the press within `SAVE_CAST_AURA_PAIR_S`
- * whose run was still open at the press, closed by the first REMOVED of the
- * aura after it in log order — the holder's own, or one with no source when
- * no other caster's run of the aura is open then (an ambiguous close is not
- * read).
- *  - nearest, not first in reach (codex 85-claude-b-T350-1 #4);
- *  - a run closed before the press is an earlier shield's, also when its
- *    REMOVED shares a millisecond with the new APPLIED (85-claude-b-T350-2
- *    #2);
- *  - a repeated APPLIED inside the run does not end it (#4 of -2: the
- *    product joins it into one run);
- *  - a source-less close with another caster's run open is ambiguous (#3).
- */
-export function closeOfPress(
-  onHolder: readonly any[],
-  holderId: string,
-  ids: ReadonlySet<string>,
-  castMs: number,
-): any {
-  const closeAfter = (i: number, auraId: string): number => {
-    for (let j = i + 1; j < onHolder.length; j++) {
-      const r = onHolder[j];
-      if (ev(r) !== REMOVED || String(r.spellId) !== auraId) continue;
-      if (r.srcUnitId === holderId || isNilSource(r.srcUnitId)) return j;
-    }
-    return -1;
-  };
-  const candidates = onHolder
-    .map((a, i) => ({ a, i }))
-    .filter(
-      ({ a }) =>
-        ev(a) === APPLIED &&
-        a.srcUnitId === holderId &&
-        ids.has(String(a.spellId)) &&
-        Math.abs(tsOf(a) - castMs) <= SAVE_CAST_AURA_PAIR_S * 1000,
-    )
-    .sort(
-      (x, y) => Math.abs(tsOf(x.a) - castMs) - Math.abs(tsOf(y.a) - castMs),
-    );
-  for (const { a, i } of candidates) {
-    const auraId = String(a.spellId);
-    const j = closeAfter(i, auraId);
-    if (j >= 0 && tsOf(onHolder[j]) <= castMs) continue;
-    if (j < 0) return undefined;
-    const close = onHolder[j];
-    if (!isNilSource(close.srcUnitId)) return close;
-    // another caster's run of the aura open at the close: whose it was is
-    // not known. Runs are followed in log order; a source-less close before
-    // it closes the one run then open, if only one is (codex
-    // 85-claude-b-T350-3 #6: an ally's shield closed so at 7 s is no open
-    // run at 11 s)
-    const open = new Set<string>();
-    for (let k = 0; k < j; k++) {
-      const r = onHolder[k];
-      if (String(r.spellId) !== auraId) continue;
-      if (ev(r) === APPLIED && !isNilSource(r.srcUnitId)) open.add(r.srcUnitId);
-      else if (ev(r) === REMOVED) {
-        if (!isNilSource(r.srcUnitId)) open.delete(r.srcUnitId);
-        else if (open.size === 1) open.clear();
-      }
-    }
-    open.delete(holderId);
-    return open.size > 0 ? undefined : close;
-  }
-  return undefined;
 }

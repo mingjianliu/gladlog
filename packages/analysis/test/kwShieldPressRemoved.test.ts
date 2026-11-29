@@ -17,7 +17,7 @@ import { ensureAnalysisData } from "../src/data/ensure";
 import {
   computeOffensiveWindows,
   KW_HOLD_ENDS_AT_REMOVED_IDS,
-  kwShieldPressRemovedS,
+  kwShieldPressCloseS,
   kwTimedPressLengthS,
 } from "../src/utils/offensiveWindows";
 import {
@@ -33,105 +33,64 @@ beforeAll(async () => {
   await ensureAnalysisData();
 });
 
-describe("kwShieldPressRemovedS", () => {
-  const DK = { id: "dk", name: "EnemyDK" };
-  const iv = (over: Record<string, unknown>) =>
-    ({
-      spellId: "48707",
-      fromS: 10,
-      toS: 11,
-      inferredEnd: false,
-      srcUnitId: "dk",
-      srcUnitName: "EnemyDK",
-      ...over,
-    }) as any;
-  it("the holder's own run nearest the press, at its logged end", () => {
-    expect(kwShieldPressRemovedS("48707", DK, 10, [iv({})])).toBe(11);
+describe("kwShieldPressCloseS", () => {
+  const NIL = "0000000000000000";
+  const row = (
+    event: LogEvent,
+    s: number,
+    src = "dk",
+    name = src === "dk" ? "EnemyDK" : "Other",
+    id = "410358",
+  ) => ({
+    ...makeAuraEvent(event, id, at(s), src, "dk", "BUFF"),
+    srcUnitName: name,
+  });
+  const A = (s: number, src?: string, name?: string) =>
+    row(LogEvent.SPELL_AURA_APPLIED, s, src, name);
+  const F = (s: number, src?: string) =>
+    row(LogEvent.SPELL_AURA_REFRESH, s, src);
+  const R = (s: number, src?: string, name?: string) =>
+    row(LogEvent.SPELL_AURA_REMOVED, s, src, name);
+  const close = (rows: any[], pressS = 10, id = "410358") =>
+    kwShieldPressCloseS(
+      { id: "dk", name: "EnemyDK", auraEvents: rows } as any,
+      id,
+      at(pressS),
+      T0,
+    );
+  it("the own run nearest the press, at its own REMOVED", () => {
+    expect(close([A(10), R(11)])).toBe(11);
+    expect(close([A(10.2), R(11)])).toBe(11);
+  });
+  it("no close of its own logged, no APPLIED to pair, another spell: undefined (the official hold)", () => {
+    expect(close([A(10)])).toBeUndefined();
+    expect(close([R(16)])).toBeUndefined(); // -3 #4: an inferred start
+    expect(close([A(10), R(11)], 10, "48792")).toBeUndefined();
+  });
+  it("an earlier shield's run, closed before or in the press's millisecond, is not the press's (-1 #1, -3 #2)", () => {
+    expect(close([A(9), R(9.2)])).toBeUndefined();
+    expect(close([A(9.9), R(10), A(10.2), R(11)])).toBe(11);
+  });
+  it("a REMOVED and a re-APPLIED of one millisecond are two runs (-4 #1)", () => {
+    expect(close([A(8), R(10), A(10), R(11)])).toBe(11);
+  });
+  it("an orphan REMOVED later does not hide the logged run (-4 #5)", () => {
+    expect(close([A(10.2), R(11), R(15)])).toBe(11);
+  });
+  it("another caster's REMOVED never closes it (-3 #3, -4 #3, -4 #4)", () => {
+    expect(close([A(10.2), R(15.7, "ally"), R(16.2)])).toBe(16.2);
+    expect(close([A(10.2), R(16, "ally")])).toBeUndefined();
+  });
+  it("a source-less close: read when no other caster's run is open, passed over when one is (-4 #2, -4 #6, -3 #6)", () => {
+    expect(close([A(10), R(11, NIL)])).toBe(11);
+    expect(close([A(10), A(10.2, "ally"), R(11, NIL), R(13)])).toBe(13);
+    expect(close([F(9, "ally"), A(10), R(11, NIL)])).toBeUndefined();
+    expect(close([A(6, "ally"), R(7, NIL), A(10), R(11, NIL)])).toBe(11);
+  });
+  it("the holder's own run under another GUID of its name (-1 #3)", () => {
     expect(
-      kwShieldPressRemovedS("410358", DK, 10, [iv({ spellId: "410358" })]),
+      close([A(10, "dk-alias", "EnemyDK"), R(11, "dk-alias", "EnemyDK")]),
     ).toBe(11);
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [
-        iv({ fromS: 10.4, toS: 14 }),
-        iv({ fromS: 10.01, toS: 10.9 }),
-      ]),
-    ).toBe(10.9);
-    // REMOVED in the press's own millisecond: an earlier shield's (-3 #2)
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [iv({ toS: 10 })]),
-    ).toBeUndefined();
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [
-        iv({ fromS: 9.9, toS: 10 }),
-        iv({ fromS: 10.2, toS: 11 }),
-      ]),
-    ).toBe(11);
-  });
-  it("a run that closed before the press is an earlier shield's (codex 85-claude-b-T350-1 #1)", () => {
-    expect(
-      kwShieldPressRemovedS("410358", DK, 1, [
-        iv({ spellId: "410358", fromS: 0, toS: 0.2 }),
-      ]),
-    ).toBeUndefined();
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [
-        iv({ fromS: 9, toS: 9.2 }),
-        iv({ fromS: 10, toS: 12.5 }),
-      ]),
-    ).toBe(12.5);
-  });
-  it("a run with no APPLIED to pair (inferred start) keeps the official hold (codex 85-claude-b-T350-3 #4)", () => {
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [
-        iv({ fromS: 11, toS: 16, inferredStart: true }),
-      ]),
-    ).toBeUndefined();
-  });
-  it("a run the builder closed on another caster's REMOVED keeps the official hold (-3 #3)", () => {
-    const close = (src: string, srcName: string) => ({
-      spellId: "48707",
-      srcUnitId: src,
-      srcUnitName: srcName,
-      logLine: { event: "SPELL_AURA_REMOVED", timestamp: 15_700 },
-    });
-    const run = iv({ fromS: 10.2, toS: 15.7, toRow: { ms: 15_700 } });
-    expect(
-      kwShieldPressRemovedS(
-        "48707",
-        { ...DK, auraEvents: [close("ally", "AllyDK")] as any },
-        10,
-        [run],
-      ),
-    ).toBeUndefined();
-    expect(
-      kwShieldPressRemovedS(
-        "48707",
-        { ...DK, auraEvents: [close("dk", "EnemyDK")] as any },
-        10,
-        [run],
-      ),
-    ).toBe(15.7);
-  });
-  it("the holder's own run under another GUID of its name still counts (#3)", () => {
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [iv({ srcUnitId: "dk-alias" })]),
-    ).toBe(11);
-  });
-  it("nothing for another wall, an end never logged, another caster's copy, or a run away from the press", () => {
-    expect(
-      kwShieldPressRemovedS("48792", DK, 10, [iv({ spellId: "48792" })]),
-    ).toBeUndefined();
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [iv({ inferredEnd: true })]),
-    ).toBeUndefined();
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [
-        iv({ srcUnitId: "other", srcUnitName: "OtherDK" }),
-      ]),
-    ).toBeUndefined();
-    expect(
-      kwShieldPressRemovedS("48707", DK, 10, [iv({ fromS: 20, toS: 21 })]),
-    ).toBeUndefined();
   });
   it("the ruling's two ids only", () => {
     expect([...KW_HOLD_ENDS_AT_REMOVED_IDS].sort()).toEqual([
@@ -182,6 +141,21 @@ describe("computeOffensiveWindows — R50: a broken Anti-Magic Shell is down", (
   it("an aura applied 0.2 s after the press and REMOVED past press + official: the span opens at the REMOVED, not while the shield is up (codex 85-claude-b-T350-2 #1)", () => {
     const end = 2.2 + official(SPELLWARDEN_AMS);
     expect(firstFrom(dk(SPELLWARDEN_AMS, end, 2.2))).toBeCloseTo(end, 6);
+  });
+  it("only another caster's REMOVED: the official hold, not that end (codex 85-claude-b-T350-4 #4)", () => {
+    const u = dk(SPELLWARDEN_AMS, undefined, 2.2);
+    u.auraEvents.push({
+      ...makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED,
+        SPELLWARDEN_AMS,
+        at(2 + official(SPELLWARDEN_AMS) + 1),
+        "ally",
+        "dk",
+        "BUFF",
+      ),
+      srcUnitName: "AllyDK",
+    } as never);
+    expect(firstFrom(u)).toBeCloseTo(2 + official(SPELLWARDEN_AMS), 6);
   });
   it("the same shield with no REMOVED keeps the official hold", () => {
     expect(firstFrom(dk(AMS))).toBeCloseTo(2 + official(AMS), 6);
