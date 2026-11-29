@@ -2,7 +2,7 @@
 
 _English-only developer index, generated 2026-09-26 (`git log -1 -- <file>` for provenance). Generated files carry the `Generated` suffix (or are `datagen-manifest.json`) and are rewritten by the season runbook `docs/commands/update-wow-data.md`; everything else is hand-maintained and, if it is an id table, must be registered in `curatedIdRegistry.ts` (CLAUDE.md Curated-List Completeness Rule). Tests for this folder live next to the files (`*.test.ts`)._
 
-41 generated · 55 hand-maintained · 22.3 MB total (spellNames.json and talentIdMap.json are lazy-loaded, see `ensure.ts`).
+42 generated · 56 hand-maintained · 22.3 MB total (spellNames.json and talentIdMap.json are lazy-loaded, see `ensure.ts`).
 
 ## Generated (do not edit by hand)
 
@@ -39,6 +39,7 @@ _English-only developer index, generated 2026-09-26 (`git log -1 -- <file>` for 
 | `pvpTalentPoolGenerated.ts` | 11 KB | datagen output |
 | `pvpTalentReplacesGenerated.ts` | 861 B | datagen output |
 | `specIconsGenerated.ts` | 2 KB | GENERATED — do not hand-edit. Produced by |
+| `spellCastTimesGenerated.json` | 14 KB | Spell → DB2 cast time before haste, ms (`genSpellCastTimes.ts`; T373) |
 | `spellClassMapGenerated.ts` | 10 KB | datagen output |
 | `spellEffectGenerated.json` | 639 KB |  |
 | `spellEffectGenerated.ts` | 462 B | datagen output |
@@ -103,6 +104,7 @@ _English-only developer index, generated 2026-09-26 (`git log -1 -- <file>` for 
 | `spellNamesZh.ts` | 414 B | zhCN ability names (a datagen artifact, limited to the intersection of the |
 | `spellReach.ts` | 2 KB | Official per-spell reach (GENERATED json, DB2 SpellMisc.RangeIndex → |
 | `spellSchools.ts` | 4 KB | 「这个免疫挡不挡得住那个法术」——官方学派掩码,一个谓词。 |
+| `spellCastTimes.ts` | 1 KB | A spell's DB2 cast time before haste (`officialCastTimeS`), the cast-bar reader's upper bound (T373). |
 | `spellTags.ts` | 3 KB | The official DR `silence` category (DB2) — what counts as a SILENCE, as |
 | `spellTargeting.ts` | 3 KB | "Can pressing this spell help somebody other than the caster?" — one |
 | `spellTypes.ts` | 1 KB | Spell tag enum (originally defined in this repository). |

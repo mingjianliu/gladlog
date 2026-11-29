@@ -13,6 +13,10 @@
       "entries": 41477,
       "bytes": 1009197
     },
+    "spellCastTimesGenerated.json": {
+      "entries": 1043,
+      "bytes": 14564
+    },
     "spellEffectGenerated.ts": {
       "entries": 9609,
       "bytes": 653902

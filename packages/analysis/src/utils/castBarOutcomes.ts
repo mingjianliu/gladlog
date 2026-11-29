@@ -18,6 +18,7 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { NOT_READY_REASONS } from "../analysis/candidates/shared";
+import { officialCastTimeS } from "../data/spellCastTimes";
 import { rowIsPressEndingCast } from "./castCommitSpans";
 import { CANCEL_CC_NEAR_S, forcedStopInstantsMs } from "./castStopEvidence";
 import { isStasisReplayCast } from "./combatStates";
@@ -160,6 +161,47 @@ export interface CastBarOutcome extends CastBarStart {
    * row says; the flag only records that the earlier row was there.
    */
   earlierFailure: boolean;
+  /**
+   * T373: a SPELL_CAST_FAILED of the spell inside the bar's window that came
+   * after the bar could still have been running (`castBarLastEndS`) — a
+   * later, separate press of the same spell, set aside: neither the bar's
+   * refusal nor a row that keeps it from being `superseded`. Only on a bar
+   * no other row ended. `row` is the one the reading before T373 took as the
+   * bar's refusal (`readAsRefusal`), else the first such row.
+   */
+  laterPress?: { row: CastFailedEvent; readAsRefusal: boolean };
+}
+
+/**
+ * T373: how late a refusal row may come after the end of the longest bar the
+ * spell can run and still be that bar's — the log's own jitter between a
+ * START row and the end row of the same bar (see `castBarLastEndS`).
+ */
+export const BAR_END_ROW_SLACK_S = 0.25;
+
+/**
+ * T373 (GH #225 comment D): the last instant a bar of `spellId` begun at
+ * `startS` can still have been running — its official cast time before haste
+ * (`officialCastTimeS`; haste only shortens a bar) or, when longer, the
+ * longest bar of the spell the unit completed in `outcomes` (a slowed cast,
+ * a talent), plus `BAR_END_ROW_SLACK_S`. Infinity when DB2 gives the spell no
+ * cast time (unknown: no bound, the reading before T373). A SPELL_CAST_FAILED
+ * of the spell past it is a later press, not the bar's end (2c47e3d5: a
+ * Polymorph bar begun 112.48 s, a line-of-sight refusal 2.0 s in; DB2 1.7 s,
+ * the round's two completed Polymorph bars 1.37 / 1.39 s).
+ */
+export function castBarLastEndS(
+  outcomes: readonly Pick<CastBarOutcome, "id" | "t" | "end">[],
+  spellId: string,
+  startS: number,
+): number {
+  const official = officialCastTimeS(spellId);
+  if (official === null) return Infinity;
+  let longest = official;
+  for (const o of outcomes)
+    if (o.id === spellId && o.end.kind === "completed")
+      longest = Math.max(longest, o.end.atS - o.t);
+  return startS + longest + BAR_END_ROW_SLACK_S;
 }
 
 /**
@@ -379,11 +421,16 @@ export function castBarOutcomesOf(params: {
     undecided.set(i, fails);
     return { ...s, end: { kind: "none" }, earlierFailure: fails.length > 0 };
   });
-  for (const [i, fails] of undecided) {
-    const refusal = fails.find((e) => {
+  for (const [i, windowFails] of undecided) {
+    // T373: a row past the bar's longest possible run is a later press of
+    // the spell, not this bar's row — for the refusal and for `superseded`
+    const lastEndS = castBarLastEndS(outcomes, starts[i]!.id, starts[i]!.t);
+    const fails = windowFails.filter((e) => e.tSeconds <= lastEndS);
+    const isRefusal = (e: CastFailedEvent) => {
       const reason = e.reason.trim();
       return !NOT_READY_REASONS.has(reason) && !busyReasons.has(reason);
-    });
+    };
+    const refusal = fails.find(isRefusal);
     if (refusal) {
       outcomes[i] = {
         ...outcomes[i]!,
@@ -392,6 +439,16 @@ export function castBarOutcomesOf(params: {
       };
       continue;
     }
+    const laterRows = windowFails.filter((e) => e.tSeconds > lastEndS);
+    const laterRefusal = laterRows.find(isRefusal);
+    if (laterRows.length > 0)
+      outcomes[i] = {
+        ...outcomes[i]!,
+        laterPress: {
+          row: laterRefusal ?? laterRows[0]!,
+          readAsRefusal: laterRefusal !== undefined,
+        },
+      };
     // T47: no row of the spell at all, and the unit's next bar began inside
     // this one's cap — it had ended by then (`superseded`)
     const s = starts[i]!;

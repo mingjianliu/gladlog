@@ -84,6 +84,10 @@ export async function main(): Promise<void> {
         entries: Object.keys(readJson("spellNamesZhGenerated.json")).length,
         bytes: statSync(dataDir + "spellNamesZhGenerated.json").size,
       },
+      "spellCastTimesGenerated.json": {
+        entries: Object.keys(readJson("spellCastTimesGenerated.json")).length,
+        bytes: statSync(dataDir + "spellCastTimesGenerated.json").size,
+      },
       // Same as spellIconsGenerated: the .ts is now just an import shell, so
       // count from the .json
       "spellEffectGenerated.ts": {
