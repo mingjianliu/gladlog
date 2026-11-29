@@ -179,6 +179,7 @@ import {
 } from "../utils/enemyDefensives";
 import { TALENT_REDUCTION_FACT_LINE_IDS } from "../utils/enemyDefensives";
 import { NON_PLAYER_INTERRUPT_IDS } from "../utils/enemyInterrupts";
+import { KW_HOLD_ENDS_AT_REMOVED_IDS } from "../utils/offensiveWindows";
 import { EXTERNAL_DAMAGE_SHIELD_IDS } from "../utils/externalDamage";
 import { GAP_CLOSER_SPELL_IDS } from "../utils/gapClosers";
 import { HEAL_ABSORB_SELF_SAVE_IDS } from "../utils/healAbsorbSave";
@@ -668,6 +669,11 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "utils/enemyDefensives.ts",
     "aura",
     () => set(KW_OWN_ROTATIONAL_ABSORB_AURA_IDS),
+  ),
+  // R50(用户裁决 11-18,GitHub #223):击杀窗口跨度机里反魔法护罩的按键持有
+  // 到它自己的 REMOVED 为止;施法 id = 光环 id。
+  t("KW_HOLD_ENDS_AT_REMOVED_IDS", "utils/offensiveWindows.ts", "cast", () =>
+    set(KW_HOLD_ENDS_AT_REMOVED_IDS),
   ),
   // F20 用户裁决 1(10-28):随别的按键出现的自身吸收盾也算「自己按出来的」
   // (Chi Cocoon 跟 Invoke Chi-Ji / Enveloping Mist)。语料选出的表,10-28 在

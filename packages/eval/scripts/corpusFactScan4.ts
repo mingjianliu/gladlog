@@ -998,7 +998,7 @@ function runRound(ctx: IContext): void {
           // R50, GitHub #223) — the machine's one reading of it
           const removedS = kwShieldPressRemovedS(
             id,
-            u.id,
+            u,
             (tsOf(c) - start) / 1000,
             saveAuraIntervals(
               u,

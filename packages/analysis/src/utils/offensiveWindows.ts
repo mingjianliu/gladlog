@@ -495,19 +495,22 @@ export const KW_HOLD_ENDS_AT_REMOVED_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Where an R50 shield's press (`KW_HOLD_ENDS_AT_REMOVED_IDS`) by `holderId`
- * at `castS` (seconds from the round's start) ends the span machine's hold:
- * its own aura run on the holder — the holder's own application nearest the
- * press within `SAVE_CAST_AURA_PAIR_S` — at that run's logged end, in seconds.
- * Undefined for every other spell, for a press with no such run, and for a
- * run whose end the log never showed (an inferred end is no REMOVED: the
- * official hold stands). `intervals` = the holder's `saveAuraIntervals`. The
- * one reading for the machine and corpusFactScan4's
- * `defenselessExternalCaster` / scan5 t350.
+ * Where an R50 shield's press (`KW_HOLD_ENDS_AT_REMOVED_IDS`) by `holder` at
+ * `castS` (seconds from the round's start) ends the span machine's hold: its
+ * own aura run on the holder — the holder's own application nearest the
+ * press within `SAVE_CAST_AURA_PAIR_S`, still up at the press (a run that
+ * closed before it is an earlier shield's: codex 85-claude-b-T350-1 #1) — at
+ * that run's logged end, in seconds. "Own" is the holder's GUID or its name:
+ * `saveAuraIntervals` keys a source by the first GUID seen under its name
+ * (#3). Undefined for every other spell, for a press with no such run, and
+ * for a run whose end the log never showed (an inferred end is no REMOVED:
+ * the official hold stands). `intervals` = the holder's `saveAuraIntervals`.
+ * The one reading for the machine (the press's hold, step 1, and the shield's
+ * own aura cut, step 2b) and corpusFactScan4's `defenselessExternalCaster`.
  */
 export function kwShieldPressRemovedS(
   spellId: string,
-  holderId: string,
+  holder: Pick<ICombatUnit, "id" | "name">,
   castS: number,
   intervals: readonly ISaveAuraInterval[],
 ): number | undefined {
@@ -516,7 +519,10 @@ export function kwShieldPressRemovedS(
   let best: ISaveAuraInterval | undefined;
   for (const iv of intervals) {
     if (iv.spellId !== auraId) continue;
-    if (iv.srcUnitId !== undefined && iv.srcUnitId !== holderId) continue;
+    if (iv.srcUnitId !== holder.id && iv.srcUnitName !== holder.name) continue;
+    // still up at the press (in whole ms: a REMOVED in the press's own
+    // millisecond holds nothing)
+    if (Math.round(iv.toS * 1000) < Math.round(castS * 1000)) continue;
     const gap = Math.abs(iv.fromS - castS);
     if (gap > SAVE_CAST_AURA_PAIR_S) continue;
     if (!best || gap < Math.abs(best.fromS - castS)) best = iv;
@@ -687,6 +693,25 @@ export function computeOffensiveWindowsUncached(
     }
     return bySpell.get(spellId) ?? [];
   };
+  // R50 (GitHub #223): an Anti-Magic Shell's own aura cut ends at the
+  // paired run's REMOVED itself — the self-save line's length is counted
+  // from the press, and an aura applied a few ms before it would carry the
+  // cut past the REMOVED (codex 85-claude-b-T350-1 #2)
+  const r50ShieldCut = (
+    span: { from: number; to: number } | undefined,
+    d: { spellId: string; atSeconds: number; pressSeconds?: number },
+    caster: ICombatUnit,
+  ): { from: number; to: number } | undefined => {
+    if (!span) return span;
+    const removedS = kwShieldPressRemovedS(
+      d.spellId,
+      caster,
+      d.pressSeconds ?? d.atSeconds,
+      holderIntervals(caster),
+    );
+    if (removedS === undefined || removedS >= span.to) return span;
+    return removedS > span.from ? { from: span.from, to: removedS } : undefined;
+  };
   for (const caster of enemies) {
     for (const d of enemyDefensiveEvents(caster, enemies, combat)) {
       // F15 C1: a 15 % ally copy cuts no span, as a 15 % own aura does not
@@ -730,7 +755,7 @@ export function computeOffensiveWindowsUncached(
           ? renderedExternalSpanS(d)
           : d.kind === "self"
             ? ownWallSpanS(d, timed)
-            : ownSaveSpanS(d, timed),
+            : r50ShieldCut(ownSaveSpanS(d, timed), d, caster),
         d.spellId,
       );
     }
@@ -1067,7 +1092,7 @@ export function computeOffensiveWindowsUncached(
         // official length stays for every other wall)
         const shieldRemovedS = kwShieldPressRemovedS(
           spellId,
-          enemy.id,
+          enemy,
           castTimeSeconds,
           holderIntervals(enemy),
         );

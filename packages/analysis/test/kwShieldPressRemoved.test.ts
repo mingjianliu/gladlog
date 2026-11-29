@@ -34,6 +34,7 @@ beforeAll(async () => {
 });
 
 describe("kwShieldPressRemovedS", () => {
+  const DK = { id: "dk", name: "EnemyDK" };
   const iv = (over: Record<string, unknown>) =>
     ({
       spellId: "48707",
@@ -41,32 +42,55 @@ describe("kwShieldPressRemovedS", () => {
       toS: 11,
       inferredEnd: false,
       srcUnitId: "dk",
+      srcUnitName: "EnemyDK",
       ...over,
     }) as any;
   it("the holder's own run nearest the press, at its logged end", () => {
-    expect(kwShieldPressRemovedS("48707", "dk", 10, [iv({})])).toBe(11);
+    expect(kwShieldPressRemovedS("48707", DK, 10, [iv({})])).toBe(11);
     expect(
-      kwShieldPressRemovedS("410358", "dk", 10, [iv({ spellId: "410358" })]),
+      kwShieldPressRemovedS("410358", DK, 10, [iv({ spellId: "410358" })]),
     ).toBe(11);
     expect(
-      kwShieldPressRemovedS("48707", "dk", 10, [
+      kwShieldPressRemovedS("48707", DK, 10, [
         iv({ fromS: 10.4, toS: 14 }),
         iv({ fromS: 10.01, toS: 10.9 }),
       ]),
     ).toBe(10.9);
+    // REMOVED in the press's own millisecond: the hold ends there
+    expect(kwShieldPressRemovedS("48707", DK, 10, [iv({ toS: 10 })])).toBe(10);
+  });
+  it("a run that closed before the press is an earlier shield's (codex 85-claude-b-T350-1 #1)", () => {
+    expect(
+      kwShieldPressRemovedS("410358", DK, 1, [
+        iv({ spellId: "410358", fromS: 0, toS: 0.2 }),
+      ]),
+    ).toBeUndefined();
+    expect(
+      kwShieldPressRemovedS("48707", DK, 10, [
+        iv({ fromS: 9, toS: 9.2 }),
+        iv({ fromS: 10, toS: 12.5 }),
+      ]),
+    ).toBe(12.5);
+  });
+  it("the holder's own run under another GUID of its name still counts (#3)", () => {
+    expect(
+      kwShieldPressRemovedS("48707", DK, 10, [iv({ srcUnitId: "dk-alias" })]),
+    ).toBe(11);
   });
   it("nothing for another wall, an end never logged, another caster's copy, or a run away from the press", () => {
     expect(
-      kwShieldPressRemovedS("48792", "dk", 10, [iv({ spellId: "48792" })]),
+      kwShieldPressRemovedS("48792", DK, 10, [iv({ spellId: "48792" })]),
     ).toBeUndefined();
     expect(
-      kwShieldPressRemovedS("48707", "dk", 10, [iv({ inferredEnd: true })]),
+      kwShieldPressRemovedS("48707", DK, 10, [iv({ inferredEnd: true })]),
     ).toBeUndefined();
     expect(
-      kwShieldPressRemovedS("48707", "dk", 10, [iv({ srcUnitId: "other" })]),
+      kwShieldPressRemovedS("48707", DK, 10, [
+        iv({ srcUnitId: "other", srcUnitName: "OtherDK" }),
+      ]),
     ).toBeUndefined();
     expect(
-      kwShieldPressRemovedS("48707", "dk", 10, [iv({ fromS: 20, toS: 21 })]),
+      kwShieldPressRemovedS("48707", DK, 10, [iv({ fromS: 20, toS: 21 })]),
     ).toBeUndefined();
   });
   it("the ruling's two ids only", () => {
@@ -88,14 +112,14 @@ describe("computeOffensiveWindows — R50: a broken Anti-Magic Shell is down", (
   });
   const press = (id: string, s: number) =>
     makeSpellCastEvent(id, at(s), "dk", "EnemyDK", "dk", "EnemyDK");
-  const dk = (id: string, removedAt?: number) =>
+  const dk = (id: string, removedAt?: number, appliedAt = 2) =>
     makeUnit("dk", {
       name: "EnemyDK",
       spec: CombatUnitSpec.DeathKnight_Unholy,
       reaction: CombatUnitReaction.Hostile,
       spellCastEvents: [press(id, 2)],
       auraEvents: [
-        aura(LogEvent.SPELL_AURA_APPLIED, id, 2),
+        aura(LogEvent.SPELL_AURA_APPLIED, id, appliedAt),
         ...(removedAt === undefined
           ? []
           : [aura(LogEvent.SPELL_AURA_REMOVED, id, removedAt)]),
@@ -112,6 +136,9 @@ describe("computeOffensiveWindows — R50: a broken Anti-Magic Shell is down", (
       expect(firstFrom(dk(id, 3))).toBeCloseTo(3, 6);
     },
   );
+  it("an aura applied 20 ms before the press: the own-save cut ends at the REMOVED too, not 20 ms past it (codex 85-claude-b-T350-1 #2)", () => {
+    expect(firstFrom(dk(SPELLWARDEN_AMS, 2.99, 1.98))).toBeCloseTo(2.99, 6);
+  });
   it("the same shield with no REMOVED keeps the official hold", () => {
     expect(firstFrom(dk(AMS))).toBeCloseTo(2 + official(AMS), 6);
   });
