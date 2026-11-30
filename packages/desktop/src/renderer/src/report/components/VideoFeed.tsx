@@ -127,13 +127,24 @@ export function advanceFeed(
 }
 
 /**
- * A UI-language switch drops the feed's AI rows (T385). The zh and en
- * analyses are separate results whose chips share no identity, so an
- * old-language chip left resident would stay beside the new language's chip
- * once playback crosses it again. Key-moment and mistake rows stay.
+ * After a UI-language switch, once the new language's AI result has been read
+ * (VideoTab), the feed keeps only the AI rows that result also holds (T385).
+ * The zh and en analyses are separate results whose chips share no identity,
+ * so an old-language chip left resident would stay beside the new language's
+ * chip once playback crosses it again; a chip both results hold (same time,
+ * same text) stays put (codex 85-claude-b-T385-1 #2). Key-moment and mistake
+ * rows are untouched.
  */
-export function dropAiRows(state: FeedState): FeedState {
-  const items = state.items.filter((it) => it.moment.kind !== "ai");
+export function reconcileAiRows(
+  state: FeedState,
+  moments: VideoMoment[],
+): FeedState {
+  const ai = new Set(
+    moments.filter((m) => m.kind === "ai").map((m) => keyOf(m)),
+  );
+  const items = state.items.filter(
+    (it) => it.moment.kind !== "ai" || ai.has(keyOf(it.moment)),
+  );
   return items.length === state.items.length ? state : { ...state, items };
 }
 

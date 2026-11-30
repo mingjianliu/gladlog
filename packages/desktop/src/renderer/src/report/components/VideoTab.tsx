@@ -24,11 +24,11 @@ import { useMatchPageActive } from "../pageActive";
 import { VideoBattleTimeline } from "./VideoBattleTimeline";
 import {
   advanceFeed,
-  dropAiRows,
   FEED_CAPACITY_FALLBACK,
   FEED_OUT_MS,
   type FeedState,
   initialFeed,
+  reconcileAiRows,
   VideoFeed,
 } from "./VideoFeed";
 import { VideoMomentList } from "./VideoMomentList";
@@ -82,6 +82,9 @@ export function VideoTab({
   const ref = useRef<HTMLVideoElement | null>(null);
   const [durationS, setDurationS] = useState(0);
   const [aiChips, setAiChips] = useState<AiChipLike[]>([]);
+  // The language whose AI result the last read settled for (null while one is
+  // pending); drives the feed's AI-row reconcile after a language switch.
+  const [aiChipsLang, setAiChipsLang] = useState<typeof lang | null>(null);
   // Default tab (3.5-2): while nothing is playing the feed is always empty, so
   // with no stored preference we land on the "all moments" list; once playback
   // starts we switch back to the playback feed. Both automatic behaviours only
@@ -172,13 +175,25 @@ export function VideoTab({
   useEffect(() => {
     let alive = true;
     setAiChips([]);
-    if (!matchId) return;
+    setAiChipsLang(null);
+    // This language's AI result has been read (or there is none to read).
+    const settle = () => {
+      if (alive) setAiChipsLang(lang);
+    };
+    if (!matchId) {
+      settle();
+      return;
+    }
     const refresh = () => {
       try {
         // Missing bridge surface or missing cache both degrade silently (the
         // feed still has its deterministic moments)
-        void bridge()
-          .analysis?.getCached(matchId)
+        const read = bridge().analysis?.getCached(matchId);
+        if (!read) {
+          settle();
+          return;
+        }
+        void read
           .then((cached) => {
             if (!alive || !cached) return;
             // The other language's result, read back for display only (spec
@@ -228,9 +243,11 @@ export function VideoTab({
             }
             setAiChips([...deepDiveChips, ...timedChips]);
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(settle);
       } catch {
         /* stub without this bridge surface */
+        settle();
       }
     };
     refreshRef.current = refresh;
@@ -378,13 +395,16 @@ export function VideoTab({
   // hidden feed measures as zero height, and settling evictions against that
   // stand-in capacity would drop entries that coming back cannot restore
   // (codex review of the parked page, 2026-11-14 #3b: 10 → 6 → 6).
-  // Language switch: the old language's AI rows leave the feed (dropAiRows).
+  // Language switch: once the new language's AI result has been read (found,
+  // absent or unreadable), the feed keeps only the AI rows it also holds
+  // (reconcileAiRows). Not before: the chips are cleared while the read is
+  // pending, and a chip both languages hold must not be lost to that gap.
   const feedLangRef = useRef(lang);
   useEffect(() => {
-    if (feedLangRef.current === lang) return;
+    if (feedLangRef.current === lang || aiChipsLang !== lang) return;
     feedLangRef.current = lang;
-    setFeed(dropAiRows);
-  }, [lang]);
+    setFeed((prev) => reconcileAiRows(prev, moments));
+  }, [lang, aiChipsLang, moments]);
 
   const pageActive = useMatchPageActive();
   const pageActiveRef = useRef(pageActive);
