@@ -109,11 +109,18 @@ const ENEMY_HEAL_CD_SPEC: Readonly<Record<string, string>> = {
  */
 export const ENEMY_HEAL_CD_ROSTER_ELSEWHERE: Readonly<Record<string, string>> =
   {
-    "421453": "Ultimate Penitence — an [ENEMY CD] carrying its self-save (absorb)",
+    "421453":
+      "Ultimate Penitence — an [ENEMY CD] carrying its self-save (absorb)",
     "19236": "Desperate Prayer — an [ENEMY DEF] self-save (self-heal)",
     // fact8 D37 (a39539f2 1:19): the user's 2026-09-24 ruling is a save for
     // herself; it also printed as a throughput cooldown, one press two kinds
     "22842": "Frenzied Regeneration — an [ENEMY DEF] self-save (self-heal)",
+    // GH #226 item 34 / T415: Restoration Druid's Ancient of Lore (Tree of
+    // Life's replacement) prints on [ENEMY DEF] as its 30 % wall; listing it
+    // here too printed every press twice (605: 132 of 132 added lines beside
+    // an [ENEMY DEF] line of the same second) and doubled our side's
+    // Reforestation `[PROC] … (no press)` lines (31 of 31)
+    "473909": "Ancient of Lore — an [ENEMY DEF] self-save (mitigation)",
   };
 
 /** Is this press an enemy healer's healing major — the set, and its spec

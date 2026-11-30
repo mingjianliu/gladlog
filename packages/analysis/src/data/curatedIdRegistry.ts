@@ -310,7 +310,10 @@ import {
   FORM_COOLDOWN_BUFF_BY_CAST_ID,
 } from "./druidForms";
 import { ENEMY_CAUSED_SELF_DAMAGE_IDS } from "./enemyCausedSelfDamage";
-import { ENEMY_HEAL_CD_IDS } from "./enemyHealCds";
+import {
+  ENEMY_HEAL_CD_IDS,
+  ENEMY_HEAL_CD_ROSTER_ELSEWHERE,
+} from "./enemyHealCds";
 import { HEALER_HELD_OFFENSIVE_SPEC } from "./healerHeldOffensive";
 import { HEALING_VERDICTS, PROPOSED_HEALING_VERDICTS } from "./healingVerdicts";
 import {
@@ -1951,6 +1954,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("ENEMY_HEAL_CD_IDS", "data/enemyHealCds.ts", "cast", () =>
     set(ENEMY_HEAL_CD_IDS),
+  ),
+  // the save-roster ids another enemy line renders (T415: Ancient of Lore)
+  t("ENEMY_HEAL_CD_ROSTER_ELSEWHERE", "data/enemyHealCds.ts", "cast", () =>
+    set(new Set(Object.keys(ENEMY_HEAL_CD_ROSTER_ELSEWHERE))),
   ),
   t("HEALER_HELD_OFFENSIVE_SPEC", "data/healerHeldOffensive.ts", "cast", () =>
     set(new Set(Object.keys(HEALER_HELD_OFFENSIVE_SPEC))),
