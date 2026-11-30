@@ -21,7 +21,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ENEMY_HEAL_CD_IDS } from "../data/enemyHealCds";
 import { ensureAnalysisData } from "../data/ensure";
 import { analyzePlayerCCAndTrinket } from "../utils/ccTrinketAnalysis";
-import { extractMajorCooldowns } from "../utils/cooldowns";
+import {
+  extractMajorCooldowns,
+  isWeaponDependentSpec,
+} from "../utils/cooldowns";
 import {
   aimedControlUpAt,
   ANTI_MAGIC_SHELL_ANSWER_IDS,
@@ -2167,6 +2170,64 @@ describe("landedControlInstantMs — the one printed instant of a landed control
   });
 });
 
+describe("controlAnswersBurstOn — a disarm answers only on a weapon-dependent spec (T391)", () => {
+  // user ruling 2026-11-30: melee specs and BM / MM Hunters, not an Unholy
+  // Death Knight (ghouls and diseases)
+  const DISARM = "236077";
+  const DISMANTLE = "207777";
+  const FAERIE_SWARM = "209749";
+  it("on a melee spec and a BM / MM Hunter it answers", () => {
+    expect(
+      controlAnswersBurstOn(DISARM, { spec: CombatUnitSpec.Warrior_Arms }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(DISMANTLE, {
+        spec: CombatUnitSpec.Monk_Windwalker,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(DISARM, {
+        spec: CombatUnitSpec.Hunter_BeastMastery,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(FAERIE_SWARM, {
+        spec: CombatUnitSpec.Hunter_Marksmanship,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(DISARM, { spec: CombatUnitSpec.DeathKnight_Frost }),
+    ).toBe(true);
+  });
+  it("on an Unholy Death Knight, a caster, a healer, a pet or an unknown holder it does not", () => {
+    expect(
+      controlAnswersBurstOn(DISARM, {
+        spec: CombatUnitSpec.DeathKnight_Unholy,
+      }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(DISARM, { spec: CombatUnitSpec.Mage_Fire }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(DISMANTLE, {
+        spec: CombatUnitSpec.Priest_Discipline,
+      }),
+    ).toBe(false);
+    expect(controlAnswersBurstOn(DISARM, {})).toBe(false);
+    expect(controlAnswersBurstOn(DISARM, undefined)).toBe(false);
+  });
+  it("isWeaponDependentSpec is the melee set without Unholy, plus BM / MM", () => {
+    expect(isWeaponDependentSpec(CombatUnitSpec.Hunter_Survival)).toBe(true);
+    expect(isWeaponDependentSpec(CombatUnitSpec.Hunter_Marksmanship)).toBe(
+      true,
+    );
+    expect(isWeaponDependentSpec(CombatUnitSpec.DeathKnight_Unholy)).toBe(
+      false,
+    );
+    expect(isWeaponDependentSpec(CombatUnitSpec.Druid_Balance)).toBe(false);
+  });
+});
+
 describe("controlAnswersBurstOn — a root answers a burst only on a melee spec (T370)", () => {
   // user ruling 2026-11-29 (GH #143 item 4); 5bd3f471 r1 1:05: a Balance
   // Druid under Earthgrab cast Starsurge twice inside the 1.5 s root
@@ -2174,21 +2235,47 @@ describe("controlAnswersBurstOn — a root answers a burst only on a melee spec 
   const ROOTS = "339";
   const POLYMORPH = "118";
   it("a root on a melee spec answers; on a ranged or a healer spec it does not", () => {
-    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Warrior_Arms })).toBe(true);
-    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Shaman_Enhancement })).toBe(true);
-    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Hunter_Survival })).toBe(true);
-    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Druid_Balance })).toBe(false);
-    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Shaman_Elemental })).toBe(false);
-    expect(controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Hunter_BeastMastery })).toBe(false);
-    expect(controlAnswersBurstOn(ROOTS, { spec: CombatUnitSpec.Priest_Discipline })).toBe(false);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Warrior_Arms }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, {
+        spec: CombatUnitSpec.Shaman_Enhancement,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, {
+        spec: CombatUnitSpec.Hunter_Survival,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Druid_Balance }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, {
+        spec: CombatUnitSpec.Shaman_Elemental,
+      }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, {
+        spec: CombatUnitSpec.Hunter_BeastMastery,
+      }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(ROOTS, { spec: CombatUnitSpec.Priest_Discipline }),
+    ).toBe(false);
   });
   it("a unit with no spec of its own (a pet) is not a melee spec; an unknown holder is not either", () => {
     expect(controlAnswersBurstOn(ROOTS, {})).toBe(false);
     expect(controlAnswersBurstOn(ROOTS, undefined)).toBe(false);
   });
   it("a hard CC or an interrupt answers on any spec", () => {
-    expect(controlAnswersBurstOn(POLYMORPH, { spec: CombatUnitSpec.Druid_Balance })).toBe(true);
-    expect(controlAnswersBurstOn("2139", { spec: CombatUnitSpec.Priest_Discipline })).toBe(true);
+    expect(
+      controlAnswersBurstOn(POLYMORPH, { spec: CombatUnitSpec.Druid_Balance }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn("2139", { spec: CombatUnitSpec.Priest_Discipline }),
+    ).toBe(true);
   });
   it("controlLandedResponses drops a root that landed on a ranged spec and keeps the one on a melee spec", () => {
     const on = (id: string, spec: CombatUnitSpec) => ({
@@ -2204,9 +2291,18 @@ describe("controlAnswersBurstOn — a root answers a burst only on a melee spec 
       ],
     });
     const run = (holder: ReturnType<typeof on>) =>
-      controlLandedResponses([holder], new Set([holder.id]), (id) => (id === "F1" ? "F1" : undefined), [], 10_000, 18_000);
+      controlLandedResponses(
+        [holder],
+        new Set([holder.id]),
+        (id) => (id === "F1" ? "F1" : undefined),
+        [],
+        10_000,
+        18_000,
+      );
     expect(run(on("E1", CombatUnitSpec.Druid_Balance))).toEqual([]);
-    expect(run(on("E2", CombatUnitSpec.Rogue_Assassination))).toMatchObject([{ unitId: "F1", spellId: EARTHGRAB }]);
+    expect(run(on("E2", CombatUnitSpec.Rogue_Assassination))).toMatchObject([
+      { unitId: "F1", spellId: EARTHGRAB },
+    ]);
   });
 });
 

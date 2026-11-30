@@ -9490,6 +9490,25 @@ export function isMeleeSpec(spec: CombatUnitSpec): boolean {
 }
 
 /**
+ * Pipeline T391, user ruling 2026-11-30: the specs whose damage a disarm
+ * stops — the melee specs except Unholy Death Knight (its damage is mostly
+ * ghouls and diseases), and Beast Mastery / Marksmanship Hunters (the bow).
+ * The one table `isWeaponDependentSpec` reads; a disarm on any other spec is
+ * no burst control answer (`controlAnswersBurstOn`).
+ */
+const WEAPON_DEPENDENT_SPECS: ReadonlySet<CombatUnitSpec> = new Set(
+  [
+    ...MELEE_SPECS,
+    CombatUnitSpec.Hunter_BeastMastery,
+    CombatUnitSpec.Hunter_Marksmanship,
+  ].filter((s) => s !== CombatUnitSpec.DeathKnight_Unholy),
+);
+
+export function isWeaponDependentSpec(spec: CombatUnitSpec): boolean {
+  return WEAPON_DEPENDENT_SPECS.has(spec);
+}
+
+/**
  * Returns the key used for this spec in benchmarks.json (e.g. "DeathKnight Frost").
  */
 export function specToBenchmarkKey(spec: CombatUnitSpec): string {

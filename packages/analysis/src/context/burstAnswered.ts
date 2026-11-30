@@ -43,6 +43,7 @@ import {
   SELF_SAVE_ANSWER_IDS,
   TEAM_HEAL_WALL_ANSWER_IDS,
 } from "../analysis/burstWindowDecisionPoints";
+import { ccSpellIds, disarmSpellIds } from "../data/spellTags";
 import {
   type IPlayerCCTrinketSummary,
   renderedCcSpan,
@@ -101,7 +102,7 @@ export const BURST_ANSWERED_POSITIONING_XREF =
 export const BURST_ANSWERED_CONTROL_RULE_LEGEND =
   "    The pressured player (named before `bottomed at`) = of the friendlies the burst's casters hit inside the window (a hit stopped by an immunity counts) and the log has an HP reading for there, the one who died inside it (the first to die, if several did), else the one with the lowest [STATE] tick in it (equal ticks: the one who took more damage)" +
   BURST_ANSWERED_POSITIONING_XREF +
-  ". A control counts as an answer only when it went on an enemy who pressed one of the burst's cooldowns and dealt damage to the pressured player inside the burst window, or whose hit on them an immunity stopped (that enemy's pets count as that enemy); a root counts only on a melee-spec enemy — a root on a ranged or healer enemy is not listed as the answer; a control on any other enemy — an enemy healer who only pressed a cooldown — is not listed as the answer, and neither is one whose target neither damaged that player nor had a hit on them stopped by an immunity in the window, even if the control is why.";
+  ". A control counts as an answer only when it went on an enemy who pressed one of the burst's cooldowns and dealt damage to the pressured player inside the burst window, or whose hit on them an immunity stopped (that enemy's pets count as that enemy); a root counts only on a melee-spec enemy — a root on a ranged or healer enemy is not listed as the answer; a disarm counts only on an enemy whose damage needs the weapon (a melee spec other than an Unholy Death Knight, or a Beast Mastery / Marksmanship Hunter) and is never named over a stun, fear or other hard control that also answered; a control on any other enemy — an enemy healer who only pressed a cooldown — is not listed as the answer, and neither is one whose target neither damaged that player nor had a hit on them stopped by an immunity in the window, even if the control is why.";
 
 /** Legend lines, emitted only when at least one `[BURST ANSWERED]` line is.
  * The second one is load-bearing: with `BURST_ANSWERED_CAP` = 2 the list is
@@ -223,7 +224,7 @@ export function parseBurstAnsweredLine(
  * (`BURST_ANSWERED_CONTROL_RULE_LEGEND` states the rule); the sentence says
  * so, and keeps "not a judgment" for everything beyond that. */
 export const BURST_ANSWERED_CONTROL_LEGEND =
-  "    A control answer names the enemy it landed on and, in brackets, how long it stayed on them (the [CC ON ENEMY] reading; no brackets when the log gives none — a root, an interrupt). Every enemy named there was dealing damage to the pressured player in the window (the rule above); beyond that it says what happened, not whether that was the right target.";
+  "    A control answer names the enemy it landed on and, in brackets, how long it stayed on them (the [CC ON ENEMY] reading; no brackets when the log gives none — a root, an interrupt, a disarm). Every enemy named there was dealing damage to the pressured player in the window (the rule above); beyond that it says what happened, not whether that was the right target.";
 
 export interface BurstAnsweredEntry {
   /** whole second the window opened — already on `fmtTime`'s grid */
@@ -276,7 +277,21 @@ export interface BurstAnsweredEntry {
 export function creditedAnswer(p: BurstWindowDecisionPoint) {
   const pr = p.pressured;
   if (!pr) return undefined;
-  return p.responseCasts.find((r) => answersPressured(pr, r));
+  const first = p.responseCasts.find((r) => answersPressured(pr, r));
+  // T391 (user ruling 2026-11-30): a disarm is never named over a hard CC
+  // that answered the same window — the first creditable hard CC is (the
+  // engine's list is in press order: 6d81ccb0 r3 0:12, a Disarm 0.5 s
+  // before a Cheap Shot on the same warrior)
+  if (first?.category !== "control" || !disarmSpellIds.has(first.spellId))
+    return first;
+  return (
+    p.responseCasts.find(
+      (r) =>
+        r.category === "control" &&
+        ccSpellIds.has(r.spellId) &&
+        answersPressured(pr, r),
+    ) ?? first
+  );
 }
 
 /** `creditedAnswer`'s rule for one response — also asked of the other burst

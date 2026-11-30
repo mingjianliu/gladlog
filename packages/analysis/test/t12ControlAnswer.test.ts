@@ -486,7 +486,7 @@ describe("the legends say what counts as a control answer (FT-T12 D3)", () => {
     );
     // T370 (user ruling 2026-11-29): a root answers only on a melee spec
     expect(BURST_ANSWERED_CONTROL_RULE_LEGEND).toContain(
-      "(that enemy's pets count as that enemy); a root counts only on a melee-spec enemy — a root on a ranged or healer enemy is not listed as the answer; a control on any other enemy",
+      "(that enemy's pets count as that enemy); a root counts only on a melee-spec enemy — a root on a ranged or healer enemy is not listed as the answer; a disarm counts only on an enemy whose damage needs the weapon (a melee spec other than an Unholy Death Knight, or a Beast Mastery / Marksmanship Hunter) and is never named over a stun, fear or other hard control that also answered; a control on any other enemy",
     );
     expect(BURST_ANSWERED_CONTROL_RULE_LEGEND).toContain(
       "neither is one whose target neither damaged that player nor had a hit on them stopped by an immunity in the window, even if the control is why",
@@ -521,7 +521,7 @@ describe("the legends say what counts as a control answer (FT-T12 D3)", () => {
     );
     // T370 (user ruling 2026-11-29)
     expect(legend).toContain(
-      "that enemy's pets counting as that enemy (a root only on a melee-spec enemy) — a control on any other enemy",
+      "that enemy's pets counting as that enemy (a root only on a melee-spec enemy; a disarm only on an enemy whose damage needs the weapon — a melee spec other than an Unholy Death Knight, or a Beast Mastery / Marksmanship Hunter) — a control on any other enemy",
     );
     expect(legend).toContain(
       "a control on any other enemy, an enemy healer who only pressed a cooldown, is not an answer",

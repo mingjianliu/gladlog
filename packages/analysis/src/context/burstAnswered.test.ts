@@ -100,6 +100,53 @@ const point = (
     ...over,
   }) as BurstWindowDecisionPoint;
 
+describe("creditedAnswer — a disarm is never named over a hard CC (T391)", () => {
+  // user ruling 2026-11-30; 6d81ccb0 r3 0:12: a Disarm 0.5 s before a Cheap
+  // Shot on the same warrior displaced the stun as the credited answer
+  const ctl = (spellId: string, spellName: string, latencySec: number) => ({
+    category: "control" as const,
+    spellId,
+    spellName,
+    casterName: "Me-R",
+    tSec: 40 + latencySec,
+    latencySec,
+    destId: "e1",
+    landed: true,
+  });
+  const ctlPoint = (casts: ReturnType<typeof ctl>[]) =>
+    point({
+      responses: { ...point().responses, external: false, control: true },
+      responseCasts: casts as never,
+    });
+  it("a disarm first and a stun later: the stun is credited", () => {
+    const p = ctlPoint([
+      ctl("236077", "Disarm", 3.6),
+      ctl("1833", "Cheap Shot", 4.1),
+    ]);
+    expect(creditedAnswer(p)?.spellName).toBe("Cheap Shot");
+  });
+  it("a disarm alone, or before a root (no hard CC): the disarm is credited", () => {
+    expect(
+      creditedAnswer(ctlPoint([ctl("236077", "Disarm", 3.6)]))?.spellName,
+    ).toBe("Disarm");
+    expect(
+      creditedAnswer(
+        ctlPoint([
+          ctl("207777", "Dismantle", 3.1),
+          ctl("64695", "Earthgrab", 4),
+        ]),
+      )?.spellName,
+    ).toBe("Dismantle");
+  });
+  it("a stun first stays first", () => {
+    const p = ctlPoint([
+      ctl("1833", "Cheap Shot", 2),
+      ctl("236077", "Disarm", 3.6),
+    ]);
+    expect(creditedAnswer(p)?.spellName).toBe("Cheap Shot");
+  });
+});
+
 describe("formatBurstAnsweredLines — which windows earn a credit line", () => {
   it("renders a feasible, answered, dangerous window", () => {
     const out = formatBurstAnsweredLines([point()]);

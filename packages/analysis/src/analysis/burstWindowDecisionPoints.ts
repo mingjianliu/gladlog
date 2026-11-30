@@ -38,6 +38,7 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import spellIdLists, { ENEMY_REDIRECT_SAVE_IDS } from "../data/spellIdLists";
 import {
   ccSpellIds,
+  disarmSpellIds,
   rootSpellIds,
   spells as spellMeta,
 } from "../data/spellTags";
@@ -67,6 +68,7 @@ import {
   type IMajorCooldownInfo,
   isDeadAtRenderSecond,
   isMeleeSpec,
+  isWeaponDependentSpec,
   RESPONSE_ONLY_DEFENSIVE_IDS,
   roundClippedTroughSpan,
   secondsPastRoundEnd,
@@ -1131,6 +1133,9 @@ const CONTROL_IDS = new Set<string>([
   ...ccSpellIds,
   ...rootSpellIds,
   ...INTERRUPT_IDS,
+  // T391 (user ruling 2026-11-30): a disarm, on a weapon-dependent spec only
+  // (`controlAnswersBurstOn`)
+  ...disarmSpellIds,
 ]);
 
 /**
@@ -1145,17 +1150,24 @@ const CONTROL_IDS = new Set<string>([
  * (a pet, a totem) is not one either. Only this reader changes: the crisis
  * `control` response, the trinket / [RES] / death-setup root facts and the
  * burst ledger keep every root.
+ *
+ * A disarm (`disarmSpellIds`) — pipeline T391, user ruling 2026-11-30 —
+ * answers only on a spec whose damage needs the weapon
+ * (`isWeaponDependentSpec`: a melee spec but Unholy Death Knight, a Beast
+ * Mastery / Marksmanship Hunter). The credit line never names it over a hard
+ * CC that also answered (`creditedAnswer`).
  */
 export function controlAnswersBurstOn(
   spellId: string,
   holder: { spec?: CombatUnitSpec } | undefined,
 ): boolean {
-  if (
-    !rootSpellIds.has(spellId) ||
-    ccSpellIds.has(spellId) ||
-    INTERRUPT_IDS.has(spellId)
-  )
-    return true;
+  if (ccSpellIds.has(spellId) || INTERRUPT_IDS.has(spellId)) return true;
+  // T391 (user ruling 2026-11-30): a disarm answers only on a spec whose
+  // damage needs the weapon (`isWeaponDependentSpec`: melee but Unholy, BM /
+  // MM Hunter)
+  if (disarmSpellIds.has(spellId))
+    return holder?.spec !== undefined && isWeaponDependentSpec(holder.spec);
+  if (!rootSpellIds.has(spellId)) return true;
   return holder?.spec !== undefined && isMeleeSpec(holder.spec);
 }
 
