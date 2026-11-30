@@ -2112,7 +2112,7 @@ export function kickEatenEvents(
         postKick: postKickFact(k, pressed, intent?.ownerCasts, instances),
         ...(p ? kickPressureFacts(p) : {}),
         ...castStartFacts(p, k.castStartS),
-        ...(cancels ? castCancelFacts(cancels, k.sourceName) : {}),
+        ...(cancels ? castCancelFacts(cancels, k) : {}),
         ...(cancels ? stoppedJustBeforeFact(cancels, k.castStartS) : {}),
         ...sameKickerFact(k.sourceName, k.sourceLabel ?? k.sourceName),
       },
@@ -2390,13 +2390,25 @@ export function ownerKickEatenEvents(
  * kicker's (seconds, " + "-joined). */
 function castCancelFacts(
   c: OwnerCastCancels,
-  kicker: string,
+  kicker: { sourceName: string; sourceId?: string },
 ): Record<string, string> {
   const pcts = c.cancels
     .map((x) => x.progressPct)
     .filter((x): x is number => x !== null)
     .sort((a, b) => a - b);
-  const mine = c.baitedKicks.filter((b) => b.kickerName === kicker);
+  // the unit that threw the kick on both sides (pipeline T372): the bait's
+  // `kickerId` and the interrupt row's own source — a pet's line gets the
+  // pet's baits, never its owner's own kicks or another pet's (codex
+  // 85-tk-L4-T372-1 #1: be070452 r4, the warlock's own Spell Lock after the
+  // pet was sacrificed). A hand-built kick with no source id keeps the name
+  // comparison; a bait whose executor is unknown is no line's.
+  const mine = c.baitedKicks.filter(
+    (b) =>
+      b.kickerId !== undefined &&
+      (kicker.sourceId !== undefined
+        ? b.kickerId === kicker.sourceId
+        : b.kickerName === kicker.sourceName),
+  );
   return {
     yourCancels: String(c.cancels.length),
     ...(pcts.length

@@ -134,6 +134,13 @@ export function cancelPlacedAtS(
 export interface BaitedKick {
   atSeconds: number;
   kickerName: string;
+  /** The unit that threw the kick (`IKickAuditEntry.kickerUnitId`): the pet
+   * for a pet's kick, else the enemy player. A kick-eaten line's kicker is the
+   * interrupt row's own source, so this is the key it asks for its baits by
+   * (pipeline T372, GH #225 comment D: 2c47e3d5, a Felhunter's baited Spell
+   * Lock stored under the warlock's name never matched the pet's line).
+   * Undefined when the executor is unknown: no line's bait. */
+  kickerId?: string;
   kickSpellName: string;
   /** The owner's cancelled cast the kick missed. */
   baitSpellName: string;
@@ -487,6 +494,7 @@ export function ownerCastCancels(params: {
       baitedKicks.push({
         atSeconds: k.atSeconds,
         kickerName: enemy.name,
+        kickerId: k.kickerUnitId,
         kickSpellName: k.kickSpellName,
         baitSpellName: bait.spellName,
       });

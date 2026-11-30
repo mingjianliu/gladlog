@@ -267,6 +267,7 @@ describe("读条控制条(假读习惯,2026-09-26)", () => {
       {
         atSeconds: 31.2,
         kickerName: "Enemy-Realm",
+        kickerId: "Player-1-0001",
         kickSpellName: "Kick",
         baitSpellName: "Healing Surge",
       },
