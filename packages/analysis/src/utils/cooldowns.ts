@@ -3845,7 +3845,12 @@ function cdAvailableAtConsumed(
     if ((endIsPress ? t : tSeconds) <= endSeconds) return true;
   }
   // an open, unused free-recast window (Escape from Reality) — talent impact
-  // audit 2026-09-26
+  // audit 2026-09-26. Read through the slack like the cooldown itself: the
+  // exact-instant reading `cdAvailableAt(view, s − CD_INSTANT_SLACK_S)` holds
+  // the grant to its own end, the ledger free-press classifier's
+  // `c.timeSeconds <= opener.freeRecastUntil` (pipeline T361; codex
+  // 85-tk-L10-T361-1 #1–#3: reading the end at `tSeconds` instead kept it
+  // 0.5 s past its end for every exact-instant reader)
   if (last?.freeRecastUntil !== undefined && t <= last.freeRecastUntil)
     return true;
   return isCooldownAvailableFromLastUse(

@@ -87,9 +87,16 @@ export const FREE_RECAST_WINDOWS: Readonly<Record<string, IFreeRecastWindow>> =
     // The row only exists on the ledger since Leap of Faith entered it for
     // every priest spec (`ENEMY_ONLY_SAVE_IDS`); before that these presses
     // were the healer gap-filler's and carried no cooldown.
+    // The window is the self aura 458650 "Save the Day" (DB2 SpellMisc
+    // DurationIndex 32 = 6000 ms; pipeline T361, GH #158): ef085806 r964
+    // pressed 97.45 s, aura applied 2 ms later, second press 6.001 s after
+    // the first and the aura's REMOVED 1 ms after that — 1 ms past a 6 s
+    // window from the press. Holders 1 of 186 counted gaps impossible on the
+    // 1215, non-holders 0 of 213 rounds.
     "440669": {
       spellId: "73325",
       windowS: 6,
+      windowAuraId: "458650",
       note: "Save the Day — Leap of Faith again within 6 s",
     },
     // Strafing Run (fact8 class 1, D5–8, D28–29): "Deep Breath … can be cast
@@ -478,6 +485,36 @@ const BLACKOUT_COMBO_SPENT_MS = 5;
 export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   Record<string, IEventCooldownReduction>
 > = {
+  // Vicious Agility (Slayer hero talent, 444777; pipeline T361, the T359
+  // gap-closer residue): 「Heroic Leap reduces the cooldown of Charge by
+  // $s1 sec and Charge reduces the cooldown of Heroic Leap by $s2 sec.」
+  // DB2 12.1.5.70783 SpellEffect 444777 effects 0 / 1: aura 4 (a dummy, no
+  // class mask — the tooltip names both spells) base 5 / 2, PvpMultiplier 1.
+  // Heroic Leap logs its cast as 52174 (the cooldown row is 6544; 605 / 1215
+  // SPELL_CAST_SUCCESS rows: 52174 689 / 612, 6544 0 / 0 — the trigger is
+  // 52174 alone, so one leap is never credited twice, codex T361-1 #4). Corpus
+  // (605 + 1215, cooldownRecastScan T359-2 records, sequential-recharge
+  // replay, a press more than 0.5 s before a charge is back = impossible):
+  // holders (444777 in COMBATANT_INFO) Charge 144 impossible of 566
+  // unit-rounds → 31 with the give-backs; non-holders (the control) Charge
+  // 6 of 239 → 6. The other half (Charge −2 s on Heroic Leap: Heroic Leap 44
+  // of 244 → 12, control 12 → 12) targets Heroic Leap's ledger entry, 6544
+  // since T359's 52174 → 6544 alias (`CAST_ID_ALIASES`); before it the 52174
+  // entry had no cooldown row and a 6544 entry no cast (codex T361-1b #1,
+  // d5f35ce9 r1). The gap reader asks that entry (`gapCloserStateAt`).
+  "444777": {
+    targets: ["100"],
+    triggerCastIds: ["52174"],
+    seconds: 5,
+    note: "Vicious Agility — Heroic Leap −5 s on Charge",
+  },
+  "444777:leap": {
+    talentSpellId: "444777",
+    targets: ["6544"],
+    triggerCastIds: ["100"],
+    seconds: 2,
+    note: "Vicious Agility — Charge −2 s on Heroic Leap",
+  },
   // Storm Conduit (PvP, Elemental / Restoration): "Casting Lightning Bolt or
   // Chain Lightning reduces the cooldown of Astral Shift, Gust of Wind, Wind
   // Shear and your Nature totems by 1 sec." DB2 dummy 1000 ms. Corpus
