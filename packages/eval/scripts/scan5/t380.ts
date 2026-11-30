@@ -22,14 +22,20 @@
  *       immunity` and the window holds none;
  *     - `forced, uncovered`: it reads so and every immunity in the window is
  *       a school-limited one that does not cover;
+ *     - `forced, none held`: it reads so, and every immunity in the window
+ *       that covers did not hold (below) — with a school-limited one that
+ *       does not cover beside it, fact11's `immunityBaitedSelfBroken` takes
+ *       the other one for the forced immunity (85-tk-L1-T380 mutation
+ *       probe: 36 such lines on 605 + 1215 passed both gates);
  *     - `held, not forced`: it does not, and an immunity in the window
  *       covers and held — the producer's own break test: a stealth-kind one
  *       a hit (`stealthEndedByHitInRound`) or its holder's own action
  *       (`stealthOwnActionEndS`) ended inside the round did not hold, every
  *       other one did (a school-limited one counts as the full immunity
  *       once it covers, A30).
- *    A `forced` resting on a stealth-kind immunity that did not hold is
- *    fact11's `immunityBaitedSelfBroken`, not this check. Counted: every FAILED line
+ *    The line reads `forced a full immunity` exactly when an immunity in
+ *    the window held (the producer's `immunityBaited`). fact11's
+ *    `immunityBaitedSelfBroken` reads the stealth side of the same fact. Counted: every FAILED line
  *    with a unique attempt whose window holds an immunity or that reads
  *    `forced a full immunity`. A bracket two attempts on the target share is
  *    not placed and not counted.
@@ -41,10 +47,10 @@ import {
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   extractKillAttempts,
-  killCreditEndMs,
   killAttemptDamageBySchoolOf,
   killAttemptImmunityCovers,
   killAttemptImmunityInWindow,
+  killCreditEndMs,
   stealthEndedByHitInRound,
   stealthOwnActionEndS,
 } from "@gladlog/analysis/src/utils/killAttempts";
@@ -155,6 +161,15 @@ export function run(ctx: IRoundCtx): void {
         Math.round(fromMs),
         factId,
         `${target.name} [${m[1]}–${m[2]}]: reads ${FORCED}; ${named(immunities)} cover too little of the attempt's damage (${schools()})`,
+        l,
+      );
+    else if (forced && held.length === 0)
+      ctx.violate(
+        C,
+        "forced, none held",
+        Math.round(fromMs),
+        factId,
+        `${target.name} [${m[1]}–${m[2]}]: reads ${FORCED}; ${named(covers)} covers but did not hold (a hit or its holder's own action ended it)${covers.length < immunities.length ? `, the rest cover too little (${schools()})` : ""}`,
         l,
       );
     else if (!forced && held.length > 0)

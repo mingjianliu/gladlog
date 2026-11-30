@@ -236,6 +236,18 @@ describe("killAttemptImmunityCoverage (T380)", () => {
     ).toEqual(["held, not forced"]);
   });
 
+  it("flags forced on a Vanish its holder's own action ended", () => {
+    expect(
+      scan({
+        cause: FORCED,
+        school: PHYSICAL,
+        aura: VANISH,
+        unlogged: true,
+        rogueCastMs: 12_500,
+      }),
+    ).toEqual(["forced, none held"]);
+  });
+
   it("flags forced with no immunity in the attempt's window", () => {
     // applied 21 s in: past 15.4 + slack
     expect(scan({ cause: FORCED, school: PHYSICAL, auraMs: 21_000 })).toEqual([
