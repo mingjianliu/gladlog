@@ -9812,6 +9812,9 @@ interface IOffensiveRunsEntry {
   startTime: number;
   endTime: number;
   units: unknown;
+  /** the REFLECT rows the reflected-copy filter reads (T301) */
+  misses: unknown;
+  m: number;
   runs: IOffensiveRun[];
 }
 const OFFENSIVE_RUNS = new WeakMap<object, IOffensiveRunsEntry[]>();
@@ -9844,21 +9847,29 @@ function offensiveRunsOf(
       e.missLen === missLen &&
       e.startTime === bounds.startTime &&
       e.endTime === bounds.endTime &&
-      e.units === units,
+      e.units === units &&
+      e.misses === unit.missesOut &&
+      e.m === (unit.missesOut?.length ?? 0),
   );
   if (hit) return hit.runs;
   // the caster this reader can see: the unit itself, or the combat's unit
   // of that id — its talents price the aura
+  // a reflected copy on its own caster is no run of theirs (T301): the
+  // runs are built without its rows, paired on the unit's whole stream
+  // (`auraIntervalsWithoutReflected`'s reading)
+  const own = withoutReflectedOffensiveRows(unit);
+  const resync = own === unit ? undefined : unit.auraEvents;
   const intervals =
     units !== undefined && units[unit.id] === unit
-      ? buildAuraIntervals(unit, bounds)
+      ? buildAuraIntervals(own, bounds, undefined, resync)
       : buildAuraIntervals(
-          unit,
+          own,
           bounds,
           new Map([
             ...Object.values(units ?? {}).map((u) => [u.id, u] as const),
             [unit.id, unit] as const,
           ]),
+          resync,
         );
   /** `spellId|src` → is every opening row a DEBUFF */
   const debuffOnly = new Map<string, boolean>();
@@ -9939,6 +9950,8 @@ function offensiveRunsOf(
     startTime: bounds.startTime,
     endTime: bounds.endTime,
     units,
+    misses: unit.missesOut as unknown,
+    m: unit.missesOut?.length ?? 0,
     runs,
   });
   return runs;
@@ -10097,8 +10110,7 @@ export function hasOffensiveSpellActive(
     if (run.cap !== undefined) {
       let anchor = run.cap.anchors[0]!;
       for (const a of run.cap.anchors) if (a.atMs <= timestampMs) anchor = a;
-      if (timestampMs <= anchor.capMs + OFFENSIVE_RUN_CAP_SLACK_MS)
-        return true;
+      if (timestampMs <= anchor.capMs + OFFENSIVE_RUN_CAP_SLACK_MS) return true;
     } else if (timestampMs <= run.endMs) return true;
     // T308 (user 2026-11-27): …unless the log shows it still up past that
     // length — the burst ledger's and the timeline's own reading
