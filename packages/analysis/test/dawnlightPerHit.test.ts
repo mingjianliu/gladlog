@@ -7,6 +7,10 @@ import {
   buildAuraIntervalsUncached,
 } from "../src/utils/auraIntervals";
 import {
+  casterCopiesElsewhere,
+  targetlessSpendPlacement,
+} from "../src/utils/buffDuration";
+import {
   makeAuraEvent,
   makeDamageEvent,
   makeSpellCastEvent,
@@ -36,6 +40,8 @@ interface IScene {
   copies: Array<[string, number, number?]>;
   /** strikes: [spell, unit, s] */
   strikes?: Array<[string, string, number]>;
+  /** strikes a shield ate whole (SPELL_MISSED / ABSORB): [spell, unit, s] */
+  absorbed?: Array<[string, string, number]>;
   /** spender casts that spend a charge: [spell, target or NO_ID, s] */
   spends?: Array<[string, string, number]>;
   talents?: Array<typeof ENDLESS_GLEAM>;
@@ -64,6 +70,19 @@ function scene(x: IScene) {
       makeAuraEvent(LogEvent.SPELL_AURA_REMOVED_DOSE, CHARGE, at(s), pal, pal),
     ),
   } as unknown as Parameters<typeof makeUnit>[1]);
+  paladin.missesOut = (x.absorbed ?? []).map(([sp, u, s]) => ({
+    logLine: {
+      event: LogEvent.SPELL_MISSED,
+      timestamp: at(s),
+      parameters: [],
+    },
+    timestamp: at(s),
+    srcUnitId: pal,
+    destUnitId: u,
+    spellId: sp,
+    spellName: sp,
+    missType: "ABSORB",
+  })) as unknown as typeof paladin.missesOut;
   const units: Record<string, ReturnType<typeof makeUnit>> = {
     [pal]: paladin,
   };
@@ -249,6 +268,47 @@ describe("黎明之光:无尽微光每击 +0.3s,花充能 +8s(T345)", () => {
     });
     expect(r("enemy-1")).toEqual([[10, 18.8]]);
     expect(r("enemy-2")).toEqual([[10, 18.8]]);
+  });
+
+  it("一次神圣风暴被两边护盾整吞:照样算击中两份,各 +0.8", () => {
+    const r = scene({
+      copies: [
+        ["enemy-1", 10],
+        ["enemy-2", 10],
+      ],
+      absorbed: [
+        [DIVINE_STORM, "enemy-1", 12],
+        [DIVINE_STORM, "enemy-2", 12],
+      ],
+    });
+    expect(r("enemy-1")).toEqual([[10, 18.8]]);
+    expect(r("enemy-2")).toEqual([[10, 18.8]]);
+  });
+
+  it("落点判断:别人身上只有一对重播行，不算在那边新上了一份", () => {
+    const pal = "paladin";
+    const b = makeUnit("enemy-2", {
+      name: "enemy-2",
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          DAWNLIGHT,
+          at(13.999),
+          pal,
+          "enemy-2",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          DAWNLIGHT,
+          at(14),
+          pal,
+          "enemy-2",
+        ),
+      ],
+    });
+    const o = casterCopiesElsewhere(DAWNLIGHT, pal, "enemy-1", [b]);
+    expect(targetlessSpendPlacement(o, at(14))).toBe("sole");
+    expect(targetlessSpendPlacement(null, at(14))).toBe("unknown");
   });
 
   it("神圣风暴击中的另一个人没挂黎明之光:只有 +0.3", () => {

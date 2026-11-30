@@ -38,7 +38,11 @@ import { TOOLTIP_PER_HIT_DURATIONS } from "@gladlog/analysis/src/data/talentDura
 import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import {
   buffFullDurationForCaster,
+  casterCopiesElsewhere,
+  chargeSpendCasts,
+  isTargetless,
   PANDEMIC_CARRY_SHARE,
+  targetlessSpendPlacement,
 } from "@gladlog/analysis/src/utils/buffDuration";
 import {
   CAST_PARAM_TRAIL_MS,
@@ -298,55 +302,6 @@ function awUpInside(unit: any, from: number, to: number): boolean {
   return upSince !== undefined && upSince <= to;
 }
 
-/** T345: the spenders the product's Dawnlight charge rule reads */
-const DAWNLIGHT_SPENDERS = new Set([
-  "383328",
-  "85256",
-  "53385",
-  "85673",
-  "53600",
-]);
-const dawnlightCache = new Map<
-  string,
-  {
-    open: Map<string, Array<[number, number]>>;
-    applies: Array<{ t: number; dest: string }>;
-  }
->();
-/** where `src`'s Dawnlights are open (APPLIED → REMOVED per unit), and
- * its APPLIED / REFRESH rows of them */
-function dawnlightIndex(byId: Record<string, any>, src: string) {
-  let x = dawnlightCache.get(src);
-  if (x) return x;
-  x = { open: new Map(), applies: [] };
-  for (const u of Object.values(byId)) {
-    let since: number | undefined;
-    const spans: Array<[number, number]> = [];
-    const mine = ((u?.auraEvents ?? []) as any[])
-      .filter(
-        (a) =>
-          String(a.spellId) === DAWNLIGHT &&
-          a.srcUnitId === src &&
-          a.destUnitId === u.id,
-      )
-      .sort((p, q) => tsOf(p) - tsOf(q));
-    for (const a of mine) {
-      const t = tsOf(a);
-      if (ev(a) === REMOVED) {
-        if (since !== undefined) spans.push([since, t]);
-        since = undefined;
-      } else {
-        x.applies.push({ t, dest: u.id });
-        if (since === undefined) since = t;
-      }
-    }
-    if (since !== undefined) spans.push([since, Infinity]);
-    if (spans.length) x.open.set(u.id, spans);
-  }
-  dawnlightCache.set(src, x);
-  return x;
-}
-
 let rows = new Map<string, IRow>();
 const rowOf = (id: string): IRow => {
   let r = rows.get(id);
@@ -432,8 +387,6 @@ export function run(ctx: IRoundCtx): void {
   if (ticks.size === 0) return;
   for (const list of ticks.values()) list.sort((a, b) => a - b);
   const heldCache = new Map<string, string[]>();
-  // GUIDs recur across rounds: the index is this round's
-  dawnlightCache.clear();
   const playerIds = new Set((ctx.players as any[]).map((p) => p.id));
   const pastRound = new Set<string>();
 
@@ -534,41 +487,35 @@ export function run(ctx: IRoundCtx): void {
             const until = past ? last : ended ? endMs : last;
             if (awUpInside(byId[src], o.anchor, until))
               add({ x: row.aw }, "x", past);
-            const dl = dawnlightIndex(byId, src);
-            const spent = ((byId[src]?.auraEvents ?? []) as any[])
-              .filter(
-                (a) =>
-                  String(a.spellId) === "431522" &&
-                  (ev(a) === REMOVED || ev(a) === REMOVED_DOSE),
-              )
-              .map((a) => tsOf(a));
+            // the product's own readers (WSL bundle B review #8): its copy
+            // history (re-broadcast pairs dropped), its spender selection
+            // and its placement; counted up to the priced end, where the
+            // product's walk stops (codex 85-tk-L8-T345-1 #6)
+            const charge =
+              TOOLTIP_PER_HIT_DURATIONS[DAWNLIGHT]?.[0]?.chargeSpends;
+            const copies = casterCopiesElsewhere(
+              DAWNLIGHT,
+              src,
+              dest.id,
+              units,
+            );
+            const stop = Math.min(until, o.anchor + d * 1000);
             let doubtful = false;
-            for (const c of successesOf(byId[src] ?? {})) {
-              const t = tsOf(c);
+            for (const c of charge
+              ? chargeSpendCasts(charge, byId[src] ?? {})
+              : []) {
+              const t = c.logLine.timestamp;
               if (
-                !DAWNLIGHT_SPENDERS.has(String(c.spellId)) ||
-                t <= o.anchor + 500 ||
-                t > until ||
-                (c.destUnitId && !/^0+$/.test(String(c.destUnitId))) ||
-                !spent.some((x) => Math.abs(x - t) <= 300)
+                t <= o.anchor + charge!.afterOpenMs ||
+                t > stop ||
+                !isTargetless(c)
               )
                 continue;
-              if (
-                dl.applies.some(
-                  (x) => x.dest !== dest.id && Math.abs(x.t - t) <= 300,
-                )
-              ) {
-                row.spends.elsewhere += 1;
+              const at = targetlessSpendPlacement(copies, t);
+              if (at === "elsewhere" || at === "shared") {
+                row.spends[at] += 1;
                 doubtful = true;
-              } else if (
-                [...dl.open].some(
-                  ([u, spans]) =>
-                    u !== dest.id && spans.some(([a, b]) => a <= t && t <= b),
-                )
-              ) {
-                row.spends.shared += 1;
-                doubtful = true;
-              } else row.spends.sole += 1;
+              } else if (at === "sole") row.spends.sole += 1;
             }
             if (doubtful) add({ x: row.spendStretch }, "x", past);
           }

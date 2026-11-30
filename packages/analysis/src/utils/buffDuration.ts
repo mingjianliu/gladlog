@@ -1351,124 +1351,72 @@ function perHitExtensionSeconds(
               a.logLine.timestamp > startMs + PER_HIT_OPENER_MS,
           )
           .map((a) => a.logLine.timestamp)
-      : [
-          ...(caster.damageOut ?? []),
-          ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
-        ]
+      : landedHitRows(caster)
           .filter(inRun)
           .map((e) => e.logLine.timestamp)
   ).map((t) => ({ t, add: p.addSecondsPerEvent }));
-  // the caster's copies of this aura on the round's OTHER units (T345):
-  // the spans each is open, and its APPLIED / REFRESH rows; unknown (null)
-  // without the units or the caster's id, and then the events that need
-  // them add nothing
-  let others:
-    | { open: Map<string, Array<[number, number]>>; applied: number[] }
-    | null
-    | undefined;
-  const othersOf = () => {
-    if (others !== undefined) return others;
-    if (!allUnits || caster.id === undefined) return (others = null);
-    others = { open: new Map(), applied: [] };
-    for (const u of allUnits) {
-      if (u.id === onUnitId) continue;
-      const spans: Array<[number, number]> = [];
-      let since: number | undefined;
-      for (const a of dropAuraRebroadcasts(u.auraEvents ?? [])
-        .filter(
-          (r) =>
-            r.spellId === spellId &&
-            r.srcUnitId === caster.id &&
-            r.destUnitId === u.id &&
-            PER_HIT_RUN_EVENTS.has(r.logLine.event),
-        )
-        .sort((x, y) => (before(key(x), key(y)) ? -1 : 1))) {
-        const t = a.logLine.timestamp;
-        if (a.logLine.event === "SPELL_AURA_REMOVED") {
-          if (since !== undefined) spans.push([since, t]);
-          since = undefined;
-        } else {
-          others.applied.push(t);
-          since ??= t;
-        }
-      }
-      if (since !== undefined) spans.push([since, Infinity]);
-      if (spans.length > 0) others.open.set(u.id, spans);
-    }
-    return others;
-  };
-  const openOn = (
-    o: NonNullable<typeof others>,
-    unitId: string | undefined,
-    t: number,
-  ) =>
-    (o.open.get(unitId ?? "") ?? []).some(([from, to]) => from <= t && t <= to);
+  // the caster's copies of this aura on the round's OTHER units (T345),
+  // read once; null without the units or the caster's id, and then the
+  // events that need them add nothing
+  let others: ICasterCopiesElsewhere | null | undefined;
+  const othersOf = () =>
+    others !== undefined
+      ? others
+      : (others =
+          allUnits && caster.id !== undefined
+            ? casterCopiesElsewhere(spellId, caster.id, onUnitId, allUnits)
+            : null);
   // Endless Gleam's second sentence (T345): one Divine Storm striking at
-  // least `minCopies` of the caster's Dawnlights adds `addSeconds` to each
+  // least `minCopies` of the caster's Dawnlights adds `addSeconds` to each.
+  // A strike is a landed attack, a fully absorbed one too (`landedHitRows`,
+  // the per-hit reading above; WSL bundle B review #1: 05930f7c r2
+  // 35.282 s, both targets' Storm hits absorbed whole)
   const m = p.multiStrike;
-  if (m)
-    for (const e of caster.damageOut ?? []) {
-      if (!m.spellIds.has(e.spellId ?? "") || !inRun(e)) continue;
+  if (m) {
+    const strikes = landedHitRows(caster).filter((x) =>
+      m.spellIds.has(x.spellId ?? ""),
+    );
+    for (const e of strikes) {
+      if (!inRun(e)) continue;
       const o = othersOf();
       if (!o) break;
       const t = e.logLine.timestamp;
       const struck = new Set(
-        (caster.damageOut ?? [])
+        strikes
           .filter(
             (x) =>
-              m.spellIds.has(x.spellId ?? "") &&
               x.destUnitId !== onUnitId &&
               Math.abs(x.logLine.timestamp - t) <= MULTI_STRIKE_MS,
           )
           .map((x) => x.destUnitId),
       );
-      const copies = 1 + [...struck].filter((id) => openOn(o, id, t)).length;
+      const copies =
+        1 + [...struck].filter((id) => copyOpenOn(o, id, t)).length;
       if (copies >= m.minCopies) hits.push({ t, add: m.addSeconds });
     }
+  }
   // the charge spends (T345: a Holy Power spender that spends a Dawnlight
   // charge on a target already carrying the copy): the caster's casts on
-  // the unit, or with no target, inside the run, each with a removal of a
-  // charge on the caster within `CHARGE_SPEND_MS`. A targetless cast
-  // (Divine Storm) spends it on the caster's current target, which the log
-  // does not name: it extends this copy only when this is the caster's one
-  // open copy and the spend applied no copy elsewhere (user ruling
-  // 2026-11-30 via the coordinator: a spend that cannot be placed extends
-  // none)
+  // the unit, or with no target, inside the run (`chargeSpendCasts`). A
+  // targetless cast (Divine Storm) spends it on the caster's current
+  // target, which the log does not name: it extends this copy only when
+  // the spend is placed here (`targetlessSpendPlacement` "sole"; user
+  // ruling 2026-11-30 via the coordinator: a spend that cannot be placed
+  // extends none)
   const c = p.chargeSpends;
-  if (c) {
-    const spent = (caster.auraEvents ?? [])
-      .filter(
-        (a) =>
-          a.spellId === c.chargeAuraId &&
-          (a.logLine.event === "SPELL_AURA_REMOVED" ||
-            a.logLine.event === "SPELL_AURA_REMOVED_DOSE"),
-      )
-      .map((a) => a.logLine.timestamp);
-    for (const e of caster.spellCastEvents ?? []) {
+  if (c)
+    for (const e of chargeSpendCasts(c, caster)) {
       const t = e.logLine.timestamp;
       if (
-        e.logLine.event !== "SPELL_CAST_SUCCESS" ||
-        !c.castSpellIds.has(e.spellId ?? "") ||
         t <= startMs + c.afterOpenMs ||
         (toKey && !before(key(e), toKey)) ||
-        (e.destUnitId &&
-          e.destUnitId !== onUnitId &&
-          !/^0+$/.test(e.destUnitId)) ||
-        !spent.some((x) => Math.abs(x - t) <= CHARGE_SPEND_MS)
+        (!isTargetless(e) && e.destUnitId !== onUnitId)
       )
         continue;
-      if (!e.destUnitId || /^0+$/.test(e.destUnitId)) {
-        const o = othersOf();
-        if (
-          !o ||
-          o.applied.some((x) => Math.abs(x - t) <= CHARGE_SPEND_MS) ||
-          [...o.open.keys()].some((id) => openOn(o, id, t))
-        )
-          continue;
-      }
+      if (isTargetless(e) && targetlessSpendPlacement(othersOf(), t) !== "sole")
+        continue;
       hits.push({ t, add: c.addSecondsPerEvent });
     }
-  }
   hits.sort((a, b) => a.t - b.t);
   let ext = 0;
   for (const h of hits) {
@@ -1487,6 +1435,128 @@ const MULTI_STRIKE_MS = 100;
 /** a charge removal this close to a spender's cast is that cast's spend
  * (T345: Dawnlight's 431522; the same 300 ms the T332 nominee read) */
 const CHARGE_SPEND_MS = 300;
+
+/** A caster's landed attacks, the rows a per-hit talent counts: each damage
+ * row, and each SPELL_MISSED / ABSORB (a hit a shield ate whole). The
+ * shields' SPELL_ABSORBED rows in `damageOut` carry the shield's id, so a
+ * hit-id filter never takes them (T290; T345's multi-strike reads the same
+ * rows — WSL bundle B review #1). */
+export function landedHitRows(
+  caster: Partial<Pick<ICombatUnit, "damageOut" | "missesOut">>,
+): Array<{
+  spellId?: string | null;
+  destUnitId?: string;
+  logLine: { timestamp: number; lineIndex?: number };
+}> {
+  return [
+    ...(caster.damageOut ?? []),
+    ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
+  ];
+}
+
+/** T345: where a caster's copies of an aura are, on the units other than
+ * the one priced — each unit's open spans (APPLIED / REFRESH → REMOVED,
+ * re-broadcast pairs dropped, by log line inside one millisecond) and the
+ * instants it was applied there */
+export interface ICasterCopiesElsewhere {
+  open: Map<string, Array<[number, number]>>;
+  applied: number[];
+}
+
+export function casterCopiesElsewhere(
+  spellId: string,
+  casterId: string,
+  onUnitId: string | undefined,
+  allUnits: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
+): ICasterCopiesElsewhere {
+  const key = (r: { logLine: { timestamp: number; lineIndex?: number } }) =>
+    [r.logLine.timestamp, r.logLine.lineIndex ?? -1] as const;
+  const out: ICasterCopiesElsewhere = { open: new Map(), applied: [] };
+  for (const u of allUnits) {
+    if (u.id === onUnitId) continue;
+    const spans: Array<[number, number]> = [];
+    let since: number | undefined;
+    for (const a of dropAuraRebroadcasts(u.auraEvents ?? [])
+      .filter(
+        (r) =>
+          r.spellId === spellId &&
+          r.srcUnitId === casterId &&
+          r.destUnitId === u.id &&
+          PER_HIT_RUN_EVENTS.has(r.logLine.event),
+      )
+      .sort((x, y) => {
+        const [p, q] = [key(x), key(y)];
+        return p[0] !== q[0] ? p[0] - q[0] : p[1] - q[1];
+      })) {
+      const t = a.logLine.timestamp;
+      if (a.logLine.event === "SPELL_AURA_REMOVED") {
+        if (since !== undefined) spans.push([since, t]);
+        since = undefined;
+      } else {
+        out.applied.push(t);
+        since ??= t;
+      }
+    }
+    if (since !== undefined) spans.push([since, Infinity]);
+    if (spans.length > 0) out.open.set(u.id, spans);
+  }
+  return out;
+}
+
+/** is the caster's copy open on `unitId` at `t`? */
+export function copyOpenOn(
+  o: ICasterCopiesElsewhere,
+  unitId: string | undefined,
+  t: number,
+): boolean {
+  return (o.open.get(unitId ?? "") ?? []).some(
+    ([from, to]) => from <= t && t <= to,
+  );
+}
+
+/** a cast row with no target (Divine Storm) */
+export function isTargetless(e: { destUnitId?: string }): boolean {
+  return !e.destUnitId || /^0+$/.test(e.destUnitId);
+}
+
+/** T345: the caster's casts that spend a charge — SPELL_CAST_SUCCESS rows of
+ * `castSpellIds` with a REMOVED / REMOVED_DOSE of `chargeAuraId` on the
+ * caster within `CHARGE_SPEND_MS` */
+export function chargeSpendCasts(
+  c: { castSpellIds: ReadonlySet<string>; chargeAuraId: string },
+  caster: Partial<Pick<ICombatUnit, "spellCastEvents" | "auraEvents">>,
+): ICombatUnit["spellCastEvents"] {
+  const spent = (caster.auraEvents ?? [])
+    .filter(
+      (a) =>
+        a.spellId === c.chargeAuraId &&
+        (a.logLine.event === "SPELL_AURA_REMOVED" ||
+          a.logLine.event === "SPELL_AURA_REMOVED_DOSE"),
+    )
+    .map((a) => a.logLine.timestamp);
+  return (caster.spellCastEvents ?? []).filter(
+    (e) =>
+      e.logLine.event === "SPELL_CAST_SUCCESS" &&
+      c.castSpellIds.has(e.spellId ?? "") &&
+      spent.some((x) => Math.abs(x - e.logLine.timestamp) <= CHARGE_SPEND_MS),
+  );
+}
+
+/** T345: where a targetless spend at `t` went, seen from the copy priced —
+ * "elsewhere" (the caster applied a copy on another unit within
+ * `CHARGE_SPEND_MS`), "shared" (another copy of the caster was open: it
+ * cannot be placed), "sole" (this copy was the caster's only one: it went
+ * here), "unknown" (no units to tell) */
+export function targetlessSpendPlacement(
+  o: ICasterCopiesElsewhere | null,
+  t: number,
+): "sole" | "shared" | "elsewhere" | "unknown" {
+  if (!o) return "unknown";
+  if (o.applied.some((x) => Math.abs(x - t) <= CHARGE_SPEND_MS))
+    return "elsewhere";
+  if ([...o.open.keys()].some((id) => copyOpenOn(o, id, t))) return "shared";
+  return "sole";
+}
 
 /** a trigger-aura row this close after the opening row of the aura it
  * extends is the same flight's (T344: Deep Breath's cinders are logged a
