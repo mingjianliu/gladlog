@@ -87,7 +87,12 @@ import {
   TOUCH_OF_KARMA_ID,
 } from "../utils/karmaFeed";
 import { CHANNEL_STOPPED_MAX_SHARE } from "../utils/kickAudit";
-import { playerKillingBlow } from "../utils/killingBlow";
+import {
+  attackerBlowFor,
+  isAttackerDamageRow,
+  playerKillingBlow,
+  type UnitById,
+} from "../utils/killingBlow";
 import { getHpPercentAtTime } from "../utils/killWindowTargetSelection";
 import { fmtTime } from "../utils/renderGrid";
 import { isSameSideSource, type RosterSides } from "../utils/rosterSide";
@@ -2220,6 +2225,8 @@ export function getTopDamageSourcesInWindow(
   unitNames?: ReadonlyMap<string, string>,
   /** roster side by GUID (`buildRosterSides`); see the B20 note below */
   sides?: RosterSides,
+  /** the units a split row's source is looked up in (`attackerBlowFor`) */
+  unitById?: UnitById,
 ): string[] {
   const startMs = endMs - windowMs;
   // a melee swing is spellId "0" on a damage event and no attack spell on an
@@ -2238,14 +2245,53 @@ export function getTopDamageSourcesInWindow(
     if (!m) schoolsIn.set(key, (m = new Map()));
     m.set(school, (m.get(school) ?? 0) + amount);
   };
-  /** `${attackerId}|${spellId}` → the bucket its damage events went to and
-   *  their school, so an absorbed part joins the same line as the hit's
-   *  landed part */
+  /** `${attackerId}|${spellId}|${charmed}` → the bucket its damage events
+   *  went to and their school, so an absorbed part joins the same line as
+   *  the hit's landed part. The attacker's charm state is part of the key:
+   *  the label is (`(mind-controlled)`), and an absorbed part carries its
+   *  own row's state (GH #225 B10, pipeline T375 — 38f35d92 r0: Rake ticks
+   *  absorbed before and after the druid's Mind Control read `(mind-
+   *  controlled) — Rake`, the label of the last tick, one under the charm) */
   const keyOfHit = new Map<string, ReturnType<typeof damageEventParts>>();
+  const hitKey = (
+    srcId: string,
+    spellId: string | undefined,
+    flags: number | undefined,
+  ) =>
+    `${srcId}|${hitSpellKey(spellId)}|${isControlledPlayerFlags(srcId, flags) ? 1 : 0}`;
   for (const d of unit.damageIn) {
     if (d.logLine.timestamp < startMs || d.logLine.timestamp > endMs) continue;
     const dmg = Math.abs(d.effectiveAmount);
     if (dmg <= 0) continue;
+    // a split row's source is the unit whose damage was moved here (Blessing
+    // of Sacrifice's protected ally — same side, dropped below): the damage
+    // is the attacker's hit on that unit (`attackerBlowFor`, the killing
+    // blow's reading). GH #225 B11 (pipeline T375, 95d4affb 6:16: 92
+    // DAMAGE_SPLIT rows, 176k of a 0.44M spike, the list named only the
+    // absorbed parts). One with no attacker hit found stays out.
+    if (!isAttackerDamageRow(d)) {
+      const blow = attackerBlowFor(d, unitById);
+      if (
+        blow &&
+        blow.srcUnitId &&
+        !isSameSideSource(
+          unit,
+          blow.srcUnitId,
+          blow.srcUnitFlags,
+          sides,
+          d.destUnitFlags,
+        )
+      ) {
+        const hit = damageEventParts(
+          blow,
+          playerIdMap,
+          enemyIdMap,
+          summonOwners,
+        );
+        add(hit.ability, hit.school, dmg);
+        continue;
+      }
+    }
     // B20: exclude same-team sources (e.g. Time Dilation from Preservation Evoker buff)
     // — except the unit's OWN deferred damage (Time Dilation's delayed
     // ticks 361029 land as self → self periodic damage: b12b, 255k in the
@@ -2293,7 +2339,7 @@ export function getTopDamageSourcesInWindow(
         }
       : damageEventParts(d, playerIdMap, enemyIdMap, summonOwners);
     if (d.srcUnitId)
-      keyOfHit.set(`${d.srcUnitId}|${hitSpellKey(d.spellId)}`, hit);
+      keyOfHit.set(hitKey(d.srcUnitId, d.spellId, d.srcUnitFlags), hit);
     add(hit.ability, hit.school, dmg);
   }
   // Absorbed parts of hits (reliability round 3 N13, b12b: "Starsurge 43k"
@@ -2362,7 +2408,7 @@ export function getTopDamageSourcesInWindow(
     const swing = noSpell && recordsAttackSpell;
     const unknownAttack = noSpell && !recordsAttackSpell;
     const hit =
-      keyOfHit.get(`${a.attackerId}|${hitSpellKey(a.attackSpellId)}`) ??
+      keyOfHit.get(hitKey(a.attackerId, a.attackSpellId, a.srcUnitFlags)) ??
       damageEventParts(
         {
           srcUnitId: a.attackerId,
@@ -2907,6 +2953,10 @@ export function buildKillSequenceBlock(params: {
           params.summonOwners,
           params.unitNames,
           params.rosterSides,
+          (id) =>
+            (params.allUnits as readonly ICombatUnit[] | undefined)?.find(
+              (u) => u.id === id,
+            ),
         );
         // Reliability round 3 N13 (7d1f): "Killer" was the largest 5 s source
         // (a 93k Scorch 2 s earlier) while the last half second was DK + pets.

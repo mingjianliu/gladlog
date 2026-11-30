@@ -6,7 +6,7 @@
  * (9 of 309 prompts). Same rule as `actorLabel`: not a player, not ASCII →
  * `[pet]`; an ASCII summon keeps its name.
  */
-import { CombatUnitReaction } from "@gladlog/parser-compat";
+import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -228,5 +228,104 @@ describe("getTopDamageSourcesInWindow — one entry per ability of a source (FT 
       damageIn: [dmg("196819", "Eviscerate", "0x1", 85_000), dmg("999002", "Eviscerate (Coup de Grace)", "0x1", 75_000)],
     });
     expect(out).toEqual(["4 — Eviscerate [Physical] (85k)", "4 — Eviscerate (Coup de Grace) [Physical] (75k)"]);
+  });
+});
+
+describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", () => {
+  const T = 1_000_000;
+  it("B10 (38f35d92 r0): an absorbed part takes its own row's charm state, not the last hit's label", () => {
+    const rake = (ms: number, flags: number, amount: number) => ({
+      logLine: { timestamp: T + ms },
+      effectiveAmount: -amount,
+      amount: -amount,
+      srcUnitId: "Player-D",
+      srcUnitName: "Kitty-Illidan-US",
+      srcUnitFlags: flags,
+      spellId: "155722",
+      spellName: "Rake",
+    });
+    const absorb = (ms: number, amt: number) => ({
+      timestamp: T + ms,
+      absorbedAmount: amt,
+      attackerId: "Player-D",
+      attackSpellId: "155722",
+      attackSpellName: "Rake",
+      srcUnitFlags: HOSTILE_PLAYER,
+      logLine: { timestamp: T + ms, parameters: [] },
+    });
+    const unit = {
+      id: "Player-V",
+      reaction: CombatUnitReaction.Friendly,
+      // one tick under the charm (pet-typed player flags), the last hit
+      damageIn: [rake(4_000, HOSTILE_PLAYER, 3_000), rake(6_000, 0x1112, 5_000)],
+      absorbsIn: [absorb(3_000, 31_000), absorb(8_000, 31_000)],
+    } as never;
+    expect(
+      getTopDamageSourcesInWindow(
+        unit,
+        T + 10_000,
+        10_000,
+        3,
+        new Map(),
+        new Map([["Kitty-Illidan-US", 5]]),
+      ),
+    ).toEqual([
+      "5 — Rake (65k; 62k of it absorbed)",
+      "5 (mind-controlled) — Rake (5k)",
+    ]);
+  });
+
+  it("B11 (95d4affb 6:16): a Blessing of Sacrifice split is the attacker's hit on the protected ally", () => {
+    const priest = {
+      id: "Player-S",
+      damageIn: [
+        {
+          logLine: { timestamp: T + 5_000, event: LogEvent.SPELL_DAMAGE },
+          effectiveAmount: -80_000,
+          amount: -80_000,
+          srcUnitId: "Player-B",
+          srcUnitName: "Boomy-Illidan-US",
+          srcUnitFlags: HOSTILE_PLAYER,
+          spellId: "78674",
+          spellName: "Starsurge",
+        },
+      ],
+    };
+    const paladin = {
+      id: "Player-P",
+      reaction: CombatUnitReaction.Friendly,
+      absorbsIn: [],
+      damageIn: [
+        {
+          logLine: { timestamp: T + 5_000, event: LogEvent.DAMAGE_SPLIT },
+          effectiveAmount: -40_000,
+          amount: -40_000,
+          srcUnitId: "Player-S",
+          srcUnitName: "Pri-Illidan-US",
+          srcUnitFlags: 0x511,
+          destUnitFlags: 0x512,
+          spellId: "6940",
+          spellName: "Blessing of Sacrifice",
+        },
+      ],
+    } as never;
+    const top = (unitById?: (id: string) => never) =>
+      getTopDamageSourcesInWindow(
+        paladin,
+        T + 10_000,
+        10_000,
+        3,
+        new Map(),
+        new Map([["Boomy-Illidan-US", 5]]),
+        undefined,
+        undefined,
+        undefined,
+        unitById,
+      );
+    expect(
+      top((id) => (id === "Player-S" ? (priest as never) : (undefined as never))),
+    ).toEqual(["5 — Starsurge (40k)"]);
+    // no holder to read: the split stays out, as before
+    expect(top()).toEqual([]);
   });
 });

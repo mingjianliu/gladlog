@@ -608,6 +608,7 @@ export function emitDmgSpikeEntries(params: {
           summonOwners,
           unitNames,
           rosterSides,
+          (id) => friends.find((u) => u.id === id),
         )
       : [];
     const sourceStr =
@@ -1289,6 +1290,7 @@ export function emitFriendlyDeathEntries<S>(params: {
         summonOwners,
         unitNames,
         rosterSides,
+        (id) => allUnitsById.get(id),
       );
       if (topSources.length > 0) {
         deathLines.push(
@@ -1409,6 +1411,9 @@ export function emitEnemyDeathEntries<S>(params: {
     requestSnapshotPlaceholder,
     addEntry,
   } = params;
+  const enemyUnitsById = new Map(
+    Array.from(unitsByName.values()).map((u) => [u.id, u]),
+  );
 
   for (const death of enemyDeaths) {
     const dyingUnit = unitsByName.get(death.name);
@@ -1471,6 +1476,7 @@ export function emitEnemyDeathEntries<S>(params: {
         summonOwners,
         unitNames,
         rosterSides,
+        (id) => enemyUnitsById.get(id),
       );
       if (topSources.length > 0) {
         deathLines.push(

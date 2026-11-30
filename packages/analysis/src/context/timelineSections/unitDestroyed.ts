@@ -191,6 +191,7 @@ export function emitUnitDestroyedEntries(
           summonOwners,
           unitNames,
           rosterSides,
+          unitOfId,
         );
         if (topSources.length > 0)
           line += ` killed by: ${topSources.join(", ")}`;
@@ -242,6 +243,7 @@ export function emitUnitDestroyedEntries(
           summonOwners,
           unitNames,
           rosterSides,
+          unitOfId,
         );
         if (topSources.length > 0)
           line += ` killed by: ${topSources.join(", ")}`;
