@@ -42,4 +42,22 @@ describe("deriveVideoMoments", () => {
     expect(ms.length).toBe(3);
     expect(new Set(ms.map((m) => m.id)).size).toBe(3);
   });
+
+  it("同标签的两个 AI chip 按单位区分:刷新后只剩一个时它的 id 不变;畸形标签不抛错(codex 85-claude-b-T382-4)", () => {
+    const ids = (
+      chips: Array<{ t: number; label: string; unitNames?: string[] }>,
+    ) =>
+      deriveVideoMoments({} as never, chips, "en")
+        .filter((m) => m.kind === "ai")
+        .map((m) => m.id);
+    const priest = { t: 8.202, label: "Kick", unitNames: ["Priest"] };
+    const both = ids([
+      { t: 8.202, label: "Kick", unitNames: ["Mage"] },
+      priest,
+    ]);
+    expect(new Set(both).size).toBe(2);
+    expect(ids([priest])[0]).toBe(both[1]);
+    expect(() => ids([{ t: 1, label: "Kick\ud800" }])).not.toThrow();
+    expect(ids([{ t: 1, label: "Kick\ud800" }])).toHaveLength(1);
+  });
 });

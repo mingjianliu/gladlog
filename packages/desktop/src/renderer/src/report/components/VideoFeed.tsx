@@ -131,7 +131,6 @@ const KIND_ICON: Record<string, string> = {
   ai: "🤖",
 };
 
-
 export function VideoFeed({
   items,
   onCapacityChange,

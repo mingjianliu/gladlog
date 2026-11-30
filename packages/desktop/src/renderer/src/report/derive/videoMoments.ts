@@ -66,9 +66,13 @@ export function deriveVideoMoments(
   for (const c of aiChips ?? []) {
     if (!Number.isFinite(c?.t) || !c.label) continue;
     out.push({
-      // the AI's own text, not the UI language's; encoded so a "#" in it
-      // cannot read as the repeat suffix (codex 85-claude-b-T382-3 #2)
-      id: `ai:${c.t}:${encodeURIComponent(c.label)}`,
+      // the AI's own text and units, not the UI language's. JSON-quoted, so
+      // a "#" in the label cannot read as the repeat suffix (codex
+      // 85-claude-b-T382-3 #2) and a malformed label cannot throw (-4 #2);
+      // the units keep two same-label chips apart, so one leaving a refreshed
+      // result does not renumber the other (-4 #1) — only identical chips
+      // still take `#n`, and those were one feed row under the old label key.
+      id: `ai:${c.t}:${JSON.stringify([c.label, c.unitNames ?? []])}`,
       tS: c.t,
       kind: "ai",
       weight: "major",
