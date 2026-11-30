@@ -539,6 +539,9 @@ const STASIS_ONE_PRESS_ROWS_MS = 5;
 export type IStasisStored = {
   spellId: string;
   destUnitId: string | undefined;
+  /** the cast row's own ms */
+  castMs: number;
+  name: string;
 };
 function stasisStoredDoses(
   unit: ICombatUnit,
@@ -564,6 +567,7 @@ function stasisStoredDoses(
       return {
         spellId: c.spellId ?? "",
         destUnitId: realUnitId(c.destUnitId),
+        castMs: c.logLine.timestamp,
         name: getEnglishSpellName(c.spellId ?? "", c.spellName ?? ""),
         // a hold cut short released nothing
         refMs: hold
@@ -659,7 +663,12 @@ function stasisStoredDoses(
                 (o.refMs ?? 0) > (c.refMs ?? 0) + STASIS_ONE_PRESS_ROWS_MS,
             ),
         )
-        .map((c) => ({ spellId: c.spellId, destUnitId: c.destUnitId }));
+        .map((c) => ({
+          spellId: c.spellId,
+          destUnitId: c.destUnitId,
+          castMs: c.castMs,
+          name: c.name,
+        }));
     })
     .filter((stored) => stored.length > 0);
 }
@@ -1241,6 +1250,7 @@ export function extractStasisEvents(
   let lastBuffered: { name: string; ms: number } | undefined;
   let isBuffering = false;
   let startSeconds = 0;
+  let storeFromMs = 0;
   let bufferedSpells: string[] = [];
   let doseRemovals = 0;
   let lastStasisCastTimestamp = 0;
@@ -1260,8 +1270,9 @@ export function extractStasisEvents(
   // ms; sample 119: 23:13:54.090) — one storing window, not two: split, the
   // second half has no dose and no event, and its ready aura reads as a
   // Stasis stored before the round.
+  const auras = dropAuraRebroadcasts(unit.auraEvents);
   const mergedEvents = [
-    ...dropAuraRebroadcasts(unit.auraEvents),
+    ...auras,
     ...unit.spellCastEvents,
   ]
     .filter(
@@ -1300,6 +1311,7 @@ export function extractStasisEvents(
       e.logLine.event === LogEvent.SPELL_AURA_APPLIED
     ) {
       isBuffering = true;
+      storeFromMs = e.logLine.timestamp;
       startSeconds = (e.logLine.timestamp - combat.startTime) / 1000;
       bufferedSpells = [];
       doseRemovals = 0;
@@ -1321,6 +1333,27 @@ export function extractStasisEvents(
       const hasConsumption = doseRemovals > 0;
 
       if (isManualRelease || hasConsumption) {
+        // a heal in flight when the storing began is stored by the dose it
+        // lands on — the stored-dose reading's own (`stasisStoredDoses`,
+        // the replay matcher's): GH #225 B8 (pipeline T375, 96ada059 r0
+        // 1:34): a Living Flame cast 0.25 s before the aura took the first
+        // dose as it landed, and the release line named only the two
+        // Verdant Embraces pressed inside the window
+        const inFlight = stasisStoredDoses(
+          unit,
+          auras,
+          storeFromMs,
+          e.logLine.timestamp,
+        )
+          .filter(
+            (dose) =>
+              dose.every((c) => c.castMs < storeFromMs) &&
+              dose.some((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId)),
+          )
+          .map(
+            (dose) =>
+              dose.find((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId))!.name,
+          );
         events.push({
           startSeconds,
           storedSeconds: (e.logLine.timestamp - combat.startTime) / 1000,
@@ -1331,8 +1364,11 @@ export function extractStasisEvents(
             combat.startTime,
             endMs,
           ),
-          spells: [...bufferedSpells],
-          storedCount,
+          spells: [...inFlight, ...bufferedSpells].slice(0, 3),
+          storedCount: Math.max(
+            storedCount,
+            Math.min(3, inFlight.length + bufferedSpells.length),
+          ),
         });
       }
       isBuffering = false;

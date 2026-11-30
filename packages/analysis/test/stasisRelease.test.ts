@@ -446,6 +446,56 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
     );
     expect(isStasisReplayCast(v, "361509", 111_983)).toBe(true);
   });
+  it("GH #225 B8 (96ada059 r0 1:34): the heal in flight when Stasis began is one of its stored spells", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 100_382),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 100_474),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 100_940),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_969),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_969),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("361509", "Living Flame", 100_135),
+        cast("361469", "Living Flame", 100_136),
+        cast("370537", "Stasis", 100_383),
+        cast("360995", "Verdant Embrace", 100_615),
+        cast("361195", "Verdant Embrace", 100_918),
+        cast("360995", "Verdant Embrace", 102_624),
+        cast("361195", "Verdant Embrace", 102_947),
+      ],
+    );
+    const [e] = extractStasisEvents(v, combat);
+    expect(e!.spells).toEqual([
+      "Living Flame",
+      "Verdant Embrace",
+      "Verdant Embrace",
+    ]);
+    expect(e!.storedCount).toBe(3);
+    // a heal cast before the aura that took no dose was not stored
+    const w = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 100_382),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 100_940),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_969),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_969),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("361509", "Living Flame", 100_135),
+        cast("370537", "Stasis", 100_383),
+        cast("360995", "Verdant Embrace", 100_615),
+        cast("361195", "Verdant Embrace", 100_918),
+        cast("360995", "Verdant Embrace", 102_624),
+        cast("361195", "Verdant Embrace", 102_947),
+      ],
+    );
+    expect(extractStasisEvents(w, combat)[0]!.spells).toEqual([
+      "Verdant Embrace",
+      "Verdant Embrace",
+    ]);
+  });
   it("T317 (1e9169e3 r0): a replay costs nothing — the row that spent mana is the press, whichever target it is on", () => {
     const row = (ms: number, destUnitId: string, cost: number): any => ({
       ...cast("1256581", "Merithra's Blessing", ms),

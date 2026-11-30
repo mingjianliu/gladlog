@@ -35,18 +35,41 @@
  *  - `kitDuplicateAbility`: every `<cooldowns>` row; a violation when two
  *    of its entries name one ability (the name before its ` [` tag and the
  *    ` (no press)` suffix). Rendered text only.
+ *
+ * B8 (96ada059 r0 1:34): a Living Flame cast 0.25 s before the storing
+ * aura took its first dose as it landed; the release line named only the
+ * two Verdant Embraces pressed inside the window.
+ *
+ *  - `stasisListedFewerThanDoses`: every storing window of the owner's
+ *    Stasis (370537 APPLIED → REMOVED) that took doses, whose `[YOU]
+ *    [STASIS STORED|RELEASE] → …` line names spells (at the window's end
+ *    second or its ready aura's end second). The log's count is its
+ *    REMOVED_DOSE rows plus the final REMOVED. A violation when the line
+ *    names fewer. Kind `inFlight` when a storable heal's cast row sits in
+ *    the 700 ms before the aura with a dose inside 700 ms after it, else
+ *    `fewer`.
  */
 import { ownerCastCancels } from "@gladlog/analysis/src/utils/castCancels";
+import { STASIS_STORABLE_HEAL_IDS } from "@gladlog/analysis/src/utils/combatStates";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { unloggedSilencesOnOwner } from "@gladlog/analysis/src/utils/unloggedSilence";
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
-import { fmtS, type IRoundCtx } from "./ctx";
+import {
+  APPLIED,
+  ev,
+  fmtS,
+  type IRoundCtx,
+  REMOVED,
+  successesOf,
+  tsOf,
+} from "./ctx";
 
 export const CHECKS = [
   "ccCastCasterLabel",
   "baitedKickSilenced",
   "kitDuplicateAbility",
+  "stasisListedFewerThanDoses",
 ] as const;
 
 /** two instants are the same event when this close (seconds) */
@@ -61,6 +84,88 @@ export function run(ctx: IRoundCtx): void {
   ccCastCaster(ctx);
   baitedKickSilenced(ctx);
   kitDuplicateAbility(ctx);
+  stasisListedFewerThanDoses(ctx);
+}
+
+const STASIS_LINE =
+  /^\s*(\d+):(\d\d)\s+\[YOU\] \[STASIS (?:STORED|RELEASE)\] → (.*)$/;
+const DOSE = "SPELL_AURA_REMOVED_DOSE";
+const MISSILE_MS = 700;
+
+function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
+  const o = ctx.owner;
+  if (!o) return;
+  const rows = ((o.auraEvents ?? []) as any[])
+    .filter(
+      (a) =>
+        (a.spellId === "370537" || a.spellId === "370562") &&
+        a.destUnitId === o.id,
+    )
+    .sort((a, b) => tsOf(a) - tsOf(b));
+  if (!rows.some((a) => a.spellId === "370537")) return;
+  const lines: Array<{ t: number; names: string[]; line: string }> = [];
+  for (const l of ctx.lines) {
+    const m = STASIS_LINE.exec(l);
+    if (!m) continue;
+    const contents = m[3]!.replace(/ \((?:never|not) released.*$/, "");
+    if (/stored before this round|spell\(s\) stored/.test(contents)) continue;
+    lines.push({
+      t: +m[1]! * 60 + +m[2]!,
+      names: contents.split(", "),
+      line: l.trim(),
+    });
+  }
+  const sec = (ms: number) => Math.floor((ms - ctx.start) / 1000);
+  let appliedMs: number | undefined;
+  let doses: number[] = [];
+  for (const a of rows) {
+    if (a.spellId !== "370537") continue;
+    if (ev(a) === APPLIED) {
+      appliedMs = tsOf(a);
+      doses = [];
+    } else if (ev(a) === DOSE && appliedMs !== undefined) doses.push(tsOf(a));
+    else if (ev(a) === REMOVED && appliedMs !== undefined) {
+      const endMs = tsOf(a);
+      const from = appliedMs;
+      appliedMs = undefined;
+      if (doses.length === 0) continue;
+      const count = doses.length + 1;
+      const ready = rows.find(
+        (r) => r.spellId === "370562" && ev(r) === APPLIED && tsOf(r) >= endMs,
+      );
+      const readyOff = ready
+        ? rows.find(
+            (r) =>
+              r.spellId === "370562" &&
+              ev(r) === REMOVED &&
+              tsOf(r) >= tsOf(ready),
+          )
+        : undefined;
+      const at = new Set([
+        sec(endMs),
+        ...(readyOff ? [sec(tsOf(readyOff))] : []),
+      ]);
+      const line = lines.find((x) => at.has(x.t));
+      if (!line) continue;
+      ctx.bump("stasisListedFewerThanDoses");
+      if (line.names.length >= count) continue;
+      const inFlight = successesOf(o).some(
+        (c) =>
+          STASIS_STORABLE_HEAL_IDS.has(String(c.spellId)) &&
+          tsOf(c) < from &&
+          tsOf(c) >= from - MISSILE_MS &&
+          doses.some((d) => d > tsOf(c) && d <= tsOf(c) + MISSILE_MS),
+      );
+      ctx.violate(
+        "stasisListedFewerThanDoses",
+        inFlight ? "inFlight" : "fewer",
+        from,
+        `${ctx.ownerName}#${sec(from)}`,
+        `Stasis stored ${fmtS(sec(from))}: ${count} doses taken, the line names ${line.names.length}`,
+        line.line.slice(0, 240),
+      );
+    }
+  }
 }
 
 const KIT_ROW = /<cooldowns>(.*?)<\/cooldowns>/;
@@ -120,8 +225,7 @@ function baitedKickSilenced(ctx: IRoundCtx): void {
   if (!streams.available || streams.castFailed.length === 0) return;
   const recorderId = streams.castFailed[0]!.unitGuid;
   const rec = ctx.players.find((p) => p.id === recorderId) as
-    | ICombatUnit
-    | undefined;
+    ICombatUnit | undefined;
   if (!rec) return;
   const combat = ctx.legacy as AtomicArenaCombat;
   const friends = ctx.players.filter(
