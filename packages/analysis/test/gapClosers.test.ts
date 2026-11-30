@@ -18,6 +18,8 @@ import {
   GAP_CLOSER_BUTTONS,
   GAP_CLOSER_COOLDOWN_UNKNOWN_IDS,
   GAP_CLOSER_SPELL_IDS,
+  gapCloserButtonAt,
+  gapCloserPressesOf,
   gapCloserStateAt,
   gapCloserStateOver,
 } from "../src/utils/gapClosers";
@@ -97,6 +99,61 @@ describe("GAP_CLOSER_SPELL_IDS", () => {
   it("holds no pull (ruling U2: Death Grip moves the target, not the caster)", () => {
     expect(GAP_CLOSER_SPELL_IDS.has(DEATH_GRIP)).toBe(false);
     expect(GAP_CLOSER_SPELL_IDS.has("108199")).toBe(false); // Gorefiend's Grasp
+  });
+});
+
+// pipeline T265: scan5 t265 asks the reader's own per-button reading just
+// before each press — the same answer `gapCloserStateAt` folds
+describe("gapCloserButtonAt (the scan's view of the reader)", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+  const CHARGE_BUTTON = GAP_CLOSER_BUTTONS.find((ids) => ids.includes(CHARGE))!;
+
+  it("down at the instant: seen, not ready, not unknown — the fold's null", () => {
+    const u = kicker([[CHARGE, 50]]);
+    const t = T0 + 60_000;
+    expect(gapCloserButtonAt(u, combatOf(u), CHARGE_BUTTON, t)).toEqual({
+      ready: false,
+      unknown: false,
+      spellId: CHARGE,
+    });
+    expect(at(u, 60)).toBeNull();
+  });
+
+  it("up: ready, as the fold says; never pressed: null", () => {
+    const u = kicker([[CHARGE, 5]]);
+    const t = T0 + 60_000;
+    expect(gapCloserButtonAt(u, combatOf(u), CHARGE_BUTTON, t)).toMatchObject({
+      ready: true,
+      spellId: CHARGE,
+    });
+    expect(at(u, 60)).toMatchObject({ state: "ready", spellId: CHARGE });
+    const shadowstep = GAP_CLOSER_BUTTONS.find((ids) =>
+      ids.includes(SHADOWSTEP),
+    )!;
+    expect(gapCloserButtonAt(u, combatOf(u), shadowstep, t)).toBeNull();
+  });
+
+  it("down with the talents unknown: unknown, as the fold says", () => {
+    const u = kicker([[CHARGE, 50]], CombatUnitSpec.Warrior_Arms, false);
+    expect(
+      gapCloserButtonAt(u, combatOf(u), CHARGE_BUTTON, T0 + 60_000),
+    ).toMatchObject({ ready: false, unknown: true });
+    expect(at(u, 60)).toMatchObject({ state: "unknown" });
+  });
+
+  it("the presses are the listed rows, each at its own instant", () => {
+    const u = kicker([
+      [CHARGE, 5],
+      [CHARGE, 40],
+    ]);
+    expect(
+      gapCloserPressesOf(u, combatOf(u)).map((p) => [p.spellId, p.atMs]),
+    ).toEqual([
+      [CHARGE, T0 + 5_000],
+      [CHARGE, T0 + 40_000],
+    ]);
   });
 });
 

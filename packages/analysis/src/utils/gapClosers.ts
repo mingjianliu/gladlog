@@ -165,7 +165,6 @@ export function gapCloserStateAt(
   atMs: number,
   combat: AtomicArenaCombat,
 ): GapCloserState | null {
-  const matchStartMs = combat.startTime;
   const casts = listedCasts(unit);
   if (casts.length === 0) return null;
   const name = (id: string) =>
@@ -183,46 +182,76 @@ export function gapCloserStateAt(
       spellName: name(used.spellId),
       agoS: (atMs - used.atMs) / 1000,
     };
-  const atS = (atMs - matchStartMs) / 1000;
-  const talentsKnown = playerTalentIdSets(unit).talentedSpellIds !== null;
   let unknown: GapCloserState | null = null;
   for (const ids of GAP_CLOSER_BUTTONS) {
-    // every form of the button the unit pressed this round, each asked on
-    // its own entry; forms that share one cooldown resolve to the same
-    // entry. Two cooldowns behind one button (The Hunt and Predator's Wake
-    // before 12.1.5) are told apart only by the form the unit is in, which
-    // this reader does not read: one up and the other down is `unknown`
-    // (codex 85-tk-L10-T359-1 #3 a70ff89c r5, -1c #5 r0, -1d r2 — a
-    // `ready` named the form the unit could not press, a null hid The Hunt
-    // back after Void Metamorphosis).
-    const seen = [
-      ...new Set(
-        casts.filter((c) => ids.includes(c.spellId!)).map((c) => c.spellId!),
-      ),
-    ];
-    if (seen.length === 0) continue; // never seen from this unit this round
-    let unpriced = false; // a form with no cooldown row cannot be ruled out
-    const upByEntry = new Map<unknown, { up: boolean; id: string }>();
-    for (const seenId of seen) {
-      const askId = buttonEntryId(ids, seenId);
-      const ready = buttonReadyAt(unit, combat, ids, seenId, atS);
-      if (ready === undefined) {
-        unpriced = true;
-        continue;
-      }
-      const key = unitCooldownEntry(unit, combat, askId!) ?? seenId;
-      if (!upByEntry.has(key)) upByEntry.set(key, { up: ready, id: seenId });
-    }
-    const forms = [...upByEntry.values()];
-    const up = forms.filter((f) => f.up);
-    if (!unpriced && up.length > 0 && up.length === forms.length)
-      return { state: "ready", spellId: up[0]!.id, spellName: name(up[0]!.id) };
-    if (unpriced || up.length > 0 || !talentsKnown) {
-      const id = up[0]?.id ?? seen[0]!;
-      unknown ??= { state: "unknown", spellId: id, spellName: name(id) };
-    }
+    const b = gapCloserButtonAt(unit, combat, ids, atMs, casts);
+    if (!b) continue;
+    if (b.ready)
+      return { state: "ready", spellId: b.spellId, spellName: name(b.spellId) };
+    if (b.unknown)
+      unknown ??= {
+        state: "unknown",
+        spellId: b.spellId,
+        spellName: name(b.spellId),
+      };
   }
   return unknown;
+}
+
+/**
+ * One button's readiness at `atMs` — what `gapCloserStateAt` folds over
+ * `GAP_CLOSER_BUTTONS` once no press is "just used": `ready` (every entry of
+ * the forms the unit pressed has a charge up), else `unknown` (a form with
+ * no cooldown row, one form up and another down, or not up while the unit's
+ * talents are not known), else neither — seen and down. Null when the unit
+ * never pressed the button this round. Exported for scan5 t265
+ * (`gapCloserPressedNotReady`, pipeline T265), which asks it just before
+ * every press the game let through.
+ */
+export function gapCloserButtonAt(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  ids: readonly string[],
+  atMs: number,
+  casts: ReturnType<typeof listedCasts> = listedCasts(unit),
+): { ready: boolean; unknown: boolean; spellId: string } | null {
+  // every form of the button the unit pressed this round, each asked on its
+  // own entry; forms that share one cooldown resolve to the same entry. Two
+  // cooldowns behind one button (The Hunt and Predator's Wake before
+  // 12.1.5) are told apart only by the form the unit is in, which this
+  // reader does not read: one up and the other down is `unknown` (codex
+  // 85-tk-L10-T359-1 #3 a70ff89c r5, -1c #5 r0, -1d r2 — a `ready` named the
+  // form the unit could not press, a null hid The Hunt back after Void
+  // Metamorphosis).
+  const seen = [
+    ...new Set(
+      casts.filter((c) => ids.includes(c.spellId!)).map((c) => c.spellId!),
+    ),
+  ];
+  if (seen.length === 0) return null; // never seen from this unit this round
+  const atS = (atMs - combat.startTime) / 1000;
+  let unpriced = false; // a form with no cooldown row cannot be ruled out
+  const upByEntry = new Map<unknown, { up: boolean; id: string }>();
+  for (const seenId of seen) {
+    const askId = buttonEntryId(ids, seenId);
+    const ready = buttonReadyAt(unit, combat, ids, seenId, atS);
+    if (ready === undefined) {
+      unpriced = true;
+      continue;
+    }
+    const key = unitCooldownEntry(unit, combat, askId!) ?? seenId;
+    if (!upByEntry.has(key)) upByEntry.set(key, { up: ready, id: seenId });
+  }
+  const forms = [...upByEntry.values()];
+  const up = forms.filter((f) => f.up);
+  if (!unpriced && up.length > 0 && up.length === forms.length)
+    return { ready: true, unknown: false, spellId: up[0]!.id };
+  const talentsKnown = playerTalentIdSets(unit).talentedSpellIds !== null;
+  return {
+    ready: false,
+    unknown: unpriced || up.length > 0 || !talentsKnown,
+    spellId: up[0]?.id ?? seen[0]!,
+  };
 }
 
 /** The unit's SPELL_CAST_SUCCESS rows of a listed id. */
@@ -292,6 +321,16 @@ function gapCloserPresses(
         : undefined;
     return { atMs: activation ?? landedMs, landedMs, spellId: c.spellId! };
   });
+}
+
+/** The unit's gap-closer presses (`gapCloserPresses` over its listed rows):
+ * the instants the reader dates a press at — exported for scan5 t265, which
+ * asks `gapCloserButtonAt` just before each. */
+export function gapCloserPressesOf(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+): Array<{ atMs: number; landedMs: number; spellId: string }> {
+  return gapCloserPresses(unit, combat, listedCasts(unit));
 }
 
 /** The instants inside (`fromMs`, `toMs`] the shared model spends a seen
