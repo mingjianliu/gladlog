@@ -1360,11 +1360,18 @@ export function extractStasisEvents(
             .at(-1);
           return press?.logLine.timestamp ?? c.castMs;
         };
+        // …on the unit the press was aimed at: a heal of the same name on
+        // another unit in that span is another effect's (25090816 r1 3:12:
+        // a Living Flame aimed at a teammate landed on them 35 ms into the
+        // storing and took its dose, while the evoker healed herself under
+        // the same id in the press's own ms)
         const landedBeforeStoring = (c: IStasisStored): boolean =>
           (unit.healOut ?? []).some(
             (h) =>
               h.logLine.timestamp >= pressedMs(c) &&
               h.logLine.timestamp < storeFromMs &&
+              (c.destUnitId === undefined ||
+                realUnitId(h.destUnitId) === c.destUnitId) &&
               getEnglishSpellName(h.spellId ?? "", h.spellName ?? "") ===
                 c.name,
           );

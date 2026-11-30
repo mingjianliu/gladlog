@@ -546,6 +546,17 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
     expect(extractStasisEvents(lf(S + 100), combat)[0]!.spells).toEqual([
       "Living Flame",
     ]);
+    // a self-heal under the same id before the storing, the press aimed at a
+    // teammate: not that press's landing (25090816 r1 3:12)
+    const aimed = lf(S - 200);
+    aimed.spellCastEvents[0] = {
+      ...aimed.spellCastEvents[0],
+      destUnitId: "mate",
+    };
+    aimed.healOut[0] = { ...aimed.healOut[0], destUnitId: "evoker" };
+    expect(extractStasisEvents(aimed, combat)[0]!.spells).toEqual([
+      "Living Flame",
+    ]);
   });
   it("T317 (1e9169e3 r0): a replay costs nothing — the row that spent mana is the press, whichever target it is on", () => {
     const row = (ms: number, destUnitId: string, cost: number): any => ({
