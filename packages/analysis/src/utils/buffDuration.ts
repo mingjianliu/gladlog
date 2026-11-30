@@ -1351,7 +1351,7 @@ function perHitExtensionSeconds(
               a.logLine.timestamp > startMs + PER_HIT_OPENER_MS,
           )
           .map((a) => a.logLine.timestamp)
-      : landedHitRows(caster)
+      : perHitLandedRows(caster)
           .filter(inRun)
           .map((e) => e.logLine.timestamp)
   ).map((t) => ({ t, add: p.addSecondsPerEvent }));
@@ -1368,12 +1368,12 @@ function perHitExtensionSeconds(
             : null);
   // Endless Gleam's second sentence (T345): one Divine Storm striking at
   // least `minCopies` of the caster's Dawnlights adds `addSeconds` to each.
-  // A strike is a landed attack, a fully absorbed one too (`landedHitRows`,
+  // A strike is a landed attack, a fully absorbed one too (`perHitLandedRows`,
   // the per-hit reading above; WSL bundle B review #1: 05930f7c r2
   // 35.282 s, both targets' Storm hits absorbed whole)
   const m = p.multiStrike;
   if (m) {
-    const strikes = landedHitRows(caster).filter((x) =>
+    const strikes = perHitLandedRows(caster).filter((x) =>
       m.spellIds.has(x.spellId ?? ""),
     );
     for (const e of strikes) {
@@ -1441,7 +1441,7 @@ const CHARGE_SPEND_MS = 300;
  * shields' SPELL_ABSORBED rows in `damageOut` carry the shield's id, so a
  * hit-id filter never takes them (T290; T345's multi-strike reads the same
  * rows — WSL bundle B review #1). */
-export function landedHitRows(
+export function perHitLandedRows(
   caster: Partial<Pick<ICombatUnit, "damageOut" | "missesOut">>,
 ): Array<{
   spellId?: string | null;

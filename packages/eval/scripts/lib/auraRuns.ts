@@ -16,6 +16,7 @@ import {
   dropAuraRebroadcasts,
   supersededAuraBreaks,
 } from "@gladlog/analysis/src/utils/auraIntervals";
+import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { LogEvent } from "@gladlog/parser-compat";
 
@@ -52,13 +53,20 @@ export function cleanAuraRuns(
      * duration anchor: the open run's APPLIED, moved by every REFRESH and
      * APPLIED_DOSE since (codex 85-tk-A-T18-2e #1) */
     isNewApplication?: (applied: IAuraRunRow, anchorMs: number) => boolean;
+    /** a source's cast rows: a re-broadcast pair its cast of the aura on
+     * the unit led is a REFRESH, as the builder reads it (T331,
+     * `withReapplicationRefreshes`) — the run turns unclean there */
+    castsOf?: Parameters<typeof withReapplicationRefreshes>[1];
   } = {},
 ): ICleanAuraRun[] {
   const out: ICleanAuraRun[] = [];
   // insertion order = oldest open run first
   const open = new Map<string, { t: number; anchor: number; clean: boolean }>();
   const notTheEnd = supersededAuraBreaks(rows);
-  for (const a of dropAuraRebroadcasts(rows)) {
+  const read = opts.castsOf
+    ? withReapplicationRefreshes(rows, opts.castsOf)
+    : rows;
+  for (const a of dropAuraRebroadcasts(read)) {
     if (notTheEnd.has(a)) continue;
     const src = a.srcUnitId ?? "";
     const ev = a.logLine.event;

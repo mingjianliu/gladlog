@@ -35,7 +35,10 @@
 import { CAST_PARAM_DURATIONS } from "@gladlog/analysis/src/data/castParamDurations";
 import { durationHoldsOnPlayersOnly } from "@gladlog/analysis/src/data/spellEffectData";
 import { TOOLTIP_PER_HIT_DURATIONS } from "@gladlog/analysis/src/data/talentDurationTooltips";
-import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcast";
+import {
+  dropAuraRebroadcasts,
+  withReapplicationRefreshes,
+} from "@gladlog/analysis/src/utils/auraRebroadcast";
 import {
   buffFullDurationForCaster,
   casterCopiesElsewhere,
@@ -240,6 +243,9 @@ interface IRow {
   freshOnLength: number;
   restated: number;
   restatedPast: number;
+  /** T331: stretches ended on a closing row (REMOVED / BROKEN) before anchor + the allowed length
+   * (less TOL_MS), fresh / restated */
+  endedEarly: { fresh: number; restated: number };
   /** restated stretches past anchor + 2 × the priced length */
   restatedPast2: number;
   /** fresh stretches with a cast of the aura's own name by the source on
@@ -312,6 +318,7 @@ const rowOf = (id: string): IRow => {
       spends: { sole: 0, shared: 0, elsewhere: 0 },
       spendStretch: { p: 0, o: 0 },
       fresh: 0,
+      endedEarly: { fresh: 0, restated: 0 },
       freshPast: 0,
       freshOnLength: 0,
       restated: 0,
@@ -402,9 +409,16 @@ export function run(ctx: IRoundCtx): void {
       // insertion order = oldest open copy first
       const open = new Map<string, { anchor: number; fresh: boolean }>();
       // T332: the APPLIED rows the re-broadcast filter drops, by source
-      const keptRows = new Set(dropAuraRebroadcasts(all));
+      // T331: a pair its source's cast led is a REFRESH, as the builder
+      // reads it (`withReapplicationRefreshes`); what stays dropped is
+      // the T332 / T343 residue
+      const read = withReapplicationRefreshes(
+        all,
+        (src) => byId[src ?? ""]?.spellCastEvents,
+      );
+      const keptRows = new Set(dropAuraRebroadcasts(read));
       const droppedAt = new Map<string, number[]>();
-      for (const a of all) {
+      for (const a of read) {
         if (keptRows.has(a) || ev(a) !== APPLIED) continue;
         const k = String(a.srcUnitId ?? "");
         const l = droppedAt.get(k);
@@ -463,6 +477,8 @@ export function run(ctx: IRoundCtx): void {
         const past = overMs > TOL_MS;
         const check = o.fresh ? "dotPastOfficial" : "dotPastPandemic";
         ctx.bump(check);
+        if (ended && endMs < o.anchor + allowedMs - TOL_MS)
+          row.endedEarly[o.fresh ? "fresh" : "restated"] += 1;
         if (!o.fresh) {
           row.restated += 1;
           if (!past) return;
@@ -734,7 +750,7 @@ export function run(ctx: IRoundCtx): void {
           `${nameOf(spellId)} (${spellId}) from ${caster?.spec ?? "?"} stated ${fmtS((o.anchor - ctx.start) / 1000)}, priced ${d}s${o.fresh ? "" : ` + ${carried.toFixed(1)}s carried`}, last tick ${fmtS((last - ctx.start) / 1000)} = ${(overMs / 1000).toFixed(1)}s past; next row ${ended ? "REMOVED" : endMs >= ctx.end ? "round end" : "re-stated"} at ${fmtS((endMs - ctx.start) / 1000)}`,
         );
       };
-      for (const a of dropAuraRebroadcasts(all)) {
+      for (const a of dropAuraRebroadcasts(read)) {
         const src = String(a.srcUnitId ?? "");
         const e = ev(a);
         const t = tsOf(a);
@@ -814,7 +830,7 @@ export function report(): string[] {
     if (r.freshPast + r.restatedPast < 20 && !TOOLTIP_PER_HIT_DURATIONS[id])
       continue;
     lines.push(
-      `  ${nameOf(id, id)} (${id}): fresh ${r.freshPast}/${r.fresh} past (${pct(r.freshPast, r.fresh)}), ${r.freshOnLength} ended on length, ${r.rounds} rounds; restated ${r.restatedPast}/${r.restated} past ×1.3 (${pct(r.restatedPast, r.restated)}), ${r.restatedPast2} past ×2; unpriced ${r.unpriced}`,
+      `  ${nameOf(id, id)} (${id}): fresh ${r.freshPast}/${r.fresh} past (${pct(r.freshPast, r.fresh)}), ${r.freshOnLength} ended on length, ${r.rounds} rounds; restated ${r.restatedPast}/${r.restated} past ×1.3 (${pct(r.restatedPast, r.restated)}), ${r.restatedPast2} past ×2; unpriced ${r.unpriced}; ended on a closing row (REMOVED / BROKEN) before the allowed length (T331) fresh ${r.endedEarly.fresh}, restated ${r.endedEarly.restated}`,
     );
     lines.push(
       `      own-name cast on the target inside the stretch: ${r.repress.p}/${r.freshPast} of the past, ${r.repress.o}/${r.freshOnLength} of those ended on length | past by priced s ${Object.entries(

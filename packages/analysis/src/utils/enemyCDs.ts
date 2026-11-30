@@ -38,6 +38,7 @@ import {
   type IAuraInterval,
   supersededAuraBreaks,
 } from "./auraIntervals";
+import { withReapplicationRefreshes } from "./auraRebroadcast";
 import {
   auraLifeLastPress,
   auraRunCapOf,
@@ -1181,8 +1182,15 @@ function observedEffectEndOn(
   }): number => {
     let at: number | undefined;
     // re-broadcast pairs dropped first, as the interval builder does (codex
-    // 20-G167-15: a REMOVED + APPLIED at 11.5 s restarted the length)
-    for (const a of dropAuraRebroadcasts(auraRowsOf(b.destId, true))) {
+    // 20-G167-15: a REMOVED + APPLIED at 11.5 s restarted the length) —
+    // except a pair its source's cast led, which the builder reads as a
+    // REFRESH (T331; codex 85-tk-L8-T331-1 #1, c84e13b5: Garrote re-pressed
+    // at 42.479 s read as applied at 14.843 s)
+    for (const a of dropAuraRebroadcasts(
+      withReapplicationRefreshes(auraRowsOf(b.destId, true), (src) =>
+        src ? combat.units?.[src]?.spellCastEvents : undefined,
+      ),
+    )) {
       if (a.spellId !== b.auraId) continue;
       if (
         a.logLine.event !== LogEvent.SPELL_AURA_APPLIED &&

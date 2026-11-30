@@ -10,7 +10,11 @@ import {
 } from "../data/castEffectAuras";
 import { analysisDataReady } from "../data/ensure";
 import { CC_DURATION_TALENT_MODIFIERS } from "../data/spellEffectData";
-import { dropAuraRebroadcasts, supersededAuraBreaks } from "./auraRebroadcast";
+import {
+  dropAuraRebroadcasts,
+  supersededAuraBreaks,
+  withReapplicationRefreshes,
+} from "./auraRebroadcast";
 import {
   buffFullDurationForCaster,
   PANDEMIC_CARRY_SHARE,
@@ -604,7 +608,16 @@ export function buildAuraIntervalsUncached(
 
   // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
   const notTheEnd = supersededAuraBreaks(unit.auraEvents);
-  const events = dropAuraRebroadcasts(unit.auraEvents)
+  // T331 (ruling 2026-11-28, scope Q): a re-broadcast pair its source's
+  // cast of the aura on this unit led is a re-application, read as a REFRESH
+  const events = dropAuraRebroadcasts(
+    withReapplicationRefreshes(
+      unit.auraEvents,
+      (src) =>
+        (casterOf(src) ?? (src ? combat.units?.[src] : undefined))
+          ?.spellCastEvents,
+    ),
+  )
     .filter((a) => a.destUnitId === unit.id && a.spellId && !notTheEnd.has(a))
     .sort((a, b) => a.timestamp - b.timestamp);
 
@@ -1242,7 +1255,9 @@ export function buildAuraIntervals(
   if (castersById)
     for (const c of castersById.values())
       castsFp += c.spellCastEvents?.length ?? 0;
-  else if (combat.units)
+  // the round's units too: T331's re-application test falls back to them
+  // for a source the caster map lacks (codex 85-tk-L8-T331-1 #8)
+  if (combat.units)
     for (const c of Object.values(combat.units))
       castsFp += c.spellCastEvents?.length ?? 0;
   let byCasters = auraIntervalsCache.get(events);

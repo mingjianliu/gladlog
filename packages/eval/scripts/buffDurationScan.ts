@@ -39,6 +39,7 @@ import {
 import { CORPUS_DURATION_PATCHES } from "@gladlog/analysis/src/data/spellEffectOverrides";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { castParamAt } from "@gladlog/analysis/src/utils/castParam";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
@@ -205,6 +206,9 @@ function perAppRuns(
         // the builder's split of a re-APPLIED: its source pressed it, or it
         // came past the open copy's official length (codex 85-tk-A-T18-2d #2)
         isNewApplication: builderNewApplication(legacy.units, spellId),
+        // T331: a re-press logged as REMOVED + APPLIED is a REFRESH
+        castsOf: (src) =>
+          (src ? legacy.units[src] : undefined)?.spellCastEvents,
       },
     );
     for (const r of runs) {
@@ -323,7 +327,13 @@ for (const f of files) {
       // 光环事件按 (施法者, 目标, 法术) 配对,只留「中间没有 REFRESH」的干净段。
       // 不能用 buildAuraIntervals:它的封顶用的正是本扫描要检验的那个时长。
       const open = new Map<string, { t: number; clean: boolean }>();
-      for (const a of unit.auraEvents) {
+      // T331: a re-press logged as REMOVED + APPLIED is a REFRESH, so the
+      // run is no clean sample (codex 85-tk-L8-T331-1 #5, c84e13b5: one
+      // Arcane Intellect re-pressed at 40.570 s sampled as 11.5 s and 20 s)
+      for (const a of withReapplicationRefreshes(
+        unit.auraEvents,
+        (src) => (src ? legacy.units[src] : undefined)?.spellCastEvents,
+      )) {
         const spellId = a.spellId;
         if (!spellId || a.destUnitId !== unit.id) continue;
         const key = `${a.srcUnitId ?? ""}|${spellId}`;

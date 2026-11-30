@@ -50,6 +50,33 @@ export function dropAuraRebroadcasts<
    * control path: a recast its source logged — fact1215 112-1) */
   isNewApplication?: (removed: T, applied: T) => boolean,
 ): T[] {
+  const pairs = rebroadcastPairs(events, isNewApplication);
+  if (pairs.length === 0) return [...events];
+  const drop = new Set<T>();
+  for (const [applied, removed] of pairs) {
+    drop.add(applied);
+    drop.add(removed);
+  }
+  return events.filter((a) => !drop.has(a));
+}
+
+/** The REMOVED → APPLIED pairs `dropAuraRebroadcasts` drops, each APPLIED
+ * with its REMOVED, in log order: the one pairing, shared with
+ * `withReapplicationRefreshes` (codex 85-tk-L8-T331-1 #3). */
+function rebroadcastPairs<
+  T extends {
+    spellId?: string | null;
+    srcUnitId?: string;
+    destUnitId?: string;
+    timestamp: number;
+    logLine: { event: string };
+  },
+>(
+  events: readonly T[],
+  /** a REMOVED → APPLIED pair this says is a NEW application is kept (the
+   * control path: a recast its source logged — fact1215 112-1) */
+  isNewApplication?: (removed: T, applied: T) => boolean,
+): Array<[applied: T, removed: T]> {
   const key = (a: T) =>
     `${a.spellId}|${a.srcUnitId ?? ""}|${a.destUnitId ?? ""}`;
   // A rebroadcast is a REMOVED FOLLOWED BY an APPLIED (log order). An APPLIED
@@ -57,7 +84,10 @@ export function dropAuraRebroadcasts<
   // real end — codex review of batch 9: Ironbark applied at 10 s, a duplicate
   // APPLIED and its actual REMOVED at 14 s read as [10, 22].
   const pendingRemoved = new Map<string, T[]>();
-  const drop = new Set<T>();
+  /** each paired APPLIED with its REMOVED, in log order — a list, not a
+   * map: an APPLIED object passed twice pairs twice (codex
+   * 85-tk-L8-T331-1b) */
+  const pairs: Array<[T, T]> = [];
   for (const a of events) {
     if (!a.spellId) continue;
     const k = key(a);
@@ -76,14 +106,94 @@ export function dropAuraRebroadcasts<
           a.timestamp >= r.timestamp && !(isNewApplication?.(r, a) ?? false),
       );
       if (at >= 0) {
-        drop.add(pending[at]!);
-        drop.add(a);
+        pairs.push([a, pending[at]!]);
         pending.splice(at, 1);
       }
       pendingRemoved.set(k, pending);
     }
   }
-  return drop.size === 0 ? [...events] : events.filter((a) => !drop.has(a));
+  return pairs;
+}
+
+/**
+ * pipeline T331: how far before a re-broadcast pair's APPLIED the source's
+ * own cast of the aura (same id or same name) on that unit can be logged
+ * for the pair to be that cast re-applying it. The game writes a DoT
+ * pressed again on its own copy as REMOVED + APPLIED inside one
+ * millisecond, with no REFRESH row (Garrote 833 of 834 | 331 of 331
+ * re-presses with neither a stating row nor a miss, Wither 482 of 483 |
+ * 471 of 473; jobs T331-1..3, 605 | 12.1.5).
+ */
+export const REAPPLY_CAST_LEAD_MS = 500;
+
+/**
+ * pipeline T331 (user ruling 2026-11-28, scope Q): a re-broadcast pair
+ * (`dropAuraRebroadcasts`) whose APPLIED has a cast of the aura by its
+ * source on that unit in the `REAPPLY_CAST_LEAD_MS` before it is a
+ * re-application, and the readers re-anchor there as on a REFRESH: the
+ * pair becomes one REFRESH row (a copy of the APPLIED, its REMOVED
+ * dropped). Every other pair stays for `dropAuraRebroadcasts` to drop.
+ * Returns `events` itself when nothing changes. `castsOf` gives a source's
+ * cast rows (undefined: unknown source, no pair re-anchors).
+ */
+export function withReapplicationRefreshes<
+  T extends {
+    spellId?: string | null;
+    spellName?: string;
+    srcUnitId?: string;
+    destUnitId?: string;
+    timestamp: number;
+    logLine: { event: string; timestamp?: number; lineIndex?: number };
+  },
+>(
+  events: readonly T[],
+  castsOf: (srcUnitId: string | undefined) =>
+    | ReadonlyArray<{
+        spellId?: string | null;
+        spellName?: string;
+        destUnitId?: string;
+        logLine: { event: string; timestamp: number; lineIndex?: number };
+      }>
+    | undefined,
+): readonly T[] {
+  const pairs = rebroadcastPairs(events);
+  if (pairs.length === 0) return events;
+  const removedOf = new Map<T, T>();
+  const taken = new Set<T>();
+  for (const [a, half] of pairs) {
+    const backed = (castsOf(a.srcUnitId) ?? []).some(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.destUnitId === a.destUnitId &&
+        (c.spellId === a.spellId ||
+          (!!a.spellName && c.spellName === a.spellName)) &&
+        // logged before the APPLIED: on its millisecond, by line (codex
+        // 85-tk-L8-T331-1 #4)
+        (c.logLine.timestamp < a.timestamp ||
+          (c.logLine.timestamp === a.timestamp &&
+            (c.logLine.lineIndex === undefined ||
+              a.logLine.lineIndex === undefined ||
+              c.logLine.lineIndex < a.logLine.lineIndex))) &&
+        a.timestamp - c.logLine.timestamp <= REAPPLY_CAST_LEAD_MS,
+    );
+    if (!backed) continue;
+    taken.add(half);
+    removedOf.set(a, half);
+  }
+  if (removedOf.size === 0) return events;
+  const out: T[] = [];
+  for (const a of events) {
+    if (taken.has(a)) continue;
+    out.push(
+      removedOf.has(a)
+        ? {
+            ...a,
+            logLine: { ...a.logLine, event: LogEvent.SPELL_AURA_REFRESH },
+          }
+        : a,
+    );
+  }
+  return out;
 }
 
 /**
