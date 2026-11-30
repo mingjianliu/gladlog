@@ -337,6 +337,27 @@ export interface ITooltipPerHitDuration extends ITooltipPerEventBase {
   hitRows?: "aura-applied";
   /** the most seconds the hits add to one application; no cap when absent */
   maxExtraSeconds?: number;
+  /** a second event on the same walk: the caster's cast of `castSpellIds`
+   * on the unit (or with no target) that spends a charge of
+   * `chargeAuraId` (a REMOVED / REMOVED_DOSE of it on the caster within
+   * `CHARGE_SPEND_MS` of the cast), more than `afterOpenMs` into the
+   * application, adds `addSecondsPerEvent`. Both kinds of event extend the
+   * one growing duration, in time order (T345: Dawnlight). */
+  /** a third event: one strike of `spellIds` that lands on at least
+   * `minCopies` units carrying the caster's copy (this one included) adds
+   * `addSeconds` to this copy, on top of the per-hit seconds (T345:
+   * Endless Gleam's 0.5 s). Needs the round's units (`allUnits`). */
+  multiStrike?: {
+    spellIds: ReadonlySet<string>;
+    minCopies: number;
+    addSeconds: number;
+  };
+  chargeSpends?: {
+    castSpellIds: ReadonlySet<string>;
+    chargeAuraId: string;
+    addSecondsPerEvent: number;
+    afterOpenMs: number;
+  };
 }
 
 // Spiritwalker's Momentum 443425: 「使用带有施法时间的法术会使灵魂行者的恩赐和
@@ -654,6 +675,26 @@ const HAUNTING_SHADOWS = {
   hitSpellIds: SHADOWY_APPARITION_HIT_IDS,
 } as const;
 
+/** the damage rows that strike a Dawnlight for Endless Gleam: Final Verdict
+ * 383328, Templar's Verdict 85256, Divine Storm 53385 / 224239 */
+const DAWNLIGHT_STRIKE_IDS: ReadonlySet<string> = new Set([
+  "383328",
+  "85256",
+  "53385",
+  "224239",
+]);
+
+/** T345: the Holy Power spenders whose cast spends a Dawnlight charge
+ * (Final Verdict, Templar's Verdict, Divine Storm, Word of Glory, Shield of
+ * the Righteous); the casting spender itself applied the copy, so a spend
+ * counts from 0.5 s in */
+const DAWNLIGHT_CHARGE_SPENDS = {
+  castSpellIds: new Set(["383328", "85256", "53385", "85673", "53600"]),
+  chargeAuraId: "431522",
+  addSecondsPerEvent: 8,
+  afterOpenMs: 500,
+} as const;
+
 /** aura id → its per-hit extensions, one row per spec that has one */
 export const TOOLTIP_PER_HIT_DURATIONS: Readonly<
   Record<string, readonly ITooltipPerHitDuration[]>
@@ -704,6 +745,58 @@ export const TOOLTIP_PER_HIT_DURATIONS: Readonly<
       hitSpellIds: new Set(["353759"]),
       hitRows: "aura-applied",
       maxExtraSeconds: 12,
+    },
+  ],
+  "431380": [
+    // Dawnlight 431380 (Herald of the Sun, Retribution), 8 s. Two extensions
+    // on one walk, which only fit the corpus together (pipeline T345, job
+    // T332-4, 605 | 12.1.5 fresh stretches past 8 s: none 1,271 | 1,243,
+    // Endless Gleam alone 1,143 | 1,078, the charge rule alone 947 | 868,
+    // both 106 | 164): the hits keep the copy alive until the next charge.
+    // (1) Endless Gleam 1263787: 「Dawnlight's duration is increased by
+    // ${$s2/1000}.1 sec whenever struck by Divine Storm or Templar's
+    // Verdict」 (effect 1, aura 4 dummy, basePoints 300; Final Verdict is
+    // Templar's Verdict's replacement), and 「When 2 Dawnlights are struck
+    // by Divine Storm, their durations are extended by an additional
+    // ${$s3/1000}.1 sec」 (effect 2, basePoints 500). "2 Dawnlights" is read
+    // as AT LEAST two: a Divine Storm's strike count is not capped at two
+    // (coordinator, 2026-11-30). A targetless spend (Divine Storm) extends
+    // this copy only when it is the caster's one open copy and the spend
+    // applied none elsewhere; one that cannot be placed extends none.
+    // (2) A Holy Power spender that spends a Dawnlight charge (431522, from
+    // 431460) on a target already carrying the copy adds 8 s and writes no
+    // row: USER RULING 2026-11-30, confirmed explicitly (re-applying
+    // Dawnlight accumulates its duration). DB2 has no sentence for it;
+    // 431377 effect 1 and 431522 effect 1 are aura 4 dummies with
+    // basePoints 8000. Web leads, not priced: Avenging Wrath / Sun's
+    // Avatar lengthening an active Dawnlight (Sun's Avatar 431425 effect 0
+    // is a duration modifier on 431380 with basePoints 0), Wake of Ashes
+    // granting 3 charges. FLAG: past the length after both, 13 / 1,958 |
+    // 47 / 2,126 (job T345-1); an Avenging Wrath aura is up in 89 % of all
+    // stretches, so it does not split the residual.
+    {
+      event: "hit-on-target",
+      talentSpellId: "1263787",
+      untalentedBaseSeconds: 8,
+      addSecondsPerEvent: 0.3,
+      specs: ["70"],
+      hitSpellIds: DAWNLIGHT_STRIKE_IDS,
+      multiStrike: {
+        spellIds: new Set(["53385", "224239"]),
+        minCopies: 2,
+        addSeconds: 0.5,
+      },
+      chargeSpends: DAWNLIGHT_CHARGE_SPENDS,
+    },
+    // a Dawnlight caster without Endless Gleam: the charge rule alone
+    {
+      event: "hit-on-target",
+      talentSpellId: "431377",
+      untalentedBaseSeconds: 8,
+      addSecondsPerEvent: 0,
+      specs: ["70"],
+      hitSpellIds: new Set<string>(),
+      chargeSpends: DAWNLIGHT_CHARGE_SPENDS,
     },
   ],
 };

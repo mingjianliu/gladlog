@@ -130,6 +130,9 @@ function extractPlayerDotIntervals(
   matchStartMs: number,
   matchEndMs: number,
   casters: ReadonlyMap<string, ICombatUnit>,
+  /** every unit of the round, pets included: the other holders of a
+   * caster's copy a per-hit walk reads (T345 Dawnlight) */
+  units?: Readonly<Record<string, ICombatUnit>>,
 ): IDotInterval[] {
   // fact8 D19: `buildAuraIntervals`' runs, not a reading of its own: a run
   // whose REMOVED the log lost ends at its official length and a later
@@ -145,7 +148,7 @@ function extractPlayerDotIntervals(
   );
   const runs = buildAuraIntervals(
     { ...player, auraEvents: dots } as ICombatUnit,
-    { startTime: matchStartMs, endTime: matchEndMs },
+    { startTime: matchStartMs, endTime: matchEndMs, units },
     casters,
     player.auraEvents,
   );
@@ -190,6 +193,9 @@ export const ROT_PRESSURE_LEGEND: readonly string[] = [
  */
 export function emitRotPressureEntries(params: {
   allPlayers: ICombatUnit[];
+  /** every unit of the round (pets too), when the caller has them; absent
+   * ⇒ the players stand in for them */
+  allUnits?: readonly ICombatUnit[];
   matchStartMs: number;
   matchEndMs: number;
   matchDurationS: number;
@@ -204,6 +210,7 @@ export function emitRotPressureEntries(params: {
 }): void {
   const {
     allPlayers,
+    allUnits,
     matchStartMs,
     matchEndMs,
     matchDurationS,
@@ -214,12 +221,16 @@ export function emitRotPressureEntries(params: {
   const rotSides = buildRosterSides(allPlayers);
 
   const casters = new Map(allPlayers.map((u) => [u.id, u]));
+  const units = allUnits
+    ? Object.fromEntries(allUnits.map((u) => [u.id, u]))
+    : undefined;
   for (const player of allPlayers) {
     const dotIntervals = extractPlayerDotIntervals(
       player,
       matchStartMs,
       matchEndMs,
       casters,
+      units,
     );
     const durationSeconds = Math.floor(matchDurationS);
     const dotCounts = new Array(durationSeconds + 1).fill(0);

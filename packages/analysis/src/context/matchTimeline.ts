@@ -469,6 +469,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   // ── Rot Pressure Detection (F147) ──────────────────────────────────────────
   emitRotPressureEntries({
     allPlayers,
+    allUnits: _allUnits,
     matchStartMs,
     matchEndMs,
     matchDurationS,

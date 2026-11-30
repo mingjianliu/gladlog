@@ -392,7 +392,22 @@ export function buildAuraIntervalsUncached(
     srcUnitId ? casters?.get(srcUnitId) : undefined;
   // the cap prices the application on this unit: a per-hit talent's walk
   // (Penance bolts, Shadowy Apparitions) reads the unit's own rows (T290)
-  const onUnit = { onUnitId: unit.id, onUnitAuras: unit.auraEvents };
+  const onUnit = {
+    onUnitId: unit.id,
+    onUnitAuras: unit.auraEvents,
+    // the caster's copies on other units (T345: Dawnlight's targetless
+    // charge spends and Endless Gleam's multi-strike): the round's units,
+    // else the caster map (codex 85-tk-L8-T345-1 #2: the timeline passed
+    // only a player map, and a sole copy's targetless spend read 8 s
+    // there). The units come first: a player map misses a pet's copy, and
+    // 87 of 2,223 Dawnlight applications on 1215 land on a pet or creature
+    // (85-tk-L8-T345-1b)
+    allUnits: combat.units
+      ? Object.values(combat.units)
+      : casters
+        ? [...casters.values()]
+        : undefined,
+  };
   // the APPLIED rows this builder accepted as a re-statement of an open run
   // are no end of that run's walk either (codex 85-tk-L8-T290-1c #1:
   // 06865b18, Shadow Word: Pain re-stated at 153.402 s stopped the walk
@@ -1166,6 +1181,9 @@ interface AuraIntervalsEntry {
   startTime: number;
   endTime: number;
   castsFp: number;
+  /** the round's units, when the call passed them beside a caster map:
+   * they are the other-copy holders a per-hit walk reads (T345) */
+  units: object | undefined;
   result: IAuraInterval[];
 }
 const AURA_INTERVALS_ENTRIES_MAX = 8;
@@ -1249,7 +1267,8 @@ export function buildAuraIntervals(
       e.missLen === missLen &&
       e.startTime === combat.startTime &&
       e.endTime === combat.endTime &&
-      e.castsFp === castsFp,
+      e.castsFp === castsFp &&
+      e.units === combat.units,
   );
   if (hit) return hit.result.slice();
   const result = buildAuraIntervalsUncached(unit, combat, castersById);
@@ -1262,6 +1281,7 @@ export function buildAuraIntervals(
     startTime: combat.startTime,
     endTime: combat.endTime,
     castsFp,
+    units: combat.units,
     result,
   });
   return result.slice();

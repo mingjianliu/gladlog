@@ -248,6 +248,11 @@ export function buffFullDurationForCaster(
      * these, and they are not in the answer (codex 85-tk-L8-T290-1 #3: a
      * bolt 23.6 s into a refreshed 20 s Shadow Word: Pain is inside it) */
     carriedSeconds?: number;
+    /** every unit of the round, for a per-hit talent whose events depend on
+     * the caster's copies on OTHER units (T345, Dawnlight: where a
+     * targetless charge spend went, how many copies one Divine Storm
+     * struck); without them those events add nothing */
+    allUnits?: readonly Pick<ICombatUnit, "id" | "auraEvents">[];
     /** the instant the cast parameter (empower level, combo points) is read
      * back from, when not `atMs`: an aura row logged ahead of its own cast
      * row (GH #179 3d) — `atMs` still bounds the per-event extensions */
@@ -263,6 +268,7 @@ export function buffFullDurationForCaster(
     opts?.paramAtMs,
     opts?.onUnitAuras,
     opts?.carriedSeconds,
+    opts?.allUnits,
   );
   // fact8 D15: a class set bonus, on top of everything the talents give
   return talented === undefined
@@ -338,6 +344,7 @@ function talentedDuration(
   paramAtMs?: number,
   onUnitAuras?: ICombatUnit["auraEvents"],
   carriedSeconds = 0,
+  allUnits?: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
 ): number | undefined {
   if (NO_FIXED_DURATION_IDS.has(spellId)) return undefined;
   // T337: a Havoc demon form runs what its presses and Eye Beams gave it
@@ -384,6 +391,7 @@ function talentedDuration(
             onUnitId,
             onUnitAuras,
             carriedSeconds,
+            allUnits,
           );
   }
 
@@ -464,6 +472,7 @@ function talentedDuration(
               onUnitId,
               onUnitAuras,
               carriedSeconds,
+              allUnits,
             );
     }
     // A proc-producing talent replaces the duration outright and does not
@@ -484,6 +493,7 @@ function talentedDuration(
       onUnitId,
       onUnitAuras,
       carriedSeconds,
+      allUnits,
     )
   );
 }
@@ -543,6 +553,7 @@ function perEventExtensionSeconds(
   onUnitId: string | undefined,
   onUnitAuras?: ICombatUnit["auraEvents"],
   carriedSeconds = 0,
+  allUnits?: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
 ): number {
   if (atMs === undefined) return 0;
   const p = perEventFor(spellId, caster);
@@ -571,6 +582,7 @@ function perEventExtensionSeconds(
           atMs,
           onUnitId,
           onUnitAuras,
+          allUnits,
         );
   const windowBase = baseSeconds + setBonusDurationSeconds(spellId, caster);
   // the walk runs on the application the log shows: readers pass the
@@ -1271,11 +1283,17 @@ function perCritExtensionSeconds(
 function perHitExtensionSeconds(
   p: ITooltipPerHitDuration,
   spellId: string,
-  caster: Partial<Pick<ICombatUnit, "id" | "damageOut" | "missesOut">>,
+  caster: Partial<
+    Pick<
+      ICombatUnit,
+      "id" | "damageOut" | "missesOut" | "spellCastEvents" | "auraEvents"
+    >
+  >,
   baseSeconds: number,
   atMs: number,
   onUnitId: string,
   onUnitAuras?: ICombatUnit["auraEvents"],
+  allUnits?: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
 ): number {
   const key = (r: { logLine: { timestamp: number; lineIndex?: number } }) =>
     [r.logLine.timestamp, r.logLine.lineIndex ?? -1] as const;
@@ -1339,16 +1357,136 @@ function perHitExtensionSeconds(
         ]
           .filter(inRun)
           .map((e) => e.logLine.timestamp)
-  ).sort((a, b) => a - b);
+  ).map((t) => ({ t, add: p.addSecondsPerEvent }));
+  // the caster's copies of this aura on the round's OTHER units (T345):
+  // the spans each is open, and its APPLIED / REFRESH rows; unknown (null)
+  // without the units or the caster's id, and then the events that need
+  // them add nothing
+  let others:
+    | { open: Map<string, Array<[number, number]>>; applied: number[] }
+    | null
+    | undefined;
+  const othersOf = () => {
+    if (others !== undefined) return others;
+    if (!allUnits || caster.id === undefined) return (others = null);
+    others = { open: new Map(), applied: [] };
+    for (const u of allUnits) {
+      if (u.id === onUnitId) continue;
+      const spans: Array<[number, number]> = [];
+      let since: number | undefined;
+      for (const a of dropAuraRebroadcasts(u.auraEvents ?? [])
+        .filter(
+          (r) =>
+            r.spellId === spellId &&
+            r.srcUnitId === caster.id &&
+            r.destUnitId === u.id &&
+            PER_HIT_RUN_EVENTS.has(r.logLine.event),
+        )
+        .sort((x, y) => (before(key(x), key(y)) ? -1 : 1))) {
+        const t = a.logLine.timestamp;
+        if (a.logLine.event === "SPELL_AURA_REMOVED") {
+          if (since !== undefined) spans.push([since, t]);
+          since = undefined;
+        } else {
+          others.applied.push(t);
+          since ??= t;
+        }
+      }
+      if (since !== undefined) spans.push([since, Infinity]);
+      if (spans.length > 0) others.open.set(u.id, spans);
+    }
+    return others;
+  };
+  const openOn = (
+    o: NonNullable<typeof others>,
+    unitId: string | undefined,
+    t: number,
+  ) =>
+    (o.open.get(unitId ?? "") ?? []).some(([from, to]) => from <= t && t <= to);
+  // Endless Gleam's second sentence (T345): one Divine Storm striking at
+  // least `minCopies` of the caster's Dawnlights adds `addSeconds` to each
+  const m = p.multiStrike;
+  if (m)
+    for (const e of caster.damageOut ?? []) {
+      if (!m.spellIds.has(e.spellId ?? "") || !inRun(e)) continue;
+      const o = othersOf();
+      if (!o) break;
+      const t = e.logLine.timestamp;
+      const struck = new Set(
+        (caster.damageOut ?? [])
+          .filter(
+            (x) =>
+              m.spellIds.has(x.spellId ?? "") &&
+              x.destUnitId !== onUnitId &&
+              Math.abs(x.logLine.timestamp - t) <= MULTI_STRIKE_MS,
+          )
+          .map((x) => x.destUnitId),
+      );
+      const copies = 1 + [...struck].filter((id) => openOn(o, id, t)).length;
+      if (copies >= m.minCopies) hits.push({ t, add: m.addSeconds });
+    }
+  // the charge spends (T345: a Holy Power spender that spends a Dawnlight
+  // charge on a target already carrying the copy): the caster's casts on
+  // the unit, or with no target, inside the run, each with a removal of a
+  // charge on the caster within `CHARGE_SPEND_MS`. A targetless cast
+  // (Divine Storm) spends it on the caster's current target, which the log
+  // does not name: it extends this copy only when this is the caster's one
+  // open copy and the spend applied no copy elsewhere (user ruling
+  // 2026-11-30 via the coordinator: a spend that cannot be placed extends
+  // none)
+  const c = p.chargeSpends;
+  if (c) {
+    const spent = (caster.auraEvents ?? [])
+      .filter(
+        (a) =>
+          a.spellId === c.chargeAuraId &&
+          (a.logLine.event === "SPELL_AURA_REMOVED" ||
+            a.logLine.event === "SPELL_AURA_REMOVED_DOSE"),
+      )
+      .map((a) => a.logLine.timestamp);
+    for (const e of caster.spellCastEvents ?? []) {
+      const t = e.logLine.timestamp;
+      if (
+        e.logLine.event !== "SPELL_CAST_SUCCESS" ||
+        !c.castSpellIds.has(e.spellId ?? "") ||
+        t <= startMs + c.afterOpenMs ||
+        (toKey && !before(key(e), toKey)) ||
+        (e.destUnitId &&
+          e.destUnitId !== onUnitId &&
+          !/^0+$/.test(e.destUnitId)) ||
+        !spent.some((x) => Math.abs(x - t) <= CHARGE_SPEND_MS)
+      )
+        continue;
+      if (!e.destUnitId || /^0+$/.test(e.destUnitId)) {
+        const o = othersOf();
+        if (
+          !o ||
+          o.applied.some((x) => Math.abs(x - t) <= CHARGE_SPEND_MS) ||
+          [...o.open.keys()].some((id) => openOn(o, id, t))
+        )
+          continue;
+      }
+      hits.push({ t, add: c.addSecondsPerEvent });
+    }
+  }
+  hits.sort((a, b) => a.t - b.t);
   let ext = 0;
-  for (const t of hits) {
-    if (t > startMs + (baseSeconds + ext) * 1000) break;
-    ext += p.addSecondsPerEvent;
+  for (const h of hits) {
+    if (h.t > startMs + (baseSeconds + ext) * 1000) break;
+    ext += h.add;
     if (p.maxExtraSeconds !== undefined && ext >= p.maxExtraSeconds)
       return p.maxExtraSeconds;
   }
   return ext;
 }
+
+/** damage rows of one Divine Storm on several units: within this of each
+ * other (two casts are a global cooldown apart) */
+const MULTI_STRIKE_MS = 100;
+
+/** a charge removal this close to a spender's cast is that cast's spend
+ * (T345: Dawnlight's 431522; the same 300 ms the T332 nominee read) */
+const CHARGE_SPEND_MS = 300;
 
 /** a trigger-aura row this close after the opening row of the aura it
  * extends is the same flight's (T344: Deep Breath's cinders are logged a

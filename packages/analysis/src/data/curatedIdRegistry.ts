@@ -758,7 +758,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   // T344: the Melt Armor 441172 row's number (+12 s per further Deep Breath
   // hit, 353759) is corpus-only, by user ruling 2026-11-29; its one-extension
-  // cap reads 441176's dummy basePoints 1, unproven.
+  // cap reads 441176's dummy basePoints 1, unproven. T345: the Dawnlight
+  // 431380 rows' +8 s per spent charge (431522) is corpus-only, by user
+  // ruling 2026-11-30; Endless Gleam's +0.3 s per strike and +0.5 s for a
+  // Divine Storm striking 2+ Dawnlights are its tooltip's.
   t(
     "TOOLTIP_PER_HIT_DURATIONS",
     "data/talentDurationTooltips.ts",
@@ -766,7 +769,14 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     () => [
       ...Object.keys(TOOLTIP_PER_HIT_DURATIONS),
       ...Object.values(TOOLTIP_PER_HIT_DURATIONS).flatMap((rows) =>
-        rows.flatMap((p) => [p.talentSpellId, ...p.hitSpellIds]),
+        rows.flatMap((p) => [
+          p.talentSpellId,
+          ...p.hitSpellIds,
+          ...(p.multiStrike?.spellIds ?? []),
+          ...(p.chargeSpends
+            ? [p.chargeSpends.chargeAuraId, ...p.chargeSpends.castSpellIds]
+            : []),
+        ]),
       ),
     ],
   ),

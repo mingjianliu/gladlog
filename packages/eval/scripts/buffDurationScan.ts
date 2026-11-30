@@ -221,7 +221,11 @@ function perAppRuns(
       if (cut) continue;
       // on the unit the copy is on: a per-hit / per-crit talent reads its
       // rows there (codex 85-tk-L8-T290-1 #7)
-      const onUnit = { onUnitId: unit.id, onUnitAuras: unit.auraEvents };
+      const onUnit = {
+        onUnitId: unit.id,
+        onUnitAuras: unit.auraEvents,
+        allUnits: Object.values(legacy.units),
+      };
       const atApp = buffFullDurationForCaster(spellId, src, o.t, onUnit);
       const flat = buffFullDurationForCaster(spellId, src);
       if (atApp === undefined || flat === undefined) continue;

@@ -151,15 +151,6 @@ export const NOMINEES: readonly INominee[] = [
     events: ["Death Coil", "Epidemic"],
   },
   {
-    // "Dawnlight's duration is increased by ${$s2/1000}.1 sec whenever
-    // struck by Divine Storm or Templar's Verdict"; effect 1 basePoints 300
-    key: "Endless Gleam 1263787 +0.3 s per Verdict / Divine Storm hit",
-    auras: ["431380"],
-    talent: "1263787",
-    perEventS: 0.3,
-    events: ["Final Verdict", "Templar's Verdict", "Divine Storm"],
-  },
-  {
     // "Each bolt increases the remaining duration of Wither on all targets
     // hit by ${$s2/1000}.1 sec"; effect 1 (aura 4) basePoints 500
     key: "Raging Demonfire 387166 +0.5 s per bolt",
@@ -171,26 +162,9 @@ export const NOMINEES: readonly INominee[] = [
   // T332's Melt Armor nominee (+12 s per later Deep Breath cast) is gone:
   // T344 prices the user's ruling in the product (TOOLTIP_PER_HIT_DURATIONS
   // 441172: +12 s per further Deep Breath hit on the target, one extension)
-  {
-    // T332. Dawnlight 431377: "your next $s1 Holy Power spending abilities
-    // ... apply Dawnlight on your target". A hypothesis, not a sentence:
-    // a spender that spends a Dawnlight charge (431522) on a target that
-    // carries the copy adds its 8 s and writes no row
-    key: "Dawnlight +8 s per later spender that spends a 431522 charge on the target",
-    auras: ["431380"],
-    perEventS: 8,
-    casts: [
-      "Final Verdict",
-      "Templar's Verdict",
-      "Divine Storm",
-      "Justicar's Vengeance",
-      "Word of Glory",
-      "Shield of the Righteous",
-    ],
-    castOnTarget: true,
-    consumes: "431522",
-    minAfterS: 0.5,
-  },
+  // T332's two Dawnlight nominees (Endless Gleam +0.3 s per strike, +8 s
+  // per spent charge) are gone: T345 prices both in the product
+  // (TOOLTIP_PER_HIT_DURATIONS 431380, user ruling 2026-11-30)
 ];
 const REMOVED_DOSE = LogEvent.SPELL_AURA_REMOVED_DOSE as string;
 interface INomRow {
@@ -243,6 +217,19 @@ const nomOf = (key: string): INomRow => {
 };
 
 interface IRow {
+  /** T345: fresh stretches with one of the caster's Avenging Wrath auras up
+   * at some point inside them (pressed or a Radiant Glory proc), and those
+   * whose caster holds Sun's Avatar 431425 — past / not past */
+  aw: { p: number; o: number };
+  sunsAvatar: { p: number; o: number };
+  /** T345: the targetless spends (Divine Storm) the product counts on a
+   * stretch, by where the charge can have gone — `elsewhere`: the caster
+   * applied a Dawnlight on another unit within 300 ms; `shared`: another
+   * unit carried the caster's copy then; `sole`: this copy was the only
+   * one. And the fresh stretches with at least one shared / elsewhere
+   * spend, past / not past */
+  spends: { sole: number; shared: number; elsewhere: number };
+  spendStretch: { p: number; o: number };
   fresh: number;
   freshPast: number;
   /** fresh stretches that ended on a REMOVED within TOL_MS of their length */
@@ -287,11 +274,88 @@ interface IRow {
   /** rounds with a past fresh stretch */
   rounds: number;
 }
+const DAWNLIGHT = "431380";
+const SUNS_AVATAR = "431425";
+/** Avenging Wrath, its Radiant Glory form, Crusade */
+const AVENGING_WRATH_AURAS = new Set(["31884", "454351", "454373"]);
+/** was one of the unit's own Avenging Wrath auras up at some point in
+ * (from, to]? */
+function awUpInside(unit: any, from: number, to: number): boolean {
+  let upSince: number | undefined;
+  const rows = ((unit?.auraEvents ?? []) as any[])
+    .filter(
+      (a) =>
+        AVENGING_WRATH_AURAS.has(String(a.spellId)) && a.destUnitId === unit.id,
+    )
+    .sort((x, y) => tsOf(x) - tsOf(y));
+  for (const a of rows) {
+    const t = tsOf(a);
+    if (ev(a) === REMOVED) {
+      if (upSince !== undefined && t > from && upSince <= to) return true;
+      upSince = undefined;
+    } else if (upSince === undefined) upSince = t;
+  }
+  return upSince !== undefined && upSince <= to;
+}
+
+/** T345: the spenders the product's Dawnlight charge rule reads */
+const DAWNLIGHT_SPENDERS = new Set([
+  "383328",
+  "85256",
+  "53385",
+  "85673",
+  "53600",
+]);
+const dawnlightCache = new Map<
+  string,
+  {
+    open: Map<string, Array<[number, number]>>;
+    applies: Array<{ t: number; dest: string }>;
+  }
+>();
+/** where `src`'s Dawnlights are open (APPLIED → REMOVED per unit), and
+ * its APPLIED / REFRESH rows of them */
+function dawnlightIndex(byId: Record<string, any>, src: string) {
+  let x = dawnlightCache.get(src);
+  if (x) return x;
+  x = { open: new Map(), applies: [] };
+  for (const u of Object.values(byId)) {
+    let since: number | undefined;
+    const spans: Array<[number, number]> = [];
+    const mine = ((u?.auraEvents ?? []) as any[])
+      .filter(
+        (a) =>
+          String(a.spellId) === DAWNLIGHT &&
+          a.srcUnitId === src &&
+          a.destUnitId === u.id,
+      )
+      .sort((p, q) => tsOf(p) - tsOf(q));
+    for (const a of mine) {
+      const t = tsOf(a);
+      if (ev(a) === REMOVED) {
+        if (since !== undefined) spans.push([since, t]);
+        since = undefined;
+      } else {
+        x.applies.push({ t, dest: u.id });
+        if (since === undefined) since = t;
+      }
+    }
+    if (since !== undefined) spans.push([since, Infinity]);
+    if (spans.length) x.open.set(u.id, spans);
+  }
+  dawnlightCache.set(src, x);
+  return x;
+}
+
 let rows = new Map<string, IRow>();
 const rowOf = (id: string): IRow => {
   let r = rows.get(id);
   if (!r) {
     r = {
+      aw: { p: 0, o: 0 },
+      sunsAvatar: { p: 0, o: 0 },
+      spends: { sole: 0, shared: 0, elsewhere: 0 },
+      spendStretch: { p: 0, o: 0 },
       fresh: 0,
       freshPast: 0,
       freshOnLength: 0,
@@ -368,6 +432,8 @@ export function run(ctx: IRoundCtx): void {
   if (ticks.size === 0) return;
   for (const list of ticks.values()) list.sort((a, b) => a - b);
   const heldCache = new Map<string, string[]>();
+  // GUIDs recur across rounds: the index is this round's
+  dawnlightCache.clear();
   const playerIds = new Set((ctx.players as any[]).map((p) => p.id));
   const pastRound = new Set<string>();
 
@@ -426,6 +492,8 @@ export function run(ctx: IRoundCtx): void {
           onUnitId: dest.id,
           onUnitAuras: dest.auraEvents,
           carriedSeconds: carried,
+          // as the interval builder passes them (T345: Dawnlight)
+          allUnits: units,
         });
         if (d === undefined) {
           row.unpriced += 1;
@@ -460,6 +528,50 @@ export function run(ctx: IRoundCtx): void {
           const onLength =
             !past && ended && Math.abs(endMs - (o.anchor + d * 1000)) <= TOL_MS;
           if (onLength) row.freshOnLength += 1;
+          if (spellId === DAWNLIGHT) {
+            if (held.includes(SUNS_AVATAR))
+              add({ x: row.sunsAvatar }, "x", past);
+            const until = past ? last : ended ? endMs : last;
+            if (awUpInside(byId[src], o.anchor, until))
+              add({ x: row.aw }, "x", past);
+            const dl = dawnlightIndex(byId, src);
+            const spent = ((byId[src]?.auraEvents ?? []) as any[])
+              .filter(
+                (a) =>
+                  String(a.spellId) === "431522" &&
+                  (ev(a) === REMOVED || ev(a) === REMOVED_DOSE),
+              )
+              .map((a) => tsOf(a));
+            let doubtful = false;
+            for (const c of successesOf(byId[src] ?? {})) {
+              const t = tsOf(c);
+              if (
+                !DAWNLIGHT_SPENDERS.has(String(c.spellId)) ||
+                t <= o.anchor + 500 ||
+                t > until ||
+                (c.destUnitId && !/^0+$/.test(String(c.destUnitId))) ||
+                !spent.some((x) => Math.abs(x - t) <= 300)
+              )
+                continue;
+              if (
+                dl.applies.some(
+                  (x) => x.dest !== dest.id && Math.abs(x.t - t) <= 300,
+                )
+              ) {
+                row.spends.elsewhere += 1;
+                doubtful = true;
+              } else if (
+                [...dl.open].some(
+                  ([u, spans]) =>
+                    u !== dest.id && spans.some(([a, b]) => a <= t && t <= b),
+                )
+              ) {
+                row.spends.shared += 1;
+                doubtful = true;
+              } else row.spends.sole += 1;
+            }
+            if (doubtful) add({ x: row.spendStretch }, "x", past);
+          }
           if (past || onLength) {
             const until = past ? last : endMs;
             const seen = new Set<string>();
@@ -793,6 +905,14 @@ export function report(): string[] {
               `${k === "none" ? "none" : `${nameOf(k, k)} ${k}`} ${v.p}/${v.o}`,
           )
           .join("; ")}`,
+      );
+    if (id === DAWNLIGHT)
+      lines.push(
+        `      T345 fresh stretches past/not past: an Avenging Wrath aura of the caster up inside (31884 / 454351 / 454373) ${r.aw.p}/${r.aw.o}; caster holds Sun's Avatar 431425 ${r.sunsAvatar.p}/${r.sunsAvatar.o}`,
+      );
+    if (id === DAWNLIGHT)
+      lines.push(
+        `      T345 targetless charge spends (Divine Storm) inside the stretch: the caster's sole copy (extends) ${r.spends.sole}, another copy of the caster open (cannot be placed, extends none) ${r.spends.shared}, the caster applied one elsewhere within 300 ms (went there) ${r.spends.elsewhere}; stretches with a shared / elsewhere spend past/not past ${r.spendStretch.p}/${r.spendStretch.o}`,
       );
     lines.push(
       `      priced s:n ${hist(r.lengths, false)} | fresh over s:n ${hist(r.over)} | restated over s:n ${hist(r.overRestated)}`,
