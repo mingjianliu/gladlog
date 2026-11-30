@@ -8,7 +8,6 @@ import {
   detectHealingGaps,
   detectPanicDefensives,
   dmgSpikeWindowsOf,
-  DR_LEVEL_LABEL,
   extractMajorCooldowns,
   type IDRInfo,
   isBurstConverted,
@@ -25,6 +24,7 @@ import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
 import { resolveOwner } from "./analysisInput";
+import { dispelPriorityLabel, drChip } from "./enumLabels";
 import { toLegacySafe } from "./legacySource";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
 import { shortUnitName } from "./teamSide";
@@ -67,15 +67,13 @@ const MAJOR_KINDS: ReadonlySet<KeyMomentKind> = new Set([
 
 const CC_MIN_S = 3;
 
-/** DR-level suffix for cc details (#10 T2). Single-source predicate: use
- * analysis's DR_LEVEL_LABEL wording directly, do not invent a second set of
- * phrasings here. "Full" (not yet diminished) gets no suffix — it holds for the
- * vast majority of first CC applications, so labelling each one "full duration"
- * is noise. */
-const drSuffix = (drInfo: IDRInfo | null): string =>
-  drInfo && drInfo.level !== "Full"
-    ? ` · DR:${DR_LEVEL_LABEL[drInfo.level]}`
-    : "";
+/** DR-level suffix for cc details (#10 T2). The level is analysis's
+ * (`IDRInfo.level`); its wording goes through the dictionary (`drChip`, T382:
+ * en keeps analysis's DR_LEVEL_LABEL, zh 递减 50%). "Full" (not yet
+ * diminished) gets no suffix — it holds for the vast majority of first CC
+ * applications, so labelling each one "full duration" is noise. */
+const drSuffix = (drInfo: IDRInfo | null, lang: Language): string =>
+  drInfo && drInfo.level !== "Full" ? ` · ${drChip(lang, drInfo.level)}` : "";
 
 /**
  * Key-moment axis data (spec: 2026-07-18-ai-analysis-key-moment-axis-design).
@@ -284,7 +282,7 @@ function deriveKeyMomentsUncached(
         t: e.timeSeconds,
         kind: "dispel",
         side: "friendly",
-        title: `${e.dispelSpellName}(${e.priority})`,
+        title: `${e.dispelSpellName}(${dispelPriorityLabel(lang, e.priority)})`,
         detail: translate(lang, "report.keyMoment.dispelled", {
           spell: e.removedSpellName,
         }),
@@ -316,7 +314,7 @@ function deriveKeyMomentsUncached(
             cc.trinketState === "used"
               ? translate(lang, "report.keyMoment.trinketedOut")
               : ""
-          }${drSuffix(cc.drInfo)}`,
+          }${drSuffix(cc.drInfo, lang)}`,
           // Both caster and victim go into unitNames so the replay can
           // highlight the enemy caster too
           unitNames: [cc.sourceName, u.name],
@@ -335,7 +333,7 @@ function deriveKeyMomentsUncached(
           title: translate(lang, "report.keyMoment.ccLanded", {
             spell: cc.spellName,
           }),
-          detail: `${cc.durationSeconds.toFixed(0)}s → ${shortUnitName(e.name)}${drSuffix(cc.drInfo)}`,
+          detail: `${cc.durationSeconds.toFixed(0)}s → ${shortUnitName(e.name)}${drSuffix(cc.drInfo, lang)}`,
           unitNames: [cc.sourceName, e.name],
           jumpT: cc.atSeconds,
         });

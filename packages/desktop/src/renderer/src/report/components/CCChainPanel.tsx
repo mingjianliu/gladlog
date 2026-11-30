@@ -1,9 +1,10 @@
-import { DR_LEVEL_LABEL, fmtTime, isNamedDrCategory } from "@gladlog/analysis";
+import { fmtTime, isNamedDrCategory } from "@gladlog/analysis";
 import { useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
 import { classColor } from "../data/gameConstants";
 import type { CCChainRow } from "../derive/ccChainDash";
+import { drLevelLabel } from "../derive/enumLabels";
 import { spellLabel } from "../derive/spellLabel";
 import { UnitName } from "./UnitName";
 
@@ -113,10 +114,10 @@ export function CCChainPanel({
                               <span className="rpt-stats-dim">—</span>
                             ) : isWasted ? (
                               <span className="rpt-ledger-chip rpt-ledger-chip-bad">
-                                {DR_LEVEL_LABEL[a.drInfo.level]}
+                                {drLevelLabel(lang, a.drInfo.level)}
                               </span>
                             ) : (
-                              DR_LEVEL_LABEL[a.drInfo.level]
+                              drLevelLabel(lang, a.drInfo.level)
                             )}
                             {onSeek && (
                               <button

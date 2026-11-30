@@ -6,6 +6,7 @@ import {
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
+import { exposureLevelLabel } from "./enumLabels";
 import { toLegacySafe } from "./legacySource";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
 import type { ReportSource } from "./types";
@@ -86,7 +87,10 @@ function derivePressureLanesUncached(
           tS: e.atSeconds,
           label: e.exposureLabel as ExposureMark["label"],
           title: translate(lang, "report.pressure.exposureTitle", {
-            label: e.exposureLabel,
+            label: exposureLevelLabel(
+              lang,
+              e.exposureLabel as ExposureMark["label"],
+            ),
             n: exposed,
             trinket,
             los,
