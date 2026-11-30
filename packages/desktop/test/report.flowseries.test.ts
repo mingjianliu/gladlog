@@ -224,12 +224,11 @@ describe("deriveFlowSeries", () => {
     const giver = base.find(
       (u) => u.kind === "Player" && u.info && u.absorbsOut.length > 0,
     )!;
-    const byVictim = buildAbsorbsByVictim(m.units);
+    // 这份 fixture 的吸收行存于 victimId 之前,受害者另挑一名玩家
     const victim = base.find(
-      (u) =>
-        u.kind === "Player" && u.info && (byVictim.get(u.id) ?? []).length > 0,
+      (u) => u.kind === "Player" && u.info && u.id !== giver?.id,
     )!;
-    expect(giver && victim, "fixture 应含吸收行").toBeTruthy();
+    expect(giver && victim, "fixture 应含吸收行和第二名玩家").toBeTruthy();
     const total = (src: ReportSource, metric: FlowMetric, id: string) =>
       deriveFlowSeries(src, metric).units.find((u) => u.unitId === id)!.total;
     const healBefore = total(m, "healing", giver.id);
