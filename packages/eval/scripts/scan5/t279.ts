@@ -15,6 +15,12 @@
  *    went out and the pet's cooldown was not spent, yet the audit counts a
  *    kick (audit 16-6cc00636 D1: "[KICK] your Spell Lock … hit nothing" at
  *    7:44, the pet locked again 6.9 s later).
+ *    Kind `command entry, its pet row answers another command` — a row of
+ *    the pet lies in the window, but one execution answers one press, and
+ *    the producer's own pairing (`kickPressRows`' `petExecIdOf`: each pet
+ *    cast takes the nearest press of its kick, once) gave it to another
+ *    command (bundle B review 80-WSL-BWB-1 #5, d86164f1 r2: presses at
+ *    155.795 and 156.138 s, one Spell Lock at 156.138 s — one kick).
  *
  *  - `kickJukedWithMissRow`: an audit entry that reads `juked` while the log
  *    wrote a miss row of that kick (any type but ABSORB) on the kicked unit,
@@ -37,7 +43,10 @@ import {
   kickCastSpellId,
   LANDED_PAIR_MS,
 } from "@gladlog/analysis/src/utils/enemyInterrupts";
-import { analyzeKickAudit } from "@gladlog/analysis/src/utils/kickAudit";
+import {
+  analyzeKickAudit,
+  kickPressRows,
+} from "@gladlog/analysis/src/utils/kickAudit";
 import { PET_COMMAND_MS } from "@gladlog/analysis/src/utils/petCommands";
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 
@@ -50,6 +59,56 @@ const JM_DEFECT = "juked by an unfinished bar, IMMUNE row on the kicked unit";
 export const outOfTotalKind = (check: string, kind: string): boolean =>
   check === JM && kind !== JM_DEFECT;
 
+const sameKick = (a: unknown, b: unknown) =>
+  kickCastSpellId(String(a ?? "")) === kickCastSpellId(String(b ?? ""));
+
+/** A command entry of the audit (`isPetCommandKickId`) held against the log:
+ * undefined when no pet of the owner cast that kick in the round (outside
+ * the population); "no row" when no cast, miss or interrupt row of the
+ * pet's kick lies within `PET_COMMAND_MS`; "another command" when one does
+ * but the producer's one-to-one pairing (`kickPressRows`' `petExecIdOf`)
+ * gave every such execution to another press; else "ok". */
+export function commandEntryVerdict(
+  owner: any,
+  units: readonly any[],
+  kickMs: number,
+  spellId: string,
+  pressed: ReturnType<typeof kickPressRows> = kickPressRows(
+    owner,
+    units as never,
+  ),
+): "ok" | "no row" | "another command" | undefined {
+  const pets = units.filter((u) => u.ownerId === owner.id);
+  const petCasts = pets.flatMap((u) =>
+    ((u.spellCastEvents ?? []) as any[]).filter(
+      (e) => ev(e) === SUCCESS && sameKick(e.spellId, spellId),
+    ),
+  );
+  if (petCasts.length === 0) return undefined;
+  const rows = [
+    ...petCasts,
+    ...pets.flatMap((u) =>
+      ((u.missesOut ?? []) as any[]).filter((m) =>
+        sameKick(m.spellId, spellId),
+      ),
+    ),
+    ...pets.flatMap((u) =>
+      ((u.actionOut ?? []) as any[]).filter(
+        (a) => ev(a) === "SPELL_INTERRUPT" && sameKick(a.spellId, spellId),
+      ),
+    ),
+  ];
+  if (!rows.some((r) => Math.abs(tsOf(r) - kickMs) <= PET_COMMAND_MS))
+    return "no row";
+  const executed = [...pressed.petExecIdOf.keys()].some(
+    (row) =>
+      row.srcUnitId === owner.id &&
+      Math.abs(row.logLine.timestamp - kickMs) <= 1 &&
+      sameKick(row.spellId, spellId),
+  );
+  return executed ? "ok" : "another command";
+}
+
 export function run(ctx: IRoundCtx): void {
   const owner = ctx.owner;
   if (!owner) return;
@@ -58,42 +117,38 @@ export function run(ctx: IRoundCtx): void {
   );
   if (enemies.length === 0) return;
   const pets = (ctx.units as any[]).filter((u) => u.ownerId === owner.id);
-  const same = (a: unknown, b: unknown) =>
-    kickCastSpellId(String(a ?? "")) === kickCastSpellId(String(b ?? ""));
+  const same = sameKick;
+  // the producer's one-to-one pairing of a command with the pet's execution
+  const pressed = kickPressRows(owner, ctx.units as never);
   for (const k of analyzeKickAudit(owner, enemies, ctx.legacy as never)) {
     const kickMs = ctx.start + Math.round(k.atSeconds * 1000);
     const head = `${fmtTime(k.atSeconds)}  [KICK]   your ${k.kickSpellName}`;
     const line = () => ctx.lines.find((l) => l.trimStart().startsWith(head));
     if (isPetCommandKickId(k.kickSpellId)) {
-      const petCasts = pets.flatMap((u) =>
-        ((u.spellCastEvents ?? []) as any[]).filter(
-          (e) => ev(e) === SUCCESS && same(e.spellId, k.kickSpellId),
-        ),
+      const verdict = commandEntryVerdict(
+        owner,
+        ctx.units as any[],
+        kickMs,
+        k.kickSpellId,
+        pressed,
       );
-      if (petCasts.length > 0) {
+      if (verdict !== undefined) {
         ctx.bump(CN);
-        const rows = [
-          ...petCasts,
-          ...pets.flatMap((u) =>
-            ((u.missesOut ?? []) as any[]).filter((m) =>
-              same(m.spellId, k.kickSpellId),
-            ),
-          ),
-          ...pets.flatMap((u) =>
-            ((u.actionOut ?? []) as any[]).filter(
-              (a) =>
-                ev(a) === "SPELL_INTERRUPT" && same(a.spellId, k.kickSpellId),
-            ),
-          ),
-        ];
-        if (!rows.some((r) => Math.abs(tsOf(r) - kickMs) <= PET_COMMAND_MS)) {
-          const next = petCasts
+        if (verdict !== "ok") {
+          const next = pets
+            .flatMap((u) =>
+              ((u.spellCastEvents ?? []) as any[]).filter(
+                (e) => ev(e) === SUCCESS && same(e.spellId, k.kickSpellId),
+              ),
+            )
             .map(tsOf)
             .filter((ms) => ms > kickMs)
             .sort((a, b) => a - b)[0];
           ctx.violate(
             CN,
-            "command entry, no row of the pet in its window",
+            verdict === "another command"
+              ? "command entry, its pet row answers another command"
+              : "command entry, no row of the pet in its window",
             kickMs,
             `${owner.id}#${kickMs}`,
             `${k.kickSpellName} ${k.kickSpellId} at ${k.atSeconds.toFixed(3)} reads ${k.result}; the pet's next cast of it: ${next === undefined ? "none" : `+${((next - kickMs) / 1000).toFixed(2)}s`}`,
