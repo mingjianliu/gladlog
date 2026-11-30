@@ -149,10 +149,13 @@ export function run(ctx: IRoundCtx): void {
         const chain = reflectChains().find(
           (c) =>
             c.reflectorId === u.id &&
-            c.spellName === name &&
+            // the row's own spell: a line of one press names its companion's
+            // rows too (T406)
             c.rowsMs.some(
               (ms, k) =>
-                ms === ts && (c.rowSrcIds[k] ?? c.casterId) === m.srcUnitId,
+                ms === ts &&
+                (c.rowSpellNames[k] ?? c.spellName) === name &&
+                (c.rowSrcIds[k] ?? c.casterId) === m.srcUnitId,
             ),
         );
         if (chain) {
@@ -168,7 +171,9 @@ export function run(ctx: IRoundCtx): void {
             return (
               r?.reflectorPid === pid &&
               (casterPid === undefined || r.casterPid === casterPid) &&
-              (r.spell === name || r.spell.endsWith(`'s ${name}`))
+              (r.spell === name ||
+                r.spell === chain.spellName ||
+                r.spell.endsWith(`'s ${name}`))
             );
           });
           if (stated) continue;

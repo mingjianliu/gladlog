@@ -21,10 +21,12 @@ import { CAST_INTERRUPTED_REASONS } from "../utils/castCancels";
 import { isControlSpell, isCountedReflectRow } from "../utils/castMissRows";
 import { ccLandingStateAt, ccRemainingSeconds } from "../utils/ccBreakAnalysis";
 import { ccLengthIsDrEvidence } from "../utils/ccTrinketAnalysis";
+import { PRESS_EFFECT_LEAD_MS } from "../utils/cooldowns";
 import { ccRecastSplitsResend } from "../utils/drAnalysis";
 import { groundingRedirects } from "../utils/groundingRedirects";
 import { isDeferralAbsorb } from "../utils/incomingPressure";
 import { commandReflectRows, REFLECT_CAST_LEAD_MS } from "../utils/petCommands";
+import { isNoPlayerPressRow } from "../utils/pressRow";
 import type { CastFailedEvent } from "../utils/rawStreams";
 import { isPastRoundEnd } from "../utils/roundEnd";
 import { sanctuaryRemovalPairs } from "../utils/sanctuaryRemovals";
@@ -125,6 +127,13 @@ export interface IReflected {
   /** each of those rows' own caster (`srcUnitId`: an owner's command row
    * moved to its pet keeps its owner) — `reflectLineRowKeys` */
   rowSrcIds: string[];
+  /** each of those rows' own spell (English name), beside `rowsMs` — a
+   * line of one press names its companion's rows too (T406) */
+  rowSpellNames: string[];
+  /** the press the reflected spell belongs to (`reflectPressKeys`): a press's
+   * own chain and its companions' chains share it (T406, user ruling B1
+   * 2026-11-30) */
+  pressKey: string;
 }
 
 /** How long after its cast a row is still that cast's: Touch of Karma's
@@ -696,6 +705,11 @@ export function reflectRowsByCaster(
 export function reflectedSpells(
   units: readonly ICombatUnit[],
   matchStartMs: number,
+  /** the damage floor a non-control chain must reach (% of its caster's
+   * max HP); the product always reads the default — a scan passes 0 to see
+   * the chains the floor drops (T406: a reflect window whose spells pass it
+   * only summed) */
+  minDamagePct: number = REFLECT_MIN_DAMAGE_PCT,
 ): IReflected[] {
   const byId = new Map(units.map((u) => [u.id, u]));
   const out: IReflected[] = [];
@@ -984,38 +998,195 @@ export function reflectedSpells(
           a.timestamp,
           Math.abs(a.absorbedAmount),
         );
-    for (const chain of chains) {
+    const pressKeys = reflectPressKeys(
+      caster,
+      chains.map((c) => ({
+        first: c.first,
+        ids: c.ids,
+        isControl: isControlSpell(c.first.spellId!),
+      })),
+    );
+    const entries: IReflected[] = [];
+    chains.forEach((chain, ci) => {
       const m = chain.first;
       const reflector = byId.get(m.destUnitId ?? "");
-      if (!reflector) continue;
+      if (!reflector) return;
       const t0 = m.logLine.timestamp;
-      const damageBack = back.get(chain) ?? 0;
-      const isControl = isControlSpell(m.spellId!);
-      if (!isControl) {
-        const maxHp = maxHpNear(caster, t0);
-        if (
-          maxHp === null ||
-          (damageBack / maxHp) * 100 < REFLECT_MIN_DAMAGE_PCT
-        )
-          continue;
-      }
-      out.push({
+      const spellName = getEnglishSpellName(m.spellId!, m.spellName);
+      entries.push({
         atSeconds: (t0 - matchStartMs) / 1000,
         casterId: caster.id,
         casterName: caster.name,
         reflectorId: reflector.id,
         reflectorName: reflector.name,
         spellId: m.spellId!,
-        spellName: getEnglishSpellName(m.spellId!, m.spellName),
-        isControl,
-        damageBack,
+        spellName,
+        isControl: isControlSpell(m.spellId!),
+        damageBack: back.get(chain) ?? 0,
         reflectCount: reflectCount(caster, m.spellId!, chain.rows),
         rowsMs: [...chain.rows],
         rowSrcIds: [...chain.srcs],
+        rowSpellNames: chain.rows.map(() => spellName),
+        pressKey: pressKeys[ci]!,
+      });
+    });
+    const pctOf = (r: IReflected): number | null => {
+      const maxHp = maxHpNear(caster, r.rowsMs[0]!);
+      return maxHp === null ? null : (r.damageBack / maxHp) * 100;
+    };
+    const done = new Set<IReflected>();
+    for (const r of entries) {
+      if (done.has(r)) continue;
+      done.add(r);
+      if (r.isControl) {
+        out.push(r);
+        continue;
+      }
+      // T406 (user ruling B1, 2026-11-30): one press and its own companion
+      // damage — a copy row riding it (Twin Flame beside Living Flame), a
+      // proc with no cast row of its own fired with it (Wicked Reaping with
+      // Demonbolt) — are one reflect. When none of them reaches the floor
+      // alone but together they do, one line names them all with the sum
+      // (2bd0747a r0 2:42: Wicked Reaping 39k + Demonbolt 30k = 5.8 % of
+      // the warlock's max HP, no line before). Separate presses are never
+      // summed, and a spell that reaches the floor alone keeps its own line.
+      const group = entries.filter(
+        (x) =>
+          !x.isControl &&
+          x.reflectorId === r.reflectorId &&
+          x.pressKey === r.pressKey,
+      );
+      group.forEach((x) => done.add(x));
+      const alone = group.filter((x) => (pctOf(x) ?? -1) >= minDamagePct);
+      if (alone.length > 0 || group.length < 2) {
+        out.push(...alone);
+        continue;
+      }
+      const sum = group.reduce((a, x) => a + x.damageBack, 0);
+      const maxHp = maxHpNear(caster, group[0]!.rowsMs[0]!);
+      if (maxHp === null || (sum / maxHp) * 100 < minDamagePct) continue;
+      const rows = group
+        .flatMap((x) =>
+          x.rowsMs.map((ms, i) => ({
+            ms,
+            src: x.rowSrcIds[i] ?? x.casterId,
+            name: x.spellName,
+          })),
+        )
+        .sort((a, b) => a.ms - b.ms);
+      const names = [...new Set(rows.map((x) => x.name))];
+      const lead = group.reduce((a, x) =>
+        x.rowsMs[0]! < a.rowsMs[0]! ? x : a,
+      );
+      out.push({
+        ...lead,
+        spellName:
+          names.length <= 2
+            ? names.join(" and ")
+            : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`,
+        damageBack: sum,
+        reflectCount: Math.max(...group.map((x) => x.reflectCount)),
+        rowsMs: rows.map((x) => x.ms),
+        rowSrcIds: rows.map((x) => x.src),
+        rowSpellNames: rows.map((x) => x.name),
       });
     }
   }
   return out.sort((a, b) => a.atSeconds - b.atSeconds);
+}
+
+/**
+ * The press each reflected spell of one caster belongs to (T406, user
+ * ruling B1 2026-11-30), as a key per chain — one press and its own
+ * companion damage share one:
+ *  - a chain whose spell has its own cast row (the caster's latest of that
+ *    spell, id or English name, from `REFLECT_CHAIN_GAP_MS` before its first
+ *    REFLECT row to `PRESS_EFFECT_LEAD_MS` after it) that is a press
+ *    (`isNoPlayerPressRow` false) is that press;
+ *  - a chain whose cast row is no press of its own (a copy, a companion, an
+ *    impact row: Twin Flame 1265980 beside Living Flame), or whose spell the
+ *    caster never logs a cast row of in the round (a proc: Wicked Reaping
+ *    449826, 39 of its 40 rows in 2bd0747a inside 50 ms of a Demonbolt cast
+ *    row), rides the press `PRESS_EFFECT_LEAD_MS` from that row (from its
+ *    first REFLECT row when it has none) — of the presses there, the
+ *    nearest whose own spell a chain of this caster sent into the same
+ *    reflector (a Summon Demonic Tyrant finishing in Wicked Reaping's own
+ *    millisecond is no reflect of it);
+ *  - any other chain is a press of its own.
+ * A control chain is never grouped.
+ */
+export function reflectPressKeys(
+  caster: Pick<ICombatUnit, "id" | "spellCastEvents">,
+  chains: ReadonlyArray<{
+    first: {
+      spellId?: string;
+      spellName?: string;
+      destUnitId?: string;
+      logLine: { timestamp: number };
+    };
+    ids: ReadonlySet<string>;
+    isControl: boolean;
+  }>,
+): string[] {
+  const casts = (caster.spellCastEvents ?? [])
+    .filter((c) => c.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+  const nameOf = (id: string | undefined): string =>
+    id ? getEnglishSpellName(id, "") : "";
+  const ofChain = (
+    c: { spellId?: string },
+    chain: (typeof chains)[number],
+  ): boolean => {
+    if (!c.spellId) return false;
+    if (chain.ids.has(c.spellId)) return true;
+    const n = nameOf(c.spellId);
+    return n !== "" && [...chain.ids].some((id) => nameOf(id) === n);
+  };
+  const keyOf = (c: (typeof casts)[number]) =>
+    `${caster.id}@${c.logLine.timestamp}#${c.spellId}`;
+  const ownRow = (chain: (typeof chains)[number]) => {
+    const t = chain.first.logLine.timestamp;
+    let row: (typeof casts)[number] | undefined;
+    for (const c of casts) {
+      if (c.logLine.timestamp > t + PRESS_EFFECT_LEAD_MS) break;
+      if (c.logLine.timestamp >= t - REFLECT_CHAIN_GAP_MS && ofChain(c, chain))
+        row = c;
+    }
+    return row;
+  };
+  const own = chains.map(ownRow);
+  const isPress = own.map((r) => !!r && !isNoPlayerPressRow(r, casts));
+  return chains.map((chain, i) => {
+    const solo = `${caster.id}@reflect:${chain.first.logLine.timestamp}#${chain.first.spellId}`;
+    if (chain.isControl) return solo;
+    const r = own[i];
+    if (r && isPress[i]) return keyOf(r);
+    // a spell with a cast row that is a press elsewhere in the round, only
+    // not here, is no proc: it stays alone
+    if (!r && casts.some((c) => ofChain(c, chain))) return solo;
+    const anchor = r ? r.logLine.timestamp : chain.first.logLine.timestamp;
+    let host: (typeof casts)[number] | undefined;
+    chains.forEach((o, j) => {
+      const h = own[j];
+      if (
+        j === i ||
+        o.isControl ||
+        !h ||
+        !isPress[j] ||
+        o.first.destUnitId !== chain.first.destUnitId ||
+        ofChain(h, chain) ||
+        Math.abs(h.logLine.timestamp - anchor) > PRESS_EFFECT_LEAD_MS
+      )
+        return;
+      if (
+        !host ||
+        Math.abs(h.logLine.timestamp - anchor) <
+          Math.abs(host.logLine.timestamp - anchor)
+      )
+        host = h;
+    });
+    return host ? keyOf(host) : r ? keyOf(r) : solo;
+  });
 }
 
 // ── Blessing of Sanctuary ────────────────────────────────────────────────────
@@ -1667,7 +1838,7 @@ export function reflectLineRowKeys(
           r.rowSrcIds[i] ?? r.casterId,
           r.reflectorId,
           ms,
-          r.spellName,
+          r.rowSpellNames[i] ?? r.spellName,
         ),
       ),
     );

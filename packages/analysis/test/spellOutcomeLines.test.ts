@@ -212,6 +212,10 @@ describe("reflectedSpells (0051f0c9)", () => {
       advancedActions: advanced(500_000),
     });
     expect(reflectedSpells([small, unit("Player-W")], T0)).toHaveLength(0);
+    // T406: a scan reads the chain the floor drops by passing no floor
+    const unfloored = reflectedSpells([small, unit("Player-W")], T0, 0);
+    expect(unfloored).toHaveLength(1);
+    expect(unfloored[0]!.damageBack).toBe(4_000);
     const out = reflectedSpells([big, unit("Player-W")], T0);
     expect(out).toHaveLength(1);
     expect(out[0]!.damageBack).toBe(300_000);
@@ -534,9 +538,9 @@ describe("sanctuaryRemovals — the mechanics Blessing of Sanctuary removes (fac
     const holder = unit("Player-H", {
       auraEvents: [aura("47476"), aura("118"), aura("116947")],
     });
-    expect(sanctuaryRemovals([pal, holder], T0).map((r) => r.ccSpellId)).toEqual([
-      "47476",
-    ]);
+    expect(
+      sanctuaryRemovals([pal, holder], T0).map((r) => r.ccSpellId),
+    ).toEqual(["47476"]);
     expect(sanctuaryRemovesControl("853")).toBe(true); // Hammer of Justice, stun
     expect(sanctuaryRemovesControl("8122")).toBe(true); // Psychic Scream, fear
     expect(sanctuaryRemovesControl("6789")).toBe(true); // Mortal Coil, horror
@@ -635,5 +639,110 @@ describe("reflectCount (codex 20-G3 #2)", () => {
     expect(
       reflectCount(priest, "8092", [ms(21.017), ms(21.632), ms(22.06)]),
     ).toBe(1);
+  });
+});
+
+describe("reflectedSpells — one press and its own companion damage (T406, user ruling B1)", () => {
+  const advanced = (maxHp: number) =>
+    [0, 10_000, 20_000].map((ms) => ({
+      advancedActorId: "Player-P",
+      advancedActorMaxHp: maxHp,
+      advancedActorCurrentHp: maxHp,
+      logLine: { timestamp: T0 + ms },
+    }));
+  const reflect = (spellId: string, tS: number) => ({
+    spellId,
+    spellName: "x",
+    missType: "REFLECT",
+    destUnitId: "Player-W",
+    logLine: { timestamp: T0 + tS * 1000 },
+  });
+  const hitBack = (spellId: string, tS: number, amt: number) => ({
+    spellId,
+    srcUnitId: "Player-W",
+    effectiveAmount: -amt,
+    logLine: { timestamp: T0 + tS * 1000 },
+  });
+  const run = (over: Record<string, unknown>) =>
+    reflectedSpells(
+      [
+        unit("Player-P", { advancedActions: advanced(500_000), ...over }),
+        unit("Player-W"),
+      ],
+      T0,
+    );
+
+  it("无施法行的触发(Wicked Reaping)和它那次 Demonbolt 合成一行,同毫秒读完条的 Tyrant 不算", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("265187", 4.995, ""),
+        cast("264178", 5.004, "Player-W"),
+      ],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 20_000),
+        hitBack("264178", 5.7, 15_000),
+      ],
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.spellName).toBe("Wicked Reaping and Demonbolt");
+    expect(out[0]!.damageBack).toBe(35_000);
+    expect(out[0]!.rowSpellNames).toEqual(["Wicked Reaping", "Demonbolt"]);
+    expect(out[0]!.atSeconds).toBeCloseTo(4.995);
+  });
+
+  it("副本施法行(Twin Flame)跟随同毫秒的 Living Flame 按键", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-W"),
+        cast("1265980", 5, "Player-W"),
+      ],
+      missesOut: [reflect("361469", 5.4), reflect("1265980", 5.45)],
+      damageIn: [
+        hitBack("361469", 5.5, 15_000),
+        hitBack("1265980", 5.5, 15_000),
+      ],
+    });
+    expect(out.map((r) => [r.spellName, r.damageBack])).toEqual([
+      ["Living Flame and Twin Flame", 30_000],
+    ]);
+  });
+
+  it("两次各自的按键从不相加", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("980", 5, "Player-W"),
+        cast("172", 5.8, "Player-W"),
+      ],
+      missesOut: [reflect("980", 5), reflect("172", 5.8)],
+      damageIn: [hitBack("980", 5.1, 15_000), hitBack("172", 5.9, 15_000)],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("单独就过线的那个照旧自己一行,伴随的不并进去", () => {
+    const out = run({
+      spellCastEvents: [cast("264178", 5.004, "Player-W")],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 10_000),
+        hitBack("264178", 5.7, 30_000),
+      ],
+    });
+    expect(out.map((r) => [r.spellName, r.damageBack])).toEqual([
+      ["Demonbolt", 30_000],
+    ]);
+  });
+
+  it("触发离按键超过 PRESS_EFFECT_LEAD_MS 就不挂上去", () => {
+    const out = run({
+      spellCastEvents: [cast("264178", 5.2, "Player-W")],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 20_000),
+        hitBack("264178", 5.7, 15_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
   });
 });
