@@ -1,5 +1,7 @@
 import { LogEvent } from "@gladlog/parser-compat";
 
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
+
 /**
  * auraRebroadcast.ts -- the two row-level readings every aura consumer
  * filters through before pairing APPLIED / REMOVED: a re-broadcast pair is
@@ -343,4 +345,61 @@ export function dropSupersededAuraBreaks<
   return superseded.size === 0
     ? [...events]
     : events.filter((a) => !superseded.has(a));
+}
+
+/**
+ * Pipeline T397 (coordinator ruling 2026-11-30, X (i)): what a REMOVED of a
+ * press's aura means for how long the press's effect lasted — one predicate
+ * for the `[PRESS]` line's overlap reading (`offListPress.ts`, A1: does an
+ * earlier press of it still run?) and the gate that measures the line
+ * (`scan5/offListPress.ts` lastsBeyond / early end).
+ *
+ *  - `end`: the aura ended (no APPLIED of it from the same source re-states
+ *    it within `AURA_REBROADCAST_GAP_MS`, never stamped before the REMOVED).
+ *  - `later-press`: a re-statement with a press of the spell by the presser
+ *    around it — its cast row up to `REAPPLY_CAST_LEAD_MS` before the pair
+ *    (T331's reading) or up to `AURA_BEFORE_CAST_ROW_MAX_MS` after it
+ *    (12.1.5 writes a Between the Eyes press's rows 6 ms ahead of its
+ *    SUCCESS): a later application laid on this one. The press's effect
+ *    did not end; how long it would have run is not read off this run.
+ *  - `same-aura`: a re-statement with no press around it (a Rewind
+ *    re-stated 0.94 s in, 0f780baf r2): the same aura runs on.
+ *
+ * `rows` are the aura's rows from one source on one unit, in log order;
+ * `k` indexes the REMOVED; `exceptCast` is the press being read (its own
+ * cast is never "a later press").
+ */
+export type RestatedRemovalReading = "end" | "later-press" | "same-aura";
+export function restatedRemovalReading(
+  rows: ReadonlyArray<{ logLine: { event: string; timestamp: number } }>,
+  k: number,
+  presserCasts: ReadonlyArray<{
+    spellId?: string;
+    logLine: { event: string; timestamp: number };
+  }>,
+  pressSpellId: string,
+  exceptCast?: object,
+): RestatedRemovalReading {
+  const removed = rows[k];
+  const next = rows[k + 1];
+  if (!removed || removed.logLine.event !== LogEvent.SPELL_AURA_REMOVED)
+    return "end";
+  const at = removed.logLine.timestamp;
+  if (
+    !next ||
+    next.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+    next.logLine.timestamp < at ||
+    next.logLine.timestamp - at > AURA_REBROADCAST_GAP_MS
+  )
+    return "end";
+  return presserCasts.some(
+    (c) =>
+      c !== exceptCast &&
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      c.spellId === pressSpellId &&
+      c.logLine.timestamp >= at - REAPPLY_CAST_LEAD_MS &&
+      c.logLine.timestamp <= at + AURA_BEFORE_CAST_ROW_MAX_MS,
+  )
+    ? "later-press"
+    : "same-aura";
 }

@@ -58,6 +58,7 @@ import {
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
+import { restatedRemovalReading } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
   auraOnlyActivationSeconds,
@@ -396,6 +397,28 @@ export function run(ctx: IRoundCtx): void {
         const start = tsOf(from);
         for (let j = i + 1; i >= 0 && j < rows.length; j++) {
           const r = rows[j];
+          // a REMOVED the log re-states at once is no end
+          // (`restatedRemovalReading`, the line's own overlap reading): a
+          // later press laid on this one reads no life (pipeline T397,
+          // codex 85-tk-L8-T397-1 #3: 0f780baf r1, a re-press 0.99 s later
+          // read "ended after 1.0 s" against `lasts 16s`); the same aura
+          // re-stated with no press around it runs on to its real end (-1b
+          // #2: 0f780baf r2, a Rewind re-stated 0.94 s in and REMOVED 3.0 s
+          // in against `lasts 4s`)
+          if (ev(r) === REMOVED && tsOf(r) > start) {
+            const reading = restatedRemovalReading(
+              rows,
+              j,
+              (unit.spellCastEvents ?? []) as any[],
+              press.spellId,
+              press,
+            );
+            if (reading === "later-press") return undefined;
+            if (reading === "same-aura") {
+              j++;
+              continue;
+            }
+          }
           if (ev(r) === REMOVED)
             return {
               removedMs: tsOf(r),

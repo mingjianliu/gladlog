@@ -462,7 +462,17 @@ export const ROLL_ENHANCEMENT_AURA_IDS = [
  * row. Registered in curatedIdRegistry.
  */
 export const PRESS_OUTCOME_AURAS: Readonly<Record<string, readonly string[]>> =
-  { [ROLL_THE_BONES_CAST_ID]: ROLL_ENHANCEMENT_AURA_IDS };
+  {
+    [ROLL_THE_BONES_CAST_ID]: ROLL_ENHANCEMENT_AURA_IDS,
+    // Holy Bulwark 432459 (Holy Armaments): its length is the 20 s buff
+    // 432496 it triggers (DB2 trigger; castEffectAura "name+trigger"), not
+    // the absorb shield 432607 (a name-only nominee, `absorbs`) that the
+    // buff re-lays every 2 s and that stays after it (pipeline T397, GH
+    // #179: 5e2218a8 a self-cast at 17:23:30.373 logged 432496 1 ms ahead
+    // of its cast row and 432607 in the cast's millisecond; the line read
+    // the shield, which lived 76.2 s, while the buff ran 20.0 s)
+    "432459": ["432496"],
+  };
 
 // Keep It Rolling 381989 — live 12.1.5 tooltip: "Increase the remaining
 // duration of your active Roll the Bones combat enhancement by ${$s1/1000}
@@ -640,6 +650,14 @@ export const TOOLTIP_PER_EVENT_DURATIONS: Readonly<
   // #183, 2026-11-03, raw ticks of 605-file subsets: non-holders 54 of 54
   // run 9 s; holders run 9 + 2 × their crit ticks — absorbed crits
   // included — save 1–2 (a crit at the REMOVED millisecond)
+  // OPEN (pipeline T397, record-only ruling 2026-11-30): a crit tick a few
+  // ms past the walk's end sometimes still extends. Raw rows of the 605 and
+  // the 285-file 12.1.5 set, 5,212 holder applications, 32 past the walk by
+  // more than 0.5 s: of the crit ticks 1–20 ms past the end and logged
+  // before the REMOVED's millisecond, 8 extended the aura and 20 did not
+  // (c2158fcf: +2 ms, ran on to 13.0 s against `lasts 11s`). Neither a full
+  // tick against a partial one (2 / 3 and 6 / 17) nor the log order
+  // separates them, so the walk keeps its end; scan5 lastsBeyond FLAGs them.
   "403695": {
     event: "own-crit",
     talentSpellId: "446663",

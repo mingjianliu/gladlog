@@ -1194,6 +1194,56 @@ describe("[PRESS] lasts — a row the log wrote ahead of the cast row (GH #179 3
     ).toBe("432496");
   });
 
+  it("T397: a self-cast whose buff 432496 is 1 ms ahead and whose shield 432607 is in the cast's millisecond reads the buff, never the shield (5e2218a8: the shield lived 76.2 s)", () => {
+    const cast = makeSpellCastEvent("432459", T, "pal", "Pal", "pal", "Pal");
+    const pal = makeUnit("pal", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "432496", T - 1, "pal", "pal", "BUFF"),
+        makeAuraEvent(APPLIED, "432607", T, "pal", "pal", "BUFF"),
+      ],
+    });
+    const ally = makeUnit("ally", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "432496", T + 1, "pal", "ally", "BUFF"),
+        makeAuraEvent(APPLIED, "432607", T + 11, "pal", "ally", "BUFF"),
+      ],
+    });
+    const d = pressDuration(pal, cast as any, [pal, ally], pal.spellCastEvents);
+    expect(d?.row.spellId).toBe("432496");
+    // the ally's row at the press wins over the caster's own 1 ms ahead (the
+    // rule of "a row at the press elsewhere wins over one ahead on the
+    // target" above; codex 85-tk-L8-T397-1 #2)
+    expect(d?.unit.id).toBe("ally");
+    expect(d?.durationSeconds).toBe(20);
+  });
+
+  it("T397: a row logged just ahead of the caster's next press is that press's, not this one's (Between the Eyes pressed again 0.8 s later)", () => {
+    const { SPELL_AURA_REMOVED: REMOVED } = LogEvent;
+    const first = makeSpellCastEvent("315341", T, "foe", "Foe", "rog", "Rog");
+    const second = makeSpellCastEvent(
+      "315341",
+      T + 800,
+      "foe",
+      "Foe",
+      "rog",
+      "Rog",
+    );
+    const own = makeAuraEvent(APPLIED, "315341", T - 6, "rog", "rog", "BUFF");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [first, second],
+      auraEvents: [
+        own,
+        makeAuraEvent(REMOVED, "315341", T + 794, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "315341", T + 794, "rog", "rog", "BUFF"),
+      ],
+    });
+    const foe = makeUnit("foe", { auraEvents: [] });
+    expect(
+      pressDuration(rog, first as any, [foe, rog], rog.spellCastEvents)?.row,
+    ).toBe(own);
+  });
+
   it("extensions stay bounded by the row: a Lightning Bolt between Spiritwalker's Grace's row and its SUCCESS adds its 1 s (codex 20-179d #1)", () => {
     const cast = makeSpellCastEvent("79206", T, "", "", "sh", "Sh");
     const sh = makeUnit("sh", {

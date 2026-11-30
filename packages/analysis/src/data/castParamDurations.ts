@@ -101,6 +101,25 @@ export const CAST_PARAM_DURATIONS: Record<string, ICastParamDuration> = {
 };
 
 /**
+ * Auras whose presses each run their own length, the aura up while any of
+ * them runs: Between the Eyes' own tooltip (12.1.5 zhCN) 「多次施加可以重叠
+ * 生效」. The 12.1.5 log re-states the aura as REMOVED + APPLIED at every
+ * press and writes one REMOVED when the last of them ends, so a press made
+ * while an earlier one still runs is up until the later of the two ends.
+ * Pipeline T397 (ruling 2026-11-30, A1): a `[PRESS]` line's `lasts` is how
+ * long the buff stays up after the press — the longest of its own length and
+ * what the caster's earlier presses of it still had to run
+ * (`pressDuration`). Raw rows of the 605 and the 285-file 12.1.5 set, the
+ * `lastsBeyond` cases on nb/b277: 8 of 26 end within 0.01 s of an earlier
+ * press's own end (0f780baf r1: a 5-point press printed 12 s, the 7-point
+ * one 1 s before it ran on to 15.0 s after it). Registered in
+ * curatedIdRegistry.
+ */
+export const PRESS_APPLICATIONS_OVERLAP: ReadonlySet<string> = new Set([
+  "315341", // Between the Eyes
+]);
+
+/**
  * Supercharger 470347 (Rogue class tree, 2 ranks) — live 12.1.5 tooltip:
  * "[Shadow Dance / Adrenaline Rush / Kingsbane] supercharges $m1 combo
  * point(s). Damaging finishing moves consume a supercharged combo point to

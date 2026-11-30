@@ -5556,6 +5556,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/auraRebroadcast.ts`,
+    symbol: "restatedRemovalReading",
+    mod: auraRebroadcast,
+  },
+  {
+    file: `${A}/utils/auraRebroadcast.ts`,
     symbol: "supersededAuraBreaks",
     mod: auraRebroadcast,
   },

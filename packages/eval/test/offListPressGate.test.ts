@@ -311,6 +311,59 @@ describe("offListPressLine — scan artefacts (GH #179)", () => {
     expect(scan(unit, sprintLine, undefined, at(12_000))).toEqual([]);
   });
 
+  // T397: a REMOVED the log re-states at once (an APPLIED in the next ms)
+  const restated = (castAt?: number, appliedAt = 13_001) => ({
+    id: "p1",
+    name: "Rogue",
+    spellCastEvents: [
+      { ...cast("2983", 10_000), destUnitId: "p1" },
+      ...(castAt !== undefined
+        ? [{ ...cast("2983", castAt), destUnitId: "p1" }]
+        : []),
+    ],
+    auraEvents: [
+      aura(LogEvent.SPELL_AURA_APPLIED, "2983", 10_000),
+      aura(LogEvent.SPELL_AURA_REMOVED, "2983", 11_000),
+      aura(LogEvent.SPELL_AURA_APPLIED, "2983", appliedAt - 2_000),
+      aura(LogEvent.SPELL_AURA_REMOVED, "2983", 13_000),
+    ],
+  });
+
+  it("a re-statement with a press of the spell around it is a later application: no life read (codex 85-tk-L8-T397-1 #3)", () => {
+    // the next press's SUCCESS 6 ms after its re-stated rows (12.1.5)
+    // (its line's `back 1:10` against that press is another check)
+    expect(
+      scan(restated(11_007), sprintLine).filter(
+        (v) => v.kind !== "backBeforeNextPress",
+      ),
+    ).toEqual([]);
+  });
+
+  it("a re-statement with no press around it is the same aura: the reading runs on to its real end (codex 85-tk-L8-T397-1b #2, a Rewind)", () => {
+    const seen = scan(restated(), sprintLine);
+    expect(seen.map((v) => v.kind)).toEqual([
+      "no cause row | self | other",
+      "lastsOvershoot",
+    ]);
+    // read to the REMOVED at 13 s, not the re-stated one at 11 s
+    expect(seen[0]!.detail).toContain("3.0s");
+  });
+
+  it("an APPLIED stamped before the REMOVED is no re-statement (codex 85-tk-L8-T397-1b #3)", () => {
+    // applied at 10.999, logged after the REMOVED at 11.000: the REMOVED
+    // ends the run
+    const u = restated(undefined, 12_999);
+    u.auraEvents = [
+      aura(LogEvent.SPELL_AURA_APPLIED, "2983", 10_000),
+      aura(LogEvent.SPELL_AURA_REMOVED, "2983", 11_000),
+      aura(LogEvent.SPELL_AURA_APPLIED, "2983", 10_999),
+    ];
+    expect(scan(u, sprintLine).map((v) => v.kind)).toEqual([
+      "no cause row | self | other",
+      "lastsOvershoot",
+    ]);
+  });
+
   it("a REMOVED the log wrote on time past the printed length is lastsBeyond", () => {
     expect(scan(sprinter(Infinity), sprintLine).map((v) => v.kind)).toEqual([
       "lastsBeyond",

@@ -26,6 +26,7 @@ import {
 import { BUFF_FADE_EARLY_TOLERANCE_S } from "../context/timelineHelpers";
 import { NO_CAST_LOG_PRESS_IDS } from "../data/auraActivation";
 import { effectAurasOfCast } from "../data/castEffectAuras";
+import { PRESS_APPLICATIONS_OVERLAP } from "../data/castParamDurations";
 import { classMetadata } from "../data/classSpells";
 import { healerSaveCdStripDefensive } from "../data/healerSaveCd";
 import {
@@ -44,7 +45,10 @@ import {
   timeSpiralEchoMs,
   UNPRICED_COOLDOWN_TALENTS,
 } from "../data/talentScriptedCooldowns";
-import { dropAuraRebroadcasts } from "./auraRebroadcast";
+import {
+  dropAuraRebroadcasts,
+  restatedRemovalReading,
+} from "./auraRebroadcast";
 import {
   buffDurationIsFloorForCaster,
   buffFullDurationForCaster,
@@ -451,6 +455,18 @@ export function pressAuraCandidates(
     (caster.empowerEnds ?? []).some((e) => String(e.spellId) === cast.spellId)
   )
     auraIds.delete(cast.spellId!);
+  // a row logged in the lead the log gives a press ahead of its cast row
+  // (`AURA_BEFORE_CAST_ROW_MAX_MS`) before the caster's next press of the
+  // spell is that press's own, not this one's — whatever unit it is on
+  // (pipeline T397: a Between the Eyes pressed again 0.8 s later read the
+  // second press's re-stated row 6 ms ahead of its SUCCESS, found no combo
+  // points at that instant and printed DB2's 0-point `lasts 2s`; 0f780baf:
+  // 7 such presses in one file). Never a row at or before the press itself.
+  const overlapPress = PRESS_APPLICATIONS_OVERLAP.has(cast.spellId ?? "");
+  const nextPressLeadMs = Math.max(
+    at + 1,
+    untilMs - AURA_BEFORE_CAST_ROW_MAX_MS,
+  );
   const ordered = [
     ...allUnits.filter((u) => u.id === cast.destUnitId),
     ...allUnits.filter((u) => u.id !== cast.destUnitId),
@@ -472,12 +488,19 @@ export function pressAuraCandidates(
     const rows = (u.auraEvents ?? []).filter(
       (a) =>
         (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-          a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+          a.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
+          // a press of an aura whose presses each run their own length
+          // adds a stack of it: its row (`PRESS_APPLICATIONS_OVERLAP`,
+          // codex 85-tk-L8-T397-1 #1 — 0f780baf r5 27.1 s, a 22 s Between
+          // the Eyes whose only row is its DOSE 6 ms ahead)
+          (a.logLine.event === LogEvent.SPELL_AURA_APPLIED_DOSE &&
+            PRESS_APPLICATIONS_OVERLAP.has(a.spellId ?? ""))) &&
         a.srcUnitId === caster.id &&
         !!a.spellId &&
         auraIds.has(a.spellId) &&
         a.logLine.timestamp >= at - leadMs &&
-        a.logLine.timestamp <= end,
+        a.logLine.timestamp <= end &&
+        a.logLine.timestamp < nextPressLeadMs,
     );
     // a row at or after the press first; one logged ahead of it only when
     // there is none, the latest of them (codex 20-179a #1: a previous
@@ -485,10 +508,29 @@ export function pressAuraCandidates(
     // the REFRESH is this press's) — the first logged in that millisecond,
     // as at the press (GH #179 3d: Holy Bulwark's 432496 then its shield
     // 432607 1 ms ahead; the shield is re-laid every 2 s and ran 40 s)
-    const lastAhead = rows[rows.length - 1]?.logLine.timestamp;
+    const latestAheadOf = (
+      rs: typeof rows,
+    ): (typeof rows)[number] | undefined => {
+      const ahead = rs.filter((a) => a.logLine.timestamp < at);
+      const last = ahead[ahead.length - 1]?.logLine.timestamp;
+      return ahead.find((a) => a.logLine.timestamp === last);
+    };
+    // …and for an aura whose presses each run their own length, the
+    // press's own application (APPLIED / APPLIED_DOSE — a REFRESH there is
+    // a stack dropping) first: in the lead ahead of its cast row, where
+    // 12.1.5 writes it, else at or after it (codex 85-tk-L8-T397-1b #1:
+    // 62d13045 r1 49.8 s, a REFRESH 658 ms later hid the press's own DOSE
+    // 1 ms ahead; -1c #1: aec54f60 r1 106.7 s, a REFRESH 34 ms ahead hid
+    // the APPLIED in the cast's millisecond)
+    const applications =
+      leadMs > 0 && overlapPress
+        ? rows.filter((a) => a.logLine.event !== LogEvent.SPELL_AURA_REFRESH)
+        : [];
     const row =
+      latestAheadOf(applications) ??
+      applications.find((a) => a.logLine.timestamp >= at) ??
       rows.find((a) => a.logLine.timestamp >= at) ??
-      rows.find((a) => a.logLine.timestamp === lastAhead);
+      latestAheadOf(rows);
     if (row) out.push({ unit: u, row });
   }
   return out;
@@ -1241,7 +1283,18 @@ export function pressDuration(
       r.spellId === cast.spellId &&
       r.logLine.timestamp > at,
   )?.logLine.timestamp;
-  let candidates = pressAuraCandidates(caster, cast, allUnits, nextPressMs);
+  // a press of an aura whose presses each run their own length reads its
+  // row in the lead ahead of its cast row first (`pressAuraCandidates`)
+  let candidates = pressAuraCandidates(
+    caster,
+    cast,
+    allUnits,
+    nextPressMs,
+    undefined,
+    PRESS_APPLICATIONS_OVERLAP.has(cast.spellId ?? "")
+      ? AURA_BEFORE_CAST_ROW_MAX_MS
+      : 0,
+  );
   // none at or after the cast row: a row the log wrote ahead of it is the
   // press's own (GH #179 3d — Divine Steed's 221883 1 ms before its
   // SUCCESS). Only then: widening every press moved lines that already read
@@ -1332,7 +1385,11 @@ export function pressDuration(
     // Armament cast on oneself by a paladin it also arms — APPLIED then
     // REFRESH, and the aura runs 40 s (GH #179: 2 of 79 self-casts in 22
     // files, both 40.0 s)
+    // (not an aura whose presses each run their own length: there the
+    // press's DOSE and a REFRESH of the aura share its millisecond, one
+    // press — 0f780baf r1 19:39:01.626; `PRESS_APPLICATIONS_OVERLAP`)
     if (
+      !PRESS_APPLICATIONS_OVERLAP.has(row.spellId ?? "") &&
       (unit.auraEvents ?? []).some(
         (a) =>
           a !== row &&
@@ -1453,6 +1510,17 @@ export function pressDuration(
           untilMs,
         );
     }
+    // pipeline T397 (ruling A1): an aura whose presses each run their own
+    // length (`PRESS_APPLICATIONS_OVERLAP`, Between the Eyes) stays up as
+    // long as an earlier press of it still runs — each earlier press at its
+    // own length from its own cast row, unless the aura ended on the unit
+    // between that press and this one (a REMOVED the log does not re-state
+    // within `AURA_REBROADCAST_GAP_MS`)
+    if (PRESS_APPLICATIONS_OVERLAP.has(row.spellId!))
+      len = Math.max(
+        len,
+        earlierPressesRunSeconds(caster, unit, cast, row, casterRows),
+      );
     return {
       durationSeconds: len,
       floor: buffDurationIsFloorForCaster(row.spellId!, caster),
@@ -1462,6 +1530,59 @@ export function pressDuration(
     };
   }
   return undefined;
+}
+
+/** How long after `row` the caster's earlier presses of `cast`'s spell still
+ * run on `unit` (`PRESS_APPLICATIONS_OVERLAP`): the latest of their ends,
+ * each priced as its own line prices it, read from `row`; 0 with none.
+ * A press whose run the log closed before `row` (a REMOVED of the aura on
+ * the unit that no APPLIED re-states, `restatedRemovalReading`) runs no
+ * longer. */
+function earlierPressesRunSeconds(
+  caster: ICombatUnit,
+  unit: ICombatUnit,
+  cast: { spellId?: string; logLine: { timestamp: number } },
+  row: ICombatUnit["auraEvents"][number],
+  casterRows: ICombatUnit["spellCastEvents"],
+): number {
+  const from = row.logLine.timestamp;
+  const at = cast.logLine.timestamp;
+  const auraRows = (unit.auraEvents ?? []).filter(
+    (a) => a.spellId === row.spellId && a.srcUnitId === caster.id,
+  );
+  let best = 0;
+  for (const c of casterRows) {
+    const t = c.logLine.timestamp;
+    if (
+      c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+      c.spellId !== cast.spellId ||
+      t >= at
+    )
+      continue;
+    const len = buffFullDurationForCaster(row.spellId!, caster, t, {
+      pressed: true,
+      onUnitId: unit.id,
+      onUnitAuras: unit.auraEvents,
+      paramAtMs: t,
+    });
+    if (len === undefined) continue;
+    const end = t + len * 1000;
+    if (end <= from) continue;
+    // the aura ended on the unit between that press and this row: a
+    // REMOVED the gate reads as an end too (`restatedRemovalReading` —
+    // a re-statement, a later press's or the same aura's, is none)
+    const closed = auraRows.some(
+      (a, k) =>
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        a.logLine.timestamp > t &&
+        a.logLine.timestamp < from &&
+        restatedRemovalReading(auraRows, k, casterRows, cast.spellId ?? "") ===
+          "end",
+    );
+    if (closed) continue;
+    best = Math.max(best, (end - from) / 1000);
+  }
+  return best;
 }
 
 /** Does the unit hold a talent that changes this spell's cooldown by a rule

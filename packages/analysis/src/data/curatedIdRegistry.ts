@@ -286,6 +286,7 @@ import {
 import { CASTER_WINDOW_DURATIONS } from "./casterWindowDurations";
 import {
   CAST_PARAM_DURATIONS,
+  PRESS_APPLICATIONS_OVERLAP,
   SUPERCHARGED_FINISHERS,
 } from "./castParamDurations";
 import {
@@ -1657,6 +1658,11 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("PRESS_OUTCOME_AURAS", "data/talentDurationTooltips.ts", "mixed", () => [
     ...Object.keys(PRESS_OUTCOME_AURAS),
     ...Object.values(PRESS_OUTCOME_AURAS).flat(),
+  ]),
+  // pipeline T397: auras whose presses each run their own length, up while
+  // any of them runs (Between the Eyes)
+  t("PRESS_APPLICATIONS_OVERLAP", "data/castParamDurations.ts", "aura", () => [
+    ...PRESS_APPLICATIONS_OVERLAP,
   ]),
   // pipeline T273: the presses that charge and spend a supercharged combo
   // point (Supercharger)
