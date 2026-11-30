@@ -7459,6 +7459,19 @@ function talentHoldsFor(
     pvpTalentIds.has(t);
 }
 
+/** `talentHoldsFor` for one unit, as the ledger builds it — for a scan that
+ * must ask the ledger's own ownership question (scan5 t316, T378 codex
+ * -1b #1). */
+export function unitHoldsScriptedTalent(unit: ICombatUnit, t: string): boolean {
+  const sets = playerTalentIdSets(unit);
+  return talentHoldsFor(
+    unit,
+    parseInt(unit.spec, 10),
+    sets.talentedSpellIds,
+    sets.pvpTalentIds,
+  )(t);
+}
+
 /** Yards between two units at an instant, each placed by its own position
  * samples (`getUnitPositionAtTime` within `INTERP_MAX_GAP_MS`); undefined
  * when the log places either of them nowhere near it. The one distance the

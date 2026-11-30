@@ -78,6 +78,7 @@
  */
 import {
   EVENT_COOLDOWN_REDUCTIONS,
+  eventReductionsFor,
   eventTriggerTimesMs,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import {
@@ -86,6 +87,7 @@ import {
   cdSecondsUntilReady,
   extractMajorCooldowns,
   type IMajorCooldownInfo,
+  unitHoldsScriptedTalent,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   parseRawTimestamp,
@@ -199,11 +201,18 @@ export function run(ctx: IRoundCtx): void {
             t < b
           );
         });
-      /** guardians and Dryads that faded inside (a, b] — the producer's
-       * fade times (`eventTriggerTimesMs` on the Guidance row) */
-      const fadeTimes = eventTriggerTimesMs(u, GUIDANCE).map((ms) => sec(ms));
+      /** guardians and Dryads that faded inside [a, b] — the producer's
+       * fade times (`eventTriggerTimesMs` on the Guidance row), for a unit
+       * the ledger credits with the row (codex T378-1b #1), the opening
+       * instant included as the ledger includes it (-1b #2) */
+      const guided = eventReductionsFor(cd.spellId, (t) =>
+        unitHoldsScriptedTalent(u, t),
+      ).includes(GUIDANCE);
+      const fadeTimes = guided
+        ? eventTriggerTimesMs(u, GUIDANCE).map((ms) => sec(ms))
+        : [];
       const fadesIn = (a: number, b: number): number =>
-        fadeTimes.filter((f) => f > a && f <= b).length;
+        fadeTimes.filter((f) => f >= a && f <= b).length;
       for (const [i, c] of cd.casts.entries()) {
         if (i === 0 || c.freeRecast) continue;
         const t = c.timeSeconds;
@@ -262,7 +271,7 @@ export function run(ctx: IRoundCtx): void {
             (x) =>
               x > prev.timeSeconds - GUARDIAN_LIFE_S && x <= prev.timeSeconds,
           ).length;
-          more = `guardians summoned ${all.length}, out 8 s by the press ${faded}, summoned in the 8 s before the press before ${pre}, Incarnation buff with no press ${procs}, needs ${faded > 0 ? ((cd.cooldownSeconds - idle - gap) / faded).toFixed(2) : "-"}s a fade; summons by id ${[...byId].map(([k, n]) => `${k}:${n}`).join(" ")}`;
+          more = `guardians and Dryads summoned ${all.length}, fades in the gap ${faded}, summoned in the 8 s before the press before ${pre}, Incarnation buff with no press ${procs}, needs ${faded > 0 ? ((cd.cooldownSeconds - idle - gap) / faded).toFixed(2) : "-"}s a fade; summons by id ${[...byId].map(([k, n]) => `${k}:${n}`).join(" ")}`;
         } else if (cd.spellId === DARK_HARVEST) {
           const ua = castsIn([UA], prev.timeSeconds, t).length;
           const seed = castsIn([SEED], prev.timeSeconds, t).length;
