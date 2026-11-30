@@ -743,7 +743,7 @@ export function auraOffensiveOccurrences(
         untilMs,
         {
           // the builder's run this life is (pipeline T341)
-          run: auraRunCapOf(iv, bounds.startTime, unit),
+          run: auraRunCapOf(iv, bounds.startTime),
           nextPressMs,
           otherAuraIds,
           lifeStartMs: startMs,

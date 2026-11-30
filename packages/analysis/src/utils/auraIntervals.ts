@@ -107,6 +107,14 @@ export interface IAuraInterval {
    * due to run (`auraSurelyUpEndMs`) reads it here instead of re-walking
    * the rows (pipeline T341, codex 80-WSL-BW57-9 #4). */
   anchorsS?: number[];
+  /** With `anchorsS`: each anchor's cap — the anchor plus the length this
+   * builder prices for it, the holder's rows and a refreshed copy's carried
+   * share included (T290 / T344 / T345) — the last one `capFromS`'s, where
+   * the run was capped. Absent when a length is unpriced. The one pricing a
+   * reader of the cap history reads (`auraRunCapOf`; codex 80-WSL-BWB-1 #4:
+   * 776c428b r6, Treant's Melt Armor carried 63.343 → 87.343 s here and
+   * re-priced to 75.343 s there without the holder's rows) */
+  anchorCapsS?: number[];
   /** With `inferredEnd`: the run's last falling stack (APPLIED_DOSE's
    * opposite, SPELL_AURA_REMOVED_DOSE) while it was open — the aura up at
    * that row, no fresh length (pipeline T341, codex 85-tk-L2-T341-1 #6) */
@@ -432,7 +440,11 @@ export function buildAuraIntervalsUncached(
    * walks its per-hit talent on base + the pandemic share, as scan5/t290
    * does (codex 85-tk-L8-T290-1b #2: a bolt 19 s into a refreshed 16 s
    * Shadow Word: Pain is inside it); the share is not in the answer */
-  const onUnitOf = (id: string, o: Open, srcUnitId: string | undefined) => {
+  const onUnitOf = (
+    id: string,
+    o: Pick<Open, "lastSeenS" | "refreshed">,
+    srcUnitId: string | undefined,
+  ) => {
     const onUnit = onUnitAt();
     if (!o.refreshed) return onUnit;
     const plain = buffFullDurationForCaster(
@@ -443,6 +455,35 @@ export function buildAuraIntervalsUncached(
     return plain === undefined
       ? onUnit
       : { ...onUnit, carriedSeconds: plain * PANDEMIC_CARRY_SHARE };
+  };
+  /** every anchor of a run priced as its cap is (`anchorCapsS`): the last
+   * one at `d`, the length the run was just capped by */
+  const anchorCapsOf = (
+    id: string,
+    o: Open,
+    srcUnitId: string | undefined,
+    d: number | null,
+  ): { anchorCapsS?: number[] } => {
+    if (d === null) return {};
+    const caps: number[] = [];
+    for (const [i, at] of o.anchorsS.entries()) {
+      const last = i === o.anchorsS.length - 1;
+      const di = last
+        ? d
+        : officialDurationS(
+            id,
+            casterOf(srcUnitId),
+            combat.startTime + at * 1000,
+            onUnitOf(
+              id,
+              { lastSeenS: at, refreshed: o.anchorRefreshed[i] },
+              srcUnitId,
+            ),
+          );
+      if (di === null) return {};
+      caps.push(at + di);
+    }
+    return { anchorCapsS: caps };
   };
   const durationS = (combat.endTime - combat.startTime) / 1000;
   const rel = (ts: number) =>
@@ -455,6 +496,8 @@ export function buildAuraIntervalsUncached(
     lastSeenS: number;
     /** every `lastSeenS` in turn (`anchorsS`) */
     anchorsS: number[];
+    /** for each of `anchorsS`: was it a REFRESH row (`refreshed`) */
+    anchorRefreshed: boolean[];
     /** its last falling stack (`doseLostS`) */
     doseLostS?: number;
     inferredStart: boolean;
@@ -718,6 +761,7 @@ export function buildAuraIntervalsUncached(
           inferredEnd: true,
           capFromS: existing.lastSeenS,
           anchorsS: existing.anchorsS,
+          ...anchorCapsOf(id, existing, a.srcUnitId, d),
           ...(existing.doseLostS === undefined
             ? {}
             : { doseLostS: existing.doseLostS }),
@@ -727,6 +771,7 @@ export function buildAuraIntervalsUncached(
           fromS: t,
           lastSeenS: t,
           anchorsS: [t],
+          anchorRefreshed: [false],
           inferredStart: false,
           spellName: a.spellName ?? existing.spellName,
           srcUnitName: a.srcUnitName,
@@ -735,6 +780,7 @@ export function buildAuraIntervalsUncached(
       } else if (existing) {
         existing.lastSeenS = t; // DOSE 叠层:活动证据,只挪封顶锚
         existing.anchorsS.push(t);
+        existing.anchorRefreshed.push(false);
         existing.refreshed = false;
       } else {
         // fact9 D19 (5f992d25 1:26): an aura first shown inside a batch that
@@ -754,6 +800,7 @@ export function buildAuraIntervalsUncached(
           fromS: fromS ?? t,
           lastSeenS: fromS ?? t,
           anchorsS: [fromS ?? t],
+          anchorRefreshed: [false],
           inferredStart: false,
           spellName: a.spellName ?? "",
           srcUnitName: a.srcUnitName,
@@ -766,6 +813,7 @@ export function buildAuraIntervalsUncached(
       if (existing) {
         existing.lastSeenS = t; // 续时:同段延长,挪封顶锚
         existing.anchorsS.push(t);
+        existing.anchorRefreshed.push(true);
         existing.refreshed = true;
       } else {
         // Already up but no APPLIED was seen: back up by at most the official
@@ -775,6 +823,7 @@ export function buildAuraIntervalsUncached(
           fromS: d === null ? 0 : Math.max(0, t - d),
           lastSeenS: t,
           anchorsS: [t],
+          anchorRefreshed: [true],
           inferredStart: true,
           seenFromS: t,
           spellName: a.spellName ?? "",
@@ -881,6 +930,7 @@ export function buildAuraIntervalsUncached(
       inferredEnd: true,
       capFromS: o.lastSeenS,
       anchorsS: o.anchorsS,
+      ...anchorCapsOf(id, o, srcUnitId, d),
       ...(o.doseLostS === undefined ? {} : { doseLostS: o.doseLostS }),
       ...(tickedTo === undefined ? {} : { capToS: capS }),
     });
@@ -1078,9 +1128,16 @@ export function joinReappliedIntervals(
       else delete prev.capFromS;
       if (iv.capToS !== undefined) prev.capToS = iv.capToS;
       else delete prev.capToS;
+      // (a joined run's caps as each piece priced them — every anchor priced
+      // or the history has none)
+      const prevPriced =
+        prev.anchorsS === undefined || prev.anchorCapsS !== undefined;
       if (iv.anchorsS !== undefined)
         prev.anchorsS = [...(prev.anchorsS ?? []), ...iv.anchorsS];
       else delete prev.anchorsS;
+      if (iv.anchorsS !== undefined && iv.anchorCapsS !== undefined && prevPriced)
+        prev.anchorCapsS = [...(prev.anchorCapsS ?? []), ...iv.anchorCapsS];
+      else delete prev.anchorCapsS;
       if (iv.doseLostS !== undefined) prev.doseLostS = iv.doseLostS;
       else delete prev.doseLostS;
       // the joined interval ends at the later one's closing row (codex
@@ -1173,6 +1230,8 @@ function endKarmaAtItsShield(out: IAuraInterval[]): void {
     else delete iv.capToS;
     if (shield.anchorsS !== undefined) iv.anchorsS = shield.anchorsS;
     else delete iv.anchorsS;
+    if (shield.anchorCapsS !== undefined) iv.anchorCapsS = shield.anchorCapsS;
+    else delete iv.anchorCapsS;
     if (shield.doseLostS !== undefined) iv.doseLostS = shield.doseLostS;
     else delete iv.doseLostS;
     if (shield.toRow) iv.toRow = shield.toRow;

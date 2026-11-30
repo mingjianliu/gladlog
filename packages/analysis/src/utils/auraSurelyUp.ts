@@ -222,29 +222,31 @@ export interface IAuraRunCap {
 /**
  * T341: the cap history of a run `buildAuraIntervals` left unclosed, read
  * off the interval itself — undefined for a closed run or an aura of no
- * official length. `startTime` is the bounds the builder was asked over;
- * `caster` prices each length, as the builder's `casterOf` does.
+ * official length. `startTime` is the bounds the builder was asked over.
+ * Each cap is the builder's own (`anchorCapsS`): one pricing, the holder's
+ * rows and a refreshed copy's share included (codex 80-WSL-BWB-1 #4 — a
+ * re-pricing here without them read Treant's Melt Armor capped 12 s before
+ * the run the builder carried).
  */
 export function auraRunCapOf(
   iv: {
-    spellId: string;
     toS: number;
     inferredEnd: boolean;
     anchorsS?: readonly number[];
+    anchorCapsS?: readonly number[];
     capToS?: number;
     doseLostS?: number;
   },
   startTime: number,
-  caster: Parameters<typeof officialDurationS>[1],
 ): IAuraRunCap | undefined {
   if (!iv.inferredEnd || !iv.anchorsS?.length) return undefined;
-  const anchors: Array<{ atMs: number; capMs: number }> = [];
-  for (const s of iv.anchorsS) {
-    const atMs = Math.round(startTime + s * 1000);
-    const d = officialDurationS(iv.spellId, caster, atMs);
-    if (d === null) return undefined;
-    anchors.push({ atMs, capMs: atMs + d * 1000 });
-  }
+  const caps = iv.anchorCapsS;
+  if (caps?.length !== iv.anchorsS.length) return undefined;
+  const ms = (s: number) => Math.round(startTime + s * 1000);
+  const anchors = iv.anchorsS.map((s, i) => ({
+    atMs: ms(s),
+    capMs: ms(caps[i]!),
+  }));
   return {
     anchors,
     ...(iv.capToS === undefined
@@ -285,11 +287,7 @@ export function auraRunCapAt(
     )
     .pop();
   if (!iv) return undefined;
-  return auraRunCapOf(
-    iv,
-    bounds.startTime,
-    bounds.units?.[casterId] ?? (holder.id === casterId ? holder : undefined),
-  );
+  return auraRunCapOf(iv, bounds.startTime);
 }
 
 /**

@@ -1313,7 +1313,7 @@ function observedEffectEndOn(
               run:
                 run === undefined
                   ? undefined
-                  : auraRunCapOf(run, combat.startTime, caster),
+                  : auraRunCapOf(run, combat.startTime),
               nextPressMs,
               otherAuraIds,
               lifeStartMs: combat.startTime + appliedS * 1000,

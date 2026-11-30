@@ -9895,8 +9895,6 @@ function offensiveRunsOf(
     );
   }
   const runs: IOffensiveRun[] = [];
-  const casterOf = (srcId: string | undefined): ICombatUnit | undefined =>
-    srcId === unit.id ? unit : units?.[srcId ?? ""];
   for (const iv of intervals) {
     if (OFFENSIVE_AURA_EVIDENCE.has(iv.spellId)) continue;
     // a lone close (no row opened it) is no span: the log shows the aura
@@ -9912,7 +9910,7 @@ function offensiveRunsOf(
     const cdId = offensiveCdOfAura(iv.spellId, casterSpec);
     if (cdId === undefined) continue;
     const cap = iv.inferredEnd
-      ? auraRunCapOf(iv, bounds.startTime, casterOf(iv.srcUnitId))
+      ? auraRunCapOf(iv, bounds.startTime)
       : undefined;
     runs.push({
       spellId: iv.spellId,

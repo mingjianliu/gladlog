@@ -6,6 +6,7 @@ import {
   buildAuraIntervals,
   buildAuraIntervalsUncached,
 } from "../src/utils/auraIntervals";
+import { auraRunCapOf } from "../src/utils/auraSurelyUp";
 import {
   casterCopiesElsewhere,
   targetlessSpendPlacement,
@@ -330,5 +331,47 @@ describe("黎明之光:无尽微光每击 +0.3s,花充能 +8s(T345)", () => {
       talents: [DAWNLIGHT_TALENT],
     });
     expect(r("enemy-1")).toEqual([[10, 26]]);
+  });
+});
+
+// codex 80-WSL-BWB-1 #4: the cap history a reader reads (`auraRunCapOf`)
+// is the builder's own pricing — 0284fcd9 r5, Dawnlight carried to 118.635 s
+// by the builder and re-priced to 117.735 s by the cap reader
+describe("T341 × T345:区间读法的封顶历史和区间本身同一个定价", () => {
+  it("花一次充能延长到 26s 的一份:封顶读法也是 26s,不是光秃秃的 8s", () => {
+    const pal = "paladin";
+    const paladin = makeUnit(pal, {
+      name: "Paladin",
+      spec: CombatUnitSpec.Paladin_Retribution,
+      info: { talents: [ENDLESS_GLEAM, DAWNLIGHT_TALENT], pvpTalents: [] },
+      damageOut: [],
+      spellCastEvents: [
+        makeSpellCastEvent(FINAL_VERDICT, at(14), "enemy-1", "Target", pal),
+      ],
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED_DOSE, CHARGE, at(14), pal, pal),
+      ],
+    } as unknown as Parameters<typeof makeUnit>[1]);
+    const enemy = makeUnit("enemy-1", {
+      name: "enemy-1",
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, DAWNLIGHT, at(10), pal, "enemy-1"),
+      ],
+    });
+    const combat = {
+      startTime: T0,
+      endTime: at(120),
+      units: { [pal]: paladin, "enemy-1": enemy },
+    };
+    const iv = buildAuraIntervalsUncached(enemy, combat).find(
+      (i) => i.spellId === DAWNLIGHT,
+    )!;
+    expect(iv.toS).toBe(26);
+    expect(iv.anchorCapsS).toEqual([26]);
+    expect(auraRunCapOf(iv, T0)?.anchors).toEqual([
+      { atMs: at(10), capMs: at(26) },
+    ]);
+    // an interval with no priced caps carries no history (no second pricing)
+    expect(auraRunCapOf({ ...iv, anchorCapsS: undefined }, T0)).toBeUndefined();
   });
 });
