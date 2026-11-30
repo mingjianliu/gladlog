@@ -330,6 +330,7 @@ export interface TimelineCtx {
     spellName: string,
     isOwnerCast: boolean,
     landing?: { fromS: number; toS: number },
+    casterUnitId?: string,
   ) => IAoeCCEvent | undefined;
   formatAoeTargetPart: (aoe: IAoeCCEvent, existingTargetPart: string) => string;
   ownerHardCcTagAt: (timeSeconds: number) => string;

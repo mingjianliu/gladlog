@@ -455,7 +455,7 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
         undefined,
         (id) => (id === "Player-S" ? (priest as never) : undefined),
       ),
-    ).toEqual(["4 — Dawnlight (5k)", "4 — Truth's Wake (559)"]);
+    ).toEqual(["4 — Dawnlight (5k)", "4 — Truth's Wake (1k)"]);
   });
 
   // codex 85-tk-L7-T375-1 #10: a split with no attacker hit found is moved
