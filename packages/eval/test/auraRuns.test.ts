@@ -18,6 +18,20 @@ const row = (event: LogEvent, s: number, src = "w") => ({
 });
 
 describe("cleanAuraRuns", () => {
+  it("a run carries its opening and closing rows' log lines (codex 85-tk-L9-T338-1d #1)", () => {
+    const at = (event: LogEvent, s: number, lineIndex: number) => {
+      const r = row(event, s);
+      return { ...r, logLine: { ...r.logLine, lineIndex } };
+    };
+    expect(
+      cleanAuraRuns([
+        at(LogEvent.SPELL_AURA_APPLIED, 0, 12),
+        at(LogEvent.SPELL_AURA_REMOVED, 20, 2263),
+      ]),
+    ).toEqual([
+      { srcUnitId: "w", fromMs: 0, toMs: 20_000, fromLine: 12, toLine: 2263 },
+    ]);
+  });
   it("a 1 ms re-broadcast is one run", () => {
     expect(
       cleanAuraRuns([

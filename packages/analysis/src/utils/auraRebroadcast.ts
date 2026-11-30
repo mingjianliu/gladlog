@@ -13,6 +13,11 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
  * them for its existing importers.
  */
 
+/** The 50 ms SPELL_DISPEL ↔ SPELL_AURA_REMOVED pairing tolerance, shared by
+ * every removal matcher (`dispelAnalysis.ts` B11, `auraEndFromLog`, the
+ * stack walk in `buffDuration.ts`). */
+export const ALLY_DISPEL_MATCH_TOLERANCE_S = 0.05;
+
 /**
  * How far apart the REMOVED and the APPLIED of one re-broadcast can sit, in
  * the parsed (whole-millisecond) timestamps. The log writes four decimals, so

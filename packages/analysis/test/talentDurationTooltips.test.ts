@@ -576,6 +576,306 @@ describe("pipeline T309 — Combustion under Fired Up and Savor the Moment", () 
   });
 });
 
+describe("pipeline T338 — Breath of Sindragosa grows 0.8 s per Killing Machine / Rime stack spent", () => {
+  // Breath of Sindragosa 1249658: Frost spec node 76093, entry 96222
+  const BOS = { id1: 76093, id2: 96222, count: 1 };
+  const row = (ev: LogEvent, id: string, sec: number, amount?: number) => ({
+    ...makeAuraEvent(ev, id, T0 + sec * 1000, "dk", "dk", "BUFF"),
+    ...(amount !== undefined ? { amount } : {}),
+  });
+  const dk = (talents: unknown[], auraEvents: unknown[], spec = "251") =>
+    ({
+      id: "dk",
+      spec,
+      info: { talents, pvpTalents: [] },
+      spellCastEvents: [],
+      auraEvents,
+    }) as never;
+  const BREATH = row(LogEvent.SPELL_AURA_APPLIED, "1249658", 0);
+  it("90c57b63 02:46:27: an Obliterate spends both Killing Machine stacks at once — each one adds 0.8 s, a Rime as well", () => {
+    const u = dk(
+      [BOS],
+      [
+        // a stack held from before Breath went up, spent inside it
+        row(LogEvent.SPELL_AURA_APPLIED, "51124", -2),
+        BREATH,
+        row(LogEvent.SPELL_AURA_REMOVED, "51124", 0.92),
+        row(LogEvent.SPELL_AURA_APPLIED, "51124", 3.07),
+        row(LogEvent.SPELL_AURA_APPLIED_DOSE, "51124", 3.6, 2),
+        // one REMOVED after a dose of 2: two stacks spent
+        row(LogEvent.SPELL_AURA_REMOVED, "51124", 4.2),
+        row(LogEvent.SPELL_AURA_APPLIED, "59052", 3.07),
+        row(LogEvent.SPELL_AURA_REMOVED, "59052", 6.7),
+        // a refresh at the cap spends nothing
+        row(LogEvent.SPELL_AURA_APPLIED, "51124", 7),
+        row(LogEvent.SPELL_AURA_REFRESH, "51124", 7.5),
+      ],
+    );
+    expect(buffFullDurationForCaster("1249658", u, T0)).toBe(11.2);
+  });
+  it("a dose dropped spends one stack; a spend inside the grown window counts, one past it nothing", () => {
+    const rows = (lastAt: number) => [
+      BREATH,
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", 1),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, "51124", 2, 2),
+      row(LogEvent.SPELL_AURA_REMOVED_DOSE, "51124", 7.9, 1),
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", lastAt),
+    ];
+    // 7.9 s grows it to 8.8 s: a spend at 8.5 s is inside
+    expect(buffFullDurationForCaster("1249658", dk([BOS], rows(8.5)), T0)).toBe(
+      9.6,
+    );
+    expect(buffFullDurationForCaster("1249658", dk([BOS], rows(9.2)), T0)).toBe(
+      8.8,
+    );
+  });
+  it("a spend before Breath's APPLIED or after its REMOVED, another spec, no application time: 8 s", () => {
+    const rows = [
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", -3),
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", -1),
+      BREATH,
+      row(LogEvent.SPELL_AURA_REMOVED, "1249658", 8),
+      row(LogEvent.SPELL_AURA_APPLIED, "59052", 6),
+      row(LogEvent.SPELL_AURA_REMOVED, "59052", 8.5),
+    ];
+    expect(buffFullDurationForCaster("1249658", dk([BOS], rows), T0)).toBe(8);
+    const spent = [BREATH, row(LogEvent.SPELL_AURA_REMOVED, "59052", 2)];
+    expect(
+      buffFullDurationForCaster("1249658", dk([BOS], spent, "252"), T0),
+    ).toBe(8);
+    expect(buffFullDurationForCaster("1249658", dk([BOS], spent))).toBe(8);
+    expect(buffFullDurationForCaster("1249658", dk([BOS], spent), T0)).toBe(
+      8.8,
+    );
+  });
+  it("0a6f0b0c: a Rime that runs out inside Breath (REMOVED 15 s after its APPLIED, no Howling Blast) is not consumed", () => {
+    const rows = (rimeEnd: number) => [
+      row(LogEvent.SPELL_AURA_APPLIED, "59052", -8.115),
+      BREATH,
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", 1.313),
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", 1.456),
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", 2.445),
+      row(LogEvent.SPELL_AURA_REMOVED, "59052", rimeEnd),
+    ];
+    // two Killing Machines spent, the Rime ran out: 9.6 s (observed 9.609)
+    expect(
+      buffFullDurationForCaster("1249658", dk([BOS], rows(6.899)), T0),
+    ).toBe(9.6);
+    // the same Rime consumed half a second before its end counts
+    expect(buffFullDurationForCaster("1249658", dk([BOS], rows(6.4)), T0)).toBe(
+      10.4,
+    );
+  });
+});
+
+describe("pipeline T338 — review 85-tk-L9-T338-1", () => {
+  const BOS = { id1: 76093, id2: 96222, count: 1 };
+  const row = (ev: LogEvent, id: string, sec: number, amount?: number) => ({
+    ...makeAuraEvent(ev, id, T0 + sec * 1000, "dk", "dk", "BUFF"),
+    ...(amount !== undefined ? { amount } : {}),
+  });
+  const dk = (
+    auraEvents: unknown[],
+    actionIn: unknown[] = [],
+    spellCastEvents: unknown[] = [],
+  ) =>
+    ({
+      id: "dk",
+      spec: "251",
+      info: { talents: [BOS], pvpTalents: [] },
+      spellCastEvents,
+      auraEvents,
+      actionIn,
+    }) as never;
+  const BREATH = row(LogEvent.SPELL_AURA_APPLIED, "1249658", 0);
+  it("#1: a Rime purged off the Death Knight is not consumed", () => {
+    const rows = [
+      BREATH,
+      row(LogEvent.SPELL_AURA_APPLIED, "59052", 1),
+      row(LogEvent.SPELL_AURA_REMOVED, "59052", 3),
+    ];
+    const purge = {
+      logLine: { event: LogEvent.SPELL_DISPEL, timestamp: T0 + 3000 },
+      srcUnitId: "shaman",
+      destUnitId: "dk",
+      spellId: "370",
+      extraSpellId: "59052",
+    };
+    expect(buffFullDurationForCaster("1249658", dk(rows, [purge]), T0)).toBe(8);
+    expect(buffFullDurationForCaster("1249658", dk(rows), T0)).toBe(8.8);
+  });
+  it("#3: the run-out clock starts at the current application, not a re-listing or the last one's REMOVED", () => {
+    // re-listed while up at +2 s, runs out 15 s after its APPLIED
+    const relisted = [
+      row(LogEvent.SPELL_AURA_APPLIED, "59052", -10),
+      BREATH,
+      row(LogEvent.SPELL_AURA_APPLIED, "59052", 2),
+      row(LogEvent.SPELL_AURA_REMOVED, "59052", 5),
+    ];
+    expect(buffFullDurationForCaster("1249658", dk(relisted), T0)).toBe(8);
+    // the last Rime closed at -25 s, this one's APPLIED lost: consumed
+    const lostApplied = [
+      row(LogEvent.SPELL_AURA_APPLIED, "59052", -40),
+      row(LogEvent.SPELL_AURA_REMOVED, "59052", -25),
+      BREATH,
+      row(LogEvent.SPELL_AURA_REMOVED, "59052", 3),
+    ];
+    expect(buffFullDurationForCaster("1249658", dk(lostApplied), T0)).toBe(8.8);
+  });
+  it("#4 003da7ee: an Obliterate's REMOVED and a fresh Killing Machine's APPLIED in one millisecond spend both stacks; with no press before them it is a re-broadcast", () => {
+    const rows = [
+      BREATH,
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", 0.5),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, "51124", 0.916, 2),
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", 2.265),
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", 2.265),
+    ];
+    const obliterate = {
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: T0 + 2160,
+      },
+      srcUnitId: "dk",
+      spellId: "49020",
+    };
+    expect(
+      buffFullDurationForCaster("1249658", dk(rows, [], [obliterate]), T0),
+    ).toBe(9.6);
+    expect(buffFullDurationForCaster("1249658", dk(rows), T0)).toBe(8);
+  });
+  it("#5: a numbered REMOVED_DOSE with no count before it still spends a stack", () => {
+    const rows = [BREATH, row(LogEvent.SPELL_AURA_REMOVED_DOSE, "51124", 2, 1)];
+    expect(buffFullDurationForCaster("1249658", dk(rows), T0)).toBe(8.8);
+  });
+  const cast = (spellId: string, sec: number) => ({
+    logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: T0 + sec * 1000 },
+    srcUnitId: "dk",
+    spellId,
+  });
+  it("1b #1 90c57b63: a Killing Machine an Obliterate spends 9.916 s after its APPLIED is spent, not run out", () => {
+    const rows = [
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", -7),
+      BREATH,
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", 2.916),
+    ];
+    expect(
+      buffFullDurationForCaster(
+        "1249658",
+        dk(rows, [], [cast("49020", 2.871)]),
+        T0,
+      ),
+    ).toBe(8.8);
+    // no press before it: it ran out
+    expect(buffFullDurationForCaster("1249658", dk(rows), T0)).toBe(8);
+  });
+  it("1b #3: a press that does not consume Killing Machine leaves a same-ms pair a re-broadcast", () => {
+    const rows = [
+      BREATH,
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", 0.5),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, "51124", 0.916, 2),
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", 2.265),
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", 2.265),
+    ];
+    // Mind Freeze 47528
+    expect(
+      buffFullDurationForCaster(
+        "1249658",
+        dk(rows, [], [cast("47528", 2.16)]),
+        T0,
+      ),
+    ).toBe(8);
+  });
+  it("1c #1 003da7ee: a Killing Machine the Death Knight's death clears is not spent", () => {
+    // Obliterate spends two stacks at +3 s, a fresh one comes up, and the
+    // death strips it with Breath's own REMOVED at +4.5 s
+    const rows = [
+      BREATH,
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", 0.5),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, "51124", 0.916, 2),
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", 3.05),
+      row(LogEvent.SPELL_AURA_APPLIED, "51124", 4),
+      row(LogEvent.SPELL_AURA_REMOVED, "51124", 4.5),
+      row(LogEvent.SPELL_AURA_REMOVED, "1249658", 4.5),
+    ];
+    const unit = (deathRecords: unknown[]) =>
+      ({
+        ...(dk(rows, [], [cast("49020", 3)]) as object),
+        deathRecords,
+      }) as never;
+    expect(
+      buffFullDurationForCaster(
+        "1249658",
+        unit([{ timestamp: T0 + 4500 }]),
+        T0,
+      ),
+    ).toBe(9.6);
+    // no death there: the REMOVED spends it
+    expect(buffFullDurationForCaster("1249658", unit([]), T0)).toBe(10.4);
+  });
+});
+
+describe("pipeline T338 — Arcane Surge under Savor the Moment", () => {
+  // Savor the Moment 449412: hero node 94650, entry 117253 (Arcane and Fire)
+  const SAVOR = { id1: 94650, id2: 117253, count: 1 };
+  const row = (ev: LogEvent, id: string, sec: number, amount?: number) => ({
+    ...makeAuraEvent(ev, id, T0 + sec * 1000, "mage", "mage", "BUFF"),
+    ...(amount !== undefined ? { amount } : {}),
+  });
+  const mage = (talents: unknown[], n: number, spec = "62") =>
+    ({
+      id: "mage",
+      spec,
+      info: { talents, pvpTalents: [] },
+      spellCastEvents: [],
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, "448604", -30),
+        ...[2, 3, 4]
+          .filter((k) => k <= n)
+          .map((k) =>
+            row(LogEvent.SPELL_AURA_APPLIED_DOSE, "448604", -30 + k, k),
+          ),
+        // b2219b52: the press removes the spheres in the aura's own ms
+        row(LogEvent.SPELL_AURA_APPLIED, "365362", 0),
+        row(LogEvent.SPELL_AURA_REMOVED, "448604", 0),
+      ],
+    }) as never;
+  it("15 s + 0.8 s per Spellfire Sphere held at the press, up to 2.4 s", () => {
+    expect(buffFullDurationForCaster("365362", mage([SAVOR], 1), T0)).toBe(
+      15.8,
+    );
+    expect(buffFullDurationForCaster("365362", mage([SAVOR], 2), T0)).toBe(
+      16.6,
+    );
+    expect(buffFullDurationForCaster("365362", mage([SAVOR], 3), T0)).toBe(
+      17.4,
+    );
+    expect(buffFullDurationForCaster("365362", mage([SAVOR], 4), T0)).toBe(
+      17.4,
+    );
+  });
+  it("a non-holder, a Fire mage, or no application time: 15 s", () => {
+    expect(buffFullDurationForCaster("365362", mage([], 3), T0)).toBe(15);
+    expect(
+      buffFullDurationForCaster("365362", mage([SAVOR], 3, "63"), T0),
+    ).toBe(15);
+    expect(buffFullDurationForCaster("365362", mage([SAVOR], 3))).toBe(15);
+  });
+  it("codex 85-tk-L9-T338-1 #6 / #9: the cast id reads the same press, and the range carries the cap", () => {
+    expect(buffFullDurationForCaster("365350", mage([SAVOR], 3), T0)).toBe(
+      17.4,
+    );
+    expect(buffFullDurationForCaster("365350", mage([], 3), T0)).toBe(15);
+    expect(buffDurationRangeForCaster("365362", mage([SAVOR], 3))).toEqual({
+      min: 15,
+      max: 17.4,
+    });
+    expect(buffDurationRangeForCaster("365362", mage([], 3))).toEqual({
+      min: 15,
+      max: 15,
+    });
+  });
+});
+
 describe("pipeline T309 — review 85-tk-L5-T309-1", () => {
   const FIRED_UP = { id1: 110423, id2: 137035, count: 1 };
   const SAVOR = { id1: 94650, id2: 117253, count: 1 };

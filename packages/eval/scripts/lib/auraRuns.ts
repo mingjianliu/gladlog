@@ -25,13 +25,17 @@ export interface IAuraRunRow {
   srcUnitId?: string;
   destUnitId?: string;
   timestamp: number;
-  logLine: { event: string; timestamp: number };
+  logLine: { event: string; timestamp: number; lineIndex?: number };
 }
 
 export interface ICleanAuraRun {
   srcUnitId: string;
   fromMs: number;
   toMs: number;
+  /** log lines of the opening and closing rows, where the parser kept them
+   * (ties in their milliseconds — codex 85-tk-L9-T338-1d #1) */
+  fromLine?: number;
+  toLine?: number;
 }
 
 const ENDS = new Set<string>([
@@ -61,7 +65,10 @@ export function cleanAuraRuns(
 ): ICleanAuraRun[] {
   const out: ICleanAuraRun[] = [];
   // insertion order = oldest open run first
-  const open = new Map<string, { t: number; anchor: number; clean: boolean }>();
+  const open = new Map<
+    string,
+    { t: number; line?: number; anchor: number; clean: boolean }
+  >();
   const notTheEnd = supersededAuraBreaks(rows);
   const read = opts.castsOf
     ? withReapplicationRefreshes(rows, opts.castsOf)
@@ -72,11 +79,12 @@ export function cleanAuraRuns(
     const ev = a.logLine.event;
     const t = a.logLine.timestamp;
     if (ev === LogEvent.SPELL_AURA_APPLIED) {
-      if (!open.has(src)) open.set(src, { t, anchor: t, clean: true });
+      const line = a.logLine.lineIndex;
+      if (!open.has(src)) open.set(src, { t, line, anchor: t, clean: true });
       // replaced in place, as the builder's `Map.set` does: the run keeps
       // its place in the oldest-open fallback (codex 85-tk-A-T18-2c #2)
       else if (opts.isNewApplication?.(a, open.get(src)!.anchor))
-        open.set(src, { t, anchor: t, clean: true });
+        open.set(src, { t, line, anchor: t, clean: true });
     } else if (
       ev === LogEvent.SPELL_AURA_REFRESH ||
       ev === LogEvent.SPELL_AURA_APPLIED_DOSE
@@ -96,7 +104,16 @@ export function cleanAuraRuns(
       if (key === undefined) continue;
       const o = open.get(key)!;
       open.delete(key);
-      if (o.clean) out.push({ srcUnitId: key, fromMs: o.t, toMs: t });
+      if (o.clean)
+        out.push({
+          srcUnitId: key,
+          fromMs: o.t,
+          toMs: t,
+          ...(o.line !== undefined ? { fromLine: o.line } : {}),
+          ...(a.logLine.lineIndex !== undefined
+            ? { toLine: a.logLine.lineIndex }
+            : {}),
+        });
     }
   }
   return out;

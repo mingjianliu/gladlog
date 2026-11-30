@@ -37,6 +37,7 @@ import {
   officialDurationS,
   supersededAuraBreaks,
 } from "./auraIntervals";
+import { ALLY_DISPEL_MATCH_TOLERANCE_S } from "./auraRebroadcast";
 import {
   buildCannotCastIntervals,
   cannotCastIntervalsForSpells,
@@ -3005,9 +3006,10 @@ export function wasRemovedByAllyDispel(
   );
 }
 
-/** The 50 ms SPELL_DISPEL ↔ SPELL_AURA_REMOVED pairing tolerance (see B11
- * above), shared by both removal matchers. */
-export const ALLY_DISPEL_MATCH_TOLERANCE_S = 0.05;
+// The 50 ms SPELL_DISPEL ↔ SPELL_AURA_REMOVED pairing tolerance (see B11
+// above) lives in the leaf `auraRebroadcast.ts` so `buffDuration.ts` reads it
+// without an import cycle; re-exported for the existing importers.
+export { ALLY_DISPEL_MATCH_TOLERANCE_S };
 
 /** A root's removal this close to one of its DR-tier lengths is it running
  * out (T118). */

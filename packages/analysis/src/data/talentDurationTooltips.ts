@@ -320,8 +320,32 @@ export interface ITooltipAuraGainDuration extends ITooltipPerEventBase {
   };
 }
 
+/** The event is the caster spending (a stack of) another aura of its own —
+ * each stack of a `spendAuras` aura it loses while the aura is up (a
+ * REMOVED loses every stack it held, a REMOVED_DOSE the stacks it drops).
+ * No cap. */
+export interface ITooltipAuraSpendDuration extends ITooltipPerEventBase {
+  event: "aura-spend";
+  /** spent aura id → the caster's own presses that consume it (a REMOVED
+   * right after one is spent, never run out or re-broadcast) */
+  spendAuras: Readonly<Record<string, readonly string[]>>;
+}
+
+/** No event inside the run: the application starts longer by
+ * `addSecondsPerEvent` per stack of `stackAuraId` the caster holds as it
+ * goes up (the press spends them), up to `capSeconds`. */
+export interface ITooltipStartStacksDuration extends ITooltipPerEventBase {
+  event: "start-stacks";
+  stackAuraId: string;
+  capSeconds: number;
+}
+
 export type ITooltipPerEventDuration =
-  ITooltipPerPressDuration | ITooltipPerCritDuration | ITooltipAuraGainDuration;
+  | ITooltipPerPressDuration
+  | ITooltipPerCritDuration
+  | ITooltipAuraGainDuration
+  | ITooltipAuraSpendDuration
+  | ITooltipStartStacksDuration;
 
 /** The event is a hit of one of the caster's other spells on the unit the
  * aura is on (`hitSpellIds`: the damage rows' ids) — a fully absorbed hit
@@ -604,8 +628,14 @@ export const TOOLTIP_PER_EVENT_DURATIONS: Readonly<
   // sphere, never long — the sphere count comes from numbered DOSE rows
   // only, and 19 of the 27 longer lives have a sphere-sized gap with no
   // numbered row before the cast (562fab04: 12.8 s read, 14.4 s logged =
-  // three spheres). Reading it off sphere REFRESH rows / Glorious
-  // Incandescence procs is pipeline T338.
+  // three spheres). Pipeline T338 tried two readings on raw rows (holders'
+  // pressed runs not cut short, the 605 files and the 1215-set together)
+  // and took neither: a sphere REFRESH with no DOSE row in its millisecond
+  // as one stack gained, 260 → 262 of 265 exact (562fab04 among the two),
+  // 0 read long — no mechanism named for it and two runs of evidence; an
+  // APPLIED while up as one stack gained, 260 → 248, 15 read long (it is
+  // the re-listing T309-1 #1 measured on Fired Up). Arcane Surge's start
+  // (the row below) carries the same open misses.
   "190319": {
     event: "aura-gain",
     talentSpellId: "1257348",
@@ -645,6 +675,80 @@ export const TOOLTIP_PER_EVENT_DURATIONS: Readonly<
     qualifyingSpellIds: new Set(["279302", "1265384"]),
     eventShareBySpellId: { "1265384": 0.5 },
   },
+  // Breath of Sindragosa 1249658 (pipeline T338): its own tooltip,
+  // "Consuming Killing Machine or Rime increases the duration by
+  // ${$s3/1000}.1 sec" — effect 2 a dummy, base 800 ms, no class mask and no
+  // label (scripted, so what counts is read off the logs, as for Dark
+  // Transformation). The talent is the press itself. An Obliterate spends
+  // every Killing Machine stack it finds (a REMOVED after a dose of 2, no
+  // REMOVED_DOSE between), and each stack spent adds 0.8 s: raw rows, every
+  // closed run, life against 8 s + 0.8 s per Killing Machine 51124 stack and
+  // Rime 59052 lost inside it — 72 of 78 at that, 7 of 78 at 0.8 s per
+  // removal row instead (the 605 files and the 1215-set together); 74 of 78
+  // once a stack that runs out is not counted (a Rime REMOVED 15 s after its
+  // APPLIED, no Howling Blast). buffDurationScan --per-app-rows, pressed
+  // runs, within 0.3 s, before → after: 605 files 4 → 71 of 71, 1215-set
+  // 1 → 16 of 16. Two of those (003da7ee) needed the spend walk to keep an
+  // Obliterate's REMOVED and a fresh Killing Machine's APPLIED in one
+  // millisecond as two applications, not a re-broadcast (read 1.6 s short
+  // without it; see `SPENT_AFTER_PRESS_MAX_MS`).
+  "1249658": {
+    event: "aura-spend",
+    talentSpellId: "1249658",
+    untalentedBaseSeconds: 8,
+    addSecondsPerEvent: 0.8,
+    specs: ["251"],
+    // Killing Machine: Obliterate 49020, Frostscythe 207230; Rime: Howling
+    // Blast 49184 (the nearest own press before 1027 of the 1106 Killing
+    // Machine and 359 of the 406 Rime REMOVED rows in the 78 files, within
+    // 300 ms; the rest mostly run out, with no press near)
+    spendAuras: { "51124": ["49020", "207230"], "59052": ["49184"] },
+  },
+  // Arcane Surge 365362 under Savor the Moment 449412 — the row Combustion
+  // carries as `startStacks`, on Arcane's spell (the tooltip's $?c1 branch):
+  // 0.8 s per Spellfire Sphere 448604 held at the press, up to 2.4 s; the
+  // press removes the spheres in the aura's own millisecond. Raw rows,
+  // holders' pressed runs not cut short, life against 15 s + that — 87 of 92
+  // (5 read one sphere where the log's life shows two or three, the start
+  // spheres Combustion's note leaves open). Non-holders run 15 s.
+  // buffDurationScan --per-app-rows, holders' pressed runs, within 0.3 s,
+  // before → after: 605 files 12 of 91 → 86 of 92, 1215-set 12 of 112 →
+  // 108 of 115 (the rest 0.8 s long, those start spheres); non-holders 87 of
+  // 88 both ways. The new runs are whole ones the 15 s split read as a run
+  // and a sub-second proc (1 + 3 such procs gone).
+  "365362": {
+    event: "start-stacks",
+    talentSpellId: "449412",
+    untalentedBaseSeconds: 15,
+    addSecondsPerEvent: 0.8,
+    specs: ["62"],
+    stackAuraId: "448604",
+    capSeconds: 2.4,
+  },
+  // …and on its cast 365350, the id the enemy cooldown reader asks with
+  // (codex 85-tk-L9-T338-1 #6: 15 s off the cast, 17.4 s off the aura, for
+  // one press)
+  "365350": {
+    event: "start-stacks",
+    talentSpellId: "449412",
+    untalentedBaseSeconds: 15,
+    addSecondsPerEvent: 0.8,
+    specs: ["62"],
+    stackAuraId: "448604",
+    capSeconds: 2.4,
+  },
+  // FLAG, not modelled (pipeline T338): Malevolence 442726 — Devil Fruit
+  // 1266805, 「Periodic damage dealt by Wither has a chance to grant
+  // Malevolence for $s1 sec」 (effect 0, bp 8): a proc landing on a running
+  // Malevolence adds 8 s, and the log writes nothing for it (no REFRESH, no
+  // second eruption 446285). buffDurationScan --per-app, pressed runs, the
+  // 605 files and the 1215-set together, within 0.3 s: 20 s 250 of 468, then
+  // 28 / 36 / 44 / 52 / 60 s 138 / 56 / 16 / 7 / 1; procs 8 s 387 of 439,
+  // 16 s 35. Every Wither
+  // warlock in both sets holds it. The number of procs inside a run is not
+  // in the log before its REMOVED: not priced. Recklessness under Enduring
+  // Rage (the 5 s multiples) is the same shape, noted on 1719 in
+  // `BUFF_DURATION_TALENT_MODIFIERS`.
   // Burn to Ash 446663: 「真理觉醒爆击时，其持续时间延长$s1秒」 (effect 0
   // dummy, bp 2) on Truth's Wake 403695, Wake of Ashes' DoT (DB2 9 s). GH
   // #183, 2026-11-03, raw ticks of 605-file subsets: non-holders 54 of 54

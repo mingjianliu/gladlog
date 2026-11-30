@@ -17,13 +17,16 @@ import {
 import {
   type IHiddenCastEffect,
   type ITooltipAuraGainDuration,
+  type ITooltipAuraSpendDuration,
   type ITooltipPerEventDuration,
   type ITooltipPerHitDuration,
+  type ITooltipStartStacksDuration,
   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
   TOOLTIP_PER_HIT_DURATIONS,
 } from "../data/talentDurationTooltips";
 import {
+  ALLY_DISPEL_MATCH_TOLERANCE_S,
   dropAuraRebroadcasts,
   withReapplicationRefreshes,
 } from "./auraRebroadcast";
@@ -561,7 +564,11 @@ function perEventExtensionSeconds(
   if (atMs === undefined) return 0;
   const p = perEventFor(spellId, caster);
   if (!p) return 0;
-  if (p.event === "aura-gain")
+  if (
+    p.event === "aura-gain" ||
+    p.event === "aura-spend" ||
+    p.event === "start-stacks"
+  )
     return auraGainExtensionSeconds(p, spellId, caster, baseSeconds, atMs);
   if (p.event === "own-crit")
     return onUnitId === undefined
@@ -1000,6 +1007,38 @@ const RUN_SECOND_CAST_AFTER_MS = 1000;
  * is down: its REMOVED was lost. */
 const STACK_AURA_LOST_END_SLACK_S = 1;
 
+/** A REMOVED logged at least its aura's own length less this after the row
+ * before it is the aura running out, not spent (T338: Rime REMOVED 15.004 /
+ * 15.014 s after its APPLIED, no Howling Blast — read as consumed, two Breath
+ * of Sindragosa runs of the 605 0.8 s too long; the replica fit is the same
+ * at 0.25, 0.5 and 1 s). */
+const STACK_AURA_RAN_OUT_SLACK_S = 0.25;
+
+/** A REMOVED of a spent aura this soon after its caster's own press of one
+ * that consumes it is that press spending it: a REMOVED → APPLIED pair there
+ * is a fresh proc, not a re-broadcast (codex 85-tk-L9-T338-1 #4, 1215-set
+ * 003da7ee: Obliterate, then Killing Machine REMOVED and APPLIED in one
+ * millisecond — two stacks spent read as none, two Breath of Sindragosa runs
+ * 1.6 s short), and a REMOVED in the aura's last moments is not its running
+ * out (codex 85-tk-L9-T338-1b #1, 90c57b63: Killing Machine REMOVED 9.916 s
+ * after its APPLIED, 45 ms after an Obliterate). Raw logs of the 78 Breath of
+ * Sindragosa files: 3 such Killing Machine / Rime pairs, at 51, 105 and 107
+ * ms after an Obliterate, none part of a re-broadcast batch; a Killing
+ * Machine consumed by an Obliterate is REMOVED up to 136 ms after it; 4
+ * REMOVED rows past the run-out cut have a consuming press 45–56 ms before.
+ * Only a consuming press counts (codex 85-tk-L9-T338-1b #3: a Mind Freeze
+ * before a re-broadcast is not a spend). */
+const SPENT_AFTER_PRESS_MAX_MS = 200;
+
+/** A REMOVED of a stack aura this close before its caster's own death (and
+ * no consuming press before it) is the death clearing it, not spent (codex
+ * 85-tk-L9-T338-1c #1, 003da7ee: a fresh Killing Machine stripped in the
+ * millisecond of Breath of Sindragosa's REMOVED and the UNIT_DIED read as a
+ * spend, 10.4 s for 9.6 s). Raw logs of the 78 Breath of Sindragosa files:
+ * 24 Killing Machine / Rime REMOVED rows with no consuming press have the
+ * Death Knight's UNIT_DIED 0–70 ms after them, the next one 291 ms. */
+const DEATH_STRIP_MAX_MS = 100;
+
 type IRunEdge = { ms: number; line?: number };
 /** `a` is logged before the edge: by time, then — in its millisecond — by
  * log line (a row with no line there is taken as inside) */
@@ -1022,15 +1061,41 @@ const loggedAfterEdge = (
       a.logLine.lineIndex !== undefined &&
       a.logLine.lineIndex > edge.line;
 
+/** When the caster pressed one of `spellIds` (its own SPELL_CAST_SUCCESS). */
+function spendPressMsOf(
+  caster: Partial<Pick<ICombatUnit, "id" | "spellCastEvents">>,
+  spellIds: readonly string[],
+): number[] {
+  if (spellIds.length === 0) return [];
+  return (caster.spellCastEvents ?? [])
+    .filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        spellIds.includes(c.spellId ?? "") &&
+        (c.srcUnitId === undefined || c.srcUnitId === caster.id),
+    )
+    .map((c) => c.logLine.timestamp);
+}
+
+/** A row at `ms` follows one of those presses within
+ * `SPENT_AFTER_PRESS_MAX_MS`. */
+const spentByPress = (pressMs: readonly number[], ms: number): boolean =>
+  pressMs.some((p) => p <= ms && ms - p <= SPENT_AFTER_PRESS_MAX_MS);
+
 /** The caster's own rows of `auraId`, in log order. */
 function ownAuraRowsOf(
-  caster: Partial<Pick<ICombatUnit, "id" | "auraEvents">>,
+  caster: Partial<Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">>,
   auraId: string,
+  /** a pair right after the caster's own press of one of these is that
+   * press spending the aura and a fresh one, not a re-broadcast
+   * (`SPENT_AFTER_PRESS_MAX_MS`) */
+  spendPressIds: readonly string[] = [],
 ): ICombatUnit["auraEvents"] {
   // …with the game's re-broadcasts taken out first (`dropAuraRebroadcasts`,
   // the one predicate every aura reader filters through — review
   // 80-PIPE-261 #3: a REMOVED → APPLIED pair of one millisecond read as the
   // aura lost and a stack gained)
+  const pressMs = spendPressMsOf(caster, spendPressIds);
   return dropAuraRebroadcasts(
     (caster.auraEvents ?? []).filter(
       (a) =>
@@ -1038,6 +1103,9 @@ function ownAuraRowsOf(
         a.srcUnitId === caster.id &&
         a.destUnitId === caster.id,
     ),
+    pressMs.length > 0
+      ? (removed) => spentByPress(pressMs, removed.logLine.timestamp)
+      : undefined,
   ).sort(
     (x, y) =>
       x.logLine.timestamp - y.logLine.timestamp ||
@@ -1055,13 +1123,30 @@ function ownAuraRowsOf(
  * it down, whatever the log closed.
  */
 function ownStackWalk(
-  caster: Partial<Pick<ICombatUnit, "id" | "auraEvents">>,
+  caster: Partial<
+    Pick<
+      ICombatUnit,
+      "id" | "auraEvents" | "actionIn" | "spellCastEvents" | "deathRecords"
+    >
+  >,
   auraId: string,
+  /** the spend walk: the presses that consume the aura (`ownAuraRowsOf`;
+   * a REMOVED right after one is spent, not run out) */
+  spendPressIds: readonly string[] = [],
 ): Array<{
   row: ICombatUnit["auraEvents"][number];
   stacks: number;
   /** stacks this row shows gained over the count before it; 0 = none */
   gained: number;
+  /** stacks this row shows lost: a REMOVED every stack held (one at the
+   * least), a numbered REMOVED_DOSE the drop to its count (one at the
+   * least); 0 = none, and for a REMOVED that is the aura running out (its
+   * own length after the row that last started its clock — an APPLIED that
+   * found it down, a REFRESH, a dose applied — `STACK_AURA_RAN_OUT_SLACK_S`)
+   * or taken off it (a SPELL_DISPEL / SPELL_STOLEN of it on the caster
+   * within `ALLY_DISPEL_MATCH_TOLERANCE_S`) or cleared by the caster's death
+   * (`DEATH_STRIP_MAX_MS`) */
+  spent: number;
   /** the row that set the count this one found (a counted DOSE, an APPLIED
    * / REFRESH that found it down, a REMOVED), if any — a re-listing sets
    * nothing */
@@ -1074,11 +1159,43 @@ function ownStackWalk(
   const lengthS = spellEffectData[auraId]?.durationSeconds;
   let stacks = 0;
   let lastMs = -Infinity;
+  // when the current application's clock last started; unknown after a
+  // REMOVED (codex 85-tk-L9-T338-1 #3: a re-listed APPLIED or a closed
+  // application's REMOVED is not when the next one went up)
+  let clockMs = -Infinity;
   let prevRow: ICombatUnit["auraEvents"][number] | undefined;
-  return ownAuraRowsOf(caster, auraId).map((row) => {
+  const takenMs = (caster.actionIn ?? [])
+    .filter(
+      (x) =>
+        ((x.logLine.event as LogEvent) === LogEvent.SPELL_DISPEL ||
+          (x.logLine.event as LogEvent) === LogEvent.SPELL_STOLEN) &&
+        x.extraSpellId === auraId,
+    )
+    .map((x) => x.logLine.timestamp);
+  const deathMs = (caster.deathRecords ?? []).map((d) => d.timestamp);
+  const pressMs = spendPressMsOf(caster, spendPressIds);
+  return ownAuraRowsOf(caster, auraId, spendPressIds).map((row) => {
     const prev = prevRow;
     const ev = row.logLine.event;
     const t = row.logLine.timestamp;
+    const ranOut =
+      ev === LogEvent.SPELL_AURA_REMOVED &&
+      lengthS !== undefined &&
+      lengthS > 0 &&
+      // nothing says when it went up: not known to run out
+      clockMs > -Infinity &&
+      t >= clockMs + (lengthS - STACK_AURA_RAN_OUT_SLACK_S) * 1000 &&
+      !spentByPress(pressMs, t);
+    // codex 85-tk-L9-T338-1 #1: a dispelled or stolen Rime is not consumed
+    const taken =
+      ev === LogEvent.SPELL_AURA_REMOVED &&
+      takenMs.some(
+        (ms) => Math.abs(ms - t) <= ALLY_DISPEL_MATCH_TOLERANCE_S * 1000,
+      );
+    const stripped =
+      ev === LogEvent.SPELL_AURA_REMOVED &&
+      !spentByPress(pressMs, t) &&
+      deathMs.some((d) => d >= t && d - t <= DEATH_STRIP_MAX_MS);
     if (
       lengthS !== undefined &&
       lengthS > 0 &&
@@ -1087,6 +1204,13 @@ function ownStackWalk(
       stacks = 0;
     lastMs = t;
     const before = stacks;
+    if (ev === LogEvent.SPELL_AURA_REMOVED) clockMs = -Infinity;
+    else if (
+      ev === LogEvent.SPELL_AURA_REFRESH ||
+      ev === LogEvent.SPELL_AURA_APPLIED_DOSE ||
+      (ev === LogEvent.SPELL_AURA_APPLIED && before === 0)
+    )
+      clockMs = t;
     if (ev === LogEvent.SPELL_AURA_REMOVED) stacks = 0;
     else if (
       ev === LogEvent.SPELL_AURA_APPLIED ||
@@ -1119,6 +1243,18 @@ function ownStackWalk(
             Math.max(1, stacks - before)
           : ev === LogEvent.SPELL_AURA_APPLIED
             ? Math.max(0, stacks - before)
+            : 0,
+      spent:
+        ev === LogEvent.SPELL_AURA_REMOVED
+          ? ranOut || taken || stripped
+            ? 0
+            : Math.max(1, before)
+          : ev === LogEvent.SPELL_AURA_REMOVED_DOSE &&
+              typeof row.amount === "number"
+            ? // a dose removed is a stack lost, whatever the count before
+              // it read (codex 85-tk-L9-T338-1 #5: stacks held from before
+              // the log's first row)
+              Math.max(1, before - stacks)
             : 0,
       prev,
     };
@@ -1158,12 +1294,21 @@ function ownStacksBefore(
  * (`startStacks`: Savor the Moment). Each half needs its own talent. Walked
  * on the run the log shows, in log order: a gain logged before its APPLIED
  * or after its REMOVED adds nothing (codex 85-tk-L5-T309-1 #4).
+ * T338: the same walk prices a spend (`ITooltipAuraSpendDuration` — Breath
+ * of Sindragosa: each Killing Machine / Rime stack lost inside it) and a
+ * start alone (`ITooltipStartStacksDuration` — Arcane Surge under Savor the
+ * Moment).
  */
 function auraGainExtensionSeconds(
-  p: ITooltipAuraGainDuration,
+  p:
+    | ITooltipAuraGainDuration
+    | ITooltipAuraSpendDuration
+    | ITooltipStartStacksDuration,
   spellId: string,
   caster: Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> &
-    Partial<Pick<ICombatUnit, "id" | "auraEvents">>,
+    Partial<
+      Pick<ICombatUnit, "id" | "auraEvents" | "actionIn" | "deathRecords">
+    >,
   baseSeconds: number,
   atMs: number,
 ): number {
@@ -1191,7 +1336,17 @@ function auraGainExtensionSeconds(
   if (ownCast !== undefined) from = { ms: ownCast };
   const nextCastMs = laterCasts.find((t) => t > from.ms);
   if (nextCastMs !== undefined) to = undefined;
-  const st = p.startStacks;
+  const st =
+    p.event === "start-stacks"
+      ? {
+          talentSpellId: p.talentSpellId,
+          stackAuraId: p.stackAuraId,
+          secondsPerStack: p.addSecondsPerEvent,
+          capSeconds: p.capSeconds,
+        }
+      : p.event === "aura-gain"
+        ? p.startStacks
+        : undefined;
   const start =
     st && talentModifierOwnershipOf(caster, st.talentSpellId) === "yes"
       ? Math.min(
@@ -1203,11 +1358,28 @@ function auraGainExtensionSeconds(
           ) / 10,
         )
       : 0;
-  if (talentModifierOwnershipOf(caster, p.talentSpellId) !== "yes")
+  if (
+    p.event === "start-stacks" ||
+    talentModifierOwnershipOf(caster, p.talentSpellId) !== "yes"
+  )
     return start;
+  const spend = p.event === "aura-spend";
+  // every aura the row reads, merged into one walk in log order
+  const steps = (
+    spend
+      ? Object.entries(p.spendAuras)
+      : [[p.gainAuraId, [] as readonly string[]] as const]
+  )
+    .flatMap(([id, presses]) => ownStackWalk(caster, id, presses))
+    .sort(
+      (x, y) =>
+        x.row.logLine.timestamp - y.row.logLine.timestamp ||
+        (x.row.logLine.lineIndex ?? 0) - (y.row.logLine.lineIndex ?? 0),
+    );
   let ext = 0;
-  for (const w of ownStackWalk(caster, p.gainAuraId)) {
-    if (w.gained === 0 || loggedBeforeEdge(w.row, from)) continue;
+  for (const w of steps) {
+    const counted = spend ? w.spent : w.gained;
+    if (counted === 0 || loggedBeforeEdge(w.row, from)) continue;
     if (to && loggedAfterEdge(w.row, to)) break;
     if (nextCastMs !== undefined && w.row.logLine.timestamp >= nextCastMs)
       break;
@@ -1223,13 +1395,17 @@ function auraGainExtensionSeconds(
     // (the log drops the rows between: codex 85-tk-L5-T309-1c, f966f2d1
     // 2 → 4, dac75479 1 → 3) — when the count before it was read inside
     // this run too; from an older reading only this row's own gain is sure
-    const n =
-      w.gained > 1 && (!w.prev || loggedBeforeEdge(w.prev, from))
+    // (a spend counts every stack it took: held from before the run or
+    // not, they were spent inside it)
+    const n = spend
+      ? w.spent
+      : w.gained > 1 && (!w.prev || loggedBeforeEdge(w.prev, from))
         ? 1
         : w.gained;
     ext += n * p.addSecondsPerEvent;
   }
-  return start + ext;
+  // 0.8 s steps: whole milliseconds, not float residue
+  return Math.round((start + ext) * 1000) / 1000;
 }
 
 /**
@@ -1661,7 +1837,9 @@ export function buffDurationRangeForCaster(
   const p = caster ? perEventFor(spellId, caster) : undefined;
   // a per-crit talent, or a per-press / per-hit one with no cap, has no
   // upper end to print and no application here: the base. A capped per-hit
-  // one runs up to its cap (codex 85-tk-L8-T344-1 #5: Melt Armor 12–24 s)
+  // one runs up to its cap (codex 85-tk-L8-T344-1 #5: Melt Armor 12–24 s),
+  // and a start-stacks row its cap (codex 85-tk-L9-T338-1 #9: Arcane Surge
+  // read 15–15 s for a Savor holder)
   return {
     min,
     max:
@@ -1669,6 +1847,8 @@ export function buffDurationRangeForCaster(
         ? min + (p.capSeconds ?? 0)
         : p?.event === "hit-on-target" && p.maxExtraSeconds !== undefined
           ? min + p.maxExtraSeconds
-          : min,
+          : p?.event === "start-stacks"
+            ? Math.round((min + p.capSeconds) * 1000) / 1000
+            : min,
   };
 }

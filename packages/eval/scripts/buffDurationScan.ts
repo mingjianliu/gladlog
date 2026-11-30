@@ -30,7 +30,10 @@
  *     [--per-app <aura>,…]   # 逐次施加:观测寿命 vs 带施加时刻的谓词,见 per-app 注释
  */
 import { ensureAnalysisData, specToString } from "@gladlog/analysis";
-import { sourcePressedAuraNear } from "@gladlog/analysis/src/data/castEffectAuras";
+import {
+  isCastOrEffect,
+  sourcePressedAuraNear,
+} from "@gladlog/analysis/src/data/castEffectAuras";
 import { classSetPiecesOf } from "@gladlog/analysis/src/data/classSetBonuses";
 import {
   BUFF_DURATION_TALENT_MODIFIERS,
@@ -44,7 +47,7 @@ import { castParamAt } from "@gladlog/analysis/src/utils/castParam";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
+import { readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
 import { gunzipSync } from "zlib";
 
@@ -65,6 +68,8 @@ function parseArgs() {
     doseUnclean: false,
     detail: "",
     perApp: "",
+    perAppRows: "",
+    perAppTalents: "",
   };
   for (let i = 0; i < a.length; i++) {
     if (a[i] === "--manifest") out.manifest = a[++i] ?? "";
@@ -75,6 +80,8 @@ function parseArgs() {
     else if (a[i] === "--dose-unclean") out.doseUnclean = true;
     else if (a[i] === "--detail") out.detail = a[++i] ?? "";
     else if (a[i] === "--per-app") out.perApp = a[++i] ?? "";
+    else if (a[i] === "--per-app-rows") out.perAppRows = a[++i] ?? "";
+    else if (a[i] === "--per-app-talents") out.perAppTalents = a[++i] ?? "";
   }
   if (!out.manifest || !Number.isFinite(out.every) || out.every < 1) {
     console.error(
@@ -190,6 +197,120 @@ function perAppBump(aura: string, k: string) {
   perAppCounts.set(aura, m);
 }
 
+/**
+ * `--per-app-rows <file>` (pipeline T338): one JSON line per `--per-app`
+ * run — what the caster did inside it — for finding the event a longer life
+ * follows: its own successful casts by spell id, the rows of its own auras
+ * by event and spell id (a consumed proc buff is a REMOVED / REMOVED_DOSE),
+ * and the ranks of `--per-app-talents`. A study aid, not a verdict.
+ * Presses, rows and `on` are the unit the aura names as its source (a pet's
+ * cast is on the pet); spec, gear and talents its owner's (`src`).
+ */
+const perAppRowLines: string[] = [];
+const perAppTalentIds = args.perAppTalents.split(",").filter(Boolean);
+let perAppFile = "";
+function perAppRow(
+  spellId: string,
+  unit: ReturnType<typeof toLegacyMatch>["units"][string],
+  src: ReturnType<typeof toLegacyMatch>["units"][string],
+  actor: ReturnType<typeof toLegacyMatch>["units"][string],
+  legacy: ReturnType<typeof toLegacyMatch>,
+  fromMs: number,
+  toMs: number,
+  obs: number,
+  atApp: number,
+  edges: { fromLine?: number; toLine?: number },
+): void {
+  // a press may be logged just before the APPLIED it opens — that press
+  // alone (codex 85-tk-L9-T338-1c #3: Empower Rune Weapon 12 ms before
+  // Breath of Sindragosa read as in the run); an aura row before the APPLIED
+  // is not inside the run (codex 85-tk-L9-T338-1 #8)
+  // …in the opening millisecond too, by log line (codex 85-tk-L9-T338-1e:
+  // an Avenging Wrath logged just before Truth's Wake's APPLIED rows)
+  const castInside = (ms: number, id: string, line?: number) => {
+    const beforeOpen =
+      ms < fromMs ||
+      (ms === fromMs &&
+        edges.fromLine !== undefined &&
+        line !== undefined &&
+        line < edges.fromLine);
+    const afterClose =
+      ms > toMs ||
+      (ms === toMs &&
+        edges.toLine !== undefined &&
+        line !== undefined &&
+        line > edges.toLine);
+    return (
+      !afterClose &&
+      (!beforeOpen || (ms >= fromMs - 50 && isCastOrEffect(id, spellId)))
+    );
+  };
+  // in the edges' own milliseconds, by log line (an Arcane Soul APPLIED
+  // logged after Arcane Surge's REMOVED in its millisecond is not in the
+  // run — codex 85-tk-L9-T338-1d #1); with no line there, taken as inside
+  const inside = (ms: number, line?: number) =>
+    ms >= fromMs &&
+    ms <= toMs &&
+    !(
+      ms === fromMs &&
+      edges.fromLine !== undefined &&
+      line !== undefined &&
+      line < edges.fromLine
+    ) &&
+    !(
+      ms === toMs &&
+      edges.toLine !== undefined &&
+      line !== undefined &&
+      line > edges.toLine
+    );
+  const casts: Record<string, number> = {};
+  for (const c of actor.spellCastEvents ?? []) {
+    if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
+    if (
+      !c.spellId ||
+      !castInside(c.logLine.timestamp, c.spellId, c.logLine.lineIndex)
+    )
+      continue;
+    casts[c.spellId] = (casts[c.spellId] ?? 0) + 1;
+  }
+  const auras: Record<string, number> = {};
+  const startStacks: Record<string, number> = {};
+  for (const a of actor.auraEvents ?? []) {
+    if (a.destUnitId !== actor.id || a.srcUnitId !== actor.id || !a.spellId)
+      continue;
+    const ms = a.logLine.timestamp;
+    const k = `${a.logLine.event.replace("SPELL_AURA_", "")}:${a.spellId}`;
+    if (inside(ms, a.logLine.lineIndex)) auras[k] = (auras[k] ?? 0) + 1;
+    // rows in the 100 ms around the application, apart
+    if (Math.abs(ms - fromMs) <= 100)
+      startStacks[k] = (startStacks[k] ?? 0) + 1;
+  }
+  perAppRowLines.push(
+    JSON.stringify({
+      aura: spellId,
+      file: perAppFile,
+      start: legacy.startTime,
+      spec: specToString(src.spec),
+      on: unit.id === actor.id ? "self" : "other",
+      fromS: +((fromMs - legacy.startTime) / 1000).toFixed(3),
+      obs: +obs.toFixed(3),
+      atApp,
+      pressed: sourcePressedAuraNear(
+        actor.spellCastEvents ?? [],
+        spellId,
+        fromMs,
+      ),
+      pieces: Math.max(0, ...Object.values(classSetPiecesOf(src))),
+      talents: Object.fromEntries(
+        perAppTalentIds.map((id) => [id, talentRankOf(src, id)]),
+      ),
+      casts,
+      auras,
+      atStart: startStacks,
+    }),
+  );
+}
+
 /** One unit's per-app lifetimes: `cleanAuraRuns` (rebroadcasts dropped,
  * continuous runs per source — the product's reading; codex B25 #3). */
 function perAppRuns(
@@ -242,6 +363,19 @@ function perAppRuns(
       );
       const obs = (t - o.t) / 1000;
       const diff = obs - atApp;
+      if (args.perAppRows)
+        perAppRow(
+          spellId,
+          unit,
+          src,
+          legacy.units[srcId] ?? src,
+          legacy,
+          o.t,
+          t,
+          obs,
+          atApp,
+          r,
+        );
       // Game-Behaviour rule 6: an application its source did not press
       // carries the trigger's length, not the press's (Fury's proc Avatars,
       // 3–4 s, read "shorter" against the 20 s press model — GH #218). The
@@ -299,6 +433,7 @@ const files = readFileSync(args.manifest, "utf8")
 let rounds = 0;
 for (const f of files) {
   const p = f.startsWith("/") ? f : resolve(args.archiveDir, f);
+  perAppFile = p.split("/").pop() ?? p;
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
@@ -638,4 +773,10 @@ if (args.gap) {
   console.log(
     `\nGAP 结论: ${rowsOut.length} 个光环待定夺,其中 ${qualifying} 个过提名门(掩码那一半需人工核 SpellClassOptions;补丁前还要数施放次数)`,
   );
+}
+
+if (args.perAppRows) {
+  // no run: an empty file, not one blank line (codex 85-tk-L9-T338-1 #10)
+  writeFileSync(args.perAppRows, perAppRowLines.map((l) => l + "\n").join(""));
+  console.log(`per-app rows: ${perAppRowLines.length} → ${args.perAppRows}`);
 }

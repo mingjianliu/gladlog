@@ -750,6 +750,16 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
             ]
           : [],
       ),
+      // the auras whose spending extends it and the presses that spend them,
+      // and the stack aura read at its start alone (pipeline T338: Breath of
+      // Sindragosa, Arcane Surge)
+      ...Object.values(TOOLTIP_PER_EVENT_DURATIONS).flatMap((p) =>
+        p.event === "aura-spend"
+          ? Object.entries(p.spendAuras).flat(2)
+          : p.event === "start-stacks"
+            ? [p.stackAuraId]
+            : [],
+      ),
       // the effect rows read as casts with no cast row, and what sends them
       // (T246 review: a renumbered effect id would rot unseen)
       ...Object.values(TOOLTIP_PER_EVENT_DURATIONS).flatMap((p) =>
