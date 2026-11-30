@@ -750,6 +750,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ),
     ],
   ),
+  // T344: the Melt Armor 441172 row's number (+12 s per further Deep Breath
+  // hit, 353759) is corpus-only, by user ruling 2026-11-29; its one-extension
+  // cap reads 441176's dummy basePoints 1, unproven.
   t(
     "TOOLTIP_PER_HIT_DURATIONS",
     "data/talentDurationTooltips.ts",

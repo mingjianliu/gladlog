@@ -1308,26 +1308,52 @@ function perHitExtensionSeconds(
   const startMs = fromKey[0];
   const next = from < 0 ? undefined : rows[from + 1];
   const toKey = next ? key(next) : undefined;
-  const hits = [
-    ...(caster.damageOut ?? []),
-    ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
-  ]
-    .filter(
-      (e) =>
-        p.hitSpellIds.has(e.spellId ?? "") &&
-        e.destUnitId === onUnitId &&
-        before(fromKey, key(e)) &&
-        (!toKey || before(key(e), toKey)),
-    )
-    .map((e) => e.logLine.timestamp)
-    .sort((a, b) => a - b);
+  const inRun = (e: {
+    spellId?: string | null;
+    destUnitId?: string;
+    logLine: { timestamp: number; lineIndex?: number };
+  }): boolean =>
+    p.hitSpellIds.has(e.spellId ?? "") &&
+    e.destUnitId === onUnitId &&
+    before(fromKey, key(e)) &&
+    (!toKey || before(key(e), toKey));
+  const hits = (
+    p.hitRows === "aura-applied"
+      ? // the trigger aura's own application rows on the unit (T344: Deep
+        // Breath's cinders 353759, one APPLIED per flight); the flight that
+        // applied this copy logs its row just before it, and one inside
+        // `PER_HIT_OPENER_MS` after the opening row is still that flight's
+        dropAuraRebroadcasts(onUnitAuras ?? [])
+          .filter(
+            (a) =>
+              (a.logLine.event === "SPELL_AURA_APPLIED" ||
+                a.logLine.event === "SPELL_AURA_REFRESH") &&
+              (caster.id === undefined || a.srcUnitId === caster.id) &&
+              inRun(a) &&
+              a.logLine.timestamp > startMs + PER_HIT_OPENER_MS,
+          )
+          .map((a) => a.logLine.timestamp)
+      : [
+          ...(caster.damageOut ?? []),
+          ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
+        ]
+          .filter(inRun)
+          .map((e) => e.logLine.timestamp)
+  ).sort((a, b) => a - b);
   let ext = 0;
   for (const t of hits) {
     if (t > startMs + (baseSeconds + ext) * 1000) break;
     ext += p.addSecondsPerEvent;
+    if (p.maxExtraSeconds !== undefined && ext >= p.maxExtraSeconds)
+      return p.maxExtraSeconds;
   }
   return ext;
 }
+
+/** a trigger-aura row this close after the opening row of the aura it
+ * extends is the same flight's (T344: Deep Breath's cinders are logged a
+ * few ms before Melt Armor, never a second flight inside 300 ms) */
+const PER_HIT_OPENER_MS = 300;
 
 /** the rows that open or close one length of an aura on a unit */
 const PER_HIT_RUN_EVENTS: ReadonlySet<string> = new Set([
@@ -1351,7 +1377,16 @@ export function buffDurationRangeForCaster(
   const min = buffFullDurationForCaster(spellId, caster);
   if (min === undefined) return undefined;
   const p = caster ? perEventFor(spellId, caster) : undefined;
-  // a per-crit talent, or a per-press one with no cap, has no upper end to
-  // print and no application here: the base
-  return { min, max: p?.event === "press" ? min + (p.capSeconds ?? 0) : min };
+  // a per-crit talent, or a per-press / per-hit one with no cap, has no
+  // upper end to print and no application here: the base. A capped per-hit
+  // one runs up to its cap (codex 85-tk-L8-T344-1 #5: Melt Armor 12–24 s)
+  return {
+    min,
+    max:
+      p?.event === "press"
+        ? min + (p.capSeconds ?? 0)
+        : p?.event === "hit-on-target" && p.maxExtraSeconds !== undefined
+          ? min + p.maxExtraSeconds
+          : min,
+  };
 }

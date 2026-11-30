@@ -326,11 +326,17 @@ export type ITooltipPerEventDuration =
 /** The event is a hit of one of the caster's other spells on the unit the
  * aura is on (`hitSpellIds`: the damage rows' ids) — a fully absorbed hit
  * counts, a miss does not. Like a per-crit talent it is priced only for one
- * application on one unit (`onUnitId`). No cap. Kept in its own table
+ * application on one unit (`onUnitId`). Kept in its own table
  * (`TOOLTIP_PER_HIT_DURATIONS`): one aura can carry a row per spec. */
 export interface ITooltipPerHitDuration extends ITooltipPerEventBase {
   event: "hit-on-target";
   hitSpellIds: ReadonlySet<string>;
+  /** `"aura-applied"`: a hit is an APPLIED / REFRESH row of a `hitSpellIds`
+   * aura the caster puts on the unit, not a damage row (Deep Breath 353759
+   * logs four ticks per flight and one APPLIED). Default: damage rows. */
+  hitRows?: "aura-applied";
+  /** the most seconds the hits add to one application; no cap when absent */
+  maxExtraSeconds?: number;
 }
 
 // Spiritwalker's Momentum 443425: 「使用带有施法时间的法术会使灵魂行者的恩赐和
@@ -673,4 +679,31 @@ export const TOOLTIP_PER_HIT_DURATIONS: Readonly<
     { ...HAUNTING_SHADOWS, untalentedBaseSeconds: 16 },
   ],
   "34914": [{ ...HAUNTING_SHADOWS, untalentedBaseSeconds: 21 }],
+  "441172": [
+    // Melt Armor 441176 (Scalecommander): 「The duration of this effect is
+    // extended when Deep Breath is cast multiple times」 — no amount in the
+    // sentence and none in DB2 (441176: effect 0 aura 4 dummy basePoints 1,
+    // effect 1 basePoints 20; no duration modifier covers 441172, whose
+    // DurationIndex 29 is 12 s / max 12 s). The number is the CORPUS'S, by
+    // user ruling (pipeline T344, 2026-11-29): +12 s for each further Deep
+    // Breath that hits the target (its cinders 353759 applied on that unit),
+    // at most one extension. The cap is a reading of the dummy's
+    // basePoints 1, unproven: no target in 605 / 12.1.5 takes a third hit.
+    // Per hit, not per cast: in 1215 e47305ab r0 two casts 6.2 s apart leave
+    // 24 s on the one enemy both flights crossed and 12 s on the three only
+    // the first flight did. Natural expiries (logged REMOVED within 1.5 s of 12 k),
+    // 605 | 12.1.5: one hit 12 s 286 | 425 (24 s 0 | 2); two hits 24 s
+    // 93 | 221, 12 s 1 | 7 (all eight removed early: a death, Cloak of
+    // Shadows, Ice Block, a Polymorph / Freezing Trap / Paralysis landing).
+    {
+      event: "hit-on-target",
+      talentSpellId: "441176",
+      untalentedBaseSeconds: 12,
+      addSecondsPerEvent: 12,
+      specs: ["1467"],
+      hitSpellIds: new Set(["353759"]),
+      hitRows: "aura-applied",
+      maxExtraSeconds: 12,
+    },
+  ],
 };

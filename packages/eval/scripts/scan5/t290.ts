@@ -34,6 +34,7 @@
  */
 import { CAST_PARAM_DURATIONS } from "@gladlog/analysis/src/data/castParamDurations";
 import { durationHoldsOnPlayersOnly } from "@gladlog/analysis/src/data/spellEffectData";
+import { TOOLTIP_PER_HIT_DURATIONS } from "@gladlog/analysis/src/data/talentDurationTooltips";
 import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import {
   buffFullDurationForCaster,
@@ -167,16 +168,9 @@ export const NOMINEES: readonly INominee[] = [
     perEventS: 0.5,
     events: ["Channel Demonfire"],
   },
-  {
-    // T332. Melt Armor 441176: "The duration of this effect is extended
-    // when Deep Breath is cast multiple times." No number in the sentence:
-    // the nominee adds the aura's own 12 s per later Deep Breath
-    key: "Melt Armor +12 s per later Deep Breath / Breath of Eons cast (441176)",
-    auras: ["441172"],
-    perEventS: 12,
-    casts: ["Deep Breath", "Breath of Eons"],
-    minAfterS: 2,
-  },
+  // T332's Melt Armor nominee (+12 s per later Deep Breath cast) is gone:
+  // T344 prices the user's ruling in the product (TOOLTIP_PER_HIT_DURATIONS
+  // 441172: +12 s per further Deep Breath hit on the target, one extension)
   {
     // T332. Dawnlight 431377: "your next $s1 Holy Power spending abilities
     // ... apply Dawnlight on your target". A hypothesis, not a sentence:
@@ -756,7 +750,10 @@ export function report(): string[] {
     return `${nameOf(id, id)} (${k})`;
   };
   for (const [id, r] of list) {
-    if (r.freshPast + r.restatedPast < 20) continue;
+    // a per-hit priced aura prints even when little is past: its row is
+    // the before / after of the extension (T344: Melt Armor 0 past)
+    if (r.freshPast + r.restatedPast < 20 && !TOOLTIP_PER_HIT_DURATIONS[id])
+      continue;
     lines.push(
       `  ${nameOf(id, id)} (${id}): fresh ${r.freshPast}/${r.fresh} past (${pct(r.freshPast, r.fresh)}), ${r.freshOnLength} ended on length, ${r.rounds} rounds; restated ${r.restatedPast}/${r.restated} past ×1.3 (${pct(r.restatedPast, r.restated)}), ${r.restatedPast2} past ×2; unpriced ${r.unpriced}`,
     );
