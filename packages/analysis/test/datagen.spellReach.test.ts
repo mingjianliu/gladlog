@@ -260,6 +260,33 @@ describe("passiveReachMods", () => {
     expect(buffGated).toBe(1);
   });
 
+  // Pipeline T381: a spec passive's percentage with base points 0 is a
+  // mastery (Mastery: Sniper Training 193468 on every Marksmanship shot) — its
+  // size scales with a stat the row does not hold. It is kept, marked
+  // unknownMagnitude; any other zero-valued row stays no modifier.
+  it("a spec passive's zero-valued percentage is a mastery of unknown size; other zero rows are dropped", () => {
+    const { rangeMods } = passiveReachMods({
+      rows: [
+        invRow("193468", 108, RANGE, 0, ["213691"]),
+        invRow("5", 108, RANGE, 0, ["2061"]), // a talent's zero row
+        invRow("6", AURA_FLAT, RANGE, 0, ["8936"]), // a spec's zero FLAT row
+        invRow("7", 108, RANGE, 0, ["19434"], "whileAura"), // not passive
+      ],
+      edges: [
+        specEdge("193468", [254]),
+        nodeEdge("5"),
+        specEdge("6", [105]),
+        specEdge("7", [254]),
+      ],
+    });
+    expect(rangeMods.get("213691")).toEqual([
+      { talent: "193468", unknownMagnitude: true, specIds: ["254"] },
+    ]);
+    expect(rangeMods.has("2061")).toBe(false);
+    expect(rangeMods.has("8936")).toBe(false);
+    expect(rangeMods.has("19434")).toBe(false);
+  });
+
   it("the same talent reaching a spell through both encodings counts once", () => {
     const { rangeMods } = passiveReachMods({
       rows: [

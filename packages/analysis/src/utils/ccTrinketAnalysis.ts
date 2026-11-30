@@ -170,6 +170,7 @@ import {
   RANGE_HITBOX_SLACK_YD,
   spellRadiusForCaster,
   spellRangeForCaster,
+  spellRangeIsFloor,
   spellReachForCaster,
 } from "./spellRange";
 import { summonKindWord } from "./summonKind";
@@ -2094,6 +2095,13 @@ export interface IInterruptInstance {
    * verdict only — `kickersInRange` / `maxKickRangeYd` stay "ready at cast
    * start", the definition the legend states. null when there was none. */
   maxKickRangeLateYd?: number | null;
+  /** The longest table range among the OTHER kickers — ready at cast start,
+   * or back before this kick landed — who stood past that range plus the
+   * hitbox slack while the range is only a floor for them
+   * (`spellRangeIsFloor`: a Marksmanship Hunter's Counter Shot, lengthened
+   * by mastery): whether they were out of reach is unknown, so the out-range
+   * verdict closes (pipeline T381). null when there was none. */
+  otherKickRangeFloor?: number | null;
   /** The SOURCE's own distance at cast start, whether or not its kick was
    * ready (F-K5a). null without a cast start or a position. */
   sourceDistYd?: number | null;
@@ -5245,6 +5253,7 @@ function analyzePlayerCCAndTrinketUncached(
     let maxKickRangeYd: number | null = null;
     let maxKickRangeSlackYd: number | null = null;
     let maxKickRangeLateYd: number | null = null;
+    let otherKickRangeFloor: number | null = null;
     let sourceDistYd: number | null = null;
     let sourceDistSampleGapS: number | null = null;
     let nearestKickerSampleGapS: number | null = null;
@@ -5534,6 +5543,12 @@ function analyzePlayerCCAndTrinketUncached(
           // kick is a 40 yd Spell Lock when the table has no row
           const range =
             spellRangeForCaster(kicker, kit.spellId) ?? (kickerIsPet ? 40 : 5);
+          if (
+            kicker.id !== action.srcUnitId &&
+            dist > range + RANGE_HITBOX_SLACK_YD &&
+            spellRangeIsFloor(kicker, kit.spellId)
+          )
+            otherKickRangeFloor = Math.max(otherKickRangeFloor ?? 0, range);
           if (late) {
             if (
               kicker.id !== action.srcUnitId &&
@@ -5644,6 +5659,7 @@ function analyzePlayerCCAndTrinketUncached(
       maxKickRangeYd,
       maxKickRangeSlackYd,
       maxKickRangeLateYd,
+      otherKickRangeFloor,
       sourceDistYd,
       sourceDistSampleGapS,
       nearestKickerSampleGapS,

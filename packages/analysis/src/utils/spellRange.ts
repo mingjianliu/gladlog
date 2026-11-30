@@ -42,6 +42,13 @@ interface RangeMod {
    * tree, so `talentModifierOwnershipOf` would say "no" to everyone
    * (GH #120). Same contract as `ICDModifier.specIds`. */
   specIds?: string[];
+  /** a mastery's percentage (Mastery: Sniper Training 193468 on every
+   * Marksmanship shot): the row holds no number — the share scales with the
+   * caster's mastery, which the log does not give. It adds nothing here
+   * ("unknown never lengthens"), and for a caster who owns it the table range
+   * is only a floor: the accusing readers abstain (`spellReachToAccuse`,
+   * `spellRangeIsFloor`). Pipeline T381. */
+  unknownMagnitude?: boolean;
 }
 interface ReachEntry {
   rangeYards: number;
@@ -89,11 +96,41 @@ function modified(
   let flat = 0;
   let pct = 0;
   for (const m of mods) {
-    if (!holds(caster, m)) continue;
+    if (m.unknownMagnitude || !holds(caster, m)) continue;
     flat += m.flat ?? 0;
     pct += m.pct ?? 0;
   }
   return (base + flat) * (1 + pct / 100);
+}
+
+/** Does a modifier of unknown size (`RangeMod.unknownMagnitude`) apply to this
+ * caster — owned, or of unknown ownership? */
+function floorOnly(caster: Caster, mods: RangeMod[] | undefined): boolean {
+  return (mods ?? []).some(
+    (m) =>
+      m.unknownMagnitude &&
+      (m.specIds
+        ? holds(caster, m)
+        : talentModifierOwnershipOf(caster, m.talent) !== "no"),
+  );
+}
+
+/**
+ * Is `spellRangeForCaster(caster, spellId)` only a floor for this caster —
+ * the spell is lengthened by a modifier whose size the log does not give
+ * (a mastery: Mastery: Sniper Training on every Marksmanship shot)? A reader
+ * may still say "inside the range" from the number; "outside it" — or "out of
+ * its reach", the permission and accusation side — it may not. Pipeline T381:
+ * on the range ground truth Marksmanship's Scatter Shot lands past 20 + 5 yd
+ * on 25.7 % (605) / 16.3 % (1215) of the casts at or past 17 yd, with the
+ * target sampled within 150 ms; Beast Mastery's 9.7 / 0.0 %.
+ */
+export function spellRangeIsFloor(
+  caster: Caster | null | undefined,
+  spellId: string,
+): boolean {
+  const e = SPELLS[spellId];
+  return !!caster && !!e && floorOnly(caster, e.rangeMods);
 }
 
 /**
@@ -113,6 +150,9 @@ export function spellReachToAccuse(
   for (const m of [...(e.rangeMods ?? []), ...(e.radiusMods ?? [])])
     if (!m.specIds && talentModifierOwnershipOf(caster, m.talent) === "unknown")
       return null;
+  // a modifier of unknown size the caster owns: the reach is only a floor
+  if (floorOnly(caster, [...(e.rangeMods ?? []), ...(e.radiusMods ?? [])]))
+    return null;
   const reach = spellReachForCaster(caster, spellId);
   return reach === null ? null : reach + RANGE_HITBOX_SLACK_YD;
 }
@@ -190,6 +230,8 @@ export function healerReachToAccuse(
     if (!e || !(e.rangeYards > 0)) continue;
     let flat = 0;
     let pct = 0;
+    // a modifier of unknown size this healer owns: no upper bound to accuse on
+    if (floorOnly(healer!, e.rangeMods)) return null;
     for (const m of e.rangeMods ?? []) {
       const owned = m.specIds
         ? holds(healer!, m)

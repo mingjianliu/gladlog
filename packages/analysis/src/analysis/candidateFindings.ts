@@ -197,6 +197,7 @@ import {
   isCasterCentredSpell,
   PLACEHOLDER_RANGE_YD,
   spellRangeForCaster,
+  spellRangeIsFloor,
   spellReachForCaster,
 } from "../utils/spellRange";
 import { getSpellSchoolName } from "../utils/spellSchools";
@@ -1810,6 +1811,7 @@ export function kickEatenEvents(
         | "maxKickRangeYd"
         | "maxKickRangeSlackYd"
         | "maxKickRangeLateYd"
+        | "otherKickRangeFloor"
         | "sourceDistYd"
         | "sourceKickReadyInS"
         | "sourceGapCloser"
@@ -1877,6 +1879,8 @@ export function kickEatenEvents(
      * verdict compares with the kick (`outRangeFact` condition 1) */
     yourCastRangeYd?: number;
     kickRangeYd: number;
+    /** the kick range is only a floor for the kicker (`kickEatenReach`) */
+    kickRangeFloor?: true;
   } | null,
   /** GH #113 (2026-09-25): both sides' pressure during the lockout
    * (`kickPressure.ts`). A kick with both sides calm and no burst of ours
@@ -2238,8 +2242,14 @@ function outRangeFact(
     channelS?: number | null;
     castWindowS?: number | null;
     sourceDistSampleGapS?: number | null;
+    otherKickRangeFloor?: number | null;
   },
-  r: { yourReachYd?: number; yourCastRangeYd?: number; kickRangeYd: number },
+  r: {
+    yourReachYd?: number;
+    yourCastRangeYd?: number;
+    kickRangeYd: number;
+    kickRangeFloor?: true;
+  },
   landedYd?: number,
 ): { outRangeable: string } {
   const no = (why: string) => ({ outRangeable: `no (${why})` });
@@ -2300,6 +2310,19 @@ function outRangeFact(
     return no(
       `kicker ${beyondYd.toFixed(1)} yd beyond ${landedYd !== undefined ? "where this kick landed from" : "kick range"} could walk in during the ${k.castWindowS.toFixed(1)}s cast at ${KICK_RUN_SPEED_YD_S} yd/s`,
     );
+  // 7 (pipeline T381): the source's kick range is only a floor (a
+  // Marksmanship Hunter's Counter Shot, lengthened by mastery) — "outside
+  // it" is unknown. Every closing reason above holds against a floor, so this
+  // goes last and only replaces the opening verdict; likewise another ready
+  // kicker whose range is a floor and who stood past it.
+  if (r.kickRangeFloor)
+    return no(
+      "the kick reaches farther than its table range by a share of the kicker's mastery — not in the log",
+    );
+  if (k.otherKickRangeFloor)
+    return no(
+      `another ready kicker's ${Math.round(k.otherKickRangeFloor)} yd kick reaches farther by a share of its mastery — not in the log`,
+    );
   return {
     outRangeable:
       "yes (kicker outside kick range; no gap-closer of theirs just used or ready)",
@@ -2327,25 +2350,31 @@ export function kickEatenReach(
   yourReachYd?: number;
   yourCastRangeYd?: number;
   kickRangeYd: number;
+  /** `kickRangeYd` is only a floor for this kicker (`spellRangeIsFloor`: a
+   * Marksmanship Hunter's Counter Shot, lengthened by mastery) */
+  kickRangeFloor?: true;
 } | null {
   if (!k.interruptedSpellId || !k.kickSpellId) return null;
   const real = (yd: number | null) =>
     yd !== null && yd < PLACEHOLDER_RANGE_YD ? yd : null;
   // the kick's CAST id — the event may carry the interrupt effect id,
   // whose range row is the 100 yd placeholder (Skull Bash 93985)
-  const kickRangeYd = real(
-    spellRangeForCaster(kicker, kickCastSpellId(k.kickSpellId)),
-  );
+  const kickId = kickCastSpellId(k.kickSpellId);
+  const kickRangeYd = real(spellRangeForCaster(kicker, kickId));
   const reachYd = spellReachForCaster(owner, k.interruptedSpellId);
   if (reachYd === null || kickRangeYd === null) return null;
+  const floor = spellRangeIsFloor(kicker, kickId)
+    ? { kickRangeFloor: true as const }
+    : {};
   // a caster-centred spell's "reach" is its radius, not a distance the
   // player could keep from the kicker (F-K6c)
-  if (isCasterCentredSpell(k.interruptedSpellId)) return { kickRangeYd };
+  if (isCasterCentredSpell(k.interruptedSpellId))
+    return { kickRangeYd, ...floor };
   const yourReachYd = real(reachYd);
   if (yourReachYd === null) return null;
   const yourCastRangeYd =
     real(spellRangeForCaster(owner, k.interruptedSpellId)) ?? undefined;
-  return { yourReachYd, yourCastRangeYd, kickRangeYd };
+  return { yourReachYd, yourCastRangeYd, kickRangeYd, ...floor };
 }
 
 /** `kickEatenEvents` with the product's own inputs: the owner's rejected

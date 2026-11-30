@@ -161,6 +161,11 @@ export type ReachMod = {
   flat?: number;
   pct?: number;
   specIds?: string[];
+  /** a spec passive's percentage whose row carries no number — a mastery:
+   * Mastery: Sniper Training 193468 lengthens every Marksmanship shot by a
+   * share of the caster's mastery, which the log does not give. The runtime
+   * adds nothing for it and the accusing readers abstain (pipeline T381). */
+  unknownMagnitude?: true;
 };
 
 export type ReachInventory = {
@@ -237,7 +242,20 @@ export function passiveReachMods(inventory: ReachInventory): {
         : r.misc0 === SPELLMOD_RADIUS
           ? radiusMods
           : null;
-    if (!table || r.basePoints === 0) continue;
+    if (!table) continue;
+    // A zero value is no modifier — except a spec passive's percentage that
+    // is passive: that is a mastery, scaled by a stat the row does not hold
+    // (Mastery: Sniper Training 193468, every Marksmanship shot). On the range
+    // ground truth (pipeline T381, d6be4e375, target sample <= 150 ms, casts
+    // at or past the model - 3 yd) Marksmanship's Scatter Shot lands past
+    // 20 + 5 yd on 25.7 % (605) / 16.3 % (1215) of them, Beast Mastery's 9.7 /
+    // 0.0 %, and 1215's Marksmanship Counter Shot 23.1 % past 40 + 5.
+    const mastery =
+      r.basePoints === 0 &&
+      r.activation === "passive" &&
+      pct &&
+      ownerOf.get(r.spellId)?.specIds !== undefined;
+    if (r.basePoints === 0 && !mastery) continue;
     if (r.activation !== "passive") {
       buffGated++;
       continue;
@@ -260,7 +278,11 @@ export function passiveReachMods(inventory: ReachInventory): {
     const owner = ownerOf.get(r.spellId) ?? { talent: r.spellId };
     const mod: ReachMod = {
       talent: owner.talent,
-      ...(flat ? { flat: value } : { pct: value }),
+      ...(mastery
+        ? { unknownMagnitude: true as const }
+        : flat
+          ? { flat: value }
+          : { pct: value }),
       ...(owner.specIds ? { specIds: owner.specIds } : {}),
     };
     for (const t of r.targets) {
@@ -269,7 +291,10 @@ export function passiveReachMods(inventory: ReachInventory): {
       if (
         !list.some(
           (m) =>
-            m.talent === mod.talent && m.flat === mod.flat && m.pct === mod.pct,
+            m.talent === mod.talent &&
+            m.flat === mod.flat &&
+            m.pct === mod.pct &&
+            m.unknownMagnitude === mod.unknownMagnitude,
         )
       )
         list.push(mod);

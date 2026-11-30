@@ -33,6 +33,7 @@ import {
   placingPressesOf,
   RANGE_HITBOX_SLACK_YD,
   spellRangeForCaster,
+  spellRangeIsFloor,
   spellReachForCaster,
   spellReachToAccuse,
 } from "../src/utils/spellRange";
@@ -126,6 +127,29 @@ describe("spellRangeForCaster", () => {
     expect(
       spellReachToAccuse(unit("1468", [], [ARCANE_REACH]), "361469"),
     ).toBeNull();
+  });
+
+  // Pipeline T381: Mastery: Sniper Training 193468 lengthens every
+  // Marksmanship shot by a share of mastery the log does not give (DB2:
+  // aura 108 on SpellMod range with base points 0, a Marksmanship spec
+  // spell). Range ground truth at d6be4e375, target sampled within 150 ms,
+  // casts at or past the model - 3 yd: Marksmanship's Scatter Shot past
+  // 20 + 5 yd on 25.7 % (605) / 16.3 % (1215), Beast Mastery's 9.7 / 0.0 %.
+  it("a mastery's range share adds nothing, makes the range a floor, and the accusation abstains", () => {
+    const mm = unit("254");
+    expect(spellRangeForCaster(mm, "213691")).toBe(20);
+    expect(spellRangeIsFloor(mm, "213691")).toBe(true);
+    expect(spellReachToAccuse(mm, "213691")).toBeNull();
+    expect(spellRangeIsFloor(unit("254"), "147362")).toBe(true); // Counter Shot
+    const bm = unit("253");
+    expect(spellRangeForCaster(bm, "213691")).toBe(20);
+    expect(spellRangeIsFloor(bm, "213691")).toBe(false);
+    expect(spellReachToAccuse(unit("253"), "213691")).toBe(
+      20 + RANGE_HITBOX_SLACK_YD,
+    );
+    // a spell no mastery touches
+    expect(spellRangeIsFloor(unit("254"), "2061")).toBe(false);
+    expect(spellRangeIsFloor(null, "213691")).toBe(false);
   });
 });
 
