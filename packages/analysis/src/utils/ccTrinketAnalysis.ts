@@ -137,9 +137,9 @@ import {
 import { commandReflectRows, petCommands } from "./petCommands";
 import {
   CC_MAX_PLAUSIBLE_RANGE_YARDS,
-  RUN_SPEED_YD_S,
   INTERP_MAX_GAP_MS,
   LOS_SWEEP_GAP_MS,
+  RUN_SPEED_YD_S,
 } from "./positionSampling";
 import { isNoPlayerPressRow } from "./pressRow";
 import {

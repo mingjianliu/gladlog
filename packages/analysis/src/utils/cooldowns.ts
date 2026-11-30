@@ -160,9 +160,9 @@ import { distanceBetween, getUnitPositionAtTime } from "./losAnalysis";
 import {
   auraOffensiveActiveAt,
   castRowActivationMs,
+  type IAuraOccurrenceResult,
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
-  type IAuraOccurrenceResult,
   ownedEffectLifeOfRow,
   ownedEffectLivesOf,
 } from "./offensiveAuraOccurrences";

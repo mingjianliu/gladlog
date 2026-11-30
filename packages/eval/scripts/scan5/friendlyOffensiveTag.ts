@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- legacy parse objects (units, auraEvents) */
+ 
 /**
  * scan5/friendlyOffensiveTag.ts — class 12 of the round-7 audit (fact7 F21,
  * D11 / D72 / D79): what `[friendly offensive CD active]` claims on an
@@ -38,10 +38,10 @@ import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffect
 import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   hasOffensiveSpellActive,
-  TAG_OFFENSIVE_READING,
   isEnemyCdWindowSpell,
   offensiveCdOfAura,
   offensiveSummonActiveAt,
+  TAG_OFFENSIVE_READING,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   ENEMY_DEF_NO_AURA_LOGGED,

@@ -24,7 +24,6 @@
  * The thresholds are hypotheses, not facts (skill: 用户给的数字是假设):
  * the probe reports sensitivity; the product keys on the constants here.
  */
-import { RUN_SPEED_YD_S } from "../../utils/positionSampling";
 import { hardcastHealSpell } from "../../data/kickPriorityHealSpells";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { MELEE_RANGE_YD, spellRangeYards } from "../../data/spellReach";
@@ -45,6 +44,7 @@ import {
   getUnitPositionAtTime,
 } from "../../utils/losAnalysis";
 import { computeOffensiveWindows } from "../../utils/offensiveWindows";
+import { RUN_SPEED_YD_S } from "../../utils/positionSampling";
 import { LOS_SWEEP_GAP_MS } from "../../utils/positionSampling";
 import { fmtTime, toRenderSecond } from "../../utils/renderGrid";
 import {

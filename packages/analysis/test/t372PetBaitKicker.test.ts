@@ -63,6 +63,7 @@ describe("T372: a baited kick is its line's when the same unit threw it", () => 
       makeSpellCastEvent("19647", at(29.609), "p1", "Me", "pet1", "Khuugrom"),
     ],
   });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const combat: any = {
     startTime: T0,
     endTime: at(120),
@@ -223,6 +224,7 @@ describe("T372: a baited kick is its line's when the same unit threw it", () => 
               },
               missType: "MISS",
               amount: 0,
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
             } as any,
           ]
         : [];
@@ -490,6 +492,7 @@ describe("T372: a baited kick is its line's when the same unit threw it", () => 
             },
             missType: "MISS",
             amount: 0,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
           } as any,
         ];
       return ownerCastCancels({
