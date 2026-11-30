@@ -29,6 +29,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { buffFullDurationForCaster } from "../utils/buffDuration";
+import { isFormReshiftCast } from "../utils/castPress";
 import type { LogInstant } from "../utils/logEra";
 import { logInstantOf } from "../utils/logEra";
 import {
@@ -171,8 +172,9 @@ export interface IEventCooldownReduction {
    * 6th field) → the longest it can live, in ms. Read both for creatures a
    * holder SPELL_SUMMON row names and for the ones the log ties to the
    * holder only through the owner field. A fade is credited at the window's
-   * end and dropped when a press of a `targets` spell falls inside it
-   * (`creatureFadeTimesMs`); `summonFadeMs` is not read for such a row. */
+   * end; an owner-field-only creature's is dropped when a press of a
+   * `targets` spell falls inside its window (`creatureFadeTimesMs`).
+   * `summonFadeMs` is not read for such a row. */
   creatureLifeMs?: Readonly<Record<string, number>>;
   /** With `creatureLifeMs`: a talent that makes some creatures live longer —
    * its lives replace the row's for a holder (and, with the holder's talents
@@ -830,12 +832,18 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // Thicket's Dryad its DB2 6 s (5.2 s seen). The 1215's one 10.38 s
   // guardian is a log-stall flush (c964b67e: rows thin out after 50.3 s, 137
   // rows land at 53.0 s), not a longer life. A fade lies between the
-  // creature's last own cast and spawn + life (or that cast, if later); it is
-  // credited at the window's end and dropped when a Tree of Life / Ancient
-  // of Lore press falls inside the window (it may have fed either cooldown).
+  // creature's last own cast and spawn + life (or that cast, if later), and
+  // is credited at the window's end — never before the game's fade, though
+  // across a press it now lands on the new cooldown where summon + 8 s put
+  // it 1 ms before the press (codex 85-claude-b-T399-2 #2: d86164f1 r3).
   // Creatures the log ties to the druid only through the owner field (no
-  // SPELL_SUMMON row) are read the same way, their first row as the spawn.
-  // Every one of these moves the ready instant later, never earlier. On
+  // SPELL_SUMMON row) are read the same way, their first row as the spawn,
+  // and dropped when a Tree of Life / Ancient of Lore press falls inside
+  // their window (user ruling 2026-11-30: only these; dropping every
+  // straddling window turned 3 + 6 allowed presses on the 605 + 1215
+  // impossible, see `creatureFadeTimesMs`). Ledger, holders' Tree of Life
+  // presses the model calls impossible, 605 | 1215: T378 2 | 0, this 1 | 0.
+  // On
   // tk/T378 the owner-field reading explains 1 of the 2 holder presses left
   // impossible on the 605 (dc0afedc r1143: a Treant first seen 2.7 s before
   // the press); 4cd262af r483 stays 3.8 s short with no such creature,
@@ -2102,10 +2110,9 @@ export interface ICreatureFadeWindow {
 }
 
 /** The fade windows of the creatures `lifeMs` names that the holder summoned
- * or owns (GH #235, pipeline T399). Every bound is the late one — a cast
- * proves the creature alive, the spawn is never later than the row read for
- * it, the life is the longest seen — so a fade is never dated before the
- * game's. */
+ * or owns (GH #235, pipeline T399). The window's end is never before the
+ * game's fade: a cast proves the creature alive, the spawn is never later
+ * than the row read for it, the life is the longest seen. */
 export function creatureFadeWindows(
   holder: Partial<Pick<ICombatUnit, "actionOut">>,
   summonIds: readonly string[],
@@ -2162,12 +2169,21 @@ export function creatureFadeWindows(
   return out.sort((x, y) => x.spawnMs - y.spawnMs);
 }
 
-/** The fade instants a `creatureLifeMs` row credits: each window's end,
- * except a window a press of one of the row's `targets` falls inside — the
- * fade may have come before that press (and fed the cooldown it ended) or
- * after it, so neither cooldown is credited (codex 85-claude-b-T399-1 #1). */
+/** The fade instants a `creatureLifeMs` row credits: each window's end.
+ * An owner-field-only creature's window that a press of one of the row's
+ * `targets` falls inside is dropped: its spawn is only bounded, the fade
+ * may have come before that press (and fed the cooldown it ended) or after
+ * it, so neither cooldown is credited (codex 85-claude-b-T399-1 #1). A
+ * summoned creature's window across a press is credited at its end, on the
+ * new cooldown: the game does so — dropping those turned 3 + 6 allowed Tree
+ * of Life presses on the 605 + 1215 impossible (e50442f 104.0 s: three
+ * guardians whose last casts lie 0.2-0.9 s before the 27.7 s press), user
+ * ruling 2026-11-30. A shift back into a form still up is no press
+ * (`isFormReshiftCast`). */
 export function creatureFadeTimesMs(
-  holder: Partial<Pick<ICombatUnit, "actionOut" | "spellCastEvents">>,
+  holder: Partial<
+    Pick<ICombatUnit, "id" | "actionOut" | "spellCastEvents" | "auraEvents">
+  >,
   r: Pick<
     IEventCooldownReduction,
     "targets" | "triggerSummonIds" | "creatureLifeMs" | "creatureLifeTalent"
@@ -2191,7 +2207,13 @@ export function creatureFadeTimesMs(
     .filter(
       (e) =>
         e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        r.targets.includes(String(e.spellId)),
+        r.targets.includes(String(e.spellId)) &&
+        // a shift back into a form still up is no press (codex
+        // 85-claude-b-T399-2 #1: 0284fcd9 r0 167.1 s)
+        !isFormReshiftCast(
+          { id: holder.id ?? "", auraEvents: holder.auraEvents ?? [] },
+          e,
+        ),
     )
     .map((e) => e.logLine.timestamp);
   return creatureFadeWindows(
@@ -2200,7 +2222,10 @@ export function creatureFadeTimesMs(
     lifeMs,
     ownedUnits,
   )
-    .filter((w) => !presses.some((p) => p > w.lowerMs && p <= w.upperMs))
+    .filter(
+      (w) =>
+        !w.ownerOnly || !presses.some((p) => p > w.lowerMs && p <= w.upperMs),
+    )
     .map((w) => w.upperMs);
 }
 

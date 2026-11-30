@@ -1054,29 +1054,52 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
       // the druid's Efflorescence and someone else's Treant: not read
       e: unit(cre("47649", "05"), DRUID, 5000),
       f: unit(cre("54983", "06"), "Player-1-0000000B", 7000),
+      // summoned at 5 s, last cast 9 s: window 9–14 s across the 11 s press,
+      // credited at 14 s on the new cooldown (user ruling 2026-11-30)
+      g: unit(cre("54983", "07"), DRUID, 5000, [9000]),
+      // owner field only, first row 50 s: window 50–59 s; the 55 s Tree of
+      // Life cast is a shift back into the form (Incarnation still up), no
+      // press, so the fade counts: 59 s (codex T399-2 #1)
+      h: unit(cre("54983", "08"), DRUID, 50_000),
     };
     const owned = unitsOwnedBy(units as never, DRUID);
     expect(owned.map((x) => x.id).sort()).toEqual(
-      [units.a.id, units.b.id, units.c.id, units.d.id, units.e.id].sort(),
+      [
+        units.a.id,
+        units.b.id,
+        units.c.id,
+        units.d.id,
+        units.e.id,
+        units.g.id,
+        units.h.id,
+      ].sort(),
     );
+    const aura = (event: string, atMs: number) => ({
+      ...row(event, "117679", atMs, DRUID),
+    });
     const druid = {
       id: DRUID,
-      spellCastEvents: [row("SPELL_CAST_SUCCESS", TREE_OF_LIFE, 11_000)],
+      spellCastEvents: [
+        row("SPELL_CAST_SUCCESS", TREE_OF_LIFE, 11_000),
+        row("SPELL_CAST_SUCCESS", TREE_OF_LIFE, 55_000),
+      ],
+      // Incarnation (117679) up from the 11 s press, past the 55 s shift back
+      auraEvents: [aura("SPELL_AURA_APPLIED", 11_000)],
       damageOut: [],
       actionOut: [
         row("SPELL_SUMMON", "102693", 1000, units.a.id),
+        row("SPELL_SUMMON", "102693", 5000, units.g.id),
         row("SPELL_SUMMON", "102693", 12_000, units.c.id),
       ],
     } as never;
     const sec = (ms: number[]) => ms.map((t) => (t - T0) / 1000);
     const no = () => false;
     expect(sec(eventTriggerTimesMs(druid, r, undefined, owned, no))).toEqual([
-      10.5, 21, 36,
+      10.5, 14, 21, 36, 59,
     ]);
     // without the owned units: the summoned ones alone, on spawn + life
-    // (the 1 s guardian's window 1–10 s holds no press)
     expect(sec(eventTriggerTimesMs(druid, r, undefined, [], no))).toEqual([
-      10, 21,
+      10, 14, 21,
     ]);
   });
 
