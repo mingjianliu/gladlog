@@ -27,7 +27,6 @@ import {
   SCRIPTED_PERIODIC_TRIGGER_AURA_IDS,
 } from "../data/periodicAuraGenerated";
 import { ROOT_AURA_SPELL_IDS } from "../data/rootAuraGenerated";
-import { SPELL_CATEGORIES as spellsData } from "../data/spellCategories";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
@@ -36,7 +35,6 @@ import {
 import {
   dropAuraRebroadcasts,
   type IAuraInterval,
-  supersededAuraBreaks,
 } from "./auraIntervals";
 import { withReapplicationRefreshes } from "./auraRebroadcast";
 import {
@@ -47,6 +45,11 @@ import {
 } from "./auraSurelyUp";
 import { buffDurationOfApplication } from "./buffDuration";
 import { channelEndSeconds, channelRefusedAtCast } from "./castCommitSpans";
+import {
+  analyzePlayerCCAndTrinket,
+  ccSecondsInSpan,
+  type ICCInstance,
+} from "./ccTrinketAnalysis";
 import {
   identityToken,
   roundFingerprint,
@@ -70,28 +73,17 @@ import {
   unitCooldownOf,
   unitHpSampleAt,
 } from "./cooldowns";
-import { isEffectHolderUnit } from "./effectHolder";
-import { isStolenAuraAcquisition } from "./enemyDefensives";
-import { pressRowsWithHidden } from "./hiddenPress";
-import { logInstantOf } from "./logEra";
-import { fmtTime } from "./renderGrid";
-import { roundDamageEndMs, roundEndMs, shuffleRoundEndMs } from "./roundEnd";
-import {
-  AURA_NATURAL_END_JITTER_S,
-  DEATH_CASCADE_MS,
-  deathTeardownWindowsMs,
-  firstDeathMs,
-} from "./unitDeath";
-
-type SpellEntry = { type: string };
-const SPELLS = spellsData as Record<string, SpellEntry>;
 import {
   computeDampening,
   dampeningDangerMultiplier,
   dampeningForThreatWeight,
   fmtDampening,
 } from "./dampening";
+import { isEffectHolderUnit } from "./effectHolder";
+import { isStolenAuraAcquisition } from "./enemyDefensives";
+import { pressRowsWithHidden } from "./hiddenPress";
 import { isRoundLandedDamageRow } from "./incomingPressure";
+import { logInstantOf } from "./logEra";
 import {
   AURA_EVIDENCE_WINDOW_S,
   auraOffensiveOccurrences,
@@ -100,12 +92,20 @@ import {
   TWIN_CAST_BEFORE_S,
 } from "./offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "./overrideVariantEra";
+import { fmtTime } from "./renderGrid";
 import { buildRosterSides } from "./rosterSide";
+import { roundDamageEndMs, roundEndMs, shuffleRoundEndMs } from "./roundEnd";
 import {
   dangerLabel,
   OFFENSIVE_EFFECT_ACTIVATION_IDS,
   offensiveDangerWeight,
 } from "./spellDanger";
+import {
+  AURA_NATURAL_END_JITTER_S,
+  DEATH_CASCADE_MS,
+  deathTeardownWindowsMs,
+  firstDeathMs,
+} from "./unitDeath";
 
 /** Two offensive CD casts within this window are considered an aligned burst.
  * Shared with burstLedger (friendly-side burst grouping) — one clustering predicate for both teams. */
@@ -3108,6 +3108,23 @@ function reconstructEnemyCDTimelineUncached(
   // at. The damage, the seconds it is averaged over and a window's observed
   // span all stop there.
   const burstRoundEndAtMs = roundDamageEndMs(combat);
+  // the owner's control instances, built once and only for a healer owner
+  let ownerCc: readonly ICCInstance[] | undefined;
+  const ownerCcInstances = (): readonly ICCInstance[] => {
+    if (ownerCc) return ownerCc;
+    if (!owner) return (ownerCc = []);
+    const enemyIds = new Set(enemies.map((e) => e.id));
+    const enemyPets = (
+      Object.values(combat.units ?? {}) as ICombatUnit[]
+    ).filter((u) => u.ownerId && enemyIds.has(u.ownerId));
+    ownerCc = analyzePlayerCCAndTrinket(
+      owner,
+      enemies,
+      combat,
+      enemyPets,
+    ).ccInstances;
+    return ownerCc;
+  };
   const roundDurationSeconds = (burstRoundEndAtMs - matchStartMs) / 1000;
   const roundDamageOf = (u: ICombatUnit) =>
     u.damageIn.filter((d) =>
@@ -3228,76 +3245,19 @@ function reconstructEnemyCDTimelineUncached(
       let ccDurationMs = 0;
 
       if (owner && isHealerSpec(owner.spec)) {
-        const ccStartBySpell = new Map<string, number>();
-        const ccIntervals: { start: number; end: number }[] = [];
-        // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
-        const notTheEnd = supersededAuraBreaks(owner.auraEvents);
-        for (const a of owner.auraEvents) {
-          if (!a.spellId || notTheEnd.has(a)) continue;
-          const entry = SPELLS[a.spellId];
-          if (entry?.type === "cc") {
-            if (
-              a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-              a.logLine.event === LogEvent.SPELL_AURA_REFRESH
-            ) {
-              // a REFRESH of a control already up continues it: restarting
-              // the run there dropped the seconds before the refresh (T91,
-              // 605 scan5 burstHealerCcPastSliceEnd: one window, 6 % of the
-              // score against 41 % of the 8.4 s the log shows)
-              if (!ccStartBySpell.has(a.spellId))
-                ccStartBySpell.set(a.spellId, a.logLine.timestamp);
-            } else if (
-              a.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
-              a.logLine.event === LogEvent.SPELL_AURA_BROKEN ||
-              a.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL
-            ) {
-              const ccStart = ccStartBySpell.get(a.spellId) ?? 0;
-              const ccEnd = a.logLine.timestamp;
-              if (
-                ccStart > 0 &&
-                ccStart < observedEndMs &&
-                ccEnd > windowStartMs
-              ) {
-                ccIntervals.push({
-                  start: Math.max(ccStart, windowStartMs),
-                  end: Math.min(ccEnd, observedEndMs),
-                });
-              }
-              ccStartBySpell.delete(a.spellId);
-            }
-          }
-        }
-
-        // Active CCs at match end
-        for (const ccStart of ccStartBySpell.values()) {
-          if (ccStart < observedEndMs && burstRoundEndAtMs > windowStartMs) {
-            ccIntervals.push({
-              start: Math.max(ccStart, windowStartMs),
-              end: observedEndMs,
-            });
-          }
-        }
-
-        if (ccIntervals.length > 0) {
-          ccIntervals.sort((a, b) => a.start - b.start);
-          const merged: { start: number; end: number }[] = [];
-          let current = ccIntervals[0];
-          for (let i = 1; i < ccIntervals.length; i++) {
-            const next = ccIntervals[i];
-            if (next.start <= current.end) {
-              current.end = Math.max(current.end, next.end);
-            } else {
-              merged.push(current);
-              current = next;
-            }
-          }
-          merged.push(current);
-
-          ccDurationMs = merged.reduce(
-            (sum, interval) => sum + (interval.end - interval.start),
-            0,
-          );
-        }
+        // the healer's own [CC ON TEAM] instances (T371, GH #132 item 11):
+        // this block paired the hand-typed `cc` auras per spell id itself —
+        // a missing REMOVED ran to the window's end (a Freezing Trap whose
+        // removal was swallowed read 33.8 s of a 33 s window), two stuns of
+        // one id from two casters merged, and the official hard-CC ids the
+        // hand list lacks (Sin and Punishment) were not seen
+        ccDurationMs =
+          ccSecondsInSpan(
+            ownerCcInstances(),
+            matchStartMs,
+            windowStartMs,
+            observedEndMs,
+          ) * 1000;
 
         healerCCed = ccDurationMs > 0;
 

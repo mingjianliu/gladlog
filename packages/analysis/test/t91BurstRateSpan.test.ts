@@ -105,6 +105,7 @@ const round = (
   const combat = {
     startTime: T0,
     endTime: at(END_S),
+    startInfo: { zoneId: "1672" },
     units: { [enemy.id]: enemy, [friend.id]: friend },
   } as never;
   const windows = reconstructEnemyCDTimeline(

@@ -3548,6 +3548,48 @@ export function printsUnderCcOnTeamTag(
   );
 }
 
+/** How many seconds of [fromMs, toMs] a unit spent under a control, read
+ *  off its own `ccInstances` (T371, GH #132 item 11) — the instances its
+ *  `[CC ON TEAM]` lines print: paired per application and source, a REFRESH
+ *  inside one run continues it, a run with no logged REMOVED ends at its
+ *  official length, the round's end cuts it. Overlapping controls are one
+ *  controlled stretch. A dispel-backlash silence is a `[SILENCE]`, not a
+ *  control (fact3 D37), and is left out as the kit leaves it out. The burst
+ *  windows' healer-CC share (`enemyCDs.ts`) and the `[OFFENSIVE WINDOW]` CC
+ *  seconds (`offensiveWindows.ts`) read this; each used to pair the auras
+ *  itself. */
+export function ccSecondsInSpan(
+  ccInstances: ReadonlyArray<
+    Pick<ICCInstance, "atSeconds" | "durationSeconds" | "spellId">
+  >,
+  roundStartMs: number,
+  fromMs: number,
+  toMs: number,
+): number {
+  const spans: { start: number; end: number }[] = [];
+  for (const cc of ccInstances) {
+    if (BACKLASH_AURA_CC_TYPE.get(cc.spellId) === "silence") continue;
+    const start = Math.max(roundStartMs + cc.atSeconds * 1000, fromMs);
+    const end = Math.min(
+      roundStartMs + (cc.atSeconds + cc.durationSeconds) * 1000,
+      toMs,
+    );
+    if (end > start) spans.push({ start, end });
+  }
+  spans.sort((a, b) => a.start - b.start);
+  let totalMs = 0;
+  let cur: { start: number; end: number } | undefined;
+  for (const sp of spans) {
+    if (cur && sp.start <= cur.end) cur.end = Math.max(cur.end, sp.end);
+    else {
+      if (cur) totalMs += cur.end - cur.start;
+      cur = { ...sp };
+    }
+  }
+  if (cur) totalMs += cur.end - cur.start;
+  return totalMs / 1000;
+}
+
 /** The whole seconds a `[CC ON TEAM]` line prints for this instance — its
  *  `| Ns`, or the "after Ns" of a trinket / racial / Tremor break. One
  *  rounding for the line and every predicate that reads it back. Triage

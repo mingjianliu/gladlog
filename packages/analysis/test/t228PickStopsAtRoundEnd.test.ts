@@ -48,7 +48,7 @@ function pick(lateOnB: number): string | undefined {
   // the round was decided at 15 s; the window runs past it
   const res = reconstructEnemyCDTimeline(
     [e1, e2] as never,
-    { startTime: T0, endTime: at(15) } as never,
+    { startTime: T0, endTime: at(15), startInfo: { zoneId: "1672" } } as never,
     owner as never,
     [a, b] as never,
   );

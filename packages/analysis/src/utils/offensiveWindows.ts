@@ -13,10 +13,8 @@ import {
 } from "../data/abilityProfile";
 import { castAndEffectIds, castsOfEffectAura } from "../data/castEffectAuras";
 import { SELF_WALL_AURA_TO_CAST_ID } from "../data/mitigationData";
-import { SPELL_CATEGORIES as spellsData } from "../data/spellCategories";
 import { spellEffectData } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
-import { supersededAuraBreaks } from "./auraIntervals";
 import {
   AURA_MASTERY_ID,
   auraMasteryPressWallStartMs,
@@ -25,6 +23,11 @@ import {
 } from "./auraMasteryBranch";
 import { isCasterSideLinkAura } from "./brokenRowBreaker";
 import { buffFullDurationForCaster } from "./buffDuration";
+import {
+  analyzePlayerCCAndTrinket,
+  ccSecondsInSpan,
+  type ICCInstance,
+} from "./ccTrinketAnalysis";
 import { combatMemo, roundFingerprint, unitTokens } from "./combatMemo";
 import { extractSpiritOfRedemptionIntervals } from "./combatStates";
 import {
@@ -69,9 +72,6 @@ import { roundEndMs } from "./roundEnd";
 import { summonOwnerById } from "./summonOwner";
 import { firstDeathMs } from "./unitDeath";
 import { unusedKitRows } from "./unusedKitRows";
-
-type SpellEntry = { type: string };
-const SPELLS = spellsData as Record<string, SpellEntry>;
 
 /** Minimum vulnerability window duration to surface (seconds) */
 const MIN_VULN_SECONDS = 5;
@@ -268,78 +268,6 @@ export interface IOffensiveWindow {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-/**
- * Returns how many seconds a unit was under any CC aura during [windowFrom, windowTo].
- * Uses the same aura-tracking pattern as enemyCDs.ts (SPELL_AURA_APPLIED / REMOVED pairs).
- */
-function ccSecondsInWindow(
-  unit: ICombatUnit,
-  matchStartMs: number,
-  windowFrom: number,
-  windowTo: number,
-): number {
-  const windowStartMs = matchStartMs + windowFrom * 1000;
-  const windowEndMs = matchStartMs + windowTo * 1000;
-
-  // Track per-spellId CC start times. Overlaps are collected per CC and merged
-  // before summing (same rule as enemyCDs.ts's healer-CC block): two different
-  // CCs running at once are one CC'd stretch, not two.
-  const ccStartBySpell = new Map<string, number>();
-  const spans: { start: number; end: number }[] = [];
-
-  // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
-  const notTheEnd = supersededAuraBreaks(unit.auraEvents);
-  for (const a of unit.auraEvents) {
-    if (!a.spellId || notTheEnd.has(a)) continue;
-    const entry = SPELLS[a.spellId];
-    if (entry?.type !== "cc") continue;
-
-    if (
-      a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-      a.logLine.event === LogEvent.SPELL_AURA_REFRESH
-    ) {
-      ccStartBySpell.set(a.spellId, a.logLine.timestamp);
-    } else if (
-      a.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
-      a.logLine.event === LogEvent.SPELL_AURA_BROKEN ||
-      a.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL
-    ) {
-      const ccStart = ccStartBySpell.get(a.spellId) ?? 0;
-      const ccEnd = a.logLine.timestamp;
-      ccStartBySpell.delete(a.spellId);
-
-      // Clamp to window
-      if (ccStart > 0 && ccStart < windowEndMs && ccEnd > windowStartMs) {
-        spans.push({
-          start: Math.max(ccStart, windowStartMs),
-          end: Math.min(ccEnd, windowEndMs),
-        });
-      }
-    }
-  }
-
-  // Any CC aura still open at the end of the window
-  for (const [, ccStart] of ccStartBySpell) {
-    if (ccStart < windowEndMs) {
-      spans.push({ start: Math.max(ccStart, windowStartMs), end: windowEndMs });
-    }
-  }
-
-  spans.sort((a, b) => a.start - b.start);
-  let totalMs = 0;
-  let cur: { start: number; end: number } | null = null;
-  for (const sp of spans) {
-    if (cur && sp.start <= cur.end) {
-      cur.end = Math.max(cur.end, sp.end);
-    } else {
-      if (cur) totalMs += Math.max(0, cur.end - cur.start);
-      cur = { ...sp };
-    }
-  }
-  if (cur) totalMs += Math.max(0, cur.end - cur.start);
-  return totalMs / 1000;
-}
 
 // ── Core computation ──────────────────────────────────────────────────────────
 
@@ -663,6 +591,19 @@ export function computeOffensiveWindowsUncached(
   // damage in a window counts owned pets / guardians, attributed by the
   // source GUID (GH #99, `summonOwnerById` — the one owner predicate).
   const allUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
+  // each friendly's control instances, built on first ask (T371)
+  const enemyPets = allUnits.filter(
+    (u) => u.ownerId && enemies.some((e) => e.id === u.ownerId),
+  );
+  const ccOfFriendly = new Map<string, readonly ICCInstance[]>();
+  const friendlyCcInstances = (f: ICombatUnit): readonly ICCInstance[] => {
+    let v = ccOfFriendly.get(f.id);
+    if (!v) {
+      v = analyzePlayerCCAndTrinket(f, enemies, combat, enemyPets).ccInstances;
+      ccOfFriendly.set(f.id, v);
+    }
+    return v;
+  };
   const friendlySources = new Set<string>([
     ...friendlies.map((f) => f.id),
     ...allUnits
@@ -1429,7 +1370,15 @@ export function computeOffensiveWindowsUncached(
           );
 
           // How much of the window was the player CC'd?
-          const ccSeconds = ccSecondsInWindow(f, matchStartMs, vw.from, vw.to);
+          // the player's own [CC ON TEAM] instances (T371, GH #132 item
+          // 11): this used to pair the auras itself and restart a run at
+          // each REFRESH, dropping the seconds before it
+          const ccSeconds = ccSecondsInSpan(
+            friendlyCcInstances(f),
+            matchStartMs,
+            matchStartMs + vw.from * 1000,
+            matchStartMs + vw.to * 1000,
+          );
 
           friendlyOffensives.push({
             playerName: f.name,

@@ -87,7 +87,10 @@ function scan(ratio: number, score = 1) {
   run({
     owner: friend,
     players: [enemy, friend],
-    legacy: { units: { [enemy.id]: enemy, [friend.id]: friend } },
+    legacy: {
+      units: { [enemy.id]: enemy, [friend.id]: friend },
+      startInfo: { zoneId: "1672" },
+    },
     start: START,
     end: at(END_S),
     violate: (c: string, kind: string) => seen.push(`${c}|${kind}`),

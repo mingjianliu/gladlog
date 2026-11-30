@@ -83,7 +83,10 @@ function scan(
   run({
     owner: friend,
     players: [enemy, friend],
-    legacy: { units: { [enemy.id]: enemy, [friend.id]: friend } },
+    legacy: {
+      units: { [enemy.id]: enemy, [friend.id]: friend },
+      startInfo: { zoneId: "1672" },
+    },
     start: START,
     end: at(END_S),
     violate: (c: string, kind: string) => seen.push(`${c}|${kind}`),
@@ -195,16 +198,12 @@ describe("scan5/t91 burstHealerCcPastSliceEnd", () => {
     ).toBe("label reads high");
     // a hair off with the label standing is nothing; past 2 % it is
     expect(
-      rateVerdict(
-        { damageRatio: 0.99, dangerScore: 5, dangerLabel: "High" },
-        1,
-      ).kind,
+      rateVerdict({ damageRatio: 0.99, dangerScore: 5, dangerLabel: "High" }, 1)
+        .kind,
     ).toBeUndefined();
     expect(
-      rateVerdict(
-        { damageRatio: 0.9, dangerScore: 5, dangerLabel: "High" },
-        1,
-      ).kind,
+      rateVerdict({ damageRatio: 0.9, dangerScore: 5, dangerLabel: "High" }, 1)
+        .kind,
     ).toBe("ratio off, same label");
   });
 
