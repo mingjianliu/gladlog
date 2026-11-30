@@ -29,46 +29,29 @@ describe("deriveVideoMoments", () => {
     expect(ai[0]).toMatchObject({ tS: 12, weight: "major" });
   });
 
-  it("AI chip 的 id 互不重复:标签里自带的 #1 不会撞上重复序号(codex 85-claude-b-T382-3 #2)", () => {
-    const ms = deriveVideoMoments(
-      {} as never,
-      [
-        { t: 8.202, label: "Kick" },
-        { t: 8.202, label: "Kick" },
-        { t: 8.202, label: "Kick#1" },
-      ],
-      "en",
-    ).filter((m) => m.kind === "ai");
-    // the two identical "Kick" chips are one moment (codex -5 #1)
-    expect(ms.length).toBe(2);
-    expect(new Set(ms.map((m) => m.id)).size).toBe(2);
-  });
-
-  it("同标签的两个 AI chip 按单位区分:刷新后只剩一个时它的 id 不变;畸形标签不抛错(codex 85-claude-b-T382-4)", () => {
-    const ids = (
+  it("AI chip 的 id 就是基线的 feed 键:时间 + 标签(codex 85-claude-b-T382-3 #2、-4、-7 #1、-8 #1)", () => {
+    const ai = (
       chips: Array<{ t: number; label: string; unitNames?: string[] }>,
     ) =>
-      deriveVideoMoments({} as never, chips, "en")
-        .filter((m) => m.kind === "ai")
-        .map((m) => m.id);
-    const priest = { t: 8.202, label: "Kick", unitNames: ["Priest"] };
-    const both = ids([
+      deriveVideoMoments({} as never, chips, "en").filter(
+        (m) => m.kind === "ai",
+      );
+    // a "#1" in a label never reads as a repeat suffix; identical labels share
+    // the key (one feed row, as on the base) and the strip keeps both markers
+    const k = ai([
       { t: 8.202, label: "Kick", unitNames: ["Mage"] },
-      priest,
+      { t: 8.202, label: "Kick", unitNames: ["Priest"] },
+      { t: 8.202, label: "Kick#1" },
     ]);
-    expect(new Set(both).size).toBe(2);
-    expect(ids([priest])[0]).toBe(both[1]);
-    expect(() => ids([{ t: 1, label: "Kick\ud800" }])).not.toThrow();
-    expect(ids([{ t: 1, label: "Kick\ud800" }])).toHaveLength(1);
-  });
-
-  it("同一 AI chip 的单位顺序变了 id 不变(codex 85-claude-b-T382-7 #1)", () => {
+    expect(k).toHaveLength(3);
+    expect(k[0]!.id).toBe(k[1]!.id);
+    expect(k[2]!.id).not.toBe(k[0]!.id);
+    // a refresh that drops, reorders or adds a chip's players keeps its id
     const id = (unitNames: string[]) =>
-      deriveVideoMoments(
-        {} as never,
-        [{ t: 39, label: "Held cooldown", unitNames }],
-        "en",
-      ).find((m) => m.kind === "ai")!.id;
-    expect(id(["Mage", "Priest"])).toBe(id(["Priest", "Mage"]));
+      ai([{ t: 39, label: "Held cooldown", unitNames }])[0]!.id;
+    expect(id(["Priest"])).toBe(id(["Mage", "Priest"]));
+    expect(id(["Priest", "Mage"])).toBe(id(["Mage", "Priest", "Rogue"]));
+    // a malformed label does not throw
+    expect(ai([{ t: 1, label: "Kick\ud800" }])).toHaveLength(1);
   });
 });
