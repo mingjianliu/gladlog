@@ -969,18 +969,24 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
     expect(cdAvailableAt(cd, 175)).toBe(true);
   });
 
-  it("Cenarius' Guidance: Tree of Life −5 s as each Grove Guardian or Dryad fades, its DB2 life after the summon (T378)", () => {
+  it("Cenarius' Guidance: Tree of Life −5 s as each Grove Guardian or Dryad fades, read at spawn + the longest life (T378, T399)", () => {
     const r = EVENT_COOLDOWN_REDUCTIONS["393371"]!;
     expect(r).toMatchObject({
       targets: [TREE_OF_LIFE, ANCIENT_OF_LORE],
       triggerSummonIds: ["102693", "1264618", "1264911"],
-      summonFadeMs: 8000,
-      summonFadeMsById: { "1264911": 6000 },
+      creatureLifeMs: { "54983": 9000, "255261": 9200, "255363": 6000 },
+      creatureLifeTalent: {
+        talentSpellId: "429227",
+        lifeMs: { "54983": 10_400 },
+      },
       seconds: 5,
     });
     const T0 = 1_000_000;
-    const row = (event: string, spellId: string, atMs: number) => ({
+    const cre = (npc: string, n: string) =>
+      `Creature-0-1-2-3-${npc}-00000000${n}`;
+    const row = (event: string, spellId: string, atMs: number, dest = "") => ({
       spellId,
+      destUnitId: dest,
       logLine: { event, timestamp: T0 + atMs },
     });
     const u = {
@@ -988,79 +994,90 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
       damageOut: [],
       actionOut: [
         row("SPELL_CAST_SUCCESS", "102693", 1000),
-        row("SPELL_SUMMON", "102693", 1000),
-        row("SPELL_SUMMON", "102693", 12_000),
-        row("SPELL_SUMMON", "1232285", 3000), // Efflorescence
-        // the Dryads (T378): Sylvan Beckoning lives 8 s, Spirit of the
-        // Thicket 6 s
-        row("SPELL_SUMMON", "1264618", 30_000),
-        row("SPELL_SUMMON", "1264911", 40_000),
+        row("SPELL_SUMMON", "102693", 1000, cre("54983", "01")),
+        row("SPELL_SUMMON", "102693", 12_000, cre("54983", "02")),
+        row("SPELL_SUMMON", "1232285", 3000, cre("47649", "03")), // Efflorescence
+        row("SPELL_SUMMON", "1264618", 30_000, cre("255261", "04")),
+        row("SPELL_SUMMON", "1264911", 40_000, cre("255363", "05")),
       ],
     } as never;
-    expect(eventTriggerTimesMs(u, r).map((t) => (t - T0) / 1000)).toEqual([
-      9, 20, 38, 46,
+    const sec = (ms: number[]) => ms.map((t) => (t - T0) / 1000);
+    // without Durability of Nature: 9 s guardians, 9.2 s / 6 s Dryads
+    expect(sec(eventTriggerTimesMs(u, r, undefined, [], () => false))).toEqual([
+      10, 21, 39.2, 46,
     ]);
+    // with it, and with the talents unknown: 10.4 s guardians
+    expect(sec(eventTriggerTimesMs(u, r, undefined, [], () => true))).toEqual([
+      11.4, 22.4, 39.2, 46,
+    ]);
+    expect(sec(eventTriggerTimesMs(u, r))).toEqual([11.4, 22.4, 39.2, 46]);
   });
 
-  it("Cenarius' Guidance: a Treant / Dryad seen only through the owner field fades at its first row + life (T399, GH #235)", () => {
+  it("Cenarius' Guidance: a fade is a window — its last own cast, an owner-field-only creature, a press inside it (T399, GH #235)", () => {
     const r = EVENT_COOLDOWN_REDUCTIONS["393371"]!;
-    expect(r.ownedCreatureLifeMs).toEqual({
-      "54983": 8000,
-      "255261": 8000,
-      "255363": 6000,
-    });
     const T0 = 1_000_000;
     const DRUID = "Player-1-0000000A";
     const cre = (npc: string, n: string) =>
       `Creature-0-1-2-3-${npc}-00000000${n}`;
-    const row = (event: string, atMs: number, destUnitId = "") => ({
-      spellId: "102693",
-      destUnitId,
+    const row = (event: string, spellId: string, atMs: number, dest = "") => ({
+      spellId,
+      destUnitId: dest,
       logLine: { event, timestamp: T0 + atMs },
     });
     const unit = (
       id: string,
       ownerId: string,
-      firstOut: number,
-      firstIn: number,
+      firstMs: number,
+      castsAtMs: number[] = [],
     ) => ({
       id,
       ownerId,
       actionOut: [
-        row("SPELL_HEAL", firstOut + 500),
-        row("SPELL_HEAL", firstOut),
+        row("SPELL_HEAL", "1", firstMs + 500),
+        row("SPELL_HEAL", "1", firstMs),
       ],
-      actionIn: [row("SPELL_AURA_APPLIED", firstIn)],
+      actionIn: [row("SPELL_AURA_APPLIED", "1", firstMs + 100)],
+      spellCastEvents: castsAtMs.map((t) => row("SPELL_CAST_SUCCESS", "1", t)),
+      castStartEvents: [],
     });
     const units = {
       [DRUID]: { id: DRUID, ownerId: DRUID, actionOut: [], actionIn: [] },
-      // owner field only: first row 2.5 s (its actionIn) -> fades 10.5 s
-      a: unit(cre("54983", "01"), DRUID, 3000, 2500),
-      // a summoned guardian: the SPELL_SUMMON path counts it, not this one
-      b: unit(cre("54983", "02"), DRUID, 20_000, 20_000),
-      // Spirit of the Thicket's Dryad, 6 s: first row 30 s -> 36 s
-      c: unit(cre("255363", "03"), DRUID, 30_000, 30_100),
-      // another creature of the druid's (Efflorescence) and someone
-      // else's Treant: not read
-      d: unit(cre("47649", "04"), DRUID, 5000, 5000),
-      e: unit(cre("54983", "05"), "Player-1-0000000B", 7000, 7000),
+      // summoned at 1 s, still casting at 10.5 s (past 1 + 9): fades 10.5 s
+      a: unit(cre("54983", "01"), DRUID, 1000, [2000, 10_500]),
+      // owner field only, first row 2.5 s: window 2.5–11.5 s, and Tree of
+      // Life is pressed at 11 s inside it, so neither cooldown is credited
+      b: unit(cre("54983", "02"), DRUID, 2500),
+      // summoned at 12 s, after that press: 21 s
+      c: unit(cre("54983", "03"), DRUID, 12_000),
+      // owner field only, a 6 s Dryad first seen at 30 s: 36 s
+      d: unit(cre("255363", "04"), DRUID, 30_000),
+      // the druid's Efflorescence and someone else's Treant: not read
+      e: unit(cre("47649", "05"), DRUID, 5000),
+      f: unit(cre("54983", "06"), "Player-1-0000000B", 7000),
     };
     const owned = unitsOwnedBy(units as never, DRUID);
-    expect(owned.map((u) => u.id).sort()).toEqual(
-      [units.a.id, units.b.id, units.c.id, units.d.id].sort(),
+    expect(owned.map((x) => x.id).sort()).toEqual(
+      [units.a.id, units.b.id, units.c.id, units.d.id, units.e.id].sort(),
     );
     const druid = {
       id: DRUID,
-      spellCastEvents: [],
+      spellCastEvents: [row("SPELL_CAST_SUCCESS", TREE_OF_LIFE, 11_000)],
       damageOut: [],
-      actionOut: [row("SPELL_SUMMON", 20_000, units.b.id)],
+      actionOut: [
+        row("SPELL_SUMMON", "102693", 1000, units.a.id),
+        row("SPELL_SUMMON", "102693", 12_000, units.c.id),
+      ],
     } as never;
     const sec = (ms: number[]) => ms.map((t) => (t - T0) / 1000);
-    expect(sec(eventTriggerTimesMs(druid, r, undefined, owned))).toEqual([
-      10.5, 28, 36,
+    const no = () => false;
+    expect(sec(eventTriggerTimesMs(druid, r, undefined, owned, no))).toEqual([
+      10.5, 21, 36,
     ]);
-    // without the owned units: the SPELL_SUMMON path alone
-    expect(sec(eventTriggerTimesMs(druid, r))).toEqual([28]);
+    // without the owned units: the summoned ones alone, on spawn + life
+    // (the 1 s guardian's window 1–10 s holds no press)
+    expect(sec(eventTriggerTimesMs(druid, r, undefined, [], no))).toEqual([
+      10, 21,
+    ]);
   });
 
   it("Call of Ohn'ahra: Nature's Swiftness +30 s in a log before the 2026-09-22 hotfix, +60 s after or undated", () => {

@@ -166,16 +166,21 @@ export interface IEventCooldownReduction {
   triggerSummonIds?: readonly string[];
   /** With `triggerSummonIds`: how long the summon lives (its DB2 duration). */
   summonFadeMs?: number;
-  /** With `triggerSummonIds`: a summon id whose DB2 duration differs from
-   * `summonFadeMs` (Spirit of the Thicket's 6 s Dryad, T378). */
-  summonFadeMsById?: Readonly<Record<string, number>>;
-  /** With `triggerSummonIds`: the same creatures when the log shows them
-   * only through the owner field — creature id (the GUID's 6th field) →
-   * its life in ms. A creature the holder owns that no SPELL_SUMMON row of
-   * the holder names fades at its first row + that life
-   * (`ownedCreatureFadeTimesMs`): the first row is no earlier than the
-   * spawn, so the fade is never read before the game's. */
-  ownedCreatureLifeMs?: Readonly<Record<string, number>>;
+  /** With `triggerSummonIds`: the summoned creatures are read as fade
+   * windows, not instants (`creatureFadeWindows`) — creature id (the GUID's
+   * 6th field) → the longest it can live, in ms. Read both for creatures a
+   * holder SPELL_SUMMON row names and for the ones the log ties to the
+   * holder only through the owner field. A fade is credited at the window's
+   * end and dropped when a press of a `targets` spell falls inside it
+   * (`creatureFadeTimesMs`); `summonFadeMs` is not read for such a row. */
+  creatureLifeMs?: Readonly<Record<string, number>>;
+  /** With `creatureLifeMs`: a talent that makes some creatures live longer —
+   * its lives replace the row's for a holder (and, with the holder's talents
+   * unknown, the longer one is read). */
+  creatureLifeTalent?: {
+    talentSpellId: string;
+    lifeMs: Readonly<Record<string, number>>;
+  };
   /** "Interrupting a spell with X": the unit's own SPELL_INTERRUPT rows of
    * these (interrupt-effect) ids. */
   triggerInterruptIds?: readonly string[];
@@ -787,10 +792,10 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // cooldown of Incarnation: Tree of Life is reduced by 5.0 sec when Grove
   // Guardians fade." DB2 12.1.5.70391: 393381 dummy −5000 (no class mask, a
   // server script), 393418 the 10 s summon pulse; a Grove Guardian (102693)
-  // lives 8 s. Every guardian counts — pressed, summoned by the pulse, or by
-  // Reforestation's free Tree of Life. The fade is read as summon + 8 s: a
-  // killed guardian may fade sooner, never later, so the model's ready
-  // instant is never before the game's. 98 % of Restoration Druids take it.
+  // lives 8 s in DB2. Every guardian counts — pressed, summoned by the
+  // pulse, or by Reforestation's free Tree of Life. Its fade is read as a
+  // window (pipeline T399, below), not summon + 8 s. 98 % of Restoration
+  // Druids take it.
   // Corpus, 2,000 new-season files (every 3rd of the 08-28 manifest), 317
   // Tree of Life recast pairs (form re-shifts dropped): the bare 180 s holds
   // for few of them; 180 − 5 × (guardians summoned in the gap) − 15 ×
@@ -808,22 +813,45 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // fade −5 s like a Grove Guardian's. Forensic replay (approximate; the
   // ledger numbers are the T378 scans): holders 9 of 181 unit-rounds
   // impossible → 1 when every owned Treant and Dryad counts, non-holders 0
-  // of 269. Guardians and Dryads the log shows only through the owner field
-  // (no SPELL_SUMMON row) count too (pipeline T399, GH #235): their fade is
-  // read as first row + life (`ownedCreatureLifeMs`). On tk/T378 that
-  // explains 1 of the 2 holder presses left impossible on the 605 (dc0afedc
-  // r1143: a Treant first seen 2.7 s before the press); 4cd262af r483 stays
-  // 3.8 s short with no such creature, unexplained.
+  // of 269.
+  // Fade windows (pipeline T399, GH #235, coordinator 2026-11-30). A guardian
+  // outlives its DB2 life: its own SPELL_CAST_START / SUCCESS rows (alive
+  // then) after its SPELL_SUMMON row reach 8.80 s on the 605 (1,140 of 5,803
+  // past 8 s) and 8.99 s on the 1215, so summon + 8 s dated fades before the
+  // game's. Durability of Nature 429227 (DB2: aura 218, label, duration
+  // +20 % on 102693 only → 9.6 s) is the one DB2 mechanism, and the holder
+  // split shows it: holders' p50 8.37 s, max 10.32 s (159), non-holders'
+  // p50 7.34 s, max 8.80 s (5,803); the 1215 has no holder. The ~0.8 s past
+  // either DB2 life has no DB2 mechanism (web search nominated only
+  // Verdant Infusion, a dummy on HoTs). Lives patched upward to the corpus
+  // max (Game-Behaviour Rule 7): Grove Guardian 9.0 s, 10.4 s with
+  // Durability of Nature; Sylvan Beckoning's Dryad 9.2 s (DB2 8 s; 8.77 /
+  // 9.12 s seen, Durability of Nature holders no longer); Spirit of the
+  // Thicket's Dryad its DB2 6 s (5.2 s seen). The 1215's one 10.38 s
+  // guardian is a log-stall flush (c964b67e: rows thin out after 50.3 s, 137
+  // rows land at 53.0 s), not a longer life. A fade lies between the
+  // creature's last own cast and spawn + life (or that cast, if later); it is
+  // credited at the window's end and dropped when a Tree of Life / Ancient
+  // of Lore press falls inside the window (it may have fed either cooldown).
+  // Creatures the log ties to the druid only through the owner field (no
+  // SPELL_SUMMON row) are read the same way, their first row as the spawn.
+  // Every one of these moves the ready instant later, never earlier. On
+  // tk/T378 the owner-field reading explains 1 of the 2 holder presses left
+  // impossible on the 605 (dc0afedc r1143: a Treant first seen 2.7 s before
+  // the press); 4cd262af r483 stays 3.8 s short with no such creature,
+  // unexplained.
   "393371": {
     targets: ["33891", "473909"],
     triggerCastIds: [],
     triggerSummonIds: ["102693", "1264618", "1264911"],
-    summonFadeMs: 8000,
-    summonFadeMsById: { "1264911": 6000 },
     // Grove Guardian 54983, Sylvan Beckoning's Dryad 255261, Spirit of the
     // Thicket's Dryad 255363 (each summoned only by its own spell: 150 files
-    // of the 605, 1,229 / 181 / 67 SPELL_SUMMON rows)
-    ownedCreatureLifeMs: { "54983": 8000, "255261": 8000, "255363": 6000 },
+    // of the 605, 1,229 / 181 / 67 SPELL_SUMMON rows); lives above
+    creatureLifeMs: { "54983": 9000, "255261": 9200, "255363": 6000 },
+    creatureLifeTalent: {
+      talentSpellId: "429227",
+      lifeMs: { "54983": 10_400 },
+    },
     seconds: 5,
     note: "Cenarius' Guidance — Incarnation: Tree of Life −5 s as each Grove Guardian or Dryad fades",
   },
@@ -2038,8 +2066,12 @@ export function ownAuraEndTimesMs(
  * fade talent, each of its summons of `triggerSummonIds` `summonFadeMs` after
  * the summon.
  */
-/** A unit another unit owns, as `ownedCreatureFadeTimesMs` reads it. */
-export type OwnedUnit = Pick<ICombatUnit, "id" | "actionOut" | "actionIn">;
+/** A unit another unit owns, as `creatureFadeWindows` reads it. */
+export type OwnedUnit = Pick<
+  ICombatUnit,
+  "id" | "actionOut" | "actionIn" | "spellCastEvents"
+> &
+  Partial<Pick<ICombatUnit, "castStartEvents">>;
 
 /** The round's units `holderId` owns (the parser's `ownerId`: a SPELL_SUMMON
  * row's source, else the advanced log's owner field), the holder itself
@@ -2054,33 +2086,122 @@ export function unitsOwnedBy<U extends OwnedUnit & { ownerId?: string }>(
   );
 }
 
-/** Fade instants (epoch ms) of the creatures `lifeMs` names that the holder
- * owns but no SPELL_SUMMON row of the holder names: first row + life (GH
- * #235). The first row is no earlier than the spawn, so a fade is never
- * read before the game's. */
-export function ownedCreatureFadeTimesMs(
+/** Where a summoned creature can have faded (epoch ms). */
+export interface ICreatureFadeWindow {
+  id: string;
+  /** its SPELL_SUMMON row; for a creature the log ties to the holder only
+   * through the owner field, its first row (no earlier than the spawn) */
+  spawnMs: number;
+  /** the last instant the log shows it alive: its last own cast start or
+   * success, else the spawn */
+  lowerMs: number;
+  /** the latest it can have faded: spawn + its longest life, or its last own
+   * cast when that is later */
+  upperMs: number;
+  ownerOnly: boolean;
+}
+
+/** The fade windows of the creatures `lifeMs` names that the holder summoned
+ * or owns (GH #235, pipeline T399). Every bound is the late one — a cast
+ * proves the creature alive, the spawn is never later than the row read for
+ * it, the life is the longest seen — so a fade is never dated before the
+ * game's. */
+export function creatureFadeWindows(
   holder: Partial<Pick<ICombatUnit, "actionOut">>,
+  summonIds: readonly string[],
   lifeMs: Readonly<Record<string, number>>,
-  ownedUnits: readonly OwnedUnit[],
-): number[] {
-  const summoned = new Set(
-    (holder.actionOut ?? [])
-      .filter((e) => e.logLine.event === LogEvent.SPELL_SUMMON)
-      .map((e) => e.destUnitId),
-  );
-  const out: number[] = [];
+  ownedUnits: readonly OwnedUnit[] = [],
+): ICreatureFadeWindow[] {
+  const npcOf = (id: string) =>
+    id.startsWith("Creature-") ? (id.split("-")[5] ?? "") : "";
+  const byId = new Map(ownedUnits.map((u) => [u.id, u]));
+  const lastCastMs = (c: OwnedUnit | undefined, fromMs: number) => {
+    let last = Number.NEGATIVE_INFINITY;
+    for (const e of [
+      ...(c?.spellCastEvents ?? []),
+      ...(c?.castStartEvents ?? []),
+    ])
+      if (e.logLine.timestamp >= fromMs && e.logLine.timestamp > last)
+        last = e.logLine.timestamp;
+    return last;
+  };
+  const windowOf = (
+    id: string,
+    spawnMs: number,
+    life: number,
+    ownerOnly: boolean,
+  ): ICreatureFadeWindow => {
+    const cast = lastCastMs(byId.get(id), spawnMs);
+    return {
+      id,
+      spawnMs,
+      lowerMs: Math.max(spawnMs, cast),
+      upperMs: Math.max(spawnMs + life, cast),
+      ownerOnly,
+    };
+  };
+  const out: ICreatureFadeWindow[] = [];
+  const summoned = new Set<string>();
+  for (const e of holder.actionOut ?? []) {
+    if (e.logLine.event !== LogEvent.SPELL_SUMMON) continue;
+    summoned.add(e.destUnitId);
+    if (!summonIds.includes(String(e.spellId))) continue;
+    const life = lifeMs[npcOf(e.destUnitId)];
+    if (life !== undefined)
+      out.push(windowOf(e.destUnitId, e.logLine.timestamp, life, false));
+  }
   for (const c of ownedUnits) {
-    if (summoned.has(c.id) || !c.id.startsWith("Creature-")) continue;
-    const life = lifeMs[c.id.split("-")[5] ?? ""];
+    if (summoned.has(c.id)) continue;
+    const life = lifeMs[npcOf(c.id)];
     if (life === undefined) continue;
     let first = Number.POSITIVE_INFINITY;
-    for (const e of c.actionOut ?? [])
+    for (const e of [...(c.actionOut ?? []), ...(c.actionIn ?? [])])
       if (e.logLine.timestamp < first) first = e.logLine.timestamp;
-    for (const e of c.actionIn ?? [])
-      if (e.logLine.timestamp < first) first = e.logLine.timestamp;
-    if (Number.isFinite(first)) out.push(first + life);
+    if (Number.isFinite(first)) out.push(windowOf(c.id, first, life, true));
   }
-  return out;
+  return out.sort((x, y) => x.spawnMs - y.spawnMs);
+}
+
+/** The fade instants a `creatureLifeMs` row credits: each window's end,
+ * except a window a press of one of the row's `targets` falls inside — the
+ * fade may have come before that press (and fed the cooldown it ended) or
+ * after it, so neither cooldown is credited (codex 85-claude-b-T399-1 #1). */
+export function creatureFadeTimesMs(
+  holder: Partial<Pick<ICombatUnit, "actionOut" | "spellCastEvents">>,
+  r: Pick<
+    IEventCooldownReduction,
+    "targets" | "triggerSummonIds" | "creatureLifeMs" | "creatureLifeTalent"
+  >,
+  ownedUnits: readonly OwnedUnit[] = [],
+  /** the holder's talents, for `creatureLifeTalent`; absent → the longer
+   * life */
+  holds?: (talentSpellId: string) => boolean,
+): number[] {
+  if (!r.creatureLifeMs) return [];
+  const t = r.creatureLifeTalent;
+  const lifeMs: Record<string, number> = { ...r.creatureLifeMs };
+  if (t)
+    for (const [id, ms] of Object.entries(t.lifeMs))
+      lifeMs[id] = holds
+        ? holds(t.talentSpellId)
+          ? ms
+          : (lifeMs[id] ?? ms)
+        : Math.max(ms, lifeMs[id] ?? 0);
+  const presses = (holder.spellCastEvents ?? [])
+    .filter(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        r.targets.includes(String(e.spellId)),
+    )
+    .map((e) => e.logLine.timestamp);
+  return creatureFadeWindows(
+    holder,
+    r.triggerSummonIds ?? [],
+    lifeMs,
+    ownedUnits,
+  )
+    .filter((w) => !presses.some((p) => p > w.lowerMs && p <= w.upperMs))
+    .map((w) => w.upperMs);
 }
 
 /** How far from an aura's application a cast row of its id still is that
@@ -2098,8 +2219,9 @@ export function eventTriggerTimesMs(
     | "simultaneousUses"
     | "triggerSummonIds"
     | "summonFadeMs"
-    | "summonFadeMsById"
-    | "ownedCreatureLifeMs"
+    | "creatureLifeMs"
+    | "creatureLifeTalent"
+    | "targets"
     | "triggerInterruptIds"
     | "triggerOwnAuraEndIds"
     | "triggerSelfAuraAppliedIds"
@@ -2112,9 +2234,13 @@ export function eventTriggerTimesMs(
   /** the round's end (epoch ms), for the aura ends the log left out
    * (`ownAuraEndTimesMs`) */
   untilMs?: number,
-  /** the units the holder owns (`unitsOwnedBy`), for `ownedCreatureLifeMs`;
-   * absent → none read */
+  /** the units the holder owns (`unitsOwnedBy`), for `creatureLifeMs`:
+   * their casts and the owner-field-only ones; absent → the summoned ones
+   * alone, on spawn + life */
   ownedUnits?: readonly OwnedUnit[],
+  /** the holder's talents, for `creatureLifeTalent`; absent → the longer
+   * life */
+  holds?: (talentSpellId: string) => boolean,
 ): number[] {
   const schoolMask = r.triggerCastSchoolMask;
   const out = unit.spellCastEvents
@@ -2194,20 +2320,15 @@ export function eventTriggerTimesMs(
       )
         out.push(e.logLine.timestamp);
   const summonIds = r.triggerSummonIds;
-  if (summonIds?.length)
+  if (r.creatureLifeMs)
+    out.push(...creatureFadeTimesMs(unit, r, ownedUnits, holds));
+  else if (summonIds?.length)
     for (const e of unit.actionOut ?? [])
       if (
         e.logLine.event === LogEvent.SPELL_SUMMON &&
         summonIds.includes(String(e.spellId))
       )
-        out.push(
-          e.logLine.timestamp +
-            (r.summonFadeMsById?.[String(e.spellId)] ?? r.summonFadeMs ?? 0),
-        );
-  if (r.ownedCreatureLifeMs && ownedUnits?.length)
-    out.push(
-      ...ownedCreatureFadeTimesMs(unit, r.ownedCreatureLifeMs, ownedUnits),
-    );
+        out.push(e.logLine.timestamp + (r.summonFadeMs ?? 0));
   const hitIds = r.triggerHitIds;
   if (hitIds?.length) {
     const hits = landedHitRows(unit, hitIds)
@@ -2411,7 +2532,8 @@ export function eventTriggersFor(
     id: string,
   ) => Pick<ICombatUnit, "spellCastEvents" | "auraEvents"> | undefined,
   /** the units the holder owns (`unitsOwnedBy`), for a summon trigger's
-   * `ownedCreatureLifeMs`; absent → none read */
+   * `creatureLifeMs`: their casts and the owner-field-only ones; absent →
+   * the summoned ones alone, on spawn + life */
   ownedUnits?: readonly OwnedUnit[],
 ): IEventTrigger[] {
   const holderSpec = unit.spec === undefined ? undefined : String(unit.spec);
@@ -2458,7 +2580,7 @@ export function eventTriggersFor(
         setBonused(
           r,
           bonused(r, [
-            ...eventTriggerTimesMs(unit, r, untilMs, ownedUnits).map(
+            ...eventTriggerTimesMs(unit, r, untilMs, ownedUnits, holds).map(
               (atMs) => ({
                 atMs,
                 seconds: eventReductionSecondsAt(

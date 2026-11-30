@@ -204,7 +204,7 @@ export function run(ctx: IRoundCtx): void {
         });
       /** guardians and Dryads that faded inside [a, b] — the producer's
        * fade times (`eventTriggerTimesMs` on the Guidance row, with the
-       * owner-field-only ones the ledger reads: `unitsOwnedBy`), for a unit
+       * owned creatures and the talents the ledger reads them with), for a unit
        * the ledger credits with the row (codex T378-1b #1), the opening
        * instant included as the ledger includes it (-1b #2) */
       const guided = eventReductionsFor(cd.spellId, (t) =>
@@ -216,6 +216,7 @@ export function run(ctx: IRoundCtx): void {
             GUIDANCE,
             undefined,
             unitsOwnedBy(ctx.legacy.units, u.id),
+            (t) => unitHoldsScriptedTalent(u, t),
           ).map((ms) => sec(ms))
         : [];
       const fadesIn = (a: number, b: number): number =>
