@@ -22,11 +22,14 @@
  *       immunity` and the window holds none;
  *     - `forced, uncovered`: it reads so and every immunity in the window is
  *       a school-limited one that does not cover;
- *     - `covered, not forced`: it does not, and a school-limited immunity in
- *       the window covers (one never ends at a hit or its holder's action,
- *       so it held: A30 reads it as the full immunity).
- *    Whether a stealth-kind immunity held (GH #195, fact11 D47) is fact11's
- *    `immunityBaitedSelfBroken`, not this check. Counted: every FAILED line
+ *     - `held, not forced`: it does not, and an immunity in the window
+ *       covers and held — the producer's own break test: a stealth-kind one
+ *       a hit (`stealthEndedByHitInRound`) or its holder's own action
+ *       (`stealthOwnActionEndS`) ended inside the round did not hold, every
+ *       other one did (a school-limited one counts as the full immunity
+ *       once it covers, A30).
+ *    A `forced` resting on a stealth-kind immunity that did not hold is
+ *    fact11's `immunityBaitedSelfBroken`, not this check. Counted: every FAILED line
  *    with a unique attempt whose window holds an immunity or that reads
  *    `forced a full immunity`. A bracket two attempts on the target share is
  *    not placed and not counted.
@@ -42,7 +45,10 @@ import {
   killAttemptDamageBySchoolOf,
   killAttemptImmunityCovers,
   killAttemptImmunityInWindow,
+  stealthEndedByHitInRound,
+  stealthOwnActionEndS,
 } from "@gladlog/analysis/src/utils/killAttempts";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type IRoundCtx, nameOf, secOf } from "./ctx";
@@ -65,6 +71,8 @@ export function run(ctx: IRoundCtx): void {
   const friends = ctx.players.filter((p: any) => p.reaction === owner.reaction);
   const enemies = ctx.players.filter((p: any) => p.reaction === other);
   let attempts: ReturnType<typeof extractKillAttempts> | undefined;
+  let roundEnd: number | undefined;
+  let units: any[] | undefined;
   for (const l of ctx.lines) {
     const m = KILL_ATTEMPT_FAILED.exec(l);
     if (!m) continue;
@@ -107,6 +115,17 @@ export function run(ctx: IRoundCtx): void {
     const covers = immunities.filter((iv) =>
       killAttemptImmunityCovers(iv.spellId, damageBySchool),
     );
+    // the producer's own break test (`attributeFailure`'s `brokeItself`):
+    // a stealth-kind immunity a hit or its holder's own action ended
+    // inside the round; every other immunity holds
+    roundEnd ??= roundEndMs(ctx.legacy);
+    units ??= Object.values(ctx.legacy.units ?? {});
+    const held = covers.filter(
+      (iv) =>
+        !stealthEndedByHitInRound(iv, ctx.start, roundEnd!) &&
+        stealthOwnActionEndS(target, iv, ctx.start, roundEnd!, units!) ===
+          undefined,
+    );
     const named = (ivs: typeof immunities): string =>
       ivs
         .map(
@@ -138,19 +157,14 @@ export function run(ctx: IRoundCtx): void {
         `${target.name} [${m[1]}–${m[2]}]: reads ${FORCED}; ${named(immunities)} cover too little of the attempt's damage (${schools()})`,
         l,
       );
-    else if (!forced) {
-      const limited = covers.filter(
-        (iv) => limitedImmunitySchoolMask(iv.spellId) !== undefined,
+    else if (!forced && held.length > 0)
+      ctx.violate(
+        C,
+        "held, not forced",
+        Math.round(fromMs),
+        factId,
+        `${target.name} [${m[1]}–${m[2]}]: ${named(held)} held${held.some((iv) => limitedImmunitySchoolMask(iv.spellId) !== undefined) ? ` and covers the attempt's damage (${schools()})` : ""}; the line does not read ${FORCED}`,
+        l,
       );
-      if (limited.length > 0)
-        ctx.violate(
-          C,
-          "covered, not forced",
-          Math.round(fromMs),
-          factId,
-          `${target.name} [${m[1]}–${m[2]}]: ${named(limited)} covers the attempt's damage (${schools()}); the line does not read ${FORCED}`,
-          l,
-        );
-    }
   }
 }

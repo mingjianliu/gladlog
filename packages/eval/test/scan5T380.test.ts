@@ -24,6 +24,12 @@ import { run } from "../scripts/scan5/t380";
 const START = 1_000_000;
 const BLESSING_OF_PROTECTION = "1022";
 const DIVINE_SHIELD = "642";
+const VANISH = "11327";
+const AURA_NAME: Record<string, string> = {
+  [BLESSING_OF_PROTECTION]: "Blessing of Protection",
+  [DIVINE_SHIELD]: "Divine Shield",
+  [VANISH]: "Vanish",
+};
 const PHYSICAL = "0x1";
 const SHADOW = "0x20";
 
@@ -37,13 +43,16 @@ const row = (event: string, ms: number) => ({
 
 /** A failed attempt printed [0:10–0:15] on a rogue (the attempt's own
  * bounds 10.2–15.4 s) whose paladin put `aura` on it at `auraMs` (removed
- * 10 s later), while our team hit it for 100k in `school`. */
+ * 10 s later unless `unlogged`), while our team hit it for 100k in
+ * `school`; `rogueCastMs`: the rogue's own cast. */
 function scan(opts: {
   cause: string;
   school: string;
   aura?: string;
   auraMs?: number;
   attempts?: number;
+  unlogged?: boolean;
+  rogueCastMs?: number;
 }): string[] {
   const { aura = BLESSING_OF_PROTECTION, auraMs = 12_000 } = opts;
   const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
@@ -62,30 +71,45 @@ function scan(opts: {
     pid: "5",
     reaction: 2,
     info: {},
-    spellCastEvents: [],
+    spellCastEvents:
+      opts.rogueCastMs === undefined
+        ? []
+        : [
+            {
+              logLine: row(LogEvent.SPELL_CAST_SUCCESS, opts.rogueCastMs),
+              timestamp: START + opts.rogueCastMs,
+              spellId: "1833",
+              spellName: "Cheap Shot",
+              srcUnitId: "r",
+              srcUnitName: "Rogue",
+              destUnitId: "o",
+            },
+          ],
     auraEvents: [
       {
         logLine: row(LogEvent.SPELL_AURA_APPLIED, auraMs),
         timestamp: START + auraMs,
         spellId: aura,
-        spellName:
-          aura === DIVINE_SHIELD ? "Divine Shield" : "Blessing of Protection",
-        srcUnitId: "p",
-        srcUnitName: "Pal",
+        spellName: AURA_NAME[aura],
+        srcUnitId: aura === VANISH ? "r" : "p",
+        srcUnitName: aura === VANISH ? "Rogue" : "Pal",
         destUnitId: "r",
         destUnitName: "Rogue",
       },
-      {
-        logLine: row(LogEvent.SPELL_AURA_REMOVED, auraMs + 10_000),
-        timestamp: START + auraMs + 10_000,
-        spellId: aura,
-        spellName:
-          aura === DIVINE_SHIELD ? "Divine Shield" : "Blessing of Protection",
-        srcUnitId: "p",
-        srcUnitName: "Pal",
-        destUnitId: "r",
-        destUnitName: "Rogue",
-      },
+      ...(opts.unlogged
+        ? []
+        : [
+            {
+              logLine: row(LogEvent.SPELL_AURA_REMOVED, auraMs + 10_000),
+              timestamp: START + auraMs + 10_000,
+              spellId: aura,
+              spellName: AURA_NAME[aura],
+              srcUnitId: aura === VANISH ? "r" : "p",
+              srcUnitName: aura === VANISH ? "Rogue" : "Pal",
+              destUnitId: "r",
+              destUnitName: "Rogue",
+            },
+          ]),
     ],
     damageIn: [11_000, 13_000].map((ms) => ({
       logLine: row(LogEvent.SPELL_DAMAGE, ms),
@@ -161,7 +185,7 @@ describe("killAttemptImmunityCoverage (T380)", () => {
         cause: "saved by external (Blessing of Protection)",
         school: PHYSICAL,
       }),
-    ).toEqual(["covered, not forced"]);
+    ).toEqual(["held, not forced"]);
   });
 
   it("accepts an uncovered Blessing of Protection named as an external", () => {
@@ -177,6 +201,39 @@ describe("killAttemptImmunityCoverage (T380)", () => {
     expect(
       scan({ cause: FORCED, school: SHADOW, aura: DIVINE_SHIELD }),
     ).toEqual([]);
+  });
+
+  it("flags a Divine Shield in the window the line does not read as forced", () => {
+    expect(
+      scan({
+        cause: "not enough damage",
+        school: SHADOW,
+        aura: DIVINE_SHIELD,
+      }),
+    ).toEqual(["held, not forced"]);
+  });
+
+  it("accepts a Vanish its holder's own action ended, not read as forced", () => {
+    expect(
+      scan({
+        cause: "not enough damage",
+        school: PHYSICAL,
+        aura: VANISH,
+        unlogged: true,
+        rogueCastMs: 12_500,
+      }),
+    ).toEqual([]);
+  });
+
+  it("flags a Vanish that held, not read as forced", () => {
+    expect(
+      scan({
+        cause: "not enough damage",
+        school: PHYSICAL,
+        aura: VANISH,
+        auraMs: 14_000,
+      }),
+    ).toEqual(["held, not forced"]);
   });
 
   it("flags forced with no immunity in the attempt's window", () => {
