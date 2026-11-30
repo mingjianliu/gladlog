@@ -34,7 +34,7 @@ Whenever official data is reached **through a hand-maintained list** — a candi
 Claims about what the game does — a duration, a modifier, a proc — rot on a patch cycle and are wrong in ways that look exactly like correct data. They need a stricter evidence bar and a re-runnable check.
 
 1. **Three-way evidence, and the mask is the load-bearing third**: (a) the DB2 row, (b) its `SpellClassOptions` mask *or* SpellLabel actually covering the target spell, (c) a corpus split, with (d) the arithmetic reconciling. Ask for **both encodings** (class mask, aura 107/108; label, aura 218/219) — read legs (a)+(b) from `talentEffectInventoryGenerated.json` via `durationCandidatesFromInventory.ts` + `durationTalentScan --candidates`, never from the mask-only `modsRaw`.
-2. **Ask DB2 first, use the corpus to choose — not to nominate.**
+2. **Ask DB2 first, use the corpus to choose — not to nominate.** When DB2 and the tooltips leave a mechanism or a number unexplained, a web search (patch notes, Wowhead, warcraft.wiki.gg, class guides) may nominate candidates — search by spell / talent name or id only, never a player name. A search result is a lead, not evidence: it still needs DB2 or a corpus split to be built; a number only the web and the corpus support goes to the user as a ruling, with the source links (user ruling 2026-11-30).
 3. **Never require the control group to lack the talent** (that discards every universally-taken talent).
 4. **Read ranks from COMBATANT_INFO; never infer them from the arithmetic** (per-rank vs total-at-max-rank is not uniform across talents).
 5. **Run the arithmetic against the DB2 base, not the hand override.**
