@@ -61,4 +61,14 @@ describe("deriveVideoMoments", () => {
     expect(() => ids([{ t: 1, label: "Kick\ud800" }])).not.toThrow();
     expect(ids([{ t: 1, label: "Kick\ud800" }])).toHaveLength(1);
   });
+
+  it("同一 AI chip 的单位顺序变了 id 不变(codex 85-claude-b-T382-7 #1)", () => {
+    const id = (unitNames: string[]) =>
+      deriveVideoMoments(
+        {} as never,
+        [{ t: 39, label: "Held cooldown", unitNames }],
+        "en",
+      ).find((m) => m.kind === "ai")!.id;
+    expect(id(["Mage", "Priest"])).toBe(id(["Priest", "Mage"]));
+  });
 });

@@ -73,7 +73,9 @@ export function deriveVideoMoments(
     // does not renumber the other (-4 #1). Identical chips (same time, label
     // and units) are one moment — they were one feed row under the old label
     // key too, and numbering them let a refresh to one drop it (-5 #1).
-    const id = `ai:${c.t}:${JSON.stringify([c.label, c.unitNames ?? []])}`;
+    // units sorted: a refreshed finding citing the same players in another
+    // order is the same chip (codex -7 #1)
+    const id = `ai:${c.t}:${JSON.stringify([c.label, [...(c.unitNames ?? [])].sort()])}`;
     if (aiSeen.has(id)) continue;
     aiSeen.add(id);
     out.push({
