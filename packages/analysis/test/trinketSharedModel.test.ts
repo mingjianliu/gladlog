@@ -489,25 +489,26 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
   });
 
   it("#1: a locked tier whose trinket an unseen press holds does not print `trinket up`", () => {
-    const attempt = (hiddenBack?: number): any => ({
-      targetUnitId: "e1",
-      targetName: "Priest-H",
-      anchor: "stun",
-      anchorSpellName: "Kidney Shot",
-      openingDrLevel: "full",
-      fromSeconds: 63.983,
-      toSeconds: 70,
-      stuns: [{}],
-      opportunity: { tier: "locked", wallsInHand: [] },
-      teamDamageToTarget: 1_000_000,
-      teamDamageToTargetInBracket: 1_000_000,
-      teamDamageTotal: 1_500_000,
-      teamOnTargetPct: 66,
-      killed: true,
-      ...(hiddenBack === undefined
-        ? {}
-        : { trinketHiddenPressBackSeconds: hiddenBack }),
-    });
+    const attempt = (hiddenBack?: number): never =>
+      ({
+        targetUnitId: "e1",
+        targetName: "Priest-H",
+        anchor: "stun",
+        anchorSpellName: "Kidney Shot",
+        openingDrLevel: "full",
+        fromSeconds: 63.983,
+        toSeconds: 70,
+        stuns: [{}],
+        opportunity: { tier: "locked", wallsInHand: [] },
+        teamDamageToTarget: 1_000_000,
+        teamDamageToTargetInBracket: 1_000_000,
+        teamDamageTotal: 1_500_000,
+        teamOnTargetPct: 66,
+        killed: true,
+        ...(hiddenBack === undefined
+          ? {}
+          : { trinketHiddenPressBackSeconds: hiddenBack }),
+      }) as never;
     const lines = formatKillAttemptsForContext([attempt(132.645)]);
     const line = lines.find((l) => l.includes("Priest-H"))!;
     expect(line).toContain("trinket pressed unseen (back 2:12; ");
