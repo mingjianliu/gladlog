@@ -173,8 +173,9 @@
  *    AVOIDED?]   <pid>: <name>` line at its second.
  *  - `hardCastLanded` (new: hard-cast outcome): an `[ENEMY HARD CAST]` line
  *    says `landed` iff the completed cast (the caster's SUCCESS of that
- *    spell after the line's second) has a damage row of it on its target,
- *    or a SPELL_ABSORBED row of it on that target, inside 2.5 s.
+ *    spell after the line's second) has an impact of its id on its target
+ *    (`hardCastLandedImpacts`: a landed hit, an absorb-only impact, no
+ *    reflected return) inside 2.5 s.
  *  - `periodicImmune` (new: DoT ticks): a `[YOU]` / `[TEAM]` press line
  *    tagged `[IMMUNE…` whose spell's IMMUNE rows inside 3 s of the press are
  *    all SPELL_PERIODIC_MISSED (later ticks) is wrong.
@@ -267,6 +268,7 @@ import {
   isExternalSaveId,
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { hardCastLandedImpacts } from "@gladlog/analysis/src/utils/hardCastOutcome";
 import {
   DEFERRAL_SHIELD_DAMAGE_IDS,
   isAttackerSideAbsorb,
@@ -1801,19 +1803,13 @@ function runRound(ctx: IContext): void {
               Math.abs(c.logLine.timestamp - sMs) <= 2500,
           );
           const inR = (ms: number) => ms >= sMs && ms <= sMs + 2500;
-          const hit =
-            ((caster.damageOut ?? []) as any[]).some(
-              (d) =>
-                d.spellId === succ.spellId &&
-                d.destUnitId === dest &&
-                inR(d.logLine.timestamp),
-            ) ||
-            ((units.find((u) => u.id === dest)?.absorbsIn ?? []) as any[]).some(
-              (a) =>
-                a.attackerId === caster.id &&
-                a.attackSpellId === succ.spellId &&
-                inR(a.timestamp),
-            );
+          // the line's own reading of a bolt that reached its target
+          // (`hardCastLandedImpacts`, pipeline T407)
+          const hit = hardCastLandedImpacts(
+            caster,
+            String(succ.spellId),
+            units,
+          ).some((d) => d.destUnitId === dest && inR(d.ms));
           if (crowded) continue;
           bump("hardCastLanded");
           if (hit !== (hm[5] === "landed"))

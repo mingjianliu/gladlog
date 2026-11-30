@@ -181,6 +181,7 @@ import * as externalDamage from "@gladlog/analysis/src/utils/externalDamage";
 import * as forcedDisplacement from "@gladlog/analysis/src/utils/forcedDisplacement";
 import * as gapClosers from "@gladlog/analysis/src/utils/gapClosers";
 import * as groundingRedirects from "@gladlog/analysis/src/utils/groundingRedirects";
+import * as hardCastOutcome from "@gladlog/analysis/src/utils/hardCastOutcome";
 import * as healerExposureAnalysis from "@gladlog/analysis/src/utils/healerExposureAnalysis";
 import * as healerOffenseAnalysis from "@gladlog/analysis/src/utils/healerOffenseAnalysis";
 import * as hiddenPress from "@gladlog/analysis/src/utils/hiddenPress";
@@ -5084,7 +5085,12 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/data/talentScriptedCooldowns.ts`,
     symbol: "landedHitRows",
     mod: talentScriptedCooldowns,
+  },  {
+    file: `${A}/utils/hardCastOutcome.ts`,
+    symbol: "hardCastLandedImpacts",
+    mod: hardCastOutcome,
   },
+
   {
     file: `${A}/data/talentScriptedCooldowns.ts`,
     symbol: "ownAuraStacksLostTimesMs",

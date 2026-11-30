@@ -47,6 +47,7 @@ import {
   MANA_COOLDOWN_SPELL_IDS,
 } from "../context/timelineHelpers";
 import { ENEMY_UTILITY_EXTRA_IDS } from "../context/timelineSections/enemyCd";
+import { HARD_CAST_KILL_SPELLS } from "../context/timelineSections/enemyHardCast";
 import {
   DARK_SIMULACRUM_COPY_BUFF_ID,
   DARK_SIMULACRUM_ID,
@@ -1269,6 +1270,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "context/timelineSections/enemyCd.ts",
     "cast",
     () => set(ENEMY_UTILITY_EXTRA_IDS),
+  ),
+  t(
+    "HARD_CAST_KILL_SPELLS",
+    "context/timelineSections/enemyHardCast.ts",
+    "cast",
+    () => set(HARD_CAST_KILL_SPELLS),
   ),
   t(
     "BURST_LEAD_CD_EXCLUDED_IDS",
