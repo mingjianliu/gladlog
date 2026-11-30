@@ -2148,8 +2148,8 @@ export function opposingHitsOnUnit(
         spellId: row.spellId,
         srcUnitId: row.srcUnitId,
         srcUnitFlags: row.srcUnitFlags,
-        atMs: row.logLine.timestamp,
-        periodic: row.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+        atMs: row.logLine?.timestamp ?? row.timestamp,
+        periodic: row.logLine?.event === LogEvent.SPELL_PERIODIC_DAMAGE,
       }),
     };
     const side =
@@ -2382,7 +2382,7 @@ export function getTopDamageSourcesInWindow(
   const recordsAttackSpell = (unit.absorbsIn ?? []).some(
     (a) => a.attackSpellId !== undefined,
   );
-  for (let a of unit.absorbsIn ?? []) {
+  for (const a of unit.absorbsIn ?? []) {
     if (a.timestamp < startMs || a.timestamp > endMs) continue;
     if (!a.attackerId) continue;
     const aFlags = attributedSrcFlags(unit, {
@@ -2391,13 +2391,12 @@ export function getTopDamageSourcesInWindow(
       srcUnitFlags: a.srcUnitFlags,
       atMs: a.timestamp,
     });
-    if (aFlags !== a.srcUnitFlags) a = { ...a, srcUnitFlags: aFlags };
     if (
       isRedistributionRow(
         unit,
         a.attackSpellId,
         a.attackerId,
-        a.srcUnitFlags,
+        aFlags,
         a.destUnitFlags,
         sides,
       )
@@ -2425,15 +2424,7 @@ export function getTopDamageSourcesInWindow(
       absorbedIn.set(ability, (absorbedIn.get(ability) ?? 0) + amt);
       continue;
     }
-    if (
-      isSameSideSource(
-        unit,
-        a.attackerId,
-        a.srcUnitFlags,
-        sides,
-        a.destUnitFlags,
-      )
-    )
+    if (isSameSideSource(unit, a.attackerId, aFlags, sides, a.destUnitFlags))
       continue;
     const amt = Math.abs(a.absorbedAmount);
     if (amt <= 0) continue;
@@ -2443,7 +2434,7 @@ export function getTopDamageSourcesInWindow(
     const swing = noSpell && recordsAttackSpell;
     const unknownAttack = noSpell && !recordsAttackSpell;
     const hit =
-      keyOfHit.get(hitKey(a.attackerId, a.attackSpellId, a.srcUnitFlags)) ??
+      keyOfHit.get(hitKey(a.attackerId, a.attackSpellId, aFlags)) ??
       damageEventParts(
         {
           srcUnitId: a.attackerId,
@@ -2451,7 +2442,7 @@ export function getTopDamageSourcesInWindow(
           // (slimmed) documents and was not the attacker's here anyway: 1,228
           // "Unknown — … absorbed" mentions on the 605-file slice (agy review)
           srcUnitName: unitNames?.get(a.attackerId) ?? "",
-          srcUnitFlags: a.srcUnitFlags,
+          srcUnitFlags: aFlags,
           spellId: noSpell ? undefined : a.attackSpellId,
           spellName: swing
             ? "Melee"

@@ -62,12 +62,12 @@
  */
 import { ownerCastCancels } from "@gladlog/analysis/src/utils/castCancels";
 import { STASIS_STORABLE_HEAL_IDS } from "@gladlog/analysis/src/utils/combatStates";
-import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
   attributedSrcFlags,
   buildRosterSides,
   isSameSideSource,
 } from "@gladlog/analysis/src/utils/rosterSide";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { unloggedSilencesOnOwner } from "@gladlog/analysis/src/utils/unloggedSilence";
 import {
   type AtomicArenaCombat,
@@ -173,7 +173,7 @@ const MISSILE_MS = 700;
 function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
   const o = ctx.owner;
   if (!o) return;
-  const rows = ((o.auraEvents ?? []) as any[])
+  const rows = ((o.auraEvents ?? []) as ICombatUnit["auraEvents"])
     .filter(
       (a) =>
         (a.spellId === "370537" || a.spellId === "370562") &&

@@ -152,10 +152,10 @@ function charmApps(
  * that read as a teammate's — out of the death's Top damage. A damage row
  * counts when periodic (`periodic`), an absorb row when the aura is up.
  */
-export function attributedSrcFlags(
+export function attributedSrcFlags<F extends number | undefined>(
   victim: Pick<ICombatUnit, "id" | "auraEvents">,
-  row: IAttributedRow,
-): number | undefined {
+  row: IAttributedRow & { srcUnitFlags: F },
+): F {
   if (row.periodic === false || !row.spellId || !row.srcUnitId)
     return row.srcUnitFlags;
   if (isControlledPlayerFlags(row.srcUnitId, row.srcUnitFlags))
@@ -171,6 +171,6 @@ export function attributedSrcFlags(
   return last &&
     !last.removed &&
     isControlledPlayerFlags(row.srcUnitId, last.flags)
-    ? last.flags
+    ? (last.flags as F)
     : row.srcUnitFlags;
 }
