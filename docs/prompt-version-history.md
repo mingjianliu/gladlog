@@ -9332,3 +9332,50 @@ invisAfterAction 13 / 212 | 12 / 143 -> 0), T315 (scan5 class-C checks read the
 producer's own predicates: in-total 758 -> 525 | 922 -> 712 on its base), T349
 (GH #232, docs: the datagen build 12.1.5.70391) and GH233 (an e2e wait) are
 eval, desktop or docs only.
+
+v688 (pipeline WSL bundle A = W8 + W9 + E1 + W10a: T252 T286 T296 T247 T297 T282
+T288 T275 T295 T298 T299 T303, on dev d6be4e375). The chain the bundle checks
+BW-8, BW-9, BW-E1 and BW-10-W10a passed on (gates identical; no scan kind rose
+but BW-E1's one per corpus, T295's newly checked Divine Protection rows, below)
+is re-picked onto d6be4e375 without T301, whose review fixes are written against
+an aura-row split dev no longer has (it follows in the next bundle): 47 commits,
+one import line restored for dev's T346 and T303's legend taken into the zh
+prompt goldens, changed lines identical but for import lines merged with dev's
+renames. This bundle's own full check (BW-13-A on wsl2, d6be4e375 -> 45973acb1,
+605 | 1215): gates identical; scan kinds rose 0 | 0, fell 6 | 5; in-total
+violations 11,283 -> 8,775 | 10,085 -> 7,760. Every fallen kind is attributed
+below. Per ticket (605 | 1215; a number measured on the ticket's own base says
+so, and one the tickets share is marked not split by ticket): T252 (user ruling
+R105) — our disarm on an enemy prints the [DISARM] line (target, by whom,
+length, trinket break), and a refused disarm press says PARRIED / DODGED /
+MISSED: +3,658 | +3,594 [DISARM] lines; enemyDisarmLine 2,139 | 2,148 -> 0,
+disarmMissTag 37 | 18 -> 0, pressMultiBreak 174 | 183 -> 0; the [DISARM] legend
+now reads "a disarm on that player (your team's or an enemy)" (993 | 930 legend
+lines reworded, 526 | 516 files newly carry it). T297 — a disarm or root the
+round ended on is never bound to a trinket press, on either side. T286 — a
+press's triggered heal logged a millisecond before its aura row is the press's
+(press HP read in place). T296 — Survival Instincts is priced by log date (the
+2026-09-01 Feral PvP hotfix): on its own base talentWallPrinted Survival
+Instincts 27 -> 9 and stackedWallPrice 4 -> 0; in this bundle (on d6be4e375)
+talentWallPrinted Survival Instincts 29 -> 0 on the 605 (unchanged on the 1215).
+T247 — Survival of the Fittest with Shell Cover is 33 %, not 25 %:
+talentWallPrinted Survival of the Fittest 319 -> 49 | 186 -> 54;
+stackedWallPrice 33 | 27 -> 0 in this bundle, T296 and T247 together (on their
+own bases 4 and 29 | 27; not split by ticket); one 605 menu row more (856fd105
+r4). T282 — Guardian Spirit's Guardian Angel clock starts at the pressed buff's
+end on the press's own target, not at the Divine Hymn copy's removal (one
+cover-set candidate, the Holy Priest's [VULNERABLE] window 1:16–1:25 in d5c8aca1
+round 1, which BW-13-A also adds on the 605 in two owner views; none on the
+1215). T288 — one Felblade press logging two cast ids in one millisecond (213243
++ 232893) is one press, judged by the companion row's school. T303 — a
+Mistweaver's Fortifying Brew (120954) holds damage back into Stagger: its absorb
+rows are a deferral, the held part prices its wall, and the deferred legend
+names the brew (1,140 cover contexts). Eval-only, measured by BW-E1 (a scan's
+own change cannot show in BW-13-A, which runs one scan version on both sides):
+T275 (pressedInsideNeverBack reads a variant's press: Predator's Wake 36 -> 0 on
+the 1215, and pressedInsideSplit's Predator's Wake 36 -> 0 with its checked rows
+54 -> 18), T295 (talentWallPrinted maps a printed name to every talented aura
+id: Divine Protection 6 -> 11 | 6 -> 9, BW-E1's one rise per corpus, from newly
+checked rows), T298 (spellRangeGroundTruth measures an ally buff to the ally it
+landed on), T299 (saveCdImpactScan prices an Aura Mastery press's wall as the
+product does).

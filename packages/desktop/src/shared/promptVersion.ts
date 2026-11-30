@@ -2083,5 +2083,15 @@
  *  aura's doses; gap-closer readiness reads the shared cooldown model; a
  *  kick's lock does not stop a late override. See
  *  docs/prompt-version-history.md.
+ * v688 (2026-11-29; pipeline WSL bundle A = W8 + W9 + E1 + W10a: T252 T286
+ *  T296 T247 T297 T282 T288 T303 and four eval tickets): our disarm on an
+ *  enemy prints the [DISARM] line and a refused disarm press its miss (user
+ *  ruling R105); a disarm or root the round ended on takes no trinket tail
+ *  on either side; a press's own trigger heal logged just before its row is
+ *  the press's; Survival Instincts is priced by log date and Survival of the
+ *  Fittest with Shell Cover at 33 %; Guardian Spirit's clock starts at the
+ *  pressed buff's end; one Felblade press is one press; a Mistweaver's
+ *  Fortifying Brew holds damage back like Stagger. See
+ *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 687;
+export const PROMPT_VERSION = 688;
