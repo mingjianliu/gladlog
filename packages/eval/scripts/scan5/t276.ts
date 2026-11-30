@@ -34,6 +34,7 @@ import {
   cdSecondsUntilReady,
   extractMajorCooldowns,
   type IMajorCooldownInfo,
+  unitCooldownOf,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   chargelessBatchAuraMs,
@@ -83,7 +84,7 @@ export function run(ctx: IRoundCtx): void {
           const lastPress = prior.casts[prior.casts.length - 1];
           appendFileSync(
             process.env.T276_INVENTORY,
-            `${ctx.roundKey}\t${u.name}\t${u.spec}\t${cd.spellName}\t${cd.spellId}\t${t.toFixed(2)}\t${lastPress ? (t - lastPress.timeSeconds).toFixed(1) : "-"}\t${cd.cooldownSeconds}x${cd.charges ?? 1}\n`,
+            `${ctx.roundKey}\t${u.name}\t${u.spec}\t${cd.spellName}\t${cd.spellId}\t${t.toFixed(2)}\t${lastPress ? (t - lastPress.timeSeconds).toFixed(1) : "-"}\t${cd.cooldownSeconds}x${cd.charges ?? 1}\ttalents ${unitCooldownOf(u as never, cd.spellId)?.talentsKnown ? "known" : "unknown"}\n`,
           );
         }
         const sure = cdAvailableAt(prior, t);

@@ -9,6 +9,7 @@ import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
+import { buildAuraIntervalsUncached } from "../src/utils/auraIntervals";
 import { cooldownMayReturnEarlyFor } from "../src/utils/cooldowns";
 import { selfSaveCasts } from "../src/utils/enemyDefensives";
 import {
@@ -144,6 +145,77 @@ describe("hiddenPressMs", () => {
     };
     expect(hiddenPressMs(rogue(batch(30), [cast]), EVASION, T0)).toEqual([]);
     expect(hiddenPressMs(rogue(batch(3)), EVASION, T0)).toEqual([]);
+  });
+});
+
+describe("T276 × the interval builder and the save reader (codex 85-tk-L2-T276-3 #1 #2)", () => {
+  const pressAt = BATCH_MS - 30_000;
+  const cast = (ms: number): any => ({
+    spellId: EVASION,
+    logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms },
+  });
+  const COMBAT = { startTime: T0, endTime: T0 + 200_000 } as any;
+  const evasionRuns = (u: any) =>
+    buildAuraIntervalsUncached(u, COMBAT)
+      .filter((iv) => iv.spellId === EVASION)
+      .map((iv) => [iv.fromS, iv.toS, iv.inferredEnd]);
+  it("the builder reads a batch row with no charge as the run under way, as the timeline does", () => {
+    // pressed 30 s before the batch, never REMOVED until 5 s after it: one
+    // run (before: closed at its 10 s cap, a new run from the batch)
+    const under = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt),
+        ...batch(30),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS + 5_000),
+      ],
+      [cast(pressAt)],
+    );
+    expect(relistedRunAt(under, EVASION, BATCH_MS)).toBe(true);
+    expect(evasionRuns(under)).toEqual([[40.516, 75.516, false]]);
+    // no REMOVED: the run is open and the row carries it to the batch
+    const open = rogue(
+      [aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt), ...batch(30)],
+      [cast(pressAt)],
+    );
+    expect(evasionRuns(open)).toEqual([[40.516, 70.516, true]]);
+    // a batch row the unit had a charge for is still a new run
+    const charged = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, BATCH_MS - 121_000),
+        ...batch(30),
+      ],
+      [cast(BATCH_MS - 121_000)],
+    );
+    expect(evasionRuns(charged)).toHaveLength(2);
+  });
+  it("selfSaveCasts states a no-charge batch row that lists no run again as a save with no press — beside T336's cast-borne copy", () => {
+    // the press 30 s before put nothing on the unit (on an ally); another
+    // spell pressed in the batch row's instant brought the aura (Mass
+    // Barrier's Blazing Barrier)
+    const carrier = {
+      spellId: "414660",
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: BATCH_MS + 1 },
+    };
+    const other = rogue(batch(30), [
+      { ...cast(pressAt), destUnitId: "ally" },
+      carrier,
+    ]);
+    expect(chargelessBatchAuraMs(other, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(
+      selfSaveCasts(other, T0).filter((c) => c.atSeconds === 70.516),
+    ).toHaveLength(1);
+    expect(
+      selfSaveCasts(other, T0).find((c) => c.atSeconds === 70.516)
+        ?.unseenPress,
+    ).toBeFalsy();
+    // the run under way listed again is no second save
+    const under = rogue(
+      [aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt), ...batch(30)],
+      [cast(pressAt)],
+    );
+    expect(
+      selfSaveCasts(under, T0).filter((c) => c.atSeconds === 70.516),
+    ).toHaveLength(0);
   });
 });
 

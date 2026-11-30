@@ -91,12 +91,14 @@ import { feignsWithoutTacticsMs } from "./castStopEvidence";
 import { PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS } from "./combatStates";
 import { AURA_ONLY_ACTIVATION_IDS } from "./cooldowns";
 import {
+  chargelessBatchAuraMs,
   hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
   isCastBorneAuraAt,
   isResyncBatchAt,
   ownAuraUpBeforeRow,
+  relistedRunAt,
   unseenLeadMs,
 } from "./hiddenPress";
 import { isDeferralWall } from "./incomingPressure";
@@ -1590,10 +1592,17 @@ export function selfSaveCasts(
       // unit brought (Divine Hymn's Guardian Spirit, `isCastBorneAuraAt`):
       // that reading refuses it, and its batch is the cast's own aura rows,
       // so it is stated here (codex 85-tk-L8-T336-1 #1: b81efd46 r1 61.8 s,
-      // e7444643 r5 94.0 s, a431153b r2 98.5 s lost their line)
+      // e7444643 r5 94.0 s, a431153b r2 98.5 s lost their line) — nor a row
+      // it found no charge for that lists no run under way again (T276: an
+      // aura another spell put up, Mass Barrier's Blazing Barrier — codex
+      // 85-tk-L2-T276-3 #2)
       if (
         isResyncBatchAt(enemy, ms) &&
-        !isCastBorneAuraAt(enemy, a.spellId!, ms)
+        !isCastBorneAuraAt(enemy, a.spellId!, ms) &&
+        !(
+          chargelessBatchAuraMs(enemy, castId, matchStartMs).includes(ms) &&
+          !relistedRunAt(enemy, a.spellId!, ms)
+        )
       )
         continue;
       if (pressedNear(castId, a.spellId!, ms)) continue;

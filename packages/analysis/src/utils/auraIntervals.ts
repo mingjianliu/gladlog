@@ -21,7 +21,11 @@ import {
 } from "./buffDuration";
 import type { CastParamCaster } from "./castParam";
 import { ccFullDurationForCaster } from "./ccDuration";
-import { isResyncBatchAt, lowerBound } from "./hiddenPress";
+import {
+  chargelessBatchAuraMs,
+  isResyncBatchAt,
+  lowerBound,
+} from "./hiddenPress";
 import { TOUCH_OF_KARMA_ABSORB_ID, TOUCH_OF_KARMA_ID } from "./karmaFeed";
 
 /**
@@ -674,6 +678,31 @@ export function buildAuraIntervalsUncached(
     return restatedAuraWasUp(unit, a, bestMs, d) ? best : undefined;
   };
 
+  /** pipeline T276: a re-stating batch row of the unit's own cooldown aura
+   * that the unit had no charge to press (`chargelessBatchAuraMs` — the one
+   * reading of the hidden-press module, whose `relistedRunAt` reads it as
+   * the run under way for the timeline) is the run under way listed again,
+   * not a new run: 1215 a9c2deb9 r2, Malevolence pressed 36.168 s, listed
+   * again 58.655 s with no charge, REMOVED 88.183 s — the timeline printed
+   * one press to 88.183 s while the builder closed the run at its cap and
+   * `hasOffensiveSpellActive` read it down at 58 s (codex 85-tk-L2-T276-3
+   * #1). Same call as `relistedRunAt`'s, per aura id, on first need. */
+  let chargelessByAuraId: Map<string, Set<number>> | undefined;
+  const chargelessRestatement = (
+    a: { spellId?: string | null; srcUnitId?: string; timestamp: number },
+  ): boolean => {
+    if (!a.spellId || a.srcUnitId !== unit.id) return false;
+    chargelessByAuraId ??= new Map();
+    let at = chargelessByAuraId.get(a.spellId);
+    if (!at) {
+      at = new Set(
+        chargelessBatchAuraMs(unit, a.spellId, -Infinity),
+      );
+      chargelessByAuraId.set(a.spellId, at);
+    }
+    return at.has(a.timestamp);
+  };
+
   // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
   const notTheEnd = supersededAuraBreaks(unit.auraEvents);
   // T331 (ruling 2026-11-28, scope Q): a re-broadcast pair its source's
@@ -747,7 +776,14 @@ export function buildAuraIntervalsUncached(
         // Fear casts 5782 and applies 118699 (codex review of batch 9: a
         // real second Fear was swallowed as a rebroadcast)
         !sourcePressedAuraNear(caster.spellCastEvents ?? [], id, a.timestamp);
-      if (rebroadcast) {
+      // …or a batch row its holder had no charge to press (T276): the run
+      // under way, wherever its cap lies
+      const relistedNoCharge =
+        !rebroadcast &&
+        existing !== undefined &&
+        ev === LogEvent.SPELL_AURA_APPLIED &&
+        chargelessRestatement(a);
+      if (rebroadcast || relistedNoCharge) {
         // keep the interval open; its duration cap stays anchored where it
         // was — and past that cap the row itself says the aura was up
         // (codex 85-tk-L3-T193-1c #3: d9aa790f r5, a tick at 228.527 and the
