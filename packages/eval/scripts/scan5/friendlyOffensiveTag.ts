@@ -1,4 +1,4 @@
- 
+/* eslint-disable @typescript-eslint/no-explicit-any -- legacy parse objects (units, auraEvents) */
 /**
  * scan5/friendlyOffensiveTag.ts — class 12 of the round-7 audit (fact7 F21,
  * D11 / D72 / D79): what `[friendly offensive CD active]` claims on an
