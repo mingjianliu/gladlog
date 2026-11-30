@@ -21,7 +21,11 @@
  *    round (6940, and 199448 — Ultimate Sacrifice's), APPLIED → REMOVED on
  *    any unit with the kit's unit as source. A life is cut, and not read,
  *    when it has no REMOVED, ends at or past the round's end, was refreshed,
- *    or its holder or its source died inside it. Kinds: `kit Ns, longest
+ *    or its holder or its source died inside it. A life is read on the
+ *    aura's own clock: the seconds a Time Stop on the holder held it
+ *    (`timeStopHeldSeconds`, the producer's `[PRESS]` reading) are taken
+ *    off (T411: 5e2218a8 r4, a 16.96 s life under a 5.0 s Time Stop;
+ *    7dc02282 r6, 13.47 s under 1.49 s). Kinds: `kit Ns, longest
  *    full life Ms (aura <ids seen un-cut>)` when the longest un-cut life is
  *    more than 0.5 s off the kit's length (M to the whole second); out of
  *    the total `agrees` and `every life cut`. Counted: every such kit row
@@ -65,6 +69,7 @@ import {
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { PATCH_121_GOLIVE_EPOCH_MS } from "@gladlog/analysis/src/utils/drAnalysis";
 import { logDatedAt, logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { timeStopHeldSeconds } from "@gladlog/analysis/src/utils/offListPress";
 import {
   CALL_OF_OHNAHRA_HOTFIX_EPOCH_MS,
   HOTFIX_2026_08_18_EPOCH_MS,
@@ -225,6 +230,7 @@ function sacrificeKitLasts(ctx: IRoundCtx): void {
     const kitMax = m[2] !== undefined ? Number(m[2]) : kitMin;
     let lives = 0;
     let longestMs = -1;
+    let longestHeldMs = 0;
     const fullIds = new Set<string>();
     const seenIds = new Set<string>();
     let firstAt = ctx.start;
@@ -253,6 +259,7 @@ function sacrificeKitLasts(ctx: IRoundCtx): void {
             refreshed = true;
           } else if (ev(a) === REMOVED && open !== undefined) {
             const from = tsOf(open);
+            const openRow = open;
             lives++;
             open = undefined;
             if (
@@ -263,7 +270,21 @@ function sacrificeKitLasts(ctx: IRoundCtx): void {
             )
               continue;
             fullIds.add(id);
-            longestMs = Math.max(longestMs, t - from);
+            // T411: the aura's own clock — a Time Stop on the holder stops
+            // it from running down, and the producer's `[PRESS]` reading
+            // already adds the held seconds (`timeStopHeldSeconds`)
+            const heldMs =
+              timeStopHeldSeconds(
+                holder,
+                from,
+                kitMax,
+                openRow,
+                ctx.roundEndAt,
+              ) * 1000;
+            if (t - from - heldMs > longestMs) {
+              longestMs = t - from - heldMs;
+              longestHeldMs = heldMs;
+            }
           }
         }
         if (open !== undefined) lives++;
@@ -296,7 +317,7 @@ function sacrificeKitLasts(ctx: IRoundCtx): void {
         : `kit ${kitText}s, longest full life ${Math.round(longestS)}s (${full})`,
       firstAt,
       factId,
-      `${pal.spec} kit lasts ${kitText}s; ${lives} lives (${seen}), longest un-cut ${s1(longestMs)} s (${full})`,
+      `${pal.spec} kit lasts ${kitText}s; ${lives} lives (${seen}), longest un-cut ${s1(longestMs)} s (${full})${longestHeldMs > 0 ? `, after ${s1(longestHeldMs)} s held by a Time Stop` : ""}`,
       kit,
     );
   }
