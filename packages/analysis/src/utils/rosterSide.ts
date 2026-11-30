@@ -2,6 +2,7 @@ import {
   CombatUnitReaction,
   getUnitReaction,
   ICombatUnit,
+  LogEvent,
 } from "@gladlog/parser-compat";
 
 import { isControlledPlayerFlags } from "./charmedPlayer";
@@ -35,7 +36,10 @@ import { isControlledPlayerFlags } from "./charmedPlayer";
  * rounds; 166 rows / 1.13M from teammates on a charmed recorder.
  *
  * Consumers: `getTopDamageSourcesInWindow` (Top sources, final-5 s, the
- * `[KILL]` line) and `incomingPressureEvents` (the redistribution rule). The
+ * `[KILL]` line) and `incomingPressureEvents` (the redistribution rule).
+ * A DoT the source applied while charmed keeps that application's flags
+ * for every tick (`attributedSrcFlags`, ruling B12) — read by
+ * `getTopDamageSourcesInWindow` and `opposingHitsOnUnit`. The
  * flags are the fallback for a GUID the roster does not know and for a unit
  * whose roster vote came out Neutral (it decides nothing).
  */
@@ -87,4 +91,86 @@ export function isSameSideSource(
   return (
     srcUnitFlags !== undefined && getUnitReaction(srcUnitFlags) === victimSide
   );
+}
+
+/** A damage or absorb row as `attributedSrcFlags` reads it. */
+export interface IAttributedRow {
+  spellId?: string;
+  srcUnitId?: string;
+  srcUnitFlags?: number;
+  /** the row's ms */
+  atMs: number;
+  /** true for a periodic damage tick; undefined when the row cannot say
+   * (an absorb row) — then the aura being up decides alone */
+  periodic?: boolean;
+}
+
+type AppRow = { ms: number; flags: number | undefined; removed: boolean };
+const charmAppsCache = new WeakMap<object, Map<string, AppRow[]> | null>();
+
+/** The victim's aura rows by `${spellId}|${srcUnitId}`, in log order —
+ * null when no application on it came from a charmed source (the common
+ * case: then no row changes). */
+function charmApps(
+  victim: Pick<ICombatUnit, "id" | "auraEvents">,
+): Map<string, AppRow[]> | null {
+  const evs = victim.auraEvents ?? [];
+  const hit = charmAppsCache.get(evs);
+  if (hit !== undefined) return hit;
+  let any = false;
+  const out = new Map<string, AppRow[]>();
+  for (const a of evs) {
+    if (a.destUnitId !== victim.id || !a.spellId || !a.srcUnitId) continue;
+    const ev = a.logLine.event;
+    const app =
+      ev === LogEvent.SPELL_AURA_APPLIED || ev === LogEvent.SPELL_AURA_REFRESH;
+    if (!app && ev !== LogEvent.SPELL_AURA_REMOVED) continue;
+    if (app && isControlledPlayerFlags(a.srcUnitId, a.srcUnitFlags)) any = true;
+    const k = `${a.spellId}|${a.srcUnitId}`;
+    const list = out.get(k) ?? [];
+    list.push({
+      ms: a.logLine.timestamp,
+      flags: a.srcUnitFlags,
+      removed: !app,
+    });
+    out.set(k, list);
+  }
+  const res = any ? out : null;
+  charmAppsCache.set(evs, res);
+  return res;
+}
+
+/**
+ * The source flags a damage row on `victim` is judged by (side, label):
+ * its own — except a tick of an aura the source put on the victim while it
+ * was charmed, which keeps that application's flags for every tick, after
+ * the charm ended too, until the aura is applied again or comes off. User
+ * ruling 2026-11-29 (GH #225 B12, under A22): key it on the aura's
+ * application, not on the tick's flags. 95d4affb 6:31–6:41: a Shadow
+ * Word: Pain cast by the charmed Shadow Priest on its own teammate ticked
+ * on after the charm ended at 6:33.243 (19,493 in all), and the ticks past
+ * that read as a teammate's — out of the death's Top damage. A damage row
+ * counts when periodic (`periodic`), an absorb row when the aura is up.
+ */
+export function attributedSrcFlags(
+  victim: Pick<ICombatUnit, "id" | "auraEvents">,
+  row: IAttributedRow,
+): number | undefined {
+  if (row.periodic === false || !row.spellId || !row.srcUnitId)
+    return row.srcUnitFlags;
+  if (isControlledPlayerFlags(row.srcUnitId, row.srcUnitFlags))
+    return row.srcUnitFlags;
+  const apps = charmApps(victim)?.get(`${row.spellId}|${row.srcUnitId}`);
+  if (!apps) return row.srcUnitFlags;
+  let last: AppRow | undefined;
+  for (const a of apps) {
+    // a removal in the tick's own ms is logged after its last tick
+    if (a.ms > row.atMs || (a.removed && a.ms === row.atMs)) break;
+    last = a;
+  }
+  return last &&
+    !last.removed &&
+    isControlledPlayerFlags(row.srcUnitId, last.flags)
+    ? last.flags
+    : row.srcUnitFlags;
 }

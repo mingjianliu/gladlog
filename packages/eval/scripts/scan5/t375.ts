@@ -48,12 +48,32 @@
  *    names fewer. Kind `inFlight` when a storable heal's cast row sits in
  *    the 700 ms before the aura with a dose inside 700 ms after it, else
  *    `fewer`.
+ *
+ * B12 (95d4affb 6:31–6:41, user ruling 2026-11-29 under A22): a Shadow
+ * Word: Pain the charmed Shadow Priest put on its own teammate ticked on
+ * after the charm ended; those ticks read as a teammate's.
+ *
+ *  - `charmAppliedDotTicks` (measured only): once per round, every damage
+ *    row on any unit whose source flags the product's attribution
+ *    (`attributedSrcFlags`) reads off the aura's application, not the row.
+ *    One item per victim + source + spell, kind `side flips` when the
+ *    roster same-side verdict (`isSameSideSource`) changes with it, else
+ *    `label only`; the detail carries the rows and their damage.
  */
 import { ownerCastCancels } from "@gladlog/analysis/src/utils/castCancels";
 import { STASIS_STORABLE_HEAL_IDS } from "@gladlog/analysis/src/utils/combatStates";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import {
+  attributedSrcFlags,
+  buildRosterSides,
+  isSameSideSource,
+} from "@gladlog/analysis/src/utils/rosterSide";
 import { unloggedSilencesOnOwner } from "@gladlog/analysis/src/utils/unloggedSilence";
-import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
+import {
+  type AtomicArenaCombat,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import {
   APPLIED,
@@ -70,7 +90,12 @@ export const CHECKS = [
   "baitedKickSilenced",
   "kitDuplicateAbility",
   "stasisListedFewerThanDoses",
+  "charmAppliedDotTicks",
 ] as const;
+
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "charmAppliedDotTicks",
+]);
 
 /** two instants are the same event when this close (seconds) */
 const SAME_S = 0.002;
@@ -85,6 +110,59 @@ export function run(ctx: IRoundCtx): void {
   baitedKickSilenced(ctx);
   kitDuplicateAbility(ctx);
   stasisListedFewerThanDoses(ctx);
+  charmAppliedDotTicks(ctx);
+}
+
+function charmAppliedDotTicks(ctx: IRoundCtx): void {
+  if (!ctx.firstOwnerOfRound) return;
+  const units = ctx.units as ICombatUnit[];
+  const sides = buildRosterSides(units);
+  for (const u of units) {
+    const groups = new Map<
+      string,
+      { rows: number; dmg: number; flips: boolean; atMs: number }
+    >();
+    for (const d of u.damageIn ?? []) {
+      const flags = attributedSrcFlags(u, {
+        spellId: d.spellId,
+        srcUnitId: d.srcUnitId,
+        srcUnitFlags: d.srcUnitFlags,
+        atMs: d.logLine.timestamp,
+        periodic: d.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+      });
+      if (flags === d.srcUnitFlags) continue;
+      ctx.bump("charmAppliedDotTicks");
+      const flips =
+        isSameSideSource(
+          u,
+          d.srcUnitId,
+          d.srcUnitFlags,
+          sides,
+          d.destUnitFlags,
+        ) !== isSameSideSource(u, d.srcUnitId, flags, sides, d.destUnitFlags);
+      const k = `${d.srcUnitId}|${d.spellId}`;
+      const g = groups.get(k) ?? {
+        rows: 0,
+        dmg: 0,
+        flips: false,
+        atMs: d.logLine.timestamp,
+      };
+      g.rows++;
+      g.dmg += Math.abs(d.effectiveAmount);
+      g.flips ||= flips;
+      groups.set(k, g);
+    }
+    for (const [k, g] of groups) {
+      const [src, spell] = k.split("|");
+      ctx.violate(
+        "charmAppliedDotTicks",
+        g.flips ? "side flips" : "label only",
+        g.atMs,
+        `${u.name}#${src}#${spell}`,
+        `${u.name} ← ${spell} from ${src}: ${g.rows} rows, ${g.dmg} damage read off a charmed application`,
+      );
+    }
+  }
 }
 
 const STASIS_LINE =

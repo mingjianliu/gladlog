@@ -1,4 +1,4 @@
-import { CombatUnitReaction } from "@gladlog/parser-compat";
+import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import { getTopDamageSourcesInWindow } from "../src/context/timelineHelpers";
@@ -7,7 +7,11 @@ import {
   REDISTRIBUTION_DAMAGE_IDS,
   sumIncomingPressure,
 } from "../src/utils/incomingPressure";
-import { buildRosterSides, isSameSideSource } from "../src/utils/rosterSide";
+import {
+  attributedSrcFlags,
+  buildRosterSides,
+  isSameSideSource,
+} from "../src/utils/rosterSide";
 
 /**
  * Triage 2026-09-29, pair G7-P6: death-kill F-T1 (Top sources decide "same
@@ -292,5 +296,99 @@ describe("getTopDamageSourcesInWindow — side by roster (death-kill F-T1)", () 
       roster,
     );
     expect(named).toEqual(["2 (mind-controlled) — Frostbolt (200k)"]);
+  });
+});
+
+// GH #225 B12 (pipeline T375), user ruling 2026-11-29 under A22: a DoT the
+// source applied while charmed keeps that application's attribution for
+// every tick, after the charm ended too (95d4affb 6:31–6:41, Shadow Word:
+// Pain). Keyed on the aura's application, not the tick's flags.
+describe("attributedSrcFlags — a DoT applied under a charm (B12)", () => {
+  const T = 1_000_000;
+  const CHARMED = 0x1112;
+  const FRIENDLY = 0x511;
+  const aura = (event: LogEvent, ms: number, flags: number) => ({
+    logLine: { event, timestamp: T + ms },
+    timestamp: T + ms,
+    spellId: "589",
+    spellName: "Shadow Word: Pain",
+    srcUnitId: "Player-S",
+    srcUnitName: "Pri-Illidan-US",
+    srcUnitFlags: flags,
+    destUnitId: "Player-V",
+  });
+  const tick = (ms: number, flags: number) => ({
+    logLine: { event: LogEvent.SPELL_PERIODIC_DAMAGE, timestamp: T + ms },
+    effectiveAmount: -3_000,
+    amount: -3_000,
+    srcUnitId: "Player-S",
+    srcUnitName: "Pri-Illidan-US",
+    srcUnitFlags: flags,
+    destUnitFlags: 0x512,
+    spellId: "589",
+    spellName: "Shadow Word: Pain",
+  });
+  const sides = new Map([
+    ["Player-S", CombatUnitReaction.Friendly],
+    ["Player-V", CombatUnitReaction.Friendly],
+  ]);
+  const victim = (auras: unknown[]) =>
+    ({
+      id: "Player-V",
+      reaction: CombatUnitReaction.Friendly,
+      absorbsIn: [],
+      auraEvents: auras,
+      damageIn: [
+        tick(2_000, CHARMED),
+        tick(5_000, FRIENDLY),
+        tick(8_000, FRIENDLY),
+      ],
+    }) as never;
+  const top = (v: never) =>
+    getTopDamageSourcesInWindow(
+      v,
+      T + 10_000,
+      10_000,
+      3,
+      new Map([["Pri-Illidan-US", 1]]),
+      new Map(),
+      undefined,
+      undefined,
+      sides,
+    );
+
+  it("every tick after the charm stays the charmed caster's", () => {
+    expect(
+      top(victim([aura(LogEvent.SPELL_AURA_APPLIED, 1_000, CHARMED)])),
+    ).toEqual(["1 (mind-controlled) — Shadow Word: Pain (9k)"]);
+  });
+  it("an application after the charm starts the caster's own again", () => {
+    expect(
+      top(
+        victim([
+          aura(LogEvent.SPELL_AURA_APPLIED, 1_000, CHARMED),
+          aura(LogEvent.SPELL_AURA_REFRESH, 6_000, FRIENDLY),
+        ]),
+      ),
+    ).toEqual(["1 (mind-controlled) — Shadow Word: Pain (6k)"]);
+  });
+  it("a direct hit, or an aura applied with no charm, reads its own flags", () => {
+    const v = victim([aura(LogEvent.SPELL_AURA_APPLIED, 1_000, FRIENDLY)]);
+    const row = {
+      spellId: "589",
+      srcUnitId: "Player-S",
+      srcUnitFlags: FRIENDLY,
+      atMs: T + 5_000,
+    };
+    expect(attributedSrcFlags(v, { ...row, periodic: true })).toBe(FRIENDLY);
+    const c = victim([aura(LogEvent.SPELL_AURA_APPLIED, 1_000, CHARMED)]);
+    expect(attributedSrcFlags(c, { ...row, periodic: true })).toBe(CHARMED);
+    expect(attributedSrcFlags(c, { ...row, periodic: false })).toBe(FRIENDLY);
+    // the aura came off: a later row is the caster's own
+    const off = victim([
+      aura(LogEvent.SPELL_AURA_APPLIED, 1_000, CHARMED),
+      aura(LogEvent.SPELL_AURA_REMOVED, 4_000, FRIENDLY),
+    ]);
+    expect(attributedSrcFlags(off, { ...row, periodic: true })).toBe(FRIENDLY);
   });
 });

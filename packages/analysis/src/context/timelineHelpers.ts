@@ -95,7 +95,11 @@ import {
 } from "../utils/killingBlow";
 import { getHpPercentAtTime } from "../utils/killWindowTargetSelection";
 import { fmtTime } from "../utils/renderGrid";
-import { isSameSideSource, type RosterSides } from "../utils/rosterSide";
+import {
+  attributedSrcFlags,
+  isSameSideSource,
+  type RosterSides,
+} from "../utils/rosterSide";
 import { getSpellSchoolName } from "../utils/spellSchools";
 import { stealthOpenerAtRemoval } from "../utils/stealthActionEnd";
 import { type SummonKindWord, summonKindWord } from "../utils/summonKind";
@@ -2134,8 +2138,20 @@ export function opposingHitsOnUnit(
   firstHit?: ICombatUnit["damageIn"][number];
 } {
   const victim = { id: unit.id, reaction: unitSide };
-  const mine = unit.damageIn.filter((d) => {
-    if (d.srcUnitId === unit.id) return false;
+  const mine = unit.damageIn.filter((row) => {
+    if (row.srcUnitId === unit.id) return false;
+    // a tick of an aura applied under a charm: that application's flags
+    // (`attributedSrcFlags`, ruling B12)
+    const d = {
+      ...row,
+      srcUnitFlags: attributedSrcFlags(unit, {
+        spellId: row.spellId,
+        srcUnitId: row.srcUnitId,
+        srcUnitFlags: row.srcUnitFlags,
+        atMs: row.logLine.timestamp,
+        periodic: row.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+      }),
+    };
     const side =
       (d.srcUnitId ? sides?.get(d.srcUnitId) : undefined) ??
       getUnitReaction(d.srcUnitFlags);
@@ -2259,10 +2275,22 @@ export function getTopDamageSourcesInWindow(
     flags: number | undefined,
   ) =>
     `${srcId}|${hitSpellKey(spellId)}|${isControlledPlayerFlags(srcId, flags) ? 1 : 0}`;
-  for (const d of unit.damageIn) {
-    if (d.logLine.timestamp < startMs || d.logLine.timestamp > endMs) continue;
-    const dmg = Math.abs(d.effectiveAmount);
+  for (const row of unit.damageIn) {
+    if (row.logLine.timestamp < startMs || row.logLine.timestamp > endMs)
+      continue;
+    const dmg = Math.abs(row.effectiveAmount);
     if (dmg <= 0) continue;
+    // the tick of an aura applied under a charm is judged by that
+    // application's flags (`attributedSrcFlags`, ruling B12)
+    const srcFlags = attributedSrcFlags(unit, {
+      spellId: row.spellId,
+      srcUnitId: row.srcUnitId,
+      srcUnitFlags: row.srcUnitFlags,
+      atMs: row.logLine.timestamp,
+      periodic: row.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+    });
+    const d =
+      srcFlags === row.srcUnitFlags ? row : { ...row, srcUnitFlags: srcFlags };
     // a split row's source is the unit whose damage was moved here (Blessing
     // of Sacrifice's protected ally — same side, dropped below): the damage
     // is the attacker's hit on that unit (`attackerBlowFor`, the killing
@@ -2354,9 +2382,16 @@ export function getTopDamageSourcesInWindow(
   const recordsAttackSpell = (unit.absorbsIn ?? []).some(
     (a) => a.attackSpellId !== undefined,
   );
-  for (const a of unit.absorbsIn ?? []) {
+  for (let a of unit.absorbsIn ?? []) {
     if (a.timestamp < startMs || a.timestamp > endMs) continue;
     if (!a.attackerId) continue;
+    const aFlags = attributedSrcFlags(unit, {
+      spellId: a.attackSpellId,
+      srcUnitId: a.attackerId,
+      srcUnitFlags: a.srcUnitFlags,
+      atMs: a.timestamp,
+    });
+    if (aFlags !== a.srcUnitFlags) a = { ...a, srcUnitFlags: aFlags };
     if (
       isRedistributionRow(
         unit,
