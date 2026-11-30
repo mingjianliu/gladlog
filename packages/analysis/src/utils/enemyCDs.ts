@@ -1,3 +1,4 @@
+import { isDispelBacklashAura } from "../data/backlashCc";
 import {
   AtomicArenaCombat,
   CombatUnitReaction,
@@ -3250,10 +3251,14 @@ function reconstructEnemyCDTimelineUncached(
         // a missing REMOVED ran to the window's end (a Freezing Trap whose
         // removal was swallowed read 33.8 s of a 33 s window), two stuns of
         // one id from two casters merged, and the official hard-CC ids the
-        // hand list lacks (Sin and Punishment) were not seen
+        // hand list lacks (Sin and Punishment) were not seen. T392 (user
+        // ruling 2026-11-30): a control the healer took from its own dispel
+        // (`isDispelBacklashAura`) is not the enemy's pressure and never
+        // raises the burst's danger (87ba r0 0:19: a Vampiric Touch dispel's
+        // fear had read High as Critical)
         ccDurationMs =
           ccSecondsInSpan(
-            ownerCcInstances(),
+            ownerCcInstances().filter((c) => !isDispelBacklashAura(c.spellId)),
             matchStartMs,
             windowStartMs,
             observedEndMs,

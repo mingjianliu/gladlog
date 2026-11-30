@@ -8,10 +8,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import {
-  BACKLASH_AURA_CC_TYPE,
-  isDispelBacklashAura,
-} from "../data/backlashCc";
+import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import {
   castAndEffectIds,
   castsOfEffectAura,
@@ -3560,9 +3557,10 @@ export function printsUnderCcOnTeamTag(
  *  `[CC ON TEAM]` lines print: paired per application and source, a REFRESH
  *  inside one run continues it, a run with no logged REMOVED ends at its
  *  official length, the round's end cuts it. Overlapping controls are one
- *  controlled stretch. A dispel backlash (`isDispelBacklashAura`: the
- *  backlash silence and Sin and Punishment) is left out — the unit's own
- *  dispel did it, not the enemy (T392, user ruling 2026-11-30). The burst
+ *  controlled stretch. A dispel-backlash silence is a `[SILENCE]`, not a
+ *  control (fact3 D37), and is left out as the kit leaves it out; the burst
+ *  windows' healer-CC share also leaves Sin and Punishment out (T392 —
+ *  `enemyCDs.ts` filters with `isDispelBacklashAura`). The burst
  *  windows' healer-CC share (`enemyCDs.ts`) and the `[OFFENSIVE WINDOW]` CC
  *  seconds (`offensiveWindows.ts`) read this; each used to pair the auras
  *  itself. */
@@ -3576,11 +3574,7 @@ export function ccSecondsInSpan(
 ): number {
   const spans: { start: number; end: number }[] = [];
   for (const cc of ccInstances) {
-    // T392 (user ruling 2026-11-30): a control the unit took from its own
-    // dispel — the backlash silence and Sin and Punishment alike — is not
-    // the enemy's pressure (87ba r0 0:19: a Vampiric Touch dispel's fear had
-    // raised a burst High -> Critical)
-    if (isDispelBacklashAura(cc.spellId)) continue;
+    if (BACKLASH_AURA_CC_TYPE.get(cc.spellId) === "silence") continue;
     const start = Math.max(roundStartMs + cc.atSeconds * 1000, fromMs);
     const end = Math.min(
       roundStartMs + (cc.atSeconds + cc.durationSeconds) * 1000,
