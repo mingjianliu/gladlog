@@ -174,3 +174,26 @@ describe("advanceFeed — 同一时刻同名的两个 AI chip(codex 85-claude-b-
     ]);
   });
 });
+
+describe("advanceFeed — 同时刻同标签的两个事件仍按基线的键去重(codex 85-claude-b-T382-10 #1)", () => {
+  it("容量 1:小幅回退重播,已被挤出的那条不会回来顶掉留下的那条", () => {
+    const death = (who: string): VideoMoment => ({
+      id: `km:death:${who}:1202`,
+      tS: 1.202,
+      kind: "death",
+      weight: "major",
+      label: "Died",
+      unitNames: [who],
+    });
+    const ms = [death("Player1"), death("Player3")];
+    let s = initialFeed(1);
+    s = advanceFeed(s, 1.5, 1000, ms, 1);
+    s = advanceFeed(s, 1.5, 1000 + FEED_OUT_MS, ms, 1);
+    const survivor = s.items.map((i) => i.moment.unitNames[0]);
+    expect(survivor).toHaveLength(1);
+    s = advanceFeed(s, 1.1, 2000, ms, 1); // small rewind (< 0.5 s)
+    s = advanceFeed(s, 1.5, 2100, ms, 1);
+    s = advanceFeed(s, 1.5, 2100 + FEED_OUT_MS, ms, 1);
+    expect(s.items.map((i) => i.moment.unitNames[0])).toEqual(survivor);
+  });
+});

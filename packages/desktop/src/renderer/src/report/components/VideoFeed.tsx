@@ -57,8 +57,7 @@ export const initialFeed = (nowS: number): FeedState => ({
   items: [],
 });
 
-// language-independent (T382-2): a row keeps its key across a zh / en switch
-const keyOf = (m: VideoMoment) => m.id;
+const keyOf = (m: VideoMoment) => `${m.tS}:${m.kind}:${m.label}`;
 
 /**
  * Advance the feed state machine. capacity<=0 is treated as 1 (always keep at
@@ -89,23 +88,21 @@ export function advanceFeed(
       out: false,
       evictAt: undefined as number | undefined,
     }));
-  // a resident row shows the current moments' text for its id (a language
-  // switch while paused re-words it in place; codex 85-claude-b-T382-2 #2).
-  // A row whose id is not in them stays, as it always has (resident until
-  // displaced): the tab clears its AI chips while it reads the other
-  // language's cache, and dropping on absence lost a chip that came back
-  // (codex -6 #1). An AI chip of the old language left resident after a
-  // switch is the base's behaviour too (a follow-up outside T382).
-  // Only a key one current moment holds is re-read: same-label AI chips at
-  // one instant share the base's key, and each row keeps its own (codex -9 #1).
-  const byKey = new Map<string, VideoMoment | null>();
-  for (const m of moments) {
-    const k = keyOf(m);
-    byKey.set(k, byKey.has(k) ? null : m);
-  }
+  // The one change from the base (T382-2): a resident key-moment or mistake
+  // row finds its moment in the current list by its language-independent id
+  // and takes that moment's text and key, so a language switch while paused
+  // re-words it in place and a replay across it is still suppressed by the
+  // key (codex 85-claude-b-T382-2 #2). Everything else is the base's: rows
+  // are keyed and deduplicated by time + kind + label (two same-label events
+  // at one instant are one row, -10 #1), stay until displaced (-6 #1), and AI
+  // rows — the AI's own text, not the UI language's — are never re-read
+  // (-9 #1, -10).
+  const byId = new Map<string, VideoMoment>();
+  for (const m of moments) if (m.kind !== "ai") byId.set(m.id, m);
   const base = (jumped ? [] : state.items).map((it) => {
-    const m = byKey.get(it.key);
-    return m && m !== it.moment ? { ...it, moment: m } : it;
+    if (it.moment.kind === "ai") return it;
+    const m = byId.get(it.moment.id);
+    return m && m !== it.moment ? { ...it, key: keyOf(m), moment: m } : it;
   });
   const seen = new Set(base.map((it) => it.key));
   const merged = [...base, ...fresh.filter((it) => !seen.has(it.key))];
