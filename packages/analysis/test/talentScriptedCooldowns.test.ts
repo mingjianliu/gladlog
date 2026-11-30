@@ -968,12 +968,13 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
     expect(cdAvailableAt(cd, 175)).toBe(true);
   });
 
-  it("Cenarius' Guidance: Tree of Life −5 s as each Grove Guardian fades, 8 s after its summon", () => {
+  it("Cenarius' Guidance: Tree of Life −5 s as each Grove Guardian or Dryad fades, its DB2 life after the summon (T378)", () => {
     const r = EVENT_COOLDOWN_REDUCTIONS["393371"]!;
     expect(r).toMatchObject({
       targets: [TREE_OF_LIFE, ANCIENT_OF_LORE],
-      triggerSummonIds: ["102693"],
+      triggerSummonIds: ["102693", "1264618", "1264911"],
       summonFadeMs: 8000,
+      summonFadeMsById: { "1264911": 6000 },
       seconds: 5,
     });
     const T0 = 1_000_000;
@@ -989,10 +990,14 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
         row("SPELL_SUMMON", "102693", 1000),
         row("SPELL_SUMMON", "102693", 12_000),
         row("SPELL_SUMMON", "1232285", 3000), // Efflorescence
+        // the Dryads (T378): Sylvan Beckoning lives 8 s, Spirit of the
+        // Thicket 6 s
+        row("SPELL_SUMMON", "1264618", 30_000),
+        row("SPELL_SUMMON", "1264911", 40_000),
       ],
     } as never;
     expect(eventTriggerTimesMs(u, r).map((t) => (t - T0) / 1000)).toEqual([
-      9, 20,
+      9, 20, 38, 46,
     ]);
   });
 
@@ -1617,8 +1622,8 @@ describe("Violent Transformation — entering Void Metamorphosis resets Voidblad
   // The Hunt", 12.1.5 "… Voidblade and Soul Immolation"); Pierce the Veil
   // 1245483 is the same button (aura-332 variant), so one target covers it
   const r = EVENT_COOLDOWN_REDUCTIONS["452409"]!;
-  it("targets Voidblade, as a full reset on both eras (Soul Immolation is its own dated row, GH #193)", () => {
-    expect(r.targets).toEqual(["1245412"]);
+  it("targets Voidblade and Soul Immolation, as a full reset on both eras (user ruling 2026-11-29, T378)", () => {
+    expect(r.targets).toEqual(["1245412", "1241937"]);
     expect(r.seconds).toBe(Number.POSITIVE_INFINITY);
     expect(eventReductionsFor("1245412", (t) => t === "452409")).toContain(r);
     expect(eventReductionsFor("1245412", () => false)).not.toContain(r);

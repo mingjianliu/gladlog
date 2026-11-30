@@ -129,6 +129,7 @@ export const CLASS_SET_ITEM_IDS: Readonly<Record<string, readonly string[]>> = {
   "1981": ["250000", "249998", "249997", "249996", "249995"], // Evoker 12.0
   "1987": ["250009", "250007", "250006", "250005", "250004"], // Rogue 12.0
   "1990": ["249955", "249953", "249952", "249951", "249950"], // Warrior 12.0
+  "1984": ["250018", "250016", "250015", "250014", "250013"], // Monk 12.0 (ItemSet 12.1.5.70783, T378)
 };
 
 /** aura id → the set bonuses that lengthen it */
@@ -227,6 +228,35 @@ export const SET_BONUS_COOLDOWN_ROWS: Readonly<
       pieces: 2,
       specs: ["1468"],
       reduceSeconds: 2,
+    },
+  ],
+  // Windwalker 12.0 4pc (pipeline T378, GH #158; ruling 2026-11-29: one
+  // wearer is enough when the arithmetic reconciles and the mask covers the
+  // spell): 1264843 (set 1984 「Way of Ra-den's Chosen」, spec 269, 4 pieces —
+  // ItemSetSpell 7411, DB2 12.1.5.70783), effect 0 aura 107 misc 11 base
+  // −5000 × PvpMultiplier 0.5 = −2.5 s on class mask word 3 71303168, which
+  // on the Monk class set covers the presses Strike of the Windlord 392983
+  // and Whirling Dragon Punch 152175 (and their damage spells). Corpus
+  // (605 + 1215, Windwalkers without Heart of the Jade Serpent): Strike of
+  // the Windlord re-press gaps under 29.5 s — 0 of 612 for 0–1 pieces, 0 of
+  // 26 for 2–3, 1 of 12 for the one 4-piece wearer (05b762f1 r16: 28.0 s;
+  // 35 − 5 Communion With Wind − 2.5 = 27.5).
+  "392983": [
+    {
+      bonusSpellId: "1264843",
+      itemSetId: "1984",
+      pieces: 4,
+      specs: ["269"],
+      reduceSeconds: 2.5,
+    },
+  ],
+  "152175": [
+    {
+      bonusSpellId: "1264843",
+      itemSetId: "1984",
+      pieces: 4,
+      specs: ["269"],
+      reduceSeconds: 2.5,
     },
   ],
   // Shadow 2pc on Tentacle Slam (GH #175 row 4)

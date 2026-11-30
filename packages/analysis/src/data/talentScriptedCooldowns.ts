@@ -166,6 +166,9 @@ export interface IEventCooldownReduction {
   triggerSummonIds?: readonly string[];
   /** With `triggerSummonIds`: how long the summon lives (its DB2 duration). */
   summonFadeMs?: number;
+  /** With `triggerSummonIds`: a summon id whose DB2 duration differs from
+   * `summonFadeMs` (Spirit of the Thicket's 6 s Dryad, T378). */
+  summonFadeMsById?: Readonly<Record<string, number>>;
   /** "Interrupting a spell with X": the unit's own SPELL_INTERRUPT rows of
    * these (interrupt-effect) ids. */
   triggerInterruptIds?: readonly string[];
@@ -791,16 +794,24 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // recast pairs on its own 90 s, 35 come back early by up to 31 s; with
   // Guidance's 5 s per faded guardian and Control of the Dream's credit 2
   // are left, at 2.7 and 3.9 s — inside a guardian killed before its 8 s.
-  // FLAG (T316, scan5/t316 cdResidual): 6 recasts on the 605 and 3 on the
-  // 12.1.5 files still come 4.4–13.8 s before this row's ready time; they
-  // need 5.3–6.2 s a fade. No mechanism found — the row keeps 5 s.
+  // The Dryads count too (user ruling 2026-11-29, pipeline T378, GH #158 —
+  // the T316 FLAG's 6 + 3 recasts): Keeper of the Grove's Sylvan Beckoning
+  // 1264618 (creature 255261, 8 s) and Spirit of the Thicket 1264911
+  // (creature 255363, 6 s), DB2 12.1.5.70783 SpellMisc durations, each
+  // fade −5 s like a Grove Guardian's. Forensic replay (approximate; the
+  // ledger numbers are the T378 scans): holders 9 of 181 unit-rounds
+  // impossible → 1 when every owned Treant and Dryad counts, non-holders 0
+  // of 269. Not read: guardians the log shows only through the owner field
+  // (no SPELL_SUMMON row, e.g. during a Reforestation proc) — a parser
+  // reading, split out of T378.
   "393371": {
     targets: ["33891", "473909"],
     triggerCastIds: [],
-    triggerSummonIds: ["102693"],
+    triggerSummonIds: ["102693", "1264618", "1264911"],
     summonFadeMs: 8000,
+    summonFadeMsById: { "1264911": 6000 },
     seconds: 5,
-    note: "Cenarius' Guidance — Incarnation: Tree of Life −5 s as each Grove Guardian fades",
+    note: "Cenarius' Guidance — Incarnation: Tree of Life −5 s as each Grove Guardian or Dryad fades",
   },
   // Cooldown mastery round, 2026-10-20 (eval-private runs/cd-mastery-2026-10-20
   // research/*.md — DB2 12.1.5.70391, the 2,240-file ledger scan, raw-log
@@ -1486,12 +1497,20 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // eras (12.1.0.69587 "… resets the cooldown of Voidblade and The Hunt",
   // 12.1.5 "… Voidblade and Soul Immolation"); GH #179: the `[PRESS]` line's
   // `back` sat 9–20 s after a Pierce the Veil pressed right after an entry.
+  // Soul Immolation 1241937 is reset on both eras (user ruling 2026-11-29,
+  // pipeline T378, GH #158 — overturning the 12.1.5-only reading of codex
+  // 20-F26-07 #1 / GH #193): 12.1.0 holders' re-presses early on the
+  // 30 s × 2 model without → with the reset, 605 17 of 137 → 3, 1215 4 of
+  // 33 → 0 (forensic charge replay, approximate — the ledger numbers are
+  // the T378 scans); non-holders 0 of 50 either way; the 12.1.5
+  // holders the dated row already reset, 40 of 262 → 11. 6 presses stay
+  // unexplained (GH #158).
   "452409": {
-    targets: ["1245412"],
+    targets: ["1245412", "1241937"],
     triggerCastIds: [],
     triggerSelfAuraAppliedIds: ["1217607"],
     seconds: Number.POSITIVE_INFINITY,
-    note: "Violent Transformation — entering Void Metamorphosis resets Voidblade",
+    note: "Violent Transformation — entering Void Metamorphosis resets Voidblade and Soul Immolation",
   },
   // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
   // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
@@ -1511,32 +1530,12 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: 10,
     note: "Voidrush — Collapsing Star: Voidblade −10 s",
   },
-  // Soul Immolation from 12.1.5 only (codex 20-F26-07 #1): the 12.1.0
-  // tooltip names The Hunt instead (the dated row below), so an August log
-  // gets no Soul Immolation reset from it.
-  "452409:si-1215": {
-    talentSpellId: "452409",
-    targets: ["1241937"],
-    triggerCastIds: [],
-    triggerSelfAuraAppliedIds: ["1217607"],
-    seconds: {
-      base: 0,
-      bySpec: {
-        [CombatUnitSpec.DemonHunter_Devourer]: {
-          cutoverEpochMs: PATCH_1215_GOLIVE_EPOCH_MS,
-          before: 0,
-          since: Number.POSITIVE_INFINITY,
-          zoneBandTakes: PATCH_1215_ZONE_BAND_TAKES,
-        },
-      },
-    },
-    note: "Violent Transformation from 12.1.5 — entering Void Metamorphosis resets Soul Immolation (dated)",
-  },
   // Violent Transformation before 12.1.5 (GH #193, fact11; user ruling
   // 2026-11-07 「两个都修」): the 12.1.0 tooltip (69299 / 69587 enUS, 69933
   // zhCN 「进入虚空变形时，重置虚空之刃和恶魔追击的冷却时间」) resets Voidblade
   // and The Hunt; from 12.1.5.70340 it names Soul Immolation instead (the
-  // row above). Before 12.1.5 Predator's Wake 1259431 — The Hunt's button
+  // "452409" row resets Soul Immolation on both eras, user ruling
+  // 2026-11-29). Before 12.1.5 Predator's Wake 1259431 — The Hunt's button
   // under Demonsurge — is its own 90 s cooldown (`OVERRIDE_VARIANT_SHARES_
   // BY_ERA`), so it is a target of its own. 12 August files (08-28
   // manifest): 39 Wake re-presses, all 34 under 90 s (37.0–67.8 s) with a
@@ -2040,6 +2039,7 @@ export function eventTriggerTimesMs(
     | "simultaneousUses"
     | "triggerSummonIds"
     | "summonFadeMs"
+    | "summonFadeMsById"
     | "triggerInterruptIds"
     | "triggerOwnAuraEndIds"
     | "triggerSelfAuraAppliedIds"
@@ -2137,7 +2137,10 @@ export function eventTriggerTimesMs(
         e.logLine.event === LogEvent.SPELL_SUMMON &&
         summonIds.includes(String(e.spellId))
       )
-        out.push(e.logLine.timestamp + (r.summonFadeMs ?? 0));
+        out.push(
+          e.logLine.timestamp +
+            (r.summonFadeMsById?.[String(e.spellId)] ?? r.summonFadeMs ?? 0),
+        );
   const hitIds = r.triggerHitIds;
   if (hitIds?.length) {
     const hits = landedHitRows(unit, hitIds)

@@ -224,9 +224,11 @@ describe("Violent Transformation by era (GH #193; codex 20-F26-07 #1, #6)", () =
   const DEV = String(CombatUnitSpec.DemonHunter_Devourer);
   const AUG = Date.UTC(2026, 7, 15, 18);
   const NOV = PATCH_1215_GOLIVE_EPOCH_MS + 7 * 86_400_000;
-  it("Soul Immolation: no reset before 12.1.5, a full one from it", () => {
-    const r = EVENT_COOLDOWN_REDUCTIONS["452409:si-1215"]!;
-    expect(eventReductionSecondsAt(r, DEV, AUG)).toBe(0);
+  it("Soul Immolation: a full reset on both eras (user ruling 2026-11-29, T378)", () => {
+    expect(EVENT_COOLDOWN_REDUCTIONS["452409:si-1215"]).toBeUndefined();
+    const r = EVENT_COOLDOWN_REDUCTIONS["452409"]!;
+    expect(r.targets).toContain("1241937");
+    expect(eventReductionSecondsAt(r, DEV, AUG)).toBe(Number.POSITIVE_INFINITY);
     expect(eventReductionSecondsAt(r, DEV, NOV)).toBe(Number.POSITIVE_INFINITY);
   });
   it("The Hunt: a full reset before 12.1.5, none from it", () => {
