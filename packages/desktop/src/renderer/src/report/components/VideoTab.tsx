@@ -24,6 +24,7 @@ import { useMatchPageActive } from "../pageActive";
 import { VideoBattleTimeline } from "./VideoBattleTimeline";
 import {
   advanceFeed,
+  dropAiRows,
   FEED_CAPACITY_FALLBACK,
   FEED_OUT_MS,
   type FeedState,
@@ -377,6 +378,14 @@ export function VideoTab({
   // hidden feed measures as zero height, and settling evictions against that
   // stand-in capacity would drop entries that coming back cannot restore
   // (codex review of the parked page, 2026-11-14 #3b: 10 → 6 → 6).
+  // Language switch: the old language's AI rows leave the feed (dropAiRows).
+  const feedLangRef = useRef(lang);
+  useEffect(() => {
+    if (feedLangRef.current === lang) return;
+    feedLangRef.current = lang;
+    setFeed(dropAiRows);
+  }, [lang]);
+
   const pageActive = useMatchPageActive();
   const pageActiveRef = useRef(pageActive);
   pageActiveRef.current = pageActive;

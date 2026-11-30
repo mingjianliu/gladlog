@@ -449,15 +449,30 @@ export function EventsPanel({
   // the scroll-to-top setState re-renders synchronously before paint; otherwise
   // the new list paints one frame of mid-list content at the old scroll position
   // before jumping to the top (agy review, F6).
-  // `sorted` (not `filtered`) is the dependency: re-sorting reorders the whole
-  // list, so staying at the old scrollTop would drop the user into an unrelated
-  // part of it.
+  // Re-sorting is a trigger too: it reorders the whole list, so staying at the
+  // old scrollTop would drop the user into an unrelated part of it.
+  // Keyed on what is listed, not on the rows' identity: a language switch (or
+  // the English spell names arriving) re-derives every row with the same
+  // events in the same order, and must not throw the user back to the top
+  // (T385). A switch that changes what a spell query matches changes the
+  // match count, and that still resets.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = 0;
     anchorRef.current = 0;
     setScrollAnchor(0);
-  }, [sorted]);
+  }, [
+    source,
+    kinds,
+    srcName,
+    destName,
+    unitName,
+    spellQuery,
+    minAmount,
+    range,
+    sort,
+    filtered.matched,
+  ]);
   // When the container resizes (toggling the sidebar, resizing the window) the
   // window's upper bound must grow with it, and a ref does not trigger a
   // re-render — force one with an epoch counter (agy review, F5).

@@ -126,6 +126,17 @@ export function advanceFeed(
   return { lastS: nowS, items };
 }
 
+/**
+ * A UI-language switch drops the feed's AI rows (T385). The zh and en
+ * analyses are separate results whose chips share no identity, so an
+ * old-language chip left resident would stay beside the new language's chip
+ * once playback crosses it again. Key-moment and mistake rows stay.
+ */
+export function dropAiRows(state: FeedState): FeedState {
+  const items = state.items.filter((it) => it.moment.kind !== "ai");
+  return items.length === state.items.length ? state : { ...state, items };
+}
+
 const KIND_ICON: Record<string, string> = {
   death: "✕",
   "burst-band": "⚔",

@@ -560,7 +560,9 @@ export function GcdSwimlane({
               ] as const
             ).map(([v, label]) => (
               <button
-                key={label}
+                // the value, not the translated label: a language switch must
+                // not remount the focused button (T385)
+                key={String(v)}
                 className={compact === v ? "active" : ""}
                 onClick={() => onCompactChange(v)}
               >
