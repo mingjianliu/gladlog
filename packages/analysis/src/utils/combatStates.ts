@@ -9,10 +9,10 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { dropAuraRebroadcasts, officialDurationS } from "./auraIntervals";
 import { empowerSpans } from "./castCommitSpans";
 import { COPY_CAST_IDS } from "./castPress";
+import { DAMPENING_AURA_ID } from "./dampening";
+import { aliveAfterRow } from "./killingBlow";
 import { roundEndMs } from "./roundEnd";
 import { auraBlocksMechanic, INTERRUPT_MECHANIC } from "./spellMechanics";
-import { aliveAfterRow } from "./killingBlow";
-import { DAMPENING_AURA_ID } from "./dampening";
 import {
   DEATH_STRIP_BURST_MS,
   deathTeardownWindowsMs,

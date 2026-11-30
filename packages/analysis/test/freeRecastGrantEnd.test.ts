@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { cdAvailableAt, CD_INSTANT_SLACK_S } from "../src/utils/cooldowns";
+import { CD_INSTANT_SLACK_S, cdAvailableAt } from "../src/utils/cooldowns";
 
 const exact = (cd: never, s: number) =>
   cdAvailableAt(cd, s - CD_INSTANT_SLACK_S);

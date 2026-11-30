@@ -19,6 +19,7 @@ import { castBarsOfCooldown, castBarStartsInRound } from "../utils/castCancels";
 import { IPlayerCCTrinketSummary } from "../utils/ccTrinketAnalysis";
 import {
   canonicalSpellId,
+  CD_SECONDS_FLOAT_NOISE,
   cdAvailableAt,
   cdChargesReadyAt,
   cdIsProcOnly,
@@ -27,7 +28,6 @@ import {
   cdRealisedSecondsUntilReady,
   cdRemainingWholeSeconds,
   cdSecondsUntilReady,
-  CD_SECONDS_FLOAT_NOISE,
   cdWholeSecond,
   GUARDIAN_SPIRIT_SPELL_ID,
   IMajorCooldownInfo,
