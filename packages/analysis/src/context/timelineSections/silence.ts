@@ -11,7 +11,7 @@
  * the threaded copy is exact). Output is pinned by the 605-file
  * acceptanceCapture context hash.
  */
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { ccBreakAbilityName } from "../../data/ccBreakAbilities";
 import { getEnglishSpellName } from "../../data/spellEffectData";
@@ -39,6 +39,37 @@ import {
 import type { TimelineCtx } from "./ctx";
 
 type SilenceInterval = ReturnType<typeof silenceIntervals>[number];
+
+/** Did a logged REMOVED of this aura close the interval — not a BROKEN /
+ * BROKEN_SPELL row, which names another unit's break as the end, and not an
+ * end the builder inferred (no row at all)? A BROKEN_SPELL the holder itself
+ * wrote is its own press and counts. codex 85-tk-L6-T370-1 #3 and
+ * 85-tk-L6-T370-2 #1: a break press is read only against such a removal. */
+function closedByOwnRemoval(u: ICombatUnit, s: SilenceInterval): boolean {
+  if (s.removedMs === undefined) return false;
+  const atEnd = (u.auraEvents ?? []).filter(
+    (a) => a.spellId === s.spellId && a.logLine.timestamp === s.removedMs,
+  );
+  // another unit's break in that ms names the end, whatever follows it
+  if (
+    atEnd.some(
+      (a) =>
+        ((a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_BROKEN ||
+          (a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_BROKEN_SPELL) &&
+        a.srcUnitId !== u.id,
+    )
+  )
+    return false;
+  return atEnd.some(
+    (a) =>
+      ((a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_REMOVED &&
+        (!a.srcUnitId ||
+          a.srcUnitId === s.srcUnitId ||
+          a.srcUnitId === "0000000000000000")) ||
+      ((a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_BROKEN_SPELL &&
+        a.srcUnitId === u.id),
+  );
+}
 
 /** What ended one silence, as its `[SILENCE]` line reads it — the one
  * decision the line's tail and the `[TRINKET]` / `[ENEMY TRINKET]` racial
@@ -118,7 +149,7 @@ export function silenceEndReading(
     stillOnAtRoundEnd ||
     dispelledEnd?.takenBy ||
     dispelledEnd?.holderDied ||
-    s.removedMs === undefined
+    !closedByOwnRemoval(u, s)
       ? undefined
       : breakAbilityPresses(u).find((p) =>
           breakPressEndedSilence(s.from, s.removedMs!, p, s.spellId, u),
@@ -144,12 +175,11 @@ export function silenceEndedByBreakPress(
   return silenceIntervalsInRound(unit, attackerIds, opts.roundEndAtMs).find(
     (s) => {
       const bp = silenceEndReading(unit, s, opts).breakPress;
-      // the trinket lines carry the press as whole ms off its match
-      // seconds: one ms of rounding is the same press
+      // the very press: its ms round-trips exactly through the summary's
+      // match seconds (codex 85-tk-L6-T370-2 #2 — a 1 ms slack matched the
+      // neighbouring self-aura row of one press)
       return (
-        bp !== undefined &&
-        bp.spellId === press.spellId &&
-        Math.abs(bp.ts - press.ts) <= 1
+        bp !== undefined && bp.spellId === press.spellId && bp.ts === press.ts
       );
     },
   );

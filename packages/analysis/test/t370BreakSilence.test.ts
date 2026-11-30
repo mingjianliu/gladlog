@@ -193,6 +193,33 @@ describe("silenceEndedByBreakPress — the [SILENCE] line's reading (codex 85-tk
   });
 });
 
+describe("silenceEndedByBreakPress — codex 85-tk-L6-T370-2", () => {
+  it("#1: another unit's BROKEN_SPELL closed it — the racial a ms later ended nothing", () => {
+    const u = holder({
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, T0 + 20_000),
+        {
+          ...aura(LogEvent.SPELL_AURA_BROKEN_SPELL, T0 + 21_000),
+          srcUnitId: "e2",
+        },
+      ],
+      spellCastEvents: [stoneformAt(T0 + 21_001)],
+    });
+    expect(
+      silenceEndedByBreakPress(u, new Set(["e1"]), pressAt(T0 + 21_001), opts),
+    ).toBeUndefined();
+  });
+  it("#2: only the very press — a neighbouring row 1 ms later is not it", () => {
+    const u = holder({
+      auraEvents: silencedAt20,
+      spellCastEvents: [stoneformAt(T0 + 21_999)],
+    });
+    expect(
+      silenceEndedByBreakPress(u, new Set(["e1"]), pressAt(T0 + 22_000), opts),
+    ).toBeUndefined();
+  });
+});
+
 describe("breakPressEndedSilence — DR included (codex 85-tk-L6-T370-1 #2)", () => {
   it("a second Silence on 50 % that ran its 2 s ran out; the racial after it broke nothing", () => {
     const u = holder({
