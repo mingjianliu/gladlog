@@ -169,6 +169,13 @@ export interface IEventCooldownReduction {
   /** With `triggerSummonIds`: a summon id whose DB2 duration differs from
    * `summonFadeMs` (Spirit of the Thicket's 6 s Dryad, T378). */
   summonFadeMsById?: Readonly<Record<string, number>>;
+  /** With `triggerSummonIds`: the same creatures when the log shows them
+   * only through the owner field — creature id (the GUID's 6th field) →
+   * its life in ms. A creature the holder owns that no SPELL_SUMMON row of
+   * the holder names fades at its first row + that life
+   * (`ownedCreatureFadeTimesMs`): the first row is no earlier than the
+   * spawn, so the fade is never read before the game's. */
+  ownedCreatureLifeMs?: Readonly<Record<string, number>>;
   /** "Interrupting a spell with X": the unit's own SPELL_INTERRUPT rows of
    * these (interrupt-effect) ids. */
   triggerInterruptIds?: readonly string[];
@@ -801,15 +808,22 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // fade −5 s like a Grove Guardian's. Forensic replay (approximate; the
   // ledger numbers are the T378 scans): holders 9 of 181 unit-rounds
   // impossible → 1 when every owned Treant and Dryad counts, non-holders 0
-  // of 269. Not read: guardians the log shows only through the owner field
-  // (no SPELL_SUMMON row, e.g. during a Reforestation proc) — a parser
-  // reading, split out of T378.
+  // of 269. Guardians and Dryads the log shows only through the owner field
+  // (no SPELL_SUMMON row) count too (pipeline T399, GH #235): their fade is
+  // read as first row + life (`ownedCreatureLifeMs`). On tk/T378 that
+  // explains 1 of the 2 holder presses left impossible on the 605 (dc0afedc
+  // r1143: a Treant first seen 2.7 s before the press); 4cd262af r483 stays
+  // 3.8 s short with no such creature, unexplained.
   "393371": {
     targets: ["33891", "473909"],
     triggerCastIds: [],
     triggerSummonIds: ["102693", "1264618", "1264911"],
     summonFadeMs: 8000,
     summonFadeMsById: { "1264911": 6000 },
+    // Grove Guardian 54983, Sylvan Beckoning's Dryad 255261, Spirit of the
+    // Thicket's Dryad 255363 (each summoned only by its own spell: 150 files
+    // of the 605, 1,229 / 181 / 67 SPELL_SUMMON rows)
+    ownedCreatureLifeMs: { "54983": 8000, "255261": 8000, "255363": 6000 },
     seconds: 5,
     note: "Cenarius' Guidance — Incarnation: Tree of Life −5 s as each Grove Guardian or Dryad fades",
   },
@@ -2024,6 +2038,51 @@ export function ownAuraEndTimesMs(
  * fade talent, each of its summons of `triggerSummonIds` `summonFadeMs` after
  * the summon.
  */
+/** A unit another unit owns, as `ownedCreatureFadeTimesMs` reads it. */
+export type OwnedUnit = Pick<ICombatUnit, "id" | "actionOut" | "actionIn">;
+
+/** The round's units `holderId` owns (the parser's `ownerId`: a SPELL_SUMMON
+ * row's source, else the advanced log's owner field), the holder itself
+ * left out. */
+export function unitsOwnedBy<U extends OwnedUnit & { ownerId?: string }>(
+  units: Readonly<Record<string, U>> | undefined,
+  holderId: string | undefined,
+): U[] {
+  if (!units || !holderId) return [];
+  return Object.values(units).filter(
+    (u) => u.ownerId === holderId && u.id !== holderId,
+  );
+}
+
+/** Fade instants (epoch ms) of the creatures `lifeMs` names that the holder
+ * owns but no SPELL_SUMMON row of the holder names: first row + life (GH
+ * #235). The first row is no earlier than the spawn, so a fade is never
+ * read before the game's. */
+export function ownedCreatureFadeTimesMs(
+  holder: Partial<Pick<ICombatUnit, "actionOut">>,
+  lifeMs: Readonly<Record<string, number>>,
+  ownedUnits: readonly OwnedUnit[],
+): number[] {
+  const summoned = new Set(
+    (holder.actionOut ?? [])
+      .filter((e) => e.logLine.event === LogEvent.SPELL_SUMMON)
+      .map((e) => e.destUnitId),
+  );
+  const out: number[] = [];
+  for (const c of ownedUnits) {
+    if (summoned.has(c.id) || !c.id.startsWith("Creature-")) continue;
+    const life = lifeMs[c.id.split("-")[5] ?? ""];
+    if (life === undefined) continue;
+    let first = Number.POSITIVE_INFINITY;
+    for (const e of c.actionOut ?? [])
+      if (e.logLine.timestamp < first) first = e.logLine.timestamp;
+    for (const e of c.actionIn ?? [])
+      if (e.logLine.timestamp < first) first = e.logLine.timestamp;
+    if (Number.isFinite(first)) out.push(first + life);
+  }
+  return out;
+}
+
 /** How far from an aura's application a cast row of its id still is that
  * application's (`triggerSelfAuraAppliedNoCastIds`). */
 export const AURA_WITHOUT_CAST_ROW_MS = 500;
@@ -2040,6 +2099,7 @@ export function eventTriggerTimesMs(
     | "triggerSummonIds"
     | "summonFadeMs"
     | "summonFadeMsById"
+    | "ownedCreatureLifeMs"
     | "triggerInterruptIds"
     | "triggerOwnAuraEndIds"
     | "triggerSelfAuraAppliedIds"
@@ -2052,6 +2112,9 @@ export function eventTriggerTimesMs(
   /** the round's end (epoch ms), for the aura ends the log left out
    * (`ownAuraEndTimesMs`) */
   untilMs?: number,
+  /** the units the holder owns (`unitsOwnedBy`), for `ownedCreatureLifeMs`;
+   * absent → none read */
+  ownedUnits?: readonly OwnedUnit[],
 ): number[] {
   const schoolMask = r.triggerCastSchoolMask;
   const out = unit.spellCastEvents
@@ -2141,6 +2204,10 @@ export function eventTriggerTimesMs(
           e.logLine.timestamp +
             (r.summonFadeMsById?.[String(e.spellId)] ?? r.summonFadeMs ?? 0),
         );
+  if (r.ownedCreatureLifeMs && ownedUnits?.length)
+    out.push(
+      ...ownedCreatureFadeTimesMs(unit, r.ownedCreatureLifeMs, ownedUnits),
+    );
   const hitIds = r.triggerHitIds;
   if (hitIds?.length) {
     const hits = landedHitRows(unit, hitIds)
@@ -2343,6 +2410,9 @@ export function eventTriggersFor(
   unitById?: (
     id: string,
   ) => Pick<ICombatUnit, "spellCastEvents" | "auraEvents"> | undefined,
+  /** the units the holder owns (`unitsOwnedBy`), for a summon trigger's
+   * `ownedCreatureLifeMs`; absent → none read */
+  ownedUnits?: readonly OwnedUnit[],
 ): IEventTrigger[] {
   const holderSpec = unit.spec === undefined ? undefined : String(unit.spec);
   const bonused = (
@@ -2388,14 +2458,16 @@ export function eventTriggersFor(
         setBonused(
           r,
           bonused(r, [
-            ...eventTriggerTimesMs(unit, r, untilMs).map((atMs) => ({
-              atMs,
-              seconds: eventReductionSecondsAt(
-                r,
-                holderSpec,
-                logInstantOf(unit, atMs),
-              ),
-            })),
+            ...eventTriggerTimesMs(unit, r, untilMs, ownedUnits).map(
+              (atMs) => ({
+                atMs,
+                seconds: eventReductionSecondsAt(
+                  r,
+                  holderSpec,
+                  logInstantOf(unit, atMs),
+                ),
+              }),
+            ),
             ...(r.triggerPowerSpend
               ? powerSpendTriggers(unit, r.triggerPowerSpend, holderSpec, holds)
               : []),

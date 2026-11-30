@@ -17,6 +17,7 @@ import {
   ON_INTERRUPT_COOLDOWN_REDUCTIONS,
   ownAuraEndTimesMs,
   powerSpendTriggers,
+  unitsOwnedBy,
 } from "../src/data/talentScriptedCooldowns";
 import {
   applyCdModifiers,
@@ -999,6 +1000,67 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
     expect(eventTriggerTimesMs(u, r).map((t) => (t - T0) / 1000)).toEqual([
       9, 20, 38, 46,
     ]);
+  });
+
+  it("Cenarius' Guidance: a Treant / Dryad seen only through the owner field fades at its first row + life (T399, GH #235)", () => {
+    const r = EVENT_COOLDOWN_REDUCTIONS["393371"]!;
+    expect(r.ownedCreatureLifeMs).toEqual({
+      "54983": 8000,
+      "255261": 8000,
+      "255363": 6000,
+    });
+    const T0 = 1_000_000;
+    const DRUID = "Player-1-0000000A";
+    const cre = (npc: string, n: string) =>
+      `Creature-0-1-2-3-${npc}-00000000${n}`;
+    const row = (event: string, atMs: number, destUnitId = "") => ({
+      spellId: "102693",
+      destUnitId,
+      logLine: { event, timestamp: T0 + atMs },
+    });
+    const unit = (
+      id: string,
+      ownerId: string,
+      firstOut: number,
+      firstIn: number,
+    ) => ({
+      id,
+      ownerId,
+      actionOut: [
+        row("SPELL_HEAL", firstOut + 500),
+        row("SPELL_HEAL", firstOut),
+      ],
+      actionIn: [row("SPELL_AURA_APPLIED", firstIn)],
+    });
+    const units = {
+      [DRUID]: { id: DRUID, ownerId: DRUID, actionOut: [], actionIn: [] },
+      // owner field only: first row 2.5 s (its actionIn) -> fades 10.5 s
+      a: unit(cre("54983", "01"), DRUID, 3000, 2500),
+      // a summoned guardian: the SPELL_SUMMON path counts it, not this one
+      b: unit(cre("54983", "02"), DRUID, 20_000, 20_000),
+      // Spirit of the Thicket's Dryad, 6 s: first row 30 s -> 36 s
+      c: unit(cre("255363", "03"), DRUID, 30_000, 30_100),
+      // another creature of the druid's (Efflorescence) and someone
+      // else's Treant: not read
+      d: unit(cre("47649", "04"), DRUID, 5000, 5000),
+      e: unit(cre("54983", "05"), "Player-1-0000000B", 7000, 7000),
+    };
+    const owned = unitsOwnedBy(units as never, DRUID);
+    expect(owned.map((u) => u.id).sort()).toEqual(
+      [units.a.id, units.b.id, units.c.id, units.d.id].sort(),
+    );
+    const druid = {
+      id: DRUID,
+      spellCastEvents: [],
+      damageOut: [],
+      actionOut: [row("SPELL_SUMMON", 20_000, units.b.id)],
+    } as never;
+    const sec = (ms: number[]) => ms.map((t) => (t - T0) / 1000);
+    expect(sec(eventTriggerTimesMs(druid, r, undefined, owned))).toEqual([
+      10.5, 28, 36,
+    ]);
+    // without the owned units: the SPELL_SUMMON path alone
+    expect(sec(eventTriggerTimesMs(druid, r))).toEqual([28]);
   });
 
   it("Call of Ohn'ahra: Nature's Swiftness +30 s in a log before the 2026-09-22 hotfix, +60 s after or undated", () => {

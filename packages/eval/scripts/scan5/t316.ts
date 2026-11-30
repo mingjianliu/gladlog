@@ -80,6 +80,7 @@ import {
   EVENT_COOLDOWN_REDUCTIONS,
   eventReductionsFor,
   eventTriggerTimesMs,
+  unitsOwnedBy,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import {
   cdAvailableAt,
@@ -202,14 +203,20 @@ export function run(ctx: IRoundCtx): void {
           );
         });
       /** guardians and Dryads that faded inside [a, b] — the producer's
-       * fade times (`eventTriggerTimesMs` on the Guidance row), for a unit
+       * fade times (`eventTriggerTimesMs` on the Guidance row, with the
+       * owner-field-only ones the ledger reads: `unitsOwnedBy`), for a unit
        * the ledger credits with the row (codex T378-1b #1), the opening
        * instant included as the ledger includes it (-1b #2) */
       const guided = eventReductionsFor(cd.spellId, (t) =>
         unitHoldsScriptedTalent(u, t),
       ).includes(GUIDANCE);
       const fadeTimes = guided
-        ? eventTriggerTimesMs(u, GUIDANCE).map((ms) => sec(ms))
+        ? eventTriggerTimesMs(
+            u,
+            GUIDANCE,
+            undefined,
+            unitsOwnedBy(ctx.legacy.units, u.id),
+          ).map((ms) => sec(ms))
         : [];
       const fadesIn = (a: number, b: number): number =>
         fadeTimes.filter((f) => f >= a && f <= b).length;

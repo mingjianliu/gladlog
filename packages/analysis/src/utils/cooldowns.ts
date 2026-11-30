@@ -91,6 +91,7 @@ import {
   STACKED_RATE_CARRIERS,
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
+  unitsOwnedBy,
   upToCooldownPctFor,
 } from "../data/talentScriptedCooldowns";
 import {
@@ -7783,6 +7784,12 @@ function buildCooldownEntry(
   // Penance, pipeline T241)
   const otherUnitById = (id: string) =>
     (combat.units as Record<string, ICombatUnit> | undefined)?.[id];
+  // the creatures the unit owns, for the summons the log shows only through
+  // the owner field (Cenarius' Guidance, GH #235)
+  const ownedUnits = unitsOwnedBy(
+    combat.units as Record<string, ICombatUnit> | undefined,
+    unit.id,
+  );
   const resetAtSeconds = eventTriggersFor(
     unit,
     // a dated row (GH #193) resolves per trigger below
@@ -8323,6 +8330,7 @@ function buildCooldownEntry(
           rankOf,
           roundEndAtMs,
           otherUnitById,
+          ownedUnits,
         ),
         ...allyTriggers,
       ]
@@ -8352,6 +8360,7 @@ function buildCooldownEntry(
           rankOf,
           roundEndAtMs,
           otherUnitById,
+          ownedUnits,
         ),
         ...allyTriggers,
       ]
