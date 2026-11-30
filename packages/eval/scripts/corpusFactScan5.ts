@@ -271,6 +271,7 @@ const MODULE_FILES = [
   "t356",
   "t312",
   "t370",
+  "t380",
 ];
 await ensureAnalysisData();
 const modules: Array<IScanModule & { file: string }> = [];

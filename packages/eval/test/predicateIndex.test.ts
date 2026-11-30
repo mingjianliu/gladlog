@@ -1344,6 +1344,48 @@ const INDEX_A: PredicateRow[] = [
     symbol: "softerTargetAt",
     mod: killAttempts,
   },
+  // pipeline T380: a KILL ATTEMPTS immunity's window and school coverage (A30), read by scan5/t380
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptSaveUpAtFrom",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptImmunityInWindow",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptDamageBySchool",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptDamageBySchoolOf",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptSchoolSaveCovers",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptImmunityCovers",
+    mod: killAttempts,
+  },
+  // pipeline T380: a spell row aimed by a cast, by the cast's identity (GH #195), read by scan5 fact11 aimedHitAfterMs
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "castAimsSpellRow",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "stealthImmunityHitMs",
+    mod: enemyDefensives,
+  },
   // pipeline T104: a burst-anchor press naming an enemy that is its caster's self-buff, read by scan5/t104
   {
     file: `${A}/data/castEffectAuras.ts`,

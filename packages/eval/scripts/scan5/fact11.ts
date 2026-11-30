@@ -203,6 +203,7 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
 import {
+  castAimsSpellRow,
   immunityStopsSpellSchool,
   type ISaveAuraInterval,
   isImmunitySaveAura,
@@ -1940,8 +1941,11 @@ function attemptWindowPlacer(
 
 /** GH #195 (user ruling 2026-11-07): the first aimed hit on `unit` in
  * (`appliedMs` + 1 s, `untilMs`) — a swing or ranged auto-attack, hit or
- * missed but not IMMUNE, or a spell hit / miss whose source pressed a
- * same-named spell at the unit after `appliedMs`. Read off the log rows. */
+ * missed but not IMMUNE, or a spell hit / miss whose source pressed its
+ * cast at the unit after `appliedMs` — by the cast's identity, the
+ * producer's `castAimsSpellRow` (pipeline T380, codex 85-tk-L1-T325-3 #8: a
+ * Virulent Plague miss after an Outbreak at the unit). Read off the log
+ * rows. */
 function aimedHitAfterMs(
   ctx: IRoundCtx,
   unit: any,
@@ -1972,15 +1976,21 @@ function aimedHitAfterMs(
     }
     if (e !== "SPELL_DAMAGE" && e !== "SPELL_MISSED") continue;
     const src = (ctx.units as any[]).find((u) => u.id === r.srcUnitId);
-    const name = nameOf(r.spellId, r.spellName ?? "");
     if (
       src &&
+      r.spellId &&
       successesOf(src).some(
         (c) =>
           c.destUnitId === unit.id &&
           tsOf(c) >= appliedMs &&
           tsOf(c) <= t &&
-          nameOf(c.spellId, c.spellName ?? "") === name,
+          !!c.spellId &&
+          castAimsSpellRow(
+            String(c.spellId),
+            c.spellName,
+            String(r.spellId),
+            r.spellName,
+          ),
       )
     )
       first = t;
