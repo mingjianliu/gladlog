@@ -39,8 +39,9 @@ describe("deriveVideoMoments", () => {
       ],
       "en",
     ).filter((m) => m.kind === "ai");
-    expect(ms.length).toBe(3);
-    expect(new Set(ms.map((m) => m.id)).size).toBe(3);
+    // the two identical "Kick" chips are one moment (codex -5 #1)
+    expect(ms.length).toBe(2);
+    expect(new Set(ms.map((m) => m.id)).size).toBe(2);
   });
 
   it("同标签的两个 AI chip 按单位区分:刷新后只剩一个时它的 id 不变;畸形标签不抛错(codex 85-claude-b-T382-4)", () => {

@@ -63,16 +63,21 @@ export function deriveVideoMoments(
   } catch {
     /* as above */
   }
+  const aiSeen = new Set<string>();
   for (const c of aiChips ?? []) {
     if (!Number.isFinite(c?.t) || !c.label) continue;
+    // the AI's own text and units, not the UI language's. JSON-quoted, so a
+    // "#" in the label cannot read as the repeat suffix (codex
+    // 85-claude-b-T382-3 #2) and a malformed label cannot throw (-4 #2); the
+    // units keep two same-label chips apart, so one leaving a refreshed result
+    // does not renumber the other (-4 #1). Identical chips (same time, label
+    // and units) are one moment — they were one feed row under the old label
+    // key too, and numbering them let a refresh to one drop it (-5 #1).
+    const id = `ai:${c.t}:${JSON.stringify([c.label, c.unitNames ?? []])}`;
+    if (aiSeen.has(id)) continue;
+    aiSeen.add(id);
     out.push({
-      // the AI's own text and units, not the UI language's. JSON-quoted, so
-      // a "#" in the label cannot read as the repeat suffix (codex
-      // 85-claude-b-T382-3 #2) and a malformed label cannot throw (-4 #2);
-      // the units keep two same-label chips apart, so one leaving a refreshed
-      // result does not renumber the other (-4 #1) — only identical chips
-      // still take `#n`, and those were one feed row under the old label key.
-      id: `ai:${c.t}:${JSON.stringify([c.label, c.unitNames ?? []])}`,
+      id,
       tS: c.t,
       kind: "ai",
       weight: "major",
@@ -80,7 +85,8 @@ export function deriveVideoMoments(
       unitNames: c.unitNames ?? [],
     });
   }
-  // a repeat (two mistakes of one type on one unit in one instant) gets #n
+  // a repeat (two mistakes of one type on one unit in one instant) gets #n;
+  // AI chips never repeat (deduplicated above)
   const seen = new Map<string, number>();
   return out
     .sort((a, b) => a.tS - b.tS)

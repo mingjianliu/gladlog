@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { VideoMoment } from "../derive/videoMoments";
+import { deriveVideoMoments, type VideoMoment } from "../derive/videoMoments";
 import { advanceFeed, FEED_OUT_MS, initialFeed } from "./VideoFeed";
 
 const mk = (tS: number, label = `e${tS}`): VideoMoment => ({
@@ -137,5 +137,20 @@ describe("advanceFeed — 当前时刻里已不存在的 id(T382-2,codex 85-clau
     s = advanceFeed(s, 8.002, 1300, en, 4);
     s = advanceFeed(s, 8.4, 1400, en, 4);
     expect(s.items.map((i) => i.moment.label)).toEqual(["Trinketed"]);
+  });
+});
+
+describe("advanceFeed — 两个完全相同的 AI chip 刷新成一个(codex 85-claude-b-T382-5 #1)", () => {
+  it("暂停中刷新:留下的那条仍在 feed 里", () => {
+    const chip = { t: 8.202, label: "Kick", unitNames: ["Priest"] };
+    const ai = (n: number) =>
+      deriveVideoMoments({} as never, Array(n).fill(chip), "en").filter(
+        (m) => m.kind === "ai",
+      );
+    let s = initialFeed(8);
+    s = advanceFeed(s, 8.5, 1000, ai(2), 1);
+    s = advanceFeed(s, 8.5, 1000 + FEED_OUT_MS, ai(2), 1);
+    s = advanceFeed(s, 8.5, 2000, ai(1), 1); // refreshed, paused
+    expect(s.items.map((i) => i.moment.label)).toEqual(["Kick"]);
   });
 });
