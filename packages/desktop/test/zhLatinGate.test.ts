@@ -1,0 +1,434 @@
+// GH #229 step 3 (T383): the zh report puts no English phrase inside a
+// Chinese sentence — a Latin run there is a unit or spell name, a term the zh
+// dictionary writes itself, or a number with its unit (`zhLatinRuns`). Every
+// report derive the UI calls, on the two fixture rounds only — the phrase
+// families those rounds lack are held by the card cases below, and the corpus
+// form is scripts/zhLatinScan.ts (manual; see "known open" at the end).
+import { ensureAnalysisData } from "@gladlog/analysis";
+import type { FactParts } from "@gladlog/analysis/src/analysis/phraseParts";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { deriveCcBreakDash } from "../src/renderer/src/report/derive/ccBreakDash";
+import { deriveDeathRecaps } from "../src/renderer/src/report/derive/deathRecap";
+import { deriveDispelDash } from "../src/renderer/src/report/derive/dispelDash";
+import { deriveEventRows } from "../src/renderer/src/report/derive/eventsView";
+import { deriveKeyMoments } from "../src/renderer/src/report/derive/keyMoments";
+import {
+  candidateDetail,
+  deriveMistakes,
+} from "../src/renderer/src/report/derive/mistakes";
+import { derivePressureLanes } from "../src/renderer/src/report/derive/pressureLanes";
+import { deriveStatsTable } from "../src/renderer/src/report/derive/statsTable";
+import type { ReportSource } from "../src/renderer/src/report/derive/types";
+import { deriveVideoMoments } from "../src/renderer/src/report/derive/videoMoments";
+import {
+  ZH_REPORT_LATIN_TERMS,
+  zhLatinRuns,
+  zhReportDictionaryLatinWords,
+} from "../src/shared/i18n/zhLatinRuns";
+import { loadMatchFixture, loadRealMatchFixture } from "./fixtures/loadFixture";
+import { zhReportStrings, zhRunNames } from "./support/zhReportStrings";
+
+const DERIVES = {
+  deriveMistakes,
+  deriveDeathRecaps,
+  deriveEventRows,
+  deriveKeyMoments,
+  deriveStatsTable,
+  deriveVideoMoments,
+  deriveCcBreakDash,
+  deriveDispelDash,
+  derivePressureLanes,
+};
+
+beforeAll(async () => {
+  await ensureAnalysisData();
+});
+
+describe("zh report: no English phrase inside a Chinese sentence", () => {
+  for (const [label, load] of [
+    ["report-match", loadMatchFixture],
+    ["real-match-sample", loadRealMatchFixture],
+  ] as const)
+    it(label, () => {
+      const src = load() as unknown as ReportSource;
+      const names = zhRunNames(src, DERIVES);
+      const strings = zhReportStrings(src, DERIVES);
+      expect(strings.length).toBeGreaterThan(0);
+      const bad = strings.flatMap(([where, s]) =>
+        zhLatinRuns(s, names).map((run) => `${where}: ${run} ⟵ ${s}`),
+      );
+      expect(bad).toEqual([]);
+    });
+
+  it("the predicate catches the phrases T383 worded, and passes names and numbers", () => {
+    const names = new Set(["Divine Shield", "Divine Protection", "Warrior-R"]);
+    expect(zhLatinRuns("你踢不了(on cooldown (25.4s))", names)).toEqual([
+      "on cooldown (25.4s",
+    ]);
+    expect(
+      zhLatinRuns("Divine Shield; Divine Protection 均可用", names),
+    ).toEqual(["; "]);
+    expect(
+      zhLatinRuns("Divine Shield、Divine Protection 均可用", names),
+    ).toEqual([]);
+    expect(zhLatinRuns("Warrior-R 12 码、打断还在 CD,剩 25.4s", names)).toEqual(
+      [],
+    );
+    expect(zhLatinRuns("no Chinese here at all", names)).toEqual([]);
+  });
+});
+
+describe("zh cards of every phrase family pass the gate; their English facts do not", () => {
+  const names = new Set([
+    "Mate-R",
+    "Warrior-R",
+    "Shaman-R",
+    "Lock-R",
+    "Felhunter",
+    "Frost-R",
+    "Mindgames",
+    "Feral Frenzy",
+    "Frozen Orb",
+    "Unstable Affliction",
+    "Blessing of Protection",
+    "Blessing of Spellwarding",
+    "Divine Shield",
+    "Divine Protection",
+    "Flash Heal",
+    "Kick",
+    "Spell Lock",
+    "Priest",
+    "Mage",
+  ]);
+  const CARDS: Array<{
+    type: string;
+    facts: Record<string, string>;
+    parts: FactParts;
+  }> = [
+    {
+      type: "slow-defensive-response",
+      facts: {
+        leadCd: "Mindgames (no press)",
+        extras:
+          "Feral Frenzy 1s later; Frozen Orb by Frost-R (Frost Mage) 5s later",
+        pressured: "Mate-R",
+        pressuredHpPct: "31",
+      },
+      parts: {
+        leadCd: {
+          kind: "leadCd",
+          params: { spell: "Mindgames", noPress: true },
+        },
+        extras: {
+          kind: "extras",
+          params: {
+            items: [
+              { spell: "Feral Frenzy", laterS: 1 },
+              {
+                spell: "Frozen Orb",
+                by: { name: "Frost-R", spec: "Frost Mage" },
+                laterS: 5,
+              },
+            ],
+          },
+        },
+      },
+    },
+    {
+      type: "crisis-no-response",
+      facts: {
+        hpPct: "28",
+        refTop: "carriedHeal 34%; wall 30%; protective 26%",
+      },
+      parts: {
+        refTop: {
+          kind: "refTop",
+          params: {
+            items: [
+              { response: "carriedHeal", pct: 34 },
+              { response: "wall", pct: 30 },
+              { response: "protective", pct: 26 },
+            ],
+          },
+        },
+      },
+    },
+    {
+      type: "backlash-dispel",
+      facts: {
+        t: "71",
+        targetHpPct: "64",
+        target: "Mate-R",
+        debuff: "Unstable Affliction",
+        backlash: "horror 3s",
+        selfDmgTrend: "flat at 12k",
+        healTrend: "fell 798k -> 330k",
+      },
+      parts: {
+        backlash: { kind: "backlash", params: { effect: "horror", s: 3 } },
+        selfDmgTrend: {
+          kind: "trend",
+          params: { dir: "flat", beforeK: "12", afterK: "12" },
+        },
+        healTrend: {
+          kind: "trend",
+          params: { dir: "fell", beforeK: "798", afterK: "330" },
+        },
+      },
+    },
+    {
+      type: "kick-priority-team",
+      facts: {
+        t: "100",
+        healer: "Priest",
+        castS: "1.6",
+        heal: "Flash Heal",
+        targetHpPct: "32",
+        target: "Mage",
+        healK: "900",
+        ownerWhy: "out of range (31 yd, Lock-R's Felhunter)",
+        teammates: "Warrior-R 12 yd; Lock-R's Felhunter 19 yd",
+      },
+      parts: {
+        ownerWhy: {
+          kind: "ownerWhy",
+          params: {
+            reason: "outOfRange",
+            yd: "31",
+            pet: { owner: "Lock-R", pet: "Felhunter" },
+          },
+        },
+        teammates: {
+          kind: "teammates",
+          params: {
+            items: [
+              { name: "Warrior-R", yd: "12" },
+              { name: "Lock-R", pet: "Felhunter", yd: "19" },
+            ],
+          },
+        },
+      },
+    },
+    {
+      type: "kick-priority-missed",
+      facts: {
+        t: "100",
+        healer: "Priest",
+        castS: "1.6",
+        heal: "Flash Heal",
+        targetHpPct: "32",
+        target: "Mage",
+        healK: "900",
+        kick: "Kick",
+        distanceYd: "4",
+        othersFeasible: "Warrior-R; Shaman-R",
+      },
+      parts: {
+        othersFeasible: {
+          kind: "names",
+          params: { items: ["Warrior-R", "Shaman-R"] },
+        },
+      },
+    },
+    {
+      type: "kick-priority-missed",
+      facts: {
+        t: "100",
+        healer: "Priest",
+        castS: "1.6",
+        heal: "Flash Heal",
+        targetHpPct: "32",
+        target: "Mage",
+        healK: "900",
+        kick: "Spell Lock",
+        kicker: "Lock-R's Felhunter",
+        kickerYd: "19",
+        othersFeasible: "none",
+      },
+      parts: {
+        kicker: { kind: "pet", params: { owner: "Lock-R", pet: "Felhunter" } },
+      },
+    },
+    {
+      type: "cd-waste",
+      facts: {
+        spell:
+          "Blessing of Protection / Blessing of Spellwarding (one shared cooldown)",
+      },
+      parts: {
+        spell: {
+          kind: "sharedCd",
+          params: {
+            spells: ["Blessing of Protection", "Blessing of Spellwarding"],
+          },
+        },
+      },
+    },
+    {
+      type: "cd-hoarded",
+      facts: {
+        crisisUnit: "Mate-R",
+        t: "80",
+        crisisHpPct: "22",
+        readyCds: "Divine Shield; Divine Protection",
+      },
+      parts: {
+        readyCds: {
+          kind: "names",
+          params: { items: ["Divine Shield", "Divine Protection"] },
+        },
+      },
+    },
+  ];
+  for (const c of CARDS)
+    it(c.type, () => {
+      const zh = candidateDetail(
+        { type: c.type, facts: c.facts, parts: c.parts },
+        "zh",
+      );
+      expect(zhLatinRuns(zh, names), zh).toEqual([]);
+      const old = candidateDetail({ type: c.type, facts: c.facts }, "zh");
+      expect(zhLatinRuns(old, names).length, old).toBeGreaterThan(0);
+    });
+});
+
+describe("ZH_REPORT_LATIN_TERMS is a decision, not a pass", () => {
+  it("every Latin word a zh report.* string writes is on the hand list", () => {
+    const missing = [...zhReportDictionaryLatinWords()].filter(
+      (w) => !ZH_REPORT_LATIN_TERMS.has(w),
+    );
+    expect(missing).toEqual([]);
+  });
+  it("a word off the list is caught even when a dictionary string could carry it", () => {
+    expect(zhLatinRuns("治疗暴露(Exposed)", new Set())).toEqual(["Exposed"]);
+  });
+});
+
+describe("names with accented letters are one run", () => {
+  it("a realm name after an accented letter is not cut into a fragment", () => {
+    const names = new Set(["Ñandútest-Tichondrius-US", "Purify"]);
+    // a CN realm: the name stops at the CJK realm, its trailing dash dropped
+    expect(
+      zhLatinRuns("Testpriest-主宰之剑-CN 驱散了", new Set(["Testpriest"])),
+    ).toEqual([]);
+    expect(
+      zhLatinRuns("Ñandútest-Tichondrius-US 驱散了 Purify", names),
+    ).toEqual([]);
+  });
+});
+
+describe("names with their own numbers, marks and parentheses", () => {
+  const names = new Set([
+    "Psychic Scream",
+    "Hot Streak!",
+    "Fatebound Coin (Tails)",
+    "Testmage-Illidan-US",
+    "Testdh",
+  ]);
+  it("pass", () => {
+    expect(zhLatinRuns("Psychic Scream 6.0s(电能图腾)", names)).toEqual([]);
+    expect(
+      zhLatinRuns(
+        "Chaos Nova 4.5s(Testdh-国王之谷-CN)",
+        new Set([...names, "Chaos Nova"]),
+      ),
+    ).toEqual([]);
+    expect(zhLatinRuns("驱散 Hot Streak!(Testmage-Illidan-US)", names)).toEqual(
+      [],
+    );
+    expect(
+      zhLatinRuns("敌方的 Fatebound Coin (Tails) 提前打破了", names),
+    ).toEqual([]);
+  });
+  it("an English word after a name still fails", () => {
+    expect(zhLatinRuns("Psychic Scream 6.0s later 被控", names)).toEqual([
+      "Psychic Scream 6.0s later",
+    ]);
+  });
+});
+
+// Known open (found by the T383 cover scan, outside the T355 inventory, not
+// worded yet — new zh wording needs the user's approval): the fixture rounds
+// above carry neither, so a green fixture gate does not mean the zh report is
+// free of English. The corpus form is scripts/zhLatinScan.ts. When one is
+// worded, its case moves to the passing side.
+describe("known open: zh strings the gate flags on the corpus", () => {
+  const names = new Set(["Hunter-R", "Soul Immolation"]);
+  it("key moments: the burst danger level (enemyCDs dangerLabel) in English", () => {
+    expect(
+      zhLatinRuns("4.4→5.5yd 贴 Hunter-R · Critical爆发 · HP 100%→28%", names),
+    ).toEqual(["Critical"]);
+  });
+  it("video moments: an enemy burst label keeps the `(no press)` suffix", () => {
+    expect(
+      zhLatinRuns(
+        "敌方爆发 · Soul Immolation + Soul Immolation (no press)",
+        names,
+      ),
+    ).toEqual(["Soul Immolation + Soul Immolation (no press"]);
+  });
+});
+
+describe("codex T383-1 review cases", () => {
+  it("#3 names come from the parts the renderer prints and from interrupted spells", () => {
+    const src = {
+      units: {
+        a: {
+          name: "Lock-R",
+          spellCastEvents: [{ extraSpellName: "Verwandlung" }],
+        },
+      },
+    } as unknown as ReportSource;
+    const names = zhRunNames(src, {
+      deriveMistakes: () => ({
+        items: [
+          {
+            parts: {
+              kicker: {
+                kind: "pet",
+                params: { owner: "Lock-R", pet: "Zhaadom" },
+              },
+            },
+          },
+        ],
+      }),
+    });
+    expect(names.has("Zhaadom")).toBe(true);
+    expect(names.has("Verwandlung")).toBe(true);
+    expect(
+      zhLatinRuns(
+        "Lock-R 的 Zhaadom 距离 31 码,够不着;打断 Verwandlung",
+        names,
+      ),
+    ).toEqual([]);
+  });
+  it("#4 an English list separator between accented names is caught", () => {
+    expect(
+      zhLatinRuns("Éclair; Álvaro 也能踢", new Set(["Éclair", "Álvaro"])),
+    ).toEqual(["; "]);
+  });
+  it("#5 a name closing on a period matches exactly", () => {
+    expect(zhLatinRuns("驱散了 B.F.F.", new Set(["B.F.F."]))).toEqual([]);
+  });
+  it("#6 a name's own parentheses keep the frame's space", () => {
+    const zh = candidateDetail(
+      {
+        type: "slow-defensive-response",
+        facts: {
+          leadCd: "Fatebound Coin (Tails)",
+          pressured: "Mate-R",
+          pressuredHpPct: "31",
+        },
+        parts: {
+          leadCd: {
+            kind: "leadCd",
+            params: { spell: "Fatebound Coin (Tails)", noPress: false },
+          },
+        },
+      },
+      "zh",
+    );
+    expect(zh.startsWith("Fatebound Coin (Tails) 开启后")).toBe(true);
+  });
+});

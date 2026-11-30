@@ -270,6 +270,11 @@ import {
   kickPressureTier,
   type KickSidePressure,
 } from "./kickPressure";
+import {
+  CD_WASTE_SHARED_COOLDOWN_NOTE,
+  type PhrasePart,
+  renderPhraseEn,
+} from "./phraseParts";
 import { majorWallIntervals } from "./stackedDefensives";
 import type { CandidateEvent } from "./types";
 
@@ -364,8 +369,9 @@ export const CD_WASTE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /** What closes the `spell` fact of a cd-waste row that names the buttons of
- * ONE cooldown (X1) — `A / B (one shared cooldown)`. */
-export const CD_WASTE_SHARED_COOLDOWN_NOTE = "(one shared cooldown)";
+ * ONE cooldown (X1) — `A / B (one shared cooldown)`. Defined beside
+ * `renderPhraseEn`, which writes it (T383). */
+export { CD_WASTE_SHARED_COOLDOWN_NOTE };
 
 /**
  * The `spell` fact of a cd-waste row: the cooldown's name, or — for the
@@ -375,10 +381,20 @@ export const CD_WASTE_SHARED_COOLDOWN_NOTE = "(one shared cooldown)";
  * Read back by `cdWasteSpellNames` (the gate, `checkCdWasteSharedCooldown`).
  */
 export function cdWasteSpellFact(spellNames: readonly string[]): string {
+  const part = cdWasteSpellPart(spellNames);
+  return part ? renderPhraseEn(part) : ([...new Set(spellNames)][0] ?? "");
+}
+
+/** The `spell` fact of a cd-waste row as a part — only for a row naming the
+ * buttons of one cooldown (`{ kind: "sharedCd" }`); a single name is no
+ * phrase. */
+export function cdWasteSpellPart(
+  spellNames: readonly string[],
+): PhrasePart | undefined {
   const names = [...new Set(spellNames)];
   return names.length < 2
-    ? (names[0] ?? "")
-    : `${names.join(" / ")} ${CD_WASTE_SHARED_COOLDOWN_NOTE}`;
+    ? undefined
+    : { kind: "sharedCd", params: { spells: names } };
 }
 
 /** `cdWasteSpellFact` read back: the buttons a cd-waste row names, and
@@ -494,6 +510,7 @@ export function cdWasteEvents(
           ),
         )
       : undefined;
+    const sharedPart = cdWasteSpellPart(group.map((m) => m.spellName));
     out.push({
       id: `cd-waste:${healer.id}:${cd.spellId}`,
       type: "cd-waste",
@@ -507,6 +524,7 @@ export function cdWasteEvents(
         ...(costNorm ? { costNorm } : {}),
         ...(attempted ? { attempted } : {}),
       },
+      ...(sharedPart ? { factParts: { spell: sharedPart } } : {}),
     });
   }
   return out;

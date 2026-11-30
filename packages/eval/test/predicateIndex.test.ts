@@ -40,6 +40,7 @@ import * as findingsCount from "@gladlog/analysis/src/analysis/findingsCount";
 import * as hindsightLint from "@gladlog/analysis/src/analysis/hindsightLint";
 import * as kickPressure from "@gladlog/analysis/src/analysis/kickPressure";
 import * as momentSnapshot from "@gladlog/analysis/src/analysis/momentSnapshot";
+import * as phraseParts from "@gladlog/analysis/src/analysis/phraseParts";
 import * as stackedDefensives from "@gladlog/analysis/src/analysis/stackedDefensives";
 import * as buildExemplarLedPrompt from "@gladlog/analysis/src/compare/buildExemplarLedPrompt";
 import * as cellLookup from "@gladlog/analysis/src/compare/cellLookup";
@@ -267,8 +268,10 @@ import * as flowSeries from "../../desktop/src/renderer/src/report/derive/flowSe
 import * as kickText from "../../desktop/src/renderer/src/report/derive/kickText";
 import * as meterRows from "../../desktop/src/renderer/src/report/derive/meterRows";
 import * as reportMistakes from "../../desktop/src/renderer/src/report/derive/mistakes";
+import * as phraseText from "../../desktop/src/renderer/src/report/derive/phraseText";
 import * as teamSide from "../../desktop/src/renderer/src/report/derive/teamSide";
 import * as reportTimeRange from "../../desktop/src/renderer/src/report/derive/timeRange";
+import * as zhLatinRuns from "../../desktop/src/shared/i18n/zhLatinRuns";
 // desktop's package.json also restricts deep imports via `exports`, so this
 // goes by relative path too, same as corpus-tools above.
 import * as obsAsset from "../../desktop/src/shared/obsAsset";
@@ -1708,6 +1711,21 @@ const INDEX_A: PredicateRow[] = [
     mod: kickText,
   },
   {
+    file: `${A}/analysis/phraseParts.ts`,
+    symbol: "renderPhraseEn",
+    mod: phraseParts,
+  },
+  {
+    file: "packages/desktop/src/renderer/src/report/derive/phraseText.ts",
+    symbol: "phraseText",
+    mod: phraseText,
+  },
+  {
+    file: "packages/desktop/src/shared/i18n/zhLatinRuns.ts",
+    symbol: "zhLatinRuns",
+    mod: zhLatinRuns,
+  },
+  {
     file: `${A}/utils/enemyDefensives.ts`,
     symbol: "FULL_IMMUNITY_IDS",
     mod: enemyDefensives,
@@ -2188,9 +2206,9 @@ const INDEX_A: PredicateRow[] = [
     mod: auraOnlyActivationsMod,
   },
   {
-    file: `${A}/utils/offensiveAuraOccurrences.ts`,
+    file: `${A}/analysis/phraseParts.ts`,
     symbol: "NO_PRESS_SUFFIX",
-    mod: offensiveAuraOccurrences,
+    mod: phraseParts,
   },
   {
     file: `${A}/data/classSetBonuses.ts`,

@@ -68,6 +68,7 @@ import { getDRCategory } from "../../utils/drAnalysis";
 import { analyzeOutgoingCCChains } from "../../utils/outgoingCcChains";
 import { roundEndMs } from "../../utils/roundEnd";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
+import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { CandidateEvent } from "../types";
 import { HARD_CC_CATEGORIES } from "./cooldownTiming";
 
@@ -610,12 +611,26 @@ const joinNames = (xs: string[]) => xs.join("; ");
 const k = (x: number) => String(Math.round(x / 1000));
 /** "rose 181k -> 222k" / "fell 280k -> 164k" / "flat at 40k": the direction is
  * rendered by the producer so the model copies it instead of guessing. */
-const trendK = (before: number, after: number): string => {
+const trendPart = (before: number, after: number): PhrasePart => {
   const b = k(before);
   const a = k(after);
-  if (b === a) return `flat at ${a}k`;
-  return `${after > before ? "rose" : "fell"} ${b}k -> ${a}k`;
+  return {
+    kind: "trend",
+    params: {
+      dir: b === a ? "flat" : after > before ? "rose" : "fell",
+      beforeK: b,
+      afterK: a,
+    },
+  };
 };
+/** `silence 4s` / `horror 3s` / `unknown`: what the dispel brought back on
+ * the dispeller (`BACKLASH_KIND`), as a part. */
+const backlashPart = (
+  kind: { kind: "silence" | "horror"; seconds: number } | undefined,
+): PhrasePart => ({
+  kind: "backlash",
+  params: kind ? { effect: kind.kind, s: kind.seconds } : { effect: "unknown" },
+});
 
 /**
  * backlash-dispel: the owner dispelled a backlash debuff in the net-negative
@@ -636,6 +651,14 @@ export function backlashDispelEvents(
     const ref = probes.lookup(p.spellId);
     if (!ref) continue; // no baseline → no accusation
     const kind = BACKLASH_KIND[p.spellId];
+    const parts = {
+      backlash: backlashPart(kind),
+      healTrend: trendPart(p.healerHealBefore, p.healerHealAfter),
+      selfDmgTrend: trendPart(
+        p.dispellerDmgBefore ?? 0,
+        p.dispellerDmgAfter ?? 0,
+      ),
+    };
     out.push({
       id: `backlash-dispel:${owner.id}:${Math.round(p.t0S)}`,
       type: "backlash-dispel",
@@ -649,7 +672,7 @@ export function backlashDispelEvents(
         debuff: p.spellName,
         stacks: String(p.stacks),
         targetHpPct: String(p.targetHpPct),
-        backlash: kind ? `${kind.kind} ${kind.seconds}s` : "unknown",
+        backlash: renderPhraseEn(parts.backlash),
         backlashLanded: p.backlashLanded ? "yes" : "no",
         // Direction pre-worded (n=78 A/B, 2026-09-12): 2 of 20 backlash
         // citations called a 181k->222k / 189k->278k healing change a
@@ -659,11 +682,8 @@ export function backlashDispelEvents(
         // extra number on this line is another audited claim — healer
         // responses in the A/B carried 2.37 audited claims per finding vs
         // 1.83 in control, on the same old-line error rate.
-        healTrend: trendK(p.healerHealBefore, p.healerHealAfter),
-        selfDmgTrend: trendK(
-          p.dispellerDmgBefore ?? 0,
-          p.dispellerDmgAfter ?? 0,
-        ),
+        healTrend: renderPhraseEn(parts.healTrend),
+        selfDmgTrend: renderPhraseEn(parts.selfDmgTrend),
         coRemoved: p.coRemoved.length
           ? joinNames(p.coRemoved.map((c) => c.spellName))
           : "none",
@@ -684,6 +704,7 @@ export function backlashDispelEvents(
         refBacklashDmgK: String(ref.backlashDmgK),
         refCcExposureS: fmt(ref.ccExposureS),
       },
+      factParts: parts,
     });
   }
   // rank: no co-removal is already required; prefer the higher-HP target
@@ -743,7 +764,7 @@ export function backlashDispelWindowEvents(
         targetHpPct: String(p.targetHpPct),
         dots: String(p.dotCountPre),
         reason: worth ? "worth" : "immune",
-        backlash: kind ? `${kind.kind} ${kind.seconds}s` : "unknown",
+        backlash: renderPhraseEn(backlashPart(kind)),
         ...(immune
           ? {
               immuneBuff: joinNames(

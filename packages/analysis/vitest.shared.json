@@ -27,6 +27,7 @@
     "src/analysis/hindsightLint.test.ts",
     "src/analysis/momentSnapshot.test.ts",
     "src/analysis/parseModelJson.test.ts",
+    "src/analysis/phraseParts.test.ts",
     "src/analysis/spellNameZhLint.test.ts",
     "src/benchmark/percentiles.test.ts",
     "src/compare/buildExemplarLedPrompt.test.ts",

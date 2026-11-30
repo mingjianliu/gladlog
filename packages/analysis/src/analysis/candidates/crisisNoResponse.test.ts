@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { expectFactPartsRenderFacts } from "../../../test/support/factParts";
 import type { DecisionPoint } from "../crisisDecisionPoints";
 import {
   CRISIS_NO_RESPONSE_CAP,
@@ -218,5 +219,15 @@ describe("crisis-no-response — what the owner did press (F-C1)", () => {
     );
     expect("dampeningPct" in ev!.facts).toBe(false);
     expect(ev!.facts).toMatchObject({ selfHealPct: "4", selfHealCasts: "2" });
+  });
+});
+
+describe("crisis-no-response factParts render to the facts (GH #229, T383)", () => {
+  it("refTop is a part", () => {
+    const ev = crisisNoResponseEvents([pt()], owner, "3v3", probes);
+    expect(ev).toHaveLength(1);
+    expect(expectFactPartsRenderFacts(ev)).toEqual([
+      "crisis-no-response.refTop",
+    ]);
   });
 });

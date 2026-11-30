@@ -1,5 +1,6 @@
 import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { NO_PRESS_SUFFIX } from "../analysis/phraseParts";
 import {
   castsOfTalentEffectAura,
   castsOwningEffectAura,
@@ -153,8 +154,9 @@ export const TWIN_CAST_AFTER_S = 0.5;
  * an interval whose start the log did not see is no new application.
  * Undefined for the ids `OFFENSIVE_AURA_EVIDENCE` answers for.
  */
-/** The words an occurrence no press backs closes on. */
-export const NO_PRESS_SUFFIX = " (no press)";
+/** The words an occurrence no press backs closes on (defined beside the
+ * phrase parts that split it off again). */
+export { NO_PRESS_SUFFIX };
 
 /** A press of the same cooldown up to this long after a cast-less
  * application is that press: the two print in one rendered second, and the

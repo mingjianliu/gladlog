@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { expectFactPartsRenderFacts } from "../../../test/support/factParts";
 import type { BurstWindowPriorRef } from "../../data/burstWindowPrior";
 import { BURST_REF_MIN_CONTRAST_PP } from "../../data/burstWindowPrior";
 import type { BurstWindowDecisionPoint } from "../burstWindowDecisionPoints";
@@ -377,7 +378,9 @@ describe("burstWindowResponseEvents — facts.attempted (S1)", () => {
         undefined,
         {
           ...gcd,
-          tools: [{ spellId: "6940", casts: [], ...(readyAt ? { readyAt } : {}) }],
+          tools: [
+            { spellId: "6940", casts: [], ...(readyAt ? { readyAt } : {}) },
+          ],
         },
       )[0]!.facts!.attempted;
     expect(run(() => true)).toBe("pressed but rejected (not ready yet×1)");
@@ -399,5 +402,51 @@ describe("burstWindowResponseEvents — facts.attempted (S1)", () => {
         attempts,
       )[0]!.facts!.attempted,
     ).toBeUndefined();
+  });
+});
+
+describe("slow-defensive-response factParts render to the facts (GH #229, T383)", () => {
+  it("leadCd, extras and refTop are parts — no press and another caster included", () => {
+    const ev = burstWindowResponseEvents(
+      [
+        point({
+          leadCd: {
+            spellId: "375901",
+            spellName: "Mindgames (no press)",
+            casterName: "Rogue-R",
+            casterSpec: "Shadow Priest",
+            castSec: 40,
+          },
+          extraCds: [
+            {
+              spellId: "274837",
+              spellName: "Feral Frenzy",
+              casterName: "Rogue-R",
+              casterSpec: "Shadow Priest",
+              castSec: 41,
+            },
+            {
+              spellId: "84714",
+              spellName: "Frozen Orb",
+              casterName: "Mage-R",
+              casterSpec: "Frost Mage",
+              castSec: 45,
+            },
+          ],
+        } as Partial<BurstWindowDecisionPoint>),
+      ],
+      owner,
+      probes(),
+    );
+    expect(ev).toHaveLength(1);
+    expect(ev[0]!.facts.leadCd).toBe("Mindgames (no press)");
+    expect(ev[0]!.facts.extras).toBe(
+      "Feral Frenzy 1s later; Frozen Orb by Mage-R (Frost Mage) 5s later",
+    );
+    expect(expectFactPartsRenderFacts(ev)).toEqual([
+      "slow-defensive-response.extras",
+      "slow-defensive-response.leadCd",
+      "slow-defensive-response.refTop",
+    ]);
   });
 });

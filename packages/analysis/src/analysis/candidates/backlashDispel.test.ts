@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { expectFactPartsRenderFacts } from "../../../test/support/factParts";
 import { chargeStateAt } from "../../utils/cooldowns";
 import { distinctDispelPressSeconds } from "../../utils/dispelAnalysis";
 import {
@@ -74,32 +75,76 @@ const probes = { lookup: () => ref };
 describe("isAccusableBacklashDispel — the archive-measured stratum", () => {
   it("UA: ≤ 2 stacks at ≥ 60 % target HP, nothing Critical co-removed, not immune", () => {
     expect(isAccusableBacklashDispel(point())).toBe(true);
-    expect(isAccusableBacklashDispel(point({ stacks: BACKLASH_UA_MAX_STACKS }))).toBe(true);
-    expect(isAccusableBacklashDispel(point({ stacks: BACKLASH_UA_MAX_STACKS + 1 }))).toBe(false);
-    expect(isAccusableBacklashDispel(point({ targetHpPct: BACKLASH_UA_SAFE_HP_PCT - 1 }))).toBe(false);
+    expect(
+      isAccusableBacklashDispel(point({ stacks: BACKLASH_UA_MAX_STACKS })),
+    ).toBe(true);
+    expect(
+      isAccusableBacklashDispel(point({ stacks: BACKLASH_UA_MAX_STACKS + 1 })),
+    ).toBe(false);
+    expect(
+      isAccusableBacklashDispel(
+        point({ targetHpPct: BACKLASH_UA_SAFE_HP_PCT - 1 }),
+      ),
+    ).toBe(false);
     expect(isAccusableBacklashDispel(point({ targetHpPct: null }))).toBe(false);
   });
   it("VT: ≥ 80 % target HP only (40–60 % is the worth-dispelling band)", () => {
-    expect(isAccusableBacklashDispel(point({ spellId: VT, targetHpPct: BACKLASH_VT_SAFE_HP_PCT }))).toBe(true);
-    expect(isAccusableBacklashDispel(point({ spellId: VT, targetHpPct: BACKLASH_VT_SAFE_HP_PCT - 1 }))).toBe(false);
+    expect(
+      isAccusableBacklashDispel(
+        point({ spellId: VT, targetHpPct: BACKLASH_VT_SAFE_HP_PCT }),
+      ),
+    ).toBe(true);
+    expect(
+      isAccusableBacklashDispel(
+        point({ spellId: VT, targetHpPct: BACKLASH_VT_SAFE_HP_PCT - 1 }),
+      ),
+    ).toBe(false);
   });
   it("a CC / High aura co-removed by the same cast, or an immune dispeller, is never accused", () => {
     expect(
       isAccusableBacklashDispel(
-        point({ coRemoved: [{ spellName: "Mortal Coil", priority: "Critical" }], coRemovedCritical: true }),
+        point({
+          coRemoved: [{ spellName: "Mortal Coil", priority: "Critical" }],
+          coRemovedCritical: true,
+        }),
       ),
     ).toBe(false);
-    expect(isAccusableBacklashDispel(point({ immuneBuffIds: ["642"] }))).toBe(false);
+    expect(isAccusableBacklashDispel(point({ immuneBuffIds: ["642"] }))).toBe(
+      false,
+    );
     // backlash did not land and no mined immunity explains it → unexplained, never accused
-    expect(isAccusableBacklashDispel(point({ backlashLanded: false }))).toBe(false);
-    expect(isAccusableBacklashDispel(point({ backlashLanded: null }))).toBe(false);
-    expect(isAccusableBacklashDispel(point({ dispelled: false, dispelS: null, dispellerId: null }))).toBe(false);
+    expect(isAccusableBacklashDispel(point({ backlashLanded: false }))).toBe(
+      false,
+    );
+    expect(isAccusableBacklashDispel(point({ backlashLanded: null }))).toBe(
+      false,
+    );
+    expect(
+      isAccusableBacklashDispel(
+        point({ dispelled: false, dispelS: null, dispellerId: null }),
+      ),
+    ).toBe(false);
   });
 });
 
 describe("backlashDispelEvents", () => {
   it("emits the owner's dispel with the round's own numbers and the corpus reference", () => {
-    const ev = backlashDispelEvents([point({ cdCcHit: { targetName: "Mage", spellName: "Fear", atS: 70, durationS: 6, drLevel: "Full", blockedS: 0.328 } })], owner, probes);
+    const ev = backlashDispelEvents(
+      [
+        point({
+          cdCcHit: {
+            targetName: "Mage",
+            spellName: "Fear",
+            atS: 70,
+            durationS: 6,
+            drLevel: "Full",
+            blockedS: 0.328,
+          },
+        }),
+      ],
+      owner,
+      probes,
+    );
     expect(ev).toHaveLength(1);
     expect(ev[0]!.type).toBe("backlash-dispel");
     expect(ev[0]!.facts).toMatchObject({
@@ -126,9 +171,15 @@ describe("backlashDispelEvents", () => {
     });
   });
   it("only the owner's dispels; no reference → no accusation; cap holds", () => {
-    expect(backlashDispelEvents([point({ dispellerId: "P3" })], owner, probes)).toHaveLength(0);
-    expect(backlashDispelEvents([point()], owner, { lookup: () => null })).toHaveLength(0);
-    const many = [1, 2, 3, 4].map((i) => point({ t0S: 60 + i * 20, dispelS: 60 + i * 20, targetHpPct: 70 + i }));
+    expect(
+      backlashDispelEvents([point({ dispellerId: "P3" })], owner, probes),
+    ).toHaveLength(0);
+    expect(
+      backlashDispelEvents([point()], owner, { lookup: () => null }),
+    ).toHaveLength(0);
+    const many = [1, 2, 3, 4].map((i) =>
+      point({ t0S: 60 + i * 20, dispelS: 60 + i * 20, targetHpPct: 70 + i }),
+    );
     const ev = backlashDispelEvents(many, owner, probes);
     expect(ev).toHaveLength(2);
     // time order on output; the two highest-HP (clearest) cases survive the cap
@@ -137,32 +188,109 @@ describe("backlashDispelEvents", () => {
 });
 
 describe("backlashDispelWindowEvents", () => {
-  const worthRef = { spellId: VT, nD: 466, nL: 10522, deathDPct: 5, deathLPct: 12, netK: 65 };
-  const vtRef = { ...ref, spellId: VT, backlashKind: "horror" as const, backlashS: 3 };
-  const wp = { lookup: () => vtRef, lookupWorth: (_: string, kind: "worth" | "immune") => (kind === "worth" ? worthRef : { ...worthRef, nD: 769, nL: 4522, deathDPct: 1, deathLPct: 2, netK: 12 }) };
+  const worthRef = {
+    spellId: VT,
+    nD: 466,
+    nL: 10522,
+    deathDPct: 5,
+    deathLPct: 12,
+    netK: 65,
+  };
+  const vtRef = {
+    ...ref,
+    spellId: VT,
+    backlashKind: "horror" as const,
+    backlashS: 3,
+  };
+  const wp = {
+    lookup: () => vtRef,
+    lookupWorth: (_: string, kind: "worth" | "immune") =>
+      kind === "worth"
+        ? worthRef
+        : {
+            ...worthRef,
+            nD: 769,
+            nL: 4522,
+            deathDPct: 1,
+            deathLPct: 2,
+            netK: 12,
+          },
+  };
   const left = (over: Partial<IBacklashDispelPoint> = {}) =>
-    point({ spellId: VT, spellName: "Vampiric Touch", dispelled: false, dispelS: null, dispellerId: null, dispellerName: null, dispellerHealer: null, dispelSpellName: null, backlashLanded: null, dispellerDmgBefore: null, dispellerDmgAfter: null, coRemoved: [], t0S: 65, targetHpPct: 50, dotCountPre: BACKLASH_WORTH_MIN_DOTS, ...over });
+    point({
+      spellId: VT,
+      spellName: "Vampiric Touch",
+      dispelled: false,
+      dispelS: null,
+      dispellerId: null,
+      dispellerName: null,
+      dispellerHealer: null,
+      dispelSpellName: null,
+      backlashLanded: null,
+      dispellerDmgBefore: null,
+      dispellerDmgAfter: null,
+      coRemoved: [],
+      t0S: 65,
+      targetHpPct: 50,
+      dotCountPre: BACKLASH_WORTH_MIN_DOTS,
+      ...over,
+    });
   it("worth: VT at 40–60 % with ≥ 3 DoTs left on while the owner's cleanse was ready", () => {
     expect(isWorthWindow(left())).toBe(true);
-    expect(isWorthWindow(left({ dotCountPre: BACKLASH_WORTH_MIN_DOTS - 1 }))).toBe(false);
+    expect(
+      isWorthWindow(left({ dotCountPre: BACKLASH_WORTH_MIN_DOTS - 1 })),
+    ).toBe(false);
     expect(isWorthWindow(left({ targetHpPct: 65 }))).toBe(false);
     expect(isWorthWindow(left({ spellId: UA }))).toBe(false);
     const ev = backlashDispelWindowEvents([left()], owner, wp);
     expect(ev).toHaveLength(1);
-    expect(ev[0]!.facts).toMatchObject({ reason: "worth", dots: "3", refKey: `${VT}:worth`, refDeathDispelled: "5", refDeathLeft: "12", refNetK: "65", casterDmgAfterK: "120" });
+    expect(ev[0]!.facts).toMatchObject({
+      reason: "worth",
+      dots: "3",
+      refKey: `${VT}:worth`,
+      refDeathDispelled: "5",
+      refDeathLeft: "12",
+      refNetK: "65",
+      casterDmgAfterK: "120",
+    });
   });
   it("immune: the owner was under a mined immunity buff and the target was ≥ 60 %", () => {
     const p = left({ targetHpPct: 85, dotCountPre: 1, immuneBuffIds: ["642"] });
     expect(isImmuneWindow(p)).toBe(true);
     const ev = backlashDispelWindowEvents([p], owner, wp);
-    expect(ev[0]!.facts).toMatchObject({ reason: "immune", refKey: `${VT}:immune`, refND: "769", refNetK: "12" });
+    expect(ev[0]!.facts).toMatchObject({
+      reason: "immune",
+      refKey: `${VT}:immune`,
+      refND: "769",
+      refNetK: "12",
+    });
     expect(ev[0]!.facts.immuneBuff).toBeTruthy();
   });
   it("never fires when the owner was not an available dispeller, or the worth cell is missing", () => {
-    expect(backlashDispelWindowEvents([left({ availableDispellerIds: ["P3"] })], owner, wp)).toHaveLength(0);
-    expect(backlashDispelWindowEvents([left()], owner, { lookup: () => vtRef, lookupWorth: () => null })).toHaveLength(0);
+    expect(
+      backlashDispelWindowEvents(
+        [left({ availableDispellerIds: ["P3"] })],
+        owner,
+        wp,
+      ),
+    ).toHaveLength(0);
+    expect(
+      backlashDispelWindowEvents([left()], owner, {
+        lookup: () => vtRef,
+        lookupWorth: () => null,
+      }),
+    ).toHaveLength(0);
     // an immune window with no ":immune" cell is silent too
-    expect(backlashDispelWindowEvents([left({ targetHpPct: 85, dotCountPre: 1, immuneBuffIds: ["642"] })], owner, { lookup: () => vtRef, lookupWorth: (_s, kind) => (kind === "worth" ? worthRef : null) })).toHaveLength(0);
+    expect(
+      backlashDispelWindowEvents(
+        [left({ targetHpPct: 85, dotCountPre: 1, immuneBuffIds: ["642"] })],
+        owner,
+        {
+          lookup: () => vtRef,
+          lookupWorth: (_s, kind) => (kind === "worth" ? worthRef : null),
+        },
+      ),
+    ).toHaveLength(0);
   });
 });
 
@@ -179,7 +307,10 @@ describe("F-B2 charge replay counts presses, not removals (codex review)", () =>
 });
 
 describe("backlashRemovalDecision — only a deliberate dispel is a dispel decision (fact12 D28)", () => {
-  const rm = (dispelKind: "deliberate" | "proc" | "rider", timeSeconds: number) => ({ dispelKind, timeSeconds });
+  const rm = (
+    dispelKind: "deliberate" | "proc" | "rider",
+    timeSeconds: number,
+  ) => ({ dispelKind, timeSeconds });
   it("a deliberate dispel is the decision, even next to a side-effect removal", () => {
     const d = rm("deliberate", 12);
     expect(backlashRemovalDecision([rm("rider", 11), d], 10)).toBe(d);
@@ -191,5 +322,17 @@ describe("backlashRemovalDecision — only a deliberate dispel is a dispel decis
   it("a side-effect removal after the left-on instant leaves the left-on decision standing", () => {
     expect(backlashRemovalDecision([rm("rider", 15)], 10)).toBeUndefined();
     expect(backlashRemovalDecision([], 10)).toBeUndefined();
+  });
+});
+
+describe("backlash-dispel factParts render to the facts (GH #229, T383)", () => {
+  it("backlash and both trends are parts", () => {
+    const ev = backlashDispelEvents([point()], owner, probes);
+    expect(ev).toHaveLength(1);
+    expect(expectFactPartsRenderFacts(ev)).toEqual([
+      "backlash-dispel.backlash",
+      "backlash-dispel.healTrend",
+      "backlash-dispel.selfDmgTrend",
+    ]);
   });
 });

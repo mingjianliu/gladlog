@@ -1,0 +1,141 @@
+/**
+ * The zh strings every report derive the UI calls puts on screen for one
+ * round, and the names a Latin run may be (GH #229 step 3, T383). Shared by
+ * test/zhLatinGate.test.ts (fixture rounds) and scripts/zhLatinScan.ts
+ * (a corpus manifest), which read them with `zhLatinRuns`.
+ */
+import spellData from "@gladlog/analysis/src/data/spellEffectGenerated.json";
+
+import type { ReportSource } from "../../src/renderer/src/report/derive/types";
+
+/** The derives, passed in so the script and the test import them once
+ * (method signatures: each takes its own arguments). */
+export interface ReportDerives {
+  deriveMistakes(...a: unknown[]): unknown;
+  deriveDeathRecaps(...a: unknown[]): unknown;
+  deriveEventRows(...a: unknown[]): unknown;
+  deriveKeyMoments(...a: unknown[]): unknown;
+  deriveStatsTable(...a: unknown[]): unknown;
+  deriveVideoMoments(...a: unknown[]): unknown;
+  deriveCcBreakDash(...a: unknown[]): unknown;
+  deriveDispelDash(...a: unknown[]): unknown;
+  derivePressureLanes(...a: unknown[]): unknown;
+}
+
+let englishSpellNames: Set<string> | undefined;
+
+/** The keys a name sits under: a unit's or pet's name, a spell's name, an
+ * interrupted / dispelled spell's (`extraSpellName`). */
+const NAME_KEYS = new Set(["spellName", "name", "extraSpellName", "petName"]);
+/** The params of a phrase part that hold names (`PhrasePart`): what the
+ * renderer itself prints as a name — a pet's species (`Felhunter`) included. */
+const PART_NAME_KEYS = new Set([
+  "spell",
+  "spells",
+  "name",
+  "owner",
+  "pet",
+  "items",
+]);
+
+/** Unit names (full and without realm), every English spell name, every
+ * spell name the round's log itself carries (its client language), and —
+ * with the derives — every name a mistakes card's phrase parts hand the
+ * renderer (codex T383-1 #3). */
+export function zhRunNames(
+  src: ReportSource,
+  d?: Pick<ReportDerives, "deriveMistakes">,
+): Set<string> {
+  englishSpellNames ??= new Set(
+    Object.values(spellData as Record<string, { name?: string }>)
+      .map((v) => v?.name)
+      .filter((n): n is string => !!n),
+  );
+  const names = new Set(englishSpellNames);
+  const walk = (o: unknown, depth: number): void => {
+    if (depth > 6 || o == null || typeof o !== "object") return;
+    if (Array.isArray(o)) {
+      for (const x of o) walk(x, depth + 1);
+      return;
+    }
+    for (const [k, v] of Object.entries(o)) {
+      if (typeof v === "string") {
+        if (NAME_KEYS.has(k)) {
+          names.add(v);
+          names.add(v.split("-")[0]!);
+        }
+      } else walk(v, depth + 1);
+    }
+  };
+  walk((src as { units?: unknown }).units, 0);
+  if (d) {
+    let mistakes: unknown;
+    try {
+      mistakes = d.deriveMistakes(src, null, "zh");
+    } catch {
+      mistakes = undefined;
+    }
+    const partNames = (o: unknown, depth: number, inParams: boolean): void => {
+      if (depth > 10 || o == null || typeof o !== "object") return;
+      for (const [k, v] of Object.entries(o)) {
+        const nameKey = inParams && PART_NAME_KEYS.has(k);
+        if (typeof v === "string") {
+          if (nameKey) names.add(v);
+        } else if (Array.isArray(v) && nameKey) {
+          for (const x of v)
+            if (typeof x === "string") names.add(x);
+            else partNames(x, depth + 1, true);
+        } else partNames(v, depth + 1, inParams || k === "params");
+      }
+    };
+    partNames(mistakes, 0, false);
+  }
+  return names;
+}
+
+/** `[place, string]` for every string the zh derives return, the `facts` /
+ * `text` payloads and `id` keys left out (the data behind a sentence and
+ * row keys, not shown). */
+export function zhReportStrings(
+  src: ReportSource,
+  d: ReportDerives,
+): Array<[string, string]> {
+  const outs: Array<[string, () => unknown]> = [
+    ["mistakes", () => d.deriveMistakes(src, null, "zh")],
+    ["deathRecaps", () => d.deriveDeathRecaps(src, "zh")],
+    ["eventRows", () => d.deriveEventRows(src, "zh")],
+    ["keyMoments", () => d.deriveKeyMoments(src, undefined, "zh")],
+    ["statsTable", () => d.deriveStatsTable(src, null, "zh")],
+    ["videoMoments", () => d.deriveVideoMoments(src, [], "zh")],
+    ["ccBreakDash", () => d.deriveCcBreakDash(src, null, "zh")],
+    ["dispelDash", () => d.deriveDispelDash(src, null, "zh")],
+    ["pressureLanes", () => d.derivePressureLanes(src, "zh")],
+  ];
+  const acc: Array<[string, string]> = [];
+  const strings = (o: unknown, path: string, depth: number): void => {
+    if (depth > 8 || o == null) return;
+    if (typeof o === "string") {
+      acc.push([path, o]);
+      return;
+    }
+    if (Array.isArray(o)) {
+      for (const x of o) strings(x, path, depth + 1);
+      return;
+    }
+    if (typeof o === "object")
+      for (const [k, v] of Object.entries(o)) {
+        if (k === "facts" || k === "text" || k === "id") continue;
+        strings(v, `${path}.${k}`, depth + 1);
+      }
+  };
+  for (const [where, fn] of outs) {
+    let o: unknown;
+    try {
+      o = fn();
+    } catch {
+      continue;
+    }
+    strings(o, where, 0);
+  }
+  return acc;
+}

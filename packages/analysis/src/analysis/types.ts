@@ -1,3 +1,5 @@
+import type { FactParts } from "./phraseParts";
+
 export interface CandidateEvent {
   id: string;
   type: string; // "death" | "cd-waste" | ... (extensible)
@@ -13,6 +15,12 @@ export interface CandidateEvent {
    */
   spellId?: string;
   facts: Record<string, string>; // verifiable, formatted; the only values a finding may cite
+  /**
+   * The structured form of the facts that are free-text phrases (GH #229,
+   * T383): `facts[k] === renderPhraseEn(factParts[k])`, so the desktop can
+   * word the phrase in the UI language. Never read by the prompt builder.
+   */
+  factParts?: FactParts;
 }
 export interface RawFinding {
   eventIds: string[];

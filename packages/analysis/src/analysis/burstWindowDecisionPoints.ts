@@ -104,6 +104,7 @@ import {
   kiteAttribution,
   kitedAway,
 } from "./crisisDecisionPoints";
+import { type ExtrasItem, splitNoPress } from "./phraseParts";
 
 // moved to utils/burstHit.ts (B5, 2026-10-24); the burst engine's callers
 // keep importing it from here
@@ -1594,6 +1595,32 @@ export function burstExtrasLabel(
         : `${c.spellName}${by}`;
     })
     .join("; ");
+}
+
+/** `burstExtrasLabel`'s entries as parts (GH #229, T383): the same filter
+ * and order, the caster as name and spec, so the card can word them;
+ * `renderPhraseEn` of `{ kind: "extras" }` over these is `burstExtrasLabel`
+ * with its default caster label. */
+export function burstExtrasItems(p: {
+  tSec: number;
+  leadCd: Pick<BurstCdRef, "casterName">;
+  extraCds: ReadonlyArray<
+    Pick<BurstCdRef, "spellName" | "castSec" | "casterName" | "casterSpec">
+  >;
+}): ExtrasItem[] {
+  return p.extraCds
+    .filter((c) => c.castSec <= p.tSec + BURST_RESPONSE_WINDOW_SEC)
+    .map((c) => {
+      const { spell, noPress } = splitNoPress(c.spellName);
+      return {
+        spell,
+        ...(noPress ? { noPress } : {}),
+        ...(c.casterName !== p.leadCd.casterName
+          ? { by: { name: c.casterName, spec: c.casterSpec } }
+          : {}),
+        ...(c.castSec > p.tSec ? { laterS: c.castSec - p.tSec } : {}),
+      };
+    });
 }
 
 export interface BoundedSegment {

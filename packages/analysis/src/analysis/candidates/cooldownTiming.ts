@@ -78,12 +78,12 @@ import {
 } from "../../utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "../../utils/enemyCDs";
 import { incomingPressureBySchool } from "../../utils/incomingPressure";
+import { logInstantOf } from "../../utils/logEra";
 import {
   distanceBetween,
   getUnitPositionAtTime,
 } from "../../utils/losAnalysis";
 import { outgoingCcChainsWithDrHistory } from "../../utils/outgoingCcChains";
-import { logInstantOf } from "../../utils/logEra";
 import { offensiveCooldownIdAt } from "../../utils/overrideVariantEra";
 import { cdOutOfRangeReachYards, isDeadAt } from "../../utils/positionAnalysis";
 import { INTERP_MAX_GAP_MS } from "../../utils/positionSampling";
@@ -111,6 +111,7 @@ import {
   schoolShareCoveredBy,
 } from "../crisisDecisionPoints";
 import { fmtFactNum as fmt } from "../factFormat";
+import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import { CandidateEvent } from "../types";
 import {
   filterIntentGuardEvidence,
@@ -2770,6 +2771,12 @@ export function cdHoardedEvents(
             )
             .join("; ")
         : "";
+      const readyCdsPart: PhrasePart = {
+        kind: "names",
+        params: {
+          items: ready.slice(0, 3).map((cd) => kitSpellNameOf(cd, ownerUnit)),
+        },
+      };
       return {
         id: `cd-hoarded:${owner.id}:${crisisUnit.id}:${t}`,
         type: "cd-hoarded",
@@ -2788,10 +2795,7 @@ export function cdHoardedEvents(
           crisisUnit: crisisUnit.name,
           crisisHpPct: String(point.hpPct),
           dmg2sPct: String(Math.round(point.dmg2s * 100)),
-          readyCds: ready
-            .slice(0, 3)
-            .map((cd) => kitSpellNameOf(cd, ownerUnit))
-            .join("; "),
+          readyCds: renderPhraseEn(readyCdsPart),
           own: own ? "yes" : "no",
           ...CD_HOARDED_OUTCOME_REF,
           ...(attempted ? { attempted } : {}),
@@ -2817,6 +2821,7 @@ export function cdHoardedEvents(
           ...(ownBurstPressed ? { ownBurstPressed } : {}),
           ...(otherAttempts ? { otherAttempts } : {}),
         },
+        factParts: { readyCds: readyCdsPart },
       };
     })
     .sort((a, b) => a.t - b.t);

@@ -37,10 +37,11 @@ import type { BurstWindowDecisionPoint } from "../burstWindowDecisionPoints";
 import {
   BURST_RESPONSE_WINDOW_MS,
   BURST_RESPONSE_WINDOW_SEC,
-  burstExtrasLabel,
+  burstExtrasItems,
   burstResponseSpanMs,
 } from "../burstWindowDecisionPoints";
 import { fmtFactTime } from "../factFormat";
+import { type PhrasePart, renderPhraseEn, splitNoPress } from "../phraseParts";
 import type { CandidateEvent } from "../types";
 import { filterIntentGuardEvidence, formatAttemptedFact } from "./shared";
 
@@ -235,7 +236,21 @@ export function burstWindowResponseEvents(
   for (const { p, ref } of ranked.slice(0, cap)) {
     // Only the CDs inside the 8 s this sentence judges, each offset from the
     // opener — one helper with the [BURST ANSWERED] line.
-    const extras = burstExtrasLabel(p);
+    const extrasPart: PhrasePart = {
+      kind: "extras",
+      params: { items: burstExtrasItems(p) },
+    };
+    const extras = renderPhraseEn(extrasPart);
+    const leadCdPart: PhrasePart = {
+      kind: "leadCd",
+      params: splitNoPress(p.leadCd.spellName),
+    };
+    const refTopPart: PhrasePart = {
+      kind: "refTop",
+      params: {
+        items: ref.topResponses.map(([response, pct]) => ({ response, pct })),
+      },
+    };
     // The window the sentence judges: the engine's own response span
     // (`burstResponseSpanMs` — its start from the opener's own ms, ruling
     // R113; its end from the decision point's floored second).
@@ -284,7 +299,7 @@ export function burstWindowResponseEvents(
         // `tSec` is already a whole rendered second (the engine floors the
         // lead cast onto `fmtTime`'s grid); `fmtFactTime` keeps it there.
         t: fmtFactTime(p.tSec),
-        leadCd: p.leadCd.spellName,
+        leadCd: renderPhraseEn(leadCdPart),
         // The reference cell is keyed by this id, so the gate
         // (`checkBurstWindowRefConsistency`) needs it in the rendered text to
         // redo the lookup: `cellKey` alone cannot name it once the lookup fell
@@ -323,10 +338,15 @@ export function burstWindowResponseEvents(
         refN: String(ref.nResp + ref.nNoResp),
         refDeathResp: String(ref.deathRespPct),
         refDeathNoResp: String(ref.deathNoRespPct),
-        refTop: ref.topResponses.map(([k, v]) => `${k} ${v}%`).join("; "),
+        refTop: renderPhraseEn(refTopPart),
         cellKey: ref.cellKey,
         fellBack: ref.fellBack ? "yes" : "no",
         ...(attempted ? { attempted } : {}),
+      },
+      factParts: {
+        leadCd: leadCdPart,
+        ...(extras ? { extras: extrasPart } : {}),
+        refTop: refTopPart,
       },
     });
   }
