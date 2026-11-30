@@ -27,8 +27,8 @@
  *
  * Check `burstHealerCcPastSliceEnd` (codex #2), healer owners: the share
  * of those same seconds the owner spent under a control aura (rows of
- * `ccSpellIds` on the owner, a run still open at the slice's end closed
- * there), against the share the window's score carries
+ * `ccSpellIds` on the owner, paired per application and source, a run still
+ * open at the slice's end closed there), against the share the window's score carries
  * (`dangerScore / (threatScore × damageRatio)` = 1 + share ×
  * `BURST_HEALER_CC_WEIGHT`). Counted when the log shows any control in the
  * span (a window with none is the product's "cast nothing" reading, which
@@ -38,6 +38,7 @@
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { supersededAuraBreaks } from "@gladlog/analysis/src/utils/auraIntervals";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import { matchPendingCcKey } from "@gladlog/analysis/src/utils/drAnalysis";
 import {
   BURST_DAMAGE_RATIO_MAX,
   BURST_DAMAGE_RATIO_MIN,
@@ -124,7 +125,11 @@ export function rateVerdict(
  * say: APPLIED / REFRESH opens a run, anything else of that aura closes it,
  * a run still open at `toMs` is closed there */
 export function controlledMs(unit: any, fromMs: number, toMs: number): number {
-  const open = new Map<string, number>();
+  // one run per application and source: a REMOVED closes its own caster's
+  // run, a BROKEN row (its source is the breaker) the oldest open one — the
+  // product's pairing (`matchPendingCcKey`); keyed by spell alone, the first
+  // of two casters' stuns closed both (codex 85-tk-L6-T371-1 #3)
+  const open = new Map<string, { applyMs: number }>();
   const spans: Array<[number, number]> = [];
   // a BROKEN row its aura's own REMOVED follows is not the end — the
   // product's predicate, the same set (`supersededAuraBreaks`, FT-T08; codex
@@ -135,15 +140,17 @@ export function controlledMs(unit: any, fromMs: number, toMs: number): number {
     const id = String(a.spellId);
     if (!ccSpellIds.has(id) || notTheEnd.has(a)) continue;
     const t = tsOf(a);
+    const key = `${id}:${String(a.srcUnitId ?? "")}`;
     if (ev(a) === APPLIED || ev(a) === REFRESH) {
-      if (!open.has(id)) open.set(id, t);
+      if (!open.has(key)) open.set(key, { applyMs: t });
     } else if (/REMOVED$|BROKEN/.test(String(ev(a)))) {
-      const from = open.get(id);
-      if (from !== undefined) spans.push([from, t]);
-      open.delete(id);
+      const k = matchPendingCcKey(open, id, key);
+      if (k === undefined) continue;
+      spans.push([open.get(k)!.applyMs, t]);
+      open.delete(k);
     }
   }
-  for (const from of open.values()) spans.push([from, toMs]);
+  for (const { applyMs } of open.values()) spans.push([applyMs, toMs]);
   const cut = spans
     .map(([a, b]) => [Math.max(a, fromMs), Math.min(b, toMs)] as const)
     .filter(([a, b]) => b > a)
