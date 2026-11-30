@@ -18,6 +18,7 @@ import {
 } from "@gladlog/analysis/src/utils/creatureType";
 import {
   controlLandsOnHealer,
+  enemySpecTemplateControl,
   enemyThreatSources,
 } from "@gladlog/analysis/src/utils/healerExposureAnalysis";
 import { CombatUnitSpec } from "@gladlog/parser-compat";
@@ -57,6 +58,7 @@ function read(
     unitOfLabel: () => undefined,
     sourcesOf: (u) => enemyThreatSources(u, history),
     usedOf: () => new Set<string>(),
+    templateOf: enemySpecTemplateControl,
   });
 }
 
@@ -153,6 +155,27 @@ describe("scan5/exposureThreat 读印出的威胁组", () => {
     ).toBe(true);
     // the reading before #6 (no caster when the spec is not unique) failed it
     expect(controlLandsOnHealer(STEALTHED, "217832", undefined)).toBe(false);
+  });
+
+  it("火法只落地过龙息、没有变羊记录:印出的变羊读专精模板的 118,不退回变羊的全部编号(复审 85-tk-L3-T305g-3 #1)", () => {
+    const mage = unit("fire1", CombatUnitSpec.Mage_Fire);
+    const history: History = new Map([
+      [
+        "fire1",
+        [
+          {
+            spellName: "Dragon's Breath",
+            spellId: "31661",
+            category: "Disorient",
+          },
+        ],
+      ],
+    ]);
+    const readings = read("Fire Mage", "Polymorph", [mage], history);
+    expect(readings.map((r) => [r.enemy.id, r.ids])).toEqual([
+      ["fire1", [POLYMORPH]],
+    ]);
+    expect(exposureIdsOf("Polymorph").length).toBeGreaterThan(1);
   });
 
   it("没有一个候选在来源里列出该名字时，退回全部候选", () => {

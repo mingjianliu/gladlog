@@ -13,7 +13,8 @@
  *    (`exposureThreatListers`); all of them when none does;
  *  - per enemy, the ids of that name among its sources; for an enemy whose
  *    sources do not list it, the ids of that name it (or its summons) put
- *    out this round, else every DR id of the name.
+ *    out this round, else its spec template's id when the name is that
+ *    (`enemySpecTemplateControl`), else every DR id of the name.
  *
  * A listed threat holds when it holds for one of those readings. Before
  * this (bundle B review 80-WSL-BWB-1 #6 fix), a bare spec's silent second
@@ -29,7 +30,10 @@ import {
   exposureRefCandidates,
   exposureThreatListers,
 } from "@gladlog/analysis/src/utils/exposureEnemyRef";
-import { enemyThreatSourcesOfRound } from "@gladlog/analysis/src/utils/healerExposureAnalysis";
+import {
+  enemySpecTemplateControl,
+  enemyThreatSourcesOfRound,
+} from "@gladlog/analysis/src/utils/healerExposureAnalysis";
 
 import type { IRoundCtx } from "./ctx";
 
@@ -102,6 +106,7 @@ export function exposureThreatReader(
       },
       sourcesOf,
       usedOf,
+      templateOf: enemySpecTemplateControl,
     });
 }
 
@@ -118,6 +123,8 @@ export function readExposureThreatGroup(
     sourcesOf: (u: any) => ReadonlyArray<{ spellId: string }>;
     /** the ids the enemy (or its summons) put out this round */
     usedOf: (u: any) => ReadonlySet<string>;
+    /** its spec template control (`enemySpecTemplateControl`) */
+    templateOf: (u: any) => { spellId: string } | null;
   },
 ): IExposureThreatReading[] {
   const named = exposureIdsOf(name);
@@ -140,7 +147,17 @@ export function readExposureThreatGroup(
       const own = sourceIds(enemy);
       if (own.length > 0) return { enemy, ids: own };
       const used = named.filter((id) => round.usedOf(enemy).has(id));
-      return { enemy, ids: used.length > 0 ? used : named };
+      if (used.length > 0) return { enemy, ids: used };
+      // the spec template's own id when the name is that (t311's reading
+      // before the shared reader; re-review 85-tk-L3-T305g-3 #1)
+      const template = round.templateOf(enemy);
+      return {
+        enemy,
+        ids:
+          template && named.includes(template.spellId)
+            ? [template.spellId]
+            : named,
+      };
     },
   );
 }

@@ -348,6 +348,17 @@ export function buildEnemyCCHistory(
   return result;
 }
 
+/** The spec template control the threat list falls back to for `enemy`
+ * (`SPEC_PRIMARY_CC`), whatever it landed — the reading a gate keeps for an
+ * enemy whose sources do not list a printed name (re-review
+ * 85-tk-L3-T305g-3 #1: a Fire Mage's Polymorph is 118, not every id of the
+ * name). */
+export function enemySpecTemplateControl(
+  enemy: ICombatUnit,
+): { spellName: string; spellId: string; category: string } | null {
+  return getPrimaryCC(specToString(enemy.spec));
+}
+
 /** The controls the threat list reads for `enemy` (one producer reading, the
  * gates import it): the ones it landed on our team (`buildEnemyCCHistory`),
  * else its spec's template control (`SPEC_PRIMARY_CC`), else none. */
@@ -357,7 +368,7 @@ export function enemyThreatSources(
 ): Array<{ spellName: string; spellId: string; category: string }> {
   const observed = history.get(enemy.name) ?? [];
   if (observed.length > 0) return observed;
-  const primary = getPrimaryCC(specToString(enemy.spec));
+  const primary = enemySpecTemplateControl(enemy);
   return primary ? [primary] : [];
 }
 
