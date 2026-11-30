@@ -85,11 +85,15 @@ describe("FT-T06 — Stasis release", () => {
     expect(render(held)).toEqual([
       "1:42  [YOU] [STASIS STORED] → Reversion, Dream Breath, Echo (not released before the round ended)",
     ]);
+    // came off with nothing replayed and the Evoker dying with it
     const lost = extractStasisEvents(
-      unit(
-        [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 108_000)],
-        storedCasts,
-      ),
+      {
+        ...unit(
+          [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 108_000)],
+          storedCasts,
+        ),
+        deathRecords: [{ timestamp: 108_010 }],
+      },
       combat,
     );
     expect(lost[0]).toMatchObject({
@@ -265,7 +269,15 @@ describe("round-1 retest idx 18 — an unreleased empower stores nothing", () =>
     });
     const u = {
       ...unit(
-        [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],
+        [
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+          aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+          // a hold takes its dose when it is released (T317)
+          aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_000),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+        ],
         [
           cast("370537", "Stasis", 99_901),
           cast("366155", "Reversion", 101_300),
@@ -499,6 +511,653 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
     );
     expect(isStasisReplayCast(v, "364343", 112_529)).toBe(false);
     expect(isStasisReplayCast(v, "364343", 112_657)).toBe(true);
+  });
+  it("T352 (34a9b9c8 r5): the release line names what the doses stored — a Naturalize, not the Chrono Flames cast between two doses", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 100_500),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_600),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 103_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 103_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("364343", "Echo", 100_490),
+        cast("431443", "Chrono Flames", 101_400), // no dose beside it
+        cast("360823", "Naturalize", 102_590),
+        cast("360995", "Verdant Embrace", 103_600),
+        cast("361195", "Verdant Embrace", 103_880),
+        cast("364343", "Echo", 111_901),
+        cast("360823", "Naturalize", 112_277),
+        cast("361195", "Verdant Embrace", 112_641),
+      ],
+    );
+    const [e] = extractStasisEvents(v, combat);
+    expect(e!.spells).toEqual(["Echo", "Naturalize", "Verdant Embrace"]);
+  });
+  it("T352 (719b30bd r0): a storing window with no REMOVED_DOSE began before the log — the release stays `stored before this round`, not named after the one cast the log shows", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 2_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 2_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 2_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 33_000),
+      ],
+      [
+        cast("360995", "Verdant Embrace", 2_600),
+        cast("361195", "Verdant Embrace", 2_880),
+        cast("361195", "Verdant Embrace", 33_016),
+        cast("355941", "Dream Breath", 33_366),
+        cast("361195", "Verdant Embrace", 33_700),
+      ],
+    );
+    const events = extractStasisEvents(v, combat);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.storedBeforeRound).toBe(true);
+    expect(events[0]!.spells).toEqual([]);
+  });
+  it("T352 (20bba87d r3): a stored Reversion that comes back out as Merithra's Blessing is the replay while the upgrade's proc aura is on the Evoker — and a Merithra's Blessing pressed after it is a press", () => {
+    const free = (c: any): any => ({
+      ...c,
+      powerCosts: [{ type: 0, cost: 0 }],
+    });
+    const proc = (event: LogEvent, ms: number): any => ({
+      ...aura(event, "1256579", ms),
+      destUnitId: "evoker",
+    });
+    const casts = [
+      cast("370537", "Stasis", 99_901),
+      cast("364343", "Echo", 101_300),
+      cast("355936", "Dream Breath", 101_800),
+      cast("366155", "Reversion", 102_900),
+      free(cast("364343", "Echo", 111_910)),
+      free(cast("1256581", "Merithra's Blessing", 112_686)),
+      {
+        ...cast("1256581", "Merithra's Blessing", 113_200),
+        powerCosts: [{ type: 0, cost: 3850 }],
+      },
+    ];
+    const ready = aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900);
+    // without the proc aura a free Merithra's Blessing replays no Reversion
+    const bare = unit([...storing, ready], casts);
+    expect(isStasisReplayCast(bare, "1256581", 112_686)).toBe(false);
+    const v = unit(
+      [
+        ...storing,
+        proc(LogEvent.SPELL_AURA_APPLIED, 108_000),
+        ready,
+        proc(LogEvent.SPELL_AURA_REMOVED, 112_687),
+      ],
+      casts,
+    );
+    expect(isStasisReplayCast(v, "1256581", 112_686)).toBe(true);
+    expect(isStasisReplayCast(v, "1256581", 113_200)).toBe(false);
+    // the proc gained 50 ms before the row counts as up
+    const fresh = unit(
+      [
+        ...storing,
+        ready,
+        proc(LogEvent.SPELL_AURA_APPLIED, 112_636),
+        proc(LogEvent.SPELL_AURA_REMOVED, 112_687),
+      ],
+      casts,
+    );
+    expect(isStasisReplayCast(fresh, "1256581", 112_686)).toBe(true);
+    // …but not one logged after the cast in the cast's own millisecond
+    const line = (row: any, lineIndex: number): any => ({
+      ...row,
+      logLine: { ...row.logLine, lineIndex },
+    });
+    const late = unit(
+      [
+        ...storing,
+        ready,
+        line(proc(LogEvent.SPELL_AURA_APPLIED, 112_686), 101),
+      ],
+      casts.map((c, k) =>
+        c.spellId === "1256581" && c.logLine.timestamp === 112_686
+          ? line(c, 100)
+          : line(c, k),
+      ),
+    );
+    expect(isStasisReplayCast(late, "1256581", 112_686, 100)).toBe(false);
+    const [e] = extractStasisEvents(v, combat);
+    expect(e!.spells).toContain("Merithra's Blessing");
+    expect(e!.spells).not.toContain("Reversion");
+  });
+  it("T352 (37c9c76d r5): the landing of a Verdant Embrace pressed just before the release is that press's — the stored one is the landing after it", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("364343", "Echo", 101_290),
+        cast("366155", "Reversion", 101_990),
+        cast("360995", "Verdant Embrace", 102_600),
+        cast("361195", "Verdant Embrace", 102_880),
+        // pressed 0.25 s before the release, lands 0.33 s after it
+        cast("360995", "Verdant Embrace", 111_648),
+        cast("364343", "Echo", 111_901),
+        cast("361195", "Verdant Embrace", 112_234),
+        cast("366155", "Reversion", 112_287),
+        cast("361195", "Verdant Embrace", 112_653),
+      ],
+    );
+    expect(isStasisReplayCast(v, "361195", 112_234)).toBe(false);
+    expect(isStasisReplayCast(v, "361195", 112_653)).toBe(true);
+  });
+  it("T352 (2623a86e r2): a Verdant Embrace pressed between two replays — the landing on the stored one's slot is the replay, the later one the press's", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("366155", "Reversion", 101_290),
+        cast("364343", "Echo", 101_990),
+        cast("360995", "Verdant Embrace", 102_600),
+        cast("361195", "Verdant Embrace", 102_880),
+        cast("366155", "Reversion", 111_924),
+        cast("364343", "Echo", 112_285),
+        cast("360995", "Verdant Embrace", 112_555), // pressed
+        cast("361195", "Verdant Embrace", 112_659), // the third slot
+        cast("361195", "Verdant Embrace", 113_050), // the press lands
+      ],
+    );
+    expect(isStasisReplayCast(v, "361195", 112_659)).toBe(true);
+    expect(isStasisReplayCast(v, "361195", 113_050)).toBe(false);
+  });
+  it("T352 (05b762f1 r0): a Verdant Embrace that landed before the release leaves the replay after it alone", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("360995", "Verdant Embrace", 102_600),
+        cast("361195", "Verdant Embrace", 102_880),
+        // pressed and landed inside the second before the release
+        cast("360995", "Verdant Embrace", 110_900),
+        cast("361195", "Verdant Embrace", 111_300),
+        cast("361195", "Verdant Embrace", 111_917),
+      ],
+    );
+    expect(isStasisReplayCast(v, "361195", 111_917)).toBe(true);
+  });
+  it("T352 (ba812ef4 r0): the ready aura listed again while it is up is the same Stasis — one release, named, not a second one stored before the round", () => {
+    const v = unit(
+      [
+        ...storing,
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 131_400), // listed again
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 132_900),
+      ],
+      [...storedCasts, ...replays(132_900)],
+    );
+    const events = extractStasisEvents(v, combat);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.storedBeforeRound).toBeUndefined();
+    expect(events[0]!.releaseSeconds).toBe(132.9);
+    expect(events[0]!.spells).toEqual(["Reversion", "Dream Breath", "Echo"]);
+    expect(isStasisReplayCast(v, "364343", 133_610)).toBe(true);
+  });
+  describe("T352 — a stored spell with no cast row at the release (user ruling 2026-11-29)", () => {
+    // stored Reversion, Dream Breath, Echo; out: Reversion and the Dream
+    // Breath's 355941, nothing for the Echo
+    const silentEcho = (extraAuras: any[] = []) => ({
+      ...unit(
+        [
+          ...storing,
+          ...extraAuras,
+          aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+        ],
+        [
+          ...storedCasts,
+          cast("366155", "Reversion", 111_910),
+          cast("355941", "Dream Breath", 112_280),
+        ],
+      ),
+      reaction: 1,
+      advancedActions: [],
+    });
+    const lineOf = (owner: any, enemies: any[] = []) => {
+      const lines: string[] = [];
+      emitStasisEntries({
+        stasisEvents: extractStasisEvents(owner, combat),
+        addEntry: (_t: number, l: string) => lines.push(l),
+        owner,
+        enemies,
+        _allUnits: [owner, ...enemies],
+      } as never);
+      return lines;
+    };
+    it("free at the release: `(no cast logged)`", () => {
+      expect(lineOf(silentEcho())).toEqual([
+        "1:51  [YOU] [STASIS RELEASE] → Reversion, Dream Breath, Echo (no cast logged)",
+      ]);
+    });
+    it("under a control at the release: `(not cast: under <control>)`, the one up at that instant", () => {
+      const enemy = { id: "enemy-druid", reaction: 2, auraEvents: [] };
+      const cyclone = (event: LogEvent, ms: number): any => ({
+        ...aura(event, "33786", ms),
+        spellName: "Cyclone",
+        srcUnitId: "enemy-druid",
+        destUnitId: "evoker",
+      });
+      const under = silentEcho([
+        cyclone(LogEvent.SPELL_AURA_APPLIED, 110_000),
+        cyclone(LogEvent.SPELL_AURA_REMOVED, 113_000),
+      ]);
+      expect(lineOf(under, [enemy])).toEqual([
+        "1:51  [YOU] [STASIS RELEASE] → Reversion, Dream Breath, Echo (not cast: under Cyclone)",
+      ]);
+      // a control that ended before the release is not named
+      const before = silentEcho([
+        cyclone(LogEvent.SPELL_AURA_APPLIED, 105_000),
+        cyclone(LogEvent.SPELL_AURA_REMOVED, 111_000),
+      ]);
+      expect(lineOf(before, [enemy])[0]).toContain("Echo (no cast logged)");
+    });
+    it("every stored spell out: the line as before", () => {
+      const all = unit(
+        [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],
+        [...storedCasts, ...replays(111_900)],
+      );
+      expect(lineOf(all)).toEqual([
+        "1:51  [YOU] [STASIS RELEASE] → Reversion, Dream Breath, Echo",
+      ]);
+    });
+  });
+  it("T352 (6f35784a r5): a Verdant Embrace that landed just before the release does not take the stored one's slot — the landing after the release is the replay", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("360995", "Verdant Embrace", 102_600),
+        cast("361195", "Verdant Embrace", 102_880),
+        cast("360995", "Verdant Embrace", 111_548), // pressed
+        cast("361195", "Verdant Embrace", 111_885), // lands 15 ms before
+        cast("361195", "Verdant Embrace", 111_922), // the stored one
+      ],
+    );
+    expect(isStasisReplayCast(v, "361195", 111_922)).toBe(true);
+    expect(isStasisReplayCast(v, "361195", 111_885)).toBe(false);
+  });
+  it("T352 (37c9c76d r1): a ready aura that ran its full 30 s released by itself — with no cast row at all it is still a release, each spell marked", () => {
+    const v = unit(
+      [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 132_892)],
+      storedCasts,
+    );
+    const events = extractStasisEvents(v, combat);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.unreleased).toBeUndefined();
+    expect(events[0]!.releaseSeconds).toBe(132.892);
+    expect(events[0]!.notCast).toEqual([true, true, true]);
+    // one that came off early with nothing out and the Evoker alive — the
+    // ready aura cancelled — is a release too (user ruling 2026-11-29:
+    // "活着就算释放"; f820ae35 r3, under Sleep Walk at 1.29 s)…
+    const early = unit(
+      [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 120_000)],
+      storedCasts,
+    );
+    const [e] = extractStasisEvents(early, combat);
+    expect(e!.unreleased).toBeUndefined();
+    expect(e!.releaseSeconds).toBe(120);
+    expect(e!.notCast).toEqual([true, true, true]);
+    // …and with the Evoker dying with it, never released
+    const died = { ...early, deathRecords: [{ timestamp: 120_010 }] };
+    expect(extractStasisEvents(died, combat)[0]!.unreleased).toBe("lost");
+  });
+  it("T352: a row matched to a dose names it only when Stasis is known to store that spell", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("364343", "Echo", 101_290),
+        cast("358267", "Hover", 102_890), // the only cast beside the dose
+        cast("364343", "Echo", 111_910),
+        cast("358267", "Hover", 113_100),
+      ],
+    );
+    expect(extractStasisEvents(v, combat)[0]!.spells).toEqual(["Echo"]);
+  });
+  it("T352 (a38e62d8 r0): a dose logged as the storing aura's REMOVED + APPLIED in one millisecond is a dose — the release keeps its middle spell", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 102_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("366155", "Reversion", 101_290),
+        cast("364343", "Echo", 101_990),
+        cast("360995", "Verdant Embrace", 102_600),
+        cast("361195", "Verdant Embrace", 102_880),
+        cast("366155", "Reversion", 111_910),
+        cast("364343", "Echo", 112_280),
+        cast("361195", "Verdant Embrace", 112_650),
+      ],
+    );
+    expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([
+      "Reversion",
+      "Echo",
+      "Verdant Embrace",
+    ]);
+  });
+  it("T352: a full-length ready aura the Evoker died under released nothing", () => {
+    const v = {
+      ...unit(
+        [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 132_892)],
+        storedCasts,
+      ),
+      deathRecords: [{ timestamp: 132_891 }],
+    };
+    expect(extractStasisEvents(v as never, combat)[0]!.unreleased).toBe("lost");
+    // the aura stripped just before the UNIT_DIED row (the death teardown)
+    const stripped = {
+      ...unit(
+        [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 132_892)],
+        storedCasts,
+      ),
+      deathRecords: [{ timestamp: 132_930 }],
+    };
+    expect(extractStasisEvents(stripped as never, combat)[0]!.unreleased).toBe(
+      "lost",
+    );
+    // a death well after the expiry leaves the release a release
+    const later = {
+      ...unit(
+        [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 132_892)],
+        storedCasts,
+      ),
+      deathRecords: [{ timestamp: 133_400 }],
+    };
+    expect(
+      extractStasisEvents(later as never, combat)[0]!.unreleased,
+    ).toBeUndefined();
+  });
+  it("T352 (485e09e2 r0): a row that spent a proc is not the replay of a dose stored before one already out", () => {
+    const free = (c: any): any => ({
+      ...c,
+      powerCosts: [{ type: 0, cost: 0 }],
+    });
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+        {
+          ...aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "369299", 112_899),
+          destUnitId: "evoker",
+        },
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("366155", "Reversion", 101_290),
+        cast("364343", "Echo", 101_990),
+        cast("360823", "Naturalize", 102_890),
+        free(cast("366155", "Reversion", 111_910)),
+        free(cast("360823", "Naturalize", 112_664)),
+        free(cast("364343", "Echo", 112_898)), // pressed, Essence Burst
+      ],
+    );
+    expect(isStasisReplayCast(v, "364343", 112_898)).toBe(false);
+    expect(extractStasisEvents(v, combat)[0]!.notCast).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+  it("T352 (2036ffbf r1): a storing window that lost its first dose to the log's start — the Dream Breath row on the stored one's slot is its replay, not the first one out", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("360995", "Verdant Embrace", 101_000),
+        cast("361195", "Verdant Embrace", 101_290),
+        cast("355936", "Dream Breath", 102_890),
+        cast("355941", "Dream Breath", 111_921), // the unseen first spell
+        cast("361195", "Verdant Embrace", 112_300),
+        cast("355941", "Dream Breath", 112_705),
+      ],
+    );
+    expect(isStasisReplayCast(v, "355941", 112_705)).toBe(true);
+    expect(isStasisReplayCast(v, "355941", 111_921)).toBe(false);
+  });
+  it("T352: a proc-spending row behind a later dose's Dream Breath replay is a press (Dream Breath placed after the matcher)", () => {
+    const free = (c: any): any => ({
+      ...c,
+      powerCosts: [{ type: 0, cost: 0 }],
+    });
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+        {
+          ...aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "369299", 112_901),
+          destUnitId: "evoker",
+        },
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("361195", "Verdant Embrace", 101_290),
+        cast("364343", "Echo", 101_990),
+        cast("355936", "Dream Breath", 102_890),
+        free(cast("361195", "Verdant Embrace", 111_910)),
+        free(cast("355941", "Dream Breath", 112_640)),
+        free(cast("364343", "Echo", 112_900)), // pressed, Essence Burst
+      ],
+    );
+    expect(isStasisReplayCast(v, "364343", 112_900)).toBe(false);
+    expect(extractStasisEvents(v, combat)[0]!.notCast).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+  it("T352 (719b30bd r0): with the leading doses unseen, the Verdant Embrace landing on the read dose's slot is its replay, not the first landing out", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+      ],
+      [
+        cast("361195", "Verdant Embrace", 102_890),
+        cast("361195", "Verdant Embrace", 111_916), // the unseen first
+        cast("361195", "Verdant Embrace", 112_600),
+      ],
+    );
+    expect(isStasisReplayCast(v, "361195", 112_600)).toBe(true);
+    expect(isStasisReplayCast(v, "361195", 111_916)).toBe(false);
+  });
+  it("T352 (4bd99377 r0, 55e6d459 r0): a ready aura taken off with the arena's Dampening is the arena letting the Evoker go, not a release", () => {
+    const strip = (ms: number) => [
+      aura(LogEvent.SPELL_AURA_REMOVED, "110310", ms),
+      aura(LogEvent.SPELL_AURA_REMOVED, "370562", ms),
+    ];
+    const left = unit([...storing, ...strip(107_000)], storedCasts);
+    expect(extractStasisEvents(left, combat)[0]!.unreleased).toBe("lost");
+    // up and off within 1 ms, with Dampening, at the round's end
+    const atOnce = unit(
+      [
+        ...storing.slice(0, 4),
+        aura(LogEvent.SPELL_AURA_REMOVED, "110310", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 102_901),
+      ],
+      storedCasts,
+    );
+    expect(extractStasisEvents(atOnce, combat)[0]!.unreleased).toBe("lost");
+    // Dampening coming off elsewhere in the round changes nothing
+    const apart = unit(
+      [
+        ...storing,
+        aura(LogEvent.SPELL_AURA_REMOVED, "110310", 106_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 107_000),
+      ],
+      storedCasts,
+    );
+    expect(extractStasisEvents(apart, combat)[0]!.unreleased).toBeUndefined();
+  });
+  it("T352: a proc-spending row out of order for its first dose is the replay of a later dose that stored the same spell", () => {
+    const free = (c: any): any => ({
+      ...c,
+      powerCosts: [{ type: 0, cost: 0 }],
+    });
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+        {
+          ...aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "369299", 112_640),
+          destUnitId: "evoker",
+        },
+      ],
+      [
+        cast("370537", "Stasis", 99_901),
+        cast("364343", "Echo", 101_290),
+        cast("355936", "Dream Breath", 101_990),
+        cast("364343", "Echo", 102_890),
+        free(cast("355941", "Dream Breath", 112_270)),
+        free(cast("364343", "Echo", 112_640)), // replay, spends a stack
+      ],
+    );
+    expect(isStasisReplayCast(v, "364343", 112_640)).toBe(true);
+    expect(extractStasisEvents(v, combat)[0]!.notCast).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+  it("T352: the slot swap for a Verdant Embrace takes only a landing on the stored cast's own target, and only with the leading doses unseen", () => {
+    const land = (ms: number, dest: string): any => ({
+      ...cast("361195", "Verdant Embrace", ms),
+      destUnitId: dest,
+    });
+    const auras = [
+      aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+      aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+      aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+      aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900),
+    ];
+    // the landing on the slot is on another unit: the matched one stays
+    const v = unit(auras, [
+      land(102_890, "ally"),
+      land(111_916, "ally"),
+      land(112_600, "other"),
+    ]);
+    expect(isStasisReplayCast(v, "361195", 111_916)).toBe(true);
+    expect(isStasisReplayCast(v, "361195", 112_600)).toBe(false);
+  });
+  it("T352: a full-length expiry with the Evoker read alive after it and before the lethal hit is a release", () => {
+    const base = unit(
+      [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 132_892)],
+      storedCasts,
+    );
+    const dying = {
+      ...base,
+      damageIn: [
+        { logLine: { timestamp: 132_960 }, overkill: 10, amount: -100 },
+      ],
+      deathRecords: [{ timestamp: 132_990 }],
+    };
+    expect(extractStasisEvents(dying as never, combat)[0]!.unreleased).toBe(
+      "lost",
+    );
+    const alive = {
+      ...dying,
+      advancedActions: [
+        { logLine: { timestamp: 132_930 }, advancedActorCurrentHp: 5_000 },
+      ],
+    };
+    expect(
+      extractStasisEvents(alive as never, combat)[0]!.unreleased,
+    ).toBeUndefined();
+  });
+  it("T352: a re-listing pair whose only cast is a read dose's missile (700 ms before it) is no dose", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 3_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 3_730),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 3_730),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 4_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 6_500),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 6_500),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 15_000),
+      ],
+      [
+        cast("364343", "Echo", 3_700),
+        cast("366155", "Reversion", 6_490),
+        cast("364343", "Echo", 15_010),
+        cast("366155", "Reversion", 15_380),
+      ],
+    );
+    const [e] = extractStasisEvents(v, combat);
+    expect(e!.spells.filter((n) => n === "Echo")).toHaveLength(1);
+  });
+  it("T352: a Stasis stored before the round whose ready aura ran its full length is a release, contents unknown", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 10_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 40_000),
+      ],
+      [],
+    );
+    const events = extractStasisEvents(v, combat);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      storedBeforeRound: true,
+      releaseSeconds: 40,
+    });
   });
   it("T317: a missile takes its dose when it lands (Living Flame, 0.4 s after its row)", () => {
     const v = unit(

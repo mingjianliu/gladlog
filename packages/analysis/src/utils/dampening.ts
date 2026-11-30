@@ -25,6 +25,9 @@ export interface DampeningEvent {
  * first are +1; the rest are the REMOVED_DOSE drops after a death). What
  * `getInitialDampening` steps back from a 2v2 round's first logged stack. */
 export const DAMPENING_DOSE_PCT = 1;
+/** The arena's Dampening aura: on every player from the gates open, taken
+ * off only when the arena lets the player go (round over, or leaving it). */
+export const DAMPENING_AURA_ID = "110310";
 
 // ---------------------------------------------------------------------------
 // Private helpers
@@ -47,7 +50,7 @@ export const DAMPENING_DOSE_PCT = 1;
 export function buildDampeningEvents(players: ICombatUnit[]): DampeningEvent[] {
   const events: DampeningEvent[] = [];
   for (const a of (players ?? []).flatMap((p) => p?.auraEvents ?? [])) {
-    if (!a || a.spellId !== "110310") continue;
+    if (!a || a.spellId !== DAMPENING_AURA_ID) continue;
     if (
       !a.logLine ||
       (a.logLine.event !== "SPELL_AURA_APPLIED_DOSE" &&

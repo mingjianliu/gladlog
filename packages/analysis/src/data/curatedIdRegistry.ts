@@ -98,6 +98,8 @@ import {
 import {
   SPIRIT_OF_REDEMPTION_AURA_IDS,
   ESSENCE_BURST_AURA_IDS,
+  REVERSION_UPGRADE_PROC_AURA_ID,
+  STASIS_REPLAY_UPGRADED_FROM,
   STASIS_STORABLE_DISPEL_IDS,
   STASIS_STORABLE_HEAL_IDS,
 } from "../utils/combatStates";
@@ -1487,6 +1489,13 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("ESSENCE_BURST_AURA_IDS", "utils/combatStates.ts", "aura", () =>
     set(ESSENCE_BURST_AURA_IDS),
   ),
+  t("REVERSION_UPGRADE_PROC_AURA_ID", "utils/combatStates.ts", "aura", () => [
+    REVERSION_UPGRADE_PROC_AURA_ID,
+  ]),
+  t("STASIS_REPLAY_UPGRADED_FROM", "utils/combatStates.ts", "cast", () => [
+    ...STASIS_REPLAY_UPGRADED_FROM.keys(),
+    ...STASIS_REPLAY_UPGRADED_FROM.values(),
+  ]),
   t("STASIS_STORABLE_DISPEL_IDS", "utils/combatStates.ts", "cast", () =>
     set(STASIS_STORABLE_DISPEL_IDS),
   ),

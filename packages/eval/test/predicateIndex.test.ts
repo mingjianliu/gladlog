@@ -67,6 +67,7 @@ import * as friendlyUtilityPress from "@gladlog/analysis/src/context/timelineSec
 import * as healerCastGapFiller from "@gladlog/analysis/src/context/timelineSections/healerCastGapFiller";
 import * as minorDispelsSection from "@gladlog/analysis/src/context/timelineSections/minorDispels";
 import * as timelineSetup from "@gladlog/analysis/src/context/timelineSections/setup";
+import * as stasisSection from "@gladlog/analysis/src/context/timelineSections/stasis";
 import * as unitLabel from "@gladlog/analysis/src/context/unitLabel";
 import * as abilityProfileMod from "@gladlog/analysis/src/data/abilityProfile";
 import * as arenaGeometry from "@gladlog/analysis/src/data/arenaGeometry";
@@ -1807,6 +1808,11 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/combatStates.ts`,
     symbol: "isStasisReplayCast",
     mod: combatStates,
+  },
+  {
+    file: `${A}/context/timelineSections/stasis.ts`,
+    symbol: "stasisReleaseControlName",
+    mod: stasisSection,
   },
   {
     file: `${A}/utils/lockLateOverride.ts`,

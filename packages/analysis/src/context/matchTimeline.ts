@@ -1217,6 +1217,9 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   emitStasisEntries({
     stasisEvents,
     addEntry,
+    owner,
+    enemies,
+    _allUnits,
   });
 
   // GH #176: after every other emitter, so a press another line already

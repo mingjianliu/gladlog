@@ -23,10 +23,12 @@
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
+import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
   auraOffensiveOccurrences,
   NO_PRESS_SUFFIX,
 } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
+import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { APPLIED, ev, type IRoundCtx, successesOf, tsOf } from "./ctx";
 
@@ -120,7 +122,15 @@ export function run(ctx: IRoundCtx): void {
           tsOf(x) >= at &&
           tsOf(x) <= at + 1000 &&
           x.logLine?.lineIndex !== undefined &&
-          getEnglishSpellName(String(x.spellId), x.spellName ?? "") === nm,
+          getEnglishSpellName(String(x.spellId), x.spellName ?? "") === nm &&
+          // a Stasis replay of a stored cast is no press row (the
+          // ledger's `isStasisReplayCast`, T352)
+          !isStasisReplayCast(
+            u as ICombatUnit,
+            String(x.spellId),
+            tsOf(x),
+            x.logLine.lineIndex,
+          ),
       );
       if (!c) continue;
       ctx.bump("pressRowDistance");
