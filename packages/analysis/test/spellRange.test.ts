@@ -147,8 +147,13 @@ describe("spellRangeForCaster", () => {
     expect(spellReachToAccuse(unit("253"), "213691")).toBe(
       20 + RANGE_HITBOX_SLACK_YD,
     );
+    // an unreadable spec may be Marksmanship (codex -1 #6: spec "0" gave
+    // Explosive Shot a finite out-of-range reach)
+    expect(spellRangeIsFloor(unit("0"), "213691")).toBe(true);
+    expect(spellReachToAccuse(unit("0"), "213691")).toBeNull();
     // a spell no mastery touches
     expect(spellRangeIsFloor(unit("254"), "2061")).toBe(false);
+    expect(spellRangeIsFloor(unit("0"), "2061")).toBe(false);
     expect(spellRangeIsFloor(null, "213691")).toBe(false);
   });
 });

@@ -610,6 +610,7 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
       maxKickRangeYd: null,
       maxKickRangeSlackYd: null,
       maxKickRangeLateYd: null,
+      otherKickRangeFloor: null,
       nearestKickerDistYd: null,
       nearestKickerName: null,
       ownerImmobileBy: null,

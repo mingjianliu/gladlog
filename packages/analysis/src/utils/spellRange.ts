@@ -110,9 +110,17 @@ function floorOnly(caster: Caster, mods: RangeMod[] | undefined): boolean {
     (m) =>
       m.unknownMagnitude &&
       (m.specIds
-        ? holds(caster, m)
+        ? // an unreadable spec may be the owning one (codex -1 #6: spec "0"
+          // gave Explosive Shot a finite out-of-range reach)
+          !specKnown(caster) || holds(caster, m)
         : talentModifierOwnershipOf(caster, m.talent) !== "no"),
   );
+}
+
+/** Is the caster's spec readable (a non-zero spec id)? */
+function specKnown(caster: Caster): boolean {
+  const s = String(caster.spec ?? "");
+  return s !== "" && s !== "0";
 }
 
 /**

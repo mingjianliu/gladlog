@@ -2314,7 +2314,7 @@ function outRangeFact(
   // Marksmanship Hunter's Counter Shot, lengthened by mastery) — "outside
   // it" is unknown. Every closing reason above holds against a floor, so this
   // goes last and only replaces the opening verdict; likewise another ready
-  // kicker whose range is a floor and who stood past it.
+  // kicker whose range is a floor, at any distance.
   if (r.kickRangeFloor)
     return no(
       "the kick reaches farther than its table range by a share of the kicker's mastery — not in the log",

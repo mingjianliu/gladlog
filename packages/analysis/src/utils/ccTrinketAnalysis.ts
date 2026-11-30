@@ -2076,7 +2076,10 @@ export interface IInterruptInstance {
   /** Who that nearest kicker was (F-K5a: c2058ed4 @18.2 printed the Hunter's
    * 1.7 yd next to the Rogue's 5 yd Kick). */
   nearestKickerName?: string | null;
-  /** Number of enemy kickers in kick range with interrupt available at cast start (GH #73, B6). */
+  /** Number of enemy kickers in kick range with interrupt available at cast start (GH #73, B6).
+   * null also when a ready kicker stood past a kick range that is only a
+   * floor (`spellRangeIsFloor`, pipeline T381): the count is then a lower
+   * bound. */
   kickersInRange?: number | null;
   /** The longest kick range among those in-range kickers (F-K6a: a0a48716
    * @107.7, a 30 yd cast against a 15 yd Mind Freeze while a Hunter with a
@@ -2096,10 +2099,9 @@ export interface IInterruptInstance {
    * start", the definition the legend states. null when there was none. */
   maxKickRangeLateYd?: number | null;
   /** The longest table range among the OTHER kickers — ready at cast start,
-   * or back before this kick landed — who stood past that range plus the
-   * hitbox slack while the range is only a floor for them
+   * or back before this kick landed — whose range is only a floor
    * (`spellRangeIsFloor`: a Marksmanship Hunter's Counter Shot, lengthened
-   * by mastery): whether they were out of reach is unknown, so the out-range
+   * by mastery): how far their kick reaches is unknown, so the out-range
    * verdict closes (pipeline T381). null when there was none. */
   otherKickRangeFloor?: number | null;
   /** The SOURCE's own distance at cast start, whether or not its kick was
@@ -5254,6 +5256,7 @@ function analyzePlayerCCAndTrinketUncached(
     let maxKickRangeSlackYd: number | null = null;
     let maxKickRangeLateYd: number | null = null;
     let otherKickRangeFloor: number | null = null;
+    let countUnknown = false;
     let sourceDistYd: number | null = null;
     let sourceDistSampleGapS: number | null = null;
     let nearestKickerSampleGapS: number | null = null;
@@ -5543,11 +5546,12 @@ function analyzePlayerCCAndTrinketUncached(
           // kick is a 40 yd Spell Lock when the table has no row
           const range =
             spellRangeForCaster(kicker, kit.spellId) ?? (kickerIsPet ? 40 : 5);
-          if (
-            kicker.id !== action.srcUnitId &&
-            dist > range + RANGE_HITBOX_SLACK_YD &&
-            spellRangeIsFloor(kicker, kit.spellId)
-          )
+          const floor = spellRangeIsFloor(kicker, kit.spellId);
+          // another ready (or late) kicker whose range is only a floor: how
+          // far its kick reaches is unknown at any distance — inside the
+          // floor, the out-range verdict would still compare the spell with
+          // the floor (codex -1 #1) — so the verdict closes
+          if (kicker.id !== action.srcUnitId && floor)
             otherKickRangeFloor = Math.max(otherKickRangeFloor ?? 0, range);
           if (late) {
             if (
@@ -5572,7 +5576,7 @@ function analyzePlayerCCAndTrinketUncached(
           if (dist <= range) {
             countInRange++;
             maxKickRangeYd = Math.max(maxKickRangeYd ?? 0, range);
-          }
+          } else if (floor) countUnknown = true;
           if (dist <= range + RANGE_HITBOX_SLACK_YD)
             maxKickRangeSlackYd = Math.max(maxKickRangeSlackYd ?? 0, range);
         }
@@ -5637,7 +5641,11 @@ function analyzePlayerCCAndTrinketUncached(
         }
         if (minDist !== Infinity) {
           nearestKickerDistYd = Math.round(minDist * 10) / 10;
-          kickersInRange = countInRange;
+          // a ready kicker past a range that is only a floor may have been
+          // in range: the count is a lower bound, not printed (codex -1 #2,
+          // 6fe24f02 r4 1:39 — a Marksmanship Hunter 48.2 yd away landed
+          // Counter Shot from 48.1 and the line said kickersInRange=0)
+          kickersInRange = countUnknown ? null : countInRange;
         } else {
           nearestKickerName = null;
           nearestKickerSampleGapS = null;
