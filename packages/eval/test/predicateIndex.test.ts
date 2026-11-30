@@ -1105,6 +1105,12 @@ const INDEX_A: PredicateRow[] = [
     symbol: "hasOffensiveSpellActive",
     mod: cooldowns,
   },
+  // pipeline T301: a reflected offensive debuff on its own caster
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "reflectedOffensiveAuraRuns",
+    mod: cooldowns,
+  },
   {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "getPressureThreshold",

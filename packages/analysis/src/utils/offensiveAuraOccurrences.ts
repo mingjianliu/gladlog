@@ -27,6 +27,7 @@ import {
   canonicalSpellId,
   isEnemyCdWindowSpell,
   offensiveCdOfAura,
+  reflectedOffensiveAuraRows,
 } from "./cooldowns";
 import {
   DEMON_FORM_BEAM_IDS,
@@ -534,8 +535,11 @@ export function auraOffensiveOccurrences(
     castCovered: [],
     pressOwnEffects: [],
   };
+  // a reflected copy on its own caster is no occurrence of his (T301)
+  const reflected = reflectedOffensiveAuraRows(unit);
   const events = (unit.auraEvents ?? []).filter(
     (a) =>
+      !reflected.has(a) &&
       a.spellId !== undefined &&
       (OFFENSIVE_AURA_EVIDENCE.has(a.spellId) ||
         OFFENSIVE_FORM_FACT_AURAS.has(a.spellId) ||

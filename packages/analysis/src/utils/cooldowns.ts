@@ -1343,6 +1343,198 @@ export function offensiveCdOfAura(
   );
 }
 
+/** T301: how long after the caster's REFLECT miss row its reflected copy can
+ * go up on the caster. Measured over the 605 + 1215 captures, 30 reflected
+ * offensive applications: 0–19 ms, and 605 ms for a second application of
+ * one reflected The Hunt (be070452 r2 1:14). */
+export const REFLECTED_AURA_AFTER_ROW_MS = 1000;
+
+/** One reflected copy of an offensive cooldown's debuff on its own caster:
+ * its rows, APPLIED to REMOVED. */
+export interface IReflectedOffensiveRun {
+  spellId: string;
+  cdId: string;
+  fromMs: number;
+  /** the REMOVED row's ms, or Infinity when none was logged */
+  toMs: number;
+  rows: ReadonlyArray<ICombatUnit["auraEvents"][number]>;
+}
+const REFLECTED_RUNS = new WeakMap<
+  object,
+  { n: number; misses: unknown; m: number; runs: IReflectedOffensiveRun[] }
+>();
+/**
+ * T301 (found out of scope in T255, codex 85-tk-L4-T255-1d #1 / 1e #1): an
+ * offensive cooldown's DEBUFF reflected back onto its own caster (Spell
+ * Reflection 23920 / 385391, Nether Ward 212295) is logged with the caster as
+ * its source and its target. It is the cast coming back, not the caster's
+ * cooldown running on him: be070452 r3 0:20, The Hunt's 370969 held
+ * `[friendly offensive CD active]` up on a Dark Pact 2.4 s after the 370965
+ * buff ended; fc0bed09 r5, a reflected Mindgames stretched the enemy-CD
+ * timeline's buff end to 110.974 s. Such a run is a self-sourced,
+ * self-targeted DEBUFF that `offensiveCdOfAura` resolves, opened within
+ * `REFLECTED_AURA_AFTER_ROW_MS` after a REFLECT miss row of the caster's of
+ * the same cooldown (the row's spell, its cast or its effect); a REMOVED and
+ * an APPLIED of it in one millisecond are the log re-listing the run, and an
+ * APPLIED while a run is open (its REMOVED lost) is a new application, asked
+ * again (codex 85-tk-L4-T301-1 #3). All 30 such
+ * applications over the 605 + 1215 captures have that row, with a reflect
+ * aura on the reflector. One predicate for every reader of an offensive
+ * cooldown's aura span: the active reader (`offensiveAuraRowsOf`), the
+ * enemy-CD timeline's effect chain, the aura occurrences and crisis
+ * evidence.
+ */
+export function reflectedOffensiveAuraRuns(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "missesOut" | "spec">,
+): readonly IReflectedOffensiveRun[] {
+  const auras = unit.auraEvents ?? [];
+  // keyed on the inputs: rows appended to either list are read again (codex
+  // 85-tk-L4-T301-1 #6)
+  const seen = REFLECTED_RUNS.get(auras);
+  if (
+    seen &&
+    seen.n === auras.length &&
+    seen.misses === unit.missesOut &&
+    seen.m === (unit.missesOut?.length ?? 0)
+  )
+    return seen.runs;
+  const reflects = (unit.missesOut ?? []).filter(
+    (m) => m.missType === "REFLECT" && !!m.spellId,
+  );
+  const out: IReflectedOffensiveRun[] = [];
+  if (reflects.length > 0) {
+    const own = auras.filter(
+      (a) =>
+        a.auraType === "DEBUFF" &&
+        !!a.spellId &&
+        a.srcUnitId === unit.id &&
+        a.destUnitId === unit.id,
+    );
+    const open = new Map<
+      string,
+      IReflectedOffensiveRun & {
+        rows: Array<ICombatUnit["auraEvents"][number]>;
+      }
+    >();
+    // a re-broadcast pair (a REMOVED then an APPLIED of the spell within
+    // AURA_REBROADCAST_GAP_MS, log order) is the run continuing — the one
+    // predicate every aura reader joins it by (`dropAuraRebroadcasts`;
+    // codex 85-tk-L4-T301-1b #6 / 1c #5); an APPLIED then a REMOVED is an
+    // immediate removal
+    const kept = new Set(dropAuraRebroadcasts(own));
+    for (let i = 0; i < own.length; i++) {
+      const a = own[i]!;
+      const id = a.spellId!;
+      const ev = a.logLine.event;
+      const t0 = a.logLine.timestamp;
+      const run = open.get(id);
+      if (!kept.has(a)) {
+        run?.rows.push(a);
+        continue;
+      }
+      if (run) {
+        if (ev === LogEvent.SPELL_AURA_REMOVED) {
+          run.rows.push(a);
+          run.toMs = t0;
+          open.delete(id);
+          continue;
+        }
+        if (ev !== LogEvent.SPELL_AURA_APPLIED) {
+          run.rows.push(a);
+          continue;
+        }
+        // an APPLIED with the run still open: its REMOVED was lost — the
+        // run ends just before it (codex 85-tk-L4-T301-1b #3), and it is
+        // asked on its own
+        run.toMs = t0 - 1;
+        open.delete(id);
+      }
+      if (ev !== LogEvent.SPELL_AURA_APPLIED) continue;
+      const cdId = offensiveCdOfAura(id, unit.spec);
+      if (cdId === undefined) continue;
+      const t = a.logLine.timestamp;
+      const reflected = reflects.some(
+        (m) =>
+          m.logLine.timestamp <= t &&
+          t - m.logLine.timestamp <= REFLECTED_AURA_AFTER_ROW_MS &&
+          (m.spellId === id ||
+            m.spellId === cdId ||
+            offensiveCdOfAura(m.spellId!, unit.spec) === cdId),
+      );
+      if (!reflected) continue;
+      const r = { spellId: id, cdId, fromMs: t, toMs: Infinity, rows: [a] };
+      out.push(r);
+      open.set(id, r);
+    }
+  }
+  REFLECTED_RUNS.set(auras, {
+    n: auras.length,
+    misses: unit.missesOut,
+    m: unit.missesOut?.length ?? 0,
+    runs: out,
+  });
+  return out;
+}
+
+/** The aura rows of `reflectedOffensiveAuraRuns`. */
+export function reflectedOffensiveAuraRows(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "missesOut" | "spec">,
+): ReadonlySet<ICombatUnit["auraEvents"][number]> {
+  return new Set(reflectedOffensiveAuraRuns(unit).flatMap((r) => r.rows));
+}
+
+const WITHOUT_REFLECTED = new WeakMap<
+  object,
+  { auras: unknown; n: number; misses: unknown; m: number; unit: object }
+>();
+/** The unit with `reflectedOffensiveAuraRows` taken out of its auraEvents —
+ * what a reader that builds aura intervals reads (enemyCDs' aura indexes,
+ * crisis evidence), so a run's rows leave whole before intervals are paired
+ * (codex 85-tk-L4-T301-1c #4: a lost REMOVED merged a reflected run and a
+ * later application into one interval). The unit itself when it has none. */
+export function withoutReflectedOffensiveRows<
+  U extends Pick<ICombatUnit, "id" | "auraEvents" | "missesOut" | "spec">,
+>(unit: U): U {
+  const rows = reflectedOffensiveAuraRows(unit);
+  if (rows.size === 0) return unit;
+  const seen = WITHOUT_REFLECTED.get(unit);
+  if (
+    seen &&
+    seen.auras === unit.auraEvents &&
+    seen.n === unit.auraEvents.length &&
+    seen.misses === unit.missesOut &&
+    seen.m === (unit.missesOut?.length ?? 0)
+  )
+    return seen.unit as U;
+  const out = {
+    ...unit,
+    auraEvents: unit.auraEvents.filter((a) => !rows.has(a)),
+  };
+  WITHOUT_REFLECTED.set(unit, {
+    auras: unit.auraEvents,
+    n: unit.auraEvents.length,
+    misses: unit.missesOut,
+    m: unit.missesOut?.length ?? 0,
+    unit: out,
+  });
+  return out;
+}
+
+/** The aura intervals of `unit` without its reflected offensive copies
+ * (`withoutReflectedOffensiveRows`), paired on the unit's whole stream
+ * (`resyncRows`: a filtered stream must not move another aura's recovered
+ * start — codex 85-tk-L4-T301-1d #8). What every interval reader of an
+ * offensive aura builds from (enemyCDs' aura indexes, crisis evidence). */
+export function auraIntervalsWithoutReflected(
+  unit: ICombatUnit,
+  combat: Parameters<typeof buildAuraIntervals>[1],
+): IAuraInterval[] {
+  const w = withoutReflectedOffensiveRows(unit);
+  return w === unit
+    ? buildAuraIntervals(unit, combat)
+    : buildAuraIntervals(w, combat, undefined, unit.auraEvents);
+}
+
 /** Two presses of a multi-charge spell closer than this are one press logged
  *  twice, not two charges (extractMajorCooldowns' 2 s dedupe; W1e). */
 const MULTI_CHARGE_MIN_GAP_S = 0.05;
@@ -9523,7 +9715,15 @@ interface IOffensiveAuraRow {
 }
 const OFFENSIVE_AURA_ROWS = new WeakMap<
   object,
-  { unitId: string; spec: unknown; n: number; rows: IOffensiveAuraRow[] }
+  {
+    unitId: string;
+    spec: unknown;
+    n: number;
+    /** the REFLECT rows the reader reads (T301) */
+    misses: unknown;
+    m: number;
+    rows: IOffensiveAuraRow[];
+  }
 >();
 function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
   const seen = OFFENSIVE_AURA_ROWS.get(unit.auraEvents);
@@ -9531,13 +9731,18 @@ function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
     seen &&
     seen.unitId === unit.id &&
     seen.spec === unit.spec &&
-    seen.n === unit.auraEvents.length
+    seen.n === unit.auraEvents.length &&
+    seen.misses === unit.missesOut &&
+    seen.m === (unit.missesOut?.length ?? 0)
   )
     return seen.rows;
   // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
   const notTheEnd = supersededAuraBreaks(unit.auraEvents);
+  // a reflected copy on its own caster is no span of theirs (T301)
+  const reflected = reflectedOffensiveAuraRows(unit);
   const rows: IOffensiveAuraRow[] = [];
   for (const aura of unit.auraEvents) {
+    if (reflected.has(aura)) continue;
     const spellId = aura.spellId;
     // the aura's own id or the cast it is the effect of (fact2 C10:
     // Colossus Smash runs as 208086) — the filter asks about the cooldown
@@ -9554,6 +9759,8 @@ function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
     unitId: unit.id,
     spec: unit.spec,
     n: unit.auraEvents.length,
+    misses: unit.missesOut as unknown,
+    m: unit.missesOut?.length ?? 0,
     rows,
   });
   return rows;

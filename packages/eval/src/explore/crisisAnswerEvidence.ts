@@ -39,7 +39,10 @@ import {
   auraMasteryPressWallStartMs,
 } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
-import { offensiveCdOfAura } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  auraIntervalsWithoutReflected,
+  offensiveCdOfAura,
+} from "@gladlog/analysis/src/utils/cooldowns";
 import { wallTableIdOfAura } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
 import {
@@ -474,10 +477,12 @@ export function buildCrisisAnswerEvidence(
   for (const aid of attackerIds) {
     const au = atT.round.units[aid];
     if (!au) continue;
-    for (const iv of buildAuraIntervals(au, atT.round))
+    // a reflected copy on its own caster is no burst of theirs (T301,
+    // be070452 r3 0:20: "The Hunt active on" the demon hunter)
+    for (const iv of auraIntervalsWithoutReflected(au, atT.round))
       if (enemyTeamNames.has(iv.srcUnitName)) pushOffensive(iv, au.name);
   }
-  for (const iv of buildAuraIntervals(ownerAtT, atT.round)) {
+  for (const iv of auraIntervalsWithoutReflected(ownerAtT, atT.round)) {
     if (attackerNameSet.has(iv.srcUnitName)) pushOffensive(iv, ownerAtT.name);
   }
   const offensiveCasts = (

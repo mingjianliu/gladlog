@@ -34,7 +34,6 @@ import {
   spellEffectData,
 } from "../data/spellEffectData";
 import {
-  buildAuraIntervals,
   dropAuraRebroadcasts,
   type IAuraInterval,
   supersededAuraBreaks,
@@ -53,11 +52,17 @@ import {
   unitTokens,
 } from "./combatMemo";
 import {
+  auraIntervalsWithoutReflected,
   canonicalSpellId,
   HP_SAMPLE_RADIUS_MS,
+  type IReflectedOffensiveRun,
   isEnemyCdWindowSpell,
   isHealerSpec,
+  offensiveCdOfAura,
   pressReadyAgainAtSeconds,
+  REFLECTED_AURA_AFTER_ROW_MS,
+  reflectedOffensiveAuraRows,
+  reflectedOffensiveAuraRuns,
   specToString,
   unitCooldownEntry,
   unitCooldownOf,
@@ -306,13 +311,188 @@ const AURA_INDEX = new WeakMap<
   object,
   Array<{ destId: string; iv: IAuraInterval }>
 >();
+type ICopyCaster = Pick<ICombatUnit, "id"> &
+  Partial<
+    Pick<
+      ICombatUnit,
+      "auraEvents" | "missesOut" | "damageOut" | "healOut" | "spec"
+    >
+  >;
+/**
+ * The copy runs of one press reflected back onto its own caster (T301):
+ * `reflectedOffensiveAuraRuns` opened inside the press's start window
+ * (before the caster's next press of the spell, `untilMs` — two presses
+ * never claim one copy, codex 85-tk-L4-T301-1d #9), of its ids or its
+ * cooldown (another spell's copy is not this press's, codex 1c #2).
+ */
+export function reflectedCopyRunsOfPress(
+  caster: ICopyCaster,
+  castSpellId: string,
+  castMs: number,
+  untilMs = Infinity,
+): readonly IReflectedOffensiveRun[] {
+  if (!caster.auraEvents) return [];
+  const spec = caster.spec as ICombatUnit["spec"];
+  const ids = effectSpanIdsOfCast(castSpellId);
+  const cd = offensiveCdOfAura(castSpellId, spec) ?? castSpellId;
+  return reflectedOffensiveAuraRuns({
+    id: caster.id,
+    auraEvents: caster.auraEvents,
+    missesOut: caster.missesOut ?? [],
+    spec,
+  }).filter(
+    (r) =>
+      r.fromMs >= castMs - 1 &&
+      r.fromMs < untilMs - 1 &&
+      r.fromMs <=
+        castMs + EFFECT_START_AFTER_S * 1000 + REFLECTED_AURA_AFTER_ROW_MS &&
+      (ids.has(r.spellId) || r.cdId === cd || r.cdId === castSpellId),
+  );
+}
+
+/**
+ * The rows a press's copy reflected back onto its own caster logged (T301):
+ * what the copy did is the copy's, no landing of the press. Over the copy
+ * runs of the press (`reflectedCopyRunsOfPress`):
+ *  (a) the runs' aura rows, exactly (a fresh application after a run is its
+ *      own, codex 1c #3);
+ *  (b) the caster's damage / heal / absorbed rows ON HIMSELF while a run
+ *      lasts (to REFLECTED_AURA_AFTER_ROW_MS past its end) whose spell —
+ *      either id of an absorbed row: the shield (`spellId`) or the attack
+ *      (`attackSpellId`) — is the copy's, one of the press's ids, or the
+ *      press's name: its ticks, its explosion, a reflected Mindgames'
+ *      shield eating hits on the priest (codex 1e #1, fc0bed09 r5: 41
+ *      absorb rows), a Ray tick an Ice Barrier ate (1d #3, f9db22a8 r4);
+ *  (c) when the press was FULLY reflected — its copy is the cast's own
+ *      spell and no row of the press's own ids landed on another unit — the
+ *      caster's rows of the press's name and no id of it, from
+ *      REFLECTED_AURA_AFTER_ROW_MS before a run to as long after: the
+ *      copy's effects and the caster's own channel state (a reflected
+ *      Mindgames' 375904 reversal heals on its target, the last 8 ms after
+ *      the copy ended, 1e #3, 2202981c r6; Ray of Frost's 269748 channel
+ *      buff on the mage, 1e #2, 2cd6b75d r1).
+ * When a row of the press's ids landed elsewhere the press was not fully
+ * reflected and its rows by name stand (Execution Sentence's 1260251 on
+ * its target: its 387113 hit is the press's, 1e #5, 0cfef4d1 r3; The
+ * Hunt's 370966 impact when only its 370969 DoT came back, 1d #2). Corpus
+ * (605 + 1215, the 30 presses): The Hunt 21 and Execution Sentence 4 keep a
+ * landing row of their own ids; Ray of Frost 4 and Mindgames 2 have only
+ * the copy's. The scan (scan5 t301) strips these rows for its comparison.
+ */
+export function reflectedCopyRowsOfPress(
+  caster: ICopyCaster,
+  castSpellId: string,
+  castMs: number,
+  untilMs = Infinity,
+  /** the combat's units: where the press's aura rows on others are */
+  units?: Readonly<Record<string, ICombatUnit>>,
+): ReadonlySet<object> {
+  const out = new Set<object>();
+  const runs = reflectedCopyRunsOfPress(caster, castSpellId, castMs, untilMs);
+  if (runs.length === 0) return out;
+  const ids = effectSpanIdsOfCast(castSpellId);
+  const name = getEnglishSpellName(castSpellId, "");
+  for (const r of runs) for (const a of r.rows) out.add(a);
+  type IRow = {
+    srcUnitId?: string;
+    destUnitId?: string;
+    spellId?: string;
+    spellName?: string;
+    attackSpellId?: string;
+    attackSpellName?: string;
+    logLine: { timestamp: number; event?: string };
+  };
+  const spells = (d: IRow): Array<[string, string]> => {
+    const out2: Array<[string, string]> = [];
+    if (d.spellId) out2.push([d.spellId, d.spellName ?? ""]);
+    if (d.attackSpellId) out2.push([d.attackSpellId, d.attackSpellName ?? ""]);
+    return out2;
+  };
+  const byName = ([id, nm]: [string, string]) =>
+    name !== "" && getEnglishSpellName(id, nm) === name;
+  const rows = [
+    ...(caster.damageOut ?? []),
+    ...(caster.healOut ?? []),
+    ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
+  ] as IRow[];
+  const toMs = Math.max(...runs.map((r) => r.toMs));
+  // nothing at or after the caster's next press is this press's (codex
+  // 85-tk-L4-T301-1f #3 / #4: the next Ray's landing, a lost REMOVED's open
+  // run reaching a later Mindgames' heal)
+  const inPress = (t: number) =>
+    t >= castMs - EFFECT_START_BEFORE_S * 1000 &&
+    t < untilMs &&
+    t <=
+      Math.min(untilMs, Number.isFinite(toMs) ? toMs : castMs + 10_000) +
+        REFLECTED_AURA_AFTER_ROW_MS;
+  // a row of the press's own ids that landed on another unit
+  const landedElsewhere =
+    rows.some(
+      (d) =>
+        d.srcUnitId === caster.id &&
+        d.destUnitId !== caster.id &&
+        inPress(d.logLine.timestamp) &&
+        spells(d).some(([id]) => ids.has(id)),
+    ) ||
+    Object.values(units ?? {}).some(
+      (u) =>
+        u.id !== caster.id &&
+        (u.auraEvents ?? []).some(
+          (a) =>
+            a.srcUnitId === caster.id &&
+            !!a.spellId &&
+            ids.has(a.spellId) &&
+            a.logLine.event !== LogEvent.SPELL_AURA_REMOVED &&
+            inPress(a.logLine.timestamp),
+        ),
+    );
+  const fully = runs.some((r) => r.spellId === castSpellId) && !landedElsewhere;
+  const nameOnly = (d: IRow) =>
+    spells(d).some(byName) && !spells(d).some(([id]) => ids.has(id));
+  const inRun = (t: number, lead: number) =>
+    runs.some(
+      (r) =>
+        t >= r.fromMs - lead &&
+        t < untilMs &&
+        t <= r.toMs + REFLECTED_AURA_AFTER_ROW_MS,
+    );
+  for (const d of rows) {
+    if (d.srcUnitId !== caster.id) continue;
+    const t = d.logLine.timestamp;
+    const onCaster =
+      d.destUnitId === caster.id &&
+      inRun(t, 0) &&
+      spells(d).some(
+        ([id, nm]) =>
+          runs.some((r) => r.spellId === id) || ids.has(id) || byName([id, nm]),
+      );
+    if (
+      onCaster ||
+      (fully && nameOnly(d) && inRun(t, REFLECTED_AURA_AFTER_ROW_MS))
+    )
+      out.add(d);
+  }
+  // (c) for aura rows: the caster's own state of the press's name (its
+  // channel buff) when it was fully reflected
+  if (fully)
+    for (const a of caster.auraEvents ?? [])
+      if (
+        a.srcUnitId === caster.id &&
+        nameOnly(a as IRow) &&
+        inRun(a.logLine.timestamp, REFLECTED_AURA_AFTER_ROW_MS)
+      )
+        out.add(a);
+  return out;
+}
+
 function auraIndexOf(combat: AtomicArenaCombat) {
   let idx = AURA_INDEX.get(combat);
   if (!idx) {
     idx = [];
     for (const u of Object.values(combat.units ?? {})) {
       if (!isEffectHolderUnit(u)) continue;
-      for (const iv of buildAuraIntervals(u, combat))
+      // a reflected copy on its own caster is no effect of his (T301)
+      for (const iv of auraIntervalsWithoutReflected(u, combat))
         idx.push({ destId: u.id, iv });
     }
     AURA_INDEX.set(combat, idx);
@@ -447,7 +627,12 @@ export function pressRefusalMissRow(
     Partial<
       Pick<
         ICombatUnit,
-        "missesOut" | "damageOut" | "healOut" | "spellCastEvents"
+        | "missesOut"
+        | "damageOut"
+        | "healOut"
+        | "spellCastEvents"
+        | "auraEvents"
+        | "spec"
       >
     >,
   castSpellId: string,
@@ -513,6 +698,19 @@ export function pressRefusalMissRow(
       m.logLine.timestamp <= startToMs,
   );
   if (!refusal) return undefined;
+  // a press reflected back (T301): its copy's rows are no landing of it
+  // (`reflectedCopyRowsOfPress`), whatever the refusing row's type (an
+  // IMMUNE on a component logged before the REFLECT, codex
+  // 85-tk-L4-T301-1d #5); the caster may come without its aura rows — the
+  // combat's unit carries them (codex 1c #7)
+  const copyRows = reflectedCopyRowsOfPress(
+    caster.auraEvents ? caster : (combat.units?.[caster.id] ?? caster),
+    castSpellId,
+    castMs,
+    nextOwnMs,
+    combat.units,
+  );
+  const intended = (r: object) => !copyRows.has(r);
   // a hit a shield ate in full is logged as an ABSORB miss: it landed
   if (
     [
@@ -521,7 +719,10 @@ export function pressRefusalMissRow(
       ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
     ].some(
       (d) =>
-        mine(d) && d.logLine.timestamp >= castMs && d.logLine.timestamp <= toMs,
+        mine(d) &&
+        intended(d) &&
+        d.logLine.timestamp >= castMs &&
+        d.logLine.timestamp <= toMs,
     )
   )
     return undefined;
@@ -530,6 +731,7 @@ export function pressRefusalMissRow(
       const ev = a.logLine.event;
       if (
         mine(a) &&
+        intended(a) &&
         (ev === LogEvent.SPELL_AURA_APPLIED ||
           ev === LogEvent.SPELL_AURA_REFRESH ||
           ev === LogEvent.SPELL_AURA_APPLIED_DOSE) &&
@@ -687,7 +889,8 @@ function nonPlayerAuraIndexOf(combat: AtomicArenaCombat) {
     idx = [];
     for (const u of Object.values(combat.units ?? {})) {
       if (isEffectHolderUnit(u) || !u.auraEvents?.length) continue;
-      for (const iv of buildAuraIntervals(u, combat))
+      // the same reflected-copy rule as `auraIndexOf` (T301)
+      for (const iv of auraIntervalsWithoutReflected(u, combat))
         idx.push({ destId: u.id, reaction: u.reaction, iv });
     }
     OTHER_AURA_INDEX.set(combat, idx);
@@ -850,9 +1053,12 @@ function observedEffectEndOn(
       (onlyDestId === undefined || destId === onlyDestId),
   );
   const castMs = combat.startTime + castS * 1000;
-  const auraRowsOf = (destId: string, orNoSource = false) =>
-    (combat.units?.[destId]?.auraEvents ?? []).filter(
+  const auraRowsOf = (destId: string, orNoSource = false) => {
+    const dest = combat.units?.[destId];
+    const reflected = dest ? reflectedOffensiveAuraRows(dest) : undefined;
+    return (dest?.auraEvents ?? []).filter(
       (a) =>
+        !reflected?.has(a) &&
         !!a.spellId &&
         ids.has(a.spellId) &&
         (a.srcUnitId === caster.id ||
@@ -862,6 +1068,7 @@ function observedEffectEndOn(
             (!a.srcUnitId || a.srcUnitId === "0000000000000000"))) &&
         a.destUnitId === destId,
     );
+  };
   const refreshedAtCast = (destId: string): boolean =>
     auraRowsOf(destId).some(
       (a) =>
@@ -1704,7 +1911,8 @@ export function casterAuraOutlives(
     for (const u of Object.values(combat.units ?? {})) {
       if (!u.auraEvents?.length) continue;
       const holder = isEffectHolderUnit(u);
-      for (const iv of buildAuraIntervals(u, combat)) all.push({ iv, holder });
+      for (const iv of auraIntervalsWithoutReflected(u, combat))
+        all.push({ iv, holder });
     }
     ALL_AURA_INDEX.set(combat, all);
   }
@@ -1889,17 +2097,20 @@ function pressEffectEndSeconds(
   | { endSeconds: number; officialEndSeconds?: number; cutAtSeconds?: number }
   | undefined {
   // an aura's rows sit on the unit wearing it, not on its caster
-  const own = allUnits.flatMap((u) =>
-    dropAuraRebroadcasts(
+  const own = allUnits.flatMap((u) => {
+    // a reflected copy on its own caster is not the press's effect (T301)
+    const reflected = reflectedOffensiveAuraRows(u);
+    return dropAuraRebroadcasts(
       (u.auraEvents ?? []).filter(
         (a) =>
+          !reflected.has(a) &&
           a.srcUnitId === unit.id &&
           a.spellId !== undefined &&
           a.logLine.timestamp >= pressMs - PRESS_EFFECT_AURA_LEAD_MS &&
           getEnglishSpellName(a.spellId, a.spellName ?? "") === spellName,
       ),
-    ),
-  );
+    );
+  });
   let endMs: number | undefined;
   let cutOfficialMs: number | undefined;
   let cutOnCaster = false;
@@ -2350,9 +2561,28 @@ function reconstructEnemyCDTimelineUncached(
         // Ray of Frost MISS into a fresh Phase Shift, no aura, no tick) never
         // ran at all.
         if (CHANNELED_SPELL_IDS.has(cd.spellId)) {
+          // a channel reflected back (T301): its copy on the caster runs as
+          // long as the channel did — its end is the channel's (codex
+          // 85-tk-L4-T301-1d #1, 2cd6b75d r1: Ray of Frost 274.654, its
+          // channel buff and the copy both off at 275.783; without the copy
+          // the window ran the official 4 s)
+          const copyEndMs = Math.max(
+            -Infinity,
+            ...reflectedCopyRunsOfPress(
+              enemy,
+              cd.spellId,
+              matchStartMs + cd.castTimeSeconds * 1000,
+              matchStartMs + (next?.castTimeSeconds ?? Infinity) * 1000,
+            )
+              .map((r) => r.toMs)
+              .filter(Number.isFinite),
+          );
           const untilS = Math.min(
             cd.buffEndSeconds,
             next?.castTimeSeconds ?? Infinity,
+            Number.isFinite(copyEndMs)
+              ? (copyEndMs - matchStartMs) / 1000
+              : Infinity,
           );
           const channelRefused = channelRefusedAtCast(
             enemy,
@@ -2365,19 +2595,22 @@ function reconstructEnemyCDTimelineUncached(
           // not `refusedAtPress`: that flag is `pressEffectRefusedAtCast`'s
           // alone (above) — this reading counts an ABSORB miss as a refusal,
           // and a fully absorbed tick landed (codex T29-1c #1)
-          cd.buffEndSeconds = channelRefused
-            ? cd.castTimeSeconds
-            : Math.max(
-                cd.castTimeSeconds,
-                channelEndSeconds(
-                  enemy,
-                  cd.spellId,
+          // (a channel refused at its press whose copy came back keeps the
+          // copy's end: it ran that long — codex 85-tk-L4-T301-1e #6)
+          cd.buffEndSeconds =
+            channelRefused && !Number.isFinite(copyEndMs)
+              ? cd.castTimeSeconds
+              : Math.max(
                   cd.castTimeSeconds,
-                  untilS,
-                  matchStartMs,
-                  cd.spellName,
-                ),
-              );
+                  channelEndSeconds(
+                    enemy,
+                    cd.spellId,
+                    cd.castTimeSeconds,
+                    untilS,
+                    matchStartMs,
+                    cd.spellName,
+                  ),
+                );
         }
         // T29: a press the game refused (`pressRefusalMissType`: a miss on its
         // own target, nothing landed) never ran. The end every reading above
