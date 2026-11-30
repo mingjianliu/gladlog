@@ -23,9 +23,11 @@ import {
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
+import { SPEC_NAMES_ZH } from "../data/specNames";
 import { resolveOwner } from "./analysisInput";
-import { dispelPriorityLabel, drChip } from "./enumLabels";
+import { burstDangerLabel, dispelPriorityLabel, drChip } from "./enumLabels";
 import { toLegacySafe } from "./legacySource";
+import { spellNoPressText } from "./phraseText";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
 import { shortUnitName } from "./teamSide";
 import type { ReportSource } from "./types";
@@ -203,7 +205,7 @@ function deriveKeyMomentsUncached(
         kind: "burst-band",
         side: "enemy",
         title: translate(lang, "report.keyMoment.enemyBurst"),
-        detail: w.activeCDs.map((c) => c.spellName).join(" + "),
+        detail: enemyBurstDetail(w.activeCDs, lang),
         unitNames: [...new Set(w.activeCDs.map((c) => c.playerName))],
         jumpT: w.fromSeconds,
       });
@@ -371,11 +373,7 @@ function deriveKeyMomentsUncached(
           title: translate(lang, "report.keyMoment.healGap", {
             s: g.durationSeconds.toFixed(1),
           }),
-          detail: translate(lang, "report.keyMoment.healGapDetail", {
-            spec: g.mostDamagedSpec,
-            name: shortUnitName(g.mostDamagedName),
-            k: Math.round(g.mostDamagedAmount / 1000),
-          }),
+          detail: healGapDetail(g, lang),
           unitNames: [owner.name],
           jumpT: g.fromSeconds,
         });
@@ -443,7 +441,7 @@ function deriveKeyMomentsUncached(
                 enemy: shortUnitName(e.nearestEnemyName ?? ""),
                 danger: e.dangerLabel
                   ? translate(lang, "report.keyMoment.danger", {
-                      label: e.dangerLabel,
+                      label: burstDangerLabel(lang, e.dangerLabel),
                     })
                   : "",
                 // the true trough, as the prompt prints it (codex R6C-01 #4)
@@ -505,6 +503,46 @@ export function uniqueMomentIds(ms: KeyMoment[]): KeyMoment[] {
 
 /** deriveKeyMomentsUncached, kept per source object and owner across mounts (see
  * sourceMemo.ts). */
+/** An enemy burst band's detail: its cooldowns joined by ` + `, an
+ * aura-only occurrence's `(no press)` worded (T390; en keeps the analysis
+ * string byte for byte). */
+export function enemyBurstDetail(
+  cds: ReadonlyArray<{ spellName: string }>,
+  lang: Language,
+): string {
+  return cds
+    .map((c) =>
+      spellNoPressText(c.spellName, (key, params) =>
+        translate(lang, key, params),
+      ),
+    )
+    .join(" + ");
+}
+
+/** A heal gap's detail: the most damaged unit's spec (zh through
+ * SPEC_NAMES_ZH, T390; none when the log named none), name and damage
+ * taken. */
+export function healGapDetail(
+  g: {
+    mostDamagedSpec: string;
+    mostDamagedName: string;
+    mostDamagedAmount: number;
+  },
+  lang: Language,
+): string {
+  const name = shortUnitName(g.mostDamagedName);
+  const k = Math.round(g.mostDamagedAmount / 1000);
+  // a spec the log never named (`Unknown`, ``) is left out in both
+  // languages (user ruling 2026-11-30, codex T390-1 #1)
+  if (!Object.hasOwn(SPEC_NAMES_ZH, g.mostDamagedSpec))
+    return translate(lang, "report.keyMoment.healGapDetailNoSpec", { name, k });
+  return translate(lang, "report.keyMoment.healGapDetail", {
+    spec: lang === "zh" ? SPEC_NAMES_ZH[g.mostDamagedSpec]! : g.mostDamagedSpec,
+    name,
+    k,
+  });
+}
+
 export function deriveKeyMoments(
   source: ReportSource,
   ownerId?: string,

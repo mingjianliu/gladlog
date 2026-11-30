@@ -9,6 +9,7 @@ import { classColor, classGlyph, specIconName } from "../data/gameConstants";
 import { castBarAt, deriveCastBars } from "../derive/castBars";
 import { deriveCasts } from "../derive/casts";
 import { dampeningAt, deriveDampeningSeries } from "../derive/dampeningSeries";
+import { spellNoPressText } from "../derive/phraseText";
 import {
   deathPosition,
   deriveReplay,
@@ -707,7 +708,8 @@ export function ReplayView({
                               <title>
                                 {tt("report.replay.bursting", {
                                   name: tr.name,
-                                  spell: span.spellName,
+                                  // aura-only: `(no press)` worded (T390)
+                                  spell: spellNoPressText(span.spellName, tt),
                                 })}
                               </title>
                             </circle>

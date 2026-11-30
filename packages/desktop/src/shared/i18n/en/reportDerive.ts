@@ -206,12 +206,17 @@ export const enReportDerive = {
   "report.dispel.priority.high": "High",
   "report.keyMoment.healGap": "Healing gap {s}s",
   "report.keyMoment.healGapDetail": "{spec} ({name}) took {k}k",
+  "report.keyMoment.healGapDetailNoSpec": "{name} took {k}k",
   "report.keyMoment.stayedIn": "Stayed in through a burst",
   "report.keyMoment.missedPush": "Missed push",
   "report.keyMoment.outOfRange": "Out of CD range",
   "report.keyMoment.stayedInDetail":
     "{from}→{to}yd next to {enemy}{danger}{hp}",
   "report.keyMoment.danger": " · {label} burst",
+  "report.keyMoment.dangerLevel.critical": "Critical",
+  "report.keyMoment.dangerLevel.high": "High",
+  "report.keyMoment.dangerLevel.moderate": "Moderate",
+  "report.keyMoment.dangerLevel.low": "Low",
   "report.keyMoment.missedPushDetail": ">{yd}yd, disconnected",
   "report.keyMoment.outOfRangeDetail": "{spell} · beyond {yd}yd",
 

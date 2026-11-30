@@ -3,7 +3,7 @@
 // dictionary writes itself, or a number with its unit (`zhLatinRuns`). Every
 // report derive the UI calls, on the two fixture rounds only — the phrase
 // families those rounds lack are held by the card cases below, and the corpus
-// form is scripts/zhLatinScan.ts (manual; see "known open" at the end).
+// form is scripts/zhLatinScan.ts (manual).
 import { ensureAnalysisData } from "@gladlog/analysis";
 import type { FactParts } from "@gladlog/analysis/src/analysis/phraseParts";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -11,16 +11,23 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { deriveCcBreakDash } from "../src/renderer/src/report/derive/ccBreakDash";
 import { deriveDeathRecaps } from "../src/renderer/src/report/derive/deathRecap";
 import { deriveDispelDash } from "../src/renderer/src/report/derive/dispelDash";
+import { burstDangerLabel } from "../src/renderer/src/report/derive/enumLabels";
 import { deriveEventRows } from "../src/renderer/src/report/derive/eventsView";
-import { deriveKeyMoments } from "../src/renderer/src/report/derive/keyMoments";
+import {
+  deriveKeyMoments,
+  enemyBurstDetail,
+  healGapDetail,
+} from "../src/renderer/src/report/derive/keyMoments";
 import {
   candidateDetail,
   deriveMistakes,
 } from "../src/renderer/src/report/derive/mistakes";
+import { spellNoPressText } from "../src/renderer/src/report/derive/phraseText";
 import { derivePressureLanes } from "../src/renderer/src/report/derive/pressureLanes";
 import { deriveStatsTable } from "../src/renderer/src/report/derive/statsTable";
 import type { ReportSource } from "../src/renderer/src/report/derive/types";
 import { deriveVideoMoments } from "../src/renderer/src/report/derive/videoMoments";
+import { type MessageKey, translate } from "../src/shared/i18n";
 import {
   ZH_REPORT_LATIN_TERMS,
   zhLatinRuns,
@@ -348,25 +355,88 @@ describe("names with their own numbers, marks and parentheses", () => {
   });
 });
 
-// Known open (found by the T383 cover scan, outside the T355 inventory, not
-// worded yet — new zh wording needs the user's approval): the fixture rounds
-// above carry neither, so a green fixture gate does not mean the zh report is
-// free of English. The corpus form is scripts/zhLatinScan.ts. When one is
-// worded, its case moves to the passing side.
-describe("known open: zh strings the gate flags on the corpus", () => {
-  const names = new Set(["Hunter-R", "Soul Immolation"]);
-  it("key moments: the burst danger level (enemyCDs dangerLabel) in English", () => {
-    expect(
-      zhLatinRuns("4.4→5.5yd 贴 Hunter-R · Critical爆发 · HP 100%→28%", names),
-    ).toEqual(["Critical"]);
+// Found by the T383 cover scan outside the T355 inventory, worded in T390
+// (user ruling 2026-11-30: 危急 / 高危 / 中等 / 低危; `(no press)` → the
+// approved 未见按键; spec names through SPEC_NAMES_ZH). The fixture rounds
+// above carry none of them: these cases hold them; en keeps its bytes.
+describe("T390: key / video moment residue worded", () => {
+  const names = new Set([
+    "Hunter-R",
+    "Testhunt",
+    "Soul Immolation",
+    "Power Infusion",
+  ]);
+  it("the burst danger level", () => {
+    const zh = (label: string) =>
+      `4.4→5.5yd 贴 Hunter-R${translate("zh", "report.keyMoment.danger", { label: burstDangerLabel("zh", label) })} · HP 100%→28%`;
+    expect(zh("Critical")).toBe(
+      "4.4→5.5yd 贴 Hunter-R · 危急爆发 · HP 100%→28%",
+    );
+    for (const level of ["Critical", "High", "Moderate", "Low"]) {
+      expect(zhLatinRuns(zh(level), names), level).toEqual([]);
+      expect(burstDangerLabel("en", level)).toBe(level);
+    }
+    // a label the table does not know prints as it is (and the gate sees it)
+    expect(burstDangerLabel("zh", "Extreme")).toBe("Extreme");
+    // own keys only (codex T390-1 #3)
+    expect(burstDangerLabel("en", "constructor")).toBe("constructor");
   });
-  it("video moments: an enemy burst label keeps the `(no press)` suffix", () => {
-    expect(
-      zhLatinRuns(
-        "敌方爆发 · Soul Immolation + Soul Immolation (no press)",
-        names,
-      ),
-    ).toEqual(["Soul Immolation + Soul Immolation (no press"]);
+  it("a heal gap's spec name", () => {
+    const g = {
+      mostDamagedSpec: "Survival Hunter",
+      mostDamagedName: "Testhunt-Illidan-US",
+      mostDamagedAmount: 164_000,
+    };
+    expect(healGapDetail(g, "zh")).toBe("生存猎人(Testhunt)承受 164k");
+    expect(zhLatinRuns(healGapDetail(g, "zh"), names)).toEqual([]);
+    expect(healGapDetail(g, "en")).toBe(
+      translate("en", "report.keyMoment.healGapDetail", {
+        spec: "Survival Hunter",
+        name: "Testhunt",
+        k: 164,
+      }),
+    );
+  });
+  it("a heal gap whose spec the log never named leaves the spec out (user 2026-11-30)", () => {
+    for (const spec of ["Unknown", ""]) {
+      const g = {
+        mostDamagedSpec: spec,
+        mostDamagedName: "Testhunt-Illidan-US",
+        mostDamagedAmount: 164_000,
+      };
+      expect(healGapDetail(g, "zh")).toBe("Testhunt承受 164k");
+      expect(healGapDetail(g, "en")).toBe("Testhunt took 164k");
+    }
+  });
+  it("the replay burst ring's spell (spellNoPressText)", () => {
+    const zh = (key: MessageKey, params: Record<string, string>) =>
+      translate("zh", key, params);
+    const en = (key: MessageKey, params: Record<string, string>) =>
+      translate("en", key, params);
+    expect(spellNoPressText("Soul Immolation (no press)", zh)).toBe(
+      "Soul Immolation(未见按键)",
+    );
+    expect(spellNoPressText("Soul Immolation (no press)", en)).toBe(
+      "Soul Immolation (no press)",
+    );
+    expect(spellNoPressText("Fatebound Coin (Tails)", zh)).toBe(
+      "Fatebound Coin (Tails)",
+    );
+  });
+  it("an enemy burst band's aura-only cooldown", () => {
+    const cds = [
+      { spellName: "Soul Immolation" },
+      { spellName: "Power Infusion" },
+      { spellName: "Soul Immolation (no press)" },
+    ];
+    const zh = `敌方爆发 · ${enemyBurstDetail(cds, "zh")}`;
+    expect(zh).toBe(
+      "敌方爆发 · Soul Immolation + Power Infusion + Soul Immolation(未见按键)",
+    );
+    expect(zhLatinRuns(zh, names)).toEqual([]);
+    expect(enemyBurstDetail(cds, "en")).toBe(
+      "Soul Immolation + Power Infusion + Soul Immolation (no press)",
+    );
   });
 });
 

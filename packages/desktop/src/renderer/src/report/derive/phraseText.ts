@@ -8,7 +8,10 @@
  * has them, like every other name on the cards; a spec is said in the UI
  * language.
  */
-import type { PhrasePart } from "@gladlog/analysis/src/analysis/phraseParts";
+import {
+  type PhrasePart,
+  splitNoPress,
+} from "@gladlog/analysis/src/analysis/phraseParts";
 
 import {
   type Language,
@@ -33,6 +36,17 @@ const RESPONSE_KEYS = new Set([
   "cheatDeath",
   "healCd",
 ]);
+
+/** A spell name as analysis wrote it, an aura-only occurrence's
+ * ` (no press)` worded through report.phrase.noPress (zh `(未见按键)`; en
+ * the same bytes). `t` is the caller's translate (a derive's or `useT`'s). */
+export function spellNoPressText(
+  spellName: string,
+  t: (key: MessageKey, params: Record<string, string>) => string,
+): string {
+  const { spell, noPress } = splitNoPress(spellName);
+  return noPress ? t("report.phrase.noPress", { spell }) : spell;
+}
 
 export function phraseText(part: PhrasePart, lang: Language): string {
   const t = (key: MessageKey, params?: Record<string, string | number>) =>
