@@ -52,11 +52,11 @@ import {
   isDeferralAbsorb,
 } from "./incomingPressure";
 import {
+  cdBackForPressInSecond,
   createKillWindowFactsComputer,
   hasPressOnlyTag,
   type IKillWindowFactsComputer,
   type IKillWindowGateFacts,
-  cdBackForPressInSecond,
   killWindowAcquittal,
   killWindowFactsSuffix,
   PRESS_ONLY_LEGEND,

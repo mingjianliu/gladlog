@@ -35,9 +35,9 @@ import {
   BURST_ANSWERED_TAG,
   ccSpanLookup,
   creditedAnswer,
+  disarmOnlyAnswer,
   formatBurstAnsweredLines,
   parseBurstAnsweredLine,
-  disarmOnlyAnswer,
   teamHealWallCredit,
 } from "./burstAnswered";
 import { buildMatchTimeline } from "./matchTimeline";

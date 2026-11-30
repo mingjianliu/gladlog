@@ -96,9 +96,9 @@ import {
   TREMOR_BREAKABLE_CC_IDS,
 } from "../utils/ccTrinketAnalysis";
 import {
-  SPIRIT_OF_REDEMPTION_AURA_IDS,
   ESSENCE_BURST_AURA_IDS,
   REVERSION_UPGRADE_PROC_AURA_ID,
+  SPIRIT_OF_REDEMPTION_AURA_IDS,
   STASIS_REPLAY_UPGRADED_FROM,
   STASIS_STORABLE_DISPEL_IDS,
   STASIS_STORABLE_HEAL_IDS,
@@ -137,6 +137,7 @@ import {
   USABLE_WHILE_FEARED_GAP_IDS,
 } from "../utils/cooldowns";
 import { UNUSED_SELF_COVERAGE_UNMODELLED } from "../utils/counterfactual";
+import { CONTROL_TARGET_CREATURE_TYPES } from "../utils/creatureType";
 import { AUTO_ATTACK_REPLACEMENT_IDS } from "../utils/damagePress";
 import {
   EXTERNAL_DEFENSIVE_SPELLS,
@@ -182,7 +183,6 @@ import {
 } from "../utils/enemyDefensives";
 import { TALENT_REDUCTION_FACT_LINE_IDS } from "../utils/enemyDefensives";
 import { NON_PLAYER_INTERRUPT_IDS } from "../utils/enemyInterrupts";
-import { KW_HOLD_ENDS_AT_REMOVED_IDS } from "../utils/offensiveWindows";
 import { EXTERNAL_DAMAGE_SHIELD_IDS } from "../utils/externalDamage";
 import { GAP_CLOSER_SPELL_IDS } from "../utils/gapClosers";
 import { HEAL_ABSORB_SELF_SAVE_IDS } from "../utils/healAbsorbSave";
@@ -194,7 +194,6 @@ import {
   HEALER_AVOIDANCE_SPELLS,
   INVISIBLE_NOT_UNTARGETABLE_AURA_IDS,
 } from "../utils/healerExposureAnalysis";
-import { CONTROL_TARGET_CREATURE_TYPES } from "../utils/creatureType";
 import {
   CAST_BORNE_AURA_IDS,
   HERALD_PROC_BUNDLE_IDS,
@@ -230,6 +229,7 @@ import {
   OFFENSIVE_FORM_FACT_AURAS,
   PRESS_OWNED_INERT_EFFECT_AURA_IDS,
 } from "../utils/offensiveAuraOccurrences";
+import { KW_HOLD_ENDS_AT_REMOVED_IDS } from "../utils/offensiveWindows";
 import {
   PRESS_LINE_WHITELIST_IDS,
   TIME_STOP_AURA_IDS,
