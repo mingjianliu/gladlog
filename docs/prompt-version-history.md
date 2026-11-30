@@ -9379,3 +9379,9 @@ id: Divine Protection 6 -> 11 | 6 -> 9, BW-E1's one rise per corpus, from newly
 checked rows), T298 (spellRangeGroundTruth measures an ally buff to the ally it
 landed on), T299 (saveCdImpactScan prices an Aura Mastery press's wall as the
 product does).
+
+v689 (pipeline WSL bundle B: T301 T279 T310 T320 T340 T341 T302 T326 T373 T325
+T372 T290 T344 T345 T265 T313 T306 T280 T305 T311 T356 T312 T331, on dev
+c4cee5c06).
+Provisional: the bundle's own full check (605 | 1215) is running; this entry
+gets its numbers and the per-ticket attributions before push.

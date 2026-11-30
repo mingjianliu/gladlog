@@ -2093,5 +2093,18 @@
  *  pressed buff's end; one Felblade press is one press; a Mistweaver's
  *  Fortifying Brew holds damage back like Stagger. See
  *  docs/prompt-version-history.md.
+
+ * v689 (2026-11-30; pipeline WSL bundle B: T301 T279 T310 T320 T340 T341
+ *  T302 T326 T373 T325 T372 T290 T344 T345 T265 T313 T306 T280 T305 T311
+ *  T356 T312 T331): a reflected offensive debuff is its caster's cooldown, not
+ *  the reflector's; a Command Demon press is no pet Spell Lock; Purgatory and
+ *  Kill or Be Killed print as enemy cheat-death procs; offensive-aura lives
+ *  come from the one interval builder; a later refusal is no cast bar's end;
+ *  a Vanish after the attempt ended forced no immunity; a pet's baited kick
+ *  is its owner's; DoTs, Melt Armor and Dawnlight carry their extensions,
+ *  and a DoT re-pressed as REMOVED + APPLIED re-anchors like a refresh; no
+ *  position is interpolated across a long gap; [HEALER EXPOSURE] lists only
+ *  a control that could land on a targetable healer, at its cast's reach.
+ *  See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 688;
+export const PROMPT_VERSION = 689;
