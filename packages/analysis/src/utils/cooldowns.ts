@@ -91,7 +91,6 @@ import {
   STACKED_RATE_CARRIERS,
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
-  timeSpiralHeldWindows,
   upToCooldownPctFor,
 } from "../data/talentScriptedCooldowns";
 import {
@@ -7904,19 +7903,21 @@ function buildCooldownEntry(
   const sharedEvents = unit.spellCastEvents.filter((e) =>
     spendsSharedChargeOf(e, spell.spellId, unit.spec),
   );
+  // — nor does its echo row (`timeSpiralEchoMs`, codex -1b #5)
   const poolMateFreeMs = new Set<number>();
-  for (const id of new Set(sharedEvents.map((e) => e.spellId ?? "")))
-    for (const ms of timeSpiralFreePressMs(
-      unit,
-      id,
-      unit.spellCastEvents
-        .filter(
-          (e) =>
-            e.spellId === id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
-        )
-        .map((e) => e.logLine.timestamp),
-    ))
+  for (const id of new Set(sharedEvents.map((e) => e.spellId ?? ""))) {
+    const rows = unit.spellCastEvents
+      .filter(
+        (e) =>
+          e.spellId === id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+      )
+      .map((e) => e.logLine.timestamp);
+    for (const ms of [
+      ...timeSpiralFreePressMs(unit, id, rows),
+      ...timeSpiralEchoMs(unit, id, rows),
+    ])
       poolMateFreeMs.add(ms);
+  }
   const sharedCasts: ICooldownCast[] = sharedEvents
     .filter((e) => !poolMateFreeMs.has(e.logLine.timestamp))
     .map((e) => ({
@@ -8105,32 +8106,6 @@ function buildCooldownEntry(
   for (const c of capFunded) {
     spiralFree.add(c);
     c.bonusChargeSpent = true;
-  }
-  // A proc that lets the spell be pressed whatever its cooldown while it is
-  // up (`readyWhileUp`: the Mistweaver set's 1296687 — pipeline T360, codex
-  // -1 #2, 1f7baf49 r1: applied 12.717 s, consumed by the 17.342 s kick,
-  // read 8.6 s from ready at 16 s): the charge in hand after each press, to
-  // the next press or the aura's end — the same span a buff's bonus charge
-  // carries (`bonusChargeHeld`, T292)
-  const heldWindows = timeSpiralHeldWindows(unit, spell.spellId);
-  if (heldWindows.length && baselineCharges <= 1) {
-    const lock = [...casts, ...sharedCasts].sort(
-      (a, b) => a.timeSeconds - b.timeSeconds,
-    );
-    for (let i = 0; i < lock.length; i++) {
-      const c = lock[i]!;
-      if (c.bonusChargeHeld) continue;
-      const next = lock[i + 1]?.timeSeconds ?? matchDurationSeconds;
-      for (const [fromMs, toMs] of heldWindows) {
-        const from = Math.max(c.timeSeconds, (fromMs - matchStartMs) / 1000);
-        const to = Math.min(next, (toMs - matchStartMs) / 1000);
-        // past the consuming press's own aura row (≤ 74 ms on the 1215)
-        if (to > from + 0.1) {
-          c.bonusChargeHeld = { fromSeconds: from, toSeconds: to };
-          break;
-        }
-      }
-    }
   }
   // A teammate's talent on this cooldown (`ALLY_CAST_COOLDOWN_REDUCTIONS`:
   // Lead the Charge's Divine Steed, pipeline T318) — the same give-back as

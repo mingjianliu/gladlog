@@ -3052,9 +3052,6 @@ export const TIME_SPIRAL_FREE_PRESSES: Readonly<
       /** not a movement ability: the movement audits (scan5 t318 / t194c)
        * skip the row */
       notMovement?: true;
-      /** while the aura is up the spell can be pressed whatever its
-       * cooldown (`timeSpiralHeldWindows`) */
-      readyWhileUp?: true;
     }
   >
 > = {
@@ -3114,15 +3111,18 @@ export const TIME_SPIRAL_FREE_PRESSES: Readonly<
   // 222 with the aura; 704 REMOVED rows: 681 within 0–74 ms after one of
   // those cast rows (678 within 50 ms, median 14 ms), none at 80–1000 ms,
   // 23 with no cast within 1 s (the aura ran out) — hence `pairMs` 100
-  // (codex T360-1 #3: 7ab0339e r6 paired at 52 ms, r2 at 74 ms). While it
-  // is up the kick is pressable (codex T360-1 #2, 1f7baf49 r1: applied
-  // 12.717 s, consumed 17.342 s, read 8.6 s from ready at 16 s).
+  // (codex T360-1 #3: 7ab0339e r6 paired at 52 ms, r2 at 74 ms). Not
+  // modelled: the kick in hand while the aura is up (codex T360-1 #2,
+  // 1f7baf49 r1) — the pool's two entries would need one shared bonus
+  // charge (a per-entry `bonusChargeHeld` on shared casts recursed, codex
+  // -1b #1); no healer-lock selection changed with it (10 + 8 checked),
+  // and 69 presses of the 70-file 1215 Mistweaver set that it explained
+  // (627 → 696 impossible of 3,701) wait for that model.
   "1296687": {
     spellIds: ["107428", "467307"],
     note: "Mistweaver 12.1 4pc — Rising Sun Kick / Rushing Wind Kick",
     pairMs: 100,
     notMovement: true,
-    readyWhileUp: true,
   },
 };
 /**
@@ -3436,38 +3436,6 @@ export function timeSpiralFreePressMs(
       .reduce((best, c) => Math.max(best, c), Number.NEGATIVE_INFINITY);
     if (Number.isFinite(press) && !out.includes(press)) out.push(press);
   }
-  return out;
-}
-
-/** The spans (ms) a `readyWhileUp` aura listing `spellId` was up on `unit`
- * — APPLIED (or REFRESH) to its REMOVED, open to +∞ when the log has none:
- * the spell could be pressed whatever its cooldown then (pipeline T360). */
-export function timeSpiralHeldWindows(
-  unit: Pick<ICombatUnit, "id" | "auraEvents">,
-  spellId: string,
-): Array<[number, number]> {
-  const auras = new Set(
-    Object.entries(TIME_SPIRAL_FREE_PRESSES)
-      .filter(([, r]) => r.readyWhileUp && r.spellIds.includes(spellId))
-      .map(([a]) => a),
-  );
-  if (!auras.size) return [];
-  const out: Array<[number, number]> = [];
-  let open: number | undefined;
-  for (const a of unit.auraEvents ?? []) {
-    if (a.destUnitId !== unit.id || !auras.has(a.spellId ?? "")) continue;
-    const ev = a.logLine.event;
-    if (
-      ev === LogEvent.SPELL_AURA_APPLIED ||
-      ev === LogEvent.SPELL_AURA_REFRESH
-    )
-      open ??= a.logLine.timestamp;
-    else if (ev === LogEvent.SPELL_AURA_REMOVED && open !== undefined) {
-      out.push([open, a.logLine.timestamp]);
-      open = undefined;
-    }
-  }
-  if (open !== undefined) out.push([open, Number.POSITIVE_INFINITY]);
   return out;
 }
 

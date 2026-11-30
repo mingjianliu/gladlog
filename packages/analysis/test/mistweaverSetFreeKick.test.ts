@@ -6,8 +6,8 @@
  * is the cast row the aura's REMOVED follows within the row's `pairMs`, 100 ms
  * (1215: 681 of 704 REMOVED rows 0–74 ms after one, median 14 ms; none at
  * 80–1000 ms). Codex T360-1: a press after the free one is its own (#1),
- * the kick is in hand while the aura is up (#2), 52 / 74 ms pairs (#3), the
- * pool-mate's free press spends no shared charge (#5).
+ * 52 / 74 ms pairs (#3), the pool-mate's free press and its echo spend no
+ * shared charge (#5, -1b #5).
  */
 import {
   type AtomicArenaCombat,
@@ -123,22 +123,6 @@ describe("the Mistweaver 4pc proc's kick is a free press (T360)", () => {
     expect(exact(e, 13)).toBe(false);
   });
 
-  it("#2: the kick is in hand while the proc is up (1f7baf49 r1)", () => {
-    const u = mw(
-      [cast(RSK, 10), cast(RSK, 16)],
-      [
-        aura(LogEvent.SPELL_AURA_APPLIED, 12),
-        aura(LogEvent.SPELL_AURA_REMOVED, 16.014),
-      ],
-    );
-    const e = entryOf(u);
-    expect(exact(e, 11)).toBe(false);
-    expect(exact(e, 14)).toBe(true);
-    expect(exact(e, 15.9)).toBe(true);
-    // and spent again once the proc went
-    expect(exact(e, 17)).toBe(false);
-  });
-
   it("#3: a REMOVED 74 ms after the kick pairs (7ab0339e r2 / r6)", () => {
     const cd = entryOf(mw([cast(RSK, 10)], [])).cooldownSeconds;
     const u = mw(
@@ -161,6 +145,18 @@ describe("the Mistweaver 4pc proc's kick is a free press (T360)", () => {
     );
     const e = entryOf(u, RSK);
     expect((e.sharedCasts ?? []).map((c) => c.timeSeconds)).not.toContain(20);
+  });
+
+  it("-1b #5: nor does the pool-mate free press's echo row", () => {
+    const u = mw(
+      [cast(RWK, 20), cast(RWK, 20.258)],
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, 15),
+        aura(LogEvent.SPELL_AURA_REMOVED, 20.014),
+      ],
+    );
+    const e = entryOf(u, RSK);
+    expect(e.sharedCasts ?? []).toEqual([]);
   });
 
   it("#4: the row is no movement ability", () => {
