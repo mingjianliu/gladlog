@@ -753,7 +753,12 @@ export function buildMatchContext(
         enemies as ICombatUnit[],
         combat,
       ),
-      analyzeKickAudit(owner as ICombatUnit, enemies as ICombatUnit[], combat),
+      analyzeKickAudit(
+        owner as ICombatUnit,
+        enemies as ICombatUnit[],
+        combat,
+        options.rawStreams,
+      ),
       // a player by the name this block uses everywhere; a summon as
       // `<owner>'s <kind>`, the timeline's own [KICK] wording, never by its
       // unit name (localized on a non-English client)

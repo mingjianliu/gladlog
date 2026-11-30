@@ -674,6 +674,7 @@ export function emitHealerCastGapFillerEntries(
         displayName,
         true,
         AOE_CC_LANDING_WINDOW_S[e.spellId] ?? undefined,
+        owner.id,
       );
       if (matchingAoe) {
         effectiveTargetPart = formatAoeTargetPart(matchingAoe, targetPart);

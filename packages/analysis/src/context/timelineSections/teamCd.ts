@@ -138,6 +138,7 @@ export function emitTeamCdEntries(
             cd.spellName,
             false,
             AOE_CC_LANDING_WINDOW_S[cd.spellId] ?? undefined,
+            player.id,
           );
           if (matchingAoe) {
             effectiveTgt = formatAoeTargetPart(matchingAoe, tgt);

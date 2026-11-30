@@ -81,7 +81,10 @@ describe("getTopDamageSourcesInWindow — absorbed parts of hits (round 3 N13, b
       attackSpellId: "78674",
       attackSpellName: "Starsurge",
       srcUnitFlags: flags,
-      logLine: { timestamp: T0 + 5_000, parameters: ["Player-B", "Boomy-Illidan-US"] },
+      logLine: {
+        timestamp: T0 + 5_000,
+        parameters: ["Player-B", "Boomy-Illidan-US"],
+      },
     });
     const unit = {
       id: "Player-V",
@@ -89,12 +92,25 @@ describe("getTopDamageSourcesInWindow — absorbed parts of hits (round 3 N13, b
       damageIn: [dmg],
       absorbsIn: [absorb(108_000, HOSTILE_PLAYER), absorb(50_000, 0x511)],
     } as never;
-    const out = getTopDamageSourcesInWindow(unit, T0 + 10_000, 10_000, 3, new Map(), new Map([["Boomy-Illidan-US", 5]]));
+    const out = getTopDamageSourcesInWindow(
+      unit,
+      T0 + 10_000,
+      10_000,
+      3,
+      new Map(),
+      new Map([["Boomy-Illidan-US", 5]]),
+    );
     expect(out).toEqual(["5 — Starsurge (151k; 108k of it absorbed)"]);
   });
 
   it("fact7 D54: the unit's own Tempered in Battle is moved health, not a source (7e7b1e51 0:28)", () => {
-    const row = (spellId: string, spellName: string, amount: number, src: string, flags: number) => ({
+    const row = (
+      spellId: string,
+      spellName: string,
+      amount: number,
+      src: string,
+      flags: number,
+    ) => ({
       logLine: { timestamp: T0 + 5_000 },
       effectiveAmount: -amount,
       srcUnitId: src,
@@ -112,11 +128,18 @@ describe("getTopDamageSourcesInWindow — absorbed parts of hits (round 3 N13, b
       ],
       absorbsIn: [],
     } as never;
-    const out = getTopDamageSourcesInWindow(unit, T0 + 10_000, 10_000, 3, new Map(), new Map([["Boomy-Illidan-US", 5]]));
+    const out = getTopDamageSourcesInWindow(
+      unit,
+      T0 + 10_000,
+      10_000,
+      3,
+      new Map(),
+      new Map([["Boomy-Illidan-US", 5]]),
+    );
     expect(out).toEqual(["5 — Starsurge (43k)"]);
   });
 
-  it("FT-T02b: what Time Dilation only delayed is not \"absorbed\" — it is the deferred row when it lands", () => {
+  it('FT-T02b: what Time Dilation only delayed is not "absorbed" — it is the deferred row when it lands', () => {
     const hit = {
       logLine: { timestamp: T0 + 5_000 },
       effectiveAmount: -60_000,
@@ -135,7 +158,10 @@ describe("getTopDamageSourcesInWindow — absorbed parts of hits (round 3 N13, b
       attackSpellId: "78674",
       attackSpellName: "Starsurge",
       srcUnitFlags: HOSTILE_PLAYER,
-      logLine: { timestamp: T0 + 5_000, parameters: ["Player-B", "Boomy-Illidan-US"] },
+      logLine: {
+        timestamp: T0 + 5_000,
+        parameters: ["Player-B", "Boomy-Illidan-US"],
+      },
     };
     const tick = {
       logLine: { timestamp: T0 + 7_000 },
@@ -152,8 +178,18 @@ describe("getTopDamageSourcesInWindow — absorbed parts of hits (round 3 N13, b
       damageIn: [hit, tick],
       absorbsIn: [delayed],
     } as never;
-    const out = getTopDamageSourcesInWindow(unit, T0 + 10_000, 10_000, 3, new Map(), new Map([["Boomy-Illidan-US", 5]]));
-    expect(out).toEqual(["5 — Starsurge (60k)", "deferred Time Dilation (own) (20k)"]);
+    const out = getTopDamageSourcesInWindow(
+      unit,
+      T0 + 10_000,
+      10_000,
+      3,
+      new Map(),
+      new Map([["Boomy-Illidan-US", 5]]),
+    );
+    expect(out).toEqual([
+      "5 — Starsurge (60k)",
+      "deferred Time Dilation (own) (20k)",
+    ]);
   });
 });
 
@@ -161,7 +197,13 @@ describe("getTopDamageSourcesInWindow — absorbed parts of hits (round 3 N13, b
 // all carry the same school tag — the list named one source + ability twice
 // (312 of 20,847 lists on the 605-file capture).
 describe("getTopDamageSourcesInWindow — one entry per ability of a source (FT F22)", () => {
-  const dmg = (spellId: string, spellName: string, school: string, amount: number, src = "Player-R") => ({
+  const dmg = (
+    spellId: string,
+    spellName: string,
+    school: string,
+    amount: number,
+    src = "Player-R",
+  ) => ({
     logLine: { timestamp: T0 + 5_000 },
     effectiveAmount: -amount,
     srcUnitId: src,
@@ -177,7 +219,17 @@ describe("getTopDamageSourcesInWindow — one entry per ability of a source (FT 
   ]);
   // the callers' GUID → name map: an absorb row names its attacker by GUID only
   const names = new Map([["Player-R", "Rogue-Illidan-US"]]);
-  const top = (unit: unknown) => getTopDamageSourcesInWindow(unit as never, T0 + 10_000, 10_000, 3, new Map(), ids, undefined, names);
+  const top = (unit: unknown) =>
+    getTopDamageSourcesInWindow(
+      unit as never,
+      T0 + 10_000,
+      10_000,
+      3,
+      new Map(),
+      ids,
+      undefined,
+      names,
+    );
 
   it("1b930c17: Eviscerate 196819 (Physical) + its Shadow half 328082 are one entry, both schools named, largest first", () => {
     const out = top({
@@ -189,16 +241,29 @@ describe("getTopDamageSourcesInWindow — one entry per ability of a source (FT 
         dmg("999001", "Tempest", "0x8", 70_000, "Player-S"),
       ],
     });
-    expect(out).toEqual(["4 — Eviscerate [Physical + Shadow] (154k)", "5 — Tempest [Nature] (70k)"]);
-    expect(TOP_SOURCE_MIXED_SCHOOL_RE.test(`Top sources: ${out.join(", ")}`)).toBe(true);
+    expect(out).toEqual([
+      "4 — Eviscerate [Physical + Shadow] (154k)",
+      "5 — Tempest [Nature] (70k)",
+    ]);
+    expect(
+      TOP_SOURCE_MIXED_SCHOOL_RE.test(`Top sources: ${out.join(", ")}`),
+    ).toBe(true);
     // the same ability from ANOTHER source stays its own entry
     const two = top({
       id: "Player-V",
       reaction: CombatUnitReaction.Friendly,
-      damageIn: [dmg("196819", "Eviscerate", "0x1", 85_000), dmg("196819", "Eviscerate", "0x1", 60_000, "Player-S")],
+      damageIn: [
+        dmg("196819", "Eviscerate", "0x1", 85_000),
+        dmg("196819", "Eviscerate", "0x1", 60_000, "Player-S"),
+      ],
     });
-    expect(two).toEqual(["4 — Eviscerate [Physical] (85k)", "5 — Eviscerate [Physical] (60k)"]);
-    expect(TOP_SOURCE_MIXED_SCHOOL_RE.test(`Top sources: ${two.join(", ")}`)).toBe(false);
+    expect(two).toEqual([
+      "4 — Eviscerate [Physical] (85k)",
+      "5 — Eviscerate [Physical] (60k)",
+    ]);
+    expect(
+      TOP_SOURCE_MIXED_SCHOOL_RE.test(`Top sources: ${two.join(", ")}`),
+    ).toBe(false);
   });
 
   it("f94a7604: The Hunt's impact absorbed whole (no damage row, no school) joins its DoT's entry", () => {
@@ -225,9 +290,15 @@ describe("getTopDamageSourcesInWindow — one entry per ability of a source (FT 
     const out = top({
       id: "Player-V",
       reaction: CombatUnitReaction.Friendly,
-      damageIn: [dmg("196819", "Eviscerate", "0x1", 85_000), dmg("999002", "Eviscerate (Coup de Grace)", "0x1", 75_000)],
+      damageIn: [
+        dmg("196819", "Eviscerate", "0x1", 85_000),
+        dmg("999002", "Eviscerate (Coup de Grace)", "0x1", 75_000),
+      ],
     });
-    expect(out).toEqual(["4 — Eviscerate [Physical] (85k)", "4 — Eviscerate (Coup de Grace) [Physical] (75k)"]);
+    expect(out).toEqual([
+      "4 — Eviscerate [Physical] (85k)",
+      "4 — Eviscerate (Coup de Grace) [Physical] (75k)",
+    ]);
   });
 });
 
@@ -257,7 +328,10 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
       id: "Player-V",
       reaction: CombatUnitReaction.Friendly,
       // one tick under the charm (pet-typed player flags), the last hit
-      damageIn: [rake(4_000, HOSTILE_PLAYER, 3_000), rake(6_000, 0x1112, 5_000)],
+      damageIn: [
+        rake(4_000, HOSTILE_PLAYER, 3_000),
+        rake(6_000, 0x1112, 5_000),
+      ],
       absorbsIn: [absorb(3_000, 31_000), absorb(8_000, 31_000)],
     } as never;
     expect(
@@ -323,9 +397,101 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
         unitById,
       );
     expect(
-      top((id) => (id === "Player-S" ? (priest as never) : (undefined as never))),
+      top((id) =>
+        id === "Player-S" ? (priest as never) : (undefined as never),
+      ),
     ).toEqual(["5 — Starsurge (40k)"]);
     // no holder to read: the split stays out, as before
     expect(top()).toEqual([]);
+  });
+
+  // codex 85-tk-L7-T375-1 #2 (95d4affb lines 59311 / 59313 → 59317 / 59318):
+  // two hits on the holder in one ms, two splits in the same order
+  it("B11:同一毫秒两次命中各配自己的分摊行", () => {
+    const hit = (spellId: string, spellName: string, amount: number) => ({
+      logLine: { timestamp: T + 5_000, event: LogEvent.SPELL_DAMAGE },
+      effectiveAmount: -amount,
+      amount: -amount,
+      srcUnitId: "Player-R",
+      srcUnitName: "Ret-Illidan-US",
+      srcUnitFlags: HOSTILE_PLAYER,
+      spellId,
+      spellName,
+    });
+    const split = (amount: number) => ({
+      logLine: { timestamp: T + 5_000, event: LogEvent.DAMAGE_SPLIT },
+      effectiveAmount: -amount,
+      amount: -amount,
+      srcUnitId: "Player-S",
+      srcUnitName: "Pri-Illidan-US",
+      srcUnitFlags: 0x511,
+      destUnitFlags: 0x512,
+      spellId: "6940",
+      spellName: "Blessing of Sacrifice",
+    });
+    const priest = {
+      id: "Player-S",
+      damageIn: [
+        hit("403695", "Truth's Wake", 1_306),
+        hit("431380", "Dawnlight", 11_235),
+      ],
+    };
+    const paladin = {
+      id: "Player-P",
+      reaction: CombatUnitReaction.Friendly,
+      absorbsIn: [],
+      damageIn: [split(559), split(4_814)],
+    } as never;
+    expect(
+      getTopDamageSourcesInWindow(
+        paladin,
+        T + 10_000,
+        10_000,
+        3,
+        new Map(),
+        new Map([["Ret-Illidan-US", 4]]),
+        undefined,
+        undefined,
+        undefined,
+        (id) => (id === "Player-S" ? (priest as never) : undefined),
+      ),
+    ).toEqual(["4 — Dawnlight (5k)", "4 — Truth's Wake (559)"]);
+  });
+
+  // codex 85-tk-L7-T375-1 #10: a split with no attacker hit found is moved
+  // damage — never formatted as a hit by its (charmed) holder
+  it("B11:找不到攻击者的分摊行不当成持有者的命中", () => {
+    const paladin = {
+      id: "Player-P",
+      reaction: CombatUnitReaction.Friendly,
+      absorbsIn: [],
+      damageIn: [
+        {
+          logLine: { timestamp: T + 5_000, event: LogEvent.DAMAGE_SPLIT },
+          effectiveAmount: -3_000,
+          amount: -3_000,
+          srcUnitId: "Player-S",
+          srcUnitName: "Pri-Illidan-US",
+          srcUnitFlags: 0x1112,
+          destUnitFlags: 0x512,
+          spellId: "6940",
+          spellName: "Blessing of Sacrifice",
+        },
+      ],
+    } as never;
+    expect(
+      getTopDamageSourcesInWindow(
+        paladin,
+        T + 10_000,
+        10_000,
+        3,
+        new Map([["Pri-Illidan-US", 2]]),
+        new Map(),
+        undefined,
+        undefined,
+        undefined,
+        () => ({ id: "Player-S", damageIn: [] }) as never,
+      ),
+    ).toEqual([]);
   });
 });

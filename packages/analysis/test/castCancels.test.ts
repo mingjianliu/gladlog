@@ -196,6 +196,33 @@ describe("ownerCastCancels", () => {
     expect(run(false)).toEqual({ audit: ["juked"], baited: [50.6] });
   });
 
+  // codex 85-tk-L7-T375-1 #3: a Wailing Arrow pressed in the Counter Shot's
+  // ms proves its own silence, not the kick's
+  it("B3:同一毫秒另一个技能的沉默不算这次打断命中", () => {
+    const hunter = makeUnit("e1", {
+      name: "Enemy",
+      reaction: CombatUnitReaction.Hostile,
+      info: {},
+      spellCastEvents: [
+        makeSpellCastEvent("147362", at(50.6), "p1", "Me", "e1", "Enemy"),
+        makeSpellCastEvent("392060", at(50.6), "p1", "Me", "e1", "Enemy"),
+      ],
+    });
+    const rawStreams: RawStreams = {
+      ...streams,
+      castFailed: [
+        ...streams.castFailed,
+        fail("2061", 51.2, "Can't do that while silenced"),
+      ],
+    };
+    const c = { ...combat, units: { p1: owner, e1: hunter } };
+    expect(
+      analyzeKickAudit(hunter, [owner], c, rawStreams)
+        .filter((k) => k.kickSpellId === "147362")
+        .map((k) => k.result),
+    ).toEqual(["juked"]);
+  });
+
   it("does not credit a juked kick that followed a CC'd or line-of-sight-failed cast", () => {
     // Kicks right after the stunned (30.5 s) and LoS-failed (40.9 s) casts:
     // kickAudit calls both "juked", neither follows a cancel.

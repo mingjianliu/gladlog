@@ -496,6 +496,57 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
       "Verdant Embrace",
     ]);
   });
+  // codex 85-tk-L7-T375-1 #7 (49c8d198 r1 1:36): a Verdant Embrace pressed
+  // 1 ms before the aura landed 553 ms into it and took a dose at +587 ms;
+  // a Living Flame that healed before the storing began stored nothing
+  it("B8:窗口前一毫秒按下、窗口里落地的治疗算储存;开始前已落地的不算", () => {
+    const S = 100_000;
+    const auras = [
+      aura(LogEvent.SPELL_AURA_APPLIED, "370537", S),
+      aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", S + 587),
+      aura(LogEvent.SPELL_AURA_REMOVED, "370537", S + 2_000),
+      aura(LogEvent.SPELL_AURA_APPLIED, "370562", S + 2_000),
+      aura(LogEvent.SPELL_AURA_REMOVED, "370562", S + 9_000),
+    ];
+    const v = unit(auras, [
+      cast("360995", "Verdant Embrace", S - 1),
+      cast("370537", "Stasis", S + 1),
+      cast("361195", "Verdant Embrace", S + 553),
+      cast("355936", "Dream Breath", S + 1_990),
+    ]);
+    expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([
+      "Verdant Embrace",
+      "Dream Breath",
+    ]);
+    const lf = (healMs: number) => ({
+      ...unit(
+        [
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", S),
+          aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", S + 100),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", S + 2_000),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370562", S + 2_000),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370562", S + 9_000),
+        ],
+        [
+          cast("361469", "Living Flame", S - 300),
+          cast("370537", "Stasis", S + 1),
+        ],
+      ),
+      healOut: [
+        {
+          logLine: { event: LogEvent.SPELL_HEAL, timestamp: healMs },
+          spellId: "361509",
+          spellName: "Living Flame",
+        },
+      ],
+    });
+    // healed 0.2 s before the storing: already landed
+    expect(extractStasisEvents(lf(S - 200), combat)[0]!.spells).toEqual([]);
+    // healed at the dose: in flight, stored
+    expect(extractStasisEvents(lf(S + 100), combat)[0]!.spells).toEqual([
+      "Living Flame",
+    ]);
+  });
   it("T317 (1e9169e3 r0): a replay costs nothing — the row that spent mana is the press, whichever target it is on", () => {
     const row = (ms: number, destUnitId: string, cost: number): any => ({
       ...cast("1256581", "Merithra's Blessing", ms),

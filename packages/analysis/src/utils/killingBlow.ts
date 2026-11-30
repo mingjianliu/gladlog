@@ -64,7 +64,10 @@ export const SPLIT_TRANSFER_SLACK_MS = 50;
 /** Who a split row's source is: the link holder whose damage was moved. */
 export type UnitById = (
   id: string,
-) => Pick<ICombatUnit, "damageIn"> | undefined;
+) =>
+  | (Pick<ICombatUnit, "damageIn"> &
+      Partial<Pick<ICombatUnit, "id" | "auraEvents">>)
+  | undefined;
 
 /** The attacker blow behind an overkill row: the row itself, or — when it is
  * a split (`isAttackerDamageRow` false) — the attacker's hit on the split's
@@ -79,20 +82,32 @@ export type UnitById = (
 export function attackerBlowFor(
   blow: DamageRow,
   unitById?: UnitById,
+  /** For a reader that pairs EVERY split row of a window (Top sources): the
+   * holder's hits already paired with an earlier split. Given, the split
+   * takes the earliest hit not yet paired (in log order) instead of the
+   * latest — two hits on the holder in one millisecond write their two
+   * splits in the same order (codex 85-tk-L7-T375-1 #2, 95d4affb lines
+   * 59311 / 59313 → 59317 / 59318: Truth's Wake 1,306 → 559, Dawnlight
+   * 11,235 → 4,814). The killing blow, one split, keeps the latest. */
+  paired?: Set<DamageRow>,
 ): DamageRow | undefined {
   if (isAttackerDamageRow(blow)) return blow;
   const holder = blow.srcUnitId ? unitById?.(blow.srcUnitId) : undefined;
   if (!holder) return undefined;
   const at = rowMs(blow);
   let best: DamageRow | undefined;
-  for (const d of holder.damageIn) {
+  for (const d of holder.damageIn ?? []) {
     if (!isAttackerDamageRow(d)) continue;
     const t = rowMs(d);
     if (t > at || at - t > SPLIT_TRANSFER_SLACK_MS) continue;
     // damage amounts are negative on these rows; a zero row dealt nothing
     if (Math.abs(d.amount ?? 0) === 0) continue;
-    if (!best || t >= rowMs(best)) best = d;
+    if (paired) {
+      if (paired.has(d)) continue;
+      if (!best) best = d;
+    } else if (!best || t >= rowMs(best)) best = d;
   }
+  if (best && paired) paired.add(best);
   return best;
 }
 

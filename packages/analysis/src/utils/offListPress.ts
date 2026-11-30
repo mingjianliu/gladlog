@@ -1650,11 +1650,13 @@ export function extractOffListPresses(
       // own reading, `isStasisReplayCast`)
       if (isStasisReplayCast(unit, c.spellId, at, c.logLine.lineIndex))
         continue;
-      // nor is a row echoing a Time Spiral free press (`timeSpiralEchoMs`)
+      // nor is a row echoing a Time Spiral free press (`timeSpiralEchoMs`),
+      // asked under the button the table keys (`canonicalSpellId`: a Heroic
+      // Leap logged as 52174 is the 6544 button — codex 85-tk-L7-T375-1 #11)
       if (
         timeSpiralEchoMs(
           unit,
-          c.spellId,
+          canonicalSpellId(c.spellId),
           rows
             .filter(
               (r) =>

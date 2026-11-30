@@ -973,10 +973,14 @@ export function analyzeKickAudit(
     // rows). GH #225 B3 (pipeline T375, 3c8cd2a3 r0 2:33.46): a Solar Beam
     // that stopped no bar read "juked", a baited kick, while the line below
     // it said the Beam silenced the owner (Flash Heal refused at 2:35)
+    // — that silence's own spell, the kick's (`kickCastSpellId`, which joins
+    // a pet's id to its command; codex 85-tk-L7-T375-1 #3: a Wailing Arrow
+    // pressed in the Counter Shot's ms proved its own silence, not the kick's)
     const silencesUnlogged = (enemy: ICombatUnit) =>
       unloggedSilencesOf(enemy).some(
         (x) =>
           kickerIds.has(x.srcId) &&
+          kickCastSpellId(x.spellId) === kickCastSpellId(kick.spellId ?? "") &&
           (x.castMs === kickMs || x.castMs === petExecMs),
       );
     const silenced = !hasCastStartData

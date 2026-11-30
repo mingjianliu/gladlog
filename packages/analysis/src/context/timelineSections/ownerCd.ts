@@ -323,6 +323,7 @@ export function emitOwnerCdEntries(
           cd.spellName,
           true,
           AOE_CC_LANDING_WINDOW_S[cd.spellId] ?? undefined,
+          owner.id,
         );
         if (matchingAoe) {
           effectiveTargetPart = formatAoeTargetPart(matchingAoe, targetPart);

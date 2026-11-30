@@ -2149,6 +2149,7 @@ export function opposingHitsOnUnit(
         srcUnitId: row.srcUnitId,
         srcUnitFlags: row.srcUnitFlags,
         atMs: row.logLine?.timestamp ?? row.timestamp,
+        line: row.logLine?.lineIndex,
         periodic: row.logLine?.event === LogEvent.SPELL_PERIODIC_DAMAGE,
       }),
     };
@@ -2269,6 +2270,9 @@ export function getTopDamageSourcesInWindow(
    *  absorbed before and after the druid's Mind Control read `(mind-
    *  controlled) — Rake`, the label of the last tick, one under the charm) */
   const keyOfHit = new Map<string, ReturnType<typeof damageEventParts>>();
+  /** the holders' hits already paired with a split of this window */
+  const splitPaired: NonNullable<Parameters<typeof attackerBlowFor>[2]> =
+    new Set();
   const hitKey = (
     srcId: string,
     spellId: string | undefined,
@@ -2287,6 +2291,7 @@ export function getTopDamageSourcesInWindow(
       srcUnitId: row.srcUnitId,
       srcUnitFlags: row.srcUnitFlags,
       atMs: row.logLine.timestamp,
+      line: row.logLine.lineIndex,
       periodic: row.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE,
     });
     const d =
@@ -2298,7 +2303,31 @@ export function getTopDamageSourcesInWindow(
     // DAMAGE_SPLIT rows, 176k of a 0.44M spike, the list named only the
     // absorbed parts). One with no attacker hit found stays out.
     if (!isAttackerDamageRow(d)) {
-      const blow = attackerBlowFor(d, unitById);
+      // every split of the window is paired with its own hit on the holder
+      // (`splitPaired`: two hits in one ms write two splits)
+      const raw = attackerBlowFor(d, unitById, splitPaired);
+      const holder = d.srcUnitId ? unitById?.(d.srcUnitId) : undefined;
+      // the hit is judged as it is on its own victim, the holder — a tick
+      // of an aura applied there under a charm keeps that application's
+      // flags (`attributedSrcFlags`, B12; codex 85-tk-L7-T375-1 #10)
+      const blow =
+        raw && holder?.id && holder.auraEvents
+          ? {
+              ...raw,
+              srcUnitFlags: attributedSrcFlags(
+                { id: holder.id, auraEvents: holder.auraEvents },
+                {
+                  spellId: raw.spellId,
+                  srcUnitId: raw.srcUnitId,
+                  srcUnitFlags: raw.srcUnitFlags,
+                  atMs: raw.logLine?.timestamp ?? raw.timestamp,
+                  line: raw.logLine?.lineIndex,
+                  periodic:
+                    raw.logLine?.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+                },
+              ),
+            }
+          : raw;
       if (
         blow &&
         blow.srcUnitId &&
@@ -2317,8 +2346,12 @@ export function getTopDamageSourcesInWindow(
           summonOwners,
         );
         add(hit.ability, hit.school, dmg);
-        continue;
       }
+      // a split is moved damage: credited to its attacker or to no one —
+      // never formatted as a hit by the holder (codex #10: an unresolved
+      // split from a charmed holder read `Holder (mind-controlled) —
+      // Blessing of Sacrifice`)
+      continue;
     }
     // B20: exclude same-team sources (e.g. Time Dilation from Preservation Evoker buff)
     // — except the unit's OWN deferred damage (Time Dilation's delayed
@@ -2390,6 +2423,7 @@ export function getTopDamageSourcesInWindow(
       srcUnitId: a.attackerId,
       srcUnitFlags: a.srcUnitFlags,
       atMs: a.timestamp,
+      line: a.logLine?.lineIndex,
     });
     if (
       isRedistributionRow(
@@ -2979,10 +3013,20 @@ export function buildKillSequenceBlock(params: {
           params.summonOwners,
           params.unitNames,
           params.rosterSides,
+          // the full units this block holds; `allUnits` entries may carry
+          // only an id and an owner (codex 85-tk-L7-T375-1 #1: a split's
+          // holder read off them had no damageIn)
+          // (a pet holder — Soul Link's Sayaad — is read off `allUnits`
+          // only when it carries its rows)
           (id) =>
-            (params.allUnits as readonly ICombatUnit[] | undefined)?.find(
-              (u) => u.id === id,
-            ),
+            friends.find((u) => u.id === id) ??
+            enemies.find((u) => u.id === id) ??
+            (params.allUnits as readonly Partial<ICombatUnit>[] | undefined)
+              ?.filter(
+                (u): u is ICombatUnit =>
+                  u.id === id && Array.isArray(u.damageIn),
+              )
+              .at(0),
         );
         // Reliability round 3 N13 (7d1f): "Killer" was the largest 5 s source
         // (a 93k Scorch 2 s earlier) while the last half second was DK + pets.

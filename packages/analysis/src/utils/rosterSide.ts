@@ -5,6 +5,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { dropAuraRebroadcasts } from "./auraRebroadcast";
 import { isControlledPlayerFlags } from "./charmedPlayer";
 
 /**
@@ -100,15 +101,25 @@ export interface IAttributedRow {
   srcUnitFlags?: number;
   /** the row's ms */
   atMs: number;
+  /** the row's log line (`logLine.lineIndex`), when known: orders it against
+   * an aura row of its own ms */
+  line?: number;
   /** true for a periodic damage tick; undefined when the row cannot say
    * (an absorb row) — then the aura being up decides alone */
   periodic?: boolean;
 }
 
-type AppRow = { ms: number; flags: number | undefined; removed: boolean };
+type AppRow = {
+  ms: number;
+  line: number | undefined;
+  flags: number | undefined;
+  removed: boolean;
+};
 const charmAppsCache = new WeakMap<object, Map<string, AppRow[]> | null>();
 
-/** The victim's aura rows by `${spellId}|${srcUnitId}`, in log order —
+/** The victim's aura rows by `${spellId}|${srcUnitId}`, in log order, a
+ * REMOVED/APPLIED rebroadcast dropped (`dropAuraRebroadcasts`: one continuous
+ * aura, so it keeps its application's charm — codex 85-tk-L7-T375-1 #9) —
  * null when no application on it came from a charmed source (the common
  * case: then no row changes). */
 function charmApps(
@@ -119,7 +130,7 @@ function charmApps(
   if (hit !== undefined) return hit;
   let any = false;
   const out = new Map<string, AppRow[]>();
-  for (const a of evs) {
+  for (const a of dropAuraRebroadcasts(evs)) {
     if (a.destUnitId !== victim.id || !a.spellId || !a.srcUnitId) continue;
     const ev = a.logLine.event;
     const app =
@@ -130,6 +141,7 @@ function charmApps(
     const list = out.get(k) ?? [];
     list.push({
       ms: a.logLine.timestamp,
+      line: a.logLine.lineIndex,
       flags: a.srcUnitFlags,
       removed: !app,
     });
@@ -164,8 +176,16 @@ export function attributedSrcFlags<F extends number | undefined>(
   if (!apps) return row.srcUnitFlags;
   let last: AppRow | undefined;
   for (const a of apps) {
-    // a removal in the tick's own ms is logged after its last tick
-    if (a.ms > row.atMs || (a.removed && a.ms === row.atMs)) break;
+    // an aura row of the tick's own ms is ordered by log line when both
+    // carry one (codex 85-tk-L7-T375-1 #8); without, a removal there is
+    // logged after its last tick and an application before it
+    const before =
+      a.ms < row.atMs ||
+      (a.ms === row.atMs &&
+        (a.line !== undefined && row.line !== undefined
+          ? a.line < row.line
+          : !a.removed));
+    if (!before) break;
     last = a;
   }
   return last &&

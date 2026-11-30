@@ -158,6 +158,7 @@ export function emitKickEntries(
     | "matchEndMs"
     | "owner"
     | "params"
+    | "rawStreams"
   >,
 ): void {
   const { owner } = ctx;
@@ -416,10 +417,17 @@ export function emitKickEntries(
   // non-healer owner, and for a healer only the bare `[YOU] [CAST]` press
   // (1b930c17 1:36: Wind Shear 0.07 s after the Hunter's Counter Shot had
   // interrupted the Hex).
-  const audit = analyzeKickAudit(owner, enemies ?? [], {
-    startTime: matchStartMs,
-    units: Object.fromEntries(_allUnits.map((u) => [u.id, u])),
-  } as unknown as AtomicArenaCombat);
+  // with the log's refusal rows, as every reader of the audit (an aura-less
+  // silence proven on the recorder — GH #225 B3; codex 85-tk-L7-T375-1 #4)
+  const audit = analyzeKickAudit(
+    owner,
+    enemies ?? [],
+    {
+      startTime: matchStartMs,
+      units: Object.fromEntries(_allUnits.map((u) => [u.id, u])),
+    } as unknown as AtomicArenaCombat,
+    ctx.rawStreams,
+  );
   for (const k of audit) {
     if (k.result !== "juked" && k.result !== "missed") continue;
     const on = k.targetName

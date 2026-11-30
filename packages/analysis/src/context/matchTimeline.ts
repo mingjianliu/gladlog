@@ -1094,6 +1094,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     matchEndMs,
     owner,
     params,
+    rawStreams,
   });
 
   // ── [DMG SPIKE] events ─────────────────────────────────────────────────────

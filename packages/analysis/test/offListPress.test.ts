@@ -97,6 +97,40 @@ describe("[PRESS] — a press logged under its button's alias (GH #225 B6, pipel
   });
 });
 
+// codex 85-tk-L7-T375-1 #11: a Time Spiral echo of a leap logged as 52174
+// is asked under the 6544 button the free-press table keys
+it("[PRESS] B6:52174 的 Time Spiral 回声不是第二次按键", () => {
+  const PID = "player-1";
+  const T0 = 1_000_000;
+  const u = makeUnit(PID, {
+    class: CombatUnitClass.Warrior,
+    spec: CombatUnitSpec.Warrior_Arms,
+    info: { talents: [], pvpTalents: [] },
+    spellCastEvents: [
+      makeSpellCastEvent("52174", T0 + 10_000, ""),
+      makeSpellCastEvent("52174", T0 + 40_000, ""),
+      makeSpellCastEvent("52174", T0 + 40_258, ""),
+    ],
+    auraEvents: [
+      {
+        logLine: { event: LogEvent.SPELL_AURA_REMOVED, timestamp: T0 + 40_005 },
+        timestamp: T0 + 40_005,
+        spellId: "375258",
+        spellName: "Time Spiral",
+        destUnitId: PID,
+      },
+    ],
+  } as any);
+  const combat = {
+    startTime: T0,
+    endTime: T0 + 120_000,
+    units: { [PID]: u },
+  } as unknown as AtomicArenaCombat;
+  expect(
+    extractOffListPresses([u], combat, T0 + 120_000).map((p) => p.timeSeconds),
+  ).toEqual([10, 40]);
+});
+
 describe("[PRESS] — does a line already state the press", () => {
   it("reads the caster from (by N), N's, [YOU], or the first unit", () => {
     expect(

@@ -6797,9 +6797,18 @@ function analyzePlayerCCAndTrinketUncached(
           // Totem summoned at 2:57.627, the round over at 2:58.663, its
           // landing window opening 2:59.13, read `did not land; Angel's
           // Feather (own) active`)
-          if (!missRow) {
-            const goesOffMs = delayedControlGoesOffMs(enemy, cast);
-            if (goesOffMs !== undefined && goesOffMs > roundEnd) continue;
+          // The instant read is the one the control would have hit at: its
+          // miss row, else a delayed control's go-off, else its cast — so a
+          // miss logged after the round's end, or a summon's own pulse cast
+          // there, is no avoidance either (codex 85-tk-L7-T375-1 #5: a
+          // Capacitor Totem's pulse missed at 62.008 s under Bladestorm, the
+          // round over at 61.000 s)
+          {
+            const wouldHitMs =
+              missRow?.timestamp ??
+              delayedControlGoesOffMs(enemy, cast) ??
+              cast.logLine.timestamp;
+            if (wouldHitMs > roundEnd) continue;
           }
           // fact2 (2026-10-20): an untargeted / ground control that went
           // off on ANOTHER unit and logged no miss on this player caught

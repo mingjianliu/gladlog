@@ -60,6 +60,7 @@
  *    roster same-side verdict (`isSameSideSource`) changes with it, else
  *    `label only`; the detail carries the rows and their damage.
  */
+import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { ownerCastCancels } from "@gladlog/analysis/src/utils/castCancels";
 import { STASIS_STORABLE_HEAL_IDS } from "@gladlog/analysis/src/utils/combatStates";
 import {
@@ -173,13 +174,15 @@ const MISSILE_MS = 700;
 function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
   const o = ctx.owner;
   if (!o) return;
-  const rows = ((o.auraEvents ?? []) as ICombatUnit["auraEvents"])
-    .filter(
+  // a REMOVED/APPLIED rebroadcast is one continuous aura (the product's
+  // `dropAuraRebroadcasts`; codex 85-tk-L7-T375-1 #12)
+  const rows = dropAuraRebroadcasts(
+    ((o.auraEvents ?? []) as ICombatUnit["auraEvents"]).filter(
       (a) =>
         (a.spellId === "370537" || a.spellId === "370562") &&
         a.destUnitId === o.id,
-    )
-    .sort((a, b) => tsOf(a) - tsOf(b));
+    ),
+  ).sort((a, b) => tsOf(a) - tsOf(b));
   if (!rows.some((a) => a.spellId === "370537")) return;
   const lines: Array<{ t: number; names: string[]; line: string }> = [];
   for (const l of ctx.lines) {
@@ -330,9 +333,12 @@ function baitedKickSilenced(ctx: IRoundCtx): void {
   });
   for (const b of ledger.baitedKicks) {
     ctx.bump("baitedKickSilenced");
+    // that kick's own silence: same kicker, same spell (codex
+    // 85-tk-L7-T375-1 #12: a Wailing Arrow 1 ms after a baited Counter Shot)
     const s = silences.find(
       (x) =>
         x.srcName === b.kickerName &&
+        x.spellName === b.kickSpellName &&
         Math.abs((x.castMs - combat.startTime) / 1000 - b.atSeconds) <= SAME_S,
     );
     if (s)
@@ -363,6 +369,11 @@ function ccCastCaster(ctx: IRoundCtx): void {
         by: m[5]!,
       });
   }
+  // each landing answers one [CC CAST] row: of the landings in reach, the
+  // one naming the row's caster when there is one (codex 85-tk-L7-T375-1
+  // #12: two Psychic Screams on one target in one second both took the
+  // first landing)
+  const used = new Set<(typeof landings)[number]>();
   for (const l of ctx.lines) {
     const m = CC_CAST.exec(l);
     if (!m) continue;
@@ -370,11 +381,17 @@ function ccCastCaster(ctx: IRoundCtx): void {
     const spell = m[3]!;
     const by = m[4]!;
     const first = m[5]!.split(", ")[0]!;
-    const landing = landings.find(
+    const inReach = landings.filter(
       (x) =>
-        x.target === first && x.spell === spell && x.t >= t && x.t <= t + 1,
+        !used.has(x) &&
+        x.target === first &&
+        x.spell === spell &&
+        x.t >= t &&
+        x.t <= t + 1,
     );
+    const landing = inReach.find((x) => x.by === by) ?? inReach[0];
     if (!landing) continue;
+    used.add(landing);
     ctx.bump("ccCastCasterLabel");
     if (landing.by !== by)
       ctx.violate(

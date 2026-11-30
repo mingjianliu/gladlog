@@ -1271,10 +1271,7 @@ export function extractStasisEvents(
   // second half has no dose and no event, and its ready aura reads as a
   // Stasis stored before the round.
   const auras = dropAuraRebroadcasts(unit.auraEvents);
-  const mergedEvents = [
-    ...auras,
-    ...unit.spellCastEvents,
-  ]
+  const mergedEvents = [...auras, ...unit.spellCastEvents]
     .filter(
       (e) =>
         e.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
@@ -1339,6 +1336,38 @@ export function extractStasisEvents(
         // 1:34): a Living Flame cast 0.25 s before the aura took the first
         // dose as it landed, and the release line named only the two
         // Verdant Embraces pressed inside the window
+        //
+        // A candidate's press is its own row, or — for a landing row of a
+        // press (`COPY_CAST_IDS`: Verdant Embrace's 361195) — the press of
+        // that spell before it in the missile span: codex 85-tk-L7-T375-1 #7,
+        // 49c8d198 r1 1:36 (s0/532-1-3180), a Verdant Embrace pressed 1 ms
+        // before the aura landed 553 ms into it and took the dose at
+        // +587 ms. A heal of it logged before the aura went up had already
+        // landed and stored nothing (codex #7: a Living Flame healed 0.2 s
+        // before the storing).
+        const pressedMs = (c: IStasisStored): number => {
+          if (!COPY_CAST_IDS.has(c.spellId)) return c.castMs;
+          const press = (unit.spellCastEvents ?? [])
+            .filter(
+              (x) =>
+                x.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+                !!x.spellId &&
+                !COPY_CAST_IDS.has(x.spellId) &&
+                getEnglishSpellName(x.spellId, x.spellName ?? "") === c.name &&
+                x.logLine.timestamp <= c.castMs &&
+                c.castMs - x.logLine.timestamp <= STASIS_DOSE_AFTER_CAST_MS,
+            )
+            .at(-1);
+          return press?.logLine.timestamp ?? c.castMs;
+        };
+        const landedBeforeStoring = (c: IStasisStored): boolean =>
+          (unit.healOut ?? []).some(
+            (h) =>
+              h.logLine.timestamp >= pressedMs(c) &&
+              h.logLine.timestamp < storeFromMs &&
+              getEnglishSpellName(h.spellId ?? "", h.spellName ?? "") ===
+                c.name,
+          );
         const inFlight = stasisStoredDoses(
           unit,
           auras,
@@ -1347,12 +1376,20 @@ export function extractStasisEvents(
         )
           .filter(
             (dose) =>
-              dose.every((c) => c.castMs < storeFromMs) &&
-              dose.some((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId)),
+              dose.every((c) => pressedMs(c) < storeFromMs) &&
+              dose.some(
+                (c) =>
+                  STASIS_STORABLE_HEAL_IDS.has(c.spellId) &&
+                  !landedBeforeStoring(c),
+              ),
           )
           .map(
             (dose) =>
-              dose.find((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId))!.name,
+              dose.find(
+                (c) =>
+                  STASIS_STORABLE_HEAL_IDS.has(c.spellId) &&
+                  !landedBeforeStoring(c),
+              )!.name,
           );
         events.push({
           startSeconds,

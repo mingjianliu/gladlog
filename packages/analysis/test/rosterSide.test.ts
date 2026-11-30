@@ -391,4 +391,44 @@ describe("attributedSrcFlags — a DoT applied under a charm (B12)", () => {
     ]);
     expect(attributedSrcFlags(off, { ...row, periodic: true })).toBe(FRIENDLY);
   });
+  // codex 85-tk-L7-T375-1 #8: an aura row of the tick's own ms is ordered
+  // by log line, not by kind
+  it("同一毫秒的光环行按日志行号排在这一跳前后", () => {
+    const at = (ev: LogEvent, ms: number, flags: number, line: number) => {
+      const a = aura(ev, ms, flags);
+      return { ...a, logLine: { ...a.logLine, lineIndex: line } };
+    };
+    const v = victim([
+      at(LogEvent.SPELL_AURA_APPLIED, 1_000, FRIENDLY, 10),
+      at(LogEvent.SPELL_AURA_REFRESH, 5_000, CHARMED, 21),
+    ]);
+    const row = {
+      spellId: "589",
+      srcUnitId: "Player-S",
+      srcUnitFlags: FRIENDLY,
+      atMs: T + 5_000,
+      periodic: true,
+    };
+    // the tick logged before the charmed refresh is the old application's
+    expect(attributedSrcFlags(v, { ...row, line: 20 })).toBe(FRIENDLY);
+    // the tick logged after it is the charmed one's
+    expect(attributedSrcFlags(v, { ...row, line: 22 })).toBe(CHARMED);
+  });
+  // codex 85-tk-L7-T375-1 #9: a REMOVED/APPLIED rebroadcast is one aura
+  it("光环重播(REMOVED 紧接 APPLIED)不重置控制归属", () => {
+    const v = victim([
+      aura(LogEvent.SPELL_AURA_APPLIED, 1_000, CHARMED),
+      aura(LogEvent.SPELL_AURA_REMOVED, 4_000, FRIENDLY),
+      aura(LogEvent.SPELL_AURA_APPLIED, 4_001, FRIENDLY),
+    ]);
+    expect(
+      attributedSrcFlags(v, {
+        spellId: "589",
+        srcUnitId: "Player-S",
+        srcUnitFlags: FRIENDLY,
+        atMs: T + 5_000,
+        periodic: true,
+      }),
+    ).toBe(CHARMED);
+  });
 });
