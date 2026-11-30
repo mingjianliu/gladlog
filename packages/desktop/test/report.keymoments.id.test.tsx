@@ -6,6 +6,7 @@ import { KeyMomentAxis } from "../src/renderer/src/report/components/KeyMomentAx
 import {
   deriveKeyMoments,
   type KeyMoment,
+  uniqueMomentIds,
 } from "../src/renderer/src/report/derive/keyMoments";
 import { resetSourceMemoForTest } from "../src/renderer/src/report/derive/sourceMemo";
 import type { ReportSource } from "../src/renderer/src/report/derive/types";
@@ -68,5 +69,23 @@ describe("KeyMoment.id — 与语言无关(T382-2)", () => {
     rerender(<KeyMomentAxis moments={moments("en")} {...props} />);
     expect(screen.getAllByTestId("axis-node-minor").length).toBe(45);
     expect(screen.getAllByText("Purify(Critical)").length).toBe(15);
+  });
+
+  it("同一毫秒、同一来源 / 目标 / 被驱散技能的两条驱散(一次强效净化驱掉两层)各有独立 id", () => {
+    const d = (title: string): KeyMoment => ({
+      id: "dispel:S:378:T:1044:6.066",
+      t: 6.066,
+      kind: "dispel",
+      weight: "minor",
+      side: "friendly",
+      title,
+      unitNames: ["S", "T"],
+      jumpT: 6.066,
+    });
+    const ids = uniqueMomentIds([d("a"), d("b")]).map((m) => m.id);
+    expect(ids).toEqual([
+      "dispel:S:378:T:1044:6.066",
+      "dispel:S:378:T:1044:6.066#1",
+    ]);
   });
 });

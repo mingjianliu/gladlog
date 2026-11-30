@@ -10,6 +10,9 @@ import type { ReportSource } from "./types";
  * tS is always in seconds relative to this match (this round, for shuffle); the
  * caller converts to video seconds (+ (source.startTime - startedAt)/1000). */
 export interface VideoMoment {
+  /** Language-independent identity (T382-2): the feed keys its rows by it
+   * and re-reads a resident row's text from it after a language switch. */
+  id: string;
   tS: number;
   /** burst-band only: end of the interval. */
   toS?: number;
@@ -34,6 +37,7 @@ export function deriveVideoMoments(
   try {
     for (const k of deriveKeyMoments(source, undefined, lang)) {
       out.push({
+        id: `km:${k.id}`,
         tS: k.t,
         toS: k.toT,
         kind: k.kind,
@@ -48,6 +52,7 @@ export function deriveVideoMoments(
   try {
     for (const mk of deriveMistakes(source, undefined, lang)) {
       out.push({
+        id: `mk:${mk.type}:${mk.unitName}:${mk.tS}`,
         tS: mk.tS,
         kind: "mistake",
         weight: "major",
@@ -61,6 +66,8 @@ export function deriveVideoMoments(
   for (const c of aiChips ?? []) {
     if (!Number.isFinite(c?.t) || !c.label) continue;
     out.push({
+      // the AI's own text, not the UI language's
+      id: `ai:${c.t}:${c.label}`,
       tS: c.t,
       kind: "ai",
       weight: "major",
@@ -68,5 +75,13 @@ export function deriveVideoMoments(
       unitNames: c.unitNames ?? [],
     });
   }
-  return out.sort((a, b) => a.tS - b.tS);
+  // a repeat (two mistakes of one type on one unit in one instant) gets #n
+  const seen = new Map<string, number>();
+  return out
+    .sort((a, b) => a.tS - b.tS)
+    .map((m) => {
+      const n = seen.get(m.id) ?? 0;
+      seen.set(m.id, n + 1);
+      return n ? { ...m, id: `${m.id}#${n}` } : m;
+    });
 }

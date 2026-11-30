@@ -7,7 +7,7 @@ import type { StripMark } from "./VideoMomentStrip";
 import { VideoMomentStrip } from "./VideoMomentStrip";
 
 const mm = (kind: VideoMoment["kind"], weight: VideoMoment["weight"]) =>
-  ({ tS: 0, kind, weight, label: "x", unitNames: [] }) as VideoMoment;
+  ({ id: "x", tS: 0, kind, weight, label: "x", unitNames: [] }) as VideoMoment;
 
 describe("VideoMomentStrip", () => {
   it("major 点标 + 爆发金带渲染;minor 不进条;点击回调视频秒", () => {

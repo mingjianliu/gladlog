@@ -57,7 +57,8 @@ export const initialFeed = (nowS: number): FeedState => ({
   items: [],
 });
 
-const keyOf = (m: VideoMoment) => `${m.tS}:${m.kind}:${m.label}`;
+// language-independent (T382-2): a row keeps its key across a zh / en switch
+const keyOf = (m: VideoMoment) => m.id;
 
 /**
  * Advance the feed state machine. capacity<=0 is treated as 1 (always keep at
@@ -88,7 +89,13 @@ export function advanceFeed(
       out: false,
       evictAt: undefined as number | undefined,
     }));
-  const base = jumped ? [] : state.items;
+  // a resident row shows the current moments' text for its id (a language
+  // switch while paused re-words it in place; codex 85-claude-b-T382-2 #2)
+  const byKey = new Map(moments.map((m) => [keyOf(m), m]));
+  const base = (jumped ? [] : state.items).map((it) => {
+    const m = byKey.get(it.key);
+    return m && m !== it.moment ? { ...it, moment: m } : it;
+  });
   const seen = new Set(base.map((it) => it.key));
   const merged = [...base, ...fresh.filter((it) => !seen.has(it.key))];
 

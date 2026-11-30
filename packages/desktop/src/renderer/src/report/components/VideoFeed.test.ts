@@ -4,6 +4,7 @@ import type { VideoMoment } from "../derive/videoMoments";
 import { advanceFeed, FEED_OUT_MS, initialFeed } from "./VideoFeed";
 
 const mk = (tS: number, label = `e${tS}`): VideoMoment => ({
+  id: `e:${tS}:${label}`,
   tS,
   kind: "death",
   weight: "major",
@@ -92,5 +93,30 @@ describe("advanceFeed(displacement,不再是 wall-clock TTL)", () => {
     s = advanceFeed(s, 3.5, 1000, [], 2); // container gets shorter: capacity drops to 2
     expect(s.items.filter((i) => !i.out)).toHaveLength(2);
     expect(s.items.find((i) => i.moment.tS === 1)!.out).toBe(true);
+  });
+});
+
+describe("advanceFeed — 切换语言(T382-2,codex 85-claude-b-T382-2 #2)", () => {
+  const sap = (lang: "zh" | "en"): VideoMoment => ({
+    id: "km:cc:taken:P1:E1:6770:8.202",
+    tS: 8.202,
+    kind: "cc",
+    weight: "minor",
+    label: lang === "zh" ? "被控:闷棍" : "CC'd: Sap",
+    unitNames: [],
+  });
+  it("暂停时切语言:常驻条目原地换成新语言的文本,不留旧语言那条", () => {
+    let s = initialFeed(8);
+    s = advanceFeed(s, 8.5, 1000, [sap("zh")], 4);
+    expect(s.items.map((i) => i.moment.label)).toEqual(["被控:闷棍"]);
+    s = advanceFeed(s, 8.5, 1100, [sap("en")], 4); // paused heartbeat
+    expect(s.items.map((i) => i.moment.label)).toEqual(["CC'd: Sap"]);
+  });
+  it("切语言后回退再播过同一事件:只有一条", () => {
+    let s = initialFeed(8);
+    s = advanceFeed(s, 8.5, 1000, [sap("zh")], 4);
+    s = advanceFeed(s, 8.002, 1100, [sap("en")], 4); // small seek back
+    s = advanceFeed(s, 8.4, 1200, [sap("en")], 4);
+    expect(s.items.map((i) => i.moment.label)).toEqual(["CC'd: Sap"]);
   });
 });

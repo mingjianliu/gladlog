@@ -479,12 +479,28 @@ function deriveKeyMomentsUncached(
     }
   }
 
-  return out
-    .map((m): KeyMoment => ({
-      ...m,
-      weight: MAJOR_KINDS.has(m.kind) ? "major" : "minor",
-    }))
-    .sort((a, b) => a.t - b.t);
+  return uniqueMomentIds(
+    out
+      .map((m): KeyMoment => ({
+        ...m,
+        weight: MAJOR_KINDS.has(m.kind) ? "major" : "minor",
+      }))
+      .sort((a, b) => a.t - b.t),
+  );
+}
+
+/** Two moments can share every fact the id is built from — one Greater Purge
+ * removing two copies of a buff (two casters, two SPELL_DISPEL rows) in one
+ * ms (codex 85-claude-b-T382-2 #1). The repeat gets `#n` by its order, which
+ * the derivation fixes (the sort is stable, the producers' order is the log's)
+ * and which does not depend on the language. */
+export function uniqueMomentIds(ms: KeyMoment[]): KeyMoment[] {
+  const seen = new Map<string, number>();
+  return ms.map((m) => {
+    const n = seen.get(m.id) ?? 0;
+    seen.set(m.id, n + 1);
+    return n ? { ...m, id: `${m.id}#${n}` } : m;
+  });
 }
 
 /** deriveKeyMomentsUncached, kept per source object and owner across mounts (see

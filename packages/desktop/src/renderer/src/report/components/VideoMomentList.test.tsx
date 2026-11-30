@@ -9,7 +9,14 @@ const mm = (
   tS: number,
   kind: VideoMoment["kind"] = "death",
   weight: VideoMoment["weight"] = "major",
-): VideoMoment => ({ tS, kind, weight, label: `moment@${tS}`, unitNames: [] });
+): VideoMoment => ({
+  id: `m@${tS}`,
+  tS,
+  kind,
+  weight,
+  label: `moment@${tS}`,
+  unitNames: [],
+});
 
 describe("VideoMomentList", () => {
   it("空清单渲染 emptyText", () => {
