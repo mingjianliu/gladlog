@@ -41,6 +41,12 @@ export interface IHpEvent extends ICombatEvent {
    * `spellSchoolId`) when the parser kept it — see `GladHpEvent.school`.
    * Read through analysis `hitSchoolId`. */
   damageSchoolId?: string;
+  /** A damage row's own `absorbed` field (the parser's hp tail), present
+   * only when > 0: the part of the hit a shield ate — and the part a
+   * Blessing of Sacrifice / Soul Link split moved away, which the log counts
+   * as absorbed on the hit (90c01e7f r2: Windstrike Off-Hand 8,245 absorbed
+   * 2,061, its DAMAGE_SPLIT 2,061). Absent on documents stored without it. */
+  absorbed?: number;
   /** A damage row that was a critical strike (the parser's hp-tail flag);
    * absent on non-crits, heals and documents stored without it. */
   crit?: true;

@@ -129,6 +129,9 @@ function charmAppliedDotTicks(ctx: IRoundCtx): void {
         srcUnitId: d.srcUnitId,
         srcUnitFlags: d.srcUnitFlags,
         atMs: d.logLine.timestamp,
+        // the row's own log line, as the producer passes it (codex
+        // 85-tk-L7-T375-2 #6: a tick and a charmed refresh in one ms)
+        line: d.logLine.lineIndex,
         periodic: d.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE,
       });
       if (flags === d.srcUnitFlags) continue;
@@ -352,7 +355,7 @@ function baitedKickSilenced(ctx: IRoundCtx): void {
   }
 }
 
-function ccCastCaster(ctx: IRoundCtx): void {
+export function ccCastCaster(ctx: IRoundCtx): void {
   const landings: Array<{
     t: number;
     target: string;
@@ -370,9 +373,11 @@ function ccCastCaster(ctx: IRoundCtx): void {
       });
   }
   // each landing answers one [CC CAST] row: of the landings in reach, the
-  // one naming the row's caster when there is one (codex 85-tk-L7-T375-1
-  // #12: two Psychic Screams on one target in one second both took the
-  // first landing)
+  // earliest second's, and of those the one naming the row's caster when
+  // there is one (codex 85-tk-L7-T375-1 #12: two Psychic Screams on one
+  // target in one second both took the first landing; 85-tk-L7-T375-2 #5:
+  // a mislabelled 1:06 scream must not take the next second's landing that
+  // names its label's caster)
   const used = new Set<(typeof landings)[number]>();
   for (const l of ctx.lines) {
     const m = CC_CAST.exec(l);
@@ -389,7 +394,9 @@ function ccCastCaster(ctx: IRoundCtx): void {
         x.t >= t &&
         x.t <= t + 1,
     );
-    const landing = inReach.find((x) => x.by === by) ?? inReach[0];
+    const firstS = Math.min(...inReach.map((x) => x.t));
+    const ofFirst = inReach.filter((x) => x.t === firstS);
+    const landing = ofFirst.find((x) => x.by === by) ?? ofFirst[0];
     if (!landing) continue;
     used.add(landing);
     ctx.bump("ccCastCasterLabel");

@@ -458,6 +458,69 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
     ).toEqual(["4 — Dawnlight (5k)", "4 — Truth's Wake (1k)"]);
   });
 
+  // codex 85-tk-L7-T375-2 #1 (90c01e7f r2 0:32): the split is counted in its
+  // hit's own `absorbed` field — Windstrike Off-Hand 8,245 absorbed 2,061,
+  // its split 2,061; the Flametongue Attack before it absorbed 93 (its own
+  // split, logged earlier) and cannot have moved 2,061
+  it("B11:分摊行配给 absorbed 字段装得下它的那次命中", () => {
+    const hit = (
+      ms: number,
+      spellId: string,
+      spellName: string,
+      amount: number,
+      absorbed: number,
+    ) => ({
+      logLine: { timestamp: T + ms, event: LogEvent.SPELL_DAMAGE },
+      effectiveAmount: -amount,
+      amount: -amount,
+      absorbed,
+      srcUnitId: "Player-R",
+      srcUnitName: "Enh-Illidan-US",
+      srcUnitFlags: HOSTILE_PLAYER,
+      spellId,
+      spellName,
+    });
+    const priest = {
+      id: "Player-S",
+      damageIn: [
+        hit(4_917, "10444", "Flametongue Attack", 374, 93),
+        hit(4_939, "115360", "Windstrike Off-Hand", 8_245, 2_061),
+      ],
+    };
+    const paladin = {
+      id: "Player-P",
+      reaction: CombatUnitReaction.Friendly,
+      absorbsIn: [],
+      damageIn: [
+        {
+          logLine: { timestamp: T + 4_956, event: LogEvent.DAMAGE_SPLIT },
+          effectiveAmount: -2_061,
+          amount: -2_061,
+          srcUnitId: "Player-S",
+          srcUnitName: "Pri-Illidan-US",
+          srcUnitFlags: 0x511,
+          destUnitFlags: 0x512,
+          spellId: "6940",
+          spellName: "Blessing of Sacrifice",
+        },
+      ],
+    } as never;
+    expect(
+      getTopDamageSourcesInWindow(
+        paladin,
+        T + 10_000,
+        10_000,
+        3,
+        new Map(),
+        new Map([["Enh-Illidan-US", 4]]),
+        undefined,
+        undefined,
+        undefined,
+        (id) => (id === "Player-S" ? (priest as never) : undefined),
+      ),
+    ).toEqual(["4 — Windstrike Off-Hand (2k)"]);
+  });
+
   // codex 85-tk-L7-T375-1 #10: a split with no attacker hit found is moved
   // damage — never formatted as a hit by its (charmed) holder
   it("B11:找不到攻击者的分摊行不当成持有者的命中", () => {

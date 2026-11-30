@@ -558,6 +558,99 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
       "Living Flame",
     ]);
   });
+  // codex 85-tk-L7-T375-2 #3: a periodic heal of the same name (Verdant
+  // Embrace's 409895, 25090816 line 16434) on the same target before the
+  // storing is not the press's direct landing
+  it("B8:同名同目标的周期治疗不算已落地", () => {
+    const S = 100_000;
+    const v = {
+      ...unit(
+        [
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", S),
+          aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", S + 587),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", S + 2_000),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370562", S + 2_000),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370562", S + 9_000),
+        ],
+        [
+          { ...cast("360995", "Verdant Embrace", S - 100), destUnitId: "mate" },
+          cast("370537", "Stasis", S + 1),
+          { ...cast("361195", "Verdant Embrace", S + 553), destUnitId: "mate" },
+        ],
+      ),
+      healOut: [
+        {
+          logLine: { event: LogEvent.SPELL_PERIODIC_HEAL, timestamp: S - 50 },
+          spellId: "409895",
+          spellName: "Verdant Embrace",
+          destUnitId: "mate",
+        },
+      ],
+    };
+    expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([
+      "Verdant Embrace",
+    ]);
+  });
+
+  // codex 85-tk-L7-T375-2 #3 (two presses): A's landing is dated by the
+  // press aimed at A, not by the later press aimed at B
+  it("B8:落地行按同目标的那次按键定时", () => {
+    const S = 100_000;
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", S),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", S + 587),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", S + 900),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", S + 2_000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", S + 2_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", S + 9_000),
+      ],
+      [
+        { ...cast("360995", "Verdant Embrace", S - 100), destUnitId: "A" },
+        cast("370537", "Stasis", S + 1),
+        { ...cast("360995", "Verdant Embrace", S + 300), destUnitId: "B" },
+        { ...cast("361195", "Verdant Embrace", S + 553), destUnitId: "A" },
+        { ...cast("361195", "Verdant Embrace", S + 880), destUnitId: "B" },
+      ],
+    );
+    expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([
+      "Verdant Embrace",
+      "Verdant Embrace",
+    ]);
+  });
+
+  // codex 85-tk-L7-T375-2 #4: an Echo that healed before the storing stored
+  // nothing — the release line leaves it out, and so does the replay reader
+  it("B8:开始前已落地的 Echo 也不被当成重放", () => {
+    const S = 100_000;
+    const v = {
+      ...unit(
+        [
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", S),
+          aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", S + 587),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", S + 2_000),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370562", S + 2_000),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370562", S + 5_000),
+        ],
+        [
+          { ...cast("364343", "Echo", S - 100), destUnitId: "mate" },
+          cast("370537", "Stasis", S + 1),
+          { ...cast("364343", "Echo", S + 5_200), destUnitId: "mate" },
+        ],
+      ),
+      healOut: [
+        {
+          logLine: { event: LogEvent.SPELL_HEAL, timestamp: S - 50 },
+          spellId: "364343",
+          spellName: "Echo",
+          destUnitId: "mate",
+        },
+      ],
+    };
+    expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([]);
+    expect(isStasisReplayCast(v, "364343", S + 5_200)).toBe(false);
+  });
+
   it("T317 (1e9169e3 r0): a replay costs nothing — the row that spent mana is the press, whichever target it is on", () => {
     const row = (ms: number, destUnitId: string, cost: number): any => ({
       ...cast("1256581", "Merithra's Blessing", ms),

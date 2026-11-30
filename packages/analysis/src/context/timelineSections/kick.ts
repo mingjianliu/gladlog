@@ -159,6 +159,7 @@ export function emitKickEntries(
     | "owner"
     | "params"
     | "rawStreams"
+    | "bracket"
   >,
 ): void {
   const { owner } = ctx;
@@ -424,6 +425,11 @@ export function emitKickEntries(
     enemies ?? [],
     {
       startTime: matchStartMs,
+      // the round's own end (`roundEndMs`: a Solo Shuffle round's deciding
+      // death), as the ledger's full-combat audit reads it — a refusal row
+      // past it proves no silence (codex 85-tk-L7-T375-2 #2)
+      endTime: ctx.matchEndMs,
+      startInfo: { bracket: ctx.bracket },
       units: Object.fromEntries(_allUnits.map((u) => [u.id, u])),
     } as unknown as AtomicArenaCombat,
     ctx.rawStreams,

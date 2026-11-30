@@ -541,6 +541,9 @@ export type IStasisStored = {
   destUnitId: string | undefined;
   /** the cast row's own ms */
   castMs: number;
+  /** the press behind it (`stasisPressMs`): its own row, or the press of a
+   * landing row */
+  pressMs: number;
   name: string;
 };
 function stasisStoredDoses(
@@ -576,7 +579,9 @@ function stasisStoredDoses(
             : hold.endMs
           : c.logLine.timestamp,
       };
-    });
+    })
+    .map((c) => ({ ...c, pressMs: stasisPressMs(unit, c) }))
+    .filter((c) => !landedBeforeStoring(unit, c, storeFromMs));
   const doseRows = (rows: ICombatUnit["auraEvents"], event: LogEvent) =>
     (rows ?? [])
       .filter(
@@ -667,10 +672,72 @@ function stasisStoredDoses(
           spellId: c.spellId,
           destUnitId: c.destUnitId,
           castMs: c.castMs,
+          pressMs: c.pressMs,
           name: c.name,
         }));
     })
     .filter((stored) => stored.length > 0);
+}
+
+/**
+ * A stored candidate's press: its own row, or — for a landing row of a press
+ * (`COPY_CAST_IDS`: Verdant Embrace's 361195) — the press of that spell
+ * before it in the missile span (`STASIS_DOSE_AFTER_CAST_MS`), the one aimed
+ * at the landing's own unit first: codex 85-tk-L7-T375-1 #7, 49c8d198 r1
+ * 1:36 (s0/532-1-3180), a Verdant Embrace pressed 1 ms before the aura
+ * landed 553 ms into it and took the dose at +587 ms; codex
+ * 85-tk-L7-T375-2 #3, presses aimed at A at 9.900 s and at B at 10.300 s —
+ * A's landing at 10.553 s is the first press's.
+ */
+function stasisPressMs(
+  unit: ICombatUnit,
+  c: Pick<IStasisStored, "spellId" | "destUnitId" | "castMs" | "name">,
+): number {
+  if (!COPY_CAST_IDS.has(c.spellId)) return c.castMs;
+  const presses = (unit.spellCastEvents ?? []).filter(
+    (x) =>
+      x.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      !!x.spellId &&
+      !COPY_CAST_IDS.has(x.spellId) &&
+      getEnglishSpellName(x.spellId, x.spellName ?? "") === c.name &&
+      x.logLine.timestamp <= c.castMs &&
+      c.castMs - x.logLine.timestamp <= STASIS_DOSE_AFTER_CAST_MS,
+  );
+  const press =
+    presses.filter((x) => realUnitId(x.destUnitId) === c.destUnitId).at(-1) ??
+    presses.at(-1);
+  return press?.logLine.timestamp ?? c.castMs;
+}
+
+/**
+ * A candidate pressed before the storing whose own direct heal landed on the
+ * unit it was aimed at before the storing began had landed already and
+ * stored nothing (codex 85-tk-L7-T375-1 #7: a Living Flame healed 0.2 s
+ * before the storing). Only its direct heal (SPELL_HEAL): a periodic effect
+ * of the same name is another one (codex 85-tk-L7-T375-2 #3, 25090816 line
+ * 16434: Verdant Embrace's periodic 409895); a heal of the same name on
+ * another unit is another effect's (25090816 r1 3:12: a Living Flame aimed
+ * at a teammate landed on them 35 ms into the storing and took its dose,
+ * while the evoker healed herself under the same id in the press's own ms).
+ * Read by every reader of the stored doses — the release line's in-flight
+ * names and the replay matcher (codex 85-tk-L7-T375-2 #4: an Echo healed
+ * before the storing was still replayed by a free Echo after it).
+ */
+function landedBeforeStoring(
+  unit: ICombatUnit,
+  c: Pick<IStasisStored, "destUnitId" | "pressMs" | "name">,
+  storeFromMs: number,
+): boolean {
+  if (c.pressMs >= storeFromMs) return false;
+  return (unit.healOut ?? []).some(
+    (h) =>
+      h.logLine.event === LogEvent.SPELL_HEAL &&
+      h.logLine.timestamp >= c.pressMs &&
+      h.logLine.timestamp < storeFromMs &&
+      (c.destUnitId === undefined ||
+        realUnitId(h.destUnitId) === c.destUnitId) &&
+      getEnglishSpellName(h.spellId ?? "", h.spellName ?? "") === c.name,
+  );
 }
 
 /** A cast row's target when it names a unit (`nil` is all zeroes). */
@@ -1337,44 +1404,8 @@ export function extractStasisEvents(
         // dose as it landed, and the release line named only the two
         // Verdant Embraces pressed inside the window
         //
-        // A candidate's press is its own row, or — for a landing row of a
-        // press (`COPY_CAST_IDS`: Verdant Embrace's 361195) — the press of
-        // that spell before it in the missile span: codex 85-tk-L7-T375-1 #7,
-        // 49c8d198 r1 1:36 (s0/532-1-3180), a Verdant Embrace pressed 1 ms
-        // before the aura landed 553 ms into it and took the dose at
-        // +587 ms. A heal of it logged before the aura went up had already
-        // landed and stored nothing (codex #7: a Living Flame healed 0.2 s
-        // before the storing).
-        const pressedMs = (c: IStasisStored): number => {
-          if (!COPY_CAST_IDS.has(c.spellId)) return c.castMs;
-          const press = (unit.spellCastEvents ?? [])
-            .filter(
-              (x) =>
-                x.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-                !!x.spellId &&
-                !COPY_CAST_IDS.has(x.spellId) &&
-                getEnglishSpellName(x.spellId, x.spellName ?? "") === c.name &&
-                x.logLine.timestamp <= c.castMs &&
-                c.castMs - x.logLine.timestamp <= STASIS_DOSE_AFTER_CAST_MS,
-            )
-            .at(-1);
-          return press?.logLine.timestamp ?? c.castMs;
-        };
-        // …on the unit the press was aimed at: a heal of the same name on
-        // another unit in that span is another effect's (25090816 r1 3:12:
-        // a Living Flame aimed at a teammate landed on them 35 ms into the
-        // storing and took its dose, while the evoker healed herself under
-        // the same id in the press's own ms)
-        const landedBeforeStoring = (c: IStasisStored): boolean =>
-          (unit.healOut ?? []).some(
-            (h) =>
-              h.logLine.timestamp >= pressedMs(c) &&
-              h.logLine.timestamp < storeFromMs &&
-              (c.destUnitId === undefined ||
-                realUnitId(h.destUnitId) === c.destUnitId) &&
-              getEnglishSpellName(h.spellId ?? "", h.spellName ?? "") ===
-                c.name,
-          );
+        // (each candidate's press, `stasisPressMs`; one that had landed
+        // before the storing is no candidate, `landedBeforeStoring`)
         const inFlight = stasisStoredDoses(
           unit,
           auras,
@@ -1383,20 +1414,12 @@ export function extractStasisEvents(
         )
           .filter(
             (dose) =>
-              dose.every((c) => pressedMs(c) < storeFromMs) &&
-              dose.some(
-                (c) =>
-                  STASIS_STORABLE_HEAL_IDS.has(c.spellId) &&
-                  !landedBeforeStoring(c),
-              ),
+              dose.every((c) => c.pressMs < storeFromMs) &&
+              dose.some((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId)),
           )
           .map(
             (dose) =>
-              dose.find(
-                (c) =>
-                  STASIS_STORABLE_HEAL_IDS.has(c.spellId) &&
-                  !landedBeforeStoring(c),
-              )!.name,
+              dose.find((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId))!.name,
           );
         events.push({
           startSeconds,

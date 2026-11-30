@@ -222,6 +222,13 @@ function rowName<T extends string | null | undefined>(
   return canonical && isRealmFormOf(id, name, canonical) ? canonical : name;
 }
 
+/** `IHpEvent.absorbed` from the L3 damage event's own `absorbed` field. */
+function absorbedField(event: { absorbed?: number }): { absorbed?: number } {
+  return event.absorbed !== undefined && event.absorbed > 0
+    ? { absorbed: event.absorbed }
+    : {};
+}
+
 /** `IHpEvent.damageSchoolId` from the L3 damage event's tail school. */
 function damageSchoolField(event: { school?: number }): {
   damageSchoolId?: string;
@@ -440,6 +447,7 @@ function convertUnit(
         ...overkillField(event),
         spellSchoolId: getSpellSchoolId(event.eventName, event.params),
         ...damageSchoolField(event),
+        ...absorbedField(event),
         ...(event.crit ? { crit: true as const } : {}),
         logLine: {
           event: event.eventName as LogEvent,
@@ -507,6 +515,7 @@ function convertUnit(
         ...overkillField(event),
         spellSchoolId: getSpellSchoolId(event.eventName, event.params),
         ...damageSchoolField(event),
+        ...absorbedField(event),
         ...(event.crit ? { crit: true as const } : {}),
         logLine: {
           event: event.eventName as LogEvent,
