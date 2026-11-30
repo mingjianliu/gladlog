@@ -1940,7 +1940,7 @@ export function stealthEndedByHitInRound(
 /** The legend sentence for `stealthSelfEndedClause` (user-approved wording
  * 2026-11-28), in the `FAILED: X` paragraph when a line carries it. */
 export const KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND =
-  "`S (m:ss) ended by the target's own action N.N s in` = a stealth-kind immunity on the target (Vanish, Mass Invisibility, Burrow, Phase Shift) whose end the log never showed and that the target's own press, cast bar or hit ended N.N s after it went up at m:ss, before its official length ran out; it stands where a full immunity would, and is not counted as `forced a full immunity`.";
+  "`S (m:ss) ended by the target's own action N.N s in` = a stealth-kind immunity on the target (Vanish, Mass Invisibility, Burrow) whose end the log never showed and that the target's own press, cast bar or hit ended N.N s after it went up at m:ss, before its official length ran out; it stands where a full immunity would, and is not counted as `forced a full immunity`.";
 
 /** `primary`'s order below the immunity: the first of the target's own
  * defensive, an external, a self-save, healing, else `"pressure"`. One
