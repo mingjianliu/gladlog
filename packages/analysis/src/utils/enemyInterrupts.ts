@@ -17,8 +17,8 @@ import { castBlockingAuraAt, enemySourceIds } from "./cannotCastIntervals";
 import {
   CD_INSTANT_SLACK_S,
   chargeStateAt,
-  playerTalentIdSets,
   lockCastsOf,
+  playerTalentIdSets,
   specToString,
   unitCooldownEntry,
   unitCooldownExactAt,
@@ -766,8 +766,7 @@ export function computeEnemyInterruptAvailability(
     // interruptCooldownRemainingMs (kick-priority reads that one — 0.4 s left
     // is NOT ready)
     const cdRemainingSeconds = Math.round(
-      interruptCooldownRemainingMs(enemy, def.spellId, atMs, { combat }) /
-        1000,
+      interruptCooldownRemainingMs(enemy, def.spellId, atMs, { combat }) / 1000,
     );
     const seen = [
       ...(enemy.spellCastEvents ?? []),

@@ -1,4 +1,3 @@
-import { isDispelBacklashAura } from "../data/backlashCc";
 import {
   AtomicArenaCombat,
   CombatUnitReaction,
@@ -8,6 +7,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { isDispelBacklashAura } from "../data/backlashCc";
 import {
   castAndEffectIds,
   effectSpanIdsOfCast,
