@@ -28,4 +28,18 @@ describe("deriveVideoMoments", () => {
     expect(ai).toHaveLength(1);
     expect(ai[0]).toMatchObject({ tS: 12, weight: "major" });
   });
+
+  it("AI chip 的 id 互不重复:标签里自带的 #1 不会撞上重复序号(codex 85-claude-b-T382-3 #2)", () => {
+    const ms = deriveVideoMoments(
+      {} as never,
+      [
+        { t: 8.202, label: "Kick" },
+        { t: 8.202, label: "Kick" },
+        { t: 8.202, label: "Kick#1" },
+      ],
+      "en",
+    ).filter((m) => m.kind === "ai");
+    expect(ms.length).toBe(3);
+    expect(new Set(ms.map((m) => m.id)).size).toBe(3);
+  });
 });

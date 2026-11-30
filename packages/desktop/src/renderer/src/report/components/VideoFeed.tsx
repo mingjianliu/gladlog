@@ -90,11 +90,14 @@ export function advanceFeed(
       evictAt: undefined as number | undefined,
     }));
   // a resident row shows the current moments' text for its id (a language
-  // switch while paused re-words it in place; codex 85-claude-b-T382-2 #2)
+  // switch while paused re-words it in place; codex 85-claude-b-T382-2 #2),
+  // and a row whose id is gone from them goes too — an AI chip of the old
+  // language the tab no longer passes (codex 85-claude-b-T382-3 #1)
   const byKey = new Map(moments.map((m) => [keyOf(m), m]));
-  const base = (jumped ? [] : state.items).map((it) => {
+  const base = (jumped ? [] : state.items).flatMap((it) => {
     const m = byKey.get(it.key);
-    return m && m !== it.moment ? { ...it, moment: m } : it;
+    if (!m) return [];
+    return [m !== it.moment ? { ...it, moment: m } : it];
   });
   const seen = new Set(base.map((it) => it.key));
   const merged = [...base, ...fresh.filter((it) => !seen.has(it.key))];
