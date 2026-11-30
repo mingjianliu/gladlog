@@ -363,8 +363,12 @@ describe("D11 — a ready trinket-equivalent racial, by name", () => {
 
   it("is back 180 s after its last press (16bc5861 3:35)", () => {
     const u = paladin([[WTS, 12.484, "Will to Survive"]]);
-    expect(readyTrinketRacialNameAt(u, at(215.8))).toBe("Will to Survive");
-    expect(readyTrinketRacialNameAt(u, at(150))).toBeUndefined();
+    expect(
+      readyTrinketRacialNameAt(u, at(215.8), Number.NEGATIVE_INFINITY),
+    ).toBe("Will to Survive");
+    expect(
+      readyTrinketRacialNameAt(u, at(150), Number.NEGATIVE_INFINITY),
+    ).toBeUndefined();
   });
 
   it("is held by a Medallion press's shared lock", () => {
@@ -372,10 +376,18 @@ describe("D11 — a ready trinket-equivalent racial, by name", () => {
       [WTS, 12.484, "Will to Survive"],
       [MEDALLION, 200, "Gladiator's Medallion"],
     ]);
-    expect(readyTrinketRacialNameAt(u, at(215.8))).toBeUndefined();
+    expect(
+      readyTrinketRacialNameAt(u, at(215.8), Number.NEGATIVE_INFINITY),
+    ).toBeUndefined();
   });
 
   it("is nothing for a unit seen pressing no such racial", () => {
-    expect(readyTrinketRacialNameAt(paladin([]), at(215.8))).toBeUndefined();
+    expect(
+      readyTrinketRacialNameAt(
+        paladin([]),
+        at(215.8),
+        Number.NEGATIVE_INFINITY,
+      ),
+    ).toBeUndefined();
   });
 });

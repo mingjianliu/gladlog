@@ -1834,8 +1834,11 @@ function primeRacialReadyUnstated(ctx: IRoundCtx): void {
     // instant inside it — ready over the whole second, so at that instant
     // (codex 20-F26-06 #3: a press at 100.2 s, an attempt from 100.8 s)
     const fromMs = ctx.start + secOf(m[1]!) * 1000;
-    const racial = readyTrinketRacialNameAt(target, fromMs);
-    if (!racial || readyTrinketRacialNameAt(target, fromMs + 999) !== racial)
+    const racial = readyTrinketRacialNameAt(target, fromMs, ctx.start);
+    if (
+      !racial ||
+      readyTrinketRacialNameAt(target, fromMs + 999, ctx.start) !== racial
+    )
       continue;
     if (opp[1]!.split("; ").includes(`${racial} ready`)) continue;
     ctx.violate(

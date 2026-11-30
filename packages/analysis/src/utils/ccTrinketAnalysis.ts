@@ -3386,6 +3386,8 @@ export function trinketRacialReadyMs(
 export function readyTrinketRacialNameAt(
   unit: ICombatUnit,
   atMs: number,
+  /** the round's start (ms; `medallionHiddenPressMs`) */
+  roundStartMs: number,
 ): string | undefined {
   const presses = breakAbilityPresses(unit);
   const id = presses.find((p) =>
@@ -3404,7 +3406,7 @@ export function readyTrinketRacialNameAt(
     atMs,
     // the observed aura proves the press whatever the equipment reads
     // (codex T368-1c #3: a stale slot classified None)
-    { ms: medallionHiddenPressMs(unit), claim: "ready" },
+    { ms: medallionHiddenPressMs(unit, roundStartMs), claim: "ready" },
   );
   return ready <= atMs ? (ccBreakAbilityName(id) ?? id) : undefined;
 }
@@ -3492,6 +3494,27 @@ export function pvpTrinketRemainingSecondsAt(
   return remaining;
 }
 
+/** round seconds onto the log's millisecond grid */
+const onMsGrid = (s: number): number => Math.round(s * 1000) / 1000;
+
+/**
+ * Can an unseen Medallion press of `summary` lie inside [fromS, toS]? Its
+ * press is somewhere in [batch − lead, batch] (`medallionHiddenPressLeadMs`).
+ * A control it can have broken claims no unused trinket (codex T368-1d #1:
+ * Kidney Shot 10.000–13.700 s, a batch at 13.745 s — a press at the removal
+ * instant fits the log).
+ */
+export function hiddenTrinketPressMayFallIn(
+  summary: Partial<Pick<IPlayerCCTrinketSummary, "trinketHiddenPressTimes">>,
+  fromS: number,
+  toS: number,
+): boolean {
+  const leadS = medallionHiddenPressLeadMs() / 1000;
+  return (summary.trinketHiddenPressTimes ?? []).some(
+    (u) => onMsGrid(u - leadS) <= toS && u >= fromS,
+  );
+}
+
 /**
  * The PvP trinket's state at round second `atS`, for a reader that prints
  * either state: `ready`, `out` (with the seconds left, read as the `out`
@@ -3542,11 +3565,14 @@ export function hiddenTrinketPressRemainingSeconds(
 ): number {
   const leadS = medallionHiddenPressLeadMs() / 1000;
   const cd = summary.trinketCooldownSeconds;
+  // on the log's millisecond grid: the earliest press is a logged ms, not a
+  // float difference (codex T368-1d #8: 5.001 − 1.1 = 3.9010000000000002)
+  const earliest = (u: number) => onMsGrid(u - leadS);
   return trinketUseRemainingSeconds(
     (summary.trinketHiddenPressTimes ?? []).map((u) =>
       claim === "out"
-        ? { atSeconds: u, readyAtSeconds: u - leadS + cd }
-        : { atSeconds: u - leadS, readyAtSeconds: u + cd },
+        ? { atSeconds: u, readyAtSeconds: earliest(u) + cd }
+        : { atSeconds: earliest(u), readyAtSeconds: u + cd },
     ),
     summary.trinketCooldownSeconds,
     atS,
@@ -4024,7 +4050,9 @@ function analyzePlayerCCAndTrinketUncached(
   const trinketHiddenPressTimesS =
     trinketType === "Relentless" || trinketType === "None"
       ? []
-      : medallionHiddenPressMs(player).map((ms) => (ms - matchStartMs) / 1000);
+      : medallionHiddenPressMs(player, matchStartMs).map(
+          (ms) => (ms - matchStartMs) / 1000,
+        );
 
   // Build a map of CC apply → remove timestamps for this player from enemies
   // spellId → list of { applyMs, removeMs }
@@ -4845,7 +4873,14 @@ function analyzePlayerCCAndTrinketUncached(
         if (st?.state === "out") {
           trinketState = "on_cooldown";
           trinketCDSecondsLeft = Math.ceil(st.remainingS);
-        } else if (st?.state === "uncertain") {
+        } else if (
+          st?.state === "uncertain" ||
+          hiddenTrinketPressMayFallIn(
+            { trinketHiddenPressTimes: trinketHiddenPressTimesS },
+            (w.applyMs - matchStartMs) / 1000,
+            (w.removeMs - matchStartMs) / 1000,
+          )
+        ) {
           trinketState = "uncertain";
         } else {
           trinketState = "available_unused";
@@ -4951,7 +4986,7 @@ function analyzePlayerCCAndTrinketUncached(
             w.applyMs,
             // the observed aura proves the press whatever the equipment
             // reads (codex T368-1c #3); the trinket readers keep the gate
-            { ms: medallionHiddenPressMs(player), claim: "out" },
+            { ms: medallionHiddenPressMs(player, matchStartMs), claim: "out" },
           ) - w.applyMs;
         if (leftMs > 0)
           breakRacialOnCd = {

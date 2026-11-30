@@ -3612,7 +3612,13 @@ export function ccAvoidableEvents(
   for (const cc of instances) {
     if (cc.durationSeconds < CC_AVOIDABLE_MIN_S) continue;
     if (cc.drInfo?.level !== "Full") continue;
-    if (cc.trinketState === "available_unused") continue;
+    // an uncertain trinket may have been in hand too (pipeline T368, codex
+    // -1d #2): no avoidable-CC claim on it either
+    if (
+      cc.trinketState === "available_unused" ||
+      cc.trinketState === "uncertain"
+    )
+      continue;
     // Reactability gate (2026-08-22, corpus adjudication): the prompt tells the
     // model to coach "reacting with one of these tools next time", and you
     // cannot react to an instant. Measured over ~390 sampled instances of the

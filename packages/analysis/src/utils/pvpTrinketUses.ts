@@ -154,10 +154,16 @@ export function pvpTrinketUsesUncached(unit: ICombatUnit): IPvpTrinketUse[] {
  * those dates a press (what it broke, the [TRINKET] line, a key moment),
  * which a batch instant cannot.
  */
-export function medallionHiddenPressMs(unit: ICombatUnit): number[] {
+export function medallionHiddenPressMs(
+  unit: ICombatUnit,
+  /** the round's start (ms): a batch before it is no press of this round —
+   * the ledger's own bound (codex T368-1d #6: a resync at −3 s spent the
+   * new round's trinket) */
+  roundStartMs: number,
+): number[] {
   return unitMemo(unit, "medallionHiddenPressMs", () =>
     hiddenPressMs(unit, MEDALLION_SPELL_ID, Number.NEGATIVE_INFINITY),
-  );
+  ).filter((ms) => ms >= roundStartMs);
 }
 
 /**

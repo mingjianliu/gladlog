@@ -297,6 +297,11 @@ export interface IKillAttempt {
    * the trinket until, on a `locked` tier with no racial lock — the tier
    * stays (a hidden press must not widen PRIME), the words say it */
   trinketHiddenPressBackSeconds?: number;
+  /** a `locked` tier whose trinket an unseen Medallion press may still hold
+   * at the start — its return lies between the earliest and the latest the
+   * press allows (`pvpTrinketStateAt` uncertain): the clause names the press
+   * and no return, never `trinket up` (pipeline T368, codex -1d #4) */
+  trinketHiddenPressUncertain?: true;
   /** the target holds no PvP trinket to press (`hasPressablePvpTrinket`) */
   noPressableTrinket?: boolean;
   /** A `prime` tier whose target held a trinket-equivalent racial ready at
@@ -490,11 +495,19 @@ export function lockedTierTrinketHold(
   fromS: number,
 ): Pick<
   IKillAttempt,
-  "trinketRacialLockUntilSeconds" | "trinketHiddenPressBackSeconds"
+  | "trinketRacialLockUntilSeconds"
+  | "trinketHiddenPressBackSeconds"
+  | "trinketHiddenPressUncertain"
 > {
   const lockUntil = racialTrinketLockUntilSeconds(summary, fromS);
   const left = hiddenTrinketPressRemainingSeconds(summary, fromS);
   const hiddenBack = left > 0 ? fromS + left : undefined;
+  if (
+    hiddenBack === undefined &&
+    lockUntil === undefined &&
+    hiddenTrinketPressRemainingSeconds(summary, fromS, "ready") > 0
+  )
+    return { trinketHiddenPressUncertain: true };
   if (
     hiddenBack !== undefined &&
     (lockUntil === undefined || hiddenBack > lockUntil)
@@ -508,7 +521,7 @@ export function lockedTierTrinketHold(
 /** T368: the tier `trinket up` on a target whose Medallion was pressed out
  * of sight (`trinketHiddenPressBackSeconds`). */
 export const TRINKET_HIDDEN_PRESS_WORDS = "trinket pressed unseen";
-export const KILL_ATTEMPTS_HIDDEN_PRESS_LEGEND = `  \`${TRINKET_HIDDEN_PRESS_WORDS} (back m:ss; …)\` = the target's Medallion was pressed where the log has no cast row for it (its aura shows when the target is back in sight): the same reading as \`trinket up\` for the attempt's tier, but the trinket could not be pressed again before m:ss.`;
+export const KILL_ATTEMPTS_HIDDEN_PRESS_LEGEND = `  \`${TRINKET_HIDDEN_PRESS_WORDS} (back m:ss; …)\` = the target's Medallion was pressed where the log has no cast row for it (its aura shows when the target is back in sight): the same reading as \`trinket up\` for the attempt's tier, but the trinket could not be pressed again before m:ss; without \`back\`, the log cannot tell whether it was back yet.`;
 export const KILL_ATTEMPTS_RACIAL_LOCK_LEGEND = `  \`${TRINKET_RACIAL_LOCK_WORDS} (back m:ss; …)\` = the target pressed a racial that shares the trinket's lock: the same reading as \`trinket up\` for the attempt's tier, but the trinket itself could not be pressed before m:ss.`;
 /** fact11 D11: the ready racial beside a PRIME tier — `PRIME (no trinket,
  * no 20-99% wall in hand; Will to Survive ready)`. */
@@ -1708,7 +1721,11 @@ export function extractKillAttempts(
       const unit = enemies.find((e) => e.id === a.targetUnitId);
       const racial =
         unit &&
-        readyTrinketRacialNameAt(unit, matchStartMs + a.fromSeconds * 1000);
+        readyTrinketRacialNameAt(
+          unit,
+          matchStartMs + a.fromSeconds * 1000,
+          matchStartMs,
+        );
       if (racial) a.readyTrinketRacial = racial;
     }
     const fromMs = matchStartMs + a.fromSeconds * 1000;
@@ -2301,7 +2318,13 @@ export function formatKillAttemptsForContext(
     lines.push(KILL_ATTEMPTS_NO_TRINKET_LEGEND);
   if (attempts.some((a) => a.trinketRacialLockUntilSeconds !== undefined))
     lines.push(KILL_ATTEMPTS_RACIAL_LOCK_LEGEND);
-  if (attempts.some((a) => a.trinketHiddenPressBackSeconds !== undefined))
+  if (
+    attempts.some(
+      (a) =>
+        a.trinketHiddenPressBackSeconds !== undefined ||
+        a.trinketHiddenPressUncertain,
+    )
+  )
     lines.push(KILL_ATTEMPTS_HIDDEN_PRESS_LEGEND);
   if (attempts.some((a) => a.readyTrinketRacial !== undefined))
     lines.push(KILL_ATTEMPTS_RACIAL_READY_LEGEND);
@@ -2337,7 +2360,9 @@ export function formatKillAttemptsForContext(
             ? `${NO_PRESSABLE_TRINKET_WORDS} (${[...up, softer].join("; ")})`
             : a.trinketRacialLockUntilSeconds === undefined
               ? a.trinketHiddenPressBackSeconds === undefined
-                ? `trinket up (${[...up, softer].join("; ")})`
+                ? a.trinketHiddenPressUncertain
+                  ? `${TRINKET_HIDDEN_PRESS_WORDS} (${[...up, softer].join("; ")})`
+                  : `trinket up (${[...up, softer].join("; ")})`
                 : `${TRINKET_HIDDEN_PRESS_WORDS} (${[`back ${fmtTime(cdWholeSecond(a.trinketHiddenPressBackSeconds))}`, ...up, softer].join("; ")})`
               : `${TRINKET_RACIAL_LOCK_WORDS} (${[`back ${fmtTime(cdWholeSecond(a.trinketRacialLockUntilSeconds))}`, ...up, softer].join("; ")})`;
     const outcome = failure ? `FAILED: ${failure.text}` : "KILL";
