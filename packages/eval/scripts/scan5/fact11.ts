@@ -214,6 +214,7 @@ import {
 import { groundingRedirects } from "@gladlog/analysis/src/utils/groundingRedirects";
 import {
   extractKillAttempts,
+  killCreditEndMs,
   STEALTH_SELF_ENDED_WORDS,
   stealthEndedByHitInRound,
   stealthOwnActionEndS,
@@ -1903,7 +1904,6 @@ function attemptWindowPlacer(
   fromSec: number,
   toSec: number,
 ) => (ms: number) => "in" | "out" | "maybe" {
-  const roundEnd = roundEndMs(ctx.legacy);
   let attempts: ReturnType<typeof extractKillAttempts> | undefined;
   return (targetName, fromSec, toSec) => {
     const fromMs = ctx.start + fromSec * 1000;
@@ -1928,10 +1928,8 @@ function attemptWindowPlacer(
       }
       if (!attempt) return "maybe";
       const lo = ctx.start + attempt.fromSeconds * 1000;
-      const hi = Math.min(
-        ctx.start + (attempt.toSeconds + KILL_CREDIT_SLACK_S) * 1000,
-        roundEnd,
-      );
+      // the producer's own credit end (`killCreditEndMs`, pipeline T326)
+      const hi = killCreditEndMs(ctx.legacy, ctx.start, attempt.toSeconds);
       return ms >= lo && ms <= hi ? "in" : "out";
     };
   };
