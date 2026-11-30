@@ -15,9 +15,10 @@
  * name and rendered second, as scan5/t172). Checked = every printed distance
  * whose instance and caster are found. Kinds:
  *  - `interpolated across a long span`: the printed distance is not the one
- *    between the units' readings, where a unit on a long span reads its
- *    nearest raw sample (`getUnitRawPositionAtTime`, the guard
- *    `CC_POSITION_MAX_GAP_MS`) and any other its guarded point;
+ *    between the units' readings — the producer's own guarded read
+ *    (`getUnitPositionAtTime`, the guard `CC_POSITION_MAX_GAP_MS`), which
+ *    takes the nearer sample across a long span (bundle B review
+ *    80-WSL-BWB-1 #7: a raw sampler picks another of two same-ms samples);
  *  - `beyond the control's reach across a long span`: the printed distance
  *    exceeds the caster's reach for the control (`spellReachForCaster`) by
  *    more than `RANGE_HITBOX_SLACK_YD` while a unit may have left its read
@@ -34,7 +35,6 @@ import {
 import {
   distanceBetween,
   getUnitPositionAtTime,
-  getUnitRawPositionAtTime,
   positionSampleSpanMs,
 } from "@gladlog/analysis/src/utils/losAnalysis";
 import { MAX_INTERPOLATION_SPAN_MS } from "@gladlog/analysis/src/utils/positionSampling";
@@ -103,10 +103,11 @@ export function run(ctx: IRoundCtx): void {
     const wide = [caster, holder].filter(longSpan);
     if (wide.length === 0) continue;
     const printed = +d[1]!;
+    // the producer's own guarded read (across a long span it takes the
+    // nearer sample): a raw sampler picks another of two same-ms samples
+    // (bundle B review 80-WSL-BWB-1 #7)
     const readOf = (u: any) =>
-      longSpan(u)
-        ? getUnitRawPositionAtTime(u, ms, CC_POSITION_MAX_GAP_MS)
-        : getUnitPositionAtTime(u, ms, CC_POSITION_MAX_GAP_MS);
+      getUnitPositionAtTime(u, ms, CC_POSITION_MAX_GAP_MS);
     const a = readOf(caster);
     const b = readOf(holder);
     const read =

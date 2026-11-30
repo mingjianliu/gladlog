@@ -41,6 +41,7 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
+import { exposureRefCandidates } from "@gladlog/analysis/src/utils/exposureEnemyRef";
 import {
   controlLandsOnHealer,
   healerInCombatFromMs,
@@ -132,13 +133,19 @@ export function run(ctx: IRoundCtx): void {
     }
     return set;
   };
-  const enemyOf = (ref: string): any => {
-    const pid = /\((\d+)\(/.exec(ref);
-    if (pid) return ctx.unitOfPid(pid[1]);
-    const spec = ref.replace(/\s*\(.*$/, "").trim();
-    const of = enemies.filter((u: any) => specToString(u.spec) === spec);
-    return of.length === 1 ? of[0] : undefined;
-  };
+  // the enemies a printed reference stands for, read through the renderer's
+  // own grammar: a bare spec is every enemy of that spec (bundle B review
+  // 80-WSL-BWB-1 #6)
+  const enemiesOf = (ref: string): any[] =>
+    exposureRefCandidates(
+      ref,
+      enemies,
+      (u: any) => specToString(u.spec),
+      (label) => {
+        const pid = /^(\d+)\(/.exec(label);
+        return pid ? ctx.unitOfPid(pid[1]) : undefined;
+      },
+    );
   ctx.lines.forEach((line) => {
     const m = LINE.exec(line);
     if (!m) return;
@@ -147,7 +154,7 @@ export function run(ctx: IRoundCtx): void {
     const fact = (what: string) =>
       `${ctx.roundKey}:${healer.id}:${sec}:${what}`;
     for (const group of m[2]!.split("; ")) {
-      const enemy = enemyOf(group.slice(0, group.indexOf(": ")));
+      const listed = enemiesOf(group.slice(0, group.indexOf(": ")));
       const spells = group.slice(group.indexOf(": ") + 2).split(", ");
       for (const sp of spells) {
         const s = SPELL.exec(sp.trim());
@@ -172,14 +179,14 @@ export function run(ctx: IRoundCtx): void {
           ctx.units,
         );
         const named = idsOf(s[1]!);
-        const used = enemy ? named.filter((id) => usedOf(enemy).has(id)) : [];
-        const ids = used.length > 0 ? used : named;
-        if (
-          state &&
-          !(ids.length ? ids : [""]).some((id) =>
-            controlLandsOnHealer(state, id, enemy),
-          )
-        ) {
+        const lands = (enemy: any): boolean => {
+          const used = enemy ? named.filter((id) => usedOf(enemy).has(id)) : [];
+          const ids = used.length > 0 ? used : named;
+          return (ids.length ? ids : [""]).some((id) =>
+            controlLandsOnHealer(state!, id, enemy),
+          );
+        };
+        if (state && !(listed.length > 0 ? listed : [undefined]).some(lands)) {
           const name = state.spellId
             ? getEnglishSpellName(state.spellId, state.spellId)
             : state.kind;

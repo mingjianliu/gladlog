@@ -70,6 +70,7 @@ import {
   SAVE_AURA_END_UNSEEN_IDS,
   stealthImmunityHitMs,
 } from "./enemyDefensives";
+import { formatExposureEnemyRef } from "./exposureEnemyRef";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -998,9 +999,11 @@ function buildEnemyRefMap(
   for (const [name, spec] of specByEnemyName) {
     refMap.set(
       name,
-      (specCounts.get(spec) ?? 0) > 1
-        ? `${spec} (${labelOfName ? labelOfName(name) : name})`
-        : spec,
+      formatExposureEnemyRef(
+        spec,
+        labelOfName ? labelOfName(name) : name,
+        (specCounts.get(spec) ?? 0) > 1,
+      ),
     );
   }
   return refMap;
@@ -1374,7 +1377,11 @@ export function formatHealerExposureEntries(
   const refMap = buildEnemyRefMap(exposures, labelOfName);
   const refOf = (t: IHealerCCThreat) =>
     refMap.get(t.enemyName) ??
-    `${t.enemySpec} (${labelOfName ? labelOfName(t.enemyName) : t.enemyName})`;
+    formatExposureEnemyRef(
+      t.enemySpec,
+      labelOfName ? labelOfName(t.enemyName) : t.enemyName,
+      true,
+    );
 
   return exposures.map((e) => {
     // Make the subject explicit (2026-07-16 DPS baseline: in matches 021 and

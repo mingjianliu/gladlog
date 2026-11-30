@@ -33,6 +33,7 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
+import { exposureRefCandidates } from "@gladlog/analysis/src/utils/exposureEnemyRef";
 import {
   placingPressReadyAt,
   SPEC_PRIMARY_CC,
@@ -132,12 +133,16 @@ export function run(ctx: IRoundCtx): void {
   // a bare spec names every enemy of that spec: the producer prints it when
   // one of them carries the threats (codex 85-tk-L8-T311-1 #4, 0d211b8b r2:
   // two Retribution Paladins)
-  const enemiesOf = (ref: string): any[] => {
-    const pid = /\((\d+)\(/.exec(ref);
-    if (pid) return [ctx.unitOfPid(pid[1])].filter(Boolean);
-    const spec = ref.replace(/\s*\(.*$/, "").trim();
-    return enemies.filter((u: any) => specToString(u.spec) === spec);
-  };
+  const enemiesOf = (ref: string): any[] =>
+    exposureRefCandidates(
+      ref,
+      enemies,
+      (u: any) => specToString(u.spec),
+      (label) => {
+        const pid = /^(\d+)\(/.exec(label);
+        return pid ? ctx.unitOfPid(pid[1]) : undefined;
+      },
+    );
   // the ids the printed name stands for on that enemy: the ones it put out,
   // else the spec default's own id when the name is that (the producer's
   // template, #5), else every DR id of the name

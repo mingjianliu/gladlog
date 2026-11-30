@@ -172,6 +172,7 @@ import * as effectHolder from "@gladlog/analysis/src/utils/effectHolder";
 import * as enemyCDs from "@gladlog/analysis/src/utils/enemyCDs";
 import * as enemyDefensives from "@gladlog/analysis/src/utils/enemyDefensives";
 import * as enemyInterrupts from "@gladlog/analysis/src/utils/enemyInterrupts";
+import * as exposureEnemyRef from "@gladlog/analysis/src/utils/exposureEnemyRef";
 import * as externalDamage from "@gladlog/analysis/src/utils/externalDamage";
 import * as forcedDisplacement from "@gladlog/analysis/src/utils/forcedDisplacement";
 import * as gapClosers from "@gladlog/analysis/src/utils/gapClosers";
@@ -2269,6 +2270,16 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/creatureType.ts`,
     symbol: "playerCreatureTypeAt",
     mod: creatureType,
+  },
+  {
+    file: `${A}/utils/exposureEnemyRef.ts`,
+    symbol: "formatExposureEnemyRef",
+    mod: exposureEnemyRef,
+  },
+  {
+    file: `${A}/utils/exposureEnemyRef.ts`,
+    symbol: "exposureRefCandidates",
+    mod: exposureEnemyRef,
   },
   {
     file: `${A}/utils/healerExposureAnalysis.ts`,

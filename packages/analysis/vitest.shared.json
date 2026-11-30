@@ -192,6 +192,7 @@
     "test/enemyDefSaveEffect.test.ts",
     "test/enemyDefensives.test.ts",
     "test/englishSpellNameFallback.test.ts",
+    "test/exposureEnemyRef.test.ts",
     "test/externalDamage.test.ts",
     "test/externalReach.test.ts",
     "test/f20Immunity.test.ts",
