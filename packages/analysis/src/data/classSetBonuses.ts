@@ -239,8 +239,8 @@ export const SET_BONUS_COOLDOWN_ROWS: Readonly<
   // and Whirling Dragon Punch 152175 (and their damage spells). Corpus
   // (605 + 1215, Windwalkers without Heart of the Jade Serpent): Strike of
   // the Windlord re-press gaps under 29.5 s — 0 of 612 for 0–1 pieces, 0 of
-  // 26 for 2–3, 1 of 12 for the one 4-piece wearer (05b762f1 r16: 28.0 s;
-  // 35 − 5 Communion With Wind − 2.5 = 27.5).
+  // 26 for 2–3, 1 of 12 for the one 4-piece wearer (05b762f1 r4: 81.671 →
+  // 109.669 s, 27.998 s; 35 − 5 Communion With Wind − 2.5 = 27.5).
   "392983": [
     {
       bonusSpellId: "1264843",

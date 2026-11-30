@@ -77,6 +77,10 @@
  * than the cooldown, so the real value is at least the largest of them).
  */
 import {
+  EVENT_COOLDOWN_REDUCTIONS,
+  eventTriggerTimesMs,
+} from "@gladlog/analysis/src/data/talentScriptedCooldowns";
+import {
   cdAvailableAt,
   cdMaybeAvailableAt,
   cdSecondsUntilReady,
@@ -115,7 +119,11 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
   [...new Set(Object.values(TARGETS))].map((n) => `cdResidual|${n}`),
 );
 
-const GROVE_GUARDIAN = "102693";
+/** Cenarius' Guidance: the producer's own row — its summons (Grove Guardian
+ * and, since T378, the Dryads) and their fades (codex 85-tk-L10-T378-1 #2:
+ * 7a4d43c8 r1 had 15 guardian fades and 2 Dryad fades in one gap) */
+const GUIDANCE = EVENT_COOLDOWN_REDUCTIONS["393371"]!;
+const GUIDANCE_SUMMONS: readonly string[] = GUIDANCE.triggerSummonIds ?? [];
 const GUARDIAN_LIFE_S = 8;
 const INCARNATION_BUFF = "117679";
 const UA = "1259790";
@@ -161,7 +169,7 @@ export function run(ctx: IRoundCtx): void {
   };
   const summonsOf = (unitId: string): number[] =>
     allSummonsOf(unitId)
-      .filter((s) => s.id === GROVE_GUARDIAN)
+      .filter((s) => GUIDANCE_SUMMONS.includes(s.id))
       .map((s) => s.t);
 
   for (const u of ctx.players as any[]) {
@@ -191,11 +199,11 @@ export function run(ctx: IRoundCtx): void {
             t < b
           );
         });
-      /** guardians whose 8 s ran out inside (a, b] */
+      /** guardians and Dryads that faded inside (a, b] — the producer's
+       * fade times (`eventTriggerTimesMs` on the Guidance row) */
+      const fadeTimes = eventTriggerTimesMs(u, GUIDANCE).map((ms) => sec(ms));
       const fadesIn = (a: number, b: number): number =>
-        summonsOf(u.id).filter(
-          (s) => s + GUARDIAN_LIFE_S > a && s + GUARDIAN_LIFE_S <= b,
-        ).length;
+        fadeTimes.filter((f) => f > a && f <= b).length;
       for (const [i, c] of cd.casts.entries()) {
         if (i === 0 || c.freeRecast) continue;
         const t = c.timeSeconds;
