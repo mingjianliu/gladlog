@@ -21,6 +21,7 @@ import {
   reconstructEnemyCDTimeline,
   reflectedCopyRowsOfPress,
 } from "../src/utils/enemyCDs";
+import { auraOffensiveOccurrences } from "../src/utils/offensiveAuraOccurrences";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -192,6 +193,27 @@ describe("T301 — a reflected offensive debuff on its own caster", () => {
     (u.missesOut as object[]).push(reflect("370969", 17.938));
     expect(reflectedOffensiveAuraRuns(u)).toHaveLength(1);
     expect(ask(u as never, 20.346)).toBe(false);
+  });
+  it("a REFLECT row appended after a first occurrence read is read again (codex 80-WSL-BWB-1 #3)", () => {
+    // the copy alone, no press: an aura with no cast is an occurrence of its
+    // own ("no press") until the REFLECT row keys it as the reflected copy
+    const u = hunter([]) as TUnit;
+    u.spellCastEvents = [];
+    const names = () =>
+      auraOffensiveOccurrences(u as never, round as never).occurrences.map(
+        (o) => `${o.spellId}@${o.startMs}`,
+      );
+    const before = names();
+    expect(before.length).toBeGreaterThan(0);
+    (u.missesOut as object[]).push(reflect("370969", 17.938));
+    const fresh = hunter([reflect("370969", 17.938)]) as TUnit;
+    fresh.spellCastEvents = [];
+    expect(names()).toEqual(
+      auraOffensiveOccurrences(fresh as never, round as never).occurrences.map(
+        (o) => `${o.spellId}@${o.startMs}`,
+      ),
+    );
+    expect(names()).not.toEqual(before);
   });
   it("a press reflected back is refused: its copy on its caster is no landing (codex T301-1 #1)", () => {
     // fc0bed09 r5: Mindgames reflected at 107.691, its copy on the priest

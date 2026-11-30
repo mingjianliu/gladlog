@@ -34,22 +34,18 @@
  *    alone hold up (all five probes of the second true → false without
  *    them, on the owner's side). Counted: every tagged line in a span.
  */
-import { effectSpanIdsOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import {
   friendlyOffensiveCdActiveAt,
   hasOffensiveSpellActive,
   offensiveCdOfAura,
+  reflectedOffensiveAuraRuns,
 } from "@gladlog/analysis/src/utils/cooldowns";
-// a namespace read, so the scan also runs on a tree from before T301 (its
-// before numbers): there every row with the signature is unkeyed
-import * as cooldownsModule from "@gladlog/analysis/src/utils/cooldowns";
 import {
-  EFFECT_START_AFTER_S,
   reconstructEnemyCDTimeline,
+  reflectedCopyRowsOfPress,
 } from "@gladlog/analysis/src/utils/enemyCDs";
-import * as enemyCDsModule from "@gladlog/analysis/src/utils/enemyCDs";
 import { auraOffensiveOccurrences } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
@@ -102,173 +98,14 @@ function signatureSpansOf(
   return out.sort((x, y) => x[0] - y[0]);
 }
 
-type IRun = {
-  spellId: string;
-  cdId: string;
-  fromMs: number;
-  toMs: number;
-  rows: any[];
-};
-/** The producer's selections, written out here for a tree without them
- * (the base of the before count); where the producer's exist the two are
- * compared (`selection mismatch`). The runs (`reflectedOffensiveAuraRuns`):
- * a REFLECT miss row of the caster's of the same cooldown at most 1 s
- * before the APPLIED; a re-broadcast pair continues the run; an APPLIED in
- * an open run ends it 1 ms before and is asked anew. */
-function localRuns(u: any): IRun[] {
-  const reflects = ((u.missesOut ?? []) as any[]).filter(
-    (m) => m.missType === "REFLECT" && !!m.spellId,
-  );
-  if (reflects.length === 0) return [];
-  const own = ((u.auraEvents ?? []) as any[]).filter(
-    (a) =>
-      a.auraType === "DEBUFF" &&
-      !!a.spellId &&
-      a.srcUnitId === u.id &&
-      a.destUnitId === u.id,
-  );
-  const kept = new Set(dropAuraRebroadcasts(own));
-  const out: IRun[] = [];
-  const open = new Map<string, IRun>();
-  for (const a of own) {
-    const id = String(a.spellId);
-    const run = open.get(id);
-    if (!kept.has(a)) {
-      run?.rows.push(a);
-      continue;
-    }
-    if (run) {
-      if (ev(a) === REMOVED) {
-        run.rows.push(a);
-        run.toMs = tsOf(a);
-        open.delete(id);
-        continue;
-      }
-      if (ev(a) !== APPLIED) {
-        run.rows.push(a);
-        continue;
-      }
-      run.toMs = tsOf(a) - 1;
-      open.delete(id);
-    }
-    if (ev(a) !== APPLIED) continue;
-    const cdId = offensiveCdOfAura(id, u.spec);
-    if (cdId === undefined) continue;
-    const t = tsOf(a);
-    if (
-      !reflects.some(
-        (m) =>
-          tsOf(m) <= t &&
-          t - tsOf(m) <= 1000 &&
-          (m.spellId === id ||
-            m.spellId === cdId ||
-            offensiveCdOfAura(String(m.spellId), u.spec) === cdId),
-      )
-    )
-      continue;
-    const r: IRun = { spellId: id, cdId, fromMs: t, toMs: Infinity, rows: [a] };
-    out.push(r);
-    open.set(id, r);
-  }
-  return out;
-}
-/** `reflectedCopyRowsOfPress`, written out (see `localRuns`) */
-function localCopyRows(
-  u: any,
-  runs: readonly IRun[],
-  castSpellId: string,
-  castMs: number,
-  untilMs: number,
-  units: Record<string, any> | undefined,
-): Set<object> {
-  const out = new Set<object>();
-  const ids = effectSpanIdsOfCast(castSpellId);
-  const cd = offensiveCdOfAura(castSpellId, u.spec) ?? castSpellId;
-  const mine = runs.filter(
-    (r) =>
-      r.fromMs >= castMs - 1 &&
-      r.fromMs < untilMs - 1 &&
-      r.fromMs <= castMs + EFFECT_START_AFTER_S * 1000 + 1000 &&
-      (ids.has(r.spellId) || r.cdId === cd || r.cdId === castSpellId),
-  );
-  if (mine.length === 0) return out;
-  const name = getEnglishSpellName(castSpellId, "");
-  for (const r of mine) for (const a of r.rows) out.add(a);
-  const spells = (d: any): Array<[string, string]> => [
-    ...(d.spellId ? [[d.spellId, d.spellName ?? ""] as [string, string]] : []),
-    ...(d.attackSpellId
-      ? [[d.attackSpellId, d.attackSpellName ?? ""] as [string, string]]
-      : []),
-  ];
-  const byName = ([id, nm]: [string, string]) =>
-    name !== "" && getEnglishSpellName(id, nm) === name;
-  const rows = [
-    ...((u.damageOut ?? []) as any[]),
-    ...((u.healOut ?? []) as any[]),
-    ...((u.missesOut ?? []) as any[]).filter((m) => m.missType === "ABSORB"),
-  ];
-  const toMs = Math.max(...mine.map((r) => r.toMs));
-  const inPress = (t: number) =>
-    t >= castMs - 500 &&
-    t < untilMs &&
-    t <=
-      Math.min(untilMs, Number.isFinite(toMs) ? toMs : castMs + 10_000) + 1000;
-  const landedElsewhere =
-    rows.some(
-      (d) =>
-        d.srcUnitId === u.id &&
-        d.destUnitId !== u.id &&
-        inPress(tsOf(d)) &&
-        spells(d).some(([id]) => ids.has(id)),
-    ) ||
-    Object.values(units ?? {}).some(
-      (x: any) =>
-        x.id !== u.id &&
-        ((x.auraEvents ?? []) as any[]).some(
-          (a) =>
-            a.srcUnitId === u.id &&
-            !!a.spellId &&
-            ids.has(a.spellId) &&
-            ev(a) !== REMOVED &&
-            inPress(tsOf(a)),
-        ),
-    );
-  const fully = mine.some((r) => r.spellId === castSpellId) && !landedElsewhere;
-  const nameOnly = (d: any) =>
-    spells(d).some(byName) && !spells(d).some(([id]) => ids.has(id));
-  const inRun = (t: number, lead: number) =>
-    mine.some((r) => t >= r.fromMs - lead && t < untilMs && t <= r.toMs + 1000);
-  for (const d of rows) {
-    if (d.srcUnitId !== u.id) continue;
-    const t = tsOf(d);
-    const onCaster =
-      d.destUnitId === u.id &&
-      inRun(t, 0) &&
-      spells(d).some(
-        ([id, nm]) =>
-          mine.some((r) => r.spellId === id) || ids.has(id) || byName([id, nm]),
-      );
-    if (onCaster || (fully && nameOnly(d) && inRun(t, 1000))) out.add(d);
-  }
-  if (fully)
-    for (const a of (u.auraEvents ?? []) as any[])
-      if (a.srcUnitId === u.id && nameOnly(a) && inRun(tsOf(a), 1000))
-        out.add(a);
-  return out;
-}
-const producerRuns = (cooldownsModule as any).reflectedOffensiveAuraRuns as
-  ((x: any) => readonly IRun[]) | undefined;
-const producerCopyRows = (enemyCDsModule as any).reflectedCopyRowsOfPress as
-  | ((
-      x: any,
-      castSpellId: string,
-      castMs: number,
-      untilMs: number,
-      units?: Record<string, any>,
-    ) => ReadonlySet<object>)
-  | undefined;
-const runsOf = (u: any): readonly IRun[] =>
-  producerRuns ? producerRuns(u) : localRuns(u);
+/** the producer's runs (`reflectedOffensiveAuraRuns`) — imported, never
+ * restated here (Shared-Predicate Rule; codex 80-WSL-BWB-1 #9: the gate ran
+ * its own copies, with a literal 1 s window, beside the producer's). The
+ * before count's written-out selectors (for a tree without these exports)
+ * are kept outside the gate, in eval-private
+ * runs/next-round-2026-11-24/T301-bwb/t301-with-local-selectors.ts. */
+type IRun = ReturnType<typeof reflectedOffensiveAuraRuns>[number];
+const runsOf = (u: any): readonly IRun[] => reflectedOffensiveAuraRuns(u);
 /** the presses whose copy a run is: the caster's cast rows from 3 s before
  * it to 1 ms after (the producer's window opens 1 ms before the press,
  * codex 85-tk-L4-T301-1d #10), each with its next press of the spell */
@@ -288,18 +125,21 @@ const pressesOf = (u: any, runs: readonly IRun[]) => {
     }));
 };
 /** every row the copies' presses do not count as a landing, by the
- * producer's selection (or its written-out copy) */
+ * producer's selection (`reflectedCopyRowsOfPress`) */
 const copyRowsOf = (
   u: any,
   units: Record<string, any> | undefined,
-  local = false,
 ): Set<object> => {
-  const runs = local ? localRuns(u) : runsOf(u);
+  const runs = runsOf(u);
   const out = new Set<object>(runs.flatMap((r) => r.rows));
   for (const { e, untilMs } of pressesOf(u, runs))
-    for (const x of !local && producerCopyRows
-      ? producerCopyRows(u, String(e.spellId), tsOf(e), untilMs, units)
-      : localCopyRows(u, runs, String(e.spellId), tsOf(e), untilMs, units))
+    for (const x of reflectedCopyRowsOfPress(
+      u,
+      String(e.spellId),
+      tsOf(e),
+      untilMs,
+      units,
+    ))
       out.add(x);
   return out;
 };
@@ -363,36 +203,7 @@ export function run(ctx: IRoundCtx): void {
       const teamIds = new Set<string>(team.map((p) => p.id));
       const clean = swap.get(u.id) ?? u;
       const runs = runsOf(u);
-      if (producerRuns) {
-        // the runs and the rows they select (codex 85-tk-L4-T301-1b #7)
-        const idx = new Map<any, number>(
-          ((u.auraEvents ?? []) as any[]).map((x, i) => [x, i]),
-        );
-        const key = (r: IRun) =>
-          `${r.spellId}|${r.fromMs}|${r.toMs}|${r.rows.map((x) => idx.get(x) ?? -1).join(".")}`;
-        const rowIds = (set: Set<object>) =>
-          [...set]
-            .map(
-              (x: any) =>
-                idx.get(x) ??
-                // an effect row: its line, or its instant, spell and target
-                // (codex 85-tk-L4-T301-1d #11)
-                `x${x.logLine?.lineIndex ?? ""}|${tsOf(x)}|${x.spellId}|${x.destUnitId}`,
-            )
-            .sort()
-            .join(".");
-        const a = `${runs.map(key).join(",")} / ${rowIds(copyRowsOf(u, legacy.units))}`;
-        const b = `${localRuns(u).map(key).join(",")} / ${rowIds(copyRowsOf(u, legacy.units, true))}`;
-        ctx.bump("reflectedOffensiveRow");
-        if (a !== b)
-          ctx.violate(
-            "reflectedOffensiveRow",
-            "selection mismatch",
-            ctx.start,
-            `${u.id}|mismatch`,
-            `${u.name}: producer ${a} vs scan ${b}`,
-          );
-      }
+      ctx.bump("reflectedOffensiveRow");
       for (const [from, sigTo, auraId] of signatureSpansOf(u, endMs)) {
         const run = runs.find((r) => r.spellId === auraId && r.fromMs === from);
         const to = run ? Math.min(run.toMs, endMs) : sigTo;

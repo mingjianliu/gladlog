@@ -581,9 +581,10 @@ export function auraOffensiveOccurrences(
       ? roundEndMs(bounds)
       : undefined;
   // …and the rows the evidence is read from: a unit whose damage / heal
-  // rows, casts (its next press), deaths or aura rows grew since is read
-  // again (codex 85-tk-L5-T308-1b #10, 1c #8, 1d #6)
-  const key = `${bounds.startTime}:${bounds.endTime}:${roundEnd ?? "-"}:${unit.damageOut?.length ?? 0}:${unit.healOut?.length ?? 0}:${unit.spellCastEvents?.length ?? 0}:${unit.deathRecords?.length ?? 0}:${unit.auraEvents?.length ?? 0}:${OFFENSIVE_AURA_FLAGS.demonic}`;
+  // rows, casts (its next press), deaths, aura rows or miss rows grew since
+  // is read again (codex 85-tk-L5-T308-1b #10, 1c #8, 1d #6; the miss rows
+  // key T301's reflected runs, codex 80-WSL-BWB-1 #3)
+  const key = `${bounds.startTime}:${bounds.endTime}:${roundEnd ?? "-"}:${unit.damageOut?.length ?? 0}:${unit.healOut?.length ?? 0}:${unit.spellCastEvents?.length ?? 0}:${unit.deathRecords?.length ?? 0}:${unit.auraEvents?.length ?? 0}:${unit.missesOut?.length ?? 0}:${OFFENSIVE_AURA_FLAGS.demonic}`;
   let byKey = cache.get(unit);
   if (!byKey) {
     byKey = new Map();
