@@ -43,8 +43,10 @@ import {
   reflectedOffensiveAuraRuns,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import {
+  copyRunInPressWindow,
   reconstructEnemyCDTimeline,
   reflectedCopyRowsOfPress,
+  reflectedCopyRunsOfPress,
 } from "@gladlog/analysis/src/utils/enemyCDs";
 import { auraOffensiveOccurrences } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -70,7 +72,9 @@ const isSignature = (u: any, a: any): boolean =>
   a.srcUnitId === u.id &&
   a.destUnitId === u.id &&
   !!a.spellId &&
-  offensiveCdOfAura(String(a.spellId)) !== undefined;
+  // the caster's spec, as the producer asks it (codex 85-tk-L4-T301-bwb-1
+  // #2: a spec-keyed cooldown aura was no candidate here)
+  offensiveCdOfAura(String(a.spellId), u.spec) !== undefined;
 
 /** every application with the signature (self-sourced, self-targeted
  * offensive DEBUFF): [APPLIED ms, end ms, auraId] — the inventory. A
@@ -106,23 +110,25 @@ function signatureSpansOf(
  * runs/next-round-2026-11-24/T301-bwb/t301-with-local-selectors.ts. */
 type IRun = ReturnType<typeof reflectedOffensiveAuraRuns>[number];
 const runsOf = (u: any): readonly IRun[] => reflectedOffensiveAuraRuns(u);
-/** the presses whose copy a run is: the caster's cast rows from 3 s before
- * it to 1 ms after (the producer's window opens 1 ms before the press,
- * codex 85-tk-L4-T301-1d #10), each with its next press of the spell */
-const pressesOf = (u: any, runs: readonly IRun[]) => {
+/** the presses whose copy a run is — those the producer gives a copy run
+ * (`reflectedCopyRunsOfPress`, its own window; codex 85-tk-L4-T301-bwb-1
+ * #1) — each with its next press of the spell */
+const pressesOf = (u: any) => {
   const casts = ((u.spellCastEvents ?? []) as any[]).filter(
     (e) => ev(e) === "SPELL_CAST_SUCCESS",
   );
   return casts
-    .filter((e) =>
-      runs.some((r) => tsOf(e) <= r.fromMs + 1 && r.fromMs - tsOf(e) <= 3000),
-    )
     .map((e) => ({
       e,
       untilMs:
         casts.find((x) => x.spellId === e.spellId && tsOf(x) > tsOf(e))?.logLine
           .timestamp ?? Infinity,
-    }));
+    }))
+    .filter(
+      ({ e, untilMs }) =>
+        reflectedCopyRunsOfPress(u, String(e.spellId), tsOf(e), untilMs)
+          .length > 0,
+    );
 };
 /** every row the copies' presses do not count as a landing, by the
  * producer's selection (`reflectedCopyRowsOfPress`) */
@@ -132,7 +138,7 @@ const copyRowsOf = (
 ): Set<object> => {
   const runs = runsOf(u);
   const out = new Set<object>(runs.flatMap((r) => r.rows));
-  for (const { e, untilMs } of pressesOf(u, runs))
+  for (const { e, untilMs } of pressesOf(u))
     for (const x of reflectedCopyRowsOfPress(
       u,
       String(e.spellId),
@@ -207,7 +213,7 @@ export function run(ctx: IRoundCtx): void {
       for (const [from, sigTo, auraId] of signatureSpansOf(u, endMs)) {
         const run = runs.find((r) => r.spellId === auraId && r.fromMs === from);
         const to = run ? Math.min(run.toMs, endMs) : sigTo;
-        const cdId = offensiveCdOfAura(auraId)!;
+        const cdId = offensiveCdOfAura(auraId, u.spec)!;
         const label = `${getEnglishSpellName(cdId, "")} ${cdId} ← ${auraId}`;
         const fact = `${u.id}|${auraId}|${from}`;
         const at = `${u.name} at ${fmtS(Math.floor((from - ctx.start) / 1000))}–${fmtS(Math.floor((to - ctx.start) / 1000))}`;
@@ -276,14 +282,18 @@ export function run(ctx: IRoundCtx): void {
                 // the press whose copy the span is, whatever id its press
                 // is logged under (Predator's Wake 1259431 for 1246167's
                 // copy 1246168, codex 85-tk-L4-T301-1f #1): the entry
-                // pressed up to 3 s before the span, to 1 ms after
+                // whose press's start window the span opens in, the
+                // producer's own window (`copyRunInPressWindow`, codex
+                // 85-tk-L4-T301-bwb-1 #1)
                 .filter(
                   (c) =>
                     c.spellId === cdId ||
                     c.spellId === auraId ||
                     (typeof c.castTimeSeconds === "number" &&
-                      from - (ctx.start + c.castTimeSeconds * 1000) <= 3000 &&
-                      ctx.start + c.castTimeSeconds * 1000 <= from + 1),
+                      copyRunInPressWindow(
+                        from,
+                        ctx.start + c.castTimeSeconds * 1000,
+                      )),
                 )
                 // a refused press's intent end reads its copy as the
                 // channel's length (the channel ran that long): not the

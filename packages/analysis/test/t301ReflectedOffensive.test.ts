@@ -17,6 +17,7 @@ import {
   withoutReflectedOffensiveRows,
 } from "../src/utils/cooldowns";
 import {
+  copyRunInPressWindow,
   pressRefusalMissRow,
   reconstructEnemyCDTimeline,
   reflectedCopyRowsOfPress,
@@ -193,6 +194,16 @@ describe("T301 — a reflected offensive debuff on its own caster", () => {
     (u.missesOut as object[]).push(reflect("370969", 17.938));
     expect(reflectedOffensiveAuraRuns(u)).toHaveLength(1);
     expect(ask(u as never, 20.346)).toBe(false);
+  });
+  it("a press's start window: 1 ms before it to 2 s + the reflect tolerance after, before its next press (codex 85-tk-L4-T301-bwb-1 #1)", () => {
+    const press = at(10);
+    expect(copyRunInPressWindow(press - 1, press)).toBe(true);
+    expect(copyRunInPressWindow(press - 2, press)).toBe(false);
+    expect(copyRunInPressWindow(at(13), press)).toBe(true);
+    expect(copyRunInPressWindow(at(13) + 1, press)).toBe(false);
+    // the next press of the spell claims a run from 1 ms before it
+    expect(copyRunInPressWindow(at(12) - 2, press, at(12))).toBe(true);
+    expect(copyRunInPressWindow(at(12) - 1, press, at(12))).toBe(false);
   });
   it("a REFLECT row appended after a first occurrence read is read again (codex 80-WSL-BWB-1 #3)", () => {
     // the copy alone, no press: an aura with no cast is an occurrence of its

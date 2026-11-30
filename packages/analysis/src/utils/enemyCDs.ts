@@ -321,6 +321,27 @@ type ICopyCaster = Pick<ICombatUnit, "id"> &
     >
   >;
 /**
+ * Does a copy run opening at `runFromMs` fall in the start window of a press
+ * at `castMs` (T301)? From 1 ms before the press to `EFFECT_START_AFTER_S`
+ * plus the reflect tolerance after it, and before the caster's next press
+ * of the spell (`untilMs`). Shared with scan5 t301, which asks it of the
+ * timeline's entries (codex 85-tk-L4-T301-bwb-1 #1: the gate restated the
+ * window).
+ */
+export function copyRunInPressWindow(
+  runFromMs: number,
+  castMs: number,
+  untilMs = Infinity,
+): boolean {
+  return (
+    runFromMs >= castMs - 1 &&
+    runFromMs < untilMs - 1 &&
+    runFromMs <=
+      castMs + EFFECT_START_AFTER_S * 1000 + REFLECTED_AURA_AFTER_ROW_MS
+  );
+}
+
+/**
  * The copy runs of one press reflected back onto its own caster (T301):
  * `reflectedOffensiveAuraRuns` opened inside the press's start window
  * (before the caster's next press of the spell, `untilMs` — two presses
@@ -344,10 +365,7 @@ export function reflectedCopyRunsOfPress(
     spec,
   }).filter(
     (r) =>
-      r.fromMs >= castMs - 1 &&
-      r.fromMs < untilMs - 1 &&
-      r.fromMs <=
-        castMs + EFFECT_START_AFTER_S * 1000 + REFLECTED_AURA_AFTER_ROW_MS &&
+      copyRunInPressWindow(r.fromMs, castMs, untilMs) &&
       (ids.has(r.spellId) || r.cdId === cd || r.cdId === castSpellId),
   );
 }
