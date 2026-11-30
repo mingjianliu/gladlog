@@ -1108,6 +1108,8 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
       ["Defy Fate", "cheat-death proc"],
       ["Feign Death", "absorb"],
       ["Kill or Be Killed", "cheat-death proc"],
+      // a rider absorb shield (RIDER_ABSORB_SAVE_AURAS, ruling 2026-11-29)
+      ["Matted Fur", "absorb"],
       ["Nature's Guardian", "heal proc"],
       ["Purgatory", "cheat-death proc"],
       // a rider absorb shield (RIDER_ABSORB_SAVE_AURAS, user ruling 2026-10-20)
@@ -1815,6 +1817,52 @@ describe("enemyDefensiveEvents — a press-less rider absorb shield", () => {
         (e) => e.noPressLogged && e.spellId !== SHIELD_OF_VENGEANCE,
       ),
     ).toEqual([]);
+  });
+});
+
+// GH #225 B2 (pipeline T375), new ruling 2026-11-29: Matted Fur, the
+// absorb shield a Barkskin or Survival Instincts puts up, is a rider shield
+// (4ab243fc r0 1:02.315: 170,938 under a Restoration Druid's Barkskin).
+describe("enemyDefensiveEvents — Matted Fur rides Barkskin (B2)", () => {
+  const MATTED_FUR = "385787";
+  const BARKSKIN = "22812";
+  it("reads as an absorb self-save beside the Barkskin line, no press of its own", () => {
+    expect(RIDER_ABSORB_SAVE_AURAS.get(MATTED_FUR)).toBe("Matted Fur");
+    const absorbed = (atS: number, amount: number): any => ({
+      spellId: MATTED_FUR,
+      spellName: "Matted Fur",
+      srcUnitId: "e1",
+      srcUnitName: "e1",
+      destUnitId: "e1",
+      destUnitName: "e1",
+      attackerId: "f1",
+      absorbedAmount: amount,
+      timestamp: ms(atS),
+      logLine: {
+        event: LogEvent.SPELL_ABSORBED,
+        timestamp: ms(atS),
+        parameters: [],
+      },
+    });
+    const druid = unit("e1", {
+      auraEvents: [
+        applied(BARKSKIN, "e1", "e1", 62.315),
+        { ...applied(MATTED_FUR, "e1", "e1", 62.315), amount: 170_938 },
+        { ...removed(MATTED_FUR, "e1", "e1", 64.29), amount: 0 },
+        removed(BARKSKIN, "e1", "e1", 74.315),
+      ],
+      absorbsIn: [absorbed(63.0, 100_000), absorbed(64.2, 70_938)],
+      spellCastEvents: [cast(BARKSKIN, "e1", 62.315)],
+    });
+    const events = enemyDefensiveEvents(druid, [druid], combat);
+    expect(events.find((e) => e.spellId === MATTED_FUR)).toMatchObject({
+      kind: "self-save",
+      effect: "absorb",
+      spellName: "Matted Fur",
+      absorbedAmount: 170_938,
+      noPressLogged: true,
+    });
+    expect(events.some((e) => e.spellId === BARKSKIN)).toBe(true);
   });
 });
 

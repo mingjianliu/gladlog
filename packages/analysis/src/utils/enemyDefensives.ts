@@ -215,6 +215,14 @@ export const FEIGN_DEATH_ABSORB_AURA_IDS: ReadonlySet<string> = new Set(
  */
 export const RIDER_ABSORB_SAVE_AURAS: ReadonlyMap<string, string> = new Map([
   ["184662", "Shield of Vengeance"],
+  // Matted Fur (talent 385786): an absorb shield that goes up with a
+  // Barkskin or a Survival Instincts. New ruling 2026-11-29 (GH #225 B2,
+  // pipeline T375 — 4ab243fc r0 1:02.315: a 170,938 Matted Fur under a
+  // Restoration Druid's Barkskin, no line said so). DB2: 385787 absorbs
+  // every school (`abilityEffectsGenerated`, mask 127); its pressing casts
+  // are 22812 / 61336 (`ownShieldLinksGenerated`: 620 applications, 611
+  // with a press over the generator's corpus).
+  ["385787", "Matted Fur"],
 ]);
 
 /**
