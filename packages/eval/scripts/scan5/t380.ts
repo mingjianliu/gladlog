@@ -8,37 +8,33 @@
  * 806d1e28e).
  *
  *  - `killAttemptImmunityCoverage`: a FAILED line of an attempt the
- *    producer's own bounds place (`extractKillAttempts`, the unique attempt
- *    of the printed bracket on that target — its `targetUnitId`, its
- *    [from, `killCreditEndMs`]), against the immunities the producer
- *    reads (`saveAuraIntervals` with the owner's enemies as the team, a
- *    logged application, `isImmunitySaveAura`) in the attempt's immunity
- *    window (`killAttemptImmunityInWindow`), each asked whether it covers
- *    the attempt's damage (`killAttemptImmunityCovers` over
- *    `killAttemptDamageBySchoolOf`, A30: its schools at least
- *    `SCHOOL_SAVE_MIN_SHARE` of the damage aimed at the target, landed and
- *    absorbed; with no damage it covers). Kinds:
- *     - `forced, no immunity in the window`: the line reads `forced a full
- *       immunity` and the window holds none;
- *     - `forced, uncovered`: it reads so and every immunity in the window is
- *       a school-limited one that does not cover;
- *     - `forced, none held`: it reads so, and every immunity in the window
- *       that covers did not hold (below) — with a school-limited one that
- *       does not cover beside it, fact11's `immunityBaitedSelfBroken` takes
- *       the other one for the forced immunity (85-tk-L1-T380 mutation
- *       probe: 36 such lines on 605 + 1215 passed both gates);
- *     - `held, not forced`: it does not, and an immunity in the window
- *       covers and held — the producer's own break test: a stealth-kind one
- *       a hit (`stealthEndedByHitInRound`) or its holder's own action
- *       (`stealthOwnActionEndS`) ended inside the round did not hold, every
- *       other one did (a school-limited one counts as the full immunity
- *       once it covers, A30).
- *    The line reads `forced a full immunity` exactly when an immunity in
- *    the window held (the producer's `immunityBaited`). fact11's
- *    `immunityBaitedSelfBroken` reads the stealth side of the same fact. Counted: every FAILED line
- *    with a unique attempt whose window holds an immunity or that reads
- *    `forced a full immunity`. A bracket two attempts on the target share is
- *    not placed and not counted.
+ *    producer's own bounds place (`extractKillAttempts` over the capture's
+ *    `splitTeams` sides, the unique attempt of the printed bracket on that
+ *    target — its `targetUnitId`, its [from, `killCreditEndMs`]) reads
+ *    `forced a full immunity` exactly when the attempt's own attribution
+ *    says so (`attributeFailure`'s `immunityBaited` — the producer's
+ *    selection, never re-derived: codex 85-tk-L1-T380-1 #2). A line that
+ *    disagrees is named by what the window holds, read through the
+ *    producer's predicates: its immunities (`saveAuraIntervals` with the
+ *    enemies as the team, a logged application, `isImmunitySaveAura`,
+ *    `killAttemptImmunityInWindow`), whether each covers the attempt's
+ *    damage (`killAttemptImmunityCovers` over `killAttemptDamageBySchoolOf`,
+ *    A30: its schools at least `SCHOOL_SAVE_MIN_SHARE` of the damage aimed
+ *    at the target, landed and absorbed; with no damage it covers) and
+ *    whether it held (a stealth-kind one a hit, `stealthEndedByHitInRound`,
+ *    or its holder's own action, `stealthOwnActionEndS`, ended inside the
+ *    round did not). Kinds:
+ *     - `forced, no immunity in the window` / `forced, uncovered` (every
+ *       immunity there is a school-limited one that does not cover) /
+ *       `forced, none held` (every one that covers broke) / `forced, not
+ *       baited` (one held, the attribution still has none): the line reads
+ *       forced, the attribution does not;
+ *     - `held, not forced`: the attribution forced an immunity, the line
+ *       does not read so.
+ *    fact11's `immunityBaitedSelfBroken` reads the stealth side of the same
+ *    fact. Counted: every FAILED line with a unique attempt that reads
+ *    forced, is baited, or whose window holds an immunity. A bracket two
+ *    attempts on the target share is not placed and not counted.
  */
 import {
   isImmunitySaveAura,
@@ -55,8 +51,8 @@ import {
   stealthOwnActionEndS,
 } from "@gladlog/analysis/src/utils/killAttempts";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
-import { CombatUnitReaction } from "@gladlog/parser-compat";
 
+import { splitTeams } from "../../src/explore/storeAccess";
 import { type IRoundCtx, nameOf, secOf } from "./ctx";
 
 export const CHECKS = ["killAttemptImmunityCoverage"] as const;
@@ -68,21 +64,19 @@ const FORCED = "forced a full immunity";
 
 export function run(ctx: IRoundCtx): void {
   const C = "killAttemptImmunityCoverage";
-  const owner = ctx.owner;
-  // the capture's own sides: the owner's reaction and the opposite one
-  const other =
-    owner.reaction === CombatUnitReaction.Friendly
-      ? CombatUnitReaction.Hostile
-      : CombatUnitReaction.Friendly;
-  const friends = ctx.players.filter((p: any) => p.reaction === owner.reaction);
-  const enemies = ctx.players.filter((p: any) => p.reaction === other);
+  // the capture's own sides (`splitTeams`, what acceptanceCapture hands
+  // `buildMatchContext`), not a reading of `ctx.owner` (codex
+  // 85-tk-L1-T380-1 #3: a hostile pet named like the owner)
+  let sides: ReturnType<typeof splitTeams> | undefined;
   let attempts: ReturnType<typeof extractKillAttempts> | undefined;
   let roundEnd: number | undefined;
   let units: any[] | undefined;
   for (const l of ctx.lines) {
     const m = KILL_ATTEMPT_FAILED.exec(l);
     if (!m) continue;
-    attempts ??= extractKillAttempts(friends, enemies, ctx.legacy);
+    sides ??= splitTeams(ctx.legacy);
+    const { enemies } = sides;
+    attempts ??= extractKillAttempts(sides.friends, enemies, ctx.legacy);
     const fromSec = secOf(m[1]!);
     const toSec = secOf(m[2]!);
     const same = attempts.filter(
@@ -94,7 +88,11 @@ export function run(ctx: IRoundCtx): void {
     if (same.length !== 1) continue;
     const attempt = same[0]!;
     const target = enemies.find((u: any) => u.id === attempt.targetUnitId);
-    if (!target) continue;
+    if (!target || !attempt.attribution) continue;
+    // the verdict is the producer's own (`attributeFailure`'s
+    // `immunityBaited`, codex 85-tk-L1-T380-1 #2); the window's immunities,
+    // their coverage and the break test below only name the kind
+    const baited = attempt.attribution.immunityBaited;
     const fromMs = ctx.start + attempt.fromSeconds * 1000;
     const creditToMs = killCreditEndMs(
       ctx.legacy,
@@ -108,7 +106,7 @@ export function run(ctx: IRoundCtx): void {
         killAttemptImmunityInWindow(iv, ctx.start, fromMs, creditToMs),
     );
     const forced = m[4]!.includes(FORCED);
-    if (!forced && immunities.length === 0) continue;
+    if (!forced && !baited && immunities.length === 0) continue;
     ctx.bump(C);
     let damage: Record<string, number> | undefined;
     const damageBySchool = (): Record<string, number> =>
@@ -145,6 +143,7 @@ export function run(ctx: IRoundCtx): void {
         .map(([k, v]) => `${k}:${Math.round(v)}`)
         .join(" ");
     const factId = `${target.name}:${m[1]}`;
+    if (forced === baited) continue;
     if (forced && immunities.length === 0)
       ctx.violate(
         C,
@@ -172,13 +171,22 @@ export function run(ctx: IRoundCtx): void {
         `${target.name} [${m[1]}–${m[2]}]: reads ${FORCED}; ${named(covers)} covers but did not hold (a hit or its holder's own action ended it)${covers.length < immunities.length ? `, the rest cover too little (${schools()})` : ""}`,
         l,
       );
-    else if (!forced && held.length > 0)
+    else if (forced)
+      ctx.violate(
+        C,
+        "forced, not baited",
+        Math.round(fromMs),
+        factId,
+        `${target.name} [${m[1]}–${m[2]}]: reads ${FORCED}; the producer's attribution has no forced immunity (${named(held)} in the window held)`,
+        l,
+      );
+    else
       ctx.violate(
         C,
         "held, not forced",
         Math.round(fromMs),
         factId,
-        `${target.name} [${m[1]}–${m[2]}]: ${named(held)} held${held.some((iv) => limitedImmunitySchoolMask(iv.spellId) !== undefined) ? ` and covers the attempt's damage (${schools()})` : ""}; the line does not read ${FORCED}`,
+        `${target.name} [${m[1]}–${m[2]}]: the producer's attribution forced ${(attempt.attribution.immunityNames ?? []).join(", ") || "an immunity"}${held.some((iv) => limitedImmunitySchoolMask(iv.spellId) !== undefined) ? ` (covers the attempt's damage: ${schools()})` : ""}; the line does not read ${FORCED}`,
         l,
       );
   }

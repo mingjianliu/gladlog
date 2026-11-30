@@ -51,6 +51,8 @@ function scan(opts: {
   aura?: string;
   auraMs?: number;
   attempts?: number;
+  /** the producer's `immunityBaited`; `null`: no attribution */
+  baited: boolean | null;
   unlogged?: boolean;
   rogueCastMs?: number;
 }): string[] {
@@ -130,6 +132,14 @@ function scan(opts: {
     targetName: "Rogue",
     fromSeconds: 10.2,
     toSeconds: 15.4,
+    ...(opts.baited === null
+      ? {}
+      : {
+          attribution: {
+            immunityBaited: opts.baited,
+            immunityNames: opts.baited ? [AURA_NAME[aura]] : [],
+          },
+        }),
   };
   produced.attempts = Array.from({ length: opts.attempts ?? 1 }, () => attempt);
   const kinds: string[] = [];
@@ -170,20 +180,29 @@ beforeAll(async () => {
 
 describe("killAttemptImmunityCoverage (T380)", () => {
   it("accepts a Blessing of Protection against a physical go read as forced", () => {
-    expect(scan({ cause: FORCED, school: PHYSICAL })).toEqual([]);
+    expect(scan({ cause: FORCED, school: PHYSICAL, baited: true })).toEqual([]);
   });
 
   it("flags forced on a Blessing of Protection against a shadow go (A30)", () => {
-    expect(scan({ cause: FORCED, school: SHADOW })).toEqual([
+    expect(scan({ cause: FORCED, school: SHADOW, baited: false })).toEqual([
       "forced, uncovered",
     ]);
   });
 
-  it("flags a covering Blessing of Protection the line does not read as forced", () => {
+  it("flags a forced immunity the line does not read as forced", () => {
     expect(
       scan({
         cause: "saved by external (Blessing of Protection)",
         school: PHYSICAL,
+        baited: true,
+      }),
+    ).toEqual(["held, not forced"]);
+    expect(
+      scan({
+        cause: "not enough damage",
+        school: SHADOW,
+        aura: DIVINE_SHIELD,
+        baited: true,
       }),
     ).toEqual(["held, not forced"]);
   });
@@ -193,70 +212,54 @@ describe("killAttemptImmunityCoverage (T380)", () => {
       scan({
         cause: "saved by external (Blessing of Protection)",
         school: SHADOW,
+        baited: false,
       }),
     ).toEqual([]);
   });
 
   it("a full immunity covers every school", () => {
     expect(
-      scan({ cause: FORCED, school: SHADOW, aura: DIVINE_SHIELD }),
-    ).toEqual([]);
-  });
-
-  it("flags a Divine Shield in the window the line does not read as forced", () => {
-    expect(
-      scan({
-        cause: "not enough damage",
-        school: SHADOW,
-        aura: DIVINE_SHIELD,
-      }),
-    ).toEqual(["held, not forced"]);
-  });
-
-  it("accepts a Vanish its holder's own action ended, not read as forced", () => {
-    expect(
-      scan({
-        cause: "not enough damage",
-        school: PHYSICAL,
-        aura: VANISH,
-        unlogged: true,
-        rogueCastMs: 12_500,
-      }),
-    ).toEqual([]);
-  });
-
-  it("flags a Vanish that held, not read as forced", () => {
-    expect(
-      scan({
-        cause: "not enough damage",
-        school: PHYSICAL,
-        aura: VANISH,
-        auraMs: 14_000,
-      }),
-    ).toEqual(["held, not forced"]);
-  });
-
-  it("flags forced on a Vanish its holder's own action ended", () => {
-    expect(
       scan({
         cause: FORCED,
-        school: PHYSICAL,
-        aura: VANISH,
-        unlogged: true,
-        rogueCastMs: 12_500,
+        school: SHADOW,
+        aura: DIVINE_SHIELD,
+        baited: true,
       }),
-    ).toEqual(["forced, none held"]);
+    ).toEqual([]);
+  });
+
+  it("names forced on a Vanish its holder's own action ended", () => {
+    const vanish = {
+      school: PHYSICAL,
+      aura: VANISH,
+      unlogged: true,
+      rogueCastMs: 12_500,
+      baited: false,
+    };
+    expect(scan({ ...vanish, cause: "not enough damage" })).toEqual([]);
+    expect(scan({ ...vanish, cause: FORCED })).toEqual(["forced, none held"]);
   });
 
   it("flags forced with no immunity in the attempt's window", () => {
     // applied 21 s in: past 15.4 + slack
-    expect(scan({ cause: FORCED, school: PHYSICAL, auraMs: 21_000 })).toEqual([
-      "forced, no immunity in the window",
-    ]);
+    expect(
+      scan({ cause: FORCED, school: PHYSICAL, auraMs: 21_000, baited: false }),
+    ).toEqual(["forced, no immunity in the window"]);
   });
 
-  it("does not place a bracket two attempts share", () => {
-    expect(scan({ cause: FORCED, school: SHADOW, attempts: 2 })).toEqual([]);
+  it("reads the producer's verdict, not the window (codex 85-tk-L1-T380-1 #2)", () => {
+    // the attribution forced nothing although a Divine Shield held in the
+    // window (an exclusion only `attributeFailure` makes)
+    const shield = { school: SHADOW, aura: DIVINE_SHIELD, baited: false };
+    expect(scan({ ...shield, cause: "not enough damage" })).toEqual([]);
+    expect(scan({ ...shield, cause: FORCED })).toEqual(["forced, not baited"]);
+  });
+
+  it("does not place a bracket two attempts share, or an attempt with no attribution", () => {
+    expect(
+      scan({ cause: FORCED, school: SHADOW, attempts: 2, baited: false }),
+    ).toEqual([]);
+    expect(scan({ cause: FORCED, school: SHADOW, baited: null })).toEqual([]);
   });
 });
 
