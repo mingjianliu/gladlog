@@ -28,20 +28,16 @@
  *      0284fcd9 r1 1:09 (3bb93589 r4 keeps 0:25 — its first blow is at 0:32
  *      — and loses 1:10). Count first, on a 6 s "acted" proxy that also took
  *      own casts: 605 304 lines, 1215 195.
- *    A printed name is read as the ids of that name the listed enemy (or its
- *    summons) cast or applied this round, all of the name's DR ids when none
- *    (codex 85-tk-L3-T305-1d #3).
+ *    A printed group is read as scan5/exposureThreat.ts reads it: the enemies
+ *    the reference stands for whose threat sources (the producer's own)
+ *    list the name, each with the ids of that name it stands for (codex
+ *    85-tk-L3-T305-1d #3; 85-tk-L3-T305g-2 #1).
  *    · kind `ambiguous` — the producer returns no window, or more than one
  *      instant, for that second.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import {
-  isHealerSpec,
-  specToString,
-} from "@gladlog/analysis/src/utils/cooldowns";
-import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
+import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
-import { exposureRefCandidates } from "@gladlog/analysis/src/utils/exposureEnemyRef";
 import {
   controlLandsOnHealer,
   healerInCombatFromMs,
@@ -50,6 +46,7 @@ import {
 import { OUT_OF_COMBAT_ONLY_CONTROL_IDS } from "@gladlog/analysis/src/utils/stealthControl";
 
 import { type IRoundCtx, secOf } from "./ctx";
+import { exposureThreatReader } from "./exposureThreat";
 
 export const CHECKS = ["exposureThreatUntargetable"] as const;
 
@@ -60,19 +57,6 @@ const SAP_NAME = getEnglishSpellName(SAP, "Sap");
 const LINE =
   /^\s*(\d+:\d\d)\s+\[HEALER EXPOSURE\]\s.*?\| IN LoS: (.*?)(?: \| Pillar-blocked: .*?)?(?: \| → .*)?$/;
 const SPELL = /^(.+?) (?:Full|50%) DR$/;
-
-// the producer's control domain by printed name (as scan5/t128)
-let idsByName: Map<string, string[]> | undefined;
-const idsOf = (name: string): string[] => {
-  if (!idsByName) {
-    idsByName = new Map();
-    for (const id of Object.keys(DR_CATEGORY_MAP)) {
-      const n = getEnglishSpellName(id, "");
-      if (n) idsByName.set(n, [...(idsByName.get(n) ?? []), id]);
-    }
-  }
-  return idsByName.get(name) ?? [];
-};
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
@@ -111,41 +95,9 @@ export function run(ctx: IRoundCtx): void {
     (u) => u.reaction !== ctx.owner!.reaction,
   );
   const inCombatFromMs = healerInCombatFromMs(healer, enemies, ctx.units);
-  // the ids a listed enemy (or its summons) put out this round: a printed
-  // name maps to every DR id of that name, and an unrelated one with unknown
-  // targeting would mask the one it used (codex 85-tk-L3-T305-1d #3,
-  // d9aa790f r2 0:09: Intimidation 24394 vs 120558)
-  const usedBy = new Map<string, Set<string>>();
-  const usedOf = (enemy: any): Set<string> => {
-    let set = usedBy.get(enemy.id);
-    if (!set) {
-      const side = new Set<string>([enemy.id]);
-      for (const u of ctx.units as any[])
-        if (u.ownerId === enemy.id) side.add(u.id);
-      set = new Set<string>();
-      for (const u of ctx.units as any[]) {
-        for (const c of u.spellCastEvents ?? [])
-          if (side.has(c.srcUnitId ?? u.id) && c.spellId) set.add(c.spellId);
-        for (const a of u.auraEvents ?? [])
-          if (side.has(a.srcUnitId) && a.spellId) set.add(a.spellId);
-      }
-      usedBy.set(enemy.id, set);
-    }
-    return set;
-  };
-  // the enemies a printed reference stands for, read through the renderer's
-  // own grammar: a bare spec is every enemy of that spec (bundle B review
-  // 80-WSL-BWB-1 #6)
-  const enemiesOf = (ref: string): any[] =>
-    exposureRefCandidates(
-      ref,
-      enemies,
-      (u: any) => specToString(u.spec),
-      (label) => {
-        const pid = /^(\d+)\(/.exec(label);
-        return pid ? ctx.unitOfPid(pid[1]) : undefined;
-      },
-    );
+  // the enemies and control ids a printed group stands for (shared reading,
+  // scan5/exposureThreat.ts)
+  const readThreat = exposureThreatReader(ctx);
   ctx.lines.forEach((line) => {
     const m = LINE.exec(line);
     if (!m) return;
@@ -154,7 +106,7 @@ export function run(ctx: IRoundCtx): void {
     const fact = (what: string) =>
       `${ctx.roundKey}:${healer.id}:${sec}:${what}`;
     for (const group of m[2]!.split("; ")) {
-      const listed = enemiesOf(group.slice(0, group.indexOf(": ")));
+      const ref = group.slice(0, group.indexOf(": "));
       const spells = group.slice(group.indexOf(": ") + 2).split(", ");
       for (const sp of spells) {
         const s = SPELL.exec(sp.trim());
@@ -178,15 +130,14 @@ export function run(ctx: IRoundCtx): void {
           ctx.legacy as any,
           ctx.units,
         );
-        const named = idsOf(s[1]!);
-        const lands = (enemy: any): boolean => {
-          const used = enemy ? named.filter((id) => usedOf(enemy).has(id)) : [];
-          const ids = used.length > 0 ? used : named;
-          return (ids.length ? ids : [""]).some((id) =>
-            controlLandsOnHealer(state!, id, enemy),
-          );
-        };
-        if (state && !(listed.length > 0 ? listed : [undefined]).some(lands)) {
+        if (
+          state &&
+          !readThreat(ref, s[1]!).some(({ enemy, ids }) =>
+            (ids.length ? ids : [""]).some((id) =>
+              controlLandsOnHealer(state, id, enemy),
+            ),
+          )
+        ) {
           const name = state.spellId
             ? getEnglishSpellName(state.spellId, state.spellId)
             : state.kind;

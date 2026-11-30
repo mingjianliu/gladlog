@@ -12,7 +12,8 @@
  *    line's second, as scan5/t305).
  *    · kind `<control> on a <type>` — the producer's own predicate
  *      (`controlLandsOnCreatureType`) says none of the ids the printed name
- *      stands for lands on the healer's creature type then. 7686e97d r5
+ *      stands for (scan5/exposureThreat.ts) lands on the healer's creature
+ *      type then. 7686e97d r5
  *      1:33: Wake of Ashes listed against a Holy Priest.
  *    · kind `ambiguous` — no window, or more than one instant, for that
  *      second.
@@ -39,11 +40,10 @@ import {
   creatureTypeName,
   playerCreatureTypeAt,
 } from "@gladlog/analysis/src/utils/creatureType";
-import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
-import { exposureRefCandidates } from "@gladlog/analysis/src/utils/exposureEnemyRef";
 
 import { type IRoundCtx, secOf } from "./ctx";
+import { exposureThreatReader } from "./exposureThreat";
 
 export const CHECKS = [
   "exposureThreatCreatureType",
@@ -93,19 +93,6 @@ const LINE =
   /^\s*(\d+:\d\d)\s+\[HEALER EXPOSURE\]\s.*?\| IN LoS: (.*?)(?: \| Pillar-blocked: .*?)?(?: \| → .*)?$/;
 const SPELL = /^(.+?) (?:Full|50%) DR$/;
 
-// the producer's control domain by printed name (as scan5/t128)
-let idsByName: Map<string, string[]> | undefined;
-const idsOf = (name: string): string[] => {
-  if (!idsByName) {
-    idsByName = new Map();
-    for (const id of Object.keys(DR_CATEGORY_MAP)) {
-      const n = getEnglishSpellName(id, "");
-      if (n) idsByName.set(n, [...(idsByName.get(n) ?? []), id]);
-    }
-  }
-  return idsByName.get(name) ?? [];
-};
-
 export function run(ctx: IRoundCtx): void {
   if (ctx.firstOwnerOfRound) forward(ctx);
   if (!ctx.owner) return;
@@ -143,41 +130,9 @@ export function run(ctx: IRoundCtx): void {
   const enemies = (ctx.players as any[]).filter(
     (u) => u.reaction !== ctx.owner!.reaction,
   );
-  // the ids a listed enemy (or its summons) put out this round: a printed
-  // name maps to every DR id of that name, and an unrelated one with unknown
-  // targeting would mask the one it used (codex 85-tk-L3-T305-1d #3,
-  // d9aa790f r2 0:09: Intimidation 24394 vs 120558)
-  const usedBy = new Map<string, Set<string>>();
-  const usedOf = (enemy: any): Set<string> => {
-    let set = usedBy.get(enemy.id);
-    if (!set) {
-      const side = new Set<string>([enemy.id]);
-      for (const u of ctx.units as any[])
-        if (u.ownerId === enemy.id) side.add(u.id);
-      set = new Set<string>();
-      for (const u of ctx.units as any[]) {
-        for (const c of u.spellCastEvents ?? [])
-          if (side.has(c.srcUnitId ?? u.id) && c.spellId) set.add(c.spellId);
-        for (const a of u.auraEvents ?? [])
-          if (side.has(a.srcUnitId) && a.spellId) set.add(a.spellId);
-      }
-      usedBy.set(enemy.id, set);
-    }
-    return set;
-  };
-  // the enemies a printed reference stands for, read through the renderer's
-  // own grammar: a bare spec is every enemy of that spec (bundle B review
-  // 80-WSL-BWB-1 #6)
-  const enemiesOf = (ref: string): any[] =>
-    exposureRefCandidates(
-      ref,
-      enemies,
-      (u: any) => specToString(u.spec),
-      (label) => {
-        const pid = /^(\d+)\(/.exec(label);
-        return pid ? ctx.unitOfPid(pid[1]) : undefined;
-      },
-    );
+  // the enemies and control ids a printed group stands for (shared reading,
+  // scan5/exposureThreat.ts)
+  const readThreat = exposureThreatReader(ctx);
   ctx.lines.forEach((line) => {
     const m = LINE.exec(line);
     if (!m) return;
@@ -186,7 +141,7 @@ export function run(ctx: IRoundCtx): void {
     const fact = (what: string) =>
       `${ctx.roundKey}:${healer.id}:${sec}:${what}`;
     for (const group of m[2]!.split("; ")) {
-      const listed = enemiesOf(group.slice(0, group.indexOf(": ")));
+      const ref = group.slice(0, group.indexOf(": "));
       const spells = group.slice(group.indexOf(": ") + 2).split(", ");
       for (const sp of spells) {
         const s = SPELL.exec(sp.trim());
@@ -205,15 +160,14 @@ export function run(ctx: IRoundCtx): void {
         }
         const instMs = ctx.start + Math.round(inst[0]! * 1000);
         const type = playerCreatureTypeAt(healer, instMs);
-        const named = idsOf(s[1]!);
-        const lands = (enemy: any): boolean => {
-          const used = enemy ? named.filter((id) => usedOf(enemy).has(id)) : [];
-          const ids = used.length > 0 ? used : named;
-          return (ids.length ? ids : [""]).some((id) =>
-            controlLandsOnCreatureType(id, type),
-          );
-        };
-        if ((listed.length > 0 ? listed : [undefined]).some(lands)) continue;
+        if (
+          readThreat(ref, s[1]!).some(({ ids }) =>
+            (ids.length ? ids : [""]).some((id) =>
+              controlLandsOnCreatureType(id, type),
+            ),
+          )
+        )
+          continue;
         ctx.violate(
           "exposureThreatCreatureType",
           `${s[1]} on a ${creatureTypeName(type)}`,

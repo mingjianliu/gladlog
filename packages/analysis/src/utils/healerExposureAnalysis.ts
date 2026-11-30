@@ -348,6 +348,45 @@ export function buildEnemyCCHistory(
   return result;
 }
 
+/** The controls the threat list reads for `enemy` (one producer reading, the
+ * gates import it): the ones it landed on our team (`buildEnemyCCHistory`),
+ * else its spec's template control (`SPEC_PRIMARY_CC`), else none. */
+export function enemyThreatSources(
+  enemy: ICombatUnit,
+  history: ReturnType<typeof buildEnemyCCHistory>,
+): Array<{ spellName: string; spellId: string; category: string }> {
+  const observed = history.get(enemy.name) ?? [];
+  if (observed.length > 0) return observed;
+  const primary = getPrimaryCC(specToString(enemy.spec));
+  return primary ? [primary] : [];
+}
+
+/** `enemyThreatSources` for a round read from its units, the CC summaries
+ * derived as `computeHealerExposureEvents` derives them without `pre`
+ * (`analyzePlayerCCAndTrinket` per friend, the enemies' summons as their
+ * sources). For a reader that holds the round, not the producer's pieces —
+ * the scan gates (bundle B review 80-WSL-BWB-1 #6 and its re-review
+ * 85-tk-L3-T305g-2 #1: which enemy of a bare spec a listed threat is). */
+export function enemyThreatSourcesOfRound(
+  combat: AtomicArenaCombat,
+  enemies: readonly ICombatUnit[],
+  friends: readonly ICombatUnit[],
+  units: readonly ICombatUnit[],
+): (
+  enemy: ICombatUnit,
+) => Array<{ spellName: string; spellId: string; category: string }> {
+  const enemyIds = new Set(enemies.map((u) => u.id));
+  const enemyPets = units.filter((u) => !!u.ownerId && enemyIds.has(u.ownerId));
+  const history = buildEnemyCCHistory(
+    friends.map((p) =>
+      analyzePlayerCCAndTrinket(p, [...enemies], combat, enemyPets),
+    ),
+    enemies,
+    units,
+  );
+  return (enemy) => enemyThreatSources(enemy, history);
+}
+
 // ---------------------------------------------------------------------------
 // Main analysis
 // ---------------------------------------------------------------------------
@@ -813,8 +852,7 @@ export function analyzeHealerExposureAtBurst(
               return of(enemy.castStartEvents) || of(enemy.spellCastEvents);
             })()
           : 0;
-      const ccSources =
-        observedCCs.length > 0 ? observedCCs : primaryCC ? [primaryCC] : [];
+      const ccSources = enemyThreatSources(enemy, enemyCCHistory);
 
       for (const { spellName, spellId, category } of ccSources) {
         // a placed control's press in hand by the cooldown ledger (T356):

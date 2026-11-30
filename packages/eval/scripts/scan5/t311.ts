@@ -13,11 +13,11 @@
  *    second, `INTERP_MAX_GAP_MS`) against the control's threat radius — the
  *    producer's own `ccThreatRadiusYards` under its 40 yd outer bound (with
  *    the producer's `placingPressReadyAt` for a placed control, T356), the
- *    widest over the ids the printed name stands for (the ids of that name
- *    the listed enemy or its summons cast or applied this round; with none,
- *    the spec default's own id when the name is that, else all of the
- *    name's DR ids). A bare spec is every enemy of that spec: one within
- *    its radius is enough.
+ *    widest over the ids the printed name stands for, read as
+ *    scan5/exposureThreat.ts reads a group: the enemies the reference stands
+ *    for whose threat sources (the producer's own) list the name, each with
+ *    the ids of that name it stands for. One of them within its radius is
+ *    enough.
  *    · kind `<control>` — the enemy stood farther than that radius.
  *      dc14b796 r1 0:08: Shockwave listed with the warrior 37.75 yd away
  *      (radius 23: the 46968 press's 10 yd + the melee close-in).
@@ -26,18 +26,9 @@
  *    Not in the total: per control, how many listed threats had the enemy
  *    within the radius.
  */
-import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import {
-  isHealerSpec,
-  specToString,
-} from "@gladlog/analysis/src/utils/cooldowns";
-import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
+import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
-import { exposureRefCandidates } from "@gladlog/analysis/src/utils/exposureEnemyRef";
-import {
-  placingPressReadyAt,
-  SPEC_PRIMARY_CC,
-} from "@gladlog/analysis/src/utils/healerExposureAnalysis";
+import { placingPressReadyAt } from "@gladlog/analysis/src/utils/healerExposureAnalysis";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -49,6 +40,7 @@ import {
 import { ccThreatRadiusYards } from "@gladlog/analysis/src/utils/spellRange";
 
 import { type IRoundCtx, secOf } from "./ctx";
+import { exposureThreatReader } from "./exposureThreat";
 
 export const CHECKS = ["exposureThreatReach"] as const;
 
@@ -58,19 +50,6 @@ let within: Record<string, number> = {};
 const LINE =
   /^\s*(\d+:\d\d)\s+\[HEALER EXPOSURE\]\s.*?\| IN LoS: (.*?)(?: \| Pillar-blocked: .*?)?(?: \| → .*)?$/;
 const SPELL = /^(.+?) (?:Full|50%) DR$/;
-
-// the producer's control domain by printed name (as scan5/t128)
-let idsByName: Map<string, string[]> | undefined;
-const idsOf = (name: string): string[] => {
-  if (!idsByName) {
-    idsByName = new Map();
-    for (const id of Object.keys(DR_CATEGORY_MAP)) {
-      const n = getEnglishSpellName(id, "");
-      if (n) idsByName.set(n, [...(idsByName.get(n) ?? []), id]);
-    }
-  }
-  return idsByName.get(name) ?? [];
-};
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
@@ -108,52 +87,11 @@ export function run(ctx: IRoundCtx): void {
   const enemies = (ctx.players as any[]).filter(
     (u) => u.reaction !== ctx.owner!.reaction,
   );
-  // the ids a listed enemy (or its summons) put out this round: a printed
-  // name maps to every DR id of that name, and an unrelated one with unknown
-  // targeting would mask the one it used (codex 85-tk-L3-T305-1d #3,
-  // d9aa790f r2 0:09: Intimidation 24394 vs 120558)
-  const usedBy = new Map<string, Set<string>>();
-  const usedOf = (enemy: any): Set<string> => {
-    let set = usedBy.get(enemy.id);
-    if (!set) {
-      const side = new Set<string>([enemy.id]);
-      for (const u of ctx.units as any[])
-        if (u.ownerId === enemy.id) side.add(u.id);
-      set = new Set<string>();
-      for (const u of ctx.units as any[]) {
-        for (const c of u.spellCastEvents ?? [])
-          if (side.has(c.srcUnitId ?? u.id) && c.spellId) set.add(c.spellId);
-        for (const a of u.auraEvents ?? [])
-          if (side.has(a.srcUnitId) && a.spellId) set.add(a.spellId);
-      }
-      usedBy.set(enemy.id, set);
-    }
-    return set;
-  };
-  // a bare spec names every enemy of that spec: the producer prints it when
-  // one of them carries the threats (codex 85-tk-L8-T311-1 #4, 0d211b8b r2:
-  // two Retribution Paladins)
-  const enemiesOf = (ref: string): any[] =>
-    exposureRefCandidates(
-      ref,
-      enemies,
-      (u: any) => specToString(u.spec),
-      (label) => {
-        const pid = /^(\d+)\(/.exec(label);
-        return pid ? ctx.unitOfPid(pid[1]) : undefined;
-      },
-    );
-  // the ids the printed name stands for on that enemy: the ones it put out,
-  // else the spec default's own id when the name is that (the producer's
-  // template, #5), else every DR id of the name
-  const idsFor = (enemy: any, name: string): string[] => {
-    const named = idsOf(name);
-    const used = named.filter((id) => usedOf(enemy).has(id));
-    if (used.length > 0) return used;
-    const spec = specToString(enemy.spec);
-    const template = SPEC_PRIMARY_CC.find((e) => spec.includes(e.keyword));
-    return template?.spellName === name ? [template.spellId] : named;
-  };
+  // the enemies and control ids a printed group stands for (shared reading,
+  // scan5/exposureThreat.ts: a bare spec names every enemy of that spec whose
+  // threat sources list the control — codex 85-tk-L8-T311-1 #4, 0d211b8b r2:
+  // two Retribution Paladins; 85-tk-L3-T305g-2 #1)
+  const readThreat = exposureThreatReader(ctx);
   ctx.lines.forEach((line) => {
     const m = LINE.exec(line);
     if (!m) return;
@@ -162,7 +100,7 @@ export function run(ctx: IRoundCtx): void {
     const fact = (what: string) =>
       `${ctx.roundKey}:${healer.id}:${sec}:${what}`;
     for (const group of m[2]!.split("; ")) {
-      const listed = enemiesOf(group.slice(0, group.indexOf(": ")));
+      const ref = group.slice(0, group.indexOf(": "));
       const spells = group.slice(group.indexOf(": ") + 2).split(", ");
       for (const sp of spells) {
         const s = SPELL.exec(sp.trim());
@@ -183,10 +121,10 @@ export function run(ctx: IRoundCtx): void {
         }
         const instMs = ctx.start + Math.round(inst[0]! * 1000);
         const hp = getUnitPositionAtTime(healer, instMs, INTERP_MAX_GAP_MS);
-        const read = listed.flatMap((enemy: any) => {
+        const read = readThreat(ref, s[1]!).flatMap(({ enemy, ids }) => {
+          if (!enemy) return [];
           const ep = getUnitPositionAtTime(enemy, instMs, INTERP_MAX_GAP_MS);
           if (!hp || !ep) return [];
-          const ids = idsFor(enemy, s[1]!);
           // the producer's outer bound first, then the control's own radius
           const radius = Math.min(
             CC_MAX_CAST_RANGE_YARDS,

@@ -40,3 +40,15 @@ export function exposureRefCandidates<U>(
   }
   return enemies.filter((u) => specOf(u) === text);
 }
+
+/** Of the enemies a reference stands for, the ones whose threat sources list
+ * the printed control (`listsIt`); all of them when none does. A bare spec
+ * with a second, silent enemy of that spec reads the enemy that carried the
+ * threat, not every id of the name (re-review 85-tk-L3-T305g-2 #1). */
+export function exposureThreatListers<U>(
+  candidates: readonly U[],
+  listsIt: (u: U) => boolean,
+): U[] {
+  const listers = candidates.filter(listsIt);
+  return listers.length > 0 ? listers : [...candidates];
+}
