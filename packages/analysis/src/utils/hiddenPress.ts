@@ -403,8 +403,9 @@ export function hiddenPressMs(
  * (T276): the unit's logged presses in the cooldown before them had spent
  * every charge. No press was made there; what the row is, its readers say —
  * the run under way listed again (`relistedRunAt`), or an aura another spell
- * put up, which gets the `(no press)` line every such aura gets (Divine
- * Hymn's Guardian Spirit on the priest).
+ * put up, which gets the `(no press)` line every such aura gets. (Divine
+ * Hymn's Guardian Spirit on the priest is refused before this reading, by
+ * `isCastBorneAuraAt` — T336.)
  */
 export function chargelessBatchAuraMs(
   unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
