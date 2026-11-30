@@ -252,6 +252,15 @@ export async function main(): Promise<void> {
           ) ?? []
         ).length,
       },
+      // pipeline T370 (codex 85-tk-L6-T370-1 #7): counted, not carried over
+      // — a refresh that adds a ninth self-dispel spell must say 9
+      "selfDispelTypesGenerated.ts": {
+        entries: (
+          readFileSync(dataDir + "selfDispelTypesGenerated.ts", "utf-8").match(
+            /"\d+": \[/g,
+          ) ?? []
+        ).length,
+      },
       // GH #28 (2026-08-22): official "does this spell reach a friendly unit
       // other than the caster" flags. `reaching` is tracked next to `entries`
       // because the interesting failure is one-sided — a decode regression

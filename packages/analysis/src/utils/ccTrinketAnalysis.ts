@@ -108,6 +108,7 @@ import {
   ccRecastSplitsResend,
   computeIncomingDR,
   drDurationFactor,
+  drLevelAtLanding,
   getDRCategory,
   hasNoDrFamily,
   IDRInfo,
@@ -1586,9 +1587,9 @@ export function pressEndedSilence(
   /** the silenced unit: an Oppressing Roar on it at the landing lengthens
    * the silence (codex 20-F16-08 #2: 5.2 s, trinketed at 4.5 s), a
    * Prismatic Barrier on it shortens a Magic one (GH #126) */
-  holder?: Pick<ICombatUnit, "id" | "auraEvents">,
+  holder?: ICombatUnit,
 ): boolean {
-  if (spellId && silenceRanFullLength(fromMs, endMs, spellId, holder))
+  if (spellId && silenceRanFullLength(fromMs, endMs, spellId, holder, false))
     return false;
   return (
     pressMs >= fromMs &&
@@ -1600,19 +1601,43 @@ export function pressEndedSilence(
 /** A silence that lasted its official length (an Oppressing Roar on the
  * holder at the landing lengthens it, a Prismatic Barrier shortens a Magic
  * one) ran out: no press broke it. `pressEndedSilence`'s test, and
- * `breakPressEndedSilence`'s. */
+ * `breakPressEndedSilence`'s — the latter with its DR level read too
+ * (`withDr`). The trinket path reads no DR yet: that is older than T370 and
+ * out of its scope (recorded with the ticket's hand-back). */
 function silenceRanFullLength(
   fromMs: number,
   endMs: number,
   spellId: string,
-  holder?: Pick<ICombatUnit, "id" | "auraEvents">,
+  holder: ICombatUnit | undefined,
+  withDr: boolean,
 ): boolean {
   const official = ccFullDurationForApplication(
     spellId,
     undefined,
     holder ? ccLandingStateAtMs(holder, spellId, fromMs) : NO_CC_LANDING_STATE,
   );
-  return official !== undefined && endMs - fromMs >= official * 1000;
+  if (official === undefined) return false;
+  const ranMs = endMs - fromMs;
+  if (ranMs >= official * 1000) return true;
+  // DR included, as the CC binder's `ranFullLength` reads it (codex
+  // 85-tk-L6-T370-1 #2: a Silence on 50 % after a Spider Venom ran its 2 s
+  // and a Stoneform pressed then read "cut short — it had not expired"):
+  // the level it landed at on the holder's own silence history
+  // (`buildCcCategoryHistory` + `drLevelAtLanding`, the dispel cell's walk)
+  if (!holder || !withDr) return false;
+  const category = getDRCategory(spellId);
+  if (!category) return false;
+  const level = drLevelAtLanding(
+    buildCcCategoryHistory(
+      holder,
+      category,
+      0,
+      undefined,
+      ccLengthIsDrEvidence,
+    ),
+    { applyMs: fromMs, spellId },
+  );
+  return ranMs >= official * drDurationFactor(level) * 1000;
 }
 
 /** Pipeline T370 (GH #143 item 2): did this break press (a racial or class
@@ -1627,12 +1652,12 @@ export function breakPressEndedSilence(
   endMs: number,
   press: { ts: number; spellId: string },
   spellId: string,
-  holder?: Pick<ICombatUnit, "id" | "auraEvents">,
+  holder?: ICombatUnit,
 ): boolean {
   return (
     breakRemovesCc(press.spellId, spellId) &&
     castEndedCcWindow({ applyMs: fromMs, removeMs: endMs }, press.ts) &&
-    !silenceRanFullLength(fromMs, endMs, spellId, holder)
+    !silenceRanFullLength(fromMs, endMs, spellId, holder, true)
   );
 }
 

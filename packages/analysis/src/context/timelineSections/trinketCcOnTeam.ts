@@ -63,6 +63,7 @@ export function emitTrinketCcOnTeamEntries(
     | "disarmLineCount"
     | "dispelSummary"
     | "matchStartMs"
+    | "roundEndAtMs"
     | "matchEndSeconds"
     | "_allUnits"
     | "friends"
@@ -88,6 +89,7 @@ export function emitTrinketCcOnTeamEntries(
     pid,
     dispelSummary,
     matchStartMs,
+    roundEndAtMs,
     matchEndSeconds,
     _allUnits,
     friends,
@@ -201,10 +203,20 @@ export function emitTrinketCcOnTeamEntries(
         ? undefined
         : friends.find((p) => p.name === summary.playerName);
       const silence = holder
-        ? silenceEndedByBreakPress(holder, enemyAndSummonIds(), {
-            ts: matchStartMs + Math.round(u.atSeconds * 1000),
-            spellId: u.spellId,
-          })
+        ? silenceEndedByBreakPress(
+            holder,
+            enemyAndSummonIds(),
+            {
+              ts: matchStartMs + Math.round(u.atSeconds * 1000),
+              spellId: u.spellId,
+            },
+            {
+              matchStartMs,
+              roundEndAtMs,
+              roster: [...friends, ...(enemies ?? [])],
+              trinketTimes: summary.trinketUseTimes,
+            },
+          )
         : undefined;
       const broke =
         u.brokenCc ??

@@ -59,6 +59,7 @@ export function emitCcOnEnemyEntries(
     | "enemies"
     | "friends"
     | "matchStartMs"
+    | "roundEndAtMs"
     | "actorLabel"
     | "roundBounds"
     | "addEntry"
@@ -85,6 +86,7 @@ export function emitCcOnEnemyEntries(
     enemies,
     friends,
     matchStartMs,
+    roundEndAtMs,
     actorLabel,
     roundBounds,
     addEntry,
@@ -298,10 +300,17 @@ export function emitCcOnEnemyEntries(
         const silence =
           u.brokenCc || !enemyUnit
             ? undefined
-            : silenceEndedByBreakPress(enemyUnit, friendAndSummonIds, {
-                ts: pressMs,
-                spellId: u.spellId,
-              });
+            : silenceEndedByBreakPress(
+                enemyUnit,
+                friendAndSummonIds,
+                { ts: pressMs, spellId: u.spellId },
+                {
+                  matchStartMs,
+                  roundEndAtMs,
+                  roster: [...friends, ...(enemies ?? [])],
+                  trinketTimes: summary.trinketUseTimes,
+                },
+              );
         addEnemyBreakLine(
           u.atSeconds,
           u.name,
