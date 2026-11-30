@@ -110,7 +110,7 @@ export const BURST_ANSWERED_CONTROL_RULE_LEGEND =
  * "only such roots are listed" clause GH #24 had to add to `[ROOT]`). */
 export const BURST_ANSWERED_LEGEND = [
   `  ${BURST_ANSWERED_TAG} = an enemy burst window the team DID answer inside ${BURST_RESPONSE_WINDOW_SEC}s — context, not a mistake.`,
-  `    At most ${BURST_ANSWERED_CAP} of them are listed per round (the most dangerous first; a window whose only answer is another teammate's team-wide healing cooldown takes a place the others leave), so this is NOT a full list of answered bursts.`,
+  `    At most ${BURST_ANSWERED_CAP} of them are listed per round (the most dangerous first; a window whose only answer is another teammate's team-wide healing cooldown, or only a disarm, takes a place the others leave), so this is NOT a full list of answered bursts.`,
   BURST_ANSWERED_CONTROL_RULE_LEGEND,
   // WO6 #2 (n48): an extra names its own caster when another enemy pressed it
   "    `enemy opened X (+Y; Z by <enemy> Ns later) (<opener>)` = the other cooldowns inside the window: Y is the opener's own, Z was",
@@ -236,6 +236,11 @@ export interface BurstAnsweredEntry {
   namesControlTarget?: true;
 }
 
+/** a disarm among the responses (T391) */
+function isDisarmControl(r: BurstResponseCast): boolean {
+  return r.category === "control" && disarmSpellIds.has(r.spellId);
+}
+
 /**
  * Which windows earn a line. Exported so a test can pin the gate rather than
  * re-deriving it, and so it reads as one predicate at the call site.
@@ -284,8 +289,7 @@ export function creditedAnswer(p: BurstWindowDecisionPoint) {
   // would have named without the disarm — the first creditable answer that
   // is no disarm (131-4-879 0:18: an Astral Shift before a later Kidney
   // Shot stays the credit)
-  const isDisarm = (r: BurstResponseCast) =>
-    r.category === "control" && disarmSpellIds.has(r.spellId);
+  const isDisarm = isDisarmControl;
   if (!first || !isDisarm(first)) return first;
   const creditable = p.responseCasts.filter((r) => answersPressured(pr, r));
   return creditable.some(
@@ -497,6 +501,21 @@ function isCreditable(p: BurstWindowDecisionPoint): boolean {
  * (`Lawrelin-Stormrage-US answered with Dragon's Breath`) while every other
  * line of the timeline used the label — 201 lines in the 60 re-eval prompts.
  * Absent (tests, other callers) = the name as it is. */
+/** Pipeline T391, user ruling 2026-11-30: is this window answered ONLY by
+ * a disarm — its credited answer a disarm and no other response creditable?
+ * Such a window takes only the cap slots the others leave
+ * (`formatBurstAnsweredLines`), so a disarm never pushes out a line the
+ * window list printed without it (605 capture of 370f481be: 10 windows'
+ * lines pushed out, 181-5 0:49 a Gouge answer by a 1:45 Dismantle). */
+export function disarmOnlyAnswer(p: BurstWindowDecisionPoint): boolean {
+  const pr = p.pressured;
+  const credit = creditedAnswer(p);
+  if (!pr || !credit || !isDisarmControl(credit)) return false;
+  return !p.responseCasts.some(
+    (r) => !isDisarmControl(r) && answersPressured(pr, r),
+  );
+}
+
 export interface ContextFactLabels {
   friendly: (name: string) => string;
   enemy: (name: string) => string;
@@ -524,14 +543,17 @@ export function formatBurstAnsweredLines(
   ): number =>
     Number(b.anyFriendlyDeath) - Number(a.anyFriendlyDeath) ||
     (a.pressured!.minHpPct ?? 101) - (b.pressured!.minHpPct ?? 101);
-  const ranked = [...eligible].sort(byDanger);
+  const ranked = eligible.filter((p) => !disarmOnlyAnswer(p)).sort(byDanger);
   // R110: the windows only a teammate's team-heal wall answers come after
   // every other window, so they take the cap slots left over and push no
   // line out
   const teamWallOnly = points
     .filter((p) => isCreditableWindow(p) && teamHealWallCredit(p) !== undefined)
     .sort(byDanger);
-  return [...ranked, ...teamWallOnly]
+  // T391 (user ruling 2026-11-30): a window only a disarm answers comes
+  // last of all — it pushes out no line printed without disarms
+  const disarmOnly = eligible.filter(disarmOnlyAnswer).sort(byDanger);
+  return [...ranked, ...teamWallOnly, ...disarmOnly]
     .slice(0, cap)
     .map((p) => {
       // Only the CDs inside the response horizon this line talks about, each

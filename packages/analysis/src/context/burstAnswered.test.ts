@@ -37,6 +37,7 @@ import {
   creditedAnswer,
   formatBurstAnsweredLines,
   parseBurstAnsweredLine,
+  disarmOnlyAnswer,
   teamHealWallCredit,
 } from "./burstAnswered";
 import { buildMatchTimeline } from "./matchTimeline";
@@ -137,6 +138,26 @@ describe("creditedAnswer — a disarm is never named over a hard CC (T391)", () 
         ]),
       )?.spellName,
     ).toBe("Dismantle");
+  });
+  it("a window only a disarm answers takes a leftover cap slot and pushes no line out", () => {
+    // user ruling 2026-11-30; 181-5 (605): a 1:45 Dismantle window at 26 %
+    // had pushed out the 0:49 Gouge answer at 36 %
+    const at = (tSec: number, minHpPct: number, over = {}) =>
+      point({
+        tSec,
+        pressured: { ...point().pressured!, minHpPct, minHpSec: tSec + 5 },
+        ...over,
+      });
+    const disarmOnly = at(105, 20, {
+      responses: { ...point().responses, external: false, control: true },
+      responseCasts: [ctl("207777", "Dismantle", 0.3)] as never,
+    });
+    expect(disarmOnlyAnswer(disarmOnly)).toBe(true);
+    expect(disarmOnlyAnswer(at(49, 36))).toBe(false);
+    const two = formatBurstAnsweredLines([at(49, 36), at(80, 40), disarmOnly]);
+    expect(two.map((e) => e.atSeconds)).toEqual([49, 80]);
+    const one = formatBurstAnsweredLines([at(49, 36), disarmOnly]);
+    expect(one.map((e) => e.atSeconds)).toEqual([49, 105]);
   });
   it("a disarm, a wall, then a stun: the wall stays the credit, as without the disarm", () => {
     // 131-4-879 0:18 (605 capture of 370f481be): the rule jumped to the
