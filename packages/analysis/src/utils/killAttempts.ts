@@ -1821,6 +1821,110 @@ export interface IKillAttemptAlreadyUp {
 
 /** What an immunity that was already up is called in the opportunity clause:
  * `forced a full immunity [up since m:ss]` names no spell. */
+/** Rule 2: a save aura already up when the attempt began (applied before
+ * `fromMs`, still up at it) that may count as up then
+ * (`saveAuraCountsWhenAlreadyUp`). */
+export function killAttemptSaveUpAtFrom(
+  iv: ISaveAuraInterval,
+  matchStartMs: number,
+  fromMs: number,
+): boolean {
+  return (
+    matchStartMs + iv.fromS * 1000 < fromMs &&
+    matchStartMs + iv.toS * 1000 > fromMs &&
+    saveAuraCountsWhenAlreadyUp(iv)
+  );
+}
+
+/** The immunity window of an attempt: an immunity applied inside its credit
+ * window [`fromMs`, `creditToMs`], or one already up when it began whose
+ * aura IS the immunity (`immunityCountsWhenAlreadyUp`). Whether it held
+ * (GH #195, fact11 D47) and whether it covers (`killAttemptImmunityCovers`)
+ * are separate questions. One reading for `attributeFailure` and scan5 t380. */
+export function killAttemptImmunityInWindow(
+  iv: ISaveAuraInterval,
+  matchStartMs: number,
+  fromMs: number,
+  creditToMs: number,
+): boolean {
+  const startMs = matchStartMs + iv.fromS * 1000;
+  return (
+    (startMs >= fromMs && startMs <= creditToMs) ||
+    (killAttemptSaveUpAtFrom(iv, matchStartMs, fromMs) &&
+      immunityCountsWhenAlreadyUp(iv))
+  );
+}
+
+/** What an attempt's school gates read (A30 / A7-补): the damage aimed at the
+ * target over its credit window by school — `incomingPressureBySchool` over
+ * the target's record, landed plus absorbed, every source, with the round's
+ * roster sides and `documentRecordsAttackSpell` over the round's units. */
+export function killAttemptDamageBySchool(
+  target: ICombatUnit,
+  fromMs: number,
+  creditToMs: number,
+  sides: RosterSides,
+  recordsAttackSpell: boolean,
+): Record<string, number> {
+  return incomingPressureBySchool(
+    target,
+    fromMs,
+    creditToMs,
+    sides,
+    recordsAttackSpell,
+  );
+}
+
+/** `killAttemptDamageBySchool` with the round's sides and attack-spell
+ * reading built from `combat.units` — what `attributeFailure`'s per-match
+ * readings hold. */
+export function killAttemptDamageBySchoolOf(
+  target: ICombatUnit,
+  fromMs: number,
+  creditToMs: number,
+  combat: IArenaMatch | IShuffleRound,
+): Record<string, number> {
+  const units = Object.values(combat.units ?? {}) as ICombatUnit[];
+  return killAttemptDamageBySchool(
+    target,
+    fromMs,
+    creditToMs,
+    buildRosterSides(units),
+    documentRecordsAttackSpell(units),
+  );
+}
+
+/** A30 / A7-补: a school-limited save (`mask`) covers an attempt when its
+ * schools are at least `SCHOOL_SAVE_MIN_SHARE` of the attempt's damage by
+ * school; `whenNoDamage` answers a window with no damage at all. A save with
+ * no school limit covers. */
+export function killAttemptSchoolSaveCovers(
+  mask: number | undefined,
+  damageBySchool: () => Record<string, number>,
+  whenNoDamage: boolean,
+): boolean {
+  if (mask === undefined) return true;
+  const share = schoolShareCoveredBy({ dmg2sBySchool: damageBySchool() }, mask);
+  return share === null ? whenNoDamage : share >= SCHOOL_SAVE_MIN_SHARE;
+}
+
+/** A30 (b711d4ac): a school-limited immunity (Blessing of Protection,
+ * Spellwarding, Cloak of Shadows — `limitedImmunitySchoolMask`) is "a full
+ * immunity" of an attempt only when it covers the attempt's damage; with no
+ * damage at all it does (an immune hit is a MISS with no amount). One
+ * reading for `attributeFailure` and scan5 t380's
+ * `killAttemptImmunityCoverage`. */
+export function killAttemptImmunityCovers(
+  spellId: string,
+  damageBySchool: () => Record<string, number>,
+): boolean {
+  return killAttemptSchoolSaveCovers(
+    limitedImmunitySchoolMask(spellId),
+    damageBySchool,
+    true,
+  );
+}
+
 export const KILL_ATTEMPT_IMMUNITY_ALREADY_UP_NAME = "a full immunity";
 
 /**
@@ -2720,23 +2824,21 @@ function attributeFailure(
   // A30 / A7-补: is a school-limited save's school what was aimed at the
   // target? `whenNoDamage` is the answer for a window with no damage at all.
   let damageBySchool: Record<string, number> | undefined;
-  const coversIncomingDamage = (
-    mask: number | undefined,
-    whenNoDamage: boolean,
-  ): boolean => {
-    if (mask === undefined) return true;
-    damageBySchool ??= incomingPressureBySchool(
+  const damageBySchoolNow = (): Record<string, number> =>
+    (damageBySchool ??= killAttemptDamageBySchool(
       target,
       fromMs,
       creditToMs,
       readings.sides(),
       readings.recordsAttackSpell(),
-    );
-    const share = schoolShareCoveredBy({ dmg2sBySchool: damageBySchool }, mask);
-    return share === null ? whenNoDamage : share >= SCHOOL_SAVE_MIN_SHARE;
-  };
+    ));
+  const coversIncomingDamage = (
+    mask: number | undefined,
+    whenNoDamage: boolean,
+  ): boolean =>
+    killAttemptSchoolSaveCovers(mask, damageBySchoolNow, whenNoDamage);
   const immunityCovers = (spellId: string): boolean =>
-    coversIncomingDamage(limitedImmunitySchoolMask(spellId), true);
+    killAttemptImmunityCovers(spellId, damageBySchoolNow);
   const absorbCovers = (spellId: string): boolean =>
     coversIncomingDamage(limitedAbsorbSchoolMask(spellId), false);
   // Rule 2's "already up when the attempt began" — for EVERY cause below
@@ -2748,9 +2850,7 @@ function attributeFailure(
   // Greater Invisibility by D6 — `popped Greater Invisibility [up since
   // 5:49]` on an attempt at 6:04, the mage casting again 3 s after the press).
   const upAtFrom = (iv: ISaveAuraInterval): boolean =>
-    matchStartMs + iv.fromS * 1000 < fromMs &&
-    matchStartMs + iv.toS * 1000 > fromMs &&
-    saveAuraCountsWhenAlreadyUp(iv);
+    killAttemptSaveUpAtFrom(iv, matchStartMs, fromMs);
   /** A save pressed BEFORE the attempt counts through its aura: one that went
    * up inside the span, or was up when it began. One rule for the external
    * and the self-save branch (codex review, 2026-10-06: an ally's
@@ -2837,7 +2937,7 @@ function attributeFailure(
     const brokeItself = endedByHit || endedByOwnAction;
     const immunityWouldCount =
       isImmunitySaveAura(iv.spellId) &&
-      (immunityInSpan || (upAtStart && immunityCountsWhenAlreadyUp(iv))) &&
+      killAttemptImmunityInWindow(iv, matchStartMs, fromMs, creditToMs) &&
       immunityCovers(iv.spellId);
     if (
       immunityWouldCount &&

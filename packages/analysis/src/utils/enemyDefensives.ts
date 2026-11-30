@@ -2073,6 +2073,30 @@ const DIRECT_SWING_EVENTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * GH #195: is a spell row (`rowSpellId`, a hit or a miss) the effect of a
+ * cast (`castSpellId`) aimed at its target — by the cast's own identity: the
+ * same id, an effect id of the cast or the cast an effect id of the row
+ * (`castAndEffectIds`: Outbreak 77575 → Virulent Plague 191587), or, for a
+ * pair no table links, the same English name. One reading for
+ * `stealthImmunityHitMs` and scan5 fact11's `aimedHitAfterMs` (pipeline
+ * T380, codex 85-tk-L1-T325-3 #8: the gate matched by name alone and missed
+ * a Virulent Plague miss the producer reads as Outbreak's).
+ */
+export function castAimsSpellRow(
+  castSpellId: string,
+  castSpellName: string | undefined,
+  rowSpellId: string,
+  rowSpellName: string | undefined,
+): boolean {
+  return (
+    castAndEffectIds(rowSpellId).has(castSpellId) ||
+    castAndEffectIds(castSpellId).has(rowSpellId) ||
+    getEnglishSpellName(castSpellId, castSpellName) ===
+      getEnglishSpellName(rowSpellId, rowSpellName)
+  );
+}
+
+/**
  * The first single-target hit on the carrier of a stealth-kind immunity
  * (`ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`: Burrow, Vanish, Mass Invisibility)
  * more than `STEALTH_IMMUNITY_IN_FLIGHT_MS` after the aura went up and
@@ -2138,8 +2162,6 @@ export function stealthImmunityHitMs(
       continue;
     const src = byId.get(r.srcUnitId);
     if (!src) continue;
-    const ids = castAndEffectIds(r.spellId);
-    const name = getEnglishSpellName(r.spellId, r.spellName);
     const aimed = (src.spellCastEvents ?? []).some(
       (c) =>
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -2147,9 +2169,7 @@ export function stealthImmunityHitMs(
         c.logLine.timestamp >= fromMs &&
         c.logLine.timestamp <= t &&
         !!c.spellId &&
-        (ids.has(c.spellId) ||
-          castAndEffectIds(c.spellId).has(r.spellId) ||
-          getEnglishSpellName(c.spellId, c.spellName) === name),
+        castAimsSpellRow(c.spellId, c.spellName, r.spellId!, r.spellName),
     );
     if (aimed) first = t;
   }
