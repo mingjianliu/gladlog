@@ -60,4 +60,12 @@ describe("T391 — landed disarm auras", () => {
     );
     expect(out.map((r) => [r.spellId, r.tMs])).toEqual([["132168", 12_200]]);
   });
+  it("a disarm aura with no cast row keeps its landing time — another aimed press never times it", () => {
+    // codex 85-tk-L6-T391-2: a Counter Shot at 10.0 s timed a Sticky Tar
+    // Bomb aura landing at 12.2 s
+    const out = run(holder(CombatUnitSpec.Warrior_Arms, "407032", 12_200), [
+      { spellId: "147362", dest: "E1", tMs: 10_000 },
+    ]);
+    expect(out.map((r) => [r.spellId, r.tMs])).toEqual([["407032", 12_200]]);
+  });
 });

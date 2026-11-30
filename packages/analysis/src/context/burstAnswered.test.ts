@@ -196,6 +196,19 @@ describe("creditedAnswer — a disarm is never named over a hard CC (T391)", () 
         (e) => e.atSeconds,
       ),
     ).toEqual([20, 60]);
+    // codex 85-tk-L6-T391-2: on a tie (both Tree windows at 15 %), the
+    // windows keep their own order with or without the disarm
+    const treeTie = w(90, 15, [tree]);
+    expect(
+      formatBurstAnsweredLines([treeOnly, ordinary, treeTie]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([20, 60]);
+    expect(
+      formatBurstAnsweredLines([withDisarm, ordinary, treeTie]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([20, 60]);
   });
   it("a disarm, a wall, then a stun: the wall stays the credit, as without the disarm", () => {
     // 131-4-879 0:18 (605 capture of 370f481be): the rule jumped to the

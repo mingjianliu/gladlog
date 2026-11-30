@@ -565,14 +565,17 @@ export function formatBurstAnsweredLines(
   // line out. A window a disarm answers ahead of such a wall keeps the
   // wall's place (it still names the disarm, the first answer; codex
   // 85-tk-L6-T391-1 #2: ranked last, it dropped below another R110 window)
-  const teamWallOnly = [
-    ...points.filter(
-      (p) => isCreditableWindow(p) && teamHealWallCredit(p) !== undefined,
-    ),
-    ...eligible.filter(
-      (p) => disarmCreditOnly(p) && teamHealWallAnswer(p) !== undefined,
-    ),
-  ].sort(byDanger);
+  // One pass over `points`, so a tie keeps the windows' own order whether
+  // or not a disarm is in one (codex 85-tk-L6-T391-2)
+  const teamWallOnly = points
+    .filter(
+      (p) =>
+        (isCreditableWindow(p) && teamHealWallCredit(p) !== undefined) ||
+        (isCreditable(p) &&
+          disarmCreditOnly(p) &&
+          teamHealWallAnswer(p) !== undefined),
+    )
+    .sort(byDanger);
   // T391 (user ruling 2026-11-30): a window only a disarm answers comes
   // last of all — it pushes out no line printed without disarms
   const disarmOnly = eligible.filter(disarmOnlyAnswer).sort(byDanger);

@@ -1474,6 +1474,10 @@ export function controlLandedResponses(
             family = c;
         } else if (producesAura(c.spellId)) family = c;
         else if (fromPet) continue;
+        // a disarm aura is timed by its own cast or its landing, never by
+        // another press (codex 85-tk-L6-T391-2: a Counter Shot at 10.0 s
+        // timed a Sticky Tar Bomb aura landing at 12.2 s with no cast row)
+        else if (disarmSpellIds.has(sid)) continue;
         else if (
           caster.id !== undefined &&
           c.dest === caster.id &&
