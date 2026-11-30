@@ -2,6 +2,7 @@
 import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
+import { isDispelBacklashAura } from "../src/data/backlashCc";
 import { ccSecondsInSpan } from "../src/utils/ccTrinketAnalysis";
 import { reconstructEnemyCDTimeline } from "../src/utils/enemyCDs";
 import {
@@ -39,6 +40,25 @@ describe("ccSecondsInSpan — controlled seconds read off ccInstances (T371)", (
     expect(
       ccSecondsInSpan([inst("196364", 11, 4)], T0, T0 + 10_000, T0 + 20_000),
     ).toBe(0);
+  });
+
+  it("leaves Sin and Punishment out too — a dispel backlash is the dispeller's own doing (T392)", () => {
+    // user ruling 2026-11-30; 87ba r0 0:19: a Vampiric Touch dispel's fear
+    // had raised a burst High -> Critical. A Hammer beside it still counts.
+    expect(
+      ccSecondsInSpan([inst("87204", 11, 3)], T0, T0 + 10_000, T0 + 20_000),
+    ).toBe(0);
+    expect(
+      ccSecondsInSpan(
+        [inst("87204", 11, 3), inst("853", 15, 2)],
+        T0,
+        T0 + 10_000,
+        T0 + 20_000,
+      ),
+    ).toBe(2);
+    expect(isDispelBacklashAura("87204")).toBe(true);
+    expect(isDispelBacklashAura("196364")).toBe(true);
+    expect(isDispelBacklashAura("34914")).toBe(false);
   });
 
   it("counts nothing outside the span", () => {
