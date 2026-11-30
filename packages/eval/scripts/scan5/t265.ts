@@ -33,6 +33,13 @@ import {
 import { type IRoundCtx, nameOf, successesOf } from "./ctx";
 
 export const CHECKS = ["gapCloserPressedNotReady"] as const;
+/** a per-button cooldown gap of the reader, not a rendered line: the
+ * kick-eaten gate folds every button and can be closed by another's
+ * "used" at that instant (codex 85-tk-L4-T265-6 #1: 05b762f1 r6, Charge
+ * down 963 ms after a Heroic Leap landed) */
+export const MODEL_GAP: ReadonlySet<string> = new Set([
+  "gapCloserPressedNotReady",
+]);
 
 export function run(ctx: IRoundCtx): void {
   const C = "gapCloserPressedNotReady";
@@ -41,8 +48,11 @@ export function run(ctx: IRoundCtx): void {
   for (const u of ctx.players as any[]) {
     let presses: ReturnType<typeof gapCloserPressesOf>;
     try {
+      // a press of the round by the instant the reader dates it (a
+      // Metamorphosis pressed in play can land after the round's end: codex
+      // -6 #2, c964b67e r3)
       presses = gapCloserPressesOf(u, combat).filter(
-        (p) => p.landedMs >= ctx.start && p.landedMs <= ctx.roundEndAt,
+        (p) => p.atMs >= ctx.start && p.atMs <= ctx.roundEndAt,
       );
     } catch {
       continue;
@@ -50,9 +60,11 @@ export function run(ctx: IRoundCtx): void {
     if (presses.length === 0) continue;
     const rows = successesOf(u);
     for (const ids of GAP_CLOSER_BUTTONS) {
+      // one activation logged twice is one press (codex -6 #4)
       const mine = presses
         .filter((p) => ids.includes(p.spellId))
-        .sort((a, b) => a.atMs - b.atMs);
+        .sort((a, b) => a.atMs - b.atMs)
+        .filter((p, i, a) => i === 0 || p.atMs !== a[i - 1]!.atMs);
       for (let i = 1; i < mine.length; i++) {
         const prev = mine[i - 1]!;
         const cur = mine[i]!;
@@ -79,15 +91,23 @@ export function run(ctx: IRoundCtx): void {
         const cd = cdId ? unitCooldownOf(u, cdId) : undefined;
         const share = cd ? gapS / cd.cooldownSeconds : NaN;
         const row = rows.find(
-          (c: any) => c.logLine?.timestamp === cur.landedMs,
+          (c: any) =>
+            c.logLine?.timestamp === cur.landedMs &&
+            String(c.spellId) === cur.spellId,
         );
-        const name = nameOf(ids[0]!, String(row?.spellName ?? ids[0]));
+        // the kind groups by the button, the detail names the form pressed
+        // (codex -6 #3: Chi Torpedo 115008 on Roll's button)
+        const name = nameOf(ids[0]!, String(ids[0]));
+        const pressed = nameOf(
+          cur.spellId,
+          String(row?.spellName ?? cur.spellId),
+        );
         ctx.violate(
           C,
           `${name} | ${share < 0.5 ? "under half the cooldown" : share < 0.9 ? "50-90 % of the cooldown" : "90 %+ of the cooldown"}`,
           cur.landedMs,
           `${ctx.roundKey}|${u.id}|${ids[0]}|${cur.landedMs}`,
-          `${u.name} pressed ${name} ${gapS.toFixed(1)} s after the last one; the reader had it not ready (cooldown ${cd?.cooldownSeconds ?? "?"} s x${cd?.charges ?? "?"})`,
+          `${u.name} pressed ${pressed} ${gapS.toFixed(1)} s after the last one; the reader had it not ready (cooldown ${cd?.cooldownSeconds ?? "?"} s x${cd?.charges ?? "?"})`,
         );
       }
     }
