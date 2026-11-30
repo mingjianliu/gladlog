@@ -55,6 +55,7 @@ import {
   CD_TRIGGER_NEEDED_HP_PCT,
   lowestFriendlyGridHp,
 } from "@gladlog/analysis/src/analysis/cdTriggerPrior";
+import { rowOnlyHeldBetween } from "@gladlog/analysis/src/analysis/stackedDefensives";
 import ROSTER from "@gladlog/analysis/src/data/healerSaveCdGenerated.json";
 import {
   resolveMitigation,
@@ -74,7 +75,6 @@ import {
   saveAuraIntervals,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
-  DEFERRAL_ROW_ONLY_SHIELD_IDS,
   isAttackerSideAbsorb,
   isDeferralAbsorb,
   isDeferralWall,
@@ -188,19 +188,6 @@ function protectionIn(
       firstMs = e.timestamp;
   }
   return { heal, absorb, firstMs };
-}
-
-/** What a deferral shield whose wall keeps its price (Fortifying Brew,
- * `DEFERRAL_ROW_ONLY_SHIELD_IDS`) held back on `target` in [fromMs, toMs] —
- * the term `stackedDefensivePairs` adds to a percentage's base. */
-function rowOnlyHeldIn(target: any, fromMs: number, toMs: number): number {
-  let held = 0;
-  for (const e of target.absorbsIn ?? []) {
-    if (e.timestamp < fromMs || e.timestamp > toMs) continue;
-    if (DEFERRAL_ROW_ONLY_SHIELD_IDS.has(String(e.spellId)))
-      held += e.absorbedAmount ?? 0;
-  }
-  return held;
 }
 
 /** How the product prices one wall application on `carrier`, as the
@@ -510,7 +497,7 @@ function scan(): void {
           // the base a percentage prices is the pressure the product counts
           // (`sumIncomingPressure`) plus a Fortifying Brew's held part, which
           // is no damage taken yet but came after every reduction — the
-          // product adds it the same way (`stackedDefensivePairs`, T303
+          // product adds it the same way (`rowOnlyHeldBetween`, T303
           // review); sumIncomingPressure leaves deferral rows out
           const preventedAmt =
             price.kind === "pct" && mitSpans.length
@@ -518,7 +505,7 @@ function scan(): void {
                   (n, m) =>
                     n +
                     sumIncomingPressure(target, m.fromMs, m.toMs, sides) +
-                    rowOnlyHeldIn(target, m.fromMs, m.toMs),
+                    rowOnlyHeldBetween(target, m.fromMs, m.toMs),
                   0,
                 ) *
                   b) /

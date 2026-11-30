@@ -169,6 +169,26 @@ export function majorWallIntervals(
     .sort((x, y) => x.fromS - y.fromS);
 }
 
+/** What a deferral shield whose wall keeps its price (Fortifying Brew,
+ * `DEFERRAL_ROW_ONLY_SHIELD_IDS`) held back on `target` in [fromMs, toMs]:
+ * no damage taken yet, but it came after every reduction, so a percentage
+ * price adds it to its base (T303 review). One reader for the
+ * `[STACKED DEFENSIVES]` card and `saveCdImpactScan`'s wall price (T306). */
+export function rowOnlyHeldBetween(
+  target: { absorbsIn?: readonly IAbsorbEvent[] },
+  fromMs: number,
+  toMs: number,
+): number {
+  return (target.absorbsIn ?? [])
+    .filter(
+      (e) =>
+        e.timestamp >= fromMs &&
+        e.timestamp <= toMs &&
+        DEFERRAL_ROW_ONLY_SHIELD_IDS.has(String(e.spellId)),
+    )
+    .reduce((n, e) => n + (e.absorbedAmount ?? 0), 0);
+}
+
 export function stackedDefensivePairs(
   owner: any,
   combat: any,
@@ -290,15 +310,6 @@ export function stackedDefensivePairs(
             )
             .reduce((n, e) => n + (e.absorbedAmount ?? 0), 0);
         const absorbed = absorbedBetween(fromMs, toMs);
-        const rowOnlyHeldBetween = (a: number, z: number) =>
-          ((target.absorbsIn ?? []) as IAbsorbEvent[])
-            .filter(
-              (e) =>
-                e.timestamp >= a &&
-                e.timestamp <= z &&
-                DEFERRAL_ROW_ONLY_SHIELD_IDS.has(String(e.spellId)),
-            )
-            .reduce((n, e) => n + (e.absorbedAmount ?? 0), 0);
         let pricing: StackedDefensivePair["pricing"] = "unpriced";
         let unpricedReason: StackedDefensivePair["unpricedReason"] = null;
         let blockedOverlapPct: number | null = null;
@@ -325,7 +336,7 @@ export function stackedDefensivePairs(
           // the brew 16 %, not 20 %; Pain Suppression after a brew 26 %, not
           // 32 %)
           const base = (a: number, z: number) =>
-            dmgBetween(a, z) + rowOnlyHeldBetween(a, z);
+            dmgBetween(a, z) + rowOnlyHeldBetween(target, a, z);
           blockedOverlapPct = Math.round(
             ((base(fromMs, toMs) * b) / (1 - b) / maxHp) * 100,
           );
