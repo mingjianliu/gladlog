@@ -81,9 +81,16 @@ describe("anchoredOnFlushedPress(T377 B:补写里的按键挪到最早可能时�
     0,
   );
   it("挪到卡顿起点后冷却来得及:豁免", () => {
-    // 70 → 67 + 60 = 127 ≤ 128
-    expect(anchoredOnFlushedPress(entry([10, 70, 128], 60), 128, early)).toBe(
+    // 0 + 60 = 60 ≤ 67: the 70 s press fits at 67, and 67 + 60 = 127 ≤ 128
+    expect(anchoredOnFlushedPress(entry([0, 70, 128], 60), 128, early)).toBe(
       true,
+    );
+  });
+  it("挪过去的花费本身要可行:不能挪到冷却没好的时刻(codex T377-2 #1)", () => {
+    // 10 + 60 = 70: the flushed press cannot have happened before ~69.5,
+    // so 128 stays locked (no placement in 67–70 allows both)
+    expect(anchoredOnFlushedPress(entry([10, 70, 128], 60), 128, early)).toBe(
+      false,
     );
   });
   it("挪到最早仍然锁着:不豁免,花费不丢(codex T377-1 #1)", () => {
@@ -104,5 +111,25 @@ describe("anchoredOnFlushedPress(T377 B:补写里的按键挪到最早可能时�
   });
   it("没有补写里的按键:不归它管", () => {
     expect(anchoredOnFlushedPress(entry([10, 30], 60), 30, early)).toBe(false);
+  });
+  it("免费重按和它所依的付费按键不挪(codex T377-2 #2)", () => {
+    const stall = earliestRoundSecondsOf(
+      [{ stallFrom: 16_000, from: 20_000, to: 22_000 }],
+      0,
+    );
+    const e = {
+      casts: [
+        { timeSeconds: 10 },
+        {
+          timeSeconds: 20,
+          freeRecast: true,
+          freeRecastOf: 10,
+          cooldownSecondsOverride: 50,
+        },
+      ],
+      cooldownSeconds: 60,
+      neverUsed: false,
+    } as unknown as IMajorCooldownInfo;
+    expect(anchoredOnFlushedPress(e, 67, stall)).toBe(false);
   });
 });

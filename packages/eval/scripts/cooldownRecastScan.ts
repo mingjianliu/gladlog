@@ -561,14 +561,16 @@ for (const f of files) {
         // …and the presses stamped inside a log flush: no ratio is measured
         // across one either (codex 85-claude-b-T377-1 #5: f281cc6f r4,
         // Blinding Light's flushed 64.6 s press set modelMinRatio 0.929)
-        const ratioVoid = new Set([
-          ...undated,
-          ...(entry?.casts ?? [])
-            .filter((c) =>
-              inFlush(flushes, legacy.startTime + c.timeSeconds * 1000),
-            )
-            .map((c) => c.timeSeconds),
-        ]);
+        // — the pool's shared spends too (codex -2 #3)
+        const flushedAt = [
+          ...(entry?.casts ?? []),
+          ...(entry?.sharedCasts ?? []),
+        ]
+          .filter((c) =>
+            inFlush(flushes, legacy.startTime + c.timeSeconds * 1000),
+          )
+          .map((c) => c.timeSeconds);
+        const ratioVoid = new Set([...undated, ...flushedAt]);
         let modelFloorExplained = 0;
         const modelRatios: number[] = [];
         const modelChargeRatios: number[] = [];
@@ -797,6 +799,10 @@ for (const f of files) {
                 )
               )
                 continue;
+              // a flushed spend can reach the charge's return through a
+              // recharge that kept running from before the lookback (codex
+              // -2 #4): any one up to the next press voids the ratio
+              if (flushedAt.some((u) => u <= next)) continue;
               const upTo = (c: { timeSeconds: number }) =>
                 c.timeSeconds <= o.atSeconds + 0.05;
               const backOf = (casts: typeof entry.casts) =>

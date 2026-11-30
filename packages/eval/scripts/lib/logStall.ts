@@ -97,64 +97,90 @@ export function earliestPlausibleMs(
 export const inFlush = (windows: readonly FlushWindow[], ms: number): boolean =>
   windows.some((w) => ms >= w.from && ms <= w.to);
 
+/** the step at which a flushed spend's placement is searched (s) */
+const PLACE_STEP_S = 0.01;
+
 /** Does the model's "impossible" for the press at `pt` rest on a press
  * stamped inside a log flush (pipeline T377, global2 call B)? Such a press
- * happened somewhere between the stall's start and its stamp, so each one
- * before `pt` — the unit's own and the shared pool's — is moved to the
- * earliest instant it can have happened (`earliestOf`, in round seconds)
- * and the model is asked again. Its spend is kept, never dropped (codex
- * 85-claude-b-T377-1 #1: a press 12 s before the next one even at its
- * earliest is still a lock; #6: the blocking spend can be a sibling's). */
+ * happened somewhere between the stall's start and its stamp. Each one
+ * before `pt` — the unit's own and the shared pool's — is placed at the
+ * earliest instant in that span where the model allows it given the spends
+ * before it, in stamp order; its spend is kept, never dropped (codex
+ * 85-claude-b-T377-1 #1 #6). The placement must be possible: every spend
+ * the model allows in the stamped history must stay allowed after it, and
+ * a flushed spend no instant allows stays at its stamp (-2 #1). A free
+ * recast and the press it stands on (`freeRecast`, `freeRecastOf`,
+ * `freeRecastUntil`) stay where they are: their deadlines are tied to each
+ * other (-2 #2). Only then is the model asked about `pt`. */
 export function anchoredOnFlushedPress(
   entry: IMajorCooldownInfo,
   pt: number,
   earliestOf: (t: number) => number,
 ): boolean {
-  const before = entry.casts.filter((c) => c.timeSeconds < pt);
-  const shared = (entry.sharedCasts ?? []).filter((c) => c.timeSeconds < pt);
-  if (
-    !before.some((c) => earliestOf(c.timeSeconds) < c.timeSeconds) &&
-    !shared.some((c) => earliestOf(c.timeSeconds) < c.timeSeconds)
-  )
-    return false;
-  // a free press keeps pointing at the press it rides on
-  const moved = (t: number | undefined) =>
-    t === undefined ? undefined : earliestOf(t);
-  const shift = <
-    C extends {
-      timeSeconds: number;
-      freeRecastOf?: number;
-      freeRecastUntil?: number;
-    },
-  >(
-    c: C,
-  ): C => {
-    const t = earliestOf(c.timeSeconds);
+  type Cast = IMajorCooldownInfo["casts"][number];
+  const freeAnchors = new Set(
+    entry.casts
+      .filter((c) => c.freeRecastOf !== undefined)
+      .map((c) => c.freeRecastOf!),
+  );
+  const pinned = (c: Cast) =>
+    !!c.freeRecast ||
+    c.freeRecastUntil !== undefined ||
+    freeAnchors.has(c.timeSeconds);
+  type Item = { c: Cast; own: boolean; t: number };
+  const items: Item[] = [
+    ...entry.casts
+      .filter((c) => c.timeSeconds < pt && !c.timedAtLatest)
+      .map((c) => ({ c, own: true, t: c.timeSeconds })),
+    ...(entry.sharedCasts ?? [])
+      .filter((c) => c.timeSeconds < pt)
+      .map((c) => ({ c, own: false, t: c.timeSeconds })),
+  ].sort((x, y) => x.t - y.t);
+  const movable = (it: Item) =>
+    earliestOf(it.c.timeSeconds) < it.c.timeSeconds && !pinned(it.c);
+  if (!items.some(movable)) return false;
+  const entryOf = (list: Item[], before: number, skip?: Item) => {
+    const kept = list.filter((x) => x !== skip && x.t < before);
+    const at = (x: Item): Cast => ({ ...x.c, timeSeconds: x.t });
     return {
-      ...c,
-      timeSeconds: t,
-      ...(c.freeRecastOf !== undefined
-        ? { freeRecastOf: moved(c.freeRecastOf) }
-        : {}),
-      ...(c.freeRecastUntil !== undefined
-        ? { freeRecastUntil: c.freeRecastUntil - (c.timeSeconds - t) }
-        : {}),
+      ...entry,
+      casts: kept.filter((x) => x.own).map(at),
+      sharedCasts: kept.filter((x) => !x.own).map(at),
     };
   };
-  const byTime = (a: { timeSeconds: number }, b: { timeSeconds: number }) =>
-    a.timeSeconds - b.timeSeconds;
-  const earliest = {
-    ...entry,
-    casts: before
-      .filter((c) => !c.timedAtLatest)
-      .map(shift)
-      .sort(byTime),
-    sharedCasts: shared.map(shift).sort(byTime),
+  const allowedAt = (list: Item[], it: Item, t: number) => {
+    const e = entryOf(list, t, it);
+    return (
+      e.casts.length + e.sharedCasts.length === 0 ||
+      cdAvailableAt(e, t) ||
+      cdMaybeAvailableAt(e, t)
+    );
   };
+  // which spends the stamped history allows
+  const allowedStamped = new Set(
+    items.filter((it) => allowedAt(items, it, it.t)),
+  );
+  const placed = items.map((it) => ({ ...it }));
+  for (const it of placed.slice()) {
+    if (!movable(it)) continue;
+    const stamp = it.c.timeSeconds;
+    for (let t = earliestOf(stamp); t < stamp; t += PLACE_STEP_S)
+      if (allowedAt(placed, it, t)) {
+        it.t = t;
+        break;
+      }
+    placed.sort((x, y) => x.t - y.t);
+  }
+  // the placement must not make a spend impossible that was possible
+  for (const it of placed) {
+    const orig = items.find((x) => x.c === it.c)!;
+    if (allowedStamped.has(orig) && !allowedAt(placed, it, it.t)) return false;
+  }
+  const e = entryOf(placed, pt);
   return (
-    earliest.casts.length + earliest.sharedCasts.length === 0 ||
-    cdAvailableAt(earliest, pt) ||
-    cdMaybeAvailableAt(earliest, pt)
+    e.casts.length + e.sharedCasts.length === 0 ||
+    cdAvailableAt(e, pt) ||
+    cdMaybeAvailableAt(e, pt)
   );
 }
 
