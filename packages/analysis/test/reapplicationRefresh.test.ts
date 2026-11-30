@@ -8,12 +8,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src";
 import { buildAuraIntervals } from "../src/utils/auraIntervals";
-import { observedEffectCopy } from "../src/utils/enemyCDs";
 import {
   dropAuraRebroadcasts,
   REAPPLY_CAST_LEAD_MS,
   withReapplicationRefreshes,
 } from "../src/utils/auraRebroadcast";
+import { observedEffectCopy } from "../src/utils/enemyCDs";
 import {
   makeAuraEvent,
   makeSpellCastEvent,

@@ -38,8 +38,8 @@ import {
 } from "@gladlog/analysis/src/data/spellEffectData";
 import { CORPUS_DURATION_PATCHES } from "@gladlog/analysis/src/data/spellEffectOverrides";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
-import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { castParamAt } from "@gladlog/analysis/src/utils/castParam";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
