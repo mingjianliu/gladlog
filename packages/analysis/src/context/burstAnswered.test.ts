@@ -159,6 +159,44 @@ describe("creditedAnswer — a disarm is never named over a hard CC (T391)", () 
     const one = formatBurstAnsweredLines([at(49, 36), disarmOnly]);
     expect(one.map((e) => e.atSeconds)).toEqual([49, 105]);
   });
+  it("a disarm ahead of a teammate's team-heal wall keeps the wall's R110 place", () => {
+    // codex 85-tk-L6-T391-1 #2: ranked last, the 0:20 window dropped below
+    // the 1:30 Tree window and lost its line
+    const tree = {
+      category: "wall" as const,
+      spellId: "33891",
+      spellName: "Incarnation: Tree of Life",
+      casterName: "Me-R",
+      casterId: "f1",
+      tSec: 43,
+      latencySec: 3.1,
+    };
+    const w = (tSec: number, minHpPct: number, casts: unknown[]) =>
+      point({
+        tSec,
+        pressured: { ...point().pressured!, minHpPct },
+        responses: { ...point().responses, external: false, control: true },
+        responseCasts: casts as never,
+      });
+    const ordinary = point({
+      tSec: 60,
+      pressured: { ...point().pressured!, minHpPct: 40 },
+    });
+    const treeLate = w(90, 45, [tree]);
+    const treeOnly = w(20, 15, [tree]);
+    const withDisarm = w(20, 15, [ctl("236077", "Disarm", 1.0), tree]);
+    expect(disarmOnlyAnswer(withDisarm)).toBe(false);
+    expect(
+      formatBurstAnsweredLines([treeOnly, ordinary, treeLate]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([20, 60]);
+    expect(
+      formatBurstAnsweredLines([withDisarm, ordinary, treeLate]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([20, 60]);
+  });
   it("a disarm, a wall, then a stun: the wall stays the credit, as without the disarm", () => {
     // 131-4-879 0:18 (605 capture of 370f481be): the rule jumped to the
     // later Kidney Shot over an Astral Shift pressed before it

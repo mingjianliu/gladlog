@@ -26,8 +26,10 @@
  *    player and that time — "nothing renamed, nothing pushed out of the
  *    cap". Both renders come from one engine run, so a change another
  *    ticket makes to the engine (a T258 span) cannot read as a T257 drop
- *    (T300, codex 80-WSL-BW1-1 #3). 0 by construction of the fix. Counted:
- *    every line of the render without the fallback.
+ *    (T300, codex 80-WSL-BW1-1 #3). 0 by construction of the fix. A window
+ *    only a disarm answers is exempt from "pushed out" — it takes the slots
+ *    the team-heal-wall windows leave (T391). Counted: every line of the
+ *    render without the fallback.
  *  - `teamHealWallPastCap`: inventory, never a failure — a window only a
  *    teammate's team-heal wall answers that the round's cap leaves out.
  *    Counted: every window with such a credit.
@@ -37,6 +39,7 @@ import {
   TEAM_HEAL_WALL_ANSWER_IDS,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import {
+  disarmOnlyAnswer,
   formatBurstAnsweredLines,
   teamHealWallCredit,
 } from "@gladlog/analysis/src/context/burstAnswered";
@@ -116,12 +119,11 @@ export function run(ctx: IRoundCtx): void {
     TEAM_HEAL_WALL_ANSWER_IDS.has(r.spellId) &&
     r.casterId !== undefined &&
     r.casterId !== p.pressured?.unitId;
-  const withoutWall = render(
-    points.map((p) => ({
-      ...p,
-      responseCasts: p.responseCasts.filter((r) => !otherTeamWall(p, r)),
-    })),
-  );
+  const stripped = points.map((p) => ({
+    ...p,
+    responseCasts: p.responseCasts.filter((r) => !otherTeamWall(p, r)),
+  }));
+  const withoutWall = render(stripped);
   const printed = ctx.lines
     .filter((l) => l.includes("[BURST ANSWERED]"))
     .map((l) => ({ line: l.trim(), answer: readPrintedAnswer(l) }))
@@ -165,6 +167,14 @@ export function run(ctx: IRoundCtx): void {
             ? "the time differs"
             : null;
     if (kind === null) continue;
+    // T391 (user ruling 2026-11-30): a window only a disarm answers takes
+    // the cap slots the team-heal-wall windows leave, so a wall legitimately
+    // pushes it out (codex 85-tk-L6-T391-1 #4)
+    if (
+      !same?.answer &&
+      disarmOnlyAnswer(stripped.find((p) => p.tSec === a.atSec)!)
+    )
+      continue;
     ctx.violate(
       "creditLineRenamedOrDropped",
       kind,

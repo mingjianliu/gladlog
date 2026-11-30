@@ -386,8 +386,17 @@ export function answersPressured(
 export function teamHealWallCredit(
   p: BurstWindowDecisionPoint,
 ): BurstResponseCast | undefined {
+  if (creditedAnswer(p) !== undefined) return undefined;
+  return teamHealWallAnswer(p);
+}
+
+/** the first teammate's team-heal wall that answers the window (R110's
+ * rules), whatever else answered it */
+function teamHealWallAnswer(
+  p: BurstWindowDecisionPoint,
+): BurstResponseCast | undefined {
   const pr = p.pressured;
-  if (!pr || creditedAnswer(p) !== undefined) return undefined;
+  if (!pr) return undefined;
   return p.responseCasts.find(
     (r) =>
       r.category === "wall" &&
@@ -505,9 +514,16 @@ function isCreditable(p: BurstWindowDecisionPoint): boolean {
  * a disarm — its credited answer a disarm and no other response creditable?
  * Such a window takes only the cap slots the others leave
  * (`formatBurstAnsweredLines`), so a disarm never pushes out a line the
- * window list printed without it (605 capture of 370f481be: 10 windows'
+ * window list printed without it; one a teammate's team-heal wall also
+ * answers keeps that wall's R110 place instead (605 capture of 370f481be: 10 windows'
  * lines pushed out, 181-5 0:49 a Gouge answer by a 1:45 Dismantle). */
 export function disarmOnlyAnswer(p: BurstWindowDecisionPoint): boolean {
+  return disarmCreditOnly(p) && teamHealWallAnswer(p) === undefined;
+}
+
+/** credited a disarm, and no other response creditable by the default
+ * rules — a teammate's team-heal wall (R110) may still answer it */
+function disarmCreditOnly(p: BurstWindowDecisionPoint): boolean {
   const pr = p.pressured;
   const credit = creditedAnswer(p);
   if (!pr || !credit || !isDisarmControl(credit)) return false;
@@ -543,13 +559,20 @@ export function formatBurstAnsweredLines(
   ): number =>
     Number(b.anyFriendlyDeath) - Number(a.anyFriendlyDeath) ||
     (a.pressured!.minHpPct ?? 101) - (b.pressured!.minHpPct ?? 101);
-  const ranked = eligible.filter((p) => !disarmOnlyAnswer(p)).sort(byDanger);
+  const ranked = eligible.filter((p) => !disarmCreditOnly(p)).sort(byDanger);
   // R110: the windows only a teammate's team-heal wall answers come after
   // every other window, so they take the cap slots left over and push no
-  // line out
-  const teamWallOnly = points
-    .filter((p) => isCreditableWindow(p) && teamHealWallCredit(p) !== undefined)
-    .sort(byDanger);
+  // line out. A window a disarm answers ahead of such a wall keeps the
+  // wall's place (it still names the disarm, the first answer; codex
+  // 85-tk-L6-T391-1 #2: ranked last, it dropped below another R110 window)
+  const teamWallOnly = [
+    ...points.filter(
+      (p) => isCreditableWindow(p) && teamHealWallCredit(p) !== undefined,
+    ),
+    ...eligible.filter(
+      (p) => disarmCreditOnly(p) && teamHealWallAnswer(p) !== undefined,
+    ),
+  ].sort(byDanger);
   // T391 (user ruling 2026-11-30): a window only a disarm answers comes
   // last of all — it pushes out no line printed without disarms
   const disarmOnly = eligible.filter(disarmOnlyAnswer).sort(byDanger);

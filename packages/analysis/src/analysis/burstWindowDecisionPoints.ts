@@ -1397,8 +1397,17 @@ export function controlLandedResponses(
     for (const a of caster.auraEvents ?? []) {
       if (a.logLine.event !== "SPELL_AURA_APPLIED") continue;
       const sid = a.spellId ?? "";
-      if (!ccSpellIds.has(sid) && !rootSpellIds.has(sid)) continue;
-      // T370: a root on a ranged or healer spec is no answer
+      // T391: a landed disarm aura too (codex 85-tk-L6-T391-1 #1: Sticky
+      // Tar Bomb is cast as 407028 and lands as 407032, so only its aura
+      // shows the answer)
+      if (
+        !ccSpellIds.has(sid) &&
+        !rootSpellIds.has(sid) &&
+        !disarmSpellIds.has(sid)
+      )
+        continue;
+      // T370: a root on a ranged or healer spec is no answer; T391: a
+      // disarm only on a weapon-dependent spec
       if (!controlAnswersBurstOn(sid, caster)) continue;
       if (a.timestamp < w0 || a.timestamp > w1 + GROUND_CONTROL_FUSE_MS)
         continue;
@@ -1468,7 +1477,11 @@ export function controlLandedResponses(
         else if (
           caster.id !== undefined &&
           c.dest === caster.id &&
-          (CONTROL_IDS.has(c.spellId) ||
+          // a disarm aimed at the target times only the disarm aura it
+          // makes (`producesAura` above), never another control (codex
+          // 85-tk-L6-T391-1 #3: a Disarm at 10.0 s timed a Shockwave stun
+          // landing at 12.2 s)
+          ((CONTROL_IDS.has(c.spellId) && !disarmSpellIds.has(c.spellId)) ||
             ccSpellIds.has(c.spellId) ||
             rootSpellIds.has(c.spellId))
         )
