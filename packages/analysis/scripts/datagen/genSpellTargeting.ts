@@ -336,15 +336,8 @@ async function main(): Promise<void> {
   const aimedSorted: Record<string, boolean> = {};
   for (const id of Object.keys(aimed).sort((a, b) => Number(a) - Number(b)))
     aimedSorted[id] = aimed[id]!;
-  writeArtifact(
-    new URL("../../src/data/spellAimedAtEnemyGenerated.json", import.meta.url)
-      .pathname,
-    JSON.stringify({ build, spells: aimedSorted }) + "\n",
-  );
-  console.log(
-    `spellAimedAtEnemyGenerated: ${Object.keys(aimed).length} control ids, ` +
-      `${Object.values(aimed).filter(Boolean).length} aimed at an enemy unit (build ${build})`,
-  );
+  // written below, after every ground-truth check: one failing check leaves
+  // all three artifacts on the build they were on (codex 85-tk-L3-T305g-1)
 
   const rowOf = (r: Record<string, string>): EffectRow => ({
     effect: r.Effect,
@@ -425,6 +418,15 @@ async function main(): Promise<void> {
       `genSpellTargeting: ally-target kind ground truth failed for [${kindWrong.join(", ")}] — ` +
         `ALLY_UNIT_IMPLICIT_TARGETS no longer separates a selected ally from an area.`,
     );
+  writeArtifact(
+    new URL("../../src/data/spellAimedAtEnemyGenerated.json", import.meta.url)
+      .pathname,
+    JSON.stringify({ build, spells: aimedSorted }) + "\n",
+  );
+  console.log(
+    `spellAimedAtEnemyGenerated: ${Object.keys(aimed).length} control ids, ` +
+      `${Object.values(aimed).filter(Boolean).length} aimed at an enemy unit (build ${build})`,
+  );
   writeArtifact(
     new URL("../../src/data/spellAllyTargetKindGenerated.json", import.meta.url)
       .pathname,
