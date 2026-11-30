@@ -122,8 +122,8 @@ export function rateVerdict(
 }
 
 /** the ms of [fromMs, toMs] `unit` spent under a control aura, as its rows
- * say: APPLIED / REFRESH opens a run, anything else of that aura closes it,
- * a run still open at `toMs` is closed there */
+ * say: APPLIED opens a run (a REFRESH only continues one), a REMOVED /
+ * BROKEN row closes it, a run still open at `toMs` is closed there */
 export function controlledMs(unit: any, fromMs: number, toMs: number): number {
   // one run per application and source: a REMOVED closes its own caster's
   // run, a BROKEN row (its source is the breaker) the oldest open one — the
@@ -141,8 +141,13 @@ export function controlledMs(unit: any, fromMs: number, toMs: number): number {
     if (!ccSpellIds.has(id) || notTheEnd.has(a)) continue;
     const t = tsOf(a);
     const key = `${id}:${String(a.srcUnitId ?? "")}`;
-    if (ev(a) === APPLIED || ev(a) === REFRESH) {
+    if (ev(a) === APPLIED) {
       if (!open.has(key)) open.set(key, { applyMs: t });
+    } else if (ev(a) === REFRESH) {
+      // a REFRESH continues its own source's open run and opens none — the
+      // producer's (codex 85-tk-L6-T371-2: a second caster's REFRESH opened
+      // a run the producer never counts)
+      continue;
     } else if (/REMOVED$|BROKEN/.test(String(ev(a)))) {
       const k = matchPendingCcKey(open, id, key);
       if (k === undefined) continue;

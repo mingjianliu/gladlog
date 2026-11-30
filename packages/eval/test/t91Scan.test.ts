@@ -197,6 +197,20 @@ describe("scan5/t91 burstHealerCcPastSliceEnd", () => {
     expect(controlledMs(u, at(10), at(16))).toBe(5000);
   });
 
+  it("a second caster's REFRESH opens no run (codex 85-tk-L6-T371-2)", () => {
+    const row = (event: LogEvent, src: string, s: number) =>
+      makeAuraEvent(event, "853", at(s), src, "player-1");
+    const u = {
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, "enemy-1", 11),
+        row(LogEvent.SPELL_AURA_REFRESH, "enemy-2", 12.5),
+        row(LogEvent.SPELL_AURA_REMOVED, "enemy-1", 13),
+        row(LogEvent.SPELL_AURA_REMOVED, "enemy-2", 16),
+      ],
+    };
+    expect(controlledMs(u, at(10), at(16))).toBe(2000);
+  });
+
   it("a label the log's ratio moves is reported inside the ratio tolerance too (codex 85-tk-G-T91-1b #1)", () => {
     // score 4.01 (High) on a ratio the product read 1 % low: 3.97, Moderate
     const high = rateVerdict(
