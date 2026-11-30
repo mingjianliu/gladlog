@@ -62,10 +62,10 @@ function closedByOwnRemoval(u: ICombatUnit, s: SilenceInterval): boolean {
     return false;
   return atEnd.some(
     (a) =>
-      ((a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_REMOVED &&
-        (!a.srcUnitId ||
-          a.srcUnitId === s.srcUnitId ||
-          a.srcUnitId === "0000000000000000")) ||
+      // any source: the builder pairs a REMOVED with the oldest open
+      // application of the spell when its source opened none
+      // (`matchPendingCcKey`; codex 85-tk-L6-T370-3)
+      (a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_REMOVED ||
       ((a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_BROKEN_SPELL &&
         a.srcUnitId === u.id),
   );

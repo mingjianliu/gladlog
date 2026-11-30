@@ -209,6 +209,23 @@ describe("silenceEndedByBreakPress — codex 85-tk-L6-T370-2", () => {
       silenceEndedByBreakPress(u, new Set(["e1"]), pressAt(T0 + 21_001), opts),
     ).toBeUndefined();
   });
+  it("a REMOVED written by another attacker still closes it (codex 85-tk-L6-T370-3)", () => {
+    const u = holder({
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, T0 + 20_000),
+        { ...aura(LogEvent.SPELL_AURA_REMOVED, T0 + 22_000), srcUnitId: "e2" },
+      ],
+      spellCastEvents: [stoneformAt(T0 + 21_999)],
+    });
+    expect(
+      silenceEndedByBreakPress(
+        u,
+        new Set(["e1", "e2"]),
+        pressAt(T0 + 21_999),
+        opts,
+      ),
+    ).toBeDefined();
+  });
   it("#2: only the very press — a neighbouring row 1 ms later is not it", () => {
     const u = holder({
       auraEvents: silencedAt20,
