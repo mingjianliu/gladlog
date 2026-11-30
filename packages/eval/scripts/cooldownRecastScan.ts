@@ -107,6 +107,7 @@ import { gunzipSync } from "zlib";
 import { chargeImpossibleAt, recastAggKey } from "./lib/chargeRecast";
 import { arg } from "./lib/cli";
 import { bumpEra, type LogEra, logEraOf } from "./lib/logEra";
+import { flushWindows, inFlush } from "./lib/logStall";
 
 const manifest = arg("--manifest", "");
 const every = Number(arg("--every", "1"));
@@ -184,12 +185,17 @@ function freePressesBySource(
 function anchoredOnUndatedPress(
   entry: NonNullable<ReturnType<typeof unitCooldownEntry>>,
   pt: number,
+  // pipeline T377 (global2 call B): also a press stamped inside a log flush
+  isUndated: (c: {
+    timeSeconds: number;
+    timedAtLatest?: boolean;
+  }) => boolean = (c) => !!c.timedAtLatest,
 ): boolean {
   const before = entry.casts.filter((c) => c.timeSeconds < pt);
-  if (!before.some((c) => c.timedAtLatest)) return false;
+  if (!before.some(isUndated)) return false;
   const dated = {
     ...entry,
-    casts: before.filter((c) => !c.timedAtLatest),
+    casts: before.filter((c) => !isUndated(c)),
     sharedCasts: (entry.sharedCasts ?? []).filter((c) => c.timeSeconds < pt),
   };
   return (
@@ -275,6 +281,8 @@ interface Agg {
   modelFloorExplained: number;
   /** presses judged against a cooldown an undated press started */
   modelUndatedAnchor: number;
+  /** … or a press stamped inside a log flush (T377 B) */
+  modelFlushAnchor: number;
   /** single-charge recast gaps whose END is an undated press
    * (`timedAtLatest`, an aura-only entry) — pipeline T339 */
   modelUndatedEnd: number;
@@ -302,6 +310,7 @@ const modelImpossibleDistinct = new Set<string>();
 const agg = new Map<string, Agg>();
 let rounds = 0;
 let fileNo = 0;
+let flushWindowsSeen = 0;
 
 for (const f of files) {
   fileNo++;
@@ -326,8 +335,15 @@ for (const f of files) {
     string,
     Array<{ absMs: number; spellId: number; spellName: string; reason: string }>
   >();
+  // every row's own ms, for the recording client's stall flushes (T377 B)
+  const rowMs: number[] = [];
   for (const line of text.split("\n")) {
     parser.push(line);
+    const dsi = line.indexOf("  ");
+    if (dsi > 0) {
+      const at = parseRawTimestamp(line.substring(0, dsi));
+      if (at !== null) rowMs.push(at);
+    }
     if (!onlySpells.size) continue;
     if (!line.includes("SPELL_CAST_FAILED,")) continue;
     const split = splitRawLine(line.endsWith("\r") ? line.slice(0, -1) : line);
@@ -357,6 +373,8 @@ for (const f of files) {
     rejected.set(params[0] ?? "", bySpellId);
   }
   parser.end();
+  const flushes = flushWindows(rowMs);
+  flushWindowsSeen += flushes.length;
   const lines: string[] = [];
   for (const m of items) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -482,6 +500,7 @@ for (const f of files) {
           modelImpossible: 0,
           modelFloorExplained: 0,
           modelUndatedAnchor: 0,
+          modelFlushAnchor: 0,
           modelUndatedEnd: 0,
           modelRatios: [],
           modelChargeRatios: [],
@@ -516,6 +535,12 @@ for (const f of files) {
           : undefined;
         const modelImpossibleAt: number[] = [];
         const modelUndatedAnchorAt: number[] = [];
+        // pipeline T377 (global2 call B): judged against a cooldown a press
+        // stamped inside a log flush started — its true time is earlier
+        const modelFlushAnchorAt: number[] = [];
+        const flushed = (c: { timeSeconds: number; timedAtLatest?: boolean }) =>
+          !!c.timedAtLatest ||
+          inFlush(flushes, legacy.startTime + c.timeSeconds * 1000);
         // pipeline T339: a recast gap that ends on an undated press
         const modelUndatedEndAt: number[] = [];
         // the opposite error (pipeline T266): a press the game refused as
@@ -554,6 +579,10 @@ for (const f of files) {
             }
             if (anchoredOnUndatedPress(entry, pt)) {
               modelUndatedAnchorAt.push(Math.round(pt * 10) / 10);
+              continue;
+            }
+            if (flushes.length && anchoredOnUndatedPress(entry, pt, flushed)) {
+              modelFlushAnchorAt.push(Math.round(pt * 10) / 10);
               continue;
             }
             modelImpossibleAt.push(Math.round(pt * 10) / 10);
@@ -792,6 +821,7 @@ for (const f of files) {
         a.modelImpossible += modelImpossibleAt.length;
         a.modelFloorExplained += modelFloorExplained;
         a.modelUndatedAnchor += modelUndatedAnchorAt.length;
+        a.modelFlushAnchor += modelFlushAnchorAt.length;
         a.modelUndatedEnd += modelUndatedEndAt.length;
         a.modelRatios.push(...modelRatios);
         a.modelChargeRatios.push(...modelChargeRatios);
@@ -841,6 +871,7 @@ for (const f of files) {
             impossibleAt,
             modelImpossibleAt,
             modelUndatedAnchorAt,
+            modelFlushAnchorAt,
             modelUndatedEndAt,
             rejectedOnCooldown,
             modelReadyAtRejected,
@@ -922,6 +953,8 @@ console.log(
         0,
       ),
       totalModelUndatedEnd: rows.reduce((s, r) => s + r.modelUndatedEnd, 0),
+      totalModelFlushAnchor: rows.reduce((s, r) => s + r.modelFlushAnchor, 0),
+      flushWindows: flushWindowsSeen,
       totalFree: rows.reduce(
         (s, r) => {
           for (const k of Object.keys(s) as FreeSource[]) s[k] += r.free[k];

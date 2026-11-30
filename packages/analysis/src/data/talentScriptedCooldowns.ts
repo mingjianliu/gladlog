@@ -606,6 +606,18 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // FLAG (T316, scan5/t316 cdResidual): 6 recasts on the 605 and 1 on the
   // 12.1.5 files come 0.8–1.5 s early, each one trigger short. No
   // mechanism found — the row is unchanged.
+  // Re-checked (pipeline T377, GH #158 residue, on d6be4e375): the same
+  // 6 | 1, residuals 0.73–1.48 s, every one under a single 1.5 s trigger; no
+  // log stall inside any of the gaps; no other DB2 row reaches Dark Harvest
+  // (class family 5 mask 0, its label rows are duration and damage, not
+  // cooldown). Recorded unexplained (global2). Web lead (searched by spell /
+  // talent name, 2026-11-30): an Icy Veins summary says spending Soul Shards
+  // reduces Dark Harvest via Cull the Weak (page unreadable, 403;
+  // warcraft.wiki.gg has no such sentence). DB2 SpellPower: the other shard
+  // spender in these gaps is Soulburn (Haunt costs mana). Not supported: over
+  // every holder gap (320 | 221) the residual floor does not drop with the
+  // Soulburn count (2 → −1.49 s, 3 → +0.99 s), and 2 of the 6 early presses
+  // have no Soulburn in the gap.
   "1259886": {
     targets: ["1257052"],
     triggerCastIds: ["1259790", "27243"],
@@ -936,6 +948,20 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // the 90 s model, non-holders (227847) 0 of 130. Arms replay: flat 5 s a
   // use breaks 107 of 130 pairs, 5 s × stacks 0 of 129 (21 within 1 s).
   // Fury's buff and Execute ids are DB2's, not replayed (61 entries).
+  // Explained, not modelled (pipeline T377, GH #158 residue; global2 call
+  // (a)): one Bladestorm press on each corpus comes early on this row.
+  // 605 8af36676 r1053, Bladestorm at 196.0: the game credited two MISSED
+  // Executes at 162.8 and 163.9 — Sudden Death stays up (removed 6.1 / 5.1 s
+  // later), yet an Imminent Demise dose lands at each cast's own ms.
+  // 1215 718a8c44 r64, Bladestorm at 334.4: an Execute at 314.8 that hit,
+  // with an Imminent Demise dose at its ms; Sudden Death's removal row comes
+  // 152 ms after the cast, past `withinMs`.
+  // Crediting every Execute cast while Sudden Death is up (the tooltip's
+  // "using") was measured and dropped: of its 79 extra uses on the 605, 74
+  // carry neither a Sudden Death removal nor an Imminent Demise dose, and
+  // over-credit is the unsafe direction (an earlier ready time can add
+  // "Bladestorm was available"). Keying on the Imminent Demise dose stays
+  // off (global2).
   "444780": {
     targets: ["446035"],
     triggerCastIds: [],
