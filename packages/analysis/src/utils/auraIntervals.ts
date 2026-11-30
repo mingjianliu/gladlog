@@ -457,33 +457,58 @@ export function buildAuraIntervalsUncached(
       : { ...onUnit, carriedSeconds: plain * PANDEMIC_CARRY_SHARE };
   };
   /** every anchor of a run priced as its cap is (`anchorCapsS`): the last
-   * one at `d`, the length the run was just capped by */
-  const anchorCapsOf = (
+   * one at `d`, the length the run was just capped by. Priced when a reader
+   * first asks, then kept: a per-hit walk per anchor of every capped run
+   * paid inside the builder is quadratic on a refreshed DoT (codex
+   * 85-tk-L2-T341-2 #2: 24 anchors over 1,560 holder rows walked 78,000
+   * rows, the cap 6,240). The earlier anchors see the whole build's
+   * re-stated rows (`onUnitAt`), the last the cap it closed by. */
+  const defineAnchorCaps = (
+    iv: IAuraInterval,
     id: string,
     o: Open,
     srcUnitId: string | undefined,
     d: number | null,
-  ): { anchorCapsS?: number[] } => {
-    if (d === null) return {};
-    const caps: number[] = [];
-    for (const [i, at] of o.anchorsS.entries()) {
-      const last = i === o.anchorsS.length - 1;
-      const di = last
-        ? d
-        : officialDurationS(
-            id,
-            casterOf(srcUnitId),
-            combat.startTime + at * 1000,
-            onUnitOf(
-              id,
-              { lastSeenS: at, refreshed: o.anchorRefreshed[i] },
-              srcUnitId,
-            ),
-          );
-      if (di === null) return {};
-      caps.push(at + di);
-    }
-    return { anchorCapsS: caps };
+  ): void => {
+    if (d === null) return;
+    const anchors = [...o.anchorsS];
+    const refreshed = [...o.anchorRefreshed];
+    let memo: { caps: number[] | undefined } | undefined;
+    const price = (): number[] | undefined => {
+      const caps: number[] = [];
+      for (const [i, at] of anchors.entries()) {
+        const di =
+          i === anchors.length - 1
+            ? d
+            : officialDurationS(
+                id,
+                casterOf(srcUnitId),
+                combat.startTime + at * 1000,
+                onUnitOf(
+                  id,
+                  { lastSeenS: at, refreshed: refreshed[i] },
+                  srcUnitId,
+                ),
+              );
+        if (di === null) return undefined;
+        caps.push(at + di);
+      }
+      return caps;
+    };
+    Object.defineProperty(iv, "anchorCapsS", {
+      enumerable: true,
+      configurable: true,
+      get: () => (memo ??= { caps: price() }).caps,
+      // (on whichever object is assigned to — a copy keeps this descriptor)
+      set(this: IAuraInterval, v: number[] | undefined) {
+        Object.defineProperty(this, "anchorCapsS", {
+          value: v,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      },
+    });
   };
   const durationS = (combat.endTime - combat.startTime) / 1000;
   const rel = (ts: number) =>
@@ -761,12 +786,12 @@ export function buildAuraIntervalsUncached(
           inferredEnd: true,
           capFromS: existing.lastSeenS,
           anchorsS: existing.anchorsS,
-          ...anchorCapsOf(id, existing, a.srcUnitId, d),
           ...(existing.doseLostS === undefined
             ? {}
             : { doseLostS: existing.doseLostS }),
           ...(tickedTo === undefined ? {} : { capToS: capS }),
         });
+        defineAnchorCaps(out[out.length - 1]!, id, existing, a.srcUnitId, d);
         open.set(key, {
           fromS: t,
           lastSeenS: t,
@@ -930,10 +955,10 @@ export function buildAuraIntervalsUncached(
       inferredEnd: true,
       capFromS: o.lastSeenS,
       anchorsS: o.anchorsS,
-      ...anchorCapsOf(id, o, srcUnitId, d),
       ...(o.doseLostS === undefined ? {} : { doseLostS: o.doseLostS }),
       ...(tickedTo === undefined ? {} : { capToS: capS }),
     });
+    defineAnchorCaps(out[out.length - 1]!, id, o, srcUnitId, d);
   }
 
   out.sort((a, b) => a.fromS - b.fromS || a.spellId.localeCompare(b.spellId));
@@ -1146,7 +1171,11 @@ export function joinReappliedIntervals(
       else delete prev.toRow;
       continue;
     }
-    const copy = { ...iv };
+    // (a copy that keeps the cap history lazy: `{ ...iv }` would price it)
+    const copy = Object.defineProperties(
+      {},
+      Object.getOwnPropertyDescriptors(iv),
+    ) as IAuraInterval;
     out.push(copy);
     lastOf.set(key, copy);
   }

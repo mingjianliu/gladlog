@@ -258,6 +258,24 @@ export function auraRunCapOf(
   };
 }
 
+/** the holder as its own aura's caster, beside the round's units — one map
+ * per holder and units record, so the builder's cache holds */
+const selfCastersCache = new WeakMap<
+  ICombatUnit,
+  { units: object | undefined; map: ReadonlyMap<string, ICombatUnit> }
+>();
+function selfCastersOf(
+  holder: ICombatUnit,
+  units: Record<string, ICombatUnit> | undefined,
+): ReadonlyMap<string, ICombatUnit> {
+  const hit = selfCastersCache.get(holder);
+  if (hit && hit.units === units) return hit.map;
+  const map = new Map(Object.values(units ?? {}).map((u) => [u.id, u]));
+  map.set(holder.id, holder);
+  selfCastersCache.set(holder, { units, map });
+  return map;
+}
+
 /**
  * T341: the builder's run of `auraId` from `casterId` on `holder` that
  * holds the instant `atMs` (a life's application) — `buildAuraIntervals`
@@ -277,7 +295,16 @@ export function auraRunCapAt(
   atMs: number,
 ): IAuraRunCap | undefined {
   const at = (atMs - bounds.startTime) / 1000;
-  const iv = buildAuraIntervals(holder, bounds)
+  // a self-buff's caster is the holder, whatever `bounds.units` carries: the
+  // builder prices the run with its casts (codex 85-tk-L2-T341-2 #1: Avatar
+  // and Thunder Blast's Capacitance read 30 s without `units`, 34 s with)
+  const iv = buildAuraIntervals(
+    holder,
+    bounds,
+    holder.id === casterId && bounds.units?.[casterId] === undefined
+      ? selfCastersOf(holder, bounds.units)
+      : undefined,
+  )
     .filter(
       (o) =>
         o.spellId === auraId &&
