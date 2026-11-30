@@ -49,7 +49,31 @@ describe("scan5/t279 commandEntryVerdict", () => {
     const { owner, units } = round([155.795, 156.138], [156.138]);
     expect(commandEntryVerdict(owner, units, at(156.138), "119910")).toBe("ok");
     expect(commandEntryVerdict(owner, units, at(155.795), "119910")).toBe(
-      "another command",
+      "not its execution",
+    );
+  });
+
+  it("85-tk-L7-T279-bwb-1 #1: presses 1 ms apart, one pet cast — only the press it answers is executed", () => {
+    const { owner, units } = round([156.137, 156.138], [156.138]);
+    expect(commandEntryVerdict(owner, units, at(156.138), "119910")).toBe("ok");
+    expect(commandEntryVerdict(owner, units, at(156.137), "119910")).toBe(
+      "not its execution",
+    );
+  });
+
+  it("85-tk-L7-T279-bwb-1 #2: the pet's own autocast in a lone command's window is not its execution", () => {
+    const { owner, units } = round([100], [99.499]);
+    // the autocast's miss, 499 ms before the command: inside its window
+    units[1].missesOut.push({
+      spellId: "19647",
+      srcUnitId: "Creature-pet",
+      destUnitId: "enemy",
+      missType: "IMMUNE",
+      timestamp: at(99.501),
+      logLine: { event: "SPELL_MISSED", timestamp: at(99.501) },
+    });
+    expect(commandEntryVerdict(owner, units, at(100), "119910")).toBe(
+      "not its execution",
     );
   });
 

@@ -15,12 +15,13 @@
  *    went out and the pet's cooldown was not spent, yet the audit counts a
  *    kick (audit 16-6cc00636 D1: "[KICK] your Spell Lock … hit nothing" at
  *    7:44, the pet locked again 6.9 s later).
- *    Kind `command entry, its pet row answers another command` — a row of
- *    the pet lies in the window, but one execution answers one press, and
- *    the producer's own pairing (`kickPressRows`' `petExecIdOf`: each pet
- *    cast takes the nearest press of its kick, once) gave it to another
- *    command (bundle B review 80-WSL-BWB-1 #5, d86164f1 r2: presses at
- *    155.795 and 156.138 s, one Spell Lock at 156.138 s — one kick).
+ *    Kind `command entry, a pet row in its window but not its execution` —
+ *    a row of the pet lies in the window, but one execution answers one
+ *    press, and the producer's own pairing (`kickPressRows`' `petExecIdOf`:
+ *    each pet cast takes the nearest press of its kick, once) paired none
+ *    with this command: it answered another press (bundle B review
+ *    80-WSL-BWB-1 #5, d86164f1 r2: presses at 155.795 and 156.138 s, one
+ *    Spell Lock at 156.138 s — one kick) or was the pet's own autocast.
  *
  *  - `kickJukedWithMissRow`: an audit entry that reads `juked` while the log
  *    wrote a miss row of that kick (any type but ABSORB) on the kicked unit,
@@ -65,9 +66,12 @@ const sameKick = (a: unknown, b: unknown) =>
 /** A command entry of the audit (`isPetCommandKickId`) held against the log:
  * undefined when no pet of the owner cast that kick in the round (outside
  * the population); "no row" when no cast, miss or interrupt row of the
- * pet's kick lies within `PET_COMMAND_MS`; "another command" when one does
- * but the producer's one-to-one pairing (`kickPressRows`' `petExecIdOf`)
- * gave every such execution to another press; else "ok". */
+ * pet's kick lies within `PET_COMMAND_MS`; "not its execution" when one
+ * does but the producer's one-to-one pairing (`kickPressRows`'
+ * `petExecIdOf`, keyed on the press's own row: its ms and raw command id —
+ * codex 85-tk-L7-T279-bwb-1 #1, presses 1 ms apart) paired no execution
+ * with this press — the row answered another press, or was the pet's own
+ * autocast (codex #2); else "ok". */
 export function commandEntryVerdict(
   owner: any,
   units: readonly any[],
@@ -77,7 +81,7 @@ export function commandEntryVerdict(
     owner,
     units as never,
   ),
-): "ok" | "no row" | "another command" | undefined {
+): "ok" | "no row" | "not its execution" | undefined {
   const pets = units.filter((u) => u.ownerId === owner.id);
   const petCasts = pets.flatMap((u) =>
     ((u.spellCastEvents ?? []) as any[]).filter(
@@ -103,10 +107,10 @@ export function commandEntryVerdict(
   const executed = [...pressed.petExecIdOf.keys()].some(
     (row) =>
       row.srcUnitId === owner.id &&
-      Math.abs(row.logLine.timestamp - kickMs) <= 1 &&
-      sameKick(row.spellId, spellId),
+      row.logLine.timestamp === kickMs &&
+      row.spellId === spellId,
   );
-  return executed ? "ok" : "another command";
+  return executed ? "ok" : "not its execution";
 }
 
 export function run(ctx: IRoundCtx): void {
@@ -146,8 +150,8 @@ export function run(ctx: IRoundCtx): void {
             .sort((a, b) => a - b)[0];
           ctx.violate(
             CN,
-            verdict === "another command"
-              ? "command entry, its pet row answers another command"
+            verdict === "not its execution"
+              ? "command entry, a pet row in its window but not its execution"
               : "command entry, no row of the pet in its window",
             kickMs,
             `${owner.id}#${kickMs}`,
