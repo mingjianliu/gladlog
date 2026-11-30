@@ -132,4 +132,16 @@ describe("anchoredOnFlushedPress(T377 B:补写里的按键挪到最早可能时�
     } as unknown as IMajorCooldownInfo;
     expect(anchoredOnFlushedPress(e, 67, stall)).toBe(false);
   });
+  it("挪到卡顿起点、和卡顿前最后一行同一刻:那一行仍算在它之前(codex T377-3 #1)", () => {
+    // 4 s cooldown; the 10 s press is the last row before a flush at 14 s.
+    // Placing the 14 s spend at 10 s must keep the 10 s spend before it:
+    // no placement in 10–14 allows both it and 16.5 s
+    const tie = earliestRoundSecondsOf(
+      [{ stallFrom: 10_000, from: 14_000, to: 16_000 }],
+      0,
+    );
+    expect(anchoredOnFlushedPress(entry([10, 14, 16.5], 4), 16.5, tie)).toBe(
+      false,
+    );
+  });
 });

@@ -139,17 +139,19 @@ export function anchoredOnFlushedPress(
   const movable = (it: Item) =>
     earliestOf(it.c.timeSeconds) < it.c.timeSeconds && !pinned(it.c);
   if (!items.some(movable)) return false;
-  const entryOf = (list: Item[], before: number, skip?: Item) => {
-    const kept = list.filter((x) => x !== skip && x.t < before);
-    const at = (x: Item): Cast => ({ ...x.c, timeSeconds: x.t });
-    return {
-      ...entry,
-      casts: kept.filter((x) => x.own).map(at),
-      sharedCasts: kept.filter((x) => !x.own).map(at),
-    };
-  };
-  const allowedAt = (list: Item[], it: Item, t: number) => {
-    const e = entryOf(list, t, it);
+  // a spend's history is the spends before it in stamp order, whatever
+  // their placed instants: a flushed spend placed at the stall's start ties
+  // with the row before the stall, which still came first (codex
+  // 85-claude-b-T377-3 #1). Rows before a flush are never later than its
+  // stall start, so placement keeps the order.
+  const at = (x: Item): Cast => ({ ...x.c, timeSeconds: x.t });
+  const entryOf = (hist: Item[]) => ({
+    ...entry,
+    casts: hist.filter((x) => x.own).map(at),
+    sharedCasts: hist.filter((x) => !x.own).map(at),
+  });
+  const allowed = (hist: Item[], t: number) => {
+    const e = entryOf(hist);
     return (
       e.casts.length + e.sharedCasts.length === 0 ||
       cdAvailableAt(e, t) ||
@@ -157,26 +159,24 @@ export function anchoredOnFlushedPress(
     );
   };
   // which spends the stamped history allows
-  const allowedStamped = new Set(
-    items.filter((it) => allowedAt(items, it, it.t)),
-  );
+  const allowedStamped = items.map((it, i) => allowed(items.slice(0, i), it.t));
   const placed = items.map((it) => ({ ...it }));
-  for (const it of placed.slice()) {
+  for (let i = 0; i < placed.length; i++) {
+    const it = placed[i]!;
     if (!movable(it)) continue;
     const stamp = it.c.timeSeconds;
-    for (let t = earliestOf(stamp); t < stamp; t += PLACE_STEP_S)
-      if (allowedAt(placed, it, t)) {
+    const from = Math.max(earliestOf(stamp), i ? placed[i - 1]!.t : -Infinity);
+    for (let t = from; t < stamp; t += PLACE_STEP_S)
+      if (allowed(placed.slice(0, i), t)) {
         it.t = t;
         break;
       }
-    placed.sort((x, y) => x.t - y.t);
   }
   // the placement must not make a spend impossible that was possible
-  for (const it of placed) {
-    const orig = items.find((x) => x.c === it.c)!;
-    if (allowedStamped.has(orig) && !allowedAt(placed, it, it.t)) return false;
-  }
-  const e = entryOf(placed, pt);
+  for (let i = 0; i < placed.length; i++)
+    if (allowedStamped[i] && !allowed(placed.slice(0, i), placed[i]!.t))
+      return false;
+  const e = entryOf(placed);
   return (
     e.casts.length + e.sharedCasts.length === 0 ||
     cdAvailableAt(e, pt) ||
