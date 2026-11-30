@@ -279,19 +279,20 @@ export function creditedAnswer(p: BurstWindowDecisionPoint) {
   if (!pr) return undefined;
   const first = p.responseCasts.find((r) => answersPressured(pr, r));
   // T391 (user ruling 2026-11-30): a disarm is never named over a hard CC
-  // that answered the same window — the first creditable hard CC is (the
-  // engine's list is in press order: 6d81ccb0 r3 0:12, a Disarm 0.5 s
-  // before a Cheap Shot on the same warrior)
-  if (first?.category !== "control" || !disarmSpellIds.has(first.spellId))
-    return first;
-  return (
-    p.responseCasts.find(
-      (r) =>
-        r.category === "control" &&
-        ccSpellIds.has(r.spellId) &&
-        answersPressured(pr, r),
-    ) ?? first
-  );
+  // that answered the same window (6d81ccb0 r3 0:12: a Disarm 0.5 s before
+  // a Cheap Shot on the same warrior). With one, the line names what it
+  // would have named without the disarm — the first creditable answer that
+  // is no disarm (131-4-879 0:18: an Astral Shift before a later Kidney
+  // Shot stays the credit)
+  const isDisarm = (r: BurstResponseCast) =>
+    r.category === "control" && disarmSpellIds.has(r.spellId);
+  if (!first || !isDisarm(first)) return first;
+  const creditable = p.responseCasts.filter((r) => answersPressured(pr, r));
+  return creditable.some(
+    (r) => r.category === "control" && ccSpellIds.has(r.spellId),
+  )
+    ? creditable.find((r) => !isDisarm(r))
+    : first;
 }
 
 /** `creditedAnswer`'s rule for one response — also asked of the other burst

@@ -138,6 +138,25 @@ describe("creditedAnswer — a disarm is never named over a hard CC (T391)", () 
       )?.spellName,
     ).toBe("Dismantle");
   });
+  it("a disarm, a wall, then a stun: the wall stays the credit, as without the disarm", () => {
+    // 131-4-879 0:18 (605 capture of 370f481be): the rule jumped to the
+    // later Kidney Shot over an Astral Shift pressed before it
+    const wall = {
+      category: "wall" as const,
+      spellId: "108271",
+      spellName: "Astral Shift",
+      casterName: "Mate-R",
+      casterId: "f2",
+      tSec: 45.7,
+      latencySec: 5.7,
+    };
+    const p = ctlPoint([
+      ctl("236077", "Disarm", 3.6),
+      wall as never,
+      ctl("408", "Kidney Shot", 7.7),
+    ]);
+    expect(creditedAnswer(p)?.spellName).toBe("Astral Shift");
+  });
   it("a stun first stays first", () => {
     const p = ctlPoint([
       ctl("1833", "Cheap Shot", 2),
