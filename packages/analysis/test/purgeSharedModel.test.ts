@@ -15,8 +15,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
-  cdAvailableAt,
   CD_INSTANT_SLACK_S,
+  cdAvailableAt,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
 import {
