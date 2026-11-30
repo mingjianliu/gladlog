@@ -1,8 +1,13 @@
+import type { IMajorCooldownInfo } from "@gladlog/analysis/src/utils/cooldowns";
 import { describe, expect, it } from "vitest";
 
 import {
+  anchoredOnFlushedPress,
+  earliestPlausibleMs,
+  earliestRoundSecondsOf,
   FLUSH_MIN_ROWS_PER_100MS,
   flushWindows,
+  flushWindowsWithin,
   inFlush,
 } from "../scripts/lib/logStall";
 
@@ -18,7 +23,9 @@ describe("flushWindows(T377 B:录制端卡顿后的补写)", () => {
     const burst = Array.from({ length: 200 }, (_, i) => 20_000 + i * 0.5);
     const rows = [...steady(0, 4000), ...burst, ...steady(20_200, 25_000)];
     const w = flushWindows(rows);
-    expect(w).toEqual([[20_000, 22_000]]);
+    expect(w).toEqual([{ stallFrom: 4000, from: 20_000, to: 22_000 }]);
+    expect(earliestPlausibleMs(w, 21_730)).toBe(4000);
+    expect(earliestPlausibleMs(w, 22_001)).toBe(22_001);
     expect(inFlush(w, 21_730)).toBe(true);
     expect(inFlush(w, 22_001)).toBe(false);
   });
@@ -36,5 +43,66 @@ describe("flushWindows(T377 B:录制端卡顿后的补写)", () => {
   it(">60 s 的空档是回合 / 对局之间,不算", () => {
     const burst = Array.from({ length: 200 }, (_, i) => 70_000 + i * 0.5);
     expect(flushWindows([...steady(0, 4000), ...burst])).toEqual([]);
+  });
+  it("时钟倒退的两组行不叠进同一个 100 ms(codex T377-1 #2)", () => {
+    const rows = [
+      0,
+      3000,
+      ...Array<number>(40).fill(3200),
+      ...Array<number>(40).fill(3099),
+    ];
+    expect(flushWindows(rows)).toEqual([]);
+  });
+  it("单排回合之间的空档不算卡顿:只看本回合的行(codex T377-1 #3)", () => {
+    const rows = [0, ...Array<number>(80).fill(10_000)];
+    expect(flushWindows(rows)).toHaveLength(1);
+    expect(flushWindowsWithin(rows, 10_000, 70_000)).toEqual([]);
+  });
+});
+
+const entry = (
+  casts: number[],
+  cooldownSeconds: number,
+  sharedCasts?: number[],
+): IMajorCooldownInfo =>
+  ({
+    casts: casts.map((timeSeconds) => ({ timeSeconds })),
+    ...(sharedCasts
+      ? { sharedCasts: sharedCasts.map((timeSeconds) => ({ timeSeconds })) }
+      : {}),
+    cooldownSeconds,
+    neverUsed: false,
+  }) as unknown as IMajorCooldownInfo;
+
+describe("anchoredOnFlushedPress(T377 B:补写里的按键挪到最早可能时刻再问模型)", () => {
+  // stall from 67 s, flushed rows stamped 70–72 s, round starts at 0
+  const early = earliestRoundSecondsOf(
+    [{ stallFrom: 67_000, from: 70_000, to: 72_000 }],
+    0,
+  );
+  it("挪到卡顿起点后冷却来得及:豁免", () => {
+    // 70 → 67 + 60 = 127 ≤ 128
+    expect(anchoredOnFlushedPress(entry([10, 70, 128], 60), 128, early)).toBe(
+      true,
+    );
+  });
+  it("挪到最早仍然锁着:不豁免,花费不丢(codex T377-1 #1)", () => {
+    // 67 + 60 = 127 > 79; dropping the 70 s spend would have read 10 → 79
+    expect(anchoredOnFlushedPress(entry([10, 70, 79], 60), 79, early)).toBe(
+      false,
+    );
+  });
+  it("共享充能池里兄弟技能的补写花费也挪(codex T377-1 #6)", () => {
+    const shared = earliestRoundSecondsOf(
+      [{ stallFrom: 301_000, from: 310_000, to: 312_000 }],
+      0,
+    );
+    // sibling 310 → 301 + 300 = 601 ≤ 605
+    expect(
+      anchoredOnFlushedPress(entry([1, 605], 300, [310]), 605, shared),
+    ).toBe(true);
+  });
+  it("没有补写里的按键:不归它管", () => {
+    expect(anchoredOnFlushedPress(entry([10, 30], 60), 30, early)).toBe(false);
   });
 });

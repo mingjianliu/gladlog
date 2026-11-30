@@ -107,7 +107,12 @@ import { gunzipSync } from "zlib";
 import { chargeImpossibleAt, recastAggKey } from "./lib/chargeRecast";
 import { arg } from "./lib/cli";
 import { bumpEra, type LogEra, logEraOf } from "./lib/logEra";
-import { flushWindows, inFlush } from "./lib/logStall";
+import {
+  anchoredOnFlushedPress,
+  earliestRoundSecondsOf,
+  flushWindowsWithin,
+  inFlush,
+} from "./lib/logStall";
 
 const manifest = arg("--manifest", "");
 const every = Number(arg("--every", "1"));
@@ -185,17 +190,12 @@ function freePressesBySource(
 function anchoredOnUndatedPress(
   entry: NonNullable<ReturnType<typeof unitCooldownEntry>>,
   pt: number,
-  // pipeline T377 (global2 call B): also a press stamped inside a log flush
-  isUndated: (c: {
-    timeSeconds: number;
-    timedAtLatest?: boolean;
-  }) => boolean = (c) => !!c.timedAtLatest,
 ): boolean {
   const before = entry.casts.filter((c) => c.timeSeconds < pt);
-  if (!before.some(isUndated)) return false;
+  if (!before.some((c) => c.timedAtLatest)) return false;
   const dated = {
     ...entry,
-    casts: before.filter((c) => !isUndated(c)),
+    casts: before.filter((c) => !c.timedAtLatest),
     sharedCasts: (entry.sharedCasts ?? []).filter((c) => c.timeSeconds < pt),
   };
   return (
@@ -220,6 +220,9 @@ function onlyUndatedAt(
  * floor and ratio bookkeeping) */
 function modelImpossibleTimes(
   entry: ReturnType<typeof unitCooldownEntry>,
+  // T377 B: the same flush reading as the main loop (codex
+  // 85-claude-b-T377-1 #4: on the equipped side alone it read as gear)
+  earliestOf: (t: number) => number = (t) => t,
 ): number[] {
   if (!entry || entry.isProcOnly) return [];
   const out: number[] = [];
@@ -240,6 +243,7 @@ function modelImpossibleTimes(
     if (!before.casts.length && !before.sharedCasts.length) continue;
     if (cdAvailableAt(before, pt) || cdMaybeAvailableAt(before, pt)) continue;
     if (anchoredOnUndatedPress(entry, pt)) continue;
+    if (anchoredOnFlushedPress(entry, pt, earliestOf)) continue;
     out.push(Math.round(pt * 10) / 10);
   }
   return out;
@@ -373,8 +377,6 @@ for (const f of files) {
     rejected.set(params[0] ?? "", bySpellId);
   }
   parser.end();
-  const flushes = flushWindows(rowMs);
-  flushWindowsSeen += flushes.length;
   const lines: string[] = [];
   for (const m of items) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -387,6 +389,11 @@ for (const f of files) {
     rounds++;
     const era = logEraOf(legacy, legacy.startTime);
     const endMs = roundEndMs(legacy);
+    // T377 B: this round's flush windows, from its own rows only (codex
+    // 85-claude-b-T377-1 #3: the break before a Shuffle round is no stall)
+    const flushes = flushWindowsWithin(rowMs, legacy.startTime, endMs);
+    flushWindowsSeen += flushes.length;
+    const earliestOf = earliestRoundSecondsOf(flushes, legacy.startTime);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     for (const u of Object.values(legacy.units ?? {}) as any[]) {
       if (!u.info) continue;
@@ -531,6 +538,7 @@ for (const f of files) {
                 legacy,
                 id,
               ),
+              earliestOf,
             )
           : undefined;
         const modelImpossibleAt: number[] = [];
@@ -538,9 +546,6 @@ for (const f of files) {
         // pipeline T377 (global2 call B): judged against a cooldown a press
         // stamped inside a log flush started — its true time is earlier
         const modelFlushAnchorAt: number[] = [];
-        const flushed = (c: { timeSeconds: number; timedAtLatest?: boolean }) =>
-          !!c.timedAtLatest ||
-          inFlush(flushes, legacy.startTime + c.timeSeconds * 1000);
         // pipeline T339: a recast gap that ends on an undated press
         const modelUndatedEndAt: number[] = [];
         // the opposite error (pipeline T266): a press the game refused as
@@ -553,6 +558,17 @@ for (const f of files) {
             .filter((c) => c.timedAtLatest)
             .map((c) => c.timeSeconds),
         );
+        // …and the presses stamped inside a log flush: no ratio is measured
+        // across one either (codex 85-claude-b-T377-1 #5: f281cc6f r4,
+        // Blinding Light's flushed 64.6 s press set modelMinRatio 0.929)
+        const ratioVoid = new Set([
+          ...undated,
+          ...(entry?.casts ?? [])
+            .filter((c) =>
+              inFlush(flushes, legacy.startTime + c.timeSeconds * 1000),
+            )
+            .map((c) => c.timeSeconds),
+        ]);
         let modelFloorExplained = 0;
         const modelRatios: number[] = [];
         const modelChargeRatios: number[] = [];
@@ -581,7 +597,10 @@ for (const f of files) {
               modelUndatedAnchorAt.push(Math.round(pt * 10) / 10);
               continue;
             }
-            if (flushes.length && anchoredOnUndatedPress(entry, pt, flushed)) {
+            if (
+              flushes.length &&
+              anchoredOnFlushedPress(entry, pt, earliestOf)
+            ) {
               modelFlushAnchorAt.push(Math.round(pt * 10) / 10);
               continue;
             }
@@ -743,7 +762,7 @@ for (const f of files) {
               // undated press does not void it (codex -2 #5: Demonic
               // Circle's undated 0.080 placement voided 6.719 -> 73.060)
               if (
-                [...undated].some(
+                [...ratioVoid].some(
                   (u) => u >= presses[i - 1]! && u <= presses[i]!,
                 )
               )
@@ -773,7 +792,9 @@ for (const f of files) {
               // #1: dac75479, Blink's aura-only entry at 157.504 s read as the
               // next press, modelChargeMinRatio 0.718)
               if (
-                [...undated].some((u) => u > o.atSeconds - horizon && u <= next)
+                [...ratioVoid].some(
+                  (u) => u > o.atSeconds - horizon && u <= next,
+                )
               )
                 continue;
               const upTo = (c: { timeSeconds: number }) =>
