@@ -354,6 +354,53 @@ describe("T372: a baited kick is its line's when the same unit threw it", () => 
       expect(f.baitedThisKickerT).toBeUndefined();
     });
 
+    // codex 85-tk-L4-T372-7 #1: one pet miss answers one command — a second
+    // command beside it (no pet Spell Lock cast this round) keeps an unknown
+    // executor, and a later pet line does not take its bait
+    it("一条宠物未命中行只认一次命令:第二次命令的执行者未知", () => {
+      const { lock, fh } = units(false);
+      fh.spellCastEvents = [];
+      lock.spellCastEvents = [
+        makeSpellCastEvent("119910", at(29.309), "p2", "Mate", "e1", "Lock"),
+        makeSpellCastEvent("119910", at(29.609), "p1", "Me", "e1", "Lock"),
+      ] as unknown as typeof lock.spellCastEvents;
+      fh.missesOut = [
+        {
+          ...makeSpellCastEvent(
+            "19647",
+            at(29.31),
+            "p2",
+            "Mate",
+            PET,
+            "Khuugrom",
+          ),
+          logLine: {
+            event: LogEvent.SPELL_MISSED,
+            timestamp: at(29.31),
+            parameters: [],
+          },
+          missType: "MISS",
+          amount: 0,
+        } as unknown as NonNullable<typeof fh.missesOut>[number],
+      ];
+      const mate = makeUnit("p2", {
+        name: "Mate",
+        reaction: CombatUnitReaction.Friendly,
+        info: {},
+      });
+      const entries = analyzeKickAudit(lock, [owner, mate], {
+        ...combat,
+        units: { p1: owner, p2: mate, e1: lock, [PET]: fh },
+      });
+      const first = entries.find((x) => Math.abs(x.atSeconds - 29.309) < 0.001);
+      const second = entries.find(
+        (x) => Math.abs(x.atSeconds - 29.609) < 0.001,
+      );
+      expect(first?.kickerUnitId).toBe(PET);
+      expect(second).toBeDefined();
+      expect(second!.kickerUnitId).toBeUndefined();
+    });
+
     // a round where no pet of the owner casts Spell Lock keeps the command
     // (`kickPressRows`, T279); no row names who carried it out: unknown
     it("a kept command no pet row names: executor unknown, no line takes it", () => {

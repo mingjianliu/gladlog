@@ -41,7 +41,7 @@ import {
   kickCastSpellId,
   LANDED_PAIR_MS,
 } from "./enemyInterrupts";
-import { PET_COMMAND_MS, petCommands } from "./petCommands";
+import { PET_COMMAND_MS } from "./petCommands";
 import type { RawStreams } from "./rawStreams";
 import { firstDeathMs } from "./unitDeath";
 
@@ -336,10 +336,15 @@ export function kickPressRows(
     units.flatMap((u) => [
       ...(u.actionOut ?? [])
         .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
-        .map((a) => ({ ms: a.logLine.timestamp, spellId: a.spellId })),
+        .map((a) => ({
+          ms: a.logLine.timestamp,
+          spellId: a.spellId,
+          unitId: u.id,
+        })),
       ...(u.missesOut ?? []).map((m) => ({
         ms: m.timestamp,
         spellId: m.spellId,
+        unitId: u.id,
       })),
     ]);
   const petOutcomes = outcomesOf(pets);
@@ -390,17 +395,24 @@ export function kickPressRows(
           Math.abs(e.logLine.timestamp - r.ms) <= window,
       ),
   );
+  // — and that row's pet is the command's executor (`petExecIdOf`,
+  // pipeline T372). A command in a round with no cast of the pet's kick is
+  // kept as before and takes such a row too, once, for its executor only
+  // (codex 85-tk-L4-T372-7 #1: one pet miss named the pet for two commands)
   const usedOutcome = new Set<(typeof looseOutcomes)[number]>();
   const ownKickRows = ownRows.filter((o) => {
-    if (petExecMsOf.has(o) || !isCommand(o)) return true;
+    if (petExecMsOf.has(o) || !isPetCommandKickId(o.spellId ?? "")) return true;
     const r = looseOutcomes.find(
       (x) =>
         !usedOutcome.has(x) &&
         sameKick(x.spellId, o.spellId) &&
         Math.abs(x.ms - o.logLine.timestamp) <= PET_COMMAND_MS,
     );
-    if (r) usedOutcome.add(r);
-    return r !== undefined;
+    if (r) {
+      usedOutcome.add(r);
+      petExecIdOf.set(o, r.unitId);
+    }
+    return r !== undefined || !isCommand(o);
   });
   const kickRows = [...ownKickRows, ...petKickRows].sort(
     (a, b) => a.logLine.timestamp - b.logLine.timestamp,
@@ -503,9 +515,6 @@ export function analyzeKickAudit(
 
   const { kicks, petExecMsOf, petExecIdOf } = kickPressRows(player, allUnits);
   if (kicks.length === 0) return [];
-  // the pet rows that carried an owner's command out (`petCommands`, the CC
-  // USE reading) — for `kickerUnitId`
-  const commands = petCommands(player, combat);
 
   // Landed evidence: every SPELL_INTERRUPT on any enemy unit (a player or a
   // summon of one) sourced by this player (or their pet). ALL interrupt
@@ -813,17 +822,14 @@ export function analyzeKickAudit(
       // pairing learned from the round's rows can also take a warlock's own
       // 132409 for one: codex 85-tk-L4-T372-3 #2; `kickPressRows` pairs a
       // pet row beside it as the same press, and that press stays the
-      // warlock's: codex -4 #2) is the pet's kick: the pet row that carried
-      // it out, else unknown; the kick's own miss row below names the pet
-      // first
-      kickerUnitId: (kick.srcUnitId === player.id &&
-      isPetCommandKickId(kick.spellId ?? "")
-        ? (petExecIdOf.get(kick) ??
-          commands.carriedOutBy(
-            kickMs,
-            getEnglishSpellName(kick.spellId ?? "", kick.spellName ?? ""),
-          )?.id)
-        : kick.srcUnitId) as string | undefined,
+      // warlock's: codex -4 #2) is the pet's kick: the pet whose cast,
+      // interrupt or miss row `kickPressRows` gave the press — each row to
+      // one press only (codex -7 #1: the shared matcher `carriedOutBy`
+      // handed one pet miss to two commands) — else unknown
+      kickerUnitId:
+        kick.srcUnitId === player.id && isPetCommandKickId(kick.spellId ?? "")
+          ? petExecIdOf.get(kick)
+          : kick.srcUnitId,
       targetId: kick.destUnitId || undefined,
       targetName: kick.destUnitName || undefined,
     };
