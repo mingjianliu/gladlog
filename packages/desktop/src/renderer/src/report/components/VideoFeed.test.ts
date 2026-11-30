@@ -154,3 +154,23 @@ describe("advanceFeed — 两个完全相同的 AI chip 刷新成一个(codex 85
     expect(s.items.map((i) => i.moment.label)).toEqual(["Kick"]);
   });
 });
+
+describe("advanceFeed — 同一时刻同名的两个 AI chip(codex 85-claude-b-T382-9 #1)", () => {
+  it("两条常驻行各自保留自己的单位,心跳不改写", () => {
+    const ms = deriveVideoMoments(
+      {} as never,
+      [
+        { t: 8.202, label: "Kick", unitNames: ["Mage"] },
+        { t: 8.202, label: "Kick", unitNames: ["Priest"] },
+      ],
+      "en",
+    ).filter((m) => m.kind === "ai");
+    let s = initialFeed(8);
+    s = advanceFeed(s, 8.5, 1000, ms, 6);
+    s = advanceFeed(s, 8.5, 1400, ms, 6);
+    expect(s.items.map((i) => i.moment.unitNames)).toEqual([
+      ["Mage"],
+      ["Priest"],
+    ]);
+  });
+});

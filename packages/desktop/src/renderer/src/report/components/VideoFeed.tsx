@@ -96,7 +96,13 @@ export function advanceFeed(
   // language's cache, and dropping on absence lost a chip that came back
   // (codex -6 #1). An AI chip of the old language left resident after a
   // switch is the base's behaviour too (a follow-up outside T382).
-  const byKey = new Map(moments.map((m) => [keyOf(m), m]));
+  // Only a key one current moment holds is re-read: same-label AI chips at
+  // one instant share the base's key, and each row keeps its own (codex -9 #1).
+  const byKey = new Map<string, VideoMoment | null>();
+  for (const m of moments) {
+    const k = keyOf(m);
+    byKey.set(k, byKey.has(k) ? null : m);
+  }
   const base = (jumped ? [] : state.items).map((it) => {
     const m = byKey.get(it.key);
     return m && m !== it.moment ? { ...it, moment: m } : it;
