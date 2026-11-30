@@ -113,6 +113,7 @@ import {
   type IAuraInterval,
   isAuraCloseEvent,
   officialDurationS,
+  SAVE_CAST_AURA_PAIR_S,
   supersededAuraBreaks,
 } from "./auraIntervals";
 import {
