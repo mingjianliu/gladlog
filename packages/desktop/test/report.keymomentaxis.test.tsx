@@ -7,6 +7,7 @@ import type { KeyMoment } from "../src/renderer/src/report/derive/keyMoments";
 
 const moments: KeyMoment[] = [
   {
+    id: "defensive:A:10",
     t: 10,
     kind: "defensive",
     weight: "minor",
@@ -16,6 +17,7 @@ const moments: KeyMoment[] = [
     jumpT: 10,
   },
   {
+    id: "death:B:90",
     t: 90,
     kind: "death",
     weight: "major",
@@ -47,6 +49,7 @@ const findings = [
 
 const minorAt = (t: number, title: string, kind: KeyMoment["kind"] = "cc") =>
   ({
+    id: `${kind}:${t}`,
     t,
     kind,
     weight: "minor",
@@ -124,6 +127,7 @@ describe("KeyMomentAxis", () => {
       minorAt(i * 6, `t${i}`, i % 2 ? "cc" : "defensive"),
     );
     many.push({
+      id: "death:B:400",
       t: 400,
       kind: "death",
       weight: "major",

@@ -152,7 +152,7 @@ export function KeyMomentAxis({
           ? `f:${findingKey(e.f)}`
           : e.kind === "cluster"
             ? `c:${e.mkind}:${e.at}:${e.ms.length}`
-            : `m:${e.m.kind}:${e.m.t}:${e.m.title}:${e.m.unitNames.join(",")}`;
+            : `m:${e.m.id}`; // language-independent (T382-2)
       return { ...e, key };
     });
   }, [moments, findings, byId]);

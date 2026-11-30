@@ -9,6 +9,7 @@ import { KeyMomentAxis } from "./KeyMomentAxis";
 // glyph ⇄ and the label 「走位」), and clicking a minor positioning node fires
 // onSeek(jumpT, unitNames).
 const positionMoment: KeyMoment = {
+  id: "position:B:MISSED_PUSH:12",
   t: 12,
   kind: "position",
   weight: "minor",

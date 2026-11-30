@@ -52,6 +52,11 @@ export interface KeyMoment {
   side: "friendly" | "enemy";
   title: string;
   detail?: string;
+  /** Language-independent identity of the moment (T382-2, the findingKey
+   * rule): kind + the source fact's own ids and log time, never a translated
+   * title — the axis keys its rows (and their expanded segments) by it, so a
+   * row keeps its key across an en / zh render. */
+  id: string;
   /** defensive only (#10 T5): raw spell id, used to join with panic detection;
    * left unset for non-defensive kinds. */
   spellId?: string;
@@ -134,6 +139,7 @@ function deriveKeyMomentsUncached(
         const side =
           u.reaction === CombatUnitReaction.Friendly ? "friendly" : "enemy";
         out.push({
+          id: `death:${u.id}:${d.timestamp}`,
           t: rel(d.timestamp),
           kind: "death",
           side,
@@ -161,6 +167,7 @@ function deriveKeyMomentsUncached(
         const t = b.dominantTarget;
         const converted = t !== null && isBurstConverted(t);
         out.push({
+          id: `burst-band:friendly:${owner.id}:${b.fromSeconds}`,
           t: b.fromSeconds,
           toT: b.toSeconds,
           kind: "burst-band",
@@ -188,6 +195,7 @@ function deriveKeyMomentsUncached(
     enemyTl = reconstructEnemyCDTimeline(enemies, legacy, owner, friends);
     for (const w of enemyTl.alignedBurstWindows) {
       out.push({
+        id: `burst-band:enemy:${w.fromSeconds}`,
         t: w.fromSeconds,
         // where the log shows it end: a buff running past the round's end
         // drew the band over seconds after it (T237, codex 80-PIPE-234-B212)
@@ -226,6 +234,7 @@ function deriveKeyMomentsUncached(
               Math.abs(p.timeSeconds - cast.timeSeconds) < 1,
           );
           out.push({
+            id: `defensive:${u.id}:${cd.spellId}:${cast.timeSeconds}`,
             t: cast.timeSeconds,
             kind: "defensive",
             side: "friendly",
@@ -250,6 +259,7 @@ function deriveKeyMomentsUncached(
       // self-aura (round1+2, 13g #3 follow-up: Adaptation never showed)
       for (const use of pvpTrinketUses(u)) {
         out.push({
+          id: `trinket:${u.id}:${use.kind}:${use.atMs}`,
           t: rel(use.atMs),
           kind: "defensive",
           side: "friendly",
@@ -279,6 +289,7 @@ function deriveKeyMomentsUncached(
     for (const e of [...ds.allyCleanse, ...ds.ourPurges]) {
       if (e.priority !== "Critical" && e.priority !== "High") continue;
       out.push({
+        id: `dispel:${e.sourceName}:${e.dispelSpellId}:${e.targetName}:${e.removedSpellId}:${e.timeSeconds}`,
         t: e.timeSeconds,
         kind: "dispel",
         side: "friendly",
@@ -304,6 +315,7 @@ function deriveKeyMomentsUncached(
         if (cc.durationSeconds < CC_MIN_S && cc.trinketState !== "used")
           continue;
         out.push({
+          id: `cc:taken:${u.id}:${cc.sourceId}:${cc.spellId}:${cc.atSeconds}`,
           t: cc.atSeconds,
           kind: "cc",
           side: "enemy",
@@ -327,6 +339,7 @@ function deriveKeyMomentsUncached(
       for (const cc of s.ccInstances) {
         if (cc.durationSeconds < CC_MIN_S && !isHealerSpec(e.spec)) continue;
         out.push({
+          id: `cc:landed:${e.id}:${cc.sourceId}:${cc.spellId}:${cc.atSeconds}`,
           t: cc.atSeconds,
           kind: "cc",
           side: "friendly",
@@ -350,6 +363,7 @@ function deriveKeyMomentsUncached(
     if (owner && isHealerSpec(owner.spec)) {
       for (const g of detectHealingGaps(owner, friends, enemies, legacy)) {
         out.push({
+          id: `heal-gap:${owner.id}:${g.fromSeconds}`,
           t: g.fromSeconds,
           toT: g.toSeconds,
           kind: "heal-gap",
@@ -448,6 +462,7 @@ function deriveKeyMomentsUncached(
                   yd: `${e.startDistanceYards}`,
                 });
         out.push({
+          id: `position:${owner.id}:${e.type}:${e.atSeconds}`,
           t: e.atSeconds,
           toT: e.toSeconds,
           kind: "position",
