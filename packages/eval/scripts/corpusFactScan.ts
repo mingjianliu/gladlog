@@ -101,6 +101,10 @@
  *    residual). (d) `unsupportedLine`: a `[REFLECTED]` line no counted
  *    REFLECT row of that caster, spell and reflector explains — a REFLECT
  *    row aimed at its own caster is not counted (`isCountedReflectRow`).
+ *    A combined line of one press (`A and B reflected by …`, T406 user
+ *    ruling B1) is read through the producer's own entry
+ *    (`reflectedSpells` `rowSpellNames`): every group of its spells reads
+ *    it, and (a) holds it to their summed return.
  *
  *   npx tsx packages/eval/scripts/corpusFactScan.ts <captureDir> [--examples N]
  *     [--archive-dir <dir>] [--json <violations.json>]
@@ -121,6 +125,7 @@ import {
   REFLECT_MIN_DAMAGE_PCT,
   REFLECT_OWN_ID_LEAD_MS,
   reflectedSpellDealsDamage,
+  reflectedSpells,
   reflectOwnIdRowGap,
   spellReflectionNamedSpells,
   unrowedSpellReflections,
@@ -284,7 +289,9 @@ interface IReflectGroup {
   spellName: string;
   direct: number;
   maxHp: number;
-  line?: { text: string; back: number | null };
+  /** `shared`: the printed line, one object for every group a combined
+   * line of one press names (T406) */
+  line?: { text: string; back: number | null; shared: object };
   own: number; // resolved later
 }
 interface IOwnRow {
@@ -977,6 +984,10 @@ function runRound(ctx: IContext): void {
     back: number | null;
     text: string;
     used: boolean;
+    /** a combined line of one press (T406, user ruling B1): the spells the
+     * producer's entry names (`reflectedSpells` `rowSpellNames`) — every
+     * group of those spells reads this one line */
+    members?: ReadonlySet<string>;
   }> = [];
   for (const l of lines) {
     const rm = parseReflectedLine(l);
@@ -990,6 +1001,27 @@ function runRound(ctx: IContext): void {
         text: l.slice(0, 160),
         used: false,
       });
+  }
+  // the producer's own combined entries (one press and its companion
+  // damage), matched to their printed lines by caster, reflector, second
+  // and label — the scan reads the producer's grouping, never its own
+  for (const r of reflectedSpells(units, start)) {
+    const names = new Set(r.rowSpellNames);
+    if (names.size < 2) continue;
+    const casterUnit = units.find((u: any) => u.id === r.casterId);
+    const reflectorUnit = units.find((u: any) => u.id === r.reflectorId);
+    const cp = casterUnit && pidOf.get(casterUnit.name);
+    const rp = reflectorUnit && pidOf.get(reflectorUnit.name);
+    const sec = Math.floor(r.atSeconds);
+    const x = reflectLines.find(
+      (y) =>
+        !y.members &&
+        y.cp === cp &&
+        y.rp === rp &&
+        y.sec === sec &&
+        y.spell === r.spellName,
+    );
+    if (x) x.members = names;
   }
   for (const caster of units) {
     const cp = pidOf.get(caster.name);
@@ -1179,15 +1211,16 @@ function runRound(ctx: IContext): void {
       const sec = Math.floor((t0 - start) / 1000);
       const line = reflectLines.find(
         (x) =>
-          !x.used &&
           x.cp === cp &&
           x.rp === rp &&
-          x.spell === rg.spellName &&
-          Math.abs(x.sec - sec) <= 1,
+          Math.abs(x.sec - sec) <= 1 &&
+          (x.members
+            ? x.members.has(rg.spellName)
+            : !x.used && x.spell === rg.spellName),
       );
       if (line) {
         line.used = true;
-        rg.line = { text: line.text, back: line.back };
+        rg.line = { text: line.text, back: line.back, shared: line };
       }
       reflectGroups.push(rg);
     }
@@ -1490,9 +1523,26 @@ function report(): void {
     const g = r.groups.find(isDamaging);
     if (g) g.own += r.amt;
   }
+  // a combined line (T406) states the sum of its groups' returns, once
+  const sharedTotal = new Map<object, number>();
+  const sharedDone = new Set<object>();
+  for (const g of reflectGroups)
+    if (g.line && isDamaging(g))
+      sharedTotal.set(
+        g.line.shared,
+        (sharedTotal.get(g.line.shared) ?? 0) + g.direct + g.own,
+      );
   for (const g of reflectGroups) {
-    const damaging = isDamaging(g);
-    const total = damaging ? g.direct + g.own : 0;
+    if (g.line) {
+      if (sharedDone.has(g.line.shared)) continue;
+      sharedDone.add(g.line.shared);
+    }
+    const damaging = g.line ? sharedTotal.has(g.line.shared) : isDamaging(g);
+    const total = damaging
+      ? g.line
+        ? (sharedTotal.get(g.line.shared) ?? 0)
+        : g.direct + g.own
+      : 0;
     const base = {
       where: g.where,
       archive: g.archive,

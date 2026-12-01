@@ -655,6 +655,7 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     spellName: "x",
     missType: "REFLECT",
     destUnitId: "Player-W",
+    srcUnitId: "Player-P",
     logLine: { timestamp: T0 + tS * 1000 },
   });
   const hitBack = (spellId: string, tS: number, amt: number) => ({
@@ -663,10 +664,31 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     effectiveAmount: -amt,
     logLine: { timestamp: T0 + tS * 1000 },
   });
-  const run = (over: Record<string, unknown>) =>
+  const hitOut = (spellId: string, tS: number) => ({
+    spellId,
+    srcUnitId: "Player-P",
+    destUnitId: "Player-X",
+    effectiveAmount: 10_000,
+    logLine: { timestamp: T0 + tS * 1000 },
+  });
+  /** the round's own evidence that Wicked Reaping fires with Demonbolt:
+   * three earlier Demonbolts, each with its Wicked Reaping row */
+  const reapingHistory = {
+    casts: [30, 40, 50].map((t) => cast("264178", t, "Player-X")),
+    rows: [30, 40, 50].map((t) => hitOut("449826", t + 0.004)),
+  };
+  const run = (over: Record<string, any>) =>
     reflectedSpells(
       [
-        unit("Player-P", { advancedActions: advanced(500_000), ...over }),
+        unit("Player-P", {
+          advancedActions: advanced(500_000),
+          ...over,
+          spellCastEvents: [
+            ...(over.spellCastEvents ?? []),
+            ...(over.history ? reapingHistory.casts : []),
+          ],
+          damageOut: over.history ? reapingHistory.rows : [],
+        }),
         unit("Player-W"),
       ],
       T0,
@@ -674,6 +696,7 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
 
   it("无施法行的触发(Wicked Reaping)和它那次 Demonbolt 合成一行,同毫秒读完条的 Tyrant 不算", () => {
     const out = run({
+      history: true,
       spellCastEvents: [
         cast("265187", 4.995, ""),
         cast("264178", 5.004, "Player-W"),
@@ -689,6 +712,18 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     expect(out[0]!.damageBack).toBe(35_000);
     expect(out[0]!.rowSpellNames).toEqual(["Wicked Reaping", "Demonbolt"]);
     expect(out[0]!.atSeconds).toBeCloseTo(4.995);
+  });
+
+  it("回合里没有它和该按键同出的证据,无施法行的触发不挂上去(codex #2:Blackened Soul 挨着 Conflagrate)", () => {
+    const out = run({
+      spellCastEvents: [cast("264178", 5.004, "Player-W")],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 20_000),
+        hitBack("264178", 5.7, 15_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
   });
 
   it("副本施法行(Twin Flame)跟随同毫秒的 Living Flame 按键", () => {
@@ -708,6 +743,24 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     ]);
   });
 
+  it("施法打向一个敌人、跳到另一个敌人身上被反射,照样是这次按键(bdd3f01c r3 1:05)", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-X"),
+        cast("1265980", 5, "Player-X"),
+        cast("356995", 5.001, "Player-X"),
+      ],
+      missesOut: [reflect("361500", 5.12), reflect("1265980", 5.52)],
+      damageIn: [
+        hitBack("361500", 5.2, 20_000),
+        hitBack("1265980", 5.6, 9_000),
+      ],
+    });
+    expect(out.map((r) => [r.spellName, r.damageBack])).toEqual([
+      ["Living Flame and Twin Flame", 29_000],
+    ]);
+  });
+
   it("两次各自的按键从不相加", () => {
     const out = run({
       spellCastEvents: [
@@ -720,8 +773,30 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     expect(out).toHaveLength(0);
   });
 
+  it("同一法术两次被反射(×2)的链不和伴随相加(codex #1)", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [
+        cast("264178", 5.004, "Player-W"),
+        cast("264178", 6.1, "Player-W"),
+      ],
+      missesOut: [
+        reflect("449826", 4.995),
+        reflect("264178", 5.6),
+        reflect("264178", 6.7),
+      ],
+      damageIn: [
+        hitBack("449826", 5.0, 10_000),
+        hitBack("264178", 5.7, 9_000),
+        hitBack("264178", 6.8, 9_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
   it("单独就过线的那个照旧自己一行,伴随的不并进去", () => {
     const out = run({
+      history: true,
       spellCastEvents: [cast("264178", 5.004, "Player-W")],
       missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
       damageIn: [
@@ -736,6 +811,7 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
 
   it("触发离按键超过 PRESS_EFFECT_LEAD_MS 就不挂上去", () => {
     const out = run({
+      history: true,
       spellCastEvents: [cast("264178", 5.2, "Player-W")],
       missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
       damageIn: [

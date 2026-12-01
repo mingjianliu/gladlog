@@ -113,9 +113,9 @@
  *    `[REFLECTED] <caster pid>'s … reflected by <reflector pid>` line at its
  *    second must say it — unless the producer's own chains of that window
  *    (`reflectedSpells`, no floor) belong to two or more presses
- *    (`pressKey`) and each press's sum is under the floor: separate presses
- *    are never summed (T406, user ruling B1 2026-11-30). A miss names those
- *    chains.
+ *    (`pressKey`), each press's sum is under the floor and together they
+ *    account for the window's 23920 sum: separate presses are never summed
+ *    (T406, user ruling B1 2026-11-30). A miss names those chains.
  *  - `reflectSchool` (new): a `Top damage` entry `— Spell Reflection
  *    [Physical]` while every 23920 row on that unit in its last 10 s carries
  *    another damage school in its tail.
@@ -1273,11 +1273,14 @@ function runRound(ctx: IContext): void {
       const byPress = new Map<string, number>();
       for (const r of chains)
         byPress.set(r.pressKey, (byPress.get(r.pressKey) ?? 0) + r.damageBack);
+      // …and only when those chains account for the window's 23920 sum —
+      // two zero-credit chains explain no return (codex 85-tk-L4-T406-1 #5)
       if (
         byPress.size >= 2 &&
         [...byPress.values()].every(
           (dmg) => pctOf(dmg) < REFLECT_MIN_DAMAGE_PCT,
-        )
+        ) &&
+        [...byPress.values()].reduce((a, b) => a + b, 0) >= back
       )
         continue;
       bump("reflectedLine");

@@ -18,7 +18,11 @@ import { dropAuraRebroadcasts } from "../utils/auraIntervals";
 import { binarySearchClosest } from "../utils/binarySearch";
 import { BREAKING_HIT_LOOKBACK_MS } from "../utils/brokenRowBreaker";
 import { CAST_INTERRUPTED_REASONS } from "../utils/castCancels";
-import { isControlSpell, isCountedReflectRow } from "../utils/castMissRows";
+import {
+  CONTROL_EFFECT_MIN_HIT_SHARE,
+  isControlSpell,
+  isCountedReflectRow,
+} from "../utils/castMissRows";
 import { ccLandingStateAt, ccRemainingSeconds } from "../utils/ccBreakAnalysis";
 import { ccLengthIsDrEvidence } from "../utils/ccTrinketAnalysis";
 import { PRESS_EFFECT_LEAD_MS } from "../utils/cooldowns";
@@ -1003,6 +1007,7 @@ export function reflectedSpells(
       chains.map((c) => ({
         first: c.first,
         ids: c.ids,
+        rows: c.rows,
         isControl: isControlSpell(c.first.spellId!),
       })),
     );
@@ -1085,7 +1090,6 @@ export function reflectedSpells(
             ? names.join(" and ")
             : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`,
         damageBack: sum,
-        reflectCount: Math.max(...group.map((x) => x.reflectCount)),
         rowsMs: rows.map((x) => x.ms),
         rowSrcIds: rows.map((x) => x.src),
         rowSpellNames: rows.map((x) => x.name),
@@ -1103,20 +1107,35 @@ export function reflectedSpells(
  *    spell, id or English name, from `REFLECT_CHAIN_GAP_MS` before its first
  *    REFLECT row to `PRESS_EFFECT_LEAD_MS` after it) that is a press
  *    (`isNoPlayerPressRow` false) is that press;
+ *    Its target is not read: a Living Flame cast at one enemy had its
+ *    361500 bolt reflected by another (bdd3f01c r3 1:05);
  *  - a chain whose cast row is no press of its own (a copy, a companion, an
- *    impact row: Twin Flame 1265980 beside Living Flame), or whose spell the
- *    caster never logs a cast row of in the round (a proc: Wicked Reaping
- *    449826, 39 of its 40 rows in 2bd0747a inside 50 ms of a Demonbolt cast
- *    row), rides the press `PRESS_EFFECT_LEAD_MS` from that row (from its
- *    first REFLECT row when it has none) — of the presses there, the
- *    nearest whose own spell a chain of this caster sent into the same
- *    reflector (a Summon Demonic Tyrant finishing in Wicked Reaping's own
- *    millisecond is no reflect of it);
+ *    impact row: Twin Flame 1265980 beside Living Flame) rides the press
+ *    `PRESS_EFFECT_LEAD_MS` from that row;
+ *  - a chain whose spell the caster never logs a cast row of in the round
+ *    (a proc: Wicked Reaping 449826) rides the press `PRESS_EFFECT_LEAD_MS`
+ *    from its first REFLECT row only when the round shows the proc fires
+ *    with that press's spell: at least `PROC_HOST_MIN_ROWS` of the caster's
+ *    own rows of the proc (damage or miss, one per ms), and at least
+ *    `CONTROL_EFFECT_MIN_HIT_SHARE` of them inside `PRESS_EFFECT_LEAD_MS` of
+ *    a cast row of that spell (2bd0747a: Wicked Reaping 39 of 40 rows beside
+ *    a Demonbolt; codex 85-tk-L4-T406-1 #2: a Blackened Soul from an older
+ *    Wither reflected beside a Conflagrate is no companion of it);
+ *  - of the presses there, the nearest whose own spell a chain of this
+ *    caster sent into the same reflector (a Summon Demonic Tyrant finishing
+ *    in Wicked Reaping's own millisecond is no reflect of it);
  *  - any other chain is a press of its own.
  * A control chain is never grouped.
  */
+/** How many rows of a cast-row-less proc a round must hold before its
+ * timing beside a press's spell says which press fires it (editorial: one
+ * or two rows beside a press are a coincidence as often as a link). */
+export const PROC_HOST_MIN_ROWS = 3;
 export function reflectPressKeys(
-  caster: Pick<ICombatUnit, "id" | "spellCastEvents">,
+  caster: Pick<
+    ICombatUnit,
+    "id" | "spellCastEvents" | "damageOut" | "missesOut"
+  >,
   chains: ReadonlyArray<{
     first: {
       spellId?: string;
@@ -1125,6 +1144,8 @@ export function reflectPressKeys(
       logLine: { timestamp: number };
     };
     ids: ReadonlySet<string>;
+    /** every REFLECT row's ms in the chain */
+    rows: readonly number[];
     isControl: boolean;
   }>,
 ): string[] {
@@ -1154,13 +1175,54 @@ export function reflectPressKeys(
     }
     return row;
   };
+  /** does the round show this cast-row-less proc firing with `hostSpell`? */
+  const procFiresWith = (
+    chain: (typeof chains)[number],
+    host: (typeof casts)[number],
+  ): boolean => {
+    const ms = new Set<number>();
+    for (const d of [...(caster.damageOut ?? []), ...(caster.missesOut ?? [])])
+      if (d.srcUnitId === caster.id && ofChain(d, chain))
+        ms.add(d.logLine.timestamp);
+    if (ms.size < PROC_HOST_MIN_ROWS) return false;
+    const hostName = nameOf(host.spellId);
+    const hostMs = casts
+      .filter(
+        (c) =>
+          c.spellId === host.spellId ||
+          (hostName !== "" && nameOf(c.spellId) === hostName),
+      )
+      .map((c) => c.logLine.timestamp);
+    const beside = [...ms].filter((t) =>
+      hostMs.some((h) => Math.abs(h - t) <= PRESS_EFFECT_LEAD_MS),
+    ).length;
+    return beside / ms.size >= CONTROL_EFFECT_MIN_HIT_SHARE;
+  };
   const own = chains.map(ownRow);
   const isPress = own.map((r) => !!r && !isNoPlayerPressRow(r, casts));
+  /** a chain with a second cast row of its spell after its own press, up
+   * to its last REFLECT row, may hold two presses: it is no one press's
+   * (codex 85-tk-L4-T406-1 #1: two Demonbolts 1.1 s apart). Any target: a
+   * cast's bolt can be reflected by another unit than the one it was cast
+   * at (bdd3f01c r3 1:05: Living Flame cast at one enemy, its 361500 bolt
+   * reflected by another) */
+  const pressesTwice = (i: number): boolean => {
+    const r = own[i]!;
+    const chain = chains[i]!;
+    const last = Math.max(...chain.rows);
+    return casts.some(
+      (c) =>
+        c !== r &&
+        c.logLine.timestamp > r.logLine.timestamp &&
+        c.logLine.timestamp <= last + PRESS_EFFECT_LEAD_MS &&
+        ofChain(c, chain),
+    );
+  };
   return chains.map((chain, i) => {
     const solo = `${caster.id}@reflect:${chain.first.logLine.timestamp}#${chain.first.spellId}`;
     if (chain.isControl) return solo;
     const r = own[i];
-    if (r && isPress[i]) return keyOf(r);
+    if (r && isPress[i]) return pressesTwice(i) ? solo : keyOf(r);
     // a spell with a cast row that is a press elsewhere in the round, only
     // not here, is no proc: it stays alone
     if (!r && casts.some((c) => ofChain(c, chain))) return solo;
@@ -1173,9 +1235,11 @@ export function reflectPressKeys(
         o.isControl ||
         !h ||
         !isPress[j] ||
+        pressesTwice(j) ||
         o.first.destUnitId !== chain.first.destUnitId ||
         ofChain(h, chain) ||
-        Math.abs(h.logLine.timestamp - anchor) > PRESS_EFFECT_LEAD_MS
+        Math.abs(h.logLine.timestamp - anchor) > PRESS_EFFECT_LEAD_MS ||
+        (!r && !procFiresWith(chain, h))
       )
         return;
       if (

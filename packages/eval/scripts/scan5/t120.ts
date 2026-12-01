@@ -173,7 +173,8 @@ export function run(ctx: IRoundCtx): void {
               (casterPid === undefined || r.casterPid === casterPid) &&
               (r.spell === name ||
                 r.spell === chain.spellName ||
-                r.spell.endsWith(`'s ${name}`))
+                r.spell.endsWith(`'s ${name}`) ||
+                r.spell.endsWith(`'s ${chain.spellName}`))
             );
           });
           if (stated) continue;
