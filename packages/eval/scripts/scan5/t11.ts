@@ -22,7 +22,6 @@ import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
   CAST_MISS_LEAD_MS,
   CAST_MISS_WINDOW_MS,
-  missBelongsToCast,
 } from "@gladlog/analysis/src/utils/castMissRows";
 
 import {
@@ -79,7 +78,11 @@ export function run(ctx: IRoundCtx): void {
             src.has(m.srcUnitId) &&
             m.missType !== "ABSORB" &&
             nameOf(m.spellId, m.spellName ?? "") === name &&
-            missBelongsToCast(pressesOfName, press, m.timestamp),
+            m.timestamp >= press - LEAD_MS &&
+            m.timestamp <= press + AFTER_MS &&
+            !pressesOfName.some(
+              (t) => t > press + 5 && t <= m.timestamp + LEAD_MS,
+            ),
         );
       if (miss)
         ctx.violate(

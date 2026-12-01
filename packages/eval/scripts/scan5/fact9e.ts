@@ -38,7 +38,10 @@ import {
 } from "@gladlog/analysis/src/utils/auraIntervals";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
 import { lastPeriodicTriggerEndS } from "@gladlog/analysis/src/utils/enemyCDs";
-import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
+import {
+  RESYNC_BATCH_MIN_APPLIED,
+  RESYNC_BATCH_SPAN_MS,
+} from "@gladlog/analysis/src/utils/resyncBatch";
 import { untargetableEndS } from "@gladlog/analysis/src/utils/stealthActionEnd";
 
 import {
@@ -63,7 +66,12 @@ const appliedOn = (u: any): any[] =>
   ((u.auraEvents ?? []) as any[]).filter(
     (a) => a.destUnitId === u.id && a.logLine?.event === APPLIED,
   );
-const inBatch = (u: any, ms: number): boolean => isResyncBatchAt(u, ms);
+// the re-sync batch's size and span are the product's
+// (RESYNC_BATCH_MIN_APPLIED / RESYNC_BATCH_SPAN_MS); the count is read here,
+// off the rows, not through isResyncBatchAt (the reading the checks audit)
+const inBatch = (u: any, ms: number): boolean =>
+  appliedOn(u).filter((a) => Math.abs(tsOf(a) - ms) <= RESYNC_BATCH_SPAN_MS)
+    .length >= RESYNC_BATCH_MIN_APPLIED;
 
 /** another unit's SUCCESS of `name` on `holder`, the latest before `ms` */
 function pressOn(ctx: IRoundCtx, holder: any, name: string, ms: number) {
