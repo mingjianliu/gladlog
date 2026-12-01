@@ -147,7 +147,9 @@ export const isClean = (t: AuraSplitTally): boolean =>
  * One match / shuffle round, already converted to the legacy shape. `opts`:
  *  - `intervalsOf` — the aura-interval builder (the product's
  *    `buildAuraIntervals` by default; a test hands in intervals);
- *  - `gapMs` — the re-broadcast bound (`GAP_MS` by default);
+ *  - `gapMs` — the re-broadcast bound; by default the product's own per
+ *    spell (`auraRebroadcastGapMs`: `GAP_MS`, or a shapeshift form's wider
+ *    bound — pipeline T417);
  *  - `matchId` — only for the `--show` lines.
  */
 export function scanLegacy(
@@ -163,7 +165,8 @@ export function scanLegacy(
 ): AuraSplitTally {
   const intervalsOf =
     opts.intervalsOf ?? ((u, l) => auraIntervals.buildAuraIntervals(u, l));
-  const gapMs = opts.gapMs ?? GAP_MS;
+  const gapOf = (spellId: string) =>
+    opts.gapMs ?? auraIntervals.auraRebroadcastGapMs(spellId);
   const matchId = opts.matchId ?? "?";
   const t = newAuraSplitTally();
   t.rounds = 1;
@@ -212,7 +215,7 @@ export function scanLegacy(
       const b = EDGES.findIndex((e) => gap <= e);
       t.hist[b]!++;
       if (cc) t.histCc[b]!++;
-      if (gap > gapMs) continue;
+      if (gap > gapOf(iv.spellId)) continue;
       const closedBy = sourcesAt(iv.spellId, "SPELL_AURA_REMOVED", prev.toS);
       const openedBy = sourcesAt(iv.spellId, "SPELL_AURA_APPLIED", iv.fromS);
       if (![...closedBy].some((id) => openedBy.has(id))) {
@@ -287,7 +290,7 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `\n=== ${files} files, ${total.rounds} matches / rounds, ${total.intervals} aura intervals on players; re-broadcast gap ≤ ${GAP_MS} ms ===`,
+    `\n=== ${files} files, ${total.rounds} matches / rounds, ${total.intervals} aura intervals on players; re-broadcast gap ≤ ${GAP_MS} ms (a shapeshift form's own aura ≤ ${auraIntervals.FORM_AURA_REBROADCAST_GAP_MS} ms) ===`,
   );
   console.log(
     "interval → next interval of the same aura, gap ≤ms: " +

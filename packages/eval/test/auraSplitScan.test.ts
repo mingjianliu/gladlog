@@ -163,6 +163,24 @@ describe("scanLegacy — SPLIT on hand-built intervals", () => {
     expect([t.split, t.ambiguous]).toEqual([0, 1]);
   });
 
+  it("a shapeshift form's split 3 ms apart is a SPLIT under the product's own per-spell bound; Polymorph's is not (T417)", () => {
+    const AOL = "473909"; // Ancient of Lore — a form (DB2 EffectAura 36)
+    const form = [
+      ev("SPELL_AURA_APPLIED", AOL, 5_000),
+      ev("SPELL_AURA_REMOVED", AOL, 10_000),
+      ev("SPELL_AURA_APPLIED", AOL, 10_003),
+      ev("SPELL_AURA_REMOVED", AOL, 13_000),
+    ];
+    const t = scanLegacy(legacyOf(unitWith(form)), {
+      intervalsOf: () => [iv(AOL, 5, 10), iv(AOL, 10.003, 13)],
+    });
+    expect(t.split).toBe(1);
+    const poly = scanLegacy(legacyOf(unitWith(rebroadcast("e1", 10_185, 10_188))), {
+      intervalsOf: () => two(10.185, 10.188),
+    });
+    expect(poly.split).toBe(0);
+  });
+
   it("a gap past the bound is histogrammed, not a split; an inferred end, an inferred start or a zero-length clamp is skipped", () => {
     const wide = scanLegacy(legacyOf(unitWith(rebroadcast("e1", 10_185, 10_188))), {
       intervalsOf: () => two(10.185, 10.188),
