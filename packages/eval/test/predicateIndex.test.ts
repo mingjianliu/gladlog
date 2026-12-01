@@ -3979,6 +3979,16 @@ const INDEX_B: PredicateRow[] = [
     mod: cooldowns,
   },
   {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "cooldownViewBefore",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "unitCooldownAvailableAt",
+    mod: cooldowns,
+  },
+  {
     file: "packages/parser-compat/src/maxHpLag.ts",
     symbol: "laggingMaxHpCorrected",
     mod: maxHpLagMod,

@@ -15,8 +15,8 @@
  *  - F  = a REFUSED Medallion press: the recorder's SPELL_CAST_FAILED 336126
  *         (`ctx.rawStreams().castFailed`, only the log owner's are logged)
  *         whose reason is the client's "item not ready" text in any locale
- *         (`ITEM_NOT_READY` below: the product's `OTHER_REFUSAL_REASONS["item not
- *         ready yet"]` plus ru / ko, which that list lacks). An F within
+ *         (`ITEM_NOT_READY` below: the product's `ITEM_NOT_READY_REASONS`,
+ *         every locale's text). An F within
  *         KEY_REPEAT_MS of an S of the same unit, either row order, is the
  *         key repeating on the press itself and is dropped. An F at f proves
  *         the trinket was NOT ready at f — and, cooldowns only counting down,
