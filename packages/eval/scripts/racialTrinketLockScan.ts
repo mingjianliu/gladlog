@@ -41,7 +41,10 @@
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 
-import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  KEY_REPEAT_AFTER_SUCCESS_S,
+  NOT_READY_REASONS,
+} from "@gladlog/analysis/src/analysis/candidates/shared";
 import { ITEM_NOT_READY_REASONS } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { racialTrinketLockoutMs } from "@gladlog/analysis/src/data/racialAbilities";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
@@ -63,7 +66,7 @@ const OFF_GCD = new Set(["59752"]);
 /** the racials' own cooldowns (DB2 RecoveryTime) */
 const OWN_CD_S: Record<string, number> = { "7744": 120, "59752": 180 };
 const MEDALLION = "336126";
-const KEY_REPEAT_S = 0.3;
+const KEY_REPEAT_S = KEY_REPEAT_AFTER_SUCCESS_S;
 const ITEM_NOT_READY = new Set(ITEM_NOT_READY_REASONS);
 
 const manifest = arg("--manifest", "");

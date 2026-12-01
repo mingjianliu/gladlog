@@ -21,7 +21,10 @@
  *    on the presses before, `REFUSED_SLACK_S` after its return). Kind = the
  *    spell. Checked = the refusals judged.
  */
-import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  INTENT_GUARD_GCD_S,
+  NOT_READY_REASONS,
+} from "@gladlog/analysis/src/analysis/candidates/shared";
 import { EVENT_COOLDOWN_REDUCTIONS } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import {
   CD_INSTANT_SLACK_S,
@@ -41,7 +44,7 @@ export const CHECKS = [
 
 const OUTLAW = "260";
 /** a refusal this soon after an own cast is the global cooldown's */
-const GCD_S = 1.5;
+const GCD_S = INTENT_GUARD_GCD_S;
 /** the model's return must be at least this far behind the refusal */
 const REFUSED_SLACK_S = 1;
 

@@ -38,6 +38,7 @@ import {
 } from "@gladlog/analysis/src/utils/auraIntervals";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
 import { lastPeriodicTriggerEndS } from "@gladlog/analysis/src/utils/enemyCDs";
+import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { untargetableEndS } from "@gladlog/analysis/src/utils/stealthActionEnd";
 
 import {
@@ -56,17 +57,13 @@ export const CHECKS = [
   "resWindowAfterChannel",
 ] as const;
 
-const RESYNC_MIN = 6;
-const RESYNC_SPAN_MS = 5;
 const lineOf = (e: any): number => e.logLine?.lineIndex ?? 0;
 
 const appliedOn = (u: any): any[] =>
   ((u.auraEvents ?? []) as any[]).filter(
     (a) => a.destUnitId === u.id && a.logLine?.event === APPLIED,
   );
-const inBatch = (u: any, ms: number): boolean =>
-  appliedOn(u).filter((a) => Math.abs(tsOf(a) - ms) <= RESYNC_SPAN_MS).length >=
-  RESYNC_MIN;
+const inBatch = (u: any, ms: number): boolean => isResyncBatchAt(u, ms);
 
 /** another unit's SUCCESS of `name` on `holder`, the latest before `ms` */
 function pressOn(ctx: IRoundCtx, holder: any, name: string, ms: number) {

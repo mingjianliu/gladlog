@@ -88,6 +88,7 @@ import { resEnemyEffectWindow } from "@gladlog/analysis/src/context/resourceSnap
 import { isResRowLine } from "@gladlog/analysis/src/context/resRow";
 import spellReach from "@gladlog/analysis/src/data/spellReachGenerated.json";
 import { CONTROL_FAILED_MISS_TYPES } from "@gladlog/analysis/src/utils/castMissRows";
+import { GROUNDING_TOTEM_WINDOW_S } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   getDispelType,
   PURGE_PRESS_REMOVALS_TEXT,
@@ -758,7 +759,7 @@ function resEnemySameSecondPressMissing(ctx: IRoundCtx, rows: IResRow[]): void {
 // ── D26: what a Grounding Totem ate ─────────────────────────────────────────
 
 const GROUNDING_SUMMON_ID = "204336";
-const GROUNDING_WINDOW_MS = 3500;
+const GROUNDING_WINDOW_MS = GROUNDING_TOTEM_WINDOW_S * 1000;
 function groundingAteOmitted(ctx: IRoundCtx): void {
   const rows = rowsOf(ctx);
   const ownerPid = ctx.pidOf(ctx.owner.name) ?? "";

@@ -42,6 +42,7 @@ import {
 import { buffDurationOfApplication } from "@gladlog/analysis/src/utils/buffDuration";
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
 import { observedEffectCopy } from "@gladlog/analysis/src/utils/enemyCDs";
+import { PRESS_AURA_LEAD_MS } from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { LogEvent } from "@gladlog/parser-compat";
 
@@ -209,7 +210,7 @@ export function run(ctx: IRoundCtx): void {
               getEnglishSpellName(r.spellId, r.spellName ?? "") ===
                 s.spellName) &&
             (ev(r) === APPLIED || ev(r) === REFRESH || ev(r) === DOSE) &&
-            Math.abs(tsOf(r) - castMs) <= 1000,
+            Math.abs(tsOf(r) - castMs) <= PRESS_AURA_LEAD_MS,
         );
     if (!app) continue;
     const key = `${ctx.roundKey}|${owner.id}|${s.spellId}|${s.castTimeSeconds}`;
@@ -331,7 +332,13 @@ export function run(ctx: IRoundCtx): void {
       {
         // the builder's run the life is (pipeline T341): the producers'
         // deadline, from the run's own anchor and cap
-        run: auraRunCapAt(holder, ctx.legacy as never, owner.id, app.spellId, tsOf(app)),
+        run: auraRunCapAt(
+          holder,
+          ctx.legacy as never,
+          owner.id,
+          app.spellId,
+          tsOf(app),
+        ),
         // …by log line: a row in the new APPLIED's millisecond logged after
         // it is the new life's (codex 80-PIPE-259 (b))
         ...(reappliedRow && lineOf(reappliedRow) !== undefined

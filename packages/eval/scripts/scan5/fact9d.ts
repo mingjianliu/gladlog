@@ -30,7 +30,9 @@
  *    own parse: a base count needs the base tree's scanner.
  */
 import { MITIGATION_TABLE } from "@gladlog/analysis/src/data/mitigationData";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { PRESS_EFFECT_LEAD_MS } from "@gladlog/analysis/src/utils/cooldowns";
+import { PRESS_REFRESH_PAIR_MS } from "@gladlog/analysis/src/utils/enemyDefensives";
 
 import {
   APPLIED,
@@ -109,7 +111,7 @@ function copyPress(ctx: IRoundCtx): void {
         (a) =>
           a.spellId === c.spellId &&
           a.logLine?.event === REFRESH &&
-          Math.abs(tsOf(a) - cMs) <= 20,
+          Math.abs(tsOf(a) - cMs) <= PRESS_REFRESH_PAIR_MS,
       );
       if (!refresh) continue;
       // the copy: an APPLIED of it 0.15–1.5 s before the press, with no
@@ -118,11 +120,12 @@ function copyPress(ctx: IRoundCtx): void {
         (a) =>
           a.spellId === c.spellId &&
           a.logLine?.event === APPLIED &&
-          cMs - tsOf(a) > 150 &&
+          cMs - tsOf(a) > AURA_BEFORE_CAST_ROW_MAX_MS &&
           cMs - tsOf(a) <= 1500 &&
           !casts.some(
             (o) =>
-              o.spellId === c.spellId && Math.abs(tsOf(o) - tsOf(a)) <= 150,
+              o.spellId === c.spellId &&
+              Math.abs(tsOf(o) - tsOf(a)) <= AURA_BEFORE_CAST_ROW_MAX_MS,
           ),
       );
       if (!copy) continue;

@@ -49,7 +49,10 @@
  *    the instances with an early end (at least `EDGE_MS` before the
  *    modelled lock's own end).
  */
-import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  INTENT_GUARD_GCD_S,
+  NOT_READY_REASONS,
+} from "@gladlog/analysis/src/analysis/candidates/shared";
 import { OFF_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import {
   schoolLockedBy,
@@ -126,7 +129,7 @@ function overrides(): Map<string, string[]> | null {
 }
 
 /** a refusal this soon after an own cast is the global cooldown's */
-const GCD_S = 1.5;
+const GCD_S = INTENT_GUARD_GCD_S;
 /** a refusal of an off-GCD spell this soon after its own cast row is the
  * same key press repeated (scan5 t318's reading) */
 const SAME_PRESS_S = 0.5;

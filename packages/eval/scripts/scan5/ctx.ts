@@ -8,6 +8,7 @@
  * category maps — are fine).
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { firstDeathMs } from "@gladlog/analysis/src/utils/unitDeath";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import type { MergeRule } from "../verify/merge";
@@ -102,11 +103,8 @@ export const SUCCESS = LogEvent.SPELL_CAST_SUCCESS as string;
 export const ABSORBED = LogEvent.SPELL_ABSORBED as string;
 export const successesOf = (u: any): any[] =>
   ((u.spellCastEvents ?? []) as any[]).filter((c) => ev(c) === SUCCESS);
-export const deathMs = (u: any): number =>
-  Math.min(
-    Infinity,
-    ...((u.deathRecords ?? []) as any[]).map((d) => d.timestamp),
-  );
+/** a unit's first death (the product's `firstDeathMs`) */
+export const deathMs = (u: any): number => firstDeathMs(u);
 /** "0.87M" / "110k" / "950" → its value and half its last printed digit */
 export function amountOf(s: string): { v: number; half: number } | undefined {
   const m = /^([\d.]+)([kM]?)$/.exec(s);

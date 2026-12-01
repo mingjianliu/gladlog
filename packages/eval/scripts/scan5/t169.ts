@@ -39,7 +39,7 @@ import {
 import { pvpTrinketUses } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import {
   AURA_NATURAL_END_JITTER_S,
-  DEATH_CASCADE_MS,
+  removedByDeath,
 } from "@gladlog/analysis/src/utils/unitDeath";
 import { LogEvent } from "@gladlog/parser-compat";
 
@@ -250,7 +250,7 @@ export function run(ctx: IRoundCtx): void {
           // the aura teardown of the holder's death (codex
           // 85-tk-CC-T169-1 #1, 0179dbd4 r1: a Mortal Coil removed 7 ms
           // before its holder's UNIT_DIED counted as 107 ms short)
-          deaths.some((d) => d >= rms && d - rms <= DEATH_CASCADE_MS)
+          removedByDeath(deaths, rms)
         )
           continue;
         ctx.violate(

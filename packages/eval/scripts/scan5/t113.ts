@@ -53,6 +53,7 @@ import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import { ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS } from "@gladlog/analysis/src/data/spellIdLists";
 import { ALLOWED_WHILE_STEALTHED_SPELL_IDS } from "@gladlog/analysis/src/data/spellStateAttrsGenerated";
 import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { ccTargetBlockerIntervals } from "@gladlog/analysis/src/utils/ccTargetState";
 import {
   holderFirstOwnActionAfterMs,
@@ -68,14 +69,7 @@ import {
   computeOffensiveWindowsUncached,
 } from "@gladlog/analysis/src/utils/offensiveWindows";
 
-import {
-  APPLIED,
-  ev,
-  type IRoundCtx,
-  nameOf,
-  successesOf,
-  tsOf,
-} from "./ctx";
+import { APPLIED, ev, type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = [
   "hitEndPastOwnAction",
@@ -99,7 +93,7 @@ export const LINE_RE =
 const SLACK_MS = 100;
 const ANY_ACTION_ENDS = new Set(["414664", "110960", "11327"]);
 const RUN_END_MS = 100;
-const OWN_PRESS_ROW_MS = 150;
+const OWN_PRESS_ROW_MS = AURA_BEFORE_CAST_ROW_MAX_MS;
 
 export function run(ctx: IRoundCtx): void {
   const idsByName = new Map<string, string>();

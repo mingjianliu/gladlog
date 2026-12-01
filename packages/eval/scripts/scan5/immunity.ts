@@ -95,6 +95,8 @@ import mechanicsRaw from "@gladlog/analysis/src/data/spellMechanicsGenerated.jso
 import schoolsRaw from "@gladlog/analysis/src/data/spellSchoolsGenerated.json";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import {
+  CAST_MISS_LEAD_MS,
+  CAST_MISS_WINDOW_MS,
   isControlCast,
   isPressHitRow,
   PRESS_LANDED_SAME_INSTANT_MS,
@@ -150,8 +152,8 @@ const PHYS = 0x01;
 const MIN_EXPLAINED = 2;
 const PASSIVE_RUN_MS = 30_000;
 const LANDED_AFTER_MS = 1000;
-const PRESS_MISS_LEAD_MS = 100;
-const PRESS_MISS_WINDOW_MS = 2500;
+const PRESS_MISS_LEAD_MS = CAST_MISS_LEAD_MS;
+const PRESS_MISS_WINDOW_MS = CAST_MISS_WINDOW_MS;
 /** signed forms the product reads as immunities with no (or a partial) DB2
  * immunity row — candidates only; they enter T on the round's own rows */
 const SIGNED_FORMS = new Set([

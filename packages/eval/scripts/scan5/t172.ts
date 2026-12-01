@@ -47,6 +47,7 @@ import {
   rawLineOfSightAt,
 } from "@gladlog/analysis/src/utils/losAnalysis";
 import { LOS_SWEEP_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
+import { firstDeathMs } from "@gladlog/analysis/src/utils/unitDeath";
 
 import { type IRoundCtx, secOf } from "./ctx";
 
@@ -235,8 +236,7 @@ export function run(ctx: IRoundCtx): void {
       const dyingPos = getUnitPositionAtTime(unit, deathMs);
       for (const mate of friends) {
         if (mate.id === unit.id) continue;
-        if ((mate.deathRecords ?? []).some((x: any) => x.timestamp < deathMs))
-          continue;
+        if (firstDeathMs(mate) < deathMs) continue;
         ctx.bump("deathTraceLosSkip");
         const pos = getUnitPositionAtTime(mate, deathMs);
         const old =

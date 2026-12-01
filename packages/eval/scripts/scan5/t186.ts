@@ -26,6 +26,7 @@ import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
   auraOffensiveOccurrences,
+  GENERIC_PRESS_AFTER_MS,
   NO_PRESS_SUFFIX,
 } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import type { ICombatUnit } from "@gladlog/parser-compat";
@@ -120,7 +121,7 @@ export function run(ctx: IRoundCtx): void {
       const c = own.find(
         (x) =>
           tsOf(x) >= at &&
-          tsOf(x) <= at + 1000 &&
+          tsOf(x) <= at + GENERIC_PRESS_AFTER_MS &&
           x.logLine?.lineIndex !== undefined &&
           getEnglishSpellName(String(x.spellId), x.spellName ?? "") === nm &&
           // a Stasis replay of a stored cast is no press row (the

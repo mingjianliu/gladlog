@@ -15,7 +15,10 @@
  *    before, `REFUSED_SLACK_S` after its return). Checked = the refusals
  *    judged.
  */
-import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  INTENT_GUARD_GCD_S,
+  NOT_READY_REASONS,
+} from "@gladlog/analysis/src/analysis/candidates/shared";
 import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
@@ -39,7 +42,7 @@ export const MODEL_GAP: ReadonlySet<string> = new Set([
   "hoverRefusedAfterBack",
 ]);
 /** a refusal this soon after an own cast is the global cooldown's */
-const GCD_S = 1.5;
+const GCD_S = INTENT_GUARD_GCD_S;
 /** the model's return must be at least this far behind the refusal */
 const REFUSED_SLACK_S = 1;
 

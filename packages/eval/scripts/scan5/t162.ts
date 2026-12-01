@@ -18,6 +18,7 @@
  *  - `ate nothing` — out of the total.
  */
 import { ownShieldPressCastIds } from "@gladlog/analysis/src/data/ownShieldLinks";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { ownPressedShieldSpansMs } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { computeOffensiveWindows } from "@gladlog/analysis/src/utils/offensiveWindows";
 
@@ -41,7 +42,7 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 
 const ICE_BARRIER = "11426";
 const NO_PRESS_BEFORE_MS = 2000;
-const OWN_PRESS_ROW_MS = 150;
+const OWN_PRESS_ROW_MS = AURA_BEFORE_CAST_ROW_MAX_MS;
 
 export function run(ctx: IRoundCtx): void {
   const owner = ctx.owner;

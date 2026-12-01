@@ -31,7 +31,10 @@
  *    it), inside the round (`roundEndMs`). Kind = the spell. Checked = the
  *    refusals judged.
  */
-import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  INTENT_GUARD_GCD_S,
+  NOT_READY_REASONS,
+} from "@gladlog/analysis/src/analysis/candidates/shared";
 import { OFF_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import {
   ALLY_CAST_COOLDOWN_REDUCTIONS,
@@ -62,7 +65,7 @@ export const CHECKS = [
 const LEAD_THE_CHARGE = "469780";
 const ROW = ALLY_CAST_COOLDOWN_REDUCTIONS[LEAD_THE_CHARGE]!;
 /** a refusal this soon after an own cast is the global cooldown's */
-const GCD_S = 1.5;
+const GCD_S = INTENT_GUARD_GCD_S;
 /** the model's return must be at least this far behind the refusal */
 const REFUSED_SLACK_S = 1;
 /**

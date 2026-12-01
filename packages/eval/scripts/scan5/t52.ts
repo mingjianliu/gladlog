@@ -29,14 +29,18 @@ import {
   castBarStartsOf,
   JUKE_LOOKBACK_MS,
 } from "@gladlog/analysis/src/utils/castBarOutcomes";
+import {
+  CAST_MISS_LEAD_MS,
+  CAST_MISS_WINDOW_MS,
+} from "@gladlog/analysis/src/utils/castMissRows";
 
 import { ev, fmtS, type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = ["refusedKickLiveCast"] as const;
 
 /** the kick's miss row sits this close to its press (scan5/t11's window) */
-const MISS_LEAD_S = 0.1;
-const MISS_AFTER_S = 2.5;
+const MISS_LEAD_S = CAST_MISS_LEAD_MS / 1000;
+const MISS_AFTER_S = CAST_MISS_WINDOW_MS / 1000;
 
 /** 1,2 = m:ss, 3 = the kick, 4 = the target's roster number, 5 = what
  * follows the dash */

@@ -35,7 +35,10 @@ import { PRESS_CHAIN_HANDOVER_MS } from "@gladlog/analysis/src/data/pressEffectC
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
-import { pressEffectHandoffRow } from "@gladlog/analysis/src/utils/offListPress";
+import {
+  PRESS_AURA_LEAD_MS,
+  pressEffectHandoffRow,
+} from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
@@ -256,7 +259,7 @@ function bursts(ctx: IRoundCtx): void {
         (r) =>
           ids.has(r.spellId) &&
           (ev(r) === APPLIED || ev(r) === REFRESH) &&
-          Math.abs(tsOf(r) - castMs) <= 1000,
+          Math.abs(tsOf(r) - castMs) <= PRESS_AURA_LEAD_MS,
       );
       if (!app) continue;
       ctx.bump("burstSpanEndsWhileUp");
