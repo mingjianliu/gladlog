@@ -289,9 +289,11 @@ interface IReflectGroup {
   spellName: string;
   direct: number;
   maxHp: number;
-  /** `shared`: the printed line, one object for every group a combined
-   * line of one press names (T406) */
-  line?: { text: string; back: number | null; shared: object };
+  line?: { text: string; back: number | null };
+  /** the producer's combined entry this group's reflect belongs to (one
+   * press and its companion damage, T406): one object for every group of
+   * it, whose returns are held to the floor and to its line together */
+  press?: object;
   own: number; // resolved later
 }
 interface IOwnRow {
@@ -1002,9 +1004,15 @@ function runRound(ctx: IContext): void {
         used: false,
       });
   }
-  // the producer's own combined entries (one press and its companion
-  // damage), matched to their printed lines by caster, reflector, second
-  // and label — the scan reads the producer's grouping, never its own
+  // the producer's own press grouping (one press and its companion damage,
+  // T406 user ruling B1): its combined entries — read whether or not their
+  // line was printed — keyed by every REFLECT row they hold, and matched to
+  // their printed line by caster, reflector, second and label. The scan
+  // reads the producer's grouping, never its own.
+  const pressOfRow = new Map<
+    string,
+    { line?: (typeof reflectLines)[number] }
+  >();
   for (const r of reflectedSpells(units, start)) {
     const names = new Set(r.rowSpellNames);
     if (names.size < 2) continue;
@@ -1021,7 +1029,17 @@ function runRound(ctx: IContext): void {
         y.sec === sec &&
         y.spell === r.spellName,
     );
-    if (x) x.members = names;
+    if (x) {
+      x.members = names;
+      x.used = true;
+    }
+    const press = { line: x };
+    r.rowsMs.forEach((ms, i) =>
+      pressOfRow.set(
+        `${r.casterId}|${r.reflectorId}|${ms}|${r.rowSpellNames[i] ?? r.spellName}`,
+        press,
+      ),
+    );
   }
   for (const caster of units) {
     const cp = pidOf.get(caster.name);
@@ -1209,18 +1227,26 @@ function runRound(ctx: IContext): void {
       myGroups.push(rg);
       claims.push({ t0, rg, isS, counts });
       const sec = Math.floor((t0 - start) / 1000);
-      const line = reflectLines.find(
-        (x) =>
-          x.cp === cp &&
-          x.rp === rp &&
-          Math.abs(x.sec - sec) <= 1 &&
-          (x.members
-            ? x.members.has(rg.spellName)
-            : !x.used && x.spell === rg.spellName),
-      );
+      const press = g.rows
+        .map((ms) =>
+          pressOfRow.get(`${caster.id}|${g.first.destUnitId}|${ms}|${sName}`),
+        )
+        .find((x) => x !== undefined);
+      const line = press
+        ? press.line
+        : reflectLines.find(
+            (x) =>
+              !x.members &&
+              !x.used &&
+              x.cp === cp &&
+              x.rp === rp &&
+              Math.abs(x.sec - sec) <= 1 &&
+              x.spell === rg.spellName,
+          );
+      if (press) rg.press = press;
       if (line) {
         line.used = true;
-        rg.line = { text: line.text, back: line.back, shared: line };
+        rg.line = { text: line.text, back: line.back };
       }
       reflectGroups.push(rg);
     }
@@ -1523,24 +1549,25 @@ function report(): void {
     const g = r.groups.find(isDamaging);
     if (g) g.own += r.amt;
   }
-  // a combined line (T406) states the sum of its groups' returns, once
-  const sharedTotal = new Map<object, number>();
-  const sharedDone = new Set<object>();
+  // one press's groups (T406) are read together, once: their summed
+  // return against the floor and against their one line
+  const pressTotal = new Map<object, number>();
+  const pressDone = new Set<object>();
   for (const g of reflectGroups)
-    if (g.line && isDamaging(g))
-      sharedTotal.set(
-        g.line.shared,
-        (sharedTotal.get(g.line.shared) ?? 0) + g.direct + g.own,
+    if (g.press && isDamaging(g))
+      pressTotal.set(
+        g.press,
+        (pressTotal.get(g.press) ?? 0) + g.direct + g.own,
       );
   for (const g of reflectGroups) {
-    if (g.line) {
-      if (sharedDone.has(g.line.shared)) continue;
-      sharedDone.add(g.line.shared);
+    if (g.press) {
+      if (pressDone.has(g.press)) continue;
+      pressDone.add(g.press);
     }
-    const damaging = g.line ? sharedTotal.has(g.line.shared) : isDamaging(g);
+    const damaging = g.press ? pressTotal.has(g.press) : isDamaging(g);
     const total = damaging
-      ? g.line
-        ? (sharedTotal.get(g.line.shared) ?? 0)
+      ? g.press
+        ? (pressTotal.get(g.press) ?? 0)
         : g.direct + g.own
       : 0;
     const base = {

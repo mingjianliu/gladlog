@@ -794,6 +794,45 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     expect(out).toHaveLength(0);
   });
 
+  it("被反射的那次打向反射者;0.9 秒后打向别人的同名施法不顶替它(codex 1b)", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [
+        cast("264178", 5.004, "Player-W"),
+        cast("264178", 5.9, "Player-X"),
+      ],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.92)],
+      damageIn: [
+        hitBack("449826", 5.0, 15_000),
+        hitBack("264178", 6.0, 15_000),
+      ],
+    });
+    expect(out.map((r) => r.spellName)).toEqual([
+      "Wicked Reaping and Demonbolt",
+    ]);
+  });
+
+  it("无施法行的触发一条链跨过宿主的下一次施法,就不挂到第一次上(codex 1b)", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [
+        cast("264178", 5.004, "Player-W"),
+        cast("264178", 6.1, "Player-W"),
+      ],
+      missesOut: [
+        reflect("449826", 4.995),
+        reflect("264178", 5.6),
+        reflect("449826", 6.095),
+      ],
+      damageIn: [
+        hitBack("449826", 5.0, 9_000),
+        hitBack("449826", 6.1, 9_000),
+        hitBack("264178", 5.7, 10_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
   it("单独就过线的那个照旧自己一行,伴随的不并进去", () => {
     const out = run({
       history: true,

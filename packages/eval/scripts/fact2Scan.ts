@@ -111,11 +111,10 @@
  *    spell whose reflector then hit the caster with Spell Reflection 23920
  *    rows (−0.5 s … +3 s around it) worth ≥ 5 % of the caster's max HP. A
  *    `[REFLECTED] <caster pid>'s … reflected by <reflector pid>` line at its
- *    second must say it — unless the producer's own chains of that window
- *    (`reflectedSpells`, no floor) belong to two or more presses
- *    (`pressKey`), each press's sum is under the floor and together they
- *    account for the window's 23920 sum: separate presses are never summed
- *    (T406, user ruling B1 2026-11-30). A miss names those chains.
+ *    second must say it. A miss names the producer's own chains of that
+ *    window (`reflectedSpells`, no floor) and how many presses they belong
+ *    to (`pressKey`, T406 user ruling B1 2026-11-30: one press and its own
+ *    companion damage are one reflect, separate presses never summed).
  *  - `reflectSchool` (new): a `Top damage` entry `— Spell Reflection
  *    [Physical]` while every 23920 row on that unit in its last 10 s carries
  *    another damage school in its tail.
@@ -222,7 +221,6 @@ import {
 } from "@gladlog/analysis/src/context/resRow";
 import {
   maxHpNear,
-  REFLECT_MIN_DAMAGE_PCT,
   reflectedSpells,
 } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import {
@@ -1257,9 +1255,8 @@ function runRound(ctx: IContext): void {
       if (maxHp <= 0 || back < 0.05 * maxHp) continue;
       // the producer's own chains of this window (`reflectedSpells`, no
       // floor) and the press each belongs to (`pressKey`, T406 user ruling
-      // B1: one press and its own companion damage are one reflect; separate
-      // presses are never summed) — a window whose 23920 sum passes only
-      // over separate presses, each press under the floor, owes no line
+      // B1: one press and its own companion damage are one reflect) — named
+      // on a miss; the window's own 23920 sum stays this check's reading
       producerChains ??= reflectedSpells(units, start, 0);
       const hp = maxHpNear(caster, t0);
       const chains = producerChains.filter(
@@ -1270,19 +1267,7 @@ function runRound(ctx: IContext): void {
           r.rowsMs.some((ms) => ms >= t0 - 500 && ms <= t0 + 3000),
       );
       const pctOf = (dmg: number) => (hp ? (dmg / hp) * 100 : 0);
-      const byPress = new Map<string, number>();
-      for (const r of chains)
-        byPress.set(r.pressKey, (byPress.get(r.pressKey) ?? 0) + r.damageBack);
-      // …and only when those chains account for the window's 23920 sum —
-      // two zero-credit chains explain no return (codex 85-tk-L4-T406-1 #5)
-      if (
-        byPress.size >= 2 &&
-        [...byPress.values()].every(
-          (dmg) => pctOf(dmg) < REFLECT_MIN_DAMAGE_PCT,
-        ) &&
-        [...byPress.values()].reduce((a, b) => a + b, 0) >= back
-      )
-        continue;
+      const presses = new Set(chains.map((r) => r.pressKey)).size;
       bump("reflectedLine");
       const t = fmtS((t0 - start) / 1000);
       // one reflector's returns can belong to a sibling reflect of the same
@@ -1301,7 +1286,7 @@ function runRound(ctx: IContext): void {
         )
       ) {
         const producer = chains.length
-          ? ` (producer chains: ${chains.map((r) => `${r.spellName} ${pctOf(r.damageBack).toFixed(1)}%`).join(" + ")}${byPress.size >= 2 ? `, ${byPress.size} presses` : ""})`
+          ? ` (producer chains: ${chains.map((r) => `${r.spellName} ${pctOf(r.damageBack).toFixed(1)}%`).join(" + ")}${presses >= 2 ? `, ${presses} presses` : ""})`
           : " (producer: no chain)";
         miss(
           "reflectedLine",
