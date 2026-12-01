@@ -60,7 +60,9 @@ describe("zh report: no English phrase inside a Chinese sentence", () => {
     it(label, () => {
       const src = load() as unknown as ReportSource;
       const names = zhRunNames(src, DERIVES);
-      const strings = zhReportStrings(src, DERIVES);
+      const { strings, failed } = zhReportStrings(src, DERIVES);
+      // every section rendered: a derive that threw was never read
+      expect(failed).toEqual([]);
       expect(strings.length).toBeGreaterThan(0);
       const bad = strings.flatMap(([where, s]) =>
         zhLatinRuns(s, names).map((run) => `${where}: ${run} ⟵ ${s}`),
@@ -83,6 +85,21 @@ describe("zh report: no English phrase inside a Chinese sentence", () => {
       [],
     );
     expect(zhLatinRuns("no Chinese here at all", names)).toEqual([]);
+  });
+});
+
+describe("a derive that throws fails the gate (M8 review #10)", () => {
+  it("deriveMistakes throwing is recorded, the other sections still read", () => {
+    const src = loadMatchFixture() as unknown as ReportSource;
+    const { strings, failed } = zhReportStrings(src, {
+      ...DERIVES,
+      deriveMistakes: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(failed).toEqual([{ derive: "mistakes", error: "boom" }]);
+    expect(strings.some(([where]) => where.startsWith("mistakes"))).toBe(false);
+    expect(strings.length).toBeGreaterThan(0);
   });
 });
 

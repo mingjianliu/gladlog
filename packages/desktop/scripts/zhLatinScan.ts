@@ -54,6 +54,9 @@ let total = 0;
 /** Entries that could not be read: a scan over part of the manifest is no
  * scan of it (codex T383-1 #2). */
 const failed: string[] = [];
+/** Derives that threw on a round: a section never rendered is never read
+ * (M8 review #10). */
+const derivesFailed: string[] = [];
 for (const f of files) {
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
@@ -75,7 +78,10 @@ for (const f of files) {
     const src = { ...m, rawLines: undefined } as unknown as ReportSource;
     rounds++;
     const names = zhRunNames(src, DERIVES);
-    for (const [where, s] of zhReportStrings(src, DERIVES))
+    const read = zhReportStrings(src, DERIVES);
+    for (const x of read.failed)
+      derivesFailed.push(`${f} round ${rounds} ${x.derive}: ${x.error}`);
+    for (const [where, s] of read.strings)
       for (const run of zhLatinRuns(s, names)) {
         total++;
         const key = `${where} | ${run.replace(/\d+(\.\d+)?/g, "#")}`;
@@ -88,10 +94,15 @@ for (const f of files) {
 const rows = [...shapes.entries()].sort((a, b) => b[1].n - a[1].n);
 writeFileSync(
   out,
-  JSON.stringify({ rounds, total, failed, shapes: rows }, null, 1),
+  JSON.stringify(
+    { rounds, total, failed, derivesFailed, shapes: rows },
+    null,
+    1,
+  ),
 );
 console.log(
-  `rounds ${rounds}; offending runs ${total}; shapes ${rows.length}; unread entries ${failed.length}`,
+  `rounds ${rounds}; offending runs ${total}; shapes ${rows.length}; unread entries ${failed.length}; derives that threw ${derivesFailed.length}`,
 );
 for (const f of failed.slice(0, 20)) console.error(`unread: ${f}`);
-if (failed.length || rounds === 0) process.exit(1);
+for (const f of derivesFailed.slice(0, 20)) console.error(`threw: ${f}`);
+if (failed.length || derivesFailed.length || rounds === 0) process.exit(1);

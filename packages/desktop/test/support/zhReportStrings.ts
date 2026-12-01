@@ -93,13 +93,22 @@ export function zhRunNames(
   return names;
 }
 
-/** `[place, string]` for every string the zh derives return, the `facts` /
- * `text` payloads and `id` keys left out (the data behind a sentence and
- * row keys, not shown). */
+/** What `zhReportStrings` read: `[place, string]` for every string the zh
+ * derives return, and each derive that threw — a section that never
+ * rendered was never read, so a caller fails on it (M8 review #10: nine
+ * derives, eight sections back, and the gate passed). */
+export interface IZhReportStrings {
+  strings: Array<[string, string]>;
+  failed: Array<{ derive: string; error: string }>;
+}
+
+/** Every string the zh derives return, the `facts` / `text` payloads and
+ * `id` keys left out (the data behind a sentence and row keys, not shown),
+ * and the derives that threw (`IZhReportStrings`). */
 export function zhReportStrings(
   src: ReportSource,
   d: ReportDerives,
-): Array<[string, string]> {
+): IZhReportStrings {
   const outs: Array<[string, () => unknown]> = [
     ["mistakes", () => d.deriveMistakes(src, null, "zh")],
     ["deathRecaps", () => d.deriveDeathRecaps(src, "zh")],
@@ -128,14 +137,19 @@ export function zhReportStrings(
         strings(v, `${path}.${k}`, depth + 1);
       }
   };
+  const failed: IZhReportStrings["failed"] = [];
   for (const [where, fn] of outs) {
     let o: unknown;
     try {
       o = fn();
-    } catch {
+    } catch (e) {
+      failed.push({
+        derive: where,
+        error: e instanceof Error ? e.message : String(e),
+      });
       continue;
     }
     strings(o, where, 0);
   }
-  return acc;
+  return { strings: acc, failed };
 }
