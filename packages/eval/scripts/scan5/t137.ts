@@ -24,6 +24,7 @@ import {
   cdAvailableAt,
   cdMaybeAvailableAt,
   cdSecondsUntilReady,
+  cooldownViewBefore,
   type IMajorCooldownInfo,
   unitCooldownEntry,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -49,14 +50,9 @@ const REFUSED_SLACK_S = 1;
 const HOVER = "358267";
 const EVOKER_SPECS = new Set(["1467", "1468", "1473"]);
 
-function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
-  const keep = (c: { timeSeconds: number }) => c.timeSeconds < t;
-  return {
-    ...cd,
-    casts: cd.casts.filter(keep),
-    ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
-  };
-}
+/** the entry with only the presses before `t` (the product's view) */
+const before = (cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo =>
+  cooldownViewBefore(cd, t);
 
 function refusals(ctx: IRoundCtx): void {
   const owner = ctx.owner as any;

@@ -31,6 +31,7 @@ import {
   cdAvailableAt,
   cdMaybeAvailableAt,
   cdSecondsUntilReady,
+  cooldownViewBefore,
   type IMajorCooldownInfo,
   unitCooldownEntry,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -48,14 +49,9 @@ const GCD_S = INTENT_GUARD_GCD_S;
 /** the model's return must be at least this far behind the refusal */
 const REFUSED_SLACK_S = 1;
 
-function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
-  const keep = (c: { timeSeconds: number }) => c.timeSeconds < t;
-  return {
-    ...cd,
-    casts: cd.casts.filter(keep),
-    ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
-  };
-}
+/** the entry with only the presses before `t` (the product's view) */
+const before = (cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo =>
+  cooldownViewBefore(cd, t);
 
 export function run(ctx: IRoundCtx): void {
   const targets = EVENT_COOLDOWN_REDUCTIONS["79096"]!.targets;

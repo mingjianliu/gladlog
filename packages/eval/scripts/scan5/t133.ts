@@ -45,6 +45,7 @@ import {
   castSpellName,
   cdAvailableAt,
   cdMaybeAvailableAt,
+  cooldownViewBefore,
   type IMajorCooldownInfo,
   unitCooldownEntry,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -61,15 +62,9 @@ export const MEASURED_ONLY: ReadonlySet<string> = new Set([
   "backBeforeNextSplit",
 ]);
 
-/** the entry with only the presses before `t` */
-function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
-  const keep = (c: { timeSeconds: number }) => c.timeSeconds < t;
-  return {
-    ...cd,
-    casts: cd.casts.filter(keep),
-    ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
-  };
-}
+/** the entry with only the presses before `t` (the product's view) */
+const before = (cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo =>
+  cooldownViewBefore(cd, t);
 
 function pressedInsideSplit(ctx: IRoundCtx): void {
   if (!ctx.owner) return;

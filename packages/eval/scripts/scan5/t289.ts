@@ -42,6 +42,7 @@ import {
   cdAvailableAt,
   cdMaybeAvailableAt,
   cdSecondsUntilReady,
+  cooldownViewBefore,
   type IMajorCooldownInfo,
   spendsSharedChargeOf,
   unitCooldownEntry,
@@ -160,14 +161,9 @@ const rowOf = (name: string): IRow => {
   return r;
 };
 
-function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
-  const keep = (c: { timeSeconds: number }) => c.timeSeconds < t;
-  return {
-    ...cd,
-    casts: cd.casts.filter(keep),
-    ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
-  };
-}
+/** the entry with only the presses before `t` (the product's view) */
+const before = (cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo =>
+  cooldownViewBefore(cd, t);
 
 function heldTalents(u: any): Set<string> {
   const specId = parseInt(u?.spec ?? "", 10);

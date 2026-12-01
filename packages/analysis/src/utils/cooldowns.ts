@@ -7114,6 +7114,26 @@ export function pressReadyAgainAtSeconds(
   const bonusFrom = press.bonusChargeHeld?.fromSeconds;
   return bonusFrom !== undefined && bonusFrom < ready ? bonusFrom : ready;
 }
+/** The entry with only the presses (its own and the shared ones) made
+ * before `tSeconds` — a snapshot taken just before a window, the view
+ * `unitCooldownAvailableAt({ before: true })` reads. Exported for the scans
+ * that ask readiness the same way (scan5 t133 / t135–t138 / t289 / t316 /
+ * t335 each kept a copy; T418). */
+export function cooldownViewBefore<
+  T extends {
+    casts: ReadonlyArray<{ timeSeconds: number }>;
+    sharedCasts?: ReadonlyArray<{ timeSeconds: number }>;
+  },
+>(entry: T, tSeconds: number): T {
+  const keep = (c: { timeSeconds: number }) => c.timeSeconds < tSeconds;
+  return {
+    ...entry,
+    casts: entry.casts.filter(keep),
+    ...(entry.sharedCasts
+      ? { sharedCasts: entry.sharedCasts.filter(keep) }
+      : {}),
+  };
+}
 /**
  * "Did `unit` have `spellId` in hand at `tSeconds`" under the shared model
  * (`unitCooldownEntry` + `cdAvailableAt`); `before` drops presses at or
@@ -7133,19 +7153,7 @@ export function unitCooldownAvailableAt(
 ): boolean | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
   if (!entry) return undefined;
-  const view = opts?.before
-    ? {
-        ...entry,
-        casts: entry.casts.filter((c) => c.timeSeconds < tSeconds),
-        ...(entry.sharedCasts
-          ? {
-              sharedCasts: entry.sharedCasts.filter(
-                (c) => c.timeSeconds < tSeconds,
-              ),
-            }
-          : {}),
-      }
-    : entry;
+  const view = opts?.before ? cooldownViewBefore(entry, tSeconds) : entry;
   return cdAvailableAt(
     view,
     opts?.atRenderSecond ? toRenderSecond(tSeconds) : tSeconds,
@@ -10150,18 +10158,12 @@ function offensiveRunsOf(
     // a lone close (no row opened it) is no span: the log shows the aura
     // only at its end — even clamped onto a round's end it was logged after
     // (codex 85-tk-L2-T341-1 #9)
-    if (
-      !iv.inferredEnd &&
-      iv.seenFromS !== undefined &&
-      iv.seenFromS >= iv.toS
-    )
+    if (!iv.inferredEnd && iv.seenFromS !== undefined && iv.seenFromS >= iv.toS)
       continue;
     const casterSpec = iv.srcUnitId === unit.id ? unit.spec : undefined;
     const cdId = offensiveCdOfAura(iv.spellId, casterSpec);
     if (cdId === undefined) continue;
-    const cap = iv.inferredEnd
-      ? auraRunCapOf(iv, bounds.startTime)
-      : undefined;
+    const cap = iv.inferredEnd ? auraRunCapOf(iv, bounds.startTime) : undefined;
     runs.push({
       spellId: iv.spellId,
       cdId,
@@ -10172,9 +10174,7 @@ function offensiveRunsOf(
       // a run the builder backed up (a REFRESH with nothing open, a lone
       // close) is up from its first row, never before the log shows the
       // aura (codex 85-tk-L4-T340-3 #3): a lone REMOVED is no span at all
-      startMs: Math.round(
-        bounds.startTime + (iv.seenFromS ?? iv.fromS) * 1000,
-      ),
+      startMs: Math.round(bounds.startTime + (iv.seenFromS ?? iv.fromS) * 1000),
       endMs:
         (!iv.inferredEnd ? iv.toRow?.ms : undefined) ??
         Math.round(bounds.startTime + iv.toS * 1000),
