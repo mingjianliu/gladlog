@@ -131,9 +131,23 @@ const WORKERS = Number(argOf("--workers") ?? 3);
  * pulled by the lanes as they free up keep every worker busy until the tail is
  * one small run. Reports do not depend on the count (the join is in run order). */
 const CHUNKS_PER_WORKER = 4;
-const CHUNKS = Number(argOf("--chunks") ?? WORKERS * CHUNKS_PER_WORKER);
+const CHUNKS_GIVEN = argOf("--chunks");
 /** the directory a finished walk kept: join it, walk nothing */
 const JOIN_FROM = argOf("--join-from");
+/** the walk's chunk count: `--chunks`; else, joining a kept walk, the count it
+ * recorded (a walk kept before the default changed joins with the same
+ * arguments); else four per worker, capped in `main` at the archives selected
+ * so no worker loads the scans to walk nothing */
+let CHUNKS = Number(CHUNKS_GIVEN ?? WORKERS * CHUNKS_PER_WORKER);
+if (JOIN_FROM && CHUNKS_GIVEN === undefined)
+  try {
+    const kept = JSON.parse(
+      readFileSync(join(JOIN_FROM, WALK_FILE), "utf8"),
+    ) as { chunks?: unknown };
+    if (Number.isInteger(kept.chunks)) CHUNKS = kept.chunks as number;
+  } catch {
+    // no kept walk to read: the join below says so
+  }
 /** a chunk whose node died of SIGILL is walked this many times at most */
 const SIGILL_ATTEMPTS = 3;
 const FILES = argOf("--files");
@@ -413,6 +427,14 @@ async function main(): Promise<void> {
   ])
     rmSync(join(OUT!, name), { force: true });
   const selected = contextFiles();
+  if (CHUNKS_GIVEN === undefined && !JOIN_FROM)
+    CHUNKS = Math.max(
+      1,
+      Math.min(
+        CHUNKS,
+        new Set(selected.map((f) => `${f.shard}/${f.fileNo}`)).size,
+      ),
+    );
   const expected = selected.length;
   if (expected === 0) {
     console.error(`verify: no contexts under ${DIR}`);

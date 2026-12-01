@@ -377,7 +377,11 @@ describe("verify/run.ts --chunks / --join-from (T263)", () => {
     const cap = capture();
     const whole = join(cap, "whole");
     const cut = join(cap, "cut");
-    expect(runner(cap, whole, "--workers", "1").status).toBe(0);
+    // the whole walk is one chunk: the default (four per worker) would compare
+    // a cut walk with a cut walk (codex 80-PIPE-268-M9 #3)
+    expect(runner(cap, whole, "--workers", "1", "--chunks", "1").status).toBe(
+      0,
+    );
     const r = runner(cap, cut, "--workers", "2", "--chunks", "4");
     expect(r.stdout).toContain("5/5 contexts");
     expect(r.status).toBe(0);
