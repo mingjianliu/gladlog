@@ -232,6 +232,39 @@ describe("施法支撑的一对重播行在逐跳遍历里也是 REFRESH(80-WSL-
     expect(read("pair")).toEqual([[10, 18]]);
   });
 
+  it("同一毫秒先 REFRESH 再一对 REMOVED + APPLIED:锚在最后一行,之后的苦修照算(codex 85-tk-L8-T331-bwb2-1 #1)", () => {
+    // re-press at 9.8 s; at 10 s the log writes REFRESH, then REMOVED +
+    // APPLIED; a bolt at 11 s: 16 + 1.5 from 10 s
+    const { target, combat } = swpRound("pair", [11]);
+    target.auraEvents = [
+      target.auraEvents[0]!,
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_REFRESH,
+        SWP,
+        at(10),
+        "priest",
+        "enemy-1",
+      ),
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED,
+        SWP,
+        at(10),
+        "priest",
+        "enemy-1",
+      ),
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        SWP,
+        at(10),
+        "priest",
+        "enemy-1",
+      ),
+    ] as Rows;
+    expect(spans(buildAuraIntervalsUncached(target, combat), SWP)).toEqual([
+      [1, 27.5],
+    ]);
+  });
+
   it("没有施法支撑的一对照旧是重播:痛的遍历穿过它", () => {
     // no cast at 9.8 s: the pair stays a re-broadcast and the walk runs
     // from 1 s through it (a bolt at 11 s counts: 16 + 1.5)

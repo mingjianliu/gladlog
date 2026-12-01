@@ -1370,7 +1370,12 @@ function perHitExtensionSeconds(
     if (a.logLine.event === "SPELL_AURA_REMOVED") return;
     const d = Math.abs(a.logLine.timestamp - atMs);
     if (d > OWN_AURA_PAIR_MS) return;
-    if (from < 0 || d < Math.abs(rows[from]!.logLine.timestamp - atMs))
+    // a tie (rows of one millisecond) anchors on the last of them by line:
+    // a re-press logs REFRESH then the REMOVED + APPLIED pair T331 reads as
+    // a second REFRESH, and the run starts at that one (codex
+    // 85-tk-L8-T331-bwb2-1 #1: 8f097c74 r5 Vampiric Touch 50.180 s, the
+    // first row's run ended at the second and read 21 s off 25 s)
+    if (from < 0 || d <= Math.abs(rows[from]!.logLine.timestamp - atMs))
       from = k;
   });
   const fromKey = from < 0 ? ([atMs, Infinity] as const) : key(rows[from]!);
