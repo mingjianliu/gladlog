@@ -2116,14 +2116,14 @@
  *  passives and charge categories count as haste-scaled; a silence press
  *  carries its landing's DR; health a unit's own side moved onto it is out
  *  of the crisis's damage; a root answers a burst only on a melee spec, a
- *  disarm on a weapon-dependent spec (never over a hard CC), and a dispel
- *  backlash never counts toward burst danger; a racial ends a silence only
- *  at its own REMOVED; interrupt, purge, cleanse and md-cyclone readiness
- *  ask the shared cooldown model; an unseen Medallion press spends the PvP
- *  trinket and prints its countdown as `(≤Ns left)`; Cenarius' Guidance,
- *  Soul Immolation, Windwalker's 12.0 4pc, Vicious Agility and the
- *  Mistweaver 12.1 4pc kick are modelled; the behaviorPrior /
- *  burstWindowPrior tables are regenerated. See
- *  docs/prompt-version-history.md.
+ *  disarm on a weapon-dependent spec (never over a hard CC); a dispel
+ *  backlash never counts toward the burst danger level; a racial ends a
+ *  silence only at its own REMOVED; interrupt and md-cyclone readiness ask
+ *  the shared cooldown model, and a free purge's talents apply (Improved
+ *  Spellsteal's 4 s); an unseen Medallion press spends the PvP trinket and
+ *  prints its countdown as `(≤Ns left)`; Cenarius' Guidance, Soul
+ *  Immolation, Windwalker's 12.0 4pc, Vicious Agility and the Mistweaver
+ *  12.1 4pc kick are modelled; the behaviorPrior / burstWindowPrior tables
+ *  are regenerated. See docs/prompt-version-history.md.
  */
 export const PROMPT_VERSION = 690;
