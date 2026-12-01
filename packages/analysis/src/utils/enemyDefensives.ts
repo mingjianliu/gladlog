@@ -101,7 +101,6 @@ import {
   relistedRunAt,
   unseenLeadMs,
 } from "./hiddenPress";
-import { roundEndMs } from "./roundEnd";
 import { isDeferralWall } from "./incomingPressure";
 import { TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { CHANNEL_STOPPED_MAX_SHARE } from "./kickAudit";
@@ -110,6 +109,7 @@ import {
   PROC_OWN_ACTIVATION_PAIR_MS,
 } from "./procTriggeredCast";
 import { toRenderSecond } from "./renderGrid";
+import { roundEndMs } from "./roundEnd";
 import {
   INVISIBLE_FACT_LINE_IDS,
   INVISIBLE_MECHANISM,
