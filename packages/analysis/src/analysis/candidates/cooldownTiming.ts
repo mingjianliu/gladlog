@@ -1783,7 +1783,9 @@ export function saveCoversPressureOn(
  * F24/F25 offensive-cooldown additions) moved it 15,653 → 16,061 and the
  * printed rates 5.8 → 5.3 (spent) and 13.0 → 13.8 (held). The 2026-11-23
  * re-run (code 42e5c4d6, GH #115 regen #8, after the third and fourth
- * pipeline waves) moved it 16,061 → 16,063 and no printed rate.
+ * pipeline waves) moved it 16,061 → 16,063 and no printed rate. The
+ * 2026-12-01 re-run (code 407dba4e8, M8 review #1, after T227's crisis
+ * incoming-damage change) kept 16,063 points and every printed rate.
  */
 export const CD_HOARDED_OUTCOME_REF = {
   refDeathSpent: "5.3",
