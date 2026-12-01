@@ -3509,6 +3509,17 @@ export const PER_PRESS_STACK_COOLDOWNS: Readonly<
   // later against 37.5); with the own dose 1 (that one, 0.7 s under 35);
   // stacks gained later in the cooldown taking time off too would leave no
   // recast within 1.85 s of its return — 0 of 61, so they do not.
+  // Known open (pipeline T409, user ruling 2026-11-30: not modelled, no DB2
+  // mechanism): on the 285 12.1.5-manifest logs, 265 recast pairs of
+  // holders, 3 recasts come before this return, each with a stack rise an
+  // Eye Beam added 1.15 / 3.15 / 4.17 s after the press (b8c0fa87 r5 0:18,
+  // 30ffed47 r0 0:32, e7264a66 r3 0:20 — 32.58 s against 35; the [PRESS]
+  // line prints back 0:55, re-pressed 0:52.6). A rise counted all the way to
+  // the return is still ruled out (recasts sit at this return: 35713d0e
+  // 0.00 s, 82e9c56d 0.03 s with a rise at +7.56 s); a rise counted inside
+  // 4.2–7.5 s of the press would leave none, nothing in the corpus pins
+  // that end, and DB2 holds dummy effects only. offListPressScan, the 64
+  // Havoc files of that manifest: back after the next press 2 / 280.
   "258860": {
     talentSpellId: "258887",
     auraId: "1214887",
