@@ -347,6 +347,10 @@ npx tsx packages/analysis/scripts/datagen/genSharedCharges.ts
 #      offensiveEffectCdId (F20 D23: Predator's Wake 1259431 → The Hunt 1246167). A form / hidden-aura
 #      override is in no talent-replace table — this is the completeness check for that shape.
 npx tsx packages/analysis/scripts/datagen/genOverrideVariants.ts
+# 6f1b2a. shapeshift-form auras (SpellEffect aura 36 MOD_SHAPESHIFT on the spell's own aura; observed only).
+#      A form's REMOVED → APPLIED up to FORM_AURA_REBROADCAST_GAP_MS apart is one aura (pipeline T417:
+#      Ancient of Lore re-sent 2–3 ms apart around the form's own presses).
+npx tsx packages/analysis/scripts/datagen/genShapeshiftForms.ts
 # 6f1b3. buffs one dispel press removes per target (SpellEffect Effect 38, Magic: base points — Greater Purge
 #      378773 and Fire Breath 357209 = 2). Read by the purge legend and the missed-purge menu definition (F20 D31).
 npx tsx packages/analysis/scripts/datagen/genPurgeRemovals.ts

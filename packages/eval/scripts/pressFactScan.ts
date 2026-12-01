@@ -51,7 +51,10 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import { PROC_TRIGGER_LEAD_MS } from "@gladlog/analysis/src/context/timelineSections/enemyCd";
 import { castsOfEffectAura } from "@gladlog/analysis/src/data/castEffectAuras";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import { AURA_REBROADCAST_GAP_MS } from "@gladlog/analysis/src/utils/auraIntervals";
+import {
+  AURA_REBROADCAST_GAP_MS,
+  auraRebroadcastGapMs,
+} from "@gladlog/analysis/src/utils/auraIntervals";
 import { wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import {
@@ -317,7 +320,8 @@ function runRound(ctx: IContext): void {
             lastApplied !== undefined &&
             (open || lastRemoved === undefined
               ? lenS === undefined || ts - lastApplied <= lenS * 1000
-              : ts - lastRemoved <= AURA_REBROADCAST_GAP_MS);
+              : // the product's re-broadcast gap, a form's own wider (T417)
+                ts - lastRemoved <= auraRebroadcastGapMs(a.spellId));
           const dead = (
             (u.deathRecords ?? []) as Array<{ timestamp: number }>
           ).some((d) => d.timestamp <= ts);

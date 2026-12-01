@@ -245,6 +245,14 @@ export async function main(): Promise<void> {
           ) ?? []
         ).length,
       },
+      // pipeline T417 (2026-11-30): shapeshift-form auras (EffectAura 36)
+      "shapeshiftFormsGenerated.ts": {
+        entries: (
+          readFileSync(dataDir + "shapeshiftFormsGenerated.ts", "utf-8")
+            .split("new Set(")[1]
+            ?.match(/"\d+"/g) ?? []
+        ).length,
+      },
       "purgeRemovalsGenerated.ts": {
         entries: (
           readFileSync(dataDir + "purgeRemovalsGenerated.ts", "utf-8").match(

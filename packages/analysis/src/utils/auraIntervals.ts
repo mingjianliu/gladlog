@@ -259,8 +259,10 @@ export {
   AURA_BREAK_TO_REMOVED_MS,
   AURA_REBROADCAST_GAP_MS,
   auraBreaksBeforeRemoved,
+  auraRebroadcastGapMs,
   dropAuraRebroadcasts,
   dropSupersededAuraBreaks,
+  FORM_AURA_REBROADCAST_GAP_MS,
   supersededAuraBreaks,
 } from "./auraRebroadcast";
 
@@ -1196,7 +1198,11 @@ export function joinReappliedIntervals(
       if (iv.anchorsS !== undefined)
         prev.anchorsS = [...(prev.anchorsS ?? []), ...iv.anchorsS];
       else delete prev.anchorsS;
-      if (iv.anchorsS !== undefined && iv.anchorCapsS !== undefined && prevPriced)
+      if (
+        iv.anchorsS !== undefined &&
+        iv.anchorCapsS !== undefined &&
+        prevPriced
+      )
         prev.anchorCapsS = [...(prev.anchorCapsS ?? []), ...iv.anchorCapsS];
       else delete prev.anchorCapsS;
       if (iv.doseLostS !== undefined) prev.doseLostS = iv.doseLostS;

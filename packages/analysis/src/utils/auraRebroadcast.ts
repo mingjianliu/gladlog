@@ -1,5 +1,6 @@
 import { LogEvent } from "@gladlog/parser-compat";
 
+import { SHAPESHIFT_FORM_AURA_IDS } from "../data/shapeshiftFormsGenerated";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 
 /**
@@ -7,7 +8,7 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
  * filters through before pairing APPLIED / REMOVED: a re-broadcast pair is
  * one aura (`dropAuraRebroadcasts`), and a BROKEN line its REMOVED follows is
  * not the aura's end (`supersededAuraBreaks`). A leaf module (imports only
- * parser-compat) so `buffDuration.ts` can read them without the
+ * parser-compat and one generated data set) so `buffDuration.ts` can read them without the
  * buffDuration ↔ auraIntervals import cycle; `auraIntervals.ts` re-exports
  * them for its existing importers.
  */
@@ -26,6 +27,32 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
  * (Consecration) — real ends and re-applications.
  */
 export const AURA_REBROADCAST_GAP_MS = 1;
+
+/**
+ * Pipeline T417: the re-broadcast gap of a shapeshift form's own aura
+ * (`SHAPESHIFT_FORM_AURA_IDS`, DB2 EffectAura 36). A form is re-sent while it
+ * runs — Ancient of Lore 473909 around the druid's own presses of the form's
+ * spells (Blossom Burst, Mass Blooming) — and the two lines can sit 2–3 ms
+ * apart (352b7bd2 r5 / r6: a false `[BUFF FADED] … ended after 11.1 of 12s`
+ * and a `(no press)` line). Measured on the raw 605 | 1215 logs, REMOVED →
+ * APPLIED of one aura 2–5 ms apart: 683 | 550 pairs, of which form auras are
+ * 4 | 0 (Ancient of Lore 3, Cat Form 1 — around an Incarnation: Avatar of
+ * Ashamane press, the form never dropped); every other one is the band
+ * above (poisons, proc stacks: real re-applications) and keeps
+ * `AURA_REBROADCAST_GAP_MS`.
+ */
+export const FORM_AURA_REBROADCAST_GAP_MS = 5;
+
+/** The REMOVED → APPLIED gap within which one aura's two lines are a
+ * re-broadcast: `FORM_AURA_REBROADCAST_GAP_MS` for a shapeshift form's own
+ * aura, `AURA_REBROADCAST_GAP_MS` for every other. */
+export function auraRebroadcastGapMs(
+  spellId: string | null | undefined,
+): number {
+  return spellId && SHAPESHIFT_FORM_AURA_IDS.has(spellId)
+    ? FORM_AURA_REBROADCAST_GAP_MS
+    : AURA_REBROADCAST_GAP_MS;
+}
 
 /**
  * An aura the game RE-BROADCASTS — `SPELL_AURA_REMOVED` and then
@@ -101,7 +128,7 @@ function rebroadcastPairs<
       // and then) is not its half, but stays pending for the APPLIED that
       // follows it — codex post-hoc review of FT-T08 step 1.
       const pending = (pendingRemoved.get(k) ?? []).filter(
-        (r) => a.timestamp - r.timestamp <= AURA_REBROADCAST_GAP_MS,
+        (r) => a.timestamp - r.timestamp <= auraRebroadcastGapMs(a.spellId),
       );
       const at = pending.findIndex(
         (r) =>

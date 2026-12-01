@@ -86,6 +86,7 @@
     "test/allyCopyWall.test.ts",
     "test/aoeCcFolding.sameName.test.ts",
     "test/archetypeLabelAlignment.test.ts",
+    "test/auraRebroadcastForms.test.ts",
     "test/auraTakesControl.test.ts",
     "test/backlashCc.test.ts",
     "test/backlashSilenceOnEnemy.test.ts",
