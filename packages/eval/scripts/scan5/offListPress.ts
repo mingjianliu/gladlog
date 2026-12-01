@@ -306,12 +306,14 @@ function backBeforeNext(
   // the two as one cooldown (Sacred Weapon 432472 is Holy Bulwark
   // 432459's, so `sharesChargePool` says no); a follow-up button with a
   // pool of its own (Voidblade → Pierce the Veil) is no mate
-  const pool = SHARED_CHARGE_CATEGORY[String(press.spellId)];
+  // keyed by the button, as the press is priced (`pressButtonId`; review
+  // 85-tk-L7-T375-bwc-1 minor: an alias id is on no charge pool of its own)
+  const pool = SHARED_CHARGE_CATEGORY[pressButtonId(String(press.spellId))];
   const mates = successesOf(unit).filter(
     (c) =>
       String(c.spellId) !== String(press.spellId) &&
       pool !== undefined &&
-      SHARED_CHARGE_CATEGORY[String(c.spellId)] === pool &&
+      SHARED_CHARGE_CATEGORY[pressButtonId(String(c.spellId))] === pool &&
       !isStasisReplayCast(
         unit,
         String(c.spellId),
@@ -332,7 +334,10 @@ function backBeforeNext(
         // no next press.
         tsOf(r) <= roundEndMs(ctx.legacy as never) &&
         !freeRows.has(r) &&
-        !timeSpiralFreePressMs(unit, String(r.spellId), [tsOf(r)]).length,
+        // asked under the button, as the ledger asks it
+        !timeSpiralFreePressMs(unit, canonicalSpellId(String(r.spellId)), [
+          tsOf(r),
+        ]).length,
     )
     .map(tsOf)
     .sort((x, y) => x - y)[0];

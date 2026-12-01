@@ -61,6 +61,16 @@ const rowMs = (d: DamageRow): number => d.logLine?.timestamp ?? d.timestamp;
  * the Sayaad); the slack only absorbs a rounding of the log's clock. */
 export const SPLIT_TRANSFER_SLACK_MS = 50;
 
+/** How far before a split row the absorb rows of its shielded part are
+ * looked for (`getTopDamageSourcesInWindow`): the absorb stream writes them
+ * just before the split, in its ms or a tick earlier (1c534191 r1
+ * 19:28:26.552 absorb, .553 split) — the hit pairing's log-clock slack.
+ * Claimed by the split's budget, nearest first: 222,386 of 222,779 splits
+ * with an absorbed part are covered exactly on 605 (0 ms: 206,640), 204,413
+ * of 205,183 on 1215 (189,228); 435 | 790 transfer absorb rows stay
+ * unclaimed (review 85-tk-L7-T375-bwc-1, raw scan bwc3abs.py). */
+export const SPLIT_ABSORB_LEAD_MS = SPLIT_TRANSFER_SLACK_MS;
+
 /** Who a split row's source is: the link holder whose damage was moved. */
 export type UnitById = (
   id: string,

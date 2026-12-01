@@ -91,6 +91,7 @@ import {
   attackerBlowFor,
   isAttackerDamageRow,
   playerKillingBlow,
+  SPLIT_ABSORB_LEAD_MS,
   type UnitById,
 } from "../utils/killingBlow";
 import { getHpPercentAtTime } from "../utils/killWindowTargetSelection";
@@ -2319,28 +2320,66 @@ export function getTopDamageSourcesInWindow(
       return null;
     return damageEventParts(blow, playerIdMap, enemyIdMap, summonOwners);
   };
-  /** a split's part a shield on this unit ate, keyed by its row's ms, the
-   * split's spell and the amount: the hit its split was paired with (null:
-   * no attacker credited). The absorb stream writes that part under the
-   * transfer's id (6940); it is the hit's, like the split's landed part
-   * (bundle C review 80-WSL-BWC-1 #3, 2c832cac r6 07:31:47.549: Lunar
-   * Bolt's 1,072 split + 2,961 absorbed read `Blessing of Sacrifice (3k; 3k
-   * of it absorbed)`) */
-  const splitAbsorbedHit = new Map<
-    string,
+  /** a split's part a shield on this unit ate is its hit's, like the split's
+   * landed part (bundle C review 80-WSL-BWC-1 #3, 2c832cac r6 07:31:47.549:
+   * Lunar Bolt's 1,072 split + 2,961 absorbed read `Blessing of Sacrifice
+   * (3k; 3k of it absorbed)`). The absorb stream writes that part under the
+   * transfer's id (6940), one row per shield, just before the split row —
+   * in its ms or a tick earlier (1c534191 r1 19:28:26.552 / .553; 2c832cac
+   * r6 line 88199: 370 + 230 + 1,251 for a 1,851 split). Each split takes
+   * the unclaimed rows of its spell logged before it, nearest first, up to
+   * its own `absorbed` (`SPLIT_ABSORB_LEAD_MS`); a row maps to the split's
+   * hit, or to null (no attacker credited) */
+  const splitAbsorbHit = new Map<
+    NonNullable<ICombatUnit["absorbsIn"]>[number],
     ReturnType<typeof damageEventParts> | null
   >();
-  const splitAbsorbedKey = (ms: number, spellId: string, amount: number) =>
-    `${ms}|${spellId}|${amount}`;
+  /** the spells this unit's splits move: an absorb under one of them is a
+   * split's part, never an attack of that name */
+  const splitSpellIds = new Set<string>();
+  const transferAbsorbs = new Map<
+    string,
+    NonNullable<ICombatUnit["absorbsIn"]>
+  >();
+  for (const row of unit.damageIn)
+    if (!isAttackerDamageRow(row) && row.spellId)
+      splitSpellIds.add(row.spellId);
+  for (const a of unit.absorbsIn ?? []) {
+    if (!a.attackSpellId || !splitSpellIds.has(a.attackSpellId)) continue;
+    const list = transferAbsorbs.get(a.attackSpellId) ?? [];
+    list.push(a);
+    transferAbsorbs.set(a.attackSpellId, list);
+  }
+  for (const list of transferAbsorbs.values())
+    list.sort((x, y) => x.timestamp - y.timestamp);
   const noteSplitAbsorbed = (
     row: ICombatUnit["damageIn"][number],
     hit: ReturnType<typeof damageEventParts> | null,
   ) => {
-    if ((row.absorbed ?? 0) > 0)
-      splitAbsorbedHit.set(
-        splitAbsorbedKey(row.logLine.timestamp, row.spellId, row.absorbed!),
-        hit,
-      );
+    let budget = row.absorbed ?? 0;
+    const list = budget > 0 ? transferAbsorbs.get(row.spellId) : undefined;
+    if (!list) return;
+    const at = row.logLine.timestamp;
+    const line = row.logLine.lineIndex;
+    // the last row at or before the split's ms
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid]!.timestamp <= at) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let k = lo - 1; k >= 0 && budget > 0; k--) {
+      const a = list[k]!;
+      if (at - a.timestamp > SPLIT_ABSORB_LEAD_MS) break;
+      if (splitAbsorbHit.has(a)) continue;
+      const aLine = a.logLine?.lineIndex;
+      if (aLine !== undefined && line !== undefined && aLine > line) continue;
+      const amt = Math.abs(a.absorbedAmount);
+      if (amt <= 0 || amt > budget) continue;
+      splitAbsorbHit.set(a, hit);
+      budget -= amt;
+    }
   };
   for (const row of unit.damageIn) {
     if (row.logLine.timestamp > endMs) continue;
@@ -2349,8 +2388,11 @@ export function getTopDamageSourcesInWindow(
     // not the window's (bundle C review 80-WSL-BWC-1 #4: a window opening
     // after a fully absorbed Sunfire split gave the next split to Sunfire)
     if (row.logLine.timestamp < startMs) {
-      if (!isAttackerDamageRow(row))
+      if (!isAttackerDamageRow(row)) {
         attackerBlowFor(row, unitById, splitPaired);
+        // …and claims its absorbed rows, which lie before the window too
+        noteSplitAbsorbed(row, null);
+      }
       continue;
     }
     const dmg = Math.abs(row.effectiveAmount);
@@ -2462,6 +2504,24 @@ export function getTopDamageSourcesInWindow(
   );
   for (const a of unit.absorbsIn ?? []) {
     if (a.timestamp < startMs || a.timestamp > endMs) continue;
+    // a split's part a shield here ate is the split's hit's, or no one's —
+    // asked before the attacker tests, which read the transfer's own id
+    // (80-WSL-BWC-1 review round 1: `Blessing of Sacrifice (own)` on the
+    // holder's own damage moved back)
+    if (splitAbsorbHit.has(a)) {
+      const splitHit = splitAbsorbHit.get(a);
+      const amt = Math.abs(a.absorbedAmount);
+      if (splitHit && amt > 0) {
+        add(splitHit.ability, splitHit.school, amt);
+        absorbedIn.set(
+          splitHit.ability,
+          (absorbedIn.get(splitHit.ability) ?? 0) + amt,
+        );
+      }
+      continue;
+    }
+    // …and one no split claimed is no attack of the transfer's name
+    if (a.attackSpellId && splitSpellIds.has(a.attackSpellId)) continue;
     if (!a.attackerId) continue;
     const aFlags = attributedSrcFlags(unit, {
       spellId: a.attackSpellId,
@@ -2509,23 +2569,6 @@ export function getTopDamageSourcesInWindow(
     if (amt <= 0) continue;
     // delayed, not absorbed — it is the "deferred …" row when it lands
     if (isDeferralAbsorb(a)) continue;
-    // a split's part a shield here ate is the split's hit's, or no one's
-    const splitKey = splitAbsorbedKey(
-      a.logLine?.timestamp ?? a.timestamp,
-      a.attackSpellId ?? "",
-      amt,
-    );
-    if (splitAbsorbedHit.has(splitKey)) {
-      const splitHit = splitAbsorbedHit.get(splitKey);
-      if (splitHit) {
-        add(splitHit.ability, splitHit.school, amt);
-        absorbedIn.set(
-          splitHit.ability,
-          (absorbedIn.get(splitHit.ability) ?? 0) + amt,
-        );
-      }
-      continue;
-    }
     const noSpell = hitSpellKey(a.attackSpellId) === "";
     const swing = noSpell && recordsAttackSpell;
     const unknownAttack = noSpell && !recordsAttackSpell;

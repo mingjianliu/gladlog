@@ -686,6 +686,24 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
     expect(top(5_024, hits, splits, [transferAbsorb(5_049, 2_961)])).toEqual([
       "5 — Lunar Bolt (4k; 3k of it absorbed)",
     ]);
+    // review 85-tk-L7-T375-bwc-1 #1: one row per shield (2c832cac r6 line
+    // 88199: 370 + 230 + 1,251), a tick before the split (1c534191 r1 .552 /
+    // .553), one naming the unit itself as the attacker — all the split's
+    const own = { ...transferAbsorb(5_049, 961), attackerId: "Player-P" };
+    expect(
+      top(0, hits, splits, [
+        transferAbsorb(5_048, 1_000),
+        transferAbsorb(5_048, 1_000),
+        own,
+      ]),
+    ).toEqual(["5 — Lunar Bolt (4k; 3k of it absorbed)"]);
+    // a row under the transfer's id no split claims is no attack of its name
+    expect(
+      top(0, hits, splits, [
+        transferAbsorb(5_049, 2_961),
+        transferAbsorb(7_000, 50_000),
+      ]),
+    ).toEqual(["5 — Lunar Bolt (4k; 3k of it absorbed)"]);
   });
 
   // codex 85-tk-L7-T375-1 #10: a split with no attacker hit found is moved
