@@ -111,9 +111,13 @@ const NAME_WORD = /\p{Script=Latin}[\p{Script=Latin}\d'’-]*/gu;
  * the run around it keeps its length and its Latin ends (`by <name>` is a
  * 3+-letter run, `<name>; Oris` an English list), and the run is reported
  * with the name put back (codex T419-1 #2). */
-const NAME_MASK = (i: number) => `Qxname${i}q`;
-const NAME_MASK_WORD = /^Qxname\d+q$/;
-const NAME_MASK_ANY = /Qxname(\d+)q/g;
+/** The mask's stem: `Qxname`, lengthened until the text does not hold it,
+ * so a mask is never text the label itself wrote (codex T419-2 #2). */
+function maskStem(text: string): string {
+  let stem = "Qxname";
+  while (text.includes(stem)) stem += "q";
+  return stem;
+}
 /** A compound name in the index: the name, and where its first Latin word
  * sits in it (`强化Vela`: 2 — a Han-first name, codex T419-1 #4). */
 interface ICompoundName {
@@ -145,20 +149,25 @@ function compoundIndex(
   compoundIndexes.set(names, idx);
   return idx;
 }
-/** A Latin letter or digit: what may not follow a name, so `Vela, Echo`
- * does not match inside `Vela, Echoes` (codex T419-1 #3). */
+/** A Latin letter or digit: what may not follow a name ending in one, so
+ * `Vela, Echo` does not match inside `Vela, Echoes` (codex T419-1 #3); a
+ * name ending in Chinese ends its word itself (`Vela饰品CD`, T419-2 #1). */
 const WORD_CHAR = /[\p{Script=Latin}\d]/u;
 /** `text` with every compound name it holds masked, left to right, the
  * longest complete name at each word (never part of a longer one, never a
- * name cut off mid-word); `masked[i]` is the name under `NAME_MASK(i)`.
+ * name cut off mid-word); `masks[i]` is the word that stands for
+ * `masked[i]`, and `placed[i]` that word with the spaces put around it.
  * Each word is tried only against its own names, at its own position. */
 function maskCompoundNames(
   text: string,
   names: ReadonlySet<string>,
-): { text: string; masked: string[] } {
+): { text: string; masked: string[]; masks: string[]; placed: string[] } {
   const masked: string[] = [];
+  const masks: string[] = [];
   const idx = compoundIndex(names);
-  if (!idx.size) return { text, masked };
+  if (!idx.size) return { text, masked, masks, placed: [] };
+  const placed: string[] = [];
+  let stem = "";
   let out = "";
   let last = 0;
   for (const w of text.matchAll(NAME_WORD)) {
@@ -169,16 +178,31 @@ function maskCompoundNames(
       if (
         start < last ||
         !text.startsWith(c.name, start) ||
-        WORD_CHAR.test(text[end] ?? "")
+        (WORD_CHAR.test(c.name.at(-1) ?? "") && WORD_CHAR.test(text[end] ?? ""))
       )
         continue;
-      out += text.slice(last, start) + NAME_MASK(masked.length);
+      stem ||= maskStem(text);
+      const mask = `${stem}${masked.length}q`;
+      // a name's Chinese end keeps the Latin beside it a word of its own
+      // (`Vela饰品CD`: `<mask> CD`, codex T419-2 #1)
+      const pre =
+        !WORD_CHAR.test(c.name[0] ?? "") &&
+        WORD_CHAR.test(text[start - 1] ?? "")
+          ? " "
+          : "";
+      const post =
+        !WORD_CHAR.test(c.name.at(-1) ?? "") && WORD_CHAR.test(text[end] ?? "")
+          ? " "
+          : "";
+      out += text.slice(last, start) + pre + mask + post;
+      masks.push(mask);
+      placed.push(pre + mask + post);
       masked.push(c.name);
       last = end;
       break;
     }
   }
-  return { text: out + text.slice(last), masked };
+  return { text: out + text.slice(last), masked, masks, placed };
 }
 
 /** The offending Latin runs of `text` (empty when it holds no Chinese). */
@@ -187,15 +211,17 @@ export function zhLatinRuns(
   names: ReadonlySet<string>,
 ): string[] {
   if (!CJK.test(rawText)) return [];
-  const { text, masked } = maskCompoundNames(rawText, names);
+  const { text, masked, masks, placed } = maskCompoundNames(rawText, names);
+  const maskSet = new Set(masks);
   const unmask = (r: string) =>
-    r.replace(NAME_MASK_ANY, (_, i: string) => masked[Number(i)] ?? _);
+    masks.reduce(
+      (acc, m, i) =>
+        acc.split(placed[i]!).join(masked[i]!).split(m).join(masked[i]!),
+      r,
+    );
   const terms = ZH_REPORT_LATIN_TERMS;
   const okAs = (p: string) =>
-    names.has(p) ||
-    terms.has(p) ||
-    NUMBER_WITH_UNIT.test(p) ||
-    NAME_MASK_WORD.test(p);
+    names.has(p) || terms.has(p) || NUMBER_WITH_UNIT.test(p) || maskSet.has(p);
   // a name followed by its numbers (`Psychic Scream 6.0s`)
   const ok = (p: string) => okAs(p) || okAs(p.replace(TRAILING_NUMBERS, ""));
   const out: string[] = [];

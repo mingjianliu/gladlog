@@ -643,6 +643,25 @@ describe("T419 review (codex T419-1): masking keeps what the checks need", () =>
     expect(zhLatinRuns("驱散了强化Vela", n)).toEqual([]);
   });
 
+  it("T419-2 #1 a name ending in Chinese ends its own word", () => {
+    expect(zhLatinRuns("Vela饰品CD 可用", set("Vela饰品"))).toEqual([]);
+    // a Latin word after it is still read, reported with the name
+    expect(zhLatinRuns("Vela饰品CDx 可用", set("Vela饰品"))).toEqual([
+      "Vela饰品CDx",
+    ]);
+    expect(zhLatinRuns("CDx强化Vela 可用", set("强化Vela"))).toEqual([
+      "CDx强化Vela",
+    ]);
+    expect(zhLatinRuns("CD强化Vela 可用", set("强化Vela"))).toEqual([]);
+  });
+
+  it("T419-2 #2 only a mask the pass made is a name, not the text spelled like one", () => {
+    expect(zhLatinRuns("剩余 Qxname0q", set())).toEqual(["Qxname0q"]);
+    expect(zhLatinRuns("剩余 Qxname0q Vela, Echo", set("Vela, Echo"))).toEqual([
+      "Qxname0q Vela, Echo",
+    ]);
+  });
+
   it("#5 a repeated first word is tried once per position, not against the whole text", () => {
     const text = `可用 ${"Aster ".repeat(256)}Aster, Echo`;
     expect(zhLatinRuns(text, set("Aster, Echo", "Aster"))).toEqual([]);
