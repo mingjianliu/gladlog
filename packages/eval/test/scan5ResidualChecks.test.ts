@@ -3098,6 +3098,54 @@ describe("resCdBeforeNextPress: rows that are no next press (GH #177 checks)", (
     // the same press with no Time Spiral aura spent is a press
     expect(swg(false)).toHaveLength(1);
   });
+  it("Time Spiral reads the button, not the id: Fel Rush 195072 / 344865 (codex 85-tk-L1-T405-1)", () => {
+    // `[RES]` at 0:23 with Fel Rush back at 0:33; one Time Spiral aura
+    // 375229 removed — the ledger pairs it with one row of the button
+    const felRush = (rows: [number, string][], removedAt: number) =>
+      of(
+        scan(
+          runFact8,
+          [
+            unit("DH", "1", 0, {
+              spellCastEvents: rows.map(([t, id]) =>
+                cast(t, "DH", id, "Fel Rush"),
+              ),
+              auraEvents: [
+                rowOf(LogEvent.SPELL_AURA_REMOVED, removedAt, {
+                  srcUnitId: "Evoker",
+                  destUnitId: "DH",
+                  spellId: "375229",
+                  spellName: "Time Spiral",
+                }),
+              ],
+            }),
+          ],
+          ["0:23  [STATE] x", "      [RES] rdy:—  cd:Fel Rush(10s)"],
+        ),
+        "resCdBeforeNextPress",
+      );
+    // a free press under one id, its echo under the other: no next press
+    expect(
+      felRush(
+        [
+          [30_000, "195072"],
+          [30_250, "344865"],
+        ],
+        30_005,
+      ),
+    ).toEqual([]);
+    // two rows before one removal: only the later is the free press, the
+    // earlier is paid and early
+    expect(
+      felRush(
+        [
+          [30_000, "195072"],
+          [30_025, "344865"],
+        ],
+        30_030,
+      ),
+    ).toHaveLength(1);
+  });
 });
 
 describe("immuneCauseCannotStopDamage: the enemy's Cyclone on a teammate (GH #167)", () => {

@@ -133,11 +133,13 @@ function resCd(ctx: IRoundCtx): void {
       // ledger applies): 8f110f66 r1, `[RES]` 5:38 `Spiritwalker's
       // Grace(68s)` after the 5:04 press, the 5:50 press consumed Time
       // Spiral 2.7 s after it went up (pipeline T405, GH #177.1)
+      // The ledger reads the button, not the id: every cast row of the
+      // cooldown (`isPressOfCooldown` — Fel Rush 195072 / 344865 are one
+      // button) goes in one list, so one aura REMOVED pairs with one row and
+      // an echo under the other id is still an echo (codex 85-tk-L1-T405-1)
+      const castMs = named.map(tsOf).sort((a, b) => a - b);
       const free = new Set<number>();
       for (const id of new Set(named.map((c) => String(c.spellId)))) {
-        const castMs = named
-          .filter((c) => String(c.spellId) === id)
-          .map(tsOf);
         for (const ms of timeSpiralFreePressMs(u, id, castMs)) free.add(ms);
         for (const ms of timeSpiralEchoMs(u, id, castMs)) free.add(ms);
       }
