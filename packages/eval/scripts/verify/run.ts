@@ -15,8 +15,8 @@
  * run checked out: a dead worker, a truncated state file, a missing context or a
  * scan that failed its own report leaves no report, and the previous run's are
  * gone before this one starts, so nothing partial or stale can be mistaken for
- * a clean run. `--chunks N` cuts the walk into N runs instead of one per
- * worker, `--workers` of them at a time (the wide corpus: a chunk that dies of
+ * a clean run. `--chunks N` cuts the walk into N runs (default four per
+ * worker), `--workers` of them at a time (the wide corpus: a chunk that dies of
  * SIGILL is walked again alone, and no process holds a third of the corpus).
  * A walk that finished keeps its accumulators when the join after it throws,
  * and `--join-from <that directory>` joins them without walking again (same
@@ -124,8 +124,14 @@ const COVERAGE = process.argv.includes("--coverage");
 /** Three, not six: the desktop stays usable and a run costs minutes more.
  * Reports do not depend on the count. */
 const WORKERS = Number(argOf("--workers") ?? 3);
-/** contiguous runs the walk is cut into; one per worker unless told */
-const CHUNKS = Number(argOf("--chunks") ?? WORKERS);
+/** contiguous runs the walk is cut into, `CHUNKS_PER_WORKER` per worker unless
+ * told. One run per worker left the CPU idle at the end of every walk: the
+ * static cost model in `splitContexts` misses, so one worker ran on alone
+ * (2026-12-01, wsl2 --workers 8: one node at 100 %, 93 % idle). Smaller runs
+ * pulled by the lanes as they free up keep every worker busy until the tail is
+ * one small run. Reports do not depend on the count (the join is in run order). */
+const CHUNKS_PER_WORKER = 4;
+const CHUNKS = Number(argOf("--chunks") ?? WORKERS * CHUNKS_PER_WORKER);
 /** the directory a finished walk kept: join it, walk nothing */
 const JOIN_FROM = argOf("--join-from");
 /** a chunk whose node died of SIGILL is walked this many times at most */
@@ -549,6 +555,10 @@ async function main(): Promise<void> {
     try {
       let next = 0;
       let dead = false;
+      const walkStart = Date.now();
+      /** when each lane ran out of chunks, s after the walk began: the gap
+       * between the first and the last is the tail the walk waited on */
+      const laneEnds: number[] = [];
       /** one of `WORKERS` lanes: the next chunk not yet taken, until none is
        * left or a chunk died */
       const lane = async (): Promise<void> => {
@@ -556,7 +566,11 @@ async function main(): Promise<void> {
           const k = next++;
           for (let attempt = 1; ; attempt++)
             try {
+              const c0 = Date.now();
               await runWorker(k, CHUNKS, paths[k]!, children);
+              console.error(
+                `verify: chunk ${k + 1}/${CHUNKS} done in ${((Date.now() - c0) / 1000).toFixed(0)} s`,
+              );
               break;
             } catch (e) {
               // node on the WSL host dies of SIGILL at a fixed V8 address now
@@ -574,10 +588,14 @@ async function main(): Promise<void> {
               console.error(`chunk ${k}/${CHUNKS}: SIGILL, walking it again`);
             }
         }
+        laneEnds.push(Math.round((Date.now() - walkStart) / 1000));
       };
       if (!JOIN_FROM) {
         await Promise.all(
           Array.from({ length: Math.min(WORKERS, CHUNKS) }, lane),
+        );
+        console.error(
+          `verify: ${CHUNKS} chunks on ${Math.min(WORKERS, CHUNKS)} workers; workers finished at ${laneEnds.join(", ")} s (tail ${laneEnds.at(-1)! - laneEnds[0]!} s)`,
         );
         // a worker that exited 0 as the stop began fails no lane
         if (stopping) throw new Error("verify: the walk was stopped");
