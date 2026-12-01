@@ -37,7 +37,6 @@ import {
 } from "@gladlog/analysis/src/data/pressEffectChains";
 import {
   auraInstanceEndMs,
-  extractOffListPresses,
   pressChainFollowUps,
 } from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -52,6 +51,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { roundOffListPresses } from "./perRound";
 
 export const CHECKS = ["pressChainLasts"] as const;
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
@@ -203,11 +203,8 @@ export function run(ctx: IRoundCtx): void {
   // T204: the end of play, a 3v3's first friendly death, left the lines
   // printed after that death unchecked)
   const roundEnd = roundEndMs(ctx.legacy as any);
-  const presses = extractOffListPresses(
-    ctx.players as any,
-    ctx.legacy as any,
-    roundEnd,
-  );
+  // shared with t143 when it reads to the same end (pipeline T404)
+  const presses = roundOffListPresses(ctx, roundEnd);
   const byId: Record<string, any> = {};
   for (const u of ctx.units as any[]) byId[u.id] = u;
   for (const p of presses) {

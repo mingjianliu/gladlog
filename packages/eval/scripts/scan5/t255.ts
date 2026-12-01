@@ -58,6 +58,7 @@ import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { fmtS, type IRoundCtx, secOf, successesOf, tsOf } from "./ctx";
+import { perRound } from "./perRound";
 
 export const CHECKS = [
   "pressOwnEffectNoPress",
@@ -183,17 +184,24 @@ export function run(ctx: IRoundCtx): void {
       const msOf = (sec: number) => ctx.start + Math.round(sec * 1000);
       try {
         if (line.includes("[ENEMY TRINKET]")) {
-          const opponents = (ctx.players as any[]).filter(
-            (o) => o.reaction !== unit.reaction,
-          );
-          const oppIds = new Set(opponents.map((o) => o.id));
-          const summary = analyzePlayerCCAndTrinket(
-            unit,
-            opponents,
-            ctx.legacy as any,
-            (ctx.units as any[]).filter(
-              (u) => u.ownerId && oppIds.has(u.ownerId),
-            ),
+          // once per unit and round, not per tagged line (pipeline T404)
+          const summary = perRound(
+            ctx.legacy,
+            `t255|ccTrinket|${unit.id}`,
+            () => {
+              const opponents = (ctx.players as any[]).filter(
+                (o) => o.reaction !== unit.reaction,
+              );
+              const oppIds = new Set(opponents.map((o) => o.id));
+              return analyzePlayerCCAndTrinket(
+                unit,
+                opponents,
+                ctx.legacy as any,
+                (ctx.units as any[]).filter(
+                  (u) => u.ownerId && oppIds.has(u.ownerId),
+                ),
+              );
+            },
           );
           // the press the line names: the trinket's, or the break
           // ability's (codex 85-tk-L4-T255-1d #3, 1dda8246 r4: a Medallion
@@ -214,20 +222,23 @@ export function run(ctx: IRoundCtx): void {
             endTime: legacy.endTime,
             units: legacy.units ?? {},
           } as any;
-          const events = enemyDefensiveEvents(
-            unit,
-            team,
-            span,
-            roundEndMs(legacy),
+          // once per unit and round, not per tagged line (pipeline T404)
+          const events = perRound(legacy, `t255|enemyDef|${unit.id}`, () =>
+            enemyDefensiveEvents(unit, team, span, roundEndMs(legacy)),
           );
           for (const d of events)
             if (inSecond(d.atSeconds) && line.includes(`: ${d.spellName}`))
               resolved.push([d.atSeconds, msOf(d.pressSeconds ?? d.atSeconds)]);
-          for (const p of immunityPressesWithoutAura(
-            unit,
-            events,
-            span,
-            roundEndMs(legacy),
+          for (const p of perRound(
+            legacy,
+            `t255|immunityNoAura|${unit.id}`,
+            () =>
+              immunityPressesWithoutAura(
+                unit,
+                events,
+                span,
+                roundEndMs(legacy),
+              ),
           ))
             if (inSecond(p.atSeconds) && line.includes(`: ${p.spellName}`))
               resolved.push([p.atSeconds, msOf(p.atSeconds)]);

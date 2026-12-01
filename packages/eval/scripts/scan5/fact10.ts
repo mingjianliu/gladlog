@@ -171,7 +171,6 @@ import {
   isDamageTakenRow,
   isDeferralWall,
 } from "@gladlog/analysis/src/utils/incomingPressure";
-import { extractKillAttempts } from "@gladlog/analysis/src/utils/killAttempts";
 import { withoutDeferralTag } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import { pvpTrinketUses } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
@@ -193,6 +192,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { roundKillAttempts } from "./perRound";
 import { resRows } from "./singles2";
 
 export const CHECKS = [
@@ -1425,13 +1425,9 @@ function killAttemptTrinketOutMissed(ctx: IRoundCtx): void {
   // landing 0.77 s after the anchoring stun came off, in the bracket's last
   // rendered second, read as one of the attempt's (GH #191). Bounds only —
   // which controls the press removed is still read from the log here.
-  let attempts: ReturnType<typeof extractKillAttempts> | undefined;
+  // the round's attempts, shared with killAttemptFacts (pipeline T404)
   const attemptOf = (targetName: string, a: number, b: number) => {
-    attempts ??= extractKillAttempts(
-      ctx.players.filter((u) => u.reaction === ctx.owner.reaction),
-      ctx.players.filter((u) => u.reaction !== ctx.owner.reaction),
-      ctx.legacy,
-    );
+    const attempts = roundKillAttempts(ctx, ctx.owner.reaction);
     return attempts.find(
       (x) =>
         x.targetName === targetName &&

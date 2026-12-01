@@ -63,6 +63,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { roundKillAttempts } from "./perRound";
 
 export const CHECKS = [
   "killAnchorSkippedOpener",
@@ -204,21 +205,10 @@ function causeOutranksInRows(
   });
 }
 
-let attemptsMemo:
-  { ctx: IRoundCtx; list: ReturnType<typeof extractKillAttempts> } | undefined;
 /** the round's kill attempts as the product extracts them (our side on the
- * enemies, fact10's reading), once per round context */
+ * enemies, fact10's reading), once per round (`roundKillAttempts`) */
 function attemptsOf(ctx: IRoundCtx): ReturnType<typeof extractKillAttempts> {
-  if (attemptsMemo?.ctx !== ctx)
-    attemptsMemo = {
-      ctx,
-      list: extractKillAttempts(
-        ctx.players.filter((u) => u.reaction === ctx.owner.reaction),
-        ctx.players.filter((u) => u.reaction !== ctx.owner.reaction),
-        ctx.legacy,
-      ),
-    };
-  return attemptsMemo.list;
+  return roundKillAttempts(ctx, ctx.owner.reaction);
 }
 
 function run1(ctx: IRoundCtx, line: string): void {
@@ -469,8 +459,7 @@ function run1(ctx: IRoundCtx, line: string): void {
       src === d.casterId ||
       (!!src && units.some((u) => u.id === src && u.ownerId === d.casterId));
     const lifetimeS =
-      buffFullDurationForCaster(id, target, ctx.start) ??
-      SAVE_CAST_AURA_PAIR_S;
+      buffFullDurationForCaster(id, target, ctx.start) ?? SAVE_CAST_AURA_PAIR_S;
     const met = areaSaveSpansOnS(d, ivs, fromCaster, lifetimeS).some((sp) => {
       const at = ctx.start + sp.from * 1000;
       const r = toRenderSecond(sp.from);
@@ -480,7 +469,11 @@ function run1(ctx: IRoundCtx, line: string): void {
       );
     });
     if (!met) continue;
-    const c = { spellId: id, spellName: d.spellName, at: ctx.start + d.atSeconds * 1000 };
+    const c = {
+      spellId: id,
+      spellName: d.spellName,
+      at: ctx.start + d.atSeconds * 1000,
+    };
     ctx.bump("killOwnAreaSaveUncredited");
     const saveName = getEnglishSpellName(id, c.spellName ?? "");
     // the clause is the first cause of `primary`'s order, not a list (B16b:
