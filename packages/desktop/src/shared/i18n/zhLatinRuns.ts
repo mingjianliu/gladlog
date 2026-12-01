@@ -153,20 +153,28 @@ function compoundIndex(
  * `Vela, Echo` does not match inside `Vela, Echoes` (codex T419-1 #3); a
  * name ending in Chinese ends its word itself (`Vela饰品CD`, T419-2 #1). */
 const WORD_CHAR = /[\p{Script=Latin}\d]/u;
+interface IMaskedText {
+  text: string;
+  masked: string[];
+  masks: string[];
+  padded: Array<[boolean, boolean]>;
+  /** The masks' stem ("" when nothing was masked). */
+  stem: string;
+}
 /** `text` with every compound name it holds masked, left to right, the
  * longest complete name at each word (never part of a longer one, never a
  * name cut off mid-word); `masks[i]` is the word that stands for
- * `masked[i]`, and `placed[i]` that word with the spaces put around it.
+ * `masked[i]`, and `padded[i]` the spaces put before / after it.
  * Each word is tried only against its own names, at its own position. */
 function maskCompoundNames(
   text: string,
   names: ReadonlySet<string>,
-): { text: string; masked: string[]; masks: string[]; placed: string[] } {
+): IMaskedText {
   const masked: string[] = [];
   const masks: string[] = [];
   const idx = compoundIndex(names);
-  if (!idx.size) return { text, masked, masks, placed: [] };
-  const placed: string[] = [];
+  if (!idx.size) return { text, masked, masks, padded: [], stem: "" };
+  const padded: Array<[boolean, boolean]> = [];
   let stem = "";
   let out = "";
   let last = 0;
@@ -196,13 +204,13 @@ function maskCompoundNames(
           : "";
       out += text.slice(last, start) + pre + mask + post;
       masks.push(mask);
-      placed.push(pre + mask + post);
+      padded.push([pre !== "", post !== ""]);
       masked.push(c.name);
       last = end;
       break;
     }
   }
-  return { text: out + text.slice(last), masked, masks, placed };
+  return { text: out + text.slice(last), masked, masks, padded, stem };
 }
 
 /** The offending Latin runs of `text` (empty when it holds no Chinese). */
@@ -211,14 +219,24 @@ export function zhLatinRuns(
   names: ReadonlySet<string>,
 ): string[] {
   if (!CJK.test(rawText)) return [];
-  const { text, masked, masks, placed } = maskCompoundNames(rawText, names);
+  const { text, masked, masks, padded, stem } = maskCompoundNames(
+    rawText,
+    names,
+  );
   const maskSet = new Set(masks);
+  // one pass per reported run, each mask put back with only the spaces the
+  // text itself had beside it (codex T419-3 #1 / #2)
+  const maskAt = stem ? new RegExp(`( ?)${stem}(\\d+)q( ?)`, "g") : null;
   const unmask = (r: string) =>
-    masks.reduce(
-      (acc, m, i) =>
-        acc.split(placed[i]!).join(masked[i]!).split(m).join(masked[i]!),
-      r,
-    );
+    maskAt
+      ? r.replace(maskAt, (whole, lead: string, i: string, trail: string) => {
+          const n = Number(i);
+          const name = masked[n];
+          if (name === undefined) return whole;
+          const [pre, post] = padded[n]!;
+          return (pre ? "" : lead) + name + (post ? "" : trail);
+        })
+      : r;
   const terms = ZH_REPORT_LATIN_TERMS;
   const okAs = (p: string) =>
     names.has(p) || terms.has(p) || NUMBER_WITH_UNIT.test(p) || maskSet.has(p);

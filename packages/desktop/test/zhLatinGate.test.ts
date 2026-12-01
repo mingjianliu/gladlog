@@ -655,6 +655,21 @@ describe("T419 review (codex T419-1): masking keeps what the checks need", () =>
     expect(zhLatinRuns("CD强化Vela 可用", set("强化Vela"))).toEqual([]);
   });
 
+  it("T419-3 a reported run carries the text's own spaces, not the mask's", () => {
+    const n = set("强化Vela饰品");
+    expect(zhLatinRuns("2强化Vela饰品CDx 可用", n)).toEqual([
+      "强化Vela饰品CDx",
+    ]);
+    expect(zhLatinRuns("2强化Vela饰品 CDx 可用", n)).toEqual([
+      "强化Vela饰品 CDx",
+    ]);
+    // many masks in one label: each run restored in one pass
+    const many = `可用 ${"Vela, Echo late、".repeat(256)}`;
+    const runs = zhLatinRuns(many, set("Vela, Echo"));
+    expect(runs).toHaveLength(256);
+    expect(new Set(runs)).toEqual(new Set(["Vela, Echo late"]));
+  });
+
   it("T419-2 #2 only a mask the pass made is a name, not the text spelled like one", () => {
     expect(zhLatinRuns("剩余 Qxname0q", set())).toEqual(["Qxname0q"]);
     expect(zhLatinRuns("剩余 Qxname0q Vela, Echo", set("Vela, Echo"))).toEqual([
