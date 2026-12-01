@@ -9505,7 +9505,8 @@ identical (keyed by prompt, time, buff and target: none added, 10 | 167 removed,
 in 4 | 14 matches where that mage was the purger left; 33 | 45 changed in place
 to not actionable); [ENEMY CD] 30 | 56 and [ENEMY BUFF] 24 | 43 changed lines,
 of which the `unpurged for Ns; N purgeable buffs` tail is gone from 20 | 36 and
-22 | 34 (the rest keep it and add the purgers' range / line-of-sight clause);
+22 | 34 (the rest keep it and add or revise the purgers' range /
+line-of-sight clause);
 unpurgedOutlastsBuffLine checked 568 -> 536 on the 1215. [KILL WINDOW] 33 | 43
 and [VULNERABLE] 9 | 0 changed lines are not split between T378 (Windwalker's
 12.0 4pc and Soul Immolation's reset; its own check 33 | 0 and 9 | 0, e.g.
