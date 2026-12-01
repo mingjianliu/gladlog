@@ -1210,17 +1210,24 @@ export function reflectPressKeys(
    * (codex 85-tk-L4-T406-1 #1: two Demonbolts 1.1 s apart). Any target: a
    * cast's bolt can be reflected by another unit than the one it was cast
    * at (bdd3f01c r3 1:05: Living Flame cast at one enemy, its 361500 bolt
-   * reflected by another) */
+   * reflected by another). Nor is a chain with a REFLECT row logged
+   * before its own press's cast row while an earlier cast of the spell is
+   * in reach: that row is the earlier cast's (codex 85-tk-L4-T406-1d: a
+   * reflect at 5.96 s from a 5.0 s cast, the 6.0 s cast within
+   * `PRESS_EFFECT_LEAD_MS` read as the chain's press) */
   const pressesTwice = (i: number): boolean => {
     const r = own[i]!;
     const chain = chains[i]!;
+    const at = r.logLine.timestamp;
+    const first = Math.min(...chain.rows);
     const last = Math.max(...chain.rows);
     return casts.some(
       (c) =>
         c !== r &&
-        c.logLine.timestamp > r.logLine.timestamp &&
-        c.logLine.timestamp <= last + PRESS_EFFECT_LEAD_MS &&
-        ofChain(c, chain),
+        ofChain(c, chain) &&
+        (c.logLine.timestamp > at
+          ? c.logLine.timestamp <= last + PRESS_EFFECT_LEAD_MS
+          : first < at && c.logLine.timestamp >= first - REFLECT_CHAIN_GAP_MS),
     );
   };
   /** a cast-row-less proc's rows that reach past the host's next cast of

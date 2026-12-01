@@ -852,6 +852,27 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     expect(out).toHaveLength(0);
   });
 
+  it("反射行早于选中的施法行、前面还有一次施法:两次按键,不合成(codex 1d)", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-W"),
+        cast("361469", 6, "Player-X"),
+        cast("1265980", 6, "Player-X"),
+      ],
+      missesOut: [
+        reflect("361469", 5.96),
+        reflect("361469", 6.1),
+        reflect("1265980", 6.5),
+      ],
+      damageIn: [
+        hitBack("361469", 5.98, 9_000),
+        hitBack("361469", 6.2, 9_000),
+        hitBack("1265980", 6.6, 10_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
   it("单独就过线的那个照旧自己一行,伴随的不并进去", () => {
     const out = run({
       history: true,
