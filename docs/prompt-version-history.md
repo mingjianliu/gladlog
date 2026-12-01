@@ -9446,3 +9446,64 @@ target already carrying the caster's copy, plus Endless Gleam) and T265
 (Harpoon's cooldown) have no scan kind of their own here; their numbers are on
 their own bases in the attempts. Eval-only or desktop, so this check (one scan
 version on both sides) cannot show them: T310, T302, T326, T306, T313.
+
+v690 (pipeline Mac bundle M8: T352 T363 T369 T364 T227 T360 T361 T365 T366 T367
+T368 T370 T371 T392 T391 T378 T399 T377 T382 T383 T385 T390 T419, on dev
+499d336ef).
+Assembly reviews 80-PIPE-267-M8 (11 findings) and -2 (2): fixes T370's silence
+caster DR level (#3), scan5/t91's missing-removal and recast-vs-re-send rule (#4,
+-2 #1), T368's unseen-press countdown printed as its later bound `(≤Ns left)`
+(#6, user-chosen form; 0 | 0 printed lines in the corpora), a guardian's logged
+death caps its Guidance fade window (#7), the zh report gate fails a throwing
+derive (#10, -2 #2), 429227 in the curated-ID projection (#11); #2 #5 #8 #9
+recorded (constructed). #1: T227 changed the crisis dmg2s, so the reference
+tables were regenerated on the full archive at 407dba4e8 (behaviorPrior 42 / 99
+leaves changed, max |Δrate| 0.030; burstWindowPrior 1,095 / 2,334, +2 / -2, max
+0.140, T370 / T391 / T392 changing what counts as an answer; CD_HOARDED ref re-run
+unchanged at 16,063 / 5.3 / 13.8). Generated before dev's ff2f29058 (a same-ms
+tie in the per-hit duration walk), which burstWindowDecisionPoints reaches; not
+re-run.
+This bundle's own full check (BM-8b, run on wsl-machine2, 499d336ef -> b916396be,
+605 | 1215): gates fell only — checkBehaviorPriorConsistency 32 | 49 -> 0 and
+checkBurstWindowRefConsistency 424 | 313 -> 0 (the regenerated tables); scan
+kinds rose 12 | 12, fell 19 | 18; in-total violations 12,416 -> 11,322 | 10,686
+-> 9,480. Every rise is T352's new stasisReleaseForm inventory cells (Merithra's
+Blessing no cast logged 0 -> 2 | 0 -> 2, not cast under a control 0 -> 4 | 0 ->
+16, and their kin), none in the total. Per kind (605 | 1215; numbers the tickets
+share are marked not split by ticket, and a ticket whose own effect this check
+cannot show says so): T370 and T391 — the engine's control answer and the
+printed one agree: printedControlAnswerDiffers 259 | 210 -> 0 (on the earlier
+check against bundle B's candidate, T370 224 | 171 rows, T391 35 | 39),
+printedSummonControlAnswerDiffers 116 | 81 -> 0 (all T370); with T392, not
+split: slowResponseRowDiffers 50 | 22 -> 0, [BURST ANSWERED] lines -286 / +292 |
+-216 / +285 (root answers 525 -> 348 | 354 -> 201 as a root answers only on a
+melee spec; disarm answers 0 -> 97 | 0 -> 114). T370's roots also drop the
+pet-control rows the coverage scans read (petControlTiming checked 189 -> 140 |
+123 -> 87, answeredByOldSummonPulse 79 -> 46 | 51 -> 30: Earthgrab 118 -> 69 |
+78 -> 48, Landslide 7 -> 4 | 27 -> 21); its silence ends print on [SILENCE],
+[TRINKET] and [ENEMY TRINKET] (`Fireblood broke this silence after 1s`, `used
+Stoneform out of Silence (by …)`): 36 | 6, 21 | 3, 15 | 0 changed lines. T364 —
+a silence press carries its landing's DR: [YOU] [CC] 498 | 224 changed lines
+(`Strangulate → … [DR: Silence Full]`). T369 — a haste-scaled cooldown is priced
+with the unit's logged haste rating: hasteScaledExactBack res 589 | 779 -> 0
+(its checked rows 1,413 -> 1,264 | 1,902 -> 1,761 as cd: entries move to rdy:),
+[RES] lines -3,192 / +3,191 | -2,802 / +2,805. T352 — a released Stasis is read
+off its doses: stasisNotCastControl 71 | 105 -> 0, stasisReleaseForm cast
+cells fell (Echo 67 -> 49 | 265 -> 209, Chrono Flames 11 -> 0 on the 605),
+[YOU] [STASIS RELEASE] 53 | 92 changed lines. T367 — purge readiness asks the
+shared cooldown model: [MISSED PURGE OPPORTUNITY] lines -63 / +53 | -214 / +47,
+the `unpurged for Ns; N purgeable buffs` tail gone from [ENEMY CD] 30 | 56 and
+[ENEMY BUFF] 24 | 43 lines whose purger was not ready (unpurgedOutlastsBuffLine
+checked 568 -> 536 on the 1215). T378 — Windwalker's 12.0 4pc and Soul
+Immolation's reset: most of [KILL WINDOW] 33 | 43 and [VULNERABLE] 9 | 0 changed
+lines (a back-inside time 0:50 -> 0:48, Soul Immolation [press-only] listed or
+its bound moved; the other back-inside moves, Malevolence, Summon Demonic Tyrant
+and Psychic Scream, are not split between T363 and T369); with
+T399, not split: resCdBeforeNextPress Tree of Life 15 -> 9 on the 605. Not split
+by ticket: teamHealWallUnnamed 6 + 3 -> 0 on the 1215, freeToPressPastReturn 3
+-> 0 and auraMasteryInAccusation 42 -> 40 on the 605, [DEATH] 2 | 0 and
+[DEFENSIVE AVAILABLE] 3 | 0 changed lines. T227, T360, T361, T363, T365, T366,
+T368, T371 and T392's burst-danger exclusion have no scan kind of their own
+here; their numbers are on their own bases in the attempts. Eval-only, desktop
+or the zh report, so this check cannot show them: T377, T382, T383, T385, T390,
+T419.

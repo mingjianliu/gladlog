@@ -2109,5 +2109,21 @@
  *  drops a control the healer cannot be targeted by, whose stun cannot land
  *  on the healer's creature type, or that is out of its own cast's reach.
  *  See docs/prompt-version-history.md.
+ * v690 (2026-12-01; pipeline Mac bundle M8: T352 T363 T369 T364 T227 T360
+ *  T361 T365 T366 T367 T368 T370 T371 T392 T391 T378 T399 T377 T382 T383
+ *  T385 T390 T419): a released Stasis is read off its doses; a haste-scaled
+ *  cooldown is priced with the unit's logged haste rating, and class
+ *  passives and charge categories count as haste-scaled; a silence press
+ *  carries its landing's DR; health a unit's own side moved onto it is out
+ *  of the crisis's damage; a root answers a burst only on a melee spec, a
+ *  disarm on a weapon-dependent spec (never over a hard CC), and a dispel
+ *  backlash never counts toward burst danger; a racial ends a silence only
+ *  at its own REMOVED; interrupt, purge, cleanse and md-cyclone readiness
+ *  ask the shared cooldown model; an unseen Medallion press spends the PvP
+ *  trinket and prints its countdown as `(≤Ns left)`; Cenarius' Guidance,
+ *  Soul Immolation, Windwalker's 12.0 4pc, Vicious Agility and the
+ *  Mistweaver 12.1 4pc kick are modelled; the behaviorPrior /
+ *  burstWindowPrior tables are regenerated. See
+ *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 689;
+export const PROMPT_VERSION = 690;
