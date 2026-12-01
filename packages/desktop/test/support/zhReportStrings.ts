@@ -4,6 +4,7 @@
  * test/zhLatinGate.test.ts (fixture rounds) and scripts/zhLatinScan.ts
  * (a corpus manifest), which read them with `zhLatinRuns`.
  */
+import { getEnglishSpellName } from "@gladlog/analysis";
 import spellData from "@gladlog/analysis/src/data/spellEffectGenerated.json";
 
 import type { ReportSource } from "../../src/renderer/src/report/derive/types";
@@ -26,8 +27,22 @@ export interface ReportDerives {
 let englishSpellNames: Set<string> | undefined;
 
 /** The keys a name sits under: a unit's or pet's name, a spell's name, an
- * interrupted / dispelled spell's (`extraSpellName`). */
-const NAME_KEYS = new Set(["spellName", "name", "extraSpellName", "petName"]);
+ * interrupted / dispelled spell's (`extraSpellName`), and an event's own
+ * source and target (`srcName` / `destName`: the name a pet or a summon
+ * carries in the log, which the renderer's legacy units take and print — a
+ * Felhunter's `Spell Lock` kicker, T419). */
+const NAME_KEYS = new Set([
+  "spellName",
+  "name",
+  "extraSpellName",
+  "petName",
+  "srcName",
+  "destName",
+]);
+/** The keys a spell id sits under: the renderer names an id the log left
+ * unnamed through `getEnglishSpellName` (`displaySpellName`), so that name
+ * of every id the round carries is a name too (T419). */
+const SPELL_ID_KEYS = new Set(["spellId", "extraSpellId"]);
 /** The params of a phrase part that hold names (`PhrasePart`): what the
  * renderer itself prints as a name — a pet's species (`Felhunter`) included. */
 const PART_NAME_KEYS = new Set([
@@ -39,8 +54,10 @@ const PART_NAME_KEYS = new Set([
   "items",
 ]);
 
-/** Unit names (full and without realm), every English spell name, every
- * spell name the round's log itself carries (its client language), and —
+/** Unit names (full and without realm) and every name an event carries
+ * (pets and summons included), every English spell name, every spell name
+ * the round's log itself carries (its client language) and the English
+ * name of every spell id it carries (`getEnglishSpellName`), and —
  * with the derives — every name a mistakes card's phrase parts hand the
  * renderer (codex T383-1 #3). */
 export function zhRunNames(
@@ -66,8 +83,18 @@ export function zhRunNames(
           names.add(v.split("-")[0]!);
         }
       } else walk(v, depth + 1);
+      if (
+        SPELL_ID_KEYS.has(k) &&
+        (typeof v === "string" || typeof v === "number") &&
+        !spellIds.has(String(v))
+      ) {
+        spellIds.add(String(v));
+        const en = getEnglishSpellName(String(v), null);
+        if (en && en !== String(v)) names.add(en);
+      }
     }
   };
+  const spellIds = new Set<string>();
   walk((src as { units?: unknown }).units, 0);
   if (d) {
     let mistakes: unknown;

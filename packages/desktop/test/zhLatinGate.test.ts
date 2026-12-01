@@ -541,3 +541,67 @@ describe("codex T383-1 review cases", () => {
     expect(zh.startsWith("Fatebound Coin (Tails) 开启后")).toBe(true);
   });
 });
+
+describe("T419: the names the renderer prints are read where it reads them", () => {
+  // a round with one mage, her Felhunter-kicked enemy's pet, and the ids
+  // the renderer names through getEnglishSpellName
+  const src = (events: unknown[]) =>
+    ({
+      units: {
+        m1: { name: "Testmage-Realm-US", spellCastEvents: events },
+      },
+    }) as unknown as ReportSource;
+  const names = (events: unknown[]) => zhRunNames(src(events));
+
+  it("a pet's or summon's name from the event that carries it (kicksTaken)", () => {
+    const label = "Spell Lock 打断 Arcane Missiles(Felpup)";
+    const kick = { srcName: "Felpup", spellId: "19647" };
+    expect(zhLatinRuns(label, names([kick]))).toEqual([]);
+    expect(zhLatinRuns(label, names([]))).toEqual(["Arcane Missiles(Felpup"]);
+  });
+
+  it("a spell name carrying a comma is one name (dispelDash)", () => {
+    const label = "Devour Magic 驱散 First In, Last Out(Testmage-Realm-US)";
+    expect(zhLatinRuns(label, names([]))).toEqual([]);
+  });
+
+  it("a comma name inside a `+` chain (videoMoments)", () => {
+    const label =
+      "敌方爆发 · The Hunt + Invoke Xuen, the White Tiger + Metamorphosis";
+    expect(zhLatinRuns(label, names([]))).toEqual([]);
+  });
+
+  it("a name carrying Chinese is one name (a zh client's PvP饰品, eventRows)", () => {
+    const row = { spellName: "PvP饰品", spellId: "999999901" };
+    expect(zhLatinRuns("PvP饰品", names([row]))).toEqual([]);
+    expect(zhLatinRuns("PvP饰品", names([]))).toEqual(["PvP"]);
+  });
+
+  it("an id the log left unnamed reads as the renderer names it (getEnglishSpellName)", () => {
+    const label = "Devour Magic 驱散 Soul Fang Alacrity(Testmage-Realm-US)";
+    const dispel = { extraSpellId: "1305360" };
+    expect(zhLatinRuns(label, names([dispel]))).toEqual([]);
+    expect(zhLatinRuns(label, names([]))).toEqual([
+      "Soul Fang Alacrity(Testmage-Realm-US",
+    ]);
+  });
+
+  it("an English phrase still fails beside a compound name, a pet and a chain", () => {
+    const kick = { srcName: "Felpup" };
+    const n = names([kick]);
+    expect(
+      zhLatinRuns(
+        "Devour Magic 驱散 First In, Last Out(Testmage-Realm-US) too late",
+        n,
+      ),
+    ).toEqual(["Testmage-Realm-US) too late"]);
+    expect(
+      zhLatinRuns("Spell Lock 打断 Arcane Missiles(Felpup) was kicked", n),
+    ).toEqual(["Arcane Missiles(Felpup) was kicked"]);
+    expect(
+      zhLatinRuns("敌方爆发 · Invoke Xuen, the White Tiger + burst window", n),
+    ).toEqual(["burst window"]);
+    // a compound name's words alone are no name
+    expect(zhLatinRuns("驱散 Last Out", n)).toEqual(["Last Out"]);
+  });
+});

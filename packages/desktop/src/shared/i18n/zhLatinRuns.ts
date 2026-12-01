@@ -8,7 +8,8 @@
  *    string is a decision, not a pass: test/zhLatinGate.test.ts fails on
  *    a `report.*` zh value with a Latin word the list lacks);
  *  - a number with its unit (`25.4s`, `12k`, `31 yd` is not — `码` is);
- *  - names and those joined by `/`, `+`, `×N`, `→`, parentheses.
+ *  - names and those joined by `/`, `+`, `×N`, `→`, parentheses — a name
+ *    that itself carries one of those, or Chinese, read whole first.
  * And an English list separator (`; ` between two Latin runs) is no zh
  * separator either. Everything else is an English phrase spliced into a zh
  * sentence. Read by test/zhLatinGate.test.ts and scripts/zhLatinScan.ts.
@@ -100,12 +101,55 @@ export function zhReportDictionaryLatinWords(): Set<string> {
   return out;
 }
 
+/** A name the run splitting below would cut: one carrying a separator
+ * (`First In, Last Out`, `Invoke Xuen, the White Tiger`) or Chinese
+ * (`PvP饰品`, a zh client's name). Such a name is read whole first (T419). */
+const COMPOUND_NAME = /[,+/()→]|\p{Script=Han}/u;
+/** A Latin word, as a compound name's index key and the text's lookup. */
+const NAME_WORD = /\p{Script=Latin}[\p{Script=Latin}\d'’-]*/gu;
+/** What a compound name is masked with: no Latin, no Chinese, so a run
+ * stops at it and nothing reads it as a word. */
+const NAME_MASK = "\uFFFC";
+const compoundIndexes = new WeakMap<
+  ReadonlySet<string>,
+  Map<string, string[]>
+>();
+/** The compound names of `names` keyed by their first Latin word, longest
+ * first — one pass over the set, kept for as long as the set lives. */
+function compoundIndex(names: ReadonlySet<string>): Map<string, string[]> {
+  let idx = compoundIndexes.get(names);
+  if (idx) return idx;
+  idx = new Map();
+  for (const n of names) {
+    if (!COMPOUND_NAME.test(n)) continue;
+    const first = n.match(NAME_WORD)?.[0];
+    if (!first || !n.startsWith(first)) continue;
+    const list = idx.get(first) ?? [];
+    list.push(n);
+    idx.set(first, list);
+  }
+  for (const list of idx.values()) list.sort((a, b) => b.length - a.length);
+  compoundIndexes.set(names, idx);
+  return idx;
+}
+/** `text` with every compound name it holds masked (`NAME_MASK`). */
+function maskCompoundNames(text: string, names: ReadonlySet<string>): string {
+  const idx = compoundIndex(names);
+  if (!idx.size) return text;
+  let out = text;
+  for (const w of text.match(NAME_WORD) ?? [])
+    for (const n of idx.get(w) ?? [])
+      if (out.includes(n)) out = out.split(n).join(NAME_MASK);
+  return out;
+}
+
 /** The offending Latin runs of `text` (empty when it holds no Chinese). */
 export function zhLatinRuns(
-  text: string,
+  rawText: string,
   names: ReadonlySet<string>,
 ): string[] {
-  if (!CJK.test(text)) return [];
+  if (!CJK.test(rawText)) return [];
+  const text = maskCompoundNames(rawText, names);
   const terms = ZH_REPORT_LATIN_TERMS;
   const okAs = (p: string) =>
     names.has(p) || terms.has(p) || NUMBER_WITH_UNIT.test(p);
