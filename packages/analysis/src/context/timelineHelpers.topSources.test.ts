@@ -697,6 +697,38 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
         own,
       ]),
     ).toEqual(["5 — Lunar Bolt (4k; 3k of it absorbed)"]);
+    // review 85-tk-L7-T375-bwc-2 #1: a claimed row a deferral aura took is
+    // no shielding here (its damage is the "deferred …" row when it lands)
+    expect(
+      top(0, hits, splits, [
+        { ...transferAbsorb(5_049, 2_961), spellId: "357170" },
+      ]),
+    ).toEqual(["5 — Lunar Bolt (1k)"]);
+    // #2: a split just past the window still claims its in-window row
+    expect(
+      top(
+        0,
+        [hit(9_999, "999990005", "Lunar Bolt", 15_229, 15_229)],
+        [split(10_001, 0, 15_229)],
+        [transferAbsorb(10_000, 15_229)],
+      ),
+    ).toEqual(["5 — Lunar Bolt (15k; 15k of it absorbed)"]);
+    // #3: same-ms rows in log order, whatever order the stream holds them
+    const line = (a: ReturnType<typeof transferAbsorb>, lineIndex: number) => ({
+      ...a,
+      logLine: { ...a.logLine, lineIndex },
+    });
+    expect(
+      top(
+        0,
+        [hit(5_000, "999990005", "Lunar Bolt", 15_229, 15_229, 3790)],
+        [split(5_001, 0, 15_229, 3792)],
+        [
+          line(transferAbsorb(5_000, 15_229), 3791),
+          line(transferAbsorb(5_000, 5_000), 3787),
+        ],
+      ),
+    ).toEqual(["5 — Lunar Bolt (15k; 15k of it absorbed)"]);
     // a row under the transfer's id no split claims is no attack of its name
     expect(
       top(0, hits, splits, [

@@ -2351,7 +2351,13 @@ export function getTopDamageSourcesInWindow(
     transferAbsorbs.set(a.attackSpellId, list);
   }
   for (const list of transferAbsorbs.values())
-    list.sort((x, y) => x.timestamp - y.timestamp);
+    // ties in log order: the parser groups absorbs by shield owner (review
+    // 85-tk-L7-T375-bwc-2 #3)
+    list.sort(
+      (x, y) =>
+        x.timestamp - y.timestamp ||
+        (x.logLine?.lineIndex ?? 0) - (y.logLine?.lineIndex ?? 0),
+    );
   const noteSplitAbsorbed = (
     row: ICombatUnit["damageIn"][number],
     hit: ReturnType<typeof damageEventParts> | null,
@@ -2382,7 +2388,18 @@ export function getTopDamageSourcesInWindow(
     }
   };
   for (const row of unit.damageIn) {
-    if (row.logLine.timestamp > endMs) continue;
+    if (row.logLine.timestamp > endMs + SPLIT_ABSORB_LEAD_MS) continue;
+    // a split just past the window still claims its absorb rows, which may
+    // lie inside it (review 85-tk-L7-T375-bwc-2 #2, 1c534191 r1: absorb
+    // .552, split .553); its own amount is not the window's
+    if (row.logLine.timestamp > endMs) {
+      if (!isAttackerDamageRow(row))
+        noteSplitAbsorbed(
+          row,
+          creditedSplitHit(attackerBlowFor(row, unitById, splitPaired), row),
+        );
+      continue;
+    }
     // every split before the window is paired too, so a hit one of them
     // moved is not free for a split inside it: the pairing is the round's,
     // not the window's (bundle C review 80-WSL-BWC-1 #4: a window opening
@@ -2511,7 +2528,15 @@ export function getTopDamageSourcesInWindow(
     if (splitAbsorbHit.has(a)) {
       const splitHit = splitAbsorbHit.get(a);
       const amt = Math.abs(a.absorbedAmount);
-      if (splitHit && amt > 0) {
+      // eaten by an aura on the attacker (R84), or delayed rather than
+      // absorbed (the "deferred …" row when it lands): no shielding here
+      // either (review 85-tk-L7-T375-bwc-2 #1)
+      if (
+        splitHit &&
+        amt > 0 &&
+        !isAttackerSideAbsorb(a) &&
+        !isDeferralAbsorb(a)
+      ) {
         add(splitHit.ability, splitHit.school, amt);
         absorbedIn.set(
           splitHit.ability,
