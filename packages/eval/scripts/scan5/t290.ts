@@ -38,6 +38,7 @@ import { TOOLTIP_PER_HIT_DURATIONS } from "@gladlog/analysis/src/data/talentDura
 import {
   castBacksReapplication,
   dropAuraRebroadcasts,
+  REAPPLY_CAST_LEAD_MS,
   withReapplicationRefreshes,
 } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import {
@@ -573,7 +574,7 @@ export function run(ctx: IRoundCtx): void {
               let before: string | undefined;
               for (const c of successesOf(byId[src] ?? {})) {
                 const dt = lastPair - tsOf(c);
-                if (dt >= 0 && dt <= 500 && c.spellId)
+                if (dt >= 0 && dt <= REAPPLY_CAST_LEAD_MS && c.spellId)
                   before = String(c.spellId);
               }
               add(row.pairCast, before ?? "none", past);

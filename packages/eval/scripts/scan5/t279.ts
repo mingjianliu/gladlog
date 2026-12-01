@@ -81,6 +81,8 @@ export function commandEntryVerdict(
     owner,
     units as never,
   ),
+  /** the entry's target (`targetId`), when it names one */
+  targetId?: string,
 ): "ok" | "no row" | "not its execution" | undefined {
   const pets = units.filter((u) => u.ownerId === owner.id);
   const petCasts = pets.flatMap((u) =>
@@ -104,11 +106,15 @@ export function commandEntryVerdict(
   ];
   if (!rows.some((r) => Math.abs(tsOf(r) - kickMs) <= PET_COMMAND_MS))
     return "no row";
+  // the entry's own row: owner, ms and id, and the unit it was aimed at —
+  // two commands of one ms at two targets are two rows, and the pet's one
+  // execution answers one of them (bundle B review 80-WSL-BWB-2 #6, T418)
   const executed = [...pressed.petExecIdOf.keys()].some(
     (row) =>
       row.srcUnitId === owner.id &&
       row.logLine.timestamp === kickMs &&
-      row.spellId === spellId,
+      row.spellId === spellId &&
+      (targetId === undefined || (row.destUnitId || undefined) === targetId),
   );
   return executed ? "ok" : "not its execution";
 }
@@ -135,6 +141,7 @@ export function run(ctx: IRoundCtx): void {
         kickMs,
         k.kickSpellId,
         pressed,
+        k.targetId,
       );
       if (verdict !== undefined) {
         ctx.bump(CN);

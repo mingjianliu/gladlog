@@ -101,7 +101,7 @@
  * but no press whose lock ends in the printed second B.
  */
 import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
-import { OTHER_REFUSAL_REASONS } from "@gladlog/analysis/src/context/spellOutcomeLines";
+import { ITEM_NOT_READY_REASONS } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { racialTrinketLockoutMs } from "@gladlog/analysis/src/data/racialAbilities";
 import {
   analyzePlayerCCAndTrinket,
@@ -143,14 +143,10 @@ const RACIAL_BY_NAME: Record<string, string> = {
   Stoneform: "20594",
   Fireblood: "265221",
 };
-/** "item not ready yet" in every client locale the corpus carries. The
- * product's list lacks ru and ko (corpus: 7 and 1 Medallion rows on the
- * 605 + wide captures) — added here until the product list has them. */
-const ITEM_NOT_READY: ReadonlySet<string> = new Set([
-  ...(OTHER_REFUSAL_REASONS["item not ready yet"] ?? []),
-  "Предмет еще не готов.",
-  "아직 사용할 준비가 안 됐습니다.",
-]);
+/** "item not ready yet" in every client locale the corpus carries — the
+ * product's own list (ru and ko joined it 2026-10-28; T418: the local copy
+ * that carried them meanwhile is gone). */
+const ITEM_NOT_READY: ReadonlySet<string> = new Set(ITEM_NOT_READY_REASONS);
 /** a refusal this close to a success of the same unit is the key repeating */
 const KEY_REPEAT_MS = 300;
 /** the Medallion's own aura is logged ≤ 150 ms before its cast row */

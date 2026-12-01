@@ -77,6 +77,22 @@ describe("scan5/t279 commandEntryVerdict", () => {
     );
   });
 
+  it("80-WSL-BWB-2 #6: two commands in one ms at two targets, one pet cast on A — only A's entry is executed", () => {
+    const { owner, units } = round([15], []);
+    owner.spellCastEvents.push({
+      ...cast("Player-o", "119910", 15),
+      destUnitId: "enemy-b",
+    });
+    units[1].spellCastEvents.push(cast("Creature-pet", "19647", 15));
+    const pressed = undefined;
+    expect(
+      commandEntryVerdict(owner, units, at(15), "119910", pressed, "enemy"),
+    ).toBe("ok");
+    expect(
+      commandEntryVerdict(owner, units, at(15), "119910", pressed, "enemy-b"),
+    ).toBe("not its execution");
+  });
+
   it("a command with no pet row in its window, and a round with no pet cast at all", () => {
     const { owner, units } = round([150, 160], [160]);
     expect(commandEntryVerdict(owner, units, at(150), "119910")).toBe("no row");
