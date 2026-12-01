@@ -430,3 +430,39 @@ describe("offListPressLine — scan artefacts (GH #179)", () => {
     );
   });
 });
+
+describe("offListPressLine — a press logged under its button's alias (bundle C review 80-WSL-BWC-1 #2)", () => {
+  // Heroic Leap logs its press as 52174; the 6544 button carries the cooldown
+  // (`pressButtonId`, the renderer's own resolution)
+  const warrior = (ms: number[]) => ({
+    id: "p1",
+    name: "Warrior",
+    spellCastEvents: ms.map((t) => {
+      const c = cast("52174", t);
+      c.spellName = "Heroic Leap";
+      return c;
+    }),
+    auraEvents: [],
+  });
+  const LINE = (t: string, back: string) =>
+    `${t}  [PRESS]   1(AWarrior) (Arms Warrior): Heroic Leap (45s cd, back ${back})`;
+
+  it("its line is matched to the 52174 row: a second line with one row is noPress", () => {
+    expect(scan(warrior([166_873]), [LINE("2:46", "3:31")])).toEqual([]);
+    expect(
+      scan(warrior([166_873]), [
+        LINE("2:46", "3:31"),
+        LINE("2:46", "3:31"),
+      ]).map((v) => v.kind),
+    ).toEqual(["noPress"]);
+  });
+
+  it("a 52174 row is the next press a `back` is checked against", () => {
+    const seen = scan(warrior([166_873, 196_900]), [
+      LINE("2:46", "3:31"),
+      LINE("3:16", "4:01"),
+    ]);
+    expect(seen.map((v) => v.kind)).toEqual(["backBeforeNextPress"]);
+    expect(seen[0]!.detail).toContain("pressed 3:16");
+  });
+});
