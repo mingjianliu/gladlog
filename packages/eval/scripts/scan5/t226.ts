@@ -35,6 +35,7 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 
 import { type IRoundCtx } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "anothersSelfOnlyHealCd",
@@ -50,9 +51,7 @@ export function run(ctx: IRoundCtx): void {
   if (!owner) return;
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }

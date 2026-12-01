@@ -31,6 +31,7 @@ import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { summonedAtMs } from "@gladlog/analysis/src/utils/summonLife";
 
 import { APPLIED, ev, type IRoundCtx, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = ["summonControlWindowDump"] as const;
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
@@ -45,9 +46,7 @@ export function run(ctx: IRoundCtx): void {
   if (!owner) return;
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }

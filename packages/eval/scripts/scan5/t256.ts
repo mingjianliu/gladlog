@@ -37,6 +37,7 @@ import {
 import { creditedAnswer } from "@gladlog/analysis/src/context/burstAnswered";
 
 import { APPLIED, ev, type IRoundCtx, nameOf, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 import { readPrintedAnswer } from "./t184";
 
 export const CHECKS = [
@@ -118,9 +119,7 @@ export function run(ctx: IRoundCtx): void {
   if (!owner) return;
   let points: Points;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }

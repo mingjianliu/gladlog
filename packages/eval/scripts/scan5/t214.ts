@@ -38,10 +38,10 @@ import {
   statesSelfDefensiveLabel,
 } from "@gladlog/analysis/src/utils/selfDefensiveMechanism";
 import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
-import { parseLine } from "@gladlog/parser";
 import { CombatUnitClass } from "@gladlog/parser-compat";
 
 import { fmtS, type IRoundCtx, secOf, successesOf, tsOf } from "./ctx";
+import { roundParsedRows } from "./perRound";
 
 export const CHECKS = ["elusivenessWallNotRead"] as const;
 
@@ -86,7 +86,8 @@ export function edgeRatios(
   spellId: string,
   ordinal: number,
 ): number[] {
-  const rows = ctx.rawLines.flatMap((line) => parseLine(line) ?? []);
+  // parsed once per round, not per press (pipeline T421)
+  const rows = roundParsedRows(ctx);
   const at = rows.filter(
     (pl) =>
       pl.eventName === "SPELL_CAST_SUCCESS" &&

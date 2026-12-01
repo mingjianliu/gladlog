@@ -25,6 +25,7 @@ import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs
 import { NO_PRESS_SUFFIX } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 
 import { type IRoundCtx } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = ["burstCdIsNoPressCopy"] as const;
 
@@ -33,9 +34,7 @@ export function run(ctx: IRoundCtx): void {
   if (!owner) return;
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }

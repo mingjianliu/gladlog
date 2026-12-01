@@ -70,6 +70,7 @@ import {
 } from "@gladlog/analysis/src/utils/unitDeath";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "amsInBurstWindow",
@@ -101,9 +102,7 @@ export function run(ctx: IRoundCtx): void {
   if (!owner) return;
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }

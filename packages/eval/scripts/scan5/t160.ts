@@ -46,6 +46,7 @@ import {
   REMOVED,
   tsOf,
 } from "./ctx";
+import { roundCombatSpan } from "./perRound";
 
 const { isDeferralAbsorb } = incomingPressure;
 // absent on a tree from before the fix (the scan's "before" runs there):
@@ -162,7 +163,8 @@ export function run(ctx: IRoundCtx): void {
   const enemies = (ctx.players as any[]).filter(
     (p) => p.reaction !== owner.reaction,
   );
-  const combat = { ...ctx.legacy, startTime: ctx.start, endTime: ctx.end };
+  // one object per round: the product's memo keys on it (pipeline T421)
+  const combat = roundCombatSpan(ctx);
   for (const w of computeOffensiveWindows(
     enemies as never,
     friends as never,

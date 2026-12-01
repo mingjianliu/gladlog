@@ -157,7 +157,13 @@ const YOU_CD = /^(\d+:\d{2}) {2}\[YOU\] \[CD\] {3}(.+?) \(self: (\d+)% HP/;
 function pressHpLines(
   ctx: IRoundCtx,
 ): Array<{ m: string[]; hp: string[]; u: any; kind: string; line: string }> {
-  const out: Array<{ m: string[]; hp: string[]; u: any; kind: string; line: string }> = [];
+  const out: Array<{
+    m: string[];
+    hp: string[];
+    u: any;
+    kind: string;
+    line: string;
+  }> = [];
   for (const line of ctx.lines) {
     const m = ENEMY_DEF.exec(line);
     const hp = AT_HP.exec(line);
@@ -225,7 +231,16 @@ function triggeredHeals(ctx: IRoundCtx): void {
             x.srcUnitId === u.id &&
             !String(x.logLine?.event ?? "").includes("PERIODIC"),
         );
+      // one answer per heal spell for this press: the find below asks it
+      // of every heal row (pipeline T421)
+      const pairedOf = new Map<string, boolean>();
       const paired = (spellId: string) => {
+        let v = pairedOf.get(spellId);
+        if (v === undefined)
+          pairedOf.set(spellId, (v = pairedUncached(spellId)));
+        return v;
+      };
+      const pairedUncached = (spellId: string) => {
         const same = directHeals(spellId);
         const own = successMs(spellId);
         return (
@@ -235,9 +250,7 @@ function triggeredHeals(ctx: IRoundCtx): void {
               pressMs.some(
                 (ms) => ms >= tsOf(x) && ms - tsOf(x) <= PRESS_EFFECT_LEAD_MS,
               ) &&
-              !own.some(
-                (ms) => Math.abs(ms - tsOf(x)) <= PRESS_EFFECT_LEAD_MS,
-              ),
+              !own.some((ms) => Math.abs(ms - tsOf(x)) <= PRESS_EFFECT_LEAD_MS),
           )
         );
       };
@@ -288,7 +301,33 @@ function triggeredHeals(ctx: IRoundCtx): void {
   }
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * The max HP a raw advanced line carries for `id` at current HP `cur`: the
+ * field after `cur`, read at the first `,<id>,` whose second field after it
+ * is `cur` and whose third is digits followed by a comma — the match
+ * `new RegExp(`,${id},[^,]*,${cur},(\\d+),`).exec(text)` makes, without
+ * compiling one RegExp per row (pipeline T421).
+ */
+export function rawMaxHpOf(
+  text: string,
+  id: string,
+  cur: number | string,
+): number | undefined {
+  const needle = `,${id},`;
+  const want = String(cur);
+  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+    const a = i + needle.length; // the field [^,]* starts here
+    const b = text.indexOf(",", a);
+    if (b < 0) return undefined;
+    const c = text.indexOf(",", b + 1);
+    if (c < 0 || text.slice(b + 1, c) !== want) continue;
+    const d = text.indexOf(",", c + 1);
+    if (d < 0) continue;
+    const max = text.slice(c + 1, d);
+    if (/^\d+$/.test(max)) return +max;
+  }
+  return undefined;
+}
 
 function lagRuns(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
@@ -302,15 +341,11 @@ function lagRuns(ctx: IRoundCtx): void {
       )
       .sort((a, b) => tsOf(a) - tsOf(b) || lineOf(a)! - lineOf(b)!);
     if (rows.length < 2) continue;
-    const idRe = escapeRe(u.id);
     /** the max HP the row's own log line carries */
     const rawMax = (a: any): number | undefined => {
       const text = ctx.rawLines[lineOf(a)!];
       if (!text) return undefined;
-      const m = new RegExp(
-        `,${idRe},[^,]*,${a.advancedActorCurrentHp},(\\d+),`,
-      ).exec(text);
-      return m ? +m[1]! : undefined;
+      return rawMaxHpOf(text, u.id, a.advancedActorCurrentHp);
     };
     const events = [
       ...((u.healIn ?? []) as any[]).map((h) => ({

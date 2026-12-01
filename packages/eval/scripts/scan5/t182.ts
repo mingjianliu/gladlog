@@ -26,6 +26,7 @@ import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { selfCastRedirectIsNoSave } from "@gladlog/analysis/src/utils/selfDefensiveMechanism";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "selfRedirectAnswersBurst",
@@ -40,9 +41,7 @@ function burst(ctx: IRoundCtx): void {
   if (!owner || !isHealerSpec(owner.spec)) return;
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }

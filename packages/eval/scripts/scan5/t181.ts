@@ -28,6 +28,7 @@ import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import { type IRoundCtx, nameOf, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "slowResponseOverSelfSave",
@@ -52,9 +53,7 @@ export function run(ctx: IRoundCtx): void {
   if (isHealerSpec(owner.spec)) {
     let points: ReturnType<typeof burstWindowDecisionPoints> = [];
     try {
-      points = burstWindowDecisionPoints(ctx.legacy, {
-        friendlyReaction: owner.reaction,
-      });
+      points = roundBurstDecisionPoints(ctx, owner.reaction);
     } catch {
       points = [];
     }

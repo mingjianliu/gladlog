@@ -55,7 +55,6 @@ import {
   auraMasteryPressIsImmunityBranch,
   auraMasteryPressSwitchedToWall,
 } from "@gladlog/analysis/src/utils/auraMasteryBranch";
-import { parseLine } from "@gladlog/parser";
 import { CombatUnitSpec } from "@gladlog/parser-compat";
 
 import {
@@ -68,6 +67,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { roundParsedRows } from "./perRound";
 
 export const CHECKS = [
   "auraMasteryBranchAsWall",
@@ -137,7 +137,8 @@ export function edgeRatios(
   casterId: string,
   ordinal: number,
 ): Array<{ ratio: number; bulwark: "bulwark" | "plain" | "mixed" }> {
-  const rows = ctx.rawLines.flatMap((line) => parseLine(line) ?? []);
+  // parsed once per round, not per press (pipeline T421)
+  const rows = roundParsedRows(ctx);
   const at = rows.filter(
     (pl) =>
       pl.eventName === "SPELL_CAST_SUCCESS" &&

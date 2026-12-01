@@ -30,6 +30,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { roundCombatSpan } from "./perRound";
 
 export const CHECKS = ["iceBarrierUnpressedRun"] as const;
 const C = "iceBarrierUnpressedRun";
@@ -91,7 +92,8 @@ export function run(ctx: IRoundCtx): void {
       windows ??= computeOffensiveWindows(
         enemies as never,
         friends as never,
-        { ...ctx.legacy, startTime: ctx.start, endTime: ctx.end } as never,
+        // one object per round: the product's memo keys on it (pipeline T421)
+        roundCombatSpan(ctx) as never,
       );
       const inWindow = eaten.filter((r) =>
         windows!.some(

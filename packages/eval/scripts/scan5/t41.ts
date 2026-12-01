@@ -58,6 +58,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { perRound } from "./perRound";
 
 export const CHECKS = [
   "resEnemyLeftPastLogEnd",
@@ -127,7 +128,10 @@ export function aurasUpAtLogEnd(
     // and `pressAppliedS` do (codex 85-tk-G-T76-1d #2: a REMOVED + APPLIED
     // 1 ms apart restarted the run's clock — a correct `2s left` flagged —
     // and, far from the press, took the run out of the check)
-    for (const a of dropAuraRebroadcasts((u.auraEvents ?? []) as any[])) {
+    // once per unit and round: every holder and name reads them (T421)
+    for (const a of perRound(u, "t41|rebroadcastsDropped", () =>
+      dropAuraRebroadcasts((u.auraEvents ?? []) as any[]),
+    )) {
       const e = ev(a);
       const id = String(a.spellId);
       if (nameOf(id, a.spellName) !== name) continue;
@@ -281,11 +285,11 @@ export function run(ctx: IRoundCtx): void {
       const pressIds = new Set<string>(
         pressRows.map((c: any) => String(c.spellId)),
       );
-      const upAll = aurasUpAtLogEnd(
-        ctx.units as any[],
-        holder,
-        name,
-        ctx.end,
+      // once per holder, name and round, not per [RES] row (pipeline T421)
+      const upAll = perRound(
+        ctx.legacy,
+        `t41|upAtLogEnd|${holder.id}|${name}|${ctx.end}`,
+        () => aurasUpAtLogEnd(ctx.units as any[], holder, name, ctx.end),
       ).filter((o) => o.appliedMs <= rowMs + 1000);
       const nearPress = (o: IOpenAura) =>
         pressesMs.some((t) => Math.abs(t - o.appliedMs) <= PRESS_PAIR_MS);

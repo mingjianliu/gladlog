@@ -34,6 +34,7 @@ import {
 } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { fmtS, type IRoundCtx } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 const C = "burstSegmentPastRoundEnd";
 /** inventory: the unanswered-burst points whose judged length moves with
@@ -196,7 +197,8 @@ function pointInventory(
     let atDeath: any[];
     try {
       const o = { friendlyReaction: side };
-      real = burstWindowDecisionPoints(legacy, o);
+      // as parsed: shared with the other burst-window scans (pipeline T421)
+      real = roundBurstDecisionPoints(ctx, side);
       atEnd = burstWindowDecisionPoints(without(endMs), o);
       atDeath = burstWindowDecisionPoints(without(roundEndMs(legacy)), o);
     } catch {

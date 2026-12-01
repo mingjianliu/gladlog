@@ -53,6 +53,7 @@ import {
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "castlessPressNotRead",
@@ -121,9 +122,7 @@ export function run(ctx: IRoundCtx): void {
 
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }
