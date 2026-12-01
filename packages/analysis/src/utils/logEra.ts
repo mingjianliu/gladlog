@@ -93,7 +93,7 @@ export interface IStatedLogInstant {
  * an hour its line cannot write (`STATED_ZONE_UNCERTAINTY_MS`). */
 export type LogInstant = number | IStatedLogInstant;
 
-/** No date at all (a unit that logged nothing): every dated rule reads its
+/** No date at all (a unit that logged nothing, in a match stating no lobby): every dated rule reads its
  * `uncertainTakes` side. */
 export const UNDATED_LOG_INSTANT: LogInstant = Number.NaN;
 
@@ -198,7 +198,10 @@ export function logDatedAt<T>(dated: ILogDated<T>, at: LogInstant): T {
     if (fromCutover < 0) return dated.before;
     // a region the change reached later (`REGIONAL_GOLIVE_BANDS`), decided
     // by the instant the lobby opened
-    if (inRegionalGoliveBand(dated.cutoverEpochMs, at)) return band();
+    if (inRegionalGoliveBand(dated.cutoverEpochMs, at))
+      return REGIONAL_BAND_TAKES.get(dated.cutoverEpochMs) === "before"
+        ? dated.before
+        : band();
     if (fromCutover >= STATED_ZONE_UNCERTAINTY_MS) return dated.since;
     return band();
   }
@@ -328,6 +331,34 @@ export const PATCH_1215_REGION_BANDS: Readonly<Record<string, number>> = {
   EU: Date.UTC(2026, 9, 15, 0, 0, 0),
 };
 
+/**
+ * The 2026-08-18 12.1.0 PvP hotfix (Retribution: Unbreakable Spirit 114154
+ * 30 % → 20 %, Sacrifice of the Just 384820 −60 → −30 s; the rules in
+ * `talentModifiers.ts`), read at the US hotfix hour. Its instant lives here
+ * so its regional band below can key on it.
+ */
+export const HOTFIX_2026_08_18_EPOCH_MS = Date.UTC(2026, 7, 18, 15, 0, 0);
+
+/**
+ * Where the 2026-08-18 hotfix went live later than its US instant: EU, up to
+ * the first EU log that carries it. The instant is the corpus's alone — the
+ * hotfix article dates the day, not a region's hour (pipeline T405, GH
+ * #177.1). Retribution holders by COMBATANT_INFO, archives 08-16..08-22:
+ * 5c48e842 (EU, 08-18 18:54–19:06 UTC) is the last EU log before it —
+ * Divine Protection 403876 recasts 63.3 / 67.7 / 69.1 s (30 %: 90 × 0.7 =
+ * 63; 20 %: 72), Blessing of Sacrifice 84.6 / 89.4 s (post-hotfix 90);
+ * 54c07981 (EU, 08-19 09:49 UTC) the first after it — 72.3 / 72.9 s and
+ * 92.0 s, every later EU file ≥ 72.0 / ≥ 90.3. US logs from 08-18 20:14 UTC
+ * on are all ≥ 72.0 / ≥ 90.0. No EU file falls between the two. User
+ * ruling 2026-12-01 (via the coordinator): an EU log stated before 08-19
+ * 09:49 UTC reads the hotfix's `before` side, every rule of that hotfix
+ * together (`REGIONAL_BAND_TAKES`).
+ */
+export const HOTFIX_2026_08_18_REGION_BANDS: Readonly<Record<string, number>> =
+  {
+    EU: Date.UTC(2026, 7, 19, 9, 49, 0),
+  };
+
 /** Dated changes that went live region by region: cutover → its
  * `PATCH_1215_REGION_BANDS`-shaped table. Keyed by the cutover instant so
  * every rule of one change reads the same band — no reader can leave it
@@ -335,7 +366,10 @@ export const PATCH_1215_REGION_BANDS: Readonly<Record<string, number>> = {
 const REGIONAL_GOLIVE_BANDS: ReadonlyMap<
   number,
   Readonly<Record<string, number>>
-> = new Map([[PATCH_1215_GOLIVE_EPOCH_MS, PATCH_1215_REGION_BANDS]]);
+> = new Map([
+  [PATCH_1215_GOLIVE_EPOCH_MS, PATCH_1215_REGION_BANDS],
+  [HOTFIX_2026_08_18_EPOCH_MS, HOTFIX_2026_08_18_REGION_BANDS],
+]);
 
 /**
  * Is a stated instant at or after a cutover inside the band of a region the
@@ -354,3 +388,12 @@ export function inRegionalGoliveBand(
   const until = REGIONAL_GOLIVE_BANDS.get(cutoverEpochMs)?.[at.region];
   return until !== undefined && (at.lobbyMs ?? at.statedMs) < until;
 }
+
+/** The side a later region's band reads, where the change names one: its
+ * region is known to be before the change for the whole band, so every rule
+ * of it reads `before` whatever its own `zoneBandTakes` / `uncertainTakes`
+ * (the 2026-08-18 hotfix, T405). A change not listed reads its rule's band
+ * side (12.1.5: `PATCH_1215_ZONE_BAND_TAKES`). */
+const REGIONAL_BAND_TAKES: ReadonlyMap<number, "before"> = new Map([
+  [HOTFIX_2026_08_18_EPOCH_MS, "before"],
+]);

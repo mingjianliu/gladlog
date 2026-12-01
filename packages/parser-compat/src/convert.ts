@@ -955,8 +955,12 @@ function logClockOffsetOf(
   if (m.statedStartTime === undefined) return {};
   const logClockOffsetMs =
     m.statedStartTime === null ? null : m.statedStartTime - m.startTime;
-  for (const unit of Object.values(units))
+  for (const unit of Object.values(units)) {
     unit.logClockOffsetMs = logClockOffsetMs;
+    // the match's own stated opening: a unit with no row is dated by it
+    // (codex 85-tk-L2-T438-1 #3)
+    if (m.statedStartTime !== null) unit.logStatedStartMs = m.statedStartTime;
+  }
   return { logClockOffsetMs };
 }
 
@@ -1043,6 +1047,18 @@ export function toLegacyMatch(m: GladMatch): IArenaMatch {
 }
 
 export function toLegacyShuffle(s: GladShuffle): IShuffleMatch {
+  // a document stored before the parser kept `lobbyStatedStartTime` still
+  // states its first round's opening — the lobby's (compose.ts: round 0's),
+  // so every
+  // round reads one side of a dated rule decided per lobby (codex
+  // 85-tk-L10-T405-1 #2: a six-round EU lobby that opened 09:48 read the
+  // 08-18 hotfix's old side in round one and the new one after 09:49)
+  // …the round the parser cut first, by its number: a stored document's
+  // rounds need not be in that order (codex 85-tk-L2-T438-1 #2;
+  // desktop statedStartBackfill reads them by `sequenceNumber` too)
+  const firstOpening = s.rounds.find(
+    (r) => r.sequenceNumber === 0,
+  )?.statedStartTime;
   const rounds = s.rounds.map((round) => {
     const units: Record<string, ICombatUnit> = {};
     const absorbsByVictim = buildAbsorbsByVictim(round.units);
@@ -1057,7 +1073,13 @@ export function toLegacyShuffle(s: GladShuffle): IShuffleMatch {
     const clock = {
       ...logClockOffsetOf(round, units),
       ...logRegionOf(units),
-      ...logLobbyOf(round, units),
+      ...logLobbyOf(
+        {
+          statedStartTime: round.statedStartTime,
+          lobbyStatedStartTime: round.lobbyStatedStartTime ?? firstOpening,
+        },
+        units,
+      ),
     };
 
     const startInfo: IStartInfo = {

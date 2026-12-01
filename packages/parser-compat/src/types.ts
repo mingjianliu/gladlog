@@ -189,6 +189,11 @@ export interface ICombatUnit {
   logRegion?: string;
   /** The match's `logLobbyStatedMs`, on each of its units. */
   logLobbyStatedMs?: number;
+  /** The instant the unit's match (a shuffle round) opened, as its line
+   * states it (the parser's `statedStartTime`), on each of its units: the
+   * date of a unit that logged no row of its own (analysis
+   * `unitLogInstant`). Absent when the match states no offset. */
+  logStatedStartMs?: number;
   /** Converted units are always well-formed (the parser already filtered out
    * malformed ones) */
   isWellFormed: boolean;

@@ -1001,6 +1001,31 @@ describe("logRegion — the region every player's name ends with", () => {
     }
     for (const round of toLegacyShuffle(shuffles[0]!).rounds)
       expect(round.logLobbyStatedMs).toBe(lobby);
+    // a document stored before the field: every round still reads the first
+    // round's opening (codex 85-tk-L10-T405-1 #2)
+    const stored = {
+      ...shuffles[0]!,
+      rounds: shuffles[0]!.rounds.map((r) => {
+        const { lobbyStatedStartTime: _dropped, ...rest } = r;
+        return rest;
+      }),
+    } as unknown as GladShuffle;
+    expect(
+      toLegacyShuffle(stored).rounds.map((r) => r.logLobbyStatedMs),
+    ).toEqual([lobby, lobby]);
+    // …by its number, not its place (codex 85-tk-L2-T438-1 #2)
+    const reordered = {
+      ...stored,
+      rounds: [...stored.rounds].reverse(),
+    } as unknown as GladShuffle;
+    expect(
+      toLegacyShuffle(reordered).rounds.map((r) => r.logLobbyStatedMs),
+    ).toEqual([lobby, lobby]);
+    // each unit carries its own round's opening (codex 85-tk-L2-T438-1 #3)
+    const conv = toLegacyShuffle(shuffles[0]!).rounds;
+    for (const [k, round] of conv.entries())
+      for (const u of Object.values(round.units))
+        expect(u.logStatedStartMs).toBe(lobby + k * 6_000);
     // a match's lobby is its own opening; a line with no offset states none
     const m = legacyOf("Atk-Kazzak-EU", "Def-Draenor-EU");
     expect("logLobbyStatedMs" in m).toBe(false);

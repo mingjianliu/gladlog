@@ -1,5 +1,6 @@
 import { nodeMaps, talentDataReady } from "../data/talentStrings";
 import {
+  type ILogClock,
   logDatedNumberAt,
   type LogInstant,
   logInstantOf,
@@ -48,13 +49,26 @@ export function unitLogEpochMs(unit: {
 
 /** `unitLogEpochMs` as a dated rule is asked with it: the instant the unit's
  * match states for that timestamp (`logInstantOf` — the unit carries its
- * match's clock offset), the parsed epoch when the match states none. */
+ * match's clock offset), the parsed epoch when the match states none. A
+ * unit that logged no row is dated by its match's own stated opening
+ * (`logStatedStartMs`; a shuffle round's, codex 85-tk-L2-T438-1 #3), with
+ * the lobby's instant and region beside it for a regional band (codex
+ * 85-tk-L10-T405-1 #4: an EU Retribution player of 5c48e842 with its rows
+ * emptied read the 08-18 hotfix's new side). */
 export function unitLogInstant(
-  unit: Parameters<typeof unitLogEpochMs>[0] & {
-    logClockOffsetMs?: number | null;
-  },
+  unit: Parameters<typeof unitLogEpochMs>[0] &
+    ILogClock & { logStatedStartMs?: number },
 ): LogInstant {
-  return logInstantOf(unit, unitLogEpochMs(unit));
+  const epochMs = unitLogEpochMs(unit);
+  const openedMs = unit.logStatedStartMs;
+  if (Number.isFinite(epochMs) || typeof openedMs !== "number")
+    return logInstantOf(unit, epochMs);
+  const region = unit.logRegion;
+  const lobbyMs = unit.logLobbyStatedMs;
+  if (typeof region !== "string") return { statedMs: openedMs };
+  return typeof lobbyMs === "number"
+    ? { statedMs: openedMs, region, lobbyMs }
+    : { statedMs: openedMs, region };
 }
 
 type TalentTuple = { id1: number; id2: number; count: number } | null;
