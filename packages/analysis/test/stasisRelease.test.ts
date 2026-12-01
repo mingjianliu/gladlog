@@ -1113,6 +1113,34 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
       "Verdant Embrace",
     ]);
   });
+  it("codex 80-WSL-BWC-2 #1 (0273385f r0): a REMOVED_DOSE and the final REMOVED in one millisecond are two doses, each its own cast — the release names Living Flame too", () => {
+    const v = unit(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 100_644),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_642),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_642),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_642),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370562", 110_708),
+      ],
+      [
+        cast("370537", "Stasis", 99_900),
+        cast("366155", "Reversion", 100_632),
+        cast("361509", "Living Flame", 102_394),
+        cast("364343", "Echo", 102_632),
+        cast("366155", "Reversion", 110_720),
+        cast("364343", "Echo", 111_076),
+        cast("361509", "Living Flame", 111_442),
+      ],
+    );
+    expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([
+      "Reversion",
+      "Echo",
+      "Living Flame",
+    ]);
+    expect(isStasisReplayCast(v, "361509", 111_442)).toBe(true);
+    expect(isStasisReplayCast(v, "364343", 111_076)).toBe(true);
+  });
   it("T352: a full-length ready aura the Evoker died under released nothing", () => {
     const v = {
       ...unit(
