@@ -38,6 +38,7 @@ import {
   PATCH_1215_ZONE_BAND_TAKES,
 } from "../utils/logEra";
 import { isResyncBatchAt } from "../utils/resyncBatch";
+import { nonPlayerUnitKill } from "../utils/summonLife";
 import { superchargedFinisherRows } from "../utils/superchargedPoints";
 import { PATCH_1215_GOLIVE_EPOCH_MS } from "../utils/talents";
 import { SUPERCHARGED_FINISHERS } from "./castParamDurations";
@@ -2079,7 +2080,7 @@ export type OwnedUnit = Pick<
   ICombatUnit,
   "id" | "actionOut" | "actionIn" | "spellCastEvents"
 > &
-  Partial<Pick<ICombatUnit, "castStartEvents">>;
+  Partial<Pick<ICombatUnit, "castStartEvents" | "damageIn" | "deathRecords">>;
 
 /** The round's units `holderId` owns (the parser's `ownerId`: a SPELL_SUMMON
  * row's source, else the advanced log's owner field), the holder itself
@@ -2101,10 +2102,10 @@ export interface ICreatureFadeWindow {
    * through the owner field, its first row (no earlier than the spawn) */
   spawnMs: number;
   /** the last instant the log shows it alive: its last own cast start or
-   * success, else the spawn */
+   * success, else the spawn; never past its logged death */
   lowerMs: number;
   /** the latest it can have faded: spawn + its longest life, or its last own
-   * cast when that is later */
+   * cast when that is later; its logged death when that is earlier */
   upperMs: number;
   ownerOnly: boolean;
 }
@@ -2112,7 +2113,11 @@ export interface ICreatureFadeWindow {
 /** The fade windows of the creatures `lifeMs` names that the holder summoned
  * or owns (GH #235, pipeline T399). The window's end is never before the
  * game's fade: a cast proves the creature alive, the spawn is never later
- * than the row read for it, the life is the longest seen. */
+ * than the row read for it, the life is the longest seen. A logged death
+ * (`nonPlayerUnitKill`: its overkill row or its UNIT_DIED, the reading the
+ * [UNIT DESTROYED] line prints) is the fade: it caps both ends (M8 review
+ * 80-PIPE-267-M8 #7, eee45a66 r1: a Grove Guardian summoned 0:17.671 died
+ * 0:19.261, credited 0:26.671 before). */
 export function creatureFadeWindows(
   holder: Partial<Pick<ICombatUnit, "actionOut">>,
   summonIds: readonly string[],
@@ -2138,12 +2143,23 @@ export function creatureFadeWindows(
     life: number,
     ownerOnly: boolean,
   ): ICreatureFadeWindow => {
-    const cast = lastCastMs(byId.get(id), spawnMs);
+    const c = byId.get(id);
+    const cast = lastCastMs(c, spawnMs);
+    const killMs = c
+      ? nonPlayerUnitKill({
+          damageIn: c.damageIn ?? [],
+          deathRecords: c.deathRecords ?? [],
+        } as unknown as ICombatUnit)?.timestamp
+      : undefined;
+    const died =
+      killMs !== undefined && killMs >= spawnMs
+        ? killMs
+        : Number.POSITIVE_INFINITY;
     return {
       id,
       spawnMs,
-      lowerMs: Math.max(spawnMs, cast),
-      upperMs: Math.max(spawnMs + life, cast),
+      lowerMs: Math.min(Math.max(spawnMs, cast), died),
+      upperMs: Math.min(Math.max(spawnMs + life, cast), died),
       ownerOnly,
     };
   };

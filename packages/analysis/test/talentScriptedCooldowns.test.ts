@@ -1061,6 +1061,17 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
       // Life cast is a shift back into the form (Incarnation still up), no
       // press, so the fade counts: 59 s (codex T399-2 #1)
       h: unit(cre("54983", "08"), DRUID, 50_000),
+      // summoned at 60 s, its UNIT_DIED at 62 s: fades 62 s, not 69 s
+      // (80-PIPE-267-M8 #7)
+      i: {
+        ...unit(cre("54983", "09"), DRUID, 60_000),
+        deathRecords: [{ timestamp: T0 + 62_000 }],
+      },
+      // summoned at 70 s, killed by an overkill hit at 71.5 s: 71.5 s
+      j: {
+        ...unit(cre("54983", "0A"), DRUID, 70_000),
+        damageIn: [{ timestamp: T0 + 71_500, overkill: 12 }],
+      },
     };
     const owned = unitsOwnedBy(units as never, DRUID);
     expect(owned.map((x) => x.id).sort()).toEqual(
@@ -1072,6 +1083,8 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
         units.e.id,
         units.g.id,
         units.h.id,
+        units.i.id,
+        units.j.id,
       ].sort(),
     );
     const aura = (event: string, atMs: number) => ({
@@ -1090,16 +1103,18 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
         row("SPELL_SUMMON", "102693", 1000, units.a.id),
         row("SPELL_SUMMON", "102693", 5000, units.g.id),
         row("SPELL_SUMMON", "102693", 12_000, units.c.id),
+        row("SPELL_SUMMON", "102693", 60_000, units.i.id),
+        row("SPELL_SUMMON", "102693", 70_000, units.j.id),
       ],
     } as never;
     const sec = (ms: number[]) => ms.map((t) => (t - T0) / 1000);
     const no = () => false;
     expect(sec(eventTriggerTimesMs(druid, r, undefined, owned, no))).toEqual([
-      10.5, 14, 21, 36, 59,
+      10.5, 14, 21, 36, 59, 62, 71.5,
     ]);
     // without the owned units: the summoned ones alone, on spawn + life
     expect(sec(eventTriggerTimesMs(druid, r, undefined, [], no))).toEqual([
-      10, 14, 21,
+      10, 14, 21, 69, 79,
     ]);
   });
 

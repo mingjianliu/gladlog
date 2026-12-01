@@ -1779,6 +1779,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...r.triggerCastIds,
         ...(r.triggerHitIds ?? []),
         ...(r.triggerSummonIds ?? []),
+        ...(r.creatureLifeTalent ? [r.creatureLifeTalent.talentSpellId] : []),
         ...(r.triggerBuffedUseTargets?.auraIds ?? []),
         ...(r.triggerBuffedUseTargets?.byCastIds ?? []),
         ...(r.triggerCastTargetTicks?.byCastIds ?? []),
