@@ -109,6 +109,9 @@
     "overrideVariantsGenerated.ts": {
       "pairs": 25
     },
+    "shapeshiftFormsGenerated.ts": {
+      "entries": 15
+    },
     "purgeRemovalsGenerated.ts": {
       "entries": 35
     },
