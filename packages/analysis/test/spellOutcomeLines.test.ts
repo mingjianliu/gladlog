@@ -794,7 +794,7 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     expect(out).toHaveLength(0);
   });
 
-  it("被反射的那次打向反射者;0.9 秒后打向别人的同名施法不顶替它(codex 1b)", () => {
+  it("0.9 秒后又一次同名施法(打向别人):分不清是哪次,两条各自单读(codex 1b #3,保守)", () => {
     const out = run({
       history: true,
       spellCastEvents: [
@@ -807,9 +807,7 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
         hitBack("264178", 6.0, 15_000),
       ],
     });
-    expect(out.map((r) => r.spellName)).toEqual([
-      "Wicked Reaping and Demonbolt",
-    ]);
+    expect(out).toHaveLength(0);
   });
 
   it("无施法行的触发一条链跨过宿主的下一次施法,就不挂到第一次上(codex 1b)", () => {
@@ -828,6 +826,27 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
         hitBack("449826", 5.0, 9_000),
         hitBack("449826", 6.1, 9_000),
         hitBack("264178", 5.7, 10_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("两次按键(第二次打向别人、跳到同一反射者)不合成一行(codex 1c #1)", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-W"),
+        cast("1265980", 5, "Player-W"),
+        cast("361469", 6, "Player-X"),
+      ],
+      missesOut: [
+        reflect("361469", 5.1),
+        reflect("1265980", 5.5),
+        reflect("361469", 6.1),
+      ],
+      damageIn: [
+        hitBack("361469", 5.2, 9_000),
+        hitBack("1265980", 5.6, 10_000),
+        hitBack("361469", 6.2, 9_000),
       ],
     });
     expect(out).toHaveLength(0);

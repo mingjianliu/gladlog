@@ -1165,34 +1165,20 @@ export function reflectPressKeys(
   };
   const keyOf = (c: (typeof casts)[number]) =>
     `${caster.id}@${c.logLine.timestamp}#${c.spellId}`;
-  /** a cast row aimed at the chain's reflector, or at no one */
-  const atReflector = (
-    c: (typeof casts)[number],
-    chain: (typeof chains)[number],
-  ) =>
-    !c.destUnitId ||
-    c.destUnitId === "0000000000000000" ||
-    c.destUnitId === chain.first.destUnitId;
   const ownRow = (chain: (typeof chains)[number]) => {
     const t = chain.first.logLine.timestamp;
     let row: (typeof casts)[number] | undefined;
-    let aimed: (typeof casts)[number] | undefined;
     for (const c of casts) {
       if (c.logLine.timestamp > t + PRESS_EFFECT_LEAD_MS) break;
-      if (
-        c.logLine.timestamp >= t - REFLECT_CHAIN_GAP_MS &&
-        ofChain(c, chain)
-      ) {
+      if (c.logLine.timestamp >= t - REFLECT_CHAIN_GAP_MS && ofChain(c, chain))
         row = c;
-        if (atReflector(c, chain)) aimed = c;
-      }
     }
-    // the target only breaks a tie: the latest cast at the reflector when
-    // there is one (codex 85-tk-L4-T406-1b: a second Demonbolt at another
-    // unit 0.9 s later took the reflected one's place), else the latest
-    // (bdd3f01c r3 1:05: Living Flame cast at one enemy, its bolt
-    // reflected by another)
-    return aimed ?? row;
+    // the latest, whatever its target: a cast's bolt can come back from
+    // another unit than the one it was cast at (bdd3f01c r3 1:05). Its
+    // target never picks between two casts (codex 85-tk-L4-T406-1c #2: an
+    // earlier cast at the reflector took a cross-target press's place);
+    // two casts in reach make the chain `pressesTwice`, read alone
+    return row;
   };
   /** does the round show this cast-row-less proc firing with `hostSpell`? */
   const procFiresWith = (
@@ -1234,10 +1220,7 @@ export function reflectPressKeys(
         c !== r &&
         c.logLine.timestamp > r.logLine.timestamp &&
         c.logLine.timestamp <= last + PRESS_EFFECT_LEAD_MS &&
-        ofChain(c, chain) &&
-        // a cast at another unit than the one its bolt came back from is
-        // no second press of this chain when its own press was at it
-        (atReflector(c, chain) || !atReflector(r, chain)),
+        ofChain(c, chain),
     );
   };
   /** a cast-row-less proc's rows that reach past the host's next cast of
