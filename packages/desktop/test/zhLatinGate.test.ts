@@ -34,7 +34,11 @@ import {
   zhReportDictionaryLatinWords,
 } from "../src/shared/i18n/zhLatinRuns";
 import { loadMatchFixture, loadRealMatchFixture } from "./fixtures/loadFixture";
-import { zhReportStrings, zhRunNames } from "./support/zhReportStrings";
+import {
+  zhReportStrings,
+  zhRunNames,
+  zhScanFile,
+} from "./support/zhReportStrings";
 
 const DERIVES = {
   deriveMistakes,
@@ -100,6 +104,24 @@ describe("a derive that throws fails the gate (M8 review #10)", () => {
     expect(failed).toEqual([{ derive: "mistakes", error: "boom" }]);
     expect(strings.some(([where]) => where.startsWith("mistakes"))).toBe(false);
     expect(strings.length).toBeGreaterThan(0);
+  });
+
+  it("the diagnostic names the file and the round's own index in it (80-PIPE-267-M8-2)", () => {
+    const src = loadMatchFixture() as unknown as ReportSource;
+    // the manifest's 5th round, the second file's 2nd, is the one whose
+    // mistakes derive throws
+    const bad = { ...src } as ReportSource;
+    const d = {
+      ...DERIVES,
+      deriveMistakes: (...a: Parameters<typeof deriveMistakes>) => {
+        if (a[0] === bad) throw new Error("boom");
+        return deriveMistakes(...a);
+      },
+    };
+    const first = zhScanFile("a.txt", [src, src, src], d);
+    const second = zhScanFile("b.txt", [src, bad], d);
+    expect(first.threw).toEqual([]);
+    expect(second.threw).toEqual(["b.txt round 2 mistakes: boom"]);
   });
 });
 

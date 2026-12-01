@@ -27,8 +27,7 @@ import { derivePressureLanes } from "../src/renderer/src/report/derive/pressureL
 import { deriveStatsTable } from "../src/renderer/src/report/derive/statsTable";
 import type { ReportSource } from "../src/renderer/src/report/derive/types";
 import { deriveVideoMoments } from "../src/renderer/src/report/derive/videoMoments";
-import { zhLatinRuns } from "../src/shared/i18n/zhLatinRuns";
-import { zhReportStrings, zhRunNames } from "../test/support/zhReportStrings";
+import { zhScanFile } from "../test/support/zhReportStrings";
 
 const DERIVES = {
   deriveMistakes,
@@ -74,21 +73,17 @@ for (const f of files) {
   }
   for (const line of text.split("\n")) parser.push(line);
   parser.end();
-  for (const m of items) {
-    const src = { ...m, rawLines: undefined } as unknown as ReportSource;
-    rounds++;
-    const names = zhRunNames(src, DERIVES);
-    const read = zhReportStrings(src, DERIVES);
-    for (const x of read.failed)
-      derivesFailed.push(`${f} round ${rounds} ${x.derive}: ${x.error}`);
-    for (const [where, s] of read.strings)
-      for (const run of zhLatinRuns(s, names)) {
-        total++;
-        const key = `${where} | ${run.replace(/\d+(\.\d+)?/g, "#")}`;
-        const e = shapes.get(key) ?? { n: 0, sample: s.slice(0, 220) };
-        e.n++;
-        shapes.set(key, e);
-      }
+  const srcs = items.map(
+    (m) => ({ ...m, rawLines: undefined }) as unknown as ReportSource,
+  );
+  rounds += srcs.length;
+  const read = zhScanFile(f, srcs, DERIVES);
+  derivesFailed.push(...read.threw);
+  for (const { key, sample } of read.runs) {
+    total++;
+    const e = shapes.get(key) ?? { n: 0, sample };
+    e.n++;
+    shapes.set(key, e);
   }
 }
 const rows = [...shapes.entries()].sort((a, b) => b[1].n - a[1].n);

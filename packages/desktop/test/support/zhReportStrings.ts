@@ -7,6 +7,7 @@
 import spellData from "@gladlog/analysis/src/data/spellEffectGenerated.json";
 
 import type { ReportSource } from "../../src/renderer/src/report/derive/types";
+import { zhLatinRuns } from "../../src/shared/i18n/zhLatinRuns";
 
 /** The derives, passed in so the script and the test import them once
  * (method signatures: each takes its own arguments). */
@@ -152,4 +153,33 @@ export function zhReportStrings(
     strings(o, where, 0);
   }
   return { strings: acc, failed };
+}
+
+/** One manifest file's scan: its offending runs (`where | shape` with a
+ * sample) and a diagnostic per derive that threw, naming the file and the
+ * round's own 1-based index in it — not the manifest-wide count, which
+ * stays the caller's for its summary (80-PIPE-267-M8-2). */
+export interface IZhScanFile {
+  runs: Array<{ key: string; sample: string }>;
+  threw: string[];
+}
+export function zhScanFile(
+  file: string,
+  rounds: readonly ReportSource[],
+  d: ReportDerives,
+): IZhScanFile {
+  const out: IZhScanFile = { runs: [], threw: [] };
+  rounds.forEach((src, i) => {
+    const names = zhRunNames(src, d);
+    const read = zhReportStrings(src, d);
+    for (const x of read.failed)
+      out.threw.push(`${file} round ${i + 1} ${x.derive}: ${x.error}`);
+    for (const [where, s] of read.strings)
+      for (const run of zhLatinRuns(s, names))
+        out.runs.push({
+          key: `${where} | ${run.replace(/\d+(\.\d+)?/g, "#")}`,
+          sample: s.slice(0, 220),
+        });
+  });
+  return out;
 }
