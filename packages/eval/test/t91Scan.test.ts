@@ -211,6 +211,23 @@ describe("scan5/t91 burstHealerCcPastSliceEnd", () => {
     expect(controlledMs(u, at(10), at(16))).toBe(2000);
   });
 
+  it("a control with no REMOVED ends at its official length, as the product closes it (codex 80-PIPE-267-M8 #4)", () => {
+    const row = (event: LogEvent, s: number) =>
+      makeAuraEvent(event, "118", at(s), "enemy-1", "player-1");
+    // Polymorph lands at 1:30, no REMOVED; the slice ends at 1:40
+    const u = { auraEvents: [row(LogEvent.SPELL_AURA_APPLIED, 90)] };
+    // its official 6 s: 60 % of the 10 s, not the slice's whole 100 %
+    expect(controlledMs(u, at(90), at(100))).toBe(6000);
+    // re-applied at 1:33 with no REMOVED between: 90–93, then 93–99
+    const re = {
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 90),
+        row(LogEvent.SPELL_AURA_APPLIED, 93),
+      ],
+    };
+    expect(controlledMs(re, at(90), at(100))).toBe(9000);
+  });
+
   it("a label the log's ratio moves is reported inside the ratio tolerance too (codex 85-tk-G-T91-1b #1)", () => {
     // score 4.01 (High) on a ratio the product read 1 % low: 3.97, Moderate
     const high = rateVerdict(

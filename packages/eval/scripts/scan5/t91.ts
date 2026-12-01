@@ -37,6 +37,7 @@
  */
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { supersededAuraBreaks } from "@gladlog/analysis/src/utils/auraIntervals";
+import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { matchPendingCcKey } from "@gladlog/analysis/src/utils/drAnalysis";
 import {
@@ -123,13 +124,36 @@ export function rateVerdict(
 
 /** the ms of [fromMs, toMs] `unit` spent under a control aura, as its rows
  * say: APPLIED opens a run (a REFRESH only continues one), a REMOVED /
- * BROKEN row closes it, a run still open at `toMs` is closed there */
-export function controlledMs(unit: any, fromMs: number, toMs: number): number {
+ * BROKEN row closes it, a run still open at `toMs` is closed there — or at
+ * its official length first, when the log wrote no REMOVED for it (a run
+ * still open at the next APPLIED of its source, or at the span's end): the
+ * product's missing-removal rule, `ccFullDurationForCaster` on its caster
+ * (`casterOf`), as `ccInstances` closes it (codex 80-PIPE-267-M8 #4: a
+ * Polymorph with no REMOVED at 1:30 read to the slice end at 1:40, 100 %
+ * against the score's 60 %) */
+export function controlledMs(
+  unit: any,
+  fromMs: number,
+  toMs: number,
+  casterOf: (unitId: string) => any = () => undefined,
+): number {
   // one run per application and source: a REMOVED closes its own caster's
   // run, a BROKEN row (its source is the breaker) the oldest open one — the
   // product's pairing (`matchPendingCcKey`); keyed by spell alone, the first
   // of two casters' stuns closed both (codex 85-tk-L6-T371-1 #3)
-  const open = new Map<string, { applyMs: number }>();
+  const open = new Map<
+    string,
+    { applyMs: number; spellId: string; srcUnitId: string }
+  >();
+  // where a run the log never closed ends: its official length, never past
+  // `cap` (the next APPLIED of its source, or the span's end)
+  const unclosedEnd = (
+    run: { applyMs: number; spellId: string; srcUnitId: string },
+    cap: number,
+  ): number => {
+    const full = ccFullDurationForCaster(run.spellId, casterOf(run.srcUnitId));
+    return full === undefined ? cap : Math.min(cap, run.applyMs + full * 1000);
+  };
   const spans: Array<[number, number]> = [];
   // a BROKEN row its aura's own REMOVED follows is not the end — the
   // product's predicate, the same set (`supersededAuraBreaks`, FT-T08; codex
@@ -142,7 +166,15 @@ export function controlledMs(unit: any, fromMs: number, toMs: number): number {
     const t = tsOf(a);
     const key = `${id}:${String(a.srcUnitId ?? "")}`;
     if (ev(a) === APPLIED) {
-      if (!open.has(key)) open.set(key, { applyMs: t });
+      const prev = open.get(key);
+      // a re-application with no REMOVED between: the open run ends at its
+      // official length, or here, and this one opens (the product's)
+      if (prev) spans.push([prev.applyMs, unclosedEnd(prev, t)]);
+      open.set(key, {
+        applyMs: t,
+        spellId: id,
+        srcUnitId: String(a.srcUnitId ?? ""),
+      });
     } else if (ev(a) === REFRESH) {
       // a REFRESH continues its own source's open run and opens none — the
       // producer's (codex 85-tk-L6-T371-2: a second caster's REFRESH opened
@@ -155,7 +187,8 @@ export function controlledMs(unit: any, fromMs: number, toMs: number): number {
       open.delete(k);
     }
   }
-  for (const { applyMs } of open.values()) spans.push([applyMs, toMs]);
+  for (const run of open.values())
+    spans.push([run.applyMs, unclosedEnd(run, toMs)]);
   const cut = spans
     .map(([a, b]) => [Math.max(a, fromMs), Math.min(b, toMs)] as const)
     .filter(([a, b]) => b > a)
@@ -211,7 +244,9 @@ export function run(ctx: IRoundCtx): void {
     // the healer's control over the seconds the slice shows
     const shownMs = dmgEnd - at;
     if (isHealerSpec(owner.spec) && shownMs > 0) {
-      const ccMs = controlledMs(owner, at, dmgEnd);
+      const ccMs = controlledMs(owner, at, dmgEnd, (id) =>
+        enemies.find((e) => e.id === id),
+      );
       if (ccMs > 0 && w.threatScore > 0 && w.damageRatio > 0) {
         ctx.bump("burstHealerCcPastSliceEnd");
         const logShare = ccMs / shownMs;
