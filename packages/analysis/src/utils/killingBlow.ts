@@ -132,10 +132,10 @@ export function attackerBlowFor(
     if (!isAttackerDamageRow(d)) return false;
     const t = rowMs(d);
     if (t > at || at - t > SPLIT_TRANSFER_SLACK_MS) return false;
-    // a hit logged after the split in its millisecond did not move it
-    // (bundle C review 80-WSL-BWC-1 #9: an exact amount match on a later line)
-    if ((d.logLine?.lineIndex ?? -1) > (blow.logLine?.lineIndex ?? Infinity))
-      return false;
+    // no line order: the log writes a split before its own hit in their
+    // millisecond as often as after (45dda1d9 lines 3429 / 3431: a Soul Link
+    // split absorbed 210, then Pestilence's hit absorbed 210 — bundle C
+    // review 80-WSL-BWC-1 #9, not adopted)
     // damage amounts are negative on these rows; a zero row dealt nothing
     if (Math.abs(d.amount ?? 0) === 0) return false;
     return !paired?.has(d);

@@ -598,11 +598,11 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
     ).toEqual(["4 — Starsurge (2k)"]);
   });
 
-  // bundle C review 80-WSL-BWC-1 #3 / #4 / #9 (2c832cac r6 07:31:47.514 –
+  // bundle C review 80-WSL-BWC-1 #3 / #4 (2c832cac r6 07:31:47.514 –
   // .549): a split's part a shield ate is its paired hit's, not an attack
   // named after the transfer; the pairing does not depend on where the
-  // window opens; a hit logged after the split in its ms did not move it
-  it("B11:分摊行被吸收的部分归到配对的命中;配对与窗口起点无关;同毫秒后写的命中不配", () => {
+  // window opens
+  it("B11:分摊行被吸收的部分归到配对的命中;配对与窗口起点无关", () => {
     const hit = (
       ms: number,
       spellId: string,
@@ -686,17 +686,6 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
     expect(top(5_024, hits, splits, [transferAbsorb(5_049, 2_961)])).toEqual([
       "5 — Lunar Bolt (4k; 3k of it absorbed)",
     ]);
-    // #9: an exact match logged after the split in its ms is not its hit
-    expect(
-      top(
-        0,
-        [
-          hit(5_000, "999990006", "Wrath", 3_000, 650, 10),
-          hit(5_000, "999990007", "Starfire", 3_000, 600, 12),
-        ],
-        [split(5_000, 600, 0, 11)],
-      ),
-    ).toEqual(["5 — Wrath (1k)"]);
   });
 
   // codex 85-tk-L7-T375-1 #10: a split with no attacker hit found is moved
