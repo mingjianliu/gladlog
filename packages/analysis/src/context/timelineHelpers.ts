@@ -2283,7 +2283,15 @@ export function getTopDamageSourcesInWindow(
     if (row.logLine.timestamp < startMs || row.logLine.timestamp > endMs)
       continue;
     const dmg = Math.abs(row.effectiveAmount);
-    if (dmg <= 0) continue;
+    if (dmg <= 0) {
+      // a split a shield ate whole still moved its own hit's damage: it
+      // takes that hit, so a later split cannot (codex 85-tk-L7-T375-3 #3,
+      // 2c832cac r6 lines 88216 / 88239: Sunfire's 1,954 transfer fully
+      // absorbed, then an 11-point one credited to Sunfire)
+      if (!isAttackerDamageRow(row))
+        attackerBlowFor(row, unitById, splitPaired);
+      continue;
+    }
     // the tick of an aura applied under a charm is judged by that
     // application's flags (`attributedSrcFlags`, ruling B12)
     const srcFlags = attributedSrcFlags(unit, {

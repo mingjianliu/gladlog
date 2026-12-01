@@ -580,8 +580,14 @@ function stasisStoredDoses(
           : c.logLine.timestamp,
       };
     })
-    .map((c) => ({ ...c, pressMs: stasisPressMs(unit, c) }))
-    .filter((c) => !landedBeforeStoring(unit, c, storeFromMs));
+    .map((c) => {
+      const pressMs = stasisPressMs(unit, c);
+      return {
+        ...c,
+        pressMs,
+        landed: landedBeforeStoring(unit, { ...c, pressMs }, storeFromMs),
+      };
+    });
   const doseRows = (rows: ICombatUnit["auraEvents"], event: LogEvent) =>
     (rows ?? [])
       .filter(
@@ -659,22 +665,30 @@ function stasisStoredDoses(
       // of one spell's rows under several ids, the last is the stored one
       // (Verdant Embrace's flight 360995 never replays, its landing 361195
       // does); rows of one moment both stand (Living Flame 361509 + 361469)
-      return near
-        .filter(
-          (c) =>
-            !near.some(
-              (o) =>
-                o.name === c.name &&
-                (o.refMs ?? 0) > (c.refMs ?? 0) + STASIS_ONE_PRESS_ROWS_MS,
-            ),
-        )
-        .map((c) => ({
-          spellId: c.spellId,
-          destUnitId: c.destUnitId,
-          castMs: c.castMs,
-          pressMs: c.pressMs,
-          name: c.name,
-        }));
+      return (
+        near
+          .filter(
+            (c) =>
+              !near.some(
+                (o) =>
+                  o.name === c.name &&
+                  (o.refMs ?? 0) > (c.refMs ?? 0) + STASIS_ONE_PRESS_ROWS_MS,
+              ),
+          )
+          // a candidate that had landed before the storing is dropped from the
+          // dose it was chosen for, not before the choice: the dose stays
+          // that heal's, and left empty it stored nothing known (codex
+          // 85-tk-L7-T375-3 #2: dropped before, a Hover pressed beside it
+          // became the stored spell and its next press read as a replay)
+          .filter((c) => !c.landed)
+          .map((c) => ({
+            spellId: c.spellId,
+            destUnitId: c.destUnitId,
+            castMs: c.castMs,
+            pressMs: c.pressMs,
+            name: c.name,
+          }))
+      );
     })
     .filter((stored) => stored.length > 0);
 }

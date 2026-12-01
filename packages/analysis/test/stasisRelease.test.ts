@@ -651,6 +651,39 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
     expect(isStasisReplayCast(v, "364343", S + 5_200)).toBe(false);
   });
 
+  // codex 85-tk-L7-T375-3 #2: the landed Echo is dropped from the dose it was
+  // chosen for, so a Hover pressed beside it does not become the stored spell
+  it("B8:已落地的治疗被剔除后,同一层旁边的 Hover 不顶上去", () => {
+    const S = 100_000;
+    const v = {
+      ...unit(
+        [
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", S),
+          aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", S + 587),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", S + 2_000),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370562", S + 2_000),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370562", S + 5_000),
+        ],
+        [
+          { ...cast("364343", "Echo", S - 100), destUnitId: "mate" },
+          cast("370537", "Stasis", S + 1),
+          cast("358267", "Hover", S + 100),
+          cast("358267", "Hover", S + 5_200),
+        ],
+      ),
+      healOut: [
+        {
+          logLine: { event: LogEvent.SPELL_HEAL, timestamp: S - 50 },
+          spellId: "364343",
+          spellName: "Echo",
+          destUnitId: "mate",
+        },
+      ],
+    };
+    expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([]);
+    expect(isStasisReplayCast(v, "358267", S + 5_200)).toBe(false);
+  });
+
   it("T317 (1e9169e3 r0): a replay costs nothing — the row that spent mana is the press, whichever target it is on", () => {
     const row = (ms: number, destUnitId: string, cost: number): any => ({
       ...cast("1256581", "Merithra's Blessing", ms),

@@ -521,6 +521,83 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
     ).toEqual(["4 — Windstrike Off-Hand (2k)"]);
   });
 
+  // codex 85-tk-L7-T375-3 #1 (2c832cac r6 line 87982): a hit's `absorbed` is
+  // no bound — Psychic Link absorbed 11 (net of a −1,053 Fel Armor row) yet
+  // moved 602; Void Volley after it absorbed 1,702 and moved 1,524. Neither
+  // matches exactly, so the splits pair in order, as before
+  // and #3 (lines 88216 / 88239): a split a shield ate whole still takes its
+  // hit, so a later split does not
+  it("B11:absorbed 字段不是上界;整段被吸收的分摊行也占掉它的命中", () => {
+    const hit = (
+      ms: number,
+      spellId: string,
+      spellName: string,
+      amount: number,
+      absorbed: number,
+    ) => ({
+      logLine: { timestamp: T + ms, event: LogEvent.SPELL_DAMAGE },
+      effectiveAmount: -amount,
+      amount: -amount,
+      absorbed,
+      srcUnitId: "Player-R",
+      srcUnitName: "Sha-Illidan-US",
+      srcUnitFlags: HOSTILE_PLAYER,
+      spellId,
+      spellName,
+    });
+    const split = (ms: number, amount: number, absorbed?: number) => ({
+      logLine: { timestamp: T + ms, event: LogEvent.DAMAGE_SPLIT },
+      effectiveAmount: -amount,
+      amount: -amount,
+      ...(absorbed ? { absorbed } : {}),
+      srcUnitId: "Player-S",
+      srcUnitName: "Lock-Illidan-US",
+      srcUnitFlags: 0x511,
+      destUnitFlags: 0x512,
+      spellId: "6940",
+      spellName: "Blessing of Sacrifice",
+    });
+    const top = (holderHits: unknown[], splits: unknown[]) =>
+      getTopDamageSourcesInWindow(
+        {
+          id: "Player-P",
+          reaction: CombatUnitReaction.Friendly,
+          absorbsIn: [],
+          damageIn: splits,
+        } as never,
+        T + 10_000,
+        10_000,
+        3,
+        new Map(),
+        new Map([["Sha-Illidan-US", 4]]),
+        undefined,
+        undefined,
+        undefined,
+        (id) =>
+          id === "Player-S"
+            ? ({ id: "Player-S", damageIn: holderHits } as never)
+            : undefined,
+      );
+    expect(
+      top(
+        [
+          hit(5_000, "999990001", "Psychic Link", 1_336, 11),
+          hit(5_010, "999990002", "Void Volley", 3_379, 1_702),
+        ],
+        [split(5_020, 602), split(5_030, 1_524)],
+      ),
+    ).toEqual(["4 — Void Volley (2k)", "4 — Psychic Link (1k)"]);
+    expect(
+      top(
+        [
+          hit(5_000, "999990003", "Sunfire", 6_000, 1_954),
+          hit(5_010, "999990004", "Starsurge", 4_000, 900),
+        ],
+        [split(5_020, 0, 1_954), split(5_030, 2_400)],
+      ),
+    ).toEqual(["4 — Starsurge (2k)"]);
+  });
+
   // codex 85-tk-L7-T375-1 #10: a split with no attacker hit found is moved
   // damage — never formatted as a hit by its (charmed) holder
   it("B11:找不到攻击者的分摊行不当成持有者的命中", () => {

@@ -69,19 +69,20 @@ export type UnitById = (
       Partial<Pick<ICombatUnit, "id" | "auraEvents">>)
   | undefined;
 
-/** The log's own link between a split and the hit that moved it: a
- * DAMAGE_SPLIT (Blessing of Sacrifice, Soul Link) is counted in its hit's
- * `absorbed` field (90c01e7f r2: Windstrike Off-Hand 8,245 absorbed 2,061,
- * its split 2,061; the Flametongue Attack 374 beside it absorbed 93, its
- * own split 93). So a hit whose `absorbed` is below the split's whole
- * transfer (its amount plus what a shield ate of it) did not move it, and one
- * equal to it is the hit (codex 85-tk-L7-T375-2 #1: earliest-unpaired gave
- * the 2,061 to the Flametongue hit). On 21 archives' 28,005 split rows with
- * two or more candidate hits, 83 had no candidate at or above the transfer
- * — then, as with a document stored without the field, every candidate
- * stays. Among those left: the earliest (`earliest`, a reader pairing every
- * split of a window — two hits in one millisecond write their splits in the
- * same order) or the latest. */
+/** The log's own link between a split and the hit that moved it, when it
+ * holds exactly: a DAMAGE_SPLIT (Blessing of Sacrifice, Soul Link) is
+ * counted in its hit's `absorbed` field (90c01e7f r2: Windstrike Off-Hand
+ * 8,245 absorbed 2,061, its split 2,061; 32b6a359 r5 line 102550: Ultimate
+ * Penitence absorbed 9,382, its split 1,356 + 8,026 absorbed). A hit whose
+ * `absorbed` equals the split's whole transfer (its amount plus what a
+ * shield ate of it) is that hit (codex 85-tk-L7-T375-2 #1: earliest-unpaired
+ * gave the 2,061 to a Flametongue Attack beside it). The field is no bound
+ * otherwise: it is net of other shield corrections and sums every split of
+ * the hit (codex 85-tk-L7-T375-3 #1, 2c832cac r6 line 87982: Psychic Link
+ * absorbed 11 after a −1,053 Fel Armor row, yet moved 602 + 70), so with no
+ * exact match every candidate stays. Among those left: the earliest
+ * (`earliest`, a reader pairing every split of a window — two hits in one
+ * millisecond write their splits in the same order) or the latest. */
 function pickByLoggedSplit(
   blow: DamageRow,
   candidates: readonly DamageRow[],
@@ -90,8 +91,6 @@ function pickByLoggedSplit(
   let pool = candidates;
   if ((blow.logLine?.event as string | undefined) === LogEvent.DAMAGE_SPLIT) {
     const moved = Math.abs(blow.amount ?? 0) + (blow.absorbed ?? 0);
-    const carriers = pool.filter((d) => (d.absorbed ?? 0) >= moved);
-    if (carriers.length > 0) pool = carriers;
     const exact = pool.filter((d) => d.absorbed === moved);
     if (exact.length > 0) pool = exact;
   }
@@ -104,8 +103,9 @@ function pickByLoggedSplit(
 /** The attacker blow behind an overkill row: the row itself, or — when it is
  * a split (`isAttackerDamageRow` false) — the attacker's hit on the split's
  * source (the link holder) that moved the damage: its latest attacker row
- * with damage at or before the split, inside `SPLIT_TRANSFER_SLACK_MS`, among
- * the hits whose logged `absorbed` carries the split (`pickByLoggedSplit`). With
+ * with damage at or before the split, inside `SPLIT_TRANSFER_SLACK_MS` — the
+ * one whose logged `absorbed` is exactly the split's transfer first
+ * (`pickByLoggedSplit`). With
  * no such row (or no `unitById` to find the holder) it is undefined and the
  * caller falls back to its top sources: the victim's own earlier hit is no
  * evidence of the lethal attack (codex F20-07: 114a4df7 r0, Shooting Stars
