@@ -3488,9 +3488,10 @@ export function enemyDefensiveEventsUncached(
     Object.values(
       (combat as { units?: Record<string, ICombatUnit> }).units ?? {},
     ),
-    // the round's end, the ledger's (`roundEndMs`), whatever end this
-    // caller handed (codex 80-WSL-BWC-1 #8)
-    roundEndMs(combat),
+    // the round's end, the ledger's (codex 80-WSL-BWC-1 #8): the one the
+    // caller handed, else `roundEndMs` of the combat — a bare start / end
+    // span knows no bracket and reads the log's end (85-tk-L2-T276-bwc-1 #1)
+    roundEndAtMs ?? roundEndMs(combat),
   )) {
     const classified = selfDefensiveMechanism(c.spellId);
     // a dodge that on THIS unit also takes a percentage off all damage

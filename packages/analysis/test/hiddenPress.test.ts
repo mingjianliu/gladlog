@@ -11,7 +11,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { buildAuraIntervalsUncached } from "../src/utils/auraIntervals";
 import { cooldownMayReturnEarlyFor } from "../src/utils/cooldowns";
-import { selfSaveCasts } from "../src/utils/enemyDefensives";
+import {
+  enemyDefensiveEventsUncached,
+  selfSaveCasts,
+} from "../src/utils/enemyDefensives";
 import {
   chargelessBatchAuraMs,
   hiddenAuraLifeMs,
@@ -286,6 +289,14 @@ describe("T276 × bundle C review (codex 80-WSL-BWC-1 #6 #7 #8)", () => {
     expect(inRound[0]!.unseenPress).toBe(true);
     expect(inRound[0]!.noPressLogged).toBeFalsy();
     expect(hiddenPressMs(u, EVASION, T0, at(70))).toEqual([at(68)]);
+    // …and the [ENEMY DEF] reader on a bare start / end span reads the
+    // round's end its caller handed (85-tk-L2-T276-bwc-1 #1)
+    const span = { startTime: T0, endTime: at(72) };
+    const ev = enemyDefensiveEventsUncached(u, [], span, at(70)).filter(
+      (e) => Math.abs(e.atSeconds - 68) < 1e-6,
+    );
+    expect(ev.length).toBeGreaterThan(0);
+    expect(ev.every((e) => !e.noPressLogged)).toBe(true);
   });
 });
 
