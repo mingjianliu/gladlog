@@ -53,4 +53,27 @@ describe("restatedRemovalReading", () => {
       restatedRemovalReading([row(A, 0), row(R, 994), row(A, 992)], 1, [], "1"),
     ).toBe("end");
   });
+
+  it("a shapeshift form re-stated 3 ms later is the same aura; 6 ms later, an end (T417, 352b7bd2 r5 Ancient of Lore)", () => {
+    const aol = (event: string, timestamp: number) => ({
+      spellId: "473909",
+      logLine: { event, timestamp },
+    });
+    expect(
+      restatedRemovalReading(
+        [aol(A, 0), aol(R, 9000), aol(A, 9003)],
+        1,
+        [],
+        "473909",
+      ),
+    ).toBe("same-aura");
+    expect(
+      restatedRemovalReading(
+        [aol(A, 0), aol(R, 9000), aol(A, 9006)],
+        1,
+        [],
+        "473909",
+      ),
+    ).toBe("end");
+  });
 });

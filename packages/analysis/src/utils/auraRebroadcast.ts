@@ -388,7 +388,9 @@ export function dropSupersededAuraBreaks<
  * (`scan5/offListPress.ts` lastsBeyond / early end).
  *
  *  - `end`: the aura ended (no APPLIED of it from the same source re-states
- *    it within `AURA_REBROADCAST_GAP_MS`, never stamped before the REMOVED).
+ *    it within `auraRebroadcastGapMs` of the aura — a shapeshift form's own
+ *    wider bound, T417 / codex 80-WSL-BWC-1 #10 — never stamped before the
+ *    REMOVED).
  *  - `later-press`: a re-statement with a press of the spell by the presser
  *    around it — its cast row up to `REAPPLY_CAST_LEAD_MS` before the pair
  *    (T331's reading) or up to `AURA_BEFORE_CAST_ROW_MAX_MS` after it
@@ -404,7 +406,10 @@ export function dropSupersededAuraBreaks<
  */
 export type RestatedRemovalReading = "end" | "later-press" | "same-aura";
 export function restatedRemovalReading(
-  rows: ReadonlyArray<{ logLine: { event: string; timestamp: number } }>,
+  rows: ReadonlyArray<{
+    spellId?: string | null;
+    logLine: { event: string; timestamp: number };
+  }>,
   k: number,
   presserCasts: ReadonlyArray<{
     spellId?: string;
@@ -422,7 +427,7 @@ export function restatedRemovalReading(
     !next ||
     next.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
     next.logLine.timestamp < at ||
-    next.logLine.timestamp - at > AURA_REBROADCAST_GAP_MS
+    next.logLine.timestamp - at > auraRebroadcastGapMs(removed.spellId)
   )
     return "end";
   return presserCasts.some(
