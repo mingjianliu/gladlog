@@ -9519,3 +9519,22 @@ freeToPressPastReturn 3 -> 0 and auraMasteryInAccusation 42 -> 40 on the 605 and
 T371 and T392's burst-danger exclusion have no scan kind of their own here;
 their numbers are on their own bases in the attempts. Eval-only, desktop or the
 zh report, so this check cannot show them: T377, T382, T383, T385, T390, T419.
+
+v691 (2026-12-01; pipeline Mac bundle M9, batch B282: T404 T421 T418). No
+prompt line changes (capture hash-equal). Eval-side only: scan5 computes
+shared producer extractors once per round and its slowest modules (fact9d,
+t41, t234's burst points, parsed rows) reuse round-level work (T404, T421);
+gates that restated a producer decision now import the producer's constants
+and readers (t11, t169, fact9e, t279, t290, trinketLock; one exported
+'presses before t' cooldown view), and the ones left are registered in the
+predicate index (T418); verify walks four chunks per worker by default, logs
+each chunk and the workers' tail, drops chunks a default cut left empty, and
+a join keeps the walk's chunk count and sorts coverage rows. Check BM-9 (dev
+cfce9a4fd -> b86351f13, wsl2, 605 + 1215): captures identical (3519 | 2955
+owners), gates diff 0 lines on both, violation kinds 837 | 826 all
+unchanged, in-total violations 11322 -> 11322 | 9480 -> 9480, inventory rows
+425929 | 380428 unchanged. The a1593e01f follow-up changes only chunk
+splitting and the join's row order. Verify walks at --workers 8 took 15.5 |
+13.1-13.3 min against 21.3-21.4 | 18.5-18.6 min in the earlier BM-8b check
+on the same corpora (a different job, and the scan5 work is in the delta
+too); the whole check took 81 min against 104.

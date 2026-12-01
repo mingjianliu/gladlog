@@ -2125,5 +2125,11 @@
  *  Immolation, Windwalker's 12.0 4pc, Vicious Agility and the Mistweaver
  *  12.1 4pc kick are modelled; the behaviorPrior / burstWindowPrior tables
  *  are regenerated. See docs/prompt-version-history.md.
+ *
+ * v691 (2026-12-01; pipeline Mac bundle M9, batch B282: T404 T421 T418): No
+ *  change to the page (eval-only batch): scan5 shares round-level producer
+ *  work, gates import the producer's predicates instead of restating them,
+ *  and verify splits its walk into chunks.
+ *  See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 690;
+export const PROMPT_VERSION = 691;
