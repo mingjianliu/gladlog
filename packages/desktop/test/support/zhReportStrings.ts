@@ -39,6 +39,8 @@ const NAME_KEYS = new Set([
   "srcName",
   "destName",
 ]);
+/** The `NAME_KEYS` an event's own source and target sit under. */
+const EVENT_NAME_KEYS = new Set(["srcName", "destName"]);
 /** The keys a spell id sits under: the renderer names an id the log left
  * unnamed through `getEnglishSpellName` (`displaySpellName`), so that name
  * of every id the round carries is a name too (T419). */
@@ -80,7 +82,11 @@ export function zhRunNames(
       if (typeof v === "string") {
         if (NAME_KEYS.has(k)) {
           names.add(v);
-          names.add(v.split("-")[0]!);
+          // an event's name stays whole: a pet's carries no realm, and a
+          // player's is the unit's own, split there — splitting any event
+          // name would make `Exposed` of `Exposed-Claw` a name (codex
+          // T419-1 #1)
+          if (!EVENT_NAME_KEYS.has(k)) names.add(v.split("-")[0]!);
         }
       } else walk(v, depth + 1);
       if (

@@ -543,19 +543,21 @@ describe("codex T383-1 review cases", () => {
 });
 
 describe("T419: the names the renderer prints are read where it reads them", () => {
-  // a round with one mage, her Felhunter-kicked enemy's pet, and the ids
-  // the renderer names through getEnglishSpellName
+  // a round with one mage whose events carry the names and ids, nested as
+  // the parser's round nests them (`units.<id>.actionsOut[]`, the shape the
+  // corpus's Felhunter kicker names sit in: `srcName` / `destName`); the
+  // ids are the ones the renderer names through getEnglishSpellName
   const src = (events: unknown[]) =>
     ({
       units: {
-        m1: { name: "Testmage-Realm-US", spellCastEvents: events },
+        m1: { name: "Testmage-Realm-US", actionsOut: events },
       },
     }) as unknown as ReportSource;
   const names = (events: unknown[]) => zhRunNames(src(events));
 
   it("a pet's or summon's name from the event that carries it (kicksTaken)", () => {
     const label = "Spell Lock 打断 Arcane Missiles(Felpup)";
-    const kick = { srcName: "Felpup", spellId: "19647" };
+    const kick = { destName: "Felpup", spellId: "19647" };
     expect(zhLatinRuns(label, names([kick]))).toEqual([]);
     expect(zhLatinRuns(label, names([]))).toEqual(["Arcane Missiles(Felpup"]);
   });
@@ -594,14 +596,55 @@ describe("T419: the names the renderer prints are read where it reads them", () 
         "Devour Magic 驱散 First In, Last Out(Testmage-Realm-US) too late",
         n,
       ),
-    ).toEqual(["Testmage-Realm-US) too late"]);
+    ).toEqual(["First In, Last Out(Testmage-Realm-US) too late"]);
     expect(
       zhLatinRuns("Spell Lock 打断 Arcane Missiles(Felpup) was kicked", n),
     ).toEqual(["Arcane Missiles(Felpup) was kicked"]);
     expect(
       zhLatinRuns("敌方爆发 · Invoke Xuen, the White Tiger + burst window", n),
-    ).toEqual(["burst window"]);
+    ).toEqual(["Invoke Xuen, the White Tiger + burst window"]);
     // a compound name's words alone are no name
     expect(zhLatinRuns("驱散 Last Out", n)).toEqual(["Last Out"]);
+  });
+});
+
+describe("T419 review (codex T419-1): masking keeps what the checks need", () => {
+  const src = (events: unknown[]) =>
+    ({
+      units: { m1: { name: "Testmage-Realm-US", actionsOut: events } },
+    }) as unknown as ReportSource;
+  const set = (...n: string[]) => new Set(n);
+
+  it("#1 an event's name is no name for its part before a hyphen", () => {
+    const n = zhRunNames(src([{ srcName: "Exposed-Claw" }]));
+    expect(zhLatinRuns("治疗暴露(Exposed)", n)).toEqual(["Exposed"]);
+  });
+
+  it("#2 an English word before a compound name, and `;` after one, still fail", () => {
+    const n = set("Vela (Echo)", "Oris");
+    expect(zhLatinRuns("被打断 by Vela (Echo)", n)).toEqual(["by Vela (Echo)"]);
+    expect(zhLatinRuns("Vela (Echo); Oris 可用", n)).toEqual(["; "]);
+  });
+
+  it("#3 a name matches whole words only, the longest at its position", () => {
+    expect(zhLatinRuns("施放 Vela, Echoes", set("Vela, Echo"))).toEqual([
+      "Vela, Echoes",
+    ]);
+    expect(
+      zhLatinRuns(
+        "Sun, Moon、Night Sun, Moon 可用",
+        set("Sun, Moon", "Night Sun, Moon"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("#4 a name that starts with Chinese is read whole", () => {
+    const n = zhRunNames(src([{ spellName: "强化Vela" }]));
+    expect(zhLatinRuns("驱散了强化Vela", n)).toEqual([]);
+  });
+
+  it("#5 a repeated first word is tried once per position, not against the whole text", () => {
+    const text = `可用 ${"Aster ".repeat(256)}Aster, Echo`;
+    expect(zhLatinRuns(text, set("Aster, Echo", "Aster"))).toEqual([]);
   });
 });

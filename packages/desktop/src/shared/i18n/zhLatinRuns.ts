@@ -107,40 +107,78 @@ export function zhReportDictionaryLatinWords(): Set<string> {
 const COMPOUND_NAME = /[,+/()→]|\p{Script=Han}/u;
 /** A Latin word, as a compound name's index key and the text's lookup. */
 const NAME_WORD = /\p{Script=Latin}[\p{Script=Latin}\d'’-]*/gu;
-/** What a compound name is masked with: no Latin, no Chinese, so a run
- * stops at it and nothing reads it as a word. */
-const NAME_MASK = "\uFFFC";
+/** What a compound name is masked with: one Latin word per occurrence, so
+ * the run around it keeps its length and its Latin ends (`by <name>` is a
+ * 3+-letter run, `<name>; Oris` an English list), and the run is reported
+ * with the name put back (codex T419-1 #2). */
+const NAME_MASK = (i: number) => `Qxname${i}q`;
+const NAME_MASK_WORD = /^Qxname\d+q$/;
+const NAME_MASK_ANY = /Qxname(\d+)q/g;
+/** A compound name in the index: the name, and where its first Latin word
+ * sits in it (`强化Vela`: 2 — a Han-first name, codex T419-1 #4). */
+interface ICompoundName {
+  name: string;
+  lead: number;
+}
 const compoundIndexes = new WeakMap<
   ReadonlySet<string>,
-  Map<string, string[]>
+  Map<string, ICompoundName[]>
 >();
 /** The compound names of `names` keyed by their first Latin word, longest
  * first — one pass over the set, kept for as long as the set lives. */
-function compoundIndex(names: ReadonlySet<string>): Map<string, string[]> {
+function compoundIndex(
+  names: ReadonlySet<string>,
+): Map<string, ICompoundName[]> {
   let idx = compoundIndexes.get(names);
   if (idx) return idx;
   idx = new Map();
-  for (const n of names) {
-    if (!COMPOUND_NAME.test(n)) continue;
-    const first = n.match(NAME_WORD)?.[0];
-    if (!first || !n.startsWith(first)) continue;
-    const list = idx.get(first) ?? [];
-    list.push(n);
-    idx.set(first, list);
+  for (const name of names) {
+    if (!COMPOUND_NAME.test(name)) continue;
+    const first = new RegExp(NAME_WORD.source, "u").exec(name);
+    if (!first) continue;
+    const list = idx.get(first[0]) ?? [];
+    list.push({ name, lead: first.index });
+    idx.set(first[0], list);
   }
-  for (const list of idx.values()) list.sort((a, b) => b.length - a.length);
+  for (const list of idx.values())
+    list.sort((a, b) => b.name.length - a.name.length);
   compoundIndexes.set(names, idx);
   return idx;
 }
-/** `text` with every compound name it holds masked (`NAME_MASK`). */
-function maskCompoundNames(text: string, names: ReadonlySet<string>): string {
+/** A Latin letter or digit: what may not follow a name, so `Vela, Echo`
+ * does not match inside `Vela, Echoes` (codex T419-1 #3). */
+const WORD_CHAR = /[\p{Script=Latin}\d]/u;
+/** `text` with every compound name it holds masked, left to right, the
+ * longest complete name at each word (never part of a longer one, never a
+ * name cut off mid-word); `masked[i]` is the name under `NAME_MASK(i)`.
+ * Each word is tried only against its own names, at its own position. */
+function maskCompoundNames(
+  text: string,
+  names: ReadonlySet<string>,
+): { text: string; masked: string[] } {
+  const masked: string[] = [];
   const idx = compoundIndex(names);
-  if (!idx.size) return text;
-  let out = text;
-  for (const w of text.match(NAME_WORD) ?? [])
-    for (const n of idx.get(w) ?? [])
-      if (out.includes(n)) out = out.split(n).join(NAME_MASK);
-  return out;
+  if (!idx.size) return { text, masked };
+  let out = "";
+  let last = 0;
+  for (const w of text.matchAll(NAME_WORD)) {
+    if (w.index < last) continue;
+    for (const c of idx.get(w[0]) ?? []) {
+      const start = w.index - c.lead;
+      const end = start + c.name.length;
+      if (
+        start < last ||
+        !text.startsWith(c.name, start) ||
+        WORD_CHAR.test(text[end] ?? "")
+      )
+        continue;
+      out += text.slice(last, start) + NAME_MASK(masked.length);
+      masked.push(c.name);
+      last = end;
+      break;
+    }
+  }
+  return { text: out + text.slice(last), masked };
 }
 
 /** The offending Latin runs of `text` (empty when it holds no Chinese). */
@@ -149,10 +187,15 @@ export function zhLatinRuns(
   names: ReadonlySet<string>,
 ): string[] {
   if (!CJK.test(rawText)) return [];
-  const text = maskCompoundNames(rawText, names);
+  const { text, masked } = maskCompoundNames(rawText, names);
+  const unmask = (r: string) =>
+    r.replace(NAME_MASK_ANY, (_, i: string) => masked[Number(i)] ?? _);
   const terms = ZH_REPORT_LATIN_TERMS;
   const okAs = (p: string) =>
-    names.has(p) || terms.has(p) || NUMBER_WITH_UNIT.test(p);
+    names.has(p) ||
+    terms.has(p) ||
+    NUMBER_WITH_UNIT.test(p) ||
+    NAME_MASK_WORD.test(p);
   // a name followed by its numbers (`Psychic Scream 6.0s`)
   const ok = (p: string) => okAs(p) || okAs(p.replace(TRAILING_NUMBERS, ""));
   const out: string[] = [];
@@ -175,7 +218,7 @@ export function zhLatinRuns(
       continue;
     // a run of dictionary words and numbers only (`CD 6s`)
     if (run.split(/\s+/).every(ok)) continue;
-    out.push(run);
+    out.push(unmask(run));
   }
   if (EN_LIST_SEP.test(text)) out.push("; ");
   return out;
