@@ -873,6 +873,30 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     expect(out).toHaveLength(0);
   });
 
+  it("最近的宿主不能带伴随时,伴随不改挂到更远的按键上(codex 1e)", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-W"),
+        cast("361469", 6, "Player-X"),
+        cast("1265980", 6, "Player-X"),
+        cast("362969", 6.03, "Player-W"),
+      ],
+      missesOut: [
+        reflect("361469", 5.96),
+        reflect("361469", 6.1),
+        reflect("1265980", 6.5),
+        reflect("362969", 6.05),
+      ],
+      damageIn: [
+        hitBack("361469", 5.98, 6_000),
+        hitBack("361469", 6.2, 6_000),
+        hitBack("1265980", 6.6, 10_000),
+        hitBack("362969", 6.1, 16_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
   it("单独就过线的那个照旧自己一行,伴随的不并进去", () => {
     const out = run({
       history: true,

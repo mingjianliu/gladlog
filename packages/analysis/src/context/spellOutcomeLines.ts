@@ -1260,7 +1260,12 @@ export function reflectPressKeys(
     // not here, is no proc: it stays alone
     if (!r && casts.some((c) => ofChain(c, chain))) return solo;
     const anchor = r ? r.logLine.timestamp : chain.first.logLine.timestamp;
-    let host: (typeof casts)[number] | undefined;
+    // the nearest press is the host; one that cannot take a companion
+    // (two presses in its chain, or a proc spanning its next cast) leaves
+    // the chain alone -- the search never falls through to a farther
+    // press (codex 85-tk-L4-T406-1e: Twin Flame, its Living Flame chain
+    // holding two presses, joined an Azure Strike 30 ms later)
+    let hostIdx = -1;
     chains.forEach((o, j) => {
       const h = own[j];
       if (
@@ -1268,21 +1273,23 @@ export function reflectPressKeys(
         o.isControl ||
         !h ||
         !isPress[j] ||
-        pressesTwice(j) ||
         o.first.destUnitId !== chain.first.destUnitId ||
         ofChain(h, chain) ||
         Math.abs(h.logLine.timestamp - anchor) > PRESS_EFFECT_LEAD_MS ||
-        (!r && (!procFiresWith(chain, h) || spansNextPress(chain, h)))
+        (!r && !procFiresWith(chain, h))
       )
         return;
       if (
-        !host ||
+        hostIdx < 0 ||
         Math.abs(h.logLine.timestamp - anchor) <
-          Math.abs(host.logLine.timestamp - anchor)
+          Math.abs(own[hostIdx]!.logLine.timestamp - anchor)
       )
-        host = h;
+        hostIdx = j;
     });
-    return host ? keyOf(host) : r ? keyOf(r) : solo;
+    const host = hostIdx >= 0 ? own[hostIdx]! : undefined;
+    if (host && !pressesTwice(hostIdx) && (r || !spansNextPress(chain, host)))
+      return keyOf(host);
+    return r && !host ? keyOf(r) : solo;
   });
 }
 
