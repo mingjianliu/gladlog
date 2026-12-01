@@ -392,6 +392,24 @@ describe("verify/run.ts --chunks / --join-from (T263)", () => {
     expect(keptDirs(cap)).toEqual([]);
   }, 120_000);
 
+  it("drops a chunk the weighted cut left empty when the count is the default", () => {
+    // a small archive, then a large one: two chunks by default (four per
+    // worker, capped at the two archives), but the cut by size puts both in
+    // the first (codex 80-PIPE-268-M9-2 #1)
+    const cap = mkdtempSync(join(tmpdir(), "verify-"));
+    const context = join(cap, "s0", "context");
+    mkdirSync(context, { recursive: true });
+    const big = join(cap, "big.txt");
+    writeFileSync(big, "x\n".repeat(1_000_000));
+    writeFileSync(join(context, "1-1-1.txt"), `/nowhere/1\nowner\n`);
+    writeFileSync(join(context, "2-1-1.txt"), `${big}\nowner\n`);
+    const out = join(cap, "out");
+    const r = runner(cap, out, "--workers", "1");
+    expect(r.status).toBe(0);
+    expect(r.stdout + r.stderr).toContain("verify: 1 chunks on 1 workers");
+    expect(r.stdout).toContain("2/2 contexts");
+  }, 120_000);
+
   // root writes through a read-only directory, and on Windows the mode bits
   // of a directory do not stop a file being made in it: nothing here would fail
   it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(

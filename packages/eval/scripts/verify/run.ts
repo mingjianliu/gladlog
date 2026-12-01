@@ -59,7 +59,12 @@ import {
   type IReported,
 } from "./coverage";
 import { type MergeRule, mergeState } from "./merge";
-import { forEachContext, listContextFiles, splitContexts } from "./rounds";
+import {
+  forEachContext,
+  type IContextFile,
+  listContextFiles,
+  splitContexts,
+} from "./rounds";
 import { argOf, type IScan, type IScanOpts } from "./scan";
 import {
   chunkStatePath,
@@ -440,6 +445,19 @@ async function main(): Promise<void> {
     console.error(`verify: no contexts under ${DIR}`);
     process.exit(1);
   }
+  // cut once, here, before the walk's manifest records the chunk count: no
+  // worker and no retry reads an archive's size again. The weighted cut can
+  // put two archives in one chunk and leave another empty; a default count
+  // drops the empty ones, so no worker loads the scans for nothing (codex
+  // 80-PIPE-268-M9-2 #1). A count the caller gave is kept as given.
+  let split: IContextFile[][] | undefined;
+  if (!JOIN_FROM) {
+    split = splitContexts(DIR!, selected, CHUNKS, ARCHIVE_DIR);
+    if (CHUNKS_GIVEN === undefined) {
+      split = split.filter((c) => c.length > 0);
+      CHUNKS = split.length;
+    }
+  }
   /** the capture's own hash, when it has one: the same path can hold another
    * capture by the time a kept walk is joined */
   let captureHash: string | null = null;
@@ -569,9 +587,7 @@ async function main(): Promise<void> {
     const paths = Array.from({ length: CHUNKS }, (_, k) =>
       chunkStatePath(tmp, k),
     );
-    // cut once, here: no worker and no retry reads an archive's size again
-    if (!JOIN_FROM)
-      writeSplit(tmp, splitContexts(DIR!, selected, CHUNKS, ARCHIVE_DIR));
+    if (split) writeSplit(tmp, split);
     // the one shutdown: it also kills, after 5 s, a worker SIGTERM left
     const stopWatch = watchMemory(children, () => void stopWorkers());
     try {
@@ -648,7 +664,15 @@ async function main(): Promise<void> {
         coverage: ICoverageRow[];
       };
       partsOf.set(p, part.parts);
-      for (const row of part.coverage) coverage.push(row);
+      // a walk kept by an older runner wrote its rows unsorted (codex
+      // 80-PIPE-268-M9-2 #2): sort here too, so a join reports the bytes a
+      // fresh walk would
+      for (const row of part.coverage)
+        coverage.push({
+          ...row,
+          hit: [...row.hit].sort(),
+          fail: [...row.fail].sort(),
+        });
       for (const [k, ms] of part.timing)
         totals.set(k, (totals.get(k) ?? 0) + ms);
       unmapped.push(...part.unmapped);
