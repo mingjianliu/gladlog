@@ -93,6 +93,24 @@ describe("scan5/t279 commandEntryVerdict", () => {
     ).toBe("not its execution");
   });
 
+  it("a command whose pet kick a Grounding Totem took: the pet's row names the totem, the entry stays executed", () => {
+    const { owner, units } = round([52.224], []);
+    units[1].spellCastEvents.push({
+      ...cast("Creature-pet", "19647", 52.224),
+      destUnitId: "Creature-grounding",
+    });
+    expect(
+      commandEntryVerdict(
+        owner,
+        units,
+        at(52.224),
+        "119910",
+        undefined,
+        "enemy",
+      ),
+    ).toBe("ok");
+  });
+
   it("codex 85-tk-L6-T418-1 #1: the same two commands in the reverse row order — the pet's own target still decides", () => {
     const { owner, units } = round([], []);
     // B's command logged first, A's second, in one ms; the pet's one Spell

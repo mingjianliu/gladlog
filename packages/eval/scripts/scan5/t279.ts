@@ -109,11 +109,25 @@ export function commandEntryVerdict(
   // the entry's own row: owner, ms and id, and the unit it was aimed at —
   // two commands of one ms at two targets are two rows, and the pet's one
   // execution answers one of them (bundle B review 80-WSL-BWB-2 #6, T418).
-  // Which one is the unit the pet's own row names: the producer pairs two
-  // equally near commands by row order, so the owner row it took decides
-  // the target only when the pet's row names none (codex 85-tk-L6-T418-1 #1)
+  // Which one is the unit the pet's own row names, when that is one of the
+  // commands' targets: the producer pairs two equally near commands by row
+  // order (codex 85-tk-L6-T418-1 #1). A pet row naming another unit — the
+  // Grounding Totem that took the kick (`[IMMUNE: …'s totem]`) — or none
+  // leaves the owner row the producer paired to decide.
   const named = (id: unknown): string | undefined =>
     id && !/^0+$/.test(String(id)) ? String(id) : undefined;
+  const commandTargets = new Set(
+    ((owner.spellCastEvents ?? []) as any[])
+      .filter(
+        (e) =>
+          ev(e) === SUCCESS &&
+          e.srcUnitId === owner.id &&
+          tsOf(e) === kickMs &&
+          e.spellId === spellId,
+      )
+      .map((e) => named(e.destUnitId))
+      .filter((t): t is string => t !== undefined),
+  );
   const executed = [...pressed.petExecIdOf.entries()].some(([row, petId]) => {
     if (
       row.srcUnitId !== owner.id ||
@@ -126,7 +140,12 @@ export function commandEntryVerdict(
     const petRow = petCasts.find(
       (e) => e.srcUnitId === petId && tsOf(e) === execMs,
     );
-    return (named(petRow?.destUnitId) ?? named(row.destUnitId)) === targetId;
+    const petTarget = named(petRow?.destUnitId);
+    return (
+      (petTarget !== undefined && commandTargets.has(petTarget)
+        ? petTarget
+        : named(row.destUnitId)) === targetId
+    );
   });
   return executed ? "ok" : "not its execution";
 }
