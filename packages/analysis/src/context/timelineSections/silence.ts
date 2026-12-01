@@ -152,7 +152,14 @@ export function silenceEndReading(
     !closedByOwnRemoval(u, s)
       ? undefined
       : breakAbilityPresses(u).find((p) =>
-          breakPressEndedSilence(s.from, s.removedMs!, p, s.spellId, u),
+          breakPressEndedSilence(
+            s.from,
+            s.removedMs!,
+            p,
+            s.spellId,
+            u,
+            s.srcUnitId,
+          ),
         );
   return {
     stillOnAtRoundEnd,

@@ -263,3 +263,30 @@ describe("breakPressEndedSilence — DR included (codex 85-tk-L6-T370-1 #2)", ()
     ).toBe(true);
   });
 });
+
+describe("breakPressEndedSilence — the caster's own DR level (codex 80-PIPE-267-M8 #3)", () => {
+  it("two priests' Silences on one ms: the second, on 50 %, ran its 2 s — the racial after it broke nothing", () => {
+    const from = (src: string, event: LogEvent, atMs: number) => ({
+      ...aura(event, atMs),
+      srcUnitId: src,
+      srcUnitName: src,
+    });
+    const u = holder({
+      auraEvents: [
+        from("e1", LogEvent.SPELL_AURA_APPLIED, T0 + 10_000),
+        from("e2", LogEvent.SPELL_AURA_APPLIED, T0 + 10_000),
+        from("e2", LogEvent.SPELL_AURA_REMOVED, T0 + 12_000),
+        from("e1", LogEvent.SPELL_AURA_REMOVED, T0 + 14_000),
+      ],
+    });
+    const press = pressAt(T0 + 11_999);
+    // without the caster the lookup finds the first priest's Full landing:
+    // the 2 s read as cut short — the reading this fix replaces
+    expect(
+      breakPressEndedSilence(T0 + 10_000, T0 + 12_000, press, SILENCE, u),
+    ).toBe(true);
+    expect(
+      breakPressEndedSilence(T0 + 10_000, T0 + 12_000, press, SILENCE, u, "e2"),
+    ).toBe(false);
+  });
+});

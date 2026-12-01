@@ -1616,6 +1616,10 @@ function silenceRanFullLength(
   spellId: string,
   holder: ICombatUnit | undefined,
   withDr: boolean,
+  /** the silence's caster: two Silences on one ms from two priests land
+   * Full and 50 % — the DR level is this caster's application's (codex
+   * 80-PIPE-267-M8 #3, as the setup tag's `drLevelAtLanding` reads it) */
+  srcUnitId?: string,
 ): boolean {
   const official = ccFullDurationForApplication(
     spellId,
@@ -1641,7 +1645,7 @@ function silenceRanFullLength(
       undefined,
       ccLengthIsDrEvidence,
     ),
-    { applyMs: fromMs, spellId },
+    { applyMs: fromMs, spellId, srcUnitId },
   );
   return ranMs >= official * drDurationFactor(level) * 1000;
 }
@@ -1659,11 +1663,13 @@ export function breakPressEndedSilence(
   press: { ts: number; spellId: string },
   spellId: string,
   holder?: ICombatUnit,
+  /** the silence's caster (`silenceRanFullLength`'s DR level) */
+  srcUnitId?: string,
 ): boolean {
   return (
     breakRemovesCc(press.spellId, spellId) &&
     castEndedCcWindow({ applyMs: fromMs, removeMs: endMs }, press.ts) &&
-    !silenceRanFullLength(fromMs, endMs, spellId, holder, true)
+    !silenceRanFullLength(fromMs, endMs, spellId, holder, true, srcUnitId)
   );
 }
 
