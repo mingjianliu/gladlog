@@ -9399,39 +9399,50 @@ d0abdaa7, 1215 dc8a073c); by its own tie probe over every priced anchor
 25 s (back to its pre-T331-bwb2 value), and nothing else. Per kind (605 | 1215;
 numbers the tickets share are marked not split by ticket, and a ticket whose own
 effect this check cannot show says so): T356 — Capacitor Totem's [HEALER
-EXPOSURE] reach depends on readiness; every rise is a capacitorWindow row moving
-between its readiness / listing cells (press ready | listed 0 -> 276 | 0 ->
-189), the category's total unchanged (1,279 | 816). T280 — no position
-interpolated across a long gap with no rows: ccDistanceLongSpan interpolated
-1,960 | 1,716 -> 0, beyond the control's reach 141 | 96 -> 0. T305, T311, T312
-(with T280 and T356; not split by ticket) — a [HEALER EXPOSURE] threat must be
-able to land: the healer targetable, the threat in reach of its own cast, the
-stun's creature type: exposureThreatUntargetable 1,168 | 822 -> 0,
-exposureThreatReach 541 | 456 -> 0, exposureThreatCreatureType (Wake of Ashes on
-a Humanoid) 18 | 6 -> 0; [HEALER EXPOSURE] lines -1,647 / +1,333 | -1,203 /
-+906, so the exposure checks read 8.1 % | 7.3 % fewer rows. T325 — an offensive
-re-stealth Vanish is not a forced immunity: immunityBaitedSelfBroken Vanish
-203 | 141 -> 0 (its checked rows 1,670 -> 1,449 | 1,272 -> 1,125). T320 — enemy
-Purgatory and Kill or Be Killed print their cheat-death line:
-cheatDeathProcNoLine 5 -> 0 on the 605 (none on the 1215). T331 — a DoT
-re-pressed as REMOVED + APPLIED re-anchors like a refresh: rotDotCount
-undercount 3 -> 0 on the 605 (45e12c2b r2 1:06, 5 -> 6 active DoTs, three owner
-views). T279 and T372 (not split) — the owner's Command Demon is not a pet Spell
-Lock, and a pet's baited kick counts for its owner: sameSecondIdenticalLine
-[KICK] 1 | 5 -> 0, petKickerMissed 4 | 5 -> 0, kickEatenCancelsShort 4 | 6 -> 0;
-[KICK] lines -22 / +18 | -40 / +21 (d86164f1 r2 2:35's two "hit nothing" lines
-gone). T301, T340, T341 (not split) — a reflected offensive debuff is its
-caster's cooldown, offensive-aura ownership and aura lives read one builder:
-offensiveTagNoCooldownUp 20 | 27 -> 0, offensiveTagWrong 3 | 6 -> 0 | 3,
-healerHeldFriendlyTag 6 | 12 -> 0, reachStatedWholeBuff 10 | 2 -> 0 | 1,
-pressEffectRefusedListed (refused REFLECT) 3 -> 0. T373 — a later, separate
-SPELL_CAST_FAILED is not the bar's end: refusedAfterPress 2 -> 0 on the 605 (two
-[CAST STOPPED] lines). Not split by ticket: stealthSelfEndedClause missing
-634 | 636 -> 0, exposureThreatUnderCover 470 | 291 -> 440 | 285,
+EXPOSURE] reach depends on readiness: capacitorWindow own radius-40 yd | press
+ready | listed 0 -> 276 | 0 -> 189. The other capacitorWindow rises (the two
+on-cooldown no-line cells +6 | +6 and +9 | +9, within own radius | press
+ready | no line +3 on the 605) are not split by ticket; every capacitorWindow
+move is between its readiness / listing cells, the category's total unchanged
+(1,588 | 1,131). T280 — a guarded position read never interpolates across a long
+gap with no rows: petKickerMissed 4 | 5 -> 0 (56d74f09 r1, the nearest pet 23 ->
+22 yd across a 5.0 s gap), ccDistanceLongSpan interpolated 1,960 | 1,716 -> 0,
+beyond the control's reach 141 | 96 -> 0. T305, T311, T312 (with T280 and T356;
+not split by ticket) — a [HEALER EXPOSURE] threat must be able to land: the
+healer targetable, the threat in reach of its own cast, the stun's creature
+type: exposureThreatUntargetable 1,168 | 822 -> 0, exposureThreatReach 541 | 456
+-> 0, exposureThreatCreatureType (Wake of Ashes on a Humanoid) 18 | 6 -> 0;
+[HEALER EXPOSURE] lines -1,647 / +1,333 | -1,203 / +906, so the four
+exposureThreat* checks read 8.1 % | 7.3 % fewer rows (exposureAlreadyInEnd 5.7
+% | 6.6 %, exposureLosRawSweep 5.7 % | 6.2 %). T325 — an offensive re-stealth
+Vanish its holder ends with its own action is not a forced immunity (a Vanish
+inside the five-second credit window can still count): immunityBaitedSelfBroken
+Vanish 203 | 141 -> 0 (its checked rows 1,670 -> 1,449 | 1,272 -> 1,125), and
+the clause and check it introduced, stealthSelfEndedClause missing 634 | 636 ->
+0 (637 | 639 -> 0 on its own base). T320 — enemy Purgatory and Kill or Be Killed
+print their cheat-death line: cheatDeathProcNoLine 5 -> 0 on the 605 (none on
+the 1215). T331 — a DoT re-pressed as REMOVED + APPLIED re-anchors like a
+refresh: rotDotCount undercount 3 -> 0 on the 605 (45e12c2b r2 1:06, 5 -> 6
+active DoTs, three owner views). T279 and T372 (not split) — the owner's Command
+Demon is not a pet Spell Lock, and a pet's baited kick counts for its owner:
+sameSecondIdenticalLine [KICK] 1 | 5 -> 0, [KICK] lines -22 / +18 | -40 / +21
+(d86164f1 r2 2:35's two "hit nothing" lines gone). T301, T340, T341 (not split)
+— a reflected copy of an offensive debuff on its original caster is no evidence
+that cooldown is active (be070452 r3 0:20: Dark Pact loses [friendly offensive
+CD active] in all three owner views), offensive-aura ownership and aura lives
+read one builder: offensiveTagNoCooldownUp 20 | 27 -> 0, offensiveTagWrong 3 | 6
+-> 0 | 3, healerHeldFriendlyTag 6 | 12 -> 0, pressEffectRefusedListed (refused
+REFLECT) 3 -> 0. T373 — a later, separate SPELL_CAST_FAILED is not the bar's
+end: refusedAfterPress 2 -> 0 on the 605 (two [CAST STOPPED] lines),
+kickEatenCancelsShort 4 | 6 -> 0 (player kicks whose cancel count is now whole:
+bf182e5d r2's Counterspell 18 -> 19, eadf9636 r3's Wind Shear 7 -> 8). Not split
+by ticket: reachStatedWholeBuff (purger reach) 10 | 3 -> 0 | 2 (90c01e7f r2 2:02
+no longer claims no purger had range until 2:07), exposureThreatUnderCover
+470 | 291 -> 440 | 285 rows, inventory included (in-total 13 | 0 -> 0),
 exposureAfterHealerDeath 6 -> 3, ownShieldNotPopped Holy Bulwark 93 -> 90,
 externalUnusedOutOfReach 0 | 1 -> 0. T290, T344, T345 (DoT, Melt Armor and
-Dawnlight extensions; T345 per user ruling, +8 s per spent Dawnlight charge plus
-Endless Gleam) and T265 (Harpoon's cooldown) have no scan kind of their own
-here; their numbers are on their own bases in the attempts. Eval-only or
-desktop, so this check (one scan version on both sides) cannot show them: T310,
-T302, T326, T306, T313.
+Dawnlight extensions; T345 per user ruling, +8 s per spent Dawnlight charge on a
+target already carrying the caster's copy, plus Endless Gleam) and T265
+(Harpoon's cooldown) have no scan kind of their own here; their numbers are on
+their own bases in the attempts. Eval-only or desktop, so this check (one scan
+version on both sides) cannot show them: T310, T302, T326, T306, T313.

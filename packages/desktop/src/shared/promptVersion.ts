@@ -2096,15 +2096,18 @@
 
  * v689 (2026-11-30; pipeline WSL bundle B: T301 T279 T310 T320 T340 T341
  *  T302 T326 T373 T325 T372 T290 T344 T345 T265 T313 T306 T280 T305 T311
- *  T356 T312 T331): a reflected offensive debuff is its caster's cooldown, not
- *  the reflector's; a Command Demon press is no pet Spell Lock; Purgatory and
- *  Kill or Be Killed print as enemy cheat-death procs; offensive-aura lives
- *  come from the one interval builder; a later refusal is no cast bar's end;
- *  a Vanish after the attempt ended forced no immunity; a pet's baited kick
- *  is its owner's; DoTs, Melt Armor and Dawnlight carry their extensions,
- *  and a DoT re-pressed as REMOVED + APPLIED re-anchors like a refresh; no
- *  position is interpolated across a long gap; [HEALER EXPOSURE] lists only
- *  a control that could land on a targetable healer, at its cast's reach.
+ *  T356 T312 T331): a reflected copy of an offensive debuff on its original
+ *  caster is no evidence that cooldown is active; a Command Demon press is no
+ *  pet Spell Lock; Purgatory and Kill or Be Killed print as enemy cheat-death
+ *  procs; offensive-aura lives come from the one interval builder; a later,
+ *  separate refusal is no cast bar's end; an offensive re-stealth Vanish its
+ *  holder ends with its own action is no forced immunity; a pet's baited kick
+ *  is its owner's; DoTs and Melt Armor carry their extensions, Dawnlight +8 s
+ *  per spent charge on a target already carrying the caster's copy, and a
+ *  DoT re-pressed as REMOVED + APPLIED re-anchors like a refresh; a guarded
+ *  position read never interpolates across a long gap; [HEALER EXPOSURE]
+ *  drops a control the healer cannot be targeted by, whose stun cannot land
+ *  on the healer's creature type, or that is out of its own cast's reach.
  *  See docs/prompt-version-history.md.
  */
 export const PROMPT_VERSION = 689;
