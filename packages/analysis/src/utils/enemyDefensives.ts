@@ -101,6 +101,7 @@ import {
   relistedRunAt,
   unseenLeadMs,
 } from "./hiddenPress";
+import { roundEndMs } from "./roundEnd";
 import { isDeferralWall } from "./incomingPressure";
 import { TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { CHANNEL_STOPPED_MAX_SHARE } from "./kickAudit";
@@ -1402,6 +1403,11 @@ export function selfSaveCasts(
   /** the round's units, for a summon's press of its owner's save (Master's
    * Call is pressed by the hunter's pet); absent = the unit's own casts */
   units?: readonly ICombatUnit[],
+  /** the round's end (`roundEndMs`): the hidden-press reading's window, as
+   * the cooldown ledger's — a press logged past it is no press of the round
+   * (codex 80-WSL-BWC-1 #8: a SUCCESS in a Shuffle log's tail turned an
+   * in-round hidden press into a no-press save) */
+  toMs: number = Infinity,
 ): Array<{
   atSeconds: number;
   spellId: string;
@@ -1436,7 +1442,7 @@ export function selfSaveCasts(
   // fact3 D35: a press made while the unit was unseen — no row, its aura new
   // in the batch that re-states the unit (`hiddenPressMs`), timed there
   for (const id of hiddenPressCandidates(enemy, (x) => SELF_SAVE_IDS.has(x)))
-    for (const ms of hiddenPressMs(enemy, id, matchStartMs))
+    for (const ms of hiddenPressMs(enemy, id, matchStartMs, toMs))
       out.push({
         atSeconds: (ms - matchStartMs) / 1000,
         spellId: id,
@@ -1604,13 +1610,14 @@ export function selfSaveCasts(
       // it found no charge for that lists no run under way again (T276: an
       // aura another spell put up, Mass Barrier's Blazing Barrier — codex
       // 85-tk-L2-T276-3 #2)
+      const noChargeSave = (until: number) =>
+        chargelessBatchAuraMs(enemy, castId, matchStartMs, until).includes(
+          ms,
+        ) && !relistedRunAt(enemy, a.spellId!, ms, until);
       if (
         isResyncBatchAt(enemy, ms) &&
         !isCastBorneAuraAt(enemy, a.spellId!, ms) &&
-        !(
-          chargelessBatchAuraMs(enemy, castId, matchStartMs).includes(ms) &&
-          !relistedRunAt(enemy, a.spellId!, ms)
-        )
+        !noChargeSave(toMs)
       )
         continue;
       if (pressedNear(castId, a.spellId!, ms)) continue;
@@ -2161,10 +2168,7 @@ export function stealthImmunityHitMs(
   ];
   for (const r of rows) {
     const t = r.logLine.timestamp;
-    if (
-      t <= fromMs + inFlightMs ||
-      !beforeEnd(t, r.logLine.lineIndex)
-    )
+    if (t <= fromMs + inFlightMs || !beforeEnd(t, r.logLine.lineIndex))
       continue;
     if (first !== undefined && t >= first) continue;
     const event = r.logLine.event as string;
@@ -3484,6 +3488,9 @@ export function enemyDefensiveEventsUncached(
     Object.values(
       (combat as { units?: Record<string, ICombatUnit> }).units ?? {},
     ),
+    // the round's end, the ledger's (`roundEndMs`), whatever end this
+    // caller handed (codex 80-WSL-BWC-1 #8)
+    roundEndMs(combat),
   )) {
     const classified = selfDefensiveMechanism(c.spellId);
     // a dodge that on THIS unit also takes a percentage off all damage

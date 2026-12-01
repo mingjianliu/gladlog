@@ -111,8 +111,8 @@ export function castlessHealCdAuras(
     if (
       isResyncBatchAt(unit, ms) &&
       !(
-        chargelessBatchAuraMs(unit, castId, matchStartMs).includes(ms) &&
-        !relistedRunAt(unit, a.spellId!, ms)
+        chargelessBatchAuraMs(unit, castId, matchStartMs, endMs).includes(ms) &&
+        !relistedRunAt(unit, a.spellId!, ms, endMs)
       )
     )
       continue;

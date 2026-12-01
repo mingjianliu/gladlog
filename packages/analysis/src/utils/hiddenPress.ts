@@ -343,6 +343,10 @@ export function relistedRunAt(
     Partial<Pick<ICombatUnit, "spellCastEvents">>,
   auraId: string,
   appliedMs: number,
+  /** the reading's window end — the round's (`roundEndMs`), as the ledger's
+   * hidden-press call: a press logged past it is no press of the round
+   * (codex 80-WSL-BWC-1 #8) */
+  toMs: number = Infinity,
 ): boolean {
   const own = (unit.auraEvents ?? []).filter(
     (a) =>
@@ -371,11 +375,12 @@ export function relistedRunAt(
   // APPLIED 15.3 s, listed again 38.2 s, REMOVED 67.4 s — past a press's
   // length from either row, so the REMOVED test above cannot tell)
   const at = rows[j]!.logLine.timestamp;
-  return chargelessBatchAuraMs(
+  return chargelessOwnAuraMs(
     { spellCastEvents: [], ...unit },
     auraId,
     -Infinity,
-  ).some((ms) => ms === at);
+    toMs,
+  ).includes(at);
 }
 
 /**
@@ -419,13 +424,36 @@ export function chargelessBatchAuraMs(
     .map((r) => r.ms);
 }
 
+/**
+ * The rows of aura `auraId` on `unit` that `chargelessBatchAuraMs` refuses,
+ * the charge decided by the cooldown that owns the aura — the aura's own id
+ * and every cast whose own effect it is (`castsOwningEffectAura`: Alter
+ * Time is pressed as 342245 and runs as 342246) — each reading kept only
+ * for this aura's own rows. The one charge decision for a reader holding an
+ * aura id (the interval builder, `relistedRunAt`; codex 80-WSL-BWC-1 #6:
+ * under 342246 the charge was never asked and the run split).
+ */
+export function chargelessOwnAuraMs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  auraId: string,
+  fromMs: number,
+  toMs: number = Infinity,
+): number[] {
+  const out = new Set<number>();
+  for (const id of new Set([auraId, ...castsOwningEffectAura(auraId)]))
+    for (const r of batchAuraReadings(unit, id, fromMs, toMs))
+      if (r.noCharge && r.auraId === auraId) out.add(r.ms);
+  return [...out].sort((a, b) => a - b);
+}
+
 function batchAuraReadings(
   unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
     Partial<Pick<ICombatUnit, "actionOut">>,
   spellId: string,
   fromMs: number,
   toMs: number,
-): { ms: number; noCharge: boolean }[] {
+): { ms: number; noCharge: boolean; auraId: string }[] {
   const rows = (unit.auraEvents ?? []).filter(
     (a) => a.logLine.timestamp >= fromMs && a.logLine.timestamp <= toMs,
   );
@@ -497,7 +525,7 @@ function batchAuraReadings(
         (SUMMON_BORNE_AURA_IDS.get(b.spellId) ?? []).includes(id) &&
         Math.abs(b.logLine.timestamp - ms) <= RESYNC_BATCH_SPAN_MS,
     );
-  const out: { ms: number; noCharge: boolean }[] = [];
+  const out: { ms: number; noCharge: boolean; auraId: string }[] = [];
   // up until its REMOVED — or, when the log lost the REMOVED, until the
   // aura's official length (+ 1 s) after its last (re)application (codex
   // 21-R12-a #3: an Evasion APPLIED at 10 s with no REMOVED kept `up` true
@@ -695,6 +723,7 @@ function batchAuraReadings(
         out.push({
           ms,
           noCharge: noChargeAt(i, ms) && (runUnderWayAt(i) || otherPressAt(ms)),
+          auraId: a.spellId!,
         });
       upUntilMs.set(a.spellId!, untilOf(i, ms));
     } else upUntilMs.set(a.spellId!, untilOf(i, ms)); // a REFRESH / dose row: it is up

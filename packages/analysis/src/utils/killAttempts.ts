@@ -3273,6 +3273,7 @@ function attributeFailure(
     target,
     matchStartMs,
     Object.values(combat.units ?? {}) as ICombatUnit[],
+    roundEndMs(combat),
   )) {
     // T182 (ruling A6): a redirect the target cast on itself that takes no
     // damage off it (Master's Call) is not why an attempt failed; its

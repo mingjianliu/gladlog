@@ -22,7 +22,7 @@ import {
 import type { CastParamCaster } from "./castParam";
 import { ccFullDurationForCaster } from "./ccDuration";
 import {
-  chargelessBatchAuraMs,
+  chargelessOwnAuraMs,
   isResyncBatchAt,
   lowerBound,
 } from "./hiddenPress";
@@ -690,16 +690,22 @@ export function buildAuraIntervalsUncached(
    * `hasOffensiveSpellActive` read it down at 58 s (codex 85-tk-L2-T276-3
    * #1). Same call as `relistedRunAt`'s, per aura id, on first need. */
   let chargelessByAuraId: Map<string, Set<number>> | undefined;
-  const chargelessRestatement = (
-    a: { spellId?: string | null; srcUnitId?: string; timestamp: number },
-  ): boolean => {
+  const chargelessRestatement = (a: {
+    spellId?: string | null;
+    srcUnitId?: string;
+    timestamp: number;
+  }): boolean => {
     if (!a.spellId || a.srcUnitId !== unit.id) return false;
     chargelessByAuraId ??= new Map();
     let at = chargelessByAuraId.get(a.spellId);
     if (!at) {
-      at = new Set(
-        chargelessBatchAuraMs(unit, a.spellId, -Infinity),
-      );
+      // the holder's whole stream (`resyncRows`, when `unit.auraEvents` is a
+      // filtered one): the batch test counts every APPLIED on the holder
+      // (codex 80-WSL-BWC-1 #7: a9c2deb9 r2's Malevolence split at 58.655 s
+      // from an offensive-only stream, whole from the full one); the charge
+      // decided by the cooldown that owns the aura (#6, `chargelessOwnAuraMs`)
+      const whole = resyncRows ? { ...unit, auraEvents: resyncRows } : unit;
+      at = new Set(chargelessOwnAuraMs(whole, a.spellId, -Infinity));
       chargelessByAuraId.set(a.spellId, at);
     }
     return at.has(a.timestamp);

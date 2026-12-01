@@ -205,8 +205,7 @@ describe("T276 × the interval builder and the save reader (codex 85-tk-L2-T276-
       selfSaveCasts(other, T0).filter((c) => c.atSeconds === 70.516),
     ).toHaveLength(1);
     expect(
-      selfSaveCasts(other, T0).find((c) => c.atSeconds === 70.516)
-        ?.unseenPress,
+      selfSaveCasts(other, T0).find((c) => c.atSeconds === 70.516)?.unseenPress,
     ).toBeFalsy();
     // the run under way listed again is no second save
     const under = rogue(
@@ -216,6 +215,77 @@ describe("T276 × the interval builder and the save reader (codex 85-tk-L2-T276-
     expect(
       selfSaveCasts(under, T0).filter((c) => c.atSeconds === 70.516),
     ).toHaveLength(0);
+  });
+});
+
+describe("T276 × bundle C review (codex 80-WSL-BWC-1 #6 #7 #8)", () => {
+  const COMBAT = { startTime: T0, endTime: T0 + 200_000 } as any;
+  const at = (s: number) => T0 + s * 1000;
+  const castOf = (id: string, ms: number, dest?: string): any => ({
+    spellId: id,
+    srcUnitId: "rogue",
+    ...(dest ? { destUnitId: dest } : {}),
+    logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms },
+  });
+  /** `n` APPLIED rows of other auras at `ms` plus `ids` — a re-stating batch */
+  const batchWith = (ms: number, ids: string[], n = 30): any[] => [
+    ...Array.from({ length: n - ids.length }, (_, i) =>
+      aura(LogEvent.SPELL_AURA_APPLIED, String(920_000 + i), ms, "x"),
+    ),
+    ...ids.map((id) => aura(LogEvent.SPELL_AURA_APPLIED, id, ms)),
+  ];
+  const runs = (u: any, id: string, resync?: any[]) =>
+    buildAuraIntervalsUncached(u, COMBAT, undefined, resync)
+      .filter((iv) => iv.spellId === id)
+      .map((iv) => [iv.fromS, iv.toS]);
+
+  it("#7 过滤后的流 + 完整的 resyncRows:和完整流读出同一段", () => {
+    const rows = [
+      aura(LogEvent.SPELL_AURA_APPLIED, EVASION, at(40)),
+      ...batchWith(at(70), [EVASION]),
+      aura(LogEvent.SPELL_AURA_REMOVED, EVASION, at(75)),
+    ];
+    const full = rogue(rows, [castOf(EVASION, at(40))]);
+    const filtered = rogue(
+      rows.filter((r) => r.spellId === EVASION),
+      [castOf(EVASION, at(40))],
+    );
+    expect(runs(full, EVASION)).toEqual([[40, 75]]);
+    expect(runs(filtered, EVASION, rows)).toEqual([[40, 75]]);
+  });
+
+  it("#6 Alter Time 按 342245、光环 342246:充能按拥有它的冷却判,区间不断、不多一条自救", () => {
+    const CAST = "342245";
+    const AURA = "342246";
+    const u = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, AURA, at(60)),
+        ...batchWith(at(90), [AURA]),
+        aura(LogEvent.SPELL_AURA_REMOVED, AURA, at(95)),
+      ],
+      [castOf(CAST, at(60))],
+    );
+    expect(relistedRunAt(u, AURA, at(90))).toBe(true);
+    expect(runs(u, AURA)).toEqual([[60, 95]]);
+    expect(selfSaveCasts(u, T0).filter((c) => c.atSeconds === 90)).toEqual([]);
+  });
+
+  it("#8 回合结束后日志尾部的按键不改变回合内的判断", () => {
+    const SINISTER = "193315";
+    const u = rogue(
+      [
+        ...batchWith(at(68), [EVASION]),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, at(69)),
+      ],
+      [castOf(SINISTER, at(68) + 1, "enemy"), castOf(EVASION, at(71))],
+    );
+    const inRound = selfSaveCasts(u, T0, [], at(70)).filter(
+      (c) => c.atSeconds === 68,
+    );
+    expect(inRound).toHaveLength(1);
+    expect(inRound[0]!.unseenPress).toBe(true);
+    expect(inRound[0]!.noPressLogged).toBeFalsy();
+    expect(hiddenPressMs(u, EVASION, T0, at(70))).toEqual([at(68)]);
   });
 });
 
