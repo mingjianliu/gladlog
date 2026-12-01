@@ -598,10 +598,13 @@ function stasisStoredDoses(
           a.logLine.timestamp <= storeToMs,
       )
       .map((a) => a.logLine.timestamp);
-  const doseMs = new Set([
+  // a list, not a set: a REMOVED_DOSE and the final REMOVED in one
+  // millisecond are two doses (codex 80-WSL-BWC-2 #1, 0273385f r0 at
+  // 201.078 s: a set kept one, and the release lost Living Flame)
+  const doseMs = [
     ...doseRows(auras, LogEvent.SPELL_AURA_REMOVED_DOSE),
     ...doseRows(auras, LogEvent.SPELL_AURA_REMOVED),
-  ]);
+  ];
   // Stasis goes ready on its third stored spell. With fewer doses read, a
   // dose the log wrote as the storing aura's REMOVED + APPLIED in one
   // millisecond — dropped above as a re-listing — is taken back when a
@@ -609,11 +612,11 @@ function stasisStoredDoses(
   // pair at 97.540 s; the release line lost its middle spell). Most such
   // pairs are re-listings and stay out: read as doses wholesale they gave
   // 32 | 86 releases a fourth or fifth "stored" spell.
-  if (doseMs.size < STASIS_STORED_SPELLS) {
+  if (doseMs.length < STASIS_STORED_SPELLS) {
     const relisted = doseRows(unit.auraEvents, LogEvent.SPELL_AURA_REMOVED)
       .filter(
         (ms) =>
-          !doseMs.has(ms) &&
+          !doseMs.includes(ms) &&
           doseRows(unit.auraEvents, LogEvent.SPELL_AURA_APPLIED).includes(ms),
       )
       // …a cast of its own: not the one a read dose already stands on
@@ -627,7 +630,7 @@ function stasisStoredDoses(
             c.refMs <= ms + STASIS_DOSE_BEFORE_CAST_MS &&
             // (the read dose's whole window, the one its own cast is
             // taken from: a missile 700 ms before it is its cast too)
-            ![...doseMs].some(
+            !doseMs.some(
               (d) =>
                 c.refMs! >= d - STASIS_DOSE_AFTER_CAST_MS &&
                 c.refMs! <= d + STASIS_DOSE_BEFORE_CAST_MS,
@@ -636,15 +639,22 @@ function stasisStoredDoses(
       )
       .sort((a, b) => a - b);
     for (const ms of relisted) {
-      if (doseMs.size >= STASIS_STORED_SPELLS) break;
-      doseMs.add(ms);
+      if (doseMs.length >= STASIS_STORED_SPELLS) break;
+      doseMs.push(ms);
     }
   }
-  return [...doseMs]
+  // two doses of one millisecond take distinct casts: the one a dose there
+  // already named is not the next one's (0273385f r0: Echo 10 ms before the
+  // pair, Living Flame 248 ms before — both doses named Echo)
+  const takenAt = new Map<number, Set<(typeof casts)[number]>>();
+  return doseMs
     .sort((a, b) => a - b)
     .map((d) => {
+      const taken = takenAt.get(d) ?? new Set();
+      takenAt.set(d, taken);
       const beside = casts.filter(
         (c) =>
+          !taken.has(c) &&
           c.refMs !== undefined &&
           c.refMs >= d - STASIS_DOSE_AFTER_CAST_MS &&
           c.refMs <= d + STASIS_DOSE_BEFORE_CAST_MS,
@@ -665,16 +675,17 @@ function stasisStoredDoses(
       // of one spell's rows under several ids, the last is the stored one
       // (Verdant Embrace's flight 360995 never replays, its landing 361195
       // does); rows of one moment both stand (Living Flame 361509 + 361469)
+      const chosen = near.filter(
+        (c) =>
+          !near.some(
+            (o) =>
+              o.name === c.name &&
+              (o.refMs ?? 0) > (c.refMs ?? 0) + STASIS_ONE_PRESS_ROWS_MS,
+          ),
+      );
+      for (const c of chosen) taken.add(c);
       return (
-        near
-          .filter(
-            (c) =>
-              !near.some(
-                (o) =>
-                  o.name === c.name &&
-                  (o.refMs ?? 0) > (c.refMs ?? 0) + STASIS_ONE_PRESS_ROWS_MS,
-              ),
-          )
+        chosen
           // a candidate that had landed before the storing is dropped from the
           // dose it was chosen for, not before the choice: the dose stays
           // that heal's, and left empty it stored nothing known (codex
