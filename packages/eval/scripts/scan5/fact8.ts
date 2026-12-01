@@ -8,7 +8,8 @@
  *    Kind = the spell. A free recast and a cooldown that runs short both land
  *    here; a range entry (`64–121s`, `≤53s`) states no single back time and is
  *    not read. The row's own second is excluded: a press beside it is the one
- *    the row reports.
+ *    the row reports. A Time Spiral free press (and its echo row) is no
+ *    next press: it spends nothing (`timeSpiralFreePressMs`, T405).
  *  - `empowerFiledAsChannel` (class 2, D4): a kick-eaten row with
  *    `phase=channel` on a hold the log closed with SPELL_EMPOWER_INTERRUPT.
  *  - `externalFiledAsPopped` (class 3, D2 / D20): `FAILED: popped X` where
@@ -51,6 +52,10 @@ import {
   getEnglishSpellName,
   spellEffectData,
 } from "@gladlog/analysis/src/data/spellEffectData";
+import {
+  timeSpiralEchoMs,
+  timeSpiralFreePressMs,
+} from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import { hpReadingMaxHp } from "@gladlog/analysis/src/utils/advancedActions";
 import {
   AURA_PRESS_BY_ERA,
@@ -118,7 +123,25 @@ function resCd(ctx: IRoundCtx): void {
     let out = memo.get(key);
     if (!out) {
       const rows = (u.spellCastEvents ?? []) as any[];
-      out = successesOf(u)
+      const named = successesOf(u).filter(
+        (c) => nameOf(c.spellId, c.spellName) === name,
+      );
+      // a press Time Spiral made free (an ally Evoker's 10 s aura, consumed
+      // by the press) and the row echoing it neither spend nor restart the
+      // cooldown the row states — the producer's own reading
+      // (`timeSpiralFreePressMs` / `timeSpiralEchoMs`, which the cooldown
+      // ledger applies): 8f110f66 r1, `[RES]` 5:38 `Spiritwalker's
+      // Grace(68s)` after the 5:04 press, the 5:50 press consumed Time
+      // Spiral 2.7 s after it went up (pipeline T405, GH #177.1)
+      const free = new Set<number>();
+      for (const id of new Set(named.map((c) => String(c.spellId)))) {
+        const castMs = named
+          .filter((c) => String(c.spellId) === id)
+          .map(tsOf);
+        for (const ms of timeSpiralFreePressMs(u, id, castMs)) free.add(ms);
+        for (const ms of timeSpiralEchoMs(u, id, castMs)) free.add(ms);
+      }
+      out = named
         // a row of the name with no cooldown of its own is no press of the
         // button: Odyn's Fury's three hit rows after the press, Divine Hymn's
         // tick, Alter Time's return (a different id, the same name); nor is
@@ -132,7 +155,7 @@ function resCd(ctx: IRoundCtx): void {
         // the round over at 2:22)
         .filter(
           (c) =>
-            nameOf(c.spellId, c.spellName) === name &&
+            !free.has(tsOf(c)) &&
             (effectiveCooldownSeconds(c.spellId) ?? 0) > 0 &&
             !isNoPressRow(c, rows) &&
             !isFormReshiftCast(u, c) &&

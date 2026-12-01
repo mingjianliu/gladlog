@@ -2106,9 +2106,7 @@ describe("offensiveTagWrong", () => {
         [
           unit("Ally", "1", 1, {
             info: {},
-            auraEvents: [
-              { ...up("Ally")("162264"), auraType: "BUFF" },
-            ],
+            auraEvents: [{ ...up("Ally")("162264"), auraType: "BUFF" }],
             spellCastEvents:
               pressMs === undefined
                 ? []
@@ -3061,6 +3059,44 @@ describe("resCdBeforeNextPress: rows that are no next press (GH #177 checks)", (
     ];
     expect(viol(rows, at(50_000))).toEqual([]);
     expect(viol(rows, at(90_000))).toHaveLength(1);
+  });
+  it("a Time Spiral free press and its echo are no next press (8f110f66 r1, T405)", () => {
+    // `[RES]` at 0:23 with Spiritwalker's Grace 102 s on cooldown; the
+    // shaman presses it at 0:30, the press consumes the ally Evoker's Time
+    // Spiral aura 375256 (REMOVED 5 ms on), and an echo row follows 250 ms
+    // later
+    const swg = (spiral: boolean) =>
+      of(
+        scan(
+          runFact8,
+          [
+            unit("Shaman", "1", 0, {
+              spellCastEvents: [
+                cast(30_000, "Shaman", "79206", "Spiritwalker's Grace"),
+                cast(30_250, "Shaman", "79206", "Spiritwalker's Grace"),
+              ],
+              auraEvents: spiral
+                ? [
+                    rowOf(LogEvent.SPELL_AURA_REMOVED, 30_005, {
+                      srcUnitId: "Evoker",
+                      destUnitId: "Shaman",
+                      spellId: "375256",
+                      spellName: "Time Spiral",
+                    }),
+                  ]
+                : [],
+            }),
+          ],
+          [
+            "0:23  [STATE] x",
+            "      [RES] rdy:—  cd:Spiritwalker's Grace(102s)",
+          ],
+        ),
+        "resCdBeforeNextPress",
+      );
+    expect(swg(true)).toEqual([]);
+    // the same press with no Time Spiral aura spent is a press
+    expect(swg(false)).toHaveLength(1);
   });
 });
 
