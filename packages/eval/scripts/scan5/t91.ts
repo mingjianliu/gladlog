@@ -39,7 +39,11 @@ import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { supersededAuraBreaks } from "@gladlog/analysis/src/utils/auraIntervals";
 import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
-import { matchPendingCcKey } from "@gladlog/analysis/src/utils/drAnalysis";
+import {
+  ccRecastBetween,
+  matchPendingCcKey,
+  reAppliedIsSameApplication,
+} from "@gladlog/analysis/src/utils/drAnalysis";
 import {
   BURST_DAMAGE_RATIO_MAX,
   BURST_DAMAGE_RATIO_MIN,
@@ -125,12 +129,18 @@ export function rateVerdict(
 /** the ms of [fromMs, toMs] `unit` spent under a control aura, as its rows
  * say: APPLIED opens a run (a REFRESH only continues one), a REMOVED /
  * BROKEN row closes it, a run still open at `toMs` is closed there — or at
- * its official length first, when the log wrote no REMOVED for it (a run
- * still open at the next APPLIED of its source, or at the span's end): the
+ * its official length first, when the log wrote no REMOVED for it: the
  * product's missing-removal rule, `ccFullDurationForCaster` on its caster
  * (`casterOf`), as `ccInstances` closes it (codex 80-PIPE-267-M8 #4: a
  * Polymorph with no REMOVED at 1:30 read to the slice end at 1:40, 100 %
- * against the score's 60 %) */
+ * against the score's 60 %). A second APPLIED or a REFRESH of an open run
+ * from its own source is read with the product's recast-vs-re-send rule
+ * (codex 80-PIPE-267-M8-2 #1): a recast (`ccRecastBetween` — the source or
+ * its owner cast it) ends the open run there and opens the next; an APPLIED
+ * with no recast inside the open run's official length is the game
+ * re-sending it (`reAppliedIsSameApplication`) and the run goes on; past
+ * that length the open run ends at it; a REFRESH with no recast stays inside
+ * the run. */
 export function controlledMs(
   unit: any,
   fromMs: number,
@@ -145,14 +155,32 @@ export function controlledMs(
     string,
     { applyMs: number; spellId: string; srcUnitId: string }
   >();
+  const officialS = (run: { spellId: string; srcUnitId: string }) =>
+    ccFullDurationForCaster(run.spellId, casterOf(run.srcUnitId));
   // where a run the log never closed ends: its official length, never past
-  // `cap` (the next APPLIED of its source, or the span's end)
+  // `cap` (a re-application of its source, or the span's end)
   const unclosedEnd = (
     run: { applyMs: number; spellId: string; srcUnitId: string },
     cap: number,
   ): number => {
-    const full = ccFullDurationForCaster(run.spellId, casterOf(run.srcUnitId));
+    const full = officialS(run);
     return full === undefined ? cap : Math.min(cap, run.applyMs + full * 1000);
+  };
+  // the product's recast reading (`castBackedRefresh` in ccInstances): the
+  // source, or its owner for a pet, cast it since the open run began
+  const recast = (
+    run: { applyMs: number; spellId: string; srcUnitId: string },
+    atMs: number,
+  ): boolean => {
+    const src = casterOf(run.srcUnitId);
+    const owner = src?.ownerId ? casterOf(String(src.ownerId)) : undefined;
+    return ccRecastBetween(
+      [src, owner],
+      run.spellId,
+      String(unit.id ?? ""),
+      run.applyMs,
+      atMs,
+    );
   };
   const spans: Array<[number, number]> = [];
   // a BROKEN row its aura's own REMOVED follows is not the end — the
@@ -165,20 +193,37 @@ export function controlledMs(
     if (!ccSpellIds.has(id) || notTheEnd.has(a)) continue;
     const t = tsOf(a);
     const key = `${id}:${String(a.srcUnitId ?? "")}`;
+    const next = {
+      applyMs: t,
+      spellId: id,
+      srcUnitId: String(a.srcUnitId ?? ""),
+    };
     if (ev(a) === APPLIED) {
       const prev = open.get(key);
-      // a re-application with no REMOVED between: the open run ends at its
-      // official length, or here, and this one opens (the product's)
+      // the game re-sent the open application: it goes on, its start stays
+      if (
+        prev &&
+        reAppliedIsSameApplication(
+          prev.applyMs,
+          t,
+          officialS(prev),
+          recast(prev, t),
+        )
+      )
+        continue;
+      // a recast, or past the open one's length: the open run ends at its
+      // official length, or here, and this one opens
       if (prev) spans.push([prev.applyMs, unclosedEnd(prev, t)]);
-      open.set(key, {
-        applyMs: t,
-        spellId: id,
-        srcUnitId: String(a.srcUnitId ?? ""),
-      });
+      open.set(key, next);
     } else if (ev(a) === REFRESH) {
-      // a REFRESH continues its own source's open run and opens none — the
-      // producer's (codex 85-tk-L6-T371-2: a second caster's REFRESH opened
-      // a run the producer never counts)
+      // a REFRESH opens no run (codex 85-tk-L6-T371-2: a second caster's
+      // REFRESH opened a run the producer never counts); its own source's
+      // recast ends the open run here and opens the next (ruling A51)
+      const prev = open.get(key);
+      if (prev && recast(prev, t)) {
+        spans.push([prev.applyMs, t]);
+        open.set(key, next);
+      }
       continue;
     } else if (/REMOVED$|BROKEN/.test(String(ev(a)))) {
       const k = matchPendingCcKey(open, id, key);
@@ -211,6 +256,12 @@ export function run(ctx: IRoundCtx): void {
   );
   const enemies = (ctx.players as any[]).filter(
     (p) => p.reaction !== owner.reaction,
+  );
+  // a control's caster, as the product's `ccInstances` looks it up: the
+  // enemies and their pets (its official length; a pet's recast reads its
+  // owner's cast too)
+  const enemySide = (Object.values(ctx.legacy?.units ?? {}) as any[]).filter(
+    (u) => u.reaction !== owner.reaction,
   );
   const combat = {
     ...ctx.legacy,
@@ -245,7 +296,7 @@ export function run(ctx: IRoundCtx): void {
     const shownMs = dmgEnd - at;
     if (isHealerSpec(owner.spec) && shownMs > 0) {
       const ccMs = controlledMs(owner, at, dmgEnd, (id) =>
-        enemies.find((e) => e.id === id),
+        enemySide.find((e) => e.id === id),
       );
       if (ccMs > 0 && w.threatScore > 0 && w.damageRatio > 0) {
         ctx.bump("burstHealerCcPastSliceEnd");

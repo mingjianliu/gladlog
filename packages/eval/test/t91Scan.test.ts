@@ -218,14 +218,57 @@ describe("scan5/t91 burstHealerCcPastSliceEnd", () => {
     const u = { auraEvents: [row(LogEvent.SPELL_AURA_APPLIED, 90)] };
     // its official 6 s: 60 % of the 10 s, not the slice's whole 100 %
     expect(controlledMs(u, at(90), at(100))).toBe(6000);
-    // re-applied at 1:33 with no REMOVED between: 90–93, then 93–99
-    const re = {
+    // re-APPLIED at 1:33 with no REMOVED and no cast: the game re-sent it
+    // inside its 6 s (`reAppliedIsSameApplication`) — one run, 1:30–1:36
+    // (codex 80-PIPE-267-M8-2 #1: this test had pinned 9 s)
+    const resent = {
+      id: "player-1",
       auraEvents: [
         row(LogEvent.SPELL_AURA_APPLIED, 90),
         row(LogEvent.SPELL_AURA_APPLIED, 93),
       ],
     };
-    expect(controlledMs(re, at(90), at(100))).toBe(9000);
+    expect(controlledMs(resent, at(90), at(100))).toBe(6000);
+  });
+
+  it("a recast of an open control is a new run, as the product splits it (codex 80-PIPE-267-M8-2 #1)", () => {
+    const row = (event: LogEvent, s: number) =>
+      makeAuraEvent(event, "118", at(s), "enemy-1", "player-1");
+    const mage = (castAt: number[]) => ({
+      id: "enemy-1",
+      spellCastEvents: castAt.map((s) =>
+        makeSpellCastEvent("118", at(s), "player-1", "Target", "enemy-1"),
+      ),
+    });
+    const casterOf = (castAt: number[]) => (id: string) =>
+      id === "enemy-1" ? mage(castAt) : undefined;
+    // Polymorph at 1:33, recast by the same mage at 1:37 logged as a REFRESH
+    // with no REMOVED: 1:33–1:37, then 1:37 to the slice end at 1:40 — 7 s,
+    // the producer's 70 %; read as one run capped at 6 s it was 60 %
+    const refreshed = {
+      id: "player-1",
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 93),
+        row(LogEvent.SPELL_AURA_REFRESH, 97),
+      ],
+    };
+    expect(controlledMs(refreshed, at(90), at(100), casterOf([93, 97]))).toBe(
+      7000,
+    );
+    // the same REFRESH with no cast behind it stays inside the run: 6 s
+    expect(controlledMs(refreshed, at(90), at(100), casterOf([93]))).toBe(6000);
+    // a recast logged as a second APPLIED inside the first one's length:
+    // 1:30–1:33, then 1:33–1:39
+    const reapplied = {
+      id: "player-1",
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 90),
+        row(LogEvent.SPELL_AURA_APPLIED, 93),
+      ],
+    };
+    expect(controlledMs(reapplied, at(90), at(100), casterOf([90, 93]))).toBe(
+      9000,
+    );
   });
 
   it("a label the log's ratio moves is reported inside the ratio tolerance too (codex 85-tk-G-T91-1b #1)", () => {
