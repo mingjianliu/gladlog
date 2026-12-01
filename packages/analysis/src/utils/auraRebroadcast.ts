@@ -46,12 +46,15 @@ export const FORM_AURA_REBROADCAST_GAP_MS = 5;
 /** The REMOVED → APPLIED gap within which one aura's two lines are a
  * re-broadcast: `FORM_AURA_REBROADCAST_GAP_MS` for a shapeshift form's own
  * aura, `AURA_REBROADCAST_GAP_MS` for every other. The pairing sees aura rows
- * only: a form pair its source's cast of the form backs is re-anchored as a
- * re-press where casts are read (`withReapplicationRefreshes`, T331); a
- * cast-blind reader (`dropAuraRebroadcasts` alone) reads a form re-pressed
- * inside 5 ms as continuing. Corpus: form pairs 2–5 ms apart with a cast of
- * the form between, 0 | 0 on 605 | 1215 (T417; the foreman's ruling
- * 2026-11-30: not threading casts into the pairing). */
+ * only, so a form re-pressed inside 5 ms reads as continuing for every
+ * reader that relies on the pairing alone (`dropAuraRebroadcasts`). Where
+ * casts are read, `castBacksReapplication` (T331) re-anchors a cast-backed
+ * pair as a re-press only when the cast row names the aura's unit — and a
+ * form's press does not: Ancient of Lore's SPELL_CAST_SUCCESS rows carry a
+ * zero destination GUID (352b7bd2), so that re-anchoring never fires for it
+ * either (codex 85-tk-L3-T417-1 #1, recorded). Corpus: form pairs 2–5 ms
+ * apart with a cast of the form between, 0 | 0 on 605 | 1215 (T417; the
+ * foreman's ruling 2026-11-30: not threading casts into the pairing). */
 export function auraRebroadcastGapMs(
   spellId: string | null | undefined,
 ): number {
