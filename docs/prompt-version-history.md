@@ -9383,5 +9383,55 @@ product does).
 v689 (pipeline WSL bundle B: T301 T279 T310 T320 T340 T341 T302 T326 T373 T325
 T372 T290 T344 T345 T265 T313 T306 T280 T305 T311 T356 T312 T331, on dev
 c4cee5c06).
-Provisional: the bundle's own full check (605 | 1215) is running; this entry
-gets its numbers and the per-ticket attributions before push.
+The lanes' tickets re-picked onto c4cee5c06 with the fixes of the bundle's two
+assembly reviews (80-WSL-BWB-1: the T326 follow-up, T345-bwb, T305g-bwb / -bwb2,
+T301-bwb, T341-bwb, T279-bwb; 80-WSL-BWB-2: T331-bwb2 / -bwb3, the per-hit
+duration walk and copies-elsewhere reading T331's cast-backed REMOVED + APPLIED
+pairs) and two import-order lint lines. This bundle's own full check (BW-16-B,
+run on wsl-machine1, c4cee5c06 -> 3665a9525, 605 | 1215): gates identical; scan
+kinds rose 4 | 3, fell 51 | 32; in-total violations 16,090 -> 11,349 | 13,425 ->
+9,497. 3665a9525 captures byte-identical to 112dc8cd1 (the head before
+T331-bwb2): the walk change moves 55 | 1 priced DoT lengths, all shorter, and no
+printed line. The last fix (T331-bwb3, ff2f29058: a same-millisecond tie anchors
+the walk on its last row) captures byte-identical to 3665a9525 too (605
+d0abdaa7, 1215 dc8a073c); by its own tie probe over every priced anchor
+(10,601 | 13,455) it moves one priced length, 8f097c74 r5's Vampiric Touch 21 ->
+25 s (back to its pre-T331-bwb2 value), and nothing else. Per kind (605 | 1215;
+numbers the tickets share are marked not split by ticket, and a ticket whose own
+effect this check cannot show says so): T356 — Capacitor Totem's [HEALER
+EXPOSURE] reach depends on readiness; every rise is a capacitorWindow row moving
+between its readiness / listing cells (press ready | listed 0 -> 276 | 0 ->
+189), the category's total unchanged (1,279 | 816). T280 — no position
+interpolated across a long gap with no rows: ccDistanceLongSpan interpolated
+1,960 | 1,716 -> 0, beyond the control's reach 141 | 96 -> 0. T305, T311, T312
+(with T280 and T356; not split by ticket) — a [HEALER EXPOSURE] threat must be
+able to land: the healer targetable, the threat in reach of its own cast, the
+stun's creature type: exposureThreatUntargetable 1,168 | 822 -> 0,
+exposureThreatReach 541 | 456 -> 0, exposureThreatCreatureType (Wake of Ashes on
+a Humanoid) 18 | 6 -> 0; [HEALER EXPOSURE] lines -1,647 / +1,333 | -1,203 /
++906, so the exposure checks read 8.1 % | 7.3 % fewer rows. T325 — an offensive
+re-stealth Vanish is not a forced immunity: immunityBaitedSelfBroken Vanish
+203 | 141 -> 0 (its checked rows 1,670 -> 1,449 | 1,272 -> 1,125). T320 — enemy
+Purgatory and Kill or Be Killed print their cheat-death line:
+cheatDeathProcNoLine 5 -> 0 on the 605 (none on the 1215). T331 — a DoT
+re-pressed as REMOVED + APPLIED re-anchors like a refresh: rotDotCount
+undercount 3 -> 0 on the 605 (45e12c2b r2 1:06, 5 -> 6 active DoTs, three owner
+views). T279 and T372 (not split) — the owner's Command Demon is not a pet Spell
+Lock, and a pet's baited kick counts for its owner: sameSecondIdenticalLine
+[KICK] 1 | 5 -> 0, petKickerMissed 4 | 5 -> 0, kickEatenCancelsShort 4 | 6 -> 0;
+[KICK] lines -22 / +18 | -40 / +21 (d86164f1 r2 2:35's two "hit nothing" lines
+gone). T301, T340, T341 (not split) — a reflected offensive debuff is its
+caster's cooldown, offensive-aura ownership and aura lives read one builder:
+offensiveTagNoCooldownUp 20 | 27 -> 0, offensiveTagWrong 3 | 6 -> 0 | 3,
+healerHeldFriendlyTag 6 | 12 -> 0, reachStatedWholeBuff 10 | 2 -> 0 | 1,
+pressEffectRefusedListed (refused REFLECT) 3 -> 0. T373 — a later, separate
+SPELL_CAST_FAILED is not the bar's end: refusedAfterPress 2 -> 0 on the 605 (two
+[CAST STOPPED] lines). Not split by ticket: stealthSelfEndedClause missing
+634 | 636 -> 0, exposureThreatUnderCover 470 | 291 -> 440 | 285,
+exposureAfterHealerDeath 6 -> 3, ownShieldNotPopped Holy Bulwark 93 -> 90,
+externalUnusedOutOfReach 0 | 1 -> 0. T290, T344, T345 (DoT, Melt Armor and
+Dawnlight extensions; T345 per user ruling, +8 s per spent Dawnlight charge plus
+Endless Gleam) and T265 (Harpoon's cooldown) have no scan kind of their own
+here; their numbers are on their own bases in the attempts. Eval-only or
+desktop, so this check (one scan version on both sides) cannot show them: T310,
+T302, T326, T306, T313.
