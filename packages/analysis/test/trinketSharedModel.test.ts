@@ -452,6 +452,14 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
     expect(r.ccInstances[0]?.trinketState).toBe("on_cooldown");
   });
 
+  it("M8 #6: the countdown an unseen press leaves open is its later bound (ccada8e6 r0 0:38.042: 95 or 96 s)", () => {
+    // pressed somewhere in [12.645, 13.745] s: back 132.645–133.745 s
+    const cc = analyzePlayerCCAndTrinket(unseen(13.745), [enemy], combat)
+      .ccInstances[0];
+    expect(cc?.trinketCDSecondsLeft).toBe(96);
+    expect(cc?.trinketCDLeftIsUpperBound).toBe(true);
+  });
+
   it("#2 / #3: spent from the batch instant (never floored), back from the earliest press", () => {
     const summary = {
       trinketType: "Gladiator" as const,

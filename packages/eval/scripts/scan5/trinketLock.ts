@@ -36,6 +36,7 @@
  * Rendered claims (context timeline; T = the printed second, the claim's
  * own instant x lies in [T, T+1)):
  *  - `[CC ON TEAM] N(..) ← … | trinket: ON CD (Ns left…)` → back in (T+N−1, T+N+1);
+ *    `(≤Ns left…)` (an unseen press) → back by T+N+1, no earlier bound;
  *  - a `[CC ON TEAM]` line of a trinket owner (≥1 S or F in the round) with no
  *    trinket note at all (no `trinket: ON CD`, `trinket broke this CC`,
  *    `PvP trinket NOT used`, `ended by their PvP trinket`) → ready at x;
@@ -508,11 +509,13 @@ function claims(ctx: IRoundCtx): void {
       if (!u) continue;
       const T = Number(m[1]) * 60 + Number(m[2]);
       const e = evOf(u);
-      const cd = /trinket: ON CD \((\d+)s left/.exec(line);
+      const cd = /trinket: ON CD \((≤)?(\d+)s left/.exec(line);
       const broken = TRINKET_BREAK_NOTE.test(line);
       if (cd) {
-        const n = Number(cd[1]);
-        onCd(u, T, T + n - 1, T + n + 1, "[CC ON TEAM]", line);
+        const n = Number(cd[2]);
+        // `≤N` (an unseen press, 80-PIPE-267-M8 #6) bounds only the return:
+        // back by T+N+1, no earliest return claimed
+        onCd(u, T, cd[1] ? T + 1 : T + n - 1, T + n + 1, "[CC ON TEAM]", line);
       } else if (!broken && (e.S.length > 0 || e.F.length > 0))
         ready(u, T, "[CC ON TEAM] no trinket note", line);
       const noted = new Set<string>();

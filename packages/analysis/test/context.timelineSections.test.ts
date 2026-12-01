@@ -2131,6 +2131,28 @@ describe("buildMatchTimeline — [UNNECESSARY] defensive-timing annotation (17c)
     expect(fearLine).toContain(
       "Tremor Totem from Shaman1 ended this CC after <1s (cut short — it had not expired)",
     );
+    // an unseen press's later bound prints `≤N` (80-PIPE-267-M8 #6)
+    const bounded = buildMatchTimeline({
+      ...baseParams,
+      owner,
+      ownerSpec: "Fury Warrior",
+      ownerCDs: [],
+      teammateCDs: [],
+      friends: [owner, shaman],
+      allUnits: [owner, shaman],
+      ccTrinketSummaries: [
+        {
+          ...ccTrinketSummaries[0]!,
+          ccInstances: [
+            {
+              ...ccTrinketSummaries[0]!.ccInstances[0]!,
+              trinketCDLeftIsUpperBound: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(bounded).toContain("trinket: ON CD (≤45s left)");
   });
 
   it("FT-T09 [CC ON TEAM]: a CC the round ended on says so; a sub-second one prints <1s", () => {

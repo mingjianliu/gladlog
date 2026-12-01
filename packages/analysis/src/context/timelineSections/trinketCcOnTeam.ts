@@ -290,7 +290,9 @@ export function emitTrinketCcOnTeamEntries(
       } else if (cc.trinketState === "on_cooldown") {
         const cdLeft =
           cc.trinketCDSecondsLeft !== undefined
-            ? `${cc.trinketCDSecondsLeft}s left`
+            ? // `≤N`: an unseen press leaves the second open (the [RES]
+              // family's `(≤Ns left)`; 80-PIPE-267-M8 #6)
+              `${cc.trinketCDLeftIsUpperBound ? "≤" : ""}${cc.trinketCDSecondsLeft}s left`
             : "on CD";
         // B4a: where that cooldown went — the press, and what it broke
         const last = lastTrinketPressBefore(

@@ -1353,6 +1353,11 @@ export interface ICCInstance {
   breakRacialOnCd?: { name: string; secondsLeft: number };
   /** Seconds until trinket is ready again. Only populated when trinketState === 'on_cooldown'. */
   trinketCDSecondsLeft?: number;
+  /** `trinketCDSecondsLeft` is the LATER bound: an unseen Medallion press
+   *  (somewhere in [batch − lead, batch]) leaves the countdown's whole
+   *  second open, so the line prints `≤N` (M8 assembly review 80-PIPE-267-M8
+   *  #6, ccada8e6 r0 0:38: 95 or 96 s). */
+  trinketCDLeftIsUpperBound?: boolean;
   /** DR state at the time this CC was applied. null if spell not in DR category map. */
   drInfo: IDRInfo | null;
   /**
@@ -4854,6 +4859,7 @@ function analyzePlayerCCAndTrinketUncached(
 
       let trinketState: ICCInstance["trinketState"];
       let trinketCDSecondsLeft: number | undefined;
+      let trinketCDLeftIsUpperBound: boolean | undefined;
       const breakRacialName = racialBrokenWindow.get(idx);
       if (trinketBrokenWindowIdx.has(idx)) {
         trinketState = "used";
@@ -4865,20 +4871,29 @@ function analyzePlayerCCAndTrinketUncached(
         // no trinket to press: Relentless is passive, "None" has none
         trinketState = "passive_trinket";
       } else {
-        const st = pvpTrinketStateAt(
-          {
-            trinketType,
-            trinketUseTimes: trinketUseTimesS,
-            trinketReadyAt: trinketReadyAtS,
-            trinketCooldownSeconds,
-            racialTrinketLocks: racialTrinketLocksS,
-            trinketHiddenPressTimes: trinketHiddenPressTimesS,
-          },
-          (w.applyMs - matchStartMs) / 1000,
-        );
+        const trinketView = {
+          trinketType,
+          trinketUseTimes: trinketUseTimesS,
+          trinketReadyAt: trinketReadyAtS,
+          trinketCooldownSeconds,
+          racialTrinketLocks: racialTrinketLocksS,
+          trinketHiddenPressTimes: trinketHiddenPressTimesS,
+        };
+        const atS = (w.applyMs - matchStartMs) / 1000;
+        const st = pvpTrinketStateAt(trinketView, atS);
         if (st?.state === "out") {
           trinketState = "on_cooldown";
           trinketCDSecondsLeft = Math.ceil(st.remainingS);
+          // an unseen press: its return lies between the two readings, and
+          // when they print different seconds the line states the later one
+          // as a bound (codex 80-PIPE-267-M8 #6)
+          const latest = pvpTrinketRemainingSecondsAt(trinketView, atS, {
+            hiddenClaim: "ready",
+          });
+          if (latest !== null && Math.ceil(latest) > trinketCDSecondsLeft) {
+            trinketCDSecondsLeft = Math.ceil(latest);
+            trinketCDLeftIsUpperBound = true;
+          }
         } else if (
           st?.state === "uncertain" ||
           hiddenTrinketPressMayFallIn(
@@ -5034,6 +5049,7 @@ function analyzePlayerCCAndTrinketUncached(
         damageTakenDuring,
         trinketState,
         trinketCDSecondsLeft,
+        ...(trinketCDLeftIsUpperBound ? { trinketCDLeftIsUpperBound } : {}),
         ...(breakRacialName ? { breakRacialName } : {}),
         ...(breakRacialOnCd ? { breakRacialOnCd } : {}),
         distanceYards,
