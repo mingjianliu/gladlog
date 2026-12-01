@@ -93,6 +93,24 @@ describe("scan5/t279 commandEntryVerdict", () => {
     ).toBe("not its execution");
   });
 
+  it("codex 85-tk-L6-T418-1 #1: the same two commands in the reverse row order — the pet's own target still decides", () => {
+    const { owner, units } = round([], []);
+    // B's command logged first, A's second, in one ms; the pet's one Spell
+    // Lock names A. The producer pairs the tie by row order (B); the
+    // entry that was executed is A's whatever the order.
+    owner.spellCastEvents.push(
+      { ...cast("Player-o", "119910", 15), destUnitId: "enemy-b" },
+      cast("Player-o", "119910", 15),
+    );
+    units[1].spellCastEvents.push(cast("Creature-pet", "19647", 15));
+    expect(
+      commandEntryVerdict(owner, units, at(15), "119910", undefined, "enemy"),
+    ).toBe("ok");
+    expect(
+      commandEntryVerdict(owner, units, at(15), "119910", undefined, "enemy-b"),
+    ).toBe("not its execution");
+  });
+
   it("a command with no pet row in its window, and a round with no pet cast at all", () => {
     const { owner, units } = round([150, 160], [160]);
     expect(commandEntryVerdict(owner, units, at(150), "119910")).toBe("no row");

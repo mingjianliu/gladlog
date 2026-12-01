@@ -31,6 +31,7 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import {
   cdAvailableAt,
   cdMaybeAvailableAt,
+  cooldownViewBefore,
   extractMajorCooldowns,
   playerTalentIdSets,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -132,16 +133,10 @@ for (const f of files) {
         const impossibleAt: number[] = [];
         let floorExplained = 0;
         for (const c of times) {
-          const before = {
-            ...cd,
-            casts: cd.casts.filter(
-              (x: { timeSeconds: number }) => x.timeSeconds < c,
-            ),
-            sharedCasts: (cd.sharedCasts ?? []).filter(
-              (x: { timeSeconds: number }) => x.timeSeconds < c,
-            ),
-          };
-          if (!before.casts.length && !before.sharedCasts.length) continue;
+          // the model's "presses before t" view (T418, codex
+          // 85-tk-L6-T418-1 #3)
+          const before = cooldownViewBefore(cd, c);
+          if (!before.casts.length && !before.sharedCasts?.length) continue;
           if (cdAvailableAt(before, c)) continue;
           // the product's own "may be ready" predicate (dynamic floor)
           if (cdMaybeAvailableAt(before, c)) {

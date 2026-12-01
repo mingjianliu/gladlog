@@ -108,14 +108,26 @@ export function commandEntryVerdict(
     return "no row";
   // the entry's own row: owner, ms and id, and the unit it was aimed at —
   // two commands of one ms at two targets are two rows, and the pet's one
-  // execution answers one of them (bundle B review 80-WSL-BWB-2 #6, T418)
-  const executed = [...pressed.petExecIdOf.keys()].some(
-    (row) =>
-      row.srcUnitId === owner.id &&
-      row.logLine.timestamp === kickMs &&
-      row.spellId === spellId &&
-      (targetId === undefined || (row.destUnitId || undefined) === targetId),
-  );
+  // execution answers one of them (bundle B review 80-WSL-BWB-2 #6, T418).
+  // Which one is the unit the pet's own row names: the producer pairs two
+  // equally near commands by row order, so the owner row it took decides
+  // the target only when the pet's row names none (codex 85-tk-L6-T418-1 #1)
+  const named = (id: unknown): string | undefined =>
+    id && !/^0+$/.test(String(id)) ? String(id) : undefined;
+  const executed = [...pressed.petExecIdOf.entries()].some(([row, petId]) => {
+    if (
+      row.srcUnitId !== owner.id ||
+      row.logLine.timestamp !== kickMs ||
+      row.spellId !== spellId
+    )
+      return false;
+    if (targetId === undefined) return true;
+    const execMs = pressed.petExecMsOf.get(row);
+    const petRow = petCasts.find(
+      (e) => e.srcUnitId === petId && tsOf(e) === execMs,
+    );
+    return (named(petRow?.destUnitId) ?? named(row.destUnitId)) === targetId;
+  });
   return executed ? "ok" : "not its execution";
 }
 

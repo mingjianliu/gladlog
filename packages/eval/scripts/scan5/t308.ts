@@ -42,7 +42,6 @@ import {
 import { buffDurationOfApplication } from "@gladlog/analysis/src/utils/buffDuration";
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
 import { observedEffectCopy } from "@gladlog/analysis/src/utils/enemyCDs";
-import { PRESS_AURA_LEAD_MS } from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { LogEvent } from "@gladlog/parser-compat";
 
@@ -210,7 +209,10 @@ export function run(ctx: IRoundCtx): void {
               getEnglishSpellName(r.spellId, r.spellName ?? "") ===
                 s.spellName) &&
             (ev(r) === APPLIED || ev(r) === REFRESH || ev(r) === DOSE) &&
-            Math.abs(tsOf(r) - castMs) <= PRESS_AURA_LEAD_MS,
+            // ±1 s, both sides: its own window — `PRESS_AURA_LEAD_MS`
+            // bounds only how LATE the producer's aura lands (codex
+            // 85-tk-L6-T418-1 #4)
+            Math.abs(tsOf(r) - castMs) <= 1000,
         );
     if (!app) continue;
     const key = `${ctx.roundKey}|${owner.id}|${s.spellId}|${s.castTimeSeconds}`;

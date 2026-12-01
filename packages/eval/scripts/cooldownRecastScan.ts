@@ -79,6 +79,7 @@ import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdMaybeAvailableAt,
+  cooldownViewBefore,
   entryAvailabilityTransitions,
   extractMajorCooldowns,
   HAND_CANONICAL_IDS,
@@ -235,12 +236,9 @@ function modelImpossibleTimes(
     .sort((x, y) => x - y)) {
     if (free.has(pt)) continue;
     if (onlyUndatedAt(entry, pt)) continue;
-    const before = {
-      ...entry,
-      casts: entry.casts.filter((c) => c.timeSeconds < pt),
-      sharedCasts: (entry.sharedCasts ?? []).filter((c) => c.timeSeconds < pt),
-    };
-    if (!before.casts.length && !before.sharedCasts.length) continue;
+    // the model's "presses before t" view (T418, codex 85-tk-L6-T418-1 #3)
+    const before = cooldownViewBefore(entry, pt);
+    if (!before.casts.length && !before.sharedCasts?.length) continue;
     if (cdAvailableAt(before, pt) || cdMaybeAvailableAt(before, pt)) continue;
     if (anchoredOnUndatedPress(entry, pt)) continue;
     if (anchoredOnFlushedPress(entry, pt, earliestOf)) continue;
