@@ -168,6 +168,16 @@ export function isRosterPressId(id: string): boolean {
   );
 }
 
+/** The button a logged press id is priced under: the id itself when it has a
+ * cooldown row of its own, else the button it aliases (`canonicalSpellId`) —
+ * Heroic Leap's 52174 is the 6544 button (GH #225 B6). The `[PRESS]` line's
+ * reading (`isOffListPressId`) and the gate's (scan5 offListPress) are this
+ * one (bundle C review 80-WSL-BWC-1 #2: the gate dropped 52174 for having
+ * no cooldown of its own). */
+export function pressButtonId(id: string): string {
+  return effectiveCooldownSeconds(id) !== undefined ? id : canonicalSpellId(id);
+}
+
 /** A press of `id` is the `[PRESS]` line's to print, when no other line does:
  * a major official cooldown on no roster, not a trinket and not a press fact
  * another family already owns.
@@ -181,8 +191,8 @@ export function isRosterPressId(id: string): boolean {
  * `gapClosers.ts` and the cooldown ledger already took 52174 as the press. */
 export function isOffListPressId(id: string): boolean {
   if (offListPressIdOwn(id)) return true;
-  if (effectiveCooldownSeconds(id) !== undefined) return false;
-  const button = canonicalSpellId(id);
+  const button = pressButtonId(id);
+  if (button === id) return false;
   return (
     button !== id &&
     offListPressIdOwn(button) &&

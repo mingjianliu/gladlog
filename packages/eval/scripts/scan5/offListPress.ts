@@ -62,11 +62,13 @@ import { restatedRemovalReading } from "@gladlog/analysis/src/utils/auraRebroadc
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
   auraOnlyActivationSeconds,
+  canonicalSpellId,
   unreleasedHoldMs,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   auraCutCause,
+  pressButtonId,
   pressDuration,
   pressEffectCutShort,
 } from "@gladlog/analysis/src/utils/offListPress";
@@ -228,7 +230,11 @@ export function matchPressLines(ctx: IRoundCtx): {
           .filter(
             (c) =>
               nameOf(c.spellId, c.spellName) === name &&
-              (effectiveCooldownSeconds(String(c.spellId)) ?? 0) > 0 &&
+              // priced under its button, as the renderer prices it
+              // (`pressButtonId`: Heroic Leap's 52174 is the 6544 button —
+              // bundle C review 80-WSL-BWC-1 #2)
+              (effectiveCooldownSeconds(pressButtonId(String(c.spellId))) ??
+                0) > 0 &&
               !isStasisReplayCast(
                 unit,
                 String(c.spellId),
@@ -244,7 +250,9 @@ export function matchPressLines(ctx: IRoundCtx): {
       (c) =>
         !timeSpiralEchoMs(
           unit,
-          String(c.spellId),
+          // asked under the button the table keys, as the renderer asks it
+          // (`canonicalSpellId`, codex 85-tk-L7-T375-1 #11)
+          canonicalSpellId(String(c.spellId)),
           named.filter((o) => o.spellId === c.spellId).map(tsOf),
         ).includes(tsOf(c)),
     );

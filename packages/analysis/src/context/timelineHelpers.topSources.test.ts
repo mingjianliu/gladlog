@@ -598,6 +598,107 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
     ).toEqual(["4 — Starsurge (2k)"]);
   });
 
+  // bundle C review 80-WSL-BWC-1 #3 / #4 / #9 (2c832cac r6 07:31:47.514 –
+  // .549): a split's part a shield ate is its paired hit's, not an attack
+  // named after the transfer; the pairing does not depend on where the
+  // window opens; a hit logged after the split in its ms did not move it
+  it("B11:分摊行被吸收的部分归到配对的命中;配对与窗口起点无关;同毫秒后写的命中不配", () => {
+    const hit = (
+      ms: number,
+      spellId: string,
+      spellName: string,
+      amount: number,
+      absorbed: number,
+      lineIndex?: number,
+    ) => ({
+      logLine: { timestamp: T + ms, event: LogEvent.SPELL_DAMAGE, lineIndex },
+      effectiveAmount: -amount,
+      amount: -amount,
+      absorbed,
+      srcUnitId: "Player-R",
+      srcUnitName: "Boomy-Illidan-US",
+      srcUnitFlags: HOSTILE_PLAYER,
+      spellId,
+      spellName,
+    });
+    const split = (
+      ms: number,
+      amount: number,
+      absorbed = 0,
+      lineIndex?: number,
+    ) => ({
+      logLine: { timestamp: T + ms, event: LogEvent.DAMAGE_SPLIT, lineIndex },
+      effectiveAmount: -amount,
+      amount: -amount,
+      ...(absorbed ? { absorbed } : {}),
+      srcUnitId: "Player-S",
+      srcUnitName: "Lock-Illidan-US",
+      srcUnitFlags: 0x511,
+      destUnitFlags: 0x512,
+      spellId: "6940",
+      spellName: "Blessing of Sacrifice",
+    });
+    const transferAbsorb = (ms: number, amt: number) => ({
+      timestamp: T + ms,
+      absorbedAmount: amt,
+      attackerId: "Player-R",
+      attackSpellId: "6940",
+      attackSpellName: "Blessing of Sacrifice",
+      srcUnitFlags: HOSTILE_PLAYER,
+      logLine: { timestamp: T + ms, parameters: [] },
+    });
+    const top = (
+      fromMs: number,
+      holderHits: unknown[],
+      splits: unknown[],
+      absorbs: unknown[] = [],
+    ) =>
+      getTopDamageSourcesInWindow(
+        {
+          id: "Player-P",
+          reaction: CombatUnitReaction.Friendly,
+          absorbsIn: absorbs,
+          damageIn: splits,
+        } as never,
+        T + 10_000,
+        10_000 - fromMs,
+        3,
+        new Map(),
+        new Map([["Boomy-Illidan-US", 5]]),
+        undefined,
+        undefined,
+        undefined,
+        (id) =>
+          id === "Player-S"
+            ? ({ id: "Player-S", damageIn: holderHits } as never)
+            : undefined,
+      );
+    const hits = [
+      hit(5_000, "999990003", "Sunfire", 6_000, 1_954),
+      hit(5_021, "999990005", "Lunar Bolt", 8_942, 4_504),
+    ];
+    const splits = [split(5_014, 0, 1_954), split(5_049, 1_072, 2_961)];
+    // #3: the 2,961 the paladin's shield ate is Lunar Bolt's
+    expect(top(0, hits, splits, [transferAbsorb(5_049, 2_961)])).toEqual([
+      "5 — Lunar Bolt (4k; 3k of it absorbed)",
+    ]);
+    // #4: a window opening between the two splits pairs the same way
+    expect(top(5_024, hits, splits, [transferAbsorb(5_049, 2_961)])).toEqual([
+      "5 — Lunar Bolt (4k; 3k of it absorbed)",
+    ]);
+    // #9: an exact match logged after the split in its ms is not its hit
+    expect(
+      top(
+        0,
+        [
+          hit(5_000, "999990006", "Wrath", 3_000, 650, 10),
+          hit(5_000, "999990007", "Starfire", 3_000, 600, 12),
+        ],
+        [split(5_000, 600, 0, 11)],
+      ),
+    ).toEqual(["5 — Wrath (1k)"]);
+  });
+
   // codex 85-tk-L7-T375-1 #10: a split with no attacker hit found is moved
   // damage — never formatted as a hit by its (charmed) holder
   it("B11:找不到攻击者的分摊行不当成持有者的命中", () => {

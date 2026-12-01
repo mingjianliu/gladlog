@@ -2279,17 +2279,90 @@ export function getTopDamageSourcesInWindow(
     flags: number | undefined,
   ) =>
     `${srcId}|${hitSpellKey(spellId)}|${isControlledPlayerFlags(srcId, flags) ? 1 : 0}`;
+  /** the bucket a split's paired hit goes to: the attacker's hit on the
+   * holder, judged as it is on its own victim — a tick of an aura applied
+   * there under a charm keeps that application's flags
+   * (`attributedSrcFlags`, B12; codex 85-tk-L7-T375-1 #10); null when no
+   * hit was found or its attacker is on this unit's side */
+  const creditedSplitHit = (
+    raw: ReturnType<typeof attackerBlowFor>,
+    d: ICombatUnit["damageIn"][number],
+  ): ReturnType<typeof damageEventParts> | null => {
+    const holder = d.srcUnitId ? unitById?.(d.srcUnitId) : undefined;
+    const blow =
+      raw && holder?.id && holder.auraEvents
+        ? {
+            ...raw,
+            srcUnitFlags: attributedSrcFlags(
+              { id: holder.id, auraEvents: holder.auraEvents },
+              {
+                spellId: raw.spellId,
+                srcUnitId: raw.srcUnitId,
+                srcUnitFlags: raw.srcUnitFlags,
+                atMs: raw.logLine?.timestamp ?? raw.timestamp,
+                line: raw.logLine?.lineIndex,
+                periodic: raw.logLine?.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+              },
+            ),
+          }
+        : raw;
+    if (
+      !blow?.srcUnitId ||
+      isSameSideSource(
+        unit,
+        blow.srcUnitId,
+        blow.srcUnitFlags,
+        sides,
+        d.destUnitFlags,
+      )
+    )
+      return null;
+    return damageEventParts(blow, playerIdMap, enemyIdMap, summonOwners);
+  };
+  /** a split's part a shield on this unit ate, keyed by its row's ms, the
+   * split's spell and the amount: the hit its split was paired with (null:
+   * no attacker credited). The absorb stream writes that part under the
+   * transfer's id (6940); it is the hit's, like the split's landed part
+   * (bundle C review 80-WSL-BWC-1 #3, 2c832cac r6 07:31:47.549: Lunar
+   * Bolt's 1,072 split + 2,961 absorbed read `Blessing of Sacrifice (3k; 3k
+   * of it absorbed)`) */
+  const splitAbsorbedHit = new Map<
+    string,
+    ReturnType<typeof damageEventParts> | null
+  >();
+  const splitAbsorbedKey = (ms: number, spellId: string, amount: number) =>
+    `${ms}|${spellId}|${amount}`;
+  const noteSplitAbsorbed = (
+    row: ICombatUnit["damageIn"][number],
+    hit: ReturnType<typeof damageEventParts> | null,
+  ) => {
+    if ((row.absorbed ?? 0) > 0)
+      splitAbsorbedHit.set(
+        splitAbsorbedKey(row.logLine.timestamp, row.spellId, row.absorbed!),
+        hit,
+      );
+  };
   for (const row of unit.damageIn) {
-    if (row.logLine.timestamp < startMs || row.logLine.timestamp > endMs)
+    if (row.logLine.timestamp > endMs) continue;
+    // every split before the window is paired too, so a hit one of them
+    // moved is not free for a split inside it: the pairing is the round's,
+    // not the window's (bundle C review 80-WSL-BWC-1 #4: a window opening
+    // after a fully absorbed Sunfire split gave the next split to Sunfire)
+    if (row.logLine.timestamp < startMs) {
+      if (!isAttackerDamageRow(row))
+        attackerBlowFor(row, unitById, splitPaired);
       continue;
+    }
     const dmg = Math.abs(row.effectiveAmount);
     if (dmg <= 0) {
       // a split a shield ate whole still moved its own hit's damage: it
       // takes that hit, so a later split cannot (codex 85-tk-L7-T375-3 #3,
       // 2c832cac r6 lines 88216 / 88239: Sunfire's 1,954 transfer fully
       // absorbed, then an 11-point one credited to Sunfire)
-      if (!isAttackerDamageRow(row))
-        attackerBlowFor(row, unitById, splitPaired);
+      if (!isAttackerDamageRow(row)) {
+        const raw = attackerBlowFor(row, unitById, splitPaired);
+        noteSplitAbsorbed(row, creditedSplitHit(raw, row));
+      }
       continue;
     }
     // the tick of an aura applied under a charm is judged by that
@@ -2313,48 +2386,12 @@ export function getTopDamageSourcesInWindow(
     if (!isAttackerDamageRow(d)) {
       // every split of the window is paired with its own hit on the holder
       // (`splitPaired`: two hits in one ms write two splits)
-      const raw = attackerBlowFor(d, unitById, splitPaired);
-      const holder = d.srcUnitId ? unitById?.(d.srcUnitId) : undefined;
-      // the hit is judged as it is on its own victim, the holder — a tick
-      // of an aura applied there under a charm keeps that application's
-      // flags (`attributedSrcFlags`, B12; codex 85-tk-L7-T375-1 #10)
-      const blow =
-        raw && holder?.id && holder.auraEvents
-          ? {
-              ...raw,
-              srcUnitFlags: attributedSrcFlags(
-                { id: holder.id, auraEvents: holder.auraEvents },
-                {
-                  spellId: raw.spellId,
-                  srcUnitId: raw.srcUnitId,
-                  srcUnitFlags: raw.srcUnitFlags,
-                  atMs: raw.logLine?.timestamp ?? raw.timestamp,
-                  line: raw.logLine?.lineIndex,
-                  periodic:
-                    raw.logLine?.event === LogEvent.SPELL_PERIODIC_DAMAGE,
-                },
-              ),
-            }
-          : raw;
-      if (
-        blow &&
-        blow.srcUnitId &&
-        !isSameSideSource(
-          unit,
-          blow.srcUnitId,
-          blow.srcUnitFlags,
-          sides,
-          d.destUnitFlags,
-        )
-      ) {
-        const hit = damageEventParts(
-          blow,
-          playerIdMap,
-          enemyIdMap,
-          summonOwners,
-        );
-        add(hit.ability, hit.school, dmg);
-      }
+      const hit = creditedSplitHit(
+        attackerBlowFor(d, unitById, splitPaired),
+        d,
+      );
+      noteSplitAbsorbed(row, hit);
+      if (hit) add(hit.ability, hit.school, dmg);
       // a split is moved damage: credited to its attacker or to no one —
       // never formatted as a hit by the holder (codex #10: an unresolved
       // split from a charmed holder read `Holder (mind-controlled) —
@@ -2472,6 +2509,23 @@ export function getTopDamageSourcesInWindow(
     if (amt <= 0) continue;
     // delayed, not absorbed — it is the "deferred …" row when it lands
     if (isDeferralAbsorb(a)) continue;
+    // a split's part a shield here ate is the split's hit's, or no one's
+    const splitKey = splitAbsorbedKey(
+      a.logLine?.timestamp ?? a.timestamp,
+      a.attackSpellId ?? "",
+      amt,
+    );
+    if (splitAbsorbedHit.has(splitKey)) {
+      const splitHit = splitAbsorbedHit.get(splitKey);
+      if (splitHit) {
+        add(splitHit.ability, splitHit.school, amt);
+        absorbedIn.set(
+          splitHit.ability,
+          (absorbedIn.get(splitHit.ability) ?? 0) + amt,
+        );
+      }
+      continue;
+    }
     const noSpell = hitSpellKey(a.attackSpellId) === "";
     const swing = noSpell && recordsAttackSpell;
     const unknownAttack = noSpell && !recordsAttackSpell;
