@@ -127,6 +127,48 @@ function rebroadcastPairs<
 export const REAPPLY_CAST_LEAD_MS = 500;
 
 /**
+ * pipeline T331: is a re-broadcast pair's APPLIED a re-application — a cast
+ * of the aura (same id or same name) by its source on that unit, logged
+ * before the APPLIED (on its millisecond, by line: codex 85-tk-L8-T331-1
+ * #4) and at most `REAPPLY_CAST_LEAD_MS` before it. `casts` are the
+ * source's cast rows. One predicate for `withReapplicationRefreshes` and
+ * scan5/t290's cast-backed pair counter (bundle B review 80-WSL-BWB-2 #7:
+ * its own 500 ms comparison dropped the line order).
+ */
+export function castBacksReapplication(
+  applied: {
+    spellId?: string | null;
+    spellName?: string;
+    destUnitId?: string;
+    timestamp: number;
+    logLine: { lineIndex?: number };
+  },
+  casts:
+    | ReadonlyArray<{
+        spellId?: string | null;
+        spellName?: string;
+        destUnitId?: string;
+        logLine: { event: string; timestamp: number; lineIndex?: number };
+      }>
+    | undefined,
+): boolean {
+  const a = applied;
+  return (casts ?? []).some(
+    (c) =>
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      c.destUnitId === a.destUnitId &&
+      (c.spellId === a.spellId ||
+        (!!a.spellName && c.spellName === a.spellName)) &&
+      (c.logLine.timestamp < a.timestamp ||
+        (c.logLine.timestamp === a.timestamp &&
+          (c.logLine.lineIndex === undefined ||
+            a.logLine.lineIndex === undefined ||
+            c.logLine.lineIndex < a.logLine.lineIndex))) &&
+      a.timestamp - c.logLine.timestamp <= REAPPLY_CAST_LEAD_MS,
+  );
+}
+
+/**
  * pipeline T331 (user ruling 2026-11-28, scope Q): a re-broadcast pair
  * (`dropAuraRebroadcasts`) whose APPLIED has a cast of the aura by its
  * source on that unit in the `REAPPLY_CAST_LEAD_MS` before it is a
@@ -161,22 +203,7 @@ export function withReapplicationRefreshes<
   const removedOf = new Map<T, T>();
   const taken = new Set<T>();
   for (const [a, half] of pairs) {
-    const backed = (castsOf(a.srcUnitId) ?? []).some(
-      (c) =>
-        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        c.destUnitId === a.destUnitId &&
-        (c.spellId === a.spellId ||
-          (!!a.spellName && c.spellName === a.spellName)) &&
-        // logged before the APPLIED: on its millisecond, by line (codex
-        // 85-tk-L8-T331-1 #4)
-        (c.logLine.timestamp < a.timestamp ||
-          (c.logLine.timestamp === a.timestamp &&
-            (c.logLine.lineIndex === undefined ||
-              a.logLine.lineIndex === undefined ||
-              c.logLine.lineIndex < a.logLine.lineIndex))) &&
-        a.timestamp - c.logLine.timestamp <= REAPPLY_CAST_LEAD_MS,
-    );
-    if (!backed) continue;
+    if (!castBacksReapplication(a, castsOf(a.srcUnitId))) continue;
     taken.add(half);
     removedOf.set(a, half);
   }

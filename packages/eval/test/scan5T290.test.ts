@@ -26,7 +26,11 @@ const tick = (s: number) => ({
   logLine: { event: "SPELL_PERIODIC_DAMAGE", timestamp: s * 1000 },
 });
 
-function scan(auras: ReturnType<typeof aura>[], ticks: number[]) {
+function scan(
+  auras: ReturnType<typeof aura>[],
+  ticks: number[],
+  casts: unknown[] = [],
+) {
   load({ rows: new Map(), noms: new Map(), unpressed: new Map() });
   const violations: Array<{ check: string; kind: string }> = [];
   const bumps: Record<string, number> = {};
@@ -35,7 +39,7 @@ function scan(auras: ReturnType<typeof aura>[], ticks: number[]) {
     start: 0,
     end: 300_000,
     units: [
-      { id: SRC, damageOut: ticks.map(tick), spellCastEvents: [] },
+      { id: SRC, damageOut: ticks.map(tick), spellCastEvents: casts },
       { id: DEST, auraEvents: auras },
     ],
     players: [{ id: SRC }, { id: DEST }],
@@ -98,6 +102,31 @@ describe("scan5/t290 periodic aura past its priced length", () => {
 
   it("模型给这个光环定了时长", () => {
     expect(D).toBeGreaterThan(5);
+  });
+
+  it("bundle B 审查 80-WSL-BWB-2 #7:配对之后同一毫秒才记的施法不算支撑这一对(与 T331 同一谓词)", () => {
+    const at = (event: string, s: number, lineIndex: number) => ({
+      ...aura(event, s),
+      logLine: { event, timestamp: s * 1000, lineIndex },
+    });
+    const cast = (lineIndex: number) => ({
+      spellId: VT,
+      destUnitId: DEST,
+      timestamp: 10_000,
+      logLine: { event: "SPELL_CAST_SUCCESS", timestamp: 10_000, lineIndex },
+    });
+    const ticks = [4, 7, 10 + 0.5, 13, 16, 1 + D];
+    const rows = [
+      at("SPELL_AURA_APPLIED", 1, 1),
+      at("SPELL_AURA_REMOVED", 10, 2),
+      at("SPELL_AURA_APPLIED", 10, 3),
+      at("SPELL_AURA_REMOVED", 1 + D, 9),
+    ];
+    // the cast logged after the APPLIED: T331 drops the pair as a
+    // re-broadcast, and the counter no longer calls it cast-backed
+    const later = scan(rows, ticks, [cast(4)]).row;
+    expect(later?.pair.o).toBe(1);
+    expect(later?.pairBacked.o).toBe(0);
   });
 
   it("按时结束的一段不算超出,记为按时长结束", () => {

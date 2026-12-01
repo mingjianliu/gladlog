@@ -23,7 +23,10 @@ import {
   TOOLTIP_PER_EVENT_DURATIONS,
   TOOLTIP_PER_HIT_DURATIONS,
 } from "../data/talentDurationTooltips";
-import { dropAuraRebroadcasts } from "./auraRebroadcast";
+import {
+  dropAuraRebroadcasts,
+  withReapplicationRefreshes,
+} from "./auraRebroadcast";
 import { pressLandedOn } from "./castMissRows";
 import { castParamBaseSeconds, type CastParamCaster } from "./castParam";
 import {
@@ -1277,9 +1280,52 @@ function perCritExtensionSeconds(
  * logged after the APPLIED in its own millisecond counts, a bolt after the
  * REMOVED never does (codex 85-tk-L8-T290-1 #1: an application removed 6.9 s
  * in read 24.5 s off bolts 10 s after it); a re-broadcast pair
- * (`dropAuraRebroadcasts`) is no row of it. With no rows given, or no row of
+ * (`dropAuraRebroadcasts`) is no row of it, unless the caster's cast of the
+ * aura led it: then it is a REFRESH, as the interval builder reads it
+ * (T331, `withCasterReapplications`). With no rows given, or no row of
  * the aura near `atMs`, it starts after `atMs` and has no end.
  */
+/**
+ * The aura rows a per-hit walk and `casterCopiesElsewhere` read: the
+ * caster's own re-broadcast pairs its cast of the aura led are a REFRESH,
+ * as the interval builder reads them (T331, `withReapplicationRefreshes`);
+ * the rest stay for `dropAuraRebroadcasts` to drop. Only the caster's rows
+ * are read, so only the caster's casts are asked (WSL bundle B review
+ * 80-WSL-BWB-2 #1 / #2: the walk dropped a cast-backed pair, credited a
+ * pre-press Penance bolt to the new anchor and ran the anchor before it on
+ * past the pair; Dawnlight's copy on another unit vanished at one).
+ */
+// keyed by both arrays, and re-read when either grows (a reader can append
+// rows after a first read: codex 80-WSL-BWB-2 #5's shape)
+const reapplicationRowsCache = new WeakMap<
+  object,
+  WeakMap<
+    object,
+    { rows: number; casts: number; out: ICombatUnit["auraEvents"] }
+  >
+>();
+function withCasterReapplications(
+  rows: ICombatUnit["auraEvents"],
+  casterId: string | undefined,
+  casterCasts: ICombatUnit["spellCastEvents"] | undefined,
+): ICombatUnit["auraEvents"] {
+  if (casterId === undefined || !casterCasts || rows.length === 0) return rows;
+  let byCasts = reapplicationRowsCache.get(rows);
+  if (!byCasts) reapplicationRowsCache.set(rows, (byCasts = new WeakMap()));
+  const hit = byCasts.get(casterCasts);
+  if (hit && hit.rows === rows.length && hit.casts === casterCasts.length)
+    return hit.out;
+  const out = withReapplicationRefreshes(rows, (src) =>
+    src === casterId ? casterCasts : undefined,
+  ) as ICombatUnit["auraEvents"];
+  byCasts.set(casterCasts, {
+    rows: rows.length,
+    casts: casterCasts.length,
+    out,
+  });
+  return out;
+}
+
 function perHitExtensionSeconds(
   p: ITooltipPerHitDuration,
   spellId: string,
@@ -1305,7 +1351,12 @@ function perHitExtensionSeconds(
   // re-broadcast) are not this application's end either (codex
   // 85-tk-L8-T290-1b #1: a3876585 r0, Vampiric Touch's walk stopped at a
   // dropped pair 0.2 s in and missed six apparitions)
-  const rows = dropAuraRebroadcasts(onUnitAuras ?? [])
+  const unitRows = withCasterReapplications(
+    onUnitAuras ?? [],
+    caster.id,
+    caster.spellCastEvents,
+  );
+  const rows = dropAuraRebroadcasts(unitRows)
     .filter(
       (a) =>
         a.spellId === spellId &&
@@ -1341,7 +1392,7 @@ function perHitExtensionSeconds(
         // Breath's cinders 353759, one APPLIED per flight); the flight that
         // applied this copy logs its row just before it, and one inside
         // `PER_HIT_OPENER_MS` after the opening row is still that flight's
-        dropAuraRebroadcasts(onUnitAuras ?? [])
+        dropAuraRebroadcasts(unitRows)
           .filter(
             (a) =>
               (a.logLine.event === "SPELL_AURA_APPLIED" ||
@@ -1364,7 +1415,13 @@ function perHitExtensionSeconds(
       ? others
       : (others =
           allUnits && caster.id !== undefined
-            ? casterCopiesElsewhere(spellId, caster.id, onUnitId, allUnits)
+            ? casterCopiesElsewhere(
+                spellId,
+                caster.id,
+                onUnitId,
+                allUnits,
+                caster.spellCastEvents,
+              )
             : null);
   // Endless Gleam's second sentence (T345): one Divine Storm striking at
   // least `minCopies` of the caster's Dawnlights adds `addSeconds` to each.
@@ -1468,7 +1525,17 @@ export function casterCopiesElsewhere(
   casterId: string,
   onUnitId: string | undefined,
   allUnits: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
+  /** the caster's cast rows: its cast-backed re-broadcast pairs are a
+   * REFRESH of the copy, not its end (T331); without them the caster's
+   * own unit is looked up in `allUnits` */
+  casterCasts?: ICombatUnit["spellCastEvents"],
 ): ICasterCopiesElsewhere {
+  const casts =
+    casterCasts ??
+    (
+      allUnits.find((u) => u.id === casterId) as
+        Partial<Pick<ICombatUnit, "spellCastEvents">> | undefined
+    )?.spellCastEvents;
   const key = (r: { logLine: { timestamp: number; lineIndex?: number } }) =>
     [r.logLine.timestamp, r.logLine.lineIndex ?? -1] as const;
   const out: ICasterCopiesElsewhere = { open: new Map(), applied: [] };
@@ -1476,7 +1543,9 @@ export function casterCopiesElsewhere(
     if (u.id === onUnitId) continue;
     const spans: Array<[number, number]> = [];
     let since: number | undefined;
-    for (const a of dropAuraRebroadcasts(u.auraEvents ?? [])
+    for (const a of dropAuraRebroadcasts(
+      withCasterReapplications(u.auraEvents ?? [], casterId, casts),
+    )
       .filter(
         (r) =>
           r.spellId === spellId &&

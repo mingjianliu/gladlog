@@ -36,6 +36,7 @@ import { CAST_PARAM_DURATIONS } from "@gladlog/analysis/src/data/castParamDurati
 import { durationHoldsOnPlayersOnly } from "@gladlog/analysis/src/data/spellEffectData";
 import { TOOLTIP_PER_HIT_DURATIONS } from "@gladlog/analysis/src/data/talentDurationTooltips";
 import {
+  castBacksReapplication,
   dropAuraRebroadcasts,
   withReapplicationRefreshes,
 } from "@gladlog/analysis/src/utils/auraRebroadcast";
@@ -417,13 +418,14 @@ export function run(ctx: IRoundCtx): void {
         (src) => byId[src ?? ""]?.spellCastEvents,
       );
       const keptRows = new Set(dropAuraRebroadcasts(read));
-      const droppedAt = new Map<string, number[]>();
+      // each source's dropped re-broadcast pairs, by their APPLIED row
+      const droppedAt = new Map<string, any[]>();
       for (const a of read) {
         if (keptRows.has(a) || ev(a) !== APPLIED) continue;
         const k = String(a.srcUnitId ?? "");
         const l = droppedAt.get(k);
-        if (l) l.push(tsOf(a));
-        else droppedAt.set(k, [tsOf(a)]);
+        if (l) l.push(a);
+        else droppedAt.set(k, [a]);
       }
       const close = (src: string, endMs: number, ended: boolean): void => {
         const o = open.get(src);
@@ -552,20 +554,22 @@ export function run(ctx: IRoundCtx): void {
             }
             for (const id of seen) add(row.casts, id, past);
             const inside = (droppedAt.get(src) ?? []).filter(
-              (t) => t > o.anchor + 1000 && t <= until,
+              (a) => tsOf(a) > o.anchor + 1000 && tsOf(a) <= until,
             );
-            const lastPair = inside[inside.length - 1];
+            const lastPairRow = inside[inside.length - 1];
+            const lastPair =
+              lastPairRow === undefined ? undefined : tsOf(lastPairRow);
             if (lastPair !== undefined) {
               add({ x: row.pair }, "x", past);
-              const backed = successesOf(byId[src] ?? {}).some(
-                (c: any) =>
-                  c.destUnitId === dest.id &&
-                  !!c.spellId &&
-                  nameOf(c.spellId) === nameOf(spellId) &&
-                  tsOf(c) <= lastPair &&
-                  lastPair - tsOf(c) <= 500,
-              );
-              if (backed) add({ x: row.pairBacked }, "x", past);
+              // T331's own reading of a cast-backed pair (bundle B review
+              // 80-WSL-BWB-2 #7)
+              if (
+                castBacksReapplication(
+                  lastPairRow,
+                  successesOf(byId[src] ?? {}),
+                )
+              )
+                add({ x: row.pairBacked }, "x", past);
               let before: string | undefined;
               for (const c of successesOf(byId[src] ?? {})) {
                 const dt = lastPair - tsOf(c);
