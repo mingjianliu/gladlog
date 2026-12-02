@@ -246,22 +246,35 @@ export function eachItemOfRawText(
   text: string | Buffer,
   onItem: (item: { id: string; legacy: IArenaMatch }) => void,
 ): void {
+  // the parser catches what a listener throws (packages/parser api.ts): a
+  // tally that throws is kept here and rethrown once the log is read, so the
+  // scan fails instead of reporting the rounds before it (codex
+  // 85-gladlog-99-T422-1c)
+  let failed: { error: unknown } | undefined;
   const one = (m: GladMatch): void => {
+    if (failed) return;
     let item: { id: string; legacy: IArenaMatch };
     try {
       item = { id: m.id, legacy: toLegacyMatch({ ...m, rawLines: [] } as GladMatch) };
     } catch {
       return;
     }
-    onItem(item);
+    try {
+      onItem(item);
+    } catch (error) {
+      failed = { error };
+    }
   };
   const p = new GladLogParser();
   p.on("match", (m: GladMatch) => one(m));
   p.on("shuffle", (sh) => {
     for (const r of sh.rounds) one(r as never);
   });
-  forEachLogLineOf(text, (line) => p.push(line));
+  forEachLogLineOf(text, (line) => {
+    if (!failed) p.push(line);
+  });
   p.end();
+  if (failed) throw failed.error;
 }
 
 export function itemsOfRawText(text: string | Buffer): { id: string; legacy: IArenaMatch }[] {

@@ -156,16 +156,29 @@ export function eachItemOfRawText(
   text: string | Buffer,
   onItem: (item: GladMatchBase) => void,
 ): void {
+  // the parser catches what a listener throws (packages/parser api.ts): a
+  // tally that throws is kept here and rethrown once the log is read, so the
+  // scan fails instead of reporting the rounds before it (codex
+  // 85-gladlog-99-T422-1c)
+  let failed: { error: unknown } | undefined;
   const one = (m: GladMatchBase): void => {
-    onItem(m);
+    if (failed) return;
+    try {
+      onItem(m);
+    } catch (error) {
+      failed = { error };
+    }
   };
   const p = new GladLogParser();
   p.on("match", (m: GladMatchBase) => one(m));
   p.on("shuffle", (sh: { rounds: GladMatchBase[] }) => {
     for (const r of sh.rounds) one(r);
   });
-  forEachLogLineOf(text, (line) => p.push(line));
+  forEachLogLineOf(text, (line) => {
+    if (!failed) p.push(line);
+  });
   p.end();
+  if (failed) throw failed.error;
 }
 
 export function itemsOfRawText(text: string | Buffer): GladMatchBase[] {

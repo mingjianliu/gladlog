@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   isClean,
+  eachItemOfRawText,
   itemsOfRawText,
   newTally,
   scanItem,
@@ -163,6 +164,23 @@ describe("scanItem — the classes, on hand-built parsed arrays", () => {
 });
 
 describe("the real parser on a synthetic log", () => {
+  it("统计时抛出的异常不被解析器吞掉:扫描失败,不报部分结果(codex 85-gladlog-99-T422-1c)", () => {
+    const log = logWith([
+      swing(15000, ALPHA, DELTA, tail(77, 90)),
+      landed(15012, ALPHA, DELTA, tail(77, 90)),
+    ]);
+    expect(() =>
+      eachItemOfRawText(log, () => {
+        throw new Error("tally failed");
+      }),
+    ).toThrow("tally failed");
+    expect(() =>
+      eachItemOfRawText(Buffer.from(log), () => {
+        throw new Error("tally failed");
+      }),
+    ).toThrow("tally failed");
+  });
+
   it("a pair, a pair whose amounts differ (victim side kept) and a guardian's LANDED-only hit: clean", () => {
     const items = itemsOfRawText(
       logWith([
