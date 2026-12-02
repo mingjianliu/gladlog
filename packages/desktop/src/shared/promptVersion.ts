@@ -2139,8 +2139,9 @@
  *  own cast id; Between the Eyes and Holy Bulwark print `lasts` from their
  *  own buff; a shapeshift form re-sent within 5 ms is one aura; Breath of
  *  Sindragosa grows with the stacks it consumes and Arcane Surge carries
- *  Savor the Moment; two released Stasis doses of one millisecond no longer
- *  collapse into one; a no-press kit ability, a summon's caster label, a
+ *  Savor the Moment; two released Stasis doses of one millisecond are both
+ *  kept, each claiming its own press unless two different spells were cast
+ *  within 5 ms; a no-press kit ability, a summon's caster label, a
  *  refusal-proven silence and a control the round's end censored follow GH
  *  #225 section B; a Marksmanship shot's range is a floor, so the kick-eaten
  *  count abstains past it; the kill-attempt, Sacrifice and duration gates
