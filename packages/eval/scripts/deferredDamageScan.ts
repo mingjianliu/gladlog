@@ -28,13 +28,13 @@
  * and watch DOUBLE fire. Only the `process.argv` guard at the bottom runs
  * the CLI.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import * as incomingPressure from "@gladlog/analysis/src/utils/incomingPressure";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { type IArenaMatch, toLegacyMatch } from "@gladlog/parser-compat";
+
+import { logTag, rawLogFiles, readLogBytes, scanReadProblem } from "../src/corpus/logLines";
 
 // The literal is only a stand-in so the scan can print the BEFORE number on a
 // commit that predates the table; from FT-T02b on the table is the export.
@@ -50,16 +50,6 @@ for (const [s, t] of Object.entries(TABLE))
 /** RECONCILE is reported only; a ratio under this is flagged. */
 export const RECONCILE_FLAG_BELOW = 0.9;
 
-function rawFiles(arg: string): string[] {
-  if (!statSync(arg).isDirectory()) return [arg];
-  const out: string[] = [];
-  for (const entry of readdirSync(arg).sort()) {
-    const p = path.join(arg, entry);
-    if (statSync(p).isDirectory()) out.push(...rawFiles(p));
-    else if (entry === "raw.txt") out.push(p);
-  }
-  return out;
-}
 
 export interface ShieldTally {
   delayed: number;
@@ -209,26 +199,33 @@ async function main(): Promise<void> {
   await ensureAnalysisData();
   const args = process.argv.slice(2);
   if (args.length === 0) {
-    console.error("usage: deferredDamageScan.ts <raw.txt | dir>...");
+    console.error("usage: deferredDamageScan.ts <raw.txt | archive.gz | manifest | dir>...");
     process.exit(2);
   }
 
   const total = newDeferredTally();
   let files = 0;
-  for (const file of args.flatMap(rawFiles)) {
+  for (const file of args.flatMap(rawLogFiles)) {
     files++;
     const ft = newDeferredTally();
-    for (const legacy of itemsOfRawText(readFileSync(file, "utf8")))
+    for (const legacy of itemsOfRawText(readLogBytes(file).toString("utf8")))
       addDeferredTally(ft, scanLegacy(legacy));
     addDeferredTally(total, ft);
+    if (ft.rounds === 0) console.error(`WARN ${file}: 0 rounds parsed`);
     const fileDelayed = [...ft.byShield.values()].reduce(
       (n, s) => n + s.delayed,
       0,
     );
     if (fileDelayed > 0)
       console.log(
-        `${path.basename(path.dirname(file))} delayed=${Math.round(fileDelayed)} DOUBLE=${Math.round(ft.double)}`,
+        `${logTag(file)} delayed=${Math.round(fileDelayed)} DOUBLE=${Math.round(ft.double)}`,
       );
+  }
+
+  const unread = scanReadProblem(files, total.rounds);
+  if (unread) {
+    console.error(`deferredDamageScan: ${unread}`);
+    process.exit(2);
   }
 
   console.log(

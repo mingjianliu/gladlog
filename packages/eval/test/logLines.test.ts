@@ -9,14 +9,20 @@ import {
   parseRawStreamsAbsolute,
   rawStreamsAbsoluteCollector,
 } from "@gladlog/analysis/src/utils/rawStreams";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { gzipSync } from "zlib";
 
 import { roundRawStreams } from "../src/corpus/appCandidates";
-import { forEachLogLine, readLogBytes } from "../src/corpus/logLines";
+import {
+  forEachLogLine,
+  logTag,
+  rawLogFiles,
+  readLogBytes,
+  scanReadProblem,
+} from "../src/corpus/logLines";
 
 const GUID = "Player-57-0E0CB0B6";
 const castSuccess = (ts: string, mana: number) =>
@@ -98,5 +104,44 @@ describe("rawStreamsAbsoluteCollector (GH #228)", () => {
     const fromPass = roundRawStreams(combat, c.result());
     expect(fromPass).toEqual(fromText);
     expect(fromPass!.castFailed).toHaveLength(2);
+  });
+});
+
+// 第 0 波(2026-12-02 轮,tk-L3 复盘):auraSplitScan 把 gzip 输入当文本读,一轮都没解析出来,却印了「SPLIT 0」
+describe("原始日志扫描的输入:gzip 按魔数认,读不到东西就报错", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rawlog-"));
+  const plain = join(dir, "lib", "m1", "raw.txt");
+  const gz = join(dir, "arch", "a.txt.gz");
+  const gzNoSuffix = join(dir, "arch", "renamed.log");
+  const manifest = join(dir, "m.txt");
+  mkdirSync(join(dir, "lib", "m1"), { recursive: true });
+  mkdirSync(join(dir, "arch"));
+  writeFileSync(plain, LOG);
+  writeFileSync(gz, gzipSync(Buffer.from(LOG)));
+  writeFileSync(gzNoSuffix, gzipSync(Buffer.from(LOG)));
+  writeFileSync(manifest, `${gz}\n${plain}\n`);
+
+  it("readLogBytes 认 gzip 魔数,不看后缀", () => {
+    expect(readLogBytes(gzNoSuffix).toString("utf8")).toBe(LOG);
+    expect(readLogBytes(plain).toString("utf8")).toBe(LOG);
+  });
+
+  it("rawLogFiles:目录找 raw.txt 和 .gz,manifest 逐行展开,其余文件原样", () => {
+    expect(rawLogFiles(join(dir, "lib"))).toEqual([plain]);
+    expect(rawLogFiles(join(dir, "arch"))).toEqual([gz]);
+    expect(rawLogFiles(manifest)).toEqual([gz, plain]);
+    expect(rawLogFiles(gzNoSuffix)).toEqual([gzNoSuffix]);
+    expect(rawLogFiles(plain)).toEqual([plain]);
+  });
+
+  it("logTag:库里的 raw.txt 取对局 id,档案取文件名", () => {
+    expect(logTag(plain)).toBe("m1");
+    expect(logTag(gz)).toBe("a.txt.gz");
+  });
+
+  it("scanReadProblem:没文件、解析出 0 轮都不算测量", () => {
+    expect(scanReadProblem(0, 0)).toMatch(/no input files/);
+    expect(scanReadProblem(3, 0)).toMatch(/0 rounds parsed/);
+    expect(scanReadProblem(3, 1)).toBeUndefined();
   });
 });

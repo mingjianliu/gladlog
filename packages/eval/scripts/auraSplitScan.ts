@@ -30,8 +30,6 @@
  * never produce (a split) and watch the class fire. Only the `process.argv`
  * guard at the bottom runs the CLI.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
@@ -40,6 +38,8 @@ import * as auraIntervals from "@gladlog/analysis/src/utils/auraIntervals";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { type IArenaMatch, type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
 
+import { logTag, rawLogFiles, readLogBytes, scanReadProblem } from "../src/corpus/logLines";
+
 // The literal is only a stand-in so the scan can print the BEFORE number on a
 // commit that predates the constant; from FT-T08 on it is the export.
 export const GAP_MS: number =
@@ -47,16 +47,6 @@ export const GAP_MS: number =
     .AURA_REBROADCAST_GAP_MS ?? 1;
 export const EDGES = [0, 1, 2, 5, 10, 50];
 
-function rawFiles(arg: string): string[] {
-  if (!statSync(arg).isDirectory()) return [arg];
-  const out: string[] = [];
-  for (const entry of readdirSync(arg).sort()) {
-    const p = path.join(arg, entry);
-    if (statSync(p).isDirectory()) out.push(...rawFiles(p));
-    else if (entry === "raw.txt") out.push(p);
-  }
-  return out;
-}
 
 /** How many ms before its aura's REMOVED the interval ends, when it ends on
  * a BROKEN line (0 = it does not). Independent of the product predicate. */
@@ -270,23 +260,30 @@ async function main(): Promise<void> {
   const SHOW = process.argv.includes("--show");
   const args = process.argv.slice(2).filter((a) => a !== "--show");
   if (args.length === 0) {
-    console.error("usage: auraSplitScan.ts [--show] <raw.txt | dir>...");
+    console.error("usage: auraSplitScan.ts [--show] <raw.txt | archive.gz | manifest | dir>...");
     process.exit(2);
   }
 
   const total = newAuraSplitTally();
   let files = 0;
-  for (const file of args.flatMap(rawFiles)) {
+  for (const file of args.flatMap(rawLogFiles)) {
     files++;
     const ft = newAuraSplitTally();
-    for (const { id, legacy } of itemsOfRawText(readFileSync(file, "utf8")))
+    for (const { id, legacy } of itemsOfRawText(readLogBytes(file).toString("utf8")))
       addAuraSplitTally(ft, scanLegacy(legacy, { matchId: id }));
     if (SHOW) for (const s of ft.shows) console.log(s);
     addAuraSplitTally(total, ft);
+    if (ft.rounds === 0) console.error(`WARN ${file}: 0 rounds parsed`);
     if (ft.split > 0 || ft.early > 0)
       console.log(
-        `${path.basename(path.dirname(file))} SPLIT=${ft.split} EARLY=${ft.early}`,
+        `${logTag(file)} SPLIT=${ft.split} EARLY=${ft.early}`,
       );
+  }
+
+  const unread = scanReadProblem(files, total.rounds);
+  if (unread) {
+    console.error(`auraSplitScan: ${unread}`);
+    process.exit(2);
   }
 
   console.log(

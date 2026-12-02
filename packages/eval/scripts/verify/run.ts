@@ -678,7 +678,13 @@ async function main(): Promise<void> {
       unmapped.push(...part.unmapped);
       contexts += part.contexts;
     }
+    /** the scans whose report set the exit code (a module that did not
+     * load, a scan over nothing): the refusal names them and their reasons
+     * (tk-L1 retro: "no report published" said neither) */
+    const refused: string[] = [];
     for (const { spec, scan } of scans) {
+      const before = process.exitCode;
+      process.exitCode = undefined;
       const rules = (scan.merge ?? {}) as Record<string, MergeRule>;
       const empty = serialize(scan.state());
       let merged: Record<string, unknown> | undefined;
@@ -694,6 +700,8 @@ async function main(): Promise<void> {
       scan.load(merged);
       writeReport(spec, scan, unmapped);
       scan.load(deserialize(empty));
+      if (process.exitCode) refused.push(spec.name);
+      process.exitCode = before || process.exitCode;
     }
     writeFileSync(
       join(reportDir, "timing.txt"),
@@ -714,7 +722,24 @@ async function main(): Promise<void> {
     );
     // a scan's own failure (a module that did not load) sets the exit code
     if (contexts !== expected || unmapped.length > 0 || process.exitCode) {
-      console.error("verify: run failed, no report published");
+      const why = [
+        contexts !== expected ? `${contexts} of ${expected} contexts read` : "",
+        unmapped.length > 0 ? `${unmapped.length} unmapped contexts` : "",
+        ...refused.map((n) => `scan ${n} failed its own report`),
+      ].filter((w) => w !== "");
+      console.error(
+        `verify: run failed, no report published: ${why.join("; ") || "exit code set before the reports"}`,
+      );
+      // the refused reports are about to go with the stage: their reasons
+      // (a load failure, a scan over nothing) are the last lines they wrote
+      for (const n of refused) {
+        const spec = specs.find((s) => s.name === n);
+        if (!spec) continue;
+        const lines = readFileSync(join(reportDir, `${spec.stem}.txt`), "utf8")
+          .trimEnd()
+          .split("\n");
+        for (const l of lines.slice(-5)) console.error(`  ${n}: ${l}`);
+      }
       process.exitCode = 1;
     } else publish();
     judged = true;

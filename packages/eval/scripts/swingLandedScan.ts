@@ -44,8 +44,6 @@
  * test/swingLandedScan.test.ts; only the `process.argv` guard at the bottom
  * runs the CLI.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
 
 import {
   GladLogParser,
@@ -56,16 +54,8 @@ import {
   swingLandedTwins,
 } from "@gladlog/parser";
 
-function rawFiles(arg: string): string[] {
-  if (!statSync(arg).isDirectory()) return [arg];
-  const out: string[] = [];
-  for (const entry of readdirSync(arg).sort()) {
-    const p = path.join(arg, entry);
-    if (statSync(p).isDirectory()) out.push(...rawFiles(p));
-    else if (entry === "raw.txt") out.push(p);
-  }
-  return out;
-}
+import { logTag, rawLogFiles, readLogBytes, scanReadProblem } from "../src/corpus/logLines";
+
 
 export const GAP_EDGES = [0, 5, 25, 50, 100, 200, 500, SWING_TWIN_WINDOW_MS];
 
@@ -340,7 +330,7 @@ function main(): void {
   const SHOW = process.argv.includes("--show");
   const args = process.argv.slice(2).filter((a) => a !== "--show");
   if (args.length === 0) {
-    console.error("usage: swingLandedScan.ts <raw.txt | dir>...");
+    console.error("usage: swingLandedScan.ts <raw.txt | archive.gz | manifest | dir>...");
     process.exit(2);
   }
   const report: OffenceReport | undefined = SHOW
@@ -350,18 +340,25 @@ function main(): void {
 
   const total = newTally();
   let files = 0;
-  for (const file of args.flatMap(rawFiles)) {
+  for (const file of args.flatMap(rawLogFiles)) {
     const t = newTally();
-    for (const m of itemsOfRawText(readFileSync(file, "utf8")))
+    for (const m of itemsOfRawText(readLogBytes(file).toString("utf8")))
       addTally(t, scanItem(m, report));
     addTally(total, t);
+    if (t.items === 0) console.error(`WARN ${file}: 0 rounds parsed`);
     files++;
-    const tag = path.basename(path.dirname(file));
+    const tag = logTag(file);
     console.log(
       `${tag} items=${t.items} landed=${t.landed} pairs=${t.pairs} landedOnlyHit=${t.landedOnlyHit} ` +
         `MISSING=${t.missing} (${t.missingDamage} dmg, on players ${t.missingOnPlayerDamage}, killing blows ${t.missingKillingBlows}) ` +
         `DOUBLE=${t.double} MISMATCH=${t.mismatch} (phantom ${t.phantom}) ZERO-NOABS=${t.zeroNoAbsorb}/${t.zero}`,
     );
+  }
+
+  const unread = scanReadProblem(files, total.items);
+  if (unread) {
+    console.error(`swingLandedScan: ${unread}`);
+    process.exit(2);
   }
 
   console.log(`\n=== ${files} files, ${total.items} matches / rounds ===`);
