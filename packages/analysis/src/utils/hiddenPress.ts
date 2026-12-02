@@ -745,6 +745,10 @@ export function pressRowsWithHidden(
   unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">,
   keep: (spellId: string) => boolean,
   fromMs: number,
+  /** the hidden-press reading's window end — the round's (`roundEndMs`), as
+   * the ledger's own call (pipeline T423, GH #242). The logged cast rows are
+   * handed over whole: each caller cuts them at its own end. */
+  toMs: number = Infinity,
 ): IPressRow[] {
   const ids = hiddenPressCandidates(unit, keep);
   return [
@@ -754,7 +758,7 @@ export function pressRowsWithHidden(
       logLine: c.logLine,
     })),
     ...[...ids].flatMap((id) =>
-      hiddenPressMs(unit, id, fromMs).map((ms) => ({
+      hiddenPressMs(unit, id, fromMs, toMs).map((ms) => ({
         spellId: id,
         spellName: "",
         logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms },

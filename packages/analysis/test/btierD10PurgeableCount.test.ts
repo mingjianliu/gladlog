@@ -99,6 +99,35 @@ describe("purgeableBuffIntervals / purgeableBuffCountAt", () => {
     expect(countAt(auras, 5)).toBe(1);
   });
 
+  it("T423 (GH #242): a buff first listed by the batch that re-states its holder runs from its logged press", () => {
+    // 30 rows in one millisecond, one of them the Renew pressed at 10 s (its
+    // REMOVED one official length after that press): only the holder's whole
+    // stream shows the batch — the Magic-only stream holds one row of it
+    const auras = [
+      ...Array.from({ length: 29 }, (_, i) =>
+        aura(A, String(920_000 + i), 19, "e1"),
+      ),
+      aura(A, RENEW, 19, "e2"),
+      aura(R, RENEW, 25, "e2"),
+    ];
+    const caster = {
+      id: "e2",
+      spellCastEvents: [
+        {
+          spellId: RENEW,
+          srcUnitId: "e2",
+          destUnitId: "e1",
+          logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: at(10) },
+        },
+      ],
+    };
+    const round = { ...combat, units: { e2: caster } } as any;
+    const ivs = purgeableBuffIntervals(unit(auras), SIDE, round);
+    expect(
+      ivs.filter((iv) => iv.spellId === RENEW).map((iv) => [iv.fromS, iv.toS]),
+    ).toEqual([[10, 25]]);
+    expect(purgeableBuffCountAt(ivs, 15)).toBe(1);
+  });
   it("the removed buff still counts at its removal, the missed one at its application; a second later it does not", () => {
     const auras = [
       aura(A, FORTITUDE, 1, "e2"),

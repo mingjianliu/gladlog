@@ -377,7 +377,10 @@ function runRound(ctx: IContext): void {
         const unseen =
           !pressed &&
           [...ids].some((id) =>
-            hiddenPressMs(u, id, start).some((ms) => Math.abs(ms - ts) <= 5),
+            // (the producer's window: to the round's end — pipeline T423)
+            hiddenPressMs(u, id, start, shuffleEnd ?? legacy.endTime).some(
+              (ms) => Math.abs(ms - ts) <= 5,
+            ),
           );
         if (unseen) {
           bump("unseenPressTagged");

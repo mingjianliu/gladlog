@@ -80,6 +80,7 @@ import {
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { unitCooldownLedger } from "@gladlog/analysis/src/utils/cooldowns";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
   buildCastMatchIndex,
   DISPEL_CAST_MATCH_WINDOW_MS,
@@ -372,7 +373,13 @@ function hiddenPressAtRelisting(ctx: IRoundCtx): void {
     for (const cd of unitCooldownLedger(u, ctx.legacy)) {
       const late = cd.casts.filter((c) => c.timedAtLatest);
       if (late.length === 0) continue;
-      const hidden = hiddenPressMs(u, cd.spellId, ctx.start);
+      // the ledger's own window (`roundEndMs`; pipeline T423)
+      const hidden = hiddenPressMs(
+        u,
+        cd.spellId,
+        ctx.start,
+        roundEndMs(ctx.legacy),
+      );
       const name = nameOf(cd.spellId, cd.spellName);
       for (const c of late) {
         const ms = hidden.find(

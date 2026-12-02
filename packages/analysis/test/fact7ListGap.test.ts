@@ -78,6 +78,7 @@ const enemyLines = (enemies: unknown[]) => {
     enemyPid: (n: string) => `5(${n})`,
     matchStartMs: T0,
     matchEndSeconds: 300,
+    roundEndAtMs: T0 + 300_000,
     enemies: enemies as never,
   });
   return lines;

@@ -3409,6 +3409,8 @@ export function readyTrinketRacialNameAt(
   atMs: number,
   /** the round's start (ms; `medallionHiddenPressMs`) */
   roundStartMs: number,
+  /** the round's end (ms; `roundEndMs`), the same reading's window end */
+  roundEndAtMs: number,
 ): string | undefined {
   const presses = breakAbilityPresses(unit);
   const id = presses.find((p) =>
@@ -3427,7 +3429,10 @@ export function readyTrinketRacialNameAt(
     atMs,
     // the observed aura proves the press whatever the equipment reads
     // (codex T368-1c #3: a stale slot classified None)
-    { ms: medallionHiddenPressMs(unit, roundStartMs), claim: "ready" },
+    {
+      ms: medallionHiddenPressMs(unit, roundStartMs, roundEndAtMs),
+      claim: "ready",
+    },
   );
   return ready <= atMs ? (ccBreakAbilityName(id) ?? id) : undefined;
 }
@@ -4071,7 +4076,7 @@ function analyzePlayerCCAndTrinketUncached(
   const trinketHiddenPressTimesS =
     trinketType === "Relentless" || trinketType === "None"
       ? []
-      : medallionHiddenPressMs(player, matchStartMs).map(
+      : medallionHiddenPressMs(player, matchStartMs, roundEndMs(combat)).map(
           (ms) => (ms - matchStartMs) / 1000,
         );
 
@@ -5017,7 +5022,14 @@ function analyzePlayerCCAndTrinketUncached(
             w.applyMs,
             // the observed aura proves the press whatever the equipment
             // reads (codex T368-1c #3); the trinket readers keep the gate
-            { ms: medallionHiddenPressMs(player, matchStartMs), claim: "out" },
+            {
+              ms: medallionHiddenPressMs(
+                player,
+                matchStartMs,
+                roundEndMs(combat),
+              ),
+              claim: "out",
+            },
           ) - w.applyMs;
         if (leftMs > 0)
           breakRacialOnCd = {

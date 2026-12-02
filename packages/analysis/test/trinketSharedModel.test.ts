@@ -221,7 +221,7 @@ describe("where only one side sees the press (T368, codex 85-tk-L10-T368-1)", ()
     });
     const c = combatOf(u);
     expect(pvpTrinketUses(u)).toEqual([]);
-    expect(medallionHiddenPressMs(u, T0)).toEqual([T0 + 13_745]);
+    expect(medallionHiddenPressMs(u, T0, Infinity)).toEqual([T0 + 13_745]);
     // the model holds the same press, timed at the latest it can have been
     const e = unitCooldownEntry(u, c, MEDALLION)!;
     expect(e.casts.map((x) => [x.timeSeconds, x.timedAtLatest])).toEqual([
@@ -231,7 +231,7 @@ describe("where only one side sees the press (T368, codex 85-tk-L10-T368-1)", ()
       trinketType: "Gladiator" as const,
       trinketUseTimes: [],
       trinketCooldownSeconds: DPS_TRINKET_CD_S,
-      trinketHiddenPressTimes: medallionHiddenPressMs(u, T0).map(
+      trinketHiddenPressTimes: medallionHiddenPressMs(u, T0, Infinity).map(
         (ms) => (ms - T0) / 1000,
       ),
     };
@@ -394,7 +394,7 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
 
   it("-1d #6: a batch before the round's start is no press of it", () => {
     const u = unseen(-3);
-    expect(medallionHiddenPressMs(u, T0)).toEqual([]);
+    expect(medallionHiddenPressMs(u, T0, Infinity)).toEqual([]);
     const r = analyzePlayerCCAndTrinket(u, [enemy], combat);
     expect(r.trinketHiddenPressTimes).toEqual([]);
   });
@@ -442,7 +442,9 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
     });
     const r = analyzePlayerCCAndTrinket(u, [enemy], combat);
     expect(r.trinketType).toBe("None");
-    expect(readyTrinketRacialNameAt(u, T0 + 38_042, T0)).toBeUndefined();
+    expect(
+      readyTrinketRacialNameAt(u, T0 + 38_042, T0, Infinity),
+    ).toBeUndefined();
     expect(r.ccInstances[0]?.breakRacialOnCd?.secondsLeft).toBe(5);
   });
 
@@ -488,14 +490,47 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
       unseen(13.745, { spellCastEvents: [row(WOTF, 80, "U")] as never });
     const u = withWotf();
     // ready claim: held to 13.745 + 30 s
-    expect(readyTrinketRacialNameAt(u, T0 + 38_042, T0)).toBeUndefined();
-    expect(readyTrinketRacialNameAt(u, T0 + 43_700, T0)).toBeUndefined();
-    expect(readyTrinketRacialNameAt(u, T0 + 43_800, T0)).toBeDefined();
+    expect(
+      readyTrinketRacialNameAt(u, T0 + 38_042, T0, Infinity),
+    ).toBeUndefined();
+    expect(
+      readyTrinketRacialNameAt(u, T0 + 43_700, T0, Infinity),
+    ).toBeUndefined();
+    expect(
+      readyTrinketRacialNameAt(u, T0 + 43_800, T0, Infinity),
+    ).toBeDefined();
     // the control at 38.042 s: locked to 12.645 + 30 = 42.645 s → 5 s left
     const r = analyzePlayerCCAndTrinket(withWotf(), [enemy], combat);
     expect(r.ccInstances[0]?.breakRacialOnCd?.secondsLeft).toBe(5);
   });
 
+  it("T423 (GH #242): a cast logged after the round's end refuses no unseen press inside it", () => {
+    // the batch at 10 s beside another press, the aura gone 1 s later, the
+    // Medallion pressed again 21.3 s in — after a round that ended at 20 s
+    const u = unseen(10, {
+      spellCastEvents: [
+        { ...row("1856", 10, "U"), destUnitId: "U" },
+        { ...row(MEDALLION, 21.3, "U"), destUnitId: "U" },
+      ],
+    });
+    (u.auraEvents as unknown[]).push({
+      ...aura(MEDALLION, 11),
+      logLine: {
+        event: LogEvent.SPELL_AURA_REMOVED,
+        timestamp: T0 + 11_000,
+        parameters: [],
+      },
+    });
+    (u.auraEvents as { logLine: { timestamp: number } }[]).sort(
+      (a, b) => a.logLine.timestamp - b.logLine.timestamp,
+    );
+    // read to the log's end, the later cast leaves the batch without a charge
+    expect(medallionHiddenPressMs(u, T0, Infinity)).toEqual([]);
+    // read to the round's end (the ledger's window), the press stands — and
+    // the two readings are memoised apart
+    expect(medallionHiddenPressMs(u, T0, T0 + 20_000)).toEqual([T0 + 10_000]);
+    expect(medallionHiddenPressMs(u, T0, Infinity)).toEqual([]);
+  });
   it("#1: a locked tier whose trinket an unseen press holds does not print `trinket up`", () => {
     const attempt = (hiddenBack?: number): never =>
       ({

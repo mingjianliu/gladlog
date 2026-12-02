@@ -33,10 +33,7 @@ import {
   getEnglishSpellName,
   spellEffectData,
 } from "../data/spellEffectData";
-import {
-  dropAuraRebroadcasts,
-  type IAuraInterval,
-} from "./auraIntervals";
+import { dropAuraRebroadcasts, type IAuraInterval } from "./auraIntervals";
 import { withReapplicationRefreshes } from "./auraRebroadcast";
 import {
   auraLifeLastPress,
@@ -2321,6 +2318,10 @@ function reconstructEnemyCDTimelineUncached(
   },
 ): IEnemyCDTimeline {
   const matchStartMs = combat.startTime;
+  // the hidden-press reading's window end, the ledger's own (`roundEndMs`;
+  // pipeline T423, GH #242): a cast logged after a Solo Shuffle round's
+  // ending death is no press of the round
+  const hiddenPressEndMs = roundEndMs(combat);
 
   const players: IEnemyPlayerTimeline[] = [];
 
@@ -2338,7 +2339,12 @@ function reconstructEnemyCDTimelineUncached(
       isEnemyCdWindowSpell(id, enemy.spec) &&
       (opts?.keepHealerHeldPresses === true ||
         !isHealerHeldOffensive(id, enemy.spec));
-    const presses = pressRowsWithHidden(enemy, isWindowSpell, matchStartMs);
+    const presses = pressRowsWithHidden(
+      enemy,
+      isWindowSpell,
+      matchStartMs,
+      hiddenPressEndMs,
+    );
     for (const cast of presses) {
       if (cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
       const { spellId } = cast;
@@ -2928,7 +2934,12 @@ function reconstructEnemyCDTimelineUncached(
     // fact7 class 3: an offensive button whose press is a fact — the
     // [ENEMY CD] line and nothing else (`OFFENSIVE_PRESS_FACT_IDS`)
     const isPressFact = (id: string) => isOffensivePressFactFor(id, enemy.spec);
-    for (const cast of pressRowsWithHidden(enemy, isPressFact, matchStartMs)) {
+    for (const cast of pressRowsWithHidden(
+      enemy,
+      isPressFact,
+      matchStartMs,
+      hiddenPressEndMs,
+    )) {
       if (cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
       const { spellId } = cast;
       if (!spellId || !isPressFact(spellId)) continue;

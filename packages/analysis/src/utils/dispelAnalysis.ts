@@ -1012,7 +1012,17 @@ export function purgeableBuffIntervals(
     if (type === null && !sameSideIds.has(a.srcUnitId)) return false;
     return isPurgeableMagicBuff(a.spellId);
   });
-  return buildAuraIntervals({ ...unit, auraEvents }, combat);
+  // the holder's whole stream as `resyncRows` (pipeline T423, GH #242): the
+  // builder's re-stating batch test counts every APPLIED on the holder, and
+  // the purgeable-only stream holds too few rows to show a batch — a buff
+  // cast before the unit went unseen and listed again in the batch then
+  // started at the batch row, not at its cast
+  return buildAuraIntervals(
+    { ...unit, auraEvents },
+    combat,
+    undefined,
+    unit.auraEvents,
+  );
 }
 
 /** B13e: an aura that counts as one of the `N purgeable buffs` — official

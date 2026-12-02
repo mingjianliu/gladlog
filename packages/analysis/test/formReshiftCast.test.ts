@@ -136,6 +136,7 @@ describe("[ENEMY HEAL CD] Incarnation: Tree of Life", () => {
       enemyPid: () => "4(RDruid)",
       enemies: [u as never],
       matchEndSeconds: 3600,
+      roundEndAtMs: T0 + 3_600_000,
       matchStartMs: T0,
     });
     expect(lines).toEqual([

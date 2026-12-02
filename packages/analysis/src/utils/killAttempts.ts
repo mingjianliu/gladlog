@@ -1726,6 +1726,7 @@ export function extractKillAttempts(
           unit,
           matchStartMs + a.fromSeconds * 1000,
           matchStartMs,
+          roundEndMs(combat),
         );
       if (racial) a.readyTrinketRacial = racial;
     }

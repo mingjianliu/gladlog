@@ -910,7 +910,9 @@ export function auraOffensiveOccurrences(
       // Invisibility). A proc is a row of its own, in no batch.
       if (
         isResyncBatchAt(unit, startMs) &&
-        relistedRunAt(unit, iv.spellId, startMs)
+        // (to the round's end when the bounds are a round's: the ledger's
+        // own window — pipeline T423, GH #242)
+        relistedRunAt(unit, iv.spellId, startMs, roundEnd ?? Infinity)
       )
         continue;
       // a press of it later inside the interval (a REFRESH) takes over from

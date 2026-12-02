@@ -160,9 +160,20 @@ export function medallionHiddenPressMs(
    * the ledger's own bound (codex T368-1d #6: a resync at −3 s spent the
    * new round's trinket) */
   roundStartMs: number,
+  /** the round's end (ms; `roundEndMs`): the reading's window end, the
+   * ledger's own — a Medallion cast logged after a Solo Shuffle round's
+   * ending death is no press of the round, and refuses no hidden press
+   * inside it (pipeline T423, GH #242; codex 80-WSL-BWC-2 #3). Part of the
+   * memo's key. */
+  roundEndAtMs: number,
 ): number[] {
-  return unitMemo(unit, "medallionHiddenPressMs", () =>
-    hiddenPressMs(unit, MEDALLION_SPELL_ID, Number.NEGATIVE_INFINITY),
+  return unitMemo(unit, `medallionHiddenPressMs|${roundEndAtMs}`, () =>
+    hiddenPressMs(
+      unit,
+      MEDALLION_SPELL_ID,
+      Number.NEGATIVE_INFINITY,
+      roundEndAtMs,
+    ),
   ).filter((ms) => ms >= roundStartMs);
 }
 

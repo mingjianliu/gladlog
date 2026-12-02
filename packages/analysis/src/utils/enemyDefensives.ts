@@ -2760,6 +2760,9 @@ export function enemyDefensiveEventsUncached(
   const out: IEnemyDefensiveEvent[] = [];
   const roundEndAt = Math.min(roundEndAtMs ?? combat.endTime, combat.endTime);
   const roundEndS = (roundEndAt - combat.startTime) / 1000;
+  // the hidden-press reading's window end, the one `selfSaveCasts` is handed
+  // below and the ledger's own (pipeline T423, GH #242)
+  const hiddenPressEndMs = roundEndAtMs ?? roundEndMs(combat);
   /** The part of an aura interval inside the round — for what a shield
    * absorbed "while up" on a line whose length stops at the round's end. */
   const inRound = <T extends { toS: number; capFromS?: number }>(iv: T): T => {
@@ -3002,7 +3005,7 @@ export function enemyDefensiveEventsUncached(
   // fact3 D35: a wall pressed while its holder was unseen is a press, not
   // a copy a talent put up (`hiddenPressMs`)
   const unseenPressed = (iv: ISaveAuraInterval): boolean =>
-    hiddenPressMs(enemy, iv.spellId, combat.startTime).some(
+    hiddenPressMs(enemy, iv.spellId, combat.startTime, hiddenPressEndMs).some(
       (ms) => Math.round(ms - combat.startTime) === Math.round(iv.fromS * 1000),
     );
   for (const iv of intervalsOf(enemy)) {
@@ -3292,7 +3295,12 @@ export function enemyDefensiveEventsUncached(
     // printed `[pressed while unseen]` stays
     const unseen =
       press === undefined &&
-      hiddenPressMs(enemy, AURA_MASTERY_ID, combat.startTime).some(
+      hiddenPressMs(
+        enemy,
+        AURA_MASTERY_ID,
+        combat.startTime,
+        hiddenPressEndMs,
+      ).some(
         (ms) =>
           Math.abs(ms - combat.startTime - Math.round(iv.fromS * 1000)) <=
           AURA_MASTERY_BRANCH_PAIR_MS,
@@ -3514,7 +3522,7 @@ export function enemyDefensiveEventsUncached(
     // the round's end, the ledger's (codex 80-WSL-BWC-1 #8): the one the
     // caller handed, else `roundEndMs` of the combat — a bare start / end
     // span knows no bracket and reads the log's end (85-tk-L2-T276-bwc-1 #1)
-    roundEndAtMs ?? roundEndMs(combat),
+    hiddenPressEndMs,
   )) {
     const classified = selfDefensiveMechanism(c.spellId);
     // a dodge that on THIS unit also takes a percentage off all damage

@@ -17,6 +17,7 @@ import {
 } from "../src/utils/enemyDefensives";
 import {
   chargelessBatchAuraMs,
+  chargelessOwnAuraMs,
   hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
@@ -273,6 +274,36 @@ describe("T276 × bundle C review (codex 80-WSL-BWC-1 #6 #7 #8)", () => {
     expect(selfSaveCasts(u, T0).filter((c) => c.atSeconds === 90)).toEqual([]);
   });
 
+  it("T423 区间构建器的无充能读数也只读到回合结束:日志尾部的按键不把回合内的一段并回去", () => {
+    const SINISTER = "193315";
+    // up from an unseen press at 40 s, listed again at 70 s beside another
+    // press, gone at 75 s; the button's next logged press is at 80 s
+    const u = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, at(40)),
+        ...batchWith(at(70), [EVASION]),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, at(75)),
+      ],
+      [castOf(SINISTER, at(70) + 1, "enemy"), castOf(EVASION, at(80))],
+    );
+    const runsIn = (endS: number) =>
+      buildAuraIntervalsUncached(u, {
+        startTime: T0,
+        endTime: at(endS),
+        units: { rogue: u },
+      })
+        .filter((iv) => iv.spellId === EVASION)
+        .map((iv) => [iv.fromS, iv.toS]);
+    // the press at 80 s inside the round: no charge at 70 s, one run
+    expect(runsIn(200)).toEqual([[40, 75]]);
+    // the round ended at 78 s: that press is not the round's, and the row
+    // at 70 s is read as every other reader reads it
+    expect(runsIn(78)).not.toEqual([[40, 75]]);
+    expect(hiddenPressMs(u, EVASION, T0, at(78))).toEqual([at(70)]);
+    expect(chargelessOwnAuraMs(u, EVASION, -Infinity, at(78))).toEqual([]);
+    expect(chargelessOwnAuraMs(u, EVASION, -Infinity)).toEqual([at(70)]);
+  });
+
   it("#8 回合结束后日志尾部的按键不改变回合内的判断", () => {
     const SINISTER = "193315";
     const u = rogue(
@@ -456,6 +487,14 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
     expect(hiddenPressMs(after, EVASION, T0, BATCH_MS + 5_000)).toEqual([
       BATCH_MS,
     ]);
+    // …and the cast-reading families' rows carry the same window (pipeline
+    // T423, GH #242): the unseen press is among them only read to that end
+    const unseenRows = (toMs?: number) =>
+      pressRowsWithHidden(after, (id) => id === EVASION, T0, toMs)
+        .filter((r) => r.unseenPress)
+        .map((r) => r.logLine.timestamp);
+    expect(unseenRows()).toEqual([]);
+    expect(unseenRows(BATCH_MS + 5_000)).toEqual([BATCH_MS]);
     // a REMOVED past the next logged press may be that press's own (-1b #2)
     const lateEnd = rogue(
       [

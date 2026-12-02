@@ -364,10 +364,15 @@ describe("D11 — a ready trinket-equivalent racial, by name", () => {
   it("is back 180 s after its last press (16bc5861 3:35)", () => {
     const u = paladin([[WTS, 12.484, "Will to Survive"]]);
     expect(
-      readyTrinketRacialNameAt(u, at(215.8), Number.NEGATIVE_INFINITY),
+      readyTrinketRacialNameAt(
+        u,
+        at(215.8),
+        Number.NEGATIVE_INFINITY,
+        Infinity,
+      ),
     ).toBe("Will to Survive");
     expect(
-      readyTrinketRacialNameAt(u, at(150), Number.NEGATIVE_INFINITY),
+      readyTrinketRacialNameAt(u, at(150), Number.NEGATIVE_INFINITY, Infinity),
     ).toBeUndefined();
   });
 
@@ -377,7 +382,12 @@ describe("D11 — a ready trinket-equivalent racial, by name", () => {
       [MEDALLION, 200, "Gladiator's Medallion"],
     ]);
     expect(
-      readyTrinketRacialNameAt(u, at(215.8), Number.NEGATIVE_INFINITY),
+      readyTrinketRacialNameAt(
+        u,
+        at(215.8),
+        Number.NEGATIVE_INFINITY,
+        Infinity,
+      ),
     ).toBeUndefined();
   });
 
@@ -387,6 +397,7 @@ describe("D11 — a ready trinket-equivalent racial, by name", () => {
         paladin([]),
         at(215.8),
         Number.NEGATIVE_INFINITY,
+        Infinity,
       ),
     ).toBeUndefined();
   });

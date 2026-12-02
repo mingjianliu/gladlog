@@ -53,6 +53,7 @@ describe("G7-P3", () => {
       enemyPid: (n: string) => `5(${n})`,
       matchStartMs: T0,
       matchEndSeconds: 3600,
+      roundEndAtMs: T0 + 3_600_000,
       enemies: [
         {
           name: "Misanthropy",
@@ -183,6 +184,7 @@ describe("G7-P3", () => {
       enemyPid: (n: string) => `4(${n})`,
       matchStartMs: T0,
       matchEndSeconds: 3600,
+      roundEndAtMs: T0 + 3_600_000,
       enemies: [
         {
           name: "Dev",

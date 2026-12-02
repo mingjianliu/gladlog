@@ -792,6 +792,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
 
   const enemyCdRender = emitEnemyCdEntries({
     matchEndSeconds,
+    roundEndAtMs,
     enemyCDTimeline,
     cdPurgeAnnotations,
     addEntry,

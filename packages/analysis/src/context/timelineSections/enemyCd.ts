@@ -184,6 +184,7 @@ export function emitEnemyCdEntries(
     | "enemies"
     | "matchStartMs"
     | "matchEndSeconds"
+    | "roundEndAtMs"
   >,
 ): {
   ordinalRendered: boolean;
@@ -297,6 +298,8 @@ export function emitEnemyCdEntries(
       enemy,
       (id) => isEnemyHealCdFor(id, enemy.spec),
       ctx.matchStartMs,
+      // to the round's end, the ledger's window (pipeline T423, GH #242)
+      ctx.roundEndAtMs,
     ).filter(
       (c) =>
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -324,8 +327,15 @@ export function emitEnemyCdEntries(
     }
     // fact8 class 5 (D26): a healing major's aura with no press of it — no
     // k-th cast of anything, as `(no press)` on [ENEMY CD]
-    const endMs = ctx.matchStartMs + ctx.matchEndSeconds * 1000;
-    for (const a of castlessHealCdAuras(enemy, ctx.matchStartMs, endMs)) {
+    // read to the round's end (`roundEndAtMs`), as `auraOnlyActivations`
+    // reads the same family on our side: a line past it never printed
+    // (`addEntry`), and a cast in the log's tail is no press of the round
+    // (pipeline T423, GH #242)
+    for (const a of castlessHealCdAuras(
+      enemy,
+      ctx.matchStartMs,
+      ctx.roundEndAtMs,
+    )) {
       healCdRendered = true;
       healCdNoPressRendered = true;
       addEntry(

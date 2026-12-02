@@ -27,6 +27,7 @@ import {
   lowerBound,
 } from "./hiddenPress";
 import { TOUCH_OF_KARMA_ABSORB_ID, TOUCH_OF_KARMA_ID } from "./karmaFeed";
+import { roundEndMs } from "./roundEnd";
 
 /**
  * auraIntervals.ts -- aura interval sets (phase 4 item 4, the WoWAnalyzer Auras
@@ -375,6 +376,18 @@ export function restatedAuraWasUp(
   );
 }
 
+/** Where the builder's no-charge reading stops: the round's end
+ * (`roundEndMs`) when `combat` is the round itself (it carries its units — a
+ * Solo Shuffle round's ending death), else no bound: a reader's own start /
+ * end span knows no round end (as `auraOffensiveOccurrences` reads its
+ * bounds). Part of `buildAuraIntervals`' cache key. */
+function chargelessReadEndMs(combat: {
+  endTime: number;
+  units?: Readonly<Record<string, ICombatUnit>>;
+}): number {
+  return combat.units !== undefined ? roundEndMs(combat) : Infinity;
+}
+
 export function buildAuraIntervalsUncached(
   unit: ICombatUnit,
   combat: {
@@ -705,7 +718,16 @@ export function buildAuraIntervalsUncached(
       // from an offensive-only stream, whole from the full one); the charge
       // decided by the cooldown that owns the aura (#6, `chargelessOwnAuraMs`)
       const whole = resyncRows ? { ...unit, auraEvents: resyncRows } : unit;
-      at = new Set(chargelessOwnAuraMs(whole, a.spellId, -Infinity));
+      // …read to the round's end, the ledger's window (pipeline T423, GH
+      // #242): a cast in a Solo Shuffle log's tail is no press of the round
+      at = new Set(
+        chargelessOwnAuraMs(
+          whole,
+          a.spellId,
+          -Infinity,
+          chargelessReadEndMs(combat),
+        ),
+      );
       chargelessByAuraId.set(a.spellId, at);
     }
     return at.has(a.timestamp);
@@ -1333,6 +1355,7 @@ interface AuraIntervalsEntry {
   /** the round's units, when the call passed them beside a caster map:
    * they are the other-copy holders a per-hit walk reads (T345) */
   units: object | undefined;
+  chargelessEndMs: number;
   result: IAuraInterval[];
 }
 const AURA_INTERVALS_ENTRIES_MAX = 8;
@@ -1410,6 +1433,7 @@ export function buildAuraIntervals(
   // …and an inferred end reads its periodic rows, missed ones too (T193)
   const dmgLen = unit.damageIn?.length ?? -1;
   const missLen = unit.missesIn?.length ?? -1;
+  const chargelessEndMs = chargelessReadEndMs(combat);
   const hit = entries.find(
     (e) =>
       e.unitId === unit.id &&
@@ -1419,7 +1443,8 @@ export function buildAuraIntervals(
       e.startTime === combat.startTime &&
       e.endTime === combat.endTime &&
       e.castsFp === castsFp &&
-      e.units === combat.units,
+      e.units === combat.units &&
+      e.chargelessEndMs === chargelessEndMs,
   );
   if (hit) return hit.result.slice();
   const result = buildAuraIntervalsUncached(unit, combat, castersById);
@@ -1433,6 +1458,7 @@ export function buildAuraIntervals(
     endTime: combat.endTime,
     castsFp,
     units: combat.units,
+    chargelessEndMs,
     result,
   });
   return result.slice();

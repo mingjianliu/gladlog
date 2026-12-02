@@ -38,6 +38,7 @@ const run = (enemies: unknown[]) => {
     enemyPid: (n: string) => `5(${n})`,
     matchStartMs: T0,
     matchEndSeconds: 3600,
+    roundEndAtMs: T0 + 3_600_000,
     enemies: enemies as never,
   });
   return { lines, out };
@@ -119,7 +120,9 @@ describe("[ENEMY UTILITY]", () => {
         auraEvents: [],
       },
     ]);
-    expect(lines).toEqual(["0:10  [ENEMY UTILITY]   5(Rog) (Subtlety Rogue): Vanish"]);
+    expect(lines).toEqual([
+      "0:10  [ENEMY UTILITY]   5(Rog) (Subtlety Rogue): Vanish",
+    ]);
   });
   it("a press before the gates or after the timeline's end neither prints nor counts (codex 20-F15-30)", () => {
     const { lines, out } = run([
@@ -127,7 +130,11 @@ describe("[ENEMY UTILITY]", () => {
         name: "Rog",
         class: CombatUnitClass.Rogue,
         spec: CombatUnitSpec.Rogue_Subtlety,
-        spellCastEvents: [cast("212182", -2), cast("212182", 40), cast("212182", 4000)],
+        spellCastEvents: [
+          cast("212182", -2),
+          cast("212182", 40),
+          cast("212182", 4000),
+        ],
       },
     ]);
     expect(lines).toEqual([
