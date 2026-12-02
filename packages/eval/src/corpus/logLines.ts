@@ -14,6 +14,8 @@ import {
 import {
   forEachLogLine,
   isGzip,
+  isUsableLogLine,
+  noUsableLogLines,
   readLogBytes,
 } from "@gladlog/parser/src/logFile";
 import {
@@ -148,16 +150,46 @@ export function forEachLogLineOf(
   else forEachLogLine(log, onLine);
 }
 
+/** Why a log's bytes hold no usable combat-log line (`noUsableLogLines`'s
+ * message: empty, not a log, a gzip read as text), or undefined at the first
+ * usable line — a real log stops on its first line. */
+export function unusableLogProblem(
+  file: string,
+  log: Buffer,
+): string | undefined {
+  const found = new Error("usable line");
+  let lines = 0;
+  try {
+    forEachLogLine(log, (l) => {
+      lines++;
+      if (isUsableLogLine(l)) throw found;
+    });
+  } catch (e) {
+    if (e === found) return undefined;
+    throw e;
+  }
+  return noUsableLogLines(file, lines).message;
+}
+
 /** The log's bytes for a raw-log scan, or the scan's exit 2 naming the file
  * when it cannot be read (a corrupt gzip is not a finding, codex
- * 85-gladlog-99-T422-1 #4). */
+ * 85-gladlog-99-T422-1 #4) or holds no usable line: one such file among good
+ * ones must not pass on the others' rounds, as `readLogLines` refused it
+ * before the T422 scans took this path (T452; codex 85-tk-L2-T451-rb #1). */
 export function readLogForScan(scan: string, file: string): Buffer {
+  let log: Buffer;
   try {
-    return readLogBytes(file);
+    log = readLogBytes(file);
   } catch (e) {
     console.error(`${scan}: cannot read ${file}: ${(e as Error).message}`);
     process.exit(2);
   }
+  const why = unusableLogProblem(file, log);
+  if (why !== undefined) {
+    console.error(`${scan}: cannot read ${file}: ${why}`);
+    process.exit(2);
+  }
+  return log;
 }
 
 /** Why a raw-log scan's totals are not a measurement, or undefined when they

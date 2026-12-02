@@ -12,7 +12,7 @@ import {
 import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { gzipSync } from "zlib";
 
 import { roundRawStreams } from "../src/corpus/appCandidates";
@@ -22,7 +22,9 @@ import {
   logTag,
   rawLogFiles,
   readLogBytes,
+  readLogForScan,
   scanReadProblem,
+  unusableLogProblem,
 } from "../src/corpus/logLines";
 
 const GUID = "Player-57-0E0CB0B6";
@@ -161,5 +163,36 @@ describe("原始日志扫描的输入:gzip 按魔数认,读不到东西就报错
     expect(scanReadProblem(0, 0)).toMatch(/no input files/);
     expect(scanReadProblem(3, 0)).toMatch(/0 rounds parsed/);
     expect(scanReadProblem(3, 1)).toBeUndefined();
+  });
+
+  it("没有一行可用的文件不算日志:空文件、manifest 文字都点名(codex 85-tk-L2-T451-rb #1)", () => {
+    expect(unusableLogProblem("x", Buffer.from(LOG))).toBeUndefined();
+    expect(unusableLogProblem("e.txt", Buffer.alloc(0))).toMatch(
+      /no combat-log line in 1 line\(s\) of e\.txt/,
+    );
+    expect(
+      unusableLogProblem("m.txt", Buffer.from(`${gz}\n${plain}\n`)),
+    ).toMatch(/no combat-log line in 3 line\(s\) of m\.txt/);
+  });
+
+  it("变异:好文件旁边混一个空文件,扫描照样以 2 退出,不靠别的文件的轮次过关", () => {
+    const empty = join(dir, "empty.txt");
+    writeFileSync(empty, "");
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(readLogForScan("t", plain).length).toBeGreaterThan(0);
+      expect(() => readLogForScan("t", empty)).toThrow("exit 2");
+      expect(err).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^t: cannot read .*empty\.txt: no combat-log line/,
+        ),
+      );
+    } finally {
+      exit.mockRestore();
+      err.mockRestore();
+    }
   });
 });

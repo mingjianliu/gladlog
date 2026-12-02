@@ -68,7 +68,12 @@ import {
   summarizeUnmapped,
 } from "./rounds";
 import { argOf, type IScan, type IScanOpts } from "./scan";
-import { kindsOfScans, runIsolatedReport } from "./scanFailure";
+import {
+  failedReportTails,
+  kindsOfScans,
+  reportPrinter,
+  runIsolatedReport,
+} from "./scanFailure";
 import {
   chunkStatePath,
   isInsideDir,
@@ -368,11 +373,15 @@ function runWorker(
   });
 }
 
+/** each scan's own last report lines (`reportPrinter`), for a refused run */
+const reportTails = new Map<string, string[]>();
+
 function writeReport(spec: ISpec, scan: IScan, unmapped: string[]): void {
   const fd = openSync(join(reportDir, `${spec.stem}.txt`), "w");
   const log = console.log;
+  const printer = reportPrinter((text) => writeSync(fd, `${text}\n`));
   console.log = (...a: unknown[]) => {
-    writeSync(fd, `${a.join(" ").replaceAll(reportDir, OUT!)}\n`);
+    printer.print(a.join(" ").replaceAll(reportDir, OUT!));
   };
   try {
     scan.report({ unmapped });
@@ -381,11 +390,14 @@ function writeReport(spec: ISpec, scan: IScan, unmapped: string[]): void {
       Array<{ check: string; kind: string }> | undefined;
     for (const v of filed ?? [])
       reportedKinds.add(`${spec.name}:${v.check}|${v.kind}`);
+    // the run's summary, not the scan's: kept out of its tail
+    printer.endOwn();
     if (unmapped.length > 0) {
       console.log(`UNMAPPED contexts: ${unmapped.length}`);
       for (const g of summarizeUnmapped(unmapped)) console.log(`    ${g}`);
     }
   } finally {
+    reportTails.set(spec.name, printer.tail());
     console.log = log;
     closeSync(fd);
   }
@@ -772,6 +784,10 @@ async function main(): Promise<void> {
       console.error(
         `verify: run failed, no report published: ${why.join("; ") || "exit code set before the reports"}`,
       );
+      // the failed reports go with the stage: their reasons are the last
+      // lines they wrote (T422; codex 85-tk-L2-T451-rb #2, -rb2 #2)
+      for (const l of failedReportTails(reportTails, failed.keys()))
+        console.error(l);
       process.exitCode = 1;
     } else {
       if (failed.size > 0) {

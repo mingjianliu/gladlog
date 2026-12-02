@@ -41,7 +41,13 @@ import {
   unmappedEntry,
 } from "../scripts/verify/rounds";
 import { type IScan, isMainScan } from "../scripts/verify/scan";
-import { kindsOfScans, runIsolatedReport } from "../scripts/verify/scanFailure";
+import {
+  failedReportTails,
+  kindsOfScans,
+  ReportTail,
+  reportPrinter,
+  runIsolatedReport,
+} from "../scripts/verify/scanFailure";
 import {
   isInsideDir,
   isWalkFile,
@@ -438,6 +444,52 @@ describe("summarizeUnmapped / runIsolatedReport (T452)", () => {
     } finally {
       process.exitCode = saved;
     }
+  });
+
+  it("被拒绝发布的整轮：失败扫描自己报告的最后几行先打出来，再随暂存目录删掉(codex 85-tk-L2-T451-rb #2)", () => {
+    const t = new ReportTail();
+    t.push("header");
+    for (let i = 0; i < 4; i++) t.push(`l${i}`);
+    t.push("module x failed to load: boom\n");
+    expect(t.get()).toEqual([
+      "l0",
+      "l1",
+      "l2",
+      "l3",
+      "module x failed to load: boom",
+    ]);
+    expect(
+      failedReportTails(new Map([["corpusFactScan5", t.get()]]), [
+        "corpusFactScan5",
+        "threwBeforePrinting",
+      ]),
+    ).toEqual([
+      "  corpusFactScan5: l0",
+      "  corpusFactScan5: l1",
+      "  corpusFactScan5: l2",
+      "  corpusFactScan5: l3",
+      "  corpusFactScan5: module x failed to load: boom",
+    ]);
+  });
+
+  it("变异：四组未映射汇总跟在后面，也挤不掉扫描自己的加载错误(codex 85-tk-L2-T451-rb2 #2)", () => {
+    // writeReport's printer: the run's unmapped summary goes to the file
+    // after endOwn(), not to the tail
+    const file: string[] = [];
+    const p = reportPrinter((l) => file.push(l));
+    p.print("module corpusFactScan5 failed to load: boom");
+    p.endOwn();
+    p.print("UNMAPPED contexts: 4");
+    for (const a of ["a", "b", "c", "d"])
+      p.print(`    1 × [/${a}.txt.gz] archive unreadable — ENOENT`);
+    expect(file.slice(-5).join("\n")).not.toContain("failed to load");
+    expect(
+      failedReportTails(new Map([["corpusFactScan5", p.tail()]]), [
+        "corpusFactScan5",
+      ]),
+    ).toEqual([
+      "  corpusFactScan5: module corpusFactScan5 failed to load: boom",
+    ]);
   });
 });
 
