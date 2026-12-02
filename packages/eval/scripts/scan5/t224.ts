@@ -49,21 +49,25 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 
 import { type IRoundCtx, successesOf, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "anothersOwnWallAnswers",
   "anothersOwnWallById",
   "anothersPressCategory",
 ] as const;
+/** whole checks out of the total (T314): inventories of the presses a window's answer reads; `anothersOwnWallAnswers` is the assertion */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "anothersPressCategory",
+  "anothersOwnWallById",
+]);
 
 export function run(ctx: IRoundCtx): void {
   const owner = ctx.owner;
   if (!owner) return;
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }

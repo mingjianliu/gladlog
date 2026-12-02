@@ -22,11 +22,14 @@
  *    `PRESS_ROW_ADJACENT_LINES`.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
+import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
   auraOffensiveOccurrences,
+  GENERIC_PRESS_AFTER_MS,
   NO_PRESS_SUFFIX,
 } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
-import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { APPLIED, ev, type IRoundCtx, successesOf, tsOf } from "./ctx";
 
@@ -45,6 +48,17 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
     `pressRowDistance|${k} | later ms`,
   ]),
 );
+
+/** the kind of a press whose aura row has rows of the file before it */
+const ROWS_BETWEEN = "rows between | ";
+/**
+ * The file did not stall when rows lie between the aura and the press: the
+ * aura went up without a press and the press came after (a proc, then a
+ * press — the audit's 67/67 on the 605). Out of the total (T314); the two
+ * stall kinds stay in.
+ */
+export const outOfTotalKind = (check: string, kind: string): boolean =>
+  check === "noPressBesideLatePress" && kind.startsWith(ROWS_BETWEEN);
 
 /** how far after the aura row a press of the button is looked for */
 const LATE_PRESS_MS = 5000;
@@ -86,7 +100,15 @@ function rowMs(ctx: IRoundCtx): number[] {
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
   const C = "noPressBesideLatePress";
-  const bounds = { startTime: ctx.start, endTime: roundEndMs(ctx.legacy) };
+  // the product's own bounds, with the round's players and bracket
+  // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+  // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+  const bounds = offensiveReadBounds(
+    ctx.start,
+    ctx.end,
+    ctx.players,
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   for (const u of ctx.players) {
     const own = successesOf(u);
     for (const a of (u.auraEvents ?? []) as any[]) {
@@ -99,9 +121,17 @@ export function run(ctx: IRoundCtx): void {
       const c = own.find(
         (x) =>
           tsOf(x) >= at &&
-          tsOf(x) <= at + 1000 &&
+          tsOf(x) <= at + GENERIC_PRESS_AFTER_MS &&
           x.logLine?.lineIndex !== undefined &&
-          getEnglishSpellName(String(x.spellId), x.spellName ?? "") === nm,
+          getEnglishSpellName(String(x.spellId), x.spellName ?? "") === nm &&
+          // a Stasis replay of a stored cast is no press row (the
+          // ledger's `isStasisReplayCast`, T352)
+          !isStasisReplayCast(
+            u as ICombatUnit,
+            String(x.spellId),
+            tsOf(x),
+            x.logLine.lineIndex,
+          ),
       );
       if (!c) continue;
       ctx.bump("pressRowDistance");
@@ -158,7 +188,7 @@ export function run(ctx: IRoundCtx): void {
           ? `no row of the file between the aura and the press | ${name}`
           : gapMs >= 1000
             ? `a ${(gapMs / 1000).toFixed(1)} s hole after the aura row, then rows before the press | ${name}`
-            : `rows between | ${name}`;
+            : `${ROWS_BETWEEN}${name}`;
       ctx.violate(
         C,
         kind,

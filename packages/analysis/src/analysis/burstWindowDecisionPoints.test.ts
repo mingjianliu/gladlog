@@ -21,9 +21,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ENEMY_HEAL_CD_IDS } from "../data/enemyHealCds";
 import { ensureAnalysisData } from "../data/ensure";
 import { analyzePlayerCCAndTrinket } from "../utils/ccTrinketAnalysis";
-import { extractMajorCooldowns } from "../utils/cooldowns";
+import {
+  extractMajorCooldowns,
+  isWeaponDependentSpec,
+} from "../utils/cooldowns";
 import {
   aimedControlUpAt,
+  ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_HEAL_CD_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
   BURST_OUTCOME_FIELDS,
@@ -31,9 +35,11 @@ import {
   BURST_TRIAGE_MIN_HP_DROP_PP,
   burstExtrasLabel,
   type BurstResponseCast,
+  burstResponseSpanMs,
   burstTroughReadEnd,
   burstWindowDecisionPoints,
   canBeWallResponse,
+  controlAnswersBurstOn,
   controlLandedResponses,
   landedControlInstantMs,
   landedPreOpenerStillUp,
@@ -739,6 +745,81 @@ describe("burstWindowDecisionPoints — response classification", () => {
     );
     expect(pts[0]!.responses.wall).toBe(true);
     expect(pts[0]!.firstResponseSec).toBe(-1);
+  });
+
+  // User ruling R113 (2026-11-24, T258): the 1.5 s is measured from the
+  // opener's own millisecond. Anchored on the window's whole second, a
+  // Barkskin 2.2 s before an opener pressed at 10.7 s (window second 10)
+  // was inside it.
+  it("the pre-wall allowance is measured from the opener's own ms (R113)", () => {
+    const openedAt = (wallSec: number) =>
+      burstWindowDecisionPoints(
+        combat([
+          pressuredFriend({ spellCastEvents: [cast(BARKSKIN, wallSec)] }),
+          hostile({ spellCastEvents: [cast(AR, 10.7)] }),
+        ]),
+      )[0]!;
+    // 2.2 s before the opener, 1.5 s before its whole second: no answer
+    const early = openedAt(8.5);
+    expect(early.leadMs).toBe(T0 + 10_700);
+    expect(early.tMs).toBe(T0 + 10_000);
+    expect(early.responseCasts).toEqual([]);
+    expect(early.responded).toBe(false);
+    // 1.4 s before the opener: an answer, read "1.4s before it opened"
+    const inside = openedAt(9.3);
+    expect(inside.responses.wall).toBe(true);
+    expect(inside.responseCasts[0]!.latencySec).toBe(-1.4);
+    expect(burstResponseSpanMs(inside.tMs, inside.leadMs)).toEqual({
+      w0: T0 + 9_200,
+      w1: T0 + 18_000,
+    });
+  });
+
+  // User ruling R112 (2026-11-24, T258): Anti-Magic Shell pressed by the
+  // pressured unit, or Spellwarden's on it, answers the burst.
+  describe("Anti-Magic Shell answers the burst (R112)", () => {
+    const mate = (over: Record<string, unknown> = {}) =>
+      friendly({ id: "F2", name: "Mate-R", ...over });
+    it("the pressured unit's own shell is its wall, either id", () => {
+      for (const id of ANTI_MAGIC_SHELL_ANSWER_IDS) {
+        const [p] = burstWindowDecisionPoints(
+          combat([
+            pressuredFriend({
+              spellCastEvents: [cast(id, 12, "0000000000000000")],
+            }),
+            enemyWithBurst(),
+          ]),
+        );
+        expect(p!.responded, id).toBe(true);
+        expect(p!.responseCasts, id).toMatchObject([
+          { spellId: id, category: "wall", casterId: "F1" },
+        ]);
+      }
+    });
+    it("Spellwarden's shell on the pressured ally is an external; a teammate's own shell answers nothing", () => {
+      const onMate = burstWindowDecisionPoints(
+        combat([
+          pressuredFriend(),
+          mate({ spellCastEvents: [cast("410358", 12, "F1")] }),
+          enemyWithBurst(),
+        ]),
+      )[0]!;
+      expect(onMate.responseCasts).toMatchObject([
+        { spellId: "410358", category: "external", destId: "F1" },
+      ]);
+      expect(onMate.responded).toBe(true);
+      const own = burstWindowDecisionPoints(
+        combat([
+          pressuredFriend(),
+          mate({ spellCastEvents: [cast("410358", 12, "0000000000000000")] }),
+          enemyWithBurst(),
+        ]),
+      )[0]!;
+      expect(own.responseCasts).toMatchObject([
+        { spellId: "410358", category: "wall", casterId: "F2" },
+      ]);
+      expect(own.responded).toBe(false);
+    });
   });
 });
 
@@ -1849,8 +1930,11 @@ describe("controlLandedResponses — a totem's own pulse (fact11 D28)", () => {
   // stunned then silenced, no press of his in the fuse
   const EARTHGRAB_ROOT = "64695";
   const TOTEM = "Creature-0-F1-Earthgrab";
+  // T370 (user ruling 2026-11-29): a root answers only on a melee spec — the
+  // holder here is melee so the test keeps reading the timing alone
   const aura = {
     id: "E1",
+    spec: CombatUnitSpec.Warrior_Arms,
     auraEvents: [
       {
         timestamp: 17_501,
@@ -1911,6 +1995,7 @@ describe("controlLandedResponses — a totem's own pulse (fact11 D28)", () => {
       [
         {
           id: "E1",
+          spec: CombatUnitSpec.Warrior_Arms,
           auraEvents: [
             {
               timestamp: 103_216,
@@ -1955,6 +2040,7 @@ describe("controlLandedResponses — a totem's own pulse (fact11 D28)", () => {
       [
         {
           id: "E1",
+          spec: CombatUnitSpec.Warrior_Arms,
           auraEvents: [
             {
               timestamp: 150_379,
@@ -1990,6 +2076,7 @@ describe("controlLandedResponses — a totem's own pulse (fact11 D28)", () => {
       [
         {
           id: "E1",
+          spec: CombatUnitSpec.Warrior_Arms,
           auraEvents: [
             {
               timestamp: 14_815,
@@ -2083,11 +2170,149 @@ describe("landedControlInstantMs — the one printed instant of a landed control
   });
 });
 
+describe("controlAnswersBurstOn — a disarm answers only on a weapon-dependent spec (T391)", () => {
+  // user ruling 2026-11-30: melee specs and BM / MM Hunters, not an Unholy
+  // Death Knight (ghouls and diseases)
+  const DISARM = "236077";
+  const DISMANTLE = "207777";
+  const FAERIE_SWARM = "209749";
+  it("on a melee spec and a BM / MM Hunter it answers", () => {
+    expect(
+      controlAnswersBurstOn(DISARM, { spec: CombatUnitSpec.Warrior_Arms }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(DISMANTLE, {
+        spec: CombatUnitSpec.Monk_Windwalker,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(DISARM, {
+        spec: CombatUnitSpec.Hunter_BeastMastery,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(FAERIE_SWARM, {
+        spec: CombatUnitSpec.Hunter_Marksmanship,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(DISARM, { spec: CombatUnitSpec.DeathKnight_Frost }),
+    ).toBe(true);
+  });
+  it("on an Unholy Death Knight, a caster, a healer, a pet or an unknown holder it does not", () => {
+    expect(
+      controlAnswersBurstOn(DISARM, {
+        spec: CombatUnitSpec.DeathKnight_Unholy,
+      }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(DISARM, { spec: CombatUnitSpec.Mage_Fire }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(DISMANTLE, {
+        spec: CombatUnitSpec.Priest_Discipline,
+      }),
+    ).toBe(false);
+    expect(controlAnswersBurstOn(DISARM, {})).toBe(false);
+    expect(controlAnswersBurstOn(DISARM, undefined)).toBe(false);
+  });
+  it("isWeaponDependentSpec is the melee set without Unholy, plus BM / MM", () => {
+    expect(isWeaponDependentSpec(CombatUnitSpec.Hunter_Survival)).toBe(true);
+    expect(isWeaponDependentSpec(CombatUnitSpec.Hunter_Marksmanship)).toBe(
+      true,
+    );
+    expect(isWeaponDependentSpec(CombatUnitSpec.DeathKnight_Unholy)).toBe(
+      false,
+    );
+    expect(isWeaponDependentSpec(CombatUnitSpec.Druid_Balance)).toBe(false);
+  });
+});
+
+describe("controlAnswersBurstOn — a root answers a burst only on a melee spec (T370)", () => {
+  // user ruling 2026-11-29 (GH #143 item 4); 5bd3f471 r1 1:05: a Balance
+  // Druid under Earthgrab cast Starsurge twice inside the 1.5 s root
+  const EARTHGRAB = "64695";
+  const ROOTS = "339";
+  const POLYMORPH = "118";
+  it("a root on a melee spec answers; on a ranged or a healer spec it does not", () => {
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Warrior_Arms }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, {
+        spec: CombatUnitSpec.Shaman_Enhancement,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, {
+        spec: CombatUnitSpec.Hunter_Survival,
+      }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, { spec: CombatUnitSpec.Druid_Balance }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, {
+        spec: CombatUnitSpec.Shaman_Elemental,
+      }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(EARTHGRAB, {
+        spec: CombatUnitSpec.Hunter_BeastMastery,
+      }),
+    ).toBe(false);
+    expect(
+      controlAnswersBurstOn(ROOTS, { spec: CombatUnitSpec.Priest_Discipline }),
+    ).toBe(false);
+  });
+  it("a unit with no spec of its own (a pet) is not a melee spec; an unknown holder is not either", () => {
+    expect(controlAnswersBurstOn(ROOTS, {})).toBe(false);
+    expect(controlAnswersBurstOn(ROOTS, undefined)).toBe(false);
+  });
+  it("a hard CC or an interrupt answers on any spec", () => {
+    expect(
+      controlAnswersBurstOn(POLYMORPH, { spec: CombatUnitSpec.Druid_Balance }),
+    ).toBe(true);
+    expect(
+      controlAnswersBurstOn("2139", { spec: CombatUnitSpec.Priest_Discipline }),
+    ).toBe(true);
+  });
+  it("controlLandedResponses drops a root that landed on a ranged spec and keeps the one on a melee spec", () => {
+    const on = (id: string, spec: CombatUnitSpec) => ({
+      id,
+      spec,
+      auraEvents: [
+        {
+          timestamp: 12_000,
+          spellId: EARTHGRAB,
+          srcUnitId: "F1",
+          logLine: { event: "SPELL_AURA_APPLIED" },
+        },
+      ],
+    });
+    const run = (holder: ReturnType<typeof on>) =>
+      controlLandedResponses(
+        [holder],
+        new Set([holder.id]),
+        (id) => (id === "F1" ? "F1" : undefined),
+        [],
+        10_000,
+        18_000,
+      );
+    expect(run(on("E1", CombatUnitSpec.Druid_Balance))).toEqual([]);
+    expect(run(on("E2", CombatUnitSpec.Rogue_Assassination))).toMatchObject([
+      { unitId: "F1", spellId: EARTHGRAB },
+    ]);
+  });
+});
+
 describe("controlLandedResponses — which cast times a landed control (F-B8)", () => {
   const LASSO_CAST = "305483";
   const LASSO_AURA = "305485";
   const auraOn = (spellId: string, tMs: number) => ({
     id: "E1",
+    // T370: a melee holder, so a root is still an answer here
+    spec: CombatUnitSpec.Warrior_Arms,
     auraEvents: [
       {
         timestamp: tMs,
@@ -2145,8 +2370,8 @@ describe("controlLandedResponses — which cast times a landed control (F-B8)", 
     ).toMatchObject([{ unitId: "F1", spellId: LASSO_AURA, tMs: 28_014 }]);
   });
   it("codex review: a non-control cast aimed at the target between Ring of Frost and its aura does not time it", () => {
-    // opener 10 s, response deadline 18 s: Ring of Frost (untargeted) 17.5 s,
-    // Frostbolt at E1 18.5 s, the Ring's aura 82691 on E1 at 19 s
+    // Ring of Frost (untargeted) 17.5 s, Frostbolt at E1 18.5 s, the Ring's
+    // aura 82691 on E1 at 19 s — inside the span (R109: the landing decides)
     const casts = [
       { unitId: "F1", spellId: "113724", dest: undefined, tMs: 17_500 },
       { unitId: "F1", spellId: "116", dest: "E1", tMs: 18_500 },
@@ -2158,9 +2383,64 @@ describe("controlLandedResponses — which cast times a landed control (F-B8)", 
         (id) => id,
         casts,
         10_000,
-        18_000,
+        19_500,
       ),
     ).toMatchObject([{ unitId: "F1", spellId: "82691", tMs: 17_500 }]);
+  });
+  describe("a press whose control lands later: the landing decides, the press is printed (user ruling R109, T256)", () => {
+    const DEEP_BREATH = "357210";
+    const TERROR = "372245";
+    const press = (tMs: number) => [
+      { unitId: "F1", spellId: DEEP_BREATH, dest: undefined, tMs },
+    ];
+    const run = (pressMs: number, auraMs: number, src = "F1") =>
+      controlLandedResponses(
+        [
+          {
+            id: "E1",
+            auraEvents: [
+              {
+                timestamp: auraMs,
+                spellId: TERROR,
+                srcUnitId: src,
+                logLine: { event: "SPELL_AURA_APPLIED" },
+              },
+            ],
+          },
+        ],
+        new Set(["E1"]),
+        (id) => (id === "F1" || id.endsWith("-F1") ? "F1" : undefined),
+        press(pressMs),
+        10_000,
+        19_500,
+      );
+    it("pressed inside the span, landed inside: unchanged, no second instant", () => {
+      const [r] = run(10_500, 11_300);
+      expect(r).toMatchObject({ tMs: 10_500, auraAtMs: 11_300 });
+      // ranked where it is printed: only a summon-timed control has a
+      // second ranking instant
+      expect(r!.orderAtMs).toBeUndefined();
+    });
+    it("pressed before the span, landed inside: an answer, printed at the press", () => {
+      expect(run(9_200, 10_400)).toMatchObject([
+        { unitId: "F1", spellId: TERROR, tMs: 9_200, auraAtMs: 10_400 },
+      ]);
+    });
+    it("pressed inside the span, landed past it: no answer", () => {
+      expect(run(19_000, 20_100)).toEqual([]);
+    });
+    it("a pet sent by its owner's press follows the same rule", () => {
+      expect(run(19_000, 20_100, "Pet-0-1-F1")).toEqual([]);
+      expect(run(9_200, 10_400, "Pet-0-1-F1")).toMatchObject([
+        { tMs: 9_200, auraAtMs: 10_400 },
+      ]);
+    });
+    it("a totem or guardian its summon does not time keeps the press for both (R90 scope note)", () => {
+      expect(run(19_000, 20_100, "Creature-0-T-F1")).toMatchObject([
+        { tMs: 19_000 },
+      ]);
+      expect(run(9_200, 10_400, "Creature-0-T-F1")).toEqual([]);
+    });
   });
   it("codex 35-CD-08: a failed aimed control does not swallow a landed AoE one", () => {
     // burst 10 s; the monk's Spear Hand Strike at E1 11 s (no interrupt),
@@ -2184,6 +2464,7 @@ describe("controlLandedResponses — which cast times a landed control (F-B8)", 
     // Mass Entanglement at E1 9.0 s; its root on E2 9.001–9.5 s; burst at 10 s
     const holder = {
       id: "E2",
+      spec: CombatUnitSpec.Warrior_Arms,
       auraEvents: [
         {
           timestamp: 9_001,

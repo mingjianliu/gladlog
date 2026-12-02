@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- legacy parse objects (units, spellCastEvents) */
 /**
  * scan5/t133.ts — ticket T133 (wave-4 P03): the residue of two checks, split
  * by where the gap is. Both checks say "the line and the log disagree about a
@@ -21,8 +20,11 @@
  *        the whole second the press renders in (the `back inside` grid);
  *      `line: holder is no team burst` — `countsAsTeamBurst` says no for the
  *        holder (the ready / back lists never carry it);
- *      `line: listed under another name` — the entry's own name is on a
- *        ready / back list and the press logged a variant (`pressedName`);
+ *      `line: listed under another name` — the press logged a variant
+ *        (`pressedName`) of a row the model has ready; since T275 a press
+ *        whose row is on a ready / back list under the row's own name is
+ *        no `pressedInsideNeverBack` entry at all, so this kind is left
+ *        with rows on no list;
  *      `line: free press` — the model reads the press as free (`freeRecast`);
  *      `line: ready before, on no list` — anything else the model has ready;
  *      `no ledger press` — no ledger row of the team's has that press.
@@ -43,52 +45,26 @@ import {
   castSpellName,
   cdAvailableAt,
   cdMaybeAvailableAt,
-  extractMajorCooldowns,
+  cooldownViewBefore,
   type IMajorCooldownInfo,
   unitCooldownEntry,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
-import { isOffensiveCdFor } from "@gladlog/analysis/src/utils/spellDanger";
 
 import { type IRoundCtx, secOf } from "./ctx";
-import { pressedInsideEntries } from "./fact11";
+import { pressedInsideEntries, teamCdsOf } from "./fact11";
 import { backBeforeNextPresses } from "./offListPress";
 
 export const CHECKS = ["pressedInsideSplit", "backBeforeNextSplit"] as const;
+/** whole checks out of the total (T314): each re-splits another check's rows by cause (`pressedInsideNeverBack`, `offListPressLine|backBeforeNextPress`), so every row is counted there already */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "pressedInsideSplit",
+  "backBeforeNextSplit",
+]);
 
-/** the entry with only the presses before `t` */
-function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
-  const keep = (c: { timeSeconds: number }) => c.timeSeconds < t;
-  return {
-    ...cd,
-    casts: cd.casts.filter(keep),
-    ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
-  };
-}
-
-const teamCache = new WeakMap<
-  object,
-  Array<{ cd: IMajorCooldownInfo; holder: any }>
->();
-/** the producer's `teamCds`: every friendly's offensive ledger rows */
-function teamCdsOf(ctx: IRoundCtx) {
-  const key = ctx.owner as object;
-  const hit = teamCache.get(key);
-  if (hit) return hit;
-  const out = (ctx.players as any[])
-    .filter((u) => u.reaction === ctx.owner.reaction)
-    .flatMap((f) => {
-      try {
-        return extractMajorCooldowns(f, ctx.legacy)
-          .filter((cd) => isOffensiveCdFor(String(cd.spellId), f.spec))
-          .map((cd) => ({ cd, holder: f }));
-      } catch {
-        return [];
-      }
-    });
-  teamCache.set(key, out);
-  return out;
-}
+/** the entry with only the presses before `t` (the product's view) */
+const before = (cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo =>
+  cooldownViewBefore(cd, t);
 
 function pressedInsideSplit(ctx: IRoundCtx): void {
   if (!ctx.owner) return;

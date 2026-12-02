@@ -20,7 +20,8 @@
  *    reading — the classes the user left as they are (another unit's own
  *    wall, a control off before the opener, an effect over before the
  *    trough, a press after the unit's death). Kind = the first response's
- *    refusal.
+ *    refusal. A window the credit line names a teammate's team-heal wall
+ *    for (`teamHealWallCredit`, ruling R110) is not one of them.
  *  - `ignoredHealCdById` (inventory, every owner): every healing-CD
  *    response by a unit other than the pressured one whose official verdict
  *    is self-only (`HEALING_VERDICTS.official.healsOthers === false`) — the
@@ -40,13 +41,18 @@ import {
   burstWindowDecisionPoints,
   pressDidNotReachPressured,
   pressWentElsewhere,
+  TEAM_HEAL_WALL_ANSWER_IDS,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import { burstWindowLongEnoughToJudge } from "@gladlog/analysis/src/analysis/candidates/burstWindowResponse";
-import { answersPressured } from "@gladlog/analysis/src/context/burstAnswered";
+import {
+  answersPressured,
+  teamHealWallCredit,
+} from "@gladlog/analysis/src/context/burstAnswered";
 import { HEALING_VERDICTS } from "@gladlog/analysis/src/data/healingVerdicts";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 
 import { type IRoundCtx, nameOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "respondedOnElsewherePress",
@@ -106,7 +112,13 @@ function refusal(pr: any, r: any): string {
   if (r.afterPressuredDeath) return "pressed after the unit died";
   if (r.category === "control") return "control off before the opener";
 
-  if (r.category === "wall" && r.casterId !== pr.unitId)
+  // a teammate's team-heal wall is no "own wall" since ruling R110: the
+  // credit line can name it, so its refusal is one of the readings below
+  if (
+    r.category === "wall" &&
+    r.casterId !== pr.unitId &&
+    !TEAM_HEAL_WALL_ANSWER_IDS.has(r.spellId)
+  )
     return "another unit's own wall";
   if (
     r.effectEndSec !== undefined &&
@@ -123,9 +135,7 @@ export function run(ctx: IRoundCtx): void {
   const healer = isHealerSpec(owner.spec);
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }
@@ -165,7 +175,7 @@ export function run(ctx: IRoundCtx): void {
         ctx.bump("selfOnlyRowsHealCd");
         ctx.violate(
           "selfOnlyRowsHealCd",
-          `${kindId(r.spellId)} | ${SELF_ONLY_ROWS_STATES[pressDidNotReachPressured(pr, r) ? 0 : others.length > 0 || p.responses.kite || p.responses.attackerMoved ? 1 : 2]}`,
+          `${kindId(r.spellId)} | ${SELF_ONLY_ROWS_STATES[pressDidNotReachPressured(pr, r) ? 0 : others.length > 0 || teamHealWallCredit(p) !== undefined || p.responses.kite || p.responses.attackerMoved ? 1 : 2]}`,
           at,
           fact,
           `window at ${p.tSec}s: ${r.casterName} ${name} ${r.latencySec}s; responded=${p.responded}`,
@@ -197,7 +207,13 @@ export function run(ctx: IRoundCtx): void {
         );
       continue;
     }
-    if (p.responseCasts.every((r) => !answersPressured(pr, r))) {
+    // …unless the credit line names a teammate's team-heal wall for it
+    // (`teamHealWallCredit`, ruling R110): that window is answered by a
+    // press the line credits
+    if (
+      p.responseCasts.every((r) => !answersPressured(pr, r)) &&
+      teamHealWallCredit(p) === undefined
+    ) {
       const r = p.responseCasts.find((x) => !pressDidNotReachPressured(pr, x))!;
       ctx.violate("respondedOnRefusedPress", refusal(pr, r), at, fact, detail);
     }

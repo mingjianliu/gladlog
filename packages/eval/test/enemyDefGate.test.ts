@@ -59,6 +59,35 @@ describe("checkEnemyDefRefConsistency", () => {
     expect(checkEnemyDefRefConsistency(lines("1:20"))).toHaveLength(1);
   });
 
+  it("reads the external named after a trinket or a break (pipeline T235, rulings R98 + R115)", () => {
+    const lines = (lead: string, ironbark: boolean) => [
+      LEGEND,
+      ...ROSTER,
+      ...(ironbark
+        ? [
+            "1:33  [ENEMY DEF]   5(RDruid) (Restoration Druid): Ironbark → 4(ORogue) (20%, 12.0s)",
+          ]
+        : []),
+      ATTEMPT("1:31–1:45", `${lead}; saved by external (Ironbark)`),
+    ];
+    for (const lead of [
+      "target trinketed out",
+      "broke out (Will of the Forsaken)",
+      "target trinketed out; forced a full immunity (a win — re-open after it drops)",
+      // pipeline T325: the immunity's place, user-approved wording 2026-11-28
+      "target trinketed out; Vanish (1:32) ended by the target's own action 1.3 s in",
+      // …and on its own, the causes below it listed after it (option 2)
+      "Vanish (1:32) ended by the target's own action 1.3 s in",
+    ]) {
+      expect(checkEnemyDefRefConsistency(lines(lead, true)), lead).toEqual([]);
+      // HAS TEETH: the external needs its own [ENEMY DEF] line
+      expect(
+        checkEnemyDefRefConsistency(lines(lead, false)),
+        lead,
+      ).toHaveLength(1);
+    }
+  });
+
   it("a wall an Aura Mastery switch opened: `[up since]` the switch resolves through the press line inside the button's lifetime (pipeline T213, 80-PIPE-170b-B156 note 3)", () => {
     // the product prints no line at the switch (`isAuraMasterySwitchWallEvent`):
     // the press at 0:20 is the line, the wall is up since 0:24
@@ -572,6 +601,11 @@ describe("checkEnemyDefSaveEffect (FT-T07, ruling D8)", () => {
           "Feign Death (absorb 64k, 2.0s) [friendly offensive CD active] (at 67% HP)",
         ),
         D(HUNTER, "Feign Death (absorb, 2.0s) (at 67% HP)"),
+        // T324: a Feign Death without Survival Tactics (user wording (A))
+        D(
+          HUNTER,
+          "Feign Death (drops targets; no absorb without Survival Tactics) [friendly offensive CD active] (at 97% HP)",
+        ),
         D(HUNTER, "Feign Death (absorb <1k, 0.4s — removed early)"),
         D(HUNTER, "Feign Death (absorb 594k, 1.2s — used up) (at 12% HP)"),
         D(
@@ -613,6 +647,11 @@ describe("checkEnemyDefSaveEffect (FT-T07, ruling D8)", () => {
     ["Cauterize with the burn's duration", "Cauterize (immune, 6.0s)"],
     ["Cheat Death as a pressed heal", "Cheat Death (heal) (at 7% HP)"],
     ["the wrong effect for the ability", "Feign Death (cheat-death proc)"],
+    [
+      "T324's effect on another save",
+      "Cauterize (drops targets; no absorb without Survival Tactics)",
+    ],
+    ["a cut-down T324 note", "Feign Death (drops targets) (at 97% HP)"],
     ["a proc called an absorb", "Cauterize (absorb 12k, 6.0s)"],
   ])("fails %s", (_why, rest) => {
     const f = checkEnemyDefSaveEffect([D(HUNTER, rest)]);

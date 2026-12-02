@@ -5,6 +5,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { analyzeBurstLedger, auditWindowTargeting } from "./burstLedger";
+import { sentSharePct } from "./incomingPressure";
 import { analyzeKickAudit } from "./kickAudit";
 import { computeOffensiveWindows } from "./offensiveWindows";
 
@@ -122,7 +123,9 @@ export function computeDpsMetrics(
     burstConversionRate: burstCount > 0 ? converted / burstCount : null,
     burstIntoDefensiveRatio: burstCount > 0 ? intoDefensive / burstCount : null,
     alignedBurstRatio: burstCount > 0 ? aligned / burstCount : null,
-    onTargetPct: dmgTotal > 0 ? dmgOnTarget / dmgTotal : null,
+    // a ratio of signed sent sums: held to 0–1 (`sentSharePct`)
+    onTargetPct:
+      dmgTotal > 0 ? sentSharePct(dmgOnTarget, dmgTotal) / 100 : null,
     kickLandedRate: decided.length > 0 ? landed / decided.length : null,
     kicksJukedCount: kicks.filter((k) => k.result === "juked").length,
     firstBurstSeconds: burstCount > 0 ? bursts[0].fromSeconds : null,

@@ -9,13 +9,20 @@ import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
-import { selfSaveCasts } from "../src/utils/enemyDefensives";
+import { buildAuraIntervalsUncached } from "../src/utils/auraIntervals";
+import { cooldownMayReturnEarlyFor } from "../src/utils/cooldowns";
 import {
+  enemyDefensiveEventsUncached,
+  selfSaveCasts,
+} from "../src/utils/enemyDefensives";
+import {
+  chargelessBatchAuraMs,
   hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
   isResyncBatchAt,
   pressRowsWithHidden,
+  relistedRunAt,
   RESYNC_BATCH_MIN_APPLIED,
   RESYNC_BATCH_SPAN_MS,
 } from "../src/utils/hiddenPress";
@@ -144,6 +151,155 @@ describe("hiddenPressMs", () => {
   });
 });
 
+describe("T276 × the interval builder and the save reader (codex 85-tk-L2-T276-3 #1 #2)", () => {
+  const pressAt = BATCH_MS - 30_000;
+  const cast = (ms: number): any => ({
+    spellId: EVASION,
+    logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms },
+  });
+  const COMBAT = { startTime: T0, endTime: T0 + 200_000 } as any;
+  const evasionRuns = (u: any) =>
+    buildAuraIntervalsUncached(u, COMBAT)
+      .filter((iv) => iv.spellId === EVASION)
+      .map((iv) => [iv.fromS, iv.toS, iv.inferredEnd]);
+  it("the builder reads a batch row with no charge as the run under way, as the timeline does", () => {
+    // pressed 30 s before the batch, never REMOVED until 5 s after it: one
+    // run (before: closed at its 10 s cap, a new run from the batch)
+    const under = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt),
+        ...batch(30),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS + 5_000),
+      ],
+      [cast(pressAt)],
+    );
+    expect(relistedRunAt(under, EVASION, BATCH_MS)).toBe(true);
+    expect(evasionRuns(under)).toEqual([[40.516, 75.516, false]]);
+    // no REMOVED: the run is open and the row carries it to the batch
+    const open = rogue(
+      [aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt), ...batch(30)],
+      [cast(pressAt)],
+    );
+    expect(evasionRuns(open)).toEqual([[40.516, 70.516, true]]);
+    // a batch row the unit had a charge for is still a new run
+    const charged = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, BATCH_MS - 121_000),
+        ...batch(30),
+      ],
+      [cast(BATCH_MS - 121_000)],
+    );
+    expect(evasionRuns(charged)).toHaveLength(2);
+  });
+  it("selfSaveCasts states a no-charge batch row that lists no run again as a save with no press — beside T336's cast-borne copy", () => {
+    // the press 30 s before put nothing on the unit (on an ally); another
+    // spell pressed in the batch row's instant brought the aura (Mass
+    // Barrier's Blazing Barrier)
+    const carrier = {
+      spellId: "414660",
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: BATCH_MS + 1 },
+    };
+    const other = rogue(batch(30), [
+      { ...cast(pressAt), destUnitId: "ally" },
+      carrier,
+    ]);
+    expect(chargelessBatchAuraMs(other, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(
+      selfSaveCasts(other, T0).filter((c) => c.atSeconds === 70.516),
+    ).toHaveLength(1);
+    expect(
+      selfSaveCasts(other, T0).find((c) => c.atSeconds === 70.516)?.unseenPress,
+    ).toBeFalsy();
+    // the run under way listed again is no second save
+    const under = rogue(
+      [aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt), ...batch(30)],
+      [cast(pressAt)],
+    );
+    expect(
+      selfSaveCasts(under, T0).filter((c) => c.atSeconds === 70.516),
+    ).toHaveLength(0);
+  });
+});
+
+describe("T276 × bundle C review (codex 80-WSL-BWC-1 #6 #7 #8)", () => {
+  const COMBAT = { startTime: T0, endTime: T0 + 200_000 } as any;
+  const at = (s: number) => T0 + s * 1000;
+  const castOf = (id: string, ms: number, dest?: string): any => ({
+    spellId: id,
+    srcUnitId: "rogue",
+    ...(dest ? { destUnitId: dest } : {}),
+    logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms },
+  });
+  /** `n` APPLIED rows of other auras at `ms` plus `ids` — a re-stating batch */
+  const batchWith = (ms: number, ids: string[], n = 30): any[] => [
+    ...Array.from({ length: n - ids.length }, (_, i) =>
+      aura(LogEvent.SPELL_AURA_APPLIED, String(920_000 + i), ms, "x"),
+    ),
+    ...ids.map((id) => aura(LogEvent.SPELL_AURA_APPLIED, id, ms)),
+  ];
+  const runs = (u: any, id: string, resync?: any[]) =>
+    buildAuraIntervalsUncached(u, COMBAT, undefined, resync)
+      .filter((iv) => iv.spellId === id)
+      .map((iv) => [iv.fromS, iv.toS]);
+
+  it("#7 过滤后的流 + 完整的 resyncRows:和完整流读出同一段", () => {
+    const rows = [
+      aura(LogEvent.SPELL_AURA_APPLIED, EVASION, at(40)),
+      ...batchWith(at(70), [EVASION]),
+      aura(LogEvent.SPELL_AURA_REMOVED, EVASION, at(75)),
+    ];
+    const full = rogue(rows, [castOf(EVASION, at(40))]);
+    const filtered = rogue(
+      rows.filter((r) => r.spellId === EVASION),
+      [castOf(EVASION, at(40))],
+    );
+    expect(runs(full, EVASION)).toEqual([[40, 75]]);
+    expect(runs(filtered, EVASION, rows)).toEqual([[40, 75]]);
+  });
+
+  it("#6 Alter Time 按 342245、光环 342246:充能按拥有它的冷却判,区间不断、不多一条自救", () => {
+    const CAST = "342245";
+    const AURA = "342246";
+    const u = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, AURA, at(60)),
+        ...batchWith(at(90), [AURA]),
+        aura(LogEvent.SPELL_AURA_REMOVED, AURA, at(95)),
+      ],
+      [castOf(CAST, at(60))],
+    );
+    expect(relistedRunAt(u, AURA, at(90))).toBe(true);
+    expect(runs(u, AURA)).toEqual([[60, 95]]);
+    expect(selfSaveCasts(u, T0).filter((c) => c.atSeconds === 90)).toEqual([]);
+  });
+
+  it("#8 回合结束后日志尾部的按键不改变回合内的判断", () => {
+    const SINISTER = "193315";
+    const u = rogue(
+      [
+        ...batchWith(at(68), [EVASION]),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, at(69)),
+      ],
+      [castOf(SINISTER, at(68) + 1, "enemy"), castOf(EVASION, at(71))],
+    );
+    const inRound = selfSaveCasts(u, T0, [], at(70)).filter(
+      (c) => c.atSeconds === 68,
+    );
+    expect(inRound).toHaveLength(1);
+    expect(inRound[0]!.unseenPress).toBe(true);
+    expect(inRound[0]!.noPressLogged).toBeFalsy();
+    expect(hiddenPressMs(u, EVASION, T0, at(70))).toEqual([at(68)]);
+    // …and the [ENEMY DEF] reader on a bare start / end span reads the
+    // round's end its caller handed (85-tk-L2-T276-bwc-1 #1)
+    const span = { startTime: T0, endTime: at(72) };
+    const ev = enemyDefensiveEventsUncached(u, [], span, at(70)).filter(
+      (e) => Math.abs(e.atSeconds - 68) < 1e-6,
+    );
+    expect(ev.length).toBeGreaterThan(0);
+    expect(ev.every((e) => !e.noPressLogged)).toBe(true);
+  });
+});
+
 describe("selfSaveCasts — a hidden press of a save", () => {
   it("is listed at the batch, marked unseen", () => {
     expect(selfSaveCasts(rogue(batch(30)), T0)).toEqual([
@@ -201,8 +357,146 @@ describe("hiddenPressMs — the bounds no test pinned", () => {
   it("a press row exactly PAIR ms away is the aura's own press", () => {
     const u = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 1000)]);
     expect(hiddenPressMs(u, EVASION, T0)).toEqual([]);
-    const far = rogue(batchAt(30, BATCH_MS), [cast(BATCH_MS - 1001)]);
-    expect(hiddenPressMs(far, EVASION, T0)).toEqual([BATCH_MS]);
+  });
+  it("T276: no press without a charge — where the log shows what the aura is instead", () => {
+    // Evasion: 120 s, one charge. A logged press inside the cooldown before
+    // the batch spent it, and the run that press began was never REMOVED
+    const run = (pressAt: number) =>
+      rogue(
+        [aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt), ...batch(30)],
+        [cast(pressAt)],
+      );
+    // (read from before the round's start: the rows of the run are in it)
+    const FROM = T0 - 200_000;
+    expect(hiddenPressMs(run(BATCH_MS - 30_000), EVASION, FROM)).toEqual([]);
+    expect(hiddenPressMs(run(BATCH_MS - 119_000), EVASION, FROM)).toEqual([]);
+    // the cooldown ran out before the batch: a press made unseen
+    expect(hiddenPressMs(run(BATCH_MS - 121_000), EVASION, FROM)).toEqual([
+      BATCH_MS,
+    ]);
+    // the count alone refuses nothing: the run ended in the log and no other
+    // press stands in the batch's instant
+    const ended = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, BATCH_MS - 30_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS - 20_000),
+        ...batch(30),
+      ],
+      [cast(BATCH_MS - 30_000)],
+    );
+    expect(hiddenPressMs(ended, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(chargelessBatchAuraMs(ended, EVASION, T0)).toEqual([]);
+  });
+  it("T276: a cooldown the ledger can bring back early is not refused on the static number", () => {
+    // Sprint: a conditional rate row (`cooldownMayReturnEarlyFor`) — a press
+    // 30 s before proves no empty pool
+    const SPRINT = "2983";
+    const sprintBatch = [
+      ...batch(30, false),
+      aura(LogEvent.SPELL_AURA_APPLIED, SPRINT, BATCH_MS),
+    ];
+    const u = rogue(sprintBatch, [
+      {
+        spellId: SPRINT,
+        logLine: {
+          event: LogEvent.SPELL_CAST_SUCCESS,
+          timestamp: BATCH_MS - 30_000,
+        },
+      },
+    ]);
+    expect(cooldownMayReturnEarlyFor(u, SPRINT)).toBe(true);
+    expect(cooldownMayReturnEarlyFor(u, EVASION)).toBe(false);
+    expect(hiddenPressMs(u, SPRINT, T0)).toEqual([BATCH_MS]);
+    expect(chargelessBatchAuraMs(u, SPRINT, T0)).toEqual([]);
+  });
+  it("T276: 没有充能的批次行归它的读者 — 之前的一段没 REMOVED 就是续列,没有自己的一段就是别的技能带起的光环", () => {
+    // pressed 30 s before (its aura row beside the cast, never REMOVED),
+    // listed again in the batch past its 10 s length: the run under way
+    const pressAt = BATCH_MS - 30_000;
+    const under = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, pressAt),
+        ...batchAt(30, BATCH_MS),
+      ],
+      [cast(pressAt)],
+    );
+    expect(hiddenPressMs(under, EVASION, T0)).toEqual([]);
+    expect(chargelessBatchAuraMs(under, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(relistedRunAt(under, EVASION, BATCH_MS)).toBe(true);
+    // the press put no aura on the unit itself (Guardian Spirit on an ally):
+    // the batch's aura lists no run of the unit's again
+    // and another spell pressed in the batch row's instant, its carrier
+    const carrier = {
+      spellId: "64843",
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: BATCH_MS + 1 },
+    };
+    const other = rogue(batchAt(30, BATCH_MS), [cast(pressAt), carrier]);
+    expect(hiddenPressMs(other, EVASION, T0)).toEqual([]);
+    expect(chargelessBatchAuraMs(other, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(relistedRunAt(other, EVASION, BATCH_MS)).toBe(false);
+    // …or the button is pressed again inside the cooldown AFTER the batch:
+    // a press at the batch would leave that logged press without a charge
+    // (codex 85-tk-L2-T276-1 #7; 605 a431153b r2, Guardian Spirit in Divine
+    // Hymn's instant, pressed on an ally 8.5 s later)
+    const gone = aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS + 1_200);
+    const after = rogue(
+      [...batchAt(30, BATCH_MS), gone],
+      [cast(BATCH_MS + 8_500), carrier],
+    );
+    expect(hiddenPressMs(after, EVASION, T0)).toEqual([]);
+    expect(chargelessBatchAuraMs(after, EVASION, T0)).toEqual([BATCH_MS]);
+    // (alone, the later press proves nothing either)
+    const afterAlone = rogue(
+      [...batchAt(30, BATCH_MS), gone],
+      [cast(BATCH_MS + 8_500)],
+    );
+    expect(hiddenPressMs(afterAlone, EVASION, T0)).toEqual([BATCH_MS]);
+    // a cast kept past the reading's own window (the round's end) is no
+    // press of the round (codex 85-tk-L2-T276-1b #3)
+    expect(hiddenPressMs(after, EVASION, T0, BATCH_MS + 5_000)).toEqual([
+      BATCH_MS,
+    ]);
+    // a REMOVED past the next logged press may be that press's own (-1b #2)
+    const lateEnd = rogue(
+      [
+        ...batchAt(30, BATCH_MS),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS + 18_500),
+      ],
+      [cast(BATCH_MS + 8_500), carrier],
+    );
+    expect(hiddenPressMs(lateEnd, EVASION, T0)).toEqual([BATCH_MS]);
+    // …but a press made on an ally puts nothing on the unit: the unit's own
+    // aura ending after it still dates the batch row (-1c #1)
+    const allyPress = rogue(
+      [
+        ...batchAt(30, BATCH_MS),
+        aura(LogEvent.SPELL_AURA_REMOVED, EVASION, BATCH_MS + 2_501),
+      ],
+      [{ ...cast(BATCH_MS + 2_500), destUnitId: "ally" }, carrier],
+    );
+    expect(hiddenPressMs(allyPress, EVASION, T0)).toEqual([]);
+    // the batch is only the latest the press can have been: with no end of
+    // the aura logged, how long before it is unknown, and a later press
+    // refuses nothing
+    const noEnd = rogue(batchAt(30, BATCH_MS), [
+      cast(BATCH_MS + 8_500),
+      carrier,
+    ]);
+    expect(hiddenPressMs(noEnd, EVASION, T0)).toEqual([BATCH_MS]);
+    // with no carrier beside it the count proves nothing: a press
+    const alone = rogue(batchAt(30, BATCH_MS), [cast(pressAt)]);
+    expect(hiddenPressMs(alone, EVASION, T0)).toEqual([BATCH_MS]);
+    // with a charge back it is a press made unseen, and no re-listing
+    const back = rogue(
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, EVASION, BATCH_MS - 121_000),
+        ...batchAt(30, BATCH_MS),
+      ],
+      [cast(BATCH_MS - 121_000)],
+    );
+    expect(hiddenPressMs(back, EVASION, T0)).toEqual([BATCH_MS]);
+    expect(chargelessBatchAuraMs(back, EVASION, T0)).toEqual([]);
+    expect(relistedRunAt(back, EVASION, BATCH_MS)).toBe(false);
   });
   it("re-stated exactly SPAN ms later is a re-statement, not a press", () => {
     const u = rogue([
@@ -469,5 +763,63 @@ describe("isResyncBatchAt — a row in the batch that re-lists an unseen unit (h
       destUnitId: "mage",
     }));
     expect(isResyncBatchAt(unit(elsewhere), BATCH_MS)).toBe(false);
+  });
+});
+
+describe("hiddenPressMs — an aura another cast of the unit brings (CAST_BORNE_AURA_IDS, T336)", () => {
+  const GS = "47788";
+  const HYMN = "64843";
+  /** a Divine Hymn's aura batch on the priest, Guardian Spirit among it */
+  const hymnBatch = (): any[] => [
+    ...Array.from({ length: 29 }, (_, i) =>
+      aura(LogEvent.SPELL_AURA_APPLIED, String(900_000 + i), BATCH_MS, "x"),
+    ),
+    aura(LogEvent.SPELL_AURA_APPLIED, GS, BATCH_MS),
+  ];
+  const cast = (id: string, ms: number): any => ({
+    spellId: id,
+    spellName: id,
+    srcUnitId: "rogue",
+    destUnitId: "",
+    timestamp: ms,
+    logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms },
+  });
+  it("神圣赞美诗施法行旁边升起的守护之魂:不是按键", () => {
+    const u = rogue(hymnBatch(), [cast(HYMN, BATCH_MS)]);
+    expect(hiddenPressMs(u, GS, T0)).toEqual([]);
+  });
+  it("HAS TEETH:没有赞美诗施法行,或施法行在 1 秒之外:仍是一次没看见的按键", () => {
+    expect(hiddenPressMs(rogue(hymnBatch()), GS, T0)).toEqual([BATCH_MS]);
+    expect(
+      hiddenPressMs(rogue(hymnBatch(), [cast(HYMN, BATCH_MS - 1_500)]), GS, T0),
+    ).toEqual([BATCH_MS]);
+    // a cast row logged after the aura, later than an aura runs ahead of its
+    // own cast row: not its bearer
+    expect(
+      hiddenPressMs(rogue(hymnBatch(), [cast(HYMN, BATCH_MS + 200)]), GS, T0),
+    ).toEqual([BATCH_MS]);
+    expect(
+      hiddenPressMs(rogue(hymnBatch(), [cast(HYMN, BATCH_MS + 12)]), GS, T0),
+    ).toEqual([]);
+  });
+  it("存档读者仍把这份副本写成一次没有按键的救命技(批次里也不跳过)", () => {
+    const u = rogue(hymnBatch(), [cast(HYMN, BATCH_MS + 1)]);
+    expect(selfSaveCasts(u, T0)).toEqual([
+      {
+        atSeconds: 70.516,
+        spellId: GS,
+        spellName: "Guardian Spirit",
+        noPressLogged: true,
+      },
+    ]);
+    // HAS TEETH: with no Hymn row it is the hidden press, as before
+    expect(selfSaveCasts(rogue(hymnBatch()), T0)).toEqual([
+      {
+        atSeconds: 70.516,
+        spellId: GS,
+        spellName: "Guardian Spirit",
+        unseenPress: true,
+      },
+    ]);
   });
 });

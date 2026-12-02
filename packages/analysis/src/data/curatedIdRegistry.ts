@@ -19,8 +19,9 @@
  * index, and the rule has never been the missing piece (CLAUDE.md).
  */
 import {
-  SELF_SAVE_ANSWER_IDS,
+  ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
+  SELF_SAVE_ANSWER_IDS,
   TEAM_HEAL_WALL_ANSWER_IDS,
   TOTEM_RELOCATION_IDS,
 } from "../analysis/burstWindowDecisionPoints";
@@ -46,6 +47,7 @@ import {
   MANA_COOLDOWN_SPELL_IDS,
 } from "../context/timelineHelpers";
 import { ENEMY_UTILITY_EXTRA_IDS } from "../context/timelineSections/enemyCd";
+import { HARD_CAST_KILL_SPELLS } from "../context/timelineSections/enemyHardCast";
 import {
   DARK_SIMULACRUM_COPY_BUFF_ID,
   DARK_SIMULACRUM_ID,
@@ -73,7 +75,10 @@ import {
   PRESS_TRIGGERED_CAST_IDS,
 } from "../utils/castMissRows";
 import { COMPANION_CAST_ROWS, COPY_CAST_IDS } from "../utils/castPress";
-import { DISPLACEMENT_EVIDENCE_IDS } from "../utils/castStopEvidence";
+import {
+  ALLY_PULL_IDS,
+  DISPLACEMENT_EVIDENCE_IDS,
+} from "../utils/castStopEvidence";
 import {
   BREAKABLE_CC_SPELL_IDS,
   CC_AVOIDANCE_BUFF_SPELLS,
@@ -92,7 +97,11 @@ import {
   TREMOR_BREAKABLE_CC_IDS,
 } from "../utils/ccTrinketAnalysis";
 import {
+  ESSENCE_BURST_AURA_IDS,
+  REVERSION_UPGRADE_PROC_AURA_ID,
   SPIRIT_OF_REDEMPTION_AURA_IDS,
+  STASIS_REPLAY_UPGRADED_FROM,
+  STASIS_STORABLE_DISPEL_IDS,
   STASIS_STORABLE_HEAL_IDS,
 } from "../utils/combatStates";
 import {
@@ -114,9 +123,11 @@ import {
   NON_SUBSTITUTE_DEFENSIVE_IDS,
   NOT_DEFENSIVE_BY_NAME_IDS,
   PASSIVE_PROC_CAST_IDS,
+  PRESS_TRIGGERED_HEAL_IDS,
   PROC_ONLY_ACTIVATION_IDS,
   RESPONSE_ONLY_DEFENSIVE_IDS,
   SELF_CAST_NOOP_EXTERNAL_IDS,
+  SHARED_CHARGE_NOT_SPENT_BY_SPEC,
   SPEC_EXCLUSIVE_SPELLS,
   STUN_PURGE_WITHHELD_IDS,
   TEAM_HEAL_CD_IDS,
@@ -127,11 +138,18 @@ import {
   USABLE_WHILE_FEARED_GAP_IDS,
 } from "../utils/cooldowns";
 import { UNUSED_SELF_COVERAGE_UNMODELLED } from "../utils/counterfactual";
+import { CONTROL_TARGET_CREATURE_TYPES } from "../utils/creatureType";
 import { AUTO_ATTACK_REPLACEMENT_IDS } from "../utils/damagePress";
 import {
   EXTERNAL_DEFENSIVE_SPELLS,
   IMMUNITY_SPELLS,
 } from "../utils/deathOutcomeAnalysis";
+import {
+  DEMON_FORM_BEAM_IDS,
+  FURIOUS_THROWS_TALENT_ID,
+  HAVOC_FURY_COSTS,
+  SHATTERED_DESTINY_TALENT_ID,
+} from "../utils/demonForm";
 import {
   BACKLASH_CC_SPELL_IDS,
   CLEANSE_SPELLS_BY_TYPE,
@@ -173,14 +191,19 @@ import {
   SPEC_PRIMARY_CC,
   TALENT_TRIGGERED_CONTROL_BUTTONS,
 } from "../utils/healerExposureAnalysis";
-import { HEALER_AVOIDANCE_SPELLS } from "../utils/healerExposureAnalysis";
 import {
+  HEALER_AVOIDANCE_SPELLS,
+  INVISIBLE_NOT_UNTARGETABLE_AURA_IDS,
+} from "../utils/healerExposureAnalysis";
+import {
+  CAST_BORNE_AURA_IDS,
   HERALD_PROC_BUNDLE_IDS,
   PRESS_PROOF_AURA_IDS,
   SUMMON_BORNE_AURA_IDS,
 } from "../utils/hiddenPress";
 import {
   ATTACKER_SIDE_ABSORB_IDS,
+  DEFERRAL_ROW_ONLY_SHIELD_IDS,
   DEFERRAL_SHIELD_DAMAGE_IDS,
   REDISTRIBUTION_DAMAGE_IDS,
 } from "../utils/incomingPressure";
@@ -196,6 +219,7 @@ import {
   EXECUTE_KILLING_BLOW_IDS,
 } from "../utils/killingBlow";
 import { PVP_TRINKET_SPELL_IDS } from "../utils/killWindowTargetSelection";
+import { LOCK_LATE_OVERRIDE_BUFFS } from "../utils/lockLateOverride";
 import {
   ASCENDANCE_ENH_ID,
   DEMONIC_TALENT_ID,
@@ -204,7 +228,9 @@ import {
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
   OFFENSIVE_FORM_FACT_AURAS,
+  PRESS_OWNED_INERT_EFFECT_AURA_IDS,
 } from "../utils/offensiveAuraOccurrences";
+import { KW_HOLD_ENDS_AT_REMOVED_IDS } from "../utils/offensiveWindows";
 import {
   PRESS_LINE_WHITELIST_IDS,
   TIME_STOP_AURA_IDS,
@@ -231,6 +257,8 @@ import {
   HEALER_REACH_SPELLS,
 } from "../utils/spellRange";
 import {
+  OUT_OF_COMBAT_ONLY_CONTROL_IDS,
+  SEES_HIDDEN_AURA_IDS,
   STEALTH_ONLY_CONTROL_IDS,
   STEALTH_STATE_AURA_IDS,
 } from "../utils/stealthControl";
@@ -257,7 +285,11 @@ import {
   TALENT_EFFECT_AURAS_OF_CAST,
 } from "./castEffectAuras";
 import { CASTER_WINDOW_DURATIONS } from "./casterWindowDurations";
-import { CAST_PARAM_DURATIONS } from "./castParamDurations";
+import {
+  CAST_PARAM_DURATIONS,
+  PRESS_APPLICATIONS_OVERLAP,
+  SUPERCHARGED_FINISHERS,
+} from "./castParamDurations";
 import {
   AURA_KEYED_BREAK_RACIALS,
   CLASS_CC_BREAK_ABILITIES,
@@ -269,6 +301,7 @@ import {
   SET_BONUS_PER_EVENT_DURATIONS,
 } from "./classSetBonuses";
 import { classMetadata } from "./classSpells";
+import { CONTROL_RULED_OUT_AURA_IDS } from "./controlRuledOut";
 import { CURATED_ABILITY_FACTS } from "./curatedAbilityFacts";
 import { DISPEL_VERDICTS } from "./dispelVerdicts";
 import { spellClassMap } from "./drCategories";
@@ -277,7 +310,11 @@ import {
   FORM_BOUND_BUFF_IDS,
   FORM_COOLDOWN_BUFF_BY_CAST_ID,
 } from "./druidForms";
-import { ENEMY_HEAL_CD_IDS } from "./enemyHealCds";
+import { ENEMY_CAUSED_SELF_DAMAGE_IDS } from "./enemyCausedSelfDamage";
+import {
+  ENEMY_HEAL_CD_IDS,
+  ENEMY_HEAL_CD_ROSTER_ELSEWHERE,
+} from "./enemyHealCds";
 import { HEALER_HELD_OFFENSIVE_SPEC } from "./healerHeldOffensive";
 import { HEALING_VERDICTS, PROPOSED_HEALING_VERDICTS } from "./healingVerdicts";
 import {
@@ -288,6 +325,7 @@ import {
 } from "./kickedSpellCategories";
 import { MITIGATION_OVERRIDES, NO_MITIGATION_IDS } from "./mitigationData";
 import { MITIGATION_VERDICTS } from "./mitigationVerdicts";
+import { NO_COOLDOWN_ROW_BUTTON_IDS } from "./noCooldownRowButtons";
 import {
   CHANNEL_PROXY_IDS,
   DRINK_AURA_IDS,
@@ -348,13 +386,17 @@ import spellIdLists, {
 import { HAND_UNPARRYABLE_SPELL_IDS } from "./spellParry";
 import { trinketSpellIds } from "./spellTags";
 import {
+  PRESS_OUTCOME_AURAS,
   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
+  TOOLTIP_PER_HIT_DURATIONS,
 } from "./talentDurationTooltips";
 import { TALENT_MITIGATION_MODIFIERS } from "./talentMitigationModifiers";
 import { TALENT_REPLACES } from "./talentReplaces";
 import { TALENT_REPLACE_VARIANT_IDS } from "./talentReplaceVariants";
 import {
+  ALLY_CAST_COOLDOWN_REDUCTIONS,
+  CONSUMED_BUFF_PRESS_COOLDOWNS,
   EVENT_COOLDOWN_REDUCTIONS,
   eventReductionOwner,
   FREE_RECAST_WINDOWS,
@@ -363,6 +405,7 @@ import {
   PER_PRESS_STACK_COOLDOWNS,
   STACKED_RATE_CARRIERS,
   TIME_SPIRAL_FREE_PRESSES,
+  UNPRICED_COOLDOWN_TALENTS,
   UP_TO_COOLDOWN_REDUCTIONS,
 } from "./talentScriptedCooldowns";
 import { WARLOCK_PET_CAST_FUNCTION } from "./warlockPets";
@@ -644,6 +687,11 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "aura",
     () => set(KW_OWN_ROTATIONAL_ABSORB_AURA_IDS),
   ),
+  // R50(用户裁决 11-18,GitHub #223):击杀窗口跨度机里反魔法护罩的按键持有
+  // 到它自己的 REMOVED 为止;施法 id = 光环 id。
+  t("KW_HOLD_ENDS_AT_REMOVED_IDS", "utils/offensiveWindows.ts", "cast", () =>
+    set(KW_HOLD_ENDS_AT_REMOVED_IDS),
+  ),
   // F20 用户裁决 1(10-28):随别的按键出现的自身吸收盾也算「自己按出来的」
   // (Chi Cocoon 跟 Invoke Chi-Ji / Enveloping Mist)。语料选出的表,10-28 在
   // 605 上重量(阈值沿用 90 %),wide 未跑。
@@ -686,12 +734,74 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       // the casts that extend it (`SHAMAN_CAST_TIME_SPELLS`, weekly review
       // 2026-10-24: hand-kept, decides Spiritwalker's Momentum's length)
       ...Object.values(TOOLTIP_PER_EVENT_DURATIONS).flatMap((p) =>
-        p.event === "press" ? [...p.qualifyingSpellIds] : [],
+        p.event === "press"
+          ? [...p.qualifyingSpellIds, ...(p.endsAtCastIds ?? [])]
+          : [],
+      ),
+      // the aura whose gain extends it, and the stack aura / talent read at
+      // its start (pipeline T309: Fired Up, Savor the Moment)
+      ...Object.values(TOOLTIP_PER_EVENT_DURATIONS).flatMap((p) =>
+        p.event === "aura-gain"
+          ? [
+              p.gainAuraId,
+              ...(p.startStacks
+                ? [p.startStacks.stackAuraId, p.startStacks.talentSpellId]
+                : []),
+            ]
+          : [],
+      ),
+      // the auras whose spending extends it and the presses that spend them,
+      // and the stack aura read at its start alone (pipeline T338: Breath of
+      // Sindragosa, Arcane Surge)
+      ...Object.values(TOOLTIP_PER_EVENT_DURATIONS).flatMap((p) =>
+        p.event === "aura-spend"
+          ? Object.entries(p.spendAuras).flat(2)
+          : p.event === "start-stacks"
+            ? [p.stackAuraId]
+            : [],
+      ),
+      // the effect rows read as casts with no cast row, and what sends them
+      // (T246 review: a renumbered effect id would rot unseen)
+      ...Object.values(TOOLTIP_PER_EVENT_DURATIONS).flatMap((p) =>
+        p.event === "press"
+          ? Object.entries(p.hiddenCastEffects ?? {}).flatMap(([id, e]) => [
+              id,
+              e.castId,
+              ...(e.otherTriggerIds ?? []),
+            ])
+          : [],
+      ),
+    ],
+  ),
+  // T344: the Melt Armor 441172 row's number (+12 s per further Deep Breath
+  // hit, 353759) is corpus-only, by user ruling 2026-11-29; its one-extension
+  // cap reads 441176's dummy basePoints 1, unproven. T345: the Dawnlight
+  // 431380 rows' +8 s per spent charge (431522) is corpus-only, by user
+  // ruling 2026-11-30; Endless Gleam's +0.3 s per strike and +0.5 s for a
+  // Divine Storm striking 2+ Dawnlights are its tooltip's.
+  t(
+    "TOOLTIP_PER_HIT_DURATIONS",
+    "data/talentDurationTooltips.ts",
+    "mixed",
+    () => [
+      ...Object.keys(TOOLTIP_PER_HIT_DURATIONS),
+      ...Object.values(TOOLTIP_PER_HIT_DURATIONS).flatMap((rows) =>
+        rows.flatMap((p) => [
+          p.talentSpellId,
+          ...p.hitSpellIds,
+          ...(p.multiStrike?.spellIds ?? []),
+          ...(p.chargeSpends
+            ? [p.chargeSpends.chargeAuraId, ...p.chargeSpends.castSpellIds]
+            : []),
+        ]),
       ),
     ],
   ),
   t("RACIAL_ABILITIES", "data/racialAbilities.ts", "cast", () =>
     keys(RACIAL_ABILITIES),
+  ),
+  t("SHARED_CHARGE_NOT_SPENT_BY_SPEC", "utils/cooldowns.ts", "cast", () =>
+    Object.values(SHARED_CHARGE_NOT_SPENT_BY_SPEC).flatMap((ids) => [...ids]),
   ),
   t("SHARED_CD_RACIAL_SPELL_IDS", "data/racialAbilities.ts", "cast", () =>
     set(SHARED_CD_RACIAL_SPELL_IDS),
@@ -760,6 +870,21 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("PASSIVE_PROC_CAST_IDS", "utils/cooldowns.ts", "cast", () => [
     ...PASSIVE_PROC_CAST_IDS.keys(),
   ]),
+  // scan5 castLineNoButton's reviewed buttons (no product reader; pipeline T329)
+  t(
+    "NO_COOLDOWN_ROW_BUTTON_IDS",
+    "data/noCooldownRowButtons.ts",
+    "cast",
+    () => [...NO_COOLDOWN_ROW_BUTTON_IDS.keys()],
+  ),
+  // scan5 burstRatioOwnSideDamage's enemy-caused own rows (no product
+  // reader; pipeline T330, user ruling 2026-11-28)
+  t(
+    "ENEMY_CAUSED_SELF_DAMAGE_IDS",
+    "data/enemyCausedSelfDamage.ts",
+    "cast",
+    () => [...ENEMY_CAUSED_SELF_DAMAGE_IDS.keys()],
+  ),
   t("CD_ROLE_TAGS", "utils/cooldowns.ts", "cast", () => keys(CD_ROLE_TAGS)),
   t("TEAM_HEAL_CD_IDS", "utils/cooldowns.ts", "cast", () =>
     set(TEAM_HEAL_CD_IDS),
@@ -974,6 +1099,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("DISPLACEMENT_EVIDENCE_IDS", "utils/castStopEvidence.ts", "mixed", () =>
     set(DISPLACEMENT_EVIDENCE_IDS),
   ),
+  // T323: a teammate's pull that breaks a cast bar (Leap of Faith).
+  t("ALLY_PULL_IDS", "utils/castStopEvidence.ts", "cast", () =>
+    set(ALLY_PULL_IDS),
+  ),
   // Triage 2026-09-29 F-K6b (ruling A12 + U2): caster-displacing abilities
   // an enemy kicker can close a gap with — kick-eaten's out-range gate.
   t("GAP_CLOSER_SPELL_IDS", "utils/gapClosers.ts", "cast", () =>
@@ -1043,8 +1172,15 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("REDISTRIBUTION_DAMAGE_IDS", "utils/incomingPressure.ts", "cast", () =>
     set(REDISTRIBUTION_DAMAGE_IDS),
   ),
+  t("PRESS_TRIGGERED_HEAL_IDS", "utils/cooldowns.ts", "mixed", () => [
+    ...keys(PRESS_TRIGGERED_HEAL_IDS),
+    ...Object.values(PRESS_TRIGGERED_HEAL_IDS).flat(),
+  ]),
   t("DEFERRAL_SHIELD_DAMAGE_IDS", "utils/incomingPressure.ts", "aura", () =>
     keys(DEFERRAL_SHIELD_DAMAGE_IDS),
+  ),
+  t("DEFERRAL_ROW_ONLY_SHIELD_IDS", "utils/incomingPressure.ts", "aura", () =>
+    set(DEFERRAL_ROW_ONLY_SHIELD_IDS),
   ),
   t("ATTACKER_SIDE_ABSORB_IDS", "utils/incomingPressure.ts", "aura", () =>
     set(ATTACKER_SIDE_ABSORB_IDS),
@@ -1063,6 +1199,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     set([
       ...PRESS_PROOF_AURA_IDS.keys(),
       ...[...PRESS_PROOF_AURA_IDS.values()].flat(),
+    ]),
+  ),
+  t("CAST_BORNE_AURA_IDS", "utils/hiddenPress.ts", "aura", () =>
+    set([
+      ...CAST_BORNE_AURA_IDS.keys(),
+      ...[...CAST_BORNE_AURA_IDS.values()].flat(),
     ]),
   ),
   t("SUMMON_BORNE_AURA_IDS", "utils/hiddenPress.ts", "aura", () =>
@@ -1118,11 +1260,32 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("STEALTH_STATE_AURA_IDS", "utils/stealthControl.ts", "aura", () =>
     set(STEALTH_STATE_AURA_IDS),
   ),
+  t("CONTROL_TARGET_CREATURE_TYPES", "utils/creatureType.ts", "aura", () =>
+    set(CONTROL_TARGET_CREATURE_TYPES.keys()),
+  ),
+  t("OUT_OF_COMBAT_ONLY_CONTROL_IDS", "utils/stealthControl.ts", "cast", () =>
+    set(OUT_OF_COMBAT_ONLY_CONTROL_IDS),
+  ),
+  t("SEES_HIDDEN_AURA_IDS", "utils/stealthControl.ts", "aura", () =>
+    set(SEES_HIDDEN_AURA_IDS),
+  ),
+  t(
+    "INVISIBLE_NOT_UNTARGETABLE_AURA_IDS",
+    "utils/healerExposureAnalysis.ts",
+    "aura",
+    () => set(INVISIBLE_NOT_UNTARGETABLE_AURA_IDS),
+  ),
   t(
     "ENEMY_UTILITY_EXTRA_IDS",
     "context/timelineSections/enemyCd.ts",
     "cast",
     () => set(ENEMY_UTILITY_EXTRA_IDS),
+  ),
+  t(
+    "HARD_CAST_KILL_SPELLS",
+    "context/timelineSections/enemyHardCast.ts",
+    "cast",
+    () => set(HARD_CAST_KILL_SPELLS),
   ),
   t(
     "BURST_LEAD_CD_EXCLUDED_IDS",
@@ -1190,6 +1353,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("LOCK_IGNORING_CAST_IDS", "utils/ccTrinketAnalysis.ts", "cast", () =>
     set(LOCK_IGNORING_CAST_IDS),
   ),
+  // pipeline T322: the spells a buff puts on a button, and those buffs —
+  // not held by a lock that landed before the buff
+  t("LOCK_LATE_OVERRIDE_BUFFS", "utils/lockLateOverride.ts", "mixed", () => [
+    ...keys(LOCK_LATE_OVERRIDE_BUFFS),
+    ...Object.values(LOCK_LATE_OVERRIDE_BUFFS).flat(),
+  ]),
   // context/
   t("HIGH_VALUE_PURGEABLE_BUFFS", "data/purgeWhitelist.ts", "aura", () =>
     set(HIGH_VALUE_PURGEABLE_BUFFS),
@@ -1224,6 +1393,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("COPY_CAST_IDS", "utils/castPress.ts", "cast", () => [
     ...COPY_CAST_IDS.keys(),
   ]),
+  t("CONTROL_RULED_OUT_AURA_IDS", "data/controlRuledOut.ts", "aura", () =>
+    set(CONTROL_RULED_OUT_AURA_IDS),
+  ),
   t(
     "DOT_AURA_NEVER_TICKS_IDS",
     "context/matchTimelineSections.ts",
@@ -1335,6 +1507,19 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("STASIS_STORABLE_HEAL_IDS", "utils/combatStates.ts", "cast", () =>
     set(STASIS_STORABLE_HEAL_IDS),
   ),
+  t("ESSENCE_BURST_AURA_IDS", "utils/combatStates.ts", "aura", () =>
+    set(ESSENCE_BURST_AURA_IDS),
+  ),
+  t("REVERSION_UPGRADE_PROC_AURA_ID", "utils/combatStates.ts", "aura", () => [
+    REVERSION_UPGRADE_PROC_AURA_ID,
+  ]),
+  t("STASIS_REPLAY_UPGRADED_FROM", "utils/combatStates.ts", "cast", () => [
+    ...STASIS_REPLAY_UPGRADED_FROM.keys(),
+    ...STASIS_REPLAY_UPGRADED_FROM.values(),
+  ]),
+  t("STASIS_STORABLE_DISPEL_IDS", "utils/combatStates.ts", "cast", () =>
+    set(STASIS_STORABLE_DISPEL_IDS),
+  ),
   t("SPIRIT_OF_REDEMPTION_AURA_IDS", "utils/combatStates.ts", "aura", () =>
     set(SPIRIT_OF_REDEMPTION_AURA_IDS),
   ),
@@ -1442,11 +1627,34 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ASCENDANCE_ENH_ID,
     ],
   ),
+  // T340: own effects the active / started readers leave to their press
+  t(
+    "PRESS_OWNED_INERT_EFFECT_AURA_IDS",
+    "utils/offensiveAuraOccurrences.ts",
+    "aura",
+    () => set(PRESS_OWNED_INERT_EFFECT_AURA_IDS),
+  ),
   // T05 a2 (2026-11-08): the talent that makes Eye Beam open a demon form —
   // `metamorphosisPressActivationMs` lets an Eye Beam explain a form row only
   // for a unit that may hold it
   t("DEMONIC_TALENT_ID", "utils/offensiveAuraOccurrences.ts", "talent", () => [
     DEMONIC_TALENT_ID,
+  ]),
+  // T337: what gives a Havoc demon form its length (`demonFormSeconds`) —
+  // Eye Beam and what it becomes in the form (Abyssal Gaze), the talent
+  // whose holder's form grows with the Fury spent in it, and what each cast
+  // spends (DB2 SpellPower)
+  t("DEMON_FORM_BEAM_IDS", "utils/demonForm.ts", "cast", () => [
+    ...DEMON_FORM_BEAM_IDS,
+  ]),
+  t("SHATTERED_DESTINY_TALENT_ID", "utils/demonForm.ts", "talent", () => [
+    SHATTERED_DESTINY_TALENT_ID,
+  ]),
+  t("HAVOC_FURY_COSTS", "utils/demonForm.ts", "cast", () =>
+    keys(HAVOC_FURY_COSTS),
+  ),
+  t("FURIOUS_THROWS_TALENT_ID", "utils/demonForm.ts", "talent", () => [
+    FURIOUS_THROWS_TALENT_ID,
   ]),
   // CC full-duration predicate (GH #44 tail, 2026-09-02): the corpus-vs-DB2
   // duration corrections and the one aura that lengthens CC in arena. Both are
@@ -1464,6 +1672,25 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("CAST_PARAM_DURATIONS.castIds", "data/castParamDurations.ts", "cast", () =>
     Object.values(CAST_PARAM_DURATIONS).flatMap((c) => c.castIds),
+  ),
+  // pipeline T273: a press whose length another aura it gives carries (a
+  // Roll the Bones' combat enhancement)
+  t("PRESS_OUTCOME_AURAS", "data/talentDurationTooltips.ts", "mixed", () => [
+    ...Object.keys(PRESS_OUTCOME_AURAS),
+    ...Object.values(PRESS_OUTCOME_AURAS).flat(),
+  ]),
+  // pipeline T397: auras whose presses each run their own length, up while
+  // any of them runs (Between the Eyes)
+  t("PRESS_APPLICATIONS_OVERLAP", "data/castParamDurations.ts", "aura", () => [
+    ...PRESS_APPLICATIONS_OVERLAP,
+  ]),
+  // pipeline T273: the presses that charge and spend a supercharged combo
+  // point (Supercharger)
+  t("SUPERCHARGED_FINISHERS", "data/castParamDurations.ts", "cast", () =>
+    Object.values(SUPERCHARGED_FINISHERS.bySpec).flatMap((c) => [
+      ...c.chargeCastIds,
+      ...c.finisherCastIds,
+    ]),
   ),
   // BACKLOG #45 (2026-09-17) / GH #106 (2026-09-24): corpus-corrected arena
   // cooldowns (Pillar of Frost 45 s, Summon Demonic Tyrant 60 s).
@@ -1504,6 +1731,29 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ]),
     ],
   ),
+  t(
+    "UNPRICED_COOLDOWN_TALENTS",
+    "data/talentScriptedCooldowns.ts",
+    "mixed",
+    () => [
+      ...Object.keys(UNPRICED_COOLDOWN_TALENTS),
+      ...Object.values(UNPRICED_COOLDOWN_TALENTS).map((r) => r.talentSpellId),
+    ],
+  ),
+  // pipeline T240: the spells pressed (casts), and the buff each spends —
+  // Thunder Focus Tea is its own cast and its own aura
+  t(
+    "CONSUMED_BUFF_PRESS_COOLDOWNS",
+    "data/talentScriptedCooldowns.ts",
+    "mixed",
+    () => [
+      ...Object.keys(CONSUMED_BUFF_PRESS_COOLDOWNS),
+      ...Object.values(CONSUMED_BUFF_PRESS_COOLDOWNS).flatMap((r) => [
+        r.ownerSpellId,
+        r.auraId,
+      ]),
+    ],
+  ),
   t("STACKED_RATE_CARRIERS", "data/talentScriptedCooldowns.ts", "aura", () =>
     Object.keys(STACKED_RATE_CARRIERS),
   ),
@@ -1514,6 +1764,20 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     () => [
       ...Object.keys(TIME_SPIRAL_FREE_PRESSES),
       ...Object.values(TIME_SPIRAL_FREE_PRESSES).flatMap((r) => r.spellIds),
+    ],
+  ),
+  // T318: a teammate's talent on this unit's cooldown (Lead the Charge);
+  // the targets are TIME_SPIRAL_FREE_PRESSES' own, registered above
+  t(
+    "ALLY_CAST_COOLDOWN_REDUCTIONS",
+    "data/talentScriptedCooldowns.ts",
+    "mixed",
+    () => [
+      ...Object.keys(ALLY_CAST_COOLDOWN_REDUCTIONS),
+      ...Object.values(ALLY_CAST_COOLDOWN_REDUCTIONS).flatMap((r) => [
+        ...r.triggerCastIds,
+        ...r.targets,
+      ]),
     ],
   ),
   // T135: "up to N %" cooldown talents (Healing Hands on Lay on Hands)
@@ -1541,14 +1805,21 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...r.triggerCastIds,
         ...(r.triggerHitIds ?? []),
         ...(r.triggerSummonIds ?? []),
+        ...(r.creatureLifeTalent ? [r.creatureLifeTalent.talentSpellId] : []),
         ...(r.triggerBuffedUseTargets?.auraIds ?? []),
         ...(r.triggerBuffedUseTargets?.byCastIds ?? []),
         ...(r.triggerCastTargetTicks?.byCastIds ?? []),
         ...(r.triggerCastTargetTicks?.tickIds ?? []),
         ...(r.triggerInterruptIds ?? []),
+        // pipeline T241
+        ...(r.triggerCastIntoChannel?.castIds ?? []),
+        ...(r.triggerCastIntoChannel?.channelIds ?? []),
         ...(r.triggerOwnAuraEndIds ?? []),
         ...(r.triggerSelfAuraAppliedIds ?? []),
+        ...(r.triggerSelfAuraAppliedNoCastIds ?? []),
         ...(r.triggerEnergizeIds ?? []),
+        ...(r.triggerCastDose?.byCastIds ?? []),
+        ...(r.triggerCastDose ? [r.triggerCastDose.auraId] : []),
         // weekly review 2026-10-24: the id fields 5dcd31c added — a
         // renumbered Sudden Death aura silently dropped Unrelenting
         // Onslaught's reductions with no scan seeing it
@@ -1652,6 +1923,14 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "cast",
     () => [...SELF_SAVE_ANSWER_IDS],
   ),
+  // T258 (user ruling R112): Anti-Magic Shell answers a burst for the unit
+  // it is pressed by or on
+  t(
+    "ANTI_MAGIC_SHELL_ANSWER_IDS",
+    "analysis/burstWindowDecisionPoints.ts",
+    "cast",
+    () => [...ANTI_MAGIC_SHELL_ANSWER_IDS],
+  ),
   t(
     "CRISIS_PROTECTIVE_ANSWER_IDS",
     "analysis/crisisDecisionPoints.ts",
@@ -1692,6 +1971,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("ENEMY_HEAL_CD_IDS", "data/enemyHealCds.ts", "cast", () =>
     set(ENEMY_HEAL_CD_IDS),
+  ),
+  // the save-roster ids another enemy line renders (T415: Ancient of Lore)
+  t("ENEMY_HEAL_CD_ROSTER_ELSEWHERE", "data/enemyHealCds.ts", "cast", () =>
+    set(new Set(Object.keys(ENEMY_HEAL_CD_ROSTER_ELSEWHERE))),
   ),
   t("HEALER_HELD_OFFENSIVE_SPEC", "data/healerHeldOffensive.ts", "cast", () =>
     set(new Set(Object.keys(HEALER_HELD_OFFENSIVE_SPEC))),

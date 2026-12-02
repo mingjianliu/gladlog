@@ -33,13 +33,15 @@
  *    is not a wall and is not read.
  *  - `unseenEndOpener` (D59): `X active ON THE TARGET Ns` of a stealth /
  *    invisibility aura with no end row, printed longer than the gap to the
- *    first debuff its holder put on a player (a stealth opener whose cast row
- *    the log lost): the gap + 0.1 s. The run is the line's own: the holder's
- *    run applied `pressed Ns after` the burst head's start, or the last one
- *    before that start for `already up`. A debuff that opens nothing is no
- *    end: a snare (a press's rider, DB2 mechanic 11), one the state allows
- *    (DB2 Allow While Stealthed, on Vanish), a press with no unit on its row
- *    still inside its official length (Ring of Frost: a ground effect).
+ *    first debuff its holder put on another unit (a stealth opener whose cast
+ *    row the log lost): the gap + 0.1 s. The run is the line's own: the
+ *    burst target's run applied `pressed Ns after` the burst head's start, or
+ *    the last one before that start for `already up`, chosen among all its
+ *    runs and then read only when its REMOVED is not logged. Which debuff opens is the
+ *    product's own reading (`holderOpenerDebuffAfter`, with row order inside
+ *    the application's millisecond): not a snare, not one the state allows,
+ *    not a standing press inside its length, not a press's own landing logged
+ *    below the application (T261; codex 85-mac-minifix-T261-1 #1).
  *  - `immuneCauseUnnamed` (D61): `[CC NOT LANDED] … — logged IMMUNE` with no
  *    cause, while an aura with a DB2 school immunity covering the control's
  *    school, or a mechanic immunity for its mechanic, was up on the target.
@@ -47,15 +49,17 @@
  *    of an interrupt putting it back later than its unit's next press of it.
  */
 import { parseResRow } from "@gladlog/analysis/src/context/resRow";
-import { castsOfEffectAura } from "@gladlog/analysis/src/data/castEffectAuras";
 import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   immunityCoversSpell,
   spellSchoolMask,
 } from "@gladlog/analysis/src/data/spellSchools";
-import { ALLOWED_WHILE_STEALTHED_SPELL_IDS } from "@gladlog/analysis/src/data/spellStateAttrsGenerated";
+import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
-import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
+import {
+  channelRunsThroughPress,
+  isButtonPress,
+} from "@gladlog/analysis/src/utils/castCommitSpans";
 import { stasisReplayWindows } from "@gladlog/analysis/src/utils/combatStates";
 import {
   ENEMY_DEF_TAG_NAME_RE_SRC,
@@ -67,6 +71,7 @@ import {
   auraBlocksMechanic,
   ccMechanicOf,
 } from "@gladlog/analysis/src/utils/spellMechanics";
+import { holderOpenerDebuffAfter } from "@gladlog/analysis/src/utils/stealthActionEnd";
 import { AURA_NATURAL_END_JITTER_S } from "@gladlog/analysis/src/utils/unitDeath";
 
 import {
@@ -315,6 +320,7 @@ function channelOutlived(ctx: IRoundCtx, line: string): void {
   );
   const at = press ? tsOf(press) : startRow ? tsOf(startRow) : undefined;
   if (at === undefined) return;
+  const channelId = String((press ?? startRow).spellId);
   const end = at + Number(m[3]) * 1000;
   const replays = stasisReplayWindows(ctx.owner);
   const inside = ((ctx.owner.spellCastEvents ?? []) as any[]).find(
@@ -333,7 +339,11 @@ function channelOutlived(ctx: IRoundCtx, line: string): void {
       c.srcUnitId === ctx.owner.id &&
       nameOf(c.spellId, c.spellName ?? "") !== m[2] &&
       tsOf(c) > at + 100 &&
-      tsOf(c) < end - 100,
+      tsOf(c) < end - 100 &&
+      // a press the channel ran on through, the producer's reading (T284:
+      // Ultimate Penitence's ascent before its bolts, codex
+      // 85-tk-L5-T284-1c #4)
+      !channelRunsThroughPress(ctx.owner, channelId, at, tsOf(c)),
   );
   if (inside)
     ctx.violate(
@@ -397,101 +407,102 @@ function wallHeldPastHold(ctx: IRoundCtx): void {
   }
 }
 
-const BURST_HEAD = /^\s*Burst #\d+ — (\d+:\d\d)–/;
+const BURST_HEAD = /^\s*Burst #\d+ — (\d+:\d\d)–(\d+:\d\d)/;
 const UNSEEN_LINE =
   /(.+?) active ON THE TARGET (\d+\.\d)s of this burst(?: \((already up|(?:pressed )?(<?\d+\.\d)s after))?/;
-const VANISH = "11327";
-const NO_UNIT = "0000000000000000";
-
-/** The first debuff `u` put on a player after `t` that opens something. */
-function firstOpener(
-  ctx: IRoundCtx,
-  u: any,
-  id: string,
-  t: number,
-): any | undefined {
-  const opens = (r: any): boolean => {
-    const mech = ccMechanicOf(r.spellId);
-    if (mech === undefined || mech === 11) return false;
-    const presses = new Set<string>([
-      r.spellId,
-      ...castsOfEffectAura(r.spellId),
-    ]);
-    if (
-      id === VANISH &&
-      [...presses].some((p) => ALLOWED_WHILE_STEALTHED_SPELL_IDS.has(p))
-    )
-      return false;
-    return !successesOf(u).some(
-      (c) =>
-        presses.has(c.spellId) &&
-        (!c.destUnitId || c.destUnitId === NO_UNIT) &&
-        tsOf(c) <= t &&
-        tsOf(c) + (spellEffectData[c.spellId]?.durationSeconds ?? 0) * 1000 >=
-          tsOf(r),
-    );
-  };
-  return ctx.players
-    .flatMap((p) =>
-      ((p.auraEvents ?? []) as any[]).filter(
-        (r) =>
-          p.id !== u.id &&
-          r.destUnitId === p.id &&
-          r.srcUnitId === u.id &&
-          ev(r) === APPLIED &&
-          r.auraType === "DEBUFF" &&
-          r.spellId &&
-          tsOf(r) > t &&
-          opens(r),
-      ),
-    )
-    .sort((x, y) => tsOf(x) - tsOf(y))[0];
-}
+/** the ledger's target line, with or without its HP readings (scan5 t114) */
+const BURST_TARGET = /^\s+Target: (.+?) (?:\d+% → |\| )/;
 
 function unseenEndOpener(ctx: IRoundCtx): void {
-  // the ledger's sentence names the aura; its row sits under the burst head
-  let burstAt: number | undefined;
+  // the ledger's sentence names the aura; its row sits under the burst head,
+  // below the burst's `Target:` line — the holder is that target, a player
+  // (codex 85-mac-minifix-T261-1c #1 / #4: a target line with no HP
+  // readings; a pet of the same name)
+  let burst: { from: number; to: number } | undefined;
+  let target: any;
   for (const line of ctx.lines) {
     const h = BURST_HEAD.exec(line);
-    if (h) burstAt = ctx.start + secOf(h[1]!) * 1000;
+    if (h) {
+      burst = {
+        from: ctx.start + secOf(h[1]!) * 1000,
+        to: ctx.start + (secOf(h[2]!) + 1) * 1000,
+      };
+      target = undefined;
+    }
+    const tl = BURST_TARGET.exec(line);
+    if (tl && burst) target = ctx.players.find((p: any) => p.name === tl[1]);
     const m = UNSEEN_LINE.exec(line);
-    if (!m || burstAt === undefined) continue;
+    if (!m || !burst || !target) continue;
     const name = m[1]!.replace(/^.*: /, "").trim();
     const s = Number(m[2]);
     const after = m[4] ? Number(m[4].replace("<", "")) * 1000 : undefined;
-    // the holder: whoever has a run of this aura with no end row, applied
-    // where the line says
-    for (const u of ctx.players) {
-      for (const id of idsNamed(u, name)) {
-        if (!SAVE_AURA_END_UNSEEN_IDS.has(id)) continue;
-        const rows = rowsOf(u, id);
-        const runs = rows.flatMap((a, k) => {
-          const next = rows[k + 1];
-          return ev(a) === APPLIED && !(next && ev(next) === REMOVED)
-            ? [tsOf(a) as number]
-            : [];
-        });
-        // the head and the offset are both printed: a second either way
-        const t =
-          after !== undefined
-            ? runs.find((x) => Math.abs(x - burstAt! - after) <= 1200)
-            : runs.filter((x) => x <= burstAt! + 1000).pop();
-        if (t === undefined) continue;
-        ctx.bump("unseenEndOpener");
-        const first = firstOpener(ctx, u, id, t);
-        if (!first) continue;
-        const gap = (tsOf(first) - t) / 1000;
-        if (s > gap + 0.1)
-          ctx.violate(
-            "unseenEndOpener",
-            name,
-            t,
-            `${u.name}#${id}#${t}`,
-            `${name} on ${u.name}: printed ${s}s, ${nameOf(first.spellId, first.spellName ?? "")} of theirs landed ${gap.toFixed(3)}s in`,
-            line,
-          );
-      }
-    }
+    const u = target;
+    const burstAt = burst.from;
+    // the line's own run is one of the intervals the ledger itself reads
+    // (`buildAuraIntervals` on the target) that overlaps the burst — the
+    // one whose `pressed Ns after` puts the opening in the head's second,
+    // or the last one up by the head for `already up` — and only an end the interval builder could
+    // not see is checked (`inferredEnd`; codex 85-mac-minifix-T261-1b #1,
+    // -1c #2 / #3: a closed run before the burst, a REFRESH before the
+    // logged REMOVED)
+    const ivs = buildAuraIntervals(u, ctx.legacy)
+      .filter(
+        (iv) =>
+          SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId) &&
+          nameOf(iv.spellId, iv.spellName ?? "") === name &&
+          ctx.start + iv.fromS * 1000 < burst!.to &&
+          ctx.start + iv.toS * 1000 > burst!.from,
+      )
+      .map((iv) => ({ iv, fromMs: ctx.start + iv.fromS * 1000 }));
+    // `pressed Ns after`: the opening it implies (start − N) lies in the
+    // head's printed second, give or take the tenth's rounding (codex
+    // 85-mac-minifix-T261-1c #2: a run closed before a 0:09.9 opening sat
+    // nearer the floored head than the burst's own run)
+    const own =
+      after !== undefined
+        ? ivs
+            .filter(
+              (x) =>
+                x.fromMs - after >= burstAt - 100 &&
+                x.fromMs - after < burstAt + 1100,
+            )
+            .sort(
+              (x, y) =>
+                Math.abs(x.fromMs - burstAt - after) -
+                Math.abs(y.fromMs - burstAt - after),
+            )[0]
+        : ivs.filter((x) => x.fromMs <= burstAt + 1000).pop();
+    if (!own || !own.iv.inferredEnd) continue;
+    const id = own.iv.spellId;
+    // the application's own row (its index orders the rows of its
+    // millisecond)
+    const run = rowsOf(u, id).find(
+      (a) => ev(a) === APPLIED && Math.abs(tsOf(a) - own.fromMs) < 1,
+    );
+    const t = run ? (tsOf(run) as number) : own.fromMs;
+    ctx.bump("unseenEndOpener");
+    // the first debuff it landed on another unit after the application
+    // that opens something: the product's own reading and row
+    // (`holderOpenerDebuffAfter`, row order inside the application's
+    // millisecond — codex 85-mac-minifix-T261-1 #1, -1b #2)
+    const first: any = holderOpenerDebuffAfter(
+      u,
+      t,
+      id,
+      ctx.units,
+      run?.logLine?.lineIndex,
+    );
+    if (!first) continue;
+    const gap = (tsOf(first) - t) / 1000;
+    if (s > gap + 0.1)
+      ctx.violate(
+        "unseenEndOpener",
+        name,
+        t,
+        `${u.name}#${id}#${t}`,
+        `${name} on ${u.name}: printed ${s}s, ${nameOf(first.spellId, first.spellName ?? "")} of theirs landed ${gap.toFixed(3)}s in`,
+        line,
+      );
   }
 }
 

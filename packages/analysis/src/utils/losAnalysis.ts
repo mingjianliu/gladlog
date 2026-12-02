@@ -1,7 +1,12 @@
 import { ICombatUnit } from "@gladlog/parser-compat";
 
 import { ArenaObstacle, arenaObstacles } from "../data/arenaGeometry";
-import { LOS_SWEEP_GAP_MS, LOS_SWEEP_SLACK_S } from "./positionSampling";
+import {
+  INTERP_MAX_GAP_MS,
+  LOS_SWEEP_GAP_MS,
+  LOS_SWEEP_SLACK_S,
+  MAX_INTERPOLATION_SPAN_MS,
+} from "./positionSampling";
 
 // ---------------------------------------------------------------------------
 // Position interpolation
@@ -53,9 +58,16 @@ function firstSampleAfter(
  * so an idle unit (drinking, stealthed, out of combat) produces none — the
  * straight line interpolated across such a gap is fabricated, not observed.
  * Pass `maxGapMs` to return null when the query time is further than maxGapMs
- * from the NEAREST recorded snapshot (interpolation error is bounded by
- * movement speed × that distance, so proximity to either bracketing snapshot
- * keeps the estimate honest; also applies past the last snapshot).
+ * from the NEAREST recorded snapshot (also past the last snapshot). A guarded
+ * read between two snapshots further apart than `MAX_INTERPOLATION_SPAN_MS`
+ * takes the nearer snapshot, not the straight line: the line stands for
+ * movement the log never showed, and near the edge of a long span it can be
+ * far from both the unit's real spot and the nearer sample (T280: a rogue's
+ * 7.2 s stealth span put a Sap 33.7 yd from its caster; the sample 1.2 s
+ * later says 19.7). The guard only accepts or refuses — the value at an
+ * instant never depends on it, so a looser guard reads every instant a
+ * stricter one does, at the same point (positioningScan's TRAINED gate leans
+ * on this).
  * Omitted = legacy behavior: interpolate any gap, hold the last position forever.
  */
 export function getUnitPositionAtTime(
@@ -87,12 +99,17 @@ export function getUnitPositionAtTime(
     const curr = actions[i];
     const next = actions[i + 1];
     if (curr.timestamp <= timestampMs && next.timestamp > timestampMs) {
-      if (
-        maxGapMs !== undefined &&
-        Math.min(timestampMs - curr.timestamp, next.timestamp - timestampMs) >
-          maxGapMs
-      ) {
-        return null;
+      if (maxGapMs !== undefined) {
+        const sincePrev = timestampMs - curr.timestamp;
+        const toNext = next.timestamp - timestampMs;
+        if (Math.min(sincePrev, toNext) > maxGapMs) return null;
+        if (next.timestamp - curr.timestamp > MAX_INTERPOLATION_SPAN_MS) {
+          const near = sincePrev <= toNext ? curr : next;
+          return {
+            x: near.advancedActorPositionX,
+            y: near.advancedActorPositionY,
+          };
+        }
       }
       const t =
         (timestampMs - curr.timestamp) / (next.timestamp - curr.timestamp);
@@ -134,6 +151,86 @@ export function positionSampleSpanMs(
       return curr.timestamp === timestampMs
         ? 0
         : next.timestamp - curr.timestamp;
+  }
+  return null;
+}
+
+/**
+ * Where in time the sample lies that a guarded position read at the instant
+ * takes across a span of the log with no position between (over
+ * `MAX_INTERPOLATION_SPAN_MS`): the nearer sample's timestamp minus the
+ * instant — negative for the sample before, positive for the one after; a
+ * spot the unit held then, not one it was seen at at the instant. 0 where the
+ * read is on a sample or a straight line across a shorter span, and outside
+ * the unit's samples (T280). The bracket and the tie are the ones
+ * `getUnitPositionAtTime` reads.
+ */
+export function longSpanSampleOffsetMs(
+  unit: ICombatUnit,
+  timestampMs: number,
+): number {
+  return longSpanNearerSample(unit, timestampMs)?.offsetMs ?? 0;
+}
+
+/**
+ * The speed (yards per second) the log shows the unit moving at into the
+ * nearer sample of `longSpanSampleOffsetMs`'s read, from that sample's other
+ * neighbour when it lies within `INTERP_MAX_GAP_MS` — the unit's own pace
+ * then (a mount, a sprint), not a table of speed buffs. 0 where the read is
+ * not across a long span or the neighbour is further (T280, codex
+ * 85-tk-L3-T280-1e #1: 285aa6d2 r2 1:42, a holder on Divine Steed 2.09 yd in
+ * the 161 ms before its sample).
+ */
+export function longSpanSampleSpeedYdS(
+  unit: ICombatUnit,
+  timestampMs: number,
+): number {
+  const near = longSpanNearerSample(unit, timestampMs);
+  if (!near) return 0;
+  const actions = unit.advancedActions;
+  const a = actions[near.index];
+  // past the rows a millisecond logs twice (285aa6d2 r2 1:42)
+  const step = near.offsetMs <= 0 ? -1 : 1;
+  let j = near.index + step;
+  while (actions[j] && actions[j].timestamp === a.timestamp) j += step;
+  const b = actions[j];
+  if (!b) return 0;
+  const dt = Math.abs(a.timestamp - b.timestamp);
+  if (!(dt > 0) || dt > INTERP_MAX_GAP_MS) return 0;
+  const d = Math.hypot(
+    a.advancedActorPositionX - b.advancedActorPositionX,
+    a.advancedActorPositionY - b.advancedActorPositionY,
+  );
+  return (d * 1000) / dt;
+}
+
+function longSpanNearerSample(
+  unit: ICombatUnit,
+  timestampMs: number,
+): { index: number; offsetMs: number } | null {
+  const actions = unit.advancedActions;
+  if (
+    actions.length === 0 ||
+    !(timestampMs >= actions[0].timestamp) ||
+    timestampMs >= actions[actions.length - 1].timestamp
+  )
+    return null;
+  // the bracket `getUnitPositionAtTime` reads (codex 85-tk-L3-T280-1b #3)
+  const start = isTimeOrdered(actions)
+    ? firstSampleAfter(actions, timestampMs) - 1
+    : 0;
+  for (let i = Math.max(start, 0); i < actions.length - 1; i++) {
+    const curr = actions[i];
+    const next = actions[i + 1];
+    if (curr.timestamp <= timestampMs && next.timestamp > timestampMs) {
+      if (next.timestamp - curr.timestamp <= MAX_INTERPOLATION_SPAN_MS)
+        return null;
+      const sincePrev = timestampMs - curr.timestamp;
+      const toNext = next.timestamp - timestampMs;
+      return sincePrev <= toNext
+        ? { index: i, offsetMs: -sincePrev }
+        : { index: i + 1, offsetMs: toNext };
+    }
   }
   return null;
 }

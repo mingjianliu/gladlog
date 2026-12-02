@@ -1973,6 +1973,56 @@ describe("extractMajorCooldowns", () => {
           ),
         ).toBe(71);
       });
+      // T282 (audit-1215 19-a8512cca r1 D1): a Divine Hymn copy on the priest
+      // removed 2.7 s after a press on an ally is not the pressed buff's end
+      it("only the press's target's removal ends the buff", () => {
+        const onUnit = (unitId: string, tMs: number) => ({
+          id: unitId,
+          auraEvents: [
+            {
+              spellId: "47788",
+              srcUnitId: "priest",
+              destUnitId: unitId,
+              timestamp: tMs,
+              logLine: { event: LogEvent.SPELL_AURA_REMOVED },
+            },
+          ],
+        });
+        const priest = {
+          id: "priest",
+          healOut: [],
+          auraEvents: [],
+          spellCastEvents: [
+            {
+              spellId: "47788",
+              destUnitId: "ally",
+              logLine: {
+                event: LogEvent.SPELL_CAST_SUCCESS,
+                timestamp: T0 + 10_000,
+              },
+            },
+          ],
+        } as unknown as Parameters<typeof guardianSpiritCastCooldownSeconds>[0];
+        const units = [
+          onUnit("priest", T0 + 12_700),
+          onUnit("ally", T0 + 21_000),
+        ] as unknown as Parameters<typeof guardianSpiritCastCooldownSeconds>[1];
+        // the ally's buff ran 11 s: 11 − 1 + 60
+        expect(
+          guardianSpiritCastCooldownSeconds(priest, units, 10, T0, 180, 60),
+        ).toBe(70);
+        // no press row → any unit's removal still counts (2.7 − 1 + 60)
+        expect(
+          guardianSpiritCastCooldownSeconds(
+            { ...priest, spellCastEvents: [] },
+            units,
+            10,
+            T0,
+            180,
+            60,
+          ),
+        ).toBeCloseTo(61.7, 5);
+      });
       it("the saved press keeps the official 180", () => {
         expect(
           gs(

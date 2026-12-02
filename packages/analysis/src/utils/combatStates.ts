@@ -9,8 +9,15 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { dropAuraRebroadcasts, officialDurationS } from "./auraIntervals";
 import { empowerSpans } from "./castCommitSpans";
 import { COPY_CAST_IDS } from "./castPress";
+import { DAMPENING_AURA_ID } from "./dampening";
+import { aliveAfterRow } from "./killingBlow";
 import { roundEndMs } from "./roundEnd";
 import { auraBlocksMechanic, INTERRUPT_MECHANIC } from "./spellMechanics";
+import {
+  DEATH_STRIP_BURST_MS,
+  deathTeardownWindowsMs,
+  teardownOfRemoval,
+} from "./unitDeath";
 
 export interface ISpiritOfRedemptionInterval {
   startSeconds: number;
@@ -45,6 +52,14 @@ export interface IStasisEvent {
    * wrong). `spells` is empty and `storedCount` 0 for these. */
   storedBeforeRound?: true;
   spells: string[];
+  /** For a released Stasis read off its doses: per entry of `spells`, true
+   * when NO cast row came back out for it at the release (user ruling
+   * 2026-11-29, pipeline T352: the line says so, and names the control the
+   * Evoker was under). Absent when the release was not read off doses. */
+  notCast?: boolean[];
+  /** the release instant in log ms (the ready aura's REMOVED), for a reader
+   * that asks what was on the Evoker then */
+  releaseMs?: number;
   // Number of spells actually stored, derived from the Stasis aura's stack
   // (dose) removals. Used as a fallback when individual spell names cannot be
   // resolved, so a real release is never rendered as an empty one.
@@ -284,6 +299,67 @@ export const STASIS_STORABLE_HEAL_IDS = new Set([
   // derived) remains the ground truth; keep it ≥ spells.length as invariant.
 ]);
 
+/** Dispels Stasis stores too (pipeline T317, forward check on the 605 files
+ * + the 1215-set — a cast while storing within 100 ms of a dose, the same
+ * id out again after the release: Naturalize 18 of 25, Cauterizing Flame 11
+ * of 14). Read by the replay matcher (`stasisStoredDoses`); the
+ * [STASIS RELEASE] line's name collector keeps its own list until it reads
+ * the doses too.
+ * @internal exported for data/curatedIdRegistry (corpus rot scan) */
+export const STASIS_STORABLE_DISPEL_IDS = new Set([
+  "360823", // Naturalize
+  "374251", // Cauterizing Flame
+]);
+
+/** Dream Breath is stored under the id it is held with and comes back out
+ * under its release id (605 files + the 1215-set: 135 | 447 doses). */
+const DREAM_BREATH_HELD_ID = "355936";
+export const DREAM_BREATH_REPLAY_ID = "355941";
+
+/** Verdant Embrace: the press (the flight to the ally) and its arrival. */
+const VERDANT_EMBRACE_FLIGHT_ID = "360995";
+const VERDANT_EMBRACE_LANDING_ID = "361195";
+/** The arrival follows the press by the flight: up to 1.2 s seen (cb6f3e66
+ * r3: pressed 0.71 s before a release, landed 0.39 s after it). */
+const VERDANT_EMBRACE_FLIGHT_MS = 1500;
+
+/** The stored spells come back out one slot apart, each at its place in the
+ * storing order whether or not the one before it came out (605 files, 222
+ * removals: the three replays sit at p50 +0.01 / +0.38 / +0.71 s). */
+const STASIS_REPLAY_SLOT_MS = 370;
+const STASIS_REPLAY_SLOT_SLACK_MS = 150;
+
+/** Replay id → the stored id it is an upgrade of. Merithra's Blessing
+ * 1256581 is Reversion 366155 under the talent's proc (tooltip of 1256577:
+ * "Essence abilities have a chance to infuse your next Reversion … upgrading
+ * it to Merithra's Blessing"; aura 1256579). 20bba87d r3: stored Verdant
+ * Embrace, Echo, Reversion — out Verdant Embrace, Echo, Merithra's Blessing
+ * at the third slot, free. The row counts only while the proc aura is on
+ * the Evoker (`REVERSION_UPGRADE_PROC_AURA_ID`). 605 files + the 1215-set,
+ * storing windows whole in the log: a stored Reversion came out as a free
+ * Merithra's Blessing 4 | 4 times, the aura up every time; as Reversion
+ * 5 | 11 times, the aura off every time. Pressed, the same split: a
+ * Merithra's Blessing press has the aura's REMOVED within 100 ms in 872 of
+ * 873 | 2,397 of 2,400, a Reversion press never has the aura up (339 |
+ * 1,082).
+ * @internal exported for data/curatedIdRegistry (corpus rot scan) */
+export const STASIS_REPLAY_UPGRADED_FROM = new Map([["1256581", "366155"]]);
+/** "Reversion has been upgraded to Merithra's Blessing" (tooltip).
+ * @internal exported for data/curatedIdRegistry (corpus rot scan) */
+export const REVERSION_UPGRADE_PROC_AURA_ID = "1256579";
+/** The cast that spends the proc has its REMOVED within this of the row. */
+const REVERSION_UPGRADE_SPEND_AT_CAST_MS = 100;
+
+/** Essence Burst, the proc that makes the next essence spender free
+ * (Devastation, Preservation, Augmentation).
+ * @internal exported for data/curatedIdRegistry (corpus rot scan) */
+export const ESSENCE_BURST_AURA_IDS = new Set(["359618", "369299", "392268"]);
+
+/** A stack of it comes off in the millisecond of the cast it paid for (54 +
+ * 18 of the free Echo presses after a release sit within 5 ms of one; the
+ * next nearest is 50 ms away). */
+const ESSENCE_BURST_SPEND_AT_CAST_MS = 5;
+
 /** Stasis' second aura: up while the stored spells wait. Its removal replays
  * them as the Evoker's own SPELL_CAST_SUCCESS events — casts nobody pressed. */
 const STASIS_READY_AURA_ID = "370562";
@@ -315,6 +391,8 @@ export function stasisReplayWindows(
 /** How close the ready aura's APPLIED sits to the storing aura's REMOVED —
  * the same instant in the log (141470d0: both at 00:56:36.621). */
 const STASIS_READY_AFTER_STORED_MS = 50;
+/** Stasis stores the next 3 spells (tooltip of 370537). */
+const STASIS_STORED_SPELLS = 3;
 
 /** One press the log writes under two ids: Verdant Embrace is 360995 at the
  * press and 361195 when it lands (605-file sample 119: 157 ms apart). Two
@@ -328,13 +406,45 @@ interface StasisReadyLife {
   used: boolean;
 }
 
-/** The lives of the ready aura (370562) on the Evoker, in log order. */
+/** The lives of the ready aura (370562) on the Evoker, in log order.
+ *
+ * How a ready Stasis ends, released Stasis on the 605 files | the 1215-set
+ * (177 | 489; pipeline T352): a release cast 370564 within 0.5 s of the
+ * aura's REMOVED 32 | 91 — never before it, and the Evoker free every time;
+ * no release cast and the aura ran its full 30 s 43 | 142 (it releases by
+ * itself, under control too: 9 | 27); no release cast and the aura ended
+ * early 102 | 256, the Evoker under control in 44 | 97 of them — the shape of
+ * the aura being cancelled (user 2026-11-29: cancelling the ready aura
+ * releases the spells, and can be done while controlled, in a Cyclone too;
+ * the log writes no row for a cancel). The spells come out in all three. */
 function stasisReadyLives(unit: ICombatUnit): StasisReadyLife[] {
   const lives: StasisReadyLife[] = [];
   let open: StasisReadyLife | undefined;
-  for (const e of dropAuraRebroadcasts(unit.auraEvents ?? [])) {
+  const rows = dropAuraRebroadcasts(unit.auraEvents ?? []);
+  const storedAt = rows
+    .filter(
+      (e) =>
+        e.spellId === STASIS_SPELL_ID &&
+        e.logLine.event === LogEvent.SPELL_AURA_REMOVED,
+    )
+    .map((e) => e.logLine.timestamp);
+  for (const e of rows) {
     if (e.spellId !== STASIS_READY_AURA_ID) continue;
     if (e.logLine.event === LogEvent.SPELL_AURA_APPLIED) {
+      // The ready aura listed again while it is up, with no storing window
+      // ending there, is the same life (pipeline T352; ba812ef4 r0: APPLIED
+      // at the third stored spell, APPLIED again 28.5 s later, REMOVED
+      // 1.5 s after that — read as one Stasis never released and a second
+      // one "stored before this round").
+      if (
+        open &&
+        open.removedMs === undefined &&
+        !storedAt.some(
+          (ms) =>
+            Math.abs(ms - e.logLine.timestamp) <= STASIS_READY_AFTER_STORED_MS,
+        )
+      )
+        continue;
       open = {
         appliedMs: e.logLine.timestamp,
         removedMs: undefined,
@@ -365,97 +475,736 @@ function stasisReadyLives(unit: ICombatUnit): StasisReadyLife[] {
  * the replay is its copy. 605 files: Cauterizing Flame stored at 21:30:12.0,
  * released 22.879, its SUCCESS again at 23.292 — read as a second press 11 s
  * into a 60 s cooldown. A ready aura up before the log began (no APPLIED)
- * has no storing window to check: not a replay. Stasis stores *helpful*
- * spells only, and each stored cast replays once (codex review: a Quell
- * pressed while storing, and again for real 0.2 s after the release, is
- * a press): a cast aimed at a unit hostile to the caster is not stored, and
- * the n-th cast of the spell after the release is a replay only while the
- * window stored n or more.
+ * has no storing window to check: not a replay. Each stored cast replays
+ * once (codex review: a Quell pressed while storing, and again for real
+ * 0.2 s after the release, is a press): the n-th cast of the spell after
+ * the release is a replay only while the window stored n or more.
+ * Pipeline T317: "stored" is read off the storing aura's doses
+ * (`stasisStoredDoses`), not off every cast made while it was up — a Hover
+ * or Obsidian Scales pressed while storing, and pressed again after the
+ * release, read as a replay and lost its press — and the replays are
+ * matched to the doses in order (`stasisReplayRowsOf`).
  */
 export function isStasisReplayCast(
   unit: ICombatUnit,
   spellId: string,
   castMs: number,
+  /** the cast row's own log line, when the caller holds the row: two rows
+   * of one spell in one millisecond are told apart by it (eded2603 r1: an
+   * Echo replay and an Echo on the Evoker, both at +1 ms) */
+  lineIndex?: number,
 ): boolean {
-  for (const w of stasisReplayWindowsOf(unit)) {
-    if (castMs < w.fromMs || castMs > w.toMs) continue;
-    const casts = (unit.spellCastEvents ?? []).filter(
-      (c) =>
-        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        c.spellId === spellId,
-    );
-    const stored = casts.filter(
-      (c) =>
-        c.logLine.timestamp >= w.storeFromMs &&
-        c.logLine.timestamp <= w.storeToMs &&
-        !aimedAtHostile(c),
-    ).length;
-    const before = casts.filter(
-      (c) => c.logLine.timestamp >= w.fromMs && c.logLine.timestamp < castMs,
-    ).length;
-    if (before < stored) return true;
-  }
-  return false;
-}
-
-/** COMBATLOG_OBJECT_REACTION_HOSTILE — relative to the recorder, so a cast is
- * aimed at the caster's enemy when its target's bit differs from the caster's */
-const REACTION_HOSTILE = 0x40;
-const NO_TARGET = "0000000000000000";
-function aimedAtHostile(c: {
-  srcUnitFlags: number;
-  destUnitFlags: number;
-  destUnitId: string;
-}): boolean {
-  if (!c.destUnitId || c.destUnitId === NO_TARGET) return false;
+  const lines = stasisReplayRowsOf(unit).get(`${spellId}@${castMs}`);
+  if (!lines) return false;
   return (
-    (c.srcUnitFlags & REACTION_HOSTILE) !== (c.destUnitFlags & REACTION_HOSTILE)
+    lineIndex === undefined ||
+    lines.some((l) => l === undefined) ||
+    lines.includes(lineIndex)
   );
 }
 
-const stasisReplayWindowsCache = new WeakMap<
-  ICombatUnit,
-  Array<{
-    fromMs: number;
-    toMs: number;
-    storeFromMs: number;
-    storeToMs: number;
-  }>
->();
-/** Per ready-aura life: where its replays fall and its storing window. */
-function stasisReplayWindowsOf(unit: ICombatUnit) {
-  const hit = stasisReplayWindowsCache.get(unit);
-  if (hit) return hit;
-  const out: Array<{
-    fromMs: number;
-    toMs: number;
-    storeFromMs: number;
-    storeToMs: number;
-  }> = [];
-  const auras = dropAuraRebroadcasts(unit.auraEvents ?? []);
-  if (auras.some((a) => a.spellId === STASIS_READY_AURA_ID))
-    for (const life of stasisReadyLives(unit)) {
-      if (life.appliedMs === undefined || life.removedMs === undefined)
-        continue;
-      const applied = life.appliedMs;
-      const storeFromMs = auras
-        .filter(
-          (a) =>
-            a.spellId === STASIS_SPELL_ID &&
-            a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-            a.logLine.timestamp <= applied,
-        )
-        .reduce((lo, a) => Math.max(lo, a.logLine.timestamp), -Infinity);
-      if (!Number.isFinite(storeFromMs)) continue;
-      out.push({
-        fromMs: life.removedMs,
-        toMs: life.removedMs + STASIS_REPLAY_WINDOW_S * 1000,
-        storeFromMs,
-        storeToMs: applied + STASIS_READY_AFTER_STORED_MS,
-      });
+/** An empower hold's START beside its own cast row. */
+const EMPOWER_START_AT_CAST_MS = 50;
+/** A stored cast takes its dose of the storing aura in its own millisecond,
+ * or when it lands — a hold at its release (`empowerSpans`), a missile
+ * (Echo, Living Flame 361509, Verdant Embrace's landing 361195) up to this
+ * long after its row; the dose row may be logged just before the cast's
+ * (pipeline T317, 605 files + the 1215-set: every replayed id's cast within
+ * 100 ms of a dose, the missiles within 620). */
+const STASIS_DOSE_AFTER_CAST_MS = 700;
+const STASIS_DOSE_BEFORE_CAST_MS = 20;
+/** …and a cast this close before a dose is its own: a button pressed
+ * earlier in the missile span is not that dose's (f68e62bc r2: Hover 0.68 s
+ * before the dose an Echo took 26 ms before it). */
+const STASIS_DOSE_AT_CAST_MS = 100;
+/** Rows of one press under several ids (the same or the next millisecond). */
+const STASIS_ONE_PRESS_ROWS_MS = 5;
+
+/**
+ * What one Stasis stored, in order: per REMOVED_DOSE of the storing aura —
+ * and its final REMOVED — the spell ids cast at or just before it
+ * (`STASIS_DOSE_AFTER_CAST_MS`; an empower hold is read at its release, a
+ * hold cut short stores nothing). A cast within `STASIS_DOSE_AT_CAST_MS`
+ * of the dose is its own; only with none there is it a missile's, cast
+ * earlier. The log does not say which of two casts beside one dose took it
+ * (a press written under two ids — Living Flame 361509 + 361469 — or
+ * another button pressed in the same moment), so a dose names every
+ * candidate, with the unit it was aimed at; a cast with no dose beside it
+ * was not stored, whatever it was aimed at (Hover, Obsidian Scales, a Quell
+ * pressed while storing replay nothing); beside a heal Stasis is known to
+ * store (`STASIS_STORABLE_HEAL_IDS`, `STASIS_STORABLE_DISPEL_IDS`) nothing
+ * else is a candidate. A missile in
+ * flight when Stasis began is stored by the dose it lands on (96ada059 r0).
+ */
+export type IStasisStored = {
+  spellId: string;
+  destUnitId: string | undefined;
+  /** the cast row's own ms */
+  castMs: number;
+  /** the press behind it (`stasisPressMs`): its own row, or the press of a
+   * landing row */
+  pressMs: number;
+  name: string;
+};
+function stasisStoredDoses(
+  unit: ICombatUnit,
+  auras: ICombatUnit["auraEvents"],
+  storeFromMs: number,
+  storeToMs: number,
+): IStasisStored[][] {
+  const holds = empowerSpans(unit) ?? [];
+  const casts = (unit.spellCastEvents ?? [])
+    .filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.spellId !== STASIS_SPELL_ID &&
+        c.logLine.timestamp >= storeFromMs - STASIS_DOSE_AFTER_CAST_MS &&
+        c.logLine.timestamp <= storeToMs,
+    )
+    .map((c) => {
+      const hold = holds.find(
+        (h) =>
+          h.spellId === c.spellId &&
+          Math.abs(h.startMs - c.logLine.timestamp) <= EMPOWER_START_AT_CAST_MS,
+      );
+      return {
+        spellId: c.spellId ?? "",
+        destUnitId: realUnitId(c.destUnitId),
+        castMs: c.logLine.timestamp,
+        name: getEnglishSpellName(c.spellId ?? "", c.spellName ?? ""),
+        // a hold cut short released nothing
+        refMs: hold
+          ? hold.interrupted || hold.endMs === undefined
+            ? undefined
+            : hold.endMs
+          : c.logLine.timestamp,
+      };
+    })
+    .map((c) => {
+      const pressMs = stasisPressMs(unit, c);
+      return {
+        ...c,
+        pressMs,
+        landed: landedBeforeStoring(unit, { ...c, pressMs }, storeFromMs),
+      };
+    });
+  const doseRows = (rows: ICombatUnit["auraEvents"], event: LogEvent) =>
+    (rows ?? [])
+      .filter(
+        (a) =>
+          a.spellId === STASIS_SPELL_ID &&
+          a.logLine.event === event &&
+          a.logLine.timestamp >= storeFromMs &&
+          a.logLine.timestamp <= storeToMs,
+      )
+      .map((a) => a.logLine.timestamp);
+  // a list, not a set: a REMOVED_DOSE and the final REMOVED in one
+  // millisecond are two doses (codex 80-WSL-BWC-2 #1, 0273385f r0 at
+  // 201.078 s: a set kept one, and the release lost Living Flame)
+  const doseMs = [
+    ...doseRows(auras, LogEvent.SPELL_AURA_REMOVED_DOSE),
+    ...doseRows(auras, LogEvent.SPELL_AURA_REMOVED),
+  ];
+  // Stasis goes ready on its third stored spell. With fewer doses read, a
+  // dose the log wrote as the storing aura's REMOVED + APPLIED in one
+  // millisecond — dropped above as a re-listing — is taken back when a
+  // storable cast sits right at it (a38e62d8 r0: Echo at 97.516 s, the
+  // pair at 97.540 s; the release line lost its middle spell). Most such
+  // pairs are re-listings and stay out: read as doses wholesale they gave
+  // 32 | 86 releases a fourth or fifth "stored" spell.
+  if (doseMs.length < STASIS_STORED_SPELLS) {
+    // (one ms once: two pairs listed in one ms are one relisting — codex
+    // 80-WSL-BWC-3 #3)
+    const relisted = [
+      ...new Set(doseRows(unit.auraEvents, LogEvent.SPELL_AURA_REMOVED)),
+    ]
+      .filter(
+        (ms) =>
+          !doseMs.includes(ms) &&
+          doseRows(unit.auraEvents, LogEvent.SPELL_AURA_APPLIED).includes(ms),
+      )
+      // …a cast of its own: not the one a read dose already stands on
+      .filter((ms) =>
+        casts.some(
+          (c) =>
+            c.refMs !== undefined &&
+            (STASIS_STORABLE_HEAL_IDS.has(c.spellId) ||
+              STASIS_STORABLE_DISPEL_IDS.has(c.spellId)) &&
+            c.refMs >= ms - STASIS_DOSE_AT_CAST_MS &&
+            c.refMs <= ms + STASIS_DOSE_BEFORE_CAST_MS &&
+            // (the read dose's whole window, the one its own cast is
+            // taken from: a missile 700 ms before it is its cast too)
+            !doseMs.some(
+              (d) =>
+                c.refMs! >= d - STASIS_DOSE_AFTER_CAST_MS &&
+                c.refMs! <= d + STASIS_DOSE_BEFORE_CAST_MS,
+            ),
+        ),
+      )
+      .sort((a, b) => a - b);
+    for (const ms of relisted) {
+      if (doseMs.length >= STASIS_STORED_SPELLS) break;
+      doseMs.push(ms);
     }
-  stasisReplayWindowsCache.set(unit, out);
+  }
+  // two doses of one millisecond take distinct presses: each claims one —
+  // the latest of its choice, with that press's other rows (its other ids, a
+  // Verdant Embrace's flight beside its landing) — and the next one's is
+  // another (0273385f r0: Echo 10 ms before the pair, Living Flame 248 ms
+  // before — both doses named Echo; codex 80-WSL-BWC-3 #1 #2: one dose
+  // took both presses, or a landing and its own flight filled both)
+  const takenAt = new Map<number, Set<(typeof casts)[number]>>();
+  const samePress = (a: number, b: number) =>
+    Math.abs(a - b) <= STASIS_ONE_PRESS_ROWS_MS;
+  return doseMs
+    .sort((a, b) => a - b)
+    .map((d) => {
+      const taken = takenAt.get(d) ?? new Set();
+      takenAt.set(d, taken);
+      const beside = casts.filter(
+        (c) =>
+          !taken.has(c) &&
+          c.refMs !== undefined &&
+          c.refMs >= d - STASIS_DOSE_AFTER_CAST_MS &&
+          c.refMs <= d + STASIS_DOSE_BEFORE_CAST_MS,
+      );
+      // a heal Stasis is known to store, when one is there, over anything
+      // else pressed beside it (Hover, Time Dilation, a Twin Flame copy)…
+      const known = beside.filter(
+        (c) =>
+          STASIS_STORABLE_HEAL_IDS.has(c.spellId) ||
+          STASIS_STORABLE_DISPEL_IDS.has(c.spellId),
+      );
+      const pool = known.length ? known : beside;
+      // …and the cast at the dose over one earlier in the missile span
+      const atDose = pool.filter(
+        (c) => (c.refMs ?? 0) >= d - STASIS_DOSE_AT_CAST_MS,
+      );
+      const near = atDose.length ? atDose : pool;
+      // of one spell's rows under several ids, the last is the stored one
+      // (Verdant Embrace's flight 360995 never replays, its landing 361195
+      // does); rows of one moment both stand (Living Flame 361509 + 361469)
+      const named = near.filter(
+        (c) =>
+          !near.some(
+            (o) =>
+              o.name === c.name &&
+              (o.refMs ?? 0) > (c.refMs ?? 0) + STASIS_ONE_PRESS_ROWS_MS,
+          ),
+      );
+      const latest = named.reduce<(typeof named)[number] | undefined>(
+        (m, c) => (m && (m.refMs ?? 0) >= (c.refMs ?? 0) ? m : c),
+        undefined,
+      );
+      const shared = doseMs.filter((x) => x === d).length > 1;
+      const chosen =
+        shared && latest
+          ? named.filter((c) => samePress(c.pressMs, latest.pressMs))
+          : named;
+      if (shared && latest)
+        for (const c of casts)
+          if (samePress(c.pressMs, latest.pressMs)) taken.add(c);
+      return (
+        chosen
+          // a candidate that had landed before the storing is dropped from the
+          // dose it was chosen for, not before the choice: the dose stays
+          // that heal's, and left empty it stored nothing known (codex
+          // 85-tk-L7-T375-3 #2: dropped before, a Hover pressed beside it
+          // became the stored spell and its next press read as a replay)
+          .filter((c) => !c.landed)
+          .map((c) => ({
+            spellId: c.spellId,
+            destUnitId: c.destUnitId,
+            castMs: c.castMs,
+            pressMs: c.pressMs,
+            name: c.name,
+          }))
+      );
+    })
+    .filter((stored) => stored.length > 0);
+}
+
+/**
+ * A stored candidate's press: its own row, or — for a landing row of a press
+ * (`COPY_CAST_IDS`: Verdant Embrace's 361195) — the press of that spell
+ * before it in the missile span (`STASIS_DOSE_AFTER_CAST_MS`), the one aimed
+ * at the landing's own unit first: codex 85-tk-L7-T375-1 #7, 49c8d198 r1
+ * 1:36 (s0/532-1-3180), a Verdant Embrace pressed 1 ms before the aura
+ * landed 553 ms into it and took the dose at +587 ms; codex
+ * 85-tk-L7-T375-2 #3, presses aimed at A at 9.900 s and at B at 10.300 s —
+ * A's landing at 10.553 s is the first press's.
+ */
+function stasisPressMs(
+  unit: ICombatUnit,
+  c: Pick<IStasisStored, "spellId" | "destUnitId" | "castMs" | "name">,
+): number {
+  if (!COPY_CAST_IDS.has(c.spellId)) return c.castMs;
+  const presses = (unit.spellCastEvents ?? []).filter(
+    (x) =>
+      x.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      !!x.spellId &&
+      !COPY_CAST_IDS.has(x.spellId) &&
+      getEnglishSpellName(x.spellId, x.spellName ?? "") === c.name &&
+      x.logLine.timestamp <= c.castMs &&
+      c.castMs - x.logLine.timestamp <= STASIS_DOSE_AFTER_CAST_MS,
+  );
+  const press =
+    presses.filter((x) => realUnitId(x.destUnitId) === c.destUnitId).at(-1) ??
+    presses.at(-1);
+  return press?.logLine.timestamp ?? c.castMs;
+}
+
+/**
+ * A candidate pressed before the storing whose own direct heal landed on the
+ * unit it was aimed at before the storing began had landed already and
+ * stored nothing (codex 85-tk-L7-T375-1 #7: a Living Flame healed 0.2 s
+ * before the storing). Only its direct heal (SPELL_HEAL): a periodic effect
+ * of the same name is another one (codex 85-tk-L7-T375-2 #3, 25090816 line
+ * 16434: Verdant Embrace's periodic 409895); a heal of the same name on
+ * another unit is another effect's (25090816 r1 3:12: a Living Flame aimed
+ * at a teammate landed on them 35 ms into the storing and took its dose,
+ * while the evoker healed herself under the same id in the press's own ms).
+ * Read by every reader of the stored doses — the release line's in-flight
+ * names and the replay matcher (codex 85-tk-L7-T375-2 #4: an Echo healed
+ * before the storing was still replayed by a free Echo after it).
+ */
+function landedBeforeStoring(
+  unit: ICombatUnit,
+  c: Pick<IStasisStored, "destUnitId" | "pressMs" | "name">,
+  storeFromMs: number,
+): boolean {
+  if (c.pressMs >= storeFromMs) return false;
+  return (unit.healOut ?? []).some(
+    (h) =>
+      h.logLine.event === LogEvent.SPELL_HEAL &&
+      h.logLine.timestamp >= c.pressMs &&
+      h.logLine.timestamp < storeFromMs &&
+      (c.destUnitId === undefined ||
+        realUnitId(h.destUnitId) === c.destUnitId) &&
+      getEnglishSpellName(h.spellId ?? "", h.spellName ?? "") === c.name,
+  );
+}
+
+/** A cast row's target when it names a unit (`nil` is all zeroes). */
+const realUnitId = (id: string | undefined): string | undefined =>
+  id && !/^0+$/.test(id) ? id : undefined;
+
+const stasisReplayRowsCache = new WeakMap<
+  ICombatUnit,
+  Map<string, Array<number | undefined>>
+>();
+/**
+ * The unit's cast rows that are Stasis replays, as `<spellId>@<ms>`. Each
+ * stored spell comes back out once, and the rows are matched to the doses
+ * without regard to order — another cast's row can sit between two replays
+ * (37c9c76d r5: a Verdant Embrace pressed 0.25 s before the release landed
+ * at +0.33 s, between the replayed Dream Breath and Echo; which of that
+ * round's two 361195 landings is the stored one the matcher cannot tell,
+ * and takes the first): walking the casts after a ready aura came
+ * off (`STASIS_REPLAY_WINDOW_S`), a cast is the replay of the first dose
+ * not yet replayed that names its spell (`stasisStoredDoses`) — a row that
+ * cost nothing, the ones on the stored cast's own target first. A cast
+ * with an empower bar of its own is the player's (25388a88 r1: Dream Breath
+ * replayed at 47.9 s, then held again from 49.2 s).
+ */
+function stasisReplayRowsOf(
+  unit: ICombatUnit,
+): Map<string, Array<number | undefined>> {
+  const hit = stasisReplayRowsCache.get(unit);
+  if (hit) return hit;
+  const out = new Map<string, Array<number | undefined>>();
+  stasisReplayRowsCache.set(unit, out);
+  for (const walk of stasisDoseWalks(unit))
+    for (const r of walk.replays) {
+      const key = `${r.spellId}@${r.ms}`;
+      out.set(key, [...(out.get(key) ?? []), r.lineIndex]);
+    }
   return out;
+}
+
+/** One Stasis that went ready and was released: what each dose stored
+ * (every candidate cast beside it) and which cast row after the release
+ * replayed it. */
+export interface IStasisDoseWalk {
+  storeFromMs: number;
+  readyMs: number;
+  releasedMs: number;
+  doses: IStasisStored[][];
+  /** per dose: a cast row came back out for it (one of `replays`) */
+  cameOut: boolean[];
+  replays: Array<{
+    dose: number;
+    spellId: string;
+    ms: number;
+    lineIndex: number | undefined;
+  }>;
+}
+const stasisDoseWalksCache = new WeakMap<ICombatUnit, IStasisDoseWalk[]>();
+/** @internal exported for the release line and the scans */
+export function stasisDoseWalks(unit: ICombatUnit): IStasisDoseWalk[] {
+  const hit = stasisDoseWalksCache.get(unit);
+  if (hit) return hit;
+  const walks: IStasisDoseWalk[] = [];
+  stasisDoseWalksCache.set(unit, walks);
+  const auras = dropAuraRebroadcasts(unit.auraEvents ?? []);
+  if (!auras.some((a) => a.spellId === STASIS_READY_AURA_ID)) return walks;
+  const holds = empowerSpans(unit) ?? [];
+  for (const life of stasisReadyLives(unit)) {
+    if (life.appliedMs === undefined || life.removedMs === undefined) continue;
+    const applied = life.appliedMs;
+    const replays: IStasisDoseWalk["replays"] = [];
+    const storeFromMs = auras
+      .filter(
+        (a) =>
+          a.spellId === STASIS_SPELL_ID &&
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          a.logLine.timestamp <= applied,
+      )
+      .reduce((lo, a) => Math.max(lo, a.logLine.timestamp), -Infinity);
+    if (!Number.isFinite(storeFromMs)) continue;
+    // …and that storing aura is the one this ready aura followed: its
+    // REMOVED sits where the ready aura went up (a ready aura stored before
+    // the round has no storing window in the log, and an earlier Stasis'
+    // doses are not its own)
+    if (
+      !auras.some(
+        (a) =>
+          a.spellId === STASIS_SPELL_ID &&
+          a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+          a.logLine.timestamp >= storeFromMs &&
+          Math.abs(a.logLine.timestamp - applied) <=
+            STASIS_READY_AFTER_STORED_MS,
+      )
+    )
+      continue;
+    const doses = stasisStoredDoses(
+      unit,
+      auras,
+      storeFromMs,
+      applied + STASIS_READY_AFTER_STORED_MS,
+    );
+    const replayed = new Set<number>();
+    const after = [...stasisReplayCasts(unit, life.removedMs)].sort(
+      (x, y) =>
+        x.logLine.timestamp - y.logLine.timestamp ||
+        (x.logLine.lineIndex ?? 0) - (y.logLine.lineIndex ?? 0),
+    );
+    // a replay costs nothing: a row that spent mana or essence is the
+    // player's (1e9169e3 r0: Merithra's Blessing out on the Evoker for 0
+    // mana at +0.39 s, pressed on the stored ally for 3,850 at +0.86 s) —
+    // 605 files + the 1215-set, the 1.5 s after a ready aura ends: every
+    // row of the always-paid ids matched to a dose before this rule was
+    // free (Naturalize 18, Reversion 16, Cauterizing Flame 11) but 4 paid
+    // Merithra's Blessings and 6 paid Echoes
+    // …and the landing of a Verdant Embrace the player pressed is that
+    // press's row: the flight (360995, never replayed) is followed by one
+    // landing (361195) on its target, and that one is no replay (37c9c76d
+    // r5: pressed 0.25 s before the release, landed at +0.33 s; the stored
+    // one came out at +0.75 s)
+    // A storing window with fewer than three doses read lost its leading
+    // ones to the log's start, so the doses read are the last slots
+    // (2036ffbf r1: Verdant Embrace and Dream Breath in the last two
+    // slots; out Dream Breath +21 ms — the unseen first — Verdant Embrace
+    // +400 ms, Dream Breath +805 ms).
+    const slotOffset = Math.max(0, STASIS_STORED_SPELLS - doses.length);
+    const slotMsOf = (k: number) =>
+      life.removedMs! + (k + slotOffset) * STASIS_REPLAY_SLOT_MS;
+    const pressedLandings = new Set<object>();
+    const landings = (unit.spellCastEvents ?? [])
+      .filter(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          c.spellId === VERDANT_EMBRACE_LANDING_ID,
+      )
+      .sort(
+        (x, y) =>
+          x.logLine.timestamp - y.logLine.timestamp ||
+          (x.logLine.lineIndex ?? 0) - (y.logLine.lineIndex ?? 0),
+      );
+    for (const flight of unit.spellCastEvents ?? []) {
+      if (
+        flight.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+        flight.spellId !== VERDANT_EMBRACE_FLIGHT_ID ||
+        flight.logLine.timestamp < life.removedMs - VERDANT_EMBRACE_FLIGHT_MS
+      )
+        continue;
+      // the first landing after the flight, wherever it falls — one that
+      // landed before the release leaves the rows after it alone. With two
+      // landings to choose from, the one sitting on a stored Verdant
+      // Embrace's own slot is the replay (a stored spell comes out at its
+      // place in the storing order, `STASIS_REPLAY_SLOT_MS` apart; 2623a86e
+      // r2: flight at +0.66 s, landings at +0.76 s — the third slot — and
+      // +1.15 s, the press's)
+      const candidates = landings.filter(
+        (c) =>
+          !pressedLandings.has(c) &&
+          c.destUnitId === flight.destUnitId &&
+          c.logLine.timestamp >= flight.logLine.timestamp &&
+          c.logLine.timestamp <=
+            flight.logLine.timestamp + VERDANT_EMBRACE_FLIGHT_MS,
+      );
+      // (a lone landing on that slot stays the replay: the rows do not
+      // say which it is, and the slot is the positive evidence — 6f35784a
+      // r5: flight 0.35 s before the release, one landing at +0.02 s)
+      if (candidates.length > 0) {
+        const slots = doses.flatMap((stored, k) =>
+          stored.some((st) => st.spellId === VERDANT_EMBRACE_LANDING_ID)
+            ? [slotMsOf(k)]
+            : [],
+        );
+        const off = (c: (typeof candidates)[number]) =>
+          Math.min(
+            ...slots.map((ms) => Math.abs(c.logLine.timestamp - ms)),
+            Infinity,
+          );
+        // only a landing at or after the release can be a replay (6f35784a
+        // r5: the press landed 15 ms before the release, the stored one
+        // came out 22 ms after it)
+        const onSlot = candidates
+          .filter((c) => c.logLine.timestamp >= life.removedMs!)
+          .sort((x, y) => off(x) - off(y))[0];
+        if (onSlot && off(onSlot) <= STASIS_REPLAY_SLOT_SLACK_MS)
+          candidates.splice(candidates.indexOf(onSlot), 1);
+      }
+      const landing = candidates[0];
+      if (landing) pressedLandings.add(landing);
+    }
+    const own = after.filter((c) => {
+      const id = c.spellId ?? "";
+      if (pressedLandings.has(c)) return false;
+      if ((c.powerCosts ?? []).some((p) => p.cost > 0)) return false;
+      return !holds.some(
+        (h) =>
+          h.spellId === id &&
+          Math.abs(h.startMs - c.logLine.timestamp) <= EMPOWER_START_AT_CAST_MS,
+      );
+    });
+    // …and of the free rows (an Echo under Essence Burst is free too) the
+    // ones on a stored cast's own target take their doses first (2c8867a8
+    // r2), then the rest by spell alone: a replay mostly lands on the unit
+    // its cast was stored on, not always (6f5fcb55 r0: Echo back on
+    // another ally)
+    // A free row that spent an Essence Burst stack in its own millisecond
+    // is most likely the press the proc paid for: the rows without one
+    // take their doses first (fa06e324 r0: an Echo at +0.63 s spent a
+    // stack, the stored Echo came back at +0.76 s). 605 files + the
+    // 1215-set, free Echoes in the 1.5 s after a ready aura ends: 72 of the
+    // 97 presses sit within 5 ms of a spent stack (counted by the aura's
+    // English name; by aura id, localised logs included, 12 replays sat
+    // there before this rule and 6 after — each of the 6 with a dose of its
+    // own, 3c66550b r1).
+    const procSpends = (unit.auraEvents ?? [])
+      .filter(
+        (a) =>
+          a.destUnitId === unit.id &&
+          ESSENCE_BURST_AURA_IDS.has(a.spellId ?? "") &&
+          (a.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+            a.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE),
+      )
+      .map((a) => a.logLine.timestamp);
+    const spentProc = (c: (typeof own)[number]) =>
+      procSpends.some(
+        (ms) =>
+          Math.abs(ms - c.logLine.timestamp) <= ESSENCE_BURST_SPEND_AT_CAST_MS,
+      );
+    // the upgrade's proc aura on the Evoker at the row (a REMOVED in the
+    // row's own moment is the row spending it)
+    const upgradeProcRows = (unit.auraEvents ?? [])
+      .filter(
+        (a) =>
+          a.destUnitId === unit.id &&
+          a.spellId === REVERSION_UPGRADE_PROC_AURA_ID,
+      )
+      .sort(
+        (x, y) =>
+          x.logLine.timestamp - y.logLine.timestamp ||
+          (x.logLine.lineIndex ?? 0) - (y.logLine.lineIndex ?? 0),
+      );
+    const upgradeProcUpAt = (ms: number, lineIndex: number | undefined) => {
+      let up = false;
+      for (const a of upgradeProcRows) {
+        if (a.logLine.timestamp > ms) break;
+        // a row of the cast's own millisecond logged after the cast is
+        // not yet there
+        if (
+          a.logLine.timestamp === ms &&
+          lineIndex !== undefined &&
+          a.logLine.lineIndex !== undefined &&
+          a.logLine.lineIndex > lineIndex
+        )
+          break;
+        if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+          if (a.logLine.timestamp <= ms - REVERSION_UPGRADE_SPEND_AT_CAST_MS)
+            up = false;
+        } else if (
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+          a.logLine.event === LogEvent.SPELL_AURA_REFRESH
+        )
+          up = true;
+      }
+      return up;
+    };
+    const taken = new Set<object>();
+    const procReplays = new Set<object>();
+    // Last, a row under the id a stored spell is upgraded to: a stored
+    // Reversion comes back out as Merithra's Blessing when the talent's
+    // proc is up at the release (`STASIS_REPLAY_UPGRADED_FROM`) — only for
+    // a dose no row of its own id took.
+    for (const [withProc, onTarget, upgraded] of [
+      [false, true, false],
+      [false, false, false],
+      [true, true, false],
+      [true, false, false],
+      [false, true, true],
+      [false, false, true],
+    ])
+      for (const c of own) {
+        if (taken.has(c) || spentProc(c) !== withProc) continue;
+        const rowId = c.spellId ?? "";
+        const id = upgraded ? STASIS_REPLAY_UPGRADED_FROM.get(rowId) : rowId;
+        if (id === undefined) continue;
+        if (
+          upgraded &&
+          !upgradeProcUpAt(c.logLine.timestamp, c.logLine.lineIndex)
+        )
+          continue;
+        const dest = realUnitId(c.destUnitId);
+        const k = doses.findIndex(
+          (stored, n) =>
+            !replayed.has(n) &&
+            // the stored spells come out in storing order: a row that
+            // spent a proc is not the replay of a dose stored BEFORE one
+            // whose replay is already out (485e09e2 r0: stored Dream
+            // Breath, Echo, Naturalize; released under a control, the
+            // Naturalize out at +0.76 s, an Echo spending Essence Burst
+            // at +1.0 s — a press, the stored Echo did not come out)
+            !(
+              withProc &&
+              replays.some((r) => r.dose > n && r.ms <= c.logLine.timestamp)
+            ) &&
+            stored.some(
+              (st) =>
+                st.spellId === id &&
+                (!onTarget || (dest !== undefined && st.destUnitId === dest)),
+            ),
+        );
+        if (k < 0) continue;
+        replayed.add(k);
+        taken.add(c);
+        const replay = {
+          dose: k,
+          spellId: rowId,
+          ms: c.logLine.timestamp,
+          lineIndex: c.logLine.lineIndex,
+        };
+        replays.push(replay);
+        if (withProc) procReplays.add(replay);
+      }
+    // A held Dream Breath (355936) comes back out under its release id
+    // (355941, a copy id the press reading never counts): that row is its
+    // dose's replay too, for a reader that asks about the row itself
+    // (scan5 castInsideNonStunCc: 05b762f1 r5, `Dream Breath (355941) cast
+    // 2.6s into Blind`).
+    // Of two such rows the one nearest the dose's own slot is its replay.
+    doses.forEach((stored, k) => {
+      if (replays.some((r) => r.dose === k)) return;
+      if (!stored.some((st) => st.spellId === DREAM_BREATH_HELD_ID)) return;
+      const slotMs = slotMsOf(k);
+      const row = after
+        .filter(
+          (c) =>
+            c.spellId === DREAM_BREATH_REPLAY_ID &&
+            !replays.some(
+              (r) =>
+                r.spellId === c.spellId &&
+                r.ms === c.logLine.timestamp &&
+                r.lineIndex === c.logLine.lineIndex,
+            ) &&
+            !(c.powerCosts ?? []).some((cost) => cost.cost > 0),
+        )
+        .sort(
+          (x, y) =>
+            Math.abs(x.logLine.timestamp - slotMs) -
+            Math.abs(y.logLine.timestamp - slotMs),
+        )[0];
+      if (row)
+        replays.push({
+          dose: k,
+          spellId: DREAM_BREATH_REPLAY_ID,
+          ms: row.logLine.timestamp,
+          lineIndex: row.logLine.lineIndex,
+        });
+    });
+    // A landing matched in time order to a stored Verdant Embrace whose
+    // slot another free landing sits on gives the dose that one: with the
+    // leading doses unseen, the first landing out is the unseen first
+    // spell's (719b30bd r0: the last dose a Verdant Embrace, landings at
+    // +16 ms and +700 ms — the third slot).
+    // Only there: in a whole window the time order is the storing order.
+    // The landing taken must be on the stored cast's own target.
+    for (const r of slotOffset > 0 ? replays : []) {
+      if (r.spellId !== VERDANT_EMBRACE_LANDING_ID) continue;
+      const slotMs = slotMsOf(r.dose);
+      const targets = new Set(
+        doses[r.dose]!.filter(
+          (st) => st.spellId === VERDANT_EMBRACE_LANDING_ID,
+        ).map((st) => st.destUnitId),
+      );
+      if (Math.abs(r.ms - slotMs) <= STASIS_REPLAY_SLOT_SLACK_MS) continue;
+      const alt = own.find(
+        (c) =>
+          c.spellId === VERDANT_EMBRACE_LANDING_ID &&
+          !taken.has(c) &&
+          targets.has(realUnitId(c.destUnitId)) &&
+          Math.abs(c.logLine.timestamp - slotMs) <= STASIS_REPLAY_SLOT_SLACK_MS,
+      );
+      if (!alt) continue;
+      taken.delete(
+        own.find(
+          (c) =>
+            c.spellId === r.spellId &&
+            c.logLine.timestamp === r.ms &&
+            c.logLine.lineIndex === r.lineIndex,
+        )!,
+      );
+      taken.add(alt);
+      r.ms = alt.logLine.timestamp;
+      r.lineIndex = alt.logLine.lineIndex;
+    }
+    // …and the storing order holds for the rows the later passes placed
+    // too: a proc-spending row behind a later dose's replay is a press
+    // (the Dream Breath row of a later slot is placed after the matcher)
+    // — unless a later dose stored the same spell and keeps the order: then
+    // it is that dose's replay (stored Echo, Dream Breath, Echo; the first
+    // Echo silent under a control, the Dream Breath out at +0.37 s, the
+    // second Echo at +0.74 s spending Essence Burst)
+    for (let i = replays.length - 1; i >= 0; i--) {
+      const r = replays[i]!;
+      if (!procReplays.has(r)) continue;
+      const before = replays.filter((o) => o !== r && o.ms <= r.ms);
+      if (!before.some((o) => o.dose > r.dose)) continue;
+      const floor = Math.max(...before.map((o) => o.dose));
+      const id = STASIS_REPLAY_UPGRADED_FROM.get(r.spellId) ?? r.spellId;
+      const later = doses.findIndex(
+        (stored, n) =>
+          n > floor &&
+          !replays.some((o) => o.dose === n) &&
+          stored.some((st) => st.spellId === r.spellId || st.spellId === id),
+      );
+      if (later >= 0) r.dose = later;
+      else replays.splice(i, 1);
+    }
+    const cameOut = doses.map((_, k) => replays.some((r) => r.dose === k));
+    walks.push({
+      storeFromMs,
+      readyMs: applied,
+      releasedMs: life.removedMs,
+      doses,
+      cameOut,
+      replays,
+    });
+  }
+  return walks;
 }
 
 /** The Evoker's casts right after a ready aura came off — the replays. */
@@ -522,6 +1271,50 @@ export function stasisReleasePressesMs(unit: ICombatUnit): number[] {
   return out.sort((a, b) => a - b);
 }
 
+/** The ready aura came off with the Evoker alive: Stasis was released,
+ * whether or not a row followed — run out at its 30 s (605 files | the
+ * 1215-set: 43 | 142 releases with no release cast sit at 29.9–30.1 s), or
+ * ended early with no release cast, the shape of the ready aura cancelled,
+ * which releases the spells and works under a control (user ruling
+ * 2026-11-29: "活着就算释放"; ended early with nothing out and the Evoker
+ * alive, every archive with a Stasis: 3 of 6 — f820ae35 r3 under Sleep
+ * Walk, 601bb64a r5 under Holy Word: Chastise, 4bd99377 r0 free). A removal
+ * inside the Evoker's death teardown (`teardownOfRemoval`, the lethal hit to
+ * the UNIT_DIED) is the death taking the aura down and releases nothing. */
+function stasisCameOffAlive(unit: ICombatUnit, life: StasisReadyLife): boolean {
+  if (life.appliedMs === undefined || life.removedMs === undefined)
+    return false;
+  const { appliedMs, removedMs } = life;
+  // taken off with the arena's Dampening is the arena letting the Evoker go
+  // — the round over for it, or leaving it — not a cancel (4bd99377 r0: the
+  // ready aura, Dampening, Ancient Flame and Visage all removed at 42.630 s,
+  // 2.4 s before the match end, no row from the Evoker after; 55e6d459 r0:
+  // the ready aura up and off within 1 ms, with Dampening, at the round's
+  // end). No release came off that way in either corpus.
+  if (
+    (unit.auraEvents ?? []).some(
+      (a) =>
+        a.spellId === DAMPENING_AURA_ID &&
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        Math.abs(a.logLine.timestamp - removedMs) <= DEATH_STRIP_BURST_MS,
+    )
+  )
+    return false;
+  // dead before it came off: nothing to release
+  if (
+    (unit.deathRecords ?? []).some(
+      (d) => d.timestamp >= appliedMs && d.timestamp <= removedMs,
+    )
+  )
+    return false;
+  const teardown = teardownOfRemoval(deathTeardownWindowsMs(unit), removedMs);
+  // the teardown reaches back before the lethal hit; a reading of the
+  // Evoker alive after the removal and before that hit says it expired
+  // came off with the Evoker standing (`aliveAfterRow`, the teardown's own
+  // test)
+  return !teardown || aliveAfterRow(unit, removedMs, teardown.fromMs);
+}
+
 /** Where a Stasis whose storing ended at `storedMs` was released. A ready
  * aura that comes off after the round's end was held through it. */
 function stasisReleaseOf(
@@ -542,7 +1335,14 @@ function stasisReleaseOf(
   life.used = true;
   if (life.removedMs === undefined || life.removedMs > endMs)
     return { releaseSeconds: undefined, unreleased: "held" };
-  if (stasisReplayCasts(unit, life.removedMs).length === 0)
+  // Came off with nothing cast after it: a release all the same while the
+  // Evoker was alive — under a control none of the stored spells may leave
+  // a row (37c9c76d r1: 29.992 s, expired under Sleep Walk, the Evoker alive
+  // for another 29 s of the round) — and the Evoker dying with it otherwise.
+  if (
+    stasisReplayCasts(unit, life.removedMs).length === 0 &&
+    !stasisCameOffAlive(unit, life)
+  )
     return { releaseSeconds: undefined, unreleased: "lost" };
   return { releaseSeconds: (life.removedMs - startMs) / 1000 };
 }
@@ -562,6 +1362,7 @@ export function extractStasisEvents(
   let lastBuffered: { name: string; ms: number } | undefined;
   let isBuffering = false;
   let startSeconds = 0;
+  let storeFromMs = 0;
   let bufferedSpells: string[] = [];
   let doseRemovals = 0;
   let lastStasisCastTimestamp = 0;
@@ -581,10 +1382,8 @@ export function extractStasisEvents(
   // ms; sample 119: 23:13:54.090) — one storing window, not two: split, the
   // second half has no dose and no event, and its ready aura reads as a
   // Stasis stored before the round.
-  const mergedEvents = [
-    ...dropAuraRebroadcasts(unit.auraEvents),
-    ...unit.spellCastEvents,
-  ]
+  const auras = dropAuraRebroadcasts(unit.auraEvents);
+  const mergedEvents = [...auras, ...unit.spellCastEvents]
     .filter(
       (e) =>
         e.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
@@ -621,6 +1420,7 @@ export function extractStasisEvents(
       e.logLine.event === LogEvent.SPELL_AURA_APPLIED
     ) {
       isBuffering = true;
+      storeFromMs = e.logLine.timestamp;
       startSeconds = (e.logLine.timestamp - combat.startTime) / 1000;
       bufferedSpells = [];
       doseRemovals = 0;
@@ -642,6 +1442,30 @@ export function extractStasisEvents(
       const hasConsumption = doseRemovals > 0;
 
       if (isManualRelease || hasConsumption) {
+        // a heal in flight when the storing began is stored by the dose it
+        // lands on — the stored-dose reading's own (`stasisStoredDoses`,
+        // the replay matcher's): GH #225 B8 (pipeline T375, 96ada059 r0
+        // 1:34): a Living Flame cast 0.25 s before the aura took the first
+        // dose as it landed, and the release line named only the two
+        // Verdant Embraces pressed inside the window
+        //
+        // (each candidate's press, `stasisPressMs`; one that had landed
+        // before the storing is no candidate, `landedBeforeStoring`)
+        const inFlight = stasisStoredDoses(
+          unit,
+          auras,
+          storeFromMs,
+          e.logLine.timestamp,
+        )
+          .filter(
+            (dose) =>
+              dose.every((c) => c.pressMs < storeFromMs) &&
+              dose.some((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId)),
+          )
+          .map(
+            (dose) =>
+              dose.find((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId))!.name,
+          );
         events.push({
           startSeconds,
           storedSeconds: (e.logLine.timestamp - combat.startTime) / 1000,
@@ -652,8 +1476,11 @@ export function extractStasisEvents(
             combat.startTime,
             endMs,
           ),
-          spells: [...bufferedSpells],
-          storedCount,
+          spells: [...inFlight, ...bufferedSpells].slice(0, 3),
+          storedCount: Math.max(
+            storedCount,
+            Math.min(3, inFlight.length + bufferedSpells.length),
+          ),
         });
       }
       isBuffering = false;
@@ -696,8 +1523,13 @@ export function extractStasisEvents(
         ? 0
         : Math.max(0, (life.appliedMs - combat.startTime) / 1000);
     const held = life.removedMs === undefined || life.removedMs > endMs;
-    // came off with nothing cast after it: the Evoker died holding it
-    if (!held && stasisReplayCasts(unit, life.removedMs!).length === 0)
+    // came off with nothing cast after it: the Evoker died holding it —
+    // unless the Evoker was alive (a release, as above)
+    if (
+      !held &&
+      stasisReplayCasts(unit, life.removedMs!).length === 0 &&
+      !stasisCameOffAlive(unit, life)
+    )
       continue;
     events.push({
       startSeconds: storedSeconds,
@@ -710,6 +1542,56 @@ export function extractStasisEvents(
       spells: [],
       storedCount: 0,
     });
+  }
+
+  // What a released Stasis held is read off its doses (`stasisDoseWalks`,
+  // the replay matcher's own reading), not off the first three listed casts
+  // of the storing window (pipeline T352; 34a9b9c8 r5: doses Echo,
+  // Naturalize, Verdant Embrace, the collector named Chrono Flames for the
+  // Naturalize). A dose names the spell that came back out for it; with no
+  // replay row, the first cast beside it.
+  for (const walk of stasisDoseWalks(unit)) {
+    if (walk.doses.length === 0) continue;
+    const readyS = (walk.readyMs - combat.startTime) / 1000;
+    const event = events.find(
+      (e) =>
+        Math.abs(e.storedSeconds - readyS) * 1000 <=
+        STASIS_READY_AFTER_STORED_MS,
+    );
+    // A storing window with no REMOVED_DOSE in the log began before the log
+    // did: the round's first rows re-list the storing aura with one charge
+    // left, and what the first two doses stored is not there (719b30bd r0:
+    // one Verdant Embrace beside the final REMOVED, three spells out at
+    // +16 / +366 / +700 ms; 605 files: 23 of the 24 such releases put out
+    // three or more rows). Those stay `storedBeforeRound`, unnamed.
+    if (!event || event.storedBeforeRound) continue;
+    // …and a dose with no replay row whose only cast beside it is one
+    // Stasis is not known to store stays unnamed (daac4802 r1: a Hover
+    // beside the third dose, nothing out for it) — `storedCount` still
+    // counts it
+    const named = walk.doses.flatMap((stored, k) => {
+      const replay = walk.replays.find((r) => r.dose === k);
+      const storable = (spellId: string) =>
+        STASIS_STORABLE_HEAL_IDS.has(spellId) ||
+        STASIS_STORABLE_DISPEL_IDS.has(spellId) ||
+        spellId === DREAM_BREATH_REPLAY_ID;
+      // a row matched to a dose only names it when Stasis is known to
+      // store that spell (a Hover beside a dose, then a Hover pressed after
+      // the release, is not a stored Hover)
+      const id =
+        replay && storable(replay.spellId)
+          ? replay.spellId
+          : stored.find((st) => storable(st.spellId))?.spellId;
+      return id === undefined
+        ? []
+        : [{ name: getEnglishSpellName(id, id), out: walk.cameOut[k]! }];
+    });
+    event.spells = named.map((n) => n.name);
+    if (event.releaseSeconds !== undefined) {
+      event.notCast = named.map((n) => !n.out);
+      event.releaseMs = walk.releasedMs;
+    }
+    event.storedCount = Math.max(event.storedCount, walk.doses.length);
   }
 
   return events.sort((a, b) => a.storedSeconds - b.storedSeconds);

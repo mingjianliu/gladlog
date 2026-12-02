@@ -10,6 +10,7 @@ import { CombatUnitSpec } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
+  ENEMY_HEAL_CD_IDS,
   ENEMY_HEAL_CD_ROSTER_ELSEWHERE,
   isEnemyHealCdFor,
 } from "../src/data/enemyHealCds";
@@ -49,6 +50,14 @@ describe("enemy heal-CD roster forward check", () => {
           missing.push(`${spec}: ${s.spellId} ${s.name}`);
     }
     expect(missing).toEqual([]);
+  });
+  it("a roster id rendered by another enemy line is no heal CD (Ancient of Lore: [ENEMY DEF], GH #226 item 34 / T415)", () => {
+    expect(ENEMY_HEAL_CD_ROSTER_ELSEWHERE["473909"]).toBeDefined();
+    for (const id of Object.keys(ENEMY_HEAL_CD_ROSTER_ELSEWHERE))
+      expect(ENEMY_HEAL_CD_IDS.has(id), id).toBe(false);
+    expect(isEnemyHealCdFor("473909", CombatUnitSpec.Druid_Restoration)).toBe(
+      false,
+    );
   });
   it("a gated id is no healer's line for another spec (a Balance druid's Nature's Swiftness)", () => {
     expect(isEnemyHealCdFor("132158", CombatUnitSpec.Druid_Restoration)).toBe(true);

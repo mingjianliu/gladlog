@@ -23,6 +23,14 @@
  *    cast, the only cast id in that window) anywhere in the round. A cast
  *    before the removal with no such dose seen is out of the total (`no
  *    spender seen`).
+ *    Pipeline T192 (ruling R121): in the total too, as `stealth taken by
+ *    the holder's opener` — the product's `stealthOpenerAtRemoval`
+ *    (stealthActionEnd.ts) finds an opener on the log's own rows (the
+ *    stealth's APPLIED and REMOVED, the holder's casts and damage) and the
+ *    line gives no cause.
+ *  - `ownPressEndWithoutCast`: the reverse — a line reading `ended by your
+ *    own X` on such a stealth where that reading of the rows names another
+ *    press or none.
  *  - `earlyEndReadExpired`: printed `(expired)` / `(expired; …)` on a
  *    removal more than the slack (`JITTER_MS`, at most half the length, as
  *    the producer) before the full length ends. Only buffs the producer
@@ -36,6 +44,7 @@
  */
 import {
   BUFF_FADE_EARLY_TOLERANCE_S,
+  CHARGE_CAST_MS,
   ENDS_WITH_ITS_CHARGE_IDS,
   extractOwnerCDBuffExpiry,
   runsWithHaste,
@@ -44,6 +53,10 @@ import { ownEffectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras
 import { AURA_REBROADCAST_GAP_MS } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { unitCooldownEntry } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  STEALTH_KEPT_BY_ALLOWED_PRESS_IDS,
+  stealthOpenerAtRemoval,
+} from "@gladlog/analysis/src/utils/stealthActionEnd";
 import {
   TOUCH_OF_KARMA_ABSORB_ID,
   TOUCH_OF_KARMA_ID,
@@ -63,6 +76,7 @@ import {
 export const CHECKS = [
   "absorbEmptiedReadExpired",
   "chargeSpentReadEarly",
+  "ownPressEndWithoutCast",
   "earlyEndReadExpired",
   "fadeOffset",
 ] as const;
@@ -80,12 +94,15 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   ...BUCKETS.map((b) => `fadeOffset|${b}`),
 ]);
 
+/** in the total: a stealth its holder's opener took, read as an early end
+ * with no cause (pipeline T192) */
+const OPENER_KIND = "stealth taken by the holder's opener";
+
 const FADE_LINE = /^\s*(\d+:\d\d)\s+\[BUFF FADED\]\s+(.+?) \((.+)\)\s*$/;
 /** a removal this far before the full length is no log jitter: the
  * producer's own measured slack (605 at PV547: 15,630 of 19,048 logged
  * `expired` fades sit −0.2…+0.05 s from the full length) */
 const JITTER_MS = BUFF_FADE_EARLY_TOLERANCE_S * 1000;
-const CHARGE_CAST_MS = 100;
 const REMOVED_DOSE = "SPELL_AURA_REMOVED_DOSE";
 
 const bucketOf = (earlyMs: number): (typeof BUCKETS)[number] =>
@@ -239,6 +256,34 @@ export function run(ctx: IRoundCtx): void {
         );
     }
 
+    // the reverse of the one-charge reading: `ended by your own X` on a
+    // DB2 charge aura needs X cast by the holder at the removal
+    const own = /^ended by your own (.+?)(;|$)/.exec(claim);
+    // the product's own selection of the opener, on those rows
+    const opener = stealthOpenerAtRemoval(
+      holder,
+      auraId,
+      id,
+      castMs,
+      removedMs,
+      new Set(friends.map((f) => f.id as string)),
+    );
+    const openerName = opener
+      ? nameOf(opener.spellId, opener.spellName ?? "")
+      : undefined;
+    if (own && STEALTH_KEPT_BY_ALLOWED_PRESS_IDS.has(auraId)) {
+      ctx.bump("ownPressEndWithoutCast");
+      if (openerName !== own[1])
+        ctx.violate(
+          "ownPressEndWithoutCast",
+          name,
+          removedMs,
+          key,
+          `${name} reads ended by ${own[1]}; the log's opener at the removal is ${openerName ?? "none"}`,
+          line.trim(),
+        );
+    }
+
     // a charge buff spent by its spender
     if (claim.startsWith("ended after")) {
       ctx.bump("chargeSpentReadEarly");
@@ -273,6 +318,17 @@ export function run(ctx: IRoundCtx): void {
           removedMs,
           key,
           `${name} removed ${removedMs - Math.max(...casts.filter((c) => String(c.spellId) === spent && tsOf(c) <= removedMs).map(tsOf))} ms after ${nameOf(spent, spent)}, which spends its doses`,
+          line.trim(),
+        );
+      else if (openerName && holder.id === owner.id)
+        // pipeline T192 (ruling R121): the stealth came off at its holder's
+        // opener, and the line gives no cause
+        ctx.violate(
+          "chargeSpentReadEarly",
+          OPENER_KIND,
+          removedMs,
+          key,
+          `${name} (aura ${auraId}) removed after ${openerName}`,
           line.trim(),
         );
       else if (finals.length > 0)

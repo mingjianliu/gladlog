@@ -21,6 +21,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { makeUnit } from "../../analysis/test/ported/testHelpers";
 import { run as runCastThroughStun } from "../scripts/scan5/castThroughStun";
 import { run as runDamageBasis } from "../scripts/scan5/damageBasis";
+import { DB2_BUILD } from "../scripts/scan5/db2Cache";
 import { run as runFact8 } from "../scripts/scan5/fact8";
 import { run as runFact9 } from "../scripts/scan5/fact9";
 import { run as runFact9b } from "../scripts/scan5/fact9b";
@@ -45,6 +46,7 @@ import {
   OUT_OF_TOTAL as T05_OUT_OF_TOTAL,
   run as runT05,
 } from "../scripts/scan5/t05";
+import { run as runT283 } from "../scripts/scan5/t283";
 
 // fact7 r1: six corpus checks that kept firing after their 15-round fixes hit 0.
 // Each `reads` case is a shape the raw log proved right while the check flagged
@@ -214,7 +216,10 @@ describe("duringExternalShare", () => {
     const line = [during("Life Cocoon", "5.0", 50)];
     for (const shieldId of ["375902", "17"])
       expect(
-        of(scan(runDamageBasis, players(shieldId), line), "duringExternalShare"),
+        of(
+          scan(runDamageBasis, players(shieldId), line),
+          "duringExternalShare",
+        ),
       ).toEqual([]);
     // control: a line that left the eaten hit out of the share is wrong
     expect(
@@ -604,6 +609,74 @@ describe("allyOverlapDeferral", () => {
     expect(
       of(scan(runDamageBasis, rows, lines("1.29")), "allyOverlapDeferral"),
     ).toHaveLength(1);
+  });
+
+  it("flags a printed target another enemy was sent more than (T283 review 1b #1, 127a193d r1)", () => {
+    const rows = [
+      ...players([landed(15_500, "Ally", 450_000)], [], 15_471),
+      unit("Other", "3", 2, {
+        damageIn: [landed(16_000, "Ally", 420_000)],
+        absorbsIn: [absorbed(17_000, "Ally", 160_000, "357170")],
+      }),
+    ];
+    expect(
+      of(scan(runDamageBasis, rows, lines("0.45")), "allyOverlapDeferral"),
+    ).toHaveLength(1);
+    // the line that names the enemy sent the most clears
+    const right = [
+      "Burst #1 — 0:10–0:30",
+      "  Ally CDs overlapping: Ally Avatar 10.0s (their top target in it: Other 0.58M)",
+    ];
+    expect(
+      of(scan(runDamageBasis, rows, right), "allyOverlapDeferral"),
+    ).toEqual([]);
+  });
+
+  it("T283 review 1c: a cooldown named with parentheses is read; the leader's figure under another name is flagged; an ally's Void Leech counts", () => {
+    const rows = [
+      ...players([landed(15_500, "Ally", 450_000)], [], 15_471),
+      unit("Other", "3", 2, {
+        damageIn: [landed(16_000, "Ally", 300_000)],
+      }),
+    ];
+    const item = (spell: string, name: string, printed: string) => [
+      "Burst #1 — 0:10–0:30",
+      `  Ally CDs overlapping: Ally ${spell} 10.0s (their top target in it: ${name} ${printed}M)`,
+    ];
+    // #1: `Avatar (no press)` is an item: its wrong target is seen
+    expect(
+      of(
+        scan(runDamageBasis, rows, item("Avatar (no press)", "Other", "0.30")),
+        "allyOverlapDeferral",
+      ),
+    ).toHaveLength(1);
+    // #2: the leader's 0.45M printed under the other enemy's name
+    expect(
+      of(
+        scan(runDamageBasis, rows, item("Avatar", "Other", "0.45")),
+        "allyOverlapDeferral",
+      ),
+    ).toHaveLength(1);
+    // #3: Void Leech the ally put on the enemy is damage it sent
+    const leech = [
+      ...players(
+        [
+          landed(15_500, "Ally", 449_000),
+          { ...landed(15_600, "Ally", 4_000), spellId: "451963" },
+        ],
+        [],
+        15_471,
+      ),
+      unit("Other", "3", 2, {
+        damageIn: [landed(16_000, "Ally", 451_000)],
+      }),
+    ];
+    expect(
+      of(
+        scan(runDamageBasis, leech, item("Avatar", "Target", "0.45")),
+        "allyOverlapDeferral",
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -1117,15 +1190,93 @@ describe("killFocusOverSpan", () => {
     ).toEqual([]);
   });
 
-  it("a deferral shield's row is no damage yet (5c48e842 1:09, Stretch Time)", () => {
+  it("a deferral shield's row is sent damage, with its sign (user ruling 2026-11-26, T283; before it 5c48e842 1:09, Stretch Time, left it out)", () => {
     const held = rowOf(LogEvent.SPELL_ABSORBED, 114_600, {
       destUnitId: "Target",
       effectiveAmount: 400,
       spellId: "410355",
     });
+    // 490 of 520 sent, the held 400 in
+    expect(
+      of(
+        scan(runKillAttemptFacts, team([...rows, held]), [line(94)]),
+        "killFocusOverSpan",
+      ),
+    ).toEqual([]);
+    // the old reading, without the held part, is now the wrong figure
     expect(
       of(
         scan(runKillAttemptFacts, team([...rows, held]), [line(75)]),
+        "killFocusOverSpan",
+      ).length,
+    ).toBe(1);
+  });
+
+  it("reads the producer's share held to 0–100: a deferral correction inside the span and its row before it (codex 85-tk-L1-T283-b263g)", () => {
+    const deferral = (ms: number, amount: number) =>
+      rowOf(LogEvent.SPELL_ABSORBED, ms, {
+        destUnitId: "Target",
+        effectiveAmount: amount,
+        spellId: "410355",
+      });
+    // +400 held before the bracket, its −400 correction inside it, then 300
+    // on Target and 200 elsewhere: −100 of +100 sent — `team focus 0%`
+    const signed = [
+      deferral(112_500, 400),
+      deferral(114_100, -400),
+      hit(114_200, "Target", 300),
+      hit(114_300, "Other", 200),
+    ];
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(signed), [line(0)]),
+        "killFocusOverSpan",
+      ),
+    ).toEqual([]);
+  });
+
+  it("flags a printed figure outside 0–100 whatever the tolerance (codex 85-tk-L1-T283-b263h)", () => {
+    // 150 on Target; an off-target −50 correction whose +50 row is before
+    // the bracket: every span reads 100 %
+    const signed = [
+      rowOf(LogEvent.SPELL_ABSORBED, 112_500, {
+        destUnitId: "Other",
+        effectiveAmount: 50,
+        spellId: "410355",
+      }),
+      rowOf(LogEvent.SPELL_ABSORBED, 114_100, {
+        destUnitId: "Other",
+        effectiveAmount: -50,
+        spellId: "410355",
+      }),
+      hit(114_200, "Target", 150),
+    ];
+    for (const printed of [101, 103])
+      expect(
+        of(
+          scan(runKillAttemptFacts, team(signed), [line(printed)]),
+          "killFocusOverSpan",
+        ),
+      ).toHaveLength(1);
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(signed), [line(100)]),
+        "killFocusOverSpan",
+      ),
+    ).toEqual([]);
+  });
+
+  it("flags a negative printed figure, which the line pattern used to skip (codex 85-tk-L1-T283-b263i)", () => {
+    const offTarget = [hit(113_500, "Other", 150)];
+    // counted (`outOfRange`), not the out-of-total `open` kind
+    expect(
+      scan(runKillAttemptFacts, team(offTarget), [line(-1)])
+        .filter((v) => v.check === "killFocusOverSpan")
+        .map((v) => v.kind),
+    ).toEqual(["outOfRange"]);
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(offTarget), [line(0)]),
         "killFocusOverSpan",
       ),
     ).toEqual([]);
@@ -1152,6 +1303,7 @@ describe("killOwnAreaSaveUncredited", () => {
       auraEvents: [
         {
           ...aura(APPLIED_ROW, 27_590, "97463", "Rallying Cry"),
+          srcUnitId: "Target",
           destUnitId: "Target",
         },
         ...auraEvents,
@@ -1181,6 +1333,29 @@ describe("killOwnAreaSaveUncredited", () => {
         "killOwnAreaSaveUncredited",
       ),
     ).toHaveLength(1);
+  });
+
+  it("a save whose span on the target starts past the bracket's last second is not its (3016f007: Spirit Link Totem 0:51.935, link 0:52.048)", () => {
+    const late = [
+      unit("Owner", "1", 1, { info: {} }),
+      unit("Target", "2", 2, {
+        info: {},
+        spellCastEvents: [cast(39_935, "Target", "97462", "Rallying Cry")],
+        auraEvents: [
+          {
+            ...aura(APPLIED_ROW, 40_048, "97463", "Rallying Cry"),
+            srcUnitId: "Target",
+            destUnitId: "Target",
+          },
+        ],
+      }),
+    ];
+    expect(
+      of(
+        scan(runKillAttemptFacts, late, [line("not enough damage")]),
+        "killOwnAreaSaveUncredited",
+      ),
+    ).toEqual([]);
   });
 
   it("flags the save read as pressure (D10)", () => {
@@ -1288,6 +1463,42 @@ describe("killOwnAreaSaveUncredited", () => {
         "killOwnAreaSaveUncredited",
       ),
     ).toEqual([]);
+  });
+
+  // pipeline T325, user ruling 2026-11-28 (option 2): a stealth-kind
+  // immunity the target's own action ended hides nothing below it — the
+  // causes after it are what outranks the own save
+  it("a stealth clause the target's own action ended: the causes after it decide", () => {
+    const vanish = "Vanish (0:12) ended by the target's own action 1.3 s in";
+    const rows = [
+      onTarget(APPLIED_ROW, 12_000, "11327", "Vanish"),
+      suppression,
+    ];
+    // alone it outranks nothing: the own save was read as no cause
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(rows), [line(vanish)]),
+        "killOwnAreaSaveUncredited",
+      ),
+    ).toHaveLength(1);
+    // a wall after it the rows hold outranks the own save
+    expect(
+      of(
+        scan(runKillAttemptFacts, team(rows), [
+          line(`${vanish}; popped Pain Suppression`),
+        ]),
+        "killOwnAreaSaveUncredited",
+      ),
+    ).toEqual([]);
+    // …and one the rows do not hold does not
+    expect(
+      of(
+        scan(runKillAttemptFacts, team([rows[0]!]), [
+          line(`${vanish}; popped Pain Suppression`),
+        ]),
+        "killOwnAreaSaveUncredited",
+      ),
+    ).toHaveLength(1);
   });
 });
 
@@ -1784,19 +1995,28 @@ describe("intoDefenseLanded: the wall's span is its own rows", () => {
 describe("offensiveTagWrong", () => {
   const line =
     "0:27  [ENEMY DEF]   2(RPaladin) (Retribution Paladin): Divine Protection (20%, 8.0s) [friendly offensive CD active] (at 71% HP)";
-  const up = (spellId: string) =>
+  // a row in a unit's aura list is a row ON that unit — the interval builder
+  // the offensive reader takes its runs from reads only those (pipeline T341)
+  const up = (destUnitId: string) => (spellId: string) =>
     rowOf(LogEvent.SPELL_AURA_APPLIED, 12_000, {
       spellId,
       spellName: "x",
       srcUnitId: "Ally",
+      destUnitId,
     });
   const seen = (allyAuras: string[], enemyAuras: string[]) =>
     of(
       scan(
         runFriendlyOffensiveTag,
         [
-          unit("Ally", "1", 1, { info: {}, auraEvents: allyAuras.map(up) }),
-          unit("Enemy", "2", 2, { info: {}, auraEvents: enemyAuras.map(up) }),
+          unit("Ally", "1", 1, {
+            info: {},
+            auraEvents: allyAuras.map(up("Ally")),
+          }),
+          unit("Enemy", "2", 2, {
+            info: {},
+            auraEvents: enemyAuras.map(up("Enemy")),
+          }),
         ],
         [line],
       ),
@@ -1827,7 +2047,7 @@ describe("offensiveTagWrong", () => {
             unit("Ally", "1", 1, {
               info: {},
               spec: "102",
-              auraEvents: [up("81700")],
+              auraEvents: [up("Ally")("81700")],
               spellCastEvents: [
                 rowOf(LogEvent.SPELL_CAST_SUCCESS, pressMs, {
                   spellId: "205636",
@@ -1858,8 +2078,14 @@ describe("offensiveTagWrong", () => {
       scan(
         runFriendlyOffensiveTag,
         [
-          unit("Ally", "1", 1, { info: {}, auraEvents: allyAuras.map(up) }),
-          unit("Enemy", "2", 2, { info: {}, auraEvents: enemyAuras.map(up) }),
+          unit("Ally", "1", 1, {
+            info: {},
+            auraEvents: allyAuras.map(up("Ally")),
+          }),
+          unit("Enemy", "2", 2, {
+            info: {},
+            auraEvents: enemyAuras.map(up("Enemy")),
+          }),
         ],
         lines,
       ),
@@ -1871,7 +2097,8 @@ describe("offensiveTagWrong", () => {
   });
   // the product's window, not a copy of it (codex 85-tk-D-T30-1 / -1b): a
   // Metamorphosis form with no press runs Demonic's 5 s; one pressed into it
-  // at 20 s is the press's occurrence, 20 s to 44 s
+  // at 20 s is the press's occurrence, 20 s to 40 s (T337: the press's
+  // own 20 s)
   const meta = (at: string, pressMs?: number) =>
     of(
       scan(
@@ -1880,7 +2107,7 @@ describe("offensiveTagWrong", () => {
           unit("Ally", "1", 1, {
             info: {},
             auraEvents: [
-              { ...up("162264"), destUnitId: "Ally", auraType: "BUFF" },
+              { ...up("Ally")("162264"), auraType: "BUFF" },
             ],
             spellCastEvents:
               pressMs === undefined
@@ -1900,8 +2127,8 @@ describe("offensiveTagWrong", () => {
       "offensiveTagWrong",
     );
   it("a Metamorphosis form is up while the product's occurrence is (codex 85-tk-D-T30-1 / -1b)", () => {
-    expect(meta("0:40", 20_000)).toHaveLength(1);
-    expect(meta("0:45", 20_000)).toEqual([]);
+    expect(meta("0:36", 20_000)).toHaveLength(1);
+    expect(meta("0:41", 20_000)).toEqual([]);
   });
   // user ruling 2026-11-09 (pipeline T30): the tag reads spent cooldowns
   // only, and a Demonic form (no press) spends none — inside its 5 s too
@@ -1950,11 +2177,16 @@ describe("rotDotCount", () => {
     rowOf(LogEvent.SPELL_PERIODIC_DAMAGE, ms, { spellId, srcUnitId: src });
   const line = (n: number) =>
     `0:40  [ROT PRESSURE]   1(FMage) (Fire Mage) at 22% HP with ${n} active DoTs`;
-  const seen = (more: any, n: number, rawLines: string[] = []) =>
+  const seen = (
+    more: any,
+    n: number,
+    rawLines: string[] = [],
+    others: ReturnType<typeof unit>[] = [],
+  ) =>
     of(
       scan(
         runSingles14b,
-        [unit("Mage", "1", 1, more)],
+        [unit("Mage", "1", 1, more), ...others],
         [line(n)],
         "",
         rawLines,
@@ -2051,6 +2283,49 @@ describe("rotDotCount", () => {
         1,
       ),
     ).toEqual([]);
+  });
+
+  // pipeline T193 rework: an APPLIED of a DoT still ticking past its length
+  // is the run re-stated (`builderNewApplication`), as the product reads it
+  const held = (rows: any[]) => rows.map((r) => ({ ...r, destUnitId: "Mage" }));
+  const rogue = unit("Rogue", "2", 2);
+  const ticksOf = (spellId: string, from: number, to: number, step: number) => {
+    const out = [];
+    for (let ms = from; ms <= to; ms += step)
+      out.push(tick(ms, spellId, "Rogue"));
+    return out;
+  };
+  it("a re-statement after the second is not where the run ended (T193, 497b28e8 r1 2:50 Garrote)", () => {
+    // Garrote 18 s from 10 s, ticking on with no REFRESH; re-stated at 40.9 s
+    // past its cap, after the 0:40 second; REMOVED at 45 s
+    const rows = {
+      auraEvents: held([
+        debuff(LogEvent.SPELL_AURA_APPLIED, 10_000, "703", "Rogue"),
+        debuff(LogEvent.SPELL_AURA_APPLIED, 40_900, "703", "Rogue"),
+        debuff(LogEvent.SPELL_AURA_REMOVED, 45_000, "703", "Rogue"),
+      ]),
+      damageIn: [
+        ...ticksOf("703", 11_000, 39_000, 2_000),
+        tick(41_500, "703", "Rogue"),
+      ],
+    };
+    // the caster is on the roster, as in the log (codex 85-tk-L3-T193-2 #4:
+    // without it the builder splits the run)
+    expect(seen(rows, 1, [], [rogue])).toEqual([]);
+    expect(seen(rows, 0, [], [rogue])).toHaveLength(1);
+  });
+  it("a re-statement does not restart the run's length (T193, cb6f3e66 r5 2:26 Agony)", () => {
+    // Agony 18 s from 10 s, re-stated at 30 s while ticking past its cap, its
+    // last tick 34.6 s: gone at 0:40, as the product prints
+    const rows = {
+      auraEvents: held([
+        debuff(LogEvent.SPELL_AURA_APPLIED, 10_000, "980", "Rogue"),
+        debuff(LogEvent.SPELL_AURA_APPLIED, 30_000, "980", "Rogue"),
+      ]),
+      damageIn: ticksOf("980", 11_000, 34_600, 1_200),
+    };
+    expect(seen(rows, 0, [], [rogue])).toEqual([]);
+    expect(seen(rows, 1, [], [rogue])).toHaveLength(1);
   });
 
   it("flags a DoT ended a millisecond before the second and still counted", () => {
@@ -2247,6 +2522,71 @@ describe("listGapPress", () => {
   });
 });
 
+describe("listGapPress — Void Metamorphosis is a press the log has only as its form (T291)", () => {
+  const roster = () => [
+    unit("Owner", "1", 1, {
+      info: { teamId: "0" },
+      spec: CombatUnitSpec.DemonHunter_Devourer,
+      auraEvents: [
+        rowOf(LogEvent.SPELL_AURA_APPLIED, 10_500, {
+          spellId: "1217607",
+          spellName: "Void Metamorphosis",
+          srcUnitId: "Owner",
+          destUnitId: "Owner",
+        }),
+      ],
+    }),
+  ];
+  const gaps = (lines: string[]) =>
+    of(scan(runListGap, roster(), lines), "listGapPress");
+  it("a [CD] line names it", () => {
+    expect(
+      gaps([
+        "  0:10  [YOU] [CD]   Void Metamorphosis (pressed; the log has only its aura)",
+      ]),
+    ).toEqual([]);
+  });
+  it("a [PROC] line no longer does", () => {
+    expect(gaps(["  0:10  [YOU] [PROC]   Void Metamorphosis"])).toHaveLength(1);
+  });
+  it("nor the old `(no press)` wording (codex T291-1 #3)", () => {
+    expect(
+      gaps(["  0:10  [YOU] [CD]   Void Metamorphosis (no press)"]),
+    ).toHaveLength(1);
+  });
+  it("a 3v3 form entered after the deciding death is still checked (codex T291-2)", () => {
+    // ctx.roundEndAt (the deciding death) at 20 s; the timeline renders to
+    // the log's end, and so must the check
+    const run = (lines: string[]) =>
+      of(scan(runListGap, roster(), lines, "", [], at(5_000)), "listGapPress");
+    expect(run([])).toHaveLength(1);
+    expect(
+      run([
+        "  0:10  [YOU] [CD]   Void Metamorphosis (pressed; the log has only its aura)",
+      ]),
+    ).toEqual([]);
+  });
+  it("an APPLIED restating the running form is no entry to name (codex T291-1 #2)", () => {
+    const r = roster();
+    (r[0] as any).auraEvents.push(
+      rowOf(LogEvent.SPELL_AURA_APPLIED, 30_200, {
+        spellId: "1217607",
+        spellName: "Void Metamorphosis",
+        srcUnitId: "Owner",
+        destUnitId: "Owner",
+      }),
+    );
+    expect(
+      of(
+        scan(runListGap, r, [
+          "  0:10  [YOU] [CD]   Void Metamorphosis (pressed; the log has only its aura)",
+        ]),
+        "listGapPress",
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe("listGapPress — a press that spent nothing (GH #179 batch 3b)", () => {
   // Cauterizing Flame: 60 s, its cooldown only when it removed something
   const flame = (dispelled: boolean) => [
@@ -2351,12 +2691,13 @@ describe("listGapPress — a form re-shift and a control press (T205)", () => {
 
 describe("silenceFiledAsKick", () => {
   // the check reads SpellEffect from the datagen cache, which CI has not got:
-  // a two-row table of its own. Silence has aura 27 and no effect 68.
+  // a two-row table of its own, at the build the scan pins. Silence has aura
+  // 27 and no effect 68.
   beforeAll(() => {
     const dir = mkdtempSync(join(tmpdir(), "silence-kick-"));
     mkdirSync(dir, { recursive: true });
     writeFileSync(
-      join(dir, "SpellEffect-12.1.5.1.csv"),
+      join(dir, `SpellEffect-${DB2_BUILD}.csv`),
       "SpellID,Effect,EffectAura\n15487,6,27\n47528,68,0\n",
     );
     process.env.DATAGEN_CACHE = dir;
@@ -3216,9 +3557,11 @@ describe("T28 — a Solo Shuffle round's end ends the effects it ended, a 3v3's 
         info: {},
         startInfo: { bracket },
         deathRecords: [{ timestamp: at(14_644) }],
+        damageIn: [],
       });
       const warr = unit("Warr", "4", 2, {
         info: {},
+        damageIn: [],
         spellCastEvents: [pressRow],
         auraEvents: [
           rowOf(LogEvent.SPELL_AURA_APPLIED, 14_589, {
@@ -3462,5 +3805,125 @@ describe("unusedPressedBeforeRoundEnd — a press up before the round's end (T05
         "unusedPressedBeforeRoundEnd",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("t283 deferredTickSent / deferralRowsSent (user ruling 2026-11-26)", () => {
+  const run = (ctx: any) => runT283({ ...ctx, firstOwnerOfRound: true });
+  const held = (ms: number, amount: number, spellId = "115069") =>
+    rowOf(LogEvent.SPELL_ABSORBED, ms, {
+      destUnitId: "Monk",
+      spellId,
+      effectiveAmount: amount,
+    });
+  const tick = (ms: number, dest: string) =>
+    rowOf(LogEvent.SPELL_PERIODIC_DAMAGE, ms, {
+      destUnitId: dest,
+      spellId: "124255",
+      effectiveAmount: -500,
+    });
+  it("the holder's own tick is no attacker's row; the held rows are inventoried with their sign", () => {
+    const players = [
+      unit("Owner", "1", 1, {
+        info: {},
+        damageOut: [held(1_000, 4_000), held(2_000, -1_000, "386124")],
+      }),
+      unit("Monk", "2", 2, {
+        info: {},
+        damageOut: [tick(1_500, "Monk")],
+      }),
+    ];
+    const seen = scan(run, players, []);
+    expect(of(seen, "deferredTickSent")).toEqual([]);
+    expect(of(seen, "deferralRowsSent").sort()).toEqual([
+      "1 rows, -1000 signed, 1 negative",
+      "1 rows, 4000 signed, 0 negative",
+    ]);
+  });
+  it("flags a deferred tick in an attacker's rows", () => {
+    const players = [
+      unit("Owner", "1", 1, {
+        info: {},
+        damageOut: [tick(1_500, "Monk")],
+      }),
+      unit("Monk", "2", 2, { info: {} }),
+    ];
+    expect(of(scan(run, players, []), "deferredTickSent")).toHaveLength(1);
+  });
+  it("flags a deferred tick a shield ate in an attacker's rows (T283 review 1b #5: the tick is the absorb row's attackSpellId)", () => {
+    const eaten = {
+      ...rowOf(LogEvent.SPELL_ABSORBED, 1_500, {
+        destUnitId: "Monk",
+        spellId: "17",
+        effectiveAmount: 500,
+      }),
+      attackSpellId: "124255",
+    };
+    const players = [
+      unit("Owner", "1", 1, { info: {}, damageOut: [eaten] }),
+      unit("Monk", "2", 2, { info: {} }),
+    ];
+    expect(of(scan(run, players, []), "deferredTickSent")).toHaveLength(1);
+  });
+});
+
+describe("auraActivationNoLine: a press's own effect under another id (T255 / R108, BW-6)", () => {
+  // Kingsbane 385627 pressed at 0:40, its own buff on the rogue for 14 s, the
+  // stacking buff 394095 up at 0:46 -- outside the check's 3 s press window
+  const self = (event: string, ms: number, spellId: string) =>
+    rowOf(event, ms, {
+      spellId,
+      spellName: "Kingsbane",
+      srcUnitId: "Rogue",
+      srcUnitName: "Rogue",
+      destUnitId: "Rogue",
+      destUnitName: "Rogue",
+      auraType: "BUFF",
+    });
+  const rogue = (ownTo: number, more: any[] = []) =>
+    unit("Rogue", "2", 0, {
+      spec: CombatUnitSpec.Rogue_Assassination,
+      spellCastEvents: [cast(40_200, "Rogue", "385627", "Kingsbane", "X")],
+      auraEvents: [
+        self(LogEvent.SPELL_AURA_APPLIED, 40_200, "385627"),
+        self(LogEvent.SPELL_AURA_REMOVED, ownTo, "385627"),
+        self(LogEvent.SPELL_AURA_APPLIED, 46_000, "394095"),
+        ...(more.length > 0
+          ? more
+          : [self(LogEvent.SPELL_AURA_REMOVED, 60_000, "394095")]),
+      ].sort((a, b) => a.timestamp - b.timestamp),
+    });
+  const viol = (ownTo: number) =>
+    of(
+      scan(runFact8, [unit("Me", "1", 0), rogue(ownTo)], ["0:40  [STATE] x"]),
+      "auraActivationNoLine",
+    );
+  it("inside the press's own run it is the press's: no activation", () => {
+    expect(viol(54_200)).toEqual([]);
+  });
+  it("after the press's run ended it is an activation, still caught", () => {
+    expect(viol(45_000)).toHaveLength(1);
+  });
+  it("a re-application 1 ms after a break, the press's run over, is its own activation (codex 80-WSL-BW57-1)", () => {
+    // the stack goes up at 46.000 inside the press's run and is broken in
+    // that millisecond, the owning aura ends with it; the stack comes back
+    // at 46.001, no longer inside the run -- the product prints it
+    // `Kingsbane (no press)`, so the check must not take it for the 46.000 row
+    const seen = of(
+      scan(
+        runFact8,
+        [
+          unit("Me", "1", 0),
+          rogue(46_000, [
+            self(LogEvent.SPELL_AURA_BROKEN_SPELL, 46_000, "394095"),
+            self(LogEvent.SPELL_AURA_APPLIED, 46_001, "394095"),
+            self(LogEvent.SPELL_AURA_REMOVED, 60_000, "394095"),
+          ]),
+        ],
+        ["0:40  [STATE] x"],
+      ),
+      "auraActivationNoLine",
+    );
+    expect(seen).toHaveLength(1);
   });
 });

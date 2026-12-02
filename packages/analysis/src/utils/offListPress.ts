@@ -26,7 +26,9 @@ import {
 import { BUFF_FADE_EARLY_TOLERANCE_S } from "../context/timelineHelpers";
 import { NO_CAST_LOG_PRESS_IDS } from "../data/auraActivation";
 import { effectAurasOfCast } from "../data/castEffectAuras";
+import { PRESS_APPLICATIONS_OVERLAP } from "../data/castParamDurations";
 import { classMetadata } from "../data/classSpells";
+import { healerSaveCdStripDefensive } from "../data/healerSaveCd";
 import {
   PRESS_CHAIN_HANDOVER_MS,
   PRESS_EFFECT_CHAIN_AURAS,
@@ -37,7 +39,16 @@ import {
   OPPRESSING_ROAR_PVP_CC_DURATION_MULT,
   PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT,
 } from "../data/spellEffectData";
-import { timeSpiralEchoMs } from "../data/talentScriptedCooldowns";
+import { SpellTag } from "../data/spellTypes";
+import { PRESS_OUTCOME_AURAS } from "../data/talentDurationTooltips";
+import {
+  timeSpiralEchoMs,
+  UNPRICED_COOLDOWN_TALENTS,
+} from "../data/talentScriptedCooldowns";
+import {
+  dropAuraRebroadcasts,
+  restatedRemovalReading,
+} from "./auraRebroadcast";
 import {
   buffDurationIsFloorForCaster,
   buffFullDurationForCaster,
@@ -53,13 +64,18 @@ import { isStasisReplayCast } from "./combatStates";
 import {
   canonicalSpellId,
   type IMajorCooldownInfo,
+  playerTalentIdSets,
   pressReadyAgainAtSeconds,
+  specToString,
+  spellAliasIds,
   unitCooldownEntry,
+  unitCooldownLedger,
   unreleasedHoldMs,
 } from "./cooldowns";
 import { isEffectHolderUnit } from "./effectHolder";
 import { SAVE_CAST_AURA_PAIR_S } from "./enemyDefensives";
 import { isResyncBatchAt } from "./hiddenPress";
+import { logInstantOf } from "./logEra";
 import {
   OFFENSIVE_CD_SPELL_IDS,
   OFFENSIVE_PRESS_FACT_IDS,
@@ -152,10 +168,54 @@ export function isRosterPressId(id: string): boolean {
   );
 }
 
+/** Aliases not priced under their button for now. Heroic Leap's 52174: the
+ * ledger's price of the 6544 button (45 s − Bounding Stride's 10.5 s) is
+ * later than the log's re-leaps (29–34 s apart on Bounding Stride holders,
+ * some under 20 s), so its `back` would be wrong — 20 | 51 gate
+ * `backBeforeNextPress` rows on 605 | 1215 (bundle C review 80-WSL-BWC-1
+ * #2). It prints no `[PRESS]` line until that pricing is settled. */
+const ALIAS_PRESS_HELD_IDS: ReadonlySet<string> = new Set(["52174"]);
+
+/** The button a logged press id is priced under: the id itself when it has a
+ * cooldown row of its own, else the button it aliases (`canonicalSpellId`) —
+ * Heroic Leap's 52174 is the 6544 button (GH #225 B6). The `[PRESS]` line's
+ * reading (`isOffListPressId`) and the gate's (scan5 offListPress) are this
+ * one (bundle C review 80-WSL-BWC-1 #2: the gate dropped 52174 for having
+ * no cooldown of its own). */
+export function pressButtonId(id: string): string {
+  if (
+    effectiveCooldownSeconds(id) !== undefined ||
+    ALIAS_PRESS_HELD_IDS.has(id)
+  )
+    return id;
+  return canonicalSpellId(id);
+}
+
 /** A press of `id` is the `[PRESS]` line's to print, when no other line does:
  * a major official cooldown on no roster, not a trinket and not a press fact
- * another family already owns. */
+ * another family already owns.
+ *
+ * A logged id with no cooldown row of its own that aliases a button
+ * (`canonicalSpellId`) is decided on that button: the press the log writes
+ * as an activation the button itself never logs. GH #225 B6 (pipeline T375,
+ * 5f387759 r0 2:46.873): Heroic Leap logs its press as 52174, the 6544
+ * button carries the 45 s cooldown (`HAND_CANONICAL_IDS`, T359), and the
+ * id test read 52174 as no major cooldown — the leap printed no line while
+ * `gapClosers.ts` and the cooldown ledger already took 52174 as the press. */
 export function isOffListPressId(id: string): boolean {
+  if (offListPressIdOwn(id)) return true;
+  const button = pressButtonId(id);
+  if (button === id) return false;
+  return (
+    button !== id &&
+    offListPressIdOwn(button) &&
+    !TRINKET_LINE_IDS.has(id) &&
+    !FILLED_HEAL_IDS.has(id) &&
+    !OFFENSIVE_PRESS_FACT_IDS.has(id)
+  );
+}
+
+function offListPressIdOwn(id: string): boolean {
   return (
     ((effectiveCooldownSeconds(id) ?? 0) >= PRESS_LINE_MIN_CD_SECONDS ||
       PRESS_LINE_WHITELIST_IDS.has(id)) &&
@@ -163,6 +223,56 @@ export function isOffListPressId(id: string): boolean {
     !TRINKET_LINE_IDS.has(id) &&
     !FILLED_HEAL_IDS.has(id) &&
     !OFFENSIVE_PRESS_FACT_IDS.has(id)
+  );
+}
+
+/**
+ * Pipeline T244: a roster press this unit's own ledger does not carry — the
+ * `[PRESS]` line's to print as well. `isRosterPressId` asks the hand rosters,
+ * not the unit: a healer's generated save roster drops a catalog `Defensive`
+ * tag it rules out (`healerSaveCdStripDefensive` — an escape, CC relief, a
+ * button measured below the door), and a spell with no other tag then leaves
+ * that unit's ledger altogether (Transcendence: Transfer 119996 on a
+ * Mistweaver: 71 teammate presses on the 605 files with no line anywhere —
+ * no `[TEAM] [CD]`, and no `[PRESS]` because the catalog still lists it).
+ * Keyed on that mechanism and on the resolved ledger (`unitCooldownLedger`),
+ * with every other condition of `isOffListPressId`.
+ */
+export function isLedgerDroppedRosterPress(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  id: string,
+): boolean {
+  if (
+    !isRosterPressId(id) ||
+    !(
+      (effectiveCooldownSeconds(id) ?? 0) >= PRESS_LINE_MIN_CD_SECONDS ||
+      PRESS_LINE_WHITELIST_IDS.has(id)
+    ) ||
+    TRINKET_LINE_IDS.has(id) ||
+    FILLED_HEAL_IDS.has(id) ||
+    OFFENSIVE_PRESS_FACT_IDS.has(id)
+  )
+    return false;
+  const strip = healerSaveCdStripDefensive(specToString(unit.spec));
+  const canon = canonicalSpellId(id);
+  if (!strip.has(id) && !strip.has(canon)) return false;
+  // …and the strip is what took it off the ledger: `Defensive` was the
+  // catalog's only tag (`extractMajorCooldowns` removes the row then). A
+  // stripped id with another tag stays a ledger row unless something else
+  // drops it — an unpicked talent, a form re-shift — and that is no press
+  // for this line (codex 85-tk-L1-T244-1 #2)
+  const tags = classMetadata
+    .find((c) => c.unitClass === unit.class)
+    ?.abilities.find((a) => a.spellId === id || a.spellId === canon)?.tags;
+  if (!tags?.length || !tags.every((t) => t === SpellTag.Defensive))
+    return false;
+  const at = logInstantOf(combat, combat.startTime);
+  return !unitCooldownLedger(unit, combat).some(
+    (cd) =>
+      cd.spellId === id ||
+      cd.spellId === canon ||
+      spellAliasIds(cd.spellId, at).includes(id),
   );
 }
 
@@ -249,6 +359,10 @@ export interface IOffListPress {
   /** the model's cooldown for this unit (talents and charges resolved) */
   cooldownSeconds: number;
   charges: number;
+  /** the unit holds a talent whose effect on this cooldown the model
+   * cannot price (`UNPRICED_COOLDOWN_TALENTS`): the line states the press
+   * and neither `cooldownSeconds` nor a return */
+  cooldownUnpriced?: true;
   /** when the model gives a press back (`pressReadyAgainAtSeconds`); the
    * press's own second = a charge is still in hand; null = the model does
    * not count this row as a press of its entry */
@@ -285,7 +399,22 @@ function upToPress(entry: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
   const keep = (c: { timeSeconds: number }) => c.timeSeconds <= t + 0.05;
   return {
     ...entry,
-    casts: entry.casts.filter(keep),
+    // T244: the press that opens a free-recast window (Escape from Reality:
+    // Transcendence: Transfer again within 10 s) has spent its cooldown — the
+    // window is one more press, not a reset. `cdAvailableAt` answers "in
+    // hand" inside the window, which is right for readiness and would print
+    // the opener `reset, ready again`: 51 of the 71 teammate Transfers of the
+    // 605 files, 31 of them with no second press. The line states when the
+    // cooldown it spent is back; the free press, when made, has its own line.
+    casts: entry.casts
+      .filter(keep)
+      // a buff's bonus charge in hand (T292) is no return of the spent
+      // cooldown either
+      .map((c) =>
+        c.freeRecastUntil !== undefined || c.bonusChargeHeld !== undefined
+          ? { ...c, freeRecastUntil: undefined, bonusChargeHeld: undefined }
+          : c,
+      ),
     ...(entry.sharedCasts
       ? { sharedCasts: entry.sharedCasts.filter(keep) }
       : {}),
@@ -354,7 +483,12 @@ export function pressAuraCandidates(
 ): Array<{ unit: ICombatUnit; row: ICombatUnit["auraEvents"][number] }> {
   const release = empowerReleaseMs(caster, cast, untilMs);
   const at = release ?? cast.logLine.timestamp;
-  const auraIds = new Set([cast.spellId!, ...effectAurasOfCast(cast.spellId!)]);
+  // a press whose length another aura carries reads that aura only
+  // (`PRESS_OUTCOME_AURAS`: a roll's enhancement, not its marker)
+  const outcome = PRESS_OUTCOME_AURAS[cast.spellId!];
+  const auraIds = new Set(
+    outcome ?? [cast.spellId!, ...effectAurasOfCast(cast.spellId!)],
+  );
   if (onlyAuraIds)
     for (const id of [...auraIds]) if (!onlyAuraIds.has(id)) auraIds.delete(id);
   // an empowered press's own id on the caster is the empower channel (Fire
@@ -365,6 +499,18 @@ export function pressAuraCandidates(
     (caster.empowerEnds ?? []).some((e) => String(e.spellId) === cast.spellId)
   )
     auraIds.delete(cast.spellId!);
+  // a row logged in the lead the log gives a press ahead of its cast row
+  // (`AURA_BEFORE_CAST_ROW_MAX_MS`) before the caster's next press of the
+  // spell is that press's own, not this one's — whatever unit it is on
+  // (pipeline T397: a Between the Eyes pressed again 0.8 s later read the
+  // second press's re-stated row 6 ms ahead of its SUCCESS, found no combo
+  // points at that instant and printed DB2's 0-point `lasts 2s`; 0f780baf:
+  // 7 such presses in one file). Never a row at or before the press itself.
+  const overlapPress = PRESS_APPLICATIONS_OVERLAP.has(cast.spellId ?? "");
+  const nextPressLeadMs = Math.max(
+    at + 1,
+    untilMs - AURA_BEFORE_CAST_ROW_MAX_MS,
+  );
   const ordered = [
     ...allUnits.filter((u) => u.id === cast.destUnitId),
     ...allUnits.filter((u) => u.id !== cast.destUnitId),
@@ -374,19 +520,31 @@ export function pressAuraCandidates(
     row: ICombatUnit["auraEvents"][number];
   }> = [];
   for (const u of ordered) {
+    // (an outcome aura is the press's own on whichever unit: never a row
+    // at or past the next press — codex 85-tk-L1-T273-1b #5, a roll with no
+    // enhancement row read the next roll's)
     const end =
       u.id === cast.destUnitId
         ? Math.min(at + PRESS_TARGET_AURA_LEAD_MS, untilMs - 1)
-        : at + PRESS_AURA_LEAD_MS;
+        : outcome
+          ? Math.min(at + PRESS_AURA_LEAD_MS, untilMs - 1)
+          : at + PRESS_AURA_LEAD_MS;
     const rows = (u.auraEvents ?? []).filter(
       (a) =>
         (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-          a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+          a.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
+          // a press of an aura whose presses each run their own length
+          // adds a stack of it: its row (`PRESS_APPLICATIONS_OVERLAP`,
+          // codex 85-tk-L8-T397-1 #1 — 0f780baf r5 27.1 s, a 22 s Between
+          // the Eyes whose only row is its DOSE 6 ms ahead)
+          (a.logLine.event === LogEvent.SPELL_AURA_APPLIED_DOSE &&
+            PRESS_APPLICATIONS_OVERLAP.has(a.spellId ?? ""))) &&
         a.srcUnitId === caster.id &&
         !!a.spellId &&
         auraIds.has(a.spellId) &&
         a.logLine.timestamp >= at - leadMs &&
-        a.logLine.timestamp <= end,
+        a.logLine.timestamp <= end &&
+        a.logLine.timestamp < nextPressLeadMs,
     );
     // a row at or after the press first; one logged ahead of it only when
     // there is none, the latest of them (codex 20-179a #1: a previous
@@ -394,10 +552,29 @@ export function pressAuraCandidates(
     // the REFRESH is this press's) — the first logged in that millisecond,
     // as at the press (GH #179 3d: Holy Bulwark's 432496 then its shield
     // 432607 1 ms ahead; the shield is re-laid every 2 s and ran 40 s)
-    const lastAhead = rows[rows.length - 1]?.logLine.timestamp;
+    const latestAheadOf = (
+      rs: typeof rows,
+    ): (typeof rows)[number] | undefined => {
+      const ahead = rs.filter((a) => a.logLine.timestamp < at);
+      const last = ahead[ahead.length - 1]?.logLine.timestamp;
+      return ahead.find((a) => a.logLine.timestamp === last);
+    };
+    // …and for an aura whose presses each run their own length, the
+    // press's own application (APPLIED / APPLIED_DOSE — a REFRESH there is
+    // a stack dropping) first: in the lead ahead of its cast row, where
+    // 12.1.5 writes it, else at or after it (codex 85-tk-L8-T397-1b #1:
+    // 62d13045 r1 49.8 s, a REFRESH 658 ms later hid the press's own DOSE
+    // 1 ms ahead; -1c #1: aec54f60 r1 106.7 s, a REFRESH 34 ms ahead hid
+    // the APPLIED in the cast's millisecond)
+    const applications =
+      leadMs > 0 && overlapPress
+        ? rows.filter((a) => a.logLine.event !== LogEvent.SPELL_AURA_REFRESH)
+        : [];
     const row =
+      latestAheadOf(applications) ??
+      applications.find((a) => a.logLine.timestamp >= at) ??
       rows.find((a) => a.logLine.timestamp >= at) ??
-      rows.find((a) => a.logLine.timestamp === lastAhead);
+      latestAheadOf(rows);
     if (row) out.push({ unit: u, row });
   }
   return out;
@@ -683,12 +860,46 @@ export function pressEffectCutShort(
   // another PLAYER — a pet's or a guardian's copy is not a second holder
   // (the user's reading of 2026-11-18: Camouflage sits on the hunter and
   // the pet)
+  // — each candidate read through its hand-off as the line's own row is
+  // (codex 85-tk-L5-T284-1 #6: two Tricks windows, each handing off to a
+  // 221630 on its unit)
+  const untilMs = Math.min(nextPressMs ?? Infinity, roundEndAtMs + 1);
+  const effectRowOf = (c: {
+    unit: ICombatUnit;
+    row: ICombatUnit["auraEvents"][number];
+  }) => {
+    if (c.row.spellId === from.spellId || cast.spellId === undefined)
+      return c.row;
+    const len = buffFullDurationForCaster(
+      c.row.spellId!,
+      caster,
+      c.row.logLine.timestamp,
+      {
+        pressed: true,
+        onUnitId: c.unit.id,
+        onUnitAuras: c.unit.auraEvents,
+      },
+    );
+    return len === undefined
+      ? c.row
+      : (pressEffectHandoffRow(
+          caster,
+          c.unit,
+          cast.spellId,
+          c.row,
+          len,
+          untilMs,
+          allUnits,
+          cast.logLine.timestamp,
+        )?.row ?? c.row);
+  };
+  const holders = pressAuraCandidates(caster, cast, allUnits, nextPressMs);
   if (
-    pressAuraCandidates(caster, cast, allUnits, nextPressMs).some(
+    holders.some(
       (c) =>
-        c.row.spellId === from.spellId &&
         c.unit.id !== dur.unit.id &&
-        isEffectHolderUnit(c.unit),
+        isEffectHolderUnit(c.unit) &&
+        effectRowOf(c).spellId === from.spellId,
     )
   )
     return undefined;
@@ -700,6 +911,383 @@ export function pressEffectCutShort(
     dur.durationSeconds - BUFF_FADE_EARLY_TOLERANCE_S
     ? cut
     : undefined;
+}
+
+/**
+ * T284 (audit-1215 04 D2): the press's aura that `row` (on `unit`) handed
+ * off to — the caster's own copy of `row`'s aura REMOVED before its length
+ * (`lengthS`, less `BUFF_FADE_EARLY_TOLERANCE_S`), in the instant
+ * (`PRESS_CHAIN_HANDOVER_MS`) another aura of the press (its id or
+ * `effectAurasOfCast`) is APPLIED by the caster on `unit` or on a copy's
+ * unit. Tricks of the Trade's 57934 is the window the rogue's next
+ * hit closes (52816a5f r5: 0.6 s), its 221630 the 10 s it gives: the line
+ * printed `lasts 30s` off the window. Undefined when `row` ran on, or no
+ * aura of the press took over. A series (`PRESS_EFFECT_CHAIN_AURAS`) has
+ * its own reading. An aura the caster already laid on the unit while `row`
+ * ran is no hand-off (codex 85-tk-L5-T284-1 #2, 28b406d6 r0: Holy
+ * Bulwark's 432607 shield, re-laid every 2 s), nor one applied at or past
+ * `untilMs` (the caster's next press of the button, the round's end).
+ */
+export function pressEffectHandoffRow<
+  U extends Pick<ICombatUnit, "id" | "auraEvents">,
+>(
+  caster: Pick<ICombatUnit, "id">,
+  unit: U,
+  castSpellId: string,
+  row: ICombatUnit["auraEvents"][number],
+  lengthS: number,
+  untilMs = Infinity,
+  /** the round's other units: the press's other copies of `row`'s aura on
+   * them (`pressWindowCopyRow`) close the window too when one is consumed
+   * early (codex 85-tk-L5-T284-1c #2, a38e62d8 r0: the rogue's own 57934
+   * gone 2 ms after the press, the target's 221630 from that instant, its
+   * 57934 running its 30 s; 1d #1, e9306c04 r3: the rogue's copy applied
+   * 6 ms ahead of the cast row), and the successor may be on the copy's
+   * unit (1e #1, 6e3bcedf r2: both windows closed at +330 ms, the 221630 on
+   * the rogue only) */
+  others: readonly U[] = [],
+  /** the press's own instant: a window runs its length from the press, so
+   * a copy laid late (a unit walking into Shadow Rift 0.97 s in) and
+   * removed when the press's length is up ended on time, not early (M3
+   * assembly review 80-PIPE-255 #2, 389530da r5 0:17: 353293 in at +0.965
+   * s, out at +2.002 s with the rift — read as a 1.04 s life of 2 s, the
+   * line printed 353821's 1 s) */
+  pressMs?: number,
+): { unit: U; row: ICombatUnit["auraEvents"][number] } | undefined {
+  if (PRESS_EFFECT_CHAIN_AURAS[row.spellId ?? ""]) return undefined;
+  // a press whose length is read off a chosen outcome aura
+  // (`PRESS_OUTCOME_AURAS`, T273: a roll's enhancement) hands off to
+  // nothing — the next roll's marker, logged a millisecond before that
+  // roll's cast row, is no successor of this one (M3 assembly review
+  // 80-PIPE-255 #1, 0cf7193d r2 0:56: the enhancement's 59.8 s under Keep
+  // It Rolling printed as the marker's 30 s)
+  if (PRESS_OUTCOME_AURAS[castSpellId]) return undefined;
+  // the auras that can take over: the press's own id and its effect
+  // auras, less the window's — none for most presses, and then nothing is
+  // read (codex 85-tk-L5-T284-1e #2: the copy search doubled
+  // `extractOffListPresses` on a 176-unit round)
+  const successorIds = new Set([
+    castSpellId,
+    ...effectAurasOfCast(castSpellId),
+  ]);
+  successorIds.delete(row.spellId!);
+  if (!successorIds.size) return undefined;
+  const window = pressWindowEarlyEnd(
+    caster,
+    unit,
+    row,
+    lengthS,
+    untilMs,
+    pressMs,
+  );
+  const own = window?.own ?? row;
+  type End = { ms: number; removed: ICombatUnit["auraEvents"][number] };
+  const copies: Array<{
+    unit: U;
+    own: ICombatUnit["auraEvents"][number];
+    end?: End;
+  }> = [
+    {
+      unit,
+      own,
+      end: window && { ms: window.endMs, removed: window.removed },
+    },
+  ];
+  for (const o of others) {
+    if (o === unit) continue;
+    const copy = pressWindowCopyRow(caster, o, own);
+    if (!copy) continue;
+    const end = pressWindowEarlyEnd(caster, o, copy, lengthS, untilMs, pressMs);
+    copies.push({
+      unit: o,
+      own: end?.own ?? copy,
+      end: end && { ms: end.endMs, removed: end.removed },
+    });
+  }
+  // the window that closes is the caster's own copy — the window its next
+  // action consumes (Tricks of the Trade's 57934 on the rogue). A copy on
+  // another unit ending early is that unit's (a stun broken, an aura
+  // dispelled) and closes nothing (codex 85-tk-L5-T284-1h, a1cc7584 r1;
+  // 1i #2, a8b818af r5 7.517 s / b5f8af9d r0 87.575 s: Wake of Ashes'
+  // stun on two guardians broken as its DoT landed on the pet, whose own
+  // stun ran 5 s — `lasts 5s` read as 13s / 9s off the DoT)
+  const ends = copies
+    .filter((c) => c.unit.id === caster.id)
+    .map((c) => c.end)
+    .filter((t): t is End => t !== undefined)
+    .sort((x, y) => x.ms - y.ms);
+  for (const end of ends)
+    // the successor on the row's unit first, then on a copy's
+    for (const c of copies) {
+      const next = handoffOn(caster, c.unit, c.own, successorIds, end, untilMs);
+      if (next) return { unit: c.unit, row: next };
+    }
+  // another unit's copy ending early closes the window only when the
+  // successor follows it on that same unit — logged after its REMOVED,
+  // within `PRESS_CHAIN_HANDOVER_MS` (codex 85-tk-L5-T284-1j, d1553082 r0
+  // 8.395 s: the target's 57934 gone at +1,601 ms, the rogue's 221630 on
+  // it 21 ms later, the rogue's own 57934 with no logged REMOVED). A stun
+  // broken by the press's DoT logs the DoT first (a1cc7584 r1), and a
+  // guardian whose stun broke got no DoT (a8b818af r5)
+  for (const c of copies) {
+    if (c.unit.id === caster.id || !c.end) continue;
+    const next = handoffOn(
+      caster,
+      c.unit,
+      c.own,
+      successorIds,
+      c.end,
+      untilMs,
+      {
+        after: c.end.removed,
+      },
+    );
+    if (next) return { unit: c.unit, row: next };
+  }
+  // no copy's end is logged at all (codex 85-tk-L5-T284-1l #1, 9e8824f1
+  // r0 153.751 s: neither 57934 REMOVED before the round's end 31.5 s on,
+  // the rogue's 221630 at +620 ms and the target's at +827 ms): the
+  // successor itself is the evidence, applied by the caster on a copy's
+  // unit within the window's length — past `PRESS_CHAIN_HANDOVER_MS` of
+  // the window's own row, so an aura the press lays with it (Wake of
+  // Ashes' DoT, a1cc7584) is none. Only a window of the press's own id
+  // handing to an effect aura of it: a Dream Breath HoT (355941) with no
+  // REMOVED before the next breath is no window of the 355936 that follows
+  // (8-log replay: `lasts 22s` read as 2.5s)
+  const effects = new Set(effectAurasOfCast(castSpellId));
+  effects.delete(row.spellId!);
+  if (row.spellId !== castSpellId || !effects.size) return undefined;
+  // the caster's own copy silent — the one its next action consumes; a
+  // target's copy may log its end (codex 85-tk-L5-T284-1m, 897840ab r0
+  // 14.157 s: the target's 57934 REMOVED at +5.51 s, the rogue's never,
+  // its 59628 shown by a resync at +6.12 s). With no copy on the caster,
+  // every copy silent.
+  const casterCopies = copies.filter((c) => c.unit.id === caster.id);
+  const silent = (casterCopies.length ? casterCopies : copies).every(
+    (c) =>
+      !rebroadcastFree(c.unit).some(
+        (r) =>
+          r.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+          r.spellId === c.own.spellId &&
+          r.srcUnitId === caster.id &&
+          r.logLine.timestamp >= c.own.logLine.timestamp &&
+          r.logLine.timestamp < untilMs,
+      ),
+  );
+  if (!silent) return undefined;
+  for (const c of copies) {
+    const from = c.own.logLine.timestamp + PRESS_CHAIN_HANDOVER_MS;
+    const to = Math.min(untilMs, c.own.logLine.timestamp + lengthS * 1000);
+    const events = rebroadcastFree(c.unit);
+    const byCaster = (a: ICombatUnit["auraEvents"][number]) =>
+      a.srcUnitId === caster.id && !!a.spellId && effects.has(a.spellId);
+    const laidWith = new Set(
+      events
+        .filter(
+          (a) =>
+            byCaster(a) &&
+            (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+              a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+            a.logLine.timestamp >= c.own.logLine.timestamp &&
+            a.logLine.timestamp < from,
+        )
+        .map((a) => a.spellId!),
+    );
+    const next = events.find(
+      (a) =>
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        byCaster(a) &&
+        !laidWith.has(a.spellId!) &&
+        a.logLine.timestamp >= from &&
+        a.logLine.timestamp < to &&
+        !events.some(
+          (r) =>
+            r.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+            r.spellId === a.spellId &&
+            r.srcUnitId === caster.id &&
+            r.logLine.timestamp >= a.logLine.timestamp &&
+            r.logLine.timestamp <=
+              a.logLine.timestamp + PRESS_CHAIN_HANDOVER_MS,
+        ),
+    );
+    if (next) return { unit: c.unit, row: next };
+  }
+  return undefined;
+}
+
+/** `pressEffectHandoffRow`'s successor on one unit: the caster's APPLIED of
+ * one of `successorIds` there within `PRESS_CHAIN_HANDOVER_MS` of the
+ * window's end, after the window's copy `own` in log order (codex
+ * 85-tk-L5-T284-1d #2, f156e7ac r0: the target's 57934 and its 221630 both
+ * at +1 ms) and before `untilMs`, that runs on past the window — not
+ * REMOVED within `PRESS_CHAIN_HANDOVER_MS` of its end (605 cover 39-17-343
+ * 4:08: Berserker Shout's 384102 put up with its 384100 and removed with it
+ * 70 ms later — `lasts 6s` lost; a successor logged ahead of the window's
+ * REMOVED in its millisecond counts, codex 85-tk-L5-T284-1g #1, 6e3bcedf r2)
+ * — and never an id the caster already laid there while the window ran (a
+ * recurring aura of the press, not its successor). */
+function handoffOn(
+  caster: Pick<ICombatUnit, "id">,
+  unit: Pick<ICombatUnit, "auraEvents">,
+  own: ICombatUnit["auraEvents"][number],
+  successorIds: ReadonlySet<string>,
+  end: { ms: number },
+  untilMs: number,
+  /** only a successor logged after this row (the window copy's REMOVED) */
+  follow?: { after: ICombatUnit["auraEvents"][number] },
+): ICombatUnit["auraEvents"][number] | undefined {
+  const endMs = end.ms;
+  const logAfter = (
+    a: ICombatUnit["auraEvents"][number],
+    b: ICombatUnit["auraEvents"][number],
+  ) =>
+    a.logLine.timestamp > b.logLine.timestamp ||
+    (a.logLine.timestamp === b.logLine.timestamp &&
+      (a.logLine.lineIndex ?? -Infinity) > (b.logLine.lineIndex ?? Infinity));
+  const ids = new Set(successorIds);
+  const events = rebroadcastFree(unit);
+  const afterOwn = (a: ICombatUnit["auraEvents"][number]) => logAfter(a, own);
+  const byCaster = (a: ICombatUnit["auraEvents"][number]) =>
+    a.srcUnitId === caster.id && !!a.spellId && ids.has(a.spellId);
+  for (const a of events)
+    if (
+      byCaster(a) &&
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+      afterOwn(a) &&
+      a.logLine.timestamp < endMs - PRESS_CHAIN_HANDOVER_MS
+    )
+      ids.delete(a.spellId!);
+  return events.find(
+    (a) =>
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      byCaster(a) &&
+      afterOwn(a) &&
+      (!follow || logAfter(a, follow.after)) &&
+      a.logLine.timestamp < untilMs &&
+      // either side of the end (codex 85-tk-L5-T284-1i #1, 11475755 r1
+      // 79.094 s: the rogue's 59628 at +292 ms, both 57934 windows removed
+      // at +293 ms)
+      Math.abs(a.logLine.timestamp - endMs) <= PRESS_CHAIN_HANDOVER_MS &&
+      // it runs on past the window: not REMOVED with it
+      !events.some(
+        (r) =>
+          r.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+          r.spellId === a.spellId &&
+          r.srcUnitId === caster.id &&
+          r.logLine.timestamp >= a.logLine.timestamp &&
+          r.logLine.timestamp <= endMs + PRESS_CHAIN_HANDOVER_MS,
+      ),
+  );
+}
+
+/** A unit's aura rows with re-broadcasts dropped (`dropAuraRebroadcasts`),
+ * built once per row array: the hand-off reading asks it of every unit for
+ * every press (codex 85-tk-L5-T284-1e #2). */
+const rebroadcastFreeMemo = new WeakMap<
+  readonly ICombatUnit["auraEvents"][number][],
+  ICombatUnit["auraEvents"]
+>();
+function rebroadcastFree(
+  unit: Pick<ICombatUnit, "auraEvents">,
+): ICombatUnit["auraEvents"] {
+  const rows = unit.auraEvents ?? [];
+  let out = rebroadcastFreeMemo.get(rows);
+  if (!out) {
+    out = dropAuraRebroadcasts(rows);
+    rebroadcastFreeMemo.set(rows, out);
+  }
+  return out;
+}
+
+/** The press's copy of a window aura on another unit: the caster's
+ * APPLIED / REFRESH of `own`'s id there nearest `own`, within
+ * `PRESS_CHAIN_HANDOVER_MS` of it — the same press laying the same aura
+ * on two units in one instant (Tricks of the Trade's 57934 on the rogue
+ * and on its target). Re-broadcasts dropped. */
+function pressWindowCopyRow(
+  caster: Pick<ICombatUnit, "id">,
+  unit: Pick<ICombatUnit, "auraEvents">,
+  own: ICombatUnit["auraEvents"][number],
+): ICombatUnit["auraEvents"][number] | undefined {
+  const at = own.logLine.timestamp;
+  let best: ICombatUnit["auraEvents"][number] | undefined;
+  for (const a of rebroadcastFree(unit))
+    if (
+      a.spellId === own.spellId &&
+      a.srcUnitId === caster.id &&
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+      Math.abs(a.logLine.timestamp - at) <= PRESS_CHAIN_HANDOVER_MS &&
+      (!best ||
+        Math.abs(a.logLine.timestamp - at) <
+          Math.abs(best.logLine.timestamp - at))
+    )
+      best = a;
+  return best;
+}
+
+/** Where a press's window aura `row` on `unit` ended before its length
+ * (`lengthS`, less `BUFF_FADE_EARLY_TOLERANCE_S`) and before `untilMs` —
+ * its own application to its first REMOVED, re-broadcasts dropped as every
+ * aura reader drops them (codex 85-tk-L5-T284-1b #2, 7951f46f r0: Halo's
+ * 120644 re-broadcast 0.35 s in read as a 2.2 s life of 2.5). Undefined
+ * when it ran on. */
+function pressWindowEarlyEnd(
+  caster: Pick<ICombatUnit, "id">,
+  unit: Pick<ICombatUnit, "auraEvents">,
+  row: ICombatUnit["auraEvents"][number],
+  lengthS: number,
+  untilMs: number,
+  /** the press's instant: the length runs from it when the copy was laid
+   * more than `PRESS_CHAIN_HANDOVER_MS` after it (`pressEffectHandoffRow`'s
+   * `pressMs`) */
+  pressMs?: number,
+):
+  | {
+      own: ICombatUnit["auraEvents"][number];
+      startMs: number;
+      endMs: number;
+      removed: ICombatUnit["auraEvents"][number];
+    }
+  | undefined {
+  const events = rebroadcastFree(unit);
+  const own = events.includes(row)
+    ? row
+    : events
+        .filter(
+          (a) =>
+            a.spellId === row.spellId &&
+            a.srcUnitId === caster.id &&
+            (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+              a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+            a.logLine.timestamp <= row.logLine.timestamp,
+        )
+        .pop();
+  const startMs = (own ?? row).logLine.timestamp;
+  const removed = events.find(
+    (a) =>
+      a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      a.spellId === row.spellId &&
+      a.srcUnitId === caster.id &&
+      a.logLine.timestamp >= startMs &&
+      a !== row,
+  );
+  if (!removed) return undefined;
+  const endMs = removed.logLine.timestamp;
+  if (endMs >= untilMs) return undefined;
+  // …only for a copy laid after the press's own instant
+  // (`PRESS_CHAIN_HANDOVER_MS`): a unit walking into a ground window late.
+  // A copy laid with the press runs its own length from its own row — a
+  // Tricks of the Trade window logged 149 ms after the cast (f156e7ac) and
+  // consumed at +29.85 s ended early (codex 85-tk-L5-T284-1o)
+  const fromMs =
+    pressMs !== undefined && startMs - pressMs > PRESS_CHAIN_HANDOVER_MS
+      ? pressMs
+      : startMs;
+  if ((endMs - fromMs) / 1000 >= lengthS - BUFF_FADE_EARLY_TOLERANCE_S)
+    return undefined;
+  return { own: own ?? row, startMs, endMs, removed };
 }
 
 /** The duration a press's line prints, and the APPLIED row it is read
@@ -739,7 +1327,18 @@ export function pressDuration(
       r.spellId === cast.spellId &&
       r.logLine.timestamp > at,
   )?.logLine.timestamp;
-  let candidates = pressAuraCandidates(caster, cast, allUnits, nextPressMs);
+  // a press of an aura whose presses each run their own length reads its
+  // row in the lead ahead of its cast row first (`pressAuraCandidates`)
+  let candidates = pressAuraCandidates(
+    caster,
+    cast,
+    allUnits,
+    nextPressMs,
+    undefined,
+    PRESS_APPLICATIONS_OVERLAP.has(cast.spellId ?? "")
+      ? AURA_BEFORE_CAST_ROW_MAX_MS
+      : 0,
+  );
   // none at or after the cast row: a row the log wrote ahead of it is the
   // press's own (GH #179 3d — Divine Steed's 221883 1 ms before its
   // SUCCESS). Only then: widening every press moved lines that already read
@@ -754,10 +1353,40 @@ export function pressDuration(
       undefined,
       AURA_BEFORE_CAST_ROW_MAX_MS,
     );
+  // pipeline T194 (GH #218 3.6): the press's copy on an ally whose follow-up
+  // the ALLY applies to itself (`PRESS_EFFECT_CHAIN_HOLDER_SOURCED` — Aspect
+  // of the Cheetah's 356781) is the first row at or after the cast row when
+  // the caster's own aura was logged just ahead of it, and the line then
+  // priced the caster's press from the ally's second phase: 3 + 9 s printed
+  // for a hunter whose own, with Aspect of the Fox, ran 3 + 13 s (605
+  // capture: 22 press facts, 2 read the hunter's own row). The caster's own
+  // row of the cast's own aura is the press's; the copy stands only when
+  // the caster has none.
+  if (
+    candidates[0] !== undefined &&
+    candidates[0].unit.id !== caster.id &&
+    PRESS_EFFECT_CHAIN_HOLDER_SOURCED.has(candidates[0].row.spellId ?? "") &&
+    cast.spellId !== undefined
+  ) {
+    const own = pressAuraCandidates(
+      caster,
+      cast,
+      [caster],
+      nextPressMs,
+      new Set([cast.spellId]),
+      AURA_BEFORE_CAST_ROW_MAX_MS,
+    );
+    if (own.length) candidates = [...own, ...candidates];
+  }
   // an empowered press lands at its release (codex 20-179a #3: Dream
   // Breath's bundle at a 2 s release is no re-state)
   const landAt = empowerReleaseMs(caster, cast, nextPressMs) ?? at;
   const skipped = new Set<ICombatUnit>();
+  // rows `pressEffectHandoffRow` named: the effect that ran, read at its
+  // length whether its row is the application or a resync's re-statement
+  // (codex 85-tk-L5-T284-1m, 897840ab r0: the rogue's 59628 shown only by
+  // a resync at +6.12 s)
+  const handedOff = new Set<ICombatUnit["auraEvents"][number]>();
   for (let k = 0; k < candidates.length; k++) {
     const { unit, row } = candidates[k]!;
     // laid on an aura already up: the life is what was left plus the
@@ -774,6 +1403,7 @@ export function pressDuration(
     // wings and trinket procs — the first cut dropped `lasts` off 447
     // [PRESS] lines in the 605 capture)
     if (
+      !handedOff.has(row) &&
       row.logLine.timestamp - landAt > PRESS_RESTATE_MIN_LAG_MS &&
       isResyncBatchAt(unit, row.logLine.timestamp)
     ) {
@@ -799,7 +1429,11 @@ export function pressDuration(
     // Armament cast on oneself by a paladin it also arms — APPLIED then
     // REFRESH, and the aura runs 40 s (GH #179: 2 of 79 self-casts in 22
     // files, both 40.0 s)
+    // (not an aura whose presses each run their own length: there the
+    // press's DOSE and a REFRESH of the aura share its millisecond, one
+    // press — 0f780baf r1 19:39:01.626; `PRESS_APPLICATIONS_OVERLAP`)
     if (
+      !PRESS_APPLICATIONS_OVERLAP.has(row.spellId ?? "") &&
       (unit.auraEvents ?? []).some(
         (a) =>
           a !== row &&
@@ -828,10 +1462,32 @@ export function pressDuration(
       {
         pressed: true,
         onUnitId: unit.id,
+        onUnitAuras: unit.auraEvents,
         paramAtMs: Math.max(row.logLine.timestamp, landAt),
       },
     );
     if (base === undefined || base < PRESS_LINE_MIN_DURATION_S) continue;
+    // a window the press's effect took over from: the effect's row is the
+    // press's (`pressEffectHandoffRow`)
+    const handoff =
+      cast.spellId !== undefined
+        ? pressEffectHandoffRow(
+            caster,
+            unit,
+            cast.spellId,
+            row,
+            base,
+            Math.min(nextPressMs ?? Infinity, roundEndAtMs + 1),
+            allUnits,
+            at,
+          )
+        : undefined;
+    if (handoff) {
+      handedOff.add(handoff.row);
+      candidates.splice(k, 1, handoff);
+      k--;
+      continue;
+    }
     // what the game did to this application (GH #179, 2026-11-05): an
     // Oppressing Roar on the unit lengthens a control / slow / root it
     // covers by 30 % (the CC lines' own `ccFullDurationForApplication`
@@ -877,7 +1533,11 @@ export function pressDuration(
           f.spellId,
           f.source,
           (f.applied ?? row).logLine.timestamp,
-          { pressed: true, onUnitId: unit.id },
+          {
+            pressed: true,
+            onUnitId: unit.id,
+            onUnitAuras: unit.auraEvents,
+          },
         ) ?? 0;
       if (!f.applied) {
         len += plain;
@@ -894,6 +1554,17 @@ export function pressDuration(
           untilMs,
         );
     }
+    // pipeline T397 (ruling A1): an aura whose presses each run their own
+    // length (`PRESS_APPLICATIONS_OVERLAP`, Between the Eyes) stays up as
+    // long as an earlier press of it still runs — each earlier press at its
+    // own length from its own cast row, unless the aura ended on the unit
+    // between that press and this one (a REMOVED the log does not re-state
+    // within `AURA_REBROADCAST_GAP_MS`)
+    if (PRESS_APPLICATIONS_OVERLAP.has(row.spellId!))
+      len = Math.max(
+        len,
+        earlierPressesRunSeconds(caster, unit, cast, row, casterRows),
+      );
     return {
       durationSeconds: len,
       floor: buffDurationIsFloorForCaster(row.spellId!, caster),
@@ -903,6 +1574,76 @@ export function pressDuration(
     };
   }
   return undefined;
+}
+
+/** How long after `row` the caster's earlier presses of `cast`'s spell still
+ * run on `unit` (`PRESS_APPLICATIONS_OVERLAP`): the latest of their ends,
+ * each priced as its own line prices it, read from `row`; 0 with none.
+ * A press whose run the log closed before `row` (a REMOVED of the aura on
+ * the unit that no APPLIED re-states, `restatedRemovalReading`) runs no
+ * longer. */
+function earlierPressesRunSeconds(
+  caster: ICombatUnit,
+  unit: ICombatUnit,
+  cast: { spellId?: string; logLine: { timestamp: number } },
+  row: ICombatUnit["auraEvents"][number],
+  casterRows: ICombatUnit["spellCastEvents"],
+): number {
+  const from = row.logLine.timestamp;
+  const at = cast.logLine.timestamp;
+  const auraRows = (unit.auraEvents ?? []).filter(
+    (a) => a.spellId === row.spellId && a.srcUnitId === caster.id,
+  );
+  let best = 0;
+  for (const c of casterRows) {
+    const t = c.logLine.timestamp;
+    if (
+      c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+      c.spellId !== cast.spellId ||
+      t >= at
+    )
+      continue;
+    const len = buffFullDurationForCaster(row.spellId!, caster, t, {
+      pressed: true,
+      onUnitId: unit.id,
+      onUnitAuras: unit.auraEvents,
+      paramAtMs: t,
+    });
+    if (len === undefined) continue;
+    const end = t + len * 1000;
+    if (end <= from) continue;
+    // the aura ended on the unit between that press and this row: a
+    // REMOVED the gate reads as an end too (`restatedRemovalReading` —
+    // a re-statement, a later press's or the same aura's, is none)
+    const closed = auraRows.some(
+      (a, k) =>
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        a.logLine.timestamp > t &&
+        a.logLine.timestamp < from &&
+        restatedRemovalReading(auraRows, k, casterRows, cast.spellId ?? "") ===
+          "end",
+    );
+    if (closed) continue;
+    best = Math.max(best, (end - from) / 1000);
+  }
+  return best;
+}
+
+/** Does the unit hold a talent that changes this spell's cooldown by a rule
+ * the model cannot price (`UNPRICED_COOLDOWN_TALENTS`)? */
+export function holdsUnpricedCooldownTalent(
+  unit: ICombatUnit,
+  spellId: string,
+): boolean {
+  const row =
+    UNPRICED_COOLDOWN_TALENTS[spellId] ??
+    UNPRICED_COOLDOWN_TALENTS[canonicalSpellId(spellId)];
+  if (!row) return false;
+  const { talentedSpellIds, pvpTalentIds } = playerTalentIdSets(unit);
+  return (
+    pvpTalentIds.has(row.talentSpellId) ||
+    !!talentedSpellIds?.has(row.talentSpellId)
+  );
 }
 
 /** The round's off-list presses of every player, in time order. */
@@ -920,15 +1661,25 @@ export function extractOffListPresses(
         continue;
       const at = c.logLine.timestamp;
       if (at < combat.startTime || at > roundEndAtMs) continue;
-      if (!isOffListPressId(c.spellId) || isNoPressRow(c, rows)) continue;
+      if (
+        !(
+          isOffListPressId(c.spellId) ||
+          isLedgerDroppedRosterPress(unit, combat, c.spellId)
+        ) ||
+        isNoPressRow(c, rows)
+      )
+        continue;
       // Stasis replaying a stored spell: its copy, not a press (the ledger's
       // own reading, `isStasisReplayCast`)
-      if (isStasisReplayCast(unit, c.spellId, at)) continue;
-      // nor is a row echoing a Time Spiral free press (`timeSpiralEchoMs`)
+      if (isStasisReplayCast(unit, c.spellId, at, c.logLine.lineIndex))
+        continue;
+      // nor is a row echoing a Time Spiral free press (`timeSpiralEchoMs`),
+      // asked under the button the table keys (`canonicalSpellId`: a Heroic
+      // Leap logged as 52174 is the 6544 button — codex 85-tk-L7-T375-1 #11)
       if (
         timeSpiralEchoMs(
           unit,
-          c.spellId,
+          canonicalSpellId(c.spellId),
           rows
             .filter(
               (r) =>
@@ -960,9 +1711,16 @@ export function extractOffListPresses(
         cooldownSeconds:
           entry.casts.find(
             (k) => !k.unreleased && Math.abs(k.timeSeconds - t) < 0.05,
-          )?.baseCooldownSeconds ?? entry.cooldownSeconds,
+          )?.baseCooldownSeconds ??
+          // T369: the spell's stated cooldown, not the rating-hasted one
+          // the return reads (the line says it shortens with haste)
+          entry.unhastedCooldownSeconds ??
+          entry.cooldownSeconds,
         charges: entry.charges ?? 1,
         readyAgainAtSeconds: pressReadyAgainAtSeconds(upToPress(entry, t), t),
+        ...(holdsUnpricedCooldownTalent(unit, c.spellId)
+          ? { cooldownUnpriced: true as const }
+          : {}),
         ...(entry.casts.some(
           (k) =>
             k.freeRecast && !k.unreleased && Math.abs(k.timeSeconds - t) < 0.05,
@@ -1020,7 +1778,10 @@ export function extractOffListPresses(
           unit,
           spellId: id,
           timeSeconds: k.timeSeconds,
-          cooldownSeconds: k.baseCooldownSeconds ?? entry.cooldownSeconds,
+          cooldownSeconds:
+            k.baseCooldownSeconds ??
+            entry.unhastedCooldownSeconds ??
+            entry.cooldownSeconds,
           charges: entry.charges ?? 1,
           readyAgainAtSeconds: pressReadyAgainAtSeconds(
             upToPress(entry, k.timeSeconds),

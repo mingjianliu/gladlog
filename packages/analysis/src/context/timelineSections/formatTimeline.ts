@@ -18,15 +18,18 @@ import {
 } from "../../utils/cooldowns";
 import { PURGE_PRESS_REMOVALS_TEXT } from "../../utils/dispelAnalysis";
 import {
+  CHEAT_DEATH_PROC_NAMES,
   ENEMY_DEF_DEFLECTS_WORDS,
   ENEMY_DEF_END_NOT_LOGGED,
   ENEMY_DEF_ENDED_BY_HIT,
   ENEMY_DEF_NO_AURA_LOGGED,
   ENEMY_DEF_NO_PRESS_TAG,
   ENEMY_DEF_UNSEEN_PRESS_TAG,
+  FEIGN_NO_TACTICS_NOTE,
   isShieldOnEnemyCdLine,
   selfSaveReductionNames,
 } from "../../utils/enemyDefensives";
+import { deferralShieldNames } from "../../utils/incomingPressure";
 import { ROUND_ENDED_WORDS, roundEndLegend } from "../../utils/roundEnd";
 import { selfDefensiveLabelLegends } from "../../utils/selfDefensiveMechanism";
 import {
@@ -61,6 +64,7 @@ import {
 import { CAST_STOPPED_LEGEND, CAST_STOPPED_TAG } from "./castStopped";
 import { DR_CLASH_LEGEND } from "./contextFacts";
 import type { TimelineCtx } from "./ctx";
+import { PROC_TRIGGER_LEAD_MS } from "./enemyCd";
 import { OFF_LIST_PRESS_LEGEND, OFF_LIST_PRESS_TAG } from "./offListPress";
 import {
   CC_NOT_LANDED_LEGEND,
@@ -449,7 +453,7 @@ export function formatTimeline(
     ...(dmgSpikesNotListedLine ? [dmgSpikesNotListedLine] : []),
     // FT-T02d / T02b: one stated definition of the spike's total.
     "    Its `N in Ks` = the health that unit lost to hits in the window plus what its shields absorbed (`(X absorbed)` is",
-    "    that part). Damage a Time Dilation / Stretch Time held back counts when it lands (a `deferred …` source), not as absorbed.",
+    `    that part). Damage a ${deferralShieldNames()} held back counts when it lands (a \`deferred …\` source), not as absorbed.`,
     ...(mixedSchoolSourceRendered ? [TOP_SOURCE_MIXED_SCHOOL_LEGEND] : []),
     // A21 (user ruling 2026-09-30): HP on press lines is read at the press
     // (worded without the literal line tags: tests and scans find press
@@ -508,10 +512,15 @@ export function formatTimeline(
           "    Ultimate Penitence is one [ENEMY CD] line carrying these same readings: it is an offensive cooldown that also shields the caster;",
         ]
       : []),
+    ...(enemyDefLines.some((l) => l.includes(FEIGN_NO_TACTICS_NOTE))
+      ? [
+          `    \`(${FEIGN_NO_TACTICS_NOTE})\` = a Feign Death of a hunter without the Survival Tactics PvP talent: it drops the hunter as a target and stops casts aimed at it, shields nothing, and the log writes no end for it — a fact only: KILL ATTEMPTS never names it;`,
+        ]
+      : []),
     "    `(absorb Nk, Ts)` = a shield, not an immunity — the unit can still be hit; Nk = what it absorbed while up (no",
     "    figure = the log shows none; a bare `(absorb)` states the mechanism only). `(heal proc)` = Nature's Guardian",
-    "    healed its owner; `(cheat-death proc)` = Cheat Death / Cauterize refused a killing blow — passives nobody pressed,",
-    "    and the unit can still be hit. KILL ATTEMPTS counts an `immune` line as a forced immunity (an `immune to …` one only against a go in its schools), names the three procs",
+    `    healed its owner; \`(cheat-death proc)\` = a talent (${CHEAT_DEATH_PROC_NAMES.join(" / ")}) refused a killing blow — passives nobody pressed,`,
+    "    and the unit can still be hit. KILL ATTEMPTS counts an `immune` line as a forced immunity (an `immune to …` one only against a go in its schools), names the procs",
     "    `self-saved (X)` and words a unit's own press of anything else here `popped X`.",
     "    An aura that ended before its full duration says why when the log does: `— dispelled by X's Spell` /",
     "    `— stolen by …`, `— ended at death` / `— its target died`, `— used up, absorbed Nk` / `— used up` (an absorb eaten through);",
@@ -553,7 +562,7 @@ export function formatTimeline(
     "    `| during it: A Nk on target · X% of their enemy-player damage · direct/periodic · damage in K of M s` = what each",
     "    friendly who had hit that unit in the 3 s before the external kept doing while it was up — from the aura going up to its removal (damage on it, share of",
     "    their damage on enemy players — what landed, what shields absorbed and what was held back, on both sides of the share — seconds with damage; `(+Ak absorbed)` = eaten by the target's shields;",
-    "    `+Dk deferred` = held back by a Time Dilation / Stretch Time on the target — it lands later as that unit's",
+    `    \`+Dk deferred\` = held back by a ${deferralShieldNames()} on the target — it counts when it lands, as that unit's`,
     "    own damage; for a school-limited wall, how much of it was in the wall's school; `N hits immune` = hits the",
     "    target was immune to).",
     "    A measurement, not a verdict — the team's CC lines say whether they could act.",
@@ -583,7 +592,7 @@ export function formatTimeline(
       : []),
     ...(disarmLineCount > 0
       ? [
-          "  [DISARM] = a disarm on a player of your team: weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.",
+          "  [DISARM] = a disarm on that player (your team's or an enemy): weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.",
         ]
       : []),
     ...(gripLineCount > 0
@@ -734,7 +743,7 @@ export function formatTimeline(
     ...(drClashEntries.length > 0 ? DR_CLASH_LEGEND : []),
     ...(procLinesEmitted
       ? [
-          "[PROC] = an automatically applied effect (a passive or a talent-replaced button; `(no press)` = a cooldown's aura a talent or another spell put up, the button not spent); no button of ITS OWN was pressed at that second. `(with X)` = it went out in the same millisecond as that player's press of X, as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. `(cheat-death proc)` = Cauterize / Cheat Death refused a killing blow on that player — a passive, not a press, and they could still be hit.",
+          `[PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; \`(no press)\` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. \`(with X)\` = it went out together with that player's press of X (within ${PROC_TRIGGER_LEAD_MS} ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. \`(cheat-death proc)\` = a talent (${CHEAT_DEATH_PROC_NAMES.join(" / ")}) refused a killing blow on that player — a passive, not a press, and they could still be hit.`,
         ]
       : []),
     "",
@@ -769,6 +778,7 @@ export function formatTimeline(
       rosterSides,
       allUnits,
       zoneId: ctx.params.zoneId,
+      combat: ctx.params.combat,
     }),
   );
 

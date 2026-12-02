@@ -4,6 +4,7 @@ import {
   effectAuraViaName,
   ownEffectAurasOfCast,
   TALENT_EFFECT_AURAS_OF_CAST,
+  triggeredEffectAurasOfCast,
 } from "../data/castEffectAuras";
 import { CHANNELED_SPELL_IDS } from "../data/channeledGenerated";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
@@ -18,6 +19,7 @@ import { castBarsOfCooldown, castBarStartsInRound } from "../utils/castCancels";
 import { IPlayerCCTrinketSummary } from "../utils/ccTrinketAnalysis";
 import {
   canonicalSpellId,
+  CD_SECONDS_FLOAT_NOISE,
   cdAvailableAt,
   cdChargesReadyAt,
   cdIsProcOnly,
@@ -34,6 +36,7 @@ import {
   kitSpellNameOf,
   lockCastsOf,
   ownPressLockout,
+  ownShortestRecast,
   type PressLockoutDebuff,
   pressSpentBy,
   readyAfterReductions,
@@ -49,12 +52,14 @@ import {
 } from "../utils/enemyCDs";
 import { sumIncomingPressure } from "../utils/incomingPressure";
 import { logInstantOf } from "../utils/logEra";
+import { NO_PRESS_SUFFIX } from "../utils/offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "../utils/overrideVariantEra";
 import { ownerPetGoneAt, PET_COMMAND_SPELL_IDS } from "../utils/petPresence";
 import type { CastFailedEvent } from "../utils/rawStreams";
 import { toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
+import { playableEndMs } from "../utils/roundEnd";
 import { getPvpToolkit } from "../utils/talentBehaviors";
 import { unitLogInstant } from "../utils/talents";
 import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
@@ -151,7 +156,7 @@ export function buildPlayerLoadout(
   // in the model's own head (bare-fact bypass lesson, 8fba412 precedent), so
   // the semantics are stated in-band where the kit is rendered.
   lines.push(
-    "  NOTE: each unit's kit below lists only abilities there is evidence this player actually has THIS round (talent selection, PvP talents, casts, or a defensive every player of that spec owns without a talent). Do not base coaching on class/spec abilities absent from these lists — talents differ per player and, in Solo Shuffle, per round.",
+    "  NOTE: each unit's kit below lists only abilities there is evidence this player actually has THIS round (talent selection, PvP talents, casts, or a defensive or a silence every player of that spec owns without a talent). Do not base coaching on class/spec abilities absent from these lists — talents differ per player and, in Solo Shuffle, per round.",
   );
 
   // Use separate maps to prevent a friendly and enemy sharing a display name from
@@ -270,6 +275,22 @@ export function buildPlayerLoadout(
   // `[60s, lasts 12s]` while the [RES] row of a press read `(71s)` — 2,121
   // `cd:` entries of the 605-file capture sat above the kit's own number.
   let shortenedPrinted = false;
+  // T316: the presses the kit's own-recast reading takes end where play
+  // does (`playableEndMs`, the gate's `roundEndAt`): a press after the
+  // deciding death is no press of the round (codex 85-tk-L8-T316-1 #2)
+  const recastUntilS = roundMs
+    ? (Math.min(
+        roundMs.endTime,
+        playableEndMs(
+          roundMs,
+          Array.isArray(roundMs.units)
+            ? (roundMs.units as unknown[])
+            : Object.values(roundMs.units ?? {}),
+        ) ?? Infinity,
+      ) -
+        roundMs.startTime) /
+      1000
+    : Number.POSITIVE_INFINITY;
   const cdSecondsLabel = (cd: IMajorCooldownInfo): string => {
     const official = spellEffectData[cd.spellId]?.cooldownSeconds;
     if (
@@ -338,7 +359,10 @@ export function buildPlayerLoadout(
       ...cd,
       casts: (cd.casts ?? [])
         .filter((c) => !c.freeRecast)
-        .map(({ freeRecastUntil: _window, ...c }) => c),
+        // …nor a bonus charge in hand (T292), which reads the same way
+        .map(
+          ({ freeRecastUntil: _window, bonusChargeHeld: _bonus, ...c }) => c,
+        ),
       ...(cd.sharedCasts
         ? { sharedCasts: cd.sharedCasts.filter((c) => !c.freeRecast) }
         : {}),
@@ -364,19 +388,46 @@ export function buildPlayerLoadout(
     // 1 s reductions off 60 s are 51 s and arrive as 50.99999999999999
     // (codex 85-tk-G-T55-1d: four Deep Breath ranges on the 605 printed a
     // second low). A real fraction still floors.
+    const modelled = Math.min(
+      cd.earliestCooldownSeconds ?? cd.cooldownSeconds,
+      cd.cooldownSeconds - eventShortest,
+      rateShortest,
+      realisedShortest,
+    );
+    // T316: a range's low end is never above the unit's own shortest return
+    // in the round. Only a range's: an entry nothing shortens stays its one
+    // number — a re-press a fraction of a second inside the cooldown (the
+    // client's queue window) is no shortening, and floored it printed
+    // `[29–30s]` on 335 kit entries of the cover set (job T316-5). The kit
+    // is the round's line and reads the whole round; a [RES] row is a
+    // moment's, read beside `cdMaybeAvailableAt`, and stays on the corpus
+    // floor (coordinator ruling 2026-11-28)
+    // T369: a haste-scaled entry prints the spell's stated cooldown at the
+    // top (`unhastedCooldownSeconds`); the rating-hasted one the ledger
+    // reads is a floor-derived bound, not a figure the line states, and an
+    // entry nothing else shortens stays its one number
+    const stated = cd.unhastedCooldownSeconds ?? cd.cooldownSeconds;
+    // (within the cooldown arithmetic's float noise: a rate window's warped
+    // clock inverts to a hair under — codex 85-claude-b-T369-1 #5)
+    if (
+      cd.unhastedCooldownSeconds !== undefined &&
+      modelled >= cd.cooldownSeconds - CD_SECONDS_FLOAT_NOISE
+    )
+      return `${stated}s`;
     const soonest = cdWholeSecond(
-      Math.min(
-        cd.earliestCooldownSeconds ?? cd.cooldownSeconds,
-        cd.cooldownSeconds - eventShortest,
-        rateShortest,
-        realisedShortest,
-      ),
+      cdWholeSecond(modelled) < cd.cooldownSeconds
+        ? Math.min(
+            modelled,
+            ownShortestRecast(cd, recastUntilS)?.gapSeconds ??
+              cd.cooldownSeconds,
+          )
+        : modelled,
     );
     if (soonest < cd.cooldownSeconds) {
       shortenedPrinted = true;
-      return `${Math.max(0, soonest)}–${cd.cooldownSeconds}s`;
+      return `${Math.max(0, soonest)}–${stated}s`;
     }
-    return `${cd.cooldownSeconds}s`;
+    return `${stated}s`;
   };
   const fmtCDLabel = (cd: IMajorCooldownInfo, caster?: ICombatUnit) =>
     // a proc-only entry's "charges" are inferred from how often it procced
@@ -485,11 +536,27 @@ export function buildPlayerLoadout(
     );
     const observedOnly: string[] = [];
     const seen = new Set<string>();
+    // one ability is one entry: an occurrence the timeline names
+    // `X (no press)` (an aura with no press of it) is the X the kit or a
+    // pressed occurrence already lists, and one the timeline has a press
+    // of later stands for it (GH #225 B1, pipeline T375 — 2c47e3d5:
+    // `Malevolence [60s], … Malevolence (no press) [?]`)
+    const abilityOf = (name: string) =>
+      name.endsWith(NO_PRESS_SUFFIX)
+        ? name.slice(0, -NO_PRESS_SUFFIX.length)
+        : name;
+    const pressedNames = new Set(
+      player.offensiveCDs
+        .map((cd) => cd.spellName)
+        .filter((n) => !n.endsWith(NO_PRESS_SUFFIX)),
+    );
     for (const cd of player.offensiveCDs) {
+      const ability = abilityOf(cd.spellName);
       if (
-        kitNames.has(cd.spellName) ||
+        kitNames.has(ability) ||
         (canonicalSpellId(cd.spellId, logEpochMs) !== cd.spellId &&
           kitIds.has(canonicalSpellId(cd.spellId, logEpochMs))) ||
+        (ability !== cd.spellName && pressedNames.has(ability)) ||
         seen.has(cd.spellName)
       )
         continue;
@@ -503,7 +570,9 @@ export function buildPlayerLoadout(
           ? `${cd.spellName} [?]`
           : cd.availableAgainAtSeconds === null
             ? `${cd.spellName} [proc]`
-            : `${cd.spellName} [${cd.cooldownSeconds}s]`,
+            : // T369: the stated cooldown, not the rating-hasted one
+              // (codex 85-claude-b-T369-1 #4)
+              `${cd.spellName} [${cd.statedCooldownSeconds ?? cd.cooldownSeconds}s]`,
       );
     }
     const enemyUnit = enemyUnitFor(player.playerName);
@@ -648,7 +717,7 @@ export const RES_OPENER_SKIP_S = 5;
 
 /** The kit's `[a–Ns]` (fact2, 2026-10-20): written when a kit carries one. */
 export const KIT_SHORTENED_CD_LEGEND =
-  "  NOTE: `[a–Ns]` on a kit = a cooldown that combat shortens (a talent like Anger Management, or presses this round brought back early by events): it is back N s after a press at the latest, and has been seen back after a s at the soonest — the same range the [RES] rows print.";
+  "  NOTE: `[a–Ns]` on a kit = a cooldown that combat shortens (a talent like Anger Management, or presses this round brought back early by events): it is back N s after a press at the latest, and has been seen back after a s at the soonest.";
 
 /**
  * One cooldown's state on a [RES] line, through the shared predicate
@@ -1052,6 +1121,54 @@ interface ResourceSnapshotParams {
   openerPrints?: boolean;
 }
 
+/** How long `[RES] enemy:` shows a press with no effect span of its own (an
+ * instant cooldown: nothing in the log to count down). */
+export const RES_ENEMY_INSTANT_WINDOW_S = 8;
+
+/**
+ * The window `[RES] enemy:` shows an enemy offensive press for: to its
+ * effect's own end (`enemyEffectOwnEndSeconds`), or — a press with no effect
+ * span — `RES_ENEMY_INSTANT_WINDOW_S` (`instant`). Undefined = no window: a
+ * press that logged no span and is known not to have run. One selection for
+ * the row and for scan5 `t260`.
+ */
+export function resEnemyEffectWindow(
+  cd: Parameters<typeof enemyEffectOwnEndSeconds>[0] & {
+    spellId: string;
+    castTimeSeconds: number;
+    refusedAtPress?: boolean;
+  },
+): { endSeconds: number; instant: boolean } | undefined {
+  const buffDuration = enemyEffectOwnEndSeconds(cd) - cd.castTimeSeconds;
+  // a press whose effect lives only on a talent's aura (Divine Toll →
+  // Divine Resonance, GH #184 part B, user ruling 2026-11-05 option A)
+  // and logged none has no span: the 8 s would state a window the log
+  // never showed
+  if (buffDuration <= 0 && TALENT_EFFECT_AURAS_OF_CAST[cd.spellId])
+    return undefined;
+  // nor has a press whose effect lives on an aura DB2 chains to it
+  // (`triggeredEffectAurasOfCast`: Champion's Spear 376079 → 376080) and
+  // that logged none — landing is read from the aura line (pipeline T260;
+  // 27f20fb3: the spear's chain MISSED a Demonic Gateway, no 376080 on any
+  // player, and `Champion's Spear(4s left)` printed after its warrior died)
+  if (!(buffDuration > 0) && triggeredEffectAurasOfCast(cd.spellId).length > 0)
+    return undefined;
+  // a channel with no length never ran (`channelRefusedAtCast`, fact11
+  // D39: Ray of Frost into a Grounding Totem, IMMUNE at the press) — no
+  // instant cooldown, nothing running
+  if (!(buffDuration > 0) && CHANNELED_SPELL_IDS.has(cd.spellId))
+    return undefined;
+  // nor did a press the game refused (`refusedAtPress`, T29: Deathmark
+  // into two IMMUNE, b74d7bf6 r1 2:45)
+  if (cd.refusedAtPress) return undefined;
+  return buffDuration > 0
+    ? { endSeconds: cd.castTimeSeconds + buffDuration, instant: false }
+    : {
+        endSeconds: cd.castTimeSeconds + RES_ENEMY_INSTANT_WINDOW_S,
+        instant: true,
+      };
+}
+
 export function buildResourceSnapshot(params: ResourceSnapshotParams): string {
   const line = buildResourceSnapshotOnce(params);
   // fact2 (2026-10-20): a first-5-s row that prints says what was ready on
@@ -1334,21 +1451,9 @@ function buildResourceSnapshotOnce({
       // "5s left" at 35 s (codex review): no cap. If duration is 0 (instant
       // cast), show it for 8 seconds to ensure AI has context.
       // …its own end when it was still up as the slice ended (T41)
-      const buffDuration = enemyEffectOwnEndSeconds(cd) - cd.castTimeSeconds;
-      // a press whose effect lives only on a talent's aura (Divine Toll →
-      // Divine Resonance, GH #184 part B, user ruling 2026-11-05 option A)
-      // and logged none has no span: the 8 s would state a window the log
-      // never showed
-      if (buffDuration <= 0 && TALENT_EFFECT_AURAS_OF_CAST[cd.spellId])
-        continue;
-      // a channel with no length never ran (`channelRefusedAtCast`, fact11
-      // D39: Ray of Frost into a Grounding Totem, IMMUNE at the press) — no
-      // instant cooldown, nothing running
-      if (!(buffDuration > 0) && CHANNELED_SPELL_IDS.has(cd.spellId)) continue;
-      // nor did a press the game refused (`refusedAtPress`, T29: Deathmark
-      // into two IMMUNE, b74d7bf6 r1 2:45)
-      if (cd.refusedAtPress) continue;
-      const end = cd.castTimeSeconds + (buffDuration > 0 ? buffDuration : 8);
+      const window = resEnemyEffectWindow(cd);
+      if (!window) continue;
+      const end = window.endSeconds;
       // F20 D25: spent by the row's second on the friendly half's predicate
       // (`pressSpentBy` — the rendered second, A45), not `ago >= 0` against
       // the floored row time, which dropped every press at s + 0.xxx.

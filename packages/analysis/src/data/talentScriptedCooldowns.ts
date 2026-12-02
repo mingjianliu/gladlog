@@ -29,6 +29,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { buffFullDurationForCaster } from "../utils/buffDuration";
+import { isFormReshiftCast } from "../utils/castPress";
 import type { LogInstant } from "../utils/logEra";
 import { logInstantOf } from "../utils/logEra";
 import {
@@ -37,14 +38,20 @@ import {
   PATCH_1215_ZONE_BAND_TAKES,
 } from "../utils/logEra";
 import { isResyncBatchAt } from "../utils/resyncBatch";
+import { nonPlayerUnitKill } from "../utils/summonLife";
+import { superchargedFinisherRows } from "../utils/superchargedPoints";
 import { PATCH_1215_GOLIVE_EPOCH_MS } from "../utils/talents";
+import { SUPERCHARGED_FINISHERS } from "./castParamDurations";
 import {
   type ISetBonusEventCredit,
   setBonusHeld,
   wearsSetBonus,
 } from "./classSetBonuses";
+import { isWeaponClassAttackRow } from "./spellDamageClass";
+import { SUPPRESS_TARGET_PROCS_SPELL_IDS } from "./spellDamageClassGenerated";
 import { spellEffectData } from "./spellEffectData";
 import { spellSchoolMask } from "./spellSchools";
+import { ccSpellIds } from "./spellTags";
 
 export interface IFreeRecastWindow {
   /** the spell whose press opens the window */
@@ -82,9 +89,16 @@ export const FREE_RECAST_WINDOWS: Readonly<Record<string, IFreeRecastWindow>> =
     // The row only exists on the ledger since Leap of Faith entered it for
     // every priest spec (`ENEMY_ONLY_SAVE_IDS`); before that these presses
     // were the healer gap-filler's and carried no cooldown.
+    // The window is the self aura 458650 "Save the Day" (DB2 SpellMisc
+    // DurationIndex 32 = 6000 ms; pipeline T361, GH #158): ef085806 r964
+    // pressed 97.45 s, aura applied 2 ms later, second press 6.001 s after
+    // the first and the aura's REMOVED 1 ms after that — 1 ms past a 6 s
+    // window from the press. Holders 1 of 186 counted gaps impossible on the
+    // 1215, non-holders 0 of 213 rounds.
     "440669": {
       spellId: "73325",
       windowS: 6,
+      windowAuraId: "458650",
       note: "Save the Day — Leap of Faith again within 6 s",
     },
     // Strafing Run (fact8 class 1, D5–8, D28–29): "Deep Breath … can be cast
@@ -130,6 +144,14 @@ export interface IEventCooldownReduction {
   /** A talent worded "each enemy hit by X": the unit's own damage rows of
    * these ids drop it too — one trigger per enemy hit (`eventTriggerTimesMs`). */
   triggerHitIds?: readonly string[];
+  /** A trigger cast (`triggerCastIds`) logged in the millisecond of a press
+   * of a target and BEFORE that press's row acts on the cooldown running
+   * then, not on the one that press starts: the log's row order is the
+   * order (T289, codex 85-tk-L8-T289-1b #1, a1cc7584 r2: Zenith, then
+   * Rising Sun Kick four rows later, both 56.163 s — the kick read as back
+   * the instant it was pressed). Opt-in per row: as a rule for every
+   * trigger it is wrong (T240 1c #1, Grounding Totem). */
+  triggerCastRowOrderInPressMs?: true;
   /** With `triggerHitIds`: at most this many hits of one use count (the
    * talent's "up to N sec" cap ÷ `seconds`). */
   maxHitsPerUse?: number;
@@ -146,6 +168,22 @@ export interface IEventCooldownReduction {
   triggerSummonIds?: readonly string[];
   /** With `triggerSummonIds`: how long the summon lives (its DB2 duration). */
   summonFadeMs?: number;
+  /** With `triggerSummonIds`: the summoned creatures are read as fade
+   * windows, not instants (`creatureFadeWindows`) — creature id (the GUID's
+   * 6th field) → the longest it can live, in ms. Read both for creatures a
+   * holder SPELL_SUMMON row names and for the ones the log ties to the
+   * holder only through the owner field. A fade is credited at the window's
+   * end; an owner-field-only creature's is dropped when a press of a
+   * `targets` spell falls inside its window (`creatureFadeTimesMs`).
+   * `summonFadeMs` is not read for such a row. */
+  creatureLifeMs?: Readonly<Record<string, number>>;
+  /** With `creatureLifeMs`: a talent that makes some creatures live longer —
+   * its lives replace the row's for a holder (and, with the holder's talents
+   * unknown, the longer one is read). */
+  creatureLifeTalent?: {
+    talentSpellId: string;
+    lifeMs: Readonly<Record<string, number>>;
+  };
   /** "Interrupting a spell with X": the unit's own SPELL_INTERRUPT rows of
    * these (interrupt-effect) ids. */
   triggerInterruptIds?: readonly string[];
@@ -172,6 +210,13 @@ export interface IEventCooldownReduction {
      * whole — a dodge or an immunity is no damage taken), and no debuff
      * applications */
     damageSchoolMask?: number;
+    /** "Taking a melee or ranged attack" (a proc mask of taken melee /
+     * ranged auto attack and melee- / ranged-class spell, no magic-class
+     * bit): only weapon-class hits (`isWeaponClassAttackRow`: a swing, or a
+     * spell row DB2 classes Melee or Ranged, whatever its school), only
+     * ABSORB misses, and no debuff applications. With `damageSchoolMask`
+     * too, a hit either one admits counts. */
+    weaponClassAttacks?: true;
   };
   /** Bonuses on every give-back of this entry, added up: `pct` while the
    * unit's own `whileSelfAuraId` buff is up (Apotheosis +200 %), `pctPerRank`
@@ -270,6 +315,39 @@ export interface IEventCooldownReduction {
     hitIds: readonly string[];
     withinMs: number;
     windowMs: number;
+  };
+  /** "Interrupting a spell with X", for a channel the game counts and the
+   * log shows no interrupt row for: the unit's own cast of `castIds` on a
+   * unit whose last cast before it, at most `withinMs` earlier, is one of
+   * `channelIds`, with no SPELL_INTERRUPT row of the unit in that
+   * millisecond (that one is `triggerInterruptIds`'), and no control put
+   * on that unit since the channel began (a control ends the channel before
+   * the kick does). Needs the round's other units (`eventTriggersFor`'s
+   * `unitById`); without them it gives nothing. */
+  triggerCastIntoChannel?: {
+    castIds: readonly string[];
+    channelIds: readonly string[];
+    withinMs: number;
+    /** how long after the cast its SPELL_INTERRUPT row may come: the kick
+     * audit's `LANDED_PAIR_MS` (utils/enemyInterrupts, which imports this
+     * module — the test pins the two equal) */
+    interruptRowWithinMs: number;
+  };
+  /** The trigger cast's own aura rising on the unit with no SUCCESS row of
+   * that id within `AURA_WITHOUT_CAST_ROW_MS` of it: the cast row the log
+   * left out. Beside `triggerCastIds`, never instead of it. */
+  triggerSelfAuraAppliedNoCastIds?: readonly string[];
+  /** "X now applies <a stacking buff of the unit's own>", where the stack
+   * it adds is what takes time off: the unit's own cast of `byCastIds`
+   * whose own dose of `auraId` — a stack gained within
+   * `PER_PRESS_OWN_DOSE_MS` of the cast — left the buff between
+   * `minStacksAfter` and `maxStacksAfter` (`castDoseTriggerTimesMs`). A
+   * cast that added no stack (the buff at its cap) is no trigger. */
+  triggerCastDose?: {
+    byCastIds: readonly string[];
+    auraId: string;
+    minStacksAfter: number;
+    maxStacksAfter: number;
   };
   /** What one trigger gives back. Not always one number, so no reader takes
    * it from here: `eventTriggersFor` hands every trigger out with its own
@@ -378,7 +456,7 @@ export interface IHolderSeconds {
 export const STORM_CONDUIT_HOTFIX_EPOCH_MS = Date.UTC(2026, 7, 18, 0, 0, 0);
 
 /** Every shaman totem is Nature school (DB2 SpellMisc.SchoolMask 8 for all
- * of these at 12.1.5.69594), so Storm Conduit's "Nature totems" is every
+ * of these at 12.1.5.70391), so Storm Conduit's "Nature totems" is every
  * totem. Stone Bulwark 108270 and Mana Tide 16191 are Nature too but have
  * zero corpus casts (observedSpellIdsGenerated) — left out, a dead id only
  * looks authoritative (Curated-List Completeness Rule). */
@@ -413,9 +491,48 @@ const DEVASTATION_4PC_CAUSALITY: ISetBonusEventCredit = {
   addSeconds: 0.05,
 };
 
+/** Brewmaster's "Brews" (pipeline T270): Celestial Brew, Celestial
+ * Infusion, Purifying Brew, Fortifying Brew, Black Ox Brew — the set Keg
+ * Smash / Tiger Palm / Blackout Combo reduce (no DB2 label of its own). */
+const BREWS = ["322507", "1241059", "119582", "115203", "115399"] as const;
+/** Blackout Combo 228563's REMOVED by the Keg Smash it empowers sits in the
+ * cast's own millisecond (0–1 ms, 125/125 in 41243fd2); wider would take a
+ * buff that ran out beside the cast (codex 85-tk-L6-T270-1 #5). */
+const BLACKOUT_COMBO_SPENT_MS = 5;
+
 export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   Record<string, IEventCooldownReduction>
 > = {
+  // Vicious Agility (Slayer hero talent, 444777; pipeline T361, the T359
+  // gap-closer residue): 「Heroic Leap reduces the cooldown of Charge by
+  // $s1 sec and Charge reduces the cooldown of Heroic Leap by $s2 sec.」
+  // DB2 12.1.5.70783 SpellEffect 444777 effects 0 / 1: aura 4 (a dummy, no
+  // class mask — the tooltip names both spells) base 5 / 2, PvpMultiplier 1.
+  // Heroic Leap logs its cast as 52174 (the cooldown row is 6544; 605 / 1215
+  // SPELL_CAST_SUCCESS rows: 52174 689 / 612, 6544 0 / 0 — the trigger is
+  // 52174 alone, so one leap is never credited twice, codex T361-1 #4). Corpus
+  // (605 + 1215, cooldownRecastScan T359-2 records, sequential-recharge
+  // replay, a press more than 0.5 s before a charge is back = impossible):
+  // holders (444777 in COMBATANT_INFO) Charge 144 impossible of 566
+  // unit-rounds → 31 with the give-backs; non-holders (the control) Charge
+  // 6 of 239 → 6. The other half (Charge −2 s on Heroic Leap: Heroic Leap 44
+  // of 244 → 12, control 12 → 12) targets Heroic Leap's ledger entry, 6544
+  // since T359's 52174 → 6544 alias (`CAST_ID_ALIASES`); before it the 52174
+  // entry had no cooldown row and a 6544 entry no cast (codex T361-1b #1,
+  // d5f35ce9 r1). The gap reader asks that entry (`gapCloserStateAt`).
+  "444777": {
+    targets: ["100"],
+    triggerCastIds: ["52174"],
+    seconds: 5,
+    note: "Vicious Agility — Heroic Leap −5 s on Charge",
+  },
+  "444777:leap": {
+    talentSpellId: "444777",
+    targets: ["6544"],
+    triggerCastIds: ["100"],
+    seconds: 2,
+    note: "Vicious Agility — Charge −2 s on Heroic Leap",
+  },
   // Storm Conduit (PvP, Elemental / Restoration): "Casting Lightning Bolt or
   // Chain Lightning reduces the cooldown of Astral Shift, Gust of Wind, Wind
   // Shear and your Nature totems by 1 sec." DB2 dummy 1000 ms. Corpus
@@ -504,6 +621,21 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // 0.41 s, 0 of 38 below −0.5 s. 22 gaps on non-holders, lowest 59.98 s: the
   // talent is what splits them. No Seed cast fell inside a holder's gap in
   // that sample; Seed is the tooltip's half.
+  // FLAG (T316, scan5/t316 cdResidual): 6 recasts on the 605 and 1 on the
+  // 12.1.5 files come 0.8–1.5 s early, each one trigger short. No
+  // mechanism found — the row is unchanged.
+  // Re-checked (pipeline T377, GH #158 residue, on d6be4e375): the same
+  // 6 | 1, residuals 0.73–1.48 s, every one under a single 1.5 s trigger; no
+  // log stall inside any of the gaps; no other DB2 row reaches Dark Harvest
+  // (class family 5 mask 0, its label rows are duration and damage, not
+  // cooldown). Recorded unexplained (global2). Web lead (searched by spell /
+  // talent name, 2026-11-30): an Icy Veins summary says spending Soul Shards
+  // reduces Dark Harvest via Cull the Weak (page unreadable, 403;
+  // warcraft.wiki.gg has no such sentence). DB2 SpellPower: the other shard
+  // spender in these gaps is Soulburn (Haunt costs mana). Not supported: over
+  // every holder gap (320 | 221) the residual floor does not drop with the
+  // Soulburn count (2 → −1.49 s, 3 → +0.99 s), and 2 of the 6 early presses
+  // have no Soulburn in the gap.
   "1259886": {
     targets: ["1257052"],
     triggerCastIds: ["1259790", "27243"],
@@ -534,6 +666,52 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: 1.25,
     ownedBySetBonus: { itemSetId: "1990", pieces: 4, specs: ["72"] },
     note: "Fury 12.0 4pc — Rampage: Odyn's Fury −1.25 s",
+  },
+  // Havoc 12.1 4pc 1296612 (set 2056, spec 577; pipeline T264): 「Essence
+  // Break now applies and benefits from the effects of Cycle of Hatred」 —
+  // scripted, no cooldown row in DB2 (Cycle of Hatred 258887 is two dummies,
+  // 2500 ms and 10 s; build 12.1.5.70391). Applying it while Eye Beam is on
+  // cooldown takes its 2.5 s off the cooldown under way — the stack a press
+  // of Eye Beam adds itself never does (`PER_PRESS_STACK_COOLDOWNS`: the
+  // stacks BEFORE the press). Corpus, raw rows of the 285 12.1.5-manifest
+  // logs, 481 Eye Beam recast pairs with no Metamorphosis between, every
+  // Havoc a 4-piece holder; smallest gap by stacks before the press and
+  // where the Essence Break dose inside the cooldown left the buff:
+  //   0 before, dose to 2: 27.86 s (n 11; 30.0 with no dose, n 23)
+  //   1 before, dose to 3: 25.17 s (n 30, 13 under 27.5; 30.03 with none, n 4)
+  //   2 before, dose to 4: 25.05 s (n 22) against 25.01 with none (n 77)
+  //   3 / 4 before (no dose possible): 22.47 (n 96) / 19.98 (n 218)
+  // so a dose to 2 or 3 gives 2.5 s and the dose that fills the fourth
+  // stack gives nothing (`maxStacksAfter` 3). The corpus chose it on thin
+  // evidence, no mechanism known: crediting it would move the return in 17
+  // of those 22 pairs (the full 2.5 s in 11, less in 6 where the dose is
+  // late), and none of the 17 was pressed before the uncredited 25 s
+  // (e34064e8 r3: 52 ms after it) — where, of the Eye Beam pairs with the
+  // dose early enough for the full 2.5 s, the dose to 2 was pressed
+  // before its uncredited cooldown in 6 of 9 and the dose to 3 in 12 of
+  // 27. No refusal lies between the two readings; the row keeps the later
+  // one (a later `back` than the truth, never an early "ready").
+  // A first application (0 → 1, an Essence Break before any Eye Beam: 1 in
+  // the 285 logs, no Eye Beam on cooldown) is outside what was measured —
+  // `minStacksAfter` 2.
+  // Stacks before only: 18 of the 481 recasts impossible (gaps 25.2–29.4 s
+  // against 27.5 / 30); with the row 0, the tightest 0.17 s after its
+  // return, 41 presses repriced. Control: the 605 manifest (12.1.0, where
+  // an Essence Break dose inside an Eye Beam cooldown occurs 3 times in 705
+  // pairs) — 151 pairs at 1 stack before, floor 27.48 s; 0 repriced.
+  "1296612": {
+    targets: ["198013", "452497"],
+    triggerCastIds: [],
+    triggerCastDose: {
+      byCastIds: ["258860"],
+      auraId: "1214887",
+      minStacksAfter: 2,
+      maxStacksAfter: 3,
+    },
+    seconds: 2.5,
+    ownedBySetBonus: { itemSetId: "2056", pieces: 4, specs: ["577"] },
+    requiresTalentId: "258887",
+    note: "Havoc 12.1 4pc — Essence Break's Cycle of Hatred stack (to 2 or 3): Eye Beam −2.5 s",
   },
   // Slipstream (Scalecommander, 441257; T137): 「$?s403631[Breath of Eons]
   // [Deep Breath] resets a charge of Hover」 — a dummy; the press of the
@@ -589,7 +767,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   },
   // Lethal Calibration (Survival, FT F20 2026-10-11): "Each enemy hit by
   // Wildfire Bomb reduces the cooldown of Boomstick by 2.0 sec, up to 10
-  // sec." DB2 12.1.5.69594: SpellEffect 1272696 (aura 42, a server proc —
+  // sec." DB2 12.1.5.70391: SpellEffect 1272696 (aura 42, a server proc —
   // no trigger spell, no class mask) base 2000 ms, and 1285246 dummy 5 = the
   // cap in hits; the tooltip is `$s1/1000` and `$s1/1000*$s2`.
   // Corpus, 605 new-season files (ledgerImpossibleCastScan, talents from
@@ -617,10 +795,10 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // cooldown of Incarnation: Tree of Life is reduced by 5.0 sec when Grove
   // Guardians fade." DB2 12.1.5.70391: 393381 dummy −5000 (no class mask, a
   // server script), 393418 the 10 s summon pulse; a Grove Guardian (102693)
-  // lives 8 s. Every guardian counts — pressed, summoned by the pulse, or by
-  // Reforestation's free Tree of Life. The fade is read as summon + 8 s: a
-  // killed guardian may fade sooner, never later, so the model's ready
-  // instant is never before the game's. 98 % of Restoration Druids take it.
+  // lives 8 s in DB2. Every guardian counts — pressed, summoned by the
+  // pulse, or by Reforestation's free Tree of Life. Its fade is read as a
+  // window (pipeline T399, below), not summon + 8 s. 98 % of Restoration
+  // Druids take it.
   // Corpus, 2,000 new-season files (every 3rd of the 08-28 manifest), 317
   // Tree of Life recast pairs (form re-shifts dropped): the bare 180 s holds
   // for few of them; 180 − 5 × (guardians summoned in the gap) − 15 ×
@@ -631,13 +809,60 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // recast pairs on its own 90 s, 35 come back early by up to 31 s; with
   // Guidance's 5 s per faded guardian and Control of the Dream's credit 2
   // are left, at 2.7 and 3.9 s — inside a guardian killed before its 8 s.
+  // The Dryads count too (user ruling 2026-11-29, pipeline T378, GH #158 —
+  // the T316 FLAG's 6 + 3 recasts): Keeper of the Grove's Sylvan Beckoning
+  // 1264618 (creature 255261, 8 s) and Spirit of the Thicket 1264911
+  // (creature 255363, 6 s), DB2 12.1.5.70783 SpellMisc durations, each
+  // fade −5 s like a Grove Guardian's. Forensic replay (approximate; the
+  // ledger numbers are the T378 scans): holders 9 of 181 unit-rounds
+  // impossible → 1 when every owned Treant and Dryad counts, non-holders 0
+  // of 269.
+  // Fade windows (pipeline T399, GH #235, coordinator 2026-11-30). A guardian
+  // outlives its DB2 life: its own SPELL_CAST_START / SUCCESS rows (alive
+  // then) after its SPELL_SUMMON row reach 8.80 s on the 605 (1,140 of 5,803
+  // past 8 s) and 8.99 s on the 1215, so summon + 8 s dated fades before the
+  // game's. Durability of Nature 429227 (DB2: aura 218, label, duration
+  // +20 % on 102693 only → 9.6 s) is the one DB2 mechanism, and the holder
+  // split shows it: holders' p50 8.37 s, max 10.32 s (159), non-holders'
+  // p50 7.34 s, max 8.80 s (5,803); the 1215 has no holder. The ~0.8 s past
+  // either DB2 life has no DB2 mechanism (web search nominated only
+  // Verdant Infusion, a dummy on HoTs). Lives patched upward to the corpus
+  // max (Game-Behaviour Rule 7): Grove Guardian 9.0 s, 10.4 s with
+  // Durability of Nature; Sylvan Beckoning's Dryad 9.2 s (DB2 8 s; 8.77 /
+  // 9.12 s seen, Durability of Nature holders no longer); Spirit of the
+  // Thicket's Dryad its DB2 6 s (5.2 s seen). The 1215's one 10.38 s
+  // guardian is a log-stall flush (c964b67e: rows thin out after 50.3 s, 137
+  // rows land at 53.0 s), not a longer life. A fade lies between the
+  // creature's last own cast and spawn + life (or that cast, if later), and
+  // is credited at the window's end — never before the game's fade, though
+  // across a press it now lands on the new cooldown where summon + 8 s put
+  // it 1 ms before the press (codex 85-claude-b-T399-2 #2: d86164f1 r3).
+  // Creatures the log ties to the druid only through the owner field (no
+  // SPELL_SUMMON row) are read the same way, their first row as the spawn,
+  // and dropped when a Tree of Life / Ancient of Lore press falls inside
+  // their window (user ruling 2026-11-30: only these; dropping every
+  // straddling window turned 3 + 6 allowed presses on the 605 + 1215
+  // impossible, see `creatureFadeTimesMs`). Ledger, holders' Tree of Life
+  // presses the model calls impossible, 605 | 1215: T378 2 | 0, this 1 | 0.
+  // On
+  // tk/T378 the owner-field reading explains 1 of the 2 holder presses left
+  // impossible on the 605 (dc0afedc r1143: a Treant first seen 2.7 s before
+  // the press); 4cd262af r483 stays 3.8 s short with no such creature,
+  // unexplained.
   "393371": {
     targets: ["33891", "473909"],
     triggerCastIds: [],
-    triggerSummonIds: ["102693"],
-    summonFadeMs: 8000,
+    triggerSummonIds: ["102693", "1264618", "1264911"],
+    // Grove Guardian 54983, Sylvan Beckoning's Dryad 255261, Spirit of the
+    // Thicket's Dryad 255363 (each summoned only by its own spell: 150 files
+    // of the 605, 1,229 / 181 / 67 SPELL_SUMMON rows); lives above
+    creatureLifeMs: { "54983": 9000, "255261": 9200, "255363": 6000 },
+    creatureLifeTalent: {
+      talentSpellId: "429227",
+      lifeMs: { "54983": 10_400 },
+    },
     seconds: 5,
-    note: "Cenarius' Guidance — Incarnation: Tree of Life −5 s as each Grove Guardian fades",
+    note: "Cenarius' Guidance — Incarnation: Tree of Life −5 s as each Grove Guardian or Dryad fades",
   },
   // Cooldown mastery round, 2026-10-20 (eval-private runs/cd-mastery-2026-10-20
   // research/*.md — DB2 12.1.5.70391, the 2,240-file ledger scan, raw-log
@@ -662,10 +887,26 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // Dash by 10 sec" — dummy 10. The interrupt row is SPELL_INTERRUPT 93985
   // (not the cast id 106839). Survival Instincts: holders 4 of 6 recasts
   // under the model, non-holders 0 of 13; replay 1 → 0.
+  //
+  // Pipeline T241: a Skull Bash into a Discipline Penance counts as well,
+  // though the log has no SPELL_INTERRUPT row for it (and the priest is not
+  // locked: 2d4d9d9d r309, Penance 19:37:05.307, Skull Bash 06.311, Power
+  // Word: Radiance 06.520). The 285 files dated 12.1.5, holders' Tiger's
+  // Fury pairs under 29.5 s: 35 with an interrupt row between, 14 without —
+  // every one of the 14 a Skull Bash 0.5–1.4 s after its target's Penance
+  // 47540 (gaps 20.2–28.7 s), none on anything else. Penance channels 2 s
+  // (DB2), the window here; on the 605 (all 12.1.0) Tiger's Fury has no
+  // model-impossible re-press.
   "205673": {
     targets: ["61336", "5217", "1850"],
     triggerCastIds: [],
     triggerInterruptIds: ["93985"],
+    triggerCastIntoChannel: {
+      castIds: ["93985"],
+      channelIds: ["47540"],
+      withinMs: 2000,
+      interruptRowWithinMs: 1000,
+    },
     seconds: 10,
     note: "Savage Momentum — Skull Bash interrupt: Tiger's Fury / Survival Instincts / Dash −10 s",
   },
@@ -769,6 +1010,20 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // the 90 s model, non-holders (227847) 0 of 130. Arms replay: flat 5 s a
   // use breaks 107 of 130 pairs, 5 s × stacks 0 of 129 (21 within 1 s).
   // Fury's buff and Execute ids are DB2's, not replayed (61 entries).
+  // Explained, not modelled (pipeline T377, GH #158 residue; global2 call
+  // (a)): one Bladestorm press on each corpus comes early on this row.
+  // 605 8af36676 r1053, Bladestorm at 196.0: the game credited two MISSED
+  // Executes at 162.8 and 163.9 — Sudden Death stays up (removed 6.1 / 5.1 s
+  // later), yet an Imminent Demise dose lands at each cast's own ms.
+  // 1215 718a8c44 r64, Bladestorm at 334.4: an Execute at 314.8 that hit,
+  // with an Imminent Demise dose at its ms; Sudden Death's removal row comes
+  // 152 ms after the cast, past `withinMs`.
+  // Crediting every Execute cast while Sudden Death is up (the tooltip's
+  // "using") was measured and dropped: of its 79 extra uses on the 605, 74
+  // carry neither a Sudden Death removal nor an Imminent Demise dose, and
+  // over-credit is the unsafe direction (an earlier ready time can add
+  // "Bladestorm was available"). Keying on the Imminent Demise dose stays
+  // off (global2).
   "444780": {
     targets: ["446035"],
     triggerCastIds: [],
@@ -868,18 +1123,49 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // Impish Instincts (PvP, Warlock, 409835): "Taking direct Physical damage
   // reduces the cooldown of Demonic Circle by 3 sec. Can only occur once
   // every 5 sec." DB2: aura 42 bp −3000, ProcCategoryRecovery 5000, proc
-  // mask 680 (taken melee / ranged). Physical direct hits — swings, Physical
-  // spell rows, and the ones a shield ate whole. Holders 107 of 249 early
-  // (dev) / 91 of 207 (hold-out) under the base model, non-holders 1 of 8 /
-  // 0 of 14; replay 9 / 0. Any school / every miss type cut it further but
-  // thin the pile of presses landing right at the ready instant (13 / 9 →
-  // 1–5), so DB2's numbers.
+  // mask 680 = taken melee auto attack (0x8), melee-class spell (0x20),
+  // ranged auto attack (0x80), ranged-class spell (0x200). The mask reads
+  // the attack's damage CLASS (SpellCategories.DefenseType), not its school:
+  // Final Verdict, Judgment and Blade of Justice are Holy and class 2. So a
+  // trigger is a weapon-class hit (`isWeaponClassAttackRow`) or, the
+  // tooltip's reading, a Physical-school one — swings, spell rows, and the
+  // ones a shield ate whole. Holders 107 of 249 early (dev) / 91 of 207
+  // (hold-out) under the base model, non-holders 1 of 8 / 0 of 14; replay
+  // 9 / 0 with the Physical school alone. Any school / every miss type cut
+  // it further but thin the pile of presses landing right at the ready
+  // instant (13 / 9 → 1–5), so DB2's numbers.
+  // Pipeline T266 (2026-11-25), Teleport presses the model reads as
+  // impossible, 605 archives + the 285 12.1.5 files (`cooldownRecastScan
+  // --spells 48020`; 909 + 962 model presses): Physical school alone 5 + 6;
+  // weapon class alone 1 + 3, two of them presses the Physical school had
+  // explained; either one 1 + 2. FLAG — the three left are open and stay
+  // counted (user ruling 2026-11-26: this entry as is, no idle rule):
+  // the 605 one (d780f387, 1.0 s short) was impossible before, the two
+  // 1215 ones (0.5 s and 1.4 s short) are NEW (codex
+  // 85-tk-L6-T266-1 #1: 4dd0c954 r3 127.9, 820bc81e r3 108.5 — a newly
+  // admitted hit took the 5 s lockout just before a proc the press needed;
+  // the lockout's phase decides them). Tried and rejected (review round,
+  // 2026-11-26): "a hit while Teleport is off cooldown neither procs nor
+  // takes the lockout" explains all three (0 + 0), but it makes the model
+  // early: the game refused Teleport as "not ready" where that model
+  // calls it ready — episodes (a unit's refusals between two presses, no
+  // cast of its own in the 1.6 s before, no interrupt lockout, past the
+  // model's exact ready instant) 1 + 0 with this entry, 1 + 2 with that
+  // rule (b0c45be2: pressed 107.9 s, refused 132.5–134.6 s, back at
+  // 135.5 s; ef085806: pressed 68.1 s, refused 88.1 s). Suppress Target Procs spells are left out (see
+  // `hostileTakenTriggers`). The Physical-school leg (the parent's reading)
+  // also admits a class-1 attack DB2's mask does not (Flurry Strikes
+  // 450617, codex -1 #3); weapon class alone is 1 + 3, so it stays.
   "409835": {
     targets: ["48020"],
     triggerCastIds: [],
-    triggerHostileTaken: { internalCooldownMs: 5000, damageSchoolMask: 1 },
+    triggerHostileTaken: {
+      internalCooldownMs: 5000,
+      weaponClassAttacks: true,
+      damageSchoolMask: 1,
+    },
     seconds: 3,
-    note: "Impish Instincts — Demonic Circle: Teleport −3 s per direct Physical hit taken (≤ 1 per 5 s)",
+    note: "Impish Instincts — Demonic Circle: Teleport −3 s per direct melee / ranged-class or Physical hit taken (≤ 1 per 5 s)",
   },
   // Causality (Devastation, 375777): "Disintegrate reduces the remaining
   // cooldown of your empower spells by 0.50 sec each time it deals damage.
@@ -1109,7 +1395,115 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     },
     note: "Energy Cycle + Ultimate Serenity — Surge of Light spent: Holy Word: Serenity −4 s",
   },
+  // Mistweaver's kick (pipeline T240): Rising Sun Kick 107428 and the talent
+  // that replaces it, Rushing Wind Kick 467307, spend the same DB2 charge
+  // category (1518, 10 s; +2 s on the Mistweaver passive 1258138, aura 453).
+  // 605 files, 12.1.0: 1,107 of 1,574 Rushing Wind Kick re-presses came
+  // inside that 12 s. Three logged mechanisms, DB2 12.1.0.69587 and
+  // 12.1.5.70391 alike (dummy rows, aura 4, no mask — the tooltips name
+  // Rising Sun Kick), read off the press before each of the 1,107:
+  //  - 493: it spent a Thunder Focus Tea stack (`CONSUMED_BUFF_PRESS_COOLDOWNS`);
+  //  - 266: a Thunder Focus Tea press came between (the reset further down);
+  //  - 348 neither: 125 with a Blackout Kick between (Teachings of the
+  //    Monastery 116645, "a 12 % chance to reset" — no row in the log) and
+  //    223 at 0.7–0.9 of the cooldown, which is haste (GH #219: no haste is
+  //    read). Not modelled, so the number still errs long for those.
+  //
+  // The tea-empowered kick's own 9 s is not a row here: it belongs to the
+  // press that spent the stack (`CONSUMED_BUFF_PRESS_COOLDOWNS`).
+  // Pool of Mists (173841, effect 2: 1000):
+  // "Renewing Mist … reduces the remaining cooldown of Rising Sun Kick by
+  // 1 sec." Held by all 126 Mistweaver rounds with a re-pressed kick.
+  "173841": {
+    targets: ["107428", "467307"],
+    triggerCastIds: ["115151"],
+    seconds: 1,
+    note: "Pool of Mists — Renewing Mist: Rising Sun Kick −1 s",
+  },
   // RESETS (seconds: Infinity — back at the trigger, every charge).
+  //
+  // Morning Breeze (1277302, Mistweaver; pipeline T240, evidence above): "Rising Sun Kick's
+  // damage is increased by your Mastery rating and Thunder Focus Tea resets
+  // its cooldown." Held by all 126 rounds.
+  "1277302": {
+    targets: ["107428", "467307"],
+    triggerCastIds: ["116680"],
+    // a tea whose cast row the log left out (codex 85-tk-L3-T240-1d #2:
+    // e7444643, kick 32.603 s, the tea's aura 33.459 s with no cast row,
+    // kicks 33.704 s and 34.671 s spending its two doses). 3 of the 616 tea
+    // applications in the 64 files.
+    triggerSelfAuraAppliedNoCastIds: ["116680"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Morning Breeze — Thunder Focus Tea resets Rising Sun Kick",
+  },
+  // Windwalker's kicks (pipeline T289). scan5/t289 `wwRecast`, the wsl2 base
+  // capture, 605 | the 12.1.5 files: Rising Sun Kick 107428 pressed before
+  // the model had it back 987 of 1,718 | 939 of 1,699 times, Fists of Fury
+  // 113656 390 of 649 | 378 of 631. DB2 12.1.5.70391, dummies with no mask
+  // (the tooltips name the spells); every one of the 3,417 kick re-presses
+  // is by a holder of Sharp Reflexes and Zenith, 3,381 by a holder of Combo
+  // Breaker, so there is no non-holder group to split on — the corpus leg
+  // is what the rows clear, and that no re-press turns out later than the
+  // model allows. Each row is gated on its talent read from COMBATANT_INFO.
+  // Rushing Wind Kick 467307 is the kick under another id (Windwalker talent
+  // 1250566: "After consuming Blackout Kick!, Rising Sun Kick has a chance
+  // to become Rushing Wind Kick") on the same DB2 charge pool: every row
+  // that names the kick names it too, as T240's Mistweaver rows do.
+  //
+  // Sharp Reflexes (261917): "Blackout Kick reduces the cooldown of Rising
+  // Sun Kick and Fists of Fury by ${$100784m3/1000}.1 sec" — Blackout Kick
+  // 100784 effect 2: 1000 ms. Zenith 1249625 effect 2 (1000): "Blackout
+  // Kick reduces the cooldown of affected abilities by an additional 1 sec"
+  // while it is up — the same give-back doubled under the Zenith buff.
+  "261917": {
+    targets: ["107428", "467307", "113656"],
+    triggerCastIds: ["100784"],
+    seconds: 1,
+    creditBonus: { whileSelfAura: { auraId: "1249625", pct: 100 } },
+    note: "Sharp Reflexes — Blackout Kick: Rising Sun Kick and Fists of Fury −1 s (−2 s inside Zenith)",
+  },
+  // RESETS.
+  // Zenith (1249625): "Activating Zenith resets the remaining cooldown on
+  // Rising Sun Kick." A Zenith press sat between 253 | 246 of the kick's
+  // early re-presses.
+  "1249625": {
+    targets: ["107428", "467307"],
+    triggerCastIds: ["1249625"],
+    triggerCastRowOrderInPressMs: true,
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Zenith — its press resets Rising Sun Kick",
+  },
+  // NOT a row, FLAG — Combo Breaker. The sentence "When Tiger Palm causes
+  // the Blackout Kick! effect, the cooldown of Rising Sun Kick is reset" is
+  // on spell 262107, which is no node of the 12.1.5 tree (`talentIdMap`);
+  // the tree's node 137384 is one dummy effect (8: the proc chance). And
+  // the log does not show it (scan5/t289, T289-11): with the kick down for
+  // 3 s more on its static 9 s, a press of the kick followed within 3 s
+  // after 7 of 59 (12 %) | 11 of 78 (14 %) Blackout Kick! applications
+  // that came with a Tiger Palm, against 877 of 6,216 (14 %) | 844 of 6,254
+  // (14 %) of the same units' other whole seconds. The effect from another
+  // source (≈ 86 % of its applications; Strike of the Windlord grants it)
+  // reads 103 of 474 (22 %) | 118 of 474 (25 %): above the baseline, no
+  // tooltip sentence, and one refusal by the game (codex 85-tk-L8-T289-1
+  // #1, 7de9da81: kick 49.980 s, the effect 52.730 s, the kick refused
+  // "not yet recovered" at 55.452 s). Unexplained, not modelled.
+  // After these two rows and the Windwalker charge-pool exemption
+  // (`SHARED_CHARGE_NOT_SPENT_BY_SPEC`), same scan and capture (T289-11):
+  // the kick 372 of 1,813 | 276 of 1,775, Fists of Fury 268 of 649 | 229 of
+  // 631. Is the Zenith reset real? With the kick down for 3 s more on its
+  // static 9 s, a press of the kick followed within 3 s after 203 of 260
+  // (78 %) | 193 of 252 (77 %) Zenith presses, against 14 % | 14 % of the
+  // same units' other whole seconds.
+  // NOT priced, FLAG: Teachings of the Monastery 116645 ("Blackout Kick has
+  // a 12 % chance to reset the remaining cooldown on Rising Sun Kick": no
+  // row in the log says it fired — the kick's 213 | 176 re-presses with a
+  // Blackout Kick between that its second does not cover), the 140 | 90
+  // with a Blackout Kick! application between (above), haste on the
+  // recharge (GH #219; 19 | 10), and Fists of Fury's remainder, 115 | 110
+  // of it with a Zenith press between (the tooltip names no Fists of Fury
+  // reset).
+  // Ordered Elements 451463 (Storm, Earth, and Fire resets the kick) is no
+  // node of the 12.1.5 Windwalker tree (`talentIdMap.json`): left out.
   //
   // Apotheosis (Holy, 200183): 「$?s235587[获得一次圣言术的使用次数]
   // [重置圣言术的冷却时间]」 — one charge of each Holy Word with Miracle
@@ -1154,39 +1548,45 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // eras (12.1.0.69587 "… resets the cooldown of Voidblade and The Hunt",
   // 12.1.5 "… Voidblade and Soul Immolation"); GH #179: the `[PRESS]` line's
   // `back` sat 9–20 s after a Pierce the Veil pressed right after an entry.
+  // Soul Immolation 1241937 is reset on both eras (user ruling 2026-11-29,
+  // pipeline T378, GH #158 — overturning the 12.1.5-only reading of codex
+  // 20-F26-07 #1 / GH #193): 12.1.0 holders' re-presses early on the
+  // 30 s × 2 model without → with the reset, 605 17 of 137 → 3, 1215 4 of
+  // 33 → 0 (forensic charge replay, approximate — the ledger numbers are
+  // the T378 scans); non-holders 0 of 50 either way; the 12.1.5
+  // holders the dated row already reset, 40 of 262 → 11. 6 presses stay
+  // unexplained (GH #158).
   "452409": {
-    targets: ["1245412"],
+    targets: ["1245412", "1241937"],
     triggerCastIds: [],
     triggerSelfAuraAppliedIds: ["1217607"],
     seconds: Number.POSITIVE_INFINITY,
-    note: "Violent Transformation — entering Void Metamorphosis resets Voidblade",
+    note: "Violent Transformation — entering Void Metamorphosis resets Voidblade and Soul Immolation",
   },
-  // Soul Immolation from 12.1.5 only (codex 20-F26-07 #1): the 12.1.0
-  // tooltip names The Hunt instead (the dated row below), so an August log
-  // gets no Soul Immolation reset from it.
-  "452409:si-1215": {
-    talentSpellId: "452409",
-    targets: ["1241937"],
-    triggerCastIds: [],
-    triggerSelfAuraAppliedIds: ["1217607"],
-    seconds: {
-      base: 0,
-      bySpec: {
-        [CombatUnitSpec.DemonHunter_Devourer]: {
-          cutoverEpochMs: PATCH_1215_GOLIVE_EPOCH_MS,
-          before: 0,
-          since: Number.POSITIVE_INFINITY,
-          zoneBandTakes: PATCH_1215_ZONE_BAND_TAKES,
-        },
-      },
-    },
-    note: "Violent Transformation from 12.1.5 — entering Void Metamorphosis resets Soul Immolation (dated)",
+  // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
+  // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
+  // 1272422 effect 0, a dummy, 10000, PvpMultiplier 1. The 285 files dated
+  // 12.1.5: 57 of 225 Voidblade model pairs came inside the 30 s, in 35
+  // rounds, every one of them a holder's (35 of 35; 11 rounds without an
+  // impossible re-press) — 78408483 r69: Voidblade 34.6 s, Collapsing Star
+  // 1221150 57.6 s, Voidblade 60.0 s (54.6 s with the 10 s); 117.7 s, star
+  // 129.5 s, 138.4 s (137.7 s).
+  "1272422": {
+    // Pierce the Veil 1245483 is the same button in Void Metamorphosis and
+    // has an entry of its own with the same presses (codex 85-tk-L3-T241-1
+    // #2: 78408483, the 34.575 s press back at 57.586 s under 1245412 and at
+    // 64.575 s under 1245483, after the 60.023 s re-press)
+    targets: ["1245412", "1245483"],
+    triggerCastIds: ["1221150"],
+    seconds: 10,
+    note: "Voidrush — Collapsing Star: Voidblade −10 s",
   },
   // Violent Transformation before 12.1.5 (GH #193, fact11; user ruling
   // 2026-11-07 「两个都修」): the 12.1.0 tooltip (69299 / 69587 enUS, 69933
   // zhCN 「进入虚空变形时，重置虚空之刃和恶魔追击的冷却时间」) resets Voidblade
   // and The Hunt; from 12.1.5.70340 it names Soul Immolation instead (the
-  // row above). Before 12.1.5 Predator's Wake 1259431 — The Hunt's button
+  // "452409" row resets Soul Immolation on both eras, user ruling
+  // 2026-11-29). Before 12.1.5 Predator's Wake 1259431 — The Hunt's button
   // under Demonsurge — is its own 90 s cooldown (`OVERRIDE_VARIANT_SHARES_
   // BY_ERA`), so it is a target of its own. 12 August files (08-28
   // manifest): 39 Wake re-presses, all 34 under 90 s (37.0–67.8 s) with a
@@ -1354,12 +1754,23 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // Restless Blades (Outlaw baseline 79096): finishers reduce "many Rogue
   // skills" by `$<cdr>` sec per combo point — dummy 10 (1.0 s), PvpMultiplier
   // 0.8. Combo points are the finisher row's second cost (whole points).
-  // DB2 leaves two readings, 1.0 s and 0.8 s; the corpus picks 1.0 — the
-  // server script reads the dummy's base, the PvP multiplier does not reach
-  // it (GH #179, 2026-11-03). Outlaw files of the 08-28 manifest, every 5th
-  // (13 files, 1,064 checked `back`s): presses the model calls impossible on
-  // the Restless Blades kit 39 at 0.8 → 3 at 1.0; hold-out, every 5th from
-  // the 3rd (12 files, 516): 23 → 2. What is left is ≤ 5.5 s, one each.
+  // DB2 leaves two readings, 1.0 s and 0.8 s. User ruling R119 (2026-11-25,
+  // T272): 0.8 s per point — the dummy with its PvP multiplier — for every
+  // log. GH #179 (2026-11-03) had picked 1.0 on 12.1.0 logs by one direction
+  // alone, the presses the model calls impossible (39 at 0.8 → 3 at 1.0 on
+  // 13 files); the other direction — the game refusing a press, `Not yet
+  // recovered`, after the model has the spell back — is logged for the
+  // log's owner only and hardly shows there (6 judged refusals on the 605
+  // logs, none after the model's return at either rate). On the 285 12.1.5
+  // logs it does: 45 of 305 judged refusals at 1.0, 0 at 0.8 (0cf7193d r4:
+  // Sprint pressed 25.6 s with 33 points spent under Jackpot before its
+  // last judged refusal at 46.59 s — under 1.19 s a point with the boost,
+  // where 1.0 × 1.4 gives 1.4 — and pressed 48.10 s right after the next
+  // Dispatch). An over-credit prints "ready" for a spell that was not; the
+  // under-credit left at 0.8 (most 1–4 s short; scan5/t136
+  // `restlessBladesPressBeforeBack`) prints a later `back` than the truth.
+  // DB2 is the same in 12.1.0 and 12.1.5. Open: 0.8 × 1.4 and about
+  // 0.86 × 1.3 fit the tight brackets alike — most are one player's.
   "79096": {
     targets: [
       "13750",
@@ -1376,7 +1787,8 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     ownedBySpecIds: ["260"],
     triggerPowerSpend: {
       powerType: 4,
-      unitsPerSecond: { base: 1 },
+      // points per second given back: 1 / 0.8 s (R119)
+      unitsPerSecond: { base: 1.25 },
       // Triple Threat 1214935 / Jackpot 1214937 (Roll the Bones outcomes,
       // GH #176): aura 108 +30 % on mask 0/0/8192/0 — Restless Blades' own
       // Dragon-Bone Dice 1259481 (T136): 「Bonuses to Restless Blades
@@ -1408,32 +1820,134 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       // PvpMultiplier 1. The Coup de Grace row 441776 states the 7 points it
       // spent. 0284fcd9 r4: Blade Flurry pressed 108.50 s and again
       // 118.12 s on the 30 s model with a Dispatch (7) and a Coup de Grace
-      // (7) between them under Jackpot — 18.6 s given back, 1.8 s short;
-      // with the 5 more, 25.3 s.
+      // (7) between them under Jackpot with Dragon-Bone Dice (40 %) — at
+      // 0.8 s a point 15.7 s given back, 4.7 s short; with the 5 more,
+      // 21.3 s.
       extraSpends: [{ castIds: ["441776"], extra: 5 }],
+      // the ids and the amounts are the duration model's table
+      // (`SUPERCHARGED_FINISHERS`): one fact, two readers
       supercharged: {
-        talentId: "470347",
-        byCastIds: ["13750"],
+        talentId: SUPERCHARGED_FINISHERS.talentSpellId,
+        byCastIds: SUPERCHARGED_FINISHERS.bySpec["260"]!.chargeCastIds,
         points: 1,
-        // Dispatch, Between the Eyes, Killing Spree, Coup de Grace
-        finisherIds: ["2098", "315341", "51690", "441776"],
-        extra: 2,
-        extraWith: { talentId: "470668", extra: 1 },
+        finisherIds: SUPERCHARGED_FINISHERS.bySpec["260"]!.finisherCastIds,
+        extra: SUPERCHARGED_FINISHERS.pointsPerCharge,
+        extraWith: {
+          talentId: SUPERCHARGED_FINISHERS.bonusTalentSpellId,
+          extra: SUPERCHARGED_FINISHERS.bonusPoints,
+        },
       },
       // GH #198 (user ruling 2026-11-07): a Fang Strike Dispatch (Outlaw
       // 12.1 4pc 1296589, buff 1301405) logs no combo-point cost; counted
       // at the maximum. 11 Outlaw logs, 39 Sprint intervals: recasts before
       // the model 2 → 1 (the third needs a finisher logged ≤ 0.1 s before
       // the press). The opposite side — 7–8 intervals where Sprint failed
-      // `not yet recovered` after the model called it back — stays open.
+      // `not yet recovered` after the model called it back — was left open
+      // then; at R119's rate no judged refusal on the 12.1.5 logs comes
+      // after the model's return. User ruling R120 (2026-11-25, T272): a Coup de Grace under
+      // Fang Strike logs no cost either and counts the same way — the
+      // maximum, plus its 5 (`extraSpends`).
       freeSpendAsMax: {
-        castIds: ["2098"],
+        castIds: ["2098", "441776"],
         consumedAuraId: "1301405",
         withinMs: 100,
       },
     },
     seconds: 0,
-    note: "Restless Blades — Outlaw finishers: −1 s per combo point on Adrenaline Rush and the Outlaw kit",
+    note: "Restless Blades — Outlaw finishers: −0.8 s per combo point on Adrenaline Rush and the Outlaw kit",
+  },
+  // Brewmaster brews (pipeline T270). Tooltips at 12.1.5.70391:
+  //  - Keg Smash 121253 `$?a322120[… reduces the remaining cooldown on all
+  //    Brews by $s4 sec]`: SpellEffect index 3, a dummy, base 3, PvP 1 —
+  //    under Shuffle 322120 (a Brewmaster talent).
+  //  - Tiger Palm 100780 `$?a137023[… all Brews … by $s3 sec]`: index 2,
+  //    base 1, PvP 1 — the Brewmaster spec aura, so baseline for 268.
+  //  - Face Palm 389942: Tiger Palm's reduction `${$s3/1000}.1` more: index
+  //    2, base 500 → 0.5 s.
+  //  - Blackout Combo 196736 → buff 228563: a Keg Smash it empowers takes
+  //    `$s3` more off (228563 index 2, base 2); Meditative Focus 1271105
+  //    (Brewmaster branch) `${$s3/1000}.1` more again (index 2, base 1000 →
+  //    1.0 s). The buff's REMOVED sits in the empowered cast's millisecond
+  //    (0–1 ms, 125/125 in 41243fd2; 112 by Tiger Palm, 13 by Keg Smash).
+  //  - Black Ox Brew 115399: "refills your Energy and Purifying Brew charges
+  //    and gives one charge of Celestial Brew or Celestial Infusion".
+  // "Brews" is a server script's set, no DB2 label of its own (22 / 16 / 292
+  // are every monk spell's); the brews this reads: Celestial Brew 322507,
+  // Celestial Infusion 1241059, Purifying Brew 119582, Fortifying Brew
+  // 115203, Black Ox Brew 115399 — all pressed in the corpus.
+  // Corpus (12.1.5, the only Brewmaster in 605 + 1215: 41243fd2, six rounds,
+  // 31 Celestial Brew presses, holder of Light Brewing −20 % and Endless
+  // Draught +1 charge → 2 charges of 72 s): presses with no charge back
+  // under the model 18 with none of this; 1 with Keg Smash / Tiger Palm /
+  // Black Ox Brew alone (55.404 s, 5.3 s short); 0 with Face Palm,
+  // Blackout Combo and Meditative Focus too.
+  "322120": {
+    targets: BREWS,
+    triggerCastIds: ["121253"],
+    seconds: 3,
+    note: "Shuffle — Keg Smash: every Brew −3 s",
+  },
+  // Tiger Palm's two give it on a landed hit only (a parried or dodged one
+  // gives nothing — SimulationCraft's `tiger_palm_t::execute` returns on
+  // `result_is_miss` before both `brews.adjust`; codex 85-tk-L6-T270-1 #1:
+  // 41243fd2 r2 33.150 s, PARRY 1 ms later); a hit a shield soaked whole
+  // landed (`landedHitRows`). Keg Smash's give it per cast.
+  "137023": {
+    targets: BREWS,
+    triggerCastIds: [],
+    triggerHitIds: ["100780"],
+    maxHitsPerUse: 1,
+    ownedBySpecIds: ["268"],
+    seconds: 1,
+    note: "Brewmaster — Tiger Palm: every Brew −1 s",
+  },
+  "389942": {
+    targets: BREWS,
+    triggerCastIds: [],
+    triggerHitIds: ["100780"],
+    maxHitsPerUse: 1,
+    seconds: 0.5,
+    note: "Face Palm — Tiger Palm: every Brew −0.5 s more",
+  },
+  "196736": {
+    targets: BREWS,
+    triggerCastIds: [],
+    triggerAuraConsumed: {
+      auraIds: ["228563"],
+      byCastIds: ["121253"],
+      withinMs: BLACKOUT_COMBO_SPENT_MS,
+    },
+    seconds: 2,
+    note: "Blackout Combo — an empowered Keg Smash: every Brew −2 s more",
+  },
+  "1271105": {
+    targets: BREWS,
+    triggerCastIds: [],
+    triggerAuraConsumed: {
+      auraIds: ["228563"],
+      byCastIds: ["121253"],
+      withinMs: BLACKOUT_COMBO_SPENT_MS,
+    },
+    requiresTalentId: "196736",
+    seconds: 1,
+    note: "Meditative Focus — a Blackout Combo Keg Smash: every Brew −1 s more",
+  },
+  "115399": {
+    targets: ["322507", "1241059"],
+    triggerCastIds: ["115399"],
+    // the press proves the choice node's pick (codex 85-tk-L6-T270-1 #3)
+    ownedBySpecIds: ["268"],
+    seconds: Number.POSITIVE_INFINITY,
+    oneCharge: true,
+    note: "Black Ox Brew — one charge of Celestial Brew / Celestial Infusion",
+  },
+  "115399:119582": {
+    talentSpellId: "115399",
+    targets: ["119582"],
+    triggerCastIds: ["115399"],
+    ownedBySpecIds: ["268"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Black Ox Brew — every Purifying Brew charge back",
   },
 };
 
@@ -1561,6 +2075,180 @@ export function ownAuraEndTimesMs(
  * fade talent, each of its summons of `triggerSummonIds` `summonFadeMs` after
  * the summon.
  */
+/** A unit another unit owns, as `creatureFadeWindows` reads it. */
+export type OwnedUnit = Pick<
+  ICombatUnit,
+  "id" | "actionOut" | "actionIn" | "spellCastEvents"
+> &
+  Partial<Pick<ICombatUnit, "castStartEvents" | "damageIn" | "deathRecords">>;
+
+/** The round's units `holderId` owns (the parser's `ownerId`: a SPELL_SUMMON
+ * row's source, else the advanced log's owner field), the holder itself
+ * left out. */
+export function unitsOwnedBy<U extends OwnedUnit & { ownerId?: string }>(
+  units: Readonly<Record<string, U>> | undefined,
+  holderId: string | undefined,
+): U[] {
+  if (!units || !holderId) return [];
+  return Object.values(units).filter(
+    (u) => u.ownerId === holderId && u.id !== holderId,
+  );
+}
+
+/** Where a summoned creature can have faded (epoch ms). */
+export interface ICreatureFadeWindow {
+  id: string;
+  /** its SPELL_SUMMON row; for a creature the log ties to the holder only
+   * through the owner field, its first row (no earlier than the spawn) */
+  spawnMs: number;
+  /** the last instant the log shows it alive: its last own cast start or
+   * success, else the spawn; never past its logged death */
+  lowerMs: number;
+  /** the latest it can have faded: spawn + its longest life, or its last own
+   * cast when that is later; its logged death when that is earlier */
+  upperMs: number;
+  ownerOnly: boolean;
+}
+
+/** The fade windows of the creatures `lifeMs` names that the holder summoned
+ * or owns (GH #235, pipeline T399). The window's end is never before the
+ * game's fade: a cast proves the creature alive, the spawn is never later
+ * than the row read for it, the life is the longest seen. A logged death
+ * (`nonPlayerUnitKill`: its overkill row or its UNIT_DIED, the reading the
+ * [UNIT DESTROYED] line prints) is the fade: it caps both ends (M8 review
+ * 80-PIPE-267-M8 #7, eee45a66 r1: a Grove Guardian summoned 0:17.671 died
+ * 0:19.261, credited 0:26.671 before). */
+export function creatureFadeWindows(
+  holder: Partial<Pick<ICombatUnit, "actionOut">>,
+  summonIds: readonly string[],
+  lifeMs: Readonly<Record<string, number>>,
+  ownedUnits: readonly OwnedUnit[] = [],
+): ICreatureFadeWindow[] {
+  const npcOf = (id: string) =>
+    id.startsWith("Creature-") ? (id.split("-")[5] ?? "") : "";
+  const byId = new Map(ownedUnits.map((u) => [u.id, u]));
+  const lastCastMs = (c: OwnedUnit | undefined, fromMs: number) => {
+    let last = Number.NEGATIVE_INFINITY;
+    for (const e of [
+      ...(c?.spellCastEvents ?? []),
+      ...(c?.castStartEvents ?? []),
+    ])
+      if (e.logLine.timestamp >= fromMs && e.logLine.timestamp > last)
+        last = e.logLine.timestamp;
+    return last;
+  };
+  const windowOf = (
+    id: string,
+    spawnMs: number,
+    life: number,
+    ownerOnly: boolean,
+  ): ICreatureFadeWindow => {
+    const c = byId.get(id);
+    const cast = lastCastMs(c, spawnMs);
+    const killMs = c
+      ? nonPlayerUnitKill({
+          damageIn: c.damageIn ?? [],
+          deathRecords: c.deathRecords ?? [],
+        } as unknown as ICombatUnit)?.timestamp
+      : undefined;
+    const died =
+      killMs !== undefined && killMs >= spawnMs
+        ? killMs
+        : Number.POSITIVE_INFINITY;
+    return {
+      id,
+      spawnMs,
+      lowerMs: Math.min(Math.max(spawnMs, cast), died),
+      upperMs: Math.min(Math.max(spawnMs + life, cast), died),
+      ownerOnly,
+    };
+  };
+  const out: ICreatureFadeWindow[] = [];
+  const summoned = new Set<string>();
+  for (const e of holder.actionOut ?? []) {
+    if (e.logLine.event !== LogEvent.SPELL_SUMMON) continue;
+    summoned.add(e.destUnitId);
+    if (!summonIds.includes(String(e.spellId))) continue;
+    const life = lifeMs[npcOf(e.destUnitId)];
+    if (life !== undefined)
+      out.push(windowOf(e.destUnitId, e.logLine.timestamp, life, false));
+  }
+  for (const c of ownedUnits) {
+    if (summoned.has(c.id)) continue;
+    const life = lifeMs[npcOf(c.id)];
+    if (life === undefined) continue;
+    let first = Number.POSITIVE_INFINITY;
+    for (const e of [...(c.actionOut ?? []), ...(c.actionIn ?? [])])
+      if (e.logLine.timestamp < first) first = e.logLine.timestamp;
+    if (Number.isFinite(first)) out.push(windowOf(c.id, first, life, true));
+  }
+  return out.sort((x, y) => x.spawnMs - y.spawnMs);
+}
+
+/** The fade instants a `creatureLifeMs` row credits: each window's end.
+ * An owner-field-only creature's window that a press of one of the row's
+ * `targets` falls inside is dropped: its spawn is only bounded, the fade
+ * may have come before that press (and fed the cooldown it ended) or after
+ * it, so neither cooldown is credited (codex 85-claude-b-T399-1 #1). A
+ * summoned creature's window across a press is credited at its end, on the
+ * new cooldown: the game does so — dropping those turned 3 + 6 allowed Tree
+ * of Life presses on the 605 + 1215 impossible (e50442f 104.0 s: three
+ * guardians whose last casts lie 0.2-0.9 s before the 27.7 s press), user
+ * ruling 2026-11-30. A shift back into a form still up is no press
+ * (`isFormReshiftCast`). */
+export function creatureFadeTimesMs(
+  holder: Partial<
+    Pick<ICombatUnit, "id" | "actionOut" | "spellCastEvents" | "auraEvents">
+  >,
+  r: Pick<
+    IEventCooldownReduction,
+    "targets" | "triggerSummonIds" | "creatureLifeMs" | "creatureLifeTalent"
+  >,
+  ownedUnits: readonly OwnedUnit[] = [],
+  /** the holder's talents, for `creatureLifeTalent`; absent → the longer
+   * life */
+  holds?: (talentSpellId: string) => boolean,
+): number[] {
+  if (!r.creatureLifeMs) return [];
+  const t = r.creatureLifeTalent;
+  const lifeMs: Record<string, number> = { ...r.creatureLifeMs };
+  if (t)
+    for (const [id, ms] of Object.entries(t.lifeMs))
+      lifeMs[id] = holds
+        ? holds(t.talentSpellId)
+          ? ms
+          : (lifeMs[id] ?? ms)
+        : Math.max(ms, lifeMs[id] ?? 0);
+  const presses = (holder.spellCastEvents ?? [])
+    .filter(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        r.targets.includes(String(e.spellId)) &&
+        // a shift back into a form still up is no press (codex
+        // 85-claude-b-T399-2 #1: 0284fcd9 r0 167.1 s)
+        !isFormReshiftCast(
+          { id: holder.id ?? "", auraEvents: holder.auraEvents ?? [] },
+          e,
+        ),
+    )
+    .map((e) => e.logLine.timestamp);
+  return creatureFadeWindows(
+    holder,
+    r.triggerSummonIds ?? [],
+    lifeMs,
+    ownedUnits,
+  )
+    .filter(
+      (w) =>
+        !w.ownerOnly || !presses.some((p) => p > w.lowerMs && p <= w.upperMs),
+    )
+    .map((w) => w.upperMs);
+}
+
+/** How far from an aura's application a cast row of its id still is that
+ * application's (`triggerSelfAuraAppliedNoCastIds`). */
+export const AURA_WITHOUT_CAST_ROW_MS = 500;
+
 export function eventTriggerTimesMs(
   unit: Pick<ICombatUnit, "spellCastEvents" | "damageOut" | "missesOut"> &
     Partial<Pick<ICombatUnit, "actionOut" | "auraEvents" | "id">>,
@@ -1572,9 +2260,13 @@ export function eventTriggerTimesMs(
     | "simultaneousUses"
     | "triggerSummonIds"
     | "summonFadeMs"
+    | "creatureLifeMs"
+    | "creatureLifeTalent"
+    | "targets"
     | "triggerInterruptIds"
     | "triggerOwnAuraEndIds"
     | "triggerSelfAuraAppliedIds"
+    | "triggerSelfAuraAppliedNoCastIds"
     | "triggerEnergizeIds"
     | "triggerCastSchoolMask"
     | "hitsCountEachRow"
@@ -1583,6 +2275,13 @@ export function eventTriggerTimesMs(
   /** the round's end (epoch ms), for the aura ends the log left out
    * (`ownAuraEndTimesMs`) */
   untilMs?: number,
+  /** the units the holder owns (`unitsOwnedBy`), for `creatureLifeMs`:
+   * their casts and the owner-field-only ones; absent → the summoned ones
+   * alone, on spawn + life */
+  ownedUnits?: readonly OwnedUnit[],
+  /** the holder's talents, for `creatureLifeTalent`; absent → the longer
+   * life */
+  holds?: (talentSpellId: string) => boolean,
 ): number[] {
   const schoolMask = r.triggerCastSchoolMask;
   const out = unit.spellCastEvents
@@ -1603,6 +2302,45 @@ export function eventTriggerTimesMs(
         appliedIds.includes(String(e.spellId))
       )
         out.push(e.logLine.timestamp);
+  const uncastIds = r.triggerSelfAuraAppliedNoCastIds;
+  if (uncastIds?.length) {
+    const castMs = unit.spellCastEvents
+      .filter(
+        (e) =>
+          e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          uncastIds.includes(String(e.spellId)),
+      )
+      .map((e) => e.logLine.timestamp);
+    // an APPLIED of an aura that is already up is the log re-stating it,
+    // not an application (codex 85-tk-L3-T240-1e #4: 62d13045 r3, the tea
+    // cast and applied at 82.950 s and re-stated in a 24-aura batch at
+    // 85.334 s): the id must have come off since its last APPLIED
+    const up = new Set<string>();
+    const rows = (unit.actionOut ?? [])
+      .filter(
+        (e) =>
+          e.destUnitId === e.srcUnitId && uncastIds.includes(String(e.spellId)),
+      )
+      .sort(
+        (a, b) =>
+          a.logLine.timestamp - b.logLine.timestamp ||
+          (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+      );
+    for (const e of rows) {
+      const id = String(e.spellId);
+      if (e.logLine.event === LogEvent.SPELL_AURA_REMOVED) up.delete(id);
+      if (e.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
+      const restated = up.has(id);
+      up.add(id);
+      if (
+        !restated &&
+        !castMs.some(
+          (c) => Math.abs(c - e.logLine.timestamp) <= AURA_WITHOUT_CAST_ROW_MS,
+        )
+      )
+        out.push(e.logLine.timestamp);
+    }
+  }
   const energizeIds = r.triggerEnergizeIds;
   if (energizeIds?.length)
     for (const e of unit.actionOut ?? [])
@@ -1623,7 +2361,9 @@ export function eventTriggerTimesMs(
       )
         out.push(e.logLine.timestamp);
   const summonIds = r.triggerSummonIds;
-  if (summonIds?.length)
+  if (r.creatureLifeMs)
+    out.push(...creatureFadeTimesMs(unit, r, ownedUnits, holds));
+  else if (summonIds?.length)
     for (const e of unit.actionOut ?? [])
       if (
         e.logLine.event === LogEvent.SPELL_SUMMON &&
@@ -1827,6 +2567,15 @@ export function eventTriggersFor(
   /** the round's end (epoch ms): the ledger passes it so an own aura's end
    * the log left out is read (`ownAuraEndTimesMs`); absent → logged ends only */
   untilMs?: number,
+  /** the round's other units, for a trigger that reads what its target was
+   * doing (`triggerCastIntoChannel`); absent → no such trigger */
+  unitById?: (
+    id: string,
+  ) => Pick<ICombatUnit, "spellCastEvents" | "auraEvents"> | undefined,
+  /** the units the holder owns (`unitsOwnedBy`), for a summon trigger's
+   * `creatureLifeMs`: their casts and the owner-field-only ones; absent →
+   * the summoned ones alone, on spawn + life */
+  ownedUnits?: readonly OwnedUnit[],
 ): IEventTrigger[] {
   const holderSpec = unit.spec === undefined ? undefined : String(unit.spec);
   const bonused = (
@@ -1872,14 +2621,16 @@ export function eventTriggersFor(
         setBonused(
           r,
           bonused(r, [
-            ...eventTriggerTimesMs(unit, r, untilMs).map((atMs) => ({
-              atMs,
-              seconds: eventReductionSecondsAt(
-                r,
-                holderSpec,
-                logInstantOf(unit, atMs),
-              ),
-            })),
+            ...eventTriggerTimesMs(unit, r, untilMs, ownedUnits, holds).map(
+              (atMs) => ({
+                atMs,
+                seconds: eventReductionSecondsAt(
+                  r,
+                  holderSpec,
+                  logInstantOf(unit, atMs),
+                ),
+              }),
+            ),
             ...(r.triggerPowerSpend
               ? powerSpendTriggers(unit, r.triggerPowerSpend, holderSpec, holds)
               : []),
@@ -1899,15 +2650,200 @@ export function eventTriggersFor(
             ...(r.triggerBuffedUseTargets
               ? buffedUseTargetTriggers(unit, r)
               : []),
+            ...(r.triggerCastDose
+              ? castDoseTriggerTimesMs(unit, r.triggerCastDose).map((atMs) => ({
+                  atMs,
+                  seconds: eventReductionSecondsAt(
+                    r,
+                    holderSpec,
+                    logInstantOf(unit, atMs),
+                  ),
+                }))
+              : []),
             ...(r.triggerHostileTaken ? hostileTakenTriggers(unit, r) : []),
             ...(r.triggerCastTargetTicks
               ? castTargetTickTriggers(unit, r, holderSpec)
+              : []),
+            ...(r.triggerCastIntoChannel && unitById
+              ? castIntoChannelTimesMs(
+                  unit,
+                  r.triggerCastIntoChannel,
+                  unitById,
+                ).map((atMs) => ({
+                  atMs,
+                  seconds: eventReductionSecondsAt(
+                    r,
+                    holderSpec,
+                    logInstantOf(unit, atMs),
+                  ),
+                }))
               : []),
           ]),
         ),
       ),
     )
     .sort((a, b) => a.atMs - b.atMs);
+}
+
+/**
+ * The instants of `triggerCastIntoChannel`: the unit's own SUCCESS rows of
+ * `castIds` whose target's last SUCCESS row at or before them is one of
+ * `channelIds`, at most `withinMs` earlier — and no SPELL_INTERRUPT row of
+ * the unit within `interruptRowWithinMs` after it (the kick audit's pairing
+ * of a press with its interrupt row, `LANDED_PAIR_MS`; an interrupt the log does show is
+ * `triggerInterruptIds`': never both), and no control (`ccSpellIds`) applied
+ * to the target from the channel's cast to the kick: that ended the channel
+ * first (codex 85-tk-L3-T241-1 #1: 2d4d9d9d r5, Penance 41.173, Sleep Walk
+ * on the priest 41.508, Skull Bash 41.991 — Dash read back 10 s early).
+ */
+export function castIntoChannelTimesMs(
+  unit: Pick<ICombatUnit, "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  c: NonNullable<IEventCooldownReduction["triggerCastIntoChannel"]>,
+  unitById: (
+    id: string,
+  ) => Pick<ICombatUnit, "spellCastEvents" | "auraEvents"> | undefined,
+): number[] {
+  const interruptMs = (unit.actionOut ?? [])
+    .filter((e) => e.logLine.event === LogEvent.SPELL_INTERRUPT)
+    .map((e) => e.logLine.timestamp);
+  const out: number[] = [];
+  for (const e of unit.spellCastEvents) {
+    if (
+      e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+      !c.castIds.includes(String(e.spellId))
+    )
+      continue;
+    const atMs = e.logLine.timestamp;
+    if (
+      interruptMs.some(
+        (t) => t >= atMs - 1 && t - atMs <= c.interruptRowWithinMs,
+      )
+    )
+      continue;
+    const target = unitById(e.destUnitId);
+    let last: { spellId?: string | null; ms: number } | undefined;
+    for (const t of target?.spellCastEvents ?? []) {
+      const ms = t.logLine.timestamp;
+      if (
+        t.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        ms <= atMs &&
+        (!last || ms >= last.ms)
+      )
+        last = { spellId: t.spellId, ms };
+    }
+    if (
+      !last ||
+      !c.channelIds.includes(String(last.spellId)) ||
+      atMs - last.ms > c.withinMs
+    )
+      continue;
+    const fromMs = last.ms;
+    const controlled = (target?.auraEvents ?? []).some(
+      (a) =>
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        a.destUnitId === e.destUnitId &&
+        a.logLine.timestamp >= fromMs &&
+        a.logLine.timestamp <= atMs &&
+        ccSpellIds.has(String(a.spellId)),
+    );
+    if (!controlled) out.push(atMs);
+  }
+  return out;
+}
+
+/** When a cast of `t.byCastIds` added its own stack of the unit's
+ * `t.auraId` and left it between `t.minStacksAfter` and `t.maxStacksAfter`
+ * (`triggerCastDose`): the cast's millisecond. The stacks are
+ * `ownStacksBefore`'s, read strictly before the cast and again
+ * `PER_PRESS_OWN_DOSE_MS` after it. */
+export function castDoseTriggerTimesMs(
+  unit: Pick<ICombatUnit, "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "auraEvents" | "id">>,
+  t: NonNullable<IEventCooldownReduction["triggerCastDose"]>,
+): number[] {
+  if (unit.id === undefined) return [];
+  const holder = { id: unit.id, auraEvents: unit.auraEvents };
+  const out: number[] = [];
+  // one stack gained is one cast's: a press logged as two SUCCESS rows (the
+  // ledger folds them into one press) reads the same dose row from both —
+  // the row credits the first only (codex 80-WSL-BW57-13 #3: Essence Break
+  // 20.000 and 20.001 s, one dose to 3 at 20.010 s, Eye Beam back 5 s early
+  // instead of 2.5; 0 such row pairs within 2 s on the 605 and 1215 manifests)
+  const credited = new Set<unknown>();
+  for (const e of unit.spellCastEvents) {
+    if (
+      e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+      !t.byCastIds.includes(String(e.spellId))
+    )
+      continue;
+    const atMs = e.logLine.timestamp;
+    const before = ownStacksBefore(holder, t.auraId, atMs);
+    const after = ownStacksBefore(
+      holder,
+      t.auraId,
+      atMs + PER_PRESS_OWN_DOSE_MS,
+    );
+    if (
+      !(after > before) ||
+      after < t.minStacksAfter ||
+      after > t.maxStacksAfter
+    )
+      continue;
+    const gain = ownStackGainRowIn(
+      holder,
+      t.auraId,
+      atMs,
+      atMs + PER_PRESS_OWN_DOSE_MS,
+    );
+    if (gain === undefined || credited.has(gain)) continue;
+    credited.add(gain);
+    out.push(atMs);
+  }
+  return out;
+}
+
+/** The first row of `unit`'s own `auraId` in [`fromMs`, `toMs`) that ADDS a
+ * stack:
+ * an APPLIED of a buff that was not up, or an APPLIED_DOSE above the count
+ * the rows before it state. A REMOVED_DOSE never does, and a dose row that
+ * is the first row seen of its life states a count whose predecessor the
+ * log does not hold — `ownStacksBefore` reads 0 there, which is "not
+ * seen", not "none" (codex 80-WSL-BW57-12 #3: a REMOVED_DOSE leaving 2 as
+ * the life's first row read as a gain of two). */
+function ownStackGainRowIn(
+  unit: Pick<ICombatUnit, "id"> & Partial<Pick<ICombatUnit, "auraEvents">>,
+  auraId: string,
+  fromMs: number,
+  toMs: number,
+): object | undefined {
+  let stacks = 0;
+  let up = false;
+  for (const e of unit.auraEvents ?? []) {
+    const ms = e.logLine.timestamp;
+    if (String(e.spellId) !== auraId || e.destUnitId !== unit.id || ms >= toMs)
+      continue;
+    const ev = e.logLine.event;
+    if (ev === LogEvent.SPELL_AURA_REMOVED) {
+      stacks = 0;
+      up = false;
+    } else if (ev === LogEvent.SPELL_AURA_REMOVED_DOSE) {
+      stacks = e.amount ?? stacks;
+      up = true;
+    } else if (ev === LogEvent.SPELL_AURA_APPLIED_DOSE) {
+      const to = e.amount ?? stacks;
+      if (up && to > stacks && ms >= fromMs) return e;
+      stacks = to;
+      up = true;
+    } else if (ev === LogEvent.SPELL_AURA_APPLIED) {
+      if (!up) {
+        if (ms >= fromMs) return e;
+        stacks = e.amount ?? 1;
+      }
+      up = true;
+    }
+  }
+  return undefined;
 }
 
 /** The triggers of a channel's ticks on its cast's target
@@ -1980,13 +2916,28 @@ export function hostileTakenTriggers(
   const times: number[] = [];
   const other = (src: string | undefined) => !!src && src !== unit.id;
   const mask = h.damageSchoolMask;
+  // a damage-taken trigger: hits and whole-absorbed hits only
+  const damageOnly = mask !== undefined || h.weaponClassAttacks === true;
   const inMask = (e: {
     spellId?: string;
     logLine: { event: string };
     spellSchoolId?: string;
     damageSchoolId?: string;
   }): boolean => {
-    if (mask === undefined) return true;
+    if (!damageOnly) return true;
+    // a hit whose spell carries DB2's "Suppress Target Procs"
+    // (SpellMisc.Attributes_3 bit 17: Divine Storm 224239) procs nothing on
+    // the unit it hits, whatever the trigger reads (class or school) —
+    // pipeline T266, codex 85-tk-L6-T266-1 #2, -2. It moved no count of the
+    // scan (Teleport model-impossible 1 | 2 with or without it).
+    if (e.spellId && SUPPRESS_TARGET_PROCS_SPELL_IDS.has(String(e.spellId)))
+      return false;
+    if (
+      h.weaponClassAttacks &&
+      isWeaponClassAttackRow(e.logLine.event, e.spellId)
+    )
+      return true;
+    if (mask === undefined) return false;
     const school = e.logLine.event.startsWith("SWING_")
       ? 1
       : parseInt(e.damageSchoolId ?? e.spellSchoolId ?? "", 16) ||
@@ -2004,12 +2955,12 @@ export function hostileTakenTriggers(
     if (
       e.logLine.event !== LogEvent.SPELL_PERIODIC_MISSED &&
       other(e.srcUnitId) &&
-      (mask === undefined || (e.missType === "ABSORB" && inMask(e)))
+      (!damageOnly || (e.missType === "ABSORB" && inMask(e)))
     )
       times.push(e.logLine.timestamp);
   for (const e of unit.auraEvents ?? [])
     if (
-      mask === undefined &&
+      !damageOnly &&
       e.auraType === "DEBUFF" &&
       e.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
       other(e.srcUnitId)
@@ -2252,11 +3203,25 @@ export function powerSpendTriggers(
     ? sc.extra +
       (sc.extraWith && holds?.(sc.extraWith.talentId) ? sc.extraWith.extra : 0)
     : 0;
-  let charged = 0;
+  // the finishers that took a point: the walk the duration model reads
+  // (`superchargedFinisherRows`), on `points` a press whatever the rank.
+  // The duration model counts one per rank (Between the Eyes' own stacks
+  // show the second point); here the second point's credit is refused by
+  // the server's own rows (codex 85-tk-L1-T273-1b #1, 6bf9a4d0 r4: with it
+  // Sprint is back at 27.0 s and was refused "not yet recovered" at 29.9,
+  // 30.1, 30.5 and 30.8 s; without it, back at 31.2 s) — scan5 t136 counts
+  // both directions
+  const scUsed = sc
+    ? superchargedFinisherRows(
+        unit.spellCastEvents,
+        sc.byCastIds,
+        sc.finisherIds,
+        sc.points,
+      )
+    : undefined;
   for (const e of unit.spellCastEvents) {
     if (e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
     const id = String(e.spellId);
-    if (sc?.byCastIds.includes(id)) charged += sc.points;
     if (
       p.exclude?.castIds.includes(id) &&
       holderSpec !== undefined &&
@@ -2265,8 +3230,7 @@ export function powerSpendTriggers(
       continue;
     // a damaging finisher takes its supercharged point whether or not its
     // cost can be read (codex 85-tk-CD-T136-1 #2)
-    const superchargedUse = !!sc && charged > 0 && sc.finisherIds.includes(id);
-    if (superchargedUse) charged--;
+    const superchargedUse = !!scUsed?.has(e);
     const stated =
       e.powerCosts?.find((c) => c.type === p.powerType)?.cost ||
       freeSpendMax(unit, p, id, e.logLine.timestamp);
@@ -2378,7 +3342,19 @@ export function onInterruptReductionFor(
  * aura that ran out, not a consumed one).
  */
 export const TIME_SPIRAL_FREE_PRESSES: Readonly<
-  Record<string, { spellIds: readonly string[]; note: string }>
+  Record<
+    string,
+    {
+      spellIds: readonly string[];
+      note: string;
+      /** the pairing window for this aura's REMOVED after the press, when
+       * not `TIME_SPIRAL_PAIR_MS` */
+      pairMs?: number;
+      /** not a movement ability: the movement audits (scan5 t318 / t194c)
+       * skip the row */
+      notMovement?: true;
+    }
+  >
 > = {
   // aura 411/500, charge category 1941
   "375226": {
@@ -2425,7 +3401,57 @@ export const TIME_SPIRAL_FREE_PRESSES: Readonly<
   "375257": { spellIds: ["48020"], note: "Warlock — Demonic Circle: Teleport" },
   // charge category 1211
   "375258": { spellIds: ["6544"], note: "Warrior — Heroic Leap" },
+  // Not Time Spiral: the same encoding on another proc (pipeline T360, GH
+  // #231). The Mistweaver 12.1 class set 4pc 1296620 (「Rising Sun Kick and
+  // Rushing Wind Kick have a chance to cause their next cast to ignore
+  // their cooldown」, aura 4, 25 × PvpMultiplier 0.5) puts up 1296687
+  // (20 s), whose effects 0 / 1 are aura 411 (+1) and 500 on charge
+  // category 1518 — Rising Sun Kick 107428 and Rushing Wind Kick 467307
+  // (178341, the category's third member, has no corpus row). 1215 (285
+  // files): 234 Mistweavers, all wearing 4–5 pieces (no control group),
+  // 222 with the aura; 704 REMOVED rows: 681 within 0–74 ms after one of
+  // those cast rows (678 within 50 ms, median 14 ms), none at 80–1000 ms,
+  // 23 with no cast within 1 s (the aura ran out) — hence `pairMs` 100
+  // (codex T360-1 #3: 7ab0339e r6 paired at 52 ms, r2 at 74 ms). Not
+  // modelled: the kick in hand while the aura is up (codex T360-1 #2,
+  // 1f7baf49 r1) — the pool's two entries would need one shared bonus
+  // charge (a per-entry `bonusChargeHeld` on shared casts recursed, codex
+  // -1b #1); no healer-lock selection changed with it (10 + 8 checked),
+  // and 69 presses of the 70-file 1215 Mistweaver set that it explained
+  // (627 → 696 impossible of 3,701) wait for that model.
+  "1296687": {
+    spellIds: ["107428", "467307"],
+    note: "Mistweaver 12.1 4pc — Rising Sun Kick / Rushing Wind Kick",
+    pairMs: 100,
+    notMovement: true,
+  },
 };
+/**
+ * A talent whose effect on a spell's cooldown the log does not let the
+ * model price — keyed by the spell. A `[PRESS]` line of a holder states the
+ * press and no cooldown (pipeline T244, codex 85-tk-L1-T244-1 / -1b).
+ * Eminence 353584 (Mistweaver): Transcendence: Transfer can be cast while
+ * stunned, "cooldown reduced by 15 sec if you are not". DB2: one dummy aura
+ * (SpellEffect 885458, aura 4, no mask, base points -15000) — a server
+ * script. The corpus does not agree with one reading: 5ca963aa r4, a
+ * stunned press 0:32.261, the free return unstunned 0:34.638, the next paid
+ * press accepted 1:04.642 (30.0 s after the RETURN); d430e832 r1, an
+ * unstunned press 0:48.961 with no return, "Not yet recovered" 43.7 s later
+ * (no 30 s); 0b15235a, unstunned 5:44.755, stunned return 5:49.218, "Not
+ * yet recovered" at 6:25.246. Re-press gaps past the 10 s free window,
+ * holders by COMBATANT_INFO: downloaded logs — holders 61, 5 inside
+ * 30–44.5 s, non-holders 58, none under 45.4 s. So 45 s is wrong for some
+ * presses and 30 s for others, and which is not established.
+ */
+export const UNPRICED_COOLDOWN_TALENTS: Readonly<
+  Record<string, { talentSpellId: string; note: string }>
+> = {
+  "119996": {
+    talentSpellId: "353584",
+    note: "Eminence — Transcendence: Transfer's cooldown is 30 or 45 s by a rule the log does not settle",
+  },
+};
+
 /**
  * A talent that shortens a press's OWN cooldown by the stacks of a buff the
  * holder had up just before it (GH #183) — keyed by the spell. Cycle of
@@ -2476,7 +3502,7 @@ export const PER_PRESS_STACK_COOLDOWNS: Readonly<
   // The one 0-piece player (73 Havoc logs) got no dose from Essence Break,
   // gaps 43.7–55.8 s with 3–4 stacks up — a single-player control.
   // fact12 D4 (T16): the press's own dose counts — it applies the stack and
-  // benefits from it (`ownDoseCounts`; the dose row 0–60 ms after the
+  // benefits from it (`ownDoseCounts`; the dose row 0–117 ms after the
   // SUCCESS). 584 downloaded logs, 61 recast gaps of presses that add a
   // dose: stacks strictly before the press call 14 recasts impossible (12 at
   // 1 stack, up to 3.2 s early: 1d26a991 r0 0:17, 1 stack, recast 34.3 s
@@ -2500,9 +3526,125 @@ export const PER_PRESS_STACK_COOLDOWNS: Readonly<
 };
 
 /** How long after a press its own dose of a `PER_PRESS_STACK_COOLDOWNS`
- * aura is still that press's (`ownDoseCounts`): the 1214887 dose row comes
- * 0–60 ms after Essence Break's SUCCESS (61 presses, 584 logs). */
-export const PER_PRESS_OWN_DOSE_MS = 100;
+ * aura is still that press's (`ownDoseCounts`, `triggerCastDose`): the
+ * 1214887 dose row comes with Essence Break's hit, 0–117 ms after its
+ * SUCCESS — 168 doses in the 285 12.1.5-manifest logs: 165 within 60 ms,
+ * 2 more within 100, one at 117 (c964b67e r5 0:31), none from there to 1 s
+ * (pipeline T264, codex review). */
+export const PER_PRESS_OWN_DOSE_MS = 150;
+
+/**
+ * A buff that shortens the OWN cooldown of the press that spends it — keyed
+ * by the spell pressed (pipeline T240). Thunder Focus Tea 116680, effect 0
+ * (−9000, a dummy, DB2 12.1.0.69587 and 12.1.5.70391): "Rising Sun Kick:
+ * Cooldown reduced by 9 sec" for the kick the buff empowers; Rushing Wind
+ * Kick 467307 replaces Rising Sun Kick and spends the same charge category
+ * (1518). Baseline for the Mistweaver.
+ *
+ * The press that spent a stack is the one whose cast row is the unit's last
+ * before the buff's REMOVED (or a dose of it — Focused Thunder holds two),
+ * at most `withinMs` earlier (`consumedBuffPressMs`): cc0a95d4 r411, kick
+ * 48.52 s on a tea pressed 48.31 s, the next kick 51.94 s. The 64 files of
+ * the 605 with a re-pressed kick, 1,214 tea removals: 909 follow a kick's
+ * cast row — 907 inside 50 ms, one at 50–100 ms, one at 156 ms (85a6cad9,
+ * 1 ms after the kick's damage landed) — and the other 305 follow another
+ * spell's row (Enveloping Mist 257, Renewing Mist 23, Life Cocoon 16) or
+ * run out. A removal is one press's: not a time off whatever kick is
+ * cooling down (codex 85-tk-L3-T240-1b #1: 267 removals had shortened two
+ * kicks; #3, 6e8d3ba4: Life Cocoon's dose 230 ms before a kick is Life
+ * Cocoon's).
+ */
+export interface IConsumedBuffPressCooldown {
+  /** the spell that grants the buff — what the registry and the coverage
+   * doc call the owner */
+  ownerSpellId: string;
+  /** baseline for these specs */
+  ownedBySpecIds: readonly string[];
+  auraId: string;
+  /** off the cooldown of the press that spent a stack */
+  seconds: number;
+  withinMs: number;
+  note: string;
+}
+const TEA_EMPOWERED_KICK: IConsumedBuffPressCooldown = {
+  ownerSpellId: "116680",
+  ownedBySpecIds: ["270"],
+  auraId: "116680",
+  seconds: 9,
+  withinMs: 250,
+  note: "Thunder Focus Tea — the kick it empowers has 9 s less cooldown",
+};
+export const CONSUMED_BUFF_PRESS_COOLDOWNS: Readonly<
+  Record<string, IConsumedBuffPressCooldown>
+> = {
+  "107428": TEA_EMPOWERED_KICK,
+  "467307": TEA_EMPOWERED_KICK,
+};
+
+/** The row of `spellId` a unit of `specId` owns, if any. */
+export function consumedBuffPressCooldownFor(
+  spellId: string,
+  specId: string | undefined,
+): IConsumedBuffPressCooldown | undefined {
+  const r = CONSUMED_BUFF_PRESS_COOLDOWNS[spellId];
+  return r && specId !== undefined && r.ownedBySpecIds.includes(specId)
+    ? r
+    : undefined;
+}
+
+/**
+ * The instants (ms) of the unit's presses of `spellId` that spent a stack of
+ * its own `auraId`: in log order (timestamp, then `lineIndex`), the removal
+ * row — SPELL_AURA_REMOVED or a REMOVED_DOSE on the unit itself — whose last
+ * cast row of the unit before it is that press, at most `withinMs` earlier.
+ * One removal credits one press and a press is credited once.
+ */
+export function consumedBuffPressMs(
+  unit: Pick<ICombatUnit, "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "id" | "auraEvents">>,
+  spellId: string,
+  r: Pick<IConsumedBuffPressCooldown, "auraId" | "withinMs">,
+): number[] {
+  type Row = {
+    spellId?: string | null;
+    logLine: { timestamp: number; lineIndex?: number };
+  };
+  const rows: Array<{ row: Row; cast: boolean }> = [
+    ...unit.spellCastEvents
+      .filter((e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+      .map((row) => ({ row, cast: true })),
+    ...(unit.auraEvents ?? [])
+      .filter(
+        (e) =>
+          (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+            e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE) &&
+          String(e.spellId) === r.auraId &&
+          (unit.id === undefined || e.destUnitId === unit.id),
+      )
+      .map((row) => ({ row, cast: false })),
+  ].sort(
+    (a, b) =>
+      a.row.logLine.timestamp - b.row.logLine.timestamp ||
+      (a.row.logLine.lineIndex ?? 0) - (b.row.logLine.lineIndex ?? 0),
+  );
+  const out: number[] = [];
+  let lastCast: Row | undefined;
+  for (const { row, cast } of rows) {
+    if (cast) {
+      lastCast = row;
+      continue;
+    }
+    if (
+      lastCast &&
+      String(lastCast.spellId) === spellId &&
+      row.logLine.timestamp - lastCast.logLine.timestamp <= r.withinMs
+    ) {
+      out.push(lastCast.logLine.timestamp);
+      lastCast = undefined; // one removal a press
+    }
+  }
+  return out;
+}
 
 /** Stacks of `unit`'s own `auraId` strictly before `atMs`, a restated
  * APPLIED (no REMOVED since the last one) keeping the count. */
@@ -2571,22 +3713,27 @@ export function timeSpiralFreePressMs(
   spellId: string,
   castMs: readonly number[],
 ): number[] {
-  const auras = Object.entries(TIME_SPIRAL_FREE_PRESSES)
-    .filter(([, r]) => r.spellIds.includes(spellId))
-    .map(([a]) => a);
-  if (!auras.length || !castMs.length) return [];
+  const pairMs = new Map(
+    Object.entries(TIME_SPIRAL_FREE_PRESSES)
+      .filter(([, r]) => r.spellIds.includes(spellId))
+      .map(([a, r]) => [a, r.pairMs ?? TIME_SPIRAL_PAIR_MS]),
+  );
+  if (!pairMs.size || !castMs.length) return [];
   const removed = (unit.auraEvents ?? [])
     .filter(
       (a) =>
         a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
         a.destUnitId === unit.id &&
-        auras.includes(a.spellId ?? ""),
+        pairMs.has(a.spellId ?? ""),
     )
-    .map((a) => a.logLine.timestamp);
+    .map((a) => ({
+      r: a.logLine.timestamp,
+      within: pairMs.get(a.spellId ?? "")!,
+    }));
   const out: number[] = [];
-  for (const r of removed) {
+  for (const { r, within } of removed) {
     const press = castMs
-      .filter((c) => c <= r && r - c <= TIME_SPIRAL_PAIR_MS)
+      .filter((c) => c <= r && r - c <= within)
       .reduce((best, c) => Math.max(best, c), Number.NEGATIVE_INFINITY);
     if (Number.isFinite(press) && !out.includes(press)) out.push(press);
   }
@@ -2809,4 +3956,123 @@ export function eventReducedCooldownSeconds(
     ready = Math.max(e.atSeconds, ready - e.seconds);
   }
   return ready - pressSeconds;
+}
+
+/**
+ * A talent of a TEAMMATE's that shortens this unit's cooldown (pipeline
+ * T318) — keyed by the talent, held by the unit whose cast triggers it, not
+ * by the unit whose cooldown drops.
+ *
+ * Lead the Charge (Paladin, 469780): "Divine Steed reduces the cooldown of
+ * $s1 nearby ally's major movement ability by ${$s2/-1000}.1 sec." DB2
+ * 12.1.5.70391: four dummy effects (aura 4, no mask, no label — a server
+ * script), base points 4 (allies) / −3000 (ms, PvpMultiplier 1) / 12 / 3
+ * (the tooltip's speed %). GH #179 batch 3c left it unmodelled: no spell
+ * list, no range. Both are read here as DB2 nominates them and the corpus
+ * chose (scan5 `t318`, 605 + 12.1.5 files, wsl2 base e479d06d8):
+ *
+ *  - the range is the unnamed third number, 12 yd, between the two units at
+ *    the Divine Steed cast. Presses of the listed movement spells the model
+ *    has impossible: 173 with no give-back; 129 at 12 yd, 124 at 20 yd, 118
+ *    at 30 yd, 114 at any distance — and past 12 yd what is gained is Sprint
+ *    and Chi Torpedo, which have gaps of their own on teams with no paladin
+ *    (Sprint 26 + 37 presses there). The log owner's refused presses
+ *    ("not yet recovered") the model has back: a Divine Steed with a 30 yd
+ *    trigger and a Hover with 46 / 19 / 17 yd ones appear only without the
+ *    12 yd bound. A distance the log does not give is no trigger: the
+ *    official number stays.
+ *  - the spell list is Time Spiral's per-class "major movement ability"
+ *    (`TIME_SPIRAL_FREE_PRESSES`, the list DB2 does carry), a class at a
+ *    time, for the classes whose impossible presses the 12 yd give-back
+ *    explains more than once and with no new refusal: Demon Hunter (Fel
+ *    Rush 8 of 8), Evoker (Hover 9 of 25), Mage (Shimmer 3 of 5), Monk
+ *    (Roll 11 of 22, Chi Torpedo 2 of 15), Paladin (Divine Steed 7 of 8).
+ *    Left at the official number, open: Rogue (Sprint 3 of 81 explained
+ *    and 2 new refusals, both Outlaw), Shaman (Spirit Walk 1 of 1), and the
+ *    classes with no such press (Death Knight, Druid, Hunter, Priest,
+ *    Warlock, Warrior).
+ *
+ * c96dcb74 r1: Shimmer pressed 11.78 / 19.99 s, the Holy Paladin's Divine
+ * Steed 15.58 s and 21.97 s (both inside 12 yd), Shimmer pressed again 34.272 s —
+ * 28.5 − 6 = 22.5 s after the first press, to 8 ms.
+ */
+export interface IAllyCastCooldownReduction {
+  /** the holder's own successful casts that give the reduction */
+  triggerCastIds: readonly string[];
+  /** the teammates' spells whose remaining cooldown drops */
+  targets: readonly string[];
+  /** "nearby": the teammate is at most this far from the holder at the
+   * cast (a distance the log does not give is no trigger) */
+  withinYards: number;
+  seconds: number;
+  note: string;
+}
+/** the Time Spiral class rows Lead the Charge is established for: Demon
+ * Hunter, Evoker, Mage, Monk, Paladin */
+const LEAD_THE_CHARGE_CLASS_ROWS = [
+  "375229",
+  "375234",
+  "375240",
+  "375252",
+  "375253",
+] as const;
+export const ALLY_CAST_COOLDOWN_REDUCTIONS: Readonly<
+  Record<string, IAllyCastCooldownReduction>
+> = {
+  "469780": {
+    triggerCastIds: ["190784"],
+    targets: LEAD_THE_CHARGE_CLASS_ROWS.flatMap(
+      (row) => TIME_SPIRAL_FREE_PRESSES[row]!.spellIds,
+    ),
+    withinYards: 12,
+    seconds: 3,
+    note: "Lead the Charge — a teammate's Divine Steed within 12 yd takes 3 s off the major movement ability",
+  },
+};
+
+/** two SUCCESS rows of a teammate's trigger cast closer than this are one
+ * press logged twice (the ledger's `MULTI_CHARGE_MIN_GAP_S`, 0.05 s) */
+export const ALLY_CAST_SAME_PRESS_MS = 50;
+
+/**
+ * Every trigger the unit's teammates gave `spellId`, ascending: a
+ * successful cast of a row's `triggerCastIds` by a teammate holding the
+ * row's talent, at most the row's `withinYards` from the unit. `mates` are the unit's teammates (never the unit itself:
+ * "nearby ally's"), each with its own talent lookup.
+ */
+export function allyCastTriggersFor(
+  spellId: string,
+  mates: ReadonlyArray<{
+    unit: Pick<ICombatUnit, "spellCastEvents">;
+    holds: (talentSpellId: string) => boolean;
+    /** yards between this teammate and the unit at `atMs`; undefined when
+     * the log places either of them nowhere near that instant */
+    yardsAt: (atMs: number) => number | undefined;
+  }>,
+): IEventTrigger[] {
+  const out: IEventTrigger[] = [];
+  for (const [talent, r] of Object.entries(ALLY_CAST_COOLDOWN_REDUCTIONS)) {
+    if (!r.targets.includes(spellId)) continue;
+    for (const m of mates) {
+      if (!m.holds(talent)) continue;
+      // one press logged twice is one press (the ledger's own fold of two
+      // rows of a charge spell, `ALLY_CAST_SAME_PRESS_MS` apart)
+      let lastMs = Number.NEGATIVE_INFINITY;
+      const rows = (m.unit.spellCastEvents ?? [])
+        .filter(
+          (c) =>
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            r.triggerCastIds.includes(c.spellId ?? ""),
+        )
+        .map((c) => c.logLine.timestamp)
+        .sort((x, y) => x - y);
+      for (const atMs of rows) {
+        if (atMs - lastMs < ALLY_CAST_SAME_PRESS_MS) continue;
+        lastMs = atMs;
+        if ((m.yardsAt(atMs) ?? Number.POSITIVE_INFINITY) <= r.withinYards)
+          out.push({ atMs, seconds: r.seconds });
+      }
+    }
+  }
+  return out.sort((a, b) => a.atMs - b.atMs);
 }

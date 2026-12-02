@@ -19,10 +19,11 @@ import {
   effectAurasOfCast,
   effectAuraViaName,
 } from "../data/castEffectAuras";
+import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
 import { PRESS_TRIGGERED_CAST_IDS } from "../data/pressTriggeredCastsGenerated";
 import { ROOT_SPELL_IDS } from "../data/rootSpells";
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { ccSpellIds } from "../data/spellTags";
+import { ccSpellIds, disarmSpellIds } from "../data/spellTags";
 import { toRenderSecond } from "./renderGrid";
 
 /** How often a cast's control effect must follow the cast for a miss of the
@@ -64,6 +65,21 @@ export function missReportsControl(missSpellId: string): boolean {
  */
 export function isControlCast(castSpellId: string): boolean {
   return castControlsIn(castSpellId, ccSpellIds);
+}
+
+/**
+ * Does a cooldown line print this press as a control — `[YOU] [CC]` /
+ * `[TEAM] [CC]`, with its target, DR and miss tags? A control cast
+ * (`isControlCast`), or a silence with a cooldown of its own
+ * (`OWN_COOLDOWN_SILENCE_IDS`; pipeline T254, user ruling 2026-11-29 on
+ * R107: 「印成 [CC]」 — as `[CD]` a teammate's Silence named no target, and a
+ * silence logged IMMUNE lost the enemy's name with its `[CC NOT LANDED]`
+ * line). The line kind only: the hard-CC readers keep `isControlCast`.
+ */
+export function printsAsControlPress(castSpellId: string): boolean {
+  return (
+    isControlCast(castSpellId) || OWN_COOLDOWN_SILENCE_IDS.has(castSpellId)
+  );
 }
 
 /**
@@ -121,6 +137,19 @@ export const CAST_MISS_LEAD_MS = 100;
 /** … and follow it by this much: an instant control misses on the same
  * instant, a Polymorph projectile lands up to ~1.5 s later. */
 export const CAST_MISS_WINDOW_MS = 2500;
+
+/**
+ * T252 (ruling R105): whether a press is a disarm — its cast id or an effect
+ * aura of it (`castAndEffectIds`) is a disarm. Sticky Tar Bomb is pressed as
+ * 407028 and disarms through 407032; asked of the cast id alone, its presses
+ * never carried a refusal tag. One test for the press lines (`ownerCd.ts`,
+ * `teamCd.ts`) and the scan that re-reads them (scan5/t252 `disarmMissTag`).
+ */
+export function isDisarmPress(castSpellId: string): boolean {
+  for (const id of castAndEffectIds(castSpellId))
+    if (disarmSpellIds.has(id)) return true;
+  return false;
+}
 
 /** The fields of a `SPELL_MISSED` row the twin test asks. */
 export interface IMissTwinRow {
@@ -256,7 +285,8 @@ export function pressImmuneMissRows<T extends IPressMissRow>(
   followUp?: IPressFollowUp,
   /** the caster's damage and heal rows (`damageOut` + `healOut`): an IMMUNE
    * on a unit a non-control press landed on anyway is one component refused,
-   * not the press (`pressLandedOn`, fact11 D10) */
+   * not the press (`pressLandedOn`, fact11 D10); so is one whose own
+   * component had landed there earlier (`refusedComponentLandedBefore`) */
   landed?: readonly IPressHitRow[],
   /** the caster's aura applications on other units and itself
    * (`pressAuraLandedOn`, pipeline T216): an IMMUNE on a unit the press's
@@ -314,16 +344,28 @@ export function pressImmuneMissRows<T extends IPressMissRow>(
   return out.filter(
     (m) =>
       !m.destUnitId ||
-      !ids.some((id) =>
-        pressLandedOn(
-          landed,
-          id,
-          getEnglishSpellName(id, ""),
-          sameSpellCastMs,
-          castMs,
-          m.destUnitId!,
-          m.timestamp,
-        ),
+      !(
+        ids.some((id) =>
+          pressLandedOn(
+            landed,
+            id,
+            getEnglishSpellName(id, ""),
+            sameSpellCastMs,
+            castMs,
+            m.destUnitId!,
+            m.timestamp,
+          ),
+        ) ||
+        // the refused component itself had landed there before (T281)
+        (!!m.spellId &&
+          refusedComponentLandedBefore(
+            landed,
+            m.spellId,
+            sameSpellCastMs,
+            castMs,
+            m.destUnitId,
+            m.timestamp,
+          ))
       ),
   );
 }
@@ -441,6 +483,59 @@ export function pressLandedOn(
  * trigger landing once the immunity is gone: Arcane Surge 365350 IMMUNE into
  * Ice Block, its 453326 "Arcane Surge" 2.4 s later on the unblocked mage. */
 export const PRESS_LANDED_SAME_INSTANT_MS = CAST_MISS_LEAD_MS;
+
+/**
+ * Pipeline T281 (audit-1215 17 D1, 0d211b8b r1 1:32): had the very component
+ * the IMMUNE row refuses already landed on that unit from this press — a
+ * damage or heal row of the refused row's OWN id, on `destUnitId`, from the
+ * cast's own millisecond on, logged before the refusal's instant
+ * (`PRESS_LANDED_SAME_INSTANT_MS`), inside the cast's window
+ * (`missBelongsToCast`)? Then the press landed there, at least in part, and
+ * the row is a later pulse of it refused — not the press refused.
+ * Merithra's Blessing 1256581 healed its target at 1:33.125, Cyclone landed
+ * there at 1:33.189, the next 1256581 pulse logged IMMUNE at 1:33.880, and
+ * the line read `[IMMUNE — Cyclone was up]`. It does not say when the
+ * immunity began: the first pulses can be logged just after the control's
+ * own row (2c8867a8 r4: Cyclone +132 ms, two heals +172 ms, the refusals
+ * from +536 ms; 11 of 26 such rows on the 285 12.1.5 files).
+ *
+ * Narrow on purpose (codex 85-tk-L6-T281-1 / -2):
+ *  - the same id, not the press's family: Eviscerate's Shadow part 328082
+ *    hit under a Blessing of Protection that was already up and its physical
+ *    196819 was refused 139 ms later — one press, two components, one
+ *    refused; Judgment's damage 20271 lands and its debuff 197277 is refused;
+ *  - no lead before the cast: a row before the cast row is the previous
+ *    press's (a Throw Glaive in flight hit 81 ms before the next cast);
+ *  - no row an earlier press of the spell can own (its `CAST_MISS_WINDOW_MS`
+ *    still open at the row): the same glaive landing just after the next
+ *    cast (bf679e40: casts 440 ms apart);
+ *  - no SPELL_ABSORBED row and no periodic row: an absorbed tick writes a
+ *    SPELL_ABSORBED the log does not mark periodic (Deep Breath).
+ */
+export function refusedComponentLandedBefore(
+  rows: readonly IPressHitRow[],
+  refusedSpellId: string,
+  sameSpellCastMs: readonly number[],
+  castMs: number,
+  destUnitId: string,
+  refusedAtMs: number,
+): boolean {
+  return rows.some(
+    (r) =>
+      r.destUnitId === destUnitId &&
+      r.spellId === refusedSpellId &&
+      r.logLine.event !== LogEvent.SPELL_ABSORBED &&
+      !r.logLine.event?.startsWith("SPELL_PERIODIC_") &&
+      r.logLine.timestamp >= castMs &&
+      r.logLine.timestamp < refusedAtMs - PRESS_LANDED_SAME_INSTANT_MS &&
+      missBelongsToCast(sameSpellCastMs, castMs, r.logLine.timestamp) &&
+      // …and no earlier press of the spell can own it: a projectile of the
+      // press before, still in flight when this cast went off
+      !sameSpellCastMs.some(
+        (t) => t < castMs - 5 && r.logLine.timestamp - t <= CAST_MISS_WINDOW_MS,
+      ),
+  );
+}
 
 function pressImmuneMissRowsAll<T extends IPressMissRow>(
   misses: readonly T[],

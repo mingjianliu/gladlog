@@ -12,8 +12,9 @@
  *    `EffectMiscValue_0` = Y, `EffectBasePointsF` = X, X and Y sharing a
  *    non-zero `SpellCategories.Category` or `ChargeCategory` (one cooldown).
  *    Read from the datagen DB2 cache (`$DATAGEN_CACHE`, default
- *    `~/.cache/gladlog-datagen`, newest build holding both tables); without
- *    it the check says so in its report and checks nothing. Y is tracked for
+ *    `~/.cache/gladlog-datagen`) at the product data's build
+ *    (`db2Cache.ts`); without the tables the check says so in its report,
+ *    checks nothing; a run that selects the check is refused (`DB2_TABLES`). Y is tracked for
  *    the unit when it is in `OFFENSIVE_CD_SPELL_IDS`, or its English name is
  *    in the unit's `<cooldowns>` loadout or on any of the unit's rendered
  *    cooldown lines. Kinds: `line:<X>` — no `[ENEMY CD]` / `[ENEMY DEF]` /
@@ -42,7 +43,11 @@
  *    siblings — D24's one window per canonical cooldown). `windowHeaderRow` (the row directly under an
  *    `[OFFENSIVE WINDOW]` header, which the legend lets miss its opener) and
  *    `noAura` (no aura of that name logged: the window cannot be read off
- *    the log) are measured, not in the total.
+ *    the log) are measured, not in the total. A press the row's own
+ *    selection gives no window (`resEnemyEffectWindow` on the producer's
+ *    timeline entry: an effect aura that reached no player — pipeline T260,
+ *    a934b1af r4 0:18, Odyn's Fury IMMUNE on the player, its 385060 only on
+ *    an elemental) is not expected on the row.
  *  - `groundingAteOmitted` (D26): a `[YOU] [CD]` / `[TEAM] [CD]` Grounding
  *    Totem line and its player's SPELL_SUMMON 204336 at that second (the
  *    totem GUID). Truth set inside [summon, summon + 3.5 s]: (a) SPELL_ABSORBED
@@ -77,13 +82,13 @@
  *    missed-purge definition says the same while a purger of the owner's
  *    team removed ≥ 2 with one press this round.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
+import { resEnemyEffectWindow } from "@gladlog/analysis/src/context/resourceSnapshot";
 import { isResRowLine } from "@gladlog/analysis/src/context/resRow";
 import spellReach from "@gladlog/analysis/src/data/spellReachGenerated.json";
 import { CONTROL_FAILED_MISS_TYPES } from "@gladlog/analysis/src/utils/castMissRows";
+import { GROUNDING_TOTEM_WINDOW_S } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   getDispelType,
   PURGE_PRESS_REMOVALS_TEXT,
@@ -92,6 +97,7 @@ import {
 import { AOE_CC_LANDING_WINDOW_S } from "@gladlog/analysis/src/utils/drAnalysis";
 import {
   cooldownEffectAuras,
+  reconstructEnemyCDTimeline,
   roundEndEndsEffect,
 } from "@gladlog/analysis/src/utils/enemyCDs";
 import {
@@ -106,6 +112,7 @@ import {
 } from "@gladlog/analysis/src/utils/spellDanger";
 
 import { fmtS, type IRoundCtx, nameOf, secOf } from "./ctx";
+import { DB2_BUILD, db2CacheDir, db2TablePaths } from "./db2Cache";
 
 export const CHECKS = [
   "overrideVariantPressMissing",
@@ -115,6 +122,13 @@ export const CHECKS = [
   "ccAvoidedLandedElsewhere",
   "purgeRemovalCount",
 ] as const;
+
+const VARIANT_TABLES = ["SpellCategories", "SpellEffect"] as const;
+export const DB2_TABLES = {
+  overrideVariantPressMissing: VARIANT_TABLES,
+  // a row's press may be named by a sibling of its override-variant group
+  resEnemySameSecondPressMissing: VARIANT_TABLES,
+} as const;
 
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "overrideVariantPressMissing|sameUse",
@@ -262,37 +276,20 @@ function readCsv(path: string): Array<Record<string, string>> {
 }
 function variants(): Map<string, string[]> | null {
   if (variantTable !== undefined) return variantTable;
-  const dir =
-    process.env.DATAGEN_CACHE ?? join(homedir(), ".cache", "gladlog-datagen");
-  const builds = (table: string) =>
-    existsSync(dir)
-      ? readdirSync(dir)
-          .map((f) => new RegExp(`^${table}-([\\d.]+)\\.csv$`).exec(f)?.[1])
-          .filter((b): b is string => !!b)
-      : [];
-  const cats = new Set(builds("SpellCategories"));
-  const cmp = (a: string, b: string) => {
-    const x = a.split(".").map(Number);
-    const y = b.split(".").map(Number);
-    for (let k = 0; k < Math.max(x.length, y.length); k++)
-      if ((x[k] ?? 0) !== (y[k] ?? 0)) return (x[k] ?? 0) - (y[k] ?? 0);
-    return 0;
-  };
-  const build = builds("SpellEffect")
-    .filter((b) => cats.has(b))
-    .sort(cmp)
-    .pop();
-  if (!build) {
-    variantSource = `no DB2 cache under ${dir} — overrideVariantPressMissing checked nothing`;
+  const paths = db2TablePaths(VARIANT_TABLES);
+  if (!paths) {
+    // a unit test without a cache; a run is refused (`DB2_TABLES`)
+    variantSource = `no DB2 ${DB2_BUILD} tables under ${db2CacheDir()} — overrideVariantPressMissing checked nothing`;
     return (variantTable = null);
   }
+  const build = DB2_BUILD;
   const cat = new Map<string, { c: string; ch: string }>();
-  for (const r of readCsv(join(dir, `SpellCategories-${build}.csv`)))
+  for (const r of readCsv(paths[0]!))
     if (r.DifficultyID === "0")
       cat.set(r.SpellID!, { c: r.Category!, ch: r.ChargeCategory! });
   const t = new Map<string, string[]>();
   let rows = 0;
-  for (const r of readCsv(join(dir, `SpellEffect-${build}.csv`))) {
+  for (const r of readCsv(paths[1]!)) {
     if (r.EffectAura !== "332") continue;
     const y = r.EffectMiscValue_0!;
     const x = String(Math.round(Number(r.EffectBasePointsF)));
@@ -640,6 +637,36 @@ function resEnemySameSecondPressMissing(ctx: IRoundCtx, rows: IResRow[]): void {
         line: l,
       });
   }
+  // the producer's own entry for a press, asked whether the row gives it a
+  // window at all (`resEnemyEffectWindow`, pipeline T260)
+  let timeline: ReturnType<typeof reconstructEnemyCDTimeline> | null = null;
+  const producerGivesNoWindow = (u: any, name: string, s: number): boolean => {
+    if (timeline === null) {
+      const friends = (ctx.players as any[]).filter(
+        (p) => p.reaction === ctx.owner.reaction,
+      );
+      const enemies = (ctx.players as any[]).filter(
+        (p) => p.reaction !== ctx.owner.reaction,
+      );
+      timeline = reconstructEnemyCDTimeline(
+        enemies as never,
+        { ...ctx.legacy, startTime: ctx.start, endTime: ctx.end } as never,
+        ctx.owner as never,
+        friends as never,
+      );
+    }
+    const entries = (
+      timeline.players.find((p) => p.playerName === u.name)?.offensiveCDs ?? []
+    ).filter(
+      (c) =>
+        nameOf(c.spellId, c.spellName) === name &&
+        Math.floor(c.castTimeSeconds) === s,
+    );
+    return (
+      entries.length > 0 &&
+      entries.every((c) => resEnemyEffectWindow(c) === undefined)
+    );
+  };
   for (const row of rows) {
     for (const cd of cds) {
       if (cd.s !== row.s) continue;
@@ -714,6 +741,7 @@ function resEnemySameSecondPressMissing(ctx: IRoundCtx, rows: IResRow[]): void {
         )
       )
         continue;
+      if (!listed && producerGivesNoWindow(u, cd.name, row.s)) continue;
       ctx.bump("resEnemySameSecondPressMissing");
       if (listed) continue;
       ctx.violate(
@@ -731,7 +759,7 @@ function resEnemySameSecondPressMissing(ctx: IRoundCtx, rows: IResRow[]): void {
 // ── D26: what a Grounding Totem ate ─────────────────────────────────────────
 
 const GROUNDING_SUMMON_ID = "204336";
-const GROUNDING_WINDOW_MS = 3500;
+const GROUNDING_WINDOW_MS = GROUNDING_TOTEM_WINDOW_S * 1000;
 function groundingAteOmitted(ctx: IRoundCtx): void {
   const rows = rowsOf(ctx);
   const ownerPid = ctx.pidOf(ctx.owner.name) ?? "";

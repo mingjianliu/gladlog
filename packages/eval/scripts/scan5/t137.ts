@@ -15,12 +15,16 @@
  *    before, `REFUSED_SLACK_S` after its return). Checked = the refusals
  *    judged.
  */
-import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  INTENT_GUARD_GCD_S,
+  NOT_READY_REASONS,
+} from "@gladlog/analysis/src/analysis/candidates/shared";
 import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdMaybeAvailableAt,
   cdSecondsUntilReady,
+  cooldownViewBefore,
   type IMajorCooldownInfo,
   unitCooldownEntry,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -31,22 +35,24 @@ export const CHECKS = [
   "hoverPressBeforeBack",
   "hoverRefusedAfterBack",
 ] as const;
+/** whole checks a model gap, in its own section (T314): Hover is in no kit
+ * and no `back` line, so neither direction of the gap reaches a rendered
+ * fact (the refusal side: codex 85-tk-L6-T314-1 #1, 6 rows on the 1215) */
+export const MODEL_GAP: ReadonlySet<string> = new Set([
+  "hoverPressBeforeBack",
+  "hoverRefusedAfterBack",
+]);
 /** a refusal this soon after an own cast is the global cooldown's */
-const GCD_S = 1.5;
+const GCD_S = INTENT_GUARD_GCD_S;
 /** the model's return must be at least this far behind the refusal */
 const REFUSED_SLACK_S = 1;
 
 const HOVER = "358267";
 const EVOKER_SPECS = new Set(["1467", "1468", "1473"]);
 
-function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
-  const keep = (c: { timeSeconds: number }) => c.timeSeconds < t;
-  return {
-    ...cd,
-    casts: cd.casts.filter(keep),
-    ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
-  };
-}
+/** the entry with only the presses before `t` (the product's view) */
+const before = (cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo =>
+  cooldownViewBefore(cd, t);
 
 function refusals(ctx: IRoundCtx): void {
   const owner = ctx.owner as any;

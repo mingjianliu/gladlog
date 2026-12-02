@@ -83,7 +83,10 @@ function scan(
   run({
     owner: friend,
     players: [enemy, friend],
-    legacy: { units: { [enemy.id]: enemy, [friend.id]: friend } },
+    legacy: {
+      units: { [enemy.id]: enemy, [friend.id]: friend },
+      startInfo: { zoneId: "1672" },
+    },
     start: START,
     end: at(END_S),
     violate: (c: string, kind: string) => seen.push(`${c}|${kind}`),
@@ -179,6 +182,95 @@ describe("scan5/t91 burstHealerCcPastSliceEnd", () => {
     expect(controlledMs(u, at(99.5), at(100))).toBe(440);
   });
 
+  it("two casters' stuns of one id are two runs (codex 85-tk-L6-T371-1 #3)", () => {
+    const row = (event: LogEvent, src: string, s: number) =>
+      makeAuraEvent(event, "853", at(s), src, "player-1");
+    const u = {
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, "enemy-1", 11),
+        row(LogEvent.SPELL_AURA_APPLIED, "enemy-2", 12.5),
+        row(LogEvent.SPELL_AURA_REMOVED, "enemy-1", 13),
+        row(LogEvent.SPELL_AURA_REMOVED, "enemy-2", 16),
+      ],
+    };
+    // 11–13 and 12.5–16: 11–16 of the 10–16 span; keyed by spell, 2 s
+    expect(controlledMs(u, at(10), at(16))).toBe(5000);
+  });
+
+  it("a second caster's REFRESH opens no run (codex 85-tk-L6-T371-2)", () => {
+    const row = (event: LogEvent, src: string, s: number) =>
+      makeAuraEvent(event, "853", at(s), src, "player-1");
+    const u = {
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, "enemy-1", 11),
+        row(LogEvent.SPELL_AURA_REFRESH, "enemy-2", 12.5),
+        row(LogEvent.SPELL_AURA_REMOVED, "enemy-1", 13),
+        row(LogEvent.SPELL_AURA_REMOVED, "enemy-2", 16),
+      ],
+    };
+    expect(controlledMs(u, at(10), at(16))).toBe(2000);
+  });
+
+  it("a control with no REMOVED ends at its official length, as the product closes it (codex 80-PIPE-267-M8 #4)", () => {
+    const row = (event: LogEvent, s: number) =>
+      makeAuraEvent(event, "118", at(s), "enemy-1", "player-1");
+    // Polymorph lands at 1:30, no REMOVED; the slice ends at 1:40
+    const u = { auraEvents: [row(LogEvent.SPELL_AURA_APPLIED, 90)] };
+    // its official 6 s: 60 % of the 10 s, not the slice's whole 100 %
+    expect(controlledMs(u, at(90), at(100))).toBe(6000);
+    // re-APPLIED at 1:33 with no REMOVED and no cast: the game re-sent it
+    // inside its 6 s (`reAppliedIsSameApplication`) — one run, 1:30–1:36
+    // (codex 80-PIPE-267-M8-2 #1: this test had pinned 9 s)
+    const resent = {
+      id: "player-1",
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 90),
+        row(LogEvent.SPELL_AURA_APPLIED, 93),
+      ],
+    };
+    expect(controlledMs(resent, at(90), at(100))).toBe(6000);
+  });
+
+  it("a recast of an open control is a new run, as the product splits it (codex 80-PIPE-267-M8-2 #1)", () => {
+    const row = (event: LogEvent, s: number) =>
+      makeAuraEvent(event, "118", at(s), "enemy-1", "player-1");
+    const mage = (castAt: number[]) => ({
+      id: "enemy-1",
+      spellCastEvents: castAt.map((s) =>
+        makeSpellCastEvent("118", at(s), "player-1", "Target", "enemy-1"),
+      ),
+    });
+    const casterOf = (castAt: number[]) => (id: string) =>
+      id === "enemy-1" ? mage(castAt) : undefined;
+    // Polymorph at 1:33, recast by the same mage at 1:37 logged as a REFRESH
+    // with no REMOVED: 1:33–1:37, then 1:37 to the slice end at 1:40 — 7 s,
+    // the producer's 70 %; read as one run capped at 6 s it was 60 %
+    const refreshed = {
+      id: "player-1",
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 93),
+        row(LogEvent.SPELL_AURA_REFRESH, 97),
+      ],
+    };
+    expect(controlledMs(refreshed, at(90), at(100), casterOf([93, 97]))).toBe(
+      7000,
+    );
+    // the same REFRESH with no cast behind it stays inside the run: 6 s
+    expect(controlledMs(refreshed, at(90), at(100), casterOf([93]))).toBe(6000);
+    // a recast logged as a second APPLIED inside the first one's length:
+    // 1:30–1:33, then 1:33–1:39
+    const reapplied = {
+      id: "player-1",
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 90),
+        row(LogEvent.SPELL_AURA_APPLIED, 93),
+      ],
+    };
+    expect(controlledMs(reapplied, at(90), at(100), casterOf([90, 93]))).toBe(
+      9000,
+    );
+  });
+
   it("a label the log's ratio moves is reported inside the ratio tolerance too (codex 85-tk-G-T91-1b #1)", () => {
     // score 4.01 (High) on a ratio the product read 1 % low: 3.97, Moderate
     const high = rateVerdict(
@@ -195,16 +287,12 @@ describe("scan5/t91 burstHealerCcPastSliceEnd", () => {
     ).toBe("label reads high");
     // a hair off with the label standing is nothing; past 2 % it is
     expect(
-      rateVerdict(
-        { damageRatio: 0.99, dangerScore: 5, dangerLabel: "High" },
-        1,
-      ).kind,
+      rateVerdict({ damageRatio: 0.99, dangerScore: 5, dangerLabel: "High" }, 1)
+        .kind,
     ).toBeUndefined();
     expect(
-      rateVerdict(
-        { damageRatio: 0.9, dangerScore: 5, dangerLabel: "High" },
-        1,
-      ).kind,
+      rateVerdict({ damageRatio: 0.9, dangerScore: 5, dangerLabel: "High" }, 1)
+        .kind,
     ).toBe("ratio off, same label");
   });
 

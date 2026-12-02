@@ -1,7 +1,9 @@
 import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { NO_PRESS_SUFFIX } from "../analysis/phraseParts";
 import {
   castsOfTalentEffectAura,
+  castsOwningEffectAura,
   effectAurasOfCast,
 } from "../data/castEffectAuras";
 import {
@@ -9,7 +11,14 @@ import {
   getEnglishSpellName,
 } from "../data/spellEffectData";
 import { auraStandsForPressAt } from "./auraActivationEra";
-import { buildAuraIntervals } from "./auraIntervals";
+import { buildAuraIntervals, isAuraCloseEvent } from "./auraIntervals";
+import {
+  auraLifeLastPress,
+  auraRunCapOf,
+  auraSurelyUpEndMs,
+  auraSurelyUpUntilMs,
+  otherEffectAurasOf,
+} from "./auraSurelyUp";
 import {
   buffDurationOfApplication,
   buffFullDurationForCaster,
@@ -20,10 +29,22 @@ import {
   canonicalSpellId,
   isEnemyCdWindowSpell,
   offensiveCdOfAura,
+  reflectedOffensiveAuraRows,
 } from "./cooldowns";
+import {
+  DEMON_FORM_BEAM_IDS,
+  demonFormBeamSeconds,
+  demonFormSeconds,
+  DEMONIC_FORM_SECONDS,
+  DEMONIC_TALENT_ID,
+  EYE_BEAM_ID,
+  METAMORPHOSIS_LANDING_ID,
+  PRESS_LANDING_LAG_S,
+} from "./demonForm";
 import { relistedRunAt } from "./hiddenPress";
 import { logInstantOf } from "./logEra";
 import { isResyncBatchAt } from "./resyncBatch";
+import { roundEndMs } from "./roundEnd";
 import { offensiveDangerWeight } from "./spellDanger";
 import { talentOwnershipOf } from "./talentOwnership";
 
@@ -91,12 +112,19 @@ export const OFFENSIVE_AURA_EVIDENCE: ReadonlyMap<
   ["454351", { cooldownId: "454351", name: "Avenging Wrath", twin: true }],
 ]);
 /**
- * fact7 class 3 (D69): offensive forms with no button at all — a timeline
- * fact, never a burst (`burstRole: "fact"`, the `offensiveFacts` line).
- * Void Metamorphosis 1217607: the Devourer enters it when the 1225789 stacks
- * fill, on no cast (6ac699c9: 0:40.7–1:09.3 and 1:54.4–2:20.3, the
- * [ENEMY CD] timeline silent, the form's spells leading both spikes). DB2 has
- * no cooldown for it. Friendly side: `emitFriendlyFormEntries`. Registered in
+ * fact7 class 3 (D69): offensive forms a press enters that the log never
+ * writes as a press — a timeline fact, never a burst (`burstRole: "fact"`,
+ * the `offensiveFacts` line; DB2 has no cooldown for it).
+ * Void Metamorphosis 1217607 is a button (pipeline T291): SpecializationSpells
+ * 7141 gives the Devourer 1217605, overriding Metamorphosis 191427, which
+ * "Requires" the 1225789 stacks. Its SPELL_CAST_SUCCESS is never logged — 0
+ * rows beside 145 entries (605) and 176 (12.1.5 files) — but the recorder's
+ * own refused presses are (70 SPELL_CAST_FAILED 1217605 on the 605: "Not
+ * yet recovered", "Can't do that while disoriented"), and the entry comes
+ * 0.4–29 s after the stack that filled the bar (median 2.8 / 3.0 s), never
+ * with it: a press, not the stacks. So the line names a press (the enemy
+ * line without `(no press)`; the friendly one `emitFriendlyFormEntries`'
+ * `[CD]` with `UNLOGGED_PRESS_SUFFIX`, GH #193's wording). Registered in
  * `curatedIdRegistry.ts`.
  */
 export const OFFENSIVE_FORM_FACT_AURAS: ReadonlyMap<string, string> = new Map([
@@ -126,8 +154,9 @@ export const TWIN_CAST_AFTER_S = 0.5;
  * an interval whose start the log did not see is no new application.
  * Undefined for the ids `OFFENSIVE_AURA_EVIDENCE` answers for.
  */
-/** The words an occurrence no press backs closes on. */
-export const NO_PRESS_SUFFIX = " (no press)";
+/** The words an occurrence no press backs closes on (defined beside the
+ * phrase parts that split it off again). */
+export { NO_PRESS_SUFFIX };
 
 /** A press of the same cooldown up to this long after a cast-less
  * application is that press: the two print in one rendered second, and the
@@ -151,6 +180,97 @@ export const GENERIC_PRESS_AFTER_MS = 1000;
  * between). */
 export const PRESS_ROW_ADJACENT_LINES = 2;
 
+/**
+ * T255 (ruling R108, user 2026-11-22: Kingsbane 385627 / 394095 is one
+ * ability, joined through the cast→effect table, not the display name).
+ * A cast's OWN effect under another id (`castsOwningEffectAura`) can go up
+ * well after the press: Kingsbane's stacking buff 394095 comes with the first
+ * poison application after the press, 0–13 s later (0a7730e7 r6: pressed
+ * 0:40.18, 394095 at 0:46.03 — past `GENERIC_PRESS_AFTER_MS`, and read as a
+ * `Kingsbane (no press)` proc beside the press). Such an application is the
+ * press's while the press's own aura — the cast's id on the caster, put up
+ * within `TWIN_CAST_BEFORE_S` / `TWIN_CAST_AFTER_S` of a press of that cast —
+ * is still running. Returns that press's instant, else undefined: with no
+ * same-id aura of the cast up, nothing in the log ties the application to a
+ * press, and it stays the cast-less occurrence it was.
+ */
+export function pressRunOwningEffectAt(
+  auraSpellId: string,
+  startMs: number,
+  /** the caster's own aura intervals on itself */
+  intervals: ReadonlyArray<IOwnRun>,
+  /** the caster's SPELL_CAST_SUCCESS rows */
+  successes: ReadonlyArray<{
+    spellId?: string | null;
+    logLine: { timestamp: number };
+  }>,
+): number | undefined {
+  return owningRunOfEffect(auraSpellId, startMs, intervals, successes)?.pressMs;
+}
+interface IOwnRun {
+  spellId: string;
+  startMs: number;
+  endMs: number;
+  /** buff or debuff, when the rows say */
+  auraType?: string;
+}
+/** `pressRunOwningEffectAt` with the run itself. */
+function owningRunOfEffect(
+  auraSpellId: string,
+  startMs: number,
+  intervals: ReadonlyArray<IOwnRun>,
+  successes: ReadonlyArray<{
+    spellId?: string | null;
+    logLine: { timestamp: number };
+  }>,
+  /** how long after the effect the cast's own aura and its cast row may be
+   * written and still be the same press (`GENERIC_PRESS_AFTER_MS`); the
+   * timeline's fold asks with none — its press pairing reads that instant */
+  leadMs = 0,
+  /** the effect's own kind: the cast's own-id aura that owns it is of the
+   * same kind (codex 85-tk-L4-T255-1c #2, 5443c00c r1: a reflected Execution
+   * Sentence put the 343527 DEBUFF on the paladin 1 ms after his own 1234189
+   * buff — a debuff does not stand in for the buff) */
+  auraType?: string,
+): { pressMs: number; run: IOwnRun } | undefined {
+  for (const cast of castsOwningEffectAura(auraSpellId)) {
+    if (cast === auraSpellId) continue;
+    for (const run of intervals) {
+      if (run.spellId !== cast) continue;
+      if (
+        auraType !== undefined &&
+        run.auraType !== undefined &&
+        run.auraType !== auraType
+      )
+        continue;
+      if (run.startMs > startMs + leadMs || run.endMs < startMs) continue;
+      const press = successes.find(
+        (c) =>
+          c.spellId === cast &&
+          c.logLine.timestamp >= run.startMs - TWIN_CAST_BEFORE_S * 1000 &&
+          c.logLine.timestamp <= run.startMs + TWIN_CAST_AFTER_S * 1000 &&
+          c.logLine.timestamp <= startMs + leadMs,
+      );
+      if (press) return { pressMs: press.logLine.timestamp, run };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The effects the `[friendly offensive CD active]` tag leaves to their press
+ * (pipeline T340) — the ones a ruling says are nothing of their own:
+ * Kingsbane's stacking buff 394095 counts the poison applications that raise
+ * the 385627 damage and does nothing once that is over (ruling R108, user
+ * 2026-11-22). NOT every effect the timeline folds into its press: Bestial
+ * Wrath's 1285912 carries a damage modifier of its own and outlives 19574 by
+ * 2 s (b81efd46 r1: 19574 off 100.570 s, 1285912 off 102.579 s — codex
+ * 85-tk-L4-T340-1 #1), and stays an offensive aura.
+ */
+export const PRESS_OWNED_INERT_EFFECT_AURA_IDS: ReadonlySet<string> = new Set([
+  "394095",
+]);
+
 function genericCdOfAura(
   auraSpellId: string,
   /** the unit's spec: its own buff, so the caster's (GH #184 part B) */
@@ -171,7 +291,6 @@ function genericCdOfAura(
 /** Cast ids read as evidence (registered with the table above). */
 /** The leap landing: how a Metamorphosis press shows up, logged after the
  * form went up — the one cast row `metamorphosisPressActivationMs` dates. */
-export const METAMORPHOSIS_LANDING_ID = "200166";
 export const METAMORPHOSIS_PRESS_CAST_IDS: ReadonlySet<string> = new Set([
   // the button — no SUCCESS row of it on the 605 files (2026-11-08), kept
   // for safety; a logged one is its own press instant on both sides (the
@@ -179,7 +298,6 @@ export const METAMORPHOSIS_PRESS_CAST_IDS: ReadonlySet<string> = new Set([
   "191427",
   METAMORPHOSIS_LANDING_ID,
 ]);
-export const EYE_BEAM_ID = "198013";
 /** Annihilation and Death Sweep — what Chaos Strike and Blade Dance become
  * in demon form and only there (162264's own aura text: "Chaos Strike and
  * Blade Dance upgraded to Annihilation and Death Sweep"): a logged cast of
@@ -191,17 +309,18 @@ export const METAMORPHOSIS_FORM_CAST_IDS: ReadonlySet<string> = new Set([
 export const DOOM_WINDS_PRESS_ID = "384352";
 export const ASCENDANCE_ENH_ID = "114051";
 
-/** Demonic's official duration (213410: dummy aura, 5000 ms) — the inferred
- * end of a Demonic form whose removal was never logged. */
-export const DEMONIC_FORM_SECONDS = 5;
 /** A Metamorphosis press is logged by its landing 0.3–1 s after the aura
  * goes up (258 of 266 in 605 files; 3 at 1–3 s). A press later than this
  * after the interval start is a press INTO a form Demonic already opened:
  * the interval is split there, and the press occurrence starts at the press
  * (agy review: never anchor a later commitment at the earlier start). */
-export const PRESS_LANDING_LAG_S = 1.5;
-/** Demonic (213410): the talent that makes Eye Beam open a demon form. */
-export const DEMONIC_TALENT_ID = "213410";
+export { PRESS_LANDING_LAG_S };
+export {
+  DEMONIC_FORM_SECONDS,
+  DEMONIC_TALENT_ID,
+  EYE_BEAM_ID,
+  METAMORPHOSIS_LANDING_ID,
+};
 /**
  * When a Metamorphosis press went up: the press's OWN 162264 row — an
  * APPLIED (the press opened the form) or a REFRESH (a press into a form
@@ -375,6 +494,34 @@ export interface IAuraOccurrenceResult {
   /** aura intervals that belong to a LOGGED press (the timeline already has
    * the cast) — the aura path still needs them as "active" */
   castCovered: Array<{ spellId: string; startMs: number; endMs: number }>;
+  /** applications of a press's own effect under another id that went up
+   * while that press's own aura was running (`pressRunOwningEffectAt`):
+   * the press's, never an occurrence (T255) */
+  pressOwnEffects: Array<{
+    cooldownId: string;
+    auraId: string;
+    startMs: number;
+    pressMs: number;
+  }>;
+  /**
+   * Every life of an inert own effect (`PRESS_OWNED_INERT_EFFECT_AURA_IDS`)
+   * that belongs to a press whose own-id aura was running when it went up
+   * (or went up with it, inside the timeline's own press pairing) — the
+   * ownership the `[friendly offensive CD active]` tag reads (pipeline
+   * T340, `TAG_OFFENSIVE_READING`): it leaves the life's rows to the press
+   * and reads the press's own life.
+   */
+  ownedEffectLives: Array<{
+    cooldownId: string;
+    auraId: string;
+    startMs: number;
+    /** the life's end as the timeline reads it */
+    endMs: number;
+    pressMs: number;
+    /** the end of the press's own-id aura life (T308's run-on included):
+     * the cooldown is up from the press to here */
+    ownerEndMs: number;
+  }>;
 }
 
 type Bounds = { startTime: number; endTime: number };
@@ -388,6 +535,32 @@ function castTimes(unit: ICombatUnit, ids: ReadonlySet<string>): number[] {
   return out.sort((a, b) => a - b);
 }
 
+/** a row written with no source (`0000000000000000` / empty) */
+function isSourceless(srcUnitId: string | undefined): boolean {
+  return !srcUnitId || srcUnitId === "0000000000000000";
+}
+/**
+ * A closing row (REMOVED / BROKEN) of an aura on `holderId` written with no
+ * source: the interval builder closes the OLDEST open life of that spell on
+ * the holder with it, whoever cast it — the life the timeline prints. One
+ * predicate for every reader that ends a life by its rows (the occurrences
+ * here).
+ */
+export function isSourcelessLifeClose(
+  a: {
+    srcUnitId?: string;
+    destUnitId?: string;
+    logLine: { event: string };
+  },
+  holderId: string,
+): boolean {
+  return (
+    isSourceless(a.srcUnitId) &&
+    a.destUnitId === holderId &&
+    isAuraCloseEvent(a.logLine.event)
+  );
+}
+
 const cache = new WeakMap<object, Map<string, IAuraOccurrenceResult>>();
 const boundsCache = new WeakMap<object, Bounds | null>();
 
@@ -399,7 +572,21 @@ export function auraOffensiveOccurrences(
   unit: ICombatUnit,
   bounds: Bounds,
 ): IAuraOccurrenceResult {
-  const key = `${bounds.startTime}:${bounds.endTime}:${OFFENSIVE_AURA_FLAGS.demonic}`;
+  // T308: an aura shown still up past its cap runs to the round's end —
+  // read only when `bounds` is the combat itself (its units: a Solo Shuffle
+  // round's ending death). A synthetic window (a reader's own start / end)
+  // knows no round end and would read a strike after the round's ending
+  // death as evidence (codex 85-tk-L5-T308-1 #3); it keeps the official
+  // end. Part of the key: the same start / end come both ways.
+  const roundEnd =
+    (bounds as { units?: unknown }).units !== undefined
+      ? roundEndMs(bounds)
+      : undefined;
+  // …and the rows the evidence is read from: a unit whose damage / heal
+  // rows, casts (its next press), deaths, aura rows or miss rows grew since
+  // is read again (codex 85-tk-L5-T308-1b #10, 1c #8, 1d #6; the miss rows
+  // key T301's reflected runs, codex 80-WSL-BWB-1 #3)
+  const key = `${bounds.startTime}:${bounds.endTime}:${roundEnd ?? "-"}:${unit.damageOut?.length ?? 0}:${unit.healOut?.length ?? 0}:${unit.spellCastEvents?.length ?? 0}:${unit.deathRecords?.length ?? 0}:${unit.auraEvents?.length ?? 0}:${unit.missesOut?.length ?? 0}:${OFFENSIVE_AURA_FLAGS.demonic}`;
   let byKey = cache.get(unit);
   if (!byKey) {
     byKey = new Map();
@@ -413,16 +600,25 @@ export function auraOffensiveOccurrences(
     observedEndOfCast: new Map(),
     officialEndOfCast: new Map(),
     castCovered: [],
+    pressOwnEffects: [],
+    ownedEffectLives: [],
   };
+  // a reflected copy on its own caster is no occurrence of his (T301)
+  const reflected = reflectedOffensiveAuraRows(unit);
   const events = (unit.auraEvents ?? []).filter(
     (a) =>
+      !reflected.has(a) &&
       a.spellId !== undefined &&
       (OFFENSIVE_AURA_EVIDENCE.has(a.spellId) ||
         OFFENSIVE_FORM_FACT_AURAS.has(a.spellId) ||
         // a generic one: the unit's own buff on itself
         (a.destUnitId === unit.id &&
           genericCdOfAura(a.spellId, unit.spec) !== undefined)) &&
-      a.srcUnitId === unit.id &&
+      // …and a REMOVED written with no source of an aura on the unit: the
+      // interval builder closes the oldest open life of the spell with it,
+      // as the timeline does (codex 85-tk-L5-T308-1c #2: dropped here, the
+      // life ran on to the round's end)
+      (a.srcUnitId === unit.id || isSourcelessLifeClose(a, unit.id)) &&
       a.logLine.timestamp >= bounds.startTime &&
       a.logLine.timestamp <= bounds.endTime,
   );
@@ -442,6 +638,8 @@ export function auraOffensiveOccurrences(
   );
   const pressIsLanding = (ms: number) => landings.has(ms);
   const eyeBeams = castTimes(unit, new Set([EYE_BEAM_ID]));
+  /** …and what Eye Beam becomes in the form (Abyssal Gaze) */
+  const formBeams = castTimes(unit, DEMON_FORM_BEAM_IDS);
   const formCasts = castTimes(unit, METAMORPHOSIS_FORM_CAST_IDS);
   const doomWindsPresses = castTimes(unit, new Set([DOOM_WINDS_PRESS_ID]));
   const ascendances = castTimes(unit, new Set([ASCENDANCE_ENH_ID]));
@@ -482,21 +680,113 @@ export function auraOffensiveOccurrences(
   const successes = (unit.spellCastEvents ?? []).filter(
     (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS && !!c.spellId,
   );
-  for (const iv of intervals) {
+  /** one life's span, read once: the start, the end — T308's run-on
+   * included — and its own official end (both readers below take it) */
+  const lifeOf = (iv: (typeof intervals)[number]) => {
     const startMs = bounds.startTime + iv.fromS * 1000;
-    const endMs = bounds.startTime + iv.toS * 1000;
+    let endMs = bounds.startTime + iv.toS * 1000;
     const endObserved = !iv.inferredEnd;
     /** the aura's own official end for this caster, from its own start */
     const auraFull = buffDurationOfApplication(iv.spellId, unit, startMs);
-    const auraOfficialEndMs =
+    let auraOfficialEndMs =
       auraFull === undefined ? undefined : startMs + auraFull * 1000;
-
+    // T308 (user 2026-11-27): a life the log never closes that it shows
+    // still up past its official end ran on to its last evidence row
+    // (ruling (B)), never past the round's end or the caster's next press of
+    // it (605 90c01e7f r6: Doom Winds, pressed with
+    // only its aura in the log, struck 2 s past its 10 s with no REMOVED) —
+    // the press-row reading's own predicate (`observedEffectEnd`). Past the
+    // aura's own official end, not the builder's cap from a later REFRESH:
+    // that REFRESH is the evidence (codex 85-tk-L5-T308-1 #4). The next press
+    // is its next application or the caster's next cast row of it, whichever
+    // the log shows first — a press whose application row was lost still
+    // ends this life (#1).
+    if (roundEnd !== undefined && iv.inferredEnd && !iv.inferredStart) {
+      const nextFromS = intervals
+        .filter((o) => o.spellId === iv.spellId && o.fromS > iv.fromS)
+        .reduce((m, o) => Math.min(m, o.fromS), Infinity);
+      const pressId = genericCdOfAura(iv.spellId, unit.spec);
+      // the next press: its next application, or the caster's next cast row
+      // of any button that puts this aura up (`nextAuraPressMs`)
+      // …a granting press inside the life's span carries it on from its
+      // own press (`auraLifeLastPress`, codex 85-tk-L5-T308-1e #1)
+      const life = auraLifeLastPress(
+        unit,
+        iv.spellId,
+        pressId,
+        startMs,
+        Math.min(endMs, auraOfficialEndMs ?? endMs),
+        (atMs) => buffDurationOfApplication(iv.spellId, unit, atMs),
+      );
+      const nextPressMs = Math.min(
+        bounds.startTime + nextFromS * 1000,
+        life.nextPressMs,
+      );
+      const capMs = life.capMs;
+      // a life a granting press carried on is DUE off at that press's end:
+      // the countdown reads it there (codex 85-tk-L5-T308-1g #2: an earlier
+      // kill clipped the life and `[RES]` counted to the first press's end)
+      if (life.pressMs > startMs && auraOfficialEndMs !== undefined)
+        auraOfficialEndMs = Math.max(auraOfficialEndMs, life.capMs);
+      // never past its holder's death, from the life's start (#4, 1c #4)
+      const untilMs = auraSurelyUpUntilMs(
+        unit,
+        startMs,
+        Math.min(roundEnd, nextPressMs),
+      );
+      const otherAuraIds = otherEffectAurasOf(pressId, iv.spellId);
+      // …to its last evidence row (ruling (B), codex 85-tk-L5-T308-1h #1)
+      const evidenceEndMs = auraSurelyUpEndMs(
+        unit,
+        unit,
+        iv.spellId,
+        pressId ?? iv.spellId,
+        capMs,
+        untilMs,
+        {
+          // the builder's run this life is (pipeline T341)
+          run: auraRunCapOf(iv, bounds.startTime),
+          nextPressMs,
+          otherAuraIds,
+          lifeStartMs: startMs,
+        },
+      );
+      // (it holds the renewed length already; shorter only where the next
+      // press, a death or the round's end cuts it)
+      if (evidenceEndMs !== undefined) endMs = evidenceEndMs;
+      // …and with none past it, a life a granting press carried on runs
+      // that press's own length (codex 85-tk-L5-T308-1f #1: strikes to 22.2
+      // s after an Ascendance at 12.5 s, the life read off at 19.2 s)
+      else if (life.pressMs > startMs)
+        endMs = Math.max(endMs, Math.min(life.capMs, roundEnd, nextPressMs));
+    }
+    return { startMs, endMs, endObserved, auraOfficialEndMs };
+  };
+  const lives = intervals.map(lifeOf);
+  // T255's ownership reads the same life the occurrence prints: a press
+  // T308 ran on past its official end still owns an effect that went up in
+  // the run-on (sol 80-WSL-BW57-6 #1: Kingsbane pressed at 10 s with no
+  // REMOVED, 394095 at 26 s, a tick at 28 s — owned against the old 24 s
+  // cap, it printed beside the press as `Kingsbane (no press)` 26–40)
+  /** buff or debuff: the kind of the life's opening row */
+  const auraTypeOf = (spellId: string, startMs: number) =>
+    events.find((a) => a.spellId === spellId && a.logLine.timestamp === startMs)
+      ?.auraType as string | undefined;
+  const ownRuns = intervals.map((iv, i) => ({
+    spellId: iv.spellId,
+    startMs: lives[i]!.startMs,
+    endMs: lives[i]!.endMs,
+    auraType: auraTypeOf(iv.spellId, lives[i]!.startMs),
+  }));
+  for (const [i, iv] of intervals.entries()) {
+    const { startMs, endMs, endObserved, auraOfficialEndMs } = lives[i]!;
     const formName = OFFENSIVE_FORM_FACT_AURAS.get(iv.spellId);
     if (formName !== undefined) {
       if (iv.inferredStart) continue;
+      // a press the log writes only as its form (T291)
       result.occurrences.push({
         spellId: iv.spellId,
-        spellName: `${formName}${NO_PRESS_SUFFIX}`,
+        spellName: formName,
         startMs,
         endMs,
         endObserved,
@@ -505,7 +795,7 @@ export function auraOffensiveOccurrences(
         availabilityUnknown: true,
         dangerWeight: 0,
         burstRole: "fact",
-        provenance: "unresolved",
+        provenance: "press-inferred",
       });
       continue;
     }
@@ -534,7 +824,49 @@ export function auraOffensiveOccurrences(
           (isThisButton(c) ||
             effectAurasOfCast(c.spellId!).includes(iv.spellId)),
       );
+      // the one ownership the readers take (T340): this life is a press's
+      // own effect, that press's own-id aura running — or written within
+      // the timeline's own press pairing after it
+      const lifeOwner = PRESS_OWNED_INERT_EFFECT_AURA_IDS.has(iv.spellId)
+        ? owningRunOfEffect(
+            iv.spellId,
+            startMs,
+            ownRuns,
+            successes,
+            // the timeline's own press pairing just above (`pressed`): the
+            // cast row and the cast's own aura up to this long after the
+            // effect are the same press (codex 85-tk-L4-T340-2 #6)
+            GENERIC_PRESS_AFTER_MS,
+            auraTypeOf(iv.spellId, startMs),
+          )
+        : undefined;
+      if (lifeOwner !== undefined)
+        result.ownedEffectLives.push({
+          cooldownId: genericCd,
+          auraId: iv.spellId,
+          startMs,
+          endMs,
+          pressMs: lifeOwner.pressMs,
+          ownerEndMs: lifeOwner.run.endMs,
+        });
       if (pressed) continue;
+      // the press's own effect under another id, gone up while the press's
+      // own aura runs: that press's (T255 / R108)
+      const ownerPressMs = pressRunOwningEffectAt(
+        iv.spellId,
+        startMs,
+        ownRuns,
+        successes,
+      );
+      if (ownerPressMs !== undefined) {
+        result.pressOwnEffects.push({
+          cooldownId: genericCd,
+          auraId: iv.spellId,
+          startMs,
+          pressMs: ownerPressMs,
+        });
+        continue;
+      }
       // the press row stands right after the aura row in the file, its
       // stamp late: a log-write stall (`PRESS_ROW_ADJACENT_LINES`)
       const auraLine = events.find(
@@ -614,6 +946,7 @@ export function auraOffensiveOccurrences(
     }
 
     if (iv.spellId === "162264") {
+      const beamSeconds = demonFormBeamSeconds(unit, bounds.endTime);
       const press = near(pressCasts, startMs, -W, endMs - startMs);
       const formOccurrence = (
         fromMs: number,
@@ -627,12 +960,18 @@ export function auraOffensiveOccurrences(
           EYE_BEAM_AFTER_S * 1000,
         );
         const role = OFFENSIVE_AURA_FLAGS.demonic;
-        // inferred end: Demonic's own 5 s from the LATEST evidence the form
-        // was up (an APPLIED / REFRESH inside the segment), never from the
-        // first application alone (codex review: a REFRESH at 16 s after an
-        // application at 10 s proves the form at 16 s)
-        const demonicEnd =
-          lastEvidenceMs("162264", fromMs, toMs) + DEMONIC_FORM_SECONDS * 1000;
+        // inferred end: what the form's Eye Beam gave it — Demonic's 5 s
+        // past the beam's channel (`demonFormSeconds`, T337, which reads a
+        // REFRESH as 5 s more at the least) — and never before the LATEST
+        // row that shows the form up. A re-stated APPLIED is the form at
+        // that instant and no fresh 5 s: of the 16 inside a Demonic form
+        // (605 files and the 1215-set) 12 ended sooner than 5 s after it,
+        // each within 0.5 s of the model (codex 85-tk-L6-T337-2 #8)
+        const demonicEnd = Math.max(
+          fromMs +
+            demonFormSeconds(unit, fromMs, bounds.endTime).seconds * 1000,
+          lastEvidenceMs("162264", fromMs, toMs),
+        );
         const end = toObserved ? toMs : Math.min(toMs, demonicEnd);
         result.occurrences.push({
           spellId: "162264",
@@ -654,8 +993,9 @@ export function auraOffensiveOccurrences(
                 : 0,
           burstRole: role === "fact" ? "fact" : "burst",
           provenance: eyeBeam !== undefined ? "proc" : "unresolved",
-          // a Demonic form runs 5 s from its last evidence; one with no Eye
-          // Beam has no known length
+          // a Demonic form runs 5 s past its beam's channel (and what
+          // Shattered Destiny adds); one with no Eye Beam has no known
+          // length
           ...(eyeBeam !== undefined ? { officialEndMs: demonicEnd } : {}),
         });
       };
@@ -678,17 +1018,21 @@ export function auraOffensiveOccurrences(
           .filter((o) => o.spellId === "162264" && o.fromS > iv.fromS)
           .map((o) => bounds.startTime + o.fromS * 1000)
           .sort((a, b) => a - b)[0] ?? bounds.endTime;
-      const metaFull = buffFullDurationForCaster("191427", unit);
+      // T337: the form's own length — the press's 20 s, each Eye Beam's
+      // 5 s past its channel, what a form it took over had left — from its
+      // own APPLIED, and Shattered Destiny's 0.1 s per 12 Fury spent in it
+      // (`demonFormSeconds`)
+      // …read to the end of a form that took it over, and on this slice's
+      // rows only (codex 85-tk-L6-T337-1 #6 / #2)
+      const form = demonFormSeconds(unit, splitAt, bounds.endTime);
+      const formEndMs =
+        form.pressed && form.seconds > 0
+          ? form.chainEndMs
+          : splitAt + (buffFullDurationForCaster("191427", unit) ?? 0) * 1000;
+      const metaFull = (formEndMs - splitAt) / 1000;
       let pressEnd = endObserved
         ? endMs
-        : Math.max(
-            endMs,
-            Math.min(
-              nextStartMs,
-              bounds.endTime,
-              splitAt + (metaFull ?? 0) * 1000,
-            ),
-          );
+        : Math.max(endMs, Math.min(nextStartMs, bounds.endTime, formEndMs));
       // T212 (round-14 D33): with no end in the log the nominal length is
       // only where the form was DUE to end. Later evidence of the form moves
       // the end out, never past the next application or the round: a cast
@@ -701,7 +1045,7 @@ export function auraOffensiveOccurrences(
         const limit = Math.min(nextStartMs, bounds.endTime);
         const evidence = [
           ...formCasts.map((t) => ({ t, eyeBeam: false })),
-          ...eyeBeams.map((t) => ({ t, eyeBeam: true })),
+          ...formBeams.map((t) => ({ t, eyeBeam: true })),
         ]
           .filter((e) => e.t > splitAt && e.t <= limit)
           .sort((a, b) => a.t - b.t);
@@ -714,10 +1058,13 @@ export function auraOffensiveOccurrences(
         for (let moved = true; moved;) {
           moved = false;
           for (const e of evidence) {
+            // a beam in the form holds it Demonic's 5 s past its channel,
+            // for a Demonic holder (`demonFormBeamSeconds`, the model's own
+            // amount: codex 85-tk-L6-T337-1 #4)
             const to = !e.eyeBeam
               ? e.t
               : e.t <= pressEnd
-                ? Math.min(limit, e.t + DEMONIC_FORM_SECONDS * 1000)
+                ? Math.min(limit, e.t + beamSeconds(e.t) * 1000)
                 : pressEnd;
             if (to > pressEnd) {
               pressEnd = to;
@@ -738,9 +1085,7 @@ export function auraOffensiveOccurrences(
         dangerWeight: metaWeight,
         burstRole: "burst",
         provenance: "press-inferred",
-        ...(metaFull !== undefined
-          ? { officialEndMs: splitAt + metaFull * 1000 }
-          : {}),
+        officialEndMs: splitAt + metaFull * 1000,
       });
       continue;
     }
@@ -908,6 +1253,25 @@ export function auraOffensiveActiveAt(
    * is not the end of the observation) */
   combat?: Bounds,
 ): boolean {
+  const bounds = occurrenceBoundsOf(unit, combat);
+  if (bounds === null) return false;
+  const r = auraOffensiveOccurrences(unit, bounds);
+  const hit = (o: { spellId: string; startMs: number; endMs: number }) =>
+    o.startMs <= timestampMs &&
+    timestampMs <= o.endMs &&
+    (spellIdFilter === undefined || spellIdFilter(o.spellId));
+  return (
+    r.occurrences.some((o) => o.burstRole === "burst" && hit(o)) ||
+    r.castCovered.some(hit)
+  );
+}
+
+/** The bounds an occurrence reader asks with: the round when the caller has
+ * it, else the unit's whole event stream. */
+function occurrenceBoundsOf(
+  unit: ICombatUnit,
+  combat: Bounds | undefined,
+): Bounds | null {
   let bounds: Bounds | null | undefined = combat;
   if (bounds === undefined) bounds = boundsCache.get(unit);
   if (bounds === undefined) {
@@ -926,14 +1290,50 @@ export function auraOffensiveActiveAt(
     bounds = lo <= hi ? { startTime: lo, endTime: hi } : null;
     boundsCache.set(unit, bounds);
   }
-  if (bounds === null) return false;
-  const r = auraOffensiveOccurrences(unit, bounds);
-  const hit = (o: { spellId: string; startMs: number; endMs: number }) =>
-    o.startMs <= timestampMs &&
-    timestampMs <= o.endMs &&
-    (spellIdFilter === undefined || spellIdFilter(o.spellId));
-  return (
-    r.occurrences.some((o) => o.burstRole === "burst" && hit(o)) ||
-    r.castCovered.some(hit)
+  return bounds;
+}
+
+const NO_OWNED_LIVES: IAuraOccurrenceResult["ownedEffectLives"] = [];
+/**
+ * The lives of an inert own effect that belong to a press, on `unit`
+ * (`IAuraOccurrenceResult.ownedEffectLives`) — read over the same bounds as
+ * `auraOffensiveActiveAt`. One source for the timeline and for the tag
+ * (T340).
+ */
+export function ownedEffectLivesOf(
+  unit: ICombatUnit,
+  combat?: Bounds,
+): IAuraOccurrenceResult["ownedEffectLives"] {
+  const bounds = occurrenceBoundsOf(unit, combat);
+  return bounds === null
+    ? NO_OWNED_LIVES
+    : auraOffensiveOccurrences(unit, bounds).ownedEffectLives;
+}
+/** Is this aura row on `unit` one of an owned life (`ownedEffectLivesOf`)?
+ * Returns the life. */
+export function ownedEffectLifeOfRow(
+  unit: ICombatUnit,
+  aura: {
+    spellId?: string | null;
+    srcUnitId?: string;
+    timestamp: number;
+    logLine: { event: string };
+  },
+  combat?: Bounds,
+): IAuraOccurrenceResult["ownedEffectLives"][number] | undefined {
+  if (aura.srcUnitId !== unit.id) return undefined;
+  const lives = ownedEffectLivesOf(unit, combat);
+  if (lives.length === 0) return undefined;
+  const t = aura.timestamp;
+  // the life's own rows: from its start up to its end; AT the end only the
+  // row that closes it — an application there opens the next life (codex
+  // 85-tk-L4-T340-1 #3: a stack removed and applied again in one instant)
+  return lives.find(
+    (l) =>
+      l.auraId === aura.spellId &&
+      t >= l.startMs &&
+      (t < l.endMs ||
+        (t === l.endMs &&
+          (t === l.startMs || isAuraCloseEvent(aura.logLine.event)))),
   );
 }

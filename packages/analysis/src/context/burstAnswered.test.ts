@@ -21,6 +21,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   aimedControlUpAt,
+  type BurstResponseCast,
   type BurstWindowDecisionPoint,
   burstWindowDecisionPoints,
 } from "../analysis/burstWindowDecisionPoints";
@@ -33,8 +34,11 @@ import {
   BURST_ANSWERED_READ_TO_LEGEND,
   BURST_ANSWERED_TAG,
   ccSpanLookup,
+  creditedAnswer,
+  disarmOnlyAnswer,
   formatBurstAnsweredLines,
   parseBurstAnsweredLine,
+  teamHealWallCredit,
 } from "./burstAnswered";
 import { buildMatchTimeline } from "./matchTimeline";
 
@@ -45,6 +49,7 @@ const point = (
 ): BurstWindowDecisionPoint =>
   ({
     tMs: 0,
+    leadMs: 0,
     tSec: 40,
     endSec: 55,
     durationSec: 15,
@@ -95,6 +100,143 @@ const point = (
     friendlyOutcomes: [],
     ...over,
   }) as BurstWindowDecisionPoint;
+
+describe("creditedAnswer — a disarm is never named over a hard CC (T391)", () => {
+  // user ruling 2026-11-30; 6d81ccb0 r3 0:12: a Disarm 0.5 s before a Cheap
+  // Shot on the same warrior displaced the stun as the credited answer
+  const ctl = (spellId: string, spellName: string, latencySec: number) => ({
+    category: "control" as const,
+    spellId,
+    spellName,
+    casterName: "Me-R",
+    tSec: 40 + latencySec,
+    latencySec,
+    destId: "e1",
+    landed: true,
+  });
+  const ctlPoint = (casts: ReturnType<typeof ctl>[]) =>
+    point({
+      responses: { ...point().responses, external: false, control: true },
+      responseCasts: casts as never,
+    });
+  it("a disarm first and a stun later: the stun is credited", () => {
+    const p = ctlPoint([
+      ctl("236077", "Disarm", 3.6),
+      ctl("1833", "Cheap Shot", 4.1),
+    ]);
+    expect(creditedAnswer(p)?.spellName).toBe("Cheap Shot");
+  });
+  it("a disarm alone, or before a root (no hard CC): the disarm is credited", () => {
+    expect(
+      creditedAnswer(ctlPoint([ctl("236077", "Disarm", 3.6)]))?.spellName,
+    ).toBe("Disarm");
+    expect(
+      creditedAnswer(
+        ctlPoint([
+          ctl("207777", "Dismantle", 3.1),
+          ctl("64695", "Earthgrab", 4),
+        ]),
+      )?.spellName,
+    ).toBe("Dismantle");
+  });
+  it("a window only a disarm answers takes a leftover cap slot and pushes no line out", () => {
+    // user ruling 2026-11-30; 181-5 (605): a 1:45 Dismantle window at 26 %
+    // had pushed out the 0:49 Gouge answer at 36 %
+    const at = (tSec: number, minHpPct: number, over = {}) =>
+      point({
+        tSec,
+        pressured: { ...point().pressured!, minHpPct, minHpSec: tSec + 5 },
+        ...over,
+      });
+    const disarmOnly = at(105, 20, {
+      responses: { ...point().responses, external: false, control: true },
+      responseCasts: [ctl("207777", "Dismantle", 0.3)] as never,
+    });
+    expect(disarmOnlyAnswer(disarmOnly)).toBe(true);
+    expect(disarmOnlyAnswer(at(49, 36))).toBe(false);
+    const two = formatBurstAnsweredLines([at(49, 36), at(80, 40), disarmOnly]);
+    expect(two.map((e) => e.atSeconds)).toEqual([49, 80]);
+    const one = formatBurstAnsweredLines([at(49, 36), disarmOnly]);
+    expect(one.map((e) => e.atSeconds)).toEqual([49, 105]);
+  });
+  it("a disarm ahead of a teammate's team-heal wall keeps the wall's R110 place", () => {
+    // codex 85-tk-L6-T391-1 #2: ranked last, the 0:20 window dropped below
+    // the 1:30 Tree window and lost its line
+    const tree = {
+      category: "wall" as const,
+      spellId: "33891",
+      spellName: "Incarnation: Tree of Life",
+      casterName: "Me-R",
+      casterId: "f1",
+      tSec: 43,
+      latencySec: 3.1,
+    };
+    const w = (tSec: number, minHpPct: number, casts: unknown[]) =>
+      point({
+        tSec,
+        pressured: { ...point().pressured!, minHpPct },
+        responses: { ...point().responses, external: false, control: true },
+        responseCasts: casts as never,
+      });
+    const ordinary = point({
+      tSec: 60,
+      pressured: { ...point().pressured!, minHpPct: 40 },
+    });
+    const treeLate = w(90, 45, [tree]);
+    const treeOnly = w(20, 15, [tree]);
+    const withDisarm = w(20, 15, [ctl("236077", "Disarm", 1.0), tree]);
+    expect(disarmOnlyAnswer(withDisarm)).toBe(false);
+    expect(
+      formatBurstAnsweredLines([treeOnly, ordinary, treeLate]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([20, 60]);
+    expect(
+      formatBurstAnsweredLines([withDisarm, ordinary, treeLate]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([20, 60]);
+    // codex 85-tk-L6-T391-2: on a tie (both Tree windows at 15 %), the
+    // windows keep their own order with or without the disarm
+    const treeTie = w(90, 15, [tree]);
+    expect(
+      formatBurstAnsweredLines([treeOnly, ordinary, treeTie]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([20, 60]);
+    expect(
+      formatBurstAnsweredLines([withDisarm, ordinary, treeTie]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([20, 60]);
+  });
+  it("a disarm, a wall, then a stun: the wall stays the credit, as without the disarm", () => {
+    // 131-4-879 0:18 (605 capture of 370f481be): the rule jumped to the
+    // later Kidney Shot over an Astral Shift pressed before it
+    const wall = {
+      category: "wall" as const,
+      spellId: "108271",
+      spellName: "Astral Shift",
+      casterName: "Mate-R",
+      casterId: "f2",
+      tSec: 45.7,
+      latencySec: 5.7,
+    };
+    const p = ctlPoint([
+      ctl("236077", "Disarm", 3.6),
+      wall as never,
+      ctl("408", "Kidney Shot", 7.7),
+    ]);
+    expect(creditedAnswer(p)?.spellName).toBe("Astral Shift");
+  });
+  it("a stun first stays first", () => {
+    const p = ctlPoint([
+      ctl("1833", "Cheap Shot", 2),
+      ctl("236077", "Disarm", 3.6),
+    ]);
+    expect(creditedAnswer(p)?.spellName).toBe("Cheap Shot");
+  });
+});
 
 describe("formatBurstAnsweredLines — which windows earn a credit line", () => {
   it("renders a feasible, answered, dangerous window", () => {
@@ -214,6 +356,67 @@ describe("formatBurstAnsweredLines — cap and selection order", () => {
   it("EMITS in time order even though it SELECTS by danger", () => {
     const out = formatBurstAnsweredLines([mk(10, 50), mk(20, 12)]);
     expect(out.map((e) => e.atSeconds)).toEqual([10, 20]);
+  });
+});
+
+describe("R110 (T257) — another teammate's team-heal wall is named only where nothing else is", () => {
+  const tree = (over: Partial<BurstResponseCast> = {}): BurstResponseCast =>
+    ({
+      category: "wall",
+      spellId: "33891",
+      spellName: "Incarnation: Tree of Life",
+      casterName: "Me-R",
+      casterId: "f1",
+      tSec: 43,
+      latencySec: 3.1,
+      ...over,
+    }) as BurstResponseCast;
+  it("a window answered only by a teammate's Tree of Life prints, naming it", () => {
+    const p = point({ responseCasts: [tree()] });
+    expect(creditedAnswer(p)).toBeUndefined();
+    expect(teamHealWallCredit(p)?.spellId).toBe("33891");
+    expect(formatBurstAnsweredLines([p])[0]!.line).toContain(
+      "Me-R answered with Incarnation: Tree of Life in 3.1s; Mate-R bottomed at 31% at 0:45",
+    );
+  });
+  it("a window with another credited answer keeps naming that one, whichever came first", () => {
+    const p = point({
+      responseCasts: [
+        tree({ latencySec: 1.0, tSec: 41 }),
+        ...point().responseCasts,
+      ],
+    });
+    expect(teamHealWallCredit(p)).toBeUndefined();
+    expect(formatBurstAnsweredLines([p])[0]!.line).toContain(
+      "answered with Pain Suppression in 2.4s",
+    );
+  });
+  it("another teammate's ordinary wall, a Mass Invisibility and the pressured unit's death before the press stay unnamed", () => {
+    for (const r of [
+      tree({ spellId: "22812", spellName: "Barkskin" }),
+      tree({ spellId: "414664", spellName: "Mass Invisibility" }),
+      tree({ afterPressuredDeath: true }),
+    ]) {
+      const p = point({ responseCasts: [r] });
+      expect(teamHealWallCredit(p)).toBeUndefined();
+      expect(formatBurstAnsweredLines([p])).toEqual([]);
+    }
+  });
+  it("takes only the cap slots the other windows leave: no line is pushed out", () => {
+    const wallWindow = point({
+      tSec: 10,
+      anyFriendlyDeath: true,
+      responseCasts: [tree()],
+    });
+    const others = [point({ tSec: 40 }), point({ tSec: 80 })];
+    expect(
+      formatBurstAnsweredLines([wallWindow, ...others]).map((e) => e.atSeconds),
+    ).toEqual([40, 80]);
+    expect(
+      formatBurstAnsweredLines([wallWindow, others[0]!]).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([10, 40]);
   });
 });
 

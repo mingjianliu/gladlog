@@ -40,6 +40,12 @@ function round(
     effectHeals?: Array<[string, number, string]>;
     /** a spell id with one heal row on the healer itself */
     selfHeal?: string;
+    /** absorb rows of the healer's own shields: [shield id, second] */
+    absorbsOut?: Array<[string, number]>;
+    /** cast-bar START rows of the healer: [spell id, second] */
+    castStarts?: Array<[string, number]>;
+    /** SPELL_INTERRUPT rows on the healer: [interrupted spell id, second] */
+    interruptsIn?: Array<[string, number]>;
     rawStreams?: Parameters<
       typeof noHealStretchesBeforeFirstDeath
     >[0]["rawStreams"];
@@ -54,6 +60,7 @@ function round(
   });
   const owner = makeUnit("healer", {
     name: "Healer",
+    // in time order, as the log writes them
     spellCastEvents: [
       ...presses.map((s) =>
         makeSpellCastEvent(REJUV, at(s), "mate", "Mate", "healer", "Healer"),
@@ -68,7 +75,7 @@ function round(
           "Healer",
         ),
       ),
-    ],
+    ].sort((a, b) => a.timestamp - b.timestamp),
     healOut: [
       ...presses.map(heal),
       ...(opts.effectHeals ?? []).map(([id, sec, dest]) => ({
@@ -89,8 +96,54 @@ function round(
         : []),
     ],
     auraEvents: opts.healerAuras ?? [],
+    actionIn: (opts.interruptsIn ?? []).map(([id, sec]) => ({
+      ...makeSpellCastEvent(
+        "57994",
+        at(sec),
+        "healer",
+        "Healer",
+        "enemy-1",
+        "Enemy",
+      ),
+      logLine: {
+        event: LogEvent.SPELL_INTERRUPT,
+        timestamp: at(sec),
+        parameters: [],
+      },
+      extraSpellId: id,
+      extraSpellName: "",
+    })),
     advancedActions: positions(0),
+    castStartEvents: (opts.castStarts ?? []).map(([id, sec]) => ({
+      ...makeSpellCastEvent(
+        id,
+        at(sec),
+        "enemy-1",
+        "Enemy",
+        "healer",
+        "Healer",
+      ),
+      logLine: {
+        event: LogEvent.SPELL_CAST_START,
+        timestamp: at(sec),
+        parameters: [],
+      },
+    })),
   });
+  // makeUnit leaves absorbsOut empty
+  (owner as { absorbsOut: unknown[] }).absorbsOut = (opts.absorbsOut ?? []).map(
+    ([id, sec]) => ({
+      timestamp: at(sec),
+      absorbedAmount: 1000,
+      spellId: id,
+      spellName: "",
+      srcUnitId: "healer",
+      // the parser's absorbsOut row names the ATTACKER as its destination
+      // (codex 85-tk-L1-T303-1b #1: fedec810, 60 of 89 brew rows)
+      destUnitId: "enemy-1",
+      logLine: { event: "SPELL_ABSORBED", timestamp: at(sec), parameters: [] },
+    }),
+  );
   const mate = makeUnit("mate", {
     name: "Mate",
     advancedActions: positions(10, opts.mateFar, opts.flatHp),
@@ -157,6 +210,18 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
     expect(round({ mateFar: [23, 26] })).toEqual([]);
   });
 
+  // pipeline T242: Living Flame's heal id 361509 carries DB2's 100 yd
+  // placeholder; pressed once, it made a teammate 90 yd away "in reach"
+  it("占位射程的治疗 id 不决定治疗距离(T242)", () => {
+    expect(
+      round({
+        mateFar: [23, 26],
+        otherPresses: [["361509", 10, "mate"]],
+        effectHeals: [["361509", 10, "mate"]],
+      }),
+    ).toEqual([]);
+  });
+
   it("空档里处在猎豹形态时带上形态和它的起点", () => {
     const cat = [
       makeAuraEvent(
@@ -220,6 +285,148 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
     expect(round({ rawStreams: refused(5) })).toEqual([]);
   });
 
+  // codex 85-tk-L4-T373-3 #1: a Cyclone bar over at Moonfire (20.7) ends
+  // there — kept to its 4 s cap it buried the refused Rejuvenation at 22.0
+  // (no mana), and 24.1 → 29 printed as a stretch with no heal pressed
+  it("被按键顶掉的读条在那一刻就结束,不把之后被拒的治疗按键埋进占用里(T373)", () => {
+    const rawStreams = {
+      available: true,
+      manaSamples: [
+        { tSeconds: 20, unitGuid: "healer", mana: 1, manaMax: 100 },
+      ],
+      castFailed: [
+        {
+          tSeconds: 21,
+          unitGuid: "healer",
+          spellId: 33786,
+          spellName: "Cyclone",
+          reason: "Target not in line of sight",
+        },
+        {
+          tSeconds: 22,
+          unitGuid: "healer",
+          spellId: 774,
+          spellName: "Rejuvenation",
+          reason: "Not enough mana",
+        },
+      ],
+    };
+    expect(
+      round({
+        presses: [29],
+        castStarts: [["33786", 20.1]],
+        otherPresses: [["8921", 20.7]],
+        rawStreams,
+      }),
+    ).toEqual([]);
+  });
+
+  // codex 85-tk-L4-T373-4 #3: a "Not yet recovered" row before the press
+  // keeps the bar from `superseded`, but the row after it is still set aside
+  it("按键前有「尚未恢复」行时,被搁置的那次按键照样是读条的终点(T373)", () => {
+    const busy = {
+      available: true,
+      manaSamples: [
+        { tSeconds: 20, unitGuid: "healer", mana: 1, manaMax: 100 },
+      ],
+      castFailed: [
+        {
+          tSeconds: 20.4,
+          unitGuid: "healer",
+          spellId: 33786,
+          spellName: "Cyclone",
+          reason: "Not yet recovered",
+        },
+        {
+          tSeconds: 21,
+          unitGuid: "healer",
+          spellId: 33786,
+          spellName: "Cyclone",
+          reason: "Target not in line of sight",
+        },
+        {
+          tSeconds: 22,
+          unitGuid: "healer",
+          spellId: 774,
+          spellName: "Rejuvenation",
+          reason: "Not enough mana",
+        },
+      ],
+    };
+    expect(
+      round({
+        presses: [29],
+        castStarts: [["33786", 20.1]],
+        otherPresses: [["8921", 20.7]],
+        rawStreams: busy,
+      }),
+    ).toEqual([]);
+  });
+
+  // codex 85-tk-L4-T373-6: a set-aside bar reads as before T373 here, so
+  // the spell's later channel stays occupied — Mind Control 20.1, Skull
+  // Bash 20.7, a refused retry 22.0, the channel 24.5 → Wind Shear 28.3
+  // (with Rejuvenation refused at 24.5, line of sight)
+  it("被搁置的读条按 T373 之前的读法算,同一技能之后的引导仍算占用(T373)", () => {
+    const rawStreams = {
+      available: true,
+      manaSamples: [],
+      castFailed: [
+        {
+          tSeconds: 22,
+          unitGuid: "healer",
+          spellId: 605,
+          spellName: "Mind Control",
+          reason: "Target not in line of sight",
+        },
+        {
+          tSeconds: 24.5,
+          unitGuid: "healer",
+          spellId: 774,
+          spellName: "Rejuvenation",
+          reason: "Target not in line of sight",
+        },
+      ],
+    };
+    expect(
+      round({
+        presses: [29],
+        castStarts: [["605", 20.1]],
+        otherPresses: [
+          ["106839", 20.7],
+          ["605", 24.5],
+        ],
+        interruptsIn: [["605", 28.3]],
+        rawStreams,
+      }),
+    ).toEqual([]);
+  });
+
+  // codex 85-tk-L4-T373-9: two refusal rows written out of time order
+  // (22.001 then 21.999) — the bar ends at the first in log order across
+  // its window, as before T373, not at the first one before the press
+  it("时间倒序写出的两条被拒行,读条按日志顺序的第一条结束,和 T373 之前一样(T373)", () => {
+    const los = (tSeconds: number) => ({
+      tSeconds,
+      unitGuid: "healer",
+      spellId: 33786,
+      spellName: "Cyclone",
+      reason: "Target not in line of sight",
+    });
+    expect(
+      round({
+        presses: [25, 27, 29],
+        castStarts: [["33786", 21]],
+        otherPresses: [["8921", 22]],
+        rawStreams: {
+          available: true,
+          manaSamples: [],
+          castFailed: [los(22.001), los(21.999)],
+        },
+      }),
+    ).toEqual([]);
+  });
+
   it("空档里按的别的键按顺序列出来,治疗按键不在其中", () => {
     const out = round({
       otherPresses: [
@@ -229,6 +436,17 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
       ],
     });
     expect(out[0]!.pressed).toEqual(["Moonfire", "Cyclone", "Moonfire"]);
+  });
+
+  it("T303:Fortifying Brew 的延后吸收行不让这次按键变成治疗按键", () => {
+    const out = round({
+      otherPresses: [["115203", 24, "healer"]],
+      absorbsOut: [["120954", 24.5]],
+    });
+    expect(out.map((s) => [s.fromMs - T0, s.toMs - T0])).toEqual([
+      [21_000, 28_000],
+    ]);
+    expect(out[0]!.pressed).toEqual(["Fortifying Brew"]);
   });
 
   it("一次按键写两行(给队友和自己各一行)只算一次(codex 80-PIPE-49-B49-v1-T88)", () => {

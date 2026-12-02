@@ -23,8 +23,30 @@ import {
   ENEMY_AREA_SAVE_IDS,
   ENEMY_IMMUNITY_SAVE_AURAS,
 } from "@gladlog/analysis/src/data/spellIdLists";
-import { IMMUNITY_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/auraIntervals";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import {
+  areaSaveSpansOnS,
+  enemyDefensiveEvents,
+  IMMUNITY_IDS,
+  saveAuraIntervals,
+} from "@gladlog/analysis/src/utils/enemyDefensives";
+import {
+  damageSentAmount,
+  sentSharePct,
+} from "@gladlog/analysis/src/utils/incomingPressure";
+import {
+  extractKillAttempts,
+  killCreditEndMs,
+  killTeamDamageOver,
+  STEALTH_SELF_ENDED_WORDS,
+} from "@gladlog/analysis/src/utils/killAttempts";
+import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import {
+  BLESSING_OF_SANCTUARY_ID,
+  sanctuaryRemovalPairs,
+} from "@gladlog/analysis/src/utils/sanctuaryRemovals";
 import {
   isOffensiveSpell,
   offensiveEffectCdId,
@@ -32,7 +54,6 @@ import {
 import { CombatUnitSpec } from "@gladlog/parser-compat";
 
 import {
-  ABSORBED,
   APPLIED,
   deathMs,
   ev,
@@ -42,7 +63,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
-import { DEFERRAL_SHIELDS } from "./damageBasis";
+import { roundKillAttempts } from "./perRound";
 
 export const CHECKS = [
   "killAnchorSkippedOpener",
@@ -56,8 +77,10 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "killFocusOverSpan|open",
 ]);
 
+// the focus may print signed: a negative figure is a range violation, not a
+// line the check skips (codex 85-tk-L1-T283-b263i)
 const LINE =
-  /^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S.*?) — (.+?)(?: opener \([^)]*\), \d+ stuns?| burst \(no stun\)) \| .*team focus (\d+)% .*\| (.*)$/;
+  /^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S.*?) — (.+?)(?: opener \([^)]*\), \d+ stuns?| burst \(no stun\)) \| .*team focus (-?\d+)% .*\| (.*)$/;
 const NIL = "0000000000000000";
 /** Gladiator's Medallion's press, Adaptation's logged trigger aura */
 const MEDALLION = "336126";
@@ -100,6 +123,7 @@ function causeOutranksInRows(
   tail: string,
   fromMs: number,
   toMs: number,
+  players: readonly any[] = [target],
 ): boolean {
   const clause = tail.replace(/^FAILED: /, "");
   const pressedIn = (test: (name: string, id: string) => boolean) =>
@@ -126,7 +150,38 @@ function causeOutranksInRows(
   const broke = /^broke out \(([^)]*)\)/.exec(clause);
   if (broke) {
     const names = broke[1]!.split("/");
-    return pressedIn((n) => names.includes(n));
+    // a breaker is the target's own press, or an ally's Blessing of
+    // Sanctuary that took a control off it — the [CC REMOVED] line's pairing
+    // the product credits it by (`sanctuaryRemovalPairs`; pipeline T315,
+    // B-report: 73296efc r3, Sanctuary on the shaman 1 ms before Kidney Shot
+    // came off). A Sanctuary cast with no removal paired is no break (codex
+    // 85-claude-b-T315-1 #10)
+    const sanctuary = getEnglishSpellName(
+      BLESSING_OF_SANCTUARY_ID,
+      "Blessing of Sanctuary",
+    );
+    return (
+      pressedIn((n) => names.includes(n)) ||
+      (names.includes(sanctuary) &&
+        sanctuaryRemovalPairs(players).some(
+          (r) =>
+            r.target.id === target.id &&
+            r.castMs >= fromMs &&
+            r.castMs < toMs + 5000,
+        ))
+    );
+  }
+  // pipeline T325: a stealth-kind immunity the target's own action ended
+  // stands in the immunity's place (user-approved wording 2026-11-28) but
+  // hides nothing below it — the causes below are listed after it (user
+  // ruling 2026-11-28, option 2) — so what outranks is read from those; with
+  // none listed, nothing does
+  const stealthLead = new RegExp(
+    String.raw`^(?:[A-Z][^;|()]*\(\d+:\d\d\) ${STEALTH_SELF_ENDED_WORDS}[^;|]*(?:; |(?=\s*\|)|$))+`,
+  ).exec(clause);
+  if (stealthLead) {
+    const rest = clause.slice(stealthLead[0].length).replace(/^\s*\|.*$/, "");
+    return rest !== "" && causeOutranksInRows(target, rest, fromMs, toMs);
   }
   if (clause.startsWith("forced a full immunity"))
     return auraUpIn(
@@ -148,6 +203,12 @@ function causeOutranksInRows(
       toMs,
     );
   });
+}
+
+/** the round's kill attempts as the product extracts them (our side on the
+ * enemies, fact10's reading), once per round (`roundKillAttempts`) */
+function attemptsOf(ctx: IRoundCtx): ReturnType<typeof extractKillAttempts> {
+  return roundKillAttempts(ctx, ctx.owner.reaction);
 }
 
 function run1(ctx: IRoundCtx, line: string): void {
@@ -242,10 +303,15 @@ function run1(ctx: IRoundCtx, line: string): void {
               const t = d.logLine.timestamp;
               if (t < tsOf(c) || t > endMs || !enemyIds.has(d.destUnitId))
                 continue;
+              // what it SENT, a deferral shield's row with its sign, as the
+              // producer ranks it (T283 review 1c #4)
               dealt.set(
                 d.destUnitId,
                 (dealt.get(d.destUnitId) ?? 0) +
-                  Math.abs(d.effectiveAmount ?? 0),
+                  damageSentAmount({
+                    ...d,
+                    effectiveAmount: d.effectiveAmount ?? 0,
+                  }),
               );
             }
             const onTarget = dealt.get(target.id) ?? 0;
@@ -283,40 +349,56 @@ function run1(ctx: IRoundCtx, line: string): void {
   // (ec7bd3f5 1:53: 81 % from 1:53.0, 84 % from 1:53.999, 78 % from the stun's
   // own landing): every start and end those seconds allow, one per row they hold
   const inside = dead >= fromMs && dead < toMs;
-  // the 5 s after stop at the round's end (fact9 D16: `creditEndMs`, read
-  // through the product's `roundEndMs`)
-  const roundEnd = roundEndMs(ctx.legacy);
-  const endFrom = Math.min(
-    inside ? dead + 5000 : ctx.start + toSec * 1000 + 5000,
-    roundEnd,
-  );
-  const endTo = Math.min(inside ? dead + 5000 : toMs + 5000, roundEnd);
+  // the 5 s after stop, never past the round's end (fact9 D16: `creditEndMs`),
+  // through the producer's own end (`killCreditEndMs`, pipeline T326): a
+  // bracket the death cut ends at the death, an open one anywhere in its
+  // printed last second
+  const creditEnd = (toMsOfBracket: number) =>
+    Math.round(
+      killCreditEndMs(
+        ctx.legacy,
+        ctx.start,
+        (toMsOfBracket - ctx.start) / 1000,
+      ),
+    );
+  const endFrom = creditEnd(inside ? dead : ctx.start + toSec * 1000);
+  const endTo = creditEnd(inside ? dead : toMs);
+  // the share is of what the team SENT: the product's own sums
+  // (`killTeamDamageOver`), a deferral shield's row with its sign (user
+  // ruling 2026-11-26, T283 — before it, FT-T02b left the row out: 5c48e842
+  // 1:09, 0.41M of Stretch Time rows, 50 % with them out, 62 % in)
   const rows = friends
     .flatMap((f) => (f.damageOut ?? []) as any[])
     .filter(
       (d) =>
         d.logLine.timestamp >= fromMs &&
         d.logLine.timestamp <= endTo &&
-        enemyIds.has(d.destUnitId) &&
-        // a deferral shield held the hit back: it counts when it lands, not
-        // here (FT-T02b; 5c48e842 1:09: 0.41M of Stretch Time rows, 50 % with
-        // them out, 62 % in)
-        !(ev(d) === ABSORBED && DEFERRAL_SHIELDS.has(String(d.spellId))),
+        enemyIds.has(d.destUnitId),
     )
-    .map((d) => ({
-      t: d.logLine.timestamp as number,
-      v: Math.abs(d.effectiveAmount ?? 0),
-      on: d.destUnitId === target.id,
-    }));
+    .map((d) => {
+      const t = d.logLine.timestamp as number;
+      // each row's part of the producer's sums, read once: the spans below
+      // add these in the producer's own row order, so a span's figures are
+      // the very floats `killTeamDamageOver` returns over it (re-summing the
+      // rows per span cost 13× the scan: 12.6 s → 166.5 s on 605)
+      const one = killTeamDamageOver(
+        [{ damageOut: [{ ...d, effectiveAmount: d.effectiveAmount ?? 0 }] }],
+        enemyIds,
+        t,
+        t,
+      );
+      return { t, sent: one.total, on: one.byEnemy.get(target.id) ?? 0 };
+    });
   const shareOver = (startMs: number, endMs: number) => {
     let on = 0;
     let all = 0;
     for (const r of rows) {
       if (r.t < startMs || r.t > endMs) continue;
-      all += r.v;
-      if (r.on) on += r.v;
+      all += r.sent;
+      on += r.on;
     }
-    return all > 0 ? (100 * on) / all : 0;
+    // the producer's share, held to 0–100 (`sentSharePct`)
+    return sentSharePct(on, all);
   };
   const starts = [
     fromMs,
@@ -329,31 +411,69 @@ function run1(ctx: IRoundCtx, line: string): void {
     ...rows.filter((r) => r.t >= endFrom).map((r) => r.t - 1),
   ];
   const shares = starts.flatMap((a) => ends.map((b) => shareOver(a, b)));
-  const lo = Math.min(...shares) - 3;
-  const hi = Math.max(...shares) + 3;
+  // the tolerance is of the span, not of the range: a share is 0–100
+  // (`sentSharePct`), so no printed figure outside it is right (codex
+  // 85-tk-L1-T283-b263h: `team focus 103%` passed 100 + 3)
+  const lo = Math.max(0, Math.min(...shares) - 3);
+  const hi = Math.min(100, Math.max(...shares) + 3);
+  // a figure outside 0–100 is wrong over every span: counted, whatever the
+  // bracket (codex 85-tk-L1-T283-b263j — `open` is out of the total)
+  const outOfRange = focus < 0 || focus > 100;
   if (focus < lo || focus > hi)
     ctx.violate(
       "killFocusOverSpan",
-      inside ? "bracketCutAtDeath" : "open",
+      outOfRange ? "outOfRange" : inside ? "bracketCutAtDeath" : "open",
       fromMs,
       `${m[5]}|${m[1]}:${m[2]}`,
-      `printed ${focus}%, rows ${(lo + 3).toFixed(0)}–${(hi - 3).toFixed(0)}%`,
+      `printed ${focus}%, rows ${Math.min(...shares).toFixed(0)}–${Math.max(...shares).toFixed(0)}%`,
       line,
     );
 
   if (!tail.startsWith("FAILED")) return;
-  for (const c of successesOf(target)) {
-    const id = String(c.spellId);
+  // the target's own area saves as the product reads them on it
+  // (`areaSaveSpansOnS` over `saveAuraIntervals`, the `areaSavesOn` reading
+  // of `attributeFailure`): a span on the target whose start renders inside
+  // the bracket (before the round's end), or that was up when the attempt
+  // began. T315 cover residual 3016f007 r1: a Spirit Link Totem pressed at
+  // 0:51.935 whose link on the target starts 0:52.048; codex
+  // 85-claude-b-T315-1 #9: the save's boundary is the rendered second, not
+  // the attempt's millisecond
+  const attempt = attemptsOf(ctx).find(
+    (x) =>
+      x.targetName === target.name &&
+      Math.floor(x.fromSeconds) === fromSec &&
+      Math.floor(x.toSeconds) === toSec,
+  );
+  const attemptFromMs = attempt
+    ? ctx.start + attempt.fromSeconds * 1000
+    : fromMs;
+  const mates = ctx.players.filter((u) => u.reaction === target.reaction);
+  const roundEndAt = roundEndMs(ctx.legacy);
+  const ivs = saveAuraIntervals(target, mates, ctx.legacy);
+  const units = ctx.units as any[];
+  for (const d of enemyDefensiveEvents(target, mates, ctx.legacy)) {
+    if (d.kind !== "area" || d.casterId !== target.id) continue;
+    const id = String(d.spellId);
     if (!ENEMY_AREA_SAVE_IDS.has(id)) continue;
-    if (tsOf(c) < fromMs || tsOf(c) >= toMs) continue;
-    const effects = new Set(effectAurasOfCast(id));
-    const onIt = (target.auraEvents ?? []).some(
-      (a: any) =>
-        effects.has(String(a.spellId)) &&
-        a.destUnitId === target.id &&
-        Math.abs(tsOf(a) - tsOf(c)) <= 1000,
-    );
-    if (!onIt) continue;
+    const fromCaster = (src: string | undefined) =>
+      src === d.casterId ||
+      (!!src && units.some((u) => u.id === src && u.ownerId === d.casterId));
+    const lifetimeS =
+      buffFullDurationForCaster(id, target, ctx.start) ?? SAVE_CAST_AURA_PAIR_S;
+    const met = areaSaveSpansOnS(d, ivs, fromCaster, lifetimeS).some((sp) => {
+      const at = ctx.start + sp.from * 1000;
+      const r = toRenderSecond(sp.from);
+      return (
+        (at < roundEndAt && r >= fromSec && r <= toSec) ||
+        (at < attemptFromMs && ctx.start + sp.to * 1000 > attemptFromMs)
+      );
+    });
+    if (!met) continue;
+    const c = {
+      spellId: id,
+      spellName: d.spellName,
+      at: ctx.start + d.atSeconds * 1000,
+    };
     ctx.bump("killOwnAreaSaveUncredited");
     const saveName = getEnglishSpellName(id, c.spellName ?? "");
     // the clause is the first cause of `primary`'s order, not a list (B16b:
@@ -362,14 +482,14 @@ function run1(ctx: IRoundCtx, line: string): void {
     // rows. 287ee68f r3: its Rallying Cry 0:27, Pain Suppression on it 0:34.
     if (
       !tail.includes(saveName) &&
-      !causeOutranksInRows(target, tail, fromMs, toMs)
+      !causeOutranksInRows(target, tail, fromMs, toMs, ctx.players)
     )
       ctx.violate(
         "killOwnAreaSaveUncredited",
         tail.includes("not enough damage") ? "readAsPressure" : "other",
-        tsOf(c),
-        `${m[5]}|${id}|${tsOf(c)}`,
-        `${saveName} pressed ${((tsOf(c) - ctx.start) / 1000).toFixed(1)}s, clause: ${tail.slice(0, 60)}`,
+        c.at,
+        `${m[5]}|${id}|${c.at}`,
+        `${saveName} pressed ${((c.at - ctx.start) / 1000).toFixed(1)}s, clause: ${tail.slice(0, 60)}`,
         line,
       );
   }

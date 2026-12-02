@@ -7,6 +7,13 @@ export interface GladCombatantInfo {
   teamId: number;
   specId: number;
   personalRating: number;
+  /** COMBATANT_INFO's stat block as logged: the numbers between the team id
+   * and the spec id, in log order (primary stats, then the secondary
+   * ratings, armor last). Not interpreted here — the field positions are
+   * read by `@gladlog/analysis` (`combatantStats`), anchored from the end.
+   * Empty when a field of the block is not a number; absent on documents
+   * composed before 2026-11-18. */
+  statValues?: number[];
   talents: unknown[];
   pvpTalents: unknown[];
   equipment: unknown[];
@@ -226,6 +233,11 @@ export interface GladMatch extends GladMatchBase {
 export interface GladShuffleRound extends GladMatchBase {
   kind: "shuffleRound";
   sequenceNumber: number;
+  /** The first round's `statedStartTime`: the instant the lobby opened, the
+   * same on every round of it (a dated rule decided once per lobby, analysis
+   * `utils/logEra.ts` — pipeline T268). Absent on documents stored before
+   * it. */
+  lobbyStatedStartTime?: number | null;
 }
 
 export interface GladShuffle {

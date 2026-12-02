@@ -86,10 +86,19 @@ export function damageImmuneControlUpAt(
   unit: Pick<ICombatUnit, "auraEvents">,
   atMs: number,
   fullSecondsFor: (spellId: string, srcUnitId: string) => number | undefined,
+  /** the asking row's `lineIndex`: an aura row logged below it in its own
+   * millisecond is after it (pipeline T281, codex 85-tk-L6-T281-4 #6) */
+  atLine?: number,
 ): { srcUnitId: string; sinceMs: number; spellId: string } | undefined {
   let on: { srcUnitId: string; sinceMs: number; spellId: string } | undefined;
   for (const a of unit.auraEvents ?? []) {
     if (a.timestamp > atMs) break;
+    if (
+      atLine !== undefined &&
+      a.timestamp === atMs &&
+      (a.logLine.lineIndex ?? -1) > atLine
+    )
+      continue;
     if (!isDamageImmuneControl(a.spellId)) continue;
     const ev = a.logLine.event;
     if (
@@ -156,6 +165,12 @@ export interface IStrategicHolder {
   /** Reset presses that bring the immunity straight back (Cold Snap 235219
    * for Ice Block), seconds. */
   resetSeconds?: number[];
+  /** The shared cooldown model's answer to gate 3 (GH #159 family 2,
+   * pipeline T365): was the immunity out of hand from `fromS` through
+   * `toS` (`unitCooldownDownThrough`: the holder's `unitCooldownEntry` —
+   * talents, charges, Cold Snap's reset). Read on top of the static reading:
+   * false takes a "spent" away, it never adds one. */
+  downThrough?: (fromS: number, toS: number) => boolean | undefined;
 }
 
 const STRATEGIC_CD_S: Record<string, number> = {
@@ -175,17 +190,24 @@ function allStrategicsSpent(
   holders: IStrategicHolder[],
   fromS: number,
   toS: number,
+  /** ask the shared cooldown model too (`downThrough`) */
+  withModel = true,
 ): boolean {
   return holders.every((h) => {
     const cd = h.cooldownSeconds ?? STRATEGIC_CD_S[h.spellId]!;
     const before = h.castSeconds.filter((c) => c <= fromS);
     if (!before.length) return false;
-    // a reset after the last press brings it back
+    // a reset after the last press brings it back — read off the reset's own
+    // rows ahead of the model too: the model applies Cold Snap only for a
+    // loadout that holds it, and an unknown loadout must not read spent
     const last = Math.max(...before);
     if ((h.resetSeconds ?? []).some((r) => r > last && r <= toS)) return false;
     // spent = no charge in hand at fromS, and none recharges by toS (charges
     // only grow without presses) — the shared sequential-recharge simulation
-    return chargesAvailableAt(before, cd, h.charges ?? 1, toS) === 0;
+    if (chargesAvailableAt(before, cd, h.charges ?? 1, toS) !== 0) return false;
+    // …and the shared cooldown model agrees: it can only take a "spent" away
+    // (GH #159 family 2, pipeline T365; codex 85-tk-L10-T365-1d)
+    return !withModel || h.downThrough?.(fromS, toS) !== false;
   });
 }
 
@@ -209,6 +231,11 @@ export function mdCycloneWindowEvents(opts: {
     /** Wired to `friendlyCrisisMomentInWindow` in production (the shared
      * cd-hoarded crisis predicate). A real gate, not an annotation. */
     crisisMomentAt: (fromS: number, toS: number) => ICrisisMoment | null;
+    /** Gate 4 on the shared cooldown model (GH #159 family 2, pipeline
+     * T365): the owner's Mass Dispel in hand at `atS`. Read on top of the
+     * static reading (no press within the cooldown before `atS`): false
+     * takes a "ready" away, it never adds one. */
+    mdReadyAt?: (atS: number) => boolean | undefined;
     /** Wired to an overlap lookup over `extractKillAttempts(enemies,
      * friends, combat)` — enemy attempts on the owner's team. Returns a
      * citable label ("kill attempt on X at Ns") or null. */
@@ -235,7 +262,10 @@ export function mdCycloneWindowEvents(opts: {
   }
   chains.push(current);
 
-  const out: CandidateEvent[] = [];
+  // windows the shared model vetoes (gates 3 / 4 below) still compete for the
+  // cap and are dropped after it: the model can only take a row away, never
+  // promote one the static gates ranked below it (codex 85-tk-L10-T365-1e #1)
+  const out: Array<CandidateEvent & { modelVeto?: true }> = [];
   for (const chain of chains) {
     if (chain.length < 2) continue;
 
@@ -275,7 +305,11 @@ export function mdCycloneWindowEvents(opts: {
     if (!chain.some((h) => h.targetName !== owner.name)) continue;
 
     // Gate 3: strategic reserve demonstrably moot.
-    if (!allStrategicsSpent(enemyStrategics, fromS, toS)) continue;
+    if (!allStrategicsSpent(enemyStrategics, fromS, toS, false)) continue;
+    // the shared model's veto on gates 3 and 4 (applied after the cap)
+    const modelVeto =
+      opts.probes.mdReadyAt?.(fromS) === false ||
+      !allStrategicsSpent(enemyStrategics, fromS, toS);
 
     // Gate 2: real pressure inside the window.
     const attempt = opts.probes.enemyAttemptOverlapping(fromS, toS);
@@ -290,6 +324,7 @@ export function mdCycloneWindowEvents(opts: {
 
     const targets = [...new Set(chain.map((h) => h.targetName))];
     out.push({
+      ...(modelVeto ? { modelVeto: true as const } : {}),
       id: `md-cyclone-${tS}`,
       type: "md-cyclone-window",
       t: tS,
@@ -328,5 +363,8 @@ export function mdCycloneWindowEvents(opts: {
     (a, b) =>
       Number(b.facts.cycloneHits) - Number(a.facts.cycloneHits) || a.t - b.t,
   );
-  return out.slice(0, MD_CYCLONE_CAP);
+  return out
+    .slice(0, MD_CYCLONE_CAP)
+    .filter((e) => !e.modelVeto)
+    .map(({ modelVeto: _v, ...e }) => e);
 }

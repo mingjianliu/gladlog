@@ -44,6 +44,7 @@ import {
   EFFECT_START_BEFORE_S,
   ownCompletedRunSeconds,
 } from "@gladlog/analysis/src/utils/enemyCDs";
+import { LogEvent } from "@gladlog/parser-compat";
 
 import { builderNewApplication } from "../lib/auraRuns";
 import {
@@ -57,6 +58,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { perRound } from "./perRound";
 
 export const CHECKS = [
   "resEnemyLeftPastLogEnd",
@@ -118,11 +120,18 @@ export function aurasUpAtLogEnd(
     // the holder's run by default (1b #3: two casters' copies on one unit,
     // the other's source-less REMOVED closed the holder's too)
     const open = new Map<string, Array<IOpenAura & { src: string }>>();
+    // each run's duration anchor as the interval builder moves it — a new
+    // APPLIED, a REFRESH, an APPLIED_DOSE; a re-statement keeps it (B267,
+    // codex 80-WSL-BW57-8 #2: the anchor `builderNewApplication` reads)
+    const anchorOf = new Map<object, number>();
     // re-broadcast pairs dropped first, as the product's interval builder
     // and `pressAppliedS` do (codex 85-tk-G-T76-1d #2: a REMOVED + APPLIED
     // 1 ms apart restarted the run's clock — a correct `2s left` flagged —
     // and, far from the press, took the run out of the check)
-    for (const a of dropAuraRebroadcasts((u.auraEvents ?? []) as any[])) {
+    // once per unit and round: every holder and name reads them (T421)
+    for (const a of perRound(u, "t41|rebroadcastsDropped", () =>
+      dropAuraRebroadcasts((u.auraEvents ?? []) as any[]),
+    )) {
       const e = ev(a);
       const id = String(a.spellId);
       if (nameOf(id, a.spellName) !== name) continue;
@@ -152,21 +161,30 @@ export function aurasUpAtLogEnd(
         // beside it stays the press's (it left the check: its restarted
         // `appliedMs` paired with no press).
         if (o) {
-          if (e === APPLIED && isNew(id)(a, o.lastSeenMs)) {
+          const isNewRow =
+            e === APPLIED && isNew(id)(a, anchorOf.get(o) ?? o.lastSeenMs);
+          if (isNewRow) {
             o.appliedMs = t;
             o.seenMs = [];
           }
+          if (e === REFRESH || isNewRow) anchorOf.set(o, t);
           o.lastSeenMs = t;
           o.seenMs.push(t);
-        } else
-          runs.push({
+        } else {
+          const run = {
             appliedMs: t,
             lastSeenMs: t,
             seenMs: [t],
             spellId: id,
             unitId: String(u.id),
             src,
-          });
+          };
+          anchorOf.set(run, t);
+          runs.push(run);
+        }
+      } else if (e === (LogEvent.SPELL_AURA_APPLIED_DOSE as string)) {
+        const o = runs.find((r) => r.src === src && r.removedMs === undefined);
+        if (o && t <= endMs) anchorOf.set(o, t);
       } else if (e === REMOVED) {
         const o = runs.find(
           (r) => r.removedMs === undefined && (sourceless || r.src === src),
@@ -267,11 +285,11 @@ export function run(ctx: IRoundCtx): void {
       const pressIds = new Set<string>(
         pressRows.map((c: any) => String(c.spellId)),
       );
-      const upAll = aurasUpAtLogEnd(
-        ctx.units as any[],
-        holder,
-        name,
-        ctx.end,
+      // once per holder, name and round, not per [RES] row (pipeline T421)
+      const upAll = perRound(
+        ctx.legacy,
+        `t41|upAtLogEnd|${holder.id}|${name}|${ctx.end}`,
+        () => aurasUpAtLogEnd(ctx.units as any[], holder, name, ctx.end),
       ).filter((o) => o.appliedMs <= rowMs + 1000);
       const nearPress = (o: IOpenAura) =>
         pressesMs.some((t) => Math.abs(t - o.appliedMs) <= PRESS_PAIR_MS);

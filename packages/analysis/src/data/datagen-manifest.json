@@ -69,8 +69,14 @@
     "spellParryGenerated.ts": {
       "entries": 2188
     },
+    "spellDamageClassGenerated.ts": {
+      "entries": 925
+    },
     "excludeCasterGenerated.ts": {
       "entries": 45
+    },
+    "shapeshiftCreatureTypeGenerated.ts": {
+      "entries": 10
     },
     "pressTriggeredCastsGenerated.ts": {
       "edges": 5
@@ -103,8 +109,14 @@
     "overrideVariantsGenerated.ts": {
       "pairs": 25
     },
+    "shapeshiftFormsGenerated.ts": {
+      "entries": 15
+    },
     "purgeRemovalsGenerated.ts": {
       "entries": 35
+    },
+    "selfDispelTypesGenerated.ts": {
+      "entries": 7
     },
     "abilityEffectsGenerated.ts": {
       "entries": 2231,
@@ -123,6 +135,16 @@
       "entries": 5363,
       "reaching": 531,
       "bytes": 80185
+    },
+    "spellAllyTargetKindGenerated.json": {
+      "entries": 507,
+      "unit": 367,
+      "bytes": 8100
+    },
+    "spellAimedAtEnemyGenerated.json": {
+      "entries": 1595,
+      "aimed": 722,
+      "bytes": 22596
     },
     "drCategoriesGenerated.ts": {
       "byCategory": {
@@ -160,8 +182,8 @@
       "producer": "packages/eval/scripts/castEffectAuraScan.ts --emit"
     },
     "hasteScaledCooldownsGenerated.json": {
-      "specs": 7,
-      "producer": "packages/eval/scripts/hasteScaledCooldownGen.ts (reads talentEffectInventoryGenerated.json; --check verifies)"
+      "specs": 36,
+      "producer": "packages/eval/scripts/hasteScaledCooldownGen.ts (reads talentEffectInventoryGenerated.json and DB2 SpellEffect / SpellClassOptions / SpellCategories / SpellCooldowns / SkillLineAbility / SkillRaceClassInfo / ChrSpecialization at its build; --check verifies)"
     },
     "ownShieldLinksGenerated.json": {
       "riders": 15,
@@ -241,6 +263,11 @@
       "entries": 20,
       "producer": "packages/eval/scripts/backlashDispelOutcomeProbe.ts emit-table"
     },
+    "hasteRatingGenerated.json": {
+      "ratingPerPercent": 44,
+      "curvePoints": 8,
+      "producer": "packages/analysis/scripts/datagen/genHasteRating.ts"
+    },
     "interruptKitGenerated.json": {
       "entries": 22,
       "producer": "packages/analysis/scripts/datagen/genInterruptKit.ts"
@@ -248,6 +275,10 @@
     "baselineDefensivesGenerated.json": {
       "entries": 21,
       "producer": "packages/analysis/scripts/datagen/genBaselineDefensives.ts"
+    },
+    "ownCooldownSilencesGenerated.json": {
+      "entries": 1,
+      "producer": "packages/analysis/scripts/datagen/genOwnCooldownSilences.ts"
     },
     "kickPriorityPriorGenerated.json": {
       "entries": 1,

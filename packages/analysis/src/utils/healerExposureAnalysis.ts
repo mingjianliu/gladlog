@@ -21,9 +21,11 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { damageImmuneControlUpAt } from "../analysis/candidates/massDispel";
 import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import { castsOfEffectAura, effectAuraViaName } from "../data/castEffectAuras";
 import { getEnglishSpellName } from "../data/spellEffectData";
+import { aimedAtEnemyUnit } from "../data/spellTargeting";
 import { buildAuraIntervals } from "./auraIntervals";
 import { hardCcAuraAt } from "./cannotCastIntervals";
 import {
@@ -31,14 +33,17 @@ import {
   missPressCount,
   missReportsControl,
 } from "./castMissRows";
+import { ccFullDurationForCaster } from "./ccDuration";
 import {
   analyzePlayerCCAndTrinket,
   avoidanceBuffCoversCc,
   ccAvoidanceBuffsUpAt,
   IPlayerCCTrinketSummary,
+  isGroundCc,
   pvpTrinketRemainingSecondsAt,
   rendersCcOnTeamLine,
 } from "./ccTrinketAnalysis";
+import { charmedStrictlyAt } from "./charmedPlayer";
 import { auraIsImmunityForm } from "./combatStates";
 import {
   cdWholeSecond,
@@ -47,8 +52,13 @@ import {
   isDeadAtRenderSecond,
   isHealerSpec,
   specToString,
+  unitCooldownAvailableAt,
   unitCooldownOf,
 } from "./cooldowns";
+import {
+  controlLandsOnCreatureType,
+  playerCreatureTypeAt,
+} from "./creatureType";
 import {
   AOE_CC_LANDING_WINDOW_S,
   DR_CATEGORY_MAP,
@@ -56,6 +66,11 @@ import {
   getDRLevelAtTime,
 } from "./drAnalysis";
 import { IAlignedBurstWindow, reconstructEnemyCDTimeline } from "./enemyCDs";
+import {
+  SAVE_AURA_END_UNSEEN_IDS,
+  stealthImmunityHitMs,
+} from "./enemyDefensives";
+import { formatExposureEnemyRef } from "./exposureEnemyRef";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -66,8 +81,15 @@ import {
 } from "./losAnalysis";
 import { CC_MAX_CAST_RANGE_YARDS, INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
-import { ccThreatRadiusYards } from "./spellRange";
-import { stealthControlUsableAt } from "./stealthControl";
+import { ccThreatRadiusYards, placingPressesOf } from "./spellRange";
+import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
+import {
+  firstHostileInteractionMs,
+  OUT_OF_COMBAT_ONLY_CONTROL_IDS,
+  seesHiddenAt,
+  stealthControlUsableAt,
+  stealthedSinceAt,
+} from "./stealthControl";
 import { summonOwnerById } from "./summonOwner";
 
 // An enemy standing outside cast range cannot land a CC, line of sight or not.
@@ -326,6 +348,56 @@ export function buildEnemyCCHistory(
   return result;
 }
 
+/** The spec template control the threat list falls back to for `enemy`
+ * (`SPEC_PRIMARY_CC`), whatever it landed — the reading a gate keeps for an
+ * enemy whose sources do not list a printed name (re-review
+ * 85-tk-L3-T305g-3 #1: a Fire Mage's Polymorph is 118, not every id of the
+ * name). */
+export function enemySpecTemplateControl(
+  enemy: ICombatUnit,
+): { spellName: string; spellId: string; category: string } | null {
+  return getPrimaryCC(specToString(enemy.spec));
+}
+
+/** The controls the threat list reads for `enemy` (one producer reading, the
+ * gates import it): the ones it landed on our team (`buildEnemyCCHistory`),
+ * else its spec's template control (`SPEC_PRIMARY_CC`), else none. */
+export function enemyThreatSources(
+  enemy: ICombatUnit,
+  history: ReturnType<typeof buildEnemyCCHistory>,
+): Array<{ spellName: string; spellId: string; category: string }> {
+  const observed = history.get(enemy.name) ?? [];
+  if (observed.length > 0) return observed;
+  const primary = enemySpecTemplateControl(enemy);
+  return primary ? [primary] : [];
+}
+
+/** `enemyThreatSources` for a round read from its units, the CC summaries
+ * derived as `computeHealerExposureEvents` derives them without `pre`
+ * (`analyzePlayerCCAndTrinket` per friend, the enemies' summons as their
+ * sources). For a reader that holds the round, not the producer's pieces —
+ * the scan gates (bundle B review 80-WSL-BWB-1 #6 and its re-review
+ * 85-tk-L3-T305g-2 #1: which enemy of a bare spec a listed threat is). */
+export function enemyThreatSourcesOfRound(
+  combat: AtomicArenaCombat,
+  enemies: readonly ICombatUnit[],
+  friends: readonly ICombatUnit[],
+  units: readonly ICombatUnit[],
+): (
+  enemy: ICombatUnit,
+) => Array<{ spellName: string; spellId: string; category: string }> {
+  const enemyIds = new Set(enemies.map((u) => u.id));
+  const enemyPets = units.filter((u) => !!u.ownerId && enemyIds.has(u.ownerId));
+  const history = buildEnemyCCHistory(
+    friends.map((p) =>
+      analyzePlayerCCAndTrinket(p, [...enemies], combat, enemyPets),
+    ),
+    enemies,
+    units,
+  );
+  return (enemy) => enemyThreatSources(enemy, history);
+}
+
 // ---------------------------------------------------------------------------
 // Main analysis
 // ---------------------------------------------------------------------------
@@ -369,6 +441,269 @@ export function healerDeadAtExposureWindow(
   );
 }
 
+/**
+ * Can a listed control be aimed at the healer at `ms`? (pipeline T305)
+ *  - `untargetable` — nothing lands: an aura that makes it no target
+ *    (`KW_UNTARGETABLE_AURA_IDS`: Phase Shift; `SAVE_AURA_END_UNSEEN_IDS`:
+ *    Vanish, Burrow) to the end the CC samplers read (`untargetableEndS`, as
+ *    `ccTargetBlockerIntervals`), or a Cyclone on it (immune to everything;
+ *    `damageImmuneControlUpAt`, capped at its applier's full length — codex
+ *    85-tk-L3-T305-1 #2, 18e3feae r1 0:30: Cheap Shot and Blind listed
+ *    against a Cycloned priest);
+ *  - `stealthed` — Prowl or Shadowmeld (`stealthedAt`, over at the holder's
+ *    first own action), or an invisibility (`INVISIBLE_NOT_UNTARGETABLE_AURA_IDS`,
+ *    same interval and end as `untargetable`): a control that needs a unit
+ *    target does not land,
+ *    an area control still does (`controlNeedsUnitTarget`). 5376e795 r1 0:02
+ *    (codex 85-tk-L3-T280-1g): Cyclone and Hammer of Justice listed against
+ *    a druid in Prowl;
+ *  - `charmed` — nothing lands: the healer is the enemy's own for the span
+ *    (`charmedStrictlyAt`, the unit's flags; codex -1b #1, 2c207b38 r5 2:35: seven
+ *    controls listed against a Mind Controlled healer).
+ * `spellId` names the aura (empty for `charmed`). Undefined when it is a
+ * target.
+ */
+/** The unseen auras an area or ground control still lands under: Mass
+ * Invisibility and Greater Invisibility hide the unit, they do not make it
+ * immune. Measured (stealthActionEnd.ts, user ruling 2026-10-21): every
+ * landed hit > 0.5 s into a Mass Invisibility was area damage; codex
+ * 85-tk-L3-T305-1f #1 (REAL-LOG, 91864a9e r3 0:41.351): a Freezing Trap
+ * landed on a healer under Mass Invisibility (up 0:40.853–0:47.539), and
+ * 374b434a r1 0:13 lost its Freezing Trap line to the `untargetable` read.
+ * Registered in curatedIdRegistry. */
+export const INVISIBLE_NOT_UNTARGETABLE_AURA_IDS: ReadonlySet<string> = new Set(
+  ["414664", "110960"], // Mass Invisibility, Greater Invisibility
+);
+
+export function healerTargetabilityAt(
+  healer: ICombatUnit,
+  ms: number,
+  combat?: Parameters<typeof buildAuraIntervals>[1],
+  units?: Iterable<ICombatUnit>,
+):
+  | {
+      kind: "untargetable" | "stealthed" | "charmed";
+      spellId: string;
+      atMs: number;
+    }
+  | undefined {
+  const all = [...(units ?? [])];
+  // the state BEFORE the window's own millisecond: an aura applied in it,
+  // logged after the opener, is the window's outcome (codex
+  // 85-tk-L3-T305-1g #2, 7e113dc8 r1 0:35.905: the Cyclone a press of that
+  // ms put on the healer suppressed its own threat)
+  const at = ms - 1;
+  // …a charm by its open span: the window's own ms is outside it when it is
+  // the first controlled row, and so is the first ordinary row (codex -1h #2)
+  if (charmedStrictlyAt(healer, ms))
+    return { kind: "charmed", spellId: "", atMs: ms };
+  // …and a Cyclone or an untargetable aura only when it is up both just
+  // before the window's ms and at it: one removed in that ms, logged before
+  // a press of it, did not stop the press (codex -1i #4, 50b433c2 r5
+  // 0:49.601: Cyclone REMOVED, then Sleep Walk's SUCCESS, same ms)
+  const fullFor = (id: string, src: string) =>
+    ccFullDurationForCaster(
+      id,
+      all.find((u) => u.id === src),
+    );
+  const cyclone =
+    damageImmuneControlUpAt(healer, ms, fullFor) &&
+    damageImmuneControlUpAt(healer, at, fullFor);
+  if (cyclone)
+    return { kind: "untargetable", spellId: cyclone.spellId, atMs: ms };
+  if (combat) {
+    const s = (at - combat.startTime) / 1000;
+    const sMs = (ms - combat.startTime) / 1000;
+    const up = buildAuraIntervals(healer, combat).filter(
+      (iv) =>
+        (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
+          SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId)) &&
+        iv.fromS <= s &&
+        s < untargetableEndS(healer, iv, combat.startTime, all),
+    );
+    // nothing lands wins over hidden (codex -1g #3, bdd3f01c r4 0:10.5: a
+    // Phase Shift inside an earlier Mass Invisibility)
+    const immune = up.find(
+      (iv) =>
+        !INVISIBLE_NOT_UNTARGETABLE_AURA_IDS.has(iv.spellId) &&
+        sMs < untargetableEndS(healer, iv, combat.startTime, all),
+    );
+    if (immune)
+      return { kind: "untargetable", spellId: immune.spellId, atMs: ms };
+    // …and a hide, like a Cyclone, only while still up at the window's ms:
+    // one removed in it is over (codex -1j #2, 374b434a r1 0:13.728: Mass
+    // Invisibility removed in that ms, Intimidation dropped)
+    const unseen = up.find(
+      (iv) =>
+        sMs < untargetableEndS(healer, iv, combat.startTime, all) &&
+        (s - iv.fromS) * 1000 >= HIDE_SETTLE_MS &&
+        !hideRevealedBefore(
+          healer,
+          combat.startTime + iv.fromS * 1000,
+          ms,
+          all,
+        ),
+    );
+    if (unseen) return { kind: "stealthed", spellId: unseen.spellId, atMs: ms };
+  }
+  // (the same for a stealth run: 310e5c6d r4 0:07.485, Prowl removed in
+  // the window's ms, Mortal Coil dropped — codex -1j #2)
+  const hidden = stealthedSinceAt(healer, at, all, HIDE_SETTLE_MS);
+  return hidden &&
+    stealthedSinceAt(healer, ms, all) !== undefined &&
+    !hideRevealedBefore(healer, hidden.fromMs, ms, all)
+    ? { kind: "stealthed", spellId: hidden.spellId, atMs: ms }
+    : undefined;
+}
+
+/**
+ * Was a hidden healer shown a target before `ms`, after its hide settled? A
+ * hostile unit's successful cast aimed at it (`SPELL_CAST_SUCCESS` with the
+ * healer as its target), or a hit that makes a stealthed unit a target
+ * (`stealthImmunityHitMs`: a swing, or a spell its caster aimed at it).
+ * Codex 85-tk-L3-T305-1h #1 (REAL-LOG, e7264a66 r4: Shadowmeld up 2:04.526,
+ * its REMOVED never logged, Cheap Shot cast and landed on the healer at
+ * 2:06.569 — the 2:07.171 window still read it hidden). Over-listing
+ * direction.
+ */
+function hideRevealedBefore(
+  healer: ICombatUnit,
+  fromMs: number,
+  ms: number,
+  all: readonly ICombatUnit[],
+): boolean {
+  const settled = fromMs + HIDE_SETTLE_MS;
+  // through the window's own ms: a press aimed at the healer then shows it a
+  // target (codex -1i #3, ca8f595d r6 1:48.682: Fear's SUCCESS and APPLIED
+  // on the Shadowmelded healer in that ms)
+  const aimed = all.some(
+    (u) =>
+      u.id !== healer.id &&
+      u.reaction !== healer.reaction &&
+      (u.spellCastEvents ?? []).some(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          c.destUnitId === healer.id &&
+          c.logLine.timestamp > settled &&
+          c.logLine.timestamp <= ms,
+      ),
+  );
+  // a hit counts from the hide's own settle, not a second after it (codex
+  // -1i #2, b07dba73 r4 0:28.462: a pet's swing 1,363 ms into a Mass
+  // Invisibility)
+  return (
+    aimed ||
+    stealthImmunityHitMs(
+      healer,
+      fromMs,
+      ms + 1,
+      all,
+      undefined,
+      HIDE_SETTLE_MS,
+    ) !== undefined
+  );
+}
+
+/** A hide (stealth, invisibility) is no shield in its first half second: a
+ * press the server took before it lands. Measured (stealthActionEnd.ts,
+ * ruling 2026-10-21): direct single-target hits on a unit under Mass
+ * Invisibility all within 0.5 s of it going up but area damage; codex
+ * 85-tk-L3-T305-1g #1 (d9aa790f r6): Hammer of Justice cast and landed
+ * 227 ms into a Shadowmeld. Over-listing direction. */
+export const HIDE_SETTLE_MS = 500;
+
+/**
+ * Does a control need a unit target — the one it is aimed at — to land, and
+ * reach nobody else? The
+ * official targeting of its press (`aimedAtEnemyUnit`, DB2 ImplicitTarget):
+ * a landed control is often logged under its effect aura, whose own row is
+ * aimed at each unit it lands on, so an aura is judged by the casts whose
+ * effect it is (`castsOfEffectAura`: Shockwave's stun 132168 ← the 46968
+ * cone, Freezing Trap 3355 ← 187650, Binding Shot 117526 ← 109248, Bull Rush
+ * 255723 ← 255654, Terror of the Skies 372245 ← Deep Breath; a talent's
+ * control on another button by `TALENT_TRIGGERED_CONTROL_BUTTONS`: Absolute
+ * Zero 377048 ← Frostwyrm's Fury, codex -1e #3). Yes only when every such
+ * press with a row reaches only its aimed enemy (Hammer of Justice, Cyclone,
+ * Polymorph); a press with an area recipient too (Intimidating Shout, Void
+ * Nova, Storm Bolt — codex -1e #1 #2), a ground control (`isGroundCc`) or
+ * unknown targeting: no. Pipeline T305, codex 85-tk-L3-T305-1 to -1d
+ * (310e5c6d r5 0:08, 352b7bd2 r3 0:06, 58a92059 r1 0:08, d9aa790f r2 0:09,
+ * 50b433c2 r5 0:09, eee45a66 r3 0:10).
+ */
+export function controlNeedsUnitTarget(spellId: string): boolean {
+  if (isGroundCc(spellId)) return false;
+  const presses = [
+    ...castsOfEffectAura(spellId),
+    ...(TALENT_TRIGGERED_CONTROL_BUTTONS[spellId] ?? []),
+  ].filter((p) => aimedAtEnemyUnit(p) !== undefined);
+  const read = presses.length > 0 ? presses : [spellId];
+  return read.every((p) => aimedAtEnemyUnit(p) === true);
+}
+
+/** Does `spellId` land on the healer in the state `healerTargetabilityAt`
+ * read? Stealthed: a control that needs no unit target. Untargetable or
+ * charmed: none. */
+export function controlLandsOnHealer(
+  state: ReturnType<typeof healerTargetabilityAt>,
+  spellId: string,
+  /** the enemy pressing it: one that sees hidden units (`seesHiddenAt`:
+   * Spectral Sight) aims at a stealthed or invisible healer as at any */
+  caster?: ICombatUnit,
+): boolean {
+  if (!state) return true;
+  if (state.kind !== "stealthed") return false;
+  if (caster && seesHiddenAt(caster, state.atMs)) return true;
+  return !controlNeedsUnitTarget(spellId);
+}
+
+/**
+ * Is the press that places a control (`placingPressesOf`: Capacitor Totem
+ * 192058) in the enemy's hand at a window's opening instant — the cooldown
+ * ledger's reading (`unitCooldownAvailableAt`, presses before the instant:
+ * one on the instant itself is the control being thrown), at the instant's
+ * rendered second as a `[RES]` row there reads it, so the ledger's 0.5 s
+ * slack never reaches past the printed second (scan5/controlCooldown
+ * `controlListedWhileSpent` holds a listed control spent to that second's
+ * end). Pipeline T356,
+ * user ruling 2026-11-29: with the press ready the totem's stun threatens
+ * within the 40 yd bound. False when the ledger has no row. The
+ * `[HEALER EXPOSURE]` gate (scan5/t356) reads this same predicate.
+ */
+export function placingPressReadyAt(
+  enemy: ICombatUnit,
+  combat: AtomicArenaCombat,
+  pressId: string,
+  atSeconds: number,
+): boolean {
+  return (
+    unitCooldownAvailableAt(enemy, combat, pressId, atSeconds, {
+      before: true,
+      atRenderSecond: true,
+    }) === true
+  );
+}
+
+/**
+ * From when the healer is in combat: its first direct hostile interaction
+ * with the enemy team — a hit on, or a hit from, an enemy player or an enemy
+ * player's summon (`firstHostileInteractionMs`) — to the end of the round. An
+ * out-of-combat-only control (`OUT_OF_COMBAT_ONLY_CONTROL_IDS`: Sap) is no
+ * exposure threat from then on. User ruling 2026-11-27 (pipeline T305,
+ * option 1, 「首次交手起就算」); own casts and heals before the gate are no
+ * interaction. Infinity when the healer never traded a blow.
+ */
+export function healerInCombatFromMs(
+  healer: ICombatUnit,
+  enemies: readonly Pick<ICombatUnit, "id">[],
+  allUnits?: Iterable<Pick<ICombatUnit, "id" | "ownerId">>,
+): number {
+  const enemyIds = new Set(enemies.map((e) => e.id));
+  const side = new Set<string>(enemyIds);
+  for (const u of allUnits ?? [])
+    if (u.ownerId && enemyIds.has(u.ownerId)) side.add(u.id);
+  return firstHostileInteractionMs(healer, side);
+}
+
 export function analyzeHealerExposureAtBurst(
   burstWindows: readonly IAlignedBurstWindow[],
   enemies: ICombatUnit[],
@@ -380,8 +715,9 @@ export function analyzeHealerExposureAtBurst(
   /** every unit of the round, so a summon's CC is credited to its owner
    * (pets-summons F-PS3); absent = player-sourced CC only */
   allUnits?: Iterable<ICombatUnit>,
-  /** the round, for the healer's immunity-form spans; absent = none read */
-  combat?: Parameters<typeof buildAuraIntervals>[1],
+  /** the round, for the healer's immunity-form spans and the enemies'
+   * cooldown ledger (`placingPressReadyAt`); absent = neither read */
+  combat?: AtomicArenaCombat,
 ): IHealerExposureList {
   const enemyCCHistory = buildEnemyCCHistory(
     allFriendlyCCSummaries,
@@ -420,6 +756,7 @@ export function analyzeHealerExposureAtBurst(
         auraIsImmunityForm(iv.spellId),
       )
     : [];
+  const inCombatFromMs = healerInCombatFromMs(healer, enemies, allUnits);
   for (const window of burstWindows) {
     const windowMs = matchStartMs + window.fromSeconds * 1000;
     // T128: a control the healer's up avoidance aura would stop is no threat
@@ -430,6 +767,17 @@ export function analyzeHealerExposureAtBurst(
       )
     )
       continue;
+
+    // a healer a control cannot be aimed at (T305): per control below
+    const targetability = healerTargetabilityAt(
+      healer,
+      windowMs,
+      combat,
+      allUnits,
+    );
+
+    // T312: the healer's creature type at the window (a form changes it)
+    const healerCreatureType = playerCreatureTypeAt(healer, windowMs);
 
     // a dead healer is exposed to nothing (T173, round 14 D18: 95d4affb
     // 6:43, "healer trinket ready … LoS break" 1 s after the healer died in
@@ -515,10 +863,20 @@ export function analyzeHealerExposureAtBurst(
               return of(enemy.castStartEvents) || of(enemy.spellCastEvents);
             })()
           : 0;
-      const ccSources =
-        observedCCs.length > 0 ? observedCCs : primaryCC ? [primaryCC] : [];
+      const ccSources = enemyThreatSources(enemy, enemyCCHistory);
 
       for (const { spellName, spellId, category } of ccSources) {
+        // a placed control's press in hand by the cooldown ledger (T356):
+        // the ledger reads the press's cooldown reductions (Storm Conduit's
+        // per-bolt seconds on Capacitor Totem), the gate below does not —
+        // its press rows are then the ledger's, its landings with no press
+        // row still its own (codex 85-tk-L8-T356-1 #1)
+        const pressReady = combat
+          ? (press: string) =>
+              placingPressReadyAt(enemy, combat, press, window.fromSeconds)
+          : undefined;
+        const placedReady =
+          !!pressReady && placingPressesOf(spellId).some(pressReady);
         if (
           enemyCcOnCooldownAt(
             enemy,
@@ -526,7 +884,20 @@ export function analyzeHealerExposureAtBurst(
             matchStartMs,
             window.fromSeconds,
             allUnits ?? [healer],
+            placedReady,
           )
+        )
+          continue;
+        // a control that cannot be aimed at the healer then (T305)
+        if (!controlLandsOnHealer(targetability, spellId, enemy)) continue;
+        // a control that lands only on creature types the healer is not
+        // (T312: Wake of Ashes' stun, Demon / Undead)
+        if (!controlLandsOnCreatureType(spellId, healerCreatureType)) continue;
+        // a control for targets out of combat only (Sap) once the healer
+        // has traded a blow with the enemy team (T305)
+        if (
+          OUT_OF_COMBAT_ONLY_CONTROL_IDS.has(spellId) &&
+          windowMs >= inCombatFromMs
         )
           continue;
         // a stealth-only control (Rake's stun) only with stealth up or a
@@ -537,7 +908,10 @@ export function analyzeHealerExposureAtBurst(
         // Shockwave kept a ready Storm Bolt off every list and out of the kit
         // (fact8 D25, 969a6b07: cast 8×, 0 listed). A second control of a
         // family carries the same DR, so the exposure label cannot move.
-        if (distance > ccThreatRadiusYards(enemy, spellId)) continue;
+        // a placed control (Capacitor Totem) reaches as far as its press
+        // could put it while that press is in hand (T356)
+        if (distance > ccThreatRadiusYards(enemy, spellId, pressReady))
+          continue;
         // Q2 at the window's instant — a control landing on that very ms is
         // on (fact6 D10: the window opened on the Cyclone's own ms; the line
         // said "already in Cyclone … the DR levels count it" and printed
@@ -674,9 +1048,11 @@ function buildEnemyRefMap(
   for (const [name, spec] of specByEnemyName) {
     refMap.set(
       name,
-      (specCounts.get(spec) ?? 0) > 1
-        ? `${spec} (${labelOfName ? labelOfName(name) : name})`
-        : spec,
+      formatExposureEnemyRef(
+        spec,
+        labelOfName ? labelOfName(name) : name,
+        (specCounts.get(spec) ?? 0) > 1,
+      ),
     );
   }
   return refMap;
@@ -1050,7 +1426,11 @@ export function formatHealerExposureEntries(
   const refMap = buildEnemyRefMap(exposures, labelOfName);
   const refOf = (t: IHealerCCThreat) =>
     refMap.get(t.enemyName) ??
-    `${t.enemySpec} (${labelOfName ? labelOfName(t.enemyName) : t.enemyName})`;
+    formatExposureEnemyRef(
+      t.enemySpec,
+      labelOfName ? labelOfName(t.enemyName) : t.enemyName,
+      true,
+    );
 
   return exposures.map((e) => {
     // Make the subject explicit (2026-07-16 DPS baseline: in matches 021 and
@@ -1336,6 +1716,10 @@ function enemyCcOnCooldownAt(
   atSeconds: number,
   /** the units the control can have landed on */
   landingUnits: Iterable<ICombatUnit>,
+  /** the cooldown ledger has the button in hand (`placingPressReadyAt`,
+   * T356): its press rows are read there, with their cooldown reductions;
+   * only landings no press row explains still count here */
+  castsReadByLedger = false,
 ): boolean {
   // the casts this enemy pressed that ARE this control's button: its own
   // id, a cast whose effect it is by DB2 name (Ring of Frost 113724 →
@@ -1391,7 +1775,7 @@ function enemyCcOnCooldownAt(
       )
     )
       landingPresses.push(t);
-  const presses = [...castPresses, ...landingPresses]
+  const presses = [...(castsReadByLedger ? [] : castPresses), ...landingPresses]
     .filter((t) => t < atSeconds)
     .sort((a, b) => a - b);
   if (presses.length === 0) return false;
@@ -1411,8 +1795,12 @@ function enemyCcOnCooldownAt(
   // certainly down only until its measured recast floor — the reading the
   // [RES] rows' `a–b s` range gives (`earliestCooldownSecondsFor`)
   const certainS =
-    earliestCooldownSecondsFor(cdId!, enemy.spec, cd.cooldownSeconds) ??
-    cd.cooldownSeconds;
+    earliestCooldownSecondsFor(
+      cdId!,
+      enemy.spec,
+      cd.cooldownSeconds,
+      cd.unhastedCooldownSeconds,
+    ) ?? cd.cooldownSeconds;
   return inHandSince(presses, certainS, cd.charges, atSeconds) === null;
 }
 

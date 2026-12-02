@@ -37,7 +37,7 @@ HEALER OFFENSE (each line states the condition it holds under):
 </healer_offense>
 
 <player_loadout>
-  NOTE: each unit's kit below lists only abilities there is evidence this player actually has THIS round (talent selection, PvP talents, casts, or a defensive every player of that spec owns without a talent). Do not base coaching on class/spec abilities absent from these lists — talents differ per player and, in Solo Shuffle, per round.
+  NOTE: each unit's kit below lists only abilities there is evidence this player actually has THIS round (talent selection, PvP talents, casts, or a defensive or a silence every player of that spec owns without a talent). Do not base coaching on class/spec abilities absent from these lists — talents differ per player and, in Solo Shuffle, per round.
   <unit id="1" name="Player3-Test" spec="Discipline Priest" role="log owner">
     <cooldowns>Pain Suppression [123–180s, 2 Charges, lasts 8s], Desperate Prayer [70s, lasts 20s] [UNUSED], Power Infusion [120s], Psychic Scream [30s] [UNUSED], Ultimate Penitence [240s, lasts 6.5s] [UNUSED], Evangelism [45s]</cooldowns>
     <pvp_toolkit>Phase Shift (Fade → ~1s untargetable / CC dodge)</pvp_toolkit>
@@ -57,7 +57,7 @@ HEALER OFFENSE (each line states the condition it holds under):
   <unit id="6" name="Player5-Test" spec="Assassination Rogue" role="enemy">
     <cooldowns>Kingsbane [60s], Cloak of Shadows [120s, lasts 5s], Evasion [120s, lasts 10s] [UNUSED], Deathmark [120s], Blind [120s], Kidney Shot [30s], Smoke Bomb [180s] [UNUSED], Vanish [120s, 2 Charges], Dismantle [45s], Crimson Vial [30s]</cooldowns>
   </unit>
-  NOTE: `[a–Ns]` on a kit = a cooldown that combat shortens (a talent like Anger Management, or presses this round brought back early by events): it is back N s after a press at the latest, and has been seen back after a s at the soonest — the same range the [RES] rows print.
+  NOTE: `[a–Ns]` on a kit = a cooldown that combat shortens (a talent like Anger Management, or presses this round brought back early by events): it is back N s after a press at the latest, and has been seen back after a s at the soonest.
 </player_loadout>
 
 ENEMY CC KIT (threats to you, plus every control that landed on you this round, marked `landed N×`): Frost Mage (Player4-Test): Ring of Frost [Incapacitate] (landed 1×), Polymorph [Incapacitate] (landed 2×); Assassination Rogue (Player5-Test): Cheap Shot [Stun] (landed 2×), Blind [Disorient] (landed 1×), Sap [Incapacitate] (landed 1×), Garrote - Silence [Silence] (landed 1×); Discipline Priest (Player2-Test): Psychic Scream [Disorient] (landed 1×)
@@ -96,7 +96,7 @@ MATCH TIMELINE
     A window is 10 s, cut short where that unit died (`B` then reads 0%) or the round ended.
     Only the round's 5 largest windows are listed — ranked by `N` across your whole team, no two of one unit's overlapping — and only those of 0.30M or more.
     Its `N in Ks` = the health that unit lost to hits in the window plus what its shields absorbed (`(X absorbed)` is
-    that part). Damage a Time Dilation / Stretch Time held back counts when it lands (a `deferred …` source), not as absorbed.
+    that part). Damage a Stagger / Fortifying Brew / Time Dilation / Fel Armor / Stretch Time / Refractive Images held back counts when it lands (a `deferred …` source), not as absorbed.
   HP printed on your own press lines (the lines tagged [YOU]) — `(self: N% HP …)`, `→ X (N% HP …)`, `lowest ally N% HP`,
     `(N% HP)` — is that unit's HP at the moment of the press (just before the press's own heal), not the [STATE]
     reading of that second; the two can differ, and inside one second the press value is the one to quote about the press.
@@ -124,8 +124,8 @@ MATCH TIMELINE
     `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding);
     `(absorb Nk, Ts)` = a shield, not an immunity — the unit can still be hit; Nk = what it absorbed while up (no
     figure = the log shows none; a bare `(absorb)` states the mechanism only). `(heal proc)` = Nature's Guardian
-    healed its owner; `(cheat-death proc)` = Cheat Death / Cauterize refused a killing blow — passives nobody pressed,
-    and the unit can still be hit. KILL ATTEMPTS counts an `immune` line as a forced immunity (an `immune to …` one only against a go in its schools), names the three procs
+    healed its owner; `(cheat-death proc)` = a talent (Cauterize / Cheat Death / Defy Fate / Kill or Be Killed / Purgatory) refused a killing blow — passives nobody pressed,
+    and the unit can still be hit. KILL ATTEMPTS counts an `immune` line as a forced immunity (an `immune to …` one only against a go in its schools), names the procs
     `self-saved (X)` and words a unit's own press of anything else here `popped X`.
     An aura that ended before its full duration says why when the log does: `— dispelled by X's Spell` /
     `— stolen by …`, `— ended at death` / `— its target died`, `— used up, absorbed Nk` / `— used up` (an absorb eaten through);
@@ -156,7 +156,7 @@ MATCH TIMELINE
     `| during it: A Nk on target · X% of their enemy-player damage · direct/periodic · damage in K of M s` = what each
     friendly who had hit that unit in the 3 s before the external kept doing while it was up — from the aura going up to its removal (damage on it, share of
     their damage on enemy players — what landed, what shields absorbed and what was held back, on both sides of the share — seconds with damage; `(+Ak absorbed)` = eaten by the target's shields;
-    `+Dk deferred` = held back by a Time Dilation / Stretch Time on the target — it lands later as that unit's
+    `+Dk deferred` = held back by a Stagger / Fortifying Brew / Time Dilation / Fel Armor / Stretch Time / Refractive Images on the target — it counts when it lands, as that unit's
     own damage; for a school-limited wall, how much of it was in the wall's school; `N hits immune` = hits the
     target was immune to).
     A measurement, not a verdict — the team's CC lines say whether they could act.
@@ -164,7 +164,7 @@ MATCH TIMELINE
     the abilities the game data marks as not stopped by a silence (many melee strikes, forms, some defensives and
     racials) still go out (the [CC ON TEAM] / [CC ON ENEMY] lines do not include silences). `trinket broke this silence` =
     a PvP trinket ended it early.
-  [DISARM] = a disarm on a player of your team: weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.
+  [DISARM] = a disarm on that player (your team's or an enemy): weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.
   `the round ended` on any line (`still up …`, `still on them …`, `still channeling …`, `no end logged; …`) = one instant:
     the end of the log, the second the timeline's last line (MATCH END) prints.
   [PRESS] = a player pressed a button that no other line names — one with a cooldown of 45 s or more, or one of
@@ -210,7 +210,7 @@ MATCH TIMELINE
     at the press, even for spells that are folded `(xN over Ns)` elsewhere; the fold still counts them.
   [STACKED DEFENSIVES] = two major defensives from two different players were up on the same friendly at once; the line says who cast each and what the later one blocked (a Time Dilation / Stretch Time: what it held back, which lands later) — a fact about the stack, not a verdict (the later aura often keeps working after the first expires).
     At most 2 per round.
-[PROC] = an automatically applied effect (a passive or a talent-replaced button; `(no press)` = a cooldown's aura a talent or another spell put up, the button not spent); no button of ITS OWN was pressed at that second. `(with X)` = it went out in the same millisecond as that player's press of X, as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. `(cheat-death proc)` = Cauterize / Cheat Death refused a killing blow on that player — a passive, not a press, and they could still be hit.
+[PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; `(no press)` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. `(with X)` = it went out together with that player's press of X (within 50 ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. `(cheat-death proc)` = a talent (Cauterize / Cheat Death / Defy Fate / Kill or Be Killed / Purgatory) refused a killing blow on that player — a passive, not a press, and they could still be hit.
 
 [PERSPECTIVE: Log Owner - Discipline Priest]
 (You are the Discipline Priest in this match. Your actions and effects on you are marked with [YOU].)
@@ -231,7 +231,7 @@ MATCH TIMELINE
 0:13  [ENEMY BUFF]   5(FMage): Power Infusion (purgeable; unpurged for 10s; purgers were CC'd/locked out for 7.2s of it — not actionable; 5 purgeable buffs on it then)
 0:13  [TEAM] [CC]   3(MHunter) (Marksmanship Hunter) cast Intimidation → 6(ARogue)
 0:13  [CC ON ENEMY]   6(ARogue) ← Intimidation (by 3(MHunter)) (1s) [DR: Stun Full] | ended by their PvP trinket
-0:13  [HEALER EXPOSURE]   Critical burst — healer trinket ready — healer already in Cheap Shot until 0:14 (the DR levels count it) — exposure: Full DR, trinket ready | IN LoS: Frost Mage: Ring of Frost Full DR | → Full-DR CC in LoS; healer trinket up (sole CC counter)
+0:13  [HEALER EXPOSURE]   Critical burst — healer trinket ready — healer already in Cheap Shot until 0:14 (the DR levels count it) — exposure: Full DR, trinket ready | IN LoS: Frost Mage: Ring of Frost Full DR, Polymorph Full DR | → Full-DR CC in LoS; healer trinket up (sole CC counter)
 0:14  [PRESS]   5(FMage) (Frost Mage): Shimmer (2 charges, 28.5s cd, a charge left)
 0:14  [CC REMOVED]   2(RPaladin)'s Blessing of Sanctuary removed 6(ARogue)'s Cheap Shot from 1(DPriest) after 1s (~3s of it left)
 0:14  [PRESS]   2(RPaladin) (Retribution Paladin): Blessing of Sanctuary (lasts 5s, 60s cd, back 1:14)
@@ -354,7 +354,7 @@ MATCH TIMELINE
 1:00  [CC ON TEAM]   3(MHunter) ← Psychic Scream (by 4(DPriest)) | 6s [DR: Disorient Full] | 6.4yd from caster
 1:01  [PRESS]   5(FMage) (Frost Mage): Shimmer (2 charges, 28.5s cd, back 1:11)
 1:02  [STATE]   friends 2(RPaladin):50 / enemies 5(FMage):56 6(ARogue):74
-1:02  [CC ON TEAM]   1(DPriest) ← Polymorph (by 5(FMage)) | 3s [DR: Incapacitate 50%] | 19.5yd from caster
+1:02  [CC ON TEAM]   1(DPriest) ← Polymorph (by 5(FMage)) | 3s [DR: Incapacitate 50%] | 20.1yd from caster
 1:05  [STATE]   friends 2(RPaladin):50 3(MHunter):99 / enemies 4(DPriest):99 5(FMage):61 6(ARogue):95
 1:05  [YOU] [CAST]   Power Word: Shield → 2(RPaladin)
 1:05  [PRESS]   4(DPriest) (Discipline Priest): Mass Dispel (120s cd, back 3:05)
@@ -426,7 +426,7 @@ DEATHS WITH MISSED OPTIONS
 KILL ATTEMPTS — team kill attempts (a stun chain, or an offensive-cooldown burst, with real team damage behind it):
   Trinket up is the default state (cooldowns reset at the gates): a stun on a trinket-up target is how the trinket gets forced, not a targeting error. Only a line naming a softer target raises a targeting question.
   `(A M on target inside it, B M incl. the 5 s after)` = the team's damage on the target — what landed plus what the target's shields absorbed: A inside the printed bracket, B over the bracket and the 5 s after it (never past the round's end). A death in those 5 s is still this attempt's KILL, and `team focus P%`, `healed through` and `not enough damage` are read over that longer span (B), not over the bracket alone.
-  `FAILED: X` names what the attempt ran into — the first that applies, in this fixed order: the target's trinket, a break ability, a full immunity, a wall of its own, an external (an ally's wall on it counts here), another defensive of the target's own, `healed through` (over the attempt and the next 5 s the target received more healing than damage), `not enough damage` (none of the above). It is what was pressed or up, picked in that order — not a measurement of what stopped the kill. A wall / external / own defensive is named when it went up inside the attempt, or was already up when it began (`[up since m:ss]`) — one pressed after the attempt was over is not named; an immunity, the trinket or a break in the next 5 s still is. An external already up when the attempt began is named only when the log's damage shows the target would have died without it (its percentage put back on the hits it reduced, or what its shield absorbed, inside the attempt and the next 5 s); `X [up since m:ss] + Y together` = no one of them would have, all of them together would. An already-up external that is neither a percentage nor a shield (Guardian Spirit, Blessing of Sacrifice, Time Dilation, Rallying Cry …) is named as up. An external under the 20% wall floor (an ally's 15% copy of Obsidian Scales) is not named. An immunity met along with the trinket or a break is named beside it, and so is an external beside the target's own defensive (`popped X; saved by external (Y)`): the attempt met both. A teammate's area save whose aura was on the target (Spirit Link Totem, Anti-Magic Zone, Darkness, Rallying Cry, Power Word: Barrier) is named as an external. `target trinketed out` / `broke out (X)` = the trinket / a racial or class ability removed a control of this attempt — the target's own, or an ally's Blessing of Sanctuary on it (`broke out (Blessing of Sanctuary)`).
+  `FAILED: X` names what the attempt ran into — the first that applies, in this fixed order: the target's trinket, a break ability, a full immunity, a wall of its own, an external (an ally's wall on it counts here), another defensive of the target's own, `healed through` (over the attempt and the next 5 s the target received more healing than damage), `not enough damage` (none of the above). It is what was pressed or up, picked in that order — not a measurement of what stopped the kill. A wall / external / own defensive is named when it went up inside the attempt, or was already up when it began (`[up since m:ss]`) — one pressed after the attempt was over is not named; an immunity, the trinket or a break in the next 5 s still is. An external already up when the attempt began is named only when the log's damage shows the target would have died without it (its percentage put back on the hits it reduced, or what its shield absorbed, inside the attempt and the next 5 s); `X [up since m:ss] + Y together` = no one of them would have, all of them together would. An already-up external that is neither a percentage nor a shield (Guardian Spirit, Blessing of Sacrifice, Time Dilation, Rallying Cry …) is named as up. An external under the 20% wall floor (an ally's 15% copy of Obsidian Scales) is not named. An immunity met along with the trinket or a break is named beside it, and so is an external, and so is an external beside the target's own defensive (`popped X; saved by external (Y)`): the attempt met both. A teammate's area save whose aura was on the target (Spirit Link Totem, Anti-Magic Zone, Darkness, Rallying Cry, Power Word: Barrier) is named as an external. `target trinketed out` / `broke out (X)` = the trinket / a racial or class ability removed a control of this attempt — the target's own, or an ally's Blessing of Sanctuary on it (`broke out (Blessing of Sanctuary)`).
   `popped X` = X went up on the target from the target itself: a wall (a percentage damage reduction), or another defensive it pressed on itself — a shield, a heal, a dodge, a control immunity … (the timeline line of that press, where there is one, says which; a wall a talent or proc put up with no press of it reads `[no press logged]` on its [ENEMY DEF] line). The word states that it went up — not why, and not that it saved anyone.
   `X already up since m:ss` inside `opportunity: …` = X was on the target when the attempt began — the `[up since m:ss]` of the same line's FAILED clause, said where the tier is. The tier beside it (PRIME / gated / trinket up) is about what the target still HELD: something already running is not "in hand", and it is not what made the target PRIME or not.
   Burrow / Vanish / Mass Invisibility: an enemy who goes unseen takes the aura's end out of the log, so one of these pressed BEFORE an attempt is its cause (`[up since m:ss]`) only when the log shows it end after the attempt began — otherwise how long it lasted is unknown and the attempt reads its next cause. Pressed inside the attempt it counts as any other save.

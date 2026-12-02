@@ -17,7 +17,7 @@
 import { reachesAlly } from "../../data/spellTargeting";
 import { allyCopyClause } from "../../utils/allyCopyWall";
 import { auraMasteryPressTag } from "../../utils/auraMasteryBranch";
-import { isControlCast } from "../../utils/castMissRows";
+import { isDisarmPress, printsAsControlPress } from "../../utils/castMissRows";
 import {
   castSpellName,
   cdIsProcOnly,
@@ -71,7 +71,7 @@ export function emitTeamCdEntries(
 
   for (const { player, spec, cds } of teammateCDs) {
     for (const cd of cds) {
-      const isCC = isControlCast(cd.spellId);
+      const isCC = printsAsControlPress(cd.spellId);
       // Same as the owner loop: a proc-only entry's activations are not presses.
       const isProc = cdIsProcOnly(cd);
       if (isProc) procLinesEmitted = true;
@@ -138,6 +138,7 @@ export function emitTeamCdEntries(
             cd.spellName,
             false,
             AOE_CC_LANDING_WINDOW_S[cd.spellId] ?? undefined,
+            player.id,
           );
           if (matchingAoe) {
             effectiveTgt = formatAoeTargetPart(matchingAoe, tgt);
@@ -209,7 +210,13 @@ export function emitTeamCdEntries(
                   ? cast.targetName
                   : player.name,
               );
-          line = `${fmtTime(cast.timeSeconds)}  [TEAM] ${isProc ? "[PROC]" : "[CD]"}   ${pid(player.name)} (${spec}): ${castSpellName(cd, cast)}${auraMasteryPressTag(cd.spellId, player, matchStartMs + cast.timeSeconds * 1000)}${castProcWith ? ` (with ${castProcWith})` : ""}${recipientPart}${groundingNote}${immunePart}${saveNote}${unnecessaryNote}`;
+          // T252 (ruling R105): a disarm the log refused carries the miss
+          // row's own word, as on the owner's line
+          const disarmMissPart =
+            !isProc && isDisarmPress(cd.spellId)
+              ? ccMissTagFor(player, cd.spellId, cast.timeSeconds)
+              : "";
+          line = `${fmtTime(cast.timeSeconds)}  [TEAM] ${isProc ? "[PROC]" : "[CD]"}   ${pid(player.name)} (${spec}): ${castSpellName(cd, cast)}${auraMasteryPressTag(cd.spellId, player, matchStartMs + cast.timeSeconds * 1000)}${castProcWith ? ` (with ${castProcWith})` : ""}${recipientPart}${groundingNote}${immunePart}${disarmMissPart}${saveNote}${unnecessaryNote}`;
         }
         addEntry(
           cast.timeSeconds,

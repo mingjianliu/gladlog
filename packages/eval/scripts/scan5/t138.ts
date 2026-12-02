@@ -20,6 +20,7 @@ import {
   cdAvailableAt,
   cdMaybeAvailableAt,
   cdSecondsUntilReady,
+  cooldownViewBefore,
   type IMajorCooldownInfo,
   unitCooldownEntry,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -27,6 +28,10 @@ import {
 import { type IRoundCtx, nameOf } from "./ctx";
 
 export const CHECKS = ["setBonusPressBeforeBack"] as const;
+/** whole checks a model gap, in its own section (T314): the set-bonus recharge the model misses; no rendered line states it (Verdant Embrace's is shelved by R63) */
+export const MODEL_GAP: ReadonlySet<string> = new Set([
+  "setBonusPressBeforeBack",
+]);
 
 const WATCH = [
   // Preservation 12.0 2pc 1264823: Verdant Embrace −2 s
@@ -45,14 +50,9 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
   ),
 );
 
-function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
-  const keep = (c: { timeSeconds: number }) => c.timeSeconds < t;
-  return {
-    ...cd,
-    casts: cd.casts.filter(keep),
-    ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
-  };
-}
+/** the entry with only the presses before `t` (the product's view) */
+const before = (cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo =>
+  cooldownViewBefore(cd, t);
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;

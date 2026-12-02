@@ -41,7 +41,11 @@ import { type IArenaMatch, toLegacyMatch } from "@gladlog/parser-compat";
 export const TABLE: Readonly<Record<string, string>> = (
   incomingPressure as { DEFERRAL_SHIELD_DAMAGE_IDS?: Record<string, string> }
 ).DEFERRAL_SHIELD_DAMAGE_IDS ?? { "357170": "361029", "410355": "413924" };
-const SHIELD_OF_TICK = new Map(Object.entries(TABLE).map(([s, t]) => [t, s]));
+/** tick id → the shields that land as it (Stagger 124255: Stagger and a
+ * Mistweaver's Fortifying Brew, pipeline T303) */
+const SHIELDS_OF_TICK = new Map<string, string[]>();
+for (const [s, t] of Object.entries(TABLE))
+  SHIELDS_OF_TICK.set(t, [...(SHIELDS_OF_TICK.get(t) ?? []), s]);
 
 /** RECONCILE is reported only; a ratio under this is flagged. */
 export const RECONCILE_FLAG_BELOW = 0.9;
@@ -61,6 +65,11 @@ export interface ShieldTally {
   delayed: number;
   ticksLanded: number;
   ticksAbsorbed: number;
+  /** the part of its ticks ANOTHER deferral shield held back again — not a
+   * real shield's absorb: it lands later as that shield's own tick (T251
+   * review: b74d7bf6 0:36, Time Dilation holding back part of a Refraction
+   * tick) */
+  ticksRedeferred?: number;
   rounds: number;
 }
 
@@ -95,6 +104,8 @@ export function addDeferredTally(into: DeferredTally, t: DeferredTally): void {
     cur.delayed += s.delayed;
     cur.ticksLanded += s.ticksLanded;
     cur.ticksAbsorbed += s.ticksAbsorbed;
+    if (s.ticksRedeferred)
+      cur.ticksRedeferred = (cur.ticksRedeferred ?? 0) + s.ticksRedeferred;
     cur.rounds += s.rounds;
     into.byShield.set(shield, cur);
   }
@@ -103,7 +114,9 @@ export function addDeferredTally(into: DeferredTally, t: DeferredTally): void {
 /** The RECONCILE reading of one shield: came-back ÷ delayed (1 with nothing
  * delayed), and whether it is flagged. */
 export function reconcile(s: ShieldTally): { ratio: number; flag: boolean } {
-  const back = s.ticksLanded + s.ticksAbsorbed;
+  // what another deferral shield took over is accounted for: it is that
+  // shield's delayed damage from there on
+  const back = s.ticksLanded + s.ticksAbsorbed + (s.ticksRedeferred ?? 0);
   const ratio = s.delayed > 0 ? back / s.delayed : 1;
   return { ratio, flag: ratio < RECONCILE_FLAG_BELOW };
 }
@@ -130,17 +143,34 @@ export function scanLegacy(
   const seen = new Set<string>();
   for (const u of Object.values(legacy.units)) {
     if (!u.info) continue;
+    // a tick is the shield's only on a unit that held that shield this
+    // round: two shields can share a tick id (Stagger 124255 is a
+    // Brewmaster's 115069 and a Mistweaver's Fortifying Brew 120954 — T283
+    // review: the Mistweaver ticks read as 784,851 of Stagger's came-back on
+    // a 605 with no Brewmaster; a unit holding both reads as Stagger's)
+    const held = new Set(
+      (u.absorbsIn ?? [])
+        .map((a) => a.spellId ?? "")
+        .filter((id) => id in TABLE),
+    );
+    const shieldOfTick = (tickId: string | null | undefined) => {
+      return (SHIELDS_OF_TICK.get(tickId ?? "") ?? []).find((s) => held.has(s));
+    };
     for (const a of u.absorbsIn ?? []) {
       const amount = Math.abs(Number(a.absorbedAmount) || 0);
       if (a.spellId && a.spellId in TABLE) {
         tally(a.spellId).delayed += amount;
         seen.add(a.spellId);
       }
-      const shield = SHIELD_OF_TICK.get(a.attackSpellId ?? "");
-      if (shield) tally(shield).ticksAbsorbed += amount;
+      const shield = shieldOfTick(a.attackSpellId);
+      if (!shield) continue;
+      const s = tally(shield);
+      if (a.spellId && a.spellId in TABLE)
+        s.ticksRedeferred = (s.ticksRedeferred ?? 0) + amount;
+      else s.ticksAbsorbed += amount;
     }
     for (const d of u.damageIn ?? []) {
-      const shield = SHIELD_OF_TICK.get(d.spellId ?? "");
+      const shield = shieldOfTick(d.spellId);
       if (shield) tally(shield).ticksLanded += Math.abs(d.effectiveAmount);
     }
     for (const e of pressureEventsOf(u)) {
@@ -205,11 +235,11 @@ async function main(): Promise<void> {
     `\n=== ${files} files, ${total.rounds} matches / rounds (${total.roundsWithDeferral} with a deferral shield) ===`,
   );
   for (const [shield, s] of total.byShield) {
-    const back = s.ticksLanded + s.ticksAbsorbed;
+    const back = s.ticksLanded + s.ticksAbsorbed + (s.ticksRedeferred ?? 0);
     const { ratio, flag } = reconcile(s);
     console.log(
       `RECONCILE shield ${shield} → tick ${TABLE[shield]}: delayed ${Math.round(s.delayed)} · came back ${Math.round(back)} ` +
-        `(landed ${Math.round(s.ticksLanded)} + absorbed by a real shield ${Math.round(s.ticksAbsorbed)}) = ${(ratio * 100).toFixed(1)}% ` +
+        `(landed ${Math.round(s.ticksLanded)} + absorbed by a real shield ${Math.round(s.ticksAbsorbed)} + held back again by a deferral shield (the same one or another) ${Math.round(s.ticksRedeferred ?? 0)}) = ${(ratio * 100).toFixed(1)}% ` +
         `over ${s.rounds} rounds${flag ? "  FLAG" : ""}`,
     );
   }

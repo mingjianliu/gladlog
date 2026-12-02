@@ -26,6 +26,7 @@ import { ENEMY_BURST_LOOKBACK_MS } from "@gladlog/analysis/src/analysis/crisisDe
 import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { castsOfEffectAura } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
+  type IMitigationContext,
   resolveMitigation,
   strongestComponentPct,
 } from "@gladlog/analysis/src/data/mitigationComponents";
@@ -38,8 +39,12 @@ import {
   auraMasteryPressWallStartMs,
 } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
-import { offensiveCdOfAura } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  auraIntervalsWithoutReflected,
+  offensiveCdOfAura,
+} from "@gladlog/analysis/src/utils/cooldowns";
 import { wallTableIdOfAura } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
 import {
   getUnitPositionAtTime,
   getUnitRawPositionAtTime,
@@ -67,6 +72,7 @@ type EvidenceKind =
   | "cc-on-owner"
   | "healing"
   | "absorbed-damage"
+  | "deferred-damage"
   | "aura-applied"
   | "cast"
   | "cc-on-attacker"
@@ -170,10 +176,18 @@ const nameOf = (id: string, raw: string): string =>
   getEnglishSpellName(id, raw ?? "");
 
 /** Official function of a spell, for casts and applied auras. */
-function functionOf(spellId: string): string[] {
+function functionOf(
+  spellId: string,
+  // the caster and the instant price a talent or dated modifier the way the
+  // product does (T296 review: a context-free lookup printed Feral Survival
+  // Instincts at 40 % for an Oakskin holder of either era)
+  ctx: IMitigationContext = { carrierIsCaster: true },
+): string[] {
   const p = abilityProfile(spellId);
   const f: string[] = [];
-  const selfRes = resolveMitigation(spellId, { carrierIsCaster: true });
+  // an aura is priced by its table key (Fortifying Brew runs as 120954, the
+  // table holds 115203 — T303 review 1b #3)
+  const selfRes = resolveMitigation(wallTableIdOfAura(spellId), ctx);
   if (selfRes)
     f.push(
       `${strongestComponentPct(selfRes, { includeImmunity: true })!.pctMin}% mitigation`,
@@ -185,7 +199,11 @@ function functionOf(spellId: string): string[] {
     f.push(`school immunity (mask ${p.immuneSchools})`);
   else if (!p.hitsEnemy && (p.immuneMechanics?.length ?? 0) > 0)
     f.push(`mechanic immunity (ids ${p.immuneMechanics!.join(", ")})`);
-  if (p.absorbs) f.push("absorb");
+  // a deferral shield's absorb only holds damage back, and only on a holder
+  // the log shows doing so (a Mistweaver's Mantra of Tenacity; a Windwalker's
+  // brew holds nothing — T303 review 1c #4): no label from the aura id; the
+  // window's `deferred-damage` item reports what it held
+  if (p.absorbs && !isDeferralAbsorb({ spellId })) f.push("absorb");
   if (p.healingReceivedPct !== undefined)
     f.push(
       `+${p.healingReceivedPct}% ${p.healingReceivedPeriodicOnly ? "periodic " : ""}healing received`,
@@ -325,6 +343,8 @@ export function buildCrisisAnswerEvidence(
       ? undefined
       : resolveMitigation(wallTableIdOfAura(iv.spellId), {
           carrierIsCaster: fromSelf,
+          ...(srcUnit ? { caster: srcUnit } : {}),
+          atMs: appliedMs,
         });
     const prof = abilityProfile(iv.spellId);
     const srcIsEnemy = [...enemyIds].some((id) => nameById.get(id) === src);
@@ -457,10 +477,12 @@ export function buildCrisisAnswerEvidence(
   for (const aid of attackerIds) {
     const au = atT.round.units[aid];
     if (!au) continue;
-    for (const iv of buildAuraIntervals(au, atT.round))
+    // a reflected copy on its own caster is no burst of theirs (T301,
+    // be070452 r3 0:20: "The Hunt active on" the demon hunter)
+    for (const iv of auraIntervalsWithoutReflected(au, atT.round))
       if (enemyTeamNames.has(iv.srcUnitName)) pushOffensive(iv, au.name);
   }
-  for (const iv of buildAuraIntervals(ownerAtT, atT.round)) {
+  for (const iv of auraIntervalsWithoutReflected(ownerAtT, atT.round)) {
     if (attackerNameSet.has(iv.srcUnitName)) pushOffensive(iv, ownerAtT.name);
   }
   const offensiveCasts = (
@@ -627,26 +649,40 @@ export function buildCrisisAnswerEvidence(
   if (smallSummary) items.push(smallSummary);
 
   // ── window: damage absorbed on the owner ──────────────────────────────────
-  const absorbGroups = new Map<string, { amount: number; ts: number[] }>();
+  // a deferral shield's rows held the damage back, they did not absorb it
+  // (`isDeferralAbsorb`: it lands later as the holder's own ticks — T303
+  // review, fedec810 66.6 s read `14k damage absorbed by Fortifying Brew`)
+  const absorbGroups = new Map<
+    string,
+    { amount: number; ts: number[]; deferred: boolean }
+  >();
   for (const a of ownerWin.absorbsIn ?? []) {
-    if (!inWin(a.timestamp) || !(a.absorbedAmount > 0)) continue;
+    if (!inWin(a.timestamp)) continue;
     const key = a.shieldSpellId ?? a.spellId ?? "?";
-    const g = absorbGroups.get(key) ?? { amount: 0, ts: [] };
+    const deferred = isDeferralAbsorb({ spellId: key });
+    // a deferral shield's rows carry their sign (a Fel Armor correction is
+    // negative, `damageSentAmount`): summed signed, the net held back
+    // (T303 review 1b #6)
+    if (!deferred && !(a.absorbedAmount > 0)) continue;
+    const g = absorbGroups.get(key) ?? { amount: 0, ts: [], deferred };
     g.amount += a.absorbedAmount;
     g.ts.push(a.timestamp);
     absorbGroups.set(key, g);
   }
   for (const [sid, g] of absorbGroups)
-    items.push({
-      phase: "window",
-      kind: "absorbed-damage",
-      status: "known",
-      amount: g.amount,
-      spellId: sid,
-      atMs: g.ts,
-      text: `${k(g.amount)} damage absorbed by ${nameOf(sid, "")}`,
-      source: "absorbsIn (t, t + 3 s]",
-    });
+    if (g.amount > 0)
+      items.push({
+        phase: "window",
+        kind: g.deferred ? "deferred-damage" : "absorbed-damage",
+        status: "known",
+        amount: g.amount,
+        spellId: sid,
+        atMs: g.ts,
+        text: g.deferred
+          ? `${k(g.amount)} damage held back by ${nameOf(sid, "")} (net; not absorbed — what of it lands, lands later as the holder's own damage)`
+          : `${k(g.amount)} damage absorbed by ${nameOf(sid, "")}`,
+        source: "absorbsIn (t, t + 3 s]",
+      });
 
   // ── window: relevant auras applied to the owner ───────────────────────────
   for (const a of ownerWin.auraEvents ?? []) {
@@ -656,9 +692,12 @@ export function buildCrisisAnswerEvidence(
       a.destUnitId !== ownerId
     )
       continue;
-    const f = functionOf(a.spellId).filter(
-      (x) => x !== "damage" && x !== "heals",
-    );
+    const auraCaster = (win.round.units ?? {})[a.srcUnitId ?? ""];
+    const f = functionOf(a.spellId, {
+      carrierIsCaster: a.srcUnitId === ownerId,
+      ...(auraCaster ? { caster: auraCaster } : {}),
+      atMs: a.timestamp,
+    }).filter((x) => x !== "damage" && x !== "heals");
     if (f.length === 0 || [...enemyIds].includes(playerOf(a.srcUnitId)))
       continue;
     items.push({
@@ -678,7 +717,11 @@ export function buildCrisisAnswerEvidence(
   for (const c of ownerWin.spellCastEvents ?? []) {
     if (!inWin(c.timestamp) || c.logLine.event !== "SPELL_CAST_SUCCESS")
       continue;
-    const f = functionOf(c.spellId);
+    const f = functionOf(c.spellId, {
+      carrierIsCaster: true,
+      caster: ownerWin,
+      atMs: c.timestamp,
+    });
     const tgt =
       c.destUnitName && c.destUnitName !== "nil"
         ? ` → ${c.destUnitId === ownerId ? "self" : c.destUnitName}`

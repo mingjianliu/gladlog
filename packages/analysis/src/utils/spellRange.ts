@@ -24,8 +24,10 @@
  */
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
+import { castsOfEffectAura } from "../data/castEffectAuras";
 import closeInRaw from "../data/ccCloseInGenerated.json";
 import raw from "../data/spellReachGenerated.json";
+import { aimedAtEnemyUnit } from "../data/spellTargeting";
 import { CC_MAX_CAST_RANGE_YARDS } from "./positionSampling";
 import { specPassiveOwned } from "./talentModifiers";
 import { talentModifierOwnershipOf } from "./talentOwnership";
@@ -40,6 +42,13 @@ interface RangeMod {
    * tree, so `talentModifierOwnershipOf` would say "no" to everyone
    * (GH #120). Same contract as `ICDModifier.specIds`. */
   specIds?: string[];
+  /** a mastery's percentage (Mastery: Sniper Training 193468 on every
+   * Marksmanship shot): the row holds no number — the share scales with the
+   * caster's mastery, which the log does not give. It adds nothing here
+   * ("unknown never lengthens"), and for a caster who owns it the table range
+   * is only a floor: the accusing readers abstain (`spellReachToAccuse`,
+   * `spellRangeIsFloor`). Pipeline T381. */
+  unknownMagnitude?: boolean;
 }
 interface ReachEntry {
   rangeYards: number;
@@ -87,11 +96,49 @@ function modified(
   let flat = 0;
   let pct = 0;
   for (const m of mods) {
-    if (!holds(caster, m)) continue;
+    if (m.unknownMagnitude || !holds(caster, m)) continue;
     flat += m.flat ?? 0;
     pct += m.pct ?? 0;
   }
   return (base + flat) * (1 + pct / 100);
+}
+
+/** Does a modifier of unknown size (`RangeMod.unknownMagnitude`) apply to this
+ * caster — owned, or of unknown ownership? */
+function floorOnly(caster: Caster, mods: RangeMod[] | undefined): boolean {
+  return (mods ?? []).some(
+    (m) =>
+      m.unknownMagnitude &&
+      (m.specIds
+        ? // an unreadable spec may be the owning one (codex -1 #6: spec "0"
+          // gave Explosive Shot a finite out-of-range reach)
+          !specKnown(caster) || holds(caster, m)
+        : talentModifierOwnershipOf(caster, m.talent) !== "no"),
+  );
+}
+
+/** Is the caster's spec readable (a non-zero spec id)? */
+function specKnown(caster: Caster): boolean {
+  const s = String(caster.spec ?? "");
+  return s !== "" && s !== "0";
+}
+
+/**
+ * Is `spellRangeForCaster(caster, spellId)` only a floor for this caster —
+ * the spell is lengthened by a modifier whose size the log does not give
+ * (a mastery: Mastery: Sniper Training on every Marksmanship shot)? A reader
+ * may still say "inside the range" from the number; "outside it" — or "out of
+ * its reach", the permission and accusation side — it may not. Pipeline T381:
+ * on the range ground truth Marksmanship's Scatter Shot lands past 20 + 5 yd
+ * on 25.7 % (605) / 16.3 % (1215) of the casts at or past 17 yd, with the
+ * target sampled within 150 ms; Beast Mastery's 9.7 / 0.0 %.
+ */
+export function spellRangeIsFloor(
+  caster: Caster | null | undefined,
+  spellId: string,
+): boolean {
+  const e = SPELLS[spellId];
+  return !!caster && !!e && floorOnly(caster, e.rangeMods);
 }
 
 /**
@@ -111,6 +158,9 @@ export function spellReachToAccuse(
   for (const m of [...(e.rangeMods ?? []), ...(e.radiusMods ?? [])])
     if (!m.specIds && talentModifierOwnershipOf(caster, m.talent) === "unknown")
       return null;
+  // a modifier of unknown size the caster owns: the reach is only a floor
+  if (floorOnly(caster, [...(e.rangeMods ?? []), ...(e.radiusMods ?? [])]))
+    return null;
   const reach = spellReachForCaster(caster, spellId);
   return reach === null ? null : reach + RANGE_HITBOX_SLACK_YD;
 }
@@ -188,6 +238,8 @@ export function healerReachToAccuse(
     if (!e || !(e.rangeYards > 0)) continue;
     let flat = 0;
     let pct = 0;
+    // a modifier of unknown size this healer owns: no upper bound to accuse on
+    if (floorOnly(healer!, e.rangeMods)) return null;
     for (const m of e.rangeMods ?? []) {
       const owned = m.specIds
         ? holds(healer!, m)
@@ -282,21 +334,141 @@ const CLOSE_IN = (
 /** How close an enemy has to be for this CC of theirs to be a threat around
  * a moment: its reach (`ccThreatReachYards`) plus how far such casters close
  * in (measured per spell, else the reach split).
- * The generic CC_MAX_CAST_RANGE_YARDS when the reach is unknown. */
+ *
+ * A landed control is often logged under an effect aura with no reach row of
+ * its own (Shockwave's stun 132168, Freezing Trap 3355, Wake of Ashes' stun
+ * 255941): the threat's reach is then the press's — the casts whose effect
+ * the aura is (`castsOfEffectAura`), the widest of those with a reach (the
+ * over-listing direction: Terror of the Skies 372245 by Deep Breath 357210,
+ * not by a breath with no row). A press not aimed at an enemy unit that is
+ * placed at a range and has an area there (`aimedAtEnemyUnit` false, a
+ * range and a radius) reaches the range plus the radius: Ring of Frost
+ * 30 + 8, Binding Shot 30 + 5. Pipeline T311, codex 85-tk-L3-T305-1c #1
+ * (dc14b796 r1 0:08: a warrior 37.75 yd from the healer listed with a 10 yd
+ * Shockwave, 23 with the close-in allowance) and 85-tk-L8-T311-1 #1
+ * (227fb570 r1 2:22 Ring of Frost at 35.50 yd, 1f7baf49 r1 6:05 Binding
+ * Shot at 34.72 yd). The 11 control auras this resolves are pinned in
+ * test/spellRange.test.ts.
+ *
+ * An aura with a reach row of its own keeps it, also where that row is the
+ * effect's radius around a thing a press put elsewhere (`placingPressesOf`:
+ * Capacitor Totem's stun 118905, 8 yd around a totem placed up to 40 yd
+ * away) — unless `pressReady` says such a press is in hand: the caster can
+ * still put the thing down anywhere in the press's reach, and the radius is
+ * then the press's (pipeline T356, user ruling 2026-11-29: "放图腾本身可以放
+ * 很远" — with the press ready it threatens within the 40 yd bound). A thing
+ * already down is not moved (Totemic Projection: out for now, same ruling).
+ *
+ * The generic CC_MAX_CAST_RANGE_YARDS when neither the id nor a press of it
+ * has a reach. */
 export function ccThreatRadiusYards(
   caster: Caster | null | undefined,
   spellId: string | undefined,
+  /** is that press of the control in the caster's hand at the moment
+   * (`placingPressReadyAt` in healerExposureAnalysis); absent = no press is */
+  pressReady?: (pressId: string) => boolean,
 ): number {
-  const reach = spellId ? ccThreatReachYards(caster, spellId) : null;
-  if (reach === null) return CC_MAX_CAST_RANGE_YARDS;
-  const measured = spellId ? CLOSE_IN[spellId]?.p85 : undefined;
-  return (
-    reach +
+  if (!spellId) return CC_MAX_CAST_RANGE_YARDS;
+  const own = ownThreatRadiusYards(caster, spellId, false);
+  if (own !== null) {
+    const placed = pressReady
+      ? placingPressesOf(spellId)
+          .filter((p) => pressReady(p))
+          .map((p) => ownThreatRadiusYards(caster, p, true))
+          .filter((r): r is number => r !== null)
+      : [];
+    return Math.max(own, ...placed);
+  }
+  const byPress = castsOfEffectAura(spellId)
+    .map((press) => ownThreatRadiusYards(caster, press, true))
+    .filter((r): r is number => r !== null);
+  return byPress.length > 0 ? Math.max(...byPress) : CC_MAX_CAST_RANGE_YARDS;
+}
+
+/** The presses that put down the thing a control aura's own reach row is
+ * the radius around: the aura's row is caster-centred (no range, a radius
+ * under the placeholder) and the press (`castsOfEffectAura`) is placed at a
+ * range, not aimed at an enemy unit. Capacitor Totem's stun 118905 (8 yd)
+ * ← 192058 (a totem placed up to 40 yd away) is the only such aura in the
+ * data (pinned in test/spellRange.test.ts); pipeline T356. */
+export function placingPressesOf(spellId: string): string[] {
+  const e = SPELLS[spellId];
+  if (
+    !e ||
+    !(e.rangeYards === 0) ||
+    !(e.radiusYards > 0 && e.radiusYards < PLACEHOLDER_RANGE_YD)
+  )
+    return [];
+  return castsOfEffectAura(spellId).filter((p) => {
+    const pe = SPELLS[p];
+    return (
+      p !== spellId &&
+      !!pe &&
+      pe.rangeYards > 0 &&
+      pe.rangeYards < PLACEHOLDER_RANGE_YD &&
+      aimedAtEnemyUnit(p) === false
+    );
+  });
+}
+
+/** A press's reach for `ccThreatRadiusYards`: `ccThreatReachYards`, and
+ * - for a placed area (not aimed at an enemy unit, a range and a radius, no
+ *   ruled reach) the range plus the radius;
+ * - null for a press that is neither aimed at one enemy unit nor has an
+ *   area of its own — a charge along a path, whose range is not how far the
+ *   control lands: Bull Rush 255654 "charges forward for 1 s" with a 6 yd
+ *   range and stunned a healer 23.38 yd from the press (482fcaab r5 1:39,
+ *   codex 85-tk-L8-T311-1b #1); Overrun 202246 the same shape. Their
+ *   auras keep the generic bound. */
+function pressThreatReachYards(
+  caster: Caster | null | undefined,
+  spellId: string,
+): number | null {
+  const reach = ccThreatReachYards(caster, spellId);
+  const e = SPELLS[spellId];
+  if (
+    reach === null ||
+    !e ||
+    CC_THREAT_REACH_RULED_YD[spellId] !== undefined ||
+    aimedAtEnemyUnit(spellId) !== false
+  )
+    return reach;
+  const area = e.radiusYards > 0 && e.radiusYards < PLACEHOLDER_RANGE_YD;
+  if (!area) return null;
+  return e.rangeYards > 0 && e.rangeYards < PLACEHOLDER_RANGE_YD
+    ? reach + modified(e.radiusYards, e.radiusMods, caster)
+    : reach;
+}
+
+/** The radius of one id's own reach row, null without one. A talent that
+ * lengthens the reach past the melee split never shrinks the radius:
+ * Shockwave with Rumbling Earth reaches 16 yd, and 16 + the ranged close-in
+ * is 17 where the 10 yd one is 23 (job T311-1: 28-1 r1 0:35, the warrior
+ * 21.06 yd away) — a lengthened reach's radius is no smaller than the
+ * untalented one. A shortened reach keeps its own (Perpetual Paralysis:
+ * 15 yd, codex 85-tk-L8-T311-1 #3). */
+function ownThreatRadiusYards(
+  caster: Caster | null | undefined,
+  spellId: string,
+  asPress: boolean,
+): number | null {
+  const reachOf = (c: Caster | null | undefined) =>
+    asPress
+      ? pressThreatReachYards(c, spellId)
+      : ccThreatReachYards(c, spellId);
+  const reach = reachOf(caster);
+  if (reach === null) return null;
+  const measured = CLOSE_IN[spellId]?.p85;
+  const radiusOf = (r: number) =>
+    r +
     (measured ??
-      (reach <= CC_MELEE_REACH_MAX_YD
+      (r <= CC_MELEE_REACH_MAX_YD
         ? CC_CLOSE_IN_MELEE_YD
-        : CC_CLOSE_IN_RANGED_YD))
-  );
+        : CC_CLOSE_IN_RANGED_YD));
+  const base = reachOf(null);
+  return base !== null && reach > base
+    ? Math.max(radiusOf(reach), radiusOf(base))
+    : radiusOf(reach);
 }
 
 /** Is the spell centred on its caster — no cast range, only a radius (Ebon
@@ -321,6 +493,24 @@ export function spellRadiusForCaster(
   if (!e || !(e.radiusYards > 0) || e.radiusYards >= PLACEHOLDER_RANGE_YD)
     return null;
   return modified(e.radiusYards, e.radiusMods, caster);
+}
+
+/**
+ * Does the table's row for `spellId` carry DB2's placeholder instead of a
+ * distance — a range or a radius of `PLACEHOLDER_RANGE_YD` or more (the
+ * 100 yd vision-range row, the 50000 yd "anywhere" row) on a heal's effect
+ * id, a pet's or a triggered aura's? `spellReachForCaster` hands such a row
+ * back as it stands, which is the safe side for "could NOT reach" and the
+ * accusing side for "was in reach": a reader that claims the second asks
+ * this first (pipeline T242, GH #227). False when the table has no row.
+ */
+export function isPlaceholderReach(spellId: string): boolean {
+  const e = SPELLS[spellId];
+  return (
+    !!e &&
+    (e.rangeYards >= PLACEHOLDER_RANGE_YD ||
+      e.radiusYards >= PLACEHOLDER_RANGE_YD)
+  );
 }
 
 /** How far from the caster the spell can take effect: range for a targeted

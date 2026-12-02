@@ -2,9 +2,11 @@ import {
   CombatUnitType,
   getUnitType,
   type ICombatUnit,
+  LogEvent,
 } from "@gladlog/parser-compat";
 
 import { coveredMsWithin } from "./cannotCastIntervals";
+import { ccMechanicOf, CHARMED_MECHANIC } from "./spellMechanics";
 
 /**
  * A player under someone else's control (Mind Control): the log keeps the
@@ -104,6 +106,44 @@ export function charmedAt(unit: ICombatUnit, ms: number): boolean {
   }
   return spans.some((sp) => sp.from <= ms && ms <= sp.to);
 }
+
+/**
+ * `charmedAt` with both ends open: charmed strictly after the first
+ * controlled row and strictly before the first ordinary one — at that row
+ * the unit is its own again (pipeline T305, codex 85-tk-L3-T305-1h #2:
+ * ba4a6967 r1 3:51.087, a Chastise cast on the healer at its first
+ * ordinary-flag row read as charmed). A span also ends at the removal of a
+ * charm aura on the unit (DB2 SpellMechanic charmed, `CHARMED_MECHANIC`:
+ * Mind Control, Dominant Mind) inside it: that REMOVED row still carries the
+ * controlled flags (codex -1i #1, 49643222 r2: Mind Control removed
+ * 1:22.759, the first ordinary row 1:24.685, Paralysis and Chastise dropped
+ * at the window between them).
+ */
+export function charmedStrictlyAt(unit: ICombatUnit, ms: number): boolean {
+  let spans = charmStrictSpansMemo.get(unit);
+  if (!spans) {
+    spans = charmedSpans(unit).map((sp) => {
+      const removed = (unit.auraEvents ?? []).find(
+        (a) =>
+          a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+          a.destUnitId === unit.id &&
+          // …the span's first controlled row itself (codex -1j #1, 2c207b38
+          // r1: Mind Control's REMOVED at 2:32.470 was the first)
+          a.timestamp >= sp.from &&
+          a.timestamp <= sp.to &&
+          !!a.spellId &&
+          ccMechanicOf(a.spellId) === CHARMED_MECHANIC,
+      );
+      return removed ? { from: sp.from, to: removed.timestamp } : sp;
+    });
+    charmStrictSpansMemo.set(unit, spans);
+  }
+  return spans.some((sp) => sp.from < ms && ms < sp.to);
+}
+const charmStrictSpansMemo = new WeakMap<
+  ICombatUnit,
+  Array<{ from: number; to: number }>
+>();
 
 /**
  * Was `unit` charmed for all but less than `freeMs` of [fromMs, toMs]? A

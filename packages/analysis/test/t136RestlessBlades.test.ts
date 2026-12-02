@@ -55,14 +55,14 @@ describe("Supercharger — the first damaging finisher after Adrenaline Rush cou
     auraEvents: [],
   };
   it("a holder: the Dispatch after the press, not the Kidney Shot before it nor the next finisher", () => {
-    expect(seconds(u, holds("470347"))).toEqual([7, 5, 9, 7]);
+    expect(seconds(u, holds("470347"))).toEqual([5.6, 4, 7.2, 5.6]);
   });
   it("with Forced Induction: 3 more", () => {
-    expect(seconds(u, holds("470347", "470668"))).toEqual([7, 5, 10, 7]);
+    expect(seconds(u, holds("470347", "470668"))).toEqual([5.6, 4, 8, 5.6]);
   });
   it("Forced Induction alone, or no talent known: the stated points", () => {
-    expect(seconds(u, holds("470668"))).toEqual([7, 5, 7, 7]);
-    expect(seconds(u, () => false)).toEqual([7, 5, 7, 7]);
+    expect(seconds(u, holds("470668"))).toEqual([5.6, 4, 5.6, 5.6]);
+    expect(seconds(u, () => false)).toEqual([5.6, 4, 5.6, 5.6]);
   });
 });
 
@@ -77,7 +77,7 @@ describe("Supercharger — the point in hand (codex 85-tk-CD-T136-1 #2 #3)", () 
       ],
       auraEvents: [],
     };
-    expect(seconds(u, holds("470347", "470668"))).toEqual([7]);
+    expect(seconds(u, holds("470347", "470668"))).toEqual([5.6]);
   });
   it("a second Adrenaline Rush with the point unused adds another", () => {
     const u = {
@@ -91,18 +91,27 @@ describe("Supercharger — the point in hand (codex 85-tk-CD-T136-1 #2 #3)", () 
       ],
       auraEvents: [],
     };
-    expect(seconds(u, holds("470347", "470668"))).toEqual([10, 10, 7]);
+    expect(seconds(u, holds("470347", "470668"))).toEqual([8, 8, 5.6]);
+  });
+  it("6bf9a4d0 r4: one point a press whatever the rank — the second finisher gets the stated points (codex 85-tk-L1-T273-1b #1: its credit put Sprint back 4 s before the server's refusals)", () => {
+    const u = {
+      id: "r",
+      spellCastEvents: [cast(AR, 10), cast(BTE, 11, 7), cast(BTE, 12, 6)],
+      auraEvents: [],
+    };
+    // 7 + 3 supercharged points, then the stated 6, at R119's 0.8 s a point
+    expect(seconds(u, holds("470347", "470668"))).toEqual([8, 4.8]);
   });
 });
 
 describe("Coup de Grace — counts 5 points more than its row states", () => {
-  it("441776 stating 7 gives back 12", () => {
+  it("441776 stating 7 counts 12 points: 9.6 s at 0.8 s a point (R119)", () => {
     const u = {
       id: "r",
       spellCastEvents: [cast(DISPATCH, 5, 7), cast(COUP, 9, 7)],
       auraEvents: [],
     };
-    expect(seconds(u, () => false)).toEqual([7, 12]);
+    expect(seconds(u, () => false)).toEqual([5.6, 9.6]);
   });
 });
 
@@ -116,13 +125,16 @@ describe("Dragon-Bone Dice — the Roll the Bones bonus is 10 points greater", (
     ],
   };
   it("30 % without it, 40 % with it, only while the outcome is up", () => {
-    expect(seconds(u, () => false)).toEqual([9.1, 7]);
-    expect(seconds(u, holds("1259481"))).toEqual([9.8, 7]);
+    expect(seconds(u, () => false)).toEqual([7.28, 5.6]);
+    expect(seconds(u, holds("1259481"))).toEqual([7.84, 5.6]);
   });
 });
 
 describe("the audited pair (round 14 D24)", () => {
-  it("Sprint pressed 98.39 s is back at 112.2 s — it was pressed again at 115.35 s", () => {
+  it("Sprint pressed 98.39 s: 33 points at 40 % — back at 121.4 s at 0.8 s a point (R119); it was pressed again at 115.35 s", () => {
+    // the ruled rate leaves this real press 6.1 s early by the model (at
+    // 1.0 s a point it was back at 112.2 s): the under-credit side R119
+    // accepts, counted by scan5/t136 `restlessBladesPressBeforeBack`
     // Adrenaline Rush 99.94 s, then Dispatch 7, Kidney Shot 5, Between the
     // Eyes 7 / 6 / 5, all under Triple Threat; the holder has all three
     const u = {
@@ -143,13 +155,13 @@ describe("the audited pair (round 14 D24)", () => {
       seconds: g.seconds,
     }));
     expect(eventReducedCooldownSeconds(98.39, 60, triggers)).toBeCloseTo(
-      60 - 33 * 1.4,
+      60 - 33 * 1.4 * 0.8,
       6,
     );
-    // without the three talents: 60 − 30 × 1.3 = 21 s, back at 119.39 s
+    // without the three talents: 60 − 30 × 1.3 × 0.8 = 28.8 s
     const bare = powerSpendTriggers(u as never, rb, "260", () => false).map(
       (g) => ({ atSeconds: (g.atMs - T0) / 1000, seconds: g.seconds }),
     );
-    expect(eventReducedCooldownSeconds(98.39, 60, bare)).toBeCloseTo(21, 6);
+    expect(eventReducedCooldownSeconds(98.39, 60, bare)).toBeCloseTo(28.8, 6);
   });
 });

@@ -1701,10 +1701,13 @@ export function computeOwnerPositionEvents(params: {
         for (const d of trainer.damageOut ?? []) {
           if (d.timestamp < fromMs || d.timestamp > toMs) continue;
           if (!d.destUnitId || !friendIds.has(d.destUnitId)) continue;
-          if (isDeferralDamageRow(d)) continue;
+          // what the trainer sent: a deferral shield's row with its sign
+          // (user rulings 2026-11-26, T283: `damageSentAmount`'s reading;
+          // `amount` keeps the overkill this reading has always counted)
           byTarget.set(
             d.destUnitId,
-            (byTarget.get(d.destUnitId) ?? 0) + Math.abs(d.amount),
+            (byTarget.get(d.destUnitId) ?? 0) +
+              (isDeferralDamageRow(d) ? d.amount : Math.abs(d.amount)),
           );
         }
         const onHealer = byTarget.get(healerUnit.id) ?? 0;

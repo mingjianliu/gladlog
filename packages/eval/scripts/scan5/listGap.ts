@@ -8,14 +8,18 @@
  *
  * Log truth, rows only: every player's SPELL_CAST_SUCCESS inside the round
  * whose official cooldown (DB2, `effectiveCooldownSeconds`, ≥ 30 s) makes it a
- * major button. Rendered truth, the context text only:
+ * major button — an id with no cooldown row of its own read as the button it
+ * aliases (`canonicalSpellId`: Heroic Leap 52174 → 6544, pipeline T375).
+ * Rendered truth, the context text only:
  *  - `pressLine`: a timeline line of a press tag within 1 s of the press that
  *    names the spell with this caster behind it (a damage / CC tag naming it —
  *    `[CC BROKEN] … ← Odyn's Fury` — is no press line, and another player's
  *    line of the same spell is no line of this press);
  *  - `kit`: the caster's `<cooldowns>` row names it.
  *
- * Kinds: `<filled|control|listed|offList|offListUnder45>/<side>/<noLine|kitOnly>`.
+ * Kinds: `<filled|control|healerRacial|listed|offList|offListUnder45>/<side>/<noLine|kitOnly>`.
+ * `healerRacial` (out of the total) is a healer's offensive racial window
+ * (`isHealerHeldOffensive`): no line by ruling R55.
  * `control` (out of the total) is an enemy's control press
  * (`isControlCast`): its lines are the landing's, not a press tag's, and a
  * control that touched nobody has none. `offListUnder45` is out of the
@@ -26,22 +30,35 @@
  * it (`PRESS_LINE_WHITELIST_IDS`, GH #183), so it must reach 0;
  * `offListUnder45` is every other button under it, left out by the user's
  * picks. `filled` labels the ids the
- * class fix answers for, which must reach 0. `form/<side>/noLine` is a
- * no-button form's APPLIED row (Void Metamorphosis 1217607, D69) no `[PROC]` /
+ * class fix answers for, which must reach 0. `form/<side>/noLine` is an
+ * APPLIED row of a form whose press the log writes only as the form (Void
+ * Metamorphosis 1217607, D69; a press since T291) that no `[CD]` /
  * `[ENEMY CD]` line names. `report()` prints the ranked gap list, one row per
  * id. A press some other family carries (a press tag of its own) is no gap:
  * `PRESS_LINE_TAG` lists them; a PvP trinket's line names no spell, its tag
  * does. A press that spent no cooldown (`unreleasedHoldMs`) is no press.
+ * A Stasis replay of a stored spell (`isStasisReplayCast`) is no press.
  * The rosters, the tags and the caster reading are the renderer's own
  * (`utils/offListPress.ts`: `isRosterPressId`, `lineStatesPress`).
  */
+import { isHealerHeldOffensive } from "@gladlog/analysis/src/data/healerHeldOffensive";
+import { OFFENSIVE_RACIAL_WINDOW_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
+import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
+  canonicalSpellId,
   MIN_CD_SECONDS,
   unreleasedHoldMs,
 } from "@gladlog/analysis/src/utils/cooldowns";
+import { pressEffectRefusedAtCast } from "@gladlog/analysis/src/utils/enemyCDs";
+import {
+  auraOffensiveOccurrences,
+  NO_PRESS_SUFFIX,
+  OFFENSIVE_FORM_FACT_AURAS,
+} from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import {
   FILLED_HEAL_IDS,
   isOffListPressId,
@@ -50,6 +67,7 @@ import {
   pressLineCaster,
   TRINKET_LINE_IDS,
 } from "@gladlog/analysis/src/utils/offListPress";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { OFFENSIVE_PRESS_FACT_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 
 import { ev, type IRoundCtx, nameOf, tsOf } from "./ctx";
@@ -71,12 +89,20 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
     SHOWN.map((shown) => `listGapPress|offListUnder45/${side}/${shown}`),
   ),
   ...SHOWN.map((shown) => `listGapPress|control/enemy/${shown}`),
+  // T243: a healer's offensive racial is no cooldown line by ruling (A16 /
+  // R55, `isHealerHeldOffensive`); the kit row keeps it, and one the kit
+  // row lacks too stays a gap (codex 85-tk-L5-T243-1 #1)
+  ...SIDES.map((side) => `listGapPress|healerRacial/${side}/kitOnly`),
+  // T315: an enemy's press the game refused (`pressEffectRefusedAtCast`, the
+  // product's one refusal reading, T29) ran nothing — the aura-anchored
+  // `[ENEMY DEF]` family never prints one, the class `immunityPressTag|no
+  // press line` already keeps out (B-report rank 14: 25 rows / 9 facts of
+  // the 605 — Pain Suppression into a Freezing Trap, Touch of Karma MISS)
+  ...SHOWN.map((shown) => `listGapPress|refused/enemy/${shown}`),
 ]);
 
 const LINE_AT = /^\s*(\d+):(\d\d)\s+(.*)$/;
 const TRINKET_TAG = /\[(ENEMY )?TRINKET\]/;
-/** a form with no button: nothing presses it (D69) */
-const FORM_AURAS = new Set(["1217607"]);
 
 interface IGapRow {
   name: string;
@@ -99,6 +125,17 @@ function kitOf(lines: string[], name: string): string {
 
 export function run(ctx: IRoundCtx): void {
   const ownerPid = ctx.pidOf(ctx.owner.name);
+  const formEndAt = roundEndMs(ctx.legacy);
+  // the round's bounds, as the enemy timeline reads the occurrences
+  // the product's own bounds, with the round's players and bracket
+  // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+  // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+  const bounds = offensiveReadBounds(
+    ctx.legacy.startTime,
+    ctx.legacy.endTime,
+    ctx.players,
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   const friendly = new Set(
     ctx.players
       .filter((u) => u.info?.teamId === ctx.owner.info?.teamId)
@@ -119,21 +156,28 @@ export function run(ctx: IRoundCtx): void {
         : friendly.has(unit.id)
           ? "ally"
           : "enemy";
-    for (const a of (unit.auraEvents ?? []) as any[]) {
-      if (ev(a) !== "SPELL_AURA_APPLIED" || !FORM_AURAS.has(a.spellId))
-        continue;
-      if (a.srcUnitId !== unit.id || a.destUnitId !== unit.id) continue;
-      const at = tsOf(a);
-      if (at < ctx.start || at > ctx.roundEndAt) continue;
+    // the form's entries as the renderer reads them (`auraOffensiveOccurrences`
+    // — one per form, a Shadowmeld restating it mid-form is no entry: codex
+    // 85-tk-L6-T291-1 #2, 11333a32 r5 0:48.393)
+    for (const o of auraOffensiveOccurrences(unit, bounds).occurrences) {
+      if (!OFFENSIVE_FORM_FACT_AURAS.has(o.spellId)) continue;
+      const at = o.startMs;
+      // the timeline's own round end (`roundEndMs`, setup.ts), not the 3v3
+      // deciding death: it renders a form entered after that death (codex
+      // 85-tk-L6-T291-2: 97529075 r1 2:17.738, 78408483 r1 4:24.452)
+      if (at < ctx.start || at > formEndAt) continue;
       ctx.bump("listGapPress");
-      const name = nameOf(a.spellId, a.spellName ?? "");
+      const name = OFFENSIVE_FORM_FACT_AURAS.get(o.spellId)!;
       const sec = Math.floor((at - ctx.start) / 1000);
       if (
         timed.some(
           (l) =>
             Math.abs(l.t - sec) <= 1 &&
             l.text.includes(name) &&
-            /\[PROC\]|\[ENEMY CD\]/.test(l.text) &&
+            // a press line: the old `(no press)` wording states none (codex
+            // -1 #3)
+            !l.text.includes(`${name}${NO_PRESS_SUFFIX}`) &&
+            /\[CD\]|\[ENEMY CD\]/.test(l.text) &&
             pressLineCaster(l.text, name, ownerPid) === pid,
         )
       )
@@ -142,8 +186,8 @@ export function run(ctx: IRoundCtx): void {
         "listGapPress",
         `form/${side}/noLine`,
         at,
-        `${unit.name}#${a.spellId}#${at}`,
-        `${unit.name} (${unit.spec}) ${name} ${a.spellId} APPLIED at +${at - ctx.start}ms`,
+        `${unit.name}#${o.spellId}#${at}`,
+        `${unit.name} (${unit.spec}) ${name} ${o.spellId} entered at +${at - ctx.start}ms`,
       );
     }
     for (const c of (unit.spellCastEvents ?? []) as any[]) {
@@ -151,7 +195,14 @@ export function run(ctx: IRoundCtx): void {
       const at = c.logLine?.timestamp ?? tsOf(c);
       if (at < ctx.start || at > ctx.roundEndAt) continue;
       const id = String(c.spellId);
-      const cd = effectiveCooldownSeconds(id) ?? 0;
+      // a logged id with no cooldown row of its own is its button's press
+      // (`canonicalSpellId`, the predicate's own alias reading — GH #225 B6,
+      // pipeline T375: Heroic Leap's 52174 is the 6544 button's press, and
+      // the gate never asked it)
+      const cd =
+        effectiveCooldownSeconds(id) ??
+        effectiveCooldownSeconds(canonicalSpellId(id)) ??
+        0;
       if (cd < MIN_CD_SECONDS) continue;
       // a press that spent nothing — a hold never released, a release that
       // hit nothing, a cleanse that removed nothing — owns no line (the
@@ -162,6 +213,11 @@ export function run(ctx: IRoundCtx): void {
       // T205: 82 Incarnation: Tree of Life facts of the 605 were re-shifts
       // inside the Incarnation the line before them had printed)
       if (isFormReshiftCast(unit, c)) continue;
+      // …and Stasis replaying a stored spell is its copy, not a press (the
+      // renderer's own exclusion, `isStasisReplayCast`, GH #176 — pipeline
+      // T317: 2e512b3e r1, a Cauterizing Flame stored at 2:24 and replayed
+      // by the release at 2:53 read as a press with no line)
+      if (isStasisReplayCast(unit, id, at, c.logLine?.lineIndex)) continue;
       ctx.bump("listGapPress");
       const name = nameOf(id, c.spellName ?? "");
       const sec = Math.floor((at - ctx.start) / 1000);
@@ -175,16 +231,27 @@ export function run(ctx: IRoundCtx): void {
       );
       if (pressLine) continue;
       const inKit = kit.includes(name);
+      // a refusal excuses only the enemy side's lines, whose families are
+      // aura-anchored; our own press lines print a refused press, tagged
+      // `[IMMUNE]` (codex 85-claude-b-T315-1 #1: an owner's Hammer of
+      // Justice line deleted read `refused`)
       const off =
-        OFFENSIVE_PRESS_FACT_IDS.has(id) || FILLED_HEAL_IDS.has(id)
+        side === "enemy" &&
+        pressEffectRefusedAtCast(unit, id, at, Infinity, ctx.legacy)
+        ? "refused"
+        : OFFENSIVE_PRESS_FACT_IDS.has(id) || FILLED_HEAL_IDS.has(id)
           ? "filled"
           : side === "enemy" && isControlCast(id)
             ? "control"
-            : isRosterPressId(id)
-              ? "listed"
-              : isOffListPressId(id)
-                ? "offList"
-                : "offListUnder45";
+            : inKit &&
+                OFFENSIVE_RACIAL_WINDOW_IDS.has(id) &&
+                isHealerHeldOffensive(id, unit.spec)
+              ? "healerRacial"
+              : isRosterPressId(id)
+                ? "listed"
+                : isOffListPressId(id)
+                  ? "offList"
+                  : "offListUnder45";
       const kind = `${off}/${side}/${inKit ? "kitOnly" : "noLine"}`;
       ctx.violate(
         "listGapPress",

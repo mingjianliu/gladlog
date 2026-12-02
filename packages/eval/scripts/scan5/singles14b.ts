@@ -13,7 +13,11 @@
  *    debuffs of the unit open at the printed second that ticked (a
  *    SPELL_PERIODIC_DAMAGE row of the id, or a SPELL_PERIODIC_MISSED one, from
  *    the same source) in the round, or that DB2 calls a DoT and whose run
- *    ended too soon for a tick. Kinds `undercount` / `overcount`.
+ *    ended too soon for a tick. Kinds `undercount` / `overcount`. An APPLIED
+ *    of an open run is a new application only by the scans' one reading of
+ *    that (`builderNewApplication`, pipeline T193): a re-statement of a DoT
+ *    still ticking past its length neither restarts the run's length nor
+ *    ends the run.
  *  - `nextSpikeNotNearest` (D50): `next spike in Ns on X` against the nearest
  *    window of the whole walk (`selectPressureWindows` with its unlisted
  *    windows, read as a lookup: the audited fact is which of them the line
@@ -41,13 +45,17 @@
  *    `… until m:ss` line with a second in reach before that one. Kinds `purge`
  *    / `cleanse` / `purgeUntilLate` / `cleanseUntilLate`.
  */
+import { damageImmuneControlUpAt } from "@gladlog/analysis/src/analysis/candidates/massDispel";
 import { isDotAura } from "@gladlog/analysis/src/context/matchTimelineSections";
 import {
   getEnglishSpellName,
   spellEffectData,
 } from "@gladlog/analysis/src/data/spellEffectData";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
-import { officialDurationS } from "@gladlog/analysis/src/utils/auraIntervals";
+import {
+  auraCloseRow,
+  officialDurationS,
+} from "@gladlog/analysis/src/utils/auraIntervals";
 import { CAST_INTERRUPTED_REASONS } from "@gladlog/analysis/src/utils/castBarOutcomes";
 import { empowerSpans } from "@gladlog/analysis/src/utils/castCommitSpans";
 import {
@@ -55,6 +63,7 @@ import {
   COPY_CAST_IDS,
   pressImpactRow,
 } from "@gladlog/analysis/src/utils/castPress";
+import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration";
 import { selectPressureWindows } from "@gladlog/analysis/src/utils/cooldowns";
 import { spellNameKey } from "@gladlog/analysis/src/utils/damagePress";
 import {
@@ -73,14 +82,24 @@ import {
   hasLineOfSight,
 } from "@gladlog/analysis/src/utils/losAnalysis";
 import {
+  aurasRefusingSpellAt,
+  claimLandingRow,
   EMPOWER_HOLD_ROW_MS,
+  isAuraLandingEvent,
+  isGuardianRowOf,
+  isTickStackRow,
+  landedAfterWallRow,
+  landedBeforeWallRow,
   landedThroughWall,
   pressLandingCaster,
+  refusedByAnotherAura,
   withoutDeferralTag,
 } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import { LOS_SWEEP_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { LogEvent } from "@gladlog/parser-compat";
 
+import { builderNewApplication } from "../lib/auraRuns";
 import {
   ABSORBED,
   APPLIED,
@@ -221,23 +240,53 @@ function checkRotDots(ctx: IRoundCtx): void {
     const unit = name;
     const atMs = ctx.start + secOf(m[1]!) * 1000;
     const open = new Map<string, number>();
+    // the length's anchor per open run: its APPLIED, moved by a REFRESH or
+    // a dose (`cleanAuraRuns`' builder reading) — not by a re-statement
+    const anchors = new Map<string, number>();
+    const endedAtTheSecond = new Set<string>();
     const debuffRows = ((unit.auraEvents ?? []) as any[]).filter(
       (a) => a.logLine?.parameters?.[11] !== "BUFF",
     );
+    const byId: Record<string, any> = {};
+    for (const u of ctx.units) byId[u.id] = u;
+    const newOf = new Map<string, ReturnType<typeof builderNewApplication>>();
+    const isNewOf = (id: string) => {
+      let f = newOf.get(id);
+      if (!f) newOf.set(id, (f = builderNewApplication(byId, id)));
+      return f;
+    };
     for (const a of debuffRows) {
       if (tsOf(a) > atMs) break;
       const key = `${a.spellId}|${a.srcUnitId}`;
       // the product's `floor(end)` counts a run through its last millisecond:
       // 3-6-36 r6, Shared Fate REMOVED at exactly 1:33.000, back at 1:33.335
-      if (ev(a) === REMOVED && tsOf(a) === atMs) continue;
+      // — and its end is logged, not a guess for `lapsed` below
+      if (ev(a) === REMOVED && tsOf(a) === atMs) {
+        endedAtTheSecond.add(key);
+        continue;
+      }
       if (ev(a) === REMOVED) {
         // a Mind-Controlled caster's DoT: APPLIED under the controlled unit,
         // its ticks and REMOVED under the controller
         const run = open.has(key)
           ? key
           : [...open.keys()].find((k) => k.startsWith(`${a.spellId}|`));
-        if (run !== undefined) open.delete(run);
-      } else if (ev(a) === APPLIED) open.set(key, tsOf(a));
+        if (run !== undefined) {
+          open.delete(run);
+          anchors.delete(run);
+        }
+      } else if (ev(a) === APPLIED) {
+        // T193: a re-statement keeps the run it re-states
+        if (open.has(key) && !isNewOf(a.spellId)(a, anchors.get(key)!))
+          continue;
+        open.set(key, tsOf(a));
+        anchors.set(key, tsOf(a));
+      } else if (
+        (ev(a) === REFRESH ||
+          ev(a) === (LogEvent.SPELL_AURA_APPLIED_DOSE as string)) &&
+        anchors.has(key)
+      )
+        anchors.set(key, tsOf(a));
     }
     const eaten = periodicMissedRows(ctx);
     const ticked = (id: string, src: string): boolean =>
@@ -267,15 +316,9 @@ function checkRotDots(ctx: IRoundCtx): void {
     // second means it was gone (7-1-45: Shadow Word: Pain APPLIED 9.6, next row
     // APPLIED 38.4, no tick from 29.1 to 41.2 on any DoT, 7 "open" at 0:34)
     const lapsed = (id: string, src: string): boolean => {
-      const from = open.get(`${id}|${src}`)!;
+      if (endedAtTheSecond.has(`${id}|${src}`)) return false;
       const caster = ctx.players.find((p: any) => p.id === src);
-      const rows = debuffRows.filter(
-        (a) => a.spellId === id && a.srcUnitId === src,
-      );
-      const anchor = Math.max(
-        from,
-        ...rows.filter((a) => tsOf(a) <= atMs).map((a) => tsOf(a)),
-      );
+      const anchor = anchors.get(`${id}|${src}`)!;
       // priced by the application it runs from, not by the printed second: a
       // combo-point length (Rip, Rupture) read at the second is the next
       // finisher's (GH #173 item 19: a 5-point Rip refreshed at 0:37, lost
@@ -295,11 +338,15 @@ function checkRotDots(ctx: IRoundCtx): void {
               ev(b) === APPLIED &&
               tsOf(b) <= tsOf(a),
           ));
+      // …and a re-statement after the second is not where the run ended
       const next = debuffRows.find(
         (a) =>
           tsOf(a) > atMs &&
           (endsRun(a) ||
-            (ev(a) === APPLIED && a.spellId === id && a.srcUnitId === src)),
+            (ev(a) === APPLIED &&
+              a.spellId === id &&
+              a.srcUnitId === src &&
+              isNewOf(id)(a, anchor))),
       );
       // its own REMOVED was logged: the run's end is known, not a guess
       if (next !== undefined && ev(next) === REMOVED) return false;
@@ -410,18 +457,25 @@ interface IWallRun {
   key: string;
   fromMs: number;
   toMs: number;
+  /** the log line of the APPLIED row that opened it */
+  fromLine?: number;
+  /** the log line of the REMOVED row that closed it */
+  toLine?: number;
 }
 
 /** A wall's runs on `target`, its own rows only: APPLIED → REMOVED per spell and
  * source; one the log lost the REMOVED of stops at DB2's length. */
 function wallRuns(ctx: IRoundCtx, target: any, spell: string): IWallRun[] {
   const open = new Map<string, number>();
+  // the log line of the APPLIED row that opened each run (T281)
+  const openLine = new Map<string, number>();
   const runs: IWallRun[] = [];
   const closeLostEnd = (key: string, fromMs: number) => {
     const d = spellEffectData[key.split("|")[0]!]?.durationSeconds ?? 0;
     runs.push({
       key,
       fromMs,
+      fromLine: openLine.get(key),
       toMs: d > 0 ? Math.min(fromMs + d * 1000, ctx.end) : ctx.end,
     });
   };
@@ -435,14 +489,35 @@ function wallRuns(ctx: IRoundCtx, target: any, spell: string): IWallRun[] {
           tsOf(a) >= r.toMs &&
           tsOf(a) - r.toMs <= REBROADCAST_MS,
       );
-      if (prev >= 0) open.set(key, runs.splice(prev, 1)[0]!.fromMs);
-      else if (!open.has(key)) open.set(key, tsOf(a));
+      if (prev >= 0) {
+        const joined = runs.splice(prev, 1)[0]!;
+        open.set(key, joined.fromMs);
+        if (joined.fromLine !== undefined) openLine.set(key, joined.fromLine);
+        else openLine.delete(key);
+      } else if (!open.has(key)) {
+        open.set(key, tsOf(a));
+        if (a.logLine?.lineIndex !== undefined)
+          openLine.set(key, a.logLine.lineIndex);
+        else openLine.delete(key);
+      }
     } else if (ev(a) === REMOVED) {
       const k = open.has(key)
         ? key
         : [...open.keys()].find((o) => o.startsWith(`${a.spellId}|`));
       if (k === undefined) continue;
-      runs.push({ key: k, fromMs: open.get(k)!, toMs: tsOf(a) });
+      runs.push({
+        key: k,
+        fromMs: open.get(k)!,
+        toMs: tsOf(a),
+        fromLine: openLine.get(k),
+        // the product's closing row: a death teardown closes past the
+        // lethal hit (`auraCloseRow`; codex 85-tk-L6-T281-10 #3, 1f72854f
+        // r3: Touch of Death logged below Ironbark's REMOVED)
+        toLine: auraCloseRow(
+          { timestamp: tsOf(a), lineIndex: a.logLine?.lineIndex },
+          target,
+        )?.lineIndex,
+      });
       open.delete(k);
     }
   }
@@ -496,7 +571,9 @@ function checkIntoDefense(ctx: IRoundCtx): void {
               pressImpactRow(c, successesOf(caster)) === undefined,
           )
           .sort((a: any, b: any) => tsOf(a) - tsOf(b));
-        const presses = rowsOfSpell
+        // each press with its own row in the log, when it is that row (an
+        // empowered spell goes off at its release)
+        const pressRows: { t: number; line?: number }[] = rowsOfSpell
           .filter(
             (c: any, i: number) =>
               !rowsOfSpell.some(
@@ -519,15 +596,16 @@ function checkIntoDefense(ctx: IRoundCtx): void {
                 spellNameKey(h.spellId, h.spellName) === key &&
                 Math.abs(h.startMs - t) <= EMPOWER_HOLD_ROW_MS,
             );
-            if (hold) return hold.interrupted ? [] : [hold.endMs];
+            if (hold) return hold.interrupted ? [] : [{ t: hold.endMs }];
             return ((caster.empowerStarts ?? []) as any[]).some(
               (st) =>
                 spellNameKey(st.spellId, st.spellName) === key &&
                 Math.abs(tsOf(st) - t) <= EMPOWER_HOLD_ROW_MS,
             )
               ? []
-              : [t];
+              : [{ t, line: c.logLine?.lineIndex as number | undefined }];
           });
+        const presses = pressRows.map((p) => p.t);
         // one row per hit: a hit eaten whole writes SPELL_MISSED and
         // SPELL_ABSORBED; a DoT or a channel lands as its aura going on, and
         // its later ticks, eaten or not, are nobody's press
@@ -543,45 +621,126 @@ function checkIntoDefense(ctx: IRoundCtx): void {
         const reflected = missed
           .filter((d) => d.missType === "REFLECT")
           .map((d) => tsOf(d) as number);
+        // the caster's periodic ticks of the spell on the target: a stack
+        // a tick added is no landing (the product's `isTickStackRow`)
+        const tickMs = ((caster.damageOut ?? []) as any[])
+          .filter(
+            (d) =>
+              d.destUnitId === target.id &&
+              ev(d) === "SPELL_PERIODIC_DAMAGE" &&
+              same(d.spellId, d.spellName),
+          )
+          .map((d) => tsOf(d) as number);
         // `hit`: the product's `IPressLanding.hit` — a damage row, or a miss
         // the target's absorb ate (fact11 D21)
-        const rows: { t: number; hit: boolean }[] = [
+        const rows: {
+          t: number;
+          hit: boolean;
+          lineIndex?: number;
+          immune?: true;
+          spellId?: string;
+        }[] = [
           ...((caster.damageOut ?? []) as any[])
             .filter(
               (d) =>
                 d.destUnitId === target.id &&
                 ev(d) !== ABSORBED &&
                 !(ev(d) as string).startsWith("SPELL_PERIODIC") &&
+                !isGuardianRowOf(caster.id, d.srcUnitId) &&
                 same(d.spellId, d.spellName),
             )
-            .map((d) => ({ t: tsOf(d) as number, hit: true })),
+            .map((d) => ({
+              t: tsOf(d) as number,
+              hit: true,
+              lineIndex: d.logLine?.lineIndex as number | undefined,
+            })),
           ...missed.map((d) => ({
             t: tsOf(d) as number,
             hit: d.missType === "ABSORB",
+            lineIndex: d.logLine?.lineIndex as number | undefined,
+            spellId: d.spellId ? String(d.spellId) : undefined,
+            ...(d.missType === "IMMUNE" ? { immune: true as const } : {}),
           })),
           ...((target.auraEvents ?? []) as any[])
             .filter(
               (a) =>
                 a.srcUnitId === caster.id &&
-                (ev(a) === APPLIED || ev(a) === REFRESH) &&
-                same(a.spellId, a.spellName),
+                isAuraLandingEvent(ev(a)) &&
+                same(a.spellId, a.spellName) &&
+                !isTickStackRow(ev(a), tsOf(a) as number, tickMs),
             )
-            .map((a) => ({ t: tsOf(a) as number, hit: false })),
+            .map((a) => ({
+              t: tsOf(a) as number,
+              hit: false,
+              lineIndex: a.logLine?.lineIndex as number | undefined,
+            })),
         ].sort((a, b) => a.t - b.t);
         const wallAuraId = iv.key.split("|")[0]!;
         let next = 0;
         let inside = 0;
-        for (const t of presses) {
+        for (const { t, line: pressLine } of pressRows) {
           while (next < rows.length && rows[next]!.t < t - 50) next++;
-          const row = rows[next];
-          const matched = row !== undefined && row.t <= t + 1500;
-          const at = matched ? row.t : t;
-          if (matched) next++;
+          const first = rows[next];
+          const matched = first !== undefined && first.t <= t + 1500;
+          // which row is the landing, and the cursor: the product's own
+          // (`claimLandingRow`, T281)
+          const claim = matched
+            ? claimLandingRow(rows, next, (r) => r.t, t, presses)
+            : undefined;
+          const row = claim ? rows[claim.landing] : first;
+          if (claim) next = claim.cursor;
+          const at = matched ? row!.t : t;
+          // the landing, in log order: its row, or with none the press's
+          // own row (the product's fallback, T281)
+          const landing = matched
+            ? { atMs: row!.t, lineIndex: row!.lineIndex }
+            : { atMs: t, lineIndex: pressLine, atPress: true as const };
           // reflected: it went back at the caster and landed on nobody here
           if (reflected.some((r) => r >= t && r <= t + 1500)) continue;
           // a hit through a wall that stops every hit went through it, it
           // was not pressed into it (fact11 D21, `landedThroughWall`)
-          if (matched && landedThroughWall(wallAuraId, row)) continue;
+          if (matched && landedThroughWall(wallAuraId, row!)) continue;
+          // T281, the product's two readings: a row logged before the
+          // wall's APPLIED row in one millisecond, and a press another aura
+          // refused under the wall
+          if (
+            landedBeforeWallRow(landing, fromMs, iv.fromLine) ||
+            landedAfterWallRow(
+              landing,
+              iv.toLine === undefined
+                ? undefined
+                : { ms: toMs, lineIndex: iv.toLine },
+            )
+          )
+            continue;
+          if (
+            matched &&
+            claim!.refusedOutright &&
+            refusedByAnotherAura(
+              wallAuraId,
+              row!.spellId ?? String(rowsOfSpell[0]?.spellId ?? ""),
+              { immune: true },
+              aurasRefusingSpellAt(
+                target,
+                ctx.units,
+                row!.spellId ?? String(rowsOfSpell[0]?.spellId ?? ""),
+                row!.t,
+                row!.lineIndex,
+              ),
+              damageImmuneControlUpAt(
+                target,
+                row!.t,
+                (id, src) =>
+                  ccFullDurationForCaster(
+                    id,
+                    ctx.players.find((p: any) => p.id === src),
+                  ),
+                row!.lineIndex,
+              ) !== undefined,
+              target,
+            )
+          )
+            continue;
           if (at >= fromMs && at <= toMs) inside++;
         }
         return { spell, printed, inside, iv };

@@ -40,6 +40,7 @@ import * as findingsCount from "@gladlog/analysis/src/analysis/findingsCount";
 import * as hindsightLint from "@gladlog/analysis/src/analysis/hindsightLint";
 import * as kickPressure from "@gladlog/analysis/src/analysis/kickPressure";
 import * as momentSnapshot from "@gladlog/analysis/src/analysis/momentSnapshot";
+import * as phraseParts from "@gladlog/analysis/src/analysis/phraseParts";
 import * as stackedDefensives from "@gladlog/analysis/src/analysis/stackedDefensives";
 import * as buildExemplarLedPrompt from "@gladlog/analysis/src/compare/buildExemplarLedPrompt";
 import * as cellLookup from "@gladlog/analysis/src/compare/cellLookup";
@@ -55,6 +56,7 @@ import * as observedConsequences from "@gladlog/analysis/src/context/observedCon
 import * as peakSpikePlacement from "@gladlog/analysis/src/context/peakSpikePlacement";
 import * as peelOptions from "@gladlog/analysis/src/context/peelOptions";
 import * as resLedgerPrune from "@gladlog/analysis/src/context/resLedgerPrune";
+import * as resourceSnapshot from "@gladlog/analysis/src/context/resourceSnapshot";
 import * as resRowMod from "@gladlog/analysis/src/context/resRow";
 import * as spellOutcomeLines from "@gladlog/analysis/src/context/spellOutcomeLines";
 import * as stackedDefensivesContext from "@gladlog/analysis/src/context/stackedDefensives";
@@ -66,6 +68,7 @@ import * as friendlyUtilityPress from "@gladlog/analysis/src/context/timelineSec
 import * as healerCastGapFiller from "@gladlog/analysis/src/context/timelineSections/healerCastGapFiller";
 import * as minorDispelsSection from "@gladlog/analysis/src/context/timelineSections/minorDispels";
 import * as timelineSetup from "@gladlog/analysis/src/context/timelineSections/setup";
+import * as stasisSection from "@gladlog/analysis/src/context/timelineSections/stasis";
 import * as unitLabel from "@gladlog/analysis/src/context/unitLabel";
 import * as abilityProfileMod from "@gladlog/analysis/src/data/abilityProfile";
 import * as arenaGeometry from "@gladlog/analysis/src/data/arenaGeometry";
@@ -96,6 +99,7 @@ import * as mitigationComponents from "@gladlog/analysis/src/data/mitigationComp
 import * as mitigationData from "@gladlog/analysis/src/data/mitigationData";
 import * as offGcdGenerated from "@gladlog/analysis/src/data/offGcdGenerated";
 import * as overrideVariantsGenerated from "@gladlog/analysis/src/data/overrideVariantsGenerated";
+import * as ownCooldownSilences from "@gladlog/analysis/src/data/ownCooldownSilences";
 import * as ownShieldLinks from "@gladlog/analysis/src/data/ownShieldLinks";
 import * as periodicAuraGenerated from "@gladlog/analysis/src/data/periodicAuraGenerated";
 import * as purgeRemovalsGenerated from "@gladlog/analysis/src/data/purgeRemovalsGenerated";
@@ -104,9 +108,11 @@ import * as racialAbilities from "@gladlog/analysis/src/data/racialAbilities";
 import * as rootAuraGenerated from "@gladlog/analysis/src/data/rootAuraGenerated";
 import * as scopedPurges from "@gladlog/analysis/src/data/scopedPurges";
 import * as secondStagePresses from "@gladlog/analysis/src/data/secondStagePresses";
+import * as selfDispelTypesGenerated from "@gladlog/analysis/src/data/selfDispelTypesGenerated";
 import * as selfRemovals from "@gladlog/analysis/src/data/selfRemovals";
 import * as sharedChargeGenerated from "@gladlog/analysis/src/data/sharedChargeGenerated";
 import * as spellCategories from "@gladlog/analysis/src/data/spellCategories";
+import * as spellDispelType from "@gladlog/analysis/src/data/spellDispelType";
 import * as spellEffectData from "@gladlog/analysis/src/data/spellEffectData";
 import * as spellIdLists from "@gladlog/analysis/src/data/spellIdLists";
 import * as spellManaCost from "@gladlog/analysis/src/data/spellManaCost";
@@ -132,6 +138,7 @@ import * as auraIntervals from "@gladlog/analysis/src/utils/auraIntervals";
 import * as auraMasteryBranch from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import * as auraOnlyActivationsMod from "@gladlog/analysis/src/utils/auraOnlyActivations";
 import * as auraRebroadcast from "@gladlog/analysis/src/utils/auraRebroadcast";
+import * as auraSurelyUp from "@gladlog/analysis/src/utils/auraSurelyUp";
 import * as bracketKey from "@gladlog/analysis/src/utils/bracketKey";
 import * as brokenRowBreaker from "@gladlog/analysis/src/utils/brokenRowBreaker";
 import * as buffDuration from "@gladlog/analysis/src/utils/buffDuration";
@@ -156,6 +163,7 @@ import * as charmedPlayer from "@gladlog/analysis/src/utils/charmedPlayer";
 import * as combatStates from "@gladlog/analysis/src/utils/combatStates";
 import * as cooldowns from "@gladlog/analysis/src/utils/cooldowns";
 import * as counterfactual from "@gladlog/analysis/src/utils/counterfactual";
+import * as creatureType from "@gladlog/analysis/src/utils/creatureType";
 import * as damagePress from "@gladlog/analysis/src/utils/damagePress";
 import * as dampening from "@gladlog/analysis/src/utils/dampening";
 import * as deathOutcomeAnalysis from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
@@ -168,10 +176,12 @@ import * as effectHolder from "@gladlog/analysis/src/utils/effectHolder";
 import * as enemyCDs from "@gladlog/analysis/src/utils/enemyCDs";
 import * as enemyDefensives from "@gladlog/analysis/src/utils/enemyDefensives";
 import * as enemyInterrupts from "@gladlog/analysis/src/utils/enemyInterrupts";
+import * as exposureEnemyRef from "@gladlog/analysis/src/utils/exposureEnemyRef";
 import * as externalDamage from "@gladlog/analysis/src/utils/externalDamage";
 import * as forcedDisplacement from "@gladlog/analysis/src/utils/forcedDisplacement";
 import * as gapClosers from "@gladlog/analysis/src/utils/gapClosers";
 import * as groundingRedirects from "@gladlog/analysis/src/utils/groundingRedirects";
+import * as hardCastOutcome from "@gladlog/analysis/src/utils/hardCastOutcome";
 import * as healerExposureAnalysis from "@gladlog/analysis/src/utils/healerExposureAnalysis";
 import * as healerOffenseAnalysis from "@gladlog/analysis/src/utils/healerOffenseAnalysis";
 import * as hiddenPress from "@gladlog/analysis/src/utils/hiddenPress";
@@ -185,6 +195,7 @@ import * as killWindowFactsMod from "@gladlog/analysis/src/utils/killWindowFacts
 import * as killWindowTargetSelection from "@gladlog/analysis/src/utils/killWindowTargetSelection";
 import * as kwAuraReadPresses from "@gladlog/analysis/src/utils/kwAuraReadPresses";
 import * as localizedText from "@gladlog/analysis/src/utils/localizedText";
+import * as lockLateOverride from "@gladlog/analysis/src/utils/lockLateOverride";
 import * as logEra from "@gladlog/analysis/src/utils/logEra";
 import * as losAnalysis from "@gladlog/analysis/src/utils/losAnalysis";
 import * as offensiveAuraOccurrences from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
@@ -261,8 +272,10 @@ import * as flowSeries from "../../desktop/src/renderer/src/report/derive/flowSe
 import * as kickText from "../../desktop/src/renderer/src/report/derive/kickText";
 import * as meterRows from "../../desktop/src/renderer/src/report/derive/meterRows";
 import * as reportMistakes from "../../desktop/src/renderer/src/report/derive/mistakes";
+import * as phraseText from "../../desktop/src/renderer/src/report/derive/phraseText";
 import * as teamSide from "../../desktop/src/renderer/src/report/derive/teamSide";
 import * as reportTimeRange from "../../desktop/src/renderer/src/report/derive/timeRange";
+import * as zhLatinRuns from "../../desktop/src/shared/i18n/zhLatinRuns";
 // desktop's package.json also restricts deep imports via `exports`, so this
 // goes by relative path too, same as corpus-tools above.
 import * as obsAsset from "../../desktop/src/shared/obsAsset";
@@ -281,6 +294,7 @@ import * as swingTwins from "../../parser/src/l3/swingTwins";
 // (GH #76): the script is import-safe (its main() runs only when invoked as
 // argv[1]) and pulls nothing beyond storeAccess + analysis.
 import * as candidateDiagnostics from "../scripts/candidateDiagnostics";
+import * as fact2Scan from "../scripts/fact2Scan";
 import * as abCompareStats from "../src/ab/abCompareStats";
 import * as appCandidates from "../src/corpus/appCandidates";
 import * as baselineFindings from "../src/explore/baselineFindings";
@@ -315,7 +329,7 @@ const DS = "packages/desktop/src";
  * change in `docs/predicate-index.md` and `docs/predicate-index.zh-CN.md`, and
  * vice versa — the three-way consistency cases below watch for that.
  */
-const INDEX: PredicateRow[] = [
+const INDEX_A: PredicateRow[] = [
   // Time and the render grid
   { file: `${A}/utils/renderGrid.ts`, symbol: "fmtTime", mod: renderGrid },
   { file: `${A}/context/resRow.ts`, symbol: "parseResRow", mod: resRowMod },
@@ -575,6 +589,11 @@ const INDEX: PredicateRow[] = [
   },
   {
     file: `${A}/utils/castMissRows.ts`,
+    symbol: "refusedComponentLandedBefore",
+    mod: castMissRows,
+  },
+  {
+    file: `${A}/utils/castMissRows.ts`,
     symbol: "pressAuraLandedOn",
     mod: castMissRows,
   },
@@ -608,6 +627,27 @@ const INDEX: PredicateRow[] = [
     file: `${A}/utils/castStopEvidence.ts`,
     symbol: "feignDeathInstantsMs",
     mod: castStopEvidence,
+  },
+  // pipeline T324: a Feign Death with no Survival Tactics shield, for the
+  // [ENEMY DEF] line and scan5/t65 feignNoTactics
+  {
+    file: `${A}/utils/castStopEvidence.ts`,
+    symbol: "feignsWithoutTacticsMs",
+    mod: castStopEvidence,
+  },
+  // pipeline T194: the target-drop presses, for the cast-bar reader and the
+  // kick audit
+  {
+    file: `${A}/utils/castStopEvidence.ts`,
+    symbol: "targetDropInstantsMs",
+    mod: castStopEvidence,
+  },
+  // pipeline T279: the kicks a unit sent out, for the kick audit and the
+  // stats table's "interrupts cast"
+  {
+    file: `${A}/utils/kickAudit.ts`,
+    symbol: "kickPressRows",
+    mod: kickAudit,
   },
   // fact11 D5 / D6: the aura-less silence and the [SILENCE] set
   {
@@ -866,6 +906,11 @@ const INDEX: PredicateRow[] = [
   },
   {
     file: `${A}/utils/cooldowns.ts`,
+    symbol: "ownShortestRecast",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
     symbol: "isPressOfCooldown",
     mod: cooldowns,
   },
@@ -1078,9 +1123,20 @@ const INDEX: PredicateRow[] = [
     symbol: "hasOffensiveSpellActive",
     mod: cooldowns,
   },
+  // pipeline T301: a reflected offensive debuff on its own caster
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "reflectedOffensiveAuraRuns",
+    mod: cooldowns,
+  },
   {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "getPressureThreshold",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "panicPressVerdicts",
     mod: cooldowns,
   },
   {
@@ -1250,6 +1306,21 @@ const INDEX: PredicateRow[] = [
     mod: ccTrinketAnalysis,
   },
   {
+    file: `${A}/data/selfDispelTypesGenerated.ts`,
+    symbol: "SELF_DISPEL_TYPES",
+    mod: selfDispelTypesGenerated,
+  },
+  {
+    file: `${A}/data/spellDispelType.ts`,
+    symbol: "officialDispelType",
+    mod: spellDispelType,
+  },
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "breakPressEndedSilence",
+    mod: ccTrinketAnalysis,
+  },
+  {
     file: `${A}/data/racialAbilities.ts`,
     symbol: "OFFENSIVE_RACIAL_SPELL_IDS",
     mod: racialAbilities,
@@ -1274,6 +1345,48 @@ const INDEX: PredicateRow[] = [
     file: `${A}/utils/killAttempts.ts`,
     symbol: "softerTargetAt",
     mod: killAttempts,
+  },
+  // pipeline T380: a KILL ATTEMPTS immunity's window and school coverage (A30), read by scan5/t380
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptSaveUpAtFrom",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptImmunityInWindow",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptDamageBySchool",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptDamageBySchoolOf",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptSchoolSaveCovers",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptImmunityCovers",
+    mod: killAttempts,
+  },
+  // pipeline T380: a spell row aimed by a cast, by the cast's identity (GH #195), read by scan5 fact11 aimedHitAfterMs
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "castAimsSpellRow",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "stealthImmunityHitMs",
+    mod: enemyDefensives,
   },
   // pipeline T104: a burst-anchor press naming an enemy that is its caster's self-buff, read by scan5/t104
   {
@@ -1477,7 +1590,48 @@ const INDEX: PredicateRow[] = [
   },
   {
     file: `${A}/utils/burstLedger.ts`,
+    symbol: "ledgerCastSpan",
+    mod: burstLedger,
+  },
+  {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "allyOverlapSpan",
+    mod: burstLedger,
+  },
+  {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "NO_ALLY_CD_ON_HOLDER",
+    mod: burstLedger,
+  },
+  {
+    file: `${A}/utils/enemyCDs.ts`,
+    symbol: "casterCopyEndSeconds",
+    mod: enemyCDs,
+  },
+  {
+    file: `${A}/utils/burstLedger.ts`,
     symbol: "burstSaysNoDamage",
+    mod: burstLedger,
+  },
+  // T166 (ruling R102): a school-limited wall the burst's damage never met
+  {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "wallTouchesNoneOf",
+    mod: burstLedger,
+  },
+  {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "wallRefusedAttackOf",
+    mod: burstLedger,
+  },
+  {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "wallForSchoolTest",
+    mod: burstLedger,
+  },
+  {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "wallIsOutsideBurst",
     mod: burstLedger,
   },
   {
@@ -1514,6 +1668,11 @@ const INDEX: PredicateRow[] = [
     file: `${A}/utils/enemyCDs.ts`,
     symbol: "pressEffectRefusedAtCast",
     mod: enemyCDs,
+  },
+  {
+    file: `${A}/context/resourceSnapshot.ts`,
+    symbol: "resEnemyEffectWindow",
+    mod: resourceSnapshot,
   },
   {
     file: `${A}/utils/enemyCDs.ts`,
@@ -1555,6 +1714,38 @@ const INDEX: PredicateRow[] = [
     symbol: "observedEffectEndSeconds",
     mod: enemyCDs,
   },
+  // pipeline T308: an aura with no REMOVED shown still up past its official end, read by scan5/t308
+  {
+    file: `${A}/utils/auraSurelyUp.ts`,
+    symbol: "auraSurelyUpPastMs",
+    mod: auraSurelyUp,
+  },
+  {
+    file: `${A}/utils/auraSurelyUp.ts`,
+    symbol: "auraSurelyUpEndMs",
+    mod: auraSurelyUp,
+  },
+  // pipeline T341: the run the evidence reader reads is the interval builder's
+  {
+    file: `${A}/utils/auraSurelyUp.ts`,
+    symbol: "auraRunCapOf",
+    mod: auraSurelyUp,
+  },
+  {
+    file: `${A}/utils/auraSurelyUp.ts`,
+    symbol: "auraRunCapAt",
+    mod: auraSurelyUp,
+  },
+  {
+    file: `${A}/utils/enemyCDs.ts`,
+    symbol: "observedEffectCopy",
+    mod: enemyCDs,
+  },
+  {
+    file: `${A}/utils/auraSurelyUp.ts`,
+    symbol: "AURA_SURELY_UP_PAST_MS",
+    mod: auraSurelyUp,
+  },
   {
     file: `${A}/utils/kickAudit.ts`,
     symbol: "analyzeKickAudit",
@@ -1584,6 +1775,21 @@ const INDEX: PredicateRow[] = [
     file: "packages/desktop/src/renderer/src/report/derive/deathReasons.ts",
     symbol: "deathReasons",
     mod: deathReasons,
+  },
+  {
+    file: `${A}/analysis/phraseParts.ts`,
+    symbol: "renderPhraseEn",
+    mod: phraseParts,
+  },
+  {
+    file: "packages/desktop/src/renderer/src/report/derive/phraseText.ts",
+    symbol: "phraseText",
+    mod: phraseText,
+  },
+  {
+    file: "packages/desktop/src/shared/i18n/zhLatinRuns.ts",
+    symbol: "zhLatinRuns",
+    mod: zhLatinRuns,
   },
   {
     file: `${A}/utils/enemyDefensives.ts`,
@@ -1686,6 +1892,21 @@ const INDEX: PredicateRow[] = [
     file: `${A}/utils/combatStates.ts`,
     symbol: "isStasisReplayCast",
     mod: combatStates,
+  },
+  {
+    file: `${A}/context/timelineSections/stasis.ts`,
+    symbol: "stasisReleaseControlName",
+    mod: stasisSection,
+  },
+  {
+    file: `${A}/utils/lockLateOverride.ts`,
+    symbol: "isLockLateOverrideCast",
+    mod: lockLateOverride,
+  },
+  {
+    file: `${A}/utils/lockLateOverride.ts`,
+    symbol: "lateOverrideSpansInLock",
+    mod: lockLateOverride,
   },
   {
     file: `${A}/utils/cooldowns.ts`,
@@ -2051,9 +2272,9 @@ const INDEX: PredicateRow[] = [
     mod: auraOnlyActivationsMod,
   },
   {
-    file: `${A}/utils/offensiveAuraOccurrences.ts`,
+    file: `${A}/analysis/phraseParts.ts`,
     symbol: "NO_PRESS_SUFFIX",
-    mod: offensiveAuraOccurrences,
+    mod: phraseParts,
   },
   {
     file: `${A}/data/classSetBonuses.ts`,
@@ -2091,6 +2312,26 @@ const INDEX: PredicateRow[] = [
     mod: spellOutcomeLines,
   },
   {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "reflectOwnIdRowGap",
+    mod: spellOutcomeLines,
+  },
+  {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "spellReflectionNamedSpells",
+    mod: spellOutcomeLines,
+  },
+  {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "reflectChainNamed",
+    mod: spellOutcomeLines,
+  },
+  {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "reflectPressKeys",
+    mod: spellOutcomeLines,
+  },
+  {
     file: `${A}/data/channeledGenerated.ts`,
     symbol: "HASTE_DURATION_SPELL_IDS",
     mod: channeledGenerated,
@@ -2103,6 +2344,56 @@ const INDEX: PredicateRow[] = [
   {
     file: `${A}/utils/healerExposureAnalysis.ts`,
     symbol: "healerDeadAtExposureWindow",
+    mod: healerExposureAnalysis,
+  },
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "healerTargetabilityAt",
+    mod: healerExposureAnalysis,
+  },
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "controlLandsOnHealer",
+    mod: healerExposureAnalysis,
+  },
+  {
+    file: `${A}/utils/creatureType.ts`,
+    symbol: "controlLandsOnCreatureType",
+    mod: creatureType,
+  },
+  {
+    file: `${A}/utils/creatureType.ts`,
+    symbol: "playerCreatureTypeAt",
+    mod: creatureType,
+  },
+  {
+    file: `${A}/utils/exposureEnemyRef.ts`,
+    symbol: "formatExposureEnemyRef",
+    mod: exposureEnemyRef,
+  },
+  {
+    file: `${A}/utils/exposureEnemyRef.ts`,
+    symbol: "exposureRefCandidates",
+    mod: exposureEnemyRef,
+  },
+  {
+    file: `${A}/utils/exposureEnemyRef.ts`,
+    symbol: "exposureThreatListers",
+    mod: exposureEnemyRef,
+  },
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "enemyThreatSources",
+    mod: healerExposureAnalysis,
+  },
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "enemySpecTemplateControl",
+    mod: healerExposureAnalysis,
+  },
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "healerInCombatFromMs",
     mod: healerExposureAnalysis,
   },
   {
@@ -2186,6 +2477,46 @@ const INDEX: PredicateRow[] = [
   {
     file: `${A}/utils/offensiveWasteAnalysis.ts`,
     symbol: "landedThroughWall",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "landedBeforeWallRow",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "refusedByAnotherAura",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "aurasRefusingSpellAt",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "claimLandingRow",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "isAuraLandingEvent",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "isTickStackRow",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "landedAfterWallRow",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "isGuardianRowOf",
     mod: offensiveWasteAnalysis,
   },
   {
@@ -2544,6 +2875,11 @@ const INDEX: PredicateRow[] = [
     mod: spellCategories,
   },
   {
+    file: `${A}/data/ownCooldownSilences.ts`,
+    symbol: "OWN_COOLDOWN_SILENCE_IDS",
+    mod: ownCooldownSilences,
+  },
+  {
     file: `${A}/utils/cannotCastIntervals.ts`,
     symbol: "buildCannotCastIntervals",
     mod: cannotCastIntervals,
@@ -2696,6 +3032,11 @@ const INDEX: PredicateRow[] = [
   {
     file: `${A}/utils/hiddenPress.ts`,
     symbol: "SUMMON_BORNE_AURA_IDS",
+    mod: hiddenPress,
+  },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
+    symbol: "isCastBorneAuraAt",
     mod: hiddenPress,
   },
   {
@@ -3009,6 +3350,11 @@ const INDEX: PredicateRow[] = [
     mod: enemyDefensives,
   },
   {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "ledgerDefensiveEndMs",
+    mod: burstLedger,
+  },
+  {
     file: `${A}/utils/auraMasteryBranch.ts`,
     symbol: "auraMasteryPressIsImmunityBranch",
     mod: auraMasteryBranch,
@@ -3133,6 +3479,10 @@ const INDEX: PredicateRow[] = [
     symbol: "checkKillAttemptUpSinceEndLogged",
     mod: promptQualityCheck,
   },
+];
+
+// Split in two so tsc can type each literal (one 1,200-row literal hits TS2590).
+const INDEX_B: PredicateRow[] = [
   // WP-C (FT-T15): a legend interpolates its predicate's constants
   {
     file: `${A}/utils/cooldowns.ts`,
@@ -3488,6 +3838,36 @@ const INDEX: PredicateRow[] = [
     symbol: "checkKillAttemptOwnControlClause",
     mod: promptQualityCheck,
   },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "stealthSelfEndedClause",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "STEALTH_SELF_ENDED_WORDS",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "stealthOwnActionEndS",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "stealthEndedByHitInRound",
+    mod: killAttempts,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkKillAttemptStealthSelfEndedLegend",
+    mod: promptQualityCheck,
+  },
   // F17: no kill window / bracket across Spirit of Redemption form
   {
     file: `${A}/utils/combatStates.ts`,
@@ -3529,6 +3909,37 @@ const INDEX: PredicateRow[] = [
     file: `${A}/utils/killAttempts.ts`,
     symbol: "attemptSpanOutsideForm",
     mod: killAttempts,
+  },
+  // pipeline T326: the kill pick, its sums and its span end, read by fact2Scan killTargetInside and scan5 killFocusOverSpan
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killPickOf",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killClearingByMostSent",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killTeamDamageOver",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killCreditEndMs",
+    mod: killAttempts,
+  },
+  {
+    file: "packages/eval/scripts/fact2Scan.ts",
+    symbol: "insideBracketKillTop",
+    mod: fact2Scan,
+  },
+  {
+    file: "packages/eval/scripts/fact2Scan.ts",
+    symbol: "killTargetReading",
+    mod: fact2Scan,
   },
   {
     file: `${E}/quality/promptQualityCheck.ts`,
@@ -3619,6 +4030,16 @@ const INDEX: PredicateRow[] = [
   {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "cdChargesAvailableAt",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "cooldownViewBefore",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "unitCooldownAvailableAt",
     mod: cooldowns,
   },
   {
@@ -4022,6 +4443,12 @@ const INDEX: PredicateRow[] = [
     symbol: "checkNoWindowAcrossOwnSave",
     mod: promptQualityCheck,
   },
+  // R50 (GitHub #223): an Anti-Magic Shell press's hold ends at its REMOVED
+  {
+    file: `${A}/utils/offensiveWindows.ts`,
+    symbol: "kwShieldPressCloseS",
+    mod: offensiveWindows,
+  },
   // fact1215 R4 / C4: who broke an aura; the caster-side link aura
   {
     file: `${A}/utils/brokenRowBreaker.ts`,
@@ -4245,6 +4672,24 @@ const INDEX: PredicateRow[] = [
   {
     file: `${A}/analysis/burstWindowDecisionPoints.ts`,
     symbol: "controlLandedResponses",
+    mod: burstWindowDecisionPoints,
+  },
+  // T256 (ruling R109): the instant a landed control's membership is
+  // decided at, and the response span
+  {
+    file: `${A}/analysis/burstWindowDecisionPoints.ts`,
+    symbol: "landedControlMemberAtMs",
+    mod: burstWindowDecisionPoints,
+  },
+  {
+    file: `${A}/analysis/burstWindowDecisionPoints.ts`,
+    symbol: "burstResponseSpanMs",
+    mod: burstWindowDecisionPoints,
+  },
+  // T258 (ruling R112): Anti-Magic Shell as a burst answer
+  {
+    file: `${A}/analysis/burstWindowDecisionPoints.ts`,
+    symbol: "ANTI_MAGIC_SHELL_ANSWER_IDS",
     mod: burstWindowDecisionPoints,
   },
   // T183 (ruling R73): the span a burst window's pressured trough is read
@@ -4601,6 +5046,16 @@ const INDEX: PredicateRow[] = [
     mod: spellRange,
   },
   {
+    file: `${A}/utils/spellRange.ts`,
+    symbol: "placingPressesOf",
+    mod: spellRange,
+  },
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "placingPressReadyAt",
+    mod: healerExposureAnalysis,
+  },
+  {
     file: `${A}/data/kickPriorityHealSpells.ts`,
     symbol: "hardcastHealSpell",
     mod: kickPriorityHealSpells,
@@ -4636,7 +5091,12 @@ const INDEX: PredicateRow[] = [
     file: `${A}/data/talentScriptedCooldowns.ts`,
     symbol: "landedHitRows",
     mod: talentScriptedCooldowns,
+  },  {
+    file: `${A}/utils/hardCastOutcome.ts`,
+    symbol: "hardCastLandedImpacts",
+    mod: hardCastOutcome,
   },
+
   {
     file: `${A}/data/talentScriptedCooldowns.ts`,
     symbol: "ownAuraStacksLostTimesMs",
@@ -4731,6 +5191,11 @@ const INDEX: PredicateRow[] = [
   {
     file: `${A}/utils/castStopEvidence.ts`,
     symbol: "gripsOn",
+    mod: castStopEvidence,
+  },
+  {
+    file: `${A}/utils/castStopEvidence.ts`,
+    symbol: "anyForcedStopMs",
     mod: castStopEvidence,
   },
   {
@@ -4889,6 +5354,11 @@ const INDEX: PredicateRow[] = [
     mod: offensiveAuraOccurrences,
   },
   {
+    file: `${A}/utils/offensiveAuraOccurrences.ts`,
+    symbol: "ownedEffectLivesOf",
+    mod: offensiveAuraOccurrences,
+  },
+  {
     file: `${A}/context/timelineSections/friendlyCheatDeath.ts`,
     symbol: "emitFriendlyFormEntries",
     mod: friendlyCheatDeath,
@@ -4941,6 +5411,13 @@ const INDEX: PredicateRow[] = [
   {
     file: `${A}/context/burstAnswered.ts`,
     symbol: "formatBurstAnsweredLines",
+    mod: burstAnswered,
+  },
+  // T257 (ruling R110): the fallback credit of a window only a teammate's
+  // team-heal wall answers
+  {
+    file: `${A}/context/burstAnswered.ts`,
+    symbol: "teamHealWallCredit",
     mod: burstAnswered,
   },
   {
@@ -5028,6 +5505,11 @@ const INDEX: PredicateRow[] = [
     mod: stackedDefensives,
   },
   {
+    file: `${A}/analysis/stackedDefensives.ts`,
+    symbol: "rowOnlyHeldBetween",
+    mod: stackedDefensives,
+  },
+  {
     file: `${A}/context/stackedDefensives.ts`,
     symbol: "formatStackedDefensiveLines",
     mod: stackedDefensivesContext,
@@ -5076,6 +5558,26 @@ const INDEX: PredicateRow[] = [
   },
   {
     file: `${A}/utils/auraRebroadcast.ts`,
+    symbol: "auraRebroadcastGapMs",
+    mod: auraRebroadcast,
+  },
+  {
+    file: `${A}/utils/auraRebroadcast.ts`,
+    symbol: "withReapplicationRefreshes",
+    mod: auraRebroadcast,
+  },
+  {
+    file: `${A}/utils/auraRebroadcast.ts`,
+    symbol: "castBacksReapplication",
+    mod: auraRebroadcast,
+  },
+  {
+    file: `${A}/utils/auraRebroadcast.ts`,
+    symbol: "restatedRemovalReading",
+    mod: auraRebroadcast,
+  },
+  {
+    file: `${A}/utils/auraRebroadcast.ts`,
     symbol: "supersededAuraBreaks",
     mod: auraRebroadcast,
   },
@@ -5083,6 +5585,16 @@ const INDEX: PredicateRow[] = [
     file: `${A}/data/castEffectAuras.ts`,
     symbol: "sourcePressedAuraNear",
     mod: castEffectAuras,
+  },
+  {
+    file: `${A}/utils/auraIntervals.ts`,
+    symbol: "tickingRestatement",
+    mod: auraIntervals,
+  },
+  {
+    file: `${A}/utils/auraIntervals.ts`,
+    symbol: "appliedRestatesRun",
+    mod: auraIntervals,
   },
   {
     file: `${A}/utils/buffDuration.ts`,
@@ -5205,6 +5717,17 @@ const INDEX: PredicateRow[] = [
     file: `${A}/context/timelineHelpers.ts`,
     symbol: "BUFF_FADE_EARLY_TOLERANCE_S",
     mod: timelineHelpers,
+  },
+  // pipeline T192: the press that ends a stealth, and its window
+  {
+    file: `${A}/utils/stealthActionEnd.ts`,
+    symbol: "stealthOpenerAtRemoval",
+    mod: stealthActionEnd,
+  },
+  {
+    file: `${A}/utils/stealthActionEnd.ts`,
+    symbol: "STEALTH_OPENER_CAST_MS",
+    mod: stealthActionEnd,
   },
   {
     file: `${A}/context/timelineHelpers.ts`,
@@ -5601,6 +6124,22 @@ const INDEX: PredicateRow[] = [
     symbol: "hiddenPressMs",
     mod: hiddenPress,
   },
+  // pipeline T321: a save pressed unseen — could its life have been full
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "unseenTailCouldBeFull",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
+    symbol: "unseenLeadMs",
+    mod: hiddenPress,
+  },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
+    symbol: "chargelessBatchAuraMs",
+    mod: hiddenPress,
+  },
   {
     file: `${A}/utils/hiddenPress.ts`,
     symbol: "isResyncBatchAt",
@@ -5653,11 +6192,35 @@ const INDEX: PredicateRow[] = [
     symbol: "maxHpNear",
     mod: spellOutcomeLines,
   },
+  // pipeline T330: the reflected copy's aura run (scan5 t159 imports it)
+  {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "reflectedCopyUp",
+    mod: spellOutcomeLines,
+  },
+  // M5 assembly review 80-PIPE-261: the reflect rows reflectedSpells chains
+  {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "reflectRowsByCaster",
+    mod: spellOutcomeLines,
+  },
   // F20 D9 / D13: what one trinket press removed; the [DEATH] trinket tag
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "disarmsRemovedByPress",
     mod: ccTrinketAnalysis,
+  },
+  // T252: the tail's words, shared by both sides' [DISARM] lines and the gate
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "DISARM_TRINKET_BROKE_HEAD",
+    mod: ccTrinketAnalysis,
+  },
+  // T252: which press is a disarm (a cast whose effect aura is the disarm)
+  {
+    file: `${A}/utils/castMissRows.ts`,
+    symbol: "isDisarmPress",
+    mod: castMissRows,
   },
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
@@ -6238,6 +6801,18 @@ const INDEX: PredicateRow[] = [
     symbol: "forEachContribution",
     mod: flowSeries,
   },
+  // whether an absorb row is credited (治疗 / 受疗): analysis's
+  // isDeferralAbsorb, imported (pipeline T313)
+  {
+    file: `${D}/derive/flowSeries.ts`,
+    symbol: "isAbsorbCredit",
+    mod: flowSeries,
+  },
+  {
+    file: "packages/parser-compat/src/convert.ts",
+    symbol: "buildAbsorbsByVictim",
+    mod: convertMod,
+  },
   { file: `${D}/derive/flowSeries.ts`, symbol: "petsOf", mod: flowSeries },
   {
     file: `${D}/derive/flowSeries.ts`,
@@ -6275,6 +6850,13 @@ const INDEX: PredicateRow[] = [
     symbol: "isMajorCd",
     mod: reportCasts,
   },
+  // the GCD lane's cast target: all three legs are analysis's, imported
+  // (pipeline T239)
+  {
+    file: `${D}/derive/casts.ts`,
+    symbol: "castRowDestinationIsNoTarget",
+    mod: reportCasts,
+  },
   // where a control ends for the report's control readers: the function reads
   // the round's end off the round it is handed — each reader hands the round
   // itself, as the prompt does; asserted below
@@ -6310,6 +6892,8 @@ const INDEX: PredicateRow[] = [
     mod: pvpTalentReplacesGenerated,
   },
 ];
+
+const INDEX: PredicateRow[] = [...INDEX_A, ...INDEX_B];
 
 const rowKey = (r: { file: string; symbol: string }): string =>
   `${r.file} → ${r.symbol}`;

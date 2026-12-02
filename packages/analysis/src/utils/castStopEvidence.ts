@@ -42,6 +42,17 @@ export const DISPLACEMENT_EVIDENCE_IDS: ReadonlySet<string> = new Set([
   "61391", // Typhoon (daze aura)
 ]);
 
+/**
+ * A teammate's pull that moves the caster and so breaks its cast bar: Leap
+ * of Faith 73325 (648 casts on the 605, all on an ally — spellIdLists.ts).
+ * Like Death Grip it leaves its cast row naming the pulled unit as the
+ * evidence. T323 (B-report, 7686e97d r5 2:46): a Polymorph bar stopped 18 ms
+ * after a teammate's Leap of Faith on the mage read "not kicked; no
+ * control, silence or knockback landed on you then" — a self-stop.
+ */
+/** @internal exported for data/curatedIdRegistry (corpus rot scan) */
+export const ALLY_PULL_IDS: ReadonlySet<string> = new Set(["73325"]);
+
 export const DEATH_GRIP_ID = "49576";
 /** A SPELL_MISSED row of the grip sits within this of its cast row. */
 export const GRIP_MISS_PAIR_MS = 200;
@@ -92,13 +103,42 @@ export function gripsOn(
  * `gripsOn`: fact9 D11, 1d6eee5f 1:26.609 — a Pyroblast stopped 1 ms before
  * the grip's cast row was counted as the player's own cancel). `gripped` is
  * kept apart from `displaced` because the forced-move readers list a grip
- * under its own name (`forcedMovesInRenderedSpan`). */
+ * under its own name (`forcedMovesInRenderedSpan`). And a teammate's pull
+ * (`allyPulled`, `ALLY_PULL_IDS`: its cast row naming the unit, cast by
+ * another unit — T323), kept apart because it is no enemy's doing. */
 export function forcedStopInstantsMs(
   unit: Pick<ICombatUnit, "auraEvents" | "damageIn"> &
     Partial<Pick<ICombatUnit, "id" | "actionIn" | "missesIn">>,
-): { cc: number[]; displaced: number[]; gripped: number[] } {
+): {
+  cc: number[];
+  displaced: number[];
+  gripped: number[];
+  allyPulled: number[];
+} {
   const auras = unit.auraEvents ?? [];
   return {
+    allyPulled:
+      unit.id === undefined
+        ? []
+        : (unit.actionIn ?? [])
+            .filter(
+              (c) =>
+                c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+                !!c.spellId &&
+                ALLY_PULL_IDS.has(c.spellId) &&
+                c.destUnitId === unit.id &&
+                c.srcUnitId !== unit.id &&
+                // a pull the player was immune to moved nobody: the same
+                // pairing as a grip's (`gripsOn`, codex 85-tk-L6-T323-1 #5)
+                !(unit.missesIn ?? []).some(
+                  (m) =>
+                    m.spellId === c.spellId &&
+                    m.srcUnitId === c.srcUnitId &&
+                    Math.abs(m.timestamp - c.logLine.timestamp) <=
+                      GRIP_MISS_PAIR_MS,
+                ),
+            )
+            .map((c) => c.logLine.timestamp),
     gripped:
       unit.id === undefined
         ? []
@@ -126,6 +166,21 @@ export function forcedStopInstantsMs(
   };
 }
 
+/** Every instant of `forcedStopInstantsMs` — whatever stopped the cast, it
+ * was not the unit: the one list the juke tests and the scans that ask
+ * "did something else stop it" read, so a new kind of evidence (T323's
+ * teammate pull) reaches all of them. */
+export function anyForcedStopMs(
+  forced: ReturnType<typeof forcedStopInstantsMs>,
+): number[] {
+  return [
+    ...forced.cc,
+    ...forced.displaced,
+    ...forced.gripped,
+    ...forced.allyPulled,
+  ];
+}
+
 /** Feign Death's cast id, which the log never writes as a SUCCESS. */
 const FEIGN_DEATH_CAST_ID = "5384";
 
@@ -145,6 +200,36 @@ export function feignDeathUnconsciousMs(
   return (unit.unconsciousRecords ?? []).map((r) => r.timestamp);
 }
 
+/** How far a Feign Death's Survival Tactics APPLIED may sit from its
+ * `UNIT_DIED … unconscious=1` row and still be that feign's shield. */
+export const FEIGN_TACTICS_PAIR_MS = 1000;
+
+/**
+ * The Feign Deaths of `unit` (epoch ms, its `unconscious=1` rows) that put
+ * up no Survival Tactics shield — no aura `AURA_ONLY_ACTIVATION_IDS` lists
+ * for 5384 APPLIED within `FEIGN_TACTICS_PAIR_MS`: a hunter without the PvP
+ * talent (pipeline T324; ruling R40, user 2026-11-14: Feign Death is a
+ * defensive). One predicate for the `[ENEMY DEF]` line and its audit
+ * (scan5/t65 `feignNoTactics`). 605 (scan5 at 3bf27b642): 81 rows, 27
+ * facts, none with a line.
+ */
+export function feignsWithoutTacticsMs(
+  unit: Pick<ICombatUnit, "auraEvents" | "unconsciousRecords">,
+): number[] {
+  const auras = AURA_ONLY_ACTIVATION_IDS[FEIGN_DEATH_CAST_ID] ?? [];
+  const shields = (unit.auraEvents ?? [])
+    .filter(
+      (a) =>
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        !!a.spellId &&
+        auras.includes(a.spellId),
+    )
+    .map((a) => a.timestamp);
+  return feignDeathUnconsciousMs(unit).filter(
+    (ms) => !shields.some((t) => Math.abs(t - ms) <= FEIGN_TACTICS_PAIR_MS),
+  );
+}
+
 export function feignDeathInstantsMs(
   unit: Pick<ICombatUnit, "auraEvents" | "unconsciousRecords">,
 ): number[] {
@@ -160,4 +245,32 @@ export function feignDeathInstantsMs(
       )
       .map((a) => a.timestamp),
   ];
+}
+
+/**
+ * The instants (epoch ms) at which one of `units` pressed something that
+ * drops it as a target: a SUCCESS of `dropSpellIds` — the callers pass
+ * `TARGETED_CC_DODGE_SPELLS` (Shadowmeld, Transcendence: Transfer;
+ * ccTrinketAnalysis.ts, which this module cannot import: a cycle) — and
+ * its Feign Deaths (`feignDeathInstantsMs`, no cast row). One list for the
+ * two readers of "the cast bar lost its
+ * target": `castBarOutcomesOf`'s `dodgeMs` (castCancels.ts) and the kick
+ * audit's juke test (kickAudit.ts `openCastOf`, pipeline T194).
+ */
+export function targetDropInstantsMs(
+  units: ReadonlyArray<
+    Pick<ICombatUnit, "spellCastEvents" | "unconsciousRecords" | "auraEvents">
+  >,
+  dropSpellIds: ReadonlySet<string>,
+): number[] {
+  return units.flatMap((e) => [
+    ...(e.spellCastEvents ?? [])
+      .filter(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          dropSpellIds.has(c.spellId ?? ""),
+      )
+      .map((c) => c.logLine.timestamp),
+    ...feignDeathInstantsMs(e as never),
+  ]);
 }

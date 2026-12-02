@@ -47,6 +47,7 @@ import {
 import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import { INTERRUPT_SPELL_IDS } from "@gladlog/analysis/src/utils/enemyInterrupts";
 import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
+import { getUnitPositionAtTime } from "@gladlog/analysis/src/utils/losAnalysis";
 
 import {
   APPLIED,
@@ -72,38 +73,13 @@ const NETHER_WARD = "212295";
 const PET_KICK_RANGE_YD = 40;
 const POS_GAP_MS = 2_500;
 
-/** a unit's position at `ms` between two samples no more than POS_GAP_MS
- * from it (the nearer one), linear */
+/** a unit's position at `ms`, accepted within POS_GAP_MS of a sample — the
+ * producer's own reader (`getUnitPositionAtTime`), whose value never depends
+ * on the guard: across a span of the log with no position rows it takes the
+ * nearer sample, as the row's `nearestKickerDistYd` does (T280; a reader of
+ * its own drew the straight line and disputed 2 rows on the cover set) */
 function posAt(u: any, ms: number): { x: number; y: number } | undefined {
-  const rows = ((u.advancedActions ?? []) as any[]).filter(
-    (a) => a.advancedActorId === undefined || a.advancedActorId === u.id,
-  );
-  let before: any;
-  let after: any;
-  for (const a of rows) {
-    const t = tsOf(a);
-    if (t <= ms && (!before || t >= tsOf(before))) before = a;
-    if (t >= ms && (!after || t < tsOf(after))) after = a;
-  }
-  if (!before && !after) return undefined;
-  if (!before || !after) {
-    const one = before ?? after;
-    return Math.abs(tsOf(one) - ms) <= POS_GAP_MS
-      ? { x: one.advancedActorPositionX, y: one.advancedActorPositionY }
-      : undefined;
-  }
-  if (Math.min(ms - tsOf(before), tsOf(after) - ms) > POS_GAP_MS)
-    return undefined;
-  const span = tsOf(after) - tsOf(before);
-  const f = span > 0 ? (ms - tsOf(before)) / span : 0;
-  return {
-    x:
-      before.advancedActorPositionX +
-      (after.advancedActorPositionX - before.advancedActorPositionX) * f,
-    y:
-      before.advancedActorPositionY +
-      (after.advancedActorPositionY - before.advancedActorPositionY) * f,
-  };
+  return getUnitPositionAtTime(u, ms, POS_GAP_MS) ?? undefined;
 }
 
 /** a cast-blocking aura from outside `side` open on `u` at `ms` */

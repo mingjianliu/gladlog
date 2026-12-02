@@ -39,8 +39,7 @@
  */
 import {
   BURST_EXTRA_ANSWER_IDS,
-  BURST_RESPONSE_PRE_MS,
-  BURST_RESPONSE_WINDOW_SEC,
+  burstResponseSpanMs,
   burstWindowDecisionPoints,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import { burstWindowLongEnoughToJudge } from "@gladlog/analysis/src/analysis/candidates/burstWindowResponse";
@@ -54,6 +53,7 @@ import {
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "castlessPressNotRead",
@@ -61,6 +61,11 @@ export const CHECKS = [
   "castlessPressCredited",
   "answeredOnlyByAnothersWall",
 ] as const;
+/** whole checks out of the total (T314): inventories (their own headers; the second for ruling R68) */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "castlessPressCredited",
+  "answeredOnlyByAnothersWall",
+]);
 
 const WALLS = new Set<string>(spellIdLists.bigDefensiveSpellIds.map(String));
 /** the aura-only table's ids that are a self-targeted answer */
@@ -117,9 +122,7 @@ export function run(ctx: IRoundCtx): void {
 
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }
@@ -161,7 +164,13 @@ export function run(ctx: IRoundCtx): void {
         !burstWindowLongEnoughToJudge(p) ||
         p.responses.kite ||
         p.responses.attackerMoved ||
-        p.responseCasts.length === 0 ||
+        p.responseCasts.length === 0
+      )
+        continue;
+      // checked = the answered windows the candidate would judge (it read 0
+      // with rows under it: the audit's B report, T314)
+      ctx.bump("answeredOnlyByAnothersWall");
+      if (
         !p.responseCasts.every(
           (r) => r.category === "wall" && r.casterId !== pr.unitId,
         )
@@ -183,10 +192,12 @@ export function run(ctx: IRoundCtx): void {
     if (p.pressured === null) continue;
     ctx.bump(C);
     for (const x of presses) {
-      // the engine's own span: [tSec − BURST_RESPONSE_PRE_MS, tSec + 8 s]
+      // the engine's own span (`burstResponseSpanMs`: its start from the
+      // opener's ms, R113), in round seconds
+      const span = burstResponseSpanMs(p.tMs, p.leadMs);
       if (
-        x.s < p.tSec - BURST_RESPONSE_PRE_MS / 1000 ||
-        x.s > p.tSec + BURST_RESPONSE_WINDOW_SEC
+        x.s < (span.w0 - (p.tMs - p.tSec * 1000)) / 1000 ||
+        x.s > (span.w1 - (p.tMs - p.tSec * 1000)) / 1000
       )
         continue;
       if (

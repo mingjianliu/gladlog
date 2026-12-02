@@ -8579,3 +8579,1025 @@ longer pass, and the 3v3 row (`3v3|*`, 7 % vs 13 %) passes on its own cell
 `3v3|376079` (5 % vs 8 %). captureFamilyDiff flags 3 families, all slow-
 defensive-response menu rows (Summon Darkglare 10 -> 2, The Hunt 6 -> 1, Havoc
 6 -> 1). Not in these tables: the commits after 42e5c4d6.
+
+v664 (pipeline batch B193, T261): a press's own control debuff logged below
+Greater Invisibility's APPLIED in the same millisecond is the press landing,
+not the mage's next action. 605 capture identical to the parent (0 contexts
+changed); among the 391 of 727 wide archives screened (the other 336 were
+not measured), the only moved line is 0c2f3878 r2's [KILL WINDOW] 1:04-1:18 ->
+1:08-1:18 (the 3.3 s before invisibility is under the 5 s window minimum). scan5 effectEnd unseenEndOpener now calls the producer's
+holderOpenerDebuffAfter.
+
+v665 (pipeline batch B199, T263): no prompt change. packages/eval
+verify/run.ts streams the five corpus scans' --json reports element by element
+(byte-equal to JSON.stringify(obj, null, 1); the wide violations list no
+longer has to fit one V8 string), cuts a walk into --chunks runs (a chunk
+whose node died of SIGILL is walked again, at most three times) and reruns
+only the join with --join-from. Measured at the lane: on the 605 capture the
+reports match the base runner in default mode and with --chunks 10: 10/15
+files are byte-identical as stored, and the five corpus scan .txt files differ
+only in the path on their `wrote <--out path>` line, so 15/15 are identical
+once that path is normalized (timing.txt excluded). Stack check against
+dev/next-round e479d06d8: 605 capture identical (3,519 contexts, 0 diff lines), the 12.1.5
+supplement capture identical (2,955 contexts); every verify scan unchanged on
+both (605: 630 kinds, 0 rose / 0 fell, in-total 20,485 -> 20,485; 12.1.5: 628
+kinds, 0 rose / 0 fell); gates diff empty on both. Review fix: the join
+stages inside the directory --out resolves to (a symlinked or mounted --out no
+longer fails the publishing rename with EXDEV), an --out on another Windows
+drive is no longer taken for inside the kept walk, --join-from / --chunks with
+a missing or empty value exit 2 before anything under --out is cleared, and the
+chmod publication-failure test is skipped on Windows. Second review fix: a
+verdict removes only the walk's own files from the walk directory (walk.json,
+split.json, the chunk states) and the directory only when that empties it, so
+a --join-from directory holding anything else survives; the chunk partition is
+cut once by the parent, recorded in split.json and read by every worker and
+SIGILL retry; a worker's command line drops the parent's --out by position
+(`--out 10 --chunks 10` keeps its chunk count); every occurrence of --out /
+--join-from / --chunks needs a value and two differing values exit 2; and a
+.verify-out-* stage left inside --out by a killed join is removed before the
+next stage is made. Third review fix: the runner marks each stage it makes
+(.verify-stage) and clears only marked .verify-out-* directories, never the
+--join-from directory or one that contains it; a verdict removes only the
+files of the walk's own chunks and selected scans (another walk's w27.bin or
+an unselected scan's part stays); and a missing capture argument, or a flag in
+its place, exits 2 before anything under --out is touched.
+
+v666 (pipeline batch B250, T161; rulings R83, R89, R94): the burst ledger cuts
+a press at its caster's own copy of the aura (casterCopyEndSeconds) when a
+teammate's or a stolen copy of the same aura ran on; an effect the press put
+on its enemy target keeps the span. Measured on the 605 (parent 2ce4285ad,
+whose 605 contexts equal those of e479d06d8 and of 78fec2955 (T261 moved 0 605
+contexts; T263 touches no analysis code), vs candidate 005dd9a6, the same two
+T161 patches before their rebase onto 78fec2955, 3,519 contexts, 1,437
+changed): the no-ally sentence `Solo burst — no ally offensive CD overlapped.`
+-> `No ally offensive CD on you during this burst.` in 3,080 lines (+42 of the
+healer variant; 3,090 new, 10 of them where an ally line went); burst ledger
+content: Ally CDs overlapping 99 -> 94 lines, Burst headers 27 -> 32, Target
+lines 16 -> 20 (spans cut at the caster's copy split or shortened bursts); no
+other line kind moved. Review 1's fix (The Hunt's DoT on 842247a0 r6 had been
+cut at its caster aura) moved 21 lines in 11 contexts, every one back to the
+parent's own line. Gates 0 failures. scan5: 640 violation kinds, 11 rose, all
+inventory kinds of the new t161 checks (ledgerSpanReadsAnotherUnitsCopy 0 ->
+2,717 over 5 kinds, spanReadsAnotherUnitsCopy 0 -> 3), 1 fell:
+allyOnlySelfSave/spanCutAtReturn 205 -> 189 with 12 fewer checked rows, not
+this batch -- its four archives give identical counts at 2ce4285ad, e479d06d8
+and 005dd9a6 when scanned alone (279 checked / 50 flagged each), so the full-
+run count depends on the run's other archives (scan nondeterminism); in-total
+20,693 -> 20,677. The 12.1.5 part was not measured for this batch (B251 onward
+report it).
+
+v667 (pipeline batch B251, T256; ruling R109): a control answers an enemy
+burst when it LANDS inside the response span; the printed time stays the
+press. Measured per part (parent = the T161 tree on 2ce4285ad, candidate =
+T256 on it; analysis code otherwise identical to c711793af). 605 (3,519
+contexts): 19 contexts in 7 archives change; [BURST ANSWERED] lines 12
+restated (a press just before the span whose control landed inside it now
+answers, e.g. Binding Shot `2.2s before it opened`), 4 newly present, 3 gone
+(the control landed past the span); the [BURST ANSWERED] legend newly present
+in 7 contexts; 1 menu row added. 12.1.5 (285 files): 30 contexts in 10
+archives; 15 restated, 6 newly present, 12 gone, the legend gone where the
+round no longer lists one; 2 menu rows removed. Sum: 49 contexts, 27 restated,
+10 new, 15 gone. Gates 0 failures on both parts. scan5 (subset of the changed
+archives, both parts): in-total 574 -> 573 (605) and 1,611 -> 1,612 (12.1.5).
+The rises are judged: anothersOwnWallById Fade / Aspect of the Turtle moves
+between `the window's only kind of answer` and `beside another answer` (605
+15+0 -> 12+3, 12.1.5 0+3 -> 3+0: the same rows, the other answer came or
+went); answeredOnlyByAnothersWall +1 on 12.1.5 (08d8c005 r4 2:25: the
+Entangling Roots that landed 7.0 s in, past the window, no longer answers it,
+leaving a teammate's Tree of Life pressed 0.9 s before); new inventory
+aimedControlLandsPastSpan 0 -> 6 (12.1.5) is the same shape. Falls:
+troughReadPastCut and respondedOnRefusedPress follow the restated windows.
+This batch also carries the report-synth visual baseline for B250's chip (单开
+-> 身上无队友大招), user-reviewed.
+
+v668 (pipeline batch B252, T189; fact14 D12, signed exception 1): [ENEMY DEF]
+press HP is read at the press when the aura comes from another cast
+(pressSpellId / pressSrcUnitId / pressLineIndex on the event; hpAtPress takes
+them). Measured per part (parent = the T256 tree, candidate = T189 on it):
+605: 31 [ENEMY DEF] lines restated in 31 contexts / 10 archives -- 28 change
+their HP (25 lower, 3 higher, median -6 points: the reading before the press's
+own heal) and 3 drop an `(at 100% HP)` that was the healed reading (no reading
+before the press); 12.1.5: 42 lines in 36 contexts / 11 archives, all 42
+change their HP (39 lower, 3 higher, median -3). Sum 73 lines. No other line
+kind moved; no menu row. Gates 0 failures on both parts; scan5 on the changed
+archives identical (605 556 -> 556, 12.1.5 1,084 -> 1,084, 0 rose / 0 fell);
+the new t189 check (enemyDefTriggerPressHp) flags nothing.
+
+v669 (pipeline batch B253, T253; ruling R106): teammates' and pets' kicks
+refused IMMUNE on an enemy print the [KICK] missed line; the selection is the
+exported immuneKickRows, read in both directions. Measured per part (parent =
+the T189 tree, candidate = T253 on it): 605: +173 [KICK] lines in 161
+contexts, and 2 teammate [PRESS] Solar Beam lines dropped by the existing
+lineStatesPress rule (the same second's [KICK] line states that press; a
+landed beam already followed it); 12.1.5: +188 [KICK] lines in 168 contexts,
+24 [PRESS] Solar Beam lines dropped the same way. Sum +361 / -26. The immunity
+auras come from DB2 (Obsidian Scales 363916 immune to silence and interrupt;
+Cyclone immune to all); of the 19 IMMUNE Solar Beam rows (18 12.1.5, 1 605)
+none has an interrupt by the same druid on anyone within 8.5 s, and the beam's
+silence logs no aura. Gates 0 failures on both parts; scan5 on the changed
+archives: 0 rose; allyOnlySelfSave/spanCutAtReturn 66 -> 64 (605) and 72 -> 68
+(12.1.5) with its checked rows moving (3,121 -> 3,125, 3,680 -> 3,662), the
+check whose count depends on the run (B250's attribution); in-total 5,488 ->
+5,486 and 8,499 -> 8,495. The wording `missed` for a beam refused on one unit
+predates T253 (21 enemy->friend lines on the 12.1.5 base) and is left to GH
+#208 (R22).
+
+v670 (pipeline batch B254, T245; scan triage 2026-11-22 #42): Spectral
+Illusion 1250385 joins PASSIVE_PROC_CAST_IDS (DB2 12.1.5.70391: triggered by
+the passive talent 1250378, no SpellCooldowns row; corpus: all 79 cast rows on
+the 605 follow the same priest's Fade 586 in its millisecond or the next).
+Measured per part (parent = the T253 tree, candidate = T245 on it): 605: 15
+[YOU] [CAST] Spectral Illusion lines removed in 8 contexts; 12.1.5: 33 removed
+in 16 contexts; sum 48. Nothing else moved; gates 0 failures; scan5
+castLineNoButton / Spectral Illusion 13 -> 0 (605) and 31 -> 0 (12.1.5), no
+kind rose; in-total 390 -> 377 and 588 -> 557.
+
+v671 (pipeline batch B211, T259; first assembled as B202, PV 667, rebased onto B254): a Well-Honed Instincts activation of
+Frenzied Regeneration is stated by its fresh 382912 marker. It gets its own
+[ENEMY DEF] line tagged [no press logged]; KILL ATTEMPTS words it self-saved,
+or popped and stamped at the press when the druid's own press of it follows in
+the span; the friendly timeline keeps such a proc's [PROC] line beside a real
+press within a second. Measured on dev c711793af vs candidate 20435c804, same
+captures (605 | 1215, contexts 3,519 | 2,955): +9 | +6 [ENEMY DEF] Frenzied
+Regeneration [no press logged] lines; KILL ATTEMPTS 'popped Frenzied
+Regeneration' clauses 81 | 72 all became 'self-saved (Frenzied Regeneration)' (75 | 66
+with the bare name, 6 | 6 with its '[up since m:ss]' inside the parentheses);
++14 | +24 [PROC] lines (11 | 15 timestamped events, 3 | 9 legend lines); the `self-saved (X)` legend line rewritten (ctx files
+changed 223 | 204); no menu row moved. Legend (B202 / B204 / B205 / B207 reviews): [PROC] = an effect with no press of
+that button paired to it in the round's log, and the [PROC] line itself is not a
+press. `(no press)` = no press inside the round put that aura up: a talent or
+another spell, or a press outside the round's start or end (0a7730e7 r4 0:55,
+b81efd46 r3 0:00, pre-existing); the same button pressed in the same second or
+elsewhere in the round keeps its own [CD] line (4474203d r1 0:23, 85a6cad9 r4
+0:56). `(with X)` = within PROC_TRIGGER_LEAD_MS (50 ms) of X's press (5c6aa69a r4
+1:11, 1 ms apart). The legend makes no claim that every press has its own line:
+Void Metamorphosis printed as a form [PROC] although pressed (605 | 1215 228 | 201
+lines) and two Frenzied Regeneration presses within 2 s merged into one line
+(6 | 9 contexts) are pre-existing and ticketed separately (user 2026-11-25). Scans: 642 | 638 violation kinds, 0 rose, 1
+fell (procActivationNoLine / Frenzied Regeneration 9 -> 0 | 6 -> 0); in-total
+20,482 -> 20,473 on the 605; gates identical on both. scan5 pressEffect
+noPressButPressed reads the producer's event behind each line (procOwned): 605
+9 / 2,283 -> 9 / 2,292, 1215 0 / 1,671 -> 0 / 1,677 (the new lines checked,
+none flagged).
+
+v672 (pipeline batch B218, T194; first assembled as B214): fact defects from the
+T194 count-first bundle (its fourth, an enemy Avatar extended by Capacitance,
+was reverted in review), plus a kick-stop bound from its review. A kick is no
+longer called "JUKED by fake X" when the faked bar has no end row and a player
+on the kicker's side dropped as a target inside it (Shadowmeld / Feign Death /
+Transcendence: Transfer): the bar may have lost its target. A bar with a logged
+stop keeps the stop reader's own reading (a stop with a target drop, control,
+displacement or death at it is no juke), and a stop logged more than 300 ms
+after the interrupt's own instant (whole ms; a commanded pet's interrupt from
+its own cast) is no fake the kick was sent into. Touch of Karma stacks print
+once (they printed twice) and keep the absorb-row id's price; the cap of 2
+stacks still applies, and the slots the duplicate Karma rows held now go to
+other stacks. An Aspect of the Cheetah press that printed 12 s (read from an
+ally's 3 s + 9 s series) while the hunter's own series ran 16 s (Aspect of the
+Fox: 3 s + 13 s) now reads 16 s; a press whose own series is 3 s + 9 s still
+reads 12 s. Measured by the lane on c711793af vs 79ed92ca4 (605 | 1215): [KICK]
+JUKED -> hit nothing 7 | 8; Karma double prints 11 | 26 -> 0, none lost, 4 | 2
+stacks the duplicates had crowded out added; Cheetah rows printing 12 s for a
+hunter whose own series ran 16 s 32 -> 0 (605 only); no in-total violation kind
+rose (605 inventory cheetahFoxPress / agrees 4 -> 36, the corrected rows moving
+into it), gates identical. Stack check on 2df0d5a07: identical rendered diffs,
+same scan movement, gates diff 0 (B214 artifacts).
+
+v673 (pipeline batch B222, T192; first assembled as B215; user ruling R121): the
+prompt owner's own Vanish (the player whose prompt it is) whose stealth (aura
+11327) read as ended early (removed more than the 0.2 s fade tolerance before
+its full duration, with no logged break read for it) names the press that ended
+it: the [BUFF FADED] line reads "ended by your own X" instead of "ended after N
+of M s — no dispel logged". The press is the owner's last SPELL_CAST_SUCCESS
+logged after this application's APPLIED row (the last one logged before the
+removal and no earlier than 150 ms before the Vanish press) and at most 100 ms
+before the stealth's removal (the holder's own first REMOVED row of it,
+rebroadcast REMOVED / APPLIED pairs dropped), rows of one ms in source order (an
+archive without line indices takes them in either order), at a unit that is not
+one of the owner's side's players, of a spell not on the DB2-generated
+allowed-while-stealthed list (built over the observed spell ids), or of an
+allowed spell with a damage row or ABSORB miss row of that spell on that same
+unit within 100 ms after the cast (Shadowstrike, Ambush). With no such press the
+line stays as it was, and a dispel of the aura logged at the removal's moment
+still prints its own reading ("a dispel of this spell is logged at that moment")
+ahead of the opener. Measured by the lane on c711793af vs 80aaccf75 (605 |
+1215): early ends named 0 -> 266 | 228 (605: Cheap Shot 145, Garrote 95,
+Shadowstrike 13, Rupture 4, Gouge 3, Kidney Shot 2, Kick / Envenom / Pistol Shot
+/ Dispatch 1; 1215: Cheap Shot 158, Garrote 40, Shadowstrike 14, Kidney Shot 7,
+Eviscerate 3, Ambush 2, Kick 2, Gouge 2). Stack check b99904a02 vs e29e35df1
+(the code of 1a452ded8 and of this batch): 266 | 228 [BUFF FADED] lines changed
+and no other line; scan5 chargeSpentReadEarly / stealth taken by the holder's
+opener 265 | 227 -> 0, no violation kind rose, gates identical.
+
+v674 (pipeline batch B255, WSL bundle W1: T225 T244 T235 T251 T258 T257 T190
+T242, plus the eval-only T300; user ruling 2026-11-26: bundled. The assembly
+review codex 80-WSL-BW1-1 asked for changes: #1 is this version bump; #2-#4 are
+eval-only scan5 findings (t258 AMS school share, t257 attribution when stacked
+with T258, t235 external names), fixed in this batch by T300 (branch reviews
+85-tk-L2-T300-1 REQUEST_CHANGES, its 5 P3 findings fixed, then 85-tk-L2-T300-2
+APPROVE); an eval-only scan5/t258.ts presubmit fix was reviewed APPROVE in
+80-WSL-BW1-2; the T300 delta and this entry in 80-WSL-BW1-3 / -4). Per ticket, measured by its lane on its own base (605 | 1215):
+T225 — DB2 control auras gain possess 2, pacify-silence 60, AoE charm 177 and
+type 298 (ctrlAura ids 95 -> 114); scan5/t177 checked 64,381 | 55,599 ->
+66,524 | 57,363, violations 0 | 0 unchanged; no prompt line moved.
+T244 — a teammate Mistweaver's Transcendence: Transfer the save roster strips
+now prints its [PRESS] line: listGapPress listed/ally/noLine 71 | 162 -> 0 | 0.
+T235 (R98, R115) — a FAILED kill attempt that met a trinket or break names the
+external after it (`; saved by external (Y)`): breakWithExternalUnnamed 617 of
+5,048 | 576 of 4,689 -> 0 | 0.
+T251 — Refractive Images 1309497 / Refraction 1309786 join the deferral-shield
+table and the legends name it from that table: allyOverlapDeferral 171 | 167,
+killFocusOverSpan 47 | 42, nextSpikeNotNearest 37 | 11, channelTookBasis 14 |
+33 -> all 0.
+T258 (R112, R113, R114) — Anti-Magic Shell answers a burst as a wall and the
+response span opens at the opener's own millisecond: printedControlAnswerDiffers
+/ printedSummonControlAnswerDiffers / slowResponseRowDiffers -> 0 on both.
+T257 — team heal walls (Tree of Life, Spirit of Redemption, Ancient of Lore) are
+named in [BURST ANSWERED]: teamHealWallUnnamed 30 | 30 -> 0 | 0
+(creditLineRenamedOrDropped 0 of 4,349 | 3,948 on its own base; T300 makes it
+readable stacked with T258).
+T300 (eval-only) — scan5 t258 reads the shared incomingPressureBySchool share
+(the review's two AMS windows: 42% -> 63%, 49% -> 64%; no inventory category
+moves on the cover set); t257 compares the renderer with and without the
+team-heal-wall fallback on the same engine output (cross-tree false drops on the
+three W1 repro archives 9 of 51 -> 0 of 51; same-tree cover set 0 of 1,027 -> 0 of
+1,009); t235 compares the printed external names (0 of 5,048 | 4,689 unchanged).
+T190 — Defy Fate's cheat-death proc prints ([ENEMY DEF] / [TEAM] [PROC] / [YOU]
+[PROC]): cheatDeathProcNoLine 0 | 12 -> 0 | 0.
+T242 — [NO HEAL CAST] ignores range rows of 100 yd or more (placeholder reach):
+2 | 2 lines removed, none added.
+Bundle check (wsl2 BW-1-W1, 647c5b7b3 -> 6c4c7b33f, both sides on one machine):
+every changed tagged line kind matches the sum of the members' pair checks
+(T251's [YOU] [CD] 1402 | 711, [OFFENSIVE WINDOW], [RES], [STATE] and kill
+lines; T244's [PRESS] 71 | 162; T258 + T257's [BURST ANSWERED] +184/-146 |
++180/-159; T190's [ENEMY DEF] / [PROC]; menu rows T251 + T258 8/8 | 12/11);
+scan5 in-total violations 31,369 -> 30,131 | 35,863 -> 34,559, no violation kind
+rose, gates identical.
+
+v675 (pipeline batch B256, Mac bundle M1: T278 T281, plus the eval-only T243
+T249 T250 T262 T267; user ruling 2026-11-26: bundled; the eval-only five were
+first assembled as B220 / B221). Per ticket, measured by its lane on its own
+base (605 | 1215):
+T278 — an Adaptation lockout whose debuff is wiped by its holder's death reads
+ready at its application plus DB2's 60 s, not at the wipe: scan5
+adaptationReadyAtDeathWipe 6 of 51 | 5 of 22 lockouts -> 0 | 0; lockouts that
+ran out unchanged.
+T281 — ABILITIES INTO IMMUNITY/DR: a cast that landed before the immunity or
+wall opened is no cast into it, and a cast is taken out of a wall's count (as
+refused by another aura) only on positive evidence; without it the cast stays
+in that wall's count: scan5 intoDefenseLanded over / under 185 / 14 | 198 / 9
+-> 0 / 0, pressImmuneTagLanded (Merithra's Blessing) 1 | 3 -> 0 | 0.
+T243, T249, T250, T262, T267 — no prompt line: scan5 artefact fixes (T243;
+its noPressButPressed exemption needs a matched event of the press itself, and
+where both rows carry a line index an absorb in its run's opening millisecond
+counts only when logged after the run's own row), one DB2 build for the scan5
+reads with a missing table failing the run (T249), datagen resolving wago's
+live retail build only (T250), ownShieldNotPopped opening the attempt at its own
+millisecond (T262), and in the cooldown model Penance joining the haste-scaled
+table and Swiftmend's cooldown under Renewing Surge (T267), which no prompt line
+prints.
+Bundle check (Mac, 7fc206b9e -> the bundle's code, both sides on one machine;
+the B255 commits above it change only eval scans and the version): 605 —
+[CC ON TEAM] 21 / 21 and [DEATH] 6 / 6 lines (T278), the ABILITIES INTO
+IMMUNITY/DR section -218 / +109 (of them 164 / 109 per-wall ability rows) and
+[YOU] [CAST] -1 (T281), 141 contexts; 1215 — [CC ON TEAM] 3 / 3, [DEATH] 3 / 3,
+that section -318 / +105 (183 / 105 ability rows), [YOU] [CAST] -5 / +5, 179
+contexts; each kind equals its ticket's own check. scan5 in-total violations
+on 605 28,620 -> 28,420; no violation kind rose on either corpus (fell:
+intoDefenseLanded over / under, pressImmuneTagLanded; on 605 also
+pressNamedRead / unregisteredCompanion 234 -> 229, lines T281 removes); gates
+identical on both.
+
+v676 (pipeline batch B257, WSL bundle W2: T241 T166 T246; user ruling
+2026-11-26: bundled; T166's opener rule is the user's 2026-11-26 ruling: name
+the press in the burst's first second). Per ticket, measured by its lane on its
+own base (605 | 1215):
+T241 — talent-scripted cooldowns for Voidblade 1245412, Pierce the Veil 1245483
+and Tiger's Fury 5217 (12.1.5 era): cooldownRecastScan model-impossible
+re-presses 57 / 225, 149 / 230, 14 / 283 -> 0, 77 (the rest is T271's), 0 on
+the 1215 files; 605 capture byte-identical; 1215 27 context files, 87 lines
+(27 [PRESS] Dash, 21 <cooldowns>, 39 [RES]).
+T166 — the burst ledger's opener anchor and wall school: scan5
+anchorPressedAfterOpen 15 | 6 -> 0 | 0, ledgerWallSchool (printed, the ledger
+holds none) 80 | 35 -> 0 | 0; 'Target had a major defensive up' lines without
+ledger evidence removed.
+T246 — Spiritwalker's Aegis / Grace last their talented length: raw-log fit
+(predicted length within 0.5 s of the logged life) Aegis 287 -> 402 of 412,
+Grace 316 -> 348 of 384 (605 + 1215); [PRESS] `lasts` +1 s on the 12 lines of
+its cover set, +1 to +3 s | +1 to +2 s on the changed lines of the full 605 |
+1215 (e.g. 605 a934b1af r5 2:18 Spiritwalker's Grace 16s -> 19s).
+Bundle check (wsl2 BW-2-W2, 7fc206b9e -> eb9943210, both sides on one machine;
+re-picked onto B256 071d5d415, which shares only the scan5 / predicate-index
+files): 605 — [PRESS] 42 / 42 (T246), legend/other +15 / -95 (T166), 125
+contexts; 1215 — [PRESS] 70 / 70 + [YOU] [PRESS] 5 / 5 (T246 48 Spiritwalker's
+Grace, T241 27 Dash), [RES] 39 / 39 (T241), legend/other +27 / -62 (T166 +6 /
+-41, T241 21 <cooldowns>), 108 contexts; each kind equals the sum of its
+tickets' own checks. scan5 in-total violations 30,212 -> 30,093 | 34,594 ->
+34,526; no violation kind rose (fell: anchorPressedAfterOpen, ledgerWallSchool,
+offListPressLine lastsBeyond 47 -> 23 | 159 -> 132); the only rise is the
+pressChainLasts nominated inventory 1,731 -> 1,734 (1215, not in the total);
+gates identical.
+
+v677 (pipeline batch B258, Mac bundle M2: T237 T248 T260 T239 T266 T285 T269;
+user ruling 2026-11-26: bundled; T237 T248 T260 were first assembled as B203 /
+B209 / B212). Per ticket (605 | 1215):
+T248 — the burst ledger counts a channel's own trailing or absorbed last tick.
+T237 (rulings R111, R117) — the burst readers stop at the round's end,
+roundEndMs, and the round-ending death's own second counts as pressure.
+T260 — [RES] enemy gives no 8 s window to a press whose triggered effect aura
+never logged. Together (the bundle check below):
+[HEALER EXPOSURE] -167 / +158 | -124 / +118, [BURST ANSWERED] -36 / +36 |
+-24 / +21, [OFFENSIVE WINDOW] -18 / +15 | -18 / +18, [RES] -215 / +212 |
+-182 / +182 — these four equal B212's own check; legend / other -47 / +35 | -61 / +55 and menu rows in 11 | 7 files
+(B212's legend also carried T259's [PROC] lines; of the two 1215 menu files
+more here, s1/106-1-811 reads diedInWindow=yes and s1/129-1-1226's Mindgames
+row windowEndT 165 -> 163); scan5 resEnemyEffectAfterDeath
+3 -> 0 | 3 -> 0, channelLastTickDropped 1 -> 0 on 605, slowResponseRowDiffers
+4 -> 0 on 605.
+T239 — desktop only: the report's cast lane no longer names the cast row's
+target for a self-only defensive whose row names a unit it cannot have landed
+on (Survival of the Fittest; Obsidian Scales when that unit is on the other
+side): 1,119 | 1,013 such rows; no prompt line.
+T266 (user ruling 2026-11-26) — Demonic Circle: Teleport under Impish
+Instincts (409835) takes time off from a hit whose DB2 damage class is melee
+or ranged, or whose school is Physical (e.g. a direct Flurry Strikes hit,
+damage class 1; the class rule alone would leave 3 on 1215), and not from an
+attack that suppresses target procs: Teleport presses the model called
+impossible 5 | 6 -> 1 | 2 (the three left stay FLAGged in the 409835 entry);
+[PRESS] -401 / +401 and [YOU] [PRESS] -88 / +88 | [PRESS] -450 / +450 and
+[YOU] [PRESS] -84 / +84, all Teleport 'back m:ss'.
+T285 — [REFLECTED]: a Spell Reflection return goes to the reflect its own
+millisecond names when that reflect is inside the direct-return window
+(REFLECT_DIRECT_RETURN_MS), else to the nearest reflect row as before:
+[REFLECTED] 0 | -15 / +18 lines (e.g. 41243fd2 r5 on 1215: the Pyroblast line
+at 3:18, 356,642 -> 178,533, and a new Fireball line at 3:17, 178,109).
+T269 — a cut empower hold's cast row is the SUCCESS inside it, matched exactly
+and in log order: Preservation Dream Breath / Fire Breath 'back' readings on
+12.1.5 — [PRESS] -136 / +74 beyond T266's; no 605 line changes (its 153 cut
+holds were already read right, cutHoldSpent 0 -> 0); scan5
+backBeforeNextSplit Dream Breath 17 -> 0 and Fire Breath 6 -> 0,
+offListPressLine noPress 62 -> 0 on 1215.
+Bundle check (Mac, dev 3ba270c26 -> the bundle's code, both sides on one
+machine; 605 | 1215, contexts 3,519 | 2,955): changed contexts 555 | 595; scan5
+in-total violations on 605 28,377 -> 28,363; one kind rose on each corpus,
+resEnemySameSecondPressMissing / noAura (inventory) 205 -> 221 | 176 -> 194,
+T260's own exemption as in B212; gates identical on both.
+
+v678 (pipeline batch B259, Mac eval-only bundle E1: T277 T304; the first bundle
+on the user's 2026-11-26 eval-only check). No prompt line changes: the
+captures of the bundle's code on 605 and 1215 are line-identical to v677's.
+T277 — five scan readers that over-flagged right product lines: the
+kill-window absorb reading tracks each shield id on its own (Reversion's
+removal no longer ends its Echo copy; kwAbsorbedNotTargets, absorbShieldSide);
+a teammate's Emerald Communion is a team heal, as the product holds it
+(TEAM_HEAL_CD_IDS; anothersSelfOnlyHealCdAnswers); Nether Ward's reflect
+pairing keeps only damaging reflects, through the product's
+reflectedSpellDealsDamage (reflectReturn); the Spirit of Redemption immunity
+reader cuts at the round's end and reads the product's own kill-attempt span
+(sorImmune); and the external-share line's press is the one whose length lands
+on the aura's removal or refresh (duringExternalShare; 820bc81e r3 1:21: the
+second Pain Suppression's refresh closes the first's 0.1 s span). T304 — the channel-tail check reads the
+printed burst's own ledger window, so a channel still running at that
+window's end is not a dropped tick (user ruling 2026-11-27: channel damage
+past the window's end stays out of the burst total); aura 226 with a trigger
+id counts as a periodic trigger (triggers 63 -> 71; no rendered change).
+Eval-only check (Mac, dev 1cb75c532, scanned with v677's code and with the
+bundle's; 605 | 1215): rose 0 | 0; fell absorbShieldSide (on the attacker
+only at the row; inventory) 1,086 -> 433 | 3,222 -> 546,
+anothersSelfOnlyHealCdAnswers 5 -> 0 | 21 -> 0, kwAbsorbedNotTargets 0 | 21
+-> 0 (and attacker-side spans 72 -> 51 on 1215), duringExternalShare 0 | 6 ->
+0, channelLastTickDropped 0 | 2 -> 0; corpusFactScan reflectReturn 3 -> 0 |
+12 -> 0, fact2Scan sorImmune 2 -> 0 | 9 -> 0; gates identical on both.
+
+v679 (pipeline batch B261, WSL bundle W3: T240; user ruling 2026-11-26:
+bundled). Measured by its lane on its own base (605 | 1215):
+T240 — the Mistweaver kick's cooldown model reads Thunder Focus Tea and
+Rushing Wind Kick 467307: cooldownRecastScan model-impossible re-presses /
+model pairs 1,107 / 1,574 | 2,276 / 2,802 -> 837 / 2,041 | 1,185 / 3,183
+(605 + 1215: 3,383 / 4,376 -> 2,022 / 5,224; 467 real presses on the 605 no
+longer folded); Thunder Focus Tea stack removals matched to a kick's cast row
+909 / 909 inside 250 ms; 605 and 12.1.5 captures byte-identical. The model
+does feed printed lines (the `locked N of the last 12s` lockout tally: a
+constructed round with a tea reset prints `locked 2.0` where the static model
+printed `4.0`), so rounds outside both corpora can change. The set-bonus kick
+charge is not modelled (recorded, deferred): a bonus-charge kick still counts
+as a normal spend (fa2c363c r0 106.748 s).
+Bundle check (wsl2 BW-3-W3, dev 1cb75c532 -> the bundle's code, both sides on
+one machine): captures identical on 605 and 1215; scan5 in-total violations
+28,363 -> 28,363 | 32,792 -> 32,792, no violation kind rose or fell; gates
+identical. Re-picked onto v678 (8fa500591), whose captures are line-identical
+to v677's: the capture evidence carries over, while the scan totals above were
+measured with v677's scanners (v678 changes scan readers) and were not re-run.
+
+v680 (pipeline batch B262, WSL bundle W4: T273 T230; user ruling 2026-11-26:
+bundled). Measured by the lanes on their own bases (605 | 1215):
+T273 — three lengths the [PRESS] line printed short: a Roll the Bones press
+lasts its enhancement's length (30 s plus 30 s per Keep It Rolling inside it),
+Between the Eyes counts its supercharged points, and an Everlasting Elements
+holder's Earth Elemental lives 36 s; the Restless Blades ledger keeps one
+supercharged point a press. Cover set (117 archives): scan5 offListPressLine
+lastsBeyond 15 rows / 5 facts -> 12 / 4.
+T230 — the Aura Mastery [CD PRIOR] cohort is the wall's: immunity-branch
+presses never switched in the 31821 cohort 19 of 324 -> 0 (605), 0 on 12.1.5;
+captures byte-identical on both corpora. A round outside both corpora can lose
+a [CD PRIOR] line (an Aura Mastery held unspent through Concentration Aura),
+and the shipped reference table keeps the pooled cohort until it is
+regenerated.
+Bundle check (wsl2 BW-4-W4, the W3 code -> the bundle's code, both sides on
+one machine; every change is T273's, T230's own capture being byte-identical):
+605 [PRESS] 79 + [YOU] [PRESS] 19 lines changed (Roll the Bones 71, Between
+the Eyes 6, Earth Elemental 2); 1215 [PRESS] 248 + [YOU] [PRESS] 112 (Between
+the Eyes 170, Roll the Bones 53, Earth Elemental 15 change their length; 10
+change only their back time: Between the Eyes 2, Keep It Rolling 2, Killing
+Spree 2, Sprint 4) and [RES] 6 (Adrenaline Rush's cooldown under Restless
+Blades). scan5 in-total violations 28,366 ->
+28,361 | 32,795 -> 32,723: offListPressLine lastsBeyond fell 26 -> 21 | 135
+-> 63; only inventory rows rose (pressLastsCutShort, offListPressLine
+lastsOvershoot: lines that now print `lasts` are checked); gates identical.
+Re-picked onto v679 (20f1f2c16) with every changed line identical.
+
+v682 (pipeline batch B264, Mac bundle M3: T284 (b, c) T287 T270 T292, on dev
+87e3bc72c). Per ticket (605 | 1215; changed lines, both signs; all full-check
+figures below were measured at 3bf27b642, before T284's two review fixes):
+T284 (b) — a [PRESS] whose window an effect took over reads its length from the
+effect that took over (pressEffectHandoffRow; the successor aura's duration):
+Tricks of the Trade 'lasts 30s' -> 'lasts 10s'; Tricks
+lines 932 | 1,548; scan5 pressLastsTriggerWindow 159 -> 0 | 258 -> 0,
+offListPressLine lastsOvershoot 6,411 -> 5,972 | 8,166 -> 7,470. (c) — a
+channel its bolts measure (Ultimate Penitence) ends at its bolts when the
+caster's own REMOVED of the aura is logged early: channel lines 8 | 32;
+channelEndedBeforeItsBolts 4 -> 0 | 11 -> 0. Its (a), a burst aura with no
+logged REMOVED, is split off as T308 / T309.
+T287 — our side's aura-only activations (Spirit of Redemption, Barkskin, ...)
+stop at the round's end: [PROC] / [TEAM] [PROC] / [YOU] [PROC] -48 | -39;
+ownNoPressLineAfterRoundEnd (every such row after the round's end) 30 -> 0 |
+36 -> 0.
+T270 — Brewmaster Celestial Brew / Purifying Brew / Black Ox Brew read the Keg
+Smash, Tiger Palm, Face Palm, Blackout Combo and Meditative Focus reductions
+and Black Ox Brew's refill (DB2 tooltips): 0 | 198 press lines plus 6 roster
+lines (Fortifying Brew 360s -> 277–360s; 605 holds no Brewmaster); backBeforeNextSplit Celestial Brew 54 -> 0, Black Ox Brew 3 -> 0,
+offListPressLine backBeforeNextPress 150 -> 93 on 1215 (so backBeforeNextSplit
+checks 150 -> 93 rows there).
+T292 — Call of the Elder Druid's +1 charge (aura 411) keeps a second Frenzied
+Regeneration press inside 2 s as its own press: Frenzied Regeneration lines
+289 | 185, with their [STATE] / [RES] / [CD PRIOR] context.
+Full check (Mac, dev 87e3bc72c -> 3bf27b642; 605 | 1215, contexts 3,519 |
+2,955): changed contexts 289 | 430; scan5 in-total violations on 605
+28,569 -> 28,376; rose 1 | 0, pressChainLasts / nominated (inventory) 2,601 ->
+2,604 on 605, one more Tricks of the Trade press nominated by T284's hand-off
+(three views of it; distinct facts 999 -> 1,000); gates identical
+on both. T284's review fixes then restored two presses that 3bf27b642 had
+regressed: Shadow Rift 1 s -> 2 s (the only change in three 1215 contexts, so
+the old 1215 diff reconciles to 427 changed contexts; not a new measurement)
+and Roll the Bones 30 s -> 60 s (three views the old lastsOvershoot count had
+read against a 1.4 s marker). Final bundle on the cover set (wsl2, 87e3bc72c ->
+ce9d4c928, 1,140 contexts): in-total 11,533 -> 11,402, rose 0, gates identical;
+its last T284 commit was cover-checked in the lane (87e3bc72c -> ef784ed16:
+11,516 -> 11,402, rose 0).
+
+v683 (pipeline batch B265, Mac bundle M4: T268 T270b T291 T307 T308, on dev
+842058d06). Full check on wsl2 (BM-5-M4, 842058d06 -> cb53c2111; 605 | 1215,
+contexts 3,519 | 2,955): changed context files 209 | 268, signed lines
+2,431 | 4,828 (the runner's filtered diff: 200 | 127 files, 899 | 910 lines);
+gates identical on both. Per ticket (signed lines naming the spell, filtered
+diff):
+T291 — Void Metamorphosis 1217605 (Devourer) prints as a press the log writes
+only as its form, the GH #193 way (user 2026-11-27): friendly [PROC] -> [CD]
+`(pressed; the log has only its aura)`, enemy [ENEMY CD] / [RES] without
+`(no press)`; Void Metamorphosis lines 824 | 402; listGapPress form/ally,
+form/enemy, form/owner 152 + 184 + 76 -> 0 | 134 + 312 + 67 -> 0; the
+inventory kind resEnemyLeftPastLogEnd moves rows from `no press` to `outran
+its length` one for one (117 -> 3 and 251 -> 365 | 160 -> 0 and 291 -> 451).
+T268 — 12.1.5 went live on EU a day after NA, so EU logs of that day read the
+pre-12.1.5 Holy Priest cooldowns: 605 unchanged (its captures were identical
+in the T268-only run, BM-4-M4); 1215 Holy Word lines 459, Chastise 45,
+Apotheosis 36 (e.g. Chastise 23–55s -> 23–40s in the cooldown kit);
+backBeforeNextSplit Holy Word: Serenity 66 -> 0 and Sanctify 9 -> 0,
+offListPressLine backBeforeNextPress 93 -> 18 on 1215. The parser carries the
+field it reads (capture hashes change on both corpora).
+T270b — one charge given back on a one-charge pool is a reset for the 2 s
+fold: on 605 the restored 2:39 Chastise press of d5f35ce9 r6 (7 lines; they
+also name Holy Word), which leaves "your CC ready" at 2:46 and 3:01 —
+killWindowReadyGrid (printed ready, not ready at the printed second) 2 -> 0,
+drReaderAgreement killWindow:unresolved 420 -> 418; no 1215 lines apart from
+T268's.
+T308 — a burst aura with no logged REMOVED that is surely still up runs to
+its last evidence row (own damage/heal row, or a REFRESH / DOSE plus its
+official length), capped by the next press, death or the round's end: burst
+headers, target, defensive and ally-overlap rows 20 | 19 signed lines, plus
+one removed legend line on 605; ledgerWallSchool falls 6 -> 0 | 6 -> 0.
+The T308 gate reads a re-applied life's evidence up to the new application
+(80-PIPE-258), and splits the new application's millisecond by log line
+(80-PIPE-259; auraSurelyUpEndMs gains an `untilLine` option no product
+caller passes): 605 has no re-applied life, and 1215 has 3, none with an
+evidence row past its official end; no life's REMOVED shares a millisecond
+with the next APPLIED (0 | 0), so the counts are unchanged.
+T307 — the recast-floor scan keeps the paid presses around a bonus-charge
+press; it feeds no prompt (cdRecastFloorGenerated 22842|105 stale until the
+GH #115 regen).
+scan5 in-total 28,785 -> 28,365 | 33,089 -> 32,420 (pre-T314 accounting);
+rose only the inventory relabel above.
+
+v684 (Mac bundle M5: T314 T324 T321 T329 T330 T319 T274 T323 T309 T289 T316,
+on dev 688756324). Full check on wsl2 (BM-1-M5, 688756324 -> b94f4b58f; 605 |
+1215, contexts 3,519 | 2,955; the later bundle commits 0fa3d91a6, 2c5281385
+and the T309 assembly-review fix are measured on their lanes at 0 real cases
+and 0 changed scan rows): changed context files 3,515 | 2,955, nearly all from
+the kit legend; scan5 in-total 2,055 -> 1,609 | 1,896 -> 1,580, rose 0 of 765
+| 729 kinds; gates identical. Per ticket (scan kinds the ticket targets; the
+signed-line counts are the runner's tagged diff):
+T324 — an enemy Feign Death without Survival Tactics prints `Feign Death (drops
+targets; no absorb without Survival Tactics)` (user wording 2026-11-28):
+feignNoTactics 81 -> 0 | 18 -> 0; [ENEMY DEF] Feign Death lines +81 | +18.
+T316 — a kit entry that prints a range never shows a soonest return above the
+unit's own shortest recast (`ownShortestRecast`, read by the kit and scan5
+t16); entries that print one number keep it. The kit legend drops "— the same
+range the [RES] rows print" (false after T316). kitSoonestAboveRecast 20 -> 0 |
+15 -> 0.
+T321 — an unseen save says `removed early` only when even its unseen life falls
+short: unseenTailRemovedEarly 15 -> 0 | 3 -> 0; [ENEMY DEF] lines changed 15 |
+3 (e.g. Cloak of Shadows loses `removed early`).
+T323 — small slips (a grip stop is no cancel, a kicked bar is no refusal, The
+Hunt's effect span): effectSpanSideAuraEnd The Hunt 2 -> 0, kickedBarAsRefusal
+1 -> 0, resEnemySameSecondPressMissing 18 -> 0 | 12 -> 0.
+T309 — Dark Transformation (+1 s per Death Coil / Epidemic), Pillar of Frost
+(Chosen of Frostbrood) and Combustion (Fired Up, Savor the Moment) read their
+extensions: resEnemyLeftPastLogEnd 294 -> 0 | 264 -> 0; exact clean lives on
+605 | 1215, Dark Transformation 12 -> 611 of 637 | 17 -> 300 of 313, Pillar of
+Frost 46 -> 118 of 119 | 22 -> 46 of 58, Combustion 3 -> 471 of 479 | 3 -> 433
+of 451 (lane counts).
+T289 — a Windwalker's Rising Sun Kick / Fists of Fury cooldowns read Sharp
+Reflexes and Zenith, and a Rushing Wind Kick press does not spend the kick's
+charge (the log alone; DB2 shares charge category 1518): lane counts of
+impossible re-presses 987 -> 372 | 939 -> 276 (kick), 390 -> 268 | 378 -> 229
+(Fists of Fury). It changes kick ledger entries.
+T319 — Tear reads Circle of Life and Death (-20 %): shortenedDuration Tear
+4 -> 0 | 12 -> 0 (lane scan).
+Not attributed per ticket: [RES] lines +-812 | +-708, [OFFENSIVE WINDOW]
++-18 | +-18, ledgerWallSchool 24 -> 0 | 10 -> 0, ownShieldNotPopped (Dark Pact)
+3 -> 0 on 1215 (unchanged on 605).
+T314 (scan5 accounting: measurement and model-gap checks out of the total),
+T329, T330 (scan predicates shared with the product: reflectRowsByCaster,
+reflectedCopyUp) and T274 (timewalkerCap) change no prompt line.
+
+v685 (Mac bundle M6: T334 T339 T318 T293 T322, on dev e2ff2b94a). Full check on
+wsl2 (BM-6-M6, e2ff2b94a -> 296cabd50; 605 | 1215, contexts 3,519 | 2,955):
+changed context files 94 | 41, menu files 6 | 1; scan5 in-total 1,770 ->
+1,755 | 1,845 -> 1,839, rose 0 of 765 | 738 kinds; gates identical. Per ticket
+(the runner's line diff):
+T318 — a teammate's Lead the Charge (Divine Steed, within 12 yd) gives 3 s back
+to a unit's movement cooldown: [PRESS] / [YOU] [PRESS] lines with an earlier
+`back` (or `a charge left`), Divine Steed 128 | 59, Shimmer 54 | 42;
+backBeforeNextSplit Divine Steed 6 -> 0 | 3 -> 0.
+T334 — Rescue 420217 is the rescued unit's own row, not a press: [YOU] [CAST]
+Rescue lines -2 | -4.
+T322 — a kick-eaten lock no longer ends on an action-bar override gained after
+the kicked cast began: kick-eaten menu rows 6 | 2 changed (e.g. ourLowPct 36 ->
+14).
+T293 (a proc's healing after a break press is no self-heal answer; the owner's
+own press of the proc's spell keeps its credit) changes no printed line on 605
+or 1215; T339 (cooldownRecastScan: no recast gap ends on an aura-only entry) is
+eval-only.
+
+v686 (pipeline batch B269, WSL bundles W5 + W6 + W7 pushed together; user
+ruling 2026-11-26: bundled). Each bundle was checked on its own by wsl2, one
+on top of the other (BW-5-W5, BW-6-W6, BW-7-W7: parent = the bundle below,
+both sides on one machine, 605 | 1215); the numbers below are each check's.
+W5 — T193: Ebon Fever cuts Virulent Plague and Dread Plague to 18 s, and a
+re-stated dot is the run it re-states. [ROT PRESSURE] lines changed: 8 | 12
+timed rows (plus 6 legend headings on 1215); scan5 rotDotCount overcount 3 -> 0 (605), undercount 6 -> 0 (1215); nothing
+rose; gates identical.
+W6 — T264: Eye Beam's cooldown under Cycle of Hatred. In the bundle check,
+120 [PRESS] / [YOU] [PRESS] lines changed on 1215: 117 Eye Beam back times 2-3
+s earlier and 3 Essence Break rows (e.g. c964b67e r5, Essence Break's own
+cooldown 35 -> 32.5 s). The lane's own measurement (its base): cooldownRecastScan
+Eye Beam model-impossible recasts 16 / 662 -> 0 / 662 on 1215. T255 (user ruling R108):
+Kingsbane's stacking buff 394095 is the 385627 press's own effect, so the
+`Kingsbane (no press)` [ENEMY CD] / [TEAM] / [YOU] [PROC] lines go
+(pressOwnEffectNoPress 40 | 27 -> 0). scan5 in-total 28,268 -> 28,244 |
+32,724 -> 32,659; the one rise, auraActivationNoLine Kingsbane 0 -> 40 | 0 ->
+27, was the check lagging (it saw the press's own effect as an activation
+with no line once the wrong line went) and is fixed in this batch by an
+eval-only change that skips exactly the rows the product files under
+pressOwnEffects, matched on their own millisecond (40 | 27 -> 0, measured on
+T255's own captures); gates identical.
+W7 — T272 (user rulings R119 / R120): the Outlaw cooldown ledger credits
+Restless Blades per press: every changed [PRESS] / [YOU] [PRESS] line names an
+Outlaw ability (605 755 + 214, 1215 2,369 + 1,054), as do 218 of 221 | 1,155
+of 1,206 [RES] lines (wsl2's per-class split of the full diff). The lane's own
+measurement (its base): scan5 restlessBladesRefusedAfterBack 45 -> 0 (1215).
+In the bundle check the rises are the ruled under-credit direction (backBeforeNextSplit Sprint 0
+-> 27, Grappling Hook 0 -> 6, Adrenaline Rush pressedInside 0 -> 12,
+resCdBeforeNextPress 0 -> 6, offListPressLine backBeforeNextPress 150 ->
+180). T283 (user ruling 2026-11-26): a deferral shield's absorb rows are the
+attacker's damage; the deferred-damage legend wording changes in every context
+(about 11,400 | 10,300 legend lines); allyOverlapDeferral deferralLeftOut 437
+-> 0 | 749 -> 0, killFocusOverSpan open 227 -> 0 | 519 -> 0. scan5 in-total
+28,773 -> 28,250 | 33,521 -> 32,749; gates identical.
+T283's kill-attempt pick, when deferral rows make an enemy's damage sent
+differ from what it took, takes the most-sent enemy inside the bracket that
+clears the 30k taken floor (fact2 2026-10-20: the target is the one hit most
+inside the bracket) instead of dropping the attempt: measured by the lane's
+probe on T283's captures, 605 0 | 1215 2 kill attempts change target
+(cfe9ade3 r4, a5680ac0 r2), no attempt is newly dropped (90 | 40 dropped by
+the floor, as before). Review follow-ups to that pick: a fallback re-cut
+judges its rivals inside the bracket by the pick's own rule; the team focus
+share a kill attempt, the burst ledger and the DPS metrics print is one
+predicate (sentSharePct) held to 0-100 when deferral corrections net a
+target's taken damage below what was sent (every printed share reading on
+T283's and T303's captures, 29,263 | 24,459, was already inside 0-100: 0 | 0
+printed lines change; when a share would leave 0-100, the clamped value is
+what the KILL ATTEMPTS line, the burst ledger and the desktop cards print). The lane's probe after these:
+kill attempts 605 0 | 1215 2 retargeted, 90 | 40 dropped by the floor, as
+above. The kill-attempt gates (fact2Scan killTargetInside, scan5
+killFocusOverSpan) now read the pick's rule, measured: killTargetInside 605 2,344 checked / 6
+violations -> 8,797 / 0, 1215 1,347 / 3 -> 6,858 / 0 (the 9 were the gate's
+own misreads), killFocusOverSpan 28,750 / 0 | 23,922 / 0. The gates still
+re-implement the pick and disagree with the product in three constructed
+shapes (the primary threshold read over the bracket plus 5 s, the Spirit of
+Redemption form cut, a death in the second after the bracket), gate-side
+only, 0 | 0 on the corpora; tracked as T326 (the gates call the product's
+pick).
+T272 on top of T273 (W4) corrects one W4 test expectation to R119's 0.8 s a
+point (a supercharged Between the Eyes pair: [10, 6] -> [8, 4.8] s).
+The bundle checks ran before v678's eval changes reached their base, so they
+do not measure v678's channel-tail and external-share scan readers together
+with T283. Re-picked onto v682 (842058d06), then onto v683 (688756324, B265)
+v684 (e2ff2b94a, B268) and v685 (c7c07f9e0, B270), with every changed line identical (the
+predicate-index tables only re-padded around B265's rows). On top of v683 two of the pair's readings had to meet:
+Kingsbane's stacking buff is owned by its press over the press's whole life as
+the timeline prints it, T308's run-on included (otherwise a 394095 inside the
+run-on printed a second `Kingsbane (no press)` line, on the enemy and the
+friendly timeline), every reader of an aura's life or ownership takes the
+printer's bounds (with the units T308's run-on needs), and every pairing that
+decides whether an APPLIED opens a new life reads one predicate,
+`appliedRestatesRun` (T193's re-statement, inside or past the official length;
+otherwise a re-stated, still-ticking dot with no REMOVED ended its burst at the
+re-statement; the run's anchor moves on an APPLIED, a REFRESH or an
+APPLIED_DOSE, as the interval builder's). T255 changes the timeline only (user
+ruling 2026-11-28): the readers that ask whether an offensive cooldown was
+active or started (the pre-wall panic check, [friendly offensive CD active],
+the threat / under-fire checks) keep dev's reading, every 394095 stack its own
+offensive aura, because their own pairing of the stack to its press kept
+producing false panics that dev does not (sol reviews 80-WSL-BW57-8 to -11);
+ownership reaches them with one aura-life source in T340, and the pre-existing
+shapes of BW57-9 are T340 / T341.
+Three readings sol found worse than dev in BW57-12 are fixed on top: a stack row
+first seen as a REMOVED_DOSE is not read as a gain (T264: a cast-dose trigger
+needs a row that adds a stack); past the official length the ticks carry an old
+run only up to the press its re-APPLIED pairs with, the source's latest SUCCESS
+on the holder within enemyCDs' own 2 s press-aura window (The Hunt re-cast 1.6 s
+before its APPLIED ran its burst 91 s long); and the re-announce join keys on
+the caster's GUID, so a same-name summon or player never lends its run to
+another's (T193 on B269; corpus intervals changed 0 / 102,805 units on the 605,
+2 / 77,850 on the 1215: a Necrotic Bolt of two same-name summons, corrected, and
+a Virulent Plague split while it ticked through Outbreak, which prints nothing).
+That Virulent Plague split stays open: on the 1215 edbc1d19 round 4 the run
+breaks at 67.702–70.666 s although ticks at 69.172 and 70.664 s continue it with
+no REMOVED. Dev leaves a wider gap there and the round-12 candidate kept the run
+whole; no [ROT PRESSURE] line prints on any of the three, and the shape goes to
+T341. One stack gained credits one cast of a cast-dose trigger, so the duplicate
+SUCCESS row of one Essence Break gives Eye Beam its 2.5 s once (BW57-13 #3; 0 | 0
+such row pairs on the corpora); a stack count that bounces 2 → 3 → 2 → 3 between
+the two rows still credits two (BW57-14 #1). That one and two BW57-13 findings
+(a Hunt re-cast aimed at another unit; a tick logged after the round's end) hold
+only on constructed inputs, print nothing on the 605 or the 1215 and are
+recorded in CODEX-DEFERRED, not fixed: each fix attempt on the BW57-13 pair
+turned a real reading wrong.
+
+v687 (Mac bundle M7: GH233 T349 T351 T336 T327 T315 T337 T317 T350 T346 T353
+T347 T254 T359, on dev 7ae6a5ef8). Full check on wsl2 (BM-7-M7, 7ae6a5ef8 ->
+79c73a051; 605 | 1215, contexts 3,519 | 2,955): scan5 in-total 1,436 -> 1,375 |
+1,661 -> 1,503; rose 3 of 767 | 3 of 750 kinds, all inventory rows (not in the
+total); gates identical; no coverage drop. Per ticket (the runner's line diff,
+split by the lines each ticket writes; the lanes' own measurements where named):
+T254 (user ruling R107) — silences with a cooldown of their own (Shadow Priest
+Silence, Strangulate, ...) are controls in the kit: [YOU] [CC] +523 | +232 and
+[TEAM] [CC] +988 | +464 press lines; the old
+[YOU] [PRESS] / [PRESS] lines of those silences go; [CC NOT LANDED] silence rows
+move onto the press line as `[IMMUNE — ...]` (48 | 15) or `[MISSED on ... —
+...]` (14 | 6), and the legend line goes with them (31 | 18); [CC ON TEAM] /
+[SILENCE] gain `pressed during it: Silence ×N`; their [RES] entries follow the
+cooldown. Lane measurement: ledger rows Silence 0 -> 143 | 79, Strangulate 0 ->
+256 | 125; crisis points unchanged (7,948 | 6,513). The inventory rise
+controlNoPlayerEffect / undetermined 14,357 -> 14,368 | 11,756 -> 11,759 is the
+new silence controls entering that inventory.
+T337 — a Havoc demon form runs its presses and Eye Beams, and Shattered
+Destiny's Fury lengthens it (0.1 s per 12 Fury; a holder's loadout duration,
+printed without an application time, is a floor): [OFFENSIVE WINDOW] 14 | 21-24
+and [ENEMY CD] (`Metamorphosis
+(source unknown)` fragments gone, `[friendly offensive CD active]` where a form
+now runs) lines, plus the Metamorphosis [RES] entries. Lane measurement:
+holders' closed forms within 0.5 s of the logged end 656 / 725 | 485 / 541.
+scan5 resEnemyLeftPastLogEnd never removed / removed after the log end 45 -> 0
+| 133 -> 0 and ledgerWallSchool 16 -> 0 | 8 -> 0. The inventory row
+resEnemyLeftPastLogEnd / outran its length 226 -> 235 (605; out of the total:
+an aura still up at the slice's end past its own length, where the line's end
+is the least the log shows) is not split by ticket here: the scan JSONs stay on
+wsl2, and T337's own cover check had no rise in it.
+T350 (GH #223, ruling R50) — a kill-window hold of an Anti-Magic Shell press ends
+at the shield's own REMOVED: 605 [KILL WINDOW] lines 20 old -> 20 new in four
+Death Knight rounds (none on 1215); scan5/t350 kwAbsorbShieldHeldPastRemoved 8 / 221 -> 0 | 2 / 63 -> 0.
+T336 — a Guardian Spirit Divine Hymn puts on the priest is no press, in three
+605 rounds: e7444643 (the owner's [YOU] [CD] Guardian Spirit at 1:34 becomes
+[YOU] [PROC] `(no press)` and its [BUFF FADED] line at 1:36 goes), b81efd46
+([ENEMY DEF] `[no press logged]` at 1:01, and the [VULNERABLE] window moves
+1:59–2:04 -> 1:06–1:34, and its 1:42–1:58 [KILL WINDOW] on the Holy Priest
+goes in all three owner views), a431153b ([ENEMY DEF] at 1:38); cdResidual Guardian
+Spirit 3 -> 0 (605).
+T317 — a Stasis replay is read off the storing aura's doses and the cast's
+cost: Evoker [PRESS] lines +40 / -29 on 1215 (Dream Breath +40 / -26; three
+Cauterizing Flame lines at 0:27 in 1a3e867a, one per owner view, go); one
+1215 [KILL WINDOW] window (d9ed7bd2 r1, 1:13–1:17 on the Preservation Evoker,
+three owner views) is new; listGapPress offList ally / enemy 8 / 6 -> 0 and
+offListPressLine noPress 3 -> 0 (1215); the inventory rise pressLastsCutShort
+456 -> 459 (1215) is one new Dream Breath [PRESS] line in three owner views,
+joining its siblings' class.
+T359 (GH #159.1) — gap-closer readiness reads the shared cooldown model:
+3 [PRESS] lines on 605 (one press, Sacred Weapon back 3:25 -> 3:18: the
+Holy Armaments alias now prices on one entry); kick-eaten menu reasons only,
+0 outRangeable verdict flips; cooldownRecastScan impossible gap-closer recasts
+1,388 | 1,191 -> 917 | 583. T347 — a kick's lock does not stop a late override
+while it sits on the bar: lockStopsLateOverride 104 | 104 -> 0,
+healerLockLateOverride 36 | 18 -> 0. Menu rows changed in the bundle: 8 | 4.
+T359's own check counted 5 | 3 kick-eaten reason rows; one 1215 row
+(30ffed47 r1, Mind Freeze on Cyclone at 68.2 s) is T337's (`enemyBurst=
+Metamorphosis (source unknown)` -> `Metamorphosis`); the rest are not split by
+ticket here.
+T346 and T353 (desktop panic badges: a defensive that covered something is no
+panic press; a press past the round's end is not judged) change no prompt line:
+panic-badged presses 1,336 | 652 -> 500 | 167. T327 (desktop 受疗 reads the
+by-victim absorbs: 0 / 7,036 | 0 / 5,910 totals off), T351 (GH #210, fact2Scan
+invisAfterAction 13 / 212 | 12 / 143 -> 0), T315 (scan5 class-C checks read the
+producer's own predicates: in-total 758 -> 525 | 922 -> 712 on its base), T349
+(GH #232, docs: the datagen build 12.1.5.70391) and GH233 (an e2e wait) are
+eval, desktop or docs only.
+
+v688 (pipeline WSL bundle A = W8 + W9 + E1 + W10a: T252 T286 T296 T247 T297 T282
+T288 T275 T295 T298 T299 T303, on dev d6be4e375). The chain the bundle checks
+BW-8, BW-9, BW-E1 and BW-10-W10a passed on (gates identical; no scan kind rose
+but BW-E1's one per corpus, T295's newly checked Divine Protection rows, below)
+is re-picked onto d6be4e375 without T301, whose review fixes are written against
+an aura-row split dev no longer has (it follows in the next bundle): 47 commits,
+one import line restored for dev's T346 and T303's legend taken into the zh
+prompt goldens, changed lines identical but for import lines merged with dev's
+renames. This bundle's own full check (BW-13-A on wsl2, d6be4e375 -> 45973acb1,
+605 | 1215): gates identical; scan kinds rose 0 | 0, fell 6 | 5; in-total
+violations 11,283 -> 8,775 | 10,085 -> 7,760. Every fallen kind is attributed
+below. Per ticket (605 | 1215; a number measured on the ticket's own base says
+so, and one the tickets share is marked not split by ticket): T252 (user ruling
+R105) — our disarm on an enemy prints the [DISARM] line (target, by whom,
+length, trinket break), and a refused disarm press says PARRIED / DODGED /
+MISSED: +3,658 | +3,594 [DISARM] lines; enemyDisarmLine 2,139 | 2,148 -> 0,
+disarmMissTag 37 | 18 -> 0, pressMultiBreak 174 | 183 -> 0; the [DISARM] legend
+now reads "a disarm on that player (your team's or an enemy)" (993 | 930 legend
+lines reworded, 526 | 516 files newly carry it). T297 — a disarm or root the
+round ended on is never bound to a trinket press, on either side. T286 — a
+press's triggered heal logged a millisecond before its aura row is the press's
+(press HP read in place). T296 — Survival Instincts is priced by log date (the
+2026-09-01 Feral PvP hotfix): on its own base talentWallPrinted Survival
+Instincts 27 -> 9 and stackedWallPrice 4 -> 0; in this bundle (on d6be4e375)
+talentWallPrinted Survival Instincts 29 -> 0 on the 605 (unchanged on the 1215).
+T247 — Survival of the Fittest with Shell Cover is 33 %, not 25 %:
+talentWallPrinted Survival of the Fittest 319 -> 49 | 186 -> 54;
+stackedWallPrice 33 | 27 -> 0 in this bundle, T296 and T247 together (on their
+own bases 4 and 29 | 27; not split by ticket); one 605 menu row more (856fd105
+r4). T282 — Guardian Spirit's Guardian Angel clock starts at the pressed buff's
+end on the press's own target, not at the Divine Hymn copy's removal (one
+cover-set candidate, the Holy Priest's [VULNERABLE] window 1:16–1:25 in d5c8aca1
+round 1, which BW-13-A also adds on the 605 in two owner views; none on the
+1215). T288 — one Felblade press logging two cast ids in one millisecond (213243
++ 232893) is one press, judged by the companion row's school. T303 — a
+Mistweaver's Fortifying Brew (120954) holds damage back into Stagger: its absorb
+rows are a deferral, the held part prices its wall, and the deferred legend
+names the brew (1,140 cover contexts). Eval-only, measured by BW-E1 (a scan's
+own change cannot show in BW-13-A, which runs one scan version on both sides):
+T275 (pressedInsideNeverBack reads a variant's press: Predator's Wake 36 -> 0 on
+the 1215, and pressedInsideSplit's Predator's Wake 36 -> 0 with its checked rows
+54 -> 18), T295 (talentWallPrinted maps a printed name to every talented aura
+id: Divine Protection 6 -> 11 | 6 -> 9, BW-E1's one rise per corpus, from newly
+checked rows), T298 (spellRangeGroundTruth measures an ally buff to the ally it
+landed on), T299 (saveCdImpactScan prices an Aura Mastery press's wall as the
+product does).
+
+v689 (pipeline WSL bundle B: T301 T279 T310 T320 T340 T341 T302 T326 T373 T325
+T372 T290 T344 T345 T265 T313 T306 T280 T305 T311 T356 T312 T331, on dev
+c4cee5c06).
+The lanes' tickets re-picked onto c4cee5c06 with the fixes of the bundle's two
+assembly reviews (80-WSL-BWB-1: the T326 follow-up, T345-bwb, T305g-bwb / -bwb2,
+T301-bwb, T341-bwb, T279-bwb; 80-WSL-BWB-2: T331-bwb2 / -bwb3, the per-hit
+duration walk and copies-elsewhere reading T331's cast-backed REMOVED + APPLIED
+pairs) and two import-order lint lines. This bundle's own full check (BW-16-B,
+run on wsl-machine1, c4cee5c06 -> 3665a9525, 605 | 1215): gates identical; scan
+kinds rose 4 | 3, fell 51 | 32; in-total violations 16,090 -> 11,349 | 13,425 ->
+9,497. 3665a9525 captures byte-identical to 112dc8cd1 (the head before
+T331-bwb2): the walk change moves 55 | 1 priced DoT lengths, all shorter, and no
+printed line. The last fix (T331-bwb3, ff2f29058: a same-millisecond tie anchors
+the walk on its last row) captures byte-identical to 3665a9525 too (605
+d0abdaa7, 1215 dc8a073c); by its own tie probe over every priced anchor
+(10,601 | 13,455) it moves one priced length, 8f097c74 r5's Vampiric Touch 21 ->
+25 s (back to its pre-T331-bwb2 value), and nothing else. Per kind (605 | 1215;
+numbers the tickets share are marked not split by ticket, and a ticket whose own
+effect this check cannot show says so): T356 — Capacitor Totem's [HEALER
+EXPOSURE] reach depends on readiness: capacitorWindow own radius-40 yd | press
+ready | listed 0 -> 276 | 0 -> 189. The other capacitorWindow rises (the two
+on-cooldown no-line cells +6 | +6 and +9 | +9, within own radius | press
+ready | no line +3 on the 605) are not split by ticket; every capacitorWindow
+move is between its readiness / listing cells, the category's total unchanged
+(1,588 | 1,131). T280 — a guarded position read never interpolates across a long
+gap with no rows: petKickerMissed 4 | 5 -> 0 (56d74f09 r1, the nearest pet 23 ->
+22 yd across a 5.0 s gap), ccDistanceLongSpan interpolated 1,960 | 1,716 -> 0,
+beyond the control's reach 141 | 96 -> 0. T305, T311, T312 (with T280 and T356;
+not split by ticket) — a [HEALER EXPOSURE] threat must be able to land: the
+healer targetable, the threat in reach of its own cast, the stun's creature
+type: exposureThreatUntargetable 1,168 | 822 -> 0, exposureThreatReach 541 | 456
+-> 0, exposureThreatCreatureType (Wake of Ashes on a Humanoid) 18 | 6 -> 0;
+[HEALER EXPOSURE] lines -1,647 / +1,333 | -1,203 / +906, so the four
+exposureThreat* checks read 8.1 % | 7.3 % fewer rows (exposureAlreadyInEnd 5.7
+% | 6.6 %, exposureLosRawSweep 5.7 % | 6.2 %). T325 — an offensive re-stealth
+Vanish its holder ends with its own action is not a forced immunity (a Vanish
+inside the five-second credit window can still count): immunityBaitedSelfBroken
+Vanish 203 | 141 -> 0 (its checked rows 1,670 -> 1,449 | 1,272 -> 1,125), and
+the clause and check it introduced, stealthSelfEndedClause missing 634 | 636 ->
+0 (637 | 639 -> 0 on its own base). T320 — enemy Purgatory and Kill or Be Killed
+print their cheat-death line: cheatDeathProcNoLine 5 -> 0 on the 605 (none on
+the 1215). T331 — a DoT re-pressed as REMOVED + APPLIED re-anchors like a
+refresh: rotDotCount undercount 3 -> 0 on the 605 (45e12c2b r2 1:06, 5 -> 6
+active DoTs, three owner views). T279 and T372 (not split) — the owner's Command
+Demon is not a pet Spell Lock, and a pet's baited kick counts for its owner:
+sameSecondIdenticalLine [KICK] 1 | 5 -> 0, [KICK] lines -22 / +18 | -40 / +21
+(d86164f1 r2 2:35's two "hit nothing" lines gone). T301, T340, T341 (not split)
+— a reflected copy of an offensive debuff on its original caster is no evidence
+that cooldown is active (be070452 r3 0:20: Dark Pact loses [friendly offensive
+CD active] in all three owner views), offensive-aura ownership and aura lives
+read one builder: offensiveTagNoCooldownUp 20 | 27 -> 0, offensiveTagWrong 3 | 6
+-> 0 | 3, healerHeldFriendlyTag 6 | 12 -> 0, pressEffectRefusedListed (refused
+REFLECT) 3 -> 0. T373 — a later, separate SPELL_CAST_FAILED is not the bar's
+end: refusedAfterPress 2 -> 0 on the 605 (two [CAST STOPPED] lines),
+kickEatenCancelsShort 4 | 6 -> 0 (player kicks whose cancel count is now whole:
+bf182e5d r2's Counterspell 18 -> 19, eadf9636 r3's Wind Shear 7 -> 8). Not split
+by ticket: reachStatedWholeBuff (purger reach) 10 | 3 -> 0 | 2 (90c01e7f r2 2:02
+no longer claims no purger had range until 2:07), exposureThreatUnderCover
+470 | 291 -> 440 | 285 rows, inventory included (in-total 13 | 0 -> 0),
+exposureAfterHealerDeath 6 -> 3, ownShieldNotPopped Holy Bulwark 93 -> 90,
+externalUnusedOutOfReach 0 | 1 -> 0. T290, T344, T345 (DoT, Melt Armor and
+Dawnlight extensions; T345 per user ruling, +8 s per spent Dawnlight charge on a
+target already carrying the caster's copy, plus Endless Gleam) and T265
+(Harpoon's cooldown) have no scan kind of their own here; their numbers are on
+their own bases in the attempts. Eval-only or desktop, so this check (one scan
+version on both sides) cannot show them: T310, T302, T326, T306, T313.
+
+v690 (pipeline Mac bundle M8: T352 T363 T369 T364 T227 T360 T361 T365 T366 T367
+T368 T370 T371 T392 T391 T378 T399 T377 T382 T383 T385 T390 T419, on dev
+499d336ef).
+Assembly reviews 80-PIPE-267-M8 (11 findings) and -2 (2): fixes T370's silence
+caster DR level (#3), scan5/t91's missing-removal and recast-vs-re-send rule (#4,
+-2 #1), T368's unseen-press countdown printed as its later bound `(≤Ns left)`
+(#6, user-chosen form; 0 | 0 printed lines in the corpora), a guardian's logged
+death caps its Guidance fade window (#7), the zh report gate fails a throwing
+derive (#10, -2 #2), 429227 in the curated-ID projection (#11); #2 #5 #8 #9
+recorded (constructed). #1: T227 changed the crisis dmg2s, so the reference
+tables were regenerated on the full archive at 407dba4e8 (behaviorPrior 42 / 99
+leaves changed, max |Δrate| 0.030; burstWindowPrior 1,095 / 2,334, +2 / -2, max
+0.140, T370 / T391 changing what counts as an answer; CD_HOARDED ref re-run
+unchanged at 16,063 / 5.3 / 13.8). Generated before dev's ff2f29058 (a same-ms
+tie in the per-hit duration walk), which burstWindowDecisionPoints reaches; not
+re-run.
+This bundle's own full check (BM-8b, run on wsl-machine2, 499d336ef ->
+b916396be, 605 | 1215): gates fell only — checkBehaviorPriorConsistency 32 | 49
+-> 0 and checkBurstWindowRefConsistency 424 | 313 -> 0 (the regenerated tables);
+scan kinds rose 12 | 12, fell 19 | 18; in-total violations 12,416 -> 11,322 |
+10,686 -> 9,480. Every rise is T352's new stasisReleaseForm inventory cells
+(Merithra's Blessing no cast logged 0 -> 2 | 0 -> 2, not cast under a control 0
+-> 4 | 0 -> 16, and their kin), none in the total. Per kind (605 | 1215; numbers
+the tickets share are marked not split by ticket, and a ticket whose own effect
+this check cannot show says so): T370 and T391 — the engine's control answer and
+the printed one agree: printedControlAnswerDiffers 259 | 210 -> 0 (on the
+earlier check against bundle B's candidate, T370 224 | 171 rows, T391 35 | 39),
+printedSummonControlAnswerDiffers 116 | 81 -> 0 (all T370); not split between
+the two: slowResponseRowDiffers 50 | 22 -> 0, [BURST ANSWERED] lines -286 / +292
+| -216 / +285 (root answers 525 -> 348 | 354 -> 201 as a root answers only on a
+melee spec; disarm answers 0 -> 97 | 0 -> 114). T370's roots also drop the
+pet-control rows the coverage scans read (petControlTiming checked 189 -> 140 |
+123 -> 87, answeredByOldSummonPulse 79 -> 46 | 51 -> 30: Earthgrab 118 -> 69 |
+78 -> 48, Landslide 7 -> 4 | 27 -> 21); its silence ends print on [SILENCE],
+[TRINKET] and [ENEMY TRINKET] (`Fireblood broke this silence after 1s`, `used
+Stoneform out of Silence (by …)`): 36 | 6, 21 | 3, 15 | 0 changed lines. T364 —
+a silence press carries its landing's DR: [YOU] [CC] 498 | 224 changed lines
+(`Strangulate → … [DR: Silence Full]`). T363 — Frenzied Regeneration joins the
+haste-scaled set, its [RES] entry printed as a bound: hasteScaledExactBack res
+589 | 779 -> 0 (its own check identical). T369 — a haste-scaled cooldown is
+priced with the unit's logged haste rating (the bound shortens; Frenzied
+Regeneration and Soul Immolation entries move cd: -> rdy:): [YOU] [CD] 6 | 1 and
+[DEATH] 2 | 0 changed lines (`Unused: Ironbark, Frenzied Regeneration`). Not
+split by ticket (T363, T369, T378): [RES] lines -3,192 / +3,191 | -2,802 /
++2,805, hasteScaledExactBack checked 1,413 -> 1,264 | 1,902 -> 1,761. T352 — a
+released Stasis is read off its doses: stasisNotCastControl 71 | 105 -> 0,
+stasisReleaseForm cast cells fell (Echo 67 -> 49 | 265 -> 209, Chrono Flames 11
+-> 0 on the 605), [YOU] [STASIS RELEASE] 53 | 92 changed lines. T367 — a free
+purge's talents apply, so Improved Spellsteal's +4 s makes a talented Spellsteal
+mage a purger with a cooldown (DB2 aura 107 +4000 on a mask covering 30449;
+talented re-presses 35, none under 3.994 s, untalented 138 of 287 under 4 s),
+which a non-critical missed-purge row no longer names (ruling A19 = C); the
+cleanse readers' move to the shared model was reverted inside the ticket.
+[MISSED PURGE OPPORTUNITY] lines -63 / +53 | -214 / +47, T367's own check
+identical (keyed by prompt, time, buff and target: none added, 10 | 167 removed,
+in 4 | 14 matches where that mage was the purger left; 33 | 45 changed in place
+to not actionable); [ENEMY CD] 30 | 56 and [ENEMY BUFF] 24 | 43 changed lines,
+of which the `unpurged for Ns; N purgeable buffs` tail is gone from 20 | 36 and
+22 | 34 (the rest keep it and add or revise the purgers' range /
+line-of-sight clause);
+unpurgedOutlastsBuffLine checked 568 -> 536 on the 1215. [KILL WINDOW] 33 | 43
+and [VULNERABLE] 9 | 0 changed lines are not split between T378 (Windwalker's
+12.0 4pc and Soul Immolation's reset; its own check 33 | 0 and 9 | 0, e.g.
+Strike of the Windlord back inside 0:50 -> 0:48) and T369 (its own check 12 | 43
+and 3 | 0, Soul Immolation's `≤N` bound shrinking, 0d211b8b 1:51 `≤11s` ->
+`≤5s`); T378 with T399, not split: resCdBeforeNextPress Tree of Life 15 -> 9 on
+the 605. Not split by ticket: teamHealWallUnnamed 6 + 3 -> 0 on the 1215,
+freeToPressPastReturn 3 -> 0 and auraMasteryInAccusation 42 -> 40 on the 605 and
+[DEFENSIVE AVAILABLE] 3 | 0 changed lines. T227, T360, T361, T365, T366, T368,
+T371 and T392's burst-danger exclusion have no scan kind of their own here;
+their numbers are on their own bases in the attempts. Eval-only, desktop or the
+zh report, so this check cannot show them: T377, T382, T383, T385, T390, T419.
+
+v691 (2026-12-01; pipeline Mac bundle M9, batch B282: T404 T421 T418). No
+prompt line changes (capture hash-equal). Eval-side only: scan5 computes
+shared producer extractors once per round, its slowest modules reuse
+round-level work (t234's burst points, parsed rows, t41) and fact9d reuses
+its heal pairing across one press's heal rows (T404, T421);
+gates that restated a producer decision now import the producer's constants
+and readers (t11, fact9e, t290, trinketLock; one exported 'presses before
+t' cooldown view), t279 matches a pet command by its own target, and the
+gates left are registered in the predicate index (T418); verify walks four chunks per worker by default, logs
+each chunk and the workers' tail, drops chunks a default cut left empty, and
+a join keeps the walk's chunk count and sorts each coverage row's hit and
+fail lists. Check BM-9 (dev
+cfce9a4fd -> b86351f13, wsl2, 605 + 1215): captures identical (3519 | 2955
+owners), gates diff 0 lines on both, violation kinds 837 | 826 all
+unchanged, in-total violations 11322 -> 11322 | 9480 -> 9480, inventory rows
+425929 | 380428 unchanged. The a1593e01f follow-up changes only chunk
+splitting and the order inside the join's coverage rows. Scan stages at
+--workers 8 (base / head) took 15.7 / 15.6 | 13.3 / 13.5 min against 21.6 /
+21.5 | 18.8 / 18.7 min in the earlier BM-8b check on the same corpora (a
+different job, and the scan5 work is in the delta too); the whole check took
+81 min against 104.
+
+v692 (2026-12-02; pipeline WSL bundle C, batch B283: T380 T381 T411 T406 T397
+T415 T276 T417 T375 T407 T338). Check BW-19-C (dev f14af150d -> 7263b5b45, wsl2,
+605 + 1215): captures hash-equal to the BW-18-C dry run (3519 | 2955 owners);
+changed context files 1460 | 1540 and menu files 8 | 18 (menu rows -8 / +8 | -18
+/ +18, T381's kick-eaten rows losing kickersInRange); gates diff 0 lines on
+both; violation kinds rose 3 | 5, all inventory rows outside the total, fell 9 |
+7; in-total violations 11911 -> 11315 | 10016 -> 9419; inventory rows 426849 ->
+426865 | 381236 -> 381260. Selected line moves (- / +): [ENEMY DEF] 102 / 815 |
+93 / 999, [TEAM] [PROC] 6 / 594 | 0 / 654, [YOU] [PROC] 3 / 353 | 0 / 327,
+[PRESS] 246 / 246 | 813 / 813, [YOU] [PRESS] 60 / 60 | 348 / 348, legend/other
+694 / 694 | 759 / 759. Bundle-wide falls not split by ticket:
+resEnemyLeftPastLogEnd 42 -> 0 and ledgerWallSchool 4 -> 0 on the 605,
+unseenPressStillUp sameId 6 -> 0 on the 1215. Per ticket, numbers on each
+ticket's own base from its attempt: T375 (GH #225 section B) -- scan5
+listGapPress 1964 -> 15 | 1839 -> 18, ccCastCasterLabel 77 -> 0 | 3 -> 0,
+kitDuplicateAbility 468 -> 0 | 549 -> 0, stasisListedFewerThanDoses 15 -> 9 | 21
+-> 20. Its Stasis follow-ups: ac5648756 repairs the M8/T352 regression where two
+doses of one millisecond collapsed into one, keeping both (the 0273385f r0
+fixture now names Reversion, Echo, Living Flame), and 7263b5b45 (codex
+80-WSL-BWC-3) lets such doses claim one press each and backfills a relisting
+millisecond once; two different spells cast within 5 ms of each other can still
+be claimed together (82-C analysis #4, 0 | 0 below); every 605 | 1215 release
+(214 | 496) is unchanged by both. T406 -- a press's own reflected chains, each
+below 5 % of the caster's max HP, combine with its companion damage when their
+sum reaches it (ruling B1): printed non-control [REFLECTED] entries 390 -> 394 |
+394 -> 402; fact2Scan reflectedLine wrong 6 -> 0 | 6 -> 0. T407 -- [ENEMY HARD
+CAST] reads the bolt's own cast id: the captures change on 1 | 3 distinct lines
+(3 | 9 owner lines); a both-teams-as-enemy probe also flips a fourth 1215 line,
+on the recorder's own warlock, which no capture owner renders; fact2Scan
+hardCastLanded wrong 0 -> 0 | 6 -> 0. T397 -- Between the Eyes gains `lasts` on
+117 | 485 [PRESS] lines and Holy Bulwark drops `lasts 20s` on 39 | 30 REFRESH
+lines (option A); offListPressLine lastsBeyond 18 -> 13 | 54 -> 15,
+sameSecondIdenticalLine [PRESS] 0 | 6 -> 0 | 0. T417 -- a shapeshift form
+re-sent within 5 ms is one aura: in 605 352b7bd2 r4-r6, 3 false [BUFF FADED]
+Ancient of Lore lines and 9 `(no press)` [PROC] lines (6 [TEAM], 3 [YOU]) are
+gone and 2 [BUFF FADED] (expired) lines are added; the 1215 is byte-identical.
+T338 -- pressed clean runs within 0.3 s of their priced duration (death-cut runs
+excluded): Breath of Sindragosa 4/71 -> 71/71 | 1/16 -> 16/16, Arcane Surge with
+Savor the Moment 12/91 -> 86/92 | 12/112 -> 108/115. T381 -- a Marksmanship
+shot's range is a floor: 8 | 18 kick-eaten menu rows lose kickersInRange (605
+6fe24f02 r4: a Marksmanship Hunter at 48.2 yd had printed an exact 0); no row
+added or removed. T276 -- 12.1.5 control and dispel fact gaps: its last attempt
+(the 80-WSL-BWC-1 fixes) leaves the 605 capture and scans unchanged and moves 2
+Malevolence interval decisions on the 1215. No page change: T380 (new
+killAttemptImmunityCoverage gate, 0/2494 | 0/2034), T411 (sacrificeKitLasts 1215
+9 -> 3 rows), T415 (Ancient of Lore stays on [ENEMY DEF]). Codex pre-push
+reviews 82-C-bundle-analysis and 82-C-bundle-eval-rest, counted on 605 | 1215
+(probes BW-C82-stasis, -misc, -kick, -evalrest): recorded at 0 | 0 -- analysis
+#1 (0 | 0 post-round-cast joins), #3, #4, #5 (0 | 0 rendered; one probe row on
+the 1215 is spell 1287663, not a [ENEMY HARD CAST] spell), #6 (every owner-name
+fallback, 966 | 585, takes a Capacitor Totem landing, the case it exists for),
+#7; eval #3; eval #4 (0 | 0 non-control above-floor lines without their amount;
+2 | 0 Holy Word: Chastise control lines print none, as control lines do; the
+gate passing a line whose amount was removed is constructed-only). Carried to
+the next round: analysis #2 (a kicker with no position sample leaves the
+in-range count exact; 2 | 2 counts that should be unknown), eval #1 (auraRuns
+lacks T276's no-charge join; 0 | 3 per-app rows), eval #2 (the t375 gate misses
+a same-millisecond relisted dose; 0 | 1 reachable blind spot) and eval #5
+(buffDurationScan --per-app `pressed` misses cross-id appliers; 268 | 590 rows).

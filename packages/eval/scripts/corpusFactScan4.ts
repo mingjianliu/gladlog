@@ -50,7 +50,6 @@
  *
  *   npx tsx packages/eval/scripts/corpusFactScan4.ts <captureDir> [--examples N] [--archive-dir <dir>] [--json <path>]
  */
-import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
@@ -70,7 +69,11 @@ import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData"
 import spellEffectGenerated from "@gladlog/analysis/src/data/spellEffectGenerated.json";
 import { ENEMY_IMMUNITY_SAVE_AURAS } from "@gladlog/analysis/src/data/spellIdLists";
 import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/auraIntervals";
-import { isNoWallPress, kitTextWithoutNoWallTags, wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
+import {
+  isNoWallPress,
+  kitTextWithoutNoWallTags,
+  wallStartOfRowMs,
+} from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import {} from "@gladlog/analysis/src/utils/castPress";
 import {
   applicableCCAvoidanceIds,
@@ -105,7 +108,10 @@ import {
   withoutDeferralTag,
 } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import {} from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
-import { kwTimedPressLengthS } from "@gladlog/analysis/src/utils/offensiveWindows";
+import {
+  kwShieldPressCloseS,
+  kwTimedPressLengthS,
+} from "@gladlog/analysis/src/utils/offensiveWindows";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { parseRawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
@@ -118,6 +124,7 @@ import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
 import { ccThreatReachYards } from "@gladlog/analysis/src/utils/spellRange";
 import { LogEvent } from "@gladlog/parser-compat";
 
+import { writeJsonIndent1 } from "./verify/jsonWrite";
 import {
   type IContext,
   type IScan,
@@ -986,7 +993,13 @@ function runRound(ctx: IContext): void {
           // not time (an offensive cooldown is no defence that ran out)
           const d = kwTimedPressLengthS(u, id, tsOf(c));
           if (d === null) return false;
-          const end = tsOf(c) + d * 1000;
+          // an Anti-Magic Shell's hold ends at its own REMOVED (user ruling
+          // R50, GitHub #223) — the machine's one reading of it
+          const removedS = kwShieldPressCloseS(u, id, tsOf(c), start);
+          const end =
+            removedS === undefined
+              ? tsOf(c) + d * 1000
+              : Math.min(tsOf(c) + d * 1000, start + removedS * 1000);
           return end >= aMs - 1500 && end < aMs + 1000;
         })
       )
@@ -1828,19 +1841,12 @@ function report(): void {
       `  ${n}: +${Math.round(y.pos / 1000)}k / ${Math.round(y.neg / 1000)}k / ticks ${Math.round(y.ticks / 1000)}k (${y.units})`,
     );
   if (JSON_OUT) {
-    writeFileSync(
-      JSON_OUT,
-      JSON.stringify(
-        {
-          capture: resolve(dir),
-          contexts,
-          checked: Object.fromEntries(checked),
-          violations,
-        },
-        null,
-        1,
-      ),
-    );
+    writeJsonIndent1(JSON_OUT, {
+      capture: resolve(dir),
+      contexts,
+      checked: Object.fromEntries(checked),
+      violations,
+    });
     say(`wrote ${JSON_OUT}`);
   }
 }

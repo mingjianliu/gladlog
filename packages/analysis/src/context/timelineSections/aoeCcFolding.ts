@@ -46,26 +46,34 @@ export function prepareAoeCcFolding(
      * (`AOE_CC_LANDING_WINDOW_S`); absent = it lands in the cast's own
      * rendered second */
     landing?: { fromS: number; toS: number },
+    /** the presser's GUID: an event its own aura rows carry (`sourceUnitId`)
+     * is taken before one a unit of the same owner wrote — a guardian's
+     * Psychic Scream in the same second is the guardian's, not this press's
+     * (codex 85-tk-L7-T375-1 #6). A press whose control only its summon
+     * applies (Capacitor Totem) still takes the summon's event. */
+    casterUnitId?: string,
   ): IAoeCCEvent | undefined {
     const castSec = toRenderSecond(castTimeSeconds);
-    for (const aoe of aoeCCEvents) {
-      if (consumedAoeEvents.has(aoe)) continue;
+    const matches = (aoe: IAoeCCEvent): boolean => {
+      if (consumedAoeEvents.has(aoe)) return false;
       if (landing) {
         const after = aoe.atSeconds - castTimeSeconds;
-        if (after < landing.fromS || after > landing.toS) continue;
-      } else if (toRenderSecond(aoe.atSeconds) !== castSec) continue;
-      if (aoe.spellName !== spellName) continue;
+        if (after < landing.fromS || after > landing.toS) return false;
+      } else if (toRenderSecond(aoe.atSeconds) !== castSec) return false;
+      if (aoe.spellName !== spellName) return false;
       const aoeIsOwner = sameCaster(aoe.casterName, owner.name);
-      if (isOwnerCast) {
-        if (!aoeIsOwner) continue;
-      } else {
-        if (aoeIsOwner) continue;
-        if (!sameCaster(aoe.casterName, casterName)) continue;
-      }
-      consumedAoeEvents.add(aoe);
-      return aoe;
-    }
-    return undefined;
+      if (isOwnerCast) return aoeIsOwner;
+      return !aoeIsOwner && sameCaster(aoe.casterName, casterName);
+    };
+    const own = casterUnitId
+      ? aoeCCEvents.find(
+          (aoe) => aoe.sourceUnitId === casterUnitId && matches(aoe),
+        )
+      : undefined;
+    const aoe = own ?? aoeCCEvents.find(matches);
+    if (!aoe) return undefined;
+    consumedAoeEvents.add(aoe);
+    return aoe;
   }
 
   // The cast line keeps its own target part verbatim (primary target plus any

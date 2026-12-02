@@ -99,15 +99,14 @@
  *    - `rootAtDeath` (not in the total): the `no breakable CC` form while a
  *      root ran to the death.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
 import { countsAsKillWindowDefensiveInHand } from "@gladlog/analysis/src/data/abilityProfile";
 import { BACKLASH_AURA_CC_TYPE } from "@gladlog/analysis/src/data/backlashCc";
 import spellEffectGenerated from "@gladlog/analysis/src/data/spellEffectGenerated.json";
 import spellMechanicsGenerated from "@gladlog/analysis/src/data/spellMechanicsGenerated.json";
-import { PRESS_ENDED_CC_LAG_MS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import {
+  PRESS_ENDED_CC_LAG_MS,
+  TRINKET_BREAK_AFTER_REMOVAL_MS,
+} from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   canonicalSpellId,
   entryAvailabilityTransitions,
@@ -119,6 +118,7 @@ import {
 } from "@gladlog/analysis/src/utils/drAnalysis";
 import { DEFERRAL_SHIELD_DAMAGE_IDS } from "@gladlog/analysis/src/utils/incomingPressure";
 import { pvpTrinketUses } from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
   APPLIED,
@@ -136,6 +136,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { DB2_BUILD, db2Lines, db2TablePath } from "./db2Cache";
 
 export const CHECKS = [
   "allyOnlySelfSave",
@@ -144,10 +145,17 @@ export const CHECKS = [
   "deathBreakableCc",
 ] as const;
 
+export const DB2_TABLES = {
+  allyOnlySelfSave: ["SpellMisc"],
+  pressMultiBreak: ["SpellEffect"],
+  deathBreakableCc: ["SpellEffect"],
+} as const;
+
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "allyOnlySelfSave|unknownTarget",
   "pressMultiBreak|ccCreditWording",
   "pressMultiBreak|noLine",
+  "pressMultiBreak|enemy noLine",
   "deathBreakableCc|rootAtDeath",
 ]);
 
@@ -189,34 +197,33 @@ const REFLECT_OWN_IDS = new Set(["23920", "212295"]);
 const BROKEN_EVENTS = new Set(["SPELL_AURA_BROKEN", "SPELL_AURA_BROKEN_SPELL"]);
 
 /** F20 residual: spells whose every applied aura (SpellEffect Effect 6) is a
- * dummy (EffectAura 4) — DB2 SpellEffect from the datagen cache, when this
- * machine has one. Binding Shot's tether 117405 carries the stun mechanic
+ * dummy (EffectAura 4) — DB2 SpellEffect at the product data's build
+ * (`db2Cache.ts`). Binding Shot's tether 117405 carries the stun mechanic
  * (12) at spell level but applies only a dummy aura; the stun is 117526
  * (cap-int s2/4-2-58 2:45: the tether, removed 29 ms before the death, read
  * as a 3 s breakable stun). A mechanic-only control needs a real aura. */
-const DUMMY_AURA_ONLY: Set<string> | undefined = (() => {
-  const dir =
-    process.env.DATAGEN_CACHE ?? join(homedir(), ".cache/gladlog-datagen");
-  if (!existsSync(dir)) return undefined;
-  const f = readdirSync(dir)
-    .filter((n) => /^SpellEffect-[\d.]+\.csv$/.test(n))
-    .sort()
-    .at(-1);
-  if (!f) return undefined;
-  const rows = readFileSync(join(dir, f), "utf8").split("\n");
-  const head = rows[0]!.split(",");
-  const aura = head.indexOf("EffectAura");
-  const eff = head.indexOf("Effect");
-  const sid = head.indexOf("SpellID");
-  const real = new Set<string>();
-  const dummy = new Set<string>();
-  for (const r of rows.slice(1)) {
-    const c = r.split(",");
-    if (c.length <= sid || c[eff] !== "6") continue;
-    (c[aura] === "4" ? dummy : real).add(c[sid]!);
+let dummyAuraOnly: Set<string> | null | undefined;
+function isDummyAuraOnly(spellId: string): boolean {
+  if (dummyAuraOnly === undefined) {
+    const rows = db2Lines("SpellEffect");
+    if (!rows) dummyAuraOnly = null;
+    else {
+      const head = rows[0]!.trim().split(",");
+      const aura = head.indexOf("EffectAura");
+      const eff = head.indexOf("Effect");
+      const sid = head.indexOf("SpellID");
+      const real = new Set<string>();
+      const dummy = new Set<string>();
+      for (const r of rows.slice(1)) {
+        const c = r.split(",");
+        if (c.length <= sid || c[eff] !== "6") continue;
+        (c[aura] === "4" ? dummy : real).add(c[sid]!);
+      }
+      dummyAuraOnly = new Set([...dummy].filter((id) => !real.has(id)));
+    }
   }
-  return new Set([...dummy].filter((id) => !real.has(id)));
-})();
+  return dummyAuraOnly?.has(spellId) ?? false;
+}
 
 type ControlClass = "cc" | "disarm" | "silence" | "root";
 function controlClass(spellId: string | undefined): ControlClass | undefined {
@@ -227,9 +234,7 @@ function controlClass(spellId: string | undefined): ControlClass | undefined {
   if (dr === "Silence") return "silence";
   if (
     (dr && CC_DR.has(dr)) ||
-    (mech !== undefined &&
-      CC_MECHANICS.has(mech) &&
-      !DUMMY_AURA_ONLY?.has(spellId))
+    (mech !== undefined && CC_MECHANICS.has(mech) && !isDummyAuraOnly(spellId))
   )
     return "cc";
   if (mech === ROOT_MECHANIC) return "root";
@@ -299,29 +304,31 @@ function tallyArchive(ctx: IRoundCtx): void {
     }
   }
 }
-/** DB2 `SpellMisc.Attributes_1` bit 19 ("Exclude Caster") from the datagen
- * cache, when this machine has one — the official leg; the log leg alone
- * (no cache) needs `LOG_ONLY_MIN_ALLY` casts */
-const EXCLUDE_CASTER: Set<string> | undefined = (() => {
-  const dir =
-    process.env.DATAGEN_CACHE ?? join(homedir(), ".cache/gladlog-datagen");
-  if (!existsSync(dir)) return undefined;
-  const f = readdirSync(dir)
-    .filter((n) => /^SpellMisc-[\d.]+\.csv$/.test(n))
-    .sort()
-    .at(-1);
-  if (!f) return undefined;
-  const rows = readFileSync(join(dir, f), "utf8").split("\n");
-  const head = rows[0]!.split(",");
-  const a1 = head.indexOf("Attributes_1");
-  const sid = head.indexOf("SpellID");
-  const out = new Set<string>();
-  for (const r of rows.slice(1)) {
-    const c = r.split(",");
-    if (c.length > sid && Number(c[a1]) & (1 << 19)) out.add(c[sid]!);
+/** DB2 `SpellMisc.Attributes_1` bit 19 ("Exclude Caster") at the product
+ * data's build (`db2Cache.ts`) — the official leg, the raw table and not the
+ * product's generated `EXCLUDE_CASTER_SPELL_IDS`, which keeps the observed
+ * ids only (Intervene 122506 is outside it: codex 85-tk-L5-T249-1 #4). With
+ * no table (a unit test; a run is refused, `DB2_TABLES`) the log leg alone
+ * needs `LOG_ONLY_MIN_ALLY` casts. */
+let excludeCasterIds: Set<string> | null | undefined;
+function excludeCaster(): Set<string> | null {
+  if (excludeCasterIds === undefined) {
+    const rows = db2Lines("SpellMisc");
+    if (!rows) excludeCasterIds = null;
+    else {
+      const head = rows[0]!.trim().split(",");
+      const a1 = head.indexOf("Attributes_1");
+      const sid = head.indexOf("SpellID");
+      excludeCasterIds = new Set<string>();
+      for (const r of rows.slice(1)) {
+        const c = r.split(",");
+        if (c.length > sid && Number(c[a1]) & (1 << 19))
+          excludeCasterIds.add(c[sid]!);
+      }
+    }
   }
-  return out;
-})();
+  return excludeCasterIds;
+}
 const LOG_ONLY_MIN_ALLY = 5;
 /** true / false / undefined (no logged cast to read it from) */
 function allyOnlyByName(name: string): boolean | undefined {
@@ -330,7 +337,8 @@ function allyOnlyByName(name: string): boolean | undefined {
   if (known.length === 0) return undefined;
   if (!known.every((t) => t.self === 0 && t.none === 0)) return false;
   if (known.every((t) => t.ally === 0)) return undefined;
-  if (EXCLUDE_CASTER) return ids.some((id) => EXCLUDE_CASTER.has(id));
+  const official = excludeCaster();
+  if (official) return ids.some((id) => official.has(id));
   return known.reduce((n, t) => n + t.ally, 0) >= LOG_ONLY_MIN_ALLY
     ? true
     : undefined;
@@ -885,7 +893,11 @@ function pressMultiBreak(ctx: IRoundCtx): void {
   const C = "pressMultiBreak";
   const natural = naturalLengths(ctx);
   for (const u of ctx.players) {
-    if (u.reaction !== ctx.owner.reaction) continue;
+    // T252: an enemy's `[DISARM]` line carries the same tail (its other
+    // controls print as `[CC ON ENEMY]`, another wording — not read here);
+    // its kinds are prefixed `enemy `
+    const foe = u.reaction !== ctx.owner.reaction;
+    const side = foe ? "enemy " : "";
     const pid = ctx.pidOf(u.name);
     if (!pid) continue;
     // the press instant is the Medallion's own buff row (`pvpTrinketUses`,
@@ -893,35 +905,47 @@ function pressMultiBreak(ctx: IRoundCtx): void {
     // just before that row and the cast row up to 300 ms after it (605
     // s1/53-1 0:19: Dismantle REMOVED 8 ms before the buff row, 11 ms before
     // the cast row, read as a false credit off the cast row)
-    const presses = pvpTrinketUses(u)
+    const roundPresses = pvpTrinketUses(u)
       .filter((x) => x.kind === "medallion")
       .map((x) => x.atMs)
-      .filter((t) => t >= ctx.start && t <= ctx.roundEndAt);
+      .filter((t) => t >= ctx.start);
+    // the summary's own round end (`roundEndMs`, the control windows' end;
+    // in 3v3 the match end): a press after the deciding death still owes its
+    // tail (codex 85-tk-L4-T252-1b #2: 12.1.5 5e649e0d r1, a Medallion after
+    // the 22.122 s death), and a run removed after it was on at the round's
+    // end (#3), as the inverse below reads
+    const roundEnd = roundEndMs(ctx.legacy as any);
+    const presses = roundPresses.filter((t) => t <= roundEnd);
     const runs = controlRuns(ctx, u);
     const auras = (u.auraEvents ?? []) as any[];
     const dispels = ((u.actionIn ?? []) as any[]).filter((a) =>
       /DISPEL/.test(ev(a) ?? ""),
     );
-    const ended = (r: IControlRun, p: number) =>
-      r.to !== undefined &&
-      r.to >= p - PRESS_LEAD_MS &&
-      r.to <= p + PRESS_LEAD_MS &&
-      !ranFull(r, natural, drFraction(runs, r)) &&
-      !auras.some(
+    /** a damage break or a dispel took the run off */
+    const broken = (r: IControlRun) =>
+      auras.some(
         (b) =>
           b.spellId === r.spellId &&
           BROKEN_EVENTS.has(ev(b)) &&
           tsOf(b) <= r.to! &&
           r.to! - tsOf(b) <= 300,
-      ) &&
-      !dispels.some(
+      ) ||
+      dispels.some(
         (d) =>
           String(d.extraSpellId) === r.spellId &&
           Math.abs(tsOf(d) - r.to!) <= 100,
       );
+    const ended = (r: IControlRun, p: number) =>
+      r.to !== undefined &&
+      r.to <= roundEnd &&
+      r.to >= p - PRESS_LEAD_MS &&
+      r.to <= p + PRESS_LEAD_MS &&
+      !ranFull(r, natural, drFraction(runs, r)) &&
+      !broken(r);
     for (const p of presses) {
       for (const r of runs) {
         if (r.cls === "root" || !ended(r, p)) continue;
+        if (foe && r.cls !== "disarm") continue;
         ctx.bump(C);
         const tag = LINE_TAG[r.cls];
         const fromS = Math.floor((r.from - ctx.start) / 1000);
@@ -950,7 +974,7 @@ function pressMultiBreak(ctx: IRoundCtx): void {
         const fact = `${u.id}:${r.spellId}:${r.from}`;
         const what = `${pid}'s ${r.name} ${fmtS((r.from - ctx.start) / 1000)}→${fmtS((r.to! - ctx.start) / 1000)} ended by the Medallion at ${fmtS((p - ctx.start) / 1000)}`;
         if (!line) {
-          ctx.violate(C, "noLine", p, fact, `${what}: no [${tag}] line`);
+          ctx.violate(C, `${side}noLine`, p, fact, `${what}: no [${tag}] line`);
           continue;
         }
         if (creditRe.test(line)) continue;
@@ -966,7 +990,7 @@ function pressMultiBreak(ctx: IRoundCtx): void {
         else
           ctx.violate(
             C,
-            `${r.cls}NoCredit`,
+            `${side}${r.cls}NoCredit`,
             p,
             fact,
             `${what}: the line does not say the trinket broke it`,
@@ -983,18 +1007,55 @@ function pressMultiBreak(ctx: IRoundCtx): void {
       if (!m || m[2] !== pid) continue;
       ctx.bump(C);
       const at = ctx.start + (secOf(m[1]!) + Number(m[4])) * 1000;
-      const ok = presses.some(
+      // T252: the tail is checked against every press of the round — the
+      // timeline prints a disarm after the end of play too (12.1.5 5e649e0d
+      // r1 0:21, a Medallion in the deciding death's own second) — and
+      // against the product's two documented readings the forward check
+      // does not use: the binder's window, a removal up to
+      // `TRINKET_BREAK_AFTER_REMOVAL_MS` before the press (605 5bd3f471 r5
+      // 0:48, Faerie Swarm off 52 ms before the Medallion's row), and a
+      // disarm that outlived its DB2 length and came off in the press's own
+      // ms — something lengthened it (Oppressing Roar, 12.1.5 ef085806 r6
+      // 0:24: a 4 s Sticky Tar Bomb 5.127 s long), it did not run out
+      const endedLoose = (r: IControlRun, p: number) => {
+        if (r.to === undefined || broken(r)) return false;
+        const d = DURATION[r.spellId]?.durationSeconds;
+        const lengthened =
+          d !== undefined &&
+          (r.to - r.from) / 1000 > d + 0.15 &&
+          Math.abs(r.to - p) <= PRESS_LEAD_MS;
+        return (
+          r.to >= p - TRINKET_BREAK_AFTER_REMOVAL_MS &&
+          r.to <= p + PRESS_LEAD_MS &&
+          (lengthened || !ranFull(r, natural, drFraction(runs, r)))
+        );
+      };
+      // … and never a removal logged after the round's end (`roundEndMs`,
+      // the control windows' own end): the round ended on that disarm (605
+      // 1405c83e r1 2:54, removal and Medallion 32 ms after the deciding
+      // death)
+      const ok = roundPresses.some(
         (p) =>
           Math.abs(p - at) <= 2000 &&
-          runs.some((r) => r.cls === "disarm" && ended(r, p)),
+          runs.some(
+            (r) => r.cls === "disarm" && r.to! <= roundEnd && endedLoose(r, p),
+          ),
       );
       if (!ok)
         ctx.violate(
           C,
-          "disarmFalseCredit",
+          `${side}disarmFalseCredit`,
           at,
           `${u.id}:${m[1]}:${m[3]}`,
-          `${pid}'s ${m[3]} at ${m[1]}: no Medallion press ended a disarm of theirs near ${fmtS((at - ctx.start) / 1000)}`,
+          `${pid}'s ${m[3]} at ${m[1]}: no Medallion press ended a disarm of theirs near ${fmtS((at - ctx.start) / 1000)} (presses ${presses.map((p) => ((p - ctx.start) / 1000).toFixed(3)).join(", ") || "none"}; disarm runs ${
+            runs
+              .filter((r) => r.cls === "disarm")
+              .map(
+                (r) =>
+                  `${r.spellId} ${((r.from - ctx.start) / 1000).toFixed(3)}→${r.to === undefined ? "?" : ((r.to - ctx.start) / 1000).toFixed(3)}${ranFull(r, natural, drFraction(runs, r)) ? " ran full" : ""}`,
+              )
+              .join(", ") || "none"
+          })`,
           l,
         );
     }
@@ -1146,7 +1207,9 @@ export function report(): string[] {
     )
     .sort();
   return [
-    `singles1: ally-only = log targets ∧ ${EXCLUDE_CASTER ? `DB2 Exclude Caster (${EXCLUDE_CASTER.size} ids, datagen cache)` : `no DB2 cache — log only, ≥ ${LOG_ONLY_MIN_ALLY} ally casts`}`,
+    // asked of the cache, not of the lookup (a per-process cache): a run that
+    // did not select the check may have no table (codex 85-tk-L5-T249-1c)
+    `singles1: ally-only = log targets ∧ ${db2TablePath("SpellMisc") ? `DB2 Exclude Caster (SpellMisc ${DB2_BUILD})` : `no DB2 SpellMisc — log only, ≥ ${LOG_ONLY_MIN_ALLY} ally casts`}`,
     `singles1 inventory — spells the log shows cast only on another unit of the caster's side (≥ 3 casts, never self, never untargeted): ${names.length}`,
     `  ${names.slice(0, 60).join(", ")}`,
   ];

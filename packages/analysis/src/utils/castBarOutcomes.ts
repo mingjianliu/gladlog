@@ -128,20 +128,26 @@ export function castBarStartsOf(
  *    `CANCEL_CC_NEAR_S` against. For the recorder that is a stopped bar; for
  *    any other unit a refusal has no row either, so it says only "ended".
  */
+/** What landed on the unit within `CANCEL_CC_NEAR_S` of a stop: a control
+ * or silence, an enemy displacement or grip, a teammate's pull (T323), its
+ * death, the target dropping itself — or nothing (`null`, a cancel). */
+export type CastStopNear =
+  "cc" | "displaced" | "allyPulled" | "death" | "dodged";
+
 export type CastBarEnd =
   | { kind: "completed"; atS: number; queued?: true }
   | { kind: "kicked"; atS: number }
   | {
       kind: "stopped";
       atS: number;
-      near: "cc" | "displaced" | "death" | "dodged" | null;
+      near: CastStopNear | null;
     }
   | { kind: "refused"; atS: number; row: CastFailedEvent }
   | {
       kind: "none";
       superseded?: {
         atS: number;
-        near: "cc" | "displaced" | "death" | "dodged" | null;
+        near: CastStopNear | null;
       };
     };
 
@@ -154,6 +160,32 @@ export interface CastBarOutcome extends CastBarStart {
    * row says; the flag only records that the earlier row was there.
    */
   earlierFailure: boolean;
+  /**
+   * T373: a SPELL_CAST_FAILED of the spell inside the bar's window that came
+   * after the unit pressed something a cast bar cannot outlive (the T148
+   * press, `rowIsPressEndingCast`) — the bar was over by then, so the row is
+   * a later, separate press of the spell, set aside: neither the bar's
+   * refusal nor a row that keeps it from being `superseded`. Only on a bar
+   * no other row ended. `row` is the one the reading before T373 took as the
+   * bar's refusal (`readAsRefusal`), else the first such row; `afterPressS`
+   * the press; `rows` all of them.
+   */
+  /**
+   * The bar's refusal as read before T373: the first refusal row of the
+   * spell in log order anywhere in the bar's window, the rows after the
+   * T148 press included. Only on a bar no row of another kind ended. The
+   * no-heal reader's occupancy keeps this reading (noHealCast.ts) — every
+   * way of ending the bar at the press there moved its stretch boundaries
+   * (codex 85-tk-L4-T373-3 to -9).
+   */
+  windowRefusalS?: number;
+  laterPress?: {
+    row: CastFailedEvent;
+    readAsRefusal: boolean;
+    afterPressS: number;
+    /** every row set aside, in log order (`row` is one of them) */
+    rows: CastFailedEvent[];
+  };
 }
 
 /**
@@ -174,7 +206,9 @@ export interface CastBarOutcome extends CastBarStart {
  *     own global cooldown), and one for a reason this same log shows on a
  *     press before a bar's SUCCESS or interruption row ("Another action is
  *     in progress" — learned from the log's rows, no table of client
- *     strings);
+ *     strings) — and one after the unit pressed something a cast bar cannot
+ *     outlive (T148's press): the bar was over then, the row is a later
+ *     press's (T373, `laterPress`);
  *  6. else none — `superseded` when no failure row of the spell sits in the
  *     window at all and the unit's next bar's start closed it (T47), that
  *     next bar not an instant one, or a press a cast bar cannot outlive came
@@ -235,6 +269,8 @@ export function castBarOutcomesOf(params: {
   const ccAt = [...forced.cc, ...(params.unloggedSilenceMs ?? [])].map(sec);
   // a landed Death Grip is a displacement too (fact9 D11)
   const displacedAt = [...forced.displaced, ...forced.gripped].map(sec);
+  // a teammate's pull (Leap of Faith) moved the unit too — no enemy's (T323)
+  const allyPulledAt = forced.allyPulled.map(sec);
   const diedAt = (unit.deathRecords ?? []).map((d) => sec(d.timestamp));
   const othersDiedAt = (params.otherDeathMs ?? []).map(sec);
   const starts = castBarStartsOf(unit, startMs);
@@ -250,6 +286,7 @@ export function castBarOutcomesOf(params: {
           unit as ICombatUnit,
           e.spellId,
           e.logLine.timestamp,
+          e.logLine.lineIndex,
         ),
     )
     .map((e) => ({ t: sec(e.logLine.timestamp), id: e.spellId }))
@@ -330,14 +367,16 @@ export function castBarOutcomesOf(params: {
             ? "cc"
             : near(displacedAt)
               ? "displaced"
-              : near(diedAt)
-                ? "death"
-                : // fact4 D52 (a8056a0f r0 0:51): the enemy the bar was on
-                  // went into Shadowmeld 1 ms before "Interrupted" — no
-                  // stop of the player's
-                  near(dodgeAt)
-                  ? "dodged"
-                  : null,
+              : near(allyPulledAt)
+                ? "allyPulled"
+                : near(diedAt)
+                  ? "death"
+                  : // fact4 D52 (a8056a0f r0 0:51): the enemy the bar was on
+                    // went into Shadowmeld 1 ms before "Interrupted" — no
+                    // stop of the player's
+                    near(dodgeAt)
+                    ? "dodged"
+                    : null,
         },
         earlierFailure: first !== barFail,
       };
@@ -368,27 +407,13 @@ export function castBarOutcomesOf(params: {
     undecided.set(i, fails);
     return { ...s, end: { kind: "none" }, earlierFailure: fails.length > 0 };
   });
-  for (const [i, fails] of undecided) {
-    const refusal = fails.find((e) => {
-      const reason = e.reason.trim();
-      return !NOT_READY_REASONS.has(reason) && !busyReasons.has(reason);
-    });
-    if (refusal) {
-      outcomes[i] = {
-        ...outcomes[i]!,
-        end: { kind: "refused", atS: refusal.tSeconds, row: refusal },
-        earlierFailure: fails[0] !== refusal,
-      };
-      continue;
-    }
-    // T47: no row of the spell at all, and the unit's next bar began inside
-    // this one's cap — it had ended by then (`superseded`)
+  for (const [i, windowFails] of undecided) {
     const s = starts[i]!;
     const nextBarS = starts[i + 1]?.t;
-    // T148: …or the unit pressed something a cast bar cannot outlive
-    // (`rowIsPressEndingCast`, the kick audit's open-bar reading) before
-    // that. A SUCCESS of the previous bar's spell inside the queue tolerance
-    // of this START is that bar's queued completion, no new press.
+    // T148: the unit pressed something a cast bar cannot outlive
+    // (`rowIsPressEndingCast`, the kick audit's open-bar reading). A SUCCESS
+    // of the previous bar's spell inside the queue tolerance of this START is
+    // that bar's queued completion, no new press.
     const prevBar = starts[i - 1];
     const pressS = pressEndingCastS.find(
       (p) =>
@@ -400,6 +425,50 @@ export function castBarOutcomesOf(params: {
           p.t <= s.t + CAST_QUEUE_TOLERANCE_MS / 1000
         ),
     )?.t;
+    // T373 (GH #225 comment D): the bar was over at that press, so a row of
+    // the spell after it is a later press's — neither this bar's refusal nor
+    // a row that keeps it from `superseded` (2c47e3d5: a Polymorph bar begun
+    // 112.48 s, Counterspell 0.70 s in, a line-of-sight refusal 2.0 s in that
+    // the reader took as the bar's end). A row in the press's own instant
+    // stays the bar's (the rows carry no order).
+    const fails = windowFails.filter(
+      (e) => pressS === undefined || e.tSeconds <= pressS,
+    );
+    const isRefusal = (e: CastFailedEvent) => {
+      const reason = e.reason.trim();
+      return !NOT_READY_REASONS.has(reason) && !busyReasons.has(reason);
+    };
+    const windowRefusal = windowFails.find(isRefusal);
+    if (windowRefusal)
+      outcomes[i] = { ...outcomes[i]!, windowRefusalS: windowRefusal.tSeconds };
+    const refusal = fails.find(isRefusal);
+    if (refusal) {
+      outcomes[i] = {
+        ...outcomes[i]!,
+        end: { kind: "refused", atS: refusal.tSeconds, row: refusal },
+        earlierFailure: fails[0] !== refusal,
+      };
+      continue;
+    }
+    const laterRows = windowFails.filter((e) => !fails.includes(e));
+    const laterRefusal = laterRows.find(isRefusal);
+    if (laterRows.length > 0 && pressS !== undefined)
+      outcomes[i] = {
+        ...outcomes[i]!,
+        // a row set aside is no row inside this bar (codex
+        // 85-tk-L4-T373-2 #5: 7a24f4b3 R5, Polymorph's only row came after
+        // Counterspell and still read `earlierFailure`)
+        earlierFailure: fails.length > 0,
+        laterPress: {
+          row: laterRefusal ?? laterRows[0]!,
+          readAsRefusal: laterRefusal !== undefined,
+          afterPressS: pressS,
+          rows: laterRows,
+        },
+      };
+    // T47: no row of the spell at all, and the unit's next bar began inside
+    // this one's cap — it had ended by then (`superseded`) — or (T148) the
+    // press above came before that
     const byPress =
       pressS !== undefined && (nextBarS === undefined || pressS < nextBarS);
     const nextS = byPress ? pressS : nextBarS;
@@ -445,11 +514,13 @@ export function castBarOutcomesOf(params: {
             ? "cc"
             : inside(displacedAt)
               ? "displaced"
-              : inside(diedAt) || inside(othersDiedAt)
-                ? "death"
-                : inside(dodgeAt)
-                  ? "dodged"
-                  : null,
+              : inside(allyPulledAt)
+                ? "allyPulled"
+                : inside(diedAt) || inside(othersDiedAt)
+                  ? "death"
+                  : inside(dodgeAt)
+                    ? "dodged"
+                    : null,
         },
       },
     };

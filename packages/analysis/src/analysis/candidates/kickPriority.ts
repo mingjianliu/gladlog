@@ -44,6 +44,7 @@ import {
   getUnitPositionAtTime,
 } from "../../utils/losAnalysis";
 import { computeOffensiveWindows } from "../../utils/offensiveWindows";
+import { RUN_SPEED_YD_S } from "../../utils/positionSampling";
 import { LOS_SWEEP_GAP_MS } from "../../utils/positionSampling";
 import { fmtTime, toRenderSecond } from "../../utils/renderGrid";
 import {
@@ -62,6 +63,7 @@ import {
 import { firstDeathMs } from "../../utils/unitDeath";
 import { petFunctionOf } from "../../utils/warlockPet";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
+import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { CandidateEvent } from "../types";
 
 /** The kill target must be at or below this HP (rendered-second grid) when
@@ -92,7 +94,7 @@ export const KICK_MELEE_REACH_YD = 20;
  * KICK_MELEE_REACH_YD (gap closers beyond that are not demonstrated).
  * Base 8 yd = the p50 of landed melee kicks (model centres + hitbox). */
 export const KICK_MELEE_BASE_YD = 8;
-export const KICK_RUN_SPEED_YD_S = 7;
+export const KICK_RUN_SPEED_YD_S = RUN_SPEED_YD_S;
 
 /**
  * A melee kicker's reach for a cast: the run envelope when they could run at
@@ -638,7 +640,10 @@ export function kickPriorityDecisionPoints(
         if (!kit) continue;
         // exact ms — 0.4 s left is not ready (codex round-1)
         const cdRemainingS =
-          interruptCooldownRemainingMs(f as never, kit.spellId, sMs) / 1000;
+          interruptCooldownRemainingMs(f as never, kit.spellId, sMs, {
+            // the shared cooldown model, exact (GH #159 family 3, T366)
+            combat: combat as never,
+          }) / 1000;
         // a pet kick's casts are the pet's (`petSpellCastEvents`), as
         // `enemy interrupts UP`'s `seen` reads them (GH #180)
         const neverObserved = ![
@@ -654,7 +659,12 @@ export function kickPriorityDecisionPoints(
         // own ready instant, so it cannot disagree with `cdRemainingS`
         const readySinceMs = neverObserved
           ? null
-          : interruptReadySinceMs(f as never, kit.spellId, sMs);
+          : interruptReadySinceMs(
+              f as never,
+              kit.spellId,
+              sMs,
+              combat as never,
+            );
         const kickReadyForS =
           readySinceMs === null ? null : (sMs - readySinceMs) / 1000;
         // an unconfirmed kit (tree-availability fallback, pet) is
@@ -913,6 +923,9 @@ export function kickPriorityMissedEvents(
         (f) => f.id !== owner.id && f.feasible && f.reachableBeforeLanding,
       )
       .map((f) => f.name);
+    const kickerPart: PhrasePart | undefined = me.kickerPet
+      ? { kind: "pet", params: { owner: owner.name, pet: me.kickerPet } }
+      : undefined;
     const youChannelling =
       probes.ownerBusyWith?.(p.castStartS, p.castEndS) ?? "";
     return {
@@ -946,9 +959,9 @@ export function kickPriorityMissedEvents(
         // its distance as the pet's, never as the player's (codex review of
         // batch B10: 169-2 @134.2 printed the Felhunter's 19 yd as
         // `distanceYd`, the Warlock stood at 22)
-        ...(me.kickerPet
+        ...(kickerPart
           ? {
-              kicker: `${owner.name}'s ${me.kickerPet}`,
+              kicker: renderPhraseEn(kickerPart),
               kickerYd:
                 me.distanceYd == null ? "?" : String(Math.round(me.distanceYd)),
             }
@@ -959,7 +972,9 @@ export function kickPriorityMissedEvents(
         ...(me.reachYd === null
           ? {}
           : { reachYd: String(Math.round(me.reachYd)) }),
-        othersFeasible: others.length ? others.join("; ") : "none",
+        othersFeasible: others.length
+          ? renderPhraseEn({ kind: "names", params: { items: others } })
+          : "none",
         ...(youChannelling ? { youChannelling } : {}),
         refNCompleted: String(ref.nCompleted),
         refNInterrupted: String(ref.nInterrupted),
@@ -967,6 +982,21 @@ export function kickPriorityMissedEvents(
         refDeathInterrupted: String(ref.deathInterruptedPct),
         refContrast: refContrast(ref),
       },
+      ...(others.length || kickerPart
+        ? {
+            factParts: {
+              ...(others.length
+                ? {
+                    othersFeasible: {
+                      kind: "names",
+                      params: { items: others },
+                    } satisfies PhrasePart,
+                  }
+                : {}),
+              ...(kickerPart ? { kicker: kickerPart } : {}),
+            },
+          }
+        : {}),
     };
   });
   return out
@@ -999,24 +1029,40 @@ export function kickPriorityTeamEvents(
     const me = p.friends.find((f) => f.id === owner.id);
     // a pet's kick: the lock and the distance are the pet's — say whose
     // (codex review of batch B10, as on the owner form's `kicker`)
-    const pet = me?.kickerPet ? `, ${owner.name}'s ${me.kickerPet}` : "";
-    const yd = me?.distanceYd == null ? "?" : Math.round(me.distanceYd);
-    const ownerWhy = !me
-      ? "no interrupt"
-      : me.cdRemainingS > 0
-        ? `on cooldown (${fmt(me.cdRemainingS)}s)`
-        : me.locked
-          ? pet
-            ? `locked (${pet.slice(2)})`
-            : "locked"
-          : me.inRange === false
-            ? // F-P2: a castable melee kicker rooted for the whole cast is not
-              // "out of range" by the same rule as the teammates listed at a
-              // larger distance — say what held them
-              me.rootedThroughCast
-              ? `rooted through the cast (${yd} yd${pet})`
-              : `out of range (${yd} yd${pet})`
-            : "unknown";
+    const pet = me?.kickerPet
+      ? { owner: owner.name, pet: me.kickerPet }
+      : undefined;
+    const yd = me?.distanceYd == null ? "?" : String(Math.round(me.distanceYd));
+    const ownerWhyPart: PhrasePart = {
+      kind: "ownerWhy",
+      params: !me
+        ? { reason: "noInterrupt" }
+        : me.cdRemainingS > 0
+          ? { reason: "onCooldown", s: fmt(me.cdRemainingS) }
+          : me.locked
+            ? { reason: "locked", ...(pet ? { pet } : {}) }
+            : me.inRange === false
+              ? // F-P2: a castable melee kicker rooted for the whole cast is
+                // not "out of range" by the same rule as the teammates listed
+                // at a larger distance — say what held them
+                {
+                  reason: me.rootedThroughCast ? "rooted" : "outOfRange",
+                  yd,
+                  ...(pet ? { pet } : {}),
+                }
+              : { reason: "unknown" },
+    };
+    const ownerWhy = renderPhraseEn(ownerWhyPart);
+    const teammatesPart: PhrasePart = {
+      kind: "teammates",
+      params: {
+        items: mates.map((f) => ({
+          name: f.name,
+          ...(f.kickerPet ? { pet: f.kickerPet } : {}),
+          yd: f.distanceYd == null ? "?" : String(Math.round(f.distanceYd)),
+        })),
+      },
+    };
     out.push({
       id: `kick-priority-team:${owner.id}:${Math.round(p.castStartS)}`,
       type: "kick-priority-team",
@@ -1037,24 +1083,20 @@ export function kickPriorityTeamEvents(
         windowFrom: fmtTime(p.windowFromS),
         windowTo: fmtTime(p.windowToS),
         ownerWhy,
-        teammates: mates
-          // name + distance only (user ruling 2026-09-15): the interrupt's
-          // name was one more audited token per teammate and the coaching
-          // line is "call the kick", not "call Counterspell"
-          // a pet's kick names the pet and its own distance (T26 ruling
-          // R04): `<owner>'s Felhunter 19 yd`, not the owner's name over the
-          // pet's distance
-          .map(
-            (f) =>
-              `${f.kickerPet ? `${f.name}'s ${f.kickerPet}` : f.name} ${f.distanceYd == null ? "?" : Math.round(f.distanceYd)} yd`,
-          )
-          .join("; "),
+        // name + distance only (user ruling 2026-09-15): the interrupt's
+        // name was one more audited token per teammate and the coaching
+        // line is "call the kick", not "call Counterspell"; a pet's kick
+        // names the pet and its own distance (T26 ruling R04):
+        // `<owner>'s Felhunter 19 yd`, not the owner's name over the pet's
+        // distance
+        teammates: renderPhraseEn(teammatesPart),
         refNCompleted: String(ref.nCompleted),
         refNInterrupted: String(ref.nInterrupted),
         refDeathCompleted: String(ref.deathCompletedPct),
         refDeathInterrupted: String(ref.deathInterruptedPct),
         refContrast: refContrast(ref),
       },
+      factParts: { ownerWhy: ownerWhyPart, teammates: teammatesPart },
     });
   }
   return out

@@ -17,7 +17,7 @@ import { ensureAnalysisData } from "../src/data/ensure";
 import { unitCooldownEntry } from "../src/utils/cooldowns";
 import { isAvailableAt } from "../src/utils/deathOutcomeAnalysis";
 import { selfSaveCasts } from "../src/utils/enemyDefensives";
-import { hiddenPressMs } from "../src/utils/hiddenPress";
+import { hiddenPressMs, ownAuraUpBeforeRow } from "../src/utils/hiddenPress";
 import {
   isProcOwnActivationAt,
   ownProcMarkers,
@@ -163,5 +163,152 @@ describe("selfSaveCasts: a re-listed proc aura (codex 85-tk-CD-T134-1 #1)", () =
       makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, FR, at(s), "p1", "p1", "BUFF");
     const u = druid([], [304.588, 306.233], [fr(304.588), fr(306.232)]);
     expect(selfSaveCasts(u, START).map((c) => c.atSeconds)).toEqual([304.588]);
+  });
+});
+
+describe("selfSaveCasts: an aura is up only within its life, not until a REMOVED (T259)", () => {
+  const fr = (s: number, ev = LogEvent.SPELL_AURA_APPLIED) =>
+    makeAuraEvent(ev, FR, at(s), "p1", "p1", "BUFF");
+  const lines = (u: ReturnType<typeof druid>) =>
+    selfSaveCasts(u, START).map((c) => [c.atSeconds, !!c.noPressLogged]);
+  it("8416188b r1 shape: pressed, no REMOVED, re-listed in a batch 1.3 s later, the proc 4.75 s after the press — its line stays", () => {
+    // pressed 117.596 (cast row + aura), re-listed 118.885, the proc 122.347
+    // with its marker and no cast row
+    const u = druid(
+      [117.596],
+      [122.347],
+      [fr(117.596), fr(118.885), fr(122.347)],
+    );
+    expect(lines(u)).toEqual([
+      [117.596, false],
+      [122.347, true],
+    ]);
+  });
+  it("a first marker 3.5 s after a press with no REMOVED is a new proc — the saved aura's clock is not asked (codex 85-mac-minifix-T259-1 #1)", () => {
+    const u = druid([100], [103.5], [fr(100), fr(103.5)]);
+    expect(lines(u)).toEqual([
+      [100, false],
+      [103.5, true],
+    ]);
+  });
+  it("a press beside a re-listed marker is the press, not a proc (codex 85-mac-minifix-T259-1 #1)", () => {
+    // proc 100 (no REMOVED of either), pressed 130.000, a batch at 130.050
+    // re-lists the aura and the marker still inside its 120 s lockout
+    const u = druid([130], [100, 130.05], [fr(100), fr(130), fr(130.05)]);
+    expect(lines(u)).toEqual([
+      [100, true],
+      [130, false],
+    ]);
+  });
+  it("the marker's lockout ends at its life: a marker past it is a new proc, one inside it a re-listing", () => {
+    // 382912: 120 s, + the 1 s lost-REMOVED slack; a press in the marker's
+    // batch shows which: inside the lockout the aura is the press's alone
+    expect(lines(druid([220.9], [100, 220.9], [fr(100), fr(220.9)]))).toEqual([
+      [100, true],
+      [220.9, false],
+    ]);
+    expect(lines(druid([221.1], [100, 221.1], [fr(100), fr(221.1)]))).toEqual([
+      [100, true],
+      [221.1, false],
+      [221.1, true],
+    ]);
+  });
+  it("one marker is one activation: a second aura row beside it states nothing more", () => {
+    const u = druid([], [100], [fr(100), fr(100.02)]);
+    expect(lines(u)).toEqual([[100, true]]);
+  });
+  it("a re-broadcast marker beside a press is no proc (codex 85-mac-minifix-T259-1b #1)", () => {
+    // proc 10 (no REMOVED of the aura), the marker re-broadcast 40.000 /
+    // 40.001, the player's press and its aura at 40.001
+    const u = druid(
+      [40.001],
+      [10, 40.001],
+      [
+        fr(10),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          MARKER,
+          at(40),
+          "p1",
+          "p1",
+          "BUFF",
+        ),
+        fr(40.001),
+      ],
+    );
+    expect(lines(u)).toEqual([
+      [10, true],
+      [40.001, false],
+    ]);
+  });
+  it("an aura new beside a still-running marker, its earlier run REMOVED and no press, is stated with no press (codex 85-mac-minifix-T259-1b #2)", () => {
+    const u = druid(
+      [],
+      [10, 40],
+      [fr(10), fr(13, LogEvent.SPELL_AURA_REMOVED), fr(40)],
+    );
+    expect(lines(u)).toEqual([
+      [10, true],
+      [40, true],
+    ]);
+  });
+  it("12dc512f r3 shape: a proc that refreshes the aura a press put up is its own activation (codex 85-mac-minifix-T259-1b #3)", () => {
+    const u = druid(
+      [174.755],
+      [176.348],
+      [fr(174.755), fr(176.347, LogEvent.SPELL_AURA_REFRESH)],
+    );
+    expect(lines(u)).toEqual([
+      [174.755, false],
+      [176.347, true],
+    ]);
+    // a REFRESH with no fresh marker beside it states nothing
+    const v = druid(
+      [174.755],
+      [],
+      [fr(174.755), fr(176.347, LogEvent.SPELL_AURA_REFRESH)],
+    );
+    expect(lines(v)).toEqual([[174.755, false]]);
+  });
+  it("11dfa802 r3 shape: the marker pairs the closest aura row — the proc's REFRESH, not the press's APPLIED (codex 85-mac-minifix-T259-1c #2)", () => {
+    // the press's APPLIED 99.950 (cast row 99.951), the proc's REFRESH
+    // 100.040, its marker 100.041
+    const u = druid(
+      [99.951],
+      [100.041],
+      [fr(99.95), fr(100.04, LogEvent.SPELL_AURA_REFRESH)],
+    );
+    expect(lines(u)).toEqual([
+      [99.951, false],
+      [100.04, true],
+    ]);
+  });
+  it("a re-listing one second into a confirmed proc is that proc (codex 85-mac-minifix-T259-1c #1)", () => {
+    // pressed 100 (no REMOVED), the proc 103.5, both re-listed 104.5
+    const u = druid([100], [103.5, 104.5], [fr(100), fr(103.5), fr(104.5)]);
+    expect(lines(u)).toEqual([
+      [100, false],
+      [103.5, true],
+    ]);
+  });
+  it("ownAuraUpBeforeRow: a re-listing does not restart the run's clock; a REFRESH does; a REMOVED ends it", () => {
+    const u = druid([], []);
+    const rowsOf = (...xs: ReturnType<typeof fr>[]) =>
+      makeUnit("p1", { auraEvents: xs }).auraEvents;
+    const rows = rowsOf(fr(117.596), fr(118.885), fr(122.347));
+    // FR 3 s + 1 s slack, from the run's start 117.596
+    expect(ownAuraUpBeforeRow(u, rows, rows[1]!)).toBe(true);
+    expect(ownAuraUpBeforeRow(u, rows, rows[2]!)).toBe(false);
+    const r2 = rowsOf(fr(100), fr(103, LogEvent.SPELL_AURA_REFRESH), fr(106));
+    expect(ownAuraUpBeforeRow(u, r2, r2[2]!)).toBe(true);
+    const r3 = rowsOf(fr(100), fr(101, LogEvent.SPELL_AURA_REMOVED), fr(101.5));
+    expect(ownAuraUpBeforeRow(u, r3, r3[2]!)).toBe(false);
+    // inside the life
+    const r4 = rowsOf(fr(100), fr(103.9));
+    expect(ownAuraUpBeforeRow(u, r4, r4[1]!)).toBe(true);
+    const r5 = rowsOf(fr(100), fr(104.1));
+    expect(ownAuraUpBeforeRow(u, r5, r5[1]!)).toBe(false);
+    // a row not among the rows is not up
+    expect(ownAuraUpBeforeRow(u, r4, rowsOf(fr(103))[0]!)).toBe(false);
   });
 });

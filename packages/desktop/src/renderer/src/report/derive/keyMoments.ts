@@ -8,7 +8,6 @@ import {
   detectHealingGaps,
   detectPanicDefensives,
   dmgSpikeWindowsOf,
-  DR_LEVEL_LABEL,
   extractMajorCooldowns,
   type IDRInfo,
   isBurstConverted,
@@ -24,8 +23,11 @@ import {
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
+import { SPEC_NAMES_ZH } from "../data/specNames";
 import { resolveOwner } from "./analysisInput";
+import { burstDangerLabel, dispelPriorityLabel, drChip } from "./enumLabels";
 import { toLegacySafe } from "./legacySource";
+import { spellNoPressText } from "./phraseText";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
 import { shortUnitName } from "./teamSide";
 import type { ReportSource } from "./types";
@@ -52,6 +54,11 @@ export interface KeyMoment {
   side: "friendly" | "enemy";
   title: string;
   detail?: string;
+  /** Language-independent identity of the moment (T382-2, the findingKey
+   * rule): kind + the source fact's own ids and log time, never a translated
+   * title — the axis keys its rows (and their expanded segments) by it, so a
+   * row keeps its key across an en / zh render. */
+  id: string;
   /** defensive only (#10 T5): raw spell id, used to join with panic detection;
    * left unset for non-defensive kinds. */
   spellId?: string;
@@ -67,15 +74,13 @@ const MAJOR_KINDS: ReadonlySet<KeyMomentKind> = new Set([
 
 const CC_MIN_S = 3;
 
-/** DR-level suffix for cc details (#10 T2). Single-source predicate: use
- * analysis's DR_LEVEL_LABEL wording directly, do not invent a second set of
- * phrasings here. "Full" (not yet diminished) gets no suffix — it holds for the
- * vast majority of first CC applications, so labelling each one "full duration"
- * is noise. */
-const drSuffix = (drInfo: IDRInfo | null): string =>
-  drInfo && drInfo.level !== "Full"
-    ? ` · DR:${DR_LEVEL_LABEL[drInfo.level]}`
-    : "";
+/** DR-level suffix for cc details (#10 T2). The level is analysis's
+ * (`IDRInfo.level`); its wording goes through the dictionary (`drChip`, T382:
+ * en keeps analysis's DR_LEVEL_LABEL, zh 递减 50%). "Full" (not yet
+ * diminished) gets no suffix — it holds for the vast majority of first CC
+ * applications, so labelling each one "full duration" is noise. */
+const drSuffix = (drInfo: IDRInfo | null, lang: Language): string =>
+  drInfo && drInfo.level !== "Full" ? ` · ${drChip(lang, drInfo.level)}` : "";
 
 /**
  * Key-moment axis data (spec: 2026-07-18-ai-analysis-key-moment-axis-design).
@@ -136,6 +141,7 @@ function deriveKeyMomentsUncached(
         const side =
           u.reaction === CombatUnitReaction.Friendly ? "friendly" : "enemy";
         out.push({
+          id: `death:${u.id}:${d.timestamp}`,
           t: rel(d.timestamp),
           kind: "death",
           side,
@@ -163,6 +169,7 @@ function deriveKeyMomentsUncached(
         const t = b.dominantTarget;
         const converted = t !== null && isBurstConverted(t);
         out.push({
+          id: `burst-band:friendly:${owner.id}:${b.fromSeconds}`,
           t: b.fromSeconds,
           toT: b.toSeconds,
           kind: "burst-band",
@@ -190,12 +197,15 @@ function deriveKeyMomentsUncached(
     enemyTl = reconstructEnemyCDTimeline(enemies, legacy, owner, friends);
     for (const w of enemyTl.alignedBurstWindows) {
       out.push({
+        id: `burst-band:enemy:${w.fromSeconds}`,
         t: w.fromSeconds,
-        toT: w.toSeconds,
+        // where the log shows it end: a buff running past the round's end
+        // drew the band over seconds after it (T237, codex 80-PIPE-234-B212)
+        toT: w.observedToSeconds ?? w.toSeconds,
         kind: "burst-band",
         side: "enemy",
         title: translate(lang, "report.keyMoment.enemyBurst"),
-        detail: w.activeCDs.map((c) => c.spellName).join(" + "),
+        detail: enemyBurstDetail(w.activeCDs, lang),
         unitNames: [...new Set(w.activeCDs.map((c) => c.playerName))],
         jumpT: w.fromSeconds,
       });
@@ -226,6 +236,7 @@ function deriveKeyMomentsUncached(
               Math.abs(p.timeSeconds - cast.timeSeconds) < 1,
           );
           out.push({
+            id: `defensive:${u.id}:${cd.spellId}:${cast.timeSeconds}`,
             t: cast.timeSeconds,
             kind: "defensive",
             side: "friendly",
@@ -250,6 +261,7 @@ function deriveKeyMomentsUncached(
       // self-aura (round1+2, 13g #3 follow-up: Adaptation never showed)
       for (const use of pvpTrinketUses(u)) {
         out.push({
+          id: `trinket:${u.id}:${use.kind}:${use.atMs}`,
           t: rel(use.atMs),
           kind: "defensive",
           side: "friendly",
@@ -279,10 +291,11 @@ function deriveKeyMomentsUncached(
     for (const e of [...ds.allyCleanse, ...ds.ourPurges]) {
       if (e.priority !== "Critical" && e.priority !== "High") continue;
       out.push({
+        id: `dispel:${e.sourceName}:${e.dispelSpellId}:${e.targetName}:${e.removedSpellId}:${e.timeSeconds}`,
         t: e.timeSeconds,
         kind: "dispel",
         side: "friendly",
-        title: `${e.dispelSpellName}(${e.priority})`,
+        title: `${e.dispelSpellName}(${dispelPriorityLabel(lang, e.priority)})`,
         detail: translate(lang, "report.keyMoment.dispelled", {
           spell: e.removedSpellName,
         }),
@@ -304,6 +317,7 @@ function deriveKeyMomentsUncached(
         if (cc.durationSeconds < CC_MIN_S && cc.trinketState !== "used")
           continue;
         out.push({
+          id: `cc:taken:${u.id}:${cc.sourceId}:${cc.spellId}:${cc.atSeconds}`,
           t: cc.atSeconds,
           kind: "cc",
           side: "enemy",
@@ -314,7 +328,7 @@ function deriveKeyMomentsUncached(
             cc.trinketState === "used"
               ? translate(lang, "report.keyMoment.trinketedOut")
               : ""
-          }${drSuffix(cc.drInfo)}`,
+          }${drSuffix(cc.drInfo, lang)}`,
           // Both caster and victim go into unitNames so the replay can
           // highlight the enemy caster too
           unitNames: [cc.sourceName, u.name],
@@ -327,13 +341,14 @@ function deriveKeyMomentsUncached(
       for (const cc of s.ccInstances) {
         if (cc.durationSeconds < CC_MIN_S && !isHealerSpec(e.spec)) continue;
         out.push({
+          id: `cc:landed:${e.id}:${cc.sourceId}:${cc.spellId}:${cc.atSeconds}`,
           t: cc.atSeconds,
           kind: "cc",
           side: "friendly",
           title: translate(lang, "report.keyMoment.ccLanded", {
             spell: cc.spellName,
           }),
-          detail: `${cc.durationSeconds.toFixed(0)}s → ${shortUnitName(e.name)}${drSuffix(cc.drInfo)}`,
+          detail: `${cc.durationSeconds.toFixed(0)}s → ${shortUnitName(e.name)}${drSuffix(cc.drInfo, lang)}`,
           unitNames: [cc.sourceName, e.name],
           jumpT: cc.atSeconds,
         });
@@ -350,6 +365,7 @@ function deriveKeyMomentsUncached(
     if (owner && isHealerSpec(owner.spec)) {
       for (const g of detectHealingGaps(owner, friends, enemies, legacy)) {
         out.push({
+          id: `heal-gap:${owner.id}:${g.fromSeconds}`,
           t: g.fromSeconds,
           toT: g.toSeconds,
           kind: "heal-gap",
@@ -357,11 +373,7 @@ function deriveKeyMomentsUncached(
           title: translate(lang, "report.keyMoment.healGap", {
             s: g.durationSeconds.toFixed(1),
           }),
-          detail: translate(lang, "report.keyMoment.healGapDetail", {
-            spec: g.mostDamagedSpec,
-            name: shortUnitName(g.mostDamagedName),
-            k: Math.round(g.mostDamagedAmount / 1000),
-          }),
+          detail: healGapDetail(g, lang),
           unitNames: [owner.name],
           jumpT: g.fromSeconds,
         });
@@ -429,7 +441,7 @@ function deriveKeyMomentsUncached(
                 enemy: shortUnitName(e.nearestEnemyName ?? ""),
                 danger: e.dangerLabel
                   ? translate(lang, "report.keyMoment.danger", {
-                      label: e.dangerLabel,
+                      label: burstDangerLabel(lang, e.dangerLabel),
                     })
                   : "",
                 // the true trough, as the prompt prints it (codex R6C-01 #4)
@@ -448,6 +460,7 @@ function deriveKeyMomentsUncached(
                   yd: `${e.startDistanceYards}`,
                 });
         out.push({
+          id: `position:${owner.id}:${e.type}:${e.atSeconds}`,
           t: e.atSeconds,
           toT: e.toSeconds,
           kind: "position",
@@ -464,16 +477,72 @@ function deriveKeyMomentsUncached(
     }
   }
 
-  return out
-    .map((m): KeyMoment => ({
-      ...m,
-      weight: MAJOR_KINDS.has(m.kind) ? "major" : "minor",
-    }))
-    .sort((a, b) => a.t - b.t);
+  return uniqueMomentIds(
+    out
+      .map((m): KeyMoment => ({
+        ...m,
+        weight: MAJOR_KINDS.has(m.kind) ? "major" : "minor",
+      }))
+      .sort((a, b) => a.t - b.t),
+  );
+}
+
+/** Two moments can share every fact the id is built from — one Greater Purge
+ * removing two copies of a buff (two casters, two SPELL_DISPEL rows) in one
+ * ms (codex 85-claude-b-T382-2 #1). The repeat gets `#n` by its order, which
+ * the derivation fixes (the sort is stable, the producers' order is the log's)
+ * and which does not depend on the language. */
+export function uniqueMomentIds(ms: KeyMoment[]): KeyMoment[] {
+  const seen = new Map<string, number>();
+  return ms.map((m) => {
+    const n = seen.get(m.id) ?? 0;
+    seen.set(m.id, n + 1);
+    return n ? { ...m, id: `${m.id}#${n}` } : m;
+  });
 }
 
 /** deriveKeyMomentsUncached, kept per source object and owner across mounts (see
  * sourceMemo.ts). */
+/** An enemy burst band's detail: its cooldowns joined by ` + `, an
+ * aura-only occurrence's `(no press)` worded (T390; en keeps the analysis
+ * string byte for byte). */
+export function enemyBurstDetail(
+  cds: ReadonlyArray<{ spellName: string }>,
+  lang: Language,
+): string {
+  return cds
+    .map((c) =>
+      spellNoPressText(c.spellName, (key, params) =>
+        translate(lang, key, params),
+      ),
+    )
+    .join(" + ");
+}
+
+/** A heal gap's detail: the most damaged unit's spec (zh through
+ * SPEC_NAMES_ZH, T390; none when the log named none), name and damage
+ * taken. */
+export function healGapDetail(
+  g: {
+    mostDamagedSpec: string;
+    mostDamagedName: string;
+    mostDamagedAmount: number;
+  },
+  lang: Language,
+): string {
+  const name = shortUnitName(g.mostDamagedName);
+  const k = Math.round(g.mostDamagedAmount / 1000);
+  // a spec the log never named (`Unknown`, ``) is left out in both
+  // languages (user ruling 2026-11-30, codex T390-1 #1)
+  if (!Object.hasOwn(SPEC_NAMES_ZH, g.mostDamagedSpec))
+    return translate(lang, "report.keyMoment.healGapDetailNoSpec", { name, k });
+  return translate(lang, "report.keyMoment.healGapDetail", {
+    spec: lang === "zh" ? SPEC_NAMES_ZH[g.mostDamagedSpec]! : g.mostDamagedSpec,
+    name,
+    k,
+  });
+}
+
 export function deriveKeyMoments(
   source: ReportSource,
   ownerId?: string,

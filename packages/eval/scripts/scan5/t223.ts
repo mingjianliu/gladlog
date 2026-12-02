@@ -32,9 +32,11 @@
  * kinds out of the total: `unlisted` is a candidate only (self-damage of
  * other kinds shares the shape; read the names in the details).
  */
+import { HP_SAMPLE_RADIUS_MS } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   BURST_DAMAGE_RATIO_MAX,
   BURST_DAMAGE_RATIO_MIN,
+  burstHpPctAt,
   burstWindowRateSpanSeconds,
   reconstructEnemyCDTimeline,
 } from "@gladlog/analysis/src/utils/enemyCDs";
@@ -45,11 +47,13 @@ import {
   REDISTRIBUTION_DAMAGE_IDS,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import { buildRosterSides } from "@gladlog/analysis/src/utils/rosterSide";
+import { roundDamageEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { fmtS, type IRoundCtx, nameOf } from "./ctx";
 import { rateVerdict } from "./t91";
 
 export const CHECKS = [
+  "burstEndHpPastRoundEnd",
   "burstSumRedistribution",
   "redistributionTableComplete",
   "deferralTableComplete",
@@ -79,7 +83,12 @@ export function run(ctx: IRoundCtx): void {
     (p) => p.reaction !== owner.reaction,
   );
   const sides = buildRosterSides(ctx.units as any[]);
-  const sliceEndS = (ctx.end - ctx.start) / 1000;
+  // the round's end the burst readers stop at (`roundDamageEndMs`, T237)
+  const dmgEnd = roundDamageEndMs({
+    ...(ctx.legacy as any),
+    endTime: ctx.end,
+  });
+  const sliceEndS = (dmgEnd - ctx.start) / 1000;
   if (!(sliceEndS > 0)) return;
 
   // ── the tables' forward checks (every view walks the round's players;
@@ -140,12 +149,40 @@ export function run(ctx: IRoundCtx): void {
   );
   if (timeline.alignedBurstWindows.length === 0) return;
 
+  // T237 (codex 80-PIPE-234-B212 #1): a window whose last buff runs past
+  // the round's end prints its pressured unit's HP at the round's end, from
+  // a reading taken no later than it — not the 100 % of a reading after the
+  // deciding death (7686e97d r5: death 239.105 s at 8 %, the buff to
+  // 254.065 s). Counted: windows ending after the round's end with an end
+  // reading printed.
+  for (const w of timeline.alignedBurstWindows) {
+    const t = w.mostPressuredTarget;
+    if (!t || ctx.start + w.toSeconds * 1000 <= dmgEnd) continue;
+    const unit = friends.find((u: any) => u.name === t.unitName);
+    if (!unit) continue;
+    ctx.bump("burstEndHpPastRoundEnd");
+    const want = burstHpPctAt(
+      unit,
+      ctx.start + w.toSeconds * 1000,
+      dmgEnd,
+      HP_SAMPLE_RADIUS_MS,
+    );
+    if (t.endHpPct === want) continue;
+    ctx.violate(
+      "burstEndHpPastRoundEnd",
+      "end HP read past the round's end",
+      ctx.start + w.fromSeconds * 1000,
+      `${t.unitName}#${w.fromSeconds}`,
+      `${t.unitName} burst ${fmtS(w.fromSeconds)}–${fmtS(w.toSeconds)} (round ends ${fmtS(sliceEndS)}): printed end ${t.endHpPct ?? "none"}, at the round's end ${want ?? "none"}`,
+    );
+  }
+
   type Row = { t: number; amount: number; unit: string; absorb: boolean };
   const shared: Row[] = [];
   const product: Array<Row & { redistributed: boolean; id: string }> = [];
   for (const u of friends) {
     for (const e of incomingPressureEvents(u, sides)) {
-      if (e.timestamp > ctx.end) continue;
+      if (e.timestamp > dmgEnd) continue;
       shared.push({
         t: (e.timestamp - ctx.start) / 1000,
         amount: e.amount,
@@ -154,7 +191,7 @@ export function run(ctx: IRoundCtx): void {
       });
     }
     for (const d of (u.damageIn ?? []) as any[]) {
-      if (d.logLine.timestamp > ctx.end) continue;
+      if (d.logLine.timestamp > dmgEnd) continue;
       product.push({
         t: (d.logLine.timestamp - ctx.start) / 1000,
         amount: Math.abs(d.effectiveAmount ?? 0),
@@ -180,7 +217,7 @@ export function run(ctx: IRoundCtx): void {
       .flatMap((u: any) => (u.damageIn ?? []) as any[])
       .filter(
         (d) =>
-          d.logLine.timestamp > ctx.end &&
+          d.logLine.timestamp > dmgEnd &&
           d.logLine.timestamp >= ctx.start + fromS * 1000 &&
           d.logLine.timestamp <= ctx.start + toS * 1000,
       )
@@ -288,7 +325,8 @@ export function run(ctx: IRoundCtx): void {
       const lateExplains =
         afterEnd(pTop[0], w.fromSeconds, w.toSeconds) > 0 &&
         friends.every(
-          (u: any) => u.name === pTop[0] || withLate(u.name) <= withLate(pTop[0]),
+          (u: any) =>
+            u.name === pTop[0] || withLate(u.name) <= withLate(pTop[0]),
         );
       ctx.violate(
         "burstSumRedistribution",

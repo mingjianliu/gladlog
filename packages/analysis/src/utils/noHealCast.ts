@@ -65,11 +65,16 @@ import {
 } from "./combatStates";
 import { gridHpPct } from "./cooldowns";
 import { occupancyIntervalsWithin, pairInReachAt } from "./dispelAnalysis";
+import { isDeferralAbsorb } from "./incomingPressure";
 import { CC_MAX_CAST_RANGE_YARDS } from "./positionSampling";
 import { foldSamePressRows, isNoPlayerPressRow } from "./pressRow";
 import { manaPct, type RawStreams } from "./rawStreams";
 import { toRenderSecond } from "./renderGrid";
-import { spellReachForCaster } from "./spellRange";
+import {
+  healerReachYards,
+  isPlaceholderReach,
+  spellReachForCaster,
+} from "./spellRange";
 
 /**
  * The shortest stretch that is a line. Editorial, read off the 605 corpus
@@ -197,11 +202,20 @@ export function noHealStretchesBeforeFirstDeath(params: {
     (id) => effectiveCooldownSeconds(id) === undefined,
   );
   if (spammable.length === 0) return [];
-  const reachYd = Math.max(
-    ...spammable.map(
-      (id) => spellReachForCaster(owner, id) ?? CC_MAX_CAST_RANGE_YARDS,
-    ),
-  );
+  // A heal whose row is DB2's placeholder (Verdant Embrace's effect id
+  // 361195: 50000 yd; Living Flame 361509 and Healing Stream Totem 5394:
+  // 100 yd) says nothing about reach: with it, door 3 read a teammate
+  // across the arena as in reach of a Preservation Evoker (pipeline T242).
+  // The other pressed heals decide; with none left, the spec's own heals.
+  const measured = spammable.filter((id) => !isPlaceholderReach(id));
+  const reachYd =
+    measured.length > 0
+      ? Math.max(
+          ...measured.map(
+            (id) => spellReachForCaster(owner, id) ?? CC_MAX_CAST_RANGE_YARDS,
+          ),
+        )
+      : healerReachYards(owner, CC_MAX_CAST_RANGE_YARDS);
 
   const deathMs = startMs + first.atSeconds * 1000;
   const fromMs = Math.max(startMs, deathMs - DEATH_WINDOW_S * 1000);
@@ -239,10 +253,19 @@ export function noHealStretchesBeforeFirstDeath(params: {
   const bars = castBarOutcomesOf({ unit: owner, startMs, failed });
   bars.forEach((b, i) => {
     const from = startMs + b.t * 1000;
+    // a bar's end as read before T373 (`windowRefusalS`: the first refusal
+    // in log order in the bar's window, the rows T373 sets aside after a
+    // press included), else its end row, else the next bar or the cap. This
+    // reader's occupancy has two halves (this one and the missed-cleanse
+    // reader's hard-cast intervals below); ending a set-aside bar at the
+    // press in either moved the stretch boundaries and printed new lines in
+    // replays (codex 85-tk-L4-T373-3 #1 / -4 #1 / -5 to -9), so the no-heal
+    // reading of every bar stays the base reading
     const endS =
-      "atS" in b.end
+      b.windowRefusalS ??
+      ("atS" in b.end
         ? b.end.atS
-        : Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000);
+        : Math.min(bars[i + 1]?.t ?? Infinity, b.t + JUKE_LOOKBACK_MS / 1000));
     blocked.push({ from, to: Math.max(from, startMs + endS * 1000) });
   });
   // … and every other commitment the missed-cleanse occupancy reader counts
@@ -272,7 +295,12 @@ export function noHealStretchesBeforeFirstDeath(params: {
   // … on anyone, the healer included: a heal pressed on oneself is a heal
   // pressed (the line says "no heal pressed", and names every other press)
   const healNames = healNamesOf(owner);
-  for (const r of [...(owner.healOut ?? []), ...(owner.absorbsOut ?? [])]) {
+  for (const r of [
+    ...(owner.healOut ?? []),
+    // a deferral shield's rows held damage back, no heal (T303 review: a
+    // Mistweaver's Fortifying Brew row made the brew a heal press)
+    ...(owner.absorbsOut ?? []).filter((r) => !isDeferralAbsorb(r)),
+  ]) {
     const n = getEnglishSpellName(r.spellId ?? "", "");
     if (n !== "") healNames.add(n);
   }

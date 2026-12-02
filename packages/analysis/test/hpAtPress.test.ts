@@ -325,6 +325,334 @@ describe("hpAtPress", () => {
     const once = { ...u, healIn: [u.healIn[0]] };
     expect(hpAtPress(once as never, T0 + 70_951, press)).toBe(88);
   });
+  it("T286：触发的治疗比按键光环行早 1 毫秒（不同毫秒），按规律成对时也认（dac75479 r5 0:13 Enraged Regeneration → Invigorating Fury，81 % 不是 91 %）", () => {
+    const ER = "184364";
+    const IF = "385174";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", ms / 1000, cur, 1_269_820),
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    // as logged at 0:13: Lifebloom tick .595 (1,028,016), Invigorating Fury
+    // .623 (1,157,157), the 184364 APPLIED .624, the cast row .625; the same
+    // pairing at 2:17 (heal .283, aura .284, cast .285)
+    const presses = [
+      { heal: 13_623, aura: 13_624, cast: 13_625, line: 10 },
+      { heal: 137_283, aura: 137_284, cast: 137_285, line: 50 },
+    ];
+    const u = {
+      ...unit(
+        [
+          row(13_595, 8, 1_028_016),
+          row(13_623, 10, 1_157_157),
+          row(137_200, 48, 1_168_234),
+          row(137_283, 50, 1_257_122),
+        ],
+        presses.map((p) => ({
+          spellId: IF,
+          srcUnitId: "P",
+          logLine: {
+            event: "SPELL_HEAL",
+            timestamp: T0 + p.heal,
+            parameters: [],
+            lineIndex: p.line,
+          },
+        })),
+      ),
+      auraEvents: presses.map((p) => ({
+        spellId: ER,
+        srcUnitId: "P",
+        destUnitId: "P",
+        logLine: {
+          event: LogEvent.SPELL_AURA_APPLIED,
+          timestamp: T0 + p.aura,
+          parameters: [],
+          lineIndex: p.line + 1,
+        },
+      })),
+      spellCastEvents: presses.map((p) => ({
+        spellId: ER,
+        srcUnitId: "P",
+        logLine: {
+          event: LogEvent.SPELL_CAST_SUCCESS,
+          timestamp: T0 + p.cast,
+          parameters: [],
+          lineIndex: p.line + 2,
+        },
+      })),
+    };
+    const press = { spellId: ER, srcUnitId: "P" };
+    expect(hpAtPress(u as never, T0 + 13_625, press)).toBe(81);
+    expect(hpAtPress(u as never, T0 + 137_285, press)).toBe(92);
+    // the same two presses with a heal the table does not know: the log's
+    // pairing, two activations, carries it (codex 85-tk-L1-T286-1b #2 — the
+    // later-ms aura row's own path, not the table's)
+    const unknownHeal = (hs: unknown) =>
+      (hs as Array<Record<string, unknown>>).map((h) => ({
+        ...h,
+        spellId: "999001",
+      }));
+    const unlisted = { ...u, healIn: unknownHeal(u.healIn) };
+    expect(hpAtPress(unlisted as never, T0 + 13_625, press)).toBe(81);
+    expect(hpAtPress(unlisted as never, T0 + 137_285, press)).toBe(92);
+    // one press in the round: Invigorating Fury is Enraged Regeneration's
+    // known heal (`PRESS_TRIGGERED_HEAL_IDS`; codex 85-tk-L1-T286-1 #2,
+    // dac75479 r2 0:36), so it is cut there too…
+    const once = {
+      ...u,
+      healIn: [u.healIn[0]],
+      auraEvents: [u.auraEvents[0]],
+      spellCastEvents: [u.spellCastEvents[0]],
+    };
+    expect(hpAtPress(once as never, T0 + 13_625, press)).toBe(81);
+    // …while a heal the table does not know is one coincidence, no rule: the
+    // cut stays at the cast row, as before
+    const onceUnknown = { ...once, healIn: unknownHeal(once.healIn) };
+    expect(hpAtPress(onceUnknown as never, T0 + 13_625, press)).toBe(91);
+    // an aura row past the cast row is not this pairing's
+    const auraLate = {
+      ...u,
+      auraEvents: u.auraEvents.map((a) => ({
+        ...a,
+        logLine: { ...a.logLine, timestamp: a.logLine.timestamp + 5 },
+      })),
+    };
+    expect(
+      hpAtPress(
+        {
+          ...auraLate,
+          healIn: unknownHeal(auraLate.healIn),
+        } as never,
+        T0 + 13_625,
+        press,
+      ),
+    ).toBe(91);
+  });
+  it("T286 审查 1b：同一次按键的光环重播（REMOVED + APPLIED 隔 1 毫秒）不算第二次激活（352b7bd2 r5 0:18 Ancient of Lore，56 % 不是 46 %）", () => {
+    const AOL = "473909";
+    const REGROWTH = "8936";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", ms / 1000, cur, 1_000_000),
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const aura = (event: LogEvent, ms: number, lineIndex: number) => ({
+      spellId: AOL,
+      srcUnitId: "P",
+      destUnitId: "P",
+      logLine: { event, timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    // a Regrowth lands 1 ms before the form's aura row, and again 1 ms
+    // before the game re-announces the same form 6.6 s later
+    const heal = (ms: number, lineIndex: number) => ({
+      spellId: REGROWTH,
+      srcUnitId: "P",
+      logLine: {
+        event: "SPELL_HEAL",
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const u = {
+      ...unit(
+        [
+          row(18_000, 1, 460_000),
+          row(18_353, 3, 560_000),
+          row(24_936, 9, 600_000),
+        ],
+        [heal(18_353, 3), heal(24_936, 9)],
+      ),
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 18_354, 4),
+        aura(LogEvent.SPELL_AURA_REMOVED, 24_936, 10),
+        aura(LogEvent.SPELL_AURA_APPLIED, 24_937, 11),
+      ],
+      spellCastEvents: [],
+    };
+    const press = { spellId: AOL, srcUnitId: "P" };
+    expect(hpAtPress(u as never, T0 + 18_354, press)).toBe(56);
+    // two real activations (the second one opened by its own cast row) are
+    // the rule, and the Regrowth would be read as the form's
+    const twice = {
+      ...u,
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 18_354, 4),
+        aura(LogEvent.SPELL_AURA_REMOVED, 20_000, 6),
+        aura(LogEvent.SPELL_AURA_APPLIED, 24_937, 11),
+      ],
+    };
+    expect(hpAtPress(twice as never, T0 + 18_354, press)).toBe(46);
+    // codex 85-tk-L1-T286-1c #2: a run whose APPLIED is unlogged starts at
+    // its first REFRESH, and the next REFRESH continues it
+    const refreshOnly = {
+      ...u,
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_REFRESH, 18_354, 4),
+        aura(LogEvent.SPELL_AURA_REFRESH, 24_937, 11),
+      ],
+    };
+    expect(hpAtPress(refreshOnly as never, T0 + 18_354, press)).toBe(56);
+  });
+
+  it("T286 审查 1c：另一个施法 id 按出的同一光环刷新是第二次激活（8c449c7d r3 Reversion 366155 刷新回响 367364）", () => {
+    const ECHO_REVERSION = "367364";
+    const REVERSION = "366155";
+    // a heal no table knows: only the log's pairing can carry it
+    const GOLDEN_HOUR = "999001";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", ms / 1000, cur, 1_000_000),
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const aura = (event: LogEvent, ms: number, lineIndex: number) => ({
+      spellId: ECHO_REVERSION,
+      srcUnitId: "P",
+      destUnitId: "P",
+      logLine: { event, timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const heal = (ms: number, lineIndex: number) => ({
+      spellId: GOLDEN_HOUR,
+      srcUnitId: "P",
+      logLine: {
+        event: "SPELL_HEAL",
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const u = {
+      ...unit(
+        [
+          row(20_000, 1, 440_000),
+          row(20_065, 3, 540_000),
+          row(27_895, 9, 600_000),
+        ],
+        [heal(20_065, 3), heal(27_895, 9)],
+      ),
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 20_066, 4),
+        aura(LogEvent.SPELL_AURA_REFRESH, 27_896, 11),
+      ],
+      spellCastEvents: [
+        {
+          spellId: REVERSION,
+          srcUnitId: "P",
+          logLine: {
+            event: LogEvent.SPELL_CAST_SUCCESS,
+            timestamp: T0 + 27_895,
+            parameters: [],
+            lineIndex: 8,
+          },
+        },
+      ],
+    };
+    const press = { spellId: ECHO_REVERSION, srcUnitId: "P" };
+    // two activations carry the heal: the reading is before it
+    expect(hpAtPress(u as never, T0 + 20_066, press)).toBe(44);
+    // …one activation does not: the heal 1 ms before the aura row is
+    // nobody's, and the press reads after it
+    const once = { ...u, healIn: [heal(20_065, 3)] };
+    expect(hpAtPress(once as never, T0 + 20_066, press)).toBe(54);
+    const success = (spellId: string, ms: number, lineIndex: number) => ({
+      spellId,
+      srcUnitId: "P",
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    // codex 85-tk-L1-T286-1d #1 (2e512b3e r0): a third heal led by a later
+    // Reversion cast row is that press's — it does not veto the pairing
+    const third = {
+      ...u,
+      healIn: [...u.healIn, heal(40_000, 20)],
+      spellCastEvents: [...u.spellCastEvents, success(REVERSION, 40_001, 21)],
+    };
+    expect(hpAtPress(third as never, T0 + 20_066, press)).toBe(44);
+    // 1d #3: a second press 1 s after the first, each before its own
+    // REFRESH and heal, is a second activation
+    const charges = {
+      ...u,
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 20_066, 4),
+        aura(LogEvent.SPELL_AURA_REFRESH, 21_066, 11),
+      ],
+      healIn: [heal(20_065, 3), heal(21_065, 9)],
+      spellCastEvents: [success(REVERSION, 21_064, 8)],
+    };
+    expect(hpAtPress(charges as never, T0 + 20_066, press)).toBe(44);
+    // 1d #2 (2202981c r1): a heal whose own spell was pressed there under
+    // another id of its name is that press's, no activation of ours
+    const named = {
+      ...u,
+      healIn: [heal(20_065, 3), heal(27_895, 9)].map((x) => ({
+        ...x,
+        spellName: "Golden Hour",
+      })),
+      spellCastEvents: [
+        ...u.spellCastEvents,
+        { ...success("999002", 20_066, 5), spellName: "Golden Hour" },
+      ],
+    };
+    expect(hpAtPress(named as never, T0 + 20_066, press)).toBe(54);
+  });
+  it("T286 审查：同一次激活的多条治疗只算一次，不能凭一次触发成「规律」（edbc1d19 r2 0:19 Blood Draw ×4 + Anti-Magic Shell，28 % 不是 30 %）", () => {
+    const AMS = "410358";
+    const BD = "374606";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", ms / 1000, cur, 1_000_000),
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    // Blood Draw's four self-heals at .254, the strike at .263 (28 %), the
+    // shell's APPLIED at .262 (before the strike) and its cast row at .287
+    const heals = [0, 1, 2, 3].map((i) => ({
+      spellId: BD,
+      srcUnitId: "P",
+      logLine: {
+        event: "SPELL_HEAL",
+        timestamp: T0 + 19_254,
+        parameters: [],
+        lineIndex: 10 + i,
+      },
+    }));
+    const u = {
+      ...unit(
+        [
+          row(19_200, 8, 250_000),
+          row(19_254, 13, 300_000),
+          row(19_263, 16, 280_000),
+        ],
+        heals,
+      ),
+      auraEvents: [
+        {
+          spellId: AMS,
+          srcUnitId: "P",
+          destUnitId: "P",
+          logLine: {
+            event: LogEvent.SPELL_AURA_APPLIED,
+            timestamp: T0 + 19_262,
+            parameters: [],
+            lineIndex: 15,
+          },
+        },
+      ],
+      spellCastEvents: [
+        {
+          spellId: AMS,
+          srcUnitId: "P",
+          logLine: {
+            event: LogEvent.SPELL_CAST_SUCCESS,
+            timestamp: T0 + 19_287,
+            parameters: [],
+            lineIndex: 18,
+          },
+        },
+      ],
+    };
+    const press = { spellId: AMS, srcUnitId: "P" };
+    expect(hpAtPress(u as never, T0 + 19_287, press)).toBe(28);
+  });
   it("without an own heal: the last sample strictly before the press", () => {
     const u = unit([
       sample("P", 10.0, 500),
@@ -564,5 +892,195 @@ describe("hpAtPress — fact8 D14: the press's own heal is the cut", () => {
       ] as never,
     };
     expect(hpAtPress(u, T0 + 72_002, { spellId: FR, srcUnitId: "P" })).toBe(67);
+  });
+});
+
+// T189 (fact14 D12, 65145d1c r0 1:51): Peaceweaver 353319 is put up by a
+// Restoral press. Restoral's heal on the monk is logged 1 ms before its cast
+// row and before the aura; asked with the aura alone, the line read the
+// healed 100 % for a 94 % press.
+describe("hpAtPress — T189: the press is a cast of another spell than the aura", () => {
+  const PEACEWEAVER = "353319";
+  const RESTORAL = "388615";
+  const row = (t: number, line: number, event = LogEvent.SPELL_HEAL) => ({
+    timestamp: T0 + t,
+    parameters: [],
+    event,
+    lineIndex: line,
+  });
+  const hp = (id: string, t: number, cur: number, line: number) => ({
+    ...sample(id, t, cur),
+    logLine: { ...sample(id, t, cur).logLine, lineIndex: line },
+  });
+  const carrier = (id: string) => ({
+    ...unit(
+      [hp(id, 110.9, 937, 19855), hp(id, 110.983, 1000, 19866)],
+      [{ ...heal(RESTORAL, "monk", 110.983), logLine: row(110_983, 19866) }],
+    ),
+    id,
+    auraEvents: [
+      {
+        spellId: PEACEWEAVER,
+        srcUnitId: "monk",
+        logLine: row(110_984, 19872, LogEvent.SPELL_AURA_APPLIED),
+      },
+    ] as never,
+  });
+  it("the trigger's own heal before the cast row is the press's heal — on the presser", () => {
+    expect(
+      hpAtPress(carrier("monk"), T0 + 110_984, {
+        spellId: PEACEWEAVER,
+        srcUnitId: "monk",
+        pressSpellId: RESTORAL,
+      }),
+    ).toBe(94);
+  });
+  it("…and on a carrier the monk's press covered", () => {
+    expect(
+      hpAtPress(carrier("ally"), T0 + 110_984, {
+        spellId: PEACEWEAVER,
+        srcUnitId: "monk",
+        pressSpellId: RESTORAL,
+      }),
+    ).toBe(94);
+  });
+  it("control: asked with the aura alone, the healed reading stands", () => {
+    expect(
+      hpAtPress(carrier("monk"), T0 + 110_984, {
+        spellId: PEACEWEAVER,
+        srcUnitId: "monk",
+      }),
+    ).toBe(100);
+  });
+  // codex 85-tk-L1-T189-1 #1 (517810f2 r6 0:42): a Garrote tick leaves the
+  // carrier at 85 % in the ms of the monk's Restoral, logged before its cast
+  // row; the heal lands 1 ms later
+  it("a carrier's reading of the press's ms logged before the presser's cast row counts", () => {
+    const u = {
+      ...unit(
+        [
+          hp("ally", 42.0, 870, 2900),
+          hp("ally", 42.258, 850, 2966),
+          hp("ally", 42.259, 1000, 2980),
+        ],
+        [{ ...heal(RESTORAL, "monk", 42.259), logLine: row(42_259, 2980) }],
+      ),
+      id: "ally",
+    };
+    const cast = {
+      spellId: PEACEWEAVER,
+      srcUnitId: "monk",
+      pressSpellId: RESTORAL,
+    };
+    expect(hpAtPress(u, T0 + 42_258, { ...cast, pressLineIndex: 2977 })).toBe(
+      85,
+    );
+    // a reading logged after the cast row carries the press: not counted
+    expect(hpAtPress(u, T0 + 42_258, { ...cast, pressLineIndex: 2960 })).toBe(
+      87,
+    );
+    expect(hpAtPress(u, T0 + 42_258, cast)).toBe(87);
+  });
+  // codex 85-tk-L1-T189-1 #2: the monk's Vivify just before the aura row is
+  // not the press's heal
+  it("another heal of the presser's before the aura row is no trigger guess on a carrier", () => {
+    const u = {
+      ...unit(
+        [
+          hp("ally", 110.9, 600, 100),
+          hp("ally", 110.983, 700, 110),
+          hp("ally", 110.985, 1000, 120),
+        ],
+        [
+          { ...heal("116670", "monk", 110.983), logLine: row(110_983, 110) },
+          { ...heal(RESTORAL, "monk", 110.985), logLine: row(110_985, 120) },
+        ],
+      ),
+      id: "ally",
+      auraEvents: [
+        {
+          spellId: PEACEWEAVER,
+          srcUnitId: "monk",
+          logLine: row(110_983, 111, LogEvent.SPELL_AURA_APPLIED),
+        },
+      ] as never,
+    };
+    expect(
+      hpAtPress(u, T0 + 110_984, {
+        spellId: PEACEWEAVER,
+        srcUnitId: "monk",
+        pressSpellId: RESTORAL,
+        pressLineIndex: 115,
+      }),
+    ).toBe(70);
+  });
+  it("another unit's heal of the press's spell is not this press", () => {
+    const u = carrier("ally");
+    const other = {
+      ...heal(RESTORAL, "other", 110.983),
+      logLine: row(110_983, 19866),
+    };
+    expect(
+      hpAtPress({ ...u, healIn: [other] as never }, T0 + 110_984, {
+        spellId: PEACEWEAVER,
+        srcUnitId: "monk",
+        pressSpellId: RESTORAL,
+      }),
+    ).toBe(100);
+  });
+});
+
+// GH #225 B4 (pipeline T375, 3c8cd2a3 r0 2:36.072): an enemy priest's Leap
+// of Faith onto a druid. A Devour reading of the druid's 8.5 % is logged in
+// the press's ms before the priest's cast row; the line read the 15 % of an
+// earlier sample, because the same-ms rule (fact4 D31) found a press row only
+// on a self-press.
+describe("hpAtPress — a press onto another unit finds its row on the presser", () => {
+  const LEAP = "73325";
+  const hp = (t: number, cur: number, line: number) => ({
+    ...sample("druid", t, cur),
+    logLine: { ...sample("druid", t, cur).logLine, lineIndex: line },
+  });
+  const target = {
+    ...unit([hp(135.9, 150, 15095), hp(136.072, 85, 15100)]),
+    id: "druid",
+  };
+  const priest = {
+    id: "priest",
+    spellCastEvents: [
+      {
+        ...makeSpellCastEvent(LEAP, T0 + 136_072, "druid"),
+        logLine: {
+          event: LogEvent.SPELL_CAST_SUCCESS,
+          timestamp: T0 + 136_072,
+          parameters: [],
+          lineIndex: 15101,
+        },
+      },
+    ] as never,
+  };
+  const cast = { spellId: LEAP, srcUnitId: "priest" };
+  it("the target's reading logged before the presser's cast row is the HP at the press", () => {
+    expect(hpAtPress(target, T0 + 136_072, { ...cast, presser: priest })).toBe(
+      9,
+    );
+  });
+  it("without the presser, or with another unit as presser, the older sample stands", () => {
+    expect(hpAtPress(target, T0 + 136_072, cast)).toBe(15);
+    expect(
+      hpAtPress(target, T0 + 136_072, {
+        ...cast,
+        presser: { ...priest, id: "someone-else" },
+      }),
+    ).toBe(15);
+  });
+  it("a reading logged after the cast row carries the press: not counted", () => {
+    const late = {
+      ...unit([hp(135.9, 150, 15095), hp(136.072, 85, 15102)]),
+      id: "druid",
+    };
+    expect(hpAtPress(late, T0 + 136_072, { ...cast, presser: priest })).toBe(
+      15,
+    );
   });
 });

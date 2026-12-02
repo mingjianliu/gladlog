@@ -1,14 +1,18 @@
 import {
   AtomicArenaCombat,
+  CombatUnitReaction,
   CombatUnitType,
   ICombatUnit,
   IMissEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { isDispelBacklashAura } from "../data/backlashCc";
 import {
   castAndEffectIds,
   effectSpanIdsOfCast,
+  PRESS_EFFECT_AURA_LAG_MS,
+  PRESS_EFFECT_AURA_LEAD_MS,
   TALENT_EFFECT_AURAS_OF_CAST,
   triggeredEffectAurasOfCast,
 } from "../data/castEffectAuras";
@@ -19,24 +23,34 @@ import {
 import { isOffensivePressFactFor } from "../data/enemyHealCds";
 import { isHealerHeldOffensive } from "../data/healerHeldOffensive";
 import {
+  PERIODIC_DAMAGE_AURA_IDS,
   PERIODIC_TRIGGER_SPELLS,
   SCRIPTED_PERIODIC_TRIGGER_AURA_IDS,
 } from "../data/periodicAuraGenerated";
 import { ROOT_AURA_SPELL_IDS } from "../data/rootAuraGenerated";
-import { SPELL_CATEGORIES as spellsData } from "../data/spellCategories";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
   spellEffectData,
 } from "../data/spellEffectData";
 import {
-  buildAuraIntervals,
   dropAuraRebroadcasts,
   type IAuraInterval,
-  supersededAuraBreaks,
 } from "./auraIntervals";
+import { withReapplicationRefreshes } from "./auraRebroadcast";
+import {
+  auraLifeLastPress,
+  auraRunCapOf,
+  auraSurelyUpEndMs,
+  auraSurelyUpUntilMs,
+} from "./auraSurelyUp";
 import { buffDurationOfApplication } from "./buffDuration";
 import { channelEndSeconds, channelRefusedAtCast } from "./castCommitSpans";
+import {
+  analyzePlayerCCAndTrinket,
+  ccSecondsInSpan,
+  type ICCInstance,
+} from "./ccTrinketAnalysis";
 import {
   identityToken,
   roundFingerprint,
@@ -44,37 +58,33 @@ import {
   unitTokens,
 } from "./combatMemo";
 import {
+  auraIntervalsWithoutReflected,
   canonicalSpellId,
-  getUnitHpAtTimestamp,
   HP_SAMPLE_RADIUS_MS,
+  type IReflectedOffensiveRun,
   isEnemyCdWindowSpell,
   isHealerSpec,
+  offensiveCdOfAura,
   pressReadyAgainAtSeconds,
+  REFLECTED_AURA_AFTER_ROW_MS,
+  reflectedOffensiveAuraRows,
+  reflectedOffensiveAuraRuns,
   specToString,
   unitCooldownEntry,
   unitCooldownOf,
+  unitHpSampleAt,
 } from "./cooldowns";
-import { isEffectHolderUnit } from "./effectHolder";
-import { pressRowsWithHidden } from "./hiddenPress";
-import { logInstantOf } from "./logEra";
-import { fmtTime } from "./renderGrid";
-import { roundEndMs, shuffleRoundEndMs } from "./roundEnd";
-import {
-  AURA_NATURAL_END_JITTER_S,
-  DEATH_CASCADE_MS,
-  deathTeardownWindowsMs,
-  firstDeathMs,
-} from "./unitDeath";
-
-type SpellEntry = { type: string };
-const SPELLS = spellsData as Record<string, SpellEntry>;
 import {
   computeDampening,
   dampeningDangerMultiplier,
   dampeningForThreatWeight,
   fmtDampening,
 } from "./dampening";
+import { isEffectHolderUnit } from "./effectHolder";
+import { isStolenAuraAcquisition } from "./enemyDefensives";
+import { pressRowsWithHidden } from "./hiddenPress";
 import { isRoundLandedDamageRow } from "./incomingPressure";
+import { logInstantOf } from "./logEra";
 import {
   AURA_EVIDENCE_WINDOW_S,
   auraOffensiveOccurrences,
@@ -83,12 +93,20 @@ import {
   TWIN_CAST_BEFORE_S,
 } from "./offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "./overrideVariantEra";
+import { fmtTime } from "./renderGrid";
 import { buildRosterSides } from "./rosterSide";
+import { roundDamageEndMs, roundEndMs, shuffleRoundEndMs } from "./roundEnd";
 import {
   dangerLabel,
   OFFENSIVE_EFFECT_ACTIVATION_IDS,
   offensiveDangerWeight,
 } from "./spellDanger";
+import {
+  AURA_NATURAL_END_JITTER_S,
+  DEATH_CASCADE_MS,
+  deathTeardownWindowsMs,
+  firstDeathMs,
+} from "./unitDeath";
 
 /** Two offensive CD casts within this window are considered an aligned burst.
  * Shared with burstLedger (friendly-side burst grouping) — one clustering predicate for both teams. */
@@ -111,6 +129,10 @@ export interface IEnemyCDCast {
   /** this id's own cooldown; 0 for an activation of another cooldown's
    * effect (Radiant Glory's 454351 has none — GH #115) */
   cooldownSeconds: number;
+  /** T369: the stated cooldown when `cooldownSeconds` was priced with the
+   * enemy's rating haste (`unitCooldownOf`'s `unhastedCooldownSeconds`) —
+   * the figure a printed `[Ns]` states */
+  statedCooldownSeconds?: number;
   /** When this CD will be available again (may exceed match duration);
    * null for an activation, which has no button to come back (GH #115) */
   availableAgainAtSeconds: number | null;
@@ -160,6 +182,21 @@ export interface IEnemyCDCast {
    * (codex 80-PIPE-51-B50: with the own end in `buffEndSeconds` each reader
    * had to opt out, and `boundedBurstSegments` had not). */
   ownEndSeconds?: number;
+  /** T161 (user ruling R83): a press that put its aura on its caster and
+   * on a teammate has a copy on each, each with its own end;
+   * `buffEndSeconds` is the copy that ended last (a threat reader's
+   * question: is the buff still running on someone). This is the end of
+   * the CASTER's own copy when it ended first — dispelled, stolen, the
+   * caster dead — what the burst ledger's window and bookkeeping read
+   * (`casterCopyEndSeconds`). One press can so show two ends (accepted,
+   * R83; 72 presses on the 605 a second or more apart). */
+  casterCopyEndSeconds?: number;
+  /** T308: the caster's own copy `casterCopyEndSeconds` is read from — its
+   * aura and this press's application of it (`observedEffectEnd`'s own
+   * selection), for a scan that re-checks that end (codex
+   * 85-tk-L5-T308-1j #2: 0551e539 r4's Power Infusion, its span the
+   * priest's copy, audited on the death knight's) */
+  casterCopy?: { holderId: string; auraId: string; appliedS: number };
   /** T140: the end `[RES]` counts to is an upper bound, not the effect's
    * end — a `(no press)` occurrence (a talent's proc put the cooldown's
    * aura up) whose end the log does not show: still up when the slice
@@ -227,7 +264,14 @@ export interface IAlignedBurstWindow {
   readonly damageInWindow: number;
   readonly damageRatio: number;
   readonly healerCCed: boolean;
-  /** HP% of the most-pressured friendly at window start, midpoint, and end */
+  /** Pipeline T237 (codex 80-PIPE-234-B212 #1): where the log shows the
+   * window end — `toSeconds` cut at the round's end (`roundDamageEndMs`).
+   * `toSeconds` itself stays the last buff's end (T91); the outcome — the
+   * HP readings below, the desktop burst band — reads this one. */
+  readonly observedToSeconds?: number;
+  /** HP% of the most-pressured friendly at window start, midpoint, and end
+   * of the observed window (`observedToSeconds`), each a reading taken no
+   * later than that end (`burstHpPctAt`) */
   readonly mostPressuredTarget?: {
     readonly unitName: string;
     readonly startHpPct: number | null;
@@ -274,13 +318,206 @@ const AURA_INDEX = new WeakMap<
   object,
   Array<{ destId: string; iv: IAuraInterval }>
 >();
+type ICopyCaster = Pick<ICombatUnit, "id"> &
+  Partial<
+    Pick<
+      ICombatUnit,
+      "auraEvents" | "missesOut" | "damageOut" | "healOut" | "spec"
+    >
+  >;
+/**
+ * Does a copy run opening at `runFromMs` fall in the start window of a press
+ * at `castMs` (T301)? From 1 ms before the press to `EFFECT_START_AFTER_S`
+ * plus the reflect tolerance after it, and before the caster's next press
+ * of the spell (`untilMs`). Shared with scan5 t301, which asks it of the
+ * timeline's entries (codex 85-tk-L4-T301-bwb-1 #1: the gate restated the
+ * window).
+ */
+export function copyRunInPressWindow(
+  runFromMs: number,
+  castMs: number,
+  untilMs = Infinity,
+): boolean {
+  return (
+    runFromMs >= castMs - 1 &&
+    runFromMs < untilMs - 1 &&
+    runFromMs <=
+      castMs + EFFECT_START_AFTER_S * 1000 + REFLECTED_AURA_AFTER_ROW_MS
+  );
+}
+
+/**
+ * The copy runs of one press reflected back onto its own caster (T301):
+ * `reflectedOffensiveAuraRuns` opened inside the press's start window
+ * (before the caster's next press of the spell, `untilMs` — two presses
+ * never claim one copy, codex 85-tk-L4-T301-1d #9), of its ids or its
+ * cooldown (another spell's copy is not this press's, codex 1c #2).
+ */
+export function reflectedCopyRunsOfPress(
+  caster: ICopyCaster,
+  castSpellId: string,
+  castMs: number,
+  untilMs = Infinity,
+): readonly IReflectedOffensiveRun[] {
+  if (!caster.auraEvents) return [];
+  const spec = caster.spec as ICombatUnit["spec"];
+  const ids = effectSpanIdsOfCast(castSpellId);
+  const cd = offensiveCdOfAura(castSpellId, spec) ?? castSpellId;
+  return reflectedOffensiveAuraRuns({
+    id: caster.id,
+    auraEvents: caster.auraEvents,
+    missesOut: caster.missesOut ?? [],
+    spec,
+  }).filter(
+    (r) =>
+      copyRunInPressWindow(r.fromMs, castMs, untilMs) &&
+      (ids.has(r.spellId) || r.cdId === cd || r.cdId === castSpellId),
+  );
+}
+
+/**
+ * The rows a press's copy reflected back onto its own caster logged (T301):
+ * what the copy did is the copy's, no landing of the press. Over the copy
+ * runs of the press (`reflectedCopyRunsOfPress`):
+ *  (a) the runs' aura rows, exactly (a fresh application after a run is its
+ *      own, codex 1c #3);
+ *  (b) the caster's damage / heal / absorbed rows ON HIMSELF while a run
+ *      lasts (to REFLECTED_AURA_AFTER_ROW_MS past its end) whose spell —
+ *      either id of an absorbed row: the shield (`spellId`) or the attack
+ *      (`attackSpellId`) — is the copy's, one of the press's ids, or the
+ *      press's name: its ticks, its explosion, a reflected Mindgames'
+ *      shield eating hits on the priest (codex 1e #1, fc0bed09 r5: 41
+ *      absorb rows), a Ray tick an Ice Barrier ate (1d #3, f9db22a8 r4);
+ *  (c) when the press was FULLY reflected — its copy is the cast's own
+ *      spell and no row of the press's own ids landed on another unit — the
+ *      caster's rows of the press's name and no id of it, from
+ *      REFLECTED_AURA_AFTER_ROW_MS before a run to as long after: the
+ *      copy's effects and the caster's own channel state (a reflected
+ *      Mindgames' 375904 reversal heals on its target, the last 8 ms after
+ *      the copy ended, 1e #3, 2202981c r6; Ray of Frost's 269748 channel
+ *      buff on the mage, 1e #2, 2cd6b75d r1).
+ * When a row of the press's ids landed elsewhere the press was not fully
+ * reflected and its rows by name stand (Execution Sentence's 1260251 on
+ * its target: its 387113 hit is the press's, 1e #5, 0cfef4d1 r3; The
+ * Hunt's 370966 impact when only its 370969 DoT came back, 1d #2). Corpus
+ * (605 + 1215, the 30 presses): The Hunt 21 and Execution Sentence 4 keep a
+ * landing row of their own ids; Ray of Frost 4 and Mindgames 2 have only
+ * the copy's. The scan (scan5 t301) strips these rows for its comparison.
+ */
+export function reflectedCopyRowsOfPress(
+  caster: ICopyCaster,
+  castSpellId: string,
+  castMs: number,
+  untilMs = Infinity,
+  /** the combat's units: where the press's aura rows on others are */
+  units?: Readonly<Record<string, ICombatUnit>>,
+): ReadonlySet<object> {
+  const out = new Set<object>();
+  const runs = reflectedCopyRunsOfPress(caster, castSpellId, castMs, untilMs);
+  if (runs.length === 0) return out;
+  const ids = effectSpanIdsOfCast(castSpellId);
+  const name = getEnglishSpellName(castSpellId, "");
+  for (const r of runs) for (const a of r.rows) out.add(a);
+  type IRow = {
+    srcUnitId?: string;
+    destUnitId?: string;
+    spellId?: string;
+    spellName?: string;
+    attackSpellId?: string;
+    attackSpellName?: string;
+    logLine: { timestamp: number; event?: string };
+  };
+  const spells = (d: IRow): Array<[string, string]> => {
+    const out2: Array<[string, string]> = [];
+    if (d.spellId) out2.push([d.spellId, d.spellName ?? ""]);
+    if (d.attackSpellId) out2.push([d.attackSpellId, d.attackSpellName ?? ""]);
+    return out2;
+  };
+  const byName = ([id, nm]: [string, string]) =>
+    name !== "" && getEnglishSpellName(id, nm) === name;
+  const rows = [
+    ...(caster.damageOut ?? []),
+    ...(caster.healOut ?? []),
+    ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
+  ] as IRow[];
+  const toMs = Math.max(...runs.map((r) => r.toMs));
+  // nothing at or after the caster's next press is this press's (codex
+  // 85-tk-L4-T301-1f #3 / #4: the next Ray's landing, a lost REMOVED's open
+  // run reaching a later Mindgames' heal)
+  const inPress = (t: number) =>
+    t >= castMs - EFFECT_START_BEFORE_S * 1000 &&
+    t < untilMs &&
+    t <=
+      Math.min(untilMs, Number.isFinite(toMs) ? toMs : castMs + 10_000) +
+        REFLECTED_AURA_AFTER_ROW_MS;
+  // a row of the press's own ids that landed on another unit
+  const landedElsewhere =
+    rows.some(
+      (d) =>
+        d.srcUnitId === caster.id &&
+        d.destUnitId !== caster.id &&
+        inPress(d.logLine.timestamp) &&
+        spells(d).some(([id]) => ids.has(id)),
+    ) ||
+    Object.values(units ?? {}).some(
+      (u) =>
+        u.id !== caster.id &&
+        (u.auraEvents ?? []).some(
+          (a) =>
+            a.srcUnitId === caster.id &&
+            !!a.spellId &&
+            ids.has(a.spellId) &&
+            a.logLine.event !== LogEvent.SPELL_AURA_REMOVED &&
+            inPress(a.logLine.timestamp),
+        ),
+    );
+  const fully = runs.some((r) => r.spellId === castSpellId) && !landedElsewhere;
+  const nameOnly = (d: IRow) =>
+    spells(d).some(byName) && !spells(d).some(([id]) => ids.has(id));
+  const inRun = (t: number, lead: number) =>
+    runs.some(
+      (r) =>
+        t >= r.fromMs - lead &&
+        t < untilMs &&
+        t <= r.toMs + REFLECTED_AURA_AFTER_ROW_MS,
+    );
+  for (const d of rows) {
+    if (d.srcUnitId !== caster.id) continue;
+    const t = d.logLine.timestamp;
+    const onCaster =
+      d.destUnitId === caster.id &&
+      inRun(t, 0) &&
+      spells(d).some(
+        ([id, nm]) =>
+          runs.some((r) => r.spellId === id) || ids.has(id) || byName([id, nm]),
+      );
+    if (
+      onCaster ||
+      (fully && nameOnly(d) && inRun(t, REFLECTED_AURA_AFTER_ROW_MS))
+    )
+      out.add(d);
+  }
+  // (c) for aura rows: the caster's own state of the press's name (its
+  // channel buff) when it was fully reflected
+  if (fully)
+    for (const a of caster.auraEvents ?? [])
+      if (
+        a.srcUnitId === caster.id &&
+        nameOnly(a as IRow) &&
+        inRun(a.logLine.timestamp, REFLECTED_AURA_AFTER_ROW_MS)
+      )
+        out.add(a);
+  return out;
+}
+
 function auraIndexOf(combat: AtomicArenaCombat) {
   let idx = AURA_INDEX.get(combat);
   if (!idx) {
     idx = [];
     for (const u of Object.values(combat.units ?? {})) {
       if (!isEffectHolderUnit(u)) continue;
-      for (const iv of buildAuraIntervals(u, combat))
+      // a reflected copy on its own caster is no effect of his (T301)
+      for (const iv of auraIntervalsWithoutReflected(u, combat))
         idx.push({ destId: u.id, iv });
     }
     AURA_INDEX.set(combat, idx);
@@ -415,7 +652,12 @@ export function pressRefusalMissRow(
     Partial<
       Pick<
         ICombatUnit,
-        "missesOut" | "damageOut" | "healOut" | "spellCastEvents"
+        | "missesOut"
+        | "damageOut"
+        | "healOut"
+        | "spellCastEvents"
+        | "auraEvents"
+        | "spec"
       >
     >,
   castSpellId: string,
@@ -481,6 +723,19 @@ export function pressRefusalMissRow(
       m.logLine.timestamp <= startToMs,
   );
   if (!refusal) return undefined;
+  // a press reflected back (T301): its copy's rows are no landing of it
+  // (`reflectedCopyRowsOfPress`), whatever the refusing row's type (an
+  // IMMUNE on a component logged before the REFLECT, codex
+  // 85-tk-L4-T301-1d #5); the caster may come without its aura rows — the
+  // combat's unit carries them (codex 1c #7)
+  const copyRows = reflectedCopyRowsOfPress(
+    caster.auraEvents ? caster : (combat.units?.[caster.id] ?? caster),
+    castSpellId,
+    castMs,
+    nextOwnMs,
+    combat.units,
+  );
+  const intended = (r: object) => !copyRows.has(r);
   // a hit a shield ate in full is logged as an ABSORB miss: it landed
   if (
     [
@@ -489,7 +744,10 @@ export function pressRefusalMissRow(
       ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
     ].some(
       (d) =>
-        mine(d) && d.logLine.timestamp >= castMs && d.logLine.timestamp <= toMs,
+        mine(d) &&
+        intended(d) &&
+        d.logLine.timestamp >= castMs &&
+        d.logLine.timestamp <= toMs,
     )
   )
     return undefined;
@@ -498,6 +756,7 @@ export function pressRefusalMissRow(
       const ev = a.logLine.event;
       if (
         mine(a) &&
+        intended(a) &&
         (ev === LogEvent.SPELL_AURA_APPLIED ||
           ev === LogEvent.SPELL_AURA_REFRESH ||
           ev === LogEvent.SPELL_AURA_APPLIED_DOSE) &&
@@ -601,9 +860,87 @@ function pressOwnAuraEndS(
   return end;
 }
 
-/** `observedEffectEndSeconds` with the unit whose chain it read — the
- * effect's holder (codex 20-G167-02: Power Infusion's end is its target's,
- * not its caster's). */
+/**
+ * T308: the copy of a press's effect the timeline reads its end from — its
+ * holder, its aura and this press's application of it (`observedEffectEnd`'s
+ * own selection; with no end shown, the copy that ran longest unclosed) —
+ * for a scan that re-checks that end on the same rows (codex
+ * 85-tk-L5-T308-1i #2: 7abf7067 r6's The Hunt ends on its DoT on the
+ * target, which a scan of the caster's own auras never saw).
+ */
+export function observedEffectCopy(
+  caster: ICombatUnit,
+  castSpellId: string,
+  castS: number,
+  nextSameCastS: number,
+  combat: AtomicArenaCombat,
+): { holderId: string; auraId: string; appliedS: number } | null {
+  const out: Parameters<typeof observedEffectEnd>[6] = {};
+  const end = observedEffectEnd(
+    caster,
+    castSpellId,
+    castS,
+    nextSameCastS,
+    combat,
+    undefined,
+    out,
+    // the timeline's own reading, pet copies included (T323)
+    true,
+  );
+  return end ?? out.openHolder ?? null;
+}
+
+/** T323: the side a press's target is on — the caster's other side; none
+ * for a neutral or unknown caster (codex 85-tk-L6-T323-1 #6) */
+function oppositeReactionOf(
+  caster: Pick<ICombatUnit, "reaction">,
+): CombatUnitReaction | undefined {
+  return caster.reaction === CombatUnitReaction.Friendly
+    ? CombatUnitReaction.Hostile
+    : caster.reaction === CombatUnitReaction.Hostile
+      ? CombatUnitReaction.Friendly
+      : undefined;
+}
+
+/** Non-player units' aura intervals (pets, guardians, totems), the
+ * counterpart of `auraIndexOf` for T323's second reading. */
+const OTHER_AURA_INDEX = new WeakMap<
+  AtomicArenaCombat,
+  Array<{ destId: string; reaction: unknown; iv: IAuraInterval }>
+>();
+function nonPlayerAuraIndexOf(combat: AtomicArenaCombat) {
+  let idx = OTHER_AURA_INDEX.get(combat);
+  if (!idx) {
+    idx = [];
+    for (const u of Object.values(combat.units ?? {})) {
+      if (isEffectHolderUnit(u) || !u.auraEvents?.length) continue;
+      // the same reflected-copy rule as `auraIndexOf` (T301)
+      for (const iv of auraIntervalsWithoutReflected(u, combat))
+        idx.push({ destId: u.id, reaction: u.reaction, iv });
+    }
+    OTHER_AURA_INDEX.set(combat, idx);
+  }
+  return idx;
+}
+
+/**
+ * The observed end of a press's effect (`observedEffectEndOn`), read on
+ * players (FT F13: a copy on a pet, a totem or a guardian is not the
+ * effect's span) — save a press whose effect reached no player but its
+ * caster. T323 (user ruling 2026-11-28, 「没有玩家持有时读宠物」): The Hunt
+ * into a Water Elemental (0a118f43 r1 5:29) read its caster's 0.37 s charge,
+ * 5:29–5:29, while the DoT ran on the pet to 5:35. With no other player
+ * holding a copy of the caster's effect auras at the press (applied, or
+ * still running and refreshed by it), the same chain reading runs again on
+ * the caster's own copies and those of non-player units of the OTHER side
+ * (hostile to the caster, not neutral), sourced by the caster's GUID, and
+ * its end stands when it lies on such a unit; a copy there still open
+ * (refreshed, never removed) is no observed end. A copy on the caster's own
+ * pet is never read (Bestial Wrath's, 1 s past the hunter's). The
+ * offensive-cooldown timeline only (`readPressTargets`): every burst-span
+ * reader reads its `buffEndSeconds`; a defensive's answer
+ * (`observedEffectEndSeconds`, burstWindowDecisionPoints) is its own copy.
+ */
 function observedEffectEnd(
   caster: ICombatUnit,
   castSpellId: string,
@@ -611,9 +948,110 @@ function observedEffectEnd(
   nextSameCastS: number,
   combat: AtomicArenaCombat,
   onlyDestId?: string,
+  out?: Parameters<typeof observedEffectEndOn>[7],
+  /** the offensive-cooldown timeline only (codex 85-tk-L6-T323-2 #1): a
+   * defensive's answer is its own copy (Touch of Karma's shield on the monk,
+   * not its redirect on an enemy pet) */
+  readPressTargets = false,
+): ReturnType<typeof observedEffectEndOn> {
+  const players = auraIndexOf(combat);
+  const first: NonNullable<typeof out> = {};
+  const onPlayers = observedEffectEndOn(
+    players,
+    caster,
+    castSpellId,
+    castS,
+    nextSameCastS,
+    combat,
+    onlyDestId,
+    first,
+  );
+  const keep = (
+    r: ReturnType<typeof observedEffectEndOn>,
+    o: NonNullable<typeof out>,
+  ) => {
+    if (out) {
+      if (o.windowEndS === undefined) delete out.windowEndS;
+      else out.windowEndS = o.windowEndS;
+      if (o.openHolder === undefined) delete out.openHolder;
+      else out.openHolder = o.openHolder;
+    }
+    return r;
+  };
+  if (!readPressTargets || onlyDestId !== undefined)
+    return keep(onPlayers, first);
+  // another player's copy, closed or open, keeps the players' reading —
+  // whether or not the caller asked for `out` (codex -2 #4)
+  if (onPlayers !== null && onPlayers.holderId !== caster.id)
+    return keep(onPlayers, first);
+  if (first.openHolder && first.openHolder.holderId !== caster.id)
+    return keep(onPlayers, first);
+  const ids = effectSpanIdsOfCast(castSpellId);
+  const fromS = castS - EFFECT_START_BEFORE_S;
+  const byCaster = (iv: IAuraInterval) =>
+    ids.has(iv.spellId) &&
+    iv.srcUnitName === caster.name &&
+    (iv.srcUnitId === undefined || iv.srcUnitId === caster.id);
+  if (first.otherHolderOfPress) return keep(onPlayers, first);
+  const opposite = oppositeReactionOf(caster);
+  if (opposite === undefined) return keep(onPlayers, first);
+  const onTargets = nonPlayerAuraIndexOf(combat).filter(
+    ({ reaction, iv }) => reaction === opposite && byCaster(iv),
+  );
+  // which copy belongs to the press is the chain reading's question (an
+  // effect laid along a flight starts past the start window, codex -2 #3);
+  // here only whether one could
+  if (!onTargets.some(({ iv }) => iv.toS >= fromS && iv.fromS < nextSameCastS))
+    return keep(onPlayers, first);
+  const second: NonNullable<typeof out> = {};
+  const read = observedEffectEndOn(
+    [...players.filter(({ destId }) => destId === caster.id), ...onTargets],
+    caster,
+    castSpellId,
+    castS,
+    nextSameCastS,
+    combat,
+    undefined,
+    second,
+  );
+  if (read !== null)
+    return read.holderId === caster.id
+      ? keep(onPlayers, first)
+      : keep(read, second);
+  // the pet's copy ran on with no end the log shows (a refresh, no removal):
+  // no observed end, as on a player — not the caster's charge (codex -2 #2)
+  return second.openHolder && second.openHolder.holderId !== caster.id
+    ? keep(null, second)
+    : keep(onPlayers, first);
+}
+
+/** `observedEffectEndSeconds` with the unit whose chain it read — the
+ * effect's holder (codex 20-G167-02: Power Infusion's end is its target's,
+ * not its caster's). */
+function observedEffectEndOn(
+  index: ReturnType<typeof auraIndexOf>,
+  caster: ICombatUnit,
+  castSpellId: string,
+  castS: number,
+  nextSameCastS: number,
+  combat: AtomicArenaCombat,
+  onlyDestId?: string,
   /** T41: where the chain read as ending before the clamp guard looked at
-   * the chain's own aura and its own length — `windowEndSeconds` */
-  out?: { windowEndS?: number },
+   * the chain's own aura and its own length — `windowEndSeconds`.
+   * T161: `openHolder` — when no end is returned, the unit whose copy of
+   * the effect ran longest with no end the log shows, its aura and this
+   * press's application of it (what a returned end carries as `holderId` /
+   * `auraId` / `appliedS`). */
+  out?: {
+    windowEndS?: number;
+    openHolder?: { holderId: string; auraId: string; appliedS: number };
+    /** T323: another unit than the caster holds a copy THIS press put on
+     * it — applied in the press's start window (or along its flight,
+     * `startsForPress`), or running at the press and refreshed by it —
+     * sourced by the caster's GUID, however short (codex 85-tk-L6-T323-3
+     * #2) */
+    otherHolderOfPress?: boolean;
+  },
 ): {
   endS: number;
   holderId: string;
@@ -627,18 +1065,25 @@ function observedEffectEnd(
   // Divine Resonance, GH #184 part B)
   const ids = effectSpanIdsOfCast(castSpellId);
   const triggered = new Set(triggeredEffectAurasOfCast(castSpellId));
-  const mine = auraIndexOf(combat).filter(
+  const mine = index.filter(
     ({ iv, destId }) =>
       ids.has(iv.spellId) &&
       iv.srcUnitName === caster.name &&
+      // …and, where the row gives its source, this caster's own: a
+      // same-name unit's copy is not this press's (assembly review
+      // 80-PIPE-261, codex 85-tk-L6-T323-3 #3)
+      (iv.srcUnitId === undefined || iv.srcUnitId === caster.id) &&
       !iv.inferredStart &&
       iv.fromS < nextSameCastS &&
       (onlyDestId === undefined || destId === onlyDestId),
   );
   const castMs = combat.startTime + castS * 1000;
-  const auraRowsOf = (destId: string, orNoSource = false) =>
-    (combat.units?.[destId]?.auraEvents ?? []).filter(
+  const auraRowsOf = (destId: string, orNoSource = false) => {
+    const dest = combat.units?.[destId];
+    const reflected = dest ? reflectedOffensiveAuraRows(dest) : undefined;
+    return (dest?.auraEvents ?? []).filter(
       (a) =>
+        !reflected?.has(a) &&
         !!a.spellId &&
         ids.has(a.spellId) &&
         (a.srcUnitId === caster.id ||
@@ -648,6 +1093,7 @@ function observedEffectEnd(
             (!a.srcUnitId || a.srcUnitId === "0000000000000000"))) &&
         a.destUnitId === destId,
     );
+  };
   const refreshedAtCast = (destId: string): boolean =>
     auraRowsOf(destId).some(
       (a) =>
@@ -689,6 +1135,14 @@ function observedEffectEnd(
         spellId !== castSpellId &&
         pressAuraEndS !== undefined &&
         fromS <= pressAuraEndS));
+  if (out)
+    out.otherHolderOfPress = mine.some(
+      ({ destId, iv }) =>
+        destId !== caster.id &&
+        (iv.srcUnitId === undefined || iv.srcUnitId === caster.id) &&
+        (startsForPress(iv.fromS, destId, iv.spellId) ||
+          (iv.fromS <= castS && iv.toS >= castS && refreshedAtCast(destId))),
+    );
   /**
    * Pipeline T150: the interval builder closes a run at its official length
    * when the aura is APPLIED again with no REMOVED (a lost REMOVED must not
@@ -712,8 +1166,12 @@ function observedEffectEnd(
   ): boolean => {
     if (!prev.inferredEnd || prev.capFromS === undefined) return false;
     if (next.spellId !== prev.spellId || next.inferredStart) return false;
-    const officialS = prev.toS - prev.capFromS;
-    if (officialS <= 0 || next.fromS > prev.toS + officialS) return false;
+    // ticks may have carried the end past the cap (T193)
+    const officialS = (prev.capToS ?? prev.toS) - prev.capFromS;
+    // …and the cutoff is counted from that cap, not from the last tick
+    // (codex 85-tk-L3-T193-1c #2)
+    const capEndS = prev.capToS ?? prev.toS;
+    if (officialS <= 0 || next.fromS > capEndS + officialS) return false;
     // the caster's next press logs its aura up to `EFFECT_START_BEFORE_S`
     // ahead of its cast row: that application is the next press's (codex
     // 85-tk-KICK-T150-1 #1)
@@ -734,9 +1192,155 @@ function observedEffectEnd(
         a.logLine.timestamp < toMs,
     );
   };
+  /** Where this press's own application of the chain's aura is: its
+   * APPLIED / REFRESH inside the press's start window (the press that
+   * refreshed an aura already up restarts it, codex 20-G167-11 #1) — not a
+   * later press's refresh (20-G167-14 #1), nor an application no press made
+   * (a rebroadcast, a talent re-application, #2). Else the last interval's
+   * start. */
+  const pressAppliedS = (b: {
+    destId: string;
+    auraId: string;
+    lastFromS: number;
+  }): number => {
+    let at: number | undefined;
+    // re-broadcast pairs dropped first, as the interval builder does (codex
+    // 20-G167-15: a REMOVED + APPLIED at 11.5 s restarted the length) —
+    // except a pair its source's cast led, which the builder reads as a
+    // REFRESH (T331; codex 85-tk-L8-T331-1 #1, c84e13b5: Garrote re-pressed
+    // at 42.479 s read as applied at 14.843 s)
+    for (const a of dropAuraRebroadcasts(
+      withReapplicationRefreshes(auraRowsOf(b.destId, true), (src) =>
+        src ? combat.units?.[src]?.spellCastEvents : undefined,
+      ),
+    )) {
+      if (a.spellId !== b.auraId) continue;
+      if (
+        a.logLine.event !== LogEvent.SPELL_AURA_APPLIED &&
+        a.logLine.event !== LogEvent.SPELL_AURA_REFRESH
+      )
+        continue;
+      const t = (a.logLine.timestamp - combat.startTime) / 1000;
+      if (!startsForPress(t, b.destId, b.auraId)) continue;
+      if (t >= nextSameCastS) continue;
+      if (at === undefined || t > at) at = t;
+    }
+    return at ?? b.lastFromS;
+  };
+  // T308 (user 2026-11-27, T284 (a)): a chain the log never closes — no
+  // REMOVED, the builder's official-length cap — that the log shows still
+  // up past that cap (`auraSurelyUpEndMs`) ran on to its last evidence row,
+  // never past the caster's next press of the spell, its holder's death or
+  // the round's end (41243fd2-shaped: Breath of Sindragosa's damage rows 2 s
+  // past its 8 s with no REMOVED). Without that evidence the official end
+  // stands: ~4.5 % of REMOVED rows are lost. To the last evidence row, not
+  // to the round's end — ruling (B), coordinator 2026-11-27, replacing (A)
+  // on codex 85-tk-L5-T308-1h #1 (7abf7067 r6: The Hunt's DoT ticked to
+  // 74.6 s and (A) ran the burst on to the 94.7 s death).
+  // Read per copy, before the copies are ranked: a copy the log shows still
+  // up outranks a longer-capped or a closed one (codex 85-tk-L5-T308-1 #5:
+  // The Hunt's DoT on A ticking past its cap lost to B's REMOVED).
+  // …past THIS press's official end: the builder's cap runs from the chain's
+  // last REFRESH, and that REFRESH is itself the evidence (1215 d90bd21f r5:
+  // Recklessness pressed 102.84, refreshed 139.975 by the next press, capped
+  // 24 s after it — the press read the official 126.8).
+  const nextSameMs = combat.startTime + nextSameCastS * 1000;
+  // Pipeline T341: the run is the interval builder's — the one holding the
+  // press's own application (`runs`: the builder's runs of the chain's aura
+  // on the holder), its anchors and caps (`auraRunCapOf`); the next run is
+  // the next press as far as the evidence goes (codex 85-tk-L2-T341-1 #3:
+  // a later run's opening row proved nothing of this one; #5: a hit of the
+  // new run in its own millisecond read as this one up).
+  const surelyUpEndS = (b: {
+    end: number;
+    destId: string;
+    lastFromS: number;
+    auraId: string;
+    runs: readonly IAuraInterval[];
+  }): number | undefined => {
+    const appliedS = pressAppliedS(b);
+    let run: IAuraInterval | undefined;
+    for (const iv of b.runs) if (iv.fromS <= appliedS + 0.001) run = iv;
+    const nextRunS =
+      run === undefined
+        ? Infinity
+        : b.runs
+            .filter((o) => o.fromS > run.fromS)
+            .reduce((m, o) => Math.min(m, o.fromS), Infinity);
+    const ownFull = buffDurationOfApplication(
+      b.auraId,
+      caster,
+      combat.startTime + appliedS * 1000,
+    );
+    // a granting press inside the life's span carries it on from its own
+    // press (`auraLifeLastPress`; codex 85-tk-L5-T308-1e #1: Ascendance
+    // 3.3 s into a Doom Winds); the next press is the next same cast, or
+    // the caster's next cast row of any button that puts this aura up past
+    // that span (`nextAuraPressMs`; 1c #1)
+    const life = auraLifeLastPress(
+      caster,
+      b.auraId,
+      castSpellId,
+      combat.startTime + castS * 1000,
+      combat.startTime +
+        Math.min(b.end, ownFull === undefined ? b.end : appliedS + ownFull) *
+          1000,
+      (atMs) => buffDurationOfApplication(b.auraId, caster, atMs),
+    );
+    const capMs = life.capMs;
+    const holder = combat.units?.[b.destId] as ICombatUnit | undefined;
+    if (!holder) return undefined;
+    const nextPressMs = Math.min(
+      nextSameMs,
+      life.nextPressMs,
+      combat.startTime + nextRunS * 1000,
+    );
+    // …and never past its holder's death, from the life's start (1b #4,
+    // 1c #4)
+    const untilMs = auraSurelyUpUntilMs(
+      holder,
+      combat.startTime + appliedS * 1000,
+      Math.min(roundEndMs(combat), nextPressMs),
+    );
+    const otherAuraIds = new Set(ids);
+    otherAuraIds.delete(b.auraId);
+    // …to its last evidence row (ruling (B), codex 85-tk-L5-T308-1h #1)
+    const evidenceEndMs =
+      untilMs > capMs
+        ? auraSurelyUpEndMs(
+            caster,
+            holder,
+            b.auraId,
+            castSpellId,
+            capMs,
+            untilMs,
+            {
+              run:
+                run === undefined
+                  ? undefined
+                  : auraRunCapOf(run, combat.startTime),
+              nextPressMs,
+              otherAuraIds,
+              lifeStartMs: combat.startTime + appliedS * 1000,
+            },
+          )
+        : undefined;
+    if (evidenceEndMs !== undefined)
+      return (evidenceEndMs - combat.startTime) / 1000;
+    // …and with none past it, a life a granting press carried on runs that
+    // press's own length (codex 85-tk-L5-T308-1f #1)
+    if (life.pressMs > combat.startTime + castS * 1000) {
+      const endMs = Math.min(life.capMs, roundEndMs(combat), nextPressMs);
+      if (endMs > combat.startTime + b.end * 1000)
+        return (endMs - combat.startTime) / 1000;
+    }
+    return undefined;
+  };
   let best: {
     end: number;
     observed: boolean;
+    /** T308: shown still up past its cap (`surelyUpEndS`) */
+    surelyUp?: true;
     destId: string;
     lastFromS: number;
     auraId: string;
@@ -816,43 +1420,42 @@ function observedEffectEnd(
         last = iv;
       }
     }
-    if (best === null || chainEnd > best.end)
+    const surelyUp = observed
+      ? undefined
+      : surelyUpEndS({
+          end: chainEnd,
+          destId: dest,
+          lastFromS,
+          auraId: ivs[first]!.spellId,
+          runs: ivs.filter((o) => o.spellId === ivs[first]!.spellId),
+        });
+    if (surelyUp !== undefined) {
+      chainEnd = surelyUp;
+      observed = true;
+    }
+    // on a tie the copy the log shows still up wins, whatever the units'
+    // order (codex 85-tk-L5-T308-1b #8)
+    if (
+      best === null ||
+      chainEnd > best.end ||
+      (chainEnd === best.end && surelyUp !== undefined && !best.surelyUp)
+    )
       best = {
         end: chainEnd,
         observed,
         destId: dest,
         lastFromS,
         auraId: ivs[first]!.spellId,
+        ...(surelyUp !== undefined ? { surelyUp: true as const } : {}),
       };
   }
-  /** Where this press's own application of the chain's aura is: its
-   * APPLIED / REFRESH inside the press's start window (the press that
-   * refreshed an aura already up restarts it, codex 20-G167-11 #1) — not a
-   * later press's refresh (20-G167-14 #1), nor an application no press made
-   * (a rebroadcast, a talent re-application, #2). Else the last interval's
-   * start. */
-  const pressAppliedS = (b: {
-    destId: string;
-    auraId: string;
-    lastFromS: number;
-  }): number => {
-    let at: number | undefined;
-    // re-broadcast pairs dropped first, as the interval builder does (codex
-    // 20-G167-15: a REMOVED + APPLIED at 11.5 s restarted the length)
-    for (const a of dropAuraRebroadcasts(auraRowsOf(b.destId, true))) {
-      if (a.spellId !== b.auraId) continue;
-      if (
-        a.logLine.event !== LogEvent.SPELL_AURA_APPLIED &&
-        a.logLine.event !== LogEvent.SPELL_AURA_REFRESH
-      )
-        continue;
-      const t = (a.logLine.timestamp - combat.startTime) / 1000;
-      if (!startsForPress(t, b.destId, b.auraId)) continue;
-      if (t >= nextSameCastS) continue;
-      if (at === undefined || t > at) at = t;
-    }
-    return at ?? b.lastFromS;
-  };
+  if (best?.surelyUp)
+    return {
+      endS: best.end,
+      holderId: best.destId,
+      auraId: best.auraId,
+      appliedS: pressAppliedS(best),
+    };
   // F15 / fact1215 R8: the interval builder clamps a REMOVED logged after
   // the combat's end onto that end (`buildAuraIntervals` `rel`) and still
   // calls the end observed — a clamp is no observation (26bfd4f3: Kingsbane
@@ -969,24 +1572,36 @@ function observedEffectEnd(
       }
       const full = castFull;
       if (out && sideClosedInside) out.windowEndS = combatEndS;
-      return full !== undefined && castS + full < combatEndS
-        ? {
-            endS: combatEndS,
-            holderId: best.destId,
-            auraId: best.auraId,
-            appliedS,
-          }
-        : null;
+      if (full !== undefined && castS + full < combatEndS)
+        return {
+          endS: combatEndS,
+          holderId: best.destId,
+          auraId: best.auraId,
+          appliedS,
+        };
+      if (out)
+        out.openHolder = {
+          holderId: best.destId,
+          auraId: best.auraId,
+          appliedS,
+        };
+      return null;
     }
   }
-  return best?.observed
-    ? {
-        endS: lastPeriodicTriggerEndS(caster, best.auraId, best.end, combat),
-        holderId: best.destId,
-        auraId: best.auraId,
-        appliedS: pressAppliedS(best),
-      }
-    : null;
+  if (best?.observed)
+    return {
+      endS: lastPeriodicTriggerEndS(caster, best.auraId, best.end, combat),
+      holderId: best.destId,
+      auraId: best.auraId,
+      appliedS: pressAppliedS(best),
+    };
+  if (out && best !== null)
+    out.openHolder = {
+      holderId: best.destId,
+      auraId: best.auraId,
+      appliedS: pressAppliedS(best),
+    };
+  return null;
 }
 
 /** How long after a periodic-trigger aura's REMOVED its last trigger is
@@ -998,12 +1613,28 @@ function observedEffectEnd(
 export const PERIODIC_LAST_TRIGGER_SLACK_MS = 100;
 
 /**
+ * Is `auraId` a channel whose own aura deals its ticks — DB2: a channelled
+ * spell (`CHANNELED_SPELL_IDS`) carrying a periodic-damage aura itself
+ * (`PERIODIC_DAMAGE_AURA_IDS`), the tick rows under the aura's own id
+ * (Disintegrate 356995)? Its last tick is logged just after its REMOVED, as
+ * a periodic trigger's is (`lastPeriodicTriggerEndS`, pipeline T248).
+ */
+export function isOwnTickChannelAura(auraId: string): boolean {
+  return (
+    CHANNELED_SPELL_IDS.has(auraId) && PERIODIC_DAMAGE_AURA_IDS.has(auraId)
+  );
+}
+
+/**
  * fact10 D29 (1cbbdcb3 Burst #3, 2:01.766): a periodic-trigger aura's
  * (`PERIODIC_TRIGGER_SPELLS`, DB2 effect 23 / 227) last trigger is logged
  * just after its REMOVED — Boomstick 1261193's fourth volley 1261215 1 ms
  * later, Burst #1's 12 ms — and is the effect's own: the effect ends at that
  * row, by the caster (pets merged), within
  * `PERIODIC_LAST_TRIGGER_SLACK_MS` and not past the combat's end.
+ * Pipeline T248: so is the last tick of a channel whose own aura ticks
+ * (`isOwnTickChannelAura`) — Disintegrate's aura off at 41.021 s, its last
+ * tick (42k) 4 ms later, left out of the burst ledger's `your damage`.
  */
 export function lastPeriodicTriggerEndS(
   caster: ICombatUnit,
@@ -1011,7 +1642,9 @@ export function lastPeriodicTriggerEndS(
   endS: number,
   combat: AtomicArenaCombat,
 ): number {
-  const ids = PERIODIC_TRIGGER_SPELLS.get(auraId);
+  const ids =
+    PERIODIC_TRIGGER_SPELLS.get(auraId) ??
+    (isOwnTickChannelAura(auraId) ? [auraId] : undefined);
   // one the game scripts (`SCRIPTED_PERIODIC_TRIGGER_AURA_IDS`, no trigger
   // id in DB2) fires a spell of its own name — Void Ray 473728's 1214595,
   // 1 ms after its REMOVED (cover set 32-4 r4 1:05)
@@ -1019,17 +1652,52 @@ export function lastPeriodicTriggerEndS(
     ? getEnglishSpellName(auraId, "")
     : "";
   if (!ids && !scriptedName) return endS;
-  const fires = (d: { spellId?: string; spellName?: string }) =>
+  // a tick a shield took whole is a SPELL_ABSORBED row: `spellId` the
+  // shield, `attackSpellId` the tick (4da68e83 r4 0:31: Disintegrate's last
+  // tick into an Anti-Magic Shell 1 ms after the REMOVED; codex
+  // 85-tk-L6-T248-1 #2)
+  // …a scripted channel's too, by the attack's name, not the shield's
+  // (5443c00c r2: Void Ray 1214595 into Void Shield 12 ms after the
+  // REMOVED; 905ef1e0 r4 into Life Cocoon; codex 80-PIPE-234-B212 #2)
+  const fires = (d: {
+    spellId?: string;
+    spellName?: string;
+    attackSpellId?: string;
+    attackSpellName?: string;
+  }) =>
     !!d.spellId &&
     (ids
-      ? ids.includes(d.spellId)
-      : getEnglishSpellName(d.spellId, d.spellName ?? "") === scriptedName);
+      ? ids.includes(d.spellId) ||
+        (!!d.attackSpellId && ids.includes(d.attackSpellId))
+      : getEnglishSpellName(d.spellId, d.spellName ?? "") === scriptedName ||
+        (!!d.attackSpellId &&
+          getEnglishSpellName(d.attackSpellId, d.attackSpellName ?? "") ===
+            scriptedName));
   const endMs = combat.startTime + endS * 1000;
+  // a channel chained into its next one is back up at once (REMOVED and
+  // APPLIED in one millisecond, or a few ms apart): the rows from that
+  // APPLIED on are the next channel's (4da68e83 r2: off at 48.899 s, its
+  // last tick at 48.909 s, up again at 48.930 s with a first tick at
+  // 48.931 s; codex 85-tk-L6-T248-1 #1)
+  let backUpMs = Infinity;
+  if (isOwnTickChannelAura(auraId))
+    for (const a of caster.auraEvents ?? []) {
+      const t = a.logLine.timestamp;
+      if (
+        a.spellId === auraId &&
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        a.srcUnitId === caster.id &&
+        a.destUnitId === caster.id &&
+        t >= Math.round(endMs) &&
+        t < backUpMs
+      )
+        backUpMs = t;
+    }
   const upTo = Math.min(endMs + PERIODIC_LAST_TRIGGER_SLACK_MS, combat.endTime);
   let last = endMs;
   for (const d of [...(caster.damageOut ?? []), ...(caster.healOut ?? [])]) {
     const t = d.logLine.timestamp;
-    if (t > last && t <= upTo && fires(d)) last = t;
+    if (t > last && t <= upTo && t < backUpMs && fires(d)) last = t;
   }
   return (last - combat.startTime) / 1000;
 }
@@ -1104,6 +1772,19 @@ function deathCutOfficialEnd(
       ? { deathCutAtSeconds: (cutMs - combat.startTime) / 1000 }
       : {}),
   };
+}
+
+/** Where a press's effect ends ON ITS CASTER, for the burst ledger (T161,
+ * ruling R83): the caster's own copy when a teammate's copy outlived it,
+ * else `buffEndSeconds` — and never past `buffEndSeconds`, which the
+ * builder's later cuts (a death, the round's end) may have moved in. */
+export function casterCopyEndSeconds(
+  cd: Pick<IEnemyCDCast, "buffEndSeconds" | "casterCopyEndSeconds">,
+): number {
+  return Math.min(
+    cd.casterCopyEndSeconds ?? cd.buffEndSeconds,
+    cd.buffEndSeconds,
+  );
 }
 
 /** Where an enemy effect ends for the `[RES]` row's `Ns left`: its own end
@@ -1286,7 +1967,8 @@ export function casterAuraOutlives(
     for (const u of Object.values(combat.units ?? {})) {
       if (!u.auraEvents?.length) continue;
       const holder = isEffectHolderUnit(u);
-      for (const iv of buildAuraIntervals(u, combat)) all.push({ iv, holder });
+      for (const iv of auraIntervalsWithoutReflected(u, combat))
+        all.push({ iv, holder });
     }
     ALL_AURA_INDEX.set(combat, all);
   }
@@ -1377,10 +2059,6 @@ export function observedCastEndMs(
   );
   return end === null ? null : matchStartMs + end * 1000;
 }
-
-/** how far around a press an aura of its name still belongs to that press */
-const PRESS_EFFECT_AURA_LEAD_MS = 1000;
-const PRESS_EFFECT_AURA_LAG_MS = 2000;
 
 /** How long after a press a damage row of its own name is still that
  * press's delivery. Not a travel-time table: one bound for every button,
@@ -1475,17 +2153,20 @@ function pressEffectEndSeconds(
   | { endSeconds: number; officialEndSeconds?: number; cutAtSeconds?: number }
   | undefined {
   // an aura's rows sit on the unit wearing it, not on its caster
-  const own = allUnits.flatMap((u) =>
-    dropAuraRebroadcasts(
+  const own = allUnits.flatMap((u) => {
+    // a reflected copy on its own caster is not the press's effect (T301)
+    const reflected = reflectedOffensiveAuraRows(u);
+    return dropAuraRebroadcasts(
       (u.auraEvents ?? []).filter(
         (a) =>
+          !reflected.has(a) &&
           a.srcUnitId === unit.id &&
           a.spellId !== undefined &&
           a.logLine.timestamp >= pressMs - PRESS_EFFECT_AURA_LEAD_MS &&
           getEnglishSpellName(a.spellId, a.spellName ?? "") === spellName,
       ),
-    ),
-  );
+    );
+  });
   let endMs: number | undefined;
   let cutOfficialMs: number | undefined;
   let cutOnCaster = false;
@@ -1571,6 +2252,23 @@ export const BURST_DAMAGE_RATIO_MAX = 6;
  * score: `1 + coverage × this` (scan5/t91 reads the coverage back off it). */
 export const BURST_HEALER_CC_WEIGHT = 0.8;
 
+/**
+ * Pipeline T237 (codex 80-PIPE-234-B212 #1): an aligned burst window's HP
+ * reading — the unit's reading at `atMs` (`unitHpSampleAt`), null when the
+ * one it picks was taken after the observed end (the round's end). 7686e97d
+ * r5: the deciding death at 239.105 s at 8 %, the window to 254.065 s read
+ * 100 % from a sample at 251.995 s.
+ */
+export function burstHpPctAt(
+  unit: ICombatUnit,
+  atMs: number,
+  observedEndMs: number,
+  radiusMs: number,
+): number | null {
+  const sample = unitHpSampleAt(unit, Math.min(atMs, observedEndMs), radiusMs);
+  return sample && sample.sampleMs <= observedEndMs ? sample.pct : null;
+}
+
 export function burstWindowRateSpanSeconds(
   fromSeconds: number,
   toSeconds: number,
@@ -1623,7 +2321,6 @@ function reconstructEnemyCDTimelineUncached(
   },
 ): IEnemyCDTimeline {
   const matchStartMs = combat.startTime;
-  const matchDurationSeconds = (combat.endTime - matchStartMs) / 1000;
 
   const players: IEnemyPlayerTimeline[] = [];
 
@@ -1664,11 +2361,11 @@ function reconstructEnemyCDTimelineUncached(
         ) ?? spellId;
       // the enemy's own talent-resolved cooldown (`unitCooldownOf`: Summon
       // Infernal 90 with Inferno, not 120) — talent impact audit 2026-09-26
+      const ownCd = isActivation ? undefined : unitCooldownOf(enemy, cdId);
       const cooldownSeconds = isActivation
         ? 0
-        : (unitCooldownOf(enemy, cdId)?.cooldownSeconds ??
-          effectiveCooldownSeconds(cdId) ??
-          0);
+        : (ownCd?.cooldownSeconds ?? effectiveCooldownSeconds(cdId) ?? 0);
+      const statedCooldownSeconds = ownCd?.unhastedCooldownSeconds;
 
       const castTimeSeconds = (cast.logLine.timestamp - matchStartMs) / 1000;
       // Caster-aware: DB2 base + the caster's duration talents (the same
@@ -1699,6 +2396,9 @@ function reconstructEnemyCDTimelineUncached(
         spellName: effectData.name,
         castTimeSeconds,
         cooldownSeconds,
+        ...(statedCooldownSeconds !== undefined
+          ? { statedCooldownSeconds }
+          : {}),
         availableAgainAtSeconds: isActivation
           ? null
           : ((entry && pressReadyAgainAtSeconds(entry, castTimeSeconds)) ??
@@ -1722,6 +2422,52 @@ function reconstructEnemyCDTimelineUncached(
     );
     /** an observed end replaces the span's; one a death cut keeps the
      * official end beside it (`deathCutOfficialEnd`) */
+    /** T161: keep the end of the caster's OWN copy of the press when it ended
+     * before the span's end (`casterCopyEndSeconds`). */
+    /** R83 is about copies of the SAME aura: the copy that runs longest
+     * sits on another unit that is a TEAMMATE of the caster, or on an
+     * opponent that STOLE it (the copy keeps its caster as its source;
+     * codex 85-tk-WIN-T161-1 #2). A copy on an opponent that was not stolen
+     * is the press's effect on its target (The Hunt's damage over time,
+     * Kingsbane) and stays the span's end for the ledger too. */
+    const isAnotherUnitsCopy = (
+      caster: ICombatUnit,
+      h: { holderId: string; auraId: string; appliedS: number },
+    ): boolean => {
+      const holder = combat.units?.[h.holderId] as ICombatUnit | undefined;
+      return (
+        h.holderId !== caster.id &&
+        holder !== undefined &&
+        (holder.reaction === caster.reaction ||
+          isStolenAuraAcquisition(
+            holder,
+            h.auraId,
+            matchStartMs + h.appliedS * 1000,
+          ))
+      );
+    };
+    const setCasterCopyEnd = (
+      cd: IEnemyCDCast,
+      caster: ICombatUnit,
+      nextSameCastS: number,
+    ): void => {
+      const own = observedEffectEnd(
+        caster,
+        cd.spellId,
+        cd.castTimeSeconds,
+        nextSameCastS,
+        combat,
+        caster.id,
+      );
+      if (own !== null && own.endS < cd.buffEndSeconds) {
+        cd.casterCopyEndSeconds = own.endS;
+        cd.casterCopy = {
+          holderId: own.holderId,
+          auraId: own.auraId,
+          appliedS: own.appliedS,
+        };
+      }
+    };
     const setObservedEnd = (
       cd: IEnemyCDCast,
       endS: number,
@@ -1756,7 +2502,7 @@ function reconstructEnemyCDTimelineUncached(
               logInstantOf(combat, combat.startTime),
             ) && c.castTimeSeconds > cd.castTimeSeconds,
       );
-      const endNote: { windowEndS?: number } = {};
+      const endNote: NonNullable<Parameters<typeof observedEffectEnd>[6]> = {};
       const end = observedEffectEnd(
         enemy,
         cd.spellId,
@@ -1765,6 +2511,7 @@ function reconstructEnemyCDTimelineUncached(
         combat,
         undefined,
         endNote,
+        true,
       );
       if (endNote.windowEndS !== undefined)
         cd.windowEndSeconds = endNote.windowEndS;
@@ -1798,7 +2545,10 @@ function reconstructEnemyCDTimelineUncached(
         // round over at 2:39, the span read zero and `[RES]` the instant
         // member's 8 s for a 14 s effect). On players only, as the
         // observed-chain reader reads (FT F13: a copy on a pet, a totem or
-        // a guardian is not the effect's span).
+        // a guardian is not the effect's span). T323 leaves this no-length
+        // fallback on players: a guardian-only copy here (codex
+        // 85-tk-L6-T323-3 #1) is recorded, not read — reading it outside the
+        // chain's own press ownership mis-owned copies (-4 #1 #2).
         if (cd.buffEndSeconds <= cd.castTimeSeconds) {
           const effectEnd = pressEffectEndSeconds(
             enemy,
@@ -1870,9 +2620,28 @@ function reconstructEnemyCDTimelineUncached(
         // Ray of Frost MISS into a fresh Phase Shift, no aura, no tick) never
         // ran at all.
         if (CHANNELED_SPELL_IDS.has(cd.spellId)) {
+          // a channel reflected back (T301): its copy on the caster runs as
+          // long as the channel did — its end is the channel's (codex
+          // 85-tk-L4-T301-1d #1, 2cd6b75d r1: Ray of Frost 274.654, its
+          // channel buff and the copy both off at 275.783; without the copy
+          // the window ran the official 4 s)
+          const copyEndMs = Math.max(
+            -Infinity,
+            ...reflectedCopyRunsOfPress(
+              enemy,
+              cd.spellId,
+              matchStartMs + cd.castTimeSeconds * 1000,
+              matchStartMs + (next?.castTimeSeconds ?? Infinity) * 1000,
+            )
+              .map((r) => r.toMs)
+              .filter(Number.isFinite),
+          );
           const untilS = Math.min(
             cd.buffEndSeconds,
             next?.castTimeSeconds ?? Infinity,
+            Number.isFinite(copyEndMs)
+              ? (copyEndMs - matchStartMs) / 1000
+              : Infinity,
           );
           const channelRefused = channelRefusedAtCast(
             enemy,
@@ -1885,19 +2654,22 @@ function reconstructEnemyCDTimelineUncached(
           // not `refusedAtPress`: that flag is `pressEffectRefusedAtCast`'s
           // alone (above) — this reading counts an ABSORB miss as a refusal,
           // and a fully absorbed tick landed (codex T29-1c #1)
-          cd.buffEndSeconds = channelRefused
-            ? cd.castTimeSeconds
-            : Math.max(
-                cd.castTimeSeconds,
-                channelEndSeconds(
-                  enemy,
-                  cd.spellId,
+          // (a channel refused at its press whose copy came back keeps the
+          // copy's end: it ran that long — codex 85-tk-L4-T301-1e #6)
+          cd.buffEndSeconds =
+            channelRefused && !Number.isFinite(copyEndMs)
+              ? cd.castTimeSeconds
+              : Math.max(
                   cd.castTimeSeconds,
-                  untilS,
-                  matchStartMs,
-                  cd.spellName,
-                ),
-              );
+                  channelEndSeconds(
+                    enemy,
+                    cd.spellId,
+                    cd.castTimeSeconds,
+                    untilS,
+                    matchStartMs,
+                    cd.spellName,
+                  ),
+                );
         }
         // T29: a press the game refused (`pressRefusalMissType`: a miss on its
         // own target, nothing landed) never ran. The end every reading above
@@ -1944,6 +2716,21 @@ function reconstructEnemyCDTimelineUncached(
             cd.buffEndSeconds = diedS;
           }
         }
+        // T161: the latest copy has no end the log shows (the slice ends, a
+        // REMOVED is missing) while the caster's own copy has one — the
+        // ledger still reads the caster's (codex 85-tk-WIN-T161-1 #1). Only
+        // when that open copy is another unit's copy of the aura, as below
+        // (`isAnotherUnitsCopy`) — not the press's effect still running on
+        // its target (codex 80-WSL-B250-1 #1, 842247a0 r6: The Hunt pressed
+        // 18.314, its caster aura off at 18.423, its damage over time on
+        // the target ticking to 24.324 with no end logged in the round —
+        // the ledger ended The Hunt at 18.423 and split the 20.187
+        // Metamorphosis into a second burst).
+        if (
+          endNote.openHolder !== undefined &&
+          isAnotherUnitsCopy(enemy, endNote.openHolder)
+        )
+          setCasterCopyEnd(cd, enemy, next?.castTimeSeconds ?? Infinity);
         continue;
       }
       // the observed aura's own official length (this caster's talents —
@@ -1963,6 +2750,16 @@ function reconstructEnemyCDTimelineUncached(
           : end.appliedS + auraFull,
         combat.units?.[end.holderId] as ICombatUnit | undefined,
       );
+      // T161 (user ruling R83, 2026-11-19): the span above ends at the copy
+      // that ended last. When that copy sat on another unit — a TEAMMATE
+      // of the caster, or an opponent that STOLE it (the copy keeps its
+      // caster as its source; codex 85-tk-WIN-T161-1 #2) — and the caster's
+      // own copy of the press ended first (dispelled, stolen, its caster
+      // dead), the own copy's end is kept beside it: what the burst ledger
+      // reads (`casterCopyEndSeconds`). A copy on an opponent that was not
+      // stolen is the effect on its target, and stays the span's end.
+      if (isAnotherUnitsCopy(enemy, end))
+        setCasterCopyEnd(cd, enemy, next?.castTimeSeconds ?? Infinity);
     }
 
     // GH #119: effects whose only evidence is an aura (Havoc Metamorphosis —
@@ -2145,10 +2942,10 @@ function reconstructEnemyCDTimelineUncached(
         )
       )
         continue;
+      const ownCd = unitCooldownOf(enemy, spellId);
       const cooldownSeconds =
-        unitCooldownOf(enemy, spellId)?.cooldownSeconds ??
-        effectiveCooldownSeconds(spellId) ??
-        0;
+        ownCd?.cooldownSeconds ?? effectiveCooldownSeconds(spellId) ?? 0;
+      const statedCooldownSeconds = ownCd?.unhastedCooldownSeconds;
       const entry = unitCooldownEntry(enemy, combat, spellId);
       const effectEnd = pressEffectEndSeconds(
         enemy,
@@ -2175,6 +2972,9 @@ function reconstructEnemyCDTimelineUncached(
         spellName: name,
         castTimeSeconds,
         cooldownSeconds,
+        ...(statedCooldownSeconds !== undefined
+          ? { statedCooldownSeconds }
+          : {}),
         availableAgainAtSeconds:
           (entry && pressReadyAgainAtSeconds(entry, castTimeSeconds)) ??
           castTimeSeconds + cooldownSeconds,
@@ -2249,11 +3049,22 @@ function reconstructEnemyCDTimelineUncached(
     }
 
   // Find aligned burst windows: clusters of 2+ casts within BURST_CLUSTER_SECONDS
+  // (a combat with no end stated has no round end to stop at)
+  const burstGroupEndMs = roundDamageEndMs(combat);
+  const burstGroupEndSeconds = Number.isFinite(burstGroupEndMs)
+    ? (burstGroupEndMs - matchStartMs) / 1000
+    : Infinity;
   const allCastsRaw = players
     .flatMap((p) =>
       // a refused press (T29) put no effect in any window
+      // …nor did a press after the round's end (pipeline T237: 605 s0 156-2,
+      // Blood Fury 0.3 s after the deciding death joined the window before
+      // it and carried its end past the round's)
       p.offensiveCDs
-        .filter((cd) => !cd.refusedAtPress)
+        .filter(
+          (cd) =>
+            !cd.refusedAtPress && cd.castTimeSeconds <= burstGroupEndSeconds,
+        )
         .map((cd) => ({
           time: cd.castTimeSeconds,
           // (an effect T41 found still up when the slice ended keeps its
@@ -2292,9 +3103,33 @@ function reconstructEnemyCDTimelineUncached(
    * pressured-unit pick (pipeline T228: the pick alone read on to the
    * window's end, past the round's, and named a unit by what it took after
    * the deciding death). */
+  // …and that end is `roundEndMs` (pipeline T237, ruling R111): a Solo
+  // Shuffle round's deciding death, not the ~2 s of log after it — the one
+  // round end the control windows, uncleansed windows and healing gaps stop
+  // at. The damage, the seconds it is averaged over and a window's observed
+  // span all stop there.
+  const burstRoundEndAtMs = roundDamageEndMs(combat);
+  // the owner's control instances, built once and only for a healer owner
+  let ownerCc: readonly ICCInstance[] | undefined;
+  const ownerCcInstances = (): readonly ICCInstance[] => {
+    if (ownerCc) return ownerCc;
+    if (!owner) return (ownerCc = []);
+    const enemyIds = new Set(enemies.map((e) => e.id));
+    const enemyPets = (
+      Object.values(combat.units ?? {}) as ICombatUnit[]
+    ).filter((u) => u.ownerId && enemyIds.has(u.ownerId));
+    ownerCc = analyzePlayerCCAndTrinket(
+      owner,
+      enemies,
+      combat,
+      enemyPets,
+    ).ccInstances;
+    return ownerCc;
+  };
+  const roundDurationSeconds = (burstRoundEndAtMs - matchStartMs) / 1000;
   const roundDamageOf = (u: ICombatUnit) =>
     u.damageIn.filter((d) =>
-      isRoundLandedDamageRow(u, d, rosterSides, combat.endTime),
+      isRoundLandedDamageRow(u, d, rosterSides, burstRoundEndAtMs),
     );
   const allFriendlyDamage = (friendlies ?? []).flatMap(roundDamageOf);
   const totalFriendlyDamage = allFriendlyDamage.reduce(
@@ -2302,7 +3137,7 @@ function reconstructEnemyCDTimelineUncached(
     0,
   );
   const avgDamageRate =
-    matchDurationSeconds > 0 ? totalFriendlyDamage / matchDurationSeconds : 0;
+    roundDurationSeconds > 0 ? totalFriendlyDamage / roundDurationSeconds : 0;
 
   // Group casts by ACTIVE-PRESSURE OVERLAP: a cast joins the current group if it lands while any of
   // the group's buffs is still running OR within BURST_CLUSTER_SECONDS of a group cast (superset of the
@@ -2352,7 +3187,7 @@ function reconstructEnemyCDTimelineUncached(
       const windowSpan = burstWindowRateSpanSeconds(
         windowStart,
         windowEnd,
-        matchDurationSeconds,
+        roundDurationSeconds,
       );
       const damageRatio =
         avgDamageRate > 0
@@ -2400,7 +3235,7 @@ function reconstructEnemyCDTimelineUncached(
       // share of THESE seconds, as the damage rate is (codex 85-tk-G-T91-1
       // #2: a healer stunned for the 2 s the slice shows of a 20 s window
       // read 10 % covered)
-      const observedEndMs = Math.min(windowEndMs, combat.endTime);
+      const observedEndMs = Math.min(windowEndMs, burstRoundEndAtMs);
       const observedDuration = Math.max(
         (observedEndMs - windowStartMs) / 1000,
         0,
@@ -2411,76 +3246,23 @@ function reconstructEnemyCDTimelineUncached(
       let ccDurationMs = 0;
 
       if (owner && isHealerSpec(owner.spec)) {
-        const ccStartBySpell = new Map<string, number>();
-        const ccIntervals: { start: number; end: number }[] = [];
-        // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
-        const notTheEnd = supersededAuraBreaks(owner.auraEvents);
-        for (const a of owner.auraEvents) {
-          if (!a.spellId || notTheEnd.has(a)) continue;
-          const entry = SPELLS[a.spellId];
-          if (entry?.type === "cc") {
-            if (
-              a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-              a.logLine.event === LogEvent.SPELL_AURA_REFRESH
-            ) {
-              // a REFRESH of a control already up continues it: restarting
-              // the run there dropped the seconds before the refresh (T91,
-              // 605 scan5 burstHealerCcPastSliceEnd: one window, 6 % of the
-              // score against 41 % of the 8.4 s the log shows)
-              if (!ccStartBySpell.has(a.spellId))
-                ccStartBySpell.set(a.spellId, a.logLine.timestamp);
-            } else if (
-              a.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
-              a.logLine.event === LogEvent.SPELL_AURA_BROKEN ||
-              a.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL
-            ) {
-              const ccStart = ccStartBySpell.get(a.spellId) ?? 0;
-              const ccEnd = a.logLine.timestamp;
-              if (
-                ccStart > 0 &&
-                ccStart < observedEndMs &&
-                ccEnd > windowStartMs
-              ) {
-                ccIntervals.push({
-                  start: Math.max(ccStart, windowStartMs),
-                  end: Math.min(ccEnd, observedEndMs),
-                });
-              }
-              ccStartBySpell.delete(a.spellId);
-            }
-          }
-        }
-
-        // Active CCs at match end
-        for (const ccStart of ccStartBySpell.values()) {
-          if (ccStart < observedEndMs && combat.endTime > windowStartMs) {
-            ccIntervals.push({
-              start: Math.max(ccStart, windowStartMs),
-              end: observedEndMs,
-            });
-          }
-        }
-
-        if (ccIntervals.length > 0) {
-          ccIntervals.sort((a, b) => a.start - b.start);
-          const merged: { start: number; end: number }[] = [];
-          let current = ccIntervals[0];
-          for (let i = 1; i < ccIntervals.length; i++) {
-            const next = ccIntervals[i];
-            if (next.start <= current.end) {
-              current.end = Math.max(current.end, next.end);
-            } else {
-              merged.push(current);
-              current = next;
-            }
-          }
-          merged.push(current);
-
-          ccDurationMs = merged.reduce(
-            (sum, interval) => sum + (interval.end - interval.start),
-            0,
-          );
-        }
+        // the healer's own [CC ON TEAM] instances (T371, GH #132 item 11):
+        // this block paired the hand-typed `cc` auras per spell id itself —
+        // a missing REMOVED ran to the window's end (a Freezing Trap whose
+        // removal was swallowed read 33.8 s of a 33 s window), two stuns of
+        // one id from two casters merged, and the official hard-CC ids the
+        // hand list lacks (Sin and Punishment) were not seen. T392 (user
+        // ruling 2026-11-30): a control the healer took from its own dispel
+        // (`isDispelBacklashAura`) is not the enemy's pressure and never
+        // raises the burst's danger (87ba r0 0:19: a Vampiric Touch dispel's
+        // fear had read High as Critical)
+        ccDurationMs =
+          ccSecondsInSpan(
+            ownerCcInstances().filter((c) => !isDispelBacklashAura(c.spellId)),
+            matchStartMs,
+            windowStartMs,
+            observedEndMs,
+          ) * 1000;
 
         healerCCed = ccDurationMs > 0;
 
@@ -2534,20 +3316,14 @@ function reconstructEnemyCDTimelineUncached(
           }
         }
         if (topUnit && topDmg > 0) {
-          const midMs = windowStartMs + (windowEndMs - windowStartMs) / 2;
+          const midMs = windowStartMs + (observedEndMs - windowStartMs) / 2;
+          const at = (ms: number) =>
+            burstHpPctAt(topUnit, ms, observedEndMs, hpLookupRadiusMs);
           mostPressuredTarget = {
             unitName: topUnit.name,
-            startHpPct: getUnitHpAtTimestamp(
-              topUnit,
-              windowStartMs,
-              hpLookupRadiusMs,
-            ),
-            midHpPct: getUnitHpAtTimestamp(topUnit, midMs, hpLookupRadiusMs),
-            endHpPct: getUnitHpAtTimestamp(
-              topUnit,
-              windowEndMs,
-              hpLookupRadiusMs,
-            ),
+            startHpPct: at(windowStartMs),
+            midHpPct: at(midMs),
+            endHpPct: at(observedEndMs),
           };
         }
       }
@@ -2555,6 +3331,7 @@ function reconstructEnemyCDTimelineUncached(
       alignedBurstWindows.push({
         fromSeconds: windowStart,
         toSeconds: windowEnd,
+        observedToSeconds: (observedEndMs - matchStartMs) / 1000,
         activeCDs: inWindow.map((c) => ({
           playerName: c.playerName,
           spellName: c.spellName,

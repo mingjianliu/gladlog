@@ -23,6 +23,7 @@ import {
   type ICdHoardedCrisisSource,
 } from "../src/analysis/candidates/cooldownTiming";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { expectFactPartsRenderFacts } from "./support/factParts";
 
 const OWNER = { id: "h", name: "Healer-R" };
 const MATE = { id: "m", name: "Ally-R" };
@@ -281,7 +282,9 @@ describe("cd-hoarded 意图守护(BACKLOG #26 Task 2,按了被拒不算屯 —�
       },
     );
     expect(evts).toHaveLength(1);
-    expect(evts[0]!.facts["attempted"]).toBe("pressed but rejected (not ready yet×1)");
+    expect(evts[0]!.facts["attempted"]).toBe(
+      "pressed but rejected (not ready yet×1)",
+    );
   });
 
   it("rawStreams 缺省 → facts 无 attempted 字段,行为与传空 castFailed 一致", () => {
@@ -324,5 +327,18 @@ describe("fact9 D17：治疗不进「攥着」的指控集，但按了照样算�
       OWNER,
     );
     expect(evts).toEqual([]);
+  });
+});
+
+describe("cd-hoarded factParts render to the facts (GH #229, T383)", () => {
+  it("readyCds is a names part", () => {
+    const evts = cdHoardedEvents(
+      [ownCrisis(point(10, 20))],
+      [cd("47585", "Dispersion"), cd("19236", "Desperate Prayer")],
+      OWNER,
+    );
+    expect(evts).toHaveLength(1);
+    expect(evts[0]!.factParts?.readyCds?.kind).toBe("names");
+    expect(expectFactPartsRenderFacts(evts)).toEqual(["cd-hoarded.readyCds"]);
   });
 });

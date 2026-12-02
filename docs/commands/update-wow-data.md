@@ -10,7 +10,7 @@ Read the `build` field in `packages/analysis/src/data/datagen-manifest.json` and
 
 ### 2. Check the Latest Retail Build
 
-GET `https://wago.tools/api/builds?branch=retail&product=wow`, take the highest `version`, and record it as `LATEST_BUILD`. If fetching fails, ask the user for the current latest build number.
+GET `https://wago.tools/api/builds` and take the highest `version` **under the `wow` key only** (the live retail client), and record it as `LATEST_BUILD`. The answer lists every product wago tracks — `wowt` (the public test realm), `wowxptr` (the PTR), beta, Classic — and ignores `branch` / `product` query parameters, so the highest version of the whole answer is a test-realm build whenever one is up (2026-11-22: `wowt` 12.1.7.71087 while live was 12.1.5.70961). A build that is not live is not used (maintainer ruling 2026-11-22); `lib/wagoCsv.ts`'s `latestLiveBuild()` applies the same rule when `DATAGEN_BUILD` is not set. If fetching fails, ask the user for the current latest build number.
 
 ### 3. Compare
 
@@ -19,8 +19,8 @@ GET `https://wago.tools/api/builds?branch=retail&product=wow`, take the highest 
 ### 4. Run Batch Datagen Generator by Generator (Sequential Execution, Stop on Failure)
 
 Run from repo root. **`DATAGEN_BUILD` must first be pinned to `LATEST_BUILD` discovered in step 2**—
-all generators resolve builds through a single source in `lib/wagoCsv.ts`'s `resolveBuild()` (CLI argument >
-`DATAGEN_BUILD` > latest wago). Without pinning, if wago releases a new build mid-batch, mixed-build
+all generators resolve builds through a single source in `lib/wagoCsv.ts`'s `resolveBuild()` (a CLI build argument, for the generators that take one, >
+`DATAGEN_BUILD` > wago's latest live retail build; three scripts read a checked-in build below the pin instead of asking wago — `genSpellIcons` / `genSpecIcons` the manifest's, `genConditionalCooldowns` the talent-effect inventory's, and that one refuses a pin that names another build). Without pinning, if wago releases a new build mid-batch, mixed-build
 artifacts will be produced; before 2026-08-11, `genSpellIcons` would also read an old build from the previous
 round's manifest (the actual record of an entire batch of icons extracted from the wrong build can be seen in
 09ae85b on that day). In addition, set `DATAGEN_CACHE` to reuse large table downloads:
@@ -266,6 +266,11 @@ npx tsx packages/analysis/scripts/datagen/genTalentReplaces.ts   # TraitDefiniti
 npx tsx packages/analysis/scripts/datagen/genPvpTalentPool.ts
 # 6e. DR category table (SpellCategories.DiminishType; consumed by drAnalysis, aura ID key)
 npx tsx packages/analysis/scripts/datagen/genDrCategories.ts
+# 6e2. Cooldown modifiers that hold only while a buff is up (conditionalCooldownsGenerated.json; read off
+#   talentEffectInventoryGenerated.json plus SpellCategories / SpellEffect / SpellLabel, carriers kept by
+#   observedSpellIdsGenerated.json — so AFTER genTalentModifiers.ts and observedSpellIds). It refuses a
+#   DATAGEN_BUILD that is not the inventory's build: a refusal here means step 5 did not run at this build.
+npx tsx packages/analysis/scripts/datagen/genConditionalCooldowns.ts
 # Per-spell reach (cast range / area radius) — GH #34 ② for the ally-castable
 # defensives, GH #83 (2026-09-23) for every corpus-observed spell PLUS the
 # passive range / radius talents that change it (SpellModOp 5 / 6, read off
@@ -284,11 +289,20 @@ npx tsx packages/analysis/scripts/datagen/genSpellReach.ts
 # the talent trees (talentIdMap.json) → interruptKitGenerated.json. Rerun after fetchTalents.ts as well —
 # a moved talent node changes who can kick. Corpus cross-check: every spec with no entry casts none.
 npx tsx packages/analysis/scripts/datagen/genInterruptKit.ts
+# Haste rating → haste (pipeline T369, GH #219 step 3): GameTable CombatRatings (FileDataID 1391669, via wago's
+# CASC endpoint at the pinned build) level 90 haste columns, and DB2 CurvePoint 21024, the secondary-stat DR curve.
+# The curve id is checked by shape (the only curve on the identity to 30 and below it after); a failure means the
+# client renumbered it — find the new id by that shape, do not hand-copy points. A changed rating per percent or
+# curve moves every haste-priced cooldown in the ledger: read the diff, do not just commit it.
+npx tsx packages/analysis/scripts/datagen/genHasteRating.ts
 # Baseline defensives per spec (triage cd-hoarded F-W6, 2026-10-01): catalog Defensive ids (classSpells.ts) in no
 # talent tree of the spec that DB2 says the spec owns (SpecializationSpells, or SkillLineAbility on the class line
 # with AcquireMethod != 3) → baselineDefensivesGenerated.json. Rerun after fetchTalents.ts and after any Defensive
 # row is added to classSpells.ts — a spell that moves INTO a talent tree must leave this table.
 npx tsx packages/analysis/scripts/datagen/genBaselineDefensives.ts
+# Silences with a cooldown of their own (pipeline T254, R107): which spec owns one as a baseline button
+# (SpecializationSpells over OWN_COOLDOWN_SILENCE_IDS) → ownCooldownSilencesGenerated.json. Shadow owns Silence.
+npx tsx packages/analysis/scripts/datagen/genOwnCooldownSilences.ts
 # 6f. off-GCD active abilities table (SpellCooldowns StartRecoveryTime==0; consumed by swimlane folding)
 npx tsx packages/analysis/scripts/datagen/genOffGcd.ts
 # 6f1. channelled spells (SpellMisc Attributes_1 bit 2 "Is Channelled"; kick-eaten's phase=channel,
@@ -301,9 +315,18 @@ npx tsx packages/analysis/scripts/datagen/genSpellStateAttrs.ts
 # 6f1-1. what a parry can stop (SpellCategories.DefenseType 2, SpellMisc Attributes_0 bit 21 "No Active Defense" clear,
 #      SpellMisc.Speed 0). Observed universe; an id in neither set falls to reach. fact7 r5, `parryStopsAttack`.
 npx tsx packages/analysis/scripts/datagen/genSpellParry.ts
+# 6f1-2. a spell's damage class (SpellCategories.DefenseType 2 Melee / 3 Ranged) and the spells that fire no
+#      target procs (SpellMisc Attributes_3 bit 17). Observed universe. What a "taken melee / ranged attack" proc
+#      reads, whatever the school (`isWeaponClassAttackRow`, `hostileTakenTriggers`; Impish Instincts, T266).
+npx tsx packages/analysis/scripts/datagen/genSpellDamageClass.ts
 # 6f1a. spells that cannot target their caster (SpellMisc Attributes_1 bit 19 "Exclude Caster", observed
 #      universe) — the forward check of SELF_CAST_NOOP_EXTERNAL_IDS (test/selfCastNoopForward.test.ts, GH #167).
 npx tsx packages/analysis/scripts/datagen/genExcludeCaster.ts
+# 6f1a1. shapeshift aura → the creature type of its form (SpellEffect aura 36 → SpellShapeshiftForm.CreatureType,
+#      observed universe) — `playerCreatureTypeAt` (utils/creatureType.ts, pipeline T312): which players a
+#      creature-type-restricted control (`CONTROL_TARGET_CREATURE_TYPES`) lands on. After a refresh re-read the
+#      descriptions behind that hand table and run scan5/t312 `controlLandedCreatureType` (the forward check).
+npx tsx packages/analysis/scripts/datagen/genShapeshiftCreatureTypes.ts
 # 6f1a2. press → the id its effect triggers as a second SPELL_CAST_SUCCESS at the target (SpellEffect Effect 96
 #      CHARGE / 149 CHARGE_DEST with an EffectTriggerSpell, both ends observed) — `PRESS_TRIGGERED_CAST_IDS`
 #      (castMissRows.ts / castPress.ts; GH #167.21). A new edge changes which follow-up row is read as the
@@ -324,9 +347,17 @@ npx tsx packages/analysis/scripts/datagen/genSharedCharges.ts
 #      offensiveEffectCdId (F20 D23: Predator's Wake 1259431 → The Hunt 1246167). A form / hidden-aura
 #      override is in no talent-replace table — this is the completeness check for that shape.
 npx tsx packages/analysis/scripts/datagen/genOverrideVariants.ts
+# 6f1b2a. shapeshift-form auras (SpellEffect aura 36 MOD_SHAPESHIFT on the spell's own aura; observed only).
+#      A form's REMOVED → APPLIED up to FORM_AURA_REBROADCAST_GAP_MS apart is one aura (pipeline T417:
+#      Ancient of Lore re-sent 2–3 ms apart around the form's own presses).
+npx tsx packages/analysis/scripts/datagen/genShapeshiftForms.ts
 # 6f1b3. buffs one dispel press removes per target (SpellEffect Effect 38, Magic: base points — Greater Purge
 #      378773 and Fire Breath 357209 = 2). Read by the purge legend and the missed-purge menu definition (F20 D31).
 npx tsx packages/analysis/scripts/datagen/genPurgeRemovals.ts
+# 6f1b4. dispel types a press removes from its own caster (SpellEffect Effect 38, ImplicitTarget 1: Stoneform /
+#      Fireblood = Magic, Curse, Disease, Poison, Bleed). breakRemovesCc's second encoding: a self-cleansing break
+#      names the Magic / Poison silence it ended (T370, GH #143 item 2).
+npx tsx packages/analysis/scripts/datagen/genSelfDispelTypes.ts
 # 6f1c. summon spells (SpellEffect 28 SUMMON on the spell or one EffectTriggerSpell hop). CD_OUT_OF_RANGE
 #      abstains on them — the payoff is a pet, not the owner's position (reliability round 2 W1f).
 npx tsx packages/analysis/scripts/datagen/genSummonSpells.ts
@@ -413,7 +444,11 @@ npx tsx packages/analysis/scripts/datagen/genUsableWhileCc.ts
 #      every externalDefensiveSpellIds entry must come out ally-reaching, and a control set
 #      of personal defensives must come out self-only. Non-zero exit = a patch introduced a
 #      SpellImplicitTarget value the decode table does not know; add it there with evidence,
-#      do NOT relax the assertion.)
+#      do NOT relax the assertion. The same walk also writes spellAllyTargetKindGenerated.json
+#      (T302): "unit" when a press's own rows name one ally (ImplicitTarget 21 / 57), "area"
+#      for any other ally target — read by spellRangeGroundTruth's readsNoDestRow. It asserts
+#      a one-ally list (Pain Suppression, Prescience, Spatial Paradox, …) and an area list
+#      (Power Word: Barrier, Angelic Feather, …) the same way.)
 npx tsx packages/analysis/scripts/datagen/genSpellTargeting.ts
 # 6j. Official school / immunity facts (GH #29 阶段 1; SpellMisc.SchoolMask +
 #      SpellEffect aura 39/77 —— 「这法术是什么学派」与「这个免疫挡哪些学派/机制」。
@@ -603,8 +638,10 @@ npx tsx packages/eval/scripts/buffDurationScan.ts \
 #    summons included (SPELL_SUMMON → UNIT_DIED); auras through `cleanAuraRuns`, the per-app reader. Its report lists each pair as lives / at the
 #    model's length / at the cut length; a `shortLife` violation is an UNPRICED pair whose lives sit
 #    at the cut length. Add a row when lives at the cut length are ≥ 5 and none sit at the uncut one.
-#    Known open (FLAGged, not priced): Ebon Fever → Virulent Plague / Dread Plague (153 / 14 lives at
-#    the cut length but 39 / 11 at the uncut one), Tear (4 lives). A life a dispel, a death or the
+#    Known open (FLAGged, not priced): Tear (4 lives). Ebon Fever → Virulent Plague / Dread Plague is
+#    priced since pipeline T193 (2026-11-24) although lives sit at the uncut length too (149 / 14 at
+#    18 s, 36 / 9 at 24 s): the plague is kept running with no REFRESH row, so lives land on every
+#    second past 18 s (raw histogram: 176 at 18 s, 53 at 23 s, 53 at 24 s) — 24 s is no peak. A life a dispel, a death or the
 #    round's end closed is no sample (the report's last column counts those dropped).
 #    npx tsx packages/eval/scripts/verify/run.ts <capture> --out <dir> --scans corpusFactScan5 --only shortenedDuration --workers 6
 # 4. Official durations vs the game (GH #44 tail, 2026-09-02): every CC / root id's observed aura lifetime

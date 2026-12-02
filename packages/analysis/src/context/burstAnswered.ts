@@ -41,7 +41,9 @@ import {
   type ControlLandingAura,
   pressDidNotReachPressured,
   SELF_SAVE_ANSWER_IDS,
+  TEAM_HEAL_WALL_ANSWER_IDS,
 } from "../analysis/burstWindowDecisionPoints";
+import { ccSpellIds, disarmSpellIds } from "../data/spellTags";
 import {
   type IPlayerCCTrinketSummary,
   renderedCcSpan,
@@ -100,7 +102,7 @@ export const BURST_ANSWERED_POSITIONING_XREF =
 export const BURST_ANSWERED_CONTROL_RULE_LEGEND =
   "    The pressured player (named before `bottomed at`) = of the friendlies the burst's casters hit inside the window (a hit stopped by an immunity counts) and the log has an HP reading for there, the one who died inside it (the first to die, if several did), else the one with the lowest [STATE] tick in it (equal ticks: the one who took more damage)" +
   BURST_ANSWERED_POSITIONING_XREF +
-  ". A control counts as an answer only when it went on an enemy who pressed one of the burst's cooldowns and dealt damage to the pressured player inside the burst window, or whose hit on them an immunity stopped (that enemy's pets count as that enemy); a control on any other enemy — an enemy healer who only pressed a cooldown — is not listed as the answer, and neither is one whose target neither damaged that player nor had a hit on them stopped by an immunity in the window, even if the control is why.";
+  ". A control counts as an answer only when it went on an enemy who pressed one of the burst's cooldowns and dealt damage to the pressured player inside the burst window, or whose hit on them an immunity stopped (that enemy's pets count as that enemy); a root counts only on a melee-spec enemy — a root on a ranged or healer enemy is not listed as the answer; a disarm counts only on an enemy whose damage needs the weapon (a melee spec other than an Unholy Death Knight, or a Beast Mastery / Marksmanship Hunter) and is never named over a stun, fear or other hard control that also answered; a control on any other enemy — an enemy healer who only pressed a cooldown — is not listed as the answer, and neither is one whose target neither damaged that player nor had a hit on them stopped by an immunity in the window, even if the control is why.";
 
 /** Legend lines, emitted only when at least one `[BURST ANSWERED]` line is.
  * The second one is load-bearing: with `BURST_ANSWERED_CAP` = 2 the list is
@@ -108,7 +110,7 @@ export const BURST_ANSWERED_CONTROL_RULE_LEGEND =
  * "only such roots are listed" clause GH #24 had to add to `[ROOT]`). */
 export const BURST_ANSWERED_LEGEND = [
   `  ${BURST_ANSWERED_TAG} = an enemy burst window the team DID answer inside ${BURST_RESPONSE_WINDOW_SEC}s — context, not a mistake.`,
-  `    At most ${BURST_ANSWERED_CAP} of them are listed per round (the most dangerous first), so this is NOT a full list of answered bursts.`,
+  `    At most ${BURST_ANSWERED_CAP} of them are listed per round (the most dangerous first; a window whose only answer is another teammate's team-wide healing cooldown, or only a disarm, takes a place the others leave), so this is NOT a full list of answered bursts.`,
   BURST_ANSWERED_CONTROL_RULE_LEGEND,
   // WO6 #2 (n48): an extra names its own caster when another enemy pressed it
   "    `enemy opened X (+Y; Z by <enemy> Ns later) (<opener>)` = the other cooldowns inside the window: Y is the opener's own, Z was",
@@ -222,7 +224,7 @@ export function parseBurstAnsweredLine(
  * (`BURST_ANSWERED_CONTROL_RULE_LEGEND` states the rule); the sentence says
  * so, and keeps "not a judgment" for everything beyond that. */
 export const BURST_ANSWERED_CONTROL_LEGEND =
-  "    A control answer names the enemy it landed on and, in brackets, how long it stayed on them (the [CC ON ENEMY] reading; no brackets when the log gives none — a root, an interrupt). Every enemy named there was dealing damage to the pressured player in the window (the rule above); beyond that it says what happened, not whether that was the right target.";
+  "    A control answer names the enemy it landed on and, in brackets, how long it stayed on them (the [CC ON ENEMY] reading; no brackets when the log gives none — a root, an interrupt, a disarm). Every enemy named there was dealing damage to the pressured player in the window (the rule above); beyond that it says what happened, not whether that was the right target.";
 
 export interface BurstAnsweredEntry {
   /** whole second the window opened — already on `fmtTime`'s grid */
@@ -232,6 +234,11 @@ export interface BurstAnsweredEntry {
   /** the line carries a control's ` on <target>` clause — decides
    * `BURST_ANSWERED_CONTROL_LEGEND` */
   namesControlTarget?: true;
+}
+
+/** a disarm among the responses (T391) */
+function isDisarmControl(r: BurstResponseCast): boolean {
+  return r.category === "control" && disarmSpellIds.has(r.spellId);
 }
 
 /**
@@ -275,7 +282,21 @@ export interface BurstAnsweredEntry {
 export function creditedAnswer(p: BurstWindowDecisionPoint) {
   const pr = p.pressured;
   if (!pr) return undefined;
-  return p.responseCasts.find((r) => answersPressured(pr, r));
+  const first = p.responseCasts.find((r) => answersPressured(pr, r));
+  // T391 (user ruling 2026-11-30): a disarm is never named over a hard CC
+  // that answered the same window (6d81ccb0 r3 0:12: a Disarm 0.5 s before
+  // a Cheap Shot on the same warrior). With one, the line names what it
+  // would have named without the disarm — the first creditable answer that
+  // is no disarm (131-4-879 0:18: an Astral Shift before a later Kidney
+  // Shot stays the credit)
+  const isDisarm = isDisarmControl;
+  if (!first || !isDisarm(first)) return first;
+  const creditable = p.responseCasts.filter((r) => answersPressured(pr, r));
+  return creditable.some(
+    (r) => r.category === "control" && ccSpellIds.has(r.spellId),
+  )
+    ? creditable.find((r) => !isDisarm(r))
+    : first;
 }
 
 /** `creditedAnswer`'s rule for one response — also asked of the other burst
@@ -285,6 +306,9 @@ export function creditedAnswer(p: BurstWindowDecisionPoint) {
 export function answersPressured(
   pr: NonNullable<BurstWindowDecisionPoint["pressured"]>,
   r: BurstResponseCast,
+  /** R110: read another teammate's team-heal wall as an answer too — the
+   * fallback credit `teamHealWallCredit` asks; every other rule holds */
+  opts?: { teamHealWall?: boolean },
 ): boolean {
   if (r.afterPressuredDeath) return false;
   // user ruling R80 (2026-11-19): a self-save (Alter Time, Mass
@@ -312,7 +336,8 @@ export function answersPressured(
   if (
     r.category === "wall" &&
     r.casterId !== undefined &&
-    r.casterId !== pr.unitId
+    r.casterId !== pr.unitId &&
+    !(opts?.teamHealWall && TEAM_HEAL_WALL_ANSWER_IDS.has(r.spellId))
   )
     return false;
   // T123: an answer counts for a unit only when its effect is on that unit
@@ -345,6 +370,41 @@ export function answersPressured(
   )
     return false;
   return true;
+}
+
+/**
+ * User ruling R110 (2026-11-22, T257; GH #226-40): another teammate's
+ * team-heal wall — Tree of Life, Ancient of Lore, Ultimate Penitence, the
+ * pressed Spirit of Redemption (`TEAM_HEAL_WALL_ANSWER_IDS`, R93) — stops
+ * the accusation and was never named. It is named ONLY in a window that
+ * has no other credited answer (`creditedAnswer` is undefined): the first
+ * such wall that passes every other rule of `answersPressured`. A window
+ * with another answer keeps naming that one, and `formatBurstAnsweredLines`
+ * gives these windows only the cap slots the others leave. Mass
+ * Invisibility stays unnamed (R80). Exported for scan5/t257.ts.
+ */
+export function teamHealWallCredit(
+  p: BurstWindowDecisionPoint,
+): BurstResponseCast | undefined {
+  if (creditedAnswer(p) !== undefined) return undefined;
+  return teamHealWallAnswer(p);
+}
+
+/** the first teammate's team-heal wall that answers the window (R110's
+ * rules), whatever else answered it */
+function teamHealWallAnswer(
+  p: BurstWindowDecisionPoint,
+): BurstResponseCast | undefined {
+  const pr = p.pressured;
+  if (!pr) return undefined;
+  return p.responseCasts.find(
+    (r) =>
+      r.category === "wall" &&
+      TEAM_HEAL_WALL_ANSWER_IDS.has(r.spellId) &&
+      r.casterId !== undefined &&
+      r.casterId !== pr.unitId &&
+      answersPressured(pr, r, { teamHealWall: true }),
+  );
 }
 
 /**
@@ -430,15 +490,18 @@ function controlTargetClause(
   return ` on ${parts.join(" and ")}`;
 }
 
-function isCreditable(p: BurstWindowDecisionPoint): boolean {
+/** The door of a credit line apart from who is credited. */
+function isCreditableWindow(p: BurstWindowDecisionPoint): boolean {
   return (
     p.feasible &&
     p.responded &&
-    creditedAnswer(p) !== undefined &&
     p.pressured !== null &&
     p.pressured.minHpPct !== null &&
     p.pressured.minHpPct <= BURST_ANSWERED_MAX_HP_PCT
   );
+}
+function isCreditable(p: BurstWindowDecisionPoint): boolean {
+  return isCreditableWindow(p) && creditedAnswer(p) !== undefined;
 }
 
 /** How a context-fact line names a player: the timeline's roster label
@@ -447,6 +510,28 @@ function isCreditable(p: BurstWindowDecisionPoint): boolean {
  * (`Lawrelin-Stormrage-US answered with Dragon's Breath`) while every other
  * line of the timeline used the label — 201 lines in the 60 re-eval prompts.
  * Absent (tests, other callers) = the name as it is. */
+/** Pipeline T391, user ruling 2026-11-30: is this window answered ONLY by
+ * a disarm — its credited answer a disarm and no other response creditable?
+ * Such a window takes only the cap slots the others leave
+ * (`formatBurstAnsweredLines`), so a disarm never pushes out a line the
+ * window list printed without it; one a teammate's team-heal wall also
+ * answers keeps that wall's R110 place instead (605 capture of 370f481be: 10 windows'
+ * lines pushed out, 181-5 0:49 a Gouge answer by a 1:45 Dismantle). */
+export function disarmOnlyAnswer(p: BurstWindowDecisionPoint): boolean {
+  return disarmCreditOnly(p) && teamHealWallAnswer(p) === undefined;
+}
+
+/** credited a disarm, and no other response creditable by the default
+ * rules — a teammate's team-heal wall (R110) may still answer it */
+function disarmCreditOnly(p: BurstWindowDecisionPoint): boolean {
+  const pr = p.pressured;
+  const credit = creditedAnswer(p);
+  if (!pr || !credit || !isDisarmControl(credit)) return false;
+  return !p.responseCasts.some(
+    (r) => !isDisarmControl(r) && answersPressured(pr, r),
+  );
+}
+
 export interface ContextFactLabels {
   friendly: (name: string) => string;
   enemy: (name: string) => string;
@@ -468,12 +553,33 @@ export function formatBurstAnsweredLines(
   // `anyFriendlyDeath` is the engine's own field (the same predicate the
   // candidate's cap ordering and the corpus reference's death outcome use),
   // not a second death derivation.
-  const ranked = [...eligible].sort(
-    (a, b) =>
-      Number(b.anyFriendlyDeath) - Number(a.anyFriendlyDeath) ||
-      (a.pressured!.minHpPct ?? 101) - (b.pressured!.minHpPct ?? 101),
-  );
-  return ranked
+  const byDanger = (
+    a: BurstWindowDecisionPoint,
+    b: BurstWindowDecisionPoint,
+  ): number =>
+    Number(b.anyFriendlyDeath) - Number(a.anyFriendlyDeath) ||
+    (a.pressured!.minHpPct ?? 101) - (b.pressured!.minHpPct ?? 101);
+  const ranked = eligible.filter((p) => !disarmCreditOnly(p)).sort(byDanger);
+  // R110: the windows only a teammate's team-heal wall answers come after
+  // every other window, so they take the cap slots left over and push no
+  // line out. A window a disarm answers ahead of such a wall keeps the
+  // wall's place (it still names the disarm, the first answer; codex
+  // 85-tk-L6-T391-1 #2: ranked last, it dropped below another R110 window)
+  // One pass over `points`, so a tie keeps the windows' own order whether
+  // or not a disarm is in one (codex 85-tk-L6-T391-2)
+  const teamWallOnly = points
+    .filter(
+      (p) =>
+        (isCreditableWindow(p) && teamHealWallCredit(p) !== undefined) ||
+        (isCreditable(p) &&
+          disarmCreditOnly(p) &&
+          teamHealWallAnswer(p) !== undefined),
+    )
+    .sort(byDanger);
+  // T391 (user ruling 2026-11-30): a window only a disarm answers comes
+  // last of all — it pushes out no line printed without disarms
+  const disarmOnly = eligible.filter(disarmOnlyAnswer).sort(byDanger);
+  return [...ranked, ...teamWallOnly, ...disarmOnly]
     .slice(0, cap)
     .map((p) => {
       // Only the CDs inside the response horizon this line talks about, each
@@ -483,7 +589,7 @@ export function formatBurstAnsweredLines(
         labels ? (c) => labels.enemy(c.casterName) : undefined,
       );
       const extrasPart = extras ? ` (+${extras})` : "";
-      const first = creditedAnswer(p)!;
+      const first = (creditedAnswer(p) ?? teamHealWallCredit(p))!;
       // Latency is an INTERVAL between two instants, not a grid-anchored
       // instant, so one decimal is legitimate here where a rendered timestamp
       // would have to be floored (the engine already rounds it to 0.1s).

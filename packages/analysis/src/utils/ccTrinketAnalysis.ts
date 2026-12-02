@@ -1,4 +1,5 @@
 import {
+  type AtomicArenaCombat,
   CombatExtraSpellAction,
   CombatUnitClass,
   CombatUnitReaction,
@@ -107,6 +108,7 @@ import {
   ccRecastSplitsResend,
   computeIncomingDR,
   drDurationFactor,
+  drLevelAtLanding,
   getDRCategory,
   hasNoDrFamily,
   IDRInfo,
@@ -124,22 +126,28 @@ import {
 import { type GapCloserState, gapCloserStateOver } from "./gapClosers";
 import { groundingRedirects as groundingRedirectsOf } from "./groundingRedirects";
 import { kickLockoutSecondsFor } from "./kickLockout";
+import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
   distanceBetween,
   getUnitPositionAtTime,
-  positionSampleSpanMs,
+  longSpanSampleOffsetMs,
+  longSpanSampleSpeedYdS,
   losBlockedOnBothReadings,
+  positionSampleSpanMs,
 } from "./losAnalysis";
 import { commandReflectRows, petCommands } from "./petCommands";
 import {
   CC_MAX_PLAUSIBLE_RANGE_YARDS,
   INTERP_MAX_GAP_MS,
   LOS_SWEEP_GAP_MS,
+  RUN_SPEED_YD_S,
 } from "./positionSampling";
 import { isNoPlayerPressRow } from "./pressRow";
 import {
   type IPvpTrinketUse,
   MEDALLION_SPELL_ID,
+  medallionHiddenPressLeadMs,
+  medallionHiddenPressMs,
   pvpTrinketUses,
   trinketUseRemainingSeconds,
 } from "./pvpTrinketUses";
@@ -152,6 +160,7 @@ import {
   sanctuaryRemovalPairs,
 } from "./sanctuaryRemovals";
 import {
+  auraHoldsInPlace,
   baseCastSeconds,
   ccMechanicOf,
   isSchoolLockableCast,
@@ -161,6 +170,7 @@ import {
   RANGE_HITBOX_SLACK_YD,
   spellRadiusForCaster,
   spellRangeForCaster,
+  spellRangeIsFloor,
   spellReachForCaster,
 } from "./spellRange";
 import { summonKindWord } from "./summonKind";
@@ -242,8 +252,10 @@ export const TRINKET_BREAK_AFTER_REMOVAL_MS = CAST_ROW_LAG_MAX_MS;
 // T3 grounding guard: 8s allowed linear interpolation through the middle of a
 // stealth/teleport sampling gap, fabricating positions that never existed (a
 // full-corpus scan proved 16 fake distances, with a melee Cheap Shot labelled
-// 17-21yd). Queries near either edge, within 1.5s, remain valid; the middle of a
-// gap is always suppressed (better to make no claim than a false one).
+// 17-21yd). Queries near either edge, within 1.5s, remain valid — on the
+// nearer sample when the gap is wider than `MAX_INTERPOLATION_SPAN_MS` (T280);
+// the middle of a gap is always suppressed (better to make no claim than a
+// false one).
 export const CC_POSITION_MAX_GAP_MS = INTERP_MAX_GAP_MS;
 // A recomputed distance above CC_MAX_PLAUSIBLE_RANGE_YARDS is bad data and that
 // distance is suppressed (100-match scan: 0:06 Sap "64.7yd", 0:11 Sleep Walk
@@ -1326,7 +1338,11 @@ export interface ICCInstance {
     | "racial_break"
     | "available_unused"
     | "on_cooldown"
-    | "passive_trinket";
+    | "passive_trinket"
+    /** an unseen Medallion press leaves the trinket's return uncertain at
+     * this instant (`pvpTrinketStateAt`, T368): neither ready nor on
+     * cooldown is claimed */
+    | "uncertain";
   /** Which racial — or, since enemy-def F-E21 / ruling A′15, class ability
    * (Blink, Berserker Shout …) — removed it. Only set when trinketState ===
    * "racial_break". */
@@ -1338,6 +1354,11 @@ export interface ICCInstance {
   breakRacialOnCd?: { name: string; secondsLeft: number };
   /** Seconds until trinket is ready again. Only populated when trinketState === 'on_cooldown'. */
   trinketCDSecondsLeft?: number;
+  /** `trinketCDSecondsLeft` is the LATER bound: an unseen Medallion press
+   *  (somewhere in [batch − lead, batch]) leaves the countdown's whole
+   *  second open, so the line prints `≤N` (M8 assembly review 80-PIPE-267-M8
+   *  #6, ccada8e6 r0 0:38: 95 or 96 s). */
+  trinketCDLeftIsUpperBound?: boolean;
   /** DR state at the time this CC was applied. null if spell not in DR category map. */
   drInfo: IDRInfo | null;
   /**
@@ -1578,18 +1599,10 @@ export function pressEndedSilence(
   /** the silenced unit: an Oppressing Roar on it at the landing lengthens
    * the silence (codex 20-F16-08 #2: 5.2 s, trinketed at 4.5 s), a
    * Prismatic Barrier on it shortens a Magic one (GH #126) */
-  holder?: Pick<ICombatUnit, "id" | "auraEvents">,
+  holder?: ICombatUnit,
 ): boolean {
-  const official = spellId
-    ? ccFullDurationForApplication(
-        spellId,
-        undefined,
-        holder
-          ? ccLandingStateAtMs(holder, spellId, fromMs)
-          : NO_CC_LANDING_STATE,
-      )
-    : undefined;
-  if (official !== undefined && endMs - fromMs >= official * 1000) return false;
+  if (spellId && silenceRanFullLength(fromMs, endMs, spellId, holder, false))
+    return false;
   return (
     pressMs >= fromMs &&
     pressMs <= endMs + TRINKET_BREAK_AFTER_REMOVAL_MS &&
@@ -1597,35 +1610,115 @@ export function pressEndedSilence(
   );
 }
 
+/** A silence that lasted its official length (an Oppressing Roar on the
+ * holder at the landing lengthens it, a Prismatic Barrier shortens a Magic
+ * one) ran out: no press broke it. `pressEndedSilence`'s test, and
+ * `breakPressEndedSilence`'s — the latter with its DR level read too
+ * (`withDr`). The trinket path reads no DR yet: that is older than T370 and
+ * out of its scope (recorded with the ticket's hand-back). */
+function silenceRanFullLength(
+  fromMs: number,
+  endMs: number,
+  spellId: string,
+  holder: ICombatUnit | undefined,
+  withDr: boolean,
+  /** the silence's caster: two Silences on one ms from two priests land
+   * Full and 50 % — the DR level is this caster's application's (codex
+   * 80-PIPE-267-M8 #3, as the setup tag's `drLevelAtLanding` reads it) */
+  srcUnitId?: string,
+): boolean {
+  const official = ccFullDurationForApplication(
+    spellId,
+    undefined,
+    holder ? ccLandingStateAtMs(holder, spellId, fromMs) : NO_CC_LANDING_STATE,
+  );
+  if (official === undefined) return false;
+  const ranMs = endMs - fromMs;
+  if (ranMs >= official * 1000) return true;
+  // DR included, as the CC binder's `ranFullLength` reads it (codex
+  // 85-tk-L6-T370-1 #2: a Silence on 50 % after a Spider Venom ran its 2 s
+  // and a Stoneform pressed then read "cut short — it had not expired"):
+  // the level it landed at on the holder's own silence history
+  // (`buildCcCategoryHistory` + `drLevelAtLanding`, the dispel cell's walk)
+  if (!holder || !withDr) return false;
+  const category = getDRCategory(spellId);
+  if (!category) return false;
+  const level = drLevelAtLanding(
+    buildCcCategoryHistory(
+      holder,
+      category,
+      0,
+      undefined,
+      ccLengthIsDrEvidence,
+    ),
+    { applyMs: fromMs, spellId, srcUnitId },
+  );
+  return ranMs >= official * drDurationFactor(level) * 1000;
+}
+
+/** Pipeline T370 (GH #143 item 2): did this break press (a racial or class
+ * break other than the PvP trinket, `breakAbilityPresses`) end this silence?
+ * The CC binder's three tests for a non-trinket break: the break removes it
+ * (`breakRemovesCc` — Stoneform / Fireblood a Magic or Poison silence, by
+ * dispel type), the press ended it (`castEndedCcWindow`), and it was cut
+ * short (`silenceRanFullLength`). 747e6472 r0 0:44: Fireblood's buff at
+ * .495, the Priest's Silence REMOVED at .496. */
+export function breakPressEndedSilence(
+  fromMs: number,
+  endMs: number,
+  press: { ts: number; spellId: string },
+  spellId: string,
+  holder?: ICombatUnit,
+  /** the silence's caster (`silenceRanFullLength`'s DR level) */
+  srcUnitId?: string,
+): boolean {
+  return (
+    breakRemovesCc(press.spellId, spellId) &&
+    castEndedCcWindow({ applyMs: fromMs, removeMs: endMs }, press.ts) &&
+    !silenceRanFullLength(fromMs, endMs, spellId, holder, true, srcUnitId)
+  );
+}
+
 /** enemy-def F-E18: the disarm a PvP trinket press broke — `bindBreakToWindow`
  * (the CC binder, same tolerances) over the disarm windows. A disarm has no
  * official end here, so the ranking is ended-at-the-press, then on-the-unit,
  * then the longer window. Also the `[DISARM]` line's trinket tail (cc-dr
- * F-DA1). */
+ * F-DA1), through `disarmsRemovedByPress`, on both sides.
+ *
+ * A disarm the round ended on (`stillOnAtRoundEnd`: its removal was logged
+ * after the round's end, or never) was not removed by any press, and is not
+ * bound (pipeline T297; the enemy side's codex 85-tk-L4-T252-1 #1: 605
+ * 1405c83e r1 2:54, a Disarm on at the deciding death 175.750 s, its
+ * removal and a Medallion both logged at 175.782 s, printed `trinket broke
+ * this disarm`). Its window ends at the round's end, so a press just after
+ * it fell inside the binder's after-removal allowance. The same for a root
+ * (`findBrokenRoot`). */
 export function findBrokenDisarm(
   instances: IRootInstance[],
   matchStartMs: number,
   castTsMs: number,
 ): IRootInstance | undefined {
-  const breakable = instances.map((d) => {
-    const applyMs = matchStartMs + Math.round(d.atSeconds * 1000);
-    // a disarm that lasted its official length ran out (codex 20-F16-02 #2:
-    // Dismantle 10–15 s then a Medallion at 15.001 read `out of Dismantle`);
-    // undiminished, so a DR-shortened one is still read as before. The
-    // length as it landed when the instance carries it (codex 20-F16-08 #2)
-    const official = d.fullDurationSeconds ?? ccFullDurationSeconds(d.spellId);
-    return {
-      d,
-      applyMs,
-      removeMs:
-        matchStartMs + Math.round((d.atSeconds + d.durationSeconds) * 1000),
-      ...(official !== undefined
-        ? { officialEndMs: applyMs + official * 1000 }
-        : {}),
-      ...(d.stillOnAtRoundEnd ? { noRemoved: true as const } : {}),
-      ...(d.endedByLoggedCause ? { endedByLoggedCause: true as const } : {}),
-    };
-  });
+  const breakable = instances
+    .filter((d) => !d.stillOnAtRoundEnd)
+    .map((d) => {
+      const applyMs = matchStartMs + Math.round(d.atSeconds * 1000);
+      // a disarm that lasted its official length ran out (codex 20-F16-02 #2:
+      // Dismantle 10–15 s then a Medallion at 15.001 read `out of Dismantle`);
+      // undiminished, so a DR-shortened one is still read as before. The
+      // length as it landed when the instance carries it (codex 20-F16-08 #2)
+      const official =
+        d.fullDurationSeconds ?? ccFullDurationSeconds(d.spellId);
+      return {
+        d,
+        applyMs,
+        removeMs:
+          matchStartMs + Math.round((d.atSeconds + d.durationSeconds) * 1000),
+        ...(official !== undefined
+          ? { officialEndMs: applyMs + official * 1000 }
+          : {}),
+        ...(d.endedByLoggedCause ? { endedByLoggedCause: true as const } : {}),
+      };
+    });
   return bindBreakToWindow(breakable, castTsMs)?.d;
 }
 
@@ -1652,6 +1745,11 @@ export function findBrokenDisarm(
  * disarm's and the CC's: an end estimated from the official length or cut
  * at the round's end is no removal (codex 20-F20-37 / 38).
  */
+/** The head of a `[DISARM]` line's tail when a PvP trinket press ended the
+ * disarm — one wording for both sides' lines (`trinketCcOnTeam.ts`,
+ * `ccOnEnemy.ts`) and the gate that re-reads them
+ * (`checkDisarmTrinketTail`). */
+export const DISARM_TRINKET_BROKE_HEAD = "trinket broke this disarm";
 export function disarmsRemovedByPress(
   instances: IRootInstance[],
   matchStartMs: number,
@@ -1870,7 +1968,9 @@ export interface IInterruptInstance {
    * modelled lockout for [RES], CONSEQ and the cannot-cast intervals.
    * null / absent = the log shows no such cast. Never set by a cast that does
    * not prove it: `LOCK_IGNORING_CAST_IDS`, a Stasis replay
-   * (`stasisReplayWindows`), or a spell DB2 does not say a lockout prevents. */
+   * (`stasisReplayWindows`), a spell a buff put on the button after the
+   * kicked cast began (`isLockLateOverrideCast`, T322), or a spell DB2 does
+   * not say a lockout prevents. */
   lockEndedBySuccessS?: number | null;
   /** The spells the player got out inside the modelled lockout: spell id →
    * seconds after the kick of its first SPELL_CAST_SUCCESS there (a Stasis
@@ -1976,7 +2076,10 @@ export interface IInterruptInstance {
   /** Who that nearest kicker was (F-K5a: c2058ed4 @18.2 printed the Hunter's
    * 1.7 yd next to the Rogue's 5 yd Kick). */
   nearestKickerName?: string | null;
-  /** Number of enemy kickers in kick range with interrupt available at cast start (GH #73, B6). */
+  /** Number of enemy kickers in kick range with interrupt available at cast start (GH #73, B6).
+   * null also when a ready kicker stood past a kick range that is only a
+   * floor (`spellRangeIsFloor`, pipeline T381): the count is then a lower
+   * bound. */
   kickersInRange?: number | null;
   /** The longest kick range among those in-range kickers (F-K6a: a0a48716
    * @107.7, a 30 yd cast against a 15 yd Mind Freeze while a Hunter with a
@@ -1995,6 +2098,12 @@ export interface IInterruptInstance {
    * verdict only — `kickersInRange` / `maxKickRangeYd` stay "ready at cast
    * start", the definition the legend states. null when there was none. */
   maxKickRangeLateYd?: number | null;
+  /** The longest table range among the OTHER kickers — ready at cast start,
+   * or back before this kick landed — whose range is only a floor
+   * (`spellRangeIsFloor`: a Marksmanship Hunter's Counter Shot, lengthened
+   * by mastery): how far their kick reaches is unknown, so the out-range
+   * verdict closes (pipeline T381). null when there was none. */
+  otherKickRangeFloor?: number | null;
   /** The SOURCE's own distance at cast start, whether or not its kick was
    * ready (F-K5a). null without a cast start or a position. */
   sourceDistYd?: number | null;
@@ -2211,9 +2320,13 @@ function kickCdLeftAtCastStartMs(
   unit: ICombatUnit,
   spellId: string,
   castStartMs: number,
+  /** the round: the shared cooldown model reads the kick (GH #159 family 3,
+   * pipeline T366) */
+  combat?: AtomicArenaCombat,
 ): number {
   return interruptCooldownRemainingMs(unit, spellId, castStartMs, {
     kicksBefore: true,
+    combat,
   });
 }
 
@@ -2256,7 +2369,8 @@ export const POST_KICK_WINDOW_S = 5;
  *    that row.
  * Left off, evidence mixed: Benediction 1262763 (24 in-lock successes but 47
  * lock-free rejects), Void Shield 1253593 (7 / 6), Glacial Spike 199786
- * (6 / 3). Lightning Bolt / Chain Lightning are the Storm Conduit lockout
+ * (6 / 3) — explained since by when their buff went up
+ * (`isLockLateOverrideCast`, pipeline T322), not by this list. Lightning Bolt / Chain Lightning are the Storm Conduit lockout
  * (F-K8), a real shorter lock.
  * Being on the list restores the modelled lockout for that spell — what the
  * line did before the cut existed — so a wrong member costs one missed cut,
@@ -3150,6 +3264,12 @@ export interface IPlayerCCTrinketSummary {
   /** Racial presses that lock the trinket (round seconds, lock length).
    * Optional so hand-built fixtures stay valid. */
   racialTrinketLocks?: Array<{ atSeconds: number; lockSeconds: number }>;
+  /** Medallion presses made while the player was unseen
+   * (`medallionHiddenPressMs`, round seconds, timed at the latest they can
+   * have been): readiness only — `pvpTrinketRemainingSecondsAt` spends the
+   * trinket at them; no use line, no break binder, no "last used" reads them.
+   * Optional so hand-built fixtures stay valid. */
+  trinketHiddenPressTimes?: number[];
   /** Presses of a CC-break ability other than the trinket (`CC_BREAK_CAST_IDS`
    * and the aura-keyed racials), ascending, each with the CC the break binder
    * tied it to — none when it broke no tracked hard CC, or when the trinket
@@ -3243,8 +3363,23 @@ export function trinketRacialReadyMs(
   trinketCastTimestamps: readonly number[],
   isHealer: boolean,
   atMs: number,
+  /** hidden Medallion presses (ms, ascending; `medallionHiddenPressMs`),
+   * read for the claim the caller makes (`medallionHiddenPressLeadMs`):
+   * `out` = the racial is locked (counted from the batch instant, held from
+   * the earliest press), `ready` = it is ready (counted from the earliest,
+   * held from the batch instant) — T368, codex -1b #4 */
+  hidden?: { ms: readonly number[]; claim: "out" | "ready" },
 ): number {
   let readyMs = Number.NEGATIVE_INFINITY;
+  if (hidden) {
+    const lead = medallionHiddenPressLeadMs();
+    const lock = racialTrinketLockoutMs(racialId, isHealer);
+    for (const ms of hidden.ms) {
+      const [countFrom, holdFrom] =
+        hidden.claim === "out" ? [ms, ms - lead] : [ms - lead, ms];
+      if (countFrom <= atMs) readyMs = Math.max(readyMs, holdFrom + lock);
+    }
+  }
   const cd = effectiveCooldownSeconds(racialId);
   for (const press of breakPresses) {
     if (press.ts > atMs) break;
@@ -3272,13 +3407,16 @@ export function trinketRacialReadyMs(
 export function readyTrinketRacialNameAt(
   unit: ICombatUnit,
   atMs: number,
+  /** the round's start (ms; `medallionHiddenPressMs`) */
+  roundStartMs: number,
 ): string | undefined {
   const presses = breakAbilityPresses(unit);
   const id = presses.find((p) =>
     SHARED_CD_RACIAL_SPELL_IDS.has(p.spellId),
   )?.spellId;
   if (id === undefined) return undefined;
-  const trinketTs = getTrinketUses(unit, detectTrinketType(unit))
+  const type = detectTrinketType(unit);
+  const trinketTs = getTrinketUses(unit, type)
     .map((u) => u.atMs)
     .sort((a, b) => a - b);
   const ready = trinketRacialReadyMs(
@@ -3287,6 +3425,9 @@ export function readyTrinketRacialNameAt(
     trinketTs,
     isHealerSpec(unit.spec),
     atMs,
+    // the observed aura proves the press whatever the equipment reads
+    // (codex T368-1c #3: a stale slot classified None)
+    { ms: medallionHiddenPressMs(unit, roundStartMs), claim: "ready" },
   );
   return ready <= atMs ? (ccBreakAbilityName(id) ?? id) : undefined;
 }
@@ -3337,32 +3478,127 @@ export function pvpTrinketRemainingSecondsAt(
     Partial<
       Pick<
         IPlayerCCTrinketSummary,
-        "trinketType" | "racialTrinketLocks" | "trinketReadyAt"
+        | "trinketType"
+        | "racialTrinketLocks"
+        | "trinketReadyAt"
+        | "trinketHiddenPressTimes"
       >
     >,
   atS: number,
   /** renderGrid: a press counts from the whole second it prints at (a use at
    * 10.8 s prints as 0:10, so from second 10 it is spent) — the PEEL OPTION /
-   * CC BOOKMARK lines, whose gate re-parses the rendered second. */
-  opts: { renderGrid?: boolean } = {},
+   * CC BOOKMARK lines, whose gate re-parses the rendered second.
+   * hiddenClaim: the claim the caller makes from the number, for the unseen
+   * presses (`hiddenTrinketPressRemainingSeconds`): `out` (default) when a
+   * positive number is what it prints, `ready` when 0 is (T368, codex -1c #1). */
+  opts: { renderGrid?: boolean; hiddenClaim?: "out" | "ready" } = {},
 ): number | null {
   if (summary.trinketType === "Relentless" || summary.trinketType === "None")
     return null;
   const happened = (t: number) =>
     opts.renderGrid ? Math.floor(t) <= atS : t <= atS;
-  let remaining = trinketUseRemainingSeconds(
-    summary.trinketUseTimes.map((u, i) => ({
-      atSeconds: u,
-      readyAtSeconds: summary.trinketReadyAt?.[i],
-    })),
-    summary.trinketCooldownSeconds,
-    atS,
-    opts.renderGrid === true,
+  let remaining = Math.max(
+    trinketUseRemainingSeconds(
+      summary.trinketUseTimes.map((u, i) => ({
+        atSeconds: u,
+        readyAtSeconds: summary.trinketReadyAt?.[i],
+      })),
+      summary.trinketCooldownSeconds,
+      atS,
+      opts.renderGrid === true,
+    ),
+    hiddenTrinketPressRemainingSeconds(summary, atS, opts.hiddenClaim),
   );
   for (const l of summary.racialTrinketLocks ?? [])
     if (happened(l.atSeconds))
       remaining = Math.max(remaining, l.atSeconds + l.lockSeconds - atS);
   return remaining;
+}
+
+/** round seconds onto the log's millisecond grid */
+const onMsGrid = (s: number): number => Math.round(s * 1000) / 1000;
+
+/**
+ * Can an unseen Medallion press of `summary` lie inside [fromS, toS]? Its
+ * press is somewhere in [batch − lead, batch] (`medallionHiddenPressLeadMs`).
+ * A control it can have broken claims no unused trinket (codex T368-1d #1:
+ * Kidney Shot 10.000–13.700 s, a batch at 13.745 s — a press at the removal
+ * instant fits the log).
+ */
+export function hiddenTrinketPressMayFallIn(
+  summary: Partial<Pick<IPlayerCCTrinketSummary, "trinketHiddenPressTimes">>,
+  fromS: number,
+  toS: number,
+): boolean {
+  const leadS = medallionHiddenPressLeadMs() / 1000;
+  return (summary.trinketHiddenPressTimes ?? []).some(
+    (u) => onMsGrid(u - leadS) <= toS && u >= fromS,
+  );
+}
+
+/**
+ * The PvP trinket's state at round second `atS`, for a reader that prints
+ * either state: `ready`, `out` (with the seconds left, read as the `out`
+ * claim), or `uncertain` when an unseen press leaves its return between the
+ * two readings (`hiddenTrinketPressRemainingSeconds`) — such a reader prints
+ * neither then (T368, codex -1c #1). null = no PvP trinket to press.
+ */
+export function pvpTrinketStateAt(
+  summary: Parameters<typeof pvpTrinketRemainingSecondsAt>[0],
+  atS: number,
+  opts: { renderGrid?: boolean } = {},
+):
+  | { state: "ready" }
+  | { state: "out"; remainingS: number }
+  | { state: "uncertain" }
+  | null {
+  const out = pvpTrinketRemainingSecondsAt(summary, atS, {
+    ...opts,
+    hiddenClaim: "out",
+  });
+  if (out === null) return null;
+  if (out > 0) return { state: "out", remainingS: out };
+  const ready = pvpTrinketRemainingSecondsAt(summary, atS, {
+    ...opts,
+    hiddenClaim: "ready",
+  });
+  return ready !== null && ready <= 0
+    ? { state: "ready" }
+    : { state: "uncertain" };
+}
+
+/**
+ * A press made unseen spends the trinket too (GH #159 family 5, pipeline
+ * T368): the seconds it holds the trinket at `atS`, read for the claim the
+ * caller makes. The press lies somewhere in [batch − lead, batch]
+ * (`medallionHiddenPressLeadMs`). `out` (the trinket is spent): counted from
+ * the batch instant (the latest it can have been; never floored: no line
+ * renders it, codex -1b #3), back from the earliest (codex -1b #2). `ready`
+ * (the trinket is up): counted from the earliest, back from the latest
+ * (codex -1c #1: a press at 13.700 s fits a 13.745 s batch and holds the
+ * trinket to 133.700 s). 0 = no hidden press holds it then.
+ */
+export function hiddenTrinketPressRemainingSeconds(
+  summary: Pick<IPlayerCCTrinketSummary, "trinketCooldownSeconds"> &
+    Partial<Pick<IPlayerCCTrinketSummary, "trinketHiddenPressTimes">>,
+  atS: number,
+  claim: "out" | "ready" = "out",
+): number {
+  const leadS = medallionHiddenPressLeadMs() / 1000;
+  const cd = summary.trinketCooldownSeconds;
+  // on the log's millisecond grid: the earliest press is a logged ms, not a
+  // float difference (codex T368-1d #8: 5.001 − 1.1 = 3.9010000000000002)
+  const earliest = (u: number) => onMsGrid(u - leadS);
+  return trinketUseRemainingSeconds(
+    (summary.trinketHiddenPressTimes ?? []).map((u) =>
+      claim === "out"
+        ? { atSeconds: u, readyAtSeconds: earliest(u) + cd }
+        : { atSeconds: earliest(u), readyAtSeconds: u + cd },
+    ),
+    summary.trinketCooldownSeconds,
+    atS,
+    false,
+  );
 }
 
 /**
@@ -3416,8 +3652,9 @@ export function lastTrinketPressBefore(
   atS: number,
   matchStartMs: number,
 ): { atSeconds: number; brokeSpellName?: string } | null {
+  // the logged presses only: an unseen press has no instant to name
   const ownRemaining = pvpTrinketRemainingSecondsAt(
-    { ...summary, racialTrinketLocks: [] },
+    { ...summary, racialTrinketLocks: [], trinketHiddenPressTimes: [] },
     atS,
   );
   if (ownRemaining === null || !(ownRemaining > 0)) return null;
@@ -3463,6 +3700,50 @@ export function printsUnderCcOnTeamTag(
     rendersCcOnTeamLine(cc) &&
     BACKLASH_AURA_CC_TYPE.get(cc.spellId) !== "silence"
   );
+}
+
+/** How many seconds of [fromMs, toMs] a unit spent under a control, read
+ *  off its own `ccInstances` (T371, GH #132 item 11) — the instances its
+ *  `[CC ON TEAM]` lines print: paired per application and source, a REFRESH
+ *  inside one run continues it, a run with no logged REMOVED ends at its
+ *  official length, the round's end cuts it. Overlapping controls are one
+ *  controlled stretch. A dispel-backlash silence is a `[SILENCE]`, not a
+ *  control (fact3 D37), and is left out as the kit leaves it out; the burst
+ *  windows' healer-CC share also leaves Sin and Punishment out (T392 —
+ *  `enemyCDs.ts` filters with `isDispelBacklashAura`). The burst
+ *  windows' healer-CC share (`enemyCDs.ts`) and the `[OFFENSIVE WINDOW]` CC
+ *  seconds (`offensiveWindows.ts`) read this; each used to pair the auras
+ *  itself. */
+export function ccSecondsInSpan(
+  ccInstances: ReadonlyArray<
+    Pick<ICCInstance, "atSeconds" | "durationSeconds" | "spellId">
+  >,
+  roundStartMs: number,
+  fromMs: number,
+  toMs: number,
+): number {
+  const spans: { start: number; end: number }[] = [];
+  for (const cc of ccInstances) {
+    if (BACKLASH_AURA_CC_TYPE.get(cc.spellId) === "silence") continue;
+    const start = Math.max(roundStartMs + cc.atSeconds * 1000, fromMs);
+    const end = Math.min(
+      roundStartMs + (cc.atSeconds + cc.durationSeconds) * 1000,
+      toMs,
+    );
+    if (end > start) spans.push({ start, end });
+  }
+  spans.sort((a, b) => a.start - b.start);
+  let totalMs = 0;
+  let cur: { start: number; end: number } | undefined;
+  for (const sp of spans) {
+    if (cur && sp.start <= cur.end) cur.end = Math.max(cur.end, sp.end);
+    else {
+      if (cur) totalMs += cur.end - cur.start;
+      cur = { ...sp };
+    }
+  }
+  if (cur) totalMs += cur.end - cur.start;
+  return totalMs / 1000;
 }
 
 /** The whole seconds a `[CC ON TEAM]` line prints for this instance — its
@@ -3652,6 +3933,52 @@ export function summonNameThroughOwner(
   return `${owner.name}'s ${summonKindWord(unit.id, { unit })}`;
 }
 
+/**
+ * How far (yards) either unit of a control landing may stand from the
+ * position sample its read takes across a long span of the log
+ * (`longSpanSampleOffsetMs`), at `RUN_SPEED_YD_S` or the faster pace the log
+ * shows it moving into that sample (`longSpanSampleSpeedYdS`; codex
+ * 85-tk-L3-T280-1e #1, 285aa6d2 r2 1:42: a holder on Divine Steed): the caster for the whole
+ * time to its sample; the holder for the time to a sample before the landing,
+ * and for one after it only past the control's end — unless the control moves
+ * its holder (`auraHoldsInPlace` false: a fear, a confuse), then for all of
+ * it. 0 where neither read is across a long span. A `[CC ON TEAM]` distance
+ * beyond the control's reach is not printed where this exceeds
+ * `RANGE_HITBOX_SLACK_YD`: the sample cannot place the unit within the slack
+ * (T280, 12.1.5 audit 16-6cc00636 D2: a stealthed rogue's Sap read on its
+ * sample 1.2 s after the landing, 19.7 yd away — interpolated, 33.7). Codex
+ * 85-tk-L3-T280-1 .. -1d, real landings: kept — the caster sampled 11–94 ms
+ * from the landing (3435d009 r1 1:38 Hammer of Justice, 9bd4c01f r1 2:23
+ * Cyclone), the holder 150–254 ms before it (169ee83b r1 1:45 Cyclone) or
+ * through its stun (176ed919 r1 0:31); withheld — the caster 1.2–1.3 s away
+ * (6cc00636, f0882be6 r1 0:04 Sap 41.6 yd), the holder 824 ms before a
+ * Blinding Sleet with a Death Grip between (51acab47 r1 1:30), 1.4 s before a
+ * Blinding Light (51acab47 r4 0:27), after a Sleep Walk walked it (be27ee5f
+ * r9 0:08, 1f8d1620 r5 0:29).
+ */
+export function ccLongSpanDriftYd(
+  caster: ICombatUnit,
+  holder: ICombatUnit,
+  spellId: string,
+  applyMs: number,
+  removeMs: number,
+): number {
+  const pace = (u: ICombatUnit) =>
+    Math.max(RUN_SPEED_YD_S, longSpanSampleSpeedYdS(u, applyMs));
+  const casterMs = Math.abs(longSpanSampleOffsetMs(caster, applyMs));
+  const off = longSpanSampleOffsetMs(holder, applyMs);
+  const holderMs =
+    off <= 0
+      ? -off
+      : auraHoldsInPlace(spellId)
+        ? Math.max(0, applyMs + off - removeMs)
+        : off;
+  return Math.max(
+    (pace(caster) * casterMs) / 1000,
+    (pace(holder) * holderMs) / 1000,
+  );
+}
+
 export function analyzePlayerCCAndTrinket(
   player: ICombatUnit,
   enemies: ICombatUnit[],
@@ -3729,6 +4056,9 @@ function analyzePlayerCCAndTrinketUncached(
 ): IPlayerCCTrinketSummary {
   const enemyIds = new Set([...enemies, ...enemyPets].map((u) => u.id));
   const matchStartMs = combat.startTime;
+  // the round as the shared cooldown model reads it (a kicker's interrupt,
+  // GH #159 family 3, pipeline T366)
+  const roundCombat = combat as unknown as AtomicArenaCombat;
 
   const trinketType = detectTrinketType(player);
   const isHealer = isHealerSpec(player.spec);
@@ -3738,6 +4068,12 @@ function analyzePlayerCCAndTrinketUncached(
 
   const trinketUses = getTrinketUses(player, trinketType);
   const trinketCastTimestamps = trinketUses.map((u) => u.atMs);
+  const trinketHiddenPressTimesS =
+    trinketType === "Relentless" || trinketType === "None"
+      ? []
+      : medallionHiddenPressMs(player, matchStartMs).map(
+          (ms) => (ms - matchStartMs) / 1000,
+        );
 
   // Build a map of CC apply → remove timestamps for this player from enemies
   // spellId → list of { applyMs, removeMs }
@@ -4533,6 +4869,7 @@ function analyzePlayerCCAndTrinketUncached(
 
       let trinketState: ICCInstance["trinketState"];
       let trinketCDSecondsLeft: number | undefined;
+      let trinketCDLeftIsUpperBound: boolean | undefined;
       const breakRacialName = racialBrokenWindow.get(idx);
       if (trinketBrokenWindowIdx.has(idx)) {
         trinketState = "used";
@@ -4544,22 +4881,40 @@ function analyzePlayerCCAndTrinketUncached(
         // no trinket to press: Relentless is passive, "None" has none
         trinketState = "passive_trinket";
       } else {
-        const remainingMs =
-          (pvpTrinketRemainingSecondsAt(
-            {
-              trinketType,
-              trinketUseTimes: trinketUseTimesS,
-              trinketReadyAt: trinketReadyAtS,
-              trinketCooldownSeconds,
-              racialTrinketLocks: racialTrinketLocksS,
-            },
-            (w.applyMs - matchStartMs) / 1000,
-          ) ?? 0) * 1000;
-        if (remainingMs <= 0) {
-          trinketState = "available_unused";
-        } else {
+        const trinketView = {
+          trinketType,
+          trinketUseTimes: trinketUseTimesS,
+          trinketReadyAt: trinketReadyAtS,
+          trinketCooldownSeconds,
+          racialTrinketLocks: racialTrinketLocksS,
+          trinketHiddenPressTimes: trinketHiddenPressTimesS,
+        };
+        const atS = (w.applyMs - matchStartMs) / 1000;
+        const st = pvpTrinketStateAt(trinketView, atS);
+        if (st?.state === "out") {
           trinketState = "on_cooldown";
-          trinketCDSecondsLeft = Math.ceil(remainingMs / 1000);
+          trinketCDSecondsLeft = Math.ceil(st.remainingS);
+          // an unseen press: its return lies between the two readings, and
+          // when they print different seconds the line states the later one
+          // as a bound (codex 80-PIPE-267-M8 #6)
+          const latest = pvpTrinketRemainingSecondsAt(trinketView, atS, {
+            hiddenClaim: "ready",
+          });
+          if (latest !== null && Math.ceil(latest) > trinketCDSecondsLeft) {
+            trinketCDSecondsLeft = Math.ceil(latest);
+            trinketCDLeftIsUpperBound = true;
+          }
+        } else if (
+          st?.state === "uncertain" ||
+          hiddenTrinketPressMayFallIn(
+            { trinketHiddenPressTimes: trinketHiddenPressTimesS },
+            (w.applyMs - matchStartMs) / 1000,
+            (w.removeMs - matchStartMs) / 1000,
+          )
+        ) {
+          trinketState = "uncertain";
+        } else {
+          trinketState = "available_unused";
         }
       }
 
@@ -4598,10 +4953,25 @@ function analyzePlayerCCAndTrinketUncached(
             e.timestamp <= w.applyMs &&
             e.timestamp >= w.applyMs - PRE_TELEPORT_STALE_MS,
         );
+      // …and so is a distance beyond reach read on a spot either unit may
+      // have left by more than the hitbox slack (`ccLongSpanDriftYd`, T280).
+      const staleAcrossLongSpan =
+        rawDistance !== null &&
+        reach !== null &&
+        !!casterUnit &&
+        rawDistance > reach + RANGE_HITBOX_SLACK_YD &&
+        ccLongSpanDriftYd(
+          casterUnit,
+          player,
+          w.spellId,
+          w.applyMs,
+          w.removeMs,
+        ) > RANGE_HITBOX_SLACK_YD;
       const distanceYards =
         rawDistance !== null &&
         rawDistance <= CC_MAX_PLAUSIBLE_RANGE_YARDS &&
-        !staleAfterTeleport
+        !staleAfterTeleport &&
+        !staleAcrossLongSpan
           ? Math.round(rawDistance * 10) / 10
           : null;
 
@@ -4645,6 +5015,9 @@ function analyzePlayerCCAndTrinketUncached(
             trinketCastTimestamps,
             isHealer,
             w.applyMs,
+            // the observed aura proves the press whatever the equipment
+            // reads (codex T368-1c #3); the trinket readers keep the gate
+            { ms: medallionHiddenPressMs(player, matchStartMs), claim: "out" },
           ) - w.applyMs;
         if (leftMs > 0)
           breakRacialOnCd = {
@@ -4686,6 +5059,7 @@ function analyzePlayerCCAndTrinketUncached(
         damageTakenDuring,
         trinketState,
         trinketCDSecondsLeft,
+        ...(trinketCDLeftIsUpperBound ? { trinketCDLeftIsUpperBound } : {}),
         ...(breakRacialName ? { breakRacialName } : {}),
         ...(breakRacialOnCd ? { breakRacialOnCd } : {}),
         distanceYards,
@@ -4881,6 +5255,8 @@ function analyzePlayerCCAndTrinketUncached(
     let maxKickRangeYd: number | null = null;
     let maxKickRangeSlackYd: number | null = null;
     let maxKickRangeLateYd: number | null = null;
+    let otherKickRangeFloor: number | null = null;
+    let countUnknown = false;
     let sourceDistYd: number | null = null;
     let sourceDistSampleGapS: number | null = null;
     let nearestKickerSampleGapS: number | null = null;
@@ -5053,6 +5429,7 @@ function analyzePlayerCCAndTrinketUncached(
           sourceUnit,
           kickCastSpellId(kickSpellId),
           castStartMs,
+          roundCombat,
         );
         // a modelled cooldown that ends after the kick landed contradicts
         // the kick itself: say nothing
@@ -5065,7 +5442,9 @@ function analyzePlayerCCAndTrinketUncached(
           sourceUnit,
           castStartMs,
           action.timestamp,
-          matchStartMs,
+          // the round itself in production (every caller hands the parsed
+          // combat); the shared cooldown model reads its start, end and units
+          combat as unknown as AtomicArenaCombat,
         );
       }
 
@@ -5087,6 +5466,11 @@ function analyzePlayerCCAndTrinketUncached(
         // every kicker the sweep counted, so the source-pet fallback below
         // does not count one twice
         const sweptKickerIds = new Set<string>();
+        // …and every pet whose kick the sweep judged on its owner's cooldown:
+        // the fallback must not re-ask the pet's own (shorter) history and
+        // count a kicker the owner's reading turned away (codex
+        // 85-tk-L10-T366-1b #2)
+        const ownerJudgedPetIds = new Set<string>();
         for (const enemy of enemies) {
           const kit = interruptForUnit(enemy);
           if (!kit) continue;
@@ -5112,10 +5496,12 @@ function analyzePlayerCCAndTrinketUncached(
             kicker = at.caster;
             kickerIsPet = true;
           }
+          if (kickerIsPet) ownerJudgedPetIds.add(kicker.id);
           const cdLeft = kickCdLeftAtCastStartMs(
             enemy,
             kit.spellId,
             castStartMs,
+            roundCombat,
           );
           // on CD at cast start and still on CD when this kick landed: not
           // a kicker of this cast. Back in between (`late`): not one of the
@@ -5160,6 +5546,13 @@ function analyzePlayerCCAndTrinketUncached(
           // kick is a 40 yd Spell Lock when the table has no row
           const range =
             spellRangeForCaster(kicker, kit.spellId) ?? (kickerIsPet ? 40 : 5);
+          const floor = spellRangeIsFloor(kicker, kit.spellId);
+          // another ready (or late) kicker whose range is only a floor: how
+          // far its kick reaches is unknown at any distance — inside the
+          // floor, the out-range verdict would still compare the spell with
+          // the floor (codex -1 #1) — so the verdict closes
+          if (kicker.id !== action.srcUnitId && floor)
+            otherKickRangeFloor = Math.max(otherKickRangeFloor ?? 0, range);
           if (late) {
             if (
               kicker.id !== action.srcUnitId &&
@@ -5183,7 +5576,7 @@ function analyzePlayerCCAndTrinketUncached(
           if (dist <= range) {
             countInRange++;
             maxKickRangeYd = Math.max(maxKickRangeYd ?? 0, range);
-          }
+          } else if (floor) countUnknown = true;
           if (dist <= range + RANGE_HITBOX_SLACK_YD)
             maxKickRangeSlackYd = Math.max(maxKickRangeSlackYd ?? 0, range);
         }
@@ -5192,7 +5585,10 @@ function analyzePlayerCCAndTrinketUncached(
         // the enemies, or the pet's kick is not its owner's kit. Its own
         // position at cast start is the measurement.
         const petKicker = enemyPets.find(
-          (p) => p.id === action.srcUnitId && !sweptKickerIds.has(p.id),
+          (p) =>
+            p.id === action.srcUnitId &&
+            !sweptKickerIds.has(p.id) &&
+            !ownerJudgedPetIds.has(p.id),
         );
         // same contract as the player kickers above: ready at cast start
         // (codex review of 8513a101)
@@ -5202,6 +5598,7 @@ function analyzePlayerCCAndTrinketUncached(
             petKicker,
             kickCastSpellId(kickSpellId),
             castStartMs,
+            roundCombat,
           ) <= 0 &&
           !castBlockingAuraAt(
             petKicker,
@@ -5244,7 +5641,11 @@ function analyzePlayerCCAndTrinketUncached(
         }
         if (minDist !== Infinity) {
           nearestKickerDistYd = Math.round(minDist * 10) / 10;
-          kickersInRange = countInRange;
+          // a ready kicker past a range that is only a floor may have been
+          // in range: the count is a lower bound, not printed (codex -1 #2,
+          // 6fe24f02 r4 1:39 — a Marksmanship Hunter 48.2 yd away landed
+          // Counter Shot from 48.1 and the line said kickersInRange=0)
+          kickersInRange = countUnknown ? null : countInRange;
         } else {
           nearestKickerName = null;
           nearestKickerSampleGapS = null;
@@ -5266,6 +5667,7 @@ function analyzePlayerCCAndTrinketUncached(
       maxKickRangeYd,
       maxKickRangeSlackYd,
       maxKickRangeLateYd,
+      otherKickRangeFloor,
       sourceDistYd,
       sourceDistSampleGapS,
       nearestKickerSampleGapS,
@@ -5447,6 +5849,10 @@ function analyzePlayerCCAndTrinketUncached(
         /* no aura/interrupt streams → unknown, field stays absent */
       }
       const lockedMask = spellSchoolMask(inst.interruptedSpellId);
+      const lockKick = {
+        atMs: Math.round(matchStartMs + inst.atSeconds * 1000),
+        interruptedSpellId: inst.interruptedSpellId,
+      };
       // agy 40-FT-94 #1: the lock-end and went-out readings do not depend on
       // the 5 s post-kick window — an idle window (no press in 5 s) of a
       // longer lock still reads a SUCCESS / cast bar past 5 s inside it
@@ -5472,6 +5878,9 @@ function analyzePlayerCCAndTrinketUncached(
                 schoolLockedBy(m, lockedMask) &&
                 isSchoolLockableCast(c.spellId) &&
                 !LOCK_IGNORING_CAST_IDS.has(c.spellId) &&
+                // a spell a buff put on the button after the kick was never
+                // under this lock (pipeline T322)
+                !isLockLateOverrideCast(player, c.spellId, c.ms, lockKick) &&
                 !isReplay(c)
               );
             });
@@ -5489,6 +5898,12 @@ function analyzePlayerCCAndTrinketUncached(
                 schoolLockedBy(m, lockedMask) &&
                 isSchoolLockableCast(st.spellId) &&
                 !LOCK_IGNORING_CAST_IDS.has(st.spellId) &&
+                !isLockLateOverrideCast(
+                  player,
+                  st.spellId,
+                  matchStartMs + st.t * 1000,
+                  lockKick,
+                ) &&
                 !replays.some(
                   (w) =>
                     matchStartMs + st.t * 1000 >= w.from &&
@@ -6135,21 +6550,34 @@ function analyzePlayerCCAndTrinketUncached(
    * the window closed (fact10 D10, 11890839 1:35: a Capacitor Totem killed
    * 1.644 s after its summon, past the 1.5 s opening and before its ~2 s
    * pulse, logged no row and was read as a control that did not land). */
-  const summonKilledBeforeLanding = (
+  /** When a delayed control (`AOE_CC_LANDING_WINDOW_S`, `fromS` > 0) goes
+   * off: the pulse `pulseAssignment` gives the cast, never before its landing
+   * window opens — with none, the window's close. Undefined for a control
+   * that lands at its cast. */
+  const delayedControlGoesOffMs = (
     enemy: ICombatUnit,
     cast: ICombatUnit["spellCastEvents"][number],
-  ): boolean => {
+  ): number | undefined => {
     const landing = cast.spellId
       ? AOE_CC_LANDING_WINDOW_S[cast.spellId]
       : undefined;
-    if (!landing || landing.fromS <= 0) return false;
+    if (!landing || landing.fromS <= 0) return undefined;
     const castMs = cast.logLine.timestamp;
     const opensMs = castMs + landing.fromS * 1000;
-    const goesOffMs = Math.max(
+    return Math.max(
       opensMs,
       pulseAssignment(enemy, cast).get(castMs)?.ms ??
         castMs + landing.toS * 1000,
     );
+  };
+
+  const summonKilledBeforeLanding = (
+    enemy: ICombatUnit,
+    cast: ICombatUnit["spellCastEvents"][number],
+  ): boolean => {
+    const goesOffMs = delayedControlGoesOffMs(enemy, cast);
+    if (goesOffMs === undefined) return false;
+    const castMs = cast.logLine.timestamp;
     return enemyPets.some((u) => {
       if (u.ownerId !== enemy.id) return false;
       const at = summonedAtMs(u);
@@ -6363,6 +6791,25 @@ function analyzePlayerCCAndTrinketUncached(
           // avoided (0deb726b 0:12: the Capacitor Totem died 1.1 s after its
           // summon, and the paladin's Divine Steed was credited)
           if (!missRow && summonKilledBeforeLanding(enemy, cast)) continue;
+          // …nor did one that would go off only after the round ended
+          // (`roundEndMs`): the round's end censored it, and nothing was
+          // avoided (GH #225 B5, pipeline T375 — 3c8cd2a3 r0: a Capacitor
+          // Totem summoned at 2:57.627, the round over at 2:58.663, its
+          // landing window opening 2:59.13, read `did not land; Angel's
+          // Feather (own) active`)
+          // The instant read is the one the control would have hit at: its
+          // miss row, else a delayed control's go-off, else its cast — so a
+          // miss logged after the round's end, or a summon's own pulse cast
+          // there, is no avoidance either (codex 85-tk-L7-T375-1 #5: a
+          // Capacitor Totem's pulse missed at 62.008 s under Bladestorm, the
+          // round over at 61.000 s)
+          {
+            const wouldHitMs =
+              missRow?.timestamp ??
+              delayedControlGoesOffMs(enemy, cast) ??
+              cast.logLine.timestamp;
+            if (wouldHitMs > roundEnd) continue;
+          }
           // fact2 (2026-10-20): an untargeted / ground control that went
           // off on ANOTHER unit and logged no miss on this player caught
           // someone else. A player in it under an immunity logs the miss
@@ -6767,6 +7214,7 @@ function analyzePlayerCCAndTrinketUncached(
     trinketUseTimes: trinketUseTimesS,
     trinketReadyAt: trinketReadyAtS,
     racialTrinketLocks: racialTrinketLocksS,
+    trinketHiddenPressTimes: trinketHiddenPressTimesS,
     breakAbilityUses: breakPresses.map((press, k): IBreakAbilityUse => {
       const idx = breakUseWindowIdx.get(k);
       const w = idx === undefined ? undefined : filteredCCWindows[idx];

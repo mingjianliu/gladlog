@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { expectFactPartsRenderFacts } from "../../../test/support/factParts";
 import { buildFindingsPrompt } from "../buildFindingsPrompt";
 import {
   healCastsPaired,
@@ -273,5 +274,51 @@ describe("healCasts: a healK that sums several casts says so (triage kick-priori
       "when facts.healCasts is present, that many casts of facts.heal finished together",
     );
     expect(legend(team, "kick-priority-team")).not.toContain("kick-priority-missed");
+  });
+});
+
+describe("kick-priority factParts render to the facts (GH #229, T383)", () => {
+  it("ownerWhy and teammates of the team form, othersFeasible of the owner form", () => {
+    const mate = friend({ id: "P2", name: "Mage2", kickSpellName: "Counterspell", distanceYd: 12 });
+    const petMate = friend({ id: "P3", name: "Lock3", kickSpellName: "Spell Lock", kickerPet: "Felhunter", distanceYd: 19 });
+    const team = [
+      friend({ cdRemainingS: 6, feasible: false }),
+      friend({ locked: true, feasible: false, kickerPet: "Felhunter" }),
+      friend({ inRange: false, feasible: false, distanceYd: 31 }),
+      friend({ inRange: false, feasible: false, rootedThroughCast: true, distanceYd: 8 }),
+    ].flatMap((me, i) =>
+      kickPriorityTeamEvents([point({ castStartS: 100 + i * 20, friends: [me, mate, petMate] })], owner, probes),
+    );
+    expect(team.map((e) => e.facts.ownerWhy)).toEqual([
+      "on cooldown (6s)",
+      "locked (Rogue's Felhunter)",
+      "out of range (31 yd)",
+      "rooted through the cast (8 yd)",
+    ]);
+    expect(team[0]!.facts.teammates).toBe("Mage2 12 yd; Lock3's Felhunter 19 yd");
+    const missed = kickPriorityMissedEvents([point({ friends: [friend(), mate, petMate] })], owner, probes);
+    expect(missed[0]!.facts.othersFeasible).toBe("Mage2; Lock3");
+    expect(expectFactPartsRenderFacts([...team, ...missed])).toEqual([
+      "kick-priority-missed.othersFeasible",
+      "kick-priority-team.ownerWhy",
+      "kick-priority-team.teammates",
+    ]);
+    // "none" is no phrase: no part
+    const alone = kickPriorityMissedEvents([point()], owner, probes);
+    expect(alone[0]!.facts.othersFeasible).toBe("none");
+    expect(alone[0]!.factParts).toBeUndefined();
+  });
+
+  it("a pet's missed kick names its kicker through a part, alone or with others (codex T383-1 #1)", () => {
+    const pet = friend({ kickSpellId: "19647", kickSpellName: "Spell Lock", kickerPet: "Felhunter", distanceYd: 19 });
+    const mate = friend({ id: "P2", name: "Mage2", kickSpellName: "Counterspell", distanceYd: 12 });
+    const alone = kickPriorityMissedEvents([point({ friends: [pet] })], owner, probes);
+    const withMate = kickPriorityMissedEvents([point({ friends: [pet, mate] })], owner, probes);
+    expect(alone[0]!.facts.kicker).toBe("Rogue's Felhunter");
+    expect(alone[0]!.factParts).toEqual({ kicker: { kind: "pet", params: { owner: "Rogue", pet: "Felhunter" } } });
+    expect(expectFactPartsRenderFacts([...alone, ...withMate])).toEqual([
+      "kick-priority-missed.kicker",
+      "kick-priority-missed.othersFeasible",
+    ]);
   });
 });

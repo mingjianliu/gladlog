@@ -32,13 +32,16 @@
  *  printed second 1:35 — the scan's own whole-second rule read it gone and
  *  filed the tag as Archangel's, 44333434 r1).
  */
+import { castsOfTalentEffectAura } from "@gladlog/analysis/src/data/castEffectAuras";
 import { isHealerHeldOffensive } from "@gladlog/analysis/src/data/healerHeldOffensive";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   hasOffensiveSpellActive,
   isEnemyCdWindowSpell,
   offensiveCdOfAura,
   offensiveSummonActiveAt,
+  TAG_OFFENSIVE_READING,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   ENEMY_DEF_NO_AURA_LOGGED,
@@ -92,6 +95,28 @@ function offensiveAurasUp(
     // evidence aura's, or `offensiveCdOfAura`'s with the caster's spec:
     // 383410's generic occurrence is 194223's, codex 85-tk-D-T30-1c)
     const spec = src === unit.id ? unit.spec : undefined;
+    // a talent aura a press's effect runs on (Divine Resonance) is that
+    // press's span in the product (`talentEffectAuraAtPress` → the cast's
+    // occurrence), never an aura occurrence of its own: up while the
+    // product reads its cast's cooldown running on the unit (T243, 605
+    // s0/92-5 3:00: a tag the scan filed as Ignite's under a Divine Toll)
+    const talentCasts = castsOfTalentEffectAura(id);
+    if (talentCasts.length > 0) {
+      if (
+        src !== unit.id ||
+        !hasOffensiveSpellActive(
+          unit,
+          ms,
+          new Set([src]),
+          (s: string) =>
+            talentCasts.includes(s) && isEnemyCdWindowSpell(s, unit.spec),
+          round,
+          TAG_OFFENSIVE_READING,
+        )
+      )
+        up.delete(key);
+      continue;
+    }
     // an aura neither the product nor the mapping below files under an
     // offensive cooldown is never one (and asking costs a pass over the
     // unit's rows: 605 files 210 s → 3597 s of module time without this)
@@ -120,7 +145,16 @@ function offensiveAurasUp(
       ? (s: string, sSpec?: unknown) =>
           ids.has(s) && isEnemyCdWindowSpell(s, sSpec)
       : (s: string) => ids.has(s);
-    if (!hasOffensiveSpellActive(unit, ms, new Set([src]), asked, round))
+    if (
+      !hasOffensiveSpellActive(
+        unit,
+        ms,
+        new Set([src]),
+        asked,
+        round,
+        TAG_OFFENSIVE_READING,
+      )
+    )
       up.delete(key);
   }
   // an aura whose cast is logged apart (Arcane Surge 365362, Ascendance
@@ -128,10 +162,16 @@ function offensiveAurasUp(
   // effect: `offensiveCdOfAura` leaves those to their own table
   return (
     [...up]
-      .map((k) => k.split("|")[0]!)
+      .map((k) => k.split("|") as [string, string])
+      // with the caster's spec, as the reading above asked it: a cooldown
+      // only one spec's aura files under (Convoke the Spirits) is that
+      // spec's (codex 85-tk-L5-T243-1 #5)
       .map(
-        (id) =>
-          OFFENSIVE_AURA_EVIDENCE.get(id)?.cooldownId ?? offensiveCdOfAura(id),
+        ([id, src]) =>
+          castsOfTalentEffectAura(id)[0] ??
+          OFFENSIVE_AURA_EVIDENCE.get(id)?.cooldownId ??
+          offensiveCdOfAura(id, src === unit.id ? unit.spec : undefined) ??
+          offensiveCdOfAura(id),
       )
       .filter((id): id is string => id !== undefined)
       // a healer's own healing wings or racial is no offensive cooldown for
@@ -147,8 +187,15 @@ export function run(ctx: IRoundCtx): void {
   );
   const enemies = ctx.players.filter((u: any) => !friends.includes(u));
   const side = new Set<string>(friends.map((u: any) => u.id));
-  // the bounds the product's tag reads (setup.ts `roundBounds`)
-  const round = { startTime: ctx.start, endTime: ctx.end };
+  // the bounds the product's tag reads (`offensiveReadBounds`, setup.ts
+  // `roundBounds`; codex 85-tk-L5-T308-1g #3: 90c01e7f r6's Doom Winds is
+  // up at 30 s only on bounds that carry the round's players)
+  const round = offensiveReadBounds(
+    ctx.start,
+    ctx.end,
+    [...friends, ...enemies],
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   // one answer per unit and instant in this context (a second's two ends are
   // asked for the untagged and the tagged reading alike)
   const memo = new Map<string, string[]>();

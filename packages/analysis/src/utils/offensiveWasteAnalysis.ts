@@ -4,6 +4,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { damageImmuneControlUpAt } from "../analysis/candidates/massDispel";
 import { castAndEffectIds, castKeyOfAura } from "../data/castEffectAuras";
 import {
   KILL_LIVE_HP_PCT,
@@ -11,19 +12,32 @@ import {
   mitigationVerdictOf,
   nonMeleeMitigationVerdictOf,
 } from "../data/mitigationVerdicts";
+import { SPELL_CATEGORIES } from "../data/spellCategories";
 import { getEnglishSpellName } from "../data/spellEffectData";
+import { ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS } from "../data/spellIdLists";
 import { parryStopsAttack } from "../data/spellParry";
+import { immunityCoversSpell, immunityMechanics } from "../data/spellSchools";
 import { isAllyCopyWallId } from "./allyCopyWall";
 import { buildAuraIntervals } from "./auraIntervals";
+import { isHardCcAura } from "./cannotCastIntervals";
 import { empowerSpans, type EmpowerSpanUnit } from "./castCommitSpans";
 import { isControlCast } from "./castMissRows";
 import {
   COMPANION_CAST_ROW_MS,
+  companionRowOf,
   isNoPressRow,
   isPressImpactRow,
   pressImpactRow,
 } from "./castPress";
-import { applicableCCAvoidanceIds } from "./ccTrinketAnalysis";
+import { ccFullDurationForCaster } from "./ccDuration";
+import {
+  applicableCCAvoidanceIds,
+  avoidanceBuffCoversCc,
+  avoidanceExplainsMissType,
+  CC_AVOIDANCE_BUFF_SPELLS,
+  ccAvoidanceBuffsUpAt,
+} from "./ccTrinketAnalysis";
+import { auraBlocksInterrupt } from "./combatStates";
 import {
   hpTroughInEventSpan,
   PRESS_EFFECT_LEAD_MS,
@@ -32,13 +46,17 @@ import {
 import { spellNameKey } from "./damagePress";
 import {
   drWallMissesSpellSchool,
+  immunityLastsItsAura,
+  immunityStopsDamageSpell,
   immunityStopsSpellSchool,
   wallStopsEveryHit,
 } from "./enemyDefensives";
-import { isDamageSentRow, isDeferralAbsorb } from "./incomingPressure";
+import { isDeferralDamageRow, isDeferralWall } from "./incomingPressure";
 import { isAutomaticCastRow } from "./pressRow";
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
+import { ccMechanicOf } from "./spellMechanics";
+import { unitAuraBlocksInterrupt } from "./talentBehaviors";
 
 /**
  * 2026-08-17:两张手打名单(IMMUNITY_AURAS 4 条 / MAJOR_DR_AURAS 5 条)已删除,
@@ -87,7 +105,7 @@ interface IOffensiveWasteEvent {
   /** 该减伤在裁定册里的类别 —— 决定这条是不是无条件出面。 */
   verdict: Extract<MitigationVerdict, "unconditional" | "kill-live-gated">;
   defenseName: string;
-  /** a deferral shield (`isDeferralAbsorb`): no reduction */
+  /** a deferral shield (`isDeferralWall`): no reduction */
   deferral?: true;
   defenseWindowSeconds: [number, number];
   wasteCasts: IOffensiveWasteCast[];
@@ -106,6 +124,13 @@ interface IDefenseWindow {
   nonMeleeVerdict: MitigationVerdict;
   fromSeconds: number;
   toSeconds: number;
+  /** the log line of the APPLIED row that opened it, when one did: a row of
+   * that millisecond logged before it landed before the wall was up
+   * (`landedBeforeWallRow`) */
+  fromLine?: number;
+  /** the row that closed it (`IAuraInterval.toRow`): a landing logged below
+   * it in its millisecond came after the wall (`landedAfterWallRow`) */
+  toRow?: { ms: number; lineIndex: number };
   unitId: string;
   unitName: string;
   unitSpec: string;
@@ -186,6 +211,22 @@ function buildDefenseWindows(
         nonMeleeVerdict: nonMeleeMitigationVerdictOf(verdictKey) ?? verdict,
         fromSeconds: iv.fromS,
         toSeconds: iv.toS,
+        ...(() => {
+          const openMs = Math.round(combat.startTime + iv.fromS * 1000);
+          const row = (enemy.auraEvents ?? []).find(
+            (a) =>
+              a.spellId === iv.spellId &&
+              a.destUnitId === enemy.id &&
+              // the interval's own source: two units can put the same wall
+              // on one target in one millisecond
+              (iv.srcUnitId === undefined || a.srcUnitId === iv.srcUnitId) &&
+              a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+              a.logLine.timestamp === openMs,
+          );
+          const line = row?.logLine.lineIndex;
+          return line === undefined ? {} : { fromLine: line };
+        })(),
+        ...(iv.toRow ? { toRow: iv.toRow } : {}),
         unitId: enemy.id,
         unitName: enemy.name,
         unitSpec: specToString(enemy.spec),
@@ -236,7 +277,10 @@ export function getHighValueSpellIds(
   );
 
   for (const dmg of unit.damageOut) {
-    if (ownTeamIds.has(dmg.destUnitId) || !isDamageSentRow(dmg)) continue;
+    // a deferral shield's row stays out of the 5 % share (fact7 D53): the
+    // 2026-11-26 ruling (T283, `damageSentAmount`) moved the focus readers,
+    // not this one
+    if (ownTeamIds.has(dmg.destUnitId) || isDeferralDamageRow(dmg)) continue;
     // An absorbed hit is a row of its own in damageOut, keyed by the SHIELD's
     // spell id (convert.ts) — not a spell of this unit.
     const absorbed = (dmg.logLine?.event as string) === LogEvent.SPELL_ABSORBED;
@@ -314,6 +358,8 @@ export function buildOffensiveWasteSummary(
     ...combat,
     units: combat.units ?? {},
   } as never);
+
+  const allUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
 
   for (const friend of friends) {
     const highValueIds = getHighValueSpellIds(friend, ownTeamIds);
@@ -441,15 +487,61 @@ export function buildOffensiveWasteSummary(
             // Sword, signed unconditional — ruling C3) keeps its verdict.
             // fact11 D20: a school-limited immunity with no DB2 mask (Cloak
             // of Shadows) reads its hand mask (`immunityStopsSpellSchool`)
-            const covers = immunityStopsSpellSchool(window.spellId, e.spellId);
+            // T288 (codex #2): a press whose effect logs its own row under
+            // another id is judged by that row's school — Felblade's hit
+            // 213243 is Fire, its button 232893 Physical
+            const schoolId =
+              companionRowOf(e, successRows)?.spellId ?? e.spellId;
+            const covers = immunityStopsSpellSchool(window.spellId, schoolId);
             if (covers === false) return false;
             // pipeline T124: a school-limited damage-reduction wall reduces
             // only its schools — a Mortal Strike into Anti-Magic Zone
             // (magic only) landed at full value
-            if (drWallMissesSpellSchool(window.spellId, e.spellId))
-              return false;
+            if (drWallMissesSpellSchool(window.spellId, schoolId)) return false;
             if (landedThroughWall(window.spellId, landings.get(e)!))
               return false;
+            // pipeline T281: a row logged before the wall's own APPLIED row
+            // in one millisecond landed on an unwalled target; an IMMUNE
+            // under a damage-reduction wall is another aura's refusal
+            if (
+              landedBeforeWallRow(
+                landings.get(e)!,
+                Math.round(matchStartMs + window.fromSeconds * 1000),
+                window.fromLine,
+              ) ||
+              landedAfterWallRow(landings.get(e)!, window.toRow)
+            )
+              return false;
+            {
+              const landing = landings.get(e)!;
+              if (
+                landing.immune &&
+                refusedByAnotherAura(
+                  window.spellId,
+                  landing.spellId ?? e.spellId,
+                  landing,
+                  aurasRefusingSpellAt(
+                    window.unit,
+                    allUnits,
+                    landing.spellId ?? e.spellId,
+                    landing.atMs,
+                    landing.lineIndex,
+                  ),
+                  damageImmuneControlUpAt(
+                    window.unit,
+                    landing.atMs,
+                    (id, src) =>
+                      ccFullDurationForCaster(
+                        id,
+                        friends.find((f) => f.id === src),
+                      ),
+                    landing.lineIndex,
+                  ) !== undefined,
+                  window.unit,
+                )
+              )
+                return false;
+            }
             // B28: for immunity windows, also count high-value CC/utility spells that do no damage
             // (e.g. Mindgames, HoJ, Silence) which would otherwise be filtered by the damage threshold.
             // Round-1 retest idx 44: only into an immunity that covers it — a
@@ -513,7 +605,7 @@ export function buildOffensiveWasteSummary(
             targetSpec: window.unitSpec,
             verdict: window.verdict,
             defenseName: window.defenseName,
-            ...(isDeferralAbsorb({ spellId: window.spellId })
+            ...(isDeferralWall(window.spellId)
               ? { deferral: true as const }
               : {}),
             defenseWindowSeconds: [window.fromSeconds, window.toSeconds],
@@ -540,6 +632,9 @@ type LandingPress = {
   spellId: string | null;
   spellName: string | null;
   destUnitId: string;
+  /** the press's own row: a press with no row of its own on the target
+   * lands at it, in log order (`landedAfterWallRow`) */
+  logLine?: { lineIndex?: number; timestamp?: number };
 };
 
 /**
@@ -568,6 +663,20 @@ export function pressLandingsMs<T extends LandingPress>(
   for (const [press, row] of pressLandingRows(presses, atMsOf, caster, targets))
     landed.set(press, row.atMs);
   return landed;
+}
+
+/** A row the owner's `damageOut` carries from a guardian (a Dryad, a
+ * Treant): its source is a creature, not the caster nor a pet ("Pet-"). Its same-named spell
+ * is no landing of the press — a Dryad's Starsurge hit 3 rows before the
+ * Ironbark the druid's own Starsurge landed in (2c8867a8 r2, codex
+ * 85-tk-L6-T281-12 #2). A pet's hit (Kill Command 83381) stays. */
+export function isGuardianRowOf(
+  casterId: string,
+  srcUnitId: string | undefined,
+): boolean {
+  return (
+    !!srcUnitId && srcUnitId !== casterId && srcUnitId.startsWith("Creature-")
+  );
 }
 
 /** The caster as `pressLandingRows` reads it, with its pets' misses: a pet's
@@ -600,6 +709,244 @@ export interface IPressLanding {
   atMs: number;
   spellId: string | null;
   hit: boolean;
+  /** the landing row's line in the log, when the row carries one */
+  lineIndex?: number;
+  /** the press was refused outright: its landing row is an IMMUNE and no
+   * hit of the spell is logged on that unit until its next press
+   * (`claimLandingRow`) */
+  immune?: true;
+  /** no row of the press was found: it is read at its press, its line the
+   * press's own (`pressLandingRows`'s fallback) */
+  atPress?: true;
+}
+
+/**
+ * Pipeline T281 (audit-1215 10 D1, 50b433c2 r5 2:31): did this press land
+ * BEFORE the wall went up — its landing row in the wall's opening
+ * millisecond, logged before the wall's APPLIED row? A Wrath's damage row and
+ * Ironbark's APPLIED shared 20:10:57.795 with the Wrath first: it hit an
+ * unwalled target and read `Wrath + Starsurge into Ironbark`. The log's own
+ * order decides inside one millisecond; a row or a wall with no line number
+ * keeps the instant's reading. A press read at its press (no row of its own)
+ * does not: a cast logged before the wall can still be in flight — Soul Fire
+ * cast on the row above Barkskin's APPLIED, its absorbed hit 1.7 s later
+ * inside it (6b7fb420 r0, codex 85-tk-L6-T281-13 #2). Its line still decides
+ * the other end (`landedAfterWallRow`): a cast logged after the wall went
+ * down lands after it.
+ */
+export function landedBeforeWallRow(
+  landing: Pick<IPressLanding, "atMs" | "lineIndex" | "atPress">,
+  wallOpenMs: number,
+  wallOpenLine: number | undefined,
+): boolean {
+  return (
+    landing.atPress !== true &&
+    wallOpenLine !== undefined &&
+    landing.lineIndex !== undefined &&
+    landing.atMs === wallOpenMs &&
+    landing.lineIndex < wallOpenLine
+  );
+}
+
+/** The DB2 mechanics that take control of a unit (charm, disorient, fear,
+ * sleep, stun, freeze, knockout, polymorph, banish, horror, sap) — as
+ * opposed to a root, a snare, a silence or an interrupt. */
+const LOSS_OF_CONTROL_MECHANICS: ReadonlySet<number> = new Set([
+  1, 2, 5, 10, 12, 13, 14, 17, 18, 24, 30,
+]);
+
+/** The other end (codex 85-tk-L6-T281-9 #2, 5305d5fa r0: Barkskin's REMOVED
+ * on row 1890, a Lightning Bolt's damage on row 1891 of the same
+ * millisecond, counted into the Barkskin): a landing logged below the row
+ * that closed the wall, in that row's millisecond, came after it. */
+export function landedAfterWallRow(
+  landing: Pick<IPressLanding, "atMs" | "lineIndex" | "atPress">,
+  wallCloseRow: { ms: number; lineIndex: number } | undefined,
+): boolean {
+  return (
+    wallCloseRow !== undefined &&
+    landing.lineIndex !== undefined &&
+    landing.atMs === wallCloseRow.ms &&
+    landing.lineIndex > wallCloseRow.lineIndex
+  );
+}
+
+/**
+ * Pipeline T281: does the data say aura `auraId` stops spell `spellId` —
+ * positive evidence only, readings of the aura itself:
+ *  - a wall the signed table gives every hit of the spell's school to
+ *    (`immunityStopsDamageSpell`: Ice Block, Blessing of Protection against
+ *    a physical attack);
+ *  - DB2's SCHOOL_IMMUNITY on the aura covering the spell's schools
+ *    (`immunityCoversSpell`: Time Stop, Imprison 221527, Freezing Trap
+ *    203337 — no table row);
+ *  - an immunity that lasts its aura (`immunityLastsItsAura`: the pressed
+ *    Spirit of Redemption form 215769) unless its school mask rules the
+ *    spell out — not the stealth-kind ones (Vanish, Burrow, Mass
+ *    Invisibility: area damage lands through them, rulings U-KA3 / U-KA3b);
+ *  - DB2's mechanic immunity on the aura listing the spell's mechanic
+ *    (`immunityMechanics`: Dispersion against a root, Icebound Fortitude
+ *    against a stun, Precognition against an interrupt, Sanctified Ground
+ *    against a silence, Master's Call against a snare). The mechanic is a
+ *    label of the spell: a row no table calls a control (`SPELL_CATEGORIES`,
+ *    `isHardCcAura`) that carries a loss-of-control label is no control
+ *    (Snowdrift's pulse 390171, "stunned", applied under Precognition) and
+ *    is not matched; an interrupt or silence immunity a talent decides
+ *    answers by the holder's talent (`unitAuraBlocksInterrupt`: Obsidian
+ *    Scales). A snare label on a damage row is matched all the same
+ *    (Pistol Shot under Blessing of Freedom — recorded, not told apart from
+ *    Stormbind's refused snare);
+ *  - for a control or root aura whose mechanic DB2 knows (`SPELL_CATEGORIES`
+ *    cc / roots; Holy Word: Chastise's damage 88625 is typed cc, has none,
+ *    and landed under Deep Breath and Bladestorm), a listed control immunity
+ *    that covers it (`CC_AVOIDANCE_BUFF_SPELLS` with `avoidanceBuffCoversCc`:
+ *    Deep Breath's flight, Ultimate Penitence — "can explain this IMMUNE
+ *    row", not "always refuses": 64 % of controls into Ultimate Penitence
+ *    logged IMMUNE) — unless the aura's own DB2
+ *    list names loss-of-control mechanics, which then is the whole answer
+ *    (Precognition). Movement out of a ground effect (Hover, Blessing of
+ *    Freedom — `applicableCCAvoidanceIds`' other half) refuses nothing on
+ *    the target and is not asked.
+ * Codex 85-tk-L6-T281-3 #4 #5, -4 #2 #3, -5 #2 #3, -6 #1–#3.
+ */
+export function auraStopsSpell(
+  auraId: string,
+  spellId: string,
+  /** the aura's holder, when known: a talent decides some interrupt
+   * immunities (`unitAuraBlocksInterrupt`) */
+  holder?: { info?: { pvpTalents?: string[] } | null },
+): boolean {
+  const mech = ccMechanicOf(spellId);
+  const kind = SPELL_CATEGORIES[spellId]?.type;
+  const auraMechs = immunityMechanics(auraId);
+  return (
+    immunityStopsDamageSpell(auraId, spellId) ||
+    immunityCoversSpell(auraId, spellId) === true ||
+    (immunityLastsItsAura(auraId) &&
+      !ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(auraId) &&
+      immunityStopsSpellSchool(auraId, spellId) !== false) ||
+    (mech !== undefined &&
+      !!auraMechs?.includes(mech) &&
+      !(
+        kind === undefined &&
+        LOSS_OF_CONTROL_MECHANICS.has(mech) &&
+        !isHardCcAura(spellId)
+      ) &&
+      // an interrupt / silence immunity a talent decides (Obsidian Scales
+      // without Obsidian Mettle: DB2 carries the row in every state)
+      !(
+        holder !== undefined &&
+        (mech === 9 || mech === 26) &&
+        auraBlocksInterrupt(auraId) &&
+        !unitAuraBlocksInterrupt(holder, auraId)
+      )) ||
+    ((kind === "cc" || kind === "roots") &&
+      mech !== undefined &&
+      CC_AVOIDANCE_BUFF_SPELLS.has(auraId) &&
+      !auraMechs?.some((m) => LOSS_OF_CONTROL_MECHANICS.has(m)) &&
+      avoidanceBuffCoversCc(auraId, spellId))
+  );
+}
+
+/**
+ * Pipeline T281: the auras up on `target` at a refusal row that stop THIS
+ * spell (`auraStopsSpell`) and can write an IMMUNE at all
+ * (`avoidanceExplainsMissType`). The auras up are `ccAvoidanceBuffsUpAt`'s,
+ * in log order up to the row. It is not the cast tag's cause reading
+ * (`setup.ts` `ccImmuneCauseOf`), which is its own and differs both ways.
+ * One reader for the section and its gate (scan5 `singles14b`): the aura
+ * state is the same on both sides.
+ */
+export function aurasRefusingSpellAt(
+  target: Pick<ICombatUnit, "auraEvents"> &
+    Partial<Pick<ICombatUnit, "info" | "spellCastEvents">>,
+  units: readonly ICombatUnit[],
+  spellId: string,
+  atMs: number,
+  atLine: number | undefined,
+): string[] {
+  const stops = (auraId: string): boolean =>
+    auraStopsSpell(auraId, spellId, target);
+  return ccAvoidanceBuffsUpAt(target, atMs, {
+    ...(atLine === undefined ? {} : { atLine }),
+    judgedIsMiss: true,
+    casterOf: (id) => units.find((u) => u.id === id),
+    also: stops,
+    units,
+  })
+    .filter(
+      (b) => stops(b.spellId) && avoidanceExplainsMissType(b.spellId, "IMMUNE"),
+    )
+    .map((b) => b.spellId);
+}
+
+/**
+ * Pipeline T281 (same round: a Starsurge logged IMMUNE 0.26 s after Ice
+ * Block went up, counted into the Ironbark under it): was this press refused
+ * outright by ANOTHER aura than the wall — its landing an IMMUNE with no hit
+ * of the press beside it (`IPressLanding.immune`), the wall itself not
+ * stopping the spell (`auraStopsSpell` — asked of the wall directly, its
+ * window being open: a rebroadcast can show it down between two rows of one
+ * millisecond), while another aura that stops it was up on the target
+ * (`refusingAurasUp`, `aurasRefusingSpellAt`) or a damage-immune control was
+ * (`immuneControlUp`: Cyclone)? Then the cast went into that, not into the
+ * wall. A wall that stops the spell keeps the cast whatever else is up (an
+ * immunity; Dispersion against a root), a wall that does not gives it up
+ * even when it is an immunity of other schools (Blessing of Spellwarding and
+ * a physical stun Icebound Fortitude refused), and a refusal the log shows
+ * no cause for stays (codex 85-tk-L6-T281-1 #4, -2 #4, -3 #2, -4 #4).
+ */
+export function refusedByAnotherAura(
+  wallAuraId: string,
+  spellId: string,
+  landing: Pick<IPressLanding, "immune">,
+  refusingAurasUp: readonly string[],
+  immuneControlUp: boolean,
+  /** the wall's holder (`auraStopsSpell`) */
+  holder?: { info?: { pvpTalents?: string[] } | null },
+): boolean {
+  return (
+    landing.immune === true &&
+    !auraStopsSpell(wallAuraId, spellId, holder) &&
+    (immuneControlUp || refusingAurasUp.some((id) => id !== wallAuraId))
+  );
+}
+
+/**
+ * Pipeline T281: a press's landing and where the next press of the spell
+ * starts reading — one row per press, in order, as before the ticket — and
+ * whether the press was refused outright: its landing row an IMMUNE and no
+ * hit of the spell on that target from the press until the next press of
+ * the spell, or `REFLECT_ROW_LAG_MS` after it. A press with a hit in that
+ * span landed, at least in part (Rake's stun 163505 IMMUNE and its damage
+ * 16 ms later; Takedown's Nature component refused under Spellwarding and
+ * its physical hit 520 ms later — 966e13d9 r1, codex 85-tk-L6-T281-12 #1),
+ * and stays the wall's. The cursor itself is the base's: twelve rounds of
+ * review found that moving the landing to a hit beside it gave one row to
+ * two presses or a press another's projectile (codex -3 #1, -4 #1 #5, -11
+ * #1, -12 #3 #4). One function for the section (`pressLandingRows`) and its
+ * gate (scan5 `singles14b`).
+ */
+export function claimLandingRow<
+  R extends { hit: boolean; immune?: true | undefined },
+>(
+  rows: readonly R[],
+  next: number,
+  atOf: (row: R) => number,
+  /** this press, and every press of the spell on the target */
+  pressMs: number,
+  pressTimesMs: readonly number[],
+): { landing: number; cursor: number; refusedOutright: boolean } {
+  const row = rows[next]!;
+  const nextPress = pressTimesMs.find((p) => p > pressMs);
+  const until = Math.min(nextPress ?? Infinity, pressMs + REFLECT_ROW_LAG_MS);
+  const refusedOutright =
+    row.immune === true &&
+    !rows.some(
+      (o) =>
+        o.hit && atOf(o) >= pressMs - PRESS_EFFECT_LEAD_MS && atOf(o) <= until,
+    );
+  return { landing: next, cursor: next + 1, refusedOutright };
 }
 
 /** Did this landing go THROUGH the defensive `auraId` — a damage row of the
@@ -614,6 +961,37 @@ export function landedThroughWall(
   landing: Pick<IPressLanding, "hit">,
 ): boolean {
   return landing.hit && wallStopsEveryHit(auraId);
+}
+
+/** The aura rows a press lands as: its debuff applied, refreshed, or a
+ * stack added. Without the stack row a press that only added a stack had no
+ * landing of its own and an earlier press took the next refresh — Unstable
+ * Affliction's stack landed 1.07 s before Survival of the Fittest opened and
+ * the line counted three presses into it where two landed (872f275c r0;
+ * codex 85-tk-L6-T281-8). One test for the section and its gate. */
+export function isAuraLandingEvent(event: string | undefined): boolean {
+  return (
+    event === LogEvent.SPELL_AURA_APPLIED ||
+    event === LogEvent.SPELL_AURA_REFRESH ||
+    event === LogEvent.SPELL_AURA_APPLIED_DOSE
+  );
+}
+
+/** A stack its own periodic tick added is no press's landing: Agony stacks
+ * on each tick, and the stack row of a tick 1.28 s after a press was taken
+ * as that press's landing, past the Spirit Link Totem it was cast into
+ * (3bb93589 r3; codex 85-tk-L6-T281-9 #1). `tickMs` are the caster's
+ * periodic damage rows of the spell on that target. */
+export const TICK_STACK_ROW_MS = 20;
+export function isTickStackRow(
+  event: string | undefined,
+  atMs: number,
+  tickMs: readonly number[],
+): boolean {
+  return (
+    event === LogEvent.SPELL_AURA_APPLIED_DOSE &&
+    tickMs.some((t) => Math.abs(t - atMs) <= TICK_STACK_ROW_MS)
+  );
 }
 
 /** `pressLandingsMs` with the attack each press landed as (`IPressLanding`). */
@@ -631,9 +1009,17 @@ export function pressLandingRows<T extends LandingPress>(
     atMs: number,
     attack: boolean,
     hit: boolean,
+    lineIndex?: number,
+    immune?: boolean,
   ) => {
     const key = `${destUnitId}|${spellNameKey(spellId, spellName)}`;
-    const row = { atMs, spellId: attack ? (spellId ?? null) : null, hit };
+    const row: IPressLanding = {
+      atMs,
+      spellId: attack ? (spellId ?? null) : null,
+      hit,
+      ...(lineIndex === undefined ? {} : { lineIndex }),
+      ...(immune ? { immune: true as const } : {}),
+    };
     const rows = rowsByKey.get(key);
     if (rows) rows.push(row);
     else rowsByKey.set(key, [row]);
@@ -641,8 +1027,17 @@ export function pressLandingRows<T extends LandingPress>(
   for (const d of caster.damageOut) {
     const event = d.logLine?.event as string | undefined;
     if (event === LogEvent.SPELL_ABSORBED) continue;
+    if (isGuardianRowOf(caster.id, d.srcUnitId)) continue;
     if (event === LogEvent.SPELL_PERIODIC_DAMAGE) continue;
-    add(d.destUnitId, d.spellId, d.spellName, d.logLine.timestamp, true, true);
+    add(
+      d.destUnitId,
+      d.spellId,
+      d.spellName,
+      d.logLine.timestamp,
+      true,
+      true,
+      d.logLine.lineIndex,
+    );
   }
   for (const m of caster.missesOut ?? []) {
     if (m.logLine?.event === LogEvent.SPELL_PERIODIC_MISSED) continue;
@@ -656,23 +1051,54 @@ export function pressLandingRows<T extends LandingPress>(
       m.timestamp,
       true,
       m.missType === "ABSORB",
+      m.logLine?.lineIndex,
+      m.missType === "IMMUNE",
     );
+  }
+  // the caster's periodic ticks per target and spell (`isTickStackRow`)
+  const ticksByKey = new Map<string, number[]>();
+  for (const d of caster.damageOut ?? []) {
+    if (d.logLine?.event !== LogEvent.SPELL_PERIODIC_DAMAGE) continue;
+    const k = `${d.destUnitId}|${spellNameKey(d.spellId ?? "", d.spellName ?? "")}`;
+    const list = ticksByKey.get(k);
+    if (list) list.push(d.logLine.timestamp);
+    else ticksByKey.set(k, [d.logLine.timestamp]);
   }
   for (const unit of targets)
     for (const a of unit.auraEvents ?? []) {
       if (a.srcUnitId !== caster.id) continue;
-      const event = a.logLine?.event;
       if (
-        event === LogEvent.SPELL_AURA_APPLIED ||
-        event === LogEvent.SPELL_AURA_REFRESH
+        isAuraLandingEvent(a.logLine?.event) &&
+        !isTickStackRow(
+          a.logLine?.event,
+          a.logLine.timestamp,
+          ticksByKey.get(
+            `${unit.id}|${spellNameKey(a.spellId, a.spellName)}`,
+          ) ?? [],
+        )
       )
-        add(unit.id, a.spellId, a.spellName, a.logLine.timestamp, false, false);
+        add(
+          unit.id,
+          a.spellId,
+          a.spellName,
+          a.logLine.timestamp,
+          false,
+          false,
+          a.logLine.lineIndex,
+        );
     }
   for (const rows of rowsByKey.values()) rows.sort((a, b) => a.atMs - b.atMs);
 
   const taken = new Map<string, number>();
   const landed = new Map<T, IPressLanding>();
   const inOrder = [...presses].sort((a, b) => atMsOf(a) - atMsOf(b));
+  const pressTimesByKey = new Map<string, number[]>();
+  for (const o of inOrder) {
+    const k = `${o.destUnitId}|${spellNameKey(o.spellId, o.spellName)}`;
+    const list = pressTimesByKey.get(k);
+    if (list) list.push(atMsOf(o));
+    else pressTimesByKey.set(k, [atMsOf(o)]);
+  }
   for (const press of inOrder) {
     const atMs = atMsOf(press);
     const key = `${press.destUnitId}|${spellNameKey(press.spellId, press.spellName)}`;
@@ -682,9 +1108,35 @@ export function pressLandingRows<T extends LandingPress>(
       next++;
     const row = rows[next];
     if (row !== undefined && row.atMs <= atMs + REFLECT_ROW_LAG_MS) {
-      landed.set(press, row);
-      next++;
-    } else landed.set(press, { atMs, spellId: null, hit: false });
+      const claim = claimLandingRow(
+        rows,
+        next,
+        (r) => r.atMs,
+        atMs,
+        pressTimesByKey.get(key) ?? [],
+      );
+      const { immune: _immune, ...landing } = rows[claim.landing]!;
+      landed.set(
+        press,
+        claim.refusedOutright ? { ...landing, immune: true } : landing,
+      );
+      next = claim.cursor;
+    } else {
+      // no row of its own: it lands at its press, in the log's order (an
+      // Incinerate cast logged two rows below Divine Protection's REMOVED,
+      // its bolt 1.6 s later: 429a3735 r0, codex 85-tk-L6-T281-10 #2)
+      // …when the press is that row: an empowered spell goes off at its
+      // release, not at the hold's first row (codex 85-tk-L6-T281-11 #2)
+      const lineIndex =
+        press.logLine?.timestamp === atMs ? press.logLine.lineIndex : undefined;
+      landed.set(press, {
+        atMs,
+        spellId: null,
+        hit: false,
+        atPress: true,
+        ...(lineIndex === undefined ? {} : { lineIndex }),
+      });
+    }
     taken.set(key, next);
   }
   return landed;

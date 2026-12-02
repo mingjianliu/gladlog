@@ -32,9 +32,17 @@ import { isResRowLine } from "@gladlog/analysis/src/context/resRow";
 import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
 import { OFF_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
-import { RESTATED_END_TOLERANCE_MS } from "@gladlog/analysis/src/utils/auraIntervals";
+import {
+  buildAuraIntervals,
+  RESTATED_END_TOLERANCE_MS,
+} from "@gladlog/analysis/src/utils/auraIntervals";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
 import { lastPeriodicTriggerEndS } from "@gladlog/analysis/src/utils/enemyCDs";
+import {
+  RESYNC_BATCH_MIN_APPLIED,
+  RESYNC_BATCH_SPAN_MS,
+} from "@gladlog/analysis/src/utils/resyncBatch";
+import { untargetableEndS } from "@gladlog/analysis/src/utils/stealthActionEnd";
 
 import {
   APPLIED,
@@ -52,17 +60,18 @@ export const CHECKS = [
   "resWindowAfterChannel",
 ] as const;
 
-const RESYNC_MIN = 6;
-const RESYNC_SPAN_MS = 5;
 const lineOf = (e: any): number => e.logLine?.lineIndex ?? 0;
 
 const appliedOn = (u: any): any[] =>
   ((u.auraEvents ?? []) as any[]).filter(
     (a) => a.destUnitId === u.id && a.logLine?.event === APPLIED,
   );
+// the re-sync batch's size and span are the product's
+// (RESYNC_BATCH_MIN_APPLIED / RESYNC_BATCH_SPAN_MS); the count is read here,
+// off the rows, not through isResyncBatchAt (the reading the checks audit)
 const inBatch = (u: any, ms: number): boolean =>
-  appliedOn(u).filter((a) => Math.abs(tsOf(a) - ms) <= RESYNC_SPAN_MS).length >=
-  RESYNC_MIN;
+  appliedOn(u).filter((a) => Math.abs(tsOf(a) - ms) <= RESYNC_BATCH_SPAN_MS)
+    .length >= RESYNC_BATCH_MIN_APPLIED;
 
 /** another unit's SUCCESS of `name` on `holder`, the latest before `ms` */
 function pressOn(ctx: IRoundCtx, holder: any, name: string, ms: number) {
@@ -208,39 +217,26 @@ const UNSEEN_AURAS = new Set([
   "110960", // Greater Invisibility
 ]);
 
-/** [fromMs, toMs) the unit was out of sight: APPLIED to REMOVED, else to
- * its first own press after the APPLIED */
-function unseenSpans(u: any, endMs: number): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
-  const rows = ((u.auraEvents ?? []) as any[])
-    .filter((a) => UNSEEN_AURAS.has(a.spellId) && a.destUnitId === u.id)
-    .sort((a, b) => tsOf(a) - tsOf(b));
-  for (const a of rows) {
-    if (a.logLine?.event !== APPLIED) continue;
-    const rem = rows.find(
-      (r) =>
-        r.spellId === a.spellId &&
-        r.logLine?.event === REMOVED &&
-        tsOf(r) >= tsOf(a),
-    );
-    // its first own action: a press, a hit, or an aura it put on another
-    // unit (a Cheap Shot from stealth logs no SUCCESS, only its stun)
-    const act = [
-      ...successesOf(u),
-      ...((u.damageOut ?? []) as any[]),
-      ...((u.auraEvents ?? []) as any[]).filter(
-        (x) =>
-          x.srcUnitId === u.id &&
-          x.destUnitId !== u.id &&
-          x.logLine?.event === APPLIED,
-      ),
-    ]
-      .map(tsOf)
-      .filter((t) => t > tsOf(a) + 100)
-      .sort((x, y) => x - y)[0];
-    out.push([tsOf(a), rem ? tsOf(rem) : (act ?? endMs)]);
-  }
-  return out;
+/** [fromMs, toMs) the unit was out of sight: its unseen-aura intervals as
+ * the product builds them (`buildAuraIntervals`), each ended where the CC
+ * sampler ends it (`untargetableEndS`: the logged REMOVED, else the holder's
+ * first own action that stealth does not allow — a stealth opener's aura on
+ * another unit counts, Sap during Vanish does not). Pipeline T315 (B-report:
+ * de880322 r6, Garrote 0.26 s after Vanish), codex 85-claude-b-T315-1 #7 / #8
+ * (a hand-rolled end read Sap as the action and let an unclosed run outlive
+ * the next one). */
+function unseenSpans(
+  u: any,
+  combat: any,
+  units: readonly any[],
+): Array<[number, number]> {
+  const start = combat.startTime as number;
+  return buildAuraIntervals(u, combat)
+    .filter((iv) => UNSEEN_AURAS.has(iv.spellId))
+    .map((iv) => [
+      start + iv.fromS * 1000,
+      start + untargetableEndS(u, iv, start, units as never) * 1000,
+    ]);
 }
 
 const PEEL =
@@ -268,7 +264,7 @@ function peel(ctx: IRoundCtx): void {
       ),
       Infinity,
     );
-    const spans = unseenSpans(target, ctx.start + 1e9);
+    const spans = unseenSpans(target, ctx.legacy, ctx.units as any[]);
     const bad = counted.filter((s) => {
       const from = ctx.start + s * 1000;
       const to = from + 1000;
@@ -302,13 +298,13 @@ function resChannel(ctx: IRoundCtx): void {
     if (!isResRowLine(l) || s === undefined) continue;
     const f = / {2}enemy:(.*?)(?= {2}focus:| {2}cc:| \| Atonements|$)/.exec(l);
     if (!f) continue;
+    const usedInRow = new Set<string>();
     for (const e of f[1]!.split(/(?<=s left\)),/)) {
       const x = /^(.*)\/([^/(]+)\(≤?(\d+)s left\)$/.exec(e.trim());
       if (!x) continue;
       const rowMs = ctx.start + s * 1000;
-      for (const u of ctx.players) {
-        if (specToString(u.spec) !== x[2]) continue;
-        const press = successesOf(u)
+      const latestPressOf = (u: any) =>
+        successesOf(u)
           .filter(
             (c) =>
               CHANNELED_SPELL_IDS.has(c.spellId) &&
@@ -316,7 +312,27 @@ function resChannel(ctx: IRoundCtx): void {
               tsOf(c) <= rowMs + 999,
           )
           .sort((a, b) => tsOf(b) - tsOf(a))[0];
-        if (!press) continue;
+      // an `enemy:` entry is an enemy's (pipeline T315, B-report: f08c748e
+      // r1 0:23, a mirror Affliction Warlock on our side matched); of two
+      // enemies of the spec, the window is the latest press's (T315 1215
+      // residual 5a29248f r6: two Frost Mages, the 2:46 Ray of Frost the
+      // other's)
+      const candidates = ctx.players
+        .filter(
+          (u) =>
+            u.info?.teamId !== ctx.owner.info?.teamId &&
+            specToString(u.spec) === x[2],
+        )
+        .map((u) => ({ u, press: latestPressOf(u) }))
+        .filter((c) => c.press !== undefined);
+      // …and each entry of the row is its own enemy's: a second
+      // `Ray of Frost/Frost Mage` entry takes the next latest press (codex
+      // 85-claude-b-T315-1 #6: one mage's window read for both entries)
+      const pick = candidates
+        .filter((c) => !usedInRow.has(`${c.u.id}|${x[1]}`))
+        .sort((a, b) => tsOf(b.press) - tsOf(a.press))[0];
+      for (const { u, press } of pick ? [pick] : []) {
+        usedInRow.add(`${u.id}|${x[1]}`);
         const p = tsOf(press);
         // the window is this press's only when the press can reach the row
         // (a window an aura-only occurrence opened later is another's)

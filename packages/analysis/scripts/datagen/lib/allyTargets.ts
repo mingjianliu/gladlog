@@ -38,3 +38,19 @@ export const ALLY_IMPLICIT_TARGETS = new Set<string>([
   "57", // UNIT_TARGET_ALLY_PARTY — Blessing of Protection / Sacrifice / Spellwarding
   "62", // UNIT_CASTER_AREA_PARTY — Darkness
 ]);
+
+/**
+ * The subset of `ALLY_IMPLICIT_TARGETS` that names ONE friendly unit the
+ * press is put on — the selected ally — as opposed to an area / party around
+ * the caster or a point (pipeline T302). Decoded on the same evidence as the
+ * set above: 21 on Pain Suppression / Ironbark / Time Dilation, 57 on the
+ * Blessings. `genSpellTargeting` asserts it both ways (single-ally presses
+ * must read "unit", area presses "area") before it writes.
+ */
+export const ALLY_UNIT_IMPLICIT_TARGETS = new Set<string>([
+  "21", // UNIT_TARGET_ALLY
+  "57", // UNIT_TARGET_ALLY_PARTY
+]);
+for (const t of ALLY_UNIT_IMPLICIT_TARGETS)
+  if (!ALLY_IMPLICIT_TARGETS.has(t))
+    throw new Error(`ALLY_UNIT_IMPLICIT_TARGETS: ${t} is not an ally target`);

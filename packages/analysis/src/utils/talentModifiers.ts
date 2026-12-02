@@ -259,6 +259,17 @@ export const DATED_COOLDOWN_VALUES: Readonly<
   // Protection / Shield of Vengeance / Lay on Hands). Corpus, Retribution's
   // Divine Protection 403876: August before the hotfix floor 63.0 s (210),
   // October 72.0 (O0 28, O1 83, O2 122) — (90 × 0.8 = 72, × 0.7 = 63).
+  // FLAG, unexplained (pipeline T377, GH #158 residue): one EU Retribution
+  // unit (5c48e842, 08-18 18:50–19:05 UTC, after the US instant) still
+  // presses on the pre-hotfix values — Divine Protection after 63.2 / 67.6 /
+  // 69.1 s, Blessing of Sacrifice after 84.5 / 89.4 s (Sacrifice of the Just
+  // above) — 5 model-impossible presses on 605. The EU rollout trailing the
+  // US fits, but Blizzard's hotfix post (article 24296142, read in full
+  // 2026-11-29) gives no time of day and no region for its 08-18 section,
+  // nor a region date in any section — only "[With realm restarts]" tags —
+  // so there is no official EU instant to key on
+  // (global2 call A: an instant only from the post, never from these
+  // presses); the cutover stays the single US one.
   "114154": {
     effect: "reduce_cd_pct",
     bySpec: {

@@ -42,10 +42,11 @@ const unit = (spec: string, setId: string, pieces: number): any => ({
 
 describe("the thirteen 12.1 class sets", () => {
   it("every class set is five items, read off the gear", () => {
-    // + the three 12.0 sets a row still reads (T138)
+    // + the four 12.0 sets a row still reads (T138, T378)
     expect(Object.keys(CLASS_SET_ITEM_IDS).sort()).toEqual(
       [
         "1981",
+        "1984",
         "1987",
         "1990",
         ...Array.from({ length: 13 }, (_, i) => String(2055 + i)),
@@ -204,5 +205,43 @@ describe("Devastation 4pc: Causality gives back 0.05 s more per trigger", () => 
     expect(seconds(dev(4, CombatUnitSpec.Evoker_Preservation))).toEqual([
       0.5, 0.5,
     ]);
+  });
+});
+
+describe("Windwalker 12.0 4pc (T378): Strike of the Windlord and Whirling Dragon Punch −2.5 s", () => {
+  it("set 1984 is the Monk 12.0 set; the rows are 1264843's −5000 ms × 0.5", () => {
+    expect(CLASS_SET_ITEM_IDS["1984"]).toEqual([
+      "250018",
+      "250016",
+      "250015",
+      "250014",
+      "250013",
+    ]);
+    for (const id of ["392983", "152175"])
+      expect(SET_BONUS_COOLDOWN_ROWS[id]).toEqual([
+        expect.objectContaining({
+          bonusSpellId: "1264843",
+          itemSetId: "1984",
+          pieces: 4,
+          specs: ["269"],
+          reduceSeconds: 2.5,
+        }),
+      ]);
+  });
+
+  it("a Windwalker with 4 pieces reads 2.5 s less; 3 pieces, or a Mistweaver with 4, the same", () => {
+    const cd = (spec: string, pieces: number, id: string) =>
+      unitCooldownOf(unit(spec, "1984", pieces), id)?.cooldownSeconds;
+    for (const id of ["392983", "152175"]) {
+      const base = cd(CombatUnitSpec.Monk_Windwalker, 3, id)!;
+      expect(base).toBeGreaterThan(2.5);
+      expect(cd(CombatUnitSpec.Monk_Windwalker, 4, id)).toBeCloseTo(
+        base - 2.5,
+        6,
+      );
+      expect(cd(CombatUnitSpec.Monk_Mistweaver, 4, id) ?? base).toBe(
+        cd(CombatUnitSpec.Monk_Mistweaver, 3, id) ?? base,
+      );
+    }
   });
 });

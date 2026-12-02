@@ -610,7 +610,10 @@ describe("crisisDecisionPoints", () => {
           {
             timestamp: T0 + 2800,
             spellId: "33891",
-            logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: T0 + 2800 },
+            logLine: {
+              event: LogEvent.SPELL_CAST_SUCCESS,
+              timestamp: T0 + 2800,
+            },
           },
         ],
         auraEvents: [
@@ -718,6 +721,95 @@ describe("crisisDecisionPoints", () => {
     expect(p.responded).toBe(true);
   });
 
+  it("T293: a break press's follow-up does not take a proc's healing for a self-heal; the same heals with no proc marker are one", () => {
+    const marker = (atMs: number) => ({
+      timestamp: T0 + atMs,
+      spellId: "382912",
+      srcUnitId: "H",
+      destUnitId: "H",
+      logLine: { event: LogEvent.SPELL_AURA_APPLIED, timestamp: T0 + atMs },
+    });
+    // crossing at t = 2 s, trinket at 4.5 s → its follow-up reads to 7.5 s;
+    // Frenzied Regeneration heals 20 % at 6 s, past the crisis window (5 s)
+    const fields = (procAtMs?: number) => ({
+      auraEvents: procAtMs === undefined ? [] : [marker(procAtMs)],
+      spellCastEvents: [{ timestamp: T0 + 4500, spellId: "336126" }],
+      healIn: [
+        {
+          timestamp: T0 + 6000,
+          srcUnitId: "H",
+          spellId: "22842",
+          amount: 20,
+          effectiveAmount: 20,
+        },
+      ],
+    });
+    // the proc fired inside the crisis window
+    const inWindow = unit(fields(2100));
+    const p = crisisDecisionPoints(inWindow, combat(inWindow))[0]!;
+    expect(p.responses.proc).toBe(true);
+    expect(p.responses.selfHeal).toBe(false);
+    // the proc fired after the window, inside the press's follow-up
+    const late = unit(fields(5800));
+    const q = crisisDecisionPoints(late, combat(late))[0]!;
+    expect(q.responses.selfHeal).toBe(false);
+    expect(q.responded).toBe(false);
+    // no proc: the heal after the break press is the owner's
+    const none = unit(fields());
+    const r = crisisDecisionPoints(none, combat(none))[0]!;
+    expect(r.responses.selfHeal).toBe(true);
+  });
+
+  it("T293: the owner's own press of the proc's spell — its own cast row and aura, apart from the proc's — keeps its ticks (codex 85-tk-L9-T293-1 #1)", () => {
+    const aura = (spellId: string, event: LogEvent, atMs: number) => ({
+      timestamp: T0 + atMs,
+      spellId,
+      srcUnitId: "H",
+      destUnitId: "H",
+      logLine: { event, timestamp: T0 + atMs },
+    });
+    const tick = (atMs: number, amount: number) => ({
+      timestamp: T0 + atMs,
+      srcUnitId: "H",
+      spellId: "22842",
+      amount,
+      effectiveAmount: amount,
+      logLine: { event: LogEvent.SPELL_PERIODIC_HEAL, timestamp: T0 + atMs },
+    });
+    // 47955c2f r5 1:12: trinket, Well-Honed Instincts and its Frenzied
+    // Regeneration, that aura gone 0.25 s later, then the druid's own press
+    const procAuras = [
+      aura("382912", LogEvent.SPELL_AURA_APPLIED, 1_820),
+      aura("22842", LogEvent.SPELL_AURA_APPLIED, 1_820),
+      aura("22842", LogEvent.SPELL_AURA_REMOVED, 2_067),
+    ];
+    const pressed = unit({
+      auraEvents: [
+        ...procAuras,
+        aura("22842", LogEvent.SPELL_AURA_APPLIED, 2_300),
+      ],
+      spellCastEvents: [
+        { timestamp: T0 + 1_708, spellId: "336126" },
+        // the cast row a millisecond after its aura, as the log has it
+        { timestamp: T0 + 2_301, spellId: "22842" },
+      ],
+      healIn: [tick(1_900, 5), tick(3_300, 10), tick(4_300, 10)],
+    });
+    const p = crisisDecisionPoints(pressed, combat(pressed))[0]!;
+    expect(p.responses.proc).toBe(true);
+    expect(p.responses.selfHeal).toBe(true);
+    expect(p.selfHealFreshPct).toBe(20);
+    expect(p.selfHealCasts).toBe(1);
+    // the same ticks with no press of the owner's: the proc's, no self-heal
+    const procOnly = unit({
+      auraEvents: procAuras,
+      spellCastEvents: [{ timestamp: T0 + 1_708, spellId: "336126" }],
+      healIn: [tick(1_900, 5), tick(3_300, 10), tick(4_300, 10)],
+    });
+    const q = crisisDecisionPoints(procOnly, combat(procOnly))[0]!;
+    expect(q.responses.selfHeal).toBe(false);
+  });
+
   it("mobility press late in the window counts when distance opens within 3 s of the press", () => {
     const o = unit({
       advancedActions: [
@@ -779,7 +871,10 @@ describe("crisisDecisionPoints", () => {
     });
     // crossing second = 2 s; the stun lands 79 ms in and runs past t + 3 s
     const o = unit({
-      auraEvents: [at(2079, "SPELL_AURA_APPLIED"), at(6096, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        at(2079, "SPELL_AURA_APPLIED"),
+        at(6096, "SPELL_AURA_REMOVED"),
+      ],
     });
     const p = crisisDecisionPoints(o, combat(o, [enemy()]))[0]!;
     expect(p.tSec).toBe(2);
@@ -790,12 +885,18 @@ describe("crisisDecisionPoints", () => {
     // the same stun from a FRIEND is no cannot-cast interval (the predicate
     // cd-hoarded reads counts enemy sources only)
     const f = unit({
-      auraEvents: [at(2079, "SPELL_AURA_APPLIED"), at(6096, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        at(2079, "SPELL_AURA_APPLIED"),
+        at(6096, "SPELL_AURA_REMOVED"),
+      ],
     });
     expect(crisisDecisionPoints(f, combat(f))[0]!.feasible).toBe(true);
     // a stun of 1.5 s inside the window leaves the 1 s REACTION_WINDOW_S free
     const short = unit({
-      auraEvents: [at(2079, "SPELL_AURA_APPLIED"), at(3579, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        at(2079, "SPELL_AURA_APPLIED"),
+        at(3579, "SPELL_AURA_REMOVED"),
+      ],
     });
     const ps = crisisDecisionPoints(short, combat(short, [enemy()]))[0]!;
     expect(ps.couldActInWindow).toBe(true);
@@ -926,7 +1027,10 @@ describe("crisisDecisionPoints", () => {
     // pressed 0.5 s, its aura up to 30 s: running at the 2 s crossing
     const e = enemy("E1", {
       spellCastEvents: [cast(500)],
-      auraEvents: [aura(500, "SPELL_AURA_APPLIED"), aura(30_000, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        aura(500, "SPELL_AURA_APPLIED"),
+        aura(30_000, "SPELL_AURA_REMOVED"),
+      ],
     });
     expect(crisisDecisionPoints(o, combat(o, [e]))[0]!.enemyBurst).toBe(true);
     // pressed 0.5 s, its aura gone at 1.5 s: inside the old 8 s lookback,
@@ -934,7 +1038,10 @@ describe("crisisDecisionPoints", () => {
     const ended = enemy("E1", {
       type: CombatUnitType.Player, // the effect-end index reads player units
       spellCastEvents: [cast(500)],
-      auraEvents: [aura(500, "SPELL_AURA_APPLIED"), aura(1_500, "SPELL_AURA_REMOVED")],
+      auraEvents: [
+        aura(500, "SPELL_AURA_APPLIED"),
+        aura(1_500, "SPELL_AURA_REMOVED"),
+      ],
     });
     expect(crisisDecisionPoints(o, combat(o, [ended]))[0]!.enemyBurst).toBe(
       false,
@@ -1444,7 +1551,7 @@ describe("dmg2sBySchool — what was aimed at the unit, shields included (user r
     expect(p.dmg2sBySchool).toEqual({ "1": 30 });
   });
 
-  it("a teammate's Void Leech is not a school the enemy was throwing (dmg2s keeps it: landed HP loss)", () => {
+  it("a teammate's Void Leech is no hit: out of the school split and, since T227, out of dmg2s and its attackers", () => {
     const mate = {
       id: "M",
       name: "Mate-R",
@@ -1464,7 +1571,17 @@ describe("dmg2sBySchool — what was aimed at the unit, shields included (user r
       ],
     });
     const p = crisisDecisionPoints(o, combat(o, [enemy(), mate]))[0]!;
-    expect(p.dmg2s).toBe(0.5);
+    expect(p.dmg2s).toBe(0.3);
     expect(p.dmg2sBySchool).toEqual({ "1": 30 });
+    // the same row from an ENEMY is a hit (the predicate asks whose side)
+    const hostile = unit({
+      damageIn: [
+        row(1500, 30, "0x1"),
+        row(1600, 20, "0x20", { spellId: "451963" }),
+      ],
+    });
+    expect(
+      crisisDecisionPoints(hostile, combat(hostile, [enemy(), mate]))[0]!.dmg2s,
+    ).toBe(0.5);
   });
 });

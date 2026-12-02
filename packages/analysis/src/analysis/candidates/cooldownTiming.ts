@@ -78,6 +78,7 @@ import {
 } from "../../utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "../../utils/enemyCDs";
 import { incomingPressureBySchool } from "../../utils/incomingPressure";
+import { logInstantOf } from "../../utils/logEra";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -110,6 +111,7 @@ import {
   schoolShareCoveredBy,
 } from "../crisisDecisionPoints";
 import { fmtFactNum as fmt } from "../factFormat";
+import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import { CandidateEvent } from "../types";
 import {
   filterIntentGuardEvidence,
@@ -660,11 +662,11 @@ export function syncWindowCdFor<T extends object>(
       // T65: an Avenging Wrath that ended at 29.4 s read 41.4 s and
       // "entered" a healer lock from 36.6 s).
       const cdId = String((cd as any).spellId);
+      // dated by the match's stated instant (its region with it, T268 codex
+      // 85-tk-L6-T268-1 #2), as the timeline itself dates them
+      const at = logInstantOf(combat, matchStartMs);
       const keyOf = (id: string) =>
-        canonicalSpellId(
-          offensiveCooldownIdAt(id, matchStartMs, owner?.spec) ?? id,
-          matchStartMs,
-        );
+        canonicalSpellId(offensiveCooldownIdAt(id, at, owner?.spec) ?? id, at);
       const presses = (
         reconstructEnemyCDTimeline([owner], combat).players[0]?.offensiveCDs ??
         []
@@ -1781,7 +1783,9 @@ export function saveCoversPressureOn(
  * F24/F25 offensive-cooldown additions) moved it 15,653 → 16,061 and the
  * printed rates 5.8 → 5.3 (spent) and 13.0 → 13.8 (held). The 2026-11-23
  * re-run (code 42e5c4d6, GH #115 regen #8, after the third and fourth
- * pipeline waves) moved it 16,061 → 16,063 and no printed rate.
+ * pipeline waves) moved it 16,061 → 16,063 and no printed rate. The
+ * 2026-12-01 re-run (code 407dba4e8, M8 review #1, after T227's crisis
+ * incoming-damage change) kept 16,063 points and every printed rate.
  */
 export const CD_HOARDED_OUTCOME_REF = {
   refDeathSpent: "5.3",
@@ -2769,6 +2773,12 @@ export function cdHoardedEvents(
             )
             .join("; ")
         : "";
+      const readyCdsPart: PhrasePart = {
+        kind: "names",
+        params: {
+          items: ready.slice(0, 3).map((cd) => kitSpellNameOf(cd, ownerUnit)),
+        },
+      };
       return {
         id: `cd-hoarded:${owner.id}:${crisisUnit.id}:${t}`,
         type: "cd-hoarded",
@@ -2787,10 +2797,7 @@ export function cdHoardedEvents(
           crisisUnit: crisisUnit.name,
           crisisHpPct: String(point.hpPct),
           dmg2sPct: String(Math.round(point.dmg2s * 100)),
-          readyCds: ready
-            .slice(0, 3)
-            .map((cd) => kitSpellNameOf(cd, ownerUnit))
-            .join("; "),
+          readyCds: renderPhraseEn(readyCdsPart),
           own: own ? "yes" : "no",
           ...CD_HOARDED_OUTCOME_REF,
           ...(attempted ? { attempted } : {}),
@@ -2816,6 +2823,7 @@ export function cdHoardedEvents(
           ...(ownBurstPressed ? { ownBurstPressed } : {}),
           ...(otherAttempts ? { otherAttempts } : {}),
         },
+        factParts: { readyCds: readyCdsPart },
       };
     })
     .sort((a, b) => a.t - b.t);

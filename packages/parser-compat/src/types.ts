@@ -41,6 +41,12 @@ export interface IHpEvent extends ICombatEvent {
    * `spellSchoolId`) when the parser kept it — see `GladHpEvent.school`.
    * Read through analysis `hitSchoolId`. */
   damageSchoolId?: string;
+  /** A damage row's own `absorbed` field (the parser's hp tail), present
+   * only when > 0: the part of the hit a shield ate — and the part a
+   * Blessing of Sacrifice / Soul Link split moved away, which the log counts
+   * as absorbed on the hit (90c01e7f r2: Windstrike Off-Hand 8,245 absorbed
+   * 2,061, its DAMAGE_SPLIT 2,061). Absent on documents stored without it. */
+  absorbed?: number;
   /** A damage row that was a critical strike (the parser's hp-tail flag);
    * absent on non-crits, heals and documents stored without it. */
   crit?: true;
@@ -157,6 +163,9 @@ export interface CombatantInfo {
   teamId: string;
   specId: string;
   personalRating: number;
+  /** COMBATANT_INFO's stat block as logged (`GladCombatantInfo.statValues`);
+   * undefined on a document parsed before 2026-11-18. */
+  statValues?: number[];
   talents: { id1: number; id2: number; count: number }[];
   pvpTalents: string[];
   equipment: {
@@ -176,6 +185,10 @@ export interface ICombatUnit {
   /** The match's `logClockOffsetMs`, on each of its units — a reader that
    * dates a rule from a unit's rows alone has no match in hand. */
   logClockOffsetMs?: number | null;
+  /** The match's `logRegion`, on each of its units. */
+  logRegion?: string;
+  /** The match's `logLobbyStatedMs`, on each of its units. */
+  logLobbyStatedMs?: number;
   /** Converted units are always well-formed (the parser already filtered out
    * malformed ones) */
   isWellFormed: boolean;
@@ -297,6 +310,17 @@ export interface IArenaCombatBase {
    * it. null = the log states no offset; absent = a document stored before
    * the parser kept it. Read through analysis `utils/logEra.ts` only. */
   logClockOffsetMs?: number | null;
+  /** The game region the match was played in — the suffix every player's
+   * logged name carries (`Name-Realm-EU`); absent when no player names one
+   * (or two name different ones), and on a document stored before the
+   * field. A patch goes live region by region (12.1.5: NA 10-13, EU 10-14),
+   * so a dated rule reads it (analysis `utils/logEra.ts`, `logInstantOf`). */
+  logRegion?: string;
+  /** The instant the lobby opened, as its lines state it: a match's own
+   * opening, a Solo Shuffle round's first round's (parser
+   * `lobbyStatedStartTime`) — so a dated rule a region reached later is
+   * decided once per lobby. Absent when unknown. */
+  logLobbyStatedMs?: number;
   rawLines: string[];
   durationInSeconds: number;
   hasAdvancedLogging: boolean;

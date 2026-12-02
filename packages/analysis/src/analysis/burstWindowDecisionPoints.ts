@@ -27,7 +27,7 @@
  * seconds, and never at a second `isDeadAtRenderSecond` says the unit did not
  * live to see. `tSec`/`endSec` are the seconds `fmtTime` will display.
  */
-import { type ICombatUnit } from "@gladlog/parser-compat";
+import { type CombatUnitSpec, type ICombatUnit } from "@gladlog/parser-compat";
 
 import { ABILITY_EFFECTS_GENERATED } from "../data/abilityEffectsGenerated";
 import { AURA_ONLY_ACTIVATION_IDS } from "../data/auraActivation";
@@ -38,6 +38,7 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import spellIdLists, { ENEMY_REDIRECT_SAVE_IDS } from "../data/spellIdLists";
 import {
   ccSpellIds,
+  disarmSpellIds,
   rootSpellIds,
   spells as spellMeta,
 } from "../data/spellTags";
@@ -66,6 +67,8 @@ import {
   hpTroughInWindow,
   type IMajorCooldownInfo,
   isDeadAtRenderSecond,
+  isMeleeSpec,
+  isWeaponDependentSpec,
   RESPONSE_ONLY_DEFENSIVE_IDS,
   roundClippedTroughSpan,
   secondsPastRoundEnd,
@@ -88,7 +91,7 @@ import { NO_PRESS_SUFFIX } from "../utils/offensiveAuraOccurrences";
 import { LOS_SWEEP_GAP_MS } from "../utils/positionSampling";
 import { canReachTargetAt } from "../utils/rootReachability";
 import { buildRosterSides, type RosterSides } from "../utils/rosterSide";
-import { roundEndMs } from "../utils/roundEnd";
+import { roundDamageEndMs, roundEndMs } from "../utils/roundEnd";
 import { selfCastRedirectIsNoSave } from "../utils/selfDefensiveMechanism";
 import {
   isOffensiveSpell,
@@ -104,6 +107,7 @@ import {
   kiteAttribution,
   kitedAway,
 } from "./crisisDecisionPoints";
+import { type ExtrasItem, splitNoPress } from "./phraseParts";
 
 // moved to utils/burstHit.ts (B5, 2026-10-24); the burst engine's callers
 // keep importing it from here
@@ -690,6 +694,9 @@ export interface BurstFriendlyOutcome {
 export interface BurstWindowDecisionPoint {
   /** window start re-anchored on the render grid: `startTime + tSec * 1000` */
   tMs: number;
+  /** the opener's own instant, epoch ms — the response span's start is
+   * measured from it (`burstResponseSpanMs`, ruling R113) */
+  leadMs: number;
   /** WHOLE seconds since round start — what `fmtTime` displays */
   tSec: number;
   /** last whole second of the bounded window */
@@ -797,7 +804,7 @@ export interface BurstWindowDecisionPoint {
   /**
    * PROBE-ONLY, present only when `BurstWindowOptions.collectSpend` is set
    * (the product never sets it): every major defensive a friendly pressed
-   * inside `[tSec - BURST_RESPONSE_PRE_MS, outcomeEndSec]`. See
+   * inside `[the opener's ms - BURST_RESPONSE_PRE_MS, outcomeEndSec]`. See
    * `BurstSpendCast`.
    */
   spend?: BurstSpendCast[];
@@ -918,6 +925,22 @@ export const SELF_SAVE_ANSWER_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * User ruling R112 (2026-11-24, T258; GH #225-A10): Anti-Magic Shell —
+ * 48707, and Spellwarden's 410358 that goes on self or an ally — pressed by
+ * the pressured unit, or 410358 pressed ON it, answers the burst. Neither
+ * id sat in an answer list (605: 63 such presses inside a window's span, 6
+ * slow-defensive-response rows said "no friendly answered" over one). No
+ * school gate (the user chose "answers" over the >= 50 % magic option).
+ * Answers only, never on the accusation side. A press on another friendly
+ * is an `external`, any other a `wall` of its presser — never a group heal
+ * (`extraAnswerCategory`). Registered in curatedIdRegistry.
+ */
+export const ANTI_MAGIC_SHELL_ANSWER_IDS: ReadonlySet<string> = new Set([
+  "48707", // Anti-Magic Shell, self only
+  "410358", // Anti-Magic Shell (Spellwarden): self or an ally
+]);
+
+/**
  * F16 retest (2026-10-21, idx 51): presses that answer a crisis on the
  * crisis side but sat in none of the three lists above, so
  * slow-defensive-response said "no friendly answered within 8 s" over a
@@ -943,6 +966,7 @@ export const BURST_EXTRA_ANSWER_IDS: ReadonlySet<string> = new Set([
   ).map((f) => f.id),
   ...ENEMY_REDIRECT_SAVE_IDS,
   ...SELF_SAVE_ANSWER_IDS,
+  ...ANTI_MAGIC_SHELL_ANSWER_IDS,
 ]);
 
 /**
@@ -1109,7 +1133,43 @@ const CONTROL_IDS = new Set<string>([
   ...ccSpellIds,
   ...rootSpellIds,
   ...INTERRUPT_IDS,
+  // T391 (user ruling 2026-11-30): a disarm, on a weapon-dependent spec only
+  // (`controlAnswersBurstOn`)
+  ...disarmSpellIds,
 ]);
+
+/**
+ * Whether a control on `holder` can be a burst's control answer. A hard CC
+ * or an interrupt always can; a root (a `rootSpellIds` id that is neither)
+ * only on a melee spec (`isMeleeSpec`) — pipeline T370 (GH #143 item 4),
+ * user ruling 2026-11-29: "a landed root counts as the control answer only
+ * when the rooted burst caster is a melee spec; a root on a ranged or healer
+ * spec is no answer". A rooted caster keeps casting: 5bd3f471 r1 1:05, a
+ * Balance Druid under Earthgrab cast Starsurge twice inside the 1.5 s root
+ * and read "answered with Earthgrab". A unit with no melee spec of its own
+ * (a pet, a totem) is not one either. Only this reader changes: the crisis
+ * `control` response, the trinket / [RES] / death-setup root facts and the
+ * burst ledger keep every root.
+ *
+ * A disarm (`disarmSpellIds`) — pipeline T391, user ruling 2026-11-30 —
+ * answers only on a spec whose damage needs the weapon
+ * (`isWeaponDependentSpec`: a melee spec but Unholy Death Knight, a Beast
+ * Mastery / Marksmanship Hunter). The credit line never names it over a hard
+ * CC that also answered (`creditedAnswer`).
+ */
+export function controlAnswersBurstOn(
+  spellId: string,
+  holder: { spec?: CombatUnitSpec } | undefined,
+): boolean {
+  if (ccSpellIds.has(spellId) || INTERRUPT_IDS.has(spellId)) return true;
+  // T391 (user ruling 2026-11-30): a disarm answers only on a spec whose
+  // damage needs the weapon (`isWeaponDependentSpec`: melee but Unholy, BM /
+  // MM Hunter)
+  if (disarmSpellIds.has(spellId))
+    return holder?.spec !== undefined && isWeaponDependentSpec(holder.spec);
+  if (!rootSpellIds.has(spellId)) return true;
+  return holder?.spec !== undefined && isMeleeSpec(holder.spec);
+}
 
 /**
  * How far before a control aura landed a friendly's untargeted / ground cast
@@ -1233,6 +1293,50 @@ export function landedControlInstantMs(x: {
 }
 
 /**
+ * The instant that decides whether a landed control ANSWERS a window (is it
+ * inside the response span), beside the instant it is printed at
+ * (`landedControlInstantMs`): the control's LANDING — user rulings R90 (a
+ * totem or guardian timed by its summon) and R109 (a press of the answering
+ * player whose control lands later). The printed instant only for a totem's
+ * or guardian's control its summon does not time (`fromSummon`, no summon
+ * instant: the R90 scope note). The one reading `controlLandedResponses`
+ * and scan5/t256.ts share.
+ */
+export function landedControlMemberAtMs(x: {
+  printedMs: number;
+  auraMs: number;
+  summonedMs: number | null;
+  /** the aura's source is a totem or guardian of the answering player
+   * (neither the player nor a `Pet-` unit) */
+  fromSummon: boolean;
+}): number {
+  return x.fromSummon && x.summonedMs === null ? x.printedMs : x.auraMs;
+}
+
+/**
+ * The response span of a burst window: from `BURST_RESPONSE_PRE_MS` before
+ * the opener's OWN millisecond (`leadMs`) to `BURST_RESPONSE_WINDOW_MS`
+ * after the whole second the window opens on (`tMs`).
+ *
+ * User ruling R113 (2026-11-24, T258; GH #226-16): the "pressed just
+ * before the burst" allowance is measured from the opener's cast itself.
+ * Anchored on the whole second it admitted a press up to 2.5 s early and
+ * the line then read "1.7s before it opened" (d86164f1 r1: Alter Time
+ * 1.710 s before Army of the Dead). The end keeps the whole-second anchor
+ * — not asked. One definition for the engine, the candidate's attempted
+ * presses and the scans.
+ */
+export function burstResponseSpanMs(
+  tMs: number,
+  leadMs: number,
+): { w0: number; w1: number } {
+  return {
+    w0: leadMs - BURST_RESPONSE_PRE_MS,
+    w1: tMs + BURST_RESPONSE_WINDOW_MS,
+  };
+}
+
+/**
  * The latest relocation (`TOTEM_RELOCATION_IDS`) by `unitId` of a totem
  * summoned at `summonedMs` before its control landed at `auraMs` — over the
  * totem's whole life, not the ground-control fuse (batch review
@@ -1262,6 +1366,7 @@ export function latestTotemRelocationMs(
 export function controlLandedResponses(
   casters: ReadonlyArray<{
     id?: string;
+    spec?: CombatUnitSpec;
     auraEvents?: ReadonlyArray<{
       timestamp: number;
       spellId?: string;
@@ -1292,7 +1397,18 @@ export function controlLandedResponses(
     for (const a of caster.auraEvents ?? []) {
       if (a.logLine.event !== "SPELL_AURA_APPLIED") continue;
       const sid = a.spellId ?? "";
-      if (!ccSpellIds.has(sid) && !rootSpellIds.has(sid)) continue;
+      // T391: a landed disarm aura too (codex 85-tk-L6-T391-1 #1: Sticky
+      // Tar Bomb is cast as 407028 and lands as 407032, so only its aura
+      // shows the answer)
+      if (
+        !ccSpellIds.has(sid) &&
+        !rootSpellIds.has(sid) &&
+        !disarmSpellIds.has(sid)
+      )
+        continue;
+      // T370: a root on a ranged or healer spec is no answer; T391: a
+      // disarm only on a weapon-dependent spec
+      if (!controlAnswersBurstOn(sid, caster)) continue;
       if (a.timestamp < w0 || a.timestamp > w1 + GROUND_CONTROL_FUSE_MS)
         continue;
       const unitId = friendlyPlayerOf(a.srcUnitId);
@@ -1358,10 +1474,18 @@ export function controlLandedResponses(
             family = c;
         } else if (producesAura(c.spellId)) family = c;
         else if (fromPet) continue;
+        // a disarm aura is timed by its own cast or its landing, never by
+        // another press (codex 85-tk-L6-T391-2: a Counter Shot at 10.0 s
+        // timed a Sticky Tar Bomb aura landing at 12.2 s with no cast row)
+        else if (disarmSpellIds.has(sid)) continue;
         else if (
           caster.id !== undefined &&
           c.dest === caster.id &&
-          (CONTROL_IDS.has(c.spellId) ||
+          // a disarm aimed at the target times only the disarm aura it
+          // makes (`producesAura` above), never another control (codex
+          // 85-tk-L6-T391-1 #3: a Disarm at 10.0 s timed a Shockwave stun
+          // landing at 12.2 s)
+          ((CONTROL_IDS.has(c.spellId) && !disarmSpellIds.has(c.spellId)) ||
             ccSpellIds.has(c.spellId) ||
             rootSpellIds.has(c.spellId))
         )
@@ -1458,14 +1582,35 @@ export function controlLandedResponses(
       // rogue 14 ms before he pressed is an answer ("2.0s before it
       // opened", 8f110f66 7:44); one dropped 4.8 s after a Bestial Wrath
       // whose root reached the hunter at 8.8 s is none (28c39eb1 r2 0:06).
-      // Every other source keeps one instant for both.
-      const memberAtMs = summonAtMs !== null ? a.timestamp : tMs;
+      // User ruling R109 (2026-11-22, T256) extends the same two instants
+      // to a PRESS of the answering player whose control lands later (Deep
+      // Breath 357210 → Terror of the Skies 372245, a Ring of Frost walked
+      // into, a trap stepped on, a pet sent to stun): the landing decides
+      // membership, the press is printed. What keeps its printed instant
+      // for both is a totem's or guardian's control that its summon does
+      // not time — the coordinator's reading of R90's scope, with its
+      // pinned example (61740741 5:11: Capacitor Totem pressed 7.8 s into
+      // the window, Static Charge at 9.8 s, reads "in 7.8s").
+      const memberAtMs = landedControlMemberAtMs({
+        printedMs: tMs,
+        auraMs: a.timestamp,
+        summonedMs: summonAtMs,
+        fromSummon: a.srcUnitId !== unitId && !fromPet,
+      });
       if (memberAtMs < w0 || memberAtMs > w1) continue;
       out.push({
         unitId,
         spellId: sid,
         tMs,
-        ...(memberAtMs !== tMs ? { orderAtMs: memberAtMs } : {}),
+        // ranked by its landing only when its summon times it (R90, batch
+        // review 80-PIPE-181-B167 #1: a drop can be 14 s old). A press
+        // whose control lands within the fuse keeps its printed instant as
+        // its rank — R109 moved membership and nothing else (ranking those
+        // by the landing would rename the credited answer of 14 windows of
+        // the 605; not asked)
+        ...(summonAtMs !== null && memberAtMs !== tMs
+          ? { orderAtMs: memberAtMs }
+          : {}),
         ...(caster.id !== undefined ? { holderId: caster.id } : {}),
         auraSrcId: a.srcUnitId,
         auraAtMs: a.timestamp,
@@ -1509,6 +1654,32 @@ export function burstExtrasLabel(
         : `${c.spellName}${by}`;
     })
     .join("; ");
+}
+
+/** `burstExtrasLabel`'s entries as parts (GH #229, T383): the same filter
+ * and order, the caster as name and spec, so the card can word them;
+ * `renderPhraseEn` of `{ kind: "extras" }` over these is `burstExtrasLabel`
+ * with its default caster label. */
+export function burstExtrasItems(p: {
+  tSec: number;
+  leadCd: Pick<BurstCdRef, "casterName">;
+  extraCds: ReadonlyArray<
+    Pick<BurstCdRef, "spellName" | "castSec" | "casterName" | "casterSpec">
+  >;
+}): ExtrasItem[] {
+  return p.extraCds
+    .filter((c) => c.castSec <= p.tSec + BURST_RESPONSE_WINDOW_SEC)
+    .map((c) => {
+      const { spell, noPress } = splitNoPress(c.spellName);
+      return {
+        spell,
+        ...(noPress ? { noPress } : {}),
+        ...(c.casterName !== p.leadCd.casterName
+          ? { by: { name: c.casterName, spec: c.casterSpec } }
+          : {}),
+        ...(c.castSec > p.tSec ? { laterS: c.castSec - p.tSec } : {}),
+      };
+    });
 }
 
 export interface BoundedSegment {
@@ -1716,7 +1887,8 @@ function damagePctPerSecond(
   friendlies: any[],
   startMs: number,
   sides: RosterSides | undefined,
-  /** `combat.endTime`: rows after it are not the round's damage */
+  /** the round's end (`roundEndMs`): rows after it are not the round's
+   * damage */
   roundEndAtMs: number | undefined,
 ): Map<number, number> {
   const out = new Map<number, number>();
@@ -1738,6 +1910,32 @@ function damagePctPerSecond(
     }
   }
   return out;
+}
+
+/**
+ * The death that ends the round is pressure of its own second (pipeline
+ * T237, rulings R111 and R117): the per-second damage stops at the round's end, so that
+ * second is cut short at the death (87.0 – 87.199 s in 605 s2 22-4), and the
+ * window the friendly died in runs up to its death whatever that fraction of
+ * a second sums to. Marks the second in `dmgPctPerSec` when a friendly's
+ * death is the round's end. Exported for scan5 `t223readers`, which bounds
+ * the same windows on its own per-second maps.
+ */
+export function markRoundEndingDeathSecond(
+  dmgPctPerSec: Map<number, number>,
+  friendlies: ReadonlyArray<{
+    deathRecords?: ReadonlyArray<{ timestamp?: number }>;
+  }>,
+  startMs: number,
+  roundEndAtMs: number | undefined,
+): void {
+  if (roundEndAtMs === undefined) return;
+  if (
+    friendlies.some((f) =>
+      (f.deathRecords ?? []).some((d) => d.timestamp === roundEndAtMs),
+    )
+  )
+    dmgPctPerSec.set(Math.floor((roundEndAtMs - startMs) / 1000), Infinity);
 }
 
 /**
@@ -1771,12 +1969,18 @@ export function boundedBurstSegments(
   const timeline = reconstructEnemyCDTimeline(enemies as ICombatUnit[], combat);
   if (!timeline.alignedBurstWindows.length) return empty;
   const facts = castFactsOf(timeline);
+  // the round's end every burst reader stops at (`roundEndMs`, pipeline
+  // T237, ruling R111): a Solo Shuffle round's deciding death, not the ~2 s
+  // of log after it
+  const roundEndAtMs =
+    typeof combat?.endTime === "number" ? roundDamageEndMs(combat) : undefined;
   const dmgPctPerSec = damagePctPerSecond(
     friendlies,
     start,
     buildRosterSides(Object.values(combat?.units ?? {}) as ICombatUnit[]),
-    typeof combat?.endTime === "number" ? combat.endTime : undefined,
+    roundEndAtMs,
   );
+  markRoundEndingDeathSecond(dmgPctPerSec, friendlies, start, roundEndAtMs);
   const segments: BoundedSegment[] = [];
   for (const w of timeline.alignedBurstWindows)
     for (const seg of boundBurstWindow(w, facts, dmgPctPerSec, opts))
@@ -2106,8 +2310,7 @@ export function burstWindowDecisionPoints(
       ];
 
       // ── responses: any friendly, [tMs - pre, tMs + 8s] ──────────────────
-      const w0 = tMs - BURST_RESPONSE_PRE_MS;
-      const w1 = tMs + BURST_RESPONSE_WINDOW_MS;
+      const { w0, w1 } = burstResponseSpanMs(tMs, leadRawMs);
       const casterIdSet = new Set(casterIds);
       // whose control answers THIS burst: a caster of the lead or of an extra
       // inside the 8 s the sentence judges — the CDs `burstExtrasLabel`
@@ -2147,7 +2350,11 @@ export function burstWindowDecisionPoints(
               c.dest !== c.unitId &&
               friendlies.some((f) => f.id === c.dest)
             ? "external"
-            : isNoDest(c.dest) && canHelpAnotherUnit(c.spellId)
+            : isNoDest(c.dest) &&
+                canHelpAnotherUnit(c.spellId) &&
+                // R112: an Anti-Magic Shell with no ally target is its
+                // presser's own shell, whatever the id can reach
+                !ANTI_MAGIC_SHELL_ANSWER_IDS.has(c.spellId)
               ? "healCd"
               : "wall";
       for (const c of friendlyCasts) {
@@ -2163,7 +2370,13 @@ export function burstWindowDecisionPoints(
                 ? "healCd"
                 : CONTROL_IDS.has(c.spellId) &&
                     c.dest != null &&
-                    answerCasterIdSet.has(c.dest)
+                    answerCasterIdSet.has(c.dest) &&
+                    // T370: a root aimed at a ranged or healer spec is no
+                    // answer
+                    controlAnswersBurstOn(
+                      c.spellId,
+                      units.find((u) => u.id === c.dest),
+                    )
                   ? "control"
                   : BURST_EXTRA_ANSWER_IDS.has(c.spellId) &&
                       // T182 (ruling A6): a redirect on its own caster that
@@ -2746,6 +2959,7 @@ export function burstWindowDecisionPoints(
 
       out.push({
         tMs,
+        leadMs: leadRawMs,
         tSec,
         endSec,
         buffRunEndSec,

@@ -1,7 +1,14 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test fixtures */
 import { CombatUnitType, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
+import {
+  AURA_SURELY_UP_NEXT_PRESS_LEAD_MS,
+  auraRunCapAt,
+  auraSurelyUpPastMs,
+  auraSurelyUpUntilMs,
+} from "../src/utils/auraSurelyUp";
 import {
   EFFECT_CHAIN_GAP_S,
   observedEffectEndSeconds,
@@ -493,5 +500,321 @@ describe("observedEffectEndSeconds", () => {
         13.75,
       );
     });
+  });
+});
+
+describe("T308: a life the log never closes, shown still up past its official end", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+  // Avatar 20 s pressed at 10 s, no REMOVED; the round's log ends at 60 s
+  const open = (extra: Array<[LogEvent, number]>, damage: number[] = []) => {
+    const { caster, combat } = scene([
+      [LogEvent.SPELL_AURA_APPLIED, 10],
+      ...extra,
+    ]);
+    (combat as any).endTime = T0 + 60_000;
+    (caster as any).damageOut = damage.map((s) => ({
+      srcUnitId: "c1",
+      destUnitId: "e1",
+      spellId: AVATAR,
+      spellName: "Avatar",
+      logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: T0 + s * 1000 },
+    }));
+    return { caster, combat };
+  };
+
+  it("no evidence past the official end: the official end stands (null)", () => {
+    const { caster, combat } = open([]);
+    expect(
+      observedEffectEndSeconds(caster, AVATAR, 10, Infinity, combat),
+    ).toBeNull();
+  });
+
+  it("its own REFRESH past the official end: it ran on for the length that REFRESH renewed (ruling (B))", () => {
+    const { caster, combat } = open([[LogEvent.SPELL_AURA_REFRESH, 33]]);
+    expect(observedEffectEndSeconds(caster, AVATAR, 10, Infinity, combat)).toBe(
+      53,
+    );
+  });
+
+  it("a row under its name past the official end: to that row (ruling (B)); a next press before it leaves no evidence", () => {
+    const { caster, combat } = open([], [35]);
+    expect(observedEffectEndSeconds(caster, AVATAR, 10, Infinity, combat)).toBe(
+      35,
+    );
+    expect(observedEffectEndSeconds(caster, AVATAR, 10, 50, combat)).toBe(35);
+    expect(observedEffectEndSeconds(caster, AVATAR, 10, 34, combat)).toBeNull();
+  });
+
+  /** the builder's run of the life applied at 10 s (pipeline T341) */
+  const runOf = (u: ReturnType<typeof open>) =>
+    auraRunCapAt(u.caster, u.combat, "c1", AVATAR, T0 + 10_000);
+
+  it("evidence inside the cap's own second is none; a re-APPLIED opens the builder's next run — read up to it, nothing past it", () => {
+    const none = open([]);
+    expect(runOf(none)).toEqual({
+      anchors: [{ atMs: T0 + 10_000, capMs: T0 + 30_000 }],
+    });
+    expect(
+      auraSurelyUpPastMs(
+        none.caster,
+        none.caster,
+        AVATAR,
+        AVATAR,
+        T0 + 30_000,
+        T0 + 60_000,
+        { run: runOf(none) },
+      ),
+    ).toBe(false);
+    const near = open([], [30.6]);
+    expect(
+      auraSurelyUpPastMs(
+        near.caster,
+        near.caster,
+        AVATAR,
+        AVATAR,
+        T0 + 30_000,
+        T0 + 60_000,
+        { run: runOf(near) },
+      ),
+    ).toBe(false);
+    // the 40 s APPLIED is a run of its own (the builder's split): the caller
+    // reads up to it, and the 45 s row is that run's
+    const lost = open([[LogEvent.SPELL_AURA_APPLIED, 40]], [45]);
+    expect(runOf(lost)?.anchors.at(-1)?.capMs).toBe(T0 + 30_000);
+    expect(
+      auraSurelyUpPastMs(
+        lost.caster,
+        lost.caster,
+        AVATAR,
+        AVATAR,
+        T0 + 30_000,
+        T0 + 40_000,
+        { run: runOf(lost) },
+      ),
+    ).toBe(false);
+    const before = open([[LogEvent.SPELL_AURA_APPLIED, 40]], [35]);
+    expect(
+      auraSurelyUpPastMs(
+        before.caster,
+        before.caster,
+        AVATAR,
+        AVATAR,
+        T0 + 30_000,
+        T0 + 40_000,
+        { run: runOf(before) },
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("T341: the ledger reads the run that holds the press's application (codex 85-tk-L2-T341-1 #3 / #5)", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+  // Avatar 20 s pressed at 10 s, no REMOVED, APPLIED again at 35 s
+  const twice = (damage: number[]) => {
+    const { caster, combat } = scene([
+      [LogEvent.SPELL_AURA_APPLIED, 10],
+      [LogEvent.SPELL_AURA_APPLIED, 35],
+    ]);
+    (combat as any).endTime = T0 + 60_000;
+    (caster as any).damageOut = damage.map((sec) => ({
+      srcUnitId: "c1",
+      destUnitId: "e1",
+      spellId: AVATAR,
+      spellName: "Avatar",
+      logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: T0 + sec * 1000 },
+    }));
+    return { caster, combat };
+  };
+  it("the later run's opening row, and a hit in its own millisecond, prove nothing of the first", () => {
+    const none = twice([35]);
+    expect(
+      observedEffectEndSeconds(none.caster, AVATAR, 10, Infinity, none.combat),
+    ).toBeNull();
+  });
+  it("a hit of the first run before the second opened is evidence, to that hit", () => {
+    const one = twice([33]);
+    expect(
+      observedEffectEndSeconds(one.caster, AVATAR, 10, Infinity, one.combat),
+    ).toBe(33);
+  });
+});
+
+describe("T308: what is and is not evidence (codex 85-tk-L5-T308-1)", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+  const CAP = T0 + 30_000;
+  const END = T0 + 60_000;
+  const row = (s: number, extra: Record<string, unknown> = {}) => ({
+    srcUnitId: "c1",
+    destUnitId: "e1",
+    spellId: AVATAR,
+    spellName: "Avatar",
+    logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: T0 + s * 1000 },
+    ...extra,
+  });
+  const caster = (rows: unknown[], auras: unknown[] = []) =>
+    ({ id: "c1", damageOut: rows, healOut: [], auraEvents: auras }) as never;
+  it("#1: a row inside the next press's lead is that press's own", () => {
+    const next = T0 + 50_000;
+    const lead = AURA_SURELY_UP_NEXT_PRESS_LEAD_MS / 1000;
+    expect(
+      auraSurelyUpPastMs(
+        caster([row(50 - lead / 2)]),
+        caster([]),
+        AVATAR,
+        AVATAR,
+        CAP,
+        next,
+        { run: undefined, nextPressMs: next },
+      ),
+    ).toBe(false);
+    expect(
+      auraSurelyUpPastMs(
+        caster([row(50 - 2 * lead)]),
+        caster([]),
+        AVATAR,
+        AVATAR,
+        CAP,
+        next,
+        { run: undefined, nextPressMs: next },
+      ),
+    ).toBe(true);
+  });
+  it("#2: another unit's copy — only hits on the holder count", () => {
+    const holder = { id: "e1", auraEvents: [] } as never;
+    const other = { id: "e2", auraEvents: [] } as never;
+    const c = caster([row(40)]);
+    const none = { run: undefined };
+    expect(auraSurelyUpPastMs(c, holder, AVATAR, AVATAR, CAP, END, none)).toBe(
+      true,
+    );
+    expect(auraSurelyUpPastMs(c, other, AVATAR, AVATAR, CAP, END, none)).toBe(
+      false,
+    );
+  });
+  it("#8: an absorbed swing names the victim's shield, no row of the caster's", () => {
+    const absorbed = row(40, {
+      logLine: { event: LogEvent.SPELL_ABSORBED, timestamp: T0 + 40_000 },
+    });
+    expect(
+      auraSurelyUpPastMs(
+        caster([absorbed]),
+        caster([]),
+        AVATAR,
+        AVATAR,
+        CAP,
+        END,
+        { run: undefined },
+      ),
+    ).toBe(false);
+  });
+  it("#7: a re-broadcast pair mid-life is no lost end — the builder's run, refreshed at 40 s, is the evidence", () => {
+    const a = (ev: LogEvent, s: number) => ({
+      ...makeAuraEvent(ev, AVATAR, T0 + s * 1000, "c1", "c1", "BUFF"),
+      srcUnitName: "Caster",
+    });
+    const holder = makeUnit("c1", {
+      name: "Caster",
+      auraEvents: [
+        a(LogEvent.SPELL_AURA_APPLIED, 10),
+        a(LogEvent.SPELL_AURA_REMOVED, 35),
+        a(LogEvent.SPELL_AURA_APPLIED, 35),
+        a(LogEvent.SPELL_AURA_REFRESH, 40),
+      ],
+    } as never);
+    const run = auraRunCapAt(
+      holder,
+      { startTime: T0, endTime: END, units: { c1: holder } },
+      "c1",
+      AVATAR,
+      T0 + 10_000,
+    );
+    // the re-broadcast pair is no anchor; the 40 s REFRESH is
+    expect(run?.anchors).toEqual([
+      { atMs: T0 + 10_000, capMs: T0 + 30_000 },
+      { atMs: T0 + 40_000, capMs: T0 + 60_000 },
+    ]);
+    expect(
+      auraSurelyUpPastMs(holder, holder, AVATAR, AVATAR, CAP, END, { run }),
+    ).toBe(true);
+  });
+});
+
+describe("T308: a copy shown still up outranks a closed one (codex 85-tk-L5-T308-1 #5)", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+  it("the caster's unclosed copy, refreshed past its cap, beats another copy's REMOVED", () => {
+    const a = (ev: LogEvent, s: number, dest: string) => ({
+      ...makeAuraEvent(ev, AVATAR, T0 + s * 1000, "c1", dest, "BUFF"),
+      srcUnitName: "Caster",
+    });
+    const caster = makeUnit("c1", {
+      name: "Caster",
+      auraEvents: [
+        a(LogEvent.SPELL_AURA_APPLIED, 10, "c1"),
+        a(LogEvent.SPELL_AURA_REFRESH, 33, "c1"),
+      ],
+    } as never);
+    const mate = makeUnit("c2", {
+      name: "Mate",
+      auraEvents: [
+        a(LogEvent.SPELL_AURA_APPLIED, 10.5, "c2"),
+        // closed at 50 s, before the caster's copy's evidence end (its
+        // REFRESH at 33 s + 20 s): the closed copy outranked it before the fix
+        a(LogEvent.SPELL_AURA_REMOVED, 50, "c2"),
+      ],
+    } as never);
+    const combat = {
+      startTime: T0,
+      endTime: T0 + 60_000,
+      units: { c1: caster, c2: mate },
+    } as never;
+    expect(observedEffectEndSeconds(caster, AVATAR, 10, Infinity, combat)).toBe(
+      53,
+    );
+  });
+});
+
+describe("T308 round 2: the predicate's own limits (codex 85-tk-L5-T308-1b)", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+  it("#1: a row of the press's OTHER effect aura says nothing of this one", () => {
+    const c = {
+      id: "c1",
+      damageOut: [
+        {
+          srcUnitId: "c1",
+          destUnitId: "e1",
+          spellId: "274838",
+          spellName: "Feral Frenzy",
+          logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: T0 + 14_000 },
+        },
+      ],
+      healOut: [],
+      auraEvents: [],
+    } as never;
+    const read = (other?: ReadonlySet<string>) =>
+      auraSurelyUpPastMs(c, c, "274837", "274837", T0 + 11_000, T0 + 60_000, {
+        run: undefined,
+        otherAuraIds: other,
+      });
+    expect(read()).toBe(true);
+    expect(read(new Set(["274838"]))).toBe(false);
+  });
+  it("#4: the run-on stops at the holder's first death after the cap", () => {
+    const holder = {
+      deathRecords: [{ timestamp: T0 + 5_000 }, { timestamp: T0 + 40_000 }],
+    } as never;
+    expect(auraSurelyUpUntilMs(holder, T0 + 30_000, T0 + 60_000)).toBe(
+      T0 + 40_000,
+    );
+    expect(auraSurelyUpUntilMs({}, T0 + 30_000, T0 + 60_000)).toBe(T0 + 60_000);
   });
 });

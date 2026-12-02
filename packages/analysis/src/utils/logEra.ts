@@ -61,6 +61,10 @@ export function logIsFrom(at: LogInstant, cutoverEpochMs: number): boolean {
  * units (parser-compat `logClockOffsetMs`). */
 export interface ILogClock {
   logClockOffsetMs?: number | null;
+  /** parser-compat `logRegion`: the region the match was played in */
+  logRegion?: string;
+  /** parser-compat `logLobbyStatedMs`: the instant its lobby opened */
+  logLobbyStatedMs?: number;
 }
 
 /** A log timestamp carried with the instant its own line states
@@ -70,6 +74,15 @@ export interface ILogClock {
  * (`STATED_ZONE_UNCERTAINTY_MS`). */
 export interface IStatedLogInstant {
   readonly statedMs: number;
+  /** The region the match was played in (parser-compat `logRegion`), when
+   * its players' names state one — a patch that went live region by region
+   * reads it (`REGIONAL_GOLIVE_BANDS`). */
+  readonly region?: string;
+  /** The instant its lobby opened (parser-compat `logLobbyStatedMs`), with
+   * `region`: a later region's band is decided once per lobby, so a Solo
+   * Shuffle that crosses the band's end reads one side in every round
+   * (codex 85-tk-L6-T268-1 #1: b7304f67, round 3 at 10-14 23:59:10 UTC). */
+  readonly lobbyMs?: number;
 }
 /** What a dated rule is asked with: the instant the log states
  * (`logInstantOf` of a match that carries its clock offset) — or a bare
@@ -89,10 +102,16 @@ export function logInstantOf(
   holder: ILogClock | object | null | undefined,
   parsedEpochMs: number,
 ): LogInstant {
-  const offset = (holder as ILogClock | null | undefined)?.logClockOffsetMs;
-  return typeof offset === "number" && Number.isFinite(parsedEpochMs)
-    ? { statedMs: parsedEpochMs + offset }
-    : parsedEpochMs;
+  const clock = holder as ILogClock | null | undefined;
+  const offset = clock?.logClockOffsetMs;
+  if (typeof offset !== "number" || !Number.isFinite(parsedEpochMs))
+    return parsedEpochMs;
+  const region = clock?.logRegion;
+  if (typeof region !== "string") return { statedMs: parsedEpochMs + offset };
+  const lobbyMs = clock?.logLobbyStatedMs;
+  return typeof lobbyMs === "number"
+    ? { statedMs: parsedEpochMs + offset, region, lobbyMs }
+    : { statedMs: parsedEpochMs + offset, region };
 }
 
 /** A value the game changed at `cutoverEpochMs` (a wall-clock epoch, asked
@@ -119,6 +138,13 @@ export interface ILogDated<T> {
    * measurement); the hotfix cutovers leave it unset and keep the reading
    * codex 45-FT-101 asked for. */
   zoneBandTakes?: "before" | "since";
+  /** A change that went live region by region: `cutoverEpochMs` is the
+   * last instant a log is known to carry the old value and this the first
+   * it is known to carry the new one in every region. A timestamp between
+   * them is on neither side (`logDatedInRolloutAt`): the reader says the
+   * value is unsettled instead of picking one. `logDatedAt` still answers
+   * with the side it would give without it. */
+  rolloutEndEpochMs?: number;
 }
 /** A number the game changed at a dated cutover (`ILogDated`). */
 export type ILogDatedNumber = ILogDated<number>;
@@ -139,7 +165,9 @@ export type ILogDatedNumber = ILogDated<number>;
  * 85-tk-I-T90-1: an Adelaide line 15 min before the cutover stated 15 min
  * after it, and Doom Winds' aura stopped standing for a press). A stated
  * instant before the cutover is before it; the 14 h band below does not
- * apply.
+ * apply. A stated instant of a region the change reached later reads the
+ * band side too, up to that region's own instant (`REGIONAL_GOLIVE_BANDS`;
+ * 12.1.5 on EU realms, pipeline T268).
  *
  * A bare timestamp that is not a number is not a date and takes
  * `uncertainTakes` (by default the CURRENT value, `since`: the dated value
@@ -168,6 +196,17 @@ export function logDatedAt<T>(dated: ILogDated<T>, at: LogInstant): T {
     if (!Number.isFinite(at.statedMs)) return uncertain;
     const fromCutover = at.statedMs - dated.cutoverEpochMs;
     if (fromCutover < 0) return dated.before;
+    // a region the change reached later (`REGIONAL_GOLIVE_BANDS`), decided
+    // by the instant the lobby opened
+    const regionBandUntil =
+      at.region === undefined
+        ? undefined
+        : REGIONAL_GOLIVE_BANDS.get(dated.cutoverEpochMs)?.[at.region];
+    if (
+      regionBandUntil !== undefined &&
+      (at.lobbyMs ?? at.statedMs) < regionBandUntil
+    )
+      return band();
     if (fromCutover >= STATED_ZONE_UNCERTAINTY_MS) return dated.since;
     return band();
   }
@@ -178,6 +217,40 @@ export function logDatedAt<T>(dated: ILogDated<T>, at: LogInstant): T {
     return dated.before;
   if (logIsFrom(logEpochMs, dated.cutoverEpochMs)) return dated.since;
   return band();
+}
+
+/**
+ * Is a log timestamp inside a dated change's regional rollout
+ * (`ILogDated.rolloutEndEpochMs`) — neither the old value nor the new one
+ * certain? False for a change without one.
+ *
+ * A stated instant is inside from the cutover to
+ * `STATED_ZONE_UNCERTAINTY_MS` past the rollout's end (a fractional-offset
+ * line states its instant that much late); one before the cutover is before
+ * it, as in `logDatedAt`. A bare timestamp is inside unless it is before the
+ * cutover in every zone (`LOG_ZONE_UNCERTAINTY_MS` earlier) or at or after
+ * the rollout's end in every zone (`LOG_ZONE_LATE_UNCERTAINTY_MS` later). A
+ * timestamp that is not a number is not a date and is inside.
+ */
+export function logDatedInRolloutAt<T>(
+  dated: ILogDated<T>,
+  at: LogInstant,
+): boolean {
+  const end = dated.rolloutEndEpochMs;
+  if (end === undefined) return false;
+  if (typeof at === "object" && at !== null) {
+    if (!Number.isFinite(at.statedMs)) return true;
+    return (
+      at.statedMs >= dated.cutoverEpochMs &&
+      at.statedMs < end + STATED_ZONE_UNCERTAINTY_MS
+    );
+  }
+  const logEpochMs: number = at;
+  if (!Number.isFinite(logEpochMs)) return true;
+  return (
+    logIsFrom(logEpochMs, dated.cutoverEpochMs - LOG_ZONE_UNCERTAINTY_MS) &&
+    !logIsFrom(logEpochMs, end + LOG_ZONE_LATE_UNCERTAINTY_MS)
+  );
 }
 
 /** `logDatedAt` of a dated number. */
@@ -195,6 +268,16 @@ export function logDatedNumberAt(
  * early by (machine − recorder) hours at most — 14.
  */
 export const LOG_ZONE_UNCERTAINTY_MS = 14 * 60 * 60 * 1000;
+
+/**
+ * How far the parser's date of a line without a signed offset can lie AFTER
+ * the instant the line states: recorded at UTC+0…+14 and read in a machine
+ * zone as far west as UTC−12, the parsed epoch is late by (recorder −
+ * machine) hours — 26 at most (codex 85-tk-L1-T296-1 #3: `13:00:00.0002`
+ * parsed on a UTC machine is 13:00 UTC for a line stating 11:00). Only
+ * `logDatedInRolloutAt` asks it: a rollout's end must not be passed early.
+ */
+export const LOG_ZONE_LATE_UNCERTAINTY_MS = 26 * 60 * 60 * 1000;
 
 /**
  * How far the instant a line STATES can lie AFTER the instant it was
@@ -226,3 +309,38 @@ export const STATED_ZONE_UNCERTAINTY_MS = 45 * 60 * 1000;
  * that cannot decide). Every default-`since` reader of this cutover names
  * it, so two halves of the patch cannot disagree about one log. */
 export const PATCH_1215_ZONE_BAND_TAKES = "before" as const;
+
+/**
+ * 12.1.5 go-live: NA maintenance 2026-10-13 (≈ 15:00–23:00 UTC), EU 10-14
+ * (cooldown mastery round, eval-private research/builds.md: no file before
+ * 10-13 23:17 UTC carries a 12.1.5-only spell id; 20 after). The instant is
+ * NA's; EU's is `PATCH_1215_REGION_BANDS`.
+ */
+export const PATCH_1215_GOLIVE_EPOCH_MS = Date.UTC(2026, 9, 13, 15, 0, 0);
+
+/**
+ * Where 12.1.5 went live later than `PATCH_1215_GOLIVE_EPOCH_MS`: region →
+ * the instant up to which a log of that region, stated after the NA
+ * go-live, reads the go-live's band side (`zoneBandTakes`, else
+ * `uncertainTakes` — `PATCH_1215_ZONE_BAND_TAKES`, before, for every reader
+ * of this cutover). EU realms went live on 10-14 (Blizzard); the corpus
+ * pins it no closer than after 10-13 23:30 UTC (pipeline T268: an EU Solo
+ * Shuffle file of that instant, acc115f2, still reads 12.1.0 — its Holy
+ * Priest, whom the 12.1.5 talent map calls an Ultimate Serenity holder,
+ * presses Holy Word: Sanctify 11 times, which that talent replaces;
+ * research/holyword.md §1) and before 10-14 23:54 (the next EU file). User
+ * ruling 2026-11-27: the whole of EU's 10-14 is the band, to 10-15 00:00
+ * UTC — no instant inside it is pinned.
+ */
+export const PATCH_1215_REGION_BANDS: Readonly<Record<string, number>> = {
+  EU: Date.UTC(2026, 9, 15, 0, 0, 0),
+};
+
+/** Dated changes that went live region by region: cutover → its
+ * `PATCH_1215_REGION_BANDS`-shaped table. Keyed by the cutover instant so
+ * every rule of one change reads the same band — no reader can leave it
+ * out. A bare parsed epoch carries no region and does not read it. */
+const REGIONAL_GOLIVE_BANDS: ReadonlyMap<
+  number,
+  Readonly<Record<string, number>>
+> = new Map([[PATCH_1215_GOLIVE_EPOCH_MS, PATCH_1215_REGION_BANDS]]);

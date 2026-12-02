@@ -19,6 +19,7 @@ import {
 } from "../../facts/decisionTrace";
 import type { DecisionPoint } from "../crisisDecisionPoints";
 import { fmtFactTime } from "../factFormat";
+import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { CandidateEvent } from "../types";
 
 export const CRISIS_NO_RESPONSE_CAP = 2;
@@ -167,6 +168,10 @@ export function crisisNoResponseEvents(
         facts: { ...facts(p), cellKey: ref.cellKey },
         candidateIds: [oppId(p)],
       });
+    const refTopPart: PhrasePart = {
+      kind: "refTop",
+      params: { items: ref.top.map(([response, pct]) => ({ response, pct })) },
+    };
     out.push({
       id: `crisis-no-response:${owner.id}:${Math.round(p.tSec)}`,
       type: "crisis-no-response",
@@ -185,7 +190,7 @@ export function crisisNoResponseEvents(
         refDeathResp: String(ref.deathRespPct),
         refOutcome: outcomePhrase(ref.outcome), // prose, never the enum token — model pastes this straight into a sentence
         refOutcomeKey: ref.outcome, // enum, for the gate / desktop branch — never rendered as prose
-        refTop: ref.top.map(([k, v]) => `${k} ${v}%`).join("; "), // "; " — ", " is the facts separator the gate splits on
+        refTop: renderPhraseEn(refTopPart), // "; " — ", " is the facts separator the gate splits on
         cellKey: ref.cellKey,
         fellBack: ref.fellBack ? "yes" : "no",
         // crisis-external F-C1 (user ruling A48 = C, 2026-09-30): what the
@@ -200,6 +205,7 @@ export function crisisNoResponseEvents(
           : {}),
         ...dampeningFact(probes.dampeningAt?.(p.tMs)),
       },
+      factParts: { refTop: refTopPart },
     });
   }
   // 2026-08-29 ruling: select by danger (cap), emit in time order — like

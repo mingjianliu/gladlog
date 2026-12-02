@@ -11,12 +11,16 @@
  * the threaded copy is exact). Output is pinned by the 605-file
  * acceptanceCapture context hash.
  */
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { ccBreakAbilityName } from "../../data/ccBreakAbilities";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { auraEndFromLog } from "../../utils/auraEndCause";
 import { officialDurationS } from "../../utils/auraIntervals";
+import { silenceIntervals } from "../../utils/cannotCastIntervals";
 import {
+  breakAbilityPresses,
+  breakPressEndedSilence,
   pressEndedSilence,
   renderedCcDuration,
   renderedCcSpan,
@@ -33,6 +37,160 @@ import {
   ownerPressesRejectedDuring,
 } from "../controlRejectedPresses";
 import type { TimelineCtx } from "./ctx";
+
+type SilenceInterval = ReturnType<typeof silenceIntervals>[number];
+
+/** Did a logged REMOVED of this aura close the interval — not a BROKEN /
+ * BROKEN_SPELL row, which names another unit's break as the end, and not an
+ * end the builder inferred (no row at all)? A BROKEN_SPELL the holder itself
+ * wrote is its own press and counts. codex 85-tk-L6-T370-1 #3 and
+ * 85-tk-L6-T370-2 #1: a break press is read only against such a removal. */
+function closedByOwnRemoval(u: ICombatUnit, s: SilenceInterval): boolean {
+  if (s.removedMs === undefined) return false;
+  const atEnd = (u.auraEvents ?? []).filter(
+    (a) => a.spellId === s.spellId && a.logLine.timestamp === s.removedMs,
+  );
+  // another unit's break in that ms names the end, whatever follows it
+  if (
+    atEnd.some(
+      (a) =>
+        ((a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_BROKEN ||
+          (a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_BROKEN_SPELL) &&
+        a.srcUnitId !== u.id,
+    )
+  )
+    return false;
+  return atEnd.some(
+    (a) =>
+      // any source: the builder pairs a REMOVED with the oldest open
+      // application of the spell when its source opened none
+      // (`matchPendingCcKey`; codex 85-tk-L6-T370-3)
+      (a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_REMOVED ||
+      ((a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_BROKEN_SPELL &&
+        a.srcUnitId === u.id),
+  );
+}
+
+/** What ended one silence, as its `[SILENCE]` line reads it — the one
+ * decision the line's tail and the `[TRINKET]` / `[ENEMY TRINKET]` racial
+ * `out of` clause share (codex 85-tk-L6-T370-1 #1: a Purify the line named
+ * and a Stoneform the trinket line still credited). In the line's order: a
+ * round end that cut it reads no cause; a dispel the log names wins over a
+ * press that merely coincides (codex 60-POSTHOC-05b #1); then the PvP
+ * trinket (`pressEndedSilence`); then the holder's own break press other
+ * than the trinket (pipeline T370, GH #143 item 2: Stoneform / Fireblood on
+ * a Magic or Poison silence, `breakPressEndedSilence`) — never against a
+ * removal the log did not write (#3: an Oppressing Roar's 5.2 s silence
+ * with no REMOVED, its interval ended at the table's 4 s), nor over the
+ * holder's death at the removal (#4). */
+export function silenceEndReading(
+  u: ICombatUnit,
+  s: SilenceInterval,
+  opts: {
+    matchStartMs: number;
+    roundEndAtMs: number;
+    /** both rosters: the silence's caster, for its official length */
+    roster: readonly ICombatUnit[];
+    /** the holder's PvP trinket presses, match seconds (its summary's
+     * `trinketUseTimes`) */
+    trinketTimes: readonly number[];
+  },
+): {
+  stillOnAtRoundEnd: boolean;
+  dispelledEnd: ReturnType<typeof auraEndFromLog> | undefined;
+  /** the trinket press that ended it, match seconds */
+  trinketAt?: number;
+  breakPress?: { ts: number; spellId: string };
+} {
+  const { matchStartMs, roundEndAtMs, roster, trinketTimes } = opts;
+  const stillOnAtRoundEnd = s.to > roundEndAtMs;
+  const fullS = officialDurationS(
+    s.spellId,
+    roster.find((p) => p.id === s.srcUnitId),
+    s.from,
+  );
+  const dispelledEnd = stillOnAtRoundEnd
+    ? undefined
+    : auraEndFromLog(
+        u,
+        s.spellId,
+        {
+          fromMs: s.from,
+          // the logged REMOVED, not the death a teardown strip runs the
+          // interval to (T101)
+          removedMs: s.removedMs ?? s.to,
+          // a silence that ran its length ended on its own, whatever died
+          // in that millisecond (`removedByDeath`'s natural end, as the
+          // control and wall lines give it — GH #173 item 17: a 3 s Garrote
+          // silence removed at 3.012 s, in its holder's death, read "ended
+          // at their death")
+          ...(fullS === null ? {} : { naturalEndMs: s.from + fullS * 1000 }),
+        },
+        s.srcUnitId,
+      );
+  // enemy-def F-E17: the Medallion cast is logged up to a few ms after the
+  // removal it caused (dfcccbf2: silence removed 21.020, trinket 21.021) —
+  // the CC binder's `TRINKET_BREAK_AFTER_REMOVAL_MS` read against the
+  // silence's own removal, never the round-end cut (codex 60-POSTHOC-05b #3)
+  const trinketAt =
+    stillOnAtRoundEnd || dispelledEnd?.takenBy
+      ? undefined
+      : trinketTimes.find((t) =>
+          pressEndedSilence(
+            s.from,
+            s.removedMs ?? s.to,
+            matchStartMs + t * 1000,
+            s.spellId,
+            u,
+          ),
+        );
+  const breakPress =
+    trinketAt !== undefined ||
+    stillOnAtRoundEnd ||
+    dispelledEnd?.takenBy ||
+    dispelledEnd?.holderDied ||
+    !closedByOwnRemoval(u, s)
+      ? undefined
+      : breakAbilityPresses(u).find((p) =>
+          breakPressEndedSilence(
+            s.from,
+            s.removedMs!,
+            p,
+            s.spellId,
+            u,
+            s.srcUnitId,
+          ),
+        );
+  return {
+    stillOnAtRoundEnd,
+    dispelledEnd,
+    ...(trinketAt !== undefined ? { trinketAt } : {}),
+    ...(breakPress ? { breakPress } : {}),
+  };
+}
+
+/** Pipeline T370 (GH #143 item 2): the silence on `unit` (cast by one of
+ * `attackerIds`) that this break press of its own ended — the `out of`
+ * clause of the `[TRINKET]` / `[ENEMY TRINKET]` line for a racial, read with
+ * the `[SILENCE]` line's own reading (`silenceEndReading`). */
+export function silenceEndedByBreakPress(
+  unit: ICombatUnit,
+  attackerIds: Set<string>,
+  press: { ts: number; spellId: string },
+  opts: Parameters<typeof silenceEndReading>[2],
+): SilenceInterval | undefined {
+  return silenceIntervalsInRound(unit, attackerIds, opts.roundEndAtMs).find(
+    (s) => {
+      const bp = silenceEndReading(unit, s, opts).breakPress;
+      // the very press: its ms round-trips exactly through the summary's
+      // match seconds (codex 85-tk-L6-T370-2 #2 — a 1 ms slack matched the
+      // neighbouring self-aura row of one press)
+      return (
+        bp !== undefined && bp.spellId === press.spellId && bp.ts === press.ts
+      );
+    },
+  );
+}
 
 export function emitSilenceEntries(
   ctx: Pick<
@@ -123,55 +281,17 @@ export function emitSilenceEntries(
           : undefined;
       for (const s of intervals) {
         const at = (s.from - matchStartMs) / 1000;
-        const stillOnAtRoundEnd = s.to > roundEndAtMs;
         const endMs = Math.min(s.to, roundEndAtMs);
         const durS = Math.max(0, (endMs - s.from) / 1000);
-        // enemy-def F-E17: the Medallion cast is logged up to a few ms
-        // after the removal it caused (dfcccbf2: silence removed 21.020,
-        // trinket 21.021) — the CC binder's `TRINKET_BREAK_AFTER_REMOVAL_MS`
-        // read against the silence's own removal, never the round-end cut
-        // (codex 60-POSTHOC-05b #3: a Medallion 1 ms after the cut "broke"
-        // a silence that ran on), and a dispel the log names wins over a
-        // press that merely coincides (05b #1, the hard-CC binder's order:
-        // a Purify at 22 s and a trinket at 22.050 s read "trinket broke")
-        const fullS = officialDurationS(
-          s.spellId,
-          [...friends, ...(enemies ?? [])].find((p) => p.id === s.srcUnitId),
-          s.from,
-        );
-        const dispelledEnd = stillOnAtRoundEnd
-          ? undefined
-          : auraEndFromLog(
-              u,
-              s.spellId,
-              {
-                fromMs: s.from,
-                // the logged REMOVED, not the death a teardown strip runs
-                // the interval to (T101)
-                removedMs: s.removedMs ?? s.to,
-                // a silence that ran its length ended on its own, whatever
-                // died in that millisecond (`removedByDeath`'s natural end,
-                // as the control and wall lines give it — GH #173 item 17:
-                // a 3 s Garrote silence removed at 3.012 s, in its holder's
-                // death, read "ended at their death")
-                ...(fullS === null
-                  ? {}
-                  : { naturalEndMs: s.from + fullS * 1000 }),
-              },
-              s.srcUnitId,
-            );
-        const trinketAt =
-          stillOnAtRoundEnd || dispelledEnd?.takenBy
-            ? undefined
-            : trinketTimes.find((t) =>
-                pressEndedSilence(
-                  s.from,
-                  s.removedMs ?? s.to,
-                  matchStartMs + t * 1000,
-                  s.spellId,
-                  u,
-                ),
-              );
+        // what ended it: the round end, a dispel, the trinket, a break
+        // press — the reading the racial's `out of` clause shares
+        const { stillOnAtRoundEnd, dispelledEnd, trinketAt, breakPress } =
+          silenceEndReading(u, s, {
+            matchStartMs,
+            roundEndAtMs,
+            roster: [...friends, ...(enemies ?? [])],
+            trinketTimes,
+          });
         // FT-T08 step 3c: a dispel of the silence, or the unit's death at
         // its removal, is in the log (`auraEndFromLog`) — stated when no
         // trinket press already accounts for the end. Clamped to the round's
@@ -193,7 +313,10 @@ export function emitSilenceEntries(
               u,
             ),
           );
-        const end = trinketAt === undefined ? dispelledEnd : undefined;
+        const end =
+          trinketAt === undefined && breakPress === undefined
+            ? dispelledEnd
+            : undefined;
         const taker = end?.takenBy;
         const endNote = taker
           ? ` | dispelled by ${actorLabel(
@@ -211,12 +334,14 @@ export function emitSilenceEntries(
         const tail =
           trinketAt !== undefined
             ? ` | trinket broke this silence after ${renderedCcDuration({ durationSeconds: trinketAt - at })} (cut short — it had not expired)`
-            : ` | ${renderedCcSpan({
-                durationSeconds: durS,
-                ...(stillOnAtRoundEnd
-                  ? { stillOnAtRoundEnd: true as const }
-                  : {}),
-              })}${endNote}`;
+            : breakPress
+              ? ` | ${ccBreakAbilityName(breakPress.spellId) ?? breakPress.spellId} broke this silence after ${renderedCcDuration({ durationSeconds: (breakPress.ts - s.from) / 1000 })} (cut short — it had not expired)`
+              : ` | ${renderedCcSpan({
+                  durationSeconds: durS,
+                  ...(stillOnAtRoundEnd
+                    ? { stillOnAtRoundEnd: true as const }
+                    : {}),
+                })}${endNote}`;
         const who = side === "friendly" ? pid(u.name) : enemyPid(u.name);
         // cc-dr F-SR1: a silence the unit's own reflect sent back to it
         const by =

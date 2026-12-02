@@ -129,6 +129,45 @@ describe("computeHealerMetrics", () => {
     // 1000 damage / (2000 heal + 500 absorb) = 0.4
     expect(m.offensiveIndex).toBeCloseTo(0.4, 5);
   });
+  it("a deferral shield's absorb row is no healing in the offensiveIndex (T313)", () => {
+    const c = stubCombat();
+    const h = c.units["H-Realm-US"];
+    h.damageOut = [
+      {
+        spellId: "589",
+        spellName: "Shadow Word: Pain",
+        timestamp: 1000,
+        effectiveAmount: -1000,
+        logLine: { event: "SPELL_DAMAGE", timestamp: 1000, parameters: [] },
+      },
+    ];
+    h.healOut = [
+      {
+        spellId: "2061",
+        spellName: "Flash Heal",
+        timestamp: 2000,
+        effectiveAmount: 2000,
+        logLine: { event: "SPELL_HEAL", timestamp: 2000, parameters: [] },
+      },
+    ];
+    const row = (spellId: string, spellName: string) => ({
+      spellId,
+      spellName,
+      timestamp: 3000,
+      absorbedAmount: 500,
+      logLine: { event: "SPELL_ABSORBED", timestamp: 3000, parameters: [] },
+    });
+    // Time Dilation only delayed the hit; Power Word: Shield took it
+    h.absorbsOut = [
+      row("357170", "Time Dilation"),
+      row("17", "Power Word: Shield"),
+    ];
+    // 1000 damage / (2000 heal + 500 real absorb) = 0.4, not 1000 / 3000
+    expect(computeHealerMetrics(c, "H-Realm-US").offensiveIndex).toBeCloseTo(
+      0.4,
+      5,
+    );
+  });
   it("throws when the named healer is absent", () => {
     expect(() => computeHealerMetrics(stubCombat(), "Nobody")).toThrow(
       /not found/,

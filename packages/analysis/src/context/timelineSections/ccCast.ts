@@ -13,15 +13,24 @@ import type { TimelineCtx } from "./ctx";
 export function emitCcCastEntries(
   ctx: Pick<
     TimelineCtx,
-    "aoeCCEvents" | "consumedAoeEvents" | "pid" | "enemyPid" | "addEntry"
+    "aoeCCEvents" | "consumedAoeEvents" | "actorLabel" | "enemyPid" | "addEntry"
   >,
 ): void {
-  const { aoeCCEvents, consumedAoeEvents, pid, enemyPid, addEntry } = ctx;
+  const { aoeCCEvents, consumedAoeEvents, actorLabel, enemyPid, addEntry } =
+    ctx;
 
   if (aoeCCEvents.length > 0) {
     for (const event of aoeCCEvents) {
       if (consumedAoeEvents.has(event)) continue;
-      const casterLabel = pid(event.casterName);
+      // the aura rows' own source, as the landing's `(by …)` reads it: a
+      // summon's control names the summon (GH #225 B7, pipeline T375 —
+      // 95d4affb 1:06 read `(by 2(SPriest))` beside the landing's
+      // `(by 2(SPriest)'s guardian)`)
+      const casterLabel = actorLabel(
+        event.casterName,
+        "friendly",
+        event.sourceUnitId,
+      );
       const targetLabels = event.targets
         .map((t) => enemyPid(t.name))
         .join(", ");

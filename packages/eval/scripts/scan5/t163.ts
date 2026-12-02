@@ -59,6 +59,7 @@ import {
   secOf,
   tsOf,
 } from "./ctx";
+import { roundCombatSpan } from "./perRound";
 
 export const CHECKS = ["externalSpanEndsEarly", "killWindowReadyGrid"] as const;
 const C = "externalSpanEndsEarly";
@@ -152,7 +153,8 @@ export function run(ctx: IRoundCtx): void {
   const enemies = (ctx.players as any[]).filter(
     (p) => p.reaction !== owner.reaction,
   );
-  const combat = { ...ctx.legacy, startTime: ctx.start, endTime: ctx.end };
+  // one object per round: the product's memo keys on it (pipeline T421)
+  const combat = roundCombatSpan(ctx);
   let windows: ReturnType<typeof computeOffensiveWindows> | undefined;
   for (const caster of enemies)
     for (const d of enemyDefensiveEvents(

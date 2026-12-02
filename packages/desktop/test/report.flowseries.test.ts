@@ -1,7 +1,11 @@
+import { buildAbsorbsByVictim } from "@gladlog/parser-compat";
+
+import { deriveDetailBreakdown } from "../src/renderer/src/report/derive/detailBreakdown";
 import {
   deriveFlowSeries,
   type FlowMetric,
   forEachContribution,
+  isAbsorbCredit,
   petsOf,
   smoothRate,
 } from "../src/renderer/src/report/derive/flowSeries";
@@ -99,17 +103,72 @@ describe("deriveFlowSeries", () => {
     );
   });
 
-  it("被治疗:fixture 有 healIn → 有数据,且 = healIn + absorbsIn", () => {
+  it("被治疗:fixture 有 healIn → 有数据,且 = healIn + 按受害者分组的吸收", () => {
     const f = deriveFlowSeries(m, "healed");
     expect(f.units.some((u) => u.total > 0)).toBe(true);
     const all = Object.values(m.units);
+    const byVictim = buildAbsorbsByVictim(m.units);
     for (const u of f.units) {
       const unit = all.find((x) => x.id === u.unitId)!;
       const expected =
         unit.healIn.reduce((a, e) => a + e.effectiveAmount, 0) +
-        unit.absorbsIn.reduce((a, e) => a + e.absorbedAmount, 0);
+        (byVictim.get(unit.id) ?? [])
+          .filter(isAbsorbCredit)
+          .reduce((a, e) => a + e.absorbedAmount, 0);
       expect(u.total, u.name).toBe(expected);
     }
+  });
+
+  // T327(517810f2 r4 的形状):L3 的 absorbsIn 按攻击者归组 —— 敌方护盾吃掉
+  // 我方伤害,那一行挂在攻击者身上。受疗只认护盾保护的那个人,攻击者从吸收里
+  // 拿到的受疗必须是 0(改前:一个 healIn 675 的猎人显示 1.28M 受疗)
+  it("被治疗:攻击者打在敌方护盾上的吸收不算攻击者的受疗,算被保护者的", () => {
+    const clone = JSON.parse(JSON.stringify(m)) as ReportSource;
+    const players = Object.values(clone.units).filter(
+      (u) => u.kind === "Player" && u.info,
+    );
+    const attacker = players.find((u) => u.info!.teamId === 0)!;
+    const victim = players.find((u) => u.info!.teamId === 1)!;
+    const shieldOwner =
+      players.find((u) => u.info!.teamId === 1 && u.id !== victim.id) ?? victim;
+    expect(attacker && victim, "fixture 两队都要有玩家").toBeTruthy();
+    const AT_S = 9;
+    const AMOUNT = 123_456;
+    const healedOf = (src: ReportSource, id: string) =>
+      deriveFlowSeries(src, "healed").units.find((u) => u.unitId === id)!;
+    // 未改动的另一份算「改前」:按受害者的分组按 units 对象记忆,文档载入后
+    // 不再变,测试里也不在算过之后再改同一份
+    const pristine = JSON.parse(JSON.stringify(m)) as ReportSource;
+    const beforeA = healedOf(pristine, attacker.id);
+    const beforeV = healedOf(pristine, victim.id);
+    const event = {
+      timestamp: clone.startTime + AT_S * 1000 + 250,
+      eventName: "SPELL_ABSORBED",
+      spellId: 17,
+      spellName: "Power Word: Shield",
+      srcId: shieldOwner.id,
+      srcName: shieldOwner.name,
+      destId: attacker.id,
+      destName: attacker.name,
+      absorbedAmount: AMOUNT,
+      attackerId: attacker.id,
+      victimId: victim.id,
+      lineIndex: 987_654,
+      params: [],
+    };
+    // L3 两边都挂:攻击者的 absorbsIn、护盾主人的 absorbsOut(lineIndex 去重)
+    (attacker.absorbsIn as unknown[]).push({ ...event });
+    (shieldOwner.absorbsOut as unknown[]).push({ ...event });
+    // 前提:旧读法(攻击者自己的 absorbsIn)会把它算给攻击者
+    expect(attacker.absorbsIn.some((e) => e.absorbedAmount === AMOUNT)).toBe(
+      true,
+    );
+    const afterA = healedOf(clone, attacker.id);
+    const afterV = healedOf(clone, victim.id);
+    expect(afterA.total).toBe(beforeA.total);
+    expect(afterA.buckets[AT_S]).toBe(beforeA.buckets[AT_S]);
+    expect(afterV.total).toBe(beforeV.total + AMOUNT);
+    expect(afterV.buckets[AT_S]).toBe((beforeV.buckets[AT_S] ?? 0) + AMOUNT);
   });
 
   // fixture 里的宠物本身没有伤害事件,按 desktop-dev 的做法克隆后注入合成事件
@@ -143,11 +202,63 @@ describe("deriveFlowSeries", () => {
     const petsOfOwner = petsOf(all, owner!.id);
     pet.damageIn.push({ ...pet.damageOut[pet.damageOut.length - 1]! });
     let taken = 0;
-    forEachContribution(owner!, petsOfOwner, "damageTaken", (_e, amt) => {
-      taken += amt;
-    });
+    forEachContribution(
+      owner!,
+      petsOfOwner,
+      "damageTaken",
+      (_e, amt) => {
+        taken += amt;
+      },
+      clone.units,
+    );
     expect(taken).toBe(
       owner!.damageIn.reduce((a, e) => a + e.effectiveAmount, 0),
+    );
+  });
+
+  // T313:延迟盾(时间膨胀、醉拳……)的吸收行只是把伤害推后,不算治疗/受疗。
+  // 受疗读 parser-compat 的按受害者分组(T327),所以行要带 victimId;
+  // 分组按 units 对象缓存,每次改完都另起一份 clone。
+  it("延迟盾的吸收行不进治疗、受疗;明细仍与榜单对账", () => {
+    const base = Object.values(m.units);
+    const giver = base.find(
+      (u) => u.kind === "Player" && u.info && u.absorbsOut.length > 0,
+    )!;
+    // 这份 fixture 的吸收行存于 victimId 之前,受害者另挑一名玩家
+    const victim = base.find(
+      (u) => u.kind === "Player" && u.info && u.id !== giver?.id,
+    )!;
+    expect(giver && victim, "fixture 应含吸收行和第二名玩家").toBeTruthy();
+    const total = (src: ReportSource, metric: FlowMetric, id: string) =>
+      deriveFlowSeries(src, metric).units.find((u) => u.unitId === id)!.total;
+    const healBefore = total(m, "healing", giver.id);
+    const healedBefore = total(m, "healed", victim.id);
+    const withRow = (spellId: number): ReportSource => {
+      const clone = JSON.parse(JSON.stringify(m)) as ReportSource;
+      const g = clone.units[giver.id]!;
+      g.absorbsOut.push({
+        ...g.absorbsOut[0]!,
+        spellId,
+        spellName: spellId === 17 ? "Power Word: Shield" : "Time Dilation",
+        victimId: victim.id,
+        timestamp: clone.startTime + 7_400,
+        absorbedAmount: 9_000,
+        lineIndex: 99_999_999,
+      });
+      return clone;
+    };
+    const dilated = withRow(357170); // Time Dilation
+    expect(total(dilated, "healing", giver.id)).toBe(healBefore);
+    expect(total(dilated, "healed", victim.id)).toBe(healedBefore);
+    // 有牙:同一行换成真盾(真言术:盾)就要计入,两边都是
+    const shielded = withRow(17);
+    expect(total(shielded, "healing", giver.id)).toBe(healBefore + 9_000);
+    expect(total(shielded, "healed", victim.id)).toBe(healedBefore + 9_000);
+    const t = deriveSummary(dilated).find((r) => r.unitId === giver.id)!;
+    const { rows } = deriveDetailBreakdown(dilated, giver.id, "healing");
+    expect(rows.some((r) => r.spellId === "357170")).toBe(false);
+    expect(Math.round(rows.reduce((a, r) => a + r.total, 0))).toBe(
+      Math.round(meterValue(t, "healing")),
     );
   });
 

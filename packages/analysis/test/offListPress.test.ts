@@ -18,8 +18,11 @@ import {
   PRESS_LINE_MIN_CD_SECONDS,
   PRESS_LINE_WHITELIST_IDS,
   PRESS_TARGET_AURA_LEAD_MS,
+  pressButtonId,
   pressChainFollowUps,
   pressDuration,
+  pressEffectCutShort,
+  pressEffectHandoffRow,
   pressLineCaster,
   timeStopHeldSeconds,
 } from "../src/utils/offListPress";
@@ -61,6 +64,37 @@ describe("[PRESS] — which presses (GH #176, user ruling 2026-11-02)", () => {
       expect(isRosterPressId(id), id).toBe(false);
       expect(isOffListPressId(id), id).toBe(true);
     }
+  });
+});
+
+describe("[PRESS] — a press logged under its button's alias (GH #225 B6, pipeline T375)", () => {
+  const PID = "player-1";
+  const T0 = 1_000_000;
+  const warrior = () =>
+    makeUnit(PID, {
+      class: CombatUnitClass.Warrior,
+      spec: CombatUnitSpec.Warrior_Arms,
+      info: { talents: [], pvpTalents: [] },
+      // Heroic Leap: the log writes the press as 52174, never as 6544
+      spellCastEvents: [makeSpellCastEvent("52174", T0 + 20_000, "")],
+    } as any);
+  const combatOf = (u: any) =>
+    ({
+      startTime: T0,
+      endTime: T0 + 120_000,
+      units: { [PID]: u },
+    }) as unknown as AtomicArenaCombat;
+
+  // bundle C review 80-WSL-BWC-1 #2: 52174 is held off its button until the
+  // 6544 price is settled (the log re-leaps before its `back`)
+  it("52174 is held: not priced under the 6544 button", () => {
+    expect(isOffListPressId("6544")).toBe(true);
+    expect(pressButtonId("52174")).toBe("52174");
+    expect(isOffListPressId("52174")).toBe(false);
+  });
+  it("the leap prints no press line, as before B6", () => {
+    const u = warrior();
+    expect(extractOffListPresses([u], combatOf(u), T0 + 120_000)).toEqual([]);
   });
 });
 
@@ -268,6 +302,499 @@ describe("two Gladiator's Badges — two items, a cooldown each (GH #176)", () =
   });
 });
 
+describe("[PRESS] lasts — a window the press's effect took over from (T284)", () => {
+  const T = 1_000_000;
+  const { SPELL_AURA_APPLIED: APPLIED, SPELL_AURA_REMOVED: REMOVED } = LogEvent;
+  // the log's own shape (52816a5f lines 4858–4889): the window on the
+  // rogue and on its target, removed together when the rogue's next hit
+  // consumes it
+  const tricks = (windowEndsMs: number | undefined) => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rogRows = [makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF")];
+    if (windowEndsMs !== undefined)
+      rogRows.push(
+        makeAuraEvent(REMOVED, "57934", T + windowEndsMs, "rog", "rog", "BUFF"),
+      );
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: rogRows,
+    });
+    const rows = [makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF")];
+    if (windowEndsMs !== undefined)
+      rows.push(
+        makeAuraEvent(REMOVED, "57934", T + windowEndsMs, "rog", "hun", "BUFF"),
+        makeAuraEvent(
+          APPLIED,
+          "221630",
+          T + windowEndsMs + 10,
+          "rog",
+          "hun",
+          "BUFF",
+        ),
+      );
+    const hun = makeUnit("hun", { auraEvents: rows });
+    return pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+  };
+
+  it("Tricks of the Trade: the 57934 window closed by the rogue's next hit hands off to 221630's 10 s (52816a5f r5)", () => {
+    const d = tricks(627);
+    expect(d?.row.spellId).toBe("221630");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("a window that ran its length keeps it", () => {
+    expect(tricks(undefined)?.durationSeconds).toBe(30);
+  });
+
+  // the window on the hunter closed at 627 ms; `extra` adds rows
+  const tricksWith = (extra: any[], roundEndAtMs = Infinity) => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 627, "rog", "rog", "BUFF"),
+      ],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        ...extra,
+        makeAuraEvent(REMOVED, "57934", T + 627, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 637, "rog", "hun", "BUFF"),
+      ].sort((a, b) => a.timestamp - b.timestamp),
+    });
+    return pressDuration(
+      rog,
+      cast as any,
+      [rog, hun],
+      rog.spellCastEvents,
+      roundEndAtMs,
+    );
+  };
+
+  it("a re-broadcast is one aura: the window is read from its own application (codex 85-tk-L5-T284-1b #2, Halo)", () => {
+    const rebroadcast = makeAuraEvent(
+      APPLIED,
+      "57934",
+      T + 351,
+      "rog",
+      "hun",
+      "BUFF",
+    );
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 350, "rog", "hun", "BUFF"),
+        rebroadcast,
+        makeAuraEvent(REMOVED, "57934", T + 29_900, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 29_910, "rog", "hun", "BUFF"),
+      ],
+    });
+    expect(
+      pressEffectHandoffRow(
+        { id: "rog" },
+        hun,
+        "57934",
+        rebroadcast as any,
+        30,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("the window closes on the rogue's own copy while the target's runs its 30 s (codex 85-tk-L5-T284-1c #2, a38e62d8 r0)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 2, "rog", "rog", "BUFF"),
+      ],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 3, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T + 9_966, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 29_966, "rog", "hun", "BUFF"),
+      ],
+    });
+    const d = pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+    expect(d?.unit.id).toBe("hun");
+    expect(d?.row.spellId).toBe("221630");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("the rogue's copy applied 6 ms ahead of the cast row still closes the window (codex 85-tk-L5-T284-1d #1, e9306c04 r3)", () => {
+    const rogApplied = makeAuraEvent(
+      APPLIED,
+      "57934",
+      T - 6,
+      "rog",
+      "rog",
+      "BUFF",
+    );
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        rogApplied,
+        makeAuraEvent(REMOVED, "57934", T + 5, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 19, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T + 10_019, "rog", "rog", "BUFF"),
+      ],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 19, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T + 10_019, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 30_000, "rog", "hun", "BUFF"),
+      ],
+    });
+    const d = pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+    expect(d?.row.spellId).toBe("221630");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("a successor logged in the window's own millisecond, after it, is the hand-off (codex 85-tk-L5-T284-1d #2, f156e7ac r0)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 1, "rog", "rog", "BUFF"),
+      ],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T + 1, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 1, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T + 10_041, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 30_001, "rog", "hun", "BUFF"),
+      ],
+    });
+    const d = pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+    expect(d?.unit.id).toBe("hun");
+    expect(d?.row.spellId).toBe("221630");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("the successor on the rogue only, both windows closed in one instant (codex 85-tk-L5-T284-1e #1, 6e3bcedf r2)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF"),
+        // the log's own order: the successor ahead of the windows' REMOVED
+        // in their millisecond (codex 85-tk-L5-T284-1g #1)
+        makeAuraEvent(APPLIED, "221630", T + 330, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 330, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T + 10_334, "rog", "rog", "BUFF"),
+      ],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 330, "rog", "hun", "BUFF"),
+      ],
+    });
+    const d = pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+    expect(d?.unit.id).toBe("rog");
+    expect(d?.row.spellId).toBe("221630");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("an aura put up beside the window is no successor (605 cover 39-17-343: Berserker Shout keeps lasts 6s)", () => {
+    const cast = makeSpellCastEvent("384100", T, "war", "War", "war", "War");
+    const war = makeUnit("war", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "384100", T, "war", "war", "BUFF"),
+        makeAuraEvent(APPLIED, "384102", T, "war", "war", "BUFF"),
+        makeAuraEvent(REMOVED, "384100", T + 70, "war", "war", "BUFF"),
+        makeAuraEvent(REMOVED, "384102", T + 70, "war", "war", "BUFF"),
+      ],
+    });
+    const row = war.auraEvents[0];
+    expect(
+      pressEffectHandoffRow({ id: "war" }, war, "384100", row as any, 6),
+    ).toBeUndefined();
+  });
+
+  it("a DoT put up while the stun still ran is no successor of another copy's early break (codex 85-tk-L5-T284-1h, a1cc7584 r1: Wake of Ashes keeps lasts 5s)", () => {
+    const cast = makeSpellCastEvent("255937", T, "petb", "PetB", "pal", "Pal");
+    const pal = makeUnit("pal", { spellCastEvents: [cast] });
+    const petB = makeUnit("petb", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "255941", T, "pal", "petb", "DEBUFF"),
+        makeAuraEvent(APPLIED, "403695", T + 18, "pal", "petb", "DEBUFF"),
+        makeAuraEvent(REMOVED, "255941", T + 5_004, "pal", "petb", "DEBUFF"),
+      ],
+    });
+    const petA = makeUnit("peta", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "255941", T, "pal", "peta", "DEBUFF"),
+        makeAuraEvent(APPLIED, "403695", T + 18, "pal", "peta", "DEBUFF"),
+        makeAuraEvent(REMOVED, "255941", T + 147, "pal", "peta", "DEBUFF"),
+      ],
+    });
+    const row = petB.auraEvents[0];
+    expect(
+      pressEffectHandoffRow(
+        { id: "pal" },
+        petB,
+        "255937",
+        row as any,
+        5,
+        Infinity,
+        [pal, petB, petA],
+      ),
+    ).toBeUndefined();
+  });
+
+  it("the successor 1 ms ahead of both windows' REMOVED is the hand-off (codex 85-tk-L5-T284-1i #1, 11475755 r1)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "59628", T + 292, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 293, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "59628", T + 10_302, "rog", "rog", "BUFF"),
+      ],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 293, "rog", "hun", "BUFF"),
+      ],
+    });
+    const d = pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+    expect(d?.row.spellId).toBe("59628");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("other units' stuns broken as the DoT lands on the target close nothing (codex 85-tk-L5-T284-1i #2, a8b818af r5)", () => {
+    const cast = makeSpellCastEvent("255937", T, "pet", "Pet", "pal", "Pal");
+    const pal = makeUnit("pal", { spellCastEvents: [cast] });
+    const pet = makeUnit("pet", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "255941", T, "pal", "pet", "DEBUFF"),
+        makeAuraEvent(APPLIED, "403695", T + 18, "pal", "pet", "DEBUFF"),
+        makeAuraEvent(REMOVED, "255941", T + 4_975, "pal", "pet", "DEBUFF"),
+      ],
+    });
+    const guards = ["g1", "g2"].map((id) =>
+      makeUnit(id, {
+        auraEvents: [
+          makeAuraEvent(APPLIED, "255941", T, "pal", id, "DEBUFF"),
+          makeAuraEvent(REMOVED, "255941", T + 18, "pal", id, "DEBUFF"),
+        ],
+      }),
+    );
+    expect(
+      pressEffectHandoffRow(
+        { id: "pal" },
+        pet,
+        "255937",
+        pet.auraEvents[0] as any,
+        5,
+        Infinity,
+        [pal, pet, ...guards],
+      ),
+    ).toBeUndefined();
+  });
+
+  it("the target's window closed and the successor followed on it, the rogue's copy with no logged REMOVED (codex 85-tk-L5-T284-1j, d1553082 r0)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF")],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 1_601, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 1_622, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T + 11_630, "rog", "hun", "BUFF"),
+      ],
+    });
+    const d = pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+    expect(d?.row.spellId).toBe("221630");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("a guardian whose stun broke and then took the DoT in its millisecond: the DoT logged first is no successor (Wake of Ashes)", () => {
+    const cast = makeSpellCastEvent("255937", T, "pet", "Pet", "pal", "Pal");
+    const pal = makeUnit("pal", { spellCastEvents: [cast] });
+    const pet = makeUnit("pet", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "255941", T, "pal", "pet", "DEBUFF"),
+        makeAuraEvent(REMOVED, "255941", T + 4_975, "pal", "pet", "DEBUFF"),
+      ],
+    });
+    const dot = makeAuraEvent(APPLIED, "403695", T + 18, "pal", "g1", "DEBUFF");
+    const broke = makeAuraEvent(
+      REMOVED,
+      "255941",
+      T + 18,
+      "pal",
+      "g1",
+      "DEBUFF",
+    );
+    (dot as any).logLine.lineIndex = 10;
+    (broke as any).logLine.lineIndex = 11;
+    const g1 = makeUnit("g1", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "255941", T, "pal", "g1", "DEBUFF"),
+        dot,
+        broke,
+      ],
+    });
+    expect(
+      pressEffectHandoffRow(
+        { id: "pal" },
+        pet,
+        "255937",
+        pet.auraEvents[0] as any,
+        5,
+        Infinity,
+        [pal, pet, g1],
+      ),
+    ).toBeUndefined();
+  });
+
+  it("neither window's REMOVED logged: the successor the rogue laid is the hand-off (codex 85-tk-L5-T284-1l #1, 9e8824f1 r0)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        // an earlier press's effect, the round before this window
+        makeAuraEvent(APPLIED, "221630", T - 43_000, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T - 33_000, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 620, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T + 6_591, "rog", "rog", "BUFF"),
+      ],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 827, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "221630", T + 6_623, "rog", "hun", "BUFF"),
+      ],
+    });
+    const d = pressDuration(
+      rog,
+      cast as any,
+      [rog, hun],
+      rog.spellCastEvents,
+      T + 31_505,
+    );
+    expect(d?.row.spellId).toBe("221630");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("the target's window REMOVED, the rogue's never, its 59628 shown by a resync: the hand-off (codex 85-tk-L5-T284-1m, 897840ab r0)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const resync = ["1001", "1002", "1003", "1004", "1005", "59628"].map((id) =>
+      makeAuraEvent(APPLIED, id, T + 6_123, "rog", "rog", "BUFF"),
+    );
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "rog", "BUFF"),
+        ...resync,
+      ],
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 5_510, "rog", "hun", "BUFF"),
+      ],
+    });
+    const d = pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+    expect(d?.row.spellId).toBe("59628");
+    expect(d?.durationSeconds).toBe(10);
+  });
+
+  it("no REMOVED logged and an aura laid with the press: no hand-off (Wake of Ashes' DoT)", () => {
+    const cast = makeSpellCastEvent("255937", T, "pet", "Pet", "pal", "Pal");
+    const pal = makeUnit("pal", { spellCastEvents: [cast] });
+    const pet = makeUnit("pet", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "255941", T, "pal", "pet", "DEBUFF"),
+        makeAuraEvent(APPLIED, "403695", T + 18, "pal", "pet", "DEBUFF"),
+      ],
+    });
+    expect(
+      pressEffectHandoffRow(
+        { id: "pal" },
+        pet,
+        "255937",
+        pet.auraEvents[0] as any,
+        5,
+        Infinity,
+        [pal, pet],
+      ),
+    ).toBeUndefined();
+  });
+
+  it("no hand-off past the round's end (codex 85-tk-L5-T284-1 #2)", () => {
+    expect(tricksWith([], T + 300)?.durationSeconds).toBe(30);
+  });
+
+  it("an aura the caster was already re-laying while the window ran is no hand-off (codex 85-tk-L5-T284-1 #2: Holy Bulwark's 2 s shield)", () => {
+    const relaid = makeAuraEvent(
+      APPLIED,
+      "221630",
+      T + 100,
+      "rog",
+      "hun",
+      "BUFF",
+    );
+    expect(tricksWith([relaid])?.durationSeconds).toBe(30);
+  });
+
+  it("two holders handed off: a cut on one is no single-holder cut (codex 85-tk-L5-T284-1 #6)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const own = (u: string) => [
+      makeAuraEvent(APPLIED, "57934", T, "rog", u, "BUFF"),
+      makeAuraEvent(REMOVED, "57934", T + 627, "rog", u, "BUFF"),
+      makeAuraEvent(APPLIED, "221630", T + 630, "rog", u, "BUFF"),
+    ];
+    const rog = makeUnit("rog", {
+      spellCastEvents: [cast],
+      auraEvents: own("rog"),
+    });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        ...own("hun"),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_BROKEN,
+          "221630",
+          T + 3000,
+          "rog",
+          "hun",
+          "BUFF",
+        ),
+      ],
+    });
+    const d = pressDuration(rog, cast as any, [rog, hun], rog.spellCastEvents);
+    expect(d?.row.spellId).toBe("221630");
+    expect(
+      pressEffectCutShort(
+        d!,
+        rog,
+        cast as any,
+        [rog, hun],
+        rog.spellCastEvents,
+      ),
+    ).toBeUndefined();
+  });
+});
+
 describe("[PRESS] lasts — an effect that is a series of auras (pipeline T40)", () => {
   const T = 1_000_000;
   const { SPELL_AURA_APPLIED: APPLIED } = LogEvent;
@@ -370,16 +897,28 @@ describe("[PRESS] lasts — a series' follow-ups at their own reading (codex 85-
     ).toBe(9);
   });
 
-  it("#3 the ally's copy heads a series too: its second phase is the ally's own aura", () => {
+  // codex 85-tk-G-T40-1 #3, re-read by pipeline T194 (GH #218 3.6): the
+  // ally's copy heads a series of the ALLY's own aura, 3 + 9 s. It is the
+  // press's length only when the hunter has no row of its own.
+  const allyCopy = (ownRowAheadMs: number | undefined) => {
     const cast = makeSpellCastEvent("186257", T, "hun", "Hun", "hun", "Hun");
+    const own =
+      ownRowAheadMs === undefined
+        ? undefined
+        : makeAuraEvent(
+            APPLIED,
+            "186257",
+            T - ownRowAheadMs,
+            "hun",
+            "hun",
+            "BUFF",
+          );
     const hun = makeUnit("hun", {
       spec: CombatUnitSpec.Hunter_Marksmanship,
+      // Aspect of the Fox: +4 s on the hunter's own second phase
       info: { talents: [], pvpTalents: ["1219162"] } as any,
       spellCastEvents: [cast],
-      // the hunter's own row, logged 2 ms ahead of the cast row
-      auraEvents: [
-        makeAuraEvent(APPLIED, "186257", T - 2, "hun", "hun", "BUFF"),
-      ],
+      auraEvents: own ? [own] : [],
     });
     const head = makeAuraEvent(APPLIED, "356781", T, "hun", "ally", "BUFF");
     const second = makeAuraEvent(
@@ -397,7 +936,25 @@ describe("[PRESS] lasts — a series' follow-ups at their own reading (codex 85-
         second,
       ],
     });
-    const d = pressDuration(hun, cast as any, [hun, ally], hun.spellCastEvents);
+    return {
+      d: pressDuration(hun, cast as any, [hun, ally], hun.spellCastEvents),
+      own,
+      head,
+      ally,
+      second,
+    };
+  };
+
+  it("#3 the hunter's own row, logged ahead of the cast row, is the press's: 3 + 13 s with Aspect of the Fox", () => {
+    // 605 capture: 22 press facts printed the ally copy's 12 s for a hunter
+    // whose own series ran 16 s
+    const { d, own } = allyCopy(2);
+    expect(d?.row).toBe(own);
+    expect(d?.durationSeconds).toBe(16);
+  });
+
+  it("#3 with no row of the hunter's own, the ally's copy stands: its second phase is the ally's aura", () => {
+    const { d, head, ally, second } = allyCopy(undefined);
     expect(d?.row).toBe(head);
     expect(d?.followUps).toEqual([
       { spellId: "186258", source: ally, applied: second },
@@ -667,6 +1224,56 @@ describe("[PRESS] lasts — a row the log wrote ahead of the cast row (GH #179 3
       pressDuration(pal, cast as any, [pal, ally], pal.spellCastEvents)?.row
         .spellId,
     ).toBe("432496");
+  });
+
+  it("T397: a self-cast whose buff 432496 is 1 ms ahead and whose shield 432607 is in the cast's millisecond reads the buff, never the shield (5e2218a8: the shield lived 76.2 s)", () => {
+    const cast = makeSpellCastEvent("432459", T, "pal", "Pal", "pal", "Pal");
+    const pal = makeUnit("pal", {
+      spellCastEvents: [cast],
+      auraEvents: [
+        makeAuraEvent(APPLIED, "432496", T - 1, "pal", "pal", "BUFF"),
+        makeAuraEvent(APPLIED, "432607", T, "pal", "pal", "BUFF"),
+      ],
+    });
+    const ally = makeUnit("ally", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "432496", T + 1, "pal", "ally", "BUFF"),
+        makeAuraEvent(APPLIED, "432607", T + 11, "pal", "ally", "BUFF"),
+      ],
+    });
+    const d = pressDuration(pal, cast as any, [pal, ally], pal.spellCastEvents);
+    expect(d?.row.spellId).toBe("432496");
+    // the ally's row at the press wins over the caster's own 1 ms ahead (the
+    // rule of "a row at the press elsewhere wins over one ahead on the
+    // target" above; codex 85-tk-L8-T397-1 #2)
+    expect(d?.unit.id).toBe("ally");
+    expect(d?.durationSeconds).toBe(20);
+  });
+
+  it("T397: a row logged just ahead of the caster's next press is that press's, not this one's (Between the Eyes pressed again 0.8 s later)", () => {
+    const { SPELL_AURA_REMOVED: REMOVED } = LogEvent;
+    const first = makeSpellCastEvent("315341", T, "foe", "Foe", "rog", "Rog");
+    const second = makeSpellCastEvent(
+      "315341",
+      T + 800,
+      "foe",
+      "Foe",
+      "rog",
+      "Rog",
+    );
+    const own = makeAuraEvent(APPLIED, "315341", T - 6, "rog", "rog", "BUFF");
+    const rog = makeUnit("rog", {
+      spellCastEvents: [first, second],
+      auraEvents: [
+        own,
+        makeAuraEvent(REMOVED, "315341", T + 794, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "315341", T + 794, "rog", "rog", "BUFF"),
+      ],
+    });
+    const foe = makeUnit("foe", { auraEvents: [] });
+    expect(
+      pressDuration(rog, first as any, [foe, rog], rog.spellCastEvents)?.row,
+    ).toBe(own);
   });
 
   it("extensions stay bounded by the row: a Lightning Bolt between Spiritwalker's Grace's row and its SUCCESS adds its 1 s (codex 20-179d #1)", () => {
@@ -998,5 +1605,111 @@ describe("[PRESS] lasts — Prismatic Barrier shortens a harmful Magic effect on
     });
     const d = pressDuration(mage, cast as any, [mage], mage.spellCastEvents);
     expect(d?.durationSeconds).toBe(60);
+  });
+});
+
+describe("T284 (b) × M3 assembly review 80-PIPE-255", () => {
+  const T = 1_000_000;
+  const { SPELL_AURA_APPLIED: APPLIED, SPELL_AURA_REMOVED: REMOVED } = LogEvent;
+  it("#1: a roll's length stays on its enhancement — the next roll's marker, 5 ms after its REMOVED and 1 ms before that roll, is no successor (0cf7193d r2 0:56)", () => {
+    // the real rows: enhancement 1 ms ahead of the roll; Keep It Rolling
+    // 0.731 s on makes it 60 s; it is REMOVED at +59.765 s by the re-roll,
+    // whose marker is APPLIED 5 ms later and whose cast row 1 ms after that
+    const roll = makeSpellCastEvent("1214909", T, "rog", "Rog", "rog", "Rog");
+    const kir = makeSpellCastEvent(
+      "381989",
+      T + 731,
+      "rog",
+      "Rog",
+      "rog",
+      "Rog",
+    );
+    const reroll = makeSpellCastEvent(
+      "1214909",
+      T + 59_770,
+      "rog",
+      "Rog",
+      "rog",
+      "Rog",
+    );
+    const rog = makeUnit("rog", {
+      spellCastEvents: [roll, kir, reroll],
+      // the previous roll's marker REMOVED 1 ms before this roll's APPLIED:
+      // a re-broadcast pair, dropped — this roll's own marker row is not seen
+      auraEvents: [
+        makeAuraEvent(APPLIED, "1214909", T - 30_000, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "1214909", T - 1, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "1214935", T - 1, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "1214909", T, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "1214909", T + 59_764, "rog", "rog", "BUFF"),
+        makeAuraEvent(REMOVED, "1214935", T + 59_764, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "1214937", T + 59_764, "rog", "rog", "BUFF"),
+        makeAuraEvent(APPLIED, "1214909", T + 59_769, "rog", "rog", "BUFF"),
+      ],
+    });
+    const enhancement = rog.auraEvents[2];
+    expect(
+      pressEffectHandoffRow(
+        { id: "rog" },
+        rog,
+        "1214909",
+        enhancement as any,
+        60,
+        T + 59_770,
+        [rog],
+        T,
+      ),
+    ).toBeUndefined();
+  });
+  it("#2: a unit walking into Shadow Rift late and out when its 2 s are up ended on time (389530da r5 0:17)", () => {
+    const rift = makeSpellCastEvent("353294", T, "wl", "Wl", "", "");
+    const wl = makeUnit("wl", { spellCastEvents: [rift] });
+    const ally = makeUnit("p", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "353293", T + 965, "wl", "p", "BUFF"),
+        makeAuraEvent(REMOVED, "353293", T + 2_002, "wl", "p", "BUFF"),
+        makeAuraEvent(APPLIED, "353821", T + 2_035, "wl", "p", "BUFF"),
+      ],
+    });
+    const d = pressDuration(wl, rift as any, [wl, ally], wl.spellCastEvents);
+    expect(d?.row.spellId).toBe("353293");
+    expect(d?.durationSeconds).toBe(2);
+    // the same copy measured from its own row (no press instant) still
+    // reads as an early end — the press's instant is what decides
+    expect(
+      pressEffectHandoffRow(
+        { id: "wl" },
+        ally,
+        "353294",
+        ally.auraEvents[0] as any,
+        2,
+        Infinity,
+        [wl, ally],
+        T,
+      ),
+    ).toBeUndefined();
+  });
+  it("a window laid with the press (149 ms on) and consumed just before its end still hands off (codex 85-tk-L5-T284-1o)", () => {
+    const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
+    const rog = makeUnit("rog", { spellCastEvents: [cast] });
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "57934", T + 149, "rog", "hun", "BUFF"),
+        makeAuraEvent(REMOVED, "57934", T + 29_850, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 29_851, "rog", "hun", "BUFF"),
+      ],
+    });
+    expect(
+      pressEffectHandoffRow(
+        { id: "rog" },
+        hun,
+        "57934",
+        hun.auraEvents[0] as any,
+        30,
+        Infinity,
+        [rog, hun],
+        T,
+      )?.row.spellId,
+    ).toBe("221630");
   });
 });

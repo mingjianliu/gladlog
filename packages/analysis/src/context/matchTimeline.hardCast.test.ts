@@ -159,19 +159,40 @@ describe("F170 [ENEMY HARD CAST]", () => {
       "(2.5s cast, went off)",
     );
     (enemy.missesOut as unknown[]) = [
-      { spellId: CHAOS_BOLT_ID, destUnitId: "o", timestamp: MATCH_START_MS + 7_900, missType: "IMMUNE" },
+      { spellId: CHAOS_BOLT_ID, destUnitId: "o", timestamp: MATCH_START_MS + 7_900, missType: "IMMUNE", logLine: { event: LogEvent.SPELL_MISSED, timestamp: MATCH_START_MS + 7_900 } },
     ];
     expect(buildMatchTimeline(baseParams(owner, enemy))).toContain(
       "(2.5s cast, went off, IMMUNE)",
     );
     (enemy.damageOut as unknown[]) = [
-      { spellId: CHAOS_BOLT_ID, destUnitId: "o", logLine: { timestamp: MATCH_START_MS + 7_900 } },
+      { spellId: CHAOS_BOLT_ID, destUnitId: "o", logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: MATCH_START_MS + 7_900 } },
     ];
     const timeline = buildMatchTimeline(baseParams(owner, enemy));
 
     expect(timeline).toContain("[ENEMY HARD CAST]");
     expect(timeline).toContain("Chaos Bolt");
     expect(timeline).toContain("(2.5s cast, landed)");
+
+    // pipeline T407 (GH #173.53, a9c2deb9 r6 1:23): a summon's same-named
+    // spell (the Overfiend's Chaos Bolt 434589, merged into its owner's
+    // damageOut) is not the bolt — with the bolt's own MISS the line reads
+    // the MISS, not `landed`; and a shield that ate it whole (SPELL_MISSED
+    // ABSORB, `landedHitRows`) is a landed bolt
+    const ownHit = enemy.damageOut;
+    (enemy.damageOut as unknown[]) = [
+      { spellId: "434589", spellName: "Chaos Bolt", destUnitId: "o", logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: MATCH_START_MS + 8_278 } },
+    ];
+    (enemy.missesOut as unknown[]) = [
+      { spellId: CHAOS_BOLT_ID, destUnitId: "o", timestamp: MATCH_START_MS + 9_128, missType: "MISS", logLine: { event: LogEvent.SPELL_MISSED, timestamp: MATCH_START_MS + 9_128 } },
+    ];
+    expect(buildMatchTimeline(baseParams(owner, enemy))).toContain("(2.5s cast, went off, MISS)");
+    (enemy.missesOut as unknown[]) = [];
+    expect(buildMatchTimeline(baseParams(owner, enemy))).toContain("(2.5s cast, went off)");
+    (enemy.missesOut as unknown[]) = [
+      { spellId: CHAOS_BOLT_ID, destUnitId: "o", timestamp: MATCH_START_MS + 7_900, missType: "ABSORB", logLine: { event: LogEvent.SPELL_MISSED, timestamp: MATCH_START_MS + 7_900 } },
+    ];
+    expect(buildMatchTimeline(baseParams(owner, enemy))).toContain("(2.5s cast, landed)");
+    (enemy.damageOut as unknown[]) = ownHit as unknown[];
 
     // fact2: an instant of the same spell 1 ms after the bar flies behind
     // it: each hit goes to the earliest completion before it that has none
@@ -180,7 +201,7 @@ describe("F170 [ENEMY HARD CAST]", () => {
     (enemy.damageOut as unknown[]).push({
       spellId: CHAOS_BOLT_ID,
       destUnitId: "o",
-      logLine: { timestamp: MATCH_START_MS + 7_910 },
+      logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: MATCH_START_MS + 7_910 },
     });
     const instant = { ...(enemy.spellCastEvents[0] as object), timestamp: MATCH_START_MS + 7_501 } as never;
     (instant as { logLine: object }).logLine = {
@@ -228,13 +249,34 @@ describe("F170 [ENEMY HARD CAST]", () => {
       },
     } as never);
     (enemy.damageOut as unknown[]) = [
-      { spellId: CHAOS_BOLT_ID, destUnitId: "o", logLine: { timestamp: MATCH_START_MS + 8_792 } },
-      { spellId: CHAOS_BOLT_ID, destUnitId: "o", logLine: { timestamp: MATCH_START_MS + 10_411 } },
+      { spellId: CHAOS_BOLT_ID, destUnitId: "o", logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: MATCH_START_MS + 8_792 } },
+      { spellId: CHAOS_BOLT_ID, destUnitId: "o", logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: MATCH_START_MS + 10_411 } },
     ];
     const twoBars = buildMatchTimeline(baseParams(owner, enemy));
     expect(twoBars).toContain("(2.5s cast, landed)");
     expect(twoBars).toContain("(1.2s cast, landed)");
     expect(twoBars).not.toContain("went off");
+  });
+
+  it("pipeline T407 (codex 86-tk-L8-T407-1 #2): same-ms result rows pair to throws in log order", () => {
+    const owner = mkUnit("o", "Healer-Area52", CombatUnitReaction.Friendly, CombatUnitSpec.Priest_Discipline, { class: CombatUnitClass.Priest });
+    const row = (event: string, ms: number, lineIndex: number) => ({
+      spellId: CHAOS_BOLT_ID, spellName: "Chaos Bolt", timestamp: ms, srcUnitFlags: 0, destUnitFlags: 0,
+      srcUnitId: "e", srcUnitName: "Emage-Area52", destUnitId: "o", destUnitName: "Healer-Area52",
+      logLine: { event, timestamp: ms, parameters: [], lineIndex },
+    });
+    const enemy = mkUnit("e", "Emage-Area52", CombatUnitReaction.Hostile, CombatUnitSpec.Warlock_Destruction, {
+      class: CombatUnitClass.Warlock,
+      castStartEvents: [row(LogEvent.SPELL_CAST_START, 5_000, 0)] as never,
+      // the bar at 7.500 s, an instant 1 ms behind it
+      spellCastEvents: [row(LogEvent.SPELL_CAST_SUCCESS, 7_500, 1), row(LogEvent.SPELL_CAST_SUCCESS, 7_501, 2)] as never,
+    });
+    // at 7.900 s the log wrote the MISS first, the shield-eaten hit second
+    (enemy.missesOut as unknown[]) = [
+      { spellId: CHAOS_BOLT_ID, destUnitId: "o", timestamp: 7_900, missType: "ABSORB", logLine: { event: LogEvent.SPELL_MISSED, timestamp: 7_900, lineIndex: 4 } },
+      { spellId: CHAOS_BOLT_ID, destUnitId: "o", timestamp: 7_900, missType: "MISS", logLine: { event: LogEvent.SPELL_MISSED, timestamp: 7_900, lineIndex: 3 } },
+    ];
+    expect(buildMatchTimeline(baseParams(owner, enemy))).toContain("(2.5s cast, went off, MISS)");
   });
 
   it("an instant (SUCCESS 20 ms after START) or an aborted bar (no SUCCESS) is not a hard cast", () => {

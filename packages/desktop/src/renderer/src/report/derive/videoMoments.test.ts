@@ -28,4 +28,30 @@ describe("deriveVideoMoments", () => {
     expect(ai).toHaveLength(1);
     expect(ai[0]).toMatchObject({ tS: 12, weight: "major" });
   });
+
+  it("AI chip 的 id 就是基线的 feed 键:时间 + 标签(codex 85-claude-b-T382-3 #2、-4、-7 #1、-8 #1)", () => {
+    const ai = (
+      chips: Array<{ t: number; label: string; unitNames?: string[] }>,
+    ) =>
+      deriveVideoMoments({} as never, chips, "en").filter(
+        (m) => m.kind === "ai",
+      );
+    // a "#1" in a label never reads as a repeat suffix; identical labels share
+    // the key (one feed row, as on the base) and the strip keeps both markers
+    const k = ai([
+      { t: 8.202, label: "Kick", unitNames: ["Mage"] },
+      { t: 8.202, label: "Kick", unitNames: ["Priest"] },
+      { t: 8.202, label: "Kick#1" },
+    ]);
+    expect(k).toHaveLength(3);
+    expect(k[0]!.id).toBe(k[1]!.id);
+    expect(k[2]!.id).not.toBe(k[0]!.id);
+    // a refresh that drops, reorders or adds a chip's players keeps its id
+    const id = (unitNames: string[]) =>
+      ai([{ t: 39, label: "Held cooldown", unitNames }])[0]!.id;
+    expect(id(["Priest"])).toBe(id(["Mage", "Priest"]));
+    expect(id(["Priest", "Mage"])).toBe(id(["Mage", "Priest", "Rogue"]));
+    // a malformed label does not throw
+    expect(ai([{ t: 1, label: "Kick\ud800" }])).toHaveLength(1);
+  });
 });

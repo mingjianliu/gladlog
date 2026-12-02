@@ -224,9 +224,11 @@ describe("Violent Transformation by era (GH #193; codex 20-F26-07 #1, #6)", () =
   const DEV = String(CombatUnitSpec.DemonHunter_Devourer);
   const AUG = Date.UTC(2026, 7, 15, 18);
   const NOV = PATCH_1215_GOLIVE_EPOCH_MS + 7 * 86_400_000;
-  it("Soul Immolation: no reset before 12.1.5, a full one from it", () => {
-    const r = EVENT_COOLDOWN_REDUCTIONS["452409:si-1215"]!;
-    expect(eventReductionSecondsAt(r, DEV, AUG)).toBe(0);
+  it("Soul Immolation: a full reset on both eras (user ruling 2026-11-29, T378)", () => {
+    expect(EVENT_COOLDOWN_REDUCTIONS["452409:si-1215"]).toBeUndefined();
+    const r = EVENT_COOLDOWN_REDUCTIONS["452409"]!;
+    expect(r.targets).toContain("1241937");
+    expect(eventReductionSecondsAt(r, DEV, AUG)).toBe(Number.POSITIVE_INFINITY);
     expect(eventReductionSecondsAt(r, DEV, NOV)).toBe(Number.POSITIVE_INFINITY);
   });
   it("The Hunt: a full reset before 12.1.5, none from it", () => {
@@ -268,17 +270,17 @@ describe("Violent Transformation by era (GH #193; codex 20-F26-07 #1, #6)", () =
 
 describe("GH #198: a Fang Strike Dispatch spends the maximum combo points", () => {
   const rb = EVENT_COOLDOWN_REDUCTIONS["79096"]!.triggerPowerSpend!;
-  const dispatch = (t: number, cp?: number) => ({
-    spellId: "2098",
+  const dispatch = (t: number, cp?: number, spellId = "2098") => ({
+    spellId,
     timestamp: t,
     logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: t },
     powerCosts:
       cp === undefined ? [{ type: 3, cost: 0 }] : [{ type: 4, cost: cp }],
   });
-  const rogue = (removedAt?: number) =>
+  const rogue = (removedAt?: number, free = "2098") =>
     ({
       id: "R",
-      spellCastEvents: [dispatch(10_000, 6), dispatch(20_000)],
+      spellCastEvents: [dispatch(10_000, 6), dispatch(20_000, undefined, free)],
       auraEvents:
         removedAt === undefined
           ? []
@@ -300,14 +302,23 @@ describe("GH #198: a Fang Strike Dispatch spends the maximum combo points", () =
         },
       ],
     }) as never;
-  it("with its buff consumed: 7 s back", () => {
+  it("with its buff consumed: 7 points, 5.6 s back at 0.8 s a point (R119)", () => {
     expect(
       powerSpendTriggers(rogue(20_010), rb, "260").map((t) => t.seconds),
-    ).toEqual([6, 7]);
+    ).toEqual([4.8, 5.6]);
   });
   it("no buff consumed: a zero-cost row gives nothing", () => {
     expect(
       powerSpendTriggers(rogue(), rb, "260").map((t) => t.seconds),
-    ).toEqual([6]);
+    ).toEqual([4.8]);
+  });
+  it("R120: a Coup de Grace under Fang Strike counts the maximum and its 5 more", () => {
+    const got = (removedAt?: number) =>
+      powerSpendTriggers(rogue(removedAt, "441776"), rb, "260").map(
+        (t) => Math.round(t.seconds * 100) / 100,
+      );
+    expect(got(20_010)).toEqual([4.8, 9.6]);
+    // no buff consumed: the row states no cost, nothing is given back
+    expect(got()).toEqual([4.8]);
   });
 });

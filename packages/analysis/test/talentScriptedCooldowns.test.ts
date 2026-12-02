@@ -17,6 +17,7 @@ import {
   ON_INTERRUPT_COOLDOWN_REDUCTIONS,
   ownAuraEndTimesMs,
   powerSpendTriggers,
+  unitsOwnedBy,
 } from "../src/data/talentScriptedCooldowns";
 import {
   applyCdModifiers,
@@ -968,17 +969,24 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
     expect(cdAvailableAt(cd, 175)).toBe(true);
   });
 
-  it("Cenarius' Guidance: Tree of Life −5 s as each Grove Guardian fades, 8 s after its summon", () => {
+  it("Cenarius' Guidance: Tree of Life −5 s as each Grove Guardian or Dryad fades, read at spawn + the longest life (T378, T399)", () => {
     const r = EVENT_COOLDOWN_REDUCTIONS["393371"]!;
     expect(r).toMatchObject({
       targets: [TREE_OF_LIFE, ANCIENT_OF_LORE],
-      triggerSummonIds: ["102693"],
-      summonFadeMs: 8000,
+      triggerSummonIds: ["102693", "1264618", "1264911"],
+      creatureLifeMs: { "54983": 9000, "255261": 9200, "255363": 6000 },
+      creatureLifeTalent: {
+        talentSpellId: "429227",
+        lifeMs: { "54983": 10_400 },
+      },
       seconds: 5,
     });
     const T0 = 1_000_000;
-    const row = (event: string, spellId: string, atMs: number) => ({
+    const cre = (npc: string, n: string) =>
+      `Creature-0-1-2-3-${npc}-00000000${n}`;
+    const row = (event: string, spellId: string, atMs: number, dest = "") => ({
       spellId,
+      destUnitId: dest,
       logLine: { event, timestamp: T0 + atMs },
     });
     const u = {
@@ -986,13 +994,127 @@ describe("Restoration Druid cooldown talents (GH #154)", () => {
       damageOut: [],
       actionOut: [
         row("SPELL_CAST_SUCCESS", "102693", 1000),
-        row("SPELL_SUMMON", "102693", 1000),
-        row("SPELL_SUMMON", "102693", 12_000),
-        row("SPELL_SUMMON", "1232285", 3000), // Efflorescence
+        row("SPELL_SUMMON", "102693", 1000, cre("54983", "01")),
+        row("SPELL_SUMMON", "102693", 12_000, cre("54983", "02")),
+        row("SPELL_SUMMON", "1232285", 3000, cre("47649", "03")), // Efflorescence
+        row("SPELL_SUMMON", "1264618", 30_000, cre("255261", "04")),
+        row("SPELL_SUMMON", "1264911", 40_000, cre("255363", "05")),
       ],
     } as never;
-    expect(eventTriggerTimesMs(u, r).map((t) => (t - T0) / 1000)).toEqual([
-      9, 20,
+    const sec = (ms: number[]) => ms.map((t) => (t - T0) / 1000);
+    // without Durability of Nature: 9 s guardians, 9.2 s / 6 s Dryads
+    expect(sec(eventTriggerTimesMs(u, r, undefined, [], () => false))).toEqual([
+      10, 21, 39.2, 46,
+    ]);
+    // with it, and with the talents unknown: 10.4 s guardians
+    expect(sec(eventTriggerTimesMs(u, r, undefined, [], () => true))).toEqual([
+      11.4, 22.4, 39.2, 46,
+    ]);
+    expect(sec(eventTriggerTimesMs(u, r))).toEqual([11.4, 22.4, 39.2, 46]);
+  });
+
+  it("Cenarius' Guidance: a fade is a window — its last own cast, an owner-field-only creature, a press inside it (T399, GH #235)", () => {
+    const r = EVENT_COOLDOWN_REDUCTIONS["393371"]!;
+    const T0 = 1_000_000;
+    const DRUID = "Player-1-0000000A";
+    const cre = (npc: string, n: string) =>
+      `Creature-0-1-2-3-${npc}-00000000${n}`;
+    const row = (event: string, spellId: string, atMs: number, dest = "") => ({
+      spellId,
+      destUnitId: dest,
+      logLine: { event, timestamp: T0 + atMs },
+    });
+    const unit = (
+      id: string,
+      ownerId: string,
+      firstMs: number,
+      castsAtMs: number[] = [],
+    ) => ({
+      id,
+      ownerId,
+      actionOut: [
+        row("SPELL_HEAL", "1", firstMs + 500),
+        row("SPELL_HEAL", "1", firstMs),
+      ],
+      actionIn: [row("SPELL_AURA_APPLIED", "1", firstMs + 100)],
+      spellCastEvents: castsAtMs.map((t) => row("SPELL_CAST_SUCCESS", "1", t)),
+      castStartEvents: [],
+    });
+    const units = {
+      [DRUID]: { id: DRUID, ownerId: DRUID, actionOut: [], actionIn: [] },
+      // summoned at 1 s, still casting at 10.5 s (past 1 + 9): fades 10.5 s
+      a: unit(cre("54983", "01"), DRUID, 1000, [2000, 10_500]),
+      // owner field only, first row 2.5 s: window 2.5–11.5 s, and Tree of
+      // Life is pressed at 11 s inside it, so neither cooldown is credited
+      b: unit(cre("54983", "02"), DRUID, 2500),
+      // summoned at 12 s, after that press: 21 s
+      c: unit(cre("54983", "03"), DRUID, 12_000),
+      // owner field only, a 6 s Dryad first seen at 30 s: 36 s
+      d: unit(cre("255363", "04"), DRUID, 30_000),
+      // the druid's Efflorescence and someone else's Treant: not read
+      e: unit(cre("47649", "05"), DRUID, 5000),
+      f: unit(cre("54983", "06"), "Player-1-0000000B", 7000),
+      // summoned at 5 s, last cast 9 s: window 9–14 s across the 11 s press,
+      // credited at 14 s on the new cooldown (user ruling 2026-11-30)
+      g: unit(cre("54983", "07"), DRUID, 5000, [9000]),
+      // owner field only, first row 50 s: window 50–59 s; the 55 s Tree of
+      // Life cast is a shift back into the form (Incarnation still up), no
+      // press, so the fade counts: 59 s (codex T399-2 #1)
+      h: unit(cre("54983", "08"), DRUID, 50_000),
+      // summoned at 60 s, its UNIT_DIED at 62 s: fades 62 s, not 69 s
+      // (80-PIPE-267-M8 #7)
+      i: {
+        ...unit(cre("54983", "09"), DRUID, 60_000),
+        deathRecords: [{ timestamp: T0 + 62_000 }],
+      },
+      // summoned at 70 s, killed by an overkill hit at 71.5 s: 71.5 s
+      j: {
+        ...unit(cre("54983", "0A"), DRUID, 70_000),
+        damageIn: [{ timestamp: T0 + 71_500, overkill: 12 }],
+      },
+    };
+    const owned = unitsOwnedBy(units as never, DRUID);
+    expect(owned.map((x) => x.id).sort()).toEqual(
+      [
+        units.a.id,
+        units.b.id,
+        units.c.id,
+        units.d.id,
+        units.e.id,
+        units.g.id,
+        units.h.id,
+        units.i.id,
+        units.j.id,
+      ].sort(),
+    );
+    const aura = (event: string, atMs: number) => ({
+      ...row(event, "117679", atMs, DRUID),
+    });
+    const druid = {
+      id: DRUID,
+      spellCastEvents: [
+        row("SPELL_CAST_SUCCESS", TREE_OF_LIFE, 11_000),
+        row("SPELL_CAST_SUCCESS", TREE_OF_LIFE, 55_000),
+      ],
+      // Incarnation (117679) up from the 11 s press, past the 55 s shift back
+      auraEvents: [aura("SPELL_AURA_APPLIED", 11_000)],
+      damageOut: [],
+      actionOut: [
+        row("SPELL_SUMMON", "102693", 1000, units.a.id),
+        row("SPELL_SUMMON", "102693", 5000, units.g.id),
+        row("SPELL_SUMMON", "102693", 12_000, units.c.id),
+        row("SPELL_SUMMON", "102693", 60_000, units.i.id),
+        row("SPELL_SUMMON", "102693", 70_000, units.j.id),
+      ],
+    } as never;
+    const sec = (ms: number[]) => ms.map((t) => (t - T0) / 1000);
+    const no = () => false;
+    expect(sec(eventTriggerTimesMs(druid, r, undefined, owned, no))).toEqual([
+      10.5, 14, 21, 36, 59, 62, 71.5,
+    ]);
+    // without the owned units: the summoned ones alone, on spawn + life
+    expect(sec(eventTriggerTimesMs(druid, r, undefined, [], no))).toEqual([
+      10, 14, 21, 69, 79,
     ]);
   });
 
@@ -1241,7 +1363,7 @@ describe("power-spend give-backs (Anger Management, Red Thirst, Restless Blades)
     ).toBeCloseTo((300 * 0.67) / 200, 6);
   });
 
-  it("Restless Blades is an Outlaw baseline: 1.0 s per combo point (the dummy's base; the PvP multiplier does not reach the script)", () => {
+  it("Restless Blades is an Outlaw baseline: 0.8 s per combo point (the dummy with its PvP multiplier, user ruling R119)", () => {
     const r = EVENT_COOLDOWN_REDUCTIONS["79096"]!;
     expect(r.ownedBySpecIds).toEqual(["260"]);
     const u = {
@@ -1254,7 +1376,7 @@ describe("power-spend give-backs (Anger Management, Red Thirst, Restless Blades)
     } as never;
     expect(
       powerSpendTriggers(u, r.triggerPowerSpend!, "260")[0]!.seconds,
-    ).toBeCloseTo(6, 6);
+    ).toBeCloseTo(4.8, 6);
   });
 });
 
@@ -1617,8 +1739,8 @@ describe("Violent Transformation — entering Void Metamorphosis resets Voidblad
   // The Hunt", 12.1.5 "… Voidblade and Soul Immolation"); Pierce the Veil
   // 1245483 is the same button (aura-332 variant), so one target covers it
   const r = EVENT_COOLDOWN_REDUCTIONS["452409"]!;
-  it("targets Voidblade, as a full reset on both eras (Soul Immolation is its own dated row, GH #193)", () => {
-    expect(r.targets).toEqual(["1245412"]);
+  it("targets Voidblade and Soul Immolation, as a full reset on both eras (user ruling 2026-11-29, T378)", () => {
+    expect(r.targets).toEqual(["1245412", "1241937"]);
     expect(r.seconds).toBe(Number.POSITIVE_INFINITY);
     expect(eventReductionsFor("1245412", (t) => t === "452409")).toContain(r);
     expect(eventReductionsFor("1245412", () => false)).not.toContain(r);

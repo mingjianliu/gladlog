@@ -66,6 +66,7 @@ import {
   crisisDecisionPoints,
   type DecisionPoint,
 } from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
+import { pvpTrinketStateAt } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { PATCH_121_GOLIVE_EPOCH_MS } from "@gladlog/analysis/src/utils/drAnalysis";
 import { GladLogParser } from "@gladlog/parser";
 import {
@@ -385,15 +386,21 @@ function probeAttemptIntoTrinket(ctx: RoundCtx, emit: Emit): void {
       stateSource = "ledger";
       if (s.trinketType === "Relentless") trinketState = "passive_trinket";
       else {
-        const last = (s.trinketUseTimes as number[])
-          .filter((t) => t <= a.fromSeconds)
-          .pop();
+        // the product's two-state reading, unseen presses included (pipeline
+        // T368, codex -1d #7)
+        const st = pvpTrinketStateAt(s, a.fromSeconds);
         trinketState =
-          last !== undefined && a.fromSeconds - last < s.trinketCooldownSeconds
-            ? "on_cooldown"
-            : "available_unused";
+          st === null
+            ? "passive_trinket"
+            : st.state === "out"
+              ? "on_cooldown"
+              : st.state === "uncertain"
+                ? "uncertain"
+                : "available_unused";
       }
     }
+    // an uncertain trinket is neither a decision made nor one missed
+    if (trinketState === "uncertain") continue;
     const trinketReady = trinketState === "available_unused";
     const died = anyIn(
       ctx.deathsOf(target),

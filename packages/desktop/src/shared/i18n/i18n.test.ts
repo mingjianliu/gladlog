@@ -172,6 +172,8 @@ describe("GLOSSARY", () => {
 const IDENTICAL_OK: Partial<Record<MessageKey, string>> = {
   "report.timeline.dampLane":
     "the zh timeline tooltip was English before i18n; zh rendering must stay byte-identical (codex B2#9)",
+  "report.phrase.refTopItem":
+    "a response's share: the frame is the same in both languages, the response name inside it is worded through report.phrase.response.* (T383)",
 };
 
 const KEYS = Object.keys(zhMessages) as MessageKey[];

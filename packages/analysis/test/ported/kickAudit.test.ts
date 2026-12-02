@@ -2,7 +2,12 @@
 import { LogEvent } from "@gladlog/parser-compat";
 
 import { formatBurstLedgerForContext } from "../../src/utils/burstLedger";
-import { analyzeKickAudit } from "../../src/utils/kickAudit";
+import {
+  analyzeKickAudit,
+  kickPressRows,
+  missedKickKind,
+  missedKickText,
+} from "../../src/utils/kickAudit";
 import type { RawStreams } from "../../src/utils/rawStreams";
 import {
   makeInterruptEvent,
@@ -106,8 +111,186 @@ describe("kickAudit — a pet's own kick (fact3 D28)", () => {
     // fact4 (b46 s2/159-1-983 0:57): the Felhunter's row 476 ms after the
     // command is still that press (`PET_COMMAND_MS`); one 2 s later is not
     expect(run([ownerRow], t + 476)).toHaveLength(1);
-    expect(run([ownerRow], t + 2000)).toHaveLength(2);
+    // pipeline T279: the command no row of the pet answered sent no Spell
+    // Lock — the pet's cast 2 s later is the one kick, at its own instant
+    const late = run([ownerRow], t + 2000);
+    expect(late).toHaveLength(1);
+    expect(late[0]!.kickSpellId).toBe(SPELL_LOCK_PET);
   });
+
+  describe("T279: a command no row of the pet carried out is no kick", () => {
+    const t = MATCH_START + 20_000;
+    const cmd = (ms: number, id = COMMAND_DEMON) =>
+      makeSpellCastEvent(
+        id,
+        ms,
+        "e1",
+        "Enemy",
+        "p1",
+        "Warlock",
+        0,
+        "Spell Lock",
+      );
+    const petCast = (ms: number) =>
+      makeSpellCastEvent(
+        SPELL_LOCK_PET,
+        ms,
+        "e1",
+        "Enemy",
+        "Pet-1",
+        "Felhunter",
+        0,
+        "Spell Lock",
+      );
+    const felhunter = (castMs: number[], extra: object = {}) =>
+      Object.assign(
+        makeUnit("Pet-1", {
+          name: "Felhunter",
+          ownerId: "p1",
+          spellCastEvents: castMs.map(petCast),
+        } as any),
+        extra,
+      );
+    const warlock = (rows: any[]) =>
+      makeUnit("p1", { name: "Warlock", info, spellCastEvents: rows } as any);
+    const ids = (player: any, pet: any) =>
+      kickPressRows(player, [player, pet]).kicks.map(
+        (k) => `${k.spellId}@${k.logLine.timestamp - t}`,
+      );
+
+    it("audit 16-6cc00636 D1: a paired press, then a press with no pet row, then the pet's own cast 6.9 s later", () => {
+      const player = warlock([cmd(t), cmd(t + 31_000), cmd(t + 37_892)]);
+      const pet = felhunter([t + 1, t + 37_890]);
+      expect(ids(player, pet)).toEqual([
+        `${COMMAND_DEMON}@0`,
+        `${COMMAND_DEMON}@37892`,
+      ]);
+      const enemy = makeUnit("e1", { name: "Enemy", info } as any);
+      const combat = {
+        ...makeCombat(),
+        units: { p1: player, "Pet-1": pet, e1: enemy },
+      };
+      expect(analyzeKickAudit(player, [enemy], combat)).toHaveLength(2);
+    });
+
+    it("three presses before one late Spell Lock are one kick, the pet's", () => {
+      const player = warlock([
+        cmd(t),
+        cmd(t + 30_000),
+        cmd(t + 30_244),
+        cmd(t + 30_487),
+      ]);
+      const pet = felhunter([t, t + 31_360]);
+      expect(ids(player, pet)).toEqual([
+        `${COMMAND_DEMON}@0`,
+        `${SPELL_LOCK_PET}@31360`,
+      ]);
+    });
+
+    it("the pet's miss row alone, or its interrupt alone, carried the command out", () => {
+      const player = warlock([cmd(t), cmd(t + 30_000)]);
+      const missOnly = felhunter([t], {
+        missesOut: [
+          {
+            timestamp: t + 30_300,
+            spellId: SPELL_LOCK_PET,
+            spellName: "Spell Lock",
+            srcUnitId: "Pet-1",
+            destUnitId: "e1",
+            destUnitName: "Enemy",
+            missType: "IMMUNE",
+            logLine: {
+              event: "SPELL_MISSED",
+              timestamp: t + 30_300,
+              parameters: [],
+            },
+          },
+        ],
+      });
+      expect(ids(player, missOnly)).toHaveLength(2);
+      const interruptOnly = felhunter([t], {
+        actionOut: [
+          makeInterruptEvent(
+            SPELL_LOCK_PET,
+            "Spell Lock",
+            "118",
+            "Polymorph",
+            t + 30_002,
+            "Pet-1",
+            "Felhunter",
+          ),
+        ],
+      });
+      expect(ids(player, interruptOnly)).toHaveLength(2);
+      expect(ids(player, felhunter([t]))).toEqual([`${COMMAND_DEMON}@0`]);
+    });
+
+    it("a mixed round: Grimoire of Sacrifice's own Spell Lock 132409 after the pet is gone is the owner's kick", () => {
+      const player = warlock([cmd(t), cmd(t + 60_000, "132409")]);
+      expect(ids(player, felhunter([t + 1]))).toEqual([
+        `${COMMAND_DEMON}@0`,
+        "132409@60000",
+      ]);
+    });
+
+    it("be070452 round 3: an owner row with its own interrupt is the owner's kick, whatever a pet logged beside another row of that id", () => {
+      // 132409 twice; the Felhunter's autocast sits 300 ms from the first
+      const player = warlock([cmd(t, "132409"), cmd(t + 30_000, "132409")]);
+      player.actionOut = [
+        makeInterruptEvent(
+          "132409",
+          "Spell Lock",
+          "118",
+          "Polymorph",
+          t + 30_002,
+          "p1",
+          "Warlock",
+        ),
+      ] as any;
+      expect(ids(player, felhunter([t + 300]))).toEqual([
+        "132409@0",
+        "132409@30000",
+      ]);
+    });
+
+    it("d7fbdf1a round 2: three presses, the pet's one cast 870 ms after the last — one kick, with no paired press anywhere in the round", () => {
+      const player = warlock([cmd(t), cmd(t + 244), cmd(t + 487)]);
+      expect(ids(player, felhunter([t + 1_357]))).toEqual([
+        `${SPELL_LOCK_PET}@1357`,
+      ]);
+    });
+
+    it("d86164f1 round 2: two presses in the window of one Spell Lock — the pet's cast answers the nearest, once", () => {
+      const player = warlock([cmd(t), cmd(t + 343)]);
+      expect(ids(player, felhunter([t + 343]))).toEqual([
+        `${COMMAND_DEMON}@343`,
+      ]);
+    });
+
+    it("a summon's interrupt with another kick does not carry a Spell Lock command out", () => {
+      const player = warlock([cmd(t), cmd(t + 30_000)]);
+      const pet = felhunter([t], {
+        actionOut: [
+          makeInterruptEvent(
+            "89766",
+            "Axe Toss",
+            "118",
+            "Polymorph",
+            t + 30_020,
+            "Pet-1",
+            "Felhunter",
+          ),
+        ],
+      });
+      expect(ids(player, pet)).toEqual([`${COMMAND_DEMON}@0`]);
+    });
+
+    it("with no pet casting that kick in the round the owner's row is all the log has and stays", () => {
+      const player = warlock([cmd(t)]);
+      expect(kickPressRows(player, [player]).kicks).toHaveLength(1);
+    });
+  });
+
   it("the pet's IMMUNE row at its own instant is that kick's outcome (codex 20-F17-02 #2)", () => {
     const t = MATCH_START + 10_000;
     const ownerRow = makeSpellCastEvent(
@@ -596,6 +779,7 @@ describe("kickAudit — one kick one entry, landed silence, bounded juke (G11)",
             atSeconds: 20,
             kickSpellId: "31935",
             kickSpellName: "Silence",
+            kickerUnitId: "Player-1",
             result: "silenced",
             silencedTargetName: "Enemy",
             ...(openCastSpellName ? { openCastSpellName } : {}),
@@ -1053,5 +1237,67 @@ describe("kickAudit — a bar the target left is no fake (fact10 D22 / D5)", () 
     };
     const [e] = analyzeKickAudit(player, [enemy], combat);
     expect(e!.result).toBe("missed");
+  });
+});
+
+describe("kickAudit — a kick its target refused is no juke (pipeline T279)", () => {
+  const kickTs = MATCH_START + 104_031;
+  const SLEEP_WALK = "360806";
+  const miss = (missType: string, destUnitId = "e1") => ({
+    timestamp: kickTs,
+    spellId: WIND_SHEAR,
+    srcUnitId: "p1",
+    destUnitId,
+    destUnitName: destUnitId === "e1" ? "Enemy" : "Other",
+    missType,
+    logLine: { event: "SPELL_MISSED", timestamp: kickTs, parameters: [] },
+  });
+  const run = (missesOut: any[]) => {
+    const player = makeKicker(kickTs);
+    player.missesOut = missesOut as any;
+    // a bar begun 31 ms before the kick, with no end row
+    const enemy = makeUnit("e1", {
+      name: "Enemy",
+      info,
+      castStartEvents: [castStart(SLEEP_WALK, kickTs - 31, "e1")],
+    } as any);
+    const other = makeUnit("e2", { name: "Other", info } as any);
+    const combat = {
+      ...makeCombat(),
+      units: { p1: player, e1: enemy, e2: other },
+    };
+    return analyzeKickAudit(player, [enemy, other], combat)[0]!;
+  };
+
+  it("with no miss row the bar with no end row is the fake", () => {
+    const e = run([]);
+    expect(e.result).toBe("juked");
+    expect(e.jukedBySpellName).toBeTruthy();
+  });
+
+  it("audit 20-11333a32-r0 D1: IMMUNE on the kicked unit 31 ms into the bar — missed with its miss row, no fake named", () => {
+    const e = run([miss("IMMUNE")]);
+    expect(e.result).toBe("missed");
+    expect(e.jukedBySpellName).toBeUndefined();
+    expect(e.kickMiss?.missType).toBe("IMMUNE");
+    // the bar has no end row: the log does not show it ran on (T52)
+    expect(e.refusedAtCastSpellName).toBeUndefined();
+    // the bar is kept as a fact; the desktop's mistake list reads it
+    expect(e.unfinishedCastSpellName).toBeTruthy();
+    expect(run([]).unfinishedCastSpellName).toBeUndefined();
+    // the miss tag is the whole statement: not "hit nothing", not "missed"
+    expect(missedKickText(e)).toBe("");
+    expect(missedKickKind(e)).toBe("immune");
+  });
+
+  it("a reflected kick keeps the reading it had (GH #225 A5's default)", () => {
+    const e = run([miss("REFLECT")]);
+    expect(e.result).toBe("juked");
+    expect(e.kickMiss?.missType).toBe("REFLECT");
+  });
+
+  it("a miss row on another unit says nothing of the aimed one — still a juke", () => {
+    const e = run([miss("IMMUNE", "e2")]);
+    expect(e.result).toBe("juked");
   });
 });

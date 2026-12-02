@@ -70,6 +70,27 @@ export function ccDistanceClaimWindowS(renderedSecond: number): {
  */
 export const INTERP_MAX_GAP_MS = 1_500;
 
+/**
+ * The widest span between two position samples that a guarded position read
+ * draws a straight line across (milliseconds; twice `INTERP_MAX_GAP_MS`, so
+ * every instant of such a span lies within the guard of a sample). Across a
+ * wider span the unit logged nothing — idle, stealthed, or held in a control
+ * — and the line is made up even near its edges, so a guarded read takes the
+ * nearer sample instead (T280, 12.1.5 audit 16-6cc00636 D2: a rogue's Sap
+ * read 1.2 s before the end of a 7.2 s stealth span, interpolated, printed
+ * "33.7yd from caster"). Fixed, not a multiple of each reader's own guard,
+ * so the value at an instant is the same under every guard and a looser
+ * guard reads every instant a stricter one does, at the same point.
+ */
+export const MAX_INTERPOLATION_SPAN_MS = 2 * INTERP_MAX_GAP_MS;
+
+/**
+ * How fast a unit moves on foot (yards per second) — the bound on how far
+ * a unit free to move can be from a position sample taken that long before
+ * or after (T280; kick-priority's `KICK_RUN_SPEED_YD_S` is this number).
+ */
+export const RUN_SPEED_YD_S = 7;
+
 // ---------------------------------------------------------------------------
 // The two upper bounds on CC distance — these are two facts, not one
 // ---------------------------------------------------------------------------

@@ -105,6 +105,7 @@ function convertCombatantInfo(
     teamId: String(info.teamId),
     specId: String(info.specId),
     personalRating: info.personalRating,
+    ...(info.statValues ? { statValues: [...info.statValues] } : {}),
     talents: (info.talents as unknown as number[][]).map((arr) => ({
       id1: arr[0] ?? 0,
       id2: arr[1] ?? 0,
@@ -221,6 +222,13 @@ function rowName<T extends string | null | undefined>(
   return canonical && isRealmFormOf(id, name, canonical) ? canonical : name;
 }
 
+/** `IHpEvent.absorbed` from the L3 damage event's own `absorbed` field. */
+function absorbedField(event: { absorbed?: number }): { absorbed?: number } {
+  return event.absorbed !== undefined && event.absorbed > 0
+    ? { absorbed: event.absorbed }
+    : {};
+}
+
 /** `IHpEvent.damageSchoolId` from the L3 damage event's tail school. */
 function damageSchoolField(event: { school?: number }): {
   damageSchoolId?: string;
@@ -286,15 +294,23 @@ function convertParams(params: string[] | undefined): (string | number)[] {
  * An event is reachable whenever either the attacker or the shield owner is a
  * tracked unit, so both arrays are scanned and `lineIndex` (unique per line
  * within a match, and untouched by params slimming) removes the overlap.
+ *
+ * Exported for the desktop report's 受疗 (healed) curve, which reads the L3
+ * document directly (pipeline T327: it summed the attacker-keyed array, a
+ * hunter's 675 healing taken shown as 1.28M) — one grouping for both readers.
+ * A trimmed document may lack either array; it reads as empty.
  */
-function buildAbsorbsByVictim(
+export function buildAbsorbsByVictim(
   allUnits: Record<string, GladUnit> | undefined,
 ): Map<string, GladAbsorbEvent[]> {
   const byVictim = new Map<string, GladAbsorbEvent[]>();
   if (!allUnits) return byVictim;
   const seen = new Set<string>();
   for (const unit of Object.values(allUnits)) {
-    for (const event of [...unit.absorbsIn, ...unit.absorbsOut]) {
+    for (const event of [
+      ...(unit.absorbsIn ?? []),
+      ...(unit.absorbsOut ?? []),
+    ]) {
       const victimId = event.victimId;
       if (!victimId || victimId === "0000000000000000") continue;
       const key =
@@ -431,6 +447,7 @@ function convertUnit(
         ...overkillField(event),
         spellSchoolId: getSpellSchoolId(event.eventName, event.params),
         ...damageSchoolField(event),
+        ...absorbedField(event),
         ...(event.crit ? { crit: true as const } : {}),
         logLine: {
           event: event.eventName as LogEvent,
@@ -498,6 +515,7 @@ function convertUnit(
         ...overkillField(event),
         spellSchoolId: getSpellSchoolId(event.eventName, event.params),
         ...damageSchoolField(event),
+        ...absorbedField(event),
         ...(event.crit ? { crit: true as const } : {}),
         logLine: {
           event: event.eventName as LogEvent,
@@ -942,6 +960,45 @@ function logClockOffsetOf(
   return { logClockOffsetMs };
 }
 
+/** `logLobbyStatedMs` of a parsed document (types.ts): the instant its
+ * lobby opened, as its lines state it — a shuffle round's
+ * `lobbyStatedStartTime`, a match's own `statedStartTime` — written onto
+ * each of its converted units as well; nothing when unknown. */
+function logLobbyOf(
+  m: { statedStartTime?: number | null; lobbyStatedStartTime?: number | null },
+  units: Record<string, ICombatUnit>,
+): { logLobbyStatedMs?: number } {
+  const lobby = m.lobbyStatedStartTime ?? m.statedStartTime;
+  if (typeof lobby !== "number") return {};
+  for (const unit of Object.values(units)) unit.logLobbyStatedMs = lobby;
+  return { logLobbyStatedMs: lobby };
+}
+
+/** The game regions a player's logged name ends with (`Name-Realm-EU`). */
+const LOG_REGIONS = new Set(["US", "EU", "KR", "TW", "CN"]);
+
+/** `logRegion` of a converted match (types.ts): the region every player's
+ * name ends with, written onto each of its units as well; nothing when no
+ * player names one or two players name different ones. */
+function logRegionOf(units: Record<string, ICombatUnit>): {
+  logRegion?: string;
+} {
+  const seen = new Set<string>();
+  for (const [id, unit] of Object.entries(units)) {
+    if (!id.startsWith("Player-")) continue;
+    // `Name-Realm-Region`: a name of two parts states no realm, so its tail
+    // is no region (codex 85-tk-L6-T268-1 #4: `Name-EU`)
+    const parts = unit.name.split("-");
+    const tail = parts[parts.length - 1]!;
+    if (parts.length >= 3 && parts.every(Boolean) && LOG_REGIONS.has(tail))
+      seen.add(tail);
+  }
+  if (seen.size !== 1) return {};
+  const [logRegion] = seen as unknown as [string];
+  for (const unit of Object.values(units)) unit.logRegion = logRegion;
+  return { logRegion };
+}
+
 export function toLegacyMatch(m: GladMatch): IArenaMatch {
   const units: Record<string, ICombatUnit> = {};
   const absorbsByVictim = buildAbsorbsByVictim(m.units);
@@ -953,7 +1010,11 @@ export function toLegacyMatch(m: GladMatch): IArenaMatch {
     units[id] = convertUnit(unit, m.units, absorbsByVictim);
   }
   mergePetEvents(units);
-  const clock = logClockOffsetOf(m, units);
+  const clock = {
+    ...logClockOffsetOf(m, units),
+    ...logRegionOf(units),
+    ...logLobbyOf(m, units),
+  };
 
   const startInfo: IStartInfo = {
     bracket: m.bracket,
@@ -993,7 +1054,11 @@ export function toLegacyShuffle(s: GladShuffle): IShuffleMatch {
       units[id] = convertUnit(unit, round.units, absorbsByVictim);
     }
     mergePetEvents(units);
-    const clock = logClockOffsetOf(round, units);
+    const clock = {
+      ...logClockOffsetOf(round, units),
+      ...logRegionOf(units),
+      ...logLobbyOf(round, units),
+    };
 
     const startInfo: IStartInfo = {
       bracket: round.bracket,

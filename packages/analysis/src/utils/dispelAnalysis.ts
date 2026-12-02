@@ -23,10 +23,10 @@ import {
 } from "../data/scopedPurges";
 import { SELF_REMOVAL_BY_TYPE } from "../data/selfRemovals";
 import { SPELL_CATEGORIES as spellsData } from "../data/spellCategories";
+import { officialDispelType } from "../data/spellDispelType";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
-  spellEffectData,
 } from "../data/spellEffectData";
 import spellIdListsData from "../data/spellIdLists";
 import {
@@ -37,6 +37,7 @@ import {
   officialDurationS,
   supersededAuraBreaks,
 } from "./auraIntervals";
+import { ALLY_DISPEL_MATCH_TOLERANCE_S } from "./auraRebroadcast";
 import {
   buildCannotCastIntervals,
   cannotCastIntervalsForSpells,
@@ -648,8 +649,11 @@ function purgeRecoveryOf(
   unit: ICombatUnit,
   spellId: string,
 ): { cooldownSeconds: number; charges: number } {
+  // a free base still takes the talents: Improved Spellsteal 1270827 (aura
+  // 107 misc 11, +4000 ms on Spellsteal 30449) gives the free spell a 4 s
+  // cooldown — the ledger read it, this did not (codex 85-tk-L10-T367-1b
+  // #1, 1ed23e4a r0: Spellsteal at 25.428 s read ready again at 25.5 s)
   const base = effectiveCooldownSeconds(spellId) ?? 0;
-  if (!(base > 0)) return { cooldownSeconds: 0, charges: 1 };
   const t = playerTalentIdSets(unit);
   return applyCdTalentModifiers(
     spellId,
@@ -1110,8 +1114,7 @@ export function getAuraType(aura: {
   auraType?: string;
   logLine: { event?: string; parameters: (string | number)[] };
 }): "BUFF" | "DEBUFF" | null {
-  const isBrokenSpell =
-    aura.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
+  const isBrokenSpell = aura.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
   const raw =
     aura.logLine.parameters[
       isBrokenSpell ? AURA_MARKER_PARAM_BROKEN_SPELL : AURA_MARKER_PARAM
@@ -1460,15 +1463,8 @@ const DISPEL_TYPE_FALLBACK: Record<string, DispelType> = {};
  * about.
  */
 export function getDispelType(spellId: string): DispelType | null {
-  const type = spellEffectData[spellId]?.dispelType;
-  if (
-    type === "Magic" ||
-    type === "Poison" ||
-    type === "Curse" ||
-    type === "Disease" ||
-    type === "Bleed"
-  )
-    return type;
+  const type = officialDispelType(spellId);
+  if (type !== null) return type;
   // Fall back to our curated map for CC spells missing from spellEffects.json.
   return DISPEL_TYPE_FALLBACK[spellId] ?? null;
 }
@@ -3010,9 +3006,10 @@ export function wasRemovedByAllyDispel(
   );
 }
 
-/** The 50 ms SPELL_DISPEL ↔ SPELL_AURA_REMOVED pairing tolerance (see B11
- * above), shared by both removal matchers. */
-export const ALLY_DISPEL_MATCH_TOLERANCE_S = 0.05;
+// The 50 ms SPELL_DISPEL ↔ SPELL_AURA_REMOVED pairing tolerance (see B11
+// above) lives in the leaf `auraRebroadcast.ts` so `buffDuration.ts` reads it
+// without an import cycle; re-exported for the existing importers.
+export { ALLY_DISPEL_MATCH_TOLERANCE_S };
 
 /** A root's removal this close to one of its DR-tier lengths is it running
  * out (T118). */
@@ -3692,11 +3689,7 @@ function reconstructDispelSummaryUncached(
               (d) =>
                 d.logLine.timestamp >= ts &&
                 d.logLine.timestamp <= ts + PENALTY_WINDOW_MS &&
-                !isRedistributedDamageRow(
-                  targetUnitForPenalty,
-                  d,
-                  rosterSides,
-                ),
+                !isRedistributedDamageRow(targetUnitForPenalty, d, rosterSides),
             )
             .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
           event.penaltyDamageBaseline = targetUnitForPenalty.damageIn
@@ -3704,11 +3697,7 @@ function reconstructDispelSummaryUncached(
               (d) =>
                 d.logLine.timestamp >= ts - PENALTY_WINDOW_MS &&
                 d.logLine.timestamp < ts &&
-                !isRedistributedDamageRow(
-                  targetUnitForPenalty,
-                  d,
-                  rosterSides,
-                ),
+                !isRedistributedDamageRow(targetUnitForPenalty, d, rosterSides),
             )
             .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
         }

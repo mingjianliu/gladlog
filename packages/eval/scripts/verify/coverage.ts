@@ -69,7 +69,10 @@ export class CoverageTracker {
         fail.push(...kinds);
       }
     }
-    if (hit.length + fail.length > 0) this.rows.push({ archive, hit, fail });
+    // sorted: the order a worker's maps were filled in depends on how the walk
+    // was chunked, and coverage.json must not (codex 80-PIPE-268-M9 #3)
+    if (hit.length + fail.length > 0)
+      this.rows.push({ archive, hit: hit.sort(), fail: fail.sort() });
   }
 }
 

@@ -1899,5 +1899,252 @@
  *  led by Champion's Spear that had passed only on the bracket-wide
  *  fallback. The cd-hoarded reference count reads 16,063.
  *  See docs/prompt-version-history.md.
+ *
+ * v664 (2026-11-24; pipeline batch B193, T261): A control debuff that a
+ *  Greater Invisibility holder's own press put on its target, logged in the
+ *  same millisecond just below the invisibility's APPLIED, is no longer
+ *  read as the mage's next action ending the invisibility: the kill
+ *  window's stealth split applies again (wide: one round, 0c2f3878 r2,
+ *  among the 391 of 727 wide archives screened; the 605: no change).
+ *  See docs/prompt-version-history.md.
+ *
+ * v665 (2026-11-24; pipeline batch B199, T263): No prompt change: the
+ *  verify runner streams the corpus scans' JSON reports and can cut a wide
+ *  walk into chunks and rerun only its join (eval tooling, T263). The
+ *  number moves because every batch carries one.
+ *  See docs/prompt-version-history.md.
+ *
+ * v666 (2026-11-24; pipeline batch B250, T161): The burst ledger reads a
+ *  press's end on its caster: a press that put copies of its aura on its
+ *  caster and a teammate (or an opponent that stole it) is cut where the
+ *  caster's own copy ended, while the threat readers keep the copy that
+ *  ended last; an effect on the enemy target (a DoT, a root) keeps the
+ *  span. A burst with no ally offensive cooldown on the player says so: `No
+ *  ally offensive CD on you during this burst.` (was `Solo burst`).
+ *  See docs/prompt-version-history.md.
+ *
+ * v667 (2026-11-25; pipeline batch B251, T256): Whether a landed control
+ *  answers an enemy burst is decided by the control LANDING inside the
+ *  response span, while the printed time stays its press (ruling R109,
+ *  extending R90): a press a moment before the span whose control landed
+ *  inside it now answers (`2.2s before it opened`), and a press at the
+ *  span's end whose control landed past it no longer does.
+ *  See docs/prompt-version-history.md.
+ *
+ * v668 (2026-11-25; pipeline batch B252, T189): An enemy defensive put up
+ *  by another cast than its aura (Peaceweaver by Restoral; a proc a
+ *  teammate's press set off) prints the HP at that press: the press's own
+ *  heal logged a millisecond before its cast row is the cut (signed
+ *  exception 1), so the line no longer reads the healed HP.
+ *  See docs/prompt-version-history.md.
+ *
+ * v669 (2026-11-25; pipeline batch B253, T253): A teammate's or their
+ *  pet's kick that the log refused IMMUNE on an enemy player prints the
+ *  existing [KICK] missed line (`X's <kick> on <unit> missed — IMMUNE
+ *  (<aura>)`), the shape enemy kicks refused on our team already print
+ *  (ruling R106); roots and Ice Nova unchanged.
+ *  See docs/prompt-version-history.md.
+ *
+ * v670 (2026-11-25; pipeline batch B254, T245): Spectral Illusion 1250385,
+ *  the second cast row a Fade logs with the Spectral Illusion talent, is a
+ *  talent's proc, not a press: it no longer prints a [YOU] [CAST] line
+ *  beside the Fade.
+ *  See docs/prompt-version-history.md.
+ *
+ * v671 (2026-11-25; pipeline batch B211, T259; was B202 / PV 667): A Frenzied Regeneration
+ *  that Well-Honed Instincts put up (its fresh 382912 marker, no press) now
+ *  gets its own [ENEMY DEF] line tagged [no press logged], and KILL
+ *  ATTEMPTS says the druid self-saved with it instead of popping it, unless
+ *  the druid's own press of it follows in the span (then popped, stamped at
+ *  the press). A re-listed proc aura is up only within its life.
+ *  See docs/prompt-version-history.md.
+ *
+ * v672 (2026-11-26; pipeline batch B218, T194): A kick is no longer
+ *  called "JUKED by fake X" when the bar has no end row and a player on the
+ *  kicker's side dropped as a target inside it (Shadowmeld / Feign Death /
+ *  Transfer), nor when the stop is logged more than 300 ms after the
+ *  interrupt; Touch of Karma stacks print once, freeing the cap's slots the
+ *  duplicates held; a Cheetah press reads the hunter's own 16 s (Aspect of
+ *  the Fox) where it printed 12 s. See docs/prompt-version-history.md.
+ *
+ * v673 (2026-11-26; pipeline batch B222, T192): The prompt owner's own
+ *  Vanish that read as ended early names the own press that ended it
+ *  ("ended by your own Cheap Shot") instead of "no dispel logged" when the
+ *  log shows a qualifying opener at the removal. See
+ *  docs/prompt-version-history.md.
+ *
+ * v674 (2026-11-26; pipeline batch B255, WSL bundle W1: T225 T244 T235 T251
+ *  T258 T257 T190 T242): deferral shields named from one table (Refractive
+ *  Images); a teammate Mistweaver's Transcendence: Transfer gets its [PRESS]
+ *  line; a FAILED kill attempt that met a break names the external after it;
+ *  Anti-Magic Shell answers a burst as a wall and the response span opens at
+ *  the opener's own millisecond; team heal walls are named in [BURST
+ *  ANSWERED]; Defy Fate prints its cheat-death proc; [NO HEAL CAST] ignores
+ *  placeholder reach rows; more DB2 control auras are recognised. See
+ *  docs/prompt-version-history.md.
+ *
+ * v675 (2026-11-26; pipeline batch B256, Mac bundle M1: T278 T281, with the
+ *  eval-only T243 T249 T250 T262 T267): an Adaptation lockout wiped by its
+ *  holder's death keeps its DB2 60 s, so the trinket countdown and the
+ *  [DEATH] trinket note no longer read the wipe as the trinket's return; a
+ *  cast that landed before an immunity or wall opened is no longer listed as
+ *  cast into it, and one leaves a wall's count only on evidence that another
+ *  aura refused it. See docs/prompt-version-history.md.
+ *
+ * v676 (2026-11-26; pipeline batch B257, WSL bundle W2: T241 T166 T246):
+ *  Dash, Survival Instincts and the Devourer Demon Hunter's Voidblade /
+ *  Pierce the Veil (Voidrush: Collapsing Star takes 10 s off) follow their
+ *  talent-scripted reductions; the burst ledger names an opener pressed in
+ *  the burst's first second and states a wall's school only when the ledger
+ *  holds it; Spiritwalker's Aegis / Grace last their talented length. See
+ *  docs/prompt-version-history.md.
+ *
+ * v677 (2026-11-27; pipeline batch B258, Mac bundle M2: T237 T248 T260 T239
+ *  T266 T285 T269): burst readers stop at the round's end and count a
+ *  channel's trailing or absorbed last tick; [RES] enemy gives no 8 s window
+ *  to a press whose triggered effect aura never logged; Demonic Circle:
+ *  Teleport's cooldown takes Impish Instincts' time off from a melee or
+ *  ranged hit (DB2 damage class) or a Physical one; a Spell Reflection return
+ *  goes to the reflect its own millisecond names when that reflect is inside
+ *  the direct-return window; a cut empower hold's cast row is matched
+ *  exactly, in log order. See docs/prompt-version-history.md.
+ *
+ * v678 (2026-11-27; pipeline batch B259, Mac eval-only bundle E1: T277
+ *  T304): no prompt line changes (captures on 605 and 1215 identical to
+ *  v677's); scan readers that flagged right product lines are corrected,
+ *  and the periodic-aura table counts an aura-226 trigger. See
+ *  docs/prompt-version-history.md.
+ *
+ * v679 (2026-11-27; pipeline batch B261, WSL bundle W3: T240): the
+ *  Mistweaver kick's cooldown reads Thunder Focus Tea and Rushing Wind Kick
+ *  (a tea-empowered kick's 9 s is that press's own cooldown). The set-bonus
+ *  kick charge is not modelled yet (recorded, deferred: a bonus-charge kick
+ *  still counts as a normal spend). The 605 and 12.1.5 captures are
+ *  byte-identical, but the model does feed printed lines (the
+ *  `locked N of the last 12s` lockout tally), so a round outside both corpora
+ *  can print a different number. See docs/prompt-version-history.md.
+ *
+ * v680 (2026-11-27; pipeline batch B262, WSL bundle W4: T273 T230): three
+ *  lengths the [PRESS] line printed short (Roll the Bones lasts its
+ *  enhancement's length, Between the Eyes counts supercharged points,
+ *  Everlasting Elements' Earth Elemental), with the Restless Blades ledger's
+ *  Adrenaline Rush readiness in [RES]; the Aura Mastery [CD PRIOR] cohort is
+ *  the wall's (no line changes on the 605 or 12.1.5 corpus, but a round
+ *  outside them can lose a [CD PRIOR] line, and the shipped reference table
+ *  keeps the pooled cohort until it is regenerated). See
+ *  docs/prompt-version-history.md.
+ *
+ * v682 (2026-11-27; pipeline batch B264, Mac bundle M3: T284 (b, c) T287
+ *  T270 T292): a trigger window's press reads its length from the effect
+ *  that took it over (Tricks of the Trade); a bolt-measured channel ends at its bolts
+ *  (Ultimate Penitence); our side's aura-only lines stop at the round's end;
+ *  Brewmaster brews read their Keg Smash / Tiger Palm / Black Ox Brew
+ *  reductions; a charge-cap buff keeps a second Frenzied Regeneration
+ *  press. See docs/prompt-version-history.md.
+ *
+ * v683 (2026-11-28; pipeline batch B265, Mac bundle M4: T268 T270b T291 T307
+ *  T308): 12.1.5's EU go-live a day after NA (Holy Priest cooldowns on EU logs
+ *  of that day); a one-charge give-back is a reset for the 2 s fold
+ *  (Apotheosis -> Chastise); Void Metamorphosis prints as a press the log
+ *  writes only as its form; a surely-up burst span ends at its last evidence
+ *  row. See docs/prompt-version-history.md.
+ *
+ * v684 (2026-11-28; Mac bundle M5: T314 T324 T321 T329 T330 T319 T274 T323
+ *  T309 T289 T316): an enemy Feign Death without Survival Tactics prints its
+ *  [ENEMY DEF] line; a save pressed unseen says `removed early` only when even
+ *  its unseen life falls short; Dark Transformation, Pillar of Frost and
+ *  Combustion read their talent extensions; Tear reads Circle of Life and
+ *  Death; a Windwalker's Rising Sun Kick / Fists of Fury read Sharp Reflexes
+ *  and Zenith, and Rushing Wind Kick leaves the kick's charge alone; a
+ *  ranged kit entry's soonest return is never above the unit's own shortest
+ *  recast, and the kit legend no longer says it is the [RES] range. See
+ *  docs/prompt-version-history.md.
+ *
+ * v685 (2026-11-28; Mac bundle M6: T334 T339 T318 T293 T322): a teammate's
+ *  Lead the Charge gives a nearby unit's movement cooldown 3 s back; the
+ *  rescued unit's Rescue row is not its press; a kick-eaten lock no longer
+ *  ends on an action-bar override gained after the kicked cast began; a
+ *  proc's healing after a break press is no self-heal answer. See
+ *  docs/prompt-version-history.md.
+ * v686 (2026-11-28; pipeline batch B269, WSL bundles W5 + W6 + W7: T193,
+ *  T264 T255, T272 T283): Ebon Fever cuts Virulent / Dread Plague to 18 s and
+ *  a re-stated dot is the run it re-states ([ROT PRESSURE]); Eye Beam's
+ *  Cycle of Hatred back times; Kingsbane's stacking buff is its press's own
+ *  effect, not a second `(no press)` cooldown; the Outlaw cooldown ledger
+ *  credits Restless Blades per press (user rulings R119 / R120); a deferral
+ *  shield's absorb rows count as the attacker's damage (user ruling
+ *  2026-11-26). See docs/prompt-version-history.md.
+ * v687 (2026-11-29; Mac bundle M7: T254 T337 T350 T336 T317 T359 T347 and
+ *  seven eval / desktop / docs tickets): silences with a cooldown of their own
+ *  are controls in the kit ([YOU] / [TEAM] [CC], user ruling R107); a Havoc
+ *  demon form runs its presses, Eye Beams and Shattered Destiny's Fury; a
+ *  kill-window hold of an Anti-Magic Shell ends at its REMOVED (R50); a
+ *  Hymn's Guardian Spirit is no press; a Stasis replay reads the storing
+ *  aura's doses; gap-closer readiness reads the shared cooldown model; a
+ *  kick's lock does not stop a late override. See
+ *  docs/prompt-version-history.md.
+ * v688 (2026-11-29; pipeline WSL bundle A = W8 + W9 + E1 + W10a: T252 T286
+ *  T296 T247 T297 T282 T288 T303 and four eval tickets): our disarm on an
+ *  enemy prints the [DISARM] line and a refused disarm press its miss (user
+ *  ruling R105); a disarm or root the round ended on takes no trinket tail
+ *  on either side; a press's own trigger heal logged just before its row is
+ *  the press's; Survival Instincts is priced by log date and Survival of the
+ *  Fittest with Shell Cover at 33 %; Guardian Spirit's clock starts at the
+ *  pressed buff's end; one Felblade press is one press; a Mistweaver's
+ *  Fortifying Brew holds damage back like Stagger. See
+ *  docs/prompt-version-history.md.
+
+ * v689 (2026-11-30; pipeline WSL bundle B: T301 T279 T310 T320 T340 T341
+ *  T302 T326 T373 T325 T372 T290 T344 T345 T265 T313 T306 T280 T305 T311
+ *  T356 T312 T331): a reflected copy of an offensive debuff on its original
+ *  caster is no evidence that cooldown is active; a Command Demon press is no
+ *  pet Spell Lock; Purgatory and Kill or Be Killed print as enemy cheat-death
+ *  procs; offensive-aura lives come from the one interval builder; a later,
+ *  separate refusal is no cast bar's end; an offensive re-stealth Vanish its
+ *  holder ends with its own action is no forced immunity; a pet's baited kick
+ *  is its owner's; DoTs and Melt Armor carry their extensions, Dawnlight +8 s
+ *  per spent charge on a target already carrying the caster's copy, and a
+ *  DoT re-pressed as REMOVED + APPLIED re-anchors like a refresh; a guarded
+ *  position read never interpolates across a long gap; [HEALER EXPOSURE]
+ *  drops a control the healer cannot be targeted by, whose stun cannot land
+ *  on the healer's creature type, or that is out of its own cast's reach.
+ *  See docs/prompt-version-history.md.
+ * v690 (2026-12-01; pipeline Mac bundle M8: T352 T363 T369 T364 T227 T360
+ *  T361 T365 T366 T367 T368 T370 T371 T392 T391 T378 T399 T377 T382 T383
+ *  T385 T390 T419): a released Stasis is read off its doses; a haste-scaled
+ *  cooldown is priced with the unit's logged haste rating, and class
+ *  passives and charge categories count as haste-scaled; a silence press
+ *  carries its landing's DR; health a unit's own side moved onto it is out
+ *  of the crisis's damage; a root answers a burst only on a melee spec, a
+ *  disarm on a weapon-dependent spec (never over a hard CC); a dispel
+ *  backlash never counts toward the burst danger level; a racial ends a
+ *  silence only at its own REMOVED; interrupt and md-cyclone readiness ask
+ *  the shared cooldown model, and a free purge's talents apply (Improved
+ *  Spellsteal's 4 s); an unseen Medallion press spends the PvP trinket and
+ *  prints its countdown as `(≤Ns left)`; Cenarius' Guidance, Soul
+ *  Immolation, Windwalker's 12.0 4pc, Vicious Agility and the Mistweaver
+ *  12.1 4pc kick are modelled; the behaviorPrior / burstWindowPrior tables
+ *  are regenerated. See docs/prompt-version-history.md.
+ *
+ * v691 (2026-12-01; pipeline Mac bundle M9, batch B282: T404 T421 T418): No
+ *  change to the page (eval-only batch): scan5 shares round-level producer
+ *  work, gates import the producer's predicates instead of restating them,
+ *  and verify splits its walk into chunks.
+ *  See docs/prompt-version-history.md.
+ *
+ * v692 (2026-12-02; pipeline WSL bundle C: T380 T381 T411 T406 T397 T415
+ *  T276 T417 T375 T407 T338): a press's own reflected chains below the 5 %
+ *  floor combine with its companion damage into one [REFLECTED] line when
+ *  their sum reaches it; [ENEMY HARD CAST] reads the bolt's outcome from its
+ *  own cast id; Between the Eyes and Holy Bulwark print `lasts` from their
+ *  own buff; a shapeshift form re-sent within 5 ms is one aura; Breath of
+ *  Sindragosa grows with the stacks it consumes and Arcane Surge carries
+ *  Savor the Moment; two released Stasis doses of one millisecond are both
+ *  kept, each claiming its own press unless two different spells were cast
+ *  within 5 ms; a no-press kit ability, a summon's caster label, a
+ *  refusal-proven silence and a control the round's end censored follow GH
+ *  #225 section B; a Marksmanship shot's range is a floor, so the kick-eaten
+ *  count abstains past it; the kill-attempt, Sacrifice and duration gates
+ *  read the producer's own predicates. See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 663;
+export const PROMPT_VERSION = 692;

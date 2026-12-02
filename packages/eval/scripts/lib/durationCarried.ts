@@ -14,7 +14,14 @@ import {
 import {
   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
+  TOOLTIP_PER_HIT_DURATIONS,
 } from "@gladlog/analysis/src/data/talentDurationTooltips";
+import {
+  DEMON_FORM_AURA_ID,
+  DEMONIC_TALENT_ID,
+  METAMORPHOSIS_ID,
+  SHATTERED_DESTINY_TALENT_ID,
+} from "@gladlog/analysis/src/utils/demonForm";
 
 /** The product tables that price a talent's effect on an aura's duration. */
 export function durationPairCarriedBy(
@@ -25,7 +32,11 @@ export function durationPairCarriedBy(
     [
       ...(BUFF_DURATION_TALENT_MODIFIERS[target] ?? []),
       ...(CC_DURATION_TALENT_MODIFIERS[target] ?? []),
-    ].some((m) => m.talentSpellId === talent)
+    ].some(
+      (m) =>
+        m.talentSpellId === talent ||
+        ("specPassiveSpellId" in m && m.specPassiveSpellId === talent),
+    )
   )
     return "hand";
   if (
@@ -34,7 +45,26 @@ export function durationPairCarriedBy(
     )
   )
     return "tooltip";
-  if (TOOLTIP_PER_EVENT_DURATIONS[target]?.talentSpellId === talent)
+  // T337: a Havoc demon form's length is `demonFormSeconds` — Demonic's
+  // 5 s per Eye Beam and Shattered Destiny's 0.1 s per 12 Fury priced
+  if (
+    (target === DEMON_FORM_AURA_ID || target === METAMORPHOSIS_ID) &&
+    (talent === DEMONIC_TALENT_ID || talent === SHATTERED_DESTINY_TALENT_ID)
+  )
+    return "per-event";
+  const perEvent = TOOLTIP_PER_EVENT_DURATIONS[target];
+  if (
+    perEvent?.talentSpellId === talent ||
+    // a row's second talent (codex 85-tk-L5-T309-1 #7: Savor the Moment)
+    (perEvent?.event === "aura-gain" &&
+      perEvent.startStacks?.talentSpellId === talent)
+  )
+    return "per-event";
+  if (
+    (TOOLTIP_PER_HIT_DURATIONS[target] ?? []).some(
+      (r) => r.talentSpellId === talent,
+    )
+  )
     return "per-event";
   return undefined;
 }
@@ -50,6 +80,7 @@ export function durationAuraCarryingTalent(talent: string): string | undefined {
     ...Object.keys(CC_DURATION_TALENT_MODIFIERS),
     ...Object.keys(TOOLTIP_DURATION_ROWS),
     ...Object.keys(TOOLTIP_PER_EVENT_DURATIONS),
+    ...Object.keys(TOOLTIP_PER_HIT_DURATIONS),
   ]);
   for (const aura of auras)
     if (durationPairCarriedBy(aura, talent) !== undefined) return aura;

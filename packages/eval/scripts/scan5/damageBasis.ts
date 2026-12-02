@@ -88,6 +88,7 @@
  *    100 shares on 20 rounds wrong, the product none.
  *    Counted: every `[ENEMY DEF]` line with a `| during it:`.
  */
+import { stackedDefensiveKeyOf } from "@gladlog/analysis/src/analysis/stackedDefensives";
 import {
   resolveMitigation,
   strongestComponentPct,
@@ -113,10 +114,20 @@ import {
   drWallMissesSpellSchool,
   immunityStopsSpellSchool,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
-import { isAttackerSideAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
+import {
+  DEFERRAL_ROW_ONLY_SHIELD_IDS,
+  DEFERRAL_SHIELD_DAMAGE_IDS,
+  isAttackerSideAbsorb,
+  isDeferralWall,
+  isRedistributionRow,
+} from "@gladlog/analysis/src/utils/incomingPressure";
 import { withoutDeferralTag } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import { isAutomaticCastRow } from "@gladlog/analysis/src/utils/pressRow";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
+import {
+  buildRosterSides,
+  type RosterSides,
+} from "@gladlog/analysis/src/utils/rosterSide";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
@@ -146,7 +157,11 @@ export const CHECKS = [
   "duringEndRow",
 ] as const;
 
-export const DEFERRAL_SHIELDS = new Set(["357170", "410355", "386124"]);
+/** the product's one table (pipeline T251: the hand copy here would have
+ * missed Refractive Images when it joined, as corpusFactScan's did Fel Armor) */
+export const DEFERRAL_SHIELDS = new Set(
+  Object.keys(DEFERRAL_SHIELD_DAMAGE_IDS),
+);
 const REDISTRIBUTION_IDS = new Set(["98021", "451963", "469704"]);
 const REDISTRIBUTION_NAMES = [
   "Spirit Link",
@@ -188,10 +203,24 @@ const landedOn = (
   b: number,
   src?: Set<string>,
   close?: CloseRow,
+  /** with the roster's sides, only a row its own side moved onto it is
+   * redistribution (`isRedistributionRow`); without, any row of those ids */
+  sides?: RosterSides,
 ): number =>
   ((v.damageIn ?? []) as any[])
     .filter((d) => inSpan(d, a, b, close) && (!src || src.has(d.srcUnitId)))
-    .filter((d) => !REDISTRIBUTION_IDS.has(String(d.spellId)))
+    .filter((d) =>
+      sides
+        ? !isRedistributionRow(
+            v,
+            String(d.spellId),
+            d.srcUnitId,
+            d.srcUnitFlags,
+            d.destUnitFlags,
+            sides,
+          )
+        : !REDISTRIBUTION_IDS.has(String(d.spellId)),
+    )
     .reduce((n, d) => n + Math.abs(d.effectiveAmount ?? 0), 0);
 const absorbedOn = (
   v: any,
@@ -199,14 +228,26 @@ const absorbedOn = (
   b: number,
   src?: Set<string>,
   close?: CloseRow,
+  sides?: RosterSides,
 ): number =>
   ((v.absorbsIn ?? []) as any[])
     .filter((r) => inSpan(r, a, b, close) && (!src || src.has(r.attackerId)))
     .filter((r) => !DEFERRAL_SHIELDS.has(String(r.spellId)))
-    .filter((r) => !REDISTRIBUTION_IDS.has(String(r.attackSpellId)))
+    .filter((r) =>
+      sides
+        ? !isRedistributionRow(
+            v,
+            String(r.attackSpellId),
+            r.attackerId,
+            undefined,
+            undefined,
+            sides,
+          )
+        : !REDISTRIBUTION_IDS.has(String(r.attackSpellId)),
+    )
     // what the unit TOOK leaves out an absorb that sat on the attacker; a
     // sum over given attackers is what THEY SENT and keeps it — the
-    // product's two readings (`isDamageTakenRow` / `isDamageSentRow`,
+    // product's two readings (`isDamageTakenRow` / `damageSentAmount`,
     // pipeline T160, user rulings R84, R87)
     .filter((r) => !!src || !isAttackerSideAbsorb(r))
     .reduce((n, r) => n + Math.abs(r.absorbedAmount ?? 0), 0);
@@ -248,13 +289,6 @@ function duringExternalShare(ctx: IRoundCtx): void {
     // name, or a re-broadcast, can open first (55-3 0:24: own Obsidian Scales
     // 24.647, the ally's 24.976)
     const caster = ctx.unitOfPid(ENEMY_DEF_CASTER.exec(line)?.[1]);
-    const press = successesOf(caster ?? {}).find(
-      (c) =>
-        tsOf(c) >= lo &&
-        tsOf(c) < lo + 1000 &&
-        nameOf(c.spellId, c.spellName) === m[3],
-    );
-    const anchor = press ? tsOf(press) : lo;
     const named = ((target.auraEvents ?? []) as any[]).filter(
       (a) =>
         (ev(a) === APPLIED || ev(a) === REFRESH) &&
@@ -263,9 +297,42 @@ function duringExternalShare(ctx: IRoundCtx): void {
         nameOf(a.spellId, a.spellName) === m[3],
     );
     const fromCaster = named.filter((a) => a.srcUnitId === caster?.id);
-    const applied = (fromCaster.length > 0 ? fromCaster : named).sort(
-      (a, b) => Math.abs(tsOf(a) - anchor) - Math.abs(tsOf(b) - anchor),
-    )[0];
+    const openingNear = (anchor: number): any =>
+      [...(fromCaster.length > 0 ? fromCaster : named)].sort(
+        (a, b) => Math.abs(tsOf(a) - anchor) - Math.abs(tsOf(b) - anchor),
+      )[0];
+    // two presses of the name in the printed second (a second charge of Pain
+    // Suppression 144 ms after the first, T277 820bc81e r3 1:21) print two
+    // lines, the first closed at the second's REFRESH: each line is the
+    // press whose opening row + printed length lands nearest a closing row
+    // of the aura (its REMOVED, the next press's REFRESH) — the first press
+    // read for both put the first line's slice into the second's span
+    const presses = successesOf(caster ?? {}).filter(
+      (c) =>
+        tsOf(c) >= lo &&
+        tsOf(c) < lo + 1000 &&
+        nameOf(c.spellId, c.spellName) === m[3],
+    );
+    const closeGap = (c: any): number => {
+      const open = openingNear(tsOf(c));
+      if (open === undefined) return Infinity;
+      const end = tsOf(open) + +m[5]! * 1000;
+      let best = Infinity;
+      for (const a of (target.auraEvents ?? []) as any[])
+        if (
+          (ev(a) === REMOVED || ev(a) === REFRESH) &&
+          tsOf(a) > tsOf(open) &&
+          nameOf(a.spellId, a.spellName) === m[3]
+        )
+          best = Math.min(best, Math.abs(tsOf(a) - end));
+      return best;
+    };
+    const press =
+      presses.length > 1
+        ? [...presses].sort((a, b) => closeGap(a) - closeGap(b))[0]
+        : presses[0];
+    const anchor = press ? tsOf(press) : lo;
+    const applied = openingNear(anchor);
     // an APPLIED inside the target's re-stating batch (≥ 6 APPLIED rows on
     // it within 5 ms: the target seen again) only showed an aura its press
     // had put up (fact9 D19, 36-12 r12 1:09: Life Cocoon cast on a vanished
@@ -469,11 +536,14 @@ function duringExternalShare(ctx: IRoundCtx): void {
 const BURST_HEAD = /^\s*Burst #\d+ — (\d+):(\d\d)–(\d+):(\d\d)/;
 // items are joined with "; " (`formatAllyOverlaps`); a ", " read only the
 // first of a line (codex 85-tk-I-T94-1b #1)
+// the cooldown's name may carry parentheses (`Malevolence (no press)`):
+// an item runs to the next `; ` (T283 review 1c #1, 3c66550b r1)
 export const ALLY_ITEM =
-  /(?:: |; )(\S+) ([^(),]+?) (\d+(?:\.\d+)?)s \(their top target in it: (\S+) ([\d.]+)M\)/g;
+  /(?:: |; )(\S+) ([^;]+?) (\d+(?:\.\d+)?)s \(their top target in it: (\S+) ([\d.]+)M\)/g;
 
 function allyOverlapDeferral(ctx: IRoundCtx): void {
   let burst: [number, number] | undefined;
+  const sides = buildRosterSides(ctx.units as any[]);
   // the producer's own ledger, built once and only for a round that prints
   // an overlap: its entries carry the span each figure was summed over
   let ledger: ReturnType<typeof analyzeBurstLedger> | undefined;
@@ -501,8 +571,12 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
     // target, in print order (the ledger's order)
     const printedTimes = new Map<string, number>();
     const items = [...line.matchAll(ALLY_ITEM)];
+    // an item is matched to the ledger by burst second, ally, cooldown and
+    // printed length — never by the printed target: a reading that changes
+    // the winner must not lose the item's span (T283 review 1b #1, 127a193d
+    // r1: Time Dilation's held rows moved the top target)
     const keyOf = (m: RegExpMatchArray) =>
-      `${m[1]}|${m[2]}|${(+m[3]!).toFixed(1)}|${m[4]}`;
+      `${m[1]}|${m[2]}|${(+m[3]!).toFixed(1)}`;
     for (const m of items) {
       const ally = ctx.byName.get(m[1]!);
       const target = ctx.byName.get(m[4]!);
@@ -511,6 +585,7 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
       const printed = +m[5]! * 1e6;
       const src = attackersOf(ctx, ally);
       const seconds = +m[3]!;
+      const pressName = m[2]!.replace(/ \(no press\)$/, "");
       const fromB = ctx.start + burst[0] * 1000;
       const toB = ctx.start + burst[1] * 1000;
       // the header's seconds are floored: the burst opened at the owner's press
@@ -520,18 +595,15 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
       const press = successesOf(ally)
         .filter(
           (c) =>
-            nameOf(c.spellId, c.spellName) === m[2] && tsOf(c) <= toB + 1000,
+            nameOf(c.spellId, c.spellName) === pressName &&
+            tsOf(c) <= toB + 1000,
         )
         .map(tsOf);
       // the overlap opens at the burst or at the press, closes at either end;
       // which of them is the real one the line does not say, so a span that
-      // reads the printed figure with no deferral row clears the item
+      // reads the printed figure clears the item
       const opens = [fromB, ...opened, ...press.filter((t) => t >= fromB)];
       // T94: the span the producer summed, when its ledger holds this item
-      // (same burst second, ally, cooldown, printed length and target) — the
-      // guessed spans below are a tenth of a second and a floored burst end
-      // loose, and a hit on that edge was read as "only matches with the
-      // deferral rows" (Goremaw's Bite 1.2 s, 133,692 + 1,463)
       const summed = ledgerOf()
         .filter((e) => toRenderSecond(e.fromSeconds) === burst![0])
         .flatMap((e) => e.allyCDsOverlapping)
@@ -539,15 +611,12 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
           (a) =>
             a.playerName === ally.name &&
             a.spellName === m[2] &&
-            a.overlapSeconds.toFixed(1) === (+m[3]!).toFixed(1) &&
-            a.topTarget?.unitName === target.name,
+            a.overlapSeconds.toFixed(1) === (+m[3]!).toFixed(1),
         );
       // two overlaps of one cooldown can print alike (Soul Immolation,
-      // [11, 14.04] and [14.04, 17.08], both `3.0s` on one target): the
-      // n-th such item of the line is the n-th such ledger entry — any of
-      // them would let the second one's clean sum clear the first one's
-      // corrupted figure (codex 85-tk-I-T94-1 #1). A line and a ledger
-      // that do not count alike keep every span.
+      // [11, 14.04] and [14.04, 17.08], both `3.0s`): the n-th such item of
+      // the line is the n-th such ledger entry (codex 85-tk-I-T94-1 #1). A
+      // line and a ledger that do not count alike keep every span.
       const nth = printedTimes.get(keyOf(m)) ?? 0;
       printedTimes.set(keyOf(m), nth + 1);
       const alike = items.filter((x) => keyOf(x) === keyOf(m)).length;
@@ -564,9 +633,32 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
             ...opens.map((a) => [a, a + seconds * 1000] as const),
             [toB - seconds * 1000, toB] as const,
           ];
-      const cleanOf = (a: number, b: number): number =>
-        landedOn(target, a, b + 1, src) + absorbedOn(target, a, b + 1, src);
-      if (spans.some(([a, b]) => fmtLedger(cleanOf(a, b)) === m[5])) continue;
+      // the figure is what the ally SENT: landed, absorbed and the part a
+      // deferral shield held back, with its sign (user ruling 2026-11-26,
+      // T283; `damageSentAmount`). Two wrong readings of the deferral rows:
+      // by magnitude (fact7 D22, a Fel Armor correction counted twice) and
+      // left out (before the ruling)
+      // an ally's Void Leech on an enemy is damage it sent: only health a
+      // side moves onto its own is left out (1c #3)
+      const plainOf = (v: any, a: number, b: number): number =>
+        landedOn(v, a, b + 1, src, undefined, sides) +
+        absorbedOn(v, a, b + 1, src, undefined, sides);
+      const sentOf = (v: any, a: number, b: number): number =>
+        plainOf(v, a, b) + deferredOn(v, a, b + 1, src);
+      const enemies = ctx.players.filter(
+        (u) => u.reaction !== ctx.owner.reaction,
+      );
+      // …and the printed target is the one the ally sent the most
+      const isTop = (a: number, b: number): boolean =>
+        enemies.every(
+          (e) => e === target || sentOf(e, a, b) <= sentOf(target, a, b) + 1,
+        );
+      if (
+        spans.some(
+          ([a, b]) => fmtLedger(sentOf(target, a, b)) === m[5] && isTop(a, b),
+        )
+      )
+        continue;
       const abs = (a: number, b: number): number =>
         ((target.absorbsIn ?? []) as any[])
           .filter(
@@ -578,15 +670,32 @@ function allyOverlapDeferral(ctx: IRoundCtx): void {
           )
           .reduce((n, r) => n + Math.abs(r.absorbedAmount ?? 0), 0);
       for (const [a, b] of spans) {
-        const clean = cleanOf(a, b);
-        if (abs(a, b) < MIN_ABSORBED) continue;
-        if (fmtLedger(clean + abs(a, b)) !== m[5]) continue;
+        const plain = plainOf(target, a, b);
+        const signed = deferredOn(target, a, b + 1, src);
+        const topSent = Math.max(...enemies.map((e) => sentOf(e, a, b)));
+        // the figure read on the printed target but another one led, or the
+        // leader's figure printed under the wrong name (1c #2)
+        const kind =
+          fmtLedger(plain + signed) === m[5] ||
+          (!isTop(a, b) && fmtLedger(topSent) === m[5])
+            ? "wrongTopTarget"
+            : abs(a, b) !== signed && fmtLedger(plain + abs(a, b)) === m[5]
+              ? "summedByMagnitude"
+              : signed !== 0 && fmtLedger(plain) === m[5]
+                ? "deferralLeftOut"
+                : undefined;
+        if (!kind) continue;
+        const top = enemies
+          .map((e) => [e, sentOf(e, a, b)] as const)
+          .sort((x, y) => y[1] - x[1])[0];
         ctx.violate(
           "allyOverlapDeferral",
-          "summedByMagnitude",
+          kind,
           a,
           `${ally.name}#${m[2]}#${burst[0]}`,
-          `printed ${(printed / 1e6).toFixed(2)}M = ${Math.round(clean)} + ${Math.round(abs(a, b))} deferral rows`,
+          kind === "wrongTopTarget"
+            ? `printed ${target.name} ${(printed / 1e6).toFixed(2)}M, but ${top?.[0].name} was sent ${Math.round(top?.[1] ?? 0)}`
+            : `printed ${(printed / 1e6).toFixed(2)}M = ${Math.round(plain)} + ${kind === "summedByMagnitude" ? `${Math.round(abs(a, b))} deferral rows by magnitude` : `0 of ${Math.round(signed)} held back by a deferral shield`}`,
           line.trim().slice(0, 200),
         );
         break;
@@ -877,7 +986,11 @@ function stackedWallPrice(ctx: IRoundCtx): void {
       (!laterFrom || a.srcUnitId === laterFrom.id);
     const carrierAura = ((unit.auraEvents ?? []) as any[]).find(ofLater);
     if (!carrierAura) continue;
-    const res = resolveMitigation(String(carrierAura.spellId), {
+    // the product's key (`stackedDefensiveKeyOf`: Fortifying Brew runs as
+    // 120954, the table holds 115203 — keyed on the aura the line went
+    // unchecked, T303 review)
+    const auraId = String(carrierAura.spellId);
+    const res = resolveMitigation(stackedDefensiveKeyOf(auraId) ?? auraId, {
       carrierIsCaster: carrierAura.srcUnitId === unit.id,
       caster: ctx.units.find((u) => u.id === carrierAura.srcUnitId),
     });
@@ -885,7 +998,22 @@ function stackedWallPrice(ctx: IRoundCtx): void {
       ? strongestComponentPct(res, { includeImmunity: true })
       : undefined;
     if (!pct || pct.pctMin <= 0 || pct.pctMin >= 100) continue;
-    if (DEFERRAL_SHIELDS.has(String(carrierAura.spellId))) continue;
+    if (isDeferralWall(auraId)) continue;
+    // a Fortifying Brew's held part (`DEFERRAL_ROW_ONLY_SHIELD_IDS`) came
+    // after every reduction: it is in the base whichever wall is the brew,
+    // as the product reads it
+    const rowOnlyHeld = (a: number, z: number) =>
+      ((unit.absorbsIn ?? []) as any[])
+        .filter(
+          (r) =>
+            DEFERRAL_ROW_ONLY_SHIELD_IDS.has(String(r.spellId)) &&
+            tsOf(r) >= a &&
+            tsOf(r) <= z,
+        )
+        .reduce((n, r) => n + (r.absorbedAmount ?? 0), 0);
+    // only health the unit's own side moved onto it is redistribution: a
+    // hostile Void Leech is damage (T303 review 1b #5)
+    const sides = buildRosterSides(ctx.units as any[]);
     const b = pct.pctMin / 100;
     const auras = ((unit.auraEvents ?? []) as any[]).filter(
       (a) => a.spellId === carrierAura.spellId && ofLater(a),
@@ -904,7 +1032,10 @@ function stackedWallPrice(ctx: IRoundCtx): void {
       ),
     );
     const priceTo = (to: number) => {
-      const dmg = landedOn(unit, fromMs, to) + absorbedOn(unit, fromMs, to);
+      const dmg =
+        landedOn(unit, fromMs, to, undefined, undefined, sides) +
+        absorbedOn(unit, fromMs, to, undefined, undefined, sides) +
+        rowOnlyHeld(fromMs, to);
       return { dmg, pct: ((dmg * b) / (1 - b) / maxHp) * 100 };
     };
     const { dmg, pct: truth } = priceTo(hi);

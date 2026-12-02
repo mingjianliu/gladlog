@@ -1,7 +1,7 @@
 {
   "meta": {
-    "generatedAt": "2026-11-24",
-    "corpus": "wowarenalogs archive, GH #115 regen 2026-11-21",
+    "generatedAt": "2026-12-01",
+    "corpus": "wowarenalogs archive, M8 review #1 regen 2026-12-01 (code 407dba4e8)",
     "weeks": [
       "2026-W33",
       "2026-W34",
@@ -13,14 +13,14 @@
   },
   "cells": {
     "2v2|healer|*": {
-      "nNoResp": 2971,
-      "deathNoResp": 0.32,
-      "nResp": 10220,
-      "deathResp": 0.09,
+      "nNoResp": 2842,
+      "deathNoResp": 0.33,
+      "nResp": 10082,
+      "deathResp": 0.1,
       "top": [
         [
           "carriedHeal",
-          0.34
+          0.35
         ],
         [
           "protective",
@@ -34,9 +34,9 @@
       "outcome": "ownDeath10s"
     },
     "2v2|healer|10-20%": {
-      "nNoResp": 1659,
-      "deathNoResp": 0.25,
-      "nResp": 4438,
+      "nNoResp": 1578,
+      "deathNoResp": 0.27,
+      "nResp": 4395,
       "deathResp": 0.08,
       "top": [
         [
@@ -55,9 +55,9 @@
       "outcome": "ownDeath10s"
     },
     "2v2|healer|>=20%": {
-      "nNoResp": 1312,
-      "deathNoResp": 0.4,
-      "nResp": 5782,
+      "nNoResp": 1264,
+      "deathNoResp": 0.41,
+      "nResp": 5687,
       "deathResp": 0.11,
       "top": [
         [
@@ -66,24 +66,24 @@
         ],
         [
           "protective",
-          0.25
+          0.26
         ],
         [
           "wall",
-          0.25
+          0.24
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "3v3|healer|*": {
-      "nNoResp": 486,
-      "deathNoResp": 0.12,
-      "nResp": 5061,
+      "nNoResp": 419,
+      "deathNoResp": 0.14,
+      "nResp": 4979,
       "deathResp": 0.05,
       "top": [
         [
           "selfHeal",
-          0.42
+          0.43
         ],
         [
           "carriedHeal",
@@ -91,16 +91,16 @@
         ],
         [
           "wall",
-          0.28
+          0.27
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "3v3|healer|10-20%": {
-      "nNoResp": 260,
-      "deathNoResp": 0.12,
-      "nResp": 1137,
-      "deathResp": 0.05,
+      "nNoResp": 227,
+      "deathNoResp": 0.14,
+      "nResp": 1155,
+      "deathResp": 0.06,
       "top": [
         [
           "carriedHeal",
@@ -112,20 +112,20 @@
         ],
         [
           "wall",
-          0.26
+          0.27
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "3v3|healer|>=20%": {
-      "nNoResp": 226,
-      "deathNoResp": 0.12,
-      "nResp": 3924,
+      "nNoResp": 192,
+      "deathNoResp": 0.15,
+      "nResp": 3824,
       "deathResp": 0.05,
       "top": [
         [
           "selfHeal",
-          0.44
+          0.45
         ],
         [
           "carriedHeal",
@@ -139,9 +139,9 @@
       "outcome": "ownDeath10s"
     },
     "Rated Solo Shuffle|healer|*": {
-      "nNoResp": 1206,
-      "deathNoResp": 0.36,
-      "nResp": 6938,
+      "nNoResp": 1037,
+      "deathNoResp": 0.35,
+      "nResp": 6704,
       "deathResp": 0.14,
       "top": [
         [
@@ -149,20 +149,20 @@
           0.36
         ],
         [
-          "wall",
-          0.32
+          "selfHeal",
+          0.33
         ],
         [
-          "selfHeal",
+          "wall",
           0.32
         ]
       ],
       "outcome": "teamDeath15s"
     },
     "Rated Solo Shuffle|healer|10-20%": {
-      "nNoResp": 673,
-      "deathNoResp": 0.36,
-      "nResp": 2354,
+      "nNoResp": 577,
+      "deathNoResp": 0.35,
+      "nResp": 2339,
       "deathResp": 0.15,
       "top": [
         [
@@ -175,16 +175,16 @@
         ],
         [
           "selfHeal",
-          0.26
+          0.27
         ]
       ],
       "outcome": "teamDeath15s"
     },
     "Rated Solo Shuffle|healer|>=20%": {
-      "nNoResp": 533,
+      "nNoResp": 460,
       "deathNoResp": 0.36,
-      "nResp": 4584,
-      "deathResp": 0.14,
+      "nResp": 4365,
+      "deathResp": 0.13,
       "top": [
         [
           "carriedHeal",
@@ -192,11 +192,11 @@
         ],
         [
           "selfHeal",
-          0.35
+          0.36
         ],
         [
           "wall",
-          0.34
+          0.33
         ]
       ],
       "outcome": "teamDeath15s"

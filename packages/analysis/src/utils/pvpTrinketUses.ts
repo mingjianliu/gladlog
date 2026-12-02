@@ -14,8 +14,13 @@
  * `readyAtMs` is when the trinket is back if the log says so — the matching
  * 336139 REMOVED for Adaptation, read from the log interval rather than a
  * constant (Game-Behaviour Rule: no DB2-checked constant yet); a lockout
- * still up at the round's end reads `Infinity`. Absent = the caller's
- * cooldown constant applies (the Medallion).
+ * still up at the round's end reads `Infinity`, and one REMOVED by its
+ * holder's death (`removedInDeathTeardown`) before its DB2 length reads to
+ * that length — the wipe is no return of the trinket (pipeline T278, 12.1.5
+ * audit 15-fc0bed09 r0: 336139 up 3:00.37, REMOVED 3:24.843, UNIT_DIED 2 ms
+ * later; "23s left" at 3:02 where ~58 s were, "PvP Trinket available" on
+ * the [DEATH] line). Absent = the caller's cooldown constant applies (the
+ * Medallion).
  *
  * Consumers: `ccTrinketAnalysis` (the [TRINKET] / [ENEMY TRINKET] lines and
  * every `pvpTrinketRemainingSecondsAt` reader), kill-attempt / kill-window
@@ -24,7 +29,10 @@
  */
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { spellEffectData } from "../data/spellEffectData";
 import { unitMemo } from "./combatMemo";
+import { hiddenAuraLifeMs, hiddenPressMs } from "./hiddenPress";
+import { deathTeardownWindowsMs, removedInDeathTeardown } from "./unitDeath";
 
 /** Gladiator's Medallion (active break-CC). */
 export const MEDALLION_SPELL_ID = "336126";
@@ -106,7 +114,22 @@ export function pvpTrinketUsesUncached(unit: ICombatUnit): IPvpTrinketUse[] {
           x.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
           x.logLine.timestamp >= lockOn.logLine.timestamp,
       );
-      readyAtMs = off ? off.logLine.timestamp : Number.POSITIVE_INFINITY;
+      // the lockout's own length: DB2 SpellMisc 336139 DurationIndex 858 =
+      // 60 s, no PvP index; every lockout that ran out in the audit ran 60.0
+      const lenS = spellEffectData[ADAPTATION_LOCKOUT_AURA_ID]?.durationSeconds;
+      const fullEndMs =
+        lenS !== undefined ? lockOn.logLine.timestamp + lenS * 1000 : undefined;
+      readyAtMs = !off
+        ? Number.POSITIVE_INFINITY
+        : fullEndMs !== undefined &&
+            off.logLine.timestamp < fullEndMs &&
+            removedInDeathTeardown(
+              deathTeardownWindowsMs(unit),
+              off.logLine.timestamp,
+              fullEndMs,
+            )
+          ? fullEndMs
+          : off.logLine.timestamp;
     }
     out.push({
       atMs: t,
@@ -115,6 +138,46 @@ export function pvpTrinketUsesUncached(unit: ICombatUnit): IPvpTrinketUse[] {
     });
   }
   return out.sort((a, b) => a.atMs - b.atMs);
+}
+
+/**
+ * The Medallion presses the unit made while unseen (log ms): no cast row,
+ * its 336126 self-aura listed new in the batch that re-states the unit — the
+ * shared cooldown ledger's own `hiddenPressMs`, so the trinket's readiness
+ * and `unitCooldownEntry` read the same presses (GH #159 family 5, pipeline
+ * T368; codex 85-tk-L10-T368-1 #1, ccada8e6 r0: the rogue's aura at 13.745 s
+ * as it came out of stealth, no cast row; the CC analysis read Scatter Shot
+ * at 38.042 s and three later controls "trinket available, unused").
+ * Timed at the batch, the latest the press can have been: READINESS only —
+ * the trinket readers add them as spends (`pvpTrinketRemainingSecondsAt`,
+ * `getTrinketStateAtTime`). They are no `pvpTrinketUses`: every reader of
+ * those dates a press (what it broke, the [TRINKET] line, a key moment),
+ * which a batch instant cannot.
+ */
+export function medallionHiddenPressMs(
+  unit: ICombatUnit,
+  /** the round's start (ms): a batch before it is no press of this round —
+   * the ledger's own bound (codex T368-1d #6: a resync at −3 s spent the
+   * new round's trinket) */
+  roundStartMs: number,
+): number[] {
+  return unitMemo(unit, "medallionHiddenPressMs", () =>
+    hiddenPressMs(unit, MEDALLION_SPELL_ID, Number.NEGATIVE_INFINITY),
+  ).filter((ms) => ms >= roundStartMs);
+}
+
+/**
+ * How long before its re-stated aura a hidden Medallion press can have been
+ * (ms): the aura is re-listed while it runs, so within its life
+ * (`hiddenAuraLifeMs`: 0.1 s + the lost-REMOVED slack) of the press. A
+ * hidden press at `t` lies in [t − lead, t] — the ledger's `timedAtLatest`.
+ * Pipeline T368 (codex -1b #2): a reading that claims the trinket SPENT
+ * counts the press from `t` and has it back from `t − lead + cd`; one that
+ * claims a lock-free READY counts it from `t − lead` and holds it to
+ * `t + cd`.
+ */
+export function medallionHiddenPressLeadMs(): number {
+  return hiddenAuraLifeMs(MEDALLION_SPELL_ID);
 }
 
 /**

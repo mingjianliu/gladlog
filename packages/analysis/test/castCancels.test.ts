@@ -8,6 +8,7 @@ import {
   castBarStartsOf,
   ownerCastCancels,
 } from "../src/utils/castCancels";
+import { analyzeKickAudit } from "../src/utils/kickAudit";
 import type { RawStreams } from "../src/utils/rawStreams";
 import {
   makeAuraEvent,
@@ -83,6 +84,37 @@ describe("ownerCastCancels", () => {
     ],
   };
 
+  // pipeline T194 (review 85-tk-L5-T194-1 #2): the kick audit reads a
+  // stopped bar's own stop instant through the cast-bar reader, as this
+  // ledger does — a Shadowmeld of the kicker's side at the stop is the
+  // target going away for both readers: no cancel counted, no baited kick.
+  // One away from the stop (here before the bar) changes neither.
+  it("a target-drop press at the stop: the ledger and the kick audit agree it was no fake", () => {
+    const withMeld = (atS: number) => {
+      const mate = makeUnit("e2", {
+        name: "Mate",
+        reaction: CombatUnitReaction.Hostile,
+        info: {},
+        spellCastEvents: [
+          makeSpellCastEvent("58984", at(atS), "e2", "Mate", "e2", "Mate"),
+        ],
+      });
+      return ownerCastCancels({
+        owner,
+        friends: [owner],
+        enemies: [enemy, mate],
+        combat: { ...combat, units: { p1: owner, e1: enemy, e2: mate } },
+        rawStreams: streams,
+      })!;
+    };
+    // the bar began at 50 s, was stopped at 50.3 s, the kick came at 50.6 s
+    const away = withMeld(49);
+    expect(away.baitedKicks.map((b) => b.atSeconds)).toEqual([50.6]);
+    const atStop = withMeld(50.3);
+    expect(atStop.baitedKicks).toEqual([]);
+    expect(atStop.cancels.length).toBe(away.cancels.length - 1);
+  });
+
   it("counts self-cancels with progress, skips CC / other reasons, finds the baited kick", () => {
     const r = ownerCastCancels({
       owner,
@@ -106,7 +138,10 @@ describe("ownerCastCancels", () => {
     ).toEqual([0, 6, 16, 26]);
     // a bar is a cooldown's when its completed cast would be a press of it
     expect(
-      castBarsOfCooldown(bars, owner, { spellId: "2061", spellName: "Flash Heal" }),
+      castBarsOfCooldown(bars, owner, {
+        spellId: "2061",
+        spellName: "Flash Heal",
+      }),
     ).toHaveLength(7);
     expect(
       castBarsOfCooldown(bars, owner, { spellId: "51514", spellName: "Hex" }),
@@ -117,6 +152,75 @@ describe("ownerCastCancels", () => {
       [50, 20],
     ]);
     expect(r.baitedKicks.map((b) => b.atSeconds)).toEqual([50.6]);
+  });
+
+  // GH #225 B3 (pipeline T375, 3c8cd2a3 r0 2:33.46): a Solar Beam the log
+  // writes no aura for, sent after the owner stopped a bar, silenced them —
+  // their next press was refused as silenced. The kick landed: the audit
+  // says so, and it is no baited kick.
+  it("a kick whose aura-less silence the owner's refusal proves is no bait", () => {
+    const druid = makeUnit("e1", {
+      name: "Enemy",
+      reaction: CombatUnitReaction.Hostile,
+      info: {},
+      spellCastEvents: [
+        makeSpellCastEvent("78675", at(50.6), "p1", "Me", "e1", "Enemy"),
+      ],
+    });
+    const run = (refused: boolean) => {
+      const rawStreams: RawStreams = {
+        ...streams,
+        castFailed: [
+          ...streams.castFailed,
+          ...(refused
+            ? [fail("2061", 51.2, "Can't do that while silenced")]
+            : []),
+        ],
+      };
+      const c = { ...combat, units: { p1: owner, e1: druid } };
+      return {
+        audit: analyzeKickAudit(druid, [owner], c, rawStreams).map(
+          (k) => k.result,
+        ),
+        baited: ownerCastCancels({
+          owner,
+          friends: [owner],
+          enemies: [druid],
+          combat: c,
+          rawStreams,
+        })!.baitedKicks.map((b) => b.atSeconds),
+      };
+    };
+    expect(run(true)).toEqual({ audit: ["silenced"], baited: [] });
+    // no refusal: nothing proves the silence, the stopped bar makes a juke
+    expect(run(false)).toEqual({ audit: ["juked"], baited: [50.6] });
+  });
+
+  // codex 85-tk-L7-T375-1 #3: a Wailing Arrow pressed in the Counter Shot's
+  // ms proves its own silence, not the kick's
+  it("B3:同一毫秒另一个技能的沉默不算这次打断命中", () => {
+    const hunter = makeUnit("e1", {
+      name: "Enemy",
+      reaction: CombatUnitReaction.Hostile,
+      info: {},
+      spellCastEvents: [
+        makeSpellCastEvent("147362", at(50.6), "p1", "Me", "e1", "Enemy"),
+        makeSpellCastEvent("392060", at(50.6), "p1", "Me", "e1", "Enemy"),
+      ],
+    });
+    const rawStreams: RawStreams = {
+      ...streams,
+      castFailed: [
+        ...streams.castFailed,
+        fail("2061", 51.2, "Can't do that while silenced"),
+      ],
+    };
+    const c = { ...combat, units: { p1: owner, e1: hunter } };
+    expect(
+      analyzeKickAudit(hunter, [owner], c, rawStreams)
+        .filter((k) => k.kickSpellId === "147362")
+        .map((k) => k.result),
+    ).toEqual(["juked"]);
   });
 
   it("does not credit a juked kick that followed a CC'd or line-of-sight-failed cast", () => {
@@ -170,7 +274,13 @@ describe("ownerCastCancels", () => {
     const dazed = {
       ...base,
       auraEvents: [
-        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "61391", at(10.6), "e1", "p1"),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "61391",
+          at(10.6),
+          "e1",
+          "p1",
+        ),
       ],
     };
     expect(run(dazed, [enemy], failed).cancels).toHaveLength(0);
@@ -178,7 +288,12 @@ describe("ownerCastCancels", () => {
     const knocked = {
       ...base,
       damageIn: [
-        { timestamp: at(10.5), spellId: "51490", srcUnitId: "e1", destUnitId: "p1" },
+        {
+          timestamp: at(10.5),
+          spellId: "51490",
+          srcUnitId: "e1",
+          destUnitId: "p1",
+        },
       ],
     };
     expect(run(knocked as never, [enemy], failed).cancels).toHaveLength(0);
@@ -186,7 +301,13 @@ describe("ownerCastCancels", () => {
     const late = {
       ...base,
       auraEvents: [
-        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "61391", at(11.2), "e1", "p1"),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "61391",
+          at(11.2),
+          "e1",
+          "p1",
+        ),
       ],
     };
     expect(run(late, [enemy], failed).cancels).toHaveLength(1);
@@ -202,11 +323,19 @@ describe("ownerCastCancels", () => {
       auraEvents: [],
       // Typhoon 132469 logged as SPELL_MISSED IMMUNE on the owner
       missesIn: [
-        { timestamp: at(10.6), spellId: "132469", srcUnitId: "e1", destUnitId: "p1", missType: "IMMUNE", amount: 0 },
+        {
+          timestamp: at(10.6),
+          spellId: "132469",
+          srcUnitId: "e1",
+          destUnitId: "p1",
+          missType: "IMMUNE",
+          amount: 0,
+        },
       ],
     };
     expect(
-      run(immune as never, [enemy], [fail("2061", 10.6, "Interrupted")]).cancels,
+      run(immune as never, [enemy], [fail("2061", 10.6, "Interrupted")])
+        .cancels,
     ).toHaveLength(1);
   });
 
@@ -388,7 +517,7 @@ describe("ownerCastCancels", () => {
   });
 
   // FT I11 (b): stops the player did not choose.
-  it("a cast bar the owner's own death ended is not a cancel (0fe0e2e2 0:43: the \"Interrupted\" row 24 ms before UNIT_DIED)", () => {
+  it('a cast bar the owner\'s own death ended is not a cancel (0fe0e2e2 0:43: the "Interrupted" row 24 ms before UNIT_DIED)', () => {
     const base = {
       ...owner,
       castStartEvents: [0, 43.158].map((s) => start("2061", s)),
@@ -463,5 +592,70 @@ describe("ownerCastCancels", () => {
     expect(
       ownerCastCancels({ owner, friends: [owner], enemies: [enemy], combat }),
     ).toBeNull();
+  });
+});
+
+// pipeline T194 (codex 85-tk-L5-T194-1b): the kick audit itself, on a bar
+// with a stop row. One Flash Heal bar from 50.0 s; the kicker's teammate
+// Shadowmelds; the kicker's Kick names the caster.
+describe("analyzeKickAudit — a stopped bar and a target-drop press (T194)", () => {
+  const audit = (o: { meldS: number; stopS: number; kickS: number }) => {
+    const caster = makeUnit("p1", {
+      name: "Me",
+      reaction: CombatUnitReaction.Friendly,
+      info: {},
+      castStartEvents: [0, 4, 50].map((s) => start("2061", s)),
+      spellCastEvents: [
+        makeSpellCastEvent("2061", at(1.5), "p1", "Me", "p1", "Me"),
+        makeSpellCastEvent("2061", at(5.5), "p1", "Me", "p1", "Me"),
+      ],
+    });
+    const kicker = makeUnit("e1", {
+      name: "Enemy",
+      reaction: CombatUnitReaction.Hostile,
+      info: {},
+      spellCastEvents: [
+        makeSpellCastEvent("1766", at(o.kickS), "p1", "Me", "e1", "Enemy"),
+      ],
+    });
+    const mate = makeUnit("e2", {
+      name: "Mate",
+      reaction: CombatUnitReaction.Hostile,
+      info: {},
+      spellCastEvents: [
+        makeSpellCastEvent("58984", at(o.meldS), "e2", "Mate", "e2", "Mate"),
+      ],
+    });
+    return analyzeKickAudit(
+      kicker,
+      [caster],
+      {
+        startTime: T0,
+        endTime: at(120),
+        units: { p1: caster, e1: kicker, e2: mate },
+      } as never,
+      {
+        available: true,
+        manaSamples: [],
+        castFailed: [fail("2061", o.stopS, "Interrupted")],
+      },
+    )[0]!.result;
+  };
+
+  it("a drop early in the bar, a stop of the caster's own later, then the kick: a juke (the stop instant decides, not the stretch)", () => {
+    expect(audit({ meldS: 50.1, stopS: 50.8, kickS: 50.9 })).toBe("juked");
+  });
+  it("a drop at the stop: the target went away — missed", () => {
+    expect(audit({ meldS: 50.8, stopS: 50.8, kickS: 50.9 })).toBe("missed");
+  });
+  it("a stop logged well after the kick is no fake the kick was sent into: missed", () => {
+    expect(audit({ meldS: 50.3, stopS: 51.8, kickS: 50.6 })).toBe("missed");
+    // …inside the stop reader's tolerance it still is one
+    expect(audit({ meldS: 49, stopS: 50.8, kickS: 50.6 })).toBe("juked");
+  });
+  it("the tolerance is counted in whole ms: the same 300 ms delay reads the same at any instant (codex 85-tk-L5-T194-1c #2)", () => {
+    expect(audit({ meldS: 49, stopS: 50.3, kickS: 50.0 })).toBe("juked");
+    expect(audit({ meldS: 49, stopS: 50.301, kickS: 50.001 })).toBe("juked");
+    expect(audit({ meldS: 49, stopS: 50.302, kickS: 50.001 })).toBe("missed");
   });
 });

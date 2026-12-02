@@ -234,8 +234,13 @@ describe("英文模式:应用外壳与对局列表不漏中文", () => {
       </LangProvider>,
     );
     await screen.findByText("Import historical logs…");
+    // GH #233: ImportButton mounts behind LangProvider's async settings
+    // load, so the commit findByText saw can land before its mount effect
+    // subscribes to onImportProgress — calling `progress?.()` then was a
+    // silent no-op and the text never changed. Wait for the subscription.
+    await waitFor(() => expect(progress).not.toBeNull());
     act(() =>
-      progress?.({ i: 2, n: 5, file: "WoWCombatLog.txt", stored: 3, dup: 1 }),
+      progress!({ i: 2, n: 5, file: "WoWCombatLog.txt", stored: 3, dup: 1 }),
     );
     expect(container.textContent).toContain(
       "Parsing 2/5: WoWCombatLog.txt (3 new, 1 duplicate)",

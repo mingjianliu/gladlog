@@ -46,3 +46,12 @@ export const BACKLASH_AURA_CC_TYPE: ReadonlyMap<string, BacklashCcType> =
       v.ccType,
     ]),
   );
+
+/** Pipeline T392, user ruling 2026-11-30: is this aura a dispel backlash —
+ * the control a unit takes from its own dispel (Sin and Punishment 87204,
+ * the Unstable Affliction silence 196364)? Such a control is the dispeller's
+ * own doing, not the enemy's pressure: it never counts toward how dangerous
+ * a burst was (`ccSecondsInSpan`, the burst healer-CC share). */
+export function isDispelBacklashAura(spellId: string): boolean {
+  return BACKLASH_AURA_CC_TYPE.has(spellId);
+}

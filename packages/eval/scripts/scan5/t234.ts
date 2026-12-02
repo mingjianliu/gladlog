@@ -3,8 +3,9 @@
  * scan5/t234.ts — pipeline T234, count first: the bounded burst segments'
  * per-second damage (`damagePctPerSecond`, burstWindowDecisionPoints.ts)
  * reads every friendly `damageIn` row, the ones logged after the round's
- * end (`combat.endTime`: a Solo Shuffle round ends at its deciding death and
- * the unit arrays keep the seconds after it) among them. T228 stopped the
+ * end (`roundDamageEndMs` since pipeline T237, ruling R111 — `combat.endTime`
+ * before it: a Solo Shuffle round ends at its deciding death and the unit
+ * arrays keep the seconds after it) among them. T228 stopped the
  * aligned window's total, average and pick at the round's end; this reader
  * was left (review 85-tk-WIN-T228-1).
  *
@@ -27,9 +28,13 @@ import {
   BURST_WINDOW_MIN_JUDGED_S,
   burstWindowLongEnoughToJudge,
 } from "@gladlog/analysis/src/analysis/candidates/burstWindowResponse";
-import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import {
+  roundDamageEndMs,
+  roundEndMs,
+} from "@gladlog/analysis/src/utils/roundEnd";
 
 import { fmtS, type IRoundCtx } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 const C = "burstSegmentPastRoundEnd";
 /** inventory: the unanswered-burst points whose judged length moves with
@@ -43,6 +48,7 @@ const PK = {
   gained: "eligible only without rows after endTime",
   byDeath: "eligible by the pressured unit's death, window under 8 s",
   byDeathAtDeath: "…the same without rows after roundEndMs()",
+  died: "point whose pressured unit died inside it",
 } as const;
 const K = {
   seg: "segment",
@@ -63,8 +69,10 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
   const legacy = ctx.legacy as any;
-  const endMs: number = legacy.endTime;
-  if (!(endMs > 0)) return;
+  if (!(legacy.endTime > 0)) return;
+  // the round's end the reader stops at: `roundDamageEndMs` since pipeline
+  // T237 (ruling R111) — `combat.endTime` before it
+  const endMs: number = roundDamageEndMs(legacy);
   const units = Object.values(legacy.units) as any[];
   const late = (u: any) =>
     ((u.damageIn ?? []) as any[]).some(
@@ -87,16 +95,18 @@ export function run(ctx: IRoundCtx): void {
     ),
   };
   const anyLate = units.some(late);
-  pointInventory(ctx, legacy, units, endMs);
-  // the product's other round end (`roundEndMs`: the ending death / the
-  // combat's end) against the bound this reader uses — an inventory
-  if (roundEndMs(legacy) !== endMs)
+  // the point inventory's two named cuts are the raw log end and
+  // `roundEndMs()`, whatever the reader's own bound is
+  pointInventory(ctx, legacy, units, legacy.endTime);
+  // the product's two round ends (`roundEndMs`: the ending death / the
+  // combat's end; `combat.endTime`: the log's) — an inventory
+  if (roundEndMs(legacy) !== legacy.endTime)
     ctx.violate(
       C,
       K.endDiffers,
-      endMs,
+      legacy.endTime,
       "roundEnd",
-      `roundEndMs ${((roundEndMs(legacy) - ctx.start) / 1000).toFixed(1)} s, endTime ${((endMs - ctx.start) / 1000).toFixed(1)} s`,
+      `roundEndMs ${((roundEndMs(legacy) - ctx.start) / 1000).toFixed(1)} s, endTime ${((legacy.endTime - ctx.start) / 1000).toFixed(1)} s`,
     );
   const key = (s: { fromSeconds: number; toSeconds: number }) =>
     `${Math.floor(s.fromSeconds)}-${Math.floor(s.toSeconds)}`;
@@ -187,7 +197,8 @@ function pointInventory(
     let atDeath: any[];
     try {
       const o = { friendlyReaction: side };
-      real = burstWindowDecisionPoints(legacy, o);
+      // as parsed: shared with the other burst-window scans (pipeline T421)
+      real = roundBurstDecisionPoints(ctx, side);
       atEnd = burstWindowDecisionPoints(without(endMs), o);
       atDeath = burstWindowDecisionPoints(without(roundEndMs(legacy)), o);
     } catch {
@@ -210,6 +221,18 @@ function pointInventory(
             `${side}#${pk(p)}#${kind}`,
             `${say(p, p)}; death at ${p.pressured?.diedSec} (${p.pressured!.diedSec! - p.tSec}s in), window end ${p.endSec}`,
           );
+    // every point that reads its pressured unit dead inside the window
+    // (`[BURST ANSWERED] … still died` on an answered one): the set a
+    // change of the damage's round end must not move (ruling R111)
+    for (const p of real)
+      if (p.pressured?.died)
+        ctx.violate(
+          P,
+          PK.died,
+          ctx.start + p.tSec * 1000,
+          `${side}#${pk(p)}#died`,
+          `${say(p, p)}; responded=${p.responded}`,
+        );
     for (const p of real.filter(eligible)) {
       ctx.bump(P);
       const at = ctx.start + p.tSec * 1000;

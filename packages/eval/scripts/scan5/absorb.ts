@@ -15,7 +15,8 @@
  *    so the span certainly holds [a+1, b] (s since the round start). From the
  *    log, per shield id X the unit T put on itself:
  *      · aura — a run of X (APPLIED, or a REFRESH with no open run → REMOVED;
- *        an unclosed run lasts DB2's duration + 1 s) with src = dest = T, X a
+ *        an unclosed run ends at its last absorbed row, and lasts DB2's
+ *        duration + 1 s when it absorbed nothing) with src = dest = T, X a
  *        DB2 absorb (`abilityEffectsGenerated[X].absorbs`), covering a whole
  *        interior second [s, s+1), s ∈ a+1 … b−1;
  *      · absorbed — a SPELL_ABSORBED row with T the absorber and the shield's
@@ -116,6 +117,11 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 const PRESS_LOOKBACK_MS = 60_000;
 /** an aura logged up to this far before its cast row is still the press's */
 const LAG_MS = 150;
+/** row x is logged before row y: by time, then by line in one millisecond */
+const rowBefore = (x: any, y: any): boolean =>
+  tsOf(x) !== tsOf(y)
+    ? tsOf(x) < tsOf(y)
+    : (x.logLine?.lineIndex ?? 0) < (y.logLine?.lineIndex ?? 0);
 const RULED_NAMES = new Set(["Power Word: Shield", "Void Shield"]);
 const EXCLUDED = new Set(["342246", "110909", "363916"]);
 const RIDER_SHARE = 0.9;
@@ -202,7 +208,7 @@ export function run(ctx: IRoundCtx): void {
     const hit = runsCache.get(u.id);
     if (hit) return hit;
     const out = new Map<string, IRun[]>();
-    const open = new Map<string, number>();
+    const open = new Map<string, any>();
     const seenLine = new Set<string>();
     const rows = ((u.auraEvents ?? []) as any[])
       .filter(
@@ -214,7 +220,53 @@ export function run(ctx: IRoundCtx): void {
       )
       .sort((x, y) => tsOf(x) - tsOf(y));
     const succ = succOf(u);
-    const close = (id: string, fromMs: number, toMs: number, inf: boolean) => {
+    // an unclosed run that absorbed is over at its last absorbed row: the
+    // shield was eaten and the log wrote no REMOVED (T243, 605 s0/59-1: Ice
+    // Barrier up 2:42.2, last absorb 2:44.9, unabsorbed hits after, the next
+    // press an APPLIED — not a shield up to its DB2 length inside
+    // `defenseless 3:23–3:29`). One that absorbed nothing keeps the length.
+    // (its own rows only: one logged before the application is the shield
+    // before it, and a REFRESH logged after the last absorbed row in its
+    // millisecond is still after it — codex 85-tk-L5-T243-1 #3)
+    // …and logged after the run's own opening row: in its millisecond the
+    // source line decides (B221 review #2: the old shield's last absorb,
+    // its REMOVED and the new APPLIED in one ms closed the new shield at
+    // once). Rows without a line index in that ms count as inside.
+    const afterOpen = (r: any, openRow: any): boolean => {
+      if (tsOf(r) !== tsOf(openRow)) return tsOf(r) > tsOf(openRow);
+      const a = openRow.logLine?.lineIndex;
+      const b = r.logLine?.lineIndex;
+      return a === undefined || b === undefined || b > a;
+    };
+    const lastAbsorbIn = (id: string, openRow: any, toMs: number): any =>
+      ((u.absorbsIn ?? []) as any[])
+        .filter(
+          (r) =>
+            (ev(r) === undefined || ev(r) === ABSORBED) &&
+            String(r.spellId) === id &&
+            r.srcUnitId === u.id &&
+            afterOpen(r, openRow) &&
+            tsOf(r) <= toMs,
+        )
+        .reduce(
+          (last: any, r) => (!last || !rowBefore(r, last) ? r : last),
+          undefined,
+        );
+    const close = (id: string, openRow: any, capMs: number, inf: boolean) => {
+      const fromMs = tsOf(openRow);
+      const eaten = inf ? lastAbsorbIn(id, openRow, capMs) : undefined;
+      // …unless the run was refreshed after it: a new shield, still whole
+      const refreshedAfter =
+        !!eaten &&
+        rows.some(
+          (a) =>
+            String(a.spellId) === id &&
+            ev(a) === REFRESH &&
+            rowBefore(eaten, a) &&
+            tsOf(a) <= capMs,
+        );
+      const toMs =
+        eaten && !refreshedAfter ? Math.max(fromMs, tsOf(eaten)) : capMs;
       const near = succ.find((c) => Math.abs(tsOf(c) - fromMs) <= LAG_MS);
       // a caster-side link: the same spell's press went on another unit
       const linkOnly = succ.some(
@@ -250,19 +302,19 @@ export function run(ctx: IRoundCtx): void {
         close(
           id,
           from,
-          Math.min(tsOf(a), from + (durationS(id) + 1) * 1000),
+          Math.min(tsOf(a), tsOf(from) + (durationS(id) + 1) * 1000),
           true,
         );
-        open.set(id, tsOf(a));
+        open.set(id, a);
       } else if (e === APPLIED || (e === REFRESH && !open.has(id))) {
-        if (!open.has(id)) open.set(id, tsOf(a));
+        if (!open.has(id)) open.set(id, a);
       } else if (e === REMOVED && open.has(id)) {
         close(id, open.get(id)!, tsOf(a), false);
         open.delete(id);
       }
     }
     for (const [id, from] of open)
-      close(id, from, from + (durationS(id) + 1) * 1000, true);
+      close(id, from, tsOf(from) + (durationS(id) + 1) * 1000, true);
     runsCache.set(u.id, out);
     return out;
   };

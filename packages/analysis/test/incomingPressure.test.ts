@@ -3,12 +3,18 @@ import { describe, expect, it } from "vitest";
 
 import { computePressureWindows } from "../src/utils/cooldowns";
 import {
+  damageSentAmount,
+  DEFERRAL_ROW_ONLY_SHIELD_IDS,
   DEFERRAL_SHIELD_DAMAGE_IDS,
   documentRecordsAttackSpell,
   incomingPressureBySchool,
   incomingPressureEvents,
+  isDamageTakenRow,
   isDeferralAbsorb,
+  isDeferralWall,
+  isDeferredTickId,
   logSchoolMask,
+  sentSharePct,
   sumAbsorbedPressure,
   sumIncomingPressure,
   sumLandedPressure,
@@ -250,14 +256,41 @@ describe("incomingPressure — a deferral shield delays damage, it does not abso
       srcUnitId: "enemy-1",
     }) as never;
 
-  it("表:Time Dilation 357170 → 361029,Stretch Time 410355 → 413924,Fel Armor 386124 → 387846", () => {
+  it("表:Time Dilation 357170 → 361029,Stretch Time 410355 → 413924,Fel Armor 386124 → 387846,Refractive Images 1309497 → 1309786,Stagger 115069 → 124255,Fortifying Brew 120954 → 124255", () => {
     expect(DEFERRAL_SHIELD_DAMAGE_IDS).toEqual({
       "357170": "361029",
       "410355": "413924",
       "386124": "387846",
+      "1309497": "1309786",
+      "115069": "124255",
+      "120954": "124255",
     });
+    expect(isDeferralAbsorb({ spellId: "1309497" })).toBe(true);
+    expect(isDeferralAbsorb({ spellId: "115069" })).toBe(true);
+    // a Mistweaver's Fortifying Brew (Mantra of Tenacity) staggers into
+    // 124255 too (T303): its absorb rows are a deferral …
+    expect(isDeferralAbsorb({ spellId: "120954" })).toBe(true);
     expect(isDeferralAbsorb({ spellId: "357170" })).toBe(true);
     expect(isDeferralAbsorb({ spellId: "17" })).toBe(false);
+  });
+
+  it("T303:Fortifying Brew 的吸收行是延后，墙本身仍按 20% 定价(isDeferralWall 只认纯延后的墙)", () => {
+    expect(DEFERRAL_ROW_ONLY_SHIELD_IDS).toEqual(new Set(["120954"]));
+    expect(isDeferralWall("120954")).toBe(false);
+    expect(isDeferralWall("115203")).toBe(false); // the table's key
+    expect(isDeferralWall("357170")).toBe(true);
+    expect(isDeferralWall("410355")).toBe(true);
+    expect(isDeferralWall("115069")).toBe(true);
+    expect(isDeferralWall(undefined)).toBe(false);
+    // the brew's absorb row is no damage the Mistweaver took; the tick is
+    const brew = {
+      spellId: "120954",
+      effectiveAmount: 1467,
+      logLine: { event: "SPELL_ABSORBED" },
+    };
+    expect(isDamageTakenRow(brew)).toBe(false);
+    expect(damageSentAmount(brew)).toBe(1467);
+    expect(isDeferredTickId("124255")).toBe(true);
   });
 
   it("一次 1000 的火球被推迟一半:受到的伤害 = 落地 500 + 之后落地的 500,不是 1500", () => {
@@ -292,7 +325,10 @@ describe("incomingPressure — a deferral shield delays damage, it does not abso
         spellId: "386124",
         spellName: "Fel Armor",
       }) as never;
-    const darkPact = { ...(abs(1000, 24_279) as object), spellId: "108416" } as never;
+    const darkPact = {
+      ...(abs(1000, 24_279) as object),
+      spellId: "108416",
+    } as never;
     const unit = makeUnit("victim", {
       damageIn: [],
       // dfb06d44 0:48: Fel Armor −18,090 + Dark Pact 24,279 on one hit
@@ -309,5 +345,15 @@ describe("incomingPressure — a deferral shield delays damage, it does not abso
     expect(incomingPressureBySchool(unit, 0, 10_000, undefined, true)).toEqual({
       "4": 1000,
     });
+  });
+});
+
+describe("sentSharePct (codex 85-tk-L1-T283-b263f/g)", () => {
+  it("is the share of sent damage held to 0–100, 0 when nothing was sent", () => {
+    expect(sentSharePct(30, 120)).toBe(25);
+    expect(sentSharePct(-10_000, 10_000)).toBe(0);
+    expect(sentSharePct(15_000, 10_000)).toBe(100);
+    expect(sentSharePct(5, 0)).toBe(0);
+    expect(sentSharePct(5, -3)).toBe(0);
   });
 });

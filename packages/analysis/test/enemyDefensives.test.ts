@@ -497,7 +497,7 @@ describe("enemyDefensiveEvents", () => {
 
 describe("Greater Invisibility is no mitigation (user ruling R58, 2026-11-18)", () => {
   // It had a cast-keyed 60 % row from 2026-09-26 on the strength of buff
-  // 113862 (aura 87 −60). Nothing triggers that buff in DB2 12.1.7, it has 0
+  // 113862 (aura 87 −60). Nothing triggers that buff in DB2 12.1.5.70391, it has 0
   // rows in 605 files / 713 casts, and damage taken is 0.98x baseline. No
   // row, no self-save membership: KILL ATTEMPTS and the kill windows do not
   // count it. Its `[ENEMY DEF]` line is the fact `(invisible, …)` (R61).
@@ -986,12 +986,17 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
       rowsOf("31616").map((r) => [r.effect, r.aura, r.basePoints]),
     ).toEqual([[136, 0, 40]]);
     // the talents behind the two proc auras: aura 316, mask 127
-    for (const talent of ["31230", "86949"])
+    for (const talent of ["31230", "86949", "404195"])
       expect(
         rowsOf(talent).some((r) => r.aura === 316 && r.misc0 === 0x7f),
         talent,
       ).toBe(true);
-    for (const id of [...Object.keys(ENEMY_PROC_SAVES), "31230", "86949"]) {
+    for (const id of [
+      ...Object.keys(ENEMY_PROC_SAVES),
+      "31230",
+      "86949",
+      "404195",
+    ]) {
       expect(immunitySchoolMask(id), id).toBeUndefined();
       expect(
         rowsOf(id).some((r) => r.aura === 39),
@@ -999,6 +1004,45 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
       ).toBe(false);
       expect(id in MITIGATION_TABLE, id).toBe(false);
       expect(isImmunitySaveAura(id), id).toBe(false);
+    }
+  });
+
+  // T190 (Curated-List forward check): DB2 names the cheat-death talents —
+  // a passive aura 316. Each is a proc save here, or is listed with why not.
+  // A talent a new build adds turns this red until it is read off the logs.
+  it("every DB2 passive aura-316 talent is a proc save or a documented gap", () => {
+    const rows = (
+      talentEffectInventory as unknown as {
+        rows: Array<{ spellId: string; aura: number; activation?: string }>;
+      }
+    ).rows;
+    const db2 = [
+      ...new Set(
+        rows
+          .filter((r) => r.aura === 316 && r.activation === "passive")
+          .map((r) => r.spellId),
+      ),
+    ].sort();
+    // talent → the logged marker in ENEMY_PROC_SAVES
+    const COVERED: Record<string, string> = {
+      "31230": "45182", // Cheat Death → Cheating Death
+      "86949": "87023", // Cauterize → its burn (and its heal 1286444)
+      "404195": "404381", // Defy Fate → its own aura, self → self
+      // T320: the survival-state aura in the absorb's millisecond
+      "114556": "116888", // Purgatory → Shroud of Purgatory (3 s)
+      "1265361": "1265600", // Kill or Be Killed → its 8 s buff
+    };
+    // not read: no proc in the 605 files nor the 749 downloaded logs
+    // (T320 raw scan, 2026-11-28); scan5 t190 `cheatDeathProcNoLine` keeps
+    // flagging any proc of them
+    const GAPS = [
+      "209258", // Last Resort (Vengeance DH): 0 procs (209261)
+      "20711", // Spirit of Redemption (Holy Priest): 1 — the priest dies into the form
+    ];
+    expect(db2).toEqual([...Object.keys(COVERED), ...GAPS].sort());
+    for (const [talent, marker] of Object.entries(COVERED)) {
+      expect(ENEMY_PROC_SAVES[marker]?.effect, talent).toBe("cheat-death proc");
+      expect(CRISIS_PROC_ANSWERS.get(marker)?.kind, talent).toBe("cheatDeath");
     }
   });
 
@@ -1061,8 +1105,13 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
       ["Angelic Bulwark", "absorb"],
       ["Cauterize", "cheat-death proc"],
       ["Cheat Death", "cheat-death proc"],
+      ["Defy Fate", "cheat-death proc"],
       ["Feign Death", "absorb"],
+      ["Kill or Be Killed", "cheat-death proc"],
+      // a rider absorb shield (RIDER_ABSORB_SAVE_AURAS, ruling 2026-11-29)
+      ["Matted Fur", "absorb"],
       ["Nature's Guardian", "heal proc"],
+      ["Purgatory", "cheat-death proc"],
       // a rider absorb shield (RIDER_ABSORB_SAVE_AURAS, user ruling 2026-10-20)
       ["Shield of Vengeance", "absorb"],
     ]);
@@ -1768,6 +1817,52 @@ describe("enemyDefensiveEvents — a press-less rider absorb shield", () => {
         (e) => e.noPressLogged && e.spellId !== SHIELD_OF_VENGEANCE,
       ),
     ).toEqual([]);
+  });
+});
+
+// GH #225 B2 (pipeline T375), new ruling 2026-11-29: Matted Fur, the
+// absorb shield a Barkskin or Survival Instincts puts up, is a rider shield
+// (4ab243fc r0 1:02.315: 170,938 under a Restoration Druid's Barkskin).
+describe("enemyDefensiveEvents — Matted Fur rides Barkskin (B2)", () => {
+  const MATTED_FUR = "385787";
+  const BARKSKIN = "22812";
+  it("reads as an absorb self-save beside the Barkskin line, no press of its own", () => {
+    expect(RIDER_ABSORB_SAVE_AURAS.get(MATTED_FUR)).toBe("Matted Fur");
+    const absorbed = (atS: number, amount: number): any => ({
+      spellId: MATTED_FUR,
+      spellName: "Matted Fur",
+      srcUnitId: "e1",
+      srcUnitName: "e1",
+      destUnitId: "e1",
+      destUnitName: "e1",
+      attackerId: "f1",
+      absorbedAmount: amount,
+      timestamp: ms(atS),
+      logLine: {
+        event: LogEvent.SPELL_ABSORBED,
+        timestamp: ms(atS),
+        parameters: [],
+      },
+    });
+    const druid = unit("e1", {
+      auraEvents: [
+        applied(BARKSKIN, "e1", "e1", 62.315),
+        { ...applied(MATTED_FUR, "e1", "e1", 62.315), amount: 170_938 },
+        { ...removed(MATTED_FUR, "e1", "e1", 64.29), amount: 0 },
+        removed(BARKSKIN, "e1", "e1", 74.315),
+      ],
+      absorbsIn: [absorbed(63.0, 100_000), absorbed(64.2, 70_938)],
+      spellCastEvents: [cast(BARKSKIN, "e1", 62.315)],
+    });
+    const events = enemyDefensiveEvents(druid, [druid], combat);
+    expect(events.find((e) => e.spellId === MATTED_FUR)).toMatchObject({
+      kind: "self-save",
+      effect: "absorb",
+      spellName: "Matted Fur",
+      absorbedAmount: 170_938,
+      noPressLogged: true,
+    });
+    expect(events.some((e) => e.spellId === BARKSKIN)).toBe(true);
   });
 });
 

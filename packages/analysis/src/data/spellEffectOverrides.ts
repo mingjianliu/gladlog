@@ -62,7 +62,7 @@ export const SPELL_EFFECT_OVERRIDES: Record<string, IMinedSpell> =
       // Duration, 2026-09-06: hand 8 shadowed the official DB2 12; corpus 12.0 s
       // in 94 % of 81 lifetimes. Cooldown, FT F20 2026-10-11: the hand 120
       // shadowed the official 90 (SpellCooldowns 7108, RecoveryTime 90 000 ms
-      // at 12.1.5.69594). Every Protection Paladin of the 1,814-file ledger
+      // at 12.1.5.70391). Every Protection Paladin of the 1,814-file ledger
       // scan (4) holds Unbreakable Spirit (−30 %, its class mask covers this
       // spell), so the hand value modelled 84 s and the official one 63 s;
       // the one that recast it did so after 79.8, 84.0 and 157.2 s (76f70196,
@@ -164,7 +164,7 @@ export const SPELL_EFFECT_OVERRIDES: Record<string, IMinedSpell> =
       e("114051", "Ascendance", 180, 15),
       e("205180", "Summon Darkglare", 120, 20),
       e("265187", "Summon Demonic Tyrant", 90, 15),
-      e("191427", "Metamorphosis", 120, 24), // GH #119 2026-09-26: 240 was a hand value from the 2026-07-10 port with no provenance; DB2 says 120, and the press (logged as its 200166 landing) recasts no faster than 120 s — recastGapHistogram --spells 200166, every 10th archive file: 314 same-round gaps, min 119 s, p05 120 s
+      e("191427", "Metamorphosis", 120, 20), // T337: 20 s is DB2's (162264); the 24 was a hand value — what a form runs is `demonFormSeconds`. // GH #119 2026-09-26: 240 was a hand value from the 2026-07-10 port with no provenance; DB2 says 120, and the press (logged as its 200166 landing) recasts no faster than 120 s — recastGapHistogram --spells 200166, every 10th archive file: 314 same-round gaps, min 119 s, p05 120 s
       e("370965", "The Hunt", 90, 6),
       e("359844", "Call of the Wild", 180, 20),
       // ── Cast id → effect duration (codex astra review 2026-09-18) ──

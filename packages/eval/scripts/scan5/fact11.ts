@@ -74,9 +74,12 @@
  *    Counted: every such answer whose aura came from a non-pet summon.
  *  - castLineNoButton (D3): a `[YOU] [CAST]` line naming a spell whose every
  *    owner SPELL_CAST_SUCCESS row of the name in that second is no button —
- *    no DB2 SpellCooldowns row (`isButtonPress`): a row a passive writes
- *    (Sanctified Ground 289655 after each Holy Word: Serenity). The forward
- *    check of `PASSIVE_PROC_CAST_IDS`; kind = the spell id. Counted: every
+ *    no DB2 SpellCooldowns row (`isButtonPress`) and no item's on-use spell
+ *    (DB2 ItemEffect.SpellID: a drink, a toy, a mount — pipeline T329): a
+ *    row a passive writes (Sanctified Ground 289655 after each Holy Word:
+ *    Serenity). The forward check of `PASSIVE_PROC_CAST_IDS`; kind = the
+ *    spell id, or `reviewed button` (out of the total) for a real button
+ *    with no such row (`NO_COOLDOWN_ROW_BUTTON_IDS`). Counted: every
  *    `[YOU] [CAST]` line with an owner row of its name in its second.
  *  - pressedInsideNeverBack (D14): a `team offensive CDs ready at M:SS: …`
  *    clause set listing a cooldown under `pressed inside` that is on none of
@@ -98,8 +101,9 @@
  *  - ownShieldNotPopped (D46): a `KILL ATTEMPTS` line `FAILED: not enough
  *    damage` on a target whose own pressed absorb shield (an aura the target
  *    put on itself, from a button — `isButtonPress` of the aura or a cast it
- *    is the effect of) absorbed ≥ 50k of our team's hits inside the
- *    attempt's rendered seconds. Kind = the shield. Counted: every such
+ *    is the effect of) absorbed ≥ 50k of our team's hits from the attempt's
+ *    own first millisecond (`extractKillAttempts`' `fromSeconds`) to the end
+ *    of its last rendered second. Kind = the shield. Counted: every such
  *    failed attempt line.
  *  - areaCarryInDefenseless (D15): a `[KILL WINDOW] … (defenseless a–b)`
  *    span on a unit that carried, strictly inside it, an aura named as an
@@ -108,9 +112,10 @@
  *    save. Counted: every defenseless span.
  *  - ownerGroundedUnstated (D8): the owner's own control whose cast row
  *    names an enemy Grounding Totem (`groundingRedirects` via "cast", a
- *    lookup of the log's own redirect) with neither a `[GROUNDED]` line nor
- *    an `[absorbed: Grounding Totem]` tag in its second. Counted: every
- *    such redirect of the owner's.
+ *    lookup of the log's own redirect) with neither a `[GROUNDED]` line, an
+ *    `[absorbed: Grounding Totem]` tag nor the owner's own press line naming
+ *    the totem as its target (`[YOU] [CC]   Hex → Grounding Totem`, T315)
+ *    in its second. Counted: every such redirect of the owner's.
  *  - variantSpentButton (D22 D25 D29): on a log from before a dated
  *    override variant's cutover (`OVERRIDE_VARIANT_SHARES_BY_ERA`: Predator's
  *    Wake 1259431 → The Hunt 1246167 before 12.1.5), a `[RES]` `cd:` entry of
@@ -139,6 +144,7 @@
  *    `SAVE_CAST_AURA_PAIR_S`, and no line naming it in its second. Counted:
  *    every such aura.
  */
+import { latestTotemRelocationMs } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import { countsAsTeamBurst } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import { isDamageImmuneControl } from "@gladlog/analysis/src/analysis/candidates/massDispel";
 import {
@@ -159,15 +165,18 @@ import {
 import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
 import { ENEMY_HEAL_CD_IDS } from "@gladlog/analysis/src/data/enemyHealCds";
 import { healerSaveCdRoster } from "@gladlog/analysis/src/data/healerSaveCd";
+import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import { OVERRIDE_VARIANTS_GENERATED } from "@gladlog/analysis/src/data/overrideVariantsGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
-import {
-  effectiveCooldownSeconds,
-  spellEffectData,
-} from "@gladlog/analysis/src/data/spellEffectData";
+import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
 import { ENEMY_AREA_SAVE_IDS } from "@gladlog/analysis/src/data/spellIdLists";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { auraStandsForPressAt } from "@gladlog/analysis/src/utils/auraActivationEra";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import {
+  allyOverlapSpan,
+  KILL_CREDIT_SLACK_S,
+} from "@gladlog/analysis/src/utils/burstLedger";
 import {
   CHANNEL_AURA_TAIL,
   isButtonPress,
@@ -176,6 +185,7 @@ import {
   isControlCast,
   PRESS_LANDED_SAME_INSTANT_MS,
   PRESS_TRIGGERED_CAST_IDS,
+  refusedComponentLandedBefore,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import { COPY_CAST_IDS } from "@gladlog/analysis/src/utils/castPress";
 import { CANCEL_CC_NEAR_S } from "@gladlog/analysis/src/utils/castStopEvidence";
@@ -184,24 +194,44 @@ import {
   readyTrinketRacialNameAt,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { auraIsImmunityForm } from "@gladlog/analysis/src/utils/combatStates";
-import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import {
-  holderFirstOwnActionAfterMs,
+  canonicalSpellId,
+  castSpellName,
+  extractMajorCooldowns,
+  type IMajorCooldownInfo,
+  isHealerSpec,
+} from "@gladlog/analysis/src/utils/cooldowns";
+import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
+import {
+  castAimsSpellRow,
   immunityStopsSpellSchool,
+  type ISaveAuraInterval,
   isImmunitySaveAura,
   KW_OWN_ROTATIONAL_ABSORB_AURA_IDS,
-  KW_UNTARGETABLE_AURA_IDS,
   SAVE_CAST_AURA_PAIR_S,
+  saveAuraIntervals,
   wallStopsEveryHit,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { groundingRedirects } from "@gladlog/analysis/src/utils/groundingRedirects";
+import {
+  extractKillAttempts,
+  killCreditEndMs,
+  STEALTH_SELF_ENDED_WORDS,
+  stealthEndedByHitInRound,
+  stealthOwnActionEndS,
+  stealthSelfEndedClause as stealthSelfEndedText,
+} from "@gladlog/analysis/src/utils/killAttempts";
 import { PRESS_ONLY_TAG } from "@gladlog/analysis/src/utils/killWindowFacts";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { isGuardianRowOf } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import { isOffListPressId } from "@gladlog/analysis/src/utils/offListPress";
 import {
   OVERRIDE_VARIANT_SHARES_BY_ERA,
   variantSharesCooldownAt,
 } from "@gladlog/analysis/src/utils/overrideVariantEra";
+import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { isOffensiveCdFor } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
 
 import {
@@ -217,6 +247,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { db2Lines } from "./db2Cache";
 
 export const CHECKS = [
   "channelEndOnOwnRow",
@@ -243,9 +274,16 @@ export const CHECKS = [
   "immunityCopyUnstated",
   "auraOnlyPressNoLine",
   "immunityBaitedSelfBroken",
+  "stealthSelfEndedClause",
   "primeRacialReadyUnstated",
   "stealthImmuneThroughHit",
 ] as const;
+/** whole checks out of the total (T314): read the kinds, not the total (its own header): every name is on the signed healer-save roster (GH #63) */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "healMajorAsDefensive",
+]);
+
+export const DB2_TABLES = { castLineNoButton: ["ItemEffect"] } as const;
 
 export function run(ctx: IRoundCtx): void {
   doomWindsNoPressReading(ctx);
@@ -266,6 +304,7 @@ export function run(ctx: IRoundCtx): void {
   immunityCopyUnstated(ctx);
   auraOnlyPressNoLine(ctx);
   immunityBaitedSelfBroken(ctx);
+  stealthSelfEndedClause(ctx);
   primeRacialReadyUnstated(ctx);
   stealthImmuneThroughHit(ctx);
   ownShieldNotPopped(ctx);
@@ -524,8 +563,15 @@ function intoImmunityLanded(ctx: IRoundCtx): void {
       ctx.bump("intoImmunityLanded");
       // the target's direct rows of this spell by the player, in order
       const rows = [
+        // a guardian's same-named hit merged into its owner's damageOut is
+        // no row of the player's cast (`isGuardianRowOf`, T281: an Arcane
+        // Phoenix's Pyroblast 450461 inside Aspect of the Turtle, the
+        // mage's own Pyroblast a MISS; 91864a9e)
         ...((player.damageOut ?? []) as any[]).filter(
-          (d) => ev(d) !== ABSORBED && ev(d) !== PERIODIC_DAMAGE,
+          (d) =>
+            ev(d) !== ABSORBED &&
+            ev(d) !== PERIODIC_DAMAGE &&
+            !isGuardianRowOf(player.id, d.srcUnitId),
         ),
         ...((player.missesOut ?? []) as any[]).filter(
           (x) => ev(x) !== PERIODIC_MISSED,
@@ -637,11 +683,25 @@ function pressImmuneTagChecks(ctx: IRoundCtx): void {
       );
       // landed through the refused component: a hit on that unit in the
       // refusal's own instant (`PRESS_LANDED_SAME_INSTANT_MS`)
+      // …or the refused component itself had landed there earlier in this
+      // press (`refusedComponentLandedBefore`, T281: Merithra's Blessing
+      // healed, Cyclone landed, the next pulse was refused)
+      const sameCastMs = castsOf(actor)
+        .filter((c) => String(c.spellId) === id)
+        .map(tsOf);
       const landedAt = (x: any) =>
         hits.some(
           (r) =>
             r.destUnitId === x.destUnitId &&
             Math.abs(tsOf(r) - tsOf(x)) <= PRESS_LANDED_SAME_INSTANT_MS,
+        ) ||
+        refusedComponentLandedBefore(
+          [...(actor.damageOut ?? []), ...(actor.healOut ?? [])],
+          String(x.spellId),
+          sameCastMs,
+          tsOf(press),
+          x.destUnitId,
+          tsOf(x),
         );
       if (immune.every(landedAt))
         ctx.violate(
@@ -819,13 +879,17 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       string,
       { ally: string; name: string; s: number; n: number; max: number }
     >();
+    const entryLens = new Map<string, number[]>();
+    const noPress = new Set<string>();
     for (const part of o[1]!.split("; ")) {
       const e = ALLY_ENTRY.exec(part.trim());
       if (!e) continue;
       const name = e[2]!.replace(/ \(no press\)$/, "");
       const key = `${e[1]}|${name}`;
+      if (name !== e[2]) noPress.add(key);
       const cur = sums.get(key) ?? { ally: e[1]!, name, s: 0, n: 0, max: 0 };
       cur.s += Number(e[3]);
+      entryLens.set(key, [...(entryLens.get(key) ?? []), Number(e[3])]);
       cur.max = Math.max(cur.max, Number(e[3]));
       cur.n += 1;
       sums.set(key, cur);
@@ -839,6 +903,59 @@ function allyOverlapPastAura(ctx: IRoundCtx): void {
       if (n < 2) continue;
       const u = ctx.byName.get(ally);
       if (!u) continue;
+      // entries that are each their own press are no run credited twice
+      // (pipeline T315, B-report: Frostwyrm's Fury 279302 at 0:10.8 and its
+      // variant 1265384 at 0:16.4, two casts): each printed entry must fit
+      // a distinct one of the ledger's own presses — its span as the ledger
+      // reads it (`allyOverlapSpan`, cut at the next press of the same
+      // canonical cooldown, as `spansOf` does), longest entry against
+      // longest span. A copy of one entry fits no second press (codex
+      // 85-claude-b-T315-1 #2: a 10.6 s entry duplicated over a 10.0 s one).
+      // As the ledger prints them (agy 85-claude-b-T315-1b): presses inside
+      // the round (`pressedInRound`), each span clipped to the burst (its
+      // rendered seconds bound the ledger's exact ones), and a `(no press)`
+      // entry is no press of its own to fit
+      if (!noPress.has(`${ally}|${name}`)) {
+        const roundEndS = (roundEndMs(ctx.legacy) - ctx.start) / 1000;
+        const instant = logInstantOf(ctx.legacy, ctx.start);
+        const cds = (
+          reconstructEnemyCDTimeline([u], ctx.legacy).players[0]
+            ?.offensiveCDs ?? []
+        ).filter((cd) => !cd.refusedAtPress && cd.castTimeSeconds < roundEndS);
+        const spanLens = cds
+          .filter(
+            (cd) =>
+              cd.spellName === name &&
+              cd.castTimeSeconds <= burst!.toS + 1 &&
+              Math.max(cd.buffEndSeconds, cd.castTimeSeconds) >=
+                burst!.fromS - 1,
+          )
+          .map((cd) => {
+            const key = canonicalSpellId(cd.spellId, instant);
+            const next = cds
+              .filter(
+                (c) =>
+                  c.castTimeSeconds > cd.castTimeSeconds &&
+                  canonicalSpellId(c.spellId, instant) === key,
+              )
+              .reduce((m, c) => Math.min(m, c.castTimeSeconds), Infinity);
+            const span = allyOverlapSpan(cd, u, ctx.owner.id, ctx.legacy, next);
+            return Math.max(
+              0,
+              Math.min(span.to, next, burst!.toS) -
+                Math.max(span.from, burst!.fromS),
+            );
+          })
+          .sort((a, b) => b - a);
+        const printed = [...entryLens.get(`${ally}|${name}`)!].sort(
+          (a, b) => b - a,
+        );
+        if (
+          spanLens.length >= printed.length &&
+          printed.every((len, k) => len <= spanLens[k]! + 0.15)
+        )
+          continue;
+      }
       // the ally's runs of the name on any unit (GH #196: Colossus Smash and
       // Feral Frenzy run as the debuff / bleed on the target, their own
       // aura on the ally a blip), unioned and clipped to the burst. The
@@ -977,6 +1094,35 @@ function answeredByOldSummonPulse(ctx: IRoundCtx): void {
         );
         if (!summonedMs || tsOf(summonedMs) >= ctx.start + openS * 1000)
           continue;
+        // a relocation press (Totemic Projection) between the summon and the
+        // pulse is the answer's time — the product's own reading
+        // (`latestTotemRelocationMs`, T184; pipeline T315, B-report:
+        // 823c3f89 r1, Earthgrab Totem 51.922, Projection 63.552)
+        const moved = latestTotemRelocationMs(
+          successesOf(answerer)
+            .map((c) => ({
+              unitId: answerer.id,
+              spellId: String(c.spellId),
+              tMs: tsOf(c),
+            }))
+            .sort((x, y) => x.tMs - y.tMs),
+          answerer.id,
+          tsOf(summonedMs),
+          tsOf(aura),
+        );
+        // …provided the printed latency is the relocation's: the opening it
+        // implies (`moved` − latency) falls in the line's own rendered
+        // second, fmtS's 0.1 s rounding aside (codex 85-claude-b-T315-1 #12;
+        // an error inside that second needs the opening's ms, which the line
+        // does not carry)
+        if (moved !== undefined && moved >= ctx.start + openS * 1000) {
+          const impliedOpen = moved - Number(m[4]) * 1000;
+          if (
+            impliedOpen >= ctx.start + openS * 1000 - 50 &&
+            impliedOpen < ctx.start + (openS + 1) * 1000 + 50
+          )
+            continue;
+        }
         ctx.violate(
           "answeredByOldSummonPulse",
           name,
@@ -993,6 +1139,69 @@ function answeredByOldSummonPulse(ctx: IRoundCtx): void {
 const YOU_CAST_LINE =
   /^(\d+:\d{2})\s+\[YOU\] \[CAST\]\s+(.+?)(?: \(x\d+(?: over \d+s)?\))?(?: →| \[|$)/;
 
+/** Real buttons with no SpellCooldowns row (`NO_COOLDOWN_ROW_BUTTON_IDS`,
+ * the reviewed list, registered in `curatedIdRegistry.ts`) are counted out
+ * of the total under this kind. */
+const REVIEWED_BUTTON_KIND = "reviewed button";
+export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
+  `castLineNoButton|${REVIEWED_BUTTON_KIND}`,
+]);
+
+let itemSpellIds: ReadonlySet<string> | undefined;
+/** ItemEffect.TriggerType of a spell the player presses: 0 on use (a drink,
+ * a toy, a trinket), 6 learned from the item (a mount). On equip (1) and
+ * chance on hit (2) are passives. */
+const PRESSED_ITEM_TRIGGERS: ReadonlySet<string> = new Set(["0", "6"]);
+const PASSIVE_ITEM_TRIGGERS: ReadonlySet<string> = new Set(["1", "2"]);
+/** Every item's pressed spell (DB2 ItemEffect.SpellID, `PRESSED_ITEM_TRIGGERS`):
+ * pressed from the bags or the mount journal; an item's spell has no
+ * SpellCooldowns row of its own (pipeline T329: 39 of castLineNoButton's 54
+ * in-total rows on the 605 at 87e3bc72c — Drink, Winning Hand, Feeling
+ * Fielder Mk. 7, Argent Charger …). A spell some item also fires as a
+ * passive (`PASSIVE_ITEM_TRIGGERS`: Enrage 12686, on use and Ragehammer's
+ * proc) stays out — its row may be the proc (codex 85-claude-b-T329-1 #1;
+ * none of the 605's exempted rows is such a spell). No table (a unit test
+ * without a cache) reads as none; a run is refused (`DB2_TABLES`); a table
+ * that names no pressed spell is an error, never an empty exemption (#2). */
+export function isItemUseSpell(spellId: string): boolean {
+  if (!itemSpellIds) {
+    const pressed = new Set<string>();
+    const passive = new Set<string>();
+    const lines = db2Lines("ItemEffect");
+    if (lines) {
+      const cols = lines[0]!.trim().split(",");
+      const sp = cols.indexOf("SpellID");
+      const tr = cols.indexOf("TriggerType");
+      if (sp < 0 || tr < 0)
+        throw new Error("ItemEffect: no SpellID / TriggerType column");
+      for (const l of lines.slice(1)) {
+        const f = l.split(",");
+        const id = f[sp]?.trim();
+        if (!id || id === "0") continue;
+        const trigger = f[tr]?.trim() ?? "";
+        if (PRESSED_ITEM_TRIGGERS.has(trigger)) pressed.add(id);
+        else if (PASSIVE_ITEM_TRIGGERS.has(trigger)) passive.add(id);
+      }
+      if (pressed.size === 0)
+        throw new Error("ItemEffect: the table names no pressed item spell");
+      for (const id of passive) pressed.delete(id);
+    }
+    itemSpellIds = pressed;
+  }
+  return itemSpellIds.has(spellId);
+}
+
+/** @internal unit tests: read the ItemEffect table again on the next call */
+export function resetItemUseSpells(): void {
+  itemSpellIds = undefined;
+}
+
+/** A row of a button: a DB2 SpellCooldowns row, or an item's on-use spell. */
+const isButtonRow = (c: any): boolean => {
+  const id = String(c.spellId);
+  return isButtonPress(id) || isItemUseSpell(id);
+};
+
 function castLineNoButton(ctx: IRoundCtx): void {
   const owner = ctx.owner;
   for (const l of ctx.lines) {
@@ -1007,14 +1216,16 @@ function castLineNoButton(ctx: IRoundCtx): void {
     );
     if (rows.length === 0) continue;
     ctx.bump("castLineNoButton");
-    if (rows.some((c) => isButtonPress(String(c.spellId)))) continue;
+    if (rows.some(isButtonRow)) continue;
     const id = String(rows[0].spellId);
     ctx.violate(
       "castLineNoButton",
-      `${name} ${id}`,
+      NO_COOLDOWN_ROW_BUTTON_IDS.has(id)
+        ? REVIEWED_BUTTON_KIND
+        : `${name} ${id}`,
       tsOf(rows[0]),
       `${owner.name}:${id}:${tsOf(rows[0])}`,
-      `${name} ${id} at ${m[1]}: no SpellCooldowns row`,
+      `${name} ${id} at ${m[1]}: no SpellCooldowns row, no item's spell`,
       l,
     );
   }
@@ -1055,6 +1266,53 @@ function noTeamBurstPress(ctx: IRoundCtx, name: string, atS: number): boolean {
 // the mark a press-only cooldown carries on the ready / back lists and not
 // on `pressed inside` (the producer's `PRESS_ONLY_TAG`): the same cooldown
 const PRESS_ONLY_SUFFIX = ` ${PRESS_ONLY_TAG}`;
+
+const teamCache = new WeakMap<
+  object,
+  Array<{ cd: IMajorCooldownInfo; holder: any }>
+>();
+/** The producer's `teamCds` (`createKillWindowFactsComputer`): every
+ * friendly's offensive ledger rows (`extractMajorCooldowns` ×
+ * `isOffensiveCdFor`), the rows its ready / back lists and its presses are
+ * read from. */
+export function teamCdsOf(
+  ctx: IRoundCtx,
+): Array<{ cd: IMajorCooldownInfo; holder: any }> {
+  const key = ctx.owner as object;
+  const hit = teamCache.get(key);
+  if (hit) return hit;
+  const out = (ctx.players as any[])
+    .filter((u) => u.reaction === ctx.owner.reaction)
+    .flatMap((f) => {
+      try {
+        return extractMajorCooldowns(f, ctx.legacy)
+          .filter((cd) => isOffensiveCdFor(String(cd.spellId), f.spec))
+          .map((cd) => ({ cd, holder: f }));
+      } catch {
+        return [];
+      }
+    });
+  teamCache.set(key, out);
+  return out;
+}
+
+/** T275: the ledger rows whose press of `name` the sentence prints in
+ * second `atS` — the producer names a press `castSpellName` (a variant that
+ * shares the row's cooldown keeps its own name: Predator's Wake 1259431 on
+ * The Hunt's 1246167 row on 12.1.5, user 2026-10-28) and its row on the
+ * ready / back lists `spellName`. The row's own names, as the lists print
+ * them. */
+function pressRowNames(ctx: IRoundCtx, name: string, atS: number): string[] {
+  if (!ctx.owner) return [];
+  return teamCdsOf(ctx).flatMap(({ cd }) =>
+    cd.casts.some(
+      (c) =>
+        castSpellName(cd, c) === name && toRenderSecond(c.timeSeconds) === atS,
+    )
+      ? [cd.spellName]
+      : [],
+  );
+}
 
 /** A `pressed inside` entry of a `team offensive CDs ready at …` sentence
  * whose cooldown the sentence names on no ready / back / at-start list. */
@@ -1110,7 +1368,13 @@ export function* pressedInsideEntries(
       // B3iii: a healer's own offensive cooldown that is no team burst
       // (`countsAsTeamBurst`) is pressed, never on a ready / back list
       if (atS !== null && noTeamBurstPress(ctx, name, atS)) continue;
-      yield { line: l, readyAt: m[1]!, name, atS, offList: !known.has(name) };
+      // T275: a press listed under its row's name (a variant's press: the
+      // row is on a list as `The Hunt`, its press prints `Predator's Wake`)
+      const offList =
+        !known.has(name) &&
+        (atS === null ||
+          !pressRowNames(ctx, name, atS).some((n) => known.has(n)));
+      yield { line: l, readyAt: m[1]!, name, atS, offList };
     }
   }
 }
@@ -1195,13 +1459,34 @@ function ownShieldNotPopped(ctx: IRoundCtx): void {
       .filter((u: any) => u.reaction === ctx.owner.reaction)
       .map((u: any) => u.id),
   );
+  let attempts: ReturnType<typeof extractKillAttempts> | undefined;
+  const attemptOf = (targetName: string, a: number, b: number) => {
+    attempts ??= extractKillAttempts(
+      ctx.players.filter((u: any) => u.reaction === ctx.owner.reaction),
+      ctx.players.filter((u: any) => u.reaction !== ctx.owner.reaction),
+      ctx.legacy,
+    );
+    return attempts.find(
+      (x) =>
+        x.targetName === targetName &&
+        Math.floor(x.fromSeconds) === a &&
+        Math.floor(x.toSeconds) === b,
+    );
+  };
   for (const l of ctx.lines) {
     const m = FAILED_ATTEMPT_LINE.exec(l);
     if (!m) continue;
     const target = ctx.byName.get(m[3]!);
     if (!target) continue;
     ctx.bump("ownShieldNotPopped");
-    const lo = ctx.start + secOf(m[1]!) * 1000;
+    // The attempt opens at its own millisecond, as the product brackets it
+    // (`extractKillAttempts`' `fromSeconds`), not at the top of its printed
+    // second: a Dark Pact that broke 0.22 s before the anchoring press, in
+    // the bracket's first rendered second, is no shield of the attempt
+    // (pipeline T262). The end stays the printed bracket's.
+    const attempt = attemptOf(m[3]!, secOf(m[1]!), secOf(m[2]!));
+    const lo =
+      ctx.start + (attempt ? attempt.fromSeconds : secOf(m[1]!)) * 1000;
     const hi = ctx.start + (secOf(m[2]!) + 1) * 1000;
     const bySpell = new Map<string, number>();
     for (const r of (target.absorbsIn ?? []) as any[]) {
@@ -1255,9 +1540,50 @@ function areaCarryInDefenseless(ctx: IRoundCtx): void {
     const rows = ((u.auraEvents ?? []) as any[]).filter(
       (a) => a.destUnitId === u.id && areaNames.has(nameOf(a.spellId, "")),
     );
+    // the save is the holder's side's (pipeline T315, B-report: two Mind
+    // Control carries — an enemy priest under our DK's Anti-Magic Zone, our
+    // paladin's Devotion Aura on the enemy priest): a source's side is its
+    // own or its owner's (a totem's); a source-nil row (Anti-Magic Zone's
+    // 145629) needs a same-name area-save press of the holder's side
+    const teamOf = (id: unknown): unknown => {
+      const x = (ctx.units as any[]).find((v) => v.id === id);
+      if (!x) return undefined;
+      if (x.info?.teamId !== undefined) return x.info.teamId;
+      const o = (ctx.units as any[]).find((v) => v.id === x.ownerId);
+      return o?.info?.teamId;
+    };
+    const holderTeam = u.info?.teamId;
+    const nilId = (id: unknown) => !id || /^0+$/.test(String(id));
+    const sidePressed = (name: string, on: number) =>
+      ctx.players.some(
+        (p) =>
+          p.info?.teamId === holderTeam &&
+          successesOf(p).some(
+            (c) =>
+              ENEMY_AREA_SAVE_IDS.has(String(c.spellId)) &&
+              nameOf(c.spellId, c.spellName) === name &&
+              tsOf(c) <= on + 500 &&
+              // …inside the save's own lifetime, as `areaSaveSpansOnS` pairs
+              // a nil-source carry (codex 85-claude-b-T315-1 #11: a 6 s zone
+              // expired 10 s before the aura)
+              on <=
+                tsOf(c) +
+                  (buffFullDurationForCaster(String(c.spellId), p, ctx.start) ??
+                    SAVE_CAST_AURA_PAIR_S) *
+                    1000,
+          ),
+      );
     for (const a of rows) {
       if (ev(a) !== APPLIED) continue;
       const on = tsOf(a);
+      if (nilId(a.srcUnitId)) {
+        if (!sidePressed(nameOf(a.spellId, ""), on)) continue;
+      } else {
+        // an unresolved source (a pet or totem whose owner the log did not
+        // name) is no proof of the holder's side (codex #11)
+        const t = teamOf(a.srcUnitId);
+        if (holderTeam !== undefined && t !== holderTeam) continue;
+      }
       const off = rows.find(
         (b) =>
           String(b.spellId) === String(a.spellId) &&
@@ -1281,6 +1607,8 @@ function areaCarryInDefenseless(ctx: IRoundCtx): void {
     // carried (no REMOVED of it on u before the wall's start)
     for (const p of ctx.players) {
       if (p.id === u.id) continue;
+      // the wall is the holder's side's (T315, as above)
+      if (p.info?.teamId !== u.info?.teamId) continue;
       const am = ((p.auraEvents ?? []) as any[]).filter(
         (a) =>
           String(a.spellId) === "31821" &&
@@ -1334,13 +1662,27 @@ function ownerGroundedUnstated(ctx: IRoundCtx): void {
     if (sec < 0 || g.timestampMs > ctx.roundEndAt) continue;
     ctx.bump("ownerGroundedUnstated");
     const at = fmtS(sec);
+    const name = nameOf(g.spellId, g.spellName ?? "");
+    // the totem as the press line names it: the client's own name for it
+    // (`→ Totem der Erdung`, a German client — T315 605 residual 5c48e842 r6)
+    const totemNames = new Set(
+      [
+        "Grounding Totem",
+        (ctx.units as any[]).find((x) => x.id === g.totemId)?.name,
+      ].filter((x): x is string => typeof x === "string" && x !== ""),
+    );
     const stated = ctx.lines.some(
       (l) =>
         l.startsWith(`${at} `) &&
-        (l.includes("[GROUNDED]") || l.includes("[absorbed: Grounding Totem]")),
+        (l.includes("[GROUNDED]") ||
+          l.includes("[absorbed: Grounding Totem]") ||
+          // the owner's own press line naming the totem as its target
+          // states the redirect (pipeline T315, B-report ownerGrounded
+          // 22/22: `Hex → Grounding Totem [IMMUNE]`)
+          (l.includes("[YOU]") &&
+            [...totemNames].some((t) => l.includes(`${name} → ${t}`)))),
     );
     if (stated) continue;
-    const name = nameOf(g.spellId, g.spellName ?? "");
     ctx.violate(
       "ownerGroundedUnstated",
       name,
@@ -1493,8 +1835,11 @@ function primeRacialReadyUnstated(ctx: IRoundCtx): void {
     // instant inside it — ready over the whole second, so at that instant
     // (codex 20-F26-06 #3: a press at 100.2 s, an attempt from 100.8 s)
     const fromMs = ctx.start + secOf(m[1]!) * 1000;
-    const racial = readyTrinketRacialNameAt(target, fromMs);
-    if (!racial || readyTrinketRacialNameAt(target, fromMs + 999) !== racial)
+    const racial = readyTrinketRacialNameAt(target, fromMs, ctx.start);
+    if (
+      !racial ||
+      readyTrinketRacialNameAt(target, fromMs + 999, ctx.start) !== racial
+    )
       continue;
     if (opp[1]!.split("; ").includes(`${racial} ready`)) continue;
     ctx.violate(
@@ -1522,10 +1867,85 @@ const SWINGS = new Set([
   "RANGE_MISSED",
 ]);
 
+/** The target's save auras as KILL ATTEMPTS reads them — the producer's own
+ * selection (`saveAuraIntervals` with the owner's enemies as the team, what
+ * `extractKillAttempts`' `saveIntervals` reading passes), with a logged
+ * application. Pipeline T325 (codex 85-tk-L1-T325-2 #3–#5, -3 #4–#8): a
+ * hand pairing of the rows, and then the bare interval builder, each
+ * re-derived a piece of it — a REMOVED given to another source's
+ * application, a re-announcement read as a second press, a cast-backed
+ * REFRESH not split, a hit under a cast's effect id missed. */
+function producerSaveIntervalsOf(
+  ctx: IRoundCtx,
+  unit: any,
+): ISaveAuraInterval[] {
+  if (
+    !((unit.auraEvents ?? []) as any[]).some(
+      (a) => a.destUnitId === unit.id && isImmunitySaveAura(String(a.spellId)),
+    )
+  )
+    return [];
+  return saveAuraIntervals(
+    unit,
+    (ctx.players as any[]).filter((u) => u.reaction !== ctx.owner.reaction),
+    ctx.legacy,
+  ).filter((iv) => !iv.inferredStart);
+}
+
+/** Where a KILL ATTEMPTS line's instant lies against the producer's window:
+ * "in" / "out" of its attempt's own milliseconds ([from, to + slack] capped
+ * at the round's end, `inCredit`; the attempt read for its bounds only, the
+ * `ownShieldNotPopped` pattern), or "maybe" when no single attempt has the
+ * printed bracket and the instant sits in its first printed second or in the
+ * last second of the slack — either reading holds there (605 f966f2d1 r1
+ * [2:19–2:24], Mass Invisibility at 2:29.036, 36 ms past it). One the
+ * attempt's bounds put outside is no part of the line (codex
+ * 85-tk-L1-T325-2 #2, -3 #9). */
+function attemptWindowPlacer(
+  ctx: IRoundCtx,
+): (
+  targetName: string,
+  fromSec: number,
+  toSec: number,
+) => (ms: number) => "in" | "out" | "maybe" {
+  let attempts: ReturnType<typeof extractKillAttempts> | undefined;
+  return (targetName, fromSec, toSec) => {
+    const fromMs = ctx.start + fromSec * 1000;
+    const toMs = ctx.start + (toSec + 1) * 1000 + KILL_CREDIT_SLACK_S * 1000;
+    let attempt: (typeof attempts & object)[number] | null | undefined;
+    return (ms) => {
+      if (ms < fromMs || ms >= toMs) return "out";
+      if (ms >= fromMs + 1000 && ms < toMs - 1000) return "in";
+      if (attempt === undefined) {
+        attempts ??= extractKillAttempts(
+          ctx.players.filter((u: any) => u.reaction === ctx.owner.reaction),
+          ctx.players.filter((u: any) => u.reaction !== ctx.owner.reaction),
+          ctx.legacy,
+        );
+        const hits = attempts.filter(
+          (x) =>
+            x.targetName === targetName &&
+            Math.floor(x.fromSeconds) === fromSec &&
+            Math.floor(x.toSeconds) === toSec,
+        );
+        attempt = hits.length === 1 ? hits[0]! : null;
+      }
+      if (!attempt) return "maybe";
+      const lo = ctx.start + attempt.fromSeconds * 1000;
+      // the producer's own credit end (`killCreditEndMs`, pipeline T326)
+      const hi = killCreditEndMs(ctx.legacy, ctx.start, attempt.toSeconds);
+      return ms >= lo && ms <= hi ? "in" : "out";
+    };
+  };
+}
+
 /** GH #195 (user ruling 2026-11-07): the first aimed hit on `unit` in
  * (`appliedMs` + 1 s, `untilMs`) — a swing or ranged auto-attack, hit or
- * missed but not IMMUNE, or a spell hit / miss whose source pressed a
- * same-named spell at the unit after `appliedMs`. Read off the log rows. */
+ * missed but not IMMUNE, or a spell hit / miss whose source pressed its
+ * cast at the unit after `appliedMs` — by the cast's identity, the
+ * producer's `castAimsSpellRow` (pipeline T380, codex 85-tk-L1-T325-3 #8: a
+ * Virulent Plague miss after an Outbreak at the unit). Read off the log
+ * rows. */
 function aimedHitAfterMs(
   ctx: IRoundCtx,
   unit: any,
@@ -1556,15 +1976,21 @@ function aimedHitAfterMs(
     }
     if (e !== "SPELL_DAMAGE" && e !== "SPELL_MISSED") continue;
     const src = (ctx.units as any[]).find((u) => u.id === r.srcUnitId);
-    const name = nameOf(r.spellId, r.spellName ?? "");
     if (
       src &&
+      r.spellId &&
       successesOf(src).some(
         (c) =>
           c.destUnitId === unit.id &&
           tsOf(c) >= appliedMs &&
           tsOf(c) <= t &&
-          nameOf(c.spellId, c.spellName ?? "") === name,
+          !!c.spellId &&
+          castAimsSpellRow(
+            String(c.spellId),
+            c.spellName,
+            String(r.spellId),
+            r.spellName,
+          ),
       )
     )
       first = t;
@@ -1614,78 +2040,159 @@ function stealthImmuneThroughHit(ctx: IRoundCtx): void {
   }
 }
 
+/** A KILL ATTEMPTS line's cause: its `FAILED: …` (or `KILL…`) segment, not
+ * a fact clause after it (`| target in your team's Cyclone m:ss–m:ss`) — which
+ * `KILL_ATTEMPT_LINE`'s last group reads on such a line (pipeline T325,
+ * 5bd3f471 r5 2:24). */
+const KILL_ATTEMPT_CAUSE = / \| (FAILED: |KILL)([^|]*)/;
+
 function immunityBaitedSelfBroken(ctx: IRoundCtx): void {
+  // the kill attempts' own round end (`roundEndMs`): a hit or an action
+  // after it ended nothing inside the round (T243: a Mass Invisibility up
+  // at the last death, its holder's next cast between the rounds; codex
+  // 85-tk-L5-T243-1 #4: both readings, on the producer's boundary)
+  const roundEnd = roundEndMs(ctx.legacy);
+  const placer = attemptWindowPlacer(ctx);
   for (const l of ctx.lines) {
     const m = KILL_ATTEMPT_LINE.exec(l);
-    if (!m || !m[4]!.includes("forced a full immunity")) continue;
-    if (/forced a full immunity \[up since/.test(m[4]!)) continue;
+    const cause = KILL_ATTEMPT_CAUSE.exec(l);
+    if (!m || !cause || !cause[2]!.includes("forced a full immunity")) continue;
+    if (/forced a full immunity \[up since/.test(cause[2]!)) continue;
     const target = ctx.byName.get(m[3]!) as any;
     if (!target) continue;
-    const fromMs = ctx.start + secOf(m[1]!) * 1000;
-    const toMs = ctx.start + (secOf(m[2]!) + 1) * 1000 + 5000;
-    const auras = ((target.auraEvents ?? []) as any[]).filter(
-      (a) => a.destUnitId === target.id,
-    );
-    const ups = auras.filter(
-      (a) =>
-        ev(a) === APPLIED &&
-        isImmunitySaveAura(String(a.spellId)) &&
-        tsOf(a) >= fromMs &&
-        tsOf(a) < toMs,
+    const place = placer(m[3]!, secOf(m[1]!), secOf(m[2]!));
+    // the immunities applied inside the producer's window, as it pairs them
+    // (`producerSaveIntervalsOf`)
+    const ups = producerSaveIntervalsOf(ctx, target).filter(
+      (iv) =>
+        isImmunitySaveAura(iv.spellId) &&
+        place(Math.round(ctx.start + iv.fromS * 1000)) !== "out",
     );
     if (ups.length === 0) continue;
     ctx.bump("immunityBaitedSelfBroken");
-    const selfBroken = (a: any): boolean => {
-      const id = String(a.spellId);
-      // GH #195: one an aimed hit ended past its first second did not hold
-      if (STEALTH_IMMUNE_AURAS[id]) {
-        const removed = auras.find(
-          (r) =>
-            ev(r) === REMOVED && String(r.spellId) === id && tsOf(r) > tsOf(a),
-        );
-        const endMs = removed
-          ? tsOf(removed)
-          : tsOf(a) + (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
-        if (
-          aimedHitAfterMs(
-            ctx,
-            target,
-            tsOf(a),
-            endMs,
-            removed?.logLine?.lineIndex,
-          ) !== undefined
-        )
-          return true;
-      }
-      if (!KW_UNTARGETABLE_AURA_IDS.has(id)) return false;
-      const lenMs = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
-      if (
-        auras.some(
-          (r) =>
-            ev(r) === REMOVED &&
-            String(r.spellId) === id &&
-            tsOf(r) >= tsOf(a) &&
-            tsOf(r) <= tsOf(a) + lenMs,
-        )
-      )
-        return false;
-      const first = holderFirstOwnActionAfterMs(
+    // GH #195: one an aimed hit ended past its first second did not hold;
+    // fact11 D47 (2026-11-06) and the user's 2026-11-27 ruling (pipeline
+    // T325): an unseen-end stealth-kind immunity its holder ended with its
+    // own action — a Vanish broken by the rogue's own opener — forced
+    // nothing. Both inside the round, on the producer's own reading
+    // (`stealthEndedByHitInRound`, `stealthOwnActionEndS`).
+    const selfBroken = (iv: ISaveAuraInterval): boolean =>
+      stealthEndedByHitInRound(iv, ctx.start, roundEnd) ||
+      stealthOwnActionEndS(
         target,
-        tsOf(a),
-        id,
+        iv,
+        ctx.start,
+        roundEnd,
         ctx.units as any,
-      );
-      return first < tsOf(a) + lenMs;
-    };
+      ) !== undefined;
     if (!ups.every(selfBroken)) continue;
+    const first = ups[0]!;
     ctx.violate(
       "immunityBaitedSelfBroken",
-      nameOf(ups[0].spellId, ups[0].spellName ?? ""),
-      tsOf(ups[0]),
+      nameOf(first.spellId, first.spellName ?? ""),
+      Math.round(ctx.start + first.fromS * 1000),
       `${target.name}:${m[1]}`,
-      `${target.name}'s ${nameOf(ups[0].spellId, "")} at ${fmtS((tsOf(ups[0]) - ctx.start) / 1000)} ended at its own action; the attempt reads forced a full immunity`,
+      `${target.name}'s ${nameOf(first.spellId, "")} at ${fmtS(first.fromS)} ended at its own action; the attempt reads forced a full immunity`,
       l,
     );
+  }
+}
+
+const SELF_ENDED_CLAUSE = new RegExp(
+  `([A-Z][A-Za-z' :]*?) \\((\\d+:\\d\\d)\\) ${STEALTH_SELF_ENDED_WORDS} (\\d+\\.\\d) s in`,
+  "g",
+);
+
+/**
+ * Pipeline T325 (user-approved wording 2026-11-28): a KILL ATTEMPTS line's
+ * `<Spell> (m:ss) ended by the target's own action N.N s in` against the
+ * producer's own reading. Each immunity save on the target
+ * (`producerSaveIntervalsOf`) applied inside the producer's window
+ * (`attemptWindowPlacer`) that its holder ended with its own action inside
+ * the round (`stealthOwnActionEndS`), and that no aimed hit ended at or
+ * before that action (GH #195, `stealthEndedByHitInRound`; a hit after it,
+ * `overBeforeHit`, does not change what ended it), is the clause
+ * `stealthSelfEndedClause` writes for it. Kind `wrong`: a printed clause no
+ * such application gives; `missing`: such an application the line does not
+ * name — each printed clause answers one application (codex
+ * 85-tk-L1-T325-3 #10) — where the window surely holds it.
+ */
+function stealthSelfEndedClause(ctx: IRoundCtx): void {
+  const roundEnd = roundEndMs(ctx.legacy);
+  const placer = attemptWindowPlacer(ctx);
+  for (const l of ctx.lines) {
+    const m = KILL_ATTEMPT_LINE.exec(l);
+    const cause = KILL_ATTEMPT_CAUSE.exec(l);
+    if (!m || !cause || cause[1] === "KILL") continue;
+    const target = ctx.byName.get(m[3]!) as any;
+    if (!target) continue;
+    const place = placer(m[3]!, secOf(m[1]!), secOf(m[2]!));
+    const expected: Array<{ text: string; ms: number; sure: boolean }> = [];
+    for (const iv of producerSaveIntervalsOf(ctx, target)) {
+      if (!isImmunitySaveAura(iv.spellId)) continue;
+      const appMs = Math.round(ctx.start + iv.fromS * 1000);
+      const where = place(appMs);
+      if (where === "out") continue;
+      const endS = stealthOwnActionEndS(
+        target,
+        iv,
+        ctx.start,
+        roundEnd,
+        ctx.units as any,
+      );
+      if (endS === undefined) continue;
+      if (
+        stealthEndedByHitInRound(iv, ctx.start, roundEnd) &&
+        !iv.overBeforeHit
+      )
+        continue;
+      expected.push({
+        text: stealthSelfEndedText(
+          nameOf(iv.spellId, iv.spellName ?? ""),
+          iv.fromS,
+          endS,
+        ),
+        ms: appMs,
+        sure: where === "in",
+      });
+    }
+    const printed = [...cause[2]!.matchAll(SELF_ENDED_CLAUSE)].map((x) => x[0]);
+    if (printed.length === 0 && expected.length === 0) continue;
+    ctx.bump("stealthSelfEndedClause");
+    // each printed clause answers one application: the one it reads exactly,
+    // else (a `wrong` time) the same spell and second
+    const left = [...printed];
+    const take = (pred: (p: string) => boolean): boolean => {
+      const i = left.findIndex(pred);
+      if (i < 0) return false;
+      left.splice(i, 1);
+      return true;
+    };
+    const unmatched = expected.filter((e) => !take((p) => p === e.text));
+    const fromMs = ctx.start + secOf(m[1]!) * 1000;
+    for (const p of left)
+      if (!expected.some((e) => e.text === p))
+        ctx.violate(
+          "stealthSelfEndedClause",
+          "wrong",
+          fromMs,
+          `${target.name}:${m[1]}:${p}`,
+          `${target.name} [${m[1]}–${m[2]}]: "${p}" — the log gives ${expected.map((e) => `"${e.text}"`).join(", ") || "none"}`,
+          l,
+        );
+    // one printed for the same application with another time is the
+    // `wrong` above, not also missing
+    const head = (t: string) => t.slice(0, t.indexOf(")") + 1);
+    for (const e of unmatched)
+      if (!take((p) => head(p) === head(e.text)) && e.sure)
+        ctx.violate(
+          "stealthSelfEndedClause",
+          "missing",
+          e.ms,
+          `${target.name}:${m[1]}:${e.text}`,
+          `${target.name} [${m[1]}–${m[2]}]: the log gives "${e.text}", the line reads ${cause[2]!.slice(0, 120)}`,
+          l,
+        );
   }
 }
 

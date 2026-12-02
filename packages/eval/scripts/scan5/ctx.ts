@@ -8,6 +8,7 @@
  * category maps — are fine).
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { firstDeathMs } from "@gladlog/analysis/src/utils/unitDeath";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import type { MergeRule } from "../verify/merge";
@@ -102,11 +103,8 @@ export const SUCCESS = LogEvent.SPELL_CAST_SUCCESS as string;
 export const ABSORBED = LogEvent.SPELL_ABSORBED as string;
 export const successesOf = (u: any): any[] =>
   ((u.spellCastEvents ?? []) as any[]).filter((c) => ev(c) === SUCCESS);
-export const deathMs = (u: any): number =>
-  Math.min(
-    Infinity,
-    ...((u.deathRecords ?? []) as any[]).map((d) => d.timestamp),
-  );
+/** a unit's first death (the product's `firstDeathMs`) */
+export const deathMs = (u: any): number => firstDeathMs(u);
 /** "0.87M" / "110k" / "950" → its value and half its last printed digit */
 export function amountOf(s: string): { v: number; half: number } | undefined {
   const m = /^([\d.]+)([kM]?)$/.exec(s);
@@ -118,8 +116,24 @@ export function amountOf(s: string): { v: number; half: number } | undefined {
 
 export interface IScanModule {
   CHECKS: readonly string[];
+  /** the raw DB2 tables a check reads from the datagen cache (`db2Cache.ts`),
+   * by check: a selected check whose table is missing stops the run */
+  DB2_TABLES?: Readonly<Record<string, readonly string[]>>;
   /** kinds counted but kept out of a check's total, as `${check}|${kind}` */
   OUT_OF_TOTAL?: ReadonlySet<string>;
+  /** kinds kept out of the total that no fixed list can name (the kind is
+   * built from the row: a spell name, a length) — asked of every kind */
+  outOfTotalKind?: (check: string, kind: string) => boolean;
+  /** whole checks kept out of the total (T314): an inventory, an occasion,
+   * a measurement or another check's rows split again — by the check's own
+   * definition no row of it says a rendered line is false. Every kind of
+   * such a check prints `[not in the total]`. Names must be in `CHECKS`. */
+  MEASURED_ONLY?: ReadonlySet<string>;
+  /** whole checks that count a gap in the product's model which no rendered
+   * line states (T314): reported in their own section, and in or out of the
+   * total by the one switch `MODEL_GAPS_IN_TOTAL` (corpusFactScan5.ts).
+   * Names must be in `CHECKS`. */
+  MODEL_GAP?: ReadonlySet<string>;
   run: (ctx: IRoundCtx) => void;
   /** optional lines printed after the checks (inventories) */
   report?: () => string[];

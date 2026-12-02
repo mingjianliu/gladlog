@@ -6,7 +6,7 @@ import { isNotMajorDefensive } from "../data/abilityProfile";
 import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import { PERIODIC_DAMAGE_AURA_IDS } from "../data/periodicAuraGenerated";
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { buildAuraIntervals, type IAuraInterval } from "../utils/auraIntervals";
+import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
 import {
   breakableCcBeforeDeath,
@@ -130,6 +130,9 @@ function extractPlayerDotIntervals(
   matchStartMs: number,
   matchEndMs: number,
   casters: ReadonlyMap<string, ICombatUnit>,
+  /** every unit of the round, pets included: the other holders of a
+   * caster's copy a per-hit walk reads (T345 Dawnlight) */
+  units?: Readonly<Record<string, ICombatUnit>>,
 ): IDotInterval[] {
   // fact8 D19: `buildAuraIntervals`' runs, not a reading of its own: a run
   // whose REMOVED the log lost ends at its official length and a later
@@ -145,7 +148,7 @@ function extractPlayerDotIntervals(
   );
   const runs = buildAuraIntervals(
     { ...player, auraEvents: dots } as ICombatUnit,
-    { startTime: matchStartMs, endTime: matchEndMs },
+    { startTime: matchStartMs, endTime: matchEndMs, units },
     casters,
     player.auraEvents,
   );
@@ -156,65 +159,13 @@ function extractPlayerDotIntervals(
       spellId: iv.spellId,
       spellName: getEnglishSpellName(iv.spellId, iv.spellName),
       startMs,
-      // An official-length cap is a guess the ticks can overrule: Deadly
-      // Poison re-applied writes no REFRESH, so a run the round's end left
-      // open read 12 s from its APPLIED while it ticked on (0a7d35e2: 264.3 s,
-      // capped at 276.3, last tick 281.5).
-      endMs: iv.inferredEnd
-        ? Math.max(cappedEndMs, lastDotTickMs(player, iv, runs, matchStartMs))
-        : cappedEndMs,
+      // An official-length cap is a guess the ticks overrule — in the
+      // interval builder, for every reader (pipeline T193; first met here:
+      // Deadly Poison re-applied writes no REFRESH, 0a7d35e2 capped at 276.3
+      // with its last tick at 281.5).
+      endMs: cappedEndMs,
     };
   });
-}
-
-/** The run's last periodic tick on the unit, bounded by that source's next
- * run of the spell; 0 with none. A tick a shield ate whole, or an immunity
- * refused, is a tick: its row is SPELL_PERIODIC_MISSED, on `missesIn` (GH
- * #173 item 19: a Vampiric Touch whose last two ticks read DAMAGE at 2:05.3
- * and MISSED at 2:06.4 was off the 2:06 count, its REMOVED lost). */
-function lastDotTickMs(
-  player: ICombatUnit,
-  run: IAuraInterval,
-  runs: readonly IAuraInterval[],
-  matchStartMs: number,
-): number {
-  const fromMs = matchStartMs + run.fromS * 1000;
-  const nextFromS = Math.min(
-    Infinity,
-    ...runs
-      .filter(
-        (r) =>
-          r.spellId === run.spellId &&
-          r.srcUnitName === run.srcUnitName &&
-          r.fromS > run.fromS,
-      )
-      .map((r) => r.fromS),
-  );
-  const untilMs = matchStartMs + nextFromS * 1000;
-  let last = 0;
-  for (const d of player.damageIn ?? []) {
-    const ts = d.logLine.timestamp;
-    if (
-      d.spellId === run.spellId &&
-      d.srcUnitName === run.srcUnitName &&
-      d.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE &&
-      ts >= fromMs &&
-      ts < untilMs
-    )
-      last = Math.max(last, ts);
-  }
-  for (const m of player.missesIn ?? []) {
-    const ts = m.logLine.timestamp;
-    if (
-      m.spellId === run.spellId &&
-      m.srcUnitName === run.srcUnitName &&
-      m.logLine.event === LogEvent.SPELL_PERIODIC_MISSED &&
-      ts >= fromMs &&
-      ts < untilMs
-    )
-      last = Math.max(last, ts);
-  }
-  return last;
 }
 
 /** [ROT PRESSURE]'s four numbers — the predicate below and the legend that
@@ -242,6 +193,9 @@ export const ROT_PRESSURE_LEGEND: readonly string[] = [
  */
 export function emitRotPressureEntries(params: {
   allPlayers: ICombatUnit[];
+  /** every unit of the round (pets too), when the caller has them; absent
+   * ⇒ the players stand in for them */
+  allUnits?: readonly ICombatUnit[];
   matchStartMs: number;
   matchEndMs: number;
   matchDurationS: number;
@@ -256,6 +210,7 @@ export function emitRotPressureEntries(params: {
 }): void {
   const {
     allPlayers,
+    allUnits,
     matchStartMs,
     matchEndMs,
     matchDurationS,
@@ -266,12 +221,16 @@ export function emitRotPressureEntries(params: {
   const rotSides = buildRosterSides(allPlayers);
 
   const casters = new Map(allPlayers.map((u) => [u.id, u]));
+  const units = allUnits
+    ? Object.fromEntries(allUnits.map((u) => [u.id, u]))
+    : undefined;
   for (const player of allPlayers) {
     const dotIntervals = extractPlayerDotIntervals(
       player,
       matchStartMs,
       matchEndMs,
       casters,
+      units,
     );
     const durationSeconds = Math.floor(matchDurationS);
     const dotCounts = new Array(durationSeconds + 1).fill(0);
@@ -649,6 +608,7 @@ export function emitDmgSpikeEntries(params: {
           summonOwners,
           unitNames,
           rosterSides,
+          (id) => friends.find((u) => u.id === id),
         )
       : [];
     const sourceStr =
@@ -1100,8 +1060,11 @@ export function emitFriendlyDeathEntries<S>(params: {
       ) {
         // The one readiness predicate (W1j): own cooldown AND the racial lock
         // (e10c6bea: Will to Survive locked the Medallion past this line).
+        // A ready claim: an unseen press holds it to its latest return (T368).
         trinketAvailable =
-          pvpTrinketRemainingSecondsAt(summary, death.atSeconds) === 0;
+          pvpTrinketRemainingSecondsAt(summary, death.atSeconds, {
+            hiddenClaim: "ready",
+          }) === 0;
       }
 
       // F145: Teammate Defensive Persistence Check — find big buttons that were available at death
@@ -1327,6 +1290,7 @@ export function emitFriendlyDeathEntries<S>(params: {
         summonOwners,
         unitNames,
         rosterSides,
+        (id) => allUnitsById.get(id),
       );
       if (topSources.length > 0) {
         deathLines.push(
@@ -1447,6 +1411,9 @@ export function emitEnemyDeathEntries<S>(params: {
     requestSnapshotPlaceholder,
     addEntry,
   } = params;
+  const enemyUnitsById = new Map(
+    Array.from(unitsByName.values()).map((u) => [u.id, u]),
+  );
 
   for (const death of enemyDeaths) {
     const dyingUnit = unitsByName.get(death.name);
@@ -1509,6 +1476,7 @@ export function emitEnemyDeathEntries<S>(params: {
         summonOwners,
         unitNames,
         rosterSides,
+        (id) => enemyUnitsById.get(id),
       );
       if (topSources.length > 0) {
         deathLines.push(

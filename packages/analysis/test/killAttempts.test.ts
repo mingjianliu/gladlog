@@ -17,17 +17,20 @@ import {
   attemptSpanOutsideForm,
   extractKillAttempts,
   formatKillAttemptsForContext,
+  type IKillAttemptAttribution,
   KILL_ATTEMPT_IMMUNITY_ALREADY_UP_NAME,
   KILL_ATTEMPTS_ALREADY_UP_LEGEND,
   KILL_ATTEMPTS_END_UNSEEN_LEGEND,
   KILL_ATTEMPTS_OWN_CONTROL_LEGEND,
   KILL_ATTEMPTS_POPPED_LEGEND,
   KILL_ATTEMPTS_PROC_LEGEND,
+  KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND,
   killAttemptBracketMeetsControl,
   killAttemptOwnControlClause,
   ownImmuneControlsOverBracket,
   softerTargetAt,
 } from "../src/utils/killAttempts";
+import { SOLO_SHUFFLE_BRACKET } from "../src/utils/roundEnd";
 
 /**
  * 钉的是四条会静默出错的边界,不是 happy path:
@@ -1212,6 +1215,44 @@ describe("extractKillAttempts — immunity-kind saves are immunity-baited; the e
     expect(a.attribution?.primary).toBe("immunity-baited");
   });
 
+  // T235 (codex 85-tk-L2-T235-2b #2): the cast the immunity stands for is
+  // not named again as the external beside a trinket
+  it("a trinket beside an ally's Guardian of the Forgotten Queen: the immunity, not also an external", async () => {
+    await ensureAnalysisData();
+    const TRINKET_ID = "336126";
+    const cast = (id: string, dest: string, atS: number): any => ({
+      spellId: id,
+      spellName: `S${id}`,
+      destUnitId: dest,
+      destUnitName: dest,
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: ms(atS),
+        parameters: [],
+      },
+    });
+    const e1 = unit("e1", {
+      auraEvents: [
+        ...stunAuras("e1", KIDNEY, 10, 2),
+        auraOn("228050", "guardian", 12.6),
+      ],
+      spellCastEvents: [cast(TRINKET_ID, "0000000000000000", 12)],
+    });
+    const e2 = unit("e2", { spellCastEvents: [cast("228049", "e1", 12.5)] });
+    const f1 = unit("f1", {
+      reaction: 1,
+      damageOut: [dmg("f1", "e1", 11, 50_000)],
+    });
+    const a = extractKillAttempts([f1], [e1, e2], makeCombat(f1, e1, [e2]))[0];
+    expect(a.attribution?.primary).toBe("trinketed");
+    expect(a.attribution?.immunityBaited).toBe(true);
+    const line = formatKillAttemptsForContext([a]).find((l) =>
+      l.includes("| FAILED: "),
+    )!;
+    expect(line).toContain("target trinketed out; forced a full immunity");
+    expect(line).not.toContain("saved by external");
+  });
+
   const heal = (atS: number): any => ({
     spellId: "31616",
     srcUnitId: "e1",
@@ -1265,6 +1306,72 @@ describe("extractKillAttempts — immunity-kind saves are immunity-baited; the e
       expect(text(a)).not.toContain("forced a full immunity");
     },
   );
+
+  // B192 review 3 (b4112ca9 r1 0:39): Well-Honed Instincts' Frenzied
+  // Regeneration — the aura and the proc's marker 382912 in one millisecond,
+  // no cast row — is the talent's cast, not a press: `self-saved (…)`. The
+  // druid's own press of it stays `popped` — and so does a proc's activation
+  // with the druid's own press of it inside the span too (review 4, 36-3
+  // 0:30 then 0:32).
+  const frCast = (atS: number): any => ({
+    spellId: "22842",
+    srcUnitId: "e1",
+    destUnitId: "e1",
+    logLine: {
+      event: LogEvent.SPELL_CAST_SUCCESS,
+      timestamp: ms(atS),
+      parameters: [],
+    },
+  });
+  it.each([
+    ["proc", "self-saved \\(Frenzied Regeneration\\)"],
+    ["press", "popped Frenzied Regeneration"],
+    ["proc then press", "popped Frenzied Regeneration"],
+  ])(
+    "Frenzied Regeneration inside the span, %s → FAILED: %s",
+    async (kind, cause) => {
+      await ensureAnalysisData();
+      const proc = kind !== "press";
+      const a = attempt(
+        unit("e1", {
+          auraEvents: [
+            ...stunAuras("e1", KIDNEY, 10, 5),
+            auraOn("22842", "e1", 12),
+            ...(proc ? [auraOn("382912", "e1", 12)] : []),
+            ...(kind === "proc then press" ? [auraOn("22842", "e1", 14)] : []),
+          ],
+          spellCastEvents:
+            kind === "press"
+              ? [frCast(12)]
+              : kind === "proc then press"
+                ? [frCast(14)]
+                : [],
+        }),
+      );
+      expect(a.attribution?.selfSaved).toEqual(["Frenzied Regeneration"]);
+      expect(text(a)).toMatch(new RegExp(`FAILED: ${cause}$`, "m"));
+      expect(text(a).includes(KILL_ATTEMPTS_PROC_LEGEND)).toBe(kind === "proc");
+    },
+  );
+  it("review 4 (d59fd620 r1): the proc ended before the attempt, the press before it covers it → popped … [up since the press]", async () => {
+    await ensureAnalysisData();
+    const a = attempt(
+      unit("e1", {
+        auraEvents: [
+          ...stunAuras("e1", KIDNEY, 10, 5),
+          auraOn("22842", "e1", 8.4),
+          auraOn("382912", "e1", 8.4),
+          auraOff("22842", "e1", 8.8),
+          auraOn("22842", "e1", 9),
+        ],
+        spellCastEvents: [frCast(9)],
+      }),
+    );
+    expect(text(a)).toMatch(
+      /FAILED: popped Frenzied Regeneration \[up since 0:09\]$/m,
+    );
+    expect(text(a)).toContain("Frenzied Regeneration already up since 0:09");
+  });
 
   it("ruling D8: a Nature's Guardian heal on itself inside the span → self-saved (it was immunity-baited); outside it → not a cause", async () => {
     await ensureAnalysisData();
@@ -1755,6 +1862,164 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       );
       expect(unseen.attribution?.immunityBaited, id).toBe(false);
     }
+    // User ruling 2026-11-27 (pipeline T325): a Vanish pressed inside the
+    // attempt whose end the log never shows, and whose holder then acted —
+    // its own opener 1.3 s in, before the 1.5 s official length — forced
+    // nothing (D47's rule, beyond Mass Invisibility). With no own action it
+    // ran its length and still counts.
+    const swingAt = (atS: number): any => ({
+      srcUnitId: "f1",
+      destUnitId: "e1",
+      timestamp: ms(atS),
+      logLine: {
+        event: LogEvent.SWING_DAMAGE,
+        timestamp: ms(atS),
+        parameters: [],
+      },
+    });
+    const vanishPress = (acted: boolean, swingS?: number) =>
+      run(
+        stunned({
+          auraEvents: [
+            ...stunAuras("e1", KIDNEY, 10, 5),
+            auraEv("11327", "e1", "e1", 12.5, LogEvent.SPELL_AURA_APPLIED),
+          ],
+          ...(swingS === undefined ? {} : { damageIn: [swingAt(swingS)] }),
+          spellCastEvents: acted
+            ? [
+                {
+                  ...press("1833", "f1", 13.8),
+                  srcUnitId: "e1",
+                  srcUnitName: "e1",
+                },
+              ]
+            : [],
+        }),
+      );
+    expect(vanishPress(true).attribution?.immunityBaited).toBe(false);
+    expect(vanishPress(false).attribution?.immunityBaited).toBe(true);
+    // …and is named as that, in the immunity's place (user-approved wording
+    // 2026-11-28), not left to fall through to `not enough damage`
+    const acted = vanishPress(true);
+    expect(acted.attribution?.stealthSelfEnded).toEqual([
+      { name: "Vanish", fromS: 12.5, endS: 13.8 },
+    ]);
+    expect(acted.attribution?.primary).toBe("immunity-baited");
+    const actedText = formatKillAttemptsForContext([acted]).join("\n");
+    expect(actedText).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in",
+    );
+    expect(actedText).toContain(KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND);
+    // User ruling 2026-11-28 (option 2): the causes below the immunity are
+    // listed after the clause, as beside a trinket — not hidden as a forced
+    // immunity hides them; `not enough damage` is not added
+    expect(actedText).not.toMatch(/FAILED: Vanish[^\n|]*not enough damage/);
+    const withCauses = (extra: Partial<IKillAttemptAttribution>) =>
+      formatKillAttemptsForContext([
+        { ...acted, attribution: { ...acted.attribution!, ...extra } },
+      ]).join("\n");
+    expect(
+      withCauses({
+        defensivePopped: ["Crimson Vial"],
+        defensivePoppedAtS: [13],
+      }),
+    ).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in; popped Crimson Vial",
+    );
+    expect(
+      withCauses({
+        externalReceived: ["Guardian Spirit"],
+        externalReceivedAtS: [13],
+      }),
+    ).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in; saved by external (Guardian Spirit)",
+    );
+    expect(withCauses({ outhealed: true })).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in; healed through",
+    );
+    // …while a forced full immunity beside it still stands alone
+    expect(withCauses({ immunityBaited: true, outhealed: true })).toContain(
+      "FAILED: forced a full immunity (a win — re-open after it drops); Vanish (0:12) ended by the target's own action 1.3 s in\n",
+    );
+    // A swing after the opener (`overBeforeHit`, pipeline T113) came when
+    // the Vanish was already over: the action ended it, and it is named so;
+    // one at or before the opener (GH #195) ended it, and it is not
+    expect(vanishPress(true, 13.9).attribution?.stealthSelfEnded).toEqual([
+      { name: "Vanish", fromS: 12.5, endS: 13.8 },
+    ]);
+    expect(
+      formatKillAttemptsForContext([vanishPress(true, 13.9)]).join("\n"),
+    ).toContain(
+      "FAILED: Vanish (0:12) ended by the target's own action 1.3 s in",
+    );
+    const hitFirst = vanishPress(true, 13.7);
+    expect(hitFirst.attribution?.stealthSelfEnded).toBeUndefined();
+    expect(hitFirst.attribution?.immunityBaited).toBe(false);
+    expect(formatKillAttemptsForContext([hitFirst]).join("\n")).not.toContain(
+      KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND,
+    );
+    // …and inside the round: an opener after a Solo Shuffle round's ending
+    // death (another player's, at 13.6 s) ended nothing in it (codex
+    // 85-tk-L1-T325-2 #1); the Vanish up at that death counts
+    const inShuffle = (
+      deathS: number,
+      { swingS, vanishS = 12.5, actS = 13.8 } = {} as {
+        swingS?: number;
+        vanishS?: number;
+        actS?: number;
+      },
+    ) => {
+      const f1 = attacker();
+      const e1 = {
+        ...stunned({
+          auraEvents: [
+            ...stunAuras("e1", KIDNEY, 10, 5),
+            auraEv("11327", "e1", "e1", vanishS, LogEvent.SPELL_AURA_APPLIED),
+          ],
+          spellCastEvents: [
+            {
+              ...press("1833", "f1", actS),
+              srcUnitId: "e1",
+              srcUnitName: "e1",
+            },
+          ],
+        }),
+        damageIn: [
+          ...f1.damageOut,
+          ...(swingS === undefined ? [] : [swingAt(swingS)]),
+        ],
+      };
+      const e2 = unit("e2", { deathRecords: [{ timestamp: ms(deathS) }] });
+      return extractKillAttempts([f1], [e1, e2], {
+        ...makeCombat(f1, e1, [e2]),
+        startInfo: { zoneId: "1505", bracket: SOLO_SHUFFLE_BRACKET },
+      })[0]!;
+    };
+    expect(inShuffle(14.5).attribution?.stealthSelfEnded).toEqual([
+      { name: "Vanish", fromS: 12.5, endS: 13.8 },
+    ]);
+    const afterRound = inShuffle(13.6);
+    expect(afterRound.attribution?.stealthSelfEnded).toBeUndefined();
+    expect(afterRound.attribution?.immunityBaited).toBe(true);
+    // …nor a swing after that death (codex 85-tk-L1-T325-3 #2): the Vanish
+    // still counts, it does not fall through to `not enough damage`
+    const hitAfterRound = inShuffle(13.6, { swingS: 13.9 });
+    expect(hitAfterRound.attribution?.immunityBaited).toBe(true);
+    expect(hitAfterRound.attribution?.stealthSelfEnded).toBeUndefined();
+    // an opener at the Vanish's own expiry, in whole ms (codex
+    // 85-tk-L1-T325-3 #3: 14.502 + 1.5 read 16.002000000000002 s), is not
+    // before it
+    const atExpiry = inShuffle(30, { vanishS: 14.502, actS: 16.002 });
+    expect(atExpiry.attribution?.stealthSelfEnded).toBeUndefined();
+    expect(atExpiry.attribution?.immunityBaited).toBe(true);
+    expect(
+      inShuffle(30, { vanishS: 14.502, actS: 16.001 }).attribution
+        ?.stealthSelfEnded,
+    ).toEqual([{ name: "Vanish", fromS: 14.502, endS: 16.001 }]);
+    expect(vanishPress(false).attribution?.stealthSelfEnded).toBeUndefined();
+    expect(
+      formatKillAttemptsForContext([vanishPress(false)]).join("\n"),
+    ).not.toContain(KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND);
     // a pct-100 table row keeps the cap: a Divine Shield with no logged
     // REMOVED is still why the attempt failed
     const shieldUnseen = run(
@@ -2224,27 +2489,24 @@ describe("extractKillAttempts — broke out with a racial / class ability", () =
         ?.primary,
     ).toBe("broke-out");
     const ibfAura: any = {
-          spellId: "48792",
-          spellName: "Icebound Fortitude",
-          srcUnitId: "e1",
-          srcUnitName: "e1",
-          destUnitId: "e1",
-          destUnitName: "e1",
-          timestamp: ms(12),
-          logLine: {
-            event: LogEvent.SPELL_AURA_APPLIED,
-            timestamp: ms(12),
-            parameters: [],
-          },
-          auraType: "BUFF",
-        };
+      spellId: "48792",
+      spellName: "Icebound Fortitude",
+      srcUnitId: "e1",
+      srcUnitName: "e1",
+      destUnitId: "e1",
+      destUnitName: "e1",
+      timestamp: ms(12),
+      logLine: {
+        event: LogEvent.SPELL_AURA_APPLIED,
+        timestamp: ms(12),
+        parameters: [],
+      },
+      auraType: "BUFF",
+    };
     const dkWith = (stunS: number) =>
       unit("e1", {
         spec: "252",
-        auraEvents: [
-          ...stunAuras("e1", KIDNEY, 10, stunS),
-          ibfAura,
-        ],
+        auraEvents: [...stunAuras("e1", KIDNEY, 10, stunS), ibfAura],
         spellCastEvents: [press("48792", 12)],
       });
     // the stun came off at the press (12 s): the legend's order names the
@@ -2301,6 +2563,71 @@ describe("FAILED cause: own save + external in one attempt (B16b)", () => {
     formatKillAttemptsForContext([attempt(attribution)])
       .find((l) => l.includes("| FAILED: "))!
       .split("| FAILED: ")[1];
+
+  // User rulings R98 + R115 (2026-11-24, T235): the external is named
+  // after the trinket / break and after the immunity; the target's own wall
+  // is not added; an ally's break is not named again as the external.
+  it("a trinket or a break beside an external names the external last (R115)", () => {
+    const ext = {
+      defensivePopped: ["Barkskin"],
+      defensivePoppedAtS: [318],
+      externalReceived: ["Guardian Spirit"],
+      externalReceivedAtS: [319.4],
+    };
+    expect(failed({ primary: "trinketed", ...ext })).toBe(
+      "target trinketed out; saved by external (Guardian Spirit)",
+    );
+    expect(failed({ primary: "trinketed", immunityBaited: true, ...ext })).toBe(
+      "target trinketed out; forced a full immunity (a win — re-open after it drops); saved by external (Guardian Spirit)",
+    );
+    expect(
+      failed({
+        primary: "broke-out",
+        brokeOut: ["Will of the Forsaken"],
+        ...ext,
+        externalReceived: ["Guardian Spirit", "Pain Suppression"],
+        externalReceivedAtS: [300, 319.4],
+      }),
+    ).toBe(
+      "broke out (Will of the Forsaken); saved by external (Guardian Spirit [up since 5:00]/Pain Suppression)",
+    );
+    expect(
+      failed({
+        primary: "broke-out",
+        brokeOut: ["Blessing of Sanctuary"],
+        externalReceived: ["Blessing of Sanctuary"],
+        externalReceivedAtS: [319.4],
+      }),
+    ).toBe("broke out (Blessing of Sanctuary)");
+    expect(failed({ primary: "trinketed" })).toBe("target trinketed out");
+    // codex 85-tk-L2-T235-2 #1: an external that decided the attempt only
+    // together with the target's own wall is named alone here — `Ironbark
+    // + Barkskin together` would add the wall
+    expect(
+      failed({
+        primary: "trinketed",
+        defensivePopped: ["Barkskin"],
+        defensivePoppedAtS: [306],
+        externalReceived: ["Ironbark"],
+        externalReceivedAtS: [305],
+        externalTogether: { names: ["Ironbark"], with: ["Barkskin"] },
+      }),
+    ).toBe(
+      "target trinketed out; saved by external (Ironbark [up since 5:05])",
+    );
+    // …and the cast the immunity clause stands for is not named again
+    expect(
+      failed({
+        primary: "trinketed",
+        immunityBaited: true,
+        immunityNames: ["Blessing of Protection"],
+        externalReceived: ["Blessing of Protection", "Ironbark"],
+        externalReceivedAtS: [319, 319.4],
+      }),
+    ).toBe(
+      "target trinketed out; forced a full immunity (a win — re-open after it drops); saved by external (Ironbark)",
+    );
+  });
 
   it("a wall and an external: both, the wall first (7f67e778 [5:07–5:22])", () => {
     expect(
@@ -2432,7 +2759,10 @@ describe("FAILED cause: own save + external in one attempt (B16b)", () => {
     expect([...ENEMY_PROC_SAVE_NAMES].sort()).toEqual([
       "Cauterize",
       "Cheat Death",
+      "Defy Fate",
+      "Kill or Be Killed",
       "Nature's Guardian",
+      "Purgatory",
     ]);
     // beside an external it is named after it, as before
     expect(

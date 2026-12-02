@@ -129,7 +129,8 @@ const CANDIDATES: Array<{
     talentName: "龟壳庇护",
     school: 127,
     basePct: 25,
-    modPct: 10,
+    // (30 + 10) × PvpMultiplier 0.8333 = 33.33 (pipeline T247)
+    modPct: 8.33,
   },
   {
     aura: "363916",

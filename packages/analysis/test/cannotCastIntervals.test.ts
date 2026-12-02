@@ -1,7 +1,16 @@
-import { CombatUnitSpec, ICombatUnit, LogEvent } from "@gladlog/parser-compat";
-import { describe, expect, it } from "vitest";
+import {
+  type AtomicArenaCombat,
+  CombatUnitClass,
+  CombatUnitSpec,
+  ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { ensureAnalysisData } from "../src/data/ensure";
 
 import {
+  blockedForEverySpell,
   buildCannotCastIntervals,
   castBlockingAuraIntervals,
   coveredMsWithin,
@@ -9,10 +18,15 @@ import {
   enemySourceIds,
   hardCcLetsPress,
   healerLockIntervals,
+  intervalBlocksSpellAt,
   silenceIntervals,
   spellPressBlockedAt,
 } from "../src/utils/cannotCastIntervals";
-import { unitCooldownOf } from "../src/utils/cooldowns";
+import { unitCooldownEntry, unitCooldownOf } from "../src/utils/cooldowns";
+
+beforeAll(async () => {
+  await ensureAnalysisData();
+});
 
 describe("cannotCastIntervals — buildCannotCastIntervals", () => {
   const enemyIds = new Set(["Enemy-1"]);
@@ -776,5 +790,146 @@ describe("hardCcLetsPress / spellPressBlockedAt — a fear or a disorient lets t
       true,
     );
     expect(sheeped(DARK_PACT, 12_000)).toBe(true);
+  });
+});
+
+describe("T347: a lockout does not stop a spell a late buff put on the bar, while it sits there", () => {
+  const SHADOW = 32;
+  const VOID_SHIELD = "1253593";
+  const MIND_BLAST = "8092";
+  // a 5 s Shadow lock; Void Shield on the bar from +1 s to +3 s of it
+  const lock = {
+    from: 10_000,
+    to: 15_000,
+    spellId: "19647",
+    lockout: true,
+    lockedSchoolMask: SHADOW,
+    lateOverrideSpans: new Map([[VOID_SHIELD, [{ from: 11_000, to: 13_000 }]]]),
+  };
+  const bounds = (ivs: ReadonlyArray<{ from: number; to: number }>) =>
+    ivs.map((iv) => [iv.from, iv.to]);
+
+  it("at an instant: stopped before the buff and after it is spent, not between", () => {
+    expect(intervalBlocksSpellAt(lock, VOID_SHIELD, 10_500)).toBe(true);
+    expect(intervalBlocksSpellAt(lock, VOID_SHIELD, 11_000)).toBe(false);
+    expect(intervalBlocksSpellAt(lock, VOID_SHIELD, 12_999)).toBe(false);
+    expect(intervalBlocksSpellAt(lock, VOID_SHIELD, 13_000)).toBe(true);
+    // another spell of the school stays stopped throughout
+    expect(intervalBlocksSpellAt(lock, MIND_BLAST, 12_000)).toBe(true);
+  });
+
+  it("per time: the lock stops the spell less that stretch; a set is free only while one of its spells is", () => {
+    expect(bounds(blockedForEverySpell([lock], [VOID_SHIELD]))).toEqual([
+      [10_000, 11_000],
+      [13_000, 15_000],
+    ]);
+    expect(bounds(blockedForEverySpell([lock], [MIND_BLAST]))).toEqual([
+      [10_000, 15_000],
+    ]);
+    expect(
+      bounds(blockedForEverySpell([lock], [MIND_BLAST, VOID_SHIELD])),
+    ).toEqual([
+      [10_000, 11_000],
+      [13_000, 15_000],
+    ]);
+    // an interval with no such spell comes back as itself
+    const plain = { ...lock, lateOverrideSpans: undefined };
+    expect(blockedForEverySpell([plain], [VOID_SHIELD])[0]).toBe(plain);
+  });
+
+  it("the healer lock is 'no heal could be pressed' less that stretch — only for a heal the unit pressed", () => {
+    const priest = (castId: string) =>
+      ({
+        id: "priest",
+        spellCastEvents: [
+          {
+            spellId: castId,
+            logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: 1 },
+          },
+        ],
+        healOut: [],
+        absorbsOut: [{ spellId: castId, destUnitId: "mate" }],
+      }) as unknown as ICombatUnit;
+    expect(bounds(healerLockIntervals(priest(VOID_SHIELD), [lock]))).toEqual([
+      [10_000, 11_000],
+      [13_000, 15_000],
+    ]);
+    // pressed at 6.5 s, back at 14 s (7.5 s cooldown), the buff up from
+    // 10.5 s to the lock's end: free from 14 s, not from the buff
+    const cd = unitCooldownOf(priest(VOID_SHIELD), VOID_SHIELD);
+    expect(cd).toMatchObject({ cooldownSeconds: 7.5, charges: 1 });
+    const late = {
+      ...lock,
+      lateOverrideSpans: new Map([
+        [VOID_SHIELD, [{ from: 10_500, to: 15_000 }]],
+      ]),
+    };
+    const u = priest(VOID_SHIELD);
+    (u.spellCastEvents[0]!.logLine as { timestamp: number }).timestamp = 6_500;
+    expect(bounds(healerLockIntervals(u, [late]))).toEqual([[10_000, 14_000]]);
+    // pressed again inside the lock, at the instant it came back: the
+    // cooldown before that press still ran
+    const twice = priest(VOID_SHIELD);
+    (twice.spellCastEvents[0]!.logLine as { timestamp: number }).timestamp =
+      6_500;
+    (twice.spellCastEvents as unknown[]).push({
+      spellId: VOID_SHIELD,
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: 14_000 },
+    });
+    expect(bounds(healerLockIntervals(twice, [late]))).toEqual([
+      [10_000, 14_000],
+      [14_001, 15_000],
+    ]);
+    // a healer who never pressed Void Shield this round (its one pressed
+    // heal is of the locked school): the lock stays whole
+    expect(bounds(healerLockIntervals(priest(MIND_BLAST), [lock]))).toEqual([
+      [10_000, 15_000],
+    ]);
+  });
+  it("共用冷却的真言术:盾刚按过:虚空之盾在冷却里不算可按(codex 85-tk-L9-T347-1c #1)", () => {
+    // Void Shield at 1 s, Power Word: Shield at 9 s (one button, one 7.5 s
+    // cooldown: back at 16.5 s), a Shadow lock 10–15 s, the override gained
+    // at 10.5 s
+    const PWS = "17";
+    const cast = (spellId: string, atMs: number) => ({
+      spellId,
+      srcUnitId: "priest",
+      destUnitId: "mate",
+      timestamp: atMs,
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: atMs },
+    });
+    const u = {
+      id: "priest",
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Discipline,
+      info: { talents: [], pvpTalents: [] },
+      spellCastEvents: [cast(VOID_SHIELD, 1_000), cast(PWS, 9_000)],
+      healOut: [],
+      absorbsOut: [
+        { spellId: VOID_SHIELD, destUnitId: "mate" },
+        { spellId: PWS, destUnitId: "mate" },
+      ],
+      auraEvents: [],
+      damageOut: [],
+    } as unknown as ICombatUnit;
+    const combat = {
+      startTime: 0,
+      endTime: 300_000,
+      units: { priest: u },
+    } as unknown as AtomicArenaCombat;
+    const late = {
+      ...lock,
+      lateOverrideSpans: new Map([
+        [VOID_SHIELD, [{ from: 10_500, to: 15_000 }]],
+      ]),
+    };
+    expect(
+      unitCooldownEntry(u, combat, VOID_SHIELD)?.casts.map(
+        (c) => c.timeSeconds,
+      ),
+    ).toEqual([1, 9]);
+    expect(bounds(healerLockIntervals(u, [late], combat))).toEqual([
+      [10_000, 15_000],
+    ]);
   });
 });

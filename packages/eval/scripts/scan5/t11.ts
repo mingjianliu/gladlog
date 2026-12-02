@@ -19,6 +19,10 @@
  *    Shroud, logged 221527 while the ledger keys 217832.
  */
 import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
+import {
+  CAST_MISS_LEAD_MS,
+  CAST_MISS_WINDOW_MS,
+} from "@gladlog/analysis/src/utils/castMissRows";
 
 import {
   APPLIED,
@@ -41,8 +45,8 @@ const TEAM_CC =
   /^(\d+):(\d\d)\s+\[TEAM\] \[CC\]\s+(\d+)\([^)]*\) \([^)]*\) cast (.+?) → (\d+)\([^)]*\)(.*)$/;
 const FAIL_TAG =
   /\[(?:IMMUNE|MISSED on|REFLECTED|PARRIED|DODGED|EVADED|DEFLECTED|RESISTED|no CC aura logged|hit no enemy player)/;
-const AFTER_MS = 2500;
-const LEAD_MS = 100;
+const AFTER_MS = CAST_MISS_WINDOW_MS;
+const LEAD_MS = CAST_MISS_LEAD_MS;
 
 export function run(ctx: IRoundCtx): void {
   const sourcesOf = (u: any) =>

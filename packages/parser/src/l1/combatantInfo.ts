@@ -8,6 +8,9 @@ interface GladCombatantInfoRaw {
   pvpTalents: number[];
   equipment: unknown[];
   personalRating: number;
+  /** the numbers between the team id and the spec id, in log order (see
+   * `GladCombatantInfo.statValues`) */
+  statValues: number[];
   interestingAuras: {
     casterGuid: string;
     spellId: number;
@@ -95,6 +98,19 @@ export function decodeCombatantInfo(
   if (specIdStr === undefined) return null;
   const specId = parseInt(specIdStr, 10);
   if (isNaN(specId)) return null;
+
+  // the stat block: every field between the team id and the spec id, kept
+  // as logged. An unreadable field empties the block rather than dropping
+  // the player.
+  const statValues: number[] = [];
+  for (let idx = 2; idx < i - 1; idx++) {
+    const n = Number(params[idx]);
+    if (params[idx] === "" || !Number.isFinite(n)) {
+      statValues.length = 0;
+      break;
+    }
+    statValues.push(n);
+  }
 
   const talentsStr = params[i];
   if (talentsStr === undefined) return null;
@@ -221,6 +237,7 @@ export function decodeCombatantInfo(
     pvpTalents,
     equipment,
     personalRating,
+    statValues,
     interestingAuras,
   };
 }

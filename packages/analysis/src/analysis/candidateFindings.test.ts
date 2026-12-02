@@ -2848,6 +2848,17 @@ describe("ccAvoidableEvents(DEFENSIVE-001,2026-08-07 信号扩容批 1)", () => 
     ).toEqual([]);
   });
 
+  it("trinketState=uncertain → 不报(T368 codex -1d #2:看不见的徽章按键可能还没算回来,饰品也可能在手)", () => {
+    expect(
+      ccAvoidableEvents(
+        [cc(5, "Full", "uncertain")],
+        owner,
+        () => ["Divine Shield"],
+        () => true,
+      ),
+    ).toEqual([]);
+  });
+
   it("trinketState=passive_trinket/used/on_cooldown 均不触发去重门(只排除 available_unused)", () => {
     for (const state of ["passive_trinket", "used", "on_cooldown"]) {
       const evts = ccAvoidableEvents(
@@ -3569,9 +3580,7 @@ describe("cdHoardedEvents(2026-08-30 rewrite, GH #34, decision-point shape, 60ab
     const isAm = (id: string) => id === "31821";
     const both = [cd("642", "Divine Shield"), cd("31821", "Aura Mastery")];
     // control: without the verdict both are named
-    expect(run(both)[0]!.facts["readyCds"]).toBe(
-      "Divine Shield; Aura Mastery",
-    );
+    expect(run(both)[0]!.facts["readyCds"]).toBe("Divine Shield; Aura Mastery");
     // the immunity-only button drops out of the ready set
     expect(run(both, isAm)[0]!.facts["readyCds"]).toBe("Divine Shield");
     // …and a row whose only ready tool it was is no row
@@ -4091,7 +4100,6 @@ describe("missed-sync-window 接线(extractCandidateFindings,2026-08-15,Task 9 �
       }),
     ).toHaveLength(1);
   });
-
 });
 
 describe("cd-hoarded 接线(extractCandidateFindings,2026-08-15,Task 9 默认开启)", () => {

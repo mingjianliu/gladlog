@@ -83,6 +83,10 @@ export const CHECKS = [
   "healerLockEndedByAllyImmunity",
   "passiveAbsorbForward",
 ] as const;
+/** whole checks out of the total (T314): the forward inventory of passive absorbs */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "passiveAbsorbForward",
+]);
 
 export function run(ctx: IRoundCtx): void {
   troughPastRoundEndReaders(ctx);
@@ -142,6 +146,20 @@ function troughPastRoundEndReaders(ctx: IRoundCtx): void {
     ctx.bump("troughPastRoundEndReaders");
     const pid = ctx.pidOf(unit.name);
     let low = liveMin(unit, ctx.start + from * 1000, endAt);
+    // STAYED IN's `(min over window)` reads a death at or before the
+    // round's end as 0 % (`liveMin` reads living rows only, `[STATE]` prints
+    // `dead`): pipeline T315, B-report — four `→0%` that were the owner's
+    // death. `[BURST ANSWERED] bottomed at` prints the lowest LIVING HP and
+    // says the death apart (`still died`) — no 0 there (codex
+    // 85-claude-b-T315-1 #5)
+    if (
+      kind === "stayedIn" &&
+      ((unit.deathRecords ?? []) as any[]).some((d) => {
+        const t = d.timestamp ?? tsOf(d);
+        return t >= ctx.start + from * 1000 && t <= endAt;
+      })
+    )
+      low = 0;
     for (let s = from; s <= to; s++) {
       const v = pid ? ticks.get(s)?.get(pid) : undefined;
       if (v !== undefined && (low === null || v < low)) low = v;

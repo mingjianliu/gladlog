@@ -27,7 +27,11 @@ import {
   SAVE_CAST_AURA_PAIR_S,
   SELF_SAVE_IDS,
 } from "./enemyDefensives";
-import { isResyncBatchAt } from "./hiddenPress";
+import {
+  chargelessBatchAuraMs,
+  isResyncBatchAt,
+  relistedRunAt,
+} from "./hiddenPress";
 import { logInstantOf } from "./logEra";
 import {
   auraOffensiveOccurrences,
@@ -44,6 +48,15 @@ export interface IAuraOnlyActivation {
    * not write, on this log's date (`AURA_PRESS_BY_ERA`: Doom Winds before
    * 12.1.5) — a press, the button spent (GH #193) */
   family: "save" | "offensive" | "heal" | "unlogged-press";
+  /** the producer's own reading (`enemyDefensiveEvents`' `procOwned`: Well-
+   * Honed Instincts' Frenzied Regeneration) — a talent cast it, and a press
+   * of the same button beside it is the player's own on top, with its own
+   * line (T259 B194 review: 85a6cad9 r4, the proc 56.791 s, the press
+   * 57.778 s — the friendly timeline kept the press alone) */
+  procOwned?: true;
+  /** beside a `procOwned` activation: the logged presses of the same button
+   * the producer states as their own events (a cast row, never an aura) */
+  pressesBesideSeconds?: readonly number[];
 }
 
 /** The suffix of an `unlogged-press` line: a press the log shows only as its
@@ -92,7 +105,17 @@ export function castlessHealCdAuras(
     const castId = a.spellId ? castOf.get(a.spellId) : undefined;
     if (castId === undefined) continue;
     const ms = a.logLine.timestamp;
-    if (ms < matchStartMs || ms > endMs || isResyncBatchAt(unit, ms)) continue;
+    if (ms < matchStartMs || ms > endMs) continue;
+    // a batch row is the hidden-press reading's — but for one it found no
+    // charge for and that lists no run under way again (T276)
+    if (
+      isResyncBatchAt(unit, ms) &&
+      !(
+        chargelessBatchAuraMs(unit, castId, matchStartMs, endMs).includes(ms) &&
+        !relistedRunAt(unit, a.spellId!, ms, endMs)
+      )
+    )
+      continue;
     if (
       pressesOf(castId, a.spellId!).some(
         (p) => Math.abs(p - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,
@@ -109,16 +132,34 @@ export function castlessHealCdAuras(
   return out;
 }
 
-/** Every aura-only activation of one unit inside the round, by time. */
+/** Every aura-only activation of one unit inside the round (at or before
+ * `endMs`, the round's end), by time. `logEndMs` is the log's end: the saves
+ * are read over the log's span with the round's end passed as its own
+ * argument, as the `[ENEMY DEF]` renderer reads them — with the round's end
+ * as the span, an aura that went up after it was clamped to it (T287). */
 export function auraOnlyActivations(
   unit: ICombatUnit,
   units: readonly ICombatUnit[],
   matchStartMs: number,
   endMs: number,
+  logEndMs: number = endMs,
+  /** the bounds the offensive occurrences are read over: the timeline's
+   * own (`roundBounds`, with the round's players and bracket), so a life
+   * T308 runs on past its official end owns its own effect here as on the
+   * enemy side (sol 80-WSL-BW57-7 #1: Kingsbane 10 s / 394095 26 s / a tick
+   * 28 s printed `0:26 [YOU] [PROC] Kingsbane (no press)` on unit-less
+   * bounds). Without it: the round's span, no units (T308's run-on off). */
+  readBounds?: { startTime: number; endTime: number },
 ): IAuraOnlyActivation[] {
   const out = castlessHealCdAuras(unit, matchStartMs, endMs);
-  const bounds = { startTime: matchStartMs, endTime: endMs };
-  for (const e of enemyDefensiveEvents(unit, [...units], bounds)) {
+  const bounds = readBounds ?? { startTime: matchStartMs, endTime: endMs };
+  const saves = enemyDefensiveEvents(
+    unit,
+    [...units],
+    { startTime: matchStartMs, endTime: Math.max(endMs, logEndMs) },
+    endMs,
+  );
+  for (const e of saves) {
     // a passive shield (fact10 D25) is no press at all, hidden or not
     if (!e.noPressLogged || e.procSource || e.kind === "passive") continue;
     // a wall a switch of auras opened has no line of its own: the press
@@ -136,6 +177,20 @@ export function auraOnlyActivations(
       spellId: e.spellId,
       spellName: e.spellName,
       family: "save",
+      ...(e.procOwned
+        ? {
+            procOwned: true as const,
+            pressesBesideSeconds: saves
+              .filter(
+                (p) =>
+                  p.kind === "self-save" &&
+                  p.spellId === e.spellId &&
+                  !p.noPressLogged &&
+                  !p.unseenPress,
+              )
+              .map((p) => p.atSeconds),
+          }
+        : {}),
     });
   }
   for (const o of auraOffensiveOccurrences(unit, bounds).occurrences) {
@@ -178,5 +233,12 @@ export function auraOnlyActivations(
       family: "offensive",
     });
   }
-  return out.sort((a, b) => a.atSeconds - b.atSeconds);
+  // the round ends at `endMs` for every family, as the heal family's own
+  // walk reads it: the press lane (the cooldown ledger) stops there, so a
+  // save whose aura went up after it read as `(no press)` — T287,
+  // audit-1215 06 D1 (2c832cac r0 1:29: a Barkskin pressed 0.49 s after the
+  // round-ending death, its aura clamped to the death's instant)
+  return out
+    .filter((a) => matchStartMs + a.atSeconds * 1000 <= endMs)
+    .sort((a, b) => a.atSeconds - b.atSeconds);
 }

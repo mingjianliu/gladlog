@@ -223,7 +223,11 @@ export function auraLives(units: any[], target: string): ILife[] {
       (a) => a.spellId === target && a.destUnitId === u.id,
     );
     if (rows.length === 0) continue;
-    for (const r of cleanAuraRuns(rows, { isNewApplication }))
+    for (const r of cleanAuraRuns(rows, {
+      isNewApplication,
+      // T331: a re-press logged as REMOVED + APPLIED is a REFRESH
+      castsOf: (src) => byId[src ?? ""]?.spellCastEvents,
+    }))
       lives.push({
         src: r.srcUnitId,
         startMs: r.fromMs,

@@ -6,106 +6,395 @@
  * on lines where the log halves each hit.
  *
  * Printed truth: `<wall> (N%, …)` on a press line of an aura in
- * `TALENT_MITIGATION_MODIFIERS`. Log truth, rows only: the unit's non-critical
- * direct hits, (amount + absorbed + blocked) / base, inside the printed wall's
- * own run with no other table aura up, each over the median of the SAME
- * spell's hits in the round outside every table aura (one spell, one round:
- * the audits' reading; pooled spells move the median by more than the wall).
- * Needs ≥ `MIN_HITS` such hits; a wall whose measured reduction sits within
- * `TOLERANCE_PTS` of the print passes.
+ * `TALENT_MITIGATION_MODIFIERS`. Log truth, rows only, read at the wall's
+ * two EDGES (pipeline T247, codex scan triage 2026-11-22 #2 #14 #21 #22 #24
+ * #28 #31): the first comparator set each hit inside the wall over the
+ * median of the same spell's hits anywhere in the round, so every other
+ * modifier that moved during the round — another attacker's own modifiers, a
+ * buff or debuff outside the mitigation table — was read as the wall
+ * (Barkskin printed 30 %, the round median said 42 %, the hits either side
+ * of its end say 30.04 %). Now:
+ *  - a run is the wall's own run with a REMOVED → APPLIED re-statement
+ *    inside `REBROADCAST_MS` joined (#28: a Wound Poison pair straddled a
+ *    same-millisecond re-broadcast, not the wall's end);
+ *  - a component is one attacker's one spell in one event kind (direct /
+ *    periodic), non-critical rows, (amount + absorbed + blocked) / base;
+ *  - at each edge, a component with a hit inside the wall within `EDGE_MS`
+ *    of the edge and a hit outside every table aura within `EDGE_MS` on the
+ *    other side gives one ratio, median inside / median outside; rows inside
+ *    `EDGE_GUARD_MS` of the edge are left out (their side is the row order);
+ *  - a component whose rows read exactly 1.0 on both sides carries no
+ *    mitigation at all (#22: Shadow Blades' copy) and is no measurement.
+ * Needs ≥ `MIN_COMPONENTS` such ratios; a wall whose measured reduction (the
+ * median ratio) sits within `TOLERANCE_PTS` of the print passes.
+ *
+ * Review 85-tk-L3-T247-1 (real rounds each):
+ *  - "outside every reduction" reads the official own-aura reductions
+ *    beside the table (`talentMitigationGenerated`: Roar of Sacrifice ran
+ *    across a Survival of the Fittest and the pair of single-wall
+ *    populations read 0 %), and each other aura keeps its own run (one
+ *    shared `open` closed Blessing of Sacrifice at Ironbark's removal);
+ *  - a fully absorbed hit is a hit: its `_MISSED … ABSORB` row carries the
+ *    absorbed amount and the base (a Barkskin read 22 % on 10 ratios without
+ *    them, 26 % on 32 with);
+ *  - deferred and redistributed damage is no hit of an attacker (Fel
+ *    Armor's own tick read 0.996 across an Unending Resolve);
+ *  - components that disagree measure nothing: fewer than `AGREE_SHARE` of
+ *    the ratios within `TOLERANCE_PTS` of their median is no reading (two
+ *    hits at 0.62 / 0.65 beside three damage-copies at 1.00 said 0 %);
+ *  - a row inside `EDGE_GUARD_MS` of EITHER edge is left out of both passes;
+ *  - one run is measured once, whatever number of lines print it (a proc
+ *    and the press that refreshed it).
+ * Review 85-tk-L3-T247-1b (real rounds each):
+ *  - a row keyed by its cast is read under the aura the log carries
+ *    (`SELF_WALL_AURA_TO_CAST_ID`: Anti-Magic Zone 145629 sat in a Divine
+ *    Protection's baseline; Blur 212800 and Fortifying Brew 120954 were
+ *    never measured);
+ *  - an aura still up at the end of play runs to it (an Obsidian Scales
+ *    re-applied 2.5 s before the end read as removed);
+ *  - only a BUFF is a reduction on its carrier (Demolish 436358 is a debuff
+ *    on the warrior's victim);
+ *  - each edge is read on its own and `AGREE_SHARE` of its components has
+ *    to agree (two Void Shield ratios, one per edge, were the whole
+ *    majority against one real component);
+ *  - a miss row has no block field: a component with a blocked hit in the
+ *    window is read from its damage rows only (absorbed / base 0.285
+ *    against 0.444 with the block);
+ *  - a line whose printed length ends before its run does is a segment of
+ *    a longer run (a 0.5 s proc the press refreshed) and is not measured.
+ * Review 85-tk-L3-T247-1c (real rounds each):
+ *  - the edges are never pooled (`edgeReadings`): a wall is disputed when
+ *    every edge with a reading disputes the print, passes when none does,
+ *    and is no verdict when they disagree;
+ *  - a run is cut at the end of play, and has a closing edge only when it
+ *    ended in play;
+ *  - a line reads the application that opens in its second, and a line
+ *    that starts inside a run owns that run's end only.
+ * Review 85-tk-L3-T247-1d: where a line starts inside its run is read from
+ * its printed length when the run ended in play (b2219b52 r3: a proc and
+ * its refresh in one printed second). Recorded, constructed: two distinct
+ * applications opening in one printed second with one print are one check.
+ * KNOWN LIMIT (same review, #2): the hits either side of an edge are
+ * compared whatever else changed between them — a damage-taken debuff
+ * landing (Sphere of Despair), a second defensive outside the reduction
+ * tables (Windveil, Predictive Training, an ally's Aura Mastery), a
+ * drifting baseline. Eight facts of the 605 are that, each with the print
+ * confirmed on a narrower pair (the review's table); a dispute from this
+ * scan is a lead to replay, not a verdict.
  */
-import { MITIGATION_TABLE } from "@gladlog/analysis/src/data/mitigationData";
+import {
+  MITIGATION_TABLE,
+  SELF_WALL_AURA_TO_CAST_ID,
+} from "@gladlog/analysis/src/data/mitigationData";
+import talentMitigationGenerated from "@gladlog/analysis/src/data/talentMitigationGenerated.json";
 import { TALENT_MITIGATION_MODIFIERS } from "@gladlog/analysis/src/data/talentMitigationModifiers";
 import { wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
+import {
+  isDeferredTickId,
+  REDISTRIBUTION_DAMAGE_IDS,
+} from "@gladlog/analysis/src/utils/incomingPressure";
 import { parseLine } from "@gladlog/parser";
 
 import { APPLIED, ev, type IRoundCtx, nameOf, REMOVED, tsOf } from "./ctx";
 
 export const CHECKS = ["talentWallPrinted"] as const;
 
-const MIN_HITS = 5;
+const MIN_COMPONENTS = 3;
 const TOLERANCE_PTS = 7;
+/** the share of the component ratios that has to sit within `TOLERANCE_PTS`
+ * of their median for the median to be a reading */
+export const AGREE_SHARE = 3 / 4;
+/** a printed length this much short of its run's end is a segment */
+const SEGMENT_SLACK_MS = 1500;
+/** a line whose printed length puts its start this far into its run does
+ * not own the run's opening (lengths print to 0.1 s) */
+const OPENING_SLACK_MS = 500;
+/** every aura the data prices as a reduction: the table's walls and the
+ * official own-aura reductions outside it (Roar of Sacrifice 53480) */
+const REDUCTION_AURA_IDS: ReadonlySet<string> = new Set([
+  ...Object.keys(MITIGATION_TABLE),
+  // the aura the log carries for a row keyed by its cast
+  ...Object.keys(SELF_WALL_AURA_TO_CAST_ID),
+  ...Object.values(
+    (
+      talentMitigationGenerated as {
+        entries: Record<string, { pct: number; auraSpellId: string }>;
+      }
+    ).entries,
+  )
+    .filter((r) => r.pct > 0 && !!r.auraSpellId)
+    .map((r) => r.auraSpellId),
+]);
+/** `…,ABSORB,<off hand>,<absorbed>,<base>,<critical>` of a `_MISSED` row */
+const ABSORB_MISS = /,ABSORB,[^,]*,(\d+),(\d+),(nil|1)/;
+/** how far from a wall's edge a hit is still "at the edge" */
+export const EDGE_MS = 6000;
+/** rows this close to the edge are on the side the row order put them */
+export const EDGE_GUARD_MS = 100;
+/** a REMOVED → APPLIED of the wall this close together is one run */
+export const REBROADCAST_MS = 100;
 const LINE =
-  /^\s*(\d+):(\d\d)\s+\[(?:ENEMY DEF|YOU\] \[CD|TEAM\] \[CD)\]\s+(?:(\d+)\([^)]*\)(?: \([^)]*\))?: )?(.+?) \((\d+)%, /;
+  /^\s*(\d+):(\d\d)\s+\[(?:ENEMY DEF|YOU\] \[CD|TEAM\] \[CD)\]\s+(?:(\d+)\([^)]*\)(?: \([^)]*\))?: )?(.+?) \((\d+)%, (?:(\d+(?:\.\d+)?)s)?/;
+/** the ids a wall's run is logged under: its key and its carrier auras */
+const loggedIdsOf = (key: string): Set<string> =>
+  new Set([
+    key,
+    ...Object.entries(SELF_WALL_AURA_TO_CAST_ID)
+      .filter(([, cast]) => cast === key)
+      .map(([aura]) => aura),
+  ]);
 const TALENTED = new Set(TALENT_MITIGATION_MODIFIERS.map((m) => m.auraSpellId));
-const nameToAura = new Map([...TALENTED].map((id) => [nameOf(id), id]));
+/**
+ * name → every talented aura id printed under it. One name can carry several
+ * ids (Divine Protection: 498 Holy, 403876 Protection / Retribution); a
+ * one-id map kept the last and never checked the other (T295).
+ */
+export const nameToAuras = new Map<string, string[]>();
+for (const id of TALENTED)
+  nameToAuras.set(nameOf(id), [...(nameToAuras.get(nameOf(id)) ?? []), id]);
 const median = (xs: number[]): number =>
   [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
 
-/** [from, to] runs of `id` on the unit, from its own aura rows */
-function runsOf(unit: any, ids: ReadonlySet<string>): [number, number][] {
+/** [from, to] runs of `id` on the unit, from its own aura rows; a run the
+ * log re-states (REMOVED and APPLIED inside `REBROADCAST_MS`) is one run */
+function runsOf(
+  unit: any,
+  ids: ReadonlySet<string>,
+  endOfPlayMs: number,
+  oneWall = false,
+): [number, number][] {
   const out: [number, number][] = [];
-  let open: number | undefined;
+  // one opening per aura: two of them overlapping are two runs
+  const opens = new Map<string, number>();
   for (const a of (unit.auraEvents ?? []) as any[]) {
     if (!ids.has(a.spellId) || a.destUnitId !== unit.id) continue;
-    if (ev(a) === APPLIED && open === undefined) open = tsOf(a);
+    // the same id as a DEBUFF is something done to the unit, not its wall
+    if (a.auraType === "DEBUFF") continue;
+    const open = opens.get(a.spellId);
+    if (ev(a) === APPLIED && open === undefined) opens.set(a.spellId, tsOf(a));
     else if (ev(a) === REMOVED && open !== undefined) {
       // a run is a wall from the product's one reading of it
       // (`wallStartOfRowMs`: an Aura Mastery run from its switch to
       // Devotion Aura, or not at all — 80-PIPE-170c-B156)
       const from = wallStartOfRowMs(String(a.spellId), unit, open);
-      if (from !== undefined && from < tsOf(a)) out.push([from, tsOf(a)]);
-      open = undefined;
+      if (from !== undefined && from < tsOf(a)) {
+        const last = out[out.length - 1];
+        if (oneWall && last && from - last[1] <= REBROADCAST_MS)
+          last[1] = tsOf(a);
+        else out.push([from, tsOf(a)]);
+      }
+      opens.delete(a.spellId);
     }
+  }
+  // still up at the end of play: the run reaches it
+  for (const [id, open] of opens) {
+    const from = wallStartOfRowMs(id, unit, open);
+    if (from === undefined || from >= endOfPlayMs) continue;
+    const last = out[out.length - 1];
+    if (oneWall && last && from - last[1] <= REBROADCAST_MS)
+      last[1] = endOfPlayMs;
+    else out.push([from, endOfPlayMs]);
+  }
+  return out;
+}
+
+export interface IWallHit {
+  ms: number;
+  /** attacker | event kind | spell */
+  component: string;
+  /** (amount + absorbed + blocked) / base */
+  ratio: number;
+  /** read from a fully absorbed hit's miss row (no block field) */
+  fromMiss?: true;
+}
+
+export interface IEdgeReading {
+  edge: "open" | "close";
+  /** the reduction the edge's components measure, as a fraction */
+  reduction: number;
+  components: number;
+}
+
+/**
+ * What the hits at each of a wall's edges measure — one reading per edge
+ * that has `MIN_COMPONENTS` component ratios of which `AGREE_SHARE` agree,
+ * never the two pooled (review 85-tk-L3-T247-1c #1: 32.7 % and 33.3 % at the
+ * two edges of one wall averaged per component to 31.6 % and passed a
+ * printed 25 %). `clean(ms)` says the instant lies outside every reduction;
+ * `soleWall(ms)` that no other one is up inside the run; `which` names the
+ * edges that are this line's own.
+ */
+export function edgeReadings(
+  hits: readonly IWallHit[],
+  run: readonly [number, number],
+  soleWall: (ms: number) => boolean,
+  clean: (ms: number) => boolean,
+  which: { open: boolean; close: boolean } = { open: true, close: true },
+): IEdgeReading[] {
+  const out: IEdgeReading[] = [];
+  for (const [name, edge, insideAfter] of [
+    ["open", run[0], true],
+    ["close", run[1], false],
+  ] as const) {
+    if (!which[name]) continue;
+    const inside = new Map<string, number[]>();
+    const outside = new Map<string, number[]>();
+    for (const h of hits) {
+      const d = h.ms - edge;
+      if (Math.abs(d) > EDGE_MS) continue;
+      if (
+        Math.abs(h.ms - run[0]) < EDGE_GUARD_MS ||
+        Math.abs(h.ms - run[1]) < EDGE_GUARD_MS
+      )
+        continue;
+      const isInside = insideAfter ? d > 0 : d < 0;
+      if (isInside) {
+        if (h.ms < run[0] || h.ms > run[1] || !soleWall(h.ms)) continue;
+        inside.set(h.component, [...(inside.get(h.component) ?? []), h.ratio]);
+      } else if (clean(h.ms))
+        outside.set(h.component, [
+          ...(outside.get(h.component) ?? []),
+          h.ratio,
+        ]);
+    }
+    const ratios: number[] = [];
+    for (const [component, ins] of inside) {
+      const outs = outside.get(component);
+      if (!outs) continue;
+      const a = median(ins);
+      const b = median(outs);
+      // a component the target's mitigation never touches measures nothing
+      if (Math.abs(a - 1) < 1e-6 && Math.abs(b - 1) < 1e-6) continue;
+      if (b > 0) ratios.push(a / b);
+    }
+    if (ratios.length < MIN_COMPONENTS) continue;
+    const mid = median(ratios);
+    const agreeing = ratios.filter(
+      (r) => Math.abs(r - mid) * 100 <= TOLERANCE_PTS,
+    ).length;
+    if (agreeing < ratios.length * AGREE_SHARE) continue;
+    out.push({ edge: name, reduction: 1 - mid, components: ratios.length });
   }
   return out;
 }
 
 export function run(ctx: IRoundCtx): void {
-  const allTable = new Set(Object.keys(MITIGATION_TABLE));
+  const measuredRuns = new Set<string>();
   for (const line of ctx.lines) {
     const m = LINE.exec(line);
     if (!m) continue;
-    const aura = nameToAura.get(m[4]!);
-    if (!aura) continue;
+    const auras = nameToAuras.get(m[4]!);
+    if (!auras) continue;
     const unit = m[3] ? ctx.unitOfPid(m[3]) : ctx.owner;
     if (!unit) continue;
     const printed = +m[5]!;
     const t = +m[1]! * 60 + +m[2]!;
     const at = ctx.start + t * 1000;
-    const run = runsOf(unit, new Set([aura])).find(
-      ([a, b]) => b >= at && a < at + 1000,
-    );
-    if (!run) continue;
+    // the printed name's id with a run on the unit at the line (T295)
+    const found = auras.flatMap((aura) => {
+      const wallIds = loggedIdsOf(aura);
+      const wallRuns = runsOf(unit, wallIds, ctx.roundEndAt, true);
+      // the application that opens in the printed second before one that
+      // merely reaches into it (1c #4: a proc 0.8 s after the press's end)
+      const logged =
+        wallRuns.find(([a]) => a >= at && a < at + 1000) ??
+        wallRuns.find(([a, b]) => b >= at && a < at + 1000);
+      return logged ? [{ aura, wallIds, wallRuns, logged }] : [];
+    })[0];
+    if (!found) continue;
+    const { aura, wallIds, wallRuns, logged } = found;
+    // the wall the line describes ends with play (1c #3: a removal logged
+    // 5 s after the round's end made a 1.6 s line look like a segment)
+    const endedInPlay = logged[1] < ctx.roundEndAt;
+    const run: [number, number] = [
+      logged[0],
+      Math.min(logged[1], ctx.roundEndAt),
+    ];
+    if (run[1] <= run[0]) continue;
+    // a printed length that ends before the run does is one segment of it
+    if (m[6] && run[1] - at - +m[6] * 1000 > SEGMENT_SLACK_MS + 1000) continue;
+    // …and a line that starts inside a run (the press that refreshed a
+    // proc) owns the run's end, not its opening (1c #5)
+    // The printed length says where the line starts when the run ended in
+    // play (1d #1: a proc at 138.178 s and its refresh at 138.990 s both
+    // print 2:18; the 8.0 s line starts 8.0 s before the removal, 0.8 s
+    // into the run). Otherwise the printed second does.
+    const lineStart =
+      m[6] && endedInPlay ? run[1] - +m[6] * 1000 : Math.min(at, run[0]);
+    const ownsOpening =
+      m[6] && endedInPlay
+        ? lineStart - run[0] <= OPENING_SLACK_MS
+        : at - run[0] <= SEGMENT_SLACK_MS;
+    const runKey = `${unit.id}|${aura}|${run[0]}|${printed}`;
+    if (measuredRuns.has(runKey)) continue;
+    measuredRuns.add(runKey);
     const others = runsOf(
       unit,
-      new Set([...allTable].filter((id) => id !== aura)),
+      new Set([...REDUCTION_AURA_IDS].filter((id) => !wallIds.has(id))),
+      ctx.roundEndAt,
     );
-    const anyWall = [...others, ...runsOf(unit, new Set([aura]))];
-    const inside: Array<[string, number]> = [];
-    const outside = new Map<string, number[]>();
+    const anyWall = [...others, ...wallRuns];
+    const blockedComponents = new Set<string>();
+    const hits: IWallHit[] = [];
     for (const raw of ctx.rawLines) {
-      if (!raw.includes("_DAMAGE,") || !raw.includes(unit.id)) continue;
+      if (!raw.includes(unit.id)) continue;
+      const isDamage = raw.includes("_DAMAGE,");
+      // a fully absorbed hit has no damage row: its miss row is the hit
+      const miss = isDamage ? null : ABSORB_MISS.exec(raw);
+      if (!isDamage && (!miss || !raw.includes("_MISSED,"))) continue;
       const pl: any = parseLine(raw);
-      if (!pl?.damage || !pl.base || pl.base.destGuid !== unit.id) continue;
+      if (!pl?.base || pl.base.destGuid !== unit.id) continue;
       if (pl.eventName === "DAMAGE_SPLIT" || pl.eventName.startsWith("SWING"))
         continue;
-      if (pl.damage.critical || !pl.damage.baseAmount) continue;
       const ms = pl.timestamp as number;
-      const r =
-        (pl.damage.amount + pl.damage.absorbed + pl.damage.blocked) /
-        pl.damage.baseAmount;
-      const spell = String(pl.spell?.spellId ?? "");
-      if (ms >= run[0] && ms <= run[1]) {
-        if (!others.some(([a, b]) => ms >= a && ms <= b))
-          inside.push([spell, r]);
-      } else if (!anyWall.some(([a, b]) => ms >= a && ms <= b))
-        outside.set(spell, [...(outside.get(spell) ?? []), r]);
+      if (ms < run[0] - EDGE_MS || ms > run[1] + EDGE_MS) continue;
+      const spellId = String(pl.spell?.spellId ?? "");
+      // damage held back earlier and handed on, or moved between allies,
+      // is not a hit the wall prices
+      if (isDeferredTickId(spellId) || REDISTRIBUTION_DAMAGE_IDS.has(spellId))
+        continue;
+      let ratio: number;
+      if (miss) {
+        if (miss[3] === "1" || !+miss[2]!) continue;
+        ratio = +miss[1]! / +miss[2]!;
+      } else {
+        if (!pl.damage || pl.damage.critical || !pl.damage.baseAmount) continue;
+        ratio =
+          (pl.damage.amount + pl.damage.absorbed + pl.damage.blocked) /
+          pl.damage.baseAmount;
+      }
+      const component = `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}`;
+      if (!miss && pl.damage.blocked > 0) blockedComponents.add(component);
+      hits.push({ ms, component, ratio, ...(miss ? { fromMiss: true } : {}) });
     }
-    const ratios = inside.flatMap(([spell, r]) => {
-      const out = outside.get(spell);
-      return out && out.length >= 2 ? [r / median(out)] : [];
-    });
-    if (ratios.length < MIN_HITS) continue;
+    const readings = edgeReadings(
+      // a miss row cannot say what was blocked
+      hits.filter((h) => !h.fromMiss || !blockedComponents.has(h.component)),
+      run,
+      (ms) => !others.some(([a, b]) => ms >= a && ms <= b),
+      (ms) => !anyWall.some(([a, b]) => ms >= a && ms <= b),
+      { open: ownsOpening, close: endedInPlay },
+    );
+    if (readings.length === 0) continue;
+    const off = readings.filter(
+      (r) => Math.abs(Math.round(r.reduction * 100) - printed) > TOLERANCE_PTS,
+    );
+    // two edges that disagree about the print are no verdict
+    if (off.length > 0 && off.length < readings.length) continue;
     ctx.bump("talentWallPrinted");
-    const measured = Math.round((1 - median(ratios)) * 100);
-    if (Math.abs(measured - printed) <= TOLERANCE_PTS) continue;
+    if (off.length === 0) continue;
+    const words = off
+      .map(
+        (r) =>
+          `${Math.round(r.reduction * 100)}% at its ${r.edge === "open" ? "start" : "end"} (${r.components} components)`,
+      )
+      .join(", ");
     ctx.violate(
       "talentWallPrinted",
       m[4]!,
       at,
       `${unit.name}#${aura}#${run[0]}`,
-      `${unit.name} ${m[4]} printed ${printed}%, measured ${measured}% (${ratios.length} hits)`,
+      `${unit.name} ${m[4]} printed ${printed}%, measured ${words}`,
       line,
     );
   }

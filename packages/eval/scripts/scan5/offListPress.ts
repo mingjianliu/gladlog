@@ -58,14 +58,17 @@ import {
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
+import { restatedRemovalReading } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
   auraOnlyActivationSeconds,
+  canonicalSpellId,
   unreleasedHoldMs,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   auraCutCause,
+  pressButtonId,
   pressDuration,
   pressEffectCutShort,
 } from "@gladlog/analysis/src/utils/offListPress";
@@ -100,8 +103,11 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "pressLastsCutShort|no cause row | enemy | other",
 ]);
 
+/** the detail suffix is absent on a press whose cooldown is not priced
+ * (T244: an Eminence holder's Transcendence: Transfer prints the press
+ * alone) — the line is still a press to find in the log */
 const PRESS_LINE =
-  /^\s*(\d+:\d\d)\s+(\[YOU\] )?\[PRESS\]\s+(?:(\d+)\([^)]*\) \([^)]*\): )?(.+) \(([^()]*)\)\s*$/;
+  /^\s*(\d+:\d\d)\s+(\[YOU\] )?\[PRESS\]\s+(?:(\d+)\([^)]*\) \([^)]*\): )?(.+?)(?: \(([^()]*)\))?\s*$/;
 /** the back time may sit this far before the next press: a floored row */
 const BACK_SLACK_MS = 2000;
 /** an aura's logged life this far past the printed length is beyond it */
@@ -189,7 +195,7 @@ function auraOnlyPressRows(unit: any, name: string, ctx: IRoundCtx): any[] {
     );
 }
 
-interface IMatchedPress {
+export interface IMatchedPress {
   line: string;
   m: RegExpExecArray;
   second: number;
@@ -200,7 +206,7 @@ interface IMatchedPress {
 
 /** each `[PRESS]` line with its press row, and the presses whose own line
  * states `free press` */
-function matchPressLines(ctx: IRoundCtx): {
+export function matchPressLines(ctx: IRoundCtx): {
   matched: IMatchedPress[];
   freeRows: Set<any>;
 } {
@@ -224,8 +230,17 @@ function matchPressLines(ctx: IRoundCtx): {
           .filter(
             (c) =>
               nameOf(c.spellId, c.spellName) === name &&
-              (effectiveCooldownSeconds(String(c.spellId)) ?? 0) > 0 &&
-              !isStasisReplayCast(unit, String(c.spellId), tsOf(c)),
+              // priced under its button, as the renderer prices it
+              // (`pressButtonId`: Heroic Leap's 52174 is the 6544 button —
+              // bundle C review 80-WSL-BWC-1 #2)
+              (effectiveCooldownSeconds(pressButtonId(String(c.spellId))) ??
+                0) > 0 &&
+              !isStasisReplayCast(
+                unit,
+                String(c.spellId),
+                tsOf(c),
+                c.logLine?.lineIndex,
+              ),
           )
           .sort((a, b) => tsOf(a) - tsOf(b))
       : [];
@@ -235,7 +250,9 @@ function matchPressLines(ctx: IRoundCtx): {
       (c) =>
         !timeSpiralEchoMs(
           unit,
-          String(c.spellId),
+          // asked under the button the table keys, as the renderer asks it
+          // (`canonicalSpellId`, codex 85-tk-L7-T375-1 #11)
+          canonicalSpellId(String(c.spellId)),
           named.filter((o) => o.spellId === c.spellId).map(tsOf),
         ).includes(tsOf(c)),
     );
@@ -251,7 +268,7 @@ function matchPressLines(ctx: IRoundCtx): {
         Math.floor((tsOf(c) - ctx.start) / 1000) === second &&
         !unreleasedHoldMs(unit, String(c.spellId), [tsOf(c)]).length,
     )[k];
-    if (press && /\bfree press\b/.test(m[5]!)) freeRows.add(press);
+    if (press && /\bfree press\b/.test(m[5] ?? "")) freeRows.add(press);
     matched.push({ line, m, second, unit, presses, press });
   }
   return { matched, freeRows };
@@ -277,7 +294,7 @@ function backBeforeNext(
 ): IBackBeforeNext | undefined {
   if (!unit || !press) return undefined;
   const at = tsOf(press);
-  const back = /back (\d+:\d\d)/.exec(m[5]!)?.[1];
+  const back = /back (\d+:\d\d)/.exec(m[5] ?? "")?.[1];
   if (!back) return undefined;
   const backMs = ctx.start + secOf(back) * 1000;
   // the row itself, not its time: another player's free press in the
@@ -289,13 +306,20 @@ function backBeforeNext(
   // the two as one cooldown (Sacred Weapon 432472 is Holy Bulwark
   // 432459's, so `sharesChargePool` says no); a follow-up button with a
   // pool of its own (Voidblade → Pierce the Veil) is no mate
-  const pool = SHARED_CHARGE_CATEGORY[String(press.spellId)];
+  // keyed by the button, as the press is priced (`pressButtonId`; review
+  // 85-tk-L7-T375-bwc-1 minor: an alias id is on no charge pool of its own)
+  const pool = SHARED_CHARGE_CATEGORY[pressButtonId(String(press.spellId))];
   const mates = successesOf(unit).filter(
     (c) =>
       String(c.spellId) !== String(press.spellId) &&
       pool !== undefined &&
-      SHARED_CHARGE_CATEGORY[String(c.spellId)] === pool &&
-      !isStasisReplayCast(unit, String(c.spellId), tsOf(c)),
+      SHARED_CHARGE_CATEGORY[pressButtonId(String(c.spellId))] === pool &&
+      !isStasisReplayCast(
+        unit,
+        String(c.spellId),
+        tsOf(c),
+        c.logLine?.lineIndex,
+      ),
   );
   const next = [...presses, ...mates]
     .filter(
@@ -310,7 +334,10 @@ function backBeforeNext(
         // no next press.
         tsOf(r) <= roundEndMs(ctx.legacy as never) &&
         !freeRows.has(r) &&
-        !timeSpiralFreePressMs(unit, String(r.spellId), [tsOf(r)]).length,
+        // asked under the button, as the ledger asks it
+        !timeSpiralFreePressMs(unit, canonicalSpellId(String(r.spellId)), [
+          tsOf(r),
+        ]).length,
     )
     .map(tsOf)
     .sort((x, y) => x - y)[0];
@@ -331,7 +358,7 @@ export function run(ctx: IRoundCtx): void {
     const { line, m, second, unit, press } = one;
     ctx.bump("offListPressLine");
     const name = m[4]!;
-    const fields = m[5]!;
+    const fields = m[5] ?? "";
     const at0 = ctx.start + second * 1000;
     if (!unit || !press) {
       ctx.violate(
@@ -383,6 +410,28 @@ export function run(ctx: IRoundCtx): void {
         const start = tsOf(from);
         for (let j = i + 1; i >= 0 && j < rows.length; j++) {
           const r = rows[j];
+          // a REMOVED the log re-states at once is no end
+          // (`restatedRemovalReading`, the line's own overlap reading): a
+          // later press laid on this one reads no life (pipeline T397,
+          // codex 85-tk-L8-T397-1 #3: 0f780baf r1, a re-press 0.99 s later
+          // read "ended after 1.0 s" against `lasts 16s`); the same aura
+          // re-stated with no press around it runs on to its real end (-1b
+          // #2: 0f780baf r2, a Rewind re-stated 0.94 s in and REMOVED 3.0 s
+          // in against `lasts 4s`)
+          if (ev(r) === REMOVED && tsOf(r) > start) {
+            const reading = restatedRemovalReading(
+              rows,
+              j,
+              (unit.spellCastEvents ?? []) as any[],
+              press.spellId,
+              press,
+            );
+            if (reading === "later-press") return undefined;
+            if (reading === "same-aura") {
+              j++;
+              continue;
+            }
+          }
           if (ev(r) === REMOVED)
             return {
               removedMs: tsOf(r),

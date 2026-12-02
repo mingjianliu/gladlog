@@ -18,6 +18,7 @@ import {
   effectAurasOfCast,
 } from "../data/castEffectAuras";
 import { HASTE_DURATION_SPELL_IDS } from "../data/channeledGenerated";
+import { CRISIS_PROC_ANSWERS } from "../data/crisisProcAnswers";
 import { allSchoolsDoorPct, wallDoorPct } from "../data/mitigationComponents";
 import {
   DEFLECTION_IDS,
@@ -86,18 +87,29 @@ export {
 import { buffFullDurationForCaster } from "./buffDuration";
 import { missBelongsToCast } from "./castMissRows";
 import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
+import { feignsWithoutTacticsMs } from "./castStopEvidence";
 import { PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS } from "./combatStates";
 import { AURA_ONLY_ACTIVATION_IDS } from "./cooldowns";
 import {
+  chargelessBatchAuraMs,
+  hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
+  isCastBorneAuraAt,
   isResyncBatchAt,
+  ownAuraUpBeforeRow,
+  relistedRunAt,
+  unseenLeadMs,
 } from "./hiddenPress";
-import { isDeferralAbsorb } from "./incomingPressure";
+import { isDeferralWall } from "./incomingPressure";
 import { TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { CHANNEL_STOPPED_MAX_SHARE } from "./kickAudit";
-import { isProcOwnActivationAt } from "./procTriggeredCast";
+import {
+  isProcOwnActivationAt,
+  PROC_OWN_ACTIVATION_PAIR_MS,
+} from "./procTriggeredCast";
 import { toRenderSecond } from "./renderGrid";
+import { roundEndMs } from "./roundEnd";
 import {
   INVISIBLE_FACT_LINE_IDS,
   INVISIBLE_MECHANISM,
@@ -175,7 +187,7 @@ const FEIGN_DEATH_CAST_ID = "5384";
  * ruling D8, 2026-10-10: "假死印它的吸收"). Read from the ledger's own table,
  * so the two readers of "a Feign Death happened" stay one.
  *
- * Three-way evidence (Game-Behaviour rule), build 12.1.5.69594:
+ * Three-way evidence (Game-Behaviour rule), build 12.1.5.70391:
  *  - DB2: Survival Tactics 202748 = aura 69 (SCHOOL_ABSORB) on every school
  *    (`abilityEffectsGenerated`: `absorbs`, mask 127) and no school immunity
  *    (aura 39) — `test/enemyDefensives.test.ts` re-reads both;
@@ -204,6 +216,14 @@ export const FEIGN_DEATH_ABSORB_AURA_IDS: ReadonlySet<string> = new Set(
  */
 export const RIDER_ABSORB_SAVE_AURAS: ReadonlyMap<string, string> = new Map([
   ["184662", "Shield of Vengeance"],
+  // Matted Fur (talent 385786): an absorb shield that goes up with a
+  // Barkskin or a Survival Instincts. New ruling 2026-11-29 (GH #225 B2,
+  // pipeline T375 — 4ab243fc r0 1:02.315: a 170,938 Matted Fur under a
+  // Restoration Druid's Barkskin, no line said so). DB2: 385787 absorbs
+  // every school (`abilityEffectsGenerated`, mask 127); its pressing casts
+  // are 22812 / 61336 (`ownShieldLinksGenerated`: 620 applications, 611
+  // with a press over the generator's corpus).
+  ["385787", "Matted Fur"],
 ]);
 
 /**
@@ -479,7 +499,8 @@ export function ownPressedShieldSpansMs(
     if (
       presses.length > 0 &&
       presses.every(
-        (c) => c.logLine.timestamp > loggedStartMs + AURA_BEFORE_CAST_ROW_MAX_MS,
+        (c) =>
+          c.logLine.timestamp > loggedStartMs + AURA_BEFORE_CAST_ROW_MAX_MS,
       ) &&
       !(caster.spellCastEvents ?? []).some(
         (c) =>
@@ -697,7 +718,23 @@ export function immunityCountsWhenAlreadyUp(
 /** What an effect save does, as its `[ENEMY DEF]` line says it: a shield
  * (Feign Death's, or a pressed self defensive's whose mechanism is an absorb
  * — `selfDefensiveMechanism`), or what a proc is (`ENEMY_PROC_SAVES`). */
-export type EnemySaveEffect = "absorb" | EnemyProcSaveEffect;
+export type EnemySaveEffect = "absorb" | "drops targets" | EnemyProcSaveEffect;
+
+/** What a Feign Death with no Survival Tactics shield
+ * (`feignsWithoutTacticsMs`) says in its `[ENEMY DEF]` parenthesis: what it
+ * does, and that it shields nothing (pipeline T324; ruling R40, user
+ * 2026-11-14: "it counts as a damage reduction; used well it can stop some
+ * big abilities"). One literal for the renderer and the gate's reader. */
+export const FEIGN_NO_TACTICS_NOTE =
+  "drops targets; no absorb without Survival Tactics";
+
+/** A save name whose `[ENEMY DEF]` line may state a second effect beside
+ * `ENEMY_SAVE_EFFECT_BY_NAME`'s: Feign Death without Survival Tactics
+ * (`FEIGN_NO_TACTICS_NOTE`). */
+export const ENEMY_SAVE_ALT_EFFECT_BY_NAME: ReadonlyMap<
+  string,
+  EnemySaveEffect
+> = new Map<string, EnemySaveEffect>([["Feign Death", "drops targets"]]);
 
 /** Ability name → its effect, for the effect saves that are read off an aura
  * or a heal and not off a press (`effectSaves`, ruling D8). The `[ENEMY DEF]`
@@ -728,6 +765,17 @@ export const ENEMY_SAVE_EFFECT_BY_NAME: ReadonlyMap<string, EnemySaveEffect> =
 export const ENEMY_PROC_SAVE_NAMES: ReadonlySet<string> = new Set(
   Object.values(ENEMY_PROC_SAVES).map((p) => p.name),
 );
+
+/** the talents a `(cheat-death proc)` line can name, sorted — read off the
+ * table so the legends name every one (codex 85-tk-L4-T320-1 #6: they said
+ * "Cheat Death / Cauterize" beside a Purgatory line) */
+export const CHEAT_DEATH_PROC_NAMES: readonly string[] = [
+  ...new Set(
+    Object.values(ENEMY_PROC_SAVES)
+      .filter((p) => p.effect === "cheat-death proc")
+      .map((p) => p.name),
+  ),
+].sort();
 
 /** One effect save of a unit (`effectSaves`). */
 export interface IEffectSave {
@@ -877,6 +925,7 @@ export function enemySaveEffectNote(
   absorbedAmount: number | undefined,
   duration: string,
 ): string {
+  if (effect === "drops targets") return FEIGN_NO_TACTICS_NOTE;
   if (effect !== "absorb") return effect;
   const k =
     absorbedAmount === undefined
@@ -936,7 +985,7 @@ export function deflectionNames(): ReadonlySet<string> {
 export function deferralWallNames(): ReadonlySet<string> {
   return new Set(
     Object.keys(MITIGATION_TABLE)
-      .filter((id) => isDeferralAbsorb({ spellId: id }))
+      .filter((id) => isDeferralWall(id))
       .map((id) => getEnglishSpellName(id, ""))
       .filter((n) => n !== ""),
   );
@@ -1006,7 +1055,7 @@ export const isShieldOnEnemyCdLine = (line: string): boolean =>
 
 /** The start of `enemySaveEffectNote`'s parenthesis, as rendered. */
 const ENEMY_SAVE_EFFECT_NOTE_RE = new RegExp(
-  String.raw`^\((?:(absorb)(?: (?:\d+|<1)k)?(?:, \d+\.\ds\b|, ${ENEMY_DEF_END_NOT_LOGGED}\)|\))|(heal proc)\)|(cheat-death proc)\))`,
+  String.raw`^\((?:(absorb)(?: (?:\d+|<1)k)?(?:, \d+\.\ds\b|, ${ENEMY_DEF_END_NOT_LOGGED}\)|\))|(heal proc)\)|(cheat-death proc)\)|(drops targets)${FEIGN_NO_TACTICS_NOTE.slice("drops targets".length).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\))`,
 );
 
 /** The effect a rendered `[ENEMY DEF]` parenthesis states (the text that
@@ -1017,7 +1066,7 @@ export function enemySaveEffectOfNote(
   parenthesis: string,
 ): EnemySaveEffect | undefined {
   const m = ENEMY_SAVE_EFFECT_NOTE_RE.exec(parenthesis);
-  return (m?.[1] ?? m?.[2] ?? m?.[3]) as EnemySaveEffect | undefined;
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? m?.[4]) as EnemySaveEffect | undefined;
 }
 
 /** When `unit` carried a FULL immunity (`FULL_IMMUNITY_IDS`), seconds since
@@ -1354,12 +1403,21 @@ export function selfSaveCasts(
   /** the round's units, for a summon's press of its owner's save (Master's
    * Call is pressed by the hunter's pet); absent = the unit's own casts */
   units?: readonly ICombatUnit[],
+  /** the round's end (`roundEndMs`): the hidden-press reading's window, as
+   * the cooldown ledger's — a press logged past it is no press of the round
+   * (codex 80-WSL-BWC-1 #8: a SUCCESS in a Shuffle log's tail turned an
+   * in-round hidden press into a no-press save) */
+  toMs: number = Infinity,
 ): Array<{
   atSeconds: number;
   spellId: string;
   spellName: string;
   unseenPress?: true;
   noPressLogged?: true;
+  /** the activation is its proc's own (`isProcOwnActivationAt` with the
+   * proc's row: Well-Honed Instincts' Frenzied Regeneration) — nobody
+   * pressed it (B192 review 3: KILL ATTEMPTS read it `popped`) */
+  procOwned?: true;
 }> {
   const out: Array<{
     atSeconds: number;
@@ -1367,6 +1425,7 @@ export function selfSaveCasts(
     spellName: string;
     unseenPress?: true;
     noPressLogged?: true;
+    procOwned?: true;
   }> = [];
   for (const cast of enemy.spellCastEvents ?? []) {
     if (cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
@@ -1383,7 +1442,7 @@ export function selfSaveCasts(
   // fact3 D35: a press made while the unit was unseen — no row, its aura new
   // in the batch that re-states the unit (`hiddenPressMs`), timed there
   for (const id of hiddenPressCandidates(enemy, (x) => SELF_SAVE_IDS.has(x)))
-    for (const ms of hiddenPressMs(enemy, id, matchStartMs))
+    for (const ms of hiddenPressMs(enemy, id, matchStartMs, toMs))
       out.push({
         atSeconds: (ms - matchStartMs) / 1000,
         spellId: id,
@@ -1417,24 +1476,83 @@ export function selfSaveCasts(
   for (const id of SELF_SAVE_IDS)
     for (const a of pressIdsOf(id))
       if (!castOfAura.has(a)) castOfAura.set(a, id);
-  // an APPLIED of an aura the unit already had up (an earlier APPLIED of it,
-  // no REMOVED since)
-  const ownRows = (enemy.auraEvents ?? []).filter(
+  // the unit's own rows on itself, for "was this aura already up just
+  // before this row" (`ownAuraUpBeforeRow`, T259)
+  const ownRawRows = (enemy.auraEvents ?? []).filter(
     (b) => b.srcUnitId === enemy.id && b.destUnitId === enemy.id,
   );
-  const relistedWhileUp = (a: (typeof ownRows)[number]): boolean => {
-    let up = false;
-    for (const b of ownRows) {
-      if (b === a) return up;
-      if (b.spellId !== a.spellId) continue;
-      if (b.logLine.event === LogEvent.SPELL_AURA_REMOVED) up = false;
-      else if (b.logLine.event === LogEvent.SPELL_AURA_APPLIED) up = true;
-    }
-    return false;
+  const ownRows = dropAuraRebroadcasts(ownRawRows);
+  type OwnRow = (typeof ownRows)[number];
+  const procOf = (m: OwnRow) => {
+    const def = m.spellId ? CRISIS_PROC_ANSWERS.get(m.spellId) : undefined;
+    return def?.via === "aura" &&
+      m.logLine.event === LogEvent.SPELL_AURA_APPLIED
+      ? def
+      : undefined;
   };
+  // A proc's activation is its FRESH marker — one not already up just
+  // before its row (`ownAuraUpBeforeRow`: within its life from its run's
+  // start, not until a REMOVED the log never showed; one half of a
+  // re-broadcast pair is not among the kept rows, so never fresh) — paired
+  // with the ONE aura row it activated: the closest APPLIED / REFRESH of a
+  // save its proc casts (codex 85-mac-minifix-T259-1c #2 — 11dfa802 r3:
+  // the press's APPLIED 71.571 s, its cast row 71.572, the proc's REFRESH
+  // 71.586, the marker 71.587; the earlier row took the marker).
+  const freshMarkers = ownRows.filter(
+    (m) => procOf(m) && !ownAuraUpBeforeRow(enemy, ownRows, m),
+  );
+  const procRows = new Set<OwnRow>();
+  for (const m of freshMarkers) {
+    const def = procOf(m)!;
+    let best: OwnRow | undefined;
+    let bestGap = Infinity;
+    for (const b of ownRows) {
+      const ev = b.logLine.event;
+      if (
+        ev !== LogEvent.SPELL_AURA_APPLIED &&
+        ev !== LogEvent.SPELL_AURA_REFRESH
+      )
+        continue;
+      if (b.auraType === "DEBUFF") continue;
+      const castId = b.spellId ? castOfAura.get(b.spellId) : undefined;
+      if (castId === undefined || !def.triggers.has(castId)) continue;
+      const gap = Math.abs(b.logLine.timestamp - m.logLine.timestamp);
+      if (gap <= PROC_OWN_ACTIVATION_PAIR_MS && gap < bestGap) {
+        best = b;
+        bestGap = gap;
+      }
+    }
+    if (best) procRows.add(best);
+  }
+  const markerNear = (markers: readonly OwnRow[], castId: string, ms: number) =>
+    markers.some(
+      (m) =>
+        procOf(m)!.triggers.has(castId) &&
+        Math.abs(m.logLine.timestamp - ms) <= PROC_OWN_ACTIVATION_PAIR_MS,
+    );
+  const auraMarkers = ownRawRows.filter((m) => procOf(m));
+  // the last stated proc activation per aura: a re-listing inside its life
+  // is that activation (codex 85-mac-minifix-T259-1c #1)
+  const procRunAt = new Map<string, number>();
   const pressMsByCast = new Map<string, number[]>();
+  const pressedNear = (castId: string, auraId: string, ms: number) =>
+    (
+      pressMsByCast.get(castId) ??
+      pressMsByCast
+        .set(
+          castId,
+          pressMsOf(
+            new Set([...pressIdsOf(castId), ...castsOfEffectAura(auraId)]),
+          ),
+        )
+        .get(castId)!
+    ).some((p) => Math.abs(p - ms) <= SAVE_CAST_AURA_PAIR_S * 1000);
   for (const a of dropAuraRebroadcasts(enemy.auraEvents ?? [])) {
-    if (a.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
+    // an APPLIED; a REFRESH only as a proc's own activation below (a proc
+    // that fires while the aura it casts is up refreshes it — 12dc512f r3:
+    // pressed 174.755 s, the proc's REFRESH 176.347 s, its marker 1 ms on)
+    const refresh = a.logLine.event === LogEvent.SPELL_AURA_REFRESH;
+    if (a.logLine.event !== LogEvent.SPELL_AURA_APPLIED && !refresh) continue;
     if (a.srcUnitId !== enemy.id || a.destUnitId !== enemy.id) continue;
     // a transfer external's link on its own caster is no save of theirs
     // (`isCasterSideLinkAura`; 605 preview: 17 Blessing of Sacrifice links
@@ -1450,34 +1568,66 @@ export function selfSaveCasts(
     // stated whatever stands beside it: the hidden-press reading refuses it
     // (a re-stating batch), and a press a second later is the player's own
     // on top of it, with its own line (18e3feae r4: the proc 0:41 at 41 %,
-    // the press 0:42). Once: a re-listing of the aura still up is the same
-    // activation (codex 85-tk-CD-T134-1 #1 — 4faf00ba: up at 5:04.588,
-    // re-listed with its marker at 5:06.232).
+    // the press 0:42). Once per activation: the row its fresh marker paired
+    // (`procRows` above). Well-Honed Instincts' marker is its own 120 s
+    // lockout, so a marker inside it is the log re-listing it (codex
+    // 85-tk-CD-T134-1 #1 — 4faf00ba: up at 5:04.588, re-listed with its
+    // marker at 5:06.232). A fresh marker's activation does not ask the
+    // saved aura's own clock (T259 — 8416188b r1: pressed 20:01:57.596 with
+    // no REMOVED, re-listed 58.885, the proc 20:02:02.347 lost its line to
+    // "still up"). Beside a marker that is no new one, the aura is no
+    // proc's: the run re-listed (up by its own clock, or inside the last
+    // stated activation's life), a press whose cast row has its own line
+    // (codex 85-mac-minifix-T259-1 #1 / -1b #1), or an activation the log
+    // shows with no press — stated as such, as before (-1b #2: a press made
+    // unseen beside a still-running marker, its earlier run REMOVED).
+    let procOwned = false;
     if (isProcOwnActivationAt(enemy, castId, ms)) {
-      if (relistedWhileUp(a)) continue;
-    } else {
-      if (isResyncBatchAt(enemy, ms)) continue; // the hidden-press reading's
-      const presses =
-        pressMsByCast.get(castId) ??
-        pressMsByCast
-          .set(
-            castId,
-            pressMsOf(
-              new Set([
-                ...pressIdsOf(castId),
-                ...castsOfEffectAura(a.spellId!),
-              ]),
-            ),
-          )
-          .get(castId)!;
-      if (presses.some((p) => Math.abs(p - ms) <= SAVE_CAST_AURA_PAIR_S * 1000))
+      const procAt = procRunAt.get(a.spellId!);
+      if (procRows.has(a)) {
+        procRunAt.set(a.spellId!, ms);
+        procOwned = true;
+      }
+      // beside a fresh marker but not its row: the press's own aura (its
+      // cast row has the line) or an echo of the activation
+      else if (markerNear(freshMarkers, castId, ms)) continue;
+      else if (
+        refresh ||
+        ownAuraUpBeforeRow(enemy, ownRows, a) ||
+        (procAt !== undefined &&
+          ms - procAt <= hiddenAuraLifeMs(a.spellId!, enemy, procAt)) ||
+        (markerNear(auraMarkers, castId, ms) &&
+          pressedNear(castId, a.spellId!, ms))
+      )
         continue;
+    } else {
+      if (refresh) continue;
+      // the hidden-press reading's — but not the copy another cast of the
+      // unit brought (Divine Hymn's Guardian Spirit, `isCastBorneAuraAt`):
+      // that reading refuses it, and its batch is the cast's own aura rows,
+      // so it is stated here (codex 85-tk-L8-T336-1 #1: b81efd46 r1 61.8 s,
+      // e7444643 r5 94.0 s, a431153b r2 98.5 s lost their line) — nor a row
+      // it found no charge for that lists no run under way again (T276: an
+      // aura another spell put up, Mass Barrier's Blazing Barrier — codex
+      // 85-tk-L2-T276-3 #2)
+      const noChargeSave = (until: number) =>
+        chargelessBatchAuraMs(enemy, castId, matchStartMs, until).includes(
+          ms,
+        ) && !relistedRunAt(enemy, a.spellId!, ms, until);
+      if (
+        isResyncBatchAt(enemy, ms) &&
+        !isCastBorneAuraAt(enemy, a.spellId!, ms) &&
+        !noChargeSave(toMs)
+      )
+        continue;
+      if (pressedNear(castId, a.spellId!, ms)) continue;
     }
     out.push({
       atSeconds: (ms - matchStartMs) / 1000,
       spellId: castId,
       spellName: getEnglishSpellName(castId, a.spellName ?? ""),
       noPressLogged: true,
+      ...(procOwned ? { procOwned: true as const } : {}),
     });
   }
   return out.sort((a, b) => a.atSeconds - b.atSeconds);
@@ -1776,6 +1926,51 @@ export function spanHoldsOwnWallSecond(
  * second of slack absorbs the log's aura-event jitter. */
 export const REMOVED_EARLY_SLACK_S = 1;
 
+/** Did an aura of `caster`'s that ran `observedS` end early of its full
+ * length (`buffFullDurationForCaster`, `REMOVED_EARLY_SLACK_S`; a hasted
+ * length against the channel bound) — the `[ENEMY DEF]` line's length-alone
+ * reading of `— removed early`. */
+export function endsEarlyOnLength(
+  spellId: string,
+  caster: ICombatUnit,
+  observedS: number,
+): boolean {
+  const full = buffFullDurationForCaster(spellId, caster);
+  if (full === undefined) return false;
+  // a length that moves with haste has no fixed end to be early of (fact8
+  // D38, `runsWithHaste` in timelineHelpers); the channel bound stands in
+  if (HASTE_DURATION_SPELL_IDS.has(spellId))
+    return observedS < full * CHANNEL_STOPPED_MAX_SHARE;
+  return observedS < full - REMOVED_EARLY_SLACK_S;
+}
+
+/**
+ * Could an aura of `holder`'s that the log first showed in the re-stating
+ * batch at `batchMs` (a press made while the unit was unseen —
+ * `[pressed while unseen]`) and that it then showed for `observedS` have
+ * run its full length? The press lies at most `unseenLeadMs` before the
+ * batch, so its life is up to `observedS` + that lead. A `— removed early`
+ * read on length alone holds only when even that falls short (pipeline
+ * T321, 0284fcd9 r1 2:37: Cloak of Shadows 2.4 s seen + 3.1 s unseen of
+ * 5.0 s printed `removed early`). One predicate for the `[ENEMY DEF]` line
+ * and its audit (scan5/t194c `unseenTailRemovedEarly`).
+ */
+export function unseenTailCouldBeFull(
+  holder: ICombatUnit,
+  spellId: string,
+  observedS: number,
+  batchMs: number,
+): boolean {
+  const leadMs = unseenLeadMs(holder, batchMs);
+  // the shown length as the line prints it, so the scan re-reading the
+  // printed `N.Ns` decides alike (codex 85-tk-L5-T321-1 #2)
+  return !endsEarlyOnLength(
+    spellId,
+    holder,
+    renderedObservedSeconds(observedS) + leadMs / 1000,
+  );
+}
+
 export interface IEnemyDefensiveEvent {
   atSeconds: number;
   /** An aura kind's PRESS: the logged cast of the same button by the same
@@ -1786,6 +1981,15 @@ export interface IEnemyDefensiveEvent {
    * Undefined when no such cast is logged (a proc / an aura-only press):
    * the line falls back to `atSeconds`. */
   pressSeconds?: number;
+  /** The press's cast spell when it is not `spellId` — an aura kind prints
+   * its aura, and the cast that put it up can be another spell (Restoral
+   * 388615 for Peaceweaver 353319, Vanish 1856 for 11327). With
+   * `pressSrcUnitId` (the presser, when not `casterId`: a team proc's
+   * carrier), what `hpAtPress` needs to know the press's own heal (T189). */
+  pressSpellId?: string;
+  pressSrcUnitId?: string;
+  /** the log line of another unit's press row (set with `pressSrcUnitId`) */
+  pressLineIndex?: number;
   /** fact1215 C5 (2026-10-18): a wall aura with no press of it logged — not
    * of the button, not of a cast whose effect it is (`castsOfEffectAura`) —
    * is a copy a talent or proc put up (Smoke Screen's 3 s Survival of the
@@ -1793,6 +1997,11 @@ export interface IEnemyDefensiveEvent {
    * never `removed early` on length alone: its own length is not the
    * pressed spell's. */
   noPressLogged?: true;
+  /** the activation is its proc's own (`selfSaveCasts`' `procOwned`:
+   * Well-Honed Instincts' Frenzied Regeneration) — the line is tagged
+   * `[no press logged]` and no press beside it is its own. The scan of that
+   * tag reads the line's owner here (scan5/pressEffect). */
+  procOwned?: true;
   /** fact3 D35: pressed while the holder was unseen (`hiddenPressMs`) — the
    * press row is lost; `atSeconds` is the instant the log showed its aura,
    * the latest the press can have been. */
@@ -1888,6 +2097,30 @@ const DIRECT_SWING_EVENTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * GH #195: is a spell row (`rowSpellId`, a hit or a miss) the effect of a
+ * cast (`castSpellId`) aimed at its target — by the cast's own identity: the
+ * same id, an effect id of the cast or the cast an effect id of the row
+ * (`castAndEffectIds`: Outbreak 77575 → Virulent Plague 191587), or, for a
+ * pair no table links, the same English name. One reading for
+ * `stealthImmunityHitMs` and scan5 fact11's `aimedHitAfterMs` (pipeline
+ * T380, codex 85-tk-L1-T325-3 #8: the gate matched by name alone and missed
+ * a Virulent Plague miss the producer reads as Outbreak's).
+ */
+export function castAimsSpellRow(
+  castSpellId: string,
+  castSpellName: string | undefined,
+  rowSpellId: string,
+  rowSpellName: string | undefined,
+): boolean {
+  return (
+    castAndEffectIds(rowSpellId).has(castSpellId) ||
+    castAndEffectIds(castSpellId).has(rowSpellId) ||
+    getEnglishSpellName(castSpellId, castSpellName) ===
+      getEnglishSpellName(rowSpellId, rowSpellName)
+  );
+}
+
+/**
  * The first single-target hit on the carrier of a stealth-kind immunity
  * (`ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`: Burrow, Vanish, Mass Invisibility)
  * more than `STEALTH_IMMUNITY_IN_FLIGHT_MS` after the aura went up and
@@ -1913,6 +2146,10 @@ export function stealthImmunityHitMs(
   toMs: number,
   units: readonly ICombatUnit[],
   toRow?: { ms: number; lineIndex: number },
+  /** the first stretch after `fromMs` in which a hit is no evidence; the
+   * healer-exposure hide reads its own `HIDE_SETTLE_MS` (codex
+   * 85-tk-L3-T305-1i #2) */
+  inFlightMs: number = STEALTH_IMMUNITY_IN_FLIGHT_MS,
 ): number | undefined {
   const byId = new Map(units.map((u) => [u.id, u]));
   const beforeEnd = (t: number, lineIndex: number | undefined): boolean =>
@@ -1931,10 +2168,7 @@ export function stealthImmunityHitMs(
   ];
   for (const r of rows) {
     const t = r.logLine.timestamp;
-    if (
-      t <= fromMs + STEALTH_IMMUNITY_IN_FLIGHT_MS ||
-      !beforeEnd(t, r.logLine.lineIndex)
-    )
+    if (t <= fromMs + inFlightMs || !beforeEnd(t, r.logLine.lineIndex))
       continue;
     if (first !== undefined && t >= first) continue;
     const event = r.logLine.event as string;
@@ -1949,8 +2183,6 @@ export function stealthImmunityHitMs(
       continue;
     const src = byId.get(r.srcUnitId);
     if (!src) continue;
-    const ids = castAndEffectIds(r.spellId);
-    const name = getEnglishSpellName(r.spellId, r.spellName);
     const aimed = (src.spellCastEvents ?? []).some(
       (c) =>
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -1958,9 +2190,7 @@ export function stealthImmunityHitMs(
         c.logLine.timestamp >= fromMs &&
         c.logLine.timestamp <= t &&
         !!c.spellId &&
-        (ids.has(c.spellId) ||
-          castAndEffectIds(c.spellId).has(r.spellId) ||
-          getEnglishSpellName(c.spellId, c.spellName) === name),
+        castAimsSpellRow(c.spellId, c.spellName, r.spellId!, r.spellName),
     );
     if (aimed) first = t;
   }
@@ -2532,15 +2762,8 @@ export function enemyDefensiveEventsUncached(
     }
     return iv;
   };
-  const removedEarly = (spellId: string, observed: number): boolean => {
-    const full = buffFullDurationForCaster(spellId, enemy);
-    if (full === undefined) return false;
-    // a length that moves with haste has no fixed end to be early of (fact8
-    // D38, `runsWithHaste` in timelineHelpers); the channel bound stands in
-    if (HASTE_DURATION_SPELL_IDS.has(spellId))
-      return observed < full * CHANNEL_STOPPED_MAX_SHARE;
-    return observed < full - REMOVED_EARLY_SLACK_S;
-  };
+  const removedEarly = (spellId: string, observed: number): boolean =>
+    endsEarlyOnLength(spellId, enemy, observed);
   /** `removedEarly` with the cause the log gives for that interval's end —
    * read off the aura's HOLDER (the recipient of an external). */
   const earlyEndOf = (
@@ -2726,21 +2949,40 @@ export function enemyDefensiveEventsUncached(
           earlyEndAtMs: undefined,
         }
       : e;
+  /** A press made while its holder was unseen: its life reaches up to
+   * `unseenLeadMs` before the batch the log first showed it in, so an early
+   * end on length alone stands only when even that life falls short
+   * (`unseenTailCouldBeFull`, pipeline T321); an end the log gives a cause
+   * for (dispelled, stolen, died, used up) stands as it is. */
+  const unseenEnd = (
+    iv: ISaveAuraInterval,
+    e: ReturnType<typeof earlyEndOf>,
+  ): ReturnType<typeof earlyEndOf> =>
+    unseenTailCouldBeFull(
+      enemy,
+      iv.spellId,
+      iv.toS - iv.fromS,
+      Math.round(combat.startTime + iv.fromS * 1000),
+    )
+      ? lengthFreeEnd(e)
+      : e;
   /** A unit's own SPELL_CAST_SUCCESS seconds of a spell — the press search
    * of an aura kind (`pressSeconds`, F-E11). */
-  const castSecondsOf = (srcUnitName: string, spellId: string): number[] =>
+  const castRowsOf = (srcUnitName: string, spellId: string) =>
     (
       (srcUnitName === enemy.name
         ? enemy
         : enemies.find((e) => e.name === srcUnitName)
       )?.spellCastEvents ?? []
-    )
-      .filter(
-        (c) =>
-          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-          c.spellId === spellId,
-      )
-      .map((c) => (c.logLine.timestamp - combat.startTime) / 1000);
+    ).filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.spellId === spellId,
+    );
+  const castSecondsOf = (srcUnitName: string, spellId: string): number[] =>
+    castRowsOf(srcUnitName, spellId).map(
+      (c) => (c.logLine.timestamp - combat.startTime) / 1000,
+    );
 
   // fact3 D35: a wall pressed while its holder was unseen is a press, not
   // a copy a talent put up (`hiddenPressMs`)
@@ -2793,15 +3035,23 @@ export function enemyDefensiveEventsUncached(
         -dMs <= PRESS_TO_AURA_MAX_S * 1000
       );
     };
-    const press = [
-      ...castSecondsOf(enemy.name, tableId),
-      ...(tableId === iv.spellId ? [] : castSecondsOf(enemy.name, iv.spellId)),
+    /** the casts that can be this aura's press: second, spell, presser */
+    const pressRowsOf = (srcUnitName: string, spellId: string) =>
+      castRowsOf(srcUnitName, spellId).map((c) => ({
+        t: (c.logLine.timestamp - combat.startTime) / 1000,
+        spellId,
+        srcUnitName,
+        lineIndex: c.logLine.lineIndex,
+      }));
+    const pressRow = [
+      ...pressRowsOf(enemy.name, tableId),
+      ...(tableId === iv.spellId ? [] : pressRowsOf(enemy.name, iv.spellId)),
       // a cast whose effect this aura is (Vanish 1856 → 11327)
       ...castsOfEffectAura(iv.spellId)
         .filter((id) => id !== tableId && id !== iv.spellId)
-        .flatMap((id) => castSecondsOf(enemy.name, id)),
+        .flatMap((id) => pressRowsOf(enemy.name, id)),
       ...(teamProcTriggers ?? []).flatMap((id) =>
-        castSecondsOf(iv.srcUnitName, id),
+        pressRowsOf(iv.srcUnitName, id),
       ),
     ]
       // the cast line can also be logged a few ms AFTER its aura (review of
@@ -2810,13 +3060,45 @@ export function enemyDefensiveEventsUncached(
       // in whole log milliseconds: 10.05 - 10 is 0.05000000000000071 in
       // floating point, which rejected a cast exactly 50 ms after its aura
       .filter(
-        (t) => putUp(t) || pressRefreshedCopy(enemy, iv, t, combat.startTime),
+        (r) =>
+          putUp(r.t) || pressRefreshedCopy(enemy, iv, r.t, combat.startTime),
       )
-      .reduce(
-        (best, t) =>
-          Math.abs(t - iv.fromS) < Math.abs(best - iv.fromS) ? t : best,
-        Number.POSITIVE_INFINITY,
+      .reduce<ReturnType<typeof pressRowsOf>[number] | undefined>(
+        (best, r) =>
+          best === undefined ||
+          Math.abs(r.t - iv.fromS) < Math.abs(best.t - iv.fromS)
+            ? r
+            : best,
+        undefined,
       );
+    const press = pressRow?.t ?? Number.POSITIVE_INFINITY;
+    // T189 (fact14 D12): the press is a cast of another spell than the aura
+    // (Restoral for Peaceweaver, Vanish for 11327), on a carrier of a team
+    // proc another unit's — the HP reader is told which cast and whose
+    // (`hpAtPress`: the press's own heal carries the cast's id and source)
+    const pressSrc =
+      pressRow && pressRow.srcUnitName !== enemy.name
+        ? // the aura's own source by id, when the log gives it (two units
+          // can share a name)
+          (enemies.find(
+            (e) => e.id === iv.srcUnitId && e.name === pressRow.srcUnitName,
+          ) ?? enemies.find((e) => e.name === pressRow.srcUnitName))
+        : undefined;
+    const pressIdentity = {
+      ...(pressRow && pressRow.spellId !== iv.spellId
+        ? { pressSpellId: pressRow.spellId }
+        : {}),
+      ...(pressSrc
+        ? {
+            pressSrcUnitId: pressSrc.id,
+            // another unit's cast row: the carrier's reading of that ms
+            // logged before it is the HP at the press (ruling 2026-10-23)
+            ...(pressRow?.lineIndex !== undefined
+              ? { pressLineIndex: pressRow.lineIndex }
+              : {}),
+          }
+        : {}),
+    };
     // fact9 D13 (1eb4dd55 r1 0:42): the press found is one that REFRESHED a
     // copy already up (`pressRefreshedCopy` — Exhilaration's Survival of the
     // Fittest at 0:42.06, the hunter's own press at 0:43.17). Two lines, as
@@ -2839,7 +3121,10 @@ export function enemyDefensiveEventsUncached(
         pct: wallDoorPct(tableId, { carrierIsCaster: true, caster: enemy }),
         observedSeconds: observed,
         ...(unseenPressed(iv)
-          ? { unseenPress: true as const, ...earlyEndOf(enemy, iv, iv.spellId) }
+          ? {
+              unseenPress: true as const,
+              ...unseenEnd(iv, earlyEndOf(enemy, iv, iv.spellId)),
+            }
           : {
               noPressLogged: true as const,
               ...lengthFreeEnd(earlyEndOf(enemy, iv, iv.spellId)),
@@ -2871,6 +3156,7 @@ export function enemyDefensiveEventsUncached(
         ...common,
         atSeconds: press,
         pressSeconds: press,
+        ...pressIdentity,
         observedSeconds: iv.toS - press,
         ...earlyEndOf(enemy, pressed, iv.spellId),
       });
@@ -2878,7 +3164,9 @@ export function enemyDefensiveEventsUncached(
     }
     out.push({
       atSeconds: iv.fromS,
-      ...(Number.isFinite(press) ? { pressSeconds: press } : {}),
+      ...(Number.isFinite(press)
+        ? { pressSeconds: press, ...pressIdentity }
+        : {}),
       spellId: iv.spellId,
       spellName: saveName ?? getEnglishSpellName(iv.spellId, iv.spellName),
       casterName: enemy.name,
@@ -2896,7 +3184,10 @@ export function enemyDefensiveEventsUncached(
       ...(Number.isFinite(press)
         ? earlyEndOf(enemy, iv, iv.spellId)
         : unseenPressed(iv)
-          ? { unseenPress: true as const, ...earlyEndOf(enemy, iv, iv.spellId) }
+          ? {
+              unseenPress: true as const,
+              ...unseenEnd(iv, earlyEndOf(enemy, iv, iv.spellId)),
+            }
           : {
               noPressLogged: true as const,
               ...lengthFreeEnd(earlyEndOf(enemy, iv, iv.spellId)),
@@ -2929,6 +3220,27 @@ export function enemyDefensiveEventsUncached(
             ...earlyEndOf(enemy, shield, shield.spellId),
           }
         : { removedEarly: false }),
+    });
+  }
+
+  // Pipeline T324 (ruling R40, user 2026-11-14: Feign Death is a
+  // defensive): a Feign Death that put up no Survival Tactics shield
+  // (`feignsWithoutTacticsMs`, the log's `UNIT_DIED … unconscious=1` row
+  // alone) — a fact line of what it does. No absorb to price, no length (the
+  // log writes no end for it), and no span reader counts it
+  // (`ownSaveSpanS` cuts for an absorb only); R05 keeps it out of the death
+  // readers, which do not read these events.
+  for (const ms of feignsWithoutTacticsMs(enemy)) {
+    if (ms < combat.startTime || ms > roundEndAt) continue;
+    out.push({
+      atSeconds: (ms - combat.startTime) / 1000,
+      spellId: FEIGN_DEATH_CAST_ID,
+      spellName: "Feign Death",
+      casterName: enemy.name,
+      casterId: enemy.id,
+      kind: "self-save",
+      effect: "drops targets",
+      removedEarly: false,
     });
   }
 
@@ -3176,6 +3488,10 @@ export function enemyDefensiveEventsUncached(
     Object.values(
       (combat as { units?: Record<string, ICombatUnit> }).units ?? {},
     ),
+    // the round's end, the ledger's (codex 80-WSL-BWC-1 #8): the one the
+    // caller handed, else `roundEndMs` of the combat — a bare start / end
+    // span knows no bracket and reads the log's end (85-tk-L2-T276-bwc-1 #1)
+    roundEndAtMs ?? roundEndMs(combat),
   )) {
     const classified = selfDefensiveMechanism(c.spellId);
     // a dodge that on THIS unit also takes a percentage off all damage
@@ -3220,13 +3536,17 @@ export function enemyDefensiveEventsUncached(
       kind: "self-save",
       ...(c.unseenPress ? { unseenPress: true as const } : {}),
       ...(c.noPressLogged ? { noPressLogged: true as const } : {}),
+      ...(c.procOwned ? { procOwned: true as const } : {}),
       ...(mechanism ? { mechanism } : {}),
       ...(mechanism?.kind === "absorb" ? { effect: "absorb" as const } : {}),
       ...(own
         ? {
             observedSeconds: own.toS - own.fromS,
             ...(absorbed !== undefined ? { absorbedAmount: absorbed } : {}),
-            ...earlyEndOf(enemy, own, own.spellId),
+            // a press made unseen is read as the wall line reads one (T321)
+            ...(c.unseenPress
+              ? unseenEnd(own, earlyEndOf(enemy, own, own.spellId))
+              : earlyEndOf(enemy, own, own.spellId)),
           }
         : { removedEarly: false }),
     });

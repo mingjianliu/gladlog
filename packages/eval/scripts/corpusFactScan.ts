@@ -101,11 +101,14 @@
  *    residual). (d) `unsupportedLine`: a `[REFLECTED]` line no counted
  *    REFLECT row of that caster, spell and reflector explains — a REFLECT
  *    row aimed at its own caster is not counted (`isCountedReflectRow`).
+ *    A combined line of one press (`A and B reflected by …`, T406 user
+ *    ruling B1) is read through the producer's own entry
+ *    (`reflectedSpells` `rowSpellNames`): every group of its spells reads
+ *    it, and (a) holds it to their summed return.
  *
  *   npx tsx packages/eval/scripts/corpusFactScan.ts <captureDir> [--examples N]
  *     [--archive-dir <dir>] [--json <violations.json>]
  */
-import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
@@ -121,7 +124,10 @@ import {
   REFLECT_DIRECT_RETURN_MS,
   REFLECT_MIN_DAMAGE_PCT,
   REFLECT_OWN_ID_LEAD_MS,
+  reflectedSpellDealsDamage,
+  reflectedSpells,
   reflectOwnIdRowGap,
+  spellReflectionNamedSpells,
   unrowedSpellReflections,
 } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { BACKLASH_AURA_CC_TYPE } from "@gladlog/analysis/src/data/backlashCc";
@@ -138,12 +144,14 @@ import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDurat
 import {
   HERALD_PROC_BUNDLE_IDS,
   hiddenAuraLifeMs,
+  isCastBorneAuraAt,
   SUMMON_BORNE_AURA_IDS,
 } from "@gladlog/analysis/src/utils/hiddenPress";
 import { DEFERRAL_SHIELD_DAMAGE_IDS } from "@gladlog/analysis/src/utils/incomingPressure";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import { parseReflectedLine } from "./scan5/ctx";
+import { writeJsonIndent1 } from "./verify/jsonWrite";
 import {
   type IContext,
   type IScan,
@@ -282,6 +290,10 @@ interface IReflectGroup {
   direct: number;
   maxHp: number;
   line?: { text: string; back: number | null };
+  /** the producer's combined entry this group's reflect belongs to (one
+   * press and its companion damage, T406): one object for every group of
+   * it, whose returns are held to the floor and to its line together */
+  press?: object;
   own: number; // resolved later
 }
 interface IOwnRow {
@@ -603,6 +615,12 @@ function runRound(ctx: IContext): void {
           bump("hiddenPressUnused:summonBorneSkipped");
           continue;
         }
+        // T336: an aura another cast of the unit brings (Divine Hymn's
+        // Guardian Spirit) — the product's own reading
+        if (isCastBorneAuraAt(u, String(a.spellId), ta)) {
+          bump("hiddenPressUnused:castBorneSkipped");
+          continue;
+        }
         const relisting = sameMs.length >= 4;
         const trigger =
           casts.find(
@@ -710,8 +728,10 @@ function runRound(ctx: IContext): void {
       ];
       const enemy = u.reaction !== owner.reaction;
       /** the control's own `[CC ON …]` line: the one for the landing (the
-       * APPLIED this REMOVED closes) at its second ± 1 — not a later
-       * re-application of the same control (154-1-863 5:03 / 5:04) */
+       * APPLIED this REMOVED closes, or the REFRESH of a re-landing — the
+       * product writes that one its own line, T276: 1215 5 rounds read the
+       * first landing's) at its second ± 1 — not a later re-application of
+       * the same control (154-1-863 5:03 / 5:04) */
       const ccLineOf = (b: any): string | undefined => {
         const k = rows.indexOf(b);
         let landed: number | undefined;
@@ -719,7 +739,7 @@ function runRound(ctx: IContext): void {
           if (
             rows[j].spellId === b.spellId &&
             rows[j].srcUnitId === b.srcUnitId &&
-            ev(rows[j]) === APPLIED
+            (ev(rows[j]) === APPLIED || ev(rows[j]) === REFRESH)
           ) {
             landed = tsOf(rows[j]);
             break;
@@ -776,7 +796,7 @@ function runRound(ctx: IContext): void {
           if (
             rows[j].spellId === b.spellId &&
             rows[j].srcUnitId === b.srcUnitId &&
-            ev(rows[j]) === APPLIED
+            (ev(rows[j]) === APPLIED || ev(rows[j]) === REFRESH)
           ) {
             landed = tsOf(rows[j]);
             break;
@@ -968,6 +988,10 @@ function runRound(ctx: IContext): void {
     back: number | null;
     text: string;
     used: boolean;
+    /** a combined line of one press (T406, user ruling B1): the spells the
+     * producer's entry names (`reflectedSpells` `rowSpellNames`) — every
+     * group of those spells reads this one line */
+    members?: ReadonlySet<string>;
   }> = [];
   for (const l of lines) {
     const rm = parseReflectedLine(l);
@@ -981,6 +1005,43 @@ function runRound(ctx: IContext): void {
         text: l.slice(0, 160),
         used: false,
       });
+  }
+  // the producer's own press grouping (one press and its companion damage,
+  // T406 user ruling B1): its combined entries — read whether or not their
+  // line was printed — keyed by every REFLECT row they hold, and matched to
+  // their printed line by caster, reflector, second and label. The scan
+  // reads the producer's grouping, never its own.
+  const pressOfRow = new Map<
+    string,
+    { line?: (typeof reflectLines)[number] }
+  >();
+  for (const r of reflectedSpells(units, start)) {
+    const names = new Set(r.rowSpellNames);
+    if (names.size < 2) continue;
+    const casterUnit = units.find((u: any) => u.id === r.casterId);
+    const reflectorUnit = units.find((u: any) => u.id === r.reflectorId);
+    const cp = casterUnit && pidOf.get(casterUnit.name);
+    const rp = reflectorUnit && pidOf.get(reflectorUnit.name);
+    const sec = Math.floor(r.atSeconds);
+    const x = reflectLines.find(
+      (y) =>
+        !y.members &&
+        y.cp === cp &&
+        y.rp === rp &&
+        y.sec === sec &&
+        y.spell === r.spellName,
+    );
+    if (x) {
+      x.members = names;
+      x.used = true;
+    }
+    const press = { line: x };
+    r.rowsMs.forEach((ms, i) =>
+      pressOfRow.set(
+        `${r.casterId}|${r.reflectorId}|${ms}|${r.rowSpellNames[i] ?? r.spellName}`,
+        press,
+      ),
+    );
   }
   for (const caster of units) {
     const cp = pidOf.get(caster.name);
@@ -1168,14 +1229,23 @@ function runRound(ctx: IContext): void {
       myGroups.push(rg);
       claims.push({ t0, rg, isS, counts });
       const sec = Math.floor((t0 - start) / 1000);
-      const line = reflectLines.find(
-        (x) =>
-          !x.used &&
-          x.cp === cp &&
-          x.rp === rp &&
-          x.spell === rg.spellName &&
-          Math.abs(x.sec - sec) <= 1,
-      );
+      const press = g.rows
+        .map((ms) =>
+          pressOfRow.get(`${caster.id}|${g.first.destUnitId}|${ms}|${sName}`),
+        )
+        .find((x) => x !== undefined);
+      const line = press
+        ? press.line
+        : reflectLines.find(
+            (x) =>
+              !x.members &&
+              !x.used &&
+              x.cp === cp &&
+              x.rp === rp &&
+              Math.abs(x.sec - sec) <= 1 &&
+              x.spell === rg.spellName,
+          );
+      if (press) rg.press = press;
       if (line) {
         line.used = true;
         rg.line = { text: line.text, back: line.back };
@@ -1231,8 +1301,16 @@ function runRound(ctx: IContext): void {
         const landed = ((caster.damageIn ?? []) as any[])
           .filter((d) => d.spellId === NETHER_WARD_ID && d.srcUnitId === src)
           .map(tsOf);
+        // the product's chains (`reflectedSpells`): only a reflect that can
+        // own a damage return takes part in the pairing — a reflected
+        // Counterspell between a Pyroblast and its return took the 141k row
+        // here and handed it to the Fire Blast beside it (T277 6cc00636 r1
+        // 1:34, 48a28de0 r1)
         const wardGroups = groups.filter(
-          (g) => g.g && g.first.destUnitId === src,
+          (g) =>
+            g.g &&
+            g.first.destUnitId === src &&
+            reflectedSpellDealsDamage(String(g.first.spellId), caster, units),
         );
         const ownRows: number[] = [
           ...landed,
@@ -1270,7 +1348,10 @@ function runRound(ctx: IContext): void {
       return pairs;
     };
     const rowGap = (g: (typeof groups)[number], ownId: string, ts: number) =>
-      reflectOwnIdRowGap(ownId, ts, g.rows, wardPairsOf(g.first.destUnitId));
+      reflectOwnIdRowGap(ownId, ts, g.rows, wardPairsOf(g.first.destUnitId), {
+        spells: spellReflectionNamedSpells(caster, g.first.destUnitId, ts),
+        chainIds: [String(g.first.spellId)],
+      });
     const ownCands = (ownId: string, src: string, ts: number) =>
       groups
         .filter(
@@ -1470,9 +1551,27 @@ function report(): void {
     const g = r.groups.find(isDamaging);
     if (g) g.own += r.amt;
   }
+  // one press's groups (T406) are read together, once: their summed
+  // return against the floor and against their one line
+  const pressTotal = new Map<object, number>();
+  const pressDone = new Set<object>();
+  for (const g of reflectGroups)
+    if (g.press && isDamaging(g))
+      pressTotal.set(
+        g.press,
+        (pressTotal.get(g.press) ?? 0) + g.direct + g.own,
+      );
   for (const g of reflectGroups) {
-    const damaging = isDamaging(g);
-    const total = damaging ? g.direct + g.own : 0;
+    if (g.press) {
+      if (pressDone.has(g.press)) continue;
+      pressDone.add(g.press);
+    }
+    const damaging = g.press ? pressTotal.has(g.press) : isDamaging(g);
+    const total = damaging
+      ? g.press
+        ? (pressTotal.get(g.press) ?? 0)
+        : g.direct + g.own
+      : 0;
     const base = {
       where: g.where,
       archive: g.archive,
@@ -1594,21 +1693,14 @@ function report(): void {
     );
 
   if (JSON_OUT) {
-    writeFileSync(
-      JSON_OUT,
-      JSON.stringify(
-        {
-          capture: resolve(dir),
-          contexts,
-          checked: Object.fromEntries(checked),
-          vList,
-          gapBySpell: spellRows,
-          violations,
-        },
-        null,
-        1,
-      ),
-    );
+    writeJsonIndent1(JSON_OUT, {
+      capture: resolve(dir),
+      contexts,
+      checked: Object.fromEntries(checked),
+      vList,
+      gapBySpell: spellRows,
+      violations,
+    });
     say(`wrote ${JSON_OUT}`);
   }
 }

@@ -299,9 +299,20 @@ describe("[ENEMY DEF] names an effect save by its effect (FT-T07, ruling D8)", (
         // Shield of Vengeance, the rider absorb (user ruling 2026-10-20)
         applied("184662", 100, 1000),
         removed("184662", 104, 1000),
+        // Matted Fur, the rider absorb under Barkskin (ruling 2026-11-29)
+        applied("385787", 105, 1000),
+        removed("385787", 107, 1000),
         // Angelic Bulwark, the passive absorb (fact10 D25)
         applied("114214", 110, 1000),
         removed("114214", 112, 1000),
+        // Defy Fate (T190)
+        applied("404381", 120),
+        removed("404381", 128),
+        // Purgatory, Kill or Be Killed (T320)
+        applied("116888", 130),
+        removed("116888", 133),
+        applied("1265600", 140),
+        removed("1265600", 148),
       ],
       healIn: [selfHeal("31616", 77)],
     });

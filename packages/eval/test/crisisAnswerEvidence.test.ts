@@ -249,6 +249,32 @@ describe("crisisAnswerEvidence: counterexample fixtures", () => {
     expect(Object.keys(e)).not.toContain("verdict");
   });
 
+  it("Survival Instincts is priced for its caster and date (T296 review #1: a context-free lookup read 40 % for an August Oakskin holder)", () => {
+    const r = baseRound();
+    // the fixture clock is 1970: before the 2026-09-01 Feral hotfix
+    Object.assign(r.units[OWNER], {
+      spec: "103",
+      logClockOffsetMs: 0,
+      info: {
+        talents: [{ id1: 100176, id2: 123795, count: 1 }],
+        pvpTalents: [],
+      },
+    });
+    r.units[OWNER].auraEvents.push(
+      ev("SPELL_AURA_APPLIED", T - 2000, {
+        src: OWNER,
+        dest: OWNER,
+        spellId: "61336",
+        spellName: "Survival Instincts",
+        auraType: "BUFF",
+      }),
+    );
+    const mit = evidence(r).items.find(
+      (i) => i.kind === "mitigation" && i.spellId === "61336",
+    );
+    expect(mit?.amount).toBe(60);
+  });
+
   it("an Aura Mastery pressed under Concentration Aura prices nothing (ruling R53; codex 85-tk-WIN-T213-3 #4) — under Devotion it is the wall", () => {
     const press = (immunity: boolean) => {
       const r = baseRound();
@@ -353,6 +379,61 @@ describe("crisisAnswerEvidence: counterexample fixtures", () => {
     const hot = e.items.find((i) => i.kind === "hot")!;
     expect(hot.spellId).toBe("774");
     expect(hot.atMs.every((ms) => ms <= T)).toBe(true);
+  });
+
+  it("T303: a deferral shield's rows are damage held back, not absorbed (Fortifying Brew on a Mistweaver)", () => {
+    const r = baseRound();
+    const o = r.units[OWNER];
+    const row = (spellId: string, spellName: string, amount: number) => ({
+      ...ev("SPELL_ABSORBED", T + 1000, { src: OWNER, dest: OWNER }),
+      spellId,
+      spellName,
+      absorbedAmount: amount,
+    });
+    o.absorbsIn.push(
+      row("120954", "Fortifying Brew", 14_000),
+      row("17", "Power Word: Shield", 9_000),
+    );
+    const e = evidence(r);
+    const brew = e.items.find((i) => i.spellId === "120954")!;
+    expect(brew.kind).toBe("deferred-damage");
+    expect(brew.text).toContain("14k damage held back by Fortifying Brew");
+    const shield = e.items.find((i) => i.spellId === "17")!;
+    expect(shield.kind).toBe("absorbed-damage");
+    expect(shield.text).toContain("damage absorbed by Power Word: Shield");
+  });
+
+  it("T303 (codex 1b #6): a Fel Armor correction row nets against what it held", () => {
+    const r = baseRound();
+    const o = r.units[OWNER];
+    const row = (amount: number) => ({
+      ...ev("SPELL_ABSORBED", T + 1000, { src: OWNER, dest: OWNER }),
+      spellId: "386124",
+      spellName: "Fel Armor",
+      absorbedAmount: amount,
+    });
+    o.absorbsIn.push(row(20_000), row(-18_090));
+    const fel = evidence(r).items.find((i) => i.spellId === "386124")!;
+    expect(fel.kind).toBe("deferred-damage");
+    expect(fel.amount).toBe(1910);
+  });
+
+  it("T303 (codex 1b #3, 1c #4): the brew's aura reads as its 20 % wall, not as an absorb", () => {
+    const r = baseRound();
+    r.units[OWNER].auraEvents.push(
+      ev("SPELL_AURA_APPLIED", T + 300, {
+        src: OWNER,
+        dest: OWNER,
+        spellId: "120954",
+        spellName: "Fortifying Brew",
+        auraType: "BUFF",
+      }),
+    );
+    const item = evidence(r).items.find(
+      (i) => i.kind === "aura-applied" && i.spellId === "120954",
+    );
+    expect(item?.text).toContain("20% mitigation");
+    expect(item?.text).not.toMatch(/\babsorb\b/);
   });
 
   it("an aura whose first tick comes after t is NOT classified as a HoT at t", () => {

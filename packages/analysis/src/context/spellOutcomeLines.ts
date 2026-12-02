@@ -16,14 +16,21 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { getSortedAdvancedActions } from "../utils/advancedActions";
 import { dropAuraRebroadcasts } from "../utils/auraIntervals";
 import { binarySearchClosest } from "../utils/binarySearch";
+import { BREAKING_HIT_LOOKBACK_MS } from "../utils/brokenRowBreaker";
 import { CAST_INTERRUPTED_REASONS } from "../utils/castCancels";
-import { isControlSpell, isCountedReflectRow } from "../utils/castMissRows";
+import {
+  CONTROL_EFFECT_MIN_HIT_SHARE,
+  isControlSpell,
+  isCountedReflectRow,
+} from "../utils/castMissRows";
 import { ccLandingStateAt, ccRemainingSeconds } from "../utils/ccBreakAnalysis";
 import { ccLengthIsDrEvidence } from "../utils/ccTrinketAnalysis";
+import { PRESS_EFFECT_LEAD_MS } from "../utils/cooldowns";
 import { ccRecastSplitsResend } from "../utils/drAnalysis";
 import { groundingRedirects } from "../utils/groundingRedirects";
 import { isDeferralAbsorb } from "../utils/incomingPressure";
 import { commandReflectRows, REFLECT_CAST_LEAD_MS } from "../utils/petCommands";
+import { isNoPlayerPressRow } from "../utils/pressRow";
 import type { CastFailedEvent } from "../utils/rawStreams";
 import { isPastRoundEnd } from "../utils/roundEnd";
 import { sanctuaryRemovalPairs } from "../utils/sanctuaryRemovals";
@@ -124,6 +131,13 @@ export interface IReflected {
   /** each of those rows' own caster (`srcUnitId`: an owner's command row
    * moved to its pet keeps its owner) — `reflectLineRowKeys` */
   rowSrcIds: string[];
+  /** each of those rows' own spell (English name), beside `rowsMs` — a
+   * line of one press names its companion's rows too (T406) */
+  rowSpellNames: string[];
+  /** the press the reflected spell belongs to (`reflectPressKeys`): a press's
+   * own chain and its companions' chains share it (T406, user ruling B1
+   * 2026-11-30) */
+  pressKey: string;
 }
 
 /** How long after its cast a row is still that cast's: Touch of Karma's
@@ -368,16 +382,98 @@ export function netherWardPressedSpells(
 }
 
 /**
+ * The spells a Spell Reflection own-id row's own millisecond names (T285):
+ * `netherWardNamedSpells`' reading (the return's absorbed part kept under
+ * the reflected spell's id, the reflector's aura of it going up on the
+ * caster) and the spell a `SPELL_AURA_BROKEN_SPELL` row on the caster in
+ * that millisecond says broke the aura — the return under 23920 breaks a
+ * root and the row names the reflected spell (41243fd2 r5 3:18.338: Fireball
+ * and Pyroblast reflected 119 ms apart, the first 178k return broke
+ * Earthgrab "by Fireball"; the nearest REFLECT row, Pyroblast's, took both
+ * returns: 357k on the Pyroblast line, no Fireball line). A breaker some
+ * other hit explains names nothing here — a row sourced to a third party,
+ * or a hit of that spell on the caster within `BREAKING_HIT_LOOKBACK_MS`
+ * (another mage's Frostbolt in that millisecond): the return logs under
+ * 23920, never under the spell (codex 85-tk-L6-T285-1 #1, -2). Shared by `reflectedSpells` and corpusFactScan `reflectReturn`.
+ */
+export function spellReflectionNamedSpells(
+  caster: Pick<ICombatUnit, "id" | "absorbsIn" | "auraEvents" | "damageIn"> &
+    Partial<Pick<ICombatUnit, "missesIn">>,
+  reflectorId: string | undefined,
+  ts: number,
+): Set<string> {
+  const out = netherWardNamedSpells(caster, reflectorId, ts);
+  for (const e of caster.auraEvents ?? [])
+    if (
+      e.logLine.timestamp === ts &&
+      e.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL
+    ) {
+      const breaker = String(e.logLine.parameters?.[11] ?? "");
+      if (!breaker) continue;
+      // the row's source is the caster (as in the ticket's row), the
+      // reflector or none — a third party is that party's break (codex -2)
+      const src = e.srcUnitId;
+      if (src && !/^0+$/.test(src) && src !== caster.id && src !== reflectorId)
+        continue;
+      // and no hit of that spell on the caster in reach of the row, in
+      // whatever log order (an unindexed parse cannot order them)
+      const near = (rowMs: number) =>
+        rowMs >= ts - BREAKING_HIT_LOOKBACK_MS && rowMs <= ts;
+      if (
+        (caster.damageIn ?? []).some(
+          (d) => d.spellId === breaker && near(d.logLine.timestamp),
+        ) ||
+        (caster.missesIn ?? []).some(
+          (m) =>
+            m.missType === "ABSORB" &&
+            m.spellId === breaker &&
+            near(m.logLine.timestamp),
+        )
+      )
+        continue;
+      out.add(breaker);
+    }
+  return out;
+}
+
+/** Is one of `chainIds` (a reflect chain's spell ids) among `spells`, by id
+ * or English name (a cast id and its damage id: Frostbolt 116 / 228597)? */
+export function reflectChainNamed(
+  chainIds: Iterable<string>,
+  spells: ReadonlySet<string>,
+): boolean {
+  const names = new Set(
+    [...spells].map((s) => getEnglishSpellName(s, "")).filter((n) => n !== ""),
+  );
+  for (const id of chainIds) {
+    if (spells.has(id)) return true;
+    const n = getEnglishSpellName(id, "");
+    if (n !== "" && names.has(n)) return true;
+  }
+  return false;
+}
+
+/**
  * The gap that decides which reflect a row under the reflector's own id came
  * back from, by the chain's REFLECT rows: the nearest one (Spell Reflection's
  * rows lead theirs), or for Nether Ward the chain holding the row it paired
- * with (`pairNetherWardReturns`).
+ * with (`pairNetherWardReturns`). A Spell Reflection row whose millisecond
+ * names a spell (`spellReflectionNamedSpells`) goes to a chain of that spell
+ * — the nearest of them — before any other, if that chain is still one the
+ * row can come back from directly (its last REFLECT row at most
+ * `REFLECT_DIRECT_RETURN_MS` before it: the gate's candidate window, so the
+ * name never picks a chain the gate cannot see; codex 85-tk-L6-T285-1 #2)
+ * (T285; 605 | 1215, own-id rows
+ * with two or more reflected spells in reach and one of them named: the
+ * nearest row was the named one 25 of 26 | 23 of 36 times, one row per
+ * REFLECT row in order 12 | 13, the latest free row behind it 24 | 17).
  */
 export function reflectOwnIdRowGap(
   ownId: string | null | undefined,
   ts: number,
   rows: readonly number[],
   netherWardPairs?: ReadonlyMap<number, number>,
+  named?: { spells: ReadonlySet<string>; chainIds: Iterable<string> },
 ): number {
   const gap = Math.min(
     ...rows
@@ -386,7 +482,19 @@ export function reflectOwnIdRowGap(
   );
   const paired =
     ownId === NETHER_WARD_ID ? netherWardPairs?.get(ts) : undefined;
-  if (paired === undefined) return gap;
+  if (paired === undefined) {
+    if (
+      ownId !== NETHER_WARD_ID &&
+      named &&
+      named.spells.size > 0 &&
+      !(
+        reflectChainNamed(named.chainIds, named.spells) &&
+        ts <= Math.max(...rows) + REFLECT_DIRECT_RETURN_MS
+      )
+    )
+      return REFLECT_DAMAGE_WINDOW_S * 1000 + gap;
+    return gap;
+  }
   return rows.includes(paired) ? 0 : REFLECT_DAMAGE_WINDOW_S * 1000 + gap;
 }
 /** How long after its REFLECT row a reflected hit can land: the projectile's
@@ -503,22 +611,115 @@ export function unrowedSpellReflections(
   return out.sort((x, y) => x.logLine.timestamp - y.logLine.timestamp);
 }
 
+/** Whether the reflected copy of `spellId` that `srcId` put on `caster` — a
+ *  run of its aura the reflect started (an APPLIED / REFRESH / dose from
+ *  `REFLECT_OWN_ID_LEAD_MS` before the chain's first REFLECT row to
+ *  `REFLECT_DIRECT_RETURN_MS` after its last) — is up at `ts`. Read by
+ *  `reflectedSpells` (the run's edge cases are noted above its call there)
+ *  and by scan5 `burstRatioOwnSideDamage` (pipeline T330). */
+export function reflectedCopyUp(
+  caster: Pick<ICombatUnit, "id" | "auraEvents">,
+  spellId: string,
+  srcId: string,
+  ts: number,
+  firstMs: number,
+  lastMs: number,
+): boolean {
+  let since: number | undefined;
+  /** the run's APPLIED, REFRESH and dose rows */
+  let touches: number[] = [];
+  let cut: { at: number; since: number; touches: number[] } | undefined;
+  let reappliedAt: number | undefined;
+  for (const a of caster.auraEvents ?? []) {
+    if (a.logLine.timestamp > ts) break;
+    if (a.spellId !== spellId || a.srcUnitId !== srcId) continue;
+    const at = a.logLine.timestamp;
+    const ev = a.logLine.event;
+    if (ev === LogEvent.SPELL_AURA_REMOVED) {
+      // …in either order: an APPLIED logged first in that ms
+      if (reappliedAt === at) continue;
+      // the run's last tick can share its removal ms (c5ae2200 1:06.732:
+      // a 2,429 Flame Shock tick, then the REMOVED) — it is the run's
+      if (at === ts) continue;
+      cut = since === undefined ? undefined : { at, since, touches };
+      since = undefined;
+      touches = [];
+      continue;
+    }
+    if (since === undefined && cut?.at === at) {
+      since = cut.since;
+      touches = cut.touches;
+    } else if (since === undefined) {
+      since = at;
+      touches = [at];
+      continue;
+    } else if (ev === LogEvent.SPELL_AURA_APPLIED) reappliedAt = at;
+    // only the caster's own copy: no one but a reflect puts the
+    // caster's spell on the caster, while the reflector's own copy
+    // stacks and refreshes by itself (cb7fe23f r1 0:20: Ilovearýanne's
+    // Wither doses on Cybermooke 2.4 s after a reflect claimed her whole
+    // run, 167k printed for 5.8k)
+    if (
+      srcId === caster.id &&
+      (ev === LogEvent.SPELL_AURA_APPLIED ||
+        ev === LogEvent.SPELL_AURA_REFRESH ||
+        ev === LogEvent.SPELL_AURA_APPLIED_DOSE)
+    )
+      touches.push(at);
+  }
+  return (
+    since !== undefined &&
+    touches.some(
+      (t) =>
+        t >= firstMs - REFLECT_OWN_ID_LEAD_MS &&
+        t <= lastMs + REFLECT_DIRECT_RETURN_MS,
+    )
+  );
+}
+
+/** Each caster's counted REFLECT rows, in time order, as `reflectedSpells`
+ *  reads them: its own rows less those a pet command moved away, the rows
+ *  moved to it (`commandReflectRows`), and the Spell Reflection returns the
+ *  log wrote no REFLECT row for (`unrowedSpellReflections`, fact11 D9). Read
+ *  by `reflectedSpells` and by scan5 `burstRatioOwnSideDamage` (pipeline
+ *  T330, M5 assembly review 80-PIPE-261). */
+export function reflectRowsByCaster(
+  units: readonly ICombatUnit[],
+): Map<string, Array<NonNullable<ICombatUnit["missesOut"]>[number]>> {
+  const { commandReflects, reflectsMovedTo } = commandReflectRows(units);
+  const out = new Map<
+    string,
+    Array<NonNullable<ICombatUnit["missesOut"]>[number]>
+  >();
+  for (const caster of units)
+    out.set(
+      caster.id,
+      [
+        ...(caster.missesOut ?? []).filter((m) => !commandReflects.has(m)),
+        ...(reflectsMovedTo.get(caster.id) ?? []),
+        // fact11 D9: a Spell Reflection return with no REFLECT row
+        ...unrowedSpellReflections(caster, units),
+      ]
+        .filter(isCountedReflectRow)
+        .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp),
+    );
+  return out;
+}
+
 export function reflectedSpells(
   units: readonly ICombatUnit[],
   matchStartMs: number,
+  /** the damage floor a non-control chain must reach (% of its caster's
+   * max HP); the product always reads the default — a scan passes 0 to see
+   * the chains the floor drops (T406: a reflect window whose spells pass it
+   * only summed) */
+  minDamagePct: number = REFLECT_MIN_DAMAGE_PCT,
 ): IReflected[] {
   const byId = new Map(units.map((u) => [u.id, u]));
   const out: IReflected[] = [];
-  const { commandReflects, reflectsMovedTo } = commandReflectRows(units);
+  const reflectRows = reflectRowsByCaster(units);
   for (const caster of units) {
-    const reflects = [
-      ...(caster.missesOut ?? []).filter((m) => !commandReflects.has(m)),
-      ...(reflectsMovedTo.get(caster.id) ?? []),
-      // fact11 D9: a Spell Reflection return with no REFLECT row
-      ...unrowedSpellReflections(caster, units),
-    ]
-      .filter(isCountedReflectRow)
-      .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+    const reflects = reflectRows.get(caster.id) ?? [];
     // chains: same spell, same reflector, ≤ REFLECT_CHAIN_GAP_MS apart (this
     // also folds one reflect logged once per effect at the same ms)
     const chains: Array<{
@@ -621,64 +822,13 @@ export function reflectedSpells(
     // at 2:17 into the same copy; the 2:17 line kept only its first 20 s and
     // the copy's last 6 s went back to the 2:07 line). `owning` gives a tick
     // to the latest chain standing behind it.
-    const reflectedCopyUp = (
+    const copyUp = (
       spellId: string,
       srcId: string,
       ts: number,
       firstMs: number,
       lastMs: number,
-    ): boolean => {
-      let since: number | undefined;
-      /** the run's APPLIED, REFRESH and dose rows */
-      let touches: number[] = [];
-      let cut: { at: number; since: number; touches: number[] } | undefined;
-      let reappliedAt: number | undefined;
-      for (const a of caster.auraEvents ?? []) {
-        if (a.logLine.timestamp > ts) break;
-        if (a.spellId !== spellId || a.srcUnitId !== srcId) continue;
-        const at = a.logLine.timestamp;
-        const ev = a.logLine.event;
-        if (ev === LogEvent.SPELL_AURA_REMOVED) {
-          // …in either order: an APPLIED logged first in that ms
-          if (reappliedAt === at) continue;
-          // the run's last tick can share its removal ms (c5ae2200 1:06.732:
-          // a 2,429 Flame Shock tick, then the REMOVED) — it is the run's
-          if (at === ts) continue;
-          cut = since === undefined ? undefined : { at, since, touches };
-          since = undefined;
-          touches = [];
-          continue;
-        }
-        if (since === undefined && cut?.at === at) {
-          since = cut.since;
-          touches = cut.touches;
-        } else if (since === undefined) {
-          since = at;
-          touches = [at];
-          continue;
-        } else if (ev === LogEvent.SPELL_AURA_APPLIED) reappliedAt = at;
-        // only the caster's own copy: no one but a reflect puts the
-        // caster's spell on the caster, while the reflector's own copy
-        // stacks and refreshes by itself (cb7fe23f r1 0:20: Ilovearýanne's
-        // Wither doses on Cybermooke 2.4 s after a reflect claimed her whole
-        // run, 167k printed for 5.8k)
-        if (
-          srcId === caster.id &&
-          (ev === LogEvent.SPELL_AURA_APPLIED ||
-            ev === LogEvent.SPELL_AURA_REFRESH ||
-            ev === LogEvent.SPELL_AURA_APPLIED_DOSE)
-        )
-          touches.push(at);
-      }
-      return (
-        since !== undefined &&
-        touches.some(
-          (t) =>
-            t >= firstMs - REFLECT_OWN_ID_LEAD_MS &&
-            t <= lastMs + REFLECT_DIRECT_RETURN_MS,
-        )
-      );
-    };
+    ): boolean => reflectedCopyUp(caster, spellId, srcId, ts, firstMs, lastMs);
     const sameSpell = (reflected: string, hit: string) =>
       reflected === hit ||
       (!BACKLASH_AURA_CC_TYPE.has(hit) &&
@@ -699,7 +849,7 @@ export function reflectedSpells(
         // fixed window only for a return no copy stands behind (F20 D6)
         if (
           ts - t0 > REFLECT_DAMAGE_WINDOW_S * 1000 &&
-          !(src !== undefined && reflectedCopyUp(spellId, src, ts, t0, c.last))
+          !(src !== undefined && copyUp(spellId, src, ts, t0, c.last))
         )
           continue;
         if (
@@ -707,7 +857,7 @@ export function reflectedSpells(
           src !== caster.id &&
           (reflectorsOwnAuraUp(spellId, src, ts, t0) ||
             (ts > c.last + REFLECT_DIRECT_RETURN_MS &&
-              !reflectedCopyUp(spellId, src, ts, t0, c.last)))
+              !copyUp(spellId, src, ts, t0, c.last)))
         )
           continue;
         if (!best || t0 > best.first.logLine.timestamp) best = c;
@@ -780,6 +930,7 @@ export function reflectedSpells(
     ) => {
       let best: (typeof chains)[number] | undefined;
       let bestGap = Infinity;
+      let namedAt: Set<string> | undefined;
       for (const c of chains) {
         if (c.first.destUnitId !== src) continue;
         const t0 = c.first.logLine.timestamp;
@@ -789,7 +940,10 @@ export function reflectedSpells(
         // Wicked Reapings reflected 1.1 s apart are one chain, and the
         // second's 59.5k under Nether Ward in its own row's ms went to a
         // Demonbolt reflected 335 ms before it (50-1 2:17)
-        const rowGap = reflectOwnIdRowGap(ownId, ts, c.rows, wardPairsOf(src));
+        const rowGap = reflectOwnIdRowGap(ownId, ts, c.rows, wardPairsOf(src), {
+          spells: (namedAt ??= spellReflectionNamedSpells(caster, src, ts)),
+          chainIds: c.ids,
+        });
         // a reflected spell that deals no damage owns no damage return —
         // a control (codex 20-F16-03 #3) or anything else (fact3 D6 / D25:
         // a Spellsteal reflected 0.6 s after a Pyroblast took its 145k)
@@ -848,38 +1002,295 @@ export function reflectedSpells(
           a.timestamp,
           Math.abs(a.absorbedAmount),
         );
-    for (const chain of chains) {
+    const pressKeys = reflectPressKeys(
+      caster,
+      chains.map((c) => ({
+        first: c.first,
+        ids: c.ids,
+        rows: c.rows,
+        isControl: isControlSpell(c.first.spellId!),
+      })),
+    );
+    const entries: IReflected[] = [];
+    chains.forEach((chain, ci) => {
       const m = chain.first;
       const reflector = byId.get(m.destUnitId ?? "");
-      if (!reflector) continue;
+      if (!reflector) return;
       const t0 = m.logLine.timestamp;
-      const damageBack = back.get(chain) ?? 0;
-      const isControl = isControlSpell(m.spellId!);
-      if (!isControl) {
-        const maxHp = maxHpNear(caster, t0);
-        if (
-          maxHp === null ||
-          (damageBack / maxHp) * 100 < REFLECT_MIN_DAMAGE_PCT
-        )
-          continue;
-      }
-      out.push({
+      const spellName = getEnglishSpellName(m.spellId!, m.spellName);
+      entries.push({
         atSeconds: (t0 - matchStartMs) / 1000,
         casterId: caster.id,
         casterName: caster.name,
         reflectorId: reflector.id,
         reflectorName: reflector.name,
         spellId: m.spellId!,
-        spellName: getEnglishSpellName(m.spellId!, m.spellName),
-        isControl,
-        damageBack,
+        spellName,
+        isControl: isControlSpell(m.spellId!),
+        damageBack: back.get(chain) ?? 0,
         reflectCount: reflectCount(caster, m.spellId!, chain.rows),
         rowsMs: [...chain.rows],
         rowSrcIds: [...chain.srcs],
+        rowSpellNames: chain.rows.map(() => spellName),
+        pressKey: pressKeys[ci]!,
+      });
+    });
+    const pctOf = (r: IReflected): number | null => {
+      const maxHp = maxHpNear(caster, r.rowsMs[0]!);
+      return maxHp === null ? null : (r.damageBack / maxHp) * 100;
+    };
+    const done = new Set<IReflected>();
+    for (const r of entries) {
+      if (done.has(r)) continue;
+      done.add(r);
+      if (r.isControl) {
+        out.push(r);
+        continue;
+      }
+      // T406 (user ruling B1, 2026-11-30): one press and its own companion
+      // damage — a copy row riding it (Twin Flame beside Living Flame), a
+      // proc with no cast row of its own fired with it (Wicked Reaping with
+      // Demonbolt) — are one reflect. When none of them reaches the floor
+      // alone but together they do, one line names them all with the sum
+      // (2bd0747a r0 2:42: Wicked Reaping 39k + Demonbolt 30k = 5.8 % of
+      // the warlock's max HP, no line before). Separate presses are never
+      // summed, and a spell that reaches the floor alone keeps its own line.
+      const group = entries.filter(
+        (x) =>
+          !x.isControl &&
+          x.reflectorId === r.reflectorId &&
+          x.pressKey === r.pressKey,
+      );
+      group.forEach((x) => done.add(x));
+      const alone = group.filter((x) => (pctOf(x) ?? -1) >= minDamagePct);
+      if (alone.length > 0 || group.length < 2) {
+        out.push(...alone);
+        continue;
+      }
+      const sum = group.reduce((a, x) => a + x.damageBack, 0);
+      const maxHp = maxHpNear(caster, group[0]!.rowsMs[0]!);
+      if (maxHp === null || (sum / maxHp) * 100 < minDamagePct) continue;
+      const rows = group
+        .flatMap((x) =>
+          x.rowsMs.map((ms, i) => ({
+            ms,
+            src: x.rowSrcIds[i] ?? x.casterId,
+            name: x.spellName,
+          })),
+        )
+        .sort((a, b) => a.ms - b.ms);
+      const names = [...new Set(rows.map((x) => x.name))];
+      const lead = group.reduce((a, x) =>
+        x.rowsMs[0]! < a.rowsMs[0]! ? x : a,
+      );
+      out.push({
+        ...lead,
+        spellName:
+          names.length <= 2
+            ? names.join(" and ")
+            : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`,
+        damageBack: sum,
+        rowsMs: rows.map((x) => x.ms),
+        rowSrcIds: rows.map((x) => x.src),
+        rowSpellNames: rows.map((x) => x.name),
       });
     }
   }
   return out.sort((a, b) => a.atSeconds - b.atSeconds);
+}
+
+/**
+ * The press each reflected spell of one caster belongs to (T406, user
+ * ruling B1 2026-11-30), as a key per chain — one press and its own
+ * companion damage share one:
+ *  - a chain whose spell has its own cast row (the caster's latest of that
+ *    spell, id or English name, from `REFLECT_CHAIN_GAP_MS` before its first
+ *    REFLECT row to `PRESS_EFFECT_LEAD_MS` after it) that is a press
+ *    (`isNoPlayerPressRow` false) is that press;
+ *    Its target is not read: a Living Flame cast at one enemy had its
+ *    361500 bolt reflected by another (bdd3f01c r3 1:05);
+ *  - a chain whose cast row is no press of its own (a copy, a companion, an
+ *    impact row: Twin Flame 1265980 beside Living Flame) rides the press
+ *    `PRESS_EFFECT_LEAD_MS` from that row;
+ *  - a chain whose spell the caster never logs a cast row of in the round
+ *    (a proc: Wicked Reaping 449826) rides the press `PRESS_EFFECT_LEAD_MS`
+ *    from its first REFLECT row only when the round shows the proc fires
+ *    with that press's spell: at least `PROC_HOST_MIN_ROWS` of the caster's
+ *    own rows of the proc (damage or miss, one per ms), and at least
+ *    `CONTROL_EFFECT_MIN_HIT_SHARE` of them inside `PRESS_EFFECT_LEAD_MS` of
+ *    a cast row of that spell (2bd0747a: Wicked Reaping 39 of 40 rows beside
+ *    a Demonbolt; codex 85-tk-L4-T406-1 #2: a Blackened Soul from an older
+ *    Wither reflected beside a Conflagrate is no companion of it);
+ *  - of the presses there, the nearest whose own spell a chain of this
+ *    caster sent into the same reflector (a Summon Demonic Tyrant finishing
+ *    in Wicked Reaping's own millisecond is no reflect of it);
+ *  - any other chain is a press of its own.
+ * A control chain is never grouped.
+ */
+/** How many rows of a cast-row-less proc a round must hold before its
+ * timing beside a press's spell says which press fires it (editorial: one
+ * or two rows beside a press are a coincidence as often as a link). */
+export const PROC_HOST_MIN_ROWS = 3;
+export function reflectPressKeys(
+  caster: Pick<
+    ICombatUnit,
+    "id" | "spellCastEvents" | "damageOut" | "missesOut"
+  >,
+  chains: ReadonlyArray<{
+    first: {
+      spellId?: string;
+      spellName?: string;
+      destUnitId?: string;
+      logLine: { timestamp: number };
+    };
+    ids: ReadonlySet<string>;
+    /** every REFLECT row's ms in the chain */
+    rows: readonly number[];
+    isControl: boolean;
+  }>,
+): string[] {
+  const casts = (caster.spellCastEvents ?? [])
+    .filter((c) => c.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+  const nameOf = (id: string | undefined): string =>
+    id ? getEnglishSpellName(id, "") : "";
+  const ofChain = (
+    c: { spellId?: string },
+    chain: (typeof chains)[number],
+  ): boolean => {
+    if (!c.spellId) return false;
+    if (chain.ids.has(c.spellId)) return true;
+    const n = nameOf(c.spellId);
+    return n !== "" && [...chain.ids].some((id) => nameOf(id) === n);
+  };
+  const keyOf = (c: (typeof casts)[number]) =>
+    `${caster.id}@${c.logLine.timestamp}#${c.spellId}`;
+  const ownRow = (chain: (typeof chains)[number]) => {
+    const t = chain.first.logLine.timestamp;
+    let row: (typeof casts)[number] | undefined;
+    for (const c of casts) {
+      if (c.logLine.timestamp > t + PRESS_EFFECT_LEAD_MS) break;
+      if (c.logLine.timestamp >= t - REFLECT_CHAIN_GAP_MS && ofChain(c, chain))
+        row = c;
+    }
+    // the latest, whatever its target: a cast's bolt can come back from
+    // another unit than the one it was cast at (bdd3f01c r3 1:05). Its
+    // target never picks between two casts (codex 85-tk-L4-T406-1c #2: an
+    // earlier cast at the reflector took a cross-target press's place);
+    // two casts in reach make the chain `pressesTwice`, read alone
+    return row;
+  };
+  /** does the round show this cast-row-less proc firing with `hostSpell`? */
+  const procFiresWith = (
+    chain: (typeof chains)[number],
+    host: (typeof casts)[number],
+  ): boolean => {
+    const ms = new Set<number>();
+    for (const d of [...(caster.damageOut ?? []), ...(caster.missesOut ?? [])])
+      if (d.srcUnitId === caster.id && ofChain(d, chain))
+        ms.add(d.logLine.timestamp);
+    if (ms.size < PROC_HOST_MIN_ROWS) return false;
+    const hostName = nameOf(host.spellId);
+    const hostMs = casts
+      .filter(
+        (c) =>
+          c.spellId === host.spellId ||
+          (hostName !== "" && nameOf(c.spellId) === hostName),
+      )
+      .map((c) => c.logLine.timestamp);
+    const beside = [...ms].filter((t) =>
+      hostMs.some((h) => Math.abs(h - t) <= PRESS_EFFECT_LEAD_MS),
+    ).length;
+    return beside / ms.size >= CONTROL_EFFECT_MIN_HIT_SHARE;
+  };
+  const own = chains.map(ownRow);
+  const isPress = own.map((r) => !!r && !isNoPlayerPressRow(r, casts));
+  /** a chain with a second cast row of its spell after its own press, up
+   * to its last REFLECT row, may hold two presses: it is no one press's
+   * (codex 85-tk-L4-T406-1 #1: two Demonbolts 1.1 s apart). Any target: a
+   * cast's bolt can be reflected by another unit than the one it was cast
+   * at (bdd3f01c r3 1:05: Living Flame cast at one enemy, its 361500 bolt
+   * reflected by another). Nor is a chain with a REFLECT row logged
+   * before its own press's cast row while an earlier cast of the spell is
+   * in reach: that row is the earlier cast's (codex 85-tk-L4-T406-1d: a
+   * reflect at 5.96 s from a 5.0 s cast, the 6.0 s cast within
+   * `PRESS_EFFECT_LEAD_MS` read as the chain's press) */
+  const pressesTwice = (i: number): boolean => {
+    const r = own[i]!;
+    const chain = chains[i]!;
+    const at = r.logLine.timestamp;
+    const first = Math.min(...chain.rows);
+    const last = Math.max(...chain.rows);
+    return casts.some(
+      (c) =>
+        c !== r &&
+        ofChain(c, chain) &&
+        (c.logLine.timestamp > at
+          ? c.logLine.timestamp <= last + PRESS_EFFECT_LEAD_MS
+          : first < at && c.logLine.timestamp >= first - REFLECT_CHAIN_GAP_MS),
+    );
+  };
+  /** a cast-row-less proc's rows that reach past the host's next cast of
+   * its spell span two presses (codex 85-tk-L4-T406-1b: Wicked Reaping
+   * reflected with each of two Demonbolts 1.1 s apart, one chain) */
+  const spansNextPress = (
+    chain: (typeof chains)[number],
+    host: (typeof casts)[number],
+  ): boolean => {
+    const hostName = nameOf(host.spellId);
+    const next = casts.find(
+      (c) =>
+        c.logLine.timestamp > host.logLine.timestamp + PRESS_EFFECT_LEAD_MS &&
+        (c.spellId === host.spellId ||
+          (hostName !== "" && nameOf(c.spellId) === hostName)),
+    );
+    return (
+      !!next &&
+      chain.rows.some(
+        (ms) => ms >= next.logLine.timestamp - PRESS_EFFECT_LEAD_MS,
+      )
+    );
+  };
+  return chains.map((chain, i) => {
+    const solo = `${caster.id}@reflect:${chain.first.logLine.timestamp}#${chain.first.spellId}`;
+    if (chain.isControl) return solo;
+    const r = own[i];
+    if (r && isPress[i]) return pressesTwice(i) ? solo : keyOf(r);
+    // a spell with a cast row that is a press elsewhere in the round, only
+    // not here, is no proc: it stays alone
+    if (!r && casts.some((c) => ofChain(c, chain))) return solo;
+    const anchor = r ? r.logLine.timestamp : chain.first.logLine.timestamp;
+    // the nearest press is the host; one that cannot take a companion
+    // (two presses in its chain, or a proc spanning its next cast) leaves
+    // the chain alone -- the search never falls through to a farther
+    // press (codex 85-tk-L4-T406-1e: Twin Flame, its Living Flame chain
+    // holding two presses, joined an Azure Strike 30 ms later)
+    let hostIdx = -1;
+    chains.forEach((o, j) => {
+      const h = own[j];
+      if (
+        j === i ||
+        o.isControl ||
+        !h ||
+        !isPress[j] ||
+        o.first.destUnitId !== chain.first.destUnitId ||
+        ofChain(h, chain) ||
+        Math.abs(h.logLine.timestamp - anchor) > PRESS_EFFECT_LEAD_MS ||
+        (!r && !procFiresWith(chain, h))
+      )
+        return;
+      if (
+        hostIdx < 0 ||
+        Math.abs(h.logLine.timestamp - anchor) <
+          Math.abs(own[hostIdx]!.logLine.timestamp - anchor)
+      )
+        hostIdx = j;
+    });
+    const host = hostIdx >= 0 ? own[hostIdx]! : undefined;
+    if (host && !pressesTwice(hostIdx) && (r || !spansNextPress(chain, host)))
+      return keyOf(host);
+    return r && !host ? keyOf(r) : solo;
+  });
 }
 
 // ── Blessing of Sanctuary ────────────────────────────────────────────────────
@@ -1531,7 +1942,7 @@ export function reflectLineRowKeys(
           r.rowSrcIds[i] ?? r.casterId,
           r.reflectorId,
           ms,
-          r.spellName,
+          r.rowSpellNames[i] ?? r.spellName,
         ),
       ),
     );

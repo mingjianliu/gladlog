@@ -32,6 +32,7 @@
  *     --manifest $GLADLOG_EVAL_HOME/corpus/manifest-archive-<date>.txt [--every 30] [--md <out.md>]
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { DEATH_LOOKAHEAD_MS } from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
 import { analyzePlayerCCAndTrinket } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   killOpportunityAt,
@@ -62,8 +63,6 @@ function parseArgs() {
   }
   return out;
 }
-
-const DEATH_LOOKAHEAD_MS = 10_000;
 
 interface Cell {
   n: number;

@@ -88,7 +88,22 @@ export function advanceFeed(
       out: false,
       evictAt: undefined as number | undefined,
     }));
-  const base = jumped ? [] : state.items;
+  // The one change from the base (T382-2): a resident key-moment or mistake
+  // row finds its moment in the current list by its language-independent id
+  // and takes that moment's text and key, so a language switch while paused
+  // re-words it in place and a replay across it is still suppressed by the
+  // key (codex 85-claude-b-T382-2 #2). Everything else is the base's: rows
+  // are keyed and deduplicated by time + kind + label (two same-label events
+  // at one instant are one row, -10 #1), stay until displaced (-6 #1), and AI
+  // rows — the AI's own text, not the UI language's — are never re-read
+  // (-9 #1, -10).
+  const byId = new Map<string, VideoMoment>();
+  for (const m of moments) if (m.kind !== "ai") byId.set(m.id, m);
+  const base = (jumped ? [] : state.items).map((it) => {
+    if (it.moment.kind === "ai") return it;
+    const m = byId.get(it.moment.id);
+    return m && m !== it.moment ? { ...it, key: keyOf(m), moment: m } : it;
+  });
   const seen = new Set(base.map((it) => it.key));
   const merged = [...base, ...fresh.filter((it) => !seen.has(it.key))];
 
@@ -111,6 +126,28 @@ export function advanceFeed(
   return { lastS: nowS, items };
 }
 
+/**
+ * After a UI-language switch, once the new language's AI result has been read
+ * (VideoTab), the feed keeps only the AI rows that result also holds (T385).
+ * The zh and en analyses are separate results whose chips share no identity,
+ * so an old-language chip left resident would stay beside the new language's
+ * chip once playback crosses it again; a chip both results hold (same time,
+ * same text) stays put (codex 85-claude-b-T385-1 #2). Key-moment and mistake
+ * rows are untouched.
+ */
+export function reconcileAiRows(
+  state: FeedState,
+  moments: VideoMoment[],
+): FeedState {
+  const ai = new Set(
+    moments.filter((m) => m.kind === "ai").map((m) => keyOf(m)),
+  );
+  const items = state.items.filter(
+    (it) => it.moment.kind !== "ai" || ai.has(keyOf(it.moment)),
+  );
+  return items.length === state.items.length ? state : { ...state, items };
+}
+
 const KIND_ICON: Record<string, string> = {
   death: "✕",
   "burst-band": "⚔",
@@ -120,7 +157,6 @@ const KIND_ICON: Record<string, string> = {
   mistake: "⚠",
   ai: "🤖",
 };
-
 
 export function VideoFeed({
   items,

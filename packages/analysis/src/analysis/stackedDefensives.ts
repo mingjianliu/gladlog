@@ -19,8 +19,9 @@
  *    D77, 831c3fd5 0:23: 96k landed + 234k into Matted Fur priced ~6 % on the
  *    96k alone), b = pctMin of B; the same over B's full run;
  *  - deferral shield (`DEFERRAL_SHIELD_DAMAGE_IDS`: Time Dilation, Stretch
- *    Time): what the log records it held back (its own SPELL_ABSORBED rows,
- *    `isDeferralAbsorb`) — the 50 % the mitigation table prices Time
+ *    Time; `isDeferralWall` — not Fortifying Brew, a wall priced by its own
+ *    reduction): what the log records it held back (its own SPELL_ABSORBED
+ *    rows, `isDeferralAbsorb`) — the 50 % the mitigation table prices Time
  *    Dilation at (user rulings 2026-07-30, kept 2026-10-20), measured
  *    instead of back-computed from damage that includes its own delayed
  *    ticks (fact1215 retest idx 10: `~20%` read the 361029 ticks as damage
@@ -32,6 +33,8 @@
  * Only pairs the OWNER took part in (cast A or B, or is the target) are
  * returned — the card is owner-anchored like every other context line.
  */
+import type { IAbsorbEvent } from "@gladlog/parser-compat";
+
 import { isNotMajorDefensive } from "../data/abilityProfile";
 import { castKeyOfAura } from "../data/castEffectAuras";
 import {
@@ -46,7 +49,8 @@ import { buildAuraIntervals, type IAuraInterval } from "../utils/auraIntervals";
 import { withoutImmunityBranchWalls } from "../utils/auraMasteryBranch";
 import { isCasterSideLinkAura } from "../utils/brokenRowBreaker";
 import {
-  isDeferralAbsorb,
+  DEFERRAL_ROW_ONLY_SHIELD_IDS,
+  isDeferralWall,
   sumIncomingPressure,
 } from "../utils/incomingPressure";
 import { buildRosterSides } from "../utils/rosterSide";
@@ -165,6 +169,26 @@ export function majorWallIntervals(
     .sort((x, y) => x.fromS - y.fromS);
 }
 
+/** What a deferral shield whose wall keeps its price (Fortifying Brew,
+ * `DEFERRAL_ROW_ONLY_SHIELD_IDS`) held back on `target` in [fromMs, toMs]:
+ * no damage taken yet, but it came after every reduction, so a percentage
+ * price adds it to its base (T303 review). One reader for the
+ * `[STACKED DEFENSIVES]` card and `saveCdImpactScan`'s wall price (T306). */
+export function rowOnlyHeldBetween(
+  target: { absorbsIn?: readonly IAbsorbEvent[] },
+  fromMs: number,
+  toMs: number,
+): number {
+  return (target.absorbsIn ?? [])
+    .filter(
+      (e) =>
+        e.timestamp >= fromMs &&
+        e.timestamp <= toMs &&
+        DEFERRAL_ROW_ONLY_SHIELD_IDS.has(String(e.spellId)),
+    )
+    .reduce((n, e) => n + (e.absorbedAmount ?? 0), 0);
+}
+
 export function stackedDefensivePairs(
   owner: any,
   combat: any,
@@ -214,6 +238,39 @@ export function stackedDefensivePairs(
     } catch {
       continue;
     }
+    // pipeline T194 (GH #207 item 9): one press that runs as two auras on
+    // the unit — Touch of Karma's 10 s marker 122470 and its absorb 125174,
+    // both the key 122470 — is one defensive of the stack. Left as two
+    // intervals it printed the same `[STACKED DEFENSIVES]` line twice (605
+    // + 12.1.5 captures: 14 line facts, every one a Touch of Karma). Two
+    // overlapping runs of one key from one source are one interval: up no
+    // longer than the aura of it that ended first, and under the KEY's own
+    // id when one of the two carries it — the log's absorb rows name the
+    // cast (122470), and the price of a later Karma is read by that id
+    // (review 85-tk-L5-T194-1 #1: kept under 125174 it read "not priced").
+    const one: IAuraInterval[] = [];
+    for (const iv of ivs) {
+      const key = stackedDefensiveKeyOf(iv.spellId);
+      const at = one.findIndex(
+        (o) =>
+          stackedDefensiveKeyOf(o.spellId) === key &&
+          o.srcUnitName === iv.srcUnitName &&
+          o.fromS < iv.toS &&
+          iv.fromS < o.toS,
+      );
+      if (at < 0) {
+        one.push(iv);
+        continue;
+      }
+      const o = one[at]!;
+      const named = iv.spellId === key && o.spellId !== key ? iv : o;
+      one[at] = {
+        ...named,
+        fromS: Math.min(o.fromS, iv.fromS),
+        toS: Math.min(o.toS, iv.toS),
+      };
+    }
+    ivs = one.sort((a, b) => a.fromS - b.fromS);
     for (let i = 0; i < ivs.length; i++) {
       for (let j = i + 1; j < ivs.length; j++) {
         const first = ivs[i]!;
@@ -242,7 +299,7 @@ export function stackedDefensivePairs(
         const dmgBetween = (a: number, b: number) =>
           sumIncomingPressure(target, a, b, sides);
         const absorbedBetween = (a: number, b: number) =>
-          ((target.absorbsIn ?? []) as any[])
+          ((target.absorbsIn ?? []) as IAbsorbEvent[])
             .filter(
               (e) =>
                 e.timestamp >= a &&
@@ -257,7 +314,7 @@ export function stackedDefensivePairs(
         let unpricedReason: StackedDefensivePair["unpricedReason"] = null;
         let blockedOverlapPct: number | null = null;
         let blockedFullPct: number | null = null;
-        if (isDeferralAbsorb({ spellId: second.spellId })) {
+        if (isDeferralWall(second.spellId)) {
           pricing = "deferred";
           blockedOverlapPct = Math.round((absorbed / maxHp) * 100);
           blockedFullPct = Math.round(
@@ -271,11 +328,20 @@ export function stackedDefensivePairs(
         else if (res && pct && pct.pctMin > 0) {
           const b = pct.pctMin / 100;
           pricing = "pct";
+          // a wall prices the hit as it reached it: a Fortifying Brew's held
+          // part (`DEFERRAL_ROW_ONLY_SHIELD_IDS`) is no damage taken yet but
+          // came after every reduction — the brew's own 20 % and the other
+          // wall's alike — so it is added back to the base, whichever of the
+          // two walls is the brew (T303 review: 64k landed + 16k held priced
+          // the brew 16 %, not 20 %; Pain Suppression after a brew 26 %, not
+          // 32 %)
+          const base = (a: number, z: number) =>
+            dmgBetween(a, z) + rowOnlyHeldBetween(target, a, z);
           blockedOverlapPct = Math.round(
-            ((dmgBetween(fromMs, toMs) * b) / (1 - b) / maxHp) * 100,
+            ((base(fromMs, toMs) * b) / (1 - b) / maxHp) * 100,
           );
           blockedFullPct = Math.round(
-            ((dmgBetween(fromMs, bEndMs) * b) / (1 - b) / maxHp) * 100,
+            ((base(fromMs, bEndMs) * b) / (1 - b) / maxHp) * 100,
           );
         } else if (absorbed > 0) {
           pricing = "absorb";

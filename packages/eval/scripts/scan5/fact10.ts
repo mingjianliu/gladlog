@@ -82,7 +82,12 @@
  *    `Boomstick`: 1261193 off at 2:01.766, the 4th volley 1261215 1 ms
  *    later, printed 0.23M / 0.30M with it). Sums: the owner's damageOut (pets
  *    merged) on the Target from the first own press of the header's opening
- *    second. Counted: every entry with such a trailing tick.
+ *    second. Counted: every entry with such a trailing tick — one inside
+ *    the round, before the aura is back up (a channel chained into its next
+ *    one: that row is the next channel's first tick), of a channel whose
+ *    REMOVED falls inside the producer's own window (its entry's
+ *    `toSeconds`, pipeline T304): one still running at the window's end is
+ *    summed to that end, its tail no part of the line.
  *  - summonDiedBeforePulse (class 6, D10): a `[CC AVOIDED?] … did not
  *    land` line of a press whose summon (SPELL_SUMMON within the press's
  *    instant, owned by the caster) died (`nonPlayerUnitKill`) before any row
@@ -135,6 +140,7 @@ import {
 } from "@gladlog/analysis/src/data/spellTags";
 import { staleMaxHpRows } from "@gladlog/analysis/src/utils/advancedActions";
 import { kitNameWithoutNoWallTag } from "@gladlog/analysis/src/utils/auraMasteryBranch";
+import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
 import { isSilenceOnlyAura } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import { CAST_QUEUE_TOLERANCE_MS } from "@gladlog/analysis/src/utils/castBarOutcomes";
 import {
@@ -144,7 +150,10 @@ import {
 import { PRESS_TRIGGERED_CAST_IDS } from "@gladlog/analysis/src/utils/castMissRows";
 import { STOPPED_JUST_BEFORE_S } from "@gladlog/analysis/src/utils/castStopEvidence";
 import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration";
-import { CC_AVOIDANCE_BUFF_SPELLS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import {
+  CC_AVOIDANCE_BUFF_SPELLS,
+  ccRemovalCause,
+} from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   effectEvidenceCastSeconds,
   isHealerSpec,
@@ -160,8 +169,8 @@ import { PASSIVE_ABSORB_PROC_AURAS } from "@gladlog/analysis/src/utils/enemyDefe
 import {
   DEFERRAL_SHIELD_DAMAGE_IDS,
   isDamageTakenRow,
+  isDeferralWall,
 } from "@gladlog/analysis/src/utils/incomingPressure";
-import { extractKillAttempts } from "@gladlog/analysis/src/utils/killAttempts";
 import { withoutDeferralTag } from "@gladlog/analysis/src/utils/offensiveWasteAnalysis";
 import { pvpTrinketUses } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
@@ -183,6 +192,7 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+import { roundKillAttempts } from "./perRound";
 import { resRows } from "./singles2";
 
 export const CHECKS = [
@@ -209,6 +219,11 @@ export const CHECKS = [
   "trinketTookSeveralRoots",
   "evidencePressOnRestatedAura",
 ] as const;
+/** whole checks out of the total (T314): two exposures (their own headers) */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "trinketTookSeveralRoots",
+  "evidencePressOnRestatedAura",
+]);
 
 /** fact10 class 1: ruled into the roster 2026-11-04; Ravager and Execution
  * Sentence 2026-11-05 (GH #184); the five 45 s buttons 2026-11-10 (R19,
@@ -1000,11 +1015,35 @@ function channelLastTickDropped(ctx: IRoundCtx): void {
   const auras = ((o.auraEvents ?? []) as any[]).filter(
     (a) => a.srcUnitId === o.id && a.destUnitId === o.id,
   );
-  let head: { from: number; to: number; opener: string } | null = null;
+  // the producer's own entries (pipeline T304): the ledger sums to its
+  // window's end (`toSeconds`), so a channel still running then — its
+  // REMOVED and its last tick both past that end — left out no tick of a
+  // run the line counts (0679f16b r1 0:23: Fists of Fury off at 39.199 s,
+  // the window over at 39.036 s with Blood Fury; 820bc81e r1 0:09: off at
+  // 25.391 s, Zenith over at 24.797 s)
+  let ledger: ReturnType<typeof analyzeBurstLedger> | undefined;
+  const ledgerOf = (): ReturnType<typeof analyzeBurstLedger> => {
+    if (ledger) return ledger;
+    try {
+      // as buildMatchContext reads it: the owner's teammates, the owner apart
+      const mates = ctx.players.filter(
+        (u) => u.reaction === o.reaction && u.id !== o.id,
+      );
+      const enemies = ctx.players.filter((u) => u.reaction !== o.reaction);
+      ledger = analyzeBurstLedger(o, mates, enemies, ctx.legacy);
+    } catch {
+      ledger = [];
+    }
+    return ledger;
+  };
+  const roundEnd = roundEndMs(ctx.legacy);
+  let head: { n: number; from: number; to: number; opener: string } | null =
+    null;
   for (const l of ctx.text.split("\n")) {
     const h = BURST_HEAD.exec(l);
     if (h) {
       head = {
+        n: +(/Burst #(\d+)/.exec(l)?.[1] ?? 0),
         from: mss(h[1]!, h[2]!),
         to: mss(h[3]!, h[4]!),
         opener:
@@ -1022,34 +1061,75 @@ function channelLastTickDropped(ctx: IRoundCtx): void {
     const lo = ctx.start + from * 1000;
     const hi = ctx.start + (to + 1) * 1000;
     const opener = head.opener;
-    const first = succ
-      .filter(
-        (c) =>
-          tsOf(c) >= lo &&
-          tsOf(c) < lo + 1000 &&
-          nameOf(c.spellId, c.spellName) === opener,
-      )
-      .map(tsOf);
+    // the printed `Burst #N` is the ledger's N-th entry (rendered in order),
+    // checked against the header's own seconds; its span is the one the
+    // figure was summed over — opened by a press or by a proc (`X (no
+    // press)`, codex 85-tk-L6-T304-1 #1: 90c57b63 r4 Burst #7, no cast row
+    // of that name), two entries on one rendered second told apart (#3)
+    const cand = ledgerOf()[head.n - 1];
+    const entry =
+      cand &&
+      toRenderSecond(cand.fromSeconds) === from &&
+      toRenderSecond(cand.toSeconds) === to
+        ? cand
+        : undefined;
     head = null;
-    if (first.length === 0) continue;
-    const fromMs = Math.min(...first);
+    let fromMs: number;
+    let windowEndMs: number;
+    if (entry) {
+      fromMs = Math.round(ctx.start + entry.fromSeconds * 1000);
+      windowEndMs = Math.round(ctx.start + entry.toSeconds * 1000);
+    } else {
+      const first = succ
+        .filter(
+          (c) =>
+            tsOf(c) >= lo &&
+            tsOf(c) < lo + 1000 &&
+            nameOf(c.spellId, c.spellName) === opener,
+        )
+        .map(tsOf);
+      if (first.length === 0) continue;
+      fromMs = Math.min(...first);
+      // no entry to read the exact end from: only a REMOVED surely inside
+      // the printed window counts (it ended in [to, to + 1); codex
+      // 85-tk-L6-T304-2)
+      windowEndMs = ctx.start + to * 1000;
+    }
     let tickEnd: number | null = null;
     let removedAt = 0;
     for (const c of succ) {
       const id = String(c.spellId);
-      if (!CHANNELED_SPELL_IDS.has(id) || tsOf(c) < fromMs || tsOf(c) >= hi)
+      if (
+        !CHANNELED_SPELL_IDS.has(id) ||
+        tsOf(c) < fromMs ||
+        tsOf(c) >= hi ||
+        tsOf(c) > windowEndMs
+      )
         continue;
       const rem = auras.find(
         (a) =>
           String(a.spellId) === id && ev(a) === REMOVED && tsOf(a) > tsOf(c),
       );
-      if (!rem) continue;
+      if (!rem || tsOf(rem) > windowEndMs) continue;
       const name = nameOf(id, c.spellName);
+      // the aura back up at once is the channel chained into its next one,
+      // and the ledger reads no row past the round's end (pipeline T248:
+      // 605 s2 27-3 0:59 — the round over at 59.331 s, REMOVED and APPLIED
+      // at 59.543 s, the next channel's first tick 1 ms later)
+      const backUp = auras.find(
+        (a, j) =>
+          j > auras.indexOf(rem) &&
+          String(a.spellId) === id &&
+          ev(a) === APPLIED,
+      );
       const tick = ((o.damageOut ?? []) as any[]).filter(
         (d) =>
           tsOf(d) > tsOf(rem) &&
           tsOf(d) <= tsOf(rem) + 100 &&
-          nameOf(d.spellId, d.spellName) === name,
+          tsOf(d) <= roundEnd &&
+          (!backUp || tsOf(d) < tsOf(backUp)) &&
+          (nameOf(d.spellId, d.spellName) === name ||
+            String(d.attackSpellId ?? "") === id),
       );
       if (tick.length === 0) continue;
       tickEnd = Math.max(...tick.map(tsOf));
@@ -1275,6 +1355,30 @@ const KILL_ATTEMPT_LINE =
 const ENEMY_TRINKET_OUT =
   /^(\d+):(\d{2})\s+\[ENEMY TRINKET\]\s+(\d+)\([^)]*\) used PvP trinket out of (.+?) \(by /;
 
+/** the product's cause of a control's REMOVED, when it is not a trinket */
+function otherRemovalCause(u: any, rem: any): boolean {
+  const id = String(rem.spellId);
+  const applied = ((u.auraEvents ?? []) as any[])
+    .filter(
+      (x) =>
+        x.destUnitId === u.id &&
+        String(x.spellId) === id &&
+        ev(x) === APPLIED &&
+        tsOf(x) <= tsOf(rem),
+    )
+    .sort((x, y) => tsOf(y) - tsOf(x))[0];
+  if (!applied) return false;
+  const cause = ccRemovalCause(
+    u,
+    id,
+    tsOf(applied),
+    tsOf(rem),
+    undefined,
+    rem.srcUnitId,
+  );
+  return cause !== undefined && cause.kind !== "trinket";
+}
+
 function killAttemptTrinketOutMissed(ctx: IRoundCtx): void {
   const outs: Array<{ sec: number; unit: any; name: string }> = [];
   for (const l of ctx.lines) {
@@ -1298,7 +1402,14 @@ function killAttemptTrinketOutMissed(ctx: IRoundCtx): void {
           ev(a) === REMOVED &&
           !ccSpellIds.has(id) &&
           (rootSpellIds.has(id) || disarmSpellIds.has(id)) &&
-          Math.abs(tsOf(a) - use.atMs) <= 300
+          Math.abs(tsOf(a) - use.atMs) <= 300 &&
+          // a removal the product reads to another cause — a dispel, a
+          // break (`ccRemovalCause`) — is not the press's (pipeline T315,
+          // B-report: 0284fcd9 r5, Earthgrab cleansed 14.960, Medallion
+          // 15.206). One logged just before the press stays its own: a
+          // Medallion logs its removals before its buff row
+          // (`disarmsRemovedByPress`; codex 85-claude-b-T315-1 #3)
+          !otherRemovalCause(u, a)
         )
           outs.push({
             sec: Math.floor((use.atMs - ctx.start) / 1000),
@@ -1314,13 +1425,9 @@ function killAttemptTrinketOutMissed(ctx: IRoundCtx): void {
   // landing 0.77 s after the anchoring stun came off, in the bracket's last
   // rendered second, read as one of the attempt's (GH #191). Bounds only —
   // which controls the press removed is still read from the log here.
-  let attempts: ReturnType<typeof extractKillAttempts> | undefined;
+  // the round's attempts, shared with killAttemptFacts (pipeline T404)
   const attemptOf = (targetName: string, a: number, b: number) => {
-    attempts ??= extractKillAttempts(
-      ctx.players.filter((u) => u.reaction === ctx.owner.reaction),
-      ctx.players.filter((u) => u.reaction !== ctx.owner.reaction),
-      ctx.legacy,
-    );
+    const attempts = roundKillAttempts(ctx, ctx.owner.reaction);
     return attempts.find(
       (x) =>
         x.targetName === targetName &&
@@ -1520,7 +1627,11 @@ function staleMaxTickRescaled(ctx: IRoundCtx): void {
  */
 function deferralFiledAsWall(ctx: IRoundCtx): void {
   const names = new Set(
-    Object.keys(DEFERRAL_SHIELD_DAMAGE_IDS).map((id) => nameOf(id)),
+    // a wall that only delays (`isDeferralWall`): not Fortifying Brew, a
+    // deferral shield's rows on a wall priced by its own 20 % (T303)
+    Object.keys(DEFERRAL_SHIELD_DAMAGE_IDS)
+      .filter((id) => isDeferralWall(id))
+      .map((id) => nameOf(id)),
   );
   for (const l of ctx.lines) {
     const m = INTO.exec(l);

@@ -1,4 +1,5 @@
 import {
+  type AtomicArenaCombat,
   CombatUnitReaction,
   CombatUnitType,
   getUnitReaction,
@@ -86,11 +87,22 @@ import {
   TOUCH_OF_KARMA_ID,
 } from "../utils/karmaFeed";
 import { CHANNEL_STOPPED_MAX_SHARE } from "../utils/kickAudit";
-import { playerKillingBlow } from "../utils/killingBlow";
+import {
+  attackerBlowFor,
+  isAttackerDamageRow,
+  playerKillingBlow,
+  SPLIT_ABSORB_LEAD_MS,
+  type UnitById,
+} from "../utils/killingBlow";
 import { getHpPercentAtTime } from "../utils/killWindowTargetSelection";
 import { fmtTime } from "../utils/renderGrid";
-import { isSameSideSource, type RosterSides } from "../utils/rosterSide";
+import {
+  attributedSrcFlags,
+  isSameSideSource,
+  type RosterSides,
+} from "../utils/rosterSide";
 import { getSpellSchoolName } from "../utils/spellSchools";
+import { stealthOpenerAtRemoval } from "../utils/stealthActionEnd";
 import { type SummonKindWord, summonKindWord } from "../utils/summonKind";
 import {
   type INonPlayerUnitKill,
@@ -516,6 +528,11 @@ export function runsWithHaste(spellId: string): boolean {
     isChannelledPress(spellId) || HASTE_DURATION_SPELL_IDS.has(spellId)
   );
 }
+
+/** How long before a charge aura's dose row or removal the holder's cast
+ * that spent it is logged (`cdExpiry`: `charges_spent`). scan5/t103 imports
+ * it (it had a hand copy). */
+export const CHARGE_CAST_MS = 100;
 
 /** How close to a buff's removal the holder's own press counts as taking it,
  * and how far before the natural end it must be (`cdExpiry`, fact8 D35). */
@@ -1267,16 +1284,15 @@ export function extractOwnerCDBuffExpiry(
         // spell that spent a dose (its cast ≤ 100 ms before the dose came
         // off) again ≤ 100 ms before the removal; one dose spent, then the
         // buff cancelled, is no charges spent
-        const CHARGE_CAST_MS = 100;
+        const castRowsBefore = (ms: number) =>
+          (holder.spellCastEvents ?? []).filter(
+            (c) =>
+              (c.logLine.event as LogEvent) === LogEvent.SPELL_CAST_SUCCESS &&
+              c.logLine.timestamp <= ms &&
+              ms - c.logLine.timestamp <= CHARGE_CAST_MS,
+          );
         const castsBefore = (ms: number) =>
-          (holder.spellCastEvents ?? [])
-            .filter(
-              (c) =>
-                (c.logLine.event as LogEvent) === LogEvent.SPELL_CAST_SUCCESS &&
-                c.logLine.timestamp <= ms &&
-                ms - c.logLine.timestamp <= CHARGE_CAST_MS,
-            )
-            .map((c) => c.spellId);
+          castRowsBefore(ms).map((c) => c.spellId);
         const doseRows = holder.auraEvents.filter(
           (a) =>
             a.spellId === endAuraId &&
@@ -1333,6 +1349,32 @@ export function extractOwnerCDBuffExpiry(
             (onLastCharge && spenders.size > 0))
         )
           cause = "charges_spent";
+        // pipeline T192 (user ruling R121, 2026-11-25): the stealth a
+        // Vanish leaves (11327) that came off right after its holder's
+        // opener was ended by that press (`stealthOpenerAtRemoval`: a cast
+        // at an enemy, after the stealth went up, that stealth does not
+        // allow or that dealt its own damage). The line read `ended after
+        // 0.4 of 1.5s — no dispel logged`; with no such press at the removal
+        // it stays as it was.
+        if (
+          cause === "ended_early" &&
+          !endedByOwnPress &&
+          holder.id === ownerId
+        ) {
+          const opener = stealthOpenerAtRemoval(
+            holder,
+            endAuraId,
+            cd.spellId,
+            castMs,
+            span.removedMs,
+            new Set(friends.map((f) => f.id)),
+          );
+          if (opener)
+            endedByOwnPress = getEnglishSpellName(
+              opener.spellId!,
+              opener.spellName ?? "",
+            );
+        }
         // WO6 #3 (n45): a BROKEN line ended it — enemy damage broke the
         // aura (Mass Invisibility broken by Refining Fire), which the log
         // names: the shared break reader of the CC lines
@@ -2031,7 +2073,8 @@ function summonLabel(
   const kind =
     (summonOwners instanceof SummonOwnerNames
       ? summonOwners.kinds.get(d.srcUnitId)
-      : undefined) ?? summonKindOf(d.srcUnitId || undefined, undefined, srcType);
+      : undefined) ??
+    summonKindOf(d.srcUnitId || undefined, undefined, srcType);
   return `${rosterLabelOfId(map, id)}'s ${kind}`;
 }
 
@@ -2096,8 +2139,21 @@ export function opposingHitsOnUnit(
   firstHit?: ICombatUnit["damageIn"][number];
 } {
   const victim = { id: unit.id, reaction: unitSide };
-  const mine = unit.damageIn.filter((d) => {
-    if (d.srcUnitId === unit.id) return false;
+  const mine = unit.damageIn.filter((row) => {
+    if (row.srcUnitId === unit.id) return false;
+    // a tick of an aura applied under a charm: that application's flags
+    // (`attributedSrcFlags`, ruling B12)
+    const d = {
+      ...row,
+      srcUnitFlags: attributedSrcFlags(unit, {
+        spellId: row.spellId,
+        srcUnitId: row.srcUnitId,
+        srcUnitFlags: row.srcUnitFlags,
+        atMs: row.logLine?.timestamp ?? row.timestamp,
+        line: row.logLine?.lineIndex,
+        periodic: row.logLine?.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+      }),
+    };
     const side =
       (d.srcUnitId ? sides?.get(d.srcUnitId) : undefined) ??
       getUnitReaction(d.srcUnitFlags);
@@ -2166,11 +2222,12 @@ export function summonLifetimeAtKillS(
 /** Self → self periodic damage that is damage DELAYED from earlier hits —
  * the ids the deferral shields' delayed damage lands as
  * (`DEFERRAL_SHIELD_DAMAGE_IDS`, the one table: Time Dilation 361029 — b12b:
- * 255k in the last 10 s of a death — and Stretch Time 413924).
+ * 255k in the last 10 s of a death — Stretch Time 413924, Fel Armor 387846
+ * and Refraction 1309786, each with its evidence at the table).
  * selfDamageScan.ts (every 60th of the 12.1 archive, 303 files, 2026-09-26):
- * 2,642 and 1,005 ticks; Refraction / Tempered in Battle / Blessing of Dawn /
- * Fel Armor and reflected own spells are the unit's own damage too, but not
- * deferred. Registered in curatedIdRegistry. */
+ * 2,642 and 1,005 ticks; Tempered in Battle / Blessing of Dawn and reflected
+ * own spells are the unit's own damage too, but not deferred. Registered in
+ * curatedIdRegistry. */
 export const DEFERRED_DAMAGE_SPELL_IDS: ReadonlySet<string> = new Set(
   Object.values(DEFERRAL_SHIELD_DAMAGE_IDS),
 );
@@ -2186,6 +2243,8 @@ export function getTopDamageSourcesInWindow(
   unitNames?: ReadonlyMap<string, string>,
   /** roster side by GUID (`buildRosterSides`); see the B20 note below */
   sides?: RosterSides,
+  /** the units a split row's source is looked up in (`attackerBlowFor`) */
+  unitById?: UnitById,
 ): string[] {
   const startMs = endMs - windowMs;
   // a melee swing is spellId "0" on a damage event and no attack spell on an
@@ -2204,14 +2263,200 @@ export function getTopDamageSourcesInWindow(
     if (!m) schoolsIn.set(key, (m = new Map()));
     m.set(school, (m.get(school) ?? 0) + amount);
   };
-  /** `${attackerId}|${spellId}` → the bucket its damage events went to and
-   *  their school, so an absorbed part joins the same line as the hit's
-   *  landed part */
+  /** `${attackerId}|${spellId}|${charmed}` → the bucket its damage events
+   *  went to and their school, so an absorbed part joins the same line as
+   *  the hit's landed part. The attacker's charm state is part of the key:
+   *  the label is (`(mind-controlled)`), and an absorbed part carries its
+   *  own row's state (GH #225 B10, pipeline T375 — 38f35d92 r0: Rake ticks
+   *  absorbed before and after the druid's Mind Control read `(mind-
+   *  controlled) — Rake`, the label of the last tick, one under the charm) */
   const keyOfHit = new Map<string, ReturnType<typeof damageEventParts>>();
-  for (const d of unit.damageIn) {
-    if (d.logLine.timestamp < startMs || d.logLine.timestamp > endMs) continue;
-    const dmg = Math.abs(d.effectiveAmount);
-    if (dmg <= 0) continue;
+  /** the holders' hits already paired with a split of this window */
+  const splitPaired: NonNullable<Parameters<typeof attackerBlowFor>[2]> =
+    new Set();
+  const hitKey = (
+    srcId: string,
+    spellId: string | undefined,
+    flags: number | undefined,
+  ) =>
+    `${srcId}|${hitSpellKey(spellId)}|${isControlledPlayerFlags(srcId, flags) ? 1 : 0}`;
+  /** the bucket a split's paired hit goes to: the attacker's hit on the
+   * holder, judged as it is on its own victim — a tick of an aura applied
+   * there under a charm keeps that application's flags
+   * (`attributedSrcFlags`, B12; codex 85-tk-L7-T375-1 #10); null when no
+   * hit was found or its attacker is on this unit's side */
+  const creditedSplitHit = (
+    raw: ReturnType<typeof attackerBlowFor>,
+    d: ICombatUnit["damageIn"][number],
+  ): ReturnType<typeof damageEventParts> | null => {
+    const holder = d.srcUnitId ? unitById?.(d.srcUnitId) : undefined;
+    const blow =
+      raw && holder?.id && holder.auraEvents
+        ? {
+            ...raw,
+            srcUnitFlags: attributedSrcFlags(
+              { id: holder.id, auraEvents: holder.auraEvents },
+              {
+                spellId: raw.spellId,
+                srcUnitId: raw.srcUnitId,
+                srcUnitFlags: raw.srcUnitFlags,
+                atMs: raw.logLine?.timestamp ?? raw.timestamp,
+                line: raw.logLine?.lineIndex,
+                periodic: raw.logLine?.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+              },
+            ),
+          }
+        : raw;
+    if (
+      !blow?.srcUnitId ||
+      isSameSideSource(
+        unit,
+        blow.srcUnitId,
+        blow.srcUnitFlags,
+        sides,
+        d.destUnitFlags,
+      )
+    )
+      return null;
+    return damageEventParts(blow, playerIdMap, enemyIdMap, summonOwners);
+  };
+  /** a split's part a shield on this unit ate is its hit's, like the split's
+   * landed part (bundle C review 80-WSL-BWC-1 #3, 2c832cac r6 07:31:47.549:
+   * Lunar Bolt's 1,072 split + 2,961 absorbed read `Blessing of Sacrifice
+   * (3k; 3k of it absorbed)`). The absorb stream writes that part under the
+   * transfer's id (6940), one row per shield, just before the split row —
+   * in its ms or a tick earlier (1c534191 r1 19:28:26.552 / .553; 2c832cac
+   * r6 line 88199: 370 + 230 + 1,251 for a 1,851 split). Each split takes
+   * the unclaimed rows of its spell logged before it, nearest first, up to
+   * its own `absorbed` (`SPLIT_ABSORB_LEAD_MS`); a row maps to the split's
+   * hit, or to null (no attacker credited) */
+  const splitAbsorbHit = new Map<
+    NonNullable<ICombatUnit["absorbsIn"]>[number],
+    ReturnType<typeof damageEventParts> | null
+  >();
+  /** the spells this unit's splits move: an absorb under one of them is a
+   * split's part, never an attack of that name */
+  const splitSpellIds = new Set<string>();
+  const transferAbsorbs = new Map<
+    string,
+    NonNullable<ICombatUnit["absorbsIn"]>
+  >();
+  for (const row of unit.damageIn)
+    if (!isAttackerDamageRow(row) && row.spellId)
+      splitSpellIds.add(row.spellId);
+  for (const a of unit.absorbsIn ?? []) {
+    if (!a.attackSpellId || !splitSpellIds.has(a.attackSpellId)) continue;
+    const list = transferAbsorbs.get(a.attackSpellId) ?? [];
+    list.push(a);
+    transferAbsorbs.set(a.attackSpellId, list);
+  }
+  for (const list of transferAbsorbs.values())
+    // ties in log order: the parser groups absorbs by shield owner (review
+    // 85-tk-L7-T375-bwc-2 #3)
+    list.sort(
+      (x, y) =>
+        x.timestamp - y.timestamp ||
+        (x.logLine?.lineIndex ?? 0) - (y.logLine?.lineIndex ?? 0),
+    );
+  const noteSplitAbsorbed = (
+    row: ICombatUnit["damageIn"][number],
+    hit: ReturnType<typeof damageEventParts> | null,
+  ) => {
+    let budget = row.absorbed ?? 0;
+    const list = budget > 0 ? transferAbsorbs.get(row.spellId) : undefined;
+    if (!list) return;
+    const at = row.logLine.timestamp;
+    const line = row.logLine.lineIndex;
+    // the last row at or before the split's ms
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid]!.timestamp <= at) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let k = lo - 1; k >= 0 && budget > 0; k--) {
+      const a = list[k]!;
+      if (at - a.timestamp > SPLIT_ABSORB_LEAD_MS) break;
+      if (splitAbsorbHit.has(a)) continue;
+      const aLine = a.logLine?.lineIndex;
+      if (aLine !== undefined && line !== undefined && aLine > line) continue;
+      const amt = Math.abs(a.absorbedAmount);
+      if (amt <= 0 || amt > budget) continue;
+      splitAbsorbHit.set(a, hit);
+      budget -= amt;
+    }
+  };
+  for (const row of unit.damageIn) {
+    if (row.logLine.timestamp > endMs + SPLIT_ABSORB_LEAD_MS) continue;
+    // a split just past the window still claims its absorb rows, which may
+    // lie inside it (review 85-tk-L7-T375-bwc-2 #2, 1c534191 r1: absorb
+    // .552, split .553); its own amount is not the window's
+    if (row.logLine.timestamp > endMs) {
+      if (!isAttackerDamageRow(row))
+        noteSplitAbsorbed(
+          row,
+          creditedSplitHit(attackerBlowFor(row, unitById, splitPaired), row),
+        );
+      continue;
+    }
+    // every split before the window is paired too, so a hit one of them
+    // moved is not free for a split inside it: the pairing is the round's,
+    // not the window's (bundle C review 80-WSL-BWC-1 #4: a window opening
+    // after a fully absorbed Sunfire split gave the next split to Sunfire)
+    if (row.logLine.timestamp < startMs) {
+      if (!isAttackerDamageRow(row)) {
+        attackerBlowFor(row, unitById, splitPaired);
+        // …and claims its absorbed rows, which lie before the window too
+        noteSplitAbsorbed(row, null);
+      }
+      continue;
+    }
+    const dmg = Math.abs(row.effectiveAmount);
+    if (dmg <= 0) {
+      // a split a shield ate whole still moved its own hit's damage: it
+      // takes that hit, so a later split cannot (codex 85-tk-L7-T375-3 #3,
+      // 2c832cac r6 lines 88216 / 88239: Sunfire's 1,954 transfer fully
+      // absorbed, then an 11-point one credited to Sunfire)
+      if (!isAttackerDamageRow(row)) {
+        const raw = attackerBlowFor(row, unitById, splitPaired);
+        noteSplitAbsorbed(row, creditedSplitHit(raw, row));
+      }
+      continue;
+    }
+    // the tick of an aura applied under a charm is judged by that
+    // application's flags (`attributedSrcFlags`, ruling B12)
+    const srcFlags = attributedSrcFlags(unit, {
+      spellId: row.spellId,
+      srcUnitId: row.srcUnitId,
+      srcUnitFlags: row.srcUnitFlags,
+      atMs: row.logLine.timestamp,
+      line: row.logLine.lineIndex,
+      periodic: row.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE,
+    });
+    const d =
+      srcFlags === row.srcUnitFlags ? row : { ...row, srcUnitFlags: srcFlags };
+    // a split row's source is the unit whose damage was moved here (Blessing
+    // of Sacrifice's protected ally — same side, dropped below): the damage
+    // is the attacker's hit on that unit (`attackerBlowFor`, the killing
+    // blow's reading). GH #225 B11 (pipeline T375, 95d4affb 6:16: 92
+    // DAMAGE_SPLIT rows, 176k of a 0.44M spike, the list named only the
+    // absorbed parts). One with no attacker hit found stays out.
+    if (!isAttackerDamageRow(d)) {
+      // every split of the window is paired with its own hit on the holder
+      // (`splitPaired`: two hits in one ms write two splits)
+      const hit = creditedSplitHit(
+        attackerBlowFor(d, unitById, splitPaired),
+        d,
+      );
+      noteSplitAbsorbed(row, hit);
+      if (hit) add(hit.ability, hit.school, dmg);
+      // a split is moved damage: credited to its attacker or to no one —
+      // never formatted as a hit by the holder (codex #10: an unresolved
+      // split from a charmed holder read `Holder (mind-controlled) —
+      // Blessing of Sacrifice`)
+      continue;
+    }
     // B20: exclude same-team sources (e.g. Time Dilation from Preservation Evoker buff)
     // — except the unit's OWN deferred damage (Time Dilation's delayed
     // ticks 361029 land as self → self periodic damage: b12b, 255k in the
@@ -2259,7 +2504,7 @@ export function getTopDamageSourcesInWindow(
         }
       : damageEventParts(d, playerIdMap, enemyIdMap, summonOwners);
     if (d.srcUnitId)
-      keyOfHit.set(`${d.srcUnitId}|${hitSpellKey(d.spellId)}`, hit);
+      keyOfHit.set(hitKey(d.srcUnitId, d.spellId, d.srcUnitFlags), hit);
     add(hit.ability, hit.school, dmg);
   }
   // Absorbed parts of hits (reliability round 3 N13, b12b: "Starsurge 43k"
@@ -2276,13 +2521,46 @@ export function getTopDamageSourcesInWindow(
   );
   for (const a of unit.absorbsIn ?? []) {
     if (a.timestamp < startMs || a.timestamp > endMs) continue;
+    // a split's part a shield here ate is the split's hit's, or no one's —
+    // asked before the attacker tests, which read the transfer's own id
+    // (80-WSL-BWC-1 review round 1: `Blessing of Sacrifice (own)` on the
+    // holder's own damage moved back)
+    if (splitAbsorbHit.has(a)) {
+      const splitHit = splitAbsorbHit.get(a);
+      const amt = Math.abs(a.absorbedAmount);
+      // eaten by an aura on the attacker (R84), or delayed rather than
+      // absorbed (the "deferred …" row when it lands): no shielding here
+      // either (review 85-tk-L7-T375-bwc-2 #1)
+      if (
+        splitHit &&
+        amt > 0 &&
+        !isAttackerSideAbsorb(a) &&
+        !isDeferralAbsorb(a)
+      ) {
+        add(splitHit.ability, splitHit.school, amt);
+        absorbedIn.set(
+          splitHit.ability,
+          (absorbedIn.get(splitHit.ability) ?? 0) + amt,
+        );
+      }
+      continue;
+    }
+    // …and one no split claimed is no attack of the transfer's name
+    if (a.attackSpellId && splitSpellIds.has(a.attackSpellId)) continue;
     if (!a.attackerId) continue;
+    const aFlags = attributedSrcFlags(unit, {
+      spellId: a.attackSpellId,
+      srcUnitId: a.attackerId,
+      srcUnitFlags: a.srcUnitFlags,
+      atMs: a.timestamp,
+      line: a.logLine?.lineIndex,
+    });
     if (
       isRedistributionRow(
         unit,
         a.attackSpellId,
         a.attackerId,
-        a.srcUnitFlags,
+        aFlags,
         a.destUnitFlags,
         sides,
       )
@@ -2310,15 +2588,7 @@ export function getTopDamageSourcesInWindow(
       absorbedIn.set(ability, (absorbedIn.get(ability) ?? 0) + amt);
       continue;
     }
-    if (
-      isSameSideSource(
-        unit,
-        a.attackerId,
-        a.srcUnitFlags,
-        sides,
-        a.destUnitFlags,
-      )
-    )
+    if (isSameSideSource(unit, a.attackerId, aFlags, sides, a.destUnitFlags))
       continue;
     const amt = Math.abs(a.absorbedAmount);
     if (amt <= 0) continue;
@@ -2328,7 +2598,7 @@ export function getTopDamageSourcesInWindow(
     const swing = noSpell && recordsAttackSpell;
     const unknownAttack = noSpell && !recordsAttackSpell;
     const hit =
-      keyOfHit.get(`${a.attackerId}|${hitSpellKey(a.attackSpellId)}`) ??
+      keyOfHit.get(hitKey(a.attackerId, a.attackSpellId, aFlags)) ??
       damageEventParts(
         {
           srcUnitId: a.attackerId,
@@ -2336,7 +2606,7 @@ export function getTopDamageSourcesInWindow(
           // (slimmed) documents and was not the attacker's here anyway: 1,228
           // "Unknown — … absorbed" mentions on the 605-file slice (agy review)
           srcUnitName: unitNames?.get(a.attackerId) ?? "",
-          srcUnitFlags: a.srcUnitFlags,
+          srcUnitFlags: aFlags,
           spellId: noSpell ? undefined : a.attackSpellId,
           spellName: swing
             ? "Melee"
@@ -2515,6 +2785,11 @@ export function buildKillSequenceBlock(params: {
   allUnits?: ReadonlyArray<{ id: string; ownerId?: string }>;
   /** Arena zone id — `enemyTargetReaches`' line-of-sight test (GH #141). */
   zoneId?: string;
+  /** The round — the healer lock chain asks the shared cooldown model
+   * whether a heal was spent across a lockout (`healerLockIntervals`, the
+   * reading death-setup makes with the same argument; pipeline T240).
+   * Absent: the static cooldown. */
+  combat?: AtomicArenaCombat;
 }): string[] {
   const {
     matchStartMs,
@@ -2581,6 +2856,7 @@ export function buildKillSequenceBlock(params: {
               lockSources,
               (params.allUnits ?? []) as readonly ICombatUnit[],
             ),
+            params.combat,
           ),
           deathMs,
           KILL_SEQ_LOCK_LOOKBACK_S * 1000,
@@ -2867,6 +3143,20 @@ export function buildKillSequenceBlock(params: {
           params.summonOwners,
           params.unitNames,
           params.rosterSides,
+          // the full units this block holds; `allUnits` entries may carry
+          // only an id and an owner (codex 85-tk-L7-T375-1 #1: a split's
+          // holder read off them had no damageIn)
+          // (a pet holder — Soul Link's Sayaad — is read off `allUnits`
+          // only when it carries its rows)
+          (id) =>
+            friends.find((u) => u.id === id) ??
+            enemies.find((u) => u.id === id) ??
+            (params.allUnits as readonly Partial<ICombatUnit>[] | undefined)
+              ?.filter(
+                (u): u is ICombatUnit =>
+                  u.id === id && Array.isArray(u.damageIn),
+              )
+              .at(0),
         );
         // Reliability round 3 N13 (7d1f): "Killer" was the largest 5 s source
         // (a 93k Scorch 2 s earlier) while the last half second was DK + pets.

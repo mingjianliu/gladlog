@@ -391,7 +391,8 @@ describe("scan5/t41 resEnemyLeftPastLogEnd", () => {
         aura(LogEvent.SPELL_AURA_REFRESH, 14),
       ],
     });
-    const full = buffFullDurationForCaster("162264", u)!;
+    // the form's own length from its application (T337: both presses' 20 s)
+    const full = buffFullDurationForCaster("162264", u, at(10))!;
     const endS = 10 + full + 1;
     // the first application's own time left at 12 s: right, whatever the
     // later press did

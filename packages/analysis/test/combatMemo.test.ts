@@ -23,6 +23,7 @@ import {
 } from "../src/utils/combatMemo";
 import { getUnitPositionAtTime } from "../src/utils/losAnalysis";
 import { OFFENSIVE_AURA_FLAGS } from "../src/utils/offensiveAuraOccurrences";
+import { MAX_INTERPOLATION_SPAN_MS } from "../src/utils/positionSampling";
 import {
   ADAPTATION_LOCKOUT_AURA_ID,
   ADAPTATION_TRIGGER_AURA_ID,
@@ -220,6 +221,17 @@ describe("getUnitPositionAtTime:二分起点与线性扫描逐值相等", () => 
           Math.min(t - curr.timestamp, next.timestamp - t) > maxGapMs
         )
           return null;
+        // T280: a guarded read across a long span takes the nearer sample
+        if (
+          maxGapMs !== undefined &&
+          next.timestamp - curr.timestamp > MAX_INTERPOLATION_SPAN_MS
+        ) {
+          const near = t - curr.timestamp <= next.timestamp - t ? curr : next;
+          return {
+            x: near.advancedActorPositionX,
+            y: near.advancedActorPositionY,
+          };
+        }
         const f = (t - curr.timestamp) / (next.timestamp - curr.timestamp);
         return {
           x:

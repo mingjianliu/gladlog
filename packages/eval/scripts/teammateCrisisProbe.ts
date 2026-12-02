@@ -63,9 +63,11 @@ import {
   spells as spellMeta,
 } from "@gladlog/analysis/src/data/spellTags";
 import { drCategoryIds } from "@gladlog/analysis/src/utils/drAnalysis";
+import { isRedistributedDamageRow } from "@gladlog/analysis/src/utils/incomingPressure";
 import { getUnitPositionAtTime } from "@gladlog/analysis/src/utils/losAnalysis";
 import { LOS_SWEEP_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { canReachTargetAt } from "@gladlog/analysis/src/utils/rootReachability";
+import { buildRosterSides } from "@gladlog/analysis/src/utils/rosterSide";
 import { buildFilteredAuraIntervals } from "@gladlog/analysis/src/utils/utils";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -138,6 +140,9 @@ async function main(): Promise<void> {
       continue;
     healerRounds++;
     const start: number = legacy.startTime;
+    const rosterSides = buildRosterSides(
+      Object.values(legacy.units as Record<string, any>),
+    );
     const zoneId = String(legacy.startInfo?.zoneId ?? "") || undefined;
     const unitById = new Map<string, any>(
       Object.values(legacy.units as Record<string, any>).map((u) => [u.id, u]),
@@ -294,7 +299,13 @@ async function main(): Promise<void> {
           : null;
         const dmgAfter =
           ((mate as any).damageIn ?? [])
-            .filter((d: any) => d.timestamp > t && d.timestamp <= w1)
+            // health its own side moved onto it is no hit (T227)
+            .filter(
+              (d: any) =>
+                d.timestamp > t &&
+                d.timestamp <= w1 &&
+                !isRedistributedDamageRow(mate, d, rosterSides),
+            )
             .reduce(
               (n: number, d: any) =>
                 n + Math.abs(d.effectiveAmount ?? d.amount ?? 0),

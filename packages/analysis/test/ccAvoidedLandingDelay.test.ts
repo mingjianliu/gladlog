@@ -54,6 +54,8 @@ function analyze(
   landsAfterMs: number | undefined,
   aimed = false,
   heldBy?: { id: string; from: number; to: number },
+  /** the round's end, ms after the cast (default: the fixture's 300 s) */
+  roundEndsAfterMs?: number,
 ) {
   const enemy = makeUnit("enemy-1", {
     name: "Enemy",
@@ -133,7 +135,13 @@ function analyze(
       ),
     ].sort((a, b) => a.timestamp - b.timestamp),
   });
-  const r = analyzePlayerCCAndTrinket(player, [enemy], combat as never);
+  const r = analyzePlayerCCAndTrinket(
+    player,
+    [enemy],
+    (roundEndsAfterMs === undefined
+      ? combat
+      : { ...combat, endTime: CAST_AT + roundEndsAfterMs }) as never,
+  );
   return {
     landed: r.ccInstances.map((c) => c.spellName),
     avoided: r.ccAvoidedInstances.map((a) => a.spellName),
@@ -206,6 +214,19 @@ describe("[CC AVOIDED?] — a delayed control that landed is not an avoidance", 
     expect(analyze(CAPACITOR_TOTEM, STATIC_CHARGE, 5_000).avoided).toEqual([
       "Capacitor Totem",
     ]);
+  });
+
+  it("GH #225 B5 3c8cd2a3 r0 2:57: a totem whose window opens after the round ended avoided nothing; one the round outlived still did", () => {
+    const w = AOE_CC_LANDING_WINDOW_S[CAPACITOR_TOTEM]!;
+    const endingAfter = (ms: number) =>
+      analyze(CAPACITOR_TOTEM, STATIC_CHARGE, undefined, false, undefined, ms)
+        .avoided;
+    // summoned 2:57.627, round over 2:58.663 — before the window opened
+    expect(endingAfter(1_036)).toEqual([]);
+    // the round ended inside the window, before it could close: censored
+    expect(endingAfter(w.toS * 1000 - 100)).toEqual([]);
+    // the round outlived the window: still an avoidance line
+    expect(endingAfter(w.toS * 1000 + 1_000)).toEqual(["Capacitor Totem"]);
   });
 
   it("fact7 D65 6ab51f91 0:10: a control with no target that landed on nobody is no avoidance by a player held by a hard control", () => {

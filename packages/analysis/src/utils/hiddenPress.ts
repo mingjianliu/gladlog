@@ -37,6 +37,9 @@ import { getEnglishSpellName, spellEffectData } from "../data/spellEffectData";
 import { auraStandsForPressAt } from "./auraActivationEra";
 import { dropAuraRebroadcasts } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
+// a call-time use only (cooldowns.ts imports this module)
+import { cooldownMayReturnEarlyFor, unitCooldownOf } from "./cooldowns";
 import { logInstantOf } from "./logEra";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
 import {
@@ -113,9 +116,56 @@ function pressesProvenBy(auraId: string): string[] {
 export const SUMMON_BORNE_AURA_IDS: ReadonlyMap<string, readonly string[]> =
   new Map([["434132", ["432502"]]]);
 
+/**
+ * Cast → the auras that cast itself puts on its caster, each the aura of
+ * ANOTHER cooldown: no press of that cooldown, lost or logged. Divine Hymn
+ * 64843 (DB2 description: "You gain Guardian Spirit while channeling Divine
+ * Hymn") puts Guardian Spirit 47788 on the priest with no cast row of it;
+ * the Hymn's aura batch re-lists enough rows to read as a re-stated unit, and
+ * the copy read as a Guardian Spirit press made unseen — one the cooldown
+ * cannot have had (pipeline T336, scan5/t316 `cdResidual`: 3 presses on the
+ * 605 capture, 2.4 / 8.5 / 38.8 s after or before a real one; scan5/t335
+ * `pressRow`: every one sits on a Divine Hymn cast row). The enemy side
+ * already reads the copy as a save with no press (`enemyDefensives`, user
+ * ruling 2026-10-27).
+ */
+export const CAST_BORNE_AURA_IDS: ReadonlyMap<string, readonly string[]> =
+  new Map([["64843", ["47788"]]]);
+
+/** A cast-borne aura goes up with its cast: this long after the cast's row,
+ * and no earlier before it than an aura is logged ahead of its own cast row
+ * (`AURA_BEFORE_CAST_ROW_MAX_MS`; the copies on both manifests sit 1–12 ms
+ * before the Hymn's row, none more than 1 s after — codex
+ * 85-tk-L8-T336-1). */
+const CAST_BORNE_PAIR_MS = 1000;
+
+/** Is the unit's own aura `auraId` that went up at `ms` one another cast of
+ * the unit brought (`CAST_BORNE_AURA_IDS`)? One reading for the hidden-press
+ * reader (no press was lost), the save reader (the copy is stated as a save
+ * with no press even inside a re-stating batch — `selfSaveCasts`) and the
+ * gate (`corpusFactScan` hiddenPressUnused). */
+export function isCastBorneAuraAt(
+  unit: Pick<ICombatUnit, "spellCastEvents">,
+  auraId: string,
+  ms: number,
+): boolean {
+  return (unit.spellCastEvents ?? []).some(
+    (e) =>
+      e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      !!e.spellId &&
+      (CAST_BORNE_AURA_IDS.get(e.spellId) ?? []).includes(auraId) &&
+      ms - e.logLine.timestamp <= CAST_BORNE_PAIR_MS &&
+      ms - e.logLine.timestamp >= -AURA_BEFORE_CAST_ROW_MAX_MS,
+  );
+}
+
 /** A press row this close to the aura is the aura's own press, not a lost
  * one. */
 const PRESS_ROW_PAIR_MS = 1000;
+/** A carrier's press row beside the aura it put up: the same instant, the
+ * rows' own order apart (Divine Hymn's cast 1 ms after its Guardian Spirit,
+ * b81efd46 r1). */
+const CARRIER_PRESS_PAIR_MS = 50;
 
 const HIDDEN_AURA_LIFE_SLACK_MS = 1000;
 
@@ -125,6 +175,38 @@ const HIDDEN_AURA_LIFE_SLACK_MS = 1000;
  * its APPLIED, 12 s + 1; Combustion 15.3 s, Malevolence 28.3 s, Arcane Surge
  * 17.0 s). */
 const RELISTED_RUN_MAX_LIVES = 2;
+
+/**
+ * How long `unit` can have been out of the log's sight before the batch at
+ * `batchMs` re-stated it: from the last row of its own state before the
+ * batch — an aura row on it, a cast row of its own, an advanced sample of it
+ * — to the batch. A press made unseen lies inside that span, so its aura can
+ * have been up that much longer than the log shows. Its damage and heals are
+ * no such row: a stealthed unit's hits and ticks are still written while its
+ * own rows are not (pipeline T321, 0284fcd9 r1: Vanish at 2:34.618, the
+ * rogue's aura / cast / sample rows stop there and its damage rows run to
+ * 27 ms before the batch at 2:37.729 that re-stated Cloak of Shadows with
+ * 2.4 s of its 5.0 s left). Infinity when the unit has no such row before.
+ */
+export function unseenLeadMs(
+  unit: Pick<
+    ICombatUnit,
+    "id" | "auraEvents" | "spellCastEvents" | "advancedActions"
+  >,
+  batchMs: number,
+): number {
+  const before = batchMs - RESYNC_BATCH_SPAN_MS - 1;
+  let last = -Infinity;
+  const see = (t: number) => {
+    if (t <= before && t > last) last = t;
+  };
+  for (const a of unit.auraEvents ?? [])
+    if (a.destUnitId === unit.id) see(a.logLine.timestamp);
+  for (const c of unit.spellCastEvents ?? [])
+    if (c.srcUnitId === unit.id) see(c.logLine.timestamp);
+  for (const s of unit.advancedActions ?? []) see(s.timestamp);
+  return Number.isFinite(last) ? batchMs - last : Infinity;
+}
 
 /** How long an own aura whose REMOVED the log lost is still read as up
  * after its last (re)application: its official length + 1 s, else for good
@@ -147,6 +229,51 @@ export function hiddenAuraLifeMs(
   return typeof d === "number" && d > 0
     ? d * 1000 + HIDDEN_AURA_LIFE_SLACK_MS
     : Infinity;
+}
+
+/**
+ * Is the aura of `row` — an APPLIED of the unit's own aura on itself, one of
+ * `rows` (the unit's own rows, re-broadcasts dropped) — already up just
+ * before it: the log re-listing an aura still running, not a new
+ * application? An aura is up only within its life (`hiddenAuraLifeMs`: the
+ * official, caster-resolved length + the lost-REMOVED slack) from the row
+ * that started its run — an APPLIED made while it was not up, or its latest
+ * REFRESH — or until its REMOVED, whichever comes first; never until a
+ * REMOVED the log does not show. An APPLIED while it is up (the unit's
+ * re-listing batch) re-states the run and does not restart its clock.
+ * Pipeline T259 (8416188b r1: Frenzied Regeneration pressed 20:01:57.596,
+ * no REMOVED, re-listed in a 19-row batch at 58.885; the Well-Honed
+ * Instincts proc at 20:02:02.347 was read as that run re-listed and lost its
+ * line). A row not among `rows` is not up.
+ */
+export function ownAuraUpBeforeRow<
+  R extends {
+    spellId?: string | null;
+    logLine: { event: string; timestamp: number };
+  },
+>(caster: unknown, rows: readonly R[], row: R): boolean {
+  const id = row.spellId;
+  if (!id) return false;
+  const life = (ms: number) => hiddenAuraLifeMs(id, caster, ms);
+  let runAt: number | undefined;
+  for (const b of rows) {
+    if (b === row) {
+      return (
+        runAt !== undefined && row.logLine.timestamp <= runAt + life(runAt)
+      );
+    }
+    if (b.spellId !== id) continue;
+    const t = b.logLine.timestamp;
+    const ev = b.logLine.event;
+    if (ev === LogEvent.SPELL_AURA_REMOVED) runAt = undefined;
+    else if (ev === LogEvent.SPELL_AURA_REFRESH) runAt = t;
+    else if (
+      ev === LogEvent.SPELL_AURA_APPLIED &&
+      (runAt === undefined || t > runAt + life(runAt))
+    )
+      runAt = t;
+  }
+  return false;
 }
 
 /** A same-named id that is a press of its own — the form variants of one
@@ -212,9 +339,14 @@ function relistsRunUnderWay(
  * went up with no press" ask here before calling it one.
  */
 export function relistedRunAt(
-  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  unit: Pick<ICombatUnit, "id" | "auraEvents"> &
+    Partial<Pick<ICombatUnit, "spellCastEvents">>,
   auraId: string,
   appliedMs: number,
+  /** the reading's window end — the round's (`roundEndMs`), as the ledger's
+   * hidden-press call: a press logged past it is no press of the round
+   * (codex 80-WSL-BWC-1 #8) */
+  toMs: number = Infinity,
 ): boolean {
   const own = (unit.auraEvents ?? []).filter(
     (a) =>
@@ -232,9 +364,23 @@ export function relistedRunAt(
   if (j <= 0) return false;
   // the run under way: its last row is no REMOVED
   if (rows[j - 1]!.logLine.event === LogEvent.SPELL_AURA_REMOVED) return false;
-  return relistsRunUnderWay(rows, kept, j - 1, j, (id, ms) =>
-    hiddenAuraLifeMs(id, unit as never, ms),
-  );
+  if (
+    relistsRunUnderWay(rows, kept, j - 1, j, (id, ms) =>
+      hiddenAuraLifeMs(id, unit as never, ms),
+    )
+  )
+    return true;
+  // T276: or the unit had no charge to press it with — the run it listed
+  // before, never REMOVED, is the one up (Malevolence 1215 3409b19c r1:
+  // APPLIED 15.3 s, listed again 38.2 s, REMOVED 67.4 s — past a press's
+  // length from either row, so the REMOVED test above cannot tell)
+  const at = rows[j]!.logLine.timestamp;
+  return chargelessOwnAuraMs(
+    { spellCastEvents: [], ...unit },
+    auraId,
+    -Infinity,
+    toMs,
+  ).includes(at);
 }
 
 /**
@@ -252,6 +398,62 @@ export function hiddenPressMs(
   fromMs: number,
   toMs: number = Infinity,
 ): number[] {
+  return batchAuraReadings(unit, spellId, fromMs, toMs)
+    .filter((r) => !r.noCharge)
+    .map((r) => r.ms);
+}
+
+/**
+ * The batch rows `hiddenPressMs` would read as a press but for the charge
+ * (T276): the unit's logged presses in the cooldown before them had spent
+ * every charge. No press was made there; what the row is, its readers say —
+ * the run under way listed again (`relistedRunAt`), or an aura another spell
+ * put up, which gets the `(no press)` line every such aura gets. (Divine
+ * Hymn's Guardian Spirit on the priest is refused before this reading, by
+ * `isCastBorneAuraAt` — T336.)
+ */
+export function chargelessBatchAuraMs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  spellId: string,
+  fromMs: number,
+  toMs: number = Infinity,
+): number[] {
+  return batchAuraReadings(unit, spellId, fromMs, toMs)
+    .filter((r) => r.noCharge)
+    .map((r) => r.ms);
+}
+
+/**
+ * The rows of aura `auraId` on `unit` that `chargelessBatchAuraMs` refuses,
+ * the charge decided by the cooldown that owns the aura — the aura's own id
+ * and every cast whose own effect it is (`castsOwningEffectAura`: Alter
+ * Time is pressed as 342245 and runs as 342246) — each reading kept only
+ * for this aura's own rows. The one charge decision for a reader holding an
+ * aura id (the interval builder, `relistedRunAt`; codex 80-WSL-BWC-1 #6:
+ * under 342246 the charge was never asked and the run split).
+ */
+export function chargelessOwnAuraMs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  auraId: string,
+  fromMs: number,
+  toMs: number = Infinity,
+): number[] {
+  const out = new Set<number>();
+  for (const id of new Set([auraId, ...castsOwningEffectAura(auraId)]))
+    for (const r of batchAuraReadings(unit, id, fromMs, toMs))
+      if (r.noCharge && r.auraId === auraId) out.add(r.ms);
+  return [...out].sort((a, b) => a - b);
+}
+
+function batchAuraReadings(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  spellId: string,
+  fromMs: number,
+  toMs: number,
+): { ms: number; noCharge: boolean; auraId: string }[] {
   const rows = (unit.auraEvents ?? []).filter(
     (a) => a.logLine.timestamp >= fromMs && a.logLine.timestamp <= toMs,
   );
@@ -323,7 +525,7 @@ export function hiddenPressMs(
         (SUMMON_BORNE_AURA_IDS.get(b.spellId) ?? []).includes(id) &&
         Math.abs(b.logLine.timestamp - ms) <= RESYNC_BATCH_SPAN_MS,
     );
-  const out: number[] = [];
+  const out: { ms: number; noCharge: boolean; auraId: string }[] = [];
   // up until its REMOVED — or, when the log lost the REMOVED, until the
   // aura's official length (+ 1 s) after its last (re)application (codex
   // 21-R12-a #3: an Evasion APPLIED at 10 s with no REMOVED kept `up` true
@@ -386,6 +588,113 @@ export function hiddenPressMs(
     }
     return ms <= upUntil;
   };
+  // T276: no press without a charge. The batch is the latest the press can
+  // have been made; when the unit's logged presses in the cooldown before it
+  // already spent every charge, none was back at the batch nor at any instant
+  // since the last of them — the aura is the run under way listed again (a
+  // proc or a talent took it past its length: Malevolence up 52 s, 1215
+  // 3409b19c r1, re-listed 22.9 s after its press on a 60 s cooldown and
+  // read `cast 2 of 3 [pressed while unseen]`) or another spell's copy
+  // (Divine Hymn's Guardian Spirit on the priest 2.4 s after the press on an
+  // ally, 605 e7444643 r5). The unit's own cooldown and charges, talents
+  // applied (`unitCooldownOf`); a reset or reduction an event grants is not
+  // read here. 605 + 1215: 45 hidden presses that are not their spell's
+  // first, 4 without a charge by this count — the 4 the ledger's own model
+  // has impossible after a logged press (scan5/t276).
+  // A cooldown the ledger can bring back before that number (an event
+  // reduction, a conditional buff, a corpus floor —
+  // `cooldownMayReturnEarlyFor`) is not judged here: the count is no proof
+  // (43f2b54c r3: a Bladestorm pressed under Mass Invisibility 56.8 s after
+  // the press before, its cooldown 90 s here and 55 s on that press).
+  const ownCd = unitCooldownOf(unit as ICombatUnit, spellId);
+  let mayReturnEarly: boolean | undefined;
+  /** the earliest the press of the batch row `i` can have been: the aura's
+   * life before its REMOVED (an aura cannot outlive its length); with no
+   * REMOVED of it logged, unknown — and a REMOVED past the button's next
+   * logged press may be that press's own (its APPLIED lost; codex
+   * 85-tk-L2-T276-1b #2) — a press on the unit itself or with no target:
+   * one made on an ally puts nothing on the unit to remove (-1c #1) */
+  const selfPressMs = (unit.spellCastEvents ?? [])
+    .filter(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        !!e.spellId &&
+        (e.spellId === spellId || isPressVariantOf(e.spellId, spellId)) &&
+        (!e.destUnitId ||
+          e.destUnitId === unit.id ||
+          e.destUnitId === "0000000000000000"),
+    )
+    .map((e) => e.logLine.timestamp);
+  const earliestPressMs = (i: number): number | undefined => {
+    const id = own[i]!.spellId!;
+    const at = own[i]!.logLine.timestamp;
+    for (let j = i + 1; j < own.length; j++) {
+      const b = own[j]!;
+      if (b.spellId !== id || !kept.has(b)) continue;
+      return b.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        !selfPressMs.some(
+          (p) => p > at + PRESS_ROW_PAIR_MS && p <= b.logLine.timestamp,
+        )
+        ? Math.min(
+            own[i]!.logLine.timestamp,
+            b.logLine.timestamp - lifeMs(id, own[i]!.logLine.timestamp),
+          )
+        : undefined;
+    }
+    return undefined;
+  };
+  const noChargeAt = (i: number, ms: number): boolean => {
+    if (!ownCd || !(ownCd.cooldownSeconds > 0)) return false;
+    const cdMs = ownCd.cooldownSeconds * 1000;
+    const charges = Math.max(1, ownCd.charges);
+    // …nor one a logged press after it could not follow: pressed at the
+    // earliest instant the aura's own end allows, it would still leave the
+    // unit's next logged presses without a charge (605 a431153b r2:
+    // Guardian Spirit up on the priest in Divine Hymn's instant at 98.5 s
+    // and gone with the channel 1.2 s later, the button pressed on an ally
+    // 8.5 s after that — codex 85-tk-L2-T276-1 #7). The batch is only the
+    // LATEST the press can have been (605 ba1c3609 r1: Shadow Blades listed
+    // at 7.9 s, up its 16 s, pressed again 89.97 s after the batch on a
+    // 90 s cooldown — a press made a moment before the batch).
+    const earliest = earliestPressMs(i);
+    if (
+      pressMs.filter((p) => p > ms - cdMs && p < ms - PRESS_ROW_PAIR_MS)
+        .length < charges &&
+      (earliest === undefined ||
+        // (the presses of this reading's own window: a cast kept past
+        // `toMs`, the round's end, is no press of the round — -1b #3)
+        pressMs.filter(
+          (p) => p > ms + PRESS_ROW_PAIR_MS && p < earliest + cdMs && p <= toMs,
+        ).length < charges)
+    )
+      return false;
+    mayReturnEarly ??= cooldownMayReturnEarlyFor(unit as ICombatUnit, spellId);
+    return !mayReturnEarly;
+  };
+  // The count alone refuses no press: the static number is wrong where a
+  // source the model lacks brings the button back (605 capture: 165 of 258
+  // gaps between a unit's logged Blur presses in a round are under 58 s of
+  // its 60). It refuses one where the log shows what the aura is instead —
+  // the run a press began, never REMOVED since (Malevolence), or a press of
+  // another spell in the batch row's own instant, its carrier (Divine Hymn's
+  // Guardian Spirit).
+  const runUnderWayAt = (i: number): boolean => {
+    for (let k = i - 1; k >= 0; k--) {
+      const b = own[k]!;
+      if (b.spellId !== own[i]!.spellId || !kept.has(b)) continue;
+      return b.logLine.event !== LogEvent.SPELL_AURA_REMOVED;
+    }
+    return false;
+  };
+  const otherPressAt = (ms: number): boolean =>
+    (unit.spellCastEvents ?? []).some(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        !!e.spellId &&
+        e.spellId !== spellId &&
+        !isPressVariantOf(e.spellId, spellId) &&
+        Math.abs(e.logLine.timestamp - ms) <= CARRIER_PRESS_PAIR_MS,
+    );
   for (const [i, a] of own.entries()) {
     if (!kept.has(a)) continue;
     const ms = a.logLine.timestamp;
@@ -404,13 +713,18 @@ export function hiddenPressMs(
         // the proc spends no charge
         !isProcOwnActivationAt(unit, spellId, ms) &&
         !summonBorne(a.spellId!, ms) &&
+        !isCastBorneAuraAt(unit, a.spellId!, ms) &&
         !formBuffUpBefore(ms) &&
         // an aura that on this log's date stands for no press (Doom Winds
         // from 12.1.5, `auraStandsForPressAt`) proves no press lost while
         // unseen either: the round reads it `(no press)` (fact11 D44)
         auraStandsForPressAt(spellId, logInstantOf(unit, ms))
       )
-        out.push(ms);
+        out.push({
+          ms,
+          noCharge: noChargeAt(i, ms) && (runUnderWayAt(i) || otherPressAt(ms)),
+          auraId: a.spellId!,
+        });
       upUntilMs.set(a.spellId!, untilOf(i, ms));
     } else upUntilMs.set(a.spellId!, untilOf(i, ms)); // a REFRESH / dose row: it is up
   }

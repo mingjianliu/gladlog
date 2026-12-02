@@ -610,6 +610,7 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
       maxKickRangeYd: null,
       maxKickRangeSlackYd: null,
       maxKickRangeLateYd: null,
+      otherKickRangeFloor: null,
       nearestKickerDistYd: null,
       nearestKickerName: null,
       ownerImmobileBy: null,
@@ -1352,6 +1353,8 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
       interrupted: [string, string],
       casts: Array<[string, number]>,
       stasisRemovedAfterS?: number,
+      /** own buffs applied (id, seconds after the kick) */
+      buffsApplied: Array<[string, number]> = [],
     ) => {
       const player = makeUnit("player-1", {
         name: "Owner",
@@ -1380,8 +1383,18 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
             `spell-${id}`,
           ),
         ),
-        auraEvents:
-          stasisRemovedAfterS === undefined
+        auraEvents: [
+          ...buffsApplied.map(([id, dt]) =>
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_APPLIED,
+              id,
+              MATCH_START + 10_000 + dt * 1000,
+              "player-1",
+              "player-1",
+              "BUFF",
+            ),
+          ),
+          ...(stasisRemovedAfterS === undefined
             ? []
             : [
                 {
@@ -1397,7 +1410,8 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
                   srcUnitId: "player-1",
                   destUnitId: "player-1",
                 } as any,
-              ],
+              ]),
+        ],
       });
       return analyzePlayerCCAndTrinket(player, [enemy], makeCombat())
         .interruptInstances[0]!;
@@ -1419,6 +1433,26 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
       expect(k.lockEndedBySuccessS).toBeCloseTo(1.0, 5);
       // the modelled lockout is untouched ([RES], CONSEQ, cannot-cast)
       expect(k.lockoutDurationSeconds).toBe(3);
+    });
+
+    it("T322: a spell a buff put on the button after the kick does not end the lock; with the buff up before, it does", () => {
+      // Mind Blast 8092 kicked (Shadow); Void Shield 1253593 (Shadow) rides
+      // Master the Darkness 1253591 (605 set: buff 0.15 s after a Spell
+      // Lock, Void Shield out 2.02 s into the 5 s lock)
+      const late = kicked(
+        ["8092", "Mind Blast"],
+        [["1253593", 2.0]],
+        undefined,
+        [["1253591", 0.15]],
+      );
+      expect(late.lockEndedBySuccessS).toBeNull();
+      const early = kicked(
+        ["8092", "Mind Blast"],
+        [["1253593", 2.0]],
+        undefined,
+        [["1253591", -4.2]],
+      );
+      expect(early.lockEndedBySuccessS).toBeCloseTo(2.0, 5);
     });
 
     it("T46: a pacify-only spell of the locked school ends the lock as a silenceable one does; one DB2 exempts does not", () => {

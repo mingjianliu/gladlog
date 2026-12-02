@@ -10,13 +10,24 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../../data/spellEffectData";
-import { isSameSpell } from "../../utils/damagePress";
+import { hardCastLandedImpacts } from "../../utils/hardCastOutcome";
 import { fmtTime } from "../../utils/renderGrid";
 import {
   CRITICAL_NON_PLAYER_NPC_NAMES,
   getNpcIdFromGuid,
 } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
+
+/** The hard-cast kill spells `[ENEMY HARD CAST]` follows, by cast id: Chaos
+ * Bolt 116858, Pyroblast 11366. Each lands, misses and is absorbed under its
+ * own cast id (pipeline T407 forward check on 605 + 1215), so the line reads
+ * its outcome by id (`hardCastLandedImpacts`). 1254294 ("Pyroblast", DB2: no
+ * SpellClassOptions, "Inflicts $s1 Fire damage.", 0 observations in the
+ * corpus and both S2 archives) is no player's spell and was dropped. */
+export const HARD_CAST_KILL_SPELLS: ReadonlySet<string> = new Set([
+  "116858", // Chaos Bolt
+  "11366", // Pyroblast
+]);
 
 export function emitEnemyHardCastEntries(
   ctx: Pick<
@@ -43,7 +54,6 @@ export function emitEnemyHardCastEntries(
   /** how long after the completed cast its projectile's row can come
    * (Pyroblast's flight: 0:47.390 → MISS 0:48.381) */
   const HARD_CAST_RESULT_MS = 2500;
-  const HARD_CAST_KILL_SPELLS = new Set(["116858", "11366", "1254294"]); // Chaos Bolt, Pyroblast
   /** below this a START→SUCCESS pair is an instant (Hot Streak), not a bar */
   const HARD_CAST_MIN_MS = 300;
   /** above this the success belongs to a later press, not this bar */
@@ -151,9 +161,9 @@ export function emitEnemyHardCastEntries(
       // the projectile's row on its target (0d08dd90 0:47: a Pyroblast into
       // Phase Shift logged MISS and no damage, and the line said `landed`).
       // The caster's completions of the spell at that target get the result
-      // rows inside `HARD_CAST_RESULT_MS` (`hardCastResultOf`): a damage row, or a SPELL_ABSORBED row a shield
-      // ate whole → `landed`; a miss row → `went off, <TYPE>`; none → `went
-      // off`. Each row goes to the earliest completion before it that has
+      // rows inside `HARD_CAST_RESULT_MS` (`hardCastResultOf`): an impact
+      // of its id (`hardCastLandedImpacts`) → `landed`; a miss row → `went off,
+      // <TYPE>`; none → `went off`. Each row goes to the earliest completion before it that has
       // none yet (throw order), not "the first row before the next
       // completion": a Hot Streak instant 1 ms after the bar flies behind it
       // (5-1 0:54: bar .795, instant .796, the two hits at .999 and 1.013)
@@ -163,8 +173,8 @@ export function emitEnemyHardCastEntries(
         event.spellId,
         destId,
         landed,
-        friends.find((f) => f.id === destId),
         HARD_CAST_RESULT_MS,
+        [...friends, ...(enemies ?? [])],
       );
       addEntry(
         timeSeconds,
@@ -174,16 +184,16 @@ export function emitEnemyHardCastEntries(
   }
 }
 
-/** The result row a completion of `spellId` at `destId` gets — a damage
- * row, a SPELL_ABSORBED row with no damage row of that hit (a hit a shield
- * ate whole), or a miss row — paired in throw order (fact4 D21). */
+/** The result row a completion of `spellId` at `destId` gets — an impact of
+ * that id (`hardCastLandedImpacts`) or a miss row — paired in throw order
+ * (fact4 D21). */
 function hardCastResultOf(
   enemy: ICombatUnit,
   spellId: string,
   destId: string | undefined,
   completion: { timestamp: number },
-  destUnit: ICombatUnit | undefined,
   windowMs: number,
+  units: readonly ICombatUnit[],
 ): string {
   if (!destId) return "went off";
   const completions = enemy.spellCastEvents
@@ -195,49 +205,29 @@ function hardCastResultOf(
     )
     .map((e) => e.timestamp)
     .sort((a, b) => a - b);
-  const damageMs = (enemy.damageOut ?? [])
-    .filter(
-      (d) =>
-        isSameSpell(d.spellId, d.spellName, spellId, undefined) &&
-        d.destUnitId === destId,
-    )
-    .map((d) => d.logLine.timestamp);
-  // a hit the shield ate whole: its MISS ABSORB row stands for it, so its
-  // SPELL_ABSORBED row is not a second hit
-  const absorbMissMs = (enemy.missesOut ?? [])
-    .filter(
-      (m) =>
-        m.spellId === spellId &&
-        m.destUnitId === destId &&
-        m.missType === "ABSORB",
-    )
-    .map((m) => m.timestamp);
-  const rows: Array<{ ms: number; outcome: string }> = [
-    ...damageMs.map((ms) => ({ ms, outcome: "landed" })),
-    ...(destUnit?.absorbsIn ?? [])
-      .filter(
-        (a) =>
-          a.attackerId === enemy.id &&
-          a.attackSpellId === spellId &&
-          ![...damageMs, ...absorbMissMs].some(
-            (ms) => Math.abs(ms - a.timestamp) <= 1,
-          ),
-      )
-      .map((a) => ({ ms: a.timestamp, outcome: "landed" })),
+  // the bolt's own impacts on its target (`hardCastLandedImpacts`: its
+  // cast id's landed hits, an absorb-only impact, no reflected return — the
+  // rows the `hardCastLanded` gate reads; pipeline T407, GH #173.53: by
+  // name, a9c2deb9 r6 1:23 read the Overfiend's Chaos Bolt 434589 as the
+  // warlock's 116858, whose only row was a MISS 1.6 s after its SUCCESS)
+  // and its misses, in log order (same-ms rows keep their lines' order)
+  const rows: Array<{ ms: number; lineIndex: number; outcome: string }> = [
+    ...hardCastLandedImpacts(enemy, spellId, units)
+      .filter((d) => d.destUnitId === destId)
+      .map((d) => ({ ms: d.ms, lineIndex: d.lineIndex, outcome: "landed" })),
     ...(enemy.missesOut ?? [])
-      .filter((m) => m.spellId === spellId && m.destUnitId === destId)
+      .filter(
+        (m) =>
+          m.spellId === spellId &&
+          m.destUnitId === destId &&
+          m.missType !== "ABSORB",
+      )
       .map((m) => ({
         ms: m.timestamp,
-        // a `MISS … ABSORB` row is the hit a shield ate whole, logged again
-        // (its SPELL_ABSORBED row carries it) — it landed
-        outcome:
-          m.missType === "ABSORB"
-            ? "landed"
-            : m.missType
-              ? `went off, ${m.missType}`
-              : "went off",
+        lineIndex: m.logLine?.lineIndex ?? 0,
+        outcome: m.missType ? `went off, ${m.missType}` : "went off",
       })),
-  ].sort((a, b) => a.ms - b.ms);
+  ].sort((a, b) => a.ms - b.ms || a.lineIndex - b.lineIndex);
   // each result row, in time order, belongs to the EARLIEST completion at or
   // before it (inside `windowMs`) that has none yet: one caster's
   // projectiles of one spell at one target fly at one speed, so they arrive

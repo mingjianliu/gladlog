@@ -35,12 +35,13 @@ import {
 import { castFailedInWindow, type RawStreams } from "../../utils/rawStreams";
 import type { BurstWindowDecisionPoint } from "../burstWindowDecisionPoints";
 import {
-  BURST_RESPONSE_PRE_MS,
   BURST_RESPONSE_WINDOW_MS,
   BURST_RESPONSE_WINDOW_SEC,
-  burstExtrasLabel,
+  burstExtrasItems,
+  burstResponseSpanMs,
 } from "../burstWindowDecisionPoints";
 import { fmtFactTime } from "../factFormat";
+import { type PhrasePart, renderPhraseEn, splitNoPress } from "../phraseParts";
 import type { CandidateEvent } from "../types";
 import { filterIntentGuardEvidence, formatAttemptedFact } from "./shared";
 
@@ -110,8 +111,9 @@ export function burstWindowResponseEvents(
   overrides?: { cap?: number },
   /** Intent guard (triage 2026-09-29 S1, BACKLOG #26's "pressed but rejected
    * ≠ never pressed"): the owner's ally-reaching save tools and their
-   * rejected presses inside the judged window [tSec − BURST_RESPONSE_PRE_MS,
-   * tSec + BURST_RESPONSE_WINDOW_MS] become `facts.attempted`, through the
+   * rejected presses inside the judged window (`burstResponseSpanMs`: from
+   * BURST_RESPONSE_PRE_MS before the opener's ms to tSec +
+   * BURST_RESPONSE_WINDOW_MS) become `facts.attempted`, through the
    * same `castFailedInWindow` + `filterIntentGuardEvidence` cd-hoarded uses.
    * The verdict (`responded`) is untouched. Absent ⇒ no fact. */
   ownerAttempts?: {
@@ -234,9 +236,29 @@ export function burstWindowResponseEvents(
   for (const { p, ref } of ranked.slice(0, cap)) {
     // Only the CDs inside the 8 s this sentence judges, each offset from the
     // opener — one helper with the [BURST ANSWERED] line.
-    const extras = burstExtrasLabel(p);
-    // Read off the decision point's own (floored) second, never the raw lead
-    // cast — the window the sentence judges.
+    const extrasPart: PhrasePart = {
+      kind: "extras",
+      params: { items: burstExtrasItems(p) },
+    };
+    const extras = renderPhraseEn(extrasPart);
+    const leadCdPart: PhrasePart = {
+      kind: "leadCd",
+      params: splitNoPress(p.leadCd.spellName),
+    };
+    const refTopPart: PhrasePart = {
+      kind: "refTop",
+      params: {
+        items: ref.topResponses.map(([response, pct]) => ({ response, pct })),
+      },
+    };
+    // The window the sentence judges: the engine's own response span
+    // (`burstResponseSpanMs` — its start from the opener's own ms, ruling
+    // R113; its end from the decision point's floored second).
+    const span = burstResponseSpanMs(p.tMs, p.leadMs);
+    // round seconds from the round's own start ms: one division, so the
+    // span's inclusive start is the same number an event at that ms has
+    // (codex 85-tk-L2-T258-2 #3: 10.024 − 1.5 read 8.524000000000001)
+    const roundStartMs = p.tMs - p.tSec * 1000;
     const attempted = ownerAttempts
       ? formatAttemptedFact(
           ownerAttempts.tools.flatMap((tool) =>
@@ -244,8 +266,8 @@ export function burstWindowResponseEvents(
               castFailedInWindow(
                 ownerAttempts.rawStreams,
                 ownerAttempts.ownerId,
-                p.tSec - BURST_RESPONSE_PRE_MS / 1000,
-                p.tSec + BURST_RESPONSE_WINDOW_MS / 1000,
+                (span.w0 - roundStartMs) / 1000,
+                (span.w1 - roundStartMs) / 1000,
                 Number(tool.spellId),
               ),
               tool.casts.map((c) => c.timeSeconds),
@@ -277,7 +299,7 @@ export function burstWindowResponseEvents(
         // `tSec` is already a whole rendered second (the engine floors the
         // lead cast onto `fmtTime`'s grid); `fmtFactTime` keeps it there.
         t: fmtFactTime(p.tSec),
-        leadCd: p.leadCd.spellName,
+        leadCd: renderPhraseEn(leadCdPart),
         // The reference cell is keyed by this id, so the gate
         // (`checkBurstWindowRefConsistency`) needs it in the rendered text to
         // redo the lookup: `cellKey` alone cannot name it once the lookup fell
@@ -316,10 +338,15 @@ export function burstWindowResponseEvents(
         refN: String(ref.nResp + ref.nNoResp),
         refDeathResp: String(ref.deathRespPct),
         refDeathNoResp: String(ref.deathNoRespPct),
-        refTop: ref.topResponses.map(([k, v]) => `${k} ${v}%`).join("; "),
+        refTop: renderPhraseEn(refTopPart),
         cellKey: ref.cellKey,
         fellBack: ref.fellBack ? "yes" : "no",
         ...(attempted ? { attempted } : {}),
+      },
+      factParts: {
+        leadCd: leadCdPart,
+        ...(extras ? { extras: extrasPart } : {}),
+        refTop: refTopPart,
       },
     });
   }

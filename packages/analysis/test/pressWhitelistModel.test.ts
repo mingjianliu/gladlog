@@ -15,7 +15,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { wearsSetBonus } from "../src/data/classSetBonuses";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { isWeaponClassAttackRow } from "../src/data/spellDamageClass";
 import {
+  castDoseTriggerTimesMs,
   castTargetTickTriggers,
   EVENT_COOLDOWN_REDUCTIONS,
   hostileTakenTriggers,
@@ -28,6 +30,7 @@ import {
   chargeSpendTimesOf,
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
+  unreleasedHoldMs,
 } from "../src/utils/cooldowns";
 import { extractOffListPresses } from "../src/utils/offListPress";
 import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
@@ -100,6 +103,113 @@ describe("an empower hold never released starts no cooldown", () => {
       43 + entry.cooldownSeconds,
       6,
     );
+  });
+
+  it("a cast row logged a few ms after its START is still the cut hold's (T269)", () => {
+    // 12.1.5 recorders write the SUCCESS 2–50 ms behind the START (1215:
+    // 183 of 4,153 holds); the row is the one inside the hold
+    const lagged = (lagMs: number) =>
+      Object.assign(
+        makeUnit(PID, {
+          class: CombatUnitClass.Evoker,
+          spec: CombatUnitSpec.Evoker_Devastation,
+          info: { talents: [], pvpTalents: [] },
+          spellCastEvents: [10, 40, 43].map((s) =>
+            makeSpellCastEvent(FIRE_BREATH, T0 + s * 1000 + lagMs, ""),
+          ),
+        }),
+        {
+          empowerStarts: [10, 40, 43].map((s) =>
+            empower(FIRE_BREATH, s * 1000),
+          ),
+          empowerEnds: [
+            empower(FIRE_BREATH, 11_500, 2),
+            empower(FIRE_BREATH, 44_500, 3),
+          ],
+          empowerInterrupts: [empower(FIRE_BREATH, 40_600, 0)],
+        },
+      ) as any;
+    for (const lag of [3, 50]) {
+      const u = lagged(lag);
+      const entry = unitCooldownEntry(u, combatOf(u), FIRE_BREATH)!;
+      expect(chargeSpendTimesOf(entry)).toEqual([
+        10 + lag / 1000,
+        43 + lag / 1000,
+      ]);
+      expect(
+        unreleasedHoldMs(u, FIRE_BREATH, [
+          T0 + 10_000 + lag,
+          T0 + 40_000 + lag,
+          T0 + 43_000 + lag,
+        ]),
+      ).toEqual([T0 + 40_000 + lag]);
+    }
+  });
+
+  it("a retry 1 ms after a cut hold's lagged row spends (T269, codex 85-tk-L5-T269-1 #1)", () => {
+    // START 35.000, its SUCCESS and INTERRUPT 35.019; the retry's START and
+    // SUCCESS 35.020, released at level 2: the found row is matched on its
+    // own millisecond, not ±1
+    const at = (line: number, row: any) => (
+      (row.logLine.lineIndex = line),
+      row
+    );
+    const u = Object.assign(
+      makeUnit(PID, {
+        class: CombatUnitClass.Evoker,
+        spec: CombatUnitSpec.Evoker_Devastation,
+        info: { talents: [], pvpTalents: [] },
+        spellCastEvents: [
+          at(2, makeSpellCastEvent(FIRE_BREATH, T0 + 35_019, "")),
+          at(5, makeSpellCastEvent(FIRE_BREATH, T0 + 35_020, "")),
+        ],
+      }),
+      {
+        empowerStarts: [
+          at(1, empower(FIRE_BREATH, 35_000)),
+          at(4, empower(FIRE_BREATH, 35_020)),
+        ],
+        empowerInterrupts: [at(3, empower(FIRE_BREATH, 35_019, 0))],
+        empowerEnds: [at(6, empower(FIRE_BREATH, 37_000, 2))],
+      },
+    ) as any;
+    const entry = unitCooldownEntry(u, combatOf(u), FIRE_BREATH)!;
+    expect(chargeSpendTimesOf(entry)).toEqual([35.02]);
+    expect(
+      unreleasedHoldMs(u, FIRE_BREATH, [T0 + 35_019, T0 + 35_020]),
+    ).toEqual([T0 + 35_019]);
+  });
+
+  it("an unclosed hold's row shares the retry START's millisecond (T269, codex 85-tk-L5-T269-1 #3)", () => {
+    // START 35.000 never closed; its SUCCESS 35.020, the retry's START on
+    // the next line at 35.020, its SUCCESS 35.024, released at level 2
+    const at = (line: number, row: any) => (
+      (row.logLine.lineIndex = line),
+      row
+    );
+    const u = Object.assign(
+      makeUnit(PID, {
+        class: CombatUnitClass.Evoker,
+        spec: CombatUnitSpec.Evoker_Devastation,
+        info: { talents: [], pvpTalents: [] },
+        spellCastEvents: [
+          at(2, makeSpellCastEvent(FIRE_BREATH, T0 + 35_020, "")),
+          at(4, makeSpellCastEvent(FIRE_BREATH, T0 + 35_024, "")),
+        ],
+      }),
+      {
+        empowerStarts: [
+          at(1, empower(FIRE_BREATH, 35_000)),
+          at(3, empower(FIRE_BREATH, 35_020)),
+        ],
+        empowerEnds: [at(5, empower(FIRE_BREATH, 37_000, 2))],
+      },
+    ) as any;
+    const entry = unitCooldownEntry(u, combatOf(u), FIRE_BREATH)!;
+    expect(chargeSpendTimesOf(entry)).toEqual([35.024]);
+    expect(
+      unreleasedHoldMs(u, FIRE_BREATH, [T0 + 35_020, T0 + 35_024]),
+    ).toEqual([T0 + 35_020]);
   });
 
   it("a retry right after a cut hold is a press that spends (codex review #1)", () => {
@@ -274,6 +384,99 @@ describe("Causality — a shared millisecond goes by log order (codex review rou
   });
 });
 
+describe("Impish Instincts — weapon-class hits of any school (pipeline T266)", () => {
+  const r = EVENT_COOLDOWN_REDUCTIONS["409835"]!;
+  const hit = (
+    event: LogEvent,
+    ms: number,
+    spellId: string,
+    school: string,
+  ): any => ({
+    spellId,
+    srcUnitId: "enemy-1",
+    spellSchoolId: school,
+    logLine: { event, timestamp: T0 + ms },
+  });
+  it("DB2 classes: Final Verdict is melee, Arcane Shot ranged, Flurry Strikes and Death Coil neither", () => {
+    expect(isWeaponClassAttackRow("SPELL_DAMAGE", "383328")).toBe(true);
+    expect(isWeaponClassAttackRow("SPELL_DAMAGE", "185358")).toBe(true);
+    expect(isWeaponClassAttackRow("SPELL_DAMAGE", "450617")).toBe(false);
+    expect(isWeaponClassAttackRow("SPELL_DAMAGE", "47632")).toBe(false);
+    expect(isWeaponClassAttackRow("SWING_MISSED", undefined)).toBe(true);
+    expect(isWeaponClassAttackRow("SPELL_DAMAGE", undefined)).toBe(false);
+  });
+  it("a Holy melee-class hit and a Physical magic-class one both count; a Shadow magic-class one does not", () => {
+    const unit: any = {
+      id: PID,
+      damageIn: [
+        hit(LogEvent.SPELL_DAMAGE, 1_000, "47632", "0x20"), // Death Coil
+        hit(LogEvent.SPELL_DAMAGE, 2_000, "383328", "0x2"), // Final Verdict
+        hit(LogEvent.SPELL_DAMAGE, 9_000, "450617", "0x1"), // Flurry Strikes
+      ],
+      missesIn: [
+        {
+          ...hit(LogEvent.SPELL_MISSED, 15_000, "383328", "0x2"),
+          missType: "ABSORB",
+        },
+        {
+          ...hit(LogEvent.SPELL_MISSED, 21_000, "383328", "0x2"),
+          missType: "PARRY",
+        },
+      ],
+      auraEvents: [],
+    };
+    expect(hostileTakenTriggers(unit, r).map((g) => g.atMs - T0)).toEqual([
+      2_000, 9_000, 15_000,
+    ]);
+  });
+  it("a hit of a Suppress Target Procs spell procs nothing (Divine Storm 224239)", () => {
+    const unit: any = {
+      id: PID,
+      damageIn: [
+        hit(LogEvent.SPELL_DAMAGE, 2_000, "224239", "0x2"), // Divine Storm
+        hit(LogEvent.SPELL_DAMAGE, 9_000, "383328", "0x2"), // Final Verdict
+      ],
+      missesIn: [],
+      auraEvents: [],
+    };
+    expect(hostileTakenTriggers(unit, r).map((g) => g.atMs - T0)).toEqual([
+      9_000,
+    ]);
+    // a school-only trigger reads it too (a Holy mask)
+    expect(
+      hostileTakenTriggers(unit, {
+        seconds: 3,
+        triggerHostileTaken: { internalCooldownMs: 5000, damageSchoolMask: 2 },
+      }).map((g) => g.atMs - T0),
+    ).toEqual([9_000]);
+  });
+  it("the class alone (no school mask) drops the Physical magic-class hit", () => {
+    const unit: any = {
+      id: PID,
+      damageIn: [
+        hit(LogEvent.SPELL_DAMAGE, 2_000, "450617", "0x1"),
+        hit(LogEvent.SPELL_DAMAGE, 9_000, "383328", "0x2"),
+      ],
+      missesIn: [],
+      auraEvents: [
+        {
+          ...hit(LogEvent.SPELL_AURA_APPLIED, 20_000, "1", "0x1"),
+          auraType: "DEBUFF",
+        },
+      ],
+    };
+    expect(
+      hostileTakenTriggers(unit, {
+        seconds: 3,
+        triggerHostileTaken: {
+          internalCooldownMs: 5000,
+          weaponClassAttacks: true,
+        },
+      }).map((g) => g.atMs - T0),
+    ).toEqual([9_000]);
+  });
+});
+
 describe("Impish Instincts — direct Physical hits taken", () => {
   const r = EVENT_COOLDOWN_REDUCTIONS["409835"]!;
   it("swings, Physical spell rows and whole absorbs count once per 5 s; magic, periodic, dodges and debuffs do not", () => {
@@ -405,6 +608,163 @@ describe("Havoc 4pc — Essence Break counts the press's own Cycle of Hatred dos
         gate,
       ),
     ).toBe(false);
+  });
+});
+
+describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam's cooldown (T264)", () => {
+  const EYE_BEAM = "198013";
+  const ESSENCE_BREAK = "258860";
+  const STACKS = "1214887";
+  const SET = ["271535", "271536", "271537", "271538"];
+  // Eye Beam at 13 s with `before` stacks up (its own dose 10 ms later),
+  // Essence Break at 20 s adding one more unless the buff is full
+  const havoc = (
+    before: number,
+    pieces = 4,
+    ebDoses = true,
+    ebDoseDelayMs = 10,
+  ) => {
+    const own = Math.min(4, before + 1);
+    const afterEb = Math.min(4, own + 1);
+    return makeUnit(PID, {
+      class: CombatUnitClass.DemonHunter,
+      spec: CombatUnitSpec.DemonHunter_Havoc,
+      info: {
+        talents: [{ id1: 91032, id2: 112955, count: 1 }],
+        pvpTalents: [],
+        equipment: SET.slice(0, pieces).map((id) => ({ id })),
+      },
+      spellCastEvents: [
+        makeSpellCastEvent(EYE_BEAM, T0 + 13_000, ""),
+        makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_000, ""),
+      ],
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, STACKS, 5_000),
+        ...(before > 1
+          ? [
+              row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 6_000, {
+                amount: before,
+              }),
+            ]
+          : []),
+        ...(own > before
+          ? [
+              row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 13_010, {
+                amount: own,
+              }),
+            ]
+          : []),
+        ...(ebDoses && afterEb > own
+          ? [
+              row(
+                LogEvent.SPELL_AURA_APPLIED_DOSE,
+                STACKS,
+                20_000 + ebDoseDelayMs,
+                {
+                  amount: afterEb,
+                },
+              ),
+            ]
+          : []),
+      ],
+    } as any);
+  };
+  const backAt = (u: ReturnType<typeof havoc>) => {
+    const entry = unitCooldownEntry(u, combatOf(u), EYE_BEAM)!;
+    return pressReadyAgainAtSeconds(entry, 13)! - 13 - entry.cooldownSeconds;
+  };
+  it("the trigger is the cast whose own dose left 2 or 3 stacks", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    const at = (u: ReturnType<typeof havoc>) =>
+      castDoseTriggerTimesMs(u, t).map((ms) => ms - T0);
+    expect(at(havoc(1))).toEqual([20_000]); // 2 → 3
+    expect(at(havoc(2))).toEqual([]); // 3 → 4: the stack that fills it
+    expect(at(havoc(3))).toEqual([]); // full, no dose
+    expect(at(havoc(1, 4, false))).toEqual([]); // no dose logged
+  });
+  it("c964b67e r5 0:31: the dose comes with the hit, 117 ms after the cast — still that cast's; a row 160 ms after is not", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    expect(castDoseTriggerTimesMs(havoc(1, 4, true, 117), t)).toEqual([
+      T0 + 20_000,
+    ]);
+    expect(castDoseTriggerTimesMs(havoc(1, 4, true, 160), t)).toEqual([]);
+  });
+  it("a first application (0 → 1) is no trigger (389530da r2 0:21)", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    const u = makeUnit(PID, {
+      spellCastEvents: [makeSpellCastEvent(ESSENCE_BREAK, T0 + 21_568, "")],
+      auraEvents: [row(LogEvent.SPELL_AURA_APPLIED, STACKS, 21_577)],
+    } as any);
+    expect(castDoseTriggerTimesMs(u, t)).toEqual([]);
+  });
+  it("一条命的第一行是层数行时不算获得层数:REMOVED_DOSE 剩 2 层不触发,Eye Beam 仍在 43 s 回来 (codex 80-WSL-BW57-12 #3)", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    const unit = (ev: LogEvent, amount: number) =>
+      makeUnit(PID, {
+        class: CombatUnitClass.DemonHunter,
+        spec: CombatUnitSpec.DemonHunter_Havoc,
+        info: {
+          talents: [{ id1: 91032, id2: 112955, count: 1 }],
+          pvpTalents: [],
+          equipment: SET.map((id) => ({ id })),
+        },
+        spellCastEvents: [
+          makeSpellCastEvent(EYE_BEAM, T0 + 13_000, ""),
+          makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_000, ""),
+        ],
+        auraEvents: [row(ev, STACKS, 20_010, { amount })],
+      } as any);
+    const readyAt = (u: ReturnType<typeof unit>) =>
+      pressReadyAgainAtSeconds(
+        unitCooldownEntry(u, combatOf(u), EYE_BEAM)!,
+        13,
+      );
+    const lost = unit(LogEvent.SPELL_AURA_REMOVED_DOSE, 2);
+    expect(castDoseTriggerTimesMs(lost, t)).toEqual([]);
+    expect(readyAt(lost)).toBe(43);
+    // a first-seen APPLIED_DOSE states a count too: the stack before it is
+    // not in the log
+    const first = unit(LogEvent.SPELL_AURA_APPLIED_DOSE, 2);
+    expect(castDoseTriggerTimesMs(first, t)).toEqual([]);
+    expect(readyAt(first)).toBe(43);
+    // a REMOVED_DOSE after a seen count is a loss, whatever follows it in
+    // the press's window
+    const u = havoc(1);
+    (u.auraEvents as any[]).push(
+      row(LogEvent.SPELL_AURA_REMOVED_DOSE, STACKS, 20_020, { amount: 2 }),
+    );
+    expect(castDoseTriggerTimesMs(u, t)).toEqual([]);
+  });
+  it("一次按键记成两条 SUCCESS 行:一层只记给第一条,Eye Beam 只早回 2.5 s (codex 80-WSL-BW57-13 #3)", () => {
+    const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
+    const single = havoc(1);
+    const twice = havoc(1);
+    (twice.spellCastEvents as any[]).push(
+      makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_001, ""),
+    );
+    expect(castDoseTriggerTimesMs(twice, t)).toEqual([T0 + 20_000]);
+    expect(backAt(twice)).toBeCloseTo(backAt(single), 6);
+    // two presses, a dose each: both count
+    const two = havoc(1);
+    (two.spellCastEvents as any[]).push(
+      makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_200, ""),
+    );
+    (two.auraEvents as any[]).pop();
+    (two.auraEvents as any[]).push(
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 20_010, { amount: 3 }),
+      row(LogEvent.SPELL_AURA_REMOVED_DOSE, STACKS, 20_160, { amount: 2 }),
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 20_210, { amount: 3 }),
+    );
+    expect(castDoseTriggerTimesMs(two, t)).toEqual([T0 + 20_000, T0 + 20_200]);
+  });
+  it("776c428b r589 0:13: 1 stack before, Essence Break to 3 — 25 s, not 27.5", () => {
+    expect(backAt(havoc(1))).toBeCloseTo(-5, 6);
+  });
+  it("2 stacks before, Essence Break fills the fourth: the press's own 25 s", () => {
+    expect(backAt(havoc(2))).toBeCloseTo(-5, 6);
+  });
+  it("fewer than 4 pieces: the dose row alone takes nothing off", () => {
+    expect(backAt(havoc(1, 3))).toBeCloseTo(-2.5, 6);
   });
 });
 

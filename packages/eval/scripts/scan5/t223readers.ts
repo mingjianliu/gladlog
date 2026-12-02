@@ -29,25 +29,29 @@
  *    `unqualified segment differs` (out of the total: a piece the raw rows
  *    bound that is no segment of the product's — dropped by the builder's
  *    qualification, or, once the product reads the shared rows, never made).
- *  - `crisisDmgRedistribution` — a crisis point's `dmg2s` and its
- *    `dangerous` gate (crisisDecisionPoints.ts). The window's exact end is
- *    the HP sample's own millisecond, which the point does not carry, so
- *    this is a BOUND: every redistribution row of the unit inside
- *    `(tMs − DMG_WINDOW_MS − 1000, tMs + 999]` is taken off. Kinds: `holds a
- *    redistribution row` (out of the total), `dangerous may flip`.
+ *  - `crisisDmgRedistribution` — a crisis point's `dmg2s`
+ *    (crisisDecisionPoints.ts), which since pipeline T227 leaves the moved
+ *    health out. Kinds: `a redistribution row beside it` (out of the total:
+ *    a moved row inside `(tMs − DMG_WINDOW_MS − 1000, tMs + 999]`, the
+ *    points the change can touch), `dmg2s exceeds the hits` (the number is
+ *    more than every hit of the point's own window together — the 2 s
+ *    before the HP sample its second reads, `gridHpSample` — on the unit's
+ *    smallest logged max HP: moved health is back inside it).
  */
 import {
   boundBurstWindow,
   boundedBurstSegments,
+  markRoundEndingDeathSecond,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import {
-  CRISIS_MIN_DMG2S,
   crisisDecisionPoints,
   DMG_WINDOW_MS,
 } from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   enemyBurstFilterOf,
   getPressureThreshold,
+  gridHpSample,
   hasOffensiveSpellActive,
   isHealerSpec,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -58,7 +62,10 @@ import {
   isRedistributionRow,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import { buildRosterSides } from "@gladlog/analysis/src/utils/rosterSide";
-import { playableEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import {
+  playableEndMs,
+  roundDamageEndMs,
+} from "@gladlog/analysis/src/utils/roundEnd";
 import {
   THREAT_DAMAGE_WINDOW_MS,
   unitUnderFireAt,
@@ -76,11 +83,7 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "underFireRedistribution|unit-second flips",
   "healingGapRedistribution|amount differs",
   "burstSegmentRedistribution|unqualified segment differs",
-  "crisisDmgRedistribution|holds a redistribution row",
-  // T223 leaves the crisis `dmg2s` as it is: the crisis reference tables
-  // were generated with the moved health inside it, and the two change
-  // together (pipeline T227, GH #115). Counted, not a violation here.
-  "crisisDmgRedistribution|dangerous may flip",
+  "crisisDmgRedistribution|a redistribution row beside it",
 ]);
 
 type Series = { t: number[]; pre: number[] };
@@ -128,6 +131,13 @@ export function run(ctx: IRoundCtx): void {
   const units = ctx.units as any[];
   const sides = buildRosterSides(units);
   const combat = { ...ctx.legacy, startTime: ctx.start, endTime: ctx.end };
+  // the round's end the burst readers stop at (`roundDamageEndMs`, T237)
+  const dmgEnd = roundDamageEndMs({
+    ...(ctx.legacy as any),
+    endTime: ctx.end,
+  });
+  // the under-fire loop walks every second of the slice, as its producer
+  // (`unitUnderFireAt`) reads them; only the burst maps stop at `dmgEnd`
   const sliceEndS = (ctx.end - ctx.start) / 1000;
   if (!(sliceEndS > 0)) return;
 
@@ -162,7 +172,15 @@ export function run(ctx: IRoundCtx): void {
 
   // ── unitUnderFireAt / threatActiveAt
   {
-    const round = { startTime: ctx.start, endTime: ctx.end };
+    // the product's own bounds, with the round's players and bracket
+    // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+    // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+    const round = offensiveReadBounds(
+      ctx.start,
+      ctx.end,
+      ctx.players,
+      (ctx.legacy as any)?.startInfo?.bracket,
+    );
     const thr = new Map<string, number>(
       friends.map((u) => [u.id, getPressureThreshold(u)]),
     );
@@ -293,17 +311,16 @@ export function run(ctx: IRoundCtx): void {
         for (let i = 0; i < s.t.length; i++) {
           // no row after the round's end, raw or shared: the product's
           // per-second floor reads `isRoundLandedDamageRow` against
-          // `combat.endTime` (pipeline T234; B175 stack check, 0 -> 210
+          // `roundDamageEndMs` (pipeline T234, T237; B175 stack check, 0 -> 210
           // qualified segments while this map still read the rows the
           // unit arrays keep after the deciding death)
-          if (s.t[i]! > combat.endTime) continue;
+          if (s.t[i]! > dmgEnd) continue;
           const sec = Math.floor((s.t[i]! - ctx.start) / 1000);
-          out.set(
-            sec,
-            (out.get(sec) ?? 0) + (s.pre[i + 1]! - s.pre[i]!) / max,
-          );
+          out.set(sec, (out.get(sec) ?? 0) + (s.pre[i + 1]! - s.pre[i]!) / max);
         }
       }
+      // …and the round-ending death's own second, as the product marks it
+      markRoundEndingDeathSecond(out, friends, ctx.start, dmgEnd);
       return out;
     };
     const { facts, segments } = boundedBurstSegments(combat, {
@@ -371,31 +388,61 @@ export function run(ctx: IRoundCtx): void {
       points = [];
     }
     const max = maxHpOf(u);
+    let minMax = max;
+    for (const a of (u?.advancedActions ?? []) as any[])
+      if (a.advancedActorMaxHp > 0 && a.advancedActorMaxHp < minMax)
+        minMax = a.advancedActorMaxHp;
+    // the unit's own hits, with the amount the crisis reads
+    const hits = seriesOf(
+      ((u.damageIn ?? []) as any[])
+        .filter(
+          (d) =>
+            !isRedistributionRow(
+              u,
+              d.spellId,
+              d.srcUnitId,
+              d.srcUnitFlags,
+              d.destUnitFlags,
+              sides,
+            ),
+        )
+        .map((d) => ({
+          t: d.timestamp as number,
+          a: Math.abs(d.effectiveAmount ?? d.amount ?? 0),
+        })),
+    );
     for (const p of points) {
       ctx.bump("crisisDmgRedistribution");
       if (!(max > 0)) continue;
-      const r = sumIn(
-        moved.get(u.id)!,
-        p.tMs - DMG_WINDOW_MS - 1000 + 1,
-        p.tMs + 999,
-      );
+      const from = p.tMs - DMG_WINDOW_MS - 1000 + 1;
+      const to = p.tMs + 999;
+      const r = sumIn(moved.get(u.id)!, from, to);
       if (!(r > 0)) continue;
       const id = `${u.name}#${p.tSec}`;
-      const detail = `${u.name} crisis at ${fmtS(p.tSec)}: dmg2s ${(p.dmg2s * 100).toFixed(0)} %${p.dangerous ? " [dangerous]" : ""}; up to ${(r / 1000).toFixed(0)}k (${((r / max) * 100).toFixed(0)} % of max HP) of it is redistribution`;
+      // the point's own window: the 2 s before the HP sample its second
+      // reads, never past the second (`gridHpSample`, the pick the crisis
+      // anchors on — codex 85-tk-L6-T227-1 #1: the sample can sit more than
+      // a second before the tick)
+      const sample = gridHpSample(u, p.tMs);
+      if (!sample) continue;
+      const dmgEnd = Math.min(sample.sampleMs, to);
+      const widest = sumIn(hits, dmgEnd - DMG_WINDOW_MS + 1, dmgEnd);
+      const detail = `${u.name} crisis at ${fmtS(p.tSec)}: dmg2s ${(p.dmg2s * 100).toFixed(0)} %${p.dangerous ? " [dangerous]" : ""}; ${(r / 1000).toFixed(0)}k moved onto it and ${(widest / 1000).toFixed(0)}k of hits in its window`;
       ctx.violate(
         "crisisDmgRedistribution",
-        "holds a redistribution row",
+        "a redistribution row beside it",
         p.tMs,
-        `${id}#holds`,
+        `${id}#beside`,
         detail,
       );
-      if (
-        p.dangerous &&
-        Math.round((p.dmg2s - r / max) * 100) / 100 < CRISIS_MIN_DMG2S
-      )
+      // `dmg2s` is a share of the max HP of the point's own HP sample,
+      // rounded to a whole percent: the unit's SMALLEST logged max HP keeps
+      // this a bound (c38eae19 r1 4:32 — 50 % of a max HP a fifth under the
+      // round's largest)
+      if ((p.dmg2s - 0.005) * minMax > widest + 1)
         ctx.violate(
           "crisisDmgRedistribution",
-          "dangerous may flip",
+          "dmg2s exceeds the hits",
           p.tMs,
           id,
           detail,

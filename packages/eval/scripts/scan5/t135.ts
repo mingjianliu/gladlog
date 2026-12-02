@@ -21,6 +21,7 @@ import {
   cdAvailableAt,
   cdMaybeAvailableAt,
   cdSecondsUntilReady,
+  cooldownViewBefore,
   extractMajorCooldowns,
   type IMajorCooldownInfo,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -29,15 +30,9 @@ import { type IRoundCtx } from "./ctx";
 
 export const CHECKS = ["ledgerPressBeforeBack"] as const;
 
-/** the entry with only the presses before `t` */
-function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
-  const keep = (c: { timeSeconds: number }) => c.timeSeconds < t;
-  return {
-    ...cd,
-    casts: cd.casts.filter(keep),
-    ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
-  };
-}
+/** the entry with only the presses before `t` (the product's view) */
+const before = (cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo =>
+  cooldownViewBefore(cd, t);
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;

@@ -44,6 +44,7 @@ import {
 import {
   isAttackerSideAbsorb,
   isDeferralAbsorb,
+  isDeferralWall,
   sumIncomingPressure,
 } from "../../utils/incomingPressure";
 import {
@@ -225,7 +226,21 @@ export function emitEnemyDefEntries(
             targetUnit,
             // the cast that put an aura up, when logged — not the aura
             matchStartMs + Math.round((d.pressSeconds ?? d.atSeconds) * 1000),
-            { spellId: d.spellId, srcUnitId: enemy.id },
+            // …named by its own cast and presser when they are not the
+            // aura's and the carrier's (T189: a team proc's trigger heals
+            // under the trigger's id, from the monk)
+            {
+              spellId: d.spellId,
+              srcUnitId: d.pressSrcUnitId ?? enemy.id,
+              ...(d.pressSpellId !== undefined
+                ? { pressSpellId: d.pressSpellId }
+                : {}),
+              ...(d.pressLineIndex !== undefined
+                ? { pressLineIndex: d.pressLineIndex }
+                : {}),
+              // an external's cast row is the caster's (GH #225 B4)
+              presser: enemy,
+            },
           )
         : null;
       let line: string;
@@ -371,9 +386,7 @@ export function emitEnemyDefEntries(
             ?.deflectsDirectAttacks === true;
         // Time Dilation (user 2026-10-30): what it held back while up, not
         // the table's 50 % — the damage lands later as the unit's own
-        const deferral = isDeferralAbsorb({
-          spellId: wallTableIdOfAura(d.spellId),
-        });
+        const deferral = isDeferralWall(wallTableIdOfAura(d.spellId));
         const strength = deflects
           ? ENEMY_DEF_DEFLECTS_WORDS
           : deferral

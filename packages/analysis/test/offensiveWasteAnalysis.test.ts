@@ -333,6 +333,71 @@ describe("offensiveWasteAnalysis — buildOffensiveWasteSummary", () => {
     ]);
   });
 
+  it.each([
+    ["204018", 2], // Blessing of Spellwarding stops magic: the Fire hit
+    ["1022", 0], // Blessing of Protection stops physical only
+  ])(
+    "T288 codex #2: a Felblade (button 232893 Physical, hit 213243 Fire) is judged by its hit's school (%s → %i)",
+    (wall, n) => {
+      const press = (dt: number, id: string) =>
+        makeSpellCastEvent(
+          id,
+          matchStart + dt,
+          "enemy-1",
+          "EnemyDK",
+          "dh-1",
+          "Dh",
+          0,
+          "Felblade",
+        );
+      const friend = makeUnit("dh-1", {
+        name: "Dh",
+        spec: CombatUnitSpec.DemonHunter_Havoc,
+        class: CombatUnitClass.DemonHunter,
+        reaction: CombatUnitReaction.Friendly,
+        spellCastEvents: [11_000, 13_000].flatMap((dt) => [
+          press(dt - 1, "213243"),
+          press(dt, "232893"),
+        ]),
+      });
+      friend.damageOut = [
+        {
+          ...makeDamageEvent(matchStart + 5_000, 100_000, "enemy-1"),
+          spellId: "213243",
+          spellName: "Felblade",
+        },
+      ] as never;
+      const enemy = makeUnit("enemy-1", {
+        name: "EnemyDK",
+        reaction: CombatUnitReaction.Hostile,
+        auraEvents: [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            wall,
+            matchStart + 10_000,
+            "enemy-2",
+            "enemy-1",
+            "BUFF",
+          ),
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_REMOVED,
+            wall,
+            matchStart + 18_000,
+            "enemy-2",
+            "enemy-1",
+            "BUFF",
+          ),
+        ],
+      });
+      const events = buildOffensiveWasteSummary(
+        combat,
+        [friend],
+        [enemy],
+      ).events;
+      expect(events.flatMap((e) => e.wasteCasts)).toHaveLength(n);
+    },
+  );
+
   it("round-1 retest idx 43: a spell of a school the immunity does not cover is no waste (Chaos Bolt into Blessing of Protection)", () => {
     const friend = makeUnit("lock-1", {
       name: "Lock",
@@ -1347,7 +1412,12 @@ describe("pressLandingRows — the attack a press landed as (fact7 r5)", () => {
       { id: "Creature-1", ownerId: "hunter-1", missesOut: [miss] },
     ] as never);
     const rows = pressLandingRows([press], (p) => p.atMs, caster, []);
-    expect(rows.get(press)).toEqual({ atMs: 1_000, spellId: null, hit: false });
+    expect(rows.get(press)).toEqual({
+      atMs: 1_000,
+      spellId: null,
+      hit: false,
+      atPress: true,
+    });
   });
 
   it("a press that landed as an aura has no attack row", () => {

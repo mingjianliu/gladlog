@@ -47,16 +47,16 @@ import {
   isInterruptUsable,
 } from "./enemyInterrupts";
 import {
+  damageSentAmount,
   isAttackerSideAbsorb,
-  isDamageSentRow,
   isDeferralAbsorb,
 } from "./incomingPressure";
 import {
+  cdBackForPressInSecond,
   createKillWindowFactsComputer,
   hasPressOnlyTag,
   type IKillWindowFactsComputer,
   type IKillWindowGateFacts,
-  cdBackForPressInSecond,
   killWindowAcquittal,
   killWindowFactsSuffix,
   PRESS_ONLY_LEGEND,
@@ -300,16 +300,13 @@ export function computeSlackSegments(
         return t >= s.fromSeconds && t < s.toSeconds;
       };
       const ownerDamage = owner.damageOut
-        .filter(
-          (d) =>
-            inSeg(d.logLine.timestamp) &&
-            enemyIds.has(d.destUnitId) &&
-            isDamageSentRow(d),
-        )
+        .filter((d) => inSeg(d.logLine.timestamp) && enemyIds.has(d.destUnitId))
         // Damage events carry NEGATIVE effectiveAmount (absorbs positive);
         // max(0,·) counted absorbed-only damage — "your damage 0k" while
         // Starsurges landed (invariant sweep, raw-log verified 2026-07-16).
-        .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
+        // What was sent (`damageSentAmount`, a deferral shield's row with
+        // its sign — user ruling 2026-11-26, T283).
+        .reduce((sum, d) => sum + damageSentAmount(d), 0);
       const casts = owner.spellCastEvents.filter(
         (e) =>
           e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -441,16 +438,13 @@ export function computeContestedSegments(
         return t >= s.fromSeconds && t < s.toSeconds;
       };
       const ownerDamage = owner.damageOut
-        .filter(
-          (d) =>
-            inSeg(d.logLine.timestamp) &&
-            enemyIds.has(d.destUnitId) &&
-            isDamageSentRow(d),
-        )
+        .filter((d) => inSeg(d.logLine.timestamp) && enemyIds.has(d.destUnitId))
         // Damage events carry NEGATIVE effectiveAmount (absorbs positive);
         // max(0,·) counted absorbed-only damage — "your damage 0k" while
         // Starsurges landed (invariant sweep, raw-log verified 2026-07-16).
-        .reduce((sum, d) => sum + Math.abs(d.effectiveAmount), 0);
+        // What was sent (`damageSentAmount`, a deferral shield's row with
+        // its sign — user ruling 2026-11-26, T283).
+        .reduce((sum, d) => sum + damageSentAmount(d), 0);
       const casts = owner.spellCastEvents.filter(
         (e) =>
           e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -745,6 +739,8 @@ export function computeContestedTradeFacts(
       enemies,
       matchStartMs + seg.fromSeconds * 1000,
       combat.units ? Object.values(combat.units) : undefined,
+      // the shared cooldown model (GH #159 family 3, pipeline T366)
+      combat as AtomicArenaCombat,
     );
     const enemyInterruptsReady = interrupts.filter(isInterruptUsable).length;
 
@@ -810,8 +806,13 @@ function ccFirstReachSecond(
   const blockers = ccTargetBlockerIntervals(healer, combat, spellId);
   const immuneAt = (t: number) =>
     blockers.some((iv) => iv.fromS < t + 1 && t < iv.toS);
+  // …and the healer was alive to take it (codex 85-tk-L5-T278-1 #2: a
+  // healer dead at 3:24.845 drew a Psychic Scream at 3:25 once its wiped
+  // Adaptation lockout read on cooldown, T278)
+  const deathMs = firstDeathMs(healer);
   for (let t = Math.floor(seg.fromSeconds); t < seg.toSeconds; t++)
     if (
+      combat.startTime + Math.max(t, seg.fromSeconds) * 1000 < deathMs &&
       usableAt(Math.max(t, seg.fromSeconds)) &&
       !immuneAt(t) &&
       ccReachAt(owner, healer, reach, zone, combat.startTime + t * 1000).ok

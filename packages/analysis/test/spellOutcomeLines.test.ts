@@ -212,6 +212,10 @@ describe("reflectedSpells (0051f0c9)", () => {
       advancedActions: advanced(500_000),
     });
     expect(reflectedSpells([small, unit("Player-W")], T0)).toHaveLength(0);
+    // T406: a scan reads the chain the floor drops by passing no floor
+    const unfloored = reflectedSpells([small, unit("Player-W")], T0, 0);
+    expect(unfloored).toHaveLength(1);
+    expect(unfloored[0]!.damageBack).toBe(4_000);
     const out = reflectedSpells([big, unit("Player-W")], T0);
     expect(out).toHaveLength(1);
     expect(out[0]!.damageBack).toBe(300_000);
@@ -231,6 +235,111 @@ describe("reflectedSpells (0051f0c9)", () => {
     });
     const [r] = reflectedSpells([caster, unit("Player-W")], T0);
     expect(r!.damageBack).toBe(112_000);
+  });
+  it("T285: a Spell Reflection return whose millisecond names the reflected spell (BROKEN_SPELL breaker) goes to that spell's reflect, not the nearest", () => {
+    // 41243fd2 r5 3:17.914 / 3:18.033: Fireball and Pyroblast reflected;
+    // returns under 23920 at 3:18.338 (it broke Earthgrab "by Fireball")
+    // and 3:18.560 — both went to the nearer Pyroblast row
+    const at = (ms: number) => ({ timestamp: T0 + ms });
+    const reflect = (spellId: string, ms: number) => ({
+      spellId,
+      spellName: "x",
+      missType: "REFLECT",
+      destUnitId: "Player-W",
+      logLine: at(ms),
+    });
+    const back = (amt: number, ms: number) => ({
+      spellId: "23920",
+      srcUnitId: "Player-W",
+      effectiveAmount: -amt,
+      logLine: at(ms),
+    });
+    const broken = (breaker: string, ms: number) => ({
+      spellId: "64695",
+      srcUnitId: "Player-P",
+      destUnitId: "Player-P",
+      logLine: {
+        event: LogEvent.SPELL_AURA_BROKEN_SPELL,
+        ...at(ms),
+        parameters: ["", "", "", "", "", "", "", "", "", "", "", breaker, "x"],
+      },
+    });
+    const caster = (named: boolean) =>
+      unit("Player-P", {
+        missesOut: [reflect("133", 4_914), reflect("11366", 5_033)],
+        damageIn: [back(178_109, 5_338), back(178_533, 5_560)],
+        auraEvents: named ? [broken("133", 5_338)] : [],
+        advancedActions: advanced(900_000),
+      });
+    const by = (out: ReturnType<typeof reflectedSpells>) =>
+      Object.fromEntries(out.map((r) => [r.spellId, r.damageBack]));
+    expect(by(reflectedSpells([caster(true), unit("Player-W")], T0))).toEqual({
+      "133": 178_109,
+      "11366": 178_533,
+    });
+    // no naming: the nearest row, as before
+    expect(by(reflectedSpells([caster(false), unit("Player-W")], T0))).toEqual({
+      "11366": 356_642,
+    });
+    // codex -1 #1: a breaker another hit of that spell explains (a second
+    // mage's Frostbolt in that ms) names nothing — nearest again
+    const frost = unit("Player-P", {
+      missesOut: [reflect("116", 4_900), reflect("11366", 5_033)],
+      damageIn: [
+        back(178_109, 5_338),
+        {
+          spellId: "116",
+          srcUnitId: "Player-M2",
+          effectiveAmount: -30_000,
+          logLine: at(5_330),
+        },
+      ],
+      auraEvents: [broken("116", 5_338)],
+      advancedActions: advanced(900_000),
+    });
+    expect(by(reflectedSpells([frost, unit("Player-W")], T0))).toEqual({
+      "11366": 178_109,
+    });
+    // codex -2: the same hit in the row's own millisecond with no line
+    // order, and a break sourced to the second mage with no hit row at all
+    const sameMs = unit("Player-P", {
+      missesOut: [reflect("116", 4_900), reflect("11366", 5_033)],
+      damageIn: [
+        back(178_109, 5_338),
+        {
+          spellId: "116",
+          srcUnitId: "Player-M2",
+          effectiveAmount: -30_000,
+          logLine: at(5_338),
+        },
+      ],
+      auraEvents: [broken("116", 5_338)],
+      advancedActions: advanced(900_000),
+    });
+    expect(by(reflectedSpells([sameMs, unit("Player-W")], T0))).toEqual({
+      "11366": 178_109,
+    });
+    const thirdParty = unit("Player-P", {
+      missesOut: [reflect("116", 4_900), reflect("11366", 5_033)],
+      damageIn: [back(178_109, 5_338)],
+      auraEvents: [{ ...broken("116", 5_338), srcUnitId: "Player-M2" }],
+      advancedActions: advanced(900_000),
+    });
+    expect(by(reflectedSpells([thirdParty, unit("Player-W")], T0))).toEqual({
+      "11366": 178_109,
+    });
+    // codex -1 #2: a named chain past the direct-return window (its last
+    // REFLECT row 3,050 ms before the row) is not preferred — the gate does
+    // not see it
+    const old = unit("Player-P", {
+      missesOut: [reflect("133", 2_288), reflect("11366", 2_407)],
+      damageIn: [back(178_109, 5_338)],
+      auraEvents: [broken("133", 5_338)],
+      advancedActions: advanced(900_000),
+    });
+    expect(by(reflectedSpells([old, unit("Player-W")], T0))).toEqual({
+      "11366": 178_109,
+    });
   });
   it("a scripted damage spell the profile misses (Fel Lance) owns the reflector's own-id return when its caster's hits of it are in the round", () => {
     const FEL_LANCE = "206966";
@@ -429,9 +538,9 @@ describe("sanctuaryRemovals — the mechanics Blessing of Sanctuary removes (fac
     const holder = unit("Player-H", {
       auraEvents: [aura("47476"), aura("118"), aura("116947")],
     });
-    expect(sanctuaryRemovals([pal, holder], T0).map((r) => r.ccSpellId)).toEqual([
-      "47476",
-    ]);
+    expect(
+      sanctuaryRemovals([pal, holder], T0).map((r) => r.ccSpellId),
+    ).toEqual(["47476"]);
     expect(sanctuaryRemovesControl("853")).toBe(true); // Hammer of Justice, stun
     expect(sanctuaryRemovesControl("8122")).toBe(true); // Psychic Scream, fear
     expect(sanctuaryRemovesControl("6789")).toBe(true); // Mortal Coil, horror
@@ -530,5 +639,289 @@ describe("reflectCount (codex 20-G3 #2)", () => {
     expect(
       reflectCount(priest, "8092", [ms(21.017), ms(21.632), ms(22.06)]),
     ).toBe(1);
+  });
+});
+
+describe("reflectedSpells — one press and its own companion damage (T406, user ruling B1)", () => {
+  const advanced = (maxHp: number) =>
+    [0, 10_000, 20_000].map((ms) => ({
+      advancedActorId: "Player-P",
+      advancedActorMaxHp: maxHp,
+      advancedActorCurrentHp: maxHp,
+      logLine: { timestamp: T0 + ms },
+    }));
+  const reflect = (spellId: string, tS: number) => ({
+    spellId,
+    spellName: "x",
+    missType: "REFLECT",
+    destUnitId: "Player-W",
+    srcUnitId: "Player-P",
+    logLine: { timestamp: T0 + tS * 1000 },
+  });
+  const hitBack = (spellId: string, tS: number, amt: number) => ({
+    spellId,
+    srcUnitId: "Player-W",
+    effectiveAmount: -amt,
+    logLine: { timestamp: T0 + tS * 1000 },
+  });
+  const hitOut = (spellId: string, tS: number) => ({
+    spellId,
+    srcUnitId: "Player-P",
+    destUnitId: "Player-X",
+    effectiveAmount: 10_000,
+    logLine: { timestamp: T0 + tS * 1000 },
+  });
+  /** the round's own evidence that Wicked Reaping fires with Demonbolt:
+   * three earlier Demonbolts, each with its Wicked Reaping row */
+  const reapingHistory = {
+    casts: [30, 40, 50].map((t) => cast("264178", t, "Player-X")),
+    rows: [30, 40, 50].map((t) => hitOut("449826", t + 0.004)),
+  };
+  const run = (over: Record<string, any>) =>
+    reflectedSpells(
+      [
+        unit("Player-P", {
+          advancedActions: advanced(500_000),
+          ...over,
+          spellCastEvents: [
+            ...(over.spellCastEvents ?? []),
+            ...(over.history ? reapingHistory.casts : []),
+          ],
+          damageOut: over.history ? reapingHistory.rows : [],
+        }),
+        unit("Player-W"),
+      ],
+      T0,
+    );
+
+  it("无施法行的触发(Wicked Reaping)和它那次 Demonbolt 合成一行,同毫秒读完条的 Tyrant 不算", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [
+        cast("265187", 4.995, ""),
+        cast("264178", 5.004, "Player-W"),
+      ],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 20_000),
+        hitBack("264178", 5.7, 15_000),
+      ],
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.spellName).toBe("Wicked Reaping and Demonbolt");
+    expect(out[0]!.damageBack).toBe(35_000);
+    expect(out[0]!.rowSpellNames).toEqual(["Wicked Reaping", "Demonbolt"]);
+    expect(out[0]!.atSeconds).toBeCloseTo(4.995);
+  });
+
+  it("回合里没有它和该按键同出的证据,无施法行的触发不挂上去(codex #2:Blackened Soul 挨着 Conflagrate)", () => {
+    const out = run({
+      spellCastEvents: [cast("264178", 5.004, "Player-W")],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 20_000),
+        hitBack("264178", 5.7, 15_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("副本施法行(Twin Flame)跟随同毫秒的 Living Flame 按键", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-W"),
+        cast("1265980", 5, "Player-W"),
+      ],
+      missesOut: [reflect("361469", 5.4), reflect("1265980", 5.45)],
+      damageIn: [
+        hitBack("361469", 5.5, 15_000),
+        hitBack("1265980", 5.5, 15_000),
+      ],
+    });
+    expect(out.map((r) => [r.spellName, r.damageBack])).toEqual([
+      ["Living Flame and Twin Flame", 30_000],
+    ]);
+  });
+
+  it("施法打向一个敌人、跳到另一个敌人身上被反射,照样是这次按键(bdd3f01c r3 1:05)", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-X"),
+        cast("1265980", 5, "Player-X"),
+        cast("356995", 5.001, "Player-X"),
+      ],
+      missesOut: [reflect("361500", 5.12), reflect("1265980", 5.52)],
+      damageIn: [
+        hitBack("361500", 5.2, 20_000),
+        hitBack("1265980", 5.6, 9_000),
+      ],
+    });
+    expect(out.map((r) => [r.spellName, r.damageBack])).toEqual([
+      ["Living Flame and Twin Flame", 29_000],
+    ]);
+  });
+
+  it("两次各自的按键从不相加", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("980", 5, "Player-W"),
+        cast("172", 5.8, "Player-W"),
+      ],
+      missesOut: [reflect("980", 5), reflect("172", 5.8)],
+      damageIn: [hitBack("980", 5.1, 15_000), hitBack("172", 5.9, 15_000)],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("同一法术两次被反射(×2)的链不和伴随相加(codex #1)", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [
+        cast("264178", 5.004, "Player-W"),
+        cast("264178", 6.1, "Player-W"),
+      ],
+      missesOut: [
+        reflect("449826", 4.995),
+        reflect("264178", 5.6),
+        reflect("264178", 6.7),
+      ],
+      damageIn: [
+        hitBack("449826", 5.0, 10_000),
+        hitBack("264178", 5.7, 9_000),
+        hitBack("264178", 6.8, 9_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("0.9 秒后又一次同名施法(打向别人):分不清是哪次,两条各自单读(codex 1b #3,保守)", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [
+        cast("264178", 5.004, "Player-W"),
+        cast("264178", 5.9, "Player-X"),
+      ],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.92)],
+      damageIn: [
+        hitBack("449826", 5.0, 15_000),
+        hitBack("264178", 6.0, 15_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("无施法行的触发一条链跨过宿主的下一次施法,就不挂到第一次上(codex 1b)", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [
+        cast("264178", 5.004, "Player-W"),
+        cast("264178", 6.1, "Player-W"),
+      ],
+      missesOut: [
+        reflect("449826", 4.995),
+        reflect("264178", 5.6),
+        reflect("449826", 6.095),
+      ],
+      damageIn: [
+        hitBack("449826", 5.0, 9_000),
+        hitBack("449826", 6.1, 9_000),
+        hitBack("264178", 5.7, 10_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("两次按键(第二次打向别人、跳到同一反射者)不合成一行(codex 1c #1)", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-W"),
+        cast("1265980", 5, "Player-W"),
+        cast("361469", 6, "Player-X"),
+      ],
+      missesOut: [
+        reflect("361469", 5.1),
+        reflect("1265980", 5.5),
+        reflect("361469", 6.1),
+      ],
+      damageIn: [
+        hitBack("361469", 5.2, 9_000),
+        hitBack("1265980", 5.6, 10_000),
+        hitBack("361469", 6.2, 9_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("反射行早于选中的施法行、前面还有一次施法:两次按键,不合成(codex 1d)", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-W"),
+        cast("361469", 6, "Player-X"),
+        cast("1265980", 6, "Player-X"),
+      ],
+      missesOut: [
+        reflect("361469", 5.96),
+        reflect("361469", 6.1),
+        reflect("1265980", 6.5),
+      ],
+      damageIn: [
+        hitBack("361469", 5.98, 9_000),
+        hitBack("361469", 6.2, 9_000),
+        hitBack("1265980", 6.6, 10_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("最近的宿主不能带伴随时,伴随不改挂到更远的按键上(codex 1e)", () => {
+    const out = run({
+      spellCastEvents: [
+        cast("361469", 5, "Player-W"),
+        cast("361469", 6, "Player-X"),
+        cast("1265980", 6, "Player-X"),
+        cast("362969", 6.03, "Player-W"),
+      ],
+      missesOut: [
+        reflect("361469", 5.96),
+        reflect("361469", 6.1),
+        reflect("1265980", 6.5),
+        reflect("362969", 6.05),
+      ],
+      damageIn: [
+        hitBack("361469", 5.98, 6_000),
+        hitBack("361469", 6.2, 6_000),
+        hitBack("1265980", 6.6, 10_000),
+        hitBack("362969", 6.1, 16_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
+  });
+
+  it("单独就过线的那个照旧自己一行,伴随的不并进去", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [cast("264178", 5.004, "Player-W")],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 10_000),
+        hitBack("264178", 5.7, 30_000),
+      ],
+    });
+    expect(out.map((r) => [r.spellName, r.damageBack])).toEqual([
+      ["Demonbolt", 30_000],
+    ]);
+  });
+
+  it("触发离按键超过 PRESS_EFFECT_LEAD_MS 就不挂上去", () => {
+    const out = run({
+      history: true,
+      spellCastEvents: [cast("264178", 5.2, "Player-W")],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 20_000),
+        hitBack("264178", 5.7, 15_000),
+      ],
+    });
+    expect(out).toHaveLength(0);
   });
 });

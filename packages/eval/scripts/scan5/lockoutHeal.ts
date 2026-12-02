@@ -10,6 +10,7 @@
  * span of a spell whose name is on one of the healer's heal or absorb rows.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { isDeferralAbsorb } from "@gladlog/analysis/src/utils/incomingPressure";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
@@ -30,7 +31,12 @@ export function run(ctx: IRoundCtx): void {
     const healer = ctx.byName.get(m[1]!);
     if (!healer) continue;
     const healNames = new Set(
-      [...(healer.healOut ?? []), ...(healer.absorbsOut ?? [])].map((r: any) =>
+      [
+        ...(healer.healOut ?? []),
+        // a deferral shield's rows are no heal (`isDeferralAbsorb`, as the
+        // product's healNamesOf — T303 review 1c #9)
+        ...(healer.absorbsOut ?? []).filter((r: any) => !isDeferralAbsorb(r)),
+      ].map((r: any) =>
         getEnglishSpellName(r.spellId ?? "", r.spellName ?? ""),
       ),
     );

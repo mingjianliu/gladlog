@@ -16,7 +16,11 @@ const MATCH_START = 1_000_000;
 
 describe("enemyCDs — timeline reconstruction", () => {
   function makeCombat() {
-    return { startTime: MATCH_START, endTime: MATCH_START + 120_000 } as any;
+    return {
+      startTime: MATCH_START,
+      endTime: MATCH_START + 120_000,
+      startInfo: { zoneId: "1672" },
+    } as any;
   }
 
   it("filters and deduplicates enemy offensive casts (B60)", () => {

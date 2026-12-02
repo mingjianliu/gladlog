@@ -58,6 +58,12 @@ describe("fact7 channelOutlived — what an off-GCD press does to a channel", ()
   const UP = "421453";
   const PAIN_SUPPRESSION = "33206";
   const SHIMMER = "212653";
+  const shieldGone = (s: number) =>
+    ({
+      spellId: UP,
+      srcUnitId: "h",
+      logLine: { event: LogEvent.SPELL_AURA_REMOVED, timestamp: ms(s) },
+    }) as never;
   const bolt = (s: number) =>
     ({
       spellId: "421543",
@@ -97,6 +103,82 @@ describe("fact7 channelOutlived — what an off-GCD press does to a channel", ()
       3.47,
     );
   });
+  it("a press before the first bolt, the bolts running on after it, ended nothing (T284: acc115f2 r0, Shadow Word: Death 1 ms in, bolts 1.08–5.88 s)", () => {
+    const unit = {
+      id: "h",
+      spellCastEvents: [press(UP, 0), press("32379", 0.001), press("586", 6.2)],
+      damageOut: [bolt(1.08), bolt(3), bolt(5.88)],
+      healOut: [],
+    };
+    expect(nextPressEndingChannelMs(unit, UP, ms(0))).toBe(ms(6.2));
+    expect(channelEndSeconds(unit, UP, 0, 6.5, T0, "Ultimate Penitence")).toBe(
+      5.88,
+    );
+  });
+  it("a press before the first bolt ends it when no bolt follows (T284: a real cancel)", () => {
+    const cancelled = {
+      id: "h",
+      spellCastEvents: [press(UP, 0), press("32379", 0.05)],
+      damageOut: [],
+      healOut: [],
+    };
+    expect(nextPressEndingChannelMs(cancelled, UP, ms(0))).toBe(ms(0.05));
+  });
+  it("an effect row in the channel's own millisecond, a press, effects after: the press ends it (codex 85-tk-L5-T284-1 #1)", () => {
+    const unit = {
+      id: "h",
+      spellCastEvents: [press(UP, 0), press("32379", 0.084)],
+      damageOut: [bolt(0), bolt(0.5), bolt(2.5)],
+      healOut: [],
+    };
+    expect(nextPressEndingChannelMs(unit, UP, ms(0))).toBe(ms(0.084));
+  });
+  it("an instant cast with its START row, a Penance 1 ms in, bolts after: it runs on (codex 85-tk-L5-T284-1c #1 / #3)", () => {
+    const shadowMend = press("186263", 0.001);
+    const begun = {
+      id: "h",
+      spellCastEvents: [press(UP, 0), shadowMend],
+      castStartEvents: [shadowMend],
+      damageOut: [bolt(0.84), bolt(3), bolt(5.274)],
+      healOut: [],
+    };
+    expect(nextPressEndingChannelMs(begun, UP, ms(0))).toBe(Infinity);
+    // the round ends 1.5 s in: six heals in 0.9 s are the channel's
+    const cut = {
+      id: "h",
+      spellCastEvents: [press(UP, 0), press("47540", 0.001)],
+      damageOut: [0.611, 0.8, 1.0, 1.2, 1.4, 1.524].map(bolt),
+      healOut: [],
+    };
+    expect(nextPressEndingChannelMs(cut, UP, ms(0))).toBe(Infinity);
+  });
+  it("presses in the ascent before the bolts, all 25 after them, end nothing (codex 85-tk-L5-T284-1b #1: Shadow Word: Pain 132 ms, a shield 236 ms in)", () => {
+    const unit = {
+      id: "h",
+      spellCastEvents: [
+        press(UP, 0),
+        press("589", 0.132),
+        press("17", 0.236),
+        press("586", 5.2),
+      ],
+      damageOut: [bolt(0.8), bolt(2.5), bolt(4.6)],
+      healOut: [],
+    };
+    expect(nextPressEndingChannelMs(unit, UP, ms(0))).toBe(ms(5.2));
+  });
+  it("a channel DB2 marks is ended by the press whatever its rows do (Penance: codex 85-tk-L5-T284-1b #4, its one late volley after a Fade)", () => {
+    const PENANCE = "47540";
+    const unit = {
+      id: "h",
+      spellCastEvents: [press(PENANCE, 0), press("586", 0.087)],
+      damageOut: [
+        { ...(bolt(1.1) as object), spellId: "47666", spellName: "Penance" },
+        { ...(bolt(2.4) as object), spellId: "47666", spellName: "Penance" },
+      ] as never[],
+      healOut: [],
+    };
+    expect(nextPressEndingChannelMs(unit, PENANCE, ms(0))).toBe(ms(0.087));
+  });
   it("Ultimate Penitence's aura is the 6.5 s shield: its last bolt ends the channel (7a404f6a: bolts to 5.05 s, Fade at 5.25 s)", () => {
     const unit = {
       id: "h",
@@ -108,6 +190,44 @@ describe("fact7 channelOutlived — what an off-GCD press does to a channel", ()
       5.05,
     );
   });
+  it("a shield used up before the bolts ends no channel: the last bolt does (T284: 605 cover ec1fd439 r6, 421453 REMOVED 0.72 s in, bolts 0.82–5.82 s)", () => {
+    const unit = {
+      id: "h",
+      spellCastEvents: [press(UP, 0)],
+      auraEvents: [shieldGone(0.72)],
+      damageOut: [bolt(0.82), bolt(3.1), bolt(5.82)],
+      healOut: [],
+    };
+    expect(channelEndSeconds(unit, UP, 0, 0.72, T0, "Ultimate Penitence")).toBe(
+      5.82,
+    );
+  });
+
+  it("an end the log does not show as the shield's REMOVED (the round's) still bounds the bolts (605 cover 23-1-56 0:30)", () => {
+    const unit = {
+      id: "h",
+      spellCastEvents: [press(UP, 0)],
+      damageOut: [bolt(0.5), bolt(0.85), bolt(2.2)],
+      healOut: [],
+    };
+    expect(channelEndSeconds(unit, UP, 0, 0.9, T0, "Ultimate Penitence")).toBe(
+      0.85,
+    );
+  });
+
+  it("the bolts are read to the next press of it, not past", () => {
+    const unit = {
+      id: "h",
+      spellCastEvents: [press(UP, 0), press(UP, 4)],
+      auraEvents: [shieldGone(0.72)],
+      damageOut: [bolt(0.82), bolt(3.1), bolt(4.5)],
+      healOut: [],
+    };
+    expect(channelEndSeconds(unit, UP, 0, 0.72, T0, "Ultimate Penitence")).toBe(
+      3.1,
+    );
+  });
+
   it("a bolt that missed or that a shield ate is a bolt (7a404f6a 1:01: into a Grounding Totem from 3.0 s)", () => {
     const missed = {
       spellId: "421543",
@@ -269,6 +389,76 @@ describe("fact7 unseenEndOpener — what ends a stealth nobody saw end", () => {
         units(debuff("82691", 11)),
       ),
     ).toBe(Infinity);
+  });
+  it("T261: a Polymorph that came off above Greater Invisibility's APPLIED in its millisecond is no action after it (0c2f3878 16:20:00.769)", () => {
+    const at = (row: object, s: number, line: number) =>
+      ({
+        ...row,
+        logLine: {
+          ...(row as { logLine: object }).logLine,
+          timestamp: ms(s),
+          lineIndex: line,
+        },
+      }) as never;
+    const poly = at(press("118", 67.3), 67.3, 1);
+    const polyDebuff = at(debuff("118", 67.3), 67.3, 5);
+    // the raw order: Polymorph SUCCESS (1), invisibility APPLIED (2), its two
+    // cast rows (3, 4), the Polymorph DEBUFF APPLIED (5)
+    expect(
+      holderFirstOwnActionAfterMs(
+        holder([poly]),
+        ms(67.3),
+        GREATER_INVISIBILITY,
+        units(polyDebuff),
+        2,
+      ),
+    ).toBe(Infinity);
+    // a Polymorph pressed below the APPLIED is the mage acting again
+    const polyBelow = at(press("118", 67.3), 67.3, 4);
+    expect(
+      holderFirstOwnActionAfterMs(
+        holder([polyBelow]),
+        ms(67.3),
+        GREATER_INVISIBILITY,
+        units(polyDebuff),
+        2,
+      ),
+    ).toBe(ms(67.3));
+    // no press row at all (fact7 D59, a lost cast row): the debuff still ends it
+    expect(
+      holderFirstOwnActionAfterMs(
+        holder(),
+        ms(67.3),
+        GREATER_INVISIBILITY,
+        units(polyDebuff),
+        2,
+      ),
+    ).toBe(ms(67.3));
+    // a cast row of the application's millisecond with no row index says
+    // nothing about its order (codex 85-mac-minifix-T261-1 #2)
+    const polyNoIndex = {
+      ...(press("118", 67.3) as object),
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms(67.3) },
+    } as never;
+    expect(
+      holderFirstOwnActionAfterMs(
+        holder([polyNoIndex]),
+        ms(67.3),
+        GREATER_INVISIBILITY,
+        units(polyDebuff),
+        2,
+      ),
+    ).toBe(ms(67.3));
+    // a press on another unit is not this debuff's press
+    expect(
+      holderFirstOwnActionAfterMs(
+        holder([at(press("118", 67.3, "other"), 67.3, 1)]),
+        ms(67.3),
+        GREATER_INVISIBILITY,
+        units(polyDebuff),
+        2,
+      ),
+    ).toBe(ms(67.3));
   });
 });
 

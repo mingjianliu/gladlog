@@ -10,10 +10,11 @@
  *
  *  - `petDispel` (R2): a SPELL_DISPEL whose source is a pet of player P (a
  *    unit whose `ownerId` is P). No [PURGE] / [ENEMY PURGE] / [ENEMY
- *    CLEANSE] line at that second, and no [MINOR DISPELS] line, may credit
- *    P's pid with that dispel spell without `'s pet` / `'s guardian` /
- *    `'s totem` (`summonKindOf`'s words; P casting the spell
- *    itself in the round exempts it).
+ *    CLEANSE] / [CLEANSE] line at that second, and no [MINOR DISPELS] line,
+ *    may credit P's pid with that dispel spell without `'s pet` /
+ *    `'s guardian` / `'s totem` (`summonKindOf`'s words) or, on the owner's
+ *    team's `[CLEANSE]` line, the `(pet)` tag after the dispel spell (P
+ *    casting the spell itself in the round exempts it).
  *  - `enemyTrinketOutOf` (R3): an enemy's Gladiator's Medallion cast at
  *    which one of our CC / disarm / silence auras on that enemy was REMOVED
  *    within −25…+50 ms (the trinket's own removal cluster,
@@ -226,12 +227,14 @@ function runRound(ctx: IContext): void {
       if (x.srcUnitId !== pet.id) continue;
       if (x.logLine.timestamp < start || x.logLine.timestamp > legacy.endTime)
         continue;
-      const spell = x.spellName as string;
+      // the name the lines print (T276: a localized log's own name matched
+      // no line, so its pet dispels were never judged — 605 874ef46e)
+      const spell = getEnglishSpellName(x.spellId, x.spellName as string);
       const ownerCastsIt = (owner.actionOut ?? []).some(
         (y: any) =>
           y.logLine.event === LogEvent.SPELL_DISPEL &&
           y.srcUnitId === owner.id &&
-          y.spellName === spell,
+          getEnglishSpellName(y.spellId, y.spellName as string) === spell,
       );
       if (ownerCastsIt) continue;
       bump("petDispel");
@@ -244,6 +247,9 @@ function runRound(ctx: IContext): void {
           !new RegExp(`\\]   ${op.pid}\\([^)]*\\)'s (pet|guardian|totem)`).test(
             l,
           ) &&
+          // the owner's-team line names the owner and tags the pet after the
+          // dispel spell (cleanse.ts `petTag`, B45): `… (Singe Magic) (pet)`
+          !l.includes(`(${spell}) (pet)`) &&
           l.includes(spell),
       );
       if (credited)

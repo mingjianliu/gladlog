@@ -78,7 +78,10 @@
  * product's number at the product's date: the dated rules are asked with
  * the parser's timestamps (utils/logEra.ts says why).
  */
-import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  INTENT_GUARD_GCD_S,
+  NOT_READY_REASONS,
+} from "@gladlog/analysis/src/analysis/candidates/shared";
 import { kickLockoutSeconds } from "@gladlog/analysis/src/data/spellEffectData";
 import { schoolLockedBy } from "@gladlog/analysis/src/data/spellSchools";
 import {
@@ -108,10 +111,10 @@ const MAX_GAP_S = 20;
 const EARLY_MS = 15;
 /** The longest global cooldown: a "not ready" refusal this long after the
  * interrupt is not the interrupted cast's own. */
-const GCD_MS = 1_500;
+const GCD_MS = INTENT_GUARD_GCD_S * 1000;
 /** Auras whose DB2 row shortens or lengthens the interrupt mechanic on the
  * unit that holds them (SpellEffect aura 232 MOD_MECHANIC_DURATION, misc 26)
- * — every such row of the build, fetched 2026-11-11 (12.1.7.70740); the
+ * — every such row of the build (12.1.5.70391, re-read 2026-11-25); the
  * `ask DB2 first` leg. `db2` is what the row's base and PvpMultiplier say
  * the multiplier is; the split below is the corpus leg. A product entry
  * (`KICK_LOCKOUT_VICTIM_AURAS`) overrides the name and number here. */

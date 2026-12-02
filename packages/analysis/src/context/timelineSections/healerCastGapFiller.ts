@@ -400,6 +400,7 @@ export function emitHealerCastGapFillerEntries(
     const hp = hpAtPress(unit, e.timestamp, {
       spellId: e.spellId ?? "",
       srcUnitId: owner.id,
+      presser: owner,
     });
     return hp === null ? "" : ` (${hp}% HP)`;
   };
@@ -673,6 +674,7 @@ export function emitHealerCastGapFillerEntries(
         displayName,
         true,
         AOE_CC_LANDING_WINDOW_S[e.spellId] ?? undefined,
+        owner.id,
       );
       if (matchingAoe) {
         effectiveTargetPart = formatAoeTargetPart(matchingAoe, targetPart);

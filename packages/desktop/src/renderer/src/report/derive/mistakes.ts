@@ -12,6 +12,7 @@ import {
   RETIRED_TYPES,
 } from "@gladlog/analysis";
 import { parseSyncReadyCdEntry } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
+import type { FactParts } from "@gladlog/analysis/src/analysis/phraseParts";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import {
@@ -24,6 +25,7 @@ import { dispelSummaryOf } from "./dispelSummary";
 import { idMemo } from "./idMemo";
 import { kickKindLabel } from "./kickText";
 import { toLegacySafe } from "./legacySource";
+import { factText } from "./phraseText";
 import { sourceMemo } from "./sourceMemo";
 import { type TimeRange, tInRange } from "./timeRange";
 import type { ReportSource } from "./types";
@@ -339,6 +341,9 @@ export type MistakeText =
   | {
       kind: "candidate";
       facts: Record<string, string | undefined>;
+      /** the facts that are phrases, structured (`CandidateEvent.factParts`,
+       * GH #229) — absent on a round cached before they existed */
+      parts?: FactParts;
     }
   | {
       kind: "kick";
@@ -373,7 +378,10 @@ function mistakeDetail(
 ): string {
   switch (text.kind) {
     case "candidate":
-      return candidateDetail({ type, facts: text.facts }, lang);
+      return candidateDetail(
+        { type, facts: text.facts, parts: text.parts },
+        lang,
+      );
     case "kick":
       return text.kickKind !== "missed"
         ? translate(lang, "report.mistakes.kickRefused", {
@@ -439,22 +447,63 @@ export function syncReadyCdsText(
 }
 
 /**
- * A candidate's card sentence in `lang`. Only the sentence frame is
- * translated: the facts (spell / unit names, the analysis layer's English
- * phrases such as `mitDefers`, `refTop`, `ownerWhy`, `othersFeasible`,
- * `selfDmgTrend`, `extras`) are embedded as they are (spec §6.14).
+ * A candidate's card sentence in `lang`. The sentence frame is translated;
+ * spell and unit names are embedded as they are (spec §6.14); a fact that is
+ * one of the analysis layer's phrases (`refTop`, `ownerWhy`, `teammates`,
+ * `othersFeasible`, the backlash trends, `extras`, `leadCd`, a shared-cooldown
+ * `spell`, `readyCds`) is worded from its part (`phraseText`, GH #229) — the
+ * English fact when the round carries no part.
  */
 export function candidateDetail(
   c: {
     type: CandidateEvent["type"];
     facts: Readonly<Record<string, string | undefined>>;
+    parts?: FactParts;
   },
   lang: Language = "zh",
 ): string {
-  const f = c.facts;
+  if (!c.parts) return candidateSentence(c.type, c.facts, lang);
+  // the phrase facts in `lang`; every other fact as it is
+  const worded = Object.keys(c.parts).map(
+    (k) => [k, factText(c.facts, c.parts, k, lang)] as const,
+  );
+  const sentence = candidateSentence(
+    c.type,
+    { ...c.facts, ...Object.fromEntries(worded) },
+    lang,
+  );
+  if (lang !== "zh") return sentence;
+  // A zh phrase that closes on its own note — `Mindgames(未见按键)`,
+  // `A / B(共用冷却)` — runs straight into the Chinese after it, as the
+  // approved renders read (T355 inventory); the frame's space after a name
+  // stays everywhere else.
+  return worded.reduce(
+    (out, [, v]) =>
+      v && ZH_NOTE_END.test(v) ? out.replace(zhTightAfter(v), "$1") : out,
+    sentence,
+  );
+}
+
+/** A worded value closing on a zh note (`(未见按键)`, `(共用冷却)`): only
+ * those sit tight against the next word; a name's own parentheses
+ * (`Fatebound Coin (Tails)`) keep the frame's space (codex T383-1 #6). */
+const ZH_NOTE_END = /\([^()]*\p{Script=Han}[^()]*\)$/u;
+
+/** `v` followed by a space and a CJK character, the space captured out. */
+const zhTightAfter = (v: string): RegExp =>
+  new RegExp(
+    `(${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}) (?=\\p{Script=Han})`,
+    "gu",
+  );
+
+function candidateSentence(
+  type: CandidateEvent["type"],
+  f: Readonly<Record<string, string | undefined>>,
+  lang: Language,
+): string {
   const t = (key: MessageKey, params?: Record<string, string | number>) =>
     translate(lang, key, params);
-  switch (c.type) {
+  switch (type) {
     case "burst-into-mitigation":
       return t("report.mistakes.burstIntoMitigation", {
         spell: f.spell ?? "",
@@ -671,6 +720,7 @@ export function deriveMistakesUncached(
         const text: MistakeText = {
           kind: "candidate",
           facts: { ...(c.facts as Record<string, string | undefined>) },
+          ...(c.factParts ? { parts: c.factParts } : {}),
         };
         out.push({
           tS: c.t,
@@ -695,6 +745,9 @@ export function deriveMistakesUncached(
         // 会把整个 deriveMistakes 在外层 try 里炸掉(连别的来源一起消失),
         // 退役时差点复现这个事故,故收窄成只取 missed 一种。
         if (k.result !== "missed") continue;
+        // pipeline T279: a kick refused IMMUNE at a bar with no end row
+        // read `juked` until then and was never listed; it stays out
+        if (k.unfinishedCastSpellName) continue;
         const rule = RULE_BY_TYPE.get("missed-kick")!;
         // A12 (user ruling 2026-11-17): a kick the log refused at a live
         // cast stays listed, and is not called missed — the card says what

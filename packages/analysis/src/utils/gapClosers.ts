@@ -32,13 +32,26 @@
  * casts that source made before the kick landed (`srcCasts`); a spell that
  * recurs there and is not on this list is a candidate.
  */
-import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import {
+  type AtomicArenaCombat,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
 } from "../data/spellEffectData";
-import { chargesAvailableAt, unitCooldownOf } from "./cooldowns";
+import {
+  lockCastsOf,
+  playerTalentIdSets,
+  unitCooldownAvailableAt,
+  unitCooldownEntry,
+} from "./cooldowns";
+import {
+  METAMORPHOSIS_LANDING_ID,
+  PRESS_LANDING_LAG_S,
+} from "./offensiveAuraOccurrences";
 
 /**
  * One entry per button; an entry with several ids is one cooldown seen under
@@ -58,7 +71,10 @@ export const GAP_CLOSER_BUTTONS: ReadonlyArray<readonly string[]> = [
   // the button was never "seen" and the leap never closed the advice
   // (49643222 @154.9: Heroic Leap then Pummel read `outRangeable=yes`).
   ["6544", "52174"], // Heroic Leap (Warrior)
-  ["3411"], // Intervene (Warrior: charges to an ally, 11 casts in that scan)
+  // Intervene (Warrior: charges to an ally, 11 casts in that scan) and
+  // Interpose 1244088, its replacement on the same cooldown (codex
+  // 85-tk-L10-T359-1c #3: 2202981c r1, charge impact 1244091 0.5 s later)
+  ["3411", "1244088"],
   ["195072"], // Fel Rush (Demon Hunter)
   // The Hunt (Demon Hunter; 12.1 second cast id). Predator's Wake 1259431 is
   // its button under Demonsurge — DB2 Category 2427 (one 90 s cooldown) and
@@ -71,7 +87,11 @@ export const GAP_CLOSER_BUTTONS: ReadonlyArray<readonly string[]> = [
   ["36554"], // Shadowstep (Rogue)
   ["185438"], // Shadowstrike (Subtlety: teleports to the target from stealth)
   ["195457"], // Grappling Hook (Outlaw)
-  ["102401", "49376", "16979"], // Wild Charge (caster / Cat / Bear form)
+  // Wild Charge (caster / Cat / Bear / Travel form). Travel form's 102417 is
+  // a forward leap on the same cooldown (codex 85-tk-L10-T359-1 #1: 4d147ebf
+  // r0, a Feral's 102417 at 108.6 s read neither as "just used" nor as
+  // spent); Moonkin's 102383 hops BACK and is not on the list.
+  ["102401", "49376", "16979", "102417"],
   ["109132", "115008"], // Roll / Chi Torpedo (Monk)
   ["101545"], // Flying Serpent Kick (Windwalker)
   ["190925"], // Harpoon (Survival Hunter)
@@ -118,89 +138,227 @@ export type GapCloserState =
  * ready or unknown.
  *
  * Three-state on purpose (codex review of the triage entry, 2026-09-30):
- *  - readiness is read at the exact instant — `chargesAvailableAt(…) >= 1` —
- *    not through `kitSpellReadyAt`, whose extra "a charge one reaction
- *    window earlier" test reads a Charge that recharged in the last second as
- *    not ready and would wrongly open the advice;
+ *  - readiness is read at the instant (with the model's own
+ *    `CD_INSTANT_SLACK_S`), not through `kitSpellReadyAt`, whose extra "a
+ *    charge one reaction window earlier" test reads a Charge that recharged
+ *    in the last second as not ready and would wrongly open the advice;
  *  - a gap-closer the unit was seen casting whose cooldown DB2 does not give
  *    (Shadowstep 36554) is `unknown`, and unknown closes;
  *  - a gap-closer the unit never cast this round is not in its kit as far as
  *    the log shows, and is not counted (the caller's wording says so).
- * Cooldown and charges are the unit's own (`unitCooldownOf`: DB2 +
- * `applyCdTalentModifiers`) — no second table. When the unit's talents are
- * not known (`talentsKnown === false`) that number is the untalented base,
- * which can only be too LONG: "not up by the base" is then `unknown`, not
- * null (a Felguard's Pursuit read 15 s with the owner's −5 s talent
- * unapplied).
+ * Readiness is the shared cooldown model's (`unitCooldownAvailableAt` on
+ * `unitCooldownEntry`, the presses before the instant: the ledger's press
+ * identification, talent-resolved cooldown and charges, per-press effects —
+ * Restless Blades on Grappling Hook, Time Spiral's free presses, a Wild
+ * Charge pressed in another form — and its `CD_INSTANT_SLACK_S`), asked for
+ * the id the unit pressed when DB2 gives that id a cooldown row (Shimmer,
+ * Chi Torpedo, Wild Charge's forms), else for the button's first id with
+ * one (Heroic Leap 6544 for its logged 52174). GH #159 / pipeline T359:
+ * this reader paired its own cast list with the static `unitCooldownOf`
+ * until 2026-11-29. When the unit's talents are not known (no talent blob)
+ * the number is the untalented base, which can only be too LONG: "not up
+ * by the base" is then `unknown`, not null (a Felguard's Pursuit read 15 s
+ * with the owner's −5 s talent unapplied).
  */
 export function gapCloserStateAt(
   unit: ICombatUnit,
   atMs: number,
-  matchStartMs: number,
+  combat: AtomicArenaCombat,
 ): GapCloserState | null {
-  const casts = (unit.spellCastEvents ?? []).filter(
+  const casts = listedCasts(unit);
+  if (casts.length === 0) return null;
+  const name = (id: string) =>
+    getEnglishSpellName(id, casts.find((c) => c.spellId === id)?.spellName);
+  const fromMs = atMs - GAP_CLOSER_USED_WINDOW_S * 1000;
+  // a press is "just used" from its activation through the window past its
+  // landing: the kicker is on the way the whole flight
+  const used = gapCloserPresses(unit, combat, casts)
+    .filter((p) => p.atMs <= atMs && p.landedMs >= fromMs)
+    .sort((a, b) => b.atMs - a.atMs)[0];
+  if (used)
+    return {
+      state: "used",
+      spellId: used.spellId,
+      spellName: name(used.spellId),
+      agoS: (atMs - used.atMs) / 1000,
+    };
+  let unknown: GapCloserState | null = null;
+  for (const ids of GAP_CLOSER_BUTTONS) {
+    const b = gapCloserButtonAt(unit, combat, ids, atMs, casts);
+    if (!b) continue;
+    if (b.ready)
+      return { state: "ready", spellId: b.spellId, spellName: name(b.spellId) };
+    if (b.unknown)
+      unknown ??= {
+        state: "unknown",
+        spellId: b.spellId,
+        spellName: name(b.spellId),
+      };
+  }
+  return unknown;
+}
+
+/**
+ * One button's readiness at `atMs` — what `gapCloserStateAt` folds over
+ * `GAP_CLOSER_BUTTONS` once no press is "just used": `ready` (every entry of
+ * the forms the unit pressed has a charge up), else `unknown` (a form with
+ * no cooldown row, one form up and another down, or not up while the unit's
+ * talents are not known), else neither — seen and down. Null when the unit
+ * never pressed the button this round. Exported for scan5 t265
+ * (`gapCloserPressedNotReady`, pipeline T265), which asks it just before
+ * every press the game let through.
+ */
+export function gapCloserButtonAt(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  ids: readonly string[],
+  atMs: number,
+  casts: ReturnType<typeof listedCasts> = listedCasts(unit),
+): { ready: boolean; unknown: boolean; spellId: string } | null {
+  // every form of the button the unit pressed this round, each asked on its
+  // own entry; forms that share one cooldown resolve to the same entry. Two
+  // cooldowns behind one button (The Hunt and Predator's Wake before
+  // 12.1.5) are told apart only by the form the unit is in, which this
+  // reader does not read: one up and the other down is `unknown` (codex
+  // 85-tk-L10-T359-1 #3 a70ff89c r5, -1c #5 r0, -1d r2 — a `ready` named the
+  // form the unit could not press, a null hid The Hunt back after Void
+  // Metamorphosis).
+  const seen = [
+    ...new Set(
+      casts.filter((c) => ids.includes(c.spellId!)).map((c) => c.spellId!),
+    ),
+  ];
+  if (seen.length === 0) return null; // never seen from this unit this round
+  const atS = (atMs - combat.startTime) / 1000;
+  let unpriced = false; // a form with no cooldown row cannot be ruled out
+  const upByEntry = new Map<unknown, { up: boolean; id: string }>();
+  for (const seenId of seen) {
+    const askId = buttonEntryId(ids, seenId);
+    const ready = buttonReadyAt(unit, combat, ids, seenId, atS);
+    if (ready === undefined) {
+      unpriced = true;
+      continue;
+    }
+    const key = unitCooldownEntry(unit, combat, askId!) ?? seenId;
+    if (!upByEntry.has(key)) upByEntry.set(key, { up: ready, id: seenId });
+  }
+  const forms = [...upByEntry.values()];
+  const up = forms.filter((f) => f.up);
+  if (!unpriced && up.length > 0 && up.length === forms.length)
+    return { ready: true, unknown: false, spellId: up[0]!.id };
+  const talentsKnown = playerTalentIdSets(unit).talentedSpellIds !== null;
+  return {
+    ready: false,
+    unknown: unpriced || up.length > 0 || !talentsKnown,
+    spellId: up[0]?.id ?? seen[0]!,
+  };
+}
+
+/** The unit's SPELL_CAST_SUCCESS rows of a listed id. */
+function listedCasts(unit: ICombatUnit) {
+  return (unit.spellCastEvents ?? []).filter(
     (e) =>
       e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       !!e.spellId &&
       GAP_CLOSER_SPELL_IDS.has(e.spellId),
   );
-  if (casts.length === 0) return null;
-  const name = (id: string) =>
-    getEnglishSpellName(id, casts.find((c) => c.spellId === id)?.spellName);
-  const fromMs = atMs - GAP_CLOSER_USED_WINDOW_S * 1000;
-  const used = casts
-    .filter((c) => c.logLine.timestamp <= atMs && c.logLine.timestamp >= fromMs)
-    .sort((a, b) => b.logLine.timestamp - a.logLine.timestamp)[0];
-  if (used)
-    return {
-      state: "used",
-      spellId: used.spellId!,
-      spellName: name(used.spellId!),
-      agoS: (atMs - used.logLine.timestamp) / 1000,
-    };
-  const atS = (atMs - matchStartMs) / 1000;
-  let unknown: GapCloserState | null = null;
-  for (const ids of GAP_CLOSER_BUTTONS) {
-    const mine = casts.filter((c) => ids.includes(c.spellId!));
-    if (mine.length === 0) continue; // never seen from this unit this round
-    const seenId = mine[0]!.spellId!;
-    // The button's first id with a cooldown row — for Blink / Shimmer that is
-    // Blink's (DB2 20 s) for a Shimmer caster too, and deliberately so
-    // (Fable review of the batch proposed the seen id's own 30 s row).
-    // "Ready" closes the advice, and a Mage's real recharge is only ever
-    // shorter than a row: Shifting Power takes seconds off every cooldown and
-    // is modelled nowhere. On 605 files 53 of 545 three-cast Shimmer spans
-    // (two charges: the third cast needs the first's recharge) are under
-    // 28.5 s, 13 under 18.5 s. The shorter row can print "Shimmer ready" a
-    // few seconds early; the longer one could leave the advice open while
-    // Shimmer was up.
-    const cdId = ids.find((id) => effectiveCooldownSeconds(id) !== undefined);
-    const cd = cdId ? unitCooldownOf(unit, cdId) : undefined;
-    if (!cd) {
-      unknown ??= {
-        state: "unknown",
-        spellId: seenId,
-        spellName: name(seenId),
-      };
-      continue;
+}
+
+/** The entry `seenId` is priced on: its own (aliases resolve to their
+ * canonical entry), else the button's first id with a cooldown row. */
+function buttonEntryId(ids: readonly string[], seenId: string) {
+  return effectiveCooldownSeconds(seenId) !== undefined
+    ? seenId
+    : ids.find((id) => effectiveCooldownSeconds(id) !== undefined);
+}
+
+function buttonReadyAt(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  ids: readonly string[],
+  seenId: string,
+  atS: number,
+): boolean | undefined {
+  const askId = buttonEntryId(ids, seenId);
+  return askId === undefined
+    ? undefined
+    : unitCooldownAvailableAt(unit, combat, askId, atS, { before: true });
+}
+
+/**
+ * The unit's gap-closer presses: its listed SUCCESS rows, each from the
+ * instant it was pressed to the row. A Metamorphosis is logged by its
+ * landing 200166 up to `PRESS_LANDING_LAG_S` after the press the shared
+ * model dates at its 162264 aura: the press runs from that activation —
+ * the leap is "just used" the whole flight and timed from the press (codex
+ * 85-tk-L10-T359-1 #2, -1b #1 / #5: d5f35ce9 r0). An activation the model
+ * holds only as an upper bound (`timedAtLatest`) moves nothing (-1c #7).
+ * Presses the model counts on a button that are no listed row (Moonkin's
+ * backward 102383 on Wild Charge's category) spend it — readiness reads
+ * them — but are no gap-closer use (-1b #4, -1c #2 / #4).
+ */
+function gapCloserPresses(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  casts: ReturnType<typeof listedCasts>,
+): Array<{ atMs: number; landedMs: number; spellId: string }> {
+  const meta = casts.some((c) => c.spellId === METAMORPHOSIS_LANDING_ID)
+    ? unitCooldownEntry(unit, combat, METAMORPHOSIS_LANDING_ID)
+    : undefined;
+  const activations = (meta?.casts ?? [])
+    .filter((c) => !c.timedAtLatest)
+    .map((c) => combat.startTime + c.timeSeconds * 1000);
+  return casts.map((c) => {
+    const landedMs = c.logLine.timestamp;
+    const activation =
+      c.spellId === METAMORPHOSIS_LANDING_ID
+        ? activations
+            .filter(
+              (a) =>
+                a <= landedMs && a >= landedMs - PRESS_LANDING_LAG_S * 1000,
+            )
+            .sort((a, b) => b - a)[0]
+        : undefined;
+    return { atMs: activation ?? landedMs, landedMs, spellId: c.spellId! };
+  });
+}
+
+/** The unit's gap-closer presses (`gapCloserPresses` over its listed rows):
+ * the instants the reader dates a press at — exported for scan5 t265, which
+ * asks `gapCloserButtonAt` just before each. */
+export function gapCloserPressesOf(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+): Array<{ atMs: number; landedMs: number; spellId: string }> {
+  return gapCloserPresses(unit, combat, listedCasts(unit));
+}
+
+/** The instants inside (`fromMs`, `toMs`] the shared model spends a seen
+ * button: readiness inside a span can end at one without a listed press
+ * (-1c #1: 1d9b0cbe r5, Wild Charge back at 101.4 s and spent backward at
+ * 101.558 s) — the reader asks just before each. */
+function spendInstantsIn(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  casts: ReturnType<typeof listedCasts>,
+  fromMs: number,
+  toMs: number,
+): number[] {
+  const out: number[] = [];
+  const seenIds = new Set(casts.map((c) => c.spellId!));
+  for (const ids of GAP_CLOSER_BUTTONS)
+    for (const seenId of ids.filter((id) => seenIds.has(id))) {
+      const askId = buttonEntryId(ids, seenId);
+      const entry =
+        askId === undefined
+          ? undefined
+          : unitCooldownEntry(unit, combat, askId);
+      for (const c of entry ? lockCastsOf(entry) : []) {
+        const atMs = combat.startTime + c.timeSeconds * 1000;
+        if (atMs > fromMs && atMs <= toMs) out.push(atMs);
+      }
     }
-    if (
-      chargesAvailableAt(
-        mine.map((c) => (c.logLine.timestamp - matchStartMs) / 1000),
-        cd.cooldownSeconds,
-        cd.charges,
-        atS,
-      ) >= 1
-    )
-      return { state: "ready", spellId: seenId, spellName: name(seenId) };
-    if (!cd.talentsKnown)
-      unknown ??= {
-        state: "unknown",
-        spellId: seenId,
-        spellName: name(seenId),
-      };
-  }
-  return unknown;
+  return out.sort((a, b) => a - b);
 }
 
 /**
@@ -219,31 +377,39 @@ export function gapCloserStateOver(
   unit: ICombatUnit,
   fromMs: number,
   toMs: number,
-  matchStartMs: number,
+  combat: AtomicArenaCombat,
 ): GapCloserState | null {
-  const atStart = gapCloserStateAt(unit, fromMs, matchStartMs);
+  const atStart = gapCloserStateAt(unit, fromMs, combat);
   // a cast inside the span says more than "unknown" at its start
   if ((atStart && atStart.state !== "unknown") || !(toMs > fromMs))
     return atStart;
-  const during = (unit.spellCastEvents ?? [])
-    .filter(
-      (e) =>
-        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        !!e.spellId &&
-        GAP_CLOSER_SPELL_IDS.has(e.spellId) &&
-        e.logLine.timestamp > fromMs &&
-        e.logLine.timestamp <= toMs,
-    )
-    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp)[0];
+  const during = gapCloserPresses(unit, combat, listedCasts(unit))
+    .filter((p) => p.atMs > fromMs && p.atMs <= toMs)
+    .sort((a, b) => a.atMs - b.atMs)[0];
   if (during)
     return {
       state: "used-during",
-      spellId: during.spellId!,
-      spellName: getEnglishSpellName(during.spellId!, during.spellName),
-      afterS: (during.logLine.timestamp - fromMs) / 1000,
+      spellId: during.spellId,
+      spellName: getEnglishSpellName(during.spellId),
+      afterS: (during.atMs - fromMs) / 1000,
     };
   if (atStart) return atStart;
-  const atEnd = gapCloserStateAt(unit, toMs, matchStartMs);
+  for (const spendMs of spendInstantsIn(
+    unit,
+    combat,
+    listedCasts(unit),
+    fromMs,
+    toMs,
+  )) {
+    const before = gapCloserStateAt(unit, spendMs, combat);
+    if (before?.state === "ready")
+      return {
+        state: "ready-during",
+        spellId: before.spellId,
+        spellName: before.spellName,
+      };
+  }
+  const atEnd = gapCloserStateAt(unit, toMs, combat);
   return atEnd?.state === "ready"
     ? {
         state: "ready-during",

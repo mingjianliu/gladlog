@@ -304,3 +304,85 @@ describe("A4 — killWindowAcquittal keeps the press-only qualification beside a
     expect(killWindowAcquittal(facts({}))).toBe("no offensive CD was ready");
   });
 });
+
+// 73296efc r4 timings. The panic check reads every 394095 application as an
+// offensive aura and start of its own (user ruling 2026-11-28, T340 option
+// B: only the `[friendly offensive CD active]` tag leaves the stack to its
+// press) — the log listing Kingsbane's stack again after 385627 ended
+// excuses the Barkskin.
+describe("an own effect listed again is an offensive start for the pre-wall check", () => {
+  const BARKSKIN = "22812";
+  const own = (event: LogEvent, spellId: string, s: number) => ({
+    ...makeAuraEvent(event, spellId, at(s), "enemy-1", "enemy-1", "BUFF"),
+    auraType: "BUFF" as const,
+  });
+  it("Barkskin 0.3 s after Kingsbane ended, 0.2 s before the stack is listed again: no panic press", () => {
+    const druid = makeUnit("druid-1", {
+      name: "Druid",
+      spec: CombatUnitSpec.Druid_Balance,
+      spellCastEvents: [
+        makeSpellCastEvent(BARKSKIN, at(36.5), "druid-1", "Druid", "druid-1"),
+      ] as never,
+      damageIn: [],
+    });
+    const rogue = makeUnit("enemy-1", {
+      reaction: CombatUnitReaction.Hostile,
+      spec: CombatUnitSpec.Rogue_Assassination,
+      auraEvents: [
+        own(LogEvent.SPELL_AURA_APPLIED, "385627", 25),
+        own(LogEvent.SPELL_AURA_APPLIED, "394095", 25.4),
+        own(LogEvent.SPELL_AURA_REMOVED, "385627", 36.183),
+        own(LogEvent.SPELL_AURA_APPLIED, "394095", 36.737),
+        own(LogEvent.SPELL_AURA_REMOVED, "394095", 42),
+      ] as never,
+      spellCastEvents: [
+        makeSpellCastEvent("385627", at(25), "enemy-1", "Rogue", "druid-1"),
+      ] as never,
+    });
+    const result = detectPanicDefensives([druid], [rogue], {
+      startTime: T0,
+      endTime: at(120),
+    });
+    expect(result.map((r) => r.spellId)).toEqual([]);
+  });
+});
+
+// An effect on ANOTHER unit — Execution Sentence's 1260251 listed again on
+// the druid after the 343527 debuff ended: a start for the pre-wall check,
+// the same reading
+describe("an own effect listed again on the defensive's target is an offensive start", () => {
+  const BARKSKIN = "22812";
+  const onDruid = (event: LogEvent, spellId: string, s: number) => ({
+    ...makeAuraEvent(event, spellId, at(s), "enemy-1", "druid-1", "DEBUFF"),
+    auraType: "DEBUFF" as const,
+  });
+  it("Barkskin 0.5 s after Execution Sentence ended, 0.2 s before 1260251 is listed again: no panic press", () => {
+    const druid = makeUnit("druid-1", {
+      name: "Druid",
+      spec: CombatUnitSpec.Druid_Balance,
+      spellCastEvents: [
+        makeSpellCastEvent(BARKSKIN, at(20.5), "druid-1", "Druid", "druid-1"),
+      ] as never,
+      auraEvents: [
+        onDruid(LogEvent.SPELL_AURA_APPLIED, "343527", 10),
+        onDruid(LogEvent.SPELL_AURA_APPLIED, "1260251", 10),
+        onDruid(LogEvent.SPELL_AURA_REMOVED, "343527", 20),
+        onDruid(LogEvent.SPELL_AURA_APPLIED, "1260251", 20.737),
+        onDruid(LogEvent.SPELL_AURA_REMOVED, "1260251", 25),
+      ] as never,
+      damageIn: [],
+    });
+    const paladin = makeUnit("enemy-1", {
+      reaction: CombatUnitReaction.Hostile,
+      spec: CombatUnitSpec.Paladin_Retribution,
+      spellCastEvents: [
+        makeSpellCastEvent("343527", at(10), "enemy-1", "Paladin", "druid-1"),
+      ] as never,
+    });
+    const result = detectPanicDefensives([druid], [paladin], {
+      startTime: T0,
+      endTime: at(120),
+    });
+    expect(result.map((r) => r.spellId)).toEqual([]);
+  });
+});

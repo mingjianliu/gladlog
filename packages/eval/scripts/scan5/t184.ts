@@ -36,7 +36,6 @@ import {
   TOTEM_RELOCATION_IDS,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import {
-  answersPressured,
   creditedAnswer,
   parseBurstAnsweredLine,
 } from "@gladlog/analysis/src/context/burstAnswered";
@@ -44,6 +43,7 @@ import { isCastOrEffect } from "@gladlog/analysis/src/data/castEffectAuras";
 import { summonedAtMs } from "@gladlog/analysis/src/utils/summonLife";
 
 import { APPLIED, ev, type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
+import { roundBurstDecisionPoints } from "./perRound";
 
 export const CHECKS = [
   "summonControlTimedByOtherPress",
@@ -166,9 +166,7 @@ export function run(ctx: IRoundCtx): void {
   if (!owner) return;
   let points: ReturnType<typeof burstWindowDecisionPoints>;
   try {
-    points = burstWindowDecisionPoints(ctx.legacy, {
-      friendlyReaction: owner.reaction,
-    });
+    points = roundBurstDecisionPoints(ctx, owner.reaction);
   } catch {
     return;
   }
@@ -179,9 +177,15 @@ export function run(ctx: IRoundCtx): void {
     const pr = p.pressured;
     if (!pr) continue;
     const now = creditedAnswer(p);
-    const old = [...p.responseCasts]
-      .sort((a, b) => a.latencySec - b.latencySec)
-      .find((r) => answersPressured(pr, r));
+    // both readings through `creditedAnswer`, so only the ranking differs
+    // (codex 85-tk-L6-T391-1 #5: the first passing answer alone took a
+    // Disarm the hard-CC rule of T391 sets aside)
+    const old = creditedAnswer({
+      ...p,
+      responseCasts: [...p.responseCasts].sort(
+        (a, b) => a.latencySec - b.latencySec,
+      ),
+    });
     if (!now && !old) continue;
     ctx.bump("b167Reading");
     if (now !== old)

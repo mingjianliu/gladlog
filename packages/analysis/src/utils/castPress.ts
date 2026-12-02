@@ -220,6 +220,17 @@ export const COMPANION_CAST_ROWS: ReadonlyMap<string, string> = new Map([
   // 10–63 ms before (`COMPANION_LEAD_MS`), 7 none; never two Radiance rows
   // within 100 ms of one Evangelism, never one after it. GH #187.
   ["194509", "472433"],
+  // Felblade (T288, audit-1215 07 D1): the button 232893 is one DUMMY effect
+  // (DB2 12.1.5 SpellEffect); its hit 213243 (SCHOOL_DAMAGE + ENERGIZE 15
+  // Fury) writes its own SPELL_CAST_SUCCESS at the same target just before
+  // the button's row — no DB2 trigger edge (scripted), so not in
+  // `PRESS_TRIGGERED_CAST_IDS`. Read as a second press: `[ROOT] … cast 4
+  // spells on others meanwhile (…, Felblade → 1(ARogue), Felblade →
+  // 1(ARogue))` for one press. Every 213243 row has a 232893 of the same
+  // caster at the same target within 1 s, never after it: 605 1,869 of
+  // 1,869 (0–148 ms ahead, 1 over 100), 1215 1,265 of 1,265 (0–199 ms, 5
+  // over 100) (`COMPANION_LEAD_MS`).
+  ["213243", "232893"],
 ]);
 /** How far a companion row may sit from its press. */
 export const COMPANION_CAST_ROW_MS = 5;
@@ -228,6 +239,8 @@ export const COMPANION_CAST_ROW_MS = 5;
  * holds). Evangelism's Radiance lags 10–63 ms in 8 of 93 pairs (see above). */
 export const COMPANION_LEAD_MS: ReadonlyMap<string, number> = new Map([
   ["194509", 100],
+  // Felblade's hit 213243: up to 199 ms ahead of its button 232893 (above)
+  ["213243", 250],
 ]);
 
 /** Is this cast row the companion of another press of its unit
@@ -275,6 +288,38 @@ export function isCompanionCastRow<
  * companion of another press (`COMPANION_CAST_ROWS`)? The row-level half of
  * `filterRealPresses`, for a reader that must keep two quick presses of one
  * spell apart (a second Throw Glaive charge 1.0 s after the first). */
+/** The companion row riding on `press` (`isCompanionCastRow`, the inverse
+ * reading), or undefined — the nearest companion-id row at the press's target
+ * inside the companion's window. A reader that needs what the press DID
+ * reads it: Felblade's school is its hit 213243's (Fire), not the button
+ * 232893's (Physical) — codex T288-1 #2, 96ada059 r4 130.465 s, a Felblade
+ * into Blessing of Spellwarding. */
+export function companionRowOf<
+  T extends {
+    spellId?: string;
+    destUnitId?: string;
+    logLine: { timestamp: number; event?: string };
+  },
+>(press: T, rows: readonly T[]): T | undefined {
+  if (!press.spellId) return undefined;
+  const t = press.logLine.timestamp;
+  let best: T | undefined;
+  for (const c of rows) {
+    if (c === press || !c.spellId) continue;
+    if (COMPANION_CAST_ROWS.get(c.spellId) !== press.spellId) continue;
+    if (c.destUnitId !== press.destUnitId) continue;
+    const lead = Math.max(
+      COMPANION_LEAD_MS.get(c.spellId) ?? 0,
+      COMPANION_CAST_ROW_MS,
+    );
+    const d = t - c.logLine.timestamp;
+    if (d > lead || d < -COMPANION_CAST_ROW_MS) continue;
+    if (!isCompanionCastRow(c, rows)) continue;
+    if (!best || Math.abs(d) < Math.abs(t - best.logLine.timestamp)) best = c;
+  }
+  return best;
+}
+
 export function isNoPressRow<
   T extends {
     spellId?: string;

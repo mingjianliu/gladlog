@@ -46,6 +46,10 @@ import {
   isSilenceEffectAura,
 } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import {
+  DREAM_BREATH_REPLAY_ID,
+  isStasisReplayCast,
+} from "@gladlog/analysis/src/utils/combatStates";
+import {
   extractMajorCooldowns,
   playerTalentIdSets,
   usableWhileStunned,
@@ -57,6 +61,7 @@ import {
   isWeaponRequiredCast,
   mechanicStateOf,
 } from "@gladlog/analysis/src/utils/spellMechanics";
+import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import {
   APPLIED,
@@ -218,8 +223,25 @@ export function run(ctx: IRoundCtx): void {
             ms + EDGE_MS <= iv.to,
         );
         if (!cc) continue;
-        ctx.bump(C);
         const id = String(c.spellId);
+        // a held Dream Breath's release row is no cast made inside the
+        // control: out of a Stasis stored before the round it has no dose
+        // to be matched to (05b762f1 r3: 355941, 1.8 s into Blind). Only
+        // this id — a copy row a player operates (a spear's second press)
+        // stays counted.
+        if (id === DREAM_BREATH_REPLAY_ID) continue;
+        // a Stasis replay of a stored cast is no press made inside the
+        // control (the ledger's `isStasisReplayCast`, T352)
+        if (
+          isStasisReplayCast(
+            ctx.owner as ICombatUnit,
+            id,
+            ms,
+            c.logLine?.lineIndex,
+          )
+        )
+          continue;
+        ctx.bump(C);
         ctx.violate(
           C,
           `${stateOfAura(cc.spellId)} | ${hardCcLetsPress({ ...cc }, id) ? "in the table" : "NOT in the table"}`,

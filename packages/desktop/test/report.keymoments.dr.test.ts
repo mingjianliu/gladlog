@@ -68,19 +68,33 @@ function ccInstance(
 }
 
 describe("deriveKeyMoments — cc 时刻 DR 档位标注(#10 T2)", () => {
-  it("drInfo 非 Full 时 detail 附带 DR_LEVEL_LABEL 实际文案", () => {
-    state.summary = {
-      ...emptySummary,
-      ccInstances: [
-        ccInstance({
-          drInfo: { category: "Stun", level: "50%", sequenceIndex: 1 },
-        }),
-      ],
+  it("drInfo 非 Full 时 detail 附带 DR 档位:en 用 DR_LEVEL_LABEL 原文,zh 走词典(T382)", () => {
+    const at = (level: "50%" | "25%" | "Immune") => {
+      state.summary = {
+        ...emptySummary,
+        ccInstances: [
+          ccInstance({
+            drInfo: { category: "Stun", level, sequenceIndex: 1 },
+          }),
+        ],
+      };
+      const detail = (lang: "zh" | "en") => {
+        resetSourceMemoForTest(true);
+        const ms = deriveKeyMoments(
+          base as unknown as ReportSource,
+          undefined,
+          lang,
+        );
+        return ms.find((m) => m.kind === "cc")!.detail;
+      };
+      return { zh: detail("zh"), en: detail("en") };
     };
-    const ms = deriveKeyMoments(base as unknown as ReportSource);
-    const cc = ms.find((m) => m.kind === "cc");
-    expect(cc).toBeTruthy();
-    expect(cc!.detail).toContain(`DR:${DR_LEVEL_LABEL["50%"]}`);
+    for (const level of ["50%", "25%", "Immune"] as const) {
+      expect(at(level).en).toBe(`4s · DR:${DR_LEVEL_LABEL[level]}`);
+    }
+    expect(at("50%").zh).toBe("4s · 递减 50%");
+    expect(at("25%").zh).toBe("4s · 递减 25%");
+    expect(at("Immune").zh).toBe("4s · 免疫");
   });
 
   it("drInfo.level === Full 时不加噪声(不出现 DR: 前缀)", () => {
@@ -96,6 +110,7 @@ describe("deriveKeyMoments — cc 时刻 DR 档位标注(#10 T2)", () => {
     const cc = ms.find((m) => m.kind === "cc");
     expect(cc).toBeTruthy();
     expect(cc!.detail).not.toContain("DR:");
+    expect(cc!.detail).not.toContain("递减");
   });
 
   it("drInfo 为 null(非 DR 类控制)时不加 DR 文案", () => {

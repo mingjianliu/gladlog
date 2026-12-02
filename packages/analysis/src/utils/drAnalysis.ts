@@ -341,6 +341,9 @@ export const OWNER_AOE_CC_NO_PLAYER_TAG = "[hit no enemy player]";
 
 export interface IAoeCCEvent {
   casterName: string;
+  /** the aura rows' own source GUID (`IOutgoingCCApplication.sourceUnitId`):
+   * a summon's control names the summon, not its owner (GH #225 B7) */
+  sourceUnitId?: string;
   spellId: string;
   spellName: string;
   atSeconds: number;
@@ -489,8 +492,9 @@ function chainAfterGap(
  * fact6 F20 (D10 D29): is an aura on `holderId` from `srcUnitId` DR history
  * on the holder? Every source counts — an opponent, its pet or summon, a
  * teammate while the holder is charmed, and the holder ITSELF when the aura
- * is a control (`ccSpellIds`: its own control reflected back onto it — the
- * game DRs it like any other); only a holder-self aura that is not a control
+ * is a control (`ccSpellIds`, or a silence — pipeline T364: a Strangulate
+ * sent back onto its Death Knight — its own control reflected back onto it:
+ * the game DRs it like any other); only a holder-self aura that is not a control
  * does not (user default 2026-10-28). A reflected control is a DEBUFF: the
  * holder's own BUFF under a control's id is the caster's side of its own
  * channel, not a control on it (F20 residual: Illidan's Grasp 205630 is a
@@ -507,7 +511,9 @@ export function isDrHistorySource(
   auraType: string | undefined,
 ): boolean {
   return (
-    srcUnitId !== holderId || (ccSpellIds.has(spellId) && auraType === "DEBUFF")
+    srcUnitId !== holderId ||
+    ((ccSpellIds.has(spellId) || DR_CATEGORY_MAP[spellId] === "Silence") &&
+      auraType === "DEBUFF")
   );
 }
 
@@ -1307,6 +1313,10 @@ export interface IOutgoingCCApplication {
   spellId: string;
   spellName: string;
   casterName: string;
+  /** the application row's own source GUID — the summon's for a summon's
+   * control, while `casterName` is its owner's (GH #225 B7, pipeline T375:
+   * 95d4affb 1:06, the guardian "Shadow"'s Psychic Scream) */
+  sourceUnitId?: string;
   casterSpec: string;
   drInfo: IDRInfo;
   /** still on at the round's end (`roundEndMs`), so cut there — what the
@@ -1425,6 +1435,8 @@ export function analyzeOutgoingCCChainsWith(
           spellName: string;
           srcId: string;
           srcName: string;
+          /** the aura row's own source GUID */
+          rowSrcId: string;
           drOnly: boolean;
           /** the opening row's place on the target's aura stream: landings
            * on one ms keep the log's order (`ccTrinketAnalysis`' windows
@@ -1474,6 +1486,7 @@ export function analyzeOutgoingCCChainsWith(
           spellId,
           spellName: p.spellName,
           casterName: p.srcName,
+          ...(p.rowSrcId ? { sourceUnitId: p.rowSrcId } : {}),
           casterSpec: friendlySpecMap.get(p.srcId) ?? "Unknown",
           drInfo: {
             category: DR_CATEGORY_MAP[spellId] ?? "Unknown",
@@ -1635,6 +1648,7 @@ export function analyzeOutgoingCCChainsWith(
             srcName: friendlyIds.has(aura.srcUnitId)
               ? aura.srcUnitName
               : caster!.name,
+            rowSrcId: aura.srcUnitId,
             drOnly: !credited,
             applySeq: seq,
           });
@@ -1657,6 +1671,7 @@ export function analyzeOutgoingCCChainsWith(
             srcName: friendlyIds.has(aura.srcUnitId)
               ? aura.srcUnitName
               : caster!.name,
+            rowSrcId: aura.srcUnitId,
             drOnly: !credited,
             applySeq: seq,
           });
@@ -1915,6 +1930,7 @@ export function formatOutgoingCCChainsForContext(
 export function extractAoeCCEvents(chains: IOutgoingCCChain[]): IAoeCCEvent[] {
   const flat: Array<{
     casterName: string;
+    sourceUnitId?: string;
     spellId: string;
     spellName: string;
     atSeconds: number;
@@ -1927,6 +1943,7 @@ export function extractAoeCCEvents(chains: IOutgoingCCChain[]): IAoeCCEvent[] {
       if (!AOE_CC_SPELL_IDS.has(app.spellId)) continue;
       flat.push({
         casterName: app.casterName,
+        sourceUnitId: app.sourceUnitId,
         spellId: app.spellId,
         spellName: app.spellName,
         atSeconds: app.atSeconds,
@@ -1944,7 +1961,8 @@ export function extractAoeCCEvents(chains: IOutgoingCCChain[]): IAoeCCEvent[] {
   const currentEvent = new Map<string, IAoeCCEvent>();
 
   for (const app of flat) {
-    const pairKey = `${app.spellId}\x00${app.casterName}`;
+    // a summon's cast is not its owner's (GH #225 B7)
+    const pairKey = `${app.spellId}\x00${app.casterName}\x00${app.sourceUnitId ?? ""}`;
     const prev = currentEvent.get(pairKey);
 
     if (
@@ -1953,6 +1971,7 @@ export function extractAoeCCEvents(chains: IOutgoingCCChain[]): IAoeCCEvent[] {
     ) {
       const evt: IAoeCCEvent = {
         casterName: app.casterName,
+        ...(app.sourceUnitId ? { sourceUnitId: app.sourceUnitId } : {}),
         spellId: app.spellId,
         spellName: app.spellName,
         atSeconds: app.atSeconds,

@@ -22,3 +22,24 @@ describe("ccMechanicOf — the loss-of-control effect's mechanic", () => {
     expect(breakRemovesCc("59752", "89766")).toBe(true);
   });
 });
+
+describe("breakRemovesCc — a self-cleansing break removes by dispel type (T370)", () => {
+  it("Stoneform / Fireblood end a Magic or Poison silence", () => {
+    // Silence 15487 (Magic), Strangulate 47476 (Magic), Spider Venom 356727 (Poison)
+    for (const brk of ["20594", "265221"])
+      for (const cc of ["15487", "47476", "356727"])
+        expect(breakRemovesCc(brk, cc)).toBe(true);
+  });
+  it("a control with no dispel type stays: Garrote's silence, Disarm", () => {
+    for (const brk of ["20594", "265221"]) {
+      expect(breakRemovesCc(brk, "1330")).toBe(false);
+      expect(breakRemovesCc(brk, "236077")).toBe(false);
+    }
+  });
+  it("a mechanic break gets no dispel reading: Blink does not end a Magic silence", () => {
+    expect(breakRemovesCc("1953", "15487")).toBe(false);
+  });
+  it("Blink names Axe Toss (its DB2 mechanic is 12, a stun)", () => {
+    expect(breakRemovesCc("1953", "89766")).toBe(true);
+  });
+});

@@ -17,6 +17,7 @@ import {
 import { SHARED_CHARGE_CATEGORY } from "../src/data/sharedChargeGenerated";
 import { sharesChargePool, spendsSharedChargeOf } from "../src/utils/cooldowns";
 import { makeSpellCastEvent } from "./ported/testHelpers";
+import { expectFactPartsRenderFacts } from "./support/factParts";
 
 const me = { id: "Player-57-0DAA1122", name: "Bumbiing-Illidan-US" };
 const cd = (spellId: string, spellName: string) => ({
@@ -163,5 +164,15 @@ describe("cd-waste — one row per shared cooldown (X1)", () => {
       `ends "${CD_WASTE_SHARED_COOLDOWN_NOTE}", they are the buttons of ONE cooldown`,
     );
     expect(legendOf([BOP])).not.toContain("ONE cooldown");
+  });
+});
+
+describe("cd-waste factParts render to the facts (GH #229, T383)", () => {
+  it("a shared-cooldown row carries a sharedCd part; a single button none", () => {
+    const rows = cdWasteEvents([BOP, SW], me, 40);
+    expect(rows[0]!.factParts?.spell?.kind).toBe("sharedCd");
+    expect(expectFactPartsRenderFacts(rows)).toEqual(["cd-waste.spell"]);
+    const single = cdWasteEvents([BOP], me, 40);
+    expect(single[0]!.factParts).toBeUndefined();
   });
 });

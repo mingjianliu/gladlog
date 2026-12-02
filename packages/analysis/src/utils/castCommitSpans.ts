@@ -52,6 +52,11 @@ export interface IEmpowerSpan {
    * also the caster moving or letting go before the first rank — so this is
    * "not released", not "an enemy interrupted it". */
   interrupted: boolean;
+  /** The START's and the closer's line indexes, where the parse kept them:
+   * what falls inside the hold in log order (a retry's rows can share the
+   * closer's millisecond — codex 85-tk-L5-T269-1 #3/#4). */
+  startLine?: number;
+  endLine?: number;
 }
 
 export type EmpowerSpanUnit = Pick<
@@ -111,6 +116,12 @@ export function empowerSpans(unit: EmpowerSpanUnit): IEmpowerSpan[] | null {
       endMs: close.e.timestamp,
       level: close.e.level,
       interrupted: close.interrupted,
+      ...(s.logLine?.lineIndex !== undefined
+        ? { startLine: s.logLine.lineIndex }
+        : {}),
+      ...(close.e.logLine?.lineIndex !== undefined
+        ? { endLine: close.e.logLine.lineIndex }
+        : {}),
     });
   }
   return out;
@@ -156,14 +167,18 @@ export interface IChannelSpan {
  * Penitence stopped it at 19 of its 25 bolts). On-GCD presses with the bit
  * still end it here, as before (Soothing Mist, which allows them, is
  * measured by its aura and never reaches this reading).
+ *
+ * A channel its effect rows measure runs on through a press it had
+ * produced nothing by (`channelRunsThroughPress`); the next press is read.
  */
 export function nextPressEndingChannelMs(
-  unit: Pick<ICombatUnit, "spellCastEvents">,
+  unit: Pick<ICombatUnit, "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "id" | "damageOut" | "healOut" | "missesOut">>,
   spellId: string,
   afterMs: number,
 ): number {
   const casts = unit.spellCastEvents ?? [];
-  return [
+  const presses = [
     ...casts.filter((e) => rowIsPressEndingCast(e, casts)),
     ...(
       (unit as { castStartEvents?: typeof unit.spellCastEvents })
@@ -171,8 +186,68 @@ export function nextPressEndingChannelMs(
     ).filter((e) => !pressRidesAlong(e.spellId)),
   ]
     .filter((e) => e.spellId !== spellId && e.timestamp > afterMs)
-    .reduce((m, e) => Math.min(m, e.timestamp), Infinity);
+    .map((e) => e.timestamp)
+    .sort((x, y) => x - y);
+  for (const ms of presses)
+    if (!channelRunsThroughPress(unit, spellId, afterMs, ms)) return ms;
+  return Infinity;
 }
+
+/**
+ * Does a channel begun at `afterMs` run on through a press at `pressMs`?
+ * Only a channel its effect rows measure — a press DB2 does not call a
+ * channel (`CHANNELED_SPELL_IDS`: Ultimate Penitence's 421453 is the shield,
+ * its bolts the channel, `channelEndSeconds`) — and only a press it had
+ * produced nothing by (no effect row of it, `lastChannelEffectMs`, from its
+ * own millisecond on) after which its rows come all the same (before the
+ * caster's next press of it, within `CHANNEL_EFFECT_READ_MS`): a channel a
+ * press stopped before its first bolt has none. Ultimate Penitence's ascent
+ * takes presses before its bolts start (T284, audit-1215 02 D1: acc115f2,
+ * Shadow Word: Death 1–64 ms after the press, the bolts from 0.8 s to 5.9 s
+ * — `channeled 0.0s`; codex 85-tk-L5-T284-1b #1 / 1c #1 / 1c #3: Shadow
+ * Word: Pain 132 ms, a shield 236 ms, an instant Shadow Mend with its START
+ * row 1 ms, a Penance 1 ms in, each with every bolt after it). Once a bolt
+ * has landed, a press ends it, the bolts behind it in the air (Arcane
+ * Missiles above). A channel DB2 marks is measured by its own channel and
+ * every press ends it (codex 85-tk-L5-T284-1 #1/#3, 1b #4). False on a unit
+ * that carries no effect rows. The scan5 `channelOutlived` gate reads it.
+ */
+export function channelRunsThroughPress(
+  unit: Pick<ICombatUnit, "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "id" | "damageOut" | "healOut" | "missesOut">>,
+  spellId: string,
+  afterMs: number,
+  pressMs: number,
+): boolean {
+  if (
+    CHANNELED_SPELL_IDS.has(spellId) ||
+    unit.id === undefined ||
+    (!unit.damageOut && !unit.healOut)
+  )
+    return false;
+  const effects = unit as Parameters<typeof lastChannelEffectMs>[0];
+  const name = getEnglishSpellName(spellId, "");
+  if (lastChannelEffectMs(effects, name, afterMs - 1, pressMs) !== undefined)
+    return false;
+  const nextSame = (unit.spellCastEvents ?? []).find(
+    (e) =>
+      e.spellId === spellId &&
+      e.logLine.timestamp > afterMs &&
+      e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  )?.logLine.timestamp;
+  const untilMs = Math.min(
+    nextSame ?? Infinity,
+    afterMs + CHANNEL_EFFECT_READ_MS,
+  );
+  return (
+    lastChannelEffectMs(effects, name, pressMs, untilMs, true) !== undefined
+  );
+}
+
+/** How far past its press a channel's own effect rows are read for
+ * `channelRunsThroughPress`, when no next press of the same channel comes
+ * first. */
+const CHANNEL_EFFECT_READ_MS = 15_000;
 
 /** Has DB2 a SpellCooldowns row for this cast id — on the global cooldown or
  * off it (`ON_GCD_SPELL_IDS` / `OFF_GCD_SPELL_IDS`)? A row with none — a
@@ -236,7 +311,19 @@ function lastChannelEffectMs(
    * refusal logged in its millisecond) are not this channel's (GH #192) */
   untilExclusive = false,
 ): number | undefined {
-  let last: number | undefined;
+  const ts = channelEffectTimes(unit, name, afterMs, untilMs, untilExclusive);
+  return ts.length ? Math.max(...ts) : undefined;
+}
+
+/** The instants of `lastChannelEffectMs`' rows in (`afterMs`, `untilMs`]. */
+function channelEffectTimes(
+  unit: Parameters<typeof lastChannelEffectMs>[0],
+  name: string,
+  afterMs: number,
+  untilMs: number,
+  untilExclusive: boolean,
+): number[] {
+  const out: number[] = [];
   for (const r of [
     ...(unit.damageOut ?? []),
     ...(unit.healOut ?? []),
@@ -253,10 +340,9 @@ function lastChannelEffectMs(
     const english = attackSpellId
       ? getEnglishSpellName(attackSpellId, attackSpellName ?? "")
       : getEnglishSpellName(r.spellId, r.spellName);
-    if (english !== name) continue;
-    if (last === undefined || t > last) last = t;
+    if (english === name) out.push(t);
   }
-  return last;
+  return out;
 }
 
 /**
@@ -268,13 +354,13 @@ function lastChannelEffectMs(
  * measure one. Ultimate Penitence's 421453 is the 6.5 s shield (DB2 duration
  * index 589, a damage absorb that ignores haste); the channel is 421434, 6 s before haste, and
  * leaves no aura. It writes its bolts, 25 when it runs out, so there the end
- * is also the last bolt (fact7 `channelOutlived`, 45-1-267: bolts to 5.05 s,
+ * is the last bolt — also when the shield is used up before them (fact7 `channelOutlived`, 45-1-267: bolts to 5.05 s,
  * Fade at 5.25 s, printed 6.5 s). A bolt can land after the press that
  * stopped the channel, still in the air: the press wins then.
  */
 export function channelEndSeconds(
   unit: Pick<ICombatUnit, "id" | "spellCastEvents" | "damageOut" | "healOut"> &
-    Partial<Pick<ICombatUnit, "missesOut">>,
+    Partial<Pick<ICombatUnit, "missesOut" | "auraEvents">>,
   spellId: string,
   castSeconds: number,
   auraEndSeconds: number,
@@ -283,20 +369,45 @@ export function channelEndSeconds(
 ): number {
   const castMs = matchStartMs + castSeconds * 1000;
   const toSeconds = (ms: number) => (ms - matchStartMs) / 1000;
-  const end = Math.min(
-    auraEndSeconds,
-    toSeconds(nextPressEndingChannelMs(unit, spellId, castMs)),
-  );
+  const pressEndS = toSeconds(nextPressEndingChannelMs(unit, spellId, castMs));
+  const end = Math.min(auraEndSeconds, pressEndS);
   if (CHANNELED_SPELL_IDS.has(spellId)) return end;
+  // the bolts measure it, not the aura: a shield an absorb used up ends
+  // before them (605 cover ec1fd439 r4 95.993 s / r6 10.736 s: 421453
+  // REMOVED at +0.72 s, bolts to +5.8 s with no press — printed `channeled
+  // 0.7s`). Past an end the log shows as the aura's own REMOVED they are
+  // read to the next press of it, within `CHANNEL_EFFECT_READ_MS`; an end
+  // that is a bound (the round's, an unlogged aura's cap) still bounds them
+  // (605 cover 23-1-56 0:30: `still channeling when the round ended, 0.9s
+  // in` read 2.2 s off bolts past the round's end)
+  const auraEndMs = matchStartMs + auraEndSeconds * 1000;
+  const removedThen = (unit.auraEvents ?? []).some(
+    (a) =>
+      a.spellId === spellId &&
+      a.srcUnitId === unit.id &&
+      a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      Math.abs(a.logLine.timestamp - auraEndMs) <= 1,
+  );
+  const nextSameMs =
+    (unit.spellCastEvents ?? []).find(
+      (c) =>
+        c.spellId === spellId &&
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.logLine.timestamp > castMs,
+    )?.logLine.timestamp ?? Infinity;
+  const readUntil = removedThen
+    ? Math.min(nextSameMs, castMs + CHANNEL_EFFECT_READ_MS)
+    : Math.min(auraEndMs, nextSameMs);
   const lastEffectMs = lastChannelEffectMs(
     unit,
     getEnglishSpellName(spellId, spellName),
     castMs,
-    matchStartMs + auraEndSeconds * 1000,
+    readUntil,
+    readUntil === nextSameMs,
   );
   return lastEffectMs === undefined
     ? end
-    : Math.min(end, toSeconds(lastEffectMs));
+    : Math.min(pressEndS, toSeconds(lastEffectMs));
 }
 
 /**

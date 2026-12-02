@@ -77,7 +77,10 @@ import {
   strongestComponentPct,
 } from "../data/mitigationComponents";
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { ENEMY_AREA_SAVE_IDS } from "../data/spellIdLists";
+import {
+  ENEMY_AREA_SAVE_IDS,
+  ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS,
+} from "../data/spellIdLists";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { burstCastSpan, KILL_CREDIT_SLACK_S } from "./burstLedger";
 import { enemySourceIds, silenceIntervals } from "./cannotCastIntervals";
@@ -87,6 +90,7 @@ import {
   breakAbilityPresses,
   ccsRemovedByPress,
   disarmsRemovedByPress,
+  hiddenTrinketPressRemainingSeconds,
   type ICCInstance,
   type IPlayerCCTrinketSummary,
   pressEndedSilence,
@@ -137,10 +141,11 @@ import {
   wallTableIdOfAura,
 } from "./enemyDefensives";
 import {
+  damageSentAmount,
   documentRecordsAttackSpell,
   incomingPressureBySchool,
-  isDamageSentRow,
   isDamageTakenRow,
+  sentSharePct,
 } from "./incomingPressure";
 import {
   accountedSave,
@@ -201,6 +206,19 @@ export interface IKillAttemptAttribution {
    * rule 2) — rendered `forced a full immunity [up since m:ss]`. Optional for
    * hand-built fixtures. */
   immunityUpSinceS?: number;
+  /** the auras that made `immunityBaited` true, by rendered name — what the
+   * immunity clause stands for, so the same cast is not named again as an
+   * external beside a trinket or a break (T235). Optional for hand-built
+   * fixtures. */
+  immunityNames?: string[];
+  /** Pipeline T325 (user-approved wording 2026-11-28): the stealth-kind
+   * immunities that would have stood here as the full immunity but whose
+   * unseen end was the target's own action (`untargetableEndS`) — each
+   * rendered `stealthSelfEndedClause` in the immunity's place, with its
+   * precedence; the causes below the immunity are listed after it (user
+   * ruling 2026-11-28, option 2), not hidden as a forced immunity hides
+   * them. Absent when there is none. */
+  stealthSelfEnded?: IStealthSelfEnded[];
   defensivePopped: string[];
   /** round seconds of each `defensivePopped` entry's aura start (parallel array) */
   defensivePoppedAtS: number[];
@@ -225,6 +243,11 @@ export interface IKillAttemptAttribution {
    * proc), which were `immunityBaited` before it. */
   selfSaved: string[];
   selfSavedAtS: number[];
+  /** the `selfSaved` names whose kept activation was its proc's own
+   * (`selfSaveCasts`' `procOwned`: Well-Honed Instincts' Frenzied
+   * Regeneration) — worded as a proc, `self-saved (X)`, not `popped X`
+   * (B192 review 3, b4112ca9 r1 0:39) */
+  selfSavedByProc?: string[];
   outhealed: boolean;
   primary:
     | "trinketed"
@@ -269,6 +292,16 @@ export interface IKillAttempt {
    * stays (ruling P-b7: a racial press does not make the target PRIME); only
    * the words beside it say so (user ruling 2026-10-30, fact7 D17 / D43). */
   trinketRacialLockUntilSeconds?: number;
+  /** pipeline T368 (codex -1b #1, ccada8e6 r0): the round second a
+   * Medallion pressed unseen (`hiddenTrinketPressRemainingSeconds`) holds
+   * the trinket until, on a `locked` tier with no racial lock — the tier
+   * stays (a hidden press must not widen PRIME), the words say it */
+  trinketHiddenPressBackSeconds?: number;
+  /** a `locked` tier whose trinket an unseen Medallion press may still hold
+   * at the start — its return lies between the earliest and the latest the
+   * press allows (`pvpTrinketStateAt` uncertain): the clause names the press
+   * and no return, never `trinket up` (pipeline T368, codex -1d #4) */
+  trinketHiddenPressUncertain?: true;
   /** the target holds no PvP trinket to press (`hasPressablePvpTrinket`) */
   noPressableTrinket?: boolean;
   /** A `prime` tier whose target held a trinket-equivalent racial ready at
@@ -447,6 +480,48 @@ export const TRINKET_RACIAL_LOCK_WORDS = "trinket locked by a racial";
  * (`hasPressablePvpTrinket`): the same tier, printed true. */
 export const NO_PRESSABLE_TRINKET_WORDS = "no pressable PvP trinket";
 export const KILL_ATTEMPTS_NO_TRINKET_LEGEND = `  \`${NO_PRESSABLE_TRINKET_WORDS}\` = the target's trinket slots hold no PvP trinket it can press: the same reading as \`trinket up\` for the attempt's tier, but there is no trinket to bait.`;
+/**
+ * What holds a `locked` attempt's PvP trinket at `fromS`, as the one field
+ * its clause prints: the lock that holds it longer — a category-1166
+ * racial's (`racialTrinketLockUntilSeconds`) or an unseen Medallion press's
+ * (`hiddenTrinketPressRemainingSeconds`, the `out` claim). Codex T368-1c #2:
+ * a Will of the Forsaken at 45 s ends at 75 s while a Medallion pressed
+ * unseen at 13.745 s holds the trinket to 132.645 s — the racial clause
+ * printed `back 1:15`. Empty when neither holds it.
+ */
+export function lockedTierTrinketHold(
+  summary: Parameters<typeof racialTrinketLockUntilSeconds>[0] &
+    Parameters<typeof hiddenTrinketPressRemainingSeconds>[0],
+  fromS: number,
+): Pick<
+  IKillAttempt,
+  | "trinketRacialLockUntilSeconds"
+  | "trinketHiddenPressBackSeconds"
+  | "trinketHiddenPressUncertain"
+> {
+  const lockUntil = racialTrinketLockUntilSeconds(summary, fromS);
+  const left = hiddenTrinketPressRemainingSeconds(summary, fromS);
+  const hiddenBack = left > 0 ? fromS + left : undefined;
+  if (
+    hiddenBack === undefined &&
+    lockUntil === undefined &&
+    hiddenTrinketPressRemainingSeconds(summary, fromS, "ready") > 0
+  )
+    return { trinketHiddenPressUncertain: true };
+  if (
+    hiddenBack !== undefined &&
+    (lockUntil === undefined || hiddenBack > lockUntil)
+  )
+    return { trinketHiddenPressBackSeconds: hiddenBack };
+  return lockUntil === undefined
+    ? {}
+    : { trinketRacialLockUntilSeconds: lockUntil };
+}
+
+/** T368: the tier `trinket up` on a target whose Medallion was pressed out
+ * of sight (`trinketHiddenPressBackSeconds`). */
+export const TRINKET_HIDDEN_PRESS_WORDS = "trinket pressed unseen";
+export const KILL_ATTEMPTS_HIDDEN_PRESS_LEGEND = `  \`${TRINKET_HIDDEN_PRESS_WORDS} (back m:ss; …)\` = the target's Medallion was pressed where the log has no cast row for it (its aura shows when the target is back in sight): the same reading as \`trinket up\` for the attempt's tier, but the trinket could not be pressed again before m:ss; without \`back\`, the log cannot tell whether it was back yet.`;
 export const KILL_ATTEMPTS_RACIAL_LOCK_LEGEND = `  \`${TRINKET_RACIAL_LOCK_WORDS} (back m:ss; …)\` = the target pressed a racial that shares the trinket's lock: the same reading as \`trinket up\` for the attempt's tier, but the trinket itself could not be pressed before m:ss.`;
 /** fact11 D11: the ready racial beside a PRIME tier — `PRIME (no trinket,
  * no 20-99% wall in hand; Will to Survive ready)`. */
@@ -681,6 +756,120 @@ export function pressIsSelfBuffNamingEnemy(
     });
 }
 
+/** `teamOnTargetPct`: the share of the team's sent damage that went into
+ * the target, 0–100. Sent damage is signed for a deferral shield's rows
+ * (T283), so a target's net can fall below zero, or past the team's, over a
+ * span whose corrections land on it (codex 85-tk-L1-T283-b263f: a Fel Armor
+ * +40k / −40k pair across a re-cut's start printed `team focus -100%`); the
+ * share is held to its range. */
+function teamFocusPct(sentOnTarget: number, total: number): number {
+  return Math.round(sentSharePct(sentOnTarget, total));
+}
+
+/** The team's damage per enemy over one span — what the kill-attempt pick,
+ * its floor and its focus share are read from. */
+export interface IKillTeamDamageSums {
+  /** what the team SENT each enemy (`damageSentAmount`): the ranking
+   * and the focus share */
+  byEnemy: Map<string, number>;
+  /** what each enemy TOOK (`isDamageTakenRow`): the M figure, the floor */
+  takenByEnemy: Map<string, number>;
+  total: number;
+}
+
+/** Team damage per enemy inside [fromMs, toMs], both ends inclusive (one
+ * pass). The one sum the producer and its gates read (pipeline T326:
+ * fact2Scan `killTargetInside`, scan5 `killFocusOverSpan`). */
+export function killTeamDamageOver(
+  friendlies: readonly Pick<ICombatUnit, "damageOut">[],
+  enemyIds: ReadonlySet<string>,
+  fromMs: number,
+  toMs: number,
+): IKillTeamDamageSums {
+  const byEnemy = new Map<string, number>();
+  const takenByEnemy = new Map<string, number>();
+  let total = 0;
+  for (const f of friendlies) {
+    for (const d of f.damageOut) {
+      const ts = d.logLine.timestamp;
+      if (ts < fromMs || ts > toMs) continue;
+      if (!enemyIds.has(d.destUnitId)) continue;
+      // a deferral shield's row is sent damage (user ruling 2026-11-26,
+      // T283) and none the enemy took yet: the floor reads `takenByEnemy`
+      const sent = damageSentAmount(d);
+      total += sent;
+      byEnemy.set(d.destUnitId, (byEnemy.get(d.destUnitId) ?? 0) + sent);
+      if (isDamageTakenRow(d))
+        takenByEnemy.set(
+          d.destUnitId,
+          (takenByEnemy.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+        );
+    }
+  }
+  return { byEnemy, takenByEnemy, total };
+}
+
+/** The enemies whose TAKEN clears `KW_BURST_MIN_DAMAGE` over the sums' span,
+ * most SENT first (a tie keeps the order their rows were summed in). */
+export function killClearingByMostSent(sums: IKillTeamDamageSums): string[] {
+  return [...sums.byEnemy]
+    .filter(([id]) => (sums.takenByEnemy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE)
+    .sort((x, y) => y[1] - x[1])
+    .map(([id]) => id);
+}
+
+/**
+ * Whom a burst cluster's kill attempt is on, by enemy id — the one pick rule
+ * (`extractKillAttempts` and, pipeline T326, the gates that check its line).
+ * `inside` are the sums over the bracket, `whole` over bracket + kill-credit
+ * slack. `primaryId`: the most-sent enemy of the list the pick is read from
+ * (inside the bracket when anyone clears the floor there, else bracket +
+ * slack), when what it TOOK clears the floor — it stands or falls alone.
+ * `fallbackIds`: with no primary, the candidates tried in order — every
+ * enemy that clears the floor, most sent first, inside the bracket and then
+ * over bracket + slack. `insideClearing` is the first of those two lists.
+ */
+export function killPickOf(
+  inside: IKillTeamDamageSums,
+  whole: IKillTeamDamageSums,
+): {
+  primaryId: string | null;
+  fallbackIds: string[];
+  insideClearing: string[];
+} {
+  const insideClearing = killClearingByMostSent(inside);
+  const wholeClearing = killClearingByMostSent(whole);
+  // the sent leader of the list the pick is read from, when it clears
+  const leaderOf = (sums: IKillTeamDamageSums): string | null => {
+    let best: { id: string; dmg: number } | null = null;
+    for (const [id, dmg] of sums.byEnemy)
+      if (!best || dmg > best.dmg) best = { id, dmg };
+    return best !== null &&
+      (sums.takenByEnemy.get(best.id) ?? 0) >= KW_BURST_MIN_DAMAGE
+      ? best.id
+      : null;
+  };
+  return {
+    primaryId: insideClearing.length ? leaderOf(inside) : leaderOf(whole),
+    fallbackIds: [...insideClearing, ...wholeClearing],
+    insideClearing,
+  };
+}
+
+/** Where a bracket ending at `toSeconds` stops being read: the kill-credit
+ * slack after it, never past the round's end (fact9 D16). The one end of
+ * every sum, credit and attribution span. */
+export function killCreditEndMs(
+  combat: Parameters<typeof roundEndMs>[0],
+  matchStartMs: number,
+  toSeconds: number,
+): number {
+  return Math.min(
+    matchStartMs + (toSeconds + KILL_CREDIT_SLACK_S) * 1000,
+    roundEndMs(combat),
+  );
+}
+
 /**
  * Extracts stun-anchored kill attempts. `friendlies` are the attackers,
  * `enemies` the potential targets — pass them exactly as the other
@@ -777,10 +966,7 @@ export function extractKillAttempts(
   // team's damage in that tail: 53 % / 0.40M printed, 62 % / 0.36M up to
   // the death. The one end of every sum, credit and attribution span.
   const creditEndMs = (toSeconds: number) =>
-    Math.min(
-      matchStartMs + (toSeconds + KILL_CREDIT_SLACK_S) * 1000,
-      roundEndMs(combat),
-    );
+    killCreditEndMs(combat, matchStartMs, toSeconds);
 
   const attempts: IKillAttempt[] = [];
   for (const [targetName, stuns] of stunsByTarget) {
@@ -847,7 +1033,9 @@ export function extractKillAttempts(
 
       // 3) Team damage inside the span (target + all enemies, one pass).
       // `teamDamageToTarget` is what the target TOOK (`isDamageTakenRow`);
-      // the focus share is of what the team SENT (`isDamageSentRow`) — R87
+      // the focus share is of what the team SENT (`damageSentAmount`) — R87,
+      // user ruling 2026-11-26 (T283): a deferral shield's row is sent
+      // damage, and none the target took yet
       let teamDamageToTarget = 0;
       let teamSentToTarget = 0;
       let teamDamageTotal = 0;
@@ -857,14 +1045,12 @@ export function extractKillAttempts(
           const ts = d.logLine.timestamp;
           if (ts < spanFromMs || ts > spanToMs) continue;
           if (!enemyIds.has(d.destUnitId)) continue;
-          // a deferral shield's SPELL_ABSORBED row only delayed the hit: it
-          // is counted when it lands (FT-T02b)
-          if (!isDamageSentRow(d)) continue;
-          const amount = Math.abs(d.effectiveAmount);
-          teamDamageTotal += amount;
+          const sent = damageSentAmount(d);
+          teamDamageTotal += sent;
           if (d.destUnitId !== target.id) continue;
-          teamSentToTarget += amount;
-          if (isDamageTakenRow(d)) teamDamageToTarget += amount;
+          teamSentToTarget += sent;
+          if (isDamageTakenRow(d))
+            teamDamageToTarget += Math.abs(d.effectiveAmount);
         }
       }
       // CC without real damage behind it is peel/setup, not a kill attempt —
@@ -888,10 +1074,7 @@ export function extractKillAttempts(
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
         teamDamageTotal,
-        teamOnTargetPct:
-          teamDamageTotal > 0
-            ? Math.round((100 * teamSentToTarget) / teamDamageTotal)
-            : 0,
+        teamOnTargetPct: teamFocusPct(teamSentToTarget, teamDamageTotal),
         killed,
       };
       if (deathMs !== undefined) creditedDeathMs.set(attempt, deathMs);
@@ -1065,9 +1248,11 @@ export function extractKillAttempts(
           d.logLine.timestamp <= bracketToMs &&
           enemies.some((e) => e.id === d.destUnitId)
         )
+          // where the buffed damage was SENT (`damageSentAmount`: a
+          // deferral shield's row with its sign — T283 review 1b #6)
           onEnemy.set(
             d.destUnitId,
-            (onEnemy.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+            (onEnemy.get(d.destUnitId) ?? 0) + damageSentAmount(d),
           );
       const onTarget = onEnemy.get(target.id) ?? 0;
       return [...onEnemy.values()].every((v) => v <= onTarget);
@@ -1140,7 +1325,18 @@ export function extractKillAttempts(
           pressName: into.spellName,
           cast: into.cast,
         };
-      const first = cl.casts[0]!;
+      return openerNameOf(cl);
+    };
+    /** the cluster named for the press that opened it, wherever that went */
+    const openerNameOf = (
+      cl: (typeof clusters)[number],
+      /** where the bracket opens when a form cut its start (the target left
+       * Spirit of Redemption mid-cluster): the first press from there on —
+       * a press before the bracket opened does not name it (codex
+       * 85-tk-L2-T166-1 #3) */
+      fromSeconds = cl.from,
+    ): { name: string; pressName: string; cast: number } => {
+      const first = cl.casts.find((c) => c.cast >= fromSeconds) ?? cl.casts[0]!;
       // an enemy player or any unit of theirs (a pet: 691a7f31 1:13, a Ray
       // of Frost into the hunter's pet)
       const elsewhere =
@@ -1181,40 +1377,8 @@ export function extractKillAttempts(
     };
     const enemyIds = new Set(enemies.map((e) => e.id));
     /** Team damage per enemy inside [fromMs, toMs] (one pass). */
-    const damageOver = (
-      fromMs: number,
-      toMs: number,
-    ): {
-      /** what the team SENT each enemy (`isDamageSentRow`): the ranking
-       * and the focus share */
-      byEnemy: Map<string, number>;
-      /** what each enemy TOOK (`isDamageTakenRow`): the M figure, the floor */
-      takenByEnemy: Map<string, number>;
-      total: number;
-    } => {
-      const byEnemy = new Map<string, number>();
-      const takenByEnemy = new Map<string, number>();
-      let total = 0;
-      for (const f of friendlies) {
-        for (const d of f.damageOut) {
-          const ts = d.logLine.timestamp;
-          if (ts < fromMs || ts > toMs) continue;
-          if (!enemyIds.has(d.destUnitId)) continue;
-          // the burst floor's measure, as the bracket sum above reads it: a
-          // deferral shield's row is no damage yet (codex 20-F16-08 #1)
-          if (!isDamageSentRow(d)) continue;
-          const amount = Math.abs(d.effectiveAmount);
-          total += amount;
-          byEnemy.set(d.destUnitId, (byEnemy.get(d.destUnitId) ?? 0) + amount);
-          if (isDamageTakenRow(d))
-            takenByEnemy.set(
-              d.destUnitId,
-              (takenByEnemy.get(d.destUnitId) ?? 0) + amount,
-            );
-        }
-      }
-      return { byEnemy, takenByEnemy, total };
-    };
+    const damageOver = (fromMs: number, toMs: number): IKillTeamDamageSums =>
+      killTeamDamageOver(friendlies, enemyIds, fromMs, toMs);
     for (const cl of clusters) {
       if (cl.from >= roundEndS) continue;
       const clusterTo = Math.min(cl.to, roundEndS);
@@ -1232,88 +1396,159 @@ export function extractKillAttempts(
         matchStartMs + cl.from * 1000,
         matchStartMs + clusterTo * 1000,
       );
-      const topOf = (byEnemy: Map<string, number>) => {
-        let best: { unit: ICombatUnit; dmg: number } | null = null;
-        for (const [id, dmg] of byEnemy) {
-          const unit = enemies.find((e) => e.id === id);
-          if (unit && (!best || dmg > best.dmg)) best = { unit, dmg };
-        }
-        return best;
-      };
-      const insideTop = topOf(inside.byEnemy);
-      const pick =
-        insideTop && insideTop.dmg >= KW_BURST_MIN_DAMAGE
-          ? insideTop
-          : topOf(whole.byEnemy);
-      const target: ICombatUnit | null = pick?.unit ?? null;
-      const most = pick ? (whole.byEnemy.get(pick.unit.id) ?? 0) : 0;
-      if (!target || most < KW_BURST_MIN_DAMAGE) continue;
-      // F17 (user ruling 2026-10-11): the bracket on a priest ends where its
-      // Spirit of Redemption form begins (and starts where a form it opened
-      // in ends) — the cluster's own reach is the team's, the stretch its
-      // target could be hit in is the target's. The sums, the floor, the
-      // kill credit and the attribution all read the cut span, as they read
-      // a span cut at the round's end; a cluster left under the floor is no
-      // attempt. Untouched when no form meets the span.
-      const formSpan = attemptSpanOutsideForm(
-        formsOf(target),
-        cl.from,
-        clusterTo,
-      );
-      if (!formSpan) continue;
-      const anchorOf = anchorNameOf(
-        cl,
-        target,
-        creditEndMs(formSpan.toSeconds),
-        matchStartMs + formSpan.toSeconds * 1000,
-      );
-      // T104 (fact13 D12, 54251a4b-r0 1:57): the go on the target opens at
-      // the press the line names. A cluster opened by presses that went
-      // elsewhere (a Malevolence whose warlock hit another enemy) and named
-      // for a later press into the target (Volley, 18 s on) printed
-      // `[1:57–2:30] … Volley burst`: a Volley opener at 1:57 the log does
-      // not have. The bracket starts at the anchor's press; the sums, floor
-      // and kill credit read that span.
-      // The re-cut span stands only while it is still a go on this target:
-      // the target is the team's most-hit enemy inside it and the burst
-      // floor holds there. A target nominated by damage the re-cut drops
-      // keeps the cluster's span (codex 85-tk-L-T104-1 #1: 1M on e1 before
-      // the Recklessness, then 300k of its go on e2 — the re-cut read 14 %
-      // focus on e1, or fell under the floor and dropped the attempt).
-      const recut =
-        anchorOf.cast > formSpan.fromSeconds
-          ? attemptSpanOutsideForm(formsOf(target), anchorOf.cast, clusterTo)
-          : null;
-      const recutHolds = (() => {
-        if (!recut) return false;
-        const fromMs = matchStartMs + recut.fromSeconds * 1000;
-        // a target tied for the most stays the most-hit one, whatever the
-        // order the team's rows were summed in (codex 85-tk-L-T104-1b)
-        const inRecut = damageOver(
-          fromMs,
-          matchStartMs + recut.toSeconds * 1000,
-        ).byEnemy;
-        const onTarget = inRecut.get(target.id) ?? 0;
-        return (
-          onTarget > 0 &&
-          [...inRecut.values()].every((v) => v <= onTarget) &&
-          (damageOver(fromMs, creditEndMs(recut.toSeconds)).takenByEnemy.get(
-            target.id,
-          ) ?? 0) >= KW_BURST_MIN_DAMAGE
+      // the ranking is of what was sent; the floor is of what the target
+      // TOOK (`takenByEnemy`, as the attempt's own floor below reads it —
+      // T283 review 1b #2: a pick held up by a deferral shield's rows alone
+      // passed here and failed there, and the cluster lost its attempt).
+      // The pick is the most-sent enemy whose taken clears the floor inside
+      // the bracket; only when none does, over bracket + slack (fact2: the
+      // target is who the team hit inside the bracket — B263 foreman ruling
+      // 2026-11-27, 1215: 2 clusters whose bracket leader a deferral shield
+      // held under the floor named the slack's leader over an enemy that
+      // cleared it inside). A leader held up by a deferral shield's rows
+      // does not take the cluster's attempt with it (B263 assembly review,
+      // codex sol 80-WSL-BW57-1/-2: 40k sent into an enemy that took 20k,
+      // the rest held by Time Dilation, and the 35k the other enemy took
+      // lost its attempt and the Mass Dispel line on it). With one map for
+      // both, as before T283, this is the old pick.
+      // The rule itself is `killPickOf` (exported: the gates read it too).
+      const unitOf = (id: string) => enemies.filter((e) => e.id === id);
+      const pick = killPickOf(inside, whole);
+      const primary =
+        pick.primaryId !== null ? (unitOf(pick.primaryId)[0] ?? null) : null;
+      const fallbackOrder = pick.fallbackIds.flatMap(unitOf);
+      /** The attempt's span and sums on `target`, or null where it is no
+       * attempt (a Spirit of Redemption form leaves no span, or the floor
+       * fails over the span). `fallback`: a target that is not the team's
+       * sent leader — its re-cut is compared only with the enemies that
+       * clear the floor there (B263 assembly review 85-tk-L1-T283-b263 #1:
+       * a leader held up by a deferral shield rejected the re-cut and the
+       * attempt opened at a press that went elsewhere). */
+      const planOn = (target: ICombatUnit, fallback: boolean) => {
+        // F17 (user ruling 2026-10-11): the bracket on a priest ends where its
+        // Spirit of Redemption form begins (and starts where a form it opened
+        // in ends) — the cluster's own reach is the team's, the stretch its
+        // target could be hit in is the target's. The sums, the floor, the
+        // kill credit and the attribution all read the cut span, as they read
+        // a span cut at the round's end; a cluster left under the floor is no
+        // attempt. Untouched when no form meets the span.
+        const formSpan = attemptSpanOutsideForm(
+          formsOf(target),
+          cl.from,
+          clusterTo,
         );
-      })();
-      const span = recutHolds ? recut! : formSpan;
+        if (!formSpan) return null;
+        const intoOf = anchorNameOf(
+          cl,
+          target,
+          creditEndMs(formSpan.toSeconds),
+          matchStartMs + formSpan.toSeconds * 1000,
+        );
+        // T104 (fact13 D12, 54251a4b-r0 1:57): the go on the target opens at
+        // the press the line names. A cluster opened by presses that went
+        // elsewhere (a Malevolence whose warlock hit another enemy) and named
+        // for a later press into the target (Volley, 18 s on) printed
+        // `[1:57–2:30] … Volley burst`: a Volley opener at 1:57 the log does
+        // not have. The bracket starts at the anchor's press; the sums, floor
+        // and kill credit read that span.
+        // The re-cut span stands only while it is still a go on this target:
+        // the target is the team's most-hit enemy inside it and the burst
+        // floor holds there. A target nominated by damage the re-cut drops
+        // keeps the cluster's span (codex 85-tk-L-T104-1 #1: 1M on e1 before
+        // the Recklessness, then 300k of its go on e2 — the re-cut read 14 %
+        // focus on e1, or fell under the floor and dropped the attempt).
+        const recut =
+          intoOf.cast > formSpan.fromSeconds
+            ? attemptSpanOutsideForm(formsOf(target), intoOf.cast, clusterTo)
+            : null;
+        const recutHolds = (() => {
+          if (!recut) return false;
+          const fromMs = matchStartMs + recut.fromSeconds * 1000;
+          // a target tied for the most stays the most-hit one, whatever the
+          // order the team's rows were summed in (codex 85-tk-L-T104-1b)
+          const inRecutSums = damageOver(
+            fromMs,
+            matchStartMs + recut.toSeconds * 1000,
+          );
+          const inRecut = inRecutSums.byEnemy;
+          const credited = damageOver(fromMs, creditEndMs(recut.toSeconds));
+          // A fallback pick holds the re-cut by the pick's own rule read on
+          // it: the most sent among the enemies that clear the floor on what
+          // they took inside the re-cut, and over re-cut + slack only when
+          // none does — one interval for the target and its rivals (codex
+          // sol 80-WSL-BW57-3: a 10k hit at 44 s on a bracket ending 42 s
+          // made a rival of A and pulled the go on B back to a 20 s press on
+          // A; codex 85-tk-L1-T283-b263d: B kept a re-cut where only C
+          // cleared the floor inside it, B only through the slack)
+          if (fallback) {
+            const clearing = (sums: ReturnType<typeof damageOver>) =>
+              [...sums.byEnemy].filter(
+                ([id]) =>
+                  (sums.takenByEnemy.get(id) ?? 0) >= KW_BURST_MIN_DAMAGE,
+              );
+            const inside = clearing(inRecutSums);
+            const pool = inside.length ? inside : clearing(credited);
+            const onPick = pool.find(([id]) => id === target.id)?.[1];
+            // no "sent > 0" here: the pool already cleared the floor on what
+            // it took, and a signed deferral correction can net its sent to
+            // nothing (codex 85-tk-L1-T283-b263e: a Fel Armor +30k / −30k
+            // pair across the re-cut's start)
+            return onPick !== undefined && pool.every(([, v]) => v <= onPick);
+          }
+          const onTarget = inRecut.get(target.id) ?? 0;
+          return (
+            onTarget > 0 &&
+            [...inRecut].every(([, v]) => v <= onTarget) &&
+            (credited.takenByEnemy.get(target.id) ?? 0) >= KW_BURST_MIN_DAMAGE
+          );
+        })();
+        // T166 (GH #221 group 1): where the re-cut does not hold the bracket
+        // keeps the cluster's span, and a line named for the later press read
+        // `[1:12–…] Avatar burst` over an Avatar pressed at 1:25. The bracket
+        // that opens with the cluster is named for the press that opened it,
+        // in the form a cluster with no press into the target already has
+        // (`X burst` / `X (cast into Y) burst`).
+        const anchorOf =
+          recut && !recutHolds
+            ? openerNameOf(cl, formSpan.fromSeconds)
+            : intoOf;
+        const span = recutHolds ? recut! : formSpan;
+        const spanFromMs = matchStartMs + span.fromSeconds * 1000;
+        const spanToMs = creditEndMs(span.toSeconds);
+        const sums =
+          span.fromSeconds === cl.from && span.toSeconds === clusterTo
+            ? whole
+            : damageOver(spanFromMs, spanToMs);
+        const teamDamageToTarget = sums.takenByEnemy.get(target.id) ?? 0;
+        if (teamDamageToTarget < KW_BURST_MIN_DAMAGE) return null;
+        return {
+          target,
+          anchorOf,
+          span,
+          spanFromMs,
+          spanToMs,
+          sums,
+          teamDamageToTarget,
+        };
+      };
+      // A sent leader that clears the floor stands or falls alone, as before
+      // T283. Without one, the fallback's candidates are tried in order, and
+      // one that fails over its own span (a form cut, the floor) passes the
+      // cluster to the next (85-tk-L1-T283-b263 #2: a priest's form cut its
+      // hit out of the span, and the enemy that took 31k lost the attempt).
+      let plan: ReturnType<typeof planOn> = null;
+      if (primary) plan = planOn(primary, false);
+      else
+        for (const c of fallbackOrder) {
+          plan = planOn(c, true);
+          if (plan) break;
+        }
+      if (!plan) continue;
+      const { target, anchorOf, span, spanFromMs, spanToMs, sums } = plan;
       const { fromSeconds, toSeconds } = span;
-      const spanFromMs = matchStartMs + fromSeconds * 1000;
-      const spanToMs = creditEndMs(toSeconds);
-      const sums =
-        fromSeconds === cl.from && toSeconds === clusterTo
-          ? whole
-          : damageOver(spanFromMs, spanToMs);
-      const teamDamageToTarget = sums.takenByEnemy.get(target.id) ?? 0;
+      const { teamDamageToTarget } = plan;
       const teamSentToTarget = sums.byEnemy.get(target.id) ?? 0;
       const teamDamageTotal = sums.total;
-      if (teamDamageToTarget < KW_BURST_MIN_DAMAGE) continue;
       const covered = attempts.some(
         (a) =>
           a.targetUnitId === target!.id &&
@@ -1358,10 +1593,7 @@ export function extractKillAttempts(
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
         teamDamageTotal,
-        teamOnTargetPct:
-          teamDamageTotal > 0
-            ? Math.round((100 * teamSentToTarget) / teamDamageTotal)
-            : 0,
+        teamOnTargetPct: teamFocusPct(teamSentToTarget, teamDamageTotal),
         killed,
       };
       if (deathMs !== undefined) creditedDeathMs.set(attempt, deathMs);
@@ -1395,17 +1627,16 @@ export function extractKillAttempts(
       for (const d of f.damageOut) {
         const ts = d.logLine.timestamp;
         if (ts < fromMs || ts > toMs || !enemyIds.has(d.destUnitId)) continue;
-        if (!isDamageSentRow(d)) continue;
-        const amount = Math.abs(d.effectiveAmount);
-        total += amount;
+        const sent = damageSentAmount(d);
+        total += sent;
         if (d.destUnitId !== a.targetUnitId) continue;
-        sentOnTarget += amount;
-        if (isDamageTakenRow(d)) onTarget += amount;
+        sentOnTarget += sent;
+        if (isDamageTakenRow(d)) onTarget += Math.abs(d.effectiveAmount);
       }
     return { onTarget, sentOnTarget, total };
   };
   const onTargetPct = (s: { sentOnTarget: number; total: number }) =>
-    s.total > 0 ? Math.round((100 * s.sentOnTarget) / s.total) : 0;
+    teamFocusPct(s.sentOnTarget, s.total);
 
   // One death, one KILL (from the T2 session; 605 files: 44 (owner, target)
   // pairs with two or more KILL rows). Attempts credit a death anywhere in
@@ -1473,21 +1704,28 @@ export function extractKillAttempts(
   for (const a of attempts) {
     if (a.opportunity.tier === "locked") {
       const unit = enemies.find((e) => e.id === a.targetUnitId);
-      const lockUntil =
-        unit &&
-        racialTrinketLockUntilSeconds(
-          readingsOf(unit).ccSummary(),
-          a.fromSeconds,
-        );
-      if (lockUntil !== undefined) a.trinketRacialLockUntilSeconds = lockUntil;
+      // One clause prints, and its legend follows the field it reads (codex
+      // T368-1c #4): no pressable trinket first; else the lock that holds
+      // the trinket longer — a racial's or an unseen press's (codex
+      // T368-1c #2: a Will of the Forsaken at 45 s ends at 75 s, the
+      // Medallion pressed unseen at 13.745 s holds to 132.645 s).
       if (unit && !hasPressablePvpTrinket(unit, combat))
         a.noPressableTrinket = true;
+      else if (unit)
+        Object.assign(
+          a,
+          lockedTierTrinketHold(readingsOf(unit).ccSummary(), a.fromSeconds),
+        );
     }
     if (a.opportunity.tier === "prime") {
       const unit = enemies.find((e) => e.id === a.targetUnitId);
       const racial =
         unit &&
-        readyTrinketRacialNameAt(unit, matchStartMs + a.fromSeconds * 1000);
+        readyTrinketRacialNameAt(
+          unit,
+          matchStartMs + a.fromSeconds * 1000,
+          matchStartMs,
+        );
       if (racial) a.readyTrinketRacial = racial;
     }
     const fromMs = matchStartMs + a.fromSeconds * 1000;
@@ -1583,6 +1821,110 @@ export interface IKillAttemptAlreadyUp {
 
 /** What an immunity that was already up is called in the opportunity clause:
  * `forced a full immunity [up since m:ss]` names no spell. */
+/** Rule 2: a save aura already up when the attempt began (applied before
+ * `fromMs`, still up at it) that may count as up then
+ * (`saveAuraCountsWhenAlreadyUp`). */
+export function killAttemptSaveUpAtFrom(
+  iv: ISaveAuraInterval,
+  matchStartMs: number,
+  fromMs: number,
+): boolean {
+  return (
+    matchStartMs + iv.fromS * 1000 < fromMs &&
+    matchStartMs + iv.toS * 1000 > fromMs &&
+    saveAuraCountsWhenAlreadyUp(iv)
+  );
+}
+
+/** The immunity window of an attempt: an immunity applied inside its credit
+ * window [`fromMs`, `creditToMs`], or one already up when it began whose
+ * aura IS the immunity (`immunityCountsWhenAlreadyUp`). Whether it held
+ * (GH #195, fact11 D47) and whether it covers (`killAttemptImmunityCovers`)
+ * are separate questions. One reading for `attributeFailure` and scan5 t380. */
+export function killAttemptImmunityInWindow(
+  iv: ISaveAuraInterval,
+  matchStartMs: number,
+  fromMs: number,
+  creditToMs: number,
+): boolean {
+  const startMs = matchStartMs + iv.fromS * 1000;
+  return (
+    (startMs >= fromMs && startMs <= creditToMs) ||
+    (killAttemptSaveUpAtFrom(iv, matchStartMs, fromMs) &&
+      immunityCountsWhenAlreadyUp(iv))
+  );
+}
+
+/** What an attempt's school gates read (A30 / A7-补): the damage aimed at the
+ * target over its credit window by school — `incomingPressureBySchool` over
+ * the target's record, landed plus absorbed, every source, with the round's
+ * roster sides and `documentRecordsAttackSpell` over the round's units. */
+export function killAttemptDamageBySchool(
+  target: ICombatUnit,
+  fromMs: number,
+  creditToMs: number,
+  sides: RosterSides,
+  recordsAttackSpell: boolean,
+): Record<string, number> {
+  return incomingPressureBySchool(
+    target,
+    fromMs,
+    creditToMs,
+    sides,
+    recordsAttackSpell,
+  );
+}
+
+/** `killAttemptDamageBySchool` with the round's sides and attack-spell
+ * reading built from `combat.units` — what `attributeFailure`'s per-match
+ * readings hold. */
+export function killAttemptDamageBySchoolOf(
+  target: ICombatUnit,
+  fromMs: number,
+  creditToMs: number,
+  combat: IArenaMatch | IShuffleRound,
+): Record<string, number> {
+  const units = Object.values(combat.units ?? {}) as ICombatUnit[];
+  return killAttemptDamageBySchool(
+    target,
+    fromMs,
+    creditToMs,
+    buildRosterSides(units),
+    documentRecordsAttackSpell(units),
+  );
+}
+
+/** A30 / A7-补: a school-limited save (`mask`) covers an attempt when its
+ * schools are at least `SCHOOL_SAVE_MIN_SHARE` of the attempt's damage by
+ * school; `whenNoDamage` answers a window with no damage at all. A save with
+ * no school limit covers. */
+export function killAttemptSchoolSaveCovers(
+  mask: number | undefined,
+  damageBySchool: () => Record<string, number>,
+  whenNoDamage: boolean,
+): boolean {
+  if (mask === undefined) return true;
+  const share = schoolShareCoveredBy({ dmg2sBySchool: damageBySchool() }, mask);
+  return share === null ? whenNoDamage : share >= SCHOOL_SAVE_MIN_SHARE;
+}
+
+/** A30 (b711d4ac): a school-limited immunity (Blessing of Protection,
+ * Spellwarding, Cloak of Shadows — `limitedImmunitySchoolMask`) is "a full
+ * immunity" of an attempt only when it covers the attempt's damage; with no
+ * damage at all it does (an immune hit is a MISS with no amount). One
+ * reading for `attributeFailure` and scan5 t380's
+ * `killAttemptImmunityCoverage`. */
+export function killAttemptImmunityCovers(
+  spellId: string,
+  damageBySchool: () => Record<string, number>,
+): boolean {
+  return killAttemptSchoolSaveCovers(
+    limitedImmunitySchoolMask(spellId),
+    damageBySchool,
+    true,
+  );
+}
+
 export const KILL_ATTEMPT_IMMUNITY_ALREADY_UP_NAME = "a full immunity";
 
 /**
@@ -1635,6 +1977,155 @@ function stampNames(
     .join("/");
 }
 
+/**
+ * The `saved by external (Y)` clause of a FAILED text: the externals the
+ * target received in the attempt, less `exclude` (names another clause of
+ * the same text already carries); "" when none is left. GH #146 item 2: the
+ * already-up externals named only together with the other already-up
+ * reductions close the list, `A + B together`. One wording for every
+ * `primary` that names an external (user ruling R115).
+ */
+function externalClause(
+  attr: IKillAttemptAttribution,
+  spanFromSeconds: number,
+  externalUp: IKillAttemptAlreadyUp[],
+  exclude: readonly string[],
+  /** beside a trinket or a break (R115: the target's own wall is not
+   * added): the externals named only together with the target's other
+   * reductions are listed as plain names — `A + own wall together` would
+   * name the wall */
+  plainNames = false,
+): string {
+  const extra = attr.externalReceived
+    .map((_, i) => i)
+    .filter((i) => !exclude.includes(attr.externalReceived[i]!));
+  if (extra.length === 0) return "";
+  const joint = new Set(plainNames ? [] : (attr.externalTogether?.names ?? []));
+  const alone = extra.filter((i) => !joint.has(attr.externalReceived[i]!));
+  const together = extra.filter((i) => joint.has(attr.externalReceived[i]!));
+  const stampOf = (idx: number[], sep: string) =>
+    stampNames(
+      idx.map((i) => attr.externalReceived[i]!),
+      idx.map((i) => attr.externalReceivedAtS[i]!),
+      spanFromSeconds,
+      externalUp,
+    )
+      .split("/")
+      .join(sep);
+  const externalNames = [
+    alone.length ? stampOf(alone, "/") : "",
+    together.length
+      ? `${[stampOf(together, " + "), ...(attr.externalTogether?.with ?? [])].join(" + ")} together`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("/");
+  return `saved by external (${externalNames})`;
+}
+
+/** A stealth-kind immunity on the kill target that its own action ended
+ * (`IKillAttemptAttribution.stealthSelfEnded`): the aura's rendered name,
+ * the round second it went up and the round second of that action. */
+export interface IStealthSelfEnded {
+  name: string;
+  fromS: number;
+  endS: number;
+}
+
+/**
+ * Pipeline T325 (user-approved wording 2026-11-28): `<Spell> (m:ss) ended by
+ * the target's own action N.N s in` — m:ss the second the aura went up
+ * (`fmtTime`, floored like its `[ENEMY DEF]` line), N.N the whole
+ * milliseconds from it to the target's first own action, to 0.1 s. One
+ * writer for the line and for scan5 fact11's `stealthSelfEndedClause` gate.
+ */
+export function stealthSelfEndedClause(
+  name: string,
+  fromS: number,
+  endS: number,
+): string {
+  const ms = Math.round((endS - fromS) * 1000);
+  return `${name} (${fmtTime(fromS)}) ended by the target's own action ${(Math.round(ms / 100) / 10).toFixed(1)} s in`;
+}
+
+/** The `FAILED:` words of `stealthSelfEndedClause`, as a line carries them. */
+export const STEALTH_SELF_ENDED_WORDS = "ended by the target's own action";
+
+/**
+ * Pipeline T325: the instant (seconds since the match start) a stealth-kind
+ * immunity's holder ended it with its own action (`untargetableEndS`), when
+ * the log never showed its end and that action came before the interval's
+ * end and before the round's (`roundEndMs`: one after a Solo Shuffle round's
+ * ending death ended nothing in it, codex 85-tk-L1-T325-2 #1) — compared in
+ * whole milliseconds, so an action at the aura's own expiry is not before it
+ * (codex 85-tk-L1-T325-3 #3: 14.502 + 1.5 read 16.002000000000002 s).
+ * Otherwise undefined. The one reading of KILL ATTEMPTS' attribution and of
+ * scan5's `stealthSelfEndedClause` / `immunityBaitedSelfBroken`.
+ */
+export function stealthOwnActionEndS(
+  target: ICombatUnit,
+  iv: ISaveAuraInterval,
+  matchStartMs: number,
+  roundEndAtMs: number,
+  units: readonly ICombatUnit[],
+): number | undefined {
+  if (
+    !iv.inferredEnd ||
+    !(
+      KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) ||
+      ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS.has(iv.spellId)
+    )
+  )
+    return undefined;
+  const endS = untargetableEndS(target, iv, matchStartMs, units);
+  const actMs = Math.round(matchStartMs + endS * 1000);
+  return actMs < Math.round(matchStartMs + iv.toS * 1000) &&
+    actMs < roundEndAtMs
+    ? endS
+    : undefined;
+}
+
+/** GH #195 inside the round: a stealth-kind immunity a single-target hit
+ * ended past its first second (`endedByHit`, its `toS` the hit) before the
+ * round's end — a hit after a Solo Shuffle round's ending death ended
+ * nothing in it (codex 85-tk-L1-T325-3 #2). The one reading of KILL
+ * ATTEMPTS and of scan5's stealth checks. */
+export function stealthEndedByHitInRound(
+  iv: ISaveAuraInterval,
+  matchStartMs: number,
+  roundEndAtMs: number,
+): boolean {
+  return (
+    !!iv.endedByHit && Math.round(matchStartMs + iv.toS * 1000) < roundEndAtMs
+  );
+}
+
+/** The legend sentence for `stealthSelfEndedClause` (user-approved wording
+ * 2026-11-28), in the `FAILED: X` paragraph when a line carries it. */
+export const KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND =
+  "`S (m:ss) ended by the target's own action N.N s in` = a stealth-kind immunity on the target (Vanish, Mass Invisibility, Burrow) whose end the log never showed and that the target's own press, cast bar or hit ended N.N s after it went up at m:ss, before its official length ran out; it stands where a full immunity would, and is not counted as `forced a full immunity`.";
+
+/** `primary`'s order below the immunity: the first of the target's own
+ * defensive, an external, a self-save, healing, else `"pressure"`. One
+ * function for `attributeFailure`'s `primary` and for the causes
+ * `failureText` lists after a `stealthSelfEndedClause` (T325 option 2). */
+function causeAfterImmunity(
+  attr: Pick<
+    IKillAttemptAttribution,
+    "defensivePopped" | "externalReceived" | "selfSaved" | "outhealed"
+  >,
+): IKillAttemptAttribution["primary"] {
+  return attr.defensivePopped.length > 0
+    ? "defensive"
+    : attr.externalReceived.length > 0
+      ? "external"
+      : attr.selfSaved.length > 0
+        ? "self-saved"
+        : attr.outhealed
+          ? "outhealed"
+          : "pressure";
+}
+
 /** Short English cause for prompt/facts rendering. immunity-baited is worded
  * as a win per the user ruling — never a reproach. */
 function failureText(
@@ -1662,19 +2153,80 @@ function failureText(
       });
     return immunityText;
   };
+  /** the immunity's place: the forced one, then each one the target's own
+   * action ended (T325) */
+  const immunitySlot = (): string =>
+    [
+      attr.immunityBaited ? immunity() : "",
+      ...(attr.stealthSelfEnded ?? []).map((x) =>
+        stealthSelfEndedClause(x.name, x.fromS, x.endS),
+      ),
+    ]
+      .filter(Boolean)
+      .join("; ");
+  // User rulings R98 + R115 (2026-11-24, T235): an external the target
+  // received beside its trinket or break is named after it — and after the
+  // immunity, when there is one — in the clause every other line uses. The
+  // target's own wall is not added (R115). Not named a second time: an
+  // ally's break the line already names (`broke out (Blessing of
+  // Sanctuary)`), and the cast the immunity clause already stands for (an
+  // ally's Blessing of Protection against a physical go is the immunity,
+  // codex 85-tk-L2-T235-2).
+  const besideBreak = (): string => {
+    const up: IKillAttemptAlreadyUp[] = [];
+    const clause = externalClause(
+      attr,
+      spanFromSeconds,
+      up,
+      [
+        ...(attr.primary === "broke-out" ? (attr.brokeOut ?? []) : []),
+        ...(attr.immunityBaited ? (attr.immunityNames ?? []) : []),
+        ...(attr.stealthSelfEnded ?? []).map((x) => x.name),
+      ],
+      true,
+    );
+    alreadyUp?.push(...up);
+    return clause;
+  };
   switch (attr.primary) {
     case "trinketed":
       // User ruling A29 (2026-09-30, "两个都写"): an attempt that met both a
       // trinket bound to one of its stuns and an immunity names both.
-      return attr.immunityBaited
-        ? `target trinketed out; ${immunity()}`
-        : "target trinketed out";
+      return ["target trinketed out", immunitySlot(), besideBreak()]
+        .filter(Boolean)
+        .join("; ");
     case "broke-out":
       // Named like the trinket's cause; an immunity in the same attempt is
       // listed with it, as for the trinket (A29).
-      return `broke out (${(attr.brokeOut ?? []).join("/")})${attr.immunityBaited ? `; ${immunity()}` : ""}`;
-    case "immunity-baited":
-      return immunity();
+      return [
+        `broke out (${(attr.brokeOut ?? []).join("/")})`,
+        immunitySlot(),
+        besideBreak(),
+      ]
+        .filter(Boolean)
+        .join("; ");
+    case "immunity-baited": {
+      // A forced full immunity stands alone: what came after it did not
+      // decide the attempt. A stealth-kind immunity the target's own action
+      // ended (T325, user ruling 2026-11-28 option 2) takes the same slot,
+      // and the causes below it are listed after it, as beside a trinket —
+      // `not enough damage` is not: the clause already says why.
+      if (attr.immunityBaited || !attr.stealthSelfEnded?.length)
+        return immunitySlot();
+      const after = causeAfterImmunity(attr);
+      return [
+        immunitySlot(),
+        after === "pressure"
+          ? ""
+          : failureText(
+              { ...attr, primary: after },
+              spanFromSeconds,
+              alreadyUp,
+            ),
+      ]
+        .filter(Boolean)
+        .join("; ");
+    }
     case "defensive":
     case "external":
     case "self-saved": {
@@ -1687,53 +2239,38 @@ function failureText(
       const popped = attr.defensivePopped.length
         ? `popped ${stampNames(attr.defensivePopped, attr.defensivePoppedAtS, spanFromSeconds, poppedUp)}`
         : "";
-      // One spell the target also put on itself (two Barkskins are one name)
-      // is not named a second time as the external beside it.
-      const extra = attr.externalReceived
-        .map((_, i) => i)
-        .filter(
-          (i) => !attr.defensivePopped.includes(attr.externalReceived[i]!),
-        );
-      // GH #146 item 2: the already-up externals named only together with
-      // the other already-up reductions close the list, `A + B together`
-      const joint = new Set(attr.externalTogether?.names ?? []);
-      const alone = extra.filter((i) => !joint.has(attr.externalReceived[i]!));
-      const together = extra.filter((i) =>
-        joint.has(attr.externalReceived[i]!),
+      const external = externalClause(
+        attr,
+        spanFromSeconds,
+        externalUp,
+        // One spell the target also put on itself (two Barkskins are one
+        // name) is not named a second time as the external beside it — nor
+        // the stealth-kind immunity a line names before it (T325, as
+        // `besideBreak`).
+        [
+          ...attr.defensivePopped,
+          ...(attr.stealthSelfEnded ?? []).map((x) => x.name),
+        ],
       );
-      const stampOf = (idx: number[], sep: string) =>
-        stampNames(
-          idx.map((i) => attr.externalReceived[i]!),
-          idx.map((i) => attr.externalReceivedAtS[i]!),
-          spanFromSeconds,
-          externalUp,
-        )
-          .split("/")
-          .join(sep);
-      const externalNames = [
-        alone.length ? stampOf(alone, "/") : "",
-        together.length
-          ? `${[stampOf(together, " + "), ...(attr.externalTogether?.with ?? [])].join(" + ")} together`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("/");
-      const external = extra.length
-        ? `saved by external (${externalNames})`
-        : "";
       // The target's own defensive outside the wall table is worded
       // `popped X`, as a wall is (user ruling 2026-10-11): the log shows the
       // press, not that it was pressed to survive — `self-saved (X)` stated
       // a purpose (Dark Pact, Alter Time, Spirit Walk … are pressed at full
       // health as often as not). A proc (`ENEMY_PROC_SAVE_NAMES`: Nature's
       // Guardian, Cheat Death, Cauterize) keeps `self-saved (X)`: nobody
-      // pressed it. Which attempts name either, and when they are hidden
+      // pressed it — and so does a talent's own cast of a save
+      // (`selfSavedByProc`: Well-Honed Instincts' Frenzied Regeneration, B192
+      // review 3). Which attempts name either, and when they are hidden
       // behind a wall, is `attributeFailure`'s and unchanged — these stay in
       // the self-save's place of the order, after the wall and the external.
       const own = attr.selfSaved.map((_, i) => i);
       const clauseOf = (verb: (names: string) => string, pressed: boolean) => {
         const idx = own.filter(
-          (i) => !ENEMY_PROC_SAVE_NAMES.has(attr.selfSaved[i]!) === pressed,
+          (i) =>
+            !(
+              ENEMY_PROC_SAVE_NAMES.has(attr.selfSaved[i]!) ||
+              attr.selfSavedByProc?.includes(attr.selfSaved[i]!)
+            ) === pressed,
         );
         return idx.length
           ? verb(
@@ -1798,7 +2335,7 @@ const KILL_ATTEMPT_PROC_WORD = "self-saved (";
  */
 export const KILL_ATTEMPTS_POPPED_LEGEND =
   "  `popped X` = X went up on the target from the target itself: a wall (a percentage damage reduction), or another defensive it pressed on itself — a shield, a heal, a dodge, a control immunity … (the timeline line of that press, where there is one, says which; a wall a talent or proc put up with no press of it reads `[no press logged]` on its [ENEMY DEF] line). The word states that it went up — not why, and not that it saved anyone.";
-export const KILL_ATTEMPTS_PROC_LEGEND = `  \`self-saved (X)\` = a passive of the target fired (${[...ENEMY_PROC_SAVE_NAMES].join(" / ")}) — nobody pressed it.`;
+export const KILL_ATTEMPTS_PROC_LEGEND = `  \`self-saved (X)\` = a passive of the target fired (${[...ENEMY_PROC_SAVE_NAMES].join(" / ")}), or a talent cast X for it (Well-Honed Instincts' Frenzied Regeneration; its timeline line reads \`[no press logged]\`) — nobody pressed it.`;
 
 /**
  * Renders the [KILL ATTEMPTS] prompt block. All attempts render (no silent
@@ -1838,18 +2375,8 @@ export function formatKillAttemptsForContext(
   lines.push(
     `  \`(A M on target inside it, B M incl. the ${KILL_CREDIT_SLACK_S} s after)\` = the team's damage on the target — what landed plus what the target's shields absorbed: A inside the printed bracket, B over the bracket and the ${KILL_CREDIT_SLACK_S} s after it (never past the round's end). A death in those ${KILL_CREDIT_SLACK_S} s is still this attempt's KILL, and \`team focus P%\`, \`healed through\` and \`not enough damage\` are read over that longer span (B), not over the bracket alone.`,
   );
-  // F-E22 / F-E22b (rulings A29, A′4): what may be named after FAILED.
-  // FT-T15 ⑦ (user ruling 2026-10-10): the text after FAILED is the first
-  // match of `attributeFailure`'s fixed `primary` order, not a measured
-  // cause — the legend states that order and no longer says "cause" /
-  // "reason". The selection itself is untouched (A29 / A′4 / B16b).
-  lines.push(
-    "  `FAILED: X` names what the attempt ran into — the first that applies, in this fixed order: the target's trinket, a break ability, a full immunity, a wall of its own, an external (an ally's wall on it counts here), another defensive of the target's own, `healed through` (over the attempt and the next 5 s the target received more healing than damage), `not enough damage` (none of the above). It is what was pressed or up, picked in that order — not a measurement of what stopped the kill. A wall / external / own defensive is named when it went up inside the attempt, or was already up when it began (`[up since m:ss]`) — one pressed after the attempt was over is not named; an immunity, the trinket or a break in the next 5 s still is. An external already up when the attempt began is named only when the log's damage shows the target would have died without it (its percentage put back on the hits it reduced, or what its shield absorbed, inside the attempt and the next 5 s); `X [up since m:ss] + Y together` = no one of them would have, all of them together would. An already-up external that is neither a percentage nor a shield (Guardian Spirit, Blessing of Sacrifice, Time Dilation, Rallying Cry …) is named as up. An external under the " +
-      MITIGATION_AURA_MIN_PCT +
-      "% wall floor (an ally's 15% copy of Obsidian Scales) is not named. An immunity met along with the trinket or a break is named beside it, and so is an external beside the target's own defensive (`popped X; saved by external (Y)`): the attempt met both. A teammate's area save whose aura was on the target (Spirit Link Totem, Anti-Magic Zone, Darkness, Rallying Cry, Power Word: Barrier) is named as an external. `target trinketed out` / `broke out (X)` = the trinket / a racial or class ability removed a control of this attempt — the target's own, or an ally's Blessing of Sanctuary on it (`broke out (Blessing of Sanctuary)`).",
-  );
-  // User ruling 2026-10-11: the two words for the target's own defensive,
-  // each explained only when a line of this block carries it.
+  // Each FAILED line's text, read before the legend: a sentence is there
+  // when a line carries its words (a KILL line carries none of them).
   const failureOf = new Map<
     IKillAttempt,
     { text: string; alreadyUp: IKillAttemptAlreadyUp[] }
@@ -1861,6 +2388,22 @@ export function formatKillAttemptsForContext(
     failureOf.set(a, { text, alreadyUp });
   }
   const failed = [...failureOf.values()].map((f) => f.text);
+  // F-E22 / F-E22b (rulings A29, A′4): what may be named after FAILED.
+  // FT-T15 ⑦ (user ruling 2026-10-10): the text after FAILED is the first
+  // match of `attributeFailure`'s fixed `primary` order, not a measured
+  // cause — the legend states that order and no longer says "cause" /
+  // "reason". The selection itself is untouched (A29 / A′4 / B16b).
+  lines.push(
+    "  `FAILED: X` names what the attempt ran into — the first that applies, in this fixed order: the target's trinket, a break ability, a full immunity, a wall of its own, an external (an ally's wall on it counts here), another defensive of the target's own, `healed through` (over the attempt and the next 5 s the target received more healing than damage), `not enough damage` (none of the above). " +
+      (failed.some((f) => f.includes(STEALTH_SELF_ENDED_WORDS))
+        ? KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND + " "
+        : "") +
+      "It is what was pressed or up, picked in that order — not a measurement of what stopped the kill. A wall / external / own defensive is named when it went up inside the attempt, or was already up when it began (`[up since m:ss]`) — one pressed after the attempt was over is not named; an immunity, the trinket or a break in the next 5 s still is. An external already up when the attempt began is named only when the log's damage shows the target would have died without it (its percentage put back on the hits it reduced, or what its shield absorbed, inside the attempt and the next 5 s); `X [up since m:ss] + Y together` = no one of them would have, all of them together would. An already-up external that is neither a percentage nor a shield (Guardian Spirit, Blessing of Sacrifice, Time Dilation, Rallying Cry …) is named as up. An external under the " +
+      MITIGATION_AURA_MIN_PCT +
+      "% wall floor (an ally's 15% copy of Obsidian Scales) is not named. An immunity met along with the trinket or a break is named beside it, and so is an external, and so is an external beside the target's own defensive (`popped X; saved by external (Y)`): the attempt met both. A teammate's area save whose aura was on the target (Spirit Link Totem, Anti-Magic Zone, Darkness, Rallying Cry, Power Word: Barrier) is named as an external. `target trinketed out` / `broke out (X)` = the trinket / a racial or class ability removed a control of this attempt — the target's own, or an ally's Blessing of Sanctuary on it (`broke out (Blessing of Sanctuary)`).",
+  );
+  // User ruling 2026-10-11: the two words for the target's own defensive,
+  // each explained only when a line of this block carries it.
   if (failed.some((f) => f.includes(KILL_ATTEMPT_POPPED_WORD)))
     lines.push(KILL_ATTEMPTS_POPPED_LEGEND);
   if (failed.some((f) => f.includes(KILL_ATTEMPT_PROC_WORD)))
@@ -1879,6 +2422,14 @@ export function formatKillAttemptsForContext(
     lines.push(KILL_ATTEMPTS_NO_TRINKET_LEGEND);
   if (attempts.some((a) => a.trinketRacialLockUntilSeconds !== undefined))
     lines.push(KILL_ATTEMPTS_RACIAL_LOCK_LEGEND);
+  if (
+    attempts.some(
+      (a) =>
+        a.trinketHiddenPressBackSeconds !== undefined ||
+        a.trinketHiddenPressUncertain,
+    )
+  )
+    lines.push(KILL_ATTEMPTS_HIDDEN_PRESS_LEGEND);
   if (attempts.some((a) => a.readyTrinketRacial !== undefined))
     lines.push(KILL_ATTEMPTS_RACIAL_READY_LEGEND);
   let kills = 0;
@@ -1912,7 +2463,11 @@ export function formatKillAttemptsForContext(
           : a.noPressableTrinket
             ? `${NO_PRESSABLE_TRINKET_WORDS} (${[...up, softer].join("; ")})`
             : a.trinketRacialLockUntilSeconds === undefined
-              ? `trinket up (${[...up, softer].join("; ")})`
+              ? a.trinketHiddenPressBackSeconds === undefined
+                ? a.trinketHiddenPressUncertain
+                  ? `${TRINKET_HIDDEN_PRESS_WORDS} (${[...up, softer].join("; ")})`
+                  : `trinket up (${[...up, softer].join("; ")})`
+                : `${TRINKET_HIDDEN_PRESS_WORDS} (${[`back ${fmtTime(cdWholeSecond(a.trinketHiddenPressBackSeconds))}`, ...up, softer].join("; ")})`
               : `${TRINKET_RACIAL_LOCK_WORDS} (${[`back ${fmtTime(cdWholeSecond(a.trinketRacialLockUntilSeconds))}`, ...up, softer].join("; ")})`;
     const outcome = failure ? `FAILED: ${failure.text}` : "KILL";
     const opener =
@@ -2269,23 +2824,21 @@ function attributeFailure(
   // A30 / A7-补: is a school-limited save's school what was aimed at the
   // target? `whenNoDamage` is the answer for a window with no damage at all.
   let damageBySchool: Record<string, number> | undefined;
-  const coversIncomingDamage = (
-    mask: number | undefined,
-    whenNoDamage: boolean,
-  ): boolean => {
-    if (mask === undefined) return true;
-    damageBySchool ??= incomingPressureBySchool(
+  const damageBySchoolNow = (): Record<string, number> =>
+    (damageBySchool ??= killAttemptDamageBySchool(
       target,
       fromMs,
       creditToMs,
       readings.sides(),
       readings.recordsAttackSpell(),
-    );
-    const share = schoolShareCoveredBy({ dmg2sBySchool: damageBySchool }, mask);
-    return share === null ? whenNoDamage : share >= SCHOOL_SAVE_MIN_SHARE;
-  };
+    ));
+  const coversIncomingDamage = (
+    mask: number | undefined,
+    whenNoDamage: boolean,
+  ): boolean =>
+    killAttemptSchoolSaveCovers(mask, damageBySchoolNow, whenNoDamage);
   const immunityCovers = (spellId: string): boolean =>
-    coversIncomingDamage(limitedImmunitySchoolMask(spellId), true);
+    killAttemptImmunityCovers(spellId, damageBySchoolNow);
   const absorbCovers = (spellId: string): boolean =>
     coversIncomingDamage(limitedAbsorbSchoolMask(spellId), false);
   // Rule 2's "already up when the attempt began" — for EVERY cause below
@@ -2297,9 +2850,7 @@ function attributeFailure(
   // Greater Invisibility by D6 — `popped Greater Invisibility [up since
   // 5:49]` on an attempt at 6:04, the mage casting again 3 s after the press).
   const upAtFrom = (iv: ISaveAuraInterval): boolean =>
-    matchStartMs + iv.fromS * 1000 < fromMs &&
-    matchStartMs + iv.toS * 1000 > fromMs &&
-    saveAuraCountsWhenAlreadyUp(iv);
+    killAttemptSaveUpAtFrom(iv, matchStartMs, fromMs);
   /** A save pressed BEFORE the attempt counts through its aura: one that went
    * up inside the span, or was up when it began. One rule for the external
    * and the self-save branch (codex review, 2026-10-06: an ally's
@@ -2311,6 +2862,9 @@ function attributeFailure(
   /** an immunity went up inside the credit window (or a proc heal fired) */
   let immunityInside = false;
   let immunityUpSinceS: number | undefined;
+  const immunityNames = new Set<string>();
+  const immunityIvs = new Set<ISaveAuraInterval>();
+  const stealthSelfEnded: IStealthSelfEnded[] = [];
   const defensivePopped: string[] = [];
   const defensivePoppedAtS: number[] = [];
   /** a wall aura another unit of the target's side put on it */
@@ -2325,6 +2879,7 @@ function attributeFailure(
   const ownUpAccounts: IAccountedSave[] = [];
   const selfSaved: string[] = [];
   const selfSavedAtS: number[] = [];
+  const selfSavedByProc: string[] = [];
   // One name per spell: a shapeshift-type defensive re-applies its aura
   // whenever the form refreshes (Ancient of Lore 473909 in S2 archive match
   // ad329f4a: 3 casts, 23 SPELL_AURA_APPLIED, same-millisecond REMOVED+APPLIED
@@ -2358,19 +2913,46 @@ function attributeFailure(
     // that ends it, not how soon.
     // GH #195 (user ruling 2026-11-07): one a single-target hit ended past
     // its first second (`endedByHit`) did not hold either — the attackers
-    // reached the unit; faede60a 0:35, a Mass Invisibility hit 2.06 s in
-    const brokeItself =
-      !!iv.endedByHit ||
-      (KW_UNTARGETABLE_AURA_IDS.has(iv.spellId) &&
-        !!iv.inferredEnd &&
-        untargetableEndS(target, iv, matchStartMs, roundUnits) < iv.toS);
-    if (
-      !brokeItself &&
+    // reached the unit; faede60a 0:35, a Mass Invisibility hit 2.06 s in.
+    // User ruling 2026-11-27 (pipeline T325): every stealth-kind immunity
+    // (`ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS`), not only the two D47 named — a
+    // Vanish its holder broke with its own opener (45e12c2b r1: pressed at
+    // 96 % HP after the window, broken 1.3 s later) was not forced
+    // The one its own action ended is named as that, in the immunity's
+    // place (user-approved wording 2026-11-28); one a hit ended (GH #195)
+    // is not. A hit after that action (`overBeforeHit`, pipeline T113: the
+    // interval is cut at it, the protection was over at the action) does
+    // not change what ended it: its `[ENEMY DEF]` line reads `end not
+    // logged`, not the hit, and the clause names the action.
+    // …inside the round (`stealthOwnActionEndS`, `stealthEndedByHitInRound`)
+    const ownEndS = stealthOwnActionEndS(
+      target,
+      iv,
+      matchStartMs,
+      roundEndAt,
+      roundUnits,
+    );
+    const endedByOwnAction = ownEndS !== undefined;
+    const endedByHit = stealthEndedByHitInRound(iv, matchStartMs, roundEndAt);
+    const brokeItself = endedByHit || endedByOwnAction;
+    const immunityWouldCount =
       isImmunitySaveAura(iv.spellId) &&
-      (immunityInSpan || (upAtStart && immunityCountsWhenAlreadyUp(iv))) &&
-      immunityCovers(iv.spellId)
-    ) {
+      killAttemptImmunityInWindow(iv, matchStartMs, fromMs, creditToMs) &&
+      immunityCovers(iv.spellId);
+    if (
+      immunityWouldCount &&
+      (!endedByHit || iv.overBeforeHit) &&
+      endedByOwnAction
+    )
+      stealthSelfEnded.push({
+        name: getEnglishSpellName(iv.spellId, iv.spellName),
+        fromS: iv.fromS,
+        endS: ownEndS,
+      });
+    if (!brokeItself && immunityWouldCount) {
       immunityBaited = true;
+      immunityNames.add(getEnglishSpellName(iv.spellId, iv.spellName));
+      immunityIvs.add(iv);
       if (immunityInSpan) immunityInside = true;
       else immunityUpSinceS = Math.max(immunityUpSinceS ?? 0, iv.fromS);
     }
@@ -2514,6 +3096,16 @@ function attributeFailure(
     if (isBelowWallFloorExternal(d)) continue;
     const castMs = matchStartMs + d.atSeconds * 1000;
     let upAura: ISaveAuraInterval | undefined;
+    // T235: the cast whose aura the immunity clause stands for carries
+    // its own name here (Guardian of the Forgotten Queen 228049 → aura
+    // 228050 "Divine Shield", codex 85-tk-L2-T235-2b #2)
+    const paired = externalAuraOf(
+      d.spellId,
+      d.atSeconds,
+      targetIntervals,
+      d.casterId,
+    );
+    if (paired && immunityIvs.has(paired)) immunityNames.add(d.spellName);
     if (!inSave(castMs)) {
       // Rule 2, as for a wall and a self-save: thrown before the attempt
       // and its aura still on the target when the attempt began (an
@@ -2681,6 +3273,7 @@ function attributeFailure(
     target,
     matchStartMs,
     Object.values(combat.units ?? {}) as ICombatUnit[],
+    roundEndMs(combat),
   )) {
     // T182 (ruling A6): a redirect the target cast on itself that takes no
     // damage off it (Master's Call) is not why an attempt failed; its
@@ -2703,10 +3296,24 @@ function attributeFailure(
       );
       if (!stillUp) continue;
     }
-    if (selfSaved.includes(c.spellName)) continue;
+    if (selfSaved.includes(c.spellName)) {
+      // a press of the save that counts for the span too is stated: a proc's
+      // own activation reads `self-saved (X)` only when no press of X counts
+      // (B192 review 4 — 36-3 0:30 / 130-1 0:52: Well-Honed Instincts'
+      // Frenzied Regeneration, the druid's own press of it 1–2 s on) — at
+      // the press's own second (review 4, d59fd620 r1: the proc 1:03 ended
+      // before the 1:05 attempt, the press 1:04 covered it: `[up since 1:04]`)
+      const k = c.procOwned ? -1 : selfSavedByProc.indexOf(c.spellName);
+      if (k >= 0) {
+        selfSavedByProc.splice(k, 1);
+        selfSavedAtS[selfSaved.indexOf(c.spellName)] = c.atSeconds;
+      }
+      continue;
+    }
     if (!absorbCovers(c.spellId)) continue;
     selfSaved.push(c.spellName);
     selfSavedAtS.push(c.atSeconds);
+    if (c.procOwned) selfSavedByProc.push(c.spellName);
   }
 
   // User ruling D8 (2026-10-10, re-opening A25): "KILL ATTEMPTS 不再对这四个
@@ -2779,22 +3386,21 @@ function attributeFailure(
     ? "trinketed"
     : brokeOut.length > 0
       ? "broke-out"
-      : immunityBaited
+      : immunityBaited || stealthSelfEnded.length > 0
         ? "immunity-baited"
-        : defensivePopped.length > 0
-          ? "defensive"
-          : externalReceived.length > 0
-            ? "external"
-            : selfSaved.length > 0
-              ? "self-saved"
-              : outhealed
-                ? "outhealed"
-                : "pressure";
+        : causeAfterImmunity({
+            defensivePopped,
+            externalReceived,
+            selfSaved,
+            outhealed,
+          });
 
   return {
     trinketed,
     brokeOut,
     immunityBaited,
+    ...(immunityNames.size ? { immunityNames: [...immunityNames] } : {}),
+    ...(stealthSelfEnded.length ? { stealthSelfEnded } : {}),
     ...(immunityBaited && !immunityInside && immunityUpSinceS !== undefined
       ? { immunityUpSinceS }
       : {}),
@@ -2808,6 +3414,7 @@ function attributeFailure(
       : {}),
     selfSaved,
     selfSavedAtS,
+    ...(selfSavedByProc.length ? { selfSavedByProc } : {}),
     outhealed,
     primary,
   };

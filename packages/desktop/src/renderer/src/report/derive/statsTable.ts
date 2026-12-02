@@ -1,5 +1,5 @@
-import { analyzePlayerCCAndTrinket, isKickSpellId } from "@gladlog/analysis";
-import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
+import { analyzePlayerCCAndTrinket, kickPressRows } from "@gladlog/analysis";
+import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
 import { dispelSummaryOf } from "./dispelSummary";
@@ -117,12 +117,13 @@ function deriveStatsTableUncached(
       const kicksTakenInWindow = cc.interruptInstances.filter((i) =>
         tInRange(i.atSeconds, range),
       );
-      const kickCastEvents = p.spellCastEvents.filter(
-        (e) =>
-          e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-          isKickSpellId(e.spellId ?? "") &&
-          inR(e.logLine),
-      );
+      // the kick audit's own list (`kickPressRows`, pipeline T279): one row
+      // per kick — a pet's autocast kick is its owner's, two rows of one
+      // press are one, a Command Demon press no pet row carried out is none
+      const kickCastEvents = kickPressRows(
+        p,
+        Object.values(legacy.units),
+      ).kicks.filter((e) => inR(e.logLine));
       const kicksCast = kickCastEvents.length;
       const dispels =
         p.reaction === CombatUnitReaction.Friendly ? ourDispels : theirDispels;

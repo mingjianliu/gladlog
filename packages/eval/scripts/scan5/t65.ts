@@ -47,8 +47,10 @@
  *  - `timewalkerCap` (GH #179 item 25), once per round: a run of an aura on
  *    Timewalker's mask (`TIMEWALKER_LENGTHENED_IDS`) cast by an
  *    Augmentation Evoker. Occasion: its logged life ran past the official
- *    length. Wrong: the run was left without a REMOVED row, its end the
- *    official-length cap.
+ *    length. Wrong: the run was left without a REMOVED row and ran its
+ *    official length — its end is the official-length cap's (a run the
+ *    round's end or a death cut shorter, or a permanent aura's, is not the
+ *    cap's doing: T274).
  */
 import {
   countsAsTeamBurst,
@@ -66,6 +68,7 @@ import {
   buffFullDurationForCaster,
   TIMEWALKER_LENGTHENED_IDS,
 } from "@gladlog/analysis/src/utils/buffDuration";
+import { feignsWithoutTacticsMs } from "@gladlog/analysis/src/utils/castStopEvidence";
 import {
   cdAvailableAt,
   extractMajorCooldowns,
@@ -75,6 +78,7 @@ import {
   USABLE_WHILE_FEARED_SPELL_IDS,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { reconstructEnemyCDTimeline } from "@gladlog/analysis/src/utils/enemyCDs";
+import { FEIGN_NO_TACTICS_NOTE } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
 
 import {
@@ -100,6 +104,8 @@ export const CHECKS = [
   "survivalSet4",
   "timewalkerCap",
 ] as const;
+/** whole checks a model gap, in its own section (T314): GH #147 item 16's gap: the death row's claim (the healer was under control) still holds */
+export const MODEL_GAP: ReadonlySet<string> = new Set(["deathSetupUsable"]);
 
 const OCC_SYNC_VARIANT = "occasion: press on the timeline under another id";
 const OCC_SYNC_NONE = "occasion: no timeline press in the ms";
@@ -381,21 +387,16 @@ function enemyTrinketSelfCc(ctx: IRoundCtx): void {
 }
 
 // ── GH #173 item 34 ────────────────────────────────────────────────────────
-const SURVIVAL_TACTICS = "202748";
 
 function feignNoTactics(ctx: IRoundCtx): void {
   for (const u of ctx.players as any[]) {
+    // the producer's own reading of "no shield with it" (T324)
+    const bare = new Set(feignsWithoutTacticsMs(u));
     for (const r of (u.unconsciousRecords ?? []) as any[]) {
       const ms = r.timestamp as number;
       if (ms < ctx.start || ms > ctx.roundEndAt) continue;
       ctx.bump("feignNoTactics");
-      const aura = ((u.auraEvents ?? []) as any[]).some(
-        (a) =>
-          a.spellId === SURVIVAL_TACTICS &&
-          ev(a) === APPLIED &&
-          Math.abs(tsOf(a) - ms) <= 1000,
-      );
-      if (aura) continue;
+      if (!bare.has(ms)) continue;
       const s = Math.floor((ms - ctx.start) / 1000);
       const id = `${u.name}:${ms}`;
       const where = `${u.name} feigned at ${fmtS(s)} with no Survival Tactics aura`;
@@ -410,7 +411,8 @@ function feignNoTactics(ctx: IRoundCtx): void {
           !!t &&
           t[2] === pid &&
           Math.abs(secOf(t[1]!) - s) <= 1 &&
-          l.includes("Feign Death")
+          // the talentless form, not the shield's (codex 85-tk-L5-T324-1b #2)
+          l.includes(`Feign Death (${FEIGN_NO_TACTICS_NOTE})`)
         );
       });
       if (line) continue;
@@ -631,6 +633,10 @@ function survivalSet4(ctx: IRoundCtx): void {
 }
 
 // ── GH #179 item 25 ────────────────────────────────────────────────────────
+/** an official length this long is a permanent aura's (Source of Magic,
+ * Blistering Scales: 3600 s) — no cap ends it inside a round */
+const PERMANENT_AURA_S = 600;
+
 function timewalkerCap(ctx: IRoundCtx): void {
   const combat = combatOf(ctx);
   const augs = (ctx.players as any[]).filter((p) => String(p.spec) === "1473");
@@ -659,7 +665,26 @@ function timewalkerCap(ctx: IRoundCtx): void {
           id,
           where,
         );
-      if (iv.inferredEnd && !closed)
+      // …when the cap decided it: a run the round's end or a death cut
+      // short of the official length, or a permanent aura's, was ended by
+      // nothing the cap said (T274: 17 + 5 of the 32 rows on the 12.1.5
+      // files, 2 of 2 on the 605)
+      // …measured as the builder places the cap: from the run's last
+      // application (`capFromS`: a refresh restarts the length, joined
+      // intervals keep the final one), not from the run's start (codex
+      // 85-tk-L8-T274-1 #1: Shifting Sands applied 97.075 s, refreshed
+      // 100.172 s, the round over 0.58 s before its cap)
+      const capAtS = (iv.capFromS ?? iv.fromS) + (official ?? 0);
+      // …at the builder's own instant (the same seconds addition on both
+      // sides: exact), and while play was still on: a cap that falls after
+      // the round's end of play (`ctx.roundEndAt`: the deciding death) cut
+      // nothing a line can read (codex 85-tk-L8-T274-1b: 6 of 9 rows)
+      const capDecided =
+        official !== undefined &&
+        official < PERMANENT_AURA_S &&
+        iv.toS === capAtS &&
+        ctx.start + capAtS * 1000 < ctx.roundEndAt;
+      if (iv.inferredEnd && !closed && capDecided)
         ctx.violate(
           "timewalkerCap",
           "left without REMOVED: the official-length cap decides its end",

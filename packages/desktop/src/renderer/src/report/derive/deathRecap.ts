@@ -181,18 +181,6 @@ function deriveDeathRecapsUncached(
     const players = Object.values(legacy.units).filter((u) => u.info);
     if (players.length === 0) return [];
 
-    const combatLike = {
-      startTime: legacy.startTime,
-      endTime: legacy.endTime,
-      // legacy.startInfo.zoneId is a required string (toLegacyMatch builds
-      // IStartInfo unconditionally, see parser-compat/src/{types,convert}.ts)
-      // -- no optional fallback is needed. The previous version widened it to
-      // `{zoneId?: string} | undefined` and silenced the compiler with a
-      // forced type assertion, which reproduces exactly the class of bug this
-      // change fixes (once the check is silenced, the compiler can no longer
-      // see that a nonexistent field is being read).
-      startInfo: { zoneId: legacy.startInfo.zoneId },
-    };
     const allUnits = Object.values(legacy.units);
     const ccSummaries = players.map((p) => {
       const opponents = players.filter((o) => o.reaction !== p.reaction);
@@ -282,15 +270,19 @@ function deriveDeathRecapsUncached(
     // victim's faction (same reason as buildDeathOutcomeSummary above: the
     // function does no faction filtering internally, so friends/enemies must
     // each be fed their own faction pool).
+    // …handed the whole match, as the key-moment note hands it: the verdict
+    // reads the round's units (an enemy pet's control or stopped hit) and
+    // its bracket (a Solo Shuffle round's ending death) — T346, codex
+    // 85-tk-L6-T346-1 #1, -2 #2
     const panicsFriendly = detectPanicDefensives(
       friendlyPlayers,
       hostilePlayers,
-      combatLike,
+      legacy,
     );
     const panicsEnemy = detectPanicDefensives(
       hostilePlayers,
       friendlyPlayers,
-      combatLike,
+      legacy,
     );
     const panicsFor = (reaction: CombatUnitReaction) =>
       reaction === CombatUnitReaction.Friendly ? panicsFriendly : panicsEnemy;
@@ -345,8 +337,7 @@ function deriveDeathRecapsUncached(
     // "Unknown") is usually a guardian with a known owner: say whose it is.
     const nameOf = (id: string): string => {
       const u = legacy.units[id] as
-        | { name?: string; ownerId?: string }
-        | undefined;
+        { name?: string; ownerId?: string } | undefined;
       if (!u) return "unknown";
       const name = u.name ?? "";
       const ownerName = u.ownerId ? legacy.units[u.ownerId]?.name : undefined;

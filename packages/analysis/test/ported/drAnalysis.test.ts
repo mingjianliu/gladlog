@@ -1,4 +1,3 @@
- 
 import {
   computeIncomingDR,
   detectTeammateDrClashes,
@@ -14,6 +13,7 @@ import {
   IDRInfo,
   IOutgoingCCChain,
 } from "../../src/utils/drAnalysis";
+import { prepareAoeCcFolding } from "../../src/context/timelineSections/aoeCcFolding";
 
 // ─── getDRCategory ─────────────────────────────────────────────────────────────
 
@@ -476,6 +476,7 @@ describe("extractAoeCCEvents", () => {
       spellId: string;
       spellName: string;
       casterName: string;
+      sourceUnitId?: string;
       durationSeconds: number;
     }>,
   ): IOutgoingCCChain {
@@ -496,6 +497,93 @@ describe("extractAoeCCEvents", () => {
 
   it("returns empty array when no chains provided", () => {
     expect(extractAoeCCEvents([])).toEqual([]);
+  });
+
+  it("a summon's control is its own cast, with its own source (GH #225 B7)", () => {
+    // 95d4affb 1:06: the guardian "Shadow" casts Psychic Scream; its owner
+    // casts one in the same half second
+    const chains = [
+      makeChain("Enemy1", [
+        {
+          atSeconds: 66.5,
+          spellId: "8122",
+          spellName: "Psychic Scream",
+          casterName: "Priest-Realm",
+          sourceUnitId: "Creature-0-1-2-3-225672-0",
+          durationSeconds: 6,
+        },
+      ]),
+      makeChain("Enemy2", [
+        {
+          atSeconds: 66.6,
+          spellId: "8122",
+          spellName: "Psychic Scream",
+          casterName: "Priest-Realm",
+          sourceUnitId: "Player-1-0A",
+          durationSeconds: 6,
+        },
+      ]),
+    ];
+    const events = extractAoeCCEvents(chains);
+    expect(
+      events.map((e) => [e.sourceUnitId, e.targets.map((t) => t.name)]),
+    ).toEqual([
+      ["Creature-0-1-2-3-225672-0", ["Enemy1"]],
+      ["Player-1-0A", ["Enemy2"]],
+    ]);
+  });
+
+  // codex 85-tk-L7-T375-1 #6: the priest's own cast line takes its own
+  // event, never the guardian's of the same second
+  it("B7:折叠时按键者先取自己 GUID 的事件", () => {
+    const chains = [
+      makeChain("Enemy1", [
+        {
+          atSeconds: 66.5,
+          spellId: "8122",
+          spellName: "Psychic Scream",
+          casterName: "Priest-Realm",
+          sourceUnitId: "Creature-0-1-2-3-225672-0",
+          durationSeconds: 6,
+        },
+      ]),
+      makeChain("Enemy2", [
+        {
+          atSeconds: 66.6,
+          spellId: "8122",
+          spellName: "Psychic Scream",
+          casterName: "Priest-Realm",
+          sourceUnitId: "Player-1-0A",
+          durationSeconds: 6,
+        },
+      ]),
+    ];
+    const fold = () =>
+      prepareAoeCcFolding({
+        outgoingCCChains: chains,
+        owner: { name: "Priest-Realm", id: "Player-1-0A" },
+        pid: (n: string) => n,
+        enemyPid: (n: string) => n,
+      } as never);
+    const own = fold().findAndConsumeAoeCC(
+      66.6,
+      "Priest-Realm",
+      "Psychic Scream",
+      true,
+      undefined,
+      "Player-1-0A",
+    );
+    expect(own?.targets.map((t) => t.name)).toEqual(["Enemy2"]);
+    // a press whose control only its summon applies still takes the summon's
+    const totem = fold().findAndConsumeAoeCC(
+      66.5,
+      "Priest-Realm",
+      "Psychic Scream",
+      true,
+      undefined,
+      "Player-9-ZZ",
+    );
+    expect(totem?.targets.map((t) => t.name)).toEqual(["Enemy1"]);
   });
 
   it("returns empty array when no applications are AoE spells", () => {

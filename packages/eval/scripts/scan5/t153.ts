@@ -22,6 +22,7 @@
  *    `other`: none is (not this ticket's class).
  */
 import { isHealerHeldOffensive } from "@gladlog/analysis/src/data/healerHeldOffensive";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   friendlyOffensiveCdActiveAt,
   hasOffensiveSpellActive,
@@ -109,7 +110,15 @@ export function run(ctx: IRoundCtx): void {
   }
 
   const side = new Set<string>(friends.map((u: any) => u.id));
-  const round = { startTime: ctx.start, endTime: ctx.end };
+  // the bounds the timeline passes the tag (`offensiveReadBounds`, T308;
+  // codex 85-tk-L5-T308-1f #4)
+  const round = offensiveReadBounds(
+    ctx.start,
+    ctx.end,
+    [...friends, ...enemies],
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
+
   for (const line of ctx.lines) {
     if (!line.includes(TAG)) continue;
     const m = TAGGED_LINE.exec(line);

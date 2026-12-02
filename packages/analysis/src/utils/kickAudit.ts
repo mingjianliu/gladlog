@@ -29,14 +29,26 @@ import {
 } from "./castCommitSpans";
 import { missBelongsToCast } from "./castMissRows";
 import {
+  anyForcedStopMs,
   CANCEL_CC_NEAR_S,
   forcedStopInstantsMs,
   STOPPED_JUST_BEFORE_S,
+  targetDropInstantsMs,
 } from "./castStopEvidence";
-import { kickCastSpellId, LANDED_PAIR_MS } from "./enemyInterrupts";
+import { TARGETED_CC_DODGE_SPELLS } from "./ccTrinketAnalysis";
+import {
+  isPetCommandKickId,
+  kickCastSpellId,
+  LANDED_PAIR_MS,
+} from "./enemyInterrupts";
 import { PET_COMMAND_MS } from "./petCommands";
 import type { RawStreams } from "./rawStreams";
+import { roundEndMs } from "./roundEnd";
 import { firstDeathMs } from "./unitDeath";
+import {
+  type UnloggedSilenceOnOwner,
+  unloggedSilencesOnOwner,
+} from "./unloggedSilence";
 
 // `LANDED_PAIR_MS` (a landed kick's SPELL_INTERRUPT pairs with the cast
 // within it) lives in enemyInterrupts.ts, which also reads it for the
@@ -75,6 +87,16 @@ export interface IKickAuditEntry {
   atSeconds: number;
   kickSpellId: string;
   kickSpellName: string;
+  /** The unit that carried the kick out (pipeline T372: a kick-eaten line
+   * names the interrupt row's own source, and a bait is that line's
+   * kicker's only when the same unit threw it): a landed kick's
+   * SPELL_INTERRUPT source; else the pet's own row, or the pet row or miss
+   * row it executed an owner's command with; else the player's own row.
+   * Undefined for an owner's command button (`isPetCommandKickId`) no row of
+   * a pet carried out — the executor is unknown (codex 85-tk-L4-T372-2:
+   * 285aa6d2 r1, Command Demon 19.715 s with no pet SUCCESS row, the pet's
+   * SPELL_INTERRUPT 1 ms later). */
+  kickerUnitId?: string;
   /** Kick's dest unit (the enemy it was aimed at), when the log recorded one. */
   targetId?: string;
   targetName?: string;
@@ -139,6 +161,15 @@ export interface IKickAuditEntry {
    * (pipeline T52). The result stays `missed` (nothing was stopped); the
    * renderings do not say "hit nothing" of it (`missedKickText`). */
   refusedAtCastSpellName?: string;
+  /** missed, with an IMMUNE row on the kicked unit (`kickMiss`): the bar
+   * that unit had begun before the kick and that has no end row in the log
+   * — the bar a kick with no miss row is `juked` by. With the IMMUNE row
+   * the log states why the kick stopped nothing, and the fake is only an
+   * inference, so the entry is `missed`; whether the bar was still up the
+   * log does not say, so it is no `refusedAtCastSpellName` either
+   * (pipeline T279). No `beatenBy` beside it. The desktop's mistake list
+   * leaves such a kick out, as it did while it read `juked`. */
+  unfinishedCastSpellName?: string;
   /** silenced: who carried the kick's aura. */
   silencedTargetName?: string;
   /** silenced: the cast that target had open AT the kick and never finished
@@ -171,9 +202,17 @@ const KICK_MISS_WORD: Readonly<Record<string, string>> = {
  * (`kickMissTag`) is the whole statement. */
 export const KICK_HIT_NOTHING = "hit nothing";
 export function missedKickText(
-  k: Pick<IKickAuditEntry, "refusedAtCastSpellName">,
+  k: Pick<
+    IKickAuditEntry,
+    "refusedAtCastSpellName" | "unfinishedCastSpellName"
+  >,
 ): string {
-  return k.refusedAtCastSpellName ? "" : KICK_HIT_NOTHING;
+  // an IMMUNE kick at a bar with no end row (`unfinishedCastSpellName`):
+  // whether there was nothing to kick the log does not say — the miss tag
+  // stands alone there too (pipeline T279, 11333a32 round 1 0:15)
+  return k.refusedAtCastSpellName || k.unfinishedCastSpellName
+    ? ""
+    : KICK_HIT_NOTHING;
 }
 
 /** What a `missed` kick is called where no miss tag is printed beside it
@@ -188,9 +227,15 @@ export type MissedKickKind = "immune" | "reflected" | "missed";
 export function missedKickKind(
   k: Pick<
     IKickAuditEntry,
-    "kickMiss" | "refusedAtCastSpellName" | "targetId"
+    | "kickMiss"
+    | "refusedAtCastSpellName"
+    | "unfinishedCastSpellName"
+    | "targetId"
   >,
 ): MissedKickKind {
+  // `unfinishedCastSpellName` (pipeline T279) is set only beside an IMMUNE
+  // row on the unit whose bar it is: the label says what that row says
+  if (k.unfinishedCastSpellName && k.kickMiss) return "immune";
   if (!k.refusedAtCastSpellName || !k.kickMiss) return "missed";
   // the row has to be on the unit whose bar was running: a kick aimed at a
   // caster and taken by another unit (Grounding Totem logs the IMMUNE) says
@@ -242,6 +287,157 @@ export function jukedByStoppedChannelText(
       ? "under 0.1s"
       : `${(Math.floor(ago * 10 + 1e-9) / 10).toFixed(1)}s`;
   return `JUKED — their ${k.jukedBySpellName} channel stopped ${shown} before the kick`;
+}
+
+type KickCastRow = ICombatUnit["spellCastEvents"][number];
+
+/**
+ * The kicks a player sent out, one row each — the one list the kick audit
+ * and the stats table's "interrupts cast" count read (pipeline T279).
+ *
+ *  - the player's own SPELL_CAST_SUCCESS rows of a kick (`isKickSpellId`);
+ *  - a pet's own kick with no press of the owner beside it — an autocast
+ *    Spell Lock — is the owner's kick too (fact3 D28, 422ba114 r3 0:29: the
+ *    Felhunter's 15 Spell Locks, 7 of them beside the warlock's Command
+ *    Demon row in the same ms); one beside the owner's row is that press,
+ *    counted once, and `petExecMsOf` holds the instant the pet carried it
+ *    out (codex 20-F17-02 #2: the pet's IMMUNE row 476 ms after the command
+ *    is that kick's outcome);
+ *  - NOT an owner's command no row of the pet carried out. A command is
+ *    `isPetCommandKickId` (Command Demon's Spell Lock 119910 — the kick is
+ *    the Felhunter's 19647; not Grimoire of Sacrifice's 132409, which the
+ *    owner casts), in a round where a pet of the owner cast that kick. Each
+ *    cast of the pet answers the nearest press in `PET_COMMAND_MS`, once; a
+ *    command left without one — and without a miss or interrupt row of the
+ *    pet's kick in its window — sent no Spell Lock, and the pet's cooldown
+ *    (`interruptCooldownRemainingMs`, the `[RES]` ledger — both read the
+ *    pet's casts) was not spent. Audit 16-6cc00636 D1: the press at
+ *    7:44.696 read "[KICK] your Spell Lock … hit nothing", the pet locked
+ *    6.9 s later.
+ *  - two cast rows of one kick are one (Skull Bash logs its cast and effect
+ *    ids 1 ms apart, `DUPLICATE_KICK_ID_MS`); of a pair the row that names
+ *    a target is kept.
+ */
+export function kickPressRows(
+  player: ICombatUnit,
+  allUnits: readonly ICombatUnit[],
+): {
+  kicks: KickCastRow[];
+  petExecMsOf: Map<KickCastRow, number>;
+  /** the pet unit whose row was paired with each owner row (pipeline T372:
+   * the kick audit's `kickerUnitId` reads it for a command button only) */
+  petExecIdOf: Map<KickCastRow, string>;
+} {
+  const isKickRow = (e: KickCastRow) =>
+    e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+    isKickSpellId(e.spellId ?? "");
+  const pets = allUnits.filter((u) => u.ownerId === player.id);
+  const sameKick = (a: string | undefined, b: string | undefined) =>
+    kickCastSpellId(a ?? "") === kickCastSpellId(b ?? "");
+  const petCastRows = pets
+    .flatMap((u) => u.spellCastEvents.filter(isKickRow))
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+  const outcomesOf = (units: readonly ICombatUnit[]) =>
+    units.flatMap((u) => [
+      ...(u.actionOut ?? [])
+        .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
+        .map((a) => ({
+          ms: a.logLine.timestamp,
+          spellId: a.spellId,
+          unitId: u.id,
+        })),
+      ...(u.missesOut ?? []).map((m) => ({
+        ms: m.timestamp,
+        spellId: m.spellId,
+        unitId: u.id,
+      })),
+    ]);
+  const petOutcomes = outcomesOf(pets);
+  const ownRows = player.spellCastEvents.filter(isKickRow);
+  // A command (`isPetCommandKickId`: Command Demon's Spell Lock 119910,
+  // never Grimoire of Sacrifice's own 132409), in a round where a pet of
+  // the owner cast that kick — the kit's evidence for a pet interrupt:
+  // observed, never assumed
+  const isCommand = (o: KickCastRow) =>
+    isPetCommandKickId(o.spellId ?? "") &&
+    petCastRows.some((e) => sameKick(e.spellId, o.spellId));
+  // One execution of the pet answers one press: each pet cast takes the
+  // owner row of its kick nearest to it inside the command's own window
+  // (`PET_COMMAND_MS`, the CC USE reading: the Felhunter's Spell Lock
+  // 476 ms after the warlock's Command Demon row is that press — fact4, b46
+  // s2/159-1-983 0:57), and no row twice (d86164f1 round 2: presses at
+  // 155.795 and 156.138, one Spell Lock at 156.138 — one kick)
+  const petExecMsOf = new Map<KickCastRow, number>();
+  const petExecIdOf = new Map<KickCastRow, string>();
+  const window = Math.max(DUPLICATE_KICK_ID_MS, PET_COMMAND_MS);
+  const petKickRows = petCastRows.filter((e) => {
+    const press = ownRows
+      .filter(
+        (o) =>
+          !petExecMsOf.has(o) &&
+          sameKick(o.spellId, e.spellId) &&
+          Math.abs(o.logLine.timestamp - e.logLine.timestamp) <= window,
+      )
+      .sort(
+        (x, y) =>
+          Math.abs(x.logLine.timestamp - e.logLine.timestamp) -
+          Math.abs(y.logLine.timestamp - e.logLine.timestamp),
+      )[0];
+    if (press) {
+      petExecMsOf.set(press, e.logLine.timestamp);
+      petExecIdOf.set(press, e.srcUnitId);
+    }
+    return press === undefined;
+  });
+  // a command no cast of the pet answered: kept when a miss or interrupt
+  // row of the pet's kick with no cast row of its own lies in the window
+  // (one press of 739 on the 12.1.5 captures), each such row once
+  const looseOutcomes = petOutcomes.filter(
+    (r) =>
+      !petCastRows.some(
+        (e) =>
+          sameKick(e.spellId, r.spellId) &&
+          Math.abs(e.logLine.timestamp - r.ms) <= window,
+      ),
+  );
+  // — and that row's pet is the command's executor (`petExecIdOf`,
+  // pipeline T372). A command in a round with no cast of the pet's kick is
+  // kept as before and takes such a row too, once, for its executor only
+  // (codex 85-tk-L4-T372-7 #1: one pet miss named the pet for two commands)
+  const usedOutcome = new Set<(typeof looseOutcomes)[number]>();
+  const ownKickRows = ownRows.filter((o) => {
+    if (petExecMsOf.has(o) || !isPetCommandKickId(o.spellId ?? "")) return true;
+    const r = looseOutcomes.find(
+      (x) =>
+        !usedOutcome.has(x) &&
+        sameKick(x.spellId, o.spellId) &&
+        Math.abs(x.ms - o.logLine.timestamp) <= PET_COMMAND_MS,
+    );
+    if (r) {
+      usedOutcome.add(r);
+      petExecIdOf.set(o, r.unitId);
+    }
+    return r !== undefined || !isCommand(o);
+  });
+  const kickRows = [...ownKickRows, ...petKickRows].sort(
+    (a, b) => a.logLine.timestamp - b.logLine.timestamp,
+  );
+  // One kick, one entry. The rows themselves stay in `spellCastEvents`
+  // (the cooldown ledger keys on 106839); only this list collapses them.
+  const kicks: KickCastRow[] = [];
+  for (const k of kickRows) {
+    const prev = kicks[kicks.length - 1];
+    if (
+      prev &&
+      k.logLine.timestamp - prev.logLine.timestamp <= DUPLICATE_KICK_ID_MS &&
+      sameKick(k.spellId, prev.spellId)
+    ) {
+      if (!prev.destUnitId && k.destUnitId) kicks[kicks.length - 1] = k;
+      continue;
+    }
+    kicks.push(k);
+  }
+  return { kicks, petExecMsOf, petExecIdOf };
 }
 
 /**
@@ -321,58 +517,31 @@ export function analyzeKickAudit(
     }
   }
   const kickerMisses = kickerUnits.flatMap((u) => u.missesOut ?? []);
-
-  const isKickRow = (e: ICombatUnit["spellCastEvents"][number]) =>
-    e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-    isKickSpellId(e.spellId ?? "");
-  const ownKickRows = player.spellCastEvents.filter(isKickRow);
-  // fact3 D28 (422ba114 r3 0:29): a pet's own kick with no press of the
-  // owner beside it — an autocast Spell Lock — is the owner's kick too (the
-  // Felhunter's 15 Spell Locks there, 7 of them beside the warlock's
-  // Command Demon row in the same ms); one beside the owner's row is that
-  // press, already counted
-  // an owner's kick row → the instant its pet carried it out (codex
-  // 20-F17-02 #2: the pet's IMMUNE row 476 ms after the command is that
-  // kick's outcome — the miss is paired at the pet's instant too)
-  const petExecMsOf = new Map<(typeof ownKickRows)[number], number>();
-  const petKickRows = kickerUnits
-    .filter((u) => u.id !== player.id)
-    .flatMap((u) => u.spellCastEvents.filter(isKickRow))
-    .filter((e) => {
-      const press = ownKickRows.find(
-        (o) =>
-          // the command's own window (`PET_COMMAND_MS`, the CC USE
-          // reading): the Felhunter's Spell Lock 476 ms after the
-          // warlock's Command Demon row is that press (fact4, b46
-          // s2/159-1-983 0:57 — two `[KICK] … hit nothing` lines)
-          Math.abs(o.logLine.timestamp - e.logLine.timestamp) <=
-            Math.max(DUPLICATE_KICK_ID_MS, PET_COMMAND_MS) &&
-          kickCastSpellId(o.spellId ?? "") === kickCastSpellId(e.spellId ?? ""),
-      );
-      if (press && !petExecMsOf.has(press))
-        petExecMsOf.set(press, e.logLine.timestamp);
-      return press === undefined;
-    });
-  const kickRows = [...ownKickRows, ...petKickRows].sort(
-    (a, b) => a.logLine.timestamp - b.logLine.timestamp,
-  );
-  if (kickRows.length === 0) return [];
-  // 1. One kick, one entry. The rows themselves stay in `spellCastEvents`
-  // (the cooldown ledger keys on 106839); only the audit collapses them. Of a
-  // pair, the row that names a target is kept.
-  const kicks: typeof kickRows = [];
-  for (const k of kickRows) {
-    const prev = kicks[kicks.length - 1];
-    if (
-      prev &&
-      k.logLine.timestamp - prev.logLine.timestamp <= DUPLICATE_KICK_ID_MS &&
-      kickCastSpellId(k.spellId ?? "") === kickCastSpellId(prev.spellId ?? "")
-    ) {
-      if (!prev.destUnitId && k.destUnitId) kicks[kicks.length - 1] = k;
-      continue;
+  /** the aura-less silences on a unit of the other side, read once each
+   * (`unloggedSilencesOnOwner`: the kicker's side is every player not on
+   * the unit's) */
+  const unloggedByUnit = new Map<string, UnloggedSilenceOnOwner[]>();
+  const unloggedSilencesOf = (u: ICombatUnit): UnloggedSilenceOnOwner[] => {
+    if (!rawStreams?.available) return [];
+    let got = unloggedByUnit.get(u.id);
+    if (!got) {
+      got = unloggedSilencesOnOwner({
+        owner: u,
+        allUnits,
+        enemies: allUnits.filter(
+          (x) => !!x.info && !enemyPlayers.some((e) => e.id === x.id),
+        ),
+        matchStartMs,
+        roundEndAtMs: roundEndMs(combat),
+        rawStreams,
+      });
+      unloggedByUnit.set(u.id, got);
     }
-    kicks.push(k);
-  }
+    return got;
+  };
+
+  const { kicks, petExecMsOf, petExecIdOf } = kickPressRows(player, allUnits);
+  if (kicks.length === 0) return [];
 
   // Landed evidence: every SPELL_INTERRUPT on any enemy unit (a player or a
   // summon of one) sourced by this player (or their pet). ALL interrupt
@@ -393,12 +562,29 @@ export function analyzeKickAudit(
   // (`castBarOutcomesOf`), with the unit's own SPELL_CAST_FAILED rows when it
   // recorded the log and they were handed in.
   const barsByUnit = new Map<string, CastBarOutcome[]>();
+  // The kicker's side's target-dropping presses (`targetDropInstantsMs`),
+  // the `dodgeMs` the cast-cancel ledger gives the same bars
+  // (`ownerCastBarOutcomes`): the players of the kicker's own reaction, never
+  // the kicked side whatever `enemies` a caller passed (review
+  // 85-tk-L5-T194-1 note 4).
+  let dropMs: number[] | undefined;
+  const kickerSideDropMs = () =>
+    (dropMs ??= targetDropInstantsMs(
+      allUnits.filter(
+        (u) =>
+          u.info &&
+          u.reaction === player.reaction &&
+          !enemyPlayers.some((p) => p.id === u.id),
+      ),
+      TARGETED_CC_DODGE_SPELLS,
+    ));
   const barsOf = (enemy: ICombatUnit) => {
     let bars = barsByUnit.get(enemy.id);
     if (!bars) {
       bars = castBarOutcomesOf({
         unit: enemy,
         startMs: matchStartMs,
+        dodgeMs: kickerSideDropMs(),
         failed: rawStreams?.available
           ? rawStreams.castFailed.filter((e) => e.unitGuid === enemy.id)
           : [],
@@ -442,6 +628,12 @@ export function analyzeKickAudit(
     enemy: ICombatUnit,
     kickMs: number,
     want: "faked" | "unfinished",
+    /** when the interrupt itself went out, if later than the press (a
+     * commanded pet's own cast, `petExecMsOf`): a stop is "after the kick"
+     * only past this */
+    kickLandMs: number = kickMs,
+    /** out: whether the named bar is one with no end row */
+    noEndRow?: { is: boolean },
   ) => {
     const kickS = (kickMs - matchStartMs) / 1000;
     let last: CastBarOutcome | undefined;
@@ -454,12 +646,10 @@ export function analyzeKickAudit(
     const forcedInside = () => {
       const forced = forcedOf(enemy);
       const fromS = last.t;
-      return [...forced.cc, ...forced.displaced, ...forced.gripped].some(
-        (ms) => {
-          const t = (ms - matchStartMs) / 1000;
-          return t >= fromS && t <= kickS;
-        },
-      );
+      return anyForcedStopMs(forced).some((ms) => {
+        const t = (ms - matchStartMs) / 1000;
+        return t >= fromS && t <= kickS;
+      });
     };
     // fact10 D22 / D5: a bar with no end row was over once the unit did
     // something a cast bar cannot outlive — a press of a button, on the
@@ -515,13 +705,45 @@ export function analyzeKickAudit(
           firstDeathMs(u) <= kickMs,
       );
     };
+    // pipeline T194 (GH #173 item 35): a press of the kicker's side that
+    // drops its presser as a target (`targetDropInstantsMs` — Shadowmeld,
+    // Transcendence: Transfer, Feign Death) between the start of a bar with
+    // no end row and the kick. A START row names no target, so the bar may have lost its own:
+    // whether the unit faked the log cannot tell, and the kick is `missed`,
+    // never called a juke — the reading `castBarOutcomesOf` gives the same
+    // bar from the caster's own prompt (`dodgeMs` → "dodged"), and the
+    // death of the bar's likely target above. 605 + 12.1.5 captures: 15
+    // `JUKED by fake` lines had one.
+    const targetDroppedInside = () => {
+      const startMs = matchStartMs + Math.round(last.t * 1000);
+      return kickerSideDropMs().some((ms) => ms >= startMs && ms <= kickMs);
+    };
     const open =
       want === "unfinished"
         ? end.kind !== "completed" && end.kind !== "kicked"
         : end.kind === "none"
-          ? !forcedInside() && !supersededInside()
-          : end.kind === "stopped" && end.near === null;
-    return open ? getEnglishSpellName(last.id, last.name) : undefined;
+          ? !forcedInside() && !supersededInside() && !targetDroppedInside()
+          : // a bar with a stop row has its stop instant: the cast-bar
+            // reader's own `near` says whether a target-drop press sat at
+            // it (`dodged`, ± CANCEL_CC_NEAR_S), as the ledger reads the
+            // same bar (review 85-tk-L5-T194-1 #2)
+            // — and a stop logged after the kick is no fake the kick was
+            // sent into: the bar was still running when the kick went out
+            // and missed for another reason (codex 85-tk-L5-T194-1b #1:
+            // a stop 1.2 s after the kick read "juked"). The bound is the
+            // stop reader's own `CANCEL_CC_NEAR_S`.
+            // In whole ms (a float sum made equal delays read
+            // differently), from the interrupt's own instant — a commanded
+            // pet's cast, not its owner's press (codex 85-tk-L5-T194-1c).
+            end.kind === "stopped" &&
+            end.near === null &&
+            Math.round(end.atS * 1000) <=
+              Math.max(kickMs, kickLandMs) -
+                matchStartMs +
+                Math.round(CANCEL_CC_NEAR_S * 1000);
+    if (!open) return undefined;
+    if (noEndRow) noEndRow.is = end.kind === "none";
+    return getEnglishSpellName(last.id, last.name);
   };
 
   /** The cast bar `enemy` had running when a row at `atMs` (log line
@@ -572,7 +794,7 @@ export function analyzeKickAudit(
     // juke became a plain miss). Same width as before (ruling A′17's
     // CANCEL_CC_NEAR_S), one side; + 1 ms for a line across a ms boundary.
     const forcedNear = (ms: number) =>
-      [...forced.cc, ...forced.displaced, ...forced.gripped].some(
+      anyForcedStopMs(forced).some(
         (t) => t <= ms + 1 && ms - t <= CANCEL_CC_NEAR_S * 1000,
       );
     return channelSpans(enemy)
@@ -623,6 +845,18 @@ export function analyzeKickAudit(
         kick.spellId ?? "",
         kick.spellName ?? "",
       ),
+      // an owner's command button (`isPetCommandKickId`, by the data — a
+      // pairing learned from the round's rows can also take a warlock's own
+      // 132409 for one: codex 85-tk-L4-T372-3 #2; `kickPressRows` pairs a
+      // pet row beside it as the same press, and that press stays the
+      // warlock's: codex -4 #2) is the pet's kick: the pet whose cast,
+      // interrupt or miss row `kickPressRows` gave the press — each row to
+      // one press only (codex -7 #1: the shared matcher `carriedOutBy`
+      // handed one pet miss to two commands) — else unknown
+      kickerUnitId:
+        kick.srcUnitId === player.id && isPetCommandKickId(kick.spellId ?? "")
+          ? petExecIdOf.get(kick)
+          : kick.srcUnitId,
       targetId: kick.destUnitId || undefined,
       targetName: kick.destUnitName || undefined,
     };
@@ -636,6 +870,7 @@ export function analyzeKickAudit(
       const extra = landed as CombatExtraSpellAction;
       entries.push({
         ...base,
+        kickerUnitId: landed.srcUnitId,
         result: "landed",
         interruptedSpellName: getEnglishSpellName(
           extra.extraSpellId ?? "",
@@ -680,6 +915,26 @@ export function analyzeKickAudit(
     );
     const missLine =
       missLines.find((m) => m.destUnitId === kick.destUnitId) ?? missLines[0];
+    // the kick's own miss row is written by the unit that threw it — the
+    // pet of a command (codex 85-tk-L4-T372-3 #3: of two pets, the one whose
+    // row is this kick's, not the first in the roster)
+    // — only when no pet row carried the press out, and the pet's miss on
+    // the commanded target first, whichever row the outcome shows (codex
+    // 85-tk-L4-T372-4 #3). A pet's miss on another target names the kicker
+    // only when the shared matcher (`carriedOutBy`) found none: its row on
+    // the commanded target, earlier than this pairing's miss lead, outranks
+    // an off-target row (codex 85-tk-L4-T372-5 #1)
+    if (
+      kick.srcUnitId === player.id &&
+      isPetCommandKickId(kick.spellId ?? "") &&
+      !petExecIdOf.has(kick)
+    ) {
+      const petMisses = missLines.filter((m) => m.srcUnitId !== player.id);
+      const onTarget = petMisses.find((m) => m.destUnitId === kick.destUnitId);
+      if (onTarget) base.kickerUnitId = onTarget.srcUnitId;
+      else if (base.kickerUnitId === undefined && petMisses[0])
+        base.kickerUnitId = petMisses[0].srcUnitId;
+    }
     const missed: Pick<IKickAuditEntry, "kickMiss"> = missLine
       ? {
           kickMiss: {
@@ -712,11 +967,30 @@ export function analyzeKickAudit(
     // enemies under one id (Avenger's Shield 31935 bounces) would otherwise
     // name whichever of them the unit list holds first.
     const aimed = enemyUnits.find((e) => e.id === kick.destUnitId);
+    // …or the kick's aura-less silence, proven on the unit by its own press
+    // refused as silenced (`unloggedSilencesOnOwner`, the `[SILENCE] … no
+    // aura logged` line's reading — only the log's recorder has refusal
+    // rows). GH #225 B3 (pipeline T375, 3c8cd2a3 r0 2:33.46): a Solar Beam
+    // that stopped no bar read "juked", a baited kick, while the line below
+    // it said the Beam silenced the owner (Flash Heal refused at 2:35)
+    // — that silence's own spell, the kick's (`kickCastSpellId`, which joins
+    // a pet's id to its command; codex 85-tk-L7-T375-1 #3: a Wailing Arrow
+    // pressed in the Counter Shot's ms proved its own silence, not the kick's)
+    const silencesUnlogged = (enemy: ICombatUnit) =>
+      unloggedSilencesOf(enemy).some(
+        (x) =>
+          kickerIds.has(x.srcId) &&
+          kickCastSpellId(x.spellId) === kickCastSpellId(kick.spellId ?? "") &&
+          (x.castMs === kickMs || x.castMs === petExecMs),
+      );
     const silenced = !hasCastStartData
       ? undefined
       : aimed && carriesKickAura(aimed)
         ? aimed
-        : enemyPlayers.find(carriesKickAura);
+        : (enemyPlayers.find(carriesKickAura) ??
+          (aimed && silencesUnlogged(aimed)
+            ? aimed
+            : enemyPlayers.find(silencesUnlogged)));
     if (silenced) {
       const open = openCastOf(silenced, kickMs, "unfinished");
       // the aimed unit's miss stays beside "silenced <other>" — it is why
@@ -761,9 +1035,55 @@ export function analyzeKickAudit(
       continue;
     }
     let jukedBy: string | undefined;
+    // pipeline T279 (audit 20-11333a32-r0 D1): a bar with no end row is a
+    // fake by inference only — the log has no instant at which it stopped —
+    // while an IMMUNE row of this kick on the kicked unit is the log's own
+    // statement of why the kick stopped nothing, bar or no bar. Such a kick
+    // is `missed` with its miss row, never "JUKED by fake …" (a Disrupt
+    // refused IMMUNE 31 ms into a Sleep Walk bar that has no end row; the
+    // same IMMUNE came back later with no bar at all), and
+    // `refusedAtCastSpellName` still asks for a bar the log shows running
+    // on (T52). A stop the log shows before the kick — a stopped channel
+    // (above), a recorder's bar with its own stop row — keeps its juke
+    // beside the miss row, and a REFLECT keeps the reading it had (GH #225
+    // A5's default). A row on another unit (a bounced Avenger's Shield)
+    // says nothing of the aimed one.
+    // 605 files: 46 `juked` entries; 12.1.5 captures: 51.
+    const noEndRow = { is: false };
+    let jukedUnit: ICombatUnit | undefined;
     for (const enemy of candidates) {
-      jukedBy = openCastOf(enemy, kickMs, "faked");
-      if (jukedBy) break;
+      jukedBy = openCastOf(enemy, kickMs, "faked", petExecMs, noEndRow);
+      if (jukedBy) {
+        jukedUnit = enemy;
+        break;
+      }
+    }
+    if (
+      jukedBy !== undefined &&
+      jukedUnit &&
+      noEndRow.is &&
+      missLine?.missType === "IMMUNE" &&
+      // the row is on the unit whose bar it is
+      missLine.destUnitId === jukedUnit.id
+    ) {
+      // a bar the log shows running at the miss row itself (a pet carried
+      // the command out later, another bar had begun) is T52's reading
+      const running = runningCastOf(
+        jukedUnit,
+        missLine.timestamp,
+        typeof missLine.logLine?.lineIndex === "number"
+          ? missLine.logLine.lineIndex
+          : undefined,
+      );
+      entries.push({
+        ...base,
+        ...missed,
+        result: "missed",
+        ...(running
+          ? { refusedAtCastSpellName: running }
+          : { unfinishedCastSpellName: jukedBy }),
+      });
+      continue;
     }
 
     if (jukedBy) {

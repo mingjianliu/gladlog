@@ -87,8 +87,10 @@
  *    second (it landed after the press and ran out) is wrong.
  *
  *  - `deferredBreaker` (R4): a `<pid>(…) ← X … broken by <pid>(…)'s Time
- *    Dilation` line. Time Dilation goes on an ally, never on its caster, so
- *    the breaker named for its delayed damage (361029) cannot be the holder.
+ *    Dilation` line. The breaker named for the delayed damage (361029) is
+ *    the caster of the Time Dilation, so the line names the holder only when
+ *    the latest Time Dilation 357170 put on the holder before the break was
+ *    its own (T276: a Preservation Evoker casts it on itself too).
  *
  *  - `riderPassive` (C5): a `[MINOR DISPELS]` part `X (passive)` of a unit
  *    every one of whose X SPELL_DISPEL rows this round sits within 50 ms of
@@ -111,7 +113,10 @@
  *    spell whose reflector then hit the caster with Spell Reflection 23920
  *    rows (−0.5 s … +3 s around it) worth ≥ 5 % of the caster's max HP. A
  *    `[REFLECTED] <caster pid>'s … reflected by <reflector pid>` line at its
- *    second must say it.
+ *    second must say it. A miss names the producer's own chains of that
+ *    window (`reflectedSpells`, no floor) and how many presses they belong
+ *    to (`pressKey`, T406 user ruling B1 2026-11-30: one press and its own
+ *    companion damage are one reflect, separate presses never summed).
  *  - `reflectSchool` (new): a `Top damage` entry `— Spell Reflection
  *    [Physical]` while every 23920 row on that unit in its last 10 s carries
  *    another damage school in its tail.
@@ -168,8 +173,9 @@
  *    AVOIDED?]   <pid>: <name>` line at its second.
  *  - `hardCastLanded` (new: hard-cast outcome): an `[ENEMY HARD CAST]` line
  *    says `landed` iff the completed cast (the caster's SUCCESS of that
- *    spell after the line's second) has a damage row of it on its target,
- *    or a SPELL_ABSORBED row of it on that target, inside 2.5 s.
+ *    spell after the line's second) has an impact of its id on its target
+ *    (`hardCastLandedImpacts`: a landed hit, an absorb-only impact, no
+ *    reflected return) inside 2.5 s.
  *  - `periodicImmune` (new: DoT ticks): a `[YOU]` / `[TEAM]` press line
  *    tagged `[IMMUNE…` whose spell's IMMUNE rows inside 3 s of the press are
  *    all SPELL_PERIODIC_MISSED (later ticks) is wrong.
@@ -203,9 +209,10 @@
  *    (Greater Invisibility, Vanish, Mass Invisibility, Burrow — the
  *    auras whose end the log does not show). N may not exceed the time from
  *    the aura's APPLIED (inside the burst, or the last before it) to the
- *    holder's first own action after it (`holderFirstOwnActionAfterMs`: its
- *    press or own hit, not a pet's hit or a DoT tick), clipped to the burst
- *    (± 1 s).
+ *    aura's end as the producer reads it (`ledgerDefensiveEndMs`, GH #210:
+ *    a logged REMOVED stands; an end the builder inferred is cut at the
+ *    holder's first own action, `holderFirstOwnActionAfterMs`: its press or
+ *    own hit, not a pet's hit or a DoT tick), clipped to the burst (± 1 s).
  *
  *   npx tsx packages/eval/scripts/fact2Scan.ts <captureDir> [--examples N] [--archive-dir <dir>]
  */
@@ -215,6 +222,10 @@ import {
   parseResRow,
   splitResList,
 } from "@gladlog/analysis/src/context/resRow";
+import {
+  maxHpNear,
+  reflectedSpells,
+} from "@gladlog/analysis/src/context/spellOutcomeLines";
 import {
   KW_IN_HAND_ONLY_DEFENSIVE_IDS,
   KW_MAJOR_DEFENSIVE_IDS,
@@ -229,6 +240,10 @@ import {
   hpReadingRows,
 } from "@gladlog/analysis/src/utils/advancedActions";
 import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
+import {
+  KILL_CREDIT_SLACK_S,
+  ledgerDefensiveEndMs,
+} from "@gladlog/analysis/src/utils/burstLedger";
 import {
   CONTROL_FAILED_MISS_TYPES,
   isControlCast,
@@ -251,14 +266,21 @@ import { MOVEMENT_ROOT_BREAK_DISPEL_IDS } from "@gladlog/analysis/src/utils/disp
 import {
   holderFirstOwnActionAfterMs,
   isExternalSaveId,
-  SAVE_AURA_END_UNSEEN_IDS,
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { hardCastLandedImpacts } from "@gladlog/analysis/src/utils/hardCastOutcome";
 import {
+  DEFERRAL_SHIELD_DAMAGE_IDS,
   isAttackerSideAbsorb,
   isDeferralAbsorb,
 } from "@gladlog/analysis/src/utils/incomingPressure";
-import { pressIsSelfBuffNamingEnemy } from "@gladlog/analysis/src/utils/killAttempts";
+import {
+  extractKillAttempts,
+  killPickOf,
+  killTeamDamageOver,
+  pressIsSelfBuffNamingEnemy,
+} from "@gladlog/analysis/src/utils/killAttempts";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { isDeadAt } from "@gladlog/analysis/src/utils/unitDeath";
@@ -274,6 +296,10 @@ import {
 } from "./verify/scan";
 
 let EXAMPLES = 5;
+
+/** Time Dilation, the shield `DEFERRAL_SHIELD_DAMAGE_IDS` keys its delayed
+ * damage 361029 on */
+const TIME_DILATION = "357170";
 
 const CHECKS = [
   "vulnAbsorbed",
@@ -417,6 +443,139 @@ const VULN =
 const BURST =
   /^ {2}\[KILL WINDOW\] (\d+:\d\d)–(\d+:\d\d) on [^(]+\(([^)]+)\): team burst (\d+)k(?: \(\+(\d+)k absorbed\))?/;
 let contexts = 0;
+/** the gate's rows as the producer's sums take them: hand-built and legacy
+ * rows may lack `effectiveAmount` */
+const withAmount = (ours: readonly any[]) =>
+  ours.map((f) => ({
+    damageOut: ((f.damageOut ?? []) as any[]).map((d) => ({
+      ...d,
+      effectiveAmount: d.effectiveAmount ?? 0,
+    })),
+  }));
+const enemyPlayerIds = (units: readonly any[], ownerReaction: number) =>
+  new Set(
+    units
+      .filter((u) => u.reaction !== ownerReaction && u.info)
+      .map((u) => u.id as string),
+  );
+
+/**
+ * `killTargetInside`'s reading of who the team hit inside a KILL ATTEMPTS
+ * bracket [aMs, bMs): the producer's own pick (`killPickOf` over
+ * `killTeamDamageOver`, pipeline T326 — the gate re-implemented the rule
+ * through B263 and drew a new constructed edge every review round): the most
+ * SENT among the enemy players whose TAKEN clears the burst floor there
+ * (codex 85-tk-L1-T283-b263j: 40k Time Dilation held on e1, which took 20k,
+ * was counted as e1's 60k against e2's 35k). Only the inside-the-bracket
+ * list is read: the printed bracket is the line's, and the slack's leader
+ * is the producer's fallback, not a rival of the printed target.
+ */
+export function insideBracketKillTop(
+  ours: readonly any[],
+  units: readonly any[],
+  ownerReaction: number,
+  aMs: number,
+  bMs: number,
+): {
+  top: [string, number] | undefined;
+  byEnemy: Map<string, number>;
+  /** whether the unit cleared the floor on what it took — the candidates */
+  eligible: (id: string) => boolean;
+} {
+  const sums = killTeamDamageOver(
+    withAmount(ours) as never,
+    enemyPlayerIds(units, ownerReaction),
+    aMs,
+    bMs - 1,
+  );
+  const { insideClearing } = killPickOf(sums, sums);
+  const topId = insideClearing[0];
+  return {
+    top:
+      topId === undefined ? undefined : [topId, sums.byEnemy.get(topId) ?? 0],
+    byEnemy: sums.byEnemy,
+    eligible: (id) => insideClearing.includes(id),
+  };
+}
+
+/**
+ * `killTargetInside` over a printed bracket: `aMs` / `bMs` are the floored
+ * `m:ss` start and the end's second + 1 s. The bracket opened somewhere in its
+ * first second and closed somewhere in its last, so a wrong target is one
+ * every such span reads wrong (codex 85-tk-L1-T283-b263k #2: a hit at 42.5 s
+ * after a bracket that closed at 42.0 s flagged the right one) — every cut a
+ * row of the two boundary seconds allows, not only their corners (843c7fff
+ * r1 1:06–1:12: the producer's 66.128–72.891 reads the printed target first,
+ * every corner span the other). Each span is read by the producer's pick
+ * (`insideBracketKillTop`). The 0.8 tolerance is among its candidates — a
+ * printed target under the floor on what it took is no near-top pick
+ * (b263k #1). `top` / `byEnemy` are the widest span's, for the message.
+ */
+export function killTargetReading(
+  ours: readonly any[],
+  units: readonly any[],
+  ownerReaction: number,
+  aMs: number,
+  bMs: number,
+  targetId: string,
+): {
+  top: [string, number] | undefined;
+  byEnemy: Map<string, number>;
+  wrong: boolean;
+} {
+  const wide = insideBracketKillTop(ours, units, ownerReaction, aMs, bMs);
+  // the rows inside [a, b) on an enemy player, once: every cut below sums
+  // these alone, and only their milliseconds make cuts that differ (a pet's
+  // or a totem's row adds nothing to any sum — codex 85-tk-L7-T326-1 #3: 100
+  // pet-hit milliseconds in each boundary second made 10,201 cuts of one span)
+  const players = enemyPlayerIds(units, ownerReaction);
+  const inside = [
+    {
+      damageOut: ours.flatMap((f) =>
+        ((f.damageOut ?? []) as any[]).filter(
+          (d) =>
+            d.logLine.timestamp >= aMs &&
+            d.logLine.timestamp < bMs &&
+            players.has(d.destUnitId),
+        ),
+      ),
+    },
+  ];
+  // a bracket is an inclusive millisecond span: a start s in [a, a + 999]
+  // takes every row with ts >= s, an end e in [b − 1000, b − 1] every row
+  // with ts <= e — rows of one millisecond are never split (codex
+  // 85-tk-L1-T283-b263l #1). The cuts that differ are the rows' own
+  // milliseconds in the two boundary seconds.
+  const tsIn = (fromMs: number, toMs: number) => [
+    ...new Set(
+      inside[0]!.damageOut
+        .map((d) => d.logLine.timestamp as number)
+        .filter((t) => t >= fromMs && t <= toMs),
+    ),
+  ];
+  const starts = [aMs, ...tsIn(aMs, aMs + 998).map((t) => t + 1)];
+  const ends = [bMs - 1000, ...tsIn(bMs - 1000, bMs - 1)];
+  let any = false;
+  for (const s of starts)
+    for (const e of ends) {
+      if (e < s - 1) continue;
+      any = true;
+      // [s, e] inclusive: `insideBracketKillTop` reads [aMs, bMs)
+      const cut = insideBracketKillTop(inside, units, ownerReaction, s, e + 1);
+      // a span with no candidate is one the line can be right over
+      if (!cut.top) return { ...wide, wrong: false };
+      // the printed target must be a candidate there (b263l #2: a 0 stood in
+      // for an ineligible target and met 0.8 × a zero top); a tie is the
+      // producer's own order, and the tolerance applies to a positive top
+      if (!cut.eligible(targetId)) continue;
+      const topSent = cut.top[1];
+      const onPrinted = cut.byEnemy.get(targetId) ?? 0;
+      if (onPrinted >= topSent || (topSent > 0 && onPrinted >= 0.8 * topSent))
+        return { ...wide, wrong: false };
+    }
+  return { top: wide.top, byEnemy: wide.byEnemy, wrong: any };
+}
+
 function runRound(ctx: IContext): void {
   const { f, ownerName, legacy, lines, units, byName } = ctx;
   contexts++;
@@ -939,12 +1098,51 @@ function runRound(ctx: IContext): void {
   }
   for (const l of lines) {
     const bm =
-      /\[CC ON (?:TEAM|ENEMY)\] {3}(\d+)\(.*broken by (\d+)\([^)]*\)'s Time Dilation/.exec(
+      /^(\d+):(\d\d) {2}\[CC ON (?:TEAM|ENEMY)\] {3}(\d+)\(.*broken by (\d+)\([^)]*\)'s Time Dilation/.exec(
         l,
       );
     if (!bm) continue;
     bump("deferredBreaker");
-    if (bm[1] === bm[2]) miss("deferredBreaker", `${where} ${l.slice(0, 120)}`);
+    // the breaker printed must be the caster of the Time Dilation whose
+    // delayed damage broke the control: the latest one put on the holder
+    // before the break — the holder itself when that was its own (T276: a
+    // Preservation Evoker's self-cast, e47305ab r1 2:30 — 357170 on itself
+    // at 2:22, its 361029 breaking Sleep Walk at 2:30; 28 of 383 Time
+    // Dilation casts on 605 and 42 of 879 on 1215 are on the caster), an
+    // ally otherwise (codex 85-tk-L2-T276-1 #6: both directions). The log
+    // rows: the first break by 361029 on the holder from the line's second
+    // on, and the latest Time Dilation application on it before that
+    const holder = byName.get(pidName.get(bm[3]!) ?? "");
+    const fromMs = start + (+bm[1]! * 60 + +bm[2]!) * 1000;
+    const rows = ((holder?.auraEvents ?? []) as any[]).filter(
+      (a) => a.destUnitId === holder!.id,
+    );
+    const brk = rows.find(
+      (a) =>
+        a.logLine.event === "SPELL_AURA_BROKEN_SPELL" &&
+        a.logLine.timestamp >= fromMs &&
+        String(a.logLine.parameters?.[11] ?? "") ===
+          DEFERRAL_SHIELD_DAMAGE_IDS[TIME_DILATION],
+    );
+    const shield = brk
+      ? rows
+          .filter(
+            (a) =>
+              a.spellId === TIME_DILATION &&
+              a.logLine.timestamp <= brk.logLine.timestamp &&
+              (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+          )
+          .pop()
+      : undefined;
+    const printed = byName.get(pidName.get(bm[4]!) ?? "");
+    if (!shield || !printed) {
+      // nothing in the log to hold the line to: only a holder named with no
+      // shield of its own is known wrong
+      if (bm[3] === bm[4])
+        miss("deferredBreaker", `${where} ${l.slice(0, 120)}`);
+    } else if (shield.srcUnitId !== printed.id)
+      miss("deferredBreaker", `${where} ${l.slice(0, 120)}`);
   }
   for (const l of lines) {
     const mm =
@@ -992,7 +1190,9 @@ function runRound(ctx: IContext): void {
     if (!target) continue;
     const a = start + secOf(km[1]!) * 1000;
     const b = start + (secOf(km[2]!) + 1) * 1000;
-    if (!km[4]!.includes("(cast into")) {
+    // the opener's own check; leaving it never skips the target check below
+    // (codex 85-tk-L1-T283-b263k #5: an untargeted opener did)
+    anchorInto: if (!km[4]!.includes("(cast into")) {
       const name = km[4]!;
       const hostile = (id: string | undefined) =>
         !!id && units.some((u) => u.id === id && u.reaction !== owner.reaction);
@@ -1008,7 +1208,7 @@ function runRound(ctx: IContext): void {
         ),
       );
       // (an aura-only occurrence — Demonic's Metamorphosis — has no cast row)
-      if (!castsOfName.some((c) => hostile(c.destUnitId))) continue;
+      if (!castsOfName.some((c) => hostile(c.destUnitId))) break anchorInto;
       // …and a self-buff whose cast row names an enemy only as its caster's
       // current target (Voidform) is the producer's own reading
       // (`pressIsSelfBuffNamingEnemy`, T104): it never prints such a press
@@ -1053,36 +1253,28 @@ function runRound(ctx: IContext): void {
           );
       }
     }
-    const byEnemy = new Map<string, number>();
-    for (const f of ours)
-      for (const d of (f.damageOut ?? []) as any[]) {
-        const ts = d.logLine.timestamp;
-        if (ts < a || ts >= b) continue;
-        byEnemy.set(
-          d.destUnitId,
-          (byEnemy.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
-        );
-      }
-    const top = [...byEnemy]
-      .filter(([id]) =>
-        units.find(
-          (u) => u.id === id && u.reaction !== owner.reaction && u.info,
-        ),
-      )
-      .sort((x, y) => y[1] - x[1])[0];
-    if (!top || top[1] < 30_000) continue;
+    const { top, byEnemy, wrong } = killTargetReading(
+      ours,
+      units,
+      owner.reaction,
+      a,
+      b,
+      target.id,
+    );
+    if (!top) continue;
     // a one-second bracket (`[m:ss–m:ss]`, one press) holds no span to
     // measure on the grid: the line itself says `0.00M on target inside
     // it` and the target is the 5 s slack's
     if (km[1] === km[2]) continue;
     bump("killTargetInside");
-    if (top[0] !== target.id && (byEnemy.get(target.id) ?? 0) < 0.8 * top[1])
+    if (wrong)
       miss(
         "killTargetInside",
         `${where} ${km[1]}–${km[2]} on ${target.name}: inside the bracket ${Math.round((byEnemy.get(target.id) ?? 0) / 1000)}k vs ${byName.size ? units.find((u) => u.id === top[0])?.name : ""} ${Math.round(top[1] / 1000)}k`,
       );
   }
   // Spell Reflection 23920 returns
+  let producerChains: ReturnType<typeof reflectedSpells> | undefined;
   for (const caster of players) {
     const cp = pidOf.get(caster.name);
     if (!cp) continue;
@@ -1109,6 +1301,21 @@ function runRound(ctx: IContext): void {
         ),
       );
       if (maxHp <= 0 || back < 0.05 * maxHp) continue;
+      // the producer's own chains of this window (`reflectedSpells`, no
+      // floor) and the press each belongs to (`pressKey`, T406 user ruling
+      // B1: one press and its own companion damage are one reflect) — named
+      // on a miss; the window's own 23920 sum stays this check's reading
+      producerChains ??= reflectedSpells(units, start, 0);
+      const hp = maxHpNear(caster, t0);
+      const chains = producerChains.filter(
+        (r) =>
+          r.casterId === caster.id &&
+          r.reflectorId === reflector.id &&
+          !r.isControl &&
+          r.rowsMs.some((ms) => ms >= t0 - 500 && ms <= t0 + 3000),
+      );
+      const pctOf = (dmg: number) => (hp ? (dmg / hp) * 100 : 0);
+      const presses = new Set(chains.map((r) => r.pressKey)).size;
       bump("reflectedLine");
       const t = fmtS((t0 - start) / 1000);
       // one reflector's returns can belong to a sibling reflect of the same
@@ -1125,11 +1332,15 @@ function runRound(ctx: IContext): void {
             l.includes(`${cp}(`) &&
             new RegExp(`reflected(?: ×\\d+)? by ${rp}\\(`).test(l),
         )
-      )
+      ) {
+        const producer = chains.length
+          ? ` (producer chains: ${chains.map((r) => `${r.spellName} ${pctOf(r.damageBack).toFixed(1)}%`).join(" + ")}${presses >= 2 ? `, ${presses} presses` : ""})`
+          : " (producer: no chain)";
         miss(
           "reflectedLine",
-          `${where} ${t} ${caster.name}'s ${getEnglishSpellName(m.spellId, m.spellName)} by ${reflector.name}: ${Math.round(back / 1000)}k back, no line`,
+          `${where} ${t} ${caster.name}'s ${getEnglishSpellName(m.spellId, m.spellName)} by ${reflector.name}: ${Math.round(back / 1000)}k back, no line${producer}`,
         );
+      }
     }
   }
   {
@@ -1237,6 +1448,27 @@ function runRound(ctx: IContext): void {
         miss("riderAsCleanse", `${where} ${l.slice(0, 110)}`);
     }
   }
+  // the product's attempts, for their raw spans (T277: a bracket's printed
+  // `m:ss` + 1 s + 5 s held a form 122 ms past the attempt's own 5 s)
+  let sorAttempts: ReturnType<typeof extractKillAttempts> | undefined;
+  const sorAttemptOf = (targetName: string, a: number, b: number) => {
+    sorAttempts ??= extractKillAttempts(
+      players.filter((u) => u.reaction === owner.reaction),
+      players.filter((u) => u.reaction !== owner.reaction),
+      legacy,
+    );
+    return sorAttempts.find(
+      (x) =>
+        x.targetName === targetName &&
+        Math.floor(x.fromSeconds) === a &&
+        Math.floor(x.toSeconds) === b,
+    );
+  };
+  // the round ends at its deciding death (`roundEndMs`): a form that went up
+  // after it is no part of the round, and the product prints no line for it
+  // (T277: 11333a32 r5, a priest's Spirit of Redemption 83 ms after the
+  // shaman's UNIT_DIED that ended the round)
+  const sorRoundEnd = Math.min(legacy.endTime, roundEndMs(legacy));
   for (const u of players) {
     if (u.reaction === owner.reaction) continue;
     const me = pidOf.get(u.name);
@@ -1245,7 +1477,7 @@ function runRound(ctx: IContext): void {
       if (a.spellId !== "215769" || a.destUnitId !== u.id) continue;
       if (a.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
       const ts = a.logLine.timestamp;
-      if (ts < start || ts > legacy.endTime) continue;
+      if (ts < start || ts > sorRoundEnd) continue;
       const t = fmtS((ts - start) / 1000);
       bump("sorImmune");
       if (
@@ -1265,8 +1497,13 @@ function runRound(ctx: IContext): void {
             l,
           );
         if (!km || km[3] !== u.name) continue;
-        const from = start + secOf(km[1]!) * 1000;
-        const to = start + (secOf(km[2]!) + 1 + 5) * 1000;
+        // the attempt's own span and its 5 s after (`KILL_CREDIT_SLACK_S`,
+        // the span the outcome reads), else the printed seconds' reach
+        const att = sorAttemptOf(u.name, secOf(km[1]!), secOf(km[2]!));
+        const from = start + (att?.fromSeconds ?? secOf(km[1]!)) * 1000;
+        const to = att
+          ? start + (att.toSeconds + KILL_CREDIT_SLACK_S) * 1000
+          : start + (secOf(km[2]!) + 1 + KILL_CREDIT_SLACK_S) * 1000;
         if (ts >= from && ts < to) {
           bump("sorImmune");
           miss(
@@ -1424,6 +1661,7 @@ function runRound(ctx: IContext): void {
               last.spellId,
               enemy.spec,
               cd.cooldownSeconds,
+              cd.unhastedCooldownSeconds,
             ) ?? cd.cooldownSeconds;
           // the printed second is the window's floor: spent to its end
           if (last.logLine.timestamp + certainS * 1000 > tMs + 999)
@@ -1565,19 +1803,13 @@ function runRound(ctx: IContext): void {
               Math.abs(c.logLine.timestamp - sMs) <= 2500,
           );
           const inR = (ms: number) => ms >= sMs && ms <= sMs + 2500;
-          const hit =
-            ((caster.damageOut ?? []) as any[]).some(
-              (d) =>
-                d.spellId === succ.spellId &&
-                d.destUnitId === dest &&
-                inR(d.logLine.timestamp),
-            ) ||
-            ((units.find((u) => u.id === dest)?.absorbsIn ?? []) as any[]).some(
-              (a) =>
-                a.attackerId === caster.id &&
-                a.attackSpellId === succ.spellId &&
-                inR(a.timestamp),
-            );
+          // the line's own reading of a bolt that reached its target
+          // (`hardCastLandedImpacts`, pipeline T407)
+          const hit = hardCastLandedImpacts(
+            caster,
+            String(succ.spellId),
+            units,
+          ).some((d) => d.destUnitId === dest && inR(d.ms));
           if (crowded) continue;
           bump("hardCastLanded");
           if (hit !== (hm[5] === "landed"))
@@ -1869,6 +2101,31 @@ function runRound(ctx: IContext): void {
             a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
             getEnglishSpellName(a.spellId, "") === im[1],
         );
+        // the producer's own intervals and its own end
+        // (`ledgerDefensiveEndMs`: a logged end stands; an unseen holder's
+        // inferred end is cut at its first own action — codex
+        // 85-tk-I-T94-1b #4, GH #210: a Burrow REMOVED 5.0 s after its
+        // press read as over at a proc 2.1 s in)
+        const ivs = buildAuraIntervals(tgt, legacy as never)
+          .filter((x) => getEnglishSpellName(x.spellId, x.spellName) === im[1])
+          .map((x) => {
+            const timestamp = Math.round(start + x.fromS * 1000);
+            return {
+              timestamp,
+              spellId: x.spellId,
+              endMs: ledgerDefensiveEndMs(
+                tgt,
+                {
+                  spellId: x.spellId,
+                  startMs: start + x.fromS * 1000,
+                  endMs: start + x.toS * 1000,
+                  inferredEnd: x.inferredEnd,
+                },
+                units,
+              ),
+            };
+          })
+          .sort((x, y) => x.timestamp - y.timestamp);
         // T94: `bFrom` is the burst's opening second floored, the burst
         // itself opens somewhere inside it — an aura put up earlier in that
         // same second is the "already up" one (Greater Invisibility at
@@ -1879,58 +2136,33 @@ function runRound(ctx: IContext): void {
         // the second (codex 85-tk-I-T94-1 #2: Vanish up from 77.9, ended by
         // an action at 78.3, re-applied 78.8 — the re-application is the
         // producer's "pressed 0.6s after", and taking it hid the action).
+        const pressedAt = bFrom + Number(im[4]) * 1000;
         const applyRow =
           im[3] === "already up"
-            ? alreadyUpApplication(
-                // the producer's own intervals and its own end for an
-                // unseen holder (`analyzeBurstLedger`: the builder's
-                // duration cap, cut at the holder's first own action —
-                // codex 85-tk-I-T94-1b #4)
-                buildAuraIntervals(tgt, legacy as never)
-                  .filter(
-                    (x) =>
-                      getEnglishSpellName(x.spellId, x.spellName) === im[1],
-                  )
-                  .map((x) => {
-                    const timestamp = Math.round(start + x.fromS * 1000);
-                    const builtEnd = start + x.toS * 1000;
-                    return {
-                      timestamp,
-                      spellId: x.spellId,
-                      endMs:
-                        x.inferredEnd && SAVE_AURA_END_UNSEEN_IDS.has(x.spellId)
-                          ? Math.min(
-                              builtEnd,
-                              holderFirstOwnActionAfterMs(
-                                tgt,
-                                timestamp,
-                                x.spellId,
-                                units,
-                              ),
-                            )
-                          : builtEnd,
-                    };
-                  })
-                  .sort((x, y) => x.timestamp - y.timestamp),
-                bFrom,
-              )
-            : applies.find(
-                (a) =>
-                  Math.abs(a.timestamp - (bFrom + Number(im[4]) * 1000)) <=
-                  1500,
-              );
+            ? alreadyUpApplication(ivs, bFrom)
+            : (ivs.find((a) => Math.abs(a.timestamp - pressedAt) <= 1500) ??
+              // an application the builder joined into an earlier run: the
+              // holder's first own action still bounds it
+              (() => {
+                const a = applies.find(
+                  (x) => Math.abs(x.timestamp - pressedAt) <= 1500,
+                );
+                return a
+                  ? {
+                      timestamp: a.timestamp as number,
+                      spellId: String(a.spellId),
+                      endMs: holderFirstOwnActionAfterMs(
+                        tgt,
+                        a.timestamp,
+                        String(a.spellId),
+                        units,
+                      ),
+                    }
+                  : undefined;
+              })());
         if (applyRow === undefined) continue;
-        const apply = applyRow.timestamp as number;
-        // the holder's own action (its press or own hit — not its pet's
-        // hits nor its DoT ticks: 6804c59a5, GH #173 `invisAfterAction`
-        // was still reading every damageOut row)
-        const firstAction = holderFirstOwnActionAfterMs(
-          tgt,
-          apply,
-          String(applyRow.spellId),
-          units,
-        );
-        const end = Math.min(firstAction, bTo);
+        const apply = applyRow.timestamp;
+        const end = Math.min(applyRow.endMs, bTo);
         const maxS = Math.max(0, (end - Math.max(apply, bFrom)) / 1000);
         bump("invisAfterAction");
         if (Number(im[2]) > maxS + 1)

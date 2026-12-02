@@ -88,19 +88,24 @@
  * rows (a DoT tick says nothing of a press); runs longer than 30 s (passives)
  * never explain a miss.
  */
+import { isControlSpell } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
 import { DR_CATEGORIES_GENERATED } from "@gladlog/analysis/src/data/drCategoriesGenerated";
 import mechanicsRaw from "@gladlog/analysis/src/data/spellMechanicsGenerated.json";
 import schoolsRaw from "@gladlog/analysis/src/data/spellSchoolsGenerated.json";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import {
+  CAST_MISS_LEAD_MS,
+  CAST_MISS_WINDOW_MS,
   isControlCast,
   isPressHitRow,
   PRESS_LANDED_SAME_INSTANT_MS,
   PRESS_TRIGGERED_CAST_IDS,
   pressAuraLandedOn,
+  refusedComponentLandedBefore,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
+import { isImmuneHitRow } from "@gladlog/analysis/src/utils/externalDamage";
 import { killAttemptAllImmuneClause } from "@gladlog/analysis/src/utils/killAttempts";
 
 import {
@@ -147,8 +152,8 @@ const PHYS = 0x01;
 const MIN_EXPLAINED = 2;
 const PASSIVE_RUN_MS = 30_000;
 const LANDED_AFTER_MS = 1000;
-const PRESS_MISS_LEAD_MS = 100;
-const PRESS_MISS_WINDOW_MS = 2500;
+const PRESS_MISS_LEAD_MS = CAST_MISS_LEAD_MS;
+const PRESS_MISS_WINDOW_MS = CAST_MISS_WINDOW_MS;
 /** signed forms the product reads as immunities with no (or a partial) DB2
  * immunity row — candidates only; they enter T on the round's own rows */
 const SIGNED_FORMS = new Set([
@@ -549,6 +554,15 @@ export function run(ctx: IRoundCtx): void {
         tsOf(m) <= t + PRESS_MISS_WINDOW_MS &&
         !next.some((n) => n <= tsOf(m) + PRESS_MISS_LEAD_MS) &&
         !landedAt(m) &&
+        // T281: the refused component itself had landed there before
+        !refusedComponentLandedBefore(
+          [...(caster.damageOut ?? []), ...(caster.healOut ?? [])],
+          String(m.spellId),
+          sameSpellCastMs,
+          t,
+          m.destUnitId,
+          tsOf(m),
+        ) &&
         !auraUpBefore(m),
     );
     if (!miss) return false;
@@ -875,6 +889,13 @@ export function run(ctx: IRoundCtx): void {
   }
 
   // ── F: an enemy immunity our side ran into, with no [ENEMY DEF] line ──
+  let damaging: Set<string> | undefined;
+  const observedDamaging = (): Set<string> =>
+    (damaging ??= new Set(
+      ctx.units.flatMap((x) =>
+        ((x.damageOut ?? []) as any[]).map((d) => String(d.spellId)),
+      ),
+    ));
   for (const u of ctx.players.filter((x) => !ours(x))) {
     const pid = ctx.pidOf(u.name);
     for (const r of tRuns(u, (c) => c.mask !== 0)) {
@@ -893,7 +914,18 @@ export function run(ctx: IRoundCtx): void {
           ev(m) !== PERIODIC_MISS &&
           crossSide(m) &&
           tsOf(m) >= r.from &&
-          tsOf(m) <= r.to,
+          tsOf(m) <= r.to &&
+          // a hit or a control the immunity stopped — a taunt refused is no
+          // attack on it (pipeline T315, B-report: 8919f02e r2, Phase Shift
+          // and a Demon Hunter's Torment its only IMMUNE row). A hit is the
+          // product's `isImmuneHitRow` (a swing by its event, a spell by the
+          // DB2 damage flag) or a spell the round logs damage rows of (codex
+          // 85-claude-b-T315-1 #4: Shadow Word: Madness 335467, damage flag
+          // false); a control by the product's control readings
+          (isImmuneHitRow(m) ||
+            observedDamaging().has(String(m.spellId)) ||
+            ccSpellIds.has(String(m.spellId)) ||
+            isControlSpell(String(m.spellId))),
       ).length;
       if (hits === 0) continue;
       ctx.bump("immunityEnemyDef");

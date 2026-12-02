@@ -10,7 +10,7 @@
  *
  *   npx tsx packages/eval/scripts/corpusFactScan5.ts <captureDir> [--examples N] [--archive-dir <dir>] [--json <path>] [--only <check,…>]
  */
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
@@ -21,6 +21,8 @@ import type {
   IViolationRef,
   RecordViolation,
 } from "./scan5/ctx";
+import { DB2_BUILD, db2CacheDir, db2Missing } from "./scan5/db2Cache";
+import { writeJsonIndent1 } from "./verify/jsonWrite";
 import { type MergeRule, mergeState } from "./verify/merge";
 import {
   type IContext,
@@ -216,10 +218,62 @@ const MODULE_FILES = [
   "t231",
   "t234",
   "t186",
+  "t352",
   "t233",
   "t50",
   "t191",
   "t162",
+  "t161",
+  "t256",
+  "t189",
+  "t253",
+  "t259",
+  "t194a",
+  "t194b",
+  "t194c",
+  "t194d",
+  "t235",
+  "t258",
+  "t257",
+  "t190",
+  "t278",
+  "t281",
+  "t166",
+  "t248",
+  "t260",
+  "t265",
+  "t239",
+  "t269",
+  "t284",
+  "t287",
+  "t322",
+  "t347",
+  "t308",
+  "t289",
+  "t316",
+  "t318",
+  "t293",
+  "t255",
+  "t283",
+  "t301",
+  "t335",
+  "t350",
+  "t252",
+  "t297",
+  "t282",
+  "t288",
+  "t279",
+  "t373",
+  "t290",
+  "t280",
+  "t305",
+  "t311",
+  "t356",
+  "t312",
+  "t370",
+  "t380",
+  "t276",
+  "t375",
 ];
 await ensureAnalysisData();
 const modules: Array<IScanModule & { file: string }> = [];
@@ -233,12 +287,74 @@ for (const m of MODULE_FILES) {
     loadFailures.push(`module ${m} failed to load: ${(e as Error).message}`);
   }
 }
+const ALL_CHECKS = new Set(modules.flatMap((m) => [...m.CHECKS]));
 const OUT_OF_TOTAL = new Set(
   modules.flatMap((m) => [...(m.OUT_OF_TOTAL ?? [])]),
 );
+/**
+ * Whether the model-gap checks (`MODEL_GAP` of their modules: a gap in the
+ * product's model that no rendered line states) count in the total — the
+ * one switch (T314). Out: they are reported in their own section, so a
+ * shelved model gap (R63's Verdant Embrace) stays visible without reading
+ * as a false line (user ruling 2026-11-27: "移出总数").
+ */
+const MODEL_GAPS_IN_TOTAL = false;
+/** whole checks that are measurements (`MEASURED_ONLY` of their modules) */
+const MEASURED_ONLY = new Set(
+  modules.flatMap((m) => [...(m.MEASURED_ONLY ?? [])]),
+);
+const MODEL_GAP = new Set(modules.flatMap((m) => [...(m.MODEL_GAP ?? [])]));
+// a whole-check name that is not one of its module's checks would keep
+// nothing out and say nothing: the run fails on it instead
+for (const m of modules)
+  for (const c of [...(m.MEASURED_ONLY ?? []), ...(m.MODEL_GAP ?? [])])
+    if (!m.CHECKS.includes(c))
+      loadFailures.push(
+        `module ${m.file}: whole-check exclusion ${c} is not one of its CHECKS`,
+      );
+/** this process's own failures at import (a module that did not load, a
+ * whole-check name its module lacks) — kept apart so each `load` joins them
+ * to that snapshot's, never to an earlier snapshot's (codex
+ * 85-tk-L6-T314-2 #2) */
+const importFailures: readonly string[] = [...loadFailures];
+const kindRules = modules.flatMap((m) =>
+  m.outOfTotalKind ? [m.outOfTotalKind] : [],
+);
+/** why a whole check is out of the total, or undefined when it is in */
+const wholeCheckOut = (check: string): string | undefined =>
+  MEASURED_ONLY.has(check)
+    ? "measured only"
+    : MODEL_GAP.has(check) && !MODEL_GAPS_IN_TOTAL
+      ? "model gap, no rendered line"
+      : undefined;
 /** the report's total and the coverage rows read this one predicate */
 const inTotal = (check: string, kind: string): boolean =>
-  !OUT_OF_TOTAL.has(`${check}|${kind}`);
+  wholeCheckOut(check) === undefined &&
+  !OUT_OF_TOTAL.has(`${check}|${kind}`) &&
+  !kindRules.some((r) => r(check, kind));
+
+/**
+ * The DB2 tables the selected checks read (`DB2_TABLES` of their modules)
+ * must be in this machine's cache at the product data's build, or the run
+ * stops before it reads a context (T249): without its table a check checked
+ * nothing — or judged on half its rule — and the run exited 0 (28 stack
+ * reports of one wave said "no DB2 cache" and read as clean passes). Asked
+ * of the selection, not of what a round happens to reach (codex
+ * 85-tk-L5-T249-1 #1 / #2).
+ */
+function assertDb2Tables(): void {
+  const lacking = modules.flatMap((m) =>
+    Object.entries(m.DB2_TABLES ?? {})
+      .filter(([check]) => !ONLY || ONLY.includes(check))
+      .flatMap(([check, tables]) =>
+        db2Missing(tables).map((file) => `${file} (${check})`),
+      ),
+  );
+  if (lacking.length === 0) return;
+  const message = `corpusFactScan5: the DB2 cache ${db2CacheDir()} (DATAGEN_CACHE) lacks, at the product data's build ${DB2_BUILD}: ${lacking.join(", ")}`;
+  console.error(message);
+  throw new Error(message);
+}
 
 interface IViolation {
   check: string;
@@ -292,13 +408,55 @@ function runRound(base: IContext): void {
     ref,
     violate: (check, kind, atMs, factId, detail, line) =>
       record(ref, check, kind, atMs, factId, detail, line),
-    bump: (c, n = 1) => checked.set(c, (checked.get(c) ?? 0) + n),
+    // `--only`: a module runs whole, and a sibling check that was not asked
+    // for counts nothing — its violations are dropped (`record`), and its
+    // DB2 tables were not asked of the cache (codex 85-tk-L5-T249-1b #2)
+    bump: (c, n = 1) => {
+      if (ONLY && ALL_CHECKS.has(c) && !ONLY.includes(c)) return;
+      checked.set(c, (checked.get(c) ?? 0) + n);
+    },
     firstOwnerOfRound,
   };
   // `--only`: a module none of whose checks was asked for is not run at all
   for (const m of modules)
     if (!ONLY || m.CHECKS.some((c) => ONLY!.includes(c)))
       timed(`scan5/${m.file}`, () => m.run(ctx));
+}
+
+/**
+ * The total and what is kept out of it, by reason (T314); the model gaps
+ * get their own section with their counts, in the total or not.
+ */
+function reportTotals(checks: string[], say: (s: string) => void): void {
+  const rows = (c: string) => violations.filter((v) => v.check === c);
+  const facts = (vs: IViolation[]) => new Set(vs.map((v) => v.fact)).size;
+  let inTot = 0;
+  let measured = 0;
+  let gaps = 0;
+  let kinds = 0;
+  const kindOut = (c: string, k: string) =>
+    OUT_OF_TOTAL.has(`${c}|${k}`) || kindRules.some((r) => r(c, k));
+  // a kind already out of its check's total (a denominator kind) is filed
+  // there, not under its whole check's reason
+  for (const c of checks)
+    for (const v of rows(c)) {
+      if (inTotal(c, v.kind)) inTot++;
+      else if (kindOut(c, v.kind)) kinds++;
+      else if (MEASURED_ONLY.has(c)) measured++;
+      else gaps++;
+    }
+  say(
+    `corpusFactScan5 total: ${inTot} in-total violations; not in the total: measured-only checks ${measured}, model gaps ${gaps}, kinds out of their check's total ${kinds}`,
+  );
+  const gapChecks = checks.filter((c) => MODEL_GAP.has(c));
+  if (gapChecks.length === 0) return;
+  say(
+    `model gaps, no rendered line (${MODEL_GAPS_IN_TOTAL ? "in" : "not in"} the total):`,
+  );
+  for (const c of gapChecks) {
+    const vs = rows(c).filter((v) => !kindOut(c, v.kind));
+    say(`  ${c}: ${vs.length} (distinct facts ${facts(vs)})`);
+  }
 }
 
 function report(): void {
@@ -312,8 +470,9 @@ function report(): void {
     const all = violations.filter((v) => v.check === c);
     const vs = all.filter((v) => inTotal(c, v.kind));
     const distinct = new Set(vs.map((v) => v.fact));
+    const out = wholeCheckOut(c);
     say(
-      `${c}: checked ${checked.get(c) ?? 0} / violations ${vs.length} (distinct facts ${distinct.size})`,
+      `${c}: checked ${checked.get(c) ?? 0} / violations ${vs.length} (distinct facts ${distinct.size})${out ? `  [${out}: ${all.length} rows not in the total]` : ""}`,
     );
     const kinds = new Map<string, IViolation[]>();
     for (const v of all) {
@@ -333,20 +492,14 @@ function report(): void {
     }
   }
   for (const m of modules) for (const l of m.report?.() ?? []) say(l);
+  reportTotals(CHECKS, say);
   if (JSON_OUT) {
-    writeFileSync(
-      JSON_OUT,
-      JSON.stringify(
-        {
-          capture: resolve(dir),
-          contexts,
-          checked: Object.fromEntries(checked),
-          violations,
-        },
-        null,
-        1,
-      ),
-    );
+    writeJsonIndent1(JSON_OUT, {
+      capture: resolve(dir),
+      contexts,
+      checked: Object.fromEntries(checked),
+      violations,
+    });
     say(`wrote ${JSON_OUT}`);
   }
   for (const u of loadFailures) say(u);
@@ -382,13 +535,21 @@ export const scan: IScan<ReturnType<typeof state>> = {
     EXAMPLES = o.examples;
     JSON_OUT = o.json;
     ONLY = o.only;
+    assertDb2Tables();
   },
   run: runRound,
   report,
   state,
   load(s) {
     ({ contexts, checked, violations } = s);
-    loadFailures.splice(0, loadFailures.length, ...s.loadFailures);
+    // the saved walk's failures and this process's own at import (a
+    // whole-check name its module lacks: a join under edited scan code must
+    // not drop it — codex 85-tk-L6-T314-1 #3)
+    loadFailures.splice(
+      0,
+      loadFailures.length,
+      ...new Set([...importFailures, ...s.loadFailures]),
+    );
     for (const m of stateful) m.load!(s.modules[m.file] as never);
   },
   merge: {

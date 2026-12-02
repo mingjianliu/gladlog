@@ -181,9 +181,17 @@ export async function main(): Promise<void> {
       "spellParryGenerated.ts": {
         entries: countQuotedIds("spellParryGenerated.ts"),
       },
+      // pipeline T266: DB2 damage class (melee / ranged) of observed spells
+      "spellDamageClassGenerated.ts": {
+        entries: countQuotedIds("spellDamageClassGenerated.ts"),
+      },
       // GH #167: the forward check of SELF_CAST_NOOP_EXTERNAL_IDS
       "excludeCasterGenerated.ts": {
         entries: countQuotedIds("excludeCasterGenerated.ts"),
+      },
+      // pipeline T312: shapeshift aura → the form's creature type
+      "shapeshiftCreatureTypeGenerated.ts": {
+        entries: countQuotedIds("shapeshiftCreatureTypeGenerated.ts"),
       },
       // GH #167.21: press → triggered impact (SpellEffect charge effects)
       "pressTriggeredCastsGenerated.ts": {
@@ -237,10 +245,27 @@ export async function main(): Promise<void> {
           ) ?? []
         ).length,
       },
+      // pipeline T417 (2026-11-30): shapeshift-form auras (EffectAura 36)
+      "shapeshiftFormsGenerated.ts": {
+        entries: (
+          readFileSync(dataDir + "shapeshiftFormsGenerated.ts", "utf-8")
+            .split("new Set(")[1]
+            ?.match(/"\d+"/g) ?? []
+        ).length,
+      },
       "purgeRemovalsGenerated.ts": {
         entries: (
           readFileSync(dataDir + "purgeRemovalsGenerated.ts", "utf-8").match(
             /"\d+": \d+/g,
+          ) ?? []
+        ).length,
+      },
+      // pipeline T370 (codex 85-tk-L6-T370-1 #7): counted, not carried over
+      // — a refresh that adds a ninth self-dispel spell must say 9
+      "selfDispelTypesGenerated.ts": {
+        entries: (
+          readFileSync(dataDir + "selfDispelTypesGenerated.ts", "utf-8").match(
+            /"\d+": \[/g,
           ) ?? []
         ).length,
       },
@@ -297,6 +322,40 @@ export async function main(): Promise<void> {
           readJson("spellTargetingGenerated.json") as Record<string, boolean>,
         ).filter(Boolean).length,
         bytes: statSync(dataDir + "spellTargetingGenerated.json").size,
+      },
+      "spellAllyTargetKindGenerated.json": {
+        entries: Object.keys(
+          (
+            readJson("spellAllyTargetKindGenerated.json") as {
+              spells: Record<string, string>;
+            }
+          ).spells,
+        ).length,
+        unit: Object.values(
+          (
+            readJson("spellAllyTargetKindGenerated.json") as {
+              spells: Record<string, string>;
+            }
+          ).spells,
+        ).filter((k) => k === "unit").length,
+        bytes: statSync(dataDir + "spellAllyTargetKindGenerated.json").size,
+      },
+      "spellAimedAtEnemyGenerated.json": {
+        entries: Object.keys(
+          (
+            readJson("spellAimedAtEnemyGenerated.json") as {
+              spells: Record<string, boolean>;
+            }
+          ).spells,
+        ).length,
+        aimed: Object.values(
+          (
+            readJson("spellAimedAtEnemyGenerated.json") as {
+              spells: Record<string, boolean>;
+            }
+          ).spells,
+        ).filter(Boolean).length,
+        bytes: statSync(dataDir + "spellAimedAtEnemyGenerated.json").size,
       },
       "drCategoriesGenerated.ts": {
         byCategory: generatedGroupCounts("drCategoriesGenerated.ts"),
@@ -403,6 +462,15 @@ export async function main(): Promise<void> {
           >,
         ).filter((e) => e.bySpec).length,
         bytes: statSync(dataDir + "spellManaCostGenerated.json").size,
+      },
+      // pipeline T369 (GH #219 step 3): haste rating per 1 % at the arena
+      // level (GameTable CombatRatings) and the secondary-stat DR curve
+      // (CurvePoint 21024, shape-checked by the generator).
+      "hasteRatingGenerated.json": {
+        ratingPerPercent: readJson("hasteRatingGenerated.json")
+          .hasteRatingPerPercent,
+        curvePoints: readJson("hasteRatingGenerated.json").drCurve.length,
+        producer: "packages/analysis/scripts/datagen/genHasteRating.ts",
       },
       // The only artifact that does not live under analysis/src/data (the
       // enums belong to parser-compat). It is recorded here so that

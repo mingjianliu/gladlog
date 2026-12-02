@@ -6,7 +6,10 @@ import {
 } from "@gladlog/parser-compat";
 
 import { mateHitDuringCc } from "../context/observedConsequences";
-import { refusalWhy } from "../context/spellOutcomeLines";
+import {
+  OTHER_REFUSAL_REASONS,
+  refusalWhy,
+} from "../context/spellOutcomeLines";
 import { dmgSpikeWindowsOf } from "../context/timelineHelpers";
 import { ALTER_TIME_RETURN_ID } from "../context/timelineSections/alterTime";
 import { isNotMajorDefensive } from "../data/abilityProfile";
@@ -53,6 +56,7 @@ import { bracketKey } from "../utils/bracketKey";
 import {
   analyzeBurstLedger,
   burstDamageBySchoolOn,
+  burstDamageEndSeconds,
   wallUpAtOpen,
 } from "../utils/burstLedger";
 import {
@@ -109,6 +113,9 @@ import {
   sharesChargePool,
   specToString,
   talentReplacementsOf,
+  unitCooldownAvailableAt,
+  unitCooldownDownThrough,
+  unitCooldownEntry,
   unitCooldownOf,
   USABLE_WHILE_CONFUSED_SPELL_IDS,
   USABLE_WHILE_FEARED_SPELL_IDS,
@@ -144,7 +151,7 @@ import { forcedMovesText } from "../utils/forcedDisplacement";
 import { detectHealingGaps, type IHealingGap } from "../utils/healingGaps";
 import {
   documentRecordsAttackSpell,
-  isDeferralAbsorb,
+  isDeferralWall,
 } from "../utils/incomingPressure";
 import { fmtKickLockoutSeconds, kickTextLockEndMs } from "../utils/kickLockout";
 import { extractKillAttempts } from "../utils/killAttempts";
@@ -190,6 +197,7 @@ import {
   isCasterCentredSpell,
   PLACEHOLDER_RANGE_YD,
   spellRangeForCaster,
+  spellRangeIsFloor,
   spellReachForCaster,
 } from "../utils/spellRange";
 import { getSpellSchoolName } from "../utils/spellSchools";
@@ -266,6 +274,11 @@ import {
   kickPressureTier,
   type KickSidePressure,
 } from "./kickPressure";
+import {
+  CD_WASTE_SHARED_COOLDOWN_NOTE,
+  type PhrasePart,
+  renderPhraseEn,
+} from "./phraseParts";
 import { majorWallIntervals } from "./stackedDefensives";
 import type { CandidateEvent } from "./types";
 
@@ -360,8 +373,9 @@ export const CD_WASTE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /** What closes the `spell` fact of a cd-waste row that names the buttons of
- * ONE cooldown (X1) — `A / B (one shared cooldown)`. */
-export const CD_WASTE_SHARED_COOLDOWN_NOTE = "(one shared cooldown)";
+ * ONE cooldown (X1) — `A / B (one shared cooldown)`. Defined beside
+ * `renderPhraseEn`, which writes it (T383). */
+export { CD_WASTE_SHARED_COOLDOWN_NOTE };
 
 /**
  * The `spell` fact of a cd-waste row: the cooldown's name, or — for the
@@ -371,10 +385,20 @@ export const CD_WASTE_SHARED_COOLDOWN_NOTE = "(one shared cooldown)";
  * Read back by `cdWasteSpellNames` (the gate, `checkCdWasteSharedCooldown`).
  */
 export function cdWasteSpellFact(spellNames: readonly string[]): string {
+  const part = cdWasteSpellPart(spellNames);
+  return part ? renderPhraseEn(part) : ([...new Set(spellNames)][0] ?? "");
+}
+
+/** The `spell` fact of a cd-waste row as a part — only for a row naming the
+ * buttons of one cooldown (`{ kind: "sharedCd" }`); a single name is no
+ * phrase. */
+export function cdWasteSpellPart(
+  spellNames: readonly string[],
+): PhrasePart | undefined {
   const names = [...new Set(spellNames)];
   return names.length < 2
-    ? (names[0] ?? "")
-    : `${names.join(" / ")} ${CD_WASTE_SHARED_COOLDOWN_NOTE}`;
+    ? undefined
+    : { kind: "sharedCd", params: { spells: names } };
 }
 
 /** `cdWasteSpellFact` read back: the buttons a cd-waste row names, and
@@ -490,6 +514,7 @@ export function cdWasteEvents(
           ),
         )
       : undefined;
+    const sharedPart = cdWasteSpellPart(group.map((m) => m.spellName));
     out.push({
       id: `cd-waste:${healer.id}:${cd.spellId}`,
       type: "cd-waste",
@@ -503,6 +528,7 @@ export function cdWasteEvents(
         ...(costNorm ? { costNorm } : {}),
         ...(attempted ? { attempted } : {}),
       },
+      ...(sharedPart ? { factParts: { spell: sharedPart } } : {}),
     });
   }
   return out;
@@ -1068,7 +1094,8 @@ const BURST_INTO_MITIGATION_CAP = 2;
  * p50 21.6 s), asks whether ANY friendly answered (not just the owner), gates
  * on the pressured friendly's own feasibility, and triages on that friendly's
  * HP. `PRE_WALL_SECONDS`' second consumer left with it; the engine's
- * `BURST_RESPONSE_PRE_MS` is the pre-wall grace now.
+ * `BURST_RESPONSE_PRE_MS` is the pre-wall grace now (measured from the opener's
+ * own ms, `burstResponseSpanMs`).
  */
 
 /** missed-cleanse mapping (pure function, unit-testable with hand-built
@@ -1784,6 +1811,7 @@ export function kickEatenEvents(
         | "maxKickRangeYd"
         | "maxKickRangeSlackYd"
         | "maxKickRangeLateYd"
+        | "otherKickRangeFloor"
         | "sourceDistYd"
         | "sourceKickReadyInS"
         | "sourceGapCloser"
@@ -1851,6 +1879,8 @@ export function kickEatenEvents(
      * verdict compares with the kick (`outRangeFact` condition 1) */
     yourCastRangeYd?: number;
     kickRangeYd: number;
+    /** the kick range is only a floor for the kicker (`kickEatenReach`) */
+    kickRangeFloor?: true;
   } | null,
   /** GH #113 (2026-09-25): both sides' pressure during the lockout
    * (`kickPressure.ts`). A kick with both sides calm and no burst of ours
@@ -2107,7 +2137,7 @@ export function kickEatenEvents(
         postKick: postKickFact(k, pressed, intent?.ownerCasts, instances),
         ...(p ? kickPressureFacts(p) : {}),
         ...castStartFacts(p, k.castStartS),
-        ...(cancels ? castCancelFacts(cancels, k.sourceName) : {}),
+        ...(cancels ? castCancelFacts(cancels, k) : {}),
         ...(cancels ? stoppedJustBeforeFact(cancels, k.castStartS) : {}),
         ...sameKickerFact(k.sourceName, k.sourceLabel ?? k.sourceName),
       },
@@ -2212,8 +2242,14 @@ function outRangeFact(
     channelS?: number | null;
     castWindowS?: number | null;
     sourceDistSampleGapS?: number | null;
+    otherKickRangeFloor?: number | null;
   },
-  r: { yourReachYd?: number; yourCastRangeYd?: number; kickRangeYd: number },
+  r: {
+    yourReachYd?: number;
+    yourCastRangeYd?: number;
+    kickRangeYd: number;
+    kickRangeFloor?: true;
+  },
   landedYd?: number,
 ): { outRangeable: string } {
   const no = (why: string) => ({ outRangeable: `no (${why})` });
@@ -2274,6 +2310,19 @@ function outRangeFact(
     return no(
       `kicker ${beyondYd.toFixed(1)} yd beyond ${landedYd !== undefined ? "where this kick landed from" : "kick range"} could walk in during the ${k.castWindowS.toFixed(1)}s cast at ${KICK_RUN_SPEED_YD_S} yd/s`,
     );
+  // 7 (pipeline T381): the source's kick range is only a floor (a
+  // Marksmanship Hunter's Counter Shot, lengthened by mastery) — "outside
+  // it" is unknown. Every closing reason above holds against a floor, so this
+  // goes last and only replaces the opening verdict; likewise another ready
+  // kicker whose range is a floor, at any distance.
+  if (r.kickRangeFloor)
+    return no(
+      "the kick reaches farther than its table range by a share of the kicker's mastery — not in the log",
+    );
+  if (k.otherKickRangeFloor)
+    return no(
+      `another ready kicker's ${Math.round(k.otherKickRangeFloor)} yd kick reaches farther by a share of its mastery — not in the log`,
+    );
   return {
     outRangeable:
       "yes (kicker outside kick range; no gap-closer of theirs just used or ready)",
@@ -2301,25 +2350,31 @@ export function kickEatenReach(
   yourReachYd?: number;
   yourCastRangeYd?: number;
   kickRangeYd: number;
+  /** `kickRangeYd` is only a floor for this kicker (`spellRangeIsFloor`: a
+   * Marksmanship Hunter's Counter Shot, lengthened by mastery) */
+  kickRangeFloor?: true;
 } | null {
   if (!k.interruptedSpellId || !k.kickSpellId) return null;
   const real = (yd: number | null) =>
     yd !== null && yd < PLACEHOLDER_RANGE_YD ? yd : null;
   // the kick's CAST id — the event may carry the interrupt effect id,
   // whose range row is the 100 yd placeholder (Skull Bash 93985)
-  const kickRangeYd = real(
-    spellRangeForCaster(kicker, kickCastSpellId(k.kickSpellId)),
-  );
+  const kickId = kickCastSpellId(k.kickSpellId);
+  const kickRangeYd = real(spellRangeForCaster(kicker, kickId));
   const reachYd = spellReachForCaster(owner, k.interruptedSpellId);
   if (reachYd === null || kickRangeYd === null) return null;
+  const floor = spellRangeIsFloor(kicker, kickId)
+    ? { kickRangeFloor: true as const }
+    : {};
   // a caster-centred spell's "reach" is its radius, not a distance the
   // player could keep from the kicker (F-K6c)
-  if (isCasterCentredSpell(k.interruptedSpellId)) return { kickRangeYd };
+  if (isCasterCentredSpell(k.interruptedSpellId))
+    return { kickRangeYd, ...floor };
   const yourReachYd = real(reachYd);
   if (yourReachYd === null) return null;
   const yourCastRangeYd =
     real(spellRangeForCaster(owner, k.interruptedSpellId)) ?? undefined;
-  return { yourReachYd, yourCastRangeYd, kickRangeYd };
+  return { yourReachYd, yourCastRangeYd, kickRangeYd, ...floor };
 }
 
 /** `kickEatenEvents` with the product's own inputs: the owner's rejected
@@ -2385,13 +2440,25 @@ export function ownerKickEatenEvents(
  * kicker's (seconds, " + "-joined). */
 function castCancelFacts(
   c: OwnerCastCancels,
-  kicker: string,
+  kicker: { sourceName: string; sourceId?: string },
 ): Record<string, string> {
   const pcts = c.cancels
     .map((x) => x.progressPct)
     .filter((x): x is number => x !== null)
     .sort((a, b) => a - b);
-  const mine = c.baitedKicks.filter((b) => b.kickerName === kicker);
+  // the unit that threw the kick on both sides (pipeline T372): the bait's
+  // `kickerId` and the interrupt row's own source — a pet's line gets the
+  // pet's baits, never its owner's own kicks or another pet's (codex
+  // 85-tk-L4-T372-1 #1: be070452 r4, the warlock's own Spell Lock after the
+  // pet was sacrificed). A hand-built kick with no source id keeps the name
+  // comparison; a bait whose executor is unknown is no line's.
+  const mine = c.baitedKicks.filter(
+    (b) =>
+      b.kickerId !== undefined &&
+      (kicker.sourceId !== undefined
+        ? b.kickerId === kicker.sourceId
+        : b.kickerName === kicker.sourceName),
+  );
   return {
     yourCancels: String(c.cancels.length),
     ...(pcts.length
@@ -2725,7 +2792,21 @@ export function postKickFact(
   }
   const kickedBy = (h: CastFailedEvent) => kickOfRow.get(h);
   const kickedAgain = everyRejectedRows.filter((h) => kickedBy(h));
-  const everyRejected = everyRejectedRows.filter((h) => !kickedBy(h));
+  // T323 (B-report, c27cae13 r3 1:01.150): a kicked bar can write a second
+  // SPELL_CAST_FAILED row in the interruption row's own millisecond
+  // ("Another action is in progress" beside "Interrupted") — the same bar,
+  // no second press: neither a refused press nor a second kick. That reason
+  // only (every locale, `OTHER_REFUSAL_REASONS`): an "Out of range" in the
+  // same millisecond is a press of its own (codex 85-tk-L6-T323-1 #4)
+  const barRowOfKick = (h: CastFailedEvent) =>
+    !kickedBy(h) &&
+    BAR_COMPANION_REASONS.has(h.reason.trim()) &&
+    kickedAgain.some(
+      (r) => r.spellId === h.spellId && ms(r.tSeconds) === ms(h.tSeconds),
+    );
+  const everyRejected = everyRejectedRows.filter(
+    (h) => !kickedBy(h) && !barRowOfKick(h),
+  );
   // I01: the log's own reason first. Only a "not ready" press can be the
   // lock's (or the spell's own cooldown's, or the GCD's) doing.
   const otherReason = everyRejected.filter(
@@ -2906,6 +2987,10 @@ export function postKickFact(
 /** A kicked bar's SPELL_CAST_FAILED row sits this close to its
  * SPELL_INTERRUPT (1d6eee5f: 1 ms before it). */
 const KICKED_BAR_ROW_MS = 50;
+/** T323: the reason a kicked bar's second row in its own millisecond gives */
+const BAR_COMPANION_REASONS: ReadonlySet<string> = new Set(
+  OTHER_REFUSAL_REASONS["another action in progress"],
+);
 
 /** Heads of the `postKick` clauses fact9 D8 / D9 / D12 added (the earlier
  * kick's lock: codex 20-F24-04 #1, user ruling 2026-11-03) — what the
@@ -3556,7 +3641,13 @@ export function ccAvoidableEvents(
   for (const cc of instances) {
     if (cc.durationSeconds < CC_AVOIDABLE_MIN_S) continue;
     if (cc.drInfo?.level !== "Full") continue;
-    if (cc.trinketState === "available_unused") continue;
+    // an uncertain trinket may have been in hand too (pipeline T368, codex
+    // -1d #2): no avoidable-CC claim on it either
+    if (
+      cc.trinketState === "available_unused" ||
+      cc.trinketState === "uncertain"
+    )
+      continue;
     // Reactability gate (2026-08-22, corpus adjudication): the prompt tells the
     // model to coach "reacting with one of these tools next time", and you
     // cannot react to an instant. Measured over ~390 sampled instances of the
@@ -4225,6 +4316,13 @@ function teamPlayEvents(
         // Bulwark, Unbreakable Spirit …) and Cold Snap resets — talent impact
         // audit 2026-09-26 (base 240 / 300 called a returned immunity spent).
         const own = unitCooldownOf(e, spellId);
+        // GH #159 family 2 (pipeline T365): the shared model must agree too —
+        // "down through the window" by `unitCooldownDownThrough` (talents,
+        // charges, Cold Snap) on top of the holder's own rows below; it can
+        // only take a "spent" away (codex 85-tk-L10-T365-1d: the ledger's
+        // presses — a name-matched variant, a pre-round row kept over an
+        // in-round one — are no proof of their own)
+        const entry = unitCooldownEntry(e, combat, spellId);
         const secondsOf = (id: string) =>
           (e.spellCastEvents ?? [])
             .filter(
@@ -4240,6 +4338,12 @@ function teamPlayEvents(
             castSeconds: (e.spellCastEvents ?? [])
               .filter((c: any) => c.spellId === spellId)
               .map((c: any) => (c.timestamp - combat.startTime) / 1000),
+            ...(entry
+              ? {
+                  downThrough: (from: number, to: number) =>
+                    unitCooldownDownThrough(e, combat, spellId, from, to),
+                }
+              : {}),
             ...(own
               ? { cooldownSeconds: own.cooldownSeconds, charges: own.charges }
               : {}),
@@ -4266,6 +4370,18 @@ function teamPlayEvents(
           probes: {
             crisisMomentAt: (from, to) =>
               friendlyCrisisMomentInWindow(friends, combat, from, to),
+            // GH #159 family 2 (pipeline T365): the shared model's answer at
+            // the instant itself — without the rendered-second slack, which
+            // would read a Mass Dispel back 0.4 s into the window as ready
+            // at its start (codex 85-tk-L10-T365-1 #3); it can only take a
+            // "ready" away (codex -1d #1)
+            mdReadyAt: (at) =>
+              unitCooldownAvailableAt(
+                owner as ICombatUnit,
+                combat,
+                MD_SPELL_ID,
+                at - CD_INSTANT_SLACK_S,
+              ),
             enemyAttemptOverlapping: (from, to) => {
               enemyAttempts ??= extractKillAttempts(enemies, friends, combat);
               // of the attempts overlapping the span, the one the enemy put
@@ -4757,6 +4873,7 @@ function extractDeathSetups(
                 enemySourceIds(enemies, units),
                 units,
               ),
+              combat,
             ),
             roots: healerSummary.rootInstances,
             matchStartMs: start,
@@ -4990,7 +5107,8 @@ function dpsOwnerEvents(
       wall: { startOffsetMs?: number; endOffsetMs?: number },
     ): Record<string, number> => {
       const burstFromMs = combat.startTime + b.fromSeconds * 1000;
-      const burstToMs = combat.startTime + b.toSeconds * 1000;
+      // the ledger's own end for its damage (a trailing last tick, T248)
+      const burstToMs = combat.startTime + burstDamageEndSeconds(b) * 1000;
       return burstDamageBySchoolOn(
         owner,
         targetId,
@@ -5208,9 +5326,7 @@ function dpsOwnerEvents(
       // Time Dilation reduces nothing (user 2026-10-30): what it held back
       // during the burst replaces the table's 50 %, as on its [ENEMY DEF] line
       const deferralKey = wallTableIdOfAura(hitDef.spellId);
-      const mitStrength: Record<string, string> = isDeferralAbsorb({
-        spellId: deferralKey,
-      })
+      const mitStrength: Record<string, string> = isDeferralWall(deferralKey)
         ? {
             mitDefers: enemyDefDefersLabel(
               absorbContributionsInWindow(

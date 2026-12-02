@@ -4,6 +4,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { effectSpanIdsOfCast } from "../data/castEffectAuras";
 import {
   castsOfEffectAura,
   ownEffectAurasKeyedBy,
@@ -12,10 +13,21 @@ import {
   HEALER_HELD_OFFENSIVE_SPEC,
   isHealerHeldOffensive,
 } from "../data/healerHeldOffensive";
-import { MITIGATION_TABLE } from "../data/mitigationData";
+import {
+  type IResolvedMitigation,
+  resolveMitigation,
+} from "../data/mitigationComponents";
+import {
+  hasNoOwnPercentage,
+  immunityMaskStopsSchool,
+  MITIGATION_TABLE,
+} from "../data/mitigationData";
+import { MITIGATION_VERDICTS } from "../data/mitigationVerdicts";
 import { SPELL_CATEGORIES as spellsData } from "../data/spellCategories";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { ENEMY_IMMUNITY_TEAM_PROC_AURAS } from "../data/spellIdLists";
+import { spellSchoolMask } from "../data/spellSchools";
+import { ccSpellIds, disarmSpellIds, rootSpellIds } from "../data/spellTags";
 import { isAllyCopyWallId } from "./allyCopyWall";
 import { buildAuraIntervals, pressSecondsOfAura } from "./auraIntervals";
 import { withoutImmunityBranchWalls } from "./auraMasteryBranch";
@@ -35,7 +47,15 @@ import {
   isHpTroughWorthPrinting,
   windowTroughOffGhost,
 } from "./cooldowns";
-import { IEnemyCDCast, reconstructEnemyCDTimeline } from "./enemyCDs";
+import {
+  casterCopyEndSeconds,
+  EFFECT_START_AFTER_S,
+  EFFECT_START_BEFORE_S,
+  IEnemyCDCast,
+  lastPeriodicTriggerEndS,
+  observedEffectEndSeconds,
+  reconstructEnemyCDTimeline,
+} from "./enemyCDs";
 import {
   ALIAS_PRESS_TWIN_MS,
   AURA_BEFORE_CAST_MAX_S,
@@ -44,16 +64,20 @@ import {
   FULL_IMMUNITY_IDS,
   holderFirstOwnActionAfterMs,
   type IEnemyDefensiveEvent,
+  limitedImmunitySchoolMask,
   MITIGATION_AURA_MIN_PCT,
   PRESS_TO_AURA_MAX_S,
   SAVE_AURA_END_UNSEEN_IDS,
+  wallTableIdOfAura,
 } from "./enemyDefensives";
 import {
   absorbedHitSchoolMask,
+  damageSentAmount,
+  documentRecordsAttackSpell,
   hitSchoolId,
-  isDamageSentRow,
   isDamageTakenRow,
   logSchoolMask,
+  sentSharePct,
 } from "./incomingPressure";
 import {
   type IKickAuditEntry,
@@ -272,6 +296,11 @@ export interface IBurstLedgerTargetDamage extends IBurstTargetDamage {
 export interface IBurstLedgerEntry {
   fromSeconds: number;
   toSeconds: number;
+  /** Where the burst's damage sums stop when that is past `toSeconds`: the
+   * last tick of an own channel that ended inside the burst
+   * (`burstDamageEndMs`, pipeline T248). Read through
+   * `burstDamageEndSeconds`. */
+  damageToSeconds?: number;
   /** Offensive CDs opening this burst, cast order. */
   spells: Array<{
     spellId: string;
@@ -280,6 +309,10 @@ export interface IBurstLedgerEntry {
     /** end of this CD's own active span (`burstCastSpan`) — the header's
      *  span is the union (triage sync-burst F-L4) */
     spanToSeconds: number;
+    /** T308: the caster's own copy the span ends on, when `ledgerCastSpan`
+     * read it (`casterCopyEndSeconds` before the chain's end); unset, the
+     * span reads the press's whole chain (`observedEffectCopy`) */
+    spanCopy?: { holderId: string; auraId: string; appliedS: number };
   }>;
   /** Player damage to enemy players inside the span (pets excluded from targeting). */
   totalDamage: number;
@@ -358,6 +391,18 @@ export interface IBurstLedgerEntry {
   healerHeldOverlapping?: string[];
 }
 
+/** The burst ledger's sentence for a burst no ally offensive cooldown
+ * overlapped by the ledger's reading (`allyOverlapSpan`: a press that puts a
+ * copy on its target overlaps while that copy is on the ledger's holder).
+ * User ruling R94 (2026-11-19, pipeline T161): it read `Solo burst — no ally
+ * offensive CD overlapped`, which claimed a solo burst of a holder whose
+ * teammate was under his own Power Infusion at the time; this says only
+ * what the reading shows. "you" is the ledger's holder — the ledger is the
+ * owner's own audit in every view it prints in. One constant for the line
+ * and for the gate that reads it back (`checkBurstSoloHealerHeld`). */
+export const NO_ALLY_CD_ON_HOLDER =
+  "No ally offensive CD on you during this burst";
+
 /** The Solo-burst line's note for a healer's throughput major that
  * overlapped the burst and is not counted (user ruling R01, 2026-11-08):
  * ` (a healer's Avenging Wrath is not counted)`; empty for none. The gate
@@ -412,6 +457,83 @@ export function burstCastSpan(
 }
 
 /**
+ * An ALLY's press as the `Ally CDs overlapping` sentence of `holderId`'s
+ * ledger reads it (T161, user ruling R89, 2026-11-19): the sentence says
+ * whether the holder's burst lined up with a teammate's cooldown, so when
+ * the press put a copy of its effect ON THE HOLDER (a Power Infusion, a
+ * Bloodlust), the overlap runs to the end of that copy — the holder was
+ * under it — and not to the end of the caster's own (a priest's copy purged
+ * at 17.6 s while the rogue's ran to 31.7 s is 14.0 s of the rogue's burst,
+ * no burst without an ally cooldown on the holder), earlier or later than the caster's. A press with no copy on the holder — the caster's
+ * alone, or one on a third teammate — keeps `ledgerCastSpan`. Never past
+ * `buffEndSeconds`, the latest copy.
+ */
+export function allyOverlapSpan(
+  cd: Pick<
+    IEnemyCDCast,
+    "spellId" | "castTimeSeconds" | "buffEndSeconds" | "casterCopyEndSeconds"
+  >,
+  ally: ICombatUnit,
+  holderId: string,
+  combat: Parameters<typeof observedEffectEndSeconds>[4],
+  nextSameCastS: number = Infinity,
+): { from: number; to: number } {
+  const own = ledgerCastSpan(cd);
+  if (holderId === ally.id) return own;
+  // the holder's copy in either direction (codex 85-tk-WIN-T161-2 #1): one
+  // purged off the holder at 16 s while the caster's ran to 21 s is no
+  // overlap with the holder's burst at 17 s
+  const onHolder = observedEffectEndSeconds(
+    ally,
+    cd.spellId,
+    cd.castTimeSeconds,
+    nextSameCastS,
+    combat,
+    holderId,
+  );
+  if (onHolder !== null && onHolder > cd.castTimeSeconds)
+    return { from: own.from, to: Math.min(onHolder, cd.buffEndSeconds) };
+  // a copy on the holder whose end the log never wrote is still a copy:
+  // it runs to the press's own end (`buffEndSeconds`, the official length
+  // at most), not to the caster's earlier one — "no ally cooldown on you"
+  // must not be said of a buff still up (codex 85-tk-WIN-T161-4 #1)
+  const holder = combat.units?.[holderId];
+  const ids = effectSpanIdsOfCast(cd.spellId);
+  const unclosedOnHolder =
+    !!holder &&
+    buildAuraIntervals(holder, combat).some(
+      (iv) =>
+        ids.has(iv.spellId) &&
+        iv.srcUnitName === ally.name &&
+        iv.inferredEnd &&
+        !iv.inferredStart &&
+        iv.fromS >= cd.castTimeSeconds - EFFECT_START_BEFORE_S &&
+        iv.fromS <= cd.castTimeSeconds + EFFECT_START_AFTER_S,
+    );
+  return unclosedOnHolder ? { from: own.from, to: cd.buffEndSeconds } : own;
+}
+
+/**
+ * `burstCastSpan` as the burst ledger reads it (T161, user ruling R83): the
+ * span ends where the press's effect ended on its CASTER
+ * (`casterCopyEndSeconds`) — a Power Infusion purged off the priest at 0:26
+ * while its copy on the hunter ran to 0:31 is a burst of the priest's to
+ * 0:26. The threat readers (`[RES]`, crisis, kick pressure, kill attempts)
+ * keep `burstCastSpan`: the buff is still running on someone.
+ */
+export function ledgerCastSpan(
+  cd: Pick<
+    IEnemyCDCast,
+    "castTimeSeconds" | "buffEndSeconds" | "casterCopyEndSeconds"
+  >,
+): { from: number; to: number } {
+  return {
+    from: cd.castTimeSeconds,
+    to: Math.max(casterCopyEndSeconds(cd), cd.castTimeSeconds),
+  };
+}
+
+/**
  * Groups one player's offensive CD casts into bursts and audits each one:
  * where the damage went, whether the dominant target had an immunity/major
  * defensive running, whether any ally CD overlapped, and whether the target died.
@@ -447,6 +569,55 @@ export function dropOnePressAuraTwins(hits: IBurstDefensiveHit[]): void {
       );
     hits.splice(i, 1);
   }
+}
+
+/**
+ * Where a burst's DAMAGE is read to (pipeline T248): its end (`toMs`), or the
+ * last tick of one of the player's own channels / periodic triggers whose
+ * aura came off inside the burst and whose last tick the log wrote just after
+ * that REMOVED (`lastPeriodicTriggerEndS`, the effect's own end) — past the
+ * burst's end by the slack at most, never past `capMs` (the round's end).
+ * 605 s2 201-1 Burst #1: Dragonrage and the Disintegrate channelled under it
+ * both off at 41.021 s, the channel's last tick (42k on the Target) 4 ms
+ * later — `your damage 1.52M` for 1.567M. The burst's span, its header and
+ * every other reading keep `toMs`.
+ */
+export function burstDamageEndMs(
+  player: ICombatUnit,
+  fromMs: number,
+  toMs: number,
+  capMs: number,
+  combat: Parameters<typeof lastPeriodicTriggerEndS>[3],
+): number {
+  let end = toMs;
+  (player.auraEvents ?? []).forEach((a) => {
+    if (a.logLine.event !== LogEvent.SPELL_AURA_REMOVED) return;
+    if (a.srcUnitId !== player.id || a.destUnitId !== player.id) return;
+    const t = a.logLine.timestamp;
+    if (t < fromMs || t > toMs || !a.spellId) return;
+    const tickMs = Math.round(
+      combat.startTime +
+        lastPeriodicTriggerEndS(
+          player,
+          a.spellId,
+          (t - combat.startTime) / 1000,
+          combat,
+        ) *
+          1000,
+    );
+    if (tickMs > end) end = tickMs;
+  });
+  return Math.max(toMs, Math.min(end, capMs));
+}
+
+/** The end a burst's damage is read to, off its ledger entry
+ * (`damageToSeconds`, set only when it is past `toSeconds`). The one reader
+ * for whoever sums the burst's damage again (`burstDamageBySchoolOn`'s
+ * callers). */
+export function burstDamageEndSeconds(
+  b: Pick<IBurstLedgerEntry, "toSeconds" | "damageToSeconds">,
+): number {
+  return b.damageToSeconds ?? b.toSeconds;
 }
 
 /** A row of an attacker's `damageOut` the ledger counts inside
@@ -741,11 +912,15 @@ export function burstDamageBySchoolOn(
   /** `documentRecordsAttackSpell` over the round's units: an absorb with no
    * attack spell is then a swing */
   recordsAttackSpell: boolean,
+  /** the row that closed the aura the span ends on (`IAuraInterval.toRow`):
+   * a hit of that millisecond logged after it landed with the aura gone */
+  closeRow?: IAuraCloseRow,
 ): Record<string, number> {
   const by: Record<string, number> = {};
   for (const d of player.damageOut) {
     if (d.destUnitId !== targetId || !isLedgerDamageRow(d, fromMs, toMs))
       continue;
+    if (isLoggedAfterClose(d, closeRow)) continue;
     const mask =
       (d.logLine.event as string) === LogEvent.SPELL_ABSORBED
         ? absorbedHitSchoolMask(
@@ -757,6 +932,313 @@ export function burstDamageBySchoolOn(
     by[String(mask)] = (by[String(mask)] ?? 0) + Math.abs(d.effectiveAmount);
   }
   return by;
+}
+
+/** The row that closed an aura (`IAuraInterval.toRow`). */
+export type IAuraCloseRow = { ms: number; lineIndex: number };
+/** Was this row logged in the aura's closing millisecond, after the row
+ * that closed it (e0e45175 r5 1:19: Anti-Magic Zone removed, then a
+ * Wildfire Bomb tick of the same millisecond)? */
+function isLoggedAfterClose(
+  row: { logLine: { timestamp: number; lineIndex?: number } },
+  closeRow: IAuraCloseRow | undefined,
+): boolean {
+  const li = row.logLine.lineIndex;
+  return (
+    closeRow !== undefined &&
+    li !== undefined &&
+    row.logLine.timestamp === closeRow.ms &&
+    li >= closeRow.lineIndex
+  );
+}
+
+const ALL_SCHOOLS_MASK = 0x7f;
+/**
+ * User ruling R102 (2026-11-20, pipeline T166: "挡不到就不印"): does the
+ * wall touch NONE of this damage? `res` is the wall as THIS application
+ * resolved (`resolveMitigation`: the table row plus its caster's talents —
+ * Cloak of Shadows with Bait and Switch carries a physical 20 %, Blessing
+ * of Protection with Echoing Blessings a magic 15 %); `bySchool` is the
+ * burst holder's ledger damage on the target over the stretch of the burst
+ * the wall covered (`burstDamageBySchoolOn`). True only when the wall met
+ * damage of a known school and no component of it reaches any of that
+ * damage — Blessing of Protection over 448k of frost and arcane (605 s0 14
+ * r1). An immunity component reaches a hit only when it covers every
+ * school of it (`immunityMaskStopsSchool`: a physical+fire hit lands
+ * through Cloak's magic immunity). False — the wall stays — for a wall
+ * with no table row (an absorb or a reflect: Anti-Magic Shell, Nether Ward
+ * — outside the ruling), one whose talents could not be settled, one that
+ * met no damage of a known school, and one any component of which reaches
+ * any part of it. A percentage component priced 0 for this application
+ * (Evasion, Feint or Fade whose caster lacks the talent the reduction is)
+ * reaches nothing — 8c70dc85 r3: an untalented Evasion over 67k of
+ * Shadowflame; a wall with a melee reading of its own in the verdict book
+ * (`nonMeleeVerdict`: Evasion's dodge) still reaches a physical hit, and
+ * one whose own effect is a mechanic the table prices nothing for
+ * (`hasNoOwnPercentage`: Blessing of Sacrifice's transfer) every hit.
+ * One predicate for the ledger's `defensivesHit` and every
+ * reader of it; what the wall REFUSED is `wallRefusedAttackOf`.
+ */
+export function wallTouchesNoneOf(
+  res: IResolvedMitigation | undefined,
+  bySchool: Readonly<Record<string, number>>,
+): boolean {
+  if (!res || res.unresolved.length > 0) return false;
+  // a wall the verdict book reads apart for melee (Evasion: its dodge is no
+  // percentage) reaches a physical hit whatever its percentage
+  const meleeWall =
+    MITIGATION_VERDICTS[res.spellId]?.nonMeleeVerdict !== undefined;
+  // a wall whose own effect the table keeps no percentage for (Blessing of
+  // Sacrifice: a 30 % transfer) works on every hit whatever the talent's
+  // percentage resolved to
+  const mechanic = hasNoOwnPercentage(res.spellId);
+  let total = 0;
+  let touched = 0;
+  for (const [school, amount] of Object.entries(bySchool)) {
+    const hit = Number(school) & ALL_SCHOOLS_MASK;
+    // a row whose school the log did not give says nothing either way
+    if (hit === 0) continue;
+    total += amount;
+    if (
+      res.components.some(
+        (c) =>
+          (c.schoolMask & hit) !== 0 &&
+          (c.kind === "immunity"
+            ? immunityMaskStopsSchool(c.schoolMask, hit)
+            : c.pctMax > 0 || mechanic || (meleeWall && (hit & 0x1) !== 0)),
+      )
+    )
+      touched += amount;
+  }
+  return total > 0 && touched === 0;
+}
+
+/**
+ * R102's other half: did the wall REFUSE an attack of the holder's in
+ * [fromMs, toMs]? A go into an immunity lands nothing in its schools — the
+ * rows come back refused, which is the wall working (5c48e842 r5: Rapid
+ * Fire IMMUNE on Blessing of Protection, then an Arcane Shot landing).
+ * A refused row counts when
+ *  - it is on the target, by one of `attackers` (the holder and its pets:
+ *    a pet's damage is merged into its owner's rows, its misses are not),
+ *  - an immunity component of the wall covers every school of it (a
+ *    Shockwave's physical IMMUNE under Cloak of Shadows is the stun
+ *    refused by something else — 60eed1bf 1:23; a percentage wall such as
+ *    Anti-Magic Zone refuses nothing),
+ *  - it is IMMUNE, or a spell's MISS (Cloak turns spells into misses —
+ *    2de375dc 1:05; a swing's MISS is an ordinary miss), and
+ *  - the attack deals damage — a control refused is no burst damage
+ *    stopped. A swing does; a spell by what the round shows of it
+ *    (`isDamaging`, `roundDamageEvidenceOf`), and one the round shows
+ *    nothing of by its DB2 profile (17664ae3 r1 1:22: a Shattering Throw
+ *    refused by the Blessing of Protection it then removed, its only
+ *    cast of the round).
+ * A wall with a melee reading of its own in the verdict book (Evasion)
+ * also refused an attack it made the target DODGE (8c70dc85 r3 2:47).
+ * A row of the aura's closing millisecond logged after its close
+ * (`closeRow`) met no wall.
+ */
+export function wallRefusedAttackOf(
+  res: Pick<IResolvedMitigation, "components" | "spellId"> | undefined,
+  attackers: ReadonlyArray<Pick<ICombatUnit, "missesOut">>,
+  targetId: string,
+  fromMs: number,
+  toMs: number,
+  isDamaging: (spellId: string) => boolean | undefined,
+  closeRow?: IAuraCloseRow,
+): boolean {
+  const immunities = (res?.components ?? []).filter(
+    (c) => c.kind === "immunity",
+  );
+  const meleeWall =
+    res !== undefined &&
+    MITIGATION_VERDICTS[res.spellId]?.nonMeleeVerdict !== undefined;
+  if (immunities.length === 0 && !meleeWall) return false;
+  return attackers.some((u) =>
+    (u.missesOut ?? []).some((m) => {
+      if (
+        m.destUnitId !== targetId ||
+        m.logLine.timestamp < fromMs ||
+        m.logLine.timestamp > toMs ||
+        isLoggedAfterClose(m, closeRow)
+      )
+        return false;
+      const swing = (m.logLine.event as string).startsWith("SWING");
+      const type = (m as { missType?: string }).missType;
+      // the dodge of a wall with a melee reading of its own (Evasion): a
+      // swing, or a spell that deals damage
+      const dodged = meleeWall && type === "DODGE";
+      if (!dodged && type !== "IMMUNE" && !(type === "MISS" && !swing))
+        return false;
+      const school = swing
+        ? 0x1
+        : logSchoolMask(
+            hitSchoolId(
+              m as { spellSchoolId?: string; damageSchoolId?: string },
+            ),
+          ) ||
+          (spellSchoolMask(String(m.spellId)) ?? 0);
+      if (!dodged && (school & ALL_SCHOOLS_MASK) === 0) return false;
+      if (
+        !swing &&
+        !(
+          isDamaging(String(m.spellId)) ??
+          abilityProfile(String(m.spellId)).dealsDamage
+        )
+      )
+        return false;
+      if (dodged) return true;
+      return immunities.some((c) =>
+        immunityMaskStopsSchool(c.schoolMask, school),
+      );
+    }),
+  );
+}
+
+/**
+ * The wall as R102 reads it: this application's resolved components
+ * (`resolveMitigation`), or — for an immunity with no `MITIGATION_TABLE`
+ * row whose DB2 SCHOOL_IMMUNITY covers only some schools
+ * (`limitedImmunitySchoolMask`: Peaceweaver, magic) — one immunity
+ * component over that mask (user ruling R116, 2026-11-24: Peaceweaver
+ * joins R102's school test). Undefined = outside the test (an absorb or a
+ * reflect: Anti-Magic Shell, Nether Ward; a full immunity).
+ */
+export function wallForSchoolTest(
+  wallAuraSpellId: string,
+  ctx: Parameters<typeof resolveMitigation>[1],
+): IResolvedMitigation | undefined {
+  const id = wallTableIdOfAura(wallAuraSpellId);
+  const res = resolveMitigation(id, ctx);
+  if (res) return res;
+  const mask = limitedImmunitySchoolMask(id);
+  return mask === undefined
+    ? undefined
+    : {
+        spellId: id,
+        positional: false,
+        components: [
+          { kind: "immunity", schoolMask: mask, pctMin: 100, pctMax: 100 },
+        ],
+        unresolved: [],
+      };
+}
+
+/**
+ * R102 / R116 in one call, for the ledger and the gate that checks its
+ * wall lines (scan5/spanFacts `ledgerProcImmunityMissing`): the wall
+ * reached none of `holder`'s damage on the target in [fromMs, toMs]
+ * (`wallTouchesNoneOf`) and refused none of its or its pets' attacks there
+ * (`wallRefusedAttackOf`) — it is not this burst's.
+ */
+export function wallIsOutsideBurst(
+  res: IResolvedMitigation | undefined,
+  holder: ICombatUnit,
+  pets: readonly ICombatUnit[],
+  targetId: string,
+  fromMs: number,
+  toMs: number,
+  recordsAttackSpell: boolean,
+  isDamaging: (spellId: string) => boolean | undefined,
+  /** the wall's closing row when [fromMs, toMs] ends on it */
+  closeRow?: IAuraCloseRow,
+): boolean {
+  return (
+    wallTouchesNoneOf(
+      res,
+      burstDamageBySchoolOn(
+        holder,
+        targetId,
+        fromMs,
+        toMs,
+        recordsAttackSpell,
+        closeRow,
+      ),
+    ) &&
+    !wallRefusedAttackOf(
+      res,
+      [holder, ...pets],
+      targetId,
+      fromMs,
+      toMs,
+      isDamaging,
+      closeRow,
+    )
+  );
+}
+
+/** A unit's pets in the round (`ownerId`). */
+export function petsOf(
+  unit: Pick<ICombatUnit, "id">,
+  combat: Pick<AtomicArenaCombat, "units">,
+): ICombatUnit[] {
+  return (Object.values(combat.units ?? {}) as unknown as ICombatUnit[]).filter(
+    (u) => u.ownerId === unit.id,
+  );
+}
+
+/** What is known of a spell of `sources` before its DB2 profile is asked —
+ * `wallRefusedAttackOf`'s "the attack deals damage": true with a damage
+ * row of it somewhere in the round, a shield-eaten one read by the attack
+ * it ate (`attackSpellId`; 6849373d r1: a rune whose every hit was
+ * absorbed); false for a control with none (`ccSpellIds`, `rootSpellIds`,
+ * `disarmSpellIds` — 1627f7f8 r1: Entangling Roots, whose DB2 profile
+ * carries a damage effect, dealt nothing in 15 landings); undefined
+ * otherwise. */
+export function roundDamageEvidenceOf(
+  sources: ReadonlyArray<Pick<ICombatUnit, "damageOut">>,
+): (spellId: string) => boolean | undefined {
+  const damaging = new Set(
+    sources.flatMap((u) =>
+      (u.damageOut ?? []).map((d) =>
+        String(
+          (d.logLine.event as string) === LogEvent.SPELL_ABSORBED
+            ? ((d as { attackSpellId?: string }).attackSpellId ?? "")
+            : d.spellId,
+        ),
+      ),
+    ),
+  );
+  return (spellId) =>
+    damaging.has(spellId)
+      ? true
+      : ccSpellIds.has(spellId) ||
+          rootSpellIds.has(spellId) ||
+          disarmSpellIds.has(spellId)
+        ? false
+        : undefined;
+}
+
+/**
+ * The end of a target's defensive interval as the burst ledger's
+ * `Target had a major defensive up: … active ON THE TARGET N.Ns` reads it
+ * (fact2Scan `invisAfterAction` imports it, GH #210). A logged end stands,
+ * for the unseen-end auras too: Burrow 409293 has no SpellInterrupts row in
+ * DB2 12.1.5.70391 (no aura-interrupt flag: nothing the holder does ends
+ * it) and its own aura 60 (MOD_PACIFY_SILENCE) stops the holder casting or
+ * attacking; in the 605 + 1215 runs whose REMOVED is logged the holder's own
+ * rows inside the run are procs, ground effects, damage redirects and failed
+ * casts, never a press, a cast bar or a swing. Only an end the builder
+ * inferred (`inferredEnd`) of a `SAVE_AURA_END_UNSEEN_IDS` aura is cut at the
+ * holder's first own action (`holderFirstOwnActionAfterMs`, round-1 retest
+ * 62fdbf2e-r0).
+ */
+export function ledgerDefensiveEndMs(
+  holder: ICombatUnit,
+  iv: {
+    spellId: string;
+    startMs: number;
+    endMs: number;
+    inferredEnd?: boolean;
+  },
+  units: readonly ICombatUnit[],
+): number {
+  if (!iv.inferredEnd || !SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId))
+    return iv.endMs;
+  return Math.min(
+    iv.endMs,
+    holderFirstOwnActionAfterMs(holder, iv.startMs, iv.spellId, units),
+  );
 }
 
 export function analyzeBurstLedger(
@@ -785,6 +1267,23 @@ export function analyzeBurstLedgerUncached(
   enemies: ICombatUnit[],
   combat: AtomicArenaCombat,
 ): IBurstLedgerEntry[] {
+  // read once per call, and only when a wall asks (T166)
+  let petsMemo: ICombatUnit[] | undefined;
+  const petsOfHolder = (): ICombatUnit[] =>
+    (petsMemo ??= petsOf(player, combat));
+  // what the round shows of a spell of the holder's side
+  let damageEvidenceMemo: ReturnType<typeof roundDamageEvidenceOf> | undefined;
+  const isDamagingSpell = (spellId: string): boolean | undefined =>
+    (damageEvidenceMemo ??= roundDamageEvidenceOf([
+      player,
+      ...allies,
+      ...petsOfHolder(),
+    ]))(spellId);
+  let recordsAttackSpellMemo: boolean | undefined;
+  const recordsAttackSpell = (): boolean =>
+    (recordsAttackSpellMemo ??= documentRecordsAttackSpell(
+      Object.values(combat.units ?? {}),
+    ));
   const matchStartMs = combat.startTime;
   // Work order 2026-10-14d #7: a burst ends at the ROUND's end (a Solo
   // Shuffle round ends at its first death, `roundEndMs`), not the log's —
@@ -833,7 +1332,7 @@ export function analyzeBurstLedgerUncached(
               key,
         )
         .reduce((m, c) => Math.min(m, c.castTimeSeconds), Infinity);
-      const span = burstCastSpan(cd);
+      const span = allyOverlapSpan(cd, a, player.id, combat, next);
       return {
         ally: a,
         playerName: a.name,
@@ -893,7 +1392,7 @@ export function analyzeBurstLedgerUncached(
         groups.push(current);
         current = [cd];
       }
-      reach = Math.max(reach, burstCastSpan(cd).to);
+      reach = Math.max(reach, ledgerCastSpan(cd).to);
     }
     if (current.length > 0) groups.push(current);
   }
@@ -911,11 +1410,19 @@ export function analyzeBurstLedgerUncached(
     const fromSeconds = group[0].castTimeSeconds;
     if (fromSeconds >= matchEndS) continue; // pressed after the round ended
     const toSeconds = Math.min(
-      Math.max(...group.map((cd) => burstCastSpan(cd).to)),
+      Math.max(...group.map((cd) => ledgerCastSpan(cd).to)),
       matchEndS,
     );
     const fromMs = matchStartMs + fromSeconds * 1000;
     const toMs = matchStartMs + toSeconds * 1000;
+    // the damage reads on to a trailing last tick (`burstDamageEndMs`)
+    const damageToMs = burstDamageEndMs(
+      player,
+      fromMs,
+      toMs,
+      roundEndAtMs,
+      combat,
+    );
 
     // Player damage (pet damage is merged into damageOut upstream) to enemy players.
     const damageMap = new Map<string, number>();
@@ -931,7 +1438,7 @@ export function analyzeBurstLedgerUncached(
       // a deferral shield's row is no absorb (FT-T02b, `isDeferralAbsorb`;
       // F16 retest idx 2: 0457a45e's `0.40M of it absorbed` was two-thirds
       // Time Dilation — the other burst readers already skip it)
-      if (!isLedgerDamageRow(d, fromMs, toMs)) continue;
+      if (!isLedgerDamageRow(d, fromMs, damageToMs)) continue;
       const amount = Math.abs(d.effectiveAmount);
       damageMap.set(d.destUnitId, (damageMap.get(d.destUnitId) ?? 0) + amount);
       if ((d.logLine.event as string) === LogEvent.SPELL_ABSORBED)
@@ -1000,6 +1507,7 @@ export function analyzeBurstLedgerUncached(
           startMs: combat.startTime + x.fromS * 1000,
           endMs: combat.startTime + x.toS * 1000,
           inferredEnd: x.inferredEnd,
+          toRow: x.toRow,
         }))
         .sort((x, y) => x.startMs - y.startMs)) {
         // An aura OUR side put on the target is not the target's defensive —
@@ -1022,20 +1530,40 @@ export function analyzeBurstLedgerUncached(
         // 15.1s". A logged end stands; the holder's own action is the one
         // `untargetableEndS` reads (its pet's hits and its DoT ticks are
         // not — a Water Elemental's swing cut a Greater Invisibility short)
-        const endMs =
-          iv.inferredEnd && SAVE_AURA_END_UNSEEN_IDS.has(iv.spellId)
-            ? Math.min(
-                iv.endMs,
-                holderFirstOwnActionAfterMs(
-                  target,
-                  iv.startMs,
-                  iv.spellId,
-                  Object.values(combat.units ?? {}),
-                ),
-              )
-            : iv.endMs;
+        const endMs = ledgerDefensiveEndMs(
+          target,
+          iv,
+          Object.values(combat.units ?? {}),
+        );
         const overlapMs = Math.min(endMs, toMs) - Math.max(iv.startMs, fromMs);
         if (overlapMs / 1000 < MIN_DEFENSIVE_OVERLAP_S) continue;
+        // T166 (user ruling R102): a wall that reaches none of the holder's
+        // damage in the stretch it covered, and refused none of its
+        // attacks there, is not this burst's
+        const lo = Math.max(iv.startMs, fromMs);
+        const hi = Math.min(endMs, toMs);
+        const wallRes = wallForSchoolTest(iv.spellId, {
+          carrierIsCaster: iv.srcUnitName === target.name,
+          caster: (combat.units as Record<string, ICombatUnit> | undefined)?.[
+            iv.srcUnitId ?? ""
+          ],
+          atMs: iv.startMs,
+        });
+        if (
+          wallIsOutsideBurst(
+            wallRes,
+            player,
+            petsOfHolder(),
+            target.id,
+            lo,
+            hi,
+            recordsAttackSpell(),
+            isDamagingSpell,
+            // the stretch ends on the aura's own logged close
+            hi === iv.endMs ? iv.toRow : undefined,
+          )
+        )
+          continue;
         defensivesHit.push({
           ...(DEF_OR_IMMUNE_CAST_IDS.has(iv.spellId)
             ? {}
@@ -1215,10 +1743,10 @@ export function analyzeBurstLedgerUncached(
         for (const d of s.ally.damageOut ?? []) {
           const ts = d.logLine.timestamp;
           if (ts < oFromMs || ts > oToMs) continue;
-          if (!enemyById.has(d.destUnitId) || !isDamageSentRow(d)) continue;
+          if (!enemyById.has(d.destUnitId)) continue;
           byEnemy.set(
             d.destUnitId,
-            (byEnemy.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+            (byEnemy.get(d.destUnitId) ?? 0) + damageSentAmount(d),
           );
         }
         let topTarget: IBurstTargetDamage | null = null;
@@ -1253,12 +1781,20 @@ export function analyzeBurstLedgerUncached(
       ...(healerHeldOverlapping.length > 0 ? { healerHeldOverlapping } : {}),
       fromSeconds,
       toSeconds,
+      ...(damageToMs > toMs
+        ? { damageToSeconds: (damageToMs - matchStartMs) / 1000 }
+        : {}),
       spells: group.map((cd) => ({
         spellId: cd.spellId,
         spellName: cd.spellName,
         castTimeSeconds: cd.castTimeSeconds,
         // clipped like the header's own end (the round can end mid-burst)
-        spanToSeconds: Math.min(burstCastSpan(cd).to, toSeconds),
+        spanToSeconds: Math.min(ledgerCastSpan(cd).to, toSeconds),
+        ...(cd.casterCopy !== undefined &&
+        cd.casterCopyEndSeconds !== undefined &&
+        cd.casterCopyEndSeconds < cd.buffEndSeconds
+          ? { spanCopy: cd.casterCopy }
+          : {}),
       })),
       totalDamage,
       damageByTarget,
@@ -1339,10 +1875,10 @@ export function auditWindowTargeting(
     const damageMap = new Map<string, number>();
     for (const d of player.damageOut) {
       if (d.logLine.timestamp < fromMs || d.logLine.timestamp > toMs) continue;
-      if (!enemyById.has(d.destUnitId) || !isDamageSentRow(d)) continue;
+      if (!enemyById.has(d.destUnitId)) continue;
       damageMap.set(
         d.destUnitId,
-        (damageMap.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+        (damageMap.get(d.destUnitId) ?? 0) + damageSentAmount(d),
       );
     }
     const total = [...damageMap.values()].reduce((s, v) => s + v, 0);
@@ -1368,10 +1904,10 @@ export function auditWindowTargeting(
       for (const d of u.damageOut ?? []) {
         if (d.logLine.timestamp < fromMs || d.logLine.timestamp > toMs)
           continue;
-        if (!enemyById.has(d.destUnitId) || !isDamageSentRow(d)) continue;
+        if (!enemyById.has(d.destUnitId)) continue;
         teamDamage.set(
           d.destUnitId,
-          (teamDamage.get(d.destUnitId) ?? 0) + Math.abs(d.effectiveAmount),
+          (teamDamage.get(d.destUnitId) ?? 0) + damageSentAmount(d),
         );
       }
     }
@@ -1391,7 +1927,8 @@ export function auditWindowTargeting(
       windowTargetName: w.targetName,
       playerDamageTotal: total,
       playerDamageToTarget: onTarget,
-      onTargetPct: Math.round((100 * onTarget) / total),
+      // held to 0–100 over signed deferral rows (`sentSharePct`)
+      onTargetPct: Math.round(sentSharePct(onTarget, total)),
       topOffTarget,
       followedTeamFocus,
     });
@@ -1532,7 +2069,7 @@ export function formatBurstLedgerForContext(
   if (bursts.length > 0)
     lines.push(
       // one line: readers index the block's lines from the top
-      `  \`Target\` = the enemy player your own damage in the burst was highest on, counting what its shields absorbed. \`your damage\` = that figure: what landed plus what the shields absorbed; \`(A of it absorbed)\` = the absorbed part, printed when it is not 0.00M. \`${BURST_SECOND_TARGET_LABEL}: X N\` = the enemy player your damage was next highest on, same measure — printed when that enemy took at least half of the Target's figure; it can be close to the Target's figure, and ahead of it on landed damage alone. \`${BURST_ALLY_OVERLAP_LABEL}\` = a teammate's offensive cooldown was running during part of this burst — an overlap in time and nothing more: \`Ns\` = how long the two ran together (0.0s = an instant cooldown pressed inside the burst, or the two only touched), \`their top target in it\` = the enemy player that teammate damaged most in those seconds (landed + absorbed), which need not be this burst's Target.`,
+      `  \`Target\` = the enemy player your own damage in the burst was highest on, counting what its shields absorbed. \`your damage\` = that figure: what landed plus what the shields absorbed; \`(A of it absorbed)\` = the absorbed part, printed when it is not 0.00M. \`${BURST_SECOND_TARGET_LABEL}: X N\` = the enemy player your damage was next highest on, same measure — printed when that enemy took at least half of the Target's figure; it can be close to the Target's figure, and ahead of it on landed damage alone. \`${BURST_ALLY_OVERLAP_LABEL}\` = a teammate's offensive cooldown was running during part of this burst — an overlap in time and nothing more: \`Ns\` = how long the two ran together (0.0s = an instant cooldown pressed inside the burst, or the two only touched), \`their top target in it\` = the enemy player that teammate damaged most in those seconds (what landed, what shields absorbed and what was held back), which need not be this burst's Target.`,
     );
   // FT-T03 (ruling D7): the low is off the grid — legended when one prints
   // (worded without the literal line tag: tests and gates find the target
@@ -1611,7 +2148,7 @@ export function formatBurstLedgerForContext(
     lines.push(
       b.allyCDsOverlapping.length > 0
         ? formatAllyOverlaps(b)
-        : `    Solo burst — no ally offensive CD overlapped${healerHeldNotCountedNote(b.healerHeldOverlapping ?? [])}.`,
+        : `    ${NO_ALLY_CD_ON_HOLDER}${healerHeldNotCountedNote(b.healerHeldOverlapping ?? [])}.`,
     );
   });
 

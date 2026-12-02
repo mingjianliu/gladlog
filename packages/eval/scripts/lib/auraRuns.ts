@@ -12,9 +12,11 @@
  */
 import { sourcePressedAuraNear } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
+  appliedRestatesRun,
   dropAuraRebroadcasts,
   supersededAuraBreaks,
 } from "@gladlog/analysis/src/utils/auraIntervals";
+import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { LogEvent } from "@gladlog/parser-compat";
 
@@ -23,13 +25,17 @@ export interface IAuraRunRow {
   srcUnitId?: string;
   destUnitId?: string;
   timestamp: number;
-  logLine: { event: string; timestamp: number };
+  logLine: { event: string; timestamp: number; lineIndex?: number };
 }
 
 export interface ICleanAuraRun {
   srcUnitId: string;
   fromMs: number;
   toMs: number;
+  /** log lines of the opening and closing rows, where the parser kept them
+   * (ties in their milliseconds — codex 85-tk-L9-T338-1d #1) */
+  fromLine?: number;
+  toLine?: number;
 }
 
 const ENDS = new Set<string>([
@@ -51,23 +57,34 @@ export function cleanAuraRuns(
      * duration anchor: the open run's APPLIED, moved by every REFRESH and
      * APPLIED_DOSE since (codex 85-tk-A-T18-2e #1) */
     isNewApplication?: (applied: IAuraRunRow, anchorMs: number) => boolean;
+    /** a source's cast rows: a re-broadcast pair its cast of the aura on
+     * the unit led is a REFRESH, as the builder reads it (T331,
+     * `withReapplicationRefreshes`) — the run turns unclean there */
+    castsOf?: Parameters<typeof withReapplicationRefreshes>[1];
   } = {},
 ): ICleanAuraRun[] {
   const out: ICleanAuraRun[] = [];
   // insertion order = oldest open run first
-  const open = new Map<string, { t: number; anchor: number; clean: boolean }>();
+  const open = new Map<
+    string,
+    { t: number; line?: number; anchor: number; clean: boolean }
+  >();
   const notTheEnd = supersededAuraBreaks(rows);
-  for (const a of dropAuraRebroadcasts(rows)) {
+  const read = opts.castsOf
+    ? withReapplicationRefreshes(rows, opts.castsOf)
+    : rows;
+  for (const a of dropAuraRebroadcasts(read)) {
     if (notTheEnd.has(a)) continue;
     const src = a.srcUnitId ?? "";
     const ev = a.logLine.event;
     const t = a.logLine.timestamp;
     if (ev === LogEvent.SPELL_AURA_APPLIED) {
-      if (!open.has(src)) open.set(src, { t, anchor: t, clean: true });
+      const line = a.logLine.lineIndex;
+      if (!open.has(src)) open.set(src, { t, line, anchor: t, clean: true });
       // replaced in place, as the builder's `Map.set` does: the run keeps
       // its place in the oldest-open fallback (codex 85-tk-A-T18-2c #2)
       else if (opts.isNewApplication?.(a, open.get(src)!.anchor))
-        open.set(src, { t, anchor: t, clean: true });
+        open.set(src, { t, line, anchor: t, clean: true });
     } else if (
       ev === LogEvent.SPELL_AURA_REFRESH ||
       ev === LogEvent.SPELL_AURA_APPLIED_DOSE
@@ -87,7 +104,16 @@ export function cleanAuraRuns(
       if (key === undefined) continue;
       const o = open.get(key)!;
       open.delete(key);
-      if (o.clean) out.push({ srcUnitId: key, fromMs: o.t, toMs: t });
+      if (o.clean)
+        out.push({
+          srcUnitId: key,
+          fromMs: o.t,
+          toMs: t,
+          ...(o.line !== undefined ? { fromLine: o.line } : {}),
+          ...(a.logLine.lineIndex !== undefined
+            ? { toLine: a.logLine.lineIndex }
+            : {}),
+        });
     }
   }
   return out;
@@ -113,7 +139,20 @@ export function builderNewApplication(
     )
       return true;
     const d = buffFullDurationForCaster(spellId, src, anchorMs);
-    return d !== undefined && a.logLine.timestamp > anchorMs + d * 1000;
+    const atMs = a.logLine.timestamp;
+    if (d === undefined) return false;
+    // …inside its length, or past it while the run still ticked: the run
+    // re-stated (pipeline T193, codex 85-tk-L3-T193-1d #2: 54c07981 r5 read
+    // 41.4 s here against the builder's 60.7 s) — the one predicate
+    return !appliedRestatesRun(
+      src?.spellCastEvents ?? [],
+      units[a.destUnitId ?? ""],
+      spellId,
+      a.srcUnitId,
+      atMs,
+      anchorMs,
+      d,
+    );
   };
 }
 

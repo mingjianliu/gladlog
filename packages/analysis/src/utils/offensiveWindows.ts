@@ -13,10 +13,8 @@ import {
 } from "../data/abilityProfile";
 import { castAndEffectIds, castsOfEffectAura } from "../data/castEffectAuras";
 import { SELF_WALL_AURA_TO_CAST_ID } from "../data/mitigationData";
-import { SPELL_CATEGORIES as spellsData } from "../data/spellCategories";
 import { spellEffectData } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
-import { supersededAuraBreaks } from "./auraIntervals";
 import {
   AURA_MASTERY_ID,
   auraMasteryPressWallStartMs,
@@ -25,6 +23,11 @@ import {
 } from "./auraMasteryBranch";
 import { isCasterSideLinkAura } from "./brokenRowBreaker";
 import { buffFullDurationForCaster } from "./buffDuration";
+import {
+  analyzePlayerCCAndTrinket,
+  ccSecondsInSpan,
+  type ICCInstance,
+} from "./ccTrinketAnalysis";
 import { combatMemo, roundFingerprint, unitTokens } from "./combatMemo";
 import { extractSpiritOfRedemptionIntervals } from "./combatStates";
 import {
@@ -69,9 +72,6 @@ import { roundEndMs } from "./roundEnd";
 import { summonOwnerById } from "./summonOwner";
 import { firstDeathMs } from "./unitDeath";
 import { unusedKitRows } from "./unusedKitRows";
-
-type SpellEntry = { type: string };
-const SPELLS = spellsData as Record<string, SpellEntry>;
 
 /** Minimum vulnerability window duration to surface (seconds) */
 const MIN_VULN_SECONDS = 5;
@@ -269,78 +269,6 @@ export interface IOffensiveWindow {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/**
- * Returns how many seconds a unit was under any CC aura during [windowFrom, windowTo].
- * Uses the same aura-tracking pattern as enemyCDs.ts (SPELL_AURA_APPLIED / REMOVED pairs).
- */
-function ccSecondsInWindow(
-  unit: ICombatUnit,
-  matchStartMs: number,
-  windowFrom: number,
-  windowTo: number,
-): number {
-  const windowStartMs = matchStartMs + windowFrom * 1000;
-  const windowEndMs = matchStartMs + windowTo * 1000;
-
-  // Track per-spellId CC start times. Overlaps are collected per CC and merged
-  // before summing (same rule as enemyCDs.ts's healer-CC block): two different
-  // CCs running at once are one CC'd stretch, not two.
-  const ccStartBySpell = new Map<string, number>();
-  const spans: { start: number; end: number }[] = [];
-
-  // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
-  const notTheEnd = supersededAuraBreaks(unit.auraEvents);
-  for (const a of unit.auraEvents) {
-    if (!a.spellId || notTheEnd.has(a)) continue;
-    const entry = SPELLS[a.spellId];
-    if (entry?.type !== "cc") continue;
-
-    if (
-      a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-      a.logLine.event === LogEvent.SPELL_AURA_REFRESH
-    ) {
-      ccStartBySpell.set(a.spellId, a.logLine.timestamp);
-    } else if (
-      a.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
-      a.logLine.event === LogEvent.SPELL_AURA_BROKEN ||
-      a.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL
-    ) {
-      const ccStart = ccStartBySpell.get(a.spellId) ?? 0;
-      const ccEnd = a.logLine.timestamp;
-      ccStartBySpell.delete(a.spellId);
-
-      // Clamp to window
-      if (ccStart > 0 && ccStart < windowEndMs && ccEnd > windowStartMs) {
-        spans.push({
-          start: Math.max(ccStart, windowStartMs),
-          end: Math.min(ccEnd, windowEndMs),
-        });
-      }
-    }
-  }
-
-  // Any CC aura still open at the end of the window
-  for (const [, ccStart] of ccStartBySpell) {
-    if (ccStart < windowEndMs) {
-      spans.push({ start: Math.max(ccStart, windowStartMs), end: windowEndMs });
-    }
-  }
-
-  spans.sort((a, b) => a.start - b.start);
-  let totalMs = 0;
-  let cur: { start: number; end: number } | null = null;
-  for (const sp of spans) {
-    if (cur && sp.start <= cur.end) {
-      cur.end = Math.max(cur.end, sp.end);
-    } else {
-      if (cur) totalMs += Math.max(0, cur.end - cur.start);
-      cur = { ...sp };
-    }
-  }
-  if (cur) totalMs += Math.max(0, cur.end - cur.start);
-  return totalMs / 1000;
-}
-
 // ── Core computation ──────────────────────────────────────────────────────────
 
 /**
@@ -481,6 +409,110 @@ export function kwTimedPressLengthS(
   return b && b > 0 ? b : DEFAULT_BUFF_DURATION_S;
 }
 
+/**
+ * User ruling R50 (2026-11-18, GitHub #223): the absorb shields whose press
+ * the span machine holds only until their own REMOVED row — Anti-Magic
+ * Shell, both ids. A broken shield is down (605: a Spellwarden shield
+ * REMOVED ~1 s after its press held `defenseless` off for 5 s more and
+ * dropped the burst inside it, 1005k → 624k). Every other timed press keeps
+ * D6 / D76's official length.
+ */
+export const KW_HOLD_ENDS_AT_REMOVED_IDS: ReadonlySet<string> = new Set([
+  "48707",
+  "410358",
+]);
+
+/**
+ * Where an R50 shield's press (`KW_HOLD_ENDS_AT_REMOVED_IDS`) by `holder` at
+ * `castMs` ends the span machine's hold, in seconds from `matchStartMs`: the
+ * REMOVED that closed the press's own aura run, read from the holder's rows
+ * in log order (not from the interval builder, which joins a REMOVED and a
+ * re-APPLIED of one millisecond, closes a run on another caster's row, and
+ * infers starts — codex 85-claude-b-T350-1…-4):
+ *  - the run: the holder's own APPLIED (its GUID or its name) of the shield
+ *    nearest the press within `SAVE_CAST_AURA_PAIR_S`, still open after the
+ *    press — a run whose close is logged in or before the press's
+ *    millisecond is an earlier shield's;
+ *  - its close: the first REMOVED of the shield after it in log order that
+ *    is the holder's own, or has no source while no other caster's run of
+ *    the shield (an APPLIED or REFRESH with no REMOVED of its own yet) is
+ *    open; a source-less close that is ambiguous is passed over; another
+ *    caster's REMOVED never closes it.
+ * Undefined for every other spell, for a press with no own APPLIED to pair,
+ * and for a run with no close of its own logged: the official hold stands.
+ * The one reading for the machine (the press's hold, step 1, and the
+ * shield's own aura cut, step 2b), corpusFactScan4's
+ * `defenselessExternalCaster` and scan5 t350.
+ */
+export function kwShieldPressCloseS(
+  holder: Pick<ICombatUnit, "id" | "name" | "auraEvents">,
+  spellId: string,
+  castMs: number,
+  matchStartMs: number,
+): number | undefined {
+  if (!KW_HOLD_ENDS_AT_REMOVED_IDS.has(spellId)) return undefined;
+  const auraId = WALL_CAST_TO_AURA_ID[spellId] ?? spellId;
+  const rows = (holder.auraEvents ?? [])
+    .map((r, i) => ({ r, i }))
+    .filter(
+      ({ r }) => r.destUnitId === holder.id && String(r.spellId) === auraId,
+    )
+    .sort((x, y) => x.r.logLine.timestamp - y.r.logLine.timestamp || x.i - y.i)
+    .map(({ r }) => r);
+  const tsOf = (r: (typeof rows)[number]) => r.logLine.timestamp;
+  const evOf = (r: (typeof rows)[number]) => r.logLine.event;
+  const nil = (src: string | undefined) => !src || /^0+$/.test(src);
+  const own = (r: (typeof rows)[number]) =>
+    r.srcUnitId === holder.id || r.srcUnitName === holder.name;
+  /** another caster's run open just before row `j` */
+  const otherOpenBefore = (j: number): boolean => {
+    const open = new Set<string>();
+    for (let k = 0; k < j; k++) {
+      const r = rows[k]!;
+      const e = evOf(r);
+      if (
+        (e === LogEvent.SPELL_AURA_APPLIED ||
+          e === LogEvent.SPELL_AURA_REFRESH) &&
+        !nil(r.srcUnitId)
+      )
+        open.add(own(r) ? "\u0000own" : r.srcUnitId);
+      else if (e === LogEvent.SPELL_AURA_REMOVED) {
+        if (!nil(r.srcUnitId)) open.delete(own(r) ? "\u0000own" : r.srcUnitId);
+        else if (open.size === 1) open.clear();
+      }
+    }
+    open.delete("\u0000own");
+    return open.size > 0;
+  };
+  const closeAfter = (i: number): number => {
+    for (let j = i + 1; j < rows.length; j++) {
+      const r = rows[j]!;
+      if (evOf(r) !== LogEvent.SPELL_AURA_REMOVED) continue;
+      if (own(r)) return j;
+      if (nil(r.srcUnitId) && !otherOpenBefore(j)) return j;
+    }
+    return -1;
+  };
+  const candidates = rows
+    .map((r, i) => ({ r, i }))
+    .filter(
+      ({ r }) =>
+        evOf(r) === LogEvent.SPELL_AURA_APPLIED &&
+        own(r) &&
+        Math.abs(tsOf(r) - castMs) <= SAVE_CAST_AURA_PAIR_S * 1000,
+    )
+    .sort(
+      (x, y) => Math.abs(tsOf(x.r) - castMs) - Math.abs(tsOf(y.r) - castMs),
+    );
+  for (const { i } of candidates) {
+    const j = closeAfter(i);
+    if (j < 0) return undefined;
+    if (tsOf(rows[j]!) <= castMs) continue;
+    return (tsOf(rows[j]!) - matchStartMs) / 1000;
+  }
+  return undefined;
+}
+
 export function computeOffensiveWindows(
   enemies: ICombatUnit[],
   friendlies: ICombatUnit[],
@@ -559,6 +591,19 @@ export function computeOffensiveWindowsUncached(
   // damage in a window counts owned pets / guardians, attributed by the
   // source GUID (GH #99, `summonOwnerById` — the one owner predicate).
   const allUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
+  // each friendly's control instances, built on first ask (T371)
+  const enemyPets = allUnits.filter(
+    (u) => u.ownerId && enemies.some((e) => e.id === u.ownerId),
+  );
+  const ccOfFriendly = new Map<string, readonly ICCInstance[]>();
+  const friendlyCcInstances = (f: ICombatUnit): readonly ICCInstance[] => {
+    let v = ccOfFriendly.get(f.id);
+    if (!v) {
+      v = analyzePlayerCCAndTrinket(f, enemies, combat, enemyPets).ccInstances;
+      ccOfFriendly.set(f.id, v);
+    }
+    return v;
+  };
   const friendlySources = new Set<string>([
     ...friendlies.map((f) => f.id),
     ...allUnits
@@ -644,6 +689,38 @@ export function computeOffensiveWindowsUncached(
     }
     return bySpell.get(spellId) ?? [];
   };
+  // R50 (GitHub #223): an Anti-Magic Shell's own aura cut runs to the
+  // paired run's REMOVED itself — the self-save line's length is counted
+  // from the press, so an aura applied a few ms before it carried the cut
+  // past the REMOVED (codex 85-claude-b-T350-1 #2), and one applied after
+  // it stopped the cut short of the REMOVED, the span opening while the
+  // shield was still up (85-claude-b-T350-2 #1: pressed 10.9 s, applied
+  // 11.1 s, REMOVED 16.1 s, the span opened at 15.9 s)
+  const r50ShieldCut = (
+    span: { from: number; to: number } | undefined,
+    d: { spellId: string; atSeconds: number; pressSeconds?: number },
+    caster: ICombatUnit,
+  ): { from: number; to: number } | undefined => {
+    if (!span || !KW_HOLD_ENDS_AT_REMOVED_IDS.has(d.spellId)) return span;
+    const pressS = d.pressSeconds ?? d.atSeconds;
+    const pressMs = Math.round(matchStartMs + pressS * 1000);
+    const closeS = kwShieldPressCloseS(
+      caster,
+      d.spellId,
+      pressMs,
+      matchStartMs,
+    );
+    // no close of its own logged: nothing past the official hold — an end
+    // the builder read off another caster's row is not the shield's (codex
+    // 85-claude-b-T350-4 #4)
+    const to =
+      closeS ??
+      Math.min(
+        span.to,
+        pressS + (kwTimedPressLengthS(caster, d.spellId, pressMs) ?? 0),
+      );
+    return to > span.from ? { from: span.from, to } : undefined;
+  };
   for (const caster of enemies) {
     for (const d of enemyDefensiveEvents(caster, enemies, combat)) {
       // F15 C1: a 15 % ally copy cuts no span, as a 15 % own aura does not
@@ -687,7 +764,7 @@ export function computeOffensiveWindowsUncached(
           ? renderedExternalSpanS(d)
           : d.kind === "self"
             ? ownWallSpanS(d, timed)
-            : ownSaveSpanS(d, timed),
+            : r50ShieldCut(ownSaveSpanS(d, timed), d, caster),
         d.spellId,
       );
     }
@@ -993,9 +1070,10 @@ export function computeOffensiveWindowsUncached(
         }
         // A wall whose DB2 duration sits on its logged aura, not on the cast
         // (Greater Invisibility 110959 → 110960, 20 s), is timed by that
-        // aura's OFFICIAL length. This state machine never reads the aura
-        // interval — every press, whatever the log shows of its end, holds
-        // "not defenseless" for the official length — so ruling D6 (an aura
+        // aura's OFFICIAL length. This state machine reads the aura
+        // interval for no wall but the R50 shields below — every other
+        // press, whatever the log shows of its end, holds "not defenseless"
+        // for the official length (D76) — so ruling D6 (an aura
         // the log never shows end is no cause "already up" in KILL ATTEMPTS,
         // and prints `end not logged`) leaves it as it is, on purpose:
         // "defenseless" claims the wall was DOWN, and for a mage who went
@@ -1018,10 +1096,24 @@ export function computeOffensiveWindowsUncached(
           castTimeSeconds,
           spellId,
         );
-        const buffDuration =
+        // …and an Anti-Magic Shell is over at its own REMOVED row (user
+        // ruling R50, GitHub #223: a broken absorb shield is down; D76's
+        // official length stays for every other wall)
+        const shieldRemovedS = kwShieldPressCloseS(
+          enemy,
+          spellId,
+          Math.round(matchStartMs + castTimeSeconds * 1000),
+          matchStartMs,
+        );
+        const heldS = Math.min(
           actionEndS === undefined
             ? officialS
-            : Math.min(officialS, Math.max(0, actionEndS - castTimeSeconds));
+            : Math.max(0, actionEndS - castTimeSeconds),
+          shieldRemovedS === undefined
+            ? officialS
+            : Math.max(0, shieldRemovedS - castTimeSeconds),
+        );
+        const buffDuration = Math.min(officialS, heldS);
         // over at the press itself (the holder acted in its own press's
         // millisecond): it spent the button and held nothing — a zero-length
         // pair would sort its expiry first and leave the unit protected for
@@ -1278,7 +1370,15 @@ export function computeOffensiveWindowsUncached(
           );
 
           // How much of the window was the player CC'd?
-          const ccSeconds = ccSecondsInWindow(f, matchStartMs, vw.from, vw.to);
+          // the player's own [CC ON TEAM] instances (T371, GH #132 item
+          // 11): this used to pair the auras itself and restart a run at
+          // each REFRESH, dropping the seconds before it
+          const ccSeconds = ccSecondsInSpan(
+            friendlyCcInstances(f),
+            matchStartMs,
+            matchStartMs + vw.from * 1000,
+            matchStartMs + vw.to * 1000,
+          );
 
           friendlyOffensives.push({
             playerName: f.name,

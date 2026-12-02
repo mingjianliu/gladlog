@@ -108,7 +108,7 @@ export const OPPRESSING_ROAR_PVP_CC_DURATION_MULT = 1.3;
 /**
  * What the Roar covers: aura 232 is keyed by SpellMechanic, one row per
  * mechanic (`EffectMiscValue_0`) — the 17 rows of 372048 in
- * `talentEffectInventoryGenerated.json` (build 12.1.5.69594), each 50 × 0.6:
+ * `talentEffectInventoryGenerated.json` (build 12.1.5.70391), each 50 × 0.6:
  * charm 1, disorient 2, disarm 3, fear 5, root 7, silence 9, sleep 10,
  * snare 11, stun 12, freeze 13, knockout 14, polymorph 17, banish 18, turn 23,
  * interrupt 26, daze 27, sap 30. NOT on it: horror 24 (Mortal Coil) and
@@ -504,6 +504,18 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
      * with talent rows; `replaceSeconds` does not.
      */
     specBaseSeconds?: number;
+    /** The DB2 passive a `specBaseSeconds` row is read from (Balance's
+     * Moonfire 326646), when there is one: so the tools that list unpriced
+     * (aura, talent) pairs know the pair is carried
+     * (`durationPairCarriedBy`; codex 85-tk-L8-T290-1 #10). Not a gate. */
+    specPassiveSpellId?: string;
+    /** The row's length holds against PLAYERS only — on any other unit the
+     * aura is permanent (Absolute Corruption: `is now permanent … Duration
+     * reduced to N sec against players`). The model has no target type: a
+     * reader that prices an application on a pet or a totem asks
+     * `durationHoldsOnPlayersOnly` first (scan5/t290; codex
+     * 85-tk-L8-T290-1 #4: a Felhunter's Corruption ticking at 25.9 s). */
+    playerTargetsOnly?: true;
     /**
      * Restrict this modifier to these specs (`CombatUnitSpec` values). Needed
      * whenever a spell is shared by specs that modify it differently:
@@ -1167,6 +1179,13 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       addSeconds: 2,
       note: "Pain and Suffering — DB2 aura 107 +2000 ms, Priest/Discipline[spec] (maxRanks 2), mask covers the spell; 61 caster-cells at 20.0 s hold it 93 %, 34 at 16.0 s hold it 0 %; 16 + 2 × 2 = 20",
     },
+    {
+      talentSpellId: "238558",
+      specs: ["258"], // Priest_Shadow
+      untalentedBaseSeconds: 16,
+      addSeconds: 5,
+      note: "Misery on Shadow Word: Pain — DB2 effect 1, aura 107 misc 1 (duration) +5000 ms, class mask 32768 covers 589 (inventory target via mask), maxRanks 1, rank read from COMBATANT_INFO; pipeline T290, scan5/t290 on the 605 (the 12.1.5 files have no holder): 195 holder applications, last tick past the priced length 44 at 16 s -> 19 at 21 s, ended on the priced length 0 -> 13. Upward (Game-Behaviour rule 7). OPEN: the 19 still past (1-21 s over) are FLAGged by scan5/t290 dotPastOfficial, mechanism not identified (T332)",
+    },
   ],
   "262115": [
     {
@@ -1288,6 +1307,13 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
   ],
   "164812": [
     {
+      specs: ["102"], // Druid_Balance
+      specBaseSeconds: 22,
+      specPassiveSpellId: "326646",
+      untalentedBaseSeconds: 18,
+      note: "Moonfire from Balance runs 22 s — the spec passive Moonfire 326646: DB2 effect 0, aura 107 misc 1 (duration) +4000 ms, class mask covers 164812 (inventory target via mask). Not in a talent tree, so a spec base and no rank to read. Pipeline T290, scan5/t290, Balance applications whose last tick lies past the priced length, 18 s -> 22 s: 605 386 -> 2 of 1,757 (ended on the priced length 14 -> 336); 12.1.5 597 -> 5 of 2,742 (16 -> 541); the other specs 2 of 2,754 and 0 of 512 past 18 s. Upward (Game-Behaviour rule 7)",
+    },
+    {
       talentSpellId: "400320",
       untalentedBaseSeconds: 18,
       pct: -20,
@@ -1307,7 +1333,15 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       talentSpellId: "400320",
       untalentedBaseSeconds: 6,
       pct: -20,
-      note: "Circle of Life and Death on Feral Frenzy's bleed 274838 — REDUCTION with mechanism: DB2 aura 108 −20 % (effect 2), mask covers it; pipeline T48, scan5/t48 on the 605, holder lives at the cut length / at the uncut one / all: 5 / 0 / 5 (6 × 0.8 = 4.8). Tear 391356 is on the same row with 4 / 0 / 4 — under the 5-life bar, not priced, FLAGged by the scan",
+      note: "Circle of Life and Death on Feral Frenzy's bleed 274838 — REDUCTION with mechanism: DB2 aura 108 −20 % (effect 2), mask covers it; pipeline T48, scan5/t48 on the 605, holder lives at the cut length / at the uncut one / all: 5 / 0 / 5 (6 × 0.8 = 4.8). Tear 391356 is on the same row: priced below (pipeline T319)",
+    },
+  ],
+  "391356": [
+    {
+      talentSpellId: "400320",
+      untalentedBaseSeconds: 8,
+      pct: -20,
+      note: "Circle of Life and Death on Tear 391356 — REDUCTION with mechanism: DB2 aura 108 misc 1 −20 % (effect 2), class mask covers it (inventory target via mask), the same row as Rip, Rake, Thrash and Feral Frenzy; tooltip `damage over time effects deal their damage in $s1% less time`; maxRanks 1, rank read from COMBATANT_INFO. Pipeline T319, scan5/t48 shortenedDuration, holder lives at the cut length / at the uncut one / all: 605 4 / 0 / 4 (two archives), the 12.1.5 files 12 / 0 / 12 (one archive) — 16 lives at 6.4–6.5 s = 8 × 0.8, none at 8 s. T48 had left it under its 5-life bar on the 605 alone. On the same scan and still FLAGged, not priced: Meteor Storm 1240262 on Starfall 191034 (aura 108 −50 %, mask covers it; one life, 4.0 s = 8 × 0.5 — under the bar) and Gorefiend's Avarice 1270701 on Drain Life 234153 (aura 108 −50 %; 122 holder lives, 9 within 0.6 s of 2.5 s and those at 1.9–2.1 s: a hasted channel, the arithmetic does not reconcile)",
     },
   ],
   "451084": [
@@ -1318,11 +1352,21 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       note: "Chi Wave on Path of Resurgence — REDUCTION with mechanism: DB2 aura 218 misc 1 −50 % on the aura's SpellLabel (label encoding); pipeline T48, scan5/t48 on the 605, holder lives at the cut length / at the uncut one / all: 13 / 0 / 13 (10 × 0.5 = 5)",
     },
   ],
+  "146739": [
+    {
+      talentSpellId: "196103",
+      untalentedBaseSeconds: 14,
+      addSeconds: 10,
+      playerTargetsOnly: true,
+      note: "Absolute Corruption on Corruption — against players it lasts 24 s, the same sentence and DB2 value as the Wither row below (`is now permanent … Duration reduced to $s1 sec against players`, effect 0 basePoints 24, a scripted dummy). Written as 14 + 10; maxRanks 1, rank read from COMBATANT_INFO, an unread loadout keeps 14 s. Pipeline T290, scan5/t290, holder applications whose last tick lies past the priced length, 14 s -> 24 s: 605 947 -> 33 of 1,854 (ended on the priced length 27 -> 480); 12.1.5 1,031 -> 29 of 2,008 (21 -> 548); non-holders 10 of 272 and 0 of 114 past 14 s. Upward (Game-Behaviour rule 7)",
+    },
+  ],
   "445474": [
     {
       talentSpellId: "196103",
       untalentedBaseSeconds: 18,
       addSeconds: 6,
+      playerTargetsOnly: true,
       note: "Absolute Corruption on Wither — against players it lasts 24 s (tooltip: `[Wither][Corruption] is now permanent … Duration reduced to $s1 sec against players`, $s1 = DB2 effect 0 basePoints 24; a scripted dummy, aura 4, so no aura-107/108 row carries it — the two aura-108 rows are damage). Written as 18 + 6 so the next row's percent applies to it. Corpus (codex 85-tk-G-T48-1c #1, 605): a holder of this and Hatefury Rituals, nine Wither lives at 20.36–20.48 s = 24 × 0.85 in two archives; without this row they were modelled 18 s, and 15.3 s once Hatefury's cut was priced alone. Upward (Game-Behaviour rule 7). Corruption 146739 under the same talent is not priced here (pipeline T48 scope: Wither, where the reduction row needs the right base)",
     },
     {
@@ -1402,6 +1446,14 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       untalentedBaseSeconds: 18,
       addSeconds: 6,
       note: "Razor Wire — DB2 aura 107 +6000 ms, Rogue/Assassination[spec] (maxRanks 1), mask covers Garrote; corpus 38/41 holder cells at 24.0 s, 5/5 non-holders at 18.0 s; 18 + 6 = 24. (The 09-07 note's 'Razor Wire rejected by the mask check' was about Improved Garrote 392401, which it does not reach; 392401's 12 s stays a corpus patch.)",
+    },
+  ],
+  "198103": [
+    {
+      talentSpellId: "462867",
+      untalentedBaseSeconds: 30,
+      pct: 20,
+      note: "Everlasting Elements — live 12.1.5 tooltip 'Increases the duration of your Elementals by $s1%'; DB2 aura 108 SPELLMOD_DURATION +20 %, Shaman/Elemental[spec] (maxRanks 1), mask covers Earth Elemental 198103 / 188616; pipeline T273, raw rows of the 605 + the 285-file 12.1.5 set (talents read per round): holders 4 of 6 runs at 36.0 s (the other two cut at 10 / 24 s), all in one archive (2c8867a8); non-holders 158 of 178 at 30.0 s and none longer. A thin holder sample: the tooltip and the DB2 row carry it, upward. 30 × 1.2 = 36.",
     },
   ],
   "382024": [
@@ -1584,6 +1636,33 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       note: "Blind Fury — DB2 aura 108 +10 %, Demon Hunter/Havoc[spec] (maxRanks 2), mask covers Fel Devastation; PER RANK by the rank read: rank-2 cells 21/21 at 2.5 s (2 × 1.2 = 2.4), rank-1 cells 7/7 at 2.0 s (2.2 rounds down on the 0.5 s grid), 10/10 non-holders at 2.0 s = DB2. Small numbers on a 2 s channel — registered because the split is exact, no consumer depends on it.",
     },
   ],
+  // pipeline T193. Ebon Fever's second encoding: DB2 207269 aura 108 misc 1
+  // −25 % whose class mask covers both plagues (the label row above covers
+  // Infected Claws) — and the 27 s Virulent Plague variant 441277.
+  "191587": [
+    {
+      talentSpellId: "207269",
+      untalentedBaseSeconds: 24,
+      pct: -25,
+      note: "Ebon Fever — REDUCTION with mechanism: DB2 aura 108 −25 % on the class mask, Death Knight/Unholy[spec] (maxRanks 1), mask covers Virulent Plague; 24 × 0.75 = 18. 605-file scan5 shortenedDuration (2026-11-24): 1,399 holder lives, 149 at 18 s against 36 at 24 s; raw histogram of 3,016 lives with no REFRESH row peaks at 18 s (176; 48–88 on the neighbouring seconds) and has no peak at 24 s (53, as 23 s). No non-holder observed (taken by every Unholy in the corpus). Lives run past 18.6 s with no REFRESH row (1,249 of the 3,016) — something extends the plague without one, under either length; an end the log never showed follows the ticks (buildAuraIntervals).",
+    },
+  ],
+  "441277": [
+    {
+      talentSpellId: "207269",
+      untalentedBaseSeconds: 27,
+      pct: -25,
+      note: "Ebon Fever — REDUCTION with mechanism: the same DB2 aura 108 −25 % row, mask covers this Virulent Plague variant (DB2 27 s); 27 × 0.75 = 20.25. No corpus leg: its one occurrence on the 605 files ended 1.0 s in with its carrier's death. Listed on the mechanism (rule 7).",
+    },
+  ],
+  "1240996": [
+    {
+      talentSpellId: "207269",
+      untalentedBaseSeconds: 24,
+      pct: -25,
+      note: "Ebon Fever — REDUCTION with mechanism: the same DB2 aura 108 −25 % row, mask covers Dread Plague; 24 × 0.75 = 18. Corpus leg is thin: 460 holder lives, 14 at 18 s against 9 at 24 s, no peak at either in the raw histogram (1,143 lives) — the plague is spread and re-applied too often to live out. Listed on the mechanism (rule 7).",
+    },
+  ],
   "1241786": [
     {
       talentSpellId: "207269",
@@ -1669,4 +1748,15 @@ export function getEnglishSpellName(
       : undefined) ??
     spellId
   );
+}
+
+/** The talent under which this aura's priced length holds against players
+ * only (`playerTargetsOnly`), or undefined: on any other unit a holder's
+ * copy is permanent and no length is to be checked. */
+export function durationHoldsOnPlayersOnly(
+  auraSpellId: string,
+): string | undefined {
+  return (BUFF_DURATION_TALENT_MODIFIERS[auraSpellId] ?? []).find(
+    (m) => m.playerTargetsOnly,
+  )?.talentSpellId;
 }

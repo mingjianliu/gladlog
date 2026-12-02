@@ -58,6 +58,22 @@ describe("checkDisarmTrinketTail (D9)", () => {
     expect(checkDisarmTrinketTail([bare, trinket])).toHaveLength(1);
     expect(checkDisarmTrinketTail([tail, trinket])).toEqual([]);
   });
+  it("T252: an enemy's [DISARM] line reads the [ENEMY TRINKET] press", () => {
+    const press =
+      "0:14  [ENEMY TRINKET]   5(AWarrior) used PvP trinket out of Dismantle (by 1(SRogue)) (target at 80% HP)";
+    const bare = "0:11  [DISARM]   5(AWarrior) ← Dismantle (by 1(SRogue)) | 3s";
+    const tail =
+      "0:11  [DISARM]   5(AWarrior) ← Dismantle (by 1(SRogue)) | trinket broke this disarm after 3s (cut short — it had not expired)";
+    expect(checkDisarmTrinketTail([bare, press])).toHaveLength(1);
+    expect(checkDisarmTrinketTail([tail, press])).toEqual([]);
+    // a press that names another disarm is that disarm's
+    expect(
+      checkDisarmTrinketTail([
+        bare,
+        "0:14  [ENEMY TRINKET]   5(AWarrior) used PvP trinket out of Grapple Weapon (by 2(WMonk))",
+      ]),
+    ).toEqual([]);
+  });
   it("GH #167 item 15: a second disarm inside the DR reset ran its halved length", () => {
     // wide 229-6: Disarm 0:15 for 5 s, Dismantle 0:29 APPLIED → REMOVED
     // 2.52 s, the press a second later

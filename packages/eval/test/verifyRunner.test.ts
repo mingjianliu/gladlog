@@ -7,27 +7,44 @@
  */
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
+import { deserialize } from "node:v8";
 
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { operandsOf, withoutFlag, workerArgv } from "../scripts/verify/argv";
 import { compareRuns, countsOf } from "../scripts/verify/compare";
 import { coverageGapsOf, CoverageTracker } from "../scripts/verify/coverage";
 import { pickCover } from "../scripts/verify/coverSet";
+import { writeJsonIndent1 } from "../scripts/verify/jsonWrite";
 import { addEach, mergeState, mergeValue } from "../scripts/verify/merge";
 import { listContextFiles, splitContexts } from "../scripts/verify/rounds";
 import { type IScan, isMainScan } from "../scripts/verify/scan";
+import {
+  isInsideDir,
+  isWalkFile,
+  makeStageDir,
+  readSplitRun,
+  removeWalk,
+  STAGE_MARKER,
+  writeSplit,
+} from "../scripts/verify/stage";
 
 const SCRIPTS = join(__dirname, "../scripts");
 
@@ -327,6 +344,627 @@ describe("verify/run.ts", () => {
   }, 60_000);
 });
 
+describe("verify/run.ts --chunks / --join-from (T263)", () => {
+  const runner = (cap: string, out: string, ...more: string[]) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        join(SCRIPTS, "verify/run.ts"),
+        cap,
+        "--out",
+        out,
+        "--scans",
+        "gates",
+        ...more,
+      ],
+      { cwd: join(__dirname, ".."), encoding: "utf8" },
+    );
+  /** five archives, one owner view each */
+  const capture = (): string => {
+    const cap = mkdtempSync(join(tmpdir(), "verify-"));
+    const context = join(cap, "s0", "context");
+    mkdirSync(context, { recursive: true });
+    for (let i = 1; i <= 5; i++)
+      writeFileSync(join(context, `${i}-1-1.txt`), `/nowhere/${i}\nowner\n`);
+    return cap;
+  };
+  const keptDirs = (cap: string) =>
+    readdirSync(cap).filter((f) => f.startsWith(".verify-"));
+
+  it("reports the same bytes however the walk is cut", () => {
+    const cap = capture();
+    const whole = join(cap, "whole");
+    const cut = join(cap, "cut");
+    // the whole walk is one chunk: the default (four per worker) would compare
+    // a cut walk with a cut walk (codex 80-PIPE-268-M9 #3)
+    expect(runner(cap, whole, "--workers", "1", "--chunks", "1").status).toBe(
+      0,
+    );
+    const r = runner(cap, cut, "--workers", "2", "--chunks", "4");
+    expect(r.stdout).toContain("5/5 contexts");
+    expect(r.status).toBe(0);
+    for (const f of ["gates.txt", "gates.json"])
+      expect(readFileSync(join(cut, f), "utf8")).toBe(
+        readFileSync(join(whole, f), "utf8"),
+      );
+    expect(keptDirs(cap)).toEqual([]);
+  }, 120_000);
+
+  it("drops a chunk the weighted cut left empty when the count is the default", () => {
+    // a small archive, then a large one: two chunks by default (four per
+    // worker, capped at the two archives), but the cut by size puts both in
+    // the first (codex 80-PIPE-268-M9-2 #1)
+    const cap = mkdtempSync(join(tmpdir(), "verify-"));
+    const context = join(cap, "s0", "context");
+    mkdirSync(context, { recursive: true });
+    const big = join(cap, "big.txt");
+    writeFileSync(big, "x\n".repeat(1_000_000));
+    writeFileSync(join(context, "1-1-1.txt"), `/nowhere/1\nowner\n`);
+    writeFileSync(join(context, "2-1-1.txt"), `${big}\nowner\n`);
+    const out = join(cap, "out");
+    const r = runner(cap, out, "--workers", "1");
+    expect(r.status).toBe(0);
+    expect(r.stdout + r.stderr).toContain("verify: 1 chunks on 1 workers");
+    expect(r.stdout).toContain("2/2 contexts");
+  }, 120_000);
+
+  // root writes through a read-only directory, and on Windows the mode bits
+  // of a directory do not stop a file being made in it: nothing here would fail
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "keeps a finished walk whose join threw, and joins it without walking",
+    () => {
+      const cap = capture();
+      const whole = join(cap, "whole");
+      expect(runner(cap, whole, "--workers", "1").status).toBe(0);
+      const out = join(cap, "out");
+      mkdirSync(out);
+      // the join's last step cannot write: the reports are made, not published
+      chmodSync(out, 0o555);
+      const failed = runner(cap, out, "--workers", "2", "--chunks", "3");
+      chmodSync(out, 0o755);
+      expect(failed.status).not.toBe(0);
+      expect(readdirSync(out)).toEqual([]);
+      const [kept] = keptDirs(cap);
+      expect(kept).toBeDefined();
+      expect(failed.stderr).toContain(`--join-from ${join(cap, kept!)}`);
+
+      // another split's states are not this run's
+      const other = runner(
+        cap,
+        out,
+        "--chunks",
+        "2",
+        "--join-from",
+        join(cap, kept!),
+      );
+      expect(other.status).toBe(1);
+      expect(other.stderr).toContain("does not hold a finished walk");
+      expect(keptDirs(cap)).toEqual([kept]);
+
+      // no worker runs: a walk of these, their owner line gone, fails (above)
+      for (let i = 1; i <= 5; i++)
+        writeFileSync(
+          join(cap, "s0", "context", `${i}-1-1.txt`),
+          `/nowhere/${i}\n`,
+        );
+      const joined = runner(
+        cap,
+        out,
+        "--chunks",
+        "3",
+        "--join-from",
+        join(cap, kept!),
+      );
+      expect(joined.stdout).toContain("5/5 contexts");
+      expect(joined.status).toBe(0);
+      for (const f of ["gates.txt", "gates.json"])
+        expect(readFileSync(join(out, f), "utf8")).toBe(
+          readFileSync(join(whole, f), "utf8"),
+        );
+      expect(keptDirs(cap)).toEqual([]);
+    },
+    180_000,
+  );
+
+  it("refuses a directory with no finished walk, and a split of none", () => {
+    const cap = capture();
+    const r = runner(cap, join(cap, "out"), "--join-from", cap);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("does not hold a finished walk");
+    for (const n of ["0", "x"]) {
+      const bad = runner(cap, join(cap, "out"), "--chunks", n);
+      expect(bad.status).toBe(2);
+      expect(bad.stderr).toContain("--chunks takes a whole number");
+    }
+    expect(keptDirs(cap)).toEqual([]);
+    expect(existsSync(join(cap, "s0", "context", "1-1-1.txt"))).toBe(true);
+  }, 60_000);
+
+  it("refuses --join-from / --chunks with no value before it touches --out", () => {
+    const cap = capture();
+    const out = join(cap, "out");
+    mkdirSync(out);
+    const last = "the last good run\n";
+    const cases: Array<[string, string[]]> = [
+      ["--join-from", ["--join-from", ""]],
+      ["--join-from", ["--join-from"]],
+      ["--join-from", ["--join-from", "--chunks", "2"]],
+      ["--chunks", ["--chunks"]],
+      ["--chunks", ["--chunks", ""]],
+    ];
+    for (const [flag, more] of cases) {
+      writeFileSync(join(out, "gates.txt"), last);
+      const r = runner(cap, out, ...more);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain(`${flag} takes a value`);
+      expect(r.stdout).not.toContain("contexts");
+      expect(readFileSync(join(out, "gates.txt"), "utf8")).toBe(last);
+      expect(keptDirs(cap)).toEqual([]);
+    }
+  }, 60_000);
+
+  it("stages under the directory --out resolves to, and publishes through a symlink", () => {
+    const cap = capture();
+    const real = join(mkdtempSync(join(tmpdir(), "verify-real-")), "reports");
+    mkdirSync(real);
+    const linkParent = join(cap, "work");
+    mkdirSync(linkParent);
+    const out = join(linkParent, "out");
+    symlinkSync(real, out);
+
+    const stage = makeStageDir(out);
+    expect(dirname(stage)).toBe(realpathSync(real));
+    expect(readdirSync(stage)).toEqual([STAGE_MARKER]);
+    expect(readdirSync(linkParent)).toEqual(["out"]);
+    // the next stage clears it; a directory the walk to join lies in stays,
+    // marked or not, and so does one with the prefix and no marker
+    const holder = join(real, ".verify-out-holder");
+    mkdirSync(join(holder, "walk"), { recursive: true });
+    writeFileSync(join(holder, STAGE_MARKER), "1\n");
+    mkdirSync(join(real, ".verify-out-plain"));
+    const next = makeStageDir(out, join(out, ".verify-out-holder", "walk"));
+    expect(existsSync(stage)).toBe(false);
+    expect(readdirSync(real).sort()).toEqual(
+      [".verify-out-holder", ".verify-out-plain", next.split("/").pop()].sort(),
+    );
+    expect(existsSync(join(holder, "walk"))).toBe(true);
+    for (const d of [next, holder, join(real, ".verify-out-plain")])
+      rmSync(d, { recursive: true });
+
+    const r = runner(cap, out, "--workers", "1");
+    expect(r.stdout).toContain("5/5 contexts");
+    expect(r.status).toBe(0);
+    expect(readdirSync(real).sort()).toEqual([
+      "gates.json",
+      "gates.txt",
+      "timing.txt",
+    ]);
+    // the report names the path the caller gave, not the staging directory
+    expect(readFileSync(join(real, "gates.txt"), "utf8")).not.toContain(
+      ".verify-out-",
+    );
+    expect(readdirSync(linkParent)).toEqual(["out"]);
+  }, 60_000);
+
+  // B197 review 1: the capture directory, the walk restored into it
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "joins a walk kept beside other files and removes only the walk's own",
+    () => {
+      const cap = capture();
+      const work = mkdtempSync(join(tmpdir(), "verify-work-"));
+      const out = join(work, "reports");
+      mkdirSync(out);
+      chmodSync(out, 0o555);
+      const failed = runner(cap, out, "--workers", "2", "--chunks", "3");
+      chmodSync(out, 0o755);
+      expect(failed.status).not.toBe(0);
+      const [kept] = keptDirs(work);
+      expect(kept).toBeDefined();
+      const walkFiles = readdirSync(join(work, kept!));
+      expect(walkFiles).toContain("walk.json");
+      expect(walkFiles).toContain("split.json");
+      for (const f of walkFiles) renameSync(join(work, kept!, f), join(cap, f));
+      rmdirSync(join(work, kept!));
+      writeFileSync(join(cap, "notes.txt"), "not the walk's\n");
+      writeFileSync(join(cap, "w0.bin.notAScan.0"), "not the walk's\n");
+
+      const joined = runner(cap, out, "--chunks", "3", "--join-from", cap);
+      expect(joined.stdout).toContain("5/5 contexts");
+      expect(joined.status).toBe(0);
+      expect(readdirSync(out).sort()).toEqual([
+        "gates.json",
+        "gates.txt",
+        "timing.txt",
+      ]);
+      expect(readdirSync(cap).sort()).toEqual([
+        "notes.txt",
+        "s0",
+        "w0.bin.notAScan.0",
+      ]);
+      expect(readdirSync(join(cap, "s0", "context"))).toHaveLength(5);
+    },
+    180_000,
+  );
+
+  // B197 review 2: a worker walks what the parent recorded, not its own cut
+  it("walks the chunk the parent recorded, whatever a new cut would give", () => {
+    const cap = capture();
+    const files = listContextFiles(cap);
+    const walkDir = mkdtempSync(join(tmpdir(), "verify-walk-"));
+    // no cut of five equal archives in two gives four and one
+    expect(splitContexts(cap, files, 2).map((r) => r.length)).not.toEqual([
+      4, 1,
+    ]);
+    writeSplit(walkDir, [files.slice(0, 4), files.slice(4)]);
+    const state = join(walkDir, "w0.bin");
+    const r = runner(
+      cap,
+      join(cap, "out"),
+      "--worker",
+      "0/2",
+      "--state",
+      state,
+    );
+    expect(r.status).toBe(0);
+    expect(
+      (deserialize(readFileSync(state)) as { contexts: number }).contexts,
+    ).toBe(4);
+    // a worker of another split does not read this one
+    const other = runner(
+      cap,
+      join(cap, "out"),
+      "--worker",
+      "0/3",
+      "--state",
+      state,
+    );
+    expect(other.status).not.toBe(0);
+    expect(other.stderr).toContain("does not record chunk 0 of 3");
+  }, 120_000);
+
+  // B197 review 4
+  it("refuses a later occurrence with no value, and two values that differ, before it touches --out", () => {
+    const cap = capture();
+    const out = join(cap, "out");
+    mkdirSync(out);
+    const last = "the last good run\n";
+    const cases: Array<[string, string[]]> = [
+      ["--chunks takes a value", ["--chunks", "10", "--chunks"]],
+      ["--join-from takes a value", ["--join-from", cap, "--join-from", ""]],
+      ["--chunks given more than once", ["--chunks", "2", "--chunks", "3"]],
+    ];
+    for (const [message, more] of cases) {
+      writeFileSync(join(out, "gates.txt"), last);
+      const r = runner(cap, out, ...more);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain(message);
+      expect(r.stdout).not.toContain("contexts");
+      expect(readFileSync(join(out, "gates.txt"), "utf8")).toBe(last);
+      expect(readdirSync(out)).toEqual(["gates.txt"]);
+      expect(keptDirs(cap)).toEqual([]);
+    }
+  }, 60_000);
+
+  // B197 review 5
+  it("clears a stage a killed join left inside --out", () => {
+    const cap = capture();
+    const out = join(cap, "out");
+    const stale = join(out, ".verify-out-x");
+    mkdirSync(stale, { recursive: true });
+    writeFileSync(join(stale, STAGE_MARKER), "1\n");
+    writeFileSync(join(stale, "corpusFactScan5.json"), '{"capture": "half');
+    const r = runner(cap, out, "--workers", "1");
+    expect(r.status).toBe(0);
+    expect(readdirSync(out).sort()).toEqual([
+      "gates.json",
+      "gates.txt",
+      "timing.txt",
+    ]);
+  }, 60_000);
+
+  /** a finished walk whose join could not publish, moved to `to` */
+  const keptWalkAt = (cap: string, to: string, ...cut: string[]): void => {
+    const work = mkdtempSync(join(tmpdir(), "verify-work-"));
+    const blocked = join(work, "reports");
+    mkdirSync(blocked);
+    chmodSync(blocked, 0o555);
+    const failed = runner(cap, blocked, ...cut);
+    chmodSync(blocked, 0o755);
+    expect(failed.status).not.toBe(0);
+    const [kept] = keptDirs(work);
+    expect(kept).toBeDefined();
+    expect(readdirSync(join(work, kept!))).toContain("walk.json");
+    renameSync(join(work, kept!), to);
+  };
+
+  // B198 review 1: the walk being joined is not a dead stage
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "joins a walk kept as .verify-out-recovery inside --out, and clears only marked stages",
+    () => {
+      const cap = capture();
+      const out = join(mkdtempSync(join(tmpdir(), "verify-out-")), "reports");
+      mkdirSync(out);
+      const recovery = join(out, ".verify-out-recovery");
+      keptWalkAt(cap, recovery, "--workers", "2", "--chunks", "3");
+      const unmarked = join(out, ".verify-out-x");
+      mkdirSync(unmarked);
+      writeFileSync(join(unmarked, "mine.txt"), "not a stage\n");
+      const marked = join(out, ".verify-out-y");
+      mkdirSync(marked);
+      writeFileSync(join(marked, STAGE_MARKER), "1\n");
+      writeFileSync(join(marked, "gates.json"), '{"half');
+
+      const joined = runner(cap, out, "--chunks", "3", "--join-from", recovery);
+      expect(joined.stderr).not.toContain("kept its states");
+      expect(joined.stdout).toContain("5/5 contexts");
+      expect(joined.status).toBe(0);
+      // the walk's own files went with the verdict, and its directory with them
+      expect(readdirSync(out).sort()).toEqual([
+        ".verify-out-x",
+        "gates.json",
+        "gates.txt",
+        "timing.txt",
+      ]);
+      expect(readdirSync(unmarked)).toEqual(["mine.txt"]);
+    },
+    180_000,
+  );
+
+  // B198 review 2: another walk's chunk and another scan's part stay
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "leaves a foreign chunk state and an unselected scan's part after joining a one-chunk walk",
+    () => {
+      const cap = capture();
+      const work = mkdtempSync(join(tmpdir(), "verify-work-"));
+      const kept = join(work, "kept");
+      keptWalkAt(cap, kept, "--workers", "1");
+      expect(readdirSync(kept)).toContain("w0.bin");
+      writeFileSync(join(kept, "w27.bin"), "another walk's\n");
+      writeFileSync(join(kept, "w0.bin.corpusFactScan5.0"), "another scan's\n");
+
+      const out = join(work, "out");
+      const joined = runner(cap, out, "--workers", "1", "--join-from", kept);
+      expect(joined.stdout).toContain("5/5 contexts");
+      expect(joined.status).toBe(0);
+      expect(readdirSync(kept).sort()).toEqual([
+        "w0.bin.corpusFactScan5.0",
+        "w27.bin",
+      ]);
+    },
+    180_000,
+  );
+
+  // B198 review 3: the capture is an argument, not a flag
+  it("refuses a flag where the capture goes before it touches --out", () => {
+    const work = mkdtempSync(join(tmpdir(), "verify-work-"));
+    const out = join(work, "reports");
+    mkdirSync(out);
+    const last = "the last good run\n";
+    for (const args of [
+      ["--join-from", "--out", out],
+      ["--out", out],
+      ["--out", out, "--scans", "gates"],
+    ]) {
+      writeFileSync(join(out, "gates.txt"), last);
+      const r = spawnSync(
+        process.execPath,
+        ["--import", "tsx", join(SCRIPTS, "verify/run.ts"), ...args],
+        { cwd: join(__dirname, ".."), encoding: "utf8" },
+      );
+      expect(r.status, args.join(" ")).toBe(2);
+      expect(r.stderr).toContain("usage: verify/run.ts <captureDir>");
+      expect(readFileSync(join(out, "gates.txt"), "utf8")).toBe(last);
+      expect(readdirSync(out)).toEqual(["gates.txt"]);
+      expect(readdirSync(work)).toEqual(["reports"]);
+    }
+  }, 60_000);
+});
+
+describe("verify/argv.ts (T263, B197 review 3 and 4)", () => {
+  it("drops the parent's --out by position, not by value", () => {
+    expect(
+      workerArgv(
+        ["--out", "10", "--chunks", "10", "--scans", "gates"],
+        "10",
+        "2/10",
+        "/w/w2.bin",
+      ),
+    ).toEqual([
+      "--out",
+      "10",
+      "--worker",
+      "2/10",
+      "--state",
+      "/w/w2.bin",
+      "--chunks",
+      "10",
+      "--scans",
+      "gates",
+    ]);
+    expect(
+      withoutFlag(["--chunks", "10", "--out", "10", "--freeze"], "--out"),
+    ).toEqual(["--chunks", "10", "--freeze"]);
+    expect(withoutFlag(["--freeze", "--out"], "--out")).toEqual(["--freeze"]);
+  });
+
+  it("reads the value at every place a flag stands", () => {
+    expect(operandsOf(["--chunks", "10", "--chunks"], "--chunks")).toEqual([
+      "10",
+      undefined,
+    ]);
+    expect(
+      operandsOf(["--join-from", "x", "--join-from", ""], "--join-from"),
+    ).toEqual(["x", ""]);
+    expect(operandsOf(["--out", "o"], "--chunks")).toEqual([]);
+  });
+});
+
+describe("the walk's own files (T263, B197 review 1 and 2, B198 review 2)", () => {
+  const SCANS = ["gates", "corpusFactScan5"];
+
+  it("names the manifests, the chunk states and their parts, nothing else", () => {
+    for (const f of [
+      "walk.json",
+      "split.json",
+      "w0.bin",
+      "w12.bin",
+      "w3.bin.gates.0",
+      "w3.bin.corpusFactScan5.17",
+    ])
+      expect(isWalkFile(f, 13, SCANS), f).toBe(true);
+    // a chunk this walk does not have, a scan it did not run
+    for (const f of ["w13.bin", "w27.bin", "w27.bin.gates.0", "w03.bin"])
+      expect(isWalkFile(f, 13, SCANS), f).toBe(false);
+    expect(isWalkFile("w0.bin.corpusFactScan5.0", 1, ["gates"])).toBe(false);
+    for (const f of [
+      "w0.bin.other.0",
+      "w.bin",
+      "w0.bin.gates",
+      "xw0.bin",
+      "capture.sha256",
+      "walk.json.bak",
+      "s0",
+    ])
+      expect(isWalkFile(f, 13, SCANS), f).toBe(false);
+  });
+
+  it("removes the walk and leaves a directory that holds anything else", () => {
+    const dir = mkdtempSync(join(tmpdir(), "verify-walk-"));
+    for (const f of ["walk.json", "split.json", "w0.bin", "w0.bin.gates.0"])
+      writeFileSync(join(dir, f), "x");
+    mkdirSync(join(dir, "s0", "context"), { recursive: true });
+    writeFileSync(join(dir, "s0", "context", "1-1-1.txt"), "/a\no\n");
+    writeFileSync(join(dir, "capture.sha256"), "abc\n");
+    // a directory under a walk file's name is not the runner's
+    mkdirSync(join(dir, "w1.bin"));
+    expect(removeWalk(dir, 1, SCANS)).toBe(false);
+    expect(readdirSync(dir).sort()).toEqual(["capture.sha256", "s0", "w1.bin"]);
+    expect(existsSync(join(dir, "s0", "context", "1-1-1.txt"))).toBe(true);
+
+    const own = mkdtempSync(join(tmpdir(), "verify-walk-"));
+    for (const f of ["walk.json", "split.json", "w0.bin", "w0.bin.gates.0"])
+      writeFileSync(join(own, f), "x");
+    expect(removeWalk(own, 1, SCANS)).toBe(true);
+    expect(existsSync(own)).toBe(false);
+    expect(removeWalk(own, 1, SCANS)).toBe(true);
+  });
+
+  it("hands a worker the recorded cut after the archives changed size", () => {
+    const cap = mkdtempSync(join(tmpdir(), "verify-"));
+    const context = join(cap, "s0", "context");
+    mkdirSync(context, { recursive: true });
+    const archive = (i: number) => join(cap, `${i}.txt.gz`);
+    for (let i = 1; i <= 6; i++)
+      writeFileSync(join(context, `${i}-1-1.txt`), `${archive(i)}\nowner\n`);
+    const files = listContextFiles(cap);
+    const walkDir = mkdtempSync(join(tmpdir(), "verify-walk-"));
+    const recorded = splitContexts(cap, files, 3);
+    expect(recorded.map((r) => r.length)).toEqual([2, 2, 2]);
+    writeSplit(walkDir, recorded);
+    // an archive appears mid-walk: a new cut moves every boundary
+    writeFileSync(archive(1), Buffer.alloc(4_000_000));
+    const recut = splitContexts(cap, files, 3);
+    expect(recut.map((r) => r.length)).not.toEqual([2, 2, 2]);
+    for (let k = 0; k < 3; k++)
+      expect(readSplitRun(walkDir, k, 3)).toEqual(recorded[k]);
+    expect(() => readSplitRun(walkDir, 0, 2)).toThrow(/does not record/);
+    expect(() => readSplitRun(walkDir, 3, 3)).toThrow(/does not record/);
+  });
+});
+
+describe("isInsideDir (T263)", () => {
+  it("calls another Windows drive outside, though path.relative returns an absolute path", () => {
+    const kept = "C:\\walks\\.verify-abc";
+    expect(win32.relative(kept, "D:\\reports\\B195")).toBe("D:\\reports\\B195");
+    expect(isInsideDir(kept, "D:\\reports\\B195", win32)).toBe(false);
+    expect(isInsideDir(kept, "C:\\reports\\B195", win32)).toBe(false);
+    expect(isInsideDir(kept, kept, win32)).toBe(true);
+    expect(isInsideDir(kept, `${kept}\\out`, win32)).toBe(true);
+    expect(isInsideDir(kept, "C:\\walks\\.verify-abc..x", win32)).toBe(false);
+  });
+
+  it("keeps the POSIX answers: itself and below are inside, a sibling is not", () => {
+    expect(isInsideDir("/w/.verify-a", "/w/.verify-a", posix)).toBe(true);
+    expect(isInsideDir("/w/.verify-a", "/w/.verify-a/out", posix)).toBe(true);
+    expect(isInsideDir("/w/.verify-a", "/w/.verify-a/..out", posix)).toBe(true);
+    expect(isInsideDir("/w/.verify-a", "/w/out", posix)).toBe(false);
+    expect(isInsideDir("/w/.verify-a", "/w", posix)).toBe(false);
+  });
+});
+
+describe("writeJsonIndent1 (T263)", () => {
+  const written = (obj: Record<string, unknown>): string => {
+    const p = join(mkdtempSync(join(tmpdir(), "json-")), "o.json");
+    writeJsonIndent1(p, obj);
+    return readFileSync(p, "utf8");
+  };
+
+  it("writes the bytes JSON.stringify(obj, null, 1) returns", () => {
+    const cases: Array<Record<string, unknown>> = [
+      {
+        capture: "/a\nb",
+        contexts: 3,
+        checked: { "x: y": 2, 中文: 0 },
+        vList: [],
+        nested: { rows: [{ a: [1, [2, {}]] }], none: [] },
+        violations: [
+          { check: "c", detail: 'q"\n', n: [1, [2, {}]], u: undefined },
+          null,
+          [],
+          {},
+          undefined,
+          "s",
+          [[1], { k: [] }],
+        ],
+      },
+      { capture: "x", contexts: 0, checked: {}, violations: [] },
+      {
+        a: undefined,
+        b: [undefined, 1],
+        c: { d: [] },
+        f: () => 1,
+        s: Symbol("x"),
+        n: null,
+        z: 0,
+        e: "",
+        when: new Date(0),
+      },
+      // eslint-disable-next-line no-sparse-arrays -- a hole prints as null
+      { violations: [, 7, , 8] },
+      {},
+    ];
+    for (const c of cases) expect(written(c)).toBe(JSON.stringify(c, null, 1));
+  });
+
+  it("never stringifies a top-level array whole", () => {
+    const big = {
+      capture: "x",
+      checked: { a: 1 },
+      violations: Array.from({ length: 5000 }, (_, i) => ({ check: "c", i })),
+    };
+    const want = JSON.stringify(big, null, 1);
+    const real = JSON.stringify;
+    const spy = vi
+      .spyOn(JSON, "stringify")
+      .mockImplementation((v: unknown, ...rest: unknown[]) => {
+        const long = (a: unknown) => Array.isArray(a) && a.length > 1000;
+        if (
+          long(v) ||
+          (v && typeof v === "object" && Object.values(v).some(long))
+        )
+          throw new Error("a whole array stringified");
+        return (real as (...a: unknown[]) => string)(v, ...rest);
+      });
+    try {
+      expect(written(big)).toBe(want);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("pickCover", () => {
   it("covers everything, cheapest first, and keeps what it is told to", () => {
     const items = new Map([
@@ -457,6 +1095,7 @@ const PER_PROCESS_CACHES = new Set([
   "variantTable",
   "castOfAura",
   "silenceIds",
+  "excludeCasterIds",
 ]);
 /** set by `configure` in every process */
 const OPTIONS = new Set(["dir", "EXAMPLES", "JSON_OUT", "ONLY"]);

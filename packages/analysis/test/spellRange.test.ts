@@ -14,6 +14,7 @@ vi.mock("../src/utils/talentOwnership", () => ({
 }));
 
 import closeIn from "../src/data/ccCloseInGenerated.json";
+import reachRaw from "../src/data/spellReachGenerated.json";
 import {
   CLEANSE_SPELLS_BY_TYPE,
   dispelReachYards,
@@ -29,8 +30,10 @@ import {
   ccThreatReachYards,
   healerReachToAccuse,
   healerReachYards,
+  placingPressesOf,
   RANGE_HITBOX_SLACK_YD,
   spellRangeForCaster,
+  spellRangeIsFloor,
   spellReachForCaster,
   spellReachToAccuse,
 } from "../src/utils/spellRange";
@@ -125,6 +128,34 @@ describe("spellRangeForCaster", () => {
       spellReachToAccuse(unit("1468", [], [ARCANE_REACH]), "361469"),
     ).toBeNull();
   });
+
+  // Pipeline T381: Mastery: Sniper Training 193468 lengthens every
+  // Marksmanship shot by a share of mastery the log does not give (DB2:
+  // aura 108 on SpellMod range with base points 0, a Marksmanship spec
+  // spell). Range ground truth at d6be4e375, target sampled within 150 ms,
+  // casts at or past the model - 3 yd: Marksmanship's Scatter Shot past
+  // 20 + 5 yd on 25.7 % (605) / 16.3 % (1215), Beast Mastery's 9.7 / 0.0 %.
+  it("a mastery's range share adds nothing, makes the range a floor, and the accusation abstains", () => {
+    const mm = unit("254");
+    expect(spellRangeForCaster(mm, "213691")).toBe(20);
+    expect(spellRangeIsFloor(mm, "213691")).toBe(true);
+    expect(spellReachToAccuse(mm, "213691")).toBeNull();
+    expect(spellRangeIsFloor(unit("254"), "147362")).toBe(true); // Counter Shot
+    const bm = unit("253");
+    expect(spellRangeForCaster(bm, "213691")).toBe(20);
+    expect(spellRangeIsFloor(bm, "213691")).toBe(false);
+    expect(spellReachToAccuse(unit("253"), "213691")).toBe(
+      20 + RANGE_HITBOX_SLACK_YD,
+    );
+    // an unreadable spec may be Marksmanship (codex -1 #6: spec "0" gave
+    // Explosive Shot a finite out-of-range reach)
+    expect(spellRangeIsFloor(unit("0"), "213691")).toBe(true);
+    expect(spellReachToAccuse(unit("0"), "213691")).toBeNull();
+    // a spell no mastery touches
+    expect(spellRangeIsFloor(unit("254"), "2061")).toBe(false);
+    expect(spellRangeIsFloor(unit("0"), "2061")).toBe(false);
+    expect(spellRangeIsFloor(null, "213691")).toBe(false);
+  });
 });
 
 describe("healerReachToAccuse (T170)", () => {
@@ -215,7 +246,110 @@ describe("ccThreatReachYards / ccThreatRadiusYards (GH #83)", () => {
 
   it("the 100 yd 'vision range' placeholder is not a range", () => {
     expect(ccThreatReachYards(null, "3355")).toBeNull(); // Freezing Trap aura
-    expect(ccThreatRadiusYards(null, "3355")).toBe(CC_MAX_CAST_RANGE_YARDS);
+  });
+
+  it("T311: 没有自身射程的效果光环,威胁半径取它的施法", () => {
+    // Shockwave's stun has no reach row; the 46968 press reaches 10 yd, a
+    // melee-split reach
+    expect(ccThreatReachYards(null, "132168")).toBeNull();
+    expect(ccThreatRadiusYards(null, "132168")).toBe(10 + CC_CLOSE_IN_MELEE_YD);
+    expect(ccThreatRadiusYards(null, "132168")).toBe(
+      ccThreatRadiusYards(null, "46968"),
+    );
+    // every control aura the resolution moves off the 40 yd fallback, by the
+    // radius its press gives (aura ← press)
+    const resolved: Record<string, number> = {
+      "3355": 44, // Freezing Trap ← 187650, thrown 40 yd + its 3 yd area
+      "203337": 44, // Freezing Trap (Diamond Ice) ← 187650
+      "24394": 41, // Intimidation ← 474421 (19577 has no reach)
+      "82691": 39, // Ring of Frost ← 113724, placed 30 yd + 8
+      "117526": 36, // Binding Shot ← 109248, placed 30 yd + 5
+      "132168": 23, // Shockwave ← 46968
+      "163505": 18, // Rake ← 1822
+      "207685": 39, // Sigil of Misery ← 207684, placed 30 yd + 8
+      "255941": 15, // Wake of Ashes ← 255937
+      "353084": 39.5, // Ring of Fire ← 353082, placed 30 yd + 8.5
+      "372245": 57, // Terror of the Skies ← Deep Breath 357210, the widest
+    };
+    for (const [aura, yd] of Object.entries(resolved)) {
+      expect(ccThreatReachYards(null, aura), aura).toBeNull();
+      expect(ccThreatRadiusYards(null, aura), aura).toBe(yd);
+    }
+  });
+
+  it("T311: 光环自己有射程行时不换成按键的(电能图腾、恐惧)", () => {
+    // Capacitor Totem's stun 118905: 8 yd around the totem, kept while its
+    // press is not in hand (T356 below)
+    expect(ccThreatReachYards(null, "118905")).toBe(8);
+    expect(ccThreatRadiusYards(null, "118905")).toBe(8 + CC_CLOSE_IN_MELEE_YD);
+    const p85 = (id: string) =>
+      (closeIn as { spells: Record<string, { p85: number }> }).spells[id]!.p85;
+    expect(ccThreatRadiusYards(null, "118699")).toBeCloseTo(
+      30 + p85("118699"),
+      5,
+    );
+  });
+
+  it("T356: 电能图腾按键在手时,威胁半径是按键能放到的距离(40 码上限内)", () => {
+    // user ruling 2026-11-29: the press ready → the totem can go down
+    // anywhere in its 40 yd range, and stuns 8 yd around it
+    expect(placingPressesOf("118905")).toEqual(["192058"]);
+    const ready = ccThreatRadiusYards(null, "118905", (p) => p === "192058");
+    expect(ready).toBeGreaterThanOrEqual(CC_MAX_CAST_RANGE_YARDS);
+    expect(ready).toBeCloseTo(40 + 8 + CC_CLOSE_IN_RANGED_YD, 5);
+    // on cooldown (or no ledger): the totem's own 8 yd, as before
+    expect(ccThreatRadiusYards(null, "118905", () => false)).toBe(
+      8 + CC_CLOSE_IN_MELEE_YD,
+    );
+    // a control with a press of its own is not widened by a ready press
+    expect(ccThreatRadiusYards(null, "118699", () => true)).toBe(
+      ccThreatRadiusYards(null, "118699"),
+    );
+  });
+
+  it("T356: 「放下的东西周围」这一形状在数据里只有电能图腾", () => {
+    // every aura of the reach table: a new one is a reach the ruling did not
+    // cover — look at it before it widens a list
+    const ids = Object.keys(
+      (reachRaw as { spells: Record<string, unknown> }).spells,
+    ).filter((id) => placingPressesOf(id).length > 0);
+    expect(ids).toEqual(["118905"]);
+  });
+
+  it("T311: 缩短射程的天赋照它自己的射程算(codex 85-tk-L8-T311-1 #3)", () => {
+    // Perpetual Paralysis 357495: Paralysis 20 → 15 yd
+    const monk = unit("269", ["357495"]);
+    const p85 = (closeIn as { spells: Record<string, { p85: number }> }).spells[
+      "115078"
+    ]!.p85;
+    expect(ccThreatReachYards(monk, "115078")).toBe(15);
+    expect(ccThreatRadiusYards(monk, "115078")).toBeCloseTo(15 + p85, 5);
+    expect(ccThreatRadiusYards(null, "115078")).toBeCloseTo(20 + p85, 5);
+  });
+
+  it("T311: 加长射程的天赋不会让威胁半径变小(隆隆大地的冲击波)", () => {
+    // Rumbling Earth 275339: Shockwave's cone 10 → 16 yd; 16 + the ranged
+    // close-in (17) is under the untalented 10 + the melee one (23)
+    const warrior = unit("71", ["275339"]);
+    expect(ccThreatReachYards(warrior, "46968")).toBe(16);
+    expect(ccThreatRadiusYards(warrior, "46968")).toBe(23);
+    expect(ccThreatRadiusYards(warrior, "132168")).toBe(23);
+    expect(ccThreatRadiusYards(unit("71"), "132168")).toBe(23);
+  });
+
+  it("T311: 沿路径冲锋的按键不给射程,光环留在 40 码兜底(codex 85-tk-L8-T311-1b #1)", () => {
+    // Bull Rush 255654: range 6, no area, not aimed at a unit — it stunned a
+    // healer 23.38 yd from the press (482fcaab r5 1:39)
+    expect(ccThreatRadiusYards(null, "255723")).toBe(CC_MAX_CAST_RANGE_YARDS);
+    // Overrun 202246: the same shape
+    expect(ccThreatRadiusYards(null, "202244")).toBe(CC_MAX_CAST_RANGE_YARDS);
+  });
+
+  it("T311: 光环和施法都没有射程时仍是 40 码兜底", () => {
+    // Snowdrift 389831: none of its three presses has a reach row
+    expect(ccThreatRadiusYards(null, "389831")).toBe(CC_MAX_CAST_RANGE_YARDS);
+    // an id with no press in the table
+    expect(ccThreatRadiusYards(null, "290105")).toBe(CC_MAX_CAST_RANGE_YARDS);
   });
 
   it("adds the spell's measured close-in: melee runs in, ranged casts in place", () => {

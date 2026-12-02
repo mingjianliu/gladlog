@@ -16,6 +16,7 @@
  *    Counted: every pressed Metamorphosis occurrence with no observed end
  *    (once per round and unit).
  */
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   auraOffensiveOccurrences,
   METAMORPHOSIS_FORM_CAST_IDS,
@@ -31,10 +32,15 @@ const FORM_AURA = "162264";
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
   const C = "pressedMetaEndsBeforeFormCast";
-  const bounds = {
-    startTime: ctx.legacy.startTime,
-    endTime: ctx.legacy.endTime,
-  };
+  // the product's own bounds, with the round's players and bracket
+  // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+  // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+  const bounds = offensiveReadBounds(
+    ctx.legacy.startTime,
+    ctx.legacy.endTime,
+    ctx.players,
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   for (const unit of ctx.players) {
     const occ = auraOffensiveOccurrences(unit, bounds).occurrences.filter(
       (o) =>

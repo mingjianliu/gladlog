@@ -19,9 +19,9 @@ import { absorbContributionsInWindow } from "../src/utils/absorbShields";
 import { auditWindowTargeting } from "../src/utils/burstLedger";
 import {
   ATTACKER_SIDE_ABSORB_IDS,
+  damageSentAmount,
   incomingPressureEvents,
   isAttackerSideAbsorb,
-  isDamageSentRow,
   isDamageTakenRow,
   isDeferralDamageRow,
   sumAbsorbedPressure,
@@ -36,10 +36,11 @@ beforeAll(async () => {
   await ensureAnalysisData();
 });
 
-describe("isAttackerSideAbsorb / isDamageTakenRow / isDamageSentRow", () => {
-  const row = (spellId: string, event: LogEvent) => ({
+describe("isAttackerSideAbsorb / isDamageTakenRow / damageSentAmount", () => {
+  const row = (spellId: string, event: LogEvent, effectiveAmount = 100) => ({
     spellId,
     logLine: { event: event as string },
+    effectiveAmount,
   });
 
   it("三个挂在攻击者身上的吸收是表里的全部", () => {
@@ -56,20 +57,26 @@ describe("isAttackerSideAbsorb / isDamageTakenRow / isDamageSentRow", () => {
   it("Mindgames 的吸收行:目标没有承受(taken 不算),但攻击者确实打向了它(sent 照算);同 id 的伤害行两边都算 (R87)", () => {
     const eaten = row("375902", LogEvent.SPELL_ABSORBED);
     expect(isDamageTakenRow(eaten)).toBe(false);
-    expect(isDamageSentRow(eaten)).toBe(true);
-    const hit = row("375902", LogEvent.SPELL_DAMAGE);
+    expect(damageSentAmount(eaten)).toBe(100);
+    const hit = row("375902", LogEvent.SPELL_DAMAGE, -100);
     expect(isDamageTakenRow(hit)).toBe(true);
-    expect(isDamageSentRow(hit)).toBe(true);
+    expect(damageSentAmount(hit)).toBe(100);
   });
 
-  it("延后盾的吸收行两边都不算,普通盾的吸收行两边都算", () => {
+  it("延后盾的吸收行:目标还没承受(taken 不算),但攻击者打出去了(sent 带符号照算,用户裁决 2026-11-26 T283);普通盾的吸收行两边都算", () => {
     const stretch = row("410355", LogEvent.SPELL_ABSORBED);
     expect(isDeferralDamageRow(stretch)).toBe(true);
     expect(isDamageTakenRow(stretch)).toBe(false);
-    expect(isDamageSentRow(stretch)).toBe(false);
+    expect(damageSentAmount(stretch)).toBe(100);
+    // Fel Armor 的负数修正行带符号抵消,不按绝对值重复算
+    const felArmorCorrection = row("386124", LogEvent.SPELL_ABSORBED, -40);
+    expect(damageSentAmount(felArmorCorrection)).toBe(-40);
+    const stagger = row("115069", LogEvent.SPELL_ABSORBED, 250);
+    expect(isDamageTakenRow(stagger)).toBe(false);
+    expect(damageSentAmount(stagger)).toBe(250);
     const shield = row("17", LogEvent.SPELL_ABSORBED);
     expect(isDamageTakenRow(shield)).toBe(true);
-    expect(isDamageSentRow(shield)).toBe(true);
+    expect(damageSentAmount(shield)).toBe(100);
   });
 });
 
@@ -209,7 +216,9 @@ describe("打向谁:被自己身上的光环吃掉的攻击仍算打向了那个
       row(LogEvent.SPELL_ABSORBED, "focus", 60_000, eatenBy),
       row(LogEvent.SPELL_DAMAGE, "other", 50_000),
     ]);
-    const mate = unit("mate", 1, [row(LogEvent.SPELL_DAMAGE, "focus", 500_000)]);
+    const mate = unit("mate", 1, [
+      row(LogEvent.SPELL_DAMAGE, "focus", 500_000),
+    ]);
     const enemies = ["target", "focus", "other"].map((id) => unit(id, 2));
     const combat: any = {
       startTime: T0,
@@ -235,10 +244,12 @@ describe("打向谁:被自己身上的光环吃掉的攻击仍算打向了那个
     expect(a.playerDamageTotal).toBe(110_000);
   });
 
-  it("对照:延后盾的记账行两边都不算,最大非目标变成第三个敌人", () => {
-    const a = audit("410355");
-    expect(a.topOffTarget?.unitId).toBe("other");
-    expect(a.followedTeamFocus).toBe(false);
-    expect(a.playerDamageTotal).toBe(50_000);
+  it("延后盾压住的挥击也算打向集火目标(用户裁决 2026-11-26 T283:跳是持盾者自己的,不算就永远丢了)", () => {
+    for (const shield of ["410355", "115069"]) {
+      const a = audit(shield);
+      expect(a.topOffTarget?.unitId).toBe("focus");
+      expect(a.followedTeamFocus).toBe(true);
+      expect(a.playerDamageTotal).toBe(110_000);
+    }
   });
 });

@@ -34,7 +34,10 @@
  *    the parser.
  */
 import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
-import { CAST_MISS_LEAD_MS } from "@gladlog/analysis/src/utils/castMissRows";
+import {
+  CAST_MISS_LEAD_MS,
+  CAST_MISS_WINDOW_MS,
+} from "@gladlog/analysis/src/utils/castMissRows";
 import { isImmuneHitRow } from "@gladlog/analysis/src/utils/externalDamage";
 import { isGroundingTotemTarget } from "@gladlog/analysis/src/utils/groundingRedirects";
 import { foldsIntoOwner } from "@gladlog/parser-compat";
@@ -60,7 +63,7 @@ export const CHECKS = [
 ] as const;
 
 const NIL = "0000000000000000";
-const CC_LANDING_WINDOW_MS = 2500;
+const CC_LANDING_WINDOW_MS = CAST_MISS_WINDOW_MS;
 
 const summonsOf = (ctx: IRoundCtx, caster: any): any[] =>
   ctx.units.filter((u) => u.ownerId === caster.id);

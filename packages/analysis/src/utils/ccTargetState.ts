@@ -52,6 +52,7 @@ import {
   CC_AVOIDANCE_BUFF_SPELLS,
   ccLengthIsDrEvidence,
   pvpTrinketRemainingSecondsAt,
+  pvpTrinketStateAt,
 } from "./ccTrinketAnalysis";
 import { auraIsImmunityForm } from "./combatStates";
 import {
@@ -132,11 +133,10 @@ export function pvpTrinketReadyAtSecond(
 ): boolean | null {
   if (!summary) return null;
   // The one readiness predicate (racial lock + equipped trinket, W1j) on the
-  // render grid; null when the unit has no PvP trinket to press.
-  const remaining = pvpTrinketRemainingSecondsAt(summary, s, {
-    renderGrid: true,
-  });
-  return remaining === null ? null : remaining <= 0;
+  // render grid; null when the unit has no PvP trinket to press, or an unseen
+  // press leaves it uncertain then (T368, codex -1c #1: print neither).
+  const st = pvpTrinketStateAt(summary, s, { renderGrid: true });
+  return st === null || st.state === "uncertain" ? null : st.state === "ready";
 }
 
 /** The target's own abilities that break (or make it ignore) a CC of `mech`. */

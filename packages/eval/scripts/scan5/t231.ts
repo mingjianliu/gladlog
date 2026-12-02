@@ -48,6 +48,7 @@ import {
 import { CombatUnitSpec } from "@gladlog/parser-compat";
 
 import { type IRoundCtx, nameOf } from "./ctx";
+import { roundKillAttempts } from "./perRound";
 
 const KA = "killAttemptRedistribution";
 const CP = "cleansePenaltyRedistribution";
@@ -261,7 +262,9 @@ export function run(ctx: IRoundCtx): void {
     let real: any[] = [];
     let alt: any[] = [];
     try {
-      real = extractKillAttempts(friends, enemies, legacy);
+      // the product's own reading, shared with killAttemptFacts and fact10
+      // (pipeline T404); the counterfactuals below stay this scan's
+      real = roundKillAttempts(ctx, side);
       alt = extractKillAttempts(map(friends), map(enemies), stripped);
     } catch {
       real = alt = [];

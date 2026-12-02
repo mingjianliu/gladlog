@@ -46,8 +46,8 @@ import {
 } from "./deathOutcomeAnalysis";
 import { TIME_DILATION_ID, timeDilationPendingAt } from "./deferralShield";
 import {
-  DEFERRAL_SHIELD_DAMAGE_IDS,
   incomingPressureBySchool,
+  isDeferralWall,
   isRedistributedDamageRow,
 } from "./incomingPressure";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
@@ -473,7 +473,7 @@ export function computeMitigationAudit(
     // The back-computation would price it from damage that includes its own
     // delayed ticks; the log records what it delayed (FT-T02b, user ruling 2026-10-09; the table's
     // 50 % for Time Dilation still prices kill windows — ruling 2026-07-30).
-    if (iv.spellId in DEFERRAL_SHIELD_DAMAGE_IDS) {
+    if (isDeferralWall(iv.spellId)) {
       const deferredAmount =
         absorbContributionsInWindow(
           victim,

@@ -29,7 +29,7 @@ import {
   channelEndSeconds,
   channelOverBeforeRoundEnd,
 } from "../../utils/castCommitSpans";
-import { isControlCast } from "../../utils/castMissRows";
+import { isDisarmPress, printsAsControlPress } from "../../utils/castMissRows";
 import {
   castSpellName,
   cdIsProcOnly,
@@ -232,7 +232,7 @@ export function emitOwnerCdEntries(
         forceSelf,
       );
 
-      const isCC = isControlCast(cd.spellId);
+      const isCC = printsAsControlPress(cd.spellId);
       const extraLines: (string | DeferredSnapshot)[] = [
         // T3: delta form (non-CC used to force a full snapshot, the main source of
         // [RES] tokens; full snapshots are reserved for death snapshots and the
@@ -306,7 +306,7 @@ export function emitOwnerCdEntries(
 
       const prefix = isProc
         ? "[YOU] [PROC]"
-        : isControlCast(cd.spellId)
+        : printsAsControlPress(cd.spellId)
           ? "[YOU] [CC]"
           : "[YOU] [CD]";
       let effectiveTargetPart = cast.allyCopyOn
@@ -323,6 +323,7 @@ export function emitOwnerCdEntries(
           cd.spellName,
           true,
           AOE_CC_LANDING_WINDOW_S[cd.spellId] ?? undefined,
+          owner.id,
         );
         if (matchingAoe) {
           effectiveTargetPart = formatAoeTargetPart(matchingAoe, targetPart);
@@ -362,9 +363,21 @@ export function emitOwnerCdEntries(
               // (26bfd4f3 0:39 Summon Darkglare `[IMMUNE]`); fact6 D14: a
               // line that names nobody asks the press's own cast-row target,
               // when it is an enemy
-              named.size > 0
-              ? ownerCcImmuneTag(cd.spellId, cast.timeSeconds, named)
-              : ownerCcImmuneTag(cd.spellId, cast.timeSeconds, undefined, true);
+              (named.size > 0
+                ? ownerCcImmuneTag(cd.spellId, cast.timeSeconds, named)
+                : ownerCcImmuneTag(
+                    cd.spellId,
+                    cast.timeSeconds,
+                    undefined,
+                    true,
+                  )) +
+              // T252 (ruling R105, user 2026-11-22): a disarm the log
+              // refused says so with the miss row's own word, the control
+              // lines' tag (`[PARRIED by X]`, `[MISSED on X]`, …) — a fact of
+              // the press, no control reading
+              (isDisarmPress(cd.spellId)
+                ? ownerCcMissTag(cd.spellId, cast.timeSeconds)
+                : "");
       // cc-dr F-NE1 (wording ruling A55): an aimed CC cast that left no CC
       // aura on its target and no miss either is said to have no logged
       // effect — an absence of evidence, never "it missed". Probe p12's rule:
@@ -676,6 +689,9 @@ export function emitOwnerCdEntries(
             enemies,
             matchStartMs + cast.timeSeconds * 1000,
             _allUnits,
+            // the shared cooldown model, as kick-priority reads it (GH #159
+            // family 3, pipeline T366)
+            ctx.params.combat,
           );
           const kickLabel = (s: (typeof states)[number]) =>
             s.assumedReady

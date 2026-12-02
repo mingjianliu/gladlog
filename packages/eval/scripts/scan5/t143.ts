@@ -18,7 +18,6 @@
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
-  extractOffListPresses,
   lineStatesPress,
   MINOR_DISPELS_KEEPS_PRESS_CD_S,
   minorDispelsLineStatesSpell,
@@ -27,6 +26,7 @@ import {
 } from "@gladlog/analysis/src/utils/offListPress";
 
 import { type IRoundCtx } from "./ctx";
+import { roundOffListPresses } from "./perRound";
 
 export const CHECKS = ["pressReplacedByMinorDispels"] as const;
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
@@ -47,11 +47,8 @@ export function run(ctx: IRoundCtx): void {
       return m ? { t: +m[1]! * 60 + +m[2]!, text: m[3]! } : undefined;
     })
     .filter((x): x is { t: number; text: string } => x !== undefined);
-  for (const p of extractOffListPresses(
-    ctx.players,
-    ctx.legacy,
-    ctx.roundEndAt,
-  )) {
+  // shared with t40 when it reads to the same end (pipeline T404)
+  for (const p of roundOffListPresses(ctx, ctx.roundEndAt)) {
     const name = getEnglishSpellName(p.spellId, "");
     if (!name) continue;
     const pid = ctx.pidOf((p.unit as any).name);

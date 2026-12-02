@@ -15,6 +15,7 @@ import {
 } from "../data/spellIdLists";
 import { ALLOWED_WHILE_STEALTHED_SPELL_IDS } from "../data/spellStateAttrsGenerated";
 import { buildAuraIntervals, SAVE_CAST_AURA_PAIR_S } from "./auraIntervals";
+import { dropAuraRebroadcasts } from "./auraRebroadcast";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { ccMechanicOf, SNARED_MECHANIC } from "./spellMechanics";
 
@@ -215,7 +216,7 @@ export const STEALTH_KEPT_BY_ALLOWED_PRESS_IDS: ReadonlySet<string> = new Set([
  * `STEALTH_KEPT_BY_ALLOWED_PRESS_IDS` aura, a press stealth allows.
  *
  * With `units`, also a debuff the holder put on another unit
- * (`holderOpenerDebuffAfterMs`): an unseen unit's cast row is not always
+ * (`openerDebuffBefore`): an unseen unit's cast row is not always
  * written, and its opener then shows only as the aura it landed (fact7 D59).
  */
 export function holderFirstOwnActionAfterMs(
@@ -229,24 +230,7 @@ export function holderFirstOwnActionAfterMs(
    * 20.000, a Healing Surge START below it in the same millisecond) */
   afterLine?: number,
 ): number {
-  // unnamed, the application's row is the holder's APPLIED of `auraId` at
-  // `afterMs` itself
-  const fromLine =
-    afterLine ??
-    (auraId
-      ? (holder.auraEvents ?? []).find(
-          (a) =>
-            a.spellId === auraId &&
-            a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-            a.logLine.timestamp === afterMs,
-        )?.logLine.lineIndex
-      : undefined);
-  const after = (t: number, line: number | undefined): boolean =>
-    t > afterMs ||
-    (t === afterMs &&
-      fromLine !== undefined &&
-      line !== undefined &&
-      line > fromLine);
+  const after = rowAfterApplication(holder, afterMs, auraId, afterLine);
   const ownPress = auraId
     ? new Set([auraId, ...castsOfEffectAura(auraId)])
     : undefined;
@@ -325,9 +309,68 @@ export function holderFirstOwnActionAfterMs(
       continue;
     if (after(t, d.logLine.lineIndex) && t < first) first = t;
   }
-  return units
-    ? holderOpenerDebuffAfterMs(holder, after, first, units, allowed)
-    : first;
+  if (!units) return first;
+  const opener = openerDebuffBefore(holder, after, first, units, allowed);
+  return opener ? opener.logLine.timestamp : first;
+}
+
+/**
+ * "Logged after the application": a row of a later millisecond, or of
+ * `afterMs` itself logged below the application's row (`afterLine`; unnamed,
+ * the holder's APPLIED of `auraId` at `afterMs`). With no row index on
+ * either side, no row of `afterMs` is after it.
+ */
+function rowAfterApplication(
+  holder: Partial<Pick<ICombatUnit, "auraEvents">>,
+  afterMs: number,
+  auraId: string | undefined,
+  afterLine: number | undefined,
+): (t: number, line: number | undefined) => boolean {
+  const fromLine =
+    afterLine ??
+    (auraId
+      ? (holder.auraEvents ?? []).find(
+          (a) =>
+            a.spellId === auraId &&
+            a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+            a.logLine.timestamp === afterMs,
+        )?.logLine.lineIndex
+      : undefined);
+  return (t, line) =>
+    t > afterMs ||
+    (t === afterMs &&
+      fromLine !== undefined &&
+      line !== undefined &&
+      line > fromLine);
+}
+
+/** An aura row of the round, as `openerDebuffBefore` returns it. */
+type OpenerDebuffRow = NonNullable<ICombatUnit["auraEvents"]>[number];
+
+/**
+ * The debuff-opener leg of `holderFirstOwnActionAfterMs` alone: the first
+ * debuff row the holder landed on another unit after the application of
+ * `auraId` at `afterMs` (row order inside that millisecond) that says it
+ * acted (`openerDebuffBefore`), or undefined. Exported for scan5 effectEnd's
+ * `unseenEndOpener`, which checks the burst ledger's printed length against
+ * exactly this reading and names the row it returns (codex
+ * 85-mac-minifix-T261-1 #1, -1b #2).
+ */
+export function holderOpenerDebuffAfter(
+  holder: Pick<ICombatUnit, "id" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "auraEvents">>,
+  afterMs: number,
+  auraId: string,
+  units: readonly ICombatUnit[],
+  afterLine?: number,
+): OpenerDebuffRow | undefined {
+  return openerDebuffBefore(
+    holder,
+    rowAfterApplication(holder, afterMs, auraId, afterLine),
+    Infinity,
+    units,
+    stealthAllowsPress(auraId),
+  );
 }
 
 /**
@@ -348,6 +391,118 @@ export function isMeleeSwingRow(d: {
     e === LogEvent.SWING_DAMAGE_LANDED ||
     (e === LogEvent.SPELL_ABSORBED && !d.attackSpellId)
   );
+}
+
+/** How long before a stealth's removal the press that ended it is logged
+ * (`stealthOpenerAtRemoval`; scan5/t103 calls the function itself). */
+export const STEALTH_OPENER_CAST_MS = 100;
+
+interface RowAt {
+  timestamp: number;
+  lineIndex?: number;
+}
+/** `a` is logged before `b`: by ms, then by source line. Rows without a line
+ * index (old archives, fixtures) in one ms count as in order. */
+const loggedBefore = (a: RowAt, b: RowAt): boolean =>
+  a.timestamp < b.timestamp ||
+  (a.timestamp === b.timestamp &&
+    (a.lineIndex === undefined ||
+      b.lineIndex === undefined ||
+      a.lineIndex < b.lineIndex));
+
+/**
+ * The holder's own press that ended the stealth `auraId`
+ * (`STEALTH_KEPT_BY_ALLOWED_PRESS_IDS`) whose REMOVED row is logged at
+ * `removedMs` — the opener of a `[BUFF FADED]` Vanish (pipeline T192, user
+ * ruling R121) — or undefined when the log shows none. It is a
+ * SPELL_CAST_SUCCESS of the holder
+ *  - logged after the stealth's APPLIED row (the last one before the REMOVED
+ *    row and no earlier than `AURA_BEFORE_CAST_ROW_MAX_MS` before the press
+ *    at `pressMs`: this application, never an older use's — 2d #2) and
+ *    before the REMOVED row, rows in one ms by their source line, and at
+ *    most `STEALTH_OPENER_CAST_MS` before it. The rows are the producer's:
+ *    the holder's own, re-broadcasts dropped (`dropAuraRebroadcasts`), the
+ *    removal at its exact ms, the first such row (2d #3, 2e)
+ *    (codex 85-tk-L5-T192-2b #2, 68160220 r6: an Eviscerate 56 ms BEFORE
+ *    the Vanish was named; 2c #3: a Garrote logged one row after the
+ *    removal);
+ *  - at a unit that is not of the holder's side: the Stealth button, Crimson
+ *    Vial, Shadow Dance, Evasion are no openers (2b #1, 4fb9ee24:
+ *    `ended by your own Stealth` beside the Shadowstrike that landed);
+ *  - of a spell stealth does not allow (`ALLOWED_WHILE_STEALTHED_SPELL_IDS`,
+ *    DB2) — or, allowed, one that hit that same unit: the holder's damage
+ *    row of the spell, or its ABSORB miss row (a fully absorbed hit — 2c
+ *    #1, 45e12c2b r6 / 7308d15a r3; a MISS / IMMUNE / DODGE / REFLECT row
+ *    is an attempt, not a hit: a missed Blind ends nothing, 2d #1, 7ab0339e
+ *    kept its Vanish 933 ms past one), logged after the cast and within
+ *    `STEALTH_OPENER_CAST_MS` of it (2c #2: a hit on another unit proves
+ *    nothing). Shadowstrike and Ambush need stealth and end it; Shadowstep,
+ *    Sap and Blind deal nothing and do not.
+ * Measured on every cast made while 11327 was up (605 + 285 12.1.5 files;
+ * aura off ≤ 100 ms after the cast / still up): Cheap Shot 329 / 0, Garrote
+ * 151 / 0, Kidney Shot 15 / 0, Gouge 4 / 0, Rupture 4 / 0; Shadowstrike
+ * 26 / 23; Shadowstep 12 / 46, Sprint 1 / 23, Blind 0 / 15, Sap 0 / 11,
+ * Crimson Vial 1 / 29, Stealth 3 / 16, Evasion 0 / 4. The last such press
+ * before the removal is the one named.
+ */
+export function stealthOpenerAtRemoval(
+  holder: Pick<ICombatUnit, "id" | "spellCastEvents" | "auraEvents"> &
+    Partial<Pick<ICombatUnit, "damageOut" | "missesOut">>,
+  auraId: string,
+  pressSpellId: string,
+  pressMs: number,
+  removedMs: number,
+  sameSideIds: ReadonlySet<string>,
+): ICombatUnit["spellCastEvents"][number] | undefined {
+  if (!STEALTH_KEPT_BY_ALLOWED_PRESS_IDS.has(auraId)) return undefined;
+  const auraRows = dropAuraRebroadcasts(holder.auraEvents ?? []).filter(
+    (a) => a.spellId === auraId && a.srcUnitId === holder.id,
+  );
+  const removed = auraRows
+    .filter(
+      (a) =>
+        (a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_REMOVED &&
+        a.logLine.timestamp === removedMs,
+    )
+    // the first in source order: the one the producer pairs with the press
+    // (a duplicate after it is no later end — codex 85-tk-L5-T192-2e)
+    .at(0)?.logLine;
+  if (!removed) return undefined;
+  const applied = auraRows
+    .filter(
+      (a) =>
+        (a.logLine.event as LogEvent) === LogEvent.SPELL_AURA_APPLIED &&
+        a.logLine.timestamp >= pressMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
+        loggedBefore(a.logLine, removed),
+    )
+    .at(-1)?.logLine;
+  if (!applied) return undefined;
+  const hits = [
+    ...(holder.damageOut ?? []),
+    ...(holder.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
+  ];
+  const resolved = (cast: ICombatUnit["spellCastEvents"][number]) =>
+    hits.some(
+      (d) =>
+        d.spellId === cast.spellId &&
+        d.destUnitId === cast.destUnitId &&
+        loggedBefore(cast.logLine, d.logLine) &&
+        d.logLine.timestamp - cast.logLine.timestamp <= STEALTH_OPENER_CAST_MS,
+    );
+  return (holder.spellCastEvents ?? [])
+    .filter((c) => {
+      if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) return false;
+      if (!loggedBefore(applied, c.logLine)) return false;
+      if (!loggedBefore(c.logLine, removed)) return false;
+      if (removed.timestamp - c.logLine.timestamp > STEALTH_OPENER_CAST_MS)
+        return false;
+      if (!c.spellId || c.spellId === pressSpellId) return false;
+      const dest = c.destUnitId;
+      if (!dest || dest === NO_TARGET_GUID || dest === holder.id) return false;
+      if (sameSideIds.has(dest)) return false;
+      return !ALLOWED_WHILE_STEALTHED_SPELL_IDS.has(c.spellId) || resolved(c);
+    })
+    .at(-1);
 }
 
 const stealthAllowsPress =
@@ -376,16 +531,20 @@ const stealthAllowsPress =
  * which is what a standing effect is: a Garrote pressed 15.5 s earlier on a
  * player stands nowhere (fact7 `unseenEndOpener`, a7c8de4c r1: its 703 aura
  * 0.34 s into a Vanish was read as such a row, the Vanish printed 1.0 s).
+ * Nor the landing of a press logged above the application's row in the
+ * debuff's own millisecond (pipeline T261: a Polymorph that came off just
+ * before Greater Invisibility, its debuff written below the invisibility).
  */
 
-function holderOpenerDebuffAfterMs(
+function openerDebuffBefore(
   holder: Pick<ICombatUnit, "id" | "spellCastEvents">,
   after: (t: number, line: number | undefined) => boolean,
   firstMs: number,
   units: readonly ICombatUnit[],
   stealthAllows: (spellId: string) => boolean,
-): number {
+): OpenerDebuffRow | undefined {
   let first = firstMs;
+  let row: OpenerDebuffRow | undefined;
   for (const u of units) {
     if (u.id === holder.id) continue;
     for (const a of u.auraEvents ?? []) {
@@ -413,8 +572,32 @@ function holderOpenerDebuffAfterMs(
             (spellEffectData[c.spellId]?.durationSeconds ?? 0) * 1000 >=
             t,
       );
-      if (!standing) first = t;
+      if (standing) continue;
+      // the landing of a press logged before the application's row: its
+      // SUCCESS on this unit in the debuff's own millisecond, above the
+      // application — the debuff the press carried, not an action after the
+      // invisibility (pipeline T261, v0.1.44 wide check, 0c2f3878 16:20:00.769:
+      // Polymorph SUCCESS, Greater Invisibility APPLIED, its two cast rows,
+      // then the Polymorph DEBUFF APPLIED; the mage next acted 1.4 s later)
+      const ownLanding = (holder.spellCastEvents ?? []).some(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          !!c.spellId &&
+          pressIds.has(c.spellId) &&
+          c.destUnitId === u.id &&
+          c.logLine.timestamp === t &&
+          !after(c.logLine.timestamp, c.logLine.lineIndex) &&
+          // above the application only on its own row index: a cast row of
+          // the application's millisecond with none says nothing about its
+          // order (codex 85-mac-minifix-T261-1 #2)
+          (c.logLine.lineIndex !== undefined ||
+            !after(c.logLine.timestamp, Infinity)),
+      );
+      if (!ownLanding) {
+        first = t;
+        row = a;
+      }
     }
   }
-  return first;
+  return row;
 }

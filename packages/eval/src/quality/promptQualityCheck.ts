@@ -171,6 +171,7 @@ import {
   BURST_TARGET_DAMAGE_RE_SRC,
   healerHeldNotCountedNote,
   KILL_CREDIT_SLACK_S,
+  NO_ALLY_CD_ON_HOLDER,
   ON_TARGET_GOOD_PCT,
 } from "@gladlog/analysis/src/utils/burstLedger";
 import {
@@ -191,6 +192,7 @@ import {
   DEATH_BREAKABLE_CC_LOOKBACK_S,
   DEATH_BREAKABLE_CC_MIN_S,
   DEATH_CUT_CC_TAG_RE_SRC,
+  DISARM_TRINKET_BROKE_HEAD,
   renderedCcSpanSeconds,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { spanHoldsGhostSecond } from "@gladlog/analysis/src/utils/combatStates";
@@ -226,6 +228,7 @@ import {
   ENEMY_DEF_END_NOT_LOGGED_SLOT_RE,
   ENEMY_DEF_IMMUNE_LABEL_RE_SRC,
   ENEMY_DEF_TAG_RE_SRC,
+  ENEMY_SAVE_ALT_EFFECT_BY_NAME,
   ENEMY_SAVE_EFFECT_BY_NAME,
   enemySaveEffectOfNote,
   isShieldOnEnemyCdLine,
@@ -258,9 +261,11 @@ import {
   KILL_ATTEMPT_OWN_CONTROL_LEAD,
   KILL_ATTEMPTS_ALREADY_UP_LEGEND,
   KILL_ATTEMPTS_OWN_CONTROL_LEGEND,
+  KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND,
   killAttemptAlreadyUpFact,
   killAttemptBracketMeetsControl,
   killAttemptOwnControlClause,
+  STEALTH_SELF_ENDED_WORDS,
 } from "@gladlog/analysis/src/utils/killAttempts";
 import { wallInHandKitNames } from "@gladlog/analysis/src/utils/killWindowTargetSelection";
 import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
@@ -1378,12 +1383,15 @@ function healerHeldRenderedPairs(): Array<{ spec: string; spell: string }> {
   }));
 }
 
-const SOLO_BURST_LINE =
-  /^\s*Solo burst — no ally offensive CD overlapped(.*)\.$/;
+/** the ledger's own sentence (`NO_ALLY_CD_ON_HOLDER`, user ruling R94) */
+// (the sentence holds no pattern character)
+const SOLO_BURST_LINE = new RegExp(
+  String.raw`^\s*${NO_ALLY_CD_ON_HOLDER}(.*)\.$`,
+);
 
 /**
  * Hard invariant (user ruling R01, 2026-11-08, fact12 D22): a burst-ledger
- * `Solo burst` line that a teammate healer's Avenging Wrath (a Holy
+ * no-ally-cooldown line (`NO_ALLY_CD_ON_HOLDER`) that a teammate healer's Avenging Wrath (a Holy
  * Paladin's, `isHealerHeldOffensive` — no ally offensive CD there, fact11
  * D16, while KILL WINDOWS' `pressed inside` lists it) overlapped says so:
  * `(a healer's Avenging Wrath is not counted)` (`healerHeldNotCountedNote`).
@@ -1477,7 +1485,7 @@ export function checkBurstSoloHealerHeldNote(lines: string[]): string[] {
     ]);
     if (certain.length > 0 && note === "")
       failures.push(
-        `line ${i + 1}: Burst(line ${at}) ${fmtTime(from)}–${fmtTime(to)} 写 Solo burst,但队友治疗的 ${certain[0]!.spell} ${fmtTime(certain[0]!.p)} 与它重叠,缺注「${want.trim()}」`,
+        `line ${i + 1}: Burst(line ${at}) ${fmtTime(from)}–${fmtTime(to)} 写没有队友进攻大招在你身上,但队友治疗的 ${certain[0]!.spell} ${fmtTime(certain[0]!.p)} 与它重叠,缺注「${want.trim()}」`,
       );
     if (note !== "" && possible.length === 0)
       failures.push(
@@ -2747,7 +2755,11 @@ export function checkDeathTrinketCcConsistency(lines: string[]): string[] {
 const DISARM_LINE =
   /^\s*(\d+):(\d{2})\s+\[DISARM\]\s+(\S+) ← (.+?) \(by .*?\) \| (.*)$/;
 const TRINKET_USE_LINE =
-  /^\s*(\d+):(\d{2})\s+\[TRINKET\]\s+(\S+) used PvP trinket(?: out of (.+?) \(by )?/;
+  /^\s*(\d+):(\d{2})\s+\[(?:ENEMY )?TRINKET\]\s+(\S+) used PvP trinket(?: out of (.+?) \((?:by |reflected back\)))?/;
+/** `[trinket broke this disarm after ]Ns` — the producer's own head */
+const DISARM_TAIL_SPAN = new RegExp(
+  String.raw`^(?:${DISARM_TRINKET_BROKE_HEAD} after )?(<1|\d+)s\b`,
+);
 let disarmOfficialByName: Map<string, number> | undefined;
 function disarmOfficialSeconds(name: string): number | undefined {
   if (!disarmOfficialByName?.size) {
@@ -2804,9 +2816,7 @@ export function checkDisarmTrinketTail(lines: string[]): string[] {
   lines.forEach((line, i) => {
     const d = line.match(DISARM_LINE);
     if (!d) return;
-    const span = d[5]!.match(
-      /^(?:trinket broke this disarm after )?(<1|\d+)s\b/,
-    );
+    const span = d[5]!.match(DISARM_TAIL_SPAN);
     const at = Number(d[1]) * 60 + Number(d[2]);
     disarms.set(i, {
       unit: d[3]!,
@@ -2819,7 +2829,7 @@ export function checkDisarmTrinketTail(lines: string[]): string[] {
     const d = line.match(DISARM_LINE);
     if (!d) return;
     const tail = d[5]!;
-    if (/^trinket broke this disarm\b/.test(tail)) return;
+    if (tail.startsWith(DISARM_TRINKET_BROKE_HEAD)) return;
     const span = tail.match(/^(<1|\d+)s\b/);
     if (!span) return; // still on at the round end: nothing cut it
     const at = Number(d[1]) * 60 + Number(d[2]);
@@ -2875,17 +2885,15 @@ function unitKitsOf(lines: string[]): Array<{
         kit === null
           ? null
           : new Map<string, string>(
-              kit
-                .split(/\](?:, )/)
-                .map(
-                  (e) =>
-                    [
-                      // by the spell's own name (R74: a no-wall tag may
-                      // stand between the name and its bracket)
-                      kitNameWithoutNoWallTag(e.slice(0, e.indexOf(" ["))),
-                      e,
-                    ] as [string, string],
-                ),
+              kit.split(/\](?:, )/).map(
+                (e) =>
+                  [
+                    // by the spell's own name (R74: a no-wall tag may
+                    // stand between the name and its bracket)
+                    kitNameWithoutNoWallTag(e.slice(0, e.indexOf(" ["))),
+                    e,
+                  ] as [string, string],
+              ),
             ),
     });
   });
@@ -2996,9 +3004,7 @@ export function checkKitUnusedNote(lines: string[]): string[] {
     for (const entry of kit.split(/\](?:, )/)) {
       const at = entry.indexOf("[UNUSED");
       if (at < 0) continue;
-      const name = kitNameWithoutNoWallTag(
-        entry.slice(0, entry.indexOf(" [")),
-      );
+      const name = kitNameWithoutNoWallTag(entry.slice(0, entry.indexOf(" [")));
       const fail = (why: string) =>
         failures.push(
           `line ${i + 1}: <cooldowns> 的 ${name} [UNUSED…] ${why} —— ${entry.slice(at, at + 140)}`,
@@ -4990,9 +4996,16 @@ const ENEMY_DEF_LEGEND = /^\s*\[ENEMY DEF\] = /;
  * joined with "; " (`popped A; saved by external (B)`): the line regex takes
  * the whole cause and `KILL_ATTEMPT_SAVE_CLAUSE` reads each clause. The
  * FAILED clause is the line's last, or (I10, 2026-10-11) is followed by the
- * `| target in your team's …` fact clause, which is not part of the cause. */
+ * `| target in your team's …` fact clause, which is not part of the cause.
+ * Since T235 (rulings R98 + R115, 2026-11-24) an external is also named after
+ * a trinket or a break (`target trinketed out; [forced a full immunity …; ]
+ * saved by external (B)`): that lead is skipped and the save clause read —
+ * and so is each `S (m:ss) ended by the target's own action N.N s in` in the
+ * immunity's place (pipeline T325, user-approved wording 2026-11-28), which
+ * also leads a cause on its own (`Vanish (m:ss) ended by …; popped A`, user
+ * ruling 2026-11-28 option 2). */
 const KILL_ATTEMPT_DEFENSIVE = new RegExp(
-  String.raw`^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S+) — .*\| FAILED: ((?:popped |saved by external \(|self-saved \()[^|]+?)(?: \| ${KILL_ATTEMPT_OWN_CONTROL_LEAD}[^|]+)?\s*$`,
+  String.raw`^\s*\[(\d+):(\d\d)–(\d+):(\d\d)\] on (\S+) — .*\| FAILED: (?:(?:target trinketed out|broke out \([^()|]+\)); )?(?:(?:forced a full immunity|[A-Z][^;|()]*\(\d+:\d\d\) ${STEALTH_SELF_ENDED_WORDS})[^;|]*; )*((?:popped |saved by external \(|self-saved \()[^|]+?)(?: \| ${KILL_ATTEMPT_OWN_CONTROL_LEAD}[^|]+)?\s*$`,
 );
 const KILL_ATTEMPT_SAVE_CLAUSE =
   /^(?:popped ([^()]+?)|saved by external \(([^()]+)\)|self-saved \(([^()]+)\))$/;
@@ -5728,6 +5741,35 @@ export function checkKillAttemptOwnControlClause(lines: string[]): string[] {
   return failures;
 }
 
+/**
+ * Pipeline T325: the KILL ATTEMPTS legend explains `<Spell> (m:ss) ended by
+ * the target's own action N.N s in` (`KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND`)
+ * exactly when a line's `FAILED:` cause carries those words — a KILL line, or
+ * an attempt whose clause is not printed, gives no sentence. Its count at
+ * the commit: 605 3519/3519 and 1215 2955/2955 contexts hold it both ways.
+ */
+export function checkKillAttemptStealthSelfEndedLegend(
+  lines: string[],
+): string[] {
+  const carried = lines.some(
+    (l) =>
+      KILL_ATTEMPT_SPAN_LINE.test(l) &&
+      / \| FAILED: [^|]*/.exec(l)?.[0].includes(STEALTH_SELF_ENDED_WORDS),
+  );
+  const legend = lines.some((l) =>
+    l.includes(KILL_ATTEMPTS_STEALTH_SELF_ENDED_LEGEND),
+  );
+  if (carried && !legend)
+    return [
+      `KILL ATTEMPTS 有行的 FAILED 带 \`${STEALTH_SELF_ENDED_WORDS}\`,图例里没有解释它的那一句`,
+    ];
+  if (!carried && legend)
+    return [
+      `KILL ATTEMPTS 的图例解释了 \`${STEALTH_SELF_ENDED_WORDS}\`,却没有一行的 FAILED 带它`,
+    ];
+  return [];
+}
+
 /** The label an own-press `[ENEMY DEF]` line may open its parenthesis with
  * when its ability is neither an effect save nor a pressed self defensive:
  * a wall's `(N%…`, an immunity's `(immune…`, an area save's `(area)`. */
@@ -5807,7 +5849,12 @@ export function checkEnemyDefSaveEffect(lines: string[]): string[] {
     const stated = enemySaveEffectOfNote(after);
     const expected = ENEMY_SAVE_EFFECT_BY_NAME.get(spell);
     if (expected !== undefined) {
-      if (stated !== expected)
+      // …or its second effect (T324: Feign Death without Survival Tactics)
+      if (
+        stated !== expected &&
+        (stated === undefined ||
+          stated !== ENEMY_SAVE_ALT_EFFECT_BY_NAME.get(spell))
+      )
         failures.push(
           `line ${i + 1}: [ENEMY DEF] prints ${spell} as something other than its effect (${expected}): ${quoted}`,
         );
@@ -9101,6 +9148,7 @@ export function checkMatch(
   hardFailures.push(...checkKillAttemptBracketEnd(lines));
   hardFailures.push(...checkKillAttemptAlreadyUpStated(lines));
   hardFailures.push(...checkKillAttemptOwnControlClause(lines));
+  hardFailures.push(...checkKillAttemptStealthSelfEndedLegend(lines));
   hardFailures.push(...checkNoWindowAcrossSpiritOfRedemption(lines));
   hardFailures.push(...checkNoWindowAcrossOwnWall(lines));
   hardFailures.push(...checkNoWindowAcrossOwnSave(lines));

@@ -1,15 +1,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { CombatUnitSpec, LogEvent } from '@gladlog/parser-compat';
+import { CombatUnitReaction, CombatUnitSpec, LogEvent } from '@gladlog/parser-compat';
 
 import * as drAnalysis from '../../src/utils/drAnalysis';
 import {
   analyzeHealerExposureAtBurst,
   buildHealerCCReceivedEvents,
+  controlNeedsUnitTarget,
   formatEnemyCCKitHeader,
   formatHealerCCReceivedForContext,
   formatHealerExposureEntries,
+  healerInCombatFromMs,
 } from '../../src/utils/healerExposureAnalysis';
-import { makeAdvancedAction, makeAuraEvent, makeSpellCastEvent, makeUnit } from './testHelpers';
+import { makeAdvancedAction, makeAuraEvent, makeDamageEvent, makeSpellCastEvent, makeUnit } from './testHelpers';
 
 const MATCH_START = 1_000_000;
 
@@ -931,5 +933,401 @@ describe('healerExposureAnalysis — formatting', () => {
     expect(events[0].avoidanceToolsAvailable).toHaveLength(1);
     expect(events[0].avoidanceToolsAvailable[0].spellName).toBe('Fade');
     expect(events[0].avoidanceToolsAvailable[0].idleForSeconds).toBeCloseTo(5);
+  });
+});
+
+describe('healerExposureAnalysis — the healer must be a target (T305)', () => {
+  // one enemy 5 yd away whose kit (seen on a teammate) is `spellId`; window at 0:06
+  const setup = (
+    spellId: string,
+    spellName: string,
+    healerOver: Record<string, unknown> = {},
+    hid = 'h',
+    enemyOver: Record<string, unknown> = {},
+  ) => {
+    const healer = makeUnit(hid, {
+      advancedActions: [makeAdvancedAction(MATCH_START + 6_000, 0, 0)],
+      ...healerOver,
+    });
+    for (const a of healer.advancedActions) (a as any).advancedActorId = hid;
+    const enemy = makeUnit('e', {
+      name: 'E1',
+      spec: CombatUnitSpec.Rogue_Subtlety,
+      reaction: CombatUnitReaction.Hostile,
+      info: { talents: [], pvpTalents: [] },
+      advancedActions: [makeAdvancedAction(MATCH_START + 6_000, 5, 0)],
+      ...enemyOver,
+    });
+    for (const a of enemy.advancedActions) (a as any).advancedActorId = 'e';
+    const friendCCSummary: any = { ccInstances: [{ sourceName: 'E1', sourceId: 'e', spellId, spellName }] };
+    const units = [healer, enemy];
+    const combat = { startTime: MATCH_START, endTime: MATCH_START + 60_000, units: { [hid]: healer, e: enemy } } as any;
+    return () =>
+      analyzeHealerExposureAtBurst(
+        [{ fromSeconds: 6 }] as any,
+        [enemy],
+        healer,
+        { trinketUseTimes: [], ccInstances: [] } as any,
+        [friendCCSummary],
+        '1505',
+        MATCH_START,
+        units,
+        combat,
+      ).flatMap((r) => r.threats.map((t) => t.ccSpellName));
+  };
+  const prowl = (ms: number) => makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '5215', MATCH_START + ms, 'h', 'h', 'BUFF');
+
+  it('5376e795 r1 0:02: no control threatens a healer in Prowl', () => {
+    expect(setup('5211', 'Mighty Bash')()).toEqual(['Mighty Bash']);
+    expect(setup('5211', 'Mighty Bash', { auraEvents: [prowl(1_000)] })()).toEqual([]);
+  });
+
+  it('codex T305-1 #1, 310e5c6d r5 0:08: a control centred on its caster (Blinding Light) still lands on a healer in Prowl', () => {
+    expect(setup('105421', 'Blinding Light', { auraEvents: [prowl(1_000)] })()).toEqual(['Blinding Light']);
+  });
+
+  it('codex T305-1b #2/#3: a control read by its stun aura is judged by its cast (Shockwave 132168 → 46968 cone); a ground control (Freezing Trap) lands under Prowl; Storm Bolt does not', () => {
+    expect(setup('132168', 'Shockwave', { auraEvents: [prowl(1_000)] })()).toEqual(['Shockwave']);
+    expect(setup('3355', 'Freezing Trap', { auraEvents: [prowl(1_000)] })()).toEqual(['Freezing Trap']);
+    // Hammer of Justice (10 yd, no radius) needs its target
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [prowl(1_000)] })()).toEqual([]);
+  });
+
+  it('codex T305-1c #3, d9aa790f r2 0:09: a tether (Binding Shot) lands on a healer in Prowl; controlNeedsUnitTarget by the official targeting', () => {
+    expect(setup('117526', 'Binding Shot', { auraEvents: [prowl(1_000)] })()).toEqual(['Binding Shot']);
+    expect(controlNeedsUnitTarget('853')).toBe(true); // Hammer of Justice, aimed (6)
+    expect(controlNeedsUnitTarget('33786')).toBe(true); // Cyclone, aimed (6)
+    expect(controlNeedsUnitTarget('109248')).toBe(false); // Binding Shot, placed (138 / 87)
+    expect(controlNeedsUnitTarget('372245')).toBe(false); // Terror of the Skies ← Deep Breath, a path
+    expect(controlNeedsUnitTarget('132168')).toBe(false); // Shockwave stun ← 46968, a cone (104)
+    expect(controlNeedsUnitTarget('3355')).toBe(false); // Freezing Trap (ground)
+    expect(controlNeedsUnitTarget('132169')).toBe(false); // Storm Bolt ← 107570, 53/16: the area around the target too
+    expect(controlNeedsUnitTarget('5246')).toBe(false); // Intimidating Shout: the units around flee too (codex T305-1e #1)
+    expect(controlNeedsUnitTarget('1234195')).toBe(false); // Void Nova 53/16 (codex T305-1e #2)
+    expect(controlNeedsUnitTarget('377048')).toBe(false); // Absolute Zero ← Frostwyrm's Fury (codex T305-1e #3)
+    expect(controlNeedsUnitTarget('605')).toBe(true); // Mind Control
+    expect(controlNeedsUnitTarget('24394')).toBe(true); // Intimidation's stun ← 19577 / 474421, the pet's target
+    expect(controlNeedsUnitTarget('255723')).toBe(false); // Bull Rush stun ← 255654, a charge (codex T305-1d #1)
+    expect(controlNeedsUnitTarget('999999999')).toBe(false); // no targeting row
+  });
+
+  it('codex T305-1b #1, 2c207b38 r5 2:35: a Mind Controlled healer (flags read as a pet) is exposed to nothing', () => {
+    const charmedRow = (ms: number, flags: number) => ({
+      ...makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '1', MATCH_START + ms, 'e', 'Player-h'),
+      destUnitFlags: flags,
+    });
+    const run = (rows: any[]) => {
+      const go = setup('5211', 'Mighty Bash', { auraEvents: rows }, 'Player-h');
+      return go();
+    };
+    // 0x1148: hostile, player-controlled pet; 0x511: a friendly player
+    expect(run([charmedRow(4_000, 0x1148), charmedRow(8_000, 0x511)])).toEqual([]);
+    expect(run([charmedRow(4_000, 0x1148), charmedRow(5_000, 0x511)])).toEqual(['Mighty Bash']);
+    // codex T305-1h #2: the first ordinary row in the window's own ms — its own again
+    expect(run([charmedRow(4_000, 0x1148), charmedRow(6_000, 0x511)])).toEqual(['Mighty Bash']);
+  });
+
+  it('codex T305-1h #1, e7264a66 r4: a hide whose REMOVED was lost is over once a hostile cast was aimed at the healer', () => {
+    const meld = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '58984', MATCH_START + 1_000, 'h', 'h', 'BUFF');
+    const cheap = makeSpellCastEvent('1833', MATCH_START + 3_000, 'h', 'H', 'e', 'E1');
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld] })()).toEqual([]);
+    expect(
+      setup('853', 'Hammer of Justice', { auraEvents: [meld] }, 'h', { spellCastEvents: [cheap] })(),
+    ).toEqual(['Hammer of Justice']);
+    // …aimed inside its first half second (in flight): still hidden
+    const early = makeSpellCastEvent('1833', MATCH_START + 1_200, 'h', 'H', 'e', 'E1');
+    expect(
+      setup('853', 'Hammer of Justice', { auraEvents: [meld] }, 'h', { spellCastEvents: [early] })(),
+    ).toEqual([]);
+  });
+
+  it('codex T305-1i #1, 49643222 r2: a Mind Control removal still flagged controlled ends the charm; another aura removed then does not', () => {
+    const row = (e: LogEvent, id: string, ms: number, flags: number) => ({
+      ...makeAuraEvent(e, id, MATCH_START + ms, 'e', 'Player-h'),
+      destUnitFlags: flags,
+    });
+    const run = (rows: any[]) => setup('5211', 'Mighty Bash', { auraEvents: rows }, 'Player-h')();
+    const open = row(LogEvent.SPELL_AURA_APPLIED, '1', 4_000, 0x1148);
+    const free = row(LogEvent.SPELL_AURA_APPLIED, '1', 8_000, 0x511);
+    expect(run([open, row(LogEvent.SPELL_AURA_REMOVED, '605', 5_000, 0x1148), free])).toEqual(['Mighty Bash']);
+    expect(run([open, row(LogEvent.SPELL_AURA_REMOVED, '774', 5_000, 0x1148), free])).toEqual([]);
+  });
+
+  it('codex T305-1i #2 #3: a hide is over at a swing past its settle, and at a press aimed at the healer in the window ms', () => {
+    const meld = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '58984', MATCH_START + 4_000, 'h', 'h', 'BUFF');
+    const swing = (ms: number) => {
+      const d = makeDamageEvent(MATCH_START + ms, 100, 'h');
+      d.logLine.event = LogEvent.SWING_DAMAGE;
+      d.srcUnitId = 'e';
+      return d;
+    };
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld] })()).toEqual([]);
+    // #2 800 ms in: past HIDE_SETTLE_MS, short of the old 500 + 1,000
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld], damageIn: [swing(4_800)] })()).toEqual([
+      'Hammer of Justice',
+    ]);
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld], damageIn: [swing(4_300)] })()).toEqual([]);
+    // #3 a press aimed at the healer in the window's own ms
+    const fear = makeSpellCastEvent('5782', MATCH_START + 6_000, 'h', 'H', 'e', 'E1');
+    expect(
+      setup('853', 'Hammer of Justice', { auraEvents: [meld] }, 'h', { spellCastEvents: [fear] })(),
+    ).toEqual(['Hammer of Justice']);
+  });
+
+  it('codex T305-1j #1, 2c207b38 r1 2:32.500: a Mind Control removal that is the first controlled row ends the charm', () => {
+    const row = (e: LogEvent, id: string, ms: number, flags: number) => ({
+      ...makeAuraEvent(e, id, MATCH_START + ms, 'e', 'Player-h'),
+      destUnitFlags: flags,
+    });
+    const run = (rows: any[]) => setup('5211', 'Mighty Bash', { auraEvents: rows }, 'Player-h')();
+    const free = row(LogEvent.SPELL_AURA_APPLIED, '1', 8_000, 0x511);
+    expect(run([row(LogEvent.SPELL_AURA_REMOVED, '605', 4_000, 0x1148), free])).toEqual(['Mighty Bash']);
+    expect(run([row(LogEvent.SPELL_AURA_REMOVED, '774', 4_000, 0x1148), free])).toEqual([]);
+  });
+
+  it('codex T305-1j #2, 374b434a r1 0:13.728 / 310e5c6d r4 0:07.485: a hide removed in the window ms is over', () => {
+    const rows = (id: string, removeMs: number) => [
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, MATCH_START + 1_000, 'h', 'h', 'BUFF'),
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, id, MATCH_START + removeMs, 'h', 'h', 'BUFF'),
+    ];
+    for (const id of ['414664', '5215']) {
+      // Mass Invisibility (the interval path), Prowl (the stealth run)
+      expect(setup('853', 'Hammer of Justice', { auraEvents: rows(id, 6_001) })()).toEqual([]);
+      expect(setup('853', 'Hammer of Justice', { auraEvents: rows(id, 6_000) })()).toEqual(['Hammer of Justice']);
+    }
+  });
+
+  it('codex T305-1i #4, 50b433c2 r5 0:49.601: a Cyclone removed in the window ms no longer shields', () => {
+    const cyc = setup('853', 'Hammer of Justice', {
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '33786', MATCH_START + 3_000, 'x', 'h'),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, '33786', MATCH_START + 6_000, 'x', 'h'),
+      ],
+    });
+    expect(cyc()).toEqual(['Hammer of Justice']);
+  });
+
+  it('codex T305-1 #2, 18e3feae r1 0:30: a Cycloned healer is exposed to nothing; its Cyclone removed, it is', () => {
+    const cyc = (removeMs: number) =>
+      setup('5211', 'Mighty Bash', {
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '33786', MATCH_START + 5_000, 'x', 'h'),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, '33786', MATCH_START + removeMs, 'x', 'h'),
+        ],
+      })();
+    expect(cyc(9_000)).toEqual([]);
+    expect(cyc(5_500)).toEqual(['Mighty Bash']);
+    // and a caster-centred control does not land in it either
+    expect(
+      setup('105421', 'Blinding Light', {
+        auraEvents: [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '33786', MATCH_START + 5_000, 'x', 'h')],
+      })(),
+    ).toEqual([]);
+  });
+
+  it('Prowl is over at the healer\'s first own press, or at its logged REMOVED', () => {
+    const pressed = setup('5211', 'Mighty Bash', {
+      auraEvents: [prowl(1_000)],
+      spellCastEvents: [makeSpellCastEvent('774', MATCH_START + 4_000, 'h', 'H', 'h', 'H')],
+    });
+    expect(pressed()).toEqual(['Mighty Bash']);
+    const removed = setup('5211', 'Mighty Bash', {
+      auraEvents: [prowl(1_000), makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, '5215', MATCH_START + 5_000, 'h', 'h', 'BUFF')],
+    });
+    expect(removed()).toEqual(['Mighty Bash']);
+  });
+
+  it('an untargetable aura (Mass Invisibility) up at the window: no threat; removed before it: listed', () => {
+    const mi = (removeMs: number) =>
+      setup('5211', 'Mighty Bash', {
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '414664', MATCH_START + 5_000, 'm', 'h', 'BUFF'),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, '414664', MATCH_START + removeMs, 'm', 'h', 'BUFF'),
+        ],
+      })();
+    expect(mi(9_000)).toEqual([]);
+    expect(mi(5_500)).toEqual(['Mighty Bash']);
+  });
+
+  it('codex T305-1g: a fresh hide is no shield; Spectral Sight sees through; an aura of the window ms is its outcome; Phase Shift beats Mass Invisibility', () => {
+    const meld = (ms: number) => makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '58984', MATCH_START + ms, 'h', 'h', 'BUFF');
+    // #1 Shadowmeld 0.2 s before the window: Hammer still lands; 1 s before: dropped
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld(5_800)] })()).toEqual(['Hammer of Justice']);
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [meld(5_000)] })()).toEqual([]);
+    // #1 an enemy under Spectral Sight aims at a Prowling healer
+    const sight = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '188501', MATCH_START + 2_000, 'e', 'e', 'BUFF');
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [prowl(1_000)] }, 'h', { auraEvents: [sight] })()).toEqual([
+      'Hammer of Justice',
+    ]);
+    // #2 a Cyclone applied in the window's own ms: still listed
+    const cyc = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '33786', MATCH_START + 6_000, 'e', 'h', 'DEBUFF');
+    expect(setup('853', 'Hammer of Justice', { auraEvents: [cyc] })()).toEqual(['Hammer of Justice']);
+    // #3 Phase Shift inside a Mass Invisibility: nothing lands
+    const ev = (e: LogEvent, id: string, ms: number) => makeAuraEvent(e, id, MATCH_START + ms, 'm', 'h', 'BUFF');
+    expect(
+      setup('3355', 'Freezing Trap', {
+        auraEvents: [
+          ev(LogEvent.SPELL_AURA_APPLIED, '414664', 4_000),
+          ev(LogEvent.SPELL_AURA_APPLIED, '408558', 5_500),
+          ev(LogEvent.SPELL_AURA_REMOVED, '408558', 6_500),
+          ev(LogEvent.SPELL_AURA_REMOVED, '414664', 9_000),
+        ],
+      })(),
+    ).toEqual([]);
+  });
+
+  it('codex T305-1f #1: Mass Invisibility hides, it does not immune — a ground control (Freezing Trap) still lands; Phase Shift drops it', () => {
+    const under = (aura: string, spellId: string, name: string) =>
+      setup(spellId, name, {
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, aura, MATCH_START + 5_000, 'm', 'h', 'BUFF'),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, aura, MATCH_START + 9_000, 'm', 'h', 'BUFF'),
+        ],
+      })();
+    expect(under('414664', '3355', 'Freezing Trap')).toEqual(['Freezing Trap']);
+    expect(under('414664', '853', 'Hammer of Justice')).toEqual([]);
+    expect(under('408558', '3355', 'Freezing Trap')).toEqual([]);
+  });
+
+  it('Sap (out-of-combat targets only) is no threat once the healer traded a blow with the enemy team (user ruling 2026-11-27)', () => {
+    const hit = (ms: number, src: string) => ({ ...makeDamageEvent(MATCH_START + ms, 1000, 'h'), srcUnitId: src });
+    // never touched: listed
+    expect(setup('6770', 'Sap')()).toEqual(['Sap']);
+    // hit by the rogue at 0:03: in combat, Sap gone
+    expect(setup('6770', 'Sap', { damageIn: [hit(3_000, 'e')] })()).toEqual([]);
+    // the first blow comes after the window: still listed
+    expect(setup('6770', 'Sap', { damageIn: [hit(8_000, 'e')] })()).toEqual(['Sap']);
+    // its own heal is no interaction
+    expect(
+      setup('6770', 'Sap', { spellCastEvents: [makeSpellCastEvent('774', MATCH_START + 3_000, 'h', 'H', 'h', 'H')] })(),
+    ).toEqual(['Sap']);
+    // a hit from a unit outside the enemy team is none either
+    expect(setup('6770', 'Sap', { damageIn: [hit(3_000, 'x')] })()).toEqual(['Sap']);
+    // the in-combat read leaves other controls alone
+    expect(setup('5211', 'Mighty Bash', { damageIn: [hit(3_000, 'e')] })()).toEqual(['Mighty Bash']);
+  });
+
+  it('T312, 7686e97d r5 1:33: 灰烬觉醒的昏迷只对恶魔 / 亡灵生效,人形治疗不列;巫妖之躯期间才列', () => {
+    const lich = (event: LogEvent, ms: number) => makeAuraEvent(event, '49039', MATCH_START + ms, 'h', 'h', 'BUFF');
+    // a Humanoid healer: no threat
+    expect(setup('255941', 'Wake of Ashes')()).toEqual([]);
+    // Undead while Lichborne is up at the window (0:06)
+    expect(
+      setup('255941', 'Wake of Ashes', { auraEvents: [lich(LogEvent.SPELL_AURA_APPLIED, 2_000)] })(),
+    ).toEqual(['Wake of Ashes']);
+    // Lichborne gone before the window: a Humanoid again
+    expect(
+      setup('255941', 'Wake of Ashes', {
+        auraEvents: [lich(LogEvent.SPELL_AURA_APPLIED, 2_000), lich(LogEvent.SPELL_AURA_REMOVED, 5_000)],
+      })(),
+    ).toEqual([]);
+    // a Beast (Cat Form) is neither
+    expect(
+      setup('255941', 'Wake of Ashes', {
+        auraEvents: [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, '768', MATCH_START + 2_000, 'h', 'h', 'BUFF')],
+      })(),
+    ).toEqual([]);
+    // a control with no restriction is untouched by the form
+    expect(
+      setup('5211', 'Mighty Bash', { auraEvents: [lich(LogEvent.SPELL_AURA_APPLIED, 2_000)] })(),
+    ).toEqual(['Mighty Bash']);
+  });
+
+  it('healerInCombatFromMs: a hit on or from an enemy or its summon, the earliest; Infinity without one', () => {
+    const healer = makeUnit('h', {
+      damageIn: [{ ...makeDamageEvent(MATCH_START + 7_000, 10, 'h'), srcUnitId: 'e' }],
+      damageOut: [{ ...makeDamageEvent(MATCH_START + 5_000, 10, 'pet'), srcUnitId: 'h' }],
+    });
+    const enemy = { id: 'e' };
+    const pet = { id: 'pet', ownerId: 'e' };
+    expect(healerInCombatFromMs(healer, [enemy], [pet])).toBe(MATCH_START + 5_000);
+    expect(healerInCombatFromMs(healer, [enemy], [])).toBe(MATCH_START + 7_000);
+    expect(healerInCombatFromMs(makeUnit('h'), [enemy], [pet])).toBe(Infinity);
+  });
+});
+
+describe('healerExposureAnalysis — Capacitor Totem by its press (T356)', () => {
+  // user ruling 2026-11-29: with the 192058 press in hand the totem can go
+  // down anywhere in its 40 yd range, so its stun threatens within the 40 yd
+  // bound; a totem already down is read by its own 8 yd (21 with close-in)
+  const run = (
+    enemyX: number,
+    opts: { withCombat?: boolean; pressedAtS?: number; windowS?: number; resto?: boolean; boltsFromS?: number } = {},
+  ) => {
+    const W = opts.windowS ?? 20;
+    const healer = makeUnit('h', { advancedActions: [makeAdvancedAction(MATCH_START + W * 1000, 0, 0)] });
+    for (const a of healer.advancedActions) (a as any).advancedActorId = 'h';
+    const shaman = makeUnit('e', {
+      name: 'E1',
+      spec: opts.resto ? CombatUnitSpec.Shaman_Restoration : CombatUnitSpec.Shaman_Elemental,
+      reaction: CombatUnitReaction.Hostile,
+      info: opts.resto
+        ? { teamId: '1', specId: '264', talents: [], pvpTalents: ['1217092'] } // Storm Conduit
+        : { teamId: '1', specId: '262', talents: [], pvpTalents: [] },
+      advancedActions: [makeAdvancedAction(MATCH_START + W * 1000, enemyX, 0)],
+      spellCastEvents: [
+        ...(opts.pressedAtS === undefined
+          ? []
+          : [makeSpellCastEvent('192058', MATCH_START + opts.pressedAtS * 1000, 'e', 'E1', 'e', 'E1')]),
+        // Lightning Bolts, 2 s apart (Storm Conduit takes seconds off the press)
+        ...(opts.boltsFromS === undefined
+          ? []
+          : Array.from({ length: 5 }, (_, k) =>
+              makeSpellCastEvent('188196', MATCH_START + (opts.boltsFromS! + 2 * k) * 1000, 'h', 'H', 'e', 'E1'),
+            )),
+      ],
+    } as any);
+    for (const a of shaman.advancedActions) (a as any).advancedActorId = 'e';
+    const friendCCSummary: any = {
+      ccInstances: [{ sourceName: 'E1', sourceId: 'e', spellId: '118905', spellName: 'Capacitor Totem' }],
+    };
+    const units = [healer, shaman];
+    const combat = { startTime: MATCH_START, endTime: MATCH_START + 120_000, units: { h: healer, e: shaman } } as any;
+    return analyzeHealerExposureAtBurst(
+      [{ fromSeconds: W }] as any,
+      [shaman],
+      healer,
+      { trinketUseTimes: [], ccInstances: [] } as any,
+      [friendCCSummary],
+      '1505',
+      MATCH_START,
+      units,
+      opts.withCombat === false ? undefined : combat,
+    ).flatMap((r) => r.threats.map((t) => t.ccSpellName));
+  };
+
+  it('按键在手:30 码外的萨满也列出电能图腾;45 码超出 40 码上限不列', () => {
+    expect(run(30)).toEqual(['Capacitor Totem']);
+    expect(run(45)).toEqual([]);
+  });
+
+  it('近处照旧:15 码内按键在不在手都列', () => {
+    expect(run(15)).toEqual(['Capacitor Totem']);
+  });
+
+  it('读不到冷却账本(没有对局对象)时只按图腾自己的 21 码', () => {
+    expect(run(30, { withCombat: false })).toEqual([]);
+    expect(run(15, { withCombat: false })).toEqual(['Capacitor Totem']);
+  });
+
+  it('按键刚按过(60 秒冷却内)不列,远近都一样', () => {
+    expect(run(30, { pressedAtS: 10 })).toEqual([]);
+    expect(run(15, { pressedAtS: 10 })).toEqual([]);
+  });
+
+  it('codex 85-tk-L8-T356-1 #1:风暴导管把冷却减到窗口前时,按账本算按键在手,照样列出', () => {
+    // pressed at 10 s (60 s), five bolts from 20 s: the ledger has it back
+    // before 55 s, the unreduced cooldown not until 70 s
+    expect(run(30, { resto: true, pressedAtS: 10, boltsFromS: 20, windowS: 55 })).toEqual(['Capacitor Totem']);
+    // without the bolts it is still down at 55 s
+    expect(run(30, { resto: true, pressedAtS: 10, windowS: 55 })).toEqual([]);
+  });
+
+  it('账本按打印秒读:冷却 1:10.0 转好,1:09.6 的窗口(打印 1:09)还不算在手', () => {
+    // 605 39-2 r2: back at 1:59.06, read ready at 1:58.67 through the
+    // ledger's 0.5 s slack, and listed at 1:58 (controlListedWhileSpent)
+    expect(run(30, { pressedAtS: 10, windowS: 69.6 })).toEqual([]);
+    expect(run(15, { pressedAtS: 10, windowS: 69.6 })).toEqual([]);
+    expect(run(30, { pressedAtS: 10, windowS: 70.2 })).toEqual(['Capacitor Totem']);
   });
 });

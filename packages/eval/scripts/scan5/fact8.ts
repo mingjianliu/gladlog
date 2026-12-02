@@ -20,7 +20,9 @@
  *    of a tracked cooldown goes up with no press of it near, and no line of a
  *    press tag names it for that unit. Kind = `<side>/<spell>`. Log rows only:
  *    a row of the batch that re-states a unit (`RESTATE_BATCH` self rows,
- *    each within `RESTATE_BATCH_GAP_MS` of the one before) is no activation. Kind `unlogged press (dated)` (not
+ *    each within `RESTATE_BATCH_GAP_MS` of the one before) is no activation.
+ *    Nor is a press's own effect under another id that the product files
+ *    under `auraOffensiveOccurrences(…).pressOwnEffects` (T255 / R108). Kind `unlogged press (dated)` (not
  *    in the total): a cooldown whose aura stands for an unlogged press on
  *    the log's date (`AURA_PRESS_BY_ERA`, `auraStandsForPressAt`: Doom Winds
  *    before 12.1.5, fact11 D44 / user ruling 2026-11-05 — our side prints no
@@ -49,16 +51,19 @@ import {
   getEnglishSpellName,
   spellEffectData,
 } from "@gladlog/analysis/src/data/spellEffectData";
+import { hpReadingMaxHp } from "@gladlog/analysis/src/utils/advancedActions";
 import {
   AURA_PRESS_BY_ERA,
   auraStandsForPressAt,
 } from "@gladlog/analysis/src/utils/auraActivationEra";
+import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   isFormReshiftCast,
   isNoPressRow,
 } from "@gladlog/analysis/src/utils/castPress";
 import { SELF_SAVE_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { auraOffensiveOccurrences } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { OFFENSIVE_CD_SPELL_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
@@ -262,8 +267,12 @@ function staleDip(ctx: IRoundCtx): void {
       const last = rows[rows.length - 1];
       if (!last || tsOf(last) < endMs - 2000) continue;
       ctx.bump("staleDipWithDamage");
+      // a row's percentage is over the max the product reads it on
+      // (`hpReadingMaxHp`: a stale-max row over its new max — T243, 605
+      // s0/134-6: 475,786 / 1,020,030 logged, the max 927,300 by the next
+      // row, `[STATE] 51` = 475,786 / 927,300)
       const pct = (a: any) =>
-        (100 * a.advancedActorCurrentHp) / a.advancedActorMaxHp;
+        (100 * a.advancedActorCurrentHp) / hpReadingMaxHp(unit, a);
       if (printed - pct(last) <= STATE_SLACK_PCT) continue;
       // the fall off the highest row of the last 2 s, in the unit's own damage
       const fromMs = endMs - 2000;
@@ -383,7 +392,25 @@ function auraNoLine(ctx: IRoundCtx): void {
     if (m && PRESS_LINE.test(l))
       timed.push({ t: +m[1]! * 60 + +m[2]!, text: l });
   }
+  // the product's own bounds, with the round's players and bracket
+  // (`offensiveReadBounds`, setup.ts `roundBounds`): T308's run-on reads only
+  // on bounds that carry the units (sol 80-WSL-BW57-7, the class of #1 / #3)
+  const bounds = offensiveReadBounds(
+    ctx.start,
+    ctx.end,
+    ctx.players,
+    (ctx.legacy as any)?.startInfo?.bracket,
+  );
   for (const u of ctx.players) {
+    // the product's own selection of a press's own effect under another id,
+    // gone up while that press's aura ran (T255 / R108: Kingsbane's stacking
+    // 394095 inside the 385627 press) -- the press's, no activation
+    let ownEffects: { auraId: string; startMs: number }[] = [];
+    try {
+      ownEffects = auraOffensiveOccurrences(u, bounds).pressOwnEffects ?? [];
+    } catch {
+      ownEffects = [];
+    }
     const self = ((u.auraEvents ?? []) as any[]).filter(
       (a) =>
         ev(a) === APPLIED &&
@@ -432,6 +459,16 @@ function auraNoLine(ctx: IRoundCtx): void {
       // a REMOVED then APPLIED of one source in one instant is the same run,
       // extended (Dragonrage by Animosity)
       if (continuesRemovedRun(auraRows, a)) continue;
+      // the row itself: its own millisecond (the product's startMs is that
+      // row's, rebuilt from seconds -- round off the float), never a nearby
+      // one (a re-application 1 ms after a break is its own row; codex
+      // 80-WSL-BW57-1)
+      if (
+        ownEffects.some(
+          (o) => o.auraId === a.spellId && Math.round(o.startMs) === ms,
+        )
+      )
+        continue;
       const buttons = new Set([
         cast,
         a.spellId,

@@ -15,8 +15,8 @@
  *  - F  = a REFUSED Medallion press: the recorder's SPELL_CAST_FAILED 336126
  *         (`ctx.rawStreams().castFailed`, only the log owner's are logged)
  *         whose reason is the client's "item not ready" text in any locale
- *         (`ITEM_NOT_READY` below: the product's `OTHER_REFUSAL_REASONS["item not
- *         ready yet"]` plus ru / ko, which that list lacks). An F within
+ *         (`ITEM_NOT_READY` below: the product's `ITEM_NOT_READY_REASONS`,
+ *         every locale's text). An F within
  *         KEY_REPEAT_MS of an S of the same unit, either row order, is the
  *         key repeating on the press itself and is dropped. An F at f proves
  *         the trinket was NOT ready at f — and, cooldowns only counting down,
@@ -36,6 +36,7 @@
  * Rendered claims (context timeline; T = the printed second, the claim's
  * own instant x lies in [T, T+1)):
  *  - `[CC ON TEAM] N(..) ← … | trinket: ON CD (Ns left…)` → back in (T+N−1, T+N+1);
+ *    `(≤Ns left…)` (an unseen press) → back by T+N+1, no earlier bound;
  *  - a `[CC ON TEAM]` line of a trinket owner (≥1 S or F in the round) with no
  *    trinket note at all (no `trinket: ON CD`, `trinket broke this CC`,
  *    `PvP trinket NOT used`, `ended by their PvP trinket`) → ready at x;
@@ -100,7 +101,7 @@
  * but no press whose lock ends in the printed second B.
  */
 import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
-import { OTHER_REFUSAL_REASONS } from "@gladlog/analysis/src/context/spellOutcomeLines";
+import { ITEM_NOT_READY_REASONS } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { racialTrinketLockoutMs } from "@gladlog/analysis/src/data/racialAbilities";
 import {
   analyzePlayerCCAndTrinket,
@@ -142,14 +143,10 @@ const RACIAL_BY_NAME: Record<string, string> = {
   Stoneform: "20594",
   Fireblood: "265221",
 };
-/** "item not ready yet" in every client locale the corpus carries. The
- * product's list lacks ru and ko (corpus: 7 and 1 Medallion rows on the
- * 605 + wide captures) — added here until the product list has them. */
-const ITEM_NOT_READY: ReadonlySet<string> = new Set([
-  ...(OTHER_REFUSAL_REASONS["item not ready yet"] ?? []),
-  "Предмет еще не готов.",
-  "아직 사용할 준비가 안 됐습니다.",
-]);
+/** "item not ready yet" in every client locale the corpus carries — the
+ * product's own list (ru and ko joined it 2026-10-28; T418: the local copy
+ * that carried them meanwhile is gone). */
+const ITEM_NOT_READY: ReadonlySet<string> = new Set(ITEM_NOT_READY_REASONS);
 /** a refusal this close to a success of the same unit is the key repeating */
 const KEY_REPEAT_MS = 300;
 /** the Medallion's own aura is logged ≤ 150 ms before its cast row */
@@ -508,11 +505,13 @@ function claims(ctx: IRoundCtx): void {
       if (!u) continue;
       const T = Number(m[1]) * 60 + Number(m[2]);
       const e = evOf(u);
-      const cd = /trinket: ON CD \((\d+)s left/.exec(line);
+      const cd = /trinket: ON CD \((≤)?(\d+)s left/.exec(line);
       const broken = TRINKET_BREAK_NOTE.test(line);
       if (cd) {
-        const n = Number(cd[1]);
-        onCd(u, T, T + n - 1, T + n + 1, "[CC ON TEAM]", line);
+        const n = Number(cd[2]);
+        // `≤N` (an unseen press, 80-PIPE-267-M8 #6) bounds only the return:
+        // back by T+N+1, no earliest return claimed
+        onCd(u, T, cd[1] ? T + 1 : T + n - 1, T + n + 1, "[CC ON TEAM]", line);
       } else if (!broken && (e.S.length > 0 || e.F.length > 0))
         ready(u, T, "[CC ON TEAM] no trinket note", line);
       const noted = new Set<string>();
@@ -581,8 +580,12 @@ function pressVsModel(ctx: IRoundCtx): void {
     } catch {
       continue;
     }
-    const remAt = (t: number) =>
-      pvpTrinketRemainingSecondsAt(summary, (t - ctx.start) / 1000) ?? 0;
+    // An S tests the model's out claim, an F its ready claim (an unseen
+    // press is read for the claim each makes — T368, codex -1c #1).
+    const remAt = (t: number, hiddenClaim: "out" | "ready" = "out") =>
+      pvpTrinketRemainingSecondsAt(summary, (t - ctx.start) / 1000, {
+        hiddenClaim,
+      }) ?? 0;
     for (const s of e.S) {
       ctx.bump(C);
       const rem = remAt(s - MEDALLION_AURA_LEAD_S * 1000);
@@ -597,7 +600,7 @@ function pressVsModel(ctx: IRoundCtx): void {
     }
     for (const f of e.F) {
       ctx.bump(C);
-      const rem = remAt(f);
+      const rem = remAt(f, "ready");
       if (rem <= 0)
         ctx.violate(
           C,

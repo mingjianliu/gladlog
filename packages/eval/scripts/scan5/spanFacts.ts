@@ -23,6 +23,10 @@
  *  - `ledgerProcImmunityMissing` (D40): a teammate's proc immunity on the burst
  *    ledger's target for ≥ 0.5 s of the burst, the burst not naming it.
  *    9121b496 Burst #2: Peaceweaver 1:18.6–1:20.6.
+ *    Not asked of one the ledger leaves out under rulings R102 / R116 —
+ *    a school-limited immunity that reached none of the holder's damage in
+ *    the overlap and refused none of its attacks (`wallIsOutsideBurst`,
+ *    the ledger's own predicate).
  *  - `troughOnStaleMaxRow` (D60): a printed `low B% at m:ss` / `[STATE]` tick
  *    that only the row of a form shift reaches: current HP already on the new
  *    scale, max HP still the old one. 4f8a5947 2:33: 151364 / 1361920 = 11 %,
@@ -41,6 +45,14 @@ import {
   hpReadingMaxHp,
   staleMaxHpRows,
 } from "@gladlog/analysis/src/utils/advancedActions";
+import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
+import {
+  analyzeBurstLedger,
+  petsOf,
+  roundDamageEvidenceOf,
+  wallForSchoolTest,
+  wallIsOutsideBurst,
+} from "@gladlog/analysis/src/utils/burstLedger";
 import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration";
 import { ccLengthIsDrEvidence } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
@@ -53,6 +65,7 @@ import {
   DR_RESET_TICK_MS,
   isDiminishedLength,
 } from "@gladlog/analysis/src/utils/drAnalysis";
+import { documentRecordsAttackSpell } from "@gladlog/analysis/src/utils/incomingPressure";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
@@ -299,6 +312,73 @@ function drHalf(ctx: IRoundCtx): void {
   }
 }
 
+function procOutsideBurst(
+  ctx: IRoundCtx,
+  target: any,
+  on: any,
+  fromSec: number,
+  toSec: number,
+  onMs: number,
+  offMs: number,
+): boolean {
+  const owner = ctx.owner as any;
+  if (!owner) return false;
+  const players = ctx.players as any[];
+  const combat = ctx.legacy as any;
+  let entries: ReturnType<typeof analyzeBurstLedger>;
+  try {
+    entries = analyzeBurstLedger(
+      owner,
+      players.filter((p) => p.reaction === owner.reaction),
+      players.filter((p) => p.reaction !== owner.reaction),
+      combat,
+    );
+  } catch {
+    return false;
+  }
+  // the header prints both ends floored to the render grid
+  const e = entries.find(
+    (x) =>
+      Math.floor(x.fromSeconds) === fromSec &&
+      Math.floor(x.toSeconds) === toSec &&
+      x.dominantTarget?.unitId === target.id,
+  );
+  if (!e) return false;
+  // the ledger's own interval of this application (`buildAuraIntervals`
+  // joins a re-announced aura into one — dda874ae r2: two Peaceweaver
+  // applications 1.1 s apart are one wall, read once over its whole length)
+  const onS = (onMs - ctx.start) / 1000;
+  const iv = buildAuraIntervals(target, combat).find(
+    (x) =>
+      x.spellId === String(on.spellId) &&
+      x.fromS <= onS + 0.001 &&
+      x.toS >= onS - 0.001,
+  );
+  const ivFromMs = iv ? ctx.start + iv.fromS * 1000 : onMs;
+  const ivToMs = iv ? ctx.start + iv.toS * 1000 : offMs;
+  const hi = Math.min(ivToMs, ctx.start + e.toSeconds * 1000);
+  const pets = petsOf(owner, combat);
+  const damaging = roundDamageEvidenceOf([
+    ...players.filter((p) => p.reaction === owner.reaction),
+    ...pets,
+  ]);
+  return wallIsOutsideBurst(
+    wallForSchoolTest(String(on.spellId), {
+      carrierIsCaster: on.srcUnitId === target.id,
+      caster: ctx.units.find((u: any) => u.id === on.srcUnitId),
+      atMs: ivFromMs,
+    }),
+    owner,
+    pets,
+    target.id,
+    Math.max(ivFromMs, ctx.start + e.fromSeconds * 1000),
+    hi,
+    documentRecordsAttackSpell(Object.values(combat.units ?? {})),
+    damaging,
+    iv && hi === ivToMs ? iv.toRow : undefined,
+  );
+}
+
 function ledger(ctx: IRoundCtx): void {
   let from = 0;
   let to = 0;
@@ -330,6 +410,21 @@ function ledger(ctx: IRoundCtx): void {
         // the burst's bounds are floored seconds: the overlap it surely had
         const overlap = Math.min(offS, to) - Math.max(onS, from + 1);
         if (overlap < 0.5) continue;
+        // rulings R102 / R116: a school-limited one that reached none of
+        // the holder's damage there and refused none of its attacks is not
+        // the burst's — the ledger's own reading, on the ledger's own burst
+        if (
+          procOutsideBurst(
+            ctx,
+            unit,
+            on,
+            from,
+            to,
+            tsOf(on),
+            ctx.start + offS * 1000,
+          )
+        )
+          continue;
         ctx.bump("ledgerProcImmunityMissing");
         const name = getEnglishSpellName(on.spellId, on.spellName ?? "");
         if (!block.some((l) => l.includes(`${name} active ON THE TARGET`)))

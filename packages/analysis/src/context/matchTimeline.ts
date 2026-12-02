@@ -20,7 +20,7 @@ import "./resLedgerPrune";
 import "./stackedDefensives";
 import "./unitLabel";
 
-import { ICombatUnit } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 import { type BurstWindowDecisionPoint } from "../analysis/burstWindowDecisionPoints";
 import type { CdPriorHoldEpisode } from "../analysis/cdTriggerPrior";
@@ -220,6 +220,9 @@ export interface BuildMatchTimelineParams {
   allUnits?: ICombatUnit[];
   /** Arena zone id — the line-of-sight check of `summonReach` needs the map. */
   zoneId?: string;
+  /** The round, for readers of the shared cooldown model
+   * (`buildKillSequenceBlock`'s healer lock chain; pipeline T240). */
+  combat?: AtomicArenaCombat;
   stasisEvents?: IStasisEvent[];
   spiritOfRedemptionIntervals?: Array<{
     player: ICombatUnit;
@@ -466,6 +469,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   // ── Rot Pressure Detection (F147) ──────────────────────────────────────────
   emitRotPressureEntries({
     allPlayers,
+    allUnits: _allUnits,
     matchStartMs,
     matchEndMs,
     matchDurationS,
@@ -713,19 +717,18 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   )
     procLinesEmitted = true;
 
-  // fact7 class 3: an offensive form with no button (Void Metamorphosis)
-  if (
-    emitFriendlyFormEntries({
-      owner,
-      friends,
-      matchStartMs,
-      matchEndSeconds,
-      roundEndAtMs,
-      pid,
-      addEntry,
-    })
-  )
-    procLinesEmitted = true;
+  // fact7 class 3: an offensive form whose press the log writes only as the
+  // form (Void Metamorphosis, T291) — a [CD] line, no [PROC] legend
+  emitFriendlyFormEntries({
+    owner,
+    friends,
+    matchStartMs,
+    matchEndSeconds,
+    roundEndAtMs,
+    roundBounds,
+    pid,
+    addEntry,
+  });
 
   // fact8 class 5: a tracked cooldown's aura with no press of it
   if (
@@ -737,6 +740,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       matchStartMs,
       matchEndSeconds,
       roundEndAtMs,
+      roundBounds,
       pid,
       addEntry,
     })
@@ -748,7 +752,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   emitCcCastEntries({
     aoeCCEvents,
     consumedAoeEvents,
-    pid,
+    actorLabel,
     enemyPid,
     addEntry,
   });
@@ -882,6 +886,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       trinketLastUsedCount,
       dispelSummary,
       matchStartMs,
+      roundEndAtMs,
       matchEndSeconds,
       _allUnits,
       friends,
@@ -943,26 +948,29 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ownerCDs.filter((cd) => isControlCast(cd.spellId)).map((cd) => cd.spellId),
   );
   let enemyTrinketCount = 0;
-  ({ enemyTrinketCount, silenceLineCount } = emitCcOnEnemyEntries({
-    allUnits,
-    enemyCCSummaries,
-    enemies,
-    friends,
-    matchStartMs,
-    actorLabel,
-    roundBounds,
-    addEntry,
-    enemyPid,
-    enemyTrinketCount,
-    matchEndSeconds,
-    enemyDispelSummary,
-    params,
-    owner,
-    ownerRenderedCcIds,
-    enemyCcDrTag,
-    rosterSides,
-    silenceLineCount,
-  }));
+  ({ enemyTrinketCount, silenceLineCount, disarmLineCount } =
+    emitCcOnEnemyEntries({
+      allUnits,
+      enemyCCSummaries,
+      enemies,
+      friends,
+      matchStartMs,
+      roundEndAtMs,
+      actorLabel,
+      roundBounds,
+      addEntry,
+      enemyPid,
+      enemyTrinketCount,
+      matchEndSeconds,
+      enemyDispelSummary,
+      params,
+      owner,
+      ownerRenderedCcIds,
+      enemyCcDrTag,
+      rosterSides,
+      silenceLineCount,
+      disarmLineCount,
+    }));
 
   // ── Spell outcomes the log records and the timeline did not state ─────────
   // User ruling 2026-09-26 (reliability round 3 N10 / N18, ASK-batch10 with
@@ -1085,6 +1093,9 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     _allUnits,
     matchEndMs,
     owner,
+    params,
+    rawStreams,
+    bracket,
   });
 
   // ── [DMG SPIKE] events ─────────────────────────────────────────────────────
@@ -1211,6 +1222,9 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   emitStasisEntries({
     stasisEvents,
     addEntry,
+    owner,
+    enemies,
+    _allUnits,
   });
 
   // GH #176: after every other emitter, so a press another line already
