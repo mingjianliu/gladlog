@@ -139,6 +139,9 @@ interface INominee {
   flatS?: number;
   perEventS?: number;
   events?: readonly string[];
+  /** T332: with `events`, only damage rows of these spell ids (a name two
+   * spells share: the Death Knight's own Death and Decay beside Mograine's) */
+  eventIds?: readonly string[];
   /** T332: the events are the source's own casts of these names instead of
    * damage rows — later than `minAfterS` into the stretch; with
    * `castOnTarget`, on this target or with no target; with `consumes`, only
@@ -168,6 +171,48 @@ export const NOMINEES: readonly INominee[] = [
     talent: "387166",
     perEventS: 0.5,
     events: ["Channel Demonfire"],
+  },
+  // T332 second pass (tk-L3, 2026-12-02): what the spell descriptions of
+  // build 12.1.5.70391 say extends or refreshes the auras still past
+  {
+    // "Casts Death and Decay at his location that follows his position and
+    // extends the duration of your diseases by ${$s2/1000}.1 sec whenever
+    // it deals damage"; effect 1 (aura 4) basePoints 1000. Mograine's
+    // Death and Decay is 444474 (his damage folds into his owner's rows).
+    key: "Rider's Champion 444005 +1 s per hit of Mograine's Death and Decay 444474",
+    auras: ["191587", "1240996", "441277"],
+    talent: "444005",
+    perEventS: 1,
+    events: ["Death and Decay"],
+    eventIds: ["444474"],
+  },
+  {
+    // the same reading with no talent test (is 444005 in COMBATANT_INFO?)
+    key: "Mograine's Death and Decay 444474 +1 s per hit, any Unholy caster",
+    auras: ["191587", "1240996", "441277"],
+    spec: "252",
+    perEventS: 1,
+    events: ["Death and Decay"],
+    eventIds: ["444474"],
+  },
+  {
+    // "Increases the duration of Flame Shock by ${$s1/1000} sec"; effect 0
+    // aura 107 misc 1 basePoints 6000, class mask 0x10000000 (the mask Fire
+    // Elemental 188592's +100 % duration row carries)
+    key: "Erupting Lava 468574 +6 s",
+    auras: ["188389"],
+    talent: "468574",
+    flatS: 6,
+  },
+  {
+    // "Void Bolt extends the duration of your Shadow Word: Pain and
+    // Vampiric Touch on all nearby targets by 3 sec"; 231688 effect 0
+    // (aura 4) basePoints 3000
+    key: "Void Bolt 231688 +3 s per cast",
+    auras: ["34914", "589"],
+    spec: "258",
+    perEventS: 3,
+    casts: ["Void Bolt"],
   },
   // T332's Melt Armor nominee (+12 s per later Deep Breath cast) is gone:
   // T344 prices the user's ruling in the product (TOOLTIP_PER_HIT_DURATIONS
@@ -999,7 +1044,8 @@ export function run(ctx: IRoundCtx): void {
                     if (
                       h.destUnitId === dest.id &&
                       h.spellId &&
-                      evs.includes(nameOf(h.spellId))
+                      evs.includes(nameOf(h.spellId)) &&
+                      (!n.eventIds || n.eventIds.includes(String(h.spellId)))
                     )
                       events.push({ t: tsOf(h), addMs: n.perEventS * 1000 });
                 }
