@@ -98,7 +98,13 @@ const quantile = (sorted: number[], p: number) =>
 const args = parseArgs();
 
 type Cell = { name: string; ratios: [number[], number[]] };
+/** Which ratios a dump holds: a dump keeps only the numbers, so one written
+ * under another rule cannot be filtered after the fact — `--from-dump`
+ * refuses it and the corpus pass has to run again (codex 85-tk-L2-T450-1
+ * #3: a pre-T450 dump restored the ratios a fresh scan drops). */
+const RATIO_RULE = "T450: no window with an undated (timedAtLatest) entry";
 type Dump = {
+  ratioRule?: string;
   manifest: string;
   every: number;
   offset: number;
@@ -114,6 +120,12 @@ let source = {
 };
 if (args.fromDump) {
   const dump = JSON.parse(readFileSync(args.fromDump, "utf8")) as Dump;
+  if (dump.ratioRule !== RATIO_RULE) {
+    console.error(
+      `${args.fromDump} was written under ratio rule ${JSON.stringify(dump.ratioRule ?? "(none: before T450)")}, not ${JSON.stringify(RATIO_RULE)}: run the corpus pass again`,
+    );
+    process.exit(1);
+  }
   for (const [key, cell] of dump.cells) cells.set(key, cell);
   read = dump.filesRead;
   source = { manifest: dump.manifest, every: dump.every, offset: dump.offset };
@@ -168,27 +180,49 @@ if (args.fromDump) {
           if (paid.some((c) => c.cooldownSecondsOverride !== undefined))
             continue;
           const cap = Math.max(1, cd.charges ?? 1);
-          const ts = paid.map((c) => c.timeSeconds).sort((a, b) => a - b);
+          const sorted = [...paid].sort(
+            (a, b) => a.timeSeconds - b.timeSeconds,
+          );
           const key = `${cd.spellId}|${u.spec}`;
           const cell = cells.get(key) ?? {
             name: cd.spellName,
             ratios: [[], []],
           };
-          for (let i = 0; i + cap < ts.length; i++)
+          for (let i = 0; i + cap < sorted.length; i++) {
+            const from = sorted[i]!;
+            const to = sorted[i + cap]!;
+            // a press timed at the latest it can have been (`timedAtLatest`:
+            // an aura with no cast row dates it) gives no gap — from it the
+            // gap reads short, to it long, and the aura can be another
+            // spell's doing. A window with one anywhere in it is dropped,
+            // not re-paired across it (that would span two cooldowns): with
+            // two charges the middle entry is the spend that proves the
+            // recharge (codex 85-tk-L2-T450-1 #1, 402b1816 r1 Ice Barrier
+            // 47.5, 70.5*, 83.5 s). The reading `ownShortestRecast` and
+            // cooldownRecastScan (T316 / T339) already keep. Pipeline T450
+            // (GH #254 B270 F2).
+            if (sorted.slice(i, i + cap + 1).some((c) => c.timedAtLatest))
+              continue;
             cell.ratios[half]!.push(
               // T369: on the stated cooldown — the ratio
               // `earliestCooldownSecondsFor` multiplies back (a rating-
               // hasted one is not the same denominator across units)
-              (ts[i + cap]! - ts[i]!) /
+              (to.timeSeconds - from.timeSeconds) /
                 (cd.unhastedCooldownSeconds ?? cd.cooldownSeconds),
             );
+          }
           cells.set(key, cell);
         }
       }
     }
   }
   if (args.dump) {
-    const dump: Dump = { ...source, filesRead: read, cells: [...cells] };
+    const dump: Dump = {
+      ratioRule: RATIO_RULE,
+      ...source,
+      filesRead: read,
+      cells: [...cells],
+    };
     const tmp = `${args.dump}.tmp`;
     writeFileSync(tmp, JSON.stringify(dump));
     renameSync(tmp, args.dump);
