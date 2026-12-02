@@ -1014,6 +1014,25 @@ export function analyzeHealerExposureAtBurst(
 
 const EXPOSURE_ENTRY_TAG = "[HEALER EXPOSURE]   ";
 
+/**
+ * GH #225 R4 (user ruling 2026-12-02): the line's `<label> burst` stays, and
+ * the legend says what it is measured against — the burst window's damage
+ * rate on the team over the team's average rate across the WHOLE round
+ * (`avgDamageRate`, `enemyCDs.ts`), so damage taken later in the round moves
+ * a label printed earlier. Printed only when a `[HEALER EXPOSURE]` line is
+ * (`buildMatchContext`'s `healerExposureLinesRendered`); the prompt gate
+ * `checkHealerExposureLegendCarrier` reads this text and
+ * `HEALER_EXPOSURE_LINE_RE`.
+ */
+export const HEALER_EXPOSURE_DANGER_LEGEND: readonly string[] = [
+  "  [HEALER EXPOSURE] `Critical / High / Moderate / Low burst` = the burst window's danger, relative to this round: the window's",
+  "    damage rate on your team is weighed against your team's average damage rate over the WHOLE round (later damage counts too) — not a fixed amount.",
+];
+/** a `[HEALER EXPOSURE]` line (`formatHealerExposureEntries`), after its
+ * `m:ss` */
+export const HEALER_EXPOSURE_LINE_RE =
+  /^\d+:\d\d\s+\[HEALER EXPOSURE\]\s+(?:Critical|High|Moderate|Low) burst\b/;
+
 export interface IHealerExposureEntry {
   atSeconds: number;
   /** Single line, prefixed with `[HEALER EXPOSURE]   ` — callers prepend their own

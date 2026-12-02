@@ -1097,7 +1097,17 @@ export function buildMatchContext(
     killAttempts,
   });
 
+  // the timeline's own cut (`addEntry`): nothing after the round's end.
+  // The exposure and root lines are merged in after it was built and went
+  // past it (T85, wide s2/186 r6: a `[HEALER EXPOSURE]` at 1:28, a second
+  // after the deciding death, listing the dead hunter's controls)
+  const insertRoundEndS = (roundEndMs(combat) - combat.startTime) / 1000;
+  const exposureInRound = healerExposures.filter(
+    (e) => e.atSeconds <= insertRoundEndS,
+  );
   const timelineTextRaw = buildMatchTimeline({
+    // GH #225 R4: the legend line of the exposure label
+    healerExposureLinesRendered: exposureInRound.length > 0,
     rawStreams: options.rawStreams,
     // FT-T16 D15 "2b": the bars CC USE's `cast bar started N×` counts
     ownerControlCastBars: ownerControlCastBars(owner as ICombatUnit, combat),
@@ -1179,7 +1189,7 @@ export function buildMatchContext(
     return u ? rosterLabelOfUnit(u) : name;
   };
   const exposureInserts = formatHealerExposureEntries(
-    healerExposures,
+    exposureInRound,
     rosterLabelOfName,
   ).map((entry) => ({
     atSeconds: entry.atSeconds,
@@ -1209,11 +1219,7 @@ export function buildMatchContext(
   } catch {
     /* no positions → no root facts */
   }
-  // the timeline's own cut (`addEntry`): nothing after the round's end.
-  // These two are merged in after it was built and went past it (T85, wide
-  // s2/186 r6: a `[HEALER EXPOSURE]` at 1:28, a second after the deciding
-  // death, listing the dead hunter's controls)
-  const insertRoundEndS = (roundEndMs(combat) - combat.startTime) / 1000;
+  // (the round-end cut: `insertRoundEndS` above)
   tLines.push("");
   tLines.push(
     mergeTimestampedLines(

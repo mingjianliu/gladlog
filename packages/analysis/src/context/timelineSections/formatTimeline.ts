@@ -29,6 +29,7 @@ import {
   isShieldOnEnemyCdLine,
   selfSaveReductionNames,
 } from "../../utils/enemyDefensives";
+import { HEALER_EXPOSURE_DANGER_LEGEND } from "../../utils/healerExposureAnalysis";
 import { deferralShieldNames } from "../../utils/incomingPressure";
 import { ROUND_ENDED_WORDS, roundEndLegend } from "../../utils/roundEnd";
 import { selfDefensiveLabelLegends } from "../../utils/selfDefensiveMechanism";
@@ -475,6 +476,10 @@ export function formatTimeline(
     "  [ROOT] = a root that left its target unable to reach anyone (melee: no enemy in melee range; healer: a damaged",
     "    ally out of range/LoS; ranged: no enemy in range/LoS) for the stated seconds — only such roots are listed; roots",
     "    that changed nothing are omitted. Roots have no DR tier and are not hard CC (the rooted player can still cast).",
+    // GH #225 R4 (user ruling 2026-12-02): what the burst label is relative to
+    ...(ctx.params.healerExposureLinesRendered
+      ? HEALER_EXPOSURE_DANGER_LEGEND
+      : []),
     "  [OFFENSIVE WINDOW] `X on <unit>` = damage DEALT TO that unit (it is the victim, not the dealer);",
     "    its `peak spike` figure covers the spike's own sub-window, printed after it — not the whole offensive window.",
     // T12 ③ (user ruling 2026-10-10): which spike a header names —

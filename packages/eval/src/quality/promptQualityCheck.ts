@@ -246,7 +246,11 @@ import {
   DURING_NO_SHARE,
 } from "@gladlog/analysis/src/utils/externalDamage";
 import { FORCED_MOVE_TEXT } from "@gladlog/analysis/src/utils/forcedDisplacement";
-import { parseEnemyCcKitLine } from "@gladlog/analysis/src/utils/healerExposureAnalysis";
+import {
+  HEALER_EXPOSURE_DANGER_LEGEND,
+  HEALER_EXPOSURE_LINE_RE,
+  parseEnemyCcKitLine,
+} from "@gladlog/analysis/src/utils/healerExposureAnalysis";
 import {
   CONTESTED_LINE_RE_SRC,
   contestedTailForm,
@@ -6020,6 +6024,28 @@ export function checkEnemyDefSaveEffect(lines: string[]): string[] {
 }
 
 /**
+ * GH #225 R4 (user ruling 2026-12-02): the `[HEALER EXPOSURE]` burst label's
+ * legend entry (`HEALER_EXPOSURE_DANGER_LEGEND`) stands exactly when a
+ * `[HEALER EXPOSURE]` line does (`HEALER_EXPOSURE_LINE_RE`) — never without
+ * one, never missing beside one.
+ */
+export function checkHealerExposureLegendCarrier(lines: string[]): string[] {
+  const legendAt = lines.findIndex(
+    (l) => l === HEALER_EXPOSURE_DANGER_LEGEND[0],
+  );
+  const carried = lines.some((l) => HEALER_EXPOSURE_LINE_RE.test(l));
+  if (legendAt >= 0 && !carried)
+    return ["[HEALER EXPOSURE] legend explains a burst label no line carries"];
+  if (legendAt < 0 && carried)
+    return [
+      "[HEALER EXPOSURE] line's burst label printed without its legend entry (relative to the whole round)",
+    ];
+  if (legendAt >= 0 && lines[legendAt + 1] !== HEALER_EXPOSURE_DANGER_LEGEND[1])
+    return ["[HEALER EXPOSURE] legend entry printed incomplete"];
+  return [];
+}
+
+/**
  * User rulings R58 + R61 (2026-11-18): Greater Invisibility
  * (`INVISIBLE_FACT_LINE_IDS`) is no damage reduction and no immunity — its
  * 60 % wall row stood on a buff nothing triggers (0 rows in 605 files,
@@ -9133,6 +9159,7 @@ export function checkMatch(
   hardFailures.push(...checkEnemyDefRefConsistency(lines));
   hardFailures.push(...checkEnemyDefSaveEffect(lines));
   hardFailures.push(...checkInvisibilityIsNoDefense(lines));
+  hardFailures.push(...checkHealerExposureLegendCarrier(lines));
   hardFailures.push(...checkFormCooldownPressSpacing(lines));
   hardFailures.push(...checkEnemyDefEndNotLogged(lines));
   hardFailures.push(...checkSchoolLimitedImmuneLabel(lines));

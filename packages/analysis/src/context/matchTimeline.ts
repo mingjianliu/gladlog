@@ -224,6 +224,9 @@ export interface BuildMatchTimelineParams {
    * (`buildKillSequenceBlock`'s healer lock chain; pipeline T240). */
   combat?: AtomicArenaCombat;
   stasisEvents?: IStasisEvent[];
+  /** GH #225 R4: a `[HEALER EXPOSURE]` line is merged into this timeline
+   * (`buildMatchContext`): the legend explains its burst label */
+  healerExposureLinesRendered?: boolean;
   spiritOfRedemptionIntervals?: Array<{
     player: ICombatUnit;
     intervals: ISpiritOfRedemptionInterval[];
