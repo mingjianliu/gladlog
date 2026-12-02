@@ -1141,6 +1141,81 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
     expect(isStasisReplayCast(v, "361509", 111_442)).toBe(true);
     expect(isStasisReplayCast(v, "364343", 111_076)).toBe(true);
   });
+  describe("codex 80-WSL-BWC-3: doses of one millisecond claim one press each", () => {
+    const pair = [
+      aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+      aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 100_644),
+      aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_642),
+      aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_642),
+      aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_642),
+      aura(LogEvent.SPELL_AURA_REMOVED, "370562", 110_708),
+    ];
+    it("#1: two presses both at the pair — the first dose takes the later, the second the other", () => {
+      const v = unit(pair, [
+        cast("370537", "Stasis", 99_900),
+        cast("366155", "Reversion", 100_632),
+        cast("361509", "Living Flame", 102_570),
+        cast("364343", "Echo", 102_632),
+        cast("366155", "Reversion", 110_720),
+        cast("364343", "Echo", 111_076),
+        cast("361509", "Living Flame", 111_442),
+      ]);
+      expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([
+        "Reversion",
+        "Echo",
+        "Living Flame",
+      ]);
+      expect(isStasisReplayCast(v, "361509", 111_442)).toBe(true);
+    });
+    it("#2: a Verdant Embrace's flight and landing are one press — they fill one dose, not both", () => {
+      const v = unit(pair, [
+        cast("370537", "Stasis", 99_900),
+        cast("366155", "Reversion", 100_632),
+        cast("361509", "Living Flame", 102_394),
+        cast("360995", "Verdant Embrace", 102_562),
+        cast("361195", "Verdant Embrace", 102_632),
+        cast("366155", "Reversion", 110_720),
+        cast("361195", "Verdant Embrace", 111_076),
+        cast("361509", "Living Flame", 111_442),
+      ]);
+      expect(extractStasisEvents(v, combat)[0]!.spells).toEqual([
+        "Reversion",
+        "Verdant Embrace",
+        "Living Flame",
+      ]);
+      expect(isStasisReplayCast(v, "361509", 111_442)).toBe(true);
+    });
+    it("#3: two relisting pairs in one millisecond take one backfill slot — the later pair keeps its own", () => {
+      const v = unit(
+        [
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", 100_644),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", 100_644),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", 100_644),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", 100_644),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", 101_750),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", 101_750),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_642),
+          aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_642),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370562", 110_708),
+        ],
+        [
+          cast("370537", "Stasis", 99_900),
+          cast("366155", "Reversion", 100_632),
+          cast("364343", "Echo", 101_740),
+          cast("361509", "Living Flame", 102_632),
+          cast("366155", "Reversion", 110_720),
+          cast("364343", "Echo", 111_076),
+          cast("361509", "Living Flame", 111_442),
+        ],
+      );
+      // (no REMOVED_DOSE: the release line stays `stored before this
+      // round` — the replays are still the doses')
+      expect(isStasisReplayCast(v, "366155", 110_720)).toBe(true);
+      expect(isStasisReplayCast(v, "364343", 111_076)).toBe(true);
+      expect(isStasisReplayCast(v, "361509", 111_442)).toBe(true);
+    });
+  });
   it("T352: a full-length ready aura the Evoker died under released nothing", () => {
     const v = {
       ...unit(

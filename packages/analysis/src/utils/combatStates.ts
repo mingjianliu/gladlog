@@ -613,7 +613,11 @@ function stasisStoredDoses(
   // pairs are re-listings and stay out: read as doses wholesale they gave
   // 32 | 86 releases a fourth or fifth "stored" spell.
   if (doseMs.length < STASIS_STORED_SPELLS) {
-    const relisted = doseRows(unit.auraEvents, LogEvent.SPELL_AURA_REMOVED)
+    // (one ms once: two pairs listed in one ms are one relisting — codex
+    // 80-WSL-BWC-3 #3)
+    const relisted = [
+      ...new Set(doseRows(unit.auraEvents, LogEvent.SPELL_AURA_REMOVED)),
+    ]
       .filter(
         (ms) =>
           !doseMs.includes(ms) &&
@@ -643,10 +647,15 @@ function stasisStoredDoses(
       doseMs.push(ms);
     }
   }
-  // two doses of one millisecond take distinct casts: the one a dose there
-  // already named is not the next one's (0273385f r0: Echo 10 ms before the
-  // pair, Living Flame 248 ms before — both doses named Echo)
+  // two doses of one millisecond take distinct presses: each claims one —
+  // the latest of its choice, with that press's other rows (its other ids, a
+  // Verdant Embrace's flight beside its landing) — and the next one's is
+  // another (0273385f r0: Echo 10 ms before the pair, Living Flame 248 ms
+  // before — both doses named Echo; codex 80-WSL-BWC-3 #1 #2: one dose
+  // took both presses, or a landing and its own flight filled both)
   const takenAt = new Map<number, Set<(typeof casts)[number]>>();
+  const samePress = (a: number, b: number) =>
+    Math.abs(a - b) <= STASIS_ONE_PRESS_ROWS_MS;
   return doseMs
     .sort((a, b) => a - b)
     .map((d) => {
@@ -675,7 +684,7 @@ function stasisStoredDoses(
       // of one spell's rows under several ids, the last is the stored one
       // (Verdant Embrace's flight 360995 never replays, its landing 361195
       // does); rows of one moment both stand (Living Flame 361509 + 361469)
-      const chosen = near.filter(
+      const named = near.filter(
         (c) =>
           !near.some(
             (o) =>
@@ -683,7 +692,18 @@ function stasisStoredDoses(
               (o.refMs ?? 0) > (c.refMs ?? 0) + STASIS_ONE_PRESS_ROWS_MS,
           ),
       );
-      for (const c of chosen) taken.add(c);
+      const latest = named.reduce<(typeof named)[number] | undefined>(
+        (m, c) => (m && (m.refMs ?? 0) >= (c.refMs ?? 0) ? m : c),
+        undefined,
+      );
+      const shared = doseMs.filter((x) => x === d).length > 1;
+      const chosen =
+        shared && latest
+          ? named.filter((c) => samePress(c.pressMs, latest.pressMs))
+          : named;
+      if (shared && latest)
+        for (const c of casts)
+          if (samePress(c.pressMs, latest.pressMs)) taken.add(c);
       return (
         chosen
           // a candidate that had landed before the storing is dropped from the
