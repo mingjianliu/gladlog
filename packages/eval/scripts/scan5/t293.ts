@@ -14,11 +14,15 @@
  *    fired from `RESPONSE_PRE_MS` before the point landed on the unit in the
  *    span a follow-up can read, `(t − RESPONSE_PRE_MS, t + 2 ×
  *    RESPONSE_WINDOW_MS]` (a break press may sit that far before the
- *    point). A BOUND: the point does not carry which press's follow-up
- *    credited it, and a heal is taken for the proc's by its spell alone, so
- *    a row here may be credited by its other heals, or by the owner's own
- *    press of the proc's spell — the rows that leave under the fix are the
- *    ones the proc's healing decided. Kind = the proc.
+ *    point). Kind = the proc — or, out of the total, `other heals reach the
+ *    bar` (GH #250, T428): a break press of the crisis window
+ *    (`CRISIS_BREAK_PRESS_IDS`, the producer's set) whose
+ *    `RESPONSE_WINDOW_MS` follow-up reaches `SELF_HEAL_BIG` of the point's
+ *    `maxHp` on the owner's self-heals with every heal of the fired procs'
+ *    spells left out: the credit stands whatever the procs did. What stays
+ *    in the total is a credit only heals of a proc's spell reach (the
+ *    owner's own press of that spell among them: those rows are read by
+ *    hand).
  *  - `crisisProcPointReading`: an inventory (outside the total) of every
  *    crisis point a proc fired in (`procNames`), with what the producer
  *    read there — selfHeal, carriedHeal, responded, the fresh amount and
@@ -27,6 +31,7 @@
  *    follow-up's).
  */
 import {
+  CRISIS_BREAK_PRESS_IDS,
   crisisDecisionPoints,
   RESPONSE_PRE_MS,
   RESPONSE_WINDOW_MS,
@@ -34,7 +39,7 @@ import {
 } from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
 import { ownProcMarkers } from "@gladlog/analysis/src/utils/procTriggeredCast";
 
-import { type IRoundCtx, tsOf } from "./ctx";
+import { type IRoundCtx, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = [
   "crisisSelfHealProcFollowUp",
@@ -42,8 +47,14 @@ export const CHECKS = [
 ] as const;
 /** an inventory, not a defect count: every row is outside the total */
 const READING = "reading";
+/** GH #250 (T428): a point whose credit stands with every heal of the
+ * fired procs' spells left out — some break press's follow-up reaches the
+ * bar on the owner's other self-heals alone — makes a true `selfHeal`
+ * claim whatever the procs did: no defect, out of the total */
+const OTHER_HEALS = "other heals reach the bar";
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   `crisisProcPointReading|${READING}`,
+  `crisisSelfHealProcFollowUp|${OTHER_HEALS}`,
 ]);
 
 export function run(ctx: IRoundCtx): void {
@@ -93,9 +104,38 @@ export function run(ctx: IRoundCtx): void {
         0,
       );
       const names = [...new Set(fired.map((m) => m.name))].sort().join(" + ");
+      // a break press of the crisis window (the producer's follow-up
+      // windows: `CRISIS_BREAK_PRESS_IDS`, `RESPONSE_WINDOW_MS` after it)
+      // whose follow-up reaches the bar on the owner's self-heals with
+      // every heal of these procs' spells left out
+      const maxHp = p.maxHp ?? 0;
+      const otherHealsReachBar =
+        maxHp > 0 &&
+        successesOf(u).some((c: any) => {
+          const pt = tsOf(c);
+          if (
+            !CRISIS_BREAK_PRESS_IDS.has(String(c.spellId ?? "")) ||
+            pt < p.tMs - RESPONSE_PRE_MS ||
+            pt > p.tMs + RESPONSE_WINDOW_MS
+          )
+            return false;
+          const other = ((u.healIn ?? []) as any[])
+            .filter(
+              (h) =>
+                h.srcUnitId === u.id &&
+                !ids.has(String(h.spellId ?? "")) &&
+                tsOf(h) > pt &&
+                tsOf(h) <= pt + RESPONSE_WINDOW_MS,
+            )
+            .reduce(
+              (n, h) => n + Math.abs(h.effectiveAmount ?? h.amount ?? 0),
+              0,
+            );
+          return other / maxHp >= SELF_HEAL_BIG;
+        });
       ctx.violate(
         C,
-        names,
+        otherHealsReachBar ? OTHER_HEALS : names,
         p.tMs,
         `${ctx.roundKey}|${u.id}|${p.tMs}`,
         `${u.spec} crisis at ${((p.tMs - ctx.start) / 1000).toFixed(0)}s: selfHeal credited, fresh ${p.selfHealFreshPct ?? 0}% (all self heals ${p.selfHealPct}%), ${names} healed ${sum} in ${heals.length} rows after the point`,

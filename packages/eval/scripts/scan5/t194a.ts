@@ -53,7 +53,11 @@
  *    product's own `logDatedAt` (the two `zoneBandTakes` sides answer
  *    differently only inside `STATED_ZONE_UNCERTAINTY_MS` after the cutover).
  *    Kind = the cutover constant's name. Out of the total: `no stated
- *    instant` (a round that carries no clock offset). Counted: every round.
+ *    instant` (a round that carries no clock offset), and `regional band
+ *    (ruled): <name>` — a round inside a later region's go-live band
+ *    (`inRegionalGoliveBand`, the reading `logDatedAt` takes there), whose
+ *    side is a ruling, not zone uncertainty (GH #250: 1215's 20 EU rounds
+ *    of 10-14). Counted: every round.
  *    The cutovers are every exported `*_EPOCH_MS` of packages/analysis/src;
  *    `DR_RESET_CUTOVER_EPOCH_MS` and data/talentMitigationModifiers.ts's
  *    `HOTFIX_2026_08_25_EPOCH_MS` restate an instant listed here and are
@@ -68,7 +72,11 @@ import {
 } from "@gladlog/analysis/src/utils/buffDuration";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { PATCH_121_GOLIVE_EPOCH_MS } from "@gladlog/analysis/src/utils/drAnalysis";
-import { logDatedAt, logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import {
+  inRegionalGoliveBand,
+  logDatedAt,
+  logInstantOf,
+} from "@gladlog/analysis/src/utils/logEra";
 import { timeStopHeldSeconds } from "@gladlog/analysis/src/utils/offListPress";
 import {
   CALL_OF_OHNAHRA_HOTFIX_EPOCH_MS,
@@ -107,6 +115,10 @@ const CF_PHASES = {
   other: "second phase neither 9 nor 13 s",
 } as const;
 const ZB_NONE = "no stated instant";
+/** a round inside a region's later go-live band (`inRegionalGoliveBand`):
+ * the band side there is a ruling (user 2026-11-27), not a zone the
+ * stated instant cannot tell — out of the total (GH #250) */
+const ZB_REGIONAL = "regional band (ruled): ";
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   `${SK}|${SK_AGREES}`,
   `${SK}|${SK_ALL_CUT}`,
@@ -126,6 +138,7 @@ const SK_OFF_KIND =
  * shorter side.
  */
 export function outOfTotalKind(check: string, kind: string): boolean {
+  if (check === ZB) return kind.startsWith(ZB_REGIONAL);
   if (check !== SK) return false;
   const m = SK_OFF_KIND.exec(kind);
   return m !== null && Number(m[2]) < Number(m[1]);
@@ -443,9 +456,10 @@ function statedInstantInZoneBand(ctx: IRoundCtx): void {
         stated,
       );
     if (side("before") === side("since")) continue;
+    const regional = inRegionalGoliveBand(cutoverEpochMs, stated);
     ctx.violate(
       ZB,
-      name,
+      regional ? `${ZB_REGIONAL}${name}` : name,
       ctx.start,
       name,
       `stated ${new Date(stated.statedMs).toISOString()}, ${Math.round((stated.statedMs - cutoverEpochMs) / 60_000)} min after ${name} (${new Date(cutoverEpochMs).toISOString()})`,

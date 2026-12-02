@@ -198,15 +198,7 @@ export function logDatedAt<T>(dated: ILogDated<T>, at: LogInstant): T {
     if (fromCutover < 0) return dated.before;
     // a region the change reached later (`REGIONAL_GOLIVE_BANDS`), decided
     // by the instant the lobby opened
-    const regionBandUntil =
-      at.region === undefined
-        ? undefined
-        : REGIONAL_GOLIVE_BANDS.get(dated.cutoverEpochMs)?.[at.region];
-    if (
-      regionBandUntil !== undefined &&
-      (at.lobbyMs ?? at.statedMs) < regionBandUntil
-    )
-      return band();
+    if (inRegionalGoliveBand(dated.cutoverEpochMs, at)) return band();
     if (fromCutover >= STATED_ZONE_UNCERTAINTY_MS) return dated.since;
     return band();
   }
@@ -344,3 +336,21 @@ const REGIONAL_GOLIVE_BANDS: ReadonlyMap<
   number,
   Readonly<Record<string, number>>
 > = new Map([[PATCH_1215_GOLIVE_EPOCH_MS, PATCH_1215_REGION_BANDS]]);
+
+/**
+ * Is a stated instant at or after a cutover inside the band of a region the
+ * change reached later (`REGIONAL_GOLIVE_BANDS`, decided by the instant the
+ * lobby opened)? There `logDatedAt` reads the band side by ruling (12.1.5:
+ * EU's whole 10-14, user 2026-11-27), not for a zone it cannot tell — the
+ * one test `logDatedAt` and scan5/t194a's `statedInstantInZoneBand` share
+ * (GH #250).
+ */
+export function inRegionalGoliveBand(
+  cutoverEpochMs: number,
+  at: IStatedLogInstant,
+): boolean {
+  if (!(at.statedMs - cutoverEpochMs >= 0) || at.region === undefined)
+    return false;
+  const until = REGIONAL_GOLIVE_BANDS.get(cutoverEpochMs)?.[at.region];
+  return until !== undefined && (at.lobbyMs ?? at.statedMs) < until;
+}

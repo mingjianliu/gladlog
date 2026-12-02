@@ -234,6 +234,9 @@ export interface DecisionPoint {
    * name — for the "you auto-triggered X" phrasing; empty when none */
   procNames: string[];
   selfHealPct: number;
+  /** the max HP every percent of this point is read against (the
+   * crossing's sample) — scan5/t293 prices a follow-up with it (T428) */
+  maxHp?: number;
   /** `selfHealFresh` as a whole percent of max HP — the value the `selfHeal`
    * response test compares with SELF_HEAL_BIG: heals from spells the owner
    * pressed inside the window, a proc's healing and HoTs already ticking
@@ -321,7 +324,9 @@ export const CRISIS_MOBILITY_PRESS_IDS: ReadonlySet<string> = new Set([
   "252216", // Tiger Dash
   "358267", // Hover
 ]);
-const CRISIS_BREAK_PRESS_IDS = new Set<string>([
+/** the presses whose `RESPONSE_WINDOW_MS` follow-up is credited to the
+ * crisis (trinket, break racial); scan5/t293 reads the same set */
+export const CRISIS_BREAK_PRESS_IDS = new Set<string>([
   ...PVP_TRINKET_SPELL_IDS,
   ...BREAK_RACIAL_SPELL_IDS,
 ]);
@@ -1259,6 +1264,7 @@ export function crisisDecisionPoints(
       responded,
       procNames: [...new Set(procsIn.map((m) => m.name))],
       selfHealPct: Math.round(selfHeal * 100),
+      maxHp: x.max,
       selfHealFreshPct: Math.floor(selfHealFresh * 100),
       // distinct presses — the cast rows themselves, so two presses of one
       // spell in one ms count twice (codex 20-F15-23)

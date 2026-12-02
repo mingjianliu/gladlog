@@ -26,14 +26,23 @@
  *    (APPLIED or REFRESH within 1 s of the cast) has no REMOVED until the
  *    round's end (a REMOVED inside the round), nor a later ledger entry of
  *    the spell before the span's end.
- *    Checked = ledger spells whose caster aura is found. Kind = the spell.
+ *    Checked = ledger spells whose caster aura is found. Kind = the spell;
+ *    a span that runs to the aura's official end is `AT_DEADLINE_KIND`, out
+ *    of the total (T308's ruling — scan5/t308 gates what lies past it).
  */
 import { CHANNELED_CD_SPELL_IDS } from "@gladlog/analysis/src/context/timelineHelpers";
 import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
 import { PRESS_CHAIN_HANDOVER_MS } from "@gladlog/analysis/src/data/pressEffectChains";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import {
+  auraLifeLastPress,
+  auraRunCapAt,
+} from "@gladlog/analysis/src/utils/auraSurelyUp";
+import {
+  buffDurationOfApplication,
+  buffFullDurationForCaster,
+} from "@gladlog/analysis/src/utils/buffDuration";
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
 import { pressEffectHandoffRow } from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -55,6 +64,22 @@ export const CHECKS = [
   "pressLastsTriggerWindow",
   "burstSpanEndsWhileUp",
 ] as const;
+
+/** `burstSpanEndsWhileUp`'s kind for a span that runs to the aura's own
+ * official end (`buffDurationOfApplication`, carried on by a granting press
+ * inside the life — `auraLifeLastPress`, scan5/t308's deadline — and by
+ * every anchor of the interval builder's run, `auraRunCapAt`: a REFRESH
+ * renews it, codex 85-tk-L2-T428-1b #1) or past it:
+ * "no REMOVED in the round" past that end proves nothing (T308's ruling,
+ * user 2026-11-27: ~4.5 % of REMOVED rows are lost), and t308's
+ * `burstAuraPastSpan` is the gate on evidence past it — `can't tell`
+ * there, out of its total (GH #250). A span that stops before the deadline
+ * stays in the total: nothing else checks it (codex 85-tk-L2-T428-1 #1). */
+export const AT_DEADLINE_KIND = "at its official end (T308: can't tell)";
+
+export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
+  `burstSpanEndsWhileUp|${AT_DEADLINE_KIND}`,
+]);
 
 const CHANNEL_READ_MS = 15_000;
 /** the printed channel length is rounded to a tenth */
@@ -284,12 +309,55 @@ function bursts(ctx: IRoundCtx): void {
         .reduce((m, o) => Math.min(m, o.castTimeSeconds), Infinity);
       const upTo = Math.min(renewed, endS);
       if (gone || s.spanToSeconds >= upTo - 1) continue;
+      // the interval builder's run of this life — the run the ledger prints
+      // the span from and scan5/t308 reads (`auraRunCapAt`, same call)
+      const run = auraRunCapAt(
+        owner,
+        ctx.legacy as never,
+        owner.id,
+        app.spellId,
+        tsOf(app),
+      );
+      const ownFullS = buffDurationOfApplication(
+        app.spellId,
+        owner,
+        tsOf(app),
+      );
+      // …which the builder closed: a REMOVED it paired whatever its source
+      // (a source-less one, codex 85-tk-L2-T428-1b #2: 5ec35c81 r1's
+      // Recklessness removed at 190 s with no source, printed to it)
+      if (run === undefined && ownFullS !== undefined) continue;
+      // the life's official end: the press's (t308's `auraLifeLastPress`),
+      // carried on by every anchor the builder read before the cut — a
+      // REFRESH renews it (codex 1b #1: refreshed at 297.3 s, Malevolence's
+      // end is 317.3 s, not 307.3 s)
+      const upToMs = ctx.start + upTo * 1000;
+      const deadlineMs =
+        ownFullS === undefined
+          ? undefined
+          : Math.max(
+              auraLifeLastPress(
+                owner,
+                app.spellId,
+                s.spellId,
+                castMs,
+                tsOf(app) + ownFullS * 1000,
+                (atMs) => buffDurationOfApplication(app.spellId, owner, atMs),
+              ).capMs,
+              ...(run?.anchors ?? [])
+                .filter((a) => a.atMs < upToMs)
+                .map((a) => a.capMs),
+            );
+      const deadlineS =
+        deadlineMs === undefined ? undefined : (deadlineMs - ctx.start) / 1000;
       ctx.violate(
         "burstSpanEndsWhileUp",
-        s.spellName,
+        deadlineS !== undefined && s.spanToSeconds >= deadlineS - 1
+          ? AT_DEADLINE_KIND
+          : s.spellName,
         castMs,
         `${ctx.roundKey}|${owner.id}|${s.spellId}|${s.castTimeSeconds}`,
-        `${s.spellName} ${s.castTimeSeconds.toFixed(1)}–${s.spanToSeconds.toFixed(1)}s printed; its aura ${app.spellId} has no REMOVED to the round's end ${endS.toFixed(1)}s`,
+        `${s.spellName} ${s.castTimeSeconds.toFixed(1)}–${s.spanToSeconds.toFixed(1)}s printed; its aura ${app.spellId} has no REMOVED to the round's end ${endS.toFixed(1)}s; its official end ${deadlineS === undefined ? "unknown" : `${deadlineS.toFixed(1)}s`}`,
       );
     }
 }

@@ -14,7 +14,9 @@
  *  - `naturalEndAtDeath` (D15): a line blaming a death for an end —
  *    `removed at your death`, `ended at their death`, `ended at death`, `its
  *    target died` — whose run reached the aura's full length for its caster
- *    (× the printed DR step). The run is the line's own: `removed at your
+ *    (× the printed DR step; a control line's length is the producer's for
+ *    that application, `ccFullDurationForApplication` with its
+ *    `ccLandingStateAt` — GH #250). The run is the line's own: `removed at your
  *    death` the owner's copy, `its target died` a dead unit's copy of that
  *    source, a control or `[ENEMY DEF]` line the named unit's copy applied in
  *    the printed second (those lines stand at the start). Another caster's
@@ -54,12 +56,17 @@ import {
   immunityCoversSpell,
   spellSchoolMask,
 } from "@gladlog/analysis/src/data/spellSchools";
-import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
+import {
+  buildAuraIntervals,
+  officialDurationS,
+} from "@gladlog/analysis/src/utils/auraIntervals";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import {
   channelRunsThroughPress,
   isButtonPress,
 } from "@gladlog/analysis/src/utils/castCommitSpans";
+import { ccLandingStateAt } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
+import { ccFullDurationForApplication } from "@gladlog/analysis/src/utils/ccDuration";
 import { stasisReplayWindows } from "@gladlog/analysis/src/utils/combatStates";
 import {
   ENEMY_DEF_TAG_NAME_RE_SRC,
@@ -261,7 +268,24 @@ function naturalEndAtDeath(ctx: IRoundCtx, line: string): void {
     const { id, rm, apply, at } = run;
     if (targetDied && !dies(holder, at)) continue;
     const caster = ctx.units.find((u) => u.id === apply.srcUnitId);
-    const full = buffFullDurationForCaster(id, caster, tsOf(apply));
+    // a control line's length is the producer's for that application
+    // (`ccFullDurationForApplication` with the state it landed in,
+    // `ccLandingStateAt`: an Oppressing Roar runs a Terror of the Skies
+    // 3.9 s — GH #250, T428: 1215 2fbd5714 r1 2:46 read 2.935 s "of 3 s"); a
+    // `[SILENCE]` line's is silence.ts's `silenceEndReading` natural end,
+    // `officialDurationS` (codex 85-tk-L2-T428-1 #2: 605 7951f46f r1 3:46,
+    // an Oppressing Roar silence priced 5.2 s by the control reading, 4 s
+    // by the line's producer); anything else the buff's
+    const full =
+      m[2] === "SILENCE"
+        ? officialDurationS(id, caster, tsOf(apply))
+        : ((/^CC ON /.test(m[2]!)
+            ? ccFullDurationForApplication(
+                id,
+                caster,
+                ccLandingStateAt(holder, apply),
+              )
+            : undefined) ?? buffFullDurationForCaster(id, caster, tsOf(apply)));
     const fact = `${name}#${at}`;
     if (full && Math.abs(at - tsOf(apply) - full * share * 1000) <= JITTER_MS)
       ctx.violate(

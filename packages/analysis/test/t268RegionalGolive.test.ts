@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import { AURA_PRESS_BY_ERA } from "../src/utils/auraActivationEra";
 import {
+  inRegionalGoliveBand,
   logDatedAt,
   logInstantOf,
   PATCH_1215_GOLIVE_EPOCH_MS,
@@ -118,5 +119,27 @@ describe("12.1.5 分地区上线:欧服 10-14 整天走不确定带", () => {
       id1: 82612,
       id2: 103745,
     });
+  });
+});
+
+describe("inRegionalGoliveBand(GH #250):logDatedAt 与 statedInstantInZoneBand 共用", () => {
+  const at = (region: string | undefined, ms: number) =>
+    logInstantOf({ logClockOffsetMs: 0, logRegion: region }, ms) as Exclude<
+      ReturnType<typeof logInstantOf>,
+      number
+    >;
+  it("欧服 10-14 在带内,带终点及之后不在;美服、无地区、切换之前都不在", () => {
+    const c = PATCH_1215_GOLIVE_EPOCH_MS;
+    expect(inRegionalGoliveBand(c, at("EU", ACC115F2_START))).toBe(true);
+    expect(inRegionalGoliveBand(c, at("EU", EU_BAND_END - 1))).toBe(true);
+    expect(inRegionalGoliveBand(c, at("EU", EU_BAND_END))).toBe(false);
+    expect(inRegionalGoliveBand(c, at("US", ACC115F2_START))).toBe(false);
+    expect(inRegionalGoliveBand(c, at(undefined, ACC115F2_START))).toBe(false);
+    expect(inRegionalGoliveBand(c, at("EU", c - 1))).toBe(false);
+  });
+  it("没有分地区表的切换不在带内", () => {
+    expect(
+      inRegionalGoliveBand(PATCH_1215_GOLIVE_EPOCH_MS + 1, at("EU", ACC115F2_START)),
+    ).toBe(false);
   });
 });

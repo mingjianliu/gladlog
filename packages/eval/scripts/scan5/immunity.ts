@@ -105,6 +105,7 @@ import {
   refusedComponentLandedBefore,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
+import { ENEMY_DEF_ALSO_ON_RE_SRC } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { isImmuneHitRow } from "@gladlog/analysis/src/utils/externalDamage";
 import { killAttemptAllImmuneClause } from "@gladlog/analysis/src/utils/killAttempts";
 
@@ -120,6 +121,8 @@ import {
   successesOf,
   tsOf,
 } from "./ctx";
+
+const ALSO_ON_RE = new RegExp(ENEMY_DEF_ALSO_ON_RE_SRC);
 
 export const CHECKS = [
   "immunityCcBookmark",
@@ -456,6 +459,11 @@ export function run(ctx: IRoundCtx): void {
   const enemyDefLineOf = (
     r: IRun,
     u: any,
+    /** only the unit's own line (its subject, or an external's `→`
+     * recipient) — the line whose printed length is the unit's; presence
+     * also takes a caster's line naming it under `also on`, as the producer
+     * does (codex 85-tk-L2-T428-1 #4) */
+    ownOnly = false,
   ): { sec: number; line: string } | undefined => {
     const pid = ctx.pidOf(u.name);
     if (!pid) return undefined;
@@ -470,7 +478,23 @@ export function run(ctx: IRoundCtx): void {
     ]);
     for (const l of ctx.lines) {
       if (!l.includes("[ENEMY DEF]") || !l.includes(name)) continue;
-      if (!l.includes(`${pid}(`)) continue;
+      // the unit's own line: it is the line's subject or the external's
+      // recipient (`→ N(`) — not a caster's line that names it under `also
+      // on` (GH #250, T428: 1215 a5680ac0 r2, the Monk's 0:48 Peaceweaver
+      // `also on 4(AWarlock)` read as the Warlock's, whose own line is 0:49)
+      const own =
+        new RegExp(String.raw`\[ENEMY DEF\]\s+${pid}\(`).test(l) ||
+        l.includes(`→ ${pid}(`);
+      // …or, for presence, a caster's line naming it in its `also on`
+      // clause (the producer's grammar, `ENEMY_DEF_ALSO_ON_RE_SRC`) — not a
+      // `from N(`'s source credit (codex 85-tk-L2-T428-1b #3)
+      const alsoOn =
+        !ownOnly &&
+        (ALSO_ON_RE.exec(l)?.[0] ?? "")
+          .slice("; also on ".length)
+          .split(", ")
+          .some((x) => x.startsWith(`${pid}(`));
+      if (!own && !alsoOn) continue;
       const m = /^(\d+:\d\d) {2}/.exec(l);
       if (m && secs.has(secOf(m[1]!))) return { sec: secOf(m[1]!), line: l };
     }
@@ -482,7 +506,7 @@ export function run(ctx: IRoundCtx): void {
     r: IRun,
     u: any,
   ): { from: number; to: number } | undefined => {
-    const hit = enemyDefLineOf(r, u);
+    const hit = enemyDefLineOf(r, u, true);
     if (!hit) return undefined;
     const esc = nameOf(r.auraId, r.auraId).replace(
       /[.*+?^${}()|[\]\\]/g,

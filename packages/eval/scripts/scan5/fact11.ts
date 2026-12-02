@@ -233,6 +233,10 @@ import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { isOffensiveCdFor } from "@gladlog/analysis/src/utils/spellDanger";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
+import {
+  deathTeardownWindowsMs,
+  removedInDeathTeardown,
+} from "@gladlog/analysis/src/utils/unitDeath";
 
 import {
   ABSORBED,
@@ -362,7 +366,26 @@ function channelEndOnOwnRow(ctx: IRoundCtx): void {
     if (!removed) continue;
     ctx.bump("channelEndOnOwnRow");
     const printedEndS = secOf(m[4]!);
-    const trueEndS = (tsOf(removed) - ctx.start) / 1000;
+    // the aura's end inside the round: a REMOVED after the round's end
+    // (`roundEndMs`, the producer's cut — the owner's expiry reads the
+    // round's end there, `cause: "round_end"`) ended nothing the round
+    // shows (GH #250, T428: 1215 0cf7193d r3, Ultimate Penitence's bolts
+    // over at 46.17 s, the round over at 46.77 s, its aura REMOVED 47.11 s)
+    // …unless the owner's death stripped it (`removedInDeathTeardown`, the
+    // expiry's `cause: "death"`, which the producer does not clip — codex
+    // 85-tk-L2-T428-1 #3)
+    const fullS = buffFullDurationForCaster(id, owner, pressMs);
+    const byDeath = removedInDeathTeardown(
+      deathTeardownWindowsMs(owner),
+      tsOf(removed),
+      fullS ? pressMs + fullS * 1000 : undefined,
+    );
+    const trueEndS =
+      ((byDeath
+        ? tsOf(removed)
+        : Math.min(tsOf(removed), roundEndMs(ctx.legacy as any))) -
+        ctx.start) /
+      1000;
     if (!(trueEndS > printedEndS + 1)) continue;
     // GH #194: the channel is its bolts and the line states the aura's own
     // end beside it — consistent when that end is the REMOVED row's second
