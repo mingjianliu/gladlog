@@ -168,14 +168,6 @@ export function isRosterPressId(id: string): boolean {
   );
 }
 
-/** Aliases not priced under their button for now. Heroic Leap's 52174: the
- * ledger's price of the 6544 button (45 s − Bounding Stride's 10.5 s) is
- * later than the log's re-leaps (29–34 s apart on Bounding Stride holders,
- * some under 20 s), so its `back` would be wrong — 20 | 51 gate
- * `backBeforeNextPress` rows on 605 | 1215 (bundle C review 80-WSL-BWC-1
- * #2). It prints no `[PRESS]` line until that pricing is settled. */
-const ALIAS_PRESS_HELD_IDS: ReadonlySet<string> = new Set(["52174"]);
-
 /** The button a logged press id is priced under: the id itself when it has a
  * cooldown row of its own, else the button it aliases (`canonicalSpellId`) —
  * Heroic Leap's 52174 is the 6544 button (GH #225 B6). The `[PRESS]` line's
@@ -183,12 +175,7 @@ const ALIAS_PRESS_HELD_IDS: ReadonlySet<string> = new Set(["52174"]);
  * one (bundle C review 80-WSL-BWC-1 #2: the gate dropped 52174 for having
  * no cooldown of its own). */
 export function pressButtonId(id: string): string {
-  if (
-    effectiveCooldownSeconds(id) !== undefined ||
-    ALIAS_PRESS_HELD_IDS.has(id)
-  )
-    return id;
-  return canonicalSpellId(id);
+  return effectiveCooldownSeconds(id) !== undefined ? id : canonicalSpellId(id);
 }
 
 /** A press of `id` is the `[PRESS]` line's to print, when no other line does:

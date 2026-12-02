@@ -18,7 +18,6 @@ import {
   PRESS_LINE_MIN_CD_SECONDS,
   PRESS_LINE_WHITELIST_IDS,
   PRESS_TARGET_AURA_LEAD_MS,
-  pressButtonId,
   pressChainFollowUps,
   pressDuration,
   pressEffectCutShort,
@@ -85,17 +84,53 @@ describe("[PRESS] — a press logged under its button's alias (GH #225 B6, pipel
       units: { [PID]: u },
     }) as unknown as AtomicArenaCombat;
 
-  // bundle C review 80-WSL-BWC-1 #2: 52174 is held off its button until the
-  // 6544 price is settled (the log re-leaps before its `back`)
-  it("52174 is held: not priced under the 6544 button", () => {
+  it("52174 has no cooldown row of its own and is decided on the 6544 button", () => {
     expect(isOffListPressId("6544")).toBe(true);
-    expect(pressButtonId("52174")).toBe("52174");
-    expect(isOffListPressId("52174")).toBe(false);
+    expect(isOffListPressId("52174")).toBe(true);
   });
-  it("the leap prints no press line, as before B6", () => {
+  it("the leap prints one press with the button's 45 s", () => {
     const u = warrior();
-    expect(extractOffListPresses([u], combatOf(u), T0 + 120_000)).toEqual([]);
+    const presses = extractOffListPresses([u], combatOf(u), T0 + 120_000);
+    expect(
+      presses.map((p) => [p.spellId, p.timeSeconds, p.cooldownSeconds]),
+    ).toEqual([["52174", 20, 45]]);
   });
+});
+
+// codex 85-tk-L7-T375-1 #11: a Time Spiral echo of a leap logged as 52174
+// is asked under the 6544 button the free-press table keys
+it("[PRESS] B6:52174 的 Time Spiral 回声不是第二次按键", () => {
+  const PID = "player-1";
+  const T0 = 1_000_000;
+  const u = makeUnit(PID, {
+    class: CombatUnitClass.Warrior,
+    spec: CombatUnitSpec.Warrior_Arms,
+    info: { talents: [], pvpTalents: [] },
+    spellCastEvents: [
+      makeSpellCastEvent("52174", T0 + 10_000, ""),
+      makeSpellCastEvent("52174", T0 + 40_000, ""),
+      makeSpellCastEvent("52174", T0 + 40_258, ""),
+    ],
+    auraEvents: [
+      {
+        // the aura goes at the press; the row is written at the landing
+        // (pipeline T424)
+        logLine: { event: LogEvent.SPELL_AURA_REMOVED, timestamp: T0 + 39_400 },
+        timestamp: T0 + 39_400,
+        spellId: "375258",
+        spellName: "Time Spiral",
+        destUnitId: PID,
+      },
+    ],
+  } as any);
+  const combat = {
+    startTime: T0,
+    endTime: T0 + 120_000,
+    units: { [PID]: u },
+  } as unknown as AtomicArenaCombat;
+  expect(
+    extractOffListPresses([u], combat, T0 + 120_000).map((p) => p.timeSeconds),
+  ).toEqual([10, 40]);
 });
 
 describe("[PRESS] — does a line already state the press", () => {
