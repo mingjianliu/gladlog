@@ -8,7 +8,10 @@
  * The rows are the producer's own selection (`immuneKickRows` with
  * `teammateKickerUnit`, the pair `emitKickEntries` prints from) — never a
  * second reading of the miss rows — up to the round's end of play
- * (`roundEndAt`), where the timeline stops.
+ * (`roundEndAt`), where the timeline stops. T448 (user ruling 2026-12-02):
+ * plus the owner's own summon's refused kick part its kick audit misses
+ * (`ownSummonKickPartRows`, over the producer's `analyzeKickAudit`), keyed
+ * by the owner's pid.
  *
  *  - `teammateImmuneKickLine`, kinds (a line and a row pair off one to one,
  *    by second, kicking player, kick and target)
@@ -18,8 +21,10 @@
  */
 import {
   immuneKickRows,
+  ownSummonKickPartRows,
   teammateKickerUnit,
 } from "@gladlog/analysis/src/context/timelineSections/kick";
+import { analyzeKickAudit } from "@gladlog/analysis/src/utils/kickAudit";
 import { SUMMON_KIND_RE_SRC } from "@gladlog/analysis/src/utils/summonKind";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
@@ -51,6 +56,21 @@ export function run(ctx: IRoundCtx): void {
     units: ctx.units,
     fromMs: ctx.start,
   }).filter((r) => r.m.timestamp <= ctx.roundEndAt);
+  // T448: the owner's summon's kick part its audit misses — the producer's
+  // audit, over the round's own end as the timeline reads it
+  const ownRows = ownSummonKickPartRows({
+    owner,
+    enemies,
+    units: ctx.units,
+    fromMs: ctx.start,
+    audit: analyzeKickAudit(
+      owner,
+      enemies,
+      { ...(ctx.legacy as any), endTime: ctx.roundEndAt } as never,
+      ctx.rawStreams(),
+    ),
+  }).filter((r) => r.m.timestamp <= ctx.roundEndAt);
+  const ownRowSet = new Set(ownRows);
   const enemyPids = new Set(enemies.map((e: any) => ctx.pidOf(e.name)));
   const left = new Map<string, string[]>();
   for (const l of ctx.lines) {
@@ -59,10 +79,12 @@ export function run(ctx: IRoundCtx): void {
     const key = `${secOf(m[1]!)}|${m[2]}|${m[3]}|${m[4]}`;
     left.set(key, [...(left.get(key) ?? []), l.trim()]);
   }
-  for (const r of rows) {
+  for (const r of [...rows, ...ownRows]) {
     const s = Math.floor((r.m.timestamp - ctx.start) / 1000);
     const spell = nameOf(r.m.spellId, r.m.spellName ?? "interrupt");
-    const by = playerOf(r.m.srcUnitName, r.m.srcUnitId);
+    const by = ownRowSet.has(r)
+      ? owner
+      : playerOf(r.m.srcUnitName, r.m.srcUnitId);
     const key = `${s}|${by ? ctx.pidOf(by.name) : "?"}|${spell}|${ctx.pidOf(r.victim.name)}`;
     ctx.bump("teammateImmuneKickLine");
     const lines = left.get(key);

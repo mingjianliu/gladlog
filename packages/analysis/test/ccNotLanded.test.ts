@@ -679,3 +679,96 @@ describe("[CC NOT LANDED] — a control a talent triggers keeps its own name (F2
     expect(got[0]).toContain("← Terror of the Skies (by ");
   });
 });
+
+describe("[CC NOT LANDED] — Axe Toss's interrupt part refused is no failed control (T448)", () => {
+  // 605 a70ff89c r0 0:44: the Felguard's Axe Toss logged 347008 (its
+  // interrupt) IMMUNE under Aura Mastery and the stun 89766 landed 769 ms
+  // later; the line said the control did not land.
+  const PET = "Pet-0-1-1-1-1-0000000002";
+  const felguard = (overrides: Partial<ICombatUnit>) =>
+    mkUnit(PET, "Felguard", {
+      ownerId: "o",
+      type: CombatUnitType.Pet,
+      ...overrides,
+    });
+  const AXE_STUN = "89766";
+  const AXE_KICK = "347008";
+
+  it("347008 IMMUNE with the stun landing after it: no line", () => {
+    const lines = notLanded(
+      timelineOf({
+        extra: [
+          felguard({
+            spellCastEvents: [cast(AXE_STUN, "Axe Toss", 30_908, PET, "e")],
+            missesOut: [miss(AXE_KICK, "Axe Toss", 30_908, PET, "e")],
+          } as never),
+        ],
+        enemy: {
+          auraEvents: [
+            {
+              ...aura(
+                LogEvent.SPELL_AURA_APPLIED,
+                AXE_STUN,
+                "Axe Toss",
+                31_677,
+                PET,
+                "e",
+              ),
+              auraType: "DEBUFF",
+            },
+          ],
+        } as never,
+      }),
+    );
+    expect(lines).toEqual([]);
+  });
+
+  // user ruling 2026-12-02 ("Print it, same wording"; codex 85-tk-L2-T448-1
+  // #1): the owner's own view states the refused interrupt part with the
+  // T253 line its teammates see — the kick audit has no entry for it
+  it("所有者视角:自己宠物的打断部分被拒,印 T253 那条 [KICK] 行", () => {
+    const row = miss(AXE_KICK, "Axe Toss", 30_908, PET, "e");
+    const kicks = timelineOf({
+      extra: [
+        felguard({
+          spellCastEvents: [cast(AXE_STUN, "Axe Toss", 30_908, PET, "e")],
+          missesOut: [row],
+        } as never),
+      ],
+      enemy: { missesIn: [row] } as never,
+    }).filter((l) => l.includes("[KICK]"));
+    expect(kicks).toHaveLength(1);
+    expect(kicks[0]).toMatch(
+      /\[KICK\] {3}\S+'s pet's Axe Toss on \S+ missed — IMMUNE/,
+    );
+  });
+
+  it("所有者视角:眩晕本身被拒不印 [KICK] 行", () => {
+    const row = miss(AXE_STUN, "Axe Toss", 30_908, PET, "e");
+    const kicks = timelineOf({
+      extra: [
+        felguard({
+          spellCastEvents: [cast(AXE_STUN, "Axe Toss", 30_908, PET, "e")],
+          missesOut: [row],
+        } as never),
+      ],
+      enemy: { missesIn: [row] } as never,
+    }).filter((l) => l.includes("[KICK]"));
+    expect(kicks).toEqual([]);
+  });
+
+  it("the stun's own row refused still prints its line", () => {
+    const lines = notLanded(
+      timelineOf({
+        extra: [
+          felguard({
+            spellCastEvents: [cast(AXE_STUN, "Axe Toss", 30_908, PET, "e")],
+            missesOut: [miss(AXE_STUN, "Axe Toss", 30_908, PET, "e")],
+          } as never),
+        ],
+      }),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("← Axe Toss (by ");
+  });
+});

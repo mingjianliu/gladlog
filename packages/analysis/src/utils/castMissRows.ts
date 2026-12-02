@@ -25,6 +25,7 @@ import { ROOT_SPELL_IDS } from "../data/rootSpells";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { ccSpellIds, disarmSpellIds } from "../data/spellTags";
 import { toRenderSecond } from "./renderGrid";
+import { ownMechanicOf } from "./spellMechanics";
 
 /** How often a cast's control effect must follow the cast for a miss of the
  * cast's own id to stand for that control (`missReportsControl`). */
@@ -41,10 +42,49 @@ export const CONTROL_EFFECT_MIN_HIT_SHARE = 0.5;
  * C10, 0f894aee 1:54: 66 `[CC NOT LANDED] … Wake of Ashes` lines on the 605
  * capture). The unconditional pairs sit well above the bar: Holy Word:
  * Chastise → 200200 83 %, Capacitor Totem → 118905 84 %, Sigil of Misery →
- * 207685 72 %, Storm Bolt → 132169 95 %.
+ * 207685 72 %, Storm Bolt → 132169 95 %. Never for a kick's own part
+ * (`missRowIsKickPart`: Axe Toss's interrupt 347008, T448).
  */
 export function missReportsControl(missSpellId: string): boolean {
-  return isControlCast(missSpellId);
+  return !missRowIsKickPart(missSpellId) && isControlCast(missSpellId);
+}
+
+/** DB2 SpellMechanic 26, "interrupt". */
+export const INTERRUPT_MECHANIC = 26;
+
+/**
+ * Pipeline T448 (GH #254 B253 analogue): is a failed row of this id the
+ * refusal of a kick's own part, never of a control? Yes when the missed id's
+ * own DB2 mechanic is "interrupt". Axe Toss is one press with two ids: 89766,
+ * the stun, and 347008, the interrupt, which DB2 also files under the stun
+ * DR category (so `ccSpellIds` holds it). A unit immune to interrupts (Aura
+ * Mastery, Obsidian Scales, Unending Resolve) logs 347008 IMMUNE and is
+ * stunned all the same: 11 of 11 such rows on the 605 and 1 of 1 on the
+ * 12.1.5 files were followed by 89766 landing on that unit within 2.5 s, and
+ * a refused stun logs its own 89766 row (7 | 1). The row is the `[KICK] …
+ * missed` line's; `[CC NOT LANDED]` / `[CC AVOIDED?]` printed it as a
+ * control that did not land beside the stun's `[CC ON …]` line (605
+ * a70ff89c r0 0:44). Of every id `missReportsControl` or `ccSpellIds`
+ * holds, 347008 is the only one with this mechanic (DB2 12.1.5).
+ */
+export function missRowIsKickPart(missSpellId: string): boolean {
+  // the id's own mechanic, never one inherited through a trigger hop: Solar
+  // Beam 78675 reads its triggered interrupt 97547's 26 (codex 85-tk-L2-T448-1 #4)
+  return ownMechanicOf(missSpellId) === INTERRUPT_MECHANIC;
+}
+
+/**
+ * T448 (user ruling 2026-12-02): a kick part that rides a CONTROL press —
+ * its own mechanic is interrupt and a control set holds it (Axe Toss's
+ * 347008, filed under the stun DR category; the only such id, DB2 12.1.5,
+ * `kickPartMissRow.test.ts`). A plain kick (Spell Lock 19647) is not one:
+ * its refusals are the kick audit's and T253's.
+ */
+export function isControlPressKickPart(spellId: string): boolean {
+  return (
+    missRowIsKickPart(spellId) &&
+    (ccSpellIds.has(spellId) || isControlCast(spellId))
+  );
 }
 
 /**
@@ -723,6 +763,9 @@ export const CONTROL_FAILED_MISS_TYPES: ReadonlySet<string> = new Set([
 
 /** A control: the official hard-CC set or a root ("控制要写"). */
 export function isControlSpell(spellId: string): boolean {
+  // a kick's own part is none (T448; codex 85-tk-L2-T448-1 #7: Axe Toss's
+  // 347008 grounded or reflected read as a control)
+  if (missRowIsKickPart(spellId)) return false;
   // a press's control under its effect aura's id counts (fact2 C10:
   // `isControlCast`, the one cast→control reading)
   return isControlCast(spellId) || castControlsIn(spellId, ROOT_SPELL_IDS);

@@ -19,6 +19,7 @@ import {
   isHasteScaledCooldown,
 } from "../../data/hasteScaledCooldowns";
 import { getEnglishSpellName } from "../../data/spellEffectData";
+import { isControlPressKickPart } from "../../utils/castMissRows";
 import { cdWholeSecond } from "../../utils/cooldowns";
 import {
   INTERRUPT_SPELL_IDS,
@@ -29,6 +30,7 @@ import {
 } from "../../utils/enemyInterrupts";
 import {
   analyzeKickAudit,
+  type IKickAuditEntry,
   jukedByFakeText,
   jukedByStoppedChannelText,
   kickMissTag,
@@ -142,6 +144,45 @@ export function teammateKickerUnit(
     sourceId: unitId,
   });
   return mate(ctx.friends.find((f) => f.id === petOwner?.id));
+}
+
+/**
+ * T448 (user ruling 2026-12-02, "Print it, same wording"; codex
+ * 85-tk-L2-T448-1 #1): a control press's kick part (`isControlPressKickPart`:
+ * Axe Toss's interrupt 347008, never a plain kick) refused IMMUNE on an enemy, from the OWNER's own summon,
+ * that the owner's kick audit (`analyzeKickAudit`, the `[KICK]   your …`
+ * lines) holds no entry for on that target within `OWN_KICK_PART_AUDIT_S` —
+ * the audit starts from a kick's cast row, and the Felguard's cast row is the
+ * stun 89766. Printed as the T253 line its teammates see (a70ff89c r0 0:44,
+ * Aura Mastery); the one selection the line and its scan (scan5/t253) read.
+ */
+export const OWN_KICK_PART_AUDIT_S = 1;
+export function ownSummonKickPartRows(o: {
+  owner: ICombatUnit;
+  enemies: readonly ICombatUnit[];
+  units: readonly ICombatUnit[];
+  fromMs: number;
+  audit: readonly Pick<IKickAuditEntry, "targetId" | "atSeconds">[];
+}): IImmuneKickRow[] {
+  return immuneKickRows({
+    victims: o.enemies,
+    kickerPlayerOf: (_name, unitId) =>
+      unitId !== undefined &&
+      o.units.some((u) => u.id === unitId && u.ownerId === o.owner.id)
+        ? o.owner
+        : null,
+    units: o.units,
+    fromMs: o.fromMs,
+  }).filter(
+    ({ m, victim }) =>
+      isControlPressKickPart(m.spellId ?? "") &&
+      !o.audit.some(
+        (k) =>
+          k.targetId === victim.id &&
+          Math.abs(k.atSeconds - (m.timestamp - o.fromMs) / 1000) <=
+            OWN_KICK_PART_AUDIT_S,
+      ),
+  );
 }
 
 export function emitKickEntries(
@@ -366,7 +407,8 @@ export function emitKickEntries(
   // T253 / R106 (user 2026-11-22): the same line for the other direction — a
   // TEAMMATE's kick, or a teammate's pet's, refused IMMUNE on an enemy
   // player. The owner's own refused kicks (and their pet's) keep their
-  // `[KICK]   your …` line from the kick audit below.
+  // `[KICK]   your …` line from the kick audit below; a summon's kick part
+  // the audit holds no entry for prints this line after it (T448).
   const immuneKicks = [
     ...immuneKickRows({
       victims: friends,
@@ -381,9 +423,9 @@ export function emitKickEntries(
       fromMs: matchStartMs,
     }),
   ];
-  for (const { m, victim: friend, kicker } of immuneKicks) {
+  const emitImmuneKick = ({ m, victim: friend, kicker }: IImmuneKickRow) => {
     const atSeconds = (m.timestamp - matchStartMs) / 1000;
-    if (atSeconds < 0) continue;
+    if (atSeconds < 0) return;
     // every interrupt-immune aura on the victim that covers the miss
     // (inclusive: one removed in the miss's own millisecond was still
     // up; 0.5 ms absorbs the seconds round trip), in the order applied —
@@ -408,7 +450,8 @@ export function emitKickEntries(
         m.spellName ?? "interrupt",
       )} on ${friends.some((f) => f.id === friend.id) ? pid(friend.name) : enemyPid(friend.name)} missed — IMMUNE${why ? ` (${why})` : ""}`,
     );
-  }
+  };
+  for (const row of immuneKicks) emitImmuneKick(row);
 
   // B-tier B7a (user ruling 2026-10-06, a fact — never an accusation): the
   // OWNER's kicks that stopped nothing, with the kick audit's own result — the
@@ -453,4 +496,16 @@ export function emitKickEntries(
       `${fmtTime(k.atSeconds)}  [KICK]   your ${k.kickSpellName}${on} — ${`${outcome}${kickMissTag(k, resolveKicker)}`.trim()}`,
     );
   }
+
+  // T448, user ruling 2026-12-02 ("Print it, same wording"; codex
+  // 85-tk-L2-T448-1 #1): the owner's summon's refused kick part the audit
+  // above misses prints the T253 line its teammates see
+  const ownSummonKicks = ownSummonKickPartRows({
+    owner,
+    enemies: enemies ?? [],
+    units: _allUnits,
+    fromMs: matchStartMs,
+    audit,
+  });
+  for (const row of ownSummonKicks) emitImmuneKick(row);
 }

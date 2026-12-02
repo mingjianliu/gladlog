@@ -138,6 +138,11 @@ const LOSS_OF_CONTROL_MECHANICS = new Set([
 
 interface Entry {
   mech?: number;
+  /** where `mech` came from when it is not the spell's own DB2 mechanic:
+   * its EffectTriggerSpell's ("trigger"), or the unique mechanic of its
+   * same-named spells ("name"). Absent: the spell's own row (T448: Solar
+   * Beam 78675 carries its triggered interrupt 97547's mechanic 26). */
+  mechVia?: "trigger" | "name";
   castMs?: number;
   immuneMech?: number[];
   immuneMechMask?: number;
@@ -314,7 +319,10 @@ async function main() {
     const trig = r.EffectTriggerSpell;
     if (!trig || trig === "0" || (e && e.mech !== undefined)) continue;
     const m = mechAny.get(trig);
-    if (m !== undefined) entry(r.SpellID).mech = m;
+    if (m !== undefined) {
+      entry(r.SpellID).mech = m;
+      entry(r.SpellID).mechVia = "trigger";
+    }
   }
   // Name fallback: the unique mechanic among same-named spells.
   const names = parseCsv(await fetchTable("SpellName", build, cacheDir));
@@ -337,7 +345,10 @@ async function main() {
     if (out[id]?.mech !== undefined) continue;
     const n = nameOf.get(id);
     const set = n ? mechsByName.get(n) : undefined;
-    if (set && set.size === 1) entry(id).mech = [...set][0]!;
+    if (set && set.size === 1) {
+      entry(id).mech = [...set][0]!;
+      entry(id).mechVia = "name";
+    }
   }
   for (const id of Object.keys(out))
     if (Object.keys(out[id]!).length === 0) delete out[id];

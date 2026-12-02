@@ -73,6 +73,7 @@ import {
   controlReachesPlayers,
   isControlCast,
   missBelongsToCast,
+  missRowIsKickPart,
   reflectRowStatedAsControl,
 } from "./castMissRows";
 import { COPY_CAST_IDS } from "./castPress";
@@ -7153,6 +7154,9 @@ function analyzePlayerCCAndTrinketUncached(
       ccMechanicOf(m.spellId) !== 9
     )
       continue;
+    // a kick's own part refused, never a control (`missRowIsKickPart`, T448:
+    // Axe Toss's interrupt 347008 IMMUNE, the stun 89766 landing after it)
+    if (missRowIsKickPart(m.spellId)) continue;
     // a control the game never puts on a player (fact6 D20: the
     // Metamorphosis landing 200166, in `ccSpellIds` for its NPC stun)
     if (!controlReachesPlayers(m.spellId)) continue;

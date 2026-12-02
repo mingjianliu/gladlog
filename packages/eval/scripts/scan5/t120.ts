@@ -9,7 +9,8 @@
  *  - `failedControlNoLine`: per round, a SPELL_MISSED row on a player of a
  *    `CONTROL_FAILED_MISS_TYPES` type, IMMUNE excluded, of a control (the
  *    product's 1b selection: `ccSpellIds`, a control cast or a silence
- *    mechanic, `controlReachesPlayers`) from a unit hostile to them, inside
+ *    mechanic, no kick part — `missRowIsKickPart`, T448 —
+ *    `controlReachesPlayers`) from a unit hostile to them, inside
  *    the round, the control not landing on them within 1 s. Violation
  *    (kind = the miss type): no timeline line in its second ±1 names the
  *    control and the player — as its subject, or in the miss tag of the
@@ -49,6 +50,7 @@ import {
   isControlCast,
   missBelongsToCast,
   missReportsControl,
+  missRowIsKickPart,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import { commandReflectRows } from "@gladlog/analysis/src/utils/petCommands";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
@@ -107,6 +109,8 @@ export function run(ctx: IRoundCtx): void {
         continue;
       if (!ccSpellIds.has(id) && !isControlCast(id) && ccMechanicOf(id) !== 9)
         continue;
+      // the product's 1b test: a kick's own part is no control (T448)
+      if (missRowIsKickPart(id)) continue;
       if (!controlReachesPlayers(id)) continue;
       const ts = tsOf(m);
       if (ts < ctx.start || ts > ctx.roundEndAt) continue;

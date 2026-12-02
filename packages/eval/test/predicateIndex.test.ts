@@ -67,6 +67,7 @@ import * as enemyCd from "@gladlog/analysis/src/context/timelineSections/enemyCd
 import * as friendlyCheatDeath from "@gladlog/analysis/src/context/timelineSections/friendlyCheatDeath";
 import * as friendlyUtilityPress from "@gladlog/analysis/src/context/timelineSections/friendlyUtilityPress";
 import * as healerCastGapFiller from "@gladlog/analysis/src/context/timelineSections/healerCastGapFiller";
+import * as timelineKick from "@gladlog/analysis/src/context/timelineSections/kick";
 import * as minorDispelsSection from "@gladlog/analysis/src/context/timelineSections/minorDispels";
 import * as timelineSetup from "@gladlog/analysis/src/context/timelineSections/setup";
 import * as stasisSection from "@gladlog/analysis/src/context/timelineSections/stasis";
@@ -4491,6 +4492,24 @@ const INDEX_B: PredicateRow[] = [
     symbol: "missReportsControl",
     mod: castMissRows,
   },
+  // T448: a kick's own part refused is no failed control
+  {
+    file: `${A}/utils/castMissRows.ts`,
+    symbol: "missRowIsKickPart",
+    mod: castMissRows,
+  },
+  // T448 (codex -1 #4): the id's own DB2 mechanic, never an inherited one
+  {
+    file: `${A}/utils/spellMechanics.ts`,
+    symbol: "ownMechanicOf",
+    mod: spellMechanics,
+  },
+  // T448 (user ruling 2026-12-02): the owner's summon's refused kick part
+  {
+    file: `${A}/context/timelineSections/kick.ts`,
+    symbol: "ownSummonKickPartRows",
+    mod: timelineKick,
+  },
   {
     file: `${A}/utils/warlockPet.ts`,
     symbol: "warlockRanPurgePet",
@@ -5184,7 +5203,8 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/data/talentScriptedCooldowns.ts`,
     symbol: "landedHitRows",
     mod: talentScriptedCooldowns,
-  },  {
+  },
+  {
     file: `${A}/utils/hardCastOutcome.ts`,
     symbol: "hardCastLandedImpacts",
     mod: hardCastOutcome,

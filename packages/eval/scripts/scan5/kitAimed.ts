@@ -22,6 +22,7 @@
 import {
   CONTROL_FAILED_MISS_TYPES,
   missPressCount,
+  missRowIsKickPart,
 } from "@gladlog/analysis/src/utils/castMissRows";
 
 import { type IRoundCtx, nameOf } from "./ctx";
@@ -54,6 +55,9 @@ export function run(ctx: IRoundCtx): void {
           (m) =>
             !!m.spellId &&
             CONTROL_FAILED_MISS_TYPES.has(m.missType) &&
+            // a kick's own part is no aimed control (T448; codex
+            // 85-tk-L2-T448-1 #5: Axe Toss's 347008 row counted a 2nd press)
+            !missRowIsKickPart(String(m.spellId)) &&
             m.timestamp >= ctx.start &&
             m.timestamp <= ctx.roundEndAt &&
             (m.srcUnitId === enemy.id ||

@@ -12,6 +12,7 @@ import raw from "../data/spellMechanicsGenerated.json";
 
 interface Entry {
   mech?: number;
+  mechVia?: "trigger" | "name";
   castMs?: number;
   immuneMech?: number[];
   immuneMechMask?: number;
@@ -47,6 +48,15 @@ export const STUNNED_MECHANIC = 12;
  * depending on a talent). */
 export function ccMechanicOf(spellId: string): number | undefined {
   return SPELLS[spellId]?.mech;
+}
+
+/** The spell's OWN DB2 mechanic (SpellCategories / SpellEffect of the id
+ * itself), never one `ccMechanicOf` inherits through its EffectTriggerSpell
+ * or a same-named spell (T448, codex 85-tk-L2-T448-1 #4: Solar Beam 78675
+ * reads its triggered interrupt 97547's mechanic 26). */
+export function ownMechanicOf(spellId: string): number | undefined {
+  const e = SPELLS[spellId];
+  return e?.mechVia === undefined ? e?.mech : undefined;
 }
 
 /** Does this aura ITSELF take control of its holder: one of its own DB2

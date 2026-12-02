@@ -222,6 +222,7 @@ import spellEffectGenerated from "@gladlog/analysis/src/data/spellEffectGenerate
 import spellMechanicsGenerated from "@gladlog/analysis/src/data/spellMechanicsGenerated.json";
 import spellSchoolsGenerated from "@gladlog/analysis/src/data/spellSchoolsGenerated.json";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
+import { missRowIsKickPart } from "@gladlog/analysis/src/utils/castMissRows";
 import {
   CC_AVOIDANCE_BUFF_SPELLS,
   DRUID_FORM_BUFFS,
@@ -363,8 +364,12 @@ const drCatOf = (id: string | undefined): string | undefined => {
 /** a control row: its own id is a hand-tagged control or has a DR family of
  * its own — not through its cast's effect auras (Wake of Ashes 255937 is a
  * damage spell whose separate stun aura has the family) */
+// never a kick's own part (T448, the producer's `missRowIsKickPart`; codex
+// 85-tk-L2-T448-1 #6: Axe Toss's 347008 IMMUNE counted as an immune CC row)
 const isControl = (id: string | undefined) =>
-  !!id && (ccSpellIds.has(id) || DR_FAMILIES.has(getDRCategory(id)));
+  !!id &&
+  !missRowIsKickPart(id) &&
+  (ccSpellIds.has(id) || DR_FAMILIES.has(getDRCategory(id)));
 
 // ── lookups: the curated tables (ids) ──
 const CYCLONE = "33786";

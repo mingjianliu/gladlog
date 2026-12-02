@@ -38,7 +38,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "116": {
    "castMs": 1750,
@@ -332,7 +333,8 @@
   "1122": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "trigger"
   },
   "1126": {
    "castMs": 0,
@@ -621,7 +623,8 @@
    "castMs": 1500,
    "unsilenceable": true,
    "weaponRequired": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "3409": {
    "castMs": 0,
@@ -1109,7 +1112,8 @@
   "16979": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "trigger"
   },
   "17057": {
    "castMs": 0,
@@ -1205,7 +1209,8 @@
   "19577": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "19647": {
    "castMs": 0,
@@ -1291,7 +1296,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "22703": {
    "castMs": 0,
@@ -2054,7 +2060,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "47468": {
    "castMs": 0,
@@ -2070,7 +2077,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "47528": {
    "castMs": 0,
@@ -2249,7 +2257,8 @@
   "49376": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "49379": {
    "castMs": 1500,
@@ -2772,7 +2781,8 @@
   "61882": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "61999": {
    "castMs": 0,
@@ -3043,7 +3053,8 @@
   "77478": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "77489": {
    "castMs": 0
@@ -3094,7 +3105,8 @@
   "78675": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 26
+   "mech": 26,
+   "mechVia": "trigger"
   },
   "79206": {
    "castMs": 0,
@@ -3737,7 +3749,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "weaponRequired": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "107574": {
    "castMs": 0,
@@ -3773,7 +3786,8 @@
   },
   "108396": {
    "castMs": 0,
-   "mech": 24
+   "mech": 24,
+   "mechVia": "name"
   },
   "108416": {
    "castMs": 0,
@@ -3802,7 +3816,8 @@
   "109248": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "109304": {
    "castMs": 0,
@@ -3850,12 +3865,14 @@
    "castMs": 0,
    "unsilenceable": true,
    "weaponRequired": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "trigger"
   },
   "113724": {
    "castMs": 2000,
    "silenceable": true,
-   "mech": 13
+   "mech": 13,
+   "mechVia": "name"
   },
   "113746": {
    "castMs": 0
@@ -4053,7 +4070,8 @@
   "115750": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 2
+   "mech": 2,
+   "mechVia": "name"
   },
   "115804": {
    "castMs": 0,
@@ -4130,7 +4148,8 @@
   },
   "117405": {
    "castMs": 0,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "117418": {
    "castMs": 0,
@@ -4263,7 +4282,8 @@
   },
   "119909": {
    "castMs": 1700,
-   "mech": 10
+   "mech": 10,
+   "mechVia": "name"
   },
   "119910": {
    "castMs": 0
@@ -4488,7 +4508,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "127169": {
    "castMs": 1500,
@@ -4734,7 +4755,8 @@
   "132469": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 6
+   "mech": 6,
+   "mechVia": "trigger"
   },
   "132563": {
    "castMs": 0,
@@ -5112,7 +5134,8 @@
   },
   "162264": {
    "castMs": 0,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "162794": {
    "castMs": 0,
@@ -5629,7 +5652,8 @@
   "187650": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 13
+   "mech": 13,
+   "mechVia": "name"
   },
   "187698": {
    "castMs": 0,
@@ -5644,7 +5668,8 @@
   "187827": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "187874": {
    "castMs": 0,
@@ -5765,7 +5790,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "191587": {
    "castMs": 0,
@@ -5785,7 +5811,8 @@
   "192058": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "192063": {
    "castMs": 0,
@@ -5937,7 +5964,8 @@
   "195627": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "195630": {
    "castMs": 0
@@ -6210,7 +6238,8 @@
   "198793": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "198813": {
    "castMs": 0,
@@ -6230,7 +6259,8 @@
   "198898": {
    "castMs": 1800,
    "silenceable": true,
-   "mech": 10
+   "mech": 10,
+   "mechVia": "name"
   },
   "198909": {
    "castMs": 0,
@@ -6499,7 +6529,8 @@
   "202127": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 14
+   "mech": 14,
+   "mechVia": "name"
   },
   "202138": {
    "castMs": 0,
@@ -6532,7 +6563,8 @@
   "202246": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "202274": {
    "castMs": 0,
@@ -6546,7 +6578,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "202346": {
    "castMs": 0,
@@ -6925,7 +6958,8 @@
   "207684": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 5
+   "mech": 5,
+   "mechVia": "name"
   },
   "207685": {
    "castMs": 0,
@@ -7390,7 +7424,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 9
+   "mech": 9,
+   "mechVia": "trigger"
   },
   "215769": {
    "castMs": 0,
@@ -8038,7 +8073,8 @@
   "247563": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "trigger"
   },
   "247776": {
    "castMs": 0
@@ -8193,7 +8229,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "255695": {
    "castMs": 1500,
@@ -8211,7 +8248,8 @@
   "255937": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "255941": {
    "castMs": 0,
@@ -8356,7 +8394,8 @@
   "260364": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "260369": {
    "castMs": 0,
@@ -8491,7 +8530,8 @@
   "263856": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "263857": {
    "castMs": 0,
@@ -9477,12 +9517,14 @@
   "305483": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "305484": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "305485": {
    "castMs": 0,
@@ -10467,7 +10509,8 @@
   "353082": {
    "castMs": 2000,
    "silenceable": true,
-   "mech": 14
+   "mech": 14,
+   "mechVia": "name"
   },
   "353084": {
    "castMs": 0,
@@ -10697,7 +10740,8 @@
   "356719": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "356723": {
    "castMs": 0,
@@ -10779,12 +10823,14 @@
   },
   "357714": {
    "castMs": 0,
-   "mech": 24
+   "mech": 24,
+   "mechVia": "name"
   },
   "357715": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 24
+   "mech": 24,
+   "mechVia": "name"
   },
   "357768": {
    "castMs": 0,
@@ -10808,7 +10854,8 @@
   "358385": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "358733": {
    "castMs": 0,
@@ -11326,18 +11373,21 @@
   "370965": {
    "castMs": 1000,
    "unsilenceable": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "370966": {
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "trigger"
   },
   "370969": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "370970": {
    "castMs": 0,
@@ -11646,7 +11696,8 @@
   "377081": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "377101": {
    "castMs": 0
@@ -12156,7 +12207,8 @@
    "unsilenceable": true,
    "pacifyOnly": true,
    "weaponRequired": true,
-   "mech": 15
+   "mech": 15,
+   "mechVia": "trigger"
   },
   "385060": {
    "castMs": 0,
@@ -12235,7 +12287,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "385954": {
    "castMs": 0,
@@ -12534,7 +12587,8 @@
   "389794": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "389820": {
    "castMs": 0
@@ -12586,7 +12640,8 @@
   "390171": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "390181": {
    "castMs": 0,
@@ -12726,7 +12781,8 @@
   },
   "391401": {
    "castMs": 0,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "391403": {
    "castMs": 0,
@@ -12817,7 +12873,8 @@
    "unsilenceable": true,
    "pacifyOnly": true,
    "weaponRequired": true,
-   "mech": 9
+   "mech": 9,
+   "mechVia": "trigger"
   },
   "392117": {
    "castMs": 0
@@ -13083,7 +13140,8 @@
   "394976": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "394979": {
    "castMs": 0,
@@ -13324,13 +13382,15 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "405350": {
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "405746": {
    "castMs": 0,
@@ -13401,7 +13461,8 @@
   "407028": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 3
+   "mech": 3,
+   "mechVia": "trigger"
   },
   "407031": {
    "castMs": 0,
@@ -13612,7 +13673,8 @@
   },
   "410364": {
    "castMs": 0,
-   "mech": 14
+   "mech": 14,
+   "mechVia": "name"
   },
   "410559": {
    "castMs": 0
@@ -14046,7 +14108,8 @@
   "426591": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 15
+   "mech": 15,
+   "mechVia": "trigger"
   },
   "426592": {
    "castMs": 0,
@@ -14478,7 +14541,8 @@
   },
   "432113": {
    "castMs": 1000,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "432120": {
    "castMs": 1000,
@@ -16780,7 +16844,8 @@
   "462620": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "462765": {
    "castMs": 0,
@@ -17275,7 +17340,8 @@
   "474421": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 12
+   "mech": 12,
+   "mechVia": "name"
   },
   "474683": {
    "castMs": 0,
@@ -17353,7 +17419,8 @@
   "1215279": {
    "castMs": 0,
    "silenceable": true,
-   "mech": 21
+   "mech": 21,
+   "mechVia": "trigger"
   },
   "1216099": {
    "castMs": 0
@@ -17966,7 +18033,8 @@
   },
   "1235657": {
    "castMs": 0,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "1235733": {
    "castMs": 0
@@ -18692,18 +18760,21 @@
   "1246167": {
    "castMs": 1000,
    "unsilenceable": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "1246168": {
    "castMs": 0,
    "unsilenceable": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "1246169": {
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "trigger"
   },
   "1246768": {
    "castMs": 0,
@@ -18751,7 +18822,8 @@
    "castMs": 0,
    "unsilenceable": true,
    "pacifyOnly": true,
-   "mech": 11
+   "mech": 11,
+   "mechVia": "trigger"
   },
   "1247117": {
    "castMs": 0,
@@ -21534,7 +21606,8 @@
   },
   "1287975": {
    "castMs": 0,
-   "mech": 7
+   "mech": 7,
+   "mechVia": "name"
   },
   "1287978": {
    "castMs": 0
