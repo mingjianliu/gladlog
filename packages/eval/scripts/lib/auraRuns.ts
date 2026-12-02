@@ -13,11 +13,16 @@
 import { sourcePressedAuraNear } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
   appliedRestatesRun,
+  chargelessRestatementReader,
   dropAuraRebroadcasts,
   supersededAuraBreaks,
 } from "@gladlog/analysis/src/utils/auraIntervals";
 import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import {
+  castParamAt,
+  type CastParamCaster,
+} from "@gladlog/analysis/src/utils/castParam";
 import { LogEvent } from "@gladlog/parser-compat";
 
 export interface IAuraRunRow {
@@ -121,14 +126,36 @@ export function cleanAuraRuns(
 
 /** `cleanAuraRuns`' `isNewApplication` as the builder splits a re-APPLIED:
  * its source pressed the aura there, or it came past the open copy's
- * official length (codex 85-tk-A-T18-2d #2). One definition for every scan
- * that reads clean runs (`buffDurationScan --per-app`, scan5/t48). */
+ * official length (codex 85-tk-A-T18-2d #2) — but never a re-listing the
+ * builder joins to the run (`chargelessRestatementReader`, T276 / T435). One
+ * definition for every scan that reads clean runs (`buffDurationScan
+ * --per-app`, scan5/t48, scan5/singles14b). */
 export function builderNewApplication(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- legacy parse objects
   units: Record<string, any>,
   spellId: string,
 ): (applied: IAuraRunRow, anchorMs: number) => boolean {
+  /** per holder: the builder's T276 join (`chargelessRestatementReader`) */
+  const chargeless = new Map<
+    string,
+    ReturnType<typeof chargelessRestatementReader>
+  >();
   return (a, anchorMs) => {
+    // a batch row of the holder's own cooldown aura it had no charge to
+    // press is the run under way listed again, wherever its cap lies — the
+    // builder keeps the run open before it asks for a press (pipeline
+    // T435, codex 82-C-bundle-eval-rest #1: 1215 a9c2deb9 r2's Malevolence
+    // 36.168 -> 88.183 s, read 29.528 s from the 58.655 s re-listing)
+    const holder = units[a.destUnitId ?? ""];
+    if (holder && a.srcUnitId === holder.id) {
+      let r = chargeless.get(holder.id);
+      if (!r)
+        chargeless.set(holder.id, (r = chargelessRestatementReader(holder)));
+      if (
+        r({ spellId, srcUnitId: a.srcUnitId, timestamp: a.logLine.timestamp })
+      )
+        return false;
+    }
     const src = units[a.srcUnitId ?? ""];
     if (
       sourcePressedAuraNear(
@@ -168,4 +195,25 @@ export function casterUnitOf<U extends { info?: unknown; ownerId?: string }>(
   const src = units[srcUnitId ?? ""];
   if (src?.info) return src;
   return src?.ownerId ? units[src.ownerId] : src;
+}
+
+/**
+ * Was the application pressed there — the builder's own reading
+ * (`sourcePressedAuraNear`), or a cast the parameter table reads the length
+ * from (`castParamAt`: Primal Wrath's Rip, an empowered breath's end; codex
+ * 85-tk-L8-T290-1 #6)? The one reading for the bump path's proc split and
+ * the per-app row's `pressed` (T435, codex 82-C-bundle-eval-rest #5: a
+ * five-point Primal Wrath 1 ms before Rip exported `pressed: false`).
+ */
+export function pressedAtApplication(
+  pressUnit: CastParamCaster & {
+    spellCastEvents?: Parameters<typeof sourcePressedAuraNear>[0];
+  },
+  spellId: string,
+  ms: number,
+): boolean {
+  return (
+    sourcePressedAuraNear(pressUnit.spellCastEvents ?? [], spellId, ms) ||
+    castParamAt(pressUnit, spellId, ms) !== null
+  );
 }

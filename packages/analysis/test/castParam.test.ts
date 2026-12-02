@@ -12,7 +12,12 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { buffFullDurationForCaster } from "../src/utils/buffDuration";
-import { CAST_PARAM_WINDOW_MS, castParamAt } from "../src/utils/castParam";
+import {
+  CAST_PARAM_WINDOW_MS,
+  castParamAt,
+  castParamPartsAt,
+  empowerHoldClosedBetween,
+} from "../src/utils/castParam";
 import { makeUnit } from "./ported/testHelpers";
 
 const T = 1_000_000;
@@ -61,6 +66,51 @@ describe("castParamAt — the parameter of the producing cast", () => {
       castParamAt({ spellCastEvents: [cast("1079", T)] }, "1079", T),
     ).toBeNull();
     expect(castParamAt(u, "774", T)).toBeNull(); // not a cast-parameter aura
+  });
+
+  it("T435: a hold the log shows interrupted is no Tip the Scales press (1215 8c449c7d r0: Dream Breath held 39.196 s, interrupted 39.483 s at a Stasis release)", () => {
+    const interrupt = (spellId: string, ms: number) =>
+      ({
+        spellId,
+        level: 1,
+        logLine: { event: "SPELL_EMPOWER_INTERRUPT", timestamp: ms },
+      }) as never;
+    const held = { spellCastEvents: [cast("355936", T)] };
+    // no END, no INTERRUPT: Tip the Scales, max level, that cast its source
+    expect(castParamPartsAt(held, "355941", T + 287)).toEqual({
+      read: 3,
+      inferred: 0,
+      source: { ms: T, spellId: "355936" },
+    });
+    expect(
+      castParamAt(
+        { ...held, empowerInterrupts: [interrupt("355936", T + 287)] },
+        "355941",
+        T + 287,
+      ),
+    ).toBeNull();
+    // a released hold names its own SUCCESS as the source
+    expect(
+      castParamPartsAt(
+        { ...held, empowerEnds: [empower("355936", T + 1500, 2)] },
+        "355941",
+        T + 1510,
+      )?.source,
+    ).toEqual({ ms: T, spellId: "355936" });
+    // a release whose own SUCCESS the log lost: no source, the level still
+    // read (1215 dac75479 r5: hold 125.451–125.853 s, an END at 163.442 s)
+    const lost = castParamPartsAt(
+      {
+        ...held,
+        empowerEnds: [
+          empower("355936", T + 400, 2),
+          empower("355936", T + 38_000, 1),
+        ],
+      },
+      "355941",
+      T + 38_010,
+    );
+    expect(lost).toEqual({ read: 1, inferred: 0 });
   });
 });
 
@@ -134,5 +184,27 @@ describe("buffFullDurationForCaster(…, atMs) — formula base + talent layer",
     expect(buffFullDurationForCaster("1079", undefined)).toBe(4);
     const blind = makeUnit("b1", { spec: CombatUnitSpec.Rogue_Subtlety });
     expect(buffFullDurationForCaster("1943", blind, T)).toBe(4);
+  });
+
+  it("T435: empowerHoldClosedBetween — an interrupt closes a hold; with `interrupt`, a release does not (1215 bdd3f01c r1: a hold begun 45 ms before a Stasis replay, interrupted by it)", () => {
+    const u = {
+      empowerEnds: [empower("355936", T + 30, 1)],
+      empowerInterrupts: [
+        {
+          spellId: "357208",
+          level: 0,
+          logLine: { event: "SPELL_EMPOWER_INTERRUPT", timestamp: T + 44 },
+        } as never,
+      ],
+    };
+    expect(empowerHoldClosedBetween(u, "357208", T, T + 45)).toBe(true);
+    expect(empowerHoldClosedBetween(u, "357208", T + 45, T + 90)).toBe(false);
+    expect(empowerHoldClosedBetween(u, "355936", T, T + 45)).toBe(true);
+    expect(
+      empowerHoldClosedBetween(u, "355936", T, T + 45, undefined, "interrupt"),
+    ).toBe(false);
+    expect(empowerHoldClosedBetween(u, "355936", T, T + 45, T + 30)).toBe(
+      false,
+    );
   });
 });

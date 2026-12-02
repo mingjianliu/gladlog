@@ -30,10 +30,7 @@
  *     [--per-app <aura>,…]   # 逐次施加:观测寿命 vs 带施加时刻的谓词,见 per-app 注释
  */
 import { ensureAnalysisData, specToString } from "@gladlog/analysis";
-import {
-  isCastOrEffect,
-  sourcePressedAuraNear,
-} from "@gladlog/analysis/src/data/castEffectAuras";
+import { isCastOrEffect } from "@gladlog/analysis/src/data/castEffectAuras";
 import { classSetPiecesOf } from "@gladlog/analysis/src/data/classSetBonuses";
 import {
   BUFF_DURATION_TALENT_MODIFIERS,
@@ -43,7 +40,10 @@ import { CORPUS_DURATION_PATCHES } from "@gladlog/analysis/src/data/spellEffectO
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
-import { castParamAt } from "@gladlog/analysis/src/utils/castParam";
+import {
+  castParamPartsAt,
+  empowerHoldClosedBetween,
+} from "@gladlog/analysis/src/utils/castParam";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
@@ -55,6 +55,7 @@ import {
   builderNewApplication,
   casterUnitOf,
   cleanAuraRuns,
+  pressedAtApplication,
 } from "./lib/auraRuns";
 
 function parseArgs() {
@@ -227,6 +228,7 @@ function perAppRow(
   // is not inside the run (codex 85-tk-L9-T338-1 #8)
   // …in the opening millisecond too, by log line (codex 85-tk-L9-T338-1e:
   // an Avenging Wrath logged just before Truth's Wake's APPLIED rows)
+  const paramSource = castParamPartsAt(actor, spellId, fromMs)?.source;
   const castInside = (ms: number, id: string, line?: number) => {
     const beforeOpen =
       ms < fromMs ||
@@ -242,7 +244,28 @@ function perAppRow(
         line > edges.toLine);
     return (
       !afterClose &&
-      (!beforeOpen || (ms >= fromMs - 50 && isCastOrEffect(id, spellId)))
+      (!beforeOpen ||
+        // (not a hold the log shows interrupted before the APPLIED: codex
+        // 85-tk-L2-T435-2 #3, 1215 bdd3f01c r1, a Dream Breath begun 45 ms
+        // before a Stasis replay and interrupted by it)
+        (ms >= fromMs - 50 &&
+          isCastOrEffect(id, spellId) &&
+          !empowerHoldClosedBetween(
+            actor,
+            id,
+            ms,
+            fromMs,
+            undefined,
+            "interrupt",
+          )) ||
+        // …or the cast the parameter table reads its length from (Primal
+        // Wrath before Rip — T435): that one press, as the producer reads it
+        // (`castParamPartsAt`'s `source`) — not any cast of its ids in the
+        // window (codex 85-tk-L2-T435-1 #1: 1215 8c449c7d r0, a Dream Breath
+        // interrupted at the Stasis release it was 287 ms before)
+        (paramSource !== undefined &&
+          ms === paramSource.ms &&
+          id === paramSource.spellId))
     );
   };
   // in the edges' own milliseconds, by log line (an Arcane Soul APPLIED
@@ -295,11 +318,7 @@ function perAppRow(
       fromS: +((fromMs - legacy.startTime) / 1000).toFixed(3),
       obs: +obs.toFixed(3),
       atApp,
-      pressed: sourcePressedAuraNear(
-        actor.spellCastEvents ?? [],
-        spellId,
-        fromMs,
-      ),
+      pressed: pressedAtApplication(actor, spellId, fromMs),
       pieces: Math.max(0, ...Object.values(classSetPiecesOf(src))),
       talents: Object.fromEntries(
         perAppTalentIds.map((id) => [id, talentRankOf(src, id)]),
@@ -388,10 +407,7 @@ function perAppRuns(
       // …or by a cast the parameter table reads the length from (Primal
       // Wrath's Rip: the cast-effect table has no row for it; codex
       // 85-tk-L8-T290-1 #6)
-      if (
-        !sourcePressedAuraNear(pressUnit.spellCastEvents ?? [], spellId, o.t) &&
-        castParamAt(pressUnit, spellId, o.t) === null
-      ) {
+      if (!pressedAtApplication(pressUnit, spellId, o.t)) {
         perAppBump(
           spellId,
           `${holder} | no press at the application (a proc): ${Math.round(obs)}s`,

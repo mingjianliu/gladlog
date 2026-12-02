@@ -323,6 +323,43 @@ function removedRowsBySpell(rows: AuraRows): Map<string, AuraRows> {
 }
 
 /**
+ * Pipeline T276: is an APPLIED row of the holder's own cooldown aura a
+ * re-stating batch row the holder had no charge to press
+ * (`chargelessOwnAuraMs`, the hidden-press module's reading, whose
+ * `relistedRunAt` reads it as the run under way for the timeline) — the run
+ * under way listed again, not a new run? 1215 a9c2deb9 r2: Malevolence
+ * pressed 36.168 s, listed again 58.655 s with no charge, REMOVED 88.183 s
+ * (codex 85-tk-L2-T276-3 #1). `holder` must carry its whole aura stream; the
+ * charge is decided by the cooldown that owns the aura (codex 80-WSL-BWC-1
+ * #6). Per aura id, computed on first need. The one reading for the interval
+ * builder and the eval's clean aura runs (`builderNewApplication`, T435).
+ */
+export function chargelessRestatementReader(
+  holder: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  /** where the no-charge reading stops (the builder: `chargelessReadEndMs`,
+   * T423); a reader with no round passes nothing */
+  readEndMs = Infinity,
+): (a: {
+  spellId?: string | null;
+  srcUnitId?: string;
+  timestamp: number;
+}) => boolean {
+  const byAuraId = new Map<string, Set<number>>();
+  return (a) => {
+    if (!a.spellId || a.srcUnitId !== holder.id) return false;
+    let at = byAuraId.get(a.spellId);
+    if (!at) {
+      at = new Set(
+        chargelessOwnAuraMs(holder, a.spellId, -Infinity, readEndMs),
+      );
+      byAuraId.set(a.spellId, at);
+    }
+    return at.has(a.timestamp);
+  };
+}
+
+/**
  * Does the log show a re-stated aura up before its batch, from the press at
  * `pressMs`? Either a row of the aura's own spell on the holder between the
  * press and the batch — a hit its shield absorbed, a heal or a tick of it
@@ -702,36 +739,16 @@ export function buildAuraIntervalsUncached(
    * one press to 88.183 s while the builder closed the run at its cap and
    * `hasOffensiveSpellActive` read it down at 58 s (codex 85-tk-L2-T276-3
    * #1). Same call as `relistedRunAt`'s, per aura id, on first need. */
-  let chargelessByAuraId: Map<string, Set<number>> | undefined;
-  const chargelessRestatement = (a: {
-    spellId?: string | null;
-    srcUnitId?: string;
-    timestamp: number;
-  }): boolean => {
-    if (!a.spellId || a.srcUnitId !== unit.id) return false;
-    chargelessByAuraId ??= new Map();
-    let at = chargelessByAuraId.get(a.spellId);
-    if (!at) {
-      // the holder's whole stream (`resyncRows`, when `unit.auraEvents` is a
-      // filtered one): the batch test counts every APPLIED on the holder
-      // (codex 80-WSL-BWC-1 #7: a9c2deb9 r2's Malevolence split at 58.655 s
-      // from an offensive-only stream, whole from the full one); the charge
-      // decided by the cooldown that owns the aura (#6, `chargelessOwnAuraMs`)
-      const whole = resyncRows ? { ...unit, auraEvents: resyncRows } : unit;
-      // …read to the round's end, the ledger's window (pipeline T423, GH
-      // #242): a cast in a Solo Shuffle log's tail is no press of the round
-      at = new Set(
-        chargelessOwnAuraMs(
-          whole,
-          a.spellId,
-          -Infinity,
-          chargelessReadEndMs(combat),
-        ),
-      );
-      chargelessByAuraId.set(a.spellId, at);
-    }
-    return at.has(a.timestamp);
-  };
+  // the holder's whole stream (`resyncRows`, when `unit.auraEvents` is a
+  // filtered one): the batch test counts every APPLIED on the holder (codex
+  // 80-WSL-BWC-1 #7: a9c2deb9 r2's Malevolence split at 58.655 s from an
+  // offensive-only stream, whole from the full one)
+  // …read to the round's end, the ledger's window (pipeline T423, GH #242):
+  // a cast in a Solo Shuffle log's tail is no press of the round
+  const chargelessRestatement = chargelessRestatementReader(
+    resyncRows ? { ...unit, auraEvents: resyncRows } : unit,
+    chargelessReadEndMs(combat),
+  );
 
   // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
   const notTheEnd = supersededAuraBreaks(unit.auraEvents);

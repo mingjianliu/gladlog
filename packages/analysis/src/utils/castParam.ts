@@ -21,7 +21,12 @@ export const CAST_PARAM_WINDOW_MS = 400;
 export type CastParamCaster = Partial<
   Pick<
     ICombatUnit,
-    "spellCastEvents" | "empowerEnds" | "advancedActions" | "spec" | "info"
+    | "spellCastEvents"
+    | "empowerEnds"
+    | "empowerInterrupts"
+    | "advancedActions"
+    | "spec"
+    | "info"
   >
 >;
 
@@ -98,6 +103,39 @@ export function castParamAt(
 }
 
 /**
+ * Did an empowered hold of `spellId` begun at `fromMs` end — released
+ * (SPELL_EMPOWER_END) or cut short (SPELL_EMPOWER_INTERRUPT) — in
+ * `[fromMs, toMs]`, counting a release at `exceptEndMs` (the one being read)
+ * as no end? A hold the log shows interrupted produced nothing; a released
+ * one is the release's (T435). Shared by `castParamPartsAt` and the
+ * buffDurationScan per-app export.
+ */
+export function empowerHoldClosedBetween(
+  caster: Pick<CastParamCaster, "empowerEnds" | "empowerInterrupts">,
+  spellId: string,
+  fromMs: number,
+  toMs: number,
+  exceptEndMs?: number,
+  only: "any" | "interrupt" = "any",
+): boolean {
+  const hit = (
+    rows: readonly { spellId?: string | null; logLine: { timestamp: number } }[] | undefined,
+    skipAt?: number,
+  ) =>
+    (rows ?? []).some(
+      (e) =>
+        String(e.spellId) === spellId &&
+        e.logLine.timestamp >= fromMs &&
+        e.logLine.timestamp <= toMs &&
+        e.logLine.timestamp !== skipAt,
+    );
+  return (
+    hit(caster.empowerInterrupts) ||
+    (only === "any" && hit(caster.empowerEnds, exceptEndMs))
+  );
+}
+
+/**
  * `castParamAt` in its two parts: `read` is what the log states (the empower
  * level, the combo points on the bar), `inferred` what the presses add to it
  * with no row of their own (a consumed supercharged point). The duration is
@@ -114,35 +152,93 @@ export function castParamPartsAt(
   inferred: number;
   /** combo only: the finisher the points were read at (`castIds`) */
   castId?: string;
+  /** the cast row the parameter was read from: an empowered cast's own
+   * SUCCESS (logged when the hold began), a finisher's row — the one press
+   * that produced the application (T435, codex 85-tk-L2-T435-1 #1) */
+  source?: { ms: number; spellId: string };
 } | null {
   const cfg = CAST_PARAM_DURATIONS[auraId];
   if (!cfg || !caster) return null;
-  const read = (n: number | null) =>
-    n === null ? null : { read: n, inferred: 0 };
   if (cfg.param === "empower") {
-    let best: { dt: number; level: number } | null = null;
+    let best: {
+      dt: number;
+      level: number;
+      spellId: string;
+      endMs: number;
+    } | null = null;
     for (const e of caster.empowerEnds ?? []) {
       if (!cfg.castIds.includes(String(e.spellId))) continue;
       const dt = atMs - e.logLine.timestamp;
       if (dt >= 0 && dt <= CAST_PARAM_WINDOW_MS && (!best || dt < best.dt))
-        best = { dt, level: e.level };
+        best = {
+          dt,
+          level: e.level,
+          spellId: String(e.spellId),
+          endMs: e.logLine.timestamp,
+        };
     }
-    if (best) return read(best.level >= 1 ? best.level : null);
+    if (best) {
+      if (best.level < 1) return null;
+      // the released hold's own SUCCESS: the last of its id at or before
+      // the release with no END / INTERRUPT of that id after it — a hold
+      // whose SUCCESS the log lost has no source (codex 85-tk-L2-T435-2
+      // #1: 1215 dac75479 r5, an END at 163.442 s with no SUCCESS since the
+      // 125.451 s hold ended at 125.853 s; 3 of 4651 released applications)
+      const endRow = best;
+      let startMs: number | undefined;
+      for (const c of caster.spellCastEvents ?? [])
+        if (
+          c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
+          String(c.spellId) === endRow.spellId &&
+          c.logLine.timestamp <= endRow.endMs
+        )
+          startMs = c.logLine.timestamp;
+      if (
+        startMs !== undefined &&
+        empowerHoldClosedBetween(
+          caster,
+          endRow.spellId,
+          startMs,
+          endRow.endMs,
+          endRow.endMs,
+        )
+      )
+        startMs = undefined;
+      return {
+        read: best.level,
+        inferred: 0,
+        ...(startMs !== undefined
+          ? { source: { ms: startMs, spellId: best.spellId } }
+          : {}),
+      };
+    }
     // Tip the Scales: no empower at all — the cast row and its effect, no
     // SPELL_EMPOWER_END in between, at the spell's maximum level
+    // …and no SPELL_EMPOWER_INTERRUPT either: a hold cut short produced
+    // nothing (T435, codex 85-tk-L2-T435-1 #1: 1215 8c449c7d r0, a Dream
+    // Breath held from 39.196 s and interrupted at 39.483 s, when Stasis
+    // released its stored one — read as a max-level press; 6 of the 499
+    // applications this branch reads on the 1215)
     for (const c of caster.spellCastEvents ?? []) {
       if (c.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
       const level = cfg.maxLevelByCastId?.[String(c.spellId)];
       if (level === undefined) continue;
       const dt = atMs - c.logLine.timestamp;
       if (dt < 0 || dt > CAST_PARAM_WINDOW_MS) continue;
-      const released = (caster.empowerEnds ?? []).some(
-        (e) =>
-          String(e.spellId) === String(c.spellId) &&
-          e.logLine.timestamp >= c.logLine.timestamp &&
-          e.logLine.timestamp <= atMs,
-      );
-      if (!released) return read(level);
+      if (
+        empowerHoldClosedBetween(
+          caster,
+          String(c.spellId),
+          c.logLine.timestamp,
+          atMs,
+        )
+      )
+        continue;
+      return {
+        read: level,
+        inferred: 0,
+        source: { ms: c.logLine.timestamp, spellId: String(c.spellId) },
+      };
     }
     return null;
   }
@@ -173,7 +269,9 @@ export function castParamPartsAt(
         ? {
             read: n,
             inferred: superchargedPointsAt(caster, castTs, castId),
-            ...(castId !== undefined ? { castId } : {}),
+            ...(castId !== undefined
+              ? { castId, source: { ms: castTs, spellId: castId } }
+              : {}),
           }
         : null;
     }

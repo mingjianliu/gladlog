@@ -44,7 +44,9 @@
  *    Stasis (370537 APPLIED → REMOVED) that took doses, whose `[YOU]
  *    [STASIS STORED|RELEASE] → …` line names spells (at the window's end
  *    second or its ready aura's end second). The log's count is its
- *    REMOVED_DOSE rows plus the final REMOVED. A violation when the line
+ *    REMOVED_DOSE rows plus the final REMOVED, or the producer's dose walk
+ *    (`stasisDoseWalks`) when it reads more — a same-millisecond REMOVED +
+ *    APPLIED dose (T435). A violation when the line
  *    names fewer. Kind `inFlight` when a storable heal's cast row sits in
  *    the 700 ms before the aura with a dose inside 700 ms after it, else
  *    `fewer`.
@@ -62,7 +64,10 @@
  */
 import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { ownerCastCancels } from "@gladlog/analysis/src/utils/castCancels";
-import { STASIS_STORABLE_HEAL_IDS } from "@gladlog/analysis/src/utils/combatStates";
+import {
+  STASIS_STORABLE_HEAL_IDS,
+  stasisDoseWalks,
+} from "@gladlog/analysis/src/utils/combatStates";
 import {
   attributedSrcFlags,
   buildRosterSides,
@@ -174,7 +179,8 @@ const STASIS_LINE =
 const DOSE = "SPELL_AURA_REMOVED_DOSE";
 const MISSILE_MS = 700;
 
-function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
+/** @internal exported for its test */
+export function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
   const o = ctx.owner;
   if (!o) return;
   // a REMOVED/APPLIED rebroadcast is one continuous aura (the product's
@@ -213,7 +219,16 @@ function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
       const from = appliedMs;
       appliedMs = undefined;
       if (doses.length === 0) continue;
-      const count = doses.length + 1;
+      // the log's REMOVED_DOSE rows plus the final REMOVED — or the
+      // producer's own dose walk when it reads more: a dose written as the
+      // storing aura's REMOVED + APPLIED in one millisecond is dropped
+      // above as a re-listing, and the walk takes it back
+      // (`stasisDoseWalks`; T435, codex 82-C-bundle-eval-rest #2: a38e62d8
+      // r0, Reversion, Echo, Verdant Embrace — a line without Echo passed)
+      const walk = stasisDoseWalks(o as ICombatUnit).find(
+        (w) => w.storeFromMs === from,
+      );
+      const count = Math.max(doses.length + 1, walk?.doses.length ?? 0);
       const ready = rows.find(
         (r) => r.spellId === "370562" && ev(r) === APPLIED && tsOf(r) >= endMs,
       );

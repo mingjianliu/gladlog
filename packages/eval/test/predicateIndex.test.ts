@@ -5675,6 +5675,11 @@ const INDEX_B: PredicateRow[] = [
     mod: auraIntervals,
   },
   {
+    file: `${A}/utils/auraIntervals.ts`,
+    symbol: "chargelessRestatementReader",
+    mod: auraIntervals,
+  },
+  {
     file: `${A}/utils/buffDuration.ts`,
     symbol: "ownAuraRuns",
     mod: buffDuration,
