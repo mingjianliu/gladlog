@@ -373,17 +373,9 @@ export function externalOutOfReachSpans(
   return out;
 }
 
-/**
- * external-unused: a teammate died while the owner (usually the healer) had an
- * external damage reduction available (the isAllyCastableDefensive whitelist)
- * and never gave it (arenacoach DEATH-003). "Owner was free" verdict: within
- * the EXTERNAL_FREE_WINDOW_S seconds before the death, after subtracting CC
- * coverage there was still a contiguous gap of >=EXTERNAL_FREE_MIN_GAP_S
- * seconds — purely a reaction-time allowance; the owner is not expected to
- * press exactly at the moment of death. If the owner was already dead at that
- * point (e.g. a double death), nothing is reported.
- */
-export function externalUnusedEvents(input: {
+/** What `external-unused` asks of one death: the victim, the teammate who
+ * holds the externals (`owner`) and that teammate's covers. */
+export interface IExternalUnusedInput {
   deathT: number;
   victim: { id: string; name: string };
   owner: { id: string; name: string };
@@ -428,8 +420,29 @@ export function externalUnusedEvents(input: {
   /** fact3 D12: the owner pressed this external inside the window and the
    * game refused it (no mana, frozen …) — tried, not held; absent ⇒ never */
   attempted?: (spellId: string, fromS: number, toS: number) => boolean;
-}): CandidateEvent[] {
-  const { deathT, victim, owner } = input;
+}
+
+/**
+ * The externals `owner` could have given `victim` before the death at
+ * `deathT`, each with its free gap — the one feasibility gate of the
+ * `external-unused` row (its first entry) and of the desktop death recap's
+ * "could have given" (every entry, asked of each living teammate; pipeline
+ * T460, GH #255 M2). Ready at the death (`cdReadyInTimeAt`), pressable for
+ * this victim, not pressed-and-refused, and a contiguous stretch of at least
+ * `EXTERNAL_FREE_MIN_GAP_S` inside the last `EXTERNAL_FREE_WINDOW_S` in which
+ * the owner was at once free to press it, able to pay for it, in reach and
+ * had it off cooldown. Empty when the owner was dead at `deathT`.
+ * `firstOnly` stops at the first one, asking nothing of the externals after
+ * it.
+ */
+export function givableExternalsAtDeath(
+  input: IExternalUnusedInput,
+  firstOnly = false,
+): Array<{
+  cd: IExternalUnusedInput["ownerExternals"][number];
+  freeGapS: number;
+}> {
+  const { deathT } = input;
   if (!input.ownerAliveAt(deathT)) return [];
 
   // Owner's free gap for one external: the largest contiguous gap left in
@@ -484,16 +497,36 @@ export function externalUnusedEvents(input: {
     return Math.max(maxGap, deathT - cursor);
   };
 
-  let maxGap = 0;
-  const avail = input.ownerExternals.find((cd) => {
-    if (!cdReadyInTimeAt(cd, deathT)) return false;
-    if (!(input.pressable?.(cd.spellId) ?? true)) return false;
-    if (input.attempted?.(cd.spellId, from, deathT)) return false;
+  const out: ReturnType<typeof givableExternalsAtDeath> = [];
+  for (const cd of input.ownerExternals) {
+    if (!cdReadyInTimeAt(cd, deathT)) continue;
+    if (!(input.pressable?.(cd.spellId) ?? true)) continue;
+    if (input.attempted?.(cd.spellId, from, deathT)) continue;
     const gap = freeGapFor(cd.spellId, cd);
-    if (gap < EXTERNAL_FREE_MIN_GAP_S) return false;
-    maxGap = gap;
-    return true;
-  });
+    if (gap < EXTERNAL_FREE_MIN_GAP_S) continue;
+    out.push({ cd, freeGapS: gap });
+    if (firstOnly) break;
+  }
+  return out;
+}
+
+/**
+ * external-unused: a teammate died while the owner (usually the healer) had an
+ * external damage reduction available (the isAllyCastableDefensive whitelist)
+ * and never gave it (arenacoach DEATH-003). "Owner was free" verdict: within
+ * the EXTERNAL_FREE_WINDOW_S seconds before the death, after subtracting CC
+ * coverage there was still a contiguous gap of >=EXTERNAL_FREE_MIN_GAP_S
+ * seconds — purely a reaction-time allowance; the owner is not expected to
+ * press exactly at the moment of death. If the owner was already dead at that
+ * point (e.g. a double death), nothing is reported.
+ */
+export function externalUnusedEvents(
+  input: IExternalUnusedInput,
+): CandidateEvent[] {
+  const { deathT, victim, owner } = input;
+  const first = givableExternalsAtDeath(input, true)[0];
+  const avail = first?.cd;
+  const maxGap = first?.freeGapS ?? 0;
   if (!avail) return [];
   return [
     {

@@ -20,6 +20,7 @@ import { deriveCastControl } from "../derive/castControl";
 import { deriveCcBreakDash } from "../derive/ccBreakDash";
 import { deriveCCChainDash } from "../derive/ccChainDash";
 import { deriveDampeningSeries } from "../derive/dampeningSeries";
+import { headlineRecap } from "../derive/deathReasons";
 import { type DeathRecap, deriveDeathRecaps } from "../derive/deathRecap";
 import { deriveDispelDash } from "../derive/dispelDash";
 import { buildReportMarkdown } from "../derive/exportReport";
@@ -680,22 +681,19 @@ export function MatchReport({
     if (!deathRecaps || autoRecapKey.current === key) return;
     autoRecapKey.current = key;
     setRecap(null);
-    const all = deathRecaps;
-    if (all.length === 0) return;
-    const friendly = all.filter((r) => isFriendlyUnit(source, r.unitId));
-    const pool = friendly.length > 0 ? friendly : all;
-    setRecap(pool.reduce((a, b) => (b.deathS > a.deathS ? b : a)));
+    if (deathRecaps.length === 0) return;
+    setRecap(headlineRecap(deathRecaps, source, true));
   }, [deathRecaps, source]);
-  // The summary card's headline: our side's last death — the same pick the
-  // auto-open effect above makes, minus its enemy fallback.
-  const verdictRecap = useMemo(() => {
-    const friendly = (deathRecaps ?? []).filter((r) =>
-      isFriendlyUnit(source, r.unitId),
-    );
-    return friendly.length > 0
-      ? friendly.reduce((a, b) => (b.deathS > a.deathS ? b : a))
-      : null;
-  }, [deathRecaps, source]);
+  // The summary card's headline: our side's last death at or before the last
+  // playable instant (`headlineRecap`) — the same pick the auto-open effect
+  // above makes, minus its enemy fallback.
+  const verdictRecap = useMemo(
+    () =>
+      deathRecaps && deathRecaps.length > 0
+        ? headlineRecap(deathRecaps, source, false)
+        : null,
+    [deathRecaps, source],
+  );
   // The open recap is a pick (unit + death), not a frozen copy: when the
   // list is derived again — a language switch, or the English spell names
   // (namesVersion) landing — the card shows the same death from the new list.
@@ -1218,9 +1216,7 @@ export function MatchReport({
                   range={timeRange}
                   onRangeSelect={(fromS, toS) => setTimeRange({ fromS, toS })}
                   marks={mistakesAll ?? NO_MISTAKES}
-                  onMarkClick={(tS) =>
-                    handleSeekEvent(Math.max(0, tS - 3), [])
-                  }
+                  onMarkClick={(tS) => handleSeekEvent(Math.max(0, tS - 3), [])}
                   pressure={pressure}
                   dampening={dampening!}
                   metric={curveMetric}

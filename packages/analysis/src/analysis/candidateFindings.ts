@@ -238,6 +238,7 @@ import {
   externalOutOfReachSpans,
   externalReachYd,
   externalUnusedEvents,
+  type IExternalUnusedInput,
   questionableExternalEvents,
 } from "./candidates/death";
 import {
@@ -307,6 +308,8 @@ export {
   EXTERNAL_FREE_MIN_GAP_S,
   EXTERNAL_FREE_WINDOW_S,
   externalUnusedEvents,
+  givableExternalsAtDeath,
+  type IExternalUnusedInput,
   questionableExternalEvents,
 } from "./candidates/death";
 
@@ -4781,6 +4784,130 @@ export function externalsInHandOf<T extends { spellId: string }>(
   );
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the legacy parse objects (combat, units)
+type LegacyParse = any;
+
+/**
+ * What `givableExternalsAtDeath` is asked for one (teammate, victim, death):
+ * the teammate's externals in hand and every cover of its free gap, read off
+ * the round. One builder for the `external-unused` row (the recorder as
+ * `owner`, `extractDeathSetups`) and the desktop death recap's "could have
+ * given" (each living teammate as `owner`; pipeline T460, GH #255 M2) — the
+ * recap has no raw lines, so it passes no `rawStreams` and reads neither the
+ * refused presses nor the cost a refused press shows.
+ */
+export function externalUnusedInputOf(p: {
+  combat: LegacyParse;
+  units: LegacyParse[];
+  /** the round's start, epoch ms */
+  start: number;
+  /** the victim's opponents (players) */
+  enemies: LegacyParse[];
+  owner: LegacyParse;
+  victim: LegacyParse;
+  /** seconds from `start` */
+  deathT: number;
+  /** the owner's cooldown ledger (`extractMajorCooldowns`) */
+  ownerCds: IMajorCooldownInfo[];
+  /** the owner's CC instances, read when the cannot-cast reading throws */
+  ownerCcInstances: () => Array<{ atSeconds: number; durationSeconds: number }>;
+  rawStreams?: RawStreams;
+}): IExternalUnusedInput {
+  const { combat, units, start, enemies, owner, victim, deathT, ownerCds } = p;
+  const { rawStreams } = p;
+  return {
+    deathT,
+    victim: { id: victim.id, name: victim.name },
+    owner: { id: owner.id, name: owner.name },
+    ownerExternals: externalsInHandOf(ownerCds, owner, combat),
+    // work order 2026-10-14d Part 2 (preview): the owner's
+    // cannot-cast time for the externals they hold — the shared
+    // reading (silences, kick lockouts, own flight too), not their
+    // CC instances alone
+    ownerCC: (() => {
+      const ids = ownerCds
+        .filter((cd) => isAllyCastableDefensive(cd.spellId))
+        .map((cd) => String(cd.spellId));
+      try {
+        return cannotCastIntervalsForSpells(
+          owner,
+          enemySourceIds(enemies, units),
+          ids,
+          units,
+        ).map((iv) => ({
+          atSeconds: (iv.from - start) / 1000,
+          durationSeconds: (iv.to - iv.from) / 1000,
+        }));
+      } catch {
+        return p.ownerCcInstances();
+      }
+    })(),
+    // T147: asked as a press of THIS external — a stun the game
+    // lets it through is not time the owner could not give it
+    ownerBlockedFor: (spellId: string) =>
+      pressBlockedIntervalsForSpells(
+        owner,
+        enemySourceIds(enemies, units),
+        [spellId],
+        units,
+        false,
+      ).map((iv) => ({
+        atSeconds: (iv.from - start) / 1000,
+        durationSeconds: (iv.to - iv.from) / 1000,
+      })),
+    ownerAliveAt: (t) =>
+      !(owner.deathRecords ?? []).some(
+        (dr: any) => (dr.timestamp - start) / 1000 <= t,
+      ),
+    // fact3 D12 (20e0f243 5:57): the mana the external costs, and
+    // the presses the game refused — a Guardian Spirit pressed 8×
+    // and refused for mana, then while frozen, was no held one
+    unaffordable: (spellId: string) =>
+      unaffordableIntervals(
+        owner,
+        spellId,
+        start + Math.max(0, deathT - EXTERNAL_FREE_WINDOW_S) * 1000,
+        start + deathT * 1000,
+        rawStreams?.available ? { rawStreams, matchStartMs: start } : undefined,
+        combat,
+      ).map((iv) => ({
+        atSeconds: (iv.from - start) / 1000,
+        durationSeconds: (iv.to - iv.from) / 1000,
+      })),
+    attempted: (spellId: string, fromS: number, toS: number) =>
+      !!rawStreams?.available &&
+      castFailedInWindow(rawStreams, owner.id, fromS, toS, Number(spellId))
+        .length > 0,
+    pressable: (spellId: string) =>
+      !lockoutDebuffStopsPressAtDeath(
+        owner,
+        spellId,
+        victim,
+        units,
+        deathT,
+        start,
+      ) &&
+      saveCoversPressureOn(spellId, victim, start + deathT * 1000, {
+        sides: buildRosterSides(units),
+        recordsAttackSpell: documentRecordsAttackSpell(units),
+      }),
+    // W1f / T171: where the external could not reach the victim
+    // — a zone external by its radius around the owner, a
+    // targeted one by its cast reach — is time the owner was not
+    // free to give it; no reach ⇒ reachable throughout
+    outOfReach: (spellId: string) => {
+      const reach = externalReachYd(owner, spellId);
+      if (reach === null) return [];
+      return externalOutOfReachSpans(deathT, reach, (t) => {
+        const ms = start + t * 1000;
+        const a = getUnitPositionAtTime(owner, ms, 2000);
+        const b = getUnitPositionAtTime(victim, ms, 2000);
+        return a && b ? distanceBetween(a, b) : null;
+      });
+    },
+  };
+}
+
 /** death-setup integration: assemble parts for each friendly death (summaries
  * are computed lazily, once per victim). */
 function extractDeathSetups(
@@ -4897,108 +5024,20 @@ function extractDeathSetups(
       if (ownerUnit && ownerUnit.id !== u.id) {
         try {
           out.push(
-            ...externalUnusedEvents({
-              deathT,
-              victim: { id: u.id, name: u.name },
-              owner: { id: ownerUnit.id, name: ownerUnit.name },
-              ownerExternals: externalsInHandOf(
-                cdsOf(ownerUnit),
-                ownerUnit,
+            ...externalUnusedEvents(
+              externalUnusedInputOf({
                 combat,
-              ),
-              // work order 2026-10-14d Part 2 (preview): the owner's
-              // cannot-cast time for the externals they hold — the shared
-              // reading (silences, kick lockouts, own flight too), not their
-              // CC instances alone
-              ownerCC: (() => {
-                const ids = cdsOf(ownerUnit)
-                  .filter((cd) => isAllyCastableDefensive(cd.spellId))
-                  .map((cd) => String(cd.spellId));
-                try {
-                  return cannotCastIntervalsForSpells(
-                    ownerUnit,
-                    enemySourceIds(enemies, units),
-                    ids,
-                    units,
-                  ).map((iv) => ({
-                    atSeconds: (iv.from - start) / 1000,
-                    durationSeconds: (iv.to - iv.from) / 1000,
-                  }));
-                } catch {
-                  return ccOf(ownerUnit).ccInstances;
-                }
-              })(),
-              // T147: asked as a press of THIS external — a stun the game
-              // lets it through is not time the owner could not give it
-              ownerBlockedFor: (spellId: string) =>
-                pressBlockedIntervalsForSpells(
-                  ownerUnit,
-                  enemySourceIds(enemies, units),
-                  [spellId],
-                  units,
-                  false,
-                ).map((iv) => ({
-                  atSeconds: (iv.from - start) / 1000,
-                  durationSeconds: (iv.to - iv.from) / 1000,
-                })),
-              ownerAliveAt: (t) =>
-                !(ownerUnit.deathRecords ?? []).some(
-                  (dr: any) => (dr.timestamp - start) / 1000 <= t,
-                ),
-              // fact3 D12 (20e0f243 5:57): the mana the external costs, and
-              // the presses the game refused — a Guardian Spirit pressed 8×
-              // and refused for mana, then while frozen, was no held one
-              unaffordable: (spellId: string) =>
-                unaffordableIntervals(
-                  ownerUnit,
-                  spellId,
-                  start + Math.max(0, deathT - EXTERNAL_FREE_WINDOW_S) * 1000,
-                  start + deathT * 1000,
-                  rawStreams?.available
-                    ? { rawStreams, matchStartMs: start }
-                    : undefined,
-                  combat,
-                ).map((iv) => ({
-                  atSeconds: (iv.from - start) / 1000,
-                  durationSeconds: (iv.to - iv.from) / 1000,
-                })),
-              attempted: (spellId: string, fromS: number, toS: number) =>
-                !!rawStreams?.available &&
-                castFailedInWindow(
-                  rawStreams,
-                  ownerUnit.id,
-                  fromS,
-                  toS,
-                  Number(spellId),
-                ).length > 0,
-              pressable: (spellId: string) =>
-                !lockoutDebuffStopsPressAtDeath(
-                  ownerUnit,
-                  spellId,
-                  u,
-                  units,
-                  deathT,
-                  start,
-                ) &&
-                saveCoversPressureOn(spellId, u, start + deathT * 1000, {
-                  sides: buildRosterSides(units),
-                  recordsAttackSpell: documentRecordsAttackSpell(units),
-                }),
-              // W1f / T171: where the external could not reach the victim
-              // — a zone external by its radius around the owner, a
-              // targeted one by its cast reach — is time the owner was not
-              // free to give it; no reach ⇒ reachable throughout
-              outOfReach: (spellId: string) => {
-                const reach = externalReachYd(ownerUnit, spellId);
-                if (reach === null) return [];
-                return externalOutOfReachSpans(deathT, reach, (t) => {
-                  const ms = start + t * 1000;
-                  const a = getUnitPositionAtTime(ownerUnit, ms, 2000);
-                  const b = getUnitPositionAtTime(u, ms, 2000);
-                  return a && b ? distanceBetween(a, b) : null;
-                });
-              },
-            }),
+                units,
+                start,
+                enemies,
+                owner: ownerUnit,
+                victim: u,
+                deathT,
+                ownerCds: cdsOf(ownerUnit),
+                ownerCcInstances: () => ccOf(ownerUnit).ccInstances,
+                rawStreams,
+              }),
+            ),
           );
         } catch {
           /* owner summary not computable → this type is absent */
