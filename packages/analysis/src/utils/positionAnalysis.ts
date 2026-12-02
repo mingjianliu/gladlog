@@ -9,7 +9,11 @@
  * events when positions are absent. Distances are in game yards (~1 unit).
  */
 
-import { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
+import {
+  AtomicArenaCombat,
+  ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import { abilityProfile, isNotMajorDefensive } from "../data/abilityProfile";
 import { SUMMON_SPELL_IDS } from "../data/summonGenerated";
@@ -23,15 +27,19 @@ import {
 import { ICCInstance } from "./ccTrinketAnalysis";
 import {
   cdWholeSecond,
+  FORBEARANCE_AURA_ID,
   gridHpMinInWindow,
   gridHpPct,
   hpTroughInWindow,
+  HYPOTHERMIA_AURA_ID,
+  hypothermiaUntil,
   IMajorCooldownInfo,
   isDeadAtRenderSecond,
   isHealerSpec,
   isMeleeSpec,
   lockoutDebuffStopsPress,
   secondsPastRoundEnd,
+  selfForbearanceUntil,
 } from "./cooldowns";
 import { IAlignedBurstWindow } from "./enemyCDs";
 import { isOwnImmunityInterval } from "./enemyDefensives";
@@ -1386,13 +1394,38 @@ export function computeOwnerPositionEvents(params: {
           if (defensiveCDs.some((cd) => pressableAt(cd, w.fromSeconds)))
             return {};
           let back: { spellName: string; atSeconds: number } | undefined;
-          // the first stretch ready inside the span, and a press inside it
-          // (the log's own word that it was ready, whatever the model says)
+          // when a lockout debuff on the owner lifts inside the span: its
+          // REMOVED row, or the length it runs when the log shows none
+          // (codex 85-tk-L3-T440-1b, 605 4254fa9a r0 1:29: Forbearance off
+          // at 1:35.0 with Blessing of Protection ready — the line said
+          // `Lay on Hands back at 1:36`, its later press)
+          const lifts = [
+            ...(owner.auraEvents ?? [])
+              .filter(
+                (a) =>
+                  (a.spellId === FORBEARANCE_AURA_ID ||
+                    a.spellId === HYPOTHERMIA_AURA_ID) &&
+                  a.logLine.event === LogEvent.SPELL_AURA_REMOVED,
+              )
+              .map((a) => (a.logLine.timestamp - matchStartMs) / 1000),
+            selfForbearanceUntil(
+              owner,
+              combatUnits,
+              w.fromSeconds,
+              matchStartMs,
+            ),
+            hypothermiaUntil(owner, w.fromSeconds, matchStartMs),
+          ].filter((t): t is number => t !== undefined);
+          // the first stretch it could be pressed inside the span — ready
+          // and out of its lockout — and a press inside it (the log's own
+          // word that it was ready, whatever the model says)
           for (const cd of defensiveCDs)
             for (const atSeconds of [
-              ...(cd.readyWindows ?? cd.availableWindows).map(
-                (aw) => aw.fromSeconds,
-              ),
+              ...(cd.readyWindows ?? cd.availableWindows)
+                .map((aw) => aw.fromSeconds)
+                .filter((t) => pressableAt(cd, t)),
+              // just past the lift: the modelled end is still inside it
+              ...lifts.filter((t) => pressableAt(cd, t + 0.001)),
               ...cd.casts.map((c) => c.timeSeconds),
             ])
               if (

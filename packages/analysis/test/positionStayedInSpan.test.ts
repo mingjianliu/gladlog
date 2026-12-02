@@ -273,16 +273,32 @@ describe("STAYED IN: CC / root seconds and the skip rule (F-S2)", () => {
         parameters: [],
       },
     });
-    const avail = (auraEvents: unknown[]) => {
+    const event = (auraEvents: unknown[]) => {
       const o = { ...OWNER(), auraEvents };
-      return stayed(run(o, [o], { ownerCooldowns: [bop] }))[0]!
-        .ownerDefensiveAvailable;
+      return stayed(run(o, [o], { ownerCooldowns: [bop] }))[0]!;
     };
+    const avail = (auraEvents: unknown[]) =>
+      event(auraEvents).ownerDefensiveAvailable;
     expect(avail([])).toBe(true);
     // Forbearance from 0:05 holds it at the span's start (0:10)
     expect(avail([forbearance(5)])).toBe(false);
     // one that starts after the span's start does not
     expect(avail([forbearance(12)])).toBe(true);
+    // it is back when the lockout lifts inside the span (codex
+    // 85-tk-L3-T440-1b, 605 4254fa9a r0 1:29), not at all when it does not
+    const removed = {
+      ...forbearance(15),
+      logLine: {
+        event: LogEvent.SPELL_AURA_REMOVED,
+        timestamp: T0 + 15_000,
+        parameters: [],
+      },
+    };
+    expect(event([forbearance(5), removed]).ownerDefensiveBack).toEqual({
+      spellName: "Blessing of Protection",
+      atSeconds: 15,
+    });
+    expect(event([forbearance(5)]).ownerDefensiveBack).toBeUndefined();
   });
 
   it("no summary passed → the seconds are unknown, not 0", () => {

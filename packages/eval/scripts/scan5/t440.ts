@@ -17,7 +17,11 @@
  *    back at m:ss)`) with a row ready there (1449b795 r0 1:14: Unending
  *    Resolve), a line with no clause at all while the ledger has a major
  *    defensive row (32b6a359 r5 0:12, before the fix), or a line that says
- *    one was available with none ready there, contradicts it. Kinds: `a
+ *    one was available with none ready there, contradicts it; so does a
+ *    negative line with a row ready and out of its lockout, sampled every
+ *    0.1 s, before the second it says one was back (or before the span's
+ *    last second when it prints no return). Kinds: `pressable before the
+ *    printed return`, `pressable inside the span, no return printed`, `a
  *    baseline-only row ready`, `an evidence-owned row ready`, `no clause, the
  *    ledger has a defensive`, `says available, none ready`.
  *  - `stayedInMenuDefAvail`: counted — every line of the STAYED IN block the
@@ -56,6 +60,11 @@ export const CHECKS = [
 const HEADER = /^ {2}STAYED IN during enemy burst/;
 const LINE = /^ {4}(\d+:\d\d)–(\d+:\d\d) \[[^\]]+\] .*/;
 const NO_DEF = / — no defensive CD available(?: at the start \(.*?\))?/;
+const BACK_AT =
+  / — no defensive CD available at the start \(.* back at (\d+:\d\d)\)/;
+/** the grid a negative line's span is sampled on for a row that became
+ * pressable before the line says one was back */
+const BACK_SAMPLE_S = 0.1;
 const AVAILABLE = / — a defensive CD was available/;
 
 export function run(ctx: IRoundCtx): void {
@@ -180,6 +189,36 @@ export function run(ctx: IRoundCtx): void {
           `STAYED IN ${m[1]}–${m[2]}: the line's defensive clause is "${says || "absent"}", the deep-dive reading's ownerDefensiveAvailable is ${String(menuEvent.ownerDefensiveAvailable)}`,
           l.trim().slice(0, 220),
         );
+    }
+    // a negative line: no row pressable before the second it says one was
+    // back (or, with no return printed, before the span's last second) —
+    // 605 4254fa9a r0 1:29: Forbearance off at 1:35.0 with Blessing of
+    // Protection ready, the line said `Lay on Hands back at 1:36`
+    if (says === "none" && ready.length === 0) {
+      const backM = BACK_AT.exec(l);
+      const until = backM ? secOf(backM[1]!) : secOf(m[2]!);
+      let early: { cd: any; t: number } | undefined;
+      for (
+        let t = (t0 ?? a + 1) + BACK_SAMPLE_S;
+        t < until && !early;
+        t += BACK_SAMPLE_S
+      ) {
+        const cd = majors.find((x) => readyAt(x, t));
+        if (cd) early = { cd, t };
+      }
+      if (early) {
+        ctx.violate(
+          A,
+          backM
+            ? "pressable before the printed return"
+            : "pressable inside the span, no return printed",
+          ctx.start + a * 1000,
+          `${owner.id}:${a}`,
+          `STAYED IN ${m[1]}–${m[2]} says ${backM ? `a defensive was back at ${backM[1]}` : "no defensive CD available"}; ${early.cd.spellName} was ready and out of its lockout at ${early.t.toFixed(1)}s`,
+          l.trim().slice(0, 220),
+        );
+        continue;
+      }
     }
     const kind =
       says === "one"
