@@ -74,10 +74,7 @@ import {
   UNRELENTING_ONSLAUGHT_TALENT_ID,
   USABLE_IN_BLADESTORM_WITH_TALENT,
 } from "../utils/castingLocks";
-import {
-  NO_PLAYER_CONTROL_IDS,
-  PRESS_TRIGGERED_CAST_IDS,
-} from "../utils/castMissRows";
+import { NO_PLAYER_CONTROL_IDS } from "../utils/castMissRows";
 import { COMPANION_CAST_ROWS, COPY_CAST_IDS } from "../utils/castPress";
 import {
   ALLY_PULL_IDS,
@@ -341,6 +338,9 @@ import {
 import { riderShieldPairs } from "./ownShieldLinks";
 import { PRESS_EFFECT_CHAIN_AURAS } from "./pressEffectChains";
 import { PRESS_TRIGGERED_CAST_OVERRIDES } from "./pressTriggeredCastOverrides";
+// the generated half only: the hand half is its own entry (codex
+// 85-tk-L6-T475-1 #5 — a rot hit must name the file that holds the id)
+import { PRESS_TRIGGERED_CAST_IDS as PRESS_TRIGGERED_CAST_IDS_GENERATED } from "./pressTriggeredCastsGenerated";
 import {
   HIGH_VALUE_PURGEABLE_BUFFS,
   PURGE_WHITELIST_DATA_BLOCKED,
@@ -1468,8 +1468,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "data/pressTriggeredCastsGenerated.ts",
     "cast",
     () => [
-      ...PRESS_TRIGGERED_CAST_IDS.keys(),
-      ...[...PRESS_TRIGGERED_CAST_IDS.values()].flat(),
+      ...PRESS_TRIGGERED_CAST_IDS_GENERATED.keys(),
+      ...[...PRESS_TRIGGERED_CAST_IDS_GENERATED.values()].flat(),
     ],
   ),
   // pipeline T475 (GH #256 AU6): press → impact edges DB2 cannot give

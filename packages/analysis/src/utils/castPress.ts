@@ -538,7 +538,8 @@ const CHANNEL_TICK_MAX_GAP_S = 1.05;
 
 /**
  * Reduce a SPELL_CAST_SUCCESS list to actual button presses:
- * drop copy ids, collapse identical-instant duplicates, and collapse
+ * drop copy ids, companion rows and charge impact rows (`isNoPressRow`'s
+ * three), collapse identical-instant duplicates, and collapse
  * same-spell runs at tick spacing to their first event. Input order is
  * preserved for the surviving events.
  */
@@ -558,6 +559,11 @@ export function filterRealPresses<
     const id = String(e.spellId ?? "");
     if (COPY_CAST_IDS.has(id)) continue;
     if (isCompanionCastRow(e as never, events as never)) continue;
+    // a charge press's impact row is that press, at its button time (T475,
+    // codex 85-tk-L6-T475-1 #3: 485e09e2 r0 0:05 Charge 100 and its 126664
+    // arrival 242 ms later made the opener `Sweeping Strikes → Charge →
+    // Charge → Champion's Spear`)
+    if (isPressImpactRow(e as never, events as never)) continue;
     const t = e.logLine.timestamp;
     const prev = prevEventBySpell.get(id);
     prevEventBySpell.set(id, t);

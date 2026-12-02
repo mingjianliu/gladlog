@@ -10,9 +10,11 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { CURATED_ID_TABLES } from "../src/data/curatedIdRegistry";
 import { PRESS_TRIGGERED_CAST_OVERRIDES } from "../src/data/pressTriggeredCastOverrides";
 import { PRESS_TRIGGERED_CAST_IDS } from "../src/utils/castMissRows";
 import {
+  filterRealPresses,
   isNoPressRow,
   isPressImpactRow,
   pressImpactRow,
@@ -85,5 +87,26 @@ describe("T475 — Charge 100 → 126664 的落地行", () => {
         (c) => c.atMs - T0,
       ),
     ).toEqual([42_342]);
+  });
+
+  it("轮转抽取(filterRealPresses)把落地行并进按键,留按键时刻(codex -1 #3:485e09e2 r0 0:05 起手 Charge → Charge)", () => {
+    const press = row("100", 5_807);
+    const impact = row("126664", 6_049);
+    const spear = row("376079", 6_900, "hunter");
+    expect(filterRealPresses([press, impact, spear])).toEqual([press, spear]);
+    // a 126664 with no press before it stays a press
+    const lone = row("126664", 9_000);
+    expect(filterRealPresses([lone])).toEqual([lone]);
+  });
+
+  it("登记表:生成表条目只列生成表的 id,覆盖边记在自己的条目下(codex -1 #5)", () => {
+    const byName = new Map(CURATED_ID_TABLES.map((t) => [t.name, t]));
+    const gen = byName.get("PRESS_TRIGGERED_CAST_IDS")!;
+    const ov = byName.get("PRESS_TRIGGERED_CAST_OVERRIDES")!;
+    expect(gen.file).toBe("data/pressTriggeredCastsGenerated.ts");
+    expect(gen.ids()).not.toContain("100");
+    expect(gen.ids()).not.toContain("126664");
+    expect(ov.file).toBe("data/pressTriggeredCastOverrides.ts");
+    expect(ov.ids().sort()).toEqual(["100", "126664"]);
   });
 });
