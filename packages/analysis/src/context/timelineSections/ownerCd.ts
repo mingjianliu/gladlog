@@ -53,6 +53,7 @@ import {
   healAbsorbUseOf,
   healerCreditOf,
 } from "../../utils/healAbsorbSave";
+import { enemyTargetReaches } from "../../utils/deathOutcomeAnalysis";
 import { documentRecordsAttackSpell } from "../../utils/incomingPressure";
 import { fmtTime, fmtWholeSeconds } from "../../utils/renderGrid";
 import { buildRosterSides } from "../../utils/rosterSide";
@@ -570,6 +571,16 @@ export function emitOwnerCdEntries(
             onlyCasterUnderFire,
             // T100: a silence or a kick lockout on its school holds it too
             pressBlocked: (spellId) => pressBlockedAt(spellId, pressMs),
+            // T440: a defensive cast on an enemy (Touch of Karma) only with
+            // a living enemy in its reach — the `(Unused: …)` list's test
+            hasTarget: (spellId) =>
+              enemyTargetReaches(
+                spellId,
+                owner,
+                enemies ?? [],
+                pressMs,
+                params.zoneId,
+              ),
             // an Aura Mastery that is no wall in the owner's hand this round
             // is no cheaper defensive (`isNoWallButtonOf`, ruling R53)
             isNoWall: (spellId) =>

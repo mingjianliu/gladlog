@@ -22,7 +22,7 @@ import {
 // will not be changed for it): import via the deep source path.
 import { computeOwnerPositionEvents } from "@gladlog/analysis/src/utils/positionAnalysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
-import { CombatUnitReaction,toLegacyMatch } from "@gladlog/parser-compat";
+import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
 import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
@@ -101,7 +101,10 @@ for (const path of files) {
       cands = extractCandidateFindings(legacy, (owner as any).id);
       const tl = reconstructEnemyCDTimeline(enemies as any, legacy as any);
       const cds = annotateDefensiveTimings(
-        extractMajorCooldowns(owner as any, legacy as any),
+        // the loadout's ledger, as the product's STAYED IN reads it (T440)
+        extractMajorCooldowns(owner as any, legacy as any, {
+          withBaselineOnly: true,
+        }),
         owner as any,
         legacy as any,
         tl,

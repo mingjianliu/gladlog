@@ -8964,6 +8964,11 @@ export function findCheaperDefensiveAlternatives(
      * no cheaper DEFENSIVE to have pressed (assembly review
      * 80-PIPE-170c-B156, the reader sweep). */
     isNoWall?: (spellId: string) => boolean;
+    /** T440 (codex 85-tk-L3-T440-1 #2, 1f72854f r3 0:13): a defensive cast
+     * ON AN ENEMY (Touch of Karma) is an alternative only with a living
+     * enemy in its reach at the cast (`enemyTargetReaches`, built by the
+     * caller, which knows the enemies). Absent ⇒ no such gate. */
+    hasTarget?: (spellId: string) => boolean;
   } = {},
 ): string[] {
   // Nothing was chosen when a proc fired, so there is no "cheaper" choice to
@@ -8989,6 +8994,7 @@ export function findCheaperDefensiveAlternatives(
         // decide — left for the user.
         !RESPONSE_ONLY_DEFENSIVE_IDS.has(other.spellId) &&
         opts.isNoWall?.(other.spellId) !== true &&
+        opts.hasTarget?.(other.spellId) !== false &&
         // User ruling P-FU-b7-DS (2026-10-06): Divine Shield is never the
         // "cheaper" choice — the cost-norm sign-off book says it (and Ice
         // Block, the same entry) is "too costly to coach as a routine

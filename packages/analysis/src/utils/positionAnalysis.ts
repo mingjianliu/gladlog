@@ -30,6 +30,7 @@ import {
   isDeadAtRenderSecond,
   isHealerSpec,
   isMeleeSpec,
+  lockoutDebuffStopsPress,
   secondsPastRoundEnd,
 } from "./cooldowns";
 import { IAlignedBurstWindow } from "./enemyCDs";
@@ -965,6 +966,20 @@ export function computeOwnerPositionEvents(params: {
   const offensiveCDs = ownerCooldowns.filter((cd) => cd.tag === "Offensive");
 
   // ── 1. Burst-window engagement: STAYED_IN / KITED ─────────────────────────
+  // Ready, and not held by its own lockout debuff on the owner (Forbearance,
+  // Hypothermia — `lockoutDebuffStopsPress`, [RES]'s reading; codex
+  // 85-tk-L3-T440-1 #5: 605 e5844114 r5 1:22, Blessing of Protection, both
+  // Blessings and Lay on Hands "available" under one Forbearance)
+  const pressableAt = (cd: IMajorCooldownInfo, atSeconds: number): boolean =>
+    isReadyAt(cd, atSeconds) &&
+    !lockoutDebuffStopsPress(
+      owner,
+      cd.spellId,
+      owner,
+      combatUnits,
+      atSeconds,
+      matchStartMs,
+    );
   for (const w of burstWindows) {
     const evalEnd = burstEvalEndSeconds(w.fromSeconds, w.toSeconds);
     const evalSpan = evalEnd - w.fromSeconds;
@@ -1365,10 +1380,10 @@ export function computeOwnerPositionEvents(params: {
         dampeningPct: w.dampeningPct,
         ownerDefensiveAvailable:
           defensiveCDs.length > 0
-            ? defensiveCDs.some((cd) => isReadyAt(cd, w.fromSeconds))
+            ? defensiveCDs.some((cd) => pressableAt(cd, w.fromSeconds))
             : undefined,
         ...(() => {
-          if (defensiveCDs.some((cd) => isReadyAt(cd, w.fromSeconds)))
+          if (defensiveCDs.some((cd) => pressableAt(cd, w.fromSeconds)))
             return {};
           let back: { spellName: string; atSeconds: number } | undefined;
           // the first stretch ready inside the span, and a press inside it
@@ -1438,10 +1453,15 @@ export function computeOwnerPositionEvents(params: {
               owner,
               enemySourceIds(enemies, combatUnits),
               defensiveCDs
-                .filter((cd) => isReadyAt(cd, w.fromSeconds))
+                .filter((cd) => pressableAt(cd, w.fromSeconds))
                 .map((cd) => cd.spellId),
               combatUnits,
               true,
+              // T440 (codex 85-tk-L3-T440-1 #3, 32b6a359 r5 0:12): a Fear
+              // the ready defensive is pressed through (Dispersion) is no
+              // time it could not be pressed — `spellPressBlockedAt`'s
+              // reading
+              { hardCcPerSpell: true },
             ),
             matchStartMs + w.fromSeconds * 1000,
             matchStartMs + evalEnd * 1000,

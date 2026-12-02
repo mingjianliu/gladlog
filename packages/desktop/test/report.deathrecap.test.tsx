@@ -1183,6 +1183,7 @@ describe("#10 T5: 恐慌性使用 + 更省替代", () => {
     function buildSource(
       auraEvents: unknown[] = [],
       pressProtection = true,
+      pressShield = true,
     ): ReportSource {
       return {
         kind: "match",
@@ -1223,16 +1224,20 @@ describe("#10 T5: 恐慌性使用 + 更省替代", () => {
               },
             ],
             casts: [
-              {
-                eventName: "SPELL_CAST_SUCCESS",
-                spellId: 642,
-                spellName: "Divine Shield",
-                timestamp: 10_000,
-                srcId: "hunter1",
-                srcName: "Hunter1",
-                destId: "hunter1",
-                destName: "Hunter1",
-              },
+              ...(pressShield
+                ? [
+                    {
+                      eventName: "SPELL_CAST_SUCCESS",
+                      spellId: 642,
+                      spellName: "Divine Shield",
+                      timestamp: 10_000,
+                      srcId: "hunter1",
+                      srcName: "Hunter1",
+                      destId: "hunter1",
+                      destName: "Hunter1",
+                    },
+                  ]
+                : []),
               ...(pressProtection
                 ? [
                     {
@@ -1277,6 +1282,18 @@ describe("#10 T5: 恐慌性使用 + 更省替代", () => {
     // is an alternative, pressed elsewhere in the round or not
     it("Divine Protection 整回合没按过(只凭专精基线持有)→ 仍列为更省替代", () => {
       const recaps = deriveDeathRecaps(buildSource([], false));
+      const block = recaps[0]!.availableImmunities.find(
+        (i) => i.spellId === "642",
+      );
+      expect(block).toBeTruthy();
+      expect(block!.cheaperAlternatives).toContain("Divine Protection");
+    });
+
+    // codex 85-tk-L3-T440-1 #4 (5ed2de5a r0 0:13): the listed immunity's own
+    // row is read from the same loadout ledger — a Divine Shield the unit
+    // never pressed this round still gets its alternatives
+    it("Divine Shield 和 Divine Protection 整回合都没按过 → 卡片列出的 Divine Shield 仍带更省替代", () => {
+      const recaps = deriveDeathRecaps(buildSource([], false, false));
       const block = recaps[0]!.availableImmunities.find(
         (i) => i.spellId === "642",
       );

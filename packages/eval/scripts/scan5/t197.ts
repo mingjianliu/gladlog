@@ -85,9 +85,11 @@ export function run(ctx: IRoundCtx): void {
     for (const ev of events) {
       const unit = own.find((p) => p.name === ev.deadPlayer);
       if (!unit) continue;
-      const victimCds = cdsByUnit.get(unit.id) ?? [];
+      // the card's own ledger, for the listed immunity's row and for the
+      // alternatives (T440)
+      const altCds = cheaperAlternativesLedger(unit as ICombatUnit, legacy);
       for (const imm of ev.availableImmunities) {
-        const cd = victimCds.find((c) => c.spellId === imm.spellId);
+        const cd = altCds.find((c) => c.spellId === imm.spellId);
         if (!cd) continue;
         ctx.bump("deathCheaperUnpressable");
         const at = {
@@ -96,9 +98,8 @@ export function run(ctx: IRoundCtx): void {
           cannotCastSourceIds,
           combat: outcomeCombat,
           roundUnits: allUnits,
+          enemies: other,
         };
-        // the card's own ledger for the alternatives (T440)
-        const altCds = cheaperAlternativesLedger(unit as ICombatUnit, legacy);
         const offered = cheaperDefensivesAtDeath({
           ...at,
           unpressed: cd,

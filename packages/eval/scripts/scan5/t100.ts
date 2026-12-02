@@ -295,7 +295,10 @@ export function run(ctx: IRoundCtx): void {
     if (!press) continue;
     locks ??= ownerLocks(ctx);
     const pressMs = tsOf(press);
-    const roster = extractMajorCooldowns(ctx.owner, ctx.legacy);
+    // the note's own ledger: a baseline-only row is offered too (T440)
+    const roster = extractMajorCooldowns(ctx.owner, ctx.legacy, {
+      withBaselineOnly: true,
+    });
     const pvpTalents = playerTalentIdSets(ctx.owner).pvpTalentIds;
     // a trailing `[UNNECESSARY …]` / `[while stunned …]` note is not part
     // of the last alternative's name (codex 85-tk-L-T100-1b #1)

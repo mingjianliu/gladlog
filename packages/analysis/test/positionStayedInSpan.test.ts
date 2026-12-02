@@ -251,6 +251,40 @@ describe("STAYED IN: CC / root seconds and the skip rule (F-S2)", () => {
     expect(avail([])).toBeUndefined();
   });
 
+  // codex 85-tk-L3-T440-1 #5 (605 e5844114 r5 1:22): [RES]'s lockout reading
+  it("a ready save held by Forbearance on the owner is not an available defensive", () => {
+    const bop = {
+      spellId: "1022",
+      spellName: "Blessing of Protection",
+      tag: "Defensive",
+      cooldownSeconds: 300,
+      casts: [],
+      neverUsed: true,
+      availableWindows: [{ fromSeconds: 0, toSeconds: 300 }],
+    };
+    const forbearance = (atS: number) => ({
+      spellId: "25771",
+      srcUnitId: "o",
+      destUnitId: "o",
+      timestamp: T0 + atS * 1000,
+      logLine: {
+        event: LogEvent.SPELL_AURA_APPLIED,
+        timestamp: T0 + atS * 1000,
+        parameters: [],
+      },
+    });
+    const avail = (auraEvents: unknown[]) => {
+      const o = { ...OWNER(), auraEvents };
+      return stayed(run(o, [o], { ownerCooldowns: [bop] }))[0]!
+        .ownerDefensiveAvailable;
+    };
+    expect(avail([])).toBe(true);
+    // Forbearance from 0:05 holds it at the span's start (0:10)
+    expect(avail([forbearance(5)])).toBe(false);
+    // one that starts after the span's start does not
+    expect(avail([forbearance(12)])).toBe(true);
+  });
+
   it("no summary passed → the seconds are unknown, not 0", () => {
     const o = OWNER();
     const [e] = stayed(run(o, [o]));

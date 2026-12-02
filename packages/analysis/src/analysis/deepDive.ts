@@ -310,7 +310,16 @@ export function packRoundReadings(
             enemies,
             combat,
             burstWindows: enemyTl().alignedBurstWindows,
-            ownerCooldowns: attempt(() => cds(owner)) ?? [],
+            // the loadout's ledger, as the prompt's STAYED IN line reads it
+            // (T440, user ruling R5; codex 85-tk-L3-T440-1 #1, 1449b795 r0
+            // 1:14: the menu said defAvail=no beside a line saying a
+            // defensive was available)
+            ownerCooldowns:
+              attempt(() =>
+                extractMajorCooldowns(owner, combat, {
+                  withBaselineOnly: true,
+                }),
+              ) ?? [],
             ownerCCSummary: attempt(() => cc(owner)),
             isHealer: isHealerSpec(owner.spec),
             ownerIsMelee: isMeleeSpec(owner.spec),

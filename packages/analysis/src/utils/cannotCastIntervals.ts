@@ -728,6 +728,11 @@ export function pressBlockedIntervalsForSpells(
   spellIds: readonly string[],
   units: RoundUnits,
   onSelf: boolean,
+  /** `hardCcPerSpell`: a hard CC that is no stun stops a spell only when the
+   * game does not let the spell through it (`hardCcStopsSpell` — Dispersion
+   * through a Fear), `spellPressBlockedAt`'s reading for a set of spells.
+   * Off, every such CC stops every spell (the unasked reading). */
+  opts: { hardCcPerSpell?: boolean } = {},
 ): NamedCannotCastInterval[] {
   const { pvpTalentIds } = playerTalentIdSets(unit);
   return intervalsForSpells(
@@ -739,7 +744,26 @@ export function pressBlockedIntervalsForSpells(
     spellIds,
     (iv, spellId) =>
       intervalBlocksSpell(iv, spellId) &&
-      !stunLetsPress(iv, spellId, { pvpTalentIds, onSelf }),
+      !stunLetsPress(iv, spellId, { pvpTalentIds, onSelf }) &&
+      (!opts.hardCcPerSpell || hardCcStopsSpell(iv, spellId)),
+  );
+}
+
+/** Does this interval stop this spell once the hard-CC dimension is judged
+ * per spell: a lockout, a disarm, the unit's own state and a stun always
+ * (`stunLetsPress` has had its say); any other hard CC unless the game lets
+ * the spell through it (`hardCcLetsPress`). */
+function hardCcStopsSpell(
+  iv: NamedCannotCastInterval,
+  spellId: string,
+): boolean {
+  return (
+    !!iv.lockout ||
+    !!iv.disarm ||
+    !!iv.self ||
+    !isHardCcAura(iv.spellId) ||
+    isStunDrAura(iv.spellId) ||
+    !hardCcLetsPress(iv, spellId)
   );
 }
 
@@ -793,15 +817,7 @@ export function spellPressBlockingAt(
         [spellId],
         units,
         onSelf,
-      ).filter(
-        (iv) =>
-          iv.lockout ||
-          iv.disarm ||
-          iv.self ||
-          !isHardCcAura(iv.spellId) ||
-          isStunDrAura(iv.spellId) ||
-          !hardCcLetsPress(iv, spellId),
-      );
+      ).filter((iv) => hardCcStopsSpell(iv, spellId));
       memo.set(spellId, ivs);
     }
     return ivs.filter((iv) => iv.from <= atMs && atMs < iv.to);

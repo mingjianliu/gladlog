@@ -757,7 +757,13 @@ export function deathRecapsOfLegacy(
           // return an empty array rather than pretending an alternative
           // exists.
           availableImmunities: (oc?.availableImmunities ?? []).map((i) => {
-            const cd = victimCds.find((c) => c.spellId === i.spellId);
+            // the loadout's ledger, as the prompt's `cheaper available:`
+            // note reads it (T440, user ruling R5) — the listed immunity's
+            // own row too: one the unit never pressed this round is a
+            // baseline-only row (codex 85-tk-L3-T440-1 #4, 5ed2de5a r0 0:13:
+            // Divine Shield listed, Divine Protection not offered)
+            const altCds = cheaperAlternativesLedger(unit, legacy);
+            const cd = altCds.find((c) => c.spellId === i.spellId);
             return {
               spellId: i.spellId,
               spellName: i.spellName,
@@ -766,9 +772,7 @@ export function deathRecapsOfLegacy(
                 ? cheaperDefensivesAtDeath({
                     unit,
                     unpressed: cd,
-                    // the loadout's ledger, as the prompt's `cheaper
-                    // available:` note reads it (T440, user ruling R5)
-                    victimCds: cheaperAlternativesLedger(unit, legacy),
+                    victimCds: altCds,
                     atSeconds: deathS,
                     cannotCastSourceIds: enemySourceIds(
                       unit.reaction === CombatUnitReaction.Friendly
@@ -778,6 +782,10 @@ export function deathRecapsOfLegacy(
                     ),
                     combat: outcomeCombat,
                     roundUnits: allUnits,
+                    enemies:
+                      unit.reaction === CombatUnitReaction.Friendly
+                        ? hostilePlayers
+                        : friendlyPlayers,
                   })
                 : [],
             };

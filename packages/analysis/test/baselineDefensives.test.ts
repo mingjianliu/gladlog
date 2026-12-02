@@ -278,6 +278,31 @@ describe("extractMajorCooldowns — a baseline defensive stays in the ledger unp
     ).toBeUndefined();
   });
 
+  it("a defensive cast on an enemy is offered only when the caller finds one in reach (codex 85-tk-L3-T440-1 #2)", () => {
+    const TOUCH_OF_KARMA = "122470";
+    const FORTIFYING_BREW = "115203";
+    const monk = makeUnit("player-1", {
+      class: CombatUnitClass.Monk,
+      spec: CombatUnitSpec.Monk_Windwalker,
+      info: { talents: [], pvpTalents: [] } as any,
+      spellCastEvents: [
+        makeSpellCastEvent(FORTIFYING_BREW, T0 + 20_000, "player-1"),
+      ],
+    });
+    const cds = ledger(monk);
+    const brew = cds.find((c) => c.spellId === FORTIFYING_BREW)!;
+    expect(cds.find((c) => c.spellId === TOUCH_OF_KARMA)?.baselineOnly).toBe(
+      true,
+    );
+    const offered = (hasTarget?: (spellId: string) => boolean) =>
+      findCheaperDefensiveAlternatives(brew, cds, 20, { hasTarget });
+    expect(offered()).toContain("Touch of Karma");
+    expect(offered(() => true)).toContain("Touch of Karma");
+    expect(offered((id) => id !== TOUCH_OF_KARMA)).not.toContain(
+      "Touch of Karma",
+    );
+  });
+
   it("flags a row owned on the baseline alone, never one with evidence", () => {
     const paladin = (casts: string[]) =>
       makeUnit("player-1", {

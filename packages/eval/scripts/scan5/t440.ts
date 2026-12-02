@@ -5,15 +5,28 @@
  * (`IMajorCooldownInfo.baselineOnly`, ruling P-W6) counts as available.
  * P-W6 blocks the positive "should have pressed" accusation only.
  *
- *  - `stayedInNoDefensiveWhileReady`: counted — every STAYED IN line that
- *    says `no defensive CD available` (plain, or `… at the start (X back at
- *    m:ss)`). Truth is the owner's loadout ledger
+ *  - `stayedInNoDefensiveWhileReady`: counted — every line of the STAYED IN
+ *    block. Truth is the owner's loadout ledger
  *    (`extractMajorCooldowns(…, { withBaselineOnly: true })`, the rows [RES]
- *    prints): a major Defensive row (`isNotMajorDefensive` false) ready for
- *    the whole of the line's first printed second contradicts it (1449b795
- *    r0 1:14: Unending Resolve). The whole second, because the line samples
- *    the span's own start instant and prints its floor. Kinds: `a
- *    baseline-only row ready`, `an evidence-owned row ready`.
+ *    prints), its major Defensive rows (`isNotMajorDefensive` false), read
+ *    and not under their own lockout debuff (`lockoutDebuffStopsPress`), at
+ *    the span's own start: the aligned burst window
+ *    (`reconstructEnemyCDTimeline`) that starts in the line's first printed
+ *    second; with no single such window, the whole of that second. A line
+ *    that says `no defensive CD available` (plain, or `… at the start (X
+ *    back at m:ss)`) with a row ready there (1449b795 r0 1:14: Unending
+ *    Resolve), a line with no clause at all while the ledger has a major
+ *    defensive row (32b6a359 r5 0:12, before the fix), or a line that says
+ *    one was available with none ready there, contradicts it. Kinds: `a
+ *    baseline-only row ready`, `an evidence-owned row ready`, `no clause, the
+ *    ledger has a defensive`, `says available, none ready`.
+ *  - `stayedInMenuDefAvail`: counted — every line of the STAYED IN block the
+ *    deep-dive readings (`packRoundReadings(…).ownerPosition`, what the
+ *    position item's `defAvail` is written from) hold a STAYED_IN event for
+ *    in the same first second. The line's clause and the event's
+ *    `ownerDefensiveAvailable` say the same thing (1449b795 r0 1:14: `a
+ *    defensive CD was available` beside defAvail=no). Kind: `line <clause>,
+ *    menu <value>`.
  *  - `cheaperIgnoresBaselineFlag`: counted — every press of a Defensive row
  *    in the owner's ledger. `findCheaperDefensiveAlternatives` at the press
  *    names the same buttons with the ledger's `baselineOnly` flags as
@@ -21,25 +34,36 @@
  *    later in the round (e878f487 0:23: Divine Protection). No caller gate
  *    is applied on either side. Kind: `depends on the flag`.
  */
-import { extractMajorCooldowns } from "@gladlog/analysis";
+import {
+  extractMajorCooldowns,
+  reconstructEnemyCDTimeline,
+} from "@gladlog/analysis";
+import { packRoundReadings } from "@gladlog/analysis/src/analysis/deepDive";
 import { isNotMajorDefensive } from "@gladlog/analysis/src/data/abilityProfile";
-import { findCheaperDefensiveAlternatives } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  findCheaperDefensiveAlternatives,
+  lockoutDebuffStopsPress,
+} from "@gladlog/analysis/src/utils/cooldowns";
 
 import { type IRoundCtx, secOf } from "./ctx";
 
 export const CHECKS = [
   "stayedInNoDefensiveWhileReady",
+  "stayedInMenuDefAvail",
   "cheaperIgnoresBaselineFlag",
 ] as const;
 
-const NO_DEF =
-  /^\s*(\d+:\d\d)–(\d+:\d\d) \[.* — no defensive CD available(?: at the start \(.*\))?/;
+const HEADER = /^ {2}STAYED IN during enemy burst/;
+const LINE = /^ {4}(\d+:\d\d)–(\d+:\d\d) \[[^\]]+\] .*/;
+const NO_DEF = / — no defensive CD available(?: at the start \(.*?\))?/;
+const AVAILABLE = / — a defensive CD was available/;
 
 export function run(ctx: IRoundCtx): void {
-  if (!ctx.owner) return;
+  const owner = ctx.owner;
+  if (!owner) return;
   let ledger: any[];
   try {
-    ledger = extractMajorCooldowns(ctx.owner, ctx.legacy, {
+    ledger = extractMajorCooldowns(owner, ctx.legacy, {
       withBaselineOnly: true,
     });
   } catch {
@@ -48,26 +72,136 @@ export function run(ctx: IRoundCtx): void {
   const majors = ledger.filter(
     (cd) => cd.tag === "Defensive" && !isNotMajorDefensive(cd.spellId),
   );
-  const readyThrough = (cd: any, from: number, to: number): boolean =>
-    (cd.readyWindows ?? cd.availableWindows).some(
-      (w: any) => w.fromSeconds <= from && w.toSeconds >= to,
+  const windowsOf = (cd: any): any[] => cd.readyWindows ?? cd.availableWindows;
+  // ready and not under its own lockout debuff (Forbearance, Hypothermia),
+  // the product's predicate
+  const free = (cd: any, t: number): boolean =>
+    !lockoutDebuffStopsPress(
+      owner as never,
+      cd.spellId,
+      owner as never,
+      ctx.units as never,
+      t,
+      ctx.start,
     );
+  const readyAt = (cd: any, t: number): boolean =>
+    windowsOf(cd).some((w: any) => t >= w.fromSeconds && t <= w.toSeconds) &&
+    free(cd, t);
+  const readyThrough = (cd: any, from: number, to: number): boolean =>
+    windowsOf(cd).some(
+      (w: any) => w.fromSeconds <= from && w.toSeconds >= to,
+    ) && free(cd, from);
+  const readyWithin = (cd: any, from: number, to: number): boolean =>
+    windowsOf(cd).some((w: any) => w.fromSeconds <= to && w.toSeconds >= from);
+  // the spans' own starts, read lazily: most rounds print no STAYED IN line
+  let starts: number[] | undefined;
+  const spanStartIn = (sec: number): number | undefined => {
+    if (!starts) {
+      const friends = (ctx.players as any[]).filter(
+        (p) => p.reaction === owner.reaction,
+      );
+      const enemies = (ctx.players as any[]).filter(
+        (p) => p.reaction !== owner.reaction,
+      );
+      try {
+        starts = reconstructEnemyCDTimeline(
+          enemies as never,
+          { ...ctx.legacy, startTime: ctx.start, endTime: ctx.end } as never,
+          owner as never,
+          friends as never,
+        ).alignedBurstWindows.map((w: any) => w.fromSeconds as number);
+      } catch {
+        starts = [];
+      }
+    }
+    const inSec = starts.filter((t) => Math.floor(t) === sec);
+    return inSec.length === 1 ? inSec[0] : undefined;
+  };
+  // the deep-dive menu's reading of the same spans, lazily too
+  let menu: any[] | undefined;
+  const menuEventIn = (sec: number): any | undefined => {
+    if (!menu) {
+      const players = ctx.players as any[];
+      try {
+        menu = (
+          packRoundReadings(
+            { ...ctx.legacy, startTime: ctx.start, endTime: ctx.end } as never,
+            ctx.units as never,
+            players.filter((p) => p.reaction === owner.reaction) as never,
+            players.filter((p) => p.reaction !== owner.reaction) as never,
+          ).ownerPosition(owner as never) as any[]
+        ).filter((e) => e.type === "STAYED_IN");
+      } catch {
+        menu = [];
+      }
+    }
+    const inSec = menu.filter((e) => Math.floor(e.atSeconds) === sec);
+    return inSec.length === 1 ? inSec[0] : undefined;
+  };
   const A = "stayedInNoDefensiveWhileReady";
+  const M = "stayedInMenuDefAvail";
+  let inBlock = false;
   for (const l of ctx.lines) {
-    const m = NO_DEF.exec(l);
-    if (!m) continue;
+    if (HEADER.test(l)) {
+      inBlock = true;
+      continue;
+    }
+    const m = inBlock ? LINE.exec(l) : null;
+    if (!m) {
+      if (inBlock && !l.startsWith("    ")) inBlock = false;
+      continue;
+    }
     ctx.bump(A);
     const a = secOf(m[1]!);
-    const ready = majors.filter((cd) => readyThrough(cd, a, a + 1));
-    if (ready.length === 0) continue;
+    const t0 = spanStartIn(a);
+    const says = NO_DEF.test(l) ? "none" : AVAILABLE.test(l) ? "one" : "";
+    const ready = majors.filter((cd) =>
+      t0 !== undefined
+        ? readyAt(cd, t0)
+        : says === "one"
+          ? readyWithin(cd, a, a + 1)
+          : readyThrough(cd, a, a + 1),
+    );
+    const menuEvent = menuEventIn(a);
+    if (menuEvent) {
+      ctx.bump(M);
+      const menuSays =
+        menuEvent.ownerDefensiveAvailable === undefined
+          ? ""
+          : menuEvent.ownerDefensiveAvailable
+            ? "one"
+            : "none";
+      if (menuSays !== says)
+        ctx.violate(
+          M,
+          `line ${says || "no clause"}, menu ${menuSays || "no value"}`,
+          ctx.start + a * 1000,
+          `${owner.id}:${a}`,
+          `STAYED IN ${m[1]}–${m[2]}: the line's defensive clause is "${says || "absent"}", the deep-dive reading's ownerDefensiveAvailable is ${String(menuEvent.ownerDefensiveAvailable)}`,
+          l.trim().slice(0, 220),
+        );
+    }
+    const kind =
+      says === "one"
+        ? ready.length === 0
+          ? "says available, none ready"
+          : undefined
+        : says === ""
+          ? majors.length > 0
+            ? "no clause, the ledger has a defensive"
+            : undefined
+          : ready.length === 0
+            ? undefined
+            : ready.some((cd) => !cd.baselineOnly)
+              ? "an evidence-owned row ready"
+              : "a baseline-only row ready";
+    if (!kind) continue;
     ctx.violate(
       A,
-      ready.some((cd) => !cd.baselineOnly)
-        ? "an evidence-owned row ready"
-        : "a baseline-only row ready",
+      kind,
       ctx.start + a * 1000,
-      `${ctx.owner.id}:${a}`,
-      `STAYED IN ${m[1]}–${m[2]} says no defensive CD available; ready through ${m[1]}: ${ready.map((cd) => cd.spellName).join(", ")}`,
+      `${owner.id}:${a}`,
+      `STAYED IN ${m[1]}–${m[2]} ${says === "one" ? "says a defensive CD was available" : says === "" ? "has no defensive clause" : "says no defensive CD available"}; ${t0 !== undefined ? `at the span's start ${t0.toFixed(1)}s` : `through ${m[1]}`} ready: ${ready.map((cd) => cd.spellName).join(", ") || "none"}; major defensive rows: ${majors.map((cd) => cd.spellName).join(", ") || "none"}`,
       l.trim().slice(0, 220),
     );
   }
@@ -96,7 +230,7 @@ export function run(ctx: IRoundCtx): void {
         B,
         "depends on the flag",
         ctx.start + cast.timeSeconds * 1000,
-        `${ctx.owner.id}:${cd.spellId}:${Math.floor(cast.timeSeconds)}`,
+        `${owner.id}:${cd.spellId}:${Math.floor(cast.timeSeconds)}`,
         `${cd.spellName} at ${cast.timeSeconds.toFixed(1)}s: ${lost.join(", ")} offered only once pressed in the round`,
         "",
       );

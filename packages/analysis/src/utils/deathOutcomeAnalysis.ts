@@ -1152,9 +1152,14 @@ export function cheaperDefensivesAtDeath(p: {
   /** the death, seconds since the round's start */
   atSeconds: number;
   cannotCastSourceIds: Set<string>;
-  combat: { startTime: number; endTime?: number };
+  combat: { startTime: number; endTime?: number; zoneId?: string };
   roundUnits?: readonly ICombatUnit[];
+  /** the other side's players: with them, a defensive cast on an enemy
+   * (Touch of Karma) is offered only with one alive in its reach at the
+   * death (`enemyTargetReaches`). Absent ⇒ no such gate. */
+  enemies?: readonly ICombatUnit[];
 }): string[] {
+  const enemies = p.enemies;
   return findCheaperDefensiveAlternatives(
     p.unpressed,
     p.victimCds,
@@ -1183,6 +1188,16 @@ export function cheaperDefensivesAtDeath(p: {
           optionOnSelf: true,
           roundUnits: p.roundUnits,
         }).locked,
+      hasTarget: enemies
+        ? (spellId) =>
+            enemyTargetReaches(
+              spellId,
+              p.unit,
+              enemies,
+              p.combat.startTime + p.atSeconds * 1000,
+              p.combat.zoneId,
+            )
+        : undefined,
     },
   );
 }

@@ -19,6 +19,7 @@ import {
   hardCcLetsPress,
   healerLockIntervals,
   intervalBlocksSpellAt,
+  pressBlockedIntervalsForSpells,
   silenceIntervals,
   spellPressBlockedAt,
 } from "../src/utils/cannotCastIntervals";
@@ -790,6 +791,39 @@ describe("hardCcLetsPress / spellPressBlockedAt — a fear or a disorient lets t
       true,
     );
     expect(sheeped(DARK_PACT, 12_000)).toBe(true);
+  });
+  // T440 (codex 85-tk-L3-T440-1 #3, 32b6a359 r5 0:12): the same reading for
+  // a set of spells — STAYED IN's "you could not cast for Ns of it"
+  it("pressBlockedIntervalsForSpells with hardCcPerSpell: a Fear is no blocked time while one spell of the set goes through it", () => {
+    const aura = (spellId: string, event: LogEvent, t: number) => ({
+      spellId,
+      srcUnitId: "Enemy-1",
+      destUnitId: "Player-1",
+      timestamp: t,
+      logLine: { event, timestamp: t, parameters: [] },
+    });
+    const unit = {
+      id: "Player-1",
+      auraEvents: [
+        aura(FEAR, LogEvent.SPELL_AURA_APPLIED, 10_000),
+        aura(FEAR, LogEvent.SPELL_AURA_REMOVED, 16_000),
+      ],
+      actionIn: [],
+    } as unknown as ICombatUnit;
+    const enemies = new Set(["Enemy-1"]);
+    const blocked = (ids: string[], hardCcPerSpell?: boolean) =>
+      coveredMsWithin(
+        pressBlockedIntervalsForSpells(unit, enemies, ids, undefined, true, {
+          hardCcPerSpell,
+        }),
+        0,
+        20_000,
+      );
+    // the unasked reading: the Fear stops everything
+    expect(blocked([DARK_PACT])).toBe(6_000);
+    expect(blocked([DARK_PACT], true)).toBe(0);
+    expect(blocked([OBSIDIAN_SCALES], true)).toBe(6_000);
+    expect(blocked([OBSIDIAN_SCALES, DARK_PACT], true)).toBe(0);
   });
 });
 
