@@ -37,6 +37,8 @@
  *      the 3 s before the window (the totem stands 3 s by DB2 — the stun
  *      lands 2.0 s after the press in the logs read): `totem down,
  *      Projection ready` / `… on cooldown` / `totem down, no Projection`;
+ *      `totem destroyed before the window` when that totem is logged dead
+ *      between the press and the window (GH #256 S5b6);
  *      else `press on cooldown`.
  *    · listed: whether the captured line of that second names Capacitor
  *      Totem among that shaman's `IN LoS:` threats (by the printed
@@ -341,11 +343,26 @@ export function run(ctx: IRoundCtx): void {
         PRESS,
         from,
       );
-      const down = successes(shaman, PRESS).some(
+      const pressed = successes(shaman, PRESS).filter(
         (t) => t < ms && ms - t <= TOTEM_STANDS_S * 1000,
       );
+      // a totem of this shaman logged dead between that press and the
+      // window is not there to move (GH #256 S5b6: 11890839 1:35, a
+      // Capacitor killed 1.644 s after its summon)
+      const destroyed =
+        pressed.length > 0 &&
+        (ctx.units as any[]).some(
+          (u) =>
+            u.ownerId === shaman.id &&
+            u.name === NAME &&
+            ((u.deathRecords ?? []) as any[]).some(
+              (d) => d.timestamp > Math.max(...pressed) && d.timestamp <= ms,
+            ),
+        );
+      const down = pressed.length > 0 && !destroyed;
       let state: string;
       if (pressReady) state = "press ready";
+      else if (destroyed) state = "totem destroyed before the window";
       else if (down) {
         const owned = talentOwnershipOf(shaman, PROJECTION);
         const ready = unitCooldownAvailableAt(

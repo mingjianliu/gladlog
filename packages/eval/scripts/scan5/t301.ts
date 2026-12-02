@@ -209,7 +209,8 @@ export function run(ctx: IRoundCtx): void {
       const teamIds = new Set<string>(team.map((p) => p.id));
       const clean = swap.get(u.id) ?? u;
       const runs = runsOf(u);
-      ctx.bump("reflectedOffensiveRow");
+      // one population member per signature span, bumped below — not one
+      // more per caster (GH #256 S5b7: 605 read 35 checked for 19 spans)
       for (const [from, sigTo, auraId] of signatureSpansOf(u, endMs)) {
         const run = runs.find((r) => r.spellId === auraId && r.fromMs === from);
         const to = run ? Math.min(run.toMs, endMs) : sigTo;

@@ -17,7 +17,10 @@
  *    answer is a control — in print, or in the engine's credited answer for
  *    that window — and whose answer, answerer, time or targets are not what
  *    the checkout's engine credits. Non-zero on a capture taken before the
- *    fix, 0 on one taken with it. Kind = what differs.
+ *    fix, 0 on one taken with it. Kind = what differs; the targets are
+ *    held to the renderer's own set (`answersPressured`, as
+ *    `controlTargetClause` selects them): a target printed that is not in
+ *    it, or one of it left out (GH #256 S5a4), is a difference.
  *    Counted: every such printed line.
  *  - `landedControlOutsideSpan`: a landed-control response of an engine
  *    window (every owner) whose landing is outside the window's span.
@@ -40,7 +43,10 @@ import {
   burstWindowDecisionPoints,
   landedControlMemberAtMs,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
-import { creditedAnswer } from "@gladlog/analysis/src/context/burstAnswered";
+import {
+  answersPressured,
+  creditedAnswer,
+} from "@gladlog/analysis/src/context/burstAnswered";
 
 import { APPLIED, ev, type IRoundCtx, nameOf, tsOf } from "./ctx";
 import { roundBurstDecisionPoints } from "./perRound";
@@ -73,17 +79,21 @@ function printedLines(ctx: IRoundCtx, points: Points): void {
     if (a.controlOn.length === 0 && credited?.category !== "control") continue;
     ctx.bump(C);
     const unit = ctx.unitOfPid(/^(\d+)/.exec(a.answerer)?.[1]);
-    // every caster the credited press landed on; the renderer prints the
-    // ones that answer the pressured unit, a non-empty subset of these
+    // every caster the credited press landed on that answers the pressured
+    // unit — the renderer's own selection (`controlTargetClause` holds each
+    // to `answersPressured`), so the printed set must equal it: a target
+    // left out is a difference too (GH #256 S5a4)
     const engineTargets = new Set<string>(
-      p && credited
+      p && credited && p.pressured
         ? p.responseCasts
             .filter(
               (r) =>
+                r.category === "control" &&
                 r.controlOn &&
                 r.casterName === credited.casterName &&
                 r.spellName === credited.spellName &&
-                r.latencySec === credited.latencySec,
+                r.latencySec === credited.latencySec &&
+                answersPressured(p.pressured!, r),
             )
             .map((r) => r.controlOn!.unitId)
         : [],
@@ -107,7 +117,9 @@ function printedLines(ctx: IRoundCtx, points: Points): void {
                 : printedTargets.length > engineTargets.size ||
                     printedTargets.some((id) => !engineTargets.has(id!))
                   ? "the targets differ"
-                  : null;
+                  : new Set(printedTargets).size < engineTargets.size
+                    ? "a target is left out"
+                    : null;
     if (kind === null) continue;
     ctx.violate(
       C,

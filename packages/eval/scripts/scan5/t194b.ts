@@ -48,16 +48,20 @@
  *    `postKick === "switched"`). X's cast row is read off the log (the
  *    owner's SUCCESS of that name at the stated delay) and its DB2 mask
  *    (`spellSchoolMask`) held against the locked mask (the interrupted
- *    spell's, as the producer reads it).
+ *    spell's, as the producer reads it) through the producer's own
+ *    `schoolLockedBy` (every school of X inside the lock; GH #256 S5a1).
  *    Population (`bump`): every such printed row.
- *    Kinds: `X (mask a) inside a lock on mask b` — the masks share a bit and
- *    the press came before the modelled lock's end; `X (mask a) after a lock
- *    on mask b` — they share a bit, the press came after it;
+ *    Kinds: `X (mask a) inside a lock on mask b` — every school of X is
+ *    locked and the press came before the modelled lock's end; `X (mask a)
+ *    after a lock on mask b` — every school locked, the press came after it;
  *    `press not found in the log` (out of the total) — the scan could not
  *    find X's row, nothing is said of the product.
  */
 import { MANA_PRESSURE_LOW_PCT } from "@gladlog/analysis/src/analysis/candidates/mana";
-import { spellSchoolMask } from "@gladlog/analysis/src/data/spellSchools";
+import {
+  schoolLockedBy,
+  spellSchoolMask,
+} from "@gladlog/analysis/src/data/spellSchools";
 import { pressedHeals } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import {
   castBarOutcomesOf,
@@ -346,7 +350,10 @@ function anotherSchool(ctx: IRoundCtx): void {
     const mask = spellSchoolMask(String(cast.spellId));
     const locked = spellSchoolMask(inst.interruptedSpellId);
     if (mask === undefined || locked === undefined) continue;
-    if ((mask & locked) === 0) continue;
+    // the producer's predicate (`schoolLockedBy`): X is locked only when the
+    // lock covers every school X can use — Dark Harvest (Fire + Shadow) in a
+    // Shadow lock still casts on Fire (GH #256 S5a1)
+    if (!schoolLockedBy(mask, locked)) continue;
     const inLock = inst.switchDelayS < inst.lockoutDurationSeconds;
     ctx.violate(
       AS,
