@@ -1069,9 +1069,9 @@ export function healFactCutRow(
     : undefined;
 }
 
-/** The `(heal Nk)` label as a regex source — `enemyDefHealLabel`'s forms —
- * for the prompt-quality gate. */
-export const ENEMY_DEF_HEAL_LABEL_RE_SRC = String.raw`heal (?:<1|\d+)k`;
+/** The `(heal Nk)` label as a regex source (`selfDefensiveMechanism`, with
+ * its legend's carrier) — for the prompt-quality gate. */
+export { ENEMY_DEF_HEAL_LABEL_RE_SRC } from "./selfDefensiveMechanism";
 
 /** The heal fact's label words: `heal 115k`; `heal <1k` when a heal under
  * 500 rounds to 0, `heal 0k` when the whole heal was overheal. One source

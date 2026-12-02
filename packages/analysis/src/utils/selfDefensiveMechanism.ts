@@ -414,6 +414,15 @@ export function dodgeAllDamagePctOf(enemyDefLine: string): number | undefined {
 export const DODGE_ALL_DAMAGE_LEGEND =
   "`(dodge, N% all damage)` = a dodge-chance buff that also takes N% off all damage on this unit (its Elusiveness talent) while it is up;";
 
+/** The `(heal Nk)` label of a heal fact press (Impending Victory, GH #225
+ * A7) as a regex source — `enemyDefHealLabel`'s forms; one source for its
+ * legend's carrier and the prompt-quality gate. */
+export const ENEMY_DEF_HEAL_LABEL_RE_SRC = String.raw`heal (?:<1|\d+)k`;
+/** User ruling 2026-12-02 (pipeline T443, from T437): the legend sentence
+ * of the heal fact line — printed only beside a line that carries it. */
+export const HEAL_FACT_LEGEND =
+  "`(heal Nk)` = Impending Victory's own heal (overheal left out) — a fact only: KILL ATTEMPTS never names it;";
+
 const LABEL_LEGENDS: ReadonlyArray<{
   carried: { test(line: string): boolean };
   legend: string;
@@ -481,6 +490,10 @@ const LABEL_LEGENDS: ReadonlyArray<{
     legend: "`(redirect)` = a grip or a damage redirect;",
   },
   { carried: INVISIBLE_LABEL_RE, legend: INVISIBLE_LEGEND },
+  {
+    carried: new RegExp(String.raw` \(${ENEMY_DEF_HEAL_LABEL_RE_SRC}\)`),
+    legend: HEAL_FACT_LEGEND,
+  },
 ];
 
 /** The legend entries for the labels these `[ENEMY DEF]` lines carry, in the
