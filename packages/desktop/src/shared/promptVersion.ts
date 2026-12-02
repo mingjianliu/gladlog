@@ -2131,5 +2131,18 @@
  *  work, gates import the producer's predicates instead of restating them,
  *  and verify splits its walk into chunks.
  *  See docs/prompt-version-history.md.
+ *
+ * v692 (2026-12-02; pipeline WSL bundle C: T380 T381 T411 T406 T397 T415
+ *  T276 T417 T375 T407 T338): one press and its own companion damage print
+ *  one [REFLECTED] line; [ENEMY HARD CAST] reads the bolt's outcome from its
+ *  own cast id; Between the Eyes and Holy Bulwark print `lasts` from their
+ *  own buff; a shapeshift form re-sent within 5 ms is one aura; Breath of
+ *  Sindragosa grows with the stacks it consumes and Arcane Surge carries
+ *  Savor the Moment; released Stasis doses of one millisecond claim one
+ *  press each; a no-press kit ability, a summon's caster label, a refusal-
+ *  proven silence and a control the round's end censored read as GH #225
+ *  section B rules; a Marksmanship shot's range is a floor and the accusing
+ *  readers abstain; the kill-attempt, Sacrifice and duration gates read the
+ *  producer's own predicates. See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 691;
+export const PROMPT_VERSION = 692;

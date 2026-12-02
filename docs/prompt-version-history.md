@@ -9541,3 +9541,43 @@ splitting and the order inside the join's coverage rows. Scan stages at
 21.5 | 18.8 / 18.7 min in the earlier BM-8b check on the same corpora (a
 different job, and the scan5 work is in the delta too); the whole check took
 81 min against 104.
+
+v692 (2026-12-02; pipeline WSL bundle C, batch B283: T380 T381 T411 T406 T397
+T415 T276 T417 T375 T407 T338). Check BW-19-C (dev f14af150d -> 7263b5b45, wsl2,
+605 + 1215): captures hash-equal to the BW-18-C dry run (3519 | 2955 owners);
+changed context files 1460 | 1540 and menu files 8 | 18 (menu rows -8 / +8 | -18
+/ +18); gates diff 0 lines on both; violation kinds rose 3 | 5, all inventory
+rows outside the total, fell 9 | 7; in-total violations 11911 -> 11315 | 10016
+-> 9419; inventory rows 426849 -> 426865 | 381236 -> 381260. Largest line moves
+(- / +): [ENEMY DEF] 102 / 815 | 93 / 999, [TEAM] [PROC] 6 / 594 | 0 / 654,
+[YOU] [PROC] 3 / 353 | 0 / 327, [PRESS] 246 / 246 | 813 / 813, [RES] 104 / 104 |
+68 / 68. Per ticket, numbers on each ticket's own base from its attempt: T375
+(GH #225 section B) -- scan5 listGapPress 1964 -> 15 | 1839 -> 18,
+ccCastCasterLabel 77 -> 0 | 3 -> 0, kitDuplicateAbility 468 -> 0 | 549 -> 0,
+stasisListedFewerThanDoses 15 -> 9 | 21 -> 20; its same-millisecond Stasis fix
+(7263b5b45, codex 80-WSL-BWC-2/-3) repairs the M8/T352 regression of a release
+read off doses of one millisecond (0273385f r0) and leaves every 605 | 1215
+release (214 | 496) unchanged. T406 -- printed non-control [REFLECTED] entries
+390 -> 394 | 394 -> 402 (one press plus its own companion damage summed against
+the 5 % floor, ruling B1); fact2Scan reflectedLine wrong 6 -> 0 | 6 -> 0. T407
+-- [ENEMY HARD CAST] reads the bolt's own cast id: outcome text changed on 1 | 4
+lines, fact2Scan hardCastLanded wrong 0 -> 0 | 6 -> 0. T397 -- Between the Eyes
+gains `lasts` on 117 | 485 [PRESS] lines and Holy Bulwark drops `lasts 20s` on
+39 | 30 REFRESH lines (option A); offListPressLine lastsBeyond 18 -> 13 | 54 ->
+15, sameSecondIdenticalLine [PRESS] 0 | 6 -> 0 | 0. T417 -- a shapeshift form
+re-sent within 5 ms is one aura: the 12 false [BUFF FADED] Ancient of Lore lines
+on the 605 are gone. T338 -- Breath of Sindragosa runs inside their priced
+length 4/71 -> 71/71 | 1/16 -> 16/16, Arcane Surge with Savor the Moment 12/91
+-> 86/92 | 12/112 -> 108/115. T276 -- 12.1.5 control and dispel fact gaps:
+resEnemyLeftPastLogEnd 42 -> 0 and ledgerWallSchool 4 -> 0 on the 605. Eval-side
+or unchanged page: T380 (new killAttemptImmunityCoverage gate, 0/2494 | 0/2034),
+T381 (range rows re-measured; the Marksmanship floor abstains, captures
+identical on its base), T411 (sacrificeKitLasts 1215 9 -> 3 rows), T415 (Ancient
+of Lore stays on [ENEMY DEF]; no change). Codex pre-push reviews
+82-C-bundle-analysis and 82-C-bundle-eval-rest, counted on 605 | 1215: 0 | 0 for
+analysis #1, #3, #4, #5, #7 and eval #3, #4 (recorded); carried to the next
+round: analysis #2 (a kicker with no position sample leaves the in-range count
+exact; 2 | 2 counts that should be unknown), eval #1 (auraRuns lacks T276's
+no-charge join; 0 | 3 per-app rows), eval #2 (the t375 gate misses a
+same-millisecond relisted dose; 0 | 1 reachable blind spot) and eval #5
+(buffDurationScan --per-app `pressed` misses cross-id appliers; 268 | 590 rows).
