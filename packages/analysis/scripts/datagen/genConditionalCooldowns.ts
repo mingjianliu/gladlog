@@ -67,6 +67,7 @@ import {
   assertColumns,
   fetchTable,
   parseCsv,
+  pinnedBuild,
   resolveBuild,
 } from "./lib/wagoCsv";
 
@@ -96,8 +97,9 @@ async function main() {
   // batch pin (DATAGEN_BUILD) that names another build is a mixed-build run
   // and is refused — the inventory's own build used to win silently over the
   // pin (pipeline T250 review). With neither, the inventory's build is used.
-  // `||`: an empty argument or variable is absent, as in `resolveBuild`
-  const asked = process.argv[2] || process.env.DATAGEN_BUILD;
+  // `pinnedBuild`: an empty argument or variable is absent, and
+  // DATAGEN_BUILD=latest-live is resolved before it is compared (T453)
+  const asked = await pinnedBuild(process.argv[2]);
   if (asked && asked !== inv._meta.build) {
     throw new Error(
       `genConditionalCooldowns: talentEffectInventoryGenerated.json is build ${inv._meta.build}, the run asks for ${asked} — regenerate the inventory at ${asked} first`,

@@ -9,9 +9,9 @@ import {
 import {
   assertColumns,
   assertMinRows,
-  fetchLatestBuild,
   fetchTable,
   parseCsv,
+  resolveBuild,
 } from "./lib/wagoCsv";
 
 /** AURA_MOD_DAMAGE_PERCENT_TAKEN: EffectBasePointsF is a negative percentage,
@@ -87,7 +87,7 @@ export function transformMitigation(
 }
 
 export async function main(): Promise<void> {
-  const build = process.env.DATAGEN_BUILD ?? (await fetchLatestBuild());
+  const build = await resolveBuild();
   const csv = await fetchTable("SpellEffect", build, process.env.DATAGEN_CACHE);
   const parsed = parseCsv(csv);
   // Live hotfixes on top of the client build (BACKLOG #41 (3)): the arena

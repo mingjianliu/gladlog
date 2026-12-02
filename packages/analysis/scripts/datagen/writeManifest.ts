@@ -6,14 +6,14 @@
 import { existsSync, readFileSync, statSync } from "fs";
 
 import { writeArtifact } from "./lib/emit";
-import { fetchLatestBuild } from "./lib/wagoCsv";
+import { resolveBuild } from "./lib/wagoCsv";
 
 export async function main(): Promise<void> {
   // DATAGEN_BUILD pins the build number: stay on the same build as every
   // generator script, so the manifest never records a build newer than the
   // artifacts actually generated, which would make the next update-wow-data
   // wrongly conclude "already up to date".
-  const build = process.env.DATAGEN_BUILD ?? (await fetchLatestBuild());
+  const build = await resolveBuild();
   const dataDir = new URL("../../src/data/", import.meta.url).pathname;
 
   const readJson = (f: string) =>

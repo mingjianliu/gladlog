@@ -19,9 +19,10 @@ import { collectCandidateIds } from "./lib/candidates";
 import { writeArtifact } from "./lib/emit";
 import {
   assertColumns,
-  fetchLatestBuild,
   fetchTable,
   parseCsv,
+  pinnedBuild,
+  resolveBuild,
 } from "./lib/wagoCsv";
 
 export function mineSpellIcons(
@@ -140,8 +141,9 @@ export async function main(): Promise<void> {
   } catch {
     manifestBuild = undefined;
   }
+  // the pin, else the manifest's build, else refused (`resolveBuild`)
   const build =
-    process.env.DATAGEN_BUILD ?? manifestBuild ?? (await fetchLatestBuild());
+    (await pinnedBuild()) ?? manifestBuild ?? (await resolveBuild());
   const cacheDir = process.env.DATAGEN_CACHE ?? undefined;
 
   const spellMiscParsed = parseCsv(

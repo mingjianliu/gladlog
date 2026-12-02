@@ -20,9 +20,9 @@
 import { writeArtifact } from "./lib/emit";
 import {
   assertColumns,
-  fetchLatestBuild,
   fetchTable,
   parseCsv,
+  resolveBuild,
 } from "./lib/wagoCsv";
 
 /** Enum member names keep alphanumerics only: "Beast Mastery" -> "BeastMastery". */
@@ -143,7 +143,7 @@ ${classLines}
 }
 
 export async function main(): Promise<void> {
-  const build = process.env.DATAGEN_BUILD ?? (await fetchLatestBuild());
+  const build = await resolveBuild();
   const specCsv = parseCsv(await fetchTable("ChrSpecialization", build));
   const classCsv = parseCsv(await fetchTable("ChrClasses", build));
   assertColumns(

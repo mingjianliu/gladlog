@@ -21,7 +21,7 @@
 
 ## datagen / 刷新的坑
 
-- `packages/analysis/scripts/datagen/lib/wagoCsv.ts` 的 `resolveBuild` 单源(CLI 参数 > `DATAGEN_BUILD` > wago 最新)。**只用正式服 build**(维护者 2026-11-22:未上线的版本不用):wago「最新」可能是测试服(当天选中过 12.1.7.71087),所以刷新时一律显式钉正式服 build;`writeManifest.ts` 的清单是硬编码的,手工加的生成物不在清单里会被下次重写静默丢掉。
+- `packages/analysis/scripts/datagen/lib/wagoCsv.ts` 的 `resolveBuild` 单源(CLI 参数 > `DATAGEN_BUILD`;都没有就报错,T453;`DATAGEN_BUILD=latest-live` 显式取 wago 最新正式服并打印)。**只用正式服 build**(维护者 2026-11-22:未上线的版本不用):wago「最新」可能是测试服(当天选中过 12.1.7.71087),所以刷新时一律显式钉正式服 build;`writeManifest.ts` 的清单是硬编码的,手工加的生成物不在清单里会被下次重写静默丢掉。
 - 生成器模板里的头注释是字符串字面量,改生成物注释要和生成器**成对改**,否则下次重跑写回旧文。
 - 验收数字漂移归因:先 rebase 再采基线,或 `git checkout HEAD~1 -- <data paths>` 在同一代码上重采刷新前数据(新增文件要手动删)。
 - 「表里有没有」要连消费者一起查(某个生成表早挖到 30% 却零消费者)。

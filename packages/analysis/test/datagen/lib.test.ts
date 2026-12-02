@@ -1,8 +1,16 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterEach, vi } from "vitest";
+
 import {
   assertColumns,
   assertMinRows,
+  LATEST_LIVE,
   latestLiveBuild,
   parseCsv,
+  pinnedBuild,
+  resolveBuild,
 } from "../../scripts/datagen/lib/wagoCsv";
 
 describe("parseCsv (RFC4180)", () => {
@@ -108,5 +116,72 @@ describe("latestLiveBuild (pipeline T250)", () => {
       latestLiveBuild({ wow: [{ version: "12.1.5.70961/../x" }] }),
     ).toThrow(/format/);
     expect(() => latestLiveBuild({ wow: [{}] })).toThrow(/format/);
+  });
+});
+
+describe("resolveBuild:没钉 build 就失败(pipeline T453)", () => {
+  const saved = process.env.DATAGEN_BUILD;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.DATAGEN_BUILD;
+    else process.env.DATAGEN_BUILD = saved;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  /** a fetch that must not be called, or that answers wago's builds list */
+  const stubFetch = (answer?: unknown) => {
+    const f = vi.fn(async () => {
+      if (answer === undefined) throw new Error("fetch must not be called");
+      return { ok: true, json: async () => answer } as Response;
+    });
+    vi.stubGlobal("fetch", f);
+    return f;
+  };
+
+  it("既没参数也没 DATAGEN_BUILD:抛错并点名 DATAGEN_BUILD,不去问 wago", async () => {
+    delete process.env.DATAGEN_BUILD;
+    const f = stubFetch();
+    await expect(resolveBuild()).rejects.toThrow(/DATAGEN_BUILD/);
+    process.env.DATAGEN_BUILD = "";
+    await expect(resolveBuild("")).rejects.toThrow(/No build pinned/);
+    expect(await pinnedBuild()).toBeUndefined();
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("显式参数 > DATAGEN_BUILD,都不去问 wago", async () => {
+    process.env.DATAGEN_BUILD = "12.1.5.70961";
+    const f = stubFetch();
+    expect(await resolveBuild("12.1.0.69587")).toBe("12.1.0.69587");
+    expect(await resolveBuild()).toBe("12.1.5.70961");
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("DATAGEN_BUILD=latest-live:取 wago 最新正式服 build 并打印", async () => {
+    process.env.DATAGEN_BUILD = LATEST_LIVE;
+    const f = stubFetch({
+      wow: [{ version: "12.1.5.70961" }],
+      wowt: [{ version: "12.1.7.71087" }],
+    });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await resolveBuild()).toBe("12.1.5.70961");
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(err).toHaveBeenCalledWith(
+      expect.stringContaining("latest live build is 12.1.5.70961"),
+    );
+    // an explicit argument still wins over the opt-in
+    expect(await resolveBuild("12.1.0.69587")).toBe("12.1.0.69587");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("没有生成器自己找 build:fetchLatestBuild 不导出、datagen 脚本里不出现", () => {
+    const dir = join(__dirname, "../../scripts/datagen");
+    const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
+    expect(files.length).toBeGreaterThan(40);
+    const offenders = files.filter((f) =>
+      /\bfetchLatestBuild\b/.test(readFileSync(join(dir, f), "utf8")),
+    );
+    expect(offenders).toEqual([]);
+    expect(readFileSync(join(dir, "lib/wagoCsv.ts"), "utf8")).not.toMatch(
+      /export\s+async\s+function\s+fetchLatestBuild/,
+    );
   });
 });

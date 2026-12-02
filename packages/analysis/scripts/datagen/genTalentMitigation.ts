@@ -77,9 +77,9 @@ import {
 import {
   assertColumns,
   assertMinRows,
-  fetchLatestBuild,
   fetchTable,
   parseCsv,
+  resolveBuild,
 } from "./lib/wagoCsv";
 
 /**
@@ -253,7 +253,7 @@ export function resolvePct(
 }
 
 export async function main(): Promise<void> {
-  const build = process.env.DATAGEN_BUILD ?? (await fetchLatestBuild());
+  const build = await resolveBuild();
   const dataDir = new URL("../../src/data/", import.meta.url).pathname;
   const specs = JSON.parse(
     readFileSync(`${dataDir}talentIdMap.json`, "utf8"),

@@ -22,9 +22,10 @@ import fs from "fs-extra";
 import { writeArtifact } from "./lib/emit";
 import {
   assertColumns,
-  fetchLatestBuild,
   fetchTable,
   parseCsv,
+  pinnedBuild,
+  resolveBuild,
 } from "./lib/wagoCsv";
 
 /** The same player-spec predicate as genCombatUnitEnums -- if the two diverge,
@@ -60,11 +61,12 @@ export async function main(): Promise<void> {
     "../../src/data/datagen-manifest.json",
     import.meta.url,
   ).pathname;
+  // the pin, else the manifest's build, else refused (`resolveBuild`)
   const build =
-    process.env.DATAGEN_BUILD ??
+    (await pinnedBuild()) ??
     (fs.existsSync(manifestPath)
-      ? fs.readJsonSync(manifestPath).build
-      : await fetchLatestBuild());
+      ? (fs.readJsonSync(manifestPath) as { build: string }).build
+      : await resolveBuild());
 
   const spec = parseCsv(await fetchTable("ChrSpecialization", build));
   const mid = parseCsv(await fetchTable("ManifestInterfaceData", build));

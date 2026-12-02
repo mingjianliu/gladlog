@@ -3,9 +3,9 @@ import { readFileSync } from "fs";
 import { writeArtifact } from "./lib/emit";
 import {
   assertMinRows,
-  fetchLatestBuild,
   fetchTable,
   parseCsv,
+  resolveBuild,
 } from "./lib/wagoCsv";
 
 /** The zhCN spell-name table: only keep entries that "have an icon AND differ
@@ -40,10 +40,9 @@ export async function main(): Promise<void> {
   ) as Record<string, string>;
 
   // DATAGEN_BUILD pins the build number: the zh table must be regenerated on
-  // the same build as the repo's other artifacts, never each calling
-  // fetchLatestBuild() on its own and drifting apart (see
-  // datagen-manifest.json).
-  const build = process.env.DATAGEN_BUILD ?? (await fetchLatestBuild());
+  // the same build as the repo's other artifacts, never on a build of its own
+  // (see datagen-manifest.json); with no pin `resolveBuild` refuses (T453).
+  const build = await resolveBuild();
   const csv = await fetchTable(
     "SpellName",
     build,

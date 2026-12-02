@@ -166,7 +166,9 @@ export function latestLiveBuild(data: unknown): string {
   );
 }
 
-export async function fetchLatestBuild(): Promise<string> {
+/** wago's latest LIVE retail build. Not exported: the only way to it is
+ * `DATAGEN_BUILD=latest-live` through `resolveBuild` (pipeline T453). */
+async function fetchLatestBuild(): Promise<string> {
   const url = "https://wago.tools/api/builds";
   const res = await fetch(url);
   if (!res.ok) {
@@ -175,20 +177,49 @@ export async function fetchLatestBuild(): Promise<string> {
   return latestLiveBuild(await res.json());
 }
 
+/** `DATAGEN_BUILD`'s opt-in value: take wago's latest live retail build,
+ * printed, instead of a pinned number. */
+export const LATEST_LIVE = "latest-live";
+
+/**
+ * The build a run was told to use, or undefined when it was told none:
+ * explicit CLI argument > DATAGEN_BUILD (the batch pin). `DATAGEN_BUILD=
+ * latest-live` resolves to wago's latest LIVE retail build (`latestLiveBuild`)
+ * and prints which one. `||`: an empty argument or variable is absent.
+ * For the scripts whose fallback below the pin is a checked-in build
+ * (genSpellIcons / genSpecIcons: the manifest's; genConditionalCooldowns:
+ * the inventory's).
+ */
+export async function pinnedBuild(
+  explicit?: string,
+): Promise<string | undefined> {
+  if (explicit) return explicit;
+  const env = process.env.DATAGEN_BUILD;
+  if (!env) return undefined;
+  if (env !== LATEST_LIVE) return env;
+  const build = await fetchLatestBuild();
+  console.error(
+    `DATAGEN_BUILD=${LATEST_LIVE}: wago's latest live build is ${build}`,
+  );
+  return build;
+}
+
 /**
  * Build-number resolution for every datagen script (single source):
- * explicit CLI argument > DATAGEN_BUILD (the batch pin) > wago's latest LIVE
- * retail build (`latestLiveBuild`).
- * Scripts must not call fetchLatestBuild() for their own build — per-script
- * resolution is how genSpellIcons ran a whole batch on a stale manifest build
- * while every other artifact was on the new one (2026-08-11). Manifest-reading
- * scripts (genSpellIcons/genSpecIcons) keep the manifest as a fallback BELOW
- * DATAGEN_BUILD: the manifest is a heuristic, not an operator instruction.
+ * explicit CLI argument > DATAGEN_BUILD (the batch pin, or `latest-live`).
+ * With neither it throws: a run never picks a build by itself (pipeline
+ * T453, retro #9 — an unpinned run took wago's newest build, once a test
+ * realm's, and a batch with no pin could straddle a new build). Scripts must
+ * not look up a build of their own: per-script resolution is how
+ * genSpellIcons ran a whole batch on a stale manifest build while every
+ * other artifact was on the new one (2026-08-11).
  */
 export async function resolveBuild(explicit?: string): Promise<string> {
-  if (explicit) return explicit;
-  if (process.env.DATAGEN_BUILD) return process.env.DATAGEN_BUILD;
-  return fetchLatestBuild();
+  const build = await pinnedBuild(explicit);
+  if (build) return build;
+  throw new Error(
+    `No build pinned: set DATAGEN_BUILD=<build> (the live retail build, docs/commands/update-wow-data.md step 2), or DATAGEN_BUILD=${LATEST_LIVE} to take wago's latest live build`,
+  );
 }
 
 export async function fetchTable(
