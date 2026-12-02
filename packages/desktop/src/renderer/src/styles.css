@@ -7999,20 +7999,19 @@ td.radar-matrix-spec {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* 浮层紧贴圆点下沿(top 由组件给 = 圆点高),指针能从圆点移到文字上不消失;
+   显隐由组件状态控制(悬停/聚焦，Esc 收起;WCAG 1.4.13) */
 .rpt-gcd-note-pop {
   position: absolute;
-  top: 12px;
-  left: 4px;
+  left: 0;
   width: max-content;
   max-width: 220px;
   display: flex;
   flex-direction: column;
   gap: 3px;
   visibility: hidden;
-  pointer-events: none;
 }
-.rpt-gcd-note-mark:hover + .rpt-gcd-note-pop,
-.rpt-gcd-note-mark:focus + .rpt-gcd-note-pop {
+.rpt-gcd-note-pop.open {
   visibility: visible;
 }
 .rpt-gcd-note {

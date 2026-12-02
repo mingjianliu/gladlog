@@ -380,6 +380,12 @@ export default function App({
     index: number;
     seq: number;
   } | null>(null);
+  // The request belongs to that one open: selecting anything else drops it,
+  // so coming back to the lobby from the match list opens on round 1 as
+  // usual (codex T461-1b #2).
+  useEffect(() => {
+    if (openRound && openRound.id !== selectedId) setOpenRound(null);
+  }, [selectedId, openRound]);
   const roundAsk =
     openRound && openRound.id === selectedId ? openRound : null;
   const reportKey = selectedId

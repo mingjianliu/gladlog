@@ -115,6 +115,81 @@ const NOTE_KEY = {
   blocked: "report.gcd.noteBlocked",
 } as const;
 
+/**
+ * One death's notes in a lane: a NOTE_MARK dot on the death line, the text
+ * in a tooltip (user ruling 2026-12-02, GH #255 M5). WCAG 2.1 SC 1.4.13
+ * (codex T461-1b #3): the text shows while the dot or the text itself is
+ * hovered or focused — the tooltip sits flush under the dot, so the pointer
+ * can move onto it — and Escape dismisses it until hover and focus leave.
+ */
+function NoteMarker({
+  id,
+  top,
+  notes,
+  texts,
+}: {
+  id: string;
+  top: number;
+  notes: LaneNote[];
+  texts: string[];
+}) {
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const open = (hover || focus) && !dismissed;
+  useEffect(() => {
+    if (!hover && !focus) setDismissed(false);
+  }, [hover, focus]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDismissed(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+  return (
+    <div
+      className="rpt-gcd-notes"
+      style={{ top, left: -NOTE_MARK / 2 }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+    >
+      <button
+        type="button"
+        className={
+          notes.some((n) => n.kind === "blocked")
+            ? "rpt-gcd-note-mark rpt-gcd-note-mark-blocked"
+            : "rpt-gcd-note-mark"
+        }
+        style={{ width: NOTE_MARK, height: NOTE_MARK }}
+        aria-label={texts.join("; ")}
+        aria-describedby={id}
+        aria-expanded={open}
+        data-testid="gcd-note-mark"
+        onFocus={() => setFocus(true)}
+        onBlur={() => setFocus(false)}
+      />
+      <div
+        id={id}
+        role="tooltip"
+        className={open ? "rpt-gcd-note-pop open" : "rpt-gcd-note-pop"}
+        style={{ top: NOTE_MARK }}
+      >
+        {notes.map((n, k) => (
+          <div
+            key={k}
+            className={`rpt-gcd-note rpt-gcd-note-${n.kind}`}
+            data-testid="gcd-note"
+          >
+            {texts[k]}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 type Laid = { cl: import("../derive/gcdCluster").GcdCluster; y: number };
 
 type FlashReq = { tMs: number; unitNames: string[]; nonce: number } | null;
@@ -337,50 +412,17 @@ const LaneBody = memo(function LaneBody({
                     focus (user ruling 2026-12-02, GH #255 M5): written out
                     above the line they covered the last casts before the
                     death in 99 of 181 note groups. */}
-                {groupNotes(notes?.[tr.unitId]).map(([tMs, group]) => {
-                  const texts = group.map((n) =>
-                    tt(NOTE_KEY[n.kind], { spell: n.spellName }),
-                  );
-                  const popId = `gcd-note-${tr.unitId}-${tMs}`;
-                  return (
-                    <div
-                      key={`notes${tMs}`}
-                      className="rpt-gcd-notes"
-                      style={{
-                        top: yFor(tMs) - NOTE_MARK / 2,
-                        left: -NOTE_MARK / 2,
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className={
-                          group.some((n) => n.kind === "blocked")
-                            ? "rpt-gcd-note-mark rpt-gcd-note-mark-blocked"
-                            : "rpt-gcd-note-mark"
-                        }
-                        style={{ width: NOTE_MARK, height: NOTE_MARK }}
-                        aria-label={texts.join("; ")}
-                        aria-describedby={popId}
-                        data-testid="gcd-note-mark"
-                      />
-                      <div
-                        id={popId}
-                        role="tooltip"
-                        className="rpt-gcd-note-pop"
-                      >
-                        {group.map((n, k) => (
-                          <div
-                            key={k}
-                            className={`rpt-gcd-note rpt-gcd-note-${n.kind}`}
-                            data-testid="gcd-note"
-                          >
-                            {texts[k]}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
+                {groupNotes(notes?.[tr.unitId]).map(([tMs, group]) => (
+                  <NoteMarker
+                    key={`notes${tMs}`}
+                    id={`gcd-note-${tr.unitId}-${tMs}`}
+                    top={yFor(tMs) - NOTE_MARK / 2}
+                    notes={group}
+                    texts={group.map((n) =>
+                      tt(NOTE_KEY[n.kind], { spell: n.spellName }),
+                    )}
+                  />
+                ))}
                 {tr.deathT != null && (
                   <div
                     className={

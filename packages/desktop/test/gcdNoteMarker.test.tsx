@@ -58,6 +58,32 @@ describe("GCD 泳道死亡笔记：死亡线上的小标记，悬停/聚焦看�
     fireEvent.click(first); // no seek, no throw
   });
 
+  it("WCAG 1.4.13:悬停或聚焦才显示，指针移到文字上仍显示,Esc 收起直到离开", () => {
+    renderWith();
+    const mark = screen.getAllByTestId("gcd-note-mark")[0]!;
+    const holder = mark.parentElement!;
+    const pop = document.getElementById(mark.getAttribute("aria-describedby")!)!;
+    expect(pop.className).not.toContain("open");
+    // hover the marker, then the text (both inside the holder)
+    fireEvent.mouseEnter(holder);
+    expect(pop.className).toContain("open");
+    expect(mark.getAttribute("aria-expanded")).toBe("true");
+    // flush under the dot: no gap to cross
+    expect(pop.style.top).toBe(`${NOTE_MARK}px`);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(pop.className).not.toContain("open");
+    fireEvent.mouseLeave(holder);
+    fireEvent.mouseEnter(holder);
+    expect(pop.className).toContain("open");
+    fireEvent.mouseLeave(holder);
+    expect(pop.className).not.toContain("open");
+    // keyboard
+    fireEvent.focus(mark);
+    expect(pop.className).toContain("open");
+    fireEvent.blur(mark);
+    expect(pop.className).not.toContain("open");
+  });
+
   it("几何：标记的横向范围止于施法块的起点(不覆盖任何施法块)", () => {
     const c = renderWith();
     expect(NOTE_MARK / 2).toBeLessThanOrEqual(CHIP_INSET);
