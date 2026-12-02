@@ -20,7 +20,7 @@ import { deriveCastControl } from "../derive/castControl";
 import { deriveCcBreakDash } from "../derive/ccBreakDash";
 import { deriveCCChainDash } from "../derive/ccChainDash";
 import { deriveDampeningSeries } from "../derive/dampeningSeries";
-import { headlineRecap } from "../derive/deathReasons";
+import { finishDeath, headlineRecap } from "../derive/deathReasons";
 import { type DeathRecap, deriveDeathRecaps } from "../derive/deathRecap";
 import { deriveDispelDash } from "../derive/dispelDash";
 import { buildReportMarkdown } from "../derive/exportReport";
@@ -545,16 +545,17 @@ export function MatchReport({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [source, L2, lang, namesVersion],
   );
-  // Hero line facts (UI review #1): finisher = the last real player death —
-  // the same predicate KpiChips used (timeline.deaths already excludes
-  // unconscious states and non-players), moved not duplicated; turning point
+  // Hero line facts (UI review #1): finisher = the death that decided the
+  // round (`finishDeath`: the headline's pick with its fallback, over
+  // timeline.deaths, which already excludes unconscious states and
+  // non-players) — never a clean-up death after it (GH #255); turning point
   // = the latest phase that has one (mid beats early: first death / burst
   // resolved over first defensive CD). Rounds under 90 s have none.
   const lastDeath = useMemo(() => {
-    if (!timeline || timeline.deaths.length === 0) return null;
-    const d = timeline.deaths.reduce((a, b) => (b.t > a.t ? b : a));
-    return { name: d.name, tS: (d.t - timeline.start) / 1000 };
-  }, [timeline]);
+    if (!timeline) return null;
+    const d = finishDeath(timeline.deaths, source);
+    return d ? { name: d.name, tS: (d.t - timeline.start) / 1000 } : null;
+  }, [timeline, source]);
   const dispelDash = useMemo(
     () =>
       !L2

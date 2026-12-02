@@ -13,6 +13,11 @@
  *    aura from that caster open on the victim at the death — its last
  *    APPLIED / REFRESH / REMOVED row there is no REMOVED before the death
  *    and is at most `OPEN_AURA_MAX_MS` old (`aura on the victim`). Counted: every such entry.
+ *    A third kind, `aura stripped at the death`: that last row is a REMOVED
+ *    inside the death's teardown (`teardownOfRemoval`) — the aura was on
+ *    through the killing blow. And `effect aura on the victim`: the cast's
+ *    effect under another id (`effectAurasOfCast`), from the caster or its
+ *    summon, open at the death.
  *  - `deathNoteExternalGate` (M2): a "could have given" entry analysis's
  *    feasibility gate refuses — `givableExternalsAtDeath` over
  *    `externalUnusedInputOf` for that caster, the ledger built here
@@ -23,22 +28,16 @@
  *    (`headlineRecapOfLegacy`, no fallback) is after the round's last
  *    playable instant, the capture's own `roundEndAt` (`after the playable
  *    end`). Counted: every round with a headline.
- *    A third kind, `aura stripped at the death`: that last row is a REMOVED
- *    inside the death's teardown (`teardownOfRemoval`) — the aura was on
- *    through the killing blow. And `effect aura on the victim`: the cast's
- *    effect under another id (`effectAurasOfCast`), from the caster or its
- *    summon, open at the death.
- *  - `finishDeathPlayable` (measured, not in the total — the header's
- *    "finish" link is not this ticket's): the last death of anyone
- *    (MatchReport's `lastDeath`) is after `roundEndAt`.
+ *  - `finishDeathPlayable`: the header's "finish" death (MatchReport's
+ *    `lastDeath`, `finishDeathOfLegacy` over the recaps' deaths) is after
+ *    `roundEndAt`. Counted: every round with a death.
  *  - `headlineDeathOnTrack` (measured): the headline's death is not its
  *    unit's first death, or the unit has no position samples — what the
  *    replay's tracks (first death only, positioned units only) cannot show.
- *  - `deathCounterfactualNotGivable` (measured, not in the total — the card
- *    prints the prompt's own counterfactual, `computeMissedExternalCounterfactuals`,
- *    and this ticket leaves it): a decisive `missed-external` counterfactual
- *    on the death card whose external `couldGive` refuses (`priced, not
- *    givable`). Counted: every such counterfactual.
+ *  - `deathCounterfactualNotGivable`: a decisive `missed-external`
+ *    counterfactual printed on the death card whose external `couldGive`
+ *    refuses (`priced, not givable`). Counted: every such counterfactual
+ *    the card prints.
  */
 import {
   analyzePlayerCCAndTrinket,
@@ -47,7 +46,6 @@ import {
   givableExternalsAtDeath,
 } from "@gladlog/analysis";
 import { EXTERNAL_FREE_WINDOW_S } from "@gladlog/analysis/src/analysis/candidates/death";
-import { headlineDeath } from "@gladlog/analysis/src/analysis/candidates/deathRecapReasons";
 import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
   deathTeardownWindowsMs,
@@ -56,6 +54,7 @@ import {
 
 import {
   deathReasons,
+  finishDeathOfLegacy,
   headlineRecapOfLegacy,
 } from "../../../desktop/src/renderer/src/report/derive/deathReasons";
 import { deathRecapsOfLegacy } from "../../../desktop/src/renderer/src/report/derive/deathRecap";
@@ -79,8 +78,6 @@ export const CHECKS = [
   "headlineDeathOnTrack",
 ] as const;
 export const MEASURED_ONLY: ReadonlySet<string> = new Set([
-  "deathCounterfactualNotGivable",
-  "finishDeathPlayable",
   "headlineDeathOnTrack",
 ]);
 
@@ -241,14 +238,15 @@ export function run(ctx: IRoundCtx): void {
         );
     }
   }
-  // the header's "finish": the last death of anyone at or before the
-  // playable end (MatchReport's `lastDeath`)
-  const finish = headlineDeath(
-    recaps,
-    (r) => ctx.start + r.deathS * 1000,
-    () => true,
-    undefined,
-    false,
+  // the header's "finish" (MatchReport's `lastDeath`, `finishDeathOfLegacy`)
+  const finish = finishDeathOfLegacy(
+    recaps.map((r) => ({
+      t: ctx.start + r.deathS * 1000,
+      unitId: r.unitId,
+      deathS: r.deathS,
+      unitName: r.unitName,
+    })),
+    ctx.legacy,
   );
   if (finish) {
     ctx.bump("finishDeathPlayable");

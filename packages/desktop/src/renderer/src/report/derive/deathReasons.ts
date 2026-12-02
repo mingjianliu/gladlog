@@ -96,6 +96,45 @@ export function headlineRecap(
   }
 }
 
+/**
+ * The death the header's "finish" link replays: the headline's pick with its
+ * fallback (`headlineDeath` — our side's last death at or before the last
+ * playable instant, else the last death of anyone at or before it), over the
+ * timeline's death marks. A 3v3's clean-up death after the deciding one is
+ * not the finish (GH #255 M3, the same fact as the headline).
+ */
+export function finishDeathOfLegacy<T extends { t: number; unitId: string }>(
+  deaths: readonly T[],
+  legacy: ReturnType<typeof toLegacySafe>,
+): T | null {
+  return headlineDeath(
+    deaths,
+    (d) => d.t,
+    (d) => legacy.units[d.unitId]?.reaction === CombatUnitReaction.Friendly,
+    playableEndOfLegacy(legacy),
+    true,
+  );
+}
+
+/** `finishDeathOfLegacy` of a report source; the last death of anyone when
+ * the source cannot be converted (a trimmed fixture: nothing to cut by). */
+export function finishDeath<T extends { t: number; unitId: string }>(
+  deaths: readonly T[],
+  source: ReportSource,
+): T | null {
+  try {
+    return finishDeathOfLegacy(deaths, toLegacySafe(source));
+  } catch {
+    return headlineDeath(
+      deaths,
+      (d) => d.t,
+      () => true,
+      undefined,
+      false,
+    );
+  }
+}
+
 /** A note pinned in one player's GCD lane at a death. */
 export interface LaneNote {
   tMs: number;

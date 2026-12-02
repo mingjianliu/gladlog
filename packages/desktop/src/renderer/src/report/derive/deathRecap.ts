@@ -179,6 +179,28 @@ const DEF_TYPES = new Set(["immunities", "buffs_defensive"]);
  * render layer does not rebuild death judgements; that is the lesson from the
  * duplicate-predicate disease found in the audit.
  */
+/**
+ * The teammate-external counterfactuals the card prints: an external priced
+ * as decisive ("given, it would have lived") only when its caster could have
+ * given it — `couldGive`, the "could have given" line's own predicate (GH
+ * #255: the card priced a Pain Suppression the gate refuses).
+ */
+export function givableCounterfactuals(
+  hits: readonly ICounterfactualHit[],
+  missedExternals: ReadonlyArray<{
+    casterName: string;
+    spellId: string;
+    couldGive: boolean;
+  }>,
+): ICounterfactualHit[] {
+  return hits.filter((h) =>
+    missedExternals.some(
+      (m) =>
+        m.couldGive && m.casterName === h.casterName && m.spellId === h.spellId,
+    ),
+  );
+}
+
 function deriveDeathRecapsUncached(
   source: ReportSource,
   lang: Language,
@@ -663,6 +685,41 @@ export function deathRecapsOfLegacy(
           renderDeathS,
           deathS,
         ).rows;
+        const missedExternals = (oc?.missedExternals ?? []).map((m) => ({
+          casterName: m.casterName,
+          spellId: m.spellId,
+          spellName: m.spellName,
+          casterWasInCC: m.casterWasInCC,
+          couldGive: (() => {
+            const team =
+              unit.reaction === CombatUnitReaction.Friendly
+                ? friendlyPlayers
+                : hostilePlayers;
+            const caster = team.find((p) => p.name === m.casterName);
+            return caster
+              ? couldHaveGivenExternal({
+                  combat: legacy,
+                  units: allUnits,
+                  enemies:
+                    unit.reaction === CombatUnitReaction.Friendly
+                      ? hostilePlayers
+                      : friendlyPlayers,
+                  caster,
+                  victim: unit,
+                  deathMs: death.timestamp,
+                  spellId: m.spellId,
+                  casterCds: cdsByUnit.get(caster.id) ?? [],
+                  casterCcInstances: () =>
+                    ccSummaryByUnit.get(caster.id)?.ccInstances ?? [],
+                  rawStreams,
+                })
+              : false;
+          })(),
+          ...(m.casterCouldNotPay ? { casterCouldNotPay: true as const } : {}),
+          ...(ownerName && m.casterName === ownerName
+            ? { casterIsOwner: true as const }
+            : {}),
+        }));
         const counterfactuals: ICounterfactualHit[] = [
           ...(victimCcSummary
             ? computeUnusedSelfCounterfactuals(
@@ -673,11 +730,14 @@ export function deathRecapsOfLegacy(
                 renderDeathS,
               )
             : []),
-          ...computeMissedExternalCounterfactuals(
-            oc?.missedExternals ?? [],
-            unit,
-            legacy,
-            renderDeathS,
+          ...givableCounterfactuals(
+            computeMissedExternalCounterfactuals(
+              oc?.missedExternals ?? [],
+              unit,
+              legacy,
+              renderDeathS,
+            ),
+            missedExternals,
           ),
         ];
 
@@ -719,43 +779,7 @@ export function deathRecapsOfLegacy(
                 : [],
             };
           }),
-          missedExternals: (oc?.missedExternals ?? []).map((m) => ({
-            casterName: m.casterName,
-            spellId: m.spellId,
-            spellName: m.spellName,
-            casterWasInCC: m.casterWasInCC,
-            couldGive: (() => {
-              const team =
-                unit.reaction === CombatUnitReaction.Friendly
-                  ? friendlyPlayers
-                  : hostilePlayers;
-              const caster = team.find((p) => p.name === m.casterName);
-              return caster
-                ? couldHaveGivenExternal({
-                    combat: legacy,
-                    units: allUnits,
-                    enemies:
-                      unit.reaction === CombatUnitReaction.Friendly
-                        ? hostilePlayers
-                        : friendlyPlayers,
-                    caster,
-                    victim: unit,
-                    deathMs: death.timestamp,
-                    spellId: m.spellId,
-                    casterCds: cdsByUnit.get(caster.id) ?? [],
-                    casterCcInstances: () =>
-                      ccSummaryByUnit.get(caster.id)?.ccInstances ?? [],
-                    rawStreams,
-                  })
-                : false;
-            })(),
-            ...(m.casterCouldNotPay
-              ? { casterCouldNotPay: true as const }
-              : {}),
-            ...(ownerName && m.casterName === ownerName
-              ? { casterIsOwner: true as const }
-              : {}),
-          })),
+          missedExternals,
           mitigationAudit,
           counterfactuals,
         });
