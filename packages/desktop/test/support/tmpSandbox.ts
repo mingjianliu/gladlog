@@ -16,7 +16,7 @@
 // A run that dies before teardown (SIGKILL, a crashed runner) leaves its root
 // behind; the next run sweeps every root whose owning process is gone.
 // `test/tmpSandbox.test.ts` is the check that the redirect is in force.
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,10 +28,14 @@ export const RUN_ROOT_ENV = "GLADLOG_TEST_TMP_ROOT";
 
 const TMP_ENV_KEYS = ["TMPDIR", "TEMP", "TMP"] as const;
 
+// Exactly what mkdtempSync makes of `${RUN_ROOT_PREFIX}${pid}-`: six
+// characters from its random suffix alphabet. Anything else under the prefix
+// (a hand-named file or folder) is never a run root.
+const RUN_ROOT_RE = new RegExp(`^${RUN_ROOT_PREFIX}(\\d+)-[A-Za-z0-9]{6}$`);
+
 /** Owning pid encoded in a run root's basename, or null if it is not one. */
 export function runRootPid(name: string): number | null {
-  if (!name.startsWith(RUN_ROOT_PREFIX)) return null;
-  const m = /^(\d+)-/.exec(name.slice(RUN_ROOT_PREFIX.length));
+  const m = RUN_ROOT_RE.exec(name);
   return m ? Number(m[1]) : null;
 }
 
@@ -64,8 +68,16 @@ export function sweepStaleRunRoots(
   for (const name of names) {
     const pid = runRootPid(name);
     if (pid === null || pid === process.pid || isAlive(pid)) continue;
-    rmSync(join(base, name), { recursive: true, force: true });
-    removed.push(name);
+    const path = join(base, name);
+    try {
+      // A directory only: mkdtemp never makes anything else.
+      if (!lstatSync(path).isDirectory()) continue;
+      rmSync(path, { recursive: true, force: true });
+      removed.push(name);
+    } catch {
+      // Best-effort: a root we cannot remove (another user's, say) must not
+      // keep this run from starting.
+    }
   }
   return removed;
 }
