@@ -384,7 +384,23 @@ export interface BurstResponseCast {
     unitId: string;
     unitName: string;
     auras: ControlLandingAura[];
+    /** A landed (ground / untargeted / summon) control only: the inputs
+     * the engine gave `landedControlMemberAtMs` when it decided this answer
+     * is inside the window's span — scan5/t256 asks the same predicate on
+     * them (pipeline T447). Absent on an aimed control. */
+    member?: LandedControlMemberInputs;
   };
+}
+
+/** What `landedControlMemberAtMs` reads (pipeline T447: one record, the
+ * engine's call and the scan's). */
+export interface LandedControlMemberInputs {
+  printedMs: number;
+  auraMs: number;
+  summonedMs: number | null;
+  /** the aura's source is a totem or guardian of the answering player
+   * (neither the player nor a `Pet-` unit) */
+  fromSummon: boolean;
 }
 
 /** One aura application a control answer put on its target: the aura's own
@@ -1250,6 +1266,9 @@ export interface LandedControlResponse {
   holderId?: string;
   auraSrcId?: string;
   auraAtMs?: number;
+  /** what decided its membership (`landedControlMemberAtMs`; always set by
+   * `controlLandedResponses`) */
+  member?: LandedControlMemberInputs;
 }
 
 /**
@@ -1322,16 +1341,11 @@ export function landedControlInstantMs(x: {
  * player whose control lands later). The printed instant only for a totem's
  * or guardian's control its summon does not time (`fromSummon`, no summon
  * instant: the R90 scope note). The one reading `controlLandedResponses`
- * and scan5/t256.ts share.
+ * and scan5/t256.ts share: the engine keeps the inputs it asked with on the
+ * response (`controlOn.member`) and the scan asks this function on them
+ * (pipeline T447; before, the scan restated the summon test).
  */
-export function landedControlMemberAtMs(x: {
-  printedMs: number;
-  auraMs: number;
-  summonedMs: number | null;
-  /** the aura's source is a totem or guardian of the answering player
-   * (neither the player nor a `Pet-` unit) */
-  fromSummon: boolean;
-}): number {
+export function landedControlMemberAtMs(x: LandedControlMemberInputs): number {
   return x.fromSummon && x.summonedMs === null ? x.printedMs : x.auraMs;
 }
 
@@ -1630,12 +1644,13 @@ export function controlLandedResponses(
       // not time — the coordinator's reading of R90's scope, with its
       // pinned example (61740741 5:11: Capacitor Totem pressed 7.8 s into
       // the window, Static Charge at 9.8 s, reads "in 7.8s").
-      const memberAtMs = landedControlMemberAtMs({
+      const member: LandedControlMemberInputs = {
         printedMs: tMs,
         auraMs: a.timestamp,
         summonedMs: summonAtMs,
         fromSummon: a.srcUnitId !== unitId && !fromPet,
-      });
+      };
+      const memberAtMs = landedControlMemberAtMs(member);
       if (memberAtMs < w0 || memberAtMs > w1) continue;
       out.push({
         unitId,
@@ -1654,6 +1669,7 @@ export function controlLandedResponses(
         ...(caster.id !== undefined ? { holderId: caster.id } : {}),
         auraSrcId: a.srcUnitId,
         auraAtMs: a.timestamp,
+        member,
       });
     }
   return out;
@@ -2645,6 +2661,7 @@ export function burstWindowDecisionPoints(
                     r.auraAtMs !== undefined
                       ? [{ spellId: r.spellId, atMs: r.auraAtMs }]
                       : [],
+                  ...(r.member ? { member: r.member } : {}),
                 },
               }
             : {}),

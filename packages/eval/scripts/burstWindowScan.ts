@@ -77,6 +77,20 @@ import {
 } from "../src/explore/ratingPercentile";
 import { wilson95 } from "../src/explore/signalSkillGradient";
 
+/** The response casts as this scan has always written them: without the
+ * engine's landed-control membership inputs (`controlOn.member`, pipeline
+ * T447 — scan5/t256 reads them; codex 85-tk-L2-T447-1 #2: the archive and
+ * the examples must stay byte-identical). */
+function writtenResponseCasts<
+  T extends { controlOn?: { member?: unknown } & Record<string, unknown> },
+>(casts: readonly T[]): T[] {
+  return casts.map((r) => {
+    if (!r.controlOn || !("member" in r.controlOn)) return r;
+    const { member: _member, ...controlOn } = r.controlOn;
+    return { ...r, controlOn } as T;
+  });
+}
+
 const argv = process.argv.slice(2);
 const cmd = argv[0];
 const flag = (f: string): string | undefined => {
@@ -259,7 +273,11 @@ async function scan(): Promise<void> {
             seq: mySeq,
             bracket,
             win,
-            point: { ...rest, lowestFriendly: lowest },
+            point: {
+              ...rest,
+              responseCasts: writtenResponseCasts(rest.responseCasts),
+              lowestFriendly: lowest,
+            },
           } as unknown as Row),
         );
         windows++;
@@ -779,7 +797,7 @@ async function examples(): Promise<void> {
             lead: p.leadCd,
             extras: p.extraCds,
             responses: p.responses,
-            responseCasts: p.responseCasts,
+            responseCasts: writtenResponseCasts(p.responseCasts),
             firstResponseSec: p.firstResponseSec,
             feasibleUnits: p.feasibleUnits,
             deathsInWindow: p.deathsInWindow,

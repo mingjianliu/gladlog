@@ -1940,6 +1940,14 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
       unitId: "E1",
       unitName: "Enemy-R",
       auras: [{ spellId: STATIC_CHARGE, atMs: T0 + 19_800 }],
+      // what decided its membership (pipeline T447): the totem's control,
+      // no summon instant — the press is printed and decides (R90 scope)
+      member: {
+        printedMs: T0 + 17_800,
+        auraMs: T0 + 19_800,
+        summonedMs: null,
+        fromSummon: true,
+      },
     });
   });
 

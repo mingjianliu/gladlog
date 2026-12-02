@@ -21,9 +21,14 @@
  *    Counted: every such printed line.
  *  - `landedControlOutsideSpan`: a landed-control response of an engine
  *    window (every owner) whose landing is outside the window's span.
- *    A totem's or guardian's control that its summon does not time keeps
- *    its press for both questions (the R90 scope note: Capacitor Totem →
- *    Static Charge) — counted as an inventory kind, never a failure.
+ *    Membership is the engine's own predicate (`landedControlMemberAtMs`)
+ *    asked on the inputs the engine kept on the response
+ *    (`controlOn.member`; pipeline T447 — before, the scan restated the
+ *    summon test): a response whose member instant is outside the span is
+ *    a failure. A totem's or guardian's control that its summon does not
+ *    time keeps its press for both questions (the R90 scope note:
+ *    Capacitor Totem → Static Charge): landed outside the span, member
+ *    inside — counted as an inventory kind, never a failure.
  *    Counted: every landed-control response.
  *  - `aimedControlLandsPastSpan`: inventory, never a failure — an AIMED
  *    control pressed inside the span whose every landing is past it. The
@@ -33,6 +38,7 @@
 import {
   burstResponseSpanMs,
   burstWindowDecisionPoints,
+  landedControlMemberAtMs,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import { creditedAnswer } from "@gladlog/analysis/src/context/burstAnswered";
 
@@ -150,24 +156,24 @@ export function run(ctx: IRoundCtx): void {
         continue;
       }
       const landing = auras[0];
-      if (!landing) continue;
+      const member = r.controlOn.member;
+      if (!landing || !member) continue;
       ctx.bump("landedControlOutsideSpan");
-      if (landing.atMs >= w0 && landing.atMs <= w1) continue;
-      // the aura row itself: whose unit put it there
+      const memberAtMs = landedControlMemberAtMs(member);
+      const memberInside = memberAtMs >= w0 && memberAtMs <= w1;
+      if (memberInside && landing.atMs >= w0 && landing.atMs <= w1) continue;
+      // for the detail only: whose unit put the aura there
       const holder = ctx.units.find((u: any) => u.id === r.controlOn!.unitId);
       const row = ((holder?.auraEvents ?? []) as any[]).find(
-        (a) =>
-          ev(a) === APPLIED &&
-          String(a.spellId) === landing.spellId &&
-          tsOf(a) === landing.atMs,
+        (x) =>
+          ev(x) === APPLIED &&
+          String(x.spellId) === landing.spellId &&
+          tsOf(x) === landing.atMs,
       );
-      const srcId: string | undefined = row?.srcUnitId;
-      const src = ctx.units.find((u: any) => u.id === srcId);
-      const fromSummon =
-        !!srcId && !!src && !src.info && !srcId.startsWith("Pet-");
+      const src = ctx.units.find((u: any) => u.id === row?.srcUnitId);
       ctx.violate(
         "landedControlOutsideSpan",
-        fromSummon ? SUMMON_KEPT_ON_PRESS : "landed outside the span",
+        memberInside ? SUMMON_KEPT_ON_PRESS : "landed outside the span",
         landing.atMs,
         id,
         `window at ${p.tSec}s (span ${at(w0)}–${at(w1)}s): ${r.casterName} ${nameOf(landing.spellId)} landed on ${r.controlOn.unitName} at ${at(landing.atMs)}s${src ? ` from ${src.name}` : ""}; printed latency ${r.latencySec}s`,
