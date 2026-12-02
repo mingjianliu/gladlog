@@ -897,7 +897,8 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
     expect(out).toHaveLength(0);
   });
 
-  it("单独就过线的那个照旧自己一行,伴随的不并进去", () => {
+  // T441 (GH #254 B283 F1): ruling B1 holds when a member passes alone too
+  it("有一个单独过线时,伴随的伤害也并进同一行", () => {
     const out = run({
       history: true,
       spellCastEvents: [cast("264178", 5.004, "Player-W")],
@@ -908,6 +909,31 @@ describe("reflectedSpells — one press and its own companion damage (T406, user
       ],
     });
     expect(out.map((r) => [r.spellName, r.damageBack])).toEqual([
+      ["Wicked Reaping and Demonbolt", 40_000],
+    ]);
+    expect(out[0]!.rowSpellNames).toEqual(["Wicked Reaping", "Demonbolt"]);
+  });
+
+  it("两个都单独过线:一次按键仍然只有一行;没有返还伤害的成员不点名", () => {
+    const both = run({
+      history: true,
+      spellCastEvents: [cast("264178", 5.004, "Player-W")],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [
+        hitBack("449826", 5.0, 40_000),
+        hitBack("264178", 5.7, 30_000),
+      ],
+    });
+    expect(both.map((r) => [r.spellName, r.damageBack])).toEqual([
+      ["Wicked Reaping and Demonbolt", 70_000],
+    ]);
+    const one = run({
+      history: true,
+      spellCastEvents: [cast("264178", 5.004, "Player-W")],
+      missesOut: [reflect("449826", 4.995), reflect("264178", 5.6)],
+      damageIn: [hitBack("264178", 5.7, 30_000)],
+    });
+    expect(one.map((r) => [r.spellName, r.damageBack])).toEqual([
       ["Demonbolt", 30_000],
     ]);
   });

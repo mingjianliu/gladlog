@@ -1050,25 +1050,39 @@ export function reflectedSpells(
       // T406 (user ruling B1, 2026-11-30): one press and its own companion
       // damage — a copy row riding it (Twin Flame beside Living Flame), a
       // proc with no cast row of its own fired with it (Wicked Reaping with
-      // Demonbolt) — are one reflect. When none of them reaches the floor
-      // alone but together they do, one line names them all with the sum
-      // (2bd0747a r0 2:42: Wicked Reaping 39k + Demonbolt 30k = 5.8 % of
-      // the warlock's max HP, no line before). Separate presses are never
-      // summed, and a spell that reaches the floor alone keeps its own line.
-      const group = entries.filter(
+      // Demonbolt) — are one reflect: they count together against the floor
+      // and print one line that names them all with the sum (2bd0747a r0
+      // 2:42: Wicked Reaping 39k + Demonbolt 30k = 5.8 % of the warlock's
+      // max HP, no line before). Separate presses are never summed.
+      // T441 (GH #254 B283 F1): that holds whether or not a member reaches
+      // the floor alone — the first version combined only when none did, so
+      // a member that passed alone lost its companion's damage (c8b55ab7 r0
+      // 0:15: Disintegrate 54k printed, its Twin Flame's 12k dropped) and
+      // two that passed printed two lines for one press (fb198a1a r3 1:02:
+      // Wicked Reaping 104k and Demonbolt 80k). A member nothing came back
+      // for adds nothing and is not named.
+      const members = entries.filter(
         (x) =>
           !x.isControl &&
           x.reflectorId === r.reflectorId &&
           x.pressKey === r.pressKey,
       );
-      group.forEach((x) => done.add(x));
-      const alone = group.filter((x) => (pctOf(x) ?? -1) >= minDamagePct);
-      if (alone.length > 0 || group.length < 2) {
-        out.push(...alone);
+      members.forEach((x) => done.add(x));
+      const group = members.filter((x) => x.damageBack > 0);
+      if (group.length < 2) {
+        out.push(...members.filter((x) => (pctOf(x) ?? -1) >= minDamagePct));
         continue;
       }
       const sum = group.reduce((a, x) => a + x.damageBack, 0);
-      const maxHp = maxHpNear(caster, group[0]!.rowsMs[0]!);
+      // over the caster's max HP at the press's earliest row that has one:
+      // a member with no usable HP sample does not take the line with it
+      // (codex 85-tk-L3-T441-1 #4)
+      const maxHp =
+        group
+          .map((x) => x.rowsMs[0]!)
+          .sort((x, y) => x - y)
+          .map((ms) => maxHpNear(caster, ms))
+          .find((v) => v !== null) ?? null;
       if (maxHp === null || (sum / maxHp) * 100 < minDamagePct) continue;
       const rows = group
         .flatMap((x) =>
