@@ -26,6 +26,7 @@ import {
   cdAvailableAt,
   cdChargesAvailableAt,
   ENEMY_TARGET_DEFENSIVE_IDS,
+  extractMajorCooldowns,
   findCheaperDefensiveAlternatives,
   FORBEARANCE_AURA_ID,
   forbearanceBlocks,
@@ -1111,7 +1112,7 @@ export function deathOptionLock(p: {
 
 /**
  * The shorter-cooldown saves a unit that died with `unpressed` (one of its
- * unused immunities, a row of its own ledger `victimCds`) in hand could have
+ * unused immunities; `victimCds` is `cheaperAlternativesLedger`) in hand could have
  * pressed instead — the desktop death card's 更省替代. The list is
  * `findCheaperDefensiveAlternatives` at the death, in a self-cast context,
  * each alternative asked whether it could be pressed at all before the death
@@ -1125,6 +1126,25 @@ export function deathOptionLock(p: {
  * alternative the game would have let through one, and never names one that
  * was blocked. Re-runnable check `packages/eval/scripts/scan5/t197.ts`.
  */
+/**
+ * The ledger the alternatives of `cheaperDefensivesAtDeath` are read from:
+ * the loadout's (`extractMajorCooldowns(…, { withBaselineOnly: true })`),
+ * the one the prompt's `cheaper available:` note reads. A ready button its
+ * holder owns on the spec baseline alone is an alternative (T440, GH #225
+ * R5, user ruling 2026-12-02: P-W6 blocks the "should have pressed"
+ * accusation, not the button's existence) — read from the evidence-owned
+ * ledger, the card named Divine Protection or not by whether it was pressed
+ * at some other point of the round. The `unpressed` immunity itself stays a
+ * row of the evidence-owned ledger: which immunities the card lists is the
+ * death block's call and does not move here.
+ */
+export function cheaperAlternativesLedger(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+): IMajorCooldownInfo[] {
+  return extractMajorCooldowns(unit, combat, { withBaselineOnly: true });
+}
+
 export function cheaperDefensivesAtDeath(p: {
   unit: ICombatUnit;
   unpressed: IMajorCooldownInfo;

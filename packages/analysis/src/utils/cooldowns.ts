@@ -3511,10 +3511,14 @@ export interface IMajorCooldownInfo {
    * cd-waste never names it ("never pressed X all match" was 423 new
    * accusations on the 605-file capture, cd-waste +44 %), the burst-window
    * engine does not count it as an answer (slow-defensive-response
-   * feasibility stays on evidence-owned cooldowns), and neither the kill
-   * sequence's "available but unused", POSITIONING's "a defensive CD was
-   * available" nor the "cheaper available:" note reads it (codex review 2026-10-03: those lines have no CC /
-   * Forbearance gate of their own for a button never shown). Since the Fable
+   * feasibility stays on evidence-owned cooldowns), and the kill sequence's
+   * "available but unused" does not read it (codex review 2026-10-03: that
+   * line has no CC / Forbearance gate of its own for a button never shown).
+   * User ruling R5 2026-12-02 (T440, GH #225 E4 + R5): the ruling blocks the
+   * positive "should have pressed" accusation only — a ready, unpressed
+   * baseline defensive is AVAILABLE, so POSITIONING's STAYED IN clause
+   * (`a defensive CD was available` / `no defensive CD available`) and the
+   * `cheaper available:` note read it, as [RES] does. Since the Fable
    * round 8 review the row reaches only callers that ask for it
    * (`extractMajorCooldowns(…, { withBaselineOnly: true })`): the ledger in
    * buildMatchContext — rendered as the loadout, [RES] and [UNUSED], and
@@ -8971,9 +8975,11 @@ export function findCheaperDefensiveAlternatives(
         other.spellId !== cd.spellId &&
         other.tag === "Defensive" &&
         !other.isThroughput &&
-        // a row owned on the spec baseline alone is cd-hoarded's only
-        // (ruling P-W6) — never offered as the cheaper alternative
-        !other.baselineOnly &&
+        // T440 (GH #225 R5, user ruling 2026-12-02): a ready button owned on
+        // the spec baseline alone (`baselineOnly`) IS offered — skipped, the
+        // note depended on a press later in the round (e878f487 0:23: Divine
+        // Protection offered or not by a press after 2:17, beside a [RES]
+        // row listing it ready). P-W6 blocks only the positive accusation.
         !cdIsProcOnly(other) &&
         // Feign Death is a response only (ruling 2026-09-30 A9-3) and never
         // the button to coach — codex review of H15. Deliberately NOT every

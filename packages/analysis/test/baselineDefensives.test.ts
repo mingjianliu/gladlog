@@ -244,7 +244,9 @@ describe("extractMajorCooldowns — a baseline defensive stays in the ledger unp
     }
   });
 
-  it("a baseline-only row is never the cheaper alternative (codex review: BM Hunter, Turtle pressed)", () => {
+  // T440 (GH #225 R5, user ruling 2026-12-02): P-W6 blocks the accusation,
+  // not the button — the note no longer depends on a later press
+  it("a ready baseline-only row is the cheaper alternative, pressed later in the round or not (BM Hunter, Turtle pressed)", () => {
     const hunter = (casts: string[]) =>
       makeUnit("player-1", {
         class: CombatUnitClass.Hunter,
@@ -261,9 +263,14 @@ describe("extractMajorCooldowns — a baseline defensive stays in the ledger unp
       const turtle = cds.find((c) => c.spellId === TURTLE)!;
       return findCheaperDefensiveAlternatives(turtle, cds, 20);
     };
-    // Exhilaration owned on the baseline only: not offered
-    expect(cheaperAt20([TURTLE])).not.toContain("Exhilaration");
-    // shown this round (pressed later): it is a real alternative again
+    // Exhilaration owned on the baseline only: offered, as [RES] lists it
+    expect(
+      ledger(hunter([TURTLE])).find((c) => c.spellId === EXHILARATION)
+        ?.baselineOnly,
+    ).toBe(true);
+    expect(cheaperAt20([TURTLE])).toContain("Exhilaration");
+    // …and the same answer when a press a second later proves the button
+    expect(cheaperAt20([TURTLE, EXHILARATION])).toContain("Exhilaration");
     expect(
       ledger(hunter([TURTLE, EXHILARATION])).find(
         (c) => c.spellId === EXHILARATION,

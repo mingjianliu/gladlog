@@ -23,6 +23,7 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   buildDeathOutcomeSummary,
+  cheaperAlternativesLedger,
   cheaperDefensivesAtDeath,
   deathOptionLock,
 } from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
@@ -96,13 +97,15 @@ export function run(ctx: IRoundCtx): void {
           combat: outcomeCombat,
           roundUnits: allUnits,
         };
+        // the card's own ledger for the alternatives (T440)
+        const altCds = cheaperAlternativesLedger(unit as ICombatUnit, legacy);
         const offered = cheaperDefensivesAtDeath({
           ...at,
           unpressed: cd,
-          victimCds,
+          victimCds: altCds,
         });
         for (const name of offered) {
-          const alt = victimCds.find(
+          const alt = altCds.find(
             (c) => c.spellName === name && c.spellId !== cd.spellId,
           );
           if (!alt) continue;

@@ -968,6 +968,11 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "cheaperAlternativesLedger",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
     symbol: "deathOptionLock",
     mod: deathOutcomeAnalysis,
   },
@@ -5350,6 +5355,16 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/data/abilityProfile.ts`,
     symbol: "isNotMajorDefensive",
     mod: abilityProfileMod,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "findCheaperDefensiveAlternatives",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/positionAnalysis.ts`,
+    symbol: "computeOwnerPositionEvents",
+    mod: positionAnalysis,
   },
   {
     file: `${A}/data/abilityProfile.ts`,

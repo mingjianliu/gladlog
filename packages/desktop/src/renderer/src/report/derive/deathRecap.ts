@@ -1,6 +1,7 @@
 import {
   analyzePlayerCCAndTrinket,
   buildDeathOutcomeSummary,
+  cheaperAlternativesLedger,
   cheaperDefensivesAtDeath,
   computeMissedExternalCounterfactuals,
   computeMitigationAudit,
@@ -765,7 +766,9 @@ export function deathRecapsOfLegacy(
                 ? cheaperDefensivesAtDeath({
                     unit,
                     unpressed: cd,
-                    victimCds,
+                    // the loadout's ledger, as the prompt's `cheaper
+                    // available:` note reads it (T440, user ruling R5)
+                    victimCds: cheaperAlternativesLedger(unit, legacy),
                     atSeconds: deathS,
                     cannotCastSourceIds: enemySourceIds(
                       unit.reaction === CombatUnitReaction.Friendly

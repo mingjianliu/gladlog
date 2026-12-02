@@ -1180,7 +1180,10 @@ describe("#10 T5: 恐慌性使用 + 更省替代", () => {
       },
     ];
 
-    function buildSource(auraEvents: unknown[] = []): ReportSource {
+    function buildSource(
+      auraEvents: unknown[] = [],
+      pressProtection = true,
+    ): ReportSource {
       return {
         kind: "match",
         id: "test-cheaper-alt",
@@ -1230,16 +1233,20 @@ describe("#10 T5: 恐慌性使用 + 更省替代", () => {
                 destId: "hunter1",
                 destName: "Hunter1",
               },
-              {
-                eventName: "SPELL_CAST_SUCCESS",
-                spellId: 498,
-                spellName: "Divine Protection",
-                timestamp: 10_000,
-                srcId: "hunter1",
-                srcName: "Hunter1",
-                destId: "hunter1",
-                destName: "Hunter1",
-              },
+              ...(pressProtection
+                ? [
+                    {
+                      eventName: "SPELL_CAST_SUCCESS",
+                      spellId: 498,
+                      spellName: "Divine Protection",
+                      timestamp: 10_000,
+                      srcId: "hunter1",
+                      srcName: "Hunter1",
+                      destId: "hunter1",
+                      destName: "Hunter1",
+                    },
+                  ]
+                : []),
             ],
           },
           enemy1: {
@@ -1258,6 +1265,18 @@ describe("#10 T5: 恐慌性使用 + 更省替代", () => {
     it("Divine Shield 死亡时可用未按 → cheaperAlternatives 含 Divine Protection(严格更短 CD)", () => {
       const recaps = deriveDeathRecaps(buildSource());
       expect(recaps).toHaveLength(1);
+      const block = recaps[0]!.availableImmunities.find(
+        (i) => i.spellId === "642",
+      );
+      expect(block).toBeTruthy();
+      expect(block!.cheaperAlternatives).toContain("Divine Protection");
+    });
+
+    // T440 (GH #225 R5, user ruling 2026-12-02): the prompt's `cheaper
+    // available:` reading — a ready button held on the spec baseline alone
+    // is an alternative, pressed elsewhere in the round or not
+    it("Divine Protection 整回合没按过(只凭专精基线持有)→ 仍列为更省替代", () => {
+      const recaps = deriveDeathRecaps(buildSource([], false));
       const block = recaps[0]!.availableImmunities.find(
         (i) => i.spellId === "642",
       );

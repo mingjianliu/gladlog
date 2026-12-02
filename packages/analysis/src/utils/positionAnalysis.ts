@@ -948,12 +948,17 @@ export function computeOwnerPositionEvents(params: {
   const rosterSides: RosterSides | undefined = combatUnits.length
     ? buildRosterSides(combatUnits)
     : undefined;
-  // baseline-only rows are cd-hoarded's alone (ruling P-W6): "a defensive CD
-  // was available" reads only buttons the owner showed this round
+  // T440 (GH #225 E4, user ruling R5 2026-12-02): a ready baseline defensive
+  // the owner never pressed this round (`baselineOnly`) counts as available.
+  // P-W6 blocks the positive "should have pressed" accusation, not the
+  // button's existence: dropped here, the line read `no defensive CD
+  // available` beside a [RES] row that lists it ready (1449b795 r0 1:14,
+  // Unending Resolve). The reader sees the row when its caller hands the
+  // loadout's ledger (`extractMajorCooldowns(…, { withBaselineOnly: true })`,
+  // as buildMatchContext does).
   const defensiveCDs = ownerCooldowns.filter(
     (cd) =>
       cd.tag === "Defensive" &&
-      !cd.baselineOnly &&
       // fact9 D17: a heal is no "defensive CD available"
       !isNotMajorDefensive(cd.spellId),
   );

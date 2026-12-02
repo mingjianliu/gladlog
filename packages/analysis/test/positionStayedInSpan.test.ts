@@ -219,6 +219,38 @@ describe("STAYED IN: CC / root seconds and the skip rule (F-S2)", () => {
     durationSeconds,
   });
 
+  // T440 (GH #225 E4, user ruling R5 2026-12-02; 1449b795 r0 1:14)
+  it("a ready baseline-only defensive is available; one on cooldown is not", () => {
+    const o = OWNER();
+    const row = (over: Record<string, unknown>) => ({
+      spellId: "498",
+      spellName: "Divine Protection",
+      tag: "Defensive",
+      cooldownSeconds: 60,
+      casts: [],
+      neverUsed: true,
+      availableWindows: [{ fromSeconds: 0, toSeconds: 300 }],
+      ...over,
+    });
+    const avail = (cds: unknown[]) =>
+      stayed(run(o, [o], { ownerCooldowns: cds }))[0]!.ownerDefensiveAvailable;
+    // the only defensive in the ledger is held on the baseline alone
+    expect(avail([row({ baselineOnly: true })])).toBe(true);
+    // the same reading as an evidence-owned row
+    expect(avail([row({})])).toBe(true);
+    // not ready at the span's start: unavailable, baseline-only or not
+    expect(
+      avail([
+        row({
+          baselineOnly: true,
+          availableWindows: [{ fromSeconds: 40, toSeconds: 300 }],
+        }),
+      ]),
+    ).toBe(false);
+    // no defensive row at all: no clause
+    expect(avail([])).toBeUndefined();
+  });
+
   it("no summary passed → the seconds are unknown, not 0", () => {
     const o = OWNER();
     const [e] = stayed(run(o, [o]));
