@@ -32,7 +32,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
@@ -43,6 +42,7 @@ import {
   candidatesAsTheAppRuns,
   roundRawStreams,
 } from "../src/corpus/appCandidates";
+import { rawStreamsOfLines, readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 export const PHASES = [
@@ -92,7 +92,7 @@ export function addProfileTally(into: ProfileTally, t: ProfileTally): void {
 /** One file's text through the pipeline, as acceptanceCapture runs it.
  * `rawStreams: false` = the `--no-raw-streams` arm. */
 export function profileText(
-  text: string,
+  text: string | readonly string[],
   opts: { rawStreams?: boolean; now?: () => number } = {},
 ): ProfileTally {
   const now = opts.now ?? (() => performance.now());
@@ -100,14 +100,22 @@ export function profileText(
   const t = newProfileTally();
   const wall0 = now();
   t.files = 1;
-  t.chars = text.length;
+  // lines (`readLogLines`, pipeline T451): the text's length is theirs plus
+  // the newlines between them
+  t.chars =
+    typeof text === "string"
+      ? text.length
+      : text.reduce((n, l) => n + l.length, 0) + Math.max(0, text.length - 1);
+  const raw = () =>
+    typeof text === "string" ? text : rawStreamsOfLines(text);
 
   let a = now();
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of typeof text === "string" ? text.split("\n") : text)
+    parser.push(line);
   parser.end();
   t.ms.parse += now() - a;
 
@@ -124,7 +132,7 @@ export function profileText(
     t.rounds++;
 
     a = now();
-    const streams = roundRawStreams(legacy, useRaw ? text : null);
+    const streams = roundRawStreams(legacy, useRaw ? raw() : null);
     t.ms.rawStreams += now() - a;
 
     const { friends, enemies } = splitTeams(legacy);
@@ -132,7 +140,7 @@ export function profileText(
       t.owners++;
       a = now();
       // the cached streams again — same call the capture makes, no re-parse
-      const cands = candidatesAsTheAppRuns(legacy, owner.id, useRaw ? text : null);
+      const cands = candidatesAsTheAppRuns(legacy, owner.id, useRaw ? raw() : null);
       t.ms.candidates += now() - a;
       t.candidates += cands.length;
       a = now();
@@ -236,16 +244,19 @@ async function main(): Promise<void> {
   let unread = 0;
   for (const f of files) {
     const a = performance.now();
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(f);
-      text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(f);
+    } catch (e) {
       unread++;
+      unreadableLog(f, e);
       continue;
     }
     total.ms.read += performance.now() - a;
-    addProfileTally(total, profileText(text, { rawStreams: args.rawStreams }));
+    addProfileTally(
+      total,
+      profileText(textLines, { rawStreams: args.rawStreams }),
+    );
   }
   for (const line of formatProfile(total)) console.log(line);
   // a scan that read nothing is not a measurement (verification.md)

@@ -1,4 +1,3 @@
- 
 /**
  * logCensus.ts — full-manifest census of the combat-log archive (GH #100,
  * the audit's last step; user go-ahead 2026-09-23).
@@ -35,7 +34,12 @@ import {
 import type { CombatUnitSpec } from "@gladlog/parser-compat";
 import { createHash } from "crypto";
 import { appendFileSync, existsSync, readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import {
+  decodeLogBytes,
+  forEachLogLine,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 interface RoundRow {
   bracket: string;
@@ -129,13 +133,17 @@ function scanFile(path: string): FileRow {
     rounds: [],
     segmentsDropped: 0,
   };
-  let text: string;
+  const textLines: string[] = [];
   try {
+    // the bytes read (compressed for a .gz), as `raw.length` was — not the
+    // path's stat size (a pipe's is 0; codex 85-tk-L2-T451-1 #7)
+    // …kept when they do not gunzip (codex 85-tk-L2-T451-2 #2)
     const raw = readFileSync(path);
     row.bytes = raw.length;
-    text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
+    forEachLogLine(decodeLogBytes(path, raw), (l) => textLines.push(l));
   } catch (e) {
     row.error = `read: ${(e as Error).message}`;
+    unreadableLog(path, e);
     return row;
   }
   const parser = new GladLogParser();
@@ -145,7 +153,7 @@ function scanFile(path: string): FileRow {
       row.rounds.push(roundRow(r, "shuffleRound", r.sequenceNumber));
   });
   try {
-    for (let line of text.split("\n")) {
+    for (let line of textLines) {
       if (line.endsWith("\r")) line = line.slice(0, -1);
       if (line.trim().length === 0) continue;
       row.lines++;
@@ -195,10 +203,17 @@ function scan(): void {
   const offset = Number(arg("--offset") ?? 0);
   const limit = Number(arg("--limit") ?? 0);
   files = files.slice(offset, limit ? offset + limit : undefined);
+  // a row that could not be read is not done: a resumed run reads it again
+  // (it is still loud if it fails again; codex 85-tk-L2-T451-1 #3) — the
+  // report keeps each file's last row
   const done = new Set<string>();
   if (existsSync(out))
-    for (const l of readFileSync(out, "utf8").split("\n"))
-      if (l) done.add((JSON.parse(l) as FileRow).file);
+    for (const l of readFileSync(out, "utf8").split("\n")) {
+      if (!l) continue;
+      const r = JSON.parse(l) as FileRow;
+      if (r.error?.startsWith("read: ")) done.delete(r.file);
+      else done.add(r.file);
+    }
   const t0 = Date.now();
   let n = 0;
   for (const f of files) {
@@ -224,10 +239,15 @@ function report(): void {
     console.error("usage: logCensus.ts report --in <rows.jsonl>");
     process.exit(1);
   }
-  const rows = readFileSync(input, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as FileRow);
+  // each file's last row: a resumed scan appends a new row for a file it
+  // could not read before (codex 85-tk-L2-T451-1 #3)
+  const lastRow = new Map<string, FileRow>();
+  for (const l of readFileSync(input, "utf8").split("\n").filter(Boolean)) {
+    const r = JSON.parse(l) as FileRow;
+    lastRow.delete(r.file);
+    lastRow.set(r.file, r);
+  }
+  const rows = [...lastRow.values()];
 
   const errors = rows.filter((r) => r.error);
   const noRounds = rows.filter((r) => !r.error && r.rounds.length === 0);

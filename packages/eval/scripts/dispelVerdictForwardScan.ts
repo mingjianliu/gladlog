@@ -34,9 +34,13 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { gunzipSync } from "zlib";
 
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const argv = process.argv.slice(2);
@@ -92,18 +96,18 @@ if (manifest) {
   const win = new Map<string, { n: number; menu: number }>();
   let allWin = 0;
   for (const f of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(f);
-      text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(f);
+    } catch (e) {
+      unreadableLog(f, e);
       continue;
     }
     const parser = new GladLogParser();
     const items: GladMatch[] = [];
     parser.on("match", (m) => items.push(m));
     parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-    for (const line of text.split("\n")) parser.push(line);
+    for (const line of textLines) parser.push(line);
     parser.end();
     for (const m of items) {
       let legacy: ReturnType<typeof toLegacyMatch>;
@@ -135,7 +139,7 @@ if (manifest) {
       const menuIds = new Set<string>();
       for (const owner of friends) {
         try {
-          for (const c of candidatesAsTheAppRuns(legacy, owner.id, text))
+          for (const c of candidatesAsTheAppRuns(legacy, owner.id, rawStreamsOfLines(textLines)))
             if (c.type === "missed-cleanse") menuIds.add(c.id);
         } catch {
           /* not buildable → excluded */

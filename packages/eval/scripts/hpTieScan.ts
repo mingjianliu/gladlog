@@ -36,7 +36,8 @@ import {
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { forEachLogFileLine } from "../src/corpus/logLines";
 const files = readFileSync(process.argv[2]!, "utf8")
   .split("\n")
   .filter(Boolean);
@@ -45,13 +46,12 @@ let grid = 0,
   maxSpread = 0;
 const spreads: number[] = [];
 for (const f of files) {
-  const bytes = readFileSync(f);
-  const text = (f.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8");
+
   const p = new GladLogParser();
   const out: GladMatch[] = [];
   p.on("match", (m) => out.push(m));
   p.on("shuffle", (s) => out.push(...(s.rounds as never[])));
-  for (const l of text.split("\n")) p.push(l);
+  forEachLogFileLine(f, (l) => p.push(l));
   p.end();
   for (const m of out) {
     const L = toLegacyMatch({ ...m, rawLines: [] } as GladMatch);

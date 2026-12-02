@@ -19,6 +19,8 @@ import { GladLogParser } from "@gladlog/parser";
 import fs from "fs-extra";
 import path from "path";
 
+import { readLogLinesOrReport } from "../src/corpus/logLines";
+
 function parseArgs() {
   const a = process.argv.slice(2);
   const out = {
@@ -190,8 +192,8 @@ async function main() {
         combats.push(r as (typeof combats)[0]);
     });
     try {
-      const text = await fs.readFile(f, "utf-8");
-      for (const line of text.split("\n")) parser.push(line);
+      // its lines (GH #228 / T451); an unreadable log is reported, not skipped
+      for (const line of readLogLinesOrReport(f)) parser.push(line);
       parser.end();
     } catch {
       continue;

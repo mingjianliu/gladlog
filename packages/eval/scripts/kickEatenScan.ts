@@ -53,9 +53,13 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
-import { gunzipSync } from "zlib";
 
 import { roundRawStreams } from "../src/corpus/appCandidates";
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 import { arg, argOf } from "./lib/cli";
 
@@ -90,14 +94,14 @@ for (const f of files) {
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(p);
-    text = (p.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(p);
+  } catch (e) {
+    unreadableLog(p, e);
     continue;
   }
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of textLines) parser.push(line);
   parser.end();
   let idx = 0;
   for (const m of items) {
@@ -114,7 +118,7 @@ for (const f of files) {
     const enemyPets = (
       Object.values(legacy.units) as unknown as ICombatUnit[]
     ).filter((u) => u.ownerId && enemyIds.has(u.ownerId));
-    const rawStreams = roundRawStreams(legacy, text);
+    const rawStreams = roundRawStreams(legacy, rawStreamsOfLines(textLines));
     for (const owner of friends) {
       try {
         const cc = analyzePlayerCCAndTrinket(

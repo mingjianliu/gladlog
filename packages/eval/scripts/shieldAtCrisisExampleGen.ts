@@ -19,7 +19,8 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -50,14 +51,14 @@ async function main(): Promise<void> {
   const examples: Array<{ score: number; text: string }> = [];
 
   for (const path of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(path, { crlf: true });
+    } catch (e) {
+      unreadableLog(path, e);
       continue;
     }
-    const lines = text.split(/\r?\n/);
+    const lines = textLines;
     const combats: any[] = [];
     try {
       const parser = new GladLogParser();

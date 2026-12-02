@@ -8,6 +8,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 
 import { parseLogCombats } from "../src/corpus/candidateMenu";
+import { readLogLinesOrReport } from "../src/corpus/logLines";
 
 const DIR =
   process.env.DOWNLOADS_DIR ??
@@ -28,7 +29,7 @@ const drFallback = new Map<string, number>();
 for (const e of entries) {
   let combats;
   try {
-    combats = parseLogCombats(readFileSync(join(DIR, e.fileName), "utf8"));
+    combats = parseLogCombats(readLogLinesOrReport(join(DIR, e.fileName)));
   } catch {
     continue;
   }

@@ -51,7 +51,11 @@ import {
   candidatesAsTheAppRuns,
   roundRawStreams,
 } from "../src/corpus/appCandidates";
-import { forEachLogLine, readLogBytes } from "../src/corpus/logLines";
+import {
+  forEachLogLine,
+  readLogBytes,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 function parseArgs() {
@@ -126,7 +130,11 @@ for (const f of files) {
       parser.push(line);
       streams?.push(line);
     });
-  } catch {
+  } catch (e) {
+    // named on stderr and the exit status (codex 85-tk-L2-T451-1 #1: a
+    // manifest of only unreadable logs exited 0 with the empty hashes);
+    // `verify/capture.ts` still reads the `unreadable:` lines below
+    unreadableLog(p, e);
     unreadable.push(f);
     continue;
   }
@@ -151,11 +159,7 @@ for (const f of files) {
       owners++;
       let cands: ReturnType<typeof extractCandidateFindings> = [];
       try {
-        cands = candidatesAsTheAppRuns(
-          legacy,
-          owner.id,
-          fileStreams,
-        );
+        cands = candidatesAsTheAppRuns(legacy, owner.id, fileStreams);
       } catch {
         skipped.candidates++;
         continue;

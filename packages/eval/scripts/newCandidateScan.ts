@@ -1,4 +1,3 @@
- 
 /**
  * Corpus-empirical scan of the three new candidate types (arenacoach batch 1
  * Task 6): quantify the occurrence rate of death-unused-defensive /
@@ -33,9 +32,11 @@ import {
   isHealerSpec,
 } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
-import { CombatUnitReaction,toLegacyMatch } from "@gladlog/parser-compat";
+import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
 import path from "path";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 function parseArgs(): { manifest: string } {
   const a = process.argv.slice(2);
@@ -103,12 +104,17 @@ async function main() {
 
   for (const [fileIdx, f] of files.entries()) {
     const t0 = Date.now();
-    let content: string;
+    // its lines, never one string (GH #228 / T451: "individually up to
+    // hundreds of MB" — past 512 MB the whole-file read threw)
+    let contentLines: string[];
+    let bytes: number;
     try {
-      content = readFileSync(f, "utf8");
+      contentLines = readLogLines(f);
+      // the chars of the text they were split from: one "\n" between lines
+      bytes = contentLines.reduce((n, l) => n + l.length + 1, -1);
       logsRead++;
-    } catch {
-      console.error(`skip unreadable log: ${f}`);
+    } catch (e) {
+      unreadableLog(f, e);
       logsUnreadable++;
       continue;
     }
@@ -116,20 +122,20 @@ async function main() {
     // hundreds of MB — without per-file output there is no way to tell a hang
     // or OOM from a run that is simply still going).
     console.log(
-      `[${fileIdx + 1}/${files.length}] ${path.basename(f)} (${(content.length / 1e6).toFixed(1)}MB) …`,
+      `[${fileIdx + 1}/${files.length}] ${path.basename(f)} (${(bytes / 1e6).toFixed(1)}MB) …`,
     );
 
     const parser = new GladLogParser();
     const items: GladMatch[] = [];
     parser.on("match", (m) => items.push(m));
     parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-    for (const line of content.split("\n")) parser.push(line);
+    for (const line of contentLines) parser.push(line);
     parser.end();
     // content and the per-line array are only needed within this iteration;
     // release the reference explicitly so resident memory does not accumulate
     // across 70 large logs (the old content should be GC-able before the next
     // readFileSync).
-    content = "";
+    contentLines = [];
 
     console.log(
       `  parsed: ${items.length} match/round(s), ${((Date.now() - t0) / 1000).toFixed(1)}s`,

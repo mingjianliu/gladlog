@@ -42,6 +42,7 @@ import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
 import fs from "fs-extra";
 import path from "path";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import {
   defaultFuzzCorpusDir,
   requireCorpusLogs,
@@ -87,12 +88,14 @@ function parseArgs() {
 
 /** One log → the findings prompt for the first analyzable combat (null when
  * none can be obtained). */
-function promptFromLog(text: string): { prompt: string; nCand: number } | null {
+function promptFromLog(
+  textLines: readonly string[],
+): { prompt: string; nCand: number } | null {
   const parser = new GladLogParser();
   const arenas: any[] = [];
   parser.on("match", (m: any) => arenas.push(m));
   try {
-    for (const line of text.split("\n")) parser.push(line);
+    for (const line of textLines) parser.push(line);
     parser.end();
   } catch {
     return null;
@@ -176,13 +179,14 @@ async function main() {
   const jobs: Array<{ matchId: string; prompt: string; nCand: number }> = [];
   for (const f of files) {
     if (jobs.length >= count) break;
-    let text: string;
+    let textLines: string[];
     try {
-      text = await fs.readFile(path.join(logDir, f), "utf-8");
-    } catch {
+      textLines = readLogLines(path.join(logDir, f));
+    } catch (e) {
+      unreadableLog(path.join(logDir, f), e);
       continue;
     }
-    const p = promptFromLog(text);
+    const p = promptFromLog(textLines);
     if (p) jobs.push({ matchId: f.replace(".txt", ""), ...p });
     if (jobs.length % 10 === 0 && jobs.length)
       console.log(`prompt 构建 ${jobs.length}/${count}`);

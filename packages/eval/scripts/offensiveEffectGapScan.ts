@@ -83,7 +83,8 @@ import {
 import { readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import path from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -898,11 +899,11 @@ async function main() {
   };
 
   for (const file of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(file);
-      text = (file.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(file, { crlf: true });
+    } catch (e) {
+      unreadableLog(file, e);
       continue;
     }
     const combats: any[] = [];
@@ -912,7 +913,7 @@ async function main() {
       parser.on("shuffle", (sh: any) => {
         for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r);
       });
-      for (const line of text.split(/\r?\n/)) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch {
       continue;

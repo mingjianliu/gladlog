@@ -15,6 +15,7 @@ import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
 import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
+import { readLogLines } from "../src/corpus/logLines";
 import { resolveEvalHome } from "../src/evalHome";
 
 // Prompt builders read the background-loaded talent / spell-name tables
@@ -59,7 +60,7 @@ for (const f of files) {
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m: GladMatch) => items.push(m));
-  for (const line of readFileSync(f, "utf8").split("\n")) parser.push(line);
+  for (const line of readLogLines(f)) parser.push(line);
   parser.end();
   for (const m of items) {
     try {

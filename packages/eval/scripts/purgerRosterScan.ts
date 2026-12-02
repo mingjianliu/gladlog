@@ -40,8 +40,8 @@ import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const argv = process.argv.slice(2);
@@ -92,18 +92,18 @@ function isOwnTypeCleanse(
   return type !== null && canDefensiveCleanse(u, type);
 }
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f);
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of textLines) parser.push(line);
   parser.end();
   for (const m of items) {
     let legacy: ReturnType<typeof toLegacyMatch>;

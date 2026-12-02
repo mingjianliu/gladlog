@@ -13,9 +13,10 @@ import {
 } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
-import { readdirSync, readFileSync } from "fs";
+import { readdirSync } from "fs";
 import { join } from "path";
 
+import { readLogLines } from "../../src/corpus/logLines";
 import { resolveEvalHome } from "../../src/evalHome";
 
 // Prompt builders read the background-loaded talent / spell-name tables
@@ -46,8 +47,7 @@ for (const f of files) {
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m: GladMatch) => items.push(m));
-  for (const line of readFileSync(join(dir, f), "utf8").split("\n"))
-    parser.push(line);
+  for (const line of readLogLines(join(dir, f))) parser.push(line);
   parser.end();
   for (const m of items) {
     let legacy;

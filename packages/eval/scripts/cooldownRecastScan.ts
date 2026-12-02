@@ -107,8 +107,8 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { appendFileSync, readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
-import { gunzipSync } from "zlib";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { chargeImpossibleAt, recastAggKey } from "./lib/chargeRecast";
 import { arg } from "./lib/cli";
 import { bumpEra, type LogEra, logEraOf } from "./lib/logEra";
@@ -324,11 +324,11 @@ for (const f of files) {
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(resolve(f));
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(resolve(f));
+  } catch (e) {
+    unreadableLog(resolve(f), e);
     continue;
   }
   // unit GUID → spell id → ms of its "not ready" SPELL_CAST_FAILED rows
@@ -343,7 +343,7 @@ for (const f of files) {
   >();
   // every row's own ms, for the recording client's stall flushes (T377 B)
   const rowMs: number[] = [];
-  for (const line of text.split("\n")) {
+  for (const line of textLines) {
     parser.push(line);
     const dsi = line.indexOf("  ");
     if (dsi > 0) {

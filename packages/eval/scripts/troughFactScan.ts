@@ -23,7 +23,6 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import {
@@ -35,6 +34,7 @@ import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 
+import { forEachLogFileLine, unreadableLog } from "../src/corpus/logLines";
 import { type KickInstanceLike, kickRowSpanMs } from "./lib/kickRowSpan";
 
 const dir = process.argv[2];
@@ -73,13 +73,11 @@ const fail = (c: Check, s: string) => {
 };
 
 function parseFile(path: string): GladMatch[] {
-  const raw = readFileSync(path);
-  const text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  for (const line of text.split("\n")) parser.push(line);
+  forEachLogFileLine(path, (line) => parser.push(line));
   parser.end();
   return items;
 }
@@ -150,6 +148,9 @@ const CD_PRIOR =
 
 let cacheKey = "";
 let cacheItems: GladMatch[] = [];
+/** why the cached archive gave no rounds, when reading it failed (T451:
+ * before, an unreadable archive and a missing round printed the same) */
+let cacheError: string | undefined;
 let contexts = 0;
 for (const f of files) {
   const text = readFileSync(join(dir, f.shard, "context", f.name), "utf8");
@@ -175,18 +176,24 @@ for (const f of files) {
   if (!archive) continue;
   const key = `${f.shard}:${archive}`;
   if (key !== cacheKey) {
+    const path = archive.startsWith("/")
+      ? archive
+      : resolve(ARCHIVE_DIR, archive);
+    cacheError = undefined;
     try {
-      cacheItems = parseFile(
-        archive.startsWith("/") ? archive : resolve(ARCHIVE_DIR, archive),
-      );
-    } catch {
+      cacheItems = parseFile(path);
+    } catch (e) {
       cacheItems = [];
+      cacheError = e instanceof Error ? e.message : String(e);
+      unreadableLog(path, e);
     }
     cacheKey = key;
   }
   const item = cacheItems[f.round - 1];
   if (!item) {
-    unmapped.push(`${f.shard}/${f.name} (${archive})`);
+    unmapped.push(
+      `${f.shard}/${f.name} (${archive}${cacheError ? `: archive unreadable — ${cacheError}` : ""})`,
+    );
     continue;
   }
   let legacy: ReturnType<typeof toLegacyMatch>;

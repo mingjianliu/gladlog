@@ -74,7 +74,8 @@ import {
 } from "@gladlog/parser-compat";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname } from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -217,15 +218,12 @@ async function scan(): Promise<void> {
     specs: {},
   };
   for (const path of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
+      textLines = readLogLines(path);
     } catch (err) {
       skippedFiles++;
-      process.stderr.write(
-        `[warn] failed to read ${path}: ${err instanceof Error ? err.message : String(err)}, skipping\n`,
-      );
+      unreadableLog(path, err);
       continue;
     }
     const combats: any[] = [];
@@ -235,7 +233,7 @@ async function scan(): Promise<void> {
       parser.on("shuffle", (sh: any) => {
         for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r);
       });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch (err) {
       skippedFiles++;

@@ -27,7 +27,8 @@
 import { getEnglishSpellName,SPELL_CATEGORIES } from "@gladlog/analysis";
 import fs from "fs-extra";
 import path from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 function parseArgs() {
   const a = process.argv.slice(2);
@@ -91,15 +92,14 @@ async function main() {
 
   let done = 0;
   for (const f of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = await fs.readFile(f);
-      text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf-8");
+      textLines = readLogLines(f);
     } catch (e) {
-      console.error(`skip ${f}: ${e instanceof Error ? e.message : String(e)}`);
+      unreadableLog(f, e);
       continue;
     }
-    for (const line of text.split("\n")) {
+    for (const line of textLines) {
       // Fast pre-filter: skip any line outside the three event types
       let ev: "aura" | "kick" | "dispel";
       if (line.includes("SPELL_AURA_APPLIED,")) ev = "aura";

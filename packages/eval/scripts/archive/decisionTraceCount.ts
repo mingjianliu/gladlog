@@ -18,11 +18,16 @@ import { extractCandidateFindings } from "@gladlog/analysis/src/analysis/candida
 import { ensureAnalysisData } from "@gladlog/analysis/src/data/ensure";
 import { setDecisionSink } from "@gladlog/analysis/src/facts/decisionTrace";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
-import { parseRawStreams } from "@gladlog/analysis/src/utils/rawStreams";
+import { rawStreamsForRound } from "@gladlog/analysis/src/utils/rawStreams";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  unreadableLog,
+} from "../../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (n: string) => {
@@ -55,18 +60,18 @@ const files = readFileSync(manifest, "utf8")
   .filter((_, i) => i % every === 0);
 let owners = 0;
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f);
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of textLines) parser.push(line);
   parser.end();
   for (const m of items) {
     let legacy: ReturnType<typeof toLegacyMatch>;
@@ -75,8 +80,8 @@ for (const f of files) {
     } catch {
       continue;
     }
-    const raw = parseRawStreams(
-      text,
+    const raw = rawStreamsForRound(
+      rawStreamsOfLines(textLines),
       legacy.startTime ?? 0,
       ((legacy.endTime ?? 0) - (legacy.startTime ?? 0)) / 1000,
     );

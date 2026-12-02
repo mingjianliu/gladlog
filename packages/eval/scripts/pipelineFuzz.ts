@@ -37,6 +37,7 @@ import {
 import fs from "fs-extra";
 import path from "path";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import {
   defaultFuzzCorpusDir,
   requireCorpusLogs,
@@ -263,10 +264,11 @@ async function main() {
   for (const f of files) {
     counters.files++;
     const matchId = f.replace(".txt", "");
-    let text: string;
+    let textLines: string[];
     try {
-      text = await fs.readFile(path.join(logDir, f), "utf-8");
-    } catch {
+      textLines = readLogLines(path.join(logDir, f));
+    } catch (e) {
+      unreadableLog(path.join(logDir, f), e);
       continue;
     }
     const parser = new GladLogParser();
@@ -275,7 +277,7 @@ async function main() {
     parser.on("match", (m: any) => arenas.push(m));
     parser.on("shuffle", (s: any) => shuffles.push(s));
     try {
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch (e) {
       counters.parseFail++;

@@ -27,7 +27,6 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import {
   buildMatchContext,
@@ -38,6 +37,7 @@ import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
 import { parseLogCombats } from "../src/corpus/candidateMenu";
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { Breaker, callCli, type CliBackend } from "../src/explore/cliDriver";
 import {
   ABLATABLE,
@@ -123,18 +123,16 @@ function collectPrompts(limit: number): Array<{ id: string; prompt: string }> {
   const out: Array<{ id: string; prompt: string }> = [];
   for (const f of files) {
     if (out.length >= limit) break;
-    let text = "";
+    let textLines: string[];
     try {
-      const raw = readFileSync(f);
-      text = f.endsWith(".gz")
-        ? gunzipSync(raw).toString("utf8")
-        : raw.toString("utf8");
-    } catch {
+      textLines = readLogLines(f);
+    } catch (e) {
+      unreadableLog(f, e);
       continue;
     }
     let combats: ReturnType<typeof parseLogCombats> = [];
     try {
-      combats = parseLogCombats(text);
+      combats = parseLogCombats(textLines);
     } catch {
       continue;
     }

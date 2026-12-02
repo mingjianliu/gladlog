@@ -23,7 +23,8 @@ import {
 } from "@gladlog/parser-compat";
 import { readdirSync, readFileSync } from "fs";
 import { basename, join } from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
@@ -52,14 +53,14 @@ async function main() {
     const matchId = basename(path).replace(/\.txt\.gz$|\.gz$|\.txt$/, "");
     const meta = ledger.get(matchId);
     if (!meta?.startTime || meta.startTime < PATCH_121_GOLIVE_EPOCH_MS) continue;
-    let text: string;
-    try { text = gunzipSync(readFileSync(path)).toString("utf8"); } catch { continue; }
+    let textLines: string[];
+    try { textLines = readLogLines(path); } catch (e) { unreadableLog(path, e); continue; }
     const combats: any[] = [];
     try {
       const parser = new GladLogParser();
       parser.on("match", (m: any) => combats.push(toLegacyMatch(m)));
       parser.on("shuffle", (sh: any) => { for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r); });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch { continue; }
     scanned++;

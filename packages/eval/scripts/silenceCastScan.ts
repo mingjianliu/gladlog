@@ -45,7 +45,8 @@ import {
   isUnsilenceableCast,
 } from "@gladlog/analysis/src/utils/spellMechanics";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 export const FLAG_PER_10K = 1;
 export const LEAD_MS = 100;
@@ -100,12 +101,18 @@ export const isFlagged = (c: SilenceCastCounts): boolean =>
  * line split (it needs only the event name, the two GUIDs, the spell id and
  * name), not the parser's. */
 export function scanLogText(text: string): SilenceCastCounts {
+  return scanLogLines(text.split("\n"));
+}
+
+/** `scanLogText` over a log's lines (`readLogLines`, pipeline T451: no
+ * whole-file string). */
+export function scanLogLines(textLines: readonly string[]): SilenceCastCounts {
   const c = newCounts();
   const casts: Array<{ t: number; src: string; id: string; name: string }> =
     [];
   const openAt = new Map<string, number>();
   const silenced = new Map<string, Array<[number, number]>>();
-  for (const line of text.split("\n")) {
+  for (const line of textLines) {
     const sep = line.indexOf("  ");
     if (sep < 0) continue;
     const body = line.slice(sep + 2);
@@ -182,15 +189,15 @@ async function main() {
   const total = newCounts();
   let read = 0;
   for (const f of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(f);
-      text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(f);
+    } catch (e) {
+      unreadableLog(f, e);
       continue;
     }
     read++;
-    addCounts(total, scanLogText(text));
+    addCounts(total, scanLogLines(textLines));
   }
 
   console.log(`silenceCastScan: ${read} files`);

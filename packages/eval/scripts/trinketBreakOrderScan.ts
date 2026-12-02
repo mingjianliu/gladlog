@@ -15,7 +15,6 @@
  *   npx tsx packages/eval/scripts/trinketBreakOrderScan.ts --manifest <m> [--every 30]
  */
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
@@ -26,6 +25,7 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 const TRINKET = "336126"; // Gladiator's Medallion (the on-use every PvP trinket item resolves to)
@@ -48,11 +48,11 @@ async function main(): Promise<void> {
   let casts = 0;
   let castsWithCc = 0;
   for (const path of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(path);
+    } catch (e) {
+      unreadableLog(path, e);
       continue;
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
       parser.on("shuffle", (sh: any) => {
         for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r);
       });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch {
       continue;

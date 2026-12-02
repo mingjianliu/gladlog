@@ -29,7 +29,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import {
   auditFindings,
@@ -53,6 +52,7 @@ import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
+import { forEachLogFileLine } from "../src/corpus/logLines";
 import {
   callClaude,
   coachSystemPrompt,
@@ -71,15 +71,13 @@ const flag = (f: string, d?: string): string | undefined => {
 const nnnOf = (n: number): string => String(n).padStart(3, "0");
 
 function combatsOf(path: string): any[] {
-  const raw = readFileSync(path);
-  const text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
   const out: any[] = [];
   const parser = new GladLogParser();
   parser.on("match", (m: any) => out.push(toLegacyMatch(m)));
   parser.on("shuffle", (sh: any) => {
     for (const r of toLegacyShuffle(sh).rounds ?? []) out.push(r);
   });
-  for (const line of text.split(/\r?\n/)) parser.push(line);
+  forEachLogFileLine(path, (line) => parser.push(line), { crlf: true });
   parser.end();
   return out;
 }

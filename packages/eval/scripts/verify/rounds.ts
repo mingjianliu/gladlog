@@ -11,17 +11,20 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import {
   parseRawStreams,
-  parseRawStreamsAbsolute,
   type RawStreamsAbsolute,
 } from "@gladlog/analysis/src/utils/rawStreams";
 import { playableEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  unreadableLog,
+} from "../../src/corpus/logLines";
 import { timed } from "./timing";
 
 export interface IContextFile {
@@ -72,8 +75,9 @@ export interface IContext {
   rawStreams: () => ReturnType<typeof parseRawStreams>;
   /** lazily parsed absolute-time raw streams of the whole archive */
   rawAbsolute: () => RawStreamsAbsolute;
-  /** the archive's text */
-  fileText: () => string;
+  /** the archive's lines (`text.split("\n")` of the whole file — never the
+   * text itself: a log past V8's string limit has none, GH #228 / T451) */
+  fileLines: () => readonly string[];
 }
 
 interface IRound {
@@ -167,12 +171,12 @@ export function splitContexts(
   return out;
 }
 
-function parseText(text: string): GladMatch[] {
+function parseLines(lines: readonly string[]): GladMatch[] {
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of lines) parser.push(line);
   parser.end();
   return items;
 }
@@ -224,8 +228,9 @@ export function forEachContext(
 ): void {
   let cacheKey = "";
   let items: GladMatch[] = [];
-  let fileText = "";
-  let absolute: RawStreamsAbsolute | undefined;
+  let fileLines: string[] = [];
+  /** why the cached archive gave no rounds, when reading it failed */
+  let archiveError: string | undefined;
   const rounds = new Map<number, IRound | null>();
   // a long log holds a hundred rounds: each is dropped after its last owner,
   // or the rows of the whole archive stay alive with every cache keyed on them
@@ -253,29 +258,34 @@ export function forEachContext(
     const key = `${f.shard}:${f.fileNo}:${archive}`;
     if (key !== cacheKey) {
       rounds.clear();
-      absolute = undefined;
+      archiveError = undefined;
+      const path = archive.startsWith("/")
+        ? archive
+        : resolve(opts.archiveDir ?? "", archive);
       try {
-        const path = archive.startsWith("/")
-          ? archive
-          : resolve(opts.archiveDir ?? "", archive);
-        fileText = timed("walk: read and gunzip", () => {
-          const raw = readFileSync(path);
-          return (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString(
-            "utf8",
-          );
-        });
-        const whole = fileText;
-        items = timed("walk: parse", () => parseText(whole));
-      } catch {
+        // its lines, never one string (GH #228 / T451: a 570 MB archive threw
+        // ERR_STRING_TOO_LONG here and every context of it went unmapped as
+        // "(archive)", the same words as a missing round)
+        const lines = timed("walk: read and gunzip", () => readLogLines(path));
+        fileLines = lines;
+        items = timed("walk: parse", () => parseLines(lines));
+      } catch (e) {
         items = [];
-        fileText = "";
+        fileLines = [];
+        archiveError = e instanceof Error ? e.message : String(e);
+        // stated as unmapped, which the parent aggregates and fails on: a
+        // worker exiting 1 here read as a dead worker (codex
+        // 85-tk-L2-T451-1 #6)
+        unreadableLog(path, e, { statedByCaller: true });
       }
       cacheKey = key;
     }
     const item = items[f.round - 1];
     const where = `${f.shard}/${f.name}`;
     if (!item) {
-      unmapped.push(`${where} (${archive})`);
+      unmapped.push(
+        `${where} (${archive}${archiveError ? `: archive unreadable — ${archiveError}` : ""})`,
+      );
       continue;
     }
     if (!rounds.has(f.round)) {
@@ -347,8 +357,8 @@ export function forEachContext(
         }
         return r.streams;
       },
-      rawAbsolute: () => (absolute ??= parseRawStreamsAbsolute(fileText)),
-      fileText: () => fileText,
+      rawAbsolute: () => rawStreamsOfLines(fileLines),
+      fileLines: () => fileLines,
     });
     if (lastOwner.get(`${f.shard}:${f.fileNo}:${f.round}`) === i) {
       rounds.delete(f.round);

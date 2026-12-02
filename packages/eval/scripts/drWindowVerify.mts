@@ -14,6 +14,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 
 import spellNames from "../../analysis/src/data/spellNames.json";
+import { readLogLinesOrReport } from "../src/corpus/logLines";
 
 const DIR =
   process.env.DOWNLOADS_DIR ??
@@ -55,7 +56,7 @@ for (const e of entries) {
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
   try {
-    for (const line of readFileSync(join(DIR, e.fileName), "utf8").split("\n"))
+    for (const line of readLogLinesOrReport(join(DIR, e.fileName)))
       parser.push(line);
     parser.end();
   } catch (err) {

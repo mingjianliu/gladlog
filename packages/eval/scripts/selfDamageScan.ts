@@ -11,13 +11,13 @@
  *   npx tsx packages/eval/scripts/selfDamageScan.ts --manifest <m> [--every 60]
  */
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 async function main(): Promise<void> {
@@ -27,11 +27,11 @@ async function main(): Promise<void> {
   const files = readFileSync(manifest, "utf8").split("\n").map((s) => s.trim()).filter(Boolean).filter((_, i) => i % every === 0);
   const agg = new Map<string, { name: string; events: number; amount: number; periodic: number; units: Set<string> }>();
   for (const path of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(path);
+    } catch (e) {
+      unreadableLog(path, e);
       continue;
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -42,7 +42,7 @@ async function main(): Promise<void> {
       p.on("match", (m: any) => combats.push(toLegacyMatch(m)));
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       p.on("shuffle", (sh: any) => { for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r); });
-      for (const line of text.split("\n")) p.push(line);
+      for (const line of textLines) p.push(line);
       p.end();
     } catch {
       continue;

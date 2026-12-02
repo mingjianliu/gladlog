@@ -9,9 +9,10 @@
  * Usage: npx tsx packages/eval/scripts/loadoutChangeScan.ts <manifest.txt> [limit=400] [offset=3000]
  */
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import { parseLine } from "@gladlog/parser";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 const files = readFileSync(process.argv[2], "utf8")
   .split("\n")
   .map((s) => s.trim())
@@ -24,11 +25,11 @@ const changed = { talents: 0, pvpTalents: 0, equipment: 0, any: 0 };
 const talentDiffSizes: number[] = [];
 const whenChanged: Record<string, number> = {};
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f, { crlf: true });
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   const perPlayer = new Map<
@@ -36,7 +37,7 @@ for (const f of files) {
     { talents: string; pvp: string; gear: string }[]
   >();
   let rounds = 0;
-  for (const row of text.split(/\r?\n/)) {
+  for (const row of textLines) {
     if (!row.includes("ARENA_MATCH_START") && !row.includes("COMBATANT_INFO"))
       continue;
     const p = parseLine(row);

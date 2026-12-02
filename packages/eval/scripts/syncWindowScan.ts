@@ -52,8 +52,8 @@ import {
 } from "@gladlog/parser-compat";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "fs";
 import { basename, join } from "path";
-import { gunzipSync } from "zlib";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { isoWeek, rankLedger } from "../src/explore/ratingPercentile";
 
 const argv = process.argv.slice(2);
@@ -115,11 +115,11 @@ async function scan(): Promise<void> {
     const meta = ledger.get(matchId);
     if (!meta?.startTime || meta.startTime < PATCH_121_GOLIVE_EPOCH_MS)
       continue;
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(path);
+    } catch (e) {
+      unreadableLog(path, e);
       continue;
     }
     const combats: any[] = [];
@@ -129,7 +129,7 @@ async function scan(): Promise<void> {
       parser.on("shuffle", (sh: any) => {
         for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r);
       });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch {
       continue;

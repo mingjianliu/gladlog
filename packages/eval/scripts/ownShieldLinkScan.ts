@@ -80,7 +80,8 @@ import spellNames from "@gladlog/analysis/src/data/spellNames.json";
 import { readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import path from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const LAG_MS = 150;
 const MIN_APPS = 10;
@@ -216,11 +217,11 @@ let read = 0;
 /** every spell a player logged a SUCCESS of, anywhere in the files read */
 const castIdsSeen = new Set<string>();
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f);
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   read++;
@@ -258,7 +259,7 @@ for (const f of files) {
     lastApp = new Map();
     selfDamage = new Map();
   };
-  for (const line of text.split("\n")) {
+  for (const line of textLines) {
     const sep = line.indexOf("  ");
     if (sep < 0) continue;
     const body = line.slice(sep + 2);

@@ -25,6 +25,7 @@ import type { CombatUnitSpec } from "@gladlog/parser-compat";
 import fs from "fs-extra";
 import path from "path";
 
+import { readLogLines } from "../src/corpus/logLines";
 import { resolveEvalHome } from "../src/evalHome";
 
 function parseArgs(): { manifest: string; check: boolean } {
@@ -43,9 +44,12 @@ function parseArgs(): { manifest: string; check: boolean } {
 }
 
 async function coverageOf(logPath: string): Promise<Set<string>> {
-  const content = await fs.readFile(logPath, "utf-8");
+  // its lines, never one string (GH #228 / T451)
+  const contentLines = readLogLines(logPath);
   const facts = new Set<string>();
-  if (content.includes("\r\n")) facts.add("edge:crlf");
+  // "\r\n" in the text = a line before a "\n" ending in "\r"
+  if (contentLines.slice(0, -1).some((l) => l.endsWith("\r")))
+    facts.add("edge:crlf");
 
   const scan = (m: GladMatchBase) => {
     facts.add(`bracket:${m.bracket}`);
@@ -66,7 +70,7 @@ async function coverageOf(logPath: string): Promise<Set<string>> {
     facts.add("edge:shuffle");
     s.rounds.forEach(scan);
   });
-  for (const line of content.split("\n")) parser.push(line);
+  for (const line of contentLines) parser.push(line);
   parser.end();
   return facts;
 }

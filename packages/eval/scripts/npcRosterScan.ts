@@ -27,7 +27,8 @@ const LISTED_NPC_NAMES: Record<string, string> = {
 };
 import { parseLine } from "@gladlog/parser";
 import { readFileSync, writeFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -67,11 +68,11 @@ const rows = new Map<string, Row>();
 let scanned = 0;
 
 for (const path of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(path);
-    text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(path, { crlf: true });
+  } catch (e) {
+    unreadableLog(path, e);
     continue;
   }
   scanned++;
@@ -81,7 +82,7 @@ for (const path of files) {
   const died = new Set<string>();
   const overkilled = new Set<string>();
   const team = new Map<string, string>();
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of textLines) {
     const p = parseLine(line);
     if (!p) continue;
     if (p.eventName === "COMBATANT_INFO") team.set(p.params[0], p.params[1]);

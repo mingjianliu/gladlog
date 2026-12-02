@@ -27,9 +27,13 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { createWriteStream, readFileSync } from "fs";
 import { resolve } from "path";
-import { gunzipSync } from "zlib";
 
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 import { arg } from "./lib/cli";
 
@@ -99,14 +103,14 @@ for (const f of files) {
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(resolve(f));
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(resolve(f));
+  } catch (e) {
+    unreadableLog(resolve(f), e);
     continue;
   }
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of textLines) parser.push(line);
   parser.end();
   let idx = 0;
   for (const m of items) {
@@ -127,7 +131,11 @@ for (const f of files) {
         bracket,
       };
       try {
-        const cands = candidatesAsTheAppRuns(legacy, owner.id, text);
+        const cands = candidatesAsTheAppRuns(
+          legacy,
+          owner.id,
+          rawStreamsOfLines(textLines),
+        );
         const finalIds = new Set(cands.map((c) => c.id));
         // consistency: every final candidate of a traced type must come from
         // a traced "emitted" opportunity, else the instrumentation drifted

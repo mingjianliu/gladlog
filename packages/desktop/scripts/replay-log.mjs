@@ -15,7 +15,22 @@ if (!source || !dest) {
   );
   process.exit(1);
 }
-const lines = readFileSync(source, "utf-8").split("\n");
+// Its lines split off the bytes, never one whole-file string: a log can
+// decode past V8's string limit (GH #228 / T451; codex 85-tk-L2-T451-1 #2:
+// a 569,766,147-byte log threw ERR_STRING_TOO_LONG here). The same lines as
+// `text.split("\n")` — 0x0A never occurs inside a UTF-8 sequence.
+const bytes = readFileSync(source);
+const lines = [];
+for (let start = 0; ;) {
+  const rest = bytes.subarray(start);
+  const nl = rest.indexOf(0x0a);
+  if (nl === -1) {
+    lines.push(rest.toString("utf8"));
+    break;
+  }
+  lines.push(rest.subarray(0, nl).toString("utf8"));
+  start += nl + 1;
+}
 writeFileSync(dest, "");
 let i = 0;
 const timer = setInterval(() => {

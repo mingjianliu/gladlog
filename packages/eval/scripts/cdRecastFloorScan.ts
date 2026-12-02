@@ -43,7 +43,8 @@ import { extractMajorCooldowns } from "@gladlog/analysis/src/utils/cooldowns";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync, renameSync, writeFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 // 0 = the training minimum — still validated on the hold-out like the rest
 // (Life Cocoon failed the hold-out at p0.5 by 3.2 % and had no floor at all)
@@ -142,15 +143,15 @@ if (args.fromDump) {
     const items: GladMatch[] = [];
     parser.on("match", (m) => items.push(m));
     parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(f);
-      text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(f);
+    } catch (e) {
+      unreadableLog(f, e);
       continue;
     }
     read++;
-    for (const line of text.split("\n")) parser.push(line);
+    for (const line of textLines) parser.push(line);
     parser.end();
     for (const m of items) {
       let legacy: ReturnType<typeof toLegacyMatch>;

@@ -54,7 +54,8 @@
 import nominationsData from "@gladlog/analysis/src/data/castEffectNominationsGenerated.json";
 import { readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const WINDOW_S = 60;
 const FAST_S = 3;
@@ -148,11 +149,11 @@ const inc = (m: Map<string, number>, k: string) =>
 
 let read = 0;
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f);
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   read++;
@@ -308,7 +309,7 @@ for (const f of files) {
     }
     return cur;
   };
-  for (const line of text.split("\n")) {
+  for (const line of textLines) {
     const sep = line.indexOf("  ");
     if (sep < 0) continue;
     const body = line.slice(sep + 2);

@@ -15,10 +15,10 @@
  */
 
 import { GladLogParser } from "@gladlog/parser";
+import { readLogLines, unreadableLog } from "@gladlog/parser/src/logFile";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 import fs from "fs-extra";
 import path from "path";
-import { gunzipSync } from "zlib";
 
 import { createBenchmarkAccumulator } from "../src/benchmark/metrics";
 import { type SampleMeta,stratifiedSample } from "../src/benchmark/stratify";
@@ -61,12 +61,6 @@ function parseArgs(): {
   return result;
 }
 
-/** Manifest entries may be `.txt` or `.txt.gz` (the PvP log archive stores raw
- * gzip bytes); gunzip in memory, same convention as eval's observedSpellIds.ts. */
-async function readLog(logPath: string): Promise<string> {
-  const raw = await fs.readFile(logPath);
-  return (logPath.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf-8");
-}
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
@@ -114,8 +108,17 @@ async function main() {
 
   for (let i = 0; i < logPaths.length; i++) {
     const logPath = logPaths[i];
+    // Manifest entries may be `.txt` or `.txt.gz` (the PvP log archive
+    // stores raw gzip bytes): the shared reader's lines (GH #228 / T451)
+    let contentLines: string[];
     try {
-      const content = await readLog(logPath);
+      contentLines = readLogLines(logPath);
+    } catch (err) {
+      unreadableLog(logPath, err);
+      failed++;
+      continue;
+    }
+    try {
       const parser = new GladLogParser();
       const combats: { gladId: string; combat: any }[] = [];
       parser.on("match", (m: any) =>
@@ -130,7 +133,7 @@ async function main() {
           }),
         );
       });
-      for (const line of content.split("\n")) parser.push(line);
+      for (const line of contentLines) parser.push(line);
       parser.end();
 
       for (const { gladId, combat } of combats) {
@@ -194,8 +197,14 @@ async function main() {
   let matchedCount = 0;
   const seen = new Set<string>();
   for (const logPath of selectedLogs) {
+    let contentLines: string[];
     try {
-      const content = await readLog(logPath as string);
+      contentLines = readLogLines(logPath as string);
+    } catch (err) {
+      unreadableLog(logPath as string, err);
+      continue;
+    }
+    try {
       const parser = new GladLogParser();
       parser.on("match", (m: any) => {
         if (selectedCombatIds.has(m.id) && !seen.has(m.id)) {
@@ -218,7 +227,7 @@ async function main() {
           }
         });
       });
-      for (const line of content.split("\n")) parser.push(line);
+      for (const line of contentLines) parser.push(line);
       parser.end();
     } catch {
       /* skip */

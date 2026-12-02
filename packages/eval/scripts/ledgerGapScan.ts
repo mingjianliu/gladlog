@@ -13,7 +13,6 @@
  *   npx tsx packages/eval/scripts/ledgerGapScan.ts --manifest <m> [--every 30] [--min-rounds 5]
  */
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData, extractMajorCooldowns } from "@gladlog/analysis";
 import {
@@ -29,6 +28,7 @@ import {
 import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 interface Row {
@@ -56,11 +56,11 @@ async function main(): Promise<void> {
   const excludedCasts = new Map<string, number>();
   let rounds = 0;
   for (const path of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(path);
+    } catch (e) {
+      unreadableLog(path, e);
       continue;
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -73,7 +73,7 @@ async function main(): Promise<void> {
       parser.on("shuffle", (sh: any) => {
         for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r);
       });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch {
       continue;

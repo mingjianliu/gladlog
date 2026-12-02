@@ -37,6 +37,7 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import {
   DEFAULT_MATCH_DIR,
   loadIndex,
@@ -151,10 +152,11 @@ for (const dir of downloadDirs) {
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".txt")) continue;
     if (sinceMs > 0 && (eraById.get(f) ?? 0) < sinceMs) continue;
-    let text: string;
+    let textLines: string[];
     try {
-      text = readFileSync(join(dir, f), "utf8");
-    } catch {
+      textLines = readLogLines(join(dir, f));
+    } catch (e) {
+      unreadableLog(join(dir, f), e);
       continue;
     }
     const combats: any[] = [];
@@ -165,7 +167,7 @@ for (const dir of downloadDirs) {
         for (const round of toLegacyShuffle(sh).rounds ?? [])
           combats.push(round);
       });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch {
       continue;

@@ -14,10 +14,10 @@ import {
 } from "@gladlog/parser-compat";
 import fs from "fs-extra";
 import path from "path";
-import { gunzipSync } from "zlib";
 
 import { buildCoverageManifest } from "../quality/coverageManifest";
 import { candidatesAsTheAppRuns, roundRawStreams } from "./appCandidates";
+import { rawStreamsOfLines, readLogLines, unreadableLog } from "./logLines";
 
 export interface IndexEntry {
   ordinal: number;
@@ -110,13 +110,23 @@ export async function buildCorpus(opts: {
   let ordinal = 1;
 
   for (const logPath of logPaths) {
+    // The PvP log archive is gzip (`archive-gz/…/*.txt.gz`); reading it as
+    // utf-8 parsed garbage and produced zero combats without an error. Its
+    // lines, never one string (GH #228 / T451); a log that cannot be read is
+    // reported as such, never built as an empty one.
+    let contentLines: string[];
     try {
-      // The PvP log archive is gzip (`archive-gz/…/*.txt.gz`); reading it as
-      // utf-8 parsed garbage and produced zero combats without an error.
-      const raw = await fs.readFile(logPath);
-      const content = (
-        logPath.endsWith(".gz") ? gunzipSync(raw) : raw
-      ).toString("utf-8");
+      contentLines = readLogLines(logPath);
+    } catch (err) {
+      if (opts.strict)
+        throw new Error(`buildCorpus: ${logPath}: ${String(err)}`, {
+          cause: err,
+        });
+      unreadableLog(logPath, err);
+      continue;
+    }
+    try {
+      const content = rawStreamsOfLines(contentLines);
       const parser = new GladLogParser();
       const combats: { gladId: string; combat: any }[] = [];
 
@@ -133,7 +143,7 @@ export async function buildCorpus(opts: {
         );
       });
 
-      for (const line of content.split("\n")) {
+      for (const line of contentLines) {
         parser.push(line);
       }
       parser.end();

@@ -29,6 +29,7 @@ import path from "path";
 
 import type { IndexEntry } from "../corpus/buildCorpus";
 import { healerOwnerMenu, parseLogCombats } from "../corpus/candidateMenu";
+import { readLogLines, unreadableLog } from "../corpus/logLines";
 
 interface CandidateMenu {
   matchId: string;
@@ -177,14 +178,15 @@ async function loadMenusFromRun(
 
   const menus: CandidateMenu[] = [];
   for (const logPath of logPaths) {
-    let text: string;
+    // its lines, never one string (GH #228 / T451)
+    let textLines: string[];
     try {
-      text = await fs.readFile(logPath, "utf-8");
+      textLines = readLogLines(logPath);
     } catch (err) {
-      console.warn(`WARN: ${logPath}: ${err}`);
+      unreadableLog(logPath, err);
       continue;
     }
-    for (const { id, legacy, rawText } of parseLogCombats(text)) {
+    for (const { id, legacy, rawText } of parseLogCombats(textLines)) {
       const entry = entryByMatchId.get(id);
       if (!entry) continue;
       let menu;

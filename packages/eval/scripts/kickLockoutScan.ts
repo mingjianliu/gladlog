@@ -97,7 +97,8 @@ import {
 } from "@gladlog/analysis/src/utils/rawStreams";
 import { readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const MIN_N = 20;
 const MIN_LOCKOUT_S = 1.5;
@@ -242,11 +243,11 @@ let interrupts = 0;
 let paired = 0;
 let read = 0;
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f);
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   read++;
@@ -285,7 +286,7 @@ for (const f of files) {
     if (!set) aurasUp.set(guid, (set = new Set()));
     return set;
   };
-  for (const line of text.split("\n")) {
+  for (const line of textLines) {
     const sep = line.indexOf("  ");
     if (sep < 0) continue;
     const body = line.slice(sep + 2);

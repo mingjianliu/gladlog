@@ -56,7 +56,6 @@
  *       [--min-n 8] [--holder-cast 0.1] [--other-cast 0.5] [--talent <id>]
  */
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData, specToString } from "@gladlog/analysis";
 import {
@@ -76,6 +75,7 @@ import { GladLogParser } from "@gladlog/parser";
 import type { CombatUnitSpec } from "@gladlog/parser-compat";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 interface PlayerRow {
@@ -118,11 +118,11 @@ async function main(): Promise<void> {
   let rounds = 0;
   let skippedNoTalents = 0;
   for (const path of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(path);
+    } catch (e) {
+      unreadableLog(path, e);
       continue;
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -135,7 +135,7 @@ async function main(): Promise<void> {
       parser.on("shuffle", (sh: any) => {
         for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r);
       });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch {
       continue;

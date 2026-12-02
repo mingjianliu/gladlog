@@ -32,7 +32,6 @@
  *   npx tsx packages/eval/scripts/talentDurationVerify.ts --manifest <file> [--every N] [--out <json>]
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
@@ -41,6 +40,8 @@ import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDurat
 import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 interface Entry {
   talentSpellId: string;
@@ -173,18 +174,18 @@ const files = readFileSync(manifest, "utf8")
   .filter((_, i) => i % every === 0);
 let rounds = 0;
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f);
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of textLines) parser.push(line);
   parser.end();
   for (const m of items) {
     let legacy: ReturnType<typeof toLegacyMatch>;

@@ -12,10 +12,10 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
+import { readLogLines, unreadableLog } from "@gladlog/parser/src/logFile";
 
 import { deriveCcBreakDash } from "../src/renderer/src/report/derive/ccBreakDash";
 import { deriveDeathRecaps } from "../src/renderer/src/report/derive/deathRecap";
@@ -63,15 +63,15 @@ for (const f of files) {
   parser.on("shuffle", (s: { rounds: unknown[] }) =>
     items.push(...(s.rounds as GladMatch[])),
   );
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(resolve(f));
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
+    textLines = readLogLines(resolve(f));
   } catch (e) {
     failed.push(`${f}: ${(e as Error).message}`);
+    unreadableLog(resolve(f), e);
     continue;
   }
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of textLines) parser.push(line);
   parser.end();
   const srcs = items.map(
     (m) => ({ ...m, rawLines: undefined }) as unknown as ReportSource,

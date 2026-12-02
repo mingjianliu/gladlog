@@ -40,7 +40,8 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 import { readFileSync, writeFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -80,11 +81,11 @@ async function main(): Promise<void> {
   const bySpell = new Map<string, number[]>();
   const bySpellId = new Map<string, number[]>();
   for (const path of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(path, { crlf: true });
+    } catch (e) {
+      unreadableLog(path, e);
       continue;
     }
     const combats: any[] = [];
@@ -94,7 +95,7 @@ async function main(): Promise<void> {
       parser.on("shuffle", (sh: any) => {
         for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r);
       });
-      for (const line of text.split(/\r?\n/)) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch {
       continue;

@@ -136,7 +136,7 @@ export function detachStrings<T>(v: T): T {
  *  integration is verified in the T8 live run. The records are detached from
  *  `logText` (see detachStrings) so a caller can keep many logs' records. */
 export function buildPerMatchRecords(
-  logText: string,
+  logText: string | readonly string[],
   gates: KeystoneGate[],
 ): PerMatchRecord[] {
   const parser = new GladLogParser();
@@ -146,7 +146,10 @@ export function buildPerMatchRecords(
     const legacy = toLegacyShuffle(sh);
     (legacy.rounds ?? []).forEach((r: any) => combats.push(r));
   });
-  for (const line of logText.split("\n")) parser.push(line);
+  // its lines (`readLogLines`, pipeline T451): a log past V8's string limit
+  // has no text
+  const lines = typeof logText === "string" ? logText.split("\n") : logText;
+  for (const line of lines) parser.push(line);
   parser.end();
   return combats.flatMap((c) => combatToRecords(c, gates)).map(detachStrings);
 }

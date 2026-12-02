@@ -7,15 +7,8 @@
  *
  * Usage: npx tsx packages/eval/scripts/followupExamples.ts <archiveRoot> <outDir>
  */
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import {
   analyzePlayerCCAndTrinket,
@@ -27,6 +20,8 @@ import {
 } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 await ensureAnalysisData();
 
@@ -60,14 +55,20 @@ const WANT = 3;
 outer: for (const file of newSeasonFiles(root)) {
   if (ccBrokenShown >= WANT && kickShown >= WANT) break;
   const items: GladMatch[] = [];
+  let textLines: string[];
   try {
-    const text = gunzipSync(readFileSync(file)).toString("utf8");
+    textLines = readLogLines(file);
+  } catch (e) {
+    unreadableLog(file, e);
+    continue;
+  }
+  try {
     const p = new GladLogParser();
     p.on("match", (m: GladMatch) => items.push(m));
     p.on("shuffle", (sh) => {
       for (const r of sh.rounds) items.push(r as never);
     });
-    for (const line of text.split("\n")) p.push(line);
+    for (const line of textLines) p.push(line);
     p.end();
   } catch {
     continue;

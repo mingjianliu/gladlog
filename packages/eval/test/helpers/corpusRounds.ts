@@ -8,9 +8,9 @@
  */
 import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
 import { selectCorpusOwner } from "../../src/corpus/buildCorpus";
+import { readLogLines } from "../../src/corpus/logLines";
 
 export function expectedCorpusRoundIds(
   logPath: string,
@@ -29,8 +29,7 @@ export function expectedCorpusRoundIds(
       }),
     ),
   );
-  for (const line of readFileSync(logPath, "utf-8").split("\n"))
-    parser.push(line);
+  for (const line of readLogLines(logPath)) parser.push(line);
   parser.end();
   return rounds
     .filter(({ combat }) => {

@@ -1,4 +1,4 @@
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 
 import { ensureHeroTalents, REFERENCE_CELL_N_FLOOR } from "@gladlog/analysis";
 import fs from "fs-extra";
@@ -8,6 +8,8 @@ import { fileURLToPath } from "url";
 import { downloadLogText, fetchMatchStubs } from "../src/feedClient";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { readLogLines, unreadableLog } from "@gladlog/parser/src/logFile";
+
 import { aggregateCells } from "../src/cellAggregator";
 import { loadGateTable } from "../src/keystoneGates";
 import { buildPerMatchRecords } from "../src/perMatchRecord";
@@ -125,8 +127,15 @@ async function main() {
       let i = 0;
       for (const entry of list) {
         try {
-          const text = gunzipSync(await fs.readFile(entry.file)).toString("utf-8");
-          recs.push(...buildPerMatchRecords(text, gateTable.gates));
+          // its lines, never one string (GH #228 / T451)
+          let lines: string[];
+          try {
+            lines = readLogLines(entry.file);
+          } catch (e) {
+            unreadableLog(entry.file, e);
+            throw e;
+          }
+          recs.push(...buildPerMatchRecords(lines, gateTable.gates));
         } catch (e) {
           console.warn(`skip ${entry.id}: ${e}`);
         }
@@ -146,17 +155,25 @@ async function main() {
     let i = 0;
     for (const stub of stubs) {
       try {
-        let text: string;
+        let text: string | string[];
         // Cache is gz-compressed (~10:1 on combat logs): the 2026-08-25 regen
         // filled the disk at 23MB/log raw (3600 logs ≈ 84G vs 29G free).
         const cached = CACHE ? path.join(CACHE, `${stub.id}.txt.gz`) : "";
         if (cached && (await fs.pathExists(cached))) {
-          text = gunzipSync(await fs.readFile(cached)).toString("utf-8");
+          // its lines, never one string (GH #228 / T451)
+          try {
+            text = readLogLines(cached);
+          } catch (e) {
+            unreadableLog(cached, e);
+            throw e;
+          }
         } else {
-          text = await downloadLogText(stub);
+          // the retired feed's download is text (feedClient.decodeRawPayload)
+          const downloaded = await downloadLogText(stub);
+          text = downloaded;
           if (cached) {
             await fs.ensureDir(CACHE);
-            await fs.writeFile(cached, gzipSync(text));
+            await fs.writeFile(cached, gzipSync(downloaded));
           }
         }
         recs.push(...buildPerMatchRecords(text, gateTable.gates));

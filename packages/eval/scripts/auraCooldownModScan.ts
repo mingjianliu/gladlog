@@ -73,7 +73,8 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync, renameSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import path from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 type Dump = {
   manifest: string;
@@ -132,15 +133,15 @@ if (args.fromDump) {
     const items: GladMatch[] = [];
     parser.on("match", (m) => items.push(m));
     parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(f);
-      text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(f);
+    } catch (e) {
+      unreadableLog(f, e);
       continue;
     }
     dump.filesRead++;
-    for (const line of text.split("\n")) parser.push(line);
+    for (const line of textLines) parser.push(line);
     parser.end();
     for (const m of items) {
       let legacy: ReturnType<typeof toLegacyMatch>;

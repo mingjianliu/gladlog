@@ -11,6 +11,7 @@ import {
 import { readFileSync, writeFileSync } from "fs";
 
 import { healerOwnerMenu, parseLogCombats } from "../src/corpus/candidateMenu";
+import { readLogLines } from "../src/corpus/logLines";
 
 // Prompt builders read the background-loaded talent / spell-name tables
 // (data/ensure.ts contract) — without this the first combats are degraded.
@@ -21,7 +22,7 @@ const logPath = argv[argv.indexOf("--log") + 1]!;
 const outPath = argv[argv.indexOf("--out") + 1]!;
 const auditIdx = argv.indexOf("--audit");
 
-const combats = parseLogCombats(readFileSync(logPath, "utf8"));
+const combats = parseLogCombats(readLogLines(logPath));
 
 for (const { legacy, rawText } of combats) {
   const menu = healerOwnerMenu(legacy, rawText);

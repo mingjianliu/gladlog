@@ -39,7 +39,6 @@
  * FLAGs under the role-split table: 0 Will to Survive presses.
  */
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import {
   KEY_REPEAT_AFTER_SUCCESS_S,
@@ -54,6 +53,7 @@ import {
 } from "@gladlog/analysis/src/utils/trinketCooldown";
 import type { CombatUnitSpec } from "@gladlog/parser-compat";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 const RACIALS: Record<string, string> = {
@@ -165,11 +165,11 @@ function scanUnit(file: string, rows: IRow[], healer: boolean): void {
 }
 
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f);
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   let spec = new Map<string, string>();
@@ -182,7 +182,7 @@ for (const f of files) {
     rows = new Map();
     spec = new Map();
   };
-  for (const raw of text.split("\n")) {
+  for (const raw of textLines) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     if (line.includes("ARENA_MATCH_START")) {
       flush();

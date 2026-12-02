@@ -32,8 +32,8 @@ import { GladLogParser } from "@gladlog/parser";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
 
+import { readLogLines, unreadableLog } from "../../src/corpus/logLines";
 import {
   DEFAULT_MATCH_DIR,
   loadIndex,
@@ -168,11 +168,11 @@ function* archiveSides(
   if (limit) files = files.slice(0, limit);
   let n = 0;
   for (const path of files) {
-    let text: string;
+    let textLines: string[];
     try {
-      const raw = readFileSync(path);
-      text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    } catch {
+      textLines = readLogLines(path);
+    } catch (e) {
+      unreadableLog(path, e);
       continue;
     }
     const combats: any[] = [];
@@ -182,7 +182,7 @@ function* archiveSides(
       parser.on("shuffle", (sh: any) => {
         for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r);
       });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch {
       continue;

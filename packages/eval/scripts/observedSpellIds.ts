@@ -17,7 +17,8 @@
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const mIdx = argv.indexOf("--manifest");
@@ -35,10 +36,16 @@ for (const f of files) {
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    const text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    for (const line of text.split("\n")) parser.push(line);
+    textLines = readLogLines(f);
+  } catch (e) {
+    nFailed++;
+    unreadableLog(f, e);
+    continue;
+  }
+  try {
+    for (const line of textLines) parser.push(line);
     parser.end();
   } catch (e) {
     nFailed++;

@@ -22,7 +22,8 @@ import {
   type GladShuffle,
 } from "@gladlog/parser";
 import fs from "fs-extra";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 function parseArgs(): { manifest: string } {
   const args = process.argv.slice(2);
@@ -85,20 +86,17 @@ async function main() {
   };
 
   for (const logPath of logPaths) {
-    let content: string;
+    let contentLines: string[];
     try {
-      const raw = await fs.readFile(logPath);
-      content = (logPath.endsWith(".gz") ? gunzipSync(raw) : raw).toString(
-        "utf8",
-      );
+      contentLines = readLogLines(logPath);
     } catch (err) {
-      console.error(`skip ${logPath}: ${(err as Error).message}`);
+      unreadableLog(logPath, err);
       continue;
     }
     const parser = new GladLogParser();
     parser.on("match", (m) => record(m.id, m));
     parser.on("shuffle", (s) => record(s.rounds[0]?.id ?? "?", s));
-    for (const line of content.split("\n")) parser.push(line);
+    for (const line of contentLines) parser.push(line);
     parser.end();
   }
 

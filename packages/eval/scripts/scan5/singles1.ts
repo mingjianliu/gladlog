@@ -281,7 +281,7 @@ let pending: IPending[] = [];
 function tallyArchive(ctx: IRoundCtx): void {
   if (tallied.has(ctx.archive)) return;
   tallied.add(ctx.archive);
-  for (const line of ctx.fileText().split("\n")) {
+  for (const line of ctx.fileLines()) {
     const i = line.indexOf("  SPELL_CAST_SUCCESS,");
     if (i < 0) continue;
     const p = line.slice(i + 2).split(",");

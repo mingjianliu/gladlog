@@ -1,8 +1,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import { parseLine, splitLine } from "@gladlog/parser";
+
+import {
+  readLogLines,
+  sha256OfLogLines,
+  unreadableLog,
+  withoutCr,
+} from "../src/corpus/logLines";
 
 // Exploratory raw-log inventory, not a completeness or semantic-correctness gate.
 // Usage: npx tsx packages/eval/scripts/logObservabilityPilot.ts <manifest> <output.json> [files=24]
@@ -64,17 +70,14 @@ const files: Array<{
   summonedGuids: number;
 }> = [];
 for (const path of selected) {
-  let raw: string;
+  let rawLines: string[];
   try {
-    const buf = readFileSync(path);
-    raw = (path.endsWith(".gz") ? gunzipSync(buf) : buf).toString("utf8");
+    rawLines = readLogLines(path);
   } catch (err) {
-    process.stderr.write(
-      `[warn] failed to read ${path}: ${err instanceof Error ? err.message : String(err)}, skipping\n`,
-    );
+    unreadableLog(path, err);
     continue;
   }
-  const rows = raw.split(/\r?\n/).filter(Boolean),
+  const rows = withoutCr(rawLines).filter(Boolean),
     seen = new Set<string>(),
     summons = new Map<string, string>(),
     dead = new Set<string>();
@@ -168,7 +171,7 @@ for (const path of selected) {
   for (const e of seen) eventFiles[e] = (eventFiles[e] || 0) + 1;
   files.push({
     path,
-    sha256: createHash("sha256").update(raw).digest("hex"),
+    sha256: sha256OfLogLines(rawLines),
     lines: rows.length,
     summonedGuids: summons.size,
   });

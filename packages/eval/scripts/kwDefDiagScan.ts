@@ -8,20 +8,21 @@ import spellIdListsData from "@gladlog/analysis/src/data/spellIdLists";
 import { GladLogParser } from "@gladlog/parser";
 import { CombatUnitReaction, toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 async function main() {
   await ensureAnalysisData();
   const hand = new Set<string>((spellIdListsData as any).externalOrBigDefensiveSpellIds);
   const files = readFileSync(process.argv[2]!, "utf8").split("\n").map(s => s.trim()).filter(Boolean).slice(0, 200);
   const counts = new Map<string, number>();
   for (const path of files) {
-    let text: string; try { text = gunzipSync(readFileSync(path)).toString("utf8"); } catch { continue; }
+    let textLines: string[]; try { textLines = readLogLines(path); } catch (e) { unreadableLog(path, e); continue; }
     const combats: any[] = [];
     try {
       const parser = new GladLogParser();
       parser.on("match", (m: any) => combats.push(toLegacyMatch(m)));
       parser.on("shuffle", (sh: any) => { for (const r of toLegacyShuffle(sh).rounds ?? []) combats.push(r); });
-      for (const line of text.split("\n")) parser.push(line);
+      for (const line of textLines) parser.push(line);
       parser.end();
     } catch { continue; }
     for (const combat of combats) {

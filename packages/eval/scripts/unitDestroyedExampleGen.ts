@@ -17,7 +17,8 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -65,19 +66,16 @@ let readFiles = 0;
 let skippedFiles = 0;
 
 for (const path of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(path);
-    text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
+    textLines = readLogLines(path, { crlf: true });
     readFiles++;
   } catch (err) {
     skippedFiles++;
-    process.stderr.write(
-      `[warn] failed to read ${path}: ${err instanceof Error ? err.message : String(err)}, skipping\n`,
-    );
+    unreadableLog(path, err);
     continue;
   }
-  const lines = text.split(/\r?\n/);
+  const lines = textLines;
   const combats: any[] = [];
   try {
     const parser = new GladLogParser();

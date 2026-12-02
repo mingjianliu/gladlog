@@ -14,7 +14,6 @@
  *   tsx cdPriorAblationCueCheck.ts --raw <raw.json> --list <files.txt> --matches 24
  */
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import {
   buildMatchContext,
@@ -24,6 +23,7 @@ import {
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { parseLogCombats } from "../src/corpus/candidateMenu";
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { jaccard } from "../src/explore/promptLineTypes";
 
 const arg = (f: string, d?: string) => {
@@ -42,10 +42,10 @@ async function main() {
   const cues = new Map<string, Array<{ spell: string; t: string }>>();
   let count = 0;
   outer: for (const f of files) {
-    let text = "";
-    try { text = gunzipSync(readFileSync(f)).toString("utf8"); } catch { continue; }
+    let textLines: string[];
+    try { textLines = readLogLines(f); } catch (e) { unreadableLog(f, e); continue; }
     let combats: ReturnType<typeof parseLogCombats> = [];
-    try { combats = parseLogCombats(text); } catch { continue; }
+    try { combats = parseLogCombats(textLines); } catch { continue; }
     for (const c of combats) {
       if (count >= limit) break outer;
       const players = (Object.values(c.legacy.units) as any[]).filter((u) => u.info);

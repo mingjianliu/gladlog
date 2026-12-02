@@ -9,9 +9,8 @@
  *
  * Usage: npx tsx packages/eval/scripts/demo37.ts <archiveRoot> [files]
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import {
   buildExemplarLedPrompt,
@@ -21,6 +20,7 @@ import {
 
 import { aggregateCells } from "../../corpus-tools/src/cellAggregator";
 import { buildPerMatchRecords } from "../../corpus-tools/src/perMatchRecord";
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 await ensureAnalysisData();
 await ensureHeroTalents();
@@ -49,9 +49,15 @@ function newSeasonFiles(dir: string): string[] {
 
 const records = [];
 for (const file of newSeasonFiles(root)) {
+  let textLines: string[];
   try {
-    const text = gunzipSync(readFileSync(file)).toString("utf8");
-    records.push(...buildPerMatchRecords(text, []));
+    textLines = readLogLines(file);
+  } catch (e) {
+    unreadableLog(file, e);
+    continue;
+  }
+  try {
+    records.push(...buildPerMatchRecords(textLines, []));
   } catch {
     /* skip */
   }

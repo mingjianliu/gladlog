@@ -16,8 +16,10 @@ import {
 } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { CombatUnitReaction,toLegacyMatch } from "@gladlog/parser-compat";
-import { readdirSync, readFileSync } from "fs";
+import { readdirSync } from "fs";
 import { join } from "path";
+
+import { readLogLinesOrReport } from "../../src/corpus/logLines";
 
 // Prompt builders read the background-loaded talent / spell-name tables
 // (data/ensure.ts contract) — without this the first combats are degraded.
@@ -70,7 +72,7 @@ for (const path of files) {
     parser.on("shuffle", (sh) => {
       for (const r of sh.rounds) items.push(r as never);
     });
-    for (const line of readFileSync(path, "utf8").split("\n"))
+    for (const line of readLogLinesOrReport(path))
       parser.push(line);
     parser.end();
   } catch {

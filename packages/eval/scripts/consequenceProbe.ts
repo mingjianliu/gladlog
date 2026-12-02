@@ -53,7 +53,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData, parseModelJsonArray } from "@gladlog/analysis";
 import { buildFindingsPrompt } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
@@ -64,6 +63,7 @@ import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import {
   buildConsequenceLines,
   CAUSATION_RULE_A,
@@ -90,11 +90,11 @@ const flag = (f: string, d?: string): string | undefined => {
 };
 
 function combatsOf(path: string): any[] {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(path);
-    text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(path, { crlf: true });
+  } catch (e) {
+    unreadableLog(path, e);
     return [];
   }
   const out: any[] = [];
@@ -104,7 +104,7 @@ function combatsOf(path: string): any[] {
     parser.on("shuffle", (sh: any) => {
       for (const r of toLegacyShuffle(sh).rounds ?? []) out.push(r);
     });
-    for (const line of text.split(/\r?\n/)) parser.push(line);
+    for (const line of textLines) parser.push(line);
     parser.end();
   } catch {
     return [];

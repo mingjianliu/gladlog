@@ -12,6 +12,8 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 import { existsSync,readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
+import { readLogLines } from "../src/corpus/logLines";
+
 type Key = string; // spec|talent|cd
 const agg = new Map<Key, { pickedN: number; pickedNever: number; unpickedN: number; unpickedNever: number; cdName: string; spec: string }>();
 
@@ -49,7 +51,7 @@ if (mIdx >= 0) {
     const items: GladMatch[] = [];
     parser.on("match", (m) => items.push(m));
     parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-    for (const line of readFileSync(f, "utf8").split("\n")) parser.push(line);
+    for (const line of readLogLines(f)) parser.push(line);
     parser.end();
     for (const m of items) { try { feed(toLegacyMatch({ ...m, rawLines: [] } as GladMatch)); } catch { /* skip */ } }
   }

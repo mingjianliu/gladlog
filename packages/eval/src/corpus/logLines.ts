@@ -1,35 +1,65 @@
 /**
- * Read an archived combat log (plain or `.gz`) and walk its lines without ever
- * decoding the whole file into one string (GH #228).
- *
- * `(gunzipSync(raw) | raw).toString("utf8")` fails past V8's string limit
- * (536,870,888 chars): one 12.1.x log in the 728-file wide manifest
- * decompresses to 569,766,147 bytes and was reported unreadable on every
- * machine. A Buffer has no such limit, so the file is split at "\n" bytes and
- * each line decoded on its own. 0x0A never occurs inside a UTF-8 multi-byte
- * sequence, so the lines are exactly `text.split("\n")` of the whole-file
- * decode — trailing "\r" and the final empty string after a closing newline
- * included (`test/logLines.test.ts`).
- *
- * The product never had this problem: desktop import streams the file
- * (`packages/desktop/src/main/importLogs.ts`).
+ * Eval's door to the one log-file reader (`@gladlog/parser/src/logFile`,
+ * GH #228 / pipeline T451): a log's lines, never the whole file as one
+ * string. Plus the raw-streams file pass over those lines, for the readers
+ * that handed the whole text to `roundRawStreams` / `candidatesAsTheAppRuns`,
+ * and the raw-log scans' input and refusal helpers (pipeline T422): which
+ * files an argument names, a log's bytes or the scan's exit 2, and a run that
+ * parsed nothing refused.
  */
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "fs";
+import {
+  type RawStreamsAbsolute,
+  rawStreamsAbsoluteCollector,
+} from "@gladlog/analysis/src/utils/rawStreams";
+import {
+  forEachLogLine,
+  isGzip,
+  readLogBytes,
+} from "@gladlog/parser/src/logFile";
+import {
+  closeSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from "fs";
 import { join } from "path";
-import { gunzipSync } from "zlib";
 
-/** A gzip stream, whatever the file is called (magic bytes 1f 8b). A combat
- * log is text and never starts with them. */
-export function isGzip(buf: Buffer): boolean {
-  return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
-}
+export {
+  decodeLogBytes,
+  forEachLogFileLine,
+  forEachLogLine,
+  isGzip,
+  type LogLineOptions,
+  readLogBytes,
+  readLogFile,
+  readLogLines,
+  readLogLinesOrReport,
+  sha256OfLogLines,
+  unreadableLog,
+  unreadableLogCount,
+  withoutCr,
+  writeLogLines,
+} from "@gladlog/parser/src/logFile";
 
-/** The log's bytes, gunzipped when the path ends in `.gz` or the bytes are a
- * gzip stream. Throws like `readFileSync` / `gunzipSync` on a missing or
- * corrupt file. */
-export function readLogBytes(path: string): Buffer {
-  const raw = readFileSync(path);
-  return path.endsWith(".gz") || isGzip(raw) ? gunzipSync(raw) : raw;
+const passes = new WeakMap<readonly string[], RawStreamsAbsolute>();
+
+/** The raw-streams file pass of a log's lines (`readLogLines`) — exactly
+ * `parseRawStreamsAbsolute(text)` of the text they were split from, made
+ * once per lines array: what `roundRawStreams` / `candidatesAsTheAppRuns`
+ * take in place of the text. */
+export function rawStreamsOfLines(
+  lines: readonly string[],
+): RawStreamsAbsolute {
+  let abs = passes.get(lines);
+  if (!abs) {
+    const c = rawStreamsAbsoluteCollector();
+    for (const l of lines) c.push(l);
+    abs = c.result();
+    passes.set(lines, abs);
+  }
+  return abs;
 }
 
 /** The first line of a file, read from its first 4 KiB (a manifest's lines
@@ -134,27 +164,4 @@ export function scanReadProblem(
   if (rounds === 0)
     return `${files} file(s) read and 0 rounds parsed: not a measurement (are the inputs combat logs?)`;
   return undefined;
-}
-
-/** Calls `onLine` for each line of `buf`, in order, as `buf.toString("utf8")
- * .split("\n")` would produce them. Throws (ERR_STRING_TOO_LONG) on a single
- * line past V8's string limit -- the caller decides what that file is. */
-export function forEachLogLine(
-  buf: Buffer,
-  onLine: (line: string) => void,
-): void {
-  let start = 0;
-  for (;;) {
-    // Search and decode views from `start`, never pass `start` as an
-    // offset: `buf.indexOf(0x0a, start)` clamps it to 2^31 - 1, so past
-    // 2 GiB the walk found the same newline forever (codex review).
-    const rest = buf.subarray(start);
-    const rel = rest.indexOf(0x0a);
-    if (rel === -1) {
-      onLine(rest.toString("utf8"));
-      return;
-    }
-    onLine(rest.subarray(0, rel).toString("utf8"));
-    start += rel + 1;
-  }
 }

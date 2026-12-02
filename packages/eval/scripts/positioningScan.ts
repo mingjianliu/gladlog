@@ -13,7 +13,6 @@
  * (real movement widens the checked span); the 100 % detection gate lives in
  * the stationary synthetic fixture, packages/eval/test/positioningScan.test.ts.
  */
-import { gunzipSync } from "node:zlib";
 
 import { isHealerSpec } from "@gladlog/analysis";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -31,6 +30,7 @@ import path from "path";
 // ownerName, which meant nothing went red here when whoever writes the index
 // added a field.
 import type { IndexEntry } from "../src/corpus/buildCorpus";
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import {
   checkGeoClaims,
   extractGeoClaims,
@@ -78,13 +78,16 @@ async function main() {
   };
 
   for (const logPath of logPaths) {
+    // archive manifests list .txt.gz files (2026-09-26: read as text they
+    // parsed to nothing, and every prompt reported "missing from logs")
+    let contentLines: string[];
     try {
-      // archive manifests list .txt.gz files (2026-09-26: read as text they
-      // parsed to nothing, and every prompt reported "missing from logs")
-      const raw = await fs.readFile(logPath);
-      const content = (
-        logPath.endsWith(".gz") ? gunzipSync(raw) : raw
-      ).toString("utf-8");
+      contentLines = readLogLines(logPath);
+    } catch (err) {
+      unreadableLog(logPath, err);
+      continue;
+    }
+    try {
       const parser = new GladLogParser();
       parser.on("match", (m: any) => collect(m.id, toLegacyMatch(m)));
       parser.on("shuffle", (sh: any) => {
@@ -94,7 +97,7 @@ async function main() {
           collect(id, round);
         });
       });
-      for (const line of content.split("\n")) parser.push(line);
+      for (const line of contentLines) parser.push(line);
       parser.end();
     } catch (err) {
       console.warn(`WARN: ${logPath}: ${err}`);

@@ -36,7 +36,8 @@ import {
   toLegacyMatch,
 } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { forEachLogFileLine } from "../src/corpus/logLines";
 
 // Prompt builders read the background-loaded talent / spell-name tables
 // (data/ensure.ts contract) — without this the first combats are degraded.
@@ -83,9 +84,7 @@ for (const f of files) {
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
   // Manifest entries ending in `.gz` are gunzipped in memory (the PvP log
   // archive stores raw gzip bytes) — same convention as observedSpellIds.ts.
-  const raw = readFileSync(f);
-  const text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  for (const line of text.split("\n")) parser.push(line);
+  forEachLogFileLine(f, (line) => parser.push(line));
   parser.end();
   for (const m of items) {
     try {

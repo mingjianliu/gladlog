@@ -23,11 +23,16 @@
  * Usage: npx tsx packages/eval/scripts/advancedSlotScan.ts <pilot.json> <new-output.json>
  * File contents must still match the pilot hashes. Output contains no names/GUIDs.
  */
-import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 
 import { parseLine } from "@gladlog/parser";
+
+import {
+  readLogLines,
+  sha256OfLogLines,
+  unreadableLog,
+  withoutCr,
+} from "../src/corpus/logLines";
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output)
@@ -87,11 +92,10 @@ const skippedFiles: Array<{ path: string; reason: string }> = [];
 let sampledFiles = 0;
 
 for (const file of pilot.files) {
-  let raw: string;
+  let rawLines: string[];
   try {
-    const buf = readFileSync(file.path);
-    raw = (file.path.endsWith(".gz") ? gunzipSync(buf) : buf).toString("utf8");
-    if (createHash("sha256").update(raw).digest("hex") !== file.sha256) {
+    rawLines = readLogLines(file.path);
+    if (sha256OfLogLines(rawLines) !== file.sha256) {
       process.stderr.write(
         `[warn] pilot content hash mismatch: ${file.path}, skipping\n`,
       );
@@ -100,9 +104,7 @@ for (const file of pilot.files) {
     }
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    process.stderr.write(
-      `[warn] failed to read ${file.path}: ${reason}, skipping\n`,
-    );
+    unreadableLog(file.path, err);
     skippedFiles.push({ path: file.path, reason });
     continue;
   }
@@ -139,7 +141,7 @@ for (const file of pilot.files) {
     firstSlots.clear();
   };
 
-  for (const row of raw.split(/\r?\n/)) {
+  for (const row of withoutCr(rawLines)) {
     const p = parseLine(row);
     if (!p) continue;
     if (

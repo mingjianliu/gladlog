@@ -23,7 +23,8 @@
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import { parseLine } from "@gladlog/parser";
 import { readFileSync, writeFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -190,17 +191,17 @@ function settle(r: Round): void {
 }
 
 for (const path of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(path);
-    text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(path, { crlf: true });
+  } catch (e) {
+    unreadableLog(path, e);
     continue;
   }
   scanned++;
   let r: Round | null = null;
   const killed = new Set<string>();
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of textLines) {
     const p = parseLine(line);
     if (!p) continue;
     if (p.eventName === "ARENA_MATCH_START") {

@@ -17,7 +17,8 @@ import { CRITICAL_NON_PLAYER_NPC_NAMES } from "@gladlog/analysis/src/context/tim
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import { parseLine } from "@gladlog/parser";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -74,16 +75,13 @@ let readFiles = 0;
 let skippedFiles = 0;
 
 for (const path of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(path);
-    text = (path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
+    textLines = readLogLines(path, { crlf: true });
     readFiles++;
   } catch (err) {
     skippedFiles++;
-    process.stderr.write(
-      `[warn] failed to read ${path}: ${err instanceof Error ? err.message : String(err)}, skipping\n`,
-    );
+    unreadableLog(path, err);
     continue;
   }
   let start = 0;
@@ -118,7 +116,7 @@ for (const path of files) {
     if (out.length >= 2 && examples.length < show)
       examples.push(out.join("\n"));
   };
-  for (const row of text.split(/\r?\n/)) {
+  for (const row of textLines) {
     const p = parseLine(row);
     if (!p) continue;
     if (p.eventName === "ARENA_MATCH_START") {

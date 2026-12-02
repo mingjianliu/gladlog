@@ -33,7 +33,8 @@ import {
 } from "@gladlog/analysis/src/data/spellEffectData";
 import spellNames from "@gladlog/analysis/src/data/spellNames.json";
 import { readFileSync } from "fs";
-import { gunzipSync } from "zlib";
+
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 
 const MIN_N = 20;
 const BIN_S = 0.5;
@@ -78,17 +79,17 @@ const tracked = new Set(
 const stats = new Map<string, { plain: number[]; roar: number[] }>();
 let read = 0;
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(f);
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(f);
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   read++;
   const open = new Map<string, { at: number; roar: boolean }>();
   const roarOn = new Set<string>();
-  for (const line of text.split("\n")) {
+  for (const line of textLines) {
     const sep = line.indexOf("  ");
     if (sep < 0) continue;
     const body = line.slice(sep + 2);

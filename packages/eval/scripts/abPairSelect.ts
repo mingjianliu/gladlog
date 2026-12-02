@@ -25,10 +25,15 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { basename, resolve } from "path";
-import { gunzipSync } from "zlib";
 
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  unreadableLog,
+  writeLogLines,
+} from "../src/corpus/logLines";
 
 function parseArgs() {
   const a = process.argv.slice(2);
@@ -92,18 +97,18 @@ for (const f of files) {
   if (differing >= args.target) break;
   scanned++;
   const p = f.startsWith("/") ? f : resolve(args.archiveDir, f);
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(p);
-    text = (p.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(p);
+  } catch (e) {
+    unreadableLog(p, e);
     continue;
   }
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  for (const line of text.split("\n")) parser.push(line);
+  for (const line of textLines) parser.push(line);
   parser.end();
   let fileDiff = 0;
   let fileRounds = 0;
@@ -127,7 +132,11 @@ for (const f of files) {
     }
     let cands: ReturnType<typeof extractCandidateFindings> = [];
     try {
-      cands = candidatesAsTheAppRuns(legacy, owner.id, text);
+      cands = candidatesAsTheAppRuns(
+        legacy,
+        owner.id,
+        rawStreamsOfLines(textLines),
+      );
     } catch {
       continue;
     }
@@ -149,7 +158,11 @@ for (const f of files) {
   differing += fileDiff;
   const name = basename(p).replace(/\.gz$/, "");
   const dst = resolve(args.outDir, name);
-  writeFileSync(dst, text);
+  // the lines selected, as the whole-file text was written (codex
+  // 85-tk-L2-T451-1 #5: a re-read could differ from the round selected, and
+  // invalid UTF-8 was written decoded, U+FFFD) — in batches, never one
+  // joined string (codex -2 #1)
+  writeLogLines(dst, textLines);
   kept.push(dst);
   console.log(
     `${dst}\trounds=${fileRounds}\tdiffering=${fileDiff}\t${[...perType.entries()].map(([k, v]) => `${k}=${v}`).join(",")}`,

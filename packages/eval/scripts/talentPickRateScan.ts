@@ -32,8 +32,8 @@ import {
 import { parseLine } from "@gladlog/parser";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
-import { gunzipSync } from "zlib";
 
+import { readLogLines, unreadableLog } from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -61,15 +61,15 @@ const bySpec: Record<
 > = {};
 let lines = 0;
 for (const f of files) {
-  let text: string;
+  let textLines: string[];
   try {
-    const raw = readFileSync(resolve(f));
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    textLines = readLogLines(resolve(f));
+  } catch (e) {
+    unreadableLog(resolve(f), e);
     continue;
   }
   const seen = new Set<string>();
-  for (const line of text.split("\n")) {
+  for (const line of textLines) {
     if (!line.includes("COMBATANT_INFO")) continue;
     const pl = parseLine(line);
     const ci: any = pl?.combatantInfo;

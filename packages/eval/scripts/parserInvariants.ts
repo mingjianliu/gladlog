@@ -19,7 +19,8 @@ import {
   type GladMatchBase,
 } from "@gladlog/parser";
 import fs from "fs-extra";
-import { gunzipSync } from "zlib";
+
+import { forEachLogFileLine } from "../src/corpus/logLines";
 
 function parseArgs(): { manifest: string } {
   const args = process.argv.slice(2);
@@ -62,16 +63,12 @@ async function main() {
   for (const logPath of logPaths) {
     // Archive logs are .gz: read as utf-8 they parse to zero combats and the
     // scan used to print "zero violations" over nothing (2026-09-23).
-    const bytes = await fs.readFile(logPath);
-    const content = (
-      logPath.endsWith(".gz") ? gunzipSync(bytes) : bytes
-    ).toString("utf-8");
     const parser = new GladLogParser();
     parser.on("match", (m) => record(m.id, m));
     parser.on("shuffle", (s) => {
       for (const r of s.rounds) record(`${r.id}#r${r.sequenceNumber}`, r);
     });
-    for (const line of content.split("\n")) parser.push(line);
+    forEachLogFileLine(logPath, (line) => parser.push(line));
     parser.end();
   }
 
