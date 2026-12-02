@@ -4792,9 +4792,8 @@ type LegacyParse = any;
  * the teammate's externals in hand and every cover of its free gap, read off
  * the round. One builder for the `external-unused` row (the recorder as
  * `owner`, `extractDeathSetups`) and the desktop death recap's "could have
- * given" (each living teammate as `owner`; pipeline T460, GH #255 M2) — the
- * recap has no raw lines, so it passes no `rawStreams` and reads neither the
- * refused presses nor the cost a refused press shows.
+ * given" (each living teammate as `owner`; pipeline T460, GH #255 M2), which
+ * passes the round's `rawStreams` once the report has loaded them.
  */
 export function externalUnusedInputOf(p: {
   combat: LegacyParse;

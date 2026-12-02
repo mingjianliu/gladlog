@@ -12,6 +12,7 @@ import {
 } from "../src/analysis/candidates/deathRecapReasons";
 import {
   makeAuraEvent,
+  makeDamageEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
@@ -176,6 +177,53 @@ describe("externalGivenBeforeDeath:刚给过的外减不算「可给未给」", 
         combat,
       ),
     ).toBe(false);
+  });
+});
+
+describe("externalGivenBeforeDeath:致命一击时光环还在(死亡拆除)", () => {
+  // codex 85-tk-L5-T460-1 #1: Time Dilation cast 5.7 s before the death, its
+  // aura stripped with the lethal hit 19 ms before the UNIT_DIED
+  const TD = "357170";
+  const round = (removedS: number, lethalS: number | undefined) => {
+    const evoker = makeUnit("h", {
+      reaction: CombatUnitReaction.Friendly,
+      spellCastEvents: [makeSpellCastEvent(TD, at(176.3), "v", "V", "h", "H")],
+    });
+    const victim = makeUnit("v", {
+      reaction: CombatUnitReaction.Friendly,
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          TD,
+          at(176.3),
+          "h",
+          "v",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          TD,
+          at(removedS),
+          "h",
+          "v",
+          "BUFF",
+        ),
+      ],
+      damageIn:
+        lethalS === undefined
+          ? []
+          : [{ ...makeDamageEvent(at(lethalS), 500, "v"), overkill: 100 }],
+      deathRecords: [{ timestamp: at(182) }],
+    });
+    return externalGivenBeforeDeath(evoker, victim, TD, at(182), combat);
+  };
+
+  it("光环随致命一击被剥、UNIT_DIED 晚 19 ms → 已给", () => {
+    expect(round(181.981, 181.981)).toBe(true);
+  });
+
+  it("光环在致命一击前 2 s 就结束 → 未给", () => {
+    expect(round(179.9, 181.981)).toBe(false);
   });
 });
 

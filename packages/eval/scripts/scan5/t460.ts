@@ -16,12 +16,24 @@
  *  - `deathNoteExternalGate` (M2): a "could have given" entry analysis's
  *    feasibility gate refuses — `givableExternalsAtDeath` over
  *    `externalUnusedInputOf` for that caster, the ledger built here
- *    (`extractMajorCooldowns`), does not hold the spell (`gate refuses`).
+ *    (`extractMajorCooldowns`) and the round's raw streams, does not hold
+ *    the spell (`gate refuses`).
  *    The gate is the reference, not re-derived. Counted: every entry.
  *  - `headlineDeathPlayable` (M3): the headline's death
  *    (`headlineRecapOfLegacy`, no fallback) is after the round's last
  *    playable instant, the capture's own `roundEndAt` (`after the playable
  *    end`). Counted: every round with a headline.
+ *    A third kind, `aura stripped at the death`: that last row is a REMOVED
+ *    inside the death's teardown (`teardownOfRemoval`) — the aura was on
+ *    through the killing blow. And `effect aura on the victim`: the cast's
+ *    effect under another id (`effectAurasOfCast`), from the caster or its
+ *    summon, open at the death.
+ *  - `finishDeathPlayable` (measured, not in the total — the header's
+ *    "finish" link is not this ticket's): the last death of anyone
+ *    (MatchReport's `lastDeath`) is after `roundEndAt`.
+ *  - `headlineDeathOnTrack` (measured): the headline's death is not its
+ *    unit's first death, or the unit has no position samples — what the
+ *    replay's tracks (first death only, positioned units only) cannot show.
  *  - `deathCounterfactualNotGivable` (measured, not in the total — the card
  *    prints the prompt's own counterfactual, `computeMissedExternalCounterfactuals`,
  *    and this ticket leaves it): a decisive `missed-external` counterfactual
@@ -35,6 +47,12 @@ import {
   givableExternalsAtDeath,
 } from "@gladlog/analysis";
 import { EXTERNAL_FREE_WINDOW_S } from "@gladlog/analysis/src/analysis/candidates/death";
+import { headlineDeath } from "@gladlog/analysis/src/analysis/candidates/deathRecapReasons";
+import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
+import {
+  deathTeardownWindowsMs,
+  teardownOfRemoval,
+} from "@gladlog/analysis/src/utils/unitDeath";
 
 import {
   deathReasons,
@@ -57,9 +75,13 @@ export const CHECKS = [
   "deathNoteExternalGate",
   "headlineDeathPlayable",
   "deathCounterfactualNotGivable",
+  "finishDeathPlayable",
+  "headlineDeathOnTrack",
 ] as const;
 export const MEASURED_ONLY: ReadonlySet<string> = new Set([
   "deathCounterfactualNotGivable",
+  "finishDeathPlayable",
+  "headlineDeathOnTrack",
 ]);
 
 /** An open aura row older than this is a lost REMOVED, not an external
@@ -69,7 +91,9 @@ const OPEN_AURA_MAX_MS = 20_000;
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
-  const recaps = deathRecapsOfLegacy(ctx.legacy, "en");
+  // the round's raw streams, as the report hands them once loaded
+  const rawStreams = ctx.rawStreams();
+  const recaps = deathRecapsOfLegacy(ctx.legacy, "en", rawStreams);
   if (recaps.length === 0) return;
   const units = ctx.units;
   const players = ctx.players;
@@ -115,6 +139,34 @@ export function run(ctx: IRoundCtx): void {
         const e = ev(a);
         if (e === APPLIED || e === REFRESH || e === REMOVED) last = a;
       }
+      // the cast's effect under another id, from the caster or its summon
+      // (Rallying Cry 97462 → 97463, Spirit Link Totem 98008 → 325174)
+      const effects = new Set(effectAurasOfCast(m.spellId));
+      let lastEffect: any;
+      if (effects.size > 0)
+        for (const a of (victim.auraEvents ?? []) as any[]) {
+          if (!effects.has(a.spellId)) continue;
+          if (
+            a.srcUnitId !== caster.id &&
+            ctx.legacy.units[a.srcUnitId]?.ownerId !== caster.id
+          )
+            continue;
+          if (tsOf(a) >= deathMs) break;
+          const e = ev(a);
+          if (e === APPLIED || e === REFRESH || e === REMOVED) lastEffect = a;
+        }
+      if (
+        lastEffect &&
+        ev(lastEffect) !== REMOVED &&
+        deathMs - tsOf(lastEffect) <= OPEN_AURA_MAX_MS
+      )
+        ctx.violate(
+          "deathNoteExternalGiven",
+          "effect aura on the victim",
+          Math.round(deathMs),
+          `${factId}|effect`,
+          `${what}: its effect aura ${lastEffect.spellId} on the victim since ${fmtS((tsOf(lastEffect) - ctx.start) / 1000)}`,
+        );
       if (cast)
         ctx.violate(
           "deathNoteExternalGiven",
@@ -122,6 +174,21 @@ export function run(ctx: IRoundCtx): void {
           Math.round(deathMs),
           factId,
           `${what}: cast on the victim ${((deathMs - tsOf(cast)) / 1000).toFixed(1)} s before the death`,
+        );
+      else if (
+        last &&
+        ev(last) === REMOVED &&
+        teardownOfRemoval(
+          deathTeardownWindowsMs(victim).filter((w) => w.deathMs === deathMs),
+          tsOf(last),
+        ) !== undefined
+      )
+        ctx.violate(
+          "deathNoteExternalGiven",
+          "aura stripped at the death",
+          Math.round(deathMs),
+          factId,
+          `${what}: its aura from the caster came off the victim ${Math.round(deathMs - tsOf(last))} ms before the UNIT_DIED, inside the death's teardown`,
         );
       else if (
         last &&
@@ -149,6 +216,7 @@ export function run(ctx: IRoundCtx): void {
             victim,
             deathT: r.deathS,
             ownerCds: extractMajorCooldowns(caster, ctx.legacy),
+            rawStreams,
             ownerCcInstances: () =>
               analyzePlayerCCAndTrinket(
                 caster,
@@ -173,8 +241,52 @@ export function run(ctx: IRoundCtx): void {
         );
     }
   }
+  // the header's "finish": the last death of anyone at or before the
+  // playable end (MatchReport's `lastDeath`)
+  const finish = headlineDeath(
+    recaps,
+    (r) => ctx.start + r.deathS * 1000,
+    () => true,
+    undefined,
+    false,
+  );
+  if (finish) {
+    ctx.bump("finishDeathPlayable");
+    const ms = ctx.start + finish.deathS * 1000;
+    if (ms > ctx.roundEndAt)
+      ctx.violate(
+        "finishDeathPlayable",
+        "after the playable end",
+        Math.round(ms),
+        `${finish.unitId}|${Math.round(ms)}`,
+        `finish ${finish.unitName} ${fmtS(finish.deathS)}, the round was decided at ${fmtS((ctx.roundEndAt - ctx.start) / 1000)}`,
+      );
+  }
   const head = headlineRecapOfLegacy(recaps, ctx.legacy, false);
   if (head) {
+    // what the replay's tracks can show of it: a track carries its unit's
+    // first death only, and exists only for a unit with position samples
+    ctx.bump("headlineDeathOnTrack");
+    const hu = ctx.legacy.units[head.unitId];
+    const first = Math.min(
+      ...((hu?.deathRecords ?? []) as any[]).map((d) => d.timestamp),
+    );
+    if (first < ctx.start + head.deathS * 1000 - 1)
+      ctx.violate(
+        "headlineDeathOnTrack",
+        "not the unit's first death",
+        Math.round(ctx.start + head.deathS * 1000),
+        `${head.unitId}|track`,
+        `headline death ${head.unitName} ${fmtS(head.deathS)}, its first death ${fmtS((first - ctx.start) / 1000)}`,
+      );
+    else if (!(hu?.advancedActions ?? []).length)
+      ctx.violate(
+        "headlineDeathOnTrack",
+        "no position samples",
+        Math.round(ctx.start + head.deathS * 1000),
+        `${head.unitId}|track`,
+        `headline death ${head.unitName} ${fmtS(head.deathS)}: no advanced samples`,
+      );
     ctx.bump("headlineDeathPlayable");
     const headMs = ctx.start + head.deathS * 1000;
     if (headMs > ctx.roundEndAt)

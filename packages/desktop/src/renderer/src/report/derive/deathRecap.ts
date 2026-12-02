@@ -14,6 +14,7 @@ import {
   IDispelEvent,
   IMajorCooldownInfo,
   IMitigationAuditRow,
+  type RawStreams,
   reconstructDispelSummary,
   SPELL_CATEGORIES,
   toRenderSecond,
@@ -24,7 +25,8 @@ import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { type Language, translate } from "../../../../shared/i18n";
 import { resolveOwner } from "./analysisInput";
 import { toLegacySafe } from "./legacySource";
-import { langMemoKey, sourceMemo } from "./sourceMemo";
+import { getRawStreamsSync } from "./rawStreamsCache";
+import { langMemoKey, sourceMemoWith } from "./sourceMemo";
 import { displaySpellName } from "./spellDisplay";
 import type { ReportSource } from "./types";
 
@@ -144,7 +146,8 @@ export interface DeathRecap {
     /** analysis's answer to "could this teammate have given it before the
      * death" (`couldHaveGivenExternal`: the `external-unused` row's own
      * feasibility gate — off cooldown while free, able to pay and in reach
-     * for long enough — and not an external just given to the victim). The
+     * for long enough, not pressed and refused — and not an external just
+     * given to the victim). The
      * death fact above lists what was off cooldown at the death; only this
      * says it could have been given (pipeline T460, GH #255 M1 / M2). */
     couldGive: boolean;
@@ -179,10 +182,11 @@ const DEF_TYPES = new Set(["immunities", "buffs_defensive"]);
 function deriveDeathRecapsUncached(
   source: ReportSource,
   lang: Language,
+  rawStreams?: RawStreams,
 ): DeathRecap[] {
   try {
     const legacy = toLegacySafe(source);
-    return deathRecapsOfLegacy(legacy, lang);
+    return deathRecapsOfLegacy(legacy, lang, rawStreams);
   } catch {
     return [];
   }
@@ -194,6 +198,8 @@ function deriveDeathRecapsUncached(
 export function deathRecapsOfLegacy(
   legacy: ReturnType<typeof toLegacySafe>,
   lang: Language,
+  /** the round's raw streams, for `couldGive`'s refused presses */
+  rawStreams?: RawStreams,
 ): DeathRecap[] {
   {
     const ownerName = resolveOwner(legacy)?.name;
@@ -739,6 +745,7 @@ export function deathRecapsOfLegacy(
                     casterCds: cdsByUnit.get(caster.id) ?? [],
                     casterCcInstances: () =>
                       ccSummaryByUnit.get(caster.id)?.ccInstances ?? [],
+                    rawStreams,
                   })
                 : false;
             })(),
@@ -758,12 +765,20 @@ export function deathRecapsOfLegacy(
   }
 }
 
-/** deriveDeathRecapsUncached, kept per source object across mounts (see sourceMemo.ts). */
+/** deriveDeathRecapsUncached, kept per source object across mounts (see
+ * sourceMemo.ts) and per raw-streams object: they arrive after the report
+ * opens (a pure synchronous read, rawStreamsCache.ts), and `couldGive` reads
+ * the refused presses off them — the recaps are derived again when they
+ * land. */
 export function deriveDeathRecaps(
   source: ReportSource,
   lang: Language = "zh",
 ): ReturnType<typeof deriveDeathRecapsUncached> {
-  return sourceMemo(source, langMemoKey("deriveDeathRecaps", lang), () =>
-    deriveDeathRecapsUncached(source, lang),
+  const rawStreams = getRawStreamsSync(source.id);
+  return sourceMemoWith(
+    source,
+    langMemoKey("deriveDeathRecaps", lang),
+    [rawStreams],
+    () => deriveDeathRecapsUncached(source, lang, rawStreams),
   );
 }

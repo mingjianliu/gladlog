@@ -491,8 +491,10 @@ export function MatchReport({
             deriveDeathRecaps(source, lang),
           )
         : undefined,
+    // rawStreams: the recaps read the refused presses off them
+    // (`couldGive`) and are derived again when they land
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, L2, lang, namesVersion],
+    [source, L2, lang, namesVersion, rawStreams],
   );
   // Compute the whole-match basis first (KPI chips always use it); when
   // timeRange is empty the windowed version just reuses that reference instead

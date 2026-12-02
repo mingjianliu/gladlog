@@ -19,7 +19,12 @@ import { LogEvent } from "@gladlog/parser-compat";
 
 import { buildAuraIntervals } from "../../utils/auraIntervals";
 import type { IMajorCooldownInfo } from "../../utils/cooldowns";
+import type { RawStreams } from "../../utils/rawStreams";
 import { isPastRoundEnd } from "../../utils/roundEnd";
+import {
+  deathTeardownWindowsMs,
+  teardownOfRemoval,
+} from "../../utils/unitDeath";
 import { externalUnusedInputOf } from "../candidateFindings";
 import { EXTERNAL_FREE_WINDOW_S, givableExternalsAtDeath } from "./death";
 
@@ -27,7 +32,7 @@ import { EXTERNAL_FREE_WINDOW_S, givableExternalsAtDeath } from "./death";
  * Did `caster` give `victim` the external `spellId` just before the death:
  * a successful cast of it on the victim inside the last
  * `EXTERNAL_FREE_WINDOW_S`, or its aura from that caster still on the victim
- * at the death. A second charge then left in hand is no "up, not given"
+ * when the death took it off. A second charge then left in hand is no "up, not given"
  * (GH #255 M1: Pain Suppression cast on the victim 2 s before the death).
  * Read from the log's rows by the cast's own spell id: an external whose
  * aura carries another id and whose cast names no target (a zone) is not
@@ -47,13 +52,25 @@ export function externalGivenBeforeDeath(
     const t = e.logLine?.timestamp ?? e.timestamp;
     if (t >= fromMs && t <= deathMs && e.destUnitId === victim.id) return true;
   }
+  // …or still on the victim when the death took it off: up at the
+  // UNIT_DIED, or removed inside the death's teardown (`teardownOfRemoval`:
+  // the game strips a dying unit's auras with the lethal hit and can write
+  // UNIT_DIED after it — codex 85-tk-L5-T460-1 #1, a Time Dilation cast
+  // 5.7 s before the death and stripped 19 ms before its UNIT_DIED)
   const deathS = (deathMs - combat.startTime) / 1000;
+  const teardown = deathTeardownWindowsMs(victim).filter(
+    (w) => w.deathMs === deathMs,
+  );
   return buildAuraIntervals(victim, combat).some(
     (iv) =>
       iv.spellId === spellId &&
       iv.srcUnitId === caster.id &&
       iv.fromS <= deathS &&
-      iv.toS >= deathS,
+      (iv.toS >= deathS ||
+        teardownOfRemoval(
+          teardown,
+          Math.round(combat.startTime + iv.toS * 1000),
+        ) !== undefined),
   );
 }
 
@@ -65,7 +82,9 @@ export function externalGivenBeforeDeath(
  * in reach, for `EXTERNAL_FREE_MIN_GAP_S` inside the last
  * `EXTERNAL_FREE_WINDOW_S`), and not one just given
  * (`externalGivenBeforeDeath`). `casterCds` is the caster's cooldown ledger
- * (`extractMajorCooldowns`). False when the gate cannot be read.
+ * (`extractMajorCooldowns`). Without `rawStreams` the gate reads neither the
+ * refused presses nor the cost they show. False when the gate cannot be
+ * read.
  */
 export function couldHaveGivenExternal(p: {
   combat: any;
@@ -81,6 +100,10 @@ export function couldHaveGivenExternal(p: {
     atSeconds: number;
     durationSeconds: number;
   }>;
+  /** the round's raw streams when the caller has them: the presses the game
+   * refused and the cost they show, as the `external-unused` row reads them
+   * (codex 85-tk-L5-T460-1 #2: five Spirit Link presses refused in a stun) */
+  rawStreams?: RawStreams;
 }): boolean {
   const start = p.combat.startTime as number;
   try {
@@ -105,6 +128,7 @@ export function couldHaveGivenExternal(p: {
         deathT: (p.deathMs - start) / 1000,
         ownerCds: p.casterCds,
         ownerCcInstances: p.casterCcInstances,
+        rawStreams: p.rawStreams,
       }),
     ).some((g) => g.cd.spellId === p.spellId);
   } catch {
