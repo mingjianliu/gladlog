@@ -99,6 +99,28 @@ describe("filterGcdNoise(GCD 泳道滤噪,2026-07-25 用户实测 44.5% 折叠)"
     expect(filterGcdNoise(rows)).toHaveLength(0);
   });
 
+  // pipeline T436 (codex 85-tk-L3-T436-1 #2, 96ada059 r0): a button's copy
+  // rows are logged with it under its name; they are no keypress, and they
+  // must not make the button look like tick spam
+  it("永不算按键的行不参与同名频率:飞刃 337819 / 393035 不把按键 185123 折叠掉", async () => {
+    const { filterGcdNoise } =
+      await import("../src/renderer/src/report/derive/casts");
+    const mk = (t: number, spellId: number) => ({
+      t,
+      spellId,
+      spellName: "Throw Glaive",
+      targetName: "",
+      byPet: false,
+    });
+    const rows = [0, 9000, 18000, 27000, 36000]
+      .flatMap((t) => [mk(t, 185123), mk(t, 337819), mk(t + 180, 393035)])
+      .sort((a, b) => a.t - b.t);
+    const kept = filterGcdNoise(rows);
+    expect(kept.map((r) => r.spellId)).toEqual([
+      185123, 185123, 185123, 185123, 185123,
+    ]);
+  });
+
   it("宠物填充剔除;curated 分类的宠物施法保留(断法 19647)", async () => {
     const { filterGcdNoise } =
       await import("../src/renderer/src/report/derive/casts");

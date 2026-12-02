@@ -1235,7 +1235,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("COMPANION_CAST_ROWS", "utils/castPress.ts", "cast", () => [
     ...COMPANION_CAST_ROWS.keys(),
-    ...COMPANION_CAST_ROWS.values(),
+    ...[...COMPANION_CAST_ROWS.values()].flat(),
   ]),
   t("DRUID_FORM_BUFFS", "utils/ccTrinketAnalysis.ts", "aura", () =>
     set(DRUID_FORM_BUFFS.keys()),

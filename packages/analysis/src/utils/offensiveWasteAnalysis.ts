@@ -433,11 +433,25 @@ export function buildOffensiveWasteSummary(
 
     // the section counts what LANDED inside the defensive, and a travelling
     // spell lands after its press (fact7 D52, 7e7b1e51 0:41)
+    // T436 (codex 85-tk-L3-T436-1 #1): a press whose effect the log writes
+    // under ANOTHER NAME lands, and deals its damage, under that name —
+    // Pierce the Veil 1245483's hit is Voidblade 1245414 (a70ff89c r0
+    // 0:32.864, into Unending Resolve). The press stays the button.
+    const effectOf = (
+      e: (typeof successRows)[number],
+    ): { spellId: string | null; spellName: string | null } => {
+      const c = companionRowOf(e, successRows);
+      return {
+        spellId: (c ?? e).spellId ?? null,
+        spellName: (c ?? e).spellName ?? null,
+      };
+    };
     const landings = pressLandingRows(
       castEvents,
       (e) => castAtMs(e)!,
       pressLandingCaster(friend, Object.values(combat.units ?? {})),
       enemies,
+      effectOf,
     );
 
     for (const whole of defenseWindows) {
@@ -561,7 +575,9 @@ export function buildOffensiveWasteSummary(
             return (
               isHighValueCC ||
               highValueIds.size === 0 ||
-              highValueIds.has(spellNameKey(e.spellId, e.spellName))
+              highValueIds.has(
+                spellNameKey(effectOf(e).spellId, effectOf(e).spellName),
+              )
             );
           })
           .map((e) => ({
@@ -1000,7 +1016,16 @@ export function pressLandingRows<T extends LandingPress>(
   atMsOf: (press: T) => number,
   caster: LandingCaster,
   targets: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
+  /** the spell a press's rows on the target are written under, when it is
+   * not the press's own (its companion row's, `companionRowOf`) */
+  effectOf: (press: T) => Pick<LandingPress, "spellId" | "spellName"> = (
+    press,
+  ) => press,
 ): Map<T, IPressLanding> {
+  const keyOf = (press: T): string => {
+    const eff = effectOf(press);
+    return `${press.destUnitId}|${spellNameKey(eff.spellId, eff.spellName)}`;
+  };
   const rowsByKey = new Map<string, IPressLanding[]>();
   const add = (
     destUnitId: string,
@@ -1094,14 +1119,14 @@ export function pressLandingRows<T extends LandingPress>(
   const inOrder = [...presses].sort((a, b) => atMsOf(a) - atMsOf(b));
   const pressTimesByKey = new Map<string, number[]>();
   for (const o of inOrder) {
-    const k = `${o.destUnitId}|${spellNameKey(o.spellId, o.spellName)}`;
+    const k = keyOf(o);
     const list = pressTimesByKey.get(k);
     if (list) list.push(atMsOf(o));
     else pressTimesByKey.set(k, [atMsOf(o)]);
   }
   for (const press of inOrder) {
     const atMs = atMsOf(press);
-    const key = `${press.destUnitId}|${spellNameKey(press.spellId, press.spellName)}`;
+    const key = keyOf(press);
     const rows = rowsByKey.get(key) ?? [];
     let next = taken.get(key) ?? 0;
     while (next < rows.length && rows[next]!.atMs < atMs - PRESS_EFFECT_LEAD_MS)

@@ -197,7 +197,11 @@ export function buildCastFlowLines(
     for (const e of events) {
       if (e.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
       if (isPassiveProcCast(e)) continue; // GH #108: not a press
-      if (isCompanionCastRow(e, events)) continue; // GH #188: nor this
+      // GH #188: nor a companion row. Not `COPY_CAST_IDS`: that table also
+      // holds a button's deliberate later stage (Champion's Spear's re-press
+      // 1271980), which IS the player acting (codex 85-tk-L3-T436-1b,
+      // b692663d r4 0:10.301)
+      if (isCompanionCastRow(e, events)) continue;
       const relS = (e.logLine.timestamp - matchStartMs) / 1000;
       if (relS < fromS || relS > toS) continue;
       rows.push({

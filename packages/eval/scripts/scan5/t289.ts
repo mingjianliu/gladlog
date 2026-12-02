@@ -38,6 +38,7 @@
  * Blackout Kick reduction is taken.
  */
 import { EVENT_COOLDOWN_REDUCTIONS } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
+import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
 import {
   cdAvailableAt,
   cdMaybeAvailableAt,
@@ -399,6 +400,8 @@ export function run(ctx: IRoundCtx): void {
           const at = sec(tsOf(e));
           if (at <= prev.timeSeconds || at >= t) continue;
           if (!spendsSharedChargeOf(e, spellId, String(u.spec))) continue;
+          // the ledger's own filter (T436): a companion row spends nothing
+          if (isNoPressRow(e, (u.spellCastEvents ?? []) as any[])) continue;
           sharedAt = at;
           shared.set(
             String(e.spellId),

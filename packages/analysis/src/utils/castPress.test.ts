@@ -172,6 +172,98 @@ describe("castPress — the lines no test pinned", () => {
     expect(isNoPressRow(hit, [hit])).toBe(false);
     expect(isNoPressRow(hit, [hit, row("232893", T + 100, "t1")])).toBe(false);
   });
+  // Pipeline T436 (GH #244): one press, two rows in one millisecond under
+  // two ids of one name — the id without a DB2 SpellCooldowns row rides on
+  // the button.
+  it("same-instant companions ride their DB2 button (T436)", () => {
+    const pairs: ReadonlyArray<readonly [string, string]> = [
+      ["188389", "470411"], // Flame Shock
+      ["110960", "110959"], // Greater Invisibility
+      ["147833", "3411"], // Intervene: the redirect aura's row
+      ["316531", "3411"], // Intervene: the charge's row
+      ["212743", "197835"], // Shuriken Storm
+      ["93985", "106839"], // Skull Bash
+      ["1245414", "1245412"], // Voidblade's hit
+      ["1245414", "1245483"], // …and the hit of its form, Pierce the Veil
+      ["452487", "456640"], // Consuming Fire
+    ];
+    for (const [companion, button] of pairs) {
+      const c = row(companion, T, "t1");
+      const press = row(button, T + 1, "t1");
+      expect(isNoPressRow(c, [c, press])).toBe(true);
+      expect(isNoPressRow(press, [c, press])).toBe(false);
+      expect(filterRealPresses([c, press])).toEqual([press]);
+      // up to 250 ms ahead of its button (`COMPANION_LEAD_MS`), never after
+      const ahead = row(companion, T - 248, "t1");
+      expect(isNoPressRow(ahead, [ahead, press])).toBe(true);
+      const behind = row(companion, T + 60, "t1");
+      expect(isNoPressRow(behind, [press, behind])).toBe(false);
+      // alone, at another target, or a global cooldown away: what it was
+      expect(isNoPressRow(c, [c])).toBe(false);
+      expect(isNoPressRow(c, [c, row(button, T + 1, "t2")])).toBe(false);
+      expect(isNoPressRow(c, [c, row(button, T + 900, "t1")])).toBe(false);
+    }
+    // one Intervene press carries both of its rows
+    const rows = [
+      row("3411", T, "t1"),
+      row("147833", T, "t1"),
+      row("316531", T, "t1"),
+    ];
+    expect(filterRealPresses(rows)).toEqual([rows[0]]);
+  });
+  // codex 85-tk-L3-T436-1 #5 (18703d63 r0 0:09.013): a Grounding Totem
+  // takes the effect row, the button's row keeps the player
+  it("a companion row redirected into a Grounding Totem still rides its button (T436)", () => {
+    const totem = "Creature-0-3767-2167-27021-5925-00006B1F2A";
+    const press = row("470411", T, "t1");
+    const grounded = { ...row("188389", T, totem), destUnitName: "X" };
+    expect(isNoPressRow(grounded, [press, grounded])).toBe(true);
+    expect(isNoPressRow(press, [press, grounded])).toBe(false);
+    expect(filterRealPresses([press, grounded])).toEqual([press]);
+    expect(companionRowOf(press, [press, grounded])).toBe(grounded);
+    // by name where the id says nothing
+    const named = {
+      ...row("188389", T, "t9"),
+      destUnitName: "Grounding Totem",
+    };
+    expect(isNoPressRow(named, [press, named])).toBe(true);
+    // another creature at another target is no totem
+    const other = {
+      ...row("188389", T, "t9"),
+      destUnitName: "Earth Elemental",
+    };
+    expect(isNoPressRow(other, [press, other])).toBe(false);
+    // the row at the button's own target is the nearer companion; a second
+    // one in the totem is then its own row
+    const same = row("188389", T, "t1");
+    expect(isNoPressRow(same, [press, same])).toBe(true);
+  });
+  it("a button's hit and swing rows are never presses (T436)", () => {
+    // Throw Glaive's glaives (on the bounce targets too), Odyn's Fury's
+    // swings 100–400 ms after the button, Whirlwind's hit
+    for (const id of [
+      "337819",
+      "393035",
+      "385060",
+      "385061",
+      "385062",
+      "199658",
+      // …and Shattered Souls' fragments, which no button makes
+      "228537",
+      "209693",
+    ]) {
+      const r = row(id, T + 300, "t2");
+      expect(isNoPressRow(r, [r])).toBe(true);
+    }
+    const press = row("185123", T, "t1");
+    const rows = [
+      press,
+      row("337819", T, "t1"),
+      row("337819", T + 180, "t2"),
+      row("393035", T + 300, "t1"),
+    ];
+    expect(filterRealPresses(rows)).toEqual([press]);
+  });
   it("companionRowOf: a press finds the hit riding on it, the nearest one (T288 codex #2)", () => {
     const hit = row("213243", T - 30, "t1");
     const press = row("232893", T, "t1");

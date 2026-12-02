@@ -13,7 +13,7 @@ import {
   cannotCastIntervalsForSpells,
   pressBlockedIntervalsForSpells,
 } from "./cannotCastIntervals";
-import { isFormReshiftCast } from "./castPress";
+import { isFormReshiftCast, isNoPressRow } from "./castPress";
 import { IPlayerCCTrinketSummary } from "./ccTrinketAnalysis";
 import {
   lockoutDebuffStopsPressAtDeath,
@@ -370,7 +370,10 @@ function pressSeconds(
       (e) =>
         (isPressOfCooldown(e, spellId, name, replacements, unit) &&
           !isFormReshiftCast(unit, e)) ||
-        spendsSharedChargeOf(e, spellId, unit.spec),
+        // the ledger's own filter: a pool-mate's companion row spends
+        // nothing (T436)
+        (spendsSharedChargeOf(e, spellId, unit.spec) &&
+          !isNoPressRow(e, unit.spellCastEvents)),
     )
     .map((e) => (e.logLine.timestamp - matchStartMs) / 1000);
   const auraSeconds = auraOnlyActivationSeconds(unit, spellId, matchStartMs);

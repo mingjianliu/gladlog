@@ -14,12 +14,25 @@
  *    name, at the same target, within `TWIN_MS`. Kind = `<name> <id>+<id>`
  *    (the pair, ids sorted). Checked = the press rows judged. Each round is
  *    judged once (`firstOwnerOfRound`).
+ *    Out of the total (T436, GH #244): a button and its own second stage
+ *    (`SECOND_STAGE_PRESSES` — Alter Time 342245 and its return 342247) are
+ *    two presses the player made, however close; kind `TWO_PRESSES`.
  */
+import { SECOND_STAGE_PRESSES } from "@gladlog/analysis/src/data/secondStagePresses";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = ["pressTwinRow"] as const;
+
+const TWO_PRESSES = "two presses: a button and its second stage";
+export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
+  `pressTwinRow|${TWO_PRESSES}`,
+]);
+/** is one of the two ids the registered second stage of the other */
+const isSecondStagePair = (a: string, b: string): boolean =>
+  SECOND_STAGE_PRESSES.get(a)?.firstStageId === b ||
+  SECOND_STAGE_PRESSES.get(b)?.firstStageId === a;
 
 /** the widest lead of a companion row measured (Felblade 199 ms, 1215) plus
  * margin: two presses of one name at one target this close are one press */
@@ -52,7 +65,9 @@ export function run(ctx: IRoundCtx): void {
       const ids = [String(a.spellId), String(b.spellId)].sort();
       ctx.violate(
         "pressTwinRow",
-        `${name} ${ids.join("+")}`,
+        isSecondStagePair(ids[0]!, ids[1]!)
+          ? TWO_PRESSES
+          : `${name} ${ids.join("+")}`,
         tsOf(a),
         // both rows' log lines (codex #5: two pairs at one ms of one target)
         `${ctx.roundKey}|${u.id}|${a.logLine?.lineIndex ?? tsOf(a)}|${b.logLine?.lineIndex ?? tsOf(b)}`,

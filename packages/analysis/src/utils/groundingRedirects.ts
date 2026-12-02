@@ -15,12 +15,9 @@
  */
 import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
-import {
-  getNpcIdFromGuid,
-  GROUNDING_TOTEM_NPC_ID,
-} from "../context/timelineHelpers";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { CAST_MISS_LEAD_MS } from "./castMissRows";
+import { isGroundingTotemTarget } from "./npcGuid";
 
 /** A miss on the totem this soon after the caster's own cast of the same
  *  spell into that totem is the same redirect (cast → travel → immune). */
@@ -44,17 +41,7 @@ export interface IGroundingRedirect {
   via: "cast" | "miss";
 }
 
-/** GUID first (locale-independent), the English name as the GUID-less
- *  fallback — the same test `[absorbed: Grounding Totem]` uses. */
-export function isGroundingTotemTarget(
-  destUnitId: string | undefined,
-  destUnitName: string | undefined,
-): boolean {
-  return (
-    getNpcIdFromGuid(destUnitId ?? "") === GROUNDING_TOTEM_NPC_ID ||
-    (destUnitName?.toLowerCase().includes("grounding totem") ?? false)
-  );
-}
+export { isGroundingTotemTarget };
 
 export function groundingRedirects(
   unit: ICombatUnit,

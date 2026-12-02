@@ -48,6 +48,7 @@ import {
   PRESS_TRIGGERED_CAST_IDS,
   pressFollowUpCastRows,
 } from "./castMissRows";
+import { isGroundingTotemTarget } from "./npcGuid";
 
 /** How far from a cast its own aura lines are logged (the press's 117679
  * APPLIED lands 0–3 ms after the SUCCESS in the logs read). */
@@ -198,6 +199,58 @@ export const COPY_CAST_IDS: ReadonlyMap<string, string> = new Map([
     "1271980",
     "Champion's Spear re-press while the spear stands (never without a 376079 throw 0.5–3.2 s before it; the press is 376079)",
   ],
+  // Pipeline T436 (GH #244): hit / swing rows a button's own effects write
+  // as SPELL_CAST_SUCCESS under another id of the same name. None has a DB2
+  // SpellCooldowns row (`isButtonPress` false: no cooldown, no global
+  // cooldown, no charge category — 12.1.5.70391), and they are logged up to
+  // ~0.5 s after the button and on other targets (a bounce), so no
+  // companion window fits them (`COMPANION_CAST_ROWS`).
+  //  - Throw Glaive: the button is 185123 (charge category 1612; DB2 #0
+  //    TRIGGER_SPELL → 337819, the glaive itself, speed 40). 393035 has no
+  //    DB2 edge (the talents' extra glaives). One press wrote up to 5 rows of
+  //    337819 and 4 of 393035, on the target and on the units it bounced to.
+  //  - Odyn's Fury: the button is 385059 (45 s; DB2 #0–#3 TRIGGER_SPELL →
+  //    385060 at 100 ms, 385061 "Odyn's Fury Off-Hand" at 200 / 400 ms,
+  //    385062 at 300 ms). Three or four rows for one press.
+  //  - Whirlwind: the button is 1680 (DB2 #0–#2 TRIGGER_SPELL → 199658,
+  //    then 199850 and 411547 at 200 / 400 ms).
+  [
+    "337819",
+    "Throw Glaive's glaive (DB2: 185123 #0 triggers it; no SpellCooldowns row; the button is 185123)",
+  ],
+  [
+    "393035",
+    "Throw Glaive's extra glaive from talents (no SpellCooldowns row, 0.25–1 s after a 185123 / 337819; the button is 185123)",
+  ],
+  [
+    "385060",
+    "Odyn's Fury main-hand swing (DB2: 385059 #0 triggers it at 100 ms; the button is 385059)",
+  ],
+  [
+    "385061",
+    "Odyn's Fury Off-Hand swing (DB2: 385059 #1 / #3 trigger it at 200 / 400 ms; the button is 385059)",
+  ],
+  [
+    "385062",
+    "Odyn's Fury second main-hand swing (DB2: 385059 #2 triggers it at 300 ms; the button is 385059)",
+  ],
+  [
+    "199658",
+    "Whirlwind main-hand hit (DB2: 1680 #0 triggers it; no SpellCooldowns row; the button is 1680)",
+  ],
+  // T436: Shattered Souls, the soul fragments a Demon Hunter's passives
+  // spawn (DB2: 209693 and 228537 are each a CREATE_AREATRIGGER +
+  // TRIGGER_SPELL 221461, triggered by the passives 209687 / 228536 through
+  // TRIGGER_MISSILE; no SpellCooldowns row). No button: 605 | 1215, 5,473 |
+  // 4,188 rows of 228537 and 68 | 42 of 209693, none with a target.
+  [
+    "228537",
+    "Shattered Souls fragment (DB2: the passive 228536 triggers it; no SpellCooldowns row; no button)",
+  ],
+  [
+    "209693",
+    "Shattered Souls fragment (DB2: the passive 209687 triggers it; no SpellCooldowns row; no button)",
+  ],
 ]);
 
 /**
@@ -207,31 +260,81 @@ export const COPY_CAST_IDS: ReadonlyMap<string, string> = new Map([
  * a 774 "Rejuvenation" row whose aura is never applied. 605 files every 6th:
  * 10,051 of 27,116 Rejuvenation 774 rows sit within 5 ms of a 155777 row of
  * the same caster at the same target; the other 17,065 are presses.
- * Companion id → the press it rides on.
+ * Companion id → the press it rides on, or the presses: Voidblade's hit is
+ * also the hit of the button's Void Metamorphosis form (T436).
  */
-export const COMPANION_CAST_ROWS: ReadonlyMap<string, string> = new Map([
-  ["774", "155777"],
-  // Evangelism 472433 「Immediately casts Power Word: Radiance on your target
-  // at 150% effectiveness」 (DB2 472433 #1 = 150): the triggered Radiance
-  // writes its own 194509 SPELL_CAST_SUCCESS at the Evangelism row's target
-  // just before it, read as a second press (a `[YOU] [CAST] Power Word:
-  // Radiance` line beside `[CD] Evangelism`). 30 October 2026 3v3 logs with
-  // Evangelism: of 100 rows, 85 have that Radiance 0–4 ms before, 8 more
-  // 10–63 ms before (`COMPANION_LEAD_MS`), 7 none; never two Radiance rows
-  // within 100 ms of one Evangelism, never one after it. GH #187.
-  ["194509", "472433"],
-  // Felblade (T288, audit-1215 07 D1): the button 232893 is one DUMMY effect
-  // (DB2 12.1.5 SpellEffect); its hit 213243 (SCHOOL_DAMAGE + ENERGIZE 15
-  // Fury) writes its own SPELL_CAST_SUCCESS at the same target just before
-  // the button's row — no DB2 trigger edge (scripted), so not in
-  // `PRESS_TRIGGERED_CAST_IDS`. Read as a second press: `[ROOT] … cast 4
-  // spells on others meanwhile (…, Felblade → 1(ARogue), Felblade →
-  // 1(ARogue))` for one press. Every 213243 row has a 232893 of the same
-  // caster at the same target within 1 s, never after it: 605 1,869 of
-  // 1,869 (0–148 ms ahead, 1 over 100), 1215 1,265 of 1,265 (0–199 ms, 5
-  // over 100) (`COMPANION_LEAD_MS`).
-  ["213243", "232893"],
-]);
+export const COMPANION_CAST_ROWS: ReadonlyMap<string, readonly string[]> =
+  new Map<string, readonly string[]>([
+    ["774", ["155777"]],
+    // Evangelism 472433 「Immediately casts Power Word: Radiance on your target
+    // at 150% effectiveness」 (DB2 472433 #1 = 150): the triggered Radiance
+    // writes its own 194509 SPELL_CAST_SUCCESS at the Evangelism row's target
+    // just before it, read as a second press (a `[YOU] [CAST] Power Word:
+    // Radiance` line beside `[CD] Evangelism`). 30 October 2026 3v3 logs with
+    // Evangelism: of 100 rows, 85 have that Radiance 0–4 ms before, 8 more
+    // 10–63 ms before (`COMPANION_LEAD_MS`), 7 none; never two Radiance rows
+    // within 100 ms of one Evangelism, never one after it. GH #187.
+    ["194509", ["472433"]],
+    // Felblade (T288, audit-1215 07 D1): the button 232893 is one DUMMY effect
+    // (DB2 12.1.5 SpellEffect); its hit 213243 (SCHOOL_DAMAGE + ENERGIZE 15
+    // Fury) writes its own SPELL_CAST_SUCCESS at the same target just before
+    // the button's row — no DB2 trigger edge (scripted), so not in
+    // `PRESS_TRIGGERED_CAST_IDS`. Read as a second press: `[ROOT] … cast 4
+    // spells on others meanwhile (…, Felblade → 1(ARogue), Felblade →
+    // 1(ARogue))` for one press. Every 213243 row has a 232893 of the same
+    // caster at the same target within 1 s, never after it: 605 1,869 of
+    // 1,869 (0–148 ms ahead, 1 over 100), 1215 1,265 of 1,265 (0–199 ms, 5
+    // over 100) (`COMPANION_LEAD_MS`).
+    ["213243", ["232893"]],
+    // Pipeline T436 (GH #244): the second row one press writes at its own
+    // target in the same millisecond, under another id of the same name. In
+    // each pair DB2 12.1.5.70391 names the button — the id with the
+    // SpellCooldowns row (`isButtonPress`), the one the talent tree lists —
+    // and the companion has none (no cooldown, no global cooldown, no charge
+    // category). Kept here and not in `COPY_CAST_IDS`: the companion ids are
+    // keys of other tables (93985 is the id SPELL_INTERRUPT carries, 147833
+    // and 110960 are the auras), and a row with no button beside it stays what
+    // it was.
+    //  - Flame Shock: 470411 (6 s cooldown, on the global cooldown; DB2 #0
+    //    TRIGGER_SPELL → 188389, the damage and its periodic aura).
+    //  - Greater Invisibility: 110959 (120 s; DB2 #0 TRIGGER_SPELL → 110960,
+    //    the invisibility auras).
+    //  - Intervene: 3411 (charge category 2192; one DUMMY effect, scripted).
+    //    147833 is its redirect aura's row, 316531 its charge (DB2 CHARGE →
+    //    199114), written only when the warrior has to travel.
+    //  - Shuriken Storm: 197835 (on the global cooldown); 212743 is its
+    //    combo-point ENERGIZE.
+    //  - Skull Bash: 106839 (15 s category cooldown, one DUMMY effect); 93985
+    //    is its INTERRUPT_CAST row.
+    //  - Voidblade: 1245412 (charge category 2426), and in Void
+    //    Metamorphosis its form Pierce the Veil 1245483; 1245414 is the hit of
+    //    both (SCHOOL_DAMAGE + ENERGIZE), the Felblade shape. 605 | 1215: 250 |
+    //    362 rows, 127 | 179 beside a 1245412 and the other 123 | 183 beside a
+    //    1245483 (20c23c12 r0), none alone.
+    //  - Consuming Fire 452487 + 456640: DB2 does NOT name the button — both
+    //    ids carry a SpellCooldowns row and the one charge category 1676, each
+    //    a single DUMMY effect, neither in the talent tree — but one category
+    //    on the global cooldown cannot be pressed twice in a millisecond. The
+    //    companion here is the id never logged without the other: 605 | 1215,
+    //    72 | 44 rows of 452487, every one in the millisecond of a 456640 and
+    //    logged after it; 456640 has 2 | 2 rows more. Before T436 the pair
+    //    spent two charges of the shared pool (`sharesChargePool`).
+    // Their rows sit in the button's millisecond, and now and then up to
+    // ~100 ms ahead of it (`COMPANION_LEAD_MS`): 605 | 1215 rows more than 5 ms
+    // ahead — Flame Shock 14 | 15 of 1,033 | 625, Greater Invisibility 1 | 9
+    // of 713 | 568, Intervene's aura 1 | 19 of 586 | 451 and its charge 2 | 23
+    // of 449 | 347, Shuriken Storm 2 | 15 of 549 | 596, Skull Bash 1 | 1 of
+    // 232 | 223, Voidblade 0 | 1; none of them is ever logged with no button
+    // of its caster inside 1 s (`t436CompanionSplit`, wsl2 job T436-1).
+    ["188389", ["470411"]],
+    ["110960", ["110959"]],
+    ["147833", ["3411"]],
+    ["316531", ["3411"]],
+    ["212743", ["197835"]],
+    ["93985", ["106839"]],
+    ["1245414", ["1245412", "1245483"]],
+    ["452487", ["456640"]],
+  ]);
 /** How far a companion row may sit from its press. */
 export const COMPANION_CAST_ROW_MS = 5;
 /** Companions whose row may be logged further ahead of their press than
@@ -241,7 +344,32 @@ export const COMPANION_LEAD_MS: ReadonlyMap<string, number> = new Map([
   ["194509", 100],
   // Felblade's hit 213243: up to 199 ms ahead of its button 232893 (above)
   ["213243", 250],
+  // T436: the same-instant companions, up to ~100 ms ahead (one Intervene
+  // pair of the 1215 set 101–250 ms) — the forward check's own width
+  // (scan5/t288 `TWIN_MS`)
+  ["188389", 250],
+  ["110960", 250],
+  ["147833", 250],
+  ["316531", 250],
+  ["212743", 250],
+  ["93985", 250],
+  ["1245414", 250],
+  ["452487", 250],
 ]);
+
+/** A companion row sits at its press's target — or in a Grounding Totem: the
+ * totem takes the press's effect row, not the button's (codex
+ * 85-tk-L3-T436-1 #5, 18703d63 r0 0:09.013: Flame Shock 470411 at the
+ * player, its 188389 at the totem in the same millisecond). */
+function atPressTarget(
+  c: { destUnitId?: string; destUnitName?: string },
+  press: { destUnitId?: string },
+): boolean {
+  return (
+    c.destUnitId === press.destUnitId ||
+    isGroundingTotemTarget(c.destUnitId, c.destUnitName)
+  );
+}
 
 /** Is this cast row the companion of another press of its unit
  * (`COMPANION_CAST_ROWS`)? `rows` are the unit's cast rows. A press carries
@@ -257,12 +385,13 @@ export function isCompanionCastRow<
   T extends {
     spellId?: string;
     destUnitId?: string;
+    destUnitName?: string;
     logLine: { timestamp: number; event?: string };
   },
 >(e: T, rows: readonly T[]): boolean {
   const id = e.spellId;
-  const pressId = id ? COMPANION_CAST_ROWS.get(id) : undefined;
-  if (!id || !pressId) return false;
+  const pressIds = id ? COMPANION_CAST_ROWS.get(id) : undefined;
+  if (!id || !pressIds) return false;
   const lead = Math.max(COMPANION_LEAD_MS.get(id) ?? 0, COMPANION_CAST_ROW_MS);
   // > 0: the companion row is logged ahead of its press
   const inWindow = (c: T, press: T): boolean => {
@@ -270,13 +399,13 @@ export function isCompanionCastRow<
     return d <= lead && d >= -COMPANION_CAST_ROW_MS;
   };
   return rows.some((o) => {
-    if (o.spellId !== pressId || o.destUnitId !== e.destUnitId) return false;
+    if (!o.spellId || !pressIds.includes(o.spellId)) return false;
+    if (!atPressTarget(e, o)) return false;
     if (!inWindow(e, o)) return false;
     const gap = Math.abs(o.logLine.timestamp - e.logLine.timestamp);
     const at = rows.indexOf(e);
     return !rows.some((c, ci) => {
-      if (c === e || c.spellId !== id || c.destUnitId !== e.destUnitId)
-        return false;
+      if (c === e || c.spellId !== id || !atPressTarget(c, o)) return false;
       if (!inWindow(c, o)) return false;
       const g = Math.abs(o.logLine.timestamp - c.logLine.timestamp);
       return g < gap || (g === gap && ci < at);
@@ -298,6 +427,7 @@ export function companionRowOf<
   T extends {
     spellId?: string;
     destUnitId?: string;
+    destUnitName?: string;
     logLine: { timestamp: number; event?: string };
   },
 >(press: T, rows: readonly T[]): T | undefined {
@@ -306,8 +436,8 @@ export function companionRowOf<
   let best: T | undefined;
   for (const c of rows) {
     if (c === press || !c.spellId) continue;
-    if (COMPANION_CAST_ROWS.get(c.spellId) !== press.spellId) continue;
-    if (c.destUnitId !== press.destUnitId) continue;
+    if (!COMPANION_CAST_ROWS.get(c.spellId)?.includes(press.spellId)) continue;
+    if (!atPressTarget(c, press)) continue;
     const lead = Math.max(
       COMPANION_LEAD_MS.get(c.spellId) ?? 0,
       COMPANION_CAST_ROW_MS,
@@ -324,6 +454,7 @@ export function isNoPressRow<
   T extends {
     spellId?: string;
     destUnitId?: string;
+    destUnitName?: string;
     logLine: { timestamp: number; event?: string };
   },
 >(e: T, rows: readonly T[]): boolean {

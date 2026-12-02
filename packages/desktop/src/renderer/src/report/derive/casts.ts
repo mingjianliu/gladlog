@@ -178,7 +178,17 @@ export function filterGcdNoise(rows: CastRow[]): CastRow[] {
   // Aggregate by name: dual-id abilities (Devour 1217610/473662) alternate, so
   // aggregating by id would miss them
   const keyOf = (r: CastRow) => `${r.spellName}:${r.byPet ? 1 : 0}`;
+  // a deny-list row is dropped whatever the frequency says, so it must not
+  // make its button's name look like tick spam: Throw Glaive's glaives
+  // 337819 / 393035 are logged with the button 185123, and the whole name
+  // was dropped (pipeline T436, codex 85-tk-L3-T436-1 #2, 96ada059 r0: 0 of
+  // 26 button rows kept). Analysis' `COPY_CAST_IDS` is not read here: it
+  // also holds deliberate later stages of a button (Champion's Spear's
+  // re-press), which the lane shows.
+  const neverPress = (r: CastRow) =>
+    !r.byPet && AUTO_CAST_DENY.has(String(r.spellId));
   for (const r of rows) {
+    if (neverPress(r)) continue;
     const arr = bySpell.get(keyOf(r)) ?? [];
     arr.push(r.t);
     bySpell.set(keyOf(r), arr);
@@ -194,7 +204,7 @@ export function filterGcdNoise(rows: CastRow[]): CastRow[] {
   return rows.filter((r) => {
     const sid = String(r.spellId);
     if (r.byPet) return !!SPELL_CATEGORIES[sid];
-    if (AUTO_CAST_DENY.has(sid)) return false;
+    if (neverPress(r)) return false;
     if (noisy.has(keyOf(r))) return false; // the physical layer treats in-table and out-of-table alike
     return true; // keep by default when out of table (SkillLineAbility is incomplete; hard-dropping would kill real keypresses)
   });

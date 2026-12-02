@@ -144,7 +144,7 @@ import {
   CONTROL_EFFECT_MIN_HIT_SHARE,
   isControlCast,
 } from "./castMissRows";
-import { COPY_CAST_IDS, isFormReshiftCast } from "./castPress";
+import { COPY_CAST_IDS, isFormReshiftCast, isNoPressRow } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
@@ -8115,8 +8115,14 @@ function buildCooldownEntry(
   // no charge of the pool either (pipeline T360, codex -1 #5, 1f7baf49 r1:
   // the 161.745 s Rushing Wind Kick, free on its own entry, spent Rising Sun
   // Kick's charge)
-  const sharedEvents = unit.spellCastEvents.filter((e) =>
-    spendsSharedChargeOf(e, spell.spellId, unit.spec),
+  // — and a pool-mate's companion row is no second spend (T436, codex
+  // 85-tk-L3-T436-1 #3, 41a8a489 r0 0:44.327: Consuming Fire's 456640 and its
+  // 452487 took two charges of Immolation Aura's pool; the player pressed
+  // the "missing" charge at 0:45.408)
+  const sharedEvents = unit.spellCastEvents.filter(
+    (e) =>
+      spendsSharedChargeOf(e, spell.spellId, unit.spec) &&
+      !isNoPressRow(e, unit.spellCastEvents),
   );
   // — nor does its echo row (`timeSpiralEchoMs`, codex -1b #5)
   const poolMateFreeMs = new Set<number>();

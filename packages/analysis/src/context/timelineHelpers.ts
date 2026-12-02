@@ -95,6 +95,7 @@ import {
   type UnitById,
 } from "../utils/killingBlow";
 import { getHpPercentAtTime } from "../utils/killWindowTargetSelection";
+import { getNpcIdFromGuid, GROUNDING_TOTEM_NPC_ID } from "../utils/npcGuid";
 import { fmtTime } from "../utils/renderGrid";
 import {
   attributedSrcFlags,
@@ -137,22 +138,7 @@ export function lastCastBefore(cd: IMajorCooldownInfo, timeSeconds: number) {
     .slice(-1)[0];
 }
 
-export function getNpcIdFromGuid(guid: string): string | null {
-  if (!guid) return null;
-  const parts = guid.split("-");
-  if (
-    parts.length >= 6 &&
-    (guid.startsWith("Creature") ||
-      guid.startsWith("Vehicle") ||
-      guid.startsWith("Pet") ||
-      guid.startsWith("GameObject"))
-  ) {
-    return parts[5];
-  }
-  return null;
-}
-
-export const GROUNDING_TOTEM_NPC_ID = "5925";
+export { getNpcIdFromGuid, GROUNDING_TOTEM_NPC_ID };
 export const PSYFIEND_NPC_ID = "101398";
 export const SPIRIT_LINK_TOTEM_NPC_ID = "53006";
 
