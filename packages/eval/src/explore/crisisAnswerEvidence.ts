@@ -33,6 +33,7 @@ import {
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS } from "@gladlog/analysis/src/data/spellIdLists";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
+import { hpReadingRows } from "@gladlog/analysis/src/utils/advancedActions";
 import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
 import {
   AURA_MASTERY_ID,
@@ -240,7 +241,8 @@ export function buildCrisisAnswerEvidence(
   const items: EvidenceItem[] = [];
 
   // ── at t: pressure ─────────────────────────────────────────────────────────
-  const samples = ownerAtT.advancedActions ?? [];
+  // the rows an HP reading may stand on (T444: not a leaving unit's reset)
+  const samples = hpReadingRows(ownerAtT);
   const last = samples[samples.length - 1];
   if (
     last &&

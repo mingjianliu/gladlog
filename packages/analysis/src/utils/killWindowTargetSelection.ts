@@ -4,8 +4,6 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import { isDeadAt } from "./unitDeath";
-
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -45,6 +43,7 @@ import { roundEndMs } from "./roundEnd";
 import { stealthImmunityPressActionEndS } from "./stealthActionEnd";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
 import { hasPressablePvpTrinket } from "./trinketType";
+import { isDeadAt } from "./unitDeath";
 import { unusedKitRows } from "./unusedKitRows";
 
 /** PvP trinket spell IDs that break CC / grant freedom. Exported 2026-08-18:
@@ -221,6 +220,8 @@ export function getLowestHpPercentInWindow(
   toSeconds: number,
   matchStartMs: number,
 ): number | null {
+  // every row, for the bounds and the death test below; the trough itself
+  // reads `hpReadingRows` (T444, codex 85-tk-L3-T444-1 #6)
   const actions = getSortedAdvancedActions(unit);
   if (actions.length === 0) return null;
   const firstS = (actions[0]!.logLine.timestamp - matchStartMs) / 1000;

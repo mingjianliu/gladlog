@@ -12,7 +12,7 @@ import { OWN_SHIELD_RULING_FAMILY_IDS } from "../data/ownShieldLinks";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import spellIdLists, { isInvisibilityPress } from "../data/spellIdLists";
 import { absorbContributionsInWindow } from "./absorbShields";
-import { getSortedAdvancedActions } from "./advancedActions";
+import { hpReadingRows } from "./advancedActions";
 import {
   ALIAS_PRESS_TWIN_MS,
   buildAuraIntervals,
@@ -152,7 +152,7 @@ function absHpAt(
   tMs: number,
 ): { hp: number; maxHp: number } | null {
   const closest = binarySearchClosest(
-    getSortedAdvancedActions(unit),
+    hpReadingRows(unit),
     tMs,
     (a) => a.logLine.timestamp,
   );

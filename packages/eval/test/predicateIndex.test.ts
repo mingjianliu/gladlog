@@ -3097,6 +3097,11 @@ const INDEX_A: PredicateRow[] = [
     mod: advancedActions,
   },
   {
+    file: `${A}/utils/advancedActions.ts`,
+    symbol: "arenaLeaveCutIndex",
+    mod: advancedActions,
+  },
+  {
     file: `${A}/utils/castPress.ts`,
     symbol: "pressImpactRow",
     mod: castPress,

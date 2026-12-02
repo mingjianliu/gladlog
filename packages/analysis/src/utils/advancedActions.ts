@@ -212,13 +212,142 @@ export function staleMaxHpNewMax(
   return out;
 }
 
-/** The rows a point HP reading may stand on: every row, a stale-max one
- * read over its new max (`hpReadingMaxHp`, fact10 D18 / D33 — it used to be
- * dropped). */
-export function hpReadingRows(
-  unit: Pick<ICombatUnit, "advancedActions" | "id">,
-): IAdvancedAction[] {
-  return getSortedAdvancedActions(unit);
+/** The arena's Dampening aura (`utils/dampening.ts` `DAMPENING_AURA_ID`,
+ * equality unit-tested): on every player from the gates' opening, taken off
+ * only when the arena lets the player go. */
+export const ARENA_LEAVE_AURA_ID = "110310";
+/** How far before its Dampening comes off a leaving unit's HP is reset to
+ * full. 605 | 1215 raw logs, living units inside the round: 6 | 5 unexplained
+ * jumps to full with the Dampening removal 0–283 ms after them (0, 0, 20,
+ * 101, 180, 283 | 1, 9, 26, 174, 263) and none between 284 ms and 3 s. */
+export const ARENA_LEAVE_RESET_LEAD_MS = 500;
+/** A reset is a jump to full no heal covers: what the heals and hits logged
+ * between the two rows leave unexplained, as a share of the max. */
+const ARENA_LEAVE_RESET_MIN_JUMP = 0.05;
+
+/** A death's aura removals are logged up to this long before its UNIT_DIED
+ * row: that Dampening removal is the death's, not a leave. */
+const ARENA_LEAVE_DEATH_ROW_MS = 100;
+
+type LeaveUnit = Pick<ICombatUnit, "advancedActions" | "id"> &
+  Partial<
+    Pick<ICombatUnit, "auraEvents" | "damageIn" | "healIn" | "deathRecords">
+  >;
+const arenaLeaveCutCache = new WeakMap<IAdvancedAction[], number>();
+
+/**
+ * The index (in `getSortedAdvancedActions`) of the first row that is no
+ * combat reading because the unit has LEFT the arena, or the row count when
+ * it never did (GH #225 R1, user ruling 2026-12-02; pipeline T444). A player
+ * who leaves a decided match is reset: the enemy's DoTs come off in one
+ * batch, the HP fields jump to full with no heal behind them, and up to
+ * 0.3 s later the Dampening aura is removed (ba983780: 8 % at 4:24.83,
+ * 1,329,420 / 1,329,420 at 4:24.86, ARENA_MATCH_END at 4:25.2 — `[MATCH
+ * END]` printed 100 % and the 4:25 tick left the unit out as "at full
+ * health"). The same class as the Spirit of Redemption form (fact12 D23):
+ * an HP field that is no HP of the fight.
+ *
+ * The cut is the reset row — the first row inside
+ * `ARENA_LEAVE_RESET_LEAD_MS` before the Dampening removal that is at full
+ * after a row below it, by more than the heals and hits between the two
+ * explain — else the first row after the removal (a Solo Shuffle round's
+ * end takes the aura off first and resets after it). A unit that died
+ * before its Dampening came off is not read here: death has its own rules.
+ */
+export function arenaLeaveCutIndex(unit: LeaveUnit): number {
+  const rows = getSortedAdvancedActions(unit);
+  // a caller that hands only the rows (no aura rows) is told "never left"
+  // and its answer is not kept for the unit's full view (codex
+  // 85-tk-L3-T444-1 #8)
+  if (unit.auraEvents === undefined) return rows.length;
+  const hit = arenaLeaveCutCache.get(rows);
+  if (hit !== undefined) return hit;
+  let cut = rows.length;
+  let leftAt: number | undefined;
+  let leftLine: number | undefined;
+  for (const e of unit.auraEvents)
+    if (
+      e.spellId === ARENA_LEAVE_AURA_ID &&
+      e.logLine.event === "SPELL_AURA_REMOVED" &&
+      (leftAt === undefined || e.logLine.timestamp < leftAt)
+    ) {
+      leftAt = e.logLine.timestamp;
+      leftLine = e.logLine.lineIndex;
+    }
+  if (
+    leftAt !== undefined &&
+    !(unit.deathRecords ?? []).some(
+      (d) => d.timestamp <= leftAt! + ARENA_LEAVE_DEATH_ROW_MS,
+    )
+  ) {
+    const own = (a: IAdvancedAction) =>
+      a.advancedActorId === unit.id && a.advancedActorMaxHp > 0;
+    let prev: IAdvancedAction | undefined;
+    for (let i = 0; i < rows.length; i++) {
+      const a = rows[i]!;
+      const t = a.logLine.timestamp;
+      // after the removal: a later millisecond, or a later line of its own
+      // (#5)
+      if (
+        t > leftAt ||
+        (t === leftAt &&
+          leftLine !== undefined &&
+          a.logLine.lineIndex !== undefined &&
+          a.logLine.lineIndex > leftLine)
+      ) {
+        cut = Math.min(cut, i);
+        break;
+      }
+      if (!own(a)) continue;
+      // each row over the max it is on (`hpReadingMaxHp`): a stale-max row
+      // at its old max is not at full (#3)
+      const max = hpReadingMaxHp(unit, a);
+      const before = prev;
+      if (
+        before &&
+        t >= leftAt - ARENA_LEAVE_RESET_LEAD_MS &&
+        a.advancedActorCurrentHp >= max &&
+        before.advancedActorCurrentHp < hpReadingMaxHp(unit, before) &&
+        a.advancedActorCurrentHp -
+          before.advancedActorCurrentHp +
+          amountLoggedBetween(unit.damageIn, before, a) -
+          amountLoggedBetween(unit.healIn, before, a) -
+          // a heal logged in the row's own millisecond after it is the
+          // rise all the same (#4)
+          (unit.healIn ?? []).reduce(
+            (sum, h) =>
+              h.logLine.timestamp === t &&
+              !loggedBetween(h.logLine, before.logLine, a.logLine)
+                ? sum + Math.abs(h.effectiveAmount ?? 0)
+                : sum,
+            0,
+          ) >=
+          ARENA_LEAVE_RESET_MIN_JUMP * max
+      ) {
+        cut = i;
+        break;
+      }
+      prev = a;
+    }
+  }
+  arenaLeaveCutCache.set(rows, cut);
+  return cut;
+}
+
+const hpReadingRowsCache = new WeakMap<IAdvancedAction[], IAdvancedAction[]>();
+
+/** The rows a point HP reading may stand on: every row up to the unit's
+ * leaving the arena (`arenaLeaveCutIndex`), a stale-max one read over its new
+ * max (`hpReadingMaxHp`, fact10 D18 / D33 — it used to be dropped). */
+export function hpReadingRows(unit: LeaveUnit): IAdvancedAction[] {
+  const rows = getSortedAdvancedActions(unit);
+  const cut = arenaLeaveCutIndex(unit);
+  if (cut >= rows.length) return rows;
+  const hit = hpReadingRowsCache.get(rows);
+  if (hit) return hit;
+  const out = rows.slice(0, cut);
+  hpReadingRowsCache.set(rows, out);
+  return out;
 }
 
 /** The max HP a row's current is on: the logged max, or a stale-max row's

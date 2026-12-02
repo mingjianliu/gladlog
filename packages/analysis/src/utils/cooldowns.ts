@@ -99,7 +99,6 @@ import {
   USABLE_WHILE_CC_GENERATED,
 } from "../data/usableWhileCcGenerated";
 import {
-  getSortedAdvancedActions,
   hpReadingMaxHp,
   hpReadingRows,
 } from "./advancedActions";
@@ -2699,7 +2698,7 @@ export function hpAtPress(
         cutLine = line;
     }
   }
-  const actions = getSortedAdvancedActions(unit);
+  const actions = hpReadingRows(unit);
   // user ruling 2026-10-23 (fact4 D31, 4accb068 r0 0:07.98): with no heal
   // of anyone's on the unit in the `PRESS_EFFECT_LEAD_MS` before its own
   // press, a reading in the press's ms logged BEFORE the press's cast row is
@@ -2983,7 +2982,7 @@ export function hpTroughInWindow(
   },
 ): { pct: number; atSec: number; atMs: number } | null {
   let best: { pct: number; atSec: number; atMs: number } | null = null;
-  const actions = getSortedAdvancedActions(unit);
+  const actions = hpReadingRows(unit);
   const staleMax = (a: (typeof actions)[number]) => hpReadingMaxHp(unit, a);
   /** the unrounded reading of a row: two readings that print the same whole
    * percent are told apart by it (fact11 D13, 16bc5861 5:12–5:34: 70.30 % at
@@ -3148,7 +3147,7 @@ export function firstHpReadingInSpanPct(
   fromMs: number,
   toMs: number,
 ): number | null {
-  for (const a of getSortedAdvancedActions(unit)) {
+  for (const a of hpReadingRows(unit)) {
     const ts = a.logLine.timestamp;
     if (ts < fromMs) continue;
     if (ts > toMs) break;
