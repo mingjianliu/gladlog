@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+import { fireEvent, render, screen } from "@testing-library/react";
+
+import {
+  CHIP_INSET,
+  GcdSwimlane,
+  NOTE_MARK,
+} from "../src/renderer/src/report/components/GcdSwimlane";
+import { deriveReplay } from "../src/renderer/src/report/derive/replay";
+import { loadRealMatchFixture } from "./fixtures/loadFixture";
+
+// GH #255 M5, user ruling 2026-12-02: a death note is a small marker on the
+// death line with its text on hover / focus; no cast block is covered.
+describe("GCD 泳道死亡笔记：死亡线上的小标记，悬停/聚焦看全文(GH #255 M5)", () => {
+  const m = loadRealMatchFixture();
+  const rep = deriveReplay(m);
+  const lane = rep.tracks[0]!.unitId;
+  const tDeath = m.startTime + 40_000;
+  const renderWith = () =>
+    render(
+      <GcdSwimlane
+        source={m}
+        tracks={rep.tracks}
+        t={m.startTime}
+        startTime={m.startTime}
+        endTime={m.endTime}
+        selUnits={Object.fromEntries(rep.tracks.map((tr) => [tr.unitId, true]))}
+        onToggle={() => {}}
+        playing={false}
+        compact={false}
+        notes={{
+          [lane]: [
+            { tMs: tDeath, kind: "missed", spellName: "Pain Suppression" },
+            { tMs: tDeath, kind: "blocked", spellName: "Power Word: Barrier" },
+            { tMs: tDeath + 30_000, kind: "unpressed", spellName: "Ice Block" },
+          ],
+        }}
+      />,
+    ).container;
+
+  it("每个死亡时刻一个可聚焦按钮;无障碍名与浮层都带全文", () => {
+    renderWith();
+    const marks = screen.getAllByTestId("gcd-note-mark");
+    expect(marks).toHaveLength(2); // two notes at one death share a marker
+    const first = marks.find((b) =>
+      b.getAttribute("aria-label")!.includes("Pain Suppression"),
+    )!;
+    expect(first.tagName).toBe("BUTTON");
+    expect(first.getAttribute("aria-label")).toContain("Power Word: Barrier");
+    expect(first.className).toContain("rpt-gcd-note-mark-blocked");
+    const pop = document.getElementById(
+      first.getAttribute("aria-describedby")!,
+    )!;
+    expect(pop.getAttribute("role")).toBe("tooltip");
+    expect(pop.querySelectorAll("[data-testid=gcd-note]")).toHaveLength(2);
+    first.focus();
+    expect(document.activeElement).toBe(first);
+    fireEvent.click(first); // no seek, no throw
+  });
+
+  it("几何：标记的横向范围止于施法块的起点(不覆盖任何施法块)", () => {
+    const c = renderWith();
+    expect(NOTE_MARK / 2).toBeLessThanOrEqual(CHIP_INSET);
+    const holder = c.querySelector(".rpt-gcd-notes") as HTMLElement;
+    const left = parseFloat(holder.style.left);
+    const mark = holder.querySelector("button") as HTMLElement;
+    const right = left + parseFloat(mark.style.width);
+    const chip = c.querySelector(".rpt-gcd-act") as HTMLElement;
+    expect(parseFloat(chip.style.left)).toBeGreaterThanOrEqual(right);
+    expect(left).toBe(-NOTE_MARK / 2);
+  });
+});

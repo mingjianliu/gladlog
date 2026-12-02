@@ -7975,20 +7975,45 @@ td.radar-matrix-spec {
 .rpt-dampening-lane {
   fill: var(--mute);
 }
-/* GCD lanes: death-recap notes above the death line (dashed = "could have,
-   didn't": teal when it was available, red when control stopped it) */
+/* GCD lanes: death-recap notes (dashed = "could have, didn't": teal when it
+   was available, red when control stopped it) */
+/* 死亡笔记(用户裁决 2026-12-02,GH #255 M5):死亡线上一个小圆点，居中在泳道左缘，
+   落在两列施法块之间的 2×4px 缝里，不压任何施法块;全文悬停或聚焦时浮出 */
 .rpt-gcd-notes {
   position: absolute;
+  z-index: 3;
+}
+.rpt-gcd-note-mark {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--win);
+  border-radius: 50%;
+  background: var(--bg);
+  cursor: help;
+}
+.rpt-gcd-note-mark-blocked {
+  border-color: var(--kill);
+  background: color-mix(in srgb, var(--kill) 35%, var(--bg));
+}
+.rpt-gcd-note-mark:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.rpt-gcd-note-pop {
+  position: absolute;
+  top: 12px;
   left: 4px;
-  right: 4px;
-  z-index: 2;
-  /* 笔记压在死亡前几秒的施法块上(本机库单行笔记 181 组里 99 组压住至少一块):
-     点击和悬停穿过笔记落到下面的施法块，点击跳转不被吞掉(GH #255 M5) */
-  pointer-events: none;
-  transform: translateY(-100%);
+  width: max-content;
+  max-width: 220px;
   display: flex;
   flex-direction: column;
   gap: 3px;
+  visibility: hidden;
+  pointer-events: none;
+}
+.rpt-gcd-note-mark:hover + .rpt-gcd-note-pop,
+.rpt-gcd-note-mark:focus + .rpt-gcd-note-pop {
+  visibility: visible;
 }
 .rpt-gcd-note {
   padding: 3px 6px;

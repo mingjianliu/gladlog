@@ -103,6 +103,12 @@ function groupNotes(notes: LaneNote[] | undefined): Array<[number, LaneNote[]]> 
   for (const n of notes) (m.get(n.tMs) ?? m.set(n.tMs, []).get(n.tMs)!).push(n);
   return [...m.entries()];
 }
+/** Horizontal inset of every cast block inside its lane (left and right). */
+export const CHIP_INSET = 4;
+/** The death-note marker is a dot this wide centred on the lane's left edge:
+ * it lives in the 2 × CHIP_INSET gutter between two lanes' blocks, so it
+ * never covers a cast (user ruling 2026-12-02, GH #255 M5). */
+export const NOTE_MARK = 2 * CHIP_INSET;
 const NOTE_KEY = {
   unpressed: "report.gcd.noteUnpressed",
   missed: "report.gcd.noteMissed",
@@ -240,7 +246,12 @@ const LaneBody = memo(function LaneBody({
                     <div
                       key={flashed ? `${i}-f${flash.nonce}` : i}
                       className={hasSeek ? `${cls} seekable` : cls}
-                      style={{ top: y, left: 4, right: 4, zIndex: 1 }}
+                      style={{
+                        top: y,
+                        left: CHIP_INSET,
+                        right: CHIP_INSET,
+                        zIndex: 1,
+                      }}
                       onClick={hasSeek ? () => onSeek(c.t) : undefined}
                       title={title}
                     >
@@ -321,25 +332,55 @@ const LaneBody = memo(function LaneBody({
                 })}
                 {/* Death-recap notes (direction pass 2026-11-27): what the
                     recap established — up and not given, CC'd, immunity
-                    unpressed — stacked just above the death line in the lane
-                    of the player it is about. */}
-                {groupNotes(notes?.[tr.unitId]).map(([tMs, group]) => (
-                  <div
-                    key={`notes${tMs}`}
-                    className="rpt-gcd-notes"
-                    style={{ top: yFor(tMs) - 2 }}
-                  >
-                    {group.map((n, k) => (
+                    unpressed — in the lane of the player it is about. A
+                    small marker on the death line, the text on hover or
+                    focus (user ruling 2026-12-02, GH #255 M5): written out
+                    above the line they covered the last casts before the
+                    death in 99 of 181 note groups. */}
+                {groupNotes(notes?.[tr.unitId]).map(([tMs, group]) => {
+                  const texts = group.map((n) =>
+                    tt(NOTE_KEY[n.kind], { spell: n.spellName }),
+                  );
+                  const popId = `gcd-note-${tr.unitId}-${tMs}`;
+                  return (
+                    <div
+                      key={`notes${tMs}`}
+                      className="rpt-gcd-notes"
+                      style={{
+                        top: yFor(tMs) - NOTE_MARK / 2,
+                        left: -NOTE_MARK / 2,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className={
+                          group.some((n) => n.kind === "blocked")
+                            ? "rpt-gcd-note-mark rpt-gcd-note-mark-blocked"
+                            : "rpt-gcd-note-mark"
+                        }
+                        style={{ width: NOTE_MARK, height: NOTE_MARK }}
+                        aria-label={texts.join("; ")}
+                        aria-describedby={popId}
+                        data-testid="gcd-note-mark"
+                      />
                       <div
-                        key={k}
-                        className={`rpt-gcd-note rpt-gcd-note-${n.kind}`}
-                        data-testid="gcd-note"
+                        id={popId}
+                        role="tooltip"
+                        className="rpt-gcd-note-pop"
                       >
-                        {tt(NOTE_KEY[n.kind], { spell: n.spellName })}
+                        {group.map((n, k) => (
+                          <div
+                            key={k}
+                            className={`rpt-gcd-note rpt-gcd-note-${n.kind}`}
+                            data-testid="gcd-note"
+                          >
+                            {texts[k]}
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
                 {tr.deathT != null && (
                   <div
                     className={
