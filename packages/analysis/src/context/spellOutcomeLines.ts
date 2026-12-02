@@ -937,6 +937,9 @@ export function reflectedSpells(
       getEnglishSpellName(c.first.spellId!, c.first.spellName);
     const unnamedRows: Array<{
       ts: number;
+      /** a landed hit (a damage row); false for an absorbed row, which is
+       * the same return when a hit landed in its millisecond */
+      landed: boolean;
       chains: Array<(typeof chains)[number]>;
     }> = [];
     const creditOwnId = (
@@ -944,6 +947,7 @@ export function reflectedSpells(
       src: string | undefined,
       ts: number,
       amt: number,
+      landed: boolean,
     ) => {
       let best: (typeof chains)[number] | undefined;
       let bestGap = Infinity;
@@ -996,7 +1000,7 @@ export function reflectedSpells(
         namedAt.size === 0 &&
         new Set(inReach.map((c) => chainName(c))).size >= 2
       )
-        unnamedRows.push({ ts, chains: inReach });
+        unnamedRows.push({ ts, landed, chains: inReach });
     };
     for (const d of caster.damageIn ?? []) {
       // fact2 (2026-10-20, Spell Reflection): a Warrior's reflect comes back
@@ -1011,6 +1015,7 @@ export function reflectedSpells(
           d.srcUnitId,
           d.logLine.timestamp,
           Math.abs(d.effectiveAmount),
+          true,
         );
         continue;
       }
@@ -1031,6 +1036,7 @@ export function reflectedSpells(
           a.attackerId,
           a.timestamp,
           Math.abs(a.absorbedAmount),
+          false,
         );
       else
         credit(
@@ -1075,8 +1081,22 @@ export function reflectedSpells(
         const rowsOf = unnamedRows.filter((r) =>
           r.chains.some((c) => group.get(c) === id),
         );
+        // returns, not milliseconds: two hits landing in one millisecond
+        // are two (352b7bd2 r1 0:35: Void Blast's 79k and Shadow Word:
+        // Death's 12k, lines 4534 / 4536; codex -1b #4); an absorbed row
+        // beside a landed one is that hit's other half
+        const landedMs = new Set(
+          rowsOf.filter((r) => r.landed).map((r) => r.ts),
+        );
+        const returns =
+          rowsOf.filter((r) => r.landed).length +
+          new Set(
+            rowsOf
+              .filter((r) => !r.landed && !landedMs.has(r.ts))
+              .map((r) => r.ts),
+          ).size;
         if (
-          new Set(rowsOf.map((r) => r.ts)).size >= 2 &&
+          returns >= 2 &&
           new Set(members.map(chainName)).size >= 2 &&
           members.some((c) => (back.get(c) ?? 0) === 0)
         )

@@ -10,7 +10,9 @@
  *    the note, but the raw rows do not show two or more returns under
  *    Spell Reflection's own id from that reflector on that caster between
  *    0.5 s before the line and 3 s after its last reflected row, or the
- *    line names fewer than two spells); `unsplit entry not printed` (the
+ *    line names fewer than two spells); `another amount` (the printed
+ *    `Nk` is not the entry's rounded sum); `printed twice` (a second line
+ *    for an entry a line already states); `unsplit entry not printed` (the
  *    producer's `unsplit` entry has no line with the note and its names at
  *    its second); `note on another entry` (a line with the note where the
  *    producer has no `unsplit` entry).
@@ -78,10 +80,31 @@ export function run(ctx: IRoundCtx): void {
       );
       continue;
     }
+    if (seen.has(e))
+      ctx.violate(
+        C,
+        "printed twice",
+        tMs,
+        id,
+        `${p.spell}: a second line for one entry`,
+        l.slice(0, 220),
+      );
     seen.add(e);
+    if (Math.round(e.damageBack / 1000) !== p.backK)
+      ctx.violate(
+        C,
+        "another amount",
+        tMs,
+        id,
+        `${p.spell}: printed ${p.backK}k, the entry's sum is ${Math.round(e.damageBack / 1000)}k`,
+        l.slice(0, 220),
+      );
     const from = Math.min(...e.rowsMs) - REFLECT_OWN_ID_LEAD_MS;
     const to = Math.max(...e.rowsMs) + REFLECT_DIRECT_RETURN_MS;
-    const returns = new Set<number>();
+    // landed hits count each; an absorbed row counts when no hit landed in
+    // its millisecond (the producer's reading)
+    const landed: number[] = [];
+    const absorbedOnly = new Set<number>();
     for (const d of (caster?.damageIn ?? []) as any[])
       if (
         d.spellId === SPELL_REFLECTION_ID &&
@@ -89,7 +112,7 @@ export function run(ctx: IRoundCtx): void {
         tsOf(d) >= from &&
         tsOf(d) <= to
       )
-        returns.add(tsOf(d));
+        landed.push(tsOf(d));
     for (const a of (caster?.absorbsIn ?? []) as any[])
       if (
         a.attackSpellId === SPELL_REFLECTION_ID &&
@@ -97,7 +120,8 @@ export function run(ctx: IRoundCtx): void {
         a.timestamp >= from &&
         a.timestamp <= to
       )
-        returns.add(a.timestamp);
+        if (!landed.includes(a.timestamp)) absorbedOnly.add(a.timestamp);
+    const returns = { size: landed.length + absorbedOnly.size };
     if (returns.size < 2 || new Set(e.rowSpellNames).size < 2)
       ctx.violate(
         C,

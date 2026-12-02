@@ -286,6 +286,20 @@ describe("reflectedSpells (0051f0c9)", () => {
     ).toEqual([
       ["Fireball and Pyroblast", 356_642, true, [T0 + 4_914, T0 + 5_033]],
     ]);
+    // two returns landing in one millisecond are two (352b7bd2 r1 0:35;
+    // codex 85-tk-L3-T441-1b #4)
+    const twoInOneMs = unit("Player-P", {
+      missesOut: [reflect("133", 5_000), reflect("11366", 5_000)],
+      damageIn: [back(78_553, 5_000), back(11_863, 5_000)],
+      advancedActions: advanced(900_000),
+    });
+    expect(
+      reflectedSpells([twoInOneMs, unit("Player-W")], T0).map((r) => [
+        r.spellName,
+        r.damageBack,
+        r.unsplit,
+      ]),
+    ).toEqual([["Fireball and Pyroblast", 90_416, true]]);
     // one unnamed return among two spells is not that: nearest, per spell
     const single = unit("Player-P", {
       missesOut: [reflect("133", 4_914), reflect("11366", 5_033)],
