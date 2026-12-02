@@ -6,15 +6,205 @@ One section per release, listing every change and the commit behind it (on the
 `git log v<prev>..v<new>` basis; release and docs-only commits go under "Other").
 The release procedure is documented in `.claude/skills/release`.
 
-## Unreleased
+## v0.2.0 (2026-12-02)
 
-### Desktop
+This release brings together two lines of work: the fifth pipeline round (PROMPT_VERSION 662 → 692, 29 prompt versions, most of them bundles of several tickets, from the fourth wave's leftovers, the scan triage after v0.1.44 and the GH #225 fact audit) and 114 commits from main — one language setting for the whole app (Chinese / English), a redesigned report, replay and record page, and waiting states. Corpus numbers below are on the 605-file and 1,215-file captures, written `605 | 1215`. User rulings set the scope where the facts alone could not: a control answers a burst when it lands, a root only on a melee spec; a disarm answers; Anti-Magic Shell answers as a wall; a silence with its own cooldown is a control; a deferral shield's absorb rows are the attacker's damage; Restless Blades is credited per press.
 
-- **One language setting for the whole app** (Chinese / English): the interface, error messages and dialogs, and the AI replies all follow it, and switching takes effect at once. It sits at the top of the settings page; the Windows installer asks for it, and otherwise the app asks once at first launch.
-- **Existing users are asked to choose a language once** on the first launch after upgrading: the old "Coach reply language" setting is not carried over. (An install run by hand from the installer uses the language picked there.)
-- The language toggle on the report's AI card is gone; the card follows the app language. An AI result generated in the other language is still shown, labelled, and a match's analysis card offers to re-analyze it in the current language.
-- In English, spell names from a Chinese game client are shown under their official English names.
-- The match data sent to the model is unchanged and stays in English in both languages; in Chinese mode every prompt is byte-for-byte what it was. Some analysis phrases inside the Chinese report's sentences are still in English (tracked as a GitHub issue).
+Highlights:
+
+- **One language setting for the whole app** (Chinese / English): interface, errors, dialogs and AI replies all follow it. Existing users are asked to choose once on the first launch after upgrading.
+- **A new report and record page**: the report opens on a death headline with the recap's reasons and the HP curve, the replay marks every death on the scrubber, and the record page has one card per character with a per-character page behind it.
+- **Burst answers say what reached the pressured unit**: a control counts where it lands, a root only on a melee spec, a disarm counts, Anti-Magic Shell answers as a wall, and team healing walls are named.
+- **New and corrected fact lines**: our disarms print a `[DISARM]` line (3,658 | 3,594 lines), silences with their own cooldown are controls with their DR, and `[HEALER EXPOSURE]` lists only threats that could actually land (-1,647 / +1,333 | -1,203 / +906 lines).
+- **The cooldown model reads far more talents and set bonuses**: haste-scaled cooldowns priced with each player's logged haste rating, Restless Blades per press, Mistweaver and Windwalker kicks, Brewmaster brews, Eye Beam, and the Combustion, Pillar of Frost and Dark Transformation extensions, among others.
+
+Review and checks: each ticket had a codex review of its lane's branch, and each bundle an assembly review before landing. Each bundle was checked on both captures with both sides on one machine: every changed line kind accounted to its tickets, gates identical, and every rise in a scan count explained. What was found and not fixed is recorded for the next round (among them: a kicker with no position sample leaves the in-range count exact, and three scan gaps that change no printed line).
+
+### Desktop — language
+
+- `4f140c549` `2a603e53e` `906b97fa8` `40a892eb9` `0d7a0e6e0` `89945e18f` `e7b76ed58` **One language setting for the whole app** (Chinese / English): the interface, error messages and dialogs, and the AI replies all follow it, and switching takes effect at once. It sits at the top of the settings page; the Windows installer asks for it, and otherwise the app asks once at first launch.
+- `ab4c4fcf2` `250d3ee86` `3ae89f021` **Existing users are asked to choose a language once** on the first launch after upgrading: the old "Coach reply language" setting is not carried over. (An install run by hand from the installer uses the language picked there.) A failed save no longer blocks startup; the picker says to pick again.
+- `f454399a0` `728191f45` `c647a7514` `4af52ea24` `7900b99a8` `122bc7512` `cff5b8948` `4d96f3b7d` `aa3214224` `2e0a9cf3f` `073dcdabc` `5e39d866f` `b0de0d853` `6241a1cbd` `5a1c1e5bf` `862bbd79b` `39e5d558d` `9e06d1bf8` `a5d786ea6` `11de73e0b` `fdc880c5a` `7e70271f9` `15d715317` `8d0047b49` Every page reads its text from the dictionaries: settings and the update banner, the app shell, match list and batch bar, the report, the stats and developer pages, AI model labels, main-process dialogs and errors, and recorder / managed-OBS status. English gets real ordinals and plurals.
+- `128419a4c` `caf3d99bf` `72577852d` `2304a5b6c` `fe6b38987` `5739ee258` `32ab06a17` `04b46717b` `f8145a81c` `d3ab95fa1` `562949d9f` `e29df7b75` `6ea531faa` `175c38a32` `faedb0457` `4355ea8cd` `18d2a3fce` `5dee61752` `60bce9c3a` `aea5a5585` AI content follows the app language: the language toggle on the report's AI card is gone, and an AI result generated in the other language is still shown, labelled, with an offer to re-analyze it in the current language. Coach chat, deep dives, window analyses, batch runs and the cohort comparison each carry their own language, so a run in one language never writes into the other's slot. Deep-dive labels and the window anchor follow the UI language; learned rules written only in Chinese are shown, labelled, in English mode.
+- `e8d76a361` In English, spell names from a Chinese game client are shown under their official English names.
+- `68a624aff` `11794c7ec` `cf252ee46` `f2fbbb658` `abca1b413` `241203d55` `f699d55ad` `cdff392c8` `b23cafac6` `ce1b964d0` The match data sent to the model is unchanged and stays in English in both languages; in Chinese mode every prompt is byte-for-byte what it was. Tests pin this, refuse new Chinese text outside the dictionaries, and check that an English report renders no Chinese.
+- `6ceeea67c` `d8c25d36c` `5f2ba4280` `1eb2bf870` `625742764` `0b14df29a` `0b1f82d0a` `e4c704e74` `f64223de7` `04964b8d6` `1be7e5dd6` `5f3c39ba7` `3761dbf56` `c94566d87` `6d95f6f18` `50ae7bdba` `dc0668739` `cef9b37cd` `90829f367` `3b75f8972` `66ca8934b` `f14af150d` The Chinese report no longer splices English analysis phrases into its sentences: mistake-card phrases, DR level (`递减 50%`), healer exposure, dispel priority, burst danger level, `(no press)` and spec names are worded through the dictionaries, and a Chinese-language gate runs on a real-match cover set (its false flags 62 → 0). A language switch keeps the events list's scroll, the density buttons' focus and open key-moment rows, and drops old-language AI rows from the recording feed.
+
+### Desktop — report, replay and record page
+
+- `e0102b24a` `0bb1ad439` `6d1696b5e` **New report direction**: the death headline is the page's one raised surface — the death time, who died and the recap's reasons (available, not pressed / could give, did not / wanted to give, could not), with the HP curve inside it and the dead unit's curve leading. Match KPIs sit under it as a plain row; kill-attempt bands are kill red. Replay: every death is a red tick on the scrubber (click to seek) with a "watch the 5 s before X died" button, and the GCD lanes share the width, so a sixth column is no longer cut off. Record: the trend sparkline sits beside the rating, and a first rating under 1000 reads as a new character. New palette, condensed numerals for times and headline figures, explicit Simplified-Chinese fonts; batch AI analysis is folded to one line by default.
+- `353c9652d` `b788e555e` Visual pass: cards are surfaces, not outlines; each colour has one job (accent = clickable, win / loss = result, gold = warning); no text under 11 px. A summary sentence about our side's last death sits above the KPIs; the batch checkbox shows on hover, focus or when ticked; the record overview is one list.
+- `9e56a0d76` `e90da97e5` GCD lanes pin what a death recap established in the lane of the player it is about — "X available, not pressed", "X controlled, could not press" — and the report headline reads the same predicate. The character switcher is one dropdown; the sessions table sizes to its content.
+- `c1d874d39` `2ce4285ad` `7db95383c` `97de75594` **Per-character record page**: the overview has one card per character with a line per bracket (rating, change, W-L, sparkline); a character page has bracket tabs, a rating chart, a per-session table and comp / map / recent cards. Only the recorder's own rating is used. A Solo Shuffle 3-3 no longer reads as a loss. Avatars are spec icons in class-coloured rings (a rebuild-index button fills in older indexes), and the mistakes notebook follows the page, per character. Report polish: ally cooldowns grouped per player in the burst ledger, repeated casts as `Name ×N`, short unit names with the full name on hover, amounts abbreviated the same way within a column.
+- `4c56bc317` `9d5625f10` Second UI pass: the KPI mistake count counts your own moments (teammates apart), the burst ledger shows "(auto-proc)" instead of an analysis token, the death recap gets a "teammate wanted to give but could not" line, a pet source says whose pet it is, and a GCD lane header is struck through only once the clock passes the death; layout fixes in the recap, kick table, match list, settings and record cards.
+- `d4301683f` Damage / healing / taken / healed curves draw one smoothed (3 s) curve per unit instead of stacked bars; hover reads every unit's rate. Totals are unchanged.
+- `4114f8794` Waiting states: a dark splash before the app loads, a "reading match library" pane instead of a flash of the onboarding, a playhead sweeping the empty HP plot while a match opens, and an AI wait card with elapsed time, backend / model and the current step. Animations stop under reduced motion.
+- `e26f3dd93` The cast lane names no target for a self-only defensive whose cast row names a unit it cannot have landed on — Survival of the Fittest, or Obsidian Scales on the other side (1,119 | 1,013 rows).
+- `9941c4cb8` `7c5433a8b` `80399632f` `b23d23980` A defensive that covered something gets no panic badge (badged presses 1,336 | 652 → 500 | 167, with the next item).
+- `bc169ae20` `6489e19a0` `ff3c3825d` The panic badge does not judge a press after the round's end.
+- `8caae6f21` Healing received reads absorbs grouped by victim (totals off 7,036 | 5,910 → 0).
+- `5ca9369b2` `832802b2e` `98dcbab7d` `50fab5e84` A deferral shield's absorb row is no heal in the healing report or the healer offence index.
+- `80242f6ea` `421ef4b32` A hidden Solo Shuffle timing radar page for development builds; packaged builds never show it.
+
+### Desktop — reliability
+
+- `e7a0bb89f` `5b88541e8` `bc2982845` `e794294dc` A deep dive overtaken by a re-analysis no longer blocks the new one; a failed cache write is reported, and a batch counts it as failed instead of done; a late load no longer replaces a newer result.
+- `3396b51b3` `5b7ab4522` `2ea690d6a` `2e6c8ed5b` `edc889eda` Managed OBS: quitting the app while OBS is still connecting stops the connect cleanly — no recording starts after shutdown and no late event is handled.
+
+### AI analysis — burst windows and what answered them
+
+- `2888b5039` **A control answers an enemy burst when it lands** inside the response span; the printed time stays the press (ruling R109; 27 lines restated, 10 new, 15 gone over both captures).
+- `aa1712662` `1a2e25a8d` `d823c2fb1` `90b78acbe` `14ae9e146` `2eebb2088` **A root answers a burst only on a melee spec** (root answers 525 → 348 | 354 → 201, with T391). A silence's end prints on `[SILENCE]`, `[TRINKET]` and `[ENEMY TRINKET]` (`Fireblood broke this silence after 1s`), and a racial break of a silence reads its caster's own DR level.
+- `c5bf51ee0` `3dda5fbef` `d20cd2e00` `06cb7ef81` `12771ac9c` **A disarm on a weapon-dependent spec answers a burst**, never credited over a hard control (disarm answers 0 → 97 | 0 → 114); the engine's answer and the printed one agree (259 | 210 → 0, with T370).
+- `612d11df1` `10b002c86` `c7db2f542` `7fc206b9e` `5fe27a79f` Anti-Magic Shell answers a burst as a wall, and the response span opens at the opener's own millisecond (rulings R112–R114).
+- `904244e7b` `02dc81c5b` `5fe27a79f` Team healing walls (Tree of Life, Spirit of Redemption, Ancient of Lore) are named in `[BURST ANSWERED]` (30 | 30 → 0 unnamed).
+- `9de7f3847` `577c35160` `d778898b5` The burst ledger ends a press at its caster's own copy of the aura when a teammate's or a stolen copy ran on (rulings R83, R89, R94); the no-ally sentence reads `No ally offensive CD on you during this burst.` (3,080 lines on the 605), and the report chip follows.
+- `07f8d548f` `074bb2795` `c9ad90cdc` `4821e601b` `2b3517298` `6ee079490` `398e142c8` `5a08be472` `a5fe0f371` The burst ledger keeps a wall only where its damage met it — a wall that refused one of the holder's hits stays — and names the press in the burst's first second as its opener (rulings R102, R116); `Target had a major defensive up` needs ledger evidence (opener pressed after it opened 15 | 6 → 0; wall school printed with no ledger wall 80 | 35 → 0).
+- `51471193f` `1787cd685` `78c2ad593` `c10c1332a` `fc1072e4d` Burst readers stop at the round's end, and the round-ending death's own second counts as pressure (rulings R111, R117).
+- `cf9e40f00` `9539ffa26` `fb9f52fa0` `0a4590179` `fc1072e4d` The burst ledger counts a channel's trailing or absorbed last tick.
+- `2da6bed87` `d2088211c` `7bf4a809e` `2657bf57e` `5e2530001` `e493845bc` `09496badf` `ccdda7192` `2006aa84f` `9f9c36368` `7e4724732` `8f5b169a2` `dd8ac4aa5` `647279603` `8979c724e` `cb53c2111` `3d2131cfe` `02ca1dbcf` `f5bcc88ea` `404fe434d` A burst aura with no logged end that the log shows still up runs to its last evidence — its own hits or heals, or a refresh plus its official length — capped by the next press, a death or the round's end.
+- `1d38bc4b0` `932b29829` `bd6222c7a` `2c2442ff1` `8f769af7a` `a8a050fa7` `7c52effab` `98917313b` `e4a340d26` `1700582db` `4be442dd2` `58fb3a295` `4a1561baa` `5bb4669f7` `3bdef92f5` `13451124c` `2a1623bcc` `32132ab13` Aura lives and offensive-aura ownership come from one builder for every reader, and a reflected copy of an offensive debuff on its original caster is no evidence that cooldown is active.
+- `5d99f9d95` `0eef9f023` `4d0149167` `5e09aa094` `be7e2b840` `d75764215` `72420d1b0` `056b8b9d2` `1c5c5e508` `e3b231f6b` `3352ecba9` `e7ece94dc` `de1a8a827` `341b5e0ae` `7be6b5533` `2da7483ff` `bf3f6780e` `ea455215d` `c46520241` `07eadc4bf` `fee54e38b` `f6237e9d8` **Deferral shields** (ruling 2026-11-26): their absorb rows are the attacker's damage — Brewmaster Stagger included — and the deferred-damage legend says so in every context. A kill attempt whose damage sent and taken differ takes the most-sent enemy inside the bracket that clears the 30k floor instead of being dropped, and the team focus share is held to 0–100 on kill attempts, the burst ledger and the desktop cards.
+- `7d204c1a2` Refractive Images is a deferral shield and Refraction its deferred damage.
+- `2d5aa855e` `5c4bbca1b` `2720356b2` `af74caeab` `37106263e` `216adaa5b` `df2d2c105` `0e0bfdb85` A Mistweaver's Fortifying Brew holds damage back into Stagger: its absorb rows are a deferral, and the held part prices the wall.
+- `466278ae7` `b526efdb9` Health moved onto a unit by its own side is out of a crisis's damage and its attackers.
+- `2b66993a8` `d9538f287` `bff637824` A dispel backlash never counts toward burst danger.
+- `8ee1b447a` `b3ec1a981` `96361cd8b` `d9538f287` `0d46dcc8d` `be04f89fe` The burst healer-CC share and the offensive window's CC seconds read the control instances themselves.
+- `cc7650b6c` A proc's healing after a break press is no self-heal answer; the owner's own press of the proc's spell keeps its credit (no printed change on either capture).
+
+### AI analysis — kill windows, kill attempts and healer exposure
+
+- `0a700335f` `6e5d5a684` `11239fbd3` `08f23eb0e` `ab5d95f45` `3a2fa0efe` `476c199af` `ba85256d6` `bbad9cd59` `05880c942` `18d978bac` `ec6455033` `2d9b2f058` `97a473fce` `ad0d22ebf` `e62f33eac` `439eb85cc` `9504392a2` `d460f41a8` `dd0ba4f16` **`[HEALER EXPOSURE]` lists only threats that could land**: the healer targetable (not invisible, in Cyclone or charmed), the threat in reach of its own cast, the stun's creature type matching (no Wake of Ashes on a Humanoid). Lines -1,647 / +1,333 | -1,203 / +906 with the two below.
+- `70e5826ab` Capacitor Totem threatens within its 40 yd bound only while its press is in hand.
+- `cb77d94db` `d956199bf` `cb03d7cac` `829b9a3dc` `de2b75df3` `ae8422e9d` `e7a0d6b0b` A position is never interpolated across a long gap with no rows (interpolated control distances 1,960 | 1,716 → 0).
+- `d98463369` `83602107b` `754173cbc` `b2a5ee3cc` `721ab525a` `5fe27a79f` A FAILED kill attempt that met a trinket or break names the external after it — `; saved by external (Y)` (617 | 576 → 0 unnamed; rulings R98, R115).
+- `3f0c55864` `9045e946f` `dea3aad98` `f2c584c19` `3935a1d7e` `8f434cdfe` `7a74bea1c` `1870a8210` `2d2579a86` `2eee974a2` `114e9e16c` `03d48f070` `b92e01a4c` `da2b924b6` `1ebb13223` `ebd2a6e21` `799f20269` `dd74aebeb` `863192e5f` `7d7a161f4` `fc9c5f332` `6e9923356` A Well-Honed Instincts Frenzied Regeneration gets its own `[ENEMY DEF]` line tagged `[no press logged]`; KILL ATTEMPTS reads it `self-saved`, or `popped` at the press when the druid's own press follows. The `[PROC]` legend now says exactly what `(no press)` and `(with X)` prove.
+- `aff28b44f` Defy Fate's cheat-death proc prints on both sides.
+- `010a49144` `80929917d` `4a8759539` Purgatory and Kill or Be Killed are cheat-death procs on both sides and print their line.
+- `94f7bff25` `3d1ec5c39` `6ec8adb2c` `465d7d17a` `330937ca2` `ab429387c` A kill-window hold of an Anti-Magic Shell press ends at the shield's own removal (GH #223, ruling R50).
+- `df5471521` Guardian Spirit's Guardian Angel clock starts at the pressed buff's end on its own target.
+- `636f9b2ff` `6e12e1ebd` `7ebd0b176` `ec3a943ba` A Guardian Spirit that Divine Hymn puts on the priest is no press.
+- `eb8020d00` `782a2181d` `c3cbe7a91` `4c31471cc` `f368b813f` `2c829b82e` `b53be2bb3` `6762e89ff` `b03e71ace` `9d9527b70` `77265b869` `9239bc215` `48b67c137` `26df1e9e3` A Vanish its holder ends with its own action is not a forced immunity, and the clause names what ended it (203 | 141 → 0).
+- `f8cd806b2` `ae0f23d68` An enemy Feign Death without Survival Tactics prints `Feign Death (drops targets; no absorb without Survival Tactics)` (81 | 18 lines).
+- `18edcdefe` `9bcaeb3cb` The Aura Mastery `[CD PRIOR]` cohort is the wall's own; presses under Concentration Aura are out of it.
+
+### AI analysis — kicks, controls, silences and disarms
+
+- `76e22b37d` `e0ab2d9a8` `cd1b9ed11` `6de36bc41` **`[DISARM]` line** (ruling R105): our disarm on an enemy prints target, by whom, length and trinket break, and a refused disarm says PARRIED / DODGED / MISSED (3,658 | 3,594 lines).
+- `c30d53a93` `2933233a0` A disarm or root the round ended on is never bound to a trinket press, on either side.
+- `18af91f09` `3604eee58` `95c34a2c0` **A silence with its own cooldown is a control** (Shadow Priest Silence, Strangulate, …; ruling R107): it prints `[YOU] [CC]` / `[TEAM] [CC]` lines, and a refused one shows `[IMMUNE — …]` / `[MISSED on …]` on the press line.
+- `95c34a2c0` A silence press line carries its landing's DR (`[DR: Silence Full]`), and a silence reflected onto its caster counts as DR history.
+- `10e2ac91e` Teammates' and pets' kicks refused by an immunity print the `[KICK]` missed line (ruling R106; 173 | 188 lines).
+- `b63e75995` `bc2076d64` `c3cebae51` `1d07b6226` `8b6143006` A kick is no longer called "JUKED by fake X" when the faked bar may have lost its target; Touch of Karma stacks print once; Aspect of the Cheetah reads 16 s for a hunter with Aspect of the Fox.
+- `11c97e2d4` `29d37a8a3` `749b60ad7` `526ad2fd4` `478f21a4b` `27739cb1c` `13affb755` The owner's Command Demon is not a pet Spell Lock.
+- `478f21a4b` `9c5d2d989` `1c27c5880` A pet's baited kick counts for its owner.
+- `649c079c3` `43fef2a11` `8480c4954` `a73d35bf9` `aeb356ec1` `fa68ff018` `e41314fc8` `7fdb43394` `399e09894` `23124e125` A later, separate failed cast is not the bar's end, so cancel counts are whole.
+- `9897420e7` A kick's lock does not stop a late action-bar override while it sits on the bar.
+- `296cabd50` A kick-eaten lock no longer ends on an action-bar override gained after the kicked cast began.
+- `d6a9f5c7d` `34d3ded0e` A Marksmanship shot's range is a floor (Sniper Training): the kickers-in-range count is no longer stated exactly where it cannot be.
+- `ab3573ba8` `1005553f0` `c08671d3d` `479e052b8` `91321c950` `31fc11b89` `a6a062bb5` Interrupt readiness reads the shared cooldown model (GH #159.3).
+- `8af658c07` `d7d3d7a79` Gap-closer readiness reads the shared cooldown model (GH #159.1; impossible gap-closer recasts 1,388 | 1,191 → 917 | 583).
+- `06420baf5` `8ce967a5c` `5c98ca1a8` `44218e5da` `f5176d78f` `fcf6b4669` The Mass Dispel / Cyclone window's cooldown gates read the shared model (GH #159.2).
+- `3af14aaed` `1a2507d6c` `0e6612474` `8be936c0e` `a07f5c735` `98bb71674` `44ee6cdb1` A Medallion pressed while unseen spends the PvP trinket, read as an interval in every trinket reader, and its countdown prints as `≤Ns left` (GH #159.5).
+- `77e87de52` `992f61849` `42446f114` `1a6d440a7` An Adaptation lockout wiped by its holder's death reads ready at its application plus 60 s, not at the wipe.
+- `ef8162e50` More DB2 control aura types count — possess, pacify-silence, AoE charm and one more (95 → 114 ids).
+- `b0ed9931d` `3058addfa` `b56105f97` `4fa0aa64c` `79aaa9218` `4863c85b5` `4909cf764` `2e5bfd29c` `798e390f6` `ab53be375` `908af9055` `8eed3f151` `10f8ca1b0` `f57fe7f8c` `6e12e1ebd` `7ebd0b176` `ec3a943ba` `77b880096` `689351c7f` `5a919bc3c` 12.1.5 control and dispel gaps: no hidden press is inferred without a charge, and a batch row with no charge is read as the run already under way.
+- `e01fa5bab` `07290dfc8` `3a39c4e89` `968506949` `a01e05ce3` `66b1980ec` `1c3c19278` `910b21bd4` `d61849919` `2ecb20c35` `98b0cc66b` `5e03d0ec2` `78f57c290` `ff02e8efa` `f6a497dc9` `22b318e92` ABILITIES INTO IMMUNITY/DR: a cast that landed before the immunity or wall opened is no cast into it, and a cast leaves a wall's count only on positive evidence (over / under 185 / 14 | 198 / 9 → 0 / 0).
+
+### AI analysis — purges, reflects and enemy lines
+
+- `f54355b7b` `93069fcf6` `31b34ac18` `fdaccf809` `5b934284d` Improved Spellsteal's 4 s makes a talented Spellsteal mage a purger with a cooldown; a missed-purge line no longer names that mage while it is down (GH #159.4, ruling A19).
+- `4bc9d4739` `ec407090d` `4ebc72767` `[REFLECTED]`: a Spell Reflection return goes to the reflect its own millisecond names.
+- `da1f72779` `aa1b6960f` `f65b22c00` `832f79f32` `1f38d4b05` `e122a60b3` A press's small reflected chains combine with its companion damage once their sum reaches 5 % of the caster's max HP (ruling B1).
+- `c2e944b47` `[ENEMY HARD CAST]` reads the bolt's own cast id.
+- `51658c2f4` Ancient of Lore stays an `[ENEMY DEF]` self-save.
+- `d8d671ace` The HP on an `[ENEMY DEF]` press line is read at the press when the aura comes from another cast — the reading before the press's own heal (73 lines over both captures).
+- `7e831ef1b` `afb389530` `969d074be` `ad8c3034f` `b70ce4498` `4b664f6cd` `2b57f8e8e` `6e3fda892` A press's triggered heal logged a millisecond before its aura row belongs to the press, and its HP is read in place.
+- `ea00a3316` `88c3f186e` `12e0d4ae8` `69cba158f` `f26a5ccc6` `265b3f7e6` Your own Vanish whose stealth ended early names the press that ended it — `ended by your own Cheap Shot` (266 | 228 lines; ruling R121).
+- `0dc175f84` Spectral Illusion is a passive proc, not a cast line (15 | 33 lines removed).
+- `bc5b76e03` A teammate Mistweaver's Transcendence: Transfer prints its `[PRESS]` line (71 | 162 missing → 0).
+- `6c4c7b33f` `[NO HEAL CAST]` ignores placeholder range rows of 100 yd or more.
+
+### AI analysis — press lines, durations and cooldowns
+
+- `cee53f290` `02603ecf8` `4aa42a766` `ebb8a9474` `9e3f575d6` `a14dd8587` **Haste-scaled cooldowns** also come from class passives and DB2 charge categories (GH #219); Frenzied Regeneration joins the set and its `[RES]` entry prints as a bound.
+- `f950061c8` `81107d1a5` `1717c6ff6` `1e84e57fa` `335f6ead7` `afe07512a` `8c45f78c5` `0c04102a3` A haste-scaled cooldown is priced with the player's logged haste rating — the parser now keeps the stat block of COMBATANT_INFO; printed figures keep the stated cooldown.
+- `51f6a135d` `62795c649` `cb1ac8f44` `3b264f162` `e743e285f` `af903844c` `1a7af8aa9` The Mistweaver kick's cooldown reads Thunder Focus Tea and Rushing Wind Kick.
+- `d2c42230c` A Windwalker's Rising Sun Kick and Fists of Fury read Sharp Reflexes and Zenith, and Rushing Wind Kick leaves the kick's charge alone.
+- `1b4a553ad` `f9f984a53` `28cc29e3e` The Mistweaver 12.1 4-piece proc's kick is a free press (GH #231).
+- `cd232090c` `96d367613` `0f7438f86` `484d0e6cf` Outlaw: Restless Blades is credited per press (rulings R119, R120).
+- `6cc8374e3` `fae39849e` `0b8d70411` `5c6a35f1a` `484d0e6cf` Roll the Bones lasts its enhancement's length, Between the Eyes counts its supercharged points, and an Everlasting Elements Earth Elemental lives 36 s.
+- `4851a156d` `898321c52` Between the Eyes gains `lasts` on its press lines, and Holy Bulwark refreshes drop a wrong `lasts 20s`.
+- `15b2c3b92` `88dbb84af` `25d529318` `ae25b85e9` `08b301eee` `8854df2f3` `27500e22e` `3bfd20073` `930810ebe` `4599816c5` `9f67ca7cd` `05f16c167` `64d3c614c` `4ac7b8f68` `6fb434b2c` `746f49ab8` `0828a9dad` `d587f2307` A `[PRESS]` whose window an effect took over reads its length from that effect (Tricks of the Trade `lasts 30s` → `lasts 10s`), and a channel measured by its bolts ends at its bolts.
+- `bc899cb18` Brewmaster brews read Keg Smash, Tiger Palm, Face Palm, Blackout Combo, Meditative Focus and Black Ox Brew's refill.
+- `32de13dfe` One charge given back on a one-charge pool is a reset.
+- `ce9d4c928` Call of the Elder Druid's extra charge keeps a second Frenzied Regeneration within 2 s as its own press.
+- `bf7ddab76` Void Metamorphosis prints as a press, though the log writes only its form (GH #193).
+- `40b35085e` `522df2594` `64eb55a83` 12.1.5 went live in Europe a day after the Americas: European logs of that day read the pre-12.1.5 Holy Priest cooldowns.
+- `aad626651` `48658721e` `e260c2a9c` `71625f615` `6adfc7329` `8ca0cda92` `7178d00b8` `8765fdc6e` `e0db78213` `7d7f6edb8` Dark Transformation, Pillar of Frost and Combustion read their extensions.
+- `6c9b90462` Breath of Sindragosa and Arcane Surge read their real durations.
+- `82e72977b` `205079166` `77bc9317d` `cc893c607` `d2e32f182` `8e4e670c5` `5e3789bcd` A Havoc demon form runs through its presses and Eye Beams, and Shattered Destiny lengthens it.
+- `9d93f5d0c` `a677b0c22` `a88d5b9a1` `3c4fc947d` `780681f58` Havoc 12.1 4-piece: an Essence Break's Cycle of Hatred stack takes 2.5 s off Eye Beam.
+- `0befea568` `5d72338f0` `d227163c3` `50acf477b` `94538eb7f` `f0ae7424c` `f5bcc88ea` `860c3c453` Kingsbane's stacking buff is the press's own effect, never a second `Kingsbane (no press)` (ruling R108).
+- `3fc3dcc59` `d4a305df9` `2701e6e30` `40354c033` `1b3230dba` `a9878266e` `084109b44` `ba0a10a98` `37ede9481` `404fe434d` `5b84bdb27` `20e5b8ea1` `112dc8cd1` `3665a9525` `ff2f29058` `1a1ba88c7` Ebon Fever cuts Virulent Plague and Dread Plague to 18 s, and a re-stated or re-pressed DoT re-anchors like a refresh.
+- `8e58b0698` DoTs are priced at the length the game gives them — Corruption, Moonfire, Shadow Word: Pain, Vampiric Touch, Primal Wrath's Rip.
+- `2c4e409d2` Melt Armor gains 12 s for a second Deep Breath hit on the target.
+- `05955afec` `85cfe501d` Dawnlight grows with Endless Gleam strikes and with each charge spent on a target carrying it (user ruling).
+- `de6cd0e55` `7aa5652ff` Voidblade, Pierce the Veil and Tiger's Fury read their talent-scripted cooldowns.
+- `312de4eff` Spiritwalker's Aegis and Grace last their talented length.
+- `85c0faac8` `df2b06acb` `da05e6e38` `ce265cf7a` `16494d368` `5d19676b9` `f0f9eac44` `be5f4322c` `db27f8510` Demonic Circle: Teleport under Impish Instincts takes time off from melee, ranged and physical hits (user ruling 2026-11-26).
+- `1bc3b6e6d` `11fe75d03` A cut empower hold's cast row is the cast inside it, matched exactly and in log order.
+- `d7a98eb65` A teammate's Lead the Charge gives 3 s back to a movement cooldown (Divine Steed, Shimmer).
+- `9c26d1df0` Tear runs 6.4 s under Circle of Life and Death.
+- `9f7878d15` `f4c044d52` Rescue is the rescued unit's own row, not a press.
+- `b94f4b58f` A kit's soonest return is never above the unit's own shortest recast.
+- `30f1c247b` `c6a52fc2e` An unseen save says `removed early` only when even its unseen life falls short.
+- `7eeb2b551` `d295308ba` `0157c5df3` `2c5281385` Three small slips: a grip stop is no cancel, a kicked bar is no refusal, and The Hunt's effect span.
+- `bdb066197` Vicious Agility gives back both ways; Save the Day's window is its own aura.
+- `2f140f2ea` `ab7cb31b2` `c41a571c5` Soul Immolation's reset, Cenarius' Guidance counting the Dryads, and the Windwalker 12.0 4-piece are modelled.
+- `9df453cd2` `0c84e9607` `f2c57de80` `232010388` Cenarius' Guidance reads Treants and Dryads seen only through the owner field, and each fade as a window.
+- `96443f747` A released Stasis is read off its doses — names, upgraded and silent spells.
+- `5661dad00` `22a627e36` `7c46f065e` A Stasis replay is read off the storing aura's doses and the cast's cost.
+- `ac5648756` `855f8c0e7` `7263b5b45` Two Stasis doses in one millisecond stay two, each claiming its own press.
+- `1d0e09483` A no-press occurrence is the kit's own ability, not a second entry (468 | 549 duplicates → 0; GH #225).
+- `9147ecffe` `b55ea8129` Matted Fur is a rider absorb shield.
+- `00d61b136` A kick whose aura-less silence the owner's refused presses prove landed counts as landed.
+- `d544486db` A press onto another unit reads its target's HP up to its own cast row.
+- `7afdc88ad` A delayed control that the round's end cut off avoided nothing.
+- `863d7571b` `0c871f80c` `e1e9de62b` A press logged under its button's alias is the `[PRESS]` line's (missing press lines 1,964 | 1,839 → 15 | 18).
+- `7a47e7950` A summon's `[CC CAST]` names the summon, as its landing does.
+- `cb0942086` `ab87ca3fa` The heal in flight when Stasis began is one of its stored spells.
+- `bd9d74b4a` `2fddeb205` `5bd541441` `97124e1ca` `fff7d3f4e` `75b24712d` `ac5441509` `a2c099115` `5eb9557e0` Top damage sources read an absorbed part's own charm state and credit a split to its attacker.
+- `f4b8b5a62` A DoT applied under a charm keeps that attribution for every tick.
+- `921488642` `80ca1f9ef` `520f08ad5` `02b58efc0` `898321c52` `1a1ba88c7` A shapeshift form removed and re-applied within 5 ms is one aura (no false `[BUFF FADED]` or `(no press)` lines).
+- `a30d994ff` `a9485cc64` `ac56f8053` One Felblade press logging two cast ids in one millisecond is one press.
+- `2be0d9db7` `c5ed79b2e` Survival Instincts is priced by log date (the 2026-09-01 Feral hotfix).
+- `1df725947` `b9eeef831` `268d5f212` `f275a228b` `a858f8133` `eafd0c57a` Survival of the Fittest with Shell Cover is 33 %, not 25 %.
+- `e7d8017e6` `0190e9a50` `02603ecf8` Penance joins the haste-scaled table, and Swiftmend's cooldown reads Renewing Surge.
+- `556743b4f` `3a0c076a8` `9c290cd3b` `d9208df77` A press's own control debuff logged below Greater Invisibility's application in the same millisecond is the press landing.
+- `d60cebe33` `73936253a` `fb9f52fa0` `[RES]` gives no 8 s window to an enemy press whose triggered effect never logged.
+- `cd2a103f7` Our side's aura-only activations stop at the round's end.
+
+### Data and reference tables
+
+- `a29531f85` `9fb7d9ee2` `b916396be` The reference tables are regenerated twice — at the start of the round (GH #115 regen #8) and after the burst-answer changes — and the corpus build no longer holds each log's whole text in memory.
+- `269ad7e6b` `1d5fdf5bb` `d95c1bf1c` `bde03397e` `98033650b` `db1f99324` `8592f72a6` Data generation resolves Wago's live retail build only, and the scans read one DB2 build; a missing table fails the run.
+
+### Eval and verification tooling
+
+- `1e72d6bdc` `e1aafe080` `ab24c373e` `556a0e823` `7f8d02fd1` `78fec2955` The verify runner streams its reports, splits a walk into chunks (a crashed chunk is retried) and can rerun only the join.
+- `9ac48c0bf` `9894c0433` `c8b84add2` `e6fbebd3a` `20c915242` `122923a80` `54132c527` `8dba76f1c` `7778bf173` `1304357d0` `5d1e5fff7` `b86351f13` `a1593e01f` The scans compute shared producer readings once per round, and gates import the producer's constants; a full two-capture check takes 81 min instead of 104.
+- `42e5c4d68` `32a189717` `ce6d3c81a` The capture reads archived logs line by line, past V8's string limit (a 570 MB log now reads 66 rounds instead of none); two scans refuse an empty input instead of passing.
+- `5fe27a79f` `d7a81915b` `15d233362` `7f7df36e2` `1d511ed1f` `90053d171` `6e9923356` `e30ba354a` `fc52d0371` `3ea201c4b` `35019564d` `ffa60f7a7` `ecad92b57` `38b9f818f` `8883eec9e` `0fa3d91a6` `953b5c6f2` `f945c0ad6` `9e71bb262` `151459380` Scan readers that over-flagged right product lines now read the producer's own facts (burst answers, kill-attempt externals, reflects, channel tails, item spells, talented walls, invisibility).
+- `d7d3d7a79` `afd80722e` A scan checks that every gap-closer press was ready, asking the product's own gap-closer reader.
+- `d78c3227f` `b9ba245dd` `22b833d9b` `98be2bc73` `a739dd301` `d415716ca` `4dff2ac26` `ad612b4de` `d26e380c4` `43d56b99a` `9e8c4918e` `018af9fda` `e70a3ec25` `b0d60213b` `7c5045a74` Scan accounting: measurement and model-gap checks stay out of the violation total; recast scans handle undated and log-flush-stamped presses and bonus charges.
+- `0c59740af` `c074b6927` `d64d85694` `78ee44282` `f561ca2e1` `f64a3fe23` `eaa8ea6d0` `83b427124` `28fda3e66` `8e43c0bb3` `e0b036b44` `186095ca1` `0ecb2130e` `dd8782c8a` `cd95f55d7` `93b5f4bfa` `39d1525d7` `21a6d2d99` `9ec9f294a` `1c7b1980f` `47ac9a04a` `edae78da5` `9620791b7` `753f46b04` `56fe87357` `954a38ec7` `7d98dbe5a` `7df04886a` `30bcbf0e0` New and corrected gates: kill-attempt immunity school coverage, kill gates that call the product's own kill pick, range ground truth measured to the ally a buff landed on, save-cooldown impact priced as the product prices it, a press read on its variant id.
+
+### Other
+
+- `dd48063c5` `c5619da38` `e2f70e816` `afca439c7` `2f1dc2576` `28e29f20d` `0504b6669` `844a181d3` `e3c3d549d` `6f99ba53c` `5a60705d1` `9604e66b6` `d08525aef` `f2166cbe7` `38e829ab0` `7976fd3c6` `c749c2d0e` `979026145` `975cc591a` `739acbda8` `330b92bac` `0797ad7b3` Documentation: the language design and plan, the Language section in the READMEs, the round's hand-off notes, review-policy and knowledge notes, and the data build in the architecture docs.
+- `253e6de20` `9a50309da` `c3ef1118a` `589c36690` `893aa749a` `79c73a051` `55a598733` `5d2a671b5` `62924280d` `639d9af3d` `ec069ab8e` Lint, import order and test upkeep.
+- `bc2ca0574` `e479d06d8` `372b17034` `c711793af` `8d7bedfb5` `91bf75d67` `9ccfaa07b` `774b6ad1d` `8b4900581` `2df0d5a07` `b99904a02` `890e29f4e` `fe1ed13f5` `7753d26cd` `39054f6ca` `1a452ded8` `90c5773e4` `a4176b8d6` `647c5b7b3` `4fbd93ad8` `071d5d415` `3ba270c26` `1cb75c532` `8fa500591` `20f1f2c16` `87e3bc72c` `842058d06` `688756324` `e2ff2b94a` `c7c07f9e0` `7ae6a5ef8` `fa05323f6` `e5499a6b8` `dc62b0e9a` `d6be4e375` `c4cee5c06` `30873c72b` `20298905c` `499d336ef` `bed3b8fe2` `4b01fa0d3` `cfce9a4fd` `c1a20f4a7` `385084926` `affaabd3a` `3c068aa03` `ed40ed42b` PROMPT_VERSION bumps 664–692 and their history entries, one per bundle.
 
 ## v0.1.44 (2026-11-21)
 
