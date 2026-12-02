@@ -2582,8 +2582,10 @@ function auraPairedToCast(
 
 /** The press logged its own miss row (IMMUNE, MISS, REFLECT …) on the
  * ally it was cast at, within the cast-row lag (`CAST_ROW_LAG_MAX_MS`) —
- * the external never reached it. */
-function externalPressMissed(
+ * the external never reached it. The `[ENEMY DEF]` builder drops an
+ * unpaired external press on it (fact3 D24); scan5/listGap asks the same
+ * test of a listed enemy press with no line (GH #249). */
+export function externalPressMissed(
   caster: ICombatUnit,
   cast: ICombatUnit["spellCastEvents"][number],
   recipientId: string,

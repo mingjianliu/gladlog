@@ -733,10 +733,17 @@ export function pressRefusalMissRow(
     combat.units,
   );
   const intended = (r: object) => !copyRows.has(r);
-  // a hit a shield ate in full is logged as an ABSORB miss: it landed
+  // a hit a shield ate in full is logged as an ABSORB miss: it landed.
+  // The caster's SPELL_ABSORBED rows in `damageOut` are another unit's
+  // shield eating the caster's hits, filed under the SHIELD's id (parser-
+  // compat, attacker-keyed): never this press's effect (GH #249: 605
+  // ec7bd3f5 r4 0:53, a Dark Pact refused IMMUNE read as landed off a mirror
+  // warlock's Dark Pact absorbing the caster's DoTs)
   if (
     [
-      ...(caster.damageOut ?? []),
+      ...(caster.damageOut ?? []).filter(
+        (d) => d.logLine.event !== LogEvent.SPELL_ABSORBED,
+      ),
       ...(caster.healOut ?? []),
       ...(caster.missesOut ?? []).filter((m) => m.missType === "ABSORB"),
     ].some(

@@ -20,6 +20,11 @@
  * Kinds: `<filled|control|healerRacial|listed|offList|offListUnder45>/<side>/<noLine|kitOnly>`.
  * `healerRacial` (out of the total) is a healer's offensive racial window
  * (`isHealerHeldOffensive`): no line by ruling R55.
+ * `disarm` (out of the total) is an enemy's disarm press
+ * (`isDisarmPress`): its line is the `[DISARM]` landing (A54), as for a
+ * control. `refused` (out of the total) also takes an enemy external the
+ * `[ENEMY DEF]` builder drops as never reaching its ally
+ * (`externalPressMissed`, no event of the press; GH #249).
  * `control` (out of the total) is an enemy's control press
  * (`isControlCast`): its lines are the landing's, not a press tag's, and a
  * control that touched nobody has none. `offListUnder45` is out of the
@@ -45,7 +50,10 @@ import { isHealerHeldOffensive } from "@gladlog/analysis/src/data/healerHeldOffe
 import { OFFENSIVE_RACIAL_WINDOW_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
 import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
-import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
+import {
+  isControlCast,
+  isDisarmPress,
+} from "@gladlog/analysis/src/utils/castMissRows";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import {
@@ -54,6 +62,11 @@ import {
   unreleasedHoldMs,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { pressEffectRefusedAtCast } from "@gladlog/analysis/src/utils/enemyCDs";
+import {
+  enemyDefensiveEvents,
+  externalPressMissed,
+  isExternalSaveId,
+} from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   auraOffensiveOccurrences,
   NO_PRESS_SUFFIX,
@@ -89,6 +102,12 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
     SHOWN.map((shown) => `listGapPress|offListUnder45/${side}/${shown}`),
   ),
   ...SHOWN.map((shown) => `listGapPress|control/enemy/${shown}`),
+  // GH #249: an enemy's disarm press (`isDisarmPress`, the press lines'
+  // own test) prints at its landing on our team — the `[DISARM]` line
+  // (ruling A54), checked by singles1 — as an enemy control does: Sticky
+  // Tar Bomb lands ~2 s after its press, and a Faerie Swarm into a pet or
+  // reflected back disarmed no one of ours (605 | 1215: 2 | 4 facts)
+  ...SHOWN.map((shown) => `listGapPress|disarm/enemy/${shown}`),
   // T243: a healer's offensive racial is no cooldown line by ruling (A16 /
   // R55, `isHealerHeldOffensive`); the kit row keeps it, and one the kit
   // row lacks too stays a gap (codex 85-tk-L5-T243-1 #1)
@@ -121,6 +140,43 @@ function kitOf(lines: string[], name: string): string {
   for (let j = i; j < Math.min(i + 6, lines.length); j++)
     if (lines[j]!.includes("<cooldowns>")) return lines[j]!;
   return "";
+}
+
+/**
+ * GH #249: the `[ENEMY DEF]` builder (`enemyDefensiveEvents`) drops an
+ * external press its own miss row says never reached the ally
+ * (`externalPressMissed`, fact3 D24) — Blessing of Sacrifice / Ironbark /
+ * Anti-Magic Shell 410358 into an IMMUNE ally. The refusal reading above
+ * keeps such a press when anything of its name lands later or a summon
+ * follows (605 cbe5eb15 r4 1:44: a Grove Guardians summon 0.2 s after an
+ * Ironbark IMMUNE), so the gate asks the builder's own two answers: no
+ * event of this press, and its miss row on the ally it was cast at.
+ */
+function externalNeverReached(
+  ctx: IRoundCtx,
+  unit: any,
+  cast: any,
+  at: number,
+): boolean {
+  // the builder's own scope: an external save id cast at a teammate
+  // (`isExternalSaveId`; the recipient among the caster's own team)
+  if (!isExternalSaveId(String(cast.spellId))) return false;
+  const team = ctx.players.filter((u) => u.info?.teamId === unit.info?.teamId);
+  const dest = cast.destUnitId;
+  if (dest === unit.id || !team.some((u) => u.id === dest)) return false;
+  if (!externalPressMissed(unit, cast, dest)) return false;
+  const atS = (at - ctx.legacy.startTime) / 1000;
+  return !enemyDefensiveEvents(
+    unit,
+    team as never,
+    ctx.legacy as never,
+    roundEndMs(ctx.legacy),
+  ).some(
+    (e) =>
+      e.kind === "external" &&
+      e.spellId === String(cast.spellId) &&
+      e.atSeconds === atS,
+  );
 }
 
 export function run(ctx: IRoundCtx): void {
@@ -237,21 +293,24 @@ export function run(ctx: IRoundCtx): void {
       // Justice line deleted read `refused`)
       const off =
         side === "enemy" &&
-        pressEffectRefusedAtCast(unit, id, at, Infinity, ctx.legacy)
-        ? "refused"
-        : OFFENSIVE_PRESS_FACT_IDS.has(id) || FILLED_HEAL_IDS.has(id)
-          ? "filled"
-          : side === "enemy" && isControlCast(id)
-            ? "control"
-            : inKit &&
-                OFFENSIVE_RACIAL_WINDOW_IDS.has(id) &&
-                isHealerHeldOffensive(id, unit.spec)
-              ? "healerRacial"
-              : isRosterPressId(id)
-                ? "listed"
-                : isOffListPressId(id)
-                  ? "offList"
-                  : "offListUnder45";
+        (pressEffectRefusedAtCast(unit, id, at, Infinity, ctx.legacy) ||
+          externalNeverReached(ctx, unit, c, at))
+          ? "refused"
+          : OFFENSIVE_PRESS_FACT_IDS.has(id) || FILLED_HEAL_IDS.has(id)
+            ? "filled"
+            : side === "enemy" && isControlCast(id)
+              ? "control"
+              : side === "enemy" && isDisarmPress(id)
+                ? "disarm"
+                : inKit &&
+                    OFFENSIVE_RACIAL_WINDOW_IDS.has(id) &&
+                    isHealerHeldOffensive(id, unit.spec)
+                  ? "healerRacial"
+                  : isRosterPressId(id)
+                    ? "listed"
+                    : isOffListPressId(id)
+                      ? "offList"
+                      : "offListUnder45";
       const kind = `${off}/${side}/${inKit ? "kitOnly" : "noLine"}`;
       ctx.violate(
         "listGapPress",

@@ -934,4 +934,51 @@ describe("T29 R15 — a refused press's intent facts", () => {
     // inside the 2 s lead the press is pressedIn's, not repeated here
     expect(syncPriorRefusedPresses(w, [cd(67_500, 79.5)])).toEqual([]);
   });
+
+  it("GH #249: another unit's shield eating the caster's hits (its SPELL_ABSORBED rows, filed under the shield's id) is not the press landing", () => {
+    // 605 ec7bd3f5 r4 0:53: a Dark Pact refused IMMUNE, then a mirror
+    // warlock's Dark Pact absorbed the caster's DoTs — the caster's
+    // damageOut carries those rows under 108416
+    const DARK_PACT = "108416";
+    const shieldAte = (ms: number) => ({
+      srcUnitId: "e1",
+      destUnitId: "f1",
+      spellId: DARK_PACT,
+      timestamp: ms,
+      amount: 5000,
+      effectiveAmount: 5000,
+      logLine: { event: LogEvent.SPELL_ABSORBED, timestamp: ms },
+    });
+    const refused = scene({
+      spec: CombatUnitSpec.Warlock_Affliction,
+      presses: [[DARK_PACT, at]],
+      misses: [miss(DARK_PACT, at)],
+      hits: [shieldAte(at + 600), shieldAte(at + 7_000)],
+    });
+    expect(
+      pressRefusalMissType(
+        refused.enemy,
+        DARK_PACT,
+        at,
+        Infinity,
+        refused.combat,
+      ),
+    ).toBe("IMMUNE");
+    // a damage row of its own id still lands it
+    const landed = scene({
+      spec: CombatUnitSpec.Warlock_Affliction,
+      presses: [[DARK_PACT, at]],
+      misses: [miss(DARK_PACT, at)],
+      hits: [hit(DARK_PACT, at + 600)],
+    });
+    expect(
+      pressEffectRefusedAtCast(
+        landed.enemy,
+        DARK_PACT,
+        at,
+        Infinity,
+        landed.combat,
+      ),
+    ).toBe(false);
+  });
 });

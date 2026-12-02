@@ -1687,6 +1687,11 @@ const INDEX_A: PredicateRow[] = [
     mod: enemyCDs,
   },
   {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "externalPressMissed",
+    mod: enemyDefensives,
+  },
+  {
     file: `${A}/utils/refusedPress.ts`,
     symbol: "refusedPressCooldownState",
     mod: refusedPress,
