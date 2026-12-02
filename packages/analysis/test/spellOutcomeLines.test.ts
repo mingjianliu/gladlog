@@ -277,10 +277,40 @@ describe("reflectedSpells (0051f0c9)", () => {
       "133": 178_109,
       "11366": 178_533,
     });
-    // no naming: the nearest row, as before
-    expect(by(reflectedSpells([caster(false), unit("Player-W")], T0))).toEqual({
-      "11366": 356_642,
+    // no naming: the nearest row gives both to Pyroblast and leaves the
+    // Fireball with nothing — the log does not split them, so one line
+    // states the two together (T441, GH #225 E5, user ruling 2026-12-02)
+    const unsplit = reflectedSpells([caster(false), unit("Player-W")], T0);
+    expect(
+      unsplit.map((r) => [r.spellName, r.damageBack, r.unsplit, r.rowsMs]),
+    ).toEqual([
+      ["Fireball and Pyroblast", 356_642, true, [T0 + 4_914, T0 + 5_033]],
+    ]);
+    // one unnamed return among two spells is not that: nearest, per spell
+    const single = unit("Player-P", {
+      missesOut: [reflect("133", 4_914), reflect("11366", 5_033)],
+      damageIn: [back(178_109, 5_338)],
+      advancedActions: advanced(900_000),
     });
+    expect(by(reflectedSpells([single, unit("Player-W")], T0))).toEqual({
+      "11366": 178_109,
+    });
+    // two returns, each spell left with its own damage: per-spell lines
+    const each = unit("Player-P", {
+      missesOut: [reflect("133", 4_914), reflect("11366", 6_500)],
+      damageIn: [back(178_109, 4_920), back(178_533, 6_510)],
+      advancedActions: advanced(900_000),
+    });
+    expect(
+      reflectedSpells([each, unit("Player-W")], T0).map((r) => [
+        r.spellName,
+        r.damageBack,
+        r.unsplit,
+      ]),
+    ).toEqual([
+      ["Fireball", 178_109, undefined],
+      ["Pyroblast", 178_533, undefined],
+    ]);
     // codex -1 #1: a breaker another hit of that spell explains (a second
     // mage's Frostbolt in that ms) names nothing — nearest again
     const frost = unit("Player-P", {

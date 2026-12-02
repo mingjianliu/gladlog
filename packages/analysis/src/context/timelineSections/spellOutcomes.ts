@@ -19,6 +19,7 @@ import {
   groundedControls,
   type IRejectRun,
   ownerRejectRuns,
+  REFLECT_UNSPLIT_NOTE,
   reflectedLines,
   rejectRunWhy,
   sanctuaryRemovals,
@@ -103,7 +104,7 @@ export function emitSpellOutcomeEntries(
     const reflector = byId.get(r.reflectorId)!;
     const back = r.isControl
       ? " (a control — sent back at the caster)"
-      : ` (came back for ${Math.round(r.damageBack / 1000)}k)`;
+      : ` (came back for ${Math.round(r.damageBack / 1000)}k)${r.unsplit ? REFLECT_UNSPLIT_NOTE : ""}`;
     addEntry(
       r.atSeconds,
       `${fmtTime(r.atSeconds)}  [REFLECTED]   ${unitLabel(caster)}'s ${r.spellName} reflected${r.reflectCount >= 2 ? ` ×${r.reflectCount}` : ""} by ${unitLabel(reflector)}${back}`,

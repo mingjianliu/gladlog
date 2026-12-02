@@ -138,7 +138,18 @@ export interface IReflected {
    * own chain and its companions' chains share it (T406, user ruling B1
    * 2026-11-30) */
   pressKey: string;
+  /** the line sums returns the log does not split between its spells
+   * (T441, GH #225 E5, user ruling 2026-12-02): two or more Spell Reflection
+   * rows that name no spell, two or more reflected damaging spells they can
+   * have come back from, and one of those spells left with nothing by the
+   * nearest-row rule. The line names every one of them and says so. */
+  unsplit?: true;
 }
+
+/** The words a `[REFLECTED]` line of unsplit returns (`IReflected.unsplit`)
+ * ends on, after its amount. */
+export const REFLECT_UNSPLIT_NOTE =
+  " — together: the log does not say which spell each return was";
 
 /** How long after its cast a row is still that cast's: Touch of Karma's
  * 10 s (its rows run 3.3 s past the press; an Ultimate Penitence's first
@@ -922,6 +933,12 @@ export function reflectedSpells(
       }
       return pairs;
     };
+    const chainName = (c: (typeof chains)[number]): string =>
+      getEnglishSpellName(c.first.spellId!, c.first.spellName);
+    const unnamedRows: Array<{
+      ts: number;
+      chains: Array<(typeof chains)[number]>;
+    }> = [];
     const creditOwnId = (
       ownId: string | null | undefined,
       src: string | undefined,
@@ -931,6 +948,7 @@ export function reflectedSpells(
       let best: (typeof chains)[number] | undefined;
       let bestGap = Infinity;
       let namedAt: Set<string> | undefined;
+      const inReach: Array<(typeof chains)[number]> = [];
       for (const c of chains) {
         if (c.first.destUnitId !== src) continue;
         const t0 = c.first.logLine.timestamp;
@@ -953,6 +971,16 @@ export function reflectedSpells(
         // Nether Ward row 0.32 s after the Death Coil went to a Pestilence
         // reflected 0.49 s before it — printed 62k for 19k of ticks)
         if (![...c.ids].some(dealsDamage)) continue;
+        // a chain the row can have come back from directly (the gate's
+        // candidate window, `reflectOwnIdRowGap`)
+        if (
+          c.rows.some(
+            (r) =>
+              ts >= r - REFLECT_OWN_ID_LEAD_MS &&
+              ts - r <= REFLECT_DIRECT_RETURN_MS,
+          )
+        )
+          inReach.push(c);
         const gap = rowGap;
         if (gap < bestGap) {
           best = c;
@@ -960,6 +988,15 @@ export function reflectedSpells(
         }
       }
       if (best) back.set(best, (back.get(best) ?? 0) + amt);
+      // a Spell Reflection row that names no spell, with two or more
+      // reflected spells in reach: the log does not say which it was
+      if (
+        ownId === SPELL_REFLECTION_ID &&
+        namedAt !== undefined &&
+        namedAt.size === 0 &&
+        new Set(inReach.map((c) => chainName(c))).size >= 2
+      )
+        unnamedRows.push({ ts, chains: inReach });
     };
     for (const d of caster.damageIn ?? []) {
       // fact2 (2026-10-20, Spell Reflection): a Warrior's reflect comes back
@@ -1011,6 +1048,42 @@ export function reflectedSpells(
         isControl: isControlSpell(c.first.spellId!),
       })),
     );
+    // T441 (GH #225 E5, user ruling 2026-12-02, option a). A Spell
+    // Reflection return is a row under the reflector's own id; unless its
+    // millisecond names a spell, nothing in the log says which reflected
+    // spell it was, and the nearest-row rule above is right about half the
+    // time (T285: 12 of 26 | 13 of 36 in order). When two or more such rows
+    // stand among two or more reflected damaging spells and that rule leaves
+    // one of the spells with nothing, the returns are stated as one sum over
+    // the spells together, in one line that says so (b903ae7e r0 0:23: 50k +
+    // 125k both to Incinerate, the Chaos Bolt's line gone). Every other case
+    // keeps its per-spell lines. 605 | 1215: 6 | 8 events.
+    const unsplitOf = new Map<(typeof chains)[number], number>();
+    {
+      const group = new Map<(typeof chains)[number], number>();
+      let next = 0;
+      for (const row of unnamedRows) {
+        const ids = new Set(
+          row.chains.flatMap((c) => (group.has(c) ? [group.get(c)!] : [])),
+        );
+        const id = ids.size > 0 ? Math.min(...ids) : next++;
+        for (const [c, g] of group) if (ids.has(g)) group.set(c, id);
+        for (const c of row.chains) group.set(c, id);
+      }
+      for (const id of new Set(group.values())) {
+        const members = chains.filter((c) => group.get(c) === id);
+        const rowsOf = unnamedRows.filter((r) =>
+          r.chains.some((c) => group.get(c) === id),
+        );
+        if (
+          new Set(rowsOf.map((r) => r.ts)).size >= 2 &&
+          new Set(members.map(chainName)).size >= 2 &&
+          members.some((c) => (back.get(c) ?? 0) === 0)
+        )
+          for (const c of members) unsplitOf.set(c, id);
+      }
+    }
+    const unsplitEntry = new Map<IReflected, number>();
     const entries: IReflected[] = [];
     chains.forEach((chain, ci) => {
       const m = chain.first;
@@ -1034,7 +1107,46 @@ export function reflectedSpells(
         rowSpellNames: chain.rows.map(() => spellName),
         pressKey: pressKeys[ci]!,
       });
+      const u = unsplitOf.get(chain);
+      if (u !== undefined) unsplitEntry.set(entries[entries.length - 1]!, u);
     });
+    const combined = (
+      group: readonly IReflected[],
+      sum: number,
+      extra: Partial<IReflected> = {},
+    ): IReflected => {
+      const rows = group
+        .flatMap((x) =>
+          x.rowsMs.map((ms, i) => ({
+            ms,
+            src: x.rowSrcIds[i] ?? x.casterId,
+            name: x.spellName,
+          })),
+        )
+        .sort((a, b) => a.ms - b.ms);
+      const names = [...new Set(rows.map((x) => x.name))];
+      const lead = group.reduce((a, x) =>
+        x.rowsMs[0]! < a.rowsMs[0]! ? x : a,
+      );
+      return {
+        ...lead,
+        spellName:
+          names.length <= 2
+            ? names.join(" and ")
+            : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`,
+        damageBack: sum,
+        rowsMs: rows.map((x) => x.ms),
+        rowSrcIds: rows.map((x) => x.src),
+        rowSpellNames: rows.map((x) => x.name),
+        ...extra,
+      };
+    };
+    const maxHpOf = (group: readonly IReflected[]): number | null =>
+      group
+        .map((x) => x.rowsMs[0]!)
+        .sort((x, y) => x - y)
+        .map((ms) => maxHpNear(caster, ms))
+        .find((v) => v !== null) ?? null;
     const pctOf = (r: IReflected): number | null => {
       const maxHp = maxHpNear(caster, r.rowsMs[0]!);
       return maxHp === null ? null : (r.damageBack / maxHp) * 100;
@@ -1045,6 +1157,18 @@ export function reflectedSpells(
       done.add(r);
       if (r.isControl) {
         out.push(r);
+        continue;
+      }
+      // returns the log does not split: one line over the spells together,
+      // the one left with nothing named too
+      const u = unsplitEntry.get(r);
+      if (u !== undefined) {
+        const set = entries.filter((x) => unsplitEntry.get(x) === u);
+        set.forEach((x) => done.add(x));
+        const sum = set.reduce((a, x) => a + x.damageBack, 0);
+        const maxHp = maxHpOf(set);
+        if (maxHp !== null && (sum / maxHp) * 100 >= minDamagePct)
+          out.push(combined(set, sum, { unsplit: true }));
         continue;
       }
       // T406 (user ruling B1, 2026-11-30): one press and its own companion
@@ -1077,37 +1201,9 @@ export function reflectedSpells(
       // over the caster's max HP at the press's earliest row that has one:
       // a member with no usable HP sample does not take the line with it
       // (codex 85-tk-L3-T441-1 #4)
-      const maxHp =
-        group
-          .map((x) => x.rowsMs[0]!)
-          .sort((x, y) => x - y)
-          .map((ms) => maxHpNear(caster, ms))
-          .find((v) => v !== null) ?? null;
+      const maxHp = maxHpOf(group);
       if (maxHp === null || (sum / maxHp) * 100 < minDamagePct) continue;
-      const rows = group
-        .flatMap((x) =>
-          x.rowsMs.map((ms, i) => ({
-            ms,
-            src: x.rowSrcIds[i] ?? x.casterId,
-            name: x.spellName,
-          })),
-        )
-        .sort((a, b) => a.ms - b.ms);
-      const names = [...new Set(rows.map((x) => x.name))];
-      const lead = group.reduce((a, x) =>
-        x.rowsMs[0]! < a.rowsMs[0]! ? x : a,
-      );
-      out.push({
-        ...lead,
-        spellName:
-          names.length <= 2
-            ? names.join(" and ")
-            : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`,
-        damageBack: sum,
-        rowsMs: rows.map((x) => x.ms),
-        rowSrcIds: rows.map((x) => x.src),
-        rowSpellNames: rows.map((x) => x.name),
-      });
+      out.push(combined(group, sum));
     }
   }
   return out.sort((a, b) => a.atSeconds - b.atSeconds);

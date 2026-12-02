@@ -2404,6 +2404,11 @@ const INDEX_A: PredicateRow[] = [
     mod: spellOutcomeLines,
   },
   {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "REFLECT_UNSPLIT_NOTE",
+    mod: spellOutcomeLines,
+  },
+  {
     file: `${A}/data/channeledGenerated.ts`,
     symbol: "HASTE_DURATION_SPELL_IDS",
     mod: channeledGenerated,
