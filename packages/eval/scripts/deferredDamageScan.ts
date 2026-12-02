@@ -181,23 +181,34 @@ export function scanLegacy(
   return t;
 }
 
-export function itemsOfRawText(text: string | Buffer): IArenaMatch[] {
-  const items: GladMatch[] = [];
+/** Calls `onItem` with each round of a log as the parser finishes it, so a
+ * scan holds one round at a time: a wide archive's 66 rounds held at once
+ * ran out of heap (codex 85-gladlog-99-T422-1b #1). */
+export function eachItemOfRawText(
+  text: string | Buffer,
+  onItem: (item: IArenaMatch) => void,
+): void {
+  const one = (m: GladMatch): void => {
+    let item: IArenaMatch;
+    try {
+      item = toLegacyMatch({ ...m, rawLines: [] } as GladMatch);
+    } catch {
+      return;
+    }
+    onItem(item);
+  };
   const p = new GladLogParser();
-  p.on("match", (m: GladMatch) => items.push(m));
+  p.on("match", (m: GladMatch) => one(m));
   p.on("shuffle", (sh) => {
-    for (const r of sh.rounds) items.push(r as never);
+    for (const r of sh.rounds) one(r as never);
   });
   forEachLogLineOf(text, (line) => p.push(line));
   p.end();
+}
+
+export function itemsOfRawText(text: string | Buffer): IArenaMatch[] {
   const out: IArenaMatch[] = [];
-  for (const m of items) {
-    try {
-      out.push(toLegacyMatch({ ...m, rawLines: [] } as GladMatch));
-    } catch {
-      continue;
-    }
-  }
+  eachItemOfRawText(text, (item) => out.push(item));
   return out;
 }
 
@@ -214,8 +225,9 @@ async function main(): Promise<void> {
   for (const file of args.flatMap(rawLogFiles)) {
     files++;
     const ft = newDeferredTally();
-    for (const legacy of itemsOfRawText(readLogForScan("deferredDamageScan", file)))
-      addDeferredTally(ft, scanLegacy(legacy));
+    eachItemOfRawText(readLogForScan("deferredDamageScan", file), (legacy) =>
+      addDeferredTally(ft, scanLegacy(legacy)),
+    );
     addDeferredTally(total, ft);
     if (ft.rounds === 0) console.error(`WARN ${file}: 0 rounds parsed`);
     const fileDelayed = [...ft.byShield.values()].reduce(

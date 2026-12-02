@@ -71,6 +71,9 @@ export function rawLogFiles(arg: string): string[] {
   // a pipe or a device (`/dev/stdin`) is a log: it cannot be read twice
   // (codex 85-gladlog-99-T422-1 #3)
   if (!statSync(arg).isFile()) return [arg];
+  // a library log or an archive is a log, whatever its first line names
+  // (codex 85-gladlog-99-T422-1b #2)
+  if (/(?:^|[\\/])raw\.txt$/.test(arg) || arg.endsWith(".gz")) return [arg];
   const head = firstLine(arg);
   if (head !== "" && isFile(head))
     return readFileSync(arg, "utf8")

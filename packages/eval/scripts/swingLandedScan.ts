@@ -149,16 +149,29 @@ export type OffenceReport = (
 
 /** The matches / shuffle rounds of one raw log's text, parsed as the CLI
  * parses a file (one `GladLogParser`, default options). */
-export function itemsOfRawText(text: string | Buffer): GladMatchBase[] {
-  const items: GladMatchBase[] = [];
+/** Calls `onItem` with each round of a log as the parser finishes it, so a
+ * scan holds one round at a time: a wide archive's 66 rounds held at once
+ * ran out of heap (codex 85-gladlog-99-T422-1b #1). */
+export function eachItemOfRawText(
+  text: string | Buffer,
+  onItem: (item: GladMatchBase) => void,
+): void {
+  const one = (m: GladMatchBase): void => {
+    onItem(m);
+  };
   const p = new GladLogParser();
-  p.on("match", (m: GladMatchBase) => items.push(m));
+  p.on("match", (m: GladMatchBase) => one(m));
   p.on("shuffle", (sh: { rounds: GladMatchBase[] }) => {
-    for (const r of sh.rounds) items.push(r);
+    for (const r of sh.rounds) one(r);
   });
   forEachLogLineOf(text, (line) => p.push(line));
   p.end();
-  return items;
+}
+
+export function itemsOfRawText(text: string | Buffer): GladMatchBase[] {
+  const out: GladMatchBase[] = [];
+  eachItemOfRawText(text, (item) => out.push(item));
+  return out;
 }
 
 export function scanItem(m: GladMatchBase, report?: OffenceReport): Tally {
@@ -348,8 +361,9 @@ function main(): void {
   let files = 0;
   for (const file of args.flatMap(rawLogFiles)) {
     const t = newTally();
-    for (const m of itemsOfRawText(readLogForScan("swingLandedScan", file)))
-      addTally(t, scanItem(m, report));
+    eachItemOfRawText(readLogForScan("swingLandedScan", file), (m) =>
+      addTally(t, scanItem(m, report)),
+    );
     addTally(total, t);
     if (t.items === 0) console.error(`WARN ${file}: 0 rounds parsed`);
     files++;

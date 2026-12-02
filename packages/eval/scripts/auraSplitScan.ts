@@ -239,23 +239,34 @@ export function scanLegacy(
 /** The matches / shuffle rounds of one raw log's text, as the CLI reads a
  * file; each converted to the legacy shape (a round the conversion rejects
  * is left out, as the CLI leaves it out). */
-export function itemsOfRawText(text: string | Buffer): Array<{ id: string; legacy: IArenaMatch }> {
-  const items: GladMatch[] = [];
+/** Calls `onItem` with each round of a log as the parser finishes it, so a
+ * scan holds one round at a time: a wide archive's 66 rounds held at once
+ * ran out of heap (codex 85-gladlog-99-T422-1b #1). */
+export function eachItemOfRawText(
+  text: string | Buffer,
+  onItem: (item: { id: string; legacy: IArenaMatch }) => void,
+): void {
+  const one = (m: GladMatch): void => {
+    let item: { id: string; legacy: IArenaMatch };
+    try {
+      item = { id: m.id, legacy: toLegacyMatch({ ...m, rawLines: [] } as GladMatch) };
+    } catch {
+      return;
+    }
+    onItem(item);
+  };
   const p = new GladLogParser();
-  p.on("match", (m: GladMatch) => items.push(m));
+  p.on("match", (m: GladMatch) => one(m));
   p.on("shuffle", (sh) => {
-    for (const r of sh.rounds) items.push(r as never);
+    for (const r of sh.rounds) one(r as never);
   });
   forEachLogLineOf(text, (line) => p.push(line));
   p.end();
-  const out: Array<{ id: string; legacy: IArenaMatch }> = [];
-  for (const m of items) {
-    try {
-      out.push({ id: m.id, legacy: toLegacyMatch({ ...m, rawLines: [] } as GladMatch) });
-    } catch {
-      continue;
-    }
-  }
+}
+
+export function itemsOfRawText(text: string | Buffer): { id: string; legacy: IArenaMatch }[] {
+  const out: { id: string; legacy: IArenaMatch }[] = [];
+  eachItemOfRawText(text, (item) => out.push(item));
   return out;
 }
 
@@ -273,8 +284,9 @@ async function main(): Promise<void> {
   for (const file of args.flatMap(rawLogFiles)) {
     files++;
     const ft = newAuraSplitTally();
-    for (const { id, legacy } of itemsOfRawText(readLogForScan("auraSplitScan", file)))
-      addAuraSplitTally(ft, scanLegacy(legacy, { matchId: id }));
+    eachItemOfRawText(readLogForScan("auraSplitScan", file), ({ id, legacy }) =>
+      addAuraSplitTally(ft, scanLegacy(legacy, { matchId: id })),
+    );
     if (SHOW) for (const s of ft.shows) console.log(s);
     addAuraSplitTally(total, ft);
     if (ft.rounds === 0) console.error(`WARN ${file}: 0 rounds parsed`);
