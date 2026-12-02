@@ -4,9 +4,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -14,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import {
   openRunRoot,
   RUN_ROOT_ENV,
+  RUN_ROOT_MARKER,
   RUN_ROOT_PREFIX,
   runRootPid,
   sweepStaleRunRoots,
@@ -49,41 +51,62 @@ describe("测试临时目录沙箱(GH #253)", () => {
   const deadPid = process.pid + 1;
   const livePid = process.pid + 2;
 
-  it("清扫只删进程已死的运行根目录，活的、自己的、无关的都留着", () => {
+  /** A run root as openRunRoot makes it: directory + ownership marker. */
+  const plantRoot = (
+    base: string,
+    name: string,
+    marker: { pid: number; host: string } | null,
+  ) => {
+    mkdirSync(join(base, name, "inner"), { recursive: true });
+    if (marker)
+      writeFileSync(join(base, name, RUN_ROOT_MARKER), JSON.stringify(marker));
+  };
+
+  it("清扫只删本机这套 setup 建的、进程已死的运行根目录;活的、自己的、无标记的、别的主机的都留着", () => {
     const base = mkdtempSync(join(tmpdir(), "gl-sweep-"));
-    for (const name of [
-      `${RUN_ROOT_PREFIX}${deadPid}-aaaaaa`,
-      `${RUN_ROOT_PREFIX}${livePid}-bbbbbb`,
-      `${RUN_ROOT_PREFIX}${process.pid}-cccccc`,
-      "gl-store-dddddd",
-    ]) {
-      mkdirSync(join(base, name, "inner"), { recursive: true });
-    }
-    // hand-named entries under the prefix, owner dead: never touched
+    const host = hostname();
+    const dead = `${RUN_ROOT_PREFIX}${deadPid}-aaaaaa`;
+    plantRoot(base, dead, { pid: deadPid, host });
+    plantRoot(base, `${RUN_ROOT_PREFIX}${livePid}-bbbbbb`, {
+      pid: livePid,
+      host,
+    });
+    plantRoot(base, `${RUN_ROOT_PREFIX}${process.pid}-cccccc`, {
+      pid: process.pid,
+      host,
+    });
+    // fits the name, no marker: a hand-made folder (codex T462-1b #2)
+    plantRoot(base, `${RUN_ROOT_PREFIX}${deadPid}-backup`, null);
+    // a live run in another container sharing this temp dir (codex #1)
+    plantRoot(base, `${RUN_ROOT_PREFIX}${deadPid}-other1`, {
+      pid: deadPid,
+      host: `${host}-elsewhere`,
+    });
+    // marker of a different pid than the name says
+    plantRoot(base, `${RUN_ROOT_PREFIX}${deadPid}-mixed1`, {
+      pid: livePid,
+      host,
+    });
+    mkdirSync(join(base, "gl-store-dddddd"));
     writeFileSync(join(base, `${RUN_ROOT_PREFIX}${deadPid}-backup.tar.gz`), "x");
     writeFileSync(join(base, `${RUN_ROOT_PREFIX}${deadPid}-eeeeee`), "file");
+    const before = readdirSync(base).sort();
     const removed = sweepStaleRunRoots(base, (pid) => pid === livePid);
-    expect(removed).toEqual([`${RUN_ROOT_PREFIX}${deadPid}-aaaaaa`]);
-    expect(readdirSync(base).sort()).toEqual(
-      [
-        `${RUN_ROOT_PREFIX}${livePid}-bbbbbb`,
-        `${RUN_ROOT_PREFIX}${process.pid}-cccccc`,
-        "gl-store-dddddd",
-        `${RUN_ROOT_PREFIX}${deadPid}-backup.tar.gz`,
-        `${RUN_ROOT_PREFIX}${deadPid}-eeeeee`,
-      ].sort(),
-    );
+    expect(removed).toEqual([dead]);
+    expect(readdirSync(base).sort()).toEqual(before.filter((n) => n !== dead));
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "删不掉的旧根目录不挡启动，其余照删(codex T462-1 #3)",
     () => {
       const base = mkdtempSync(join(tmpdir(), "gl-sweep-locked-"));
+      const marker = { pid: deadPid, host: hostname() };
       const locked = join(base, `${RUN_ROOT_PREFIX}${deadPid}-lockdd`);
-      mkdirSync(join(locked, "ro"), { recursive: true });
+      plantRoot(base, `${RUN_ROOT_PREFIX}${deadPid}-lockdd`, marker);
+      mkdirSync(join(locked, "ro"));
       writeFileSync(join(locked, "ro", "f"), "x");
       chmodSync(join(locked, "ro"), 0o500); // its file cannot be unlinked
-      mkdirSync(join(base, `${RUN_ROOT_PREFIX}${deadPid}-okokok`));
+      plantRoot(base, `${RUN_ROOT_PREFIX}${deadPid}-okokok`, marker);
       try {
         expect(sweepStaleRunRoots(base, () => false)).toEqual([
           `${RUN_ROOT_PREFIX}${deadPid}-okokok`,
@@ -109,6 +132,9 @@ describe("测试临时目录沙箱(GH #253)", () => {
       expect(process.env.TEMP).toBe(root);
       expect(process.env.TMP).toBe(root);
       expect(tmpdir()).toBe(root);
+      expect(
+        JSON.parse(readFileSync(join(root, RUN_ROOT_MARKER), "utf-8")),
+      ).toEqual({ pid: process.pid, host: hostname() });
       mkdirSync(join(root, "gl-store-x", "deep"), { recursive: true });
     } finally {
       teardown();

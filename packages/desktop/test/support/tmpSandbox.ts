@@ -14,10 +14,18 @@
 // `AGY_PROMPT_SPILL_DIR` land inside the root too.
 //
 // A run that dies before teardown (SIGKILL, a crashed runner) leaves its root
-// behind; the next run sweeps every root whose owning process is gone.
+// behind; the next run sweeps every root it can prove was made by this setup
+// on this host (marker file) and whose owning process is gone.
 // `test/tmpSandbox.test.ts` is the check that the redirect is in force.
-import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
 /** Basename prefix of a run root: `<prefix><pid>-<random>`. */
@@ -27,6 +35,9 @@ export const RUN_ROOT_PREFIX = "gladlog-desktop-vitest-";
 export const RUN_ROOT_ENV = "GLADLOG_TEST_TMP_ROOT";
 
 const TMP_ENV_KEYS = ["TMPDIR", "TEMP", "TMP"] as const;
+
+/** Ownership marker inside a run root: `{ pid, host }` of the run that made it. */
+export const RUN_ROOT_MARKER = ".gladlog-vitest-root.json";
 
 // Exactly what mkdtempSync makes of `${RUN_ROOT_PREFIX}${pid}-`: six
 // characters from its random suffix alphabet. Anything else under the prefix
@@ -70,13 +81,20 @@ export function sweepStaleRunRoots(
     if (pid === null || pid === process.pid || isAlive(pid)) continue;
     const path = join(base, name);
     try {
-      // A directory only: mkdtemp never makes anything else.
+      // Only a root this setup made, on this host: a directory whose marker
+      // names the same pid and hostname. A hand-made folder that happens to
+      // fit the name, or a live root of a run in another container sharing
+      // this temp dir (where its pid means nothing), is left alone.
       if (!lstatSync(path).isDirectory()) continue;
+      const marker = JSON.parse(
+        readFileSync(join(path, RUN_ROOT_MARKER), "utf-8"),
+      ) as { pid?: unknown; host?: unknown };
+      if (marker.pid !== pid || marker.host !== hostname()) continue;
       rmSync(path, { recursive: true, force: true });
       removed.push(name);
     } catch {
-      // Best-effort: a root we cannot remove (another user's, say) must not
-      // keep this run from starting.
+      // No readable marker, or a root we cannot remove (another user's, say):
+      // leave it, and never keep this run from starting.
     }
   }
   return removed;
@@ -92,6 +110,10 @@ export function openRunRoot(base: string = tmpdir()): {
 } {
   sweepStaleRunRoots(base);
   const root = mkdtempSync(join(base, `${RUN_ROOT_PREFIX}${process.pid}-`));
+  writeFileSync(
+    join(root, RUN_ROOT_MARKER),
+    JSON.stringify({ pid: process.pid, host: hostname() }),
+  );
   const saved = new Map<string, string | undefined>();
   for (const key of [...TMP_ENV_KEYS, RUN_ROOT_ENV]) {
     saved.set(key, process.env[key]);
