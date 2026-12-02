@@ -105,7 +105,11 @@ import {
 } from "@gladlog/parser-compat";
 import { writeFileSync } from "fs";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {

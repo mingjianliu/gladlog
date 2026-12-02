@@ -33,7 +33,11 @@ import { type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 import { arg } from "./lib/cli";
 

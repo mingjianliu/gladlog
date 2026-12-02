@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-import { readManifest } from "../src/logManifest";
+import { parseManifest, readManifest } from "../src/logManifest";
 
 const dir = mkdtempSync(join(tmpdir(), "gl-manifest-"));
 const put = (name: string, bytes: string | Buffer): string => {
@@ -69,6 +69,40 @@ describe("清单的读法(T452)", () => {
         ),
       ),
     ).toBe("ERR_LOG_AS_MANIFEST");
+  });
+
+  it("allowEmpty:空清单是零个日志，不报错;gzip / 日志照旧拒(T452 codex #2 #8)", () => {
+    expect(readManifest(put("e2.txt", ""), { allowEmpty: true })).toEqual([]);
+    expect(readManifest(put("w2.txt", "\n \n"), { allowEmpty: true })).toEqual(
+      [],
+    );
+    expect(
+      codeOf(() => readManifest(put("g2.txt.gz", gzipSync(Buffer.from(""))))),
+    ).toBe("ERR_GZIP_MANIFEST");
+  });
+
+  it("首条先单独判：前面有空行的日志照样 ERR_LOG_AS_MANIFEST(T452 codex #6)", () => {
+    expect(
+      codeOf(() =>
+        readManifest(
+          put(
+            "log2.txt",
+            "\r\n  \n10/20/2026 19:59:13.400-4  ARENA_MATCH_START,1552,42,3v3,1\n",
+          ),
+        ),
+      ),
+    ).toBe("ERR_LOG_AS_MANIFEST");
+  });
+
+  it("parseManifest:读的就是传进来的这些字节，错误里点名 path", () => {
+    const bytes = Buffer.from("/a/x.txt.gz\n/a/y.txt\n");
+    expect(parseManifest(join(dir, "piped"), bytes)).toEqual([
+      "/a/x.txt.gz",
+      "/a/y.txt",
+    ]);
+    expect(
+      codeOf(() => parseManifest(join(dir, "piped"), Buffer.alloc(0))),
+    ).toBe("ERR_EMPTY_MANIFEST");
   });
 
   it("不存在的清单:照 readFileSync 抛 ENOENT", () => {

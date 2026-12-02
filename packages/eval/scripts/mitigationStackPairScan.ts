@@ -63,7 +63,11 @@ import { type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
 import { mkdirSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const CLOAK = "31224";
@@ -100,8 +104,9 @@ const median = (xs: number[]): number => {
 
 const args = parseArgs();
 await ensureAnalysisData();
-const files = readManifest(args.manifest)
-  .filter((_, i) => i % args.every === 0);
+const files = readManifest(args.manifest).filter(
+  (_, i) => i % args.every === 0,
+);
 
 const arith = Object.entries(MITIGATION_TABLE).filter(
   ([, e]) => e.pct > 0 && e.pct < 100 && !e.positional,

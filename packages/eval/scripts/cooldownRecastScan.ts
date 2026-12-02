@@ -108,7 +108,11 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 import { appendFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { chargeImpossibleAt, recastAggKey } from "./lib/chargeRecast";
 import { arg } from "./lib/cli";
 import { bumpEra, type LogEra, logEraOf } from "./lib/logEra";
@@ -261,8 +265,7 @@ if (!manifest || !out) {
 }
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 // 2026-11-20 (T195 wide): a manifest filtered down to 0 files ran, wrote an empty summary and exited 0.
 if (files.length === 0) {
   console.error(`cooldownRecastScan: ${manifest} lists no files`);

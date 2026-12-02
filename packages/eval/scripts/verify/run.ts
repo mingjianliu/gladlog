@@ -68,7 +68,7 @@ import {
   summarizeUnmapped,
 } from "./rounds";
 import { argOf, type IScan, type IScanOpts } from "./scan";
-import { runIsolatedReport } from "./scanFailure";
+import { kindsOfScans, runIsolatedReport } from "./scanFailure";
 import {
   chunkStatePath,
   isInsideDir,
@@ -402,7 +402,9 @@ function coverageGaps(rows: ICoverageRow[], failed: Set<string>): string[] {
   for (const spec of specs.filter((s) => !failed.has(s.name)))
     for (const [check, n] of countsOf(join(reportDir, `${spec.stem}.txt`)))
       reported.push({ id: `${spec.name}:${check}`, ...n });
-  return coverageGapsOf(rows, reported, reportedKinds);
+  // a failed scan's report may have filed kinds before it failed: none of
+  // its kinds is a gap (T452 codex #7)
+  return coverageGapsOf(rows, reported, kindsOfScans(reportedKinds, failed));
 }
 
 /** the last step: everything in `reportDir` has passed. All of it or none. */
@@ -694,6 +696,9 @@ async function main(): Promise<void> {
      * `<stem>.FAILED.txt` and named in FAILED.txt, the others as usual
      * (pipeline T452, retro #1: one scan's exit code published nothing) */
     const failed = new Map<string, string>();
+    /** scans whose walk states could not be read (T452 codex #1): the walk
+     * is kept for `--join-from`, as when the join itself throws */
+    const unreadStates = new Set<string>();
     for (const { spec, scan } of scans) {
       const why = runIsolatedReport(() => mergeAndReport(spec, scan));
       if (!why) continue;
@@ -711,10 +716,13 @@ async function main(): Promise<void> {
       for (const p of paths)
         for (let i = 0; i < partsOf.get(p)!; i++) {
           const file = `${p}.${spec.name}.${i}`;
-          const part = deserialize(readFileSync(file)) as Record<
-            string,
-            unknown
-          >;
+          let part: Record<string, unknown>;
+          try {
+            part = deserialize(readFileSync(file)) as Record<string, unknown>;
+          } catch (e) {
+            unreadStates.add(spec.name);
+            throw e;
+          }
           merged = merged ? mergeState(merged, part, rules) : part;
         }
       scan.load(merged);
@@ -780,7 +788,9 @@ async function main(): Promise<void> {
       }
       publish();
     }
-    judged = true;
+    // a state that could not be read is the join's failure, not the
+    // walk's: keep the walk so the join can be retried
+    judged = unreadStates.size === 0;
   } finally {
     dropTmp();
   }

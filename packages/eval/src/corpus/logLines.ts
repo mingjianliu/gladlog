@@ -45,7 +45,11 @@ export {
   withoutCr,
   writeLogLines,
 } from "@gladlog/parser/src/logFile";
-export { readManifest } from "@gladlog/parser/src/logManifest";
+export {
+  type ManifestOptions,
+  parseManifest,
+  readManifest,
+} from "@gladlog/parser/src/logManifest";
 
 const passes = new WeakMap<readonly string[], RawStreamsAbsolute>();
 

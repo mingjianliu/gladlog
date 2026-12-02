@@ -84,7 +84,11 @@ import { writeFileSync } from "fs";
 import { homedir } from "os";
 import path from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -401,8 +405,7 @@ async function main() {
   >();
 
   // ── corpus leg ───────────────────────────────────────────────────────────
-  let files = readManifest(manifest)
-    .filter((_, i) => i % every === 0);
+  let files = readManifest(manifest).filter((_, i) => i % every === 0);
   if (limit) files = files.slice(0, limit);
   let scanned = 0;
   let rounds = 0;

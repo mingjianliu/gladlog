@@ -24,7 +24,11 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 const TRINKET = "336126"; // Gladiator's Medallion (the on-use every PvP trinket item resolves to)
@@ -37,8 +41,7 @@ async function main(): Promise<void> {
   }
   const every = argOf("--every", 30);
   await ensureAnalysisData();
-  const files = readManifest(manifest)
-    .filter((_, i) => i % every === 0);
+  const files = readManifest(manifest).filter((_, i) => i % every === 0);
   /** kind → bucketed (removeMs − castMs) in 25 ms bins */
   const hist = new Map<string, Map<number, number>>();
   let casts = 0;

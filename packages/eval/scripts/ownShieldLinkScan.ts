@@ -81,7 +81,11 @@ import { readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import path from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const LAG_MS = 150;
 const MIN_APPS = 10;
@@ -208,8 +212,7 @@ interface IApp {
   roundCasts: ReadonlySet<string>;
 }
 const appsByAura = new Map<string, IApp[]>();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 let read = 0;
 /** every spell a player logged a SUCCESS of, anywhere in the files read */
 const castIdsSeen = new Set<string>();

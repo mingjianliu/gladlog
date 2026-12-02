@@ -40,7 +40,11 @@ import {
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { drResetMsAt } from "@gladlog/analysis/src/utils/drAnalysis";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 function parseArgs() {
   const a = process.argv.slice(2);
@@ -96,8 +100,9 @@ interface App {
   immune: boolean;
 }
 
-const files = readManifest(args.manifest)
-  .filter((_, i) => i % args.every === 0);
+const files = readManifest(args.manifest).filter(
+  (_, i) => i % args.every === 0,
+);
 
 let read = 0;
 for (const f of files) {

@@ -33,7 +33,11 @@ import { parseLine } from "@gladlog/parser";
 import { mkdirSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -44,8 +48,7 @@ if (!manifest) {
 }
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 const bySpec: Record<
   string,

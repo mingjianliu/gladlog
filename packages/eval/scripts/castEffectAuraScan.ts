@@ -55,7 +55,11 @@ import nominationsData from "@gladlog/analysis/src/data/castEffectNominationsGen
 import { readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const WINDOW_S = 60;
 const FAST_S = 3;
@@ -123,8 +127,9 @@ for (const [c, list] of Object.entries(nominations))
   }
 
 const args = parseArgs();
-const files = readManifest(args.manifest)
-  .filter((_, i) => i % args.every === 0);
+const files = readManifest(args.manifest).filter(
+  (_, i) => i % args.every === 0,
+);
 
 const casts = new Map<string, number>();
 const pairHits = new Map<string, number>();

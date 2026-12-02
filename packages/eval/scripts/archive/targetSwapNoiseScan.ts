@@ -32,7 +32,11 @@ import { GladLogParser } from "@gladlog/parser";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
-import { readLogLines, readManifest, unreadableLog } from "../../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../../src/corpus/logLines";
 import {
   DEFAULT_MATCH_DIR,
   loadIndex,

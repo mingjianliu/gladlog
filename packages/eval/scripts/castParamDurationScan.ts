@@ -35,7 +35,11 @@ import {
 } from "@gladlog/parser-compat";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -55,8 +59,7 @@ if (!manifest) {
 const AURAS = CAST_PARAM_DURATIONS;
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 /** aura → "param" → lifetime → n */
 const hist = new Map<string, Map<string, Map<number, number>>>();

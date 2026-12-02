@@ -11,7 +11,11 @@
 
 import { parseLine } from "@gladlog/parser";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 const files = readManifest(process.argv[2])
   .slice(Number(process.argv[4] ?? 3000))
   .slice(0, Number(process.argv[3] ?? 400));

@@ -51,7 +51,11 @@ import {
   candidatesAsTheAppRuns,
   roundRawStreams,
 } from "../src/corpus/appCandidates";
-import { forEachLogFileLine, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  forEachLogFileLine,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 function parseArgs() {
@@ -66,6 +70,8 @@ function parseArgs() {
     contextDir: "",
     // E1 (2026-09-25): on by default — the menu as the app builds it.
     rawStreams: true,
+    // verify/capture.ts hands an idle shard an empty manifest (T452)
+    allowEmptyManifest: false,
   };
   for (let i = 0; i < a.length; i++) {
     if (a[i] === "--manifest") out.manifest = a[++i] ?? "";
@@ -77,6 +83,7 @@ function parseArgs() {
     else if (a[i] === "--context-dir") out.contextDir = a[++i] ?? "";
     else if (a[i] === "--raw-streams") out.rawStreams = true;
     else if (a[i] === "--no-raw-streams") out.rawStreams = false;
+    else if (a[i] === "--allow-empty-manifest") out.allowEmptyManifest = true;
   }
   if (!out.manifest || !Number.isFinite(out.every) || out.every < 1) {
     console.error(
@@ -89,8 +96,9 @@ function parseArgs() {
 
 const args = parseArgs();
 await ensureAnalysisData();
-const files = readManifest(args.manifest)
-  .filter((_, i) => i % args.every === 0);
+const files = readManifest(args.manifest, {
+  allowEmpty: args.allowEmptyManifest,
+}).filter((_, i) => i % args.every === 0);
 
 const typeCounts = new Map<string, number>();
 const findingsHash = createHash("sha256");

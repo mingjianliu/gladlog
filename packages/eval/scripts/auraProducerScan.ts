@@ -32,7 +32,11 @@ import {
 } from "@gladlog/parser-compat";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -47,8 +51,7 @@ if (!manifest || auras.size === 0) {
 }
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 /** aura → "producer|spec" → lifetime(0.5 s bins) → count */
 const hist = new Map<string, Map<string, Map<number, number>>>();

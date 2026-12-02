@@ -45,7 +45,11 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -80,8 +84,7 @@ async function main(): Promise<void> {
 
   await ensureAnalysisData();
 
-  const files = readManifest(manifestPath)
-    .slice(offset, offset + limit);
+  const files = readManifest(manifestPath).slice(offset, offset + limit);
   let readFiles = 0;
   let skippedFiles = 0;
   const funnel: Record<string, number> = {

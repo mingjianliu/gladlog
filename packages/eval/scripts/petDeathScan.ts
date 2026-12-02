@@ -24,7 +24,11 @@ import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import { parseLine } from "@gladlog/parser";
 import { writeFileSync } from "fs";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {

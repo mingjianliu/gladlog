@@ -1,9 +1,7 @@
 // Full-pipeline throughput benchmark + soak test: GladLogParser (L1+L2+L3),
 // reporting line rate / match count / diagnostics
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
-
 import { GladLogParser } from "../src/api";
+import { forEachLogFileLine } from "../src/logFile";
 import { readManifest } from "../src/logManifest";
 
 async function main() {
@@ -18,8 +16,9 @@ async function main() {
       p.on("match", () => matches++);
       p.on("shuffle", () => shuffles++);
       p.on("diagnostic", () => diags++);
-      const rl = createInterface({ input: createReadStream(f), crlfDelay: Infinity });
-      for await (const line of rl) { p.push(line); lines++; }
+      // the shared reader: gzip by magic, and a file with no combat-log line
+      // throws (counted in errors=) instead of benchmarking 0 events (T452)
+      forEachLogFileLine(f, (line) => { p.push(line); lines++; });
       p.end();
       dropped += p.stats().linesDropped;
     } catch (e) { errors++; console.error(`ERROR ${f}: ${(e as Error).message}`); }
@@ -27,5 +26,6 @@ async function main() {
   }
   const secs = (Date.now() - t0) / 1000;
   console.log(`PIPELINE files=${files.length} lines=${lines} secs=${secs.toFixed(1)} rate=${Math.round(lines / secs).toLocaleString()}/s matches=${matches} shuffles=${shuffles} diags=${diags} dropped=${dropped} errors=${errors}`);
+  if (errors > 0) process.exitCode = 1;
 }
 main();

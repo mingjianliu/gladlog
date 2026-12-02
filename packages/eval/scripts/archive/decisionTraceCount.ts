@@ -22,7 +22,12 @@ import { rawStreamsForRound } from "@gladlog/analysis/src/utils/rawStreams";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 
-import { rawStreamsOfLines, readLogLines, readManifest, unreadableLog } from "../../src/corpus/logLines";
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (n: string) => {
@@ -48,8 +53,7 @@ setDecisionSink((r) => {
   counts.set(k, (counts.get(k) ?? 0) + 1);
 });
 
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 let owners = 0;
 for (const f of files) {
   let textLines: string[];

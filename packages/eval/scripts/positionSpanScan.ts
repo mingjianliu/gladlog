@@ -29,7 +29,11 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 import { writeFileSync } from "fs";
 
 import { roundRawStreams } from "../src/corpus/appCandidates";
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const argv = process.argv.slice(2);
@@ -68,8 +72,7 @@ let rounds = 0;
 let owners = 0;
 let failed = 0;
 
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 for (const f of files) {
   const parser = new GladLogParser();

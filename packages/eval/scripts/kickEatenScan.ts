@@ -55,7 +55,12 @@ import { writeFileSync } from "fs";
 import { resolve } from "path";
 
 import { roundRawStreams } from "../src/corpus/appCandidates";
-import { rawStreamsOfLines, readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 import { arg, argOf } from "./lib/cli";
 
@@ -74,8 +79,7 @@ if (!manifest || !outPath) {
 const SRC_CAST_LOOKBACK_MS = 3_000;
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 const rows: string[] = [];
 let rounds = 0;

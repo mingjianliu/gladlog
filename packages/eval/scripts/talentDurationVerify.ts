@@ -41,7 +41,11 @@ import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwn
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 interface Entry {
   talentSpellId: string;
@@ -167,8 +171,7 @@ function casterOf(
   return pressers.length === 1 ? pressers[0] : undefined;
 }
 
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 let rounds = 0;
 for (const f of files) {
   let textLines: string[];

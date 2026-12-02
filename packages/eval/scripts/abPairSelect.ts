@@ -28,7 +28,13 @@ import { basename, resolve } from "path";
 
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
-import { rawStreamsOfLines, readLogLines, readManifest, unreadableLog, writeLogLines } from "../src/corpus/logLines";
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  readManifest,
+  unreadableLog,
+  writeLogLines,
+} from "../src/corpus/logLines";
 
 function parseArgs() {
   const a = process.argv.slice(2);
@@ -75,8 +81,9 @@ function parseArgs() {
 const args = parseArgs();
 await ensureAnalysisData();
 mkdirSync(args.outDir, { recursive: true });
-const files = readManifest(args.manifest)
-  .filter((_, i) => i % args.every === args.offset % args.every);
+const files = readManifest(args.manifest).filter(
+  (_, i) => i % args.every === args.offset % args.every,
+);
 const wanted = new Set(args.types);
 const kept: string[] = [];
 const totals = new Map<string, number>();

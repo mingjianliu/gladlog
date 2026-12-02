@@ -17,7 +17,11 @@ import { CRITICAL_NON_PLAYER_NPC_NAMES } from "@gladlog/analysis/src/context/tim
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import { parseLine } from "@gladlog/parser";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -42,8 +46,7 @@ const offset = parseNonNegativeInt("--offset", 3000);
 const limit = parseNonNegativeInt("--limit", 300);
 const show = parseNonNegativeInt("--show", 6);
 
-const files = readManifest(manifestPath)
-  .slice(offset, offset + limit);
+const files = readManifest(manifestPath).slice(offset, offset + limit);
 
 type U = {
   npc: string;

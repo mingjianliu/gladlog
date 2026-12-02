@@ -98,7 +98,11 @@ import {
 import { writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const MIN_N = 20;
 const MIN_LOCKOUT_S = 1.5;

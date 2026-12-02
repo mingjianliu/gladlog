@@ -117,6 +117,9 @@ function runShard(k: number, paths: string[]): Promise<number> {
     "--findings-dir",
     join(dir, "findings"),
     ...(ARCHIVE_DIR ? ["--archive-dir", ARCHIVE_DIR] : []),
+    // an idle shard (fewer archives than shards): the top-level manifest was
+    // checked non-empty above, so its empty share is no error (T452 codex #2)
+    ...(paths.length === 0 ? ["--allow-empty-manifest"] : []),
   ];
   return new Promise((done) => {
     const p = spawn(process.execPath, args, {

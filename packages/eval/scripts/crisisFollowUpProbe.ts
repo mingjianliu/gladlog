@@ -40,7 +40,11 @@ import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
 import { writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -72,8 +76,7 @@ const CREDIT = new Set<string>([
 const CONTROL = new Set<string>([...ccSpellIds, ...rootSpellIds]);
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 const tally = {
   rounds: 0,

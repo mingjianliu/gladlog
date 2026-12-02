@@ -22,7 +22,11 @@ import {
   type GladShuffle,
 } from "@gladlog/parser";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 function parseArgs(): { manifest: string } {
   const args = process.argv.slice(2);

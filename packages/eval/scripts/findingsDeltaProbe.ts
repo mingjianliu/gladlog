@@ -32,7 +32,11 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 import { writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 import { arg } from "./lib/cli";
 
@@ -109,8 +113,7 @@ function restore() {
   savedDur.clear();
 }
 
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 let owners = 0;
 let changed = 0;

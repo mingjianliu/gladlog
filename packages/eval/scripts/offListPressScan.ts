@@ -35,7 +35,11 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 import { appendFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 /** a logged life this far past the printed duration is beyond it */
@@ -51,8 +55,7 @@ if (!manifest || !out) {
 }
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 writeFileSync(out, "");
 
 interface Agg {

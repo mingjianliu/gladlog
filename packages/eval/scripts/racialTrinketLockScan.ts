@@ -52,7 +52,11 @@ import {
 } from "@gladlog/analysis/src/utils/trinketCooldown";
 import type { CombatUnitSpec } from "@gladlog/parser-compat";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 const RACIALS: Record<string, string> = {

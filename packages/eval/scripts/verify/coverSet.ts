@@ -80,9 +80,8 @@ function main(): void {
       ? Math.max(1, statSync(a).size * (a.endsWith(".gz") ? 10 : 1))
       : 1;
   const extra = argOf("--extra");
-  const keep = extra
-    ? readManifest(extra)
-    : [];
+  // an empty keep-list keeps nothing unconditionally (T452 codex #8)
+  const keep = extra ? readManifest(extra, { allowEmpty: true }) : [];
   const picked = pickCover(items, cost, keep);
   writeFileSync(OUT, `${picked.join("\n")}\n`);
   const covered = new Set([...items.values()].flatMap((s) => [...s]));

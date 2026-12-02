@@ -17,7 +17,11 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -42,8 +46,7 @@ const offset = parseNonNegativeInt("--offset", 0);
 const limit = parseNonNegativeInt("--limit", 40);
 const show = parseNonNegativeInt("--show", 3);
 
-const files = readManifest(manifestPath)
-  .slice(offset, offset + limit);
+const files = readManifest(manifestPath).slice(offset, offset + limit);
 
 const blocks: Array<{ n: number; text: string }> = [];
 let rounds = 0;

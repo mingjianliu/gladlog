@@ -21,7 +21,11 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -30,8 +34,7 @@ const SPELLS = new Set(arg("--spells", "").split(",").filter(Boolean));
 const SPLIT = new Set(arg("--split-talent", "").split(",").filter(Boolean));
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 /** spell → spec → gap bin (1 s) → count */
 const hist = new Map<string, Map<string, Map<number, number>>>();

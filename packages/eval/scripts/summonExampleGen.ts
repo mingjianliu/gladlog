@@ -41,7 +41,11 @@ import {
 } from "@gladlog/parser-compat";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 import { arg } from "./lib/cli";
 
@@ -78,8 +82,7 @@ const fmt = (s: number) =>
 const r1 = (x: number) => (Math.round(x * 10) / 10).toFixed(1);
 
 await ensureAnalysisData();
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 type Tally = {
   summons: number;

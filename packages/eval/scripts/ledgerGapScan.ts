@@ -27,7 +27,11 @@ import {
 import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 interface Row {
@@ -46,8 +50,7 @@ async function main(): Promise<void> {
   const every = argOf("--every", 30);
   const minRounds = argOf("--min-rounds", 5);
   await ensureAnalysisData();
-  const files = readManifest(manifest)
-    .filter((_, i) => i % every === 0);
+  const files = readManifest(manifest).filter((_, i) => i % every === 0);
   const rows = new Map<string, Row>();
   const excludedCasts = new Map<string, number>();
   let rounds = 0;

@@ -65,7 +65,11 @@ import {
 } from "fs";
 import { basename, dirname, join } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import {
   buildBurstWindowPriorTable,
   type BurstWindowPriorRow,

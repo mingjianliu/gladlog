@@ -64,7 +64,11 @@ import {
 } from "fs";
 import { basename, join } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { bucketOf, RATING_BUCKETS } from "../src/explore/signalSkillGradient";
 
 const argv = process.argv.slice(2);

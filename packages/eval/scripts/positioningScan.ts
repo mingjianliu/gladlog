@@ -30,7 +30,11 @@ import path from "path";
 // ownerName, which meant nothing went red here when whoever writes the index
 // added a field.
 import type { IndexEntry } from "../src/corpus/buildCorpus";
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import {
   checkGeoClaims,
   extractGeoClaims,

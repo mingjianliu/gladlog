@@ -35,7 +35,13 @@ import type { CombatUnitSpec } from "@gladlog/parser-compat";
 import { createHash } from "crypto";
 import { appendFileSync, existsSync, readFileSync } from "fs";
 
-import { assertUsableLogLines, decodeLogBytes, forEachLogLine, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  assertUsableLogLines,
+  decodeLogBytes,
+  forEachLogLine,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 interface RoundRow {
   bracket: string;

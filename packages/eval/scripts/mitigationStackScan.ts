@@ -36,7 +36,11 @@ import { type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
 import { writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 function parseArgs() {
@@ -87,8 +91,9 @@ const quantile = (xs: number[], q: number) => {
 
 const args = parseArgs();
 await ensureAnalysisData();
-const files = readManifest(args.manifest)
-  .filter((_, i) => i % args.every === 0);
+const files = readManifest(args.manifest).filter(
+  (_, i) => i % args.every === 0,
+);
 
 let rounds = 0;
 let deaths = 0;

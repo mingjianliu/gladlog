@@ -25,3 +25,15 @@ export function runIsolatedReport(report: () => void): string | undefined {
   }
   return why;
 }
+
+/** the `<scan>:<check>|<kind>` keys of the scans that did not fail: a failed
+ * scan's report may have filed kinds before it failed, and none of them is
+ * a coverage gap (T452 codex #7) */
+export function kindsOfScans(
+  kinds: Iterable<string>,
+  failed: ReadonlySet<string>,
+): Set<string> {
+  return new Set(
+    [...kinds].filter((k) => !failed.has(k.slice(0, k.indexOf(":")))),
+  );
+}

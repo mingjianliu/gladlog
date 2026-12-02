@@ -29,7 +29,12 @@ import { createWriteStream } from "fs";
 import { resolve } from "path";
 
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
-import { rawStreamsOfLines, readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  rawStreamsOfLines,
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 import { arg } from "./lib/cli";
 
@@ -86,8 +91,7 @@ const flush = (finalIds: Set<string> | null) => {
   buffer = [];
 };
 
-const files = readManifest(manifest)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 let owners = 0;
 let errors = 0;

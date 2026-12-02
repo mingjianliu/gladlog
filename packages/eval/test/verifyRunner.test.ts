@@ -41,7 +41,7 @@ import {
   unmappedEntry,
 } from "../scripts/verify/rounds";
 import { type IScan, isMainScan } from "../scripts/verify/scan";
-import { runIsolatedReport } from "../scripts/verify/scanFailure";
+import { kindsOfScans, runIsolatedReport } from "../scripts/verify/scanFailure";
 import {
   isInsideDir,
   isWalkFile,
@@ -361,10 +361,14 @@ describe("verify/run.ts", () => {
     expect(r.stderr).toMatch(
       /3 × \[\/nowhere\.txt\.gz\] archive unreadable — ENOENT.*\(e\.g\. s0\/1-1-1\.txt\)/,
     );
-    expect(readFileSync(join(out, "unmapped.txt"), "utf8").trim().split("\n")).toEqual(
+    expect(
+      readFileSync(join(out, "unmapped.txt"), "utf8").trim().split("\n"),
+    ).toEqual(
       ["1-1-1", "1-1-2", "1-2-3"].map((n) =>
         expect.stringMatching(
-          new RegExp(`^s0/${n}\\.txt \\[/nowhere\\.txt\\.gz\\] archive unreadable — ENOENT`),
+          new RegExp(
+            `^s0/${n}\\.txt \\[/nowhere\\.txt\\.gz\\] archive unreadable — ENOENT`,
+          ),
         ),
       ),
     );
@@ -391,9 +395,17 @@ describe("summarizeUnmapped / runIsolatedReport (T452)", () => {
   it("groups the unmapped contexts by archive and reason, largest first, every group", () => {
     const u = [
       unmappedEntry("s0/1-1-1.txt", "/a.gz", "archive unreadable — ENOENT"),
-      unmappedEntry("s0/1-2-1.txt", "/b.gz", "its round is not in this parse of the archive (1 round(s) parsed)"),
+      unmappedEntry(
+        "s0/1-2-1.txt",
+        "/b.gz",
+        "its round is not in this parse of the archive (1 round(s) parsed)",
+      ),
       unmappedEntry("s0/1-1-2.txt", "/a.gz", "archive unreadable — ENOENT"),
-      unmappedEntry("s1/2-1-1.txt", "/a.gz", "rebuilding the round threw — boom\nstack"),
+      unmappedEntry(
+        "s1/2-1-1.txt",
+        "/a.gz",
+        "rebuilding the round threw — boom\nstack",
+      ),
     ];
     expect(u[3]).toBe("s1/2-1-1.txt [/a.gz] rebuilding the round threw — boom");
     expect(summarizeUnmapped(u)).toEqual([
@@ -426,6 +438,25 @@ describe("summarizeUnmapped / runIsolatedReport (T452)", () => {
     } finally {
       process.exitCode = saved;
     }
+  });
+});
+
+describe("kindsOfScans (T452 codex #7)", () => {
+  it("a failed scan's filed kinds are no coverage gap, the others' are", () => {
+    const kinds = [
+      "corpusFactScan5:allyOnlySelfSave|unknownTarget",
+      "gates:checkFoo|bar",
+      "gates5:checkBaz|qux",
+    ];
+    expect([...kindsOfScans(kinds, new Set(["corpusFactScan5"]))]).toEqual([
+      "gates:checkFoo|bar",
+      "gates5:checkBaz|qux",
+    ]);
+    expect(kindsOfScans(kinds, new Set()).size).toBe(3);
+    // a name that is a prefix of another is not that other
+    expect(
+      kindsOfScans(kinds, new Set(["gates"])).has("gates5:checkBaz|qux"),
+    ).toBe(true);
   });
 });
 
@@ -544,6 +575,44 @@ describe("verify/run.ts --chunks / --join-from (T263)", () => {
       );
       expect(joined.stdout).toContain("5/5 contexts");
       expect(joined.status).toBe(0);
+      for (const f of ["gates.txt", "gates.json"])
+        expect(readFileSync(join(out, f), "utf8")).toBe(
+          readFileSync(join(whole, f), "utf8"),
+        );
+      expect(keptDirs(cap)).toEqual([]);
+    },
+    180_000,
+  );
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "keeps the walk when the join cannot read a scan's state, and joins it once it can (T452)",
+    () => {
+      const cap = capture();
+      const whole = join(cap, "whole");
+      expect(runner(cap, whole, "--workers", "1").status).toBe(0);
+      const out = join(cap, "out");
+      mkdirSync(out);
+      chmodSync(out, 0o555);
+      runner(cap, out, "--workers", "2", "--chunks", "3");
+      chmodSync(out, 0o755);
+      const [kept] = keptDirs(cap);
+      expect(kept).toBeDefined();
+      const walkDir = join(cap, kept!);
+      const state = readdirSync(walkDir).find((f) => /\.gates\.\d+$/.test(f));
+      expect(state).toBeDefined();
+      chmodSync(join(walkDir, state!), 0o000);
+      const failed = runner(cap, out, "--chunks", "3", "--join-from", walkDir);
+      chmodSync(join(walkDir, state!), 0o644);
+      expect(failed.status).toBe(1);
+      expect(readFileSync(join(out, "FAILED.txt"), "utf8")).toMatch(
+        /^gates: its report threw/,
+      );
+      expect(failed.stderr).toContain(`--join-from ${walkDir}`);
+      expect(keptDirs(cap)).toEqual([kept]);
+
+      const joined = runner(cap, out, "--chunks", "3", "--join-from", walkDir);
+      expect(joined.status).toBe(0);
+      expect(existsSync(join(out, "FAILED.txt"))).toBe(false);
       for (const f of ["gates.txt", "gates.json"])
         expect(readFileSync(join(out, f), "utf8")).toBe(
           readFileSync(join(whole, f), "utf8"),

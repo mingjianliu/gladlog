@@ -93,7 +93,11 @@ import {
 import { appendFileSync, closeSync, openSync, readSync } from "fs";
 import { basename } from "path";
 
-import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+import {
+  readLogLines,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
