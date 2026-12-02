@@ -35,7 +35,10 @@ import { PRESS_CHAIN_HANDOVER_MS } from "@gladlog/analysis/src/data/pressEffectC
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
-import { pressEffectHandoffRow } from "@gladlog/analysis/src/utils/offListPress";
+import {
+  pressEffectHandoffRow,
+  pressHandoffUntilMs,
+} from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
@@ -161,7 +164,10 @@ function presses(ctx: IRoundCtx): void {
     const nextPress = successesOf(caster).find(
       (c: any) => String(c.spellId) === castId && tsOf(c) > at,
     );
-    const untilMs = Math.min(nextPress ? tsOf(nextPress) : Infinity, endMs + 1);
+    const untilMs = pressHandoffUntilMs(
+      nextPress ? tsOf(nextPress) : undefined,
+      endMs,
+    );
     // the press's windows: the caster's APPLIED of the press's id or an
     // effect aura of it, on any unit, in the press's instant
     const ids = new Set([castId, ...effectAurasOfCast(castId)]);

@@ -863,7 +863,7 @@ export function pressEffectCutShort(
   // — each candidate read through its hand-off as the line's own row is
   // (codex 85-tk-L5-T284-1 #6: two Tricks windows, each handing off to a
   // 221630 on its unit)
-  const untilMs = Math.min(nextPressMs ?? Infinity, roundEndAtMs + 1);
+  const untilMs = pressHandoffUntilMs(nextPressMs, roundEndAtMs);
   const effectRowOf = (c: {
     unit: ICombatUnit;
     row: ICombatUnit["auraEvents"][number];
@@ -911,6 +911,27 @@ export function pressEffectCutShort(
     dur.durationSeconds - BUFF_FADE_EARLY_TOLERANCE_S
     ? cut
     : undefined;
+}
+
+/**
+ * `pressEffectHandoffRow`'s `untilMs` for a press: the round's end, and the
+ * caster's next press of the button less `AURA_BEFORE_CAST_ROW_MAX_MS` — a
+ * press's own auras are logged up to that far AHEAD of its cast row
+ * (`pressAuraCandidates` gives them to that press), so a row in that lead is
+ * the next press's and no successor of this one. T463 (wide
+ * own-102126_220755 r15 6:28): a Dream Breath's 355941 HoT ended 36 ms
+ * before the next breath's 355936 empower aura, itself logged 2 ms ahead of
+ * that breath's SUCCESS — read as the HoT handing off to it, the line
+ * printed the empower aura's `lasts 2.5s` for the 22 s HoT.
+ */
+export function pressHandoffUntilMs(
+  nextPressMs: number | undefined,
+  roundEndAtMs: number,
+): number {
+  return Math.min(
+    (nextPressMs ?? Infinity) - AURA_BEFORE_CAST_ROW_MAX_MS,
+    roundEndAtMs + 1,
+  );
 }
 
 /**
@@ -1477,7 +1498,7 @@ export function pressDuration(
             cast.spellId,
             row,
             base,
-            Math.min(nextPressMs ?? Infinity, roundEndAtMs + 1),
+            pressHandoffUntilMs(nextPressMs, roundEndAtMs),
             allUnits,
             at,
           )

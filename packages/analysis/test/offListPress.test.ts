@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import trinketItemIds from "../src/data/trinketItemIds.json";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "../src/utils/castRowLag";
 import { unitCooldownEntry } from "../src/utils/cooldowns";
 import {
   extractOffListPresses,
@@ -23,6 +24,7 @@ import {
   pressDuration,
   pressEffectCutShort,
   pressEffectHandoffRow,
+  pressHandoffUntilMs,
   pressLineCaster,
   timeStopHeldSeconds,
 } from "../src/utils/offListPress";
@@ -400,6 +402,44 @@ describe("[PRESS] lasts — a window the press's effect took over from (T284)", 
         30,
       ),
     ).toBeUndefined();
+  });
+
+  // T463 (wide own-102126_220755 r15 6:28): the HoT 355941 ended 36 ms
+  // before the next breath's 355936 empower aura, logged 2 ms ahead of that
+  // breath's SUCCESS — the next press's row, no successor of this one
+  it("an aura logged in the next press's lead is that press's: a Dream Breath HoT hands off to nothing (T463)", () => {
+    const NEXT = T + 18_402;
+    const hot = makeAuraEvent(APPLIED, "355941", T + 360, "evo", "evo", "BUFF");
+    const evo = makeUnit("evo", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "355936", T - 1, "evo", "evo", "BUFF"),
+        makeAuraEvent(REMOVED, "355936", T + 359, "evo", "evo", "BUFF"),
+        hot,
+        makeAuraEvent(REMOVED, "355941", T + 18_364, "evo", "evo", "BUFF"),
+        makeAuraEvent(APPLIED, "355936", NEXT - 2, "evo", "evo", "BUFF"),
+        makeAuraEvent(REMOVED, "355936", NEXT + 364, "evo", "evo", "BUFF"),
+      ],
+    });
+    const handoff = (untilMs: number) =>
+      pressEffectHandoffRow(
+        { id: "evo" },
+        evo,
+        "355936",
+        hot as any,
+        22,
+        untilMs,
+        [evo],
+        T,
+      );
+    // bounded by the next press's cast row alone, its aura 2 ms ahead reads
+    // as this press's successor
+    expect(handoff(NEXT)?.row.spellId).toBe("355936");
+    expect(pressHandoffUntilMs(NEXT, Infinity)).toBe(
+      NEXT - AURA_BEFORE_CAST_ROW_MAX_MS,
+    );
+    expect(handoff(pressHandoffUntilMs(NEXT, Infinity))).toBeUndefined();
+    // no next press: the round's end bounds it, inclusive
+    expect(pressHandoffUntilMs(undefined, T + 60_000)).toBe(T + 60_001);
   });
 
   it("the window closes on the rogue's own copy while the target's runs its 30 s (codex 85-tk-L5-T284-1c #2, a38e62d8 r0)", () => {
