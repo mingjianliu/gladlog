@@ -3350,6 +3350,10 @@ export const TIME_SPIRAL_FREE_PRESSES: Readonly<
       /** the pairing window for this aura's REMOVED after the press, when
        * not `TIME_SPIRAL_PAIR_MS` */
       pairMs?: number;
+      /** the spell's cast row is written when the press LANDS: the aura's
+       * REMOVED (the press) comes first and the row follows it by at most
+       * this long — in place of the `pairMs` reading */
+      rowAfterRemovedMs?: number;
       /** not a movement ability: the movement audits (scan5 t318 / t194c)
        * skip the row */
       notMovement?: true;
@@ -3399,8 +3403,19 @@ export const TIME_SPIRAL_FREE_PRESSES: Readonly<
   // aura 383, class mask on Demonic Circle: Teleport (GH #183: the one class
   // without a row; a press with the aura REMOVED on its millisecond)
   "375257": { spellIds: ["48020"], note: "Warlock — Demonic Circle: Teleport" },
-  // charge category 1211
-  "375258": { spellIds: ["6544"], note: "Warrior — Heroic Leap" },
+  // charge category 1211. Heroic Leap writes its cast row (52174) when the
+  // leap lands, so the aura goes at the press and the row follows it
+  // (pipeline T424, GH #241; d90bd21f r1: REMOVED 18:50:52.516, the row
+  // 18:50:53.137, the leap before it 6.7 s earlier). 605 | 1215 raw rows of
+  // 375258 on a warrior: 10 | 35 REMOVED, 3 | 18 before the aura's 10 s;
+  // of those, 3 | 16 have a 52174 row 0.56–0.94 s later (the other 2 none
+  // within 5 s), none within 60 ms of the REMOVED; of the 7 | 17 that ran
+  // out, none has a row within 5 s.
+  "375258": {
+    spellIds: ["6544"],
+    note: "Warrior — Heroic Leap",
+    rowAfterRemovedMs: 1200,
+  },
   // Not Time Spiral: the same encoding on another proc (pipeline T360, GH
   // #231). The Mistweaver 12.1 class set 4pc 1296620 (「Rising Sun Kick and
   // Rushing Wind Kick have a chance to cause their next cast to ignore
@@ -3715,10 +3730,18 @@ export const STACKED_RATE_CARRIERS: Readonly<
 
 /** a Time Spiral aura's REMOVED this long after a cast row is that press */
 export const TIME_SPIRAL_PAIR_MS = 50;
+/** the class auras' length (DB2 SpellDuration: 10 s on each of 375226 …
+ * 375258), and how far short of it a REMOVED still reads as the aura running
+ * out (`rowAfterRemovedMs` rows; 605 | 1215 warrior rows: the 3 | 18 consumed
+ * ones end 1.3–8.9 s in, the 7 | 17 others at 9.98–10.02 s) */
+const TIME_SPIRAL_AURA_MS = 10_000;
+const TIME_SPIRAL_RAN_OUT_SLACK_MS = 100;
 
 /** The instants (ms) `unit` pressed `spellId` for free under Time Spiral:
  * a cast row of the spell followed within `TIME_SPIRAL_PAIR_MS` by the
- * REMOVED of the unit's own Time Spiral aura that lists it. */
+ * REMOVED of the unit's own Time Spiral aura that lists it — or, for a
+ * spell whose row is written at its landing (`rowAfterRemovedMs`), the
+ * first cast row at most that long after the REMOVED. */
 export function timeSpiralFreePressMs(
   unit: Pick<ICombatUnit, "id" | "auraEvents">,
   spellId: string,
@@ -3727,7 +3750,13 @@ export function timeSpiralFreePressMs(
   const pairMs = new Map(
     Object.entries(TIME_SPIRAL_FREE_PRESSES)
       .filter(([, r]) => r.spellIds.includes(spellId))
-      .map(([a, r]) => [a, r.pairMs ?? TIME_SPIRAL_PAIR_MS]),
+      .map(([a, r]) => [
+        a,
+        {
+          within: r.pairMs ?? TIME_SPIRAL_PAIR_MS,
+          rowAfter: r.rowAfterRemovedMs,
+        },
+      ]),
   );
   if (!pairMs.size || !castMs.length) return [];
   const removed = (unit.auraEvents ?? [])
@@ -3739,13 +3768,39 @@ export function timeSpiralFreePressMs(
     )
     .map((a) => ({
       r: a.logLine.timestamp,
-      within: pairMs.get(a.spellId ?? "")!,
+      id: a.spellId ?? "",
+      ...pairMs.get(a.spellId ?? "")!,
     }));
+  // an aura that ran its length was not consumed: the row after its REMOVED
+  // is a press of its own (the pairing before the REMOVED needs no such
+  // test — a row within its window is the consumer)
+  const ranOut = (id: string, r: number): boolean => {
+    let appliedMs: number | undefined;
+    for (const a of unit.auraEvents ?? []) {
+      if (a.logLine.timestamp >= r) break;
+      if (
+        a.spellId === id &&
+        a.destUnitId === unit.id &&
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED
+      )
+        appliedMs = a.logLine.timestamp;
+    }
+    return (
+      appliedMs !== undefined &&
+      r - appliedMs >= TIME_SPIRAL_AURA_MS - TIME_SPIRAL_RAN_OUT_SLACK_MS
+    );
+  };
   const out: number[] = [];
-  for (const { r, within } of removed) {
-    const press = castMs
-      .filter((c) => c <= r && r - c <= within)
-      .reduce((best, c) => Math.max(best, c), Number.NEGATIVE_INFINITY);
+  for (const { r, id, within, rowAfter } of removed) {
+    if (rowAfter !== undefined && ranOut(id, r)) continue;
+    const press =
+      rowAfter === undefined
+        ? castMs
+            .filter((c) => c <= r && r - c <= within)
+            .reduce((best, c) => Math.max(best, c), Number.NEGATIVE_INFINITY)
+        : castMs
+            .filter((c) => c >= r && c - r <= rowAfter)
+            .reduce((best, c) => Math.min(best, c), Number.POSITIVE_INFINITY);
     if (Number.isFinite(press) && !out.includes(press)) out.push(press);
   }
   return out;

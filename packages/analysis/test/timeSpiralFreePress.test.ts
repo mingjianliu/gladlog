@@ -63,6 +63,30 @@ const combatOf = (u: any) =>
   }) as unknown as AtomicArenaCombat;
 
 describe("Time Spiral — the free movement press", () => {
+  it("T424 (GH #241): Heroic Leap's row is written at the landing — the aura goes first, the row follows", () => {
+    const LEAP = "6544";
+    const WARRIOR_SPIRAL = "375258";
+    const applied = (atMs: number): any => ({
+      ...removed(WARRIOR_SPIRAL, atMs),
+      logLine: { event: LogEvent.SPELL_AURA_APPLIED, timestamp: T0 + atMs },
+    });
+    // d90bd21f: up 49.183 s, gone 52.516 s, the 52174 row 53.137 s; the leap
+    // before it 46.438 s
+    const u = rogue([], [applied(49_183), removed(WARRIOR_SPIRAL, 52_516)]);
+    const rows = [T0 + 46_438, T0 + 53_137, T0 + 60_000];
+    expect(timeSpiralFreePressMs(u, LEAP, rows)).toEqual([T0 + 53_137]);
+    // a row just before the REMOVED is not the consumer of a landing row
+    expect(timeSpiralFreePressMs(u, LEAP, [T0 + 52_500])).toEqual([]);
+    // past the window: a press of its own
+    expect(timeSpiralFreePressMs(u, LEAP, [T0 + 53_800])).toEqual([]);
+    // an aura that ran its 10 s was not consumed
+    const out = rogue([], [applied(40_000), removed(WARRIOR_SPIRAL, 50_002)]);
+    expect(timeSpiralFreePressMs(out, LEAP, [T0 + 50_600])).toEqual([]);
+    // the other classes' rows keep the row-first pairing
+    expect(TIME_SPIRAL_FREE_PRESSES[ROGUE_SPIRAL]!.rowAfterRemovedMs).toBe(
+      undefined,
+    );
+  });
   it("each class aura lists its movement spell; the pairing is the REMOVED just after the row", () => {
     expect(TIME_SPIRAL_FREE_PRESSES[ROGUE_SPIRAL]!.spellIds).toContain(SPRINT);
     expect(TIME_SPIRAL_PAIR_MS).toBe(50);
