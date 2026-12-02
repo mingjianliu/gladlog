@@ -155,3 +155,21 @@ describe("批量分析栏:勾选场次", () => {
     expect(onClear).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("批量分析栏:空跑之后还能收起(GH #255 M10)", () => {
+  it("全部已分析 + 跳过已分析:提示「没有未分析的对局」,点标题收起，提示一并清掉", async () => {
+    render(<BatchAnalyzeBar metas={[meta("a1")]} />);
+    fireEvent.click(screen.getByRole("button", { name: "批量 AI 分析" }));
+    fireEvent.click(screen.getByRole("button", { name: "开始" }));
+    await screen.findByText("没有未分析的对局");
+    expect(startBatch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "批量 AI 分析" }));
+    expect(
+      screen
+        .getByRole("button", { name: "批量 AI 分析" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(screen.queryByText("没有未分析的对局")).toBeNull();
+    expect(screen.queryByTestId("batch-skip")).toBeNull();
+  });
+});

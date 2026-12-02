@@ -1,7 +1,11 @@
 import { readFileSync, renameSync, statSync,writeFileSync } from "fs";
 import { parentPort, workerData } from "worker_threads";
 
-import { buildShellText,scanRoundOffsets } from "../shared/roundOffsets";
+import {
+  buildShellText,
+  parseRoundIds,
+  scanRoundOffsets,
+} from "../shared/roundOffsets";
 
 /**
  * One-shot sidecar builder (perf-1): byte-scan match.json for the per-round
@@ -27,19 +31,20 @@ try {
     parentPort!.postMessage({ ok: false });
   } else {
     JSON.parse(buildShellText(buf, off));
-    for (const [s, e] of off.rounds)
-      JSON.parse(buf.subarray(s, e).toString("utf-8"));
+    // Each round must parse on its own; its id rides along (v2, GH #255 M4).
+    const ids = parseRoundIds(buf, off.rounds);
     const after = statSync(filePath);
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
       parentPort!.postMessage({ ok: false });
     } else {
       const idx = {
-        v: 1,
+        v: 2,
         fileSize: before.size,
         mtimeMs: before.mtimeMs,
         arrayOpenEnd: off.arrayOpenEnd,
         arrayClose: off.arrayClose,
         rounds: off.rounds,
+        ids,
       };
       const tmp = outPath + ".tmp";
       writeFileSync(tmp, JSON.stringify(idx));

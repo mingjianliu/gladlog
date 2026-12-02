@@ -44,36 +44,33 @@ export function useIconDataUrl(icon: string | null | undefined): {
   dataUrl: string | null;
   loading: boolean;
 } {
-  const [dataUrl, setDataUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(!!icon);
+  // The URL is kept with the name it was fetched for: between a name change
+  // and the new fetch settling, the previous name's icon must not be
+  // returned under the new name (a switched character showed the old spec's
+  // icon with the new spec's title, GH #255 M9).
+  const [fetched, setFetched] = useState<{
+    icon: string;
+    url: string | null;
+  } | null>(null);
 
   useEffect(() => {
-    if (!icon) {
-      setDataUrl(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+    if (!icon) return;
     let active = true;
     getIconCached(icon)
       .then((url) => {
-        if (active) {
-          setDataUrl(url);
-          setLoading(false);
-        }
+        if (active) setFetched({ icon, url });
       })
       .catch(() => {
-        if (active) {
-          setDataUrl(null);
-          setLoading(false);
-        }
+        if (active) setFetched({ icon, url: null });
       });
     return () => {
       active = false;
     };
   }, [icon]);
 
-  return { dataUrl, loading };
+  if (!icon) return { dataUrl: null, loading: false };
+  if (fetched?.icon !== icon) return { dataUrl: null, loading: true };
+  return { dataUrl: fetched.url, loading: false };
 }
 
 /**

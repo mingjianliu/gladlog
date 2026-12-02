@@ -28,12 +28,17 @@ import { mainEntryScript } from "./mainEntryScript";
 /** rounds.idx.json shape (written by roundsIdxWorker; size/mtime guard the
  * offsets against any rewrite of match.json). */
 interface RoundsIdx {
-  v: 1;
+  /** 1 = offsets only; 2 adds `ids` (GH #255 M4). Both open lazily; the
+   * startup backfill upgrades a v1 sidecar to v2. */
+  v: 1 | 2;
   fileSize: number;
   mtimeMs: number;
   arrayOpenEnd: number;
   arrayClose: number;
   rounds: Array<[number, number]>;
+  /** v2: each round's id (its analysis-cache directory name), in `rounds`
+   * order; null for a round without one. */
+  ids?: Array<string | null>;
 }
 
 // slimStoredDoc moved to src/shared/slimDoc.ts (single-source predicate): the
@@ -1156,7 +1161,7 @@ export class MatchStore {
       const st = statSync(join(this.rootDir, safeName(id), "match.json"));
       const validate = (idx: RoundsIdx | null): RoundsIdx | null =>
         idx &&
-        idx.v === 1 &&
+        (idx.v === 1 || idx.v === 2) &&
         idx.fileSize === st.size &&
         idx.mtimeMs === st.mtimeMs &&
         Array.isArray(idx.rounds)
@@ -1231,10 +1236,30 @@ export class MatchStore {
     let built = 0;
     for (const meta of shuffles) {
       if (stop?.()) break;
-      if (this.loadValidRoundsIdx(meta.id)) continue;
+      // A v1 sidecar still opens lazily but carries no round ids: rebuild it
+      // so roundLobbyMap can see the lobby's rounds (GH #255 M4).
+      if (this.loadValidRoundsIdx(meta.id)?.v === 2) continue;
       if (await this.runRoundsIdxBuild(meta.id)) built++;
     }
     return { built };
+  }
+
+  /**
+   * Round id → lobby id for every shuffle whose sidecar records its round ids
+   * (v2). A shuffle's rounds 2+ keep their analysis cache in a directory
+   * named by the round id, which has no meta.json of its own; the lobby's
+   * meta.json lives under round 1's id (GH #255 M4). Round 1 maps to nothing:
+   * its directory is the lobby's. No side effects (no sidecar builds).
+   */
+  roundLobbyMap(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const meta of this.index.values()) {
+      if (meta.kind !== "shuffle") continue;
+      const idx = this.loadValidRoundsIdx(meta.id);
+      for (const rid of idx?.ids ?? [])
+        if (rid && rid !== meta.id) out.set(rid, meta.id);
+    }
+    return out;
   }
 
   /** perf-2 warm-up: make the next open of this match fast — ensure the

@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   statSync,
   utimesSync,
@@ -12,7 +13,7 @@ import { join } from "path";
 import { MatchStore } from "../src/main/matchStore";
 import { parseDocBytes } from "../src/shared/parseDocBytes";
 import { composeLazyDoc, parseRoundBytes } from "../src/shared/parseLazyDoc";
-import { scanRoundOffsets } from "../src/shared/roundOffsets";
+import { parseRoundIds, scanRoundOffsets } from "../src/shared/roundOffsets";
 import { loadMatchFixture } from "./fixtures/loadFixture";
 
 /** perf-1 端到端判据:getLazy(shell+round0) + getRound 逐轮补齐后,与
@@ -73,6 +74,16 @@ describe("MatchStore 懒加载路径", () => {
       slimmed: true,
       statedInstant: true,
       lobbyInstant: true,
+    });
+    return s;
+  };
+  /** A fresh store over the files as they are now (no re-write). */
+  const setup2 = () => {
+    const s = new MatchStore(dir);
+    (s as unknown as { index: Map<string, unknown> }).index.set(id, {
+      id,
+      kind: "shuffle",
+      slimmed: true,
     });
     return s;
   };
@@ -204,6 +215,70 @@ describe("MatchStore 懒加载路径", () => {
     expect(now.data.rounds.map((r) => (r as { id?: string }).id)).toEqual(
       swapped.data.rounds.map((r) => (r as { id?: string }).id),
     );
+  });
+
+  // GH #255 M4: rounds 2+ keep their analysis cache under their own id, with
+  // no meta.json; the v2 sidecar records the round ids so they map back.
+  it("parseRoundIds:按 rounds 顺序取每轮 id", () => {
+    const buf = Buffer.from(JSON.stringify(doc));
+    const off = scanRoundOffsets(buf)!;
+    expect(parseRoundIds(buf, off.rounds)).toEqual([
+      (m as { id?: string }).id ?? null,
+      "r2",
+      "r3",
+    ]);
+  });
+
+  it("roundLobbyMap:v2 sidecar 的轮 id → 大厅 id;v1 没有 id 不映射(GH #255 M4)", () => {
+    const s = setup(); // v1 sidecar
+    expect(s.roundLobbyMap().size).toBe(0);
+    const matchDir = join(dir, id);
+    const idxPath = join(matchDir, "rounds.idx.json");
+    const v1 = JSON.parse(readFileSync(idxPath, "utf-8")) as Record<
+      string,
+      unknown
+    >;
+    writeFileSync(
+      idxPath,
+      JSON.stringify({ ...v1, v: 2, ids: [id, "r2", "r3"] }),
+    );
+    const s2 = setup2();
+    const map = s2.roundLobbyMap();
+    expect(map.get("r2")).toBe(id);
+    expect(map.get("r3")).toBe(id);
+    // round 1's directory is the lobby's own
+    expect(map.has(id)).toBe(false);
+  });
+
+  it("启动回填:v1 sidecar 照样懒打开，但会被重建成 v2;v2 跳过(GH #255 M4)", async () => {
+    const s = setup(); // v1
+    const inner = s as unknown as {
+      runRoundsIdxBuild: (id: string) => Promise<boolean>;
+    };
+    const built: string[] = [];
+    inner.runRoundsIdxBuild = async (x: string) => {
+      built.push(x);
+      return true;
+    };
+    expect((await s.getLazy(id))?.mode).toBe("perRound");
+    expect(await s.backfillRoundsIdx()).toEqual({ built: 1 });
+    expect(built).toEqual([id]);
+
+    const idxPath = join(dir, id, "rounds.idx.json");
+    const v1 = JSON.parse(readFileSync(idxPath, "utf-8")) as Record<
+      string,
+      unknown
+    >;
+    writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, ids: [id, "r2", "r3"] }));
+    const s2 = setup2();
+    const inner2 = s2 as unknown as typeof inner;
+    built.length = 0;
+    inner2.runRoundsIdxBuild = async (x: string) => {
+      built.push(x);
+      return true;
+    };
+    expect(await s2.backfillRoundsIdx()).toEqual({ built: 0 });
+    expect(built).toEqual([]);
   });
 
   it("非 shuffle:full 模式", async () => {

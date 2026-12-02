@@ -877,6 +877,84 @@ describe("notebook(错题本跨场分组)", () => {
       startTime: 2000,
     });
   });
+
+  it("单排第 2+ 轮目录没有 meta.json:借大厅(第 1 轮 id)的 meta,带上角色名(GH #255 M4)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gl-nb-round-"));
+    const writeCache = (id: string, title: string) => {
+      mkdirSync(join(dir, id), { recursive: true });
+      writeFileSync(
+        join(dir, id, "analysis-v2.zh.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          promptVersion: PROMPT_VERSION,
+          language: "zh",
+          createdAt: 5,
+          result: {
+            findings: [
+              {
+                eventIds: ["e"],
+                severity: "high",
+                category: "生存",
+                title,
+                explanation: "x",
+              },
+            ],
+            dropped: 0,
+            hadNarration: true,
+          },
+        }),
+      );
+    };
+    // lobby = round 1's id: its meta.json lives there
+    writeCache("lobby", "第一轮");
+    writeFileSync(
+      join(dir, "lobby", "meta.json"),
+      JSON.stringify({
+        id: "lobby",
+        kind: "shuffle",
+        startTime: 3000,
+        zoneId: "980",
+        result: "Lose",
+        bracket: "Rated Solo Shuffle",
+        playerName: "Healer-Realm-US",
+      }),
+    );
+    writeCache("round2", "第二轮");
+    writeCache("orphan", "无主");
+    const svc = (roundLobbies?: () => Map<string, string>) =>
+      createAnalysisService({
+        getSettings: () => ({ language: "zh" }) as never,
+        matchesDir: dir,
+        clientFactory: () => null as never,
+        emit: () => {},
+        roundLobbies,
+      });
+    const entries = async (s: ReturnType<typeof svc>) =>
+      Object.fromEntries(
+        (await s.notebook())[0]!.entries.map((e) => [e.title, e]),
+      );
+
+    // before: round 2 carries nothing of its lobby
+    const before = await entries(svc());
+    expect(before["第二轮"]!.playerName).toBeUndefined();
+
+    const after = await entries(svc(() => new Map([["round2", "lobby"]])));
+    expect(after["第二轮"]).toMatchObject({
+      matchId: "round2", // the round's own directory: flags are keyed there
+      playerName: "Healer-Realm-US",
+      bracket: "Rated Solo Shuffle",
+      zoneId: "980",
+      result: "Lose",
+      startTime: 3000,
+    });
+    expect(after["第一轮"]).toMatchObject({
+      matchId: "lobby",
+      playerName: "Healer-Realm-US",
+    });
+    // a directory with no meta and no lobby still falls back to its name
+    expect(after["无主"]!.matchId).toBe("orphan");
+    expect(after["无主"]!.playerName).toBeUndefined();
+  });
 });
 
 describe("deepen(深挖轮)", () => {
@@ -1067,7 +1145,9 @@ describe("deepen(深挖轮)", () => {
     };
     await s.run(runInput);
     expect(writeSpy.mock.calls.length).toBeGreaterThan(callsBefore);
-    const failed = emitted.filter((e) => e.ch === "gladlog:analysis:done").pop()!;
+    const failed = emitted
+      .filter((e) => e.ch === "gladlog:analysis:done")
+      .pop()!;
     expect(failed.p.persisted).toBe(false);
     expect(failed.p.slotKey).toBeUndefined();
     expect(failed.p.result.fallbackReason).toBe("no-candidates");
@@ -1414,9 +1494,7 @@ describe("deepen 幂等守卫(周度复核 P2#4)", () => {
     // the guard the new one now holds.
     releaseOldDive();
     await oldDive;
-    expect(emitted.filter((e) => e.ch === "gladlog:analysis:done")).toEqual(
-      [],
-    );
+    expect(emitted.filter((e) => e.ch === "gladlog:analysis:done")).toEqual([]);
     await dive(); // a duplicate trigger while the new one is in flight
     expect(calls).toBe(4);
     releaseNewDive();
@@ -2085,9 +2163,7 @@ describe("代际条目回收(周度复核 P3#9)", () => {
     emitted.length = 0;
     gates[0]();
     await a;
-    expect(emitted.filter((e) => e.ch === "gladlog:analysis:done")).toEqual(
-      [],
-    );
+    expect(emitted.filter((e) => e.ch === "gladlog:analysis:done")).toEqual([]);
     expect(await s.isRunning("m1")).toBe(true); // C still owns the match
     gates[2]();
     await c;

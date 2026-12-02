@@ -155,3 +155,21 @@ export function buildShellText(buf: Uint8Array, off: RoundOffsets): string {
     dec.decode(buf.subarray(off.arrayClose))
   );
 }
+
+/** Parse every round range (the worker's validation pass: each must parse on
+ * its own, or this throws) and return each round's `id` — the name of the
+ * round's analysis-cache directory, which the sidecar records (v2) so a
+ * round 2+ directory can be mapped back to its lobby (GH #255 M4). A round
+ * without a string id gives null. */
+export function parseRoundIds(
+  buf: Uint8Array,
+  rounds: Array<[number, number]>,
+): Array<string | null> {
+  const dec = new TextDecoder();
+  return rounds.map(([s, e]) => {
+    const round = JSON.parse(dec.decode(buf.subarray(s, e))) as {
+      id?: unknown;
+    } | null;
+    return typeof round?.id === "string" ? round.id : null;
+  });
+}

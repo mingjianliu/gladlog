@@ -638,6 +638,7 @@ else {
       matchesDir: join(userData(), "matches"),
       clientFactory: realClientFactory,
       emit: (ch, payload) => win?.webContents.send(ch, payload),
+      roundLobbies: () => store.roundLobbyMap(),
       onFindings: (e) => learning.recordAnalysis(e),
     });
     const coachChat = createCoachChatService({

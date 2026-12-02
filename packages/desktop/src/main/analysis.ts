@@ -372,7 +372,8 @@ type AnalyzedMatchDir = {
   contentLang: Language;
   /** findingFlags.json, `{}` when absent or unreadable. */
   flags: Record<string, string>;
-  /** meta.json, null when absent or unreadable. */
+  /** meta.json — for a shuffle's round 2+ the lobby's, with `id` set to
+   * this directory — null when absent or unreadable. */
   meta: {
     id?: string;
     startTime?: number;
@@ -403,6 +404,7 @@ async function readAnalyzedMatchDirs(
   candidates: (dir: string) => string[],
   legacySlotKey: string,
   selfReviewOn?: boolean,
+  roundLobby?: Map<string, string>,
 ): Promise<AnalyzedMatchDir[]> {
   let dirs: string[] = [];
   try {
@@ -459,7 +461,23 @@ async function readAnalyzedMatchDirs(
             join(base, "meta.json"),
           )) as AnalyzedMatchDir["meta"];
         } catch {
-          /* no meta: callers fall back to the directory name */
+          // A shuffle's round 2+ directory has no meta.json: read the lobby's
+          // (stored under round 1's id), keeping this directory as the id —
+          // without it the entry had no character, bracket, result or map
+          // and the per-character notebook dropped it (GH #255 M4).
+          const lobby = roundLobby?.get(dir);
+          if (lobby) {
+            try {
+              meta = {
+                ...((await readJson(
+                  join(matchesDir, lobby, "meta.json"),
+                )) as NonNullable<AnalyzedMatchDir["meta"]>),
+                id: dir,
+              };
+            } catch {
+              /* lobby meta unreadable: callers fall back to the directory name */
+            }
+          }
         }
         return {
           dir,
@@ -646,6 +664,10 @@ export function createAnalysisService(deps: {
   clientFactory?: (key: string) => AnthropicLike;
   matchesDir: string;
   emit: (channel: string, payload: unknown) => void;
+  /** Round id → lobby id for shuffle rounds 2+ (MatchStore.roundLobbyMap):
+   * the whole-library scans read the lobby's meta for a round directory
+   * (GH #255 M4). Absent (tests, scripts) = no mapping. */
+  roundLobbies?: () => Map<string, string>;
   /** Learning-ledger write point (spec §1): invoked when the model actually
    * ran, or on a clean match (no-candidates); no-client/bad-json do not count
    * as analyzed. The receiver absorbs failures -- this is fire-and-forget. */
@@ -1855,6 +1877,8 @@ export function createAnalysisService(deps: {
         deps.matchesDir,
         (dir) => crossMatchCandidatePaths(deps.matchesDir, dir, lang),
         "legacy:unknown",
+        undefined,
+        deps.roundLobbies?.(),
       );
       const byCategory = new Map<
         string,
@@ -1952,6 +1976,8 @@ export function createAnalysisService(deps: {
         deps.matchesDir,
         (dir) => crossMatchCandidatePaths(deps.matchesDir, dir, lang),
         "legacy:unknown",
+        undefined,
+        deps.roundLobbies?.(),
       );
       type Entry = {
         matchId: string;
@@ -2071,6 +2097,7 @@ export function createAnalysisService(deps: {
         (dir) => slottedDocCandidatePaths(deps.matchesDir, dir, lang),
         currentSlotKey(settings),
         settings.aiSelfReview === true,
+        deps.roundLobbies?.(),
       );
       // getCached returns `slot.result`, so a current slot whose stored
       // result is missing was never "analyzed" for the batch either.

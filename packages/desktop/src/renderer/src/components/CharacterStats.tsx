@@ -644,7 +644,14 @@ export function CharacterDetail({
             data-testid="cs-switch"
             onChange={(e) => onPick(e.target.value)}
           >
-            {characters.map((n) => (
+            {/* The list follows the period; a character with no games in it
+              stays listed while it is the page's, or the select would show
+              the first option under this page's heading and picking that
+              option could not fire a change (GH #255 M8). */}
+            {(characters.includes(character)
+              ? characters
+              : [character, ...characters]
+            ).map((n) => (
               <option key={n} value={n}>
                 {shortUnitName(n)}
               </option>

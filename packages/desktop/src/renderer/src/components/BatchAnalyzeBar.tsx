@@ -160,7 +160,12 @@ export function BatchAnalyzeBar({
           className="batch-toggle"
           aria-expanded={true}
           title={t("batch.titleHint")}
-          onClick={() => setOpen(false)}
+          onClick={() => {
+            // The empty-run note keeps the bar unfolded; folding clears it
+            // (GH #255 M10).
+            setEmptyNote(null);
+            setOpen(false);
+          }}
         >
           {t("batch.title")}
         </button>
