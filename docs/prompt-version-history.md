@@ -9546,38 +9546,57 @@ v692 (2026-12-02; pipeline WSL bundle C, batch B283: T380 T381 T411 T406 T397
 T415 T276 T417 T375 T407 T338). Check BW-19-C (dev f14af150d -> 7263b5b45, wsl2,
 605 + 1215): captures hash-equal to the BW-18-C dry run (3519 | 2955 owners);
 changed context files 1460 | 1540 and menu files 8 | 18 (menu rows -8 / +8 | -18
-/ +18); gates diff 0 lines on both; violation kinds rose 3 | 5, all inventory
-rows outside the total, fell 9 | 7; in-total violations 11911 -> 11315 | 10016
--> 9419; inventory rows 426849 -> 426865 | 381236 -> 381260. Largest line moves
-(- / +): [ENEMY DEF] 102 / 815 | 93 / 999, [TEAM] [PROC] 6 / 594 | 0 / 654,
-[YOU] [PROC] 3 / 353 | 0 / 327, [PRESS] 246 / 246 | 813 / 813, [RES] 104 / 104 |
-68 / 68. Per ticket, numbers on each ticket's own base from its attempt: T375
-(GH #225 section B) -- scan5 listGapPress 1964 -> 15 | 1839 -> 18,
-ccCastCasterLabel 77 -> 0 | 3 -> 0, kitDuplicateAbility 468 -> 0 | 549 -> 0,
-stasisListedFewerThanDoses 15 -> 9 | 21 -> 20; its same-millisecond Stasis fix
-(7263b5b45, codex 80-WSL-BWC-2/-3) repairs the M8/T352 regression of a release
-read off doses of one millisecond (0273385f r0) and leaves every 605 | 1215
-release (214 | 496) unchanged. T406 -- printed non-control [REFLECTED] entries
-390 -> 394 | 394 -> 402 (one press plus its own companion damage summed against
-the 5 % floor, ruling B1); fact2Scan reflectedLine wrong 6 -> 0 | 6 -> 0. T407
--- [ENEMY HARD CAST] reads the bolt's own cast id: outcome text changed on 1 | 4
-lines, fact2Scan hardCastLanded wrong 0 -> 0 | 6 -> 0. T397 -- Between the Eyes
-gains `lasts` on 117 | 485 [PRESS] lines and Holy Bulwark drops `lasts 20s` on
-39 | 30 REFRESH lines (option A); offListPressLine lastsBeyond 18 -> 13 | 54 ->
-15, sameSecondIdenticalLine [PRESS] 0 | 6 -> 0 | 0. T417 -- a shapeshift form
-re-sent within 5 ms is one aura: the 12 false [BUFF FADED] Ancient of Lore lines
-on the 605 are gone. T338 -- Breath of Sindragosa runs inside their priced
-length 4/71 -> 71/71 | 1/16 -> 16/16, Arcane Surge with Savor the Moment 12/91
--> 86/92 | 12/112 -> 108/115. T276 -- 12.1.5 control and dispel fact gaps:
-resEnemyLeftPastLogEnd 42 -> 0 and ledgerWallSchool 4 -> 0 on the 605. Eval-side
-or unchanged page: T380 (new killAttemptImmunityCoverage gate, 0/2494 | 0/2034),
-T381 (range rows re-measured; the Marksmanship floor abstains, captures
-identical on its base), T411 (sacrificeKitLasts 1215 9 -> 3 rows), T415 (Ancient
-of Lore stays on [ENEMY DEF]; no change). Codex pre-push reviews
-82-C-bundle-analysis and 82-C-bundle-eval-rest, counted on 605 | 1215: 0 | 0 for
-analysis #1, #3, #4, #5, #7 and eval #3, #4 (recorded); carried to the next
-round: analysis #2 (a kicker with no position sample leaves the in-range count
-exact; 2 | 2 counts that should be unknown), eval #1 (auraRuns lacks T276's
-no-charge join; 0 | 3 per-app rows), eval #2 (the t375 gate misses a
-same-millisecond relisted dose; 0 | 1 reachable blind spot) and eval #5
-(buffDurationScan --per-app `pressed` misses cross-id appliers; 268 | 590 rows).
+/ +18, T381's kick-eaten rows losing kickersInRange); gates diff 0 lines on
+both; violation kinds rose 3 | 5, all inventory rows outside the total, fell 9 |
+7; in-total violations 11911 -> 11315 | 10016 -> 9419; inventory rows 426849 ->
+426865 | 381236 -> 381260. Selected line moves (- / +): [ENEMY DEF] 102 / 815 |
+93 / 999, [TEAM] [PROC] 6 / 594 | 0 / 654, [YOU] [PROC] 3 / 353 | 0 / 327,
+[PRESS] 246 / 246 | 813 / 813, [YOU] [PRESS] 60 / 60 | 348 / 348, legend/other
+694 / 694 | 759 / 759. Bundle-wide falls not split by ticket:
+resEnemyLeftPastLogEnd 42 -> 0 and ledgerWallSchool 4 -> 0 on the 605,
+unseenPressStillUp sameId 6 -> 0 on the 1215. Per ticket, numbers on each
+ticket's own base from its attempt: T375 (GH #225 section B) -- scan5
+listGapPress 1964 -> 15 | 1839 -> 18, ccCastCasterLabel 77 -> 0 | 3 -> 0,
+kitDuplicateAbility 468 -> 0 | 549 -> 0, stasisListedFewerThanDoses 15 -> 9 | 21
+-> 20. Its Stasis follow-ups: ac5648756 repairs the M8/T352 regression where two
+doses of one millisecond collapsed into one (0273385f r0 now names Reversion,
+Echo, Living Flame), and 7263b5b45 (codex 80-WSL-BWC-3) gives each
+same-millisecond dose its own press and backfills a relisting millisecond once;
+every 605 | 1215 release (214 | 496) is unchanged by both. T406 -- a press's own
+reflected chains, each below 5 % of the caster's max HP, combine with its
+companion damage when their sum reaches it (ruling B1): printed non-control
+[REFLECTED] entries 390 -> 394 | 394 -> 402; fact2Scan reflectedLine wrong 6 ->
+0 | 6 -> 0. T407 -- [ENEMY HARD CAST] reads the bolt's own cast id: the captures
+change on 1 | 3 distinct lines (3 | 9 owner lines); a both-teams-as-enemy probe
+also flips a fourth 1215 line, on the recorder's own warlock, which no capture
+owner renders; fact2Scan hardCastLanded wrong 0 -> 0 | 6 -> 0. T397 -- Between
+the Eyes gains `lasts` on 117 | 485 [PRESS] lines and Holy Bulwark drops `lasts
+20s` on 39 | 30 REFRESH lines (option A); offListPressLine lastsBeyond 18 ->
+13 | 54 -> 15, sameSecondIdenticalLine [PRESS] 0 | 6 -> 0 | 0. T417 -- a
+shapeshift form re-sent within 5 ms is one aura: in 605 352b7bd2 r4-r6, 3 false
+[BUFF FADED] Ancient of Lore lines and 9 `(no press)` [PROC] lines (6 [TEAM], 3
+[YOU]) are gone and 2 [BUFF FADED] (expired) lines are added; the 1215 is
+byte-identical. T338 -- pressed clean runs within 0.3 s of their priced duration
+(death-cut runs excluded): Breath of Sindragosa 4/71 -> 71/71 | 1/16 -> 16/16,
+Arcane Surge with Savor the Moment 12/91 -> 86/92 | 12/112 -> 108/115. T381 -- a
+Marksmanship shot's range is a floor: 8 | 18 kick-eaten menu rows lose
+kickersInRange (605 6fe24f02 r4: a Marksmanship Hunter at 48.2 yd had printed an
+exact 0); no row added or removed. T276 -- 12.1.5 control and dispel fact gaps:
+its last attempt (the 80-WSL-BWC-1 fixes) leaves the 605 capture and scans
+unchanged and moves 2 Malevolence interval decisions on the 1215. Eval-side, no
+page change: T380 (new killAttemptImmunityCoverage gate, 0/2494 | 0/2034), T411
+(sacrificeKitLasts 1215 9 -> 3 rows), T415 (Ancient of Lore stays on [ENEMY
+DEF]). Codex pre-push reviews 82-C-bundle-analysis and 82-C-bundle-eval-rest,
+counted on 605 | 1215 (probes BW-C82-stasis, -misc, -kick, -evalrest): recorded
+at 0 | 0 -- analysis #1 (0 | 0 post-round-cast joins), #3, #4, #5 (0 | 0
+rendered; one probe row on the 1215 is spell 1287663, not a [ENEMY HARD CAST]
+spell), #6 (every owner-name fallback, 966 | 585, takes a Capacitor Totem
+landing, the case it exists for), #7; eval #3; eval #4 (0 | 0 non-control
+above-floor lines without their amount; 2 | 0 Holy Word: Chastise control lines
+print none, as control lines do; the gate passing a line whose amount was
+removed is constructed-only). Carried to the next round: analysis #2 (a kicker
+with no position sample leaves the in-range count exact; 2 | 2 counts that
+should be unknown), eval #1 (auraRuns lacks T276's no-charge join; 0 | 3 per-app
+rows), eval #2 (the t375 gate misses a same-millisecond relisted dose; 0 | 1
+reachable blind spot) and eval #5 (buffDurationScan --per-app `pressed` misses
+cross-id appliers; 268 | 590 rows).
