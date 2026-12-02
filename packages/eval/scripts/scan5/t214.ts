@@ -33,6 +33,10 @@
  */
 import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
 import {
+  isPastRoundEnd,
+  roundEndMs,
+} from "@gladlog/analysis/src/utils/roundEnd";
+import {
   carriesTalentReductionFactLine,
   dodgeAllDamagePctOf,
   statesSelfDefensiveLabel,
@@ -156,18 +160,27 @@ export const merge = {
  * stopped at the playable end and read 3,618 of 3,630 lines). The n-th
  * press of a second takes the n-th line of that second (line 135 r6:
  * presses at 135.531 s and 135.849 s, two `2:15` lines).
+ *
+ * …and never past the timeline's own round end (`roundEndS`: `roundEndMs`,
+ * the end the timeline's `addEntry` drops a line past with `isPastRoundEnd`
+ * — a Solo Shuffle round's ending death, else the log's end, so a 3v3's
+ * deciding death is not a cut): a press after a Solo Shuffle round's ending
+ * death in that death's own second has no line to ask for (GH #240: 1215
+ * 2c8867a8 r6, a Feint 0.23 s after the death at `3:12`).
  */
 export function feintPressLines(
   pressesMs: readonly number[],
   startMs: number,
   lastRenderedS: number,
   casterFeintLines: readonly string[],
+  roundEndS: number = Infinity,
 ): Map<number, { line?: string }> {
   const out = new Map<number, { line?: string }>();
   const taken = new Map<string, number>();
   for (const at of [...pressesMs].sort((a, b) => a - b)) {
     const s = Math.floor((at - startMs) / 1000);
     if (at < startMs || s > lastRenderedS) continue;
+    if (isPastRoundEnd((at - startMs) / 1000, roundEndS)) continue;
     const second = fmtS(s);
     const n = taken.get(second) ?? 0;
     taken.set(second, n + 1);
@@ -211,6 +224,8 @@ export function run(ctx: IRoundCtx): void {
             carriesTalentReductionFactLine(l) &&
             ctx.unitOfPid(/\[ENEMY DEF\]\s+(\d+)\(/.exec(l)?.[1]) === u,
         ),
+        // the timeline's round end, as its `addEntry` reads it (GH #240)
+        (roundEndMs(ctx.legacy, ctx.players) - ctx.start) / 1000,
       ),
     );
 

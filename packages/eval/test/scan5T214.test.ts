@@ -42,4 +42,24 @@ describe("scan5/t214 feintPressLines", () => {
     expect([...got.keys()]).toEqual([START + 10_200]);
     expect(got.get(START + 10_200)!.line).toBeUndefined();
   });
+
+  it("a press after a Solo Shuffle round's ending death, in that death's own second, is not asked its line: the timeline drops it there (GH #240: 1215 2c8867a8 r6, death `3:12`, Feint 0.23 s after)", () => {
+    const lines = [line("2:59", "6.0s")];
+    const death = START + 192_180;
+    const got = feintPressLines(
+      [START + 179_500, death + 230],
+      START,
+      // the timeline still prints the death's second
+      192,
+      lines,
+      (death - START) / 1000,
+    );
+    expect([...got.keys()]).toEqual([START + 179_500]);
+  });
+
+  it("a press on the round-ending millisecond itself is still the round's (isPastRoundEnd is strictly after)", () => {
+    const end = START + 50_000;
+    const got = feintPressLines([end], START, 50, [], (end - START) / 1000);
+    expect([...got.keys()]).toEqual([end]);
+  });
 });
