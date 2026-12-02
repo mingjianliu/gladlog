@@ -158,7 +158,12 @@ export function run(ctx: IRoundCtx): void {
     )
       ctx.bump("brokenDebuffRowOwnSide");
   }
-  const span = { startTime: ctx.start, endTime: ctx.end };
+  // the producer's own span: the round's start / end and its units
+  const span = {
+    startTime: ctx.start,
+    endTime: ctx.end,
+    units: ctx.legacy.units,
+  };
   const ivsOf = new Map<string, ReturnType<typeof purgeableBuffIntervals>>();
   const countOn = (target: any, atMs: number): number => {
     let ivs = ivsOf.get(target.id);

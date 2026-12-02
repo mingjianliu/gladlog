@@ -41,6 +41,33 @@ describe("G7-P3", () => {
     expect(castOrdinal(2, 3)).toBe(" (cast 2 of 3)");
     expect(castOrdinal(1, 1)).toBe("");
   });
+  it("T423 (codex 85-tk-L1-T423-1 #4): a cast logged after the round's end counts in no ordinal", () => {
+    const lines: string[] = [];
+    emitEnemyCdEntries({
+      enemyCDTimeline: { players: [], alignedBurstWindows: [] } as never,
+      cdPurgeAnnotations: new Map(),
+      // the real addEntry drops what is past the round's end
+      addEntry: (t: number, ...l: unknown[]) => {
+        if (t > 20) return false;
+        lines.push(...(l as string[]));
+        return true;
+      },
+      enemyPid: (n: string) => `5(${n})`,
+      matchStartMs: T0,
+      matchEndSeconds: 3600,
+      roundEndAtMs: T0 + 20_000,
+      enemies: [
+        {
+          name: "Misanthropy",
+          spec: CombatUnitSpec.Priest_Holy,
+          spellCastEvents: [cast("200183", 12.3), cast("200183", 21.3)],
+        },
+      ] as never,
+    });
+    expect(lines).toEqual([
+      "0:12  [ENEMY HEAL CD]   5(Misanthropy) (Holy Priest): Apotheosis",
+    ]);
+  });
   it("F-E8 / F-E10: an enemy Holy Priest's Apotheosis ×3, a Holy Paladin's Avenging Crusader → [ENEMY HEAL CD]; Serenity none (fact9 D14)", () => {
     const lines: string[] = [];
     const out = emitEnemyCdEntries({

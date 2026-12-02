@@ -32,6 +32,7 @@ import { pressRowsWithHidden } from "../../utils/hiddenPress";
 import { logInstantOf } from "../../utils/logEra";
 import { NO_PRESS_SUFFIX } from "../../utils/offensiveAuraOccurrences";
 import { fmtTime } from "../../utils/renderGrid";
+import { isPastRoundEnd } from "../../utils/roundEnd";
 import { isOffensiveCdFor } from "../../utils/spellDanger";
 import type { TimelineCtx } from "./ctx";
 
@@ -305,6 +306,13 @@ export function emitEnemyCdEntries(
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         !!c.spellId &&
         isEnemyHealCdFor(c.spellId, enemy.spec) &&
+        // a cast logged past the round's end prints no line (`addEntry`) and
+        // counts in no `cast k of n` (codex 85-tk-L1-T423-1 #4: a Stasis of
+        // the next preparation made the round's one line `cast 1 of 2`)
+        !isPastRoundEnd(
+          (c.logLine.timestamp - ctx.matchStartMs) / 1000,
+          (ctx.roundEndAtMs - ctx.matchStartMs) / 1000,
+        ) &&
         // a shift back into Tree of Life form is no second press
         (c.unseenPress || !isFormReshiftCast(enemy, c as never)),
     );

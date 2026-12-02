@@ -999,7 +999,13 @@ const PURGEABLE_AT_SLACK_S = 0.05;
 export function purgeableBuffIntervals(
   unit: ICombatUnit,
   sameSideIds: ReadonlySet<string>,
-  combat: { startTime: number; endTime: number },
+  /** with the round's `units`: a buff's caster prices its length and dates
+   * the press a re-stating batch first lists it from (`buildAuraIntervals`) */
+  combat: {
+    startTime: number;
+    endTime: number;
+    units?: Readonly<Record<string, ICombatUnit>>;
+  },
 ): IAuraInterval[] {
   const auraEvents = unit.auraEvents.filter((a) => {
     if (!a.spellId) return false;
@@ -5018,7 +5024,16 @@ function reconstructDispelSummaryUncached(
   // not the ones the player picks, so every purge of ours and every
   // missed-purge window says how many were there.
   {
-    const span = { startTime: combat.startTime, endTime: combat.endTime };
+    // the round's units with it: a buff the batch that re-states its holder
+    // first lists runs from its caster's logged press, which the builder
+    // finds on that caster (pipeline T423, codex 85-tk-L1-T423-1 #1: a bare
+    // span read it from the batch row and the count missed it before then)
+    const span = {
+      startTime: combat.startTime,
+      endTime: combat.endTime,
+      units: (combat as { units?: Readonly<Record<string, ICombatUnit>> })
+        .units,
+    };
     // a pet's buff on its owner's team is theirs too (Master's Call)
     const enemySideIds = new Set([...enemyIds, ...enemyPetIds]);
     const cache = new Map<string, IAuraInterval[]>();
