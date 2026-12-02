@@ -34,7 +34,13 @@ import * as incomingPressure from "@gladlog/analysis/src/utils/incomingPressure"
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { type IArenaMatch, toLegacyMatch } from "@gladlog/parser-compat";
 
-import { logTag, rawLogFiles, readLogBytes, scanReadProblem } from "../src/corpus/logLines";
+import {
+  forEachLogLineOf,
+  logTag,
+  rawLogFiles,
+  readLogForScan,
+  scanReadProblem,
+} from "../src/corpus/logLines";
 
 // The literal is only a stand-in so the scan can print the BEFORE number on a
 // commit that predates the table; from FT-T02b on the table is the export.
@@ -175,14 +181,14 @@ export function scanLegacy(
   return t;
 }
 
-export function itemsOfRawText(text: string): IArenaMatch[] {
+export function itemsOfRawText(text: string | Buffer): IArenaMatch[] {
   const items: GladMatch[] = [];
   const p = new GladLogParser();
   p.on("match", (m: GladMatch) => items.push(m));
   p.on("shuffle", (sh) => {
     for (const r of sh.rounds) items.push(r as never);
   });
-  for (const line of text.split("\n")) p.push(line);
+  forEachLogLineOf(text, (line) => p.push(line));
   p.end();
   const out: IArenaMatch[] = [];
   for (const m of items) {
@@ -208,7 +214,7 @@ async function main(): Promise<void> {
   for (const file of args.flatMap(rawLogFiles)) {
     files++;
     const ft = newDeferredTally();
-    for (const legacy of itemsOfRawText(readLogBytes(file).toString("utf8")))
+    for (const legacy of itemsOfRawText(readLogForScan("deferredDamageScan", file)))
       addDeferredTally(ft, scanLegacy(legacy));
     addDeferredTally(total, ft);
     if (ft.rounds === 0) console.error(`WARN ${file}: 0 rounds parsed`);

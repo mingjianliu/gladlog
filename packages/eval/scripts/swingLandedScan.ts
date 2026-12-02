@@ -54,7 +54,13 @@ import {
   swingLandedTwins,
 } from "@gladlog/parser";
 
-import { logTag, rawLogFiles, readLogBytes, scanReadProblem } from "../src/corpus/logLines";
+import {
+  forEachLogLineOf,
+  logTag,
+  rawLogFiles,
+  readLogForScan,
+  scanReadProblem,
+} from "../src/corpus/logLines";
 
 
 export const GAP_EDGES = [0, 5, 25, 50, 100, 200, 500, SWING_TWIN_WINDOW_MS];
@@ -143,14 +149,14 @@ export type OffenceReport = (
 
 /** The matches / shuffle rounds of one raw log's text, parsed as the CLI
  * parses a file (one `GladLogParser`, default options). */
-export function itemsOfRawText(text: string): GladMatchBase[] {
+export function itemsOfRawText(text: string | Buffer): GladMatchBase[] {
   const items: GladMatchBase[] = [];
   const p = new GladLogParser();
   p.on("match", (m: GladMatchBase) => items.push(m));
   p.on("shuffle", (sh: { rounds: GladMatchBase[] }) => {
     for (const r of sh.rounds) items.push(r);
   });
-  for (const line of text.split("\n")) p.push(line);
+  forEachLogLineOf(text, (line) => p.push(line));
   p.end();
   return items;
 }
@@ -342,7 +348,7 @@ function main(): void {
   let files = 0;
   for (const file of args.flatMap(rawLogFiles)) {
     const t = newTally();
-    for (const m of itemsOfRawText(readLogBytes(file).toString("utf8")))
+    for (const m of itemsOfRawText(readLogForScan("swingLandedScan", file)))
       addTally(t, scanItem(m, report));
     addTally(total, t);
     if (t.items === 0) console.error(`WARN ${file}: 0 rounds parsed`);

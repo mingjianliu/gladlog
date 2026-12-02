@@ -38,7 +38,13 @@ import * as auraIntervals from "@gladlog/analysis/src/utils/auraIntervals";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { type IArenaMatch, type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
 
-import { logTag, rawLogFiles, readLogBytes, scanReadProblem } from "../src/corpus/logLines";
+import {
+  forEachLogLineOf,
+  logTag,
+  rawLogFiles,
+  readLogForScan,
+  scanReadProblem,
+} from "../src/corpus/logLines";
 
 // The literal is only a stand-in so the scan can print the BEFORE number on a
 // commit that predates the constant; from FT-T08 on it is the export.
@@ -233,16 +239,14 @@ export function scanLegacy(
 /** The matches / shuffle rounds of one raw log's text, as the CLI reads a
  * file; each converted to the legacy shape (a round the conversion rejects
  * is left out, as the CLI leaves it out). */
-export function itemsOfRawText(
-  text: string,
-): Array<{ id: string; legacy: IArenaMatch }> {
+export function itemsOfRawText(text: string | Buffer): Array<{ id: string; legacy: IArenaMatch }> {
   const items: GladMatch[] = [];
   const p = new GladLogParser();
   p.on("match", (m: GladMatch) => items.push(m));
   p.on("shuffle", (sh) => {
     for (const r of sh.rounds) items.push(r as never);
   });
-  for (const line of text.split("\n")) p.push(line);
+  forEachLogLineOf(text, (line) => p.push(line));
   p.end();
   const out: Array<{ id: string; legacy: IArenaMatch }> = [];
   for (const m of items) {
@@ -269,7 +273,7 @@ async function main(): Promise<void> {
   for (const file of args.flatMap(rawLogFiles)) {
     files++;
     const ft = newAuraSplitTally();
-    for (const { id, legacy } of itemsOfRawText(readLogBytes(file).toString("utf8")))
+    for (const { id, legacy } of itemsOfRawText(readLogForScan("auraSplitScan", file)))
       addAuraSplitTally(ft, scanLegacy(legacy, { matchId: id }));
     if (SHOW) for (const s of ft.shows) console.log(s);
     addAuraSplitTally(total, ft);

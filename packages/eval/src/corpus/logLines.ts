@@ -68,8 +68,11 @@ export function rawLogFiles(arg: string): string[] {
     }
     return out;
   }
+  // a pipe or a device (`/dev/stdin`) is a log: it cannot be read twice
+  // (codex 85-gladlog-99-T422-1 #3)
+  if (!statSync(arg).isFile()) return [arg];
   const head = firstLine(arg);
-  if (head !== "" && !head.includes(",") && isFile(head))
+  if (head !== "" && isFile(head))
     return readFileSync(arg, "utf8")
       .split("\n")
       .map((l) => l.trim())
@@ -91,6 +94,29 @@ export function logTag(file: string): string {
   const parts = file.split(/[\\/]/);
   const base = parts.at(-1) ?? file;
   return base === "raw.txt" ? (parts.at(-2) ?? base) : base;
+}
+
+/** Calls `onLine` for each line of a log held as text or as bytes: a scan's
+ * parser takes either, and bytes never become one string (a wide archive
+ * decompresses past V8's string limit, codex 85-gladlog-99-T422-1 #1). */
+export function forEachLogLineOf(
+  log: string | Buffer,
+  onLine: (line: string) => void,
+): void {
+  if (typeof log === "string") for (const l of log.split("\n")) onLine(l);
+  else forEachLogLine(log, onLine);
+}
+
+/** The log's bytes for a raw-log scan, or the scan's exit 2 naming the file
+ * when it cannot be read (a corrupt gzip is not a finding, codex
+ * 85-gladlog-99-T422-1 #4). */
+export function readLogForScan(scan: string, file: string): Buffer {
+  try {
+    return readLogBytes(file);
+  } catch (e) {
+    console.error(`${scan}: cannot read ${file}: ${(e as Error).message}`);
+    process.exit(2);
+  }
 }
 
 /** Why a raw-log scan's totals are not a measurement, or undefined when they

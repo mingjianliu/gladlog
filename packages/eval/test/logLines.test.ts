@@ -18,6 +18,7 @@ import { gzipSync } from "zlib";
 import { roundRawStreams } from "../src/corpus/appCandidates";
 import {
   forEachLogLine,
+  forEachLogLineOf,
   logTag,
   rawLogFiles,
   readLogBytes,
@@ -132,6 +133,23 @@ describe("原始日志扫描的输入:gzip 按魔数认,读不到东西就报错
     expect(rawLogFiles(manifest)).toEqual([gz, plain]);
     expect(rawLogFiles(gzNoSuffix)).toEqual([gzNoSuffix]);
     expect(rawLogFiles(plain)).toEqual([plain]);
+  });
+
+  it("首行路径带逗号的 manifest 照样展开(codex 85-gladlog-99-T422-1 #2)", () => {
+    const comma = join(dir, "arch", "west,1.txt.gz");
+    writeFileSync(comma, gzipSync(Buffer.from(LOG)));
+    const m2 = join(dir, "m2.txt");
+    writeFileSync(m2, `${comma}\n${plain}\n`);
+    expect(rawLogFiles(m2)).toEqual([comma, plain]);
+  });
+
+  it("forEachLogLineOf:文本和字节逐行一致", () => {
+    const a: string[] = [];
+    const b: string[] = [];
+    forEachLogLineOf(LOG, (l) => a.push(l));
+    forEachLogLineOf(Buffer.from(LOG), (l) => b.push(l));
+    expect(b).toEqual(a);
+    expect(a).toHaveLength(5);
   });
 
   it("logTag:库里的 raw.txt 取对局 id,档案取文件名", () => {
