@@ -11,6 +11,9 @@ export default defineConfig({
     // Now that the large data tables load in the background, an import no longer
     // guarantees readiness — the setup file waits for them (ensure.ts)
     setupFiles: ["./vitest.setup.ts"],
+    // GH #253: one private temp root per run, removed on teardown — the tests'
+    // mkdtemp scratch dirs land in it instead of piling up in the OS temp dir
+    globalSetup: ["./test/support/tmpSandbox.ts"],
     // GH #26: paired with asyncUtilTimeout in vitest.setup.ts
     testTimeout: 20_000,
     // qa/ is Playwright's territory: *.spec.ts is run by playwright, vitest must
