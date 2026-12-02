@@ -3,8 +3,8 @@ import { synthArenaLog } from "@gladlog/parser/src/testing/synthLog";
 import { describe, expect, it } from "vitest";
 
 import {
-  isClean,
   eachItemOfRawText,
+  isClean,
   itemsOfRawText,
   newTally,
   scanItem,
