@@ -11,7 +11,12 @@ import { fileURLToPath } from "node:url";
 import { ensureAnalysisData } from "@gladlog/analysis";
 
 import type { MergeRule } from "./merge";
-import { forEachContext, type IContext, listContextFiles } from "./rounds";
+import {
+  forEachContext,
+  type IContext,
+  listContextFiles,
+  summarizeUnmapped,
+} from "./rounds";
 
 export type { IContext } from "./rounds";
 
@@ -88,7 +93,7 @@ export async function runScanCli(scan: IScan): Promise<void> {
   scan.report({ unmapped });
   if (unmapped.length > 0) {
     console.error(`UNMAPPED contexts: ${unmapped.length}`);
-    for (const u of unmapped.slice(0, 10)) console.error(`    ${u}`);
+    for (const g of summarizeUnmapped(unmapped)) console.error(`    ${g}`);
     process.exit(1);
   }
 }

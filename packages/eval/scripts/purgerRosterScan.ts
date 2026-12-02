@@ -39,9 +39,8 @@ import {
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const argv = process.argv.slice(2);
@@ -56,10 +55,7 @@ if (!manifest) {
 }
 const every = Number(arg("--every") ?? "1");
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 
 const bySpec = new Map<

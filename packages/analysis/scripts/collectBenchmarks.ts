@@ -16,6 +16,7 @@
 
 import { GladLogParser } from "@gladlog/parser";
 import { readLogLines, unreadableLog } from "@gladlog/parser/src/logFile";
+import { readManifest } from "@gladlog/parser/src/logManifest";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 import fs from "fs-extra";
 import path from "path";
@@ -83,11 +84,7 @@ async function main() {
   console.log(`Reading manifest from ${manifestPath}...`);
   let logPaths: string[] = [];
   try {
-    const content = await fs.readFile(manifestPath, "utf-8");
-    logPaths = content
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
+    logPaths = readManifest(manifestPath);
   } catch (err) {
     console.error(`Failed to read manifest: ${err}`);
     process.exit(1);

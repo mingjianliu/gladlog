@@ -74,7 +74,7 @@ import { readFileSync, renameSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import path from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 type Dump = {
   manifest: string;
@@ -123,10 +123,7 @@ if (args.fromDump) {
     auras: {},
     ledger: {},
   };
-  const files = readFileSync(args.manifest, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(args.manifest)
     .filter((_, i) => i % args.every === 0);
   for (const f of files) {
     const parser = new GladLogParser();

@@ -31,9 +31,8 @@ import { ensureAnalysisData, isHealerSpec } from "@gladlog/analysis";
 import { GladLogParser } from "@gladlog/parser";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../../src/corpus/logLines";
 import {
   DEFAULT_MATCH_DIR,
   loadIndex,
@@ -155,10 +154,7 @@ function* archiveSides(
   shard: { k: number; n: number } | null,
   progress: (files: number) => void,
 ): Generator<Side> {
-  let files = readFileSync(manifestPath, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  let files = readManifest(manifestPath);
   // `--shard k/n`: file i goes to shard i % n. One process parses ~1.5 files/s
   // (the full 63k-file archive is ~12 h single-threaded), so a handful of
   // shards run side by side and the JSON outputs are merged by weighting

@@ -103,9 +103,9 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import { readFileSync, writeFileSync } from "fs";
+import { writeFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -290,10 +290,7 @@ async function main(): Promise<void> {
   const longGap = num("--long-gap", 10);
   const longMinN = num("--long-min-n", 200);
   const focus = new Set((flag("--spells") ?? "").split(",").filter(Boolean));
-  const files = readFileSync(flag("--manifest")!, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(flag("--manifest")!)
     .filter((_, i) => i % every === 0)
     .slice(0, num("--limit", 1000));
 

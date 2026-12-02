@@ -1,15 +1,15 @@
 // Full-pipeline throughput benchmark + soak test: GladLogParser (L1+L2+L3),
 // reporting line rate / match count / diagnostics
 import { createReadStream } from "node:fs";
-import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 import { GladLogParser } from "../src/api";
+import { readManifest } from "../src/logManifest";
 
 async function main() {
   let files = process.argv.slice(2).filter((a) => !a.startsWith("--"));
   const mi = process.argv.indexOf("--manifest");
-  if (mi > -1) files = readFileSync(process.argv[mi + 1], "utf8").split("\n").filter(Boolean);
+  if (mi > -1) files = readManifest(process.argv[mi + 1]!);
   let lines = 0, matches = 0, shuffles = 0, diags = 0, dropped = 0, errors = 0;
   const t0 = Date.now();
   for (const [idx, f] of files.entries()) {

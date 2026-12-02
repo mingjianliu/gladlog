@@ -36,6 +36,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { readManifest } from "../../src/corpus/logLines";
 import { captureHashLine, captureHashOf } from "./captureHash";
 import { argOf } from "./scan";
 
@@ -136,8 +137,8 @@ async function main(): Promise<void> {
   // a second capture into one directory would hash and scan the first's files
   if (existsSync(OUT!) && readdirSync(OUT!).length > 0)
     refuse(`${OUT} already holds something, give it a new directory`);
-  const paths = readFileSync(MANIFEST!, "utf8").split("\n").filter(Boolean);
-  if (paths.length === 0) refuse("the manifest is empty");
+  // a gzipped, empty or log-as-manifest file throws, naming it (T452)
+  const paths = readManifest(MANIFEST!);
   if (new Set(paths).size !== paths.length)
     refuse("the manifest lists an archive twice");
   for (const p of paths) {

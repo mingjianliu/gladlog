@@ -32,9 +32,8 @@ import {
   spellEffectData,
 } from "@gladlog/analysis/src/data/spellEffectData";
 import spellNames from "@gladlog/analysis/src/data/spellNames.json";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const MIN_N = 20;
 const BIN_S = 0.5;
@@ -65,10 +64,7 @@ function tsMs(line: string): number | null {
 }
 
 const args = parseArgs();
-const files = readFileSync(args.manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(args.manifest)
   .filter((_, i) => i % args.every === 0);
 
 const tracked = new Set(

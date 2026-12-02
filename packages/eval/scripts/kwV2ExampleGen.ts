@@ -24,7 +24,7 @@ import {
 import { readdirSync, readFileSync } from "fs";
 import { basename, join } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
@@ -45,7 +45,7 @@ function loadLedger(dir: string): Map<string, any> {
 async function main() {
   await ensureAnalysisData();
   const ledger = loadLedger(flag("--ledger")!);
-  let files = readFileSync(flag("--manifest")!, "utf8").split("\n").map(s => s.trim()).filter(Boolean);
+  let files = readManifest(flag("--manifest")!);
   files = files.slice(num("--offset", 0), num("--offset", 0) + num("--limit", 40));
   const examples: Array<{ score: number; text: string }> = [];
   let scanned = 0, bursts = 0, killable = 0;

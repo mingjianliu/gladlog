@@ -95,10 +95,10 @@ import {
   parseRawTimestamp,
   rawLineInstantMs,
 } from "@gladlog/analysis/src/utils/rawStreams";
-import { readFileSync, writeFileSync } from "fs";
+import { writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const MIN_N = 20;
 const MIN_LOCKOUT_S = 1.5;
@@ -187,10 +187,7 @@ function modeBinLowerEdge(gaps: number[]): number | null {
 }
 
 const args = parseArgs();
-const all = readFileSync(args.manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean);
+const all = readManifest(args.manifest);
 const files = all.filter((_, i) => i % args.every === 0);
 
 const stats = new Map<string, { name: string; gaps: number[] }>();

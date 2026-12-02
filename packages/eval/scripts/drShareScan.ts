@@ -39,9 +39,8 @@ import {
 } from "@gladlog/analysis/src/data/spellEffectData";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { drResetMsAt } from "@gladlog/analysis/src/utils/drAnalysis";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 function parseArgs() {
   const a = process.argv.slice(2);
@@ -97,10 +96,7 @@ interface App {
   immune: boolean;
 }
 
-const files = readFileSync(args.manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(args.manifest)
   .filter((_, i) => i % args.every === 0);
 
 let read = 0;

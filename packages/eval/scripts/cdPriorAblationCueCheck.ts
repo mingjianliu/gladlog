@@ -23,7 +23,7 @@ import {
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { parseLogCombats } from "../src/corpus/candidateMenu";
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { jaccard } from "../src/explore/promptLineTypes";
 
 const arg = (f: string, d?: string) => {
@@ -38,7 +38,7 @@ interface Row { match: string; variant: string; answer: string; topics: string[]
 
 async function main() {
   await ensureAnalysisData();
-  const files = readFileSync(listPath, "utf8").split("\n").map((s) => s.trim()).filter(Boolean);
+  const files = readManifest(listPath);
   const cues = new Map<string, Array<{ spell: string; t: string }>>();
   let count = 0;
   outer: for (const f of files) {

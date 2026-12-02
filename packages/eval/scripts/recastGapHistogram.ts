@@ -19,10 +19,9 @@ import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import { playerTalentIdSets } from "@gladlog/analysis/src/utils/cooldowns";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -31,10 +30,7 @@ const SPELLS = new Set(arg("--spells", "").split(",").filter(Boolean));
 const SPLIT = new Set(arg("--split-talent", "").split(",").filter(Boolean));
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 
 /** spell → spec → gap bin (1 s) → count */

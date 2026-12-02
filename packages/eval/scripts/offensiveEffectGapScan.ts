@@ -80,11 +80,11 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import { readFileSync, writeFileSync } from "fs";
+import { writeFileSync } from "fs";
 import { homedir } from "os";
 import path from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -401,10 +401,7 @@ async function main() {
   >();
 
   // ── corpus leg ───────────────────────────────────────────────────────────
-  let files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
+  let files = readManifest(manifest)
     .filter((_, i) => i % every === 0);
   if (limit) files = files.slice(0, limit);
   let scanned = 0;

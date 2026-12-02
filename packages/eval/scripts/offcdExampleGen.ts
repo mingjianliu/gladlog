@@ -27,7 +27,7 @@ import {
 import { readdirSync, readFileSync } from "fs";
 import { basename, join } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -79,8 +79,7 @@ async function main(): Promise<void> {
   const limit = parseNonNegativeInt("--limit", 40);
   await ensureAnalysisData();
   const ledger = loadLedger(ledgerDir);
-  let files = readFileSync(manifestPath, "utf8")
-    .split("\n").map((s) => s.trim()).filter(Boolean);
+  let files = readManifest(manifestPath);
   files = files.slice(offset, offset + limit);
 
   interface Ex { score: number; text: string }

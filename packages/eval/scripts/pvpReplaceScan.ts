@@ -12,7 +12,7 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 import { existsSync,readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
-import { readLogLines } from "../src/corpus/logLines";
+import { readLogLines, readManifest } from "../src/corpus/logLines";
 
 type Key = string; // spec|talent|cd
 const agg = new Map<Key, { pickedN: number; pickedNever: number; unpickedN: number; unpickedNever: number; cdName: string; spec: string }>();
@@ -46,7 +46,7 @@ const argv = process.argv.slice(2);
 const mIdx = argv.indexOf("--manifest");
 const sIdx = argv.indexOf("--store");
 if (mIdx >= 0) {
-  for (const f of readFileSync(argv[mIdx + 1]!, "utf8").split("\n").map((l) => l.trim()).filter(Boolean)) {
+  for (const f of readManifest(argv[mIdx + 1]!)) {
     const parser = new GladLogParser();
     const items: GladMatch[] = [];
     parser.on("match", (m) => items.push(m));

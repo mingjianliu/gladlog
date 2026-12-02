@@ -44,9 +44,8 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -81,18 +80,7 @@ async function main(): Promise<void> {
 
   await ensureAnalysisData();
 
-  let manifestRaw: string;
-  try {
-    manifestRaw = readFileSync(manifestPath, "utf8");
-  } catch (err) {
-    throw new Error(
-      `failed to read manifest ${manifestPath}: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  const files = manifestRaw
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(manifestPath)
     .slice(offset, offset + limit);
   let readFiles = 0;
   let skippedFiles = 0;

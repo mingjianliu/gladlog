@@ -105,10 +105,10 @@ import {
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
-import { appendFileSync, readFileSync, writeFileSync } from "fs";
+import { appendFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { chargeImpossibleAt, recastAggKey } from "./lib/chargeRecast";
 import { arg } from "./lib/cli";
 import { bumpEra, type LogEra, logEraOf } from "./lib/logEra";
@@ -261,10 +261,7 @@ if (!manifest || !out) {
 }
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 // 2026-11-20 (T195 wide): a manifest filtered down to 0 files ran, wrote an empty summary and exited 0.
 if (files.length === 0) {

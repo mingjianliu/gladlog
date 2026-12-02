@@ -217,6 +217,35 @@ function buildRound(item: GladMatch, freeze: boolean): IRound {
   return round;
 }
 
+/** One unmapped context: `<shard>/<file> [<archive>] <reason>` — the context,
+ * the archive its first line names, and why it could not be mapped back to a
+ * parsed round (pipeline T452, retro #1: the wide run's 198 contexts read
+ * "(archive)" and took 7.5 h to explain). `summarizeUnmapped` groups them. */
+export function unmappedEntry(
+  where: string,
+  archive: string,
+  reason: string,
+): string {
+  return `${where} [${archive}] ${reason.split("\n")[0]}`;
+}
+
+/** The unmapped contexts grouped by archive and reason, largest group first:
+ * `N × [<archive>] <reason>  (e.g. <first context>)` — every group, so no
+ * reason is cut off behind the first ten contexts. */
+export function summarizeUnmapped(unmapped: readonly string[]): string[] {
+  const groups = new Map<string, { n: number; first: string }>();
+  for (const u of unmapped) {
+    const m = /^(\S+) (\[[^\]]*\] .*)$/.exec(u);
+    const key = m ? m[2]! : u;
+    const g = groups.get(key);
+    if (g) g.n++;
+    else groups.set(key, { n: 1, first: m ? m[1]! : u });
+  }
+  return [...groups]
+    .sort((a, b) => b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1))
+    .map(([key, g]) => `${g.n} × ${key}  (e.g. ${g.first})`);
+}
+
 /** hand every context of `files` to `visit`. A context that cannot be mapped
  * back to a parsed round goes to `unmapped`: any one fails the run. */
 export function forEachContext(
@@ -231,7 +260,11 @@ export function forEachContext(
   let fileLines: string[] = [];
   /** why the cached archive gave no rounds, when reading it failed */
   let archiveError: string | undefined;
+  /** how many rounds the cached archive's parse gave */
+  let parsedRounds = 0;
   const rounds = new Map<number, IRound | null>();
+  /** why a round's rebuild threw, by round */
+  const buildErrors = new Map<number, string>();
   // a long log holds a hundred rounds: each is dropped after its last owner,
   // or the rows of the whole archive stay alive with every cache keyed on them
   const lastOwner = new Map<string, number>();
@@ -246,7 +279,13 @@ export function forEachContext(
       : "";
     const [archive, ownerName] = text.split("\n", 2);
     if (!archive || !ownerName) {
-      unmapped.push(`${f.shard}/${f.name} (no archive or owner line)`);
+      unmapped.push(
+        unmappedEntry(
+          `${f.shard}/${f.name}`,
+          archive || "?",
+          "the context file has no archive or owner line",
+        ),
+      );
       continue;
     }
     if (opts.textOnly) {
@@ -258,6 +297,7 @@ export function forEachContext(
     const key = `${f.shard}:${f.fileNo}:${archive}`;
     if (key !== cacheKey) {
       rounds.clear();
+      buildErrors.clear();
       archiveError = undefined;
       const path = archive.startsWith("/")
         ? archive
@@ -269,7 +309,9 @@ export function forEachContext(
         const lines = timed("walk: read and gunzip", () => readLogLines(path));
         fileLines = lines;
         items = timed("walk: parse", () => parseLines(lines));
+        parsedRounds = items.length;
       } catch (e) {
+        parsedRounds = 0;
         items = [];
         fileLines = [];
         archiveError = e instanceof Error ? e.message : String(e);
@@ -284,7 +326,13 @@ export function forEachContext(
     const where = `${f.shard}/${f.name}`;
     if (!item) {
       unmapped.push(
-        `${where} (${archive}${archiveError ? `: archive unreadable — ${archiveError}` : ""})`,
+        unmappedEntry(
+          where,
+          archive,
+          archiveError
+            ? `archive unreadable — ${archiveError}`
+            : `its round is not in this parse of the archive (${parsedRounds} round(s) parsed)`,
+        ),
       );
       continue;
     }
@@ -294,13 +342,20 @@ export function forEachContext(
           buildRound(item, opts.freeze ?? false),
         );
         rounds.set(f.round, built);
-      } catch {
+      } catch (e) {
         rounds.set(f.round, null);
+        buildErrors.set(f.round, e instanceof Error ? e.message : String(e));
       }
     }
     const r = rounds.get(f.round);
     if (!r) {
-      unmapped.push(`${where} (toLegacyMatch threw)`);
+      unmapped.push(
+        unmappedEntry(
+          where,
+          archive,
+          `rebuilding the round threw — ${buildErrors.get(f.round) ?? "?"}`,
+        ),
+      );
       continue;
     }
     const lines = text.split("\n");
@@ -320,7 +375,11 @@ export function forEachContext(
     const unparsed = [...pidName].filter(([, n]) => !r.byName.has(n));
     if (unparsed.length > 0) {
       unmapped.push(
-        `${where} (roster unit ${unparsed.map(([pid]) => pid).join(", ")} is not a unit of this parse under that name — the capture was rendered by another parser; render it again with this code)`,
+        unmappedEntry(
+          where,
+          archive,
+          `roster unit ${unparsed.map(([pid]) => pid).join(", ")} is not a unit of this parse under that name — the capture was rendered by another parser; render it again with this code`,
+        ),
       );
       continue;
     }

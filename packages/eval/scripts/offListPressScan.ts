@@ -32,10 +32,10 @@ import { extractOffListPresses } from "@gladlog/analysis/src/utils/offListPress"
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
-import { appendFileSync, readFileSync, writeFileSync } from "fs";
+import { appendFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 /** a logged life this far past the printed duration is beyond it */
@@ -51,10 +51,7 @@ if (!manifest || !out) {
 }
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 writeFileSync(out, "");
 

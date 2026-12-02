@@ -48,7 +48,7 @@ import {
 } from "@gladlog/parser-compat";
 import { appendFileSync, readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -186,10 +186,7 @@ async function main(): Promise<void> {
   const every = Number(flag("--every") ?? 20);
   const zones = flag("--zones")?.split(",");
   const out = flag("--out");
-  const files = readFileSync(flag("--manifest")!, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(flag("--manifest")!)
     .filter((_, i) => i % every === Number(flag("--offset") ?? 0))
     .slice(0, Number(flag("--limit") ?? 3000));
   const rows: Row[] = [];

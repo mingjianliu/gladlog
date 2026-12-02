@@ -54,10 +54,10 @@ import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { getSpecTalentTreeSpellInfo } from "@gladlog/analysis/src/utils/talents";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
-import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import { mkdirSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -105,10 +105,7 @@ function pressable(spec: string, id: string): boolean {
 }
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 
 let rounds = 0;

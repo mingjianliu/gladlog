@@ -16,6 +16,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { readManifest } from "../../src/corpus/logLines";
 import type { ICoverageRow } from "./coverage";
 import { argOf, isMainScan } from "./scan";
 
@@ -80,7 +81,7 @@ function main(): void {
       : 1;
   const extra = argOf("--extra");
   const keep = extra
-    ? readFileSync(extra, "utf8").split("\n").filter(Boolean)
+    ? readManifest(extra)
     : [];
   const picked = pickCover(items, cost, keep);
   writeFileSync(OUT, `${picked.join("\n")}\n`);

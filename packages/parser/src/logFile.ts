@@ -23,6 +23,8 @@ import { createHash } from "node:crypto";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 
+import { parseLine } from "./l1/parseLine";
+
 export interface LogLineOptions {
   /** `text.split(/\r?\n/)`: drop the "\r" before each "\n" (a last line
    * with no "\n" after it keeps its "\r", as the regex split does) */
@@ -99,17 +101,66 @@ export function forEachLogLine(
   }
 }
 
-/** `forEachLogLine` over the file at `path` (`readLogBytes`). */
+/**
+ * A line the parser reads an event from: `parseLine` gives it a timestamp and
+ * an event (the parser's own L1 reading, not a second regex). A log file with
+ * none of these is not a log — a gzip read as text, a manifest handed over
+ * as a log, an empty or truncated file — and every count over it would be 0
+ * (pipeline T452, retro #1: auraSplitScan printed "SPLIT 0" on such a file,
+ * which reads as a pass).
+ */
+export function isUsableLogLine(line: string): boolean {
+  return parseLine(line) !== null;
+}
+
+/** The error `forEachLogFileLine` / `readLogLines` throw for a file with no
+ * usable line (`isUsableLogLine`): code `ERR_NO_LOG_LINES`, the path and how
+ * many lines it held in the message. Callers report it as any unreadable
+ * log (`unreadableLog`), so it names the file and fails the run. */
+export function noUsableLogLines(path: string, lines: number): Error {
+  const e = new Error(
+    `no combat-log line in ${lines} line(s) of ${path} (no timestamped event the parser reads: not a log, a gzip read as text, or an empty file)`,
+  ) as Error & { code: string };
+  e.code = "ERR_NO_LOG_LINES";
+  return e;
+}
+
+/** Throws `noUsableLogLines` unless one of `lines` is usable — for a caller
+ * that walks the bytes itself (`forEachLogLine`). Checks only until the
+ * first usable line, so a real log costs one `parseLine`. */
+export function assertUsableLogLines(
+  path: string,
+  lines: readonly string[],
+): void {
+  if (!lines.some(isUsableLogLine)) throw noUsableLogLines(path, lines.length);
+}
+
+/** `forEachLogLine` over the file at `path` (`readLogBytes`). Throws
+ * `noUsableLogLines` after the walk when no line was usable: the lines are
+ * already handed to `onLine` by then, so the caller drops what it built from
+ * them, as for any unreadable file. */
 export function forEachLogFileLine(
   path: string,
   onLine: (line: string) => void,
   opts: LogLineOptions = {},
 ): void {
-  forEachLogLine(readLogBytes(path), onLine, opts);
+  let usable = false;
+  let n = 0;
+  forEachLogLine(
+    readLogBytes(path),
+    (l) => {
+      n++;
+      if (!usable) usable = isUsableLogLine(l);
+      onLine(l);
+    },
+    opts,
+  );
+  if (!usable) throw noUsableLogLines(path, n);
 }
 
 /** Every line of the file at `path`: the old `text.split("\n")` (or
- * `.split(/\r?\n/)` with `crlf`), without the whole-file string. */
+ * `.split(/\r?\n/)` with `crlf`), without the whole-file string. Throws
+ * `noUsableLogLines` for a file with no usable line. */
 export function readLogLines(
   path: string,
   opts: LogLineOptions = {},

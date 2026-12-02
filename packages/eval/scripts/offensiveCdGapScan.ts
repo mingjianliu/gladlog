@@ -75,7 +75,7 @@ import {
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -192,10 +192,7 @@ async function scan(): Promise<void> {
   }
   await ensureAnalysisData();
   const minRating = parseNonNegativeInt("--min-rating", 2100);
-  let files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  let files = readManifest(manifest);
   const every = parsePositiveInt("--every", 1);
   const offset = parseNonNegativeInt("--offset", 0);
   const limit = parseNonNegativeInt("--limit", 0);

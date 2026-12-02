@@ -53,7 +53,7 @@ import {
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "fs";
 import { basename, join } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { isoWeek, rankLedger } from "../src/explore/ratingPercentile";
 
 const argv = process.argv.slice(2);
@@ -98,10 +98,7 @@ async function scan(): Promise<void> {
         /* torn/unparseable — skip */
       }
     }
-  let files = readFileSync(manifestPath, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  let files = readManifest(manifestPath);
   const offset = num("--offset", 0);
   const limit = num("--limit", 0);
   if (offset) files = files.slice(offset);

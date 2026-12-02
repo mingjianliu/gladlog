@@ -64,7 +64,7 @@ import {
 } from "fs";
 import { basename, join } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { bucketOf, RATING_BUCKETS } from "../src/explore/signalSkillGradient";
 
 const argv = process.argv.slice(2);
@@ -511,10 +511,7 @@ async function scan(): Promise<void> {
         /* torn */
       }
     }
-  let files = readFileSync(manifestPath, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  let files = readManifest(manifestPath);
   const every = num("--every", 1);
   if (every > 1) files = files.filter((_, i) => i % every === 0);
   const offset = num("--offset", 0);

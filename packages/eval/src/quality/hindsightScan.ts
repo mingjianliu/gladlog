@@ -29,7 +29,7 @@ import path from "path";
 
 import type { IndexEntry } from "../corpus/buildCorpus";
 import { healerOwnerMenu, parseLogCombats } from "../corpus/candidateMenu";
-import { readLogLines, unreadableLog } from "../corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../corpus/logLines";
 
 interface CandidateMenu {
   matchId: string;
@@ -171,10 +171,7 @@ async function loadMenusFromRun(
   const entries = (await fs.readJson(indexFile)) as IndexEntry[];
   const entryByMatchId = new Map(entries.map((e) => [e.matchId, e]));
 
-  const logPaths = (await fs.readFile(manifestPath, "utf-8"))
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const logPaths = readManifest(manifestPath);
 
   const menus: CandidateMenu[] = [];
   for (const logPath of logPaths) {

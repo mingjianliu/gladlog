@@ -18,7 +18,7 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const mIdx = argv.indexOf("--manifest");
@@ -27,7 +27,7 @@ if (mIdx < 0) {
   process.exit(1);
 }
 const ids = new Set<number>();
-const files = readFileSync(argv[mIdx + 1]!, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+const files = readManifest(argv[mIdx + 1]!);
 let nFiles = 0;
 let nFailed = 0;
 let nItems = 0;

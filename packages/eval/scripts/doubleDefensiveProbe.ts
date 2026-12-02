@@ -36,10 +36,10 @@ import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
 import { withoutImmunityBranchWalls } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync, writeFileSync } from "fs";
+import { writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -52,10 +52,7 @@ const MAJOR = new Set<string>([
 const nameOf = (id: string) => getEnglishSpellName(id, "") || id;
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 
 const t = {

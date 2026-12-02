@@ -26,11 +26,7 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync, writeFileSync } from "fs";
 
-import {
-  rawStreamsOfLines,
-  readLogLines,
-  unreadableLog,
-} from "../../src/corpus/logLines";
+import { rawStreamsOfLines, readLogLines, readManifest, unreadableLog } from "../../src/corpus/logLines";
 import { splitTeams } from "../../src/explore/storeAccess";
 
 const argv = process.argv.slice(2);
@@ -62,10 +58,7 @@ const onlyIds = idsPath
   : null;
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 const rows: string[] = [];
 let fileNo = 0;

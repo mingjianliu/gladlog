@@ -53,10 +53,9 @@ import {
 import { hasLineOfSight } from "@gladlog/analysis/src/utils/losAnalysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -73,10 +72,7 @@ const fmt = (s: number) =>
 const nameOf = (id: string) => getEnglishSpellName(id, "") || id;
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 
 type Card = Record<string, unknown> & { shape: string };

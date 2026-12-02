@@ -29,7 +29,7 @@
  * test/profilePipeline.test.ts; only the `process.argv` guard at the bottom
  * runs the CLI.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 
@@ -42,7 +42,7 @@ import {
   candidatesAsTheAppRuns,
   roundRawStreams,
 } from "../src/corpus/appCandidates";
-import { rawStreamsOfLines, readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { rawStreamsOfLines, readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 export const PHASES = [
@@ -228,10 +228,7 @@ async function main(): Promise<void> {
   const args = parseArgs();
   await ensureAnalysisData();
   const files = args.manifest
-    ? readFileSync(args.manifest, "utf8")
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean)
+    ? readManifest(args.manifest)
         .filter((_, i) => i % args.every === 0)
         .map((f) =>
           f.startsWith("/") || !args.archiveDir

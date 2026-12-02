@@ -30,7 +30,7 @@ import path from "path";
 // ownerName, which meant nothing went red here when whoever writes the index
 // added a field.
 import type { IndexEntry } from "../src/corpus/buildCorpus";
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import {
   checkGeoClaims,
   extractGeoClaims,
@@ -66,10 +66,7 @@ async function main() {
     {};
   const allViolations: string[] = [];
 
-  const logPaths = (await fs.readFile(manifest, "utf-8"))
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const logPaths = readManifest(manifest);
 
   const pending: Array<{ entry: IndexEntry; combat: any }> = [];
   const collect = (id: string, combat: any) => {

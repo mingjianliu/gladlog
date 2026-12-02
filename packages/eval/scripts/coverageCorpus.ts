@@ -25,7 +25,7 @@ import type { CombatUnitSpec } from "@gladlog/parser-compat";
 import fs from "fs-extra";
 import path from "path";
 
-import { readLogLines } from "../src/corpus/logLines";
+import { readLogLines, readManifest } from "../src/corpus/logLines";
 import { resolveEvalHome } from "../src/evalHome";
 
 function parseArgs(): { manifest: string; check: boolean } {
@@ -81,10 +81,7 @@ async function main() {
   const outManifest = path.join(evalHome, "corpus", "manifest-coverage.txt");
   const outReport = path.join(evalHome, "corpus", "coverage-report.json");
 
-  const logPaths = (await fs.readFile(manifest, "utf-8"))
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const logPaths = readManifest(manifest);
 
   console.log(`Scanning ${logPaths.length} logs for coverage facts…`);
   const perLog = new Map<string, Set<string>>();
@@ -96,10 +93,7 @@ async function main() {
   if (check) {
     // Golden anti-drift: the existing manifest-coverage must still cover the
     // current universe
-    const chosen = (await fs.readFile(outManifest, "utf-8"))
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
+    const chosen = readManifest(outManifest);
     const covered = new Set<string>();
     for (const p of chosen)
       for (const f of perLog.get(p) ?? (await coverageOf(p))) covered.add(f);

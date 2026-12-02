@@ -28,7 +28,7 @@ import { getEnglishSpellName,SPELL_CATEGORIES } from "@gladlog/analysis";
 import fs from "fs-extra";
 import path from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 function parseArgs() {
   const a = process.argv.slice(2);
@@ -72,10 +72,7 @@ function splitCsv(s: string): string[] {
 async function main() {
   const { dir, manifest, top } = parseArgs();
   const files: string[] = manifest
-    ? (await fs.readFile(manifest, "utf-8"))
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean)
+    ? readManifest(manifest)
     : (await fs.readdir(dir))
         .filter((f) => f.endsWith(".txt"))
         .map((f) => path.join(dir, f));

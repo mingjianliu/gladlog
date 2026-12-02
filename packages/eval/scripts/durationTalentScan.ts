@@ -61,7 +61,7 @@ import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { casterUnitOf } from "./lib/auraRuns";
 import { arg } from "./lib/cli";
 
@@ -133,10 +133,7 @@ function modeOf(h: Map<number, number>): number | null {
 }
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0)
   .filter((_, i) => i % shards === shard)
   .filter(() => fromDumps.length === 0);

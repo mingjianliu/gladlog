@@ -44,9 +44,8 @@ import {
   isSilenceableCast,
   isUnsilenceableCast,
 } from "@gladlog/analysis/src/utils/spellMechanics";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 export const FLAG_PER_10K = 1;
 export const LEAD_MS = 100;
@@ -180,10 +179,7 @@ function parseArgs() {
 async function main() {
   await ensureAnalysisData();
   const args = parseArgs();
-  const files = readFileSync(args.manifest, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(args.manifest)
     .filter((_, i) => i % args.every === 0);
 
   const total = newCounts();

@@ -26,7 +26,7 @@ import {
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { parseLogCombats } from "../src/corpus/candidateMenu";
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { Breaker, callCli, type CliBackend } from "../src/explore/cliDriver";
 import {
   parseFindings,
@@ -83,10 +83,7 @@ function rewrite(line: string, lateTo: number): string {
 }
 
 function collect(limit: number): Target[] {
-  const files = readFileSync(listPath!, "utf8")
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  const files = readManifest(listPath!);
   const out: Target[] = [];
   for (const f of files) {
     if (out.length >= limit) break;

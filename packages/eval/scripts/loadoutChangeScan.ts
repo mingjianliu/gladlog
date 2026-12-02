@@ -8,15 +8,11 @@
  *
  * Usage: npx tsx packages/eval/scripts/loadoutChangeScan.ts <manifest.txt> [limit=400] [offset=3000]
  */
-import { readFileSync } from "node:fs";
 
 import { parseLine } from "@gladlog/parser";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
-const files = readFileSync(process.argv[2], "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
+const files = readManifest(process.argv[2])
   .slice(Number(process.argv[4] ?? 3000))
   .slice(0, Number(process.argv[3] ?? 400));
 let lobbies = 0,

@@ -26,10 +26,10 @@ import {
 } from "@gladlog/analysis/src/utils/positionAnalysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync, writeFileSync } from "fs";
+import { writeFileSync } from "fs";
 
 import { roundRawStreams } from "../src/corpus/appCandidates";
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const argv = process.argv.slice(2);
@@ -68,10 +68,7 @@ let rounds = 0;
 let owners = 0;
 let failed = 0;
 
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((l) => l.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 
 for (const f of files) {

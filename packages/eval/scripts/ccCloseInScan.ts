@@ -39,9 +39,9 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import { readFileSync, writeFileSync } from "fs";
+import { writeFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -67,10 +67,7 @@ async function main(): Promise<void> {
   await ensureAnalysisData();
   const every = Number(flag("--every") ?? 40);
   const lead = Number(flag("--lead") ?? 2);
-  const files = readFileSync(flag("--manifest")!, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(flag("--manifest")!)
     .filter((_, i) => i % every === 0)
     .slice(0, Number(flag("--limit") ?? 1600));
   const closeIn = { melee: [] as number[], ranged: [] as number[] };

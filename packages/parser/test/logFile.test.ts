@@ -13,7 +13,10 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import {
+  assertUsableLogLines,
+  forEachLogFileLine,
   forEachLogLine,
+  isUsableLogLine,
   readLogFile,
   readLogLines,
   sha256OfLogLines,
@@ -26,6 +29,10 @@ const linesOf = (buf: Buffer, crlf = false, maxLineBytes?: number) => {
   forEachLogLine(buf, (l) => out.push(l), { crlf, maxLineBytes });
   return out;
 };
+
+/** a real log's first line (12.0.5): what makes a file a log (T452) */
+const HEAD =
+  "6/14/2026 01:52:29.708-4  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,1,BUILD_VERSION,12.0.5,PROJECT_ID,1";
 
 const TEXTS: Array<[string, string]> = [
   ["empty", ""],
@@ -111,7 +118,7 @@ describe("一份日志的读法:逐行,不拼整串(T451)", () => {
 
   it(".gz 解压后逐行;其他原样", () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-logfile-"));
-    const text = "a\r\nb\n中文";
+    const text = `${HEAD}\r\na\r\nb\n中文`;
     writeFileSync(join(dir, "a.txt.gz"), gzipSync(Buffer.from(text)));
     writeFileSync(join(dir, "b.txt"), text);
     expect(readLogLines(join(dir, "a.txt.gz"))).toEqual(text.split("\n"));
@@ -122,7 +129,7 @@ describe("一份日志的读法:逐行,不拼整串(T451)", () => {
 
   it("gzip 按魔数识别:路径没有 .gz 也解压;fileBytes 是读到的(压缩)字节数", () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-logfile-"));
-    const text = "a\nb\n中文";
+    const text = `${HEAD}\na\nb\n中文`;
     const gz = gzipSync(Buffer.from(text));
     // a path with no suffix (`/proc/self/fd/N`): the scripts that always
     // gunzipped read it as the log (codex 85-tk-L2-T451-1 #4)
@@ -143,7 +150,7 @@ describe("一份日志的读法:逐行,不拼整串(T451)", () => {
   it("读不了的日志:stderr 点名、退出时计数、退出码非零", () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-logfile-"));
     const ok = join(dir, "ok.txt");
-    writeFileSync(ok, "a\nb");
+    writeFileSync(ok, `${HEAD}\na\nb`);
     const run = (body: string) =>
       spawnSync(
         process.execPath,
@@ -169,7 +176,7 @@ describe("一份日志的读法:逐行,不拼整串(T451)", () => {
     const fine = run(
       `console.log(readLogLinesOrReport(${JSON.stringify(ok)}).join("|"));`,
     );
-    expect(fine.stdout.trim()).toBe("a|b");
+    expect(fine.stdout.trim()).toBe(`${HEAD}|a|b`);
     expect(fine.stderr).toBe("");
     expect(fine.status).toBe(0);
     // a caller that states the file in its own result (the verify walk's
@@ -188,5 +195,82 @@ describe("一份日志的读法:逐行,不拼整串(T451)", () => {
     expect(stated.stderr).toContain("[unreadable log] x.txt.gz: gone");
     expect(stated.stderr).not.toContain("could not be read");
     expect(stated.status).toBe(0);
+  });
+});
+
+describe("没有一行日志的文件不是日志(T452)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gl-logfile-"));
+  const manifest = "/corpus/a.txt.gz\n/corpus/b.txt.gz\n";
+  const cases: Array<[string, string, Buffer]> = [
+    ["空文件", "empty.txt", Buffer.alloc(0)],
+    ["清单当日志", "manifest.txt", Buffer.from(manifest)],
+    ["gzip 的清单当日志", "manifest.txt.gz", gzipSync(Buffer.from(manifest))],
+    ["二进制垃圾", "junk.bin", Buffer.from([0, 1, 2, 0x0a, 0xff, 0xfe])],
+    ["只有空行", "blank.txt", Buffer.from("\n\r\n\n")],
+  ];
+
+  it("真日志行可用;清单行、空行、半截时间戳不可用", () => {
+    expect(isUsableLogLine(HEAD)).toBe(true);
+    expect(
+      isUsableLogLine(
+        "10/20/2026 19:59:13.400-4  ARENA_MATCH_START,1552,42,3v3,1",
+      ),
+    ).toBe(true);
+    expect(isUsableLogLine("/corpus/a.txt.gz")).toBe(false);
+    expect(isUsableLogLine("")).toBe(false);
+    expect(isUsableLogLine("6/14/2026 01:52  ARENA_MATCH_START,1")).toBe(false);
+  });
+
+  it.each(cases)(
+    "%s:readLogLines / forEachLogFileLine 抛 ERR_NO_LOG_LINES 并点名文件",
+    (_n, name, bytes) => {
+      const p = join(dir, name);
+      writeFileSync(p, bytes);
+      for (const read of [
+        () => readLogLines(p),
+        () => forEachLogFileLine(p, () => {}),
+      ]) {
+        let err: (Error & { code?: string }) | undefined;
+        try {
+          read();
+        } catch (e) {
+          err = e as Error & { code?: string };
+        }
+        expect(err?.code).toBe("ERR_NO_LOG_LINES");
+        expect(err?.message).toContain(p);
+      }
+    },
+  );
+
+  it("只要有一行日志就照读,逐行与 split 一致(不改切分)", () => {
+    const p = join(dir, "one.txt");
+    const text = `junk\n${HEAD}\n\nmore junk`;
+    writeFileSync(p, text);
+    expect(readLogLines(p)).toEqual(text.split("\n"));
+    expect(() => assertUsableLogLines(p, text.split("\n"))).not.toThrow();
+    expect(() => assertUsableLogLines(p, ["a", "b"])).toThrow(
+      /ERR_NO_LOG_LINES|no combat-log line/,
+    );
+  });
+
+  it("readLogLinesOrReport:走同一条「读不了的日志」路径,点名、退出码 1", () => {
+    const p = join(dir, "manifest.txt");
+    writeFileSync(p, manifest);
+    const r = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "-e",
+        `import { readLogLinesOrReport } from ${JSON.stringify(join(__dirname, "../src/logFile.ts"))};\nconsole.log("lines", readLogLinesOrReport(${JSON.stringify(p)}).length);`,
+      ],
+      { encoding: "utf8", cwd: __dirname },
+    );
+    expect(r.stdout).toContain("lines 0");
+    expect(r.stderr).toMatch(
+      /\[unreadable log\] .*manifest\.txt: ERR_NO_LOG_LINES: no combat-log line/,
+    );
+    expect(r.stderr).toContain("1 log(s) could not be read");
+    expect(r.status).toBe(1);
   });
 });

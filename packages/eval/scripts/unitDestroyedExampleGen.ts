@@ -16,9 +16,8 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -43,18 +42,7 @@ const offset = parseNonNegativeInt("--offset", 0);
 const limit = parseNonNegativeInt("--limit", 40);
 const show = parseNonNegativeInt("--show", 3);
 
-let manifestRaw: string;
-try {
-  manifestRaw = readFileSync(manifestPath, "utf8");
-} catch (err) {
-  throw new Error(
-    `failed to read manifest ${manifestPath}: ${err instanceof Error ? err.message : String(err)}`,
-  );
-}
-const files = manifestRaw
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifestPath)
   .slice(offset, offset + limit);
 
 const blocks: Array<{ n: number; text: string }> = [];

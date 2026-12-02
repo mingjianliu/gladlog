@@ -34,8 +34,14 @@ import { coverageGapsOf, CoverageTracker } from "../scripts/verify/coverage";
 import { pickCover } from "../scripts/verify/coverSet";
 import { writeJsonIndent1 } from "../scripts/verify/jsonWrite";
 import { addEach, mergeState, mergeValue } from "../scripts/verify/merge";
-import { listContextFiles, splitContexts } from "../scripts/verify/rounds";
+import {
+  listContextFiles,
+  splitContexts,
+  summarizeUnmapped,
+  unmappedEntry,
+} from "../scripts/verify/rounds";
 import { type IScan, isMainScan } from "../scripts/verify/scan";
+import { runIsolatedReport } from "../scripts/verify/scanFailure";
 import {
   isInsideDir,
   isWalkFile,
@@ -328,6 +334,43 @@ describe("verify/run.ts", () => {
     );
   }, 60_000);
 
+  it("names why each context is unmapped, grouped by archive and reason, and writes every one (T452)", () => {
+    const cap = mkdtempSync(join(tmpdir(), "verify-"));
+    const context = join(cap, "s0", "context");
+    mkdirSync(context, { recursive: true });
+    for (const n of ["1-1-1", "1-1-2", "1-2-3"])
+      writeFileSync(join(context, `${n}.txt`), "/nowhere.txt.gz\nowner\n");
+    const out = join(cap, "out");
+    const r = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        join(SCRIPTS, "verify/run.ts"),
+        cap,
+        "--out",
+        out,
+        "--scans",
+        "breakFactScan",
+        "--workers",
+        "1",
+      ],
+      { cwd: join(__dirname, ".."), encoding: "utf8" },
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(
+      /3 × \[\/nowhere\.txt\.gz\] archive unreadable — ENOENT.*\(e\.g\. s0\/1-1-1\.txt\)/,
+    );
+    expect(readFileSync(join(out, "unmapped.txt"), "utf8").trim().split("\n")).toEqual(
+      ["1-1-1", "1-1-2", "1-2-3"].map((n) =>
+        expect.stringMatching(
+          new RegExp(`^s0/${n}\\.txt \\[/nowhere\\.txt\\.gz\\] archive unreadable — ENOENT`),
+        ),
+      ),
+    );
+    expect(existsSync(join(out, "net-breakFactScan.txt"))).toBe(false);
+  }, 120_000);
+
   it("publishes a clean text-only run", () => {
     const cap = mkdtempSync(join(tmpdir(), "verify-"));
     const context = join(cap, "s0", "context");
@@ -342,6 +385,48 @@ describe("verify/run.ts", () => {
     );
     expect(readFileSync(join(out, "gates.json"), "utf8")).toContain('"files"');
   }, 60_000);
+});
+
+describe("summarizeUnmapped / runIsolatedReport (T452)", () => {
+  it("groups the unmapped contexts by archive and reason, largest first, every group", () => {
+    const u = [
+      unmappedEntry("s0/1-1-1.txt", "/a.gz", "archive unreadable — ENOENT"),
+      unmappedEntry("s0/1-2-1.txt", "/b.gz", "its round is not in this parse of the archive (1 round(s) parsed)"),
+      unmappedEntry("s0/1-1-2.txt", "/a.gz", "archive unreadable — ENOENT"),
+      unmappedEntry("s1/2-1-1.txt", "/a.gz", "rebuilding the round threw — boom\nstack"),
+    ];
+    expect(u[3]).toBe("s1/2-1-1.txt [/a.gz] rebuilding the round threw — boom");
+    expect(summarizeUnmapped(u)).toEqual([
+      "2 × [/a.gz] archive unreadable — ENOENT  (e.g. s0/1-1-1.txt)",
+      "1 × [/a.gz] rebuilding the round threw — boom  (e.g. s1/2-1-1.txt)",
+      "1 × [/b.gz] its round is not in this parse of the archive (1 round(s) parsed)  (e.g. s0/1-2-1.txt)",
+    ]);
+  });
+
+  it("one scan's failure is its own: named, and the exit code restored for the next", () => {
+    const saved = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      expect(runIsolatedReport(() => {})).toBeUndefined();
+      expect(
+        runIsolatedReport(() => {
+          process.exitCode = 1;
+        }),
+      ).toMatch(/set exit code 1/);
+      expect(process.exitCode).toBeUndefined();
+      expect(
+        runIsolatedReport(() => {
+          throw new Error("module t1 failed to load");
+        }),
+      ).toMatch(/threw — module t1 failed to load/);
+      // an exit code set before is neither blamed on the scan nor lost
+      process.exitCode = 3;
+      expect(runIsolatedReport(() => {})).toBeUndefined();
+      expect(process.exitCode).toBe(3);
+    } finally {
+      process.exitCode = saved;
+    }
+  });
 });
 
 describe("verify/run.ts --chunks / --join-from (T263)", () => {

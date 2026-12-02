@@ -38,7 +38,7 @@ import { appendFileSync, createReadStream, existsSync, readFileSync } from "fs";
 import { basename } from "path";
 import { createInterface } from "readline";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 /** The scan's HP gate — wide, so the report can test the product's 50. */
 const KICK_SCAN_HP_GATE = 70;
@@ -171,10 +171,7 @@ async function scan(): Promise<void> {
         /* torn */
       }
     }
-  let files = readFileSync(manifestPath, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  let files = readManifest(manifestPath);
   const every = num("--every", 1);
   if (every > 1) files = files.filter((_, i) => i % every === 0);
   const offset = num("--offset", 0);

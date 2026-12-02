@@ -23,17 +23,12 @@ import {
 } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
-import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import { mkdirSync, writeFileSync } from "fs";
 import { basename, resolve } from "path";
 
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
-import {
-  rawStreamsOfLines,
-  readLogLines,
-  unreadableLog,
-  writeLogLines,
-} from "../src/corpus/logLines";
+import { rawStreamsOfLines, readLogLines, readManifest, unreadableLog, writeLogLines } from "../src/corpus/logLines";
 
 function parseArgs() {
   const a = process.argv.slice(2);
@@ -80,10 +75,7 @@ function parseArgs() {
 const args = parseArgs();
 await ensureAnalysisData();
 mkdirSync(args.outDir, { recursive: true });
-const files = readFileSync(args.manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(args.manifest)
   .filter((_, i) => i % args.every === args.offset % args.every);
 const wanted = new Set(args.types);
 const kept: string[] = [];

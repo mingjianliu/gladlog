@@ -31,7 +31,7 @@
  * Usage:
  *   npx tsx packages/eval/scripts/talentDurationVerify.ts --manifest <file> [--every N] [--out <json>]
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
@@ -41,7 +41,7 @@ import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwn
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 interface Entry {
   talentSpellId: string;
@@ -167,10 +167,7 @@ function casterOf(
   return pressers.length === 1 ? pressers[0] : undefined;
 }
 
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 let rounds = 0;
 for (const f of files) {

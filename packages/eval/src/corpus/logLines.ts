@@ -27,11 +27,14 @@ import {
 import { join } from "path";
 
 export {
+  assertUsableLogLines,
   decodeLogBytes,
   forEachLogFileLine,
   forEachLogLine,
   isGzip,
+  isUsableLogLine,
   type LogLineOptions,
+  noUsableLogLines,
   readLogBytes,
   readLogFile,
   readLogLines,
@@ -42,6 +45,7 @@ export {
   withoutCr,
   writeLogLines,
 } from "@gladlog/parser/src/logFile";
+export { readManifest } from "@gladlog/parser/src/logManifest";
 
 const passes = new WeakMap<readonly string[], RawStreamsAbsolute>();
 

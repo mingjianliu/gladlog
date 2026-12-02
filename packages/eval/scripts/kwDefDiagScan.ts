@@ -7,13 +7,12 @@ import {
 import spellIdListsData from "@gladlog/analysis/src/data/spellIdLists";
 import { GladLogParser } from "@gladlog/parser";
 import { CombatUnitReaction, toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 async function main() {
   await ensureAnalysisData();
   const hand = new Set<string>((spellIdListsData as any).externalOrBigDefensiveSpellIds);
-  const files = readFileSync(process.argv[2]!, "utf8").split("\n").map(s => s.trim()).filter(Boolean).slice(0, 200);
+  const files = readManifest(process.argv[2]!).slice(0, 200);
   const counts = new Map<string, number>();
   for (const path of files) {
     let textLines: string[]; try { textLines = readLogLines(path); } catch (e) { unreadableLog(path, e); continue; }

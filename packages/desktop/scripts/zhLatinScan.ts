@@ -10,12 +10,13 @@
  * cannot be read, or a manifest that yields no round, exits 1.
  * Probes serially; one node process.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { readLogLines, unreadableLog } from "@gladlog/parser/src/logFile";
+import { readManifest } from "@gladlog/parser/src/logManifest";
 
 import { deriveCcBreakDash } from "../src/renderer/src/report/derive/ccBreakDash";
 import { deriveDeathRecaps } from "../src/renderer/src/report/derive/deathRecap";
@@ -43,9 +44,8 @@ const DERIVES = {
 
 await ensureAnalysisData();
 const [manifest, out] = process.argv.slice(2) as [string, string];
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim().split(/\s+/)[0] ?? "")
+const files = readManifest(manifest)
+  .map((s) => s.split(/\s+/)[0] ?? "")
   .filter((s) => s && !s.startsWith("#"));
 const shapes = new Map<string, { n: number; sample: string }>();
 let rounds = 0;

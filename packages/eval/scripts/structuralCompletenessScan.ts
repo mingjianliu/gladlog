@@ -21,9 +21,8 @@ import {
   type GladMatch,
   type GladShuffle,
 } from "@gladlog/parser";
-import fs from "fs-extra";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 function parseArgs(): { manifest: string } {
   const args = process.argv.slice(2);
@@ -45,10 +44,7 @@ interface Agg {
 
 async function main() {
   const { manifest } = parseArgs();
-  const logPaths = (await fs.readFile(manifest, "utf-8"))
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const logPaths = readManifest(manifest);
 
   const byCode = new Map<string, Agg>();
   const byBracket = new Map<string, { docs: number; flagged: number }>();

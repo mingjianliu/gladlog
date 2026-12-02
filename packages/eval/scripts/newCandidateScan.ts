@@ -33,10 +33,9 @@ import {
 } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 import path from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 function parseArgs(): { manifest: string } {
   const a = process.argv.slice(2);
@@ -85,10 +84,7 @@ async function main() {
   const { manifest } = parseArgs();
   await ensureAnalysisData();
 
-  const files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const files = readManifest(manifest);
 
   const stats: Record<TType, TypeStats> = {
     "death-unused-defensive": freshStats(),

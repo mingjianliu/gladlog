@@ -16,9 +16,8 @@
 import { CRITICAL_NON_PLAYER_NPC_NAMES } from "@gladlog/analysis/src/context/timelineHelpers";
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import { parseLine } from "@gladlog/parser";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -43,18 +42,7 @@ const offset = parseNonNegativeInt("--offset", 3000);
 const limit = parseNonNegativeInt("--limit", 300);
 const show = parseNonNegativeInt("--show", 6);
 
-let manifestRaw: string;
-try {
-  manifestRaw = readFileSync(manifestPath, "utf8");
-} catch (err) {
-  throw new Error(
-    `failed to read manifest ${manifestPath}: ${err instanceof Error ? err.message : String(err)}`,
-  );
-}
-const files = manifestRaw
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifestPath)
   .slice(offset, offset + limit);
 
 type U = {

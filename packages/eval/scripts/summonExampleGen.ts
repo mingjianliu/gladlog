@@ -39,10 +39,9 @@ import {
   LogEvent,
   toLegacyMatch,
 } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 import { resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 import { arg } from "./lib/cli";
 
@@ -79,10 +78,7 @@ const fmt = (s: number) =>
 const r1 = (x: number) => (Math.round(x * 10) / 10).toFixed(1);
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 
 type Tally = {

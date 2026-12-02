@@ -11,9 +11,8 @@
  *     --run <runId>
  */
 
-import fs from "fs-extra";
-
 import { buildCorpus } from "../src/corpus/buildCorpus";
+import { readManifest } from "../src/corpus/logLines";
 import { resolveEvalHome, runDir } from "../src/evalHome";
 
 // ── Argument parsing ──────────────────────────────────────────────────────────
@@ -71,11 +70,7 @@ async function main() {
   console.log(`Reading manifest from ${manifestPath}...`);
   let logPaths: string[] = [];
   try {
-    const content = await fs.readFile(manifestPath, "utf-8");
-    logPaths = content
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
+    logPaths = readManifest(manifestPath);
   } catch (err) {
     console.error(`Failed to read manifest: ${err}`);
     process.exit(1);

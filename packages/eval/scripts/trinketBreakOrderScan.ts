@@ -14,7 +14,6 @@
  *
  *   npx tsx packages/eval/scripts/trinketBreakOrderScan.ts --manifest <m> [--every 30]
  */
-import { readFileSync } from "node:fs";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
@@ -25,7 +24,7 @@ import {
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 const TRINKET = "336126"; // Gladiator's Medallion (the on-use every PvP trinket item resolves to)
@@ -38,10 +37,7 @@ async function main(): Promise<void> {
   }
   const every = argOf("--every", 30);
   await ensureAnalysisData();
-  const files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(manifest)
     .filter((_, i) => i % every === 0);
   /** kind → bucketed (removeMs − castMs) in 25 ms bins */
   const hist = new Map<string, Map<number, number>>();

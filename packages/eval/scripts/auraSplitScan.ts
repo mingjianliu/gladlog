@@ -22,7 +22,9 @@
  *                                                              → must be 0
  *
  * Usage: npx tsx packages/eval/scripts/auraSplitScan.ts [--show] <raw.txt | dir>...
- * Exit code 1 when SPLIT or EARLY is non-zero.
+ * Exit code 1 when SPLIT or EARLY is non-zero, when no round was read, and
+ * (an uncaught `readLogLines` error naming the file) when an argument is not
+ * a combat log — a manifest, gzipped or not, has no log line (T452).
  *
  * The scan itself (`cutShortMs`, `scanLegacy`, `itemsOfRawText`) is exported
  * for test/auraSplitScan.test.ts; `scanLegacy` takes the interval builder as
@@ -340,6 +342,14 @@ async function main(): Promise<void> {
     .sort((a, b) => b[1] - a[1])
     .slice(0, 12))
     console.log(`  ${n}  ${name}`);
+  // a scan over no rounds is no scan: "SPLIT 0" over 0 rounds read as a
+  // pass (T452, retro #1)
+  if (total.rounds === 0) {
+    console.error(
+      `auraSplitScan: no match or round read from ${files} file(s): nothing was scanned`,
+    );
+    process.exit(1);
+  }
   process.exit(isClean(total) ? 0 : 1);
 }
 

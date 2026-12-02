@@ -35,11 +35,7 @@ import type { CombatUnitSpec } from "@gladlog/parser-compat";
 import { createHash } from "crypto";
 import { appendFileSync, existsSync, readFileSync } from "fs";
 
-import {
-  decodeLogBytes,
-  forEachLogLine,
-  unreadableLog,
-} from "../src/corpus/logLines";
+import { assertUsableLogLines, decodeLogBytes, forEachLogLine, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 interface RoundRow {
   bracket: string;
@@ -141,6 +137,8 @@ function scanFile(path: string): FileRow {
     const raw = readFileSync(path);
     row.bytes = raw.length;
     forEachLogLine(decodeLogBytes(path, raw), (l) => textLines.push(l));
+    // no usable log line: unreadable, never a 0-line census row (T452)
+    assertUsableLogLines(path, textLines);
   } catch (e) {
     row.error = `read: ${(e as Error).message}`;
     unreadableLog(path, e);
@@ -196,10 +194,7 @@ function scan(): void {
     );
     process.exit(1);
   }
-  let files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  let files = readManifest(manifest);
   const offset = Number(arg("--offset") ?? 0);
   const limit = Number(arg("--limit") ?? 0);
   files = files.slice(offset, limit ? offset + limit : undefined);

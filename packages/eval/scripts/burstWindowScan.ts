@@ -65,7 +65,7 @@ import {
 } from "fs";
 import { basename, dirname, join } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import {
   buildBurstWindowPriorTable,
   type BurstWindowPriorRow,
@@ -180,10 +180,7 @@ function winOf(legacy: any): boolean | null {
 
 function manifestFiles(): string[] {
   const manifestPath = flag("--manifest")!;
-  let files = readFileSync(manifestPath, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  let files = readManifest(manifestPath);
   const offset = num("--offset", 0);
   const limit = num("--limit", 0);
   if (offset) files = files.slice(offset);

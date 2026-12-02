@@ -17,9 +17,8 @@ import { ccFullDurationSeconds } from "@gladlog/analysis/src/data/spellEffectDat
 import { TREMOR_BREAKABLE_CC_IDS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import { parseLine } from "@gladlog/parser";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -61,18 +60,7 @@ async function main(): Promise<void> {
 
   await ensureAnalysisData();
 
-  let manifestRaw: string;
-  try {
-    manifestRaw = readFileSync(manifestPath, "utf8");
-  } catch (err) {
-    throw new Error(
-      `failed to read manifest ${manifestPath}: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  const files = manifestRaw
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(manifestPath)
     .slice(offset, offset + limit);
   let readFiles = 0;
   let skippedFiles = 0;

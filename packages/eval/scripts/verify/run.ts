@@ -33,6 +33,7 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -64,8 +65,10 @@ import {
   type IContextFile,
   listContextFiles,
   splitContexts,
+  summarizeUnmapped,
 } from "./rounds";
 import { argOf, type IScan, type IScanOpts } from "./scan";
+import { runIsolatedReport } from "./scanFailure";
 import {
   chunkStatePath,
   isInsideDir,
@@ -77,6 +80,11 @@ import {
   writeSplit,
 } from "./stage";
 import { timed, timing } from "./timing";
+
+/** the scans that failed and why, beside the published reports (T452) */
+const FAILED_FILE = "FAILED.txt";
+/** every unmapped context, written when there is one (T452) */
+const UNMAPPED_FILE = "unmapped.txt";
 
 interface ISpec {
   name: string;
@@ -375,7 +383,7 @@ function writeReport(spec: ISpec, scan: IScan, unmapped: string[]): void {
       reportedKinds.add(`${spec.name}:${v.check}|${v.kind}`);
     if (unmapped.length > 0) {
       console.log(`UNMAPPED contexts: ${unmapped.length}`);
-      for (const u of unmapped.slice(0, 10)) console.log(`    ${u}`);
+      for (const g of summarizeUnmapped(unmapped)) console.log(`    ${g}`);
     }
   } finally {
     console.log = log;
@@ -389,9 +397,9 @@ const reportedKinds = new Set<string>();
 
 /** a check — or a kind of it — a report states that no archive's row
  * carries (`coverageGapsOf`) */
-function coverageGaps(rows: ICoverageRow[]): string[] {
+function coverageGaps(rows: ICoverageRow[], failed: Set<string>): string[] {
   const reported: IReported[] = [];
-  for (const spec of specs)
+  for (const spec of specs.filter((s) => !failed.has(s.name)))
     for (const [check, n] of countsOf(join(reportDir, `${spec.stem}.txt`)))
       reported.push({ id: `${spec.name}:${check}`, ...n });
   return coverageGapsOf(rows, reported, reportedKinds);
@@ -426,9 +434,12 @@ async function main(): Promise<void> {
   mkdirSync(OUT!, { recursive: true });
   for (const name of [
     ...specs.flatMap((s) => [`${s.stem}.txt`, `${s.stem}.json`]),
+    ...specs.flatMap((s) => [`${s.stem}.FAILED.txt`, `${s.stem}.FAILED.json`]),
     "timing.txt",
     "coverage.json",
     "coverage-gaps.json",
+    FAILED_FILE,
+    UNMAPPED_FILE,
   ])
     rmSync(join(OUT!, name), { force: true });
   const selected = contextFiles();
@@ -678,13 +689,22 @@ async function main(): Promise<void> {
       unmapped.push(...part.unmapped);
       contexts += part.contexts;
     }
-    /** the scans whose report set the exit code (a module that did not
-     * load, a scan over nothing): the refusal names them and their reasons
-     * (tk-L1 retro: "no report published" said neither) */
-    const refused: string[] = [];
+    /** a scan whose report threw or set the exit code (a module that did
+     * not load, a scan over 0 contexts): its report is published under
+     * `<stem>.FAILED.txt` and named in FAILED.txt, the others as usual
+     * (pipeline T452, retro #1: one scan's exit code published nothing) */
+    const failed = new Map<string, string>();
     for (const { spec, scan } of scans) {
-      const before = process.exitCode;
-      process.exitCode = undefined;
+      const why = runIsolatedReport(() => mergeAndReport(spec, scan));
+      if (!why) continue;
+      failed.set(spec.name, why);
+      for (const ext of ["txt", "json"]) {
+        const from = join(reportDir, `${spec.stem}.${ext}`);
+        if (existsSync(from))
+          renameSync(from, join(reportDir, `${spec.stem}.FAILED.${ext}`));
+      }
+    }
+    function mergeAndReport(spec: ISpec, scan: IScan): void {
       const rules = (scan.merge ?? {}) as Record<string, MergeRule>;
       const empty = serialize(scan.state());
       let merged: Record<string, unknown> | undefined;
@@ -698,10 +718,11 @@ async function main(): Promise<void> {
           merged = merged ? mergeState(merged, part, rules) : part;
         }
       scan.load(merged);
-      writeReport(spec, scan, unmapped);
-      scan.load(deserialize(empty));
-      if (process.exitCode) refused.push(spec.name);
-      process.exitCode = before || process.exitCode;
+      try {
+        writeReport(spec, scan, unmapped);
+      } finally {
+        scan.load(deserialize(empty));
+      }
     }
     writeFileSync(
       join(reportDir, "timing.txt"),
@@ -714,34 +735,51 @@ async function main(): Promise<void> {
       writeFileSync(join(reportDir, "coverage.json"), JSON.stringify(coverage));
       writeFileSync(
         join(reportDir, "coverage-gaps.json"),
-        JSON.stringify(coverageGaps(coverage)),
+        JSON.stringify(coverageGaps(coverage, new Set(failed.keys()))),
       );
     }
     console.log(
       `verify: ${contexts}/${expected} contexts, ${specs.length} scans, walk ${((walkEnd - t0) / 60000).toFixed(1)} min, total ${((Date.now() - t0) / 60000).toFixed(1)} min, unmapped ${unmapped.length}, lowest free memory ${lowestFree}%`,
     );
-    // a scan's own failure (a module that did not load) sets the exit code
+    if (unmapped.length > 0) {
+      // every one, beside the reports: a run that fails on them publishes
+      // nothing else, and the reason is what has to be read (T452)
+      writeFileSync(join(OUT!, UNMAPPED_FILE), `${unmapped.join("\n")}\n`);
+      console.error(
+        `verify: ${unmapped.length} unmapped contexts, by archive and reason (all in ${join(OUT!, UNMAPPED_FILE)}):`,
+      );
+      for (const g of summarizeUnmapped(unmapped)) console.error(`    ${g}`);
+    }
+    // a context short or unmapped is a hole in every scan: nothing is
+    // published. A scan's own failure is its own: the others are published
+    // and it is named (FAILED.txt), and the run still exits 1.
     if (contexts !== expected || unmapped.length > 0 || process.exitCode) {
+      // the stage goes with this branch: every reason is said here (tk-L1
+      // retro, T422: "no report published" said none of them)
       const why = [
         contexts !== expected ? `${contexts} of ${expected} contexts read` : "",
         unmapped.length > 0 ? `${unmapped.length} unmapped contexts` : "",
-        ...refused.map((n) => `scan ${n} failed its own report`),
+        ...[...failed].map(([n, w]) => `scan ${n} failed: ${w}`),
       ].filter((w) => w !== "");
       console.error(
         `verify: run failed, no report published: ${why.join("; ") || "exit code set before the reports"}`,
       );
-      // the refused reports are about to go with the stage: their reasons
-      // (a load failure, a scan over nothing) are the last lines they wrote
-      for (const n of refused) {
-        const spec = specs.find((s) => s.name === n);
-        if (!spec) continue;
-        const lines = readFileSync(join(reportDir, `${spec.stem}.txt`), "utf8")
-          .trimEnd()
-          .split("\n");
-        for (const l of lines.slice(-5)) console.error(`  ${n}: ${l}`);
-      }
       process.exitCode = 1;
-    } else publish();
+    } else {
+      if (failed.size > 0) {
+        writeFileSync(
+          join(reportDir, FAILED_FILE),
+          [...failed].map(([n, why]) => `${n}: ${why}`).join("\n") + "\n",
+        );
+        for (const [n, why] of failed)
+          console.error(`verify: scan ${n} failed: ${why}`);
+        console.error(
+          `verify: ${failed.size} of ${scans.length} scans failed (${FAILED_FILE}); the other reports are published`,
+        );
+        process.exitCode = 1;
+      }
+      publish();
+    }
     judged = true;
   } finally {
     dropTmp();

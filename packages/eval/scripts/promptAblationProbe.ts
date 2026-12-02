@@ -37,7 +37,7 @@ import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
 import { parseLogCombats } from "../src/corpus/candidateMenu";
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { Breaker, callCli, type CliBackend } from "../src/explore/cliDriver";
 import {
   ABLATABLE,
@@ -116,10 +116,7 @@ await ensureAnalysisData();
 
 /** 取 N 局真实对局的真实 prompt。 */
 function collectPrompts(limit: number): Array<{ id: string; prompt: string }> {
-  const files = readFileSync(listPath!, "utf8")
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  const files = readManifest(listPath!);
   const out: Array<{ id: string; prompt: string }> = [];
   for (const f of files) {
     if (out.length >= limit) break;

@@ -33,10 +33,9 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 import { basename } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -75,10 +74,7 @@ function files(): string[] {
     console.error("usage: <stats|examples> --manifest <file> [--offset N] [--limit N]");
     process.exit(1);
   }
-  let fs = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  let fs = readManifest(manifest);
   const offset = num("--offset", 0);
   const limit = num("--limit", 120);
   if (offset) fs = fs.slice(offset);

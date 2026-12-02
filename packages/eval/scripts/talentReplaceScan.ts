@@ -55,7 +55,6 @@
  *   npx tsx packages/eval/scripts/talentReplaceScan.ts --manifest <m> [--every 30]
  *       [--min-n 8] [--holder-cast 0.1] [--other-cast 0.5] [--talent <id>]
  */
-import { readFileSync } from "node:fs";
 
 import { ensureAnalysisData, specToString } from "@gladlog/analysis";
 import {
@@ -75,7 +74,7 @@ import { GladLogParser } from "@gladlog/parser";
 import type { CombatUnitSpec } from "@gladlog/parser-compat";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 interface PlayerRow {
@@ -108,10 +107,7 @@ async function main(): Promise<void> {
   const onlyTalent = arg("--talent", "");
   await ensureAnalysisData();
 
-  const files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(manifest)
     .filter((_, i) => i % every === 0);
 
   const players: PlayerRow[] = [];

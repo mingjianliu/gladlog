@@ -58,7 +58,7 @@ import {
 } from "fs";
 import { basename, dirname, join } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -211,7 +211,7 @@ function scan(): void {
     console.error("usage: scan --manifest <file> --out <counts.json> [--every N] [--offset N] [--limit N]");
     process.exit(1);
   }
-  let files = readFileSync(manifest, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+  let files = readManifest(manifest);
   const every = num("--every", 1);
   const offset = num("--offset", 0);
   const limit = num("--limit", 0);

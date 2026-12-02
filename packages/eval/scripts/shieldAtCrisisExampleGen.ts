@@ -18,9 +18,8 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -34,10 +33,7 @@ type ShieldSample = { t: number; absorb: number; maxHp: number };
 
 async function main(): Promise<void> {
   await ensureAnalysisData();
-  const files = readFileSync(flag("--manifest")!, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(flag("--manifest")!)
     .slice(Number(flag("--offset") ?? 0))
     .slice(0, Number(flag("--limit") ?? 120));
 

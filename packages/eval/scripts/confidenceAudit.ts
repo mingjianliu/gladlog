@@ -35,9 +35,8 @@ import {
   LogEvent,
   toLegacyMatch,
 } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
-import { forEachLogFileLine } from "../src/corpus/logLines";
+import { forEachLogFileLine, readManifest } from "../src/corpus/logLines";
 
 // Prompt builders read the background-loaded talent / spell-name tables
 // (data/ensure.ts contract) — without this the first combats are degraded.
@@ -50,10 +49,7 @@ if (mIdx < 0) {
   console.error("Usage: confidenceAudit --manifest <file>");
   process.exit(1);
 }
-const files = readFileSync(argv[mIdx + 1]!, "utf8")
-  .split("\n")
-  .map((l) => l.trim())
-  .filter(Boolean);
+const files = readManifest(argv[mIdx + 1]!);
 
 // Corpus observation: spellId that has been dispelled/stolen -> count (either
 // side, any match). GH #32: counted under the product's `classifyDispel`

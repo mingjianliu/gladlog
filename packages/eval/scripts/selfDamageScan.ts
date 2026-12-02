@@ -10,21 +10,20 @@
  *
  *   npx tsx packages/eval/scripts/selfDamageScan.ts --manifest <m> [--every 60]
  */
-import { readFileSync } from "node:fs";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 async function main(): Promise<void> {
   const manifest = arg("--manifest", "");
   const every = argOf("--every", 60);
   await ensureAnalysisData();
-  const files = readFileSync(manifest, "utf8").split("\n").map((s) => s.trim()).filter(Boolean).filter((_, i) => i % every === 0);
+  const files = readManifest(manifest).filter((_, i) => i % every === 0);
   const agg = new Map<string, { name: string; events: number; amount: number; periodic: number; units: Set<string> }>();
   for (const path of files) {
     let textLines: string[];

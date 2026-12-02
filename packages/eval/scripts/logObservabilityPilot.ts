@@ -3,12 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { parseLine, splitLine } from "@gladlog/parser";
 
-import {
-  readLogLines,
-  sha256OfLogLines,
-  unreadableLog,
-  withoutCr,
-} from "../src/corpus/logLines";
+import { readLogLines, readManifest, sha256OfLogLines, unreadableLog, withoutCr } from "../src/corpus/logLines";
 
 // Exploratory raw-log inventory, not a completeness or semantic-correctness gate.
 // Usage: npx tsx packages/eval/scripts/logObservabilityPilot.ts <manifest> <output.json> [files=24]
@@ -20,8 +15,7 @@ if (!manifest || !output || !Number.isSafeInteger(count) || count < 1) {
     "usage: logObservabilityPilot.ts <manifest> <new-output.json> [positive file count]",
   );
 }
-const manifestText = readFileSync(manifest, "utf8");
-const paths = manifestText.trim().split(/\r?\n/);
+const paths = readManifest(manifest);
 if (paths.length < count || !paths[0])
   throw new Error("manifest has fewer files than requested");
 const selected = Array.from(
@@ -180,7 +174,7 @@ for (const path of selected) {
 const out = {
   manifest,
   manifestFiles: paths.length,
-  manifestSha256: createHash("sha256").update(manifestText).digest("hex"),
+  manifestSha256: createHash("sha256").update(readFileSync(manifest)).digest("hex"),
   sampling: `${count} evenly spaced file-index midpoints; exploratory, not representative or independent matches; no round segmentation; NPC matches within file, not lifetime proof`,
   stats,
   eventCounts,

@@ -44,18 +44,14 @@ import {
 } from "@gladlog/analysis/src/utils/rawStreams";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
-import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import { mkdirSync, writeFileSync } from "fs";
 import { resolve } from "path";
 
 import {
   candidatesAsTheAppRuns,
   roundRawStreams,
 } from "../src/corpus/appCandidates";
-import {
-  forEachLogLine,
-  readLogBytes,
-  unreadableLog,
-} from "../src/corpus/logLines";
+import { forEachLogFileLine, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 function parseArgs() {
@@ -93,10 +89,7 @@ function parseArgs() {
 
 const args = parseArgs();
 await ensureAnalysisData();
-const files = readFileSync(args.manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(args.manifest)
   .filter((_, i) => i % args.every === 0);
 
 const typeCounts = new Map<string, number>();
@@ -126,7 +119,9 @@ for (const f of files) {
   try {
     // a single line past the string limit throws here: that file is
     // unreadable, the rest of the manifest still runs (codex review)
-    forEachLogLine(readLogBytes(p), (line) => {
+    // (`forEachLogFileLine` also throws on a file with no usable log line,
+    // T452: an empty or non-log archive is unreadable, never zero rounds)
+    forEachLogFileLine(p, (line) => {
       parser.push(line);
       streams?.push(line);
     });
@@ -139,8 +134,7 @@ for (const f of files) {
     continue;
   }
   parser.end();
-  // An empty file reads as no raw text at all (the old `text` was "" →
-  // falsy → no streams), not as an unavailable pass.
+  // (An empty file no longer gets here: it has no usable line, T452.)
   const pass = streams?.result();
   const fileStreams: RawStreamsAbsolute | null = pass?.available ? pass : null;
   let idx = 0;

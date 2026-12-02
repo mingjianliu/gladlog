@@ -60,10 +60,10 @@ import { withoutImmunityBranchWalls } from "@gladlog/analysis/src/utils/auraMast
 import { talentOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch, parseLine } from "@gladlog/parser";
 import { type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
-import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import { mkdirSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const CLOAK = "31224";
@@ -100,10 +100,7 @@ const median = (xs: number[]): number => {
 
 const args = parseArgs();
 await ensureAnalysisData();
-const files = readFileSync(args.manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(args.manifest)
   .filter((_, i) => i % args.every === 0);
 
 const arith = Object.entries(MITIGATION_TABLE).filter(

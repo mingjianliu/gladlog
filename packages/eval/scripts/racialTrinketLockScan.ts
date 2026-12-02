@@ -38,7 +38,6 @@
  * min 30.1 s (healer n=736), 32.0 s (DPS n=54); reverse min 30.0 s (n=377).
  * FLAGs under the role-split table: 0 Will to Survive presses.
  */
-import { readFileSync } from "node:fs";
 
 import {
   KEY_REPEAT_AFTER_SUCCESS_S,
@@ -53,7 +52,7 @@ import {
 } from "@gladlog/analysis/src/utils/trinketCooldown";
 import type { CombatUnitSpec } from "@gladlog/parser-compat";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 const RACIALS: Record<string, string> = {
@@ -75,10 +74,7 @@ if (!manifest) {
   process.exit(2);
 }
 const every = argOf("--every", 5);
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .filter(Boolean)
-  .filter((_, i) => i % every === 0);
+const files = readManifest(manifest).filter((_, i) => i % every === 0);
 
 const TS = /^(\d+)\/(\d+)\/(\d+) (\d+):(\d+):(\d+)\.(\d+)/;
 const secs = (line: string): number | null => {

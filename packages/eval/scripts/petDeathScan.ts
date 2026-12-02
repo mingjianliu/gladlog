@@ -22,9 +22,9 @@
  */
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import { parseLine } from "@gladlog/parser";
-import { readFileSync, writeFileSync } from "fs";
+import { writeFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const flag = (f: string): string | undefined => {
@@ -33,10 +33,7 @@ const flag = (f: string): string | undefined => {
 };
 const out = flag("--out");
 if (!flag("--manifest") || !out) throw new Error("--manifest and --out");
-const files = readFileSync(flag("--manifest")!, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(flag("--manifest")!)
   .slice(Number(flag("--offset") ?? 3000))
   .slice(0, Number(flag("--limit") ?? 1500));
 

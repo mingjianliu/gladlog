@@ -90,16 +90,10 @@ import {
   toLegacyMatch,
   toLegacyShuffle,
 } from "@gladlog/parser-compat";
-import {
-  appendFileSync,
-  closeSync,
-  openSync,
-  readFileSync,
-  readSync,
-} from "fs";
+import { appendFileSync, closeSync, openSync, readSync } from "fs";
 import { basename } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -350,10 +344,7 @@ function scan(): void {
     );
     process.exit(1);
   }
-  let files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  let files = readManifest(manifest);
   const every = num("--every", 1);
   const offset = num("--offset", 0);
   const limit = num("--limit", 0);

@@ -36,6 +36,7 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 
 import { forEachLogFileLine, unreadableLog } from "../src/corpus/logLines";
 import { type KickInstanceLike, kickRowSpanMs } from "./lib/kickRowSpan";
+import { summarizeUnmapped, unmappedEntry } from "./verify/rounds";
 
 const dir = process.argv[2];
 if (!dir) {
@@ -192,15 +193,27 @@ for (const f of files) {
   const item = cacheItems[f.round - 1];
   if (!item) {
     unmapped.push(
-      `${f.shard}/${f.name} (${archive}${cacheError ? `: archive unreadable — ${cacheError}` : ""})`,
+      unmappedEntry(
+        `${f.shard}/${f.name}`,
+        archive,
+        cacheError
+          ? `archive unreadable — ${cacheError}`
+          : `its round is not in this parse of the archive (${cacheItems.length} round(s) parsed)`,
+      ),
     );
     continue;
   }
   let legacy: ReturnType<typeof toLegacyMatch>;
   try {
     legacy = toLegacyMatch({ ...item, rawLines: [] } as GladMatch);
-  } catch {
-    unmapped.push(`${f.shard}/${f.name} (toLegacyMatch threw)`);
+  } catch (e) {
+    unmapped.push(
+      unmappedEntry(
+        `${f.shard}/${f.name}`,
+        archive,
+        `rebuilding the round threw — ${e instanceof Error ? e.message : String(e)}`,
+      ),
+    );
     continue;
   }
   contexts++;
@@ -444,6 +457,6 @@ for (const c of [
 }
 if (unmapped.length > 0) {
   console.error(`UNMAPPED contexts: ${unmapped.length}`);
-  for (const u of unmapped.slice(0, 10)) console.error(`    ${u}`);
+  for (const g of summarizeUnmapped(unmapped)) console.error(`    ${g}`);
   process.exit(1);
 }

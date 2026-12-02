@@ -37,10 +37,10 @@ import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { PVP_TRINKET_SPELL_IDS } from "@gladlog/analysis/src/utils/killWindowTargetSelection";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync, writeFileSync } from "fs";
+import { writeFileSync } from "fs";
 import { join, resolve } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -72,10 +72,7 @@ const CREDIT = new Set<string>([
 const CONTROL = new Set<string>([...ccSpellIds, ...rootSpellIds]);
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean)
+const files = readManifest(manifest)
   .filter((_, i) => i % every === 0);
 
 const tally = {

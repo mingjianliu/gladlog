@@ -12,10 +12,10 @@ import {
 } from "@gladlog/analysis";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
-import { readdirSync, readFileSync } from "fs";
+import { readdirSync } from "fs";
 import { join } from "path";
 
-import { readLogLines } from "../src/corpus/logLines";
+import { readLogLines, readManifest } from "../src/corpus/logLines";
 import { resolveEvalHome } from "../src/evalHome";
 
 // Prompt builders read the background-loaded talent / spell-name tables
@@ -33,10 +33,7 @@ const dir =
   cIdx >= 0 ? argv[cIdx + 1]! : join(resolveEvalHome(), "corpus", "public-dps");
 const files: string[] =
   mIdx >= 0
-    ? readFileSync(argv[mIdx + 1]!, "utf8")
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean)
+    ? readManifest(argv[mIdx + 1]!)
     : readdirSync(dir)
         .filter((f) => f.endsWith(".txt"))
         .map((f) => join(dir, f));

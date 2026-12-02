@@ -52,7 +52,7 @@ import {
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "fs";
 import { basename, join } from "path";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import {
   bucketOf,
   CRISIS_HP_PCT,
@@ -297,10 +297,7 @@ async function scan(): Promise<void> {
         /* torn line */
       }
     }
-  let files = readFileSync(manifestPath, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  let files = readManifest(manifestPath);
   const offset = num("--offset", 0);
   const limit = num("--limit", 0);
   if (offset) files = files.slice(offset);

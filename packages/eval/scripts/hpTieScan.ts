@@ -35,12 +35,9 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
-import { readFileSync } from "fs";
 
-import { forEachLogFileLine } from "../src/corpus/logLines";
-const files = readFileSync(process.argv[2]!, "utf8")
-  .split("\n")
-  .filter(Boolean);
+import { forEachLogFileLine, readManifest } from "../src/corpus/logLines";
+const files = readManifest(process.argv[2]!);
 let grid = 0,
   ambiguous = 0,
   maxSpread = 0;

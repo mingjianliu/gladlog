@@ -12,7 +12,6 @@
  *
  *   npx tsx packages/eval/scripts/ledgerGapScan.ts --manifest <m> [--every 30] [--min-rounds 5]
  */
-import { readFileSync } from "node:fs";
 
 import { ensureAnalysisData, extractMajorCooldowns } from "@gladlog/analysis";
 import {
@@ -28,7 +27,7 @@ import {
 import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { arg, argOf } from "./lib/cli";
 
 interface Row {
@@ -47,10 +46,7 @@ async function main(): Promise<void> {
   const every = argOf("--every", 30);
   const minRounds = argOf("--min-rounds", 5);
   await ensureAnalysisData();
-  const files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(manifest)
     .filter((_, i) => i % every === 0);
   const rows = new Map<string, Row>();
   const excludedCasts = new Map<string, number>();

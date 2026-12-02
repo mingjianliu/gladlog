@@ -36,11 +36,7 @@ import { readFileSync } from "fs";
 import { resolve } from "path";
 
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
-import {
-  rawStreamsOfLines,
-  readLogLines,
-  unreadableLog,
-} from "../src/corpus/logLines";
+import { rawStreamsOfLines, readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const argv = process.argv.slice(2);
@@ -85,10 +81,7 @@ console.log(`  total ${rows.length} unsigned ids`);
 const manifest = arg("--manifest");
 if (manifest) {
   const every = Number(arg("--every") ?? "1");
-  const files = readFileSync(manifest, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(manifest)
     .filter((_, i) => i % every === 0);
   console.log(
     `## (2) archive leg: ${files.length} files, missed / late cleanse windows with an unsigned id`,

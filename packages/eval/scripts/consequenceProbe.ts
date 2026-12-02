@@ -63,7 +63,7 @@ import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import {
   buildConsequenceLines,
   CAUSATION_RULE_A,
@@ -115,10 +115,7 @@ function combatsOf(path: string): any[] {
 function manifestSlice(): string[] {
   const every = Number(flag("--every", "30"));
   const offset = Number(flag("--offset", "0"));
-  return readFileSync(flag("--manifest")!, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  return readManifest(flag("--manifest")!)
     .filter((_, i) => i % every === offset % every)
     .slice(0, Number(flag("--limit", "100000")));
 }

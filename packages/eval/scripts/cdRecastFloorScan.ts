@@ -44,7 +44,7 @@ import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync, renameSync, writeFileSync } from "fs";
 
-import { readLogLines, unreadableLog } from "../src/corpus/logLines";
+import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 
 // 0 = the training minimum — still validated on the hold-out like the rest
 // (Life Cocoon failed the hold-out at p0.5 by 3.2 % and had no floor at all)
@@ -132,10 +132,7 @@ if (args.fromDump) {
   source = { manifest: dump.manifest, every: dump.every, offset: dump.offset };
 } else {
   await ensureAnalysisData();
-  const files = readFileSync(args.manifest, "utf8")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const files = readManifest(args.manifest)
     .filter((_, i) => i % args.every === args.offset);
   for (const [fi, f] of files.entries()) {
     const half = fi % 2;

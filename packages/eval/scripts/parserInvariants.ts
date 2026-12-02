@@ -18,9 +18,8 @@ import {
   GladLogParser,
   type GladMatchBase,
 } from "@gladlog/parser";
-import fs from "fs-extra";
 
-import { forEachLogFileLine } from "../src/corpus/logLines";
+import { forEachLogFileLine, readManifest } from "../src/corpus/logLines";
 
 function parseArgs(): { manifest: string } {
   const args = process.argv.slice(2);
@@ -37,10 +36,7 @@ function parseArgs(): { manifest: string } {
 
 async function main() {
   const { manifest } = parseArgs();
-  const logPaths = (await fs.readFile(manifest, "utf-8"))
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const logPaths = readManifest(manifest);
 
   const byCode = new Map<string, { count: number; samples: string[] }>();
   let combats = 0;
