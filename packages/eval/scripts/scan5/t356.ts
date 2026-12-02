@@ -79,6 +79,13 @@ export const CHECKS = [
   "capacitorLanding",
 ] as const;
 
+/** the two inventories (header: "counts, none a defect") stay out of the
+ * total; `capacitorReachReady` is the gate and counts (GH #245) */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "capacitorWindow",
+  "capacitorLanding",
+]);
+
 const STUN = "118905";
 const PRESS = "192058";
 const PROJECTION = "108287";
