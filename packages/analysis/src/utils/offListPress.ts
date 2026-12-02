@@ -863,7 +863,7 @@ export function pressEffectCutShort(
   // — each candidate read through its hand-off as the line's own row is
   // (codex 85-tk-L5-T284-1 #6: two Tricks windows, each handing off to a
   // 221630 on its unit)
-  const untilMs = pressHandoffUntilMs(nextPressMs, roundEndAtMs);
+  const untilMs = Math.min(nextPressMs ?? Infinity, roundEndAtMs + 1);
   const effectRowOf = (c: {
     unit: ICombatUnit;
     row: ICombatUnit["auraEvents"][number];
@@ -891,6 +891,7 @@ export function pressEffectCutShort(
           untilMs,
           allUnits,
           cast.logLine.timestamp,
+          nextPressMs,
         )?.row ?? c.row);
   };
   const holders = pressAuraCandidates(caster, cast, allUnits, nextPressMs);
@@ -911,27 +912,6 @@ export function pressEffectCutShort(
     dur.durationSeconds - BUFF_FADE_EARLY_TOLERANCE_S
     ? cut
     : undefined;
-}
-
-/**
- * `pressEffectHandoffRow`'s `untilMs` for a press: the round's end, and the
- * caster's next press of the button less `AURA_BEFORE_CAST_ROW_MAX_MS` — a
- * press's own auras are logged up to that far AHEAD of its cast row
- * (`pressAuraCandidates` gives them to that press), so a row in that lead is
- * the next press's and no successor of this one. T463 (wide
- * own-102126_220755 r15 6:28): a Dream Breath's 355941 HoT ended 36 ms
- * before the next breath's 355936 empower aura, itself logged 2 ms ahead of
- * that breath's SUCCESS — read as the HoT handing off to it, the line
- * printed the empower aura's `lasts 2.5s` for the 22 s HoT.
- */
-export function pressHandoffUntilMs(
-  nextPressMs: number | undefined,
-  roundEndAtMs: number,
-): number {
-  return Math.min(
-    (nextPressMs ?? Infinity) - AURA_BEFORE_CAST_ROW_MAX_MS,
-    roundEndAtMs + 1,
-  );
 }
 
 /**
@@ -974,6 +954,17 @@ export function pressEffectHandoffRow<
    * s, out at +2.002 s with the rift — read as a 1.04 s life of 2 s, the
    * line printed 353821's 1 s) */
   pressMs?: number,
+  /** the caster's next press of the button: an aura of the cast's own id
+   * logged in the lead before it (`AURA_BEFORE_CAST_ROW_MAX_MS`, the lead
+   * `pressAuraCandidates` gives a press's own aura) is that press's and no
+   * successor of this one. T463 (wide own-102126_220755 r15 6:28): a Dream
+   * Breath's 355941 HoT ended 36 ms before the next breath's 355936
+   * empower aura, itself logged 2 ms ahead of that breath's SUCCESS — read
+   * as the HoT handing off to it, the line printed the empower aura's
+   * `lasts 2.5s` for the 22 s HoT. Another aura of the press in that lead
+   * stays a successor (Tricks of the Trade's 221630 as its window closes
+   * 149 ms before a recast on another target; codex 85-tk-L3-T463-1). */
+  nextPressMs?: number,
 ): { unit: U; row: ICombatUnit["auraEvents"][number] } | undefined {
   if (PRESS_EFFECT_CHAIN_AURAS[row.spellId ?? ""]) return undefined;
   // a press whose length is read off a chosen outcome aura
@@ -1002,6 +993,10 @@ export function pressEffectHandoffRow<
     pressMs,
   );
   const own = window?.own ?? row;
+  const nextPressOwn = (a: ICombatUnit["auraEvents"][number]) =>
+    nextPressMs !== undefined &&
+    a.spellId === castSpellId &&
+    a.logLine.timestamp >= nextPressMs - AURA_BEFORE_CAST_ROW_MAX_MS;
   type End = { ms: number; removed: ICombatUnit["auraEvents"][number] };
   const copies: Array<{
     unit: U;
@@ -1040,7 +1035,16 @@ export function pressEffectHandoffRow<
   for (const end of ends)
     // the successor on the row's unit first, then on a copy's
     for (const c of copies) {
-      const next = handoffOn(caster, c.unit, c.own, successorIds, end, untilMs);
+      const next = handoffOn(
+        caster,
+        c.unit,
+        c.own,
+        successorIds,
+        end,
+        untilMs,
+        undefined,
+        nextPressOwn,
+      );
       if (next) return { unit: c.unit, row: next };
     }
   // another unit's copy ending early closes the window only when the
@@ -1062,6 +1066,7 @@ export function pressEffectHandoffRow<
       {
         after: c.end.removed,
       },
+      nextPressOwn,
     );
     if (next) return { unit: c.unit, row: next };
   }
@@ -1156,6 +1161,8 @@ function handoffOn(
   untilMs: number,
   /** only a successor logged after this row (the window copy's REMOVED) */
   follow?: { after: ICombatUnit["auraEvents"][number] },
+  /** a row that is the caster's next press's own aura: no successor */
+  nextPressOwn?: (a: ICombatUnit["auraEvents"][number]) => boolean,
 ): ICombatUnit["auraEvents"][number] | undefined {
   const endMs = end.ms;
   const logAfter = (
@@ -1186,6 +1193,7 @@ function handoffOn(
       afterOwn(a) &&
       (!follow || logAfter(a, follow.after)) &&
       a.logLine.timestamp < untilMs &&
+      !nextPressOwn?.(a) &&
       // either side of the end (codex 85-tk-L5-T284-1i #1, 11475755 r1
       // 79.094 s: the rogue's 59628 at +292 ms, both 57934 windows removed
       // at +293 ms)
@@ -1498,9 +1506,10 @@ export function pressDuration(
             cast.spellId,
             row,
             base,
-            pressHandoffUntilMs(nextPressMs, roundEndAtMs),
+            Math.min(nextPressMs ?? Infinity, roundEndAtMs + 1),
             allUnits,
             at,
+            nextPressMs,
           )
         : undefined;
     if (handoff) {
