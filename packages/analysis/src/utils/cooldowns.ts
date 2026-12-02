@@ -129,7 +129,6 @@ import {
   nextAuraPressMs,
   otherEffectAurasOf,
 } from "./auraSurelyUp";
-import { binarySearchClosest } from "./binarySearch";
 import {
   buffDurationOfApplication,
   buffFullDurationForCaster,
@@ -2199,6 +2198,26 @@ function lastAtOrBefore<T extends { logLine: { timestamp: number } }>(
   return a && tMs - a.logLine.timestamp <= maxDtMs ? a : null;
 }
 
+/** The unit's first advanced reading after `tMs`, in log order, when it lies
+ * within `maxDtMs` — the FIRST line of that instant, not GH #100's last: the
+ * instant is later than the asked one, so each further line of it carries one
+ * more event the asked instant had not seen (pipeline T439, GH #225 E3). */
+function firstAfter<T extends { logLine: { timestamp: number } }>(
+  sorted: readonly T[],
+  tMs: number,
+  maxDtMs: number,
+): T | null {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid]!.logLine.timestamp <= tMs) lo = mid + 1;
+    else hi = mid;
+  }
+  const a = lo < sorted.length ? sorted[lo]! : null;
+  return a && a.logLine.timestamp - tMs <= maxDtMs ? a : null;
+}
+
 /**
  * `getUnitHpAtTimestamp` plus WHEN the reading was taken: the advanced action
  * it picked can sit up to `maxDtMs` either side of the asked instant. A fact
@@ -2211,7 +2230,7 @@ export function unitHpSampleAt(
   unit: ICombatUnit,
   timestampMs: number,
   maxDtMs = HP_SAMPLE_RADIUS_MS,
-): { pct: number; sampleMs: number } | null {
+): { pct: number; sampleMs: number; raw: number } | null {
   // fact2 (2026-10-20, the [STATE] sampler): the state AT an instant is the
   // last reading at or before it — a hit or a heal later in that second is
   // not in it (the [STATE] legend's own rule). Nearest-either-side took a
@@ -2219,11 +2238,17 @@ export function unitHpSampleAt(
   // (a Shadowstrike at 0:31.395) for a unit the log read at 58 through
   // 0:31.021; 280d1cbb 0:28 printed 82 (0:28.545) beside the same
   // second's `self: 100% HP` press line. With no reading before it inside
-  // the radius, the first one after it stands, as before.
+  // the radius, the first one after it stands — its first LINE (T439, GH
+  // #225 E3): `binarySearchClosest` walked on to the last line of that
+  // millisecond, GH #100's rule for an instant at or before the asked one,
+  // and took in what happened after the tick (7288b7c7 r0 1:56: the first
+  // reading after 3.8 s without one is 1:56.144 at 77 %, a Soul Immolation
+  // heal in that millisecond made the next line 80 %, and the tick printed
+  // 80).
   const actions = hpReadingRows(unit);
   const closestAction =
     lastAtOrBefore(actions, timestampMs, maxDtMs) ??
-    binarySearchClosest(actions, timestampMs, (a) => a.logLine.timestamp);
+    firstAfter(actions, timestampMs, maxDtMs);
 
   if (!closestAction) {
     return null;
@@ -2242,13 +2267,15 @@ export function unitHpSampleAt(
     return null;
   }
 
+  // `raw`: the unrounded reading of the row that was read — the trough
+  // tells two readings of one whole percent apart by it, and several rows
+  // can share `sampleMs` (T439)
+  const raw =
+    closestAction.advancedActorCurrentHp / hpReadingMaxHp(unit, closestAction);
   return {
-    pct: Math.round(
-      (closestAction.advancedActorCurrentHp /
-        hpReadingMaxHp(unit, closestAction)) *
-        100,
-    ),
+    pct: Math.round(raw * 100),
     sampleMs: closestAction.logLine.timestamp,
+    raw,
   };
 }
 
@@ -2789,11 +2816,11 @@ export function gridHpPct(unit: ICombatUnit, tMs: number): number | null {
 export function gridHpSample(
   unit: ICombatUnit,
   tMs: number,
-): { pct: number; sampleMs: number } | null {
+): { pct: number; sampleMs: number; raw: number } | null {
   const s = unitHpSampleAt(unit, tMs, HP_SAMPLE_RADIUS_MS);
   return s === null
     ? null
-    : { pct: Math.min(s.pct, 100), sampleMs: s.sampleMs };
+    : { pct: Math.min(s.pct, 100), sampleMs: s.sampleMs, raw: s.raw };
 }
 
 /**
@@ -2964,28 +2991,12 @@ export function hpTroughInWindow(
    * second won the tie and the line said `low 70% at 5:25`) */
   const rawOf = (a: (typeof actions)[number]) =>
     a.advancedActorCurrentHp / staleMax(a);
-  /** the seed's own reading: the last row of the unit at its sample's ms
-   * (the point reading's), -Infinity when none — then the seed keeps every
-   * tie, as before */
-  const rawAtSampleMs = (ms: number): number => {
-    // sorted by time: binary search to the instant (an O(n) walk per call
-    // is the first-paint regression shape, perf notes 2026-11-03)
-    let lo = 0;
-    let hi = actions.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (actions[mid]!.logLine.timestamp < ms) lo = mid + 1;
-      else hi = mid;
-    }
-    let raw = -Infinity;
-    for (let i = lo; i < actions.length; i++) {
-      const a = actions[i]!;
-      if (a.logLine.timestamp !== ms) break;
-      if (a.advancedActorId === unit.id && a.advancedActorMaxHp > 0)
-        raw = rawOf(a);
-    }
-    return raw;
-  };
+  // the seed's own reading is the row its tick read (`gridHpSample().raw`):
+  // the first row of a later millisecond for a tick on the after-fallback,
+  // not that millisecond's last (T439, codex 85-tk-L3-T439-1 #3: 718f9d48
+  // r0, two rows at 2:31.940 reading 70.19 % and 69.59 % — the 2:30 tick
+  // read the first, was given the second's value, and the true low at
+  // 2:31 tied with it and lost the second)
   let bestRaw = -Infinity;
   if (span && !span.ticksRegardless) {
     // An event's own span reads only what happened inside it (user ruling
@@ -3001,15 +3012,16 @@ export function hpTroughInWindow(
       if (smp.sampleMs < span.fromMs || smp.sampleMs > span.toMs) continue;
       if (best === null || smp.pct < best.pct) {
         best = { pct: smp.pct, atSec: s, atMs: smp.sampleMs };
-        bestRaw = rawAtSampleMs(smp.sampleMs);
+        bestRaw = smp.raw;
       }
     }
   } else {
     const grid = gridHpMinInWindow(unit, matchStartMs, fromSec, toSec, skipSec);
     if (grid !== null) {
       const tickMs = matchStartMs + grid.atSec * 1000;
-      best = { ...grid, atMs: gridHpSample(unit, tickMs)?.sampleMs ?? tickMs };
-      bestRaw = rawAtSampleMs(best.atMs);
+      const seed = gridHpSample(unit, tickMs);
+      best = { ...grid, atMs: seed?.sampleMs ?? tickMs };
+      bestRaw = seed?.raw ?? -Infinity;
     }
   }
 

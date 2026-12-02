@@ -11,7 +11,11 @@ import { describe, expect, it } from "vitest";
 
 import { buildMatchTimeline } from "../src/context/matchTimeline";
 import { STATE_LEGEND } from "../src/context/timelineSections/formatTimeline";
-import { gridHpPct, HP_SAMPLE_RADIUS_MS } from "../src/utils/cooldowns";
+import {
+  gridHpPct,
+  HP_SAMPLE_RADIUS_MS,
+  hpTroughInWindow,
+} from "../src/utils/cooldowns";
 import { makeAdvancedAction, makeUnit } from "./ported/testHelpers";
 
 const emptyDispels = {
@@ -114,5 +118,53 @@ describe("[STATE] legend (FT-T03, ruling D7)", () => {
     expect(gridHpPct(owner, 3000)).toBe(60);
     expect(at3).toMatch(/:60\b/);
     expect(ticks(text).join("\n")).not.toMatch(/:8\b/);
+  });
+
+  // pipeline T439 (GH #225 E3, 7288b7c7 r0 1:56): the first reading after a
+  // tick is the first LINE of its millisecond — a heal logged in that
+  // millisecond happened after the tick
+  it("with no reading before the tick, the first one after is its instant's first line (T439)", () => {
+    const owner = makeUnit("PlayerYou", {
+      name: "PlayerYou",
+      spec: CombatUnitSpec.Warrior_Fury,
+      advancedActions: [
+        makeAdvancedAction(1_000, 0, 0, 100, 77),
+        // 4.1 s without a reading, then three lines in one millisecond
+        makeAdvancedAction(5_144, 0, 0, 100, 77),
+        makeAdvancedAction(5_144, 0, 0, 100, 79),
+        makeAdvancedAction(5_144, 0, 0, 100, 80),
+      ],
+    });
+    expect(gridHpPct(owner, 5_000)).toBe(77);
+    // at or before the asked instant the last line stands (GH #100)
+    expect(gridHpPct(owner, 5_144)).toBe(80);
+    expect(gridHpPct(owner, 6_000)).toBe(80);
+    // the radius is the same on both sides
+    expect(gridHpPct(owner, 5_144 - HP_SAMPLE_RADIUS_MS)).toBe(77);
+    expect(gridHpPct(owner, 5_143 - HP_SAMPLE_RADIUS_MS)).toBe(77);
+    const late = makeUnit("PlayerYou", {
+      name: "PlayerYou",
+      advancedActions: [makeAdvancedAction(5_144, 0, 0, 100, 77)],
+    });
+    expect(gridHpPct(late, 5_144 - HP_SAMPLE_RADIUS_MS)).toBe(77);
+    expect(gridHpPct(late, 5_143 - HP_SAMPLE_RADIUS_MS)).toBeNull();
+  });
+
+  // codex 85-tk-L3-T439-1 #3 (718f9d48 r0 2:30–2:31): the trough's seed is
+  // the row its tick read, so the lower row of that millisecond is the low
+  it("a trough tells the tick's row from a later row of its millisecond (T439)", () => {
+    const u = makeUnit("PlayerYou", {
+      name: "PlayerYou",
+      advancedActions: [
+        makeAdvancedAction(1_000, 0, 0, 100_000, 90_000),
+        makeAdvancedAction(11_940, 0, 0, 100_000, 70_186),
+        makeAdvancedAction(11_940, 0, 0, 100_000, 69_588),
+      ],
+    });
+    expect(gridHpPct(u, 10_000)).toBe(70);
+    expect(hpTroughInWindow(u, 0, 10, 11)).toMatchObject({
+      pct: 70,
+      atSec: 11,
+    });
   });
 });
