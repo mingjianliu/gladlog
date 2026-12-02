@@ -21,8 +21,11 @@
  * `healerRacial` (out of the total) is a healer's offensive racial window
  * (`isHealerHeldOffensive`): no line by ruling R55.
  * `disarm` (out of the total) is an enemy's disarm press
- * (`isDisarmPress`): its line is the `[DISARM]` landing (A54), as for a
- * control. `refused` (out of the total) also takes an enemy external the
+ * (`isDisarmPress`), on the footing of `control` (T205): its line is the
+ * `[DISARM]` landing (A54), which scan5 t252 `noLine` still checks for
+ * every landed disarm; a disarm press that landed on no one of ours prints
+ * nothing, by the same rule as an enemy control. Owner and ally disarm
+ * presses stay in the total. `refused` (out of the total) also takes an enemy external the
  * `[ENEMY DEF]` builder drops as never reaching its ally
  * (`externalPressMissed`, no event of the press; GH #249).
  * `control` (out of the total) is an enemy's control press
@@ -104,9 +107,11 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   ...SHOWN.map((shown) => `listGapPress|control/enemy/${shown}`),
   // GH #249: an enemy's disarm press (`isDisarmPress`, the press lines'
   // own test) prints at its landing on our team — the `[DISARM]` line
-  // (ruling A54), checked by singles1 — as an enemy control does: Sticky
-  // Tar Bomb lands ~2 s after its press, and a Faerie Swarm into a pet or
-  // reflected back disarmed no one of ours (605 | 1215: 2 | 4 facts)
+  // (ruling A54), which scan5 t252 `noLine` still checks for every landed
+  // disarm — and one that landed on no one of ours prints nothing, as for
+  // an enemy control (T205): Sticky Tar Bomb lands ~2 s after its press,
+  // and a Faerie Swarm into a pet or reflected back disarmed no one of ours
+  // (605 | 1215: 2 | 4 facts). Owner and ally disarm presses stay counted.
   ...SHOWN.map((shown) => `listGapPress|disarm/enemy/${shown}`),
   // T243: a healer's offensive racial is no cooldown line by ruling (A16 /
   // R55, `isHealerHeldOffensive`); the kit row keeps it, and one the kit
