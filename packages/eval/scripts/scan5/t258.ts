@@ -120,7 +120,11 @@ export function run(ctx: IRoundCtx): void {
   for (const p of points) {
     const pr = p.pressured;
     if (!pr) continue;
-    const { w0, w1 } = burstResponseSpanMs(p.tMs, p.leadMs);
+    const { w0, w1 } = burstResponseSpanMs(
+      p.tMs,
+      p.leadMs,
+      p.roundDamageEndAtMs,
+    );
     const fact = `${ctx.roundKey}|${owner.reaction}|${p.tSec}`;
 
     // ── R112: Anti-Magic Shell inside the span ────────────────────────────

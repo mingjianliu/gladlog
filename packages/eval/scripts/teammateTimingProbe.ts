@@ -106,8 +106,13 @@ async function main(): Promise<void> {
       const mate: any = friends.find((f) => f.id === pid);
       if (!mate) continue;
       // the engine's own span start (the opener's ms, ruling R113)
-      const lo = burstResponseSpanMs(w.tMs, w.leadMs).w0;
-      const hi = start + (w.endSec + 1) * 1000;
+      const lo = burstResponseSpanMs(w.tMs, w.leadMs, w.roundDamageEndAtMs).w0;
+      // …and nothing after the round's end (T431, codex 85-tk-L3-T431-1 #6:
+      // de880322 r0 2:33 took a Lay on Hands 0.28 s after the deciding death)
+      const hi = Math.min(
+        start + (w.endSec + 1) * 1000,
+        w.roundDamageEndAtMs ?? Infinity,
+      );
       const sec = (ms: number) => Math.floor((ms - start) / 1000);
       const name = (id: string, fallback: string) =>
         getEnglishSpellName(id) ?? fallback;

@@ -13,6 +13,8 @@
  *    printed digit). Kind = X. Counted: every line whose named control has
  *    such a cast-after-aura pair.
  */
+import { roundDamageEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+
 import {
   APPLIED,
   ev,
@@ -33,6 +35,13 @@ const ANSWER_WINDOW_MS = 8000;
 
 export function run(ctx: IRoundCtx): void {
   const C = "answerTimedBeforeItsCast";
+  // no aura after the round's end is the answer's landing — the producer's
+  // own bound since T431 (codex 85-tk-L3-T431-1 #7: a second aura of the
+  // name after the deciding death was paired with a correct `in 0.0s`)
+  const roundEndAt =
+    typeof ctx.legacy?.endTime === "number"
+      ? roundDamageEndMs(ctx.legacy)
+      : Infinity;
   for (const l of ctx.lines) {
     const m = LINE.exec(l);
     if (!m) continue;
@@ -58,7 +67,8 @@ export function run(ctx: IRoundCtx): void {
         a.srcUnitId === answerer.id &&
         nameOf(a.spellId, a.spellName) === m[5] &&
         tsOf(a) >= openMs &&
-        tsOf(a) <= openMs + ANSWER_WINDOW_MS + FUSE_MS,
+        tsOf(a) <= openMs + ANSWER_WINDOW_MS + FUSE_MS &&
+        tsOf(a) <= roundEndAt,
     );
     if (!aura) continue;
     const at = tsOf(aura);

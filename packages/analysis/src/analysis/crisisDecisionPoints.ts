@@ -484,9 +484,12 @@ function nearestSample(
   samples: Sample[],
   t: number,
   tol: number,
+  /** no sample logged after this instant is taken (a round's end) */
+  notAfterMs = Infinity,
 ): Sample | null {
   let best: Sample | null = null;
   for (const s of samples) {
+    if (s.t > notAfterMs) break; // `samples` ascend
     const d = Math.abs(s.t - t);
     if (d <= tol && (!best || d < Math.abs(best.t - t))) best = s;
   }
@@ -506,23 +509,34 @@ function nearestSample(
  *
  * Returns false whenever either endpoint has no position sample within
  * tolerance, or no attacker does: an unmeasurable distance is not a kite.
+ *
+ * `sampleEndMs`: no position logged after it is read, on either unit — the
+ * nearest sample to an instant at the round's end can be one logged after
+ * it (pipeline T431, codex 85-tk-L3-T431-1 #1, 0ca4975c r2 2:18: the
+ * attacker's position 0.38 s after the deciding death decided the kite).
  */
 export function kitedAway(
   target: any,
   attackers: any[],
   t0Ms: number,
   t1Ms: number,
+  sampleEndMs = Infinity,
 ): boolean {
   if (!attackers.length) return false;
   const samples = samplesOf(target);
-  const p0 = nearestSample(samples, t0Ms, POS_TOLERANCE_MS);
-  const p1 = nearestSample(samples, t1Ms, POS_TOLERANCE_MS);
+  const p0 = nearestSample(samples, t0Ms, POS_TOLERANCE_MS, sampleEndMs);
+  const p1 = nearestSample(samples, t1Ms, POS_TOLERANCE_MS, sampleEndMs);
   if (p0?.x == null || p1?.x == null) return false;
   const near = (p: Sample, tt: number) => {
     let m = Infinity;
     for (const u of attackers) {
       if (!u) continue;
-      const q = nearestSample(samplesOf(u), tt, ATTACKER_POS_TOLERANCE_MS);
+      const q = nearestSample(
+        samplesOf(u),
+        tt,
+        ATTACKER_POS_TOLERANCE_MS,
+        sampleEndMs,
+      );
       if (q?.x != null) m = Math.min(m, Math.hypot(p.x! - q.x, p.y! - q.y!));
     }
     return m;
@@ -544,17 +558,19 @@ export function kiteAttribution(
   attackers: any[],
   t0Ms: number,
   t1Ms: number,
+  /** as in `kitedAway`: no position logged after it is read */
+  sampleEndMs = Infinity,
 ): { gain: number; ownerGain: number; attackerGain: number } | null {
   const samples = samplesOf(target);
-  const p0 = nearestSample(samples, t0Ms, POS_TOLERANCE_MS);
-  const p1 = nearestSample(samples, t1Ms, POS_TOLERANCE_MS);
+  const p0 = nearestSample(samples, t0Ms, POS_TOLERANCE_MS, sampleEndMs);
+  const p1 = nearestSample(samples, t1Ms, POS_TOLERANCE_MS, sampleEndMs);
   if (p0?.x == null || p1?.x == null) return null;
   let best: { q0: Sample; q1: Sample; d0: number } | null = null;
   for (const u of attackers) {
     if (!u) continue;
     const s = samplesOf(u);
-    const q0 = nearestSample(s, t0Ms, ATTACKER_POS_TOLERANCE_MS);
-    const q1 = nearestSample(s, t1Ms, ATTACKER_POS_TOLERANCE_MS);
+    const q0 = nearestSample(s, t0Ms, ATTACKER_POS_TOLERANCE_MS, sampleEndMs);
+    const q1 = nearestSample(s, t1Ms, ATTACKER_POS_TOLERANCE_MS, sampleEndMs);
     if (q0?.x == null || q1?.x == null) continue;
     const d0 = Math.hypot(p0.x - q0.x, p0.y! - q0.y!);
     if (!best || d0 < best.d0) best = { q0, q1, d0 };

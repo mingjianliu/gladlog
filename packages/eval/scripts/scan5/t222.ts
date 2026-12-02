@@ -194,7 +194,7 @@ export function run(ctx: IRoundCtx): void {
     for (const x of presses) {
       // the engine's own span (`burstResponseSpanMs`: its start from the
       // opener's ms, R113), in round seconds
-      const span = burstResponseSpanMs(p.tMs, p.leadMs);
+      const span = burstResponseSpanMs(p.tMs, p.leadMs, p.roundDamageEndAtMs);
       if (
         x.s < (span.w0 - (p.tMs - p.tSec * 1000)) / 1000 ||
         x.s > (span.w1 - (p.tMs - p.tSec * 1000)) / 1000

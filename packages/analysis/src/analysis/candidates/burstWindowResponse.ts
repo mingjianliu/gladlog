@@ -35,7 +35,6 @@ import {
 import { castFailedInWindow, type RawStreams } from "../../utils/rawStreams";
 import type { BurstWindowDecisionPoint } from "../burstWindowDecisionPoints";
 import {
-  BURST_RESPONSE_WINDOW_MS,
   BURST_RESPONSE_WINDOW_SEC,
   burstExtrasItems,
   burstResponseSpanMs,
@@ -253,8 +252,9 @@ export function burstWindowResponseEvents(
     };
     // The window the sentence judges: the engine's own response span
     // (`burstResponseSpanMs` — its start from the opener's own ms, ruling
-    // R113; its end from the decision point's floored second).
-    const span = burstResponseSpanMs(p.tMs, p.leadMs);
+    // R113; its end from the decision point's floored second, never past
+    // the round's end, pipeline T431).
+    const span = burstResponseSpanMs(p.tMs, p.leadMs, p.roundDamageEndAtMs);
     // round seconds from the round's own start ms: one division, so the
     // span's inclusive start is the same number an event at that ms has
     // (codex 85-tk-L2-T258-2 #3: 10.024 − 1.5 read 8.524000000000001)
@@ -278,8 +278,9 @@ export function burstWindowResponseEvents(
                 ownCastSuccessSeconds: ownerAttempts.ownCastSuccessSeconds,
                 ...(tool.readyAt
                   ? {
-                      keepGcdLockedUntilS:
-                        p.tSec + BURST_RESPONSE_WINDOW_MS / 1000,
+                      // the span's own end (T431: a success after the
+                      // round's end is no later cast "in the window")
+                      keepGcdLockedUntilS: (span.w1 - roundStartMs) / 1000,
                       readyAt: tool.readyAt,
                     }
                   : {}),

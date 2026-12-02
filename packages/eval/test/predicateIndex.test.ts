@@ -4733,6 +4733,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "burstResponseSpanMs",
     mod: burstWindowDecisionPoints,
   },
+  // T431 (GH #252 A1): the round's end the response span stops at
+  {
+    file: `${A}/utils/roundEnd.ts`,
+    symbol: "roundDamageEndMs",
+    mod: roundEnd,
+  },
   // T258 (ruling R112): Anti-Magic Shell as a burst answer
   {
     file: `${A}/analysis/burstWindowDecisionPoints.ts`,

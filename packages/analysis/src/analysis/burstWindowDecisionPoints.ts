@@ -298,6 +298,11 @@ export interface BurstCdRef {
 
 export interface BurstResponseCast {
   category: "wall" | "external" | "healCd" | "control";
+  /** the instant that put this response inside the window's response span
+   * (`burstResponseSpanMs`), epoch ms: a press's own instant, a landed
+   * control's `landedControlMemberAtMs`. The engine sets it on every
+   * response; scan5/t431.ts reads it against the round's end. */
+  memberAtMs?: number;
   spellId: string;
   spellName: string;
   casterName: string;
@@ -496,6 +501,10 @@ export function aimedControlLandingAuras(
   castSpellId: string,
   castMs: number,
   friendlyPlayerOf: (srcUnitId: string) => string | undefined,
+  /** no row after it is a landing: the round's end (T431, codex
+   * 85-tk-L3-T431-1 #3, 09f43be0 r1 1:49 — a Mortal Coil pressed 0.26 s
+   * before the deciding death "landed" 0.13 s after it) */
+  notAfterMs = Infinity,
 ): ControlLandingAura[] {
   const own = castAndEffectIds(castSpellId);
   const out: ControlLandingAura[] = [];
@@ -508,7 +517,8 @@ export function aimedControlLandingAuras(
       (a.srcUnitId === casterId ||
         friendlyPlayerOf(a.srcUnitId) === casterId) &&
       a.timestamp >= castMs - AIMED_CONTROL_LANDING_LEAD_MS &&
-      a.timestamp <= castMs + GROUND_CONTROL_FUSE_MS
+      a.timestamp <= castMs + GROUND_CONTROL_FUSE_MS &&
+      a.timestamp <= notAfterMs
     )
       out.push({ spellId: a.spellId, atMs: a.timestamp });
   return out;
@@ -539,6 +549,8 @@ export function aimedControlLanded(
   castMs: number,
   friendlyPlayerOf: (srcUnitId: string) => string | undefined,
   isInterrupt: boolean,
+  /** as in `aimedControlLandingAuras` */
+  notAfterMs = Infinity,
 ): boolean {
   if (!dest) return true; // unknown target: never withhold credit
   const fromCaster = (src: string) =>
@@ -550,6 +562,7 @@ export function aimedControlLanded(
       castSpellId,
       castMs,
       friendlyPlayerOf,
+      notAfterMs,
     ).length > 0;
   if (auraLanded) return true;
   if (!isInterrupt) return false;
@@ -558,7 +571,8 @@ export function aimedControlLanded(
       x.logLine.event === "SPELL_INTERRUPT" &&
       fromCaster(x.srcUnitId) &&
       x.timestamp >= castMs - AIMED_CONTROL_LANDING_LEAD_MS &&
-      x.timestamp <= castMs + LANDED_PAIR_MS,
+      x.timestamp <= castMs + LANDED_PAIR_MS &&
+      x.timestamp <= notAfterMs,
   );
 }
 
@@ -697,6 +711,11 @@ export interface BurstWindowDecisionPoint {
   /** the opener's own instant, epoch ms — the response span's start is
    * measured from it (`burstResponseSpanMs`, ruling R113) */
   leadMs: number;
+  /** the round's end the burst readers stop at (`roundDamageEndMs`, the
+   * bound `boundedBurstSegments` read the window's damage to), epoch ms —
+   * the response span ends there at the latest (`burstResponseSpanMs`,
+   * pipeline T431). Absent for a combat that states no end. */
+  roundDamageEndAtMs?: number;
   /** WHOLE seconds since round start — what `fmtTime` displays */
   tSec: number;
   /** last whole second of the bounded window */
@@ -1225,6 +1244,9 @@ export interface LandedControlResponse {
    * Shot landed at 22.0 s, the Earthgrab Totem dropped at 6.8 s rooted at
    * 24.8 s and took the credit). Absent = `tMs`. */
   orderAtMs?: number;
+  /** the instant that was tested against the response span
+   * (`landedControlMemberAtMs`) */
+  memberAtMs: number;
   holderId?: string;
   auraSrcId?: string;
   auraAtMs?: number;
@@ -1325,14 +1347,25 @@ export function landedControlMemberAtMs(x: {
  * 1.710 s before Army of the Dead). The end keeps the whole-second anchor
  * — not asked. One definition for the engine, the candidate's attempted
  * presses and the scans.
+ *
+ * The span never runs past the round's end (pipeline T431, GH #252 A1):
+ * `roundEndAtMs` is the end the window's own damage stops at
+ * (`roundDamageEndMs`, T237 / ruling R111 — a decision point carries it as
+ * `roundDamageEndAtMs`), and a press logged after it is not an answer. A
+ * Solo Shuffle round's log runs on for ~2 s after the deciding death, and a
+ * press in that tail read `answered with …` (3c0bbb48 r0: a Dragon's Breath
+ * 0.01 s after the death was the window's only answer). A press AT the end
+ * is still inside (`isPastRoundEnd`: strictly after). `undefined` = the
+ * combat states no end.
  */
 export function burstResponseSpanMs(
   tMs: number,
   leadMs: number,
+  roundEndAtMs: number | undefined,
 ): { w0: number; w1: number } {
   return {
     w0: leadMs - BURST_RESPONSE_PRE_MS,
-    w1: tMs + BURST_RESPONSE_WINDOW_MS,
+    w1: Math.min(tMs + BURST_RESPONSE_WINDOW_MS, roundEndAtMs ?? Infinity),
   };
 }
 
@@ -1391,6 +1424,11 @@ export function controlLandedResponses(
   ) => ReadonlyArray<{ spellId: string; tMs: number }> = () => [],
   /** a summon's own SPELL_SUMMON instant (`summonedAtMs`), or null */
   summonedAtOf: (summonId: string) => number | null = () => null,
+  /** no aura applied after it is a landing: the round's end (T431 — a
+   * totem's control that keeps its printed instant for membership, the R90
+   * scope note, could land after the round: 6f35784a r3 1:36, Static Charge
+   * after the deciding death) */
+  landingEndMs = Infinity,
 ): LandedControlResponse[] {
   const out: LandedControlResponse[] = [];
   for (const caster of casters)
@@ -1411,6 +1449,7 @@ export function controlLandedResponses(
       if (!controlAnswersBurstOn(sid, caster)) continue;
       if (a.timestamp < w0 || a.timestamp > w1 + GROUND_CONTROL_FUSE_MS)
         continue;
+      if (a.timestamp > landingEndMs) continue;
       const unitId = friendlyPlayerOf(a.srcUnitId);
       if (!unitId) continue;
       // F-B8 (triage sync-burst): the cast that produced this aura times it
@@ -1611,6 +1650,7 @@ export function controlLandedResponses(
         ...(summonAtMs !== null && memberAtMs !== tMs
           ? { orderAtMs: memberAtMs }
           : {}),
+        memberAtMs,
         ...(caster.id !== undefined ? { holderId: caster.id } : {}),
         auraSrcId: a.srcUnitId,
         auraAtMs: a.timestamp,
@@ -1952,10 +1992,18 @@ export function boundedBurstSegments(
     dmgFloor?: number;
     friendlyReaction?: number;
   } = {},
-): { facts: Map<string, CastFacts>; segments: BoundedSegment[] } {
+): {
+  facts: Map<string, CastFacts>;
+  segments: BoundedSegment[];
+  /** the round's end the segments' damage was read to (`roundDamageEndMs`);
+   * undefined for a combat that states no end, and when there is nothing to
+   * bound */
+  roundEndAtMs: number | undefined;
+} {
   const empty = {
     facts: new Map<string, CastFacts>(),
     segments: [] as BoundedSegment[],
+    roundEndAtMs: undefined,
   };
   const start: number = combat?.startTime ?? 0;
   const players: any[] = Object.values(combat?.units ?? {}).filter(
@@ -1985,7 +2033,7 @@ export function boundedBurstSegments(
   for (const w of timeline.alignedBurstWindows)
     for (const seg of boundBurstWindow(w, facts, dmgPctPerSec, opts))
       if (qualifies(seg, facts)) segments.push(seg);
-  return { facts, segments };
+  return { facts, segments, roundEndAtMs };
 }
 
 export interface BurstWindowOptions {
@@ -2022,7 +2070,13 @@ export function burstWindowDecisionPoints(
   const enemies = players.filter((u) => u.reaction !== friendlyReaction);
   if (!friendlies.length || !enemies.length) return [];
 
-  const { facts, segments } = boundedBurstSegments(combat, opts);
+  // `roundDamageEndAtMs`: the end the segments' own damage was read to —
+  // the response span stops there too (pipeline T431)
+  const {
+    facts,
+    segments,
+    roundEndAtMs: roundDamageEndAtMs,
+  } = boundedBurstSegments(combat, opts);
   if (!segments.length) return [];
 
   const enemyByName = new Map<string, any>(enemies.map((u) => [u.name, u]));
@@ -2266,7 +2320,13 @@ export function burstWindowDecisionPoints(
       // control-answer filter): codex post-hoc 60-POSTHOC-03 U3 — a friendly
       // hit at 18.5 s and dead at 18.6 s (outcomeEndSec 18) counted as died
       // but not as hit, so the death-first pick passed it over
-      const outcomeLastMs = outcomeEndMs + 999;
+      // …and never past the round's end (T431, codex 85-tk-L3-T431-1 #2,
+      // 13dfa29f r3 2:36: a friendly death 37 ms after the round's deciding
+      // death read `anyFriendlyDeath` for the side that won)
+      const outcomeLastMs = Math.min(
+        outcomeEndMs + 999,
+        roundDamageEndAtMs ?? Infinity,
+      );
 
       const ordered = orderedAll;
       const refOf = (
@@ -2310,7 +2370,11 @@ export function burstWindowDecisionPoints(
       ];
 
       // ── responses: any friendly, [tMs - pre, tMs + 8s] ──────────────────
-      const { w0, w1 } = burstResponseSpanMs(tMs, leadRawMs);
+      const { w0, w1 } = burstResponseSpanMs(
+        tMs,
+        leadRawMs,
+        roundDamageEndAtMs,
+      );
       const casterIdSet = new Set(casterIds);
       // whose control answers THIS burst: a caster of the lead or of an extra
       // inside the 8 s the sentence judges — the CDs `burstExtrasLabel`
@@ -2481,6 +2545,7 @@ export function burstWindowDecisionPoints(
                 c.tMs,
                 friendlyPlayerOf,
                 INTERRUPT_IDS.has(c.spellId),
+                roundDamageEndAtMs,
               )
             : undefined;
         // T12 ⑧ (i): who the control was aimed at, and the aura applications
@@ -2499,11 +2564,13 @@ export function burstWindowDecisionPoints(
                 c.spellId,
                 c.tMs,
                 friendlyPlayerOf,
+                roundDamageEndAtMs,
               ),
             }
           : undefined;
         const response: BurstResponseCast = {
           category,
+          memberAtMs: c.tMs,
           spellId: c.spellId,
           spellName: getEnglishSpellName(c.spellId),
           casterName: c.unitName,
@@ -2555,10 +2622,12 @@ export function burstWindowDecisionPoints(
           const u = units.find((x) => x.id === summonId);
           return u ? summonedAtMs(u) : null;
         },
+        roundDamageEndAtMs,
       )) {
         const holder = units.find((u) => u.id === r.holderId);
         const response: BurstResponseCast = {
           category: "control",
+          memberAtMs: r.memberAtMs,
           spellId: r.spellId,
           spellName: getEnglishSpellName(r.spellId),
           casterName: friendlyNameById.get(r.unitId) ?? "",
@@ -2768,9 +2837,22 @@ export function burstWindowDecisionPoints(
       const kiteGain =
         pressuredUnit != null &&
         (dmgByUnitId.get(pressuredUnit.id) ?? 0) > 0 &&
-        kitedAway(pressuredUnit, casterUnits, tMs, kiteEndMs);
+        // …and no position logged after the round's end is read (T431)
+        kitedAway(
+          pressuredUnit,
+          casterUnits,
+          tMs,
+          kiteEndMs,
+          roundDamageEndAtMs,
+        );
       const kiteWho = kiteGain
-        ? kiteAttribution(pressuredUnit, casterUnits, tMs, kiteEndMs)
+        ? kiteAttribution(
+            pressuredUnit,
+            casterUnits,
+            tMs,
+            kiteEndMs,
+            roundDamageEndAtMs,
+          )
         : null;
       const attackerMoved =
         !!kiteWho &&
@@ -2960,6 +3042,7 @@ export function burstWindowDecisionPoints(
       out.push({
         tMs,
         leadMs: leadRawMs,
+        ...(roundDamageEndAtMs !== undefined ? { roundDamageEndAtMs } : {}),
         tSec,
         endSec,
         buffRunEndSec,

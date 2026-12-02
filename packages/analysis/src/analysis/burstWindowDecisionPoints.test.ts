@@ -26,6 +26,8 @@ import {
   isWeaponDependentSpec,
 } from "../utils/cooldowns";
 import {
+  aimedControlLanded,
+  aimedControlLandingAuras,
   aimedControlUpAt,
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_HEAL_CD_IDS,
@@ -48,7 +50,7 @@ import {
   pressWentElsewhere,
   TEAM_HEAL_WALL_ANSWER_IDS,
 } from "./burstWindowDecisionPoints";
-import { CRISIS_HP_PCT_RENDERED } from "./crisisDecisionPoints";
+import { CRISIS_HP_PCT_RENDERED, kitedAway } from "./crisisDecisionPoints";
 
 const T0 = 1_000_000;
 
@@ -769,10 +771,145 @@ describe("burstWindowDecisionPoints — response classification", () => {
     const inside = openedAt(9.3);
     expect(inside.responses.wall).toBe(true);
     expect(inside.responseCasts[0]!.latencySec).toBe(-1.4);
-    expect(burstResponseSpanMs(inside.tMs, inside.leadMs)).toEqual({
+    expect(burstResponseSpanMs(inside.tMs, inside.leadMs, undefined)).toEqual({
       w0: T0 + 9_200,
       w1: T0 + 18_000,
     });
+  });
+
+  // Pipeline T431 (GH #252 A1): the span stops at the round's end — the end
+  // the window's own damage is read to (`roundDamageEndMs`).
+  it("the response span stops at the round's end (T431)", () => {
+    // a round that ends later than the 8 s: unchanged
+    expect(burstResponseSpanMs(T0 + 10_000, T0 + 10_700, T0 + 30_000)).toEqual({
+      w0: T0 + 9_200,
+      w1: T0 + 18_000,
+    });
+    // the round ends 4.5 s into the window: the span ends there
+    expect(burstResponseSpanMs(T0 + 10_000, T0 + 10_700, T0 + 14_500)).toEqual({
+      w0: T0 + 9_200,
+      w1: T0 + 14_500,
+    });
+  });
+  // codex 85-tk-L3-T431-1 #2 (13dfa29f r3 2:36): the outcome horizon stops
+  // at the round's end too
+  it("a friendly death after the round's deciding death is not the window's outcome (T431)", () => {
+    const round = (friendDeathMs: number) =>
+      burstWindowDecisionPoints({
+        ...combat(
+          [
+            pressuredFriend({ deathRecords: [{ timestamp: friendDeathMs }] }),
+            // the enemy's death at 14.5 s decides the round
+            hostile({
+              spellCastEvents: [cast(AR, 10)],
+              deathRecords: [{ timestamp: T0 + 14_500 }],
+            }),
+          ],
+          17,
+        ),
+        startInfo: { bracket: "Rated Solo Shuffle" },
+      })[0]!;
+    const after = round(T0 + 14_540);
+    expect(after.roundDamageEndAtMs).toBe(T0 + 14_500);
+    expect(after.anyFriendlyDeath).toBe(false);
+    expect(after.deathsInWindow).toBe(0);
+    expect(after.pressured?.died).toBe(false);
+    // a friendly death before it still is
+    const before = round(T0 + 13_000);
+    expect(before.roundDamageEndAtMs).toBe(T0 + 13_000);
+    expect(before.anyFriendlyDeath).toBe(true);
+  });
+  // codex 85-tk-L3-T431-1 #3 (09f43be0 r1 1:49) and #1 (0ca4975c r2 2:18)
+  it("no row after the round's end is an aimed control's landing or a kite's position (T431)", () => {
+    const dest = {
+      auraEvents: [
+        {
+          timestamp: 10_300,
+          spellId: "6789",
+          srcUnitId: "F1",
+          logLine: { event: "SPELL_AURA_APPLIED" },
+        },
+      ],
+    };
+    const none = () => undefined;
+    expect(
+      aimedControlLandingAuras(dest, "F1", "6789", 10_000, none),
+    ).toHaveLength(1);
+    expect(
+      aimedControlLandingAuras(dest, "F1", "6789", 10_000, none, 10_299),
+    ).toEqual([]);
+    expect(aimedControlLanded(dest, "F1", "6789", 10_000, none, false)).toBe(
+      true,
+    );
+    expect(
+      aimedControlLanded(dest, "F1", "6789", 10_000, none, false, 10_299),
+    ).toBe(false);
+    // the target stands still until 13.0 s and is 30 yd away 0.3 s after
+    // the instant asked (14.0 s): the nearest sample is the later one
+    const at = (ms: number, x: number) => ({
+      timestamp: ms,
+      advancedActorCurrentHp: 50,
+      advancedActorMaxHp: 100,
+      advancedActorPositionX: x,
+      advancedActorPositionY: 0,
+    });
+    const target = {
+      advancedActions: [at(10_000, 0), at(13_000, 0), at(14_300, 30)],
+    };
+    const attacker = { advancedActions: [at(10_000, 0), at(14_000, 0)] };
+    expect(kitedAway(target, [attacker], 10_000, 14_000)).toBe(true);
+    expect(kitedAway(target, [attacker], 10_000, 14_000, 14_000)).toBe(false);
+  });
+  it("a press after a Solo Shuffle round's deciding death is no answer (T431)", () => {
+    // the pressured unit dies at 14.5 s — the round's end; the log runs on
+    // to 17 s, and a teammate's Barkskin is logged in that tail
+    const shuffleRound = (wallSec: number) => {
+      const c = combat(
+        [
+          pressuredFriend({ deathRecords: [{ timestamp: T0 + 14_500 }] }),
+          friendly({
+            id: "F2",
+            name: "Mate-R",
+            spellCastEvents: [cast(BARKSKIN, wallSec)],
+          }),
+          enemyWithBurst(),
+        ],
+        17,
+      );
+      return burstWindowDecisionPoints({
+        ...c,
+        startInfo: { bracket: "Rated Solo Shuffle" },
+      })[0]!;
+    };
+    const after = shuffleRound(15);
+    expect(after.roundDamageEndAtMs).toBe(T0 + 14_500);
+    expect(after.responseCasts).toEqual([]);
+    expect(after.responses.wall).toBe(false);
+    expect(after.responded).toBe(false);
+    // pressed before the death: an answer; at the death's own ms too
+    for (const sec of [14, 14.5]) {
+      const before = shuffleRound(sec);
+      expect(before.responseCasts.map((r) => r.memberAtMs)).toEqual([
+        T0 + sec * 1000,
+      ]);
+      expect(before.responses.wall).toBe(true);
+    }
+    // the same rows in a 3v3 (no round end before the log's): an answer
+    const threes = burstWindowDecisionPoints(
+      combat(
+        [
+          pressuredFriend({ deathRecords: [{ timestamp: T0 + 14_500 }] }),
+          friendly({
+            id: "F2",
+            name: "Mate-R",
+            spellCastEvents: [cast(BARKSKIN, 15)],
+          }),
+          enemyWithBurst(),
+        ],
+        17,
+      ),
+    )[0]!;
+    expect(threes.responses.wall).toBe(true);
   });
 
   // User ruling R112 (2026-11-24, T258): Anti-Magic Shell pressed by the
@@ -1890,6 +2027,25 @@ describe("controlLandedResponses — a pet's control (fact6 D11)", () => {
       () => petCasts,
     );
 
+  // T431 (codex 85-tk-L3-T431-1 #3): an aura applied after the round's end
+  // is no landing
+  it("an aura applied after the round's end is no landing (T431)", () => {
+    const landed = (landingEndMs: number) =>
+      controlLandedResponses(
+        [auraFrom(PET, MONSTROUS_BLOW, 11_900)],
+        new Set(["E1"]),
+        ownerOf,
+        press,
+        0,
+        40_000,
+        () => [],
+        () => null,
+        landingEndMs,
+      );
+    expect(landed(11_900)).toHaveLength(1);
+    expect(landed(11_899)).toEqual([]);
+  });
+
   it("a pet's aura is timed by the pet's own cast, never by another press of the owner", () => {
     expect(run(PET, [{ spellId: MONSTROUS_BLOW, tMs: 11_850 }])).toMatchObject([
       { unitId: "F1", spellId: MONSTROUS_BLOW, tMs: 11_850 },
@@ -2506,6 +2662,7 @@ describe("controlLandedResponses — which cast times a landed control (F-B8)", 
       unitId: "F1",
       spellId: "118905",
       tMs: 9_000,
+      memberAtMs: 9_000,
       holderId: "E1",
       auraSrcId: "totem",
       auraAtMs: 11_000,

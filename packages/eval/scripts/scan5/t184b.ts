@@ -56,7 +56,7 @@ export function run(ctx: IRoundCtx): void {
     if (pr === null) continue;
     ctx.bump("summonControlWindowDump");
     // the engine's own span start (the opener's ms, ruling R113)
-    const w0 = burstResponseSpanMs(p.tMs, p.leadMs).w0;
+    const w0 = burstResponseSpanMs(p.tMs, p.leadMs, p.roundDamageEndAtMs).w0;
     const summons = new Map<
       any,
       { dist: number; pre: boolean; land: number }

@@ -69,7 +69,7 @@ export function run(ctx: IRoundCtx): void {
       const unit = ctx.units.find((u: any) => u.id === p.pressured!.unitId);
       const tMs = ctx.start + t * 1000;
       // the engine's own span (its start from the opener's ms, R113)
-      const span = burstResponseSpanMs(p.tMs, p.leadMs);
+      const span = burstResponseSpanMs(p.tMs, p.leadMs, p.roundDamageEndAtMs);
       const saves = savesOf(unit, span.w0, span.w1);
       if (saves.length === 0) continue;
       const first = saves[0];
