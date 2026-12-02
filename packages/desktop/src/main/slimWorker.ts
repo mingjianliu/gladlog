@@ -3,6 +3,7 @@ import { parentPort, workerData } from "worker_threads";
 
 import { slimStoredDoc } from "../shared/slimDoc";
 import {
+  backfillLobbyStart,
   backfillStatedStart,
   openingInstantsOf,
 } from "../shared/statedStartBackfill";
@@ -23,6 +24,12 @@ import {
  * (shared/statedStartBackfill). One read, one parse, one write of match.json
  * for both heals. Not handed it, it leaves the field alone. `statedComplete`
  * = every match / round of the document carries the field now.
+ *
+ * And a Solo Shuffle stored before the parser kept `lobbyStatedStartTime`
+ * (pipeline T446): every round gets its lobby's instant, its round 0's
+ * `statedStartTime` (shared/statedStartBackfill `backfillLobbyStart`; no
+ * raw.txt needed, so it runs on every pass, after the stated heal).
+ * `lobbyComplete` = every round carries it now (true for a match).
  */
 try {
   const { filePath, rawPath } = workerData as {
@@ -43,7 +50,8 @@ try {
     }
     stated = backfillStatedStart(doc, openings);
   }
-  const changed = slimChanged || stated.changed;
+  const lobby = backfillLobbyStart(doc);
+  const changed = slimChanged || stated.changed || lobby.changed;
   if (changed) {
     const tmp = filePath + ".slim-tmp";
     writeFileSync(tmp, JSON.stringify(doc));
@@ -59,6 +67,7 @@ try {
     ok: true,
     changed,
     statedComplete: stated.complete,
+    lobbyComplete: lobby.complete,
     roundLinesTotal,
   });
 } catch {

@@ -31,10 +31,11 @@ describe("MatchStore 懒加载路径", () => {
       startTime: 1,
       endTime: 2,
       result: "3/6",
+      // a document the parser wrote with its lobby's instant (T268)
       rounds: [
-        m,
-        { id: "r2", sequenceNumber: 1, units: {} },
-        { id: "r3", sequenceNumber: 2, units: {} },
+        { ...m, lobbyStatedStartTime: null },
+        { id: "r2", sequenceNumber: 1, units: {}, lobbyStatedStartTime: null },
+        { id: "r3", sequenceNumber: 2, units: {}, lobbyStatedStartTime: null },
       ],
     },
   };
@@ -70,6 +71,8 @@ describe("MatchStore 懒加载路径", () => {
       id,
       kind: "shuffle",
       slimmed: true,
+      statedInstant: true,
+      lobbyInstant: true,
     });
     return s;
   };
@@ -93,6 +96,51 @@ describe("MatchStore 懒加载路径", () => {
     }
     const whole = parseDocBytes(await s.get(id));
     expect(composed).toEqual(whole);
+  });
+
+  // T446 (codex 85-tk-L2-T446-1 #1): a round read alone cannot reach round
+  // 0's instant — a shuffle stored before the parser kept the lobby's opens
+  // whole, and the consumer backfills every round from round 0
+  it("没有 lobbyInstant 的 shuffle:回落整档 full,消费侧每回合补上序号 0 的时刻", async () => {
+    const lid = "lobby-old";
+    const A = 1_792_022_000_000;
+    const old = {
+      ...doc,
+      data: {
+        ...doc.data,
+        rounds: [
+          { id: "q1", sequenceNumber: 0, units: {}, statedStartTime: A },
+          {
+            id: "q2",
+            sequenceNumber: 1,
+            units: {},
+            statedStartTime: A + 700_000,
+          },
+        ],
+      },
+    };
+    const matchDir = join(dir, lid);
+    mkdirSync(matchDir, { recursive: true });
+    const buf = Buffer.from(JSON.stringify(old));
+    writeFileSync(join(matchDir, "match.json"), buf);
+    writeSidecar(matchDir, buf);
+    const s = new MatchStore(dir);
+    (s as unknown as { index: Map<string, unknown> }).index.set(lid, {
+      id: lid,
+      kind: "shuffle",
+      slimmed: true,
+      statedInstant: true,
+    });
+    const lazy = await s.getLazy(lid);
+    expect(lazy?.mode).toBe("full");
+    if (lazy?.mode !== "full") return;
+    const parsed = parseDocBytes(lazy.bytes) as {
+      data: { rounds: Array<{ lobbyStatedStartTime?: number | null }> };
+    };
+    expect(parsed.data.rounds.map((r) => r.lobbyStatedStartTime)).toEqual([
+      A,
+      A,
+    ]);
   });
 
   it("越界轮号:null", async () => {

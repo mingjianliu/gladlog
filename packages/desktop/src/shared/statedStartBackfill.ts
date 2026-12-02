@@ -94,3 +94,55 @@ export function backfillStatedStart(
   }
   return { changed, complete: carried() };
 }
+
+/**
+ * Backfill of `lobbyStatedStartTime` on a stored Solo Shuffle parsed before
+ * the parser kept it (pipeline T268; T446). Every round carries the instant
+ * its lobby opened — its first round's `statedStartTime` — so a dated rule
+ * is decided once per lobby (`utils/logEra.ts`). The report converts each
+ * round alone (renderer `legacySource` → `toLegacyMatch`), so a round without
+ * the field reads its own opening as the lobby and a banded fact can switch
+ * side between two rounds of one lobby (codex 85-tk-L2-T438-1 #1).
+ *
+ * The lobby instant is the round with `sequenceNumber` 0's own
+ * `statedStartTime` (null included: a line that states no offset) — the
+ * parser's `buildShuffle` reading (its first cut round), and the one
+ * parser-compat's `toLegacyShuffle` falls back to. Written only where the
+ * field is missing (`undefined`); nothing is written unless exactly one round
+ * is numbered 0 and it carries `statedStartTime` (run after
+ * `backfillStatedStart`). A match (not a shuffle) has no lobby to carry:
+ * `complete` is true.
+ *
+ * `complete` = every round carries the field now — what the store's
+ * `lobbyInstant` mark means.
+ */
+export function backfillLobbyStart(doc: unknown): {
+  changed: boolean;
+  complete: boolean;
+} {
+  const data = (doc as { data?: unknown } | null)?.data;
+  if (data == null || typeof data !== "object")
+    return { changed: false, complete: false };
+  const rounds = (data as { rounds?: unknown }).rounds;
+  if (!Array.isArray(rounds)) return { changed: false, complete: true };
+  type Round = Dated & { lobbyStatedStartTime?: number | null };
+  const items = rounds.filter(
+    (r): r is Round => r != null && typeof r === "object",
+  );
+  const carried = () =>
+    items.length > 0 &&
+    items.length === rounds.length &&
+    items.every((x) => x.lobbyStatedStartTime !== undefined);
+  const firsts = items.filter((x) => x.sequenceNumber === 0);
+  const first = firsts.length === 1 ? firsts[0]! : undefined;
+  if (first === undefined || first.statedStartTime === undefined)
+    return { changed: false, complete: carried() };
+  const lobby = first.statedStartTime;
+  let changed = false;
+  for (const x of items) {
+    if (x.lobbyStatedStartTime !== undefined) continue;
+    x.lobbyStatedStartTime = lobby;
+    changed = true;
+  }
+  return { changed, complete: carried() };
+}

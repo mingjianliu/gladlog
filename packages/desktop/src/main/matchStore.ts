@@ -140,6 +140,17 @@ export async function readNthLine(
   }
 }
 
+/** Does a stored document still need the background self-heal: not slimmed,
+ * no `statedStartTime` (T200), or a shuffle whose rounds lack their lobby's
+ * instant (T446). */
+export function needsHeal(meta: StoredMatchMeta): boolean {
+  return (
+    !meta.slimmed ||
+    !meta.statedInstant ||
+    (meta.kind === "shuffle" && !meta.lobbyInstant)
+  );
+}
+
 /** Spawn slimWorker (out/main/slimWorker.js, an electron-vite build entry).
  * When vitest runs src directly that build output does not exist → fail
  * gracefully (self-heal is best-effort only).
@@ -157,6 +168,7 @@ function runSlimHealWorker(
   ok: boolean;
   changed?: boolean;
   statedComplete?: boolean;
+  lobbyComplete?: boolean;
   roundLinesTotal?: Array<{ seq: number; lines: number }>;
 }> {
   return new Promise((resolve) => {
@@ -267,6 +279,13 @@ export interface StoredMatchMeta {
    * analysis reads the document's dated rules through the zone-uncertainty
    * band. */
   statedInstant?: boolean;
+  /** A stored Solo Shuffle's rounds carry `lobbyStatedStartTime` — written by
+   * the parser (pipeline T268), or backfilled from round 0's
+   * `statedStartTime` by the self-heal worker (T446). Missing on a shuffle =
+   * stored before the parser kept it: the read path queues the heal, and
+   * until it has run each round of the report reads its own opening as the
+   * lobby. Not used for a match (it has no lobby). */
+  lobbyInstant?: boolean;
   /** Per-round {seq: sequenceNumber, lines: linesTotal} for a shuffle
    * (ascending seq) — used by rawLine provenance to compute the raw.txt line
    * offset (predicate: seq < roundSeq; round numbers are not guaranteed to
@@ -509,6 +528,12 @@ function prepareStoredMatch(
       // offset table lets rawLine work without parsing
       slimmed: true,
       statedInstant: true, // the parser wrote statedStartTime on every round
+      // and lobbyStatedStartTime (T268) — read off the rounds stored, not
+      // assumed (codex 85-tk-L2-T446-1 #4: the field is optional on the
+      // accepted input)
+      lobbyInstant: item.rounds.every(
+        (r) => r.lobbyStatedStartTime !== undefined,
+      ),
       roundLinesTotal: [...item.rounds]
         .sort((a, b) => a.sequenceNumber - b.sequenceNumber)
         .map((r) => ({ seq: r.sequenceNumber, lines: r.linesTotal })),
@@ -985,8 +1010,7 @@ export class MatchStore {
       );
       this.lru.set(id, buf);
       const meta = this.index.get(id);
-      if (meta && (!meta.slimmed || !meta.statedInstant))
-        this.queueSlimHeal(id);
+      if (meta && needsHeal(meta)) this.queueSlimHeal(id);
       return buf;
     } catch {
       return null;
@@ -1012,7 +1036,11 @@ export class MatchStore {
   > {
     const meta = this.index.get(id);
     if (!meta) return null;
-    if (meta.kind === "shuffle") {
+    // T446 (codex 85-tk-L2-T446-1 #1): a round read alone cannot reach
+    // round 0's instant, so a shuffle whose rounds do not all carry their
+    // lobby's yet opens whole (the consumer backfills it from round 0,
+    // parseDocBytes) and heals in the background (get() queues it)
+    if (meta.kind === "shuffle" && meta.lobbyInstant) {
       const idx = this.readRoundsIdx(id);
       if (idx && idx.rounds.length > 0) {
         try {
@@ -1031,7 +1059,7 @@ export class MatchStore {
             // Same self-heal hook as get(): a foreign fat doc stays readable
             // and heals in the background (the rewrite bumps mtime, which
             // invalidates this sidecar; the guard rebuilds it).
-            if (!meta.slimmed || !meta.statedInstant) this.queueSlimHeal(id);
+            if (needsHeal(meta)) this.queueSlimHeal(id);
             return {
               mode: "perRound",
               shell,
@@ -1236,6 +1264,7 @@ export class MatchStore {
    * and invalidate the byte cache (which still holds the fat copy). */
   private healing = new Set<string>();
   private statedTried = new Set<string>();
+  private lobbyTried = new Set<string>();
   private queueSlimHeal(id: string): void {
     if (this.healing.has(id)) return;
     this.healing.add(id);
@@ -1253,8 +1282,16 @@ export class MatchStore {
         ? undefined
         : join(dir, "raw.txt");
     if (rawPath !== undefined) this.statedTried.add(id);
-    // nothing to slim and nothing to read the instants from: no pass
-    if (before?.slimmed && rawPath === undefined) {
+    // T446: a shuffle's rounds without their lobby's instant (no raw.txt
+    // needed: round 0's statedStartTime), once per session like the above
+    const lobbyPass =
+      before?.kind === "shuffle" &&
+      !before.lobbyInstant &&
+      !this.lobbyTried.has(id);
+    if (lobbyPass) this.lobbyTried.add(id);
+    // nothing to slim, nothing to read the instants from, no lobby to write:
+    // no pass
+    if (before?.slimmed && rawPath === undefined && !lobbyPass) {
       this.healing.delete(id);
       return;
     }
@@ -1267,6 +1304,9 @@ export class MatchStore {
           ...meta,
           slimmed: true,
           ...(res.statedComplete ? { statedInstant: true } : {}),
+          ...(res.lobbyComplete && meta.kind === "shuffle"
+            ? { lobbyInstant: true }
+            : {}),
           ...(res.roundLinesTotal
             ? { roundLinesTotal: res.roundLinesTotal }
             : {}),

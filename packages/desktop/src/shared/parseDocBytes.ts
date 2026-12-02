@@ -1,4 +1,5 @@
 import { slimStoredDoc } from "./slimDoc";
+import { backfillLobbyStart } from "./statedStartBackfill";
 
 /**
  * Consumer-side parsing for direct doc-byte transfer (2026-07-26): main's
@@ -35,6 +36,15 @@ export function parseDocBytes(buf: unknown): unknown | null {
       slimStoredDoc(doc);
     } catch {
       /* A failed fallback must not block loading */
+    }
+    // A shuffle stored before the parser kept lobbyStatedStartTime reads its
+    // lobby from round 0 on this very open, not only after the background
+    // heal (pipeline T446, codex 85-tk-L2-T446-1 #1: the first read of
+    // b7304f67 put round 4 on the other side of the EU band); idempotent
+    try {
+      backfillLobbyStart(doc);
+    } catch {
+      /* a failed fallback must not block loading */
     }
     return doc;
   } catch {

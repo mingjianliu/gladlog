@@ -1,5 +1,6 @@
 import { docBytesToText, parseDocBytes } from "./parseDocBytes";
 import { slimStoredDoc, slimStoredRound } from "./slimDoc";
+import { backfillLobbyStart } from "./statedStartBackfill";
 
 /** What main's matches:getLazy answers with (MatchStore.getLazy), as it
  * arrives on the consumer side. */
@@ -50,6 +51,14 @@ export function composeLazyDoc(
     // placeholder rounds are skipped and slimmed at their own load time.
     try {
       slimStoredDoc(doc);
+    } catch {
+      /* a failed fallback must not block loading */
+    }
+    // the store serves this path only for a shuffle whose rounds carry their
+    // lobby's instant (MatchStore.getLazy, T446): a no-op then; kept so a
+    // round 0 without it still gets its own
+    try {
+      backfillLobbyStart(doc);
     } catch {
       /* a failed fallback must not block loading */
     }

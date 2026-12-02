@@ -30,6 +30,7 @@ import {
 import { createAnalysisService } from "../src/main/analysis";
 import { resolveOwner } from "../src/renderer/src/report/derive/analysisInput";
 import { toLegacySafe } from "../src/renderer/src/report/derive/legacySource";
+import { backfillLobbyStart } from "../src/shared/statedStartBackfill";
 
 const USER_DATA = join(homedir(), "Library/Application Support/gladlog");
 const MATCH_DIR =
@@ -82,6 +83,9 @@ async function main() {
       const doc = JSON.parse(
         readFileSync(join(MATCH_DIR, matchId, "match.json"), "utf8"),
       );
+      // the renderer's consumer-side backfill (parseDocBytes, T446): an
+      // older stored shuffle's rounds read their lobby from round 0
+      backfillLobbyStart(doc);
       const source = pickSource(doc, roundSeq);
       if (!source) throw new Error("no source/round");
       const legacy = toLegacySafe(source) as any;
