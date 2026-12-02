@@ -340,6 +340,7 @@ import {
 } from "./occupancyAuras";
 import { riderShieldPairs } from "./ownShieldLinks";
 import { PRESS_EFFECT_CHAIN_AURAS } from "./pressEffectChains";
+import { PRESS_TRIGGERED_CAST_OVERRIDES } from "./pressTriggeredCastOverrides";
 import {
   HIGH_VALUE_PURGEABLE_BUFFS,
   PURGE_WHITELIST_DATA_BLOCKED,
@@ -1469,6 +1470,20 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     () => [
       ...PRESS_TRIGGERED_CAST_IDS.keys(),
       ...[...PRESS_TRIGGERED_CAST_IDS.values()].flat(),
+    ],
+  ),
+  // pipeline T475 (GH #256 AU6): press → impact edges DB2 cannot give
+  // (Charge 100 → 126664: 100 is DUMMY + ENERGIZE, the charge is an unlogged
+  // script-cast variant), merged into PRESS_TRIGGERED_CAST_IDS above. Corpus
+  // split 605 | 1215: 2,956 of 3,100 | 2,035 of 2,134 presses followed by
+  // the impact within 1.5 s; 1 | 1 impacts without a press.
+  t(
+    "PRESS_TRIGGERED_CAST_OVERRIDES",
+    "data/pressTriggeredCastOverrides.ts",
+    "cast",
+    () => [
+      ...PRESS_TRIGGERED_CAST_OVERRIDES.keys(),
+      ...[...PRESS_TRIGGERED_CAST_OVERRIDES.values()].flat(),
     ],
   ),
   // pipeline T215: pressed aura → the dispel spell its periodic trigger casts

@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { pressTriggeredEdges } from "../scripts/datagen/genPressTriggeredCasts";
 import observed from "../src/data/observedSpellIdsGenerated.json";
+import { PRESS_TRIGGERED_CAST_OVERRIDES } from "../src/data/pressTriggeredCastOverrides";
 import { PRESS_TRIGGERED_CAST_IDS } from "../src/data/pressTriggeredCastsGenerated";
 import { PRESS_TRIGGERED_CAST_IDS as viaReader } from "../src/utils/castMissRows";
 
@@ -77,8 +78,25 @@ describe("pressTriggeredCastsGenerated(生成表)", () => {
     ]);
   });
 
-  it("读者拿到的就是生成表本身(castMissRows 只转出,不另存一份)", () => {
-    expect(viaReader).toBe(PRESS_TRIGGERED_CAST_IDS);
+  it("读者拿到的 = 生成表 ∪ 手工覆盖表(T475),别无他物", () => {
+    const want = new Map<string, string[]>();
+    for (const [k, v] of [
+      ...PRESS_TRIGGERED_CAST_IDS,
+      ...PRESS_TRIGGERED_CAST_OVERRIDES,
+    ])
+      want.set(k, [...new Set([...(want.get(k) ?? []), ...v])]);
+    expect(new Map(viaReader)).toEqual(want);
+  });
+
+  it("覆盖表:两端都在观测集里,且不与生成表重复(重复说明 DB2 已能给出,该删)", () => {
+    const obs = new Set((observed as number[]).map(String));
+    for (const [press, impacts] of PRESS_TRIGGERED_CAST_OVERRIDES) {
+      expect(obs.has(press)).toBe(true);
+      for (const id of impacts) {
+        expect(obs.has(id)).toBe(true);
+        expect(PRESS_TRIGGERED_CAST_IDS.get(press) ?? []).not.toContain(id);
+      }
+    }
   });
 
   it("每条边的两端都在观测集里", () => {

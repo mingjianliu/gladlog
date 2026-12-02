@@ -1,0 +1,89 @@
+/**
+ * Pipeline T475 (GH #256 AU6 part a): Charge 100's arrival is logged as a
+ * second SPELL_CAST_SUCCESS of 126664 at the same target 0.4–1.1 s later. No
+ * DB2 trigger edge joins them (100 is DUMMY + ENERGIZE; the charge is a
+ * script-cast unlogged variant), so the edge is a hand override
+ * (`PRESS_TRIGGERED_CAST_OVERRIDES`) merged into `PRESS_TRIGGERED_CAST_IDS`.
+ * Before it, the impact row read as a press of its own: 605 2-1-19 0:43 /
+ * 1215 44-1-130 1:01 `[ROOT] … cast 1 spell on others meanwhile (Charge → …)`
+ * for a Charge pressed 0.58 s / 0.79 s before the root landed.
+ */
+import { describe, expect, it } from "vitest";
+
+import { PRESS_TRIGGERED_CAST_OVERRIDES } from "../src/data/pressTriggeredCastOverrides";
+import { PRESS_TRIGGERED_CAST_IDS } from "../src/utils/castMissRows";
+import {
+  isNoPressRow,
+  isPressImpactRow,
+  pressImpactRow,
+} from "../src/utils/castPress";
+import { rootedCastsOnOthers } from "../src/utils/rootReachability";
+import { makeSpellCastEvent } from "./ported/testHelpers";
+
+const T0 = 1_000_000;
+type Row = Parameters<typeof isNoPressRow>[0];
+const row = (id: string, ms: number, dest = "hunter"): Row =>
+  makeSpellCastEvent(
+    id,
+    T0 + ms,
+    dest,
+    "Target",
+    "war",
+    "Warrior",
+    0,
+    "Charge",
+  ) as unknown as Row;
+
+describe("T475 — Charge 100 → 126664 的落地行", () => {
+  it("覆盖表的边并入读者表", () => {
+    expect(PRESS_TRIGGERED_CAST_OVERRIDES.get("100")).toEqual(["126664"]);
+    expect(PRESS_TRIGGERED_CAST_IDS.get("100")).toContain("126664");
+  });
+
+  it("1215 1:01 形状:100 按下,893 ms 后同目标 126664 —— 一次按键", () => {
+    const press = row("100", 12_605);
+    const impact = row("126664", 13_498);
+    const rows = [press, impact];
+    expect(pressImpactRow(press, rows)).toBe(impact);
+    expect(isPressImpactRow(impact, rows)).toBe(true);
+    expect(isNoPressRow(impact, rows)).toBe(true);
+    expect(isNoPressRow(press, rows)).toBe(false);
+  });
+
+  it("没有前置 100 的 126664(语料 1 | 1 行)、换了目标的、过了 2.5 s 的,仍算按键", () => {
+    const lone = row("126664", 5_000);
+    expect(isNoPressRow(lone, [lone])).toBe(false);
+    const press = row("100", 10_000);
+    const elsewhere = row("126664", 10_600, "priest");
+    expect(isNoPressRow(elsewhere, [press, elsewhere])).toBe(false);
+    const late = row("126664", 12_600);
+    expect(isNoPressRow(late, [press, late])).toBe(false);
+  });
+
+  it("两次 Charge 各认各的落地行", () => {
+    const p1 = row("100", 10_000);
+    const i1 = row("126664", 10_700);
+    const p2 = row("100", 11_000);
+    const i2 = row("126664", 11_600);
+    const rows = [p1, i1, p2, i2];
+    expect(pressImpactRow(p1, rows)).toBe(i1);
+    expect(pressImpactRow(p2, rows)).toBe(i2);
+    expect(rows.filter((r) => !isNoPressRow(r, rows))).toEqual([p1, p2]);
+  });
+
+  it("[ROOT] 的 meanwhile:定身前按的 Charge,落地行在定身内,不算定身中出手", () => {
+    // 605 2-1-19 0:43: 100 at 42.342, Earthgrab at 42.922, 126664 at 43.422
+    const rows = [row("100", 42_342), row("126664", 43_422)];
+    const X = { id: "war", spellCastEvents: rows } as never;
+    const players = [{ id: "war" }, { id: "hunter" }];
+    expect(rootedCastsOnOthers(X, players, T0 + 42_922, T0 + 48_926)).toEqual(
+      [],
+    );
+    // the press itself inside the root still counts once
+    expect(
+      rootedCastsOnOthers(X, players, T0 + 42_000, T0 + 48_926).map(
+        (c) => c.atMs - T0,
+      ),
+    ).toEqual([42_342]);
+  });
+});

@@ -20,7 +20,8 @@ import {
   effectAuraViaName,
 } from "../data/castEffectAuras";
 import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
-import { PRESS_TRIGGERED_CAST_IDS } from "../data/pressTriggeredCastsGenerated";
+import { PRESS_TRIGGERED_CAST_OVERRIDES } from "../data/pressTriggeredCastOverrides";
+import { PRESS_TRIGGERED_CAST_IDS as PRESS_TRIGGERED_CAST_IDS_GENERATED } from "../data/pressTriggeredCastsGenerated";
 import { ROOT_SPELL_IDS } from "../data/rootSpells";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { ccSpellIds, disarmSpellIds } from "../data/spellTags";
@@ -656,8 +657,19 @@ export interface IPressFollowUp {
  * (Mutilate's off-hand, Throw Glaive's bounce, Odyn's Fury's hits, Divine
  * Hymn). Registered in curatedIdRegistry (a renumbered end drops out of the
  * observed universe, and the rot scan reads the table's ids).
+ * Plus the hand edges DB2 cannot give (`PRESS_TRIGGERED_CAST_OVERRIDES`,
+ * T475: Charge 100 → 126664, whose charge effect sits on an unlogged
+ * script-cast variant) — this map is what every reader and gate imports.
  */
-export { PRESS_TRIGGERED_CAST_IDS };
+export const PRESS_TRIGGERED_CAST_IDS: ReadonlyMap<string, readonly string[]> =
+  (() => {
+    const m = new Map<string, readonly string[]>(
+      PRESS_TRIGGERED_CAST_IDS_GENERATED,
+    );
+    for (const [k, v] of PRESS_TRIGGERED_CAST_OVERRIDES)
+      m.set(k, [...new Set([...(m.get(k) ?? []), ...v])]);
+    return m;
+  })();
 
 /**
  * A press whose impact is logged as a SECOND `SPELL_CAST_SUCCESS` of an id
