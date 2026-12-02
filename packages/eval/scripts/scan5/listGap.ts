@@ -22,8 +22,8 @@
  * (`isHealerHeldOffensive`): no line by ruling R55.
  * `disarm` (out of the total) is an enemy's disarm press
  * (`isDisarmPress`), on the footing of `control` (T205): its line is the
- * `[DISARM]` landing (A54), which scan5 t252 `noLine` still checks for
- * every landed disarm; a disarm press that landed on no one of ours prints
+ * `[DISARM]` landing (A54), which scan5 t252 `enemyDisarmLine` /
+ * `friendlyNoLine` checks for every landed disarm on our team; a disarm press that landed on no one of ours prints
  * nothing, by the same rule as an enemy control. Owner and ally disarm
  * presses stay in the total. `refused` (out of the total) also takes an enemy external the
  * `[ENEMY DEF]` builder drops as never reaching its ally
@@ -107,8 +107,8 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   ...SHOWN.map((shown) => `listGapPress|control/enemy/${shown}`),
   // GH #249: an enemy's disarm press (`isDisarmPress`, the press lines'
   // own test) prints at its landing on our team — the `[DISARM]` line
-  // (ruling A54), which scan5 t252 `noLine` still checks for every landed
-  // disarm — and one that landed on no one of ours prints nothing, as for
+  // (ruling A54), which scan5 t252 `enemyDisarmLine` / `friendlyNoLine`
+  // checks for every landed disarm on our team — and one that landed on no one of ours prints nothing, as for
   // an enemy control (T205): Sticky Tar Bomb lands ~2 s after its press,
   // and a Faerie Swarm into a pet or reflected back disarmed no one of ours
   // (605 | 1215: 2 | 4 facts). Owner and ally disarm presses stay counted.

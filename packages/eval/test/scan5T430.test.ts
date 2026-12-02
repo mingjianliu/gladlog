@@ -31,4 +31,10 @@ describe("T430 — listGapPress disarm and refused-external accounting", () => {
     expect(inTotal("listGapPress", "listed/enemy/kitOnly")).toBe(true);
     expect(inTotal("listGapPress", "refused/enemy/kitOnly")).toBe(false);
   });
+
+  it("the landing an enemy disarm press defers to is asked in the total: t252 friendlyNoLine (codex 85-tk-L2-T430-1 #2)", () => {
+    expect(inTotal("enemyDisarmLine", "friendlyNoLine")).toBe(true);
+    expect(inTotal("enemyDisarmLine", "noLine")).toBe(true);
+    expect(inTotal("enemyDisarmLine", "friendlyRoundEndTail")).toBe(false);
+  });
 });

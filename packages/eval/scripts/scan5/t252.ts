@@ -17,6 +17,10 @@
  *      summary's own `stillOnAtRoundEnd`) says a trinket broke it.
  *    - `friendlyRoundEndTail` (out of the total — the line predates T252):
  *      the same on a `[DISARM]` line of our own team.
+ *    - `friendlyNoLine`: a disarm on our team (its own summary's
+ *      `disarmInstances`, A54) with no `[DISARM] <that player> ← <spell>`
+ *      line left for it in its second — the landing an enemy's disarm press
+ *      prints at (listGapPress `disarm/enemy/*`, GH #249 / T430).
  *  - `disarmMissTag`: every SPELL_MISSED row by a player of our team on an
  *    enemy player whose type has a tag word (`CC_MISS_TAG_WORD`; a REFLECT
  *    only when it counts, `isCountedReflectRow`) and that a disarm press of
@@ -140,6 +144,19 @@ export function run(ctx: IRoundCtx): void {
 
   // the same on our own team's lines (the line predates T252: counted, out
   // of the total)
+  // …and, in the total, every disarm on our team has its own `[DISARM]`
+  // line (A54, `trinketCcOnTeam.ts`, printed from this same summary): GH
+  // #249 / T430 takes an enemy's disarm press out of listGapPress's total
+  // because its line is this landing's, so the landing's line is asked
+  // here (codex 85-tk-L2-T430-1 #2: 605 2bd0747a r1 0:20, a Grapple Weapon
+  // line deleted, read by no check in the total)
+  const friendLeft = new Map<string, number>();
+  for (const l of ctx.lines) {
+    const m = LINE.exec(l.trim());
+    if (!m) continue;
+    const key = `${secOf(m[1]!)}|${m[2]}|${m[3]}`;
+    friendLeft.set(key, (friendLeft.get(key) ?? 0) + 1);
+  }
   for (const f of friends) {
     const summary = analyzePlayerCCAndTrinket(
       f,
@@ -148,7 +165,23 @@ export function run(ctx: IRoundCtx): void {
       enemyPets,
     );
     for (const d of summary.disarmInstances ?? []) {
-      if (!d.stillOnAtRoundEnd || d.atSeconds < 0) continue;
+      if (d.atSeconds < 0) continue;
+      const atMs = ctx.start + d.atSeconds * 1000;
+      if (atMs < roundEnd) {
+        ctx.bump("enemyDisarmLine");
+        const key = `${Math.floor(d.atSeconds)}|${ctx.pidOf(f.name)}|${d.spellName}`;
+        const n = friendLeft.get(key) ?? 0;
+        if (n > 0) friendLeft.set(key, n - 1);
+        else
+          ctx.violate(
+            "enemyDisarmLine",
+            "friendlyNoLine",
+            atMs,
+            `${f.id}|${d.spellId}|${Math.round(atMs)}`,
+            `${d.spellName} (by ${d.sourceName}) on ${f.name} at ${fmtS(Math.floor(d.atSeconds))}, ${d.durationSeconds.toFixed(1)}s: no [DISARM] line`,
+          );
+      }
+      if (!d.stillOnAtRoundEnd) continue;
       const s = Math.floor(d.atSeconds);
       const line = ctx.lines
         .map((l) => l.trim())
