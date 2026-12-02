@@ -574,4 +574,54 @@ describe("战绩页:专精头像 + 按角色的错题本", () => {
     expect(nb2.textContent).not.toContain("骑士站位");
     expect(nb2.querySelector(".dash-nb-char")).toBeNull();
   });
+
+  it("错题本单排后几轮的条目:「打开该场」打开大厅并落在那一轮(GH #255 M4)", async () => {
+    (window as unknown as { __gladlogFixture: unknown }).__gladlogFixture = {
+      matches: { list: async () => lib() },
+      analysis: {
+        notebook: async () => [
+          {
+            category: "positioning",
+            count: 2,
+            recurring: 0,
+            done: 0,
+            entries: [
+              {
+                matchId: "round3id",
+                flagKey: "k3",
+                flag: null,
+                title: "第三轮站位",
+                explanation: "",
+                severity: "medium",
+                startTime: now - H2,
+                playerName: "Dr-Tich",
+                lobbyId: "lobbyid",
+                roundIndex: 2,
+              },
+              {
+                matchId: "a1",
+                flagKey: "k1",
+                flag: null,
+                title: "三三站位",
+                explanation: "",
+                severity: "medium",
+                startTime: now - H2 - 1,
+                playerName: "Dr-Tich",
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const opened: Array<[string, number | undefined]> = [];
+    render(<StatsDashboard onOpenMatch={(id, r) => opened.push([id, r])} />);
+    const nb = await screen.findByTestId("dash-notebook");
+    fireEvent.click(nb.querySelector(".dash-nb-head")!);
+    for (const b of screen.getAllByRole("button", { name: "打开该场 →" }))
+      fireEvent.click(b);
+    expect(opened).toEqual([
+      ["lobbyid", 2],
+      ["a1", undefined],
+    ]);
+  });
 });

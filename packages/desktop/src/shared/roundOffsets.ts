@@ -156,20 +156,46 @@ export function buildShellText(buf: Uint8Array, off: RoundOffsets): string {
   );
 }
 
+/** A shuffle round's outcome for the recording player: true won, false
+ * lost, null when the log does not say (no winner, or no player team).
+ * Single source: MatchStore's per-round stats (`roundStats`) and the sidecar's
+ * round heads read it. */
+export function roundWin(r: {
+  winningTeamId?: number | null;
+  playerTeamId?: number | null;
+}): boolean | null {
+  if (r.winningTeamId == null || r.playerTeamId == null) return null;
+  return r.winningTeamId === r.playerTeamId;
+}
+
+/** What the sidecar (v2) records of each round: the id names the round's
+ * analysis-cache directory, the start time and outcome are the round's own
+ * (a round 2+ directory has no meta.json; the lobby's meta holds the lobby's
+ * start and overall result, GH #255 M4). */
+export interface RoundHead {
+  id: string | null;
+  startTime: number | null;
+  win: boolean | null;
+}
+
 /** Parse every round range (the worker's validation pass: each must parse on
- * its own, or this throws) and return each round's `id` — the name of the
- * round's analysis-cache directory, which the sidecar records (v2) so a
- * round 2+ directory can be mapped back to its lobby (GH #255 M4). A round
- * without a string id gives null. */
-export function parseRoundIds(
+ * its own, or this throws) and return each round's head, in `rounds` order. */
+export function parseRoundHeads(
   buf: Uint8Array,
   rounds: Array<[number, number]>,
-): Array<string | null> {
+): RoundHead[] {
   const dec = new TextDecoder();
   return rounds.map(([s, e]) => {
-    const round = JSON.parse(dec.decode(buf.subarray(s, e))) as {
+    const r = (JSON.parse(dec.decode(buf.subarray(s, e))) ?? {}) as {
       id?: unknown;
-    } | null;
-    return typeof round?.id === "string" ? round.id : null;
+      startTime?: unknown;
+      winningTeamId?: number | null;
+      playerTeamId?: number | null;
+    };
+    return {
+      id: typeof r.id === "string" ? r.id : null,
+      startTime: typeof r.startTime === "number" ? r.startTime : null,
+      win: roundWin(r),
+    };
   });
 }

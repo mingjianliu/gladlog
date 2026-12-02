@@ -13,7 +13,11 @@ import { join } from "path";
 import { MatchStore } from "../src/main/matchStore";
 import { parseDocBytes } from "../src/shared/parseDocBytes";
 import { composeLazyDoc, parseRoundBytes } from "../src/shared/parseLazyDoc";
-import { parseRoundIds, scanRoundOffsets } from "../src/shared/roundOffsets";
+import {
+  parseRoundHeads,
+  type RoundHead,
+  scanRoundOffsets,
+} from "../src/shared/roundOffsets";
 import { loadMatchFixture } from "./fixtures/loadFixture";
 
 /** perf-1 端到端判据:getLazy(shell+round0) + getRound 逐轮补齐后,与
@@ -35,8 +39,23 @@ describe("MatchStore 懒加载路径", () => {
       // a document the parser wrote with its lobby's instant (T268)
       rounds: [
         { ...m, lobbyStatedStartTime: null },
-        { id: "r2", sequenceNumber: 1, units: {}, lobbyStatedStartTime: null },
-        { id: "r3", sequenceNumber: 2, units: {}, lobbyStatedStartTime: null },
+        {
+          id: "r2",
+          sequenceNumber: 1,
+          startTime: 500,
+          winningTeamId: 1,
+          playerTeamId: 0,
+          units: {},
+          lobbyStatedStartTime: null,
+        },
+        {
+          id: "r3",
+          sequenceNumber: 2,
+          startTime: 900,
+          playerTeamId: 0,
+          units: {},
+          lobbyStatedStartTime: null,
+        },
       ],
     },
   };
@@ -219,35 +238,51 @@ describe("MatchStore 懒加载路径", () => {
 
   // GH #255 M4: rounds 2+ keep their analysis cache under their own id, with
   // no meta.json; the v2 sidecar records the round ids so they map back.
-  it("parseRoundIds:按 rounds 顺序取每轮 id", () => {
+  it("parseRoundHeads:按 rounds 顺序取每轮 id、开始时间、胜负(不知道就是 null)", () => {
     const buf = Buffer.from(JSON.stringify(doc));
     const off = scanRoundOffsets(buf)!;
-    expect(parseRoundIds(buf, off.rounds)).toEqual([
+    const heads = parseRoundHeads(buf, off.rounds);
+    expect(heads.map((h) => h.id)).toEqual([
       (m as { id?: string }).id ?? null,
       "r2",
       "r3",
     ]);
+    expect(heads[1]).toEqual({ id: "r2", startTime: 500, win: false });
+    expect(heads[2]).toEqual({ id: "r3", startTime: 900, win: null });
   });
 
-  it("roundLobbyMap:v2 sidecar 的轮 id → 大厅 id;v1 没有 id 不映射(GH #255 M4)", () => {
+  const heads: RoundHead[] = [
+    { id, startTime: 1, win: true },
+    { id: "r2", startTime: 500, win: false },
+    { id: "r3", startTime: 900, win: null },
+  ];
+
+  it("roundLobbyMap:v2 sidecar 的每轮 → 大厅、轮序号、本轮开始与胜负;v1 不映射(GH #255 M4)", () => {
     const s = setup(); // v1 sidecar
     expect(s.roundLobbyMap().size).toBe(0);
-    const matchDir = join(dir, id);
-    const idxPath = join(matchDir, "rounds.idx.json");
+    const idxPath = join(dir, id, "rounds.idx.json");
     const v1 = JSON.parse(readFileSync(idxPath, "utf-8")) as Record<
       string,
       unknown
     >;
-    writeFileSync(
-      idxPath,
-      JSON.stringify({ ...v1, v: 2, ids: [id, "r2", "r3"] }),
-    );
-    const s2 = setup2();
-    const map = s2.roundLobbyMap();
-    expect(map.get("r2")).toBe(id);
-    expect(map.get("r3")).toBe(id);
-    // round 1's directory is the lobby's own
-    expect(map.has(id)).toBe(false);
+    writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads }));
+    const map = setup2().roundLobbyMap();
+    expect(map.get(id)).toEqual({ lobbyId: id, index: 0, startTime: 1, win: true });
+    expect(map.get("r2")).toEqual({
+      lobbyId: id,
+      index: 1,
+      startTime: 500,
+      win: false,
+    });
+    expect(map.get("r3")).toEqual({
+      lobbyId: id,
+      index: 2,
+      startTime: 900,
+      win: null,
+    });
+    // a malformed v2 (heads not an array) maps nothing and does not throw
+    writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads: {} }));
+    expect(setup2().roundLobbyMap().size).toBe(0);
   });
 
   it("启动回填:v1 sidecar 照样懒打开，但会被重建成 v2;v2 跳过(GH #255 M4)", async () => {
@@ -269,7 +304,7 @@ describe("MatchStore 懒加载路径", () => {
       string,
       unknown
     >;
-    writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, ids: [id, "r2", "r3"] }));
+    writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads }));
     const s2 = setup2();
     const inner2 = s2 as unknown as typeof inner;
     built.length = 0;

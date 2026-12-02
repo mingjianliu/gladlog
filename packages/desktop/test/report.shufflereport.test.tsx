@@ -84,6 +84,22 @@ function buildTwoRoundShuffle(): StoredShuffle {
   };
 }
 
+describe("ShuffleReport 指定起始回合(GH #255 M4)", () => {
+  it("initialRound=1:打开就在第 2 轮;越界按最后一轮", () => {
+    const shuffle = buildTwoRoundShuffle();
+    const { unmount } = render(
+      <ShuffleReport shuffle={shuffle} initialRound={1} />,
+    );
+    let tabs = screen.getAllByRole("tab");
+    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("false");
+    unmount();
+    render(<ShuffleReport shuffle={shuffle} initialRound={9} />);
+    tabs = screen.getAllByRole("tab");
+    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+  });
+});
+
 describe("ShuffleReport 换回合(fix:审计 Critical——round-switch 渲染混窗)", () => {
   it("切换回合会清掉上一轮的时间窗/选段 AI 状态(不靠整组件重挂载)", async () => {
     const shuffle = buildTwoRoundShuffle();

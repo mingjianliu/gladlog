@@ -3,7 +3,7 @@ import { parentPort, workerData } from "worker_threads";
 
 import {
   buildShellText,
-  parseRoundIds,
+  parseRoundHeads,
   scanRoundOffsets,
 } from "../shared/roundOffsets";
 
@@ -31,8 +31,9 @@ try {
     parentPort!.postMessage({ ok: false });
   } else {
     JSON.parse(buildShellText(buf, off));
-    // Each round must parse on its own; its id rides along (v2, GH #255 M4).
-    const ids = parseRoundIds(buf, off.rounds);
+    // Each round must parse on its own; its head (id, start, outcome) rides
+    // along (v2, GH #255 M4).
+    const heads = parseRoundHeads(buf, off.rounds);
     const after = statSync(filePath);
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
       parentPort!.postMessage({ ok: false });
@@ -44,7 +45,7 @@ try {
         arrayOpenEnd: off.arrayOpenEnd,
         arrayClose: off.arrayClose,
         rounds: off.rounds,
-        ids,
+        heads,
       };
       const tmp = outPath + ".tmp";
       writeFileSync(tmp, JSON.stringify(idx));

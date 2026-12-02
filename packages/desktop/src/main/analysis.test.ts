@@ -921,7 +921,9 @@ describe("notebook(错题本跨场分组)", () => {
     );
     writeCache("round2", "第二轮");
     writeCache("orphan", "无主");
-    const svc = (roundLobbies?: () => Map<string, string>) =>
+    const svc = (
+      roundLobbies?: Parameters<typeof createAnalysisService>[0]["roundLobbies"],
+    ) =>
       createAnalysisService({
         getSettings: () => ({ language: "zh" }) as never,
         matchesDir: dir,
@@ -938,19 +940,39 @@ describe("notebook(错题本跨场分组)", () => {
     const before = await entries(svc());
     expect(before["第二轮"]!.playerName).toBeUndefined();
 
-    const after = await entries(svc(() => new Map([["round2", "lobby"]])));
+    // the lobby lost overall; round 1 was won, round 2 lost, round 3 has no
+    // logged winner — each entry takes its own round's start and outcome
+    writeCache("round3", "第三轮");
+    const after = await entries(
+      svc(
+        () =>
+          new Map([
+            ["lobby", { lobbyId: "lobby", index: 0, startTime: 3000, win: true }],
+            ["round2", { lobbyId: "lobby", index: 1, startTime: 3400, win: false }],
+            ["round3", { lobbyId: "lobby", index: 2, startTime: 3800, win: null }],
+          ]),
+      ),
+    );
     expect(after["第二轮"]).toMatchObject({
       matchId: "round2", // the round's own directory: flags are keyed there
+      lobbyId: "lobby", // what opens it
+      roundIndex: 1,
       playerName: "Healer-Realm-US",
       bracket: "Rated Solo Shuffle",
       zoneId: "980",
       result: "Lose",
-      startTime: 3000,
+      startTime: 3400,
     });
     expect(after["第一轮"]).toMatchObject({
       matchId: "lobby",
+      lobbyId: "lobby",
+      roundIndex: 0,
       playerName: "Healer-Realm-US",
+      result: "Win", // round 1's own, not the lobby's "Lose"
+      startTime: 3000,
     });
+    expect(after["第三轮"]!.result).toBeUndefined(); // not the lobby's
+    expect(after["第三轮"]!.startTime).toBe(3800);
     // a directory with no meta and no lobby still falls back to its name
     expect(after["无主"]!.matchId).toBe("orphan");
     expect(after["无主"]!.playerName).toBeUndefined();

@@ -372,7 +372,19 @@ export default function App({
     if ((was === "settings" || was === "dev") && appView !== was)
       setReportEpoch((n) => n + 1);
   }, [appView]);
-  const reportKey = selectedId ? `${selectedId}#${reportEpoch}` : undefined;
+  // A notebook entry of a shuffle round opens its lobby on that round
+  // (GH #255 M4): the request is part of the report key, so the report
+  // remounts on the asked round even when the lobby is already open.
+  const [openRound, setOpenRound] = useState<{
+    id: string;
+    index: number;
+    seq: number;
+  } | null>(null);
+  const roundAsk =
+    openRound && openRound.id === selectedId ? openRound : null;
+  const reportKey = selectedId
+    ? `${selectedId}#${reportEpoch}${roundAsk ? `#r${roundAsk.index}@${roundAsk.seq}` : ""}`
+    : undefined;
 
   // Rating deltas (1e): the algorithm lives in dashboard.ts's deriveRatingDeltas
   // (single-source, shared with the stats page's "recent matches" card)
@@ -471,8 +483,13 @@ export default function App({
             setFilter({ ...EMPTY_FILTER, zoneId });
             setAppView("matches");
           }}
-          onOpenMatch={(matchId) => {
+          onOpenMatch={(matchId, roundIndex) => {
             setSelectedId(matchId);
+            setOpenRound(
+              roundIndex != null
+                ? { id: matchId, index: roundIndex, seq: Date.now() }
+                : null,
+            );
             setAppView("matches");
           }}
         />
@@ -562,6 +579,7 @@ export default function App({
                     }
                     roundStats={selectedMeta?.roundStats}
                     onNeedRound={loadRound}
+                    initialRound={roundAsk?.index}
                     staged
                     skeletonTeamSizes={shellTeamSizes}
                   />

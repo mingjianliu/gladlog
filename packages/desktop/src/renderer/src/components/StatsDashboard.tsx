@@ -266,6 +266,10 @@ interface NotebookEntry {
   bracket?: string;
   /** Recording character (absent on older backends / stubs). */
   playerName?: string;
+  /** A shuffle round: `matchId` is the round's own cache directory (flags
+   * live there); opening goes to its lobby on this round (GH #255 M4). */
+  lobbyId?: string;
+  roundIndex?: number;
   /** Language the finding was generated in (spec §6.13); absent from older
    * stubs, read as the current language. */
   contentLang?: Language;
@@ -288,7 +292,8 @@ export function StatsDashboard({
   /** Per-zone row click: return to the list filtered by that zoneId (spec 2-3). */
   onZoneClick?: (zoneId: string) => void;
   /** Clicking a recent instance under "most frequent mistakes" opens that match. */
-  onOpenMatch?: (matchId: string) => void;
+  /** `roundIndex`: open a shuffle lobby on that round. */
+  onOpenMatch?: (matchId: string, roundIndex?: number) => void;
 }) {
   const { lang, t } = useT();
   const [metas, setMetas] = useState<StoredMatchMeta[]>([]);
@@ -862,7 +867,11 @@ export function StatsDashboard({
                               {onOpenMatch && (
                                 <button
                                   className="dash-issue-recent"
-                                  onClick={() => onOpenMatch(e.matchId)}
+                                  onClick={() =>
+                                    e.lobbyId != null
+                                      ? onOpenMatch(e.lobbyId, e.roundIndex)
+                                      : onOpenMatch(e.matchId)
+                                  }
                                 >
                                   {t("stats.notebook.openMatch")}
                                 </button>

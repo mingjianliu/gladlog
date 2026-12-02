@@ -16,6 +16,7 @@ export function ShuffleReport({
   onNeedRound,
   staged = false,
   skeletonTeamSizes,
+  initialRound = 0,
 }: {
   shuffle: StoredShuffle;
   /** The lobby's storage id — the whole recording hangs off it and is shared
@@ -35,9 +36,13 @@ export function ShuffleReport({
   /** T93: passed through to MatchReport (fill the report in steps). */
   staged?: boolean;
   skeletonTeamSizes?: readonly number[];
+  /** Round tab to open on (a notebook entry of a later round, GH #255 M4). */
+  initialRound?: number;
 }) {
   const { t } = useT();
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(() =>
+    Math.min(Math.max(0, initialRound), Math.max(0, shuffle.rounds.length - 1)),
+  );
   const round = shuffle.rounds[active] ?? null;
   const roundLabel = t("report.shuffle.roundOf", {
     i: active + 1,

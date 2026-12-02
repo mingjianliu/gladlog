@@ -381,7 +381,18 @@ type AnalyzedMatchDir = {
     result?: string;
     bracket?: string;
     playerName?: string;
+    /** A shuffle round: its lobby's storage id and its index in the lobby. */
+    lobbyId?: string;
+    roundIndex?: number;
   } | null;
+};
+
+/** A shuffle round, as MatchStore.roundLobbyMap reports it. */
+type ShuffleRoundRef = {
+  lobbyId: string;
+  index: number;
+  startTime: number | null;
+  win: boolean | null;
 };
 
 /**
@@ -404,7 +415,7 @@ async function readAnalyzedMatchDirs(
   candidates: (dir: string) => string[],
   legacySlotKey: string,
   selfReviewOn?: boolean,
-  roundLobby?: Map<string, string>,
+  roundLobby?: Map<string, ShuffleRoundRef>,
 ): Promise<AnalyzedMatchDir[]> {
   let dirs: string[] = [];
   try {
@@ -461,23 +472,34 @@ async function readAnalyzedMatchDirs(
             join(base, "meta.json"),
           )) as AnalyzedMatchDir["meta"];
         } catch {
-          // A shuffle's round 2+ directory has no meta.json: read the lobby's
-          // (stored under round 1's id), keeping this directory as the id —
-          // without it the entry had no character, bracket, result or map
-          // and the per-character notebook dropped it (GH #255 M4).
-          const lobby = roundLobby?.get(dir);
-          if (lobby) {
+          /* no meta: callers fall back to the directory name */
+        }
+        // A shuffle round (GH #255 M4): rounds 2+ have no meta.json of their
+        // own — read the lobby's (stored under round 1's id) — and every
+        // round, round 1 included, takes its own start time and outcome: the
+        // lobby meta carries the lobby's start and overall result. The id
+        // stays this directory (flags are keyed there); `lobbyId` +
+        // `roundIndex` are what opens the round.
+        const round = roundLobby?.get(dir);
+        if (round) {
+          if (!meta) {
             try {
-              meta = {
-                ...((await readJson(
-                  join(matchesDir, lobby, "meta.json"),
-                )) as NonNullable<AnalyzedMatchDir["meta"]>),
-                id: dir,
-              };
+              meta = (await readJson(
+                join(matchesDir, round.lobbyId, "meta.json"),
+              )) as NonNullable<AnalyzedMatchDir["meta"]>;
             } catch {
-              /* lobby meta unreadable: callers fall back to the directory name */
+              /* lobby meta unreadable: the round's own facts below still hold */
             }
           }
+          const { result: _lobbyResult, ...rest } = meta ?? {};
+          meta = {
+            ...rest,
+            id: dir,
+            ...(round.startTime != null ? { startTime: round.startTime } : {}),
+            ...(round.win != null ? { result: round.win ? "Win" : "Lose" } : {}),
+            lobbyId: round.lobbyId,
+            roundIndex: round.index,
+          };
         }
         return {
           dir,
@@ -664,10 +686,10 @@ export function createAnalysisService(deps: {
   clientFactory?: (key: string) => AnthropicLike;
   matchesDir: string;
   emit: (channel: string, payload: unknown) => void;
-  /** Round id → lobby id for shuffle rounds 2+ (MatchStore.roundLobbyMap):
-   * the whole-library scans read the lobby's meta for a round directory
-   * (GH #255 M4). Absent (tests, scripts) = no mapping. */
-  roundLobbies?: () => Map<string, string>;
+  /** Round id → its lobby, index, start and outcome (MatchStore.roundLobbyMap):
+   * the whole-library scans read a shuffle round's own facts and its lobby's
+   * meta (GH #255 M4). Absent (tests, scripts) = no mapping. */
+  roundLobbies?: () => Map<string, ShuffleRoundRef>;
   /** Learning-ledger write point (spec §1): invoked when the model actually
    * ran, or on a clean match (no-candidates); no-client/bad-json do not count
    * as analyzed. The receiver absorbs failures -- this is fire-and-forget. */
@@ -1967,6 +1989,10 @@ export function createAnalysisService(deps: {
           /** the recording character (meta.playerName): the record page
            * filters the notebook per character */
           playerName?: string;
+          /** A shuffle round: open its lobby (`matchId` is the round's own
+           * directory, where its flags live) on this round. */
+          lobbyId?: string;
+          roundIndex?: number;
           contentLang: Language;
         }>;
       }>
@@ -1991,6 +2017,8 @@ export function createAnalysisService(deps: {
         result?: string;
         bracket?: string;
         playerName?: string;
+        lobbyId?: string;
+        roundIndex?: number;
         contentLang: Language;
       };
       const byCategory = new Map<string, Entry[]>();
@@ -2019,6 +2047,9 @@ export function createAnalysisService(deps: {
             result: meta.result,
             bracket: meta.bracket,
             ...(meta.playerName ? { playerName: meta.playerName } : {}),
+            ...(meta.lobbyId != null && meta.roundIndex != null
+              ? { lobbyId: meta.lobbyId, roundIndex: meta.roundIndex }
+              : {}),
             contentLang,
           });
           byCategory.set(f.category, list);

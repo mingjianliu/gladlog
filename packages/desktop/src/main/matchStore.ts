@@ -22,13 +22,13 @@ import {
   atomicWriteFileSync,
   renameWithRetrySync,
 } from "../shared/atomicWrite";
-import { nullFiller } from "../shared/roundOffsets";
+import { nullFiller, type RoundHead, roundWin } from "../shared/roundOffsets";
 import { mainEntryScript } from "./mainEntryScript";
 
 /** rounds.idx.json shape (written by roundsIdxWorker; size/mtime guard the
  * offsets against any rewrite of match.json). */
 interface RoundsIdx {
-  /** 1 = offsets only; 2 adds `ids` (GH #255 M4). Both open lazily; the
+  /** 1 = offsets only; 2 adds `heads` (GH #255 M4). Both open lazily; the
    * startup backfill upgrades a v1 sidecar to v2. */
   v: 1 | 2;
   fileSize: number;
@@ -36,9 +36,18 @@ interface RoundsIdx {
   arrayOpenEnd: number;
   arrayClose: number;
   rounds: Array<[number, number]>;
-  /** v2: each round's id (its analysis-cache directory name), in `rounds`
-   * order; null for a round without one. */
-  ids?: Array<string | null>;
+  /** v2: each round's head (id = its analysis-cache directory name, own
+   * start time and outcome), in `rounds` order. */
+  heads?: RoundHead[];
+}
+
+/** One shuffle round as MatchStore.roundLobbyMap reports it. */
+export interface RoundOfLobby {
+  lobbyId: string;
+  /** Position in the lobby's `rounds` (the renderer's round tab index). */
+  index: number;
+  startTime: number | null;
+  win: boolean | null;
 }
 
 // slimStoredDoc moved to src/shared/slimDoc.ts (single-source predicate): the
@@ -408,7 +417,7 @@ function shuffleRoundStats(
       }
       enemySpecIds.sort((a, b) => a - b);
       return {
-        win: r.winningTeamId != null && r.winningTeamId === r.playerTeamId,
+        win: roundWin(r) === true,
         enemySpecIds,
       };
     });
@@ -1245,19 +1254,29 @@ export class MatchStore {
   }
 
   /**
-   * Round id → lobby id for every shuffle whose sidecar records its round ids
-   * (v2). A shuffle's rounds 2+ keep their analysis cache in a directory
-   * named by the round id, which has no meta.json of its own; the lobby's
-   * meta.json lives under round 1's id (GH #255 M4). Round 1 maps to nothing:
-   * its directory is the lobby's. No side effects (no sidecar builds).
+   * Round id → its lobby, its index in the lobby and its own start time and
+   * outcome, for every shuffle whose sidecar records round heads (v2). A
+   * shuffle's rounds 2+ keep their analysis cache in a directory named by the
+   * round id, which has no meta.json of its own; the lobby's meta.json lives
+   * under round 1's id and carries the lobby's start and overall result, not
+   * a round's (GH #255 M4). Round 1 is included (its id is the lobby's). No
+   * side effects (no sidecar builds).
    */
-  roundLobbyMap(): Map<string, string> {
-    const out = new Map<string, string>();
+  roundLobbyMap(): Map<string, RoundOfLobby> {
+    const out = new Map<string, RoundOfLobby>();
     for (const meta of this.index.values()) {
       if (meta.kind !== "shuffle") continue;
-      const idx = this.loadValidRoundsIdx(meta.id);
-      for (const rid of idx?.ids ?? [])
-        if (rid && rid !== meta.id) out.set(rid, meta.id);
+      const heads = this.loadValidRoundsIdx(meta.id)?.heads;
+      if (!Array.isArray(heads)) continue;
+      heads.forEach((h, index) => {
+        if (h?.id)
+          out.set(h.id, {
+            lobbyId: meta.id,
+            index,
+            startTime: h.startTime,
+            win: h.win,
+          });
+      });
     }
     return out;
   }

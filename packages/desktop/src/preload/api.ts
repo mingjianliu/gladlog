@@ -293,6 +293,10 @@ export interface GladlogApi {
           zoneId?: string;
           result?: string;
           bracket?: string;
+          playerName?: string;
+          /** A shuffle round: open its lobby on this round (GH #255 M4). */
+          lobbyId?: string;
+          roundIndex?: number;
           contentLang: Language;
         }>;
       }>
