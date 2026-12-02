@@ -200,14 +200,18 @@ export function emitEnemyCdEntries(
   let ordinalRendered = false;
   let procRendered = false;
   let unseenRendered = false;
+  // what is past the round's end prints no line (`addEntry`) and counts in
+  // no `cast k of n` — every family of this section (pipeline T423, codex
+  // 85-tk-L1-T423-1 #4 / -2: 0284fcd9 r6, a Touch of the Magi cast 0.7 s
+  // after the deciding death made the round's one line `cast 1 of 2`)
+  const roundEndS = (ctx.roundEndAtMs - ctx.matchStartMs) / 1000;
 
   for (const player of enemyCDTimeline.players) {
     // GH #119: timeline-only facts (a Demonic Metamorphosis form) render here
     // too; they are never in offensiveCDs, so no burst reader sees them
-    const shown = [
-      ...player.offensiveCDs,
-      ...(player.offensiveFacts ?? []),
-    ].sort((x, y) => x.castTimeSeconds - y.castTimeSeconds);
+    const shown = [...player.offensiveCDs, ...(player.offensiveFacts ?? [])]
+      .filter((cd) => !isPastRoundEnd(cd.castTimeSeconds, roundEndS))
+      .sort((x, y) => x.castTimeSeconds - y.castTimeSeconds);
     const enemyUnit = (ctx.enemies ?? []).find(
       (e) => e.name === player.playerName,
     );
@@ -306,12 +310,11 @@ export function emitEnemyCdEntries(
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         !!c.spellId &&
         isEnemyHealCdFor(c.spellId, enemy.spec) &&
-        // a cast logged past the round's end prints no line (`addEntry`) and
-        // counts in no `cast k of n` (codex 85-tk-L1-T423-1 #4: a Stasis of
-        // the next preparation made the round's one line `cast 1 of 2`)
+        // (a Stasis of the next preparation made the round's one line
+        // `cast 1 of 2`)
         !isPastRoundEnd(
           (c.logLine.timestamp - ctx.matchStartMs) / 1000,
-          (ctx.roundEndAtMs - ctx.matchStartMs) / 1000,
+          roundEndS,
         ) &&
         // a shift back into Tree of Life form is no second press
         (c.unseenPress || !isFormReshiftCast(enemy, c as never)),
@@ -397,7 +400,12 @@ export function emitEnemyCdEntries(
         if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) return false;
         if (!c.spellId || !ids.has(c.spellId)) return false;
         const t = (c.logLine.timestamp - ctx.matchStartMs) / 1000;
-        return t >= 0 && t <= ctx.matchEndSeconds && !defSpeaksFor(c);
+        return (
+          t >= 0 &&
+          t <= ctx.matchEndSeconds &&
+          !isPastRoundEnd(t, roundEndS) &&
+          !defSpeaksFor(c)
+        );
       })
       .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
     const totalBy = new Map<string, number>();
