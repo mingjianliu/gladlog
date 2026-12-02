@@ -142,6 +142,9 @@ interface INominee {
   /** T332: with `events`, only damage rows of these spell ids (a name two
    * spells share: the Death Knight's own Death and Decay beside Mograine's) */
   eventIds?: readonly string[];
+  /** T332: each event re-applies the aura — it runs its priced length from
+   * the event, instead of gaining `perEventS` */
+  restart?: boolean;
   /** T332: the events are the source's own casts of these names instead of
    * damage rows — later than `minAfterS` into the stretch; with
    * `castOnTarget`, on this target or with no target; with `consumes`, only
@@ -213,6 +216,75 @@ export const NOMINEES: readonly INominee[] = [
     spec: "258",
     perEventS: 3,
     casts: ["Void Bolt"],
+  },
+  // T332 third pass: what replaces the named spells on the bar, and what
+  // the descriptions say re-applies an aura
+  {
+    // the Death Coil / Epidemic line with their replacements: Necrotic Coil
+    // 1242174 (1242175 effect 0, aura 332 overriding 47541) and Graveyard
+    // 383269 (1242218, aura 332 overriding 207317), Forbidden Knowledge
+    // 1242158
+    key: "Death Coil / Epidemic / Necrotic Coil / Graveyard +1 s per hit",
+    auras: ["191587", "1240996", "441277"],
+    spec: "252",
+    perEventS: 1,
+    events: ["Death Coil", "Epidemic", "Necrotic Coil", "Graveyard"],
+  },
+  {
+    // "The explosion effect of Putrefy extends the duration of your plagues
+    // by ${$s1/1000}.1 sec"; effect 0 (aura 4) basePoints 3000; the
+    // explosion is Putrefy 390220
+    key: "Blightburst 1254552 +3 s per Putrefy explosion 390220",
+    auras: ["191587", "1240996", "441277"],
+    talent: "1254552",
+    perEventS: 3,
+    events: ["Putrefy"],
+    eventIds: ["390220"],
+  },
+  {
+    key: "Putrefy explosion 390220 +3 s, any Unholy caster",
+    auras: ["191587", "1240996", "441277"],
+    spec: "252",
+    perEventS: 3,
+    events: ["Putrefy"],
+    eventIds: ["390220"],
+  },
+  {
+    // "When Vampiric Strike damages an enemy affected by your plagues, it
+    // extends the duration of the plagues by ${$s5/1000}.1 sec"; effect 4
+    // (aura 4) basePoints 3000
+    key: "Infliction of Sorrow 434143 +3 s per Vampiric Strike hit",
+    auras: ["191587", "1240996", "441277"],
+    talent: "434143",
+    perEventS: 3,
+    events: ["Vampiric Strike"],
+  },
+  {
+    // "Instantly shocks the target and $s4 enemies within $A1 yds …
+    // applying Flame Shock"
+    key: "Voltaic Blaze 470057 re-applies Flame Shock",
+    auras: ["188389"],
+    restart: true,
+    casts: ["Voltaic Blaze"],
+  },
+  {
+    // "Applies Vampiric Touch to up to $s3 enemies, prioritizing ones
+    // without Vampiric Touch"
+    key: "Tentacle Slam 1227280 re-applies Vampiric Touch",
+    auras: ["34914"],
+    spec: "258",
+    restart: true,
+    casts: ["Tentacle Slam"],
+  },
+  {
+    // Deadly Poison 2823: "Subsequent poison applications will instantly
+    // deal $113780s1 Nature damage" — a 113780 row is a re-application
+    key: "Deadly Poison re-applied at each 113780 hit",
+    auras: ["2818"],
+    spec: "259",
+    restart: true,
+    events: ["Deadly Poison"],
+    eventIds: ["113780"],
   },
   // T332's Melt Armor nominee (+12 s per later Deep Breath cast) is gone:
   // T344 prices the user's ruling in the product (TOOLTIP_PER_HIT_DURATIONS
@@ -980,9 +1052,13 @@ export function run(ctx: IRoundCtx): void {
                     modelEnd = Math.max(modelEnd, o.anchor + n.totalS * 1000);
                   if (n.flatS !== undefined) modelEnd += n.flatS * 1000;
                 }
-                const events: Array<{ t: number; addMs: number }> = [];
+                const events: Array<{
+                  t: number;
+                  addMs: number;
+                  restart?: boolean;
+                }> = [];
                 for (const n of set) {
-                  if (n.casts && n.perEventS !== undefined) {
+                  if (n.casts && (n.perEventS !== undefined || n.restart)) {
                     const spent = n.consumes
                       ? ((byId[src]?.auraEvents ?? []) as any[])
                           .filter(
@@ -1006,11 +1082,16 @@ export function run(ctx: IRoundCtx): void {
                         continue;
                       if (spent && !spent.some((x) => Math.abs(x - t) <= 300))
                         continue;
-                      events.push({ t, addMs: n.perEventS * 1000 });
+                      events.push({
+                        t,
+                        addMs: (n.perEventS ?? 0) * 1000,
+                        restart: n.restart,
+                      });
                     }
                     continue;
                   }
-                  if (!n.events || n.perEventS === undefined) continue;
+                  if (!n.events || (n.perEventS === undefined && !n.restart))
+                    continue;
                   // one event per landed attack: the attack's own outcome
                   // rows, each damage row and each SPELL_MISSED / ABSORB (a
                   // fully absorbed hit) — never the shield's SPELL_ABSORBED
@@ -1047,12 +1128,18 @@ export function run(ctx: IRoundCtx): void {
                       evs.includes(nameOf(h.spellId)) &&
                       (!n.eventIds || n.eventIds.includes(String(h.spellId)))
                     )
-                      events.push({ t: tsOf(h), addMs: n.perEventS * 1000 });
+                      events.push({
+                        t: tsOf(h),
+                        addMs: (n.perEventS ?? 0) * 1000,
+                        restart: n.restart,
+                      });
                 }
                 events.sort((a, b) => a.t - b.t);
                 for (const e of events)
                   if (e.t > o.anchor && e.t <= modelEnd + TOL_MS)
-                    modelEnd += e.addMs;
+                    modelEnd = e.restart
+                      ? Math.max(modelEnd, e.t + d * 1000)
+                      : modelEnd + e.addMs;
                 const overAfterMs = last < 0 ? -1 : last - modelEnd;
                 const pastAfter = overAfterMs > TOL_MS;
                 const onAfter =
