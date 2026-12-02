@@ -46,6 +46,7 @@ import {
 import {
   fetchTable,
   parseCsv,
+  pinnedBuild,
 } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
 import { CURATED_ID_TABLES } from "@gladlog/analysis/src/data/curatedIdRegistry";
 import { PVP_TALENT_POOL_GENERATED } from "@gladlog/analysis/src/data/pvpTalentPoolGenerated";
@@ -197,7 +198,8 @@ const fmt = (n: number) =>
   Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
 
 async function main(): Promise<void> {
-  const build = process.env.DATAGEN_BUILD ?? "12.1.0.69587";
+  // the pin (DATAGEN_BUILD, latest-live resolved), else 12.1.0 (T453)
+  const build = (await pinnedBuild()) ?? "12.1.0.69587";
   const cache =
     process.env.DATAGEN_CACHE ??
     join(process.env.HOME ?? "", ".cache/gladlog-datagen");

@@ -56,8 +56,10 @@ import {
   SPELLMOD_COOLDOWN,
 } from "@gladlog/analysis/scripts/datagen/lib/talentInventory";
 import {
+  assertBuild,
   fetchTable,
   parseCsv,
+  pinnedBuild,
 } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
 import { ensureAnalysisData } from "@gladlog/analysis/src/data/ensure";
 import { PVP_TALENT_POOL_GENERATED } from "@gladlog/analysis/src/data/pvpTalentPoolGenerated";
@@ -184,9 +186,13 @@ if (args.fromDump) {
 }
 
 // ── pass 2: what DB2 says each of those auras does to a ledger cooldown ────
+// the pin (DATAGEN_BUILD, latest-live resolved), else the inventory's (T453)
 const build =
-  process.env.DATAGEN_BUILD ??
-  (inventoryGenerated as { _meta: { build: string } })._meta.build;
+  (await pinnedBuild()) ??
+  assertBuild(
+    (inventoryGenerated as { _meta: { build?: unknown } })._meta.build,
+    "talentEffectInventoryGenerated.json",
+  );
 const cacheDir =
   process.env.DATAGEN_CACHE ??
   path.join(homedir(), ".cache", "gladlog-datagen");

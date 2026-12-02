@@ -50,8 +50,10 @@
  *   talent inventory's build).
  */
 import {
+  assertBuild,
   fetchTable,
   parseCsv,
+  pinnedBuild,
 } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
 import { ensureAnalysisData } from "@gladlog/analysis/src/data/ensure";
 import {
@@ -277,9 +279,13 @@ async function main() {
   const probeIds = (flag("--probe-cast") ?? "").split(",").filter(Boolean);
 
   // ── DB2 leg: nominate candidates from official relations ────────────────
+  // the pin (DATAGEN_BUILD, latest-live resolved), else the inventory's (T453)
   const build =
-    process.env.DATAGEN_BUILD ??
-    (inventoryGenerated as { _meta: { build: string } })._meta.build;
+    (await pinnedBuild()) ??
+    assertBuild(
+      (inventoryGenerated as { _meta: { build?: unknown } })._meta.build,
+      "talentEffectInventoryGenerated.json",
+    );
   const cacheDir =
     process.env.DATAGEN_CACHE ??
     path.join(homedir(), ".cache", "gladlog-datagen");

@@ -8,10 +8,11 @@
  * PvpTalent) — lane chip icons (backlog #9) cover the vast majority of player
  * casts; entries missing from the table fall back to the SpellIcon initial.
  *
- * Build resolution: DATAGEN_BUILD (batch pin) > datagen-manifest.json (same
- * build as the other artifacts) > wago latest. The manifest is written LAST in
- * the update-wow-data batch, so without the env pin a fresh batch would mine
- * icons on the previous build (bitten 2026-08-11).
+ * Build resolution (`pinnedOrManifestBuild`): DATAGEN_BUILD (batch pin) >
+ * datagen-manifest.json (same build as the other artifacts); a manifest
+ * without a build number, or neither, is refused (T453). The manifest is
+ * written LAST in the update-wow-data batch, so without the env pin a fresh
+ * batch would mine icons on the previous build (bitten 2026-08-11).
  */
 import fs from "fs-extra";
 
@@ -21,8 +22,7 @@ import {
   assertColumns,
   fetchTable,
   parseCsv,
-  pinnedBuild,
-  resolveBuild,
+  pinnedOrManifestBuild,
 } from "./lib/wagoCsv";
 
 export function mineSpellIcons(
@@ -135,15 +135,7 @@ export async function main(): Promise<void> {
     "../../src/data/datagen-manifest.json",
     import.meta.url,
   ).pathname;
-  let manifestBuild: string | undefined;
-  try {
-    manifestBuild = (fs.readJsonSync(manifestPath) as { build: string }).build;
-  } catch {
-    manifestBuild = undefined;
-  }
-  // the pin, else the manifest's build, else refused (`resolveBuild`)
-  const build =
-    (await pinnedBuild()) ?? manifestBuild ?? (await resolveBuild());
+  const build = await pinnedOrManifestBuild(manifestPath);
   const cacheDir = process.env.DATAGEN_CACHE ?? undefined;
 
   const spellMiscParsed = parseCsv(

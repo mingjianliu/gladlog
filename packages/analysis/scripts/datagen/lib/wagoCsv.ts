@@ -177,6 +177,23 @@ async function fetchLatestBuild(): Promise<string> {
   return latestLiveBuild(await res.json());
 }
 
+/** A build number as wago keys its tables: `12.1.5.70391`. */
+const BUILD_RE = /^\d+\.\d+\.\d+\.\d+$/;
+
+/**
+ * `build` itself when it is a build number, else a throw naming where it came
+ * from (pipeline T453): every wago request and every cache key goes through
+ * it, so an empty or missing checked-in build (`?build=`,
+ * `?build=undefined`), a flag taken for a build or a literal `latest-live`
+ * never reaches wago, where an empty build is answered with the latest one.
+ */
+export function assertBuild(build: unknown, from: string): string {
+  if (typeof build === "string" && BUILD_RE.test(build)) return build;
+  throw new Error(
+    `Not a build number (${from}): ${JSON.stringify(build)} — expected a.b.c.d, e.g. DATAGEN_BUILD=12.1.5.70391, or DATAGEN_BUILD=${LATEST_LIVE}`,
+  );
+}
+
 /** `DATAGEN_BUILD`'s opt-in value: take wago's latest live retail build,
  * printed, instead of a pinned number. */
 export const LATEST_LIVE = "latest-live";
@@ -205,6 +222,25 @@ export async function pinnedBuild(
 }
 
 /**
+ * The build of a script whose fallback below the pin is the checked-in
+ * `datagen-manifest.json` (genSpellIcons / genSpecIcons): the pin
+ * (`pinnedBuild`), else the manifest's build, else refused (`resolveBuild`).
+ * A manifest that is there but holds no build number is refused, not read as
+ * "no manifest" (T453: `{"build": ""}` sent `?build=`, `{}` `?build=undefined`).
+ */
+export async function pinnedOrManifestBuild(
+  manifestPath: string,
+): Promise<string> {
+  const pinned = await pinnedBuild();
+  if (pinned) return pinned;
+  if (!fs.existsSync(manifestPath)) return resolveBuild();
+  return assertBuild(
+    (fs.readJsonSync(manifestPath) as { build?: unknown }).build,
+    manifestPath,
+  );
+}
+
+/**
  * Build-number resolution for every datagen script (single source):
  * explicit CLI argument > DATAGEN_BUILD (the batch pin, or `latest-live`).
  * With neither it throws: a run never picks a build by itself (pipeline
@@ -228,6 +264,7 @@ export async function fetchTable(
   cacheDir?: string,
   locale?: string,
 ): Promise<string> {
+  assertBuild(build, `fetchTable ${table}`);
   let cacheFile: string | undefined;
   const cacheKey = locale
     ? `${table}-${locale}-${build}.csv`
@@ -294,6 +331,7 @@ export async function fetchGameTable(
   build: string,
   cacheDir?: string,
 ): Promise<string> {
+  assertBuild(build, `game table ${name}`);
   const cacheFile = cacheDir
     ? path.join(cacheDir, `gt-${name}-${build}.txt`)
     : undefined;

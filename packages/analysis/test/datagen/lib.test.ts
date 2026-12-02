@@ -1,15 +1,19 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, vi } from "vitest";
 
 import {
+  assertBuild,
   assertColumns,
   assertMinRows,
+  fetchTable,
   LATEST_LIVE,
   latestLiveBuild,
   parseCsv,
   pinnedBuild,
+  pinnedOrManifestBuild,
   resolveBuild,
 } from "../../scripts/datagen/lib/wagoCsv";
 
@@ -183,5 +187,87 @@ describe("resolveBuild:没钉 build 就失败(pipeline T453)", () => {
     expect(readFileSync(join(dir, "lib/wagoCsv.ts"), "utf8")).not.toMatch(
       /export\s+async\s+function\s+fetchLatestBuild/,
     );
+  });
+});
+
+describe("不是 build 号的 build 永远到不了 wago(T453 第 2 轮)", () => {
+  const saved = process.env.DATAGEN_BUILD;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.DATAGEN_BUILD;
+    else process.env.DATAGEN_BUILD = saved;
+    vi.unstubAllGlobals();
+  });
+  const noFetch = () => {
+    const f = vi.fn(async () => {
+      throw new Error("fetch must not be called");
+    });
+    vi.stubGlobal("fetch", f);
+    return f;
+  };
+
+  it("fetchTable:空串 / undefined / latest-live / 旗标都在请求前拒掉", async () => {
+    const f = noFetch();
+    for (const b of ["", "undefined", LATEST_LIVE, "--help", "12.1.5"])
+      await expect(fetchTable("SpellName", b)).rejects.toThrow(
+        /Not a build number \(fetchTable SpellName\)/,
+      );
+    expect(f).not.toHaveBeenCalled();
+    expect(assertBuild("12.1.5.70391", "x")).toBe("12.1.5.70391");
+    expect(() => assertBuild(undefined, "where")).toThrow(/\(where\)/);
+  });
+
+  it("pinnedOrManifestBuild:清单里没有 build 号就拒，不发 ?build= / ?build=undefined", async () => {
+    delete process.env.DATAGEN_BUILD;
+    const f = noFetch();
+    const dir = mkdtempSync(join(tmpdir(), "gl-manifest-build-"));
+    const put = (name: string, body: string) => {
+      const p = join(dir, name);
+      writeFileSync(p, body);
+      return p;
+    };
+    const empty = put("empty.json", '{"build":""}');
+    const none = put("none.json", "{}");
+    const good = put("good.json", '{"build":"12.1.5.70391"}');
+    await expect(pinnedOrManifestBuild(empty)).rejects.toThrow(
+      new RegExp(`Not a build number \\(${empty}\\)`),
+    );
+    await expect(pinnedOrManifestBuild(none)).rejects.toThrow(
+      /Not a build number/,
+    );
+    expect(await pinnedOrManifestBuild(good)).toBe("12.1.5.70391");
+    // no pin and no manifest: refused like any unpinned run
+    await expect(
+      pinnedOrManifestBuild(join(dir, "missing.json")),
+    ).rejects.toThrow(/No build pinned/);
+    // the pin wins over the manifest, even a broken one
+    process.env.DATAGEN_BUILD = "12.1.5.70961";
+    expect(await pinnedOrManifestBuild(empty)).toBe("12.1.5.70961");
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("DATAGEN_BUILD 只有 wagoCsv 读:eval / analysis 脚本都走 pinnedBuild,latest-live 不会被当字面 build", () => {
+    const root = join(__dirname, "../../..");
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) {
+          if (e.name !== "node_modules") walk(p);
+        } else if (
+          /\.(ts|mts)$/.test(e.name) &&
+          !p.endsWith("lib/wagoCsv.ts")
+        ) {
+          if (
+            /env\.DATAGEN_BUILD\b|env\[["']DATAGEN_BUILD["']\]/.test(
+              readFileSync(p, "utf8"),
+            )
+          )
+            offenders.push(p.slice(root.length + 1));
+        }
+      }
+    };
+    for (const pkg of ["analysis", "eval", "parser"])
+      walk(join(root, pkg, "scripts"));
+    expect(offenders).toEqual([]);
   });
 });

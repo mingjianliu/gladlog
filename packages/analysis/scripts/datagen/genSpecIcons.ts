@@ -14,18 +14,17 @@
  * iconCache (with its permanent disk cache and per-session budget), the same
  * path as spell icons. See docs/DATA-COMPLIANCE.md.
  *
- * The build comes from datagen-manifest.json (same build as the other
- * artifacts); only without a manifest do we fetch the latest.
+ * Build: DATAGEN_BUILD (batch pin) > datagen-manifest.json (same build as the
+ * other artifacts); a manifest without a build number, or no pin and no
+ * manifest, is refused (`pinnedOrManifestBuild`, T453).
  */
-import fs from "fs-extra";
 
 import { writeArtifact } from "./lib/emit";
 import {
   assertColumns,
   fetchTable,
   parseCsv,
-  pinnedBuild,
-  resolveBuild,
+  pinnedOrManifestBuild,
 } from "./lib/wagoCsv";
 
 /** The same player-spec predicate as genCombatUnitEnums -- if the two diverge,
@@ -61,12 +60,7 @@ export async function main(): Promise<void> {
     "../../src/data/datagen-manifest.json",
     import.meta.url,
   ).pathname;
-  // the pin, else the manifest's build, else refused (`resolveBuild`)
-  const build =
-    (await pinnedBuild()) ??
-    (fs.existsSync(manifestPath)
-      ? (fs.readJsonSync(manifestPath) as { build: string }).build
-      : await resolveBuild());
+  const build = await pinnedOrManifestBuild(manifestPath);
 
   const spec = parseCsv(await fetchTable("ChrSpecialization", build));
   const mid = parseCsv(await fetchTable("ManifestInterfaceData", build));

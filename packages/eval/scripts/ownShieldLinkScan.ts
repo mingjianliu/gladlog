@@ -70,8 +70,10 @@
  * (`corpusFactScan5` absorb module's `report()` prints the same inventory).
  */
 import {
+  assertBuild,
   fetchTable,
   parseCsv,
+  pinnedBuild,
 } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
 import abilityEffects from "@gladlog/analysis/src/data/abilityEffectsGenerated.json";
 import spellNames from "@gladlog/analysis/src/data/spellNames.json";
@@ -113,17 +115,21 @@ if (!manifest) {
 }
 const every = Number(argOf("--every") ?? 1);
 const emit = process.argv.includes("--emit");
+// --build, else the pin (DATAGEN_BUILD, latest-live resolved), else the
+// inventory's (T453)
 const build =
-  argOf("--build") ??
-  process.env.DATAGEN_BUILD ??
-  (
-    JSON.parse(
-      readFileSync(
-        path.join(DATA, "talentEffectInventoryGenerated.json"),
-        "utf8",
-      ),
-    ) as { _meta: { build: string } }
-  )._meta.build;
+  (await pinnedBuild(argOf("--build"))) ??
+  assertBuild(
+    (
+      JSON.parse(
+        readFileSync(
+          path.join(DATA, "talentEffectInventoryGenerated.json"),
+          "utf8",
+        ),
+      ) as { _meta: { build?: unknown } }
+    )._meta.build,
+    "talentEffectInventoryGenerated.json",
+  );
 const cacheDir =
   process.env.DATAGEN_CACHE ??
   path.join(homedir(), ".cache", "gladlog-datagen");
