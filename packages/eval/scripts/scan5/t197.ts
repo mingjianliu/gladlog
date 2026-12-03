@@ -14,6 +14,15 @@
  *    kick lockout on its school, a stun the game does not let it through).
  *    Violation per named alternative. Kind = the dying unit's side, and
  *    `immunity locked too` when the card says 当时被控 of the immunity itself.
+ *  - `deathCheaperReadyWhileFree` (T464, codex 85-tk-L8-T464-1 #1):
+ *    counted — every alternative the card names. The gate above asks for a
+ *    free stretch anywhere in the lethal window, the readiness for the
+ *    death's instant: a violation when the alternative came off cooldown
+ *    inside the lethal window and the unit had no free stretch
+ *    (`MIN_FREE_GAP_SECONDS`) from then to the death (`deathWindowFreedom`
+ *    over that span). Kinds: whether the ready stretch is one the 3 s grace
+ *    trim dropped (`availableWindows` lacks it — offered since T464) or not
+ *    (offered before it too).
  */
 import { enemySourceIds } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import { analyzePlayerCCAndTrinket } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
@@ -26,6 +35,9 @@ import {
   cheaperAlternativesLedger,
   cheaperDefensivesAtDeath,
   deathOptionLock,
+  deathWindowFreedom,
+  LETHAL_WINDOW_SECONDS,
+  MIN_FREE_GAP_SECONDS,
 } from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
 import {
   type AtomicArenaCombat,
@@ -35,7 +47,10 @@ import {
 
 import { fmtS, type IRoundCtx } from "./ctx";
 
-export const CHECKS = ["deathCheaperUnpressable"] as const;
+export const CHECKS = [
+  "deathCheaperUnpressable",
+  "deathCheaperReadyWhileFree",
+] as const;
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.firstOwnerOfRound) return;
@@ -110,6 +125,40 @@ export function run(ctx: IRoundCtx): void {
             (c) => c.spellName === name && c.spellId !== cd.spellId,
           );
           if (!alt) continue;
+          {
+            const F = "deathCheaperReadyWhileFree";
+            ctx.bump(F);
+            const holds = (w: { fromSeconds: number; toSeconds: number }) =>
+              ev.atSeconds >= w.fromSeconds && ev.atSeconds <= w.toSeconds;
+            const w = (alt.readyWindows ?? alt.availableWindows).find(holds);
+            const readyS = w ? ev.atSeconds - w.fromSeconds : 0;
+            if (w && readyS < LETHAL_WINDOW_SECONDS) {
+              const free =
+                readyS > 0
+                  ? deathWindowFreedom(
+                      unit as ICombatUnit,
+                      cannotCastSourceIds,
+                      legacy.startTime,
+                      ev.atSeconds,
+                      readyS,
+                      alt.spellId,
+                      allUnits,
+                      { startTime: legacy.startTime, endTime: legacy.endTime },
+                      true,
+                    )
+                  : null;
+              if (!free || free.longestFreeS < MIN_FREE_GAP_SECONDS)
+                ctx.violate(
+                  F,
+                  alt.availableWindows.some(holds)
+                    ? "ready stretch over the grace (offered before T464 too)"
+                    : "ready stretch under the grace (offered since T464)",
+                  ctx.start + ev.atSeconds * 1000,
+                  `${unit.id}#${Math.floor(ev.atSeconds)}#${alt.spellId}`,
+                  `died ${fmtS(ev.atSeconds)} with ${imm.spellName} unused — the card offers ${name} (${alt.spellId}), ready for the last ${readyS.toFixed(1)}s, of which ${free?.longestFreeS.toFixed(1) ?? "0"}s free`,
+                );
+            }
+          }
           const lock = deathOptionLock({
             ...at,
             optionSpellId: alt.spellId,

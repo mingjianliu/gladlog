@@ -37,6 +37,12 @@
  *    without them: whether a button is offered never depends on a press
  *    later in the round (e878f487 0:23: Divine Protection). No caller gate
  *    is applied on either side. Kind: `depends on the flag`.
+ *  - `cheaperMultiChargeAtStretchStart` (codex 85-tk-L8-T464-1 #2):
+ *    counted — every multi-charge alternative the helper names at a press
+ *    (no caller gates). A violation when the press lies within 1 s of the
+ *    start of the alternative's ready stretch: the stretch is sampled on a
+ *    grid with the render slack and can open before the charge is back. An
+ *    upper bound on that shape.
  *  - `cheaperReadsReadyAtPress` (T464, codex 85-tk-L3-T440-1 #6): counted —
  *    the same presses. The helper names the buttons it names when every
  *    row's `availableWindows` is its `readyWindows` (ready at the press,
@@ -61,6 +67,7 @@ export const CHECKS = [
   "stayedInMenuDefAvail",
   "cheaperIgnoresBaselineFlag",
   "cheaperReadsReadyAtPress",
+  "cheaperMultiChargeAtStretchStart",
 ] as const;
 
 const HEADER = /^ {2}STAYED IN during enemy burst/;
@@ -282,6 +289,7 @@ export function run(ctx: IRoundCtx): void {
     }
   }
   const R = "cheaperReadsReadyAtPress";
+  const MC = "cheaperMultiChargeAtStretchStart";
   /** every row with its untrimmed ready stretches as the only windows */
   const untrimmed = ledger.map((cd) => {
     const { readyWindows, ...rest } = cd;
@@ -302,6 +310,35 @@ export function run(ctx: IRoundCtx): void {
         untrimmed as any,
         cast.timeSeconds,
       );
+      // codex 85-tk-L8-T464-1 #2: a multi-charge alternative named within
+      // a second of its ready stretch's start — the stretch is sampled on
+      // a grid with the render slack, so it can open before the charge is
+      // back. An upper bound on that shape: the press is not re-priced.
+      for (const n of ready) {
+        const alt = ledger.find(
+          (o: any) => o.spellName === n && o.spellId !== cd.spellId,
+        );
+        if (!alt || !((alt.charges ?? alt.maxChargesDetected ?? 1) > 1))
+          continue;
+        ctx.bump(MC);
+        const w = (alt.readyWindows ?? alt.availableWindows).find(
+          (x: any) =>
+            cast.timeSeconds >= x.fromSeconds &&
+            cast.timeSeconds <= x.toSeconds,
+        );
+        if (!w || w.fromSeconds === 0 || cast.timeSeconds - w.fromSeconds > 1)
+          continue;
+        ctx.violate(
+          MC,
+          named.includes(n)
+            ? "stretch over the grace (offered before T464 too)"
+            : "stretch under the grace (offered since T464)",
+          ctx.start + cast.timeSeconds * 1000,
+          `${owner.id}:${cd.spellId}:${alt.spellId}:${Math.floor(cast.timeSeconds)}`,
+          `${cd.spellName} at ${cast.timeSeconds.toFixed(1)}s: ${n} named, its ready stretch opened at ${w.fromSeconds.toFixed(1)}s`,
+          "",
+        );
+      }
       const lost = ready.filter((n) => !named.includes(n));
       if (lost.length === 0) continue;
       ctx.violate(
