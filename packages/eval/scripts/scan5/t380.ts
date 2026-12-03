@@ -18,9 +18,11 @@
  *    producer's predicates: its immunities (`saveAuraIntervals` with the
  *    enemies as the team, a logged application, `isImmunitySaveAura`,
  *    `killAttemptImmunityInWindow`), whether each covers the attempt's
- *    damage (`killAttemptImmunityCovers` over `killAttemptDamageBySchoolOf`,
- *    A30: its schools at least `SCHOOL_SAVE_MIN_SHARE` of the damage aimed
- *    at the target, landed and absorbed; with no damage it covers) and
+ *    damage (`killAttemptImmunityCoversUpTimeOf`, A30 as R133 reads it:
+ *    over the immunity's own up-time inside the attempt, an attack of the
+ *    attackers it refused, or its schools at least `SCHOOL_SAVE_MIN_SHARE`
+ *    of the damage aimed at the target, landed and absorbed; with no damage
+ *    it covers) and
  *    whether it held (a stealth-kind one a hit, `stealthEndedByHitInRound`,
  *    or its holder's own action, `stealthOwnActionEndS`, ended inside the
  *    round did not). Kinds:
@@ -44,7 +46,7 @@ import {
 import {
   extractKillAttempts,
   killAttemptDamageBySchoolOf,
-  killAttemptImmunityCovers,
+  killAttemptImmunityCoversUpTimeOf,
   killAttemptImmunityInWindow,
   killCreditEndMs,
   stealthEndedByHitInRound,
@@ -116,8 +118,16 @@ export function run(ctx: IRoundCtx): void {
         creditToMs,
         ctx.legacy,
       ));
+    // R133: each immunity over its own up-time inside the attempt
     const covers = immunities.filter((iv) =>
-      killAttemptImmunityCovers(iv.spellId, damageBySchool),
+      killAttemptImmunityCoversUpTimeOf(
+        iv,
+        target,
+        sides!.friends,
+        fromMs,
+        creditToMs,
+        ctx.legacy,
+      ),
     );
     // the producer's own break test (`attributeFailure`'s `brokeItself`):
     // a stealth-kind immunity a hit or its holder's own action ended

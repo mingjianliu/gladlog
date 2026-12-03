@@ -55,6 +55,8 @@ function scan(opts: {
   baited: boolean | null;
   unlogged?: boolean;
   rogueCastMs?: number;
+  /** the two hits' schools (11 s, 13 s) when they differ; `school` else */
+  schools?: [string, string];
 }): string[] {
   const { aura = BLESSING_OF_PROTECTION, auraMs = 12_000 } = opts;
   const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
@@ -113,7 +115,7 @@ function scan(opts: {
             },
           ]),
     ],
-    damageIn: [11_000, 13_000].map((ms) => ({
+    damageIn: [11_000, 13_000].map((ms, i) => ({
       logLine: row(LogEvent.SPELL_DAMAGE, ms),
       timestamp: START + ms,
       spellId: "1",
@@ -123,7 +125,7 @@ function scan(opts: {
       destUnitId: "r",
       effectiveAmount: -50_000,
       amount: -50_000,
-      spellSchoolId: opts.school,
+      spellSchoolId: opts.schools?.[i] ?? opts.school,
     })),
   };
   const players = [owner, mate, pal, rogue];
@@ -187,6 +189,29 @@ describe("killAttemptImmunityCoverage (T380)", () => {
     expect(scan({ cause: FORCED, school: SHADOW, baited: false })).toEqual([
       "forced, uncovered",
     ]);
+  });
+
+  it("R133: reads the share over the immunity's own up-time inside the attempt", () => {
+    // Blessing of Protection from 12 s: the physical hit at 11 s came before
+    // it, the shadow hit at 13 s while it was up — half physical over the
+    // attempt + 5 s, none of it while the blessing was up
+    expect(
+      scan({
+        cause: FORCED,
+        school: PHYSICAL,
+        schools: [PHYSICAL, SHADOW],
+        baited: false,
+      }),
+    ).toEqual(["forced, uncovered"]);
+    // …and the other way round it covers
+    expect(
+      scan({
+        cause: FORCED,
+        school: PHYSICAL,
+        schools: [SHADOW, PHYSICAL],
+        baited: true,
+      }),
+    ).toEqual([]);
   });
 
   it("flags a forced immunity the line does not read as forced", () => {

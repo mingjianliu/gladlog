@@ -1112,16 +1112,25 @@ export function wallForSchoolTest(
   const res = resolveMitigation(id, ctx);
   if (res) return res;
   const mask = limitedImmunitySchoolMask(id);
-  return mask === undefined
-    ? undefined
-    : {
-        spellId: id,
-        positional: false,
-        components: [
-          { kind: "immunity", schoolMask: mask, pctMin: 100, pctMax: 100 },
-        ],
-        unresolved: [],
-      };
+  return mask === undefined ? undefined : immunityWallOfMask(id, mask);
+}
+
+/** A school-limited immunity as one immunity component over `mask` — what
+ * `wallRefusedAttackOf` reads of an immunity with no `MITIGATION_TABLE` row
+ * (`wallForSchoolTest`, R116) and of the kill attempts' school-limited
+ * immunities (`killAttemptImmunityCoversUpTime`, R133). */
+export function immunityWallOfMask(
+  spellId: string,
+  mask: number,
+): IResolvedMitigation {
+  return {
+    spellId,
+    positional: false,
+    components: [
+      { kind: "immunity", schoolMask: mask, pctMin: 100, pctMax: 100 },
+    ],
+    unresolved: [],
+  };
 }
 
 /**

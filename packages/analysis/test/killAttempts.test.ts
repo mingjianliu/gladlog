@@ -2195,6 +2195,76 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     ]);
   });
 
+  it("R133 (GH #258 D1): a school-limited immunity's share is read over its own up-time inside the attempt", async () => {
+    await ensureAnalysisData();
+    const CLOAK = "31224";
+    const SUNFIRE = "164815";
+    // 8c340abf 3:54 in small: the target's Cloak of Shadows 11–13 s inside
+    // the stun 10–15 s; the go while it was up, then after it dropped (still
+    // inside the attempt + 5 s)
+    const cloaked = () =>
+      stunned({
+        auraEvents: [
+          ...stunAuras("e1", KIDNEY, 10, 5),
+          ...up(CLOAK, "e1", "e1", 11, 13),
+        ],
+        spellCastEvents: [press(CLOAK, "0000000000000000", 11)],
+      });
+    const at = (school: string, atS: number, amount: number): any => ({
+      ...dmg("f1", "e1", atS, amount),
+      spellId: school === "0x1" ? "1" : SUNFIRE,
+      spellSchoolId: school,
+    });
+    // only a swing landed while Cloak was up; 80 % of the attempt + 5 s is
+    // the magic after it — not "a full immunity" any more, the popped Cloak
+    const physicalWhileUp = run(
+      cloaked(),
+      attacker([at("0x1", 12, 20_000), at("0x40", 14, 80_000)]),
+    );
+    expect(physicalWhileUp.attribution?.immunityBaited).toBe(false);
+    expect(physicalWhileUp.attribution?.defensivePopped).toEqual([
+      "Cloak of Shadows",
+    ]);
+    // nothing landed while it was up: covers, as with no damage before
+    const quietWhileUp = run(
+      cloaked(),
+      attacker([at("0x1", 10.5, 20_000), at("0x40", 14, 80_000)]),
+    );
+    expect(quietWhileUp.attribution?.immunityBaited).toBe(true);
+    // the magic sent into it and refused (an IMMUNE miss, no amount) is the
+    // immunity working, whatever landed beside it
+    const refusedMiss: any = {
+      destUnitId: "e1",
+      spellId: SUNFIRE,
+      spellSchoolId: "0x40",
+      missType: "IMMUNE",
+      logLine: {
+        event: LogEvent.SPELL_MISSED,
+        timestamp: ms(12.5),
+        parameters: [],
+      },
+    };
+    const refused = run(cloaked(), {
+      ...attacker([at("0x1", 12, 20_000), at("0x40", 14, 80_000)]),
+      missesOut: [refusedMiss],
+    });
+    expect(refused.attribution?.immunityBaited).toBe(true);
+    expect(refused.attribution?.primary).toBe("immunity-baited");
+    // …a refused swing is not in its schools
+    const swingMissed = run(cloaked(), {
+      ...attacker([at("0x1", 12, 20_000), at("0x40", 14, 80_000)]),
+      missesOut: [
+        {
+          ...refusedMiss,
+          spellId: undefined,
+          spellSchoolId: undefined,
+          logLine: { ...refusedMiss.logLine, event: LogEvent.SWING_MISSED },
+        },
+      ],
+    });
+    expect(swingMissed.attribution?.immunityBaited).toBe(false);
+  });
+
   it("A7-补: Anti-Magic Shell is the save only when at least half of the team's damage was magic", async () => {
     await ensureAnalysisData();
     const dk = () =>
