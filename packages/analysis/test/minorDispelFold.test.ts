@@ -8,10 +8,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { purgeMatchesCast } from "../src/context/timelineSections/healerCastGapFiller";
 import {
+  DISPEL_EFFECT_PRESS_IDS,
   emitMinorDispelEntries,
   formatMinorDispelPart,
   MINOR_DISPEL_PASSIVE_TAG,
   MINOR_DISPEL_RIDER_TAG,
+  minorDispelOffSummon,
   minorDispelPartTag,
 } from "../src/context/timelineSections/minorDispels";
 import { BACKLASH_CC_SPELL_IDS } from "../src/data/backlashCc";
@@ -518,5 +520,154 @@ describe("reconstructDispelSummary — a pet's press on its owner is the owner's
   });
   it("a pet with no owner on the log stays the actor", () => {
     expect(summary("0000000000000000")[0]?.sourceName).toBe("Raptor");
+  });
+});
+
+describe("T489 (裁决 R124): 目标是召唤物的驱散写出来、不进统计", () => {
+  const T0 = 1_000_000;
+  const ICE_WALL = "353703";
+  const row = (
+    ms: number,
+    src: string,
+    dest: string,
+    spellId: string,
+    removed: string,
+    removedName: string,
+  ) => ({
+    ...makeDispelAction(T0 + ms, src, dest, spellId, removed, removedName),
+    spellName: "Mass Dispel",
+  });
+  const round = (wallOwner: string) => {
+    const priest = makeUnit("priest", {
+      name: "Priest-R-US",
+      reaction: CombatUnitReaction.Friendly,
+      spellCastEvents: [
+        {
+          ...makeSpellCastEvent(
+            "32375",
+            T0 + 37_000,
+            "",
+            "",
+            "priest",
+            "Priest-R-US",
+          ),
+          spellName: "Mass Dispel",
+        },
+      ],
+      actionOut: [
+        row(37_579, "priest", "monk", "32375", "445474", "Wither"),
+        row(37_579, "priest", "wall", "39897", ICE_WALL, "Ice Wall"),
+      ],
+    });
+    const monk = makeUnit("monk", {
+      name: "Monk-R-US",
+      reaction: CombatUnitReaction.Friendly,
+    });
+    const mage = makeUnit("mage", {
+      name: "Mage-R-US",
+      reaction: CombatUnitReaction.Hostile,
+    });
+    const wall = makeUnit("wall", {
+      name: "Ice Wall",
+      ownerId: wallOwner,
+      reaction: CombatUnitReaction.Hostile,
+    });
+    const units = [priest, monk, mage, wall];
+    const ds = reconstructDispelSummary(
+      [priest, monk] as never,
+      [mage] as never,
+      { startTime: T0, endTime: T0 + 120_000, units: units as never },
+      [],
+      [wall] as never,
+    );
+    return { ds, units };
+  };
+
+  it("51cdd502 0:37: 敌方法师墙上的冰墙被群体驱散拿掉 —— 单独一类，三个旧桶不变", () => {
+    const { ds } = round("mage");
+    expect(ds.summonTargetDispels).toHaveLength(1);
+    expect(ds.summonTargetDispels?.[0]).toMatchObject({
+      removedSpellId: ICE_WALL,
+      targetSummonUnitId: "wall",
+      targetOwnerName: "Mage-R-US",
+      targetOwnerFriendly: false,
+      sourceFriendly: true,
+    });
+    expect(ds.allyCleanse.map((e) => e.removedSpellId)).toEqual(["445474"]);
+    expect(ds.ourPurges).toEqual([]);
+    expect(ds.hostilePurges).toEqual([]);
+    expect(ds.missedPurgeWindows).toEqual([]);
+  });
+  it("对照: 主人不在名册上的单位不进任何一类", () => {
+    const { ds } = round("0000000000000000");
+    expect(ds.summonTargetDispels).toBeUndefined();
+  });
+  it("[MINOR DISPELS] 把它并进同一次按键，并写明是谁的召唤物", () => {
+    const { ds, units } = round("mage");
+    const lines: string[] = [];
+    emitMinorDispelEntries({
+      dispelSummary: ds,
+      pid: (n: string) => `2(${n.split("-")[0]})`,
+      enemyPid: (n: string) => `5(${n.split("-")[0]})`,
+      enemyDispelSummary: undefined,
+      addEntry: ((_: number, line: string) => lines.push(line)) as never,
+      _allUnits: units as never,
+      matchStartMs: T0,
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(
+      /^0:37 {2}\[MINOR DISPELS\] {3}2\(Priest\): Mass Dispel ×1 \(0:37 Wither、Ice Wall \(off 5\(Mage\)'s \w+\)\) \(low-priority, folded\)$/,
+    );
+    expect(lines[0]).toContain(minorDispelOffSummon("5(Mage)'s guardian"));
+  });
+  it("被动的一段不列被移除的效果，所以召唤物写在法术名后面、自成一段", () => {
+    const e = (over: Partial<IDispelEvent>) =>
+      ({
+        timeSeconds: 20,
+        dispelSpellId: "x",
+        dispelSpellName: "Wilderness Medicine",
+        removedSpellId: "188389",
+        removedSpellName: "Flame Shock",
+        sourceName: "Hunter",
+        isPetDispel: false,
+        priority: "Low",
+        dispelKind: "proc",
+        ...over,
+      }) as IDispelEvent;
+    const lines: string[] = [];
+    emitMinorDispelEntries({
+      dispelSummary: {
+        allyCleanse: [e({ timeSeconds: 20.2 })],
+        ourPurges: [],
+        hostilePurges: [],
+        summonTargetDispels: [
+          e({
+            targetSummonUnitId: "Pet-0-1-2-3-4-5",
+            targetOwnerName: "Hunter",
+            targetOwnerFriendly: true,
+            sourceFriendly: true,
+          }),
+        ],
+      } as never,
+      pid: (n: string) => `1(${n})`,
+      enemyPid: (n: string) => `4(${n})`,
+      enemyDispelSummary: undefined,
+      addEntry: ((_: number, line: string) => lines.push(line)) as never,
+      _allUnits: [],
+    });
+    expect(lines).toEqual([
+      "0:20  [MINOR DISPELS]   1(Hunter): Wilderness Medicine (off 1(Hunter)'s pet) (passive), Wilderness Medicine (passive) (low-priority, folded)",
+    ]);
+  });
+  it("表里的每个效果 id 和它的按键 id 都是语料里见过的法术", async () => {
+    const observed = new Set<string>(
+      (await import("../src/data/observedSpellIdsGenerated.json")).default.map(
+        String,
+      ),
+    );
+    for (const [effect, press] of Object.entries(DISPEL_EFFECT_PRESS_IDS)) {
+      expect(observed.has(effect), effect).toBe(true);
+      expect(observed.has(press), press).toBe(true);
+    }
   });
 });

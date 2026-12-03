@@ -1568,6 +1568,14 @@ export interface IDispelEvent {
   fatalUnitName?: string;
   fatalUnitSpec?: string;
   backlashCcSpellId?: string;
+  /** T489 (ruling R124), `summonTargetDispels` only: the removal came off a
+   * summon (pet, guardian, totem, a wall unit) — its unit id, the player it
+   * belongs to, and whether that player and the remover are on the
+   * summary's friendly side. */
+  targetSummonUnitId?: string;
+  targetOwnerName?: string;
+  targetOwnerFriendly?: boolean;
+  sourceFriendly?: boolean;
 }
 
 export interface IMissedCleanseWindow {
@@ -1872,6 +1880,17 @@ export interface IDispelSummary {
    * hand-built summaries need not carry it.
    */
   scopedMissedPurgeWindows?: IMissedPurgeWindow[];
+  /**
+   * T489 (GH #258 A3, user ruling R124 2026-12-02 「写出来，不进统计」):
+   * removals off a SUMMON of a rostered player (51cdd502 0:37: a Mass Dispel
+   * took Ice Wall off the enemy mage's wall unit), by either side. They were
+   * in no bucket. A separate array on purpose, the `lateCleanseWindows`
+   * reasoning: every reader of the three buckets above — the counts, the
+   * missed-purge accounting, the [PURGE] / [CLEANSE] lines — keeps exactly
+   * the universe it had; only [MINOR DISPELS] prints these, naming the
+   * summon. Optional so hand-built summaries need not carry it.
+   */
+  summonTargetDispels?: IDispelEvent[];
 }
 
 /**
@@ -3559,6 +3578,7 @@ function reconstructDispelSummaryUncached(
   const allyCleanse: IDispelEvent[] = [];
   const ourPurges: IDispelEvent[] = [];
   const hostilePurges: IDispelEvent[] = [];
+  const summonTargetDispels: IDispelEvent[] = [];
 
   // Cast index keyed on the RAW source GUID of each cast (pets index their
   // own casts — see dispelKind.ts). Built once per call over every unit.
@@ -3739,6 +3759,21 @@ function reconstructDispelSummaryUncached(
       } else if (srcEnemy && destFriendly) {
         // Enemy stripped a buff off us
         hostilePurges.push(event);
+      } else if ((srcFriendly || srcEnemy) && !destFriendly && !destEnemy) {
+        // T489 (R124): off a rostered player's summon — printed, in no count
+        const summon = destUnit ?? rosterUnitById.get(action.destUnitId);
+        const owner = summon?.ownerId
+          ? (friendlyPlayerById.get(summon.ownerId) ??
+            enemyPlayerById.get(summon.ownerId))
+          : undefined;
+        if (owner)
+          summonTargetDispels.push({
+            ...event,
+            targetSummonUnitId: action.destUnitId,
+            targetOwnerName: owner.name,
+            targetOwnerFriendly: friendlyPlayerById.has(owner.id),
+            sourceFriendly: srcFriendly,
+          });
       }
     }
   }
@@ -3746,6 +3781,7 @@ function reconstructDispelSummaryUncached(
   allyCleanse.sort((a, b) => a.timeSeconds - b.timeSeconds);
   ourPurges.sort((a, b) => a.timeSeconds - b.timeSeconds);
   hostilePurges.sort((a, b) => a.timeSeconds - b.timeSeconds);
+  summonTargetDispels.sort((a, b) => a.timeSeconds - b.timeSeconds);
 
   // Missed cleanse detection: Critical/High CC on friendly by enemy lasting > threshold without dispel.
   // SPELL_AURA_BROKEN_SPELL = broke from incoming damage (not a missed cleanse, the CC ended by other means).
@@ -5101,6 +5137,7 @@ function reconstructDispelSummaryUncached(
     ccEfficiency,
     missedPurgeWindows,
     scopedMissedPurgeWindows,
+    ...(summonTargetDispels.length > 0 ? { summonTargetDispels } : {}),
   };
 }
 

@@ -2835,6 +2835,18 @@ const INDEX_A: PredicateRow[] = [
     symbol: "MINOR_DISPEL_CAST_MERGE_S",
     mod: minorDispelsSection,
   },
+  // pipeline T489 (ruling R124): how [MINOR DISPELS] says a removal came off
+  // a summon, read by scan5/t489; a dispel row's effect id → its press
+  {
+    file: `${A}/context/timelineSections/minorDispels.ts`,
+    symbol: "minorDispelOffSummon",
+    mod: minorDispelsSection,
+  },
+  {
+    file: `${A}/context/timelineSections/minorDispels.ts`,
+    symbol: "DISPEL_EFFECT_PRESS_IDS",
+    mod: minorDispelsSection,
+  },
   // pipeline T119 (codex 85-tk-L-T119-1): the fold part a removal belongs
   // to and the events it folds, read by scan5/t119
   {

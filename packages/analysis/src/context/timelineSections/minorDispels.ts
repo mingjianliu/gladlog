@@ -20,7 +20,7 @@ import {
   DISPEL_CAST_MATCH_WINDOW_MS,
 } from "../../utils/dispelKind";
 import { fmtTime } from "../../utils/renderGrid";
-import { dispelActorLabel } from "../timelineHelpers";
+import { dispelActorLabel, summonKindOf } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
 export function emitMinorDispelEntries(
@@ -66,7 +66,8 @@ export function emitMinorDispelEntries(
     for (const c of unit.spellCastEvents ?? []) {
       if (
         c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
-        c.spellId !== e.dispelSpellId
+        (c.spellId !== e.dispelSpellId &&
+          c.spellId !== DISPEL_EFFECT_PRESS_IDS[e.dispelSpellId])
       )
         continue;
       const t = c.logLine.timestamp;
@@ -105,12 +106,18 @@ export function emitMinorDispelEntries(
   const foldMinor = (
     events: IDispelEvent[],
     labelOf: (name: string) => string,
+    /** T489: the label of the summon a removal came off, when it did */
+    summonOf?: (e: IDispelEvent) => string | undefined,
   ) => {
     for (const ev of events) {
-      let e: IDispelEvent & { castMs?: number } = ev;
+      let e: IDispelEvent & { castMs?: number; removedOff?: string } = ev;
+      const off = summonOf?.(e);
+      if (off !== undefined) e = { ...e, removedOff: off };
       // High/Critical riders are NOT on a [CLEANSE] line (D1), so they fold
-      // here under their tag instead of vanishing.
+      // here under their tag instead of vanishing. A removal off a summon
+      // has no line of its own at any priority (T489).
       if (
+        off === undefined &&
         (e.priority === "Critical" || e.priority === "High") &&
         e.dispelKind !== "rider"
       )
@@ -125,7 +132,10 @@ export function emitMinorDispelEntries(
       // is not passive — the unit pressed that button. Its own part.
       const tag = minorDispelPartTag(e);
       const sourceLabel = dispelActorLabel(e, labelOf, _allUnits);
-      const key = `${sourceLabel}|${spellName}|${tag ?? "d"}`;
+      // a passive part lists no removal, so one off a summon is its own
+      // part and says so
+      const offKey = off !== undefined && tag !== undefined ? off : "";
+      const key = `${sourceLabel}|${spellName}|${tag ?? "d"}|${offKey}`;
       const cur = minor.get(key);
       const castMs = castMsOf(e);
       if (castMs !== undefined) e = { ...e, castMs };
@@ -135,7 +145,9 @@ export function emitMinorDispelEntries(
       } else {
         minor.set(key, {
           sourceLabel,
-          spellName: tag ? `${spellName} ${tag}` : spellName,
+          spellName: tag
+            ? `${spellName}${offKey ? ` ${minorDispelOffSummon(offKey)}` : ""} ${tag}`
+            : spellName,
           passive,
           events: [e],
           firstSeconds: e.timeSeconds,
@@ -147,6 +159,27 @@ export function emitMinorDispelEntries(
   foldMinor(dispelSummary.ourPurges, pid);
   foldMinor(dispelSummary.hostilePurges, enemyPid);
   if (enemyDispelSummary) foldMinor(enemyDispelSummary.allyCleanse, enemyPid);
+  // T489 (ruling R124): removals off a rostered player's summon, by either
+  // side — printed here naming the summon, in no count
+  const summonLabel = (e: IDispelEvent): string | undefined => {
+    if (!e.targetSummonUnitId || !e.targetOwnerName) return undefined;
+    const summon = _allUnits?.find((u) => u.id === e.targetSummonUnitId);
+    const ownerLabel = (e.targetOwnerFriendly ? pid : enemyPid)(
+      e.targetOwnerName,
+    );
+    return `${ownerLabel}'s ${summonKindOf(e.targetSummonUnitId, summon)}`;
+  };
+  const offSummon = dispelSummary.summonTargetDispels ?? [];
+  foldMinor(
+    offSummon.filter((e) => e.sourceFriendly === true),
+    pid,
+    summonLabel,
+  );
+  foldMinor(
+    offSummon.filter((e) => e.sourceFriendly !== true),
+    enemyPid,
+    summonLabel,
+  );
 
   type MinorPart = typeof minor extends Map<string, infer V> ? V : never;
   const bySource = new Map<string, MinorPart[]>();
@@ -208,6 +241,22 @@ export function minorDispelPartTag(
   return e.riderOfOwnCast ? MINOR_DISPEL_RIDER_TAG : MINOR_DISPEL_PASSIVE_TAG;
 }
 
+/** T489 (ruling R124): how a removal off a summon says so — after the
+ * removed effect's name on a deliberate part, after the spell on a passive
+ * one. scan5/t489 reads the printed form through this. */
+export const minorDispelOffSummon = (summonLabel: string): string =>
+  `(off ${summonLabel})`;
+
+/**
+ * T489 (ruling R124): a dispel row's spell id → the press that made it, when
+ * the row carries the effect's own id — Mass Dispel's removal of a beneficial
+ * effect logs 39897 under the 32375 press (51cdd502 0:37), so its removals
+ * fold into that press.
+ */
+export const DISPEL_EFFECT_PRESS_IDS: Readonly<Record<string, string>> = {
+  "39897": "32375",
+};
+
 /** Removals of one source + dispel spell this close together are one cast. */
 export const MINOR_DISPEL_CAST_MERGE_S = 0.05;
 /** Casts listed per part before `+N`. */
@@ -229,6 +278,8 @@ export function formatMinorDispelPart(m: {
       Partial<Pick<IDispelEvent, "hasDispelPenalty" | "backlashCcSpellId">> & {
         /** the dispeller's press it came from (epoch ms), when found */
         castMs?: number;
+        /** T489: the summon it came off (`X's pet`), when it did */
+        removedOff?: string;
       }
   >;
 }): string {
@@ -254,7 +305,9 @@ export function formatMinorDispelPart(m: {
     backlash?: string;
   }> = [];
   for (const e of [...m.events].sort((a, b) => a.timeSeconds - b.timeSeconds)) {
-    const name = getEnglishSpellName(e.removedSpellId, e.removedSpellName);
+    const name =
+      getEnglishSpellName(e.removedSpellId, e.removedSpellName) +
+      (e.removedOff ? ` ${minorDispelOffSummon(e.removedOff)}` : "");
     // one press, one cast: its removals by the press they came from, else
     // (no press found) by the merge window
     let c = casts.find((k) =>

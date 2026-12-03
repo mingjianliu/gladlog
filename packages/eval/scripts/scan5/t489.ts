@@ -13,6 +13,7 @@
  *    `DISPEL_EFFECT_PRESS_IDS` effect id (51cdd502 0:37: Mass Dispel 39897
  *    took Ice Wall off the enemy mage's wall unit, no line named it).
  */
+import { minorDispelOffSummon } from "@gladlog/analysis/src/context/timelineSections/minorDispels";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import type { IRoundCtx } from "./ctx";
@@ -50,7 +51,7 @@ export function run(ctx: IRoundCtx): void {
         minor.some(
           (l) =>
             new RegExp(`\\[MINOR DISPELS\\]\\s+${removerPid}\\(`).test(l) &&
-            l.includes(`(off ${ownerPid}(`),
+            l.includes(minorDispelOffSummon(`${ownerPid}(`).slice(0, -1)),
         );
       if (printed) continue;
       ctx.violate(

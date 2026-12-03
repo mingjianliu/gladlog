@@ -52,6 +52,7 @@ import {
   DARK_SIMULACRUM_COPY_BUFF_ID,
   DARK_SIMULACRUM_ID,
 } from "../context/timelineSections/friendlyUtilityPress";
+import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
 import {
   AURA_MASTERY_ID,
   AURA_MASTERY_IMMUNITY_AURA_ID,
@@ -455,6 +456,16 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // data/
   t("SPELL_CATEGORIES", "data/spellCategories.ts", "mixed", () =>
     keys(SPELL_CATEGORIES),
+  ),
+  // T489 (ruling R124): a dispel row's effect id → the press that made it
+  t(
+    "DISPEL_EFFECT_PRESS_IDS",
+    "context/timelineSections/minorDispels.ts",
+    "mixed",
+    () => [
+      ...keys(DISPEL_EFFECT_PRESS_IDS),
+      ...Object.values(DISPEL_EFFECT_PRESS_IDS),
+    ],
   ),
   t("classMetadata", "data/classSpells.ts", "cast", () =>
     classMetadata.flatMap((c) => c.abilities.map((a) => a.spellId)),
