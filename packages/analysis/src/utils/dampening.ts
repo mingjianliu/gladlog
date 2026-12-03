@@ -416,7 +416,12 @@ export function formatDampeningForContext(
   // Short matches where dampening barely moved: emit an explicit n/a line instead of
   // silently omitting the section — full-scale audit judges read the absence as missing
   // data (a sufficiency ding) rather than "considered and irrelevant".
-  if (durationSeconds < 90 && finalDamp < 0.15) {
+  // …and only when the logged stacks never rose: a round whose dampening
+  // climbed before it ended did ramp, short or not (pipeline T500, GH #257
+  // c7: 78ae1848 r0, 12 stacks at 1:02 and 14 at 1:07 of a 69 s round read
+  // "ended before dampening ramped (14% at end)")
+  const ramped = timeline.some((p) => p.dampening > timeline[0].dampening);
+  if (durationSeconds < 90 && finalDamp < 0.15 && !ramped) {
     return [
       // Snap to the render grid: MATCH FACTS' Duration uses fmtTime (floor),
       // so using Math.round here would make a 36.8s match report 37s in one
