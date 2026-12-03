@@ -100,6 +100,7 @@ import {
   reconstructEnemyCDTimeline,
   roundEndEndsEffect,
 } from "@gladlog/analysis/src/utils/enemyCDs";
+import { isGroundableMiss } from "@gladlog/analysis/src/utils/groundingRedirects";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -823,7 +824,11 @@ function groundingAteOmitted(ctx: IRoundCtx): void {
         r.f[5] === totem &&
         r.f[12] === "IMMUNE" &&
         hostile(r.f[1]) &&
-        !casts.some((c) => c.f[1] === r.f[1] && r.ms - c.ms <= 3000)
+        !casts.some((c) => c.f[1] === r.f[1] && r.ms - c.ms <= 3000) &&
+        // the producer's own test of the row (pipeline T481, branch review
+        // 85-tk-L3-T481-1 #4): an area effect the totem stood in is no
+        // redirect, and its absence from the line no omission
+        groundableRow(ctx, r.f[1]!, totem, r.ms, nameOf(r.f[9], r.f[10]))
       ) {
         const n = nameOf(r.f[9], r.f[10]);
         // only the trap shape: a ground cast of that name by the caster
@@ -1316,3 +1321,26 @@ export const state = () => ({ variantSource });
 export const load = (s: ReturnType<typeof state>): void => {
   ({ variantSource } = s);
 };
+
+/** `isGroundableMiss` for a raw SPELL_MISSED row on a totem: the caster's
+ * own miss row of that instant and name. True when the row cannot be found
+ * (the check then stands as it was). */
+function groundableRow(
+  ctx: IRoundCtx,
+  casterId: string,
+  totemId: string,
+  ms: number,
+  name: string,
+): boolean {
+   
+  const units = Object.values((ctx.legacy as any).units ?? {}) as any[];
+  const caster = units.find((u) => u.id === casterId);
+   
+  const miss = ((caster?.missesOut ?? []) as any[]).find(
+    (m) =>
+      m.logLine.timestamp === ms &&
+      m.destUnitId === totemId &&
+      nameOf(m.spellId, m.spellName) === name,
+  );
+  return !caster || !miss || isGroundableMiss(caster, miss, units);
+}

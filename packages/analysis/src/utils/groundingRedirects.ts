@@ -84,7 +84,18 @@ export function isGroundableMiss(
     sameSpell(r.spellId, spellId) &&
     r.destUnitId !== totemId &&
     Math.abs(r.logLine.timestamp - ts) <= GROUNDING_SAME_CAST_MS;
-  if ((caster.damageOut ?? []).some(near)) return false;
+  // the cast's own hit: not a periodic tick of an earlier cast of the
+  // spell, and not a pet's damage folded into the owner's rows (branch
+  // review 85-tk-L3-T481-1 #3)
+  if (
+    (caster.damageOut ?? []).some(
+      (d) =>
+        near(d) &&
+        d.logLine.event !== LogEvent.SPELL_PERIODIC_DAMAGE &&
+        (!d.srcUnitId || d.srcUnitId === caster.id),
+    )
+  )
+    return false;
   if ((caster.missesOut ?? []).some(near)) return false;
   return !units.some(
     (u) =>
