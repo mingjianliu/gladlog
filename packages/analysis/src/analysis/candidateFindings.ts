@@ -50,6 +50,7 @@ import {
   traceDecision,
 } from "../facts/decisionTrace";
 import { absorbContributionsInWindow } from "../utils/absorbShields";
+import { combatUpToArenaLeave, rawStreamsInRound } from "../utils/arenaLeave";
 import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
 import { bracketKey } from "../utils/bracketKey";
@@ -618,6 +619,12 @@ export function extractCandidateFindings(
   // pipeline T108: every vision-obscured refusal carries what obscured its
   // target before any candidate words it (`buildMatchContext` tags the same
   // way; a stream tagged once is passed through as it is)
+  // pipeline T490 (user ruling R125): the round ends where a player left
+  // the arena (`buildMatchContext` cuts the same way)
+  if (combat) {
+    combat = combatUpToArenaLeave(combat);
+    rawStreams = rawStreamsInRound(rawStreams, combat);
+  }
   rawStreams = withVisionObscuredCauses(rawStreams, combat);
   const out: CandidateEvent[] = [];
   const units = Object.values(combat?.units ?? {}) as any[];

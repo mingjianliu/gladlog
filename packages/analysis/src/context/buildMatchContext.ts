@@ -24,6 +24,11 @@ import { zoneMetadata } from "../data/zoneMetadata";
 import { allyCopyLegendPhrase } from "../utils/allyCopyWall";
 import { buildArchetypeInjectionHeader } from "../utils/archetypeInjection";
 import {
+  combatUpToArenaLeave,
+  rawStreamsInRound,
+  unitInRound,
+} from "../utils/arenaLeave";
+import {
   analyzeBurstLedger,
   auditWindowTargeting,
   formatBurstLedgerForContext,
@@ -193,6 +198,20 @@ export function buildMatchContext(
     rawStreams?: RawStreams;
   } = {},
 ): string {
+  // pipeline T490 (user ruling R125): a player leaving the arena ends the
+  // analysed span — the round read from here on is the round up to that
+  // instant, for every reader below
+  const round = combatUpToArenaLeave(combat);
+  if (round !== combat) {
+    friends = friends.map((u) => unitInRound(round, u));
+    enemies = enemies.map((u) => unitInRound(round, u));
+    options = {
+      ...options,
+      owner: options.owner && unitInRound(round, options.owner),
+      rawStreams: rawStreamsInRound(options.rawStreams, round),
+    };
+    combat = round;
+  }
   // pipeline T108: every vision-obscured refusal carries what obscured its
   // target before any line words it
   if (options.rawStreams)

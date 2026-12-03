@@ -134,6 +134,7 @@ import * as talentScriptedCooldowns from "@gladlog/analysis/src/data/talentScrip
 import { PRODUCTION_FACT_CONFIG } from "@gladlog/analysis/src/facts/factProviderConfig";
 import * as advancedActions from "@gladlog/analysis/src/utils/advancedActions";
 import * as allyCopyWall from "@gladlog/analysis/src/utils/allyCopyWall";
+import * as arenaLeave from "@gladlog/analysis/src/utils/arenaLeave";
 import * as auraActivationEra from "@gladlog/analysis/src/utils/auraActivationEra";
 import * as auraEndCause from "@gladlog/analysis/src/utils/auraEndCause";
 import * as auraIntervals from "@gladlog/analysis/src/utils/auraIntervals";
@@ -3165,6 +3166,16 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/advancedActions.ts`,
     symbol: "arenaLeaveCutIndex",
     mod: advancedActions,
+  },
+  {
+    file: `${A}/utils/arenaLeave.ts`,
+    symbol: "arenaLeave",
+    mod: arenaLeave,
+  },
+  {
+    file: `${A}/utils/arenaLeave.ts`,
+    symbol: "combatUpToArenaLeave",
+    mod: arenaLeave,
   },
   {
     file: `${A}/utils/castPress.ts`,

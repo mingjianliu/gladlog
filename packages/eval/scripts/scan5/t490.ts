@@ -8,14 +8,17 @@
  * priest as present).
  *
  *  - `lineAfterArenaLeave`: counted — every timestamped line of a round in
- *    which a player left. Violation: the line's second is after the second
- *    of the round's first leave. Kind: the line's tag.
+ *    which a player left (the producer's `arenaLeave` on the round as
+ *    logged — one predicate for the cut and the check). Violation: the
+ *    line's second is after the second of that leave. Kind: the line's tag.
  *  - out of the total, `inventory | first leave before the logged end by`:
  *    one fact per round with a leave, by how long before the round's
  *    logged end it was (the round's own end takes the aura off every
  *    player up to a few hundred ms before the end row), and whether
  *    another living player kept the aura at least a second longer.
  */
+import { arenaLeave } from "@gladlog/analysis/src/utils/arenaLeave";
+
 import { type IRoundCtx, tsOf } from "./ctx";
 
 export const CHECKS = ["lineAfterArenaLeave"] as const;
@@ -41,16 +44,22 @@ const bucket = (ms: number): string =>
 
 export function run(ctx: IRoundCtx): void {
   const C = "lineAfterArenaLeave";
+  // the round as logged: `ctx.legacy` is already cut at the leave
+  const logged: any = ctx.logged;
+  const loggedEnd: number = logged.endTime;
+  const players = (Object.values(logged.units ?? {}) as any[]).filter(
+    (u) => u.info,
+  );
   let first: { unit: any; ms: number } | undefined;
   const offAt = new Map<string, number | undefined>();
-  for (const unit of ctx.players) {
+  for (const unit of players) {
     let ms: number | undefined;
     for (const a of (unit.auraEvents ?? []) as any[])
       if (
         String(a.spellId) === DAMPENING &&
         a.logLine.event === "SPELL_AURA_REMOVED" &&
         tsOf(a) >= ctx.start &&
-        tsOf(a) <= ctx.end &&
+        tsOf(a) <= loggedEnd &&
         (ms === undefined || tsOf(a) < ms)
       )
         ms = tsOf(a);
@@ -64,10 +73,9 @@ export function run(ctx: IRoundCtx): void {
       continue;
     if (!first || ms < first.ms) first = { unit, ms };
   }
-  if (!first) return;
-  const leave = first;
-  if (ctx.firstOwnerOfRound) {
-    const stayed = ctx.players.some((u: any) => {
+  if (first && ctx.firstOwnerOfRound) {
+    const leave = first;
+    const stayed = players.some((u: any) => {
       if (u.id === leave.unit.id) return false;
       if (
         ((u.deathRecords ?? []) as any[]).some(
@@ -80,12 +88,18 @@ export function run(ctx: IRoundCtx): void {
     });
     ctx.violate(
       C,
-      `${INVENTORY} ${bucket(ctx.end - leave.ms)}${stayed ? ", another player stayed ≥ 1 s" : ""}`,
+      `${INVENTORY} ${bucket(loggedEnd - leave.ms)}${stayed ? ", another player stayed ≥ 1 s" : ""}`,
       leave.ms,
       `${leave.unit.name}#left`,
-      `${leave.unit.name} left at ${((leave.ms - ctx.start) / 1000).toFixed(2)}s; the round ends ${((ctx.end - ctx.start) / 1000).toFixed(2)}s`,
+      `${leave.unit.name} left at ${((leave.ms - ctx.start) / 1000).toFixed(2)}s; the round ends ${((loggedEnd - ctx.start) / 1000).toFixed(2)}s`,
     );
   }
+  const cut = arenaLeave(logged);
+  if (!cut) return;
+  const leave = {
+    ms: cut.atMs,
+    unit: players.find((u) => u.id === cut.unitId) ?? { name: cut.unitId },
+  };
   const leaveSec = Math.floor((leave.ms - ctx.start) / 1000);
   ctx.lines.forEach((l, i) => {
     const m = LINE.exec(l);
@@ -98,7 +112,7 @@ export function run(ctx: IRoundCtx): void {
       `[${m[3]!.trim()}]`,
       ctx.start + sec * 1000,
       `line#${i}`,
-      `a line at ${m[1]}:${m[2]}; ${leave.unit.name} left at ${((leave.ms - ctx.start) / 1000).toFixed(2)}s (the round ends ${((ctx.end - ctx.start) / 1000).toFixed(2)}s)`,
+      `a line at ${m[1]}:${m[2]}; ${leave.unit.name} left at ${((leave.ms - ctx.start) / 1000).toFixed(2)}s (the log ends ${((loggedEnd - ctx.start) / 1000).toFixed(2)}s)`,
       l.trim().slice(0, 200),
     );
   });

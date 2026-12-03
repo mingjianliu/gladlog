@@ -12,6 +12,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { combatUpToArenaLeave } from "@gladlog/analysis/src/utils/arenaLeave";
 import {
   parseRawStreams,
   type RawStreamsAbsolute,
@@ -57,7 +58,10 @@ export interface IContext {
   menu: string;
   /** the round's raw combat-log lines */
   rawLines: string[];
+  /** the round as the product reads it: cut where a player left the arena
+   * (T490); `logged` is the round as the log has it */
   legacy: any;
+  logged: any;
   units: any[];
   /** units with `info` (players) */
   players: any[];
@@ -84,6 +88,7 @@ interface IRound {
   item: GladMatch;
   rawLines: string[];
   legacy: any;
+  logged: any;
   units: any[];
   players: any[];
   byName: Map<string, any>;
@@ -195,7 +200,10 @@ function deepFreeze(o: any, seen = new Set<object>()): void {
 }
 
 function buildRound(item: GladMatch, freeze: boolean): IRound {
-  const legacy: any = toLegacyMatch({ ...item, rawLines: [] } as GladMatch);
+  const logged: any = toLegacyMatch({ ...item, rawLines: [] } as GladMatch);
+  // the round the product reads: up to a player's leaving the arena (T490,
+  // `combatUpToArenaLeave` — the entry points' own cut)
+  const legacy: any = combatUpToArenaLeave(logged);
   const units = Object.values(legacy.units ?? {}) as any[];
   const start: number = legacy.startTime;
   const end: number = legacy.endTime;
@@ -203,6 +211,7 @@ function buildRound(item: GladMatch, freeze: boolean): IRound {
     item,
     rawLines: ((item as any).rawLines ?? []) as string[],
     legacy,
+    logged,
     units,
     players: units.filter((u) => u.info),
     byName: new Map(units.map((u) => [u.name, u])),
@@ -213,7 +222,7 @@ function buildRound(item: GladMatch, freeze: boolean): IRound {
       playableEndMs(legacy as never, units as never) ?? Infinity,
     ),
   };
-  if (freeze) deepFreeze([legacy, item]);
+  if (freeze) deepFreeze([legacy, logged, item]);
   return round;
 }
 
@@ -395,6 +404,7 @@ export function forEachContext(
       menu,
       rawLines: r.rawLines,
       legacy: r.legacy,
+      logged: r.logged,
       units: r.units,
       players: r.players,
       byName: r.byName,

@@ -2717,6 +2717,11 @@ export function getTopDamageSourcesInWindow(
 
 // ── [MATCH END] block (F96) ───────────────────────────────────────────────────
 
+/** What `[MATCH END]` says when the round was cut at a leave (T490): the
+ * log runs on, and nothing after this instant is read. */
+export const ARENA_LEFT_NOTE = (label: string): string =>
+  `(${label} left the arena here; the log runs on, nothing after this is read)`;
+
 export function buildMatchEndBlock(params: {
   matchStartMs: number;
   matchEndMs: number;
@@ -2729,6 +2734,9 @@ export function buildMatchEndBlock(params: {
   enemyDeaths: Array<{ name: string; atSeconds: number }>;
   pid: (name: string) => string;
   enemyPid: (name: string) => string;
+  /** T490: the round was cut where this player left the arena — its label
+   * (`pid` / `enemyPid`), said on the line */
+  leftArena?: string;
 }): string[] {
   const {
     matchEndMs,
@@ -2756,7 +2764,12 @@ export function buildMatchEndBlock(params: {
     finalDampPct !== null ? `   damp: ${Math.round(finalDampPct)}%` : "";
 
   lines.push("");
-  lines.push(`${fmtTime(matchEndSeconds)}  [MATCH END]${dampStr}`);
+  // T490 (user ruling R125): a player leaving the arena ends the analysed
+  // span; the line says whose leave it stands at
+  const leftStr = params.leftArena
+    ? `   ${ARENA_LEFT_NOTE(params.leftArena)}`
+    : "";
+  lines.push(`${fmtTime(matchEndSeconds)}  [MATCH END]${dampStr}${leftStr}`);
 
   // Build sets of dead players for quick lookup
   const deadFriendlyNames = new Set(friendlyDeaths.map((d) => d.name));
