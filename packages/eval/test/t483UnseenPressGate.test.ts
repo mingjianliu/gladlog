@@ -133,11 +133,9 @@ describe("T483 — the unseen [PRESS] line against the log", () => {
       ...batchWith(DASH_LIKE, BATCH_S).slice(-1),
     ]);
     const all = scan(both, [TAGGED]);
-    const wanted = all.counted.get("unseenPressLine") ?? 0;
-    // only meaningful when the product reads both as unseen presses
-    if (wanted === 2)
-      expect(all.seen).toEqual([{ check: "unseenPressLine", kind: "noLine" }]);
-    else expect(wanted).toBe(1);
+    // both are unseen presses, and only the first has its line
+    expect(all.counted.get("unseenPressLine")).toBe(2);
+    expect(all.seen).toEqual([{ check: "unseenPressLine", kind: "noLine" }]);
   });
 
   it("a tagged line that states a length or a return", () => {
