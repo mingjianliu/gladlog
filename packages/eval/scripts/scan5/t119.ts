@@ -34,7 +34,7 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 ]);
 
 const LINE =
-  /^\s*(\d+:\d\d)\s+\[MINOR DISPELS\]\s+(\d+)\([^)]*\)('s \w+)?: (.*) \(low-priority, folded\)\s*$/;
+  /^\s*(\d+:\d\d)\s+\[MINOR DISPELS\]\s+(\d+)\([^)]*\)('s \w+)?: (.*?)(?: \(low-priority, folded\))?\s*$/;
 const PART = /^(.+?) \((passive|side effect of the cast)\)(?: x\d+)?$/;
 
 /** top-level `, ` split (a deliberate part's list nests `, +N`) */

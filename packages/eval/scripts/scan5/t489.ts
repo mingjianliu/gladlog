@@ -9,19 +9,23 @@
  *    fold's own cutoff): the product's own
  *    bucket (`IDispelSummary.summonTargetDispels`) and, against it, the log's
  *    rows (SPELL_DISPEL / SPELL_STOLEN by a rostered player or a unit one
- *    owns, on a non-player with a rostered `ownerId`). A violation when no
- *    `[MINOR DISPELS]` line of the remover says it: for a deliberate
- *    removal, the removed effect followed by `(off <owner pid>(…`
- *    (`minorDispelOffSummon`, the printed form); for a passive / rider one,
- *    the dispelling spell followed by it (a passive part lists no effect).
- *    Kinds: `deliberate` / `passive` and the target GUID's type; `row not in
+ *    owns, on a non-player with a rostered `ownerId`). User ruling
+ *    2026-12-03: only a deliberate press is printed
+ *    (`summonRemovalIsPrinted`, the fold's own predicate), and a line
+ *    holding a High / Critical one drops its `(low-priority, folded)` tail.
+ *    A violation when no `[MINOR DISPELS]` line of the remover says a
+ *    deliberate removal — the removed effect followed by `(off <owner
+ *    pid>(…` (`minorDispelOffSummon`, the printed form); when every line
+ *    saying a High / Critical one ends with the tail; or when a passive /
+ *    rider one is printed in the pre-ruling form (`passive: printed`).
+ *    Kinds: `deliberate` and the target GUID's type; `row not in
  *    the bucket` for a log row the product does not hold. Per effect, not
  *    per row: two removals of one effect off one owner's summons by one
  *    remover are satisfied by one mention (codex 85-tk-L8-T489-1 #4 — the
  *    first form asked only for the owner's pid on any line of the remover).
  *  - `summonTargetDispelShape`: an inventory of the same removals, none a
- *    violation of a rule yet — `priority <P>` for a High / Critical one (the
- *    fold's `(low-priority, folded)` tail stands on its line, codex #8),
+ *    violation of a rule — `priority <P>` for a High / Critical one,
+ *    `passive, not printed: <GUID type>` for the ones the ruling leaves out,
  *    `after the round's end` (not printed, codex #7), `no rostered owner:
  *    <GUID type>` for a log row on a non-player no roster player owns (the
  *    upper bound of codex #3's unresolved owner).
@@ -32,8 +36,9 @@
  */
 import {
   DISPEL_EFFECT_PRESS_IDS,
+  MINOR_DISPEL_FOLD_TAIL,
   minorDispelOffSummon,
-  minorDispelPartTag,
+  summonRemovalIsPrinted,
 } from "@gladlog/analysis/src/context/timelineSections/minorDispels";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
@@ -46,7 +51,9 @@ import { LogEvent } from "@gladlog/parser-compat";
 import type { IRoundCtx } from "./ctx";
 
 /** an inventory, not a rule (codex 85-tk-L8-T489-1b #2) */
-export const MEASURED_ONLY = ["summonTargetDispelShape"] as const;
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "summonTargetDispelShape",
+]);
 export const CHECKS = [
   "summonTargetDispelPrinted",
   "summonTargetDispelShape",
@@ -126,34 +133,76 @@ export function run(ctx: IRoundCtx): void {
       ctx.violate(S, "after the round's end", atMs, key, what, "");
       continue;
     }
-    if (e.priority === "Critical" || e.priority === "High")
-      ctx.violate(S, `priority ${e.priority}`, atMs, key, what, "");
+    const high = e.priority === "Critical" || e.priority === "High";
+    const printed = summonRemovalIsPrinted(e);
+    if (high)
+      ctx.violate(
+        S,
+        `priority ${e.priority}${printed ? "" : " (passive, not printed)"}`,
+        atMs,
+        key,
+        what,
+        "",
+      );
     ctx.bump(C);
     const removerPid = ctx.pidOf(e.sourceName);
     const ownerPid =
       e.targetOwnerName === undefined
         ? undefined
         : ctx.pidOf(e.targetOwnerName);
-    const passive = minorDispelPartTag(e) !== undefined;
-    const said =
-      (passive
-        ? e.dispelSpellName
-        : getEnglishSpellName(e.removedSpellId, e.removedSpellName)) +
-      ` ${minorDispelOffSummon(`${ownerPid}(`).slice(0, -1)}`;
-    if (
-      removerPid !== undefined &&
-      ownerPid !== undefined &&
-      minor.some((l) => l.pid === String(removerPid) && l.text.includes(said))
-    )
+    const off = ` ${minorDispelOffSummon(`${ownerPid}(`).slice(0, -1)}`;
+    const linesOf = (said: string) =>
+      removerPid === undefined || ownerPid === undefined
+        ? []
+        : minor.filter(
+            (l) => l.pid === String(removerPid) && l.text.includes(said),
+          );
+    if (!printed) {
+      // ruling (1) = b: a passive / rider removal off a summon has no line
+      ctx.violate(
+        S,
+        `passive, not printed: ${typeOf(e.targetSummonUnitId)}`,
+        atMs,
+        key,
+        what,
+        "",
+      );
+      const stray = linesOf(e.dispelSpellName + off);
+      if (stray.length > 0)
+        ctx.violate(
+          C,
+          "passive: printed",
+          atMs,
+          key,
+          what,
+          stray[0]!.text.slice(0, 200),
+        );
       continue;
-    ctx.violate(
-      C,
-      `${passive ? "passive" : "deliberate"}: ${typeOf(e.targetSummonUnitId)} target not printed`,
-      atMs,
-      key,
-      `${what} — no [MINOR DISPELS] line of ${removerPid ?? "?"} says \`${said}\``,
-      "",
-    );
+    }
+    const said =
+      getEnglishSpellName(e.removedSpellId, e.removedSpellName) + off;
+    const lines = linesOf(said);
+    if (lines.length === 0) {
+      ctx.violate(
+        C,
+        `deliberate: ${typeOf(e.targetSummonUnitId)} target not printed`,
+        atMs,
+        key,
+        `${what} — no [MINOR DISPELS] line of ${removerPid ?? "?"} says \`${said}\``,
+        "",
+      );
+      continue;
+    }
+    // ruling (3) = b: its line does not call itself low-priority
+    if (high && lines.every((l) => l.text.endsWith(MINOR_DISPEL_FOLD_TAIL)))
+      ctx.violate(
+        C,
+        `priority ${e.priority}: its line ends \`(low-priority, folded)\``,
+        atMs,
+        key,
+        what,
+        lines[0]!.text.slice(0, 200),
+      );
   }
 
   // the log's own rows, against the bucket
