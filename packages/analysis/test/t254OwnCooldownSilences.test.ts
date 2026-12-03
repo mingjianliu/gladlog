@@ -9,6 +9,7 @@ import {
 } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
+import { silenceableCastInRun } from "../src/context/ccUse";
 import {
   OWN_COOLDOWN_SILENCE_IDS,
   specOwnsCooldownSilence,
@@ -17,6 +18,7 @@ import { isKickSpellId } from "../src/data/spellCategories";
 import { ccSpellIds } from "../src/data/spellTags";
 import { isControlCast, printsAsControlPress } from "../src/utils/castMissRows";
 import { extractMajorCooldowns } from "../src/utils/cooldowns";
+import { isSilenceableCast } from "../src/utils/spellMechanics";
 import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 const START = 1_700_000_000_000;
@@ -124,5 +126,24 @@ describe("silences with a cooldown of their own (T254)", () => {
     expect(
       ledger(mage).some((cd) => OWN_COOLDOWN_SILENCE_IDS.has(cd.spellId)),
     ).toBe(false);
+  });
+
+  // pipeline T467 (GH #256 Ctx5): the silence's bookmark is tested run by
+  // run — the 1215-set's one line offered Strangulate for 0:17–0:21 on a
+  // target whose silenceable casts were all in the window's other run
+  it("a bookmark run needs a silenceable cast inside its own printed seconds", () => {
+    const FLASH_HEAL = "2061";
+    expect(isSilenceableCast(FLASH_HEAL)).toBe(true);
+    const healer = makeUnit("enemy-1", {
+      spellCastEvents: [
+        makeSpellCastEvent(FLASH_HEAL, START + 9_400, "enemy-2"),
+        makeSpellCastEvent(FLASH_HEAL, START + 21_900, "enemy-2"),
+      ],
+    });
+    expect(silenceableCastInRun(healer, START, 17, 20)).toBe(false);
+    // a cast the line's last second renders is inside the span
+    expect(silenceableCastInRun(healer, START, 17, 21)).toBe(true);
+    expect(silenceableCastInRun(healer, START, 5, 9)).toBe(true);
+    expect(silenceableCastInRun(healer, START, 10, 16)).toBe(false);
   });
 });

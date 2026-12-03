@@ -230,6 +230,33 @@ export interface IControlCastBar extends CastBarStart {
 }
 
 /**
+ * Did `target` start or finish a cast a silence stops (`isSilenceableCast`)
+ * inside the rendered seconds `firstSec`–`lastSec` (both inclusive, the
+ * span a `[CC BOOKMARK]` line prints)? The one test of a silence's bookmark
+ * run for the producer and its check (scan5/t467
+ * `ccBookmarkSilenceNoCastInRun`).
+ */
+export function silenceableCastInRun(
+  target: Pick<ICombatUnit, "spellCastEvents" | "castStartEvents">,
+  matchStartMs: number,
+  firstSec: number,
+  lastSec: number,
+): boolean {
+  return [
+    ...(target.spellCastEvents ?? []),
+    ...(target.castStartEvents ?? []),
+  ].some((c) => {
+    const sec = Math.floor((c.timestamp - matchStartMs) / 1000);
+    return (
+      sec >= firstSec &&
+      sec <= lastSec &&
+      !!c.spellId &&
+      isSilenceableCast(c.spellId)
+    );
+  });
+}
+
+/**
  * Every cast bar CC USE's `cast bar started N×` counts for the owner this
  * round, each under its entry's name, in time order — the ONE set of "the
  * owner's control cast bars" for the `Counts:` line and the timeline's
@@ -402,7 +429,25 @@ export function ccUseSummary(params: {
         secs.push(s);
         facts.set(s, { dist: st.distanceYards, dr: st.dr });
       }
-      return runsOf(secs).map((run) => ({ run, first: facts.get(run[0]!)! }));
+      return (
+        runsOf(secs)
+          // …inside the run the line prints, not just somewhere in the
+          // window: the usable seconds can split into runs, and a run with
+          // no such cast in it offers nothing to silence (pipeline T467,
+          // GH #256 Ctx5; the 1215-set's one line: Strangulate bookmarked
+          // for 0:17–0:21, the target's casts all in the window's other run)
+          .filter(
+            (run) =>
+              !isSilence ||
+              silenceableCastInRun(
+                target,
+                start,
+                run[0]!,
+                run[run.length - 1]!,
+              ),
+          )
+          .map((run) => ({ run, first: facts.get(run[0]!)! }))
+      );
     };
 
     // Offense: the owner's own bursts on a known, non-healer target.

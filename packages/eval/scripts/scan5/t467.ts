@@ -12,9 +12,9 @@
  *    it expired; no press cut it short. Kind = the disarm.
  *  - `ccBookmarkSilenceNoCastInRun` (Ctx5): counted — every `[CC BOOKMARK]`
  *    line of a silence (`OWN_COOLDOWN_SILENCE_IDS`). Violation: the target
- *    has no cast row (start or success) of a spell a silence stops
- *    (`isSilenceableCast`) inside the line's own printed span. Kind = the
- *    silence.
+ *    has no cast row (start or success) of a spell a silence stops inside
+ *    the line's own printed span (`silenceableCastInRun`, the producer's
+ *    test). Kind = the silence.
  *  - `stasisControlSameMs` (Ctx6): counted — every `(not cast: under X)` on
  *    a `[STASIS RELEASE]` line. Violation: X's application on the Evoker is
  *    in the release's own millisecond and logged after Stasis' REMOVED row.
@@ -28,13 +28,13 @@
  *    return (23920), a `SPELL_AURA_BROKEN_SPELL` row naming spell S, and a
  *    hit of S from another unit.
  */
+import { silenceableCastInRun } from "@gladlog/analysis/src/context/ccUse";
 import { OWN_COOLDOWN_SILENCE_IDS } from "@gladlog/analysis/src/data/ownCooldownSilences";
 import {
   ccFullDurationSeconds,
   getEnglishSpellName,
 } from "@gladlog/analysis/src/data/spellEffectData";
 import { disarmSpellIds } from "@gladlog/analysis/src/data/spellTags";
-import { isSilenceableCast } from "@gladlog/analysis/src/utils/spellMechanics";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import {
@@ -136,18 +136,7 @@ export function run(ctx: IRoundCtx): void {
     if (!target) continue;
     const from = secOf(m[1]!);
     const to = secOf(m[2]!);
-    const cast = [
-      ...((target.spellCastEvents ?? []) as any[]),
-      ...((target.castStartEvents ?? []) as any[]),
-    ].some((c) => {
-      const t = (tsOf(c) - ctx.start) / 1000;
-      return (
-        t >= from &&
-        t <= to &&
-        !!c.spellId &&
-        isSilenceableCast(String(c.spellId))
-      );
-    });
+    const cast = silenceableCastInRun(target, ctx.start, from, to);
     if (cast) continue;
     ctx.violate(
       B,
