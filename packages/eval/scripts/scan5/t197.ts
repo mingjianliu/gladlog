@@ -22,7 +22,9 @@
  *    (`MIN_FREE_GAP_SECONDS`) from then to the death (`deathWindowFreedom`
  *    over that span). Kinds: whether the ready stretch is one the 3 s grace
  *    trim dropped (`availableWindows` lacks it — offered since T464) or not
- *    (offered before it too).
+ *    (offered before it too). wsl2 scan T464-3, before the gate
+ *    (`readyWhileFreeBeforeDeath`): 605 2 of 77 | 1215 0 of 53. The check
+ *    re-derives the span and its freedom on its own.
  */
 import { enemySourceIds } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import { analyzePlayerCCAndTrinket } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";

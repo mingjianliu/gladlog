@@ -1145,6 +1145,46 @@ export function cheaperAlternativesLedger(
   return extractMajorCooldowns(unit, combat, { withBaselineOnly: true });
 }
 
+/** Did the unit have a free stretch (`MIN_FREE_GAP_SECONDS`) between the
+ * moment `spellId` came off cooldown and its death? True when the button was
+ * ready through the whole lethal window (`deathOptionLock` has asked that
+ * window already) or the ledger has no ready stretch to read. */
+function readyWhileFreeBeforeDeath(
+  p: {
+    unit: ICombatUnit;
+    victimCds: IMajorCooldownInfo[];
+    atSeconds: number;
+    cannotCastSourceIds: Set<string>;
+    combat: { startTime: number; endTime?: number };
+    roundUnits?: readonly ICombatUnit[];
+  },
+  spellId: string,
+): boolean {
+  const w = p.victimCds
+    .find((c) => c.spellId === spellId)
+    ?.readyWindows?.find(
+      (x) => p.atSeconds >= x.fromSeconds && p.atSeconds <= x.toSeconds,
+    );
+  if (!w) return true;
+  const readyS = p.atSeconds - w.fromSeconds;
+  if (readyS >= LETHAL_WINDOW_SECONDS) return true;
+  if (readyS < MIN_FREE_GAP_SECONDS) return false;
+  const free = deathWindowFreedom(
+    p.unit,
+    p.cannotCastSourceIds,
+    p.combat.startTime,
+    p.atSeconds,
+    readyS,
+    spellId,
+    p.roundUnits,
+    typeof p.combat.endTime === "number"
+      ? { startTime: p.combat.startTime, endTime: p.combat.endTime }
+      : undefined,
+    true,
+  );
+  return !free || free.longestFreeS >= MIN_FREE_GAP_SECONDS;
+}
+
 export function cheaperDefensivesAtDeath(p: {
   unit: ICombatUnit;
   unpressed: IMajorCooldownInfo;
@@ -1187,7 +1227,14 @@ export function cheaperDefensivesAtDeath(p: {
           optionSpellId: spellId,
           optionOnSelf: true,
           roundUnits: p.roundUnits,
-        }).locked,
+        }).locked ||
+        // T464 (codex 85-tk-L8-T464-1 #1): …and free WHILE it was ready. An
+        // alternative that came off cooldown inside the lethal window is
+        // asked for a free stretch from then to the death, not anywhere in
+        // the window (605 s3/2-6-18 r6 2:37: Alter Time, ready for the last
+        // 0.1 s, beside an unused Ice Block; s3/25-1-178 r1 2:18: Ice
+        // Barrier, ready for the last 1.3 s with the mage held through them)
+        !readyWhileFreeBeforeDeath(p, spellId),
       hasTarget: enemies
         ? (spellId) =>
             enemyTargetReaches(
