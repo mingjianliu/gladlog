@@ -109,7 +109,8 @@ export function warlockPetFunctions(
  * deciding death and the next round, and a Sayaad summoned in that gap was
  * listed "from 2:15" on the roster of a round that ended at 2:02). An event
  * at the end itself is in (`isPastRoundEnd`'s boundary); a pet with no
- * logged event of its own has no instant to cut by and stays.
+ * logged event of its own has no instant to cut by and stays. The same end
+ * bounds `diedSeconds`.
  */
 export function warlockPetChronology(
   owner: Pick<ICombatUnit, "id" | "spec">,
@@ -161,9 +162,14 @@ export function warlockPetChronology(
     fromSeconds: Number.isFinite(p.firstMs)
       ? (p.firstMs - matchStartMs) / 1000
       : null,
-    diedSeconds: Number.isFinite(p.diedMs)
-      ? (p.diedMs - matchStartMs) / 1000
-      : null,
+    // …and a death past the round's end is no death of the round (codex
+    // 85-tk-L1-T484-1 #2: a Felhunter that died 0.17 s after the deciding
+    // death read "Felhunter out until 1:41" for a round it covered whole)
+    diedSeconds:
+      Number.isFinite(p.diedMs) &&
+      !(roundEndMs !== undefined && p.diedMs > roundEndMs)
+        ? (p.diedMs - matchStartMs) / 1000
+        : null,
   }));
 }
 

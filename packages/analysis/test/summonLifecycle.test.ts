@@ -502,6 +502,23 @@ describe("warlockPetFunction — the roster names a warlock's pet by what it doe
       ]);
     });
 
+    it("a death past the round's end is no death of the round (codex 85-tk-L1-T484-1 #2)", () => {
+      const diesAt = (s: number) => ({
+        ...petAt("Pet-0-1-1-1-417-0D08", 1),
+        deathRecords: [{ timestamp: T0 + s * 1000 }] as never,
+      });
+      expect(warlockPurgePetSpans(lock, [diesAt(122.2)], T0, END)).toEqual([
+        { fromSeconds: -Infinity, toSeconds: Infinity },
+      ]);
+      // at the end itself, and inside the round, it is the round's
+      expect(warlockPurgePetSpans(lock, [diesAt(122)], T0, END)).toEqual([
+        { fromSeconds: -Infinity, toSeconds: 122 },
+      ]);
+      expect(warlockPurgePetSpans(lock, [diesAt(122.2)], T0)).toEqual([
+        { fromSeconds: -Infinity, toSeconds: 122.2 },
+      ]);
+    });
+
     it("a pet with no logged event of its own has no instant to cut by and stays", () => {
       const silent = petAt("Pet-0-1-1-1-417-0D07", null);
       expect(
