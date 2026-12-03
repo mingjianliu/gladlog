@@ -23,12 +23,14 @@ import {
 import { AURA_ONLY_ACTIVATION_IDS } from "../src/data/auraActivation";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { OBSERVED_CAST_SPELL_IDS } from "../src/data/observedCastSpellIds";
+import { buffFullDurationForCaster } from "../src/utils/buffDuration";
 import { ENEMY_DEF_UNSEEN_PRESS_TAG } from "../src/utils/enemyDefensives";
 import { canBeHiddenPress, hiddenPressMs } from "../src/utils/hiddenPress";
 import {
   extractOffListPresses,
   type IOffListPress,
   isOffListPressId,
+  UNSEEN_PRESS_PREP_MS,
   UNSEEN_PRESS_ROW_NEAR_MS,
 } from "../src/utils/offListPress";
 import {
@@ -109,6 +111,16 @@ describe("canBeHiddenPress — is the aura a button whose press the log writes",
     for (const id of Object.keys(AURA_ONLY_ACTIVATION_IDS))
       expect(canBeHiddenPress(id), id).toBe(true);
   });
+  it("a button whose logged cast id is another id of it: yes (Heroic Leap 6544 lands as 52174, Havoc Metamorphosis 191427 as 200166)", () => {
+    for (const [cast, button] of [
+      ["52174", "6544"],
+      ["200166", "191427"],
+    ]) {
+      expect(OBSERVED_CAST_SPELL_IDS.has(cast), cast).toBe(true);
+      expect(OBSERVED_CAST_SPELL_IDS.has(button), button).toBe(false);
+      expect(canBeHiddenPress(button), button).toBe(true);
+    }
+  });
   it("the generated set is a real corpus pass, not a stub", () => {
     expect(OBSERVED_CAST_SPELL_IDS.size).toBeGreaterThan(1000);
   });
@@ -160,6 +172,33 @@ describe("extractOffListPresses — a press made while unseen", () => {
     const presses = extractOffListPresses([u], combatOf(u), T0 + 300_000);
     expect(presses.filter((p) => p.unseen)).toEqual([]);
     expect(presses.filter((p) => !p.unseen)).toHaveLength(1);
+  });
+  it("a logged press earlier inside the aura's length is that press, whatever the gap (Sprint cast at 2.0 s, listed again at 6.6 s)", () => {
+    const u = rogue(batchWith(SPRINT, BATCH_S), [
+      makeSpellCastEvent(SPRINT, T0 + 2_000, ""),
+    ]);
+    const presses = extractOffListPresses([u], combatOf(u), T0 + 300_000);
+    expect(presses.map((p) => !!p.unseen)).toEqual([false]);
+  });
+  it("an aura long enough to have come into the round already up is not dated to it", () => {
+    // Sprint runs seconds: listed at 6.6 s it was pressed inside the
+    // countdown at the earliest
+    const life = buffFullDurationForCaster(SPRINT, rogue([]), T0)!;
+    expect(life * 1000).toBeLessThan(UNSEEN_PRESS_PREP_MS);
+    // an aura that runs past the countdown's room (Stealth has no length
+    // the table can bound the press with — asked through the same reader)
+    const long = Object.keys(AURA_ONLY_ACTIVATION_IDS)
+      .concat([...OBSERVED_CAST_SPELL_IDS])
+      .find(
+        (id) =>
+          isOffListPressId(id) &&
+          (buffFullDurationForCaster(id, rogue([]), T0) ?? 0) * 1000 >
+            UNSEEN_PRESS_PREP_MS + BATCH_S * 1000,
+      );
+    expect(long, "a [PRESS] id with a long aura").toBeDefined();
+    const u = rogue(batchWith(long!, BATCH_S));
+    expect(hiddenPressMs(u, long!, T0)).toHaveLength(1);
+    expect(extractOffListPresses([u], combatOf(u), T0 + 300_000)).toEqual([]);
   });
   it("a logged press and a later unseen one are two lines", () => {
     const u = rogue(batchWith(SPRINT, 150), [

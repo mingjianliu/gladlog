@@ -1817,6 +1817,11 @@ export function holdsUnpricedCooldownTalent(
  * a hidden reading that press's own aura, not a second, unseen press. */
 export const UNSEEN_PRESS_ROW_NEAR_MS = 3000;
 
+/** The room before a round's start in which a press can still be this
+ * round's (the gates' countdown): an unseen press whose aura could have
+ * gone up earlier than this is not dated to the round. */
+export const UNSEEN_PRESS_PREP_MS = 60_000;
+
 /** The round's off-list presses of every player, in time order. */
 export function extractOffListPresses(
   players: readonly ICombatUnit[],
@@ -2007,14 +2012,26 @@ export function extractOffListPresses(
             Math.abs(c.timeSeconds - t) < 0.05,
         );
         if (!k) continue;
-        // the press has its row under another id of the button (Deep
-        // Breath's aura 1236943 beside its cast 433874)
+        // how long the aura runs: the press was no earlier than that before
+        // the batch
+        const lifeMs = (buffFullDurationForCaster(id, unit, at) ?? 0) * 1000;
+        // an aura long enough to have come into the round already up is
+        // not dated to this round (codex 85-tk-L1-T483-1 #1, 869a16c0: a
+        // ten-minute aura pressed in round 1, re-listed at the opening of
+        // rounds 2 and 3)
+        if (lifeMs > 0 && at - lifeMs < combat.startTime - UNSEEN_PRESS_PREP_MS)
+          continue;
+        // the press has its row: under another id of the button (Deep
+        // Breath's aura 1236943 beside its cast 433874), or earlier while
+        // the aura it put up can still be this one
         if (
           rows.some(
             (r) =>
               r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
               !!r.spellId &&
-              Math.abs(r.logLine.timestamp - at) <= UNSEEN_PRESS_ROW_NEAR_MS &&
+              r.logLine.timestamp <= at + UNSEEN_PRESS_ROW_NEAR_MS &&
+              r.logLine.timestamp >=
+                at - Math.max(UNSEEN_PRESS_ROW_NEAR_MS, lifeMs) &&
               (r.spellId === id ||
                 (name !== "" && getEnglishSpellName(r.spellId, "") === name)),
           )

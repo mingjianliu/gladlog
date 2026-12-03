@@ -52,6 +52,8 @@
  *  - `unseenNoHiddenPress`: no hidden press of the named spell by that unit
  *    in the line's second (`hiddenPressMs`, the product's reading — shared
  *    on purpose: the tag claims exactly that reading);
+ *  - `unseenButLogged`: a logged press row of that button's name by the unit
+ *    within `UNSEEN_PRESS_ROW_NEAR_MS` of the hidden press (raw rows).
  *  - `unseenStatesNumbers`: it prints `lasts` or `back` (both would count
  *    from an instant the log does not have).
  * Check `unseenPressLine`, kind `noLine`: an unseen press of an id the line
@@ -91,6 +93,7 @@ import {
   pressButtonId,
   pressDuration,
   pressEffectCutShort,
+  UNSEEN_PRESS_ROW_NEAR_MS,
 } from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
@@ -436,6 +439,10 @@ function checkUnseenPressLines(ctx: IRoundCtx, matched: IMatchedPress[]): void {
         (x) =>
           x.unseen &&
           x.unit?.id === p.unit.id &&
+          // the same button: two unseen presses of one batch are two lines
+          // (codex 85-tk-L1-T483-1 #4, 8c70dc85 r3: Sprint and Roll the
+          // Bones)
+          x.m[4] === nameOf(p.spellId) &&
           x.press &&
           Math.abs(tsOf(x.press) - at) <= 50,
       )
@@ -495,7 +502,26 @@ export function run(ctx: IRoundCtx): void {
       );
       continue;
     }
-    if (one.unseen) continue;
+    if (one.unseen) {
+      // a press the log wrote is not one made unseen (codex
+      // 85-tk-L1-T483-1 #5): raw rows, by the button's name
+      if (
+        successesOf(unit).some(
+          (c) =>
+            nameOf(c.spellId, c.spellName) === name &&
+            Math.abs(tsOf(c) - tsOf(press)) <= UNSEEN_PRESS_ROW_NEAR_MS,
+        )
+      )
+        ctx.violate(
+          "offListPressLine",
+          "unseenButLogged",
+          at0,
+          `${ctx.roundKey}|${m[3] ?? "you"}|${name}|${second}`,
+          `${name} at ${fmtS(second)}: a logged press row of it within ${UNSEEN_PRESS_ROW_NEAR_MS / 1000} s`,
+          line,
+        );
+      continue;
+    }
     const at = tsOf(press);
     const early = backBeforeNext(ctx, one, freeRows);
     if (early)

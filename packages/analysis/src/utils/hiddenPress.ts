@@ -41,7 +41,11 @@ import { dropAuraRebroadcasts } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 // a call-time use only (cooldowns.ts imports this module)
-import { cooldownMayReturnEarlyFor, unitCooldownOf } from "./cooldowns";
+import {
+  cooldownMayReturnEarlyFor,
+  SPELL_CANONICAL_IDS,
+  unitCooldownOf,
+} from "./cooldowns";
 import { logInstantOf } from "./logEra";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
 import {
@@ -295,6 +299,7 @@ export function isPressVariantOf(id: string, spellId: string): boolean {
 }
 
 let observedCastNames: Set<string> | undefined;
+let observedCastButtons: Set<string> | undefined;
 
 /**
  * Can an aura of `spellId` first seen in a re-listing batch be a press made
@@ -317,6 +322,17 @@ let observedCastNames: Set<string> | undefined;
 export function canBeHiddenPress(spellId: string): boolean {
   if (OBSERVED_CAST_SPELL_IDS.has(spellId)) return true;
   if (spellId in AURA_ONLY_ACTIVATION_IDS) return true;
+  // the button a logged cast id stands for (`SPELL_CANONICAL_IDS`: Heroic
+  // Leap 6544 logs its landing 52174, Havoc Metamorphosis 191427 its
+  // 200166 — codex 85-tk-L1-T483-1 #2)
+  if (!observedCastButtons) {
+    observedCastButtons = new Set();
+    for (const id of OBSERVED_CAST_SPELL_IDS) {
+      const button = SPELL_CANONICAL_IDS[id];
+      if (button) observedCastButtons.add(button);
+    }
+  }
+  if (observedCastButtons.has(spellId)) return true;
   const name = getEnglishSpellName(spellId, "");
   if (name === "") return false;
   if (!observedCastNames) {
