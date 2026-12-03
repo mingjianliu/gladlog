@@ -2776,8 +2776,9 @@ export function buildMatchEndBlock(params: {
   // span; the line says whose leave it stands at
   const leftStr = params.leftArena
     ? `   ${ARENA_LEFT_NOTE(params.leftArena)}`
-    : params.logRanOnToSeconds !== undefined &&
-        fmtTime(params.logRanOnToSeconds) !== fmtTime(matchEndSeconds)
+    : // also when both instants print the same second (branch review
+      // 85-tk-L3-T490-2 #4; 605: 1 round): the cut is stated wherever it is
+      params.logRanOnToSeconds !== undefined
       ? `   ${ROUND_OVER_AT_DEATH_NOTE(fmtTime(params.logRanOnToSeconds))}`
       : "";
   lines.push(`${fmtTime(matchEndSeconds)}  [MATCH END]${dampStr}${leftStr}`);

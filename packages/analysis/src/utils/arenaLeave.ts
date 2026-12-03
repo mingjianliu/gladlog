@@ -29,6 +29,7 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { DAMPENING_AURA_ID } from "./dampening";
+import { deathTeardownWindowsMs } from "./unitDeath";
 
 /** A death's aura removals are logged up to this long before its UNIT_DIED
  * row: that Dampening removal is the death's (`arenaLeaveCutIndex`'s own
@@ -93,7 +94,13 @@ export function arenaLeave(combat: ILeaveCombat): IArenaLeave | undefined {
       combat.endTime - at <= ARENA_LEAVE_BEFORE_END_MS ||
       (u.deathRecords ?? []).some(
         (d) => d.timestamp <= at! + LEAVE_DEATH_ROW_MS,
-      )
+      ) ||
+      // …or inside a death's teardown: the lethal hit takes the aura off and
+      // the UNIT_DIED row can trail it by more than that (branch review
+      // 85-tk-L3-T490-2 #2) — `deathTeardownWindowsMs`, the one reader
+      deathTeardownWindowsMs(
+        u as Parameters<typeof deathTeardownWindowsMs>[0],
+      ).some((w) => at! >= w.fromMs && at! <= w.deathMs)
     )
       continue;
     if (!out || at < out.atMs) out = { unitId: u.id, atMs: at };
@@ -167,7 +174,9 @@ export function roundOverAmong(
       : undefined;
   if (soloShuffle) {
     const d = sorted[0];
-    return d && d.ms < leaveMs
+    // the death's own millisecond included: the round's end batch takes
+    // the survivors' Dampening off with it (branch review -2 #5)
+    return d && d.ms <= leaveMs
       ? { atMs: d.ms, why: "death", unitId: d.unitId, trades: 0 }
       : byLeave(0);
   }
@@ -255,10 +264,18 @@ const rowMs = (row: unknown): number | undefined => {
   return undefined;
 };
 
-/** Does the unit carry no row with a log instant at all? */
-function hasNoRows(unit: object): boolean {
+/** Does the unit carry no row with a log instant — up to `untilMs` when
+ * given (the arena's Dampening rows kept past the end are no sign of the
+ * unit being in the round — branch review 85-tk-L3-T490-2 #6)? */
+function hasNoRows(unit: object, untilMs = Infinity): boolean {
   for (const v of Object.values(unit))
-    if (Array.isArray(v) && v.some((row) => rowMs(row) !== undefined))
+    if (
+      Array.isArray(v) &&
+      v.some((row) => {
+        const t = rowMs(row);
+        return t !== undefined && t <= untilMs;
+      })
+    )
       return false;
   return true;
 }
@@ -352,9 +369,8 @@ export function combatUpToRoundOver<C extends ILeaveCombat>(combat: C): C {
       // a summon whose every row is after the round: not a unit of it (a
       // pet called after the end is in no roster); a player always is
       if (
-        cut !== u &&
         !(u as { info?: unknown }).info &&
-        hasNoRows(cut) &&
+        hasNoRows(cut, over.atMs) &&
         !hasNoRows(u as object)
       )
         continue;

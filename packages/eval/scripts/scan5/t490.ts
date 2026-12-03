@@ -27,10 +27,7 @@
  *    player up to a few hundred ms before the end row), and whether
  *    another living player kept the aura at least a second longer.
  */
-import {
-  arenaLeave,
-  roundOver as producerRoundOver,
-} from "@gladlog/analysis/src/utils/arenaLeave";
+import { roundOver as producerRoundOver } from "@gladlog/analysis/src/utils/arenaLeave";
 
 import { type IRoundCtx, tsOf } from "./ctx";
 
@@ -109,14 +106,21 @@ export function run(ctx: IRoundCtx): void {
     });
     ctx.violate(
       C,
-      `${INVENTORY} ${bucket(loggedEnd - leave.ms)}${stayed ? ", another player stayed ≥ 1 s" : ""}`,
+      // only where the log covers that second (branch review -2 #8)
+      `${INVENTORY} ${bucket(loggedEnd - leave.ms)}${stayed && loggedEnd - leave.ms >= 1000 ? ", another player stayed ≥ 1 s" : ""}`,
       leave.ms,
       `${leave.unit.name}#left`,
       `${leave.unit.name} left at ${((leave.ms - ctx.start) / 1000).toFixed(2)}s; the round ends ${((loggedEnd - ctx.start) / 1000).toFixed(2)}s`,
     );
   }
-  const cut = arenaLeave(logged);
   roundOver(ctx, logged, players, loggedEnd);
+  // the leave the round was cut at, if it was one: the producer's answer
+  // (a Solo Shuffle round's end batch is no leave — branch review -2 #5)
+  const ended = producerRoundOver(logged);
+  const cut =
+    ended?.why === "leave"
+      ? { atMs: ended.atMs, unitId: ended.unitId }
+      : undefined;
   if (!cut) return;
   const leave = {
     ms: cut.atMs,
@@ -155,7 +159,15 @@ function roundOver(
   const who = players.find((u) => u.id === over.unitId);
   const what =
     over.why === "leave"
-      ? "a player left first"
+      ? // a death still inside its 5 s when the player left is in the round
+        // and came first (branch review -2 #7)
+        players.some((u) =>
+          ((u.deathRecords ?? []) as any[]).some(
+            (d) => d.timestamp >= ctx.start && d.timestamp <= overMs,
+          ),
+        )
+        ? "a player left after a death"
+        : "a player left first"
       : who?.reaction === ctx.owner?.reaction
         ? "a friendly died first"
         : "an enemy died first";

@@ -262,4 +262,43 @@ describe("a player leaving the arena ends the round (T490)", () => {
       expect(playableEndMs(combat, Object.values(combat.units))).toBe(at(47));
     });
   });
+
+  // branch review 85-tk-L3-T490-2 #2 #5 #6
+  it("a removal inside a death's teardown is no leave; a Shuffle end batch in the death's ms neither", () => {
+    // the lethal hit and the removal at 40.000 s, UNIT_DIED 125 ms later
+    const victim = player("v", {
+      auraEvents: [off("v", 40)],
+      deathRecords: [{ timestamp: at(40.125) }],
+      damageIn: [
+        {
+          logLine: { timestamp: at(40), parameters: [] },
+          timestamp: at(40),
+          overkill: 500,
+          amount: 900,
+        },
+      ],
+    });
+    const combat = round([victim, player("other")]);
+    expect(arenaLeave(combat)).toBe(undefined);
+    expect(roundOver(combat)).toMatchObject({ atMs: at(40.125), why: "death" });
+    // Solo Shuffle: a survivor's removal in the death's own millisecond
+    expect(
+      roundOverAmong(
+        [{ ms: at(40), unitId: "d", side: 1 }],
+        { unitId: "s", atMs: at(40) },
+        true,
+      ),
+    ).toMatchObject({ atMs: at(40), why: "death" });
+  });
+
+  it("a summon whose only row past the end is the arena's Dampening is no unit of the round", () => {
+    const dead = player("d", { deathRecords: [{ timestamp: at(40) }] });
+    const pet = makeUnit("pet", {
+      name: "Felhunter",
+      auraEvents: [off("pet", 41)],
+    });
+    const cut = combatUpToRoundOver(round([dead, player("o"), pet]));
+    expect(cut.endTime).toBe(at(40));
+    expect(Object.keys(cut.units)).not.toContain("pet");
+  });
 });

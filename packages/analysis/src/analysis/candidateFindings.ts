@@ -785,7 +785,15 @@ export function extractCandidateFindings(
   // user's own losses: surrendering, typing). Unlike Shuffle, later deaths go
   // too, and an event counts by its LAST anchor (`candidateAnchorEndS` — a
   // death-setup sits at the lock but names a later death).
-  const decidedMs = threesDecidedMs(combat, units);
+  // R131 (2026-12-03): a trade does not end the round, so the menu's end is
+  // the round's own (`playableEndMs` — the first death that is no trade),
+  // not the first friendly death when that one was traded (branch review
+  // 85-tk-L3-T490-2 #1; the ruled example: our priest's death at 2:00 in a
+  // trade, the round read on to 9:27).
+  const decidedMs =
+    threesDecidedMs(combat, units) === undefined
+      ? undefined
+      : (playableEndMs(combat, units) ?? Infinity);
   const inRound =
     decidedMs === undefined
       ? shuffleCut
