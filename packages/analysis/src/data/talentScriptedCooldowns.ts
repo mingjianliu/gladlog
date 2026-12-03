@@ -2583,6 +2583,10 @@ export interface IEventTrigger {
   seconds: number;
   /** one charge back, not every one (`IEventCooldownReduction.oneCharge`) */
   oneCharge?: true;
+  /** when the use that earned it happened, if not at `atMs`: a consumed
+   * buff's removal row logged after its cast (`auraConsumedTriggers`) —
+   * which round earned the trigger (T468) */
+  earnedAtMs?: number;
 }
 
 /**
@@ -3073,7 +3077,8 @@ export function auraConsumedTriggers(
     )
       continue;
     const t = e.logLine.timestamp;
-    if (!casts.some((ct) => Math.abs(ct - t) <= c.withinMs)) continue;
+    const paired = casts.filter((ct) => Math.abs(ct - t) <= c.withinMs);
+    if (!paired.length) continue;
     if (
       c.minStacks !== undefined &&
       selfAuraStacksBefore(unit, String(e.spellId), t) < c.minStacks
@@ -3084,7 +3089,18 @@ export function auraConsumedTriggers(
     const stacks = c.perStackOfAuraId
       ? selfAuraStacksBefore(unit, c.perStackOfAuraId, t)
       : 1;
-    if (stacks > 0) out.push({ atMs: t, seconds: per * stacks });
+    // the use is its cast: the removal can be logged past the round's end
+    // (codex 85-tk-L6-T468-1 #1: 41243fd2 1:43, Execute 103.295 s, the
+    // deciding death 103.306 s, Sudden Death removed 103.326 s)
+    const earnedAtMs = paired.reduce((a, b) =>
+      Math.abs(b - t) < Math.abs(a - t) ? b : a,
+    );
+    if (stacks > 0)
+      out.push({
+        atMs: t,
+        seconds: per * stacks,
+        ...(earnedAtMs !== t ? { earnedAtMs } : {}),
+      });
   }
   return out;
 }

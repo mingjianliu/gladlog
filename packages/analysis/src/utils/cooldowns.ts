@@ -7887,7 +7887,9 @@ function buildCooldownEntry(
   // the end — moved the return of a press made before it (T468, GH #256
   // Cd2: 00e9d7bd r2, Stormkeeper's −3 s 0.6 s after the death printed
   // `[RES] cd:Stormkeeper(24–33s)` for 27–33 s)
-  const triggerInRound = (g: { atMs: number }) => g.atMs <= roundEndAtMs;
+  // (a use is dated by what earned it: `earnedAtMs`)
+  const triggerInRound = (g: { atMs: number; earnedAtMs?: number }) =>
+    (g.earnedAtMs ?? g.atMs) <= roundEndAtMs;
   const resetAtSeconds = eventTriggersFor(
     unit,
     // a dated row (GH #193) resolves per trigger below

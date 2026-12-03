@@ -18,6 +18,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
+  auraConsumedTriggers,
+  EVENT_COOLDOWN_REDUCTIONS,
+} from "../src/data/talentScriptedCooldowns";
+import {
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
@@ -98,5 +102,23 @@ describe("T468 Cd2 — 回合结束之后的触发不改回合内按键的冷却
       10 + entry.cooldownSeconds,
       6,
     );
+  });
+
+  it("消耗型触发按它的施法算回合(codex -1 #1:41243fd2 1:43,斩杀在死亡前、猝死移除在死亡后 20 ms)", () => {
+    const ev = (event: string, spellId: string, atMs: number) => ({
+      spellId,
+      logLine: { event, timestamp: T0 + atMs },
+    });
+    const u = {
+      spellCastEvents: [ev("SPELL_CAST_SUCCESS", "163201", 103_295)],
+      auraEvents: [
+        ev("SPELL_AURA_APPLIED", "445584", 100_000),
+        ev("SPELL_AURA_APPLIED", "52437", 101_000),
+        ev("SPELL_AURA_REMOVED", "52437", 103_326),
+      ],
+    } as never;
+    const [g] = auraConsumedTriggers(u, EVENT_COOLDOWN_REDUCTIONS["444780"]!);
+    expect(g!.atMs - T0).toBe(103_326);
+    expect(g!.earnedAtMs! - T0).toBe(103_295);
   });
 });
