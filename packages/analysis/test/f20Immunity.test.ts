@@ -24,6 +24,7 @@ import {
 import { immunitySchoolMask } from "../src/data/spellSchools";
 import {
   pressImmuneMissRows,
+  pressImmuneRowsLandedAgain,
   pressRefusedImmuneOn,
 } from "../src/utils/castMissRows";
 import {
@@ -636,5 +637,56 @@ describe("T494 (ruling R129) — a control's own aura refused on a unit it had a
   });
   it("no applications handed in: the reading is unchanged", () => {
     expect(rows([missRow(PULSE, "e", 31.3)])).toEqual(["e"]);
+  });
+  it("another aura of the same press up on the unit is not the refused one (asked by the row's id, not the press's effect auras)", () => {
+    // Snowdrift's slow stage 390171 is on; its control 389823 is refused
+    expect(
+      rows([missRow(PULSE, "e", 31.3)], [up("390171", "e", 30.3)]),
+    ).toEqual(["e"]);
+  });
+  it("on and off again inside the same-instant span, then refused: it had landed (2e45d523 4:07)", () => {
+    // on at +80 ms, off at +142 ms, refused again at +168 ms
+    expect(
+      rows(
+        [missRow(PULSE, "e", 30.168)],
+        [
+          up(PULSE, "e", 30.08),
+          up(PULSE, "e", 30.142, LogEvent.SPELL_AURA_REMOVED),
+        ],
+      ),
+    ).toEqual([]);
+    // without the removal between them the two rows are one instant
+    expect(
+      rows([missRow(PULSE, "e", 30.168)], [up(PULSE, "e", 30.08)]),
+    ).toEqual(["e"]);
+    // a removal BEFORE the application is not that application's
+    expect(
+      rows(
+        [missRow(PULSE, "e", 30.168)],
+        [
+          up(PULSE, "e", 30.05, LogEvent.SPELL_AURA_REMOVED),
+          up(PULSE, "e", 30.08),
+        ],
+      ),
+    ).toEqual(["e"]);
+  });
+  it("pressImmuneRowsLandedAgain names exactly the rows the rule takes off a control press", () => {
+    const misses = [missRow(PULSE, "e", 31.3), missRow(PULSE, "f", 30.4)];
+    expect(
+      pressImmuneRowsLandedAgain(misses, SNOWDRIFT, casts, ms(30), undefined, [
+        up(PULSE, "e", 30.3),
+      ]).map((m) => m.destUnitId),
+    ).toEqual(["e"]);
+    // a non-control press has none (T216 reads those)
+    expect(
+      pressImmuneRowsLandedAgain(
+        [missRow("41635", "e", 31.27)],
+        "33076",
+        casts,
+        ms(30),
+        undefined,
+        [up("41635", "e", 30.875)],
+      ),
+    ).toEqual([]);
   });
 });

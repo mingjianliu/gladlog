@@ -41,6 +41,7 @@ import {
   missBelongsToCast as missRowBelongsToCast,
   missReportsControl,
   pressImmuneMissRows,
+  pressImmuneRowsLandedAgain,
 } from "../../utils/castMissRows";
 import { pressRowOfLedgerId } from "../../utils/castPress";
 import { ccFullDurationForCaster } from "../../utils/ccDuration";
@@ -853,7 +854,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
       (destId === aimedAt || allPlayers.some((p) => p.id === destId));
     // the press's own IMMUNE rows (`pressImmuneMissRows`, the one "was this
     // press refused" reading — shared with the KILL ATTEMPTS burst anchor)
-    const candidates = pressImmuneMissRows(
+    const pressRows = pressImmuneMissRows(
       misses,
       rowSpellId,
       castMsBySpellOf(unit).get(rowSpellId) ?? [],
@@ -863,30 +864,66 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
         : undefined,
       [...(unit.damageOut ?? []), ...(unit.healOut ?? [])],
       aurasAppliedBy(unit.id),
-    ).filter((m) => counts(m.destUnitId) && !consumedImmuneMisses.has(m));
-    let miss: (typeof candidates)[number] | undefined = candidates[0];
-    let unnamedLabel = "";
-    if (miss && named && named.size > 0) {
-      // `named` holds the line's unit names and/or ids: a miss's dest name
-      // need not spell the roster's (realm suffix), its id does
-      const onNamed = candidates.find(
-        (m) =>
-          (!!m.destUnitName && named.has(m.destUnitName)) ||
-          (!!m.destUnitId && named.has(m.destUnitId)),
-      );
-      const onPlayer = candidates.find((m) =>
-        allPlayers.some((p) => p.id === m.destUnitId),
-      );
-      miss = onlyNamed ? onNamed : (onNamed ?? onPlayer);
-      if (!onNamed && onPlayer && !onlyNamed) {
-        // the roster label, resolved by id on the player's own side (a bare
-        // character name never prints — 605: `[IMMUNE: Mashiyyds]`)
-        const pl = allPlayers.find((p) => p.id === onPlayer.destUnitId)!;
-        unnamedLabel =
-          pl.reaction === CombatUnitReaction.Friendly
-            ? pid(pl.name)
-            : enemyPid(pl.name);
+    );
+    const open = (m: (typeof pressRows)[number]) =>
+      counts(m.destUnitId) && !consumedImmuneMisses.has(m);
+    // T494 (R129): a control's own aura refused again where it had landed
+    // is no longer the press's refusal — but the `[CC NOT LANDED]` emitter
+    // must go on reading it as stated here (the ruling leaves those lines
+    // as they were; codex 85-tk-L1-T494-1 #1, 421b202b 0:42: the row this
+    // line used to take printed a new `[CC NOT LANDED]`). The row the tag
+    // took before the ruling stays consumed, with no tag for it.
+    const landedAgain = new Set<unknown>(
+      pressImmuneRowsLandedAgain(
+        misses,
+        rowSpellId,
+        castMsBySpellOf(unit).get(rowSpellId) ?? [],
+        castMs,
+        aimedAt
+          ? { casts: unit.spellCastEvents ?? [], destUnitId: aimedAt }
+          : undefined,
+        aurasAppliedBy(unit.id),
+      ),
+    );
+    if (landedAgain.size > 0) {
+      const now = new Set<unknown>(pressRows);
+      const before = pickImmuneMiss(
+        misses.filter((m) => (now.has(m) || landedAgain.has(m)) && open(m)),
+      ).miss;
+      if (before && landedAgain.has(before)) consumedImmuneMisses.add(before);
+    }
+    const picked = pickImmuneMiss(pressRows.filter(open));
+    const miss = picked.miss;
+    let unnamedLabel = picked.unnamedLabel;
+    function pickImmuneMiss(candidates: typeof pressRows): {
+      miss: (typeof pressRows)[number] | undefined;
+      unnamedLabel: string;
+    } {
+      let miss: (typeof candidates)[number] | undefined = candidates[0];
+      let unnamedLabel = "";
+      if (miss && named && named.size > 0) {
+        // `named` holds the line's unit names and/or ids: a miss's dest name
+        // need not spell the roster's (realm suffix), its id does
+        const onNamed = candidates.find(
+          (m) =>
+            (!!m.destUnitName && named.has(m.destUnitName)) ||
+            (!!m.destUnitId && named.has(m.destUnitId)),
+        );
+        const onPlayer = candidates.find((m) =>
+          allPlayers.some((p) => p.id === m.destUnitId),
+        );
+        miss = onlyNamed ? onNamed : (onNamed ?? onPlayer);
+        if (!onNamed && onPlayer && !onlyNamed) {
+          // the roster label, resolved by id on the player's own side (a bare
+          // character name never prints — 605: `[IMMUNE: Mashiyyds]`)
+          const pl = allPlayers.find((p) => p.id === onPlayer.destUnitId)!;
+          unnamedLabel =
+            pl.reaction === CombatUnitReaction.Friendly
+              ? pid(pl.name)
+              : enemyPid(pl.name);
+        }
       }
+      return { miss, unnamedLabel };
     }
     if (!miss) return "";
     // fact3 D58 (dff2c7a6 r3 0:53): a line that names nobody (a ground

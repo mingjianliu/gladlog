@@ -482,7 +482,10 @@ export function pressAuraLandedOn(
  * component reached (Binding Shot's stun 117526 where its tether 117405 went
  * up) stays the press's refusal — T216's control exception, kept by asking
  * the row's own id here and not `castAndEffectIds`. The window and the
- * same-instant rule are `pressAuraLandedOn`'s.
+ * same-instant rule are `pressAuraLandedOn`'s; an application inside the
+ * same-instant span counts when its own REMOVED lies between it and the
+ * refusal. `rows` may carry the REMOVED rows (the timeline hands in every
+ * aura row the caster wrote).
  */
 export function sameAuraLandedBefore(
   rows: readonly IPressAuraRow[],
@@ -492,14 +495,63 @@ export function sameAuraLandedBefore(
   destUnitId: string,
   refusedAtMs: number,
 ): boolean {
-  return rows.some(
+  const ofAura = rows.filter(
+    (r) => r.destUnitId === destUnitId && r.spellId === refusedAuraId,
+  );
+  return ofAura.some(
     (r) =>
-      r.destUnitId === destUnitId &&
-      r.spellId === refusedAuraId &&
       (r.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
         r.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
-      r.logLine.timestamp < refusedAtMs - PRESS_LANDED_SAME_INSTANT_MS &&
-      missBelongsToCast(sameSpellCastMs, castMs, r.logLine.timestamp),
+      missBelongsToCast(sameSpellCastMs, castMs, r.logLine.timestamp) &&
+      (r.logLine.timestamp < refusedAtMs - PRESS_LANDED_SAME_INSTANT_MS ||
+        // inside the same-instant span, its own REMOVED between the two
+        // says the application was a contact of its own and over (codex
+        // 85-tk-L1-T494-1 #2, 2e45d523 4:07: Snowdrift's 389823 on at
+        // +80 ms, off at +142 ms, refused again at +168 ms)
+        (r.logLine.timestamp < refusedAtMs &&
+          ofAura.some(
+            (x) =>
+              x.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+              x.logLine.timestamp >= r.logLine.timestamp &&
+              x.logLine.timestamp <= refusedAtMs,
+          ))),
+  );
+}
+
+/**
+ * The IMMUNE rows of a control press that `sameAuraLandedBefore` takes off
+ * the press (T494) — for the cast-line emitter, which keeps them stated so
+ * the `[CC NOT LANDED]` lines stay as they were. Empty for a non-control
+ * press.
+ */
+export function pressImmuneRowsLandedAgain<T extends IPressMissRow>(
+  misses: readonly T[] | undefined,
+  spellId: string,
+  sameSpellCastMs: readonly number[],
+  castMs: number,
+  followUp: IPressFollowUp | undefined,
+  applied: readonly IPressAuraRow[],
+): T[] {
+  if (!misses || misses.length === 0) return [];
+  if (!ccSpellIds.has(spellId) && !isControlCast(spellId)) return [];
+  return pressImmuneMissRowsAll(
+    misses,
+    spellId,
+    sameSpellCastMs,
+    castMs,
+    followUp,
+  ).filter(
+    (m) =>
+      !!m.destUnitId &&
+      !!m.spellId &&
+      sameAuraLandedBefore(
+        applied,
+        m.spellId,
+        sameSpellCastMs,
+        castMs,
+        m.destUnitId,
+        m.timestamp,
+      ),
   );
 }
 
