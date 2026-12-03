@@ -40,6 +40,7 @@ function iceWall(o: {
   dispelled?: string;
   wallAuraSrc?: string;
   diedAt?: number;
+  mageDiedAt?: number;
 }) {
   const cast = makeSpellCastEvent(ICE_WALL, T, "", "", "mage", "Mage");
   const mage = makeUnit("mage", {
@@ -49,6 +50,10 @@ function iceWall(o: {
       makeAuraEvent(APPLIED, ICE_WALL, T, "mage", "mage", "BUFF"),
       makeAuraEvent(REMOVED, ICE_WALL, T + o.removedAt, "mage", "mage", "BUFF"),
     ],
+    deathRecords:
+      o.mageDiedAt === undefined
+        ? []
+        : [{ timestamp: T + o.mageDiedAt } as never],
   });
   const wall = makeUnit("wall", {
     name: "Ice Wall",
@@ -136,6 +141,12 @@ describe("T479 — 召唤物承载的效果被提前结束", () => {
     ).toBeUndefined();
     expect(iceWall({ removedAt: 4_637, diedAt: 2_000 }).cut).toBeUndefined();
     expect(iceWall({ removedAt: 4_637 }).cut).toBeUndefined();
+  });
+
+  it("法师自己死了、墙随之 UNIT_DIED:是死亡，不是 destroyed(codex 85-tk-L6-T506-1 #1, f08202c8 r0 0:34.791)", () => {
+    expect(
+      iceWall({ removedAt: 4_637, diedAt: 4_661, mageDiedAt: 4_637 }).cut,
+    ).toBeUndefined();
   });
 
   it("驱散的是别人挂在墙上的光环、离两处都远、或召唤不在按键后 5 ms 内:都不算", () => {

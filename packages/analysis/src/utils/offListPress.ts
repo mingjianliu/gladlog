@@ -83,6 +83,7 @@ import {
 } from "./spellDanger";
 import { nonPlayerUnitKill } from "./summonLife";
 import { equippedBadgeCount, GLADIATOR_BADGE_SPELL_ID } from "./trinketType";
+import { deathTeardownWindowsMs, removedInDeathTeardown } from "./unitDeath";
 
 /** user ruling 2026-11-02 (GH #176): 45 s, not 30 s; 14.1 lines per owner
  * view on the 605 set against 33.0 at 30 s */
@@ -918,6 +919,12 @@ export function summonCutCause(
   // end too (the same round's 2:50.889 wall, REMOVED at 15.0 s and dead
   // 12 ms later), and `pressEffectCutShort`'s "ran its length" allowance
   // drops that one.
+  // …unless the holder's own death took the effect off: the mage's REMOVED
+  // in its death teardown, the wall's bare UNIT_DIED following it (codex
+  // 85-tk-L6-T506-1 #1: f08202c8 r0 0:34.791, 966e13d9 r3 3:46.963) — the
+  // predicate behind `ended at death`
+  if (removedInDeathTeardown(deathTeardownWindowsMs(holder), removedMs))
+    return undefined;
   for (const s of summons) {
     const killedMs = nonPlayerUnitKill(s)?.timestamp;
     if (
