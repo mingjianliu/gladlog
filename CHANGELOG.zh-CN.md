@@ -25,6 +25,7 @@ v0.2.0 的补丁，修发版后发现的两个问题，并更新 AI 模型列表
 
 ### 其他
 
+- `23d2c7cea` 死亡回顾改动对应的战报截图基准。
 - 本 release commit:版本 0.2.1、PROMPT_VERSION 693、CHANGELOG,并把 package-lock.json 里的桌面端版本号改对(原来还写着 0.1.44)。
 
 ## v0.2.0(2026-12-02)

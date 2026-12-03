@@ -25,6 +25,7 @@ A patch on v0.2.0 for two problems found after it shipped, plus an update of the
 
 ### Other
 
+- `23d2c7cea` The report's visual baseline for the death recap change.
 - This release commit: version 0.2.1, PROMPT_VERSION 693, CHANGELOG, and the desktop version in package-lock.json brought in line (it still said 0.1.44).
 
 ## v0.2.0 (2026-12-02)
