@@ -61,11 +61,16 @@ export function run(ctx: IRoundCtx): void {
       cutMs: tsOf(rows[cut]),
       want: (t: number): number | null =>
         last && t - tsOf(last) <= HP_SAMPLE_RADIUS_MS
-          ? Math.min(
-              100,
-              Math.round(
-                (last.advancedActorCurrentHp / hpReadingMaxHp(unit, last)) *
-                  100,
+          ? // the sampler's own bounds, both of them (branch review
+            // 85-tk-L3-T486-1b: an overkill row reads 0 %, not −20)
+            Math.max(
+              0,
+              Math.min(
+                100,
+                Math.round(
+                  (last.advancedActorCurrentHp / hpReadingMaxHp(unit, last)) *
+                    100,
+                ),
               ),
             )
           : null,
