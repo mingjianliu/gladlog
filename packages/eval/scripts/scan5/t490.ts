@@ -11,6 +11,16 @@
  *    which a player left (the producer's `arenaLeave` on the round as
  *    logged — one predicate for the cut and the check). Violation: the
  *    line's second is after the second of that leave. Kind: the line's tag.
+ *  - `lineAfterRoundOver` (the ticket as widened 2026-12-03, the user:
+ *    「人死了或者退出了 这盘就结束了」): the round is over at the first death
+ *    of any player, either side, or the first leave, whichever is first,
+ *    in every bracket. Counted — every timestamped line of a round that is
+ *    over before its logged end. Violation: the line's second is after
+ *    that instant's second. Kind: `<bracket>, <what ended it> | <tag>`,
+ *    where what ended it is `a friendly died first`, `an enemy died first`
+ *    or `a player left first` (sides as the log's owner has them). Out of
+ *    the total, `rounds over before the logged end | <bracket>, <what>,
+ *    <how long before the logged end>`, one per round.
  *  - out of the total, `inventory | first leave before the logged end by`:
  *    one fact per round with a leave, by how long before the round's
  *    logged end it was (the round's own end takes the aura off every
@@ -21,10 +31,11 @@ import { arenaLeave } from "@gladlog/analysis/src/utils/arenaLeave";
 
 import { type IRoundCtx, tsOf } from "./ctx";
 
-export const CHECKS = ["lineAfterArenaLeave"] as const;
+export const CHECKS = ["lineAfterArenaLeave", "lineAfterRoundOver"] as const;
 const INVENTORY = "first leave before the logged end by";
+const OVER_INVENTORY = "rounds over before the logged end";
 export const outOfTotalKind = (kind: string): boolean =>
-  kind.startsWith(INVENTORY);
+  kind.startsWith(INVENTORY) || kind.startsWith(OVER_INVENTORY);
 
 const DAMPENING = "110310";
 /** a death's aura removals are logged up to this long before UNIT_DIED */
@@ -95,6 +106,7 @@ export function run(ctx: IRoundCtx): void {
     );
   }
   const cut = arenaLeave(logged);
+  roundOver(ctx, logged, players, loggedEnd, cut?.atMs);
   if (!cut) return;
   const leave = {
     ms: cut.atMs,
@@ -113,6 +125,61 @@ export function run(ctx: IRoundCtx): void {
       ctx.start + sec * 1000,
       `line#${i}`,
       `a line at ${m[1]}:${m[2]}; ${leave.unit.name} left at ${((leave.ms - ctx.start) / 1000).toFixed(2)}s (the log ends ${((loggedEnd - ctx.start) / 1000).toFixed(2)}s)`,
+      l.trim().slice(0, 200),
+    );
+  });
+}
+
+function roundOver(
+  ctx: IRoundCtx,
+  logged: any,
+  players: any[],
+  loggedEnd: number,
+  leaveMs: number | undefined,
+): void {
+  const C = "lineAfterRoundOver";
+  let death: { ms: number; unit: any } | undefined;
+  for (const u of players)
+    for (const d of (u.deathRecords ?? []) as any[])
+      if (
+        typeof d.timestamp === "number" &&
+        d.timestamp >= ctx.start &&
+        (!death || d.timestamp < death.ms)
+      )
+        death = { ms: d.timestamp, unit: u };
+  const overMs = Math.min(death?.ms ?? Infinity, leaveMs ?? Infinity);
+  if (!Number.isFinite(overMs)) return;
+  const what =
+    leaveMs !== undefined && leaveMs <= (death?.ms ?? Infinity)
+      ? "a player left first"
+      : death!.unit.reaction === ctx.owner?.reaction
+        ? "a friendly died first"
+        : "an enemy died first";
+  const bracket = String(logged.startInfo?.bracket ?? "?")
+    .replace(/^Rated /, "")
+    .trim();
+  const cls = `${bracket}, ${what}`;
+  if (ctx.firstOwnerOfRound)
+    ctx.violate(
+      C,
+      `${OVER_INVENTORY} | ${cls}, ${bucket(loggedEnd - overMs)}`,
+      overMs,
+      "round#over",
+      `over at ${((overMs - ctx.start) / 1000).toFixed(2)}s; the log ends ${((loggedEnd - ctx.start) / 1000).toFixed(2)}s`,
+    );
+  const overSec = Math.floor((overMs - ctx.start) / 1000);
+  ctx.lines.forEach((l, i) => {
+    const m = LINE.exec(l);
+    if (!m) return;
+    ctx.bump(C);
+    const sec = Number(m[1]) * 60 + Number(m[2]);
+    if (sec <= overSec) return;
+    ctx.violate(
+      C,
+      `${cls} | [${m[3]!.trim()}]`,
+      ctx.start + sec * 1000,
+      `line#${i}`,
+      `a line at ${m[1]}:${m[2]}; the round was over at ${((overMs - ctx.start) / 1000).toFixed(2)}s (the log ends ${((loggedEnd - ctx.start) / 1000).toFixed(2)}s)`,
       l.trim().slice(0, 200),
     );
   });
