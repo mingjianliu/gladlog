@@ -38,6 +38,7 @@ import { TOOLTIP_PER_HIT_DURATIONS } from "@gladlog/analysis/src/data/talentDura
 import {
   castBacksReapplication,
   dropAuraRebroadcasts,
+  EXPIRY_REAPPLY_TOLERANCE_MS,
   REAPPLY_CAST_LEAD_MS,
   withReapplicationRefreshes,
 } from "@gladlog/analysis/src/utils/auraRebroadcast";
@@ -225,6 +226,31 @@ const nomOf = (key: string): INomRow => {
   return r;
 };
 
+/** T343: where a fresh stretch with a dropped pair ended. Ended on a
+ * closing row, first match (± `TOL_MS`): `old` anchor + priced length (the
+ * pair changed nothing); `len` the pair + the length priced there (a
+ * re-application at full length); `carry` the pair + that length + the
+ * pandemic share of what the old copy had left; `early` before both `old`
+ * and `len`; `between` after one of them, before `carry`; `beyond` after
+ * `carry`. Not ended on a closing row (re-stated, round end): `openPast` its
+ * last tick lies past `old`, else `open`. `atOld`: the pair itself sits on
+ * the old end; `onUnit`: that last cast names the aura's unit. */
+interface IPairEnd {
+  n: number;
+  old: number;
+  len: number;
+  carry: number;
+  /** every dropped pair of the stretch read as a re-application carrying
+   * the pandemic share of what the copy had left then */
+  chain: number;
+  early: number;
+  between: number;
+  beyond: number;
+  openPast: number;
+  open: number;
+  atOld: number;
+  onUnit: number;
+}
 interface IRow {
   /** T345: fresh stretches with one of the caster's Avenging Wrath auras up
    * at some point inside them (pressed or a Radiant Glory proc), and those
@@ -270,6 +296,13 @@ interface IRow {
    * that pair, by spell (the aura's own id left out; a pair counts once per
    * distinct spell, `none` when there is no such row) */
   pairHit: Record<string, IPair>;
+  /** T343: every fresh stretch with a dropped pair later than 1 s into it,
+   * by the source's last cast in the 0.5 s before the LAST such pair
+   * (`none` when there is none) → where the copy's end fell */
+  pairEnd: Record<string, IPairEnd>;
+  /** T343: nominated producer cast → ms (100 ms bins) from its nearest cast
+   * in the 3 s before the last dropped pair to that pair → stretches */
+  pairLead: Record<string, Record<string, number>>;
   unpriced: number;
   /** whole seconds past the priced end → fresh stretches */
   over: Record<string, number>;
@@ -286,6 +319,30 @@ interface IRow {
   /** rounds with a past fresh stretch */
   rounds: number;
 }
+/** T343: `aura|producer cast` → the talent whose description names that
+ * producer re-applying the aura (DB2 12.1.5.70391 Spell descriptions):
+ * Molten Assault 334033 (Lava Lash spreads Flame Shock), Roaring Blaze
+ * 1244310 (Conflagrate spreads Wither), Fatal Echoes 1260229 (Unstable
+ * Affliction re-applies itself when it expires — no cast). */
+/** T343: aura → the casts and hits DB2's descriptions nominate as
+ * re-applying it (Voltaic Blaze 470057 / its hit 1259101, Lava Lash 60103,
+ * Ascendance 114050 on Flame Shock; Soul Fire 6353, Conflagrate 17962 on
+ * Wither; Tentacle Slam 1227280 / its hit 1227621 on Vampiric Touch) */
+const PAIR_NOMINEES: Record<string, { casts: string[]; hits: string[] }> = {
+  "188389": { casts: ["470057", "60103", "114050"], hits: ["1259101"] },
+  "445474": { casts: ["6353", "17962"], hits: [] },
+  "34914": { casts: ["1227280"], hits: ["1227621"] },
+};
+/** a nominated hit → the cast it is the hit of */
+const PAIR_HIT_CAST: Record<string, string> = {
+  "1259101": "470057",
+  "1227621": "1227280",
+};
+const PAIR_PRODUCER_TALENT: Record<string, string> = {
+  "188389|60103": "334033",
+  "445474|17962": "1244310",
+  "1259790|none": "1260229",
+};
 const DAWNLIGHT = "431380";
 const SUNS_AVATAR = "431425";
 /** Avenging Wrath, its Radiant Glory form, Crusade */
@@ -332,6 +389,8 @@ const rowOf = (id: string): IRow => {
       pairCovers: 0,
       pairCast: {},
       pairHit: {},
+      pairEnd: {},
+      pairLead: {},
       unpriced: 0,
       over: {},
       overRestated: {},
@@ -500,6 +559,241 @@ export function run(ctx: IRoundCtx): void {
           const onLength =
             !past && ended && Math.abs(endMs - (o.anchor + d * 1000)) <= TOL_MS;
           if (onLength) row.freshOnLength += 1;
+          // T343: the end of a stretch with a dropped pair, by its producer
+          {
+            // every dropped pair of the stretch (the chained reading walks
+            // them all: codex 85-tk-L8-T343-1 #9); the keyed one is the
+            // last later than 1 s after the anchor
+            const stretchDropped = (droppedAt.get(src) ?? []).filter(
+              (a) => tsOf(a) > o.anchor && tsOf(a) <= endMs,
+            );
+            const srcDropped = stretchDropped.filter(
+              (a) => tsOf(a) > o.anchor + 1000,
+            );
+            const pairRow = srcDropped[srcDropped.length - 1];
+            if (pairRow !== undefined) {
+              const at = tsOf(pairRow);
+              /** a cast led the pair: logged before its APPLIED, by line
+               * on its millisecond (codex 85-tk-L8-T343-1 #8) */
+              const led = (c: any) =>
+                tsOf(c) < at ||
+                (tsOf(c) === at &&
+                  (c.logLine?.lineIndex === undefined ||
+                    pairRow.logLine?.lineIndex === undefined ||
+                    c.logLine.lineIndex < pairRow.logLine.lineIndex));
+              let before: any;
+              for (const c of successesOf(byId[src] ?? {})) {
+                const dt = at - tsOf(c);
+                if (led(c) && dt <= REAPPLY_CAST_LEAD_MS && c.spellId)
+                  before = c;
+              }
+              // the key: the cast, whether it names the aura's unit, whether
+              // the pair sits on the old end, and whether the source holds
+              // the talent DB2 names for that producer (COMBATANT_INFO)
+              const oldEndAt = o.anchor + d * 1000;
+              // a nominated producer first: its hit on the unit within
+              // `PAIR_HIT_MS` of the pair, else its nearest cast in the 3 s
+              // before (the lead band in the key; every lead in `pairLead`)
+              const nominated = PAIR_NOMINEES[spellId];
+              let nom: string | undefined;
+              /** the cast a hit-named key reads: that hit's own spell */
+              let hitCast: string | undefined;
+              /** the nominated cast the key names: its target is the one
+               * `cast on the unit` reads (codex 85-tk-L8-T343-1 #7) */
+              let nomCast: any;
+              if (nominated) {
+                for (const h of ((byId[src] ?? {}).damageOut ?? []) as any[]) {
+                  const hit = hitSpellOf(h);
+                  if (
+                    hit &&
+                    h.destUnitId === dest.id &&
+                    nominated.hits.includes(hit) &&
+                    Math.abs(tsOf(h) - at) <= PAIR_HIT_MS
+                  ) {
+                    nom = `hit ${hit}`;
+                    hitCast = PAIR_HIT_CAST[hit];
+                  }
+                }
+                let best: { id: string; lead: number; cast: any } | undefined;
+                for (const c of successesOf(byId[src] ?? {})) {
+                  const lead = at - tsOf(c);
+                  if (
+                    !led(c) ||
+                    lead > 3000 ||
+                    !nominated.casts.includes(String(c.spellId))
+                  )
+                    continue;
+                  if (!best || lead < best.lead)
+                    best = { id: String(c.spellId), lead, cast: c };
+                }
+                if (hitCast !== undefined) {
+                  let own: { lead: number; cast: any } | undefined;
+                  for (const c of successesOf(byId[src] ?? {})) {
+                    const lead = at - tsOf(c);
+                    if (!led(c) || lead > 3000 || String(c.spellId) !== hitCast)
+                      continue;
+                    if (!own || lead < own.lead) own = { lead, cast: c };
+                  }
+                  nomCast = own?.cast;
+                }
+                if (best) {
+                  const h = (row.pairLead[best.id] ??= {});
+                  const b = String(Math.floor(best.lead / 100) * 100);
+                  h[b] = (h[b] ?? 0) + 1;
+                  // a key a hit named reads that producer's own cast only
+                  // (codex 85-tk-L8-T343-1b: another nominee's cast was
+                  // read; -1c, 6fe24f02 r2: its own cast was not)
+                  if (nom === undefined) nomCast = best.cast;
+                  nom ??= `${best.id} ${best.lead <= REAPPLY_CAST_LEAD_MS ? "≤ 0.5 s" : best.lead <= 1500 ? "0.5–1.5 s" : "1.5–3 s"} before`;
+                }
+              }
+              const producer =
+                nom ?? (before ? String(before.spellId) : "none");
+              const talent =
+                PAIR_PRODUCER_TALENT[`${spellId}|${producer.split(" ")[0]}`];
+              const x = (row.pairEnd[
+                [
+                  producer,
+                  nom
+                    ? ""
+                    : before
+                      ? before.destUnitId === dest.id
+                        ? "on the unit"
+                        : "on another unit"
+                      : "",
+                  Math.abs(at - oldEndAt) <= EXPIRY_REAPPLY_TOLERANCE_MS
+                    ? "pair on the old end"
+                    : at > oldEndAt
+                      ? // codex 85-tk-L8-T343-1 #10
+                        "pair past the old end"
+                      : "pair inside",
+                  talent === undefined
+                    ? ""
+                    : held.some(
+                          (t) => t === talent || t.startsWith(`${talent}×`),
+                        )
+                      ? `holds ${talent}`
+                      : `without ${talent}`,
+                ]
+                  .filter(Boolean)
+                  .join(", ")
+              ] ??= {
+                n: 0,
+                old: 0,
+                len: 0,
+                carry: 0,
+                chain: 0,
+                early: 0,
+                between: 0,
+                beyond: 0,
+                openPast: 0,
+                open: 0,
+                atOld: 0,
+                onUnit: 0,
+              });
+              x.n += 1;
+              if ((nom ? nomCast : before)?.destUnitId === dest.id)
+                x.onUnit += 1;
+              const oldEnd = o.anchor + d * 1000;
+              if (Math.abs(at - oldEnd) <= TOL_MS) x.atOld += 1;
+              // the pair-anchored lengths are priced on the unit's rows
+              // with this source's dropped pairs read as REFRESH rows (a
+              // per-hit walk from a pair needs its row to start and end on)
+              const mine = droppedAt.get(src) ?? [];
+              const halves = new Set<any>();
+              for (const a of mine)
+                for (const r of read)
+                  if (
+                    ev(r) === REMOVED &&
+                    !keptRows.has(r) &&
+                    String(r.srcUnitId ?? "") === src &&
+                    tsOf(a) - tsOf(r) >= 0 &&
+                    tsOf(a) - tsOf(r) <= 5
+                  )
+                    halves.add(r);
+              /** the unit's rows with `refreshed` pairs as REFRESH rows and
+               * this source's other dropped pairs gone, both halves (codex
+               * 85-tk-L8-T343-1b: 648ca403 r1, an earlier pair's APPLIED
+               * left in stopped the per-hit count 0.2 s into the copy) */
+              const dropped = new Set<any>(mine);
+              const optsWith = (refreshed: Set<any>) => ({
+                onUnitId: dest.id,
+                onUnitAuras: ((dest.auraEvents ?? []) as any[])
+                  .filter(
+                    (r) =>
+                      !halves.has(r) && (!dropped.has(r) || refreshed.has(r)),
+                  )
+                  .map((r) =>
+                    refreshed.has(r)
+                      ? { ...r, logLine: { ...r.logLine, event: REFRESH } }
+                      : r,
+                  ),
+                allUnits: units,
+              });
+              const optsAll = optsWith(new Set<any>(mine));
+              const optsLast = optsWith(new Set<any>([pairRow]));
+              /** the end of a re-application at `t` over a copy ending at
+               * `prevEnd` (the pandemic share carried), or undefined */
+              const endAfter = (
+                t: number,
+                prevEnd: number | undefined,
+                opts: ReturnType<typeof optsWith>,
+              ): number | undefined => {
+                const plain = buffFullDurationForCaster(spellId, caster, t);
+                if (plain === undefined) return undefined;
+                const carryMs =
+                  prevEnd === undefined
+                    ? 0
+                    : Math.max(
+                        0,
+                        Math.min(prevEnd - t, plain * (PANDEMIC - 1) * 1000),
+                      );
+                const len = buffFullDurationForCaster(spellId, caster, t, {
+                  ...opts,
+                  carriedSeconds: carryMs / 1000,
+                });
+                return len === undefined ? undefined : t + len * 1000 + carryMs;
+              };
+              /** the anchor's end as the copy stood at its next re-read
+               * row: a per-hit talent's hits after that row are not in
+               * what the pair carried over (codex 85-tk-L8-T343-1 #6) */
+              const anchorEnd = (
+                opts: ReturnType<typeof optsWith>,
+              ): number | undefined => {
+                const len = buffFullDurationForCaster(
+                  spellId,
+                  caster,
+                  o.anchor,
+                  opts,
+                );
+                return len === undefined ? undefined : o.anchor + len * 1000;
+              };
+              const lenEnd = endAfter(at, undefined, optsLast);
+              const carryEnd = endAfter(at, anchorEnd(optsLast), optsLast);
+              let chainEnd = anchorEnd(optsAll);
+              for (const a of stretchDropped)
+                chainEnd =
+                  chainEnd === undefined
+                    ? undefined
+                    : endAfter(tsOf(a), chainEnd, optsAll);
+              if (!ended) {
+                if (last > oldEnd + TOL_MS) x.openPast += 1;
+                else x.open += 1;
+              } else if (
+                lenEnd === undefined ||
+                carryEnd === undefined ||
+                chainEnd === undefined
+              ) {
+                // no priced length at the pair: not classified
+              } else if (Math.abs(endMs - oldEnd) <= TOL_MS) x.old += 1;
+              else if (Math.abs(endMs - lenEnd) <= TOL_MS) x.len += 1;
+              else if (Math.abs(endMs - carryEnd) <= TOL_MS) x.carry += 1;
+              else if (Math.abs(endMs - chainEnd) <= TOL_MS) x.chain += 1;
+              else if (endMs < Math.min(oldEnd, lenEnd)) x.early += 1;
+              else if (endMs < Math.max(carryEnd, chainEnd)) x.between += 1;
+              else x.beyond += 1;
+            }
+          }
           if (spellId === DAWNLIGHT) {
             if (held.includes(SUNS_AVATAR))
               add({ x: row.sunsAvatar }, "x", past);
@@ -873,6 +1167,16 @@ export function report(): string[] {
               `${k === "none" ? "none" : `${nameOf(k, k)} ${k}`} ${v.p}/${v.o}`,
           )
           .join("; ")}`,
+      );
+    for (const [k, v] of Object.entries(r.pairEnd).sort(
+      (a, b) => b[1].n - a[1].n,
+    ))
+      lines.push(
+        `      T343 pair after ${k.startsWith("none") ? `no cast${k.slice(4)}` : `${nameOf(k.split(",")[0]!.replace(/^hit /, "").split(" ")[0]!, k)} ${k}`}: ${v.n} stretches (cast on the unit ${v.onUnit}, pair on the old end ${v.atOld}); ended on old end ${v.old}, pair + length ${v.len}, pair + length + carried ${v.carry}, every pair re-applying ${v.chain}, earlier ${v.early}, between ${v.between}, beyond ${v.beyond}; not ended: last tick past old end ${v.openPast}, not past ${v.open}`,
+      );
+    for (const [k, h] of Object.entries(r.pairLead))
+      lines.push(
+        `      T343 lead of ${nameOf(k, k)} ${k}'s nearest cast before the last dropped pair, ms:n ${hist(h, false)}`,
       );
     if (id === DAWNLIGHT)
       lines.push(
