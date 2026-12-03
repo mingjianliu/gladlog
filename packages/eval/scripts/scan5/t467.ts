@@ -35,6 +35,10 @@ import {
   getEnglishSpellName,
 } from "@gladlog/analysis/src/data/spellEffectData";
 import { disarmSpellIds } from "@gladlog/analysis/src/data/spellTags";
+import {
+  INTERRUPT_SPELL_IDS,
+  kickCastSpellId,
+} from "@gladlog/analysis/src/utils/enemyInterrupts";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import {
@@ -210,7 +214,13 @@ export function run(ctx: IRoundCtx): void {
     const kicks = ((u.actionOut ?? []) as any[]).some(
       (c) => ev(c) === (LogEvent.SPELL_INTERRUPT as string),
     );
-    const missed = false;
+    // …but a recognised interrupt of the pet's that the target was immune
+    // to is one (branch review -2: an IMMUNE Spell Lock)
+    const missed = ((u.missesOut ?? []) as any[]).some(
+      (m) =>
+        m.missType === "IMMUNE" &&
+        INTERRUPT_SPELL_IDS.includes(kickCastSpellId(String(m.spellId))),
+    );
     ctx.violate(
       D,
       kicks || missed ? "with rows of its own" : "no rows of its own",
