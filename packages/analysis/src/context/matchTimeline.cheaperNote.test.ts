@@ -681,6 +681,24 @@ describe("an Aura Mastery under Concentration Aura is no damage save (ruling R53
         findCheaperDefensiveAlternatives(l[0]!, [l[0]!, bare], 1, opts),
       ).toEqual([]);
     });
+    it("T464 (codex -1 #2):多层充能的技能按按下那一刻的充能算,不按采样出来的就绪段的开头算", () => {
+      // 2 charges, 60 s each, spent at 10.4 s and 22.4 s: the first is back
+      // at 70.4 s. The sampled stretch opens at 70 s (the render slack).
+      const w = { fromSeconds: 70, toSeconds: 200, durationSeconds: 130 };
+      const twoCharges: IMajorCooldownInfo = {
+        ...ledgerEntry(AURA_MASTERY, "Aura Mastery", 60, [10.4, 22.4]),
+        charges: 2,
+        availableWindows: [w],
+        readyWindows: [w],
+      };
+      const l = [ledger[0]!, twoCharges];
+      const opts = { castTargetIsTeammate: true };
+      const at = (s: number) =>
+        findCheaperDefensiveAlternatives(l[0]!, l, s, opts);
+      expect(at(70.2)).toEqual([]);
+      expect(at(70.4)).toEqual(["Aura Mastery"]);
+      expect(at(71)).toEqual(["Aura Mastery"]);
+    });
     it("findCheaperDefensiveAlternatives: `isNoWall` removes exactly that button", () => {
       const opts = { castTargetIsTeammate: true };
       expect(

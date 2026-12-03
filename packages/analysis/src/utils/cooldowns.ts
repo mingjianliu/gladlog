@@ -9011,6 +9011,14 @@ export function findCheaperDefensiveAlternatives(
         (other.readyWindows ?? other.availableWindows).some(
           (w) => atSeconds >= w.fromSeconds && atSeconds <= w.toSeconds,
         ) &&
+        // A multi-charge button's stretches are sampled with the render
+        // slack (`cdAvailableAt` answers for t + `CD_INSTANT_SLACK_S`), so
+        // one opens up to that long before the charge is back: such a
+        // button is asked at the press's own instant as well (codex
+        // 85-tk-L8-T464-1 #2: Survival of the Fittest named at 100.2 s for
+        // a charge back at 100.4 s).
+        ((other.charges ?? 1) <= 1 ||
+          cdAvailableAt(other, atSeconds - CD_INSTANT_SLACK_S)) &&
         // H11: a self-only tool can't help a teammate — only suggest it when the cast that's
         // being annotated targeted the owner themself. GH #36 item 4 (2026-08-27): the
         // "can it reach the teammate" fact is `canHelpAnotherUnit` (official targeting +
