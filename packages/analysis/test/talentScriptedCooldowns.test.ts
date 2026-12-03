@@ -710,6 +710,53 @@ describe("ownAuraEndTimesMs — an own aura's end the log left out (GH #179 batc
       ]),
     ).toEqual([]);
   });
+  it("T425 (GH #248): Time Walk 的 Alter Time 被驱散或偷走不是返回,偷走的那份结束也不是", () => {
+    // 7a24f4b3 r3: Alter Time up 109.61 s, Tranquilizing Shot takes it
+    // 110.92 s; the next one runs to its recast
+    const take = (event: LogEvent, s: number, extraSpellId = "342246") => ({
+      spellId: "19801",
+      extraSpellId,
+      srcUnitId: "enemy",
+      destUnitId: "me",
+      logLine: { event, timestamp: T0 + s * 1000 },
+    });
+    const actionOut = [
+      row(A, "342246", 109.61),
+      row(R, "342246", 110.92),
+      row(A, "342246", 140),
+      row(R, "342246", 148),
+      row(A, "342246", 200),
+      row(R, "342246", 203),
+      // the copy the thief holds, sourced by the mage, ends later
+      row(R, "342246", 209, "thief"),
+    ];
+    const read = (actionIn: unknown[], notTaken?: boolean) =>
+      ownAuraEndTimesMs(
+        { id: "me", actionOut, actionIn } as unknown as Parameters<
+          typeof ownAuraEndTimesMs
+        >[0],
+        ["342246"],
+        T0 + 1_000_000,
+        notTaken,
+      ).map((t) => (t - T0) / 1000);
+    const actionIn = [
+      take(LogEvent.SPELL_DISPEL, 110.93),
+      // another buff taken beside the second end is not this aura's take
+      take(LogEvent.SPELL_DISPEL, 148.01, "1459"),
+      take(LogEvent.SPELL_STOLEN, 203),
+    ];
+    expect(read(actionIn, true)).toEqual([148]);
+    // a row that does not ask (Barrier Diffusion: "removed") reads them all
+    expect(read(actionIn)).toEqual([110.92, 148, 203, 209]);
+    // a take further off than the pairing tolerance is not this removal's
+    expect(read([take(LogEvent.SPELL_DISPEL, 110.98)], true)).toEqual([
+      110.92, 148, 203,
+    ]);
+    expect(EVENT_COOLDOWN_REDUCTIONS["1244087"]!.ownAuraEndNotTaken).toBe(true);
+    expect(EVENT_COOLDOWN_REDUCTIONS["455428"]!.ownAuraEndNotTaken).toBe(
+      undefined,
+    );
+  });
   it("a unit with no id reads the logged rows only", () => {
     expect(
       ownAuraEndTimesMs(

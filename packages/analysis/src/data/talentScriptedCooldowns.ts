@@ -28,6 +28,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { ALLY_DISPEL_MATCH_TOLERANCE_S } from "../utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "../utils/buffDuration";
 import { isFormReshiftCast } from "../utils/castPress";
 import type { LogInstant } from "../utils/logEra";
@@ -191,6 +192,12 @@ export interface IEventCooldownReduction {
    * SPELL_AURA_REMOVED or SPELL_AURA_REFRESH (a recast over a live one)
    * sourced by the unit, wherever it sits (the copy an enemy stole too). */
   triggerOwnAuraEndIds?: readonly string[];
+  /** With `triggerOwnAuraEndIds`: an end the log pairs with a SPELL_DISPEL /
+   * SPELL_STOLEN of that aura on the unit (`ALLY_DISPEL_MATCH_TOLERANCE_S`)
+   * is no trigger, nor is the end of the copy the thief then holds — the
+   * effect is on the aura running its course or being used on the unit, not
+   * on its removal (Time Walk: "when you return"). */
+  ownAuraEndNotTaken?: true;
   /** "Entering X": the unit's own buff of these ids applied on itself. */
   triggerSelfAuraAppliedIds?: readonly string[];
   /** A proc the log shows only as the unit's own SPELL_ENERGIZE row of these
@@ -1223,10 +1230,17 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // back (one charge leaves 11 / 4). Shimmer holders 132 of 289 early under
   // the base model, non-holders 1 of 29; replay dev 129 of 413 → 4,
   // hold-out 63 of 178 → 1.
+  // An Alter Time an enemy dispelled or stole is no return (pipeline T425,
+  // GH #248; 7a24f4b3 r3: Shimmer 105.95 s, Alter Time 109.61 s, Tranquilizing
+  // Shot takes it 110.92 s, Shimmer refused "Not yet recovered" 115.09 s and
+  // 118.88 s). The owner's refusals the game answered while the model had the
+  // spell back, the reset at a taken Alter Time the only thing that had it
+  // back, 605 | 1215: Blink 4 | 0, Shimmer 4 | 6.
   "1244087": {
     targets: ["212653", "1953"],
     triggerCastIds: [],
     triggerOwnAuraEndIds: ["342246"],
+    ownAuraEndNotTaken: true,
     seconds: Number.POSITIVE_INFINITY,
     note: "Time Walk — Alter Time's return resets Blink / Shimmer",
   },
@@ -1979,12 +1993,18 @@ export const EVENT_HIT_SAME_USE_MS = 300;
  * (outside re-state batches); 18 more still open at the round's end.
  */
 export function ownAuraEndTimesMs(
-  unit: Partial<Pick<ICombatUnit, "actionOut" | "auraEvents" | "id">>,
+  unit: Partial<
+    Pick<ICombatUnit, "actionOut" | "actionIn" | "auraEvents" | "id">
+  >,
   auraIds: readonly string[],
   /** the round's end (epoch ms): no end is inferred past it — the log goes
    * on recording a unit after the round is decided (codex review of batch
    * 3c round 2). Absent → the logged end rows only. */
   untilMs?: number,
+  /** `ownAuraEndNotTaken`: a REMOVED on the unit itself that a SPELL_DISPEL /
+   * SPELL_STOLEN of the aura on it sits beside is left out, and so is every
+   * end of a copy on another unit (the one a thief holds) */
+  notTaken?: boolean,
 ): number[] {
   const out: number[] = [];
   const rows = (unit.actionOut ?? []).filter((e) =>
@@ -1993,7 +2013,29 @@ export function ownAuraEndTimesMs(
   const isEnd = (e: (typeof rows)[number]) =>
     e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
     e.logLine.event === LogEvent.SPELL_AURA_REFRESH;
-  for (const e of rows) if (isEnd(e)) out.push(e.logLine.timestamp);
+  const takes = notTaken
+    ? (unit.actionIn ?? []).filter(
+        (x) =>
+          (x.logLine.event === LogEvent.SPELL_DISPEL ||
+            x.logLine.event === LogEvent.SPELL_STOLEN) &&
+          x.destUnitId === unit.id &&
+          auraIds.includes(String(x.extraSpellId)),
+      )
+    : [];
+  const taken = (e: (typeof rows)[number]) =>
+    e.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+    e.destUnitId === unit.id &&
+    takes.some(
+      (x) =>
+        String(x.extraSpellId) === String(e.spellId) &&
+        Math.abs(x.logLine.timestamp - e.logLine.timestamp) <=
+          ALLY_DISPEL_MATCH_TOLERANCE_S * 1000,
+    );
+  // …and so is the copy a thief holds: its end is not the unit's
+  const elsewhere = (e: (typeof rows)[number]) =>
+    notTaken === true && unit.id !== undefined && e.destUnitId !== unit.id;
+  for (const e of rows)
+    if (isEnd(e) && !taken(e) && !elsewhere(e)) out.push(e.logLine.timestamp);
   const self = unit.id;
   if (self === undefined || untilMs === undefined) return out;
   // the unit's own copy in log order (a same-millisecond REMOVED after an
@@ -2251,7 +2293,7 @@ export const AURA_WITHOUT_CAST_ROW_MS = 500;
 
 export function eventTriggerTimesMs(
   unit: Pick<ICombatUnit, "spellCastEvents" | "damageOut" | "missesOut"> &
-    Partial<Pick<ICombatUnit, "actionOut" | "auraEvents" | "id">>,
+    Partial<Pick<ICombatUnit, "actionOut" | "actionIn" | "auraEvents" | "id">>,
   r: Pick<
     IEventCooldownReduction,
     | "triggerCastIds"
@@ -2265,6 +2307,7 @@ export function eventTriggerTimesMs(
     | "targets"
     | "triggerInterruptIds"
     | "triggerOwnAuraEndIds"
+    | "ownAuraEndNotTaken"
     | "triggerSelfAuraAppliedIds"
     | "triggerSelfAuraAppliedNoCastIds"
     | "triggerEnergizeIds"
@@ -2351,7 +2394,9 @@ export function eventTriggerTimesMs(
         out.push(e.logLine.timestamp);
   const auraEndIds = r.triggerOwnAuraEndIds;
   if (auraEndIds?.length)
-    out.push(...ownAuraEndTimesMs(unit, auraEndIds, untilMs));
+    out.push(
+      ...ownAuraEndTimesMs(unit, auraEndIds, untilMs, r.ownAuraEndNotTaken),
+    );
   const interruptIds = r.triggerInterruptIds;
   if (interruptIds?.length)
     for (const e of unit.actionOut ?? [])
