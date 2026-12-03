@@ -98,10 +98,7 @@ import {
   STUN_PURGE_GENERATED,
   USABLE_WHILE_CC_GENERATED,
 } from "../data/usableWhileCcGenerated";
-import {
-  hpReadingMaxHp,
-  hpReadingRows,
-} from "./advancedActions";
+import { hpReadingMaxHp, hpReadingRows } from "./advancedActions";
 import { allyCopyRecipient } from "./allyCopyWall";
 import {
   auraIsThePressAt,
@@ -2819,7 +2816,9 @@ export function gridHpSample(
   const s = unitHpSampleAt(unit, tMs, HP_SAMPLE_RADIUS_MS);
   return s === null
     ? null
-    : { pct: Math.min(s.pct, 100), sampleMs: s.sampleMs, raw: s.raw };
+    : // both bounds: a row can log a negative current HP (codex
+      // 85-tk-L3-T486-1 #2; `getHpPercentAtTime` has always floored at 0)
+      { pct: Math.max(0, Math.min(s.pct, 100)), sampleMs: s.sampleMs, raw: s.raw };
 }
 
 /**

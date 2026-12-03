@@ -54,6 +54,12 @@ describe("[MATCH END] HP reads the grid (T486)", () => {
     ).toBe("  friends Owner:78%");
   });
 
+  it("a row logging a negative current HP reads 0, on the tick and here", () => {
+    const { owner, state } = block(10, [[9_900, -200]]);
+    expect(gridHpPct(owner, 10_000)).toBe(0);
+    expect(state).toBe("  friends Owner:0%");
+  });
+
   it("no row before the second inside the sampler's radius: the first after it", () => {
     expect(block(10.5, [[10_200, 400]]).state).toBe("  friends Owner:40%");
     expect(block(10.5, [[2_000, 400]]).state).toBe("  friends Owner:?");

@@ -145,7 +145,8 @@ export function run(ctx: IRoundCtx): void {
       }
       continue;
     }
-    if (MATCH_END.test(l) || /^\s*friends .* \/ enemies /.test(l))
+    // the roster row under `[MATCH END]`: either half alone too
+    if (MATCH_END.test(l) || /^\s+(?:friends|enemies) /.test(l))
       for (const x of l.matchAll(/(\d+)\([^)]*\):(\d+)%/g))
         // the line reads the grid at its own printed second (T486)
         check("[MATCH END]", endGridMs, x[1]!, Number(x[2]), "end", l);
