@@ -11,7 +11,7 @@
  */
 import { backlashCcTag } from "../../data/backlashCc";
 import { DEATH_WINDOW_S } from "../../data/timelineLineFlags";
-import { arenaLeaveOfRound } from "../../utils/arenaLeave";
+import { arenaLeaveOfRound, cutOfRound } from "../../utils/arenaLeave";
 import {
   DEFERRAL_ROLE_TAG,
   HP_SAMPLE_RADIUS_MS,
@@ -238,6 +238,12 @@ export function formatTimeline(
         ? pid(u.name)
         : enemyPid(u.name);
     })(ctx.params.combat ? arenaLeaveOfRound(ctx.params.combat) : undefined),
+    logRanOnToSeconds: ((cut) =>
+      cut?.why === "death"
+        ? (cut.loggedEndMs - matchStartMs) / 1000
+        : undefined)(
+      ctx.params.combat ? cutOfRound(ctx.params.combat) : undefined,
+    ),
   });
   // FT-T10: `unit:ghost` is legended only when a [STATE] tick carries it —
   // or the [MATCH END] row does (T514).

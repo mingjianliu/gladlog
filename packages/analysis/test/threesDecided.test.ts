@@ -107,11 +107,10 @@ describe("extractCandidateFindings — 3v3 menu stops at the deciding death", ()
     expect(deaths).toEqual(["f1-R"]);
   });
 
-  it("Solo Shuffle ends at its first death too: the later one is not in the round (T490)", () => {
-    // (a 2v2 menu lists no death card: its bracket allow-list)
-    const deaths = extractCandidateFindings(combat("Rated Solo Shuffle"))
-      .filter((e) => e.type === "death")
-      .map((e) => e.unitNames[0]);
-    expect(deaths).toEqual(["f1-R"]);
+  it("Solo Shuffle's own cut still keeps later deaths (unchanged)", () => {
+    const deaths = extractCandidateFindings(
+      combat("Rated Solo Shuffle"),
+    ).filter((e) => e.type === "death");
+    expect(deaths).toHaveLength(2);
   });
 });

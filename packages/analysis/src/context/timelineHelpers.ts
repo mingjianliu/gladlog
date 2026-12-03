@@ -2719,6 +2719,11 @@ export function getTopDamageSourcesInWindow(
 
 /** What `[MATCH END]` says when the round was cut at a leave (T490): the
  * log runs on, and nothing after this instant is read. */
+/** What `[MATCH END]` says when the round ended at a death before its log
+ * did (T490, user ruling R132; worded like the leave's note): a death that
+ * was no trade ends the analysed round, and the log ran on to `mss`. */
+export const ROUND_OVER_AT_DEATH_NOTE = (mss: string): string =>
+  `(the log runs on to ${mss}; nothing after this death is read)`;
 export const ARENA_LEFT_NOTE = (label: string): string =>
   `(${label} left the arena here; the log runs on, nothing after this is read)`;
 
@@ -2737,6 +2742,9 @@ export function buildMatchEndBlock(params: {
   /** T490: the round was cut where this player left the arena — its label
    * (`pid` / `enemyPid`), said on the line */
   leftArena?: string;
+  /** T490 / R132: the round was cut at a death before its log ended — the
+   * log's own end, seconds from the round's start, said on the line */
+  logRanOnToSeconds?: number;
 }): string[] {
   const {
     matchEndMs,
@@ -2768,7 +2776,10 @@ export function buildMatchEndBlock(params: {
   // span; the line says whose leave it stands at
   const leftStr = params.leftArena
     ? `   ${ARENA_LEFT_NOTE(params.leftArena)}`
-    : "";
+    : params.logRanOnToSeconds !== undefined &&
+        fmtTime(params.logRanOnToSeconds) !== fmtTime(matchEndSeconds)
+      ? `   ${ROUND_OVER_AT_DEATH_NOTE(fmtTime(params.logRanOnToSeconds))}`
+      : "";
   lines.push(`${fmtTime(matchEndSeconds)}  [MATCH END]${dampStr}${leftStr}`);
 
   // Build sets of dead players for quick lookup

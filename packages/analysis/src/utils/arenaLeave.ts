@@ -7,7 +7,10 @@
  * the round is over at the first death of any player, either side, or the
  * first leave, whichever comes first, in every bracket (a Solo Shuffle round
  * already ended at its first death; a 3v3 was only "decided" at its first
- * friendly death and read on).
+ * friendly death and read on); R131, the same day — 「互换不截止」, 「5 秒内」:
+ * a trade (a death on each side within 5 s) does not end it; R132 — the
+ * `[MATCH END]` line of a round that ends at a death before its log does
+ * says so.
  *
  * A player who leaves a match still being fought takes its Dampening aura
  * with it while the log runs on for the others. Read as present, it had
@@ -107,33 +110,141 @@ export function arenaLeaveMs(combat: ILeaveCombat): number | undefined {
 export interface IRoundOver {
   atMs: number;
   why: "death" | "leave";
+  /** the player whose lone death, or whose leave, ended it */
   unitId: string;
+  /** deaths before it that were trades (R131), in pairs */
+  trades: number;
+}
+
+/** Two deaths on opposite sides this close to each other are a trade (user
+ * ruling R131, 2026-12-03: 「互换不截止」, 「5 秒内」). */
+export const TRADE_WINDOW_MS = 5000;
+
+/** A player's death for `roundOverAmong`. */
+export interface IRoundDeath {
+  ms: number;
+  unitId: string;
+  /** the unit's side (`reaction`) */
+  side: unknown;
 }
 
 /**
- * The instant the round is over, or undefined when it runs to its logged
- * end: the first death of a player (either side; `deathRecords`, the rows
- * `shuffleRoundEndMs` reads) or the first leave (`arenaLeave`), whichever is
- * first. A cut round answers with what it was cut at.
+ * Where a round is over among these deaths and this leave (user rulings
+ * R125, the 2026-12-03 widening, R131):
+ *
+ *  - a Solo Shuffle round ends at its first death, as it always did;
+ *  - elsewhere the round ends at the first death that is not part of a
+ *    TRADE — a death on the other side within `TRADE_WINDOW_MS`, before or
+ *    after it. Both deaths of a trade stay in the round and the next death
+ *    is asked the same way, so a chain of trades carries on;
+ *  - a leave ends it at once.
+ *
+ * Decided here, each listed for the user:
+ *  - a trade is one death for one death. Deaths pair off in time order, each
+ *    with the earliest unpaired death of the other side inside the window;
+ *    two deaths on one side with one on the other leave the second of the
+ *    two unpaired, and the round ends at it;
+ *  - deaths in one millisecond on opposite sides are a trade; on one side
+ *    they each need a partner;
+ *  - the round never ends before the partner of a trade it holds: when the
+ *    lone death comes first and an earlier trade's second death after it,
+ *    the end is that second death;
+ *  - a death still waiting for a partner when a player leaves is in the
+ *    round, and the round ends at the leave — a partner dying after the
+ *    leave is not read. A death whose window had run out before the leave
+ *    ended the round itself.
  */
-export function roundOver(combat: ILeaveCombat): IRoundOver | undefined {
+export function roundOverAmong(
+  deaths: readonly IRoundDeath[],
+  leave: IArenaLeave | undefined,
+  soloShuffle: boolean,
+): IRoundOver | undefined {
+  const sorted = [...deaths].sort((a, b) => a.ms - b.ms);
+  const leaveMs = leave?.atMs ?? Infinity;
+  const byLeave = (trades: number): IRoundOver | undefined =>
+    leave
+      ? { atMs: leave.atMs, why: "leave", unitId: leave.unitId, trades }
+      : undefined;
+  if (soloShuffle) {
+    const d = sorted[0];
+    return d && d.ms < leaveMs
+      ? { atMs: d.ms, why: "death", unitId: d.unitId, trades: 0 }
+      : byLeave(0);
+  }
+  const partner = new Map<IRoundDeath, IRoundDeath>();
+  for (const d of sorted) {
+    if (partner.has(d)) continue;
+    const other = sorted.find(
+      (o) =>
+        o !== d &&
+        !partner.has(o) &&
+        o.side !== d.side &&
+        Math.abs(o.ms - d.ms) <= TRADE_WINDOW_MS,
+    );
+    if (!other) continue;
+    partner.set(d, other);
+    partner.set(other, d);
+  }
+  let trades = 0;
+  for (const d of sorted) {
+    if (d.ms > leaveMs) break;
+    const mate = partner.get(d);
+    if (mate) {
+      // counted once, at its first death; its second death may lie past a
+      // leave and is then not read
+      if (mate.ms <= leaveMs && sorted.indexOf(d) < sorted.indexOf(mate))
+        trades += 1;
+      continue;
+    }
+    // a lone death: still inside its window when a player left?
+    if (leaveMs - d.ms <= TRADE_WINDOW_MS) continue;
+    // …the round ends at it, or at the later second death of a trade that
+    // had begun
+    let atMs = d.ms;
+    for (const e of sorted) {
+      const m = partner.get(e);
+      if (m && e.ms <= d.ms && m.ms > atMs && m.ms <= leaveMs) atMs = m.ms;
+    }
+    return { atMs, why: "death", unitId: d.unitId, trades };
+  }
+  return byLeave(trades);
+}
+
+const SOLO_SHUFFLE = "Rated Solo Shuffle";
+
+/**
+ * The instant the round is over, or undefined when it runs to its logged
+ * end (`roundOverAmong` over the players' deaths — `deathRecords`, the rows
+ * `shuffleRoundEndMs` reads — and the first leave, `arenaLeave`). A cut
+ * round answers with what it was cut at.
+ */
+export function roundOver(
+  combat: ILeaveCombat & { startInfo?: { bracket?: string } },
+  /** the units whose deaths count; the round's own players when absent */
+  players?: ReadonlyArray<LeaveUnit & { reaction?: unknown }>,
+): IRoundOver | undefined {
   if (IS_CUT.has(combat))
     return (combat as ILeaveCombat & { roundOver?: IRoundOver }).roundOver;
-  let out: IRoundOver | undefined;
-  for (const u of Object.values(combat.units ?? {}) as LeaveUnit[]) {
+  const deaths: IRoundDeath[] = [];
+  for (const u of players ??
+    (Object.values(combat.units ?? {}) as Array<
+      LeaveUnit & { reaction?: unknown }
+    >)) {
     if (!u?.info) continue;
     for (const d of u.deathRecords ?? [])
       if (
         typeof d.timestamp === "number" &&
-        d.timestamp >= combat.startTime &&
-        (!out || d.timestamp < out.atMs)
+        (combat.startTime === undefined || d.timestamp >= combat.startTime)
       )
-        out = { atMs: d.timestamp, why: "death", unitId: u.id };
+        deaths.push({ ms: d.timestamp, unitId: u.id, side: u.reaction });
   }
-  const leave = arenaLeave(combat);
-  if (leave && (!out || leave.atMs <= out.atMs))
-    out = { atMs: leave.atMs, why: "leave", unitId: leave.unitId };
-  return out;
+  return roundOverAmong(
+    deaths,
+    combat.units && typeof combat.startTime === "number"
+      ? arenaLeave(combat)
+      : undefined,
+    combat.startInfo?.bracket === SOLO_SHUFFLE,
+  );
 }
 
 const rowMs = (row: unknown): number | undefined => {
@@ -223,7 +334,14 @@ export function combatUpToRoundOver<C extends ILeaveCombat>(combat: C): C {
   if (seen && seen.fp === fp) return seen.out as C;
   const over = roundOver(combat);
   let out: C = combat;
-  if (over && over.atMs < combat.endTime) {
+  // a Solo Shuffle round's ending death is left as it is (R131: unchanged):
+  // its readers already stop there (`roundEndMs`), and its `[MATCH END]`
+  // line stays where the log's round ends
+  const shuffleDeath =
+    over?.why === "death" &&
+    (combat as { startInfo?: { bracket?: string } }).startInfo?.bracket ===
+      SOLO_SHUFFLE;
+  if (over && !shuffleDeath && over.atMs < combat.endTime) {
     const units: Record<string, unknown> = {};
     for (const [k, u] of Object.entries(combat.units ?? {})) {
       if (!u || typeof u !== "object") {
@@ -242,7 +360,13 @@ export function combatUpToRoundOver<C extends ILeaveCombat>(combat: C): C {
         continue;
       units[k] = cut;
     }
-    out = { ...combat, endTime: over.atMs, units, roundOver: over };
+    out = {
+      ...combat,
+      endTime: over.atMs,
+      units,
+      roundOver: over,
+      loggedEndTime: combat.endTime,
+    };
     IS_CUT.add(out);
   }
   CUT.set(combat, { fp, out });
@@ -283,4 +407,17 @@ export function arenaLeaveOfRound(
   combat: ILeaveCombat,
 ): IArenaLeave | undefined {
   return IS_CUT.has(combat) ? arenaLeave(combat) : undefined;
+}
+
+/** What a cut round was cut at and where its log ended, or undefined for a
+ * round as logged. */
+export function cutOfRound(
+  combat: ILeaveCombat,
+): (IRoundOver & { loggedEndMs: number }) | undefined {
+  if (!IS_CUT.has(combat)) return undefined;
+  const c = combat as ILeaveCombat & {
+    roundOver: IRoundOver;
+    loggedEndTime: number;
+  };
+  return { ...c.roundOver, loggedEndMs: c.loggedEndTime };
 }

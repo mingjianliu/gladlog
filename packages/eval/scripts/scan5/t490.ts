@@ -155,7 +155,12 @@ function roundOver(
   const bracket = String(logged.startInfo?.bracket ?? "?")
     .replace(/^Rated /, "")
     .trim();
-  const cls = `${bracket}, ${what}`;
+  // R131: a trade (a death on each side within 5 s) does not end the
+  // round — how it ended: at a lone death, or at one after a trade chain
+  const cls = `${bracket}, ${what}${over.trades > 0 ? " after a trade chain" : ""}`;
+  // a Solo Shuffle round's ending death is not cut by the product (its
+  // readers stop there already; its [MATCH END] stays): inventory only
+  const notCut = over.why === "death" && bracket === "Solo Shuffle";
   if (ctx.firstOwnerOfRound)
     ctx.violate(
       C,
@@ -164,6 +169,7 @@ function roundOver(
       "round#over",
       `over at ${((overMs - ctx.start) / 1000).toFixed(2)}s; the log ends ${((loggedEnd - ctx.start) / 1000).toFixed(2)}s`,
     );
+  if (notCut) return;
   const overSec = Math.floor((overMs - ctx.start) / 1000);
   ctx.lines.forEach((l, i) => {
     const m = LINE.exec(l);

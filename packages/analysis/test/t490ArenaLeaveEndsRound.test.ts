@@ -13,8 +13,11 @@ import {
   arenaLeave,
   arenaLeaveOfRound,
   combatUpToRoundOver,
+  cutOfRound,
   rawStreamsInRound,
   roundOver,
+  roundOverAmong,
+  TRADE_WINDOW_MS,
   unitInRound,
 } from "../src/utils/arenaLeave";
 import { playableEndMs } from "../src/utils/roundEnd";
@@ -96,16 +99,14 @@ describe("a player leaving the arena ends the round (T490)", () => {
       atMs: at(30),
       why: "death",
       unitId: "b",
+      trades: 0,
     });
   });
 
   it("the first death of any player ends the round, in every bracket (widened 2026-12-03)", () => {
     // an enemy dies at 30 s, a friendly at 45 s; the log runs to 60 s
     const enemy = player("e", { deathRecords: [{ timestamp: at(30) }] });
-    const mate = player("m", {
-      deathRecords: [{ timestamp: at(45) }],
-      auraEvents: [off("m", 20), off("m", 31)].slice(1),
-    });
+    const mate = player("m", { deathRecords: [{ timestamp: at(45) }] });
     const combat = round([enemy, mate]);
     const cut = combatUpToRoundOver(combat);
     expect(cut.endTime).toBe(at(30));
@@ -147,5 +148,118 @@ describe("a player leaving the arena ends the round (T490)", () => {
       castFailed: [{ tSeconds: 40 }],
     });
     expect(rawStreamsInRound(streams, combat)).toBe(streams);
+  });
+
+  // user ruling R131 (2026-12-03): 「互换不截止」, 「5 秒内」
+  describe("a trade does not end the round (R131)", () => {
+    const d = (s: number, side: "A" | "B", id = `${side}${s}`) => ({
+      ms: at(s),
+      unitId: id,
+      side,
+    });
+    const over = (
+      deaths: ReturnType<typeof d>[],
+      leave?: { unitId: string; atMs: number },
+      shuffle = false,
+    ) => {
+      const o = roundOverAmong(deaths, leave, shuffle);
+      return o && [(o.atMs - T0) / 1000, o.why, o.trades];
+    };
+
+    it("a death on each side within 5 s is a trade; the next lone death ends it", () => {
+      // the ruled example: 2:00.2 and 2:00.7, then 9:27 and 9:40 on one side
+      expect(
+        over([d(120.2, "B"), d(120.7, "A"), d(567, "A"), d(580, "A")]),
+      ).toEqual([567, "death", 1]);
+      // a chain of trades carries on; with no lone death the log's end is it
+      expect(over([d(10, "A"), d(12, "B"), d(40, "B"), d(44.9, "A")])).toBe(
+        undefined,
+      );
+      // just outside the window: the first death is lone
+      expect(
+        over([d(10, "A"), d(10 + TRADE_WINDOW_MS / 1000 + 0.001, "B")]),
+      ).toEqual([10, "death", 0]);
+    });
+
+    it("one for one: two deaths on a side with one on the other leave the second lone", () => {
+      expect(over([d(10, "A"), d(11, "B"), d(13, "A")])).toEqual([
+        13,
+        "death",
+        1,
+      ]);
+      // …and the round never ends before the second death of a trade it
+      // holds: A at 10 and 11, B at 14 — A@11 is lone, the trade closes at 14
+      expect(over([d(10, "A"), d(11, "A"), d(14, "B")])).toEqual([
+        14,
+        "death",
+        1,
+      ]);
+    });
+
+    it("deaths in one millisecond: a trade across sides, each its own on one side", () => {
+      expect(over([d(10, "A"), d(10, "B")])).toBe(undefined);
+      expect(over([d(10, "A", "a1"), d(10, "A", "a2")])).toEqual([
+        10,
+        "death",
+        0,
+      ]);
+    });
+
+    it("a leave ends it at once, a death still waiting for its partner stays in", () => {
+      const leave = { unitId: "x", atMs: at(12) };
+      // the partner dies at 13, after the leave: not read
+      expect(over([d(10, "A"), d(13, "B")], leave)).toEqual([12, "leave", 0]);
+      // the death's window had run out before the leave: it ended the round
+      expect(over([d(5, "A")], leave)).toEqual([5, "death", 0]);
+      expect(over([], leave)).toEqual([12, "leave", 0]);
+    });
+
+    it("Solo Shuffle is unchanged: its first death, and the round is not cut there", () => {
+      expect(over([d(10, "A"), d(12, "B")], undefined, true)).toEqual([
+        10,
+        "death",
+        0,
+      ]);
+      const a = player("a", { deathRecords: [{ timestamp: at(30) }] });
+      const shuffle = {
+        ...round([a, player("b")]),
+        startInfo: { bracket: "Rated Solo Shuffle" },
+      };
+      expect(roundOver(shuffle)?.atMs).toBe(at(30));
+      expect(combatUpToRoundOver(shuffle)).toBe(shuffle);
+    });
+
+    it("the cut round keeps both deaths of its trades and says where its log ended", () => {
+      const enemy = player("e", {
+        reaction: 2,
+        deathRecords: [{ timestamp: at(20.2) }],
+      });
+      const priest = player("p", {
+        reaction: 1,
+        deathRecords: [{ timestamp: at(20.7) }],
+      });
+      const hunter = player("h", {
+        reaction: 1,
+        deathRecords: [{ timestamp: at(47) }],
+      });
+      const paladin = player("pal", {
+        reaction: 1,
+        deathRecords: [{ timestamp: at(58) }],
+      });
+      const combat = round([enemy, priest, hunter, paladin]);
+      const cut = combatUpToRoundOver(combat);
+      expect(cut.endTime).toBe(at(47));
+      expect(unitInRound(cut, priest).deathRecords).toHaveLength(1);
+      expect(unitInRound(cut, paladin).deathRecords).toEqual([]);
+      expect(cutOfRound(cut)).toEqual({
+        atMs: at(47),
+        why: "death",
+        unitId: "h",
+        trades: 1,
+        loggedEndMs: at(60),
+      });
+      expect(playableEndMs(cut, Object.values(cut.units))).toBe(at(47));
+      expect(playableEndMs(combat, Object.values(combat.units))).toBe(at(47));
+    });
   });
 });
