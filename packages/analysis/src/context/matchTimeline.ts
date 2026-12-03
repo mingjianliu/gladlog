@@ -1081,6 +1081,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     addEntry,
     _allUnits,
     matchStartMs,
+    roundEndAtMs,
   });
 
   // ── [KICK] events ───────────────────────────────────────────────────────────

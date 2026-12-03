@@ -33,7 +33,7 @@ export function emitMinorDispelEntries(
     | "addEntry"
     | "_allUnits"
   > &
-    Partial<Pick<TimelineCtx, "matchStartMs">>,
+    Partial<Pick<TimelineCtx, "matchStartMs" | "roundEndAtMs">>,
 ): void {
   const {
     dispelSummary,
@@ -43,6 +43,7 @@ export function emitMinorDispelEntries(
     addEntry,
     _allUnits,
     matchStartMs = 0,
+    roundEndAtMs,
   } = ctx;
   // the dispeller's own press each removal came from: its last
   // SPELL_CAST_SUCCESS of the dispel spell at or before the removal (fact4
@@ -169,7 +170,13 @@ export function emitMinorDispelEntries(
     );
     return `${ownerLabel}'s ${summonKindOf(e.targetSummonUnitId, summon)}`;
   };
-  const offSummon = dispelSummary.summonTargetDispels ?? [];
+  // …up to the round's end: a removal in the gap after the deciding death
+  // would print inside a line of the round (codex 85-tk-L8-T489-1 #7)
+  const offSummon = (dispelSummary.summonTargetDispels ?? []).filter(
+    (e) =>
+      roundEndAtMs === undefined ||
+      matchStartMs + e.timeSeconds * 1000 <= roundEndAtMs,
+  );
   foldMinor(
     offSummon.filter((e) => e.sourceFriendly === true),
     pid,
@@ -255,6 +262,10 @@ export const minorDispelOffSummon = (summonLabel: string): string =>
  */
 export const DISPEL_EFFECT_PRESS_IDS: Readonly<Record<string, string>> = {
   "39897": "32375",
+  // the harmful-side effect of the same press (codex 85-tk-L8-T489-1 #5:
+  // one press removing through both ids more than the merge window apart
+  // read `Mass Dispel ×2`)
+  "32592": "32375",
 };
 
 /** Removals of one source + dispel spell this close together are one cast. */
@@ -303,6 +314,8 @@ export function formatMinorDispelPart(m: {
     castMs?: number;
     names: string[];
     backlash?: string;
+    /** one of its removals came off a summon */
+    off?: true;
   }> = [];
   for (const e of [...m.events].sort((a, b) => a.timeSeconds - b.timeSeconds)) {
     const name =
@@ -324,6 +337,7 @@ export function formatMinorDispelPart(m: {
           names: [name],
         }),
       );
+    if (e.removedOff) c.off = true;
     // WO3 #18 (r1008-150, eb8041ce 2:20): removing a debuff whose dispel
     // puts a CC on the dispeller (`BACKLASH_CC_SPELL_IDS`) says whether that
     // CC landed — a fully absorbed Unstable Affliction silences nobody
@@ -335,9 +349,11 @@ export function formatMinorDispelPart(m: {
         ? `backlash ${bl.ccType} landed`
         : `no backlash ${bl.ccType} landed`;
   }
-  // a backlash cast is always listed, never folded into `+N`
+  // a backlash cast is always listed, never folded into `+N`; nor is a cast
+  // that took something off a summon — the fold is that removal's only line
+  // (T489, codex 85-tk-L8-T489-1 #2)
   const shown = casts.filter(
-    (c, i) => i < MINOR_DISPEL_CASTS_SHOWN || c.backlash !== undefined,
+    (c, i) => i < MINOR_DISPEL_CASTS_SHOWN || c.backlash !== undefined || c.off,
   );
   const more =
     casts.length > shown.length ? `, +${casts.length - shown.length}` : "";

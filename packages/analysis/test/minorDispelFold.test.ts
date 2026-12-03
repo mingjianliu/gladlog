@@ -659,6 +659,79 @@ describe("T489 (裁决 R124): 目标是召唤物的驱散写出来、不进统�
       "0:20  [MINOR DISPELS]   1(Hunter): Wilderness Medicine (off 1(Hunter)'s pet) (passive), Wilderness Medicine (passive) (low-priority, folded)",
     ]);
   });
+  describe("codex 85-tk-L8-T489-1", () => {
+    const ev = (over: Partial<IDispelEvent>) =>
+      ({
+        dispelSpellId: "527",
+        dispelSpellName: "Purify",
+        removedSpellId: "172",
+        removedSpellName: "Corruption",
+        sourceName: "Priest",
+        isPetDispel: false,
+        priority: "Low",
+        dispelKind: "deliberate",
+        ...over,
+      }) as IDispelEvent;
+    const offPet = {
+      targetSummonUnitId: "Pet-0-1-2-3-4-5",
+      targetOwnerName: "Hunter",
+      targetOwnerFriendly: true,
+      sourceFriendly: true,
+    };
+    const emit = (
+      summary: Partial<Record<string, IDispelEvent[]>>,
+      roundEndAtMs?: number,
+    ) => {
+      const lines: string[] = [];
+      emitMinorDispelEntries({
+        dispelSummary: {
+          allyCleanse: [],
+          ourPurges: [],
+          hostilePurges: [],
+          ...summary,
+        } as never,
+        pid: (n: string) => `1(${n})`,
+        enemyPid: (n: string) => `4(${n})`,
+        enemyDispelSummary: undefined,
+        addEntry: ((_: number, line: string) => lines.push(line)) as never,
+        _allUnits: [],
+        ...(roundEndAtMs === undefined ? {} : { roundEndAtMs }),
+      });
+      return lines;
+    };
+
+    it("#2: 第五次施放拿掉的是召唤物身上的效果 —— 照样列出，不进 +N", () => {
+      const lines = emit({
+        allyCleanse: [10, 20, 30, 40].map((t) => ev({ timeSeconds: t })),
+        summonTargetDispels: [
+          ev({
+            timeSeconds: 50,
+            removedSpellId: "188389",
+            removedSpellName: "Flame Shock",
+            ...offPet,
+          }),
+        ],
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("Purify ×5");
+      expect(lines[0]).toContain("0:50 Flame Shock (off 1(Hunter)'s pet)");
+      expect(lines[0]).not.toContain("+1");
+    });
+
+    it("#7: 回合结束之后的召唤物驱散不写", () => {
+      const late = {
+        summonTargetDispels: [ev({ timeSeconds: 61, ...offPet })],
+      };
+      expect(emit(late, 60_000)).toEqual([]);
+      expect(emit(late, 62_000)).toHaveLength(1);
+    });
+
+    it("#5: 群体驱散的两个效果 id 都算同一次按键", () => {
+      expect(DISPEL_EFFECT_PRESS_IDS["32592"]).toBe("32375");
+      expect(DISPEL_EFFECT_PRESS_IDS["39897"]).toBe("32375");
+    });
+  });
+
   it("表里的每个效果 id 和它的按键 id 都是语料里见过的法术", async () => {
     const observed = new Set<string>(
       (await import("../src/data/observedSpellIdsGenerated.json")).default.map(
