@@ -28,6 +28,7 @@ import {
   isFormReshiftCast,
 } from "../../utils/castPress";
 import { isControlledPlayerFlags } from "../../utils/charmedPlayer";
+import { isStasisReplayCast } from "../../utils/combatStates";
 import { cdRoleTag, hpAtPress, rendersOnCaster } from "../../utils/cooldowns";
 import {
   isPurgeableMagicBuff,
@@ -405,10 +406,25 @@ export function emitHealerCastGapFillerEntries(
     return hp === null ? "" : ` (${hp}% HP)`;
   };
 
+  // Pipeline T501: a row Stasis writes when it replays a stored spell is no
+  // press (`isStasisReplayCast`, the [STASIS RELEASE] line's own reading —
+  // it names the copies). bae6815f r0 0:57: the replayed Cauterizing Flame,
+  // free and 38.6 s into its 60 s cooldown, stood as a second
+  // `[YOU] [CD] Cauterizing Flame` under the release line that listed it.
+  const isReplayRow = (e: (typeof owner.spellCastEvents)[number]): boolean =>
+    !!e.spellId &&
+    isStasisReplayCast(
+      owner,
+      e.spellId,
+      e.logLine.timestamp,
+      e.logLine.lineIndex,
+    );
+
   const ownerCastCountByName = new Map<string, number>();
   for (const e of owner.spellCastEvents ?? []) {
     if (e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !e.spellId) continue;
     if (!inRound(e)) continue;
+    if (isReplayRow(e)) continue;
     const n =
       HEALER_CAST_SPELL_ID_TO_NAME[e.spellId] ??
       getEnglishSpellName(e.spellId, e.spellName);
@@ -483,6 +499,7 @@ export function emitHealerCastGapFillerEntries(
     // a companion row of another press (Germination's 774, fact4 D47;
     // Evangelism's own Radiance, GH #187)
     if (isCompanionCastRow(e, owner.spellCastEvents ?? [])) continue;
+    if (isReplayRow(e)) continue;
 
     const displayName = HEALER_CAST_SPELL_ID_TO_NAME[e.spellId] ?? englishName;
     if (!displayName) continue;
@@ -534,7 +551,8 @@ export function emitHealerCastGapFillerEntries(
     // A cast made while Stasis was storing went out and healed: Stasis
     // stores a COPY, replayed at the release (F16 retest idx 10, 06474ef2
     // 0:28: the Echo aura applied in the cast's own ms). It renders here like
-    // any other press; the [STASIS RELEASE] line names the copies.
+    // any other press; the [STASIS RELEASE] line names the copies,
+    // whose own rows are left out above (`isReplayRow`).
 
     // F68/F89/B32: find nearest CC *on the owner* within 1s — annotate ordering
     // so Claude knows the cast completed before or after incoming CC.
