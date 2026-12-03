@@ -890,7 +890,13 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
       const before = pickImmuneMiss(
         misses.filter((m) => (now.has(m) || landedAgain.has(m)) && open(m)),
       ).miss;
-      if (before && landedAgain.has(before)) consumedImmuneMisses.add(before);
+      // …and the line takes no other row in its place: a first refusal on
+      // another unit keeps the standalone line it had (codex
+      // 85-tk-L1-T494-2b: consuming it here too removed that line)
+      if (before && landedAgain.has(before)) {
+        consumedImmuneMisses.add(before);
+        return "";
+      }
     }
     const picked = pickImmuneMiss(pressRows.filter(open));
     const miss = picked.miss;
