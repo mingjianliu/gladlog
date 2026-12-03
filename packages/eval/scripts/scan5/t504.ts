@@ -15,19 +15,22 @@
  *    model has the spell certainly back (`cdAvailableAt` on the presses
  *    before, `REFUSED_SLACK_S` after its return). Not judged, each the
  *    log's own reason for the refusal and not the cooldown (T504 triage,
- *    605 | 1215 refusals): an own cast success or cast-bar start in the
- *    `GCD_S` before (the global cooldown); a press the model itself has
- *    spent at the refusal (Feign Death, whose cooldown starts as the feign
- *    ends: 114 | 68); a kick's school lockout on the owner covering the
- *    spell's school (91 | 62); the same spell's own cast row within
- *    `KEY_REPEAT_AFTER_SUCCESS_S` after (the second key press of that
- *    cast, logged ahead of it: 16 | 12). Kind = why the model has it back
- *    (first match: the press went through inside the GCD after; only
- *    through a recovery-rate window; only by a charge give-back
- *    (`chargeEffects.reductions`); only as a second charge; only by the
- *    hasted cooldown; the last press carries an override; the plain
- *    cooldown) and the spell, `xN` for a multi-charge entry. Checked = the
- *    refusals judged; one fact per recharge (the last press before).
+ *    605 | 1215 refusals at the first count): an on-GCD spell with one of
+ *    the owner's GCD anchors (`ownerGcdAnchorSeconds`) in the `GCD_S`
+ *    before; a press the model itself has spent at the refusal (Feign
+ *    Death, whose cooldown starts as the feign ends: 114 | 68); a kick's
+ *    school lockout on the owner that stops the spell at that instant, the
+ *    product's intervals (`namedCannotCastIntervals`,
+ *    `intervalBlocksSpellAt`: 91 | 62). Kind = why the model has it back
+ *    (first match: the spell's own cast row follows within
+ *    `KEY_REPEAT_AFTER_SUCCESS_S` — the second key press of that cast
+ *    logged ahead of it, or the cooldown ending there, 16 | 12; the press
+ *    went through inside the GCD after; only through a recovery-rate
+ *    window; only by a charge give-back (`chargeEffects.reductions`); only
+ *    as a second charge; only by the hasted cooldown; the last press
+ *    carries an override; the plain cooldown) and the spell, `xN` for a
+ *    multi-charge entry. Checked = the refusals judged, after the GCD
+ *    and lockout exclusions; one fact per recharge (the last press before).
  *  - `pressUnderRateWindows` (measured, the other direction): the owner's
  *    presses after the first of an entry with rate windows. Kinds: `needs
  *    the rate` (the model has it back at the press only with the windows:
@@ -40,15 +43,17 @@
  *    an instant the model has no charge in hand. Counted: its presses
  *    after the first.
  */
+import { ownerGcdAnchorSeconds } from "@gladlog/analysis/src/analysis/candidateFindings";
 import {
   INTENT_GUARD_GCD_S,
   KEY_REPEAT_AFTER_SUCCESS_S,
   NOT_READY_REASONS,
 } from "@gladlog/analysis/src/analysis/candidates/shared";
+import { OFF_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import {
-  schoolLockedBy,
-  spellSchoolMask,
-} from "@gladlog/analysis/src/data/spellSchools";
+  intervalBlocksSpellAt,
+  namedCannotCastIntervals,
+} from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
@@ -56,9 +61,6 @@ import {
   cooldownViewBefore,
   extractMajorCooldowns,
 } from "@gladlog/analysis/src/utils/cooldowns";
-import { kickLockoutSecondsFor } from "@gladlog/analysis/src/utils/kickLockout";
-import { isSchoolLockExemptCast } from "@gladlog/analysis/src/utils/spellMechanics";
-import { LogEvent } from "@gladlog/parser-compat";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
@@ -82,12 +84,16 @@ const REFUSED_SLACK_S = 1;
 export function run(ctx: IRoundCtx): void {
   const owner = ctx.owner as any;
   if (!owner) return;
-  // every own cast row starts or runs the global cooldown: a success, and a
-  // cast bar's start
-  const own = [
-    ...successesOf(owner),
-    ...((owner.castStartEvents ?? []) as any[]),
-  ].map((c) => (tsOf(c) - ctx.start) / 1000);
+  // the owner's GCD anchors, the product's (`ownerGcdAnchorSeconds`: on-GCD
+  // successes and cast-bar starts; an off-GCD press such as Counterspell
+  // starts none — codex 85-tk-L5-T504-1 #1)
+  const gcdAnchors = ownerGcdAnchorSeconds(owner, ctx.start);
+  // the kick lockouts on the owner, the product's intervals
+  const lockouts = namedCannotCastIntervals(
+    owner,
+    new Set(ctx.units.map((u: any) => u.id as string)),
+    ctx.units,
+  ).filter((iv) => iv.lockout);
   // the entries `[RES]` lists: the owner's major cooldowns
   const ledger = new Map(
     extractMajorCooldowns(owner, ctx.legacy).map((cd) => [cd.spellId, cd]),
@@ -115,11 +121,28 @@ export function run(ctx: IRoundCtx): void {
     if (f.unitGuid !== owner.id || !NOT_READY_REASONS.has(f.reason)) continue;
     const id = String(f.spellId);
     const t = f.tSeconds;
-    if (t < 0 || own.some((s) => s <= t && t - s < GCD_S)) continue;
+    if (t < 0) continue;
+    // a spell off the global cooldown is never refused for it
+    if (
+      !OFF_GCD_SPELL_IDS.has(id) &&
+      gcdAnchors.some((s) => s <= t && t - s < GCD_S)
+    )
+      continue;
     const cd = ledger.get(id);
     if (!cd || cd.isProcOnly) continue;
     const prior = cooldownViewBefore(cd, t);
     if (prior.casts.length === 0) continue;
+    // inside a kick's school lockout on the owner the log gives the same
+    // reason (T504 triage: 605 91 | 1215 62 refusals); the product's own
+    // reading of a lock for a spell at an instant, its end exclusive
+    const tMs = ctx.start + t * 1000;
+    if (
+      lockouts.some(
+        (iv) =>
+          tMs >= iv.from && tMs < iv.to && intervalBlocksSpellAt(iv, id, tMs),
+      )
+    )
+      continue;
     ctx.bump("refusedWhileLedgerReady");
     const back = REFUSED_SLACK_S + CD_INSTANT_SLACK_S;
     // `cdAvailableAt` reads `CD_INSTANT_SLACK_S` ahead: take it off too
@@ -132,31 +155,11 @@ export function run(ctx: IRoundCtx): void {
     // a press the model already has spent at the refusal (Feign Death's
     // cooldown starts as the feign ends: T504 triage, 605 114 | 1215 68)
     if (last.timeSeconds > t - back || !cdAvailableAt(prior, t)) continue;
-    // inside a kick's school lockout on the owner the log gives the same
-    // reason (T504 triage: 605 91 | 1215 62 refusals)
-    const school = spellSchoolMask(id);
-    if (
-      !isSchoolLockExemptCast(id) &&
-      ((owner.actionIn ?? []) as any[]).some((k) => {
-        if (k.logLine.event !== LogEvent.SPELL_INTERRUPT) return false;
-        const was = spellSchoolMask(String(k.extraSpellId ?? ""));
-        if (school === undefined || was === undefined) return false;
-        if (!schoolLockedBy(school, was)) return false;
-        const at = (tsOf(k) - ctx.start) / 1000;
-        const s = kickLockoutSecondsFor(
-          String(k.spellId ?? ""),
-          owner,
-          String(k.extraSpellId ?? ""),
-          tsOf(k),
-        );
-        return at <= t && t <= at + s;
-      })
-    )
-      continue;
-    // the same spell's own cast row (a success, a cast bar's start) after
-    // the refusal: within the key-repeat window the refusal is the second
-    // key press of that cast, logged ahead of it (605 16 | 1215 12); later
-    // inside the global cooldown the press went through
+    // the same spell's own cast row (a success, a cast bar's start) inside
+    // the global cooldown after the refusal: the press went through. Within
+    // the key-repeat window it may be the second key press of that cast
+    // logged ahead of it, or the cooldown ending there — a kind of its own
+    // (codex 85-tk-L5-T504-1 #3)
     const afterS = [
       ...successesOf(owner),
       ...((owner.castStartEvents ?? []) as any[]),
@@ -164,12 +167,15 @@ export function run(ctx: IRoundCtx): void {
       .filter((c) => String(c.spellId) === id)
       .map((c) => (tsOf(c) - ctx.start) / 1000 - t)
       .filter((d) => d > 0 && d <= GCD_S);
-    if (afterS.some((d) => d <= KEY_REPEAT_AFTER_SUCCESS_S)) continue;
-    const through = afterS.length > 0;
+    const through = afterS.some((d) => d <= KEY_REPEAT_AFTER_SUCCESS_S)
+      ? "its cast row follows within the key repeat"
+      : afterS.length > 0
+        ? "pressed through inside the GCD after"
+        : undefined;
     const gives: ReadonlyArray<{ atSeconds: number; seconds: number }> =
       (cd as any).chargeEffects?.reductions ?? [];
     const why = through
-      ? "pressed through inside the GCD after"
+      ? through
       : cd.rateWindows?.length && !cdAvailableAt(bare, t - back)
         ? "back only by a rate window"
         : gives.length &&
