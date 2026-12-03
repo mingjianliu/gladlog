@@ -41,7 +41,11 @@
  * (extra casts that would have fit) is not coming back: it was not a lower
  * bound (codex r1 counterexamples).
  */
-import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
+import {
+  type AtomicArenaCombat,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
 import { getEnglishSpellName } from "../data/spellEffectData";
@@ -230,30 +234,39 @@ export interface IControlCastBar extends CastBarStart {
 }
 
 /**
- * Did `target` start or finish a cast a silence stops (`isSilenceableCast`)
+ * Did `target` start or finish — or have kicked — a cast a silence stops
+ * (`isSilenceableCast`)
  * inside the rendered seconds `firstSec`–`lastSec` (both inclusive, the
  * span a `[CC BOOKMARK]` line prints)? The one test of a silence's bookmark
  * run for the producer and its check (scan5/t467
  * `ccBookmarkSilenceNoCastInRun`).
  */
 export function silenceableCastInRun(
-  target: Pick<ICombatUnit, "spellCastEvents" | "castStartEvents">,
+  target: Pick<ICombatUnit, "spellCastEvents" | "castStartEvents"> &
+    Partial<Pick<ICombatUnit, "actionIn">>,
   matchStartMs: number,
   firstSec: number,
   lastSec: number,
 ): boolean {
-  return [
-    ...(target.spellCastEvents ?? []),
-    ...(target.castStartEvents ?? []),
-  ].some((c) => {
-    const sec = Math.floor((c.timestamp - matchStartMs) / 1000);
-    return (
-      sec >= firstSec &&
-      sec <= lastSec &&
-      !!c.spellId &&
-      isSilenceableCast(c.spellId)
-    );
-  });
+  const inRun = (ms: number): boolean => {
+    const sec = Math.floor((ms - matchStartMs) / 1000);
+    return sec >= firstSec && sec <= lastSec;
+  };
+  return (
+    [...(target.spellCastEvents ?? []), ...(target.castStartEvents ?? [])].some(
+      (c) => inRun(c.timestamp) && !!c.spellId && isSilenceableCast(c.spellId),
+    ) ||
+    // …or had one kicked inside it: a bar begun before the run that an
+    // interrupt ended in it has no start and no success row there, and it
+    // was in progress until the kick (branch review 85-tk-L3-T467-1 #1)
+    (target.actionIn ?? []).some(
+      (a) =>
+        a.logLine.event === LogEvent.SPELL_INTERRUPT &&
+        inRun(a.timestamp) &&
+        !!a.extraSpellId &&
+        isSilenceableCast(a.extraSpellId),
+    )
+  );
 }
 
 /**

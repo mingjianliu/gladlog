@@ -64,7 +64,10 @@ const BOOKMARK =
   /^\s*(\d+:\d\d)–(\d+:\d\d)\s+\[CC BOOKMARK\]\s+(.+?) → (\d+)\(/;
 const STASIS = /^\s*(\d+:\d\d)\s+\[YOU\] \[STASIS RELEASE\] → (.+)$/;
 const UNDER = /\(not cast: under ([^)]+)\)/g;
-const STASIS_ID = "370537";
+/** the release is the READY aura coming off (370562), not the storing aura
+ * 370537 (branch review 85-tk-L3-T467-1 #2: the check found no release row
+ * for any of the 30 | 82 annotations and skipped the order test) */
+const STASIS_ID = "370562";
 const REFLECT_ID = "23920";
 /** the widest reset window the game has used (12.1: 20 s) plus its tick */
 const DR_RESET_MAX_MS = 20_400;
@@ -202,10 +205,12 @@ export function run(ctx: IRoundCtx): void {
         bare(p.name) === bare(u.name),
     );
     if (!twin) continue;
-    const kicks = ((u.spellCastEvents ?? []) as any[]).some(
+    // a landed interrupt is an `actionOut` row; any outgoing miss (an
+    // absorbed Claw) is no interrupt evidence (branch review -1 #3)
+    const kicks = ((u.actionOut ?? []) as any[]).some(
       (c) => ev(c) === (LogEvent.SPELL_INTERRUPT as string),
     );
-    const missed = ((u.missesOut ?? []) as any[]).length > 0;
+    const missed = false;
     ctx.violate(
       D,
       kicks || missed ? "with rows of its own" : "no rows of its own",

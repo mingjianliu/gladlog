@@ -7,6 +7,7 @@ import {
   CombatUnitSpec,
   type ICombatUnit,
 } from "@gladlog/parser-compat";
+import { LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import { silenceableCastInRun } from "../src/context/ccUse";
@@ -145,5 +146,29 @@ describe("silences with a cooldown of their own (T254)", () => {
     expect(silenceableCastInRun(healer, START, 17, 21)).toBe(true);
     expect(silenceableCastInRun(healer, START, 5, 9)).toBe(true);
     expect(silenceableCastInRun(healer, START, 10, 16)).toBe(false);
+  });
+
+  // branch review 85-tk-L3-T467-1 #1
+  it("a bar begun before the run and kicked inside it was in progress there", () => {
+    const FLASH_HEAL = "2061";
+    const kicked = makeUnit("enemy-1", {
+      castStartEvents: [
+        makeSpellCastEvent(FLASH_HEAL, START + 16_800, "enemy-2"),
+      ],
+      actionIn: [
+        {
+          logLine: {
+            event: LogEvent.SPELL_INTERRUPT,
+            timestamp: START + 17_400,
+            parameters: [],
+          },
+          timestamp: START + 17_400,
+          spellId: "1766",
+          extraSpellId: FLASH_HEAL,
+        },
+      ],
+    } as unknown as Parameters<typeof makeUnit>[1]);
+    expect(silenceableCastInRun(kicked, START, 17, 21)).toBe(true);
+    expect(silenceableCastInRun(kicked, START, 18, 21)).toBe(false);
   });
 });
