@@ -3748,7 +3748,23 @@ export function enemyDefensiveEventsUncached(
           o !== c &&
           o.spellId === c.spellId &&
           o.atSeconds > c.atSeconds &&
-          o.atSeconds <= endAura.toS,
+          o.atSeconds <= endAura.toS &&
+          // …and only to a later press that pairs to this same aura life: one
+          // outside the pairing window leaves the end with this one (codex
+          // 85-tk-L6-T480-1b #1)
+          (() => {
+            const later = auraPairedToCast(
+              o.spellId,
+              o.atSeconds,
+              intervalsOf(enemy),
+              enemy.id,
+            );
+            return (
+              later !== undefined &&
+              later.fromS === endAura.fromS &&
+              later.toS === endAura.toS
+            );
+          })(),
       )
         ? endAura
         : undefined;

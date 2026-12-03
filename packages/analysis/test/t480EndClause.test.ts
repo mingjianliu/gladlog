@@ -17,6 +17,7 @@ import { DEATH_CASCADE_MS } from "../src/utils/auraEndCause";
 import { enemyDefensiveEvents } from "../src/utils/enemyDefensives";
 import {
   carriesDodgeAllDamageLabel,
+  dodgeAllDamagePctOf,
   labelLegendsWithoutCarrier,
   selfDefensiveLabelLegends,
   selfDefensiveMechanism,
@@ -189,6 +190,24 @@ describe("T480: a length-free label's end clause", () => {
     ]);
   });
 
+  it("codex 85-tk-L6-T480-1b #1: a later press outside the pairing window leaves the end with the earlier one", () => {
+    const wl = warlock(51.8, [took(LogEvent.SPELL_DISPEL, 51.8)], {
+      spellCastEvents: [
+        row(LogEvent.SPELL_CAST_SUCCESS, 50),
+        row(LogEvent.SPELL_CAST_SUCCESS, 51.6),
+      ],
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 50),
+        row(LogEvent.SPELL_AURA_REMOVED, 51.8),
+      ],
+    });
+    const wards = enemyDefensiveEvents(wl, [wl], combat).filter(
+      (e) => e.spellId === NETHER_WARD,
+    );
+    // one line, whichever press it is, still reports the dispel
+    expect(wards.filter((e) => e.removedEarly).length).toBe(1);
+  });
+
   it("codex 85-tk-L6-T480-1 #2: the gate reads `(dodge, N% all damage — …)` as the dodge label", () => {
     const evasion = selfDefensiveMechanism("5277")!;
     expect(evasion.kind).toBe("dodge");
@@ -199,6 +218,19 @@ describe("T480: a length-free label's end clause", () => {
         `[ENEMY DEF]   4(SRogue) (Subtlety Rogue): Evasion ${after}`,
       ),
     ).toBe(true);
+    // codex 85-tk-L6-T480-1b #2: the percentage reader too
+    expect(
+      dodgeAllDamagePctOf(
+        `[ENEMY DEF]   4(SRogue) (Subtlety Rogue): Evasion ${after}`,
+      ),
+    ).toBe(20);
+    // #3: the unclear tail is written after a death or a used-up shield only
+    expect(
+      statesSelfDefensiveLabel(
+        "(dodge, 20% all damage — still up when the round ended; a dispel of this spell is logged at that moment, not which copy it took)",
+        evasion,
+      ),
+    ).toBe(false);
   });
 
   it("the readers take only the clauses the renderer writes: any other text after ` — ` is no clause", () => {

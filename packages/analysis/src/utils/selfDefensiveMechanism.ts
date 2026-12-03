@@ -288,7 +288,9 @@ export const ENEMY_DEF_EARLY_CLAUSE_RE_SRC = (() => {
   // exactly the forms `enemyDef.ts`' `earlyNote` writes — any other text
   // after ` — ` is no clause (a wrong label such as `(spell reflect — 60%)`
   // must still fail the readers)
-  return String.raw` — (?:(?:dispelled|stolen) by (?:[^()]|\([^()]*\))+?|its target died|ended at death|used up(?:, absorbed \d+k)?|removed early|${esc(AURA_STILL_UP_AT_ROUND_END)}|${esc(ENEMY_DEF_ENDED_BY_HIT)}|${unclear})(?:; ${unclear})?`;
+  // …the unclear-dispel tail only where `earlyNote` writes it: after a
+  // death or a shield eaten through (codex 85-tk-L6-T480-1b #3)
+  return String.raw` — (?:(?:dispelled|stolen) by (?:[^()]|\([^()]*\))+?|(?:its target died|ended at death|used up(?:, absorbed \d+k)?)(?:; ${unclear})?|removed early|${esc(AURA_STILL_UP_AT_ROUND_END)}|${esc(ENEMY_DEF_ENDED_BY_HIT)}|${unclear})`;
 })();
 
 const EARLY_CLAUSE_THEN_CLOSE_RE = new RegExp(
@@ -449,7 +451,11 @@ export const carriesDodgeAllDamageLabel = (enemyDefLine: string): boolean =>
   / \(dodge, \d+% all damage\)/.test(withoutEarlyClause(enemyDefLine));
 /** The N of a line's `(dodge, N% all damage)` label; undefined without one. */
 export function dodgeAllDamagePctOf(enemyDefLine: string): number | undefined {
-  const m = / \(dodge, (\d+)% all damage\)/.exec(enemyDefLine);
+  // read without its early-end clause (codex 85-tk-L6-T480-1b #2: 05b762f1
+  // r6 2:52 `(dodge, 20% all damage — still up when the round ended)`)
+  const m = / \(dodge, (\d+)% all damage\)/.exec(
+    withoutEarlyClause(enemyDefLine),
+  );
   return m ? Number(m[1]) : undefined;
 }
 export const DODGE_ALL_DAMAGE_LEGEND =
