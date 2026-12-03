@@ -281,6 +281,12 @@ describe("a player leaving the arena ends the round (T490)", () => {
     const combat = round([victim, player("other")]);
     expect(arenaLeave(combat)).toBe(undefined);
     expect(roundOver(combat)).toMatchObject({ atMs: at(40.125), why: "death" });
+    // …also a removal logged just before the lethal hit (review -3 #1)
+    const early = player("v", {
+      ...victim,
+      auraEvents: [off("v", 39.99)],
+    });
+    expect(arenaLeave(round([early, player("other")]))).toBe(undefined);
     // Solo Shuffle: a survivor's removal in the death's own millisecond
     expect(
       roundOverAmong(

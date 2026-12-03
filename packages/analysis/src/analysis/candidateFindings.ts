@@ -50,7 +50,11 @@ import {
   traceDecision,
 } from "../facts/decisionTrace";
 import { absorbContributionsInWindow } from "../utils/absorbShields";
-import { combatUpToRoundOver, rawStreamsInRound } from "../utils/arenaLeave";
+import {
+  combatUpToRoundOver,
+  rawStreamsInRound,
+  TRADE_WINDOW_MS,
+} from "../utils/arenaLeave";
 import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
 import { bracketKey } from "../utils/bracketKey";
@@ -790,10 +794,15 @@ export function extractCandidateFindings(
   // not the first friendly death when that one was traded (branch review
   // 85-tk-L3-T490-2 #1; the ruled example: our priest's death at 2:00 in a
   // trade, the round read on to 9:27).
+  // An untraded first friendly death still decides it where it is, also
+  // when the round's end is a leave seconds later (-3 #2; 1215: 1 round).
+  const friendlyDecidedMs = threesDecidedMs(combat, units);
   const decidedMs =
-    threesDecidedMs(combat, units) === undefined
+    friendlyDecidedMs === undefined
       ? undefined
-      : (playableEndMs(combat, units) ?? Infinity);
+      : deathWasTraded(friendlyDecidedMs, units)
+        ? (playableEndMs(combat, units) ?? Infinity)
+        : friendlyDecidedMs;
   const inRound =
     decidedMs === undefined
       ? shuffleCut
@@ -910,6 +919,19 @@ export { shuffleRoundEndMs };
 /** 3v3's deciding death and the last playable instant — defined in
  * `utils/roundEnd.ts` (codex 20-F17-01 #1: crisis feasibility reads it too). */
 export { playableEndMs, threesDecidedMs };
+
+/** Did a player of the other side die within `TRADE_WINDOW_MS` of this
+ * friendly death (R131's trade, as the menu asks it)? */
+function deathWasTraded(deathMs: number, units: any[]): boolean {
+  return units.some(
+    (u) =>
+      u?.info &&
+      u.reaction !== CombatUnitReaction.Friendly &&
+      (u.deathRecords ?? []).some(
+        (d: any) => Math.abs(d.timestamp - deathMs) <= TRADE_WINDOW_MS,
+      ),
+  );
+}
 
 /** The latest instant a candidate is about: its `t`, or a later death it
  * names (`facts.deathT` — death-setup anchors at the healer lock before it). */

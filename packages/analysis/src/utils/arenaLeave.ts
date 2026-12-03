@@ -29,7 +29,7 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { DAMPENING_AURA_ID } from "./dampening";
-import { deathTeardownWindowsMs } from "./unitDeath";
+import { deathTeardownWindowsMs, removedInDeathTeardown } from "./unitDeath";
 
 /** A death's aura removals are logged up to this long before its UNIT_DIED
  * row: that Dampening removal is the death's (`arenaLeaveCutIndex`'s own
@@ -45,6 +45,30 @@ const LEAVE_DEATH_ROW_MS = 100;
  * logged and cuts 22 | 20.
  */
 export const ARENA_LEAVE_BEFORE_END_MS = 1000;
+
+/**
+ * Is a player's Dampening removal at `atMs` its death's, not a leave: at or
+ * before the UNIT_DIED row (+`LEAVE_DEATH_ROW_MS`), or inside a death's
+ * teardown — the lethal hit takes the aura off and the UNIT_DIED can trail
+ * it by more (`removedInDeathTeardown`, the one reader; branch reviews
+ * 85-tk-L3-T490-2 #2, -3 #1). The producer's test and scan5/t490's.
+ */
+export function dampeningOffAtDeath(
+  unit: Pick<LeaveUnit, "deathRecords">,
+  atMs: number,
+): boolean {
+  return (
+    (unit.deathRecords ?? []).some(
+      (d) => d.timestamp <= atMs + LEAVE_DEATH_ROW_MS,
+    ) ||
+    removedInDeathTeardown(
+      deathTeardownWindowsMs(
+        unit as Parameters<typeof deathTeardownWindowsMs>[0],
+      ),
+      atMs,
+    )
+  );
+}
 
 type LeaveUnit = Pick<ICombatUnit, "id"> &
   Partial<Pick<ICombatUnit, "info" | "auraEvents" | "deathRecords" | "name">>;
@@ -92,15 +116,7 @@ export function arenaLeave(combat: ILeaveCombat): IArenaLeave | undefined {
     if (
       at === undefined ||
       combat.endTime - at <= ARENA_LEAVE_BEFORE_END_MS ||
-      (u.deathRecords ?? []).some(
-        (d) => d.timestamp <= at! + LEAVE_DEATH_ROW_MS,
-      ) ||
-      // …or inside a death's teardown: the lethal hit takes the aura off and
-      // the UNIT_DIED row can trail it by more than that (branch review
-      // 85-tk-L3-T490-2 #2) — `deathTeardownWindowsMs`, the one reader
-      deathTeardownWindowsMs(
-        u as Parameters<typeof deathTeardownWindowsMs>[0],
-      ).some((w) => at! >= w.fromMs && at! <= w.deathMs)
+      dampeningOffAtDeath(u, at)
     )
       continue;
     if (!out || at < out.atMs) out = { unitId: u.id, atMs: at };

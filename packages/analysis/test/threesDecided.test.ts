@@ -126,6 +126,25 @@ describe("extractCandidateFindings — 3v3 menu stops at the deciding death", ()
     expect(deaths).toEqual(["f1-R", "f2-R"]);
   });
 
+  // branch review 85-tk-L3-T490-3 #2
+  it("an untraded friendly death decides the 3v3 menu where it is, whatever ends the round later", () => {
+    const c = {
+      startTime: START,
+      endTime: START + 100_000,
+      startInfo: { bracket: "3v3" },
+      units: {
+        f1: friendly("f1", 10),
+        e1: enemy("e1", 16), // not a trade: 6 s later
+        f2: friendly("f2", 30),
+        f3: friendly("f3"),
+      },
+    };
+    const deaths = extractCandidateFindings(c, "f3")
+      .filter((e) => e.type === "death")
+      .map((e) => e.unitNames[0]);
+    expect(deaths).toEqual(["f1-R"]);
+  });
+
   it("Solo Shuffle's own cut still keeps later deaths (unchanged)", () => {
     const deaths = extractCandidateFindings(
       combat("Rated Solo Shuffle"),

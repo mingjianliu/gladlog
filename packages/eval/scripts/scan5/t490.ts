@@ -27,7 +27,10 @@
  *    player up to a few hundred ms before the end row), and whether
  *    another living player kept the aura at least a second longer.
  */
-import { roundOver as producerRoundOver } from "@gladlog/analysis/src/utils/arenaLeave";
+import {
+  dampeningOffAtDeath,
+  roundOver as producerRoundOver,
+} from "@gladlog/analysis/src/utils/arenaLeave";
 
 import { type IRoundCtx, tsOf } from "./ctx";
 
@@ -42,8 +45,6 @@ export const outOfTotalKind = (check: string, kind: string): boolean =>
   (kind.startsWith(INVENTORY) || kind.startsWith(OVER_INVENTORY));
 
 const DAMPENING = "110310";
-/** a death's aura removals are logged up to this long before UNIT_DIED */
-const DEATH_ROW_MS = 100;
 /** a timeline line, by its first second — a range (`0:36–0:46  [DMG
  * SPIKE]`) is a line too (branch review 85-tk-L3-T490-1 #15) */
 const LINE =
@@ -83,12 +84,8 @@ export function run(ctx: IRoundCtx): void {
         ms = tsOf(a);
     offAt.set(unit.id, ms);
     if (ms === undefined) continue;
-    if (
-      ((unit.deathRecords ?? []) as any[]).some(
-        (d) => d.timestamp <= ms! + DEATH_ROW_MS,
-      )
-    )
-      continue;
+    // the producer's own test (branch review -3 #4)
+    if (dampeningOffAtDeath(unit, ms)) continue;
     if (!first || ms < first.ms) first = { unit, ms };
   }
   if (first && ctx.firstOwnerOfRound) {
@@ -156,7 +153,13 @@ function roundOver(
   const over = producerRoundOver(logged);
   if (!over) return;
   const overMs = over.atMs;
-  const who = players.find((u) => u.id === over.unitId);
+  const firstDead = players
+    .flatMap((u) =>
+      ((u.deathRecords ?? []) as any[])
+        .filter((d) => d.timestamp >= ctx.start)
+        .map((d) => ({ u, ms: d.timestamp as number })),
+    )
+    .sort((a, b) => a.ms - b.ms)[0]?.u;
   const what =
     over.why === "leave"
       ? // a death still inside its 5 s when the player left is in the round
@@ -168,7 +171,8 @@ function roundOver(
         )
         ? "a player left after a death"
         : "a player left first"
-      : who?.reaction === ctx.owner?.reaction
+      : // whose death was FIRST, not the deciding one's side (-3 #3)
+        firstDead?.reaction === ctx.owner?.reaction
         ? "a friendly died first"
         : "an enemy died first";
   const bracket = String(logged.startInfo?.bracket ?? "?")
