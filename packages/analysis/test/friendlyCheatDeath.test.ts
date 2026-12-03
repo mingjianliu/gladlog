@@ -6,8 +6,14 @@
 import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { emitFriendlyCheatDeathEntries } from "../src/context/timelineSections/friendlyCheatDeath";
+import {
+  emitFriendlyCheatDeathEntries,
+  HEAL_PROC_LEGEND,
+  HEAL_PROC_NAMES,
+} from "../src/context/timelineSections/friendlyCheatDeath";
+import { CRISIS_PROC_ANSWERS } from "../src/data/crisisProcAnswers";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { ENEMY_PROC_SAVES } from "../src/data/spellIdLists";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -147,5 +153,82 @@ describe("emitFriendlyCheatDeathEntries", () => {
       "1:47  [YOU] [PROC]   Kill or Be Killed (cheat-death proc)",
       "0:25  [TEAM] [PROC]   [m-R-US] (Fire Mage): Purgatory (cheat-death proc)",
     ]);
+  });
+});
+
+describe("T482 — a friendly low-health heal proc gets its [PROC] line", () => {
+  type Unit = ReturnType<typeof unit>;
+  const selfHeal = (spellId: string, id: string, s: number) => ({
+    spellId,
+    srcUnitId: id,
+    destUnitId: id,
+    logLine: { event: LogEvent.SPELL_HEAL, timestamp: T0 + s * 1000 },
+  });
+  const emit = (owner: Unit, friends: Unit[]) => {
+    const lines: string[] = [];
+    const emitted = emitFriendlyCheatDeathEntries({
+      owner,
+      friends,
+      matchStartMs: T0,
+      matchEndSeconds: 200,
+      roundEndAtMs: T0 + 180_000,
+      pid: (n) => `[${n}]`,
+      addEntry: (_t, l) => lines.push(l),
+    });
+    return { lines, emitted };
+  };
+
+  it("Nature's Guardian on the owner and on a teammate, by its own heal row (bfa9e37e)", () => {
+    const owner = { ...unit("o", []), healIn: [selfHeal("31616", "o", 61.2)] };
+    const mate = {
+      ...unit("m", []),
+      spec: "264",
+      // another player's heal under the id is not the mate's proc
+      healIn: [
+        selfHeal("31616", "m", 95.7),
+        { ...selfHeal("31616", "m", 120), srcUnitId: "x" },
+      ],
+    };
+    const { lines, emitted } = emit(owner, [owner, mate]);
+    expect(emitted).toBe(true);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe("1:01  [YOU] [PROC]   Nature's Guardian (heal proc)");
+    expect(lines[1]).toMatch(
+      /^1:35 {2}\[TEAM\] \[PROC\] {3}\[m-R-US\] \(.+\): Nature's Guardian \(heal proc\)$/,
+    );
+  });
+  it("Blood Draw and Veteran Vitality by their self-applied aura; a proc after the round's end has none", () => {
+    const owner = unit("o", [
+      aura("454871", "o", "o", 42),
+      aura("441387", "o", "o", 90),
+      aura("454871", "o", "o", 185),
+    ]);
+    expect(emit(owner, [owner]).lines).toEqual([
+      "0:42  [YOU] [PROC]   Blood Draw (heal proc)",
+      "1:30  [YOU] [PROC]   Veteran Vitality (heal proc)",
+    ]);
+  });
+  it("Well-Honed Instincts and Gift of the Golden Val'kyr print no such line (one prints as its Frenzied Regeneration, the other heals nothing)", () => {
+    const owner = unit("o", [
+      aura("382912", "o", "o", 42),
+      aura("393108", "o", "o", 90),
+    ]);
+    expect(emit(owner, [owner])).toEqual({ lines: [], emitted: false });
+    expect(CRISIS_PROC_ANSWERS.get("382912")!.friendlyLine).toBeUndefined();
+    expect(CRISIS_PROC_ANSWERS.get("393108")!.friendlyLine).toBeUndefined();
+  });
+  it("the label is the enemy side's for the same proc, and the legend names every talent that prints it", () => {
+    expect(ENEMY_PROC_SAVES["31616"]!.effect).toBe(
+      CRISIS_PROC_ANSWERS.get("31616")!.friendlyLine,
+    );
+    expect(HEAL_PROC_NAMES).toEqual([
+      "Blood Draw",
+      "Nature's Guardian",
+      "Veteran Vitality",
+    ]);
+    for (const n of HEAL_PROC_NAMES) expect(HEAL_PROC_LEGEND).toContain(n);
+    // only a `proc` marker carries the field
+    for (const d of CRISIS_PROC_ANSWERS.values())
+      if (d.friendlyLine) expect(d.kind).toBe("proc");
   });
 });

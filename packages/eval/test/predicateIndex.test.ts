@@ -5491,6 +5491,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "emitFriendlyFormEntries",
     mod: friendlyCheatDeath,
   },
+  // pipeline T482: which friendly heal procs print a (heal proc) line
+  {
+    file: `${A}/context/timelineSections/friendlyCheatDeath.ts`,
+    symbol: "HEAL_PROC_NAMES",
+    mod: friendlyCheatDeath,
+  },
   {
     file: `${A}/utils/spellDanger.ts`,
     symbol: "OFFENSIVE_CD_SPELL_IDS",

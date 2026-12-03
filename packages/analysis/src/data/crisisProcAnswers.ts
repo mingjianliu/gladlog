@@ -39,6 +39,16 @@ export interface CrisisProcAnswer {
   via: "aura" | "heal";
   /** spells the proc casts / heals with, subtracted from the owner's presses */
   triggers: ReadonlySet<string>;
+  /** pipeline T482 (GH #258 A6): the proc heals its owner and nothing else
+   * prints it — the owner's / a teammate's proc gets a `[PROC] … (heal
+   * proc)` line (`emitFriendlyCheatDeathEntries`), the enemy side's label
+   * for Nature's Guardian. Not on Well-Honed Instincts: the Frenzied
+   * Regeneration it casts already prints as a `(no press)` activation
+   * (605 | 1215: 174 of 174 | 144 of 144 friendly procs have that line
+   * beside them). Not on Gift of the Golden Val'kyr: it grants Guardian of
+   * Ancient Kings, a damage reduction — no heal to name (1 | 0 friendly
+   * procs). */
+  friendlyLine?: "heal proc";
 }
 // Second probe run 2026-09-17 (user: 「好 可以 看看效果」), 1/40 archive =
 // 2,993 rounds, every candidate sibling id of every automatic protection
@@ -79,6 +89,7 @@ export const CRISIS_PROC_ANSWERS: ReadonlyMap<string, CrisisProcAnswer> =
         kind: "proc",
         via: "aura",
         triggers: new Set(["374606"]),
+        friendlyLine: "heal proc",
       },
     ],
     // Nature's Guardian (Shaman class, 100 %): below 35 % heals 40 % max HP
@@ -90,6 +101,7 @@ export const CRISIS_PROC_ANSWERS: ReadonlyMap<string, CrisisProcAnswer> =
         kind: "proc",
         via: "heal",
         triggers: new Set(["31616"]),
+        friendlyLine: "heal proc",
       },
     ],
     // Veteran Vitality (Warrior hero, 7 %): at 35 % heals 12 % over 2 s.
@@ -100,6 +112,7 @@ export const CRISIS_PROC_ANSWERS: ReadonlyMap<string, CrisisProcAnswer> =
         kind: "proc",
         via: "aura",
         triggers: new Set(["441387"]),
+        friendlyLine: "heal proc",
       },
     ],
     // Gift of the Golden Val'kyr (Prot Paladin, 97 %): below 30 % grants

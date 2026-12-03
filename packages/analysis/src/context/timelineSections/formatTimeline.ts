@@ -66,6 +66,7 @@ import { CAST_STOPPED_LEGEND, CAST_STOPPED_TAG } from "./castStopped";
 import { DR_CLASH_LEGEND } from "./contextFacts";
 import type { TimelineCtx } from "./ctx";
 import { PROC_TRIGGER_LEAD_MS } from "./enemyCd";
+import { HEAL_PROC_LABEL, HEAL_PROC_LEGEND } from "./friendlyCheatDeath";
 import { OFF_LIST_PRESS_LEGEND, OFF_LIST_PRESS_TAG } from "./offListPress";
 import {
   CC_NOT_LANDED_LEGEND,
@@ -750,6 +751,13 @@ export function formatTimeline(
       ? [
           `[PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; \`(no press)\` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. \`(with X)\` = it went out together with that player's press of X (within ${PROC_TRIGGER_LEAD_MS} ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. \`(cheat-death proc)\` = a talent (${CHEAT_DEATH_PROC_NAMES.join(" / ")}) refused a killing blow on that player — a passive, not a press, and they could still be hit.`,
         ]
+      : []),
+    ...(entries.some((e) =>
+      (e.lines as string[]).some(
+        (l) => l.includes("] [PROC] ") && l.includes(` ${HEAL_PROC_LABEL}`),
+      ),
+    )
+      ? [HEAL_PROC_LEGEND]
       : []),
     "",
     `[PERSPECTIVE: Log Owner - ${ownerSpec}]`,

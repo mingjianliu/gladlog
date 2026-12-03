@@ -20,12 +20,22 @@
  *    Starsurge and printed nothing). Kind = the talent's name | side. The
  *    hand tables (`CRISIS_PROC_ANSWERS`, `ENEMY_PROC_SAVES`) are not read:
  *    an id they lack is what the check is for.
+ *  - `friendlyHealProcLine` (pipeline T482, GH #258 A6): the owner's and
+ *    the teammates' low-health heal procs, both ways. Raw rows: the unit's
+ *    own heal row (a `heal` marker) or its self → self SPELL_AURA_APPLIED
+ *    (an `aura` marker) under a `CRISIS_PROC_ANSWERS` id that carries
+ *    `friendlyLine`, inside the round, one per unit and talent per second.
+ *    `noLine`: such a proc with no `<name> (heal proc)` line of that unit
+ *    in its second or the one beside it. `noProc`: a `[YOU]` / `[TEAM]
+ *    [PROC] … (heal proc)` line with no such row of the unit it names in
+ *    those seconds. Counted: procs + lines.
  */
+import { CRISIS_PROC_ANSWERS } from "@gladlog/analysis/src/data/crisisProcAnswers";
 import INVENTORY from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
 
 import { fmtS, type IRoundCtx, nameOf } from "./ctx";
 
-export const CHECKS = ["cheatDeathProcNoLine"] as const;
+export const CHECKS = ["cheatDeathProcNoLine", "friendlyHealProcLine"] as const;
 
 /** Spirit of Redemption: the absorb is the priest dying into the on-death
  * form, which the product reads as the kill (`combatStates.ts`, `:ghost`) —
@@ -61,6 +71,7 @@ const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function run(ctx: IRoundCtx): void {
   const C = "cheatDeathProcNoLine";
   if (!ctx.owner) return;
+  runFriendlyHealProc(ctx);
   for (const u of ctx.players as any[]) {
     const rows = ((u.absorbsIn ?? []) as any[])
       .filter((a) => CHEAT_DEATH_TALENT_IDS.has(String(a.spellId ?? "")))
@@ -108,5 +119,93 @@ export function run(ctx: IRoundCtx): void {
           `${u.name} ${nameOf(r.id, r.id)} absorbed a killing blow at +${sec.toFixed(3)} s: no (cheat-death proc) line`,
         );
     }
+  }
+}
+
+const HEAL_PROC_LINE =
+  /^\s*(\d+):(\d\d)\s+\[(YOU|TEAM)\] \[PROC\]\s+(?:(\d+)\([^)]*\) \([^)]*\): )?(.+?) \(heal proc\)/;
+
+/** T482 `friendlyHealProcLine` — see the header. */
+export function runFriendlyHealProc(ctx: IRoundCtx): void {
+  const C = "friendlyHealProcLine";
+  const owner = ctx.owner;
+  if (!owner) return;
+  const friends = (ctx.players as any[]).filter(
+    (u) => u.reaction === owner.reaction,
+  );
+  const procs: Array<{ unitId: string; name: string; ms: number }> = [];
+  for (const u of friends) {
+    const rows: Array<{ name: string; ms: number }> = [];
+    for (const a of (u.auraEvents ?? []) as any[]) {
+      const def = CRISIS_PROC_ANSWERS.get(String(a.spellId ?? ""));
+      if (
+        def?.friendlyLine &&
+        def.via === "aura" &&
+        a.logLine?.event === "SPELL_AURA_APPLIED" &&
+        a.srcUnitId === u.id &&
+        a.destUnitId === u.id
+      )
+        rows.push({ name: def.name, ms: a.logLine.timestamp });
+    }
+    for (const h of (u.healIn ?? []) as any[]) {
+      const def = CRISIS_PROC_ANSWERS.get(String(h.spellId ?? ""));
+      if (def?.friendlyLine && def.via === "heal" && h.srcUnitId === u.id)
+        rows.push({ name: def.name, ms: h.logLine.timestamp });
+    }
+    rows.sort((a, b) => a.ms - b.ms);
+    const last = new Map<string, number>();
+    for (const r of rows) {
+      const prev = last.get(r.name);
+      last.set(r.name, r.ms);
+      if (prev !== undefined && r.ms - prev <= 1000) continue;
+      if (r.ms < ctx.start || r.ms > ctx.roundEndAt) continue;
+      procs.push({ unitId: u.id, ...r });
+    }
+  }
+  const lines = ctx.lines.flatMap((l) => {
+    const m = HEAL_PROC_LINE.exec(l);
+    if (!m) return [];
+    const unit = m[3] === "YOU" ? owner : ctx.unitOfPid(m[4] ?? "");
+    return [
+      {
+        l,
+        sec: Number(m[1]) * 60 + Number(m[2]),
+        unitId: unit?.id,
+        name: m[5]!,
+      },
+    ];
+  });
+  const near = (ms: number, sec: number) =>
+    Math.abs(Math.floor((ms - ctx.start) / 1000) - sec) <= 1;
+  for (const p of procs) {
+    ctx.bump(C);
+    if (
+      !lines.some(
+        (x) => x.unitId === p.unitId && x.name === p.name && near(p.ms, x.sec),
+      )
+    )
+      ctx.violate(
+        C,
+        `noLine | ${p.name}`,
+        p.ms,
+        `${ctx.roundKey}|${p.unitId}|${p.name}|${p.ms}`,
+        `${p.name} fired on a friendly player at +${((p.ms - ctx.start) / 1000).toFixed(3)} s: no (heal proc) line`,
+      );
+  }
+  for (const x of lines) {
+    ctx.bump(C);
+    if (
+      !procs.some(
+        (p) => p.unitId === x.unitId && p.name === x.name && near(p.ms, x.sec),
+      )
+    )
+      ctx.violate(
+        C,
+        `noProc | ${x.name}`,
+        ctx.start + x.sec * 1000,
+        `${ctx.roundKey}|${x.unitId}|${x.name}|${x.sec}`,
+        `a (heal proc) line with no proc row of that unit beside it`,
+        x.l,
+      );
   }
 }

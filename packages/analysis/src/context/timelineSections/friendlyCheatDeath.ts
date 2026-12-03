@@ -9,9 +9,16 @@
  * (crisisDecisionPoints.ts: Cauterize's aura 87023 251/251 self and heal
  * 1286444, Cheat Death 45182 25/25) — the same reading the crisis layer
  * credits, applied on the unit by the unit itself.
+ *
+ * Pipeline T482 (GH #258 A6; bfa9e37e: a shaman's Nature's Guardian fired 6
+ * times, the last one 29 % → 50 % 4.4 s before the death, no friendly line
+ * while the enemy side prints `[ENEMY DEF] … Nature's Guardian (heal
+ * proc)`): the `kind: "proc"` markers that heal and print nowhere else
+ * (`friendlyLine`) get the same line with `(heal proc)`.
  */
 import { type ICombatUnit } from "@gladlog/parser-compat";
 
+import { CRISIS_PROC_ANSWERS } from "../../data/crisisProcAnswers";
 import {
   auraOnlyActivations,
   UNLOGGED_PRESS_SUFFIX,
@@ -27,6 +34,24 @@ import { fmtTime } from "../../utils/renderGrid";
 
 /** The words the line closes on — `[ENEMY DEF]`'s label for the same proc. */
 export const CHEAT_DEATH_PROC_LABEL = "(cheat-death proc)";
+
+/** Pipeline T482 (GH #258 A6): the words of a friendly low-health heal
+ * proc's line (`CrisisProcAnswer.friendlyLine`) — `[ENEMY DEF]`'s label for
+ * Nature's Guardian. */
+export const HEAL_PROC_LABEL = "(heal proc)";
+
+/** The talents a friendly `(heal proc)` line can name, sorted — read off the
+ * table, for the legend. */
+export const HEAL_PROC_NAMES: readonly string[] = [
+  ...new Set(
+    [...CRISIS_PROC_ANSWERS.values()]
+      .filter((p) => p.friendlyLine === "heal proc")
+      .map((p) => p.name),
+  ),
+].sort();
+
+/** The legend sentence of a friendly `(heal proc)` line. */
+export const HEAL_PROC_LEGEND = `\`${HEAL_PROC_LABEL}\` on [PROC] = a passive (${HEAL_PROC_NAMES.join(" / ")}) healed that player when their health fell low — not a press, never a timing or choice to judge.`;
 
 /** Cauterize's aura and heal stand within a second of each other, as
  * `effectSaves` joins them for `[ENEMY DEF]`. */
@@ -58,7 +83,14 @@ export function emitFriendlyCheatDeathEntries(ctx: {
     const marks = [...ownProcMarkers(u)].sort((a, b) => a.t - b.t);
     const lastOf = new Map<string, number>();
     for (const def of marks) {
-      if (def.kind !== "cheatDeath") continue;
+      // T482: a cheat-death, or a low-health heal proc nothing else prints
+      const label =
+        def.kind === "cheatDeath"
+          ? CHEAT_DEATH_PROC_LABEL
+          : def.friendlyLine === "heal proc"
+            ? HEAL_PROC_LABEL
+            : undefined;
+      if (label === undefined) continue;
       const ms = def.t;
       if (ms < matchStartMs || ms > endMs) continue;
       // one proc's two markers name it once
@@ -72,8 +104,8 @@ export function emitFriendlyCheatDeathEntries(ctx: {
       addEntry(
         t,
         u.id === owner.id
-          ? `${fmtTime(t)}  [YOU] [PROC]   ${name} ${CHEAT_DEATH_PROC_LABEL}`
-          : `${fmtTime(t)}  [TEAM] [PROC]   ${pid(u.name)} (${specToString(u.spec)}): ${name} ${CHEAT_DEATH_PROC_LABEL}`,
+          ? `${fmtTime(t)}  [YOU] [PROC]   ${name} ${label}`
+          : `${fmtTime(t)}  [TEAM] [PROC]   ${pid(u.name)} (${specToString(u.spec)}): ${name} ${label}`,
       );
       emitted = true;
     }
