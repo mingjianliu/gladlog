@@ -1370,6 +1370,13 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       note: "Absolute Corruption on Wither — against players it lasts 24 s (tooltip: `[Wither][Corruption] is now permanent … Duration reduced to $s1 sec against players`, $s1 = DB2 effect 0 basePoints 24; a scripted dummy, aura 4, so no aura-107/108 row carries it — the two aura-108 rows are damage). Written as 18 + 6 so the next row's percent applies to it. Corpus (codex 85-tk-G-T48-1c #1, 605): a holder of this and Hatefury Rituals, nine Wither lives at 20.36–20.48 s = 24 × 0.85 in two archives; without this row they were modelled 18 s, and 15.3 s once Hatefury's cut was priced alone. Upward (Game-Behaviour rule 7). Corruption 146739 under the same talent is not priced here (pipeline T48 scope: Wither, where the reduction row needs the right base)",
     },
     {
+      talentSpellId: "388832",
+      untalentedBaseSeconds: 18,
+      addSeconds: 3,
+      specs: ["267"],
+      note: "Scalding Flames on Wither — Immolate's +3 s carried onto Wither, which replaces Immolate for a Destruction Hellcaller (pipeline T474, GH #256 / T469 side finding). DB2 12.1.5.70391: 388832 effect 2, aura 107 misc 1 (duration) +3000 ms, its class mask [16,0,0,0] covers 445474 (inventory target via mask; the same row Immolate 157736 is priced on in TOOLTIP_DURATION_ROWS, tooltip `持续时间延长${$s3/1000}秒`); Destruction only. Corpus split (scratchpad t474/wither.ts, fresh Wither applications of casters without Absolute Corruption, life = last periodic row − application): Destruction holders' modal life 21 s (605 280 | 1215 281 lives), Affliction non-holders' 18 s (74 | 85); holders of Hatefury Rituals too sit at 18 s = (18 + 3) × 0.85 (1215 33), so this row is written before the percent. Every Destruction Hellcaller in both corpora holds it (no control group; Game-Behaviour rule 3). Upward (rule 7)",
+    },
+    {
       talentSpellId: "440048",
       untalentedBaseSeconds: 18,
       pct: -15,

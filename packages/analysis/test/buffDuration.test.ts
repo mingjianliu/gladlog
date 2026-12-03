@@ -216,6 +216,40 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
     ).toBeCloseTo(20.4);
   });
 
+  it("pipeline T474:毁灭的灼热之焰把献祭的 +3s 带到枯萎上 = 21s;再点憎怒仪式 (18 + 3) × 0.85 = 17.85s;痛苦不吃这一行", () => {
+    const SCALDING_FLAMES = { id1: 71973, id2: 91486, count: 1 };
+    const HATEFURY_RITUALS = { id1: 94854, id2: 117451, count: 1 };
+    const OTHER = { id1: 82092, id2: 103152, count: 1 };
+    const destro = (id: string, talents: (typeof OTHER)[]) =>
+      makeUnit(id, {
+        spec: CombatUnitSpec.Warlock_Destruction,
+        info: { talents, pvpTalents: [] },
+      });
+    expect(buffFullDurationForCaster("445474", destro("wd0", [OTHER]))).toBe(
+      18,
+    );
+    expect(
+      buffFullDurationForCaster("445474", destro("wd1", [SCALDING_FLAMES])),
+    ).toBe(21);
+    expect(
+      buffFullDurationForCaster(
+        "445474",
+        destro("wd2", [SCALDING_FLAMES, HATEFURY_RITUALS]),
+      ),
+    ).toBeCloseTo(17.85);
+    // the row is Destruction's: an Affliction loadout carrying the node id
+    // (not a real loadout) keeps 18 s
+    expect(
+      buffFullDurationForCaster(
+        "445474",
+        makeUnit("wa0", {
+          spec: CombatUnitSpec.Warlock_Affliction,
+          info: { talents: [SCALDING_FLAMES], pvpTalents: [] },
+        }),
+      ),
+    ).toBe(18);
+  });
+
   it("pipeline T319:撕裂 8s;生死循环 ×0.8 = 6.4s;读不到天赋保持 8s", () => {
     const CIRCLE = { id1: 82092, id2: 103152, count: 1 };
     // Feral's own Rip and Tear node: a resolvable loadout without Circle
