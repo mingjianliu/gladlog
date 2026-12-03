@@ -9601,3 +9601,15 @@ in-range count exact; 2 | 2 counts that should be unknown), eval #1 (auraRuns
 lacks T276's no-charge join; 0 | 3 per-app rows), eval #2 (the t375 gate misses
 a same-millisecond relisted dose; 0 | 1 reachable blind spot) and eval #5
 (buffDurationScan --per-app `pressed` misses cross-id appliers; 268 | 590 rows).
+
+v693 (2026-12-03; patch v0.2.1 on release/0.2: T460 T463). T463: an empowered
+press's `lasts` read the next press's own aura as its hand-off, so Dream Breath
+printed `lasts 2.5s` for a 22 s run (wide-727 rise, archive
+WoWCombatLog-102126_220755 r16 6:28 -> `lasts 22s`; that archive's 231 empower
+lines: Dream Breath 22s x46 -> x47, 2.5s x1 -> x0, every other bucket
+unchanged). Check T463-2 (wsl2, 04fb2ef0a -> 76ee32ad8, 605 + 1215): captures
+byte-identical (3519 | 2955 owners), gates diff 0 | 0, violation kinds rose 0 /
+fell 0. T460 (GH #255 M1-M3): the desktop death recap reads analysis's
+predicates (could-have-given, headline death, header finish, card
+counterfactual); the prompt is unchanged (cover 0 lines). The bump only rotates
+the cache for the matches whose empower lines changed.

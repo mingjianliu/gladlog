@@ -6,6 +6,27 @@ One section per release, listing every change and the commit behind it (on the
 `git log v<prev>..v<new>` basis; release and docs-only commits go under "Other").
 The release procedure is documented in `.claude/skills/release`.
 
+## v0.2.1 (2026-12-03)
+
+A patch on v0.2.0 for two problems found after it shipped, plus an update of the AI model lists (PROMPT_VERSION 692 → 693). Corpus numbers are on the 605-file and 1,215-file captures, written `605 | 1215`.
+
+### Desktop — death recap
+
+- `a142a7d15` `eb77c834c` **The death recap now agrees with the analysis.** "Could have given" lists only an external that was ready and in reach, not one just given to the victim (6 | 9 entries → 0) or one the analysis itself refuses (40 | 41 → 0). The verdict headline, the auto-opened recap and "watch the death" pick the death that decided the round, not a clean-up death after the round's end (50 | 36 rounds → 0).
+- `eebb865e4` The header's "Finish" link and the death card's "given, it would have lived" line follow the same rules: "Finish" points at the deciding death (51 | 43 rounds → 0), and the counterfactual line prints only for an external that could have been given (4 | 8 → 0).
+
+### Desktop — AI models
+
+- `4a4930a9b` **Every AI backend's model list is up to date.** Claude: Fable 5.2 and Haiku 5.5 added. agy: the Gemini 4 Carbon, Neon and Hydrogen models and Claude Opus / Sonnet 5.5, with Gemini 4 Carbon (High) as the default. Codex: the GPT-6.2, 6.1 and 6 models, with GPT-6.2-Astra as the default. DeepSeek: V4.1 Flash (the new default) and V4 Pro. A model you picked that is no longer offered falls back to that backend's default.
+
+### AI analysis
+
+- `f9c499839` `76ee32ad8` An empowered press's duration no longer stops where the next press's own effect begins: a Dream Breath that ran 22 s printed `lasts 2.5s`. The page changes only in the matches with such a press (none in the 605 | 1215 captures, which are byte-identical before and after).
+
+### Other
+
+- This release commit: version 0.2.1, PROMPT_VERSION 693, CHANGELOG, and the desktop version in package-lock.json brought in line (it still said 0.1.44).
+
 ## v0.2.0 (2026-12-02)
 
 This release brings together two lines of work: the fifth pipeline round (PROMPT_VERSION 662 → 692, 29 prompt versions, most of them bundles of several tickets, from the fourth wave's leftovers, the scan triage after v0.1.44 and the GH #225 fact audit) and 114 commits from main — one language setting for the whole app (Chinese / English), a redesigned report, replay and record page, and waiting states. Corpus numbers below are on the 605-file and 1,215-file captures, written `605 | 1215`. User rulings set the scope where the facts alone could not: a control answers a burst when it lands, a root only on a melee spec; a disarm answers; Anti-Magic Shell answers as a wall; a silence with its own cooldown is a control; a deferral shield's absorb rows are the attacker's damage; Restless Blades is credited per press.

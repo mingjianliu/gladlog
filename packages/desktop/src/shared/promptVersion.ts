@@ -2146,5 +2146,10 @@
  *  #225 section B; a Marksmanship shot's range is a floor, so the kick-eaten
  *  count abstains past it; the kill-attempt, Sacrifice and duration gates
  *  read the producer's own predicates. See docs/prompt-version-history.md.
+ *
+ * v693 (2026-12-03; patch v0.2.1 on release/0.2: T460 T463): an empowered
+ *  press's `lasts` no longer hands off to the next press's own aura (Dream
+ *  Breath read 2.5 s for a 22 s run). T460 changes the report only, not the
+ *  prompt. See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 692;
+export const PROMPT_VERSION = 693;
