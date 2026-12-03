@@ -78,10 +78,16 @@ export function warlockPetFunctions(
   owner: Pick<ICombatUnit, "id" | "spec">,
   units: Iterable<PetUnit>,
   matchStartMs: number,
+  roundEndMs?: number,
 ): Array<{ fn: IWarlockPetFunction; fromSeconds: number | null }> {
   const out: Array<{ fn: IWarlockPetFunction; fromSeconds: number | null }> =
     [];
-  for (const p of warlockPetChronology(owner, units, matchStartMs)) {
+  for (const p of warlockPetChronology(
+    owner,
+    units,
+    matchStartMs,
+    roundEndMs,
+  )) {
     if (out.some((o) => o.fn.pet === p.fn.pet)) continue;
     out.push(p);
   }
@@ -95,11 +101,21 @@ export function warlockPetFunctions(
  * per-kind roster, and a Sayaad → Felhunter → Sayaad one read the Felhunter
  * out to the end). The availability timeline reads this; the roster
  * (`warlockPetFunctions`) keeps the first of each kind.
+ *
+ * `roundEndMs` (the round's end, `utils/roundEnd.ts`; absent = the
+ * caller has no round to bound by) cuts it: a pet whose first logged event
+ * lies past the round's end is not one of this round's pets (pipeline T484,
+ * GH #258 B1: a Solo Shuffle round's units keep the lines logged between its
+ * deciding death and the next round, and a Sayaad summoned in that gap was
+ * listed "from 2:15" on the roster of a round that ended at 2:02). An event
+ * at the end itself is in (`isPastRoundEnd`'s boundary); a pet with no
+ * logged event of its own has no instant to cut by and stays.
  */
 export function warlockPetChronology(
   owner: Pick<ICombatUnit, "id" | "spec">,
   units: Iterable<PetUnit>,
   matchStartMs: number,
+  roundEndMs?: number,
 ): Array<{
   fn: IWarlockPetFunction;
   fromSeconds: number | null;
@@ -130,6 +146,12 @@ export function warlockPetChronology(
         const t = e.logLine?.timestamp ?? e.timestamp;
         if (typeof t === "number" && t < firstMs) firstMs = t;
       }
+    if (
+      roundEndMs !== undefined &&
+      Number.isFinite(firstMs) &&
+      firstMs > roundEndMs
+    )
+      continue;
     pets.push({ fn, firstMs, diedMs: firstDeathMs(u) });
   }
   // (two silent pets: Infinity − Infinity is NaN, which is not an order)
@@ -158,6 +180,8 @@ export function warlockRanPurgePet(
   owner: Pick<ICombatUnit, "id" | "spec"> &
     Partial<Pick<ICombatUnit, "petSpellCastEvents">>,
   units?: Iterable<PetUnit>,
+  /** the round's end (`warlockPetChronology`'s cut); absent = no cut */
+  roundEndMs?: number,
 ): boolean | undefined {
   if (!WARLOCK_SPEC_IDS.has(String(owner.spec))) return undefined;
   let pool: Iterable<PetUnit> | undefined = units;
@@ -175,7 +199,7 @@ export function warlockRanPurgePet(
     }
     pool = bySrc.values();
   }
-  const pets = warlockPetFunctions(owner, pool, 0);
+  const pets = warlockPetFunctions(owner, pool, 0, roundEndMs);
   if (pets.length === 0) return undefined;
   return pets.some((p) => p.fn.pet === WARLOCK_PET_FUNCTION["417"]!.pet);
 }
@@ -194,8 +218,9 @@ export function warlockPurgePetSpans(
   owner: Pick<ICombatUnit, "id" | "spec">,
   units: Iterable<PetUnit>,
   matchStartMs: number,
+  roundEndMs?: number,
 ): Array<{ fromSeconds: number; toSeconds: number }> | undefined {
-  const pets = warlockPetChronology(owner, units, matchStartMs);
+  const pets = warlockPetChronology(owner, units, matchStartMs, roundEndMs);
   if (pets.length === 0) return undefined;
   const felhunter = WARLOCK_PET_FUNCTION["417"]!.pet;
   const out: Array<{ fromSeconds: number; toSeconds: number }> = [];

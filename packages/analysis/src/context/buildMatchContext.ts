@@ -219,6 +219,9 @@ export function buildMatchContext(
   // roster — the one place the model learns whether a Spell Lock / Seduction
   // / purge is on the table. Predicate: utils/warlockPet.ts.
   const allUnitsForPets = Object.values(combat.units ?? {});
+  // …of this round: a pet first seen past the round's end is the next
+  // round's (pipeline T484; `warlockPetChronology`)
+  const petRoundEndMs = roundEndMs(combat);
   const rosterEntry = (p: ICombatUnit): string => {
     // F-PS1 (triage 2026-09-29): a warlock who swapped pets mid-round lists
     // every permanent pet, in order, the later ones with the second they
@@ -229,7 +232,12 @@ export function buildMatchContext(
     // the real pet put "Imp — Singe Magic (friendly dispel)" on the roster
     // of a warlock running a Felguard (agy review 2026-10-01, verified on
     // archive ff310053: Wild Imps beside Pet-…-58965).
-    const pets = warlockPetFunctions(p, allUnitsForPets, combat.startTime);
+    const pets = warlockPetFunctions(
+      p,
+      allUnitsForPets,
+      combat.startTime,
+      petRoundEndMs,
+    );
     return pets.length === 0
       ? `${specToString(p.spec)} (${p.name})`
       : `${specToString(p.spec)} (${p.name}) [pet: ${pets
@@ -617,7 +625,7 @@ export function buildMatchContext(
   // Shiv's enrage scope is not stated (ruling P-P5b-land, 2026-10-02: it
   // never carries a line, so the clause was noise in every Rogue header).
   const scopedPurgeNote = (p: ICombatUnit): string =>
-    scopedPurgeToolsOf(p, allUnitsForPets)
+    scopedPurgeToolsOf(p, allUnitsForPets, petRoundEndMs)
       .filter((t) => t.scope !== "enrage")
       .map((t) => `${t.name}: ${t.note}`)
       .join("; ");
@@ -625,7 +633,12 @@ export function buildMatchContext(
   // pet out — a swap mid-round says when (`warlockPurgePetSpans`, the
   // missed-purge gate's own reading)
   const purgePetNote = (p: ICombatUnit): string => {
-    const spans = warlockPurgePetSpans(p, allUnitsForPets, combat.startTime);
+    const spans = warlockPurgePetSpans(
+      p,
+      allUnitsForPets,
+      combat.startTime,
+      petRoundEndMs,
+    );
     if (!spans || spans.length === 0) return "";
     const whole = spans.some(
       (sp) => sp.fromSeconds <= 0 && sp.toSeconds >= durationSeconds,
@@ -642,6 +655,7 @@ export function buildMatchContext(
   const ownerCanPurge = canOffensivePurge(
     owner as ICombatUnit,
     allUnitsForPets,
+    petRoundEndMs,
   );
   const ownerScopedNote = ownerCanPurge
     ? ""
@@ -649,7 +663,7 @@ export function buildMatchContext(
   const teamPurgers = friends
     .filter((p) => p.id !== owner.id)
     .flatMap((p) => {
-      if (canOffensivePurge(p as ICombatUnit, allUnitsForPets))
+      if (canOffensivePurge(p as ICombatUnit, allUnitsForPets, petRoundEndMs))
         return [`${specToString(p.spec)}${purgePetNote(p as ICombatUnit)}`];
       const note = scopedPurgeNote(p as ICombatUnit);
       return note ? [`${specToString(p.spec)} (${note})`] : [];

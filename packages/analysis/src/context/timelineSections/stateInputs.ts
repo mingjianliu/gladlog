@@ -27,6 +27,7 @@ export function prepareStateInputs(
     | "pressureWindows"
     | "dispelSummary"
     | "allUnits"
+    | "roundEndAtMs"
     | "owner"
     | "outgoingCCChains"
     | "playerIdMap"
@@ -94,6 +95,7 @@ export function prepareStateInputs(
         miss.targetCharmed,
         miss.targetName,
         ctx.allUnits,
+        ctx.roundEndAtMs,
       )
     )
       keyMomentSeconds.add(Math.floor(miss.timeSeconds));

@@ -770,6 +770,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     consumedMissedPurges,
   } = foldMissedPurges({
     allUnits,
+    roundEndAtMs,
     enemyPid,
     owner,
     dispelSummary,
@@ -1036,6 +1037,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
 
   emitCleanseEntries({
     allUnits,
+    roundEndAtMs,
     dispelSummary,
     owner,
     addEntry,
@@ -1177,6 +1179,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     enemyDeathAtByName,
   } = prepareStateInputs({
     allUnits,
+    roundEndAtMs,
     friendlyDeaths,
     enemyDeaths,
     ownerCDs,

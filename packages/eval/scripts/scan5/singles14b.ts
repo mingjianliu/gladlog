@@ -952,7 +952,7 @@ function checkReach(ctx: IRoundCtx, friends: any[]): void {
       if (!on) continue;
       const who = friends.filter(
         (f: any) =>
-          canOffensivePurge(f, ctx.units) &&
+          canOffensivePurge(f, ctx.units, roundEndMs(ctx.legacy)) &&
           (stated[1] === "purger" || !isCdGatedPurger(f)),
       );
       const hit = reached(

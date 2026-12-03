@@ -8,6 +8,7 @@ import {
   type IMissedPurgeWindow,
   missedPurgeNotActionable,
   missedPurgesFor,
+  roundEndMs,
 } from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
@@ -125,6 +126,8 @@ export function scopedMissedPurgeInstances(
   /** the round's units, for a warlock's pet (the prompt's reading) */
   units?: Parameters<typeof missedPurgesFor>[2],
   lang: Language = "zh",
+  /** the round's end, for the same (the prompt's reading) */
+  roundEndAtMs?: number,
 ): DispelInstance[] {
   const out: DispelInstance[] = [];
   for (const f of friends) {
@@ -135,6 +138,7 @@ export function scopedMissedPurgeInstances(
         scopedMissedPurgeWindows: scopedWindows,
       },
       units,
+      roundEndAtMs,
     );
     for (const w of mine) {
       if (!w.viaScopedTool || !tInRange(w.timeSeconds, range)) continue;
@@ -308,6 +312,7 @@ function deriveDispelDashUncached(
         range,
         Object.values(legacy.units),
         lang,
+        roundEndMs(legacy),
       ),
     );
     missedPurges.sort((a, b) => a.tS - b.tS);

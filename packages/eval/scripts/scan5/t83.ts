@@ -40,6 +40,7 @@ import {
   reconstructDispelSummary,
 } from "@gladlog/analysis/src/utils/dispelAnalysis";
 import { computeOffensiveWindows } from "@gladlog/analysis/src/utils/offensiveWindows";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { ev, fmtS, type IRoundCtx, nameOf, tsOf } from "./ctx";
 
@@ -191,7 +192,13 @@ export function run(ctx: IRoundCtx): void {
     return;
   }
   const specs = friends
-    .filter((u) => canOffensivePurge(u, Object.values(ctx.legacy.units) as any))
+    .filter((u) =>
+      canOffensivePurge(
+        u,
+        Object.values(ctx.legacy.units) as any,
+        roundEndMs(ctx.legacy),
+      ),
+    )
     .map((u) => String(u.spec))
     .sort()
     .join("+");

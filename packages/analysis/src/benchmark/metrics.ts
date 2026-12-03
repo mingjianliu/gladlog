@@ -18,6 +18,7 @@ import {
 import { dampeningReadersAt, getDampeningPercentage } from "../utils/dampening";
 import { canOffensivePurge } from "../utils/dispelAnalysis";
 import { reconstructEnemyCDTimeline } from "../utils/enemyCDs";
+import { roundEndMs } from "../utils/roundEnd";
 import { toSortedFinite } from "../utils/stats";
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -257,7 +258,7 @@ function extractCombatStats(
     }
 
     // ── 5. Purge rate ─────────────────────────────────────────────────────
-    if (canOffensivePurge(unit, allUnits)) {
+    if (canOffensivePurge(unit, allUnits, roundEndMs(combat))) {
       const enemyIds = new Set(enemies.map((e) => e.id));
       // the unit's own rows and its pets' (a Felhunter's Devour Magic is
       // logged under the pet — codex 62-POSTHOC-13b #2: 5 purges read 0;

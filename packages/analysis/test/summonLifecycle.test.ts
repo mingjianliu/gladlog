@@ -24,9 +24,14 @@ import {
   nonPlayerUnitKill,
   summonLifetimeAtKillS,
 } from "../src/context/timelineHelpers";
+import { canOffensivePurge } from "../src/utils/dispelAnalysis";
+import { roundEndMs } from "../src/utils/roundEnd";
 import {
+  warlockPetChronology,
   warlockPetFunction,
   warlockPetFunctions,
+  warlockPurgePetSpans,
+  warlockRanPurgePet,
 } from "../src/utils/warlockPet";
 import { loadLegacyMatchFixture } from "./helpers/legacyFixture";
 
@@ -436,6 +441,119 @@ describe("warlockPetFunction — the roster names a warlock's pet by what it doe
     });
   });
 
+  describe("pipeline T484 (GH #258 B1): a pet first seen past the round's end is not this round's", () => {
+    const petAt = (guid: string, firstS: number | null) =>
+      unit({
+        id: guid,
+        name: "x",
+        type: CombatUnitType.Pet,
+        ownerId: "W1",
+        damageOut:
+          firstS === null
+            ? []
+            : ([
+                {
+                  timestamp: T0 + firstS * 1000,
+                  logLine: { timestamp: T0 + firstS * 1000 },
+                },
+              ] as never),
+      });
+    const END = T0 + 122_000;
+    const imp = petAt("Pet-0-1-1-1-416-0D01", 2);
+    const lateFelhunter = petAt("Pet-0-1-1-1-417-0D02", 135);
+
+    it("the chronology, the roster and the Felhunter spans drop it; with no bound it stays", () => {
+      const all = [lock, imp, lateFelhunter];
+      expect(
+        warlockPetChronology(lock, all, T0, END).map((p) => p.fn.pet),
+      ).toEqual(["Imp"]);
+      expect(
+        warlockPetFunctions(lock, all, T0, END).map((p) => p.fn.pet),
+      ).toEqual(["Imp"]);
+      expect(warlockPurgePetSpans(lock, all, T0, END)).toEqual([]);
+      expect(warlockPetChronology(lock, all, T0).map((p) => p.fn.pet)).toEqual([
+        "Imp",
+        "Felhunter",
+      ]);
+    });
+
+    it("an event at the end itself is in the round; one millisecond later is not", () => {
+      const atEnd = petAt("Pet-0-1-1-1-417-0D03", 122);
+      const justAfter = petAt("Pet-0-1-1-1-417-0D04", 122.001);
+      expect(
+        warlockPetChronology(lock, [imp, atEnd], T0, END).map((p) => p.fn.pet),
+      ).toEqual(["Imp", "Felhunter"]);
+      expect(
+        warlockPetChronology(lock, [imp, justAfter], T0, END).map(
+          (p) => p.fn.pet,
+        ),
+      ).toEqual(["Imp"]);
+    });
+
+    it("a Felhunter that was the round's pet runs to the end, whatever replaced it afterwards", () => {
+      const felhunter = petAt("Pet-0-1-1-1-417-0D05", 1);
+      const lateSayaad = petAt("Pet-0-1-1-1-1863-0D06", 135);
+      expect(
+        warlockPurgePetSpans(lock, [felhunter, lateSayaad], T0, END),
+      ).toEqual([{ fromSeconds: -Infinity, toSeconds: Infinity }]);
+      // unbounded, the gap's Sayaad ended it at 2:15
+      expect(warlockPurgePetSpans(lock, [felhunter, lateSayaad], T0)).toEqual([
+        { fromSeconds: -Infinity, toSeconds: 135 },
+      ]);
+    });
+
+    it("a pet with no logged event of its own has no instant to cut by and stays", () => {
+      const silent = petAt("Pet-0-1-1-1-417-0D07", null);
+      expect(
+        warlockPetChronology(lock, [imp, silent], T0, END).map((p) => p.fn.pet),
+      ).toEqual(["Imp", "Felhunter"]);
+    });
+
+    it("the purge reading follows: only the gap's Felhunter → no purge; only a gap pet → no answer", () => {
+      expect(warlockRanPurgePet(lock, [imp, lateFelhunter], END)).toBe(false);
+      expect(warlockRanPurgePet(lock, [imp, lateFelhunter])).toBe(true);
+      expect(warlockRanPurgePet(lock, [lateFelhunter], END)).toBeUndefined();
+      expect(canOffensivePurge(lock, [lock, imp, lateFelhunter], END)).toBe(
+        false,
+      );
+    });
+  });
+
+  it("buildMatchContext roster (T484): a pet first seen after the round's end is not listed", () => {
+    const match = loadLegacyMatchFixture();
+    const players = Object.values(match.units).filter((u) => u.info);
+    const friends = players.filter(
+      (u) => u.reaction === CombatUnitReaction.Friendly,
+    );
+    const enemies = players.filter(
+      (u) => u.reaction === CombatUnitReaction.Hostile,
+    );
+    const lockPlayer = enemies[0]!;
+    lockPlayer.spec = CombatUnitSpec.Warlock_Affliction;
+    const at = (ms: number) =>
+      [{ timestamp: ms, logLine: { timestamp: ms } }] as never;
+    match.units["Pet-0-1-1-1-417-0E01"] = unit({
+      id: "Pet-0-1-1-1-417-0E01",
+      name: "a",
+      type: CombatUnitType.Pet,
+      ownerId: lockPlayer.id,
+      damageOut: at(match.startTime + 1000),
+    });
+    match.units["Pet-0-1-1-1-1863-0E02"] = unit({
+      id: "Pet-0-1-1-1-1863-0E02",
+      name: "b",
+      type: CombatUnitType.Pet,
+      ownerId: lockPlayer.id,
+      damageOut: at(roundEndMs(match) + 13_000),
+    });
+    const ctx = buildMatchContext(match, friends, enemies, {});
+    const roster = ctx.split("\n").find((l) => l.startsWith("  Enemy team:"));
+    expect(roster).toContain(
+      `(${lockPlayer.name}) [pet: Felhunter — Spell Lock (kick), Devour Magic (purge)]`,
+    );
+    expect(roster).not.toContain("Sayaad");
+  });
+
   it("buildMatchContext roster: a swap renders both pets, the second with its first second", () => {
     const match = loadLegacyMatchFixture();
     const players = Object.values(match.units).filter((u) => u.info);
@@ -466,12 +584,14 @@ describe("warlockPetFunction — the roster names a warlock's pet by what it doe
       name: "b",
       type: CombatUnitType.Pet,
       ownerId: lockPlayer.id,
-      damageOut: at(36.4),
+      // inside the fixture's 15.5 s (a pet first seen past the round's end
+      // is not listed: pipeline T484)
+      damageOut: at(12.4),
     });
     const ctx = buildMatchContext(match, friends, enemies, {});
     const roster = ctx.split("\n").find((l) => l.startsWith("  Enemy team:"));
     expect(roster).toContain(
-      `(${lockPlayer.name}) [pet: Sayaad — Seduction (disorient); Felhunter from 0:36 — Spell Lock (kick), Devour Magic (purge)]`,
+      `(${lockPlayer.name}) [pet: Sayaad — Seduction (disorient); Felhunter from 0:12 — Spell Lock (kick), Devour Magic (purge)]`,
     );
   });
 

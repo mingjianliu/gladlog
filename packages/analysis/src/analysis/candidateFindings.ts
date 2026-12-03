@@ -1264,9 +1264,13 @@ export function missedCleanseEvents(
     /** the round's units, for a warlock's pet (`canRemoveFrom` →
      * `canOffensivePurge`; codex 20-F15-29) */
     roundUnits?: readonly ICombatUnit[];
+    /** the round's end, for the same (pipeline T484: a pet first seen past
+     * it is not this round's) */
+    roundEndAtMs?: number;
   },
 ): CandidateEvent[] {
   const roundUnitsForPurge = extra?.roundUnits;
+  const roundEndForPurge = extra?.roundEndAtMs;
   return windows
     .filter(
       (w) =>
@@ -1292,6 +1296,7 @@ export function missedCleanseEvents(
           w.targetCharmed,
           w.targetName,
           roundUnitsForPurge,
+          roundEndForPurge,
         ) ||
           !isShuffle),
     )
@@ -1304,6 +1309,7 @@ export function missedCleanseEvents(
         w.targetCharmed,
         w.targetName,
         roundUnitsForPurge,
+        roundEndForPurge,
       );
       // F-C11 (A43 = B): one occupancy predicate — hard casts, a channel
       // shown only as a self-aura, drinking — for the owner and for the
@@ -1330,6 +1336,7 @@ export function missedCleanseEvents(
             w.targetCharmed,
             w.targetName,
             roundUnitsForPurge,
+            roundEndForPurge,
           ) &&
           (occupancy?.matchStartMs === undefined ||
             !((f.deathRecords ?? []) as any[]).some(
@@ -3805,6 +3812,7 @@ function teamPlayEvents(
           rootReach: rootReachFor(combat),
           ownerCds: ownerCdsWithBaseline,
           roundUnits: Object.values(combat.units ?? {}) as ICombatUnit[],
+          roundEndAtMs: roundEndOf(combat),
         },
       ),
     );

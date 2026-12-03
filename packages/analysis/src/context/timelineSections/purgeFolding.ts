@@ -32,6 +32,7 @@ export function foldMissedPurges(
     | "dispelSummary"
     | "enemyBuffIntervals"
     | "allUnits"
+    | "roundEndAtMs"
     | "enemyCDTimeline"
   >,
 ) {
@@ -58,7 +59,12 @@ export function foldMissedPurges(
   // C: Shattering Throw) gets the ones that tool answers, with that tool's
   // cooldown and reach. An immunity shield is worth the line by
   // itself; everything else stays behind the high-value whitelist.
-  const qualifyingMissedPurges = missedPurgesFor(owner, dispelSummary, ctx.allUnits).filter(
+  const qualifyingMissedPurges = missedPurgesFor(
+    owner,
+    dispelSummary,
+    ctx.allUnits,
+    ctx.roundEndAtMs,
+  ).filter(
     (m) =>
       HIGH_VALUE_PURGEABLE_BUFFS.has(m.spellId) ||
       m.viaScopedTool?.scope === "immunity",
@@ -127,7 +133,8 @@ export function foldMissedPurges(
 
       const purgeAnnotation = matchedMiss
         ? formatPurgeAnnotationWithMiss(matchedMiss)
-        : interval.purgeable && canOffensivePurge(owner, ctx.allUnits)
+        : interval.purgeable &&
+            canOffensivePurge(owner, ctx.allUnits, ctx.roundEndAtMs)
           ? " (purgeable)"
           : "";
 

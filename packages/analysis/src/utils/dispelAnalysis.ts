@@ -805,6 +805,8 @@ export function scopedPurgeToolsOf(
   unit: ICombatUnit,
   /** the round's units, for a warlock's pet (`canOffensivePurge`) */
   units?: Iterable<ICombatUnit>,
+  /** the round's end, for the same (`canOffensivePurge`) */
+  roundEndAtMs?: number,
 ): IScopedPurgeTool[] {
   const tools: IScopedPurgeTool[] = [];
   const cast = unitCastSpellIds(unit);
@@ -828,7 +830,7 @@ export function scopedPurgeToolsOf(
       note: "enrage effects only",
       castSeconds: 0,
     });
-  if (!canOffensivePurge(unit, units)) {
+  if (!canOffensivePurge(unit, units, roundEndAtMs)) {
     const torrent = [...cast].find(
       (id) => racialName(id) === ARCANE_TORRENT_NAME,
     );
@@ -1346,13 +1348,15 @@ export function canRemoveFrom(
   targetName?: string,
   /** the round's units, for a warlock's pet (`canOffensivePurge`) */
   units?: Iterable<ICombatUnit>,
+  /** the round's end, for the same (`canOffensivePurge`) */
+  roundEndAtMs?: number,
 ): boolean {
   // the charmed player is under enemy control: never their own dispeller
   // (509-1-3009: a Scouring-Flame Devastation Evoker "able to purge" the
   // Mind Control he was under)
   if (targetCharmed && unit.name === targetName) return false;
   return targetCharmed
-    ? dispelType === "Magic" && canOffensivePurge(unit, units)
+    ? dispelType === "Magic" && canOffensivePurge(unit, units, roundEndAtMs)
     : canDefensiveCleanse(unit, dispelType);
 }
 
@@ -1370,6 +1374,10 @@ export function canOffensivePurge(
   /** the round's units, for the warlock's pet (`warlockRanPurgePet`); absent
    *  = the pets the warlock's own pet casts name */
   units?: Iterable<ICombatUnit>,
+  /** the round's end (`roundEndMs`): a warlock's pet first seen past it is
+   *  not this round's (`warlockPetChronology`, pipeline T484); absent = no
+   *  cut */
+  roundEndAtMs?: number,
 ): boolean {
   // B139: some specs gain an offensive purge only from a PvP talent — Preservation Evoker has no baseline
   // offensive purge (Naturalize is a defensive ally-dispel), but Scouring Flame gives Fire Breath one.
@@ -1413,7 +1421,7 @@ export function canOffensivePurge(
   if (WARLOCK_SPECS.has(unit.spec)) {
     // the pet the log shows decides (the roster's predicate): a Sayaad /
     // Felguard / Imp warlock has no Devour Magic, whatever the talent says
-    const purgePet = warlockRanPurgePet(unit, units);
+    const purgePet = warlockRanPurgePet(unit, units, roundEndAtMs);
     if (purgePet !== undefined) return purgePet;
     // no pet logged and Grimoire of Sacrifice in use (its aura 196099, or
     // its damage 196100): the demon was sacrificed, and a sacrificed demon
@@ -1757,8 +1765,11 @@ export function missedPurgesFor(
   /** the round's units, for a warlock's pet (`canOffensivePurge`; codex
    * 20-F15-29: the header and this list read different pets) */
   units?: Iterable<ICombatUnit>,
+  /** the round's end, for the same (`canOffensivePurge`) */
+  roundEndAtMs?: number,
 ): IMissedPurgeWindow[] {
-  if (canOffensivePurge(unit, units)) return summary.missedPurgeWindows;
+  if (canOffensivePurge(unit, units, roundEndAtMs))
+    return summary.missedPurgeWindows;
   return [
     ...summary.missedPurgeWindows,
     ...(summary.scopedMissedPurgeWindows ?? []),
@@ -3470,7 +3481,11 @@ function reconstructDispelSummaryUncached(
   // Cleanse was available" on a Mind-Controlled rogue, a team with no
   // purge). Everything else keeps the defensive-cleanse capability.
   const friendlyPurgers = friends.filter((f) =>
-    canOffensivePurge(f, roundUnits.length > 0 ? roundUnits : undefined),
+    canOffensivePurge(
+      f,
+      roundUnits.length > 0 ? roundUnits : undefined,
+      roundEnd,
+    ),
   );
   // a warlock purges only while the Felhunter is the pet out (F16 retest
   // idx 50: a mid-round swap to a Sayaad) — the window must leave it the
@@ -3488,7 +3503,7 @@ function reconstructDispelSummaryUncached(
     if (!purgePetSpanCache.has(u.id))
       purgePetSpanCache.set(
         u.id,
-        warlockPurgePetSpans(u, roundUnits, combat.startTime),
+        warlockPurgePetSpans(u, roundUnits, combat.startTime, roundEnd),
       );
     const spans = purgePetSpanCache.get(u.id);
     if (spans === undefined) return true;
@@ -3507,7 +3522,7 @@ function reconstructDispelSummaryUncached(
     if (!purgePetSpanCache.has(u.id))
       purgePetSpanCache.set(
         u.id,
-        warlockPurgePetSpans(u, roundUnits, combat.startTime),
+        warlockPurgePetSpans(u, roundUnits, combat.startTime, roundEnd),
       );
     const spans = purgePetSpanCache.get(u.id);
     return spans === undefined
@@ -4576,6 +4591,7 @@ function reconstructDispelSummaryUncached(
       tools: scopedPurgeToolsOf(
         unit,
         roundUnits.length > 0 ? roundUnits : undefined,
+        roundEnd,
       ),
     }))
     .filter((h) => h.tools.length > 0);

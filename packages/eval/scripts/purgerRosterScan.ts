@@ -36,6 +36,7 @@ import {
   scopedPurgeToolsOf,
   scopedToolRemoves,
 } from "@gladlog/analysis/src/utils/dispelAnalysis";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { type ICombatUnit, toLegacyMatch } from "@gladlog/parser-compat";
 import { readFileSync } from "fs";
@@ -146,9 +147,10 @@ for (const f of files) {
       e.removals++;
       // the round's units: a warlock's pet that logged no cast of its own
       // (codex 20-F15-37)
-      const tools = toolsOf.get(u.id) ?? scopedPurgeToolsOf(u, units);
+      const tools =
+        toolsOf.get(u.id) ?? scopedPurgeToolsOf(u, units, roundEndMs(legacy));
       toolsOf.set(u.id, tools);
-      if (canOffensivePurge(u, units)) e.roster++;
+      if (canOffensivePurge(u, units, roundEndMs(legacy))) e.roster++;
       else if (tools.some((t) => scopedToolRemoves(t, p.removedSpellId)))
         e.scoped++;
       else if (isOwnTypeCleanse(u, p.dispelSpellId, p.removedSpellId))
@@ -168,7 +170,9 @@ console.log(
 );
 for (const [k, e] of [...bySpec].sort((a, b) => b[1].rejected - a[1].rejected))
   console.log(
-    `${k}\t${e.removals}\t${e.roster}\t${e.scoped}\t${e.cleanses}\t${e.rejected}\t${[...e.spells]
+    `${k}\t${e.removals}\t${e.roster}\t${e.scoped}\t${e.cleanses}\t${e.rejected}\t${[
+      ...e.spells,
+    ]
       .sort((a, b) => b[1] - a[1])
       .map(([s, n]) => `${s}×${n}`)
       .join("; ")}`,

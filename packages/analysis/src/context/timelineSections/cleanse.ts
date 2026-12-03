@@ -37,6 +37,7 @@ export function emitCleanseEntries(
     | "enemies"
     | "matchStartMs"
     | "allUnits"
+    | "roundEndAtMs"
   >,
 ): void {
   const {
@@ -61,6 +62,7 @@ export function emitCleanseEntries(
         miss.targetCharmed,
         miss.targetName,
         ctx.allUnits,
+        ctx.roundEndAtMs,
       )
     )
       continue;
