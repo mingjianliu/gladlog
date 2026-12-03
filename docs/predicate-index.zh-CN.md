@@ -1165,6 +1165,8 @@
 
 **2026-12-02 记录,未结(T444,GH #225 R1)**——「HP 百分比能站在哪些行上」在桌面端 renderer 里还有两个读者没有套用离场截断(`arenaLeaveCutIndex`)。`packages/desktop/src/renderer/src/report/derive/replay.ts`(回放的血条)和 `packages/desktop/src/renderer/src/report/derive/timeline.ts`(HP 时间线)读的是 parser 模型的 `correctedAdvancedSamples`,那里没有可以交给谓词的 `ICombatUnit` 光环 / 治疗行:ba983780 上两处在比赛结束时仍把离场的野德显示为 100%,而 `[MATCH END]` 现在打印 8%(codex 85-tk-L3-T444-1 #1)。统一需要在 parser 模型的行上做同样的截断(回放要保留之后各行的坐标,只丢它们的 HP)——那是一次 renderer 改动,有它自己的视觉基线。
 
+**2026-12-02 记录,未结(T490,用户裁决 R125)**——「有玩家离开竞技场时,被分析的这一轮到哪里结束」(`combatUpToArenaLeave`)套在两个分析入口上(`buildMatchContext`、`extractCandidateFindings`),所以 prompt 和候选都在离场处结束。桌面端战报自己的派生模块不走这两个入口:它们各自读日志原样的一轮(`packages/desktop/src/renderer/src/report/derive/` 里的 `toLegacySafe(source)`——`deathRecap.ts`、`keyMoments.ts`、`vulnWindows.ts`、`pressureLanes.ts`、`kickDash.ts`、`ccChainDash.ts`、`dispelDash.ts`、`matchArc.ts`、`uncoveredHighlights.ts`、`statsTable.ts`、`auraUptime.ts`、`dampeningSeries.ts`、`replayHighlights.ts`),再直接交给分析工具函数,所以某张卡片在离场之后仍可能把已离场的玩家当作在场(死亡卡片里「没交的外部技能」),而 prompt 已经不会。其中哪些应当在离场处结束(下判断的卡片)、哪些必须保留整段日志(回放、统计表),是一个产品决定,各有自己的视觉基线。
+
 ## 怎么保证这页不腐烂
 
 `packages/eval/test/predicateIndex.test.ts` 是这个页面可执行的另一半。它会:
