@@ -64,6 +64,7 @@ import {
 } from "./combatMemo";
 import {
   applyCdTalentModifiers,
+  canonicalSpellId,
   cdWholeSecond,
   chargeStateAt,
   getPressureThreshold,
@@ -91,7 +92,7 @@ import {
   sumAbsorbedPressure,
   sumLandedPressure,
 } from "./incomingPressure";
-import { logIsFrom } from "./logEra";
+import { logInstantOf, logIsFrom } from "./logEra";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -724,6 +725,17 @@ function abilitiesReadyAtSeconds(
   matchStartMs: number,
 ): number {
   const ids = new Set<string>([...available, ...extraSpellIds]);
+  // T487: a press logged under a talent's variant id is a press of the button
+  // it overrides (Fire Breath under Font of Magic logs 382266, Scouring
+  // Flame's purge is keyed 357208) — read through the shared alias source
+  const presses = (
+    c: { spellId: string; logLine: { timestamp: number } },
+    id: string,
+  ): boolean => {
+    if (c.spellId === id) return true;
+    const at = logInstantOf(unit, c.logLine.timestamp);
+    return canonicalSpellId(c.spellId, at) === canonicalSpellId(id, at);
+  };
   const casts = [
     ...(unit.spellCastEvents ?? []),
     ...(unit.petSpellCastEvents ?? []),
@@ -731,14 +743,14 @@ function abilitiesReadyAtSeconds(
     (c) =>
       c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       !!c.spellId &&
-      ids.has(c.spellId) &&
+      [...ids].some((id) => presses(c, id)) &&
       c.logLine.timestamp < atMs,
   );
   const atS = (atMs - matchStartMs) / 1000;
   let back = -Infinity;
   for (const id of ids) {
     const times = casts
-      .filter((c) => c.spellId === id)
+      .filter((c) => presses(c, id))
       .map((c) => (c.logLine.timestamp - matchStartMs) / 1000);
     if (!times.length) {
       if (available.has(id)) return -Infinity; // held and never pressed

@@ -153,6 +153,33 @@ describe("F-P7 fixtures (codex r2)", () => {
     expect(w.purgeWasOnCD).toBe(false);
     expect(formatMissedPurgeExemption(w)).toBe("");
   });
+  it("T487:Font of Magic 下的 Fire Breath(施法 id 382266)也算按过 Scouring Flame 的净化", () => {
+    // Devastation Evoker with Scouring Flame (378438): Fire Breath under Font
+    // of Magic logs SPELL_CAST_SUCCESS 382266, the override variant of 357208
+    const evoker = (castId: string): any =>
+      makeUnit("h1", {
+        name: "Evoker-R-US",
+        spec: CombatUnitSpec.Evoker_Devastation,
+        class: CombatUnitClass.Evoker,
+        reaction: CombatUnitReaction.Friendly,
+        info: { pvpTalents: ["378438"] },
+        spellCastEvents: [
+          {
+            spellId: castId,
+            spellName: "Fire Breath",
+            timestamp: at(6),
+            srcUnitId: "h1",
+            destUnitId: "e1",
+            logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: at(6) },
+          },
+        ],
+      });
+    for (const id of ["357208", "382266"]) {
+      const w = windowOf(evoker(id), bopOn(12, 15.5));
+      expect(w.purgeWasOnCD).toBe(true);
+      expect(w.purgeReadyAtSeconds).toBe(36);
+    }
+  });
   it("no earlier cast → ready, no suffix", () => {
     const w = windowOf(hunter(), bopOn(15, 25));
     expect(w.purgeWasOnCD).toBe(false);

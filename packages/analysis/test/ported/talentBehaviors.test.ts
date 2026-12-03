@@ -83,6 +83,16 @@ describe("talentBehaviors — getPvpToolkit", () => {
     );
   });
 
+  it("T487:技能按在天赋改写后的施法 id 上(Font of Magic 的 Fire Breath 382266)也算用过", () => {
+    const flame = (ids: string[]) =>
+      getPvpToolkit(["378438"], new Set(ids)).find((t) =>
+        t.label.includes("Scouring Flame"),
+      )?.used;
+    expect(flame([])).toBe(false);
+    expect(flame(["357208"])).toBe(true);
+    expect(flame(["382266"])).toBe(true);
+  });
+
   it("returns nothing for a talentless owner", () => {
     expect(getPvpToolkit(undefined, new Set())).toHaveLength(0);
   });

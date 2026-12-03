@@ -17,6 +17,8 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { buildAuraIntervals } from "./auraIntervals";
 import { auraBlocksInterrupt } from "./combatStates";
+import { canonicalSpellId } from "./cooldowns";
+import type { LogInstant } from "./logEra";
 
 export type TalentEffectKind =
   /** while buffSpellId is active, immune to magic damage/effects → credit a magic CC/damage avoidance */
@@ -504,19 +506,28 @@ export function hasOffensivePurgeTalent(
 export function getPvpToolkit(
   pvpTalentIds: string[] | undefined,
   ownerCastSpellIds: Set<string>,
+  /** the match's instant, dating the alias reading (`canonicalSpellId`) */
+  logEpochMs?: LogInstant,
 ): Array<{
   label: string;
   category: TalentToolCategory;
   used: boolean | undefined;
 }> {
   const talents = new Set(pvpTalentIds ?? []);
+  // T487: a press logged under a talent's variant id is a press of the
+  // ability (Fire Breath under Font of Magic logs 382266; Scouring Flame's
+  // ability is 357208) — the shared alias source, not a hand pair
+  const pressed = new Set(
+    [...ownerCastSpellIds].map((id) => canonicalSpellId(id, logEpochMs)),
+  );
   return TALENT_BEHAVIORS.filter(
     (b) => b.toolLabel && talents.has(b.talentSpellId),
   ).map((b) => ({
     label: b.toolLabel as string,
     category: b.toolCategory ?? "immunity",
     used: b.abilitySpellId
-      ? ownerCastSpellIds.has(b.abilitySpellId)
+      ? ownerCastSpellIds.has(b.abilitySpellId) ||
+        pressed.has(canonicalSpellId(b.abilitySpellId, logEpochMs))
       : undefined,
   }));
 }

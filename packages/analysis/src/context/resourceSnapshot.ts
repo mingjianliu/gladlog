@@ -470,7 +470,11 @@ export function buildPlayerLoadout(
   for (const e of owner.spellCastEvents ?? []) {
     if (e.spellId) ownerCastIds.add(e.spellId);
   }
-  const toolkit = getPvpToolkit(owner.info?.pvpTalents, ownerCastIds);
+  const toolkit = getPvpToolkit(
+    owner.info?.pvpTalents,
+    ownerCastIds,
+    logEpochMs,
+  );
   if (toolkit.length > 0) {
     const toolkitStr = toolkit
       .map((t) => (t.used === false ? `${t.label} [UNUSED]` : t.label))
