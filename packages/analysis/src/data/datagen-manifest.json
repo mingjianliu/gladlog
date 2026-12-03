@@ -150,6 +150,7 @@
       "byCategory": {
         "disorient": 226,
         "incapacitate": 325,
+        "knockback": 138,
         "root": 139,
         "silence": 61,
         "stun": 651

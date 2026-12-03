@@ -25,11 +25,13 @@ export const CANCEL_CC_NEAR_S = 0.3;
 export const STOPPED_JUST_BEFORE_S = 0.5;
 
 /**
- * Enemy displacements that break a cast bar by moving the caster: the hand
- * knockback family (`drCategories.ts`: Thunderstorm 51490, Typhoon 132469,
- * Gorefiend's Grasp 108199) plus the daze aura Typhoon leaves, 61391 — the
- * only trace on the victim when the knockback row itself is not logged
- * against them (138e632d @116.9, 141470d0 @344.0).
+ * Enemy displacements that break a cast bar by moving the caster: the
+ * official knockback DR family (`drCategories.ts`, DB2 DiminishType 8 since
+ * pipeline T503: Thunderstorm 51490, Typhoon 132469, Gorefiend's Grasp
+ * 108199, Wing Buffet 357214, Rising Dragon Sweep 460280, …). It holds the
+ * daze aura Typhoon leaves, 61391 — the only trace on the victim when the
+ * knockback row itself is not logged against them (138e632d @116.9,
+ * 141470d0 @344.0) — which a hand entry added here until then.
  *
  * Only LANDED evidence counts (codex review of the triage entry, 10-01): the
  * aura applied on the unit, or damage of one of these ids taken by it. A
@@ -37,10 +39,9 @@ export const STOPPED_JUST_BEFORE_S = 0.5;
  * next to it is still the unit's own.
  */
 /** @internal exported for data/curatedIdRegistry (corpus rot scan) */
-export const DISPLACEMENT_EVIDENCE_IDS: ReadonlySet<string> = new Set([
-  ...spellClassMap.diminishingReturns.knockback.map((k) => k.spellId),
-  "61391", // Typhoon (daze aura)
-]);
+export const DISPLACEMENT_EVIDENCE_IDS: ReadonlySet<string> = new Set(
+  spellClassMap.diminishingReturns.knockback.map((k) => k.spellId),
+);
 
 /**
  * A teammate's pull that moves the caster and so breaks its cast bar: Leap

@@ -9,9 +9,16 @@
  * auras the corpus sees — Disarm 236077, Dismantle 207777, Grapple Weapon
  * 233759, Faerie Swarm 209749, Sticky Tar Bomb 407032 — all carry it, with
  * SpellMechanic 3; until then a hand list of the first three stood in for
- * "no official DiminishType"). knockback has no official DiminishType and
- * is still supplied by the manual layer in drCategories.ts (an official
- * data gap -- do not delete it).
+ * "no official DiminishType"). 8=knockback (pipeline T503, 2026-12-03: the
+ * values are bits of the client's own Enum.SpellDiminishCategory — 0 Root,
+ * 1 Taunt, 2 Stun, 3 AoEKnockback, 4 Incapacitate, 5 Disorient, 6 Silence,
+ * 7 Disarm — and the six values above sit on its bits; until then a hand
+ * list of Thunderstorm 51490, Typhoon 132469 and Gorefiend's Grasp 108199
+ * stood in for "no official DiminishType", without Typhoon's 61391, Wing
+ * Buffet 357214 or Rising Dragon Sweep 460280). 2=taunt is not filed, on
+ * purpose (T478). A value with two bits set (12, 20, 48, 80, 192) is still
+ * dropped: no application on a player in the 605 | 1215 sets, and which
+ * category such an id goes under is unruled (T478).
  */
 import { writeArtifact } from "./lib/emit";
 import {
@@ -24,6 +31,7 @@ import {
 const DIM_TO_CATEGORY: Record<number, string> = {
   1: "root",
   4: "stun",
+  8: "knockback",
   16: "incapacitate",
   32: "disorient",
   64: "silence",
@@ -58,7 +66,7 @@ async function main() {
   const counts = Object.entries(byCat)
     .map(([c, ids]) => `${c}:${ids.length}`)
     .join(" ");
-  const header = `/**\n * Generated at: ${new Date().toISOString()}\n * Build: ${build}\n * Source: DB2 SpellCategories.DiminishType(1=root 4=stun 16=incap 32=disorient 64=silence 128=disarm)\n * ${counts}\n */\n\n`;
+  const header = `/**\n * Generated at: ${new Date().toISOString()}\n * Build: ${build}\n * Source: DB2 SpellCategories.DiminishType(1=root 4=stun 8=knockback 16=incap 32=disorient 64=silence 128=disarm)\n * ${counts}\n */\n\n`;
   writeArtifact(
     outPath,
     header +

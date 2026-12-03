@@ -77,10 +77,7 @@ import {
 } from "../utils/castingLocks";
 import { NO_PLAYER_CONTROL_IDS } from "../utils/castMissRows";
 import { COMPANION_CAST_ROWS, COPY_CAST_IDS } from "../utils/castPress";
-import {
-  ALLY_PULL_IDS,
-  DISPLACEMENT_EVIDENCE_IDS,
-} from "../utils/castStopEvidence";
+import { ALLY_PULL_IDS } from "../utils/castStopEvidence";
 import {
   BREAKABLE_CC_SPELL_IDS,
   CC_AVOIDANCE_BUFF_SPELLS,
@@ -309,7 +306,6 @@ import { classMetadata } from "./classSpells";
 import { CONTROL_RULED_OUT_AURA_IDS } from "./controlRuledOut";
 import { CURATED_ABILITY_FACTS } from "./curatedAbilityFacts";
 import { DISPEL_VERDICTS } from "./dispelVerdicts";
-import { spellClassMap } from "./drCategories";
 import {
   DRUID_FORM_AURA_IDS,
   FORM_BOUND_BUFF_IDS,
@@ -872,11 +868,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("DISPEL_VERDICTS", "data/dispelVerdicts.ts", "aura", () =>
     keys(DISPEL_VERDICTS),
   ),
-  // the disarm family left this hand list for DB2 (DiminishType 128,
-  // pipeline T68); knockback is what is still hand-kept
-  t("spellClassMap.knockback", "data/drCategories.ts", "aura", () =>
-    spellClassMap.diminishingReturns.knockback.map((e) => e.spellId),
-  ),
+  // no DR category is hand-kept: disarm left for DB2 with pipeline T68
+  // (DiminishType 128), knockback with pipeline T503 (DiminishType 8)
   t("CURATED_ABILITY_FACTS", "data/curatedAbilityFacts.ts", "mixed", () =>
     CURATED_ABILITY_FACTS.map((f) => f.id),
   ),
@@ -1117,11 +1110,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "cast",
     () => Object.values(TALENT_TRIGGERED_CONTROL_BUTTONS).flat(),
   ),
-  // Triage 2026-09-29 F-K10b (ruling A′17): enemy displacements that break a
-  // cast bar — the knockback family plus Typhoon's daze aura.
-  t("DISPLACEMENT_EVIDENCE_IDS", "utils/castStopEvidence.ts", "mixed", () =>
-    set(DISPLACEMENT_EVIDENCE_IDS),
-  ),
+  // DISPLACEMENT_EVIDENCE_IDS (utils/castStopEvidence.ts) is the official
+  // knockback DR family since pipeline T503 — generated, not registered
   // T323: a teammate's pull that breaks a cast bar (Leap of Faith).
   t("ALLY_PULL_IDS", "utils/castStopEvidence.ts", "cast", () =>
     set(ALLY_PULL_IDS),
