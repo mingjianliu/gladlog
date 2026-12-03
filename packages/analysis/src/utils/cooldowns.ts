@@ -2522,6 +2522,28 @@ export function hpAtPress(
       h.logLine.event !== LogEvent.SPELL_PERIODIC_HEAL &&
       isOwnEffect(h),
   );
+  const presserRows =
+    cast.srcUnitId === unit.id
+      ? unit.spellCastEvents
+      : cast.presser?.id === cast.srcUnitId
+        ? cast.presser.spellCastEvents
+        : undefined;
+  /** the line of the press's own cast row in its ms */
+  const castRowLine =
+    cast.srcUnitId !== unit.id && cast.pressLineIndex !== undefined
+      ? cast.pressLineIndex
+      : (presserRows ?? []).find(
+          (c) =>
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            !!c.spellId &&
+            // the press by its cast id, or by the aura it put up — the
+            // [ENEMY DEF] reader asks with the aura (codex 20-F17-10 #1,
+            // 9bf3a95f r3 1:27.448: Blur 198589 cast, 212800 aura — 62 %
+            // read for a 42 % press)
+            (isCastOrEffect(c.spellId, cast.spellId) ||
+              c.spellId === cast.pressSpellId) &&
+            c.logLine.timestamp === pressMs,
+        )?.logLine.lineIndex;
   for (const h of unit.healIn ?? []) {
     const t = h.logLine.timestamp;
     // a press's first HoT tick rides its aura, which can lead the cast row
@@ -2758,7 +2780,23 @@ export function hpAtPress(
           (a) => a.logLine.timestamp >= t && a.logLine.timestamp <= pressMs,
         ) &&
           pairedAsRule()));
-    if (!(ownEffect || triggeredByPress) || h.srcUnitId !== cast.srcUnitId)
+    // …and a heal the unit pressed itself, logged in the press's ms before
+    // its cast row, is part of its state at the press: its row is the cut,
+    // as the press's own heal's is (fact8 D14) — global2's call on T495
+    // (2026-12-03): 73296efc r6 0:45, Holy Ritual 34.6 %, the hunter's own
+    // Exhilaration 55.1 %, then Survival of the Fittest's cast row — 35 %
+    const selfPressedAtPress =
+      !periodic &&
+      t === pressMs &&
+      h.srcUnitId === unit.id &&
+      healPressedThere &&
+      h.logLine.lineIndex !== undefined &&
+      castRowLine !== undefined &&
+      h.logLine.lineIndex < castRowLine;
+    if (
+      !(ownEffect || triggeredByPress || selfPressedAtPress) ||
+      (h.srcUnitId !== cast.srcUnitId && !selfPressedAtPress)
+    )
       continue;
     // the press's OWN heal is a direct one; a periodic tick of an earlier
     // application of the same spell is not this press (review of F-R8,
@@ -2814,29 +2852,7 @@ export function hpAtPress(
   // carry the press's own cost (Dark Pact's row reads 88 % for a 100 %
   // press), so they never count; neither does a document whose samples
   // carry no line (stored before 2026-10-24).
-  const presserRows =
-    cast.srcUnitId === unit.id
-      ? unit.spellCastEvents
-      : cast.presser?.id === cast.srcUnitId
-        ? cast.presser.spellCastEvents
-        : undefined;
-  const pressLine =
-    cutMs !== pressMs
-      ? undefined
-      : cast.srcUnitId !== unit.id && cast.pressLineIndex !== undefined
-        ? cast.pressLineIndex
-        : (presserRows ?? []).find(
-            (c) =>
-              c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-              !!c.spellId &&
-              // the press by its cast id, or by the aura it put up — the
-              // [ENEMY DEF] reader asks with the aura (codex 20-F17-10 #1,
-              // 9bf3a95f r3 1:27.448: Blur 198589 cast, 212800 aura — 62 %
-              // read for a 42 % press)
-              (isCastOrEffect(c.spellId, cast.spellId) ||
-                c.spellId === cast.pressSpellId) &&
-              c.logLine.timestamp === pressMs,
-          )?.logLine.lineIndex;
+  const pressLine = cutMs !== pressMs ? undefined : castRowLine;
   const loggedBeforePress = (a: (typeof actions)[number]) =>
     pressLine !== undefined &&
     a.logLine.lineIndex !== undefined &&

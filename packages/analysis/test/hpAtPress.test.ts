@@ -332,6 +332,63 @@ describe("hpAtPress", () => {
     expect(hpAtPress(build(false) as never, T0 + 107_133, vial)).toBe(26);
   });
 
+  it("T495（global2 裁决 a）：按键那一毫秒、施法行之前、自己按出的治疗是切点——它之前写的读数算（73296efc r6 0:45，35 % 不是 24 %）", () => {
+    const SOTF = "264735";
+    const EXH = "109304";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", 0, cur),
+      timestamp: T0 + ms,
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const success = (spellId: string, lineIndex: number) => ({
+      spellId,
+      srcUnitId: "P",
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: T0 + 45_000,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const healRow = (spellId: string, src: string, lineIndex: number) => ({
+      spellId,
+      srcUnitId: src,
+      logLine: {
+        event: LogEvent.SPELL_HEAL,
+        timestamp: T0 + 45_000,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const build = (exhilarationPressed: boolean) => ({
+      ...unit(
+        [row(44_912, 43, 243), row(45_000, 69, 346), row(45_000, 70, 551)],
+        [healRow("1", "Q", 69), healRow(EXH, "P", 70)],
+      ),
+      auraEvents: [
+        {
+          spellId: SOTF,
+          srcUnitId: "P",
+          destUnitId: "P",
+          logLine: {
+            event: LogEvent.SPELL_AURA_APPLIED,
+            timestamp: T0 + 45_000,
+            parameters: [],
+            lineIndex: 72,
+          },
+        },
+      ],
+      spellCastEvents: [
+        ...(exhilarationPressed ? [success(EXH, 71)] : []),
+        success(SOTF, 73),
+      ],
+    });
+    const sotf = { spellId: SOTF, srcUnitId: "P" };
+    // the hunter's own Exhilaration, pressed: its row is the cut — the
+    // reading logged before it (after another's heal) is the press's HP
+    expect(hpAtPress(build(true) as never, T0 + 45_000, sotf)).toBe(35);
+  });
+
   it("fact9 D18：按键光环行与它触发的治疗同毫秒、光环行在前，也认这次治疗（4e8cabf7 1:10 Survival of the Fittest → Exhilaration）", () => {
     const SOTF = "264735";
     const row = (s: number, lineIndex: number, cur: number) => ({
