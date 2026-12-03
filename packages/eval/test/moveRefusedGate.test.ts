@@ -205,6 +205,17 @@ describe("moveRepress — a press the ledger dates only at its latest", () => {
     expect(scan(rogue([130], [...batch(11.97), off]), [])).toEqual([]);
   });
 
+  it("an undated press is not judged itself, and stays the press before the next one", () => {
+    // dated 10 s, seen again in a batch at 60 s (a second press, undated):
+    // no instant of its own to judge (review 85-tk-L1-T425-2 #5)
+    expect(scan(rogue([10], batch(60)), [])).toEqual([]);
+    // …and the dated press after it is short of it by the REMOVED's bound
+    const off = row(LogEvent.SPELL_AURA_REMOVED, SPRINT, 61.5, "rogue");
+    expect(scan(rogue([10, 150], [...batch(60), off]), [])).toEqual([
+      { check: "moveRepressNoAllyCharge", kind: "Sprint" },
+    ]);
+  });
+
   it("a re-press short of a dated press still is", () => {
     expect(scan(rogue([70, 80], batch(6.57)), [])).toEqual([
       { check: "moveRepressNoAllyCharge", kind: "Sprint" },
