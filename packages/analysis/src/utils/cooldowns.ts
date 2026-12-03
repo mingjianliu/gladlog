@@ -9004,7 +9004,11 @@ export function findCheaperDefensiveAlternatives(
         !NON_SUBSTITUTE_DEFENSIVE_IDS.has(other.spellId) &&
         (opts.coversSchool?.(other.spellId) ?? true) &&
         other.cooldownSeconds < cd.cooldownSeconds &&
-        other.availableWindows.some(
+        // T464 (codex 85-tk-L3-T440-1 #6): ready AT the press — a stretch
+        // of any length (`readyWindows`), not one that sat ready for
+        // `GRACE_SECONDS` (`availableWindows`): a button pressed 2.5 s
+        // into the round was in hand at a press 1 s in.
+        (other.readyWindows ?? other.availableWindows).some(
           (w) => atSeconds >= w.fromSeconds && atSeconds <= w.toSeconds,
         ) &&
         // H11: a self-only tool can't help a teammate — only suggest it when the cast that's

@@ -659,6 +659,28 @@ describe("an Aura Mastery under Concentration Aura is no damage save (ruling R53
     it("对照:under Devotion Aura it is named", () => {
       expect(line(DEVOTION)).toMatch(/cheaper available: [^|]*Aura Mastery/);
     });
+    it("T464:按下那一刻就绪就算，哪怕就绪的那段不到 3 秒", () => {
+      // Aura Mastery ready 0–2.5 s (pressed at 2.5 s): the stretch is under
+      // the grace trim, so `availableWindows` does not hold it
+      const short = { fromSeconds: 0, toSeconds: 2.5, durationSeconds: 2.5 };
+      const pressed: IMajorCooldownInfo = {
+        ...ledgerEntry(AURA_MASTERY, "Aura Mastery", 180, [2.5]),
+        availableWindows: [],
+        readyWindows: [short],
+      };
+      const l = [ledger[0]!, pressed];
+      const opts = { castTargetIsTeammate: true };
+      expect(findCheaperDefensiveAlternatives(l[0]!, l, 1, opts)).toEqual([
+        "Aura Mastery",
+      ]);
+      // on cooldown after its press: not offered
+      expect(findCheaperDefensiveAlternatives(l[0]!, l, 3, opts)).toEqual([]);
+      // a hand-built entry without `readyWindows` reads `availableWindows`
+      const { readyWindows: _none, ...bare } = pressed;
+      expect(
+        findCheaperDefensiveAlternatives(l[0]!, [l[0]!, bare], 1, opts),
+      ).toEqual([]);
+    });
     it("findCheaperDefensiveAlternatives: `isNoWall` removes exactly that button", () => {
       const opts = { castTargetIsTeammate: true };
       expect(
