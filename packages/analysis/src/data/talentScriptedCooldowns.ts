@@ -1083,14 +1083,22 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // #183, 2026-11-03): 52 of 52 Arcane mages hold it; Prismatic replay on
   // 605-file subsets, dev 53 of 188 presses early → 0, hold-out 67 of 259 →
   // 1 (a barrier with no REMOVED row); at 5 s the closest presses sit
-  // 4.99–5.01 s past it, one give-back too many. Blazing is never early
-  // there — on the tooltip alone. Each spec has its one barrier.
+  // 4.99–5.01 s past it, one give-back too many. Each spec has its one
+  // barrier.
+  // Blazing Barrier 235313 is not a target (pipeline T504): it was one on
+  // the tooltip alone, and the log refuses the give-back — the Fire Mage's
+  // own SPELL_CAST_FAILED "not ready" on a barrier the model had back only
+  // through it, 605 107 | 1215 16 refusals (32 | 7 recharges), while 0 of
+  // 427 | 345 later Blazing presses need it (scan5/t504
+  // `refusedWhileLedgerReady`, `pressUnderGiveBacks`); the presses sit on
+  // the plain two-charge recharge (14.9 / 20.3 / 45.5 / 75.0 / 106.0 /
+  // 137.2 / 165.1 s: each 30 s after the charge before it landed).
   "455428": {
-    targets: ["11426", "235313", "235450"],
+    targets: ["11426", "235450"],
     triggerCastIds: [],
-    triggerOwnAuraEndIds: ["11426", "235313", "235450"],
+    triggerOwnAuraEndIds: ["11426", "235450"],
     seconds: 2.5,
-    note: "Barrier Diffusion — Ice / Blazing / Prismatic Barrier −2.5 s (PvP) each time a barrier is removed",
+    note: "Barrier Diffusion — Ice / Prismatic Barrier −2.5 s (PvP) each time the barrier is removed",
   },
   // Protector of the Frail (Discipline, 373035): "Power Word: Shield reduces
   // the cooldown of Pain Suppression by 3 sec" — effect 1, dummy −3 000 (its
