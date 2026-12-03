@@ -26,8 +26,12 @@ import { ARENA_LEAVE_AURA_ID } from "./advancedActions";
 const LEAVE_DEATH_ROW_MS = 100;
 
 /**
- * A round's own end takes the aura off every player shortly before the end
- * row; a leave is a removal further than this before the round's logged end.
+ * A removal this close to the round's logged end is the round ending, not a
+ * leave that left a fight behind it. Rounds whose first such removal is this
+ * far before the logged end, 605 | 1215 (scan5/t490 inventory, job T490-1):
+ * ≤ 0.5 s 24 | 10, ≤ 1 s 12 | 4, ≤ 2 s 5 | 5, ≤ 5 s 7 | 8, > 5 s 10 | 7 —
+ * no gap in the distribution; 1 s keeps the last second's 36 | 14 rounds as
+ * logged and cuts 22 | 20.
  */
 export const ARENA_LEAVE_BEFORE_END_MS = 1000;
 
