@@ -521,6 +521,50 @@ describe("hpAtPress", () => {
     expect(hpAtPress(build(true) as never, T0 + 45_000, sotf)).toBe(35);
   });
 
+  it("T495（global2 裁决 a2）：按键自己有治疗时，它那一行才是切点（D14）——同一毫秒先按的自奶不再切（5490dd17 r6 0:43 Desperate Prayer → Healthstone，100 % 不是 81 %）", () => {
+    const DP = "19236";
+    const HS = "6262";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", 0, cur),
+      timestamp: T0 + ms,
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const success = (spellId: string, lineIndex: number) => ({
+      spellId,
+      srcUnitId: "P",
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: T0 + 43_000,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const healRow = (spellId: string, lineIndex: number) => ({
+      spellId,
+      srcUnitId: "P",
+      logLine: {
+        event: LogEvent.SPELL_HEAL,
+        timestamp: T0 + 43_000,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const u = {
+      ...unit(
+        [row(42_933, 68, 812), row(43_000, 81, 1000), row(43_000, 83, 1000)],
+        [healRow(DP, 81), healRow(HS, 83)],
+      ),
+      spellCastEvents: [success(DP, 82), success(HS, 84)],
+    };
+    expect(
+      hpAtPress(u as never, T0 + 43_000, { spellId: HS, srcUnitId: "P" }),
+    ).toBe(100);
+    // the Desperate Prayer itself: its own heal is the cut, as before
+    expect(
+      hpAtPress(u as never, T0 + 43_000, { spellId: DP, srcUnitId: "P" }),
+    ).toBe(81);
+  });
+
   it("fact9 D18：按键光环行与它触发的治疗同毫秒、光环行在前，也认这次治疗（4e8cabf7 1:10 Survival of the Fittest → Exhilaration）", () => {
     const SOTF = "264735";
     const row = (s: number, lineIndex: number, cur: number) => ({

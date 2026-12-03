@@ -2549,6 +2549,12 @@ export function hpAtPress(
               c.spellId === cast.pressSpellId) &&
             c.logLine.timestamp === pressMs,
         )?.logLine.lineIndex;
+  /** an own heal of the press (its effect, or the heal it triggered) set
+   * the cut */
+  let ownHealCut = false;
+  /** lines of heals the unit pressed itself in the press's ms, before its
+   * cast row */
+  const selfPressedLines: number[] = [];
   for (const h of unit.healIn ?? []) {
     const t = h.logLine.timestamp;
     // a press's first HoT tick rides its aura, which can lead the cast row
@@ -2804,10 +2810,13 @@ export function hpAtPress(
         ) &&
           pairedAsRule()));
     // …and a heal the unit pressed itself, logged in the press's ms before
-    // its cast row, is part of its state at the press: its row is the cut,
-    // as the press's own heal's is (fact8 D14) — global2's call on T495
-    // (2026-12-03): 73296efc r6 0:45, Holy Ritual 34.6 %, the hunter's own
-    // Exhilaration 55.1 %, then Survival of the Fittest's cast row — 35 %
+    // its cast row, is the cut when the press has no heal of its own
+    // (after the loop; global2's call on T495, 2026-12-03): 73296efc r6
+    // 0:45, Holy Ritual 34.6 %, the hunter's own Exhilaration 55.1 %, then
+    // Survival of the Fittest's cast row — 35 %. A press with its own heal
+    // keeps that row as the cut, whatever else healed (fact8 D14): 5490dd17
+    // r6 0:43, Desperate Prayer then Healthstone in one ms — Healthstone
+    // 100 %, from its own heal's row
     const selfPressedAtPress =
       !periodic &&
       t === pressMs &&
@@ -2816,10 +2825,11 @@ export function hpAtPress(
       h.logLine.lineIndex !== undefined &&
       castRowLine !== undefined &&
       h.logLine.lineIndex < castRowLine;
-    if (
-      !(ownEffect || triggeredByPress || selfPressedAtPress) ||
-      (h.srcUnitId !== cast.srcUnitId && !selfPressedAtPress)
-    )
+    if (selfPressedAtPress && !(ownEffect || triggeredByPress)) {
+      selfPressedLines.push(h.logLine.lineIndex!);
+      continue;
+    }
+    if (!(ownEffect || triggeredByPress) || h.srcUnitId !== cast.srcUnitId)
       continue;
     // the press's OWN heal is a direct one; a periodic tick of an earlier
     // application of the same spell is not this press (review of F-R8,
@@ -2853,6 +2863,7 @@ export function hpAtPress(
     // burst of the caster's other heals (Frenzied Regeneration behind
     // Verdancy and a Lifebloom bloom, 67 % → 91 % before the tick), so a tick
     // keeps the sample before its ms
+    ownHealCut = true;
     if (t < cutMs) {
       cutMs = t;
       tickAtCut = periodic;
@@ -2865,6 +2876,13 @@ export function hpAtPress(
       if (line !== undefined && (cutLine === undefined || line < cutLine))
         cutLine = line;
     }
+  }
+  // the press has no heal of its own: a heal the unit pressed itself in the
+  // press's ms, before its cast row, is the cut (above)
+  if (!ownHealCut && selfPressedLines.length > 0) {
+    cutMs = pressMs;
+    tickAtCut = false;
+    cutLine = Math.min(...selfPressedLines);
   }
   const actions = hpReadingRows(unit);
   // user ruling 2026-10-23 (fact4 D31, 4accb068 r0 0:07.98): with no heal
