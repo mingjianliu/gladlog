@@ -446,6 +446,63 @@ describe("hpAtPress", () => {
       ).toBe(87);
     });
 
+    it("codex -1b #1：伴随行只对它跟着的那次按键豁免——Evangelism 的 Radiance 之后同毫秒的 Pain Suppression 读 Radiance 之后（构造，70 %）", () => {
+      const EVANGELISM = "472433";
+      const RADIANCE = "194509";
+      const PS = "33206";
+      const u = {
+        ...unit(
+          [sampleAt("P", 9_800, 5, 470), sampleAt("P", 10_000, 11, 700)],
+          [healRow(RADIANCE, "P", 10_000, 11)],
+        ),
+        auraEvents: [applied(PS, "P", "P", 10_000, 14)],
+        spellCastEvents: [
+          success(RADIANCE, "P", "P", 10_000, 12),
+          success(EVANGELISM, "P", "P", 10_000, 13),
+          success(PS, "P", "P", 10_001, 20),
+        ],
+      };
+      expect(
+        hpAtPress(u as never, T0 + 10_001, { spellId: PS, srcUnitId: "P" }),
+      ).toBe(70);
+    });
+
+    it("codex -1b #2：治疗者自己按的治疗之后、同毫秒的同源治疗跟着那次按键，不算这次按键的（fb198a1a r2 2:24 Leap of Faith，27 % 不是 36 %）", () => {
+      const LEAP = "73325";
+      const BENEDICTION = "1262763";
+      const RIPPLE = "243241";
+      const priest = {
+        ...makeUnit("Pr"),
+        spellCastEvents: [
+          success(BENEDICTION, "Pr", "A", 144_709, 70),
+          success(LEAP, "Pr", "A", 144_709, 72),
+        ],
+      };
+      const ally = {
+        ...unit(
+          [
+            sampleAt("A", 144_605, 38, 273),
+            sampleAt("A", 144_709, 74, 358),
+            sampleAt("A", 144_709, 77, 364),
+          ],
+          [
+            healRow(BENEDICTION, "Pr", 144_709, 74),
+            healRow(RIPPLE, "Pr", 144_709, 77),
+          ],
+        ),
+        id: "A",
+        auraEvents: [applied(LEAP, "Pr", "A", 144_709, 80)],
+        spellCastEvents: [],
+      };
+      expect(
+        hpAtPress(ally as never, T0 + 144_709, {
+          spellId: LEAP,
+          srcUnitId: "Pr",
+          presser: priest as never,
+        }),
+      ).toBe(27);
+    });
+
     it("#3：按键自己同名、未登记 id 的治疗不因按键自己的施法行被排除（构造）", () => {
       const DP = "19236";
       const u = {

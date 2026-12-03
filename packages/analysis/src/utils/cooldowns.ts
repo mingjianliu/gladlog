@@ -140,6 +140,7 @@ import {
   isControlCast,
 } from "./castMissRows";
 import {
+  COMPANION_CAST_ROWS,
   COPY_CAST_IDS,
   isCompanionCastRow,
   isFormReshiftCast,
@@ -2555,7 +2556,8 @@ export function hpAtPress(
   /** lines of heals the unit pressed itself in the press's ms, before its
    * cast row */
   const selfPressedLines: number[] = [];
-  for (const h of unit.healIn ?? []) {
+  const healIns = unit.healIn ?? [];
+  for (const h of healIns) {
     const t = h.logLine.timestamp;
     // a press's first HoT tick rides its aura, which can lead the cast row
     // by the aura-before-cast lag (`AURA_BEFORE_CAST_ROW_MAX_MS`); a direct
@@ -2608,28 +2610,57 @@ export function hpAtPress(
     // (#3: its own heal under an unmapped id, by name) nor a companion row
     // another press of the healer writes (#1: Evangelism's Radiance 194509,
     // `isCompanionCastRow` — its heal IS Evangelism's: 7e27f9aa r1 5:05)
-    const healerRows =
-      h.srcUnitId === unit.id
-        ? unit.spellCastEvents
-        : cast.presser !== undefined && h.srcUnitId === cast.presser.id
-          ? cast.presser.spellCastEvents
-          : undefined;
-    const healPressMs = (healerRows ?? [])
-      .filter(
-        (c) =>
-          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-          (c.spellId === h.spellId ||
-            (!!h.spellName && c.spellName === h.spellName)) &&
-          !(
-            !!c.spellId &&
-            (isCastOrEffect(c.spellId, cast.spellId) ||
-              c.spellId === cast.pressSpellId)
-          ) &&
-          !isCompanionCastRow(c, healerRows ?? []),
-      )
-      .map((c) => c.logLine.timestamp);
-    const healPressedThere = healPressMs.some(
-      (ms) => Math.abs(ms - t) <= PRESS_EFFECT_LEAD_MS,
+    // (codex 85-tk-L6-T495-1b #1: a companion row is exempt only for the
+    // press it rides on — beside another press it is a press of its own)
+    const healPressMsOf = (x: (typeof healIns)[number]) => {
+      const healerRows =
+        x.srcUnitId === unit.id
+          ? unit.spellCastEvents
+          : cast.presser !== undefined && x.srcUnitId === cast.presser.id
+            ? cast.presser.spellCastEvents
+            : undefined;
+      return (healerRows ?? [])
+        .filter(
+          (c) =>
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            (c.spellId === x.spellId ||
+              (!!x.spellName && c.spellName === x.spellName)) &&
+            !(
+              !!c.spellId &&
+              (isCastOrEffect(c.spellId, cast.spellId) ||
+                c.spellId === cast.pressSpellId)
+            ) &&
+            !(
+              isCompanionCastRow(c, healerRows ?? []) &&
+              isCastOrEffect(
+                COMPANION_CAST_ROWS.get(c.spellId ?? "") ?? "",
+                cast.spellId,
+              )
+            ),
+        )
+        .map((c) => c.logLine.timestamp);
+    };
+    const pressedByHealer = (x: (typeof healIns)[number]) =>
+      healPressMsOf(x).some(
+        (ms) => Math.abs(ms - x.logLine.timestamp) <= PRESS_EFFECT_LEAD_MS,
+      );
+    const healPressMs = healPressMsOf(h);
+    const healPressedThere = pressedByHealer(h);
+    // …and a heal of that healer logged after one of its own pressed heals
+    // in the same ms rides that press, not this one (codex 85-tk-L6-T495-1b
+    // #2: a Cosmic Ripple behind the priest's own Flash Heal / Benediction —
+    // 4bba0c31 r1 6:41, 966e13d9 r2 2:24, fb198a1a r2 2:24, a2541aff r1
+    // 2:38 read the post-heal reading for the ally press)
+    const ridesHealerPress = healIns.some(
+      (x) =>
+        x !== h &&
+        x.srcUnitId === h.srcUnitId &&
+        x.logLine.timestamp === t &&
+        x.logLine.event !== LogEvent.SPELL_PERIODIC_HEAL &&
+        x.logLine.lineIndex !== undefined &&
+        h.logLine.lineIndex !== undefined &&
+        x.logLine.lineIndex < h.logLine.lineIndex &&
+        pressedByHealer(x),
     );
     const pairedAsRule = () => {
       if (cast.srcUnitId !== unit.id) return false;
@@ -2799,6 +2830,7 @@ export function hpAtPress(
       // Healthstone pressed and healed 1 ms before Crimson Vial, its heal row
       // then the vial's aura row — read 26 % for a 44 % press)
       !healPressedThere &&
+      !ridesHealerPress &&
       (auraRowAfter ||
         // …or the press's aura row in a later ms, up to the cast row: the
         // same pairing a millisecond apart, so it too needs the rule
