@@ -568,7 +568,7 @@ describe("local AI backends", () => {
     expect(gotArgs[gotArgs.indexOf("--print-timeout") + 1]).toBe("110s");
   });
 
-  it("agy 直调:alias id 映射成 CLI 模型全名(pro → Gemini 3.1 Pro (High))", async () => {
+  it("agy 直调:--model 传 agy 自己的模型 id(gemini-4-carbon-high,不传显示名)", async () => {
     let gotArgs: string[] = [];
     const run: Runner = async (_f, args) => {
       gotArgs = args;
@@ -576,14 +576,14 @@ describe("local AI backends", () => {
     };
     const client = agyClientFactory({ cmd: "/bin/agy", run });
     for await (const _ of client.stream({
-      model: "pro",
+      model: "gemini-4-carbon-high",
       max_tokens: 1,
       messages: [{ role: "user", content: "hi" }],
     })) {
       /* drain */
     }
     expect(gotArgs[gotArgs.indexOf("--model") + 1]).toBe(
-      "Gemini 3.1 Pro (High)",
+      "gemini-4-carbon-high",
     );
   });
 

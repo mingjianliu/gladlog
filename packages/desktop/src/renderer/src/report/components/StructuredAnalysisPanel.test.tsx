@@ -350,7 +350,9 @@ describe("slotLabel(拆首个 冒号 + 后端/模型显示名映射)", () => {
     expect(slotLabel("anthropic:claude-sonnet-5")).toBe(
       "Claude API · Claude Sonnet 5",
     );
-    expect(slotLabel("agy:pro")).toBe("agy · Gemini 3.1 Pro (High)");
+    expect(slotLabel("agy:gemini-4-carbon-high")).toBe(
+      "agy · Gemini 4 Carbon (High)",
+    );
   });
 
   it("已知后端 + 未知模型 id → 模型部分回退原串", () => {
@@ -1048,7 +1050,7 @@ describe("split 箭头:选用其他模型分析(Task 4)", () => {
     expect(within(menu).getByText("Claude API · Claude Sonnet 5")).toBeTruthy();
     // agy's CLI path was detected → all its models appear; a non-default
     // backend carries no marker
-    expect(within(menu).getByText(slotLabel("agy:flash"))).toBeTruthy();
+    expect(within(menu).getByText(slotLabel("agy:gemini-4-neon-medium"))).toBeTruthy();
     // unavailable backends are absent: claudeCli/codex undetected, deepseek
     // has no key
     expect(within(menu).queryByText(/Claude CLI/)).toBeNull();
@@ -1092,11 +1094,11 @@ describe("split 箭头:选用其他模型分析(Task 4)", () => {
     await screen.findByText(/第30秒阵亡/);
     fireEvent.click(screen.getByRole("button", { name: "选用其他模型分析" }));
     const menu = await screen.findByTestId("analysis-model-menu");
-    fireEvent.click(within(menu).getByText(slotLabel("agy:flash")));
+    fireEvent.click(within(menu).getByText(slotLabel("agy:gemini-4-neon-medium")));
 
     expect(fx.analysis.run).toHaveBeenCalledWith(
       expect.objectContaining({
-        backendOverride: { backend: "agy", model: "flash" },
+        backendOverride: { backend: "agy", model: "gemini-4-neon-medium" },
       }),
     );
     expect(fx.settings.save).not.toHaveBeenCalled();

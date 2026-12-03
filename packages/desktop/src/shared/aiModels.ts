@@ -42,72 +42,66 @@ interface AiModelOption {
 
 /**
  * Selectable models per backend.
- * anthropic/claudeCli use official Anthropic model ids; agy uses agy-run.mjs's
- * `--model <alias>` aliases (see MODEL_ALIASES in
- * ~/.claude/skills/agy/scripts/agy-run.mjs); codex uses the model id of
+ * anthropic/claudeCli use official Anthropic model ids; agy uses agy's own
+ * model ids (`agy models`, passed as `--model`); codex uses the model id of
  * `codex exec -m <id>` (the user's default model in ~/.codex/config.toml).
  * The three namespaces are not interchangeable, hence one table per backend.
  */
 export const AI_MODELS: Record<AiBackend, AiModelOption[]> = {
+  // Model lists refreshed 2026-12-03 (user: update every backend's models):
+  // anthropic / claudeCli from Anthropic's current model table; agy from
+  // `agy models` (agy now takes the model id itself as --model -- the display
+  // name is rejected -- so cliName = id); codex from `codex`'s model listing
+  // (~/.codex/models_cache.json, visibility "list").
   anthropic: [
+    { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
     { id: "claude-opus-5", label: "Claude Opus 5" },
     { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
     { id: "claude-sonnet-5", label: "Claude Sonnet 5" },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
     { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
   ],
   claudeCli: [
+    { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
     { id: "claude-fable-5-1", label: "Claude Fable 5.1" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
     { id: "claude-opus-5", label: "Claude Opus 5" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
     { id: "claude-sonnet-5", label: "Claude Sonnet 5" },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
     { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
   ],
   agy: [
-    {
-      id: "pro",
-      label: "Gemini 3.1 Pro (High)",
-      cliName: "Gemini 3.1 Pro (High)",
-    },
-    {
-      id: "pro-low",
-      label: "Gemini 3.1 Pro (Low)",
-      cliName: "Gemini 3.1 Pro (Low)",
-    },
-    {
-      id: "flash-high",
-      label: "Gemini 3.5 Flash (High)",
-      cliName: "Gemini 3.5 Flash (High)",
-    },
-    {
-      id: "flash",
-      label: "Gemini 3.5 Flash (Medium)",
-      cliName: "Gemini 3.5 Flash (Medium)",
-    },
-    {
-      id: "flash-low",
-      label: "Gemini 3.5 Flash (Low)",
-      cliName: "Gemini 3.5 Flash (Low)",
-    },
-    {
-      id: "gpt-oss",
-      label: "GPT-OSS 120B (Medium)",
-      cliName: "GPT-OSS 120B (Medium)",
-    },
-    {
-      id: "claude-opus",
-      label: "Claude Opus 4.6 (Thinking)",
-      cliName: "Claude Opus 4.6 (Thinking)",
-    },
-    {
-      id: "claude-sonnet",
-      label: "Claude Sonnet 4.6 (Thinking)",
-      cliName: "Claude Sonnet 4.6 (Thinking)",
-    },
+    { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)", cliName: "gemini-4-carbon-high" },
+    { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)", cliName: "gemini-4-carbon-medium" },
+    { id: "gemini-4-carbon-low", label: "Gemini 4 Carbon (Low)", cliName: "gemini-4-carbon-low" },
+    { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)", cliName: "gemini-4-neon-xhigh" },
+    { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", cliName: "gemini-4-neon-high" },
+    { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)", cliName: "gemini-4-neon-medium" },
+    { id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)", cliName: "gemini-4-neon-low" },
+    { id: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)", cliName: "gemini-4-hydrogen-xhigh" },
+    { id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)", cliName: "gemini-4-hydrogen-high" },
+    { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)", cliName: "gemini-4-hydrogen-medium" },
+    { id: "gemini-4-hydrogen-low", label: "Gemini 4 Hydrogen (Low)", cliName: "gemini-4-hydrogen-low" },
+    { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)", cliName: "claude-opus-5-5-high" },
+    { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 (Medium)", cliName: "claude-opus-5-5-medium" },
+    { id: "claude-opus-5-5-low", label: "Claude Opus 5.5 (Low)", cliName: "claude-opus-5-5-low" },
+    { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)", cliName: "claude-sonnet-5-5-high" },
+    { id: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)", cliName: "claude-sonnet-5-5-medium" },
+    { id: "claude-sonnet-5-5-low", label: "Claude Sonnet 5.5 (Low)", cliName: "claude-sonnet-5-5-low" },
   ],
-  codex: [{ id: "gpt-5.5", label: "GPT-5.5" }],
+  codex: [
+    { id: "gpt-6.2-astra", label: "GPT-6.2-Astra" },
+    { id: "gpt-6.2-sol", label: "GPT-6.2-Sol" },
+    { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
+    { id: "gpt-6.1-sol", label: "GPT-6.1-Sol" },
+    { id: "gpt-6-astra", label: "GPT-6-Astra" },
+    { id: "gpt-6-sol", label: "GPT-6-Sol" },
+    { id: "gpt-6-luna", label: "GPT-6-Luna" },
+    { id: "gpt-5.6-luna", label: "GPT-5.6-Luna" },
+  ],
   // CodeBuddy Code CLI (腾讯云代码助手, 可执行文件 `cbc`).
   // 模型列表来自 codebuddy-cli 内置 /model 选择器;id 即【】内的值,
   // 直接传给 --model;label 后缀的 (xN) 是该模型相对基础模型的 credits 倍率,
@@ -138,7 +132,12 @@ export const AI_MODELS: Record<AiBackend, AiModelOption[]> = {
   ],
   // DeepSeek's official API (OpenAI-compatible; not local — data leaves the
   // machine). id = the API model name.
+  // deepseek-flash (DeepSeek-V4.1-Flash) and deepseek-v4-pro are the API's
+  // current names (api-docs.deepseek.com pricing page, 2026-12-03); chat /
+  // reasoner stay for existing settings.
   deepseek: [
+    { id: "deepseek-flash", label: "DeepSeek V4.1 Flash" },
+    { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
     {
       id: "deepseek-chat",
       label: { key: "settings.model.option.deepseekChat" },
@@ -168,10 +167,10 @@ export function modelLabel(
 export const AI_DEFAULT_MODEL: Record<AiBackend, string> = {
   anthropic: "claude-opus-5-5",
   claudeCli: "claude-opus-5-5",
-  agy: "pro",
-  codex: "gpt-5.5",
+  agy: "gemini-4-carbon-high",
+  codex: "gpt-6.2-astra",
   codebuddy: "deepseek-v4-flash",
-  deepseek: "deepseek-chat",
+  deepseek: "deepseek-flash",
 };
 
 /**
@@ -190,9 +189,10 @@ export const BACKEND_CLI_TOOL: Partial<
 
 /**
  * The `--model` argument for direct agy invocation: alias id → full CLI name.
- * Existing settings store the alias id (pro/flash/…) and are not migrated;
- * unknown ids pass through unchanged, so hand-edited configs that write the
- * full name directly keep working.
+ * Since 2026-12-03 the ids are agy's own model ids (cliName = id). Settings
+ * holding an old alias (pro/flash/…) are no longer in the table, so
+ * resolveAiModel falls back to the default; unknown ids pass through unchanged
+ * here, so hand-edited configs that write a model id directly keep working.
  */
 export function agyCliModelName(id: string): string {
   return AI_MODELS.agy.find((m) => m.id === id)?.cliName ?? id;

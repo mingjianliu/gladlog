@@ -23,8 +23,10 @@ describe("aiRunStatus(「分析中」状态行,2026-08-05 生产反馈)", () => 
     expect(cliWaitHint(undefined, "zh")).toBeNull();
   });
 
-  it("backendModelLabel:与 slotLabel 同一查表(agy 别名 id 显示全名;未知值原样透传)", () => {
-    expect(backendModelLabel("agy", "pro")).toBe("agy · Gemini 3.1 Pro (High)");
+  it("backendModelLabel:与 slotLabel 同一查表(agy 模型 id 显示全名;未知值原样透传)", () => {
+    expect(backendModelLabel("agy", "gemini-4-carbon-high")).toBe(
+      "agy · Gemini 4 Carbon (High)",
+    );
     expect(backendModelLabel("anthropic", "claude-sonnet-5")).toBe(
       "Claude API · Claude Sonnet 5",
     );

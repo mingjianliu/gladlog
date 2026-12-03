@@ -97,7 +97,7 @@ async function main() {
   await ensureAnalysisData();
   const backend = (process.argv[2] ?? "claudeCli") as "claudeCli" | "agy";
   const rounds = Number(process.argv[3] ?? 2);
-  const model = backend === "agy" ? "flash" : AI_DEFAULT_MODEL.claudeCli;
+  const model = backend === "agy" ? AI_DEFAULT_MODEL.agy : AI_DEFAULT_MODEL.claudeCli;
   const client =
     backend === "agy"
       ? agyClientFactory({})

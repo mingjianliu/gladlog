@@ -297,6 +297,8 @@ describe("英文模式:设置页不漏中文(语言行除外)", () => {
       name: "Model",
     })) as HTMLSelectElement;
     expect([...select.options].map((o) => o.textContent)).toEqual([
+      "DeepSeek V4.1 Flash",
+      "DeepSeek V4 Pro",
       "DeepSeek V3 (chat, fast)",
       "DeepSeek R1 (reasoner, slow)",
     ]);
