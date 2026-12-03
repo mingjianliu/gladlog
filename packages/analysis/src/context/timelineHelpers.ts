@@ -622,8 +622,9 @@ const PRESS_AURA_ROW_NEAR_MS = 1_000;
  * Pipeline T488: did the press at `nextPressMs` REFRESH the copy the press
  * at `castMs` put on this unit? The caster's own rows of the aura there: a
  * REFRESH beside the next press, and between the first press's own
- * application and it neither a REMOVED nor a fresh APPLIED (a REFRESH from a
- * proc in between keeps the run). Re-broadcast pairs are dropped first, as
+ * application (required: an APPLIED / REFRESH beside it) and that row, in
+ * log order, neither a REMOVED nor a fresh APPLIED (a REFRESH from a proc in
+ * between keeps the run). Re-broadcast pairs are dropped first, as
  * everywhere the reader counts removals.
  */
 export function pressRefreshedCopy(
@@ -633,23 +634,40 @@ export function pressRefreshedCopy(
   castMs: number,
   nextPressMs: number,
 ): boolean {
+  // log order: rows of one millisecond are read in the order written
   const rows = dropAuraRebroadcasts([...holderAuraEvents]).filter(
     (a) => a.spellId === auraId && a.srcUnitId === ownerId,
   );
   const evOf = (a: (typeof rows)[number]) => a.logLine.event as LogEvent;
-  const refresh = rows.find(
+  const puts = (a: (typeof rows)[number]) =>
+    evOf(a) === LogEvent.SPELL_AURA_APPLIED ||
+    evOf(a) === LogEvent.SPELL_AURA_REFRESH;
+  // this press's own application: without one the log does not show the
+  // copy going up, and a REFRESH beside the next press continues nothing of
+  // it (codex 85-tk-L1-T488-1 #1, 06865b18 r1: Colossus Smash pressed
+  // 10.685 s with no row, the next press's APPLIED and REFRESH in one ms)
+  const from = rows.findIndex(
     (a) =>
-      evOf(a) === LogEvent.SPELL_AURA_REFRESH &&
-      Math.abs(a.logLine.timestamp - nextPressMs) <= PRESS_AURA_ROW_NEAR_MS,
+      puts(a) &&
+      Math.abs(a.logLine.timestamp - castMs) <= PRESS_AURA_ROW_NEAR_MS,
   );
-  if (!refresh) return false;
-  return !rows.some(
-    (a) =>
-      a.logLine.timestamp > castMs + PRESS_AURA_ROW_NEAR_MS &&
-      a.logLine.timestamp < refresh.logLine.timestamp &&
-      (evOf(a) === LogEvent.SPELL_AURA_REMOVED ||
-        evOf(a) === LogEvent.SPELL_AURA_APPLIED),
-  );
+  if (from < 0) return false;
+  for (let k = from + 1; k < rows.length; k++) {
+    const a = rows[k]!;
+    const beside =
+      Math.abs(a.logLine.timestamp - nextPressMs) <= PRESS_AURA_ROW_NEAR_MS;
+    if (evOf(a) === LogEvent.SPELL_AURA_REFRESH && beside) return true;
+    // the press's own rows (its APPLIED and a REFRESH in the same batch)
+    if (a.logLine.timestamp <= castMs + PRESS_AURA_ROW_NEAR_MS && puts(a))
+      continue;
+    // the run ended, or a fresh copy went up, before any such REFRESH
+    if (
+      evOf(a) === LogEvent.SPELL_AURA_REMOVED ||
+      evOf(a) === LogEvent.SPELL_AURA_APPLIED
+    )
+      return false;
+  }
+  return false;
 }
 
 export function extractOwnerCDBuffExpiry(

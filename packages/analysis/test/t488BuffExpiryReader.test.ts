@@ -154,6 +154,27 @@ describe("(a) a press whose copy the next press REFRESHED did not fade at the ta
         ),
       ),
     ).toBe(false);
+    // no row of this press's own application: nothing shows its copy up
+    // (06865b18 r1) — the next press's APPLIED + REFRESH in one ms
+    expect(
+      ask(
+        rows(
+          [LogEvent.SPELL_AURA_APPLIED, 52.5],
+          [LogEvent.SPELL_AURA_REFRESH, 52.5],
+        ),
+      ),
+    ).toBe(false);
+    // …and with this press's APPLIED logged but its REMOVED lost, the fresh
+    // APPLIED in the REFRESH's own ms still says a new copy
+    expect(
+      ask(
+        rows(
+          [LogEvent.SPELL_AURA_APPLIED, 15.7],
+          [LogEvent.SPELL_AURA_APPLIED, 52.5],
+          [LogEvent.SPELL_AURA_REFRESH, 52.5],
+        ),
+      ),
+    ).toBe(false);
     // another caster's row is not this copy's
     expect(
       pressRefreshedCopy(
