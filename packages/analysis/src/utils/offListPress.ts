@@ -81,6 +81,7 @@ import {
   OFFENSIVE_PRESS_FACT_IDS,
   SPELL_EFFECT_OVERRIDES,
 } from "./spellDanger";
+import { nonPlayerUnitKill } from "./summonLife";
 import { equippedBadgeCount, GLADIATOR_BADGE_SPELL_ID } from "./trinketType";
 
 /** user ruling 2026-11-02 (GH #176): 45 s, not 30 s; 14.1 lines per owner
@@ -813,6 +814,103 @@ export function auraCutCause(
   return undefined;
 }
 
+/** How far after its press a press's own SPELL_SUMMON row is logged: 0 or
+ * 1 ms on the Ice Walls of the 605 (db71ab33 r0 1:43.594, the wall 1 ms
+ * after the press) — the 5 ms a press's companion row is given
+ * (`COMPANION_CAST_ROW_MS`). */
+export const PRESS_SUMMON_LAG_MS = 5;
+
+/**
+ * Pipeline T479 (GH #258 A2): an effect a press holds through the unit it
+ * summoned with it — Ice Wall 352278 on the mage, the wall
+ * (its own aura 353703) the thing that is hit — is cut when that summon is
+ * (summoned within `PRESS_SUMMON_LAG_MS` after the press):
+ * a dispel / steal of one of the summon's own auras (applied by the presser
+ * or by the summon), or a BROKEN row of one, within
+ * `PRESS_CUT_CAUSE_PAIR_MS` of the effect's REMOVED on its holder or of the
+ * summon's death. 51cdd502 0:33: Mass Dispel took the wall's 353703 at
+ * 0:37.6, the wall died 37 ms later, and the line read `lasts 15s`. The cut
+ * is the dispel's instant. A summon killed with no such row is no cause the
+ * line states (no new wording); undefined then, and for a press that
+ * summoned nothing.
+ */
+export function summonCutCause(
+  caster: ICombatUnit,
+  cast: { logLine: { timestamp: number } },
+  allUnits: readonly ICombatUnit[],
+  holder: ICombatUnit,
+  from: ICombatUnit["auraEvents"][number],
+): IPressCutShort | undefined {
+  const castMs = cast.logLine.timestamp;
+  const summons = allUnits.filter((u) =>
+    (u.actionIn ?? []).some(
+      (a) =>
+        a.logLine.event === LogEvent.SPELL_SUMMON &&
+        a.srcUnitId === caster.id &&
+        a.logLine.timestamp >= castMs &&
+        a.logLine.timestamp <= castMs + PRESS_SUMMON_LAG_MS,
+    ),
+  );
+  if (!summons.length) return undefined;
+  const start = from.logLine.timestamp;
+  const rows = holder.auraEvents.filter(
+    (r) => r.srcUnitId === from.srcUnitId && r.spellId === from.spellId,
+  );
+  let removedMs: number | undefined;
+  for (let j = rows.indexOf(from) + 1; j > 0 && j < rows.length; j++) {
+    const r = rows[j]!;
+    if (r.logLine.timestamp <= start) continue;
+    const event = r.logLine.event as string;
+    if (event === LogEvent.SPELL_AURA_REMOVED) {
+      removedMs = r.logLine.timestamp;
+      break;
+    }
+    if (
+      event === LogEvent.SPELL_AURA_APPLIED ||
+      event === LogEvent.SPELL_AURA_REFRESH ||
+      event === LogEvent.SPELL_AURA_APPLIED_DOSE
+    )
+      return undefined;
+  }
+  if (removedMs === undefined) return undefined;
+  const near = (t: number, anchors: readonly number[]) =>
+    anchors.some((a) => Math.abs(t - a) <= PRESS_CUT_CAUSE_PAIR_MS);
+  for (const s of summons) {
+    const own = new Set(
+      (s.auraEvents ?? [])
+        .filter((a) => a.srcUnitId === caster.id || a.srcUnitId === s.id)
+        .map((a) => String(a.spellId)),
+    );
+    if (!own.size) continue;
+    const killedMs = nonPlayerUnitKill(s)?.timestamp;
+    const anchors =
+      killedMs === undefined ? [removedMs] : [removedMs, killedMs];
+    const by = (s.actionIn ?? []).find(
+      (x) =>
+        (x.logLine.event === LogEvent.SPELL_DISPEL ||
+          x.logLine.event === LogEvent.SPELL_STOLEN) &&
+        own.has(String((x as { extraSpellId?: string }).extraSpellId)) &&
+        x.logLine.timestamp > start &&
+        near(x.logLine.timestamp, anchors),
+    );
+    if (by)
+      return {
+        atMs: by.logLine.timestamp,
+        cause:
+          by.logLine.event === LogEvent.SPELL_STOLEN ? "stolen" : "dispelled",
+      };
+    const broke = (s.auraEvents ?? []).find(
+      (x) =>
+        own.has(String(x.spellId)) &&
+        /BROKEN/.test(x.logLine.event as string) &&
+        x.logLine.timestamp > start &&
+        near(x.logLine.timestamp, anchors),
+    );
+    if (broke) return { atMs: broke.logLine.timestamp, cause: "broken" };
+  }
+  return undefined;
+}
+
 /**
  * T141 (round-14 D21; user rulings R57 / R59, 2026-11-18): the row that took a
  * press's effect off its holder before its printed length, when the log
@@ -891,7 +989,9 @@ export function pressEffectCutShort(
     )
   )
     return undefined;
-  const cut = auraCutCause(dur.unit, from);
+  const cut =
+    auraCutCause(dur.unit, from) ??
+    summonCutCause(caster, cast, allUnits, dur.unit, from);
   if (!cut || cut.atMs > roundEndAtMs) return undefined;
   // the allowance every "ran its length" reading has
   // (`BUFF_FADE_EARLY_TOLERANCE_S`)
