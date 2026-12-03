@@ -2847,6 +2847,18 @@ const INDEX_A: PredicateRow[] = [
     symbol: "DISPEL_EFFECT_PRESS_IDS",
     mod: minorDispelsSection,
   },
+  // …and (user ruling 2026-12-03) which of them are printed, and the tail
+  // of a line that holds a High / Critical one
+  {
+    file: `${A}/context/timelineSections/minorDispels.ts`,
+    symbol: "summonRemovalIsPrinted",
+    mod: minorDispelsSection,
+  },
+  {
+    file: `${A}/context/timelineSections/minorDispels.ts`,
+    symbol: "minorDispelLineTail",
+    mod: minorDispelsSection,
+  },
   // pipeline T119 (codex 85-tk-L-T119-1): the fold part a removal belongs
   // to and the events it folds, read by scan5/t119
   {

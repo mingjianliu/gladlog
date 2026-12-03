@@ -133,10 +133,7 @@ export function emitMinorDispelEntries(
       // is not passive — the unit pressed that button. Its own part.
       const tag = minorDispelPartTag(e);
       const sourceLabel = dispelActorLabel(e, labelOf, _allUnits);
-      // a passive part lists no removal, so one off a summon is its own
-      // part and says so
-      const offKey = off !== undefined && tag !== undefined ? off : "";
-      const key = `${sourceLabel}|${spellName}|${tag ?? "d"}|${offKey}`;
+      const key = `${sourceLabel}|${spellName}|${tag ?? "d"}`;
       const cur = minor.get(key);
       const castMs = castMsOf(e);
       if (castMs !== undefined) e = { ...e, castMs };
@@ -146,9 +143,7 @@ export function emitMinorDispelEntries(
       } else {
         minor.set(key, {
           sourceLabel,
-          spellName: tag
-            ? `${spellName}${offKey ? ` ${minorDispelOffSummon(offKey)}` : ""} ${tag}`
-            : spellName,
+          spellName: tag ? `${spellName} ${tag}` : spellName,
           passive,
           events: [e],
           firstSeconds: e.timeSeconds,
@@ -161,7 +156,8 @@ export function emitMinorDispelEntries(
   foldMinor(dispelSummary.hostilePurges, enemyPid);
   if (enemyDispelSummary) foldMinor(enemyDispelSummary.allyCleanse, enemyPid);
   // T489 (ruling R124): removals off a rostered player's summon, by either
-  // side — printed here naming the summon, in no count
+  // side — the deliberate presses are printed here naming the summon, in no
+  // count (`summonRemovalIsPrinted`)
   const summonLabel = (e: IDispelEvent): string | undefined => {
     if (!e.targetSummonUnitId || !e.targetOwnerName) return undefined;
     const summon = _allUnits?.find((u) => u.id === e.targetSummonUnitId);
@@ -174,8 +170,9 @@ export function emitMinorDispelEntries(
   // would print inside a line of the round (codex 85-tk-L8-T489-1 #7)
   const offSummon = (dispelSummary.summonTargetDispels ?? []).filter(
     (e) =>
-      roundEndAtMs === undefined ||
-      matchStartMs + e.timeSeconds * 1000 <= roundEndAtMs,
+      summonRemovalIsPrinted(e) &&
+      (roundEndAtMs === undefined ||
+        matchStartMs + e.timeSeconds * 1000 <= roundEndAtMs),
   );
   foldMinor(
     offSummon.filter((e) => e.sourceFriendly === true),
@@ -223,7 +220,7 @@ export function emitMinorDispelEntries(
       const parts = line.parts.map(formatMinorDispelPart).join(", ");
       addEntry(
         line.atSeconds,
-        `${fmtTime(line.atSeconds)}  [MINOR DISPELS]   ${sourceLabel}: ${parts} (low-priority, folded)`,
+        `${fmtTime(line.atSeconds)}  [MINOR DISPELS]   ${sourceLabel}: ${parts}${minorDispelLineTail(line.parts.flatMap((m) => m.events))}`,
       );
     }
   }
@@ -249,8 +246,8 @@ export function minorDispelPartTag(
 }
 
 /** T489 (ruling R124): how a removal off a summon says so — after the
- * removed effect's name on a deliberate part, after the spell on a passive
- * one. scan5/t489 reads the printed form through this. */
+ * removed effect's name on its deliberate part. scan5/t489 reads the printed
+ * form through this. */
 export const minorDispelOffSummon = (summonLabel: string): string =>
   `(off ${summonLabel})`;
 
@@ -267,6 +264,40 @@ export const DISPEL_EFFECT_PRESS_IDS: Readonly<Record<string, string>> = {
   // read `Mass Dispel ×2`)
   "32592": "32375",
 };
+
+/**
+ * T489 (user ruling 2026-12-03, (1) = b): of the removals off a summon only
+ * a deliberate press is printed. A passive proc or a rider nobody pressed
+ * for (Disentanglement Effect, Spreading The Word: Freedom, Wilderness
+ * Medicine, Master's Call …) has no line — wsl2 scan T489-4: 1,446 of 2,888
+ * | 3,426 of 4,581 such rows on 605 | 1215. One predicate for the fold and
+ * scan5/t489.
+ */
+export const summonRemovalIsPrinted = (
+  e: Pick<IDispelEvent, "dispelKind">,
+): boolean => e.dispelKind === "deliberate";
+
+/** What a `[MINOR DISPELS]` line ends with. */
+export const MINOR_DISPEL_FOLD_TAIL = " (low-priority, folded)";
+
+/**
+ * The tail of one `[MINOR DISPELS]` line, from the removals it holds. T489
+ * (user ruling 2026-12-03, (3) = b): a line that holds a High or Critical
+ * removal off a summon does not call itself low-priority (Mass Dispel
+ * taking Psychic Scream off a pet). One predicate for the fold and
+ * scan5/t489.
+ */
+export function minorDispelLineTail(
+  events: ReadonlyArray<Pick<IDispelEvent, "priority" | "targetSummonUnitId">>,
+): string {
+  return events.some(
+    (e) =>
+      e.targetSummonUnitId !== undefined &&
+      (e.priority === "Critical" || e.priority === "High"),
+  )
+    ? ""
+    : MINOR_DISPEL_FOLD_TAIL;
+}
 
 /** Removals of one source + dispel spell this close together are one cast. */
 export const MINOR_DISPEL_CAST_MERGE_S = 0.05;

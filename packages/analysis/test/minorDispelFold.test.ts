@@ -13,8 +13,10 @@ import {
   formatMinorDispelPart,
   MINOR_DISPEL_PASSIVE_TAG,
   MINOR_DISPEL_RIDER_TAG,
+  minorDispelLineTail,
   minorDispelOffSummon,
   minorDispelPartTag,
+  summonRemovalIsPrinted,
 } from "../src/context/timelineSections/minorDispels";
 import { BACKLASH_CC_SPELL_IDS } from "../src/data/backlashCc";
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -620,7 +622,7 @@ describe("T489 (裁决 R124): 目标是召唤物的驱散写出来、不进统�
     );
     expect(lines[0]).toContain(minorDispelOffSummon("5(Mage)'s guardian"));
   });
-  it("被动的一段不列被移除的效果，所以召唤物写在法术名后面、自成一段", () => {
+  it("用户裁决 12-03 (1)=b: 召唤物身上被动/附带的驱散不写", () => {
     const e = (over: Partial<IDispelEvent>) =>
       ({
         timeSeconds: 20,
@@ -656,7 +658,7 @@ describe("T489 (裁决 R124): 目标是召唤物的驱散写出来、不进统�
       _allUnits: [],
     });
     expect(lines).toEqual([
-      "0:20  [MINOR DISPELS]   1(Hunter): Wilderness Medicine (off 1(Hunter)'s pet) (passive), Wilderness Medicine (passive) (low-priority, folded)",
+      "0:20  [MINOR DISPELS]   1(Hunter): Wilderness Medicine (passive) (low-priority, folded)",
     ]);
   });
   describe("codex 85-tk-L8-T489-1", () => {
@@ -724,6 +726,32 @@ describe("T489 (裁决 R124): 目标是召唤物的驱散写出来、不进统�
       };
       expect(emit(late, 60_000)).toEqual([]);
       expect(emit(late, 62_000)).toHaveLength(1);
+    });
+
+    it("用户裁决 12-03 (3)=b: 含有召唤物身上 High / Critical 驱散的那一行不带 (low-priority, folded)", () => {
+      const at = { timeSeconds: 50, ...offPet };
+      const tail = "(low-priority, folded)";
+      for (const priority of ["High", "Critical"] as const) {
+        const [line] = emit({ summonTargetDispels: [ev({ ...at, priority })] });
+        expect(line).toBe(
+          "0:50  [MINOR DISPELS]   1(Priest): Purify ×1 (0:50 Corruption (off 1(Hunter)'s pet))",
+        );
+      }
+      // 对照: Low 的照旧带尾巴
+      expect(emit({ summonTargetDispels: [ev(at)] })[0]).toContain(tail);
+      expect(minorDispelLineTail([{ priority: "High" }])).toBe(` ${tail}`);
+    });
+    it("用户裁决 12-03 (1)=b: 只有主动按键的才写 (summonRemovalIsPrinted)", () => {
+      expect(summonRemovalIsPrinted({ dispelKind: "deliberate" })).toBe(true);
+      expect(summonRemovalIsPrinted({ dispelKind: "proc" })).toBe(false);
+      expect(summonRemovalIsPrinted({ dispelKind: "rider" })).toBe(false);
+      expect(
+        emit({
+          summonTargetDispels: [
+            ev({ timeSeconds: 50, dispelKind: "rider", ...offPet }),
+          ],
+        }),
+      ).toEqual([]);
     });
 
     it("#5: 群体驱散的两个效果 id 都算同一次按键", () => {
