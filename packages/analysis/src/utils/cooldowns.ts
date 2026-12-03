@@ -3659,6 +3659,11 @@ export interface IMajorCooldownInfo {
    * kit's `[Ns]`, a press's `Ns cd`) keep while the return arithmetic reads
    * the hasted one. */
   unhastedCooldownSeconds?: number;
+  /** Pipeline T492: an entry built for a control press on no roster (a
+   * racial — `offKitControlCooldowns`), read by the cast line emitters
+   * alone. Its line requests no [RES] snapshot: the `[PRESS]` line it
+   * replaces requested none, and a new one moves other rows' snapshots. */
+  offRosterControl?: true;
   /** Observed maximum charge count. >1 when casts occur faster than a single charge allows (e.g. double Pain Suppression via PvP talent). */
   maxChargesDetected: number;
   /** Talent-resolved charge cap (official `charges` + `applyCdTalentModifiers`).

@@ -1824,3 +1824,44 @@ describe("T284 (b) × M3 assembly review 80-PIPE-255", () => {
     ).toBe("221630");
   });
 });
+
+describe("T492: offKitControlCooldowns (codex 85-tk-L8-T492-1 #1)", () => {
+  it("按键行上写的目标带进条目的施放 —— e0e45175 r6 1:23 的 Quaking Palm 丢了它按在谁身上", async () => {
+    const { offKitControlCooldowns } =
+      await import("../src/utils/offListPress");
+    const entry = {
+      spellId: "107079",
+      spellName: "Quaking Palm",
+      tag: "Utility",
+      cooldownSeconds: 120,
+      maxChargesDetected: 1,
+      casts: [{ timeSeconds: 83 }, { timeSeconds: 210 }],
+      availableWindows: [],
+      neverUsed: false,
+    };
+    const unit = { id: "m" };
+    const out = offKitControlCooldowns(
+      [
+        {
+          unit,
+          spellId: "107079",
+          timeSeconds: 83.01,
+          controlEntry: entry,
+          controlTargetName: "Paladin-Realm",
+        },
+        {
+          unit: { id: "other" },
+          spellId: "107079",
+          timeSeconds: 210,
+          controlEntry: entry,
+        },
+      ] as never,
+      "m",
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]!.offRosterControl).toBe(true);
+    expect(out[0]!.casts).toEqual([
+      { timeSeconds: 83, targetName: "Paladin-Realm" },
+    ]);
+  });
+});

@@ -18,6 +18,7 @@ import { ENEMY_DEF_UNSEEN_PRESS_TAG } from "../../utils/enemyDefensives";
 import {
   type IOffListPress,
   lineStatesPress,
+  offKitControlPressHasNoPressLine,
   PRESS_LINE_NEAR_S,
 } from "../../utils/offListPress";
 import { fmtTime } from "../../utils/renderGrid";
@@ -83,6 +84,10 @@ export function emitOffListPressEntries(
     const number = p.unit.id === owner.id ? ownerNumber : leadingNumber(label);
     const name = getEnglishSpellName(p.spellId, "");
     if (!name) continue;
+    // T492 (ruling R127): a racial control is no `[PRESS]` — ours is a
+    // `[CC]` cast line, an enemy's has no line of its own, as an enemy class
+    // control's press has none
+    if (offKitControlPressHasNoPressLine(p)) continue;
     const sec = Math.floor(p.timeSeconds);
     let stated = false;
     for (let s = sec - PRESS_LINE_NEAR_S; s <= sec + PRESS_LINE_NEAR_S; s++)

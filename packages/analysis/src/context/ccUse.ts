@@ -66,6 +66,10 @@ import {
   isMeleeSpec,
 } from "../utils/cooldowns";
 import { incomingPressureEvents } from "../utils/incomingPressure";
+import {
+  extractOffListPresses,
+  offKitControlCooldowns,
+} from "../utils/offListPress";
 import { petCommands } from "../utils/petCommands";
 import { fmtTime } from "../utils/renderGrid";
 import { buildRosterSides } from "../utils/rosterSide";
@@ -379,6 +383,23 @@ export function ccUseSummary(params: {
       casts: went.length,
       firstCastS: went.length ? Math.min(...went) : null,
       castBarsStarted: e.bars.length,
+    });
+  }
+  // T492 (ruling R127: 「CC USE 把种族控制技算进去」, as R107's silences): the
+  // owner's control presses on no roster (a racial stun) — the presses the
+  // `[YOU] [CC]` lines of them are printed from (`offKitControlCooldowns`).
+  // Counted when pressed: the log does not say which racial an owner holds.
+  // One with a cast bar the round began already has its entry above.
+  for (const cd of offKitControlCooldowns(
+    extractOffListPresses([owner], combat, roundEndMs(combat)),
+    owner.id,
+  )) {
+    if (counts.some((c) => c.spellName === cd.spellName)) continue;
+    counts.push({
+      spellId: cd.spellId,
+      spellName: cd.spellName,
+      casts: cd.casts.length,
+      firstCastS: Math.min(...cd.casts.map((c) => c.timeSeconds)),
     });
   }
   if (isHealerSpec(owner.spec)) return { counts, bookmarks: [] };

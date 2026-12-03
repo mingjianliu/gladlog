@@ -885,3 +885,240 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
     expect(render("196364", "Unstable Affliction")).not.toContain("[DR:");
   });
 });
+
+describe("T492 (裁决 R127): 名册外的控制技按键(种族技)按控制技归档", () => {
+  const BULL_RUSH = "255654";
+  const QUAKING_PALM = "107079";
+  const WAR_STOMP = "20549";
+  const press = (
+    unit: ICombatUnit,
+    spellId: string,
+    spellName: string,
+    timeSeconds: number,
+    targetName?: string,
+  ) => ({
+    unit,
+    spellId,
+    timeSeconds,
+    cooldownSeconds: 120,
+    charges: 1,
+    readyAgainAtSeconds: timeSeconds + 120,
+    durationSeconds: 1.5,
+    controlEntry: ledger(
+      spellId,
+      spellName,
+      "Utility",
+      timeSeconds,
+      targetName,
+    ),
+  });
+  const cast = (spellId: string, src: [string, string]) =>
+    ev(LogEvent.SPELL_CAST_SUCCESS, spellId, 73_000, src, ["", ""]);
+
+  it("fe1efd0b 1:13: 自己的 Bull Rush 只撞到宠物 → [YOU] [CC] … [hit no enemy player],没有 [PRESS]", () => {
+    const owner = mkUnit(ME[0], ME[1], {
+      spellCastEvents: [cast(BULL_RUSH, ME)] as never,
+    });
+    const t = buildMatchTimeline(
+      params(owner, [hostile(ENEMY), hostile(OTHER)], {
+        offListPresses: [press(owner, BULL_RUSH, "Bull Rush", 73)] as never,
+      }),
+    );
+    expect(lineWith(t, "Bull Rush")).toContain(
+      `1:13  [YOU] [CC]   Bull Rush ${OWNER_AOE_CC_NO_PLAYER_TAG}`,
+    );
+    expect(t).not.toContain("[PRESS]");
+    expect(t.split("\n").filter((l) => l.includes("Bull Rush"))).toHaveLength(
+      1,
+    );
+  });
+
+  it("撞到了敌方玩家 → 不标 [hit no enemy player]", () => {
+    const owner = mkUnit(ME[0], ME[1], {
+      spellCastEvents: [cast(BULL_RUSH, ME)] as never,
+    });
+    const stunned = hostile(ENEMY, {
+      auraEvents: [
+        ev(LogEvent.SPELL_AURA_APPLIED, "255723", 73_400, ME, ENEMY, {
+          auraType: "DEBUFF",
+        }),
+      ] as never,
+    });
+    const t = buildMatchTimeline(
+      params(owner, [stunned, hostile(OTHER)], {
+        offListPresses: [press(owner, BULL_RUSH, "Bull Rush", 73)] as never,
+      }),
+    );
+    const line = lineWith(t, "[YOU] [CC]   Bull Rush");
+    expect(line).not.toBe("");
+    expect(line).not.toContain("[hit no enemy");
+  });
+
+  it("队友的种族控制技 → [TEAM] [CC] … cast …,没有 [PRESS]", () => {
+    const owner = mkUnit(ME[0], ME[1]);
+    const mate = mkUnit(MATE[0], MATE[1], {
+      spellCastEvents: [cast(QUAKING_PALM, MATE)] as never,
+    });
+    const t = buildMatchTimeline(
+      params(owner, [hostile(ENEMY)], {
+        friends: [owner, mate],
+        offListPresses: [
+          press(mate, QUAKING_PALM, "Quaking Palm", 73, ENEMY[1]),
+        ] as never,
+      }),
+    );
+    const line = lineWith(t, "Quaking Palm");
+    expect(line).toContain("[TEAM] [CC]");
+    expect(line).toContain("cast Quaking Palm");
+    expect(t).not.toContain("[PRESS]");
+  });
+
+  describe("codex 85-tk-L8-T492-1", () => {
+    it("#3 b81efd46: 晕在下一秒才落地(0:39.864 → 0:40) —— 并进这一次按键的行，不另起一行", () => {
+      const owner = mkUnit(ME[0], ME[1], {
+        spellCastEvents: [
+          ev(LogEvent.SPELL_CAST_SUCCESS, BULL_RUSH, 39_864, ME, ["", ""]),
+        ] as never,
+      });
+      const t = buildMatchTimeline(
+        params(owner, [hostile(ENEMY), hostile(OTHER)], {
+          offListPresses: [
+            press(owner, BULL_RUSH, "Bull Rush", 39.864),
+          ] as never,
+          outgoingCCChains: [
+            {
+              targetName: ENEMY[1],
+              targetSpec: "Havoc Demon Hunter",
+              applications: [
+                {
+                  atSeconds: 40.3,
+                  spellId: "255723",
+                  spellName: "Bull Rush",
+                  casterName: ME[1],
+                  sourceUnitId: ME[0],
+                  durationSeconds: 1.5,
+                  drInfo: { category: "Stun", level: "Full", sequenceIndex: 0 },
+                },
+              ],
+            },
+          ] as never,
+        }),
+      );
+      const lines = t.split("\n").filter((l) => l.includes("Bull Rush"));
+      expect(lines.filter((l) => l.includes("[YOU] [CC]"))).toHaveLength(1);
+      expect(lines.some((l) => l.includes("[CC CAST]"))).toBe(false);
+    });
+
+    it("-1b: 另一个玩家(别的服、同名)0.5 秒后按的 Bull Rush 的落地不归录制者这一行", () => {
+      const O: [string, string] = ["Player-1-AAAA", "Demow"];
+      const M: [string, string] = ["Player-2-BBBB", "Demow-Area52-US"];
+      const owner = mkUnit(O[0], O[1], {
+        spellCastEvents: [
+          ev(LogEvent.SPELL_CAST_SUCCESS, BULL_RUSH, 39_864, O, ["", ""]),
+        ] as never,
+      });
+      const mate = mkUnit(M[0], M[1], {
+        spellCastEvents: [
+          ev(LogEvent.SPELL_CAST_SUCCESS, BULL_RUSH, 40_400, M, ["", ""]),
+        ] as never,
+      });
+      const landed = (target: [string, string]) => ({
+        targetName: target[1],
+        targetSpec: "Havoc Demon Hunter",
+        applications: [
+          {
+            atSeconds: 40.5,
+            spellId: "255723",
+            spellName: "Bull Rush",
+            casterName: M[1],
+            sourceUnitId: M[0],
+            durationSeconds: 1.5,
+            drInfo: { category: "Stun", level: "Full", sequenceIndex: 0 },
+          },
+        ],
+      });
+      const t = buildMatchTimeline(
+        params(owner, [hostile(ENEMY), hostile(OTHER)], {
+          friends: [owner, mate],
+          offListPresses: [
+            press(owner, BULL_RUSH, "Bull Rush", 39.864),
+            press(mate, BULL_RUSH, "Bull Rush", 40.4),
+          ] as never,
+          outgoingCCChains: [landed(ENEMY), landed(OTHER)] as never,
+        }),
+      );
+      const you = lineWith(t, "[YOU] [CC]   Bull Rush");
+      expect(you).not.toContain("→");
+      const team = lineWith(t, "[TEAM] [CC]");
+      expect(team).toContain("cast Bull Rush →");
+      expect(team).toContain("[2 enemies]");
+    });
+
+    it("#2 995a7bff: 治疗视角也只印一行", () => {
+      const owner = mkUnit(ME[0], ME[1], {
+        class: CombatUnitClass.Druid,
+        spec: CombatUnitSpec.Druid_Restoration,
+        spellCastEvents: [cast(BULL_RUSH, ME)] as never,
+      });
+      const t = buildMatchTimeline(
+        params(owner, [hostile(ENEMY)], {
+          isHealer: true,
+          ownerSpec: "Restoration Druid",
+          offListPresses: [press(owner, BULL_RUSH, "Bull Rush", 73)] as never,
+        }),
+      );
+      expect(t.split("\n").filter((l) => l.includes("Bull Rush"))).toHaveLength(
+        1,
+      );
+    });
+
+    it("#4: 账本不认作按键的那一行(同一次按键的第二条 SUCCESS)不印 [PRESS]", () => {
+      const owner = mkUnit(ME[0], ME[1]);
+      const mate = mkUnit(MATE[0], MATE[1], {
+        spellCastEvents: [cast(BULL_RUSH, MATE)] as never,
+      });
+      const first = press(mate, BULL_RUSH, "Bull Rush", 73);
+      const t = buildMatchTimeline(
+        params(owner, [hostile(ENEMY)], {
+          friends: [owner, mate],
+          offListPresses: [
+            first,
+            // same entry: its one cast is the 73 s press
+            { ...first, timeSeconds: 75.4 },
+          ] as never,
+        }),
+      );
+      expect(t).not.toContain("[PRESS]");
+      expect(
+        t.split("\n").filter((l) => l.includes("[TEAM] [CC]")),
+      ).toHaveLength(1);
+    });
+  });
+
+  it("敌方的种族控制技没有自己的行(同敌方职业控制技)", () => {
+    const owner = mkUnit(ME[0], ME[1]);
+    const foe = hostile(ENEMY, {
+      spellCastEvents: [cast(WAR_STOMP, ENEMY)] as never,
+    });
+    const t = buildMatchTimeline(
+      params(owner, [foe], {
+        offListPresses: [press(foe, WAR_STOMP, "War Stomp", 73)] as never,
+      }),
+    );
+    expect(t).not.toContain("War Stomp");
+  });
+
+  it("不是控制技的名册外按键照旧是 [PRESS]", () => {
+    const owner = mkUnit(ME[0], ME[1]);
+    const { controlEntry: _drop, ...plain } = press(
+      owner,
+      "69070",
+      "Rocket Jump",
+      73,
+    );
+    const t = buildMatchTimeline(
+      params(owner, [hostile(ENEMY)], { offListPresses: [plain] as never }),
+    );
+    expect(lineWith(t, "Rocket Jump")).toContain("[YOU] [PRESS]");
+  });
+});

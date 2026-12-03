@@ -61,6 +61,18 @@ export function prepareAoeCcFolding(
         if (after < landing.fromS || after > landing.toS) return false;
       } else if (toRenderSecond(aoe.atSeconds) !== castSec) return false;
       if (aoe.spellName !== spellName) return false;
+      // rows a PLAYER wrote are that player's landings, whatever the names
+      // say: the GUID decides (T492, codex 85-tk-L8-T492-1b: a same-named
+      // teammate from another realm pressed Bull Rush 0.5 s later, and the
+      // owner's missed press took its two landings inside the fold window).
+      // A summon's rows stay with the name test — the press's own totem
+      // applies them.
+      if (
+        casterUnitId !== undefined &&
+        aoe.sourceUnitId !== undefined &&
+        aoe.sourceUnitId.startsWith("Player-")
+      )
+        return aoe.sourceUnitId === casterUnitId;
       const aoeIsOwner = sameCaster(aoe.casterName, owner.name);
       if (isOwnerCast) return aoeIsOwner;
       return !aoeIsOwner && sameCaster(aoe.casterName, casterName);

@@ -34,6 +34,7 @@ import {
   PRESS_EFFECT_CHAIN_AURAS,
   PRESS_EFFECT_CHAIN_HOLDER_SOURCED,
 } from "../data/pressEffectChains";
+import { RACIAL_ABILITIES } from "../data/racialAbilities";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
@@ -55,6 +56,7 @@ import {
   buffDurationIsFloorForCaster,
   buffFullDurationForCaster,
 } from "./buffDuration";
+import { printsAsControlPress } from "./castMissRows";
 import { isNoPressRow } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { oppressingRoarOnAt, prismaticBarrierOnAtMs } from "./ccBreakAnalysis";
@@ -359,6 +361,14 @@ export interface IOffListPress {
    * cannot price (`UNPRICED_COOLDOWN_TALENTS`): the line states the press
    * and neither `cooldownSeconds` nor a return */
   cooldownUnpriced?: true;
+  /** pipeline T492 (ruling R127): the press is a control
+   * (`isRacialControlPress`) — the unit's cooldown entry of it, for the
+   * `[YOU] [CC]` / `[TEAM] [CC]` line that files it (`offKitControlCooldowns`) */
+  controlEntry?: IMajorCooldownInfo;
+  /** …and the unit its cast row names, when it names one (the entry's own
+   * cast carries no target: codex 85-tk-L8-T492-1 #1, e0e45175 r6 1:23 — a
+   * Quaking Palm logged IMMUNE lost the paladin it was pressed on) */
+  controlTargetName?: string;
   /** when the model gives a press back (`pressReadyAgainAtSeconds`); the
    * press's own second = a charge is still in hand; null = the model does
    * not count this row as a press of its entry */
@@ -1823,6 +1833,84 @@ export const UNSEEN_PRESS_ROW_NEAR_MS = 3000;
  * gone up earlier than this is not dated to the round. */
 export const UNSEEN_PRESS_PREP_MS = 60_000;
 
+/** A racial whose press is a control (`RACIAL_ABILITIES` kind `cc` that
+ * `printsAsControlPress` takes): Bull Rush, War Stomp, Haymaker, Quaking
+ * Palm (pipeline T492). */
+export function isRacialControlPress(spellId: string): boolean {
+  return (
+    RACIAL_ABILITIES[spellId]?.kind === "cc" && printsAsControlPress(spellId)
+  );
+}
+
+/**
+ * Pipeline T492 (GH #258 A10, user ruling R127 2026-12-02 「全按控制技处理」):
+ * a control press on no roster — a racial stun (Bull Rush, War Stomp,
+ * Haymaker, Quaking Palm) — is filed as a control. Our side: a `[YOU] [CC]`
+ * / `[TEAM] [CC]` cast line with the control lines' target, DR and miss
+ * tags, `[hit no enemy player]` included; fe1efd0b 1:13 read `[YOU] [PRESS]
+ * Bull Rush (lasts 1.5s, 120s cd, back 3:13)` for a stun that landed on pets
+ * only, where Blinding Sleet prints `[YOU] [CC]   Blinding Sleet [hit no
+ * enemy player]`. The enemy's: no line of its own, as an enemy class
+ * control's press has none (its landing is the `[CC ON TEAM]` line).
+ *
+ * Racials only (`isRacialControlPress`), the ruling's subject. The other
+ * control presses `[PRESS]` holds are class buttons on no roster — an enemy's
+ * Strangulate / Silence / Hex / Imprison, Ring of Fire — and keep their
+ * `[PRESS]` line (Silence and the Hex variants are the user's own picks,
+ * `PRESS_LINE_WHITELIST_IDS`): 605 155 | 1215 81 such lines (wsl2 scan
+ * T492-2), not ruled here.
+ *
+ * `unitId`'s off-roster control presses as cooldown entries for the cast
+ * line emitters — each the unit's own entry (`unitCooldownEntry`) cut to the
+ * presses the `[PRESS]` producer holds. One predicate, `isRacialControlPress`
+ * (set on the press as `controlEntry`), for the two emitters, `[PRESS]`'s
+ * own drop (`offKitControlPressHasNoPressLine`), CC USE's count and scan5/t492.
+ */
+export function offKitControlCooldowns(
+  presses: readonly IOffListPress[],
+  unitId: string,
+): IMajorCooldownInfo[] {
+  const byId = new Map<
+    string,
+    {
+      entry: IMajorCooldownInfo;
+      presses: Array<{ t: number; targetName?: string }>;
+    }
+  >();
+  for (const p of presses) {
+    if (p.unit.id !== unitId || !p.controlEntry) continue;
+    const row = byId.get(p.spellId) ?? { entry: p.controlEntry, presses: [] };
+    row.presses.push({ t: p.timeSeconds, targetName: p.controlTargetName });
+    byId.set(p.spellId, row);
+  }
+  return [...byId.values()]
+    .map(({ entry, presses: own }) => ({
+      ...entry,
+      offRosterControl: true as const,
+      casts: entry.casts.flatMap((k) => {
+        if (k.unreleased) return [];
+        const press = own.find((x) => Math.abs(k.timeSeconds - x.t) < 0.05);
+        if (!press) return [];
+        return [
+          press.targetName && !k.targetName
+            ? { ...k, targetName: press.targetName }
+            : k,
+        ];
+      }),
+    }))
+    .filter((entry) => entry.casts.length > 0);
+}
+
+/** T492: a racial control press prints no `[PRESS]` line. An enemy's has no
+ * line of its own; a friendly one's is its `[CC]` cast line, and a row the
+ * cooldown entry does not take for a press (a second SUCCESS row of one
+ * press — codex 85-tk-L8-T492-1 #4) is no press to print either. */
+export function offKitControlPressHasNoPressLine(
+  press: Pick<IOffListPress, "controlEntry">,
+): boolean {
+  return press.controlEntry !== undefined;
+}
+
 /** The round's off-list presses of every player, in time order. */
 export function extractOffListPresses(
   players: readonly ICombatUnit[],
@@ -1912,6 +2000,14 @@ export function extractOffListPresses(
           entry.cooldownSeconds,
         charges: entry.charges ?? 1,
         readyAgainAtSeconds: pressReadyAgainAtSeconds(upToPress(entry, t), t),
+        ...(isRacialControlPress(c.spellId)
+          ? {
+              controlEntry: entry,
+              ...(c.destUnitName && c.destUnitName !== "nil"
+                ? { controlTargetName: c.destUnitName }
+                : {}),
+            }
+          : {}),
         ...(holdsUnpricedCooldownTalent(unit, c.spellId)
           ? { cooldownUnpriced: true as const }
           : {}),

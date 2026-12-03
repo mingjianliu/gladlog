@@ -168,6 +168,7 @@ import {
   MOVEMENT_ROOT_BREAK_DISPEL_IDS,
 } from "../utils/dispelKind";
 import {
+  AOE_CC_FOLD_WINDOW_S,
   AOE_CC_LANDING_WINDOW_S,
   AOE_CC_SPELL_IDS,
   DR_CATEGORY_HAND_IDS,
@@ -1452,6 +1453,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // silently give that spell the 1.5 s default again.
   t("AOE_CC_LANDING_WINDOW_S", "utils/drAnalysis.ts", "cast", () =>
     keys(AOE_CC_LANDING_WINDOW_S),
+  ),
+  // T492: cast ids whose landings the cast line folds past its own second
+  t("AOE_CC_FOLD_WINDOW_S", "utils/drAnalysis.ts", "cast", () =>
+    keys(AOE_CC_FOLD_WINDOW_S),
   ),
   // fact6 D19 / D20 (2026-10-28): control ids whose control never reaches a
   // player (DB2 tooltip: players get another effect) — a press / miss row of

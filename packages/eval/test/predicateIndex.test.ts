@@ -1940,6 +1940,23 @@ const INDEX_A: PredicateRow[] = [
     symbol: "lineStatesPress",
     mod: offListPress,
   },
+  // pipeline T492 (ruling R127): a control press on no roster is filed as
+  // a control — the cast line emitters, [PRESS]'s drop, CC USE, scan5/t492
+  {
+    file: `${A}/utils/offListPress.ts`,
+    symbol: "offKitControlCooldowns",
+    mod: offListPress,
+  },
+  {
+    file: `${A}/utils/offListPress.ts`,
+    symbol: "isRacialControlPress",
+    mod: offListPress,
+  },
+  {
+    file: `${A}/utils/offListPress.ts`,
+    symbol: "offKitControlPressHasNoPressLine",
+    mod: offListPress,
+  },
   // pipeline T119: a [MINOR DISPELS] line states a press only through a
   // deliberate part (read by lineStatesPress, so by scan5/listGap too)
   {

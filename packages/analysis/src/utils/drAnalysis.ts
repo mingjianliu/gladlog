@@ -246,6 +246,11 @@ export const AOE_CC_SPELL_IDS = new Set<string>([
   "207167", // Blinding Sleet (Death Knight)
   "1234195", // Void Nova (Demon Hunter, Devourer)
   "118905", // Capacitor Totem's Static Charge (Shaman; the cast is 192058, the stun lands ~2 s later — AOE_CC_LANDING_WINDOW_S)
+  // T492 (GH #258 A10, ruling R127): the Highmountain Tauren racial's
+  // knockdown — an un-aimed charge (DB2: the cast 255654 names no target)
+  // whose stun is this aura; fe1efd0b 1:13 landed it on pets and guardians
+  // only. War Stomp 20549 is listed above.
+  "255723", // Bull Rush's stun (the cast is 255654)
 ]);
 
 /**
@@ -330,6 +335,24 @@ export const AOE_CC_LANDING_WINDOW_S: Readonly<
   "187650": { fromS: 0, toS: 60.5 },
   "109248": { fromS: 0, toS: 10.5 },
   "389794": { fromS: 0, toS: 6.5 },
+};
+
+/**
+ * Pipeline T492 (codex 85-tk-L8-T492-1 #3): an area control whose aura can
+ * land past its cast's rendered second, for the CAST LINE's fold of its
+ * landings alone (`findAndConsumeAoeCC`) — by cast id. Not in
+ * `AOE_CC_LANDING_WINDOW_S`: that table also pairs an ENEMY cast with its
+ * landing and times the avoidance lines, which this ticket does not touch.
+ *  - Bull Rush 255654 → 255723: DB2 the charge runs 1 s (`durationSeconds`
+ *    1). Corpus (`castEffectAuraGenerated.json`): 563 casts, 412 with the
+ *    stun on a unit, all within 3 s, median 0.08 s. b81efd46 r6: a press at
+ *    0:39.864 landed in the 0:40 second and its landings printed as a
+ *    second `[CC CAST]` line. The window is the charge plus 0.5 s of slack.
+ */
+export const AOE_CC_FOLD_WINDOW_S: Readonly<
+  Record<string, { fromS: number; toS: number }>
+> = {
+  "255654": { fromS: 0, toS: 1.5 },
 };
 
 /** What the owner's cast line says when one of these, cast un-aimed, reached

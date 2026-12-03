@@ -43,7 +43,10 @@ import {
   timingContextWithLabel,
 } from "../../utils/cooldowns";
 import { enemyTargetReaches } from "../../utils/deathOutcomeAnalysis";
-import { AOE_CC_LANDING_WINDOW_S } from "../../utils/drAnalysis";
+import {
+  AOE_CC_FOLD_WINDOW_S,
+  AOE_CC_LANDING_WINDOW_S,
+} from "../../utils/drAnalysis";
 import { observedCastEndMs } from "../../utils/enemyCDs";
 import {
   computeEnemyInterruptAvailability,
@@ -238,7 +241,10 @@ export function emitOwnerCdEntries(
         // T3: delta form (non-CC used to force a full snapshot, the main source of
         // [RES] tokens; full snapshots are reserved for death snapshots and the
         // periodic 60s refresh)
-        requestSnapshotPlaceholder(cast.timeSeconds),
+        // (T492: an off-roster control's line requests none)
+        ...(cd.offRosterControl
+          ? []
+          : [requestSnapshotPlaceholder(cast.timeSeconds)]),
       ];
 
       // FT-T15 ④: a throughput buff pressed on a TEAMMATE that the log shows
@@ -323,7 +329,9 @@ export function emitOwnerCdEntries(
           owner.name,
           cd.spellName,
           true,
-          AOE_CC_LANDING_WINDOW_S[cd.spellId] ?? undefined,
+          AOE_CC_LANDING_WINDOW_S[cd.spellId] ??
+            AOE_CC_FOLD_WINDOW_S[cd.spellId] ??
+            undefined,
           owner.id,
         );
         if (matchingAoe) {

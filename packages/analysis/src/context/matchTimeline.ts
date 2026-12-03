@@ -45,13 +45,17 @@ import {
   IDamageBucket,
   IMajorCooldownInfo,
   isHealerSpec,
+  specToString,
 } from "../utils/cooldowns";
 import { dampeningReadersAt, getDampeningPercentage } from "../utils/dampening";
 import { IDispelSummary } from "../utils/dispelAnalysis";
 import { IOutgoingCCChain } from "../utils/drAnalysis";
 import { IEnemyCDTimeline } from "../utils/enemyCDs";
 import { IHealingGap } from "../utils/healingGaps";
-import type { IOffListPress } from "../utils/offListPress";
+import {
+  type IOffListPress,
+  offKitControlCooldowns,
+} from "../utils/offListPress";
 import type { CastFailedEvent, RawStreams } from "../utils/rawStreams";
 import { isPastRoundEnd, roundEndMs } from "../utils/roundEnd";
 import type { IControlCastBar } from "./ccUse";
@@ -591,8 +595,17 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     roundEndAtMs,
   });
 
+  // T492 (ruling R127): the owner's and the teammates' off-roster control
+  // presses (a racial stun) are cast lines of the control kind — the cast
+  // line emitters read them beside the kit's entries; no other reader of the
+  // ledger does (kit lines, cd-waste, `cheaper available`, [DEATH] Unused)
+  const offKitPresses = params.offListPresses ?? [];
+  const ownerCdLines = [
+    ...ownerCDs,
+    ...offKitControlCooldowns(offKitPresses, owner.id),
+  ];
   ({ procLinesEmitted } = emitOwnerCdEntries({
-    ownerCDs,
+    ownerCDs: ownerCdLines,
     procLinesEmitted,
     getCDTargetAndVelocityPart,
     requestSnapshotPlaceholder,
@@ -639,7 +652,9 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   if (isHealer)
     emitHealerCastGapFillerEntries({
       pid,
-      ownerCDs,
+      // with the off-roster controls the cast lines above printed (T492,
+      // codex 85-tk-L8-T492-1 #2: a healer's Bull Rush printed twice)
+      ownerCDs: ownerCdLines,
       matchStartMs,
       ccTrinketSummaries,
       owner,
@@ -667,7 +682,24 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   // ── [TEAM] [CD] events ────────────────────────────────────────────────────
 
   ({ procLinesEmitted } = emitTeamCdEntries({
-    teammateCDs,
+    teammateCDs: [
+      ...teammateCDs.map((t) => ({
+        ...t,
+        cds: [...t.cds, ...offKitControlCooldowns(offKitPresses, t.player.id)],
+      })),
+      // a teammate the list does not carry
+      ...friends
+        .filter(
+          (f) =>
+            f.id !== owner.id && !teammateCDs.some((t) => t.player.id === f.id),
+        )
+        .map((f) => ({
+          player: f,
+          spec: specToString(f.spec),
+          cds: offKitControlCooldowns(offKitPresses, f.id),
+        }))
+        .filter((t) => t.cds.length > 0),
+    ],
     procLinesEmitted,
     groundingAbsorbNote,
     enemyPid,

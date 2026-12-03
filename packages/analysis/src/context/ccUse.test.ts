@@ -372,7 +372,9 @@ describe("CC USE counts — cast bars started vs casts that went off", () => {
       starts: [[RING_OF_FROST, 100, "Ring of Frost"]],
       shuffleDeathS: 90,
     });
-    expect(of(after.items, "Ring of Frost")).toEqual(["Ring of Frost not cast"]);
+    expect(of(after.items, "Ring of Frost")).toEqual([
+      "Ring of Frost not cast",
+    ]);
     expect(after.kit).toMatch(/Ring of Frost \[[^\]]*\] \[UNUSED\]/);
     // HAS TEETH: the same bar inside the round is counted by both
     const inRound = countsLine({
@@ -573,5 +575,56 @@ describe("CC USE counts — cast bars started vs casts that went off", () => {
     expect(header).toContain(
       "`went off` means the cast bar completed and the spell was cast, NOT that the control landed",
     );
+  });
+});
+
+describe("T492 (裁决 R127): 名册外的控制技按键(种族技)进 CC USE 计数", () => {
+  const count = (casts: Array<[string, number]>) => {
+    const owner = makeUnit("p1", {
+      name: "Owner",
+      spec: CombatUnitSpec.DeathKnight_Unholy,
+      class: CombatUnitClass.DeathKnight,
+      info: { talents: [], pvpTalents: [] },
+      reaction: CombatUnitReaction.Friendly,
+      spellCastEvents: casts.map(([id, s]) =>
+        makeSpellCastEvent(id, at(s), "", "", "p1", "Owner"),
+      ),
+    });
+    const rogue = makeUnit("e1", {
+      name: "Rogue",
+      spec: CombatUnitSpec.Rogue_Assassination,
+      reaction: CombatUnitReaction.Hostile,
+    });
+    const combat: any = {
+      startTime: T0,
+      endTime: at(240),
+      startInfo: { zoneId: "" },
+      units: { p1: owner, e1: rogue },
+    };
+    return ccUseSummary({
+      combat,
+      owner,
+      friends: [owner],
+      enemies: [rogue],
+      enemyCC: [],
+      burstLedger: [],
+      pressureWindows: [],
+    }).counts;
+  };
+
+  it("按过的 Bull Rush 有一项:次数和第一次的时间", () => {
+    const bull = count([
+      ["255654", 73],
+      ["255654", 200],
+    ]).filter((c) => c.spellName === "Bull Rush");
+    expect(bull).toEqual([
+      { spellId: "255654", spellName: "Bull Rush", casts: 2, firstCastS: 73 },
+    ]);
+  });
+
+  it("没按过就没有这一项(日志不说录制者是什么种族);不是控制技的种族技不算", () => {
+    const names = count([["69070", 73]]).map((c) => c.spellName);
+    expect(names).not.toContain("Bull Rush");
+    expect(names).not.toContain("Rocket Jump");
   });
 });
