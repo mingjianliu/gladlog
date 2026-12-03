@@ -118,6 +118,44 @@ describe("checkTopSourcesOneEntryPerAbility (FT F22)", () => {
     ).toEqual([]);
   });
 
+  it("R126:驱散反噬 196364 单列成自己的一项，不和 Unstable Affliction 的 DoT 合并，门照样放行", () => {
+    const hit = (spellId: string, amount: number) => ({
+      logLine: { timestamp: 5_000 },
+      effectiveAmount: -amount,
+      srcUnitId: "Player-W",
+      srcUnitName: "Warlock-Illidan-US",
+      srcUnitFlags: 0x548,
+      spellId,
+      spellName: "Unstable Affliction",
+      spellSchoolId: "0x20",
+    });
+    const list = getTopDamageSourcesInWindow(
+      {
+        id: "Player-V",
+        reaction: CombatUnitReaction.Friendly,
+        damageIn: [hit("1259790", 183_000), hit("196364", 327_000)],
+      } as never,
+      10_000,
+      10_000,
+      3,
+      new Map(),
+      new Map([["Warlock-Illidan-US", 5]]),
+    ).join(", ");
+    expect(parseTopSourceEntries(list)).toEqual([
+      {
+        ability: "5 — Unstable Affliction (dispel backlash)",
+        schools: ["Shadow"],
+        k: 327,
+      },
+      { ability: "5 — Unstable Affliction", schools: ["Shadow"], k: 183 },
+    ]);
+    expect(
+      checkTopSourcesOneEntryPerAbility([
+        `                 Top sources: ${list}`,
+      ]),
+    ).toEqual([]);
+  });
+
   it("mutation: the lists of 8c3275fa fail — one ability split by school tag, or by a missing one", () => {
     expect(
       checkTopSourcesOneEntryPerAbility([

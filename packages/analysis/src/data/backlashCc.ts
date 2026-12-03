@@ -47,6 +47,20 @@ export const BACKLASH_AURA_CC_TYPE: ReadonlyMap<string, BacklashCcType> =
     ]),
   );
 
+/** Backlash aura id → the dispelled debuff it answers (196364 → 1259790). */
+export const BACKLASH_DEBUFF_OF: ReadonlyMap<string, string> = new Map(
+  [...BACKLASH_CC_SPELL_IDS].map(([debuff, v]) => [v.backlashSpellId, debuff]),
+);
+
+/** User ruling R126 (2026-12-02, GH #258 A9, 「单列，仍算总伤害」): the damage
+ * a backlash deals under its own id is its own ability when it would
+ * otherwise print under the debuff's name — Unstable Affliction's 196364 is
+ * named "Unstable Affliction" like the DoT 1259790, so a Top-sources entry
+ * summed the dispeller's backlash into the warlock's DoT (f7a1d2c2 r0
+ * 1:42–1:52: 510k, 327k of it the backlash). It still counts in every total.
+ * The suffix the label takes. */
+export const BACKLASH_DAMAGE_SUFFIX = " (dispel backlash)";
+
 /** Pipeline T392, user ruling 2026-11-30: is this aura a dispel backlash —
  * the control a unit takes from its own dispel (Sin and Punishment 87204,
  * the Unstable Affliction silence 196364)? Such a control is the dispeller's

@@ -10,6 +10,7 @@ import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import {
+  damageEventLabel,
   getTopDamageSourcesInWindow,
   TOP_SOURCE_MIXED_SCHOOL_RE,
 } from "./timelineHelpers";
@@ -773,5 +774,38 @@ describe("getTopDamageSourcesInWindow — GH #225 B10 / B11 (pipeline T375)", ()
         () => ({ id: "Player-S", damageIn: [] }) as never,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("R126 (GH #258 A9): Unstable Affliction's dispel backlash", () => {
+  const ua = (spellId: string, amount: number) => ({
+    logLine: { timestamp: T0 + 5_000 },
+    effectiveAmount: -amount,
+    srcUnitId: "Player-W",
+    srcUnitName: "Warlock-Illidan-US",
+    srcUnitFlags: HOSTILE_PLAYER,
+    spellId,
+    spellName: "Unstable Affliction",
+  });
+  it("196364 的伤害自成一项、仍算进总量;击杀标签也写成驱散反噬", () => {
+    const ids = new Map([["Warlock-Illidan-US", 5]]);
+    const out = getTopDamageSourcesInWindow(
+      victim([ua("1259790", 183_000), ua("196364", 327_000)]),
+      T0 + 10_000,
+      10_000,
+      3,
+      new Map(),
+      ids,
+    );
+    expect(out).toEqual([
+      "5 — Unstable Affliction (dispel backlash) (327k)",
+      "5 — Unstable Affliction (183k)",
+    ]);
+    expect(damageEventLabel(ua("196364", 1) as never, new Map(), ids)).toBe(
+      "5 — Unstable Affliction (dispel backlash)",
+    );
+    expect(damageEventLabel(ua("1259790", 1) as never, new Map(), ids)).toBe(
+      "5 — Unstable Affliction",
+    );
   });
 });

@@ -11,6 +11,7 @@ import {
 import { saveCoversPressureOn } from "../analysis/candidates/cooldownTiming";
 import { DEATH_CC_LOOKBACK_S } from "../analysis/candidates/death";
 import { isNotMajorDefensive } from "../data/abilityProfile";
+import { BACKLASH_DAMAGE_SUFFIX, BACKLASH_DEBUFF_OF } from "../data/backlashCc";
 import { ownEffectAurasOfCast } from "../data/castEffectAuras";
 import {
   CHANNELED_SPELL_IDS,
@@ -1933,6 +1934,24 @@ export function damageEventLabel(
 }
 
 /**
+ * The English name a damage row of `spellId` prints under — the spell part of
+ * `damageEventParts`. A dispel backlash's damage that shares its debuff's
+ * name takes `BACKLASH_DAMAGE_SUFFIX` (user ruling R126: Unstable
+ * Affliction's 196364 prints "Unstable Affliction (dispel backlash)", its own
+ * Top-sources entry, still in the total).
+ */
+export function damageSpellLabel(
+  spellId: string,
+  spellName: string | null | undefined,
+): string {
+  const name = getEnglishSpellName(spellId, spellName);
+  const debuff = BACKLASH_DEBUFF_OF.get(spellId);
+  return debuff !== undefined && getEnglishSpellName(debuff, "") === name
+    ? `${name}${BACKLASH_DAMAGE_SUFFIX}`
+    : name;
+}
+
+/**
  * The parts of `damageEventLabel`: `ability` = "source — spell" (the source
  * label and the English spell name — who hit with WHAT), `school` = the
  * event's school name or null. `getTopDamageSourcesInWindow` sums by
@@ -2019,7 +2038,7 @@ export function damageEventParts(
   if (charmed) srcName = `${srcName} (mind-controlled)`;
 
   const baseSpellLabel = d.spellId
-    ? getEnglishSpellName(d.spellId, d.spellName)
+    ? damageSpellLabel(d.spellId, d.spellName)
     : (d.spellName ?? "melee");
 
   return {
