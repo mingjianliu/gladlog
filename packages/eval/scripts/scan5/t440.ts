@@ -39,10 +39,11 @@
  *    is applied on either side. Kind: `depends on the flag`.
  *  - `cheaperMultiChargeAtStretchStart` (codex 85-tk-L8-T464-1 #2):
  *    counted — every multi-charge alternative the helper names at a press
- *    (no caller gates). A violation when the press lies within 1 s of the
- *    start of the alternative's ready stretch: the stretch is sampled on a
- *    grid with the render slack and can open before the charge is back. An
- *    upper bound on that shape.
+ *    (no caller gates). A violation when the press lies less than
+ *    `CD_INSTANT_SLACK_S` after the start of the alternative's ready
+ *    stretch: the stretch is sampled with the render slack and opens up to
+ *    that long before the charge is back (the helper's own margin since
+ *    T464). Kinds: whether the trimmed `availableWindows` hold the press.
  *  - `cheaperReadsReadyAtPress` (T464, codex 85-tk-L3-T440-1 #6): counted —
  *    the same presses. The helper names the buttons it names when every
  *    row's `availableWindows` is its `readyWindows` (ready at the press,
@@ -56,6 +57,7 @@ import {
 import { packRoundReadings } from "@gladlog/analysis/src/analysis/deepDive";
 import { isNotMajorDefensive } from "@gladlog/analysis/src/data/abilityProfile";
 import {
+  CD_INSTANT_SLACK_S,
   findCheaperDefensiveAlternatives,
   lockoutDebuffStopsPress,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -310,10 +312,11 @@ export function run(ctx: IRoundCtx): void {
         untrimmed as any,
         cast.timeSeconds,
       );
-      // codex 85-tk-L8-T464-1 #2: a multi-charge alternative named within
-      // a second of its ready stretch's start — the stretch is sampled on
-      // a grid with the render slack, so it can open before the charge is
-      // back. An upper bound on that shape: the press is not re-priced.
+      // codex 85-tk-L8-T464-1 #2: a multi-charge alternative named inside
+      // the render slack of its ready stretch's start — the stretch is
+      // sampled with `cdAvailableAt`, which answers for t +
+      // `CD_INSTANT_SLACK_S`, so it opens up to that long before the
+      // charge is back.
       for (const n of ready) {
         const alt = ledger.find(
           (o: any) => o.spellName === n && o.spellId !== cd.spellId,
@@ -326,11 +329,22 @@ export function run(ctx: IRoundCtx): void {
             cast.timeSeconds >= x.fromSeconds &&
             cast.timeSeconds <= x.toSeconds,
         );
-        if (!w || w.fromSeconds === 0 || cast.timeSeconds - w.fromSeconds > 1)
+        if (
+          !w ||
+          w.fromSeconds === 0 ||
+          cast.timeSeconds - w.fromSeconds >= CD_INSTANT_SLACK_S
+        )
           continue;
         ctx.violate(
           MC,
-          named.includes(n)
+          // by the trimmed windows themselves: at the head both helper
+          // calls read the untrimmed ones (codex 85-tk-L8-T464-1b #1,
+          // 605 s5/67-1-314 r1 read "before T464 too")
+          alt.availableWindows.some(
+            (x: any) =>
+              cast.timeSeconds >= x.fromSeconds &&
+              cast.timeSeconds <= x.toSeconds,
+          )
             ? "stretch over the grace (offered before T464 too)"
             : "stretch under the grace (offered since T464)",
           ctx.start + cast.timeSeconds * 1000,
