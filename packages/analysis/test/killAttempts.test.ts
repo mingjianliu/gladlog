@@ -2325,6 +2325,12 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(mixed.attribution?.immunityBaited).toBe(false);
     const shadow = run(cloaked(), attacker([at("0x20", 12, 20_000), after]));
     expect(shadow.attribution?.immunityBaited).toBe(true);
+    // …and a hit of no known school is in no immunity's share
+    const unknown = run(
+      cloaked(),
+      attacker([at("0x0", 12, 60_000), at("0x1", 12.5, 40_000), after]),
+    );
+    expect(unknown.attribution?.immunityBaited).toBe(false);
   });
 
   it("A7-补: Anti-Magic Shell is the save only when at least half of the team's damage was magic", async () => {

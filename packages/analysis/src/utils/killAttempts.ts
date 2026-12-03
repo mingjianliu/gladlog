@@ -1939,7 +1939,10 @@ export function killAttemptImmunityCovers(
   let covered = 0;
   for (const [school, amount] of Object.entries(damageBySchool())) {
     total += amount;
-    if (immunityMaskStopsSchool(mask, Number(school))) covered += amount;
+    // a hit of no known school (0x0) is in no immunity's share (codex
+    // 85-tk-L9-T505-2: the empty mask passes the every-school test)
+    const s = Number(school);
+    if (s > 0 && immunityMaskStopsSchool(mask, s)) covered += amount;
   }
   return total > 0 ? covered / total >= SCHOOL_SAVE_MIN_SHARE : true;
 }
