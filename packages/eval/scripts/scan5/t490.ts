@@ -37,13 +37,20 @@ import { type IRoundCtx, tsOf } from "./ctx";
 export const CHECKS = ["lineAfterArenaLeave", "lineAfterRoundOver"] as const;
 const INVENTORY = "first leave before the logged end by";
 const OVER_INVENTORY = "rounds over before the logged end";
-export const outOfTotalKind = (kind: string): boolean =>
-  kind.startsWith(INVENTORY) || kind.startsWith(OVER_INVENTORY);
+/** the framework's rule is `(check, kind)`: an inventory row is no
+ * violation (branch review 85-tk-L3-T490-1 #14 — the one-argument form read
+ * the check's name, so every inventory row was in the total) */
+export const outOfTotalKind = (check: string, kind: string): boolean =>
+  (CHECKS as readonly string[]).includes(check) &&
+  (kind.startsWith(INVENTORY) || kind.startsWith(OVER_INVENTORY));
 
 const DAMPENING = "110310";
 /** a death's aura removals are logged up to this long before UNIT_DIED */
 const DEATH_ROW_MS = 100;
-const LINE = /^\s*(\d+):(\d\d)\s+(?:\[(?:YOU|TEAM|ENEMY)\] )?\[([A-Z][A-Z ]*)/;
+/** a timeline line, by its first second — a range (`0:36–0:46  [DMG
+ * SPIKE]`) is a line too (branch review 85-tk-L3-T490-1 #15) */
+const LINE =
+  /^\s*(\d+):(\d\d)(?:[–-]\d+:\d\d)?\s+(?:\[(?:YOU|TEAM|ENEMY)\] )?\[([A-Z][A-Z ]*)/;
 
 const bucket = (ms: number): string =>
   ms <= 500

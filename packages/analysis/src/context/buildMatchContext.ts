@@ -25,6 +25,7 @@ import { allyCopyLegendPhrase } from "../utils/allyCopyWall";
 import { buildArchetypeInjectionHeader } from "../utils/archetypeInjection";
 import {
   combatUpToRoundOver,
+  cutOfRound,
   rawStreamsInRound,
   unitInRound,
 } from "../utils/arenaLeave";
@@ -201,8 +202,11 @@ export function buildMatchContext(
   // pipeline T490 (user ruling R125): a player leaving the arena ends the
   // analysed span — the round read from here on is the round up to that
   // instant, for every reader below
+  // …also when the caller hands in a round already cut with the roster of
+  // the round as logged (branch review 85-tk-L3-T490-1 #8): the units and
+  // streams read are the cut round's own
   const round = combatUpToRoundOver(combat);
-  if (round !== combat) {
+  if (round !== combat || cutOfRound(round)) {
     friends = friends.map((u) => unitInRound(round, u));
     enemies = enemies.map((u) => unitInRound(round, u));
     options = {
