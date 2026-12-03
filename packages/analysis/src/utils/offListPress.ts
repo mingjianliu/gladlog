@@ -923,10 +923,23 @@ export function summonCutCause(
   // in its death teardown, the wall's bare UNIT_DIED following it (codex
   // 85-tk-L6-T506-1 #1: f08202c8 r0 0:34.791, 966e13d9 r3 3:46.963) — the
   // predicate behind `ended at death`
-  if (removedInDeathTeardown(deathTeardownWindowsMs(holder), removedMs))
-    return undefined;
+  // A wall with a killing blow of its own (overkill) was destroyed whatever
+  // happened to the mage in that ms; a bare UNIT_DIED in the teardown is the
+  // death's (codex 85-tk-L6-T506-1b)
+  const holderTornDown = removedInDeathTeardown(
+    deathTeardownWindowsMs(holder),
+    removedMs,
+  );
   for (const s of summons) {
-    const killedMs = nonPlayerUnitKill(s)?.timestamp;
+    const kill = nonPlayerUnitKill(s);
+    const killedMs = kill?.timestamp;
+    if (
+      holderTornDown &&
+      !(s.damageIn ?? []).some(
+        (d) => (d.overkill ?? 0) > 0 && d.timestamp === killedMs,
+      )
+    )
+      continue;
     if (
       killedMs !== undefined &&
       killedMs > start &&

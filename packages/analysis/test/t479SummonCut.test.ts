@@ -41,6 +41,7 @@ function iceWall(o: {
   wallAuraSrc?: string;
   diedAt?: number;
   mageDiedAt?: number;
+  wallOverkillAt?: number;
 }) {
   const cast = makeSpellCastEvent(ICE_WALL, T, "", "", "mage", "Mage");
   const mage = makeUnit("mage", {
@@ -86,6 +87,18 @@ function iceWall(o: {
     ],
     deathRecords:
       o.diedAt === undefined ? [] : [{ timestamp: T + o.diedAt } as never],
+    damageIn:
+      o.wallOverkillAt === undefined
+        ? []
+        : [
+            row(LogEvent.SPELL_DAMAGE, T + o.wallOverkillAt, {
+              srcUnitId: "rogue",
+              destUnitId: "wall",
+              spellId: "1",
+              amount: 100,
+              overkill: 40,
+            }),
+          ],
   });
   const all = [mage, wall];
   const dur = pressDuration(mage, cast as never, all, mage.spellCastEvents)!;
@@ -147,6 +160,16 @@ describe("T479 — 召唤物承载的效果被提前结束", () => {
     expect(
       iceWall({ removedAt: 4_637, diedAt: 4_661, mageDiedAt: 4_637 }).cut,
     ).toBeUndefined();
+    // …but a wall with its own killing blow in that ms was destroyed (codex
+    // 85-tk-L6-T506-1b, constructed)
+    expect(
+      iceWall({
+        removedAt: 4_637,
+        diedAt: 4_661,
+        mageDiedAt: 4_637,
+        wallOverkillAt: 4_637,
+      }).cut,
+    ).toEqual({ cause: "destroyed", atMs: T + 4_637 });
   });
 
   it("驱散的是别人挂在墙上的光环、离两处都远、或召唤不在按键后 5 ms 内:都不算", () => {
