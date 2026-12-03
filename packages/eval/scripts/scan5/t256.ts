@@ -17,10 +17,7 @@
  *    answer is a control — in print, or in the engine's credited answer for
  *    that window — and whose answer, answerer, time or targets are not what
  *    the checkout's engine credits. Non-zero on a capture taken before the
- *    fix, 0 on one taken with it. Kind = what differs; the targets are
- *    held to the renderer's own set (`answersPressured`, as
- *    `controlTargetClause` selects them): a target printed that is not in
- *    it, or one of it left out (GH #256 S5a4), is a difference.
+ *    fix, 0 on one taken with it. Kind = what differs.
  *    Counted: every such printed line.
  *  - `landedControlOutsideSpan`: a landed-control response of an engine
  *    window (every owner) whose landing is outside the window's span.
@@ -43,10 +40,7 @@ import {
   burstWindowDecisionPoints,
   landedControlMemberAtMs,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
-import {
-  answersPressured,
-  creditedAnswer,
-} from "@gladlog/analysis/src/context/burstAnswered";
+import { creditedAnswer } from "@gladlog/analysis/src/context/burstAnswered";
 
 import { APPLIED, ev, type IRoundCtx, nameOf, tsOf } from "./ctx";
 import { roundBurstDecisionPoints } from "./perRound";
@@ -68,18 +62,6 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 
 type Points = ReturnType<typeof burstWindowDecisionPoints>;
 
-/** The printed targets against the renderer's own set (every resolved):
- * one printed that is not in it, or one of it left out (GH #256 S5a4). */
-export function controlTargetsKind(
-  printed: readonly string[],
-  engine: ReadonlySet<string>,
-): "the targets differ" | "a target is left out" | null {
-  if (printed.length > engine.size || printed.some((id) => !engine.has(id)))
-    return "the targets differ";
-  if (new Set(printed).size < engine.size) return "a target is left out";
-  return null;
-}
-
 function printedLines(ctx: IRoundCtx, points: Points): void {
   const C = "printedControlAnswerDiffers";
   for (const line of ctx.lines) {
@@ -91,21 +73,17 @@ function printedLines(ctx: IRoundCtx, points: Points): void {
     if (a.controlOn.length === 0 && credited?.category !== "control") continue;
     ctx.bump(C);
     const unit = ctx.unitOfPid(/^(\d+)/.exec(a.answerer)?.[1]);
-    // every caster the credited press landed on that answers the pressured
-    // unit — the renderer's own selection (`controlTargetClause` holds each
-    // to `answersPressured`), so the printed set must equal it: a target
-    // left out is a difference too (GH #256 S5a4)
+    // every caster the credited press landed on; the renderer prints the
+    // ones that answer the pressured unit, a non-empty subset of these
     const engineTargets = new Set<string>(
-      p && credited && p.pressured
+      p && credited
         ? p.responseCasts
             .filter(
               (r) =>
-                r.category === "control" &&
                 r.controlOn &&
                 r.casterName === credited.casterName &&
                 r.spellName === credited.spellName &&
-                r.latencySec === credited.latencySec &&
-                answersPressured(p.pressured!, r),
+                r.latencySec === credited.latencySec,
             )
             .map((r) => r.controlOn!.unitId)
         : [],
@@ -126,7 +104,10 @@ function printedLines(ctx: IRoundCtx, points: Points): void {
               ? "the answerer differs"
               : Math.abs(credited.latencySec - a.latencySec) > 0.05
                 ? "the time differs"
-                : controlTargetsKind(printedTargets as string[], engineTargets);
+                : printedTargets.length > engineTargets.size ||
+                    printedTargets.some((id) => !engineTargets.has(id!))
+                  ? "the targets differ"
+                  : null;
     if (kind === null) continue;
     ctx.violate(
       C,

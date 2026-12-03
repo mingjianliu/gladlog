@@ -37,8 +37,6 @@
  *      the 3 s before the window (the totem stands 3 s by DB2 — the stun
  *      lands 2.0 s after the press in the logs read): `totem down,
  *      Projection ready` / `… on cooldown` / `totem down, no Projection`;
- *      `totem destroyed before the window` when that totem is logged dead
- *      between the press and the window (GH #256 S5b6);
  *      else `press on cooldown`.
  *    · listed: whether the captured line of that second names Capacitor
  *      Totem among that shaman's `IN LoS:` threats (by the printed
@@ -276,26 +274,6 @@ function reachReady(
   });
 }
 
-/** A Capacitor Totem of `shamanId` logged dead after the last of `pressed`
- * and at or before `ms` — no totem is standing to move (GH #256 S5b6). */
-export function totemDestroyedBetween(
-  units: readonly any[],
-  shamanId: string,
-  pressed: readonly number[],
-  ms: number,
-): boolean {
-  if (pressed.length === 0) return false;
-  const last = Math.max(...pressed);
-  return units.some(
-    (u) =>
-      u.ownerId === shamanId &&
-      u.name === NAME &&
-      ((u.deathRecords ?? []) as any[]).some(
-        (d) => d.timestamp > last && d.timestamp <= ms,
-      ),
-  );
-}
-
 export function run(ctx: IRoundCtx): void {
   if (ctx.firstOwnerOfRound) landings(ctx);
   if (!ctx.owner) return;
@@ -363,22 +341,11 @@ export function run(ctx: IRoundCtx): void {
         PRESS,
         from,
       );
-      const pressed = successes(shaman, PRESS).filter(
+      const down = successes(shaman, PRESS).some(
         (t) => t < ms && ms - t <= TOTEM_STANDS_S * 1000,
       );
-      // a totem of this shaman logged dead between that press and the
-      // window is not there to move (GH #256 S5b6: 11890839 1:35, a
-      // Capacitor killed 1.644 s after its summon)
-      const destroyed = totemDestroyedBetween(
-        ctx.units as any[],
-        shaman.id,
-        pressed,
-        ms,
-      );
-      const down = pressed.length > 0 && !destroyed;
       let state: string;
       if (pressReady) state = "press ready";
-      else if (destroyed) state = "totem destroyed before the window";
       else if (down) {
         const owned = talentOwnershipOf(shaman, PROJECTION);
         const ready = unitCooldownAvailableAt(
