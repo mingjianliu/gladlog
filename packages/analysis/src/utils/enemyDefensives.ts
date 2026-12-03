@@ -951,6 +951,136 @@ export const TALENT_REDUCTION_FACT_LINE_IDS: ReadonlySet<string> = new Set([
   "1966",
 ]);
 
+/** Presses that print a HEAL fact line for an owner's enemy — cast id → the
+ * id of the press's own SPELL_HEAL: Impending Victory 202168, which heals
+ * through 202166 (logged ~1 ms before the cast row). GH #225 A7 (user ruling
+ * 2026-12-01, GH #239): `[ENEMY DEF] … Impending Victory (heal Nk)`, a fact
+ * only — no wall, KILL ATTEMPTS or failure-reason reader counts it (the
+ * Feint pattern, R52; `ownSaveSpanS` cuts no span for a heal). Registered in
+ * curatedIdRegistry. */
+export const HEAL_FACT_LINE_IDS: ReadonlyMap<string, string> = new Map([
+  ["202168", "202166"],
+]);
+/** How far from its cast row a heal fact press's own heal row is read: the
+ * heal is logged ~1 ms before the cast row; a GCD keeps two presses ≥ 0.75 s
+ * apart. */
+export const HEAL_FACT_PAIR_MS = 500;
+
+/**
+ * The heal rows a `HEAL_FACT_LINE_IDS` press healed its caster with: the
+ * caster's own heal rows of the press's heal id within `HEAL_FACT_PAIR_MS` of
+ * the cast row, each row going to the one press of that spell nearest to it
+ * (a later press on the tie: the heal is logged before its cast row) — two
+ * presses close together never share a heal (codex 85-tk-L2-T437-1 #3).
+ * Undefined for a cast id outside the table. One reading for the `[ENEMY
+ * DEF]` line's amount (`healFactAmount`), its press HP (`hpAtPress`'s
+ * `ownHeal`: the earliest row is the cut, ruling fact8 D14) and the gate
+ * that re-reads them (scan5 t437 `healFactLine`).
+ */
+export function healFactRowsOf<
+  H extends {
+    spellId?: string | null;
+    srcUnitId?: string;
+    effectiveAmount?: number;
+    logLine: { timestamp: number; lineIndex?: number };
+  },
+>(
+  unit: {
+    id: string;
+    healIn?: readonly H[];
+    spellCastEvents?: readonly {
+      spellId?: string | null;
+      logLine: { event: string; timestamp: number };
+    }[];
+  },
+  castSpellId: string,
+  castMs: number,
+): H[] | undefined {
+  const healId = HEAL_FACT_LINE_IDS.get(castSpellId);
+  if (healId === undefined) return undefined;
+  const pressMs = (unit.spellCastEvents ?? [])
+    .filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.spellId === castSpellId,
+    )
+    .map((c) => c.logLine.timestamp);
+  if (!pressMs.includes(castMs)) pressMs.push(castMs);
+  return (unit.healIn ?? []).filter((h) => {
+    const t = h.logLine.timestamp;
+    if (
+      h.spellId !== healId ||
+      h.srcUnitId !== unit.id ||
+      Math.abs(t - castMs) > HEAL_FACT_PAIR_MS
+    )
+      return false;
+    // the press this row is nearest to (the later one on a tie)
+    let best = castMs;
+    for (const p of pressMs) {
+      const d = Math.abs(t - p);
+      const bd = Math.abs(t - best);
+      if (d < bd || (d === bd && p > best)) best = p;
+    }
+    return best === castMs;
+  });
+}
+
+/**
+ * What a `HEAL_FACT_LINE_IDS` press healed its caster for: the effective
+ * amount (overheal left out) of its heal rows (`healFactRowsOf`) —
+ * undefined for a cast id outside the table. One reading for the `[ENEMY
+ * DEF]` line and the gate that re-reads it (scan5 t437 `healFactLine`).
+ */
+export function healFactAmount(
+  unit: Parameters<typeof healFactRowsOf>[0],
+  castSpellId: string,
+  castMs: number,
+): number | undefined {
+  const rows = healFactRowsOf(unit, castSpellId, castMs);
+  if (rows === undefined) return undefined;
+  return rows.reduce((n, h) => n + Math.max(0, h.effectiveAmount ?? 0), 0);
+}
+
+/** The earliest of a heal fact press's heal rows (`healFactRowsOf`) — the
+ * cut of its press HP (`hpAtPress`'s `ownHeal`); undefined with none. */
+export function healFactCutRow(
+  unit: Parameters<typeof healFactRowsOf>[0],
+  castSpellId: string,
+  castMs: number,
+): { timestamp: number; lineIndex?: number } | undefined {
+  const rows = healFactRowsOf(unit, castSpellId, castMs) ?? [];
+  let best: (typeof rows)[number] | undefined;
+  for (const h of rows)
+    if (
+      !best ||
+      h.logLine.timestamp < best.logLine.timestamp ||
+      (h.logLine.timestamp === best.logLine.timestamp &&
+        (h.logLine.lineIndex ?? Infinity) <
+          (best.logLine.lineIndex ?? Infinity))
+    )
+      best = h;
+  return best
+    ? {
+        timestamp: best.logLine.timestamp,
+        ...(best.logLine.lineIndex !== undefined
+          ? { lineIndex: best.logLine.lineIndex }
+          : {}),
+      }
+    : undefined;
+}
+
+/** The `(heal Nk)` label as a regex source — `enemyDefHealLabel`'s forms —
+ * for the prompt-quality gate. */
+export const ENEMY_DEF_HEAL_LABEL_RE_SRC = String.raw`heal (?:<1|\d+)k`;
+
+/** The heal fact's label words: `heal 115k`; `heal <1k` when a heal under
+ * 500 rounds to 0, `heal 0k` when the whole heal was overheal. One source
+ * for the renderer and the gate. */
+export function enemyDefHealLabel(healed: number): string {
+  const k = Math.round(healed / 1000);
+  return `heal ${healed > 0 && k < 1 ? "<1" : k}k`;
+}
+
 export const ENEMY_DEF_END_NOT_LOGGED = "end not logged";
 /** fact11 D34: an immunity press with no aura row (`immunityPressesWithoutAura`) */
 export const ENEMY_DEF_NO_AURA_LOGGED = "no aura logged";
@@ -2036,6 +2166,9 @@ export interface IEnemyDefensiveEvent {
   /** What an `effect: "absorb"` save's shield absorbed while it was up
    * (`absorbedDuring`); undefined when the log names no absorb line for it. */
   absorbedAmount?: number;
+  /** A heal fact press (`HEAL_FACT_LINE_IDS`): what it healed its caster
+   * for (`healFactAmount`) — the line prints `heal Nk` (GH #225 A7). */
+  healedAmount?: number;
   /** official mitigation pct (self / immune; an ally copy's 15 % — F15 C1); undefined for other externals and for an immunity-kind save, which has no table row */
   pct?: number;
   /** A team proc on a carrier that is not its source (F20 ruling 3,
@@ -3369,6 +3502,35 @@ export function enemyDefensiveEventsUncached(
             ...earlyEndOf(enemy, own, own.spellId),
           }
         : { removedEarly: false }),
+    });
+  }
+
+  // GH #225 A7 (user ruling 2026-12-01, GH #239): a heal fact press —
+  // Impending Victory — prints `(heal Nk)` with what its own heal row
+  // healed. Kind "self-save" with a `heal` mechanism: `ownSaveSpanS` cuts
+  // no span for it, `selfSaveCasts` does not list it (no KILL ATTEMPTS
+  // cause), and no wall reader asks its id — a fact only (the Feint
+  // pattern, R52).
+  for (const cast of enemy.spellCastEvents ?? []) {
+    if (
+      cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+      !cast.spellId ||
+      !HEAL_FACT_LINE_IDS.has(cast.spellId)
+    )
+      continue;
+    const atSeconds = (cast.logLine.timestamp - combat.startTime) / 1000;
+    out.push({
+      atSeconds,
+      pressSeconds: atSeconds,
+      spellId: cast.spellId,
+      spellName: getEnglishSpellName(cast.spellId, cast.spellName),
+      casterName: enemy.name,
+      casterId: enemy.id,
+      kind: "self-save",
+      mechanism: { kind: "heal", healAbsorb: false },
+      healedAmount:
+        healFactAmount(enemy, cast.spellId, cast.logLine.timestamp) ?? 0,
+      removedEarly: false,
     });
   }
 

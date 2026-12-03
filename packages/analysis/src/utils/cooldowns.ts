@@ -2354,12 +2354,23 @@ export function hpAtPress(
      * pipeline T375: 3c8cd2a3 r0 2:36.072, a Leap of Faith onto a druid at
      * 8.5 % by the Devour reading logged before the cast row read 15 %) */
     presser?: Pick<ICombatUnit, "id" | "spellCastEvents">;
+    /** the press's own direct heal as the reader paired it, when its pairing
+     * reaches past `PRESS_EFFECT_LEAD_MS` (a heal fact press: Impending
+     * Victory's 202166, `healFactRowsOf`): its row is the cut, as any own
+     * heal's is (user ruling fact8 D14) — codex 85-tk-L2-T437-1 #2,
+     * bb890e12 0:46.940: the heal 59 ms before the cast row, the line read
+     * the healed 100 % for a 99 % press */
+    ownHeal?: { timestamp: number; lineIndex?: number };
   },
 ): number | null {
   let cutMs = pressMs;
   /** the line of the press's earliest own direct heal */
   let cutLine: number | undefined;
   let tickAtCut = false;
+  if (cast.ownHeal && cast.ownHeal.timestamp <= pressMs) {
+    cutMs = cast.ownHeal.timestamp;
+    cutLine = cast.ownHeal.lineIndex;
+  }
   // the press's own heal may carry its effect's id (fact2 C10: Dream
   // Breath is pressed as 355936 and heals as 355941, its DB2-named effect)
   // or a heal of the press's own name (Holy Prism 114165 heals as 114871,

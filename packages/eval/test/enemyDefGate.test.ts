@@ -1403,3 +1403,30 @@ describe("checkSchoolLimitedImmuneLabel (F15 / fact1215 C2)", () => {
     ).toEqual([]);
   });
 });
+
+/**
+ * GH #225 A7 (pipeline T437, codex 85-tk-L2-T437-1 #1 / #4): an enemy
+ * Impending Victory prints `(heal Nk)` — the effect gate reads it, and no
+ * KILL ATTEMPTS cause stands on it (a fact only).
+ */
+describe("Impending Victory's heal fact line (T437)", () => {
+  const at = "0:43  [ENEMY DEF]   4(AWarrior) (Arms Warrior):";
+  it("the effect gate takes `(heal Nk)` and nothing else (6cecabfa r1 0:43 / 1:11 failed it)", () => {
+    const check = (text: string) =>
+      checkEnemyDefSaveEffect([LEGEND, `${at} Impending Victory ${text}`]);
+    expect(check("(heal 240k) (at 54% HP)")).toEqual([]);
+    expect(check("(heal <1k) (at 54% HP)")).toEqual([]);
+    expect(check("(heal 0k)")).toEqual([]);
+    expect(check("(20%, 6.0s) (at 54% HP)")).toHaveLength(1);
+    expect(check("(heal) (at 54% HP)")).toHaveLength(1);
+  });
+  it("a KILL ATTEMPTS `popped Impending Victory` finds no line to stand on", () => {
+    const lines = [
+      LEGEND,
+      ...ROSTER,
+      "0:43  [ENEMY DEF]   4(AWarrior) (Arms Warrior): Impending Victory (heal 240k) (at 54% HP)",
+      ATTEMPT("0:40–0:48", "popped Impending Victory"),
+    ];
+    expect(checkEnemyDefRefConsistency(lines)).toHaveLength(1);
+  });
+});

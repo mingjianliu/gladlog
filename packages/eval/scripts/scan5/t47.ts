@@ -57,7 +57,10 @@ import {
   forcedStopInstantsMs,
 } from "@gladlog/analysis/src/utils/castStopEvidence";
 import { TARGETED_CC_DODGE_SPELLS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
-import { analyzeKickAudit } from "@gladlog/analysis/src/utils/kickAudit";
+import {
+  analyzeKickAudit,
+  kickRefusedByLog,
+} from "@gladlog/analysis/src/utils/kickAudit";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { unloggedSilencesOnOwner } from "@gladlog/analysis/src/utils/unloggedSilence";
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
@@ -209,6 +212,9 @@ export function run(ctx: IRoundCtx): void {
   for (const enemy of enemies)
     for (const k of analyzeKickAudit(enemy, friends, combat, streams)) {
       if (k.result !== "juked" || k.targetId !== rec.id) continue;
+      // a kick the log refused is no baited kick (GH #225 A5, the ledger's
+      // own test `kickRefusedByLog`)
+      if (kickRefusedByLog(k)) continue;
       ctx.bump("jukedNotBaited");
       if (
         ledger.baitedKicks.some(

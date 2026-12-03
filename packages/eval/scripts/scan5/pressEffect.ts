@@ -13,11 +13,21 @@
  *  - `saveThatMissed` (D36): a line for a press whose own cast logged a
  *    SPELL_MISSED on its target, with no aura of the name on the unit around
  *    it. 9121b496 0:20: Touch of Karma, MISS on the warrior, no Karma aura.
+ *    A heal fact press (`HEAL_FACT_LINE_IDS`, T437: Impending Victory) is
+ *    not read here, and this is not a relaxed gate: this check reads an
+ *    aura save's effect from its aura, and a heal fact press has no aura —
+ *    its effect is its own heal row, which the attack's miss does not stop
+ *    (605 | 1215: 180 | 197 presses missed — ABSORB, DODGE, PARRY, IMMUNE,
+ *    MISS — every one with its 202166 heal row within 500 ms). That effect
+ *    is still checked, by scan5 t437 `healFactLine` (line present, heal
+ *    amount). An aura save whose press missed (Touch of Karma) is still
+ *    flagged here (scan5PressEffect.test.ts).
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   ENEMY_DEF_TAG_RE_SRC,
   enemyDefensiveEvents,
+  HEAL_FACT_LINE_IDS,
   type IEnemyDefensiveEvent,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -223,6 +233,9 @@ export function run(ctx: IRoundCtx): void {
     }
     const press = presses.find((c) => tsOf(c) >= lo && tsOf(c) < lo + 1000);
     if (!press) continue;
+    // a heal fact line's effect is its heal row (t437 healFactLine), which
+    // a missed attack does not cancel
+    if (HEAL_FACT_LINE_IDS.has(String(press.spellId))) continue;
     ctx.bump("saveThatMissed");
     const missed = ((unit.missesOut ?? []) as any[]).find(
       (x) =>

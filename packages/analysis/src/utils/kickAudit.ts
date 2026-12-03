@@ -215,6 +215,22 @@ export function missedKickText(
     : KICK_HIT_NOTHING;
 }
 
+/**
+ * GH #225 A5 (user ruling 2026-12-01, GH #239): the log refused this kick —
+ * its own SPELL_MISSED row (`kickMiss`) is a REFLECT or an IMMUNE. Such a
+ * kick is no baited kick, whatever bar the owner stopped as it flew (a934b1af
+ * r1 0:41: Wind Shear IMMUNE under Precognition; be070452 r3 3:25: Spell
+ * Lock REFLECTED by Nether Ward). One test for the cast-control ledger
+ * (`ownerCastCancels` `baitedKicks`) and the gate that re-reads it (scan5
+ * t47 `jukedNotBaited`).
+ */
+export function kickRefusedByLog(
+  k: Pick<IKickAuditEntry, "kickMiss">,
+): boolean {
+  const t = k.kickMiss?.missType;
+  return t === "REFLECT" || t === "IMMUNE";
+}
+
 /** What a `missed` kick is called where no miss tag is printed beside it
  * (the desktop's mistake card, burst-ledger chip and kick dashboard — user
  * ruling A12, 2026-11-17, pipeline T196): a kick the log refused at a live

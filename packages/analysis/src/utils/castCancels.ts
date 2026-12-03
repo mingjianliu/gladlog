@@ -44,7 +44,9 @@
  * `baitedKicks`: enemy kicks the product's kickAudit calls "juked" on this
  * unit (by GUID) that went out while one of the cancels above was being cast
  * or within BAIT_AFTER_CANCEL_S after it stopped, with no other cast started
- * in between — consistent with a working fake, not proof of intent. An
+ * in between — consistent with a working fake, not proof of intent — and
+ * that the log did not refuse (a REFLECT / IMMUNE miss row,
+ * `kickRefusedByLog`; GH #225 A5, user ruling 2026-12-01). An
  * unrecognised localized reason makes a cancel invisible, so zero cancels
  * means "none detected", not "none".
  *
@@ -75,7 +77,7 @@ import {
 } from "./castStopEvidence";
 import { TARGETED_CC_DODGE_SPELLS } from "./ccTrinketAnalysis";
 import { isPressOfCooldown, talentReplacementsOf } from "./cooldowns";
-import { analyzeKickAudit } from "./kickAudit";
+import { analyzeKickAudit, kickRefusedByLog } from "./kickAudit";
 import type { RawStreams } from "./rawStreams";
 import { roundEndMs } from "./roundEnd";
 import { unitLogEpochMs } from "./talents";
@@ -465,6 +467,9 @@ export function ownerCastCancels(params: {
   for (const enemy of enemies)
     for (const k of analyzeKickAudit(enemy, friends, combat, rawStreams)) {
       if (k.result !== "juked" || k.targetId !== owner.id) continue;
+      // GH #225 A5 (user ruling 2026-12-01): a kick the log refused
+      // (REFLECT / IMMUNE, `kickRefusedByLog`) is not baited
+      if (kickRefusedByLog(k)) continue;
       // The same cast instance: it started before the kick, was stopped
       // around it, and no other cast of the owner started in between (else
       // the kick was aimed at that one).

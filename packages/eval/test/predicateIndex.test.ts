@@ -648,6 +648,21 @@ const INDEX_A: PredicateRow[] = [
   // stats table's "interrupts cast"
   {
     file: `${A}/utils/kickAudit.ts`,
+    symbol: "kickRefusedByLog",
+    mod: kickAudit,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "healFactAmount",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "enemyDefHealLabel",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/kickAudit.ts`,
     symbol: "kickPressRows",
     mod: kickAudit,
   },

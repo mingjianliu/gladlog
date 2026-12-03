@@ -226,11 +226,13 @@ import {
   ENEMY_DEF_DEFLECTS_WORDS,
   ENEMY_DEF_END_NOT_LOGGED,
   ENEMY_DEF_END_NOT_LOGGED_SLOT_RE,
+  ENEMY_DEF_HEAL_LABEL_RE_SRC,
   ENEMY_DEF_IMMUNE_LABEL_RE_SRC,
   ENEMY_DEF_TAG_RE_SRC,
   ENEMY_SAVE_ALT_EFFECT_BY_NAME,
   ENEMY_SAVE_EFFECT_BY_NAME,
   enemySaveEffectOfNote,
+  HEAL_FACT_LINE_IDS,
   isShieldOnEnemyCdLine,
   ownWallLineNames,
   PASSIVE_ABSORB_PROC_AURAS,
@@ -5097,6 +5099,9 @@ function enemyDefLinesOf(lines: readonly string[]): EnemyDefLine[] {
   for (const line of lines) {
     const m = ENEMY_DEF_LINE.exec(line);
     if (!m) continue;
+    // a heal fact line (GH #225 A7) is a fact only: no KILL ATTEMPTS cause
+    // stands on it (codex 85-tk-L2-T437-1 #4)
+    if (healFactNames().has(m[3]!)) continue;
     const recipient = ENEMY_DEF_RECIPIENT_ID.exec(line);
     // fact11 D17: a wall that empowers an aura (`AURA_EMPOWERING_WALLS`:
     // Aura Mastery through Devotion Aura) reaches the aura's holders — the
@@ -5819,6 +5824,20 @@ const INVISIBLE_LABEL_FORMS = new RegExp(
   String.raw`^\(invisible, (?:${ENEMY_DEF_END_NOT_LOGGED}|${INVISIBLE_ENDED_AT_ONCE}|(?!0\.0s)\d+\.\ds)\)`,
 );
 
+/** The English names of `HEAL_FACT_LINE_IDS`' presses (Impending
+ * Victory), as `[ENEMY DEF]` lines print them — read after the analysis
+ * data has loaded. GH #225 A7. */
+let healFactNamesCache: Set<string> | undefined;
+function healFactNames(): Set<string> {
+  return (healFactNamesCache ??= new Set(
+    [...HEAL_FACT_LINE_IDS.keys()].map((id) => getEnglishSpellName(id, "")),
+  ));
+}
+/** `(heal Nk)` right after the name — the producer's only label for a heal
+ * fact press (`enemyDefHealLabel`) */
+const ENEMY_DEF_HEAL_LABEL = new RegExp(
+  String.raw`^\(${ENEMY_DEF_HEAL_LABEL_RE_SRC}\)`,
+);
 export function checkEnemyDefSaveEffect(lines: string[]): string[] {
   const failures: string[] = [];
   const hasLegend = lines.some((l) => ENEMY_DEF_LEGEND.test(l));
@@ -5871,6 +5890,16 @@ export function checkEnemyDefSaveEffect(lines: string[]): string[] {
       )
         failures.push(
           `line ${i + 1}: [ENEMY DEF] prints ${spell} with a label other than \`(invisible, …)\` — it is no wall and no immunity (rulings R58 / R61): ${quoted}`,
+        );
+      return;
+    }
+    // GH #225 A7: a heal fact press says what it healed, `(heal Nk)`, and
+    // nothing else (codex 85-tk-L2-T437-1 #1: it fell through to the wall
+    // label)
+    if (healFactNames().has(spell)) {
+      if (!ENEMY_DEF_HEAL_LABEL.test(after))
+        failures.push(
+          `line ${i + 1}: [ENEMY DEF] prints ${spell} with a label other than \`(heal Nk)\`: ${quoted}`,
         );
       return;
     }

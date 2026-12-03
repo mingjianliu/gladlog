@@ -176,3 +176,72 @@ describe("scan5/pressEffect ownEventOfLine", () => {
     expect(ownEventOfLine(2, 3, evs)).toBeUndefined();
   });
 });
+
+describe("scan5/pressEffect saveThatMissed — a heal fact line (T437)", () => {
+  /** one hostile unit, one press of `id` at 30.52 s whose attack logged
+   * `missType` on its target, and the `[ENEMY DEF]` line of that press */
+  function saveThatMissed(id: string, name: string, lineRest: string) {
+    const unit = makeUnit("p1", {
+      name: "Enemy",
+      class: CombatUnitClass.Warrior,
+      spec: CombatUnitSpec.Warrior_Arms,
+      reaction: CombatUnitReaction.Hostile,
+      spellCastEvents: [
+        makeSpellCastEvent(
+          id,
+          at(30.52),
+          "p9",
+          "Target",
+          "p1",
+          "Enemy",
+          0,
+          name,
+        ),
+      ],
+      auraEvents: [],
+    } as any);
+    // makeUnit resets missesOut; the attack's miss row goes on afterwards
+    (unit as any).missesOut = [
+      {
+        spellId: id,
+        timestamp: at(30.521),
+        missType: "ABSORB",
+        destUnitId: "p9",
+        destUnitName: "Target",
+      },
+    ];
+    const combat = {
+      startTime: T0,
+      endTime: T0 + 300_000,
+      units: { p1: unit },
+    };
+    const checked: Record<string, number> = {};
+    const flagged: string[] = [];
+    run({
+      lines: [`0:30  [ENEMY DEF]   2(Arms) (Arms Warrior): ${name}${lineRest}`],
+      unitOfPid: (pid: string) => (pid === "2" ? unit : undefined),
+      players: [unit],
+      units: [unit],
+      legacy: combat,
+      start: T0,
+      bump: (c: string, n = 1) => (checked[c] = (checked[c] ?? 0) + n),
+      violate: (check: string, kind: string) =>
+        flagged.push(`${check}/${kind}`),
+    } as any);
+    return { checked: checked.saveThatMissed ?? 0, flagged };
+  }
+
+  it("Impending Victory 的攻击被吸收，自身治疗照样落地：事实行不算没起效的保命", () => {
+    // c5b55e06 18:41:30.520: 202168 ABSORB on its target, its 202166 heal
+    // row (122k) at .519 — the line prints the heal, the save happened
+    expect(
+      saveThatMissed("202168", "Impending Victory", " (heal 122k) (at 76% HP)"),
+    ).toEqual({ checked: 0, flagged: [] });
+  });
+
+  it("变异：靠光环起效的保命(Touch of Karma)打空且没有光环，照样报", () => {
+    expect(
+      saveThatMissed("122470", "Touch of Karma", " (at 40% HP)").flagged,
+    ).toEqual(["saveThatMissed/ABSORB"]);
+  });
+});

@@ -29,7 +29,9 @@ import {
   enemyDefAlsoOnClause,
   enemyDefDefersLabel,
   enemyDefensiveEvents,
+  enemyDefHealLabel,
   enemySaveEffectNote,
+  healFactCutRow,
   immunityAlsoOn,
   immunityPressesWithoutAura,
   immunitySchoolWords,
@@ -219,13 +221,15 @@ export function emitEnemyDefEntries(
           ? (enemies?.find((e) => e.id === d.recipientId) ??
             enemies?.find((e) => e.name === d.recipientName))
           : enemy;
+      const pressMs =
+        matchStartMs + Math.round((d.pressSeconds ?? d.atSeconds) * 1000);
       // HP at the press (A21, enemy-def F-E11) — the same sampler as the
       // owner's press lines; c2058ed4's Turtle read 26 % on the grid
       const hpPct = targetUnit
         ? hpAtPress(
             targetUnit,
             // the cast that put an aura up, when logged — not the aura
-            matchStartMs + Math.round((d.pressSeconds ?? d.atSeconds) * 1000),
+            pressMs,
             // …named by its own cast and presser when they are not the
             // aura's and the carrier's (T189: a team proc's trigger heals
             // under the trigger's id, from the monk)
@@ -240,6 +244,11 @@ export function emitEnemyDefEntries(
                 : {}),
               // an external's cast row is the caster's (GH #225 B4)
               presser: enemy,
+              // a heal fact press: its paired heal row is the cut (codex
+              // 85-tk-L2-T437-1 #2)
+              ...(d.healedAmount !== undefined
+                ? { ownHeal: healFactCutRow(enemy, d.spellId, pressMs) }
+                : {}),
             },
           )
         : null;
@@ -324,9 +333,12 @@ export function emitEnemyDefEntries(
         const label =
           d.effect !== undefined
             ? enemySaveEffectNote(d.effect, d.absorbedAmount, dur)
-            : d.mechanism
-              ? `${selfDefensiveLabelWords(d.mechanism)}${d.mechanism.kind === "invisible" && dur ? `, ${invisibleLengthWords(dur)}` : (d.mechanism.kind === "reduction" || (d.mechanism.kind === "mechanic immunity" && d.mechanism.timed)) && dur ? `, ${dur}` : ""}`
-              : "";
+            : // GH #225 A7: a heal fact press says what it healed
+              d.healedAmount !== undefined
+              ? enemyDefHealLabel(d.healedAmount)
+              : d.mechanism
+                ? `${selfDefensiveLabelWords(d.mechanism)}${d.mechanism.kind === "invisible" && dur ? `, ${invisibleLengthWords(dur)}` : (d.mechanism.kind === "reduction" || (d.mechanism.kind === "mechanic immunity" && d.mechanism.timed)) && dur ? `, ${dur}` : ""}`
+                : "";
         const hpStr = hpPct !== null ? ` (at ${hpPct.toFixed(0)}% HP)` : "";
         // B18: a Guardian Spirit the priest put on THEMSELVES is a
         // self-save here, not an external (agy review of the batch)
