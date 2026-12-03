@@ -31,6 +31,15 @@ describe("战报头条", () => {
               spellName: "Darkness",
               casterWasInCC: false,
               casterCouldNotPay: false,
+              couldGive: true,
+            },
+            // analysis's gate refuses it (back while its caster was
+            // controlled through the death, or just given): no row
+            {
+              casterName: "Steviebb-Illidan",
+              spellName: "Rallying Cry",
+              casterWasInCC: false,
+              couldGive: false,
             },
             {
               casterName: "Me",
@@ -111,10 +120,11 @@ describe("GCD 泳道:死亡回顾的结论钉在对应玩家那一列", () => {
         { spellId: "2", spellName: "Dark Pact", wasInCC: true },
       ],
       missedExternals: [
-        { casterName: "Steviebb", spellId: "3", spellName: "Darkness", casterWasInCC: false },
+        { casterName: "Steviebb", spellId: "3", spellName: "Darkness", casterWasInCC: false, couldGive: true },
+        { casterName: "Steviebb", spellId: "7", spellName: "Rallying Cry", casterWasInCC: false, couldGive: false },
         { casterName: "Me", spellId: "4", spellName: "Spirit Link Totem", casterWasInCC: true },
         { casterName: "Me", spellId: "5", spellName: "Earth Shield", casterWasInCC: false, casterCouldNotPay: true },
-        { casterName: "Ghost", spellId: "6", spellName: "X", casterWasInCC: false },
+        { casterName: "Ghost", spellId: "6", spellName: "X", casterWasInCC: false, couldGive: true },
       ],
     } as unknown as Partial<DeathRecap>);
     const notes = laneNotesFromRecaps(

@@ -93,6 +93,7 @@ export {
 export * from "./utils/threatAssessment";
 // Geometry primitives (used by the positioning grounding scanner, backlog #3)
 export * from "./analysis/candidateFindings";
+export * from "./analysis/candidates/deathRecapReasons";
 export * from "./analysis/types";
 export * from "./compare/buildExemplarLedPrompt";
 export * from "./compare/cellLookup";

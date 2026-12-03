@@ -29,6 +29,7 @@ import * as backlashDispel from "@gladlog/analysis/src/analysis/candidates/backl
 import * as burstWindowResponse from "@gladlog/analysis/src/analysis/candidates/burstWindowResponse";
 import * as cooldownTiming from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import * as deathCandidates from "@gladlog/analysis/src/analysis/candidates/death";
+import * as deathRecapReasons from "@gladlog/analysis/src/analysis/candidates/deathRecapReasons";
 import * as kickPriority from "@gladlog/analysis/src/analysis/candidates/kickPriority";
 import * as massDispel from "@gladlog/analysis/src/analysis/candidates/massDispel";
 import * as candidatesShared from "@gladlog/analysis/src/analysis/candidates/shared";
@@ -267,6 +268,7 @@ import * as dashboard from "../../desktop/src/renderer/src/components/dashboard"
 import * as analysisInput from "../../desktop/src/renderer/src/report/derive/analysisInput";
 import * as reportCasts from "../../desktop/src/renderer/src/report/derive/casts";
 import * as deathReasons from "../../desktop/src/renderer/src/report/derive/deathReasons";
+import * as deathRecapDerive from "../../desktop/src/renderer/src/report/derive/deathRecap";
 import * as dispelSummary from "../../desktop/src/renderer/src/report/derive/dispelSummary";
 import * as flowSeries from "../../desktop/src/renderer/src/report/derive/flowSeries";
 import * as kickText from "../../desktop/src/renderer/src/report/derive/kickText";
@@ -1775,6 +1777,41 @@ const INDEX_A: PredicateRow[] = [
     file: "packages/desktop/src/renderer/src/report/derive/deathReasons.ts",
     symbol: "deathReasons",
     mod: deathReasons,
+  },
+  {
+    file: `${A}/analysis/candidates/death.ts`,
+    symbol: "givableExternalsAtDeath",
+    mod: deathCandidates,
+  },
+  {
+    file: `${A}/analysis/candidateFindings.ts`,
+    symbol: "externalUnusedInputOf",
+    mod: candidateFindings,
+  },
+  {
+    file: `${A}/analysis/candidates/deathRecapReasons.ts`,
+    symbol: "couldHaveGivenExternal",
+    mod: deathRecapReasons,
+  },
+  {
+    file: `${A}/analysis/candidates/deathRecapReasons.ts`,
+    symbol: "headlineDeath",
+    mod: deathRecapReasons,
+  },
+  {
+    file: "packages/desktop/src/renderer/src/report/derive/deathReasons.ts",
+    symbol: "headlineRecap",
+    mod: deathReasons,
+  },
+  {
+    file: "packages/desktop/src/renderer/src/report/derive/deathReasons.ts",
+    symbol: "finishDeath",
+    mod: deathReasons,
+  },
+  {
+    file: "packages/desktop/src/renderer/src/report/derive/deathRecap.ts",
+    symbol: "givableCounterfactuals",
+    mod: deathRecapDerive,
   },
   {
     file: `${A}/analysis/phraseParts.ts`,

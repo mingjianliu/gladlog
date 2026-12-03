@@ -942,6 +942,7 @@ describe("#21 item1: DeathRecapCard 内联图标(事件行/pill/减伤/反事实
           spellId: KNOWN_ID,
           spellName: "Tranquility",
           casterWasInCC: false,
+          couldGive: true,
         },
       ],
       mitigationAudit: [],

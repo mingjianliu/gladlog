@@ -7,6 +7,7 @@ import { Fragment, useEffect, useState } from "react";
 
 import type { MessageKey, TFn } from "../../../../shared/i18n";
 import { useT } from "../../i18n/LangProvider";
+import { deathReasons } from "../derive/deathReasons";
 import {
   DEATH_RECAP_WINDOW_S,
   type DeathRecap,
@@ -432,12 +433,7 @@ export function DeathRecapCard({
           with a (被控) note contradicting the heading. */}
       {(
         [
-          [
-            "report.deathCard.missedExternals",
-            recap.missedExternals.filter(
-              (m) => !m.casterWasInCC && !m.casterCouldNotPay,
-            ),
-          ],
+          ["report.deathCard.missedExternals", deathReasons(recap).missed],
           [
             "report.deathCard.blockedExternals",
             recap.missedExternals.filter(

@@ -5,6 +5,7 @@ import {
   computeMissedExternalCounterfactuals,
   computeMitigationAudit,
   computeUnusedSelfCounterfactuals,
+  couldHaveGivenExternal,
   COUNTERFACTUAL_WINDOW_S,
   detectPanicDefensives,
   enemySourceIds,
@@ -13,6 +14,7 @@ import {
   IDispelEvent,
   IMajorCooldownInfo,
   IMitigationAuditRow,
+  type RawStreams,
   reconstructDispelSummary,
   SPELL_CATEGORIES,
   toRenderSecond,
@@ -23,7 +25,8 @@ import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { type Language, translate } from "../../../../shared/i18n";
 import { resolveOwner } from "./analysisInput";
 import { toLegacySafe } from "./legacySource";
-import { langMemoKey, sourceMemo } from "./sourceMemo";
+import { getRawStreamsSync } from "./rawStreamsCache";
+import { langMemoKey, sourceMemoWith } from "./sourceMemo";
 import { displaySpellName } from "./spellDisplay";
 import type { ReportSource } from "./types";
 
@@ -140,6 +143,14 @@ export interface DeathRecap {
     /** the caster could not pay for it for long enough (the death fact's
      * `casterCouldNotPay`, apart from control) */
     casterCouldNotPay?: true;
+    /** analysis's answer to "could this teammate have given it before the
+     * death" (`couldHaveGivenExternal`: the `external-unused` row's own
+     * feasibility gate — off cooldown while free, able to pay and in reach
+     * for long enough, not pressed and refused — and not an external just
+     * given to the victim). The
+     * death fact above lists what was off cooldown at the death; only this
+     * says it could have been given (pipeline T460, GH #255 M1 / M2). */
+    couldGive: boolean;
     /** the caster is the recorder (`resolveOwner`): the card says 你 */
     casterIsOwner?: true;
   }>;
@@ -168,12 +179,51 @@ const DEF_TYPES = new Set(["immunities", "buffs_defensive"]);
  * render layer does not rebuild death judgements; that is the lesson from the
  * duplicate-predicate disease found in the audit.
  */
+/**
+ * The teammate-external counterfactuals the card prints: an external priced
+ * as decisive ("given, it would have lived") only when its caster could have
+ * given it — `couldGive`, the "could have given" line's own predicate (GH
+ * #255: the card priced a Pain Suppression the gate refuses).
+ */
+export function givableCounterfactuals(
+  hits: readonly ICounterfactualHit[],
+  missedExternals: ReadonlyArray<{
+    casterName: string;
+    spellId: string;
+    couldGive: boolean;
+  }>,
+): ICounterfactualHit[] {
+  return hits.filter((h) =>
+    missedExternals.some(
+      (m) =>
+        m.couldGive && m.casterName === h.casterName && m.spellId === h.spellId,
+    ),
+  );
+}
+
 function deriveDeathRecapsUncached(
   source: ReportSource,
   lang: Language,
+  rawStreams?: RawStreams,
 ): DeathRecap[] {
   try {
     const legacy = toLegacySafe(source);
+    return deathRecapsOfLegacy(legacy, lang, rawStreams);
+  } catch {
+    return [];
+  }
+}
+
+/** The recaps of an already converted round — what `deriveDeathRecaps`
+ * returns for its source; the corpus scan (`scan5/t460.ts`) reads the same
+ * function over a capture's rounds. */
+export function deathRecapsOfLegacy(
+  legacy: ReturnType<typeof toLegacySafe>,
+  lang: Language,
+  /** the round's raw streams, for `couldGive`'s refused presses */
+  rawStreams?: RawStreams,
+): DeathRecap[] {
+  {
     const ownerName = resolveOwner(legacy)?.name;
     const matchStartMs = legacy.startTime;
     // Cover deaths on both sides: our deaths = defensive review, enemy deaths
@@ -635,6 +685,41 @@ function deriveDeathRecapsUncached(
           renderDeathS,
           deathS,
         ).rows;
+        const missedExternals = (oc?.missedExternals ?? []).map((m) => ({
+          casterName: m.casterName,
+          spellId: m.spellId,
+          spellName: m.spellName,
+          casterWasInCC: m.casterWasInCC,
+          couldGive: (() => {
+            const team =
+              unit.reaction === CombatUnitReaction.Friendly
+                ? friendlyPlayers
+                : hostilePlayers;
+            const caster = team.find((p) => p.name === m.casterName);
+            return caster
+              ? couldHaveGivenExternal({
+                  combat: legacy,
+                  units: allUnits,
+                  enemies:
+                    unit.reaction === CombatUnitReaction.Friendly
+                      ? hostilePlayers
+                      : friendlyPlayers,
+                  caster,
+                  victim: unit,
+                  deathMs: death.timestamp,
+                  spellId: m.spellId,
+                  casterCds: cdsByUnit.get(caster.id) ?? [],
+                  casterCcInstances: () =>
+                    ccSummaryByUnit.get(caster.id)?.ccInstances ?? [],
+                  rawStreams,
+                })
+              : false;
+          })(),
+          ...(m.casterCouldNotPay ? { casterCouldNotPay: true as const } : {}),
+          ...(ownerName && m.casterName === ownerName
+            ? { casterIsOwner: true as const }
+            : {}),
+        }));
         const counterfactuals: ICounterfactualHit[] = [
           ...(victimCcSummary
             ? computeUnusedSelfCounterfactuals(
@@ -645,11 +730,14 @@ function deriveDeathRecapsUncached(
                 renderDeathS,
               )
             : []),
-          ...computeMissedExternalCounterfactuals(
-            oc?.missedExternals ?? [],
-            unit,
-            legacy,
-            renderDeathS,
+          ...givableCounterfactuals(
+            computeMissedExternalCounterfactuals(
+              oc?.missedExternals ?? [],
+              unit,
+              legacy,
+              renderDeathS,
+            ),
+            missedExternals,
           ),
         ];
 
@@ -691,35 +779,30 @@ function deriveDeathRecapsUncached(
                 : [],
             };
           }),
-          missedExternals: (oc?.missedExternals ?? []).map((m) => ({
-            casterName: m.casterName,
-            spellId: m.spellId,
-            spellName: m.spellName,
-            casterWasInCC: m.casterWasInCC,
-            ...(m.casterCouldNotPay
-              ? { casterCouldNotPay: true as const }
-              : {}),
-            ...(ownerName && m.casterName === ownerName
-              ? { casterIsOwner: true as const }
-              : {}),
-          })),
+          missedExternals,
           mitigationAudit,
           counterfactuals,
         });
       }
     }
     return recaps.sort((a, b) => a.deathS - b.deathS);
-  } catch {
-    return [];
   }
 }
 
-/** deriveDeathRecapsUncached, kept per source object across mounts (see sourceMemo.ts). */
+/** deriveDeathRecapsUncached, kept per source object across mounts (see
+ * sourceMemo.ts) and per raw-streams object: they arrive after the report
+ * opens (a pure synchronous read, rawStreamsCache.ts), and `couldGive` reads
+ * the refused presses off them — the recaps are derived again when they
+ * land. */
 export function deriveDeathRecaps(
   source: ReportSource,
   lang: Language = "zh",
 ): ReturnType<typeof deriveDeathRecapsUncached> {
-  return sourceMemo(source, langMemoKey("deriveDeathRecaps", lang), () =>
-    deriveDeathRecapsUncached(source, lang),
+  const rawStreams = getRawStreamsSync(source.id);
+  return sourceMemoWith(
+    source,
+    langMemoKey("deriveDeathRecaps", lang),
+    [rawStreams],
+    () => deriveDeathRecapsUncached(source, lang, rawStreams),
   );
 }

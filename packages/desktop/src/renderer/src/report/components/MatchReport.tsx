@@ -20,6 +20,7 @@ import { deriveCastControl } from "../derive/castControl";
 import { deriveCcBreakDash } from "../derive/ccBreakDash";
 import { deriveCCChainDash } from "../derive/ccChainDash";
 import { deriveDampeningSeries } from "../derive/dampeningSeries";
+import { finishDeath, headlineRecap } from "../derive/deathReasons";
 import { type DeathRecap, deriveDeathRecaps } from "../derive/deathRecap";
 import { deriveDispelDash } from "../derive/dispelDash";
 import { buildReportMarkdown } from "../derive/exportReport";
@@ -490,8 +491,10 @@ export function MatchReport({
             deriveDeathRecaps(source, lang),
           )
         : undefined,
+    // rawStreams: the recaps read the refused presses off them
+    // (`couldGive`) and are derived again when they land
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, L2, lang, namesVersion],
+    [source, L2, lang, namesVersion, rawStreams],
   );
   // Compute the whole-match basis first (KPI chips always use it); when
   // timeRange is empty the windowed version just reuses that reference instead
@@ -542,16 +545,17 @@ export function MatchReport({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [source, L2, lang, namesVersion],
   );
-  // Hero line facts (UI review #1): finisher = the last real player death —
-  // the same predicate KpiChips used (timeline.deaths already excludes
-  // unconscious states and non-players), moved not duplicated; turning point
+  // Hero line facts (UI review #1): finisher = the death that decided the
+  // round (`finishDeath`: the headline's pick with its fallback, over
+  // timeline.deaths, which already excludes unconscious states and
+  // non-players) — never a clean-up death after it (GH #255); turning point
   // = the latest phase that has one (mid beats early: first death / burst
   // resolved over first defensive CD). Rounds under 90 s have none.
   const lastDeath = useMemo(() => {
-    if (!timeline || timeline.deaths.length === 0) return null;
-    const d = timeline.deaths.reduce((a, b) => (b.t > a.t ? b : a));
-    return { name: d.name, tS: (d.t - timeline.start) / 1000 };
-  }, [timeline]);
+    if (!timeline) return null;
+    const d = finishDeath(timeline.deaths, source);
+    return d ? { name: d.name, tS: (d.t - timeline.start) / 1000 } : null;
+  }, [timeline, source]);
   const dispelDash = useMemo(
     () =>
       !L2
@@ -680,22 +684,19 @@ export function MatchReport({
     if (!deathRecaps || autoRecapKey.current === key) return;
     autoRecapKey.current = key;
     setRecap(null);
-    const all = deathRecaps;
-    if (all.length === 0) return;
-    const friendly = all.filter((r) => isFriendlyUnit(source, r.unitId));
-    const pool = friendly.length > 0 ? friendly : all;
-    setRecap(pool.reduce((a, b) => (b.deathS > a.deathS ? b : a)));
+    if (deathRecaps.length === 0) return;
+    setRecap(headlineRecap(deathRecaps, source, true));
   }, [deathRecaps, source]);
-  // The summary card's headline: our side's last death — the same pick the
-  // auto-open effect above makes, minus its enemy fallback.
-  const verdictRecap = useMemo(() => {
-    const friendly = (deathRecaps ?? []).filter((r) =>
-      isFriendlyUnit(source, r.unitId),
-    );
-    return friendly.length > 0
-      ? friendly.reduce((a, b) => (b.deathS > a.deathS ? b : a))
-      : null;
-  }, [deathRecaps, source]);
+  // The summary card's headline: our side's last death at or before the last
+  // playable instant (`headlineRecap`) — the same pick the auto-open effect
+  // above makes, minus its enemy fallback.
+  const verdictRecap = useMemo(
+    () =>
+      deathRecaps && deathRecaps.length > 0
+        ? headlineRecap(deathRecaps, source, false)
+        : null,
+    [deathRecaps, source],
+  );
   // The open recap is a pick (unit + death), not a frozen copy: when the
   // list is derived again — a language switch, or the English spell names
   // (namesVersion) landing — the card shows the same death from the new list.
@@ -1218,9 +1219,7 @@ export function MatchReport({
                   range={timeRange}
                   onRangeSelect={(fromS, toS) => setTimeRange({ fromS, toS })}
                   marks={mistakesAll ?? NO_MISTAKES}
-                  onMarkClick={(tS) =>
-                    handleSeekEvent(Math.max(0, tS - 3), [])
-                  }
+                  onMarkClick={(tS) => handleSeekEvent(Math.max(0, tS - 3), [])}
                   pressure={pressure}
                   dampening={dampening!}
                   metric={curveMetric}

@@ -1,4 +1,4 @@
-import { arenaObstacles, fmtTime } from "@gladlog/analysis";
+import { arenaObstacles, fmtTime, headlineDeath } from "@gladlog/analysis";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { MessageKey } from "../../../../shared/i18n";
@@ -9,7 +9,10 @@ import { classColor, classGlyph, specIconName } from "../data/gameConstants";
 import { castBarAt, deriveCastBars } from "../derive/castBars";
 import { deriveCasts } from "../derive/casts";
 import { dampeningAt, deriveDampeningSeries } from "../derive/dampeningSeries";
-import { laneNotesFromRecaps } from "../derive/deathReasons";
+import {
+  laneNotesFromRecaps,
+  playableEndOfSource,
+} from "../derive/deathReasons";
 import type { DeathRecap } from "../derive/deathRecap";
 import { spellNoPressText } from "../derive/phraseText";
 import {
@@ -282,16 +285,18 @@ export function ReplayView({
     return () => cancelAnimationFrame(raf);
   }, [playing, endTime, speed]);
 
-  // The death the report headline is about: our side's last death, else the
-  // round's last death (a round we won ends on theirs).
-  const lastDeathTrack = (() => {
-    const dead = tracks.filter((tr) => tr.deathT != null);
-    const ours = dead.filter((tr) => tr.side === "friendly");
-    const pool = ours.length > 0 ? ours : dead;
-    return pool.length > 0
-      ? pool.reduce((a, b) => (b.deathT! > a.deathT! ? b : a))
-      : null;
-  })();
+  // The death the report headline is about (`headlineDeath`, the pick
+  // MatchReport's `headlineRecap` makes): our side's last death at or before
+  // the last playable instant, else the last death before it (a round we won
+  // ends on theirs).
+  const playableEnd = useMemo(() => playableEndOfSource(source), [source]);
+  const lastDeathTrack = headlineDeath(
+    tracks.filter((tr) => tr.deathT != null),
+    (tr) => tr.deathT!,
+    (tr) => tr.side === "friendly",
+    playableEnd,
+    true,
+  );
 
   if (tracks.length === 0) {
     return (
@@ -1285,9 +1290,7 @@ export function ReplayView({
             className="rpt-btn rpt-replay-jump-death"
             data-testid="replay-jump-death"
             onClick={() => {
-              setT(
-                Math.max(startTime, lastDeathTrack.deathT! - DEATH_LEAD_MS),
-              );
+              setT(Math.max(startTime, lastDeathTrack.deathT! - DEATH_LEAD_MS));
               setPlaying(false);
             }}
           >
