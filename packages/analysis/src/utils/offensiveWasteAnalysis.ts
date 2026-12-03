@@ -933,7 +933,8 @@ export function refusedByAnotherAura(
  * starts reading — one row per press, in order, as before the ticket — and
  * whether the press was refused outright: its landing row an IMMUNE and no
  * hit of the spell on that target from the press until the next press of
- * the spell, or `REFLECT_ROW_LAG_MS` after it. A press with a hit in that
+ * the spell (exclusive: a hit in the next press's own millisecond is that
+ * press's — T476), or `REFLECT_ROW_LAG_MS` after it. A press with a hit in that
  * span landed, at least in part (Rake's stun 163505 IMMUNE and its damage
  * 16 ms later; Takedown's Nature component refused under Spellwarding and
  * its physical hit 520 ms later — 966e13d9 r1, codex 85-tk-L6-T281-12 #1),
@@ -955,12 +956,18 @@ export function claimLandingRow<
 ): { landing: number; cursor: number; refusedOutright: boolean } {
   const row = rows[next]!;
   const nextPress = pressTimesMs.find((p) => p > pressMs);
-  const until = Math.min(nextPress ?? Infinity, pressMs + REFLECT_ROW_LAG_MS);
+  // the next press's own millisecond is its hit's, not this press's (T476,
+  // GH #256 AU6: 1215 5e2218a8 r4 0:36, a Mortal Strike refused under Time
+  // Stop read as landed on the next Mortal Strike's hit 1,345 ms later)
+  const inSpan = (at: number) =>
+    nextPress !== undefined && nextPress <= pressMs + REFLECT_ROW_LAG_MS
+      ? at < nextPress
+      : at <= pressMs + REFLECT_ROW_LAG_MS;
   const refusedOutright =
     row.immune === true &&
     !rows.some(
       (o) =>
-        o.hit && atOf(o) >= pressMs - PRESS_EFFECT_LEAD_MS && atOf(o) <= until,
+        o.hit && atOf(o) >= pressMs - PRESS_EFFECT_LEAD_MS && inSpan(atOf(o)),
     );
   return { landing: next, cursor: next + 1, refusedOutright };
 }
