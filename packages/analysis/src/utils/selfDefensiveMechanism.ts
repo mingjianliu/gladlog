@@ -263,6 +263,22 @@ export function selfDefensiveLabelWords(m: SelfDefensiveMechanism): string {
   }
 }
 
+/**
+ * Pipeline T480 (GH #258 A7): the early-end clause an `[ENEMY DEF]` line
+ * carries when the aura came off before its length or was still up at the
+ * round's end (`— dispelled by …`, `— removed early`, `— still up when the
+ * round ended` …) — after the label's words on a kind whose label prints no
+ * length (spell reflect, a proc note, a control removal), after the length
+ * on the others; a taker's roster label (`2(RShaman)'s Greater Purge`) is
+ * the one parenthesis inside it. One source for the gate's readers of the
+ * parenthesis (`enemySaveEffectOfNote`, `statesSelfDefensiveLabel`).
+ */
+export const ENEMY_DEF_EARLY_CLAUSE_RE_SRC = String.raw` — (?:[^()]|\([^()]*\))*`;
+
+const EARLY_CLAUSE_THEN_CLOSE_RE = new RegExp(
+  String.raw`^${ENEMY_DEF_EARLY_CLAUSE_RE_SRC}\)`,
+);
+
 /** The kinds whose label carries figures from the log after its words. */
 function carriesFigures(m: SelfDefensiveMechanism): boolean {
   return (
@@ -310,6 +326,9 @@ export function statesSelfDefensiveLabel(
   if (!parenthesis.startsWith(open)) return false;
   const rest = parenthesis.slice(open.length);
   if (rest.startsWith(")")) return true;
+  // the early-end clause, on any kind (T480: Nether Ward `(spell reflect —
+  // dispelled by …)`)
+  if (EARLY_CLAUSE_THEN_CLOSE_RE.test(rest)) return true;
   // a dodge that also takes a percentage off all damage on its unit (the
   // text does not carry the unit's talents: either form is the dodge's)
   if (m.kind === "dodge") return DODGE_ALL_DAMAGE_REST_RE.test(rest);
@@ -496,6 +515,18 @@ const LABEL_LEGENDS: ReadonlyArray<{
   },
 ];
 
+/** A line with its early-end clauses taken out of their parentheses
+ * (`ENEMY_DEF_EARLY_CLAUSE_RE_SRC`): `(rewind — dispelled by …)` carries the
+ * `(rewind)` label (T480). The label legends and their gate read lines
+ * through it. */
+const EARLY_CLAUSE_IN_PARENS_RE = new RegExp(
+  String.raw`${ENEMY_DEF_EARLY_CLAUSE_RE_SRC}(?=\))`,
+  "g",
+);
+export function withoutEarlyClause(line: string): string {
+  return line.replace(EARLY_CLAUSE_IN_PARENS_RE, "");
+}
+
 /** The legend entries for the labels these `[ENEMY DEF]` lines carry, in the
  * table's order; empty when none does. `reductionNames` = the printed names
  * of the pressed self defensives whose label is a percentage
@@ -512,7 +543,7 @@ export function selfDefensiveLabelLegends(
       )
       .map(selfReductionLegend),
     ...LABEL_LEGENDS.filter(({ carried }) =>
-      enemyDefLines.some((l) => carried.test(l)),
+      enemyDefLines.some((l) => carried.test(withoutEarlyClause(l))),
     ).map(({ legend }) => legend),
   ];
 }
@@ -530,7 +561,8 @@ export function labelLegendsWithoutCarrier(lines: readonly string[]): string[] {
   const printed = new Set(lines.map((l) => l.trim()));
   return LABEL_LEGENDS.filter(
     ({ carried, legend }) =>
-      printed.has(legend) && !defLines.some((l) => carried.test(l)),
+      printed.has(legend) &&
+      !defLines.some((l) => carried.test(withoutEarlyClause(l))),
   ).map(({ legend }) => legend);
 }
 

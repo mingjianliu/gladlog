@@ -112,6 +112,7 @@ import {
 import { toRenderSecond } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
 import {
+  ENEMY_DEF_EARLY_CLAUSE_RE_SRC,
   INVISIBLE_FACT_LINE_IDS,
   INVISIBLE_MECHANISM,
   type SelfDefensiveMechanism,
@@ -1186,7 +1187,7 @@ export const isShieldOnEnemyCdLine = (line: string): boolean =>
 
 /** The start of `enemySaveEffectNote`'s parenthesis, as rendered. */
 const ENEMY_SAVE_EFFECT_NOTE_RE = new RegExp(
-  String.raw`^\((?:(absorb)(?: (?:\d+|<1)k)?(?:, \d+\.\ds\b|, ${ENEMY_DEF_END_NOT_LOGGED}\)|\))|(heal proc)\)|(cheat-death proc)\)|(drops targets)${FEIGN_NO_TACTICS_NOTE.slice("drops targets".length).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\))`,
+  String.raw`^\((?:(absorb)(?: (?:\d+|<1)k)?(?:, \d+\.\ds\b|, ${ENEMY_DEF_END_NOT_LOGGED}\)|(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\))|(heal proc)(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\)|(cheat-death proc)(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\)|(drops targets)${FEIGN_NO_TACTICS_NOTE.slice("drops targets".length).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\))`,
 );
 
 /** The effect a rendered `[ENEMY DEF]` parenthesis states (the text that
@@ -3722,6 +3723,35 @@ export function enemyDefensiveEventsUncached(
       own && mechanism?.kind === "absorb"
         ? absorbedDuring(enemy, inRound(own), combat.startTime)
         : undefined;
+    // T480 (GH #258 A7): a mechanism whose label prints no length (spell
+    // reflect, dodge, a control removal …) still says how its aura ended —
+    // its end, not its length: e98d91d6 2:07, Greater Purge took Nether Ward
+    // 1.8 s into its 3 s and the line said `(spell reflect)` alone
+    const endOnly =
+      !figured && mechanism
+        ? auraPairedToCast(c.spellId, c.atSeconds, intervalsOf(enemy), enemy.id)
+        : undefined;
+    const endFields = (() => {
+      if (!endOnly) return {};
+      // its end only where the log gives the cause (dispelled, stolen, died,
+      // used up) or it was still up at the round's end — never a bare
+      // "removed early": a self-cancelled Alter Time was taken by no one
+      // (global2, 2026-12-03: the rule `lengthFreeEnd` already applies)
+      const e = lengthFreeEnd(earlyEndOf(enemy, endOnly, endOnly.spellId));
+      return {
+        ...(e.removedEarly
+          ? {
+              removedEarly: true,
+              ...(e.earlyEnd ? { earlyEnd: e.earlyEnd } : {}),
+              ...(e.earlyEndAtMs !== undefined
+                ? { earlyEndAtMs: e.earlyEndAtMs }
+                : {}),
+            }
+          : {}),
+        ...(e.upAtRoundEnd ? { upAtRoundEnd: true as const } : {}),
+        ...(e.endedByHit ? { endedByHit: true as const } : {}),
+      };
+    })();
     out.push({
       atSeconds: c.atSeconds,
       spellId: c.spellId,
@@ -3743,7 +3773,7 @@ export function enemyDefensiveEventsUncached(
               ? unseenEnd(own, earlyEndOf(enemy, own, own.spellId))
               : earlyEndOf(enemy, own, own.spellId)),
           }
-        : { removedEarly: false }),
+        : { removedEarly: false, ...endFields }),
     });
   }
 

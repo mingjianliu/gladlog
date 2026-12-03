@@ -215,6 +215,12 @@ export function emitEnemyDefEntries(
         : d.observedSeconds !== undefined
           ? `${renderedObservedSeconds(d.observedSeconds).toFixed(1)}s${earlyNote}`
           : "";
+      // T480 (GH #258 A7): the early-end clause on every kind — a label
+      // that prints no length (spell reflect, a proc note, a control
+      // removal) carries it after its words; e98d91d6 2:07, Nether Ward
+      // purged 1.8 s into 3 s printed `(spell reflect)` alone
+      const withEarly = (text: string) =>
+        earlyNote && !text.includes(earlyNote) ? `${text}${earlyNote}` : text;
       const burstStr = burstTagAt(d.pressSeconds ?? d.atSeconds);
       const targetUnit =
         d.kind === "external"
@@ -300,7 +306,7 @@ export function emitEnemyDefEntries(
         const mechanism = selfDefensiveMechanism(d.spellId);
         const what =
           mechanism?.kind === "control removal"
-            ? selfDefensiveLabelWords(mechanism)
+            ? withEarly(selfDefensiveLabelWords(mechanism))
             : dur;
         // fact9 D1: a talent-shared wall's ally copy says it is one —
         // the legend's `X + N% copy → unit` (F23 D23's friendly form); its
@@ -315,11 +321,11 @@ export function emitEnemyDefEntries(
         // (2026-10-20): the second's `[friendly offensive CD active]` tag
         // is a fact of the second, not of the save — its absence read as
         // "nothing of ours was running" (0deb726b 0:47 Spirit Link Totem)
-        line = `${d.spellName} (area)${burstStr}`;
+        line = `${d.spellName} (${withEarly("area")})${burstStr}`;
       } else if (d.kind === "passive") {
         // fact10 D25 (user 2026-11-04): a passive absorb proc — what it
         // absorbed, how long it was up, that nobody pressed it
-        line = `${d.spellName} (${enemySaveEffectNote("absorb", d.absorbedAmount, dur)}) ${ENEMY_DEF_NO_PRESS_TAG}${burstStr}`;
+        line = `${d.spellName} (${withEarly(enemySaveEffectNote("absorb", d.absorbedAmount, dur))}) ${ENEMY_DEF_NO_PRESS_TAG}${burstStr}`;
       } else if (d.kind === "self-save") {
         // The unit's own defensive outside the wall table, labelled by what
         // it DOES — never by why it was pressed (user ruling 2026-10-11;
@@ -387,7 +393,7 @@ export function emitEnemyDefEntries(
           : d.unseenPress
             ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`
             : "";
-        line = `${d.spellName}${label ? ` (${label})` : ""}${noPress}${burstStr}${hpStr}${selfSaveStr}${karmaStr}${channelStr}`;
+        line = `${d.spellName}${label ? ` (${withEarly(label)})` : ""}${noPress}${burstStr}${hpStr}${selfSaveStr}${karmaStr}${channelStr}`;
       } else {
         // F15 C2: a school-limited immunity says which schools it stops
         // (`immuneLabelOf`)
@@ -440,7 +446,7 @@ export function emitEnemyDefEntries(
         const alsoStr = enemyDefAlsoOnClause(
           alsoOn.map((u) => enemyPid(u.name)),
         );
-        line = `${d.spellName} (${strength}${dur ? `, ${dur}` : ""}${alsoStr})${fromStr}${noPress}${burstStr}${hpStr}`;
+        line = `${d.spellName} (${dur ? `${strength}, ${dur}` : withEarly(strength)}${alsoStr})${fromStr}${noPress}${burstStr}${hpStr}`;
       }
       // Ultimate Penitence is an offensive cooldown (user 2026-10-28) that
       // also shields its caster: one press, one line, the `[ENEMY CD]` one

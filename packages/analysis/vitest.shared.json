@@ -318,6 +318,7 @@
     "test/t475ChargeImpact.test.ts",
     "test/t476StrictNextPress.test.ts",
     "test/t479SummonCut.test.ts",
+    "test/t480EndClause.test.ts",
     "test/t98WallCopyPress.test.ts",
     "test/t99PressedDuringSubSpell.test.ts",
     "test/talentGrantedButtons.test.ts",

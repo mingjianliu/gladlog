@@ -27,12 +27,16 @@
  */
 import {
   ENEMY_DEF_ALSO_ON_RE_SRC,
+  ENEMY_DEF_ENDED_BY_HIT,
   ENEMY_DEF_TAG_RE_SRC,
   enemyDefensiveEvents,
   type IEnemyDefensiveEvent,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { burstSpanSampledPastRoundEnd } from "@gladlog/analysis/src/utils/positionAnalysis";
-import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import {
+  AURA_STILL_UP_AT_ROUND_END,
+  roundEndMs,
+} from "@gladlog/analysis/src/utils/roundEnd";
 import {
   deathTeardownWindowsMs,
   removedInDeathTeardown,
@@ -40,7 +44,11 @@ import {
 
 import { deathMs, type IRoundCtx, secOf, tsOf } from "./ctx";
 
-export const CHECKS = ["deathTeardownEarly", "burstSpanPastRoundEnd"] as const;
+export const CHECKS = [
+  "deathTeardownEarly",
+  "burstSpanPastRoundEnd",
+  "earlyClauseMissing",
+] as const;
 
 /** the inventory's own reach — how far before UNIT_DIED an overkill hit is
  * bucketed — wider than the product's LETHAL_HIT_DEATH_LAG_MS on purpose:
@@ -58,6 +66,16 @@ const LETHAL_DEATH_LAG_MAX_MS = 2000;
 const ENEMY_DEF_EARLY = new RegExp(
   String.raw`^(\d+):(\d\d)\s+${ENEMY_DEF_TAG_RE_SRC}\s+(\d+)\(\S+\) \([^)]*\): (.+?)(?: → (\d+)\(\S+\))? \((?:[^()]*?, )?([\d.]+)s — removed early(?:${ENEMY_DEF_ALSO_ON_RE_SRC})?\)`,
 );
+/** any `[ENEMY DEF]` line, up to its ability's parenthesis or its arrow:
+ * the second, the presser's id, the ability, an external's recipient id */
+const ENEMY_DEF_ANY = new RegExp(
+  String.raw`^(\d+):(\d\d)\s+${ENEMY_DEF_TAG_RE_SRC}\s+(\d+)\(\S+\) \([^)]*\): (.+?)(?: → (\d+)\(\S+\))?(?: \(|$)`,
+);
+/** the early-end clauses the renderer writes (`enemyDef.ts`' `earlyNote`) */
+const EARLY_CLAUSE = new RegExp(
+  String.raw` — (?:dispelled by |stolen by |its target died|ended at death|used up|removed early|a dispel of this spell|${AURA_STILL_UP_AT_ROUND_END}|${ENEMY_DEF_ENDED_BY_HIT})`,
+);
+
 const KITED =
   /^\s*(\d+):(\d\d) \[\w+ burst\] opened .*?\(peak at (\d+):(\d\d)\)/;
 const STAYED = /^\s*(\d+):(\d\d)–(\d+):(\d\d) \[\w+ burst\] /;
@@ -127,6 +145,39 @@ export function run(ctx: IRoundCtx): void {
 
   const endMs = roundEndMs(ctx.legacy);
   for (const line of ctx.lines) {
+    // T480 (GH #258 A7): a line whose event the producer reads as ended
+    // early, or still up at the round's end, or ended by a hit, carries
+    // the clause — whatever its label's kind (e98d91d6 2:07: a purged
+    // Nether Ward printed `(spell reflect)` alone)
+    const a = ENEMY_DEF_ANY.exec(line);
+    if (a) {
+      const caster: any = ctx.unitOfPid(a[3]);
+      const holder: any = a[5] ? ctx.unitOfPid(a[5]) : caster;
+      if (caster && holder) {
+        const pressS = +a[1]! * 60 + +a[2]!;
+        const d = enemyDefEventsOf(ctx, caster).find(
+          (x) =>
+            Math.floor(x.atSeconds) === pressS &&
+            a[4]!.startsWith(x.spellName) &&
+            (a[5] === undefined
+              ? x.kind !== "external" &&
+                (x.recipientId === undefined || x.recipientId === caster.id)
+              : x.kind === "external" && x.recipientId === holder.id),
+        );
+        if (d && (d.removedEarly || d.upAtRoundEnd || d.endedByHit)) {
+          ctx.bump("earlyClauseMissing");
+          if (!EARLY_CLAUSE.test(line))
+            ctx.violate(
+              "earlyClauseMissing",
+              d.kind ?? "self",
+              ctx.start + pressS * 1000,
+              `${caster.name}|${a[4]}|${pressS}`,
+              `${a[4]}: the producer reads it ${d.removedEarly ? "ended early" : d.upAtRoundEnd ? "still up at the round's end" : "ended by a hit"}; the line carries no clause`,
+              line,
+            );
+        }
+      }
+    }
     const e = ENEMY_DEF_EARLY.exec(line);
     if (e) {
       const holder: any = ctx.unitOfPid(e[5] ?? e[3]);
