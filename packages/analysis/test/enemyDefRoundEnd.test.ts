@@ -308,6 +308,10 @@ describe("the round's end is one instant, stated once", () => {
     expect(shuffle).toContain("first player death");
     const other = roundEndLegend("3v3").join("\n");
     expect(other).toContain("the end of the log");
+    // T490 (R125 / R131): where the analysis stops, not the log's end alone
+    expect(other).toContain("where the analysis stops");
+    expect(other).toContain("the first death not traded within 5 s");
+    expect(other).toContain("a player leaving the arena");
     expect(other).not.toContain("first player death");
     expect(roundEndLegend(undefined)).toEqual(roundEndLegend("2v2"));
   });

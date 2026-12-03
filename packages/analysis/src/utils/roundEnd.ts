@@ -55,7 +55,10 @@ export const ROUND_ENDED_WORDS = "the round ended";
  * round's `endTime` is at most that death + 2 s — the `[MATCH END]` line is
  * 2 s after the first `[DEATH]` line in 1,993 of the 605 capture's 2,395
  * Solo Shuffle prompts, 0–1 s in 399 — and its units keep the lines that
- * follow); any other bracket ends where its log does.
+ * follow); any other bracket ends where the analysis stops — `roundOver`'s
+ * rule in words (pipeline T490, rulings R125 / R131; branch review
+ * 85-tk-L3-T490-1 #18: it said "the end of the log" beside a `[MATCH END]`
+ * that says the log runs on), wording settled 2026-12-03.
  *
  * Before it the prompt showed two: `[ENEMY DEF] … (Ns — still up when the
  * round ended)` counted to the LOG's end while the control lines (and the
@@ -73,7 +76,8 @@ export function roundEndLegend(bracket: string | undefined): string[] {
     : [
         // not the bracketed tag: readers find the MATCH END line by it
         "  `the round ended` on any line (`still up …`, `still on them …`, `still channeling …`, `no end logged; …`) = one instant:",
-        "    the end of the log, the second the timeline's last line (MATCH END) prints.",
+        "    where the analysis stops, the second the timeline's last line (MATCH END) prints — the first death not traded within 5 s",
+        "    (a death on each side within 5 s is a trade), or a player leaving the arena; with neither, the end of the log.",
       ];
 }
 
