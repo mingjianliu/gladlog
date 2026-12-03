@@ -952,6 +952,27 @@ function isLoggedAfterClose(
   );
 }
 
+/** Was this row logged outside the aura's own rows — in its opening
+ * millisecond before the row that applied it (`openRow`), or in its closing
+ * one at or after the row that closed it (`closeRow`, `isLoggedAfterClose`)?
+ * Codex 85-tk-L9-T505-1 #1: 0d211b8b r1 2:27.429, a Bursting Growth refusal
+ * seven rows before Blessing of Protection's APPLIED of the same
+ * millisecond. */
+export function isLoggedOutsideAuraRows(
+  row: { logLine: { timestamp: number; lineIndex?: number } },
+  openRow: IAuraCloseRow | undefined,
+  closeRow: IAuraCloseRow | undefined,
+): boolean {
+  const li = row.logLine.lineIndex;
+  return (
+    isLoggedAfterClose(row, closeRow) ||
+    (openRow !== undefined &&
+      li !== undefined &&
+      row.logLine.timestamp === openRow.ms &&
+      li < openRow.lineIndex)
+  );
+}
+
 const ALL_SCHOOLS_MASK = 0x7f;
 /**
  * User ruling R102 (2026-11-20, pipeline T166: "挡不到就不印"): does the
@@ -1046,6 +1067,9 @@ export function wallRefusedAttackOf(
   toMs: number,
   isDamaging: (spellId: string) => boolean | undefined,
   closeRow?: IAuraCloseRow,
+  /** the row that opened the aura the span starts on: a row of that
+   * millisecond logged before it met no aura (`isLoggedOutsideAuraRows`) */
+  openRow?: IAuraCloseRow,
 ): boolean {
   const immunities = (res?.components ?? []).filter(
     (c) => c.kind === "immunity",
@@ -1060,7 +1084,7 @@ export function wallRefusedAttackOf(
         m.destUnitId !== targetId ||
         m.logLine.timestamp < fromMs ||
         m.logLine.timestamp > toMs ||
-        isLoggedAfterClose(m, closeRow)
+        isLoggedOutsideAuraRows(m, openRow, closeRow)
       )
         return false;
       const swing = (m.logLine.event as string).startsWith("SWING");

@@ -2265,6 +2265,68 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(swingMissed.attribution?.immunityBaited).toBe(false);
   });
 
+  it("R133 (codex 85-tk-L9-T505-1 #1 / #3): the up-span ends on the aura's own rows, and a hit is in its share only when it stops every school of it", async () => {
+    await ensureAnalysisData();
+    const CLOAK = "31224";
+    const SUNFIRE = "164815";
+    const row = (r: any, lineIndex: number): any => ({
+      ...r,
+      logLine: { ...r.logLine, lineIndex },
+    });
+    // Cloak of Shadows 11–13 s: its APPLIED is row 100, its REMOVED row 200
+    const cloaked = () => {
+      const [applied, removed] = up(CLOAK, "e1", "e1", 11, 13);
+      return stunned({
+        auraEvents: [
+          ...stunAuras("e1", KIDNEY, 10, 5),
+          row(applied, 100),
+          row(removed, 200),
+        ],
+        spellCastEvents: [press(CLOAK, "0000000000000000", 11)],
+      });
+    };
+    const at = (school: string, atS: number, amount: number): any => ({
+      ...dmg("f1", "e1", atS, amount),
+      spellId: school === "0x1" ? "1" : SUNFIRE,
+      spellSchoolId: school,
+    });
+    const after = at("0x40", 14, 80_000);
+    // #1, the opening edge: a magic attack refused in Cloak's own
+    // millisecond counts only when it is logged after Cloak's APPLIED
+    const refusedAt = (lineIndex: number) =>
+      run(cloaked(), {
+        ...attacker([at("0x1", 12, 20_000), after]),
+        missesOut: [
+          {
+            destUnitId: "e1",
+            spellId: SUNFIRE,
+            spellSchoolId: "0x40",
+            missType: "IMMUNE",
+            logLine: {
+              event: LogEvent.SPELL_MISSED,
+              timestamp: ms(11),
+              parameters: [],
+              lineIndex,
+            },
+          },
+        ],
+      });
+    expect(refusedAt(93).attribution?.immunityBaited).toBe(false);
+    expect(refusedAt(107).attribution?.immunityBaited).toBe(true);
+    // #1, the closing edge: a swing of Cloak's last millisecond landed under
+    // it only when it is logged before the REMOVED
+    const swingAt = (lineIndex: number) =>
+      run(cloaked(), attacker([row(at("0x1", 13, 20_000), lineIndex), after]));
+    expect(swingAt(199).attribution?.immunityBaited).toBe(false);
+    expect(swingAt(201).attribution?.immunityBaited).toBe(true);
+    // #3: a physical+shadow hit lands through Cloak — not in its share; a
+    // shadow one is
+    const mixed = run(cloaked(), attacker([at("0x21", 12, 20_000), after]));
+    expect(mixed.attribution?.immunityBaited).toBe(false);
+    const shadow = run(cloaked(), attacker([at("0x20", 12, 20_000), after]));
+    expect(shadow.attribution?.immunityBaited).toBe(true);
+  });
+
   it("A7-补: Anti-Magic Shell is the save only when at least half of the team's damage was magic", async () => {
     await ensureAnalysisData();
     const dk = () =>

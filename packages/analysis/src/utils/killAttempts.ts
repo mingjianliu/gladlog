@@ -76,6 +76,7 @@ import {
   resolveMitigation,
   strongestComponentPct,
 } from "../data/mitigationComponents";
+import { immunityMaskStopsSchool } from "../data/mitigationData";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import {
   ENEMY_AREA_SAVE_IDS,
@@ -85,7 +86,9 @@ import {
 import { buffFullDurationForCaster } from "./buffDuration";
 import {
   burstCastSpan,
+  type IAuraCloseRow,
   immunityWallOfMask,
+  isLoggedOutsideAuraRows,
   KILL_CREDIT_SLACK_S,
   petsOf,
   roundDamageEvidenceOf,
@@ -1920,18 +1923,25 @@ export function killAttemptSchoolSaveCovers(
 /** A30 (b711d4ac): a school-limited immunity (Blessing of Protection,
  * Spellwarding, Cloak of Shadows — `limitedImmunitySchoolMask`) is "a full
  * immunity" of an attempt only when it covers the attempt's damage; with no
- * damage at all it does (an immune hit is a MISS with no amount). One
- * reading for `attributeFailure` and scan5 t380's
- * `killAttemptImmunityCoverage`. */
+ * damage at all it does (an immune hit is a MISS with no amount). A hit
+ * counts as covered only when the immunity stops EVERY school of it
+ * (`immunityMaskStopsSchool`, the refusal test's own reading — codex
+ * 85-tk-L9-T505-1 #3: a physical+shadow hit lands through Cloak of Shadows,
+ * so it is not in Cloak's share). One reading for `attributeFailure` and
+ * scan5 t380's `killAttemptImmunityCoverage`. */
 export function killAttemptImmunityCovers(
   spellId: string,
   damageBySchool: () => Record<string, number>,
 ): boolean {
-  return killAttemptSchoolSaveCovers(
-    limitedImmunitySchoolMask(spellId),
-    damageBySchool,
-    true,
-  );
+  const mask = limitedImmunitySchoolMask(spellId);
+  if (mask === undefined) return true;
+  let total = 0;
+  let covered = 0;
+  for (const [school, amount] of Object.entries(damageBySchool())) {
+    total += amount;
+    if (immunityMaskStopsSchool(mask, Number(school))) covered += amount;
+  }
+  return total > 0 ? covered / total >= SCHOOL_SAVE_MIN_SHARE : true;
 }
 
 /** R133 (user ruling 2026-12-03, GH #258 D1): the span a school-limited
@@ -1967,12 +1977,20 @@ export function killAttemptImmunityUpSpanMs(
  *    working: what it refuses lands nothing, so no share can show it), or
  *  - its schools are at least `SCHOOL_SAVE_MIN_SHARE` of the damage aimed
  *    at the target (`killAttemptDamageBySchool`, landed plus absorbed, every
- *    source), with no damage at all reading "covers" as before.
+ *    source; a hit in its share only when it stops every school of it,
+ *    `killAttemptImmunityCovers`), with no damage at all reading "covers"
+ *    as before.
+ * Where the span starts on the immunity's application or ends on its logged
+ * close, the rows of that millisecond on the far side of the aura's own row
+ * are outside it (`killAttemptImmunityRowBounds`).
  * An immunity with no school limit covers. One reading for
  * `attributeFailure` and scan5 t380's `killAttemptImmunityCoverage`.
  */
 export function killAttemptImmunityCoversUpTime(
-  iv: Pick<ISaveAuraInterval, "spellId" | "fromS" | "toS" | "untargetableToS">,
+  iv: Pick<
+    ISaveAuraInterval,
+    "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
+  >,
   target: ICombatUnit,
   /** the attacking side's units and their pets (`killAttemptAttackersOf`) */
   attackers: readonly ICombatUnit[],
@@ -1984,8 +2002,19 @@ export function killAttemptImmunityCoversUpTime(
 ): boolean {
   const mask = limitedImmunitySchoolMask(iv.spellId);
   if (mask === undefined) return true;
-  const up = killAttemptImmunityUpSpanMs(iv, matchStartMs, fromMs, creditToMs);
-  if (!up) return true;
+  const span = killAttemptImmunityUpSpanMs(
+    iv,
+    matchStartMs,
+    fromMs,
+    creditToMs,
+  );
+  if (!span) return true;
+  const { openRow, closeRow, up } = killAttemptImmunityRowBounds(
+    iv,
+    target,
+    matchStartMs,
+    span,
+  );
   if (
     wallRefusedAttackOf(
       immunityWallOfMask(iv.spellId, mask),
@@ -1994,18 +2023,83 @@ export function killAttemptImmunityCoversUpTime(
       up.fromMs,
       up.toMs,
       roundDamageEvidenceOf(attackers),
+      closeRow,
+      openRow,
     )
   )
     return true;
+  const inside = <R extends { logLine: { timestamp: number } }>(
+    rows: readonly R[] | undefined,
+  ): R[] =>
+    (rows ?? []).filter((r) => !isLoggedOutsideAuraRows(r, openRow, closeRow));
+  const bounded =
+    openRow || closeRow
+      ? {
+          ...target,
+          damageIn: inside(target.damageIn),
+          absorbsIn: inside(target.absorbsIn),
+        }
+      : target;
   return killAttemptImmunityCovers(iv.spellId, () =>
     killAttemptDamageBySchool(
-      target,
+      bounded,
       up.fromMs,
       up.toMs,
       sides,
       recordsAttackSpell,
     ),
   );
+}
+
+/** Codex 85-tk-L9-T505-1 #1: the up-span's ends as log rows. Where the
+ * span starts on the immunity's own application, a row of that millisecond
+ * logged before its APPLIED / REFRESH row met no immunity (0d211b8b r1
+ * 2:27.429: Bursting Growth refused seven rows before Blessing of
+ * Protection's APPLIED); where it ends on the immunity's logged close
+ * (`toRow`), a row of that millisecond logged after it met none either
+ * (de880322 r6 1:50.408: an absorb one row after Cloak of Shadows'
+ * REMOVED). The span's ends are then the rows' own milliseconds. */
+function killAttemptImmunityRowBounds(
+  iv: Pick<
+    ISaveAuraInterval,
+    "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
+  >,
+  target: ICombatUnit,
+  matchStartMs: number,
+  span: { fromMs: number; toMs: number },
+): {
+  openRow?: IAuraCloseRow;
+  closeRow?: IAuraCloseRow;
+  up: { fromMs: number; toMs: number };
+} {
+  const up = { ...span };
+  let openRow: IAuraCloseRow | undefined;
+  let closeRow: IAuraCloseRow | undefined;
+  const startMs = matchStartMs + iv.fromS * 1000;
+  if (Math.abs(span.fromMs - startMs) < 1) {
+    const opened = (target.auraEvents ?? []).find(
+      (a) =>
+        a.spellId === iv.spellId &&
+        (iv.srcUnitId === undefined || a.srcUnitId === iv.srcUnitId) &&
+        Math.abs(a.logLine.timestamp - startMs) < 1 &&
+        (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+          a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+    );
+    const li = opened?.logLine.lineIndex;
+    if (opened && li !== undefined) {
+      openRow = { ms: opened.logLine.timestamp, lineIndex: li };
+      up.fromMs = openRow.ms;
+    }
+  }
+  if (
+    iv.untargetableToS === undefined &&
+    iv.toRow !== undefined &&
+    Math.abs(span.toMs - iv.toRow.ms) < 1
+  ) {
+    closeRow = iv.toRow;
+    up.toMs = closeRow.ms;
+  }
+  return { openRow, closeRow, up };
 }
 
 /** The attempt's attackers as `killAttemptImmunityCoversUpTime` reads them:
@@ -2021,7 +2115,10 @@ export function killAttemptAttackersOf(
 /** `killAttemptImmunityCoversUpTime` with the round's sides, attack-spell
  * reading and attackers built from `combat` — what the gate reads. */
 export function killAttemptImmunityCoversUpTimeOf(
-  iv: Pick<ISaveAuraInterval, "spellId" | "fromS" | "toS" | "untargetableToS">,
+  iv: Pick<
+    ISaveAuraInterval,
+    "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
+  >,
   target: ICombatUnit,
   friendlies: readonly ICombatUnit[],
   fromMs: number,
