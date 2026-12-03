@@ -62,6 +62,21 @@ describe("T475 — Charge 100 → 126664 的落地行", () => {
     expect(isNoPressRow(late, [press, late])).toBe(false);
   });
 
+  it("同一毫秒:落地行记在按键行之后才是这次按键的(codex -1 #2:2a2e57bf r3 0:06 相邻两行)", () => {
+    // makeSpellCastEvent numbers lineIndex in creation order = log order
+    const press = row("100", 6_578);
+    const impact = row("126664", 6_578);
+    const rows = [press, impact];
+    expect(pressImpactRow(press, rows)).toBe(impact);
+    expect(isNoPressRow(impact, rows)).toBe(true);
+    expect(filterRealPresses(rows)).toEqual([press]);
+    // logged before the press row: not its impact
+    const early = row("126664", 9_000);
+    const late = row("100", 9_000);
+    expect(isNoPressRow(early, [late, early])).toBe(false);
+    expect(pressImpactRow(late, [late, early])).toBeUndefined();
+  });
+
   it("两次 Charge 各认各的落地行", () => {
     const p1 = row("100", 10_000);
     const i1 = row("126664", 10_700);

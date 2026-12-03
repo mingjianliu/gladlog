@@ -520,10 +520,12 @@ export function isPressImpactRow<
   if (!e.spellId || e.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS)
     return false;
   const t = e.logLine.timestamp;
+  // a press in the impact's own millisecond too: the line order decides
+  // (`pressFollowUpCastRows`)
   return rows.some(
     (p) =>
       p !== e &&
-      p.logLine.timestamp < t &&
+      p.logLine.timestamp <= t &&
       p.logLine.timestamp >= t - CAST_MISS_WINDOW_MS &&
       !!p.spellId &&
       !!PRESS_TRIGGERED_CAST_IDS.get(p.spellId)?.includes(e.spellId!) &&

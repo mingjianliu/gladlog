@@ -624,7 +624,7 @@ export interface IPressCastRow {
   spellName?: string;
   destUnitId?: string;
   timestamp: number;
-  logLine?: { event?: unknown };
+  logLine?: { event?: unknown; lineIndex?: number };
 }
 
 /** The caster's cast rows and the unit its press was aimed at, for
@@ -711,11 +711,26 @@ export function pressFollowUpCastRows<T extends IPressCastRow>(
             getEnglishSpellName(c.spellId!, c.spellName ?? "") === name) ||
           !!PRESS_TRIGGERED_CAST_IDS.get(c.spellId!)?.includes(id)),
     );
+  // an impact in the press's own millisecond is the press's when it is
+  // logged after the press's row (T475, codex 85-tk-L6-T475-1 #2: 2a2e57bf
+  // r3 0:06, Charge 100 and its 126664 on consecutive rows of one ms; The
+  // Hunt's 370965 → 370966 in one ms 30 | 16 times on 605 | 1215)
+  const pressLines = success
+    .filter((c) => c.spellId === spellId && c.timestamp === castMs)
+    .map((c) => c.logLine?.lineIndex)
+    .filter((i): i is number => i !== undefined);
+  const pressLine = pressLines.length ? Math.min(...pressLines) : undefined;
+  const after = (c: T) =>
+    c.timestamp > castMs ||
+    (c.timestamp === castMs &&
+      pressLine !== undefined &&
+      c.logLine?.lineIndex !== undefined &&
+      c.logLine.lineIndex > pressLine);
   return success.filter(
     (c) =>
       triggered.includes(c.spellId!) &&
       c.destUnitId === destUnitId &&
-      c.timestamp > castMs &&
+      after(c) &&
       c.timestamp <= castMs + CAST_MISS_WINDOW_MS &&
       c.timestamp < nextOwn &&
       !ownerBetween(c.spellId!, castMs, c.timestamp),
