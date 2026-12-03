@@ -330,12 +330,14 @@ function anotherSchool(ctx: IRoundCtx): void {
     const fact = `${owner.id}#${Math.floor(inst.atSeconds * 10)}`;
     // the stated delay is the cast's bar start or its SUCCESS: the row is
     // the first SUCCESS of that name at or after it, inside the window
-    const cast = successes.find(
+    const named = successes.filter(
       (c) =>
         tsOf(c) >= kickMs + inst.switchDelayS! * 1000 - 1 &&
         tsOf(c) <= kickMs + POST_KICK_WINDOW_S * 1000 + 1 &&
         nameOf(c.spellId, c.spellName ?? "") === name,
     );
+    const lockedMask = spellSchoolMask(inst.interruptedSpellId);
+    const cast = sameNameSwitchCast(named, tsOf, lockedMask);
     if (!cast) {
       ctx.violate(
         AS,
@@ -348,7 +350,7 @@ function anotherSchool(ctx: IRoundCtx): void {
       continue;
     }
     const mask = spellSchoolMask(String(cast.spellId));
-    const locked = spellSchoolMask(inst.interruptedSpellId);
+    const locked = lockedMask;
     if (mask === undefined || locked === undefined) continue;
     // the producer's predicate (`schoolLockedBy`): X is locked only when the
     // lock covers every school X can use — Dark Harvest (Fire + Shadow) in a
@@ -370,6 +372,29 @@ function anotherSchool(ctx: IRoundCtx): void {
       row,
     );
   }
+}
+
+/**
+ * The SUCCESS row a printed switch name stands for. The first row of that
+ * name, except when several rows of the name share its millisecond (codex
+ * 85-tk-L9-T471-1: Voidblade 1245414, mask 106, and 1245412, Physical, both
+ * at 52.402 s): then the one the producer takes, the first whose school the
+ * lock leaves open (`schoolLockedBy`); the first row when none is open.
+ */
+export function sameNameSwitchCast<T extends { spellId: unknown }>(
+  named: readonly T[],
+  tsOf: (c: T) => number,
+  lockedMask: number | undefined,
+): T | undefined {
+  const first = named[0];
+  if (first === undefined || lockedMask === undefined) return first;
+  const tied = named.filter((c) => tsOf(c) === tsOf(first));
+  return (
+    tied.find((c) => {
+      const m = spellSchoolMask(String(c.spellId));
+      return m !== undefined && !schoolLockedBy(m, lockedMask);
+    }) ?? first
+  );
 }
 
 /** The kind a printed "acted on another school … (X" row gets, or null
