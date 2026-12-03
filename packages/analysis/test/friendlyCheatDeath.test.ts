@@ -197,16 +197,39 @@ describe("T482 — a friendly low-health heal proc gets its [PROC] line", () => 
       /^1:35 {2}\[TEAM\] \[PROC\] {3}\[m-R-US\] \(.+\): Nature's Guardian \(heal proc\)$/,
     );
   });
-  it("Blood Draw and Veteran Vitality by their self-applied aura; a proc after the round's end has none", () => {
-    const owner = unit("o", [
-      aura("454871", "o", "o", 42),
-      aura("441387", "o", "o", 90),
-      aura("454871", "o", "o", 185),
-    ]);
+  const gain = (spellId: string, s: number, effectiveAmount = 50_000) => ({
+    ...selfHeal(spellId, "o", s),
+    amount: 50_000,
+    effectiveAmount,
+  });
+  it("Blood Draw and Veteran Vitality by their self-applied aura with the proc's heal behind it; a proc after the round's end has none", () => {
+    const owner = {
+      ...unit("o", [
+        aura("454871", "o", "o", 42),
+        aura("441387", "o", "o", 90),
+        aura("454871", "o", "o", 185),
+      ]),
+      // Blood Draw's drain 374606 in its batch; Veteran Vitality's own
+      // heal-over-time a second in
+      healIn: [gain("374606", 42), gain("441387", 91), gain("374606", 185)],
+    };
     expect(emit(owner, [owner]).lines).toEqual([
       "0:42  [YOU] [PROC]   Blood Draw (heal proc)",
       "1:30  [YOU] [PROC]   Veteran Vitality (heal proc)",
     ]);
+  });
+  it("a Blood Draw that healed nothing prints no line: no heal row, a heal row with no health gained, another spell's heal (5b724629 r6 1:47)", () => {
+    const base = unit("o", [aura("454871", "o", "o", 42)]);
+    expect(emit(base, [base]).lines).toEqual([]);
+    for (const healIn of [
+      [gain("374606", 42, 0)],
+      [gain("48743", 42)],
+      [gain("374606", 45)],
+      [gain("374606", 41)],
+    ]) {
+      const owner = { ...base, healIn };
+      expect(emit(owner, [owner]).lines, JSON.stringify(healIn[0])).toEqual([]);
+    }
   });
   it("Well-Honed Instincts and Gift of the Golden Val'kyr print no such line (one prints as its Frenzied Regeneration, the other heals nothing)", () => {
     const owner = unit("o", [

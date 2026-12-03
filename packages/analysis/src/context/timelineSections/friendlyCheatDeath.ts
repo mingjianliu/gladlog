@@ -18,7 +18,10 @@
  */
 import { type ICombatUnit } from "@gladlog/parser-compat";
 
-import { CRISIS_PROC_ANSWERS } from "../../data/crisisProcAnswers";
+import {
+  CRISIS_PROC_ANSWERS,
+  type CrisisProcAnswer,
+} from "../../data/crisisProcAnswers";
 import {
   auraOnlyActivations,
   UNLOGGED_PRESS_SUFFIX,
@@ -51,7 +54,29 @@ export const HEAL_PROC_NAMES: readonly string[] = [
 ].sort();
 
 /** The legend sentence of a friendly `(heal proc)` line. */
-export const HEAL_PROC_LEGEND = `\`${HEAL_PROC_LABEL}\` on [PROC] = a passive (${HEAL_PROC_NAMES.join(" / ")}) healed that player when their health fell low — not a press, never a timing or choice to judge.`;
+export const HEAL_PROC_LEGEND = `\`${HEAL_PROC_LABEL}\` on [PROC] = a passive (${HEAL_PROC_NAMES.join(" / ")}) healed that player when their health fell low (a proc that healed nothing prints no line) — not a press, never a timing or choice to judge.`;
+
+/** How long after its marker a heal proc's own heal may land: Veteran
+ * Vitality heals over 2 s, Blood Draw's drain is in the marker's batch. */
+export const HEAL_PROC_HEAL_WITHIN_MS = 2500;
+
+/** Did the proc heal its owner — a self → self heal row under one of the
+ * proc's own ids (`triggers`) with health actually gained, from the marker
+ * to `HEAL_PROC_HEAL_WITHIN_MS` after it? */
+export function procHealedOwner(
+  unit: Pick<ICombatUnit, "id"> & Partial<Pick<ICombatUnit, "healIn">>,
+  def: Pick<CrisisProcAnswer, "triggers">,
+  markerMs: number,
+): boolean {
+  return (unit.healIn ?? []).some(
+    (h) =>
+      h.srcUnitId === unit.id &&
+      def.triggers.has(String(h.spellId ?? "")) &&
+      h.logLine.timestamp >= markerMs &&
+      h.logLine.timestamp <= markerMs + HEAL_PROC_HEAL_WITHIN_MS &&
+      (h.effectiveAmount ?? h.amount ?? 0) > 0,
+  );
+}
 
 /** Cauterize's aura and heal stand within a second of each other, as
  * `effectSaves` joins them for `[ENEMY DEF]`. */
@@ -91,6 +116,16 @@ export function emitFriendlyCheatDeathEntries(ctx: {
             ? HEAL_PROC_LABEL
             : undefined;
       if (label === undefined) continue;
+      // `(heal proc)` states a heal: an aura marker prints only with the
+      // proc's own heal on the unit behind it (codex 85-tk-L1-T482-1 #1,
+      // 5b724629 r6 1:47: Blood Draw's buff went up, its drain was absorbed
+      // and healed nothing — 605 6 | 1215 10 such procs)
+      if (
+        label === HEAL_PROC_LABEL &&
+        def.via === "aura" &&
+        !procHealedOwner(u, def, def.t)
+      )
+        continue;
       const ms = def.t;
       if (ms < matchStartMs || ms > endMs) continue;
       // one proc's two markers name it once

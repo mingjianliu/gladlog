@@ -14,7 +14,14 @@ const BLOOD_DRAW = "454871";
 
 const scan = (
   lines: string[],
-  opts: { heals?: number[]; auras?: number[] },
+  opts: {
+    heals?: number[];
+    auras?: number[];
+    /** the drain's health gained behind each Blood Draw aura (default: some) */
+    drain?: number;
+    /** a death: it ends the ctx's own cut, not a 3v3 timeline */
+    deathAt?: number;
+  },
 ) => {
   const owner: any = {
     id: "o",
@@ -32,7 +39,14 @@ const scan = (
     id: "m",
     name: "Knight",
     reaction: 1,
-    healIn: [],
+    healIn: (opts.auras ?? []).map((s) => ({
+      spellId: "374606",
+      srcUnitId: "m",
+      destUnitId: "m",
+      amount: 40_000,
+      effectiveAmount: opts.drain ?? 40_000,
+      logLine: { event: "SPELL_HEAL", timestamp: at(s) },
+    })),
     auraEvents: (opts.auras ?? []).map((s) => ({
       spellId: BLOOD_DRAW,
       srcUnitId: "m",
@@ -62,7 +76,20 @@ const scan = (
     players: [owner, mate, enemy],
     unitOfPid: (pid: string) => (pid === "2" ? mate : undefined),
     start: START,
-    roundEndAt: at(180),
+    // the ctx's own cut is the first death; the timeline's is `roundEndMs`
+    roundEndAt: at(opts.deathAt ?? 180),
+    legacy: {
+      startTime: START,
+      endTime: at(180),
+      startInfo: { bracket: "3v3" },
+      units: {
+        o: {
+          ...owner,
+          info: {},
+          deathRecords: opts.deathAt ? [{ timestamp: at(opts.deathAt) }] : [],
+        },
+      },
+    },
     roundKey: "r",
     violate: (_c: string, kind: string) => seen.push(kind),
     bump: () => counted++,
@@ -92,6 +119,18 @@ describe("scan5/t190 friendlyHealProcLine (T482)", () => {
       "noLine | Nature's Guardian",
       "noProc | Blood Draw",
     ]);
+  });
+  it("a Blood Draw whose drain gained no health wants no line, and a line for it has no proc", () => {
+    expect(scan([], { auras: [42.5], drain: 0 })).toEqual({
+      seen: [],
+      counted: 0,
+    });
+    expect(scan([TEAM], { auras: [42.5], drain: 0 }).seen).toEqual([
+      "noProc | Blood Draw",
+    ]);
+  });
+  it("a 3v3 round runs on past its first death: a proc after it is the timeline's (9a69fc17 r1)", () => {
+    expect(scan([YOU], { heals: [61.2], deathAt: 50 }).seen).toEqual([]);
   });
   it("a proc after the round's end wants no line; two rows of one proc are one", () => {
     expect(scan([], { heals: [185] })).toEqual({ seen: [], counted: 0 });

@@ -23,8 +23,10 @@
  *  - `friendlyHealProcLine` (pipeline T482, GH #258 A6): the owner's and
  *    the teammates' low-health heal procs, both ways. Raw rows: the unit's
  *    own heal row (a `heal` marker) or its self → self SPELL_AURA_APPLIED
- *    (an `aura` marker) under a `CRISIS_PROC_ANSWERS` id that carries
- *    `friendlyLine`, inside the round, one per unit and talent per second.
+ *    (an `aura` marker, with one of the proc's own heal rows gaining
+ *    health behind it) under a `CRISIS_PROC_ANSWERS` kind-proc id, less the
+ *    gate's own `NO_HEAL_PROC_LINE`, inside the timeline's round
+ *    (`roundEndMs`), one per unit and talent per second.
  *    `noLine`: such a proc with no `<name> (heal proc)` line of that unit
  *    in its second or the one beside it. `noProc`: a `[YOU]` / `[TEAM]
  *    [PROC] … (heal proc)` line with no such row of the unit it names in
@@ -32,6 +34,7 @@
  */
 import { CRISIS_PROC_ANSWERS } from "@gladlog/analysis/src/data/crisisProcAnswers";
 import INVENTORY from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { fmtS, type IRoundCtx, nameOf } from "./ctx";
 
@@ -125,40 +128,76 @@ export function run(ctx: IRoundCtx): void {
 const HEAL_PROC_LINE =
   /^\s*(\d+):(\d\d)\s+\[(YOU|TEAM)\] \[PROC\]\s+(?:(\d+)\([^)]*\) \([^)]*\): )?(.+?) \(heal proc\)/;
 
+/** The kind-proc markers the check does NOT want a `(heal proc)` line for,
+ * by the talent's name — the gate's own list, so that clearing the
+ * product's `friendlyLine` flags leaves the expectations standing (codex
+ * 85-tk-L1-T482-1 #4). Well-Honed Instincts prints as the Frenzied
+ * Regeneration it casts; Gift of the Golden Val'kyr heals nothing. */
+const NO_HEAL_PROC_LINE: ReadonlySet<string> = new Set([
+  "Well-Honed Instincts",
+  "Gift of the Golden Val'kyr",
+]);
+/** the product's `HEAL_PROC_HEAL_WITHIN_MS`, restated: raw rows */
+const HEAL_WITHIN_MS = 2500;
+
 /** T482 `friendlyHealProcLine` — see the header. */
 export function runFriendlyHealProc(ctx: IRoundCtx): void {
   const C = "friendlyHealProcLine";
   const owner = ctx.owner;
   if (!owner) return;
+  // the timeline's own end (a 3v3 round runs on past its first death —
+  // codex #2, 9a69fc17 r1: a proc at 1:55 after a death at 1:52)
+  const endAt = ctx.legacy ? roundEndMs(ctx.legacy as never) : ctx.roundEndAt;
+  const wanted = (name: string, kind: string) =>
+    kind === "proc" && !NO_HEAL_PROC_LINE.has(name);
   const friends = (ctx.players as any[]).filter(
     (u) => u.reaction === owner.reaction,
   );
   const procs: Array<{ unitId: string; name: string; ms: number }> = [];
   for (const u of friends) {
+    const selfHeals = ((u.healIn ?? []) as any[]).filter(
+      (h) => h.srcUnitId === u.id,
+    );
     const rows: Array<{ name: string; ms: number }> = [];
     for (const a of (u.auraEvents ?? []) as any[]) {
       const def = CRISIS_PROC_ANSWERS.get(String(a.spellId ?? ""));
       if (
-        def?.friendlyLine &&
-        def.via === "aura" &&
-        a.logLine?.event === "SPELL_AURA_APPLIED" &&
-        a.srcUnitId === u.id &&
-        a.destUnitId === u.id
+        !def ||
+        !wanted(def.name, def.kind) ||
+        def.via !== "aura" ||
+        a.logLine?.event !== "SPELL_AURA_APPLIED" ||
+        a.srcUnitId !== u.id ||
+        a.destUnitId !== u.id
       )
-        rows.push({ name: def.name, ms: a.logLine.timestamp });
+        continue;
+      const ms = a.logLine.timestamp as number;
+      // a line only for a proc that healed: one of its own heal rows with
+      // health gained, from the marker on
+      if (
+        selfHeals.some(
+          (h) =>
+            def.triggers.has(String(h.spellId ?? "")) &&
+            h.logLine.timestamp >= ms &&
+            h.logLine.timestamp <= ms + HEAL_WITHIN_MS &&
+            (h.effectiveAmount ?? h.amount ?? 0) > 0,
+        )
+      )
+        rows.push({ name: def.name, ms });
     }
-    for (const h of (u.healIn ?? []) as any[]) {
+    for (const h of selfHeals) {
       const def = CRISIS_PROC_ANSWERS.get(String(h.spellId ?? ""));
-      if (def?.friendlyLine && def.via === "heal" && h.srcUnitId === u.id)
+      if (def && wanted(def.name, def.kind) && def.via === "heal")
         rows.push({ name: def.name, ms: h.logLine.timestamp });
     }
     rows.sort((a, b) => a.ms - b.ms);
     const last = new Map<string, number>();
     for (const r of rows) {
+      // bounds first: a row before the round is not what a later one
+      // repeats (codex #6)
+      if (r.ms < ctx.start || r.ms > endAt) continue;
       const prev = last.get(r.name);
       last.set(r.name, r.ms);
       if (prev !== undefined && r.ms - prev <= 1000) continue;
-      if (r.ms < ctx.start || r.ms > ctx.roundEndAt) continue;
       procs.push({ unitId: u.id, ...r });
     }
   }
