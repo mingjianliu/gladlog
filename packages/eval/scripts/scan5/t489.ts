@@ -5,7 +5,8 @@
  * rostered player is printed, naming the summon, and is in no count.
  *
  *  - `summonTargetDispelPrinted`: counted — the round's removals off a
- *    rostered player's summon up to the playable end: the product's own
+ *    rostered player's summon up to the round's end (`roundEndMs`, the
+ *    fold's own cutoff): the product's own
  *    bucket (`IDispelSummary.summonTargetDispels`) and, against it, the log's
  *    rows (SPELL_DISPEL / SPELL_STOLEN by a rostered player or a unit one
  *    owns, on a non-player with a rostered `ownerId`). A violation when no
@@ -39,10 +40,13 @@ import {
   type IDispelEvent,
   reconstructDispelSummary,
 } from "@gladlog/analysis/src/utils/dispelAnalysis";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import type { IRoundCtx } from "./ctx";
 
+/** an inventory, not a rule (codex 85-tk-L8-T489-1b #2) */
+export const MEASURED_ONLY = ["summonTargetDispelShape"] as const;
 export const CHECKS = [
   "summonTargetDispelPrinted",
   "summonTargetDispelShape",
@@ -103,6 +107,11 @@ export function run(ctx: IRoundCtx): void {
   const typeOf = (id: string | undefined) => String(id ?? "").split("-")[0];
   const secOf = (ms: number) => ((ms - ctx.start) / 1000).toFixed(1);
 
+  // the fold's own cutoff (`roundEndMs`, what the timeline is given): a 3v3
+  // round is printed past its first death (codex 85-tk-L8-T489-1b #1,
+  // 84e41a13: a 0:49 removal after a 0:35 death is printed, and the playable
+  // end read it as late)
+  const roundEnd = roundEndMs(ctx.legacy);
   const bucket = bucketOf(ctx);
   const inBucket = new Set<string>();
   for (const e of bucket) {
@@ -113,7 +122,7 @@ export function run(ctx: IRoundCtx): void {
     ctx.bump(S);
     const key = `${e.sourceName}:${e.targetSummonUnitId}:${e.removedSpellId}:${Math.floor(e.timeSeconds)}`;
     const what = `${e.dispelSpellName} (${e.dispelSpellId}) removed ${e.removedSpellName} from a ${typeOf(e.targetSummonUnitId)} at ${e.timeSeconds.toFixed(1)}s`;
-    if (atMs > ctx.roundEndAt) {
+    if (atMs > roundEnd) {
       ctx.violate(S, "after the round's end", atMs, key, what, "");
       continue;
     }
@@ -157,8 +166,7 @@ export function run(ctx: IRoundCtx): void {
       if (ev !== LogEvent.SPELL_DISPEL && ev !== LogEvent.SPELL_STOLEN)
         continue;
       if (!a.extraSpellId || seen.has(a.logLine)) continue;
-      if (playerById.has(a.destUnitId) || a.timestamp > ctx.roundEndAt)
-        continue;
+      if (playerById.has(a.destUnitId) || a.timestamp > roundEnd) continue;
       seen.add(a.logLine);
       const key = `${u.id}:${a.destUnitId}:${a.extraSpellId}:${Math.floor((a.timestamp - ctx.start) / 1000)}`;
       const what = `${a.spellName} (${a.spellId}) removed ${a.extraSpellName} from a ${typeOf(a.destUnitId)} at ${secOf(a.timestamp)}s`;
@@ -197,7 +205,7 @@ export function run(ctx: IRoundCtx): void {
           (c.spellId === MASS_DISPEL ||
             DISPEL_EFFECT_PRESS_IDS[c.spellId] === MASS_DISPEL) &&
           c.logLine.timestamp >= ctx.start &&
-          c.logLine.timestamp <= ctx.roundEndAt,
+          c.logLine.timestamp <= roundEnd,
       ).length;
       if (+m[1]! <= presses) continue;
       ctx.violate(
