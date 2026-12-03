@@ -1,0 +1,105 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- legacy parse objects (units, auraEvents) */
+/**
+ * scan5/t490.ts — pipeline ticket T490 (GH #258 A4, GH #225 R6; user ruling
+ * R125, 2026-12-02): a player leaving the arena ends the analysed span at
+ * that instant, like the round's end. A leave is the arena's Dampening aura
+ * coming off a living player (51cdd502: our Holy Priest's Dampening removed
+ * at 3:44.5, the teammate died at 3:50.5, and the death's lines read the
+ * priest as present).
+ *
+ *  - `lineAfterArenaLeave`: counted — every timestamped line of a round in
+ *    which a player left. Violation: the line's second is after the second
+ *    of the round's first leave. Kind: the line's tag.
+ *  - out of the total, `inventory | first leave before the logged end by`:
+ *    one fact per round with a leave, by how long before the round's
+ *    logged end it was (the round's own end takes the aura off every
+ *    player up to a few hundred ms before the end row), and whether
+ *    another living player kept the aura at least a second longer.
+ */
+import { type IRoundCtx, tsOf } from "./ctx";
+
+export const CHECKS = ["lineAfterArenaLeave"] as const;
+const INVENTORY = "first leave before the logged end by";
+export const outOfTotalKind = (kind: string): boolean =>
+  kind.startsWith(INVENTORY);
+
+const DAMPENING = "110310";
+/** a death's aura removals are logged up to this long before UNIT_DIED */
+const DEATH_ROW_MS = 100;
+const LINE = /^\s*(\d+):(\d\d)\s+(?:\[(?:YOU|TEAM|ENEMY)\] )?\[([A-Z][A-Z ]*)/;
+
+const bucket = (ms: number): string =>
+  ms <= 500
+    ? "≤0.5 s"
+    : ms <= 1000
+      ? "≤1 s"
+      : ms <= 2000
+        ? "≤2 s"
+        : ms <= 5000
+          ? "≤5 s"
+          : ">5 s";
+
+export function run(ctx: IRoundCtx): void {
+  const C = "lineAfterArenaLeave";
+  let first: { unit: any; ms: number } | undefined;
+  const offAt = new Map<string, number | undefined>();
+  for (const unit of ctx.players) {
+    let ms: number | undefined;
+    for (const a of (unit.auraEvents ?? []) as any[])
+      if (
+        String(a.spellId) === DAMPENING &&
+        a.logLine.event === "SPELL_AURA_REMOVED" &&
+        tsOf(a) >= ctx.start &&
+        tsOf(a) <= ctx.end &&
+        (ms === undefined || tsOf(a) < ms)
+      )
+        ms = tsOf(a);
+    offAt.set(unit.id, ms);
+    if (ms === undefined) continue;
+    if (
+      ((unit.deathRecords ?? []) as any[]).some(
+        (d) => d.timestamp <= ms! + DEATH_ROW_MS,
+      )
+    )
+      continue;
+    if (!first || ms < first.ms) first = { unit, ms };
+  }
+  if (!first) return;
+  const leave = first;
+  if (ctx.firstOwnerOfRound) {
+    const stayed = ctx.players.some((u: any) => {
+      if (u.id === leave.unit.id) return false;
+      if (
+        ((u.deathRecords ?? []) as any[]).some(
+          (d) => d.timestamp <= leave.ms + 1000,
+        )
+      )
+        return false;
+      const off = offAt.get(u.id);
+      return off === undefined || off >= leave.ms + 1000;
+    });
+    ctx.violate(
+      C,
+      `${INVENTORY} ${bucket(ctx.end - leave.ms)}${stayed ? ", another player stayed ≥ 1 s" : ""}`,
+      leave.ms,
+      `${leave.unit.name}#left`,
+      `${leave.unit.name} left at ${((leave.ms - ctx.start) / 1000).toFixed(2)}s; the round ends ${((ctx.end - ctx.start) / 1000).toFixed(2)}s`,
+    );
+  }
+  const leaveSec = Math.floor((leave.ms - ctx.start) / 1000);
+  ctx.lines.forEach((l, i) => {
+    const m = LINE.exec(l);
+    if (!m) return;
+    ctx.bump(C);
+    const sec = Number(m[1]) * 60 + Number(m[2]);
+    if (sec <= leaveSec) return;
+    ctx.violate(
+      C,
+      `[${m[3]!.trim()}]`,
+      ctx.start + sec * 1000,
+      `line#${i}`,
+      `a line at ${m[1]}:${m[2]}; ${leave.unit.name} left at ${((leave.ms - ctx.start) / 1000).toFixed(2)}s (the round ends ${((ctx.end - ctx.start) / 1000).toFixed(2)}s)`,
+      l.trim().slice(0, 200),
+    );
+  });
+}
