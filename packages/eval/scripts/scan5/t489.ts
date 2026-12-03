@@ -17,7 +17,10 @@
  *    deliberate removal — the removed effect followed by `(off <owner
  *    pid>(…` (`minorDispelOffSummon`, the printed form); when every line
  *    saying a High / Critical one ends with the tail; or when a passive /
- *    rider one is printed in the pre-ruling form (`passive: printed`).
+ *    rider one is printed — in the pre-ruling form (`passive: printed`), or
+ *    inside a passive part's count (`passive: printed in a part's count`:
+ *    the remover's passive parts of that spell count more than the instants
+ *    its removals off players can make; an upper bound).
  *    Kinds: `deliberate` and the target GUID's type; `row not in
  *    the bucket` for a log row the product does not hold. Per effect, not
  *    per row: two removals of one effect off one owner's summons by one
@@ -25,7 +28,7 @@
  *    first form asked only for the owner's pid on any line of the remover).
  *  - `summonTargetDispelShape`: an inventory of the same removals, none a
  *    violation of a rule — `priority <P>` for a High / Critical one,
- *    `passive, not printed: <GUID type>` for the ones the ruling leaves out,
+ *    `passive: <GUID type>` for the ones the ruling leaves out,
  *    `after the round's end` (not printed, codex #7), `no rostered owner:
  *    <GUID type>` for a log row on a non-player no roster player owns (the
  *    upper bound of codex #3's unresolved owner).
@@ -36,6 +39,7 @@
  */
 import {
   DISPEL_EFFECT_PRESS_IDS,
+  MINOR_DISPEL_CAST_MERGE_S,
   MINOR_DISPEL_FOLD_TAIL,
   minorDispelOffSummon,
   summonRemovalIsPrinted,
@@ -120,6 +124,11 @@ export function run(ctx: IRoundCtx): void {
   // end read it as late)
   const roundEnd = roundEndMs(ctx.legacy);
   const bucket = bucketOf(ctx);
+  /** remover pid + dispelling spell of the passive removals off a summon */
+  const passiveOffSummon = new Map<
+    string,
+    { pid: string; spellId: string; name: string }
+  >();
   const inBucket = new Set<string>();
   for (const e of bucket) {
     const atMs = ctx.start + e.timeSeconds * 1000;
@@ -161,7 +170,7 @@ export function run(ctx: IRoundCtx): void {
       // ruling (1) = b: a passive / rider removal off a summon has no line
       ctx.violate(
         S,
-        `passive, not printed: ${typeOf(e.targetSummonUnitId)}`,
+        `passive: ${typeOf(e.targetSummonUnitId)}`,
         atMs,
         key,
         what,
@@ -177,6 +186,12 @@ export function run(ctx: IRoundCtx): void {
           what,
           stray[0]!.text.slice(0, 200),
         );
+      if (removerPid !== undefined)
+        passiveOffSummon.set(`${removerPid}|${e.dispelSpellId}`, {
+          pid: String(removerPid),
+          spellId: e.dispelSpellId,
+          name: e.dispelSpellName,
+        });
       continue;
     }
     const said =
@@ -203,6 +218,53 @@ export function run(ctx: IRoundCtx): void {
         what,
         lines[0]!.text.slice(0, 200),
       );
+  }
+
+  // a passive part counts instants and names no target, so a passive
+  // removal off a summon folded into one shows only as a count: the parts
+  // of that spell on the remover's lines against the instants its removals
+  // off PLAYERS can make (codex 85-tk-L8-T489-4 #1, 121afd91 r3: with the
+  // filter bypassed, `Wilderness Medicine (passive) x6` for six pet
+  // removals passed). An upper bound: every player-target row counts.
+  for (const { pid, spellId, name } of passiveOffSummon.values()) {
+    const remover = ctx.unitOfPid(pid) as any;
+    if (!remover) continue;
+    const part = new RegExp(
+      `${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\((?:passive|side effect of the cast)\\)(?: x(\\d+))?`,
+      "g",
+    );
+    let printed = 0;
+    const mine = minor.filter((l) => l.pid === pid);
+    for (const l of mine)
+      for (const m of l.text.matchAll(part)) printed += m[1] ? +m[1] : 1;
+    if (printed === 0) continue;
+    const instants: number[] = [];
+    for (const u of ctx.units as any[]) {
+      if (u.id !== remover.id && u.ownerId !== remover.id) continue;
+      for (const a of (u.actionOut ?? []) as any[]) {
+        const ev = a.logLine?.event;
+        if (ev !== LogEvent.SPELL_DISPEL && ev !== LogEvent.SPELL_STOLEN)
+          continue;
+        if (a.spellId !== spellId || !playerById.has(a.destUnitId)) continue;
+        if (a.timestamp > roundEnd) continue;
+        const t = (a.timestamp - ctx.start) / 1000;
+        if (!instants.some((x) => Math.abs(x - t) <= MINOR_DISPEL_CAST_MERGE_S))
+          instants.push(t);
+      }
+    }
+    if (printed <= instants.length) continue;
+    ctx.bump(C);
+    ctx.violate(
+      C,
+      "passive: printed in a part's count",
+      ctx.start,
+      `${ctx.roundKey}|${pid}|${spellId}|count`,
+      `${name} (${spellId}) of ${pid}: passive parts count ${printed} for ${instants.length} instant(s) off players`,
+      mine
+        .map((l) => l.text.slice(0, 120))
+        .join(" ‖ ")
+        .slice(0, 300),
+    );
   }
 
   // the log's own rows, against the bucket
