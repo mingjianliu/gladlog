@@ -14,11 +14,15 @@ import { readFileSync } from "fs";
 
 import { DR_CATEGORIES_GENERATED } from "../../analysis/src/data/drCategoriesGenerated";
 const observed = new Set((JSON.parse(readFileSync(process.argv[2], "utf8")) as number[]).map(String));
+// knockback (DiminishType 8, pipeline T503) is a DR family but no CC:
+// `ccSpellIds` leaves it out on purpose, so its ids are listed and kept out
+// of the actionable total (codex 85-tk-L5-T503-1 #5)
+const NOT_CC = new Set(["knockback"]);
 let total = 0;
 for (const [cat, ids] of Object.entries(DR_CATEGORIES_GENERATED)) {
   const gaps = ids.filter((id) => observed.has(id) && !SPELL_CATEGORIES[id]);
   const seen = ids.filter((id) => observed.has(id));
-  total += gaps.length;
-  console.log(`${cat}: official ${ids.length}, seen in S2 ${seen.length}, seen-but-unclassified ${gaps.length}` + (gaps.length ? "\n   " + gaps.map((id) => `${id} ${getEnglishSpellName(id) ?? "?"}`).join("\n   ") : ""));
+  if (!NOT_CC.has(cat)) total += gaps.length;
+  console.log(`${cat}: official ${ids.length}, seen in S2 ${seen.length}, seen-but-unclassified ${gaps.length}${NOT_CC.has(cat) ? " (not a CC family: not in the total)" : ""}` + (gaps.length ? "\n   " + gaps.map((id) => `${id} ${getEnglishSpellName(id) ?? "?"}`).join("\n   ") : ""));
 }
 console.log(`TOTAL seen-but-unclassified: ${total}`);

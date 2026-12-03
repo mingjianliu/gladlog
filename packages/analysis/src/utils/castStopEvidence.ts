@@ -14,6 +14,7 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { AURA_ONLY_ACTIVATION_IDS } from "../data/auraActivation";
 import { spellClassMap } from "../data/drCategories";
 import { ccSpellIds, officialSilenceIds } from "../data/spellTags";
+import { dropAuraRebroadcasts } from "./auraRebroadcast";
 
 /** A control aura this close to the stop means CC broke the cast. */
 export const CANCEL_CC_NEAR_S = 0.3;
@@ -36,12 +37,42 @@ export const STOPPED_JUST_BEFORE_S = 0.5;
  * Only LANDED evidence counts (codex review of the triage entry, 10-01): the
  * aura applied on the unit, or damage of one of these ids taken by it. A
  * displacement that MISSED (IMMUNE, MISS) did not move the unit, so a stop
- * next to it is still the unit's own.
+ * next to it is still the unit's own. An aura row that re-states an
+ * application is the same landing, not a second one
+ * (`displacementApplications`; codex 85-tk-L5-T503-1 #1, counts in
+ * scan5/t503 `displacementRowNotEnemyHit`): an APPLIED while the aura is
+ * still up from that source, or the REMOVED + APPLIED pair the game
+ * re-broadcasts it with (`dropAuraRebroadcasts`).
  */
 /** @internal exported for data/curatedIdRegistry (corpus rot scan) */
 export const DISPLACEMENT_EVIDENCE_IDS: ReadonlySet<string> = new Set(
   spellClassMap.diminishingReturns.knockback.map((k) => k.spellId),
 );
+
+/** The unit's displacement aura applications, each landing once: a
+ * re-broadcast pair is dropped, and so is an APPLIED of an aura already up
+ * from that source. */
+function displacementApplications<
+  T extends {
+    spellId?: string | null;
+    srcUnitId?: string;
+    destUnitId?: string;
+    timestamp: number;
+    logLine: { event: string };
+  },
+>(auras: readonly T[]): T[] {
+  const up = new Set<string>();
+  const out: T[] = [];
+  for (const a of dropAuraRebroadcasts(auras)) {
+    if (!a.spellId || !DISPLACEMENT_EVIDENCE_IDS.has(a.spellId)) continue;
+    const key = `${a.spellId}|${a.srcUnitId}`;
+    if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) up.delete(key);
+    if (a.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
+    if (!up.has(key)) out.push(a);
+    up.add(key);
+  }
+  return out;
+}
 
 /**
  * A teammate's pull that moves the caster and so breaks its cast bar: Leap
@@ -154,12 +185,7 @@ export function forcedStopInstantsMs(
       )
       .map((a) => a.timestamp),
     displaced: [
-      ...auras.filter(
-        (a) =>
-          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-          !!a.spellId &&
-          DISPLACEMENT_EVIDENCE_IDS.has(a.spellId),
-      ),
+      ...displacementApplications(auras),
       ...(unit.damageIn ?? []).filter(
         (d) => !!d.spellId && DISPLACEMENT_EVIDENCE_IDS.has(d.spellId),
       ),

@@ -178,7 +178,7 @@ const MANUAL_FINDINGS: { spellId: string; note: string }[] = [
   {
     spellId: "51490",
     note:
-      ":雷霆风暴/Thunderstorm(萨满击退技能,也是本仓 knockback DR 手写表成员——但此处观测到的是它作为「施放」被按下,与 knockback DR 归类无关)。玩家 100% 施放者,毫秒差抽样跨度约 700-2000ms,非贴边。" +
+      ":雷霆风暴/Thunderstorm(萨满击退技能,也是本仓 knockback DR 家族成员(T503 起来自 DB2 DiminishType 8)——但此处观测到的是它作为「施放」被按下,与 knockback DR 归类无关)。玩家 100% 施放者,毫秒差抽样跨度约 700-2000ms,非贴边。" +
       "原始位:Attributes_5=0、Attributes_10=0——两个被搜索字段均为 0,若真可用,机制不落在这两列上(需要全 17 列重新搜,本任务未做)。本轮未做 wowhead 核实(coordinator 指定的 WebFetch 名单只含 498/119996/132764),证据比另两条薄一档。",
   },
   {
