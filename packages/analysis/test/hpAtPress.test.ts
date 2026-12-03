@@ -229,6 +229,38 @@ describe("hpAtPress", () => {
       expect(hpAtPress(u, T0 + 8_000, sw)).toBe(96);
     });
 
+    // 用户裁决 R130（pipeline T495，GH #258 C4，fdae7aac r1 1:29 Crimson
+    // Vial：Rapid Fire 打到 76 %、施法行、同毫秒一个无关的 Rune 自疗 +284
+    // ——印了 50 ms 前的 78 %）
+    const healAt = (s: number, line: number | undefined) => ({
+      spellId: "2061",
+      srcUnitId: "Q",
+      logLine: {
+        timestamp: T0 + Math.round(s * 1000),
+        ...(line === undefined ? {} : { lineIndex: line }),
+        parameters: [],
+      },
+    });
+    it("R130：同毫秒、写在施法行之后的治疗不否决施法行之前的读数（76 % 不是 78 %）", () => {
+      const u = withCast(
+        unit([at(7.95, 10, 780), at(8.0, 20, 760)], [healAt(8.0, 22)]),
+        21,
+      );
+      expect(hpAtPress(u, T0 + 8_000, sw)).toBe(76);
+    });
+    it("R130：同毫秒、写在施法行之前的治疗照旧否决；治疗没有行号也照旧否决", () => {
+      const before = withCast(
+        unit([at(7.95, 10, 780), at(8.0, 20, 760)], [healAt(8.0, 19)]),
+        21,
+      );
+      expect(hpAtPress(before, T0 + 8_000, sw)).toBe(78);
+      const noLine = withCast(
+        unit([at(7.95, 10, 780), at(8.0, 20, 760)], [healAt(8.0, undefined)]),
+        21,
+      );
+      expect(hpAtPress(noLine, T0 + 8_000, sw)).toBe(78);
+    });
+
     it("样本没有行号（旧文档）：照旧取严格早于按键的样本", () => {
       const u = withCast(
         unit([sample("P", 7.27, 960), sample("P", 8.0, 949)]),
@@ -236,6 +268,68 @@ describe("hpAtPress", () => {
       );
       expect(hpAtPress(u, T0 + 8_000, sw)).toBe(96);
     });
+  });
+
+  it("T495（GH #257 第 1 类）：治疗之后同毫秒的按键光环行不把一次自己按下的治疗认成按键触发的（1b0cc43f r0 1:47 Healthstone → Crimson Vial，44 % 不是 26 %）", () => {
+    const VIAL = "185311";
+    const HS = "6262";
+    const row = (ms: number, lineIndex: number, cur: number) => ({
+      ...sample("P", 0, cur),
+      timestamp: T0 + ms,
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const success = (spellId: string, ms: number, lineIndex: number) => ({
+      spellId,
+      srcUnitId: "P",
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const build = (healthstonePressed: boolean) => ({
+      ...unit(
+        [row(107_099, 56, 261), row(107_132, 59, 439), row(107_132, 60, 439)],
+        [
+          {
+            spellId: HS,
+            spellName: "Healthstone",
+            srcUnitId: "P",
+            logLine: {
+              event: LogEvent.SPELL_HEAL,
+              timestamp: T0 + 107_132,
+              parameters: [],
+              lineIndex: 59,
+            },
+          },
+        ],
+      ),
+      auraEvents: [
+        {
+          spellId: VIAL,
+          srcUnitId: "P",
+          destUnitId: "P",
+          logLine: {
+            event: LogEvent.SPELL_AURA_APPLIED,
+            timestamp: T0 + 107_132,
+            parameters: [],
+            lineIndex: 61,
+          },
+        },
+      ],
+      spellCastEvents: [
+        ...(healthstonePressed ? [success(HS, 107_132, 60)] : []),
+        success(VIAL, 107_133, 62),
+      ],
+    });
+    const vial = { spellId: VIAL, srcUnitId: "P" };
+    // the Healthstone was pressed: its heal is its own, a heal in the lead —
+    // the last sample before the vial's ms, 43.9 %
+    expect(hpAtPress(build(true) as never, T0 + 107_133, vial)).toBe(44);
+    // no press of it there: the aura row after it names it the vial's (fact4
+    // D59), the sample before it stands
+    expect(hpAtPress(build(false) as never, T0 + 107_133, vial)).toBe(26);
   });
 
   it("fact9 D18：按键光环行与它触发的治疗同毫秒、光环行在前，也认这次治疗（4e8cabf7 1:10 Survival of the Fittest → Exhilaration）", () => {

@@ -2442,9 +2442,10 @@ export const PRESS_HP_LINE_TAGS: readonly string[] = [
  * Rule: the unit's last advanced sample strictly before the press — and, when
  * the press's own heal on that unit (same spell, same caster) is logged in
  * the `PRESS_EFFECT_LEAD_MS` before the cast line, before the earliest such
- * heal. With no heal of anyone's on the unit in that lead, a sample of the
- * press's own ms logged before its cast row counts too (user ruling
- * 2026-10-23, fact4 D31 — needs the samples' `lineIndex`), and with the
+ * heal. With no heal of anyone's on the unit in that lead logged before the
+ * cast row (ruling R130: one in the press's ms after it does not count), a
+ * sample of the press's own ms logged before its cast row counts too (user
+ * ruling 2026-10-23, fact4 D31 — needs the samples' `lineIndex`), and with the
  * press's own heal identified, a sample of that heal's ms logged before it
  * counts whatever else healed the unit around it (user ruling 2026-11-01,
  * fact8 D14). NOT the nearest
@@ -2565,6 +2566,20 @@ export function hpAtPress(
         a.logLine.timestamp === t &&
         (a.logLine.lineIndex ?? 0) > (h.logLine.lineIndex ?? 0),
     );
+    // a press of the heal's own spell — under its id, or under another id
+    // of the same name (Impending Victory heals as 202166 and is cast as
+    // 202168: codex 85-tk-L1-T286-1d #2, 2202981c r1)
+    const healPressMs = (unit.spellCastEvents ?? [])
+      .filter(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          (c.spellId === h.spellId ||
+            (!!h.spellName && c.spellName === h.spellName)),
+      )
+      .map((c) => c.logLine.timestamp);
+    const healPressedThere = healPressMs.some(
+      (ms) => Math.abs(ms - t) <= PRESS_EFFECT_LEAD_MS,
+    );
     const pairedAsRule = () => {
       if (cast.srcUnitId !== unit.id) return false;
       const successMsOf = (spellId: string | undefined) =>
@@ -2579,17 +2594,6 @@ export function hpAtPress(
         ...successMsOf(cast.spellId),
         ...pressAuraRows.map((a) => a.logLine.timestamp),
       ];
-      // a press of the heal's own spell — under its id, or under another id
-      // of the same name (Impending Victory heals as 202166 and is cast as
-      // 202168: codex 85-tk-L1-T286-1d #2, 2202981c r1)
-      const healPressMs = (unit.spellCastEvents ?? [])
-        .filter(
-          (c) =>
-            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-            (c.spellId === h.spellId ||
-              (!!h.spellName && c.spellName === h.spellName)),
-        )
-        .map((c) => c.logLine.timestamp);
       const same = (unit.healIn ?? []).filter(
         (x) =>
           x.spellId === h.spellId &&
@@ -2739,6 +2743,11 @@ export function hpAtPress(
       // before the aura row is no guess to make (codex 85-tk-L1-T189-1 #2)
       !(cast.pressSpellId !== undefined && cast.srcUnitId !== unit.id) &&
       h.srcUnitId === cast.srcUnitId &&
+      // …and never a heal whose own spell was pressed there: that heal is
+      // its own press's (pipeline T495, GH #257 class 1: 1b0cc43f r0 1:47, a
+      // Healthstone pressed and healed 1 ms before Crimson Vial, its heal row
+      // then the vial's aura row — read 26 % for a 44 % press)
+      !healPressedThere &&
       (auraRowAfter ||
         // …or the press's aura row in a later ms, up to the cast row: the
         // same pairing a millisecond apart, so it too needs the rule
@@ -2835,7 +2844,15 @@ export function hpAtPress(
     !(unit.healIn ?? []).some(
       (h) =>
         h.logLine.timestamp >= pressMs - PRESS_EFFECT_LEAD_MS &&
-        h.logLine.timestamp <= pressMs,
+        (h.logLine.timestamp < pressMs ||
+          (h.logLine.timestamp === pressMs &&
+            // user ruling R130 (pipeline T495, GH #258 C4): only a heal
+            // logged BEFORE the cast row stands the reading down — one in
+            // the press's ms after it is the press's aftermath, like the
+            // cast row itself (fdae7aac r1 1:29: a Rune self-heal after a
+            // Crimson Vial's cast row sent a 76 % press to 78 %, 50 ms old)
+            (h.logLine.lineIndex === undefined ||
+              h.logLine.lineIndex < pressLine))),
     );
   // user ruling 2026-11-01 (fact8 D14, 21caf35a r0 1:14.73): the rule above
   // stood down for ANY heal in the lead; an Embrace the Shadow proc 30 ms
