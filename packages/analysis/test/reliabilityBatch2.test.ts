@@ -247,6 +247,12 @@ describe("[BUFF FADED] — a buff removed with the druid's own form is 'form_shi
       expect(e!.expiresAtSeconds).toBeCloseTo(13.04, 3);
     });
 
+    it("the hit that emptied it logged one ms after the absorb aura's REMOVED is in the total (T488, ec3ec11e 5:36); a later row is not", () => {
+      const owner = monk(T0 + 13_040, [[T0 + 10_500, 500_000], [T0 + 13_041, 12_633], [T0 + 13_140, 999]]);
+      const [e] = extractOwnerCDBuffExpiry(karma, "player-1", [owner], T0, owner, [target(T0 + 20_003)]);
+      expect(e).toMatchObject({ cause: "absorbed", isEstimated: false, absorb: { absorbed: 512_633 } });
+    });
+
     it("left with the 10 s buff → expired, with what it absorbed", () => {
       const owner = monk(T0 + 19_995, [[T0 + 12_000, 99_000]]);
       const [e] = extractOwnerCDBuffExpiry(karma, "player-1", [owner], T0, owner, [target(T0 + 20_003)]);

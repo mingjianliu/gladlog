@@ -199,6 +199,13 @@ export function auraEndFromLog(
      * is the previous press's (fact11 D33, c73ff2b4 0:33: Ice Barrier
      * re-pressed 0.74 s in printed the whole life's 351k, its own 205k) */
     repressedAtMs?: number;
+    /** the last ms whose absorb rows are still this application's, when the
+     * caller's `removedMs` is not the shield's own REMOVED but a companion
+     * aura's (pipeline T488: Touch of Karma's 125174 comes off, and the hit
+     * that emptied the shield is logged under 122470 one ms later — one
+     * event's lines can straddle a ms boundary, `AURA_REBROADCAST_GAP_MS`).
+     * Default `removedMs`. */
+    absorbThroughMs?: number;
   },
   srcUnitId?: string,
 ): IAuraEndFromLog {
@@ -288,7 +295,7 @@ export function auraEndFromLog(
   for (const x of holder.absorbsIn ?? []) {
     if (x.spellId !== spellId || !mine(x)) continue;
     const t = x.logLine.timestamp;
-    if (t > removedMs || t < sumFromMs) continue;
+    if (t > (span.absorbThroughMs ?? removedMs) || t < sumFromMs) continue;
     if (sumFromExclusive && t === sumFromMs) continue;
     absorbed += x.absorbedAmount;
   }

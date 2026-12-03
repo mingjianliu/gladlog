@@ -615,6 +615,43 @@ function byPressedVariant(cd: IMajorCooldownInfo): IMajorCooldownInfo[] {
   );
 }
 
+/** How far from a press its own aura row may sit (`pressRefreshedCopy`). */
+const PRESS_AURA_ROW_NEAR_MS = 1_000;
+
+/**
+ * Pipeline T488: did the press at `nextPressMs` REFRESH the copy the press
+ * at `castMs` put on this unit? The caster's own rows of the aura there: a
+ * REFRESH beside the next press, and between the first press's own
+ * application and it neither a REMOVED nor a fresh APPLIED (a REFRESH from a
+ * proc in between keeps the run). Re-broadcast pairs are dropped first, as
+ * everywhere the reader counts removals.
+ */
+export function pressRefreshedCopy(
+  holderAuraEvents: readonly ICombatUnit["auraEvents"][number][],
+  auraId: string,
+  ownerId: string,
+  castMs: number,
+  nextPressMs: number,
+): boolean {
+  const rows = dropAuraRebroadcasts([...holderAuraEvents]).filter(
+    (a) => a.spellId === auraId && a.srcUnitId === ownerId,
+  );
+  const evOf = (a: (typeof rows)[number]) => a.logLine.event as LogEvent;
+  const refresh = rows.find(
+    (a) =>
+      evOf(a) === LogEvent.SPELL_AURA_REFRESH &&
+      Math.abs(a.logLine.timestamp - nextPressMs) <= PRESS_AURA_ROW_NEAR_MS,
+  );
+  if (!refresh) return false;
+  return !rows.some(
+    (a) =>
+      a.logLine.timestamp > castMs + PRESS_AURA_ROW_NEAR_MS &&
+      a.logLine.timestamp < refresh.logLine.timestamp &&
+      (evOf(a) === LogEvent.SPELL_AURA_REMOVED ||
+        evOf(a) === LogEvent.SPELL_AURA_APPLIED),
+  );
+}
+
 export function extractOwnerCDBuffExpiry(
   ownerCDs: IMajorCooldownInfo[],
   ownerId: string,
@@ -873,10 +910,26 @@ export function extractOwnerCDBuffExpiry(
       // A removal the log lost reads the same as a refresh (a re-APPLIED
       // with no REMOVED is the same application everywhere else): no line
       // rather than an estimate at the press's own length.
+      // T488 (GH #225 §E 10; bfa9e37e 0:39): …or the next press on that
+      // unit REFRESHED the copy, whatever length the table gives it. A
+      // REFRESH row is the log saying the aura was still up — a lapsed one
+      // comes back as APPLIED (Recklessness up 0:15.7, refreshed by the
+      // press at 0:52.5, off at 1:24.8: the 18 s entry printed `expired,
+      // estimated` at 0:39 inside the run).
+      const refreshedByNext =
+        nextOnHolderMs !== undefined &&
+        holderId !== undefined &&
+        pressRefreshedCopy(
+          friends.find((f) => f.id === holderId)?.auraEvents ?? [],
+          endAuraId,
+          ownerId,
+          castMs,
+          nextOnHolderMs,
+        );
       if (
         nextOnHolderMs !== undefined &&
         nextOnHolderMs < roundEnd &&
-        nextOnHolderMs < castMs + duration * 1000 &&
+        (nextOnHolderMs < castMs + duration * 1000 || refreshedByNext) &&
         !removals.some(
           (r) =>
             r.unitId === holderId && r.ms >= castMs && r.ms < nextOnHolderMs,
@@ -1187,7 +1240,21 @@ export function extractOwnerCDBuffExpiry(
         };
         // the absorb lines name the cast id as the shield; a dispel line
         // would name the aura that came off
-        const ofCast = auraEndFromLog(holder, cd.spellId, span, ownerId);
+        // T488 (ec3ec11e 5:36): with the end read off a companion aura
+        // (Touch of Karma's 125174), the hit that used the shield up can be
+        // logged one ms after that aura's REMOVED — the same event
+        // (`sameEvent` below reads it as the cause; the total must hold it)
+        const ofCast = auraEndFromLog(
+          holder,
+          cd.spellId,
+          endAuraId === cd.spellId
+            ? span
+            : {
+                ...span,
+                absorbThroughMs: span.removedMs + AURA_REBROADCAST_GAP_MS,
+              },
+          ownerId,
+        );
         const end =
           endAuraId === cd.spellId
             ? ofCast
