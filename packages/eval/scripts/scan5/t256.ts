@@ -68,6 +68,18 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 
 type Points = ReturnType<typeof burstWindowDecisionPoints>;
 
+/** The printed targets against the renderer's own set (every resolved):
+ * one printed that is not in it, or one of it left out (GH #256 S5a4). */
+export function controlTargetsKind(
+  printed: readonly string[],
+  engine: ReadonlySet<string>,
+): "the targets differ" | "a target is left out" | null {
+  if (printed.length > engine.size || printed.some((id) => !engine.has(id)))
+    return "the targets differ";
+  if (new Set(printed).size < engine.size) return "a target is left out";
+  return null;
+}
+
 function printedLines(ctx: IRoundCtx, points: Points): void {
   const C = "printedControlAnswerDiffers";
   for (const line of ctx.lines) {
@@ -114,12 +126,7 @@ function printedLines(ctx: IRoundCtx, points: Points): void {
               ? "the answerer differs"
               : Math.abs(credited.latencySec - a.latencySec) > 0.05
                 ? "the time differs"
-                : printedTargets.length > engineTargets.size ||
-                    printedTargets.some((id) => !engineTargets.has(id!))
-                  ? "the targets differ"
-                  : new Set(printedTargets).size < engineTargets.size
-                    ? "a target is left out"
-                    : null;
+                : controlTargetsKind(printedTargets as string[], engineTargets);
     if (kind === null) continue;
     ctx.violate(
       C,

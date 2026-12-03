@@ -353,17 +353,37 @@ function anotherSchool(ctx: IRoundCtx): void {
     // the producer's predicate (`schoolLockedBy`): X is locked only when the
     // lock covers every school X can use — Dark Harvest (Fire + Shadow) in a
     // Shadow lock still casts on Fire (GH #256 S5a1)
-    if (!schoolLockedBy(mask, locked)) continue;
-    const inLock = inst.switchDelayS < inst.lockoutDurationSeconds;
+    const kind = anotherSchoolKind(
+      name,
+      mask,
+      locked,
+      inst.switchDelayS,
+      inst.lockoutDurationSeconds,
+    );
+    if (kind === null) continue;
     ctx.violate(
       AS,
-      `${name} (mask ${mask}) ${inLock ? "inside" : "after"} a lock on mask ${locked}`,
+      kind,
       kickMs,
       fact,
       `${name} ${cast.spellId} (mask ${mask}) ${inst.switchDelayS.toFixed(1)}s into a ${inst.lockoutDurationSeconds.toFixed(1)}s lock on ${inst.interruptedSpellName} ${inst.interruptedSpellId} (mask ${locked}): shared bits ${mask & locked}, open bits ${mask & ~locked}`,
       row,
     );
   }
+}
+
+/** The kind a printed "acted on another school … (X" row gets, or null
+ * when X can still be cast: the producer's `schoolLockedBy` — X is locked
+ * only when the lock covers every school X can use (GH #256 S5a1). */
+export function anotherSchoolKind(
+  name: string,
+  mask: number,
+  locked: number,
+  switchDelayS: number,
+  lockoutS: number,
+): string | null {
+  if (!schoolLockedBy(mask, locked)) return null;
+  return `${name} (mask ${mask}) ${switchDelayS < lockoutS ? "inside" : "after"} a lock on mask ${locked}`;
 }
 
 export function run(ctx: IRoundCtx): void {

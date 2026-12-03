@@ -276,6 +276,26 @@ function reachReady(
   });
 }
 
+/** A Capacitor Totem of `shamanId` logged dead after the last of `pressed`
+ * and at or before `ms` — no totem is standing to move (GH #256 S5b6). */
+export function totemDestroyedBetween(
+  units: readonly any[],
+  shamanId: string,
+  pressed: readonly number[],
+  ms: number,
+): boolean {
+  if (pressed.length === 0) return false;
+  const last = Math.max(...pressed);
+  return units.some(
+    (u) =>
+      u.ownerId === shamanId &&
+      u.name === NAME &&
+      ((u.deathRecords ?? []) as any[]).some(
+        (d) => d.timestamp > last && d.timestamp <= ms,
+      ),
+  );
+}
+
 export function run(ctx: IRoundCtx): void {
   if (ctx.firstOwnerOfRound) landings(ctx);
   if (!ctx.owner) return;
@@ -349,16 +369,12 @@ export function run(ctx: IRoundCtx): void {
       // a totem of this shaman logged dead between that press and the
       // window is not there to move (GH #256 S5b6: 11890839 1:35, a
       // Capacitor killed 1.644 s after its summon)
-      const destroyed =
-        pressed.length > 0 &&
-        (ctx.units as any[]).some(
-          (u) =>
-            u.ownerId === shaman.id &&
-            u.name === NAME &&
-            ((u.deathRecords ?? []) as any[]).some(
-              (d) => d.timestamp > Math.max(...pressed) && d.timestamp <= ms,
-            ),
-        );
+      const destroyed = totemDestroyedBetween(
+        ctx.units as any[],
+        shaman.id,
+        pressed,
+        ms,
+      );
       const down = pressed.length > 0 && !destroyed;
       let state: string;
       if (pressReady) state = "press ready";
