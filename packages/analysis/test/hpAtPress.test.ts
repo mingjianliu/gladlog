@@ -332,6 +332,138 @@ describe("hpAtPress", () => {
     expect(hpAtPress(build(false) as never, T0 + 107_133, vial)).toBe(26);
   });
 
+  describe("T495 codex 85-tk-L6-T495-1：自己按出的治疗——按治疗者的施法行认、不认按键本身、不认伴随行", () => {
+    const sampleAt = (id: string, ms: number, lineIndex: number, cur: number) => ({
+      ...sample(id, 0, cur),
+      timestamp: T0 + ms,
+      logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
+    });
+    const success = (
+      spellId: string,
+      src: string,
+      dest: string,
+      ms: number,
+      lineIndex: number,
+      spellName?: string,
+    ) => ({
+      spellId,
+      ...(spellName ? { spellName } : {}),
+      srcUnitId: src,
+      destUnitId: dest,
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const healRow = (
+      spellId: string,
+      src: string,
+      ms: number,
+      lineIndex: number,
+      spellName?: string,
+    ) => ({
+      spellId,
+      ...(spellName ? { spellName } : {}),
+      srcUnitId: src,
+      logLine: {
+        event: LogEvent.SPELL_HEAL,
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+    const applied = (
+      spellId: string,
+      src: string,
+      dest: string,
+      ms: number,
+      lineIndex: number,
+    ) => ({
+      spellId,
+      srcUnitId: src,
+      destUnitId: dest,
+      logLine: {
+        event: LogEvent.SPELL_AURA_APPLIED,
+        timestamp: T0 + ms,
+        parameters: [],
+        lineIndex,
+      },
+    });
+
+    it("#1：Evangelism 带出的 Radiance 是伴随行，它的治疗就是 Evangelism 自己的（7e27f9aa r1 5:05，47 % 不是 50 %）", () => {
+      const EVANGELISM = "472433";
+      const RADIANCE = "194509";
+      const u = {
+        ...unit(
+          [sampleAt("P", 304_800, 5, 470), sampleAt("P", 305_000, 11, 700)],
+          [healRow(RADIANCE, "P", 305_000, 11)],
+        ),
+        auraEvents: [applied(EVANGELISM, "P", "P", 305_000, 13)],
+        spellCastEvents: [
+          success(RADIANCE, "P", "P", 305_000, 12),
+          success(EVANGELISM, "P", "P", 305_001, 20),
+        ],
+      };
+      expect(
+        hpAtPress(u as never, T0 + 305_001, {
+          spellId: EVANGELISM,
+          srcUnitId: "P",
+        }),
+      ).toBe(47);
+    });
+
+    it("#2：给队友的按键，治疗者自己按的 Healing Wave 按治疗者的施法行认（ca7948a3 r6 1:06，87 % 不是 59 %）", () => {
+      const RIPTIDE = "61295";
+      const HW = "77472";
+      const shaman = {
+        ...makeUnit("S"),
+        spellCastEvents: [
+          success(HW, "S", "A", 66_124, 16),
+          success(RIPTIDE, "S", "A", 66_126, 20),
+        ],
+      };
+      const ally = {
+        ...unit(
+          [
+            sampleAt("A", 66_000, 5, 590),
+            sampleAt("A", 66_125, 17, 870),
+            sampleAt("A", 66_125, 18, 980),
+          ],
+          [healRow(HW, "S", 66_125, 17), healRow(RIPTIDE, "S", 66_125, 18)],
+        ),
+        id: "A",
+        auraEvents: [applied(RIPTIDE, "S", "A", 66_125, 19)],
+        spellCastEvents: [],
+      };
+      expect(
+        hpAtPress(ally as never, T0 + 66_126, {
+          spellId: RIPTIDE,
+          srcUnitId: "S",
+          presser: shaman as never,
+        }),
+      ).toBe(87);
+    });
+
+    it("#3：按键自己同名、未登记 id 的治疗不因按键自己的施法行被排除（构造）", () => {
+      const DP = "19236";
+      const u = {
+        ...unit(
+          [sampleAt("P", 9_800, 5, 400), sampleAt("P", 10_000, 10, 700)],
+          [healRow("999999", "P", 10_000, 10, "Desperate Prayer")],
+        ),
+        auraEvents: [applied(DP, "P", "P", 10_000, 11)],
+        spellCastEvents: [
+          success(DP, "P", "P", 10_001, 12, "Desperate Prayer"),
+        ],
+      };
+      expect(
+        hpAtPress(u as never, T0 + 10_001, { spellId: DP, srcUnitId: "P" }),
+      ).toBe(40);
+    });
+  });
+
   it("T495（global2 裁决 a）：按键那一毫秒、施法行之前、自己按出的治疗是切点——它之前写的读数算（73296efc r6 0:45，35 % 不是 24 %）", () => {
     const SOTF = "264735";
     const EXH = "109304";

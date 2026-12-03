@@ -139,7 +139,12 @@ import {
   CONTROL_EFFECT_MIN_HIT_SHARE,
   isControlCast,
 } from "./castMissRows";
-import { COPY_CAST_IDS, isFormReshiftCast, isNoPressRow } from "./castPress";
+import {
+  COPY_CAST_IDS,
+  isCompanionCastRow,
+  isFormReshiftCast,
+  isNoPressRow,
+} from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
@@ -2591,12 +2596,30 @@ export function hpAtPress(
     // a press of the heal's own spell — under its id, or under another id
     // of the same name (Impending Victory heals as 202166 and is cast as
     // 202168: codex 85-tk-L1-T286-1d #2, 2202981c r1)
-    const healPressMs = (unit.spellCastEvents ?? [])
+    // …read off the HEALER's own cast rows (codex 85-tk-L6-T495-1 #2:
+    // ca7948a3 r6 1:06, a shaman's Healing Wave before her Riptide on an
+    // ally — the ally's rows hold no Healing Wave), never the press itself
+    // (#3: its own heal under an unmapped id, by name) nor a companion row
+    // another press of the healer writes (#1: Evangelism's Radiance 194509,
+    // `isCompanionCastRow` — its heal IS Evangelism's: 7e27f9aa r1 5:05)
+    const healerRows =
+      h.srcUnitId === unit.id
+        ? unit.spellCastEvents
+        : cast.presser !== undefined && h.srcUnitId === cast.presser.id
+          ? cast.presser.spellCastEvents
+          : undefined;
+    const healPressMs = (healerRows ?? [])
       .filter(
         (c) =>
           c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
           (c.spellId === h.spellId ||
-            (!!h.spellName && c.spellName === h.spellName)),
+            (!!h.spellName && c.spellName === h.spellName)) &&
+          !(
+            !!c.spellId &&
+            (isCastOrEffect(c.spellId, cast.spellId) ||
+              c.spellId === cast.pressSpellId)
+          ) &&
+          !isCompanionCastRow(c, healerRows ?? []),
       )
       .map((c) => c.logLine.timestamp);
     const healPressedThere = healPressMs.some(
