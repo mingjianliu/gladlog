@@ -10,6 +10,7 @@ import {
   setBonusDurationSeconds,
   setBonusPerEventFor,
 } from "../data/classSetBonuses";
+import { PERIODIC_DAMAGE_AURA_PERIOD_MS } from "../data/periodicAuraGenerated";
 import {
   BUFF_DURATION_TALENT_MODIFIERS,
   spellEffectData,
@@ -1602,6 +1603,7 @@ function perHitExtensionSeconds(
                 onUnitId,
                 allUnits,
                 caster.spellCastEvents,
+                caster,
               )
             : null);
   // Endless Gleam's second sentence (T345): one Divine Storm striking at
@@ -1701,6 +1703,40 @@ export interface ICasterCopiesElsewhere {
   applied: number[];
 }
 
+/** 2 missed ticks: a periodic copy with no REMOVED of its own has ended
+ * once it missed this many ticks in a row, counted on that copy's own tick
+ * period (`copyTickPeriodMs`). No seconds constant (coordinator ruling
+ * 2026-12-02, T465). */
+export const LOST_REMOVED_MISSED_TICKS = 2;
+
+/** The period a copy ticks on, ms: the median interval of its own observed
+ * ticks (its caster's haste at the time), or with fewer than two of them
+ * the aura's unhasted DB2 period (`PERIODIC_DAMAGE_AURA_PERIOD_MS`).
+ * Undefined for a copy with no tick — not a periodic one — and for one tick
+ * of an aura DB2 gives no period. */
+export function copyTickPeriodMs(
+  spellId: string,
+  /** the copy's own ticks, ascending */
+  ticks: readonly number[],
+): number | undefined {
+  if (ticks.length === 0) return undefined;
+  const gaps: number[] = [];
+  for (let i = 1; i < ticks.length; i++)
+    if (ticks[i]! > ticks[i - 1]!) gaps.push(ticks[i]! - ticks[i - 1]!);
+  if (gaps.length === 0) return PERIODIC_DAMAGE_AURA_PERIOD_MS.get(spellId);
+  gaps.sort((x, y) => x - y);
+  const mid = gaps.length >> 1;
+  return gaps.length % 2 === 1 ? gaps[mid]! : (gaps[mid - 1]! + gaps[mid]!) / 2;
+}
+
+/** A tick of an aura: a SPELL_PERIODIC_* row (damage, heal, or a missed one
+ * a shield or an immunity ate). A direct hit or miss of the same spell id is
+ * not one (85-tk-L5-T465-1b #1: 605 9 | 1215 10 SPELL_MISSED rows of
+ * Dawnlight's id on units with no copy). The copy reader and scan5/t465
+ * share it. */
+export const isPeriodicRow = (e: { logLine: { event: string } }): boolean =>
+  e.logLine.event.startsWith("SPELL_PERIODIC_");
+
 export function casterCopiesElsewhere(
   spellId: string,
   casterId: string,
@@ -1710,6 +1746,11 @@ export function casterCopiesElsewhere(
    * REFRESH of the copy, not its end (T331); without them the caster's
    * own unit is looked up in `allUnits` */
   casterCasts?: ICombatUnit["spellCastEvents"],
+  /** the caster's outgoing rows, where the copy's ticks are; without them
+   * the caster's own unit is looked up in `allUnits` */
+  casterRows?: Partial<
+    Pick<ICombatUnit, "damageOut" | "healOut" | "missesOut">
+  >,
 ): ICasterCopiesElsewhere {
   const casts =
     casterCasts ??
@@ -1720,10 +1761,58 @@ export function casterCopiesElsewhere(
   const key = (r: { logLine: { timestamp: number; lineIndex?: number } }) =>
     [r.logLine.timestamp, r.logLine.lineIndex ?? -1] as const;
   const out: ICasterCopiesElsewhere = { open: new Map(), applied: [] };
+  // the copy's own ticks, by unit: what a run whose REMOVED the log never
+  // wrote is read to (T465). A tick a shield or an immunity ate whole is a
+  // SPELL_PERIODIC_MISSED row, in `missesOut` (codex 85-tk-L5-T465-1 #1:
+  // 605 e7444643 r6, a copy ticking into an absorb read closed 4.8 s early)
+  // each stream from the caller when it has it, else from the caster's
+  // unit in `allUnits` (85-tk-L5-T465-1b #2: a caller's caster without its
+  // damage rows hid the ticks `allUnits` had)
+  const inUnits = allUnits.find((u) => u.id === casterId) as
+    | Partial<Pick<ICombatUnit, "damageOut" | "healOut" | "missesOut">>
+    | undefined;
+  const ticks = new Map<string, number[]>();
+  for (const e of [
+    ...(casterRows?.damageOut ?? inUnits?.damageOut ?? []),
+    ...(casterRows?.healOut ?? inUnits?.healOut ?? []),
+    ...(casterRows?.missesOut ?? inUnits?.missesOut ?? []),
+  ]) {
+    if (e.spellId !== spellId || !isPeriodicRow(e)) continue;
+    let l = ticks.get(e.destUnitId);
+    if (!l) ticks.set(e.destUnitId, (l = []));
+    l.push(e.logLine.timestamp);
+  }
+  for (const l of ticks.values()) l.sort((x, y) => x - y);
+  /** A run with no REMOVED of its own, open since `sinceMs` with its last
+   * aura row at `lastRowMs`, read before `beforeMs`: where it ended and how
+   * long it may stay silent, when it is a periodic copy — one with ticks of
+   * its own. It ended at its last tick or row once
+   * `LOST_REMOVED_MISSED_TICKS` of its ticks are missing (GH #256 AU2:
+   * 1215, a Dawnlight applied at 2:19, ticking to 2:36, no REMOVED, applied
+   * again at 3:37; the copy read open for those 61 s and every targetless
+   * spend in them read "shared"). Undefined for a copy with no tick: it
+   * stays open as before. */
+  const lostRun = (
+    unitId: string,
+    sinceMs: number,
+    lastRowMs: number,
+    beforeMs: number,
+  ): { endMs: number; silentMs: number } | undefined => {
+    const own = (ticks.get(unitId) ?? []).filter(
+      (t) => t >= sinceMs && t < beforeMs,
+    );
+    const period = copyTickPeriodMs(spellId, own);
+    if (period === undefined) return undefined;
+    return {
+      endMs: Math.max(lastRowMs, own[own.length - 1]!),
+      silentMs: LOST_REMOVED_MISSED_TICKS * period,
+    };
+  };
   for (const u of allUnits) {
     if (u.id === onUnitId) continue;
     const spans: Array<[number, number]> = [];
     let since: number | undefined;
+    let lastRow = -Infinity;
     for (const a of dropAuraRebroadcasts(
       withCasterReapplications(u.auraEvents ?? [], casterId, casts),
     )
@@ -1744,10 +1833,28 @@ export function casterCopiesElsewhere(
         since = undefined;
       } else {
         out.applied.push(t);
+        // an APPLIED on a periodic copy still open, two of its ticks
+        // missing before it: the earlier run's REMOVED was lost — it ended
+        // at its last tick (a re-application of a live copy follows its
+        // ticks without a gap)
+        if (since !== undefined && a.logLine.event === "SPELL_AURA_APPLIED") {
+          const lost = lostRun(u.id, since, lastRow, t);
+          if (lost && t - lost.endMs > lost.silentMs) {
+            spans.push([since, lost.endMs]);
+            since = undefined;
+          }
+        }
         since ??= t;
       }
+      lastRow = t;
     }
-    if (since !== undefined) spans.push([since, Infinity]);
+    // no row closes it: a periodic copy is open while it ticks and until
+    // two ticks are missing after its last (one up at the round's end ticks
+    // to the end); any other copy stays open
+    if (since !== undefined) {
+      const lost = lostRun(u.id, since, lastRow, Infinity);
+      spans.push([since, lost ? lost.endMs + lost.silentMs : Infinity]);
+    }
     if (spans.length > 0) out.open.set(u.id, spans);
   }
   return out;

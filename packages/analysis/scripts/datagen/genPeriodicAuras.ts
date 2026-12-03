@@ -48,7 +48,13 @@ async function main() {
   const eff = parseCsv(await fetchTable("SpellEffect", build, cacheDir));
   assertColumns(
     eff.header,
-    ["SpellID", "DifficultyID", "EffectAura", "EffectTriggerSpell"],
+    [
+      "SpellID",
+      "DifficultyID",
+      "EffectAura",
+      "EffectAuraPeriod",
+      "EffectTriggerSpell",
+    ],
     "SpellEffect",
   );
   const observed = new Set(
@@ -66,9 +72,21 @@ async function main() {
   );
   const ids = new Set<string>();
   const triggers = new Map<string, Set<string>>();
+  // T465: the unhasted period of an observed periodic-damage aura
+  // (EffectAuraPeriod of its 3 / 53 / 89 row, ms; the shortest when it has
+  // several)
+  const periods = new Map<string, number>();
   for (const r of eff.rows) {
     if (r.DifficultyID !== "0" || !r.SpellID) continue;
-    if (PERIODIC_DAMAGE_AURAS.has(r.EffectAura ?? "")) ids.add(r.SpellID);
+    if (PERIODIC_DAMAGE_AURAS.has(r.EffectAura ?? "")) {
+      ids.add(r.SpellID);
+      const ms = Number(r.EffectAuraPeriod ?? 0);
+      if (ms > 0 && observed.has(r.SpellID))
+        periods.set(
+          r.SpellID,
+          Math.min(ms, periods.get(r.SpellID) ?? Infinity),
+        );
+    }
     const t = r.EffectTriggerSpell ?? "0";
     if (
       (PERIODIC_TRIGGER_AURAS.has(r.EffectAura ?? "") ||
@@ -99,6 +117,9 @@ async function main() {
     .sort((a, b) => Number(a[0]) - Number(b[0]))
     .map(([a, ts]) => [a, [...ts].sort((x, y) => Number(x) - Number(y))]);
   const sorted = [...ids].sort((a, b) => Number(a) - Number(b));
+  const periodRows = [...periods.entries()].sort(
+    (a, b) => Number(a[0]) - Number(b[0]),
+  );
   const outPath = new URL(
     "../../src/data/periodicAuraGenerated.ts",
     import.meta.url,
@@ -111,7 +132,9 @@ async function main() {
       `/** aura (effect 23 / 227, or 226 naming its trigger spell; observed) → the spells it triggers each period */\n` +
       `export const PERIODIC_TRIGGER_SPELLS: ReadonlyMap<string, readonly string[]> = new Map(\n  ${JSON.stringify(triggerRows)} as [string, string[]][],\n);\n\n` +
       `/** aura (effect 23 / 227, observed) with no trigger id on any row: the game scripts what it fires */\n` +
-      `export const SCRIPTED_PERIODIC_TRIGGER_AURA_IDS: ReadonlySet<string> = new Set(\n  ${JSON.stringify(scriptedIds)},\n);\n`,
+      `export const SCRIPTED_PERIODIC_TRIGGER_AURA_IDS: ReadonlySet<string> = new Set(\n  ${JSON.stringify(scriptedIds)},\n);\n\n` +
+      `/** periodic-damage aura (observed) → its unhasted DB2 period, ms (EffectAuraPeriod) */\n` +
+      `export const PERIODIC_DAMAGE_AURA_PERIOD_MS: ReadonlyMap<string, number> = new Map(\n  ${JSON.stringify(periodRows)} as [string, number][],\n);\n`,
   );
   console.log(
     `periodicAuraGenerated.ts: ${sorted.length} periodic damage auras (build ${build})`,
