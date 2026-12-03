@@ -191,6 +191,7 @@ function presses(ctx: IRoundCtx): void {
           untilMs,
           units,
           at,
+          nextPress ? tsOf(nextPress) : undefined,
         );
         if (!handoff) continue;
         const nextS = buffFullDurationForCaster(

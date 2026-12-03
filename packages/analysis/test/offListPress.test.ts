@@ -402,6 +402,74 @@ describe("[PRESS] lasts — a window the press's effect took over from (T284)", 
     ).toBeUndefined();
   });
 
+  // T463 (wide own-102126_220755 r15 6:28): the HoT 355941 ended 36 ms
+  // before the next breath's 355936 empower aura, logged 2 ms ahead of that
+  // breath's SUCCESS — the next press's row, no successor of this one
+  it("an aura logged in the next press's lead is that press's: a Dream Breath HoT hands off to nothing (T463)", () => {
+    const NEXT = T + 18_402;
+    const hot = makeAuraEvent(APPLIED, "355941", T + 360, "evo", "evo", "BUFF");
+    const evo = makeUnit("evo", {
+      auraEvents: [
+        makeAuraEvent(APPLIED, "355936", T - 1, "evo", "evo", "BUFF"),
+        makeAuraEvent(REMOVED, "355936", T + 359, "evo", "evo", "BUFF"),
+        hot,
+        makeAuraEvent(REMOVED, "355941", T + 18_364, "evo", "evo", "BUFF"),
+        makeAuraEvent(APPLIED, "355936", NEXT - 2, "evo", "evo", "BUFF"),
+        makeAuraEvent(REMOVED, "355936", NEXT + 364, "evo", "evo", "BUFF"),
+      ],
+    });
+    const handoff = (nextPressMs?: number) =>
+      pressEffectHandoffRow(
+        { id: "evo" },
+        evo,
+        "355936",
+        hot as any,
+        22,
+        NEXT,
+        [evo],
+        T,
+        nextPressMs,
+      );
+    // bounded by the next press's cast row alone, its aura 2 ms ahead reads
+    // as this press's successor
+    expect(handoff()?.row.spellId).toBe("355936");
+    expect(handoff(NEXT)).toBeUndefined();
+  });
+
+  // codex 85-tk-L3-T463-1: only the cast's own aura is the next press's —
+  // the effect that takes over as the window closes inside that lead stays
+  it("an effect aura in the next press's lead is still the hand-off: Tricks recast at +30.000 s (codex 85-tk-L3-T463-1)", () => {
+    const NEXT = T + 30_000;
+    const window = makeAuraEvent(
+      APPLIED,
+      "57934",
+      T + 149,
+      "rog",
+      "hun",
+      "BUFF",
+    );
+    const hun = makeUnit("hun", {
+      auraEvents: [
+        window,
+        makeAuraEvent(REMOVED, "57934", T + 29_850, "rog", "hun", "BUFF"),
+        makeAuraEvent(APPLIED, "221630", T + 29_851, "rog", "hun", "BUFF"),
+      ],
+    });
+    expect(
+      pressEffectHandoffRow(
+        { id: "rog" },
+        hun,
+        "57934",
+        window as any,
+        30,
+        NEXT,
+        [hun],
+        T,
+        NEXT,
+      )?.row.spellId,
+    ).toBe("221630");
+  });
+
   it("the window closes on the rogue's own copy while the target's runs its 30 s (codex 85-tk-L5-T284-1c #2, a38e62d8 r0)", () => {
     const cast = makeSpellCastEvent("57934", T, "hun", "Hun", "rog", "Rog");
     const rog = makeUnit("rog", {
