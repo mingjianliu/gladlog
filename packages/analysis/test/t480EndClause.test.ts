@@ -13,10 +13,14 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { emitEnemyDefEntries } from "../src/context/timelineSections/enemyDef";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { DEATH_CASCADE_MS } from "../src/utils/auraEndCause";
 import { enemyDefensiveEvents } from "../src/utils/enemyDefensives";
 import {
+  carriesDodgeAllDamageLabel,
   labelLegendsWithoutCarrier,
   selfDefensiveLabelLegends,
+  selfDefensiveMechanism,
+  statesSelfDefensiveLabel,
   withoutEarlyClause,
 } from "../src/utils/selfDefensiveMechanism";
 
@@ -25,9 +29,14 @@ const ms = (s: number): number => MATCH_START + Math.round(s * 1000);
 const NETHER_WARD = "212295"; // spell reflect, 3 s
 const combat = { startTime: ms(0), endTime: ms(120) };
 
-const row = (event: LogEvent, atS: number, extra: object = {}): any => ({
-  spellId: NETHER_WARD,
-  spellName: "Nether Ward",
+const row = (
+  event: LogEvent,
+  atS: number,
+  extra: object = {},
+  spellId = NETHER_WARD,
+): any => ({
+  spellId,
+  spellName: spellId === NETHER_WARD ? "Nether Ward" : "Touch of Karma",
   srcUnitId: "e1",
   srcUnitName: "e1",
   destUnitId: "e1",
@@ -48,7 +57,11 @@ const took = (event: LogEvent, atS: number): any => ({
   extraSpellId: NETHER_WARD,
 });
 
-function warlock(removedAtS: number | null, actionIn: any[] = []): any {
+function warlock(
+  removedAtS: number | null,
+  actionIn: any[] = [],
+  over: object = {},
+): any {
   return {
     id: "e1",
     name: "e1",
@@ -69,6 +82,7 @@ function warlock(removedAtS: number | null, actionIn: any[] = []): any {
     healIn: [],
     deathRecords: [],
     advancedActions: [],
+    ...over,
   };
 }
 
@@ -132,6 +146,83 @@ describe("T480: a length-free label's end clause", () => {
     expect(wardLine([wl], 51)).toContain(
       "(spell reflect — still up when the round ended)",
     );
+  });
+
+  it("codex 85-tk-L6-T480-1 #1: Touch of Karma's `(absorb)` takes no end of its cast-id buff", () => {
+    const TOK = "122470";
+    // the buff comes off with the monk's death 3 s in, of its 10 s
+    const monk = warlock(null, [], {
+      spec: "269",
+      spellCastEvents: [row(LogEvent.SPELL_CAST_SUCCESS, 50, {}, TOK)],
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 50, {}, TOK),
+        row(LogEvent.SPELL_AURA_REMOVED, 53, {}, TOK),
+      ],
+      deathRecords: [{ timestamp: ms(53) + DEATH_CASCADE_MS }],
+    });
+    const d = enemyDefensiveEvents(monk, [monk], combat).find(
+      (e) => e.spellId === TOK,
+    );
+    expect(d).toBeDefined();
+    expect(d!.earlyEnd).toBeUndefined();
+    expect(d!.removedEarly).toBe(false);
+  });
+
+  it("codex 85-tk-L6-T480-1 #3: two activations in one aura life — the end is the later one's", () => {
+    const wl = warlock(51.8, [took(LogEvent.SPELL_DISPEL, 51.8)], {
+      spellCastEvents: [
+        row(LogEvent.SPELL_CAST_SUCCESS, 50),
+        row(LogEvent.SPELL_CAST_SUCCESS, 51),
+      ],
+      // the second press logs no aura row of its own: one aura life
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 50),
+        row(LogEvent.SPELL_AURA_REMOVED, 51.8),
+      ],
+    });
+    const wards = enemyDefensiveEvents(wl, [wl], combat).filter(
+      (e) => e.spellId === NETHER_WARD,
+    );
+    expect(wards.map((e) => [e.atSeconds, e.removedEarly])).toEqual([
+      [50, false],
+      [51, true],
+    ]);
+  });
+
+  it("codex 85-tk-L6-T480-1 #2: the gate reads `(dodge, N% all damage — …)` as the dodge label", () => {
+    const evasion = selfDefensiveMechanism("5277")!;
+    expect(evasion.kind).toBe("dodge");
+    const after = "(dodge, 20% all damage — still up when the round ended) [friendly offensive CD active] (at 50% HP)";
+    expect(statesSelfDefensiveLabel(after, evasion)).toBe(true);
+    expect(
+      carriesDodgeAllDamageLabel(
+        `[ENEMY DEF]   4(SRogue) (Subtlety Rogue): Evasion ${after}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("the readers take only the clauses the renderer writes: any other text after ` — ` is no clause", () => {
+    const reflect = selfDefensiveMechanism(NETHER_WARD)!;
+    for (const ok of [
+      "(spell reflect — dispelled by 2(RShaman)'s Greater Purge)",
+      "(spell reflect — stolen by F:f1's Spellsteal)",
+      "(spell reflect — still up when the round ended)",
+      "(spell reflect — ended at death; a dispel of this spell is logged at that moment, not which copy it took)",
+      "(spell reflect — a dispel of this spell is logged at that moment, not which copy it took)",
+    ])
+      expect(statesSelfDefensiveLabel(ok, reflect), ok).toBe(true);
+    for (const bad of [
+      "(spell reflect — 60%)",
+      "(spell reflect — immune)",
+      "(spell reflect — dispelled)",
+    ])
+      expect(statesSelfDefensiveLabel(bad, reflect), bad).toBe(false);
+    expect(withoutEarlyClause("Nether Ward (spell reflect — 60%)")).toBe(
+      "Nether Ward (spell reflect — 60%)",
+    );
+    expect(
+      withoutEarlyClause("Ice Block (immune — ended by a hit; also on 6(HPriest))"),
+    ).toBe("Ice Block (immune; also on 6(HPriest))");
   });
 
   it("the legend reads the label without its clause", () => {

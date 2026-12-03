@@ -2234,8 +2234,9 @@ export interface IEnemyDefensiveEvent {
 }
 
 /** The `[ENEMY DEF]` note of a stealth-kind immunity an aimed hit ended
- * (`IEnemyDefensiveEvent.endedByHit`). */
-export const ENEMY_DEF_ENDED_BY_HIT = "ended by a hit";
+ * (`IEnemyDefensiveEvent.endedByHit`); defined beside the clause pattern
+ * that reads it. */
+export { ENEMY_DEF_ENDED_BY_HIT } from "./selfDefensiveMechanism";
 
 const DIRECT_SWING_EVENTS: ReadonlySet<string> = new Set([
   LogEvent.SWING_DAMAGE,
@@ -3676,7 +3677,7 @@ export function enemyDefensiveEventsUncached(
   // B4a (2026-09-25): the caster's own defensives outside the wall table,
   // each labelled by what it does (`selfDefensiveMechanism`, user ruling
   // 2026-10-11) — the label is the ability's, the figures are the log's.
-  for (const c of selfSaveCasts(
+  const selfSaves = selfSaveCasts(
     enemy,
     combat.startTime,
     // the round's units, when the caller handed the whole round: a pet's
@@ -3688,7 +3689,8 @@ export function enemyDefensiveEventsUncached(
     // caller handed, else `roundEndMs` of the combat — a bare start / end
     // span knows no bracket and reads the log's end (85-tk-L2-T276-bwc-1 #1)
     hiddenPressEndMs,
-  )) {
+  );
+  for (const c of selfSaves) {
     const classified = selfDefensiveMechanism(c.spellId);
     // a dodge that on THIS unit also takes a percentage off all damage
     // (Evasion for an Elusiveness holder — the table's talent-whole row,
@@ -3727,9 +3729,28 @@ export function enemyDefensiveEventsUncached(
     // reflect, dodge, a control removal …) still says how its aura ended —
     // its end, not its length: e98d91d6 2:07, Greater Purge took Nether Ward
     // 1.8 s into its 3 s and the line said `(spell reflect)` alone
-    const endOnly =
-      !figured && mechanism
+    // Not Touch of Karma: its cast-id buff outlasts the shield the
+    // `(absorb)` label names, and the shield is the `| fed by` clause's
+    // (codex 85-tk-L6-T480-1 #1, c5df5e4a r1 2:41: the shield was eaten
+    // 50 ms before the death the buff's end read as `ended at death`)
+    const endAura =
+      !figured && mechanism && c.spellId !== TOUCH_OF_KARMA_ID
         ? auraPairedToCast(c.spellId, c.atSeconds, intervalsOf(enemy), enemy.id)
+        : undefined;
+    // …and an aura's end belongs to the last activation inside its life: a
+    // proc's run that a press then refreshed ends as the press's (codex
+    // 85-tk-L6-T480-1 #3, constructed from 18e3feae r4 Frenzied
+    // Regeneration)
+    const endOnly =
+      endAura &&
+      !selfSaves.some(
+        (o) =>
+          o !== c &&
+          o.spellId === c.spellId &&
+          o.atSeconds > c.atSeconds &&
+          o.atSeconds <= endAura.toS,
+      )
+        ? endAura
         : undefined;
     const endFields = (() => {
       if (!endOnly) return {};

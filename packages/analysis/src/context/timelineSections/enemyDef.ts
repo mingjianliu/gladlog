@@ -58,6 +58,7 @@ import { fmtTime } from "../../utils/renderGrid";
 import type { RosterSides } from "../../utils/rosterSide";
 import { AURA_STILL_UP_AT_ROUND_END } from "../../utils/roundEnd";
 import {
+  ENEMY_DEF_DISPEL_UNCLEAR,
   invisibleLengthWords,
   selfDefensiveLabelWords,
   selfDefensiveMechanism,
@@ -184,7 +185,7 @@ export function emitEnemyDefEntries(
       // a dispel line the log cannot tie to this copy is stated next to
       // the death / the empty shield, never dropped behind them
       const unclear = end?.takeUnclear
-        ? "; a dispel of this spell is logged at that moment, not which copy it took"
+        ? `; ${ENEMY_DEF_DISPEL_UNCLEAR}`
         : "";
       const earlyNote = d.upAtRoundEnd
         ? ` — ${AURA_STILL_UP_AT_ROUND_END}`
@@ -204,7 +205,7 @@ export function emitEnemyDefEntries(
                     ? ` — used up${unclear}`
                     : ` — used up, absorbed ${Math.round(end.absorb.absorbed / 1000)}k${unclear}`
                   : end?.takeUnclear
-                    ? " — a dispel of this spell is logged at that moment, not which copy it took"
+                    ? ` — ${ENEMY_DEF_DISPEL_UNCLEAR}`
                     : " — removed early";
       // Ruling D6 (2026-10-10): an aura the log never shows end prints
       // that, not the official length the interval was closed at — the

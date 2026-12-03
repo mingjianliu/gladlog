@@ -27,16 +27,13 @@
  */
 import {
   ENEMY_DEF_ALSO_ON_RE_SRC,
-  ENEMY_DEF_ENDED_BY_HIT,
   ENEMY_DEF_TAG_RE_SRC,
   enemyDefensiveEvents,
   type IEnemyDefensiveEvent,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { burstSpanSampledPastRoundEnd } from "@gladlog/analysis/src/utils/positionAnalysis";
-import {
-  AURA_STILL_UP_AT_ROUND_END,
-  roundEndMs,
-} from "@gladlog/analysis/src/utils/roundEnd";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { ENEMY_DEF_EARLY_CLAUSE_RE_SRC } from "@gladlog/analysis/src/utils/selfDefensiveMechanism";
 import {
   deathTeardownWindowsMs,
   removedInDeathTeardown,
@@ -72,9 +69,7 @@ const ENEMY_DEF_ANY = new RegExp(
   String.raw`^(\d+):(\d\d)\s+${ENEMY_DEF_TAG_RE_SRC}\s+(\d+)\(\S+\) \([^)]*\): (.+?)(?: → (\d+)\(\S+\))?(?: \(|$)`,
 );
 /** the early-end clauses the renderer writes (`enemyDef.ts`' `earlyNote`) */
-const EARLY_CLAUSE = new RegExp(
-  String.raw` — (?:dispelled by |stolen by |its target died|ended at death|used up|removed early|a dispel of this spell|${AURA_STILL_UP_AT_ROUND_END}|${ENEMY_DEF_ENDED_BY_HIT})`,
-);
+const EARLY_CLAUSE = new RegExp(ENEMY_DEF_EARLY_CLAUSE_RE_SRC);
 
 const KITED =
   /^\s*(\d+):(\d\d) \[\w+ burst\] opened .*?\(peak at (\d+):(\d\d)\)/;
@@ -144,6 +139,10 @@ export function run(ctx: IRoundCtx): void {
     }
 
   const endMs = roundEndMs(ctx.legacy);
+  /** lines seen so far of one (caster, spell, second, recipient): the k-th
+   * such line prints the k-th such event (codex 85-tk-L6-T480-1 #4:
+   * 2b380381 r5 0:15, two Prismatic Barriers in one second) */
+  const seenOfKey = new Map<string, number>();
   for (const line of ctx.lines) {
     // T480 (GH #258 A7): a line whose event the producer reads as ended
     // early, or still up at the round's end, or ended by a hit, carries
@@ -155,15 +154,21 @@ export function run(ctx: IRoundCtx): void {
       const holder: any = a[5] ? ctx.unitOfPid(a[5]) : caster;
       if (caster && holder) {
         const pressS = +a[1]! * 60 + +a[2]!;
-        const d = enemyDefEventsOf(ctx, caster).find(
-          (x) =>
-            Math.floor(x.atSeconds) === pressS &&
-            a[4]!.startsWith(x.spellName) &&
-            (a[5] === undefined
-              ? x.kind !== "external" &&
-                (x.recipientId === undefined || x.recipientId === caster.id)
-              : x.kind === "external" && x.recipientId === holder.id),
-        );
+        const same = enemyDefEventsOf(ctx, caster)
+          .filter(
+            (x) =>
+              Math.floor(x.atSeconds) === pressS &&
+              a[4]!.startsWith(x.spellName) &&
+              (a[5] === undefined
+                ? x.kind !== "external" &&
+                  (x.recipientId === undefined || x.recipientId === caster.id)
+                : x.kind === "external" && x.recipientId === holder.id),
+          )
+          .sort((x, y) => x.atSeconds - y.atSeconds);
+        const key = `${caster.id}|${a[4]}|${pressS}|${a[5] ?? ""}`;
+        const k = seenOfKey.get(key) ?? 0;
+        seenOfKey.set(key, k + 1);
+        const d = same[Math.min(k, same.length - 1)];
         if (d && (d.removedEarly || d.upAtRoundEnd || d.endedByHit)) {
           ctx.bump("earlyClauseMissing");
           if (!EARLY_CLAUSE.test(line))

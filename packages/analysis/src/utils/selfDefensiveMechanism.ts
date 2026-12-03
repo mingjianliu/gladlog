@@ -46,6 +46,7 @@ import {
 import { immunityMechanics } from "../data/spellSchools";
 import talentMitigationGenerated from "../data/talentMitigationGenerated.json";
 import { HEAL_ABSORB_SELF_SAVE_IDS } from "./healAbsorbSave";
+import { AURA_STILL_UP_AT_ROUND_END } from "./roundEnd";
 
 export type SelfDefensiveMechanism =
   /** an official percentage of damage reduction on the unit that carries it
@@ -263,6 +264,14 @@ export function selfDefensiveLabelWords(m: SelfDefensiveMechanism): string {
   }
 }
 
+/** The `[ENEMY DEF]` note of a stealth-kind immunity an aimed hit ended
+ * (`IEnemyDefensiveEvent.endedByHit`). */
+export const ENEMY_DEF_ENDED_BY_HIT = "ended by a hit";
+/** The end clause, or its tail, when a dispel of the spell is logged at the
+ * aura's end but the log does not say which copy it took (`takeUnclear`). */
+export const ENEMY_DEF_DISPEL_UNCLEAR =
+  "a dispel of this spell is logged at that moment, not which copy it took";
+
 /**
  * Pipeline T480 (GH #258 A7): the early-end clause an `[ENEMY DEF]` line
  * carries when the aura came off before its length or was still up at the
@@ -273,7 +282,14 @@ export function selfDefensiveLabelWords(m: SelfDefensiveMechanism): string {
  * the one parenthesis inside it. One source for the gate's readers of the
  * parenthesis (`enemySaveEffectOfNote`, `statesSelfDefensiveLabel`).
  */
-export const ENEMY_DEF_EARLY_CLAUSE_RE_SRC = String.raw` — (?:[^()]|\([^()]*\))*`;
+export const ENEMY_DEF_EARLY_CLAUSE_RE_SRC = (() => {
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const unclear = esc(ENEMY_DEF_DISPEL_UNCLEAR);
+  // exactly the forms `enemyDef.ts`' `earlyNote` writes — any other text
+  // after ` — ` is no clause (a wrong label such as `(spell reflect — 60%)`
+  // must still fail the readers)
+  return String.raw` — (?:(?:dispelled|stolen) by (?:[^()]|\([^()]*\))+?|its target died|ended at death|used up(?:, absorbed \d+k)?|removed early|${esc(AURA_STILL_UP_AT_ROUND_END)}|${esc(ENEMY_DEF_ENDED_BY_HIT)}|${unclear})(?:; ${unclear})?`;
+})();
 
 const EARLY_CLAUSE_THEN_CLOSE_RE = new RegExp(
   String.raw`^${ENEMY_DEF_EARLY_CLAUSE_RE_SRC}\)`,
@@ -421,10 +437,16 @@ export const statesTalentReductionFactLabel = (afterName: string): boolean =>
  * closing `;` is this legend list's own separator. */
 export const TALENT_REDUCTION_FACT_LEGEND =
   "`Feint (N%, Ts)` = NOT one of the walls: N% less non-area damage on the unit while it is up; kill windows and KILL ATTEMPTS do not count it;";
-const DODGE_ALL_DAMAGE_REST_RE = /^, \d+% all damage\)/;
-/** Does an `[ENEMY DEF]` line carry the `(dodge, N% all damage)` label? */
+// …its early-end clause may follow the figure (T480, codex 85-tk-L6-T480-1
+// #2: 05b762f1 r6 2:52 `(dodge, 20% all damage — still up when the round
+// ended)`)
+const DODGE_ALL_DAMAGE_REST_RE = new RegExp(
+  String.raw`^, \d+% all damage(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\)`,
+);
+/** Does an `[ENEMY DEF]` line carry the `(dodge, N% all damage)` label
+ * (read without its early-end clause)? */
 export const carriesDodgeAllDamageLabel = (enemyDefLine: string): boolean =>
-  / \(dodge, \d+% all damage\)/.test(enemyDefLine);
+  / \(dodge, \d+% all damage\)/.test(withoutEarlyClause(enemyDefLine));
 /** The N of a line's `(dodge, N% all damage)` label; undefined without one. */
 export function dodgeAllDamagePctOf(enemyDefLine: string): number | undefined {
   const m = / \(dodge, (\d+)% all damage\)/.exec(enemyDefLine);
@@ -519,8 +541,10 @@ const LABEL_LEGENDS: ReadonlyArray<{
  * (`ENEMY_DEF_EARLY_CLAUSE_RE_SRC`): `(rewind — dispelled by …)` carries the
  * `(rewind)` label (T480). The label legends and their gate read lines
  * through it. */
+// …closing the parenthesis, or before a wall's `; also on …` (codex
+// 85-tk-L6-T480-1: f966f2d1 r2 0:11 `— ended by a hit; also on 6(HPriest)`)
 const EARLY_CLAUSE_IN_PARENS_RE = new RegExp(
-  String.raw`${ENEMY_DEF_EARLY_CLAUSE_RE_SRC}(?=\))`,
+  String.raw`${ENEMY_DEF_EARLY_CLAUSE_RE_SRC}(?=\)|; also on )`,
   "g",
 );
 export function withoutEarlyClause(line: string): string {
