@@ -306,10 +306,19 @@ async function main(): Promise<void> {
       }
       for (const perHit of TOOLTIP_PER_HIT_DURATIONS[id] ?? []) {
         modelled.set(perHit.talentSpellId, `duration per-hit row${at}`);
+        for (const h of perHit.alsoHits ?? [])
+          if (h.talentSpellId)
+            modelled.set(h.talentSpellId, `duration per-hit row${at}`);
         durationRows.push(
           `per-hit${at} ${JSON.stringify({
             ...perHit,
             hitSpellIds: [...perHit.hitSpellIds],
+            ...(perHit.alsoHits && {
+              alsoHits: perHit.alsoHits.map((h) => ({
+                ...h,
+                hitSpellIds: [...h.hitSpellIds],
+              })),
+            }),
             ...(perHit.multiStrike && {
               multiStrike: {
                 ...perHit.multiStrike,

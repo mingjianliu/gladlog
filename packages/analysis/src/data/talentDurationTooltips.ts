@@ -361,6 +361,16 @@ export interface ITooltipPerHitDuration extends ITooltipPerEventBase {
   hitRows?: "aura-applied";
   /** the most seconds the hits add to one application; no cap when absent */
   maxExtraSeconds?: number;
+  /** further hit kinds on the same walk (T473: the Unholy plagues): damage
+   * rows of `hitSpellIds` on the unit add `addSecondsPerEvent` each, for a
+   * caster that holds `talentSpellId` (absent: every caster the row is
+   * for). They extend the one growing duration with the row's own hits, in
+   * time order. */
+  alsoHits?: readonly {
+    talentSpellId?: string;
+    hitSpellIds: ReadonlySet<string>;
+    addSecondsPerEvent: number;
+  }[];
   /** a second event on the same walk: the caster's cast of `castSpellIds`
    * on the unit (or with no target) that spends a charge of
    * `chargeAuraId` (a REMOVED / REMOVED_DOSE of it on the caster within
@@ -817,6 +827,64 @@ const DAWNLIGHT_CHARGE_SPENDS = {
   afterOpenMs: 500,
 } as const;
 
+// The Unholy plagues (pipeline T473, from T332): Virulent Plague 191587 and
+// Dread Plague 1240996, 18 s with Ebon Fever. Three sentences of build 12.1.5.70391 extend
+// them, each a dummy effect with no class mask or label (the sentence names
+// the plagues; Painful Punishment's shape), every talent maxRanks 1:
+// (1) Death Coil 47541 / Epidemic 207317: 「Extends the duration of Dread
+// Plague and Virulent Plague by ${$77575s3/1000}.1 sec」 — Outbreak 77575
+// effect 2, basePoints 1000. Necrotic Coil 1242174 and Graveyard 383269
+// replace the two on the bar under Forbidden Knowledge 1242158 (1242175 /
+// 1242218, aura 332 overrides) and carry no sentence of their own: counted
+// as the spells they replace, on the corpus (with them the count below
+// falls further than without; T332 jobs).
+// (2) Blightburst 1254552: 「The explosion effect of Putrefy extends the
+// duration of your plagues by ${$s1/1000}.1 sec」 (effect 0, basePoints
+// 3000); the explosion's damage rows are Putrefy 390220.
+// (3) Infliction of Sorrow 434143: 「When Vampiric Strike damages an enemy
+// affected by your plagues, it extends the duration of the plagues by
+// ${$s5/1000}.1 sec」 (effect 4, basePoints 3000).
+// scan5/t290 (job T473-1, nominees), fresh stretches of the two plagues
+// past the priced length, 605 | 12.1.5: 1,814 | 995 with none; (1) alone
+// 1,410 | 858, (2) alone 1,410 | 799, (3) alone 11 of 13 holders' | 800 of
+// 941; all three 854 | 411 (ended on the length 192 -> 217 | 112 -> 129).
+// Upward (rule 7). OPEN, FLAGged by scan5/t290 dotPastOfficial: the 854 |
+// 411 still past, 185 | 90 of them by 30 s or more — a re-application the
+// log writes no row for is not priced here.
+const PLAGUE_PER_HIT: ITooltipPerHitDuration = {
+  event: "hit-on-target",
+  // the number is Outbreak's effect, and Outbreak applies the plagues
+  talentSpellId: "77575",
+  // 24 s; every caster in the two captures holds Ebon Fever 207269 (-25 %)
+  untalentedBaseSeconds: 24,
+  addSecondsPerEvent: 1,
+  specs: ["252"],
+  // Death Coil 47632 (a summoned rider's 445513), Epidemic 212739 /
+  // 1237172, Necrotic Coil 1242172 / 1242178, Graveyard 383313 / 1263602
+  hitSpellIds: new Set([
+    "47632",
+    "445513",
+    "212739",
+    "1237172",
+    "1242172",
+    "1242178",
+    "383313",
+    "1263602",
+  ]),
+  alsoHits: [
+    {
+      talentSpellId: "1254552",
+      hitSpellIds: new Set(["390220"]),
+      addSecondsPerEvent: 3,
+    },
+    {
+      talentSpellId: "434143",
+      hitSpellIds: new Set(["433895", "433899"]),
+      addSecondsPerEvent: 3,
+    },
+  ],
+};
+
 /** aura id → its per-hit extensions, one row per spec that has one */
 export const TOOLTIP_PER_HIT_DURATIONS: Readonly<
   Record<string, readonly ITooltipPerHitDuration[]>
@@ -842,6 +910,8 @@ export const TOOLTIP_PER_HIT_DURATIONS: Readonly<
     { ...HAUNTING_SHADOWS, untalentedBaseSeconds: 16 },
   ],
   "34914": [{ ...HAUNTING_SHADOWS, untalentedBaseSeconds: 21 }],
+  "191587": [PLAGUE_PER_HIT],
+  "1240996": [PLAGUE_PER_HIT],
   "441172": [
     // Melt Armor 441176 (Scalecommander): 「The duration of this effect is
     // extended when Deep Breath is cast multiple times」 — no amount in the

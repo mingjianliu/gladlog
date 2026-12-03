@@ -796,6 +796,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         rows.flatMap((p) => [
           p.talentSpellId,
           ...p.hitSpellIds,
+          ...(p.alsoHits ?? []).flatMap((h) => [
+            ...(h.talentSpellId ? [h.talentSpellId] : []),
+            ...h.hitSpellIds,
+          ]),
           ...(p.multiStrike?.spellIds ?? []),
           ...(p.chargeSpends
             ? [p.chargeSpends.chargeAuraId, ...p.chargeSpends.castSpellIds]

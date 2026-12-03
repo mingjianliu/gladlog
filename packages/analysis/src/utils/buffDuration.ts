@@ -594,6 +594,11 @@ function perEventExtensionSeconds(
           onUnitId,
           onUnitAuras,
           allUnits,
+          (p.alsoHits ?? []).filter(
+            (h) =>
+              h.talentSpellId === undefined ||
+              talentModifierOwnershipOf(caster, h.talentSpellId) === "yes",
+          ),
         );
   const windowBase = baseSeconds + setBonusDurationSeconds(spellId, caster);
   // the walk runs on the application the log shows: readers pass the
@@ -1517,6 +1522,8 @@ function perHitExtensionSeconds(
   onUnitId: string,
   onUnitAuras?: ICombatUnit["auraEvents"],
   allUnits?: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
+  /** the row's `alsoHits` this caster holds (T473) */
+  also: NonNullable<ITooltipPerHitDuration["alsoHits"]> = [],
 ): number {
   const key = (r: { logLine: { timestamp: number; lineIndex?: number } }) =>
     [r.logLine.timestamp, r.logLine.lineIndex ?? -1] as const;
@@ -1559,16 +1566,19 @@ function perHitExtensionSeconds(
   const startMs = fromKey[0];
   const next = from < 0 ? undefined : rows[from + 1];
   const toKey = next ? key(next) : undefined;
-  const inRun = (e: {
-    spellId?: string | null;
-    destUnitId?: string;
-    logLine: { timestamp: number; lineIndex?: number };
-  }): boolean =>
-    p.hitSpellIds.has(e.spellId ?? "") &&
+  const inRun = (
+    e: {
+      spellId?: string | null;
+      destUnitId?: string;
+      logLine: { timestamp: number; lineIndex?: number };
+    },
+    ids: ReadonlySet<string> = p.hitSpellIds,
+  ): boolean =>
+    ids.has(e.spellId ?? "") &&
     e.destUnitId === onUnitId &&
     before(fromKey, key(e)) &&
     (!toKey || before(key(e), toKey));
-  const hits = (
+  const hits: Array<{ t: number; add: number }> = (
     p.hitRows === "aura-applied"
       ? // the trigger aura's own application rows on the unit (T344: Deep
         // Breath's cinders 353759, one APPLIED per flight); the flight that
@@ -1585,9 +1595,13 @@ function perHitExtensionSeconds(
           )
           .map((a) => a.logLine.timestamp)
       : perHitLandedRows(caster)
-          .filter(inRun)
+          .filter((e) => inRun(e))
           .map((e) => e.logLine.timestamp)
   ).map((t) => ({ t, add: p.addSecondsPerEvent }));
+  for (const h of also)
+    for (const e of perHitLandedRows(caster))
+      if (h.hitSpellIds.has(e.spellId ?? "") && inRun(e, h.hitSpellIds))
+        hits.push({ t: e.logLine.timestamp, add: h.addSecondsPerEvent });
   // the caster's copies of this aura on the round's OTHER units (T345),
   // read once; null without the units or the caster's id, and then the
   // events that need them add nothing

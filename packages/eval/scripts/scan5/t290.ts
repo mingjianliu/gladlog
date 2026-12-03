@@ -165,42 +165,10 @@ export const NOMINEES: readonly INominee[] = [
     perEventS: 0.5,
     events: ["Channel Demonfire"],
   },
-  // T332 second pass (tk-L3, 2026-12-02): what the spell descriptions of
-  // build 12.1.5.70391 say extends or refreshes the auras still past
-  // T332 third pass: what replaces the named spells on the bar, and what
-  // the descriptions say re-applies an aura
-  {
-    // the Death Coil / Epidemic line with their replacements: Necrotic Coil
-    // 1242174 (1242175 effect 0, aura 332 overriding 47541) and Graveyard
-    // 383269 (1242218, aura 332 overriding 207317), Forbidden Knowledge
-    // 1242158
-    key: "Death Coil / Epidemic / Necrotic Coil / Graveyard +1 s per hit",
-    auras: ["191587", "1240996", "441277"],
-    spec: "252",
-    perEventS: 1,
-    events: ["Death Coil", "Epidemic", "Necrotic Coil", "Graveyard"],
-  },
-  {
-    // "The explosion effect of Putrefy extends the duration of your plagues
-    // by ${$s1/1000}.1 sec"; effect 0 (aura 4) basePoints 3000; the
-    // explosion is Putrefy 390220
-    key: "Blightburst 1254552 +3 s per Putrefy explosion 390220",
-    auras: ["191587", "1240996", "441277"],
-    talent: "1254552",
-    perEventS: 3,
-    events: ["Putrefy"],
-    eventIds: ["390220"],
-  },
-  {
-    // "When Vampiric Strike damages an enemy affected by your plagues, it
-    // extends the duration of the plagues by ${$s5/1000}.1 sec"; effect 4
-    // (aura 4) basePoints 3000
-    key: "Infliction of Sorrow 434143 +3 s per Vampiric Strike hit",
-    auras: ["191587", "1240996", "441277"],
-    talent: "434143",
-    perEventS: 3,
-    events: ["Vampiric Strike"],
-  },
+  // T332's three plague nominees (Death Coil / Epidemic and their
+  // replacements +1 s per hit, Blightburst +3 s per Putrefy explosion,
+  // Infliction of Sorrow +3 s per Vampiric Strike) are gone: T473 prices
+  // them in the product (TOOLTIP_PER_HIT_DURATIONS 191587 / 1240996)
   // T332's Melt Armor nominee (+12 s per later Deep Breath cast) is gone:
   // T344 prices the user's ruling in the product (TOOLTIP_PER_HIT_DURATIONS
   // 441172: +12 s per further Deep Breath hit on the target, one extension)

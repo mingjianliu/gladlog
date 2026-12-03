@@ -126,3 +126,83 @@ describe("buildAuraIntervals 封顶按目标身上的这次施加算(T290)", () 
     expect(swp(buildAuraIntervalsUncached(target, combat))).toEqual([[10, 26]]);
   });
 });
+
+// Pipeline T473: the Unholy plagues. Death Coil / Epidemic (and what
+// replaces them) add 1 s per hit, Blightburst's Putrefy explosion and
+// Infliction of Sorrow's Vampiric Strike 3 s, on one walk.
+describe("邪恶瘟疫按命中延长(T473)", () => {
+  const VP = "191587"; // Virulent Plague, 24 s without Ebon Fever 207269
+  const OUTBREAK = { id1: 76189, id2: 96326, count: 1 };
+  const BLIGHTBURST = { id1: 108126, id2: 133515, count: 1 };
+  const INFLICTION = { id1: 95033, id2: 117630, count: 1 };
+  const plague = (
+    talents: (typeof OUTBREAK)[],
+    hits: [number, string, string][],
+  ) => {
+    const dk = makeUnit("dk", {
+      name: "Knight",
+      spec: CombatUnitSpec.DeathKnight_Unholy,
+      info: { talents, pvpTalents: [] },
+      damageOut: hits.map(([s, spellId, dest]) => ({
+        spellId,
+        destUnitId: dest,
+        logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: at(s) },
+      })),
+    } as unknown as Parameters<typeof makeUnit>[1]);
+    const target = makeUnit("enemy-1", {
+      name: "Target",
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, VP, at(10), "dk", "enemy-1"),
+      ],
+    });
+    const combat = {
+      startTime: T0,
+      endTime: at(120),
+      units: { dk, "enemy-1": target },
+    };
+    return buildAuraIntervalsUncached(target, combat)
+      .filter((i) => i.spellId === VP)
+      .map((i) => [i.fromS, i.toS]);
+  };
+
+  it("凋零缠绕 / 坏死缠绕每次命中 +1s;打在别人身上的不算", () => {
+    expect(
+      plague(
+        [OUTBREAK],
+        [
+          [12, "47632", "enemy-1"],
+          [14, "1242172", "enemy-1"],
+          [15, "47632", "enemy-2"],
+        ],
+      ),
+    ).toEqual([[10, 36]]);
+  });
+
+  it("三种命中在同一次遍历上:1 + 3 + 3,后一次落在前一次延出来的那段里也算", () => {
+    // 24 s from 10 s ends at 34 s; the coil makes it 35 s, the explosion at
+    // 34.5 s 38 s, the strike at 37 s 41 s
+    expect(
+      plague(
+        [OUTBREAK, BLIGHTBURST, INFLICTION],
+        [
+          [12, "47632", "enemy-1"],
+          [34.5, "390220", "enemy-1"],
+          [37, "433895", "enemy-1"],
+        ],
+      ),
+    ).toEqual([[10, 41]]);
+  });
+
+  it("没点的天赋不算:只有凋零缠绕的 1s", () => {
+    expect(
+      plague(
+        [OUTBREAK],
+        [
+          [12, "47632", "enemy-1"],
+          [13, "390220", "enemy-1"],
+          [14, "433895", "enemy-1"],
+        ],
+      ),
+    ).toEqual([[10, 35]]);
+  });
+});

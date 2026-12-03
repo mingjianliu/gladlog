@@ -62,7 +62,9 @@ export function durationPairCarriedBy(
     return "per-event";
   if (
     (TOOLTIP_PER_HIT_DURATIONS[target] ?? []).some(
-      (r) => r.talentSpellId === talent,
+      (r) =>
+        r.talentSpellId === talent ||
+        (r.alsoHits ?? []).some((h) => h.talentSpellId === talent),
     )
   )
     return "per-event";
