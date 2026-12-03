@@ -446,42 +446,6 @@ describe("hpAtPress", () => {
       ).toBe(87);
     });
 
-    it("D14 的切点也止于按键施法行：施法行之后写的读数不算（fb198a1a r2 2:24 Leap of Faith，27 % 不是 36 %）", () => {
-      const LEAP = "73325";
-      const BENEDICTION = "1262763";
-      const RIPPLE = "243241";
-      const priest = {
-        ...makeUnit("Pr"),
-        spellCastEvents: [
-          success(BENEDICTION, "Pr", "A", 144_709, 70),
-          success(LEAP, "Pr", "A", 144_709, 72),
-        ],
-      };
-      const ally = {
-        ...unit(
-          [
-            sampleAt("A", 144_605, 38, 273),
-            sampleAt("A", 144_709, 74, 358),
-            sampleAt("A", 144_709, 77, 364),
-          ],
-          [
-            healRow(BENEDICTION, "Pr", 144_709, 74),
-            healRow(RIPPLE, "Pr", 144_709, 77),
-          ],
-        ),
-        id: "A",
-        auraEvents: [applied(LEAP, "Pr", "A", 144_709, 80)],
-        spellCastEvents: [],
-      };
-      expect(
-        hpAtPress(ally as never, T0 + 144_709, {
-          spellId: LEAP,
-          srcUnitId: "Pr",
-          presser: priest as never,
-        }),
-      ).toBe(27);
-    });
-
     it("#3：按键自己同名、未登记 id 的治疗不因按键自己的施法行被排除（构造）", () => {
       const DP = "19236";
       const u = {

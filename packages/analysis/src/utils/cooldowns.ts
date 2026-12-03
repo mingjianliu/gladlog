@@ -2917,19 +2917,11 @@ export function hpAtPress(
   // (61 %), past an Unstable Affliction tick logged in it (55 %, the HP the
   // prayer's own heal starts from). The press's own heal found, its row is the
   // cut — another heal around it changes nothing, its reading is simply older.
-  // …and, in the press's own ms, before its cast row too: the cast row and
-  // what follows never count (fact4 D31) — a cut at a heal logged after the
-  // cast row reads only what came before the row (T495: fb198a1a r2 2:24, a
-  // Leap of Faith's cast row, then the priest's own Benediction to 35.8 %,
-  // then a Cosmic Ripple paired to the Leap — read 36 % for a 27 % press)
   const loggedBeforeOwnHeal = (a: (typeof actions)[number]) =>
     cutLine !== undefined &&
     a.logLine.timestamp === cutMs &&
     a.logLine.lineIndex !== undefined &&
-    a.logLine.lineIndex < cutLine &&
-    (cutMs !== pressMs ||
-      castRowLine === undefined ||
-      a.logLine.lineIndex < castRowLine);
+    a.logLine.lineIndex < cutLine;
   // last index with timestamp < cutMs, or at it and logged before the press
   let lo = 0;
   let hi = actions.length - 1;
