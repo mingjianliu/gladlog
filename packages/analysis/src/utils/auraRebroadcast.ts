@@ -170,11 +170,83 @@ function rebroadcastPairs<
 export const REAPPLY_CAST_LEAD_MS = 500;
 
 /**
+ * Pipeline T343: an aura another spell of its source re-applies — the keys
+ * are the aura, the values that source's cast ids. The pair such a cast
+ * leads is written like a re-press of the aura itself (REMOVED + APPLIED
+ * inside one millisecond, no REFRESH row), on the cast's own target and on
+ * the units around it, so the cast's target is not compared.
+ *
+ *  - Flame Shock 188389 ← Lava Lash 60103 (Molten Assault 334033: "Lava
+ *    Lash will spread Flame Shock from your target to nearby targets";
+ *    every source of the measured pairs holds it — a row cannot ask, and
+ *    without the talent the press writes no pair). Fresh stretches whose
+ *    last dropped pair has Lava Lash in the 0.5 s before, 605 | 1215
+ *    (scan5/t290, job T343-5): 89 | 69, the cast 0–100 ms ahead; of those a
+ *    closing row ended, on the first application's end 0 | 0, on pair +
+ *    length + the pandemic share 20 | 11, on pair + length 0 | 2.
+ *
+ * Measured and NOT here (job T343-8, the split as corrected after codex
+ * 85-tk-L8-T343-1 / -1b; the DB2 text names a re-application, the ends do
+ * not gather on a full length from the pair — Game-Behaviour rule 7
+ * patches upward on evidence only). Stretches by the producer's cast in
+ * the 3 s before the last dropped pair or its hit beside it; ended on
+ * pair + length, + the pandemic share, or every pair re-applying:
+ * Voltaic Blaze 470057 (cast 0.4–0.6 s ahead) 221 | 280; 3 | 3.
+ * Ascendance 114050 71 | 85; 2 | 0. Soul Fire 6353 → Wither 445474
+ * 47 | 72; 0 | 0. Conflagrate 17962 with Roaring Blaze 1244310 → Wither
+ * 177 | 156; 2 | 0. Tentacle Slam 1227280 → Vampiric Touch 34914 (cast
+ * 0.9–1.3 s ahead) 410 | 242; 3 | 2 — and its pairs with no cast at all
+ * (186 | 64; 1 | 2) end the same way. Many of these stretches do outlive
+ * the first application's end (Voltaic Blaze: on it 3 | 4, ticking past
+ * it with no closing row 91 | 105); where they end is not read here.
+ */
+export const REAPPLYING_CAST_IDS_BY_AURA: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "188389": ["60103"],
+};
+
+/**
+ * Pipeline T343: an aura that re-applies itself when it runs out — the pair
+ * has no cast, and sits on the end of the copy it replaces. `lengthMs` is
+ * the aura's length with no refresh behind it (asserted equal to
+ * `buffFullDurationForCaster` in reapplicationRefresh.test.ts: this leaf
+ * cannot import the duration model).
+ *
+ *  - Unstable Affliction 1259790 (Fatal Echoes 1260229: "When Unstable
+ *    Affliction expires, it has a chance to reapply itself"; every source
+ *    of the measured pairs holds it). Fresh stretches whose last dropped
+ *    pair has no cast and lies within `EXPIRY_REAPPLY_TOLERANCE_MS` of
+ *    anchor + 12 s, 605 | 1215 (job T343-5): 29 | 22; ended by a closing
+ *    row on the first application's end 0 | 1, on pair + 12 s 8 | 9,
+ *    between the two 7 | 3. "No cast" in those counts is no cast of the
+ *    source at all in the 0.5 s before; the reading here is no cast of
+ *    the aura (codex 85-tk-L8-T343-1 #5), which also takes the pairs on
+ *    the end with another spell's cast before them — 15 | 7 stretches
+ *    (Drain Soul, Dark Harvest, Haunt …; e47305ab), on the first
+ *    application's end 0 | 0, on pair + 12 s 9 | 4: the end is what makes
+ *    the pair, whatever was pressed beside it. A cast-less pair anywhere
+ *    else in the copy (7 | 7) shows no restart and stays one aura.
+ */
+export const EXPIRY_REAPPLYING_AURAS: Readonly<
+  Record<string, { lengthMs: number }>
+> = {
+  "1259790": { lengthMs: 12_000 },
+};
+
+/** How far from the end of the copy it replaces an `EXPIRY_REAPPLYING_AURAS`
+ * pair can sit — scan5/t290 keys its "pair on the old end" split with
+ * this constant. */
+export const EXPIRY_REAPPLY_TOLERANCE_MS = 500;
+
+/**
  * pipeline T331: is a re-broadcast pair's APPLIED a re-application — a cast
  * of the aura (same id or same name) by its source on that unit, logged
  * before the APPLIED (on its millisecond, by line: codex 85-tk-L8-T331-1
- * #4) and at most `REAPPLY_CAST_LEAD_MS` before it. `casts` are the
- * source's cast rows. One predicate for `withReapplicationRefreshes` and
+ * #4) and at most `REAPPLY_CAST_LEAD_MS` before it. T343: so is a cast of
+ * another spell that re-applies the aura (`REAPPLYING_CAST_IDS_BY_AURA`),
+ * on any unit, under the same order and lead. `casts` are the source's
+ * cast rows. One predicate for `withReapplicationRefreshes` and
  * scan5/t290's cast-backed pair counter (bundle B review 80-WSL-BWB-2 #7:
  * its own 500 ms comparison dropped the line order).
  */
@@ -196,12 +268,14 @@ export function castBacksReapplication(
     | undefined,
 ): boolean {
   const a = applied;
+  const others = a.spellId ? REAPPLYING_CAST_IDS_BY_AURA[a.spellId] : undefined;
   return (casts ?? []).some(
     (c) =>
       c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-      c.destUnitId === a.destUnitId &&
-      (c.spellId === a.spellId ||
-        (!!a.spellName && c.spellName === a.spellName)) &&
+      ((c.destUnitId === a.destUnitId &&
+        (c.spellId === a.spellId ||
+          (!!a.spellName && c.spellName === a.spellName))) ||
+        (!!c.spellId && !!others?.includes(c.spellId))) &&
       (c.logLine.timestamp < a.timestamp ||
         (c.logLine.timestamp === a.timestamp &&
           (c.logLine.lineIndex === undefined ||
@@ -220,6 +294,14 @@ export function castBacksReapplication(
  * dropped). Every other pair stays for `dropAuraRebroadcasts` to drop.
  * Returns `events` itself when nothing changes. `castsOf` gives a source's
  * cast rows (undefined: unknown source, no pair re-anchors).
+ *
+ * T343: so is a pair another spell of the source led
+ * (`castBacksReapplication`), and a cast-less pair of an aura that
+ * re-applies itself on running out (`EXPIRY_REAPPLYING_AURAS`) when it sits
+ * within `EXPIRY_REAPPLY_TOLERANCE_MS` of the end of a copy nothing has
+ * refreshed: its APPLIED + the aura's length. A copy a REFRESH (or an
+ * earlier re-application) re-anchored has an end this module cannot price,
+ * and its pairs stay one aura.
  */
 export function withReapplicationRefreshes<
   T extends {
@@ -245,8 +327,19 @@ export function withReapplicationRefreshes<
   if (pairs.length === 0) return events;
   const removedOf = new Map<T, T>();
   const taken = new Set<T>();
+  const unbacked: Array<[applied: T, removed: T]> = [];
   for (const [a, half] of pairs) {
-    if (!castBacksReapplication(a, castsOf(a.srcUnitId))) continue;
+    if (!castBacksReapplication(a, castsOf(a.srcUnitId))) {
+      if (a.spellId && EXPIRY_REAPPLYING_AURAS[a.spellId])
+        unbacked.push([a, half]);
+      continue;
+    }
+    taken.add(half);
+    removedOf.set(a, half);
+  }
+  for (const [a, half] of expiryReapplications(events, pairs, unbacked, (a) =>
+    castBacksReapplication(a, castsOf(a.srcUnitId)),
+  )) {
     taken.add(half);
     removedOf.set(a, half);
   }
@@ -262,6 +355,82 @@ export function withReapplicationRefreshes<
           }
         : a,
     );
+  }
+  return out;
+}
+
+/** The `unbacked` pairs (cast-less, of an `EXPIRY_REAPPLYING_AURAS` aura)
+ * that sit on the end of an unrefreshed copy: one walk of the rows in log
+ * order, keeping per aura, source and unit the APPLIED nothing has
+ * re-anchored since. */
+function expiryReapplications<
+  T extends {
+    spellId?: string | null;
+    srcUnitId?: string;
+    destUnitId?: string;
+    timestamp: number;
+    logLine: { event: string };
+  },
+>(
+  events: readonly T[],
+  pairs: ReadonlyArray<[applied: T, removed: T]>,
+  unbacked: ReadonlyArray<[applied: T, removed: T]>,
+  castBacked: (applied: T) => boolean,
+): Array<[applied: T, removed: T]> {
+  if (unbacked.length === 0) return [];
+  const halfOf = new Map<T, T>(unbacked);
+  /** every row of a pair: a pair that is no re-application is one aura
+   * running on, and moves no anchor */
+  const paired = new Set<T>(pairs.flat());
+  const key = (a: T) =>
+    `${a.spellId}|${a.srcUnitId ?? ""}|${a.destUnitId ?? ""}`;
+  /** the APPLIED a copy still runs from; `null`: on, re-anchored since —
+   * an end this walk cannot price */
+  const anchorMs = new Map<string, number | null>();
+  const out: Array<[T, T]> = [];
+  for (const a of events) {
+    const length = a.spellId
+      ? EXPIRY_REAPPLYING_AURAS[a.spellId]?.lengthMs
+      : undefined;
+    if (length === undefined) continue;
+    const k = key(a);
+    const half = halfOf.get(a);
+    if (half) {
+      const anchor = anchorMs.get(k);
+      if (
+        typeof anchor === "number" &&
+        Math.abs(a.timestamp - (anchor + length)) <= EXPIRY_REAPPLY_TOLERANCE_MS
+      ) {
+        out.push([a, half]);
+        anchorMs.set(k, null);
+      }
+      continue;
+    }
+    if (paired.has(a)) {
+      // the APPLIED of a pair not in `unbacked` is cast-backed: it
+      // re-anchors the copy as a REFRESH does
+      if (a.logLine.event === LogEvent.SPELL_AURA_APPLIED)
+        anchorMs.set(k, null);
+      continue;
+    }
+    if (a.logLine.event === LogEvent.SPELL_AURA_APPLIED) {
+      // an APPLIED of a copy still on with no cast behind it re-states the
+      // copy and moves no anchor (codex 85-tk-L8-T343-1 #1: b0c45be2 r4,
+      // re-stated at 147.116 s, the pair on the first APPLIED's end at
+      // 148.167 s); with a cast it is a new copy whose REMOVED the log
+      // lost (85-tk-L8-T343-1b)
+      if (!anchorMs.has(k) || castBacked(a)) anchorMs.set(k, a.timestamp);
+    } else if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED)
+      anchorMs.delete(k);
+    else if (
+      // a REFRESH or a dose row re-anchors the copy (codex
+      // 85-tk-L8-T343-1 #2: 43304c6d r4, an APPLIED_DOSE 2.4 s in)
+      a.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED_DOSE ||
+      a.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE
+    ) {
+      if (anchorMs.has(k)) anchorMs.set(k, null);
+    }
   }
   return out;
 }

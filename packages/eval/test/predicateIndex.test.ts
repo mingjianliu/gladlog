@@ -5615,6 +5615,21 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/auraRebroadcast.ts`,
+    symbol: "REAPPLYING_CAST_IDS_BY_AURA",
+    mod: auraRebroadcast,
+  },
+  {
+    file: `${A}/utils/auraRebroadcast.ts`,
+    symbol: "EXPIRY_REAPPLYING_AURAS",
+    mod: auraRebroadcast,
+  },
+  {
+    file: `${A}/utils/auraRebroadcast.ts`,
+    symbol: "EXPIRY_REAPPLY_TOLERANCE_MS",
+    mod: auraRebroadcast,
+  },
+  {
+    file: `${A}/utils/auraRebroadcast.ts`,
     symbol: "restatedRemovalReading",
     mod: auraRebroadcast,
   },

@@ -58,6 +58,10 @@ import {
   CONCENTRATION_AURA_ID,
   DEVOTION_AURA_ID,
 } from "../utils/auraMasteryBranch";
+import {
+  EXPIRY_REAPPLYING_AURAS,
+  REAPPLYING_CAST_IDS_BY_AURA,
+} from "../utils/auraRebroadcast";
 import { CASTER_SIDE_LINK_AURA_IDS } from "../utils/brokenRowBreaker";
 import {
   NO_FIXED_DURATION_IDS,
@@ -1374,6 +1378,13 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("CHANNELED_CD_SPELL_IDS", "context/timelineHelpers.ts", "cast", () =>
     set(CHANNELED_CD_SPELL_IDS),
+  ),
+  t("REAPPLYING_CAST_IDS_BY_AURA", "utils/auraRebroadcast.ts", "mixed", () => [
+    ...keys(REAPPLYING_CAST_IDS_BY_AURA),
+    ...Object.values(REAPPLYING_CAST_IDS_BY_AURA).flat(),
+  ]),
+  t("EXPIRY_REAPPLYING_AURAS", "utils/auraRebroadcast.ts", "aura", () =>
+    keys(EXPIRY_REAPPLYING_AURAS),
   ),
   t("NO_FIXED_DURATION_IDS", "utils/buffDuration.ts", "cast", () =>
     set(NO_FIXED_DURATION_IDS),
