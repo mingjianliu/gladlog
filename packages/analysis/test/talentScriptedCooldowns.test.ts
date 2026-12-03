@@ -753,6 +753,22 @@ describe("ownAuraEndTimesMs — an own aura's end the log left out (GH #179 batc
       110.92, 148, 203,
     ]);
     expect(EVENT_COOLDOWN_REDUCTIONS["1244087"]!.ownAuraEndNotTaken).toBe(true);
+    // …and through the table's own row, the entry the ledger reads (codex
+    // 85-tk-L1-T425-1: the flag disconnected at this call kept the reads
+    // above green)
+    expect(
+      eventTriggerTimesMs(
+        {
+          id: "me",
+          actionOut,
+          actionIn,
+          spellCastEvents: [],
+          damageOut: [],
+          missesOut: [],
+        } as unknown as Parameters<typeof eventTriggerTimesMs>[0],
+        EVENT_COOLDOWN_REDUCTIONS["1244087"]!,
+      ).map((t) => (t - T0) / 1000),
+    ).toEqual([148]);
     expect(EVENT_COOLDOWN_REDUCTIONS["455428"]!.ownAuraEndNotTaken).toBe(
       undefined,
     );

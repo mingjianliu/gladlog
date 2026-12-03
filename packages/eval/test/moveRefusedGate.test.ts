@@ -110,7 +110,7 @@ describe("moveRefused — a refusal the cooldown did not cause", () => {
     expect(scan(old, [[BLINK, 60]])).toHaveLength(1);
   });
 
-  it("under an enemy's stun the press could not go out: not judged", () => {
+  it("under an enemy's stun the press could not go out: not judged — but Blink leaves a stun", () => {
     const rogue = unit("rogue", {
       class: CombatUnitClass.Rogue,
       spec: CombatUnitSpec.Rogue_Subtlety,
@@ -120,10 +120,37 @@ describe("moveRefused — a refusal the cooldown did not cause", () => {
       row(LogEvent.SPELL_AURA_APPLIED, "408", 59, "rogue", "mage"),
       row(LogEvent.SPELL_AURA_REMOVED, "408", 63, "rogue", "mage"),
     ];
-    const m = mage({ auraEvents: stun });
-    expect(scan(m, [[BLINK, 60]], [rogue])).toEqual([]);
+    // Shimmer under Kidney Shot: the stun answers for the refusal
+    const SHIMMER = "212653";
+    const sh = mage({
+      spellCastEvents: [row(LogEvent.SPELL_CAST_SUCCESS, SHIMMER, 10, "mage")],
+      auraEvents: stun,
+    });
+    expect(scan(sh, [[SHIMMER, 60]], [rogue])).toEqual([]);
     // after the stun the refusal is the cooldown's again
-    expect(scan(m, [[BLINK, 70]], [rogue])).toHaveLength(1);
+    expect(scan(sh, [[SHIMMER, 70]], [rogue])).toHaveLength(1);
+    // Blink ends the stun it is pressed in (`breakRemovesCc`): a refusal
+    // there is the cooldown's (codex 85-tk-L1-T425-1 #1)
+    const m = mage({ auraEvents: stun });
+    expect(scan(m, [[BLINK, 60]], [rogue])).toEqual([
+      { check: "moveRefusedNoAllyCharge", kind: "Blink" },
+    ]);
+  });
+
+  it("a kick lockout of Blink's school answers for the refusal", () => {
+    const shaman = unit("shaman", {
+      class: CombatUnitClass.Shaman,
+      spec: CombatUnitSpec.Shaman_Enhancement,
+      reaction: CombatUnitReaction.Hostile,
+    });
+    // Wind Shear on an Arcane cast: 3 s on Arcane
+    const kick = {
+      ...row(LogEvent.SPELL_INTERRUPT, "57994", 59, "shaman", "mage"),
+      extraSpellId: "118",
+    };
+    const m = mage({ actionIn: [kick] });
+    expect(scan(m, [[BLINK, 60]], [shaman])).toEqual([]);
+    expect(scan(m, [[BLINK, 70]], [shaman])).toHaveLength(1);
   });
 
   it("Heroic Leap's key repeated in the air, before the landing row: not judged", () => {
@@ -164,6 +191,18 @@ describe("moveRepress — a press the ledger dates only at its latest", () => {
 
   it("a re-press short of the cooldown only from the undated press is not reported", () => {
     expect(scan(rogue([62.15], batch(6.57)), [])).toEqual([]);
+  });
+
+  it("…unless the aura's own REMOVED bounds the undated press close enough", () => {
+    // seen 11.97 s, off 13.60 s: Sprint runs 8 s (+1 s slack), so the press
+    // went out no earlier than 4.6 s — its cooldown (120 s untalented) is short at 53.8 s
+    // (codex 85-tk-L1-T425-1 #2, 1215 ba812ef4 r1)
+    const off = row(LogEvent.SPELL_AURA_REMOVED, SPRINT, 13.6, "rogue");
+    expect(scan(rogue([53.8], [...batch(11.97), off]), [])).toEqual([
+      { check: "moveRepressNoAllyCharge", kind: "Sprint" },
+    ]);
+    // far enough past the bound: not reported
+    expect(scan(rogue([130], [...batch(11.97), off]), [])).toEqual([]);
   });
 
   it("a re-press short of a dated press still is", () => {

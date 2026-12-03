@@ -36,7 +36,8 @@
  *    refusals judged. Not judged (pipeline T425, GH #248 — the game answers
  *    "not ready" for each, whatever the cooldown): a refusal while a kick
  *    lockout of the spell's school or a control stops the press
- *    (`spellPressBlockedAt`), one of an on-GCD spell in the `GCD_S` after
+ *    (`spellPressBlockingAt`; not a control the spell itself ends,
+ *    `breakRemovesCc`), one of an on-GCD spell in the `GCD_S` after
  *    an own SPELL_CAST_START (a cast bar starts the global cooldown and has
  *    no success row yet), and one in the `LANDING_ROW_S` before the row of
  *    the press it repeats, for a button whose cast row is written under
@@ -46,6 +47,10 @@ import {
   INTENT_GUARD_GCD_S,
   NOT_READY_REASONS,
 } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  breakRemovesCc,
+  CC_BREAK_CAST_IDS,
+} from "@gladlog/analysis/src/data/ccBreakAbilities";
 import { OFF_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import {
   ALLY_CAST_COOLDOWN_REDUCTIONS,
@@ -53,7 +58,7 @@ import {
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import {
   enemySourceIds,
-  spellPressBlockedAt,
+  spellPressBlockingAt,
 } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import {
   allyCooldownTriggersOf,
@@ -67,7 +72,9 @@ import {
   unitCooldownEntry,
   yardsBetweenAt,
 } from "@gladlog/analysis/src/utils/cooldowns";
+import { hiddenAuraLifeMs } from "@gladlog/analysis/src/utils/hiddenPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { LogEvent } from "@gladlog/parser-compat";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
@@ -88,12 +95,13 @@ const REFUSED_SLACK_S = 1;
  * A refusal of an off-GCD spell this soon after its own cast row is the same
  * key press repeated. Measured on the 605 | 1215 sets: 364 | 515 of the
  * off-GCD refusals the model had "back" sat within 0.5 s of the spell's own
- * row, 10 | 20 between 0.5 and 1.5 s. T425: of those the check still
- * reported, 5 | 2 sat 0.52–0.82 s after the row with a charge in hand
- * (Death Charge, Divine Steed, Leap of Faith — a second Leap of Faith went
- * out 0.22 s and 0.44 s after two of them), none between 0.82 and 1.5 s.
+ * row, 10 | 20 between 0.5 and 1.5 s. (T425: 5 | 2 reported rows sit
+ * 0.52–0.82 s after the row with a charge in hand — Death Charge, Divine
+ * Steed, Leap of Faith. Two real presses go out that close too (e0e45175 r2:
+ * Divine Steed 0.74 s apart), so the spacing does not say which they are and
+ * they stay reported: codex 85-tk-L1-T425-1 #4.)
  */
-const SAME_PRESS_S = 1;
+const SAME_PRESS_S = 0.5;
 /**
  * How long before its landing row a press of a button logged at the landing
  * can be refused as "not ready": the key repeated in the air. Heroic Leap,
@@ -101,6 +109,38 @@ const SAME_PRESS_S = 1;
  * before the 52174 row.
  */
 const LANDING_ROW_S = 1;
+
+/**
+ * The earliest an undated press (`timedAtLatest`: its aura first seen in a
+ * re-stating batch) can have gone out, seconds into the round: the aura's
+ * own REMOVED less the longest the aura runs (`hiddenAuraLifeMs`, the hidden
+ * press reader's own length). Undefined when the log has no REMOVED of that
+ * application or the aura no length. Codex 85-tk-L1-T425-1 #2 (1215 ba812ef4
+ * r1: Sprint seen 11.97 s, off 13.60 s, pressed again 53.80 s — a 60 s
+ * cooldown short whenever the first press went out).
+ */
+function undatedEarliestS(
+  u: any,
+  auraId: string,
+  cast: { timeSeconds: number },
+  startMs: number,
+): number | undefined {
+  const atMs = startMs + cast.timeSeconds * 1000;
+  const life = hiddenAuraLifeMs(auraId, u, atMs);
+  if (!Number.isFinite(life)) return undefined;
+  const next = ((u.auraEvents ?? []) as any[])
+    .filter(
+      (a) =>
+        String(a.spellId) === auraId &&
+        a.srcUnitId === u.id &&
+        a.destUnitId === u.id &&
+        tsOf(a) > atMs,
+    )
+    .sort((a, b) => tsOf(a) - tsOf(b))[0];
+  if (!next || next.logLine.event !== LogEvent.SPELL_AURA_REMOVED)
+    return undefined;
+  return Math.min(cast.timeSeconds, (tsOf(next) - life - startMs) / 1000);
+}
 
 /** the entry as it stood before `t`: its later presses out, and the charge
  * simulation's give-backs from `t` on with them (a Steed 0.25 s after a
@@ -173,19 +213,32 @@ export function run(ctx: IRoundCtx): void {
         if (!cd || seen.has(String(cd.spellId))) continue;
         seen.add(String(cd.spellId));
         for (const [i, c] of cd.casts.entries()) {
-          if (i === 0 || c.freeRecast) continue;
+          // a press dated only at its latest (an aura first seen in a
+          // re-stating batch) has no instant to judge (scan5 t136's reading;
+          // codex 85-tk-L1-T425-1 #5: 1215 dac75479 r6, Blink "at 157.50 s")
+          if (i === 0 || c.freeRecast || c.timedAtLatest) continue;
           const t = c.timeSeconds;
           const check = `moveRepress${groupOf(u, id, t)}`;
           ctx.bump(check);
           const prior = before(cd, t);
           if (cdAvailableAt(prior, t) || cdMaybeAvailableAt(prior, t)) continue;
           // an undated press went out at or before its entry: the gap from
-          // it reads short. Judged on the dated presses alone
+          // it reads short. Judged with it at the earliest the log allows
+          // (`undatedEarliestS`), or without it when the log bounds nothing
           if (prior.casts.some((x) => x.timedAtLatest)) {
             const dated = (x: { timedAtLatest?: true }) => !x.timedAtLatest;
+            const casts = prior.casts
+              .flatMap((x) => {
+                if (!x.timedAtLatest) return [x];
+                const s = undatedEarliestS(u, x.pressedId ?? id, x, ctx.start);
+                return s === undefined
+                  ? []
+                  : [{ ...x, timeSeconds: s, timedAtLatest: undefined }];
+              })
+              .sort((a, b) => a.timeSeconds - b.timeSeconds);
             const view = {
               ...prior,
-              casts: prior.casts.filter(dated),
+              casts,
               ...(prior.sharedCasts
                 ? { sharedCasts: prior.sharedCasts.filter(dated) }
                 : {}),
@@ -218,7 +271,7 @@ export function run(ctx: IRoundCtx): void {
   const ownStarts = ((owner.castStartEvents ?? []) as any[]).map(
     (e) => (tsOf(e) - ctx.start) / 1000,
   );
-  const blockedAt = spellPressBlockedAt(
+  const blockingAt = spellPressBlockingAt(
     owner,
     enemySourceIds(
       (ctx.players as any[]).filter((m) => m.reaction !== owner.reaction),
@@ -260,8 +313,20 @@ export function run(ctx: IRoundCtx): void {
       )
     )
       continue;
-    // a lockout of its school or a control: the press could not go out
-    if (blockedAt(id, ctx.start + t * 1000)) continue;
+    // a lockout of its school or a control: the press could not go out —
+    // but for a control the spell itself ends (`breakRemovesCc`: Blink
+    // leaves a stun), which refuses nothing (codex 85-tk-L1-T425-1 #1:
+    // cf6c4474 r1, Blink refused 78.76 s under Storm Bolt)
+    if (
+      blockingAt(id, ctx.start + t * 1000).some(
+        (iv) =>
+          iv.lockout ||
+          iv.disarm ||
+          iv.self ||
+          !(CC_BREAK_CAST_IDS.has(id) && breakRemovesCc(id, iv.spellId)),
+      )
+    )
+      continue;
     const cd = unitCooldownEntry(owner, ctx.legacy, id);
     if (!cd) continue;
     const prior = before(cd, t);

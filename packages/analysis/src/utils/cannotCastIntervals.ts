@@ -769,6 +769,20 @@ export function spellPressBlockedAt(
   units: RoundUnits,
   onSelf: boolean,
 ): (spellId: string, atMs: number) => boolean {
+  const holding = spellPressBlockingAt(unit, enemyIds, units, onSelf);
+  return (spellId, atMs) => holding(spellId, atMs).length > 0;
+}
+
+/** `spellPressBlockedAt`'s intervals themselves: the ones that stop the
+ * spell and hold the instant. A reader that must tell a lockout from a
+ * control asks here (scan5 t318: a control the refused spell itself ends
+ * answers for no "not ready"). */
+export function spellPressBlockingAt(
+  unit: ICombatUnit,
+  enemyIds: Set<string>,
+  units: RoundUnits,
+  onSelf: boolean,
+): (spellId: string, atMs: number) => NamedCannotCastInterval[] {
   const memo = new Map<string, NamedCannotCastInterval[]>();
   return (spellId, atMs) => {
     let ivs = memo.get(spellId);
@@ -790,7 +804,7 @@ export function spellPressBlockedAt(
       );
       memo.set(spellId, ivs);
     }
-    return ivs.some((iv) => iv.from <= atMs && atMs < iv.to);
+    return ivs.filter((iv) => iv.from <= atMs && atMs < iv.to);
   };
 }
 
