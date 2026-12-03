@@ -2818,6 +2818,11 @@ const INDEX_A: PredicateRow[] = [
     symbol: "groundingEatenRedirects",
     mod: groundingRedirects,
   },
+  {
+    file: `${A}/utils/groundingRedirects.ts`,
+    symbol: "isGroundableMiss",
+    mod: groundingRedirects,
+  },
   // N3 (F11): a rider that came with its own cast; a form cooldown's press
   {
     file: `${A}/utils/dispelKind.ts`,

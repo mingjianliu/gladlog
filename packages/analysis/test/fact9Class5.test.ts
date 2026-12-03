@@ -26,7 +26,10 @@ import {
   buildMatchTimeline,
   type BuildMatchTimelineParams,
 } from "../src/context/matchTimeline";
-import { groundingRedirects } from "../src/utils/groundingRedirects";
+import {
+  groundingEatenRedirects,
+  groundingRedirects,
+} from "../src/utils/groundingRedirects";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -282,7 +285,7 @@ describe("fact9 D28 — a Grounding IMMUNE logged just before its cast row", () 
         ),
       ],
     });
-    const r = groundingRedirects(warlock);
+    const r = groundingRedirects(warlock, []);
     expect(r).toHaveLength(1);
     expect(r[0]!.via).toBe("cast");
   });
@@ -313,6 +316,71 @@ describe("fact9 D28 — a Grounding IMMUNE logged just before its cast row", () 
         ),
       ],
     });
-    expect(groundingRedirects(warlock)).toHaveLength(2);
+    expect(groundingRedirects(warlock, [])).toHaveLength(2);
+  });
+});
+
+describe("T481 — an IMMUNE row on a Grounding Totem that is no redirect", () => {
+  const TOTEM = {
+    id: "Creature-0-1-1-1-5925-000000000B",
+    name: "Grounding Totem",
+  };
+  const CASTER = { id: "h", name: "Hunter-Realm" };
+  const VICTIM = { id: "v", name: "Victim-Realm" };
+  const immune = (spellId: string, name: string, at: number) =>
+    row(LogEvent.SPELL_MISSED, spellId, name, CASTER, TOTEM, at, {
+      missType: "IMMUNE",
+      amount: 0,
+    });
+  const victimWith = (spellId: string, name: string, at: number) =>
+    mkUnit(VICTIM.id, VICTIM.name, {
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, spellId, name, CASTER, VICTIM, at, {
+          auraType: "DEBUFF",
+        }),
+      ],
+    });
+
+  it("a spell of the Physical school alone is not groundable (bfa9e37e 5:58: Bull Rush)", () => {
+    const tauren = mkUnit(CASTER.id, CASTER.name, {
+      missesOut: [immune("255723", "Bull Rush", 358.2)],
+    });
+    expect(groundingRedirects(tauren, [])).toHaveLength(0);
+  });
+
+  it("a trap the totem alone took is a redirect; one that also landed on a unit is not", () => {
+    const hunter = mkUnit(CASTER.id, CASTER.name, {
+      missesOut: [immune("3355", "Freezing Trap", 54)],
+    });
+    expect(groundingRedirects(hunter, [])).toHaveLength(1);
+    expect(
+      groundingRedirects(hunter, [victimWith("3355", "Freezing Trap", 54.05)]),
+    ).toHaveLength(0);
+    // a later application is another trap's
+    expect(
+      groundingRedirects(hunter, [victimWith("3355", "Freezing Trap", 54.6)]),
+    ).toHaveLength(1);
+    expect(groundingEatenRedirects(hunter, [])).toHaveLength(0);
+  });
+
+  it("the same spell's damage or miss row on another unit in the same cast", () => {
+    const hit = mkUnit(CASTER.id, CASTER.name, {
+      missesOut: [
+        immune("3355", "Freezing Trap", 54),
+        row(
+          LogEvent.SPELL_MISSED,
+          "3355",
+          "Freezing Trap",
+          CASTER,
+          VICTIM,
+          54.03,
+          {
+            missType: "IMMUNE",
+            amount: 0,
+          },
+        ),
+      ],
+    });
+    expect(groundingRedirects(hit, [])).toHaveLength(0);
   });
 });

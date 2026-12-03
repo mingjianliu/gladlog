@@ -246,7 +246,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
             side === totemSide
           )
             continue;
-          for (const g of groundingEatenRedirects(caster)) {
+          for (const g of groundingEatenRedirects(caster, allUnits)) {
             if (g.totemId !== unit.id) continue;
             const spellName = getEnglishSpellName(g.spellId, g.spellName);
             const attacked = unit.damageIn.some(

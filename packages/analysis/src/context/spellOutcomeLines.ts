@@ -81,7 +81,7 @@ export function groundedControls(
 ): IGroundedCc[] {
   const out: IGroundedCc[] = [];
   for (const u of units) {
-    for (const g of groundingRedirects(u)) {
+    for (const g of groundingRedirects(u, units)) {
       if (g.via === "cast" && skipCasterIds.has(u.id)) continue;
       if (!isControlSpell(g.spellId)) continue;
       out.push({

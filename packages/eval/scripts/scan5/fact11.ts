@@ -1677,7 +1677,7 @@ function areaCarryInDefenseless(ctx: IRoundCtx): void {
 }
 
 function ownerGroundedUnstated(ctx: IRoundCtx): void {
-  for (const g of groundingRedirects(ctx.owner)) {
+  for (const g of groundingRedirects(ctx.owner, ctx.units)) {
     if (g.via !== "cast" || !isControlSpell(g.spellId)) continue;
     const sec = Math.floor((g.timestampMs - ctx.start) / 1000);
     // the renderer's own bounds: the round, its start to its end (codex

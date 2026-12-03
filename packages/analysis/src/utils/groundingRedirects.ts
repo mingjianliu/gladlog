@@ -8,6 +8,8 @@
  *    trap or other ground effect has no cast destination at all: c2058ed4's
  *    Freezing Trap (cast 187650, no dest) shows up only as `SPELL_MISSED …
  *    Grounding Totem … 3355 IMMUNE` at 0:54 and 1:55.
+ *    Only a row that can be a redirect (`isGroundableMiss`, T481): an area
+ *    or path effect writes the same row for a totem standing in it.
  *
  * Consumers: `[GROUNDED]` (`context/spellOutcomeLines.ts groundedControls`)
  * and the shaman's `[CC AVOIDED?]` redirect credit
@@ -16,7 +18,9 @@
 import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../data/spellEffectData";
+import { spellSchoolMask } from "../data/spellSchools";
 import { CAST_MISS_LEAD_MS } from "./castMissRows";
+import { logSchoolMask } from "./incomingPressure";
 import { isGroundingTotemTarget } from "./npcGuid";
 
 /** A miss on the totem this soon after the caster's own cast of the same
@@ -32,6 +36,69 @@ function sameSpell(a: string, b: string): boolean {
   return na !== "" && na === getEnglishSpellName(b, "");
 }
 
+/** One cast's rows on its several targets are logged within this of each
+ *  other (bfa9e37e 5:58: Bull Rush's IMMUNE on the totem and its stuns on
+ *  three players, 75 ms apart). */
+export const GROUNDING_SAME_CAST_MS = 100;
+const PHYSICAL_SCHOOL_MASK = 1;
+
+type MissRow = NonNullable<ICombatUnit["missesOut"]>[number];
+
+/**
+ * Pipeline T481 (GH #258 A5): could this IMMUNE row on a Grounding Totem be
+ * a spell the totem took in a unit's place? The totem redirects one harmful
+ * SPELL aimed at one unit; an IMMUNE row is also what an area or path effect
+ * writes for a totem standing in it (totems cannot be stunned). Not
+ * groundable, and no redirect:
+ *
+ *  - a spell of the Physical school alone (the spell's official school,
+ *    else the row's own);
+ *  - a cast that landed on another unit as well — an aura of the same spell
+ *    applied by the caster, its damage, or another miss row of it, on a unit
+ *    other than this totem within `GROUNDING_SAME_CAST_MS`: what the totem
+ *    takes, nobody else gets.
+ *
+ * bfa9e37e 5:58: Bull Rush, Physical, IMMUNE on the totem, three players
+ * stunned within 75 ms, the totem not consumed — printed as `redirected
+ * into` it. The one test of the miss shape for every reader of
+ * `groundingRedirects` / `groundingEatenRedirects`.
+ */
+export function isGroundableMiss(
+  caster: Pick<ICombatUnit, "id" | "damageOut" | "missesOut">,
+  miss: MissRow,
+  units: ReadonlyArray<Pick<ICombatUnit, "id" | "auraEvents">>,
+): boolean {
+  const spellId = miss.spellId ?? "";
+  const mask =
+    spellSchoolMask(spellId) ??
+    logSchoolMask(miss.logLine.parameters?.[10] as string | undefined);
+  if (mask === PHYSICAL_SCHOOL_MASK) return false;
+  const ts = miss.logLine.timestamp;
+  const totemId = miss.destUnitId ?? "";
+  const near = (r: {
+    spellId?: string | null;
+    destUnitId?: string;
+    logLine: { timestamp: number };
+  }): boolean =>
+    !!r.spellId &&
+    sameSpell(r.spellId, spellId) &&
+    r.destUnitId !== totemId &&
+    Math.abs(r.logLine.timestamp - ts) <= GROUNDING_SAME_CAST_MS;
+  if ((caster.damageOut ?? []).some(near)) return false;
+  if ((caster.missesOut ?? []).some(near)) return false;
+  return !units.some(
+    (u) =>
+      u.id !== totemId &&
+      (u.auraEvents ?? []).some(
+        (a) =>
+          a.srcUnitId === caster.id &&
+          (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+            a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+          near({ ...a, destUnitId: u.id }),
+      ),
+  );
+}
+
 export interface IGroundingRedirect {
   timestampMs: number;
   spellId: string;
@@ -45,6 +112,8 @@ export { isGroundingTotemTarget };
 
 export function groundingRedirects(
   unit: ICombatUnit,
+  /** the round's units: where else the same cast landed (`isGroundableMiss`) */
+  units: ReadonlyArray<Pick<ICombatUnit, "id" | "auraEvents">>,
   casts: ICombatUnit["spellCastEvents"] = unit.spellCastEvents,
 ): IGroundingRedirect[] {
   const out: IGroundingRedirect[] = [];
@@ -77,6 +146,7 @@ export function groundingRedirects(
       )
     )
       continue;
+    if (!isGroundableMiss(unit, m, units)) continue;
     // one miss per effect at the same ms is one redirect
     if (
       out.some(
@@ -113,6 +183,7 @@ export function groundingRedirects(
  */
 export function groundingEatenRedirects(
   unit: ICombatUnit,
+  units: ReadonlyArray<Pick<ICombatUnit, "id" | "auraEvents">>,
 ): IGroundingRedirect[] {
   const groundCasts = (unit.spellCastEvents ?? []).filter(
     (c) =>
@@ -120,7 +191,7 @@ export function groundingEatenRedirects(
       !!c.spellId &&
       (!c.destUnitId || /^0+$/.test(c.destUnitId)),
   );
-  return groundingRedirects(unit).filter(
+  return groundingRedirects(unit, units).filter(
     (g) =>
       g.via === "cast" ||
       groundCasts.some(

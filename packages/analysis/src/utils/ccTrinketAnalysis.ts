@@ -7268,7 +7268,7 @@ function analyzePlayerCCAndTrinketUncached(
     for (const enemy of enemies) {
       // F-E27: the shared redirect predicate — a cast aimed at the totem, or
       // an IMMUNE miss on it with no such cast (a trap has no destination).
-      for (const g of groundingRedirectsOf(enemy)) {
+      for (const g of groundingRedirectsOf(enemy, avoidanceUnits)) {
         // the cast's control, under its own id or its effect aura's
         // (`isControlCast`; Lightning Lasso casts 305483 and lands 305485 —
         // codex 20-F16-01 #3: `groundedControls` saw it, this did not)
