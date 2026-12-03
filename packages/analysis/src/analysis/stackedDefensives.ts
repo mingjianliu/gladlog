@@ -48,6 +48,7 @@ import spellIdLists, { isInvisibilityPress } from "../data/spellIdLists";
 import { buildAuraIntervals, type IAuraInterval } from "../utils/auraIntervals";
 import { withoutImmunityBranchWalls } from "../utils/auraMasteryBranch";
 import { isCasterSideLinkAura } from "../utils/brokenRowBreaker";
+import { allyCopyPctOf } from "../utils/burstLedger";
 import {
   DEFERRAL_ROW_ONLY_SHIELD_IDS,
   isDeferralWall,
@@ -164,7 +165,16 @@ export function majorWallIntervals(
         stackedDefensiveKeyOf(iv.spellId) !== undefined &&
         // a Blessing of Sacrifice's link on its own caster moves damage ONTO
         // them — no protection (fact1215 C4, `isCasterSideLinkAura`)
-        !isCasterSideLinkAura(iv.spellId, iv.srcUnitName === target.name),
+        !isCasterSideLinkAura(iv.spellId, iv.srcUnitName === target.name) &&
+        // an ally's copy of a talent-shared wall priced below the wall floor
+        // (Flameshaper Obsidian Scales, 15 %) is no major wall — the floor
+        // the burst ledger and KILL ATTEMPTS read it under (`allyCopyPctOf`;
+        // pipeline T502, GH #257 c10: 4d4404b9 r0 2:16 "had Obsidian Scales
+        // (from <Evoker>) and Ice Block")
+        allyCopyPctOf({
+          spellId: iv.spellId,
+          appliedByOther: iv.srcUnitName !== target.name,
+        }) === undefined,
     )
     .sort((x, y) => x.fromS - y.fromS);
 }
