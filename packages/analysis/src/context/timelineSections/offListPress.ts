@@ -36,7 +36,7 @@ export const OFF_LIST_PRESS_LEGEND = [
   "    `free press` = a talent or an ally's Time Spiral let them press it without spending the cooldown",
   "    (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;",
   "    `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before",
-  "    then. A fact, not a verdict.",
+  "    then; `— destroyed at m:ss` = the unit it summoned to hold it (Ice Wall's wall) died then. A fact, not a verdict.",
 ];
 
 const TIME_PREFIX = /^\s*\d+:\d\d\s+/;

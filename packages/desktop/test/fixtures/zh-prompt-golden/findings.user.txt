@@ -177,7 +177,7 @@ MATCH TIMELINE
     `free press` = a talent or an ally's Time Spiral let them press it without spending the cooldown
     (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;
     `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before
-    then. A fact, not a verdict.
+    then; `— destroyed at m:ss` = the unit it summoned to hold it (Ice Wall's wall) died then. A fact, not a verdict.
   `[no CC aura logged]` = your team's aimed control went off, but the log shows no control aura and no miss row on that target; `— X was up` names an avoidance aura the target had at the cast. `— hit X` = an area control that reached those enemy players (its damage, or a miss row of it) and put no control on anyone; `DR: <family> Immune` = they were at immune diminishing returns for it.
   `N purgeable buffs on it then` / `k of N purgeable buffs on it` (purge and missed-purge lines) = how many Magic buffs a
     purge could remove were on that enemy at that moment, the named one included (raid buffs count); k = how many of them

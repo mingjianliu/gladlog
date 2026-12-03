@@ -14,6 +14,8 @@
 // Pipeline T320 edited the `(cheat-death proc)` legends the same way (the
 // [ENEMY DEF] one and the [PROC] one now name the table's talents, and "names
 // the three procs" became "names the procs"): the producer's edit, in place.
+// The [PRESS] legend's ending-clause sentence got the same from the Ice Wall
+// follow-up of pipeline T479, T506 (ruling R135, 2026-12-03: "— destroyed at m:ss").
 //
 // One fixture (real-match-sample, with one injected death so it yields
 // candidates — it is trimmed to 90 s and has no player death) feeds all three

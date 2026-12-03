@@ -746,7 +746,9 @@ export function pressChainFollowUps(
 export const PRESS_CUT_CAUSE_PAIR_MS = 50;
 
 export interface IPressCutShort {
-  cause: "dispelled" | "broken" | "stolen";
+  /** `destroyed`: the unit the press summoned to hold its effect died
+   * with it, early (`summonCutCause`) */
+  cause: "dispelled" | "broken" | "stolen" | "destroyed";
   atMs: number;
 }
 
@@ -830,8 +832,8 @@ export const PRESS_SUMMON_LAG_MS = 5;
  * `PRESS_CUT_CAUSE_PAIR_MS` of the effect's REMOVED on its holder or of the
  * summon's death. 51cdd502 0:33: Mass Dispel took the wall's 353703 at
  * 0:37.6, the wall died 37 ms later, and the line read `lasts 15s`. The cut
- * is the dispel's instant. A summon killed with no such row is no cause the
- * line states (no new wording); undefined then, and for a press that
+ * is the dispel's instant. A summon killed beside the effect's REMOVED with
+ * no such row is `destroyed` at that REMOVED; undefined for a press that
  * summoned nothing.
  */
 export function summonCutCause(
@@ -907,6 +909,23 @@ export function summonCutCause(
         near(x.logLine.timestamp, anchors),
     );
     if (broke) return { atMs: broke.logLine.timestamp, cause: "broken" };
+  }
+  // no row names a cause: a summon dead beside the effect's REMOVED took it
+  // down — `destroyed`, at that REMOVED (ruling R135 via global2, pipeline T506,
+  // 2026-12-03, 「写『在某时被打掉』」: 74b8b3ce r0, the wall summoned at
+  // 1:01.263 died with the mage's 352278 REMOVED at 1:05.230). The early
+  // instant decides, not the death row: a wall logs UNIT_DIED on its natural
+  // end too (the same round's 2:50.889 wall, REMOVED at 15.0 s and dead
+  // 12 ms later), and `pressEffectCutShort`'s "ran its length" allowance
+  // drops that one.
+  for (const s of summons) {
+    const killedMs = nonPlayerUnitKill(s)?.timestamp;
+    if (
+      killedMs !== undefined &&
+      killedMs > start &&
+      Math.abs(killedMs - removedMs) <= PRESS_CUT_CAUSE_PAIR_MS
+    )
+      return { atMs: removedMs, cause: "destroyed" };
   }
   return undefined;
 }

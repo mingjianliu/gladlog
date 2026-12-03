@@ -533,7 +533,9 @@ export function run(ctx: IRoundCtx): void {
           unit.spellCastEvents ?? [],
           playEndMs,
         );
-        const said = / — (dispelled|broken|stolen) at (\d+:\d\d)/.exec(fields);
+        const said = / — (dispelled|broken|stolen|destroyed) at (\d+:\d\d)/.exec(
+          fields,
+        );
         const factId = `${ctx.roundKey}|${unit.id}|${name}|${second}`;
         if (cut && !said)
           ctx.violate(

@@ -3,7 +3,8 @@
  * summoned is cut when that summon's own aura is dispelled, stolen or
  * broken beside the effect's end (`summonCutCause`). 51cdd502 0:33: Ice
  * Wall `lasts 15s`, though Mass Dispel took the wall's 353703 at 0:37.6 and
- * the wall died 37 ms later.
+ * the wall died 37 ms later. A wall killed early with no such row is
+ * `destroyed` at the effect's REMOVED (user, 2026-12-03).
  */
 import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -114,8 +115,27 @@ describe("T479 — 召唤物承载的效果被提前结束", () => {
     ).toEqual({ cause: "dispelled", atMs: T + 4_600 });
   });
 
-  it("墙被打死、没有驱散行:不写原因(不加新措辞)", () => {
-    expect(iceWall({ removedAt: 4_637, diedAt: 4_637 }).cut).toBeUndefined();
+  // ruling R135, pipeline T506 (2026-12-03, 「写『在某时被打掉』」): 74b8b3ce
+  // r0, a wall summoned at 1:01.263 died with the mage's 352278 REMOVED at
+  // 1:05.230
+  it("墙被打死、没有驱散行:destroyed,时刻取法师光环的移除", () => {
+    expect(iceWall({ removedAt: 4_637, diedAt: 4_637 }).cut).toEqual({
+      cause: "destroyed",
+      atMs: T + 4_637,
+    });
+    // a dispel far from both anchors names nothing: the death does
+    expect(
+      iceWall({ removedAt: 4_637, dispelAt: 3_000, diedAt: 4_637 }).cut,
+    ).toEqual({ cause: "destroyed", atMs: T + 4_637 });
+  });
+
+  it("墙到时自然消失(UNIT_DIED 也会记):满 15 秒不写;死亡离移除 > 50 ms 也不写", () => {
+    // the same round's 2:50.889 wall: REMOVED at 15.0 s, UNIT_DIED 12 ms on
+    expect(
+      iceWall({ removedAt: 15_000, diedAt: 15_012 }).cut,
+    ).toBeUndefined();
+    expect(iceWall({ removedAt: 4_637, diedAt: 2_000 }).cut).toBeUndefined();
+    expect(iceWall({ removedAt: 4_637 }).cut).toBeUndefined();
   });
 
   it("驱散的是别人挂在墙上的光环、离两处都远、或召唤不在按键后 5 ms 内:都不算", () => {
@@ -124,9 +144,6 @@ describe("T479 — 召唤物承载的效果被提前结束", () => {
     ).toBeUndefined();
     expect(
       iceWall({ removedAt: 4_637, dispelAt: 4_600, wallAuraSrc: "priest" }).cut,
-    ).toBeUndefined();
-    expect(
-      iceWall({ removedAt: 4_637, dispelAt: 3_000, diedAt: 4_637 }).cut,
     ).toBeUndefined();
     expect(
       iceWall({ removedAt: 4_637, dispelAt: 4_600, summonAt: 6 }).cut,
