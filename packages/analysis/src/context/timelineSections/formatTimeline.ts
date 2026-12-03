@@ -67,7 +67,11 @@ import { DR_CLASH_LEGEND } from "./contextFacts";
 import type { TimelineCtx } from "./ctx";
 import { PROC_TRIGGER_LEAD_MS } from "./enemyCd";
 import { HEAL_PROC_LABEL, HEAL_PROC_LEGEND } from "./friendlyCheatDeath";
-import { OFF_LIST_PRESS_LEGEND, OFF_LIST_PRESS_TAG } from "./offListPress";
+import {
+  OFF_LIST_PRESS_LEGEND,
+  OFF_LIST_PRESS_TAG,
+  OFF_LIST_PRESS_UNSEEN_LEGEND,
+} from "./offListPress";
 import {
   CC_NOT_LANDED_LEGEND,
   CC_NOT_LANDED_TAG,
@@ -325,6 +329,14 @@ export function formatTimeline(
   const offListPressRendered = entries.some((e) =>
     e.lines.some(
       (l) => typeof l === "string" && l.includes(OFF_LIST_PRESS_TAG),
+    ),
+  );
+  const offListPressUnseenRendered = entries.some((e) =>
+    e.lines.some(
+      (l) =>
+        typeof l === "string" &&
+        l.includes(OFF_LIST_PRESS_TAG) &&
+        l.includes(ENEMY_DEF_UNSEEN_PRESS_TAG),
     ),
   );
   const castStoppedRendered = entries.some((e) =>
@@ -650,6 +662,7 @@ export function formatTimeline(
     ...(roundEndStatedRendered ? roundEndLegend(bracket) : []),
     ...(castStoppedRendered ? CAST_STOPPED_LEGEND : []),
     ...(offListPressRendered ? OFF_LIST_PRESS_LEGEND : []),
+    ...(offListPressUnseenRendered ? OFF_LIST_PRESS_UNSEEN_LEGEND : []),
     ...(ccNotLandedRendered ? CC_NOT_LANDED_LEGEND : []),
     ...(noCcAuraRendered ? NO_CC_AURA_LOGGED_LEGEND : []),
     ...(guardianSaveRendered

@@ -36,6 +36,7 @@ import {
 } from "../data/pressEffectChains";
 import {
   effectiveCooldownSeconds,
+  getEnglishSpellName,
   OPPRESSING_ROAR_PVP_CC_DURATION_MULT,
   PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT,
 } from "../data/spellEffectData";
@@ -75,7 +76,11 @@ import {
 } from "./cooldowns";
 import { isEffectHolderUnit } from "./effectHolder";
 import { SAVE_CAST_AURA_PAIR_S } from "./enemyDefensives";
-import { isResyncBatchAt } from "./hiddenPress";
+import {
+  hiddenPressCandidates,
+  hiddenPressMs,
+  isResyncBatchAt,
+} from "./hiddenPress";
 import { logInstantOf } from "./logEra";
 import {
   OFFENSIVE_CD_SPELL_IDS,
@@ -378,7 +383,12 @@ export interface IOffListPress {
   free?: true;
   /** two of the item worn, a cooldown each (Gladiator's Badge,
    * `equippedBadgeCount`): `readyAgainAtSeconds` is when either is back */
-  equipped?: number;
+  equipped?: number; /** a press made while the unit was out of the log's sight
+   * (`hiddenPressMs`; pipeline T483): `timeSeconds` is the batch that showed
+   * its aura again, the latest the press can have been. The line carries
+   * `[pressed while unseen]` and states neither a length nor a return — both
+   * would count from an instant the log does not have. */
+  unseen?: true;
 }
 
 /** The entry as it stood at the press: its later presses out. The ready
@@ -1803,6 +1813,10 @@ export function holdsUnpricedCooldownTalent(
   );
 }
 
+/** How near a logged press row of the same button (its id or its name) makes
+ * a hidden reading that press's own aura, not a second, unseen press. */
+export const UNSEEN_PRESS_ROW_NEAR_MS = 3000;
+
 /** The round's off-list presses of every player, in time order. */
 export function extractOffListPresses(
   players: readonly ICombatUnit[],
@@ -1961,6 +1975,65 @@ export function extractOffListPresses(
             upToPress(entry, k.timeSeconds),
             k.timeSeconds,
           ),
+        });
+      }
+    }
+    // Pipeline T483 (GH #258 A8, ea690690 r0: a rogue's Sprint pressed in
+    // Stealth, its aura first seen in the batch at 0:06.6): a press made
+    // while the unit was unseen writes no cast row; the ledger, `[ENEMY CD]`
+    // and `[ENEMY DEF]` already read it (`hiddenPressMs`). The ledger's own
+    // undated presses of the ids this line prints, each one a hidden press
+    // of the round, with no logged row of the button's name beside it.
+    const ledgerDropped = new Map<string, boolean>();
+    const mine = (id: string): boolean => {
+      if (isOffListPressId(id)) return true;
+      if (!ledgerDropped.has(id))
+        ledgerDropped.set(id, isLedgerDroppedRosterPress(unit, combat, id));
+      return ledgerDropped.get(id)!;
+    };
+    for (const id of hiddenPressCandidates(unit, mine)) {
+      if (NO_CAST_LOG_PRESS_IDS.has(id)) continue;
+      const hidden = hiddenPressMs(unit, id, combat.startTime, roundEndAtMs);
+      if (hidden.length === 0) continue;
+      const entry = unitCooldownEntry(unit, combat, id);
+      if (!entry) continue;
+      const name = getEnglishSpellName(id, "");
+      for (const at of hidden) {
+        const t = (at - combat.startTime) / 1000;
+        const k = entry.casts.find(
+          (c) =>
+            c.timedAtLatest &&
+            !c.unreleased &&
+            Math.abs(c.timeSeconds - t) < 0.05,
+        );
+        if (!k) continue;
+        // the press has its row under another id of the button (Deep
+        // Breath's aura 1236943 beside its cast 433874)
+        if (
+          rows.some(
+            (r) =>
+              r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+              !!r.spellId &&
+              Math.abs(r.logLine.timestamp - at) <= UNSEEN_PRESS_ROW_NEAR_MS &&
+              (r.spellId === id ||
+                (name !== "" && getEnglishSpellName(r.spellId, "") === name)),
+          )
+        )
+          continue;
+        out.push({
+          unit,
+          spellId: id,
+          timeSeconds: t,
+          cooldownSeconds:
+            k.baseCooldownSeconds ??
+            entry.unhastedCooldownSeconds ??
+            entry.cooldownSeconds,
+          charges: entry.charges ?? 1,
+          readyAgainAtSeconds: null,
+          ...(holdsUnpricedCooldownTalent(unit, id)
+            ? { cooldownUnpriced: true as const }
+            : {}),
+          unseen: true,
         });
       }
     }

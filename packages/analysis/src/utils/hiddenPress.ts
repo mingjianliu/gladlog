@@ -27,12 +27,14 @@
  */
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { AURA_ONLY_ACTIVATION_IDS } from "../data/auraActivation";
 import {
   castsOwningEffectAura,
   effectAuraViaName,
   ownEffectAurasOfCast,
 } from "../data/castEffectAuras";
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
+import { OBSERVED_CAST_SPELL_IDS } from "../data/observedCastSpellIds";
 import { getEnglishSpellName, spellEffectData } from "../data/spellEffectData";
 import { auraStandsForPressAt } from "./auraActivationEra";
 import { dropAuraRebroadcasts } from "./auraIntervals";
@@ -292,6 +294,42 @@ export function isPressVariantOf(id: string, spellId: string): boolean {
   );
 }
 
+let observedCastNames: Set<string> | undefined;
+
+/**
+ * Can an aura of `spellId` first seen in a re-listing batch be a press made
+ * while its holder was unseen — is `spellId` a button whose press the log
+ * writes at all? Pipeline T483 (GH #258 A8): `hiddenPressMs` read every such
+ * aura with a cooldown as a lost press, and some are auras nothing presses —
+ * Call of the Elder Druid 319454 (51 | 75 readings on 605 | 1215), Tyr's
+ * Deliverance 200652 (20 | 38), Dark Archangel 197871 (16 | 10), Nullifying
+ * Shroud 378464: DB2 gives each a SpellCooldowns row and a cooldown, and the
+ * corpus has no SPELL_CAST_SUCCESS of them. Yes when
+ *  - the corpus has a cast row of the id (`OBSERVED_CAST_SPELL_IDS`), or of a
+ *    same-named id with a cooldown (the press rows `hiddenPressMs` itself
+ *    pairs: `isPressVariantOf` — Stampeding Roar's form variants, Blur's
+ *    aura 212800 beside its cast 198589), or
+ *  - the button is one whose press writes no cast row and shows as its aura
+ *    (`AURA_ONLY_ACTIVATION_IDS`: Feign Death, Doom Winds, Rain from Above).
+ * One predicate for every reader of a hidden press (the ledger, `[ENEMY CD]`,
+ * `[ENEMY HEAL CD]`, `[ENEMY DEF]`, `[PRESS]`): `batchAuraReadings` asks it.
+ */
+export function canBeHiddenPress(spellId: string): boolean {
+  if (OBSERVED_CAST_SPELL_IDS.has(spellId)) return true;
+  if (spellId in AURA_ONLY_ACTIVATION_IDS) return true;
+  const name = getEnglishSpellName(spellId, "");
+  if (name === "") return false;
+  if (!observedCastNames) {
+    observedCastNames = new Set();
+    for (const id of OBSERVED_CAST_SPELL_IDS) {
+      if (!((spellEffectData[id]?.cooldownSeconds ?? 0) > 0)) continue;
+      const n = getEnglishSpellName(id, "");
+      if (n !== "") observedCastNames.add(n);
+    }
+  }
+  return observedCastNames.has(name);
+}
+
 type OwnAuraRow = NonNullable<ICombatUnit["auraEvents"]>[number];
 
 /**
@@ -475,6 +513,8 @@ function batchAuraReadings(
       a.srcUnitId === unit.id,
   );
   if (own.length === 0) return [];
+  // an aura nothing presses is no lost press (`canBeHiddenPress`, T483)
+  if (!canBeHiddenPress(spellId)) return [];
   const pressMs = (unit.spellCastEvents ?? [])
     .filter(
       (e) =>

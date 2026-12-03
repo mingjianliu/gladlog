@@ -14,6 +14,7 @@ import {
 } from "../../data/hasteScaledCooldowns";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { cdWholeSecond, specToString } from "../../utils/cooldowns";
+import { ENEMY_DEF_UNSEEN_PRESS_TAG } from "../../utils/enemyDefensives";
 import {
   type IOffListPress,
   lineStatesPress,
@@ -23,6 +24,13 @@ import { fmtTime } from "../../utils/renderGrid";
 import type { TimelineCtx } from "./ctx";
 
 export const OFF_LIST_PRESS_TAG = "[PRESS]";
+
+/** The legend of a `[PRESS]` line that carries `[pressed while unseen]`
+ * (pipeline T483), printed when one does. */
+export const OFF_LIST_PRESS_UNSEEN_LEGEND = [
+  `    \`${ENEMY_DEF_UNSEEN_PRESS_TAG}\` on [PRESS] = pressed while that player was out of the log's sight (the press row is lost); the`,
+  "    line stands where the log showed its aura again, the latest the press can have been, and states no return.",
+];
 
 export const OFF_LIST_PRESS_LEGEND = [
   "  [PRESS] = a player pressed a button that no other line names — one with a cooldown of 45 s or more, or one of",
@@ -88,7 +96,7 @@ export function emitOffListPressEntries(
         stated = true;
     if (stated) continue;
     const parts: string[] = [];
-    if (p.durationSeconds !== undefined)
+    if (p.durationSeconds !== undefined && !p.unseen)
       parts.push(
         `lasts ${seconds(Math.round(p.durationSeconds * 10) / 10)}${p.durationIsFloor ? "+" : ""}${
           // T141 (ruling R57): what the log names as ending a one-holder
@@ -127,7 +135,10 @@ export function emitOffListPressEntries(
                 ? "ready again"
                 : "reset, ready again",
       );
-    const what = parts.length ? `${name} (${parts.join(", ")})` : name;
+    const what = `${parts.length ? `${name} (${parts.join(", ")})` : name}${
+      // T483: a press the log did not see, stood where its aura showed again
+      p.unseen ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}` : ""
+    }`;
     const line =
       p.unit.id === owner.id
         ? `${fmtTime(p.timeSeconds)}  [YOU] ${OFF_LIST_PRESS_TAG}   ${what}`

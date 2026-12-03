@@ -173,6 +173,11 @@
       "entries": 5362,
       "producer": "packages/eval/scripts/observedSpellIds.ts"
     },
+    "observedCastSpellIdsGenerated.json": {
+      "entries": 1203,
+      "producer": "packages/eval/scripts/observedCastSpellIds.ts",
+      "consumer": "utils/hiddenPress.ts canBeHiddenPress (pipeline T483): a spell no unit ever logged a SPELL_CAST_SUCCESS of is no press made while unseen. Generated from 605 + 1215 archives (890 files); regenerate with observedSpellIds at a season refresh"
+    },
     "behaviorPriorGenerated.json": {
       "entries": 9,
       "producer": "packages/eval/scripts/behaviorPriorScan.ts emit-table"
