@@ -30,6 +30,8 @@ import {
   isEnemyCdWindowSpell,
   offensiveCdOfAura,
   reflectedOffensiveAuraRows,
+  roundDispelRows,
+  type RoundUnits,
 } from "./cooldowns";
 import {
   DEMON_FORM_BEAM_IDS,
@@ -586,7 +588,8 @@ export function auraOffensiveOccurrences(
   // rows, casts (its next press), deaths, aura rows or miss rows grew since
   // is read again (codex 85-tk-L5-T308-1b #10, 1c #8, 1d #6; the miss rows
   // key T301's reflected runs, codex 80-WSL-BWB-1 #3)
-  const key = `${bounds.startTime}:${bounds.endTime}:${roundEnd ?? "-"}:${unit.damageOut?.length ?? 0}:${unit.healOut?.length ?? 0}:${unit.spellCastEvents?.length ?? 0}:${unit.deathRecords?.length ?? 0}:${unit.auraEvents?.length ?? 0}:${unit.missesOut?.length ?? 0}:${OFFENSIVE_AURA_FLAGS.demonic}`;
+  const roundUnits = (bounds as { units?: RoundUnits }).units;
+  const key = `${roundDispelRows(roundUnits).length}:${bounds.startTime}:${bounds.endTime}:${roundEnd ?? "-"}:${unit.damageOut?.length ?? 0}:${unit.healOut?.length ?? 0}:${unit.spellCastEvents?.length ?? 0}:${unit.deathRecords?.length ?? 0}:${unit.auraEvents?.length ?? 0}:${unit.missesOut?.length ?? 0}:${OFFENSIVE_AURA_FLAGS.demonic}`;
   let byKey = cache.get(unit);
   if (!byKey) {
     byKey = new Map();
@@ -604,7 +607,9 @@ export function auraOffensiveOccurrences(
     ownedEffectLives: [],
   };
   // a reflected copy on its own caster is no occurrence of his (T301)
-  const reflected = reflectedOffensiveAuraRows(unit);
+  // …nor one a dispel sent back (T493), read off the round's units when
+  // `bounds` is the combat
+  const reflected = reflectedOffensiveAuraRows(unit, roundUnits);
   const events = (unit.auraEvents ?? []).filter(
     (a) =>
       !reflected.has(a) &&

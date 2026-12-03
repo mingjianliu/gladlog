@@ -1154,6 +1154,11 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/cooldowns.ts`,
+    symbol: "roundDispelRows",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
     symbol: "getPressureThreshold",
     mod: cooldowns,
   },

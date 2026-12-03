@@ -66,6 +66,7 @@ import {
   REFLECTED_AURA_AFTER_ROW_MS,
   reflectedOffensiveAuraRows,
   reflectedOffensiveAuraRuns,
+  type RoundUnits,
   specToString,
   unitCooldownEntry,
   unitCooldownOf,
@@ -355,17 +356,22 @@ export function reflectedCopyRunsOfPress(
   castSpellId: string,
   castMs: number,
   untilMs = Infinity,
+  /** the round's units: where a dispel that sent the copy back is (T493) */
+  units?: RoundUnits,
 ): readonly IReflectedOffensiveRun[] {
   if (!caster.auraEvents) return [];
   const spec = caster.spec as ICombatUnit["spec"];
   const ids = effectSpanIdsOfCast(castSpellId);
   const cd = offensiveCdOfAura(castSpellId, spec) ?? castSpellId;
-  return reflectedOffensiveAuraRuns({
-    id: caster.id,
-    auraEvents: caster.auraEvents,
-    missesOut: caster.missesOut ?? [],
-    spec,
-  }).filter(
+  return reflectedOffensiveAuraRuns(
+    {
+      id: caster.id,
+      auraEvents: caster.auraEvents,
+      missesOut: caster.missesOut ?? [],
+      spec,
+    },
+    units,
+  ).filter(
     (r) =>
       copyRunInPressWindow(r.fromMs, castMs, untilMs) &&
       (ids.has(r.spellId) || r.cdId === cd || r.cdId === castSpellId),
@@ -410,7 +416,13 @@ export function reflectedCopyRowsOfPress(
   units?: Readonly<Record<string, ICombatUnit>>,
 ): ReadonlySet<object> {
   const out = new Set<object>();
-  const runs = reflectedCopyRunsOfPress(caster, castSpellId, castMs, untilMs);
+  const runs = reflectedCopyRunsOfPress(
+    caster,
+    castSpellId,
+    castMs,
+    untilMs,
+    units,
+  );
   if (runs.length === 0) return out;
   const ids = effectSpanIdsOfCast(castSpellId);
   const name = getEnglishSpellName(castSpellId, "");
@@ -1084,7 +1096,9 @@ function observedEffectEndOn(
   const castMs = combat.startTime + castS * 1000;
   const auraRowsOf = (destId: string, orNoSource = false) => {
     const dest = combat.units?.[destId];
-    const reflected = dest ? reflectedOffensiveAuraRows(dest) : undefined;
+    const reflected = dest
+      ? reflectedOffensiveAuraRows(dest, combat.units)
+      : undefined;
     return (dest?.auraEvents ?? []).filter(
       (a) =>
         !reflected?.has(a) &&
@@ -2159,7 +2173,7 @@ function pressEffectEndSeconds(
   // an aura's rows sit on the unit wearing it, not on its caster
   const own = allUnits.flatMap((u) => {
     // a reflected copy on its own caster is not the press's effect (T301)
-    const reflected = reflectedOffensiveAuraRows(u);
+    const reflected = reflectedOffensiveAuraRows(u, allUnits);
     return dropAuraRebroadcasts(
       (u.auraEvents ?? []).filter(
         (a) =>
@@ -2645,6 +2659,7 @@ function reconstructEnemyCDTimelineUncached(
               cd.spellId,
               matchStartMs + cd.castTimeSeconds * 1000,
               matchStartMs + (next?.castTimeSeconds ?? Infinity) * 1000,
+              combat.units,
             )
               .map((r) => r.toMs)
               .filter(Number.isFinite),

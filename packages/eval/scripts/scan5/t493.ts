@@ -14,6 +14,9 @@
  *    `dispelled by the other side, same ms`, `… within 100 ms`, `… within
  *    1 s`, each with the dispelling spell. Out of the total, `inventory |
  *    no dispel of it within 1 s`.
+ *    A same-ms one the producer keys once it is handed the round's units
+ *    (`reflectedOffensiveAuraRuns(unit, units)`) is counted and no
+ *    violation: the fix's own reading.
  *  - `sentBackCopyPrinted`: counted — every such application with a dispel
  *    in the same millisecond, per owner context. Violation: a timeline
  *    line of the application's second that names the cooldown; kind = its
@@ -54,6 +57,13 @@ export function run(ctx: IRoundCtx): void {
     const keyed = new Set(
       reflectedOffensiveAuraRuns(u).map((r) => `${r.spellId}|${r.fromMs}`),
     );
+    // …and the copies the producer keys with the round's units: REFLECT
+    // rows or a dispel's send-back
+    const sentBack = new Set(
+      reflectedOffensiveAuraRuns(u, legacy.units).map(
+        (r) => `${r.spellId}|${r.fromMs}`,
+      ),
+    );
     for (const a of (u.auraEvents ?? []) as any[]) {
       if (
         a.logLine.event !== "SPELL_AURA_APPLIED" ||
@@ -83,15 +93,16 @@ export function run(ctx: IRoundCtx): void {
       if (ctx.firstOwnerOfRound) {
         ctx.bump("sentBackOffensiveRow");
         const gap = near ? Math.abs(near.t - t) : undefined;
-        ctx.violate(
-          "sentBackOffensiveRow",
-          gap === undefined
-            ? `inventory | ${NONE}`
-            : `dispelled by the other side, ${gap === 0 ? "same ms" : gap <= 100 ? "within 100 ms" : "within 1 s"} (${getEnglishSpellName(near!.spell, near!.spell)})`,
-          t,
-          fact,
-          `${label}: on ${u.name} at ${at}${near ? `; ${near.by.name}'s ${getEnglishSpellName(near.spell, near.spell)} dispelled it ${near.t - t} ms from the row` : ""}`,
-        );
+        if (!(gap === 0 && sentBack.has(`${id}|${t}`)))
+          ctx.violate(
+            "sentBackOffensiveRow",
+            gap === undefined
+              ? `inventory | ${NONE}`
+              : `dispelled by the other side, ${gap === 0 ? "same ms" : gap <= 100 ? "within 100 ms" : "within 1 s"} (${getEnglishSpellName(near!.spell, near!.spell)})`,
+            t,
+            fact,
+            `${label}: on ${u.name} at ${at}${near ? `; ${near.by.name}'s ${getEnglishSpellName(near.spell, near.spell)} dispelled it ${near.t - t} ms from the row` : ""}`,
+          );
       }
       if (!near || near.t !== t) continue;
       ctx.bump("sentBackCopyPrinted");

@@ -1362,8 +1362,72 @@ export interface IReflectedOffensiveRun {
 }
 const REFLECTED_RUNS = new WeakMap<
   object,
-  { n: number; misses: unknown; m: number; runs: IReflectedOffensiveRun[] }
+  {
+    n: number;
+    misses: unknown;
+    m: number;
+    /** the round's dispel rows the answer was read with (T493) */
+    d: number;
+    runs: IReflectedOffensiveRun[];
+  }
 >();
+
+/** The round's units, for a reader that needs rows logged on other units
+ * (T493: the dispel that sent a debuff back): the combat's `units`, or a
+ * list of them. */
+export type RoundUnits =
+  | Readonly<Record<string, Pick<ICombatUnit, "id" | "actionOut">>>
+  | ReadonlyArray<Pick<ICombatUnit, "id" | "actionOut">>;
+interface ISendBackDispel {
+  ms: number;
+  /** the debuff dispelled */
+  spellId: string;
+  /** the unit it was taken off */
+  destId: string;
+}
+const DISPELS_OF = new WeakMap<
+  object,
+  { n: number; rows: ISendBackDispel[] }
+>();
+/**
+ * Every SPELL_DISPEL row of the round, by the debuff it removed (T493; user
+ * ruling R128). A dispel that sends its debuff back to the caster (Reverse
+ * Magic 205604) logs the returned copy on the caster — the caster its source
+ * and its target, the same id — in the dispel row's own millisecond, with no
+ * REFLECT row (299195e7 1:21: Strike of the Windlord 392983 applied on the
+ * Windwalker one line before the Demon Hunter's SPELL_DISPEL of it). Read
+ * per unit and kept per `actionOut` list.
+ */
+export function roundDispelRows(
+  units: RoundUnits | undefined,
+): readonly ISendBackDispel[] {
+  if (!units) return [];
+  const out: ISendBackDispel[] = [];
+  for (const u of Array.isArray(units)
+    ? (units as ReadonlyArray<Pick<ICombatUnit, "id" | "actionOut">>)
+    : Object.values(units)) {
+    const list = u?.actionOut;
+    if (!list || list.length === 0) continue;
+    let seen = DISPELS_OF.get(list);
+    if (!seen || seen.n !== list.length) {
+      const rows: ISendBackDispel[] = [];
+      for (const a of list)
+        if (
+          (a.logLine.event as string) === LogEvent.SPELL_DISPEL &&
+          a.extraSpellId
+        )
+          rows.push({
+            ms: a.logLine.timestamp,
+            spellId: String(a.extraSpellId),
+            destId: a.destUnitId,
+          });
+      seen = { n: list.length, rows };
+      DISPELS_OF.set(list, seen);
+    }
+    for (const r of seen.rows) out.push(r);
+  }
+  return out;
+}
 /**
  * T301 (found out of scope in T255, codex 85-tk-L4-T255-1d #1 / 1e #1): an
  * offensive cooldown's DEBUFF reflected back onto its own caster (Spell
@@ -1384,11 +1448,22 @@ const REFLECTED_RUNS = new WeakMap<
  * cooldown's aura span: the active reader (`offensiveAuraRowsOf`), the
  * enemy-CD timeline's effect chain, the aura occurrences and crisis
  * evidence.
+ *
+ * T493 (GH #258 C2, user ruling R128): a copy SENT BACK by a dispel is the
+ * same thing — "和反射同等". Reverse Magic logs no REFLECT row; the copy goes
+ * up on the caster in the millisecond of a SPELL_DISPEL of that debuff off
+ * another unit (`roundDispelRows`, read from `units`: the row sits on the
+ * dispeller, not on the caster). The 605 + 1215 captures hold no such copy
+ * (scan5/t493, job T493-1: 0 | 0 self-sourced, self-targeted offensive
+ * debuffs without a REFLECT row); the shape is 299195e7's. A reader that
+ * hands no `units` reads the REFLECT rows alone, as before.
  */
 export function reflectedOffensiveAuraRuns(
   unit: Pick<ICombatUnit, "id" | "auraEvents" | "missesOut" | "spec">,
+  units?: RoundUnits,
 ): readonly IReflectedOffensiveRun[] {
   const auras = unit.auraEvents ?? [];
+  const dispels = roundDispelRows(units);
   // keyed on the inputs: rows appended to either list are read again (codex
   // 85-tk-L4-T301-1 #6)
   const seen = REFLECTED_RUNS.get(auras);
@@ -1396,14 +1471,15 @@ export function reflectedOffensiveAuraRuns(
     seen &&
     seen.n === auras.length &&
     seen.misses === unit.missesOut &&
-    seen.m === (unit.missesOut?.length ?? 0)
+    seen.m === (unit.missesOut?.length ?? 0) &&
+    seen.d === dispels.length
   )
     return seen.runs;
   const reflects = (unit.missesOut ?? []).filter(
     (m) => m.missType === "REFLECT" && !!m.spellId,
   );
   const out: IReflectedOffensiveRun[] = [];
-  if (reflects.length > 0) {
+  if (reflects.length > 0 || dispels.length > 0) {
     const own = auras.filter(
       (a) =>
         a.auraType === "DEBUFF" &&
@@ -1462,7 +1538,15 @@ export function reflectedOffensiveAuraRuns(
             m.spellId === cdId ||
             offensiveCdOfAura(m.spellId!, unit.spec) === cdId),
       );
-      if (!reflected) continue;
+      // …or sent back by a dispel of it off another unit, in the row's own
+      // millisecond (the copy is logged before the dispel row: by instant,
+      // not by line)
+      const sentBack =
+        !reflected &&
+        dispels.some(
+          (d) => d.ms === t && d.spellId === id && d.destId !== unit.id,
+        );
+      if (!reflected && !sentBack) continue;
       const r = { spellId: id, cdId, fromMs: t, toMs: Infinity, rows: [a] };
       out.push(r);
       open.set(id, r);
@@ -1472,6 +1556,7 @@ export function reflectedOffensiveAuraRuns(
     n: auras.length,
     misses: unit.missesOut,
     m: unit.missesOut?.length ?? 0,
+    d: dispels.length,
     runs: out,
   });
   return out;
@@ -1480,13 +1565,23 @@ export function reflectedOffensiveAuraRuns(
 /** The aura rows of `reflectedOffensiveAuraRuns`. */
 export function reflectedOffensiveAuraRows(
   unit: Pick<ICombatUnit, "id" | "auraEvents" | "missesOut" | "spec">,
+  units?: RoundUnits,
 ): ReadonlySet<ICombatUnit["auraEvents"][number]> {
-  return new Set(reflectedOffensiveAuraRuns(unit).flatMap((r) => r.rows));
+  return new Set(
+    reflectedOffensiveAuraRuns(unit, units).flatMap((r) => r.rows),
+  );
 }
 
 const WITHOUT_REFLECTED = new WeakMap<
   object,
-  { auras: unknown; n: number; misses: unknown; m: number; unit: object }
+  {
+    auras: unknown;
+    n: number;
+    misses: unknown;
+    m: number;
+    d: number;
+    unit: object;
+  }
 >();
 /** The unit with `reflectedOffensiveAuraRows` taken out of its auraEvents —
  * what a reader that builds aura intervals reads (enemyCDs' aura indexes,
@@ -1495,16 +1590,18 @@ const WITHOUT_REFLECTED = new WeakMap<
  * later application into one interval). The unit itself when it has none. */
 export function withoutReflectedOffensiveRows<
   U extends Pick<ICombatUnit, "id" | "auraEvents" | "missesOut" | "spec">,
->(unit: U): U {
-  const rows = reflectedOffensiveAuraRows(unit);
+>(unit: U, units?: RoundUnits): U {
+  const rows = reflectedOffensiveAuraRows(unit, units);
   if (rows.size === 0) return unit;
+  const d = roundDispelRows(units).length;
   const seen = WITHOUT_REFLECTED.get(unit);
   if (
     seen &&
     seen.auras === unit.auraEvents &&
     seen.n === unit.auraEvents.length &&
     seen.misses === unit.missesOut &&
-    seen.m === (unit.missesOut?.length ?? 0)
+    seen.m === (unit.missesOut?.length ?? 0) &&
+    seen.d === d
   )
     return seen.unit as U;
   const out = {
@@ -1516,6 +1613,7 @@ export function withoutReflectedOffensiveRows<
     n: unit.auraEvents.length,
     misses: unit.missesOut,
     m: unit.missesOut?.length ?? 0,
+    d,
     unit: out,
   });
   return out;
@@ -1530,7 +1628,10 @@ export function auraIntervalsWithoutReflected(
   unit: ICombatUnit,
   combat: Parameters<typeof buildAuraIntervals>[1],
 ): IAuraInterval[] {
-  const w = withoutReflectedOffensiveRows(unit);
+  const w = withoutReflectedOffensiveRows(
+    unit,
+    (combat as { units?: RoundUnits }).units,
+  );
   return w === unit
     ? buildAuraIntervals(unit, combat)
     : buildAuraIntervals(w, combat, undefined, unit.auraEvents);
@@ -10115,10 +10216,16 @@ const OFFENSIVE_AURA_ROWS = new WeakMap<
     /** the REFLECT rows the reader reads (T301) */
     misses: unknown;
     m: number;
+    /** the round's dispel rows it reads (T493) */
+    d: number;
     rows: IOffensiveAuraRow[];
   }
 >();
-function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
+function offensiveAuraRowsOf(
+  unit: ICombatUnit,
+  units?: RoundUnits,
+): IOffensiveAuraRow[] {
+  const d = roundDispelRows(units).length;
   const seen = OFFENSIVE_AURA_ROWS.get(unit.auraEvents);
   if (
     seen &&
@@ -10126,13 +10233,14 @@ function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
     seen.spec === unit.spec &&
     seen.n === unit.auraEvents.length &&
     seen.misses === unit.missesOut &&
-    seen.m === (unit.missesOut?.length ?? 0)
+    seen.m === (unit.missesOut?.length ?? 0) &&
+    seen.d === d
   )
     return seen.rows;
   // a BROKEN line its aura's own REMOVED follows is not the end (FT-T08)
   const notTheEnd = supersededAuraBreaks(unit.auraEvents);
   // a reflected copy on its own caster is no span of theirs (T301)
-  const reflected = reflectedOffensiveAuraRows(unit);
+  const reflected = reflectedOffensiveAuraRows(unit, units);
   const rows: IOffensiveAuraRow[] = [];
   for (const aura of unit.auraEvents) {
     if (reflected.has(aura)) continue;
@@ -10154,6 +10262,7 @@ function offensiveAuraRowsOf(unit: ICombatUnit): IOffensiveAuraRow[] {
     n: unit.auraEvents.length,
     misses: unit.missesOut as unknown,
     m: unit.missesOut?.length ?? 0,
+    d,
     rows,
   });
   return rows;
@@ -10198,6 +10307,8 @@ interface IOffensiveRunsEntry {
   /** the REFLECT rows the reflected-copy filter reads (T301) */
   misses: unknown;
   m: number;
+  /** the round's dispel rows it reads (T493) */
+  d: number;
   runs: IOffensiveRun[];
 }
 const OFFENSIVE_RUNS = new WeakMap<object, IOffensiveRunsEntry[]>();
@@ -10220,6 +10331,7 @@ function offensiveRunsOf(
     if (u !== unit) castsFp += u.spellCastEvents?.length ?? 0;
   const dmgLen = unit.damageIn?.length ?? -1;
   const missLen = unit.missesIn?.length ?? -1;
+  const d = roundDispelRows(units).length;
   const hit = entries.find(
     (e) =>
       e.unitId === unit.id &&
@@ -10232,7 +10344,8 @@ function offensiveRunsOf(
       e.endTime === bounds.endTime &&
       e.units === units &&
       e.misses === unit.missesOut &&
-      e.m === (unit.missesOut?.length ?? 0),
+      e.m === (unit.missesOut?.length ?? 0) &&
+      e.d === d,
   );
   if (hit) return hit.runs;
   // the caster this reader can see: the unit itself, or the combat's unit
@@ -10240,7 +10353,7 @@ function offensiveRunsOf(
   // a reflected copy on its own caster is no run of theirs (T301): the
   // runs are built without its rows, paired on the unit's whole stream
   // (`auraIntervalsWithoutReflected`'s reading)
-  const own = withoutReflectedOffensiveRows(unit);
+  const own = withoutReflectedOffensiveRows(unit, units);
   const resync = own === unit ? undefined : unit.auraEvents;
   const intervals =
     units !== undefined && units[unit.id] === unit
@@ -10256,7 +10369,7 @@ function offensiveRunsOf(
         );
   /** `spellId|src` → is every opening row a DEBUFF */
   const debuffOnly = new Map<string, boolean>();
-  for (const { aura, spellId } of offensiveAuraRowsOf(unit)) {
+  for (const { aura, spellId } of offensiveAuraRowsOf(unit, units)) {
     const ev = aura.logLine.event as string;
     if (
       ev !== LogEvent.SPELL_AURA_APPLIED &&
@@ -10325,6 +10438,7 @@ function offensiveRunsOf(
     units,
     misses: unit.missesOut as unknown,
     m: unit.missesOut?.length ?? 0,
+    d,
     runs,
   });
   return runs;
