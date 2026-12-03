@@ -51,7 +51,7 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 
 const LINE_RE = /^\s*(\d+:\d\d)\s+\[YOU\] \[(CD|CAST|CC)\]\s+(.+)$/;
 const NO_HEAL_RE =
-  /^\s*(\d+:\d\d)–(\d+:\d\d)\s+\[YOU\] \[NO HEAL CAST\].*?; pressed ([^;)]+)/;
+  /^\s*(\d+:\d\d)–(\d+:\d\d)\s+\[YOU\] \[NO HEAL CAST\][^(]*\(([^)]*)\)/;
 const FOLD_RE = /^(.+?) \(x(\d+)(?: over (\d+)s)?\)/;
 
 const displayName = (c: any): string =>
@@ -116,15 +116,24 @@ export function run(ctx: IRoundCtx): void {
   }
 
   const F = "stasisReplayInFold";
-  for (const x of lines) {
+  for (const [at, x] of lines.entries()) {
     const m = FOLD_RE.exec(x.body);
     if (!m) continue;
     const name = m[1]!;
     const n = Number(m[2]);
     // `over Ms` is the rounded span from the fold's first cast; a fold of
-    // consecutive casts prints no span (codex 85-tk-L5-T501-1 #5) and is
-    // judged against every later press of the name
-    const to = m[3] === undefined ? Infinity : x.sec + Number(m[3]) + 1.5;
+    // consecutive casts prints no span (codex 85-tk-L5-T501-1 #5) and runs
+    // to the next owner cast line of the name (-1b: a later press with a
+    // line of its own is not the fold's)
+    const nextLine = lines.find(
+      (y, k) => k > at && y.sec >= x.sec && names(y.body, name),
+    );
+    const to =
+      m[3] !== undefined
+        ? x.sec + Number(m[3]) + 1.5
+        : nextLine
+          ? nextLine.sec
+          : Infinity;
     const inSpan = rows.filter(
       (r) => r.name === name && r.s >= x.sec && r.s < to,
     );
@@ -191,7 +200,10 @@ export function run(ctx: IRoundCtx): void {
     if (!m) continue;
     const from = secOf(m[1]!);
     const to = secOf(m[2]!) + 1;
-    const pressed = m[3]!.split(", ").map((p) => p.replace(/ ×\d+$/, ""));
+    // `; pressed A, B ×2` — or `; nothing else pressed`: no names
+    const pressed = (/(?:^|; )pressed ([^;]+)/.exec(m[3]!)?.[1] ?? "")
+      .split(", ")
+      .map((p) => p.replace(/ ×\d+$/, ""));
     for (const r of replays) {
       if (r.s < from || r.s >= to) continue;
       ctx.bump(N);
