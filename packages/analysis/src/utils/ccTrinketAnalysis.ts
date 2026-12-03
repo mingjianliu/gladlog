@@ -2330,6 +2330,211 @@ function kickCdLeftAtCastStartMs(
   });
 }
 
+/** The cast start of a kicked hardcast: the player's last SPELL_CAST_START
+ * of the interrupted spell in the 10 s up to the kick (B6). One reading for
+ * the kick-eaten row's cast-start facts and the gate that re-reads its
+ * kicker count (scan5 t434). */
+export function kickedCastStartOf<
+  E extends { spellId?: string; logLine: { timestamp: number } },
+>(
+  player: { castStartEvents?: readonly E[] },
+  interruptedSpellId: string,
+  kickMs: number,
+): E | undefined {
+  return (player.castStartEvents ?? [])
+    .filter(
+      (e) =>
+        e.spellId === interruptedSpellId &&
+        e.logLine.timestamp <= kickMs &&
+        e.logLine.timestamp >= kickMs - 10_000,
+    )
+    .sort((a, b) => b.logLine.timestamp - a.logLine.timestamp)[0];
+}
+
+/** One enemy kicker of a kicked cast as the kick-eaten row reads it
+ * (`kickersAtCastStart`). */
+export interface IKickerAtCastStart {
+  /** the enemy player whose interrupt kit it is — for the source-pet
+   * fallback, the pet's owner among the enemies (undefined when none) */
+  enemy: ICombatUnit | undefined;
+  /** the source pet the sweep did not reach (Round-1 rerun #3): its own
+   * cooldown and control state, read last */
+  sourcePetFallback?: true;
+  /** who throws the kick: the player, or its pet (`interruptCasterAt`) */
+  kicker: ICombatUnit;
+  kickerIsPet: boolean;
+  /** the kick was on cooldown at cast start and came back before the kick
+   * that landed (`KICK_READY_SLACK_MS`) — not "ready at cast start" */
+  late: boolean;
+  /** its range, range talents included (`spellRangeForCaster`; a pet's kick
+   * is a 40 yd Spell Lock when the table has no row) */
+  range: number;
+  /** that range is only a floor (`spellRangeIsFloor`) */
+  floor: boolean;
+  /** its position at cast start (`getUnitPositionAtTime`,
+   * `LOS_SWEEP_GAP_MS`); null when the log has no sample to read it from */
+  pos: ReturnType<typeof getUnitPositionAtTime>;
+}
+
+/**
+ * The enemy kickers of a kicked cast: every enemy whose kick was ready at
+ * cast start, or came back before the kick landed (`late`), and whom no
+ * aura held from using it (`castBlockingAuraAt`, F-K5d) — with its position
+ * at cast start, null when the log has none. One reading for the kick-eaten
+ * row's `kickersInRange` / `maxKickRangeYd` / `nearestKicker*` /
+ * `otherKickRangeFloor` (`analyzePlayerCCAndTrinket`) and the gate that
+ * re-reads a printed count (scan5 t434 `kickerCountExact`). A ready kicker
+ * with no position makes the count unknown (pipeline T434, codex
+ * 82-C-bundle-analysis #2: skipping it printed an exact count).
+ * `judgedPetIds` = every pet whose kick was judged on its owner's cooldown
+ * here, held or not (the source-pet fallback must not re-ask it).
+ */
+export function kickersAtCastStart(o: {
+  enemies: readonly ICombatUnit[];
+  castStartMs: number;
+  /** when the kick that landed was logged */
+  kickMs: number;
+  /** the round's units (`interruptCasterAt`, `castBlockingAuraAt`) */
+  roundUnits: readonly ICombatUnit[];
+  /** the round, for the shared cooldown model */
+  roundCombat?: AtomicArenaCombat;
+  /** who may have put a cast-blocking aura on an enemy kicker */
+  hostileToEnemies: ReadonlySet<string>;
+  /** the kick that landed — its source and spell — and the enemy pets: the
+   * source pet the sweep did not reach is read as a kicker too */
+  source?: {
+    srcUnitId: string;
+    kickSpellId: string;
+    enemyPets: readonly ICombatUnit[];
+  };
+}): { kickers: IKickerAtCastStart[]; judgedPetIds: Set<string> } {
+  const kickers: IKickerAtCastStart[] = [];
+  const judgedPetIds = new Set<string>();
+  const { castStartMs, kickMs } = o;
+  for (const enemy of o.enemies) {
+    const kit = interruptForUnit(enemy);
+    if (!kit) continue;
+    // fact9 D30 / D32: a pet kick (Spell Lock) is thrown by the pet
+    // out at cast start — its own position, range and control state
+    // (`interruptCasterAt`, the reading `enemy interrupts UP` takes);
+    // the cooldown stays the owner's, whose history holds the pets'
+    // casts. Until then every pet kick but the one that LANDED was
+    // skipped: a ready Felhunter 0.5 yd from the caster was no kicker
+    // when a Mage's Counterspell landed (dcff7ebb 2:06). Any other
+    // unconfirmed kit (a tree-availability fallback) is still skipped
+    // (codex review P2: its range cannot be judged).
+    let kicker: ICombatUnit = enemy;
+    let kickerIsPet = false;
+    if (kit.confirmed === false) {
+      const at = interruptCasterAt(
+        enemy,
+        kit.spellId,
+        castStartMs,
+        o.roundUnits as ICombatUnit[],
+      );
+      if (!at.viaPet || !at.caster) continue;
+      kicker = at.caster;
+      kickerIsPet = true;
+    }
+    if (kickerIsPet) judgedPetIds.add(kicker.id);
+    const cdLeft = kickCdLeftAtCastStartMs(
+      enemy,
+      kit.spellId,
+      castStartMs,
+      o.roundCombat,
+    );
+    // on CD at cast start and still on CD when this kick landed: not
+    // a kicker of this cast. Back in between (`late`): not one of the
+    // "ready at cast start" facts, but the out-range verdict has to
+    // know (Fable review of the batch: a Hunter 20 yd away whose
+    // Counter Shot returned 0.3 s into the cast, `outRangeable=yes`).
+    const late = cdLeft > 0;
+    if (late && castStartMs + cdLeft > kickMs + KICK_READY_SLACK_MS) continue;
+    // F-K5d: a kicker in hard CC cannot kick; one in a silence cannot
+    // use a silenceable kick. A `late` kicker is asked at the instants
+    // that matter for it — when its kick came back and when this kick
+    // landed — and dropped only when held at both: a stun that ended
+    // 0.1 s into the cast says nothing about a kick that returned
+    // 0.3 s in (Fable re-review of the batch).
+    const heldAt = (ms: number) =>
+      castBlockingAuraAt(
+        kicker,
+        o.hostileToEnemies as Set<string>,
+        ms,
+        kit.spellId,
+        o.roundUnits as ICombatUnit[],
+      );
+    if (
+      late
+        ? heldAt(castStartMs + cdLeft) && heldAt(kickMs)
+        : heldAt(castStartMs)
+    )
+      continue;
+    kickers.push({
+      enemy,
+      kicker,
+      kickerIsPet,
+      late,
+      // this kicker's range, range talents included (GH #83); a pet's
+      // kick is a 40 yd Spell Lock when the table has no row
+      range: spellRangeForCaster(kicker, kit.spellId) ?? (kickerIsPet ? 40 : 5),
+      floor: spellRangeIsFloor(kicker, kit.spellId),
+      pos: getUnitPositionAtTime(kicker, castStartMs, LOS_SWEEP_GAP_MS),
+    });
+  }
+  // Round-1 rerun #3 (7c598eeb ×2): the kick came from a PET (Felhunter
+  // Spell Lock) the sweep above did not reach — its owner is not among the
+  // enemies, or the pet's kick is not its owner's kit. Its own position at
+  // cast start is the measurement; same contract as the sweep: ready at
+  // cast start (codex review of 8513a101). An owner-judged pet is the
+  // sweep's (codex 85-tk-L10-T366-1b #2).
+  const src = o.source;
+  const petKicker = src?.enemyPets.find(
+    (p) =>
+      p.id === src.srcUnitId &&
+      !kickers.some((k) => k.kicker.id === p.id) &&
+      !judgedPetIds.has(p.id),
+  );
+  if (src && petKicker) {
+    const id = kickCastSpellId(src.kickSpellId);
+    if (
+      kickCdLeftAtCastStartMs(petKicker, id, castStartMs, o.roundCombat) <= 0 &&
+      !castBlockingAuraAt(
+        petKicker,
+        o.hostileToEnemies as Set<string>,
+        castStartMs,
+        id,
+        o.roundUnits as ICombatUnit[],
+      )
+    )
+      kickers.push({
+        enemy: o.enemies.find((e) => e.id === petKicker.ownerId),
+        sourcePetFallback: true,
+        kicker: petKicker,
+        kickerIsPet: true,
+        late: false,
+        range: spellRangeForCaster(petKicker, id) ?? 40,
+        floor: false,
+        pos: getUnitPositionAtTime(petKicker, castStartMs, LOS_SWEEP_GAP_MS),
+      });
+  }
+  return { kickers, judgedPetIds };
+}
+
+/** Who may have put a cast-blocking aura on a side's units: every source on
+ * their aura streams that is not one of `sideIds` (the kick-eaten row's
+ * `hostileToEnemies`, `castBlockingAuraAt`'s caster filter). */
+export function hostileSourcesOf(
+  side: readonly ICombatUnit[],
+  sideIds: ReadonlySet<string>,
+): Set<string> {
+  const out = new Set<string>();
+  for (const e of side)
+    for (const a of e.auraEvents ?? [])
+      if (a.srcUnitId && !sideIds.has(a.srcUnitId)) out.add(a.srcUnitId);
+  return out;
+}
+
 /** BACKLOG #36(b): how long after a kick the player's behavior is judged.
  * 5s = the research criterion (healer-study school_probe, 500 matches): it
  * straddles the fixed 3–4s lockout, so "idle" is damning — nothing was cast
@@ -5184,11 +5389,10 @@ function analyzePlayerCCAndTrinketUncached(
   // Who may have put a cast-blocking aura on an enemy kicker: every source
   // seen on the enemies' aura streams that is not on their own side (the
   // owner's team and its summons — this function is not handed the friends).
-  const hostileToEnemies = new Set<string>();
-  for (const e of [...enemies, ...enemyPets])
-    for (const a of e.auraEvents ?? [])
-      if (a.srcUnitId && !enemyIds.has(a.srcUnitId))
-        hostileToEnemies.add(a.srcUnitId);
+  const hostileToEnemies = hostileSourcesOf(
+    [...enemies, ...enemyPets],
+    enemyIds,
+  );
 
   // the round's units (`roundUnits`, above) also say who throws a pet kick
   // at cast start (`interruptCasterAt`)
@@ -5252,14 +5456,11 @@ function analyzePlayerCCAndTrinketUncached(
       : null;
 
     // B6: Find cast start to measure positioning/spacing at cast start
-    const castStartEvent = (player.castStartEvents ?? [])
-      .filter(
-        (e) =>
-          e.spellId === interruptedSpellId &&
-          e.logLine.timestamp <= action.timestamp &&
-          e.logLine.timestamp >= action.timestamp - 10_000,
-      )
-      .sort((a, b) => b.logLine.timestamp - a.logLine.timestamp)[0];
+    const castStartEvent = kickedCastStartOf(
+      player,
+      interruptedSpellId,
+      action.timestamp,
+    );
 
     let nearestKickerDistYd: number | null = null;
     let nearestKickerName: string | null = null;
@@ -5475,96 +5676,52 @@ function analyzePlayerCCAndTrinketUncached(
             wideSampleGapS(sourceUnit, castStartMs),
           );
         }
-        // every kicker the sweep counted, so the source-pet fallback below
-        // does not count one twice
-        const sweptKickerIds = new Set<string>();
-        // …and every pet whose kick the sweep judged on its owner's cooldown:
-        // the fallback must not re-ask the pet's own (shorter) history and
-        // count a kicker the owner's reading turned away (codex
-        // 85-tk-L10-T366-1b #2)
-        const ownerJudgedPetIds = new Set<string>();
-        for (const enemy of enemies) {
-          const kit = interruptForUnit(enemy);
-          if (!kit) continue;
-          // fact9 D30 / D32: a pet kick (Spell Lock) is thrown by the pet
-          // out at cast start — its own position, range and control state
-          // (`interruptCasterAt`, the reading `enemy interrupts UP` takes);
-          // the cooldown stays the owner's, whose history holds the pets'
-          // casts. Until then every pet kick but the one that LANDED was
-          // skipped: a ready Felhunter 0.5 yd from the caster was no kicker
-          // when a Mage's Counterspell landed (dcff7ebb 2:06). Any other
-          // unconfirmed kit (a tree-availability fallback) is still skipped
-          // (codex review P2: its range cannot be judged).
-          let kicker: ICombatUnit = enemy;
-          let kickerIsPet = false;
-          if (kit.confirmed === false) {
-            const at = interruptCasterAt(
-              enemy,
-              kit.spellId,
-              castStartMs,
-              roundUnits,
-            );
-            if (!at.viaPet || !at.caster) continue;
-            kicker = at.caster;
-            kickerIsPet = true;
-          }
-          if (kickerIsPet) ownerJudgedPetIds.add(kicker.id);
-          const cdLeft = kickCdLeftAtCastStartMs(
-            enemy,
-            kit.spellId,
-            castStartMs,
-            roundCombat,
-          );
-          // on CD at cast start and still on CD when this kick landed: not
-          // a kicker of this cast. Back in between (`late`): not one of the
-          // "ready at cast start" facts, but the out-range verdict has to
-          // know (Fable review of the batch: a Hunter 20 yd away whose
-          // Counter Shot returned 0.3 s into the cast, `outRangeable=yes`).
-          const late = cdLeft > 0;
-          if (
-            late &&
-            castStartMs + cdLeft > action.timestamp + KICK_READY_SLACK_MS
-          )
-            continue;
-          // F-K5d: a kicker in hard CC cannot kick; one in a silence cannot
-          // use a silenceable kick. A `late` kicker is asked at the instants
-          // that matter for it — when its kick came back and when this kick
-          // landed — and dropped only when held at both: a stun that ended
-          // 0.1 s into the cast says nothing about a kick that returned
-          // 0.3 s in (Fable re-review of the batch).
-          const heldAt = (ms: number) =>
-            castBlockingAuraAt(
-              kicker,
-              hostileToEnemies,
-              ms,
-              kit.spellId,
-              roundUnits,
-            );
-          if (
-            late
-              ? heldAt(castStartMs + cdLeft) && heldAt(action.timestamp)
-              : heldAt(castStartMs)
-          )
-            continue;
-          const kickerPos = getUnitPositionAtTime(
-            kicker,
-            castStartMs,
-            LOS_SWEEP_GAP_MS,
-          );
-          if (!kickerPos) continue;
-          sweptKickerIds.add(kicker.id);
-          const dist = distanceBetween(playerPos, kickerPos);
-          // this kicker's range, range talents included (GH #83); a pet's
-          // kick is a 40 yd Spell Lock when the table has no row
-          const range =
-            spellRangeForCaster(kicker, kit.spellId) ?? (kickerIsPet ? 40 : 5);
-          const floor = spellRangeIsFloor(kicker, kit.spellId);
+        // the kickers of this cast — the sweep, then the source pet it did
+        // not reach (both in `kickersAtCastStart`)
+        const swept = kickersAtCastStart({
+          enemies,
+          castStartMs,
+          kickMs: action.timestamp,
+          roundUnits,
+          roundCombat,
+          hostileToEnemies,
+          source: {
+            srcUnitId: action.srcUnitId,
+            kickSpellId,
+            enemyPets,
+          },
+        });
+        /** the longest range among ready kickers the log has no position
+         * for (T434) */
+        let blindRange: number | null = null;
+        for (const {
+          kicker,
+          kickerIsPet,
+          enemy,
+          late,
+          range,
+          floor,
+          pos: kickerPos,
+        } of swept.kickers) {
           // another ready (or late) kicker whose range is only a floor: how
           // far its kick reaches is unknown at any distance — inside the
           // floor, the out-range verdict would still compare the spell with
-          // the floor (codex -1 #1) — so the verdict closes
+          // the floor (codex -1 #1) — so the verdict closes. Read before the
+          // position: it holds wherever the kicker stood (T434)
           if (kicker.id !== action.srcUnitId && floor)
             otherKickRangeFloor = Math.max(otherKickRangeFloor ?? 0, range);
+          // a ready kicker the log has no position for may have been in
+          // range: the count is a lower bound, not printed (pipeline T434,
+          // codex 82-C-bundle-analysis #2 — it was skipped, and the count
+          // printed exact)
+          if (!kickerPos) {
+            if (!late) {
+              countUnknown = true;
+              blindRange = Math.max(blindRange ?? 0, range);
+            }
+            continue;
+          }
+          const dist = distanceBetween(playerPos, kickerPos);
           if (late) {
             if (
               kicker.id !== action.srcUnitId &&
@@ -5577,9 +5734,11 @@ function analyzePlayerCCAndTrinketUncached(
             minDist = dist;
             // a pet's own name is client-localized and in no roster
             // (`checkCjkLeak`): name it through its owner
-            nearestKickerName = kickerIsPet
-              ? summonNameThroughOwner(enemy, kicker)
-              : enemy.name;
+            nearestKickerName = !kickerIsPet
+              ? enemy!.name
+              : enemy
+                ? summonNameThroughOwner(enemy, kicker)
+                : kicker.name;
             nearestKickerSampleGapS = widerGapS(
               playerGapS,
               wideSampleGapS(kicker, castStartMs),
@@ -5592,65 +5751,6 @@ function analyzePlayerCCAndTrinketUncached(
           if (dist <= range + RANGE_HITBOX_SLACK_YD)
             maxKickRangeSlackYd = Math.max(maxKickRangeSlackYd ?? 0, range);
         }
-        // Round-1 rerun #3 (7c598eeb ×2): the kick came from a PET (Felhunter
-        // Spell Lock) the sweep above did not reach — its owner is not among
-        // the enemies, or the pet's kick is not its owner's kit. Its own
-        // position at cast start is the measurement.
-        const petKicker = enemyPets.find(
-          (p) =>
-            p.id === action.srcUnitId &&
-            !sweptKickerIds.has(p.id) &&
-            !ownerJudgedPetIds.has(p.id),
-        );
-        // same contract as the player kickers above: ready at cast start
-        // (codex review of 8513a101)
-        if (
-          petKicker &&
-          kickCdLeftAtCastStartMs(
-            petKicker,
-            kickCastSpellId(kickSpellId),
-            castStartMs,
-            roundCombat,
-          ) <= 0 &&
-          !castBlockingAuraAt(
-            petKicker,
-            hostileToEnemies,
-            castStartMs,
-            kickCastSpellId(kickSpellId),
-            roundUnits,
-          )
-        ) {
-          const petPos = getUnitPositionAtTime(
-            petKicker,
-            castStartMs,
-            LOS_SWEEP_GAP_MS,
-          );
-          if (petPos) {
-            const dist = distanceBetween(playerPos, petPos);
-            if (dist < minDist) {
-              minDist = dist;
-              // a pet's own name is client-localized and in no roster
-              // (`checkCjkLeak`): name it through its owner
-              const petOwner = enemies.find((e) => e.id === petKicker.ownerId);
-              nearestKickerName = petOwner
-                ? summonNameThroughOwner(petOwner, petKicker)
-                : petKicker.name;
-              nearestKickerSampleGapS = widerGapS(
-                playerGapS,
-                wideSampleGapS(petKicker, castStartMs),
-              );
-            }
-            const range =
-              spellRangeForCaster(petKicker, kickCastSpellId(kickSpellId)) ??
-              40;
-            if (dist <= range) {
-              countInRange++;
-              maxKickRangeYd = Math.max(maxKickRangeYd ?? 0, range);
-            }
-            if (dist <= range + RANGE_HITBOX_SLACK_YD)
-              maxKickRangeSlackYd = Math.max(maxKickRangeSlackYd ?? 0, range);
-          }
-        }
         if (minDist !== Infinity) {
           nearestKickerDistYd = Math.round(minDist * 10) / 10;
           // a ready kicker past a range that is only a floor may have been
@@ -5661,6 +5761,19 @@ function analyzePlayerCCAndTrinketUncached(
         } else {
           nearestKickerName = null;
           nearestKickerSampleGapS = null;
+        }
+        // a ready kicker the log cannot place may have stood nearest, and
+        // its kick may have been the longest in range: neither is printed
+        // (codex 85-tk-L2-T434-1 #1, 605 0c0a7854 r1 0:10.699 — a Hunter's
+        // 40 yd Counter Shot with no sample beside `nearestKicker` 6.8 yd and
+        // `maxKickRangeYd=15`). The verdict's slack maximum is left alone:
+        // the out-range verdict stays as it was (T434).
+        if (blindRange !== null) {
+          nearestKickerDistYd = null;
+          nearestKickerName = null;
+          nearestKickerSampleGapS = null;
+          if (maxKickRangeYd !== null && blindRange > maxKickRangeYd)
+            maxKickRangeYd = null;
         }
       }
     }

@@ -115,7 +115,7 @@ describe("the kicker sweep over a Marksmanship Hunter (T381)", () => {
     ).interrupts["147362"]!.talent[spec]!;
     return { id1: node.nodeId, id2: node.entryId, count: 1 };
   };
-  const sweep = (hunterSpec: CombatUnitSpec, hunterYd: number) => {
+  const sweep = (hunterSpec: CombatUnitSpec, hunterYd: number | null) => {
     const owner = makeUnit("player-1", {
       actionIn: [
         makeInterruptEvent(
@@ -148,7 +148,8 @@ describe("the kicker sweep over a Marksmanship Hunter (T381)", () => {
       reaction: CombatUnitReaction.Hostile,
       class: CombatUnitClass.Hunter,
       spec: hunterSpec,
-      advancedActions: at(0, hunterYd),
+      // null: the log has no position sample for the Hunter (T434)
+      advancedActions: hunterYd === null ? ([] as never) : at(0, hunterYd),
       // Counter Shot is a talent: the loadout confirms the kit
       info: { talents: [counterShotNode(hunterSpec)], pvpTalents: [] } as never,
       // one Counter Shot at 0:01 confirms the kit; 24 s later it is ready
@@ -187,5 +188,74 @@ describe("the kicker sweep over a Marksmanship Hunter (T381)", () => {
     expect(sweep(CombatUnitSpec.Hunter_BeastMastery, 30).kickersInRange).toBe(
       2,
     );
+  });
+
+  // pipeline T434 (codex 82-C-bundle-analysis #2): a ready kicker the log
+  // has no position for was skipped, so the count printed exact — one
+  // kicker — and a Marksmanship Hunter's floor went unrecorded
+  it("a ready kicker with no position: the count is not given; a floor-only range is still recorded (T434)", () => {
+    const mm = sweep(CombatUnitSpec.Hunter_Marksmanship, null);
+    expect(mm.kickersInRange).toBeNull();
+    expect(mm.otherKickRangeFloor).toBe(40);
+    const bm = sweep(CombatUnitSpec.Hunter_BeastMastery, null);
+    expect(bm.kickersInRange).toBeNull();
+    expect(bm.otherKickRangeFloor).toBeNull();
+    // the Hunter may have stood nearest, and its 40 yd kick may have been
+    // the longest in range: neither is named (codex 85-tk-L2-T434-1 #1,
+    // 605 0c0a7854 r1 0:10.699)
+    expect(bm.nearestKickerName).toBeNull();
+    expect(bm.nearestKickerDistYd).toBeNull();
+    expect(bm.maxKickRangeYd).toBeNull();
+    // the Rogue's kick still landed: the verdict's slack maximum stands
+    expect(bm.maxKickRangeSlackYd).toBe(5);
+  });
+
+  // codex 85-tk-L2-T434-1 #2: the kick came from a pet the sweep does not
+  // reach (its owner is no enemy here), ready, with no position sample
+  it("a ready source pet with no position: the count is not given (T434)", () => {
+    const owner = makeUnit("player-1", {
+      actionIn: [
+        makeInterruptEvent(
+          "19647",
+          "Spell Lock",
+          "77472",
+          "Healing Wave",
+          CAST + 1_000,
+          "Pet-0-1-1-1-417-01",
+          "Felhunter",
+        ),
+      ],
+      castStartEvents: [
+        {
+          spellId: "77472",
+          logLine: { event: LogEvent.SPELL_CAST_START, timestamp: CAST },
+        },
+      ] as never,
+      advancedActions: at(0, 0),
+    });
+    const rogue = makeUnit("enemy-1", {
+      name: "Rogue",
+      reaction: CombatUnitReaction.Hostile,
+      class: CombatUnitClass.Rogue,
+      spec: CombatUnitSpec.Rogue_Assassination,
+      advancedActions: at(0, 2),
+    });
+    const pet = makeUnit("Pet-0-1-1-1-417-01", {
+      name: "Felhunter",
+      reaction: CombatUnitReaction.Hostile,
+      ownerId: "enemy-9",
+      advancedActions: [] as never,
+    });
+    const k = analyzePlayerCCAndTrinket(
+      owner,
+      [rogue],
+      {
+        ...combat,
+        units: { [owner.id]: owner, [rogue.id]: rogue, [pet.id]: pet },
+      },
+      [pet],
+    ).interruptInstances[0]!;
+    expect(k.kickersInRange).toBeNull();
+    expect(k.nearestKickerName).toBeNull();
   });
 });

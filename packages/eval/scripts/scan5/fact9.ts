@@ -9,7 +9,8 @@
  *    cooldown is past, no cast-blocking aura from our side on it, alive,
  *    within the kick's 40 yd (Spell Lock's DB2 range) by its own position —
  *    while the row prints a nearest kicker farther than the pet (kind
- *    `nearer`) or none (kind `uncounted`). Margin 1 yd.
+ *    `nearer`) or a count with no nearest (kind `uncounted`). A row that
+ *    prints neither (the count withheld, T434) is not read. Margin 1 yd.
  *  - `ledgerDefNoEffect` (class 2, D21): a burst-ledger "Target had a major
  *    defensive up: X" whose X, by its official profile, has no mitigation %,
  *    no school immunity, and is a heal (a self heal with no shield of its
@@ -147,6 +148,12 @@ function petKickers(ctx: IRoundCtx): void {
     if (!ownerPos) continue;
     const facts = m[2]!;
     const printedYd = /nearestKickerDistYd=~?([\d.]+)/.exec(facts);
+    // a row with neither a nearest kicker nor a count claims nothing about
+    // who stood near: the producer withholds both when a ready kicker had no
+    // position at the cast start (T434), and a pet left out of a withheld
+    // count is not uncounted (T434-2: 605 1 | 1215 2 such rows, each the
+    // pet the parent's row had named nearest)
+    if (!printedYd && !/kickersInRange=/.test(facts)) continue;
     ctx.bump("petKickerMissed");
     for (const { p, kickId } of kickPets) {
       if (deathMs(p) <= cs) continue;
