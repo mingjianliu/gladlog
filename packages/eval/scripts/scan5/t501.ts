@@ -12,34 +12,46 @@
  *  - `stasisReplayPrintedAsPress`: counted, every owner cast row in the
  *    round the predicate calls a replay. A violation when an owner cast
  *    line (`[YOU] [CD]` / `[CAST]` / `[CC]`) stands at the row's second and
- *    names its spell, and the owner has no row of that name there that is a
- *    press (within `OWN_PRESS_S` of the replay). Kind: the line's tag and
- *    the spell. With such a press beside the replay the line may be the
- *    press's own: kind `a press of it beside the replay`, out of the total.
+ *    names its spell, and more such lines stand in that second than the
+ *    owner has presses of that name in it (a press prints at most one
+ *    line). Kind: the line's tag and the spell. With no more lines than
+ *    presses the lines are the presses' own: kind `a press of it beside
+ *    the replay`, out of the total.
  *  - `stasisReplayInFold`: counted, every folded owner cast line
- *    (`Name (xN over Ms)`) whose span holds a replay row of that name. A
- *    violation when N is more than the rows of that name in the span that
- *    are presses.
+ *    (`Name (xN over Ms)`, `Name (xN)`) whose span holds a replay row of
+ *    that name. A violation when N is more than the rows of that name in
+ *    the span that are presses.
+ *  - `stasisReplayRowNoLineIndex`: counted, every replay row; a violation
+ *    when the row carries no log line index (the predicate then cannot
+ *    tell two rows of one spell in one millisecond apart).
+ *  - `stasisReplayInMinorDispels`: counted, every replay row whose spell
+ *    has a deliberate part on the owner's `[MINOR DISPELS]` line; a
+ *    violation when the part lists the replay's second among the casts.
+ *  - `stasisReplayInNoHealCast`: counted, every replay row inside a
+ *    `[YOU] [NO HEAL CAST]` stretch; a violation when the stretch names
+ *    the replayed spell among what was pressed.
  */
 import { HEALER_CAST_SPELL_ID_TO_NAME } from "@gladlog/analysis/src/context/timelineHelpers";
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
-import { type IRoundCtx, nameOf, secOf, successesOf, tsOf } from "./ctx";
+import { fmtS, type IRoundCtx, nameOf, secOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = [
   "stasisReplayPrintedAsPress",
   "stasisReplayInFold",
+  "stasisReplayRowNoLineIndex",
+  "stasisReplayInMinorDispels",
+  "stasisReplayInNoHealCast",
 ] as const;
 const BESIDE = "a press of it beside the replay";
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   `stasisReplayPrintedAsPress|${BESIDE}`,
 ]);
 
-/** a press of the same name this close to the replay may own the line */
-const OWN_PRESS_S = 1;
-
 const LINE_RE = /^\s*(\d+:\d\d)\s+\[YOU\] \[(CD|CAST|CC)\]\s+(.+)$/;
+const NO_HEAL_RE =
+  /^\s*(\d+:\d\d)–(\d+:\d\d)\s+\[YOU\] \[NO HEAL CAST\].*?; pressed ([^;)]+)/;
 const FOLD_RE = /^(.+?) \(x(\d+)(?: over (\d+)s)?\)/;
 
 const displayName = (c: any): string =>
@@ -80,23 +92,25 @@ export function run(ctx: IRoundCtx): void {
   const C = "stasisReplayPrintedAsPress";
   for (const r of replays) {
     ctx.bump(C);
-    const line = lines.find(
-      (x) =>
-        x.sec === Math.floor(r.s) &&
-        names(x.body, r.name) &&
-        !FOLD_RE.test(x.body),
+    const sec = Math.floor(r.s);
+    const printed = lines.filter(
+      (x) => x.sec === sec && names(x.body, r.name) && !FOLD_RE.test(x.body),
     );
-    if (!line) continue;
-    const pressBeside = rows.some(
-      (o) =>
-        !o.replay && o.name === r.name && Math.abs(o.s - r.s) <= OWN_PRESS_S,
-    );
+    if (printed.length === 0) continue;
+    // a press prints at most one line, in its own second: more lines of the
+    // name there than presses of it and one of them is the replay's (codex
+    // 85-tk-L5-T501-1 #4, 6f35784a r5 2:24: an Echo pressed on one ally and
+    // the replay on another, both printed)
+    const presses = rows.filter(
+      (o) => !o.replay && o.name === r.name && Math.floor(o.s) === sec,
+    ).length;
+    const line = printed[printed.length - 1]!;
     ctx.violate(
       C,
-      pressBeside ? BESIDE : `[YOU] [${line.tag}] | ${r.name}`,
+      printed.length <= presses ? BESIDE : `[YOU] [${line.tag}] | ${r.name}`,
       tsOf(r.c),
       `${ctx.roundKey}|${owner.id}|${r.c.spellId}|${tsOf(r.c)}`,
-      `${r.name} ${r.c.spellId} replayed at ${r.s.toFixed(3)}s`,
+      `${r.name} ${r.c.spellId} replayed at ${r.s.toFixed(3)}s; ${printed.length} line(s), ${presses} press(es) in that second`,
       line.l,
     );
   }
@@ -107,8 +121,10 @@ export function run(ctx: IRoundCtx): void {
     if (!m) continue;
     const name = m[1]!;
     const n = Number(m[2]);
-    // `over Ms` is the rounded span from the fold's first cast
-    const to = x.sec + Number(m[3] ?? 0) + 1.5;
+    // `over Ms` is the rounded span from the fold's first cast; a fold of
+    // consecutive casts prints no span (codex 85-tk-L5-T501-1 #5) and is
+    // judged against every later press of the name
+    const to = m[3] === undefined ? Infinity : x.sec + Number(m[3]) + 1.5;
     const inSpan = rows.filter(
       (r) => r.name === name && r.s >= x.sec && r.s < to,
     );
@@ -124,5 +140,70 @@ export function run(ctx: IRoundCtx): void {
         `x${n} printed, ${presses} presses and ${inSpan.length - presses} replays in the span`,
         x.l,
       );
+  }
+
+  // codex 85-tk-L5-T501-1 #1: without the row's log line the predicate
+  // cannot tell two rows of one spell in one millisecond apart
+  for (const r of replays) {
+    ctx.bump("stasisReplayRowNoLineIndex");
+    if (r.c.logLine?.lineIndex === undefined)
+      ctx.violate(
+        "stasisReplayRowNoLineIndex",
+        r.name,
+        tsOf(r.c),
+        `${ctx.roundKey}|${owner.id}|${r.c.spellId}|${tsOf(r.c)}`,
+        `${r.name} at ${r.s.toFixed(3)}s`,
+      );
+  }
+
+  // codex 85-tk-L5-T501-1 #2: a `[MINOR DISPELS]` deliberate part that
+  // lists the replay's second among the spell's casts
+  const D = "stasisReplayInMinorDispels";
+  const pid = ctx.pidOf(owner.name);
+  const dispelLines = ctx.lines.filter(
+    (l) => l.includes("[MINOR DISPELS]") && l.includes(`  ${pid}(`),
+  );
+  for (const r of replays) {
+    const part = new RegExp(
+      `${r.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ×\\d+ \\(([^)]*)\\)`,
+    );
+    for (const l of dispelLines) {
+      const m = part.exec(l);
+      if (!m) continue;
+      ctx.bump(D);
+      if (new RegExp(`(?:^|; )${fmtS(r.s)} `).test(m[1]!))
+        ctx.violate(
+          D,
+          r.name,
+          tsOf(r.c),
+          `${ctx.roundKey}|${owner.id}|${r.c.spellId}|${tsOf(r.c)}`,
+          `${r.name} replayed at ${r.s.toFixed(3)}s is listed as a cast`,
+          l,
+        );
+    }
+  }
+
+  // codex 85-tk-L5-T501-1 #3: a `[YOU] [NO HEAL CAST]` stretch that names
+  // a replay among what the owner pressed
+  const N = "stasisReplayInNoHealCast";
+  for (const l of ctx.lines) {
+    const m = NO_HEAL_RE.exec(l);
+    if (!m) continue;
+    const from = secOf(m[1]!);
+    const to = secOf(m[2]!) + 1;
+    const pressed = m[3]!.split(", ").map((p) => p.replace(/ ×\d+$/, ""));
+    for (const r of replays) {
+      if (r.s < from || r.s >= to) continue;
+      ctx.bump(N);
+      if (pressed.includes(r.name))
+        ctx.violate(
+          N,
+          r.name,
+          tsOf(r.c),
+          `${ctx.roundKey}|${owner.id}|${r.c.spellId}|${tsOf(r.c)}`,
+          `${r.name} replayed at ${r.s.toFixed(3)}s is named as pressed`,
+          l,
+        );
+    }
   }
 }
