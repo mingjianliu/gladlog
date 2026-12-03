@@ -138,6 +138,7 @@ describe("邪恶瘟疫按命中延长(T473)", () => {
   const plague = (
     talents: (typeof OUTBREAK)[],
     hits: [number, string, string][],
+    absorbed: [number, string, string][] = [],
   ) => {
     const dk = makeUnit("dk", {
       name: "Knight",
@@ -147,6 +148,12 @@ describe("邪恶瘟疫按命中延长(T473)", () => {
         spellId,
         destUnitId: dest,
         logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: at(s) },
+      })),
+      missesOut: absorbed.map(([s, spellId, dest]) => ({
+        spellId,
+        destUnitId: dest,
+        missType: "ABSORB",
+        logLine: { event: LogEvent.SPELL_MISSED, timestamp: at(s) },
       })),
     } as unknown as Parameters<typeof makeUnit>[1]);
     const target = makeUnit("enemy-1", {
@@ -191,6 +198,34 @@ describe("邪恶瘟疫按命中延长(T473)", () => {
         ],
       ),
     ).toEqual([[10, 41]]);
+  });
+
+  // branch review 85-tk-L3-T473-1 #1 #2 #3: each over-priced in the corpus
+  it("坏死缠绕一次施法的两条伤害行只算一次;骑士的凋零缠绕不算;被完全吸收的爆炸不算", () => {
+    // one Necrotic Coil logs 1242172 and 1242178 in one millisecond
+    expect(
+      plague(
+        [OUTBREAK],
+        [
+          [12, "1242172", "enemy-1"],
+          [12, "1242178", "enemy-1"],
+          [14, "1242172", "enemy-1"],
+          [14, "1242178", "enemy-1"],
+        ],
+      ),
+    ).toEqual([[10, 36]]);
+    // a summoned rider's Death Coil (445513) extends nothing
+    expect(plague([OUTBREAK], [[10.5, "445513", "enemy-1"]])).toEqual([
+      [10, 34],
+    ]);
+    // a fully absorbed Putrefy explosion adds no 3 s
+    expect(
+      plague([OUTBREAK, BLIGHTBURST], [], [[20, "390220", "enemy-1"]]),
+    ).toEqual([[10, 34]]);
+    // …a damaging one does
+    expect(
+      plague([OUTBREAK, BLIGHTBURST], [[20, "390220", "enemy-1"]]),
+    ).toEqual([[10, 37]]);
   });
 
   it("没点的天赋不算:只有凋零缠绕的 1s", () => {

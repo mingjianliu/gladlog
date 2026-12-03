@@ -1594,12 +1594,18 @@ function perHitExtensionSeconds(
               a.logLine.timestamp > startMs + PER_HIT_OPENER_MS,
           )
           .map((a) => a.logLine.timestamp)
-      : perHitLandedRows(caster)
-          .filter((e) => inRun(e))
-          .map((e) => e.logLine.timestamp)
+      : ((ts: number[]) =>
+          // one cast's rows of one millisecond are one hit (`oneHitPerMs`)
+          p.oneHitPerMs ? [...new Set(ts)] : ts)(
+          perHitLandedRows(caster)
+            .filter((e) => inRun(e))
+            .map((e) => e.logLine.timestamp),
+        )
   ).map((t) => ({ t, add: p.addSecondsPerEvent }));
   for (const h of also)
-    for (const e of perHitLandedRows(caster))
+    for (const e of h.damageOnly
+      ? (caster.damageOut ?? [])
+      : perHitLandedRows(caster))
       if (h.hitSpellIds.has(e.spellId ?? "") && inRun(e, h.hitSpellIds))
         hits.push({ t: e.logLine.timestamp, add: h.addSecondsPerEvent });
   // the caster's copies of this aura on the round's OTHER units (T345),

@@ -370,7 +370,17 @@ export interface ITooltipPerHitDuration extends ITooltipPerEventBase {
     talentSpellId?: string;
     hitSpellIds: ReadonlySet<string>;
     addSecondsPerEvent: number;
+    /** only a hit that dealt damage counts — a fully absorbed one adds
+     * nothing (T473: 90c57b63 r6, a Putrefy explosion logged
+     * SPELL_MISSED / ABSORB and the plagues expired on their unextended
+     * 21 s; 3 | 1 clean expiries) */
+    damageOnly?: boolean;
   }[];
+  /** the row's own hits of one millisecond on the unit are one cast's (T473:
+   * Necrotic Coil logs both 1242172 and 1242178 on its target — 8e2dab45
+   * r1, two casts, 20 s observed where four rows priced 22 s; 1 | 7 clean
+   * expiries) */
+  oneHitPerMs?: boolean;
   /** a second event on the same walk: the caster's cast of `castSpellIds`
    * on the unit (or with no target) that spends a charge of
    * `chargeAuraId` (a REMOVED / REMOVED_DOSE of it on the caster within
@@ -859,11 +869,14 @@ const PLAGUE_PER_HIT: ITooltipPerHitDuration = {
   untalentedBaseSeconds: 24,
   addSecondsPerEvent: 1,
   specs: ["252"],
-  // Death Coil 47632 (a summoned rider's 445513), Epidemic 212739 /
-  // 1237172, Necrotic Coil 1242172 / 1242178, Graveyard 383313 / 1263602
+  // Death Coil 47632, Epidemic 212739 / 1237172, Necrotic Coil 1242172 /
+  // 1242178, Graveyard 383313 / 1263602. NOT a summoned rider's Death Coil
+  // 445513: 1fe2ef56 r1, its one hit 0.5 s into a Virulent Plague that then
+  // ran exactly 18.001 s (8 | 0 clean expiries match without it; branch
+  // review 85-tk-L3-T473-1 #3)
+  oneHitPerMs: true,
   hitSpellIds: new Set([
     "47632",
-    "445513",
     "212739",
     "1237172",
     "1242172",
@@ -876,11 +889,13 @@ const PLAGUE_PER_HIT: ITooltipPerHitDuration = {
       talentSpellId: "1254552",
       hitSpellIds: new Set(["390220"]),
       addSecondsPerEvent: 3,
+      damageOnly: true,
     },
     {
       talentSpellId: "434143",
       hitSpellIds: new Set(["433895", "433899"]),
       addSecondsPerEvent: 3,
+      damageOnly: true,
     },
   ],
 };
