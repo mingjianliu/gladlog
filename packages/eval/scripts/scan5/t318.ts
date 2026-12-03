@@ -20,7 +20,11 @@
  *    before it (`cdAvailableAt`, then `cdMaybeAvailableAt`). Kind = the
  *    spell. Checked = the presses judged. The detail lists every Divine
  *    Steed of a talent-holding teammate before the press with the distance
- *    the producer reads (`yardsBetweenAt`), `*` on the ones it counted.
+ *    the producer reads (`yardsBetweenAt`), `*` on the ones it counted. A
+ *    press the ledger dates only at its latest (`timedAtLatest`: a Sprint
+ *    first seen as an aura when the rogue left stealth) proves no gap: the
+ *    press is judged again on the dated presses alone (pipeline T425, as
+ *    scan5 `t136` and `cooldownRecastScan` read it).
  *  - `moveRefusedAllyCharge` / `moveRefusedNoAllyCharge`: the log owner's
  *    own refusals (only the owner's are logged) of such a spell with a
  *    not-ready reason (`NOT_READY_REASONS`), no own cast success in the
@@ -29,7 +33,14 @@
  *    an instant the model has the spell certainly back (`cdAvailableAt` on
  *    the presses before, both at the refusal and `REFUSED_SLACK_S` before
  *    it), inside the round (`roundEndMs`). Kind = the spell. Checked = the
- *    refusals judged.
+ *    refusals judged. Not judged (pipeline T425, GH #248 — the game answers
+ *    "not ready" for each, whatever the cooldown): a refusal while a kick
+ *    lockout of the spell's school or a control stops the press
+ *    (`spellPressBlockedAt`), one of an on-GCD spell in the `GCD_S` after
+ *    an own SPELL_CAST_START (a cast bar starts the global cooldown and has
+ *    no success row yet), and one in the `LANDING_ROW_S` before the row of
+ *    the press it repeats, for a button whose cast row is written under
+ *    another id when it lands (`SPELL_CANONICAL_IDS`: Heroic Leap 52174).
  */
 import {
   INTENT_GUARD_GCD_S,
@@ -41,6 +52,10 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import {
+  enemySourceIds,
+  spellPressBlockedAt,
+} from "@gladlog/analysis/src/utils/cannotCastIntervals";
+import {
   allyCooldownTriggersOf,
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
@@ -48,6 +63,7 @@ import {
   cdSecondsUntilReady,
   type IMajorCooldownInfo,
   playerTalentIdSets,
+  SPELL_CANONICAL_IDS,
   unitCooldownEntry,
   yardsBetweenAt,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -72,9 +88,19 @@ const REFUSED_SLACK_S = 1;
  * A refusal of an off-GCD spell this soon after its own cast row is the same
  * key press repeated. Measured on the 605 | 1215 sets: 364 | 515 of the
  * off-GCD refusals the model had "back" sat within 0.5 s of the spell's own
- * row, 10 | 20 between 0.5 and 1.5 s.
+ * row, 10 | 20 between 0.5 and 1.5 s. T425: of those the check still
+ * reported, 5 | 2 sat 0.52–0.82 s after the row with a charge in hand
+ * (Death Charge, Divine Steed, Leap of Faith — a second Leap of Faith went
+ * out 0.22 s and 0.44 s after two of them), none between 0.82 and 1.5 s.
  */
-const SAME_PRESS_S = 0.5;
+const SAME_PRESS_S = 1;
+/**
+ * How long before its landing row a press of a button logged at the landing
+ * can be refused as "not ready": the key repeated in the air. Heroic Leap,
+ * 605 | 1215: the 6 | 28 such refusals the model had "back" sat 0.43–0.82 s
+ * before the 52174 row.
+ */
+const LANDING_ROW_S = 1;
 
 /** the entry as it stood before `t`: its later presses out, and the charge
  * simulation's give-backs from `t` on with them (a Steed 0.25 s after a
@@ -153,6 +179,24 @@ export function run(ctx: IRoundCtx): void {
           ctx.bump(check);
           const prior = before(cd, t);
           if (cdAvailableAt(prior, t) || cdMaybeAvailableAt(prior, t)) continue;
+          // an undated press went out at or before its entry: the gap from
+          // it reads short. Judged on the dated presses alone
+          if (prior.casts.some((x) => x.timedAtLatest)) {
+            const dated = (x: { timedAtLatest?: true }) => !x.timedAtLatest;
+            const view = {
+              ...prior,
+              casts: prior.casts.filter(dated),
+              ...(prior.sharedCasts
+                ? { sharedCasts: prior.sharedCasts.filter(dated) }
+                : {}),
+            };
+            if (
+              view.casts.length === 0 ||
+              cdAvailableAt(view, t) ||
+              cdMaybeAvailableAt(view, t)
+            )
+              continue;
+          }
           const last = prior.casts[prior.casts.length - 1]!.timeSeconds;
           ctx.violate(
             check,
@@ -171,6 +215,18 @@ export function run(ctx: IRoundCtx): void {
     s: (tsOf(c) - ctx.start) / 1000,
   }));
   const own = ownRows.map((r) => r.s);
+  const ownStarts = ((owner.castStartEvents ?? []) as any[]).map(
+    (e) => (tsOf(e) - ctx.start) / 1000,
+  );
+  const blockedAt = spellPressBlockedAt(
+    owner,
+    enemySourceIds(
+      (ctx.players as any[]).filter((m) => m.reaction !== owner.reaction),
+      ctx.units,
+    ),
+    ctx.units,
+    true,
+  );
   const roundEnd = roundEndMs(ctx.legacy);
   for (const f of ctx.rawStreams().castFailed) {
     if (f.unitGuid !== owner.id || !NOT_READY_REASONS.has(f.reason)) continue;
@@ -187,6 +243,25 @@ export function run(ctx: IRoundCtx): void {
         : own.some((s) => s <= t && t - s < GCD_S)
     )
       continue;
+    // a cast bar starts the global cooldown with no success row yet
+    if (
+      !OFF_GCD_SPELL_IDS.has(id) &&
+      ownStarts.some((s) => s <= t && t - s < GCD_S)
+    )
+      continue;
+    // the key repeated while the press it repeats is in the air
+    if (
+      ownRows.some(
+        (r) =>
+          r.id !== id &&
+          SPELL_CANONICAL_IDS[r.id] === id &&
+          r.s > t &&
+          r.s - t < LANDING_ROW_S,
+      )
+    )
+      continue;
+    // a lockout of its school or a control: the press could not go out
+    if (blockedAt(id, ctx.start + t * 1000)) continue;
     const cd = unitCooldownEntry(owner, ctx.legacy, id);
     if (!cd) continue;
     const prior = before(cd, t);
