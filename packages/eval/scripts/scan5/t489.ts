@@ -20,7 +20,9 @@
  *    rider one is printed — in the pre-ruling form (`passive: printed`), or
  *    inside a passive part's count (`passive: printed in a part's count`:
  *    the remover's passive parts of that spell count more than the instants
- *    its removals off players can make; an upper bound).
+ *    its removals off players make in the product's own
+ *    buckets, part by part; the player's own lines only, and an upper
+ *    bound — a High / Critical non-rider one is on no fold line).
  *    Kinds: `deliberate` and the target GUID's type; `row not in
  *    the bucket` for a log row the product does not hold. Per effect, not
  *    per row: two removals of one effect off one owner's summons by one
@@ -42,6 +44,7 @@ import {
   MINOR_DISPEL_CAST_MERGE_S,
   MINOR_DISPEL_FOLD_TAIL,
   minorDispelOffSummon,
+  minorDispelPartTag,
   summonRemovalIsPrinted,
 } from "@gladlog/analysis/src/context/timelineSections/minorDispels";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
@@ -68,37 +71,40 @@ const MASS_DISPEL = "32375";
 const MINOR = /\[MINOR DISPELS\]\s+(\d+)\(/;
 const MASS_PART = /Mass Dispel ×(\d+)/g;
 
-const buckets = new WeakMap<object, Map<number, IDispelEvent[]>>();
-/** the product's bucket for the owner's side (the call `buildMatchContext`
- * makes; it holds both sides' removals) */
-function bucketOf(ctx: IRoundCtx): IDispelEvent[] {
-  const bySide = buckets.get(ctx.legacy) ?? new Map<number, IDispelEvent[]>();
-  buckets.set(ctx.legacy, bySide);
-  const side = (ctx.owner as any).reaction as number;
+type Summary = ReturnType<typeof reconstructDispelSummary>;
+const summaries = new WeakMap<object, Map<number, Summary | null>>();
+/** the product's dispel summary seen from one side (the call
+ * `buildMatchContext` makes) */
+function summaryOf(ctx: IRoundCtx, side: number): Summary | null {
+  const bySide = summaries.get(ctx.legacy) ?? new Map<number, Summary | null>();
+  summaries.set(ctx.legacy, bySide);
   const hit = bySide.get(side);
-  if (hit) return hit;
+  if (hit !== undefined) return hit;
   const players = ctx.players as any[];
   const friends = players.filter((u) => u.reaction === side);
   const enemies = players.filter((u) => u.reaction !== side);
   const fIds = new Set(friends.map((u) => u.id));
   const eIds = new Set(enemies.map((u) => u.id));
   const units = Object.values(ctx.legacy.units) as any[];
-  let out: IDispelEvent[] = [];
+  let out: Summary | null = null;
   try {
-    out =
-      reconstructDispelSummary(
-        friends,
-        enemies,
-        ctx.legacy,
-        units.filter((u) => u.ownerId && fIds.has(u.ownerId)),
-        units.filter((u) => u.ownerId && eIds.has(u.ownerId)),
-      ).summonTargetDispels ?? [];
+    out = reconstructDispelSummary(
+      friends,
+      enemies,
+      ctx.legacy,
+      units.filter((u) => u.ownerId && fIds.has(u.ownerId)),
+      units.filter((u) => u.ownerId && eIds.has(u.ownerId)),
+    );
   } catch {
-    out = [];
+    out = null;
   }
   bySide.set(side, out);
   return out;
 }
+/** the owner's side's bucket (it holds both sides' removals) */
+const bucketOf = (ctx: IRoundCtx): IDispelEvent[] =>
+  summaryOf(ctx, (ctx.owner as any).reaction as number)?.summonTargetDispels ??
+  [];
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
@@ -234,32 +240,52 @@ export function run(ctx: IRoundCtx): void {
       "g",
     );
     let printed = 0;
-    const mine = minor.filter((l) => l.pid === pid);
+    // the player's own lines (`N(Spec): …`, not `N(Spec)'s pet: …`)
+    const mine = minor.filter(
+      (l) =>
+        l.pid === pid && new RegExp(`\\] +${pid}\\([^)]*\\): `).test(l.text),
+    );
     for (const l of mine)
       for (const m of l.text.matchAll(part)) printed += m[1] ? +m[1] : 1;
     if (printed === 0) continue;
-    const instants: number[] = [];
-    for (const u of ctx.units as any[]) {
-      if (u.id !== remover.id && u.ownerId !== remover.id) continue;
-      for (const a of (u.actionOut ?? []) as any[]) {
-        const ev = a.logLine?.event;
-        if (ev !== LogEvent.SPELL_DISPEL && ev !== LogEvent.SPELL_STOLEN)
-          continue;
-        if (a.spellId !== spellId || !playerById.has(a.destUnitId)) continue;
-        if (a.timestamp > roundEnd) continue;
-        const t = (a.timestamp - ctx.start) / 1000;
-        if (!instants.some((x) => Math.abs(x - t) <= MINOR_DISPEL_CAST_MERGE_S))
-          instants.push(t);
+    // as the fold counts them: the product's own player-target events of
+    // that source and spell, one part per tag, each part's instants merged
+    // in time order (wsl2 scan T489-5: one merge over the log's rows read
+    // 22 instants for a printed 23 — a `(passive)` and a `(side effect of
+    // the cast)` part count their instants apart)
+    const byTag = new Map<string, number[]>();
+    for (const side of new Set((ctx.players as any[]).map((u) => u.reaction))) {
+      const sum = summaryOf(ctx, side as number);
+      if (!sum) continue;
+      for (const e of [
+        ...sum.allyCleanse,
+        ...sum.ourPurges,
+        ...sum.hostilePurges,
+      ]) {
+        const tag = minorDispelPartTag(e);
+        if (tag === undefined || e.dispelSpellId !== spellId) continue;
+        if (String(ctx.pidOf(e.sourceName)) !== pid) continue;
+        const list = byTag.get(tag) ?? [];
+        list.push(e.timeSeconds);
+        byTag.set(tag, list);
       }
     }
-    if (printed <= instants.length) continue;
+    let eligible = 0;
+    for (const times of byTag.values()) {
+      const instants: number[] = [];
+      for (const t of [...new Set(times)].sort((x, y) => x - y))
+        if (!instants.some((x) => Math.abs(x - t) <= MINOR_DISPEL_CAST_MERGE_S))
+          instants.push(t);
+      eligible += instants.length;
+    }
+    if (printed <= eligible) continue;
     ctx.bump(C);
     ctx.violate(
       C,
       "passive: printed in a part's count",
       ctx.start,
       `${ctx.roundKey}|${pid}|${spellId}|count`,
-      `${name} (${spellId}) of ${pid}: passive parts count ${printed} for ${instants.length} instant(s) off players`,
+      `${name} (${spellId}) of ${pid}: passive parts count ${printed} for ${eligible} instant(s) off players`,
       mine
         .map((l) => l.text.slice(0, 120))
         .join(" ‖ ")
