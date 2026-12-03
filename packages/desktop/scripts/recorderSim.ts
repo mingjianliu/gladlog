@@ -38,7 +38,6 @@ import {
   appendFileSync,
   closeSync,
   copyFileSync,
-  createReadStream,
   existsSync,
   fstatSync,
   mkdirSync,
@@ -51,7 +50,8 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { createInterface } from "node:readline";
+
+import { extractMatches, TS_SEP } from "./recorderSimSource";
 
 // Restated product constants (checked against, never driving the product):
 /** recorder.ts IDLE_SPLIT_MS */
@@ -129,108 +129,6 @@ function loadSettings(): { userData: string; s: AppSettings } | null {
 function resolveLogsDir(wowDir: string): string {
   const logs = join(wowDir, "Logs");
   return existsSync(logs) ? logs : wowDir;
-}
-
-// --------------------------------------------------------- log extraction --
-
-const TS_SEP = "  ";
-
-/** Parse the leading "M/D/YYYY HH:MM:SS.ffff[+-tz]" of a combat-log line into
- * a wall-clock-free ms count (only differences are ever used, so the
- * timezone suffix is irrelevant here). */
-function lineMs(line: string): number | null {
-  const sep = line.indexOf(TS_SEP);
-  if (sep < 0) return null;
-  const m = /^(\d+)\/(\d+)\/(\d+) (\d+):(\d+):(\d+)\.(\d+)/.exec(
-    line.slice(0, sep),
-  );
-  if (!m) return null;
-  const frac = m[7]!.padEnd(3, "0").slice(0, 3);
-  return Date.UTC(+m[3]!, +m[1]! - 1, +m[2]!, +m[4]!, +m[5]!, +m[6]!, +frac);
-}
-
-function eventName(line: string): string {
-  const sep = line.indexOf(TS_SEP);
-  if (sep < 0) return "";
-  const rest = line.slice(sep + TS_SEP.length);
-  const c = rest.indexOf(",");
-  return c < 0 ? rest : rest.slice(0, c);
-}
-
-interface SrcMatch {
-  file: string;
-  bracket: string;
-  lines: string[];
-  /** source ms of each line, relative to the ARENA_MATCH_START line */
-  rel: number[];
-  durationMs: number;
-}
-
-/** ARENA_MATCH_START,instanceId,unk,bracket,isRated */
-function bracketOf(startLine: string): string {
-  const parts = startLine.slice(startLine.indexOf(TS_SEP) + 2).split(",");
-  return parts[3] ?? "?";
-}
-
-async function extractMatches(
-  files: string[],
-  want: number,
-  maxMatchMs: number,
-  allowShuffle: boolean,
-): Promise<{ header: string | null; matches: SrcMatch[] }> {
-  let header: string | null = null;
-  const matches: SrcMatch[] = [];
-  for (const file of files) {
-    if (matches.length >= want) break;
-    const rl = createInterface({
-      input: createReadStream(file, { encoding: "utf-8" }),
-      crlfDelay: Infinity,
-    });
-    let cur: { lines: string[]; t0: number; bracket: string } | null = null;
-    for await (const raw of rl) {
-      const line = raw.replace(/\r$/, "");
-      const ev = eventName(line);
-      if (ev === "COMBAT_LOG_VERSION" && header === null) header = line;
-      if (ev === "ARENA_MATCH_START") {
-        const t0 = lineMs(line);
-        cur =
-          t0 === null ? null : { lines: [line], t0, bracket: bracketOf(line) };
-        continue;
-      }
-      if (!cur) continue;
-      cur.lines.push(line);
-      const t = lineMs(line);
-      if (t !== null && t - cur.t0 > maxMatchMs) {
-        cur = null; // too long (or never closed) -- skip it
-        continue;
-      }
-      if (ev === "ARENA_MATCH_END") {
-        const isShuffle = /shuffle/i.test(cur.bracket);
-        if (!isShuffle || allowShuffle) {
-          const rel = cur.lines.map((l) => {
-            const ms = lineMs(l);
-            return ms === null ? NaN : ms - cur!.t0;
-          });
-          // a line without a parseable stamp inherits its predecessor's
-          for (let i = 0; i < rel.length; i++)
-            if (Number.isNaN(rel[i])) rel[i] = i === 0 ? 0 : rel[i - 1]!;
-          matches.push({
-            file,
-            bracket: cur.bracket,
-            lines: cur.lines,
-            rel,
-            durationMs: rel[rel.length - 1]!,
-          });
-        }
-        cur = null;
-        if (matches.length >= want) {
-          rl.close();
-          break;
-        }
-      }
-    }
-  }
-  return { header, matches };
 }
 
 /** Format an epoch ms as the combat log does, in this machine's local time,
@@ -352,7 +250,7 @@ async function cmdRun(): Promise<void> {
 
   const want = num("matches", 2);
   const maxMatchMs = num("max-match-s", 420) * 1000;
-  const { header, matches } = await extractMatches(
+  const { header, matches } = extractMatches(
     files,
     want,
     maxMatchMs,

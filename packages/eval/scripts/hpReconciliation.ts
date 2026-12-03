@@ -12,9 +12,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import readline from "node:readline";
 
 import { parseLine } from "@gladlog/parser";
+import { forEachLogFileLine, unreadableLog } from "@gladlog/parser/src/logFile";
 
 const MAX_GAP_MS = 5000;
 const HEALER_SPECS: Record<number, string> = {
@@ -52,31 +52,37 @@ function newMatch(bracket: string, build: string): MatchStat {
   return { bracket, healers: [], build, intervals: 0, heal: 0, dmg: 0, posRes: 0, negRes: 0, hpUp: 0, hpDown: 0, byUnit: new Map() };
 }
 
-async function processFile(file: string) {
-  const rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+/** stops the walk once --max matches are in */
+const ENOUGH = Symbol("enough");
+
+/** One log through the shared reader (pipeline T477: a gzipped log was read
+ * as text, 0 matches and exit 0); an unreadable one is named and fails the
+ * run (`unreadableLog`). */
+function processFile(file: string): void {
   let cur: MatchStat | null = null;
   let build = "?";
   let last = new Map<string, Sample>();
   let acc = new Map<string, Acc>();
   let dead = new Set<string>();
   let specOf = new Map<string, number>();
-  for await (const line of rl) {
-    if (matches.length >= maxMatches) break;
+  const before = matches.length;
+  const onLine = (line: string): void => {
+    if (matches.length >= maxMatches) throw ENOUGH;
     if (line.includes("COMBAT_LOG_VERSION")) { const m = /BUILD_VERSION,([0-9.]+)/.exec(line); if (m) build = m[1]; }
     const ev = parseLine(line);
-    if (!ev) continue;
+    if (!ev) return;
     if (ev.arenaStart) {
       cur = newMatch(ev.arenaStart.bracket, build);
       last = new Map(); acc = new Map(); dead = new Set(); specOf = new Map();
-      continue;
+      return;
     }
-    if (!cur) continue;
+    if (!cur) return;
     if (ev.arenaEnd) {
       cur.healers = [...new Set([...specOf.values()].filter((s) => HEALER_SPECS[s]).map((s) => HEALER_SPECS[s]))];
-      matches.push(cur); cur = null; continue;
+      matches.push(cur); cur = null; return;
     }
-    if (ev.combatantInfo) { specOf.set(ev.combatantInfo.playerGuid ?? (ev.params[0] as string), ev.combatantInfo.specId); continue; }
-    const b = ev.base; if (!b) continue;
+    if (ev.combatantInfo) { specOf.set(ev.combatantInfo.playerGuid ?? (ev.params[0] as string), ev.combatantInfo.specId); return; }
+    const b = ev.base; if (!b) return;
     const t = ev.timestamp;
     // accumulate dest-side HP changes
     if (b.destGuid?.startsWith("Player-")) {
@@ -106,11 +112,19 @@ async function processFile(file: string) {
       acc.set(g, { heal: 0, dmg: 0 });
       if (ev.unitDied) dead.add(g); else if (adv.hp > 0) dead.delete(g);
     }
+  };
+  try {
+    forEachLogFileLine(file, onLine, { crlf: true });
+  } catch (e) {
+    if (e === ENOUGH) return;
+    // a file that fails part-way gives none of its matches
+    matches.length = before;
+    unreadableLog(file, e);
   }
 }
 
 (async () => {
-  for (const f of files) { if (matches.length >= maxMatches) break; await processFile(f); }
+  for (const f of files) { if (matches.length >= maxMatches) break; processFile(f); }
   const pct = (a: number, b: number) => (b > 0 ? ((100 * a) / b).toFixed(1) + "%" : "n/a");
   const tot = matches.reduce((s, m) => ({ heal: s.heal + m.heal, dmg: s.dmg + m.dmg, pos: s.pos + m.posRes, neg: s.neg + m.negRes, hpUp: s.hpUp + m.hpUp, hpDown: s.hpDown + m.hpDown, iv: s.iv + m.intervals }), { heal: 0, dmg: 0, pos: 0, neg: 0, hpUp: 0, hpDown: 0, iv: 0 });
   console.log(`matches=${matches.length} intervals=${tot.iv} files=${files.length}`);

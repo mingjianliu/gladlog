@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as readline from "node:readline";
 
 import { parseLine } from "../src/l1/parseLine";
+import { forEachLogFileLine, unreadableLog } from "../src/logFile";
 
 interface FailureSample {
   file: string;
@@ -73,44 +73,68 @@ async function main() {
   const failures: FailureSample[] = [];
 
   for (const filePath of files) {
-    let fileFailures = 0;
-    const fileStream = fs.createReadStream(filePath);
-    const rl = readline.createInterface({
-      input: fileStream,
-      crlfDelay: Infinity,
-    });
+    // a file's counts join the totals only when it reads to the end
+    // (pipeline T477: the shared reader gunzips a .gz by name or magic, and
+    // names a file it cannot read, or one with no combat-log line, instead of
+    // counting a gzip's bytes as failed lines)
+    const one = {
+      lines: 0,
+      nonEmpty: 0,
+      typedOk: 0,
+      genericOk: 0,
+      failed: 0,
+      known: {} as Record<string, number>,
+      unknown: {} as Record<string, number>,
+      failures: [] as FailureSample[],
+    };
+    let lastEmpty = false;
+    try {
+      forEachLogFileLine(
+        filePath,
+        (line) => {
+          one.lines++;
+          lastEmpty = line === "";
+          if (line.trim() === "") return;
+          one.nonEmpty++;
 
-    let lineNum = 0;
-    for await (const line of rl) {
-      lineNum++;
-      linesTotal++;
-      if (line.trim() === "") {
-        continue;
-      }
-      nonEmpty++;
-
-      const parsed = parseLine(line);
-      if (parsed === null) {
-        failed++;
-        if (fileFailures < 20) {
-          failures.push({
-            file: filePath,
-            line: lineNum,
-            content: line.slice(0, 120),
-          });
-          fileFailures++;
-        }
-      } else {
-        const eventName = parsed.eventName || "UNKNOWN";
-        if (parsed.known === false) {
-          genericOk++;
-          unknownEventCounts[eventName] = (unknownEventCounts[eventName] || 0) + 1;
-        } else {
-          typedOk++;
-          knownEventCounts[eventName] = (knownEventCounts[eventName] || 0) + 1;
-        }
-      }
+          const parsed = parseLine(line);
+          if (parsed === null) {
+            one.failed++;
+            if (one.failures.length < 20)
+              one.failures.push({
+                file: filePath,
+                line: one.lines,
+                content: line.slice(0, 120),
+              });
+          } else {
+            const eventName = parsed.eventName || "UNKNOWN";
+            if (parsed.known === false) {
+              one.genericOk++;
+              one.unknown[eventName] = (one.unknown[eventName] || 0) + 1;
+            } else {
+              one.typedOk++;
+              one.known[eventName] = (one.known[eventName] || 0) + 1;
+            }
+          }
+        },
+        { crlf: true },
+      );
+    } catch (e) {
+      unreadableLog(filePath, e);
+      continue;
     }
+    // readline gave no line after a closing newline; the split does
+    if (lastEmpty) one.lines--;
+    linesTotal += one.lines;
+    nonEmpty += one.nonEmpty;
+    typedOk += one.typedOk;
+    genericOk += one.genericOk;
+    failed += one.failed;
+    for (const [k, v] of Object.entries(one.known))
+      knownEventCounts[k] = (knownEventCounts[k] || 0) + v;
+    for (const [k, v] of Object.entries(one.unknown))
+      unknownEventCounts[k] = (unknownEventCounts[k] || 0) + v;
+    failures.push(...one.failures);
 
     process.stderr.write(`Processed ${filePath}\n`);
   }
