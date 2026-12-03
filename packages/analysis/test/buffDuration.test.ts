@@ -219,7 +219,10 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
   it("pipeline T474:毁灭的灼热之焰把献祭的 +3s 带到枯萎上 = 21s;再点憎怒仪式 (18 + 3) × 0.85 = 17.85s;痛苦不吃这一行", () => {
     const SCALDING_FLAMES = { id1: 71973, id2: 91486, count: 1 };
     const HATEFURY_RITUALS = { id1: 94854, id2: 117451, count: 1 };
-    const OTHER = { id1: 82092, id2: 103152, count: 1 };
+    // Backdraft, a Destruction node that is neither (so "no", not "unknown")
+    const OTHER = { id1: 72067, id2: 91590, count: 1 };
+    // a node no tree resolves: the loadout is unreadable
+    const UNMAPPED = { id1: 1, id2: 1, count: 1 };
     const destro = (id: string, talents: (typeof OTHER)[]) =>
       makeUnit(id, {
         spec: CombatUnitSpec.Warlock_Destruction,
@@ -237,6 +240,15 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
         destro("wd2", [SCALDING_FLAMES, HATEFURY_RITUALS]),
       ),
     ).toBeCloseTo(17.85);
+    // codex 85-tk-L6-T474-1 #1: Scalding Flames unreadable, Hatefury held —
+    // the reduction stands, 15.3 s as before the row; nothing readable at
+    // all keeps the typical value
+    expect(
+      buffFullDurationForCaster(
+        "445474",
+        destro("wd3", [HATEFURY_RITUALS, UNMAPPED]),
+      ),
+    ).toBeCloseTo(15.3);
     // the row is Destruction's: an Affliction loadout carrying the node id
     // (not a real loadout) keeps 18 s
     expect(

@@ -550,6 +550,12 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
      * definite "no" skips it): Fire Breath's +4 s shows only on holders of
      * both Deep Exhalation and Blast Furnace (GH #183). */
     alsoRequiresTalentId?: string;
+    /** An unreadable rank of this talent leaves the row out and the rows
+     * after it still price — the length the spell had before the row was
+     * added — instead of falling back to the typical value (which would
+     * throw away a reduction the caster is known to hold: Hatefury Rituals
+     * behind Scalding Flames, codex 85-tk-L6-T474-1 #1). */
+    unreadSkips?: true;
     /** Seconds added per rank (DB2 aura 107, EffectBasePointsF in ms). */
     addSeconds?: number;
     /** Percent added per rank (DB2 aura 108). Applied AFTER `addSeconds`. */
@@ -1374,6 +1380,7 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       untalentedBaseSeconds: 18,
       addSeconds: 3,
       specs: ["267"],
+      unreadSkips: true,
       note: "Scalding Flames on Wither — Immolate's +3 s carried onto Wither, which replaces Immolate for a Destruction Hellcaller (pipeline T474, GH #256 / T469 side finding). DB2 12.1.5.70391: 388832 effect 2, aura 107 misc 1 (duration) +3000 ms, its class mask [16,0,0,0] covers 445474 (inventory target via mask; the same row Immolate 157736 is priced on in TOOLTIP_DURATION_ROWS, tooltip `持续时间延长${$s3/1000}秒`); Destruction only. Corpus split (scratchpad t474/wither.ts, fresh Wither applications of casters without Absolute Corruption, life = last periodic row − application): Destruction holders' modal life 21 s (605 280 | 1215 281 lives), Affliction non-holders' 18 s (74 | 85); holders of Hatefury Rituals too sit at 18 s = (18 + 3) × 0.85 (1215 33), so this row is written before the percent. Every Destruction Hellcaller in both corpora holds it (no control group; Game-Behaviour rule 3). Example: 1215 3409b19c r0, a Destruction holder's Wither applied 1:39.181, last tick +21.03 s, REMOVED 2:00.207 (21.03 s; priced 18 s before this row). Upward (rule 7). FLAG, still open after this row (fresh applications past the priced length + 0.5 s, casters without Absolute Corruption, 605 709 -> 328 of 2,995 | 1215 782 -> 356 of 3,177): Destruction 261 (players 197, pets 64) | 268 (224 / 44), Destruction with Hatefury 0 | 25 (20 / 5), Affliction 58 (50 / 8) | 45 (45 / 0), Affliction with Hatefury 9 (9 / 0) | 18 (18 / 0). A Conflagrate inside the Destruction stretch in 57 | 69 (Roaring Blaze 1244310's spread, pipeline T343); the rest has no DB2 duration row on Wither and no mechanism yet (scratchpad probe t474/wither.ts)",
     },
     {

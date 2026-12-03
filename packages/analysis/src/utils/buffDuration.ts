@@ -454,6 +454,9 @@ function talentedDuration(
     // paladin with an unreadable loadout is 6 s, not the DB2 3 s), otherwise
     // the typical caster value this call site got before the talent layer.
     if (rank <= 0) {
+      // a row added after the others, whose talent cannot be read, is left
+      // out: the rest price as they did before it (codex 85-tk-L6-T474-1 #1)
+      if ("unreadSkips" in m && m.unreadSkips) continue;
       // …except for a talent that only SHORTENS the aura (Call of the
       // Righteous), met after a modifier this caster is KNOWN to hold has
       // already been applied: falling back there would throw that one away
