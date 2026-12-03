@@ -13,6 +13,7 @@
 
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
+import { arenaLeaveMs } from "./arenaLeave";
 import { bracketKey } from "./bracketKey";
 
 /** The bracket whose rounds end at their first player death, as
@@ -178,18 +179,35 @@ export function threesDecidedMs(
   return Number.isFinite(firstMs) ? firstMs : undefined;
 }
 
-/** The last playable instant, epoch ms: a Solo Shuffle round's ending death
- * or a 3v3's deciding friendly death — the one definition behind the menu
- * cut, the owner gate's `untilS`, the could-respond window's round end and
- * crisis feasibility (codex 20-F17-01 #1). Moved from candidateFindings.ts,
- * which re-exports it. */
+/** The last playable instant, epoch ms: where the round is over — the first
+ * death of any player, either side, or the first leave of the arena
+ * (`roundOver`, arenaLeave.ts; user ruling 2026-12-03, pipeline T490: 「人死了
+ * 或者退出了 这盘就结束了」), in every bracket. It was a Solo Shuffle round's
+ * ending death or a 3v3's deciding FRIENDLY death, and nothing for a 2v2.
+ * The one definition behind the menu cut, the owner gate's `untilS`, the
+ * could-respond window's round end and crisis feasibility (codex 20-F17-01
+ * #1) — and the instant the analysed round is cut at
+ * (`combatUpToRoundOver`). `units` are the units whose deaths count (the
+ * round's players); a leave is read off `combat.units`. */
 export function playableEndMs(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   combat: any,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   units: any[],
 ): number | undefined {
-  return shuffleRoundEndMs(combat, units) ?? threesDecidedMs(combat, units);
+  let first = Infinity;
+  for (const u of units) {
+    if (!u.info) continue;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const d of (u.deathRecords ?? []) as any[])
+      first = Math.min(first, d.timestamp ?? Infinity);
+  }
+  const leave =
+    combat && typeof combat.startTime === "number" && combat.units
+      ? arenaLeaveMs(combat)
+      : undefined;
+  const out = Math.min(first, leave ?? Infinity);
+  return Number.isFinite(out) ? out : undefined;
 }
 
 /**

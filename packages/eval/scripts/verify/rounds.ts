@@ -12,7 +12,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { combatUpToArenaLeave } from "@gladlog/analysis/src/utils/arenaLeave";
+import { combatUpToRoundOver } from "@gladlog/analysis/src/utils/arenaLeave";
 import {
   parseRawStreams,
   type RawStreamsAbsolute,
@@ -202,8 +202,8 @@ function deepFreeze(o: any, seen = new Set<object>()): void {
 function buildRound(item: GladMatch, freeze: boolean): IRound {
   const logged: any = toLegacyMatch({ ...item, rawLines: [] } as GladMatch);
   // the round the product reads: up to a player's leaving the arena (T490,
-  // `combatUpToArenaLeave` — the entry points' own cut)
-  const legacy: any = combatUpToArenaLeave(logged);
+  // `combatUpToRoundOver` — the entry points' own cut)
+  const legacy: any = combatUpToRoundOver(logged);
   const units = Object.values(legacy.units ?? {}) as any[];
   const start: number = legacy.startTime;
   const end: number = legacy.endTime;

@@ -12,10 +12,12 @@ import {
   ARENA_LEAVE_BEFORE_END_MS,
   arenaLeave,
   arenaLeaveOfRound,
-  combatUpToArenaLeave,
+  combatUpToRoundOver,
   rawStreamsInRound,
+  roundOver,
   unitInRound,
 } from "../src/utils/arenaLeave";
+import { playableEndMs } from "../src/utils/roundEnd";
 import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
 
 const T0 = 1_000_000;
@@ -55,7 +57,7 @@ describe("a player leaving the arena ends the round (T490)", () => {
     });
     const combat = round([priest, mate]);
     expect(arenaLeave(combat)).toEqual({ unitId: "priest", atMs: at(44.5) });
-    const cut = combatUpToArenaLeave(combat);
+    const cut = combatUpToRoundOver(combat);
     expect(cut.endTime).toBe(at(44.5));
     expect(arenaLeaveOfRound(cut)).toEqual({
       unitId: "priest",
@@ -65,8 +67,8 @@ describe("a player leaving the arena ends the round (T490)", () => {
     expect(unitInRound(cut, mate).deathRecords).toEqual([]);
     expect(unitInRound(cut, priest).auraEvents).toHaveLength(1);
     // asked again, the same copy; the copy asked is itself
-    expect(combatUpToArenaLeave(combat)).toBe(cut);
-    expect(combatUpToArenaLeave(cut)).toBe(cut);
+    expect(combatUpToRoundOver(combat)).toBe(cut);
+    expect(combatUpToRoundOver(cut)).toBe(cut);
     // the log's round is untouched
     expect(combat.endTime).toBe(at(60));
     expect(mate.deathRecords).toHaveLength(1);
@@ -77,15 +79,55 @@ describe("a player leaving the arena ends the round (T490)", () => {
     const a = player("a", {
       auraEvents: [off("a", endS - ARENA_LEAVE_BEFORE_END_MS / 1000)],
     });
-    // died at 30 s: its Dampening comes off just before the death row
+    const combat = round([a], endS);
+    expect(arenaLeave(combat)).toBeUndefined();
+    expect(roundOver(combat)).toBeUndefined();
+    expect(combatUpToRoundOver(combat)).toBe(combat);
+    expect(arenaLeaveOfRound(combat)).toBeUndefined();
+    // died at 30 s: its Dampening comes off just before the death row —
+    // the death ends the round, no leave does
     const b = player("b", {
       auraEvents: [off("b", 29.95)],
       deathRecords: [{ timestamp: at(30) }],
     });
-    const combat = round([a, b], endS);
-    expect(arenaLeave(combat)).toBeUndefined();
-    expect(combatUpToArenaLeave(combat)).toBe(combat);
-    expect(arenaLeaveOfRound(combat)).toBeUndefined();
+    const withDeath = round([a, b], endS);
+    expect(arenaLeave(withDeath)).toBeUndefined();
+    expect(roundOver(withDeath)).toEqual({
+      atMs: at(30),
+      why: "death",
+      unitId: "b",
+    });
+  });
+
+  it("the first death of any player ends the round, in every bracket (widened 2026-12-03)", () => {
+    // an enemy dies at 30 s, a friendly at 45 s; the log runs to 60 s
+    const enemy = player("e", { deathRecords: [{ timestamp: at(30) }] });
+    const mate = player("m", {
+      deathRecords: [{ timestamp: at(45) }],
+      auraEvents: [off("m", 20), off("m", 31)].slice(1),
+    });
+    const combat = round([enemy, mate]);
+    const cut = combatUpToRoundOver(combat);
+    expect(cut.endTime).toBe(at(30));
+    // the death row itself stays; the later death is not in the round
+    expect(unitInRound(cut, enemy).deathRecords).toHaveLength(1);
+    expect(unitInRound(cut, mate).deathRecords).toEqual([]);
+    expect(arenaLeaveOfRound(cut)).toBeUndefined();
+    // one instant: the playable end, on the logged round and on the cut one
+    const all = (c: typeof combat) => Object.values(c.units);
+    expect(playableEndMs(combat, all(combat))).toBe(at(30));
+    expect(playableEndMs(cut, all(cut))).toBe(at(30));
+    expect(combatUpToRoundOver(cut)).toBe(cut);
+  });
+
+  it("a leave before the first death ends it there, and the playable end follows", () => {
+    const priest = player("priest", { auraEvents: [off("priest", 44.5)] });
+    const mate = player("mate", { deathRecords: [{ timestamp: at(50.5) }] });
+    const combat = round([priest, mate]);
+    const cut = combatUpToRoundOver(combat);
+    expect(roundOver(combat)?.why).toBe("leave");
+    expect(playableEndMs(combat, Object.values(combat.units))).toBe(at(44.5));
+    expect(playableEndMs(cut, Object.values(cut.units))).toBe(at(44.5));
   });
 
   it("a pet's removal is no leave; the raw streams stop with the round", () => {
@@ -93,7 +135,7 @@ describe("a player leaving the arena ends the round (T490)", () => {
     const p = player("p", { auraEvents: [off("p", 40)] });
     const combat = round([pet, p]);
     expect(arenaLeave(combat)?.unitId).toBe("p");
-    const cut = combatUpToArenaLeave(combat);
+    const cut = combatUpToRoundOver(combat);
     const streams = {
       available: true,
       manaSamples: [{ tSeconds: 39 }, { tSeconds: 41 }],

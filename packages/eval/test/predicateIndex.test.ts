@@ -3174,7 +3174,12 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/arenaLeave.ts`,
-    symbol: "combatUpToArenaLeave",
+    symbol: "roundOver",
+    mod: arenaLeave,
+  },
+  {
+    file: `${A}/utils/arenaLeave.ts`,
+    symbol: "combatUpToRoundOver",
     mod: arenaLeave,
   },
   {

@@ -38,7 +38,13 @@ describe("threesDecidedMs / playableEndMs", () => {
       { deathRecords: [{ timestamp: START + 10_000 }] }, // a pet: ignored
     ];
     expect(threesDecidedMs(threes, units)).toBe(START + 82_000);
-    expect(playableEndMs(threes, units)).toBe(START + 82_000);
+    // …while the round is over at the first death of ANY player (T490,
+    // user ruling 2026-12-03): the enemy's, at 30 s
+    expect(playableEndMs(threes, units)).toBe(START + 30_000);
+    expect(playableEndMs(threes, units.slice(1))).toBe(START + 82_000);
+    expect(
+      playableEndMs({ startInfo: { bracket: "2v2" } }, units.slice(1)),
+    ).toBe(START + 82_000);
   });
 
   it("does nothing outside 3v3, or with no friendly death", () => {
@@ -101,10 +107,11 @@ describe("extractCandidateFindings — 3v3 menu stops at the deciding death", ()
     expect(deaths).toEqual(["f1-R"]);
   });
 
-  it("Solo Shuffle's own cut still keeps later deaths (unchanged)", () => {
-    const deaths = extractCandidateFindings(combat("Rated Solo Shuffle")).filter(
-      (e) => e.type === "death",
-    );
-    expect(deaths).toHaveLength(2);
+  it("Solo Shuffle ends at its first death too: the later one is not in the round (T490)", () => {
+    // (a 2v2 menu lists no death card: its bracket allow-list)
+    const deaths = extractCandidateFindings(combat("Rated Solo Shuffle"))
+      .filter((e) => e.type === "death")
+      .map((e) => e.unitNames[0]);
+    expect(deaths).toEqual(["f1-R"]);
   });
 });

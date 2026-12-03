@@ -240,10 +240,10 @@ describe("crisis-external F-D3 — events after the owner's death leave the menu
     expect(ids).not.toContain("death:c:40");
   });
 
-  it("control: a teammate's death before the owner's stays", () => {
+  it("a teammate's death before the owner's ends the round there: the owner's later death is not in it (T490, user ruling 2026-12-03)", () => {
     const ids = extractCandidateFindings(combat(20_000), "a").map((e) => e.id);
     expect(ids).toContain("death:c:20");
-    expect(ids).toContain("death:a:30");
+    expect(ids).not.toContain("death:a:30");
   });
 });
 

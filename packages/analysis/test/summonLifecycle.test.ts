@@ -601,14 +601,15 @@ describe("warlockPetFunction — the roster names a warlock's pet by what it doe
       name: "b",
       type: CombatUnitType.Pet,
       ownerId: lockPlayer.id,
-      // inside the fixture's 15.5 s (a pet first seen past the round's end
-      // is not listed: pipeline T484)
-      damageOut: at(12.4),
+      // inside the round: the fixture's first death, where it is over
+      // (T490), is at 12.059 s (a pet first seen past the round's end is
+      // not listed: pipeline T484)
+      damageOut: at(6.4),
     });
     const ctx = buildMatchContext(match, friends, enemies, {});
     const roster = ctx.split("\n").find((l) => l.startsWith("  Enemy team:"));
     expect(roster).toContain(
-      `(${lockPlayer.name}) [pet: Sayaad — Seduction (disorient); Felhunter from 0:12 — Spell Lock (kick), Devour Magic (purge)]`,
+      `(${lockPlayer.name}) [pet: Sayaad — Seduction (disorient); Felhunter from 0:06 — Spell Lock (kick), Devour Magic (purge)]`,
     );
   });
 

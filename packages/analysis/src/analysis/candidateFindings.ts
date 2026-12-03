@@ -50,7 +50,7 @@ import {
   traceDecision,
 } from "../facts/decisionTrace";
 import { absorbContributionsInWindow } from "../utils/absorbShields";
-import { combatUpToArenaLeave, rawStreamsInRound } from "../utils/arenaLeave";
+import { combatUpToRoundOver, rawStreamsInRound } from "../utils/arenaLeave";
 import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
 import { bracketKey } from "../utils/bracketKey";
@@ -622,7 +622,7 @@ export function extractCandidateFindings(
   // pipeline T490 (user ruling R125): the round ends where a player left
   // the arena (`buildMatchContext` cuts the same way)
   if (combat) {
-    combat = combatUpToArenaLeave(combat);
+    combat = combatUpToRoundOver(combat);
     rawStreams = rawStreamsInRound(rawStreams, combat);
   }
   rawStreams = withVisionObscuredCauses(rawStreams, combat);

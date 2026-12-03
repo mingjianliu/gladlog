@@ -24,7 +24,7 @@ import { zoneMetadata } from "../data/zoneMetadata";
 import { allyCopyLegendPhrase } from "../utils/allyCopyWall";
 import { buildArchetypeInjectionHeader } from "../utils/archetypeInjection";
 import {
-  combatUpToArenaLeave,
+  combatUpToRoundOver,
   rawStreamsInRound,
   unitInRound,
 } from "../utils/arenaLeave";
@@ -201,7 +201,7 @@ export function buildMatchContext(
   // pipeline T490 (user ruling R125): a player leaving the arena ends the
   // analysed span — the round read from here on is the round up to that
   // instant, for every reader below
-  const round = combatUpToArenaLeave(combat);
+  const round = combatUpToRoundOver(combat);
   if (round !== combat) {
     friends = friends.map((u) => unitInRound(round, u));
     enemies = enemies.map((u) => unitInRound(round, u));

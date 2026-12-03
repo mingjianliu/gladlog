@@ -55,11 +55,14 @@ describe("buildMatchContext on real fixture", () => {
     expect(deaths[0]).toMatch(/^0:12 {2}\[DEATH\]/);
     expect(deaths[0]).toMatch(/ \| dampening: 41%$/);
     expect(ctx).toContain(
-      "DAMPENING (2v2): started at 41% (derived: one 1% step below the first logged stack, 42% at 0:12 — the log prints no value before that), ended at 42% at match end",
+      "DAMPENING (2v2): started at 41% (derived: one 1% step below the first logged stack, 42% at 0:12 — the log prints no value before that), ended at 41% at match end",
     );
     const lines = ctx.split("\n");
     expect(lines).toContain("0:00  [DAMPENING ALERT: 30%]");
-    expect(lines.find((l) => l.includes("[MATCH END]"))).toMatch(/damp: 42%/);
+    // T490: the round is over at that death (12.059 s), 40 ms before the
+    // stack — the end reads the derived 41%; the arena's own Dampening
+    // rows stay readable past it, or the round would state no value
+    expect(lines.find((l) => l.includes("[MATCH END]"))).toMatch(/damp: 41%/);
     // every dampening value stamped before 0:12 is the derived one
     const before = lines.filter((l) => {
       const m = l.match(/^(\d+):(\d{2})\s/);
@@ -370,7 +373,7 @@ describe("counterfactualOf 按 (name, atSeconds) 精确匹配(#17b Task4 复核 
   // one combat), 0 combats had the same unit die twice (see the appendix of
   // task-4-report.md), but the code must not depend on that coincidence, so a
   // synthetic scenario verifies the fix directly.
-  it("同一玩家在同一场 combat 内死两次:第二条 [DEATH] 不得沿用第一条的减伤核算行", () => {
+  it("同一玩家在同一场 combat 内死两次:只有第一条 [DEATH],带它自己的减伤核算行", () => {
     const matchStartMs = 0;
     const death1Ms = 20_000;
     const death2Ms = 40_000;
@@ -489,24 +492,16 @@ describe("counterfactualOf 按 (name, atSeconds) 精确匹配(#17b Task4 复核 
 
     const ctx = buildMatchContext(combat, [victim], [], {});
 
+    // T490 (user ruling 2026-12-03): the round is over at the first death,
+    // so the second is no line at all — and the first keeps its own audit
     const idx1 = ctx.indexOf("[DEATH]");
-    const idx2 = ctx.indexOf("[DEATH]", idx1 + 1);
     expect(idx1).toBeGreaterThanOrEqual(0);
-    expect(idx2).toBeGreaterThan(idx1);
-
-    const block1 = ctx.slice(idx1, idx2);
-    const block2 = ctx.slice(idx2);
-
+    expect(ctx.indexOf("[DEATH]", idx1 + 1)).toBe(-1);
     // Death ①: the Barkskin arithmetic line is derived exactly from the 300k
     // damage inside death ①'s window.
-    expect(block1).toContain(
+    expect(ctx.slice(idx1)).toContain(
       "Mitigation audit: Barkskin blocked ~75k (≈8% max HP) over 6.0s active in the final 10s",
     );
-    // Death ②: Barkskin was removed long before, so no whitelisted mitigation
-    // is active inside death ②'s window — no Mitigation audit line may appear
-    // at all (if the deaths get crossed, death ①'s line would wrongly show up
-    // again here).
-    expect(block2).not.toContain("Mitigation audit:");
   });
 });
 

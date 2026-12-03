@@ -27,7 +27,10 @@
  *    player up to a few hundred ms before the end row), and whether
  *    another living player kept the aura at least a second longer.
  */
-import { arenaLeave } from "@gladlog/analysis/src/utils/arenaLeave";
+import {
+  arenaLeave,
+  roundOver as producerRoundOver,
+} from "@gladlog/analysis/src/utils/arenaLeave";
 
 import { type IRoundCtx, tsOf } from "./ctx";
 
@@ -106,7 +109,7 @@ export function run(ctx: IRoundCtx): void {
     );
   }
   const cut = arenaLeave(logged);
-  roundOver(ctx, logged, players, loggedEnd, cut?.atMs);
+  roundOver(ctx, logged, players, loggedEnd);
   if (!cut) return;
   const leave = {
     ms: cut.atMs,
@@ -135,24 +138,18 @@ function roundOver(
   logged: any,
   players: any[],
   loggedEnd: number,
-  leaveMs: number | undefined,
 ): void {
   const C = "lineAfterRoundOver";
-  let death: { ms: number; unit: any } | undefined;
-  for (const u of players)
-    for (const d of (u.deathRecords ?? []) as any[])
-      if (
-        typeof d.timestamp === "number" &&
-        d.timestamp >= ctx.start &&
-        (!death || d.timestamp < death.ms)
-      )
-        death = { ms: d.timestamp, unit: u };
-  const overMs = Math.min(death?.ms ?? Infinity, leaveMs ?? Infinity);
-  if (!Number.isFinite(overMs)) return;
+  // the producer's instant (`roundOver` on the round as logged): one
+  // predicate for the cut and the check
+  const over = producerRoundOver(logged);
+  if (!over) return;
+  const overMs = over.atMs;
+  const who = players.find((u) => u.id === over.unitId);
   const what =
-    leaveMs !== undefined && leaveMs <= (death?.ms ?? Infinity)
+    over.why === "leave"
       ? "a player left first"
-      : death!.unit.reaction === ctx.owner?.reaction
+      : who?.reaction === ctx.owner?.reaction
         ? "a friendly died first"
         : "an enemy died first";
   const bracket = String(logged.startInfo?.bracket ?? "?")
