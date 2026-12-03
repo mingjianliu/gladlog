@@ -128,9 +128,15 @@ it("[PRESS] B6:52174 的 Time Spiral 回声不是第二次按键", () => {
     endTime: T0 + 120_000,
     units: { [PID]: u },
   } as unknown as AtomicArenaCombat;
-  expect(
-    extractOffListPresses([u], combat, T0 + 120_000).map((p) => p.timeSeconds),
-  ).toEqual([10, 40]);
+  const presses = extractOffListPresses([u], combat, T0 + 120_000);
+  expect(presses.map((p) => p.timeSeconds)).toEqual([10, 40]);
+  // the ledger prices the landing as the free press: it stands on the first
+  // leap's cooldown, 10 s + 45 s (codex 85-tk-L1-T424-1 #4: with the ledger
+  // alone back on the row-first pairing the line read a paid press, back 1:25)
+  expect(presses.map((p) => [p.free ?? false, p.readyAgainAtSeconds])).toEqual([
+    [false, 55],
+    [true, 55],
+  ]);
 });
 
 describe("[PRESS] — does a line already state the press", () => {
