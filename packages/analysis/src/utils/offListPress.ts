@@ -2019,7 +2019,24 @@ export function extractOffListPresses(
         // not dated to this round (codex 85-tk-L1-T483-1 #1, 869a16c0: a
         // ten-minute aura pressed in round 1, re-listed at the opening of
         // rounds 2 and 3)
-        if (lifeMs > 0 && at - lifeMs < combat.startTime - UNSEEN_PRESS_PREP_MS)
+        // …unless the log shows it coming OFF the unit inside that room: the
+        // copy in the batch then went up after that (codex 85-tk-L1-T483-2,
+        // 3f5210f3: removed at the death 35 s before the round)
+        const lastOffMs = (unit.auraEvents ?? []).reduce(
+          (m, a) =>
+            a.spellId === id &&
+            a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+            a.logLine.timestamp < at &&
+            a.logLine.timestamp > m
+              ? a.logLine.timestamp
+              : m,
+          Number.NEGATIVE_INFINITY,
+        );
+        if (
+          lifeMs > 0 &&
+          at - lifeMs < combat.startTime - UNSEEN_PRESS_PREP_MS &&
+          lastOffMs < combat.startTime - UNSEEN_PRESS_PREP_MS
+        )
           continue;
         // the press has its row: under another id of the button (Deep
         // Breath's aura 1236943 beside its cast 433874), or earlier while
@@ -2030,8 +2047,14 @@ export function extractOffListPresses(
               r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
               !!r.spellId &&
               r.logLine.timestamp <= at + UNSEEN_PRESS_ROW_NEAR_MS &&
+              // (a row older than the aura's last REMOVED put up a copy
+              // that ended — e7444643 r6: Thunder Focus Tea cast 24.98 s,
+              // used up 31.65 s, up again 33.46 s)
               r.logLine.timestamp >=
-                at - Math.max(UNSEEN_PRESS_ROW_NEAR_MS, lifeMs) &&
+                Math.max(
+                  at - Math.max(UNSEEN_PRESS_ROW_NEAR_MS, lifeMs),
+                  Math.min(lastOffMs, at - UNSEEN_PRESS_ROW_NEAR_MS),
+                ) &&
               (r.spellId === id ||
                 (name !== "" && getEnglishSpellName(r.spellId, "") === name)),
           )

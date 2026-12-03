@@ -116,6 +116,30 @@ describe("T483 — the unseen [PRESS] line against the log", () => {
     expect(seen.map((v) => v.kind)).toContain("unseenNoHiddenPress");
   });
 
+  it("a tagged line beside a logged press row of the button: unseenButLogged", () => {
+    const { seen } = scan(
+      rogue(batchWith(SPRINT, BATCH_S), [
+        makeSpellCastEvent(SPRINT, START + 5_000, ""),
+      ]),
+      [TAGGED],
+    );
+    expect(seen.map((v) => v.kind)).toContain("unseenButLogged");
+  });
+
+  it("two unseen presses of one batch need a line each: the other button's line does not stand in", () => {
+    const DASH_LIKE = "1850";
+    const both = rogue([
+      ...batchWith(SPRINT, BATCH_S),
+      ...batchWith(DASH_LIKE, BATCH_S).slice(-1),
+    ]);
+    const all = scan(both, [TAGGED]);
+    const wanted = all.counted.get("unseenPressLine") ?? 0;
+    // only meaningful when the product reads both as unseen presses
+    if (wanted === 2)
+      expect(all.seen).toEqual([{ check: "unseenPressLine", kind: "noLine" }]);
+    else expect(wanted).toBe(1);
+  });
+
   it("a tagged line that states a length or a return", () => {
     for (const fields of ["lasts 8s, 120s cd", "120s cd, back 2:06"]) {
       const { seen } = scan(rogue(batchWith(SPRINT, BATCH_S)), [

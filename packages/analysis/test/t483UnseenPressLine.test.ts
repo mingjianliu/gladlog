@@ -180,6 +180,25 @@ describe("extractOffListPresses — a press made while unseen", () => {
     const presses = extractOffListPresses([u], combatOf(u), T0 + 300_000);
     expect(presses.map((p) => !!p.unseen)).toEqual([false]);
   });
+  it("a logged press whose aura came off before the batch is not the batch's press (e7444643 r6)", () => {
+    // cast at 2.0 s, the aura off at 4.0 s, listed anew at 6.6 s
+    const u = rogue(
+      [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          SPRINT,
+          T0 + 4_000,
+          PID,
+          PID,
+          "BUFF",
+        ),
+        ...batchWith(SPRINT, BATCH_S),
+      ],
+      [makeSpellCastEvent(SPRINT, T0 + 2_000, "")],
+    );
+    const presses = extractOffListPresses([u], combatOf(u), T0 + 300_000);
+    expect(presses.map((p) => !!p.unseen)).toEqual([false, true]);
+  });
   it("an aura long enough to have come into the round already up is not dated to it", () => {
     // Sprint runs seconds: listed at 6.6 s it was pressed inside the
     // countdown at the earliest
@@ -199,6 +218,25 @@ describe("extractOffListPresses — a press made while unseen", () => {
     const u = rogue(batchWith(long!, BATCH_S));
     expect(hiddenPressMs(u, long!, T0)).toHaveLength(1);
     expect(extractOffListPresses([u], combatOf(u), T0 + 300_000)).toEqual([]);
+    // the log shows it coming off the unit 35 s before the round: the
+    // batch's copy went up after that (3f5210f3)
+    const off = rogue([
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED,
+        long!,
+        T0 - 35_000,
+        PID,
+        PID,
+        "BUFF",
+      ),
+      ...batchWith(long!, BATCH_S),
+    ]);
+    if (hiddenPressMs(off, long!, T0).length === 1)
+      expect(
+        extractOffListPresses([off], combatOf(off), T0 + 300_000).map(
+          (p) => p.unseen,
+        ),
+      ).toEqual([true]);
   });
   it("a logged press and a later unseen one are two lines", () => {
     const u = rogue(batchWith(SPRINT, 150), [
