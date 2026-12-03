@@ -332,7 +332,9 @@ export function pressImmuneMissRows<T extends IPressMissRow>(
   /** the caster's aura applications on other units and itself
    * (`pressAuraLandedOn`, pipeline T216): an IMMUNE on a unit the press's
    * own aura had already gone up on is a later application refused — a
-   * bounce, a jump — not the press */
+   * bounce, a jump — not the press; for a control press, only
+   * when the refused aura is the one that had gone up there
+   * (`sameAuraLandedBefore`, T494) */
   applied?: readonly IPressAuraRow[],
 ): T[] {
   if (!misses || misses.length === 0) return [];
@@ -361,7 +363,23 @@ export function pressImmuneMissRows<T extends IPressMissRow>(
               m.timestamp,
             ),
         )
-      : all;
+      : applied
+        ? // …but not the refusal of the very aura the press had already put
+          // on that unit (pipeline T494, ruling R129: `sameAuraLandedBefore`)
+          all.filter(
+            (m) =>
+              !m.destUnitId ||
+              !m.spellId ||
+              !sameAuraLandedBefore(
+                applied,
+                m.spellId,
+                sameSpellCastMs,
+                castMs,
+                m.destUnitId,
+                m.timestamp,
+              ),
+          )
+        : all;
   // a control's refused control is the refusal whatever else of it landed
   // (Storm Bolt's damage into a stun immunity: the stun 132169 IMMUNE is the
   // press refused) — the landed reading is for a press whose purpose is not
@@ -446,6 +464,38 @@ export function pressAuraLandedOn(
       r.destUnitId === destUnitId &&
       !!r.spellId &&
       ids.has(r.spellId) &&
+      (r.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        r.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+      r.logLine.timestamp < refusedAtMs - PRESS_LANDED_SAME_INSTANT_MS &&
+      missBelongsToCast(sameSpellCastMs, castMs, r.logLine.timestamp),
+  );
+}
+
+/**
+ * Pipeline T494 (GH #258 C3, user ruling R129; ed0ed230 r0 0:43): had the
+ * refused aura ITSELF — the IMMUNE row's own id, not any aura of the press —
+ * already gone up on `destUnitId` from this press when the refusal was
+ * written? A control whose aura landed on a unit and was then refused there
+ * again (Snowdrift's pulses, Song of Chi-Ji's) is a later application
+ * refused, not the press: the press line carries no `[IMMUNE …]` for it. A
+ * DIFFERENT control component of the press refused on a unit another
+ * component reached (Binding Shot's stun 117526 where its tether 117405 went
+ * up) stays the press's refusal — T216's control exception, kept by asking
+ * the row's own id here and not `castAndEffectIds`. The window and the
+ * same-instant rule are `pressAuraLandedOn`'s.
+ */
+export function sameAuraLandedBefore(
+  rows: readonly IPressAuraRow[],
+  refusedAuraId: string,
+  sameSpellCastMs: readonly number[],
+  castMs: number,
+  destUnitId: string,
+  refusedAtMs: number,
+): boolean {
+  return rows.some(
+    (r) =>
+      r.destUnitId === destUnitId &&
+      r.spellId === refusedAuraId &&
       (r.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
         r.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
       r.logLine.timestamp < refusedAtMs - PRESS_LANDED_SAME_INSTANT_MS &&

@@ -22,6 +22,8 @@
  *    / Blessing of Protection went up 0.4-1.4 s later) is judged on every
  *    unit the press has such an IMMUNE row on: a violation only when the
  *    aura was up first on each of them.
+ *  - `ccImmuneTagAfterSameAura` (pipeline T494, ruling R129): the control
+ *    lines (`[YOU] [CC]`), see `runCc`.
  */
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 
@@ -36,7 +38,86 @@ import {
   tsOf,
 } from "./ctx";
 
-export const CHECKS = ["immuneTagAfterOwnAura"] as const;
+export const CHECKS = [
+  "immuneTagAfterOwnAura",
+  "ccImmuneTagAfterSameAura",
+] as const;
+
+/** T494: an owner control line and the unit its `[IMMUNE …]` tag is about —
+ * the tag's own label (`[IMMUNE: 6(HPriest) — …]`), else the line's target
+ * (`Spell → 5(…)`) */
+const CC_LINE_RE =
+  /^(\d+:\d\d)\s+\[YOU\] \[CC\]\s+(.+?)\s*\[IMMUNE(?:: (\d+)\([^)]*\))?(?: — [^\]]*)?\]/;
+
+export function taggedCcLineParts(
+  l: string,
+): { time: string; name: string; pid?: string } | null {
+  const m = CC_LINE_RE.exec(l);
+  if (!m) return null;
+  const body = m[2]!;
+  const arrow = / → (\d+)\([^)]*\)/.exec(body);
+  const name = body
+    .replace(/ → .*$/, "")
+    .replace(/\s+[([].*$/, "")
+    .trim();
+  const pid = m[3] ?? arrow?.[1];
+  return { time: m[1]!, name, ...(pid ? { pid } : {}) };
+}
+
+/** T494 (ruling R129) `ccImmuneTagAfterSameAura`: an owner `[YOU] [CC]` line
+ * whose `[IMMUNE …]` tag is about a unit on which every IMMUNE row of the
+ * press (by the spell's name, non-periodic, within `MISS_WINDOW_MS`) came
+ * after the owner's APPLIED / REFRESH of that same aura id there — the
+ * control had landed on the unit and a later application was refused. Raw
+ * rows, by the miss row's own id. Counted: such lines whose press and unit
+ * are found with at least one IMMUNE row. */
+function runCc(ctx: IRoundCtx): void {
+  const owner = ctx.owner;
+  for (const l of ctx.lines) {
+    const parts = taggedCcLineParts(l);
+    if (!parts || parts.pid === undefined) continue;
+    const unit = ctx.unitOfPid(parts.pid);
+    if (!unit) continue;
+    const name = parts.name;
+    const secMs = ctx.start + secOf(parts.time) * 1000;
+    const named = (r: any) => nameOf(r.spellId, r.spellName ?? "") === name;
+    const press = successesOf(owner).find(
+      (c) => named(c) && tsOf(c) >= secMs && tsOf(c) < secMs + 1000,
+    );
+    if (!press) continue;
+    const pressMs = tsOf(press);
+    const misses = ((owner.missesOut ?? []) as any[]).filter(
+      (x) =>
+        x.missType === "IMMUNE" &&
+        x.destUnitId === unit.id &&
+        named(x) &&
+        !String(ev(x)).startsWith("SPELL_PERIODIC") &&
+        tsOf(x) >= pressMs &&
+        tsOf(x) <= pressMs + MISS_WINDOW_MS,
+    );
+    if (misses.length === 0) continue;
+    ctx.bump("ccImmuneTagAfterSameAura");
+    const upBefore = (miss: any) =>
+      ((unit.auraEvents ?? []) as any[]).find(
+        (a) =>
+          a.srcUnitId === owner.id &&
+          String(a.spellId) === String(miss.spellId) &&
+          (ev(a) === APPLIED || ev(a) === REFRESH) &&
+          tsOf(a) >= pressMs &&
+          tsOf(a) < tsOf(miss) - SAME_INSTANT_MS,
+      );
+    if (misses.some((m) => !upBefore(m))) continue;
+    const miss = misses[0]!;
+    ctx.violate(
+      "ccImmuneTagAfterSameAura",
+      "the same aura up before every IMMUNE row",
+      pressMs,
+      `${owner.id}:${press.spellId}:${pressMs}:${unit.id}`,
+      `${name} pressed +${pressMs - ctx.start}ms, its aura ${miss.spellId} on the unit +${tsOf(upBefore(miss)) - pressMs}ms after the press, the IMMUNE row +${tsOf(miss) - pressMs}ms after it`,
+      l,
+    );
+  }
+}
 
 const LINE_RE =
   /^(\d+:\d\d)\s+\[YOU\] \[(?:CAST|CD)\]\s+(.+?)\s*\[IMMUNE — .+ was up\]/;
@@ -61,6 +142,7 @@ const SAME_INSTANT_MS = 100;
 export function run(ctx: IRoundCtx): void {
   const owner = ctx.owner;
   if (!owner) return;
+  runCc(ctx);
   for (const l of ctx.lines) {
     const parts = taggedLineParts(l);
     if (!parts) continue;

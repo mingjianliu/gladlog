@@ -600,6 +600,12 @@ const INDEX_A: PredicateRow[] = [
     symbol: "pressAuraLandedOn",
     mod: castMissRows,
   },
+  // pipeline T494 (R129): the refused control aura itself had landed there
+  {
+    file: `${A}/utils/castMissRows.ts`,
+    symbol: "sameAuraLandedBefore",
+    mod: castMissRows,
+  },
   {
     file: `${A}/utils/castMissRows.ts`,
     symbol: "isPressHitRow",

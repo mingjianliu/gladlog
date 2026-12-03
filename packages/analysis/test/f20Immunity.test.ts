@@ -530,7 +530,7 @@ describe("T216 — an IMMUNE row after the press's own aura went up is not the p
       ),
     ).toHaveLength(1);
   });
-  it("a control keeps its refusal whatever of it went up", () => {
+  it("a control keeps its refusal when its damage landed and nothing of the stun went up", () => {
     // Storm Bolt 107570: the stun 132169 IMMUNE is the press refused
     expect(
       pressImmuneMissRows(
@@ -539,9 +539,102 @@ describe("T216 — an IMMUNE row after the press's own aura went up is not the p
         casts,
         ms(30),
         undefined,
+        [{ spellId: "107570", destUnitId: "e", timestamp: ms(30.2) } as never],
         [],
-        [{ ...aura(30.5), spellId: "132169" }],
       ),
     ).toHaveLength(1);
+  });
+});
+
+describe("T494 (ruling R129) — a control's own aura refused on a unit it had already landed on is not the press refused", () => {
+  // Snowdrift 389794 pulses its control 389823; pressed at 30 s
+  const SNOWDRIFT = "389794";
+  const PULSE = "389823";
+  const casts = [ms(30)];
+  const up = (
+    spellId: string,
+    destUnitId: string,
+    atS: number,
+    event = LogEvent.SPELL_AURA_APPLIED,
+  ) => ({ spellId, destUnitId, logLine: { event, timestamp: ms(atS) } });
+  const rows = (
+    misses: ReturnType<typeof missRow>[],
+    applied?: ReturnType<typeof up>[],
+    spellId = SNOWDRIFT,
+  ) =>
+    pressImmuneMissRows(
+      misses,
+      spellId,
+      casts,
+      ms(30),
+      undefined,
+      [],
+      applied,
+    ).map((m) => m.destUnitId);
+
+  it("the pulse landed on the unit, a later pulse was refused there: no refusal of the press (ed0ed230 r0 0:43)", () => {
+    expect(rows([missRow(PULSE, "e", 31.3)], [up(PULSE, "e", 30.3)])).toEqual(
+      [],
+    );
+    // a REFRESH is the aura up as well
+    expect(
+      rows(
+        [missRow(PULSE, "e", 31.3)],
+        [up(PULSE, "e", 30.3, LogEvent.SPELL_AURA_REFRESH)],
+      ),
+    ).toEqual([]);
+  });
+  it("a first refusal on another unit stays the press's, beside the one that is dropped", () => {
+    expect(
+      rows(
+        [missRow(PULSE, "e", 31.3), missRow(PULSE, "f", 30.4)],
+        [up(PULSE, "e", 30.3)],
+      ),
+    ).toEqual(["f"]);
+  });
+  it("refused before it ever landed there, in the refusal's own instant, or with only a REMOVED before: still refused", () => {
+    expect(rows([missRow(PULSE, "e", 30.3)], [up(PULSE, "e", 31)])).toEqual([
+      "e",
+    ]);
+    expect(rows([missRow(PULSE, "e", 31.3)], [up(PULSE, "e", 31.28)])).toEqual([
+      "e",
+    ]);
+    expect(
+      rows(
+        [missRow(PULSE, "e", 31.3)],
+        [up(PULSE, "e", 30.3, LogEvent.SPELL_AURA_REMOVED)],
+      ),
+    ).toEqual(["e"]);
+  });
+  it("a DIFFERENT component of the press up on the unit proves nothing (T216's control exception, Binding Shot)", () => {
+    expect(
+      rows([missRow("117526", "e", 31)], [up("117405", "e", 30.05)], "109248"),
+    ).toEqual(["e"]);
+  });
+  it("a hard control's own aura: landed, then refused again on that unit — not the press refused", () => {
+    // Storm Bolt 107570 → 132169
+    expect(
+      rows(
+        [missRow("132169", "e", 31.27)],
+        [up("132169", "e", 30.5)],
+        "107570",
+      ),
+    ).toEqual([]);
+  });
+  it("an application that belongs to the next press of the spell is not this press's", () => {
+    expect(
+      pressImmuneMissRows(
+        [missRow(PULSE, "e", 31.3)],
+        SNOWDRIFT,
+        [ms(10), ms(30)],
+        ms(30),
+        undefined,
+        [],
+        [up(PULSE, "e", 12)],
+      ),
+    ).toHaveLength(1);
+  });
+  it("no applications handed in: the reading is unchanged", () => {
+    expect(rows([missRow(PULSE, "e", 31.3)])).toEqual(["e"]);
   });
 });
