@@ -52,6 +52,7 @@ import {
   cdHelpsRecipient,
   cdIsDeathSaveOf,
   cdReadyInTimeAt,
+  gridHpPct,
   IMajorCooldownInfo,
   isHealerSpec,
   isPassiveProcCast,
@@ -94,7 +95,6 @@ import {
   SPLIT_ABSORB_LEAD_MS,
   type UnitById,
 } from "../utils/killingBlow";
-import { getHpPercentAtTime } from "../utils/killWindowTargetSelection";
 import { getNpcIdFromGuid, GROUNDING_TOTEM_NPC_ID } from "../utils/npcGuid";
 import { fmtTime } from "../utils/renderGrid";
 import {
@@ -2683,6 +2683,13 @@ export function buildMatchEndBlock(params: {
   for (const d of enemyDeaths) enemyDeathTimeByName.set(d.name, d.atSeconds);
 
   // B36: stable ordering — log owner always first, then other friendlies in their original order.
+  // T486 (GH #225 §E 13, GH #257 class 2): the HP here is a grid reading at
+  // the line's own printed second, the `[STATE]` tick's reading
+  // (`gridHpPct`) — not one at the unfloored end instant, which took a row
+  // logged after that second (94968d97 2:23: 52 % beside `[STATE]` 51 %;
+  // 752313de 2:44: 96 % vs 95 %, a Renew 34 ms past the second). Match-end
+  // HP is none of the Shared-Predicate rule's signed exceptions.
+  const endGridMs = params.matchStartMs + Math.floor(matchEndSeconds) * 1000;
   const orderedFriendsForEnd = [
     owner,
     ...friends.filter((u) => u.id !== owner.id),
@@ -2692,10 +2699,8 @@ export function buildMatchEndBlock(params: {
       const deathAt = friendDeathTimeByName.get(u.name) ?? 0;
       return `${pid(u.name)}:dead(${fmtTime(deathAt)})`;
     }
-    const pct = getHpPercentAtTime(u, matchEndSeconds, params.matchStartMs);
-    // B18/B23: clamp to 100%
-    const clamped = pct !== null ? Math.min(Math.round(pct), 100) : null;
-    return `${pid(u.name)}:${clamped !== null ? `${clamped}%` : "?"}`;
+    const hp = gridHpPct(u, endGridMs);
+    return `${pid(u.name)}:${hp !== null ? `${hp}%` : "?"}`;
   });
 
   const enemyParts = enemies.map((u) => {
@@ -2703,10 +2708,8 @@ export function buildMatchEndBlock(params: {
       const deathAt = enemyDeathTimeByName.get(u.name) ?? 0;
       return `${enemyPid(u.name)}:dead(${fmtTime(deathAt)})`;
     }
-    const pct = getHpPercentAtTime(u, matchEndSeconds, params.matchStartMs);
-    // B18: clamp to 100%
-    const clamped = pct !== null ? Math.min(Math.round(pct), 100) : null;
-    return `${enemyPid(u.name)}:${clamped !== null ? `${clamped}%` : "?"}`;
+    const hp = gridHpPct(u, endGridMs);
+    return `${enemyPid(u.name)}:${hp !== null ? `${hp}%` : "?"}`;
   });
 
   const stateParts: string[] = [];

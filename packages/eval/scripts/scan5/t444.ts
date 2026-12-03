@@ -108,6 +108,7 @@ export function run(ctx: IRoundCtx): void {
   };
   const deadAt = (unit: any, tMs: number): boolean =>
     isDeadAtRenderSecond(unit, ctx.start, Math.floor((tMs - ctx.start) / 1000));
+  const endGridMs = ctx.start + Math.floor((ctx.end - ctx.start) / 1000) * 1000;
   for (const l of ctx.lines) {
     const m = STATE.exec(l);
     if (m) {
@@ -146,6 +147,7 @@ export function run(ctx: IRoundCtx): void {
     }
     if (MATCH_END.test(l) || /^\s*friends .* \/ enemies /.test(l))
       for (const x of l.matchAll(/(\d+)\([^)]*\):(\d+)%/g))
-        check("[MATCH END]", ctx.end, x[1]!, Number(x[2]), "end", l);
+        // the line reads the grid at its own printed second (T486)
+        check("[MATCH END]", endGridMs, x[1]!, Number(x[2]), "end", l);
   }
 }
