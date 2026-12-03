@@ -99,6 +99,26 @@ describe("T475 — Charge 100 → 126664 的落地行", () => {
     expect(filterRealPresses([lone])).toEqual([lone]);
   });
 
+  it("tick 折叠丢掉的第二次 Charge 按键,它的落地行替它留下(codex -1b:1ae91584 r0 0:02)", () => {
+    const p1 = row("100", 2_086);
+    const leap = row("6544", 2_092, "ground");
+    const p2 = row("100", 2_220);
+    const a2 = row("126664", 2_916);
+    const bolt = row("107570", 3_500);
+    expect(filterRealPresses([p1, leap, p2, a2, bolt])).toEqual([
+      p1,
+      leap,
+      a2,
+      bolt,
+    ]);
+    // 49643222 r1 2:40: two buttons 1,037 ms apart, two arrivals — two Charges
+    const q1 = row("100", 160_485);
+    const b1 = row("126664", 161_000);
+    const q2 = row("100", 161_522);
+    const b2 = row("126664", 162_100);
+    expect(filterRealPresses([q1, b1, q2, b2])).toEqual([q1, b2]);
+  });
+
   it("登记表:生成表条目只列生成表的 id,覆盖边记在自己的条目下(codex -1 #5)", () => {
     const byName = new Map(CURATED_ID_TABLES.map((t) => [t.name, t]));
     const gen = byName.get("PRESS_TRIGGERED_CAST_IDS")!;

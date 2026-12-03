@@ -562,8 +562,21 @@ export function filterRealPresses<
     // a charge press's impact row is that press, at its button time (T475,
     // codex 85-tk-L6-T475-1 #3: 485e09e2 r0 0:05 Charge 100 and its 126664
     // arrival 242 ms later made the opener `Sweeping Strikes → Charge →
-    // Charge → Champion's Spear`)
-    if (isPressImpactRow(e as never, events as never)) continue;
+    // Charge → Champion's Spear`) — folded only into a button this filter
+    // kept: a button the tick collapse below dropped leaves its arrival as
+    // its record (codex -1b: 1ae91584 r0 0:02, a second Charge 134 ms after
+    // the first and its one arrival both went)
+    if (isPressImpactRow(e as never, events as never)) {
+      const t = e.logLine.timestamp;
+      const owner = events.findIndex(
+        (p) =>
+          p !== e &&
+          p.logLine.timestamp <= t &&
+          p.logLine.timestamp >= t - CAST_MISS_WINDOW_MS &&
+          pressImpactRow(p as never, events as never) === e,
+      );
+      if (owner >= 0 && keep.has(owner)) continue;
+    }
     const t = e.logLine.timestamp;
     const prev = prevEventBySpell.get(id);
     prevEventBySpell.set(id, t);
