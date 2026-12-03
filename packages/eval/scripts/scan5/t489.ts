@@ -4,63 +4,209 @@
  * 「写出来，不进统计」): a dispel / purge / steal whose target is a summon of a
  * rostered player is printed, naming the summon, and is in no count.
  *
- *  - `summonTargetDispelPrinted`: counted — every SPELL_DISPEL / SPELL_STOLEN
- *    row of the round, up to the playable end, made by a rostered player or
- *    a unit one owns, whose target is not a player and is owned by a rostered
- *    player (`ownerId`). A `[MINOR DISPELS]` line of the remover says
- *    `(off <owner pid>(…)'s <kind>)` (`minorDispelOffSummon`, the printed
- *    form). Kinds: the target GUID's type, and whether the row's spell is a
- *    `DISPEL_EFFECT_PRESS_IDS` effect id (51cdd502 0:37: Mass Dispel 39897
- *    took Ice Wall off the enemy mage's wall unit, no line named it).
+ *  - `summonTargetDispelPrinted`: counted — the round's removals off a
+ *    rostered player's summon up to the playable end: the product's own
+ *    bucket (`IDispelSummary.summonTargetDispels`) and, against it, the log's
+ *    rows (SPELL_DISPEL / SPELL_STOLEN by a rostered player or a unit one
+ *    owns, on a non-player with a rostered `ownerId`). A violation when no
+ *    `[MINOR DISPELS]` line of the remover says it: for a deliberate
+ *    removal, the removed effect followed by `(off <owner pid>(…`
+ *    (`minorDispelOffSummon`, the printed form); for a passive / rider one,
+ *    the dispelling spell followed by it (a passive part lists no effect).
+ *    Kinds: `deliberate` / `passive` and the target GUID's type; `row not in
+ *    the bucket` for a log row the product does not hold. Per effect, not
+ *    per row: two removals of one effect off one owner's summons by one
+ *    remover are satisfied by one mention (codex 85-tk-L8-T489-1 #4 — the
+ *    first form asked only for the owner's pid on any line of the remover).
+ *  - `summonTargetDispelShape`: an inventory of the same removals, none a
+ *    violation of a rule yet — `priority <P>` for a High / Critical one (the
+ *    fold's `(low-priority, folded)` tail stands on its line, codex #8),
+ *    `after the round's end` (not printed, codex #7), `no rostered owner:
+ *    <GUID type>` for a log row on a non-player no roster player owns (the
+ *    upper bound of codex #3's unresolved owner).
+ *  - `massDispelFoldCasts`: counted — every `Mass Dispel ×N` fold part. A
+ *    violation when N is more than the unit's Mass Dispel presses of the
+ *    round (codex #5: one press removing through 32592 and 39897 read ×2;
+ *    `DISPEL_EFFECT_PRESS_IDS`).
  */
-import { minorDispelOffSummon } from "@gladlog/analysis/src/context/timelineSections/minorDispels";
+import {
+  DISPEL_EFFECT_PRESS_IDS,
+  minorDispelOffSummon,
+  minorDispelPartTag,
+} from "@gladlog/analysis/src/context/timelineSections/minorDispels";
+import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import {
+  type IDispelEvent,
+  reconstructDispelSummary,
+} from "@gladlog/analysis/src/utils/dispelAnalysis";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import type { IRoundCtx } from "./ctx";
 
-export const CHECKS = ["summonTargetDispelPrinted"] as const;
+export const CHECKS = [
+  "summonTargetDispelPrinted",
+  "summonTargetDispelShape",
+  "massDispelFoldCasts",
+] as const;
+
+const MASS_DISPEL = "32375";
+const MINOR = /\[MINOR DISPELS\]\s+(\d+)\(/;
+const MASS_PART = /Mass Dispel ×(\d+)/g;
+
+const buckets = new WeakMap<object, Map<number, IDispelEvent[]>>();
+/** the product's bucket for the owner's side (the call `buildMatchContext`
+ * makes; it holds both sides' removals) */
+function bucketOf(ctx: IRoundCtx): IDispelEvent[] {
+  const bySide = buckets.get(ctx.legacy) ?? new Map<number, IDispelEvent[]>();
+  buckets.set(ctx.legacy, bySide);
+  const side = (ctx.owner as any).reaction as number;
+  const hit = bySide.get(side);
+  if (hit) return hit;
+  const players = ctx.players as any[];
+  const friends = players.filter((u) => u.reaction === side);
+  const enemies = players.filter((u) => u.reaction !== side);
+  const fIds = new Set(friends.map((u) => u.id));
+  const eIds = new Set(enemies.map((u) => u.id));
+  const units = Object.values(ctx.legacy.units) as any[];
+  let out: IDispelEvent[] = [];
+  try {
+    out =
+      reconstructDispelSummary(
+        friends,
+        enemies,
+        ctx.legacy,
+        units.filter((u) => u.ownerId && fIds.has(u.ownerId)),
+        units.filter((u) => u.ownerId && eIds.has(u.ownerId)),
+      ).summonTargetDispels ?? [];
+  } catch {
+    out = [];
+  }
+  bySide.set(side, out);
+  return out;
+}
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
   const C = "summonTargetDispelPrinted";
+  const S = "summonTargetDispelShape";
+  const M = "massDispelFoldCasts";
   const playerById = new Map<string, any>(
     (ctx.players as any[]).map((p) => [p.id, p]),
   );
   const unitById = new Map<string, any>(
     (ctx.units as any[]).map((u) => [u.id, u]),
   );
-  const minor = ctx.lines.filter((l) => l.includes("[MINOR DISPELS]"));
+  const minor = ctx.lines.flatMap((l) => {
+    const m = MINOR.exec(l);
+    return m ? [{ pid: m[1]!, text: l }] : [];
+  });
+  const typeOf = (id: string | undefined) => String(id ?? "").split("-")[0];
+  const secOf = (ms: number) => ((ms - ctx.start) / 1000).toFixed(1);
+
+  const bucket = bucketOf(ctx);
+  const inBucket = new Set<string>();
+  for (const e of bucket) {
+    const atMs = ctx.start + e.timeSeconds * 1000;
+    inBucket.add(
+      `${Math.round(atMs)}|${e.targetSummonUnitId}|${e.removedSpellId}`,
+    );
+    ctx.bump(S);
+    const key = `${e.sourceName}:${e.targetSummonUnitId}:${e.removedSpellId}:${Math.floor(e.timeSeconds)}`;
+    const what = `${e.dispelSpellName} (${e.dispelSpellId}) removed ${e.removedSpellName} from a ${typeOf(e.targetSummonUnitId)} at ${e.timeSeconds.toFixed(1)}s`;
+    if (atMs > ctx.roundEndAt) {
+      ctx.violate(S, "after the round's end", atMs, key, what, "");
+      continue;
+    }
+    if (e.priority === "Critical" || e.priority === "High")
+      ctx.violate(S, `priority ${e.priority}`, atMs, key, what, "");
+    ctx.bump(C);
+    const removerPid = ctx.pidOf(e.sourceName);
+    const ownerPid =
+      e.targetOwnerName === undefined
+        ? undefined
+        : ctx.pidOf(e.targetOwnerName);
+    const passive = minorDispelPartTag(e) !== undefined;
+    const said =
+      (passive
+        ? e.dispelSpellName
+        : getEnglishSpellName(e.removedSpellId, e.removedSpellName)) +
+      ` ${minorDispelOffSummon(`${ownerPid}(`).slice(0, -1)}`;
+    if (
+      removerPid !== undefined &&
+      ownerPid !== undefined &&
+      minor.some((l) => l.pid === String(removerPid) && l.text.includes(said))
+    )
+      continue;
+    ctx.violate(
+      C,
+      `${passive ? "passive" : "deliberate"}: ${typeOf(e.targetSummonUnitId)} target not printed`,
+      atMs,
+      key,
+      `${what} — no [MINOR DISPELS] line of ${removerPid ?? "?"} says \`${said}\``,
+      "",
+    );
+  }
+
+  // the log's own rows, against the bucket
   const seen = new Set<any>();
   for (const u of ctx.units as any[]) {
     const remover = playerById.get(u.id) ?? playerById.get(u.ownerId);
     if (!remover) continue;
     for (const a of (u.actionOut ?? []) as any[]) {
-      const e = a.logLine?.event;
-      if (e !== LogEvent.SPELL_DISPEL && e !== LogEvent.SPELL_STOLEN) continue;
+      const ev = a.logLine?.event;
+      if (ev !== LogEvent.SPELL_DISPEL && ev !== LogEvent.SPELL_STOLEN)
+        continue;
       if (!a.extraSpellId || seen.has(a.logLine)) continue;
-      if (playerById.has(a.destUnitId)) continue;
-      const owner = playerById.get(unitById.get(a.destUnitId)?.ownerId);
-      if (!owner || a.timestamp > ctx.roundEndAt) continue;
+      if (playerById.has(a.destUnitId) || a.timestamp > ctx.roundEndAt)
+        continue;
       seen.add(a.logLine);
-      ctx.bump(C);
-      const ownerPid = ctx.pidOf(owner.name);
-      const removerPid = ctx.pidOf(remover.name);
-      const printed =
-        ownerPid !== undefined &&
-        removerPid !== undefined &&
-        minor.some(
-          (l) =>
-            new RegExp(`\\[MINOR DISPELS\\]\\s+${removerPid}\\(`).test(l) &&
-            l.includes(minorDispelOffSummon(`${ownerPid}(`).slice(0, -1)),
+      const key = `${u.id}:${a.destUnitId}:${a.extraSpellId}:${Math.floor((a.timestamp - ctx.start) / 1000)}`;
+      const what = `${a.spellName} (${a.spellId}) removed ${a.extraSpellName} from a ${typeOf(a.destUnitId)} at ${secOf(a.timestamp)}s`;
+      if (!playerById.get(unitById.get(a.destUnitId)?.ownerId)) {
+        ctx.bump(S);
+        ctx.violate(
+          S,
+          `no rostered owner: ${typeOf(a.destUnitId)}`,
+          a.timestamp,
+          key,
+          what,
+          "",
         );
-      if (printed) continue;
+        continue;
+      }
+      if (
+        inBucket.has(
+          `${Math.round(a.timestamp)}|${a.destUnitId}|${a.extraSpellId}`,
+        )
+      )
+        continue;
+      ctx.bump(C);
+      ctx.violate(C, "row not in the bucket", a.timestamp, key, what, "");
+    }
+  }
+
+  // `Mass Dispel ×N` against the unit's presses
+  for (const l of minor) {
+    const unit = ctx.unitOfPid(l.pid) as any;
+    if (!unit) continue;
+    for (const m of l.text.matchAll(MASS_PART)) {
+      ctx.bump(M);
+      const presses = ((unit.spellCastEvents ?? []) as any[]).filter(
+        (c) =>
+          c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
+          (c.spellId === MASS_DISPEL ||
+            DISPEL_EFFECT_PRESS_IDS[c.spellId] === MASS_DISPEL) &&
+          c.logLine.timestamp >= ctx.start &&
+          c.logLine.timestamp <= ctx.roundEndAt,
+      ).length;
+      if (+m[1]! <= presses) continue;
       ctx.violate(
-        C,
-        `${String(a.destUnitId).split("-")[0]} target not printed`,
-        a.timestamp,
-        `${u.id}:${a.destUnitId}:${a.extraSpellId}:${Math.floor((a.timestamp - ctx.start) / 1000)}`,
-        `${a.spellName} (${a.spellId}) removed ${a.extraSpellName} from a ${String(a.destUnitId).split("-")[0]} of ${ownerPid ?? "?"} at ${((a.timestamp - ctx.start) / 1000).toFixed(1)}s`,
-        "",
+        M,
+        "more casts than presses",
+        ctx.start,
+        `${ctx.roundKey}|${unit.id}|${m[1]}`,
+        `Mass Dispel ×${m[1]} for ${presses} press(es) of ${l.pid}`,
+        l.text.slice(0, 200),
       );
     }
   }
