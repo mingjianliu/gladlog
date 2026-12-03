@@ -37,6 +37,11 @@
  *    without them: whether a button is offered never depends on a press
  *    later in the round (e878f487 0:23: Divine Protection). No caller gate
  *    is applied on either side. Kind: `depends on the flag`.
+ *  - `cheaperReadsReadyAtPress` (T464, codex 85-tk-L3-T440-1 #6): counted —
+ *    the same presses. The helper names the buttons it names when every
+ *    row's `availableWindows` is its `readyWindows` (ready at the press,
+ *    however short the stretch: the 3 s grace trim is not asked). Kind: `a
+ *    button ready under the grace trim not offered`.
  */
 import {
   extractMajorCooldowns,
@@ -55,6 +60,7 @@ export const CHECKS = [
   "stayedInNoDefensiveWhileReady",
   "stayedInMenuDefAvail",
   "cheaperIgnoresBaselineFlag",
+  "cheaperReadsReadyAtPress",
 ] as const;
 
 const HEADER = /^ {2}STAYED IN during enemy burst/;
@@ -271,6 +277,39 @@ export function run(ctx: IRoundCtx): void {
         ctx.start + cast.timeSeconds * 1000,
         `${owner.id}:${cd.spellId}:${Math.floor(cast.timeSeconds)}`,
         `${cd.spellName} at ${cast.timeSeconds.toFixed(1)}s: ${lost.join(", ")} offered only once pressed in the round`,
+        "",
+      );
+    }
+  }
+  const R = "cheaperReadsReadyAtPress";
+  /** every row with its untrimmed ready stretches as the only windows */
+  const untrimmed = ledger.map((cd) => {
+    const { readyWindows, ...rest } = cd;
+    return { ...rest, availableWindows: readyWindows ?? cd.availableWindows };
+  });
+  for (let i = 0; i < ledger.length; i++) {
+    const cd = ledger[i];
+    if (cd.tag !== "Defensive") continue;
+    for (const cast of cd.casts) {
+      ctx.bump(R);
+      const named = findCheaperDefensiveAlternatives(
+        cd,
+        ledger,
+        cast.timeSeconds,
+      );
+      const ready = findCheaperDefensiveAlternatives(
+        untrimmed[i] as any,
+        untrimmed as any,
+        cast.timeSeconds,
+      );
+      const lost = ready.filter((n) => !named.includes(n));
+      if (lost.length === 0) continue;
+      ctx.violate(
+        R,
+        "a button ready under the grace trim not offered",
+        ctx.start + cast.timeSeconds * 1000,
+        `${owner.id}:${cd.spellId}:${Math.floor(cast.timeSeconds)}`,
+        `${cd.spellName} at ${cast.timeSeconds.toFixed(1)}s: ${lost.join(", ")} ready at the press`,
         "",
       );
     }
