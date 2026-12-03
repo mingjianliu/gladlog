@@ -39,11 +39,14 @@
  *    is applied on either side. Kind: `depends on the flag`.
  *  - `cheaperMultiChargeAtStretchStart` (codex 85-tk-L8-T464-1 #2):
  *    counted — every multi-charge alternative the helper names at a press
- *    (no caller gates). A violation when the press lies less than
- *    `CD_INSTANT_SLACK_S` after the start of the alternative's ready
- *    stretch: the stretch is sampled with the render slack and opens up to
- *    that long before the charge is back (the helper's own margin since
- *    T464). Kinds: whether the trimmed `availableWindows` hold the press.
+ *    (no caller gates). A violation when the alternative has no charge at
+ *    the press's own instant (`cdAvailableAt(alt, t − CD_INSTANT_SLACK_S)`,
+ *    the helper's own second question since T464): its ready stretch is
+ *    sampled with the render slack and opens up to that long before the
+ *    charge is back. Kinds: whether the trimmed `availableWindows` hold the
+ *    press. (wsl2 scan T464-5 counted the looser "press inside the slack of
+ *    the stretch's start": 605 7 of 824, 1 under the grace | 1215 8 of
+ *    1,405, 0 — the one under the grace, s5/67-1-314 r1, had its charge.)
  *  - `cheaperReadsReadyAtPress` (T464, codex 85-tk-L3-T440-1 #6): counted —
  *    the same presses. The helper names the buttons it names when every
  *    row's `availableWindows` is its `readyWindows` (ready at the press,
@@ -58,6 +61,7 @@ import { packRoundReadings } from "@gladlog/analysis/src/analysis/deepDive";
 import { isNotMajorDefensive } from "@gladlog/analysis/src/data/abilityProfile";
 import {
   CD_INSTANT_SLACK_S,
+  cdAvailableAt,
   findCheaperDefensiveAlternatives,
   lockoutDebuffStopsPress,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -329,11 +333,9 @@ export function run(ctx: IRoundCtx): void {
             cast.timeSeconds >= x.fromSeconds &&
             cast.timeSeconds <= x.toSeconds,
         );
-        if (
-          !w ||
-          w.fromSeconds === 0 ||
-          cast.timeSeconds - w.fromSeconds >= CD_INSTANT_SLACK_S
-        )
+        // …asked at the press's own instant, the producer's reading since
+        // T464 (`cdAvailableAt(alt, t − CD_INSTANT_SLACK_S)`)
+        if (!w || cdAvailableAt(alt, cast.timeSeconds - CD_INSTANT_SLACK_S))
           continue;
         ctx.violate(
           MC,
