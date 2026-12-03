@@ -7880,6 +7880,14 @@ function buildCooldownEntry(
     combat.units as Record<string, ICombatUnit> | undefined,
     unit.id,
   );
+  // The unit's own triggers inside the round only, as its presses
+  // (`inRound`) and its teammates' triggers (`allyCooldownTriggersOf`): a
+  // Solo Shuffle round is over at its deciding death, and a trigger after it
+  // — a row the shuffle unit still logs, or a summon's fade computed past
+  // the end — moved the return of a press made before it (T468, GH #256
+  // Cd2: 00e9d7bd r2, Stormkeeper's −3 s 0.6 s after the death printed
+  // `[RES] cd:Stormkeeper(24–33s)` for 27–33 s)
+  const triggerInRound = (g: { atMs: number }) => g.atMs <= roundEndAtMs;
   const resetAtSeconds = eventTriggersFor(
     unit,
     // a dated row (GH #193) resolves per trigger below
@@ -7891,6 +7899,7 @@ function buildCooldownEntry(
     rankOf,
     roundEndAtMs,
   )
+    .filter(triggerInRound)
     // one charge back on a one-charge pool is the whole pool back: a reset
     // (pipeline T270b, codex 85-tk-L6-T270-1 #2: Celestial Brew 10.0 s,
     // Black Ox Brew 10.8 s, Celestial Brew 11.5 s without Endless Draught —
@@ -8427,7 +8436,7 @@ function buildCooldownEntry(
           roundEndAtMs,
           otherUnitById,
           ownedUnits,
-        ),
+        ).filter(triggerInRound),
         ...allyTriggers,
       ]
         // one stream in time order: a reader of a press's `reductions`
@@ -8457,7 +8466,7 @@ function buildCooldownEntry(
           roundEndAtMs,
           otherUnitById,
           ownedUnits,
-        ),
+        ).filter(triggerInRound),
         ...allyTriggers,
       ]
         .sort((x, y) => x.atMs - y.atMs)
