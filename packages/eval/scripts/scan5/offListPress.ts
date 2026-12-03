@@ -48,6 +48,15 @@
  *    within 50 ms of its REMOVED). a036aff5 r1: Camouflage `lasts 60s`,
  *    broken by a Consume Magic 2.1 s later. Checked = the `lasts` lines
  *    with a single aura read.
+ * Pipeline T483, a line tagged `[pressed while unseen]`:
+ *  - `unseenNoHiddenPress`: no hidden press of the named spell by that unit
+ *    in the line's second (`hiddenPressMs`, the product's reading — shared
+ *    on purpose: the tag claims exactly that reading);
+ *  - `unseenStatesNumbers`: it prints `lasts` or `back` (both would count
+ *    from an instant the log does not have).
+ * Check `unseenPressLine`, kind `noLine`: an unseen press of an id the line
+ * prints (`extractOffListPresses`) with no tagged line and no other line
+ * stating the press.
  * Truth is the log's rows; the parse of the line is the only shared part.
  */
 import { BUFF_FADE_EARLY_TOLERANCE_S } from "@gladlog/analysis/src/context/timelineHelpers";
@@ -66,9 +75,19 @@ import {
   canonicalSpellId,
   unreleasedHoldMs,
 } from "@gladlog/analysis/src/utils/cooldowns";
-import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/enemyDefensives";
+import {
+  ENEMY_DEF_UNSEEN_PRESS_TAG,
+  SAVE_CAST_AURA_PAIR_S,
+} from "@gladlog/analysis/src/utils/enemyDefensives";
+import {
+  hiddenPressCandidates,
+  hiddenPressMs,
+} from "@gladlog/analysis/src/utils/hiddenPress";
 import {
   auraCutCause,
+  extractOffListPresses,
+  lineStatesPress,
+  PRESS_LINE_NEAR_S,
   pressButtonId,
   pressDuration,
   pressEffectCutShort,
@@ -89,7 +108,11 @@ import {
   tsOf,
 } from "./ctx";
 
-export const CHECKS = ["offListPressLine", "pressLastsCutShort"] as const;
+export const CHECKS = [
+  "offListPressLine",
+  "pressLastsCutShort",
+  "unseenPressLine",
+] as const;
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "offListPressLine|lastsOvershoot",
   "offListPressLine|lastsLogStall",
@@ -196,7 +219,27 @@ function auraOnlyPressRows(unit: any, name: string, ctx: IRoundCtx): any[] {
     );
 }
 
+/** T483: the presses a `[PRESS] … [pressed while unseen]` line may stand
+ * for — the product's hidden presses (`hiddenPressMs`) of the ids named
+ * `name`, as press rows at the batch that showed the aura again */
+function unseenPressRows(unit: any, name: string, ctx: IRoundCtx): any[] {
+  return [...hiddenPressCandidates(unit, (id) => nameOf(id) === name)].flatMap(
+    (id) =>
+      hiddenPressMs(unit, id, ctx.start, roundEndMs(ctx.legacy as never)).map(
+        (ms) => ({
+          spellId: id,
+          spellName: name,
+          logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: ms },
+        }),
+      ),
+  );
+}
+
+const UNSEEN_SUFFIX = ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`;
+
 export interface IMatchedPress {
+  /** the line carries `[pressed while unseen]` (T483) */
+  unseen: boolean;
   line: string;
   m: RegExpExecArray;
   second: number;
@@ -221,13 +264,18 @@ export function matchPressLines(ctx: IRoundCtx): {
    * so not the "next press" a `back` is checked against */
   const freeRows = new Set<any>();
   for (const line of ctx.lines) {
-    const m = PRESS_LINE.exec(line);
+    // the unseen tag follows the parenthesis: read the line without it
+    const unseen = line.includes(UNSEEN_SUFFIX);
+    const m = PRESS_LINE.exec(unseen ? line.replace(UNSEEN_SUFFIX, "") : line);
     if (!m) continue;
     const second = secOf(m[1]!);
     const unit = m[2] ? ctx.owner : ctx.unitOfPid(m[3]!);
     const name = m[4]!;
     const named = unit
-      ? [...successesOf(unit), ...auraOnlyPressRows(unit, name, ctx)]
+      ? (unseen
+          ? unseenPressRows(unit, name, ctx)
+          : [...successesOf(unit), ...auraOnlyPressRows(unit, name, ctx)]
+        )
           .filter(
             (c) =>
               nameOf(c.spellId, c.spellName) === name &&
@@ -257,7 +305,7 @@ export function matchPressLines(ctx: IRoundCtx): {
           named.filter((o) => o.spellId === c.spellId).map(tsOf),
         ).includes(tsOf(c)),
     );
-    const ordKey = `${m[2] ? "you" : m[3]}|${name}|${second}`;
+    const ordKey = `${m[2] ? "you" : m[3]}|${name}|${second}|${unseen}`;
     const k = seenInSecond.get(ordKey) ?? 0;
     seenInSecond.set(ordKey, k + 1);
     // a hold never released prints no line (`unreleasedHoldMs`, the
@@ -286,7 +334,7 @@ export function matchPressLines(ctx: IRoundCtx): {
         !unreleasedHoldMs(unit, String(c.spellId), [tsOf(c)]).length,
     )[k];
     if (press && /\bfree press\b/.test(m[5] ?? "")) freeRows.add(press);
-    matched.push({ line, m, second, unit, presses, press });
+    matched.push({ unseen, line, m, second, unit, presses, press });
   }
   return { matched, freeRows };
 }
@@ -369,18 +417,77 @@ export function backBeforeNextPresses(ctx: IRoundCtx): IBackBeforeNext[] {
   return matched.flatMap((x) => backBeforeNext(ctx, x, freeRows) ?? []);
 }
 
+/** T483 `unseenPressLine`: every press the product reads as made while
+ * unseen for an id the `[PRESS]` line prints (`extractOffListPresses`'
+ * `unseen` rows — the ledger's undated presses) has its tagged line, or a
+ * line of another family that states the press (`lineStatesPress`, the
+ * renderer's own test). Kind `noLine`. */
+function checkUnseenPressLines(ctx: IRoundCtx, matched: IMatchedPress[]): void {
+  const unseen = extractOffListPresses(
+    (ctx.players ?? []) as ICombatUnit[],
+    ctx.legacy as never,
+    roundEndMs(ctx.legacy as never),
+  ).filter((p) => p.unseen);
+  for (const p of unseen) {
+    ctx.bump("unseenPressLine");
+    const at = ctx.start + p.timeSeconds * 1000;
+    if (
+      matched.some(
+        (x) =>
+          x.unseen &&
+          x.unit?.id === p.unit.id &&
+          x.press &&
+          Math.abs(tsOf(x.press) - at) <= 50,
+      )
+    )
+      continue;
+    const name = nameOf(p.spellId);
+    const sec = Math.floor(p.timeSeconds);
+    const pid = ctx.pidOf(p.unit.name);
+    const ownerPid = ctx.pidOf(ctx.owner.name);
+    const stated = ctx.lines.some((l) => {
+      const t = /^\s*(\d+:\d\d)\s+(.*)$/.exec(l);
+      return (
+        !!t &&
+        Math.abs(secOf(t[1]!) - sec) <= PRESS_LINE_NEAR_S &&
+        lineStatesPress(t[2]!, name, pid, ownerPid, p.cooldownSeconds)
+      );
+    });
+    if (stated) continue;
+    ctx.violate(
+      "unseenPressLine",
+      "noLine",
+      at,
+      `${ctx.roundKey}|${p.unit.id}|${p.spellId}|${sec}`,
+      `${p.unit.name} ${name} pressed while unseen, shown at ${fmtS(sec)}`,
+    );
+  }
+}
+
 export function run(ctx: IRoundCtx): void {
   const { matched, freeRows } = matchPressLines(ctx);
+  checkUnseenPressLines(ctx, matched);
   for (const one of matched) {
     const { line, m, second, unit, press } = one;
     ctx.bump("offListPressLine");
     const name = m[4]!;
     const fields = m[5] ?? "";
     const at0 = ctx.start + second * 1000;
+    // T483: an unseen press's instant is the latest it can have been — the
+    // line states neither a length nor a return
+    if (one.unseen && /\blasts\b|\bback \d/.test(fields))
+      ctx.violate(
+        "offListPressLine",
+        "unseenStatesNumbers",
+        at0,
+        `${ctx.roundKey}|${m[3] ?? "you"}|${name}|${second}`,
+        `${name} at ${fmtS(second)}`,
+        line,
+      );
     if (!unit || !press) {
       ctx.violate(
         "offListPressLine",
-        "noPress",
+        one.unseen ? "unseenNoHiddenPress" : "noPress",
         at0,
         `${ctx.roundKey}|${m[3] ?? "you"}|${name}|${second}`,
         `${name} at ${fmtS(second)}`,
@@ -388,6 +495,7 @@ export function run(ctx: IRoundCtx): void {
       );
       continue;
     }
+    if (one.unseen) continue;
     const at = tsOf(press);
     const early = backBeforeNext(ctx, one, freeRows);
     if (early)

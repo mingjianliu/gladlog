@@ -59,6 +59,14 @@ npx tsx packages/eval/scripts/observedSpellIds.ts \
   --manifest $GLADLOG_EVAL_HOME/corpus/manifest-fullscale.txt \
   --store ~/Library/Application\ Support/gladlog/matches \
   > packages/analysis/src/data/observedSpellIdsGenerated.json
+# 6b-pre-0. Observed CAST id universe (pipeline T483): the ids some unit logged a SPELL_CAST_SUCCESS of. `canBeHiddenPress`
+#   (utils/hiddenPress.ts) refuses an aura with a cooldown and no cast row anywhere as a press made while unseen. Give it every
+#   manifest the corpus checks read (605 + 1215 at least; wider is safer: a button missing here loses its unseen presses). Same `>` caveat.
+#   Then run the forward check and read its `refused` list: every id there should be an aura nothing presses.
+npx tsx packages/eval/scripts/observedCastSpellIds.ts \
+  --manifest <605 manifest> --manifest <1215 manifest> \
+  > packages/analysis/src/data/observedCastSpellIdsGenerated.json
+npx tsx packages/eval/scripts/hiddenPressRefusedScan.ts --manifest <605 manifest>
 # SHARDED SCANS (every 6b-pre table below): wait on EACH shard's pid and stop on a non-zero exit — a bare
 #   `wait` returns 0 even when a shard died. 2026-09-26: the disk filled during the sync-window regen, two of
 #   three shards died with ENOSPC at ~6,600 / ~7,000 files, and the emit step still wrote a well-formed
