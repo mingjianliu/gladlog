@@ -18,6 +18,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { failedScanReports, isFailedScanReport } from "./failedReports";
 import { argOf, isMainScan } from "./scan";
 
 interface ICount {
@@ -72,8 +73,19 @@ export function compareRuns(
     stale: [],
     broken: [],
   };
+  // a failed scan's report is not a report: two runs that failed the same
+  // scan compared "same" (T477, codex 85-tk-L9-T452-1.mac-dup #3)
+  for (const [side, dir] of [
+    ["base", base],
+    ["after", after],
+  ] as const)
+    for (const f of failedScanReports(dir))
+      out.broken.push(`${side}: ${f}: a failed scan's report`);
   const reportsOf = (dir: string) =>
-    readdirSync(dir).filter((f) => f.endsWith(".txt") && !NOT_REPORTS.has(f));
+    readdirSync(dir).filter(
+      (f) =>
+        f.endsWith(".txt") && !NOT_REPORTS.has(f) && !isFailedScanReport(f),
+    );
   const reports = [...new Set([...reportsOf(base), ...reportsOf(after)])];
   if (reports.length === 0) out.broken.push("no reports on either side");
   for (const f of reports.sort()) {

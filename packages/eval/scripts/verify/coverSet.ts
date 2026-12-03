@@ -18,6 +18,7 @@ import { dirname, join } from "node:path";
 
 import { readManifest } from "../../src/corpus/logLines";
 import type { ICoverageRow } from "./coverage";
+import { failedScanReports } from "./failedReports";
 import { argOf, isMainScan } from "./scan";
 
 /** cheapest-first greedy cover of everything the archives touch; `keep` stays
@@ -58,6 +59,18 @@ function main(): void {
   if (!OUT || inputs.length === 0) {
     console.error("usage: verify/coverSet.ts <coverage.json>... --out <file>");
     process.exit(2);
+  }
+  // a run with a failed scan publishes coverage.json without that scan's
+  // rows: an archive only it needed would drop out of the cover set (T477,
+  // codex 85-tk-L9-T452-1.mac-dup #6)
+  const failedRuns = inputs.flatMap((p) =>
+    failedScanReports(dirname(p)).map((f) => join(dirname(p), f)),
+  );
+  if (failedRuns.length > 0) {
+    console.error(
+      `coverSet: a coverage.json from a run with a failed scan lacks that scan's rows; rerun it clean:\n  ${failedRuns.join("\n  ")}`,
+    );
+    process.exit(1);
   }
   const items = new Map<string, Set<string>>();
   const judgedLate = new Set<string>();

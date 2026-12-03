@@ -59,6 +59,7 @@ import {
   type ICoverageRow,
   type IReported,
 } from "./coverage";
+import { FAILED_FILE } from "./failedReports";
 import { type MergeRule, mergeState } from "./merge";
 import {
   forEachContext,
@@ -86,8 +87,6 @@ import {
 } from "./stage";
 import { timed, timing } from "./timing";
 
-/** the scans that failed and why, beside the published reports (T452) */
-const FAILED_FILE = "FAILED.txt";
 /** every unmapped context, written when there is one (T452) */
 const UNMAPPED_FILE = "unmapped.txt";
 

@@ -208,6 +208,25 @@ describe("compareRuns", () => {
   };
   const scan = (failed: number) => `a: checked 4 / violations ${failed} (x)\n`;
 
+  it('refuses a failed scan\'s report on either side: two runs that failed the same scan are not "same" (T477)', () => {
+    // a `--scans gates` rerun removes FAILED.txt but keeps the other scan's
+    // <stem>.FAILED.txt (codex 85-tk-L9-T452-1.mac-dup #3)
+    const failedRun = () =>
+      run({ "gates.txt": "gates 3, owner files 2\n", "s.FAILED.txt": scan(1) });
+    const r = compareRuns(failedRun(), failedRun());
+    expect(r.broken).toEqual([
+      "base: s.FAILED.txt: a failed scan's report",
+      "after: s.FAILED.txt: a failed scan's report",
+    ]);
+    expect(r.total).toBe(0);
+    const named = compareRuns(
+      run({ "s.txt": scan(1), "FAILED.txt": "t: boom\n" }),
+      run({ "s.txt": scan(1) }),
+    );
+    expect(named.broken).toEqual(["base: FAILED.txt: a failed scan's report"]);
+    expect(named.same).toBe(1);
+  });
+
   it("needs a signature for a rise, with or without a ledger", () => {
     const r = compareRuns(run({ "s.txt": scan(1) }), run({ "s.txt": scan(2) }));
     expect(r.unsigned).toEqual(["s:a"]);
@@ -1185,6 +1204,47 @@ describe("pickCover", () => {
       "small1",
       "small2",
     ]);
+  });
+});
+
+describe("coverSet refuses a run with a failed scan (T477)", () => {
+  // its coverage.json lacks the failed scan's rows, so an archive only that
+  // scan needed would drop out (codex 85-tk-L9-T452-1.mac-dup #6)
+  const cover = (files: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), "verify-cover-"));
+    for (const [f, text] of Object.entries(files))
+      writeFileSync(join(dir, f), text);
+    const out = join(dir, "picked.txt");
+    const r = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        join(__dirname, "../scripts/verify/coverSet.ts"),
+        join(dir, "coverage.json"),
+        "--out",
+        out,
+      ],
+      { encoding: "utf8", cwd: __dirname },
+    );
+    return { ...r, wrote: existsSync(out) };
+  };
+  const rows = JSON.stringify([{ archive: "/a.txt.gz", hit: ["x"], fail: [] }]);
+
+  it.each([
+    ["FAILED.txt", "t: boom\n"],
+    ["t.FAILED.txt", "a: checked 1 / violations 0\n"],
+  ])("%s beside coverage.json: exit 1, no cover set", (f, text) => {
+    const r = cover({ "coverage.json": rows, [f]: text });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(f);
+    expect(r.wrote).toBe(false);
+  });
+
+  it("a clean run's coverage.json: a cover set", () => {
+    const r = cover({ "coverage.json": rows });
+    expect(r.status).toBe(0);
+    expect(r.wrote).toBe(true);
   });
 });
 
