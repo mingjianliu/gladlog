@@ -2633,9 +2633,9 @@ export function hpAtPress(
             ) &&
             !(
               isCompanionCastRow(c, healerRows ?? []) &&
-              isCastOrEffect(
-                COMPANION_CAST_ROWS.get(c.spellId ?? "") ?? "",
-                cast.spellId,
+              // a companion id may ride on several presses (T436)
+              (COMPANION_CAST_ROWS.get(c.spellId ?? "") ?? []).some((p) =>
+                isCastOrEffect(p, cast.spellId),
               )
             ),
         )
