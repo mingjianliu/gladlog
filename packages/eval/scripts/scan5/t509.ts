@@ -9,10 +9,11 @@
  *
  *  - `groundedNoShamanCredit`: every `[GROUNDED]` line of a control
  *    redirected into a Grounding Totem of the owner's side. A violation
- *    when no `[CC AVOIDED?] <that shaman>: … Grounding Totem` line stands in
- *    the redirect's second, the one before it, or the
- *    `GROUNDING_DEDUPE_S` before it (one placement takes one spell: a
- *    second redirect that close is folded into the first credit). Rendered
+ *    when no `[CC AVOIDED?] <that shaman>: <spell> (by <caster>) … Grounding
+ *    Totem` line stands in the redirect's second, and no other redirect
+ *    into that shaman's totem in the `GROUNDING_DEDUPE_S` before it has
+ *    its own (one placement takes one spell: a second redirect that close
+ *    is folded into the first credit). Rendered
  *    text only. Kind `summon caster` when the line names the caster as a
  *    player's pet / guardian / totem — the ticket's class. A player
  *    caster's is out of the total, an inventory of what the credit leaves
@@ -39,31 +40,74 @@ const GROUNDING_DEDUPE_S = 6;
 const GROUNDED =
   /^\s*(\d+:\d\d)\s+\[GROUNDED\]\s+(.+)'s (.+?) was redirected into (\d+)\([^)]*\)'s Grounding Totem/;
 const CREDIT =
-  /^\s*(\d+:\d\d)\s+\[CC AVOIDED\?\]\s+(\d+)\([^)]*\): .*; Grounding Totem/;
+  /^\s*(\d+:\d\d)\s+\[CC AVOIDED\?\]\s+(\d+)\([^)]*\): (.+?) \(by (.+?)\) .*; Grounding Totem/;
+
+interface IGroundedLine {
+  line: string;
+  sec: number;
+  caster: string;
+  spell: string;
+  pid: string;
+}
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
-  const credits: { sec: number; pid: string }[] = [];
+  const credits: {
+    sec: number;
+    pid: string;
+    spell: string;
+    caster: string;
+  }[] = [];
+  const grounded: IGroundedLine[] = [];
   for (const l of ctx.lines) {
-    const m = CREDIT.exec(l);
-    if (m) credits.push({ sec: secOf(m[1]!), pid: m[2]! });
+    const c = CREDIT.exec(l);
+    if (c)
+      credits.push({
+        sec: secOf(c[1]!),
+        pid: c[2]!,
+        spell: c[3]!,
+        // `(by X [cast m:ss])`: the caster's label alone
+        caster: c[4]!.replace(/ \[.*$/, ""),
+      });
+    const g = GROUNDED.exec(l);
+    if (g)
+      grounded.push({
+        line: l,
+        sec: secOf(g[1]!),
+        caster: g[2]!,
+        spell: g[3]!,
+        pid: g[4]!,
+      });
   }
-  for (const l of ctx.lines) {
-    const m = GROUNDED.exec(l);
-    if (!m) continue;
-    const sec = secOf(m[1]!);
-    const shaman = ctx.unitOfPid(m[4]);
+  // the line's own credit: that shaman, that spell, that caster, that second
+  const credited = (g: IGroundedLine): boolean =>
+    credits.some(
+      (c) =>
+        c.pid === g.pid &&
+        c.sec === g.sec &&
+        c.spell === g.spell &&
+        c.caster === g.caster,
+    );
+  for (const g of grounded) {
+    const m = [g.line, "", g.caster, g.spell, g.pid] as const;
+    const sec = g.sec;
+    const shaman = ctx.unitOfPid(g.pid);
     if (!shaman || shaman.reaction !== ctx.owner.reaction) continue;
     ctx.bump("groundedNoShamanCredit");
     if (
-      credits.some(
-        (c) =>
-          c.pid === m[4] &&
-          c.sec <= sec &&
-          c.sec >= sec - GROUNDING_DEDUPE_S - 1,
+      credited(g) ||
+      // folded into the credit of an earlier redirect on the same placement
+      grounded.some(
+        (o) =>
+          o !== g &&
+          o.pid === g.pid &&
+          o.sec <= sec &&
+          o.sec >= sec - GROUNDING_DEDUPE_S &&
+          credited(o),
       )
     )
       continue;
+    const l = g.line;
     const caster = m[2]!;
     const landed = ctx.lines.some((x) => {
       const t =
