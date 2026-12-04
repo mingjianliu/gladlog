@@ -57,6 +57,17 @@ type MissRow = NonNullable<ICombatUnit["missesOut"]>[number];
  *    applied by the caster, its damage, or another miss row of it, on a unit
  *    other than this totem within `GROUNDING_SAME_CAST_MS`: what the totem
  *    takes, nobody else gets.
+ *  - an effect the caster PLACED (its latest cast of the spell before the
+ *    row has no destination) that reached another unit between the placing
+ *    and the row: the totem walked into a standing area. 62a69308 0:16:
+ *    Binding Shot placed at 51.27 s with its tether on the shaman 8 ms
+ *    later, the shaman's totem summoned at 59.096 s and IMMUNE to the
+ *    tether 1 ms after, to the stun at 59.945 s, the shaman stunned at
+ *    60.691 s (branch review 85-tk-L3-T481-1 #1: 746 ms, outside the
+ *    same-cast window). A window in time cannot say it: the same spell
+ *    reaches another unit 1.06 s from the totem's row and later when a
+ *    grounded Cyclone or Polymorph is cast again (605 12 | 1215 23 rows
+ *    inside 3 s, each a true redirect).
  *
  * bfa9e37e 5:58: Bull Rush, Physical, IMMUNE on the totem, three players
  * stunned within 75 ms, the totem not consumed — printed as `redirected
@@ -64,7 +75,8 @@ type MissRow = NonNullable<ICombatUnit["missesOut"]>[number];
  * `groundingRedirects` / `groundingEatenRedirects`.
  */
 export function isGroundableMiss(
-  caster: Pick<ICombatUnit, "id" | "damageOut" | "missesOut">,
+  caster: Pick<ICombatUnit, "id" | "damageOut" | "missesOut"> &
+    Partial<Pick<ICombatUnit, "spellCastEvents">>,
   miss: MissRow,
   units: ReadonlyArray<Pick<ICombatUnit, "id" | "auraEvents">>,
 ): boolean {
@@ -75,6 +87,27 @@ export function isGroundableMiss(
   if (mask === PHYSICAL_SCHOOL_MASK) return false;
   const ts = miss.logLine.timestamp;
   const totemId = miss.destUnitId ?? "";
+  // the caster's latest cast of the spell before the row: placed on the
+  // ground (no destination), everything it reached since counts
+  let placedAtMs: number | undefined;
+  let latestCastMs = -Infinity;
+  for (const c of caster.spellCastEvents ?? []) {
+    const at = c.logLine.timestamp;
+    if (
+      c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+      !c.spellId ||
+      at > ts ||
+      at < latestCastMs ||
+      !sameSpell(c.spellId, spellId)
+    )
+      continue;
+    latestCastMs = at;
+    placedAtMs = !c.destUnitId || /^0+$/.test(c.destUnitId) ? at : undefined;
+  }
+  const fromMs =
+    placedAtMs !== undefined
+      ? Math.min(placedAtMs - CAST_MISS_LEAD_MS, ts - GROUNDING_SAME_CAST_MS)
+      : ts - GROUNDING_SAME_CAST_MS;
   const near = (r: {
     spellId?: string | null;
     destUnitId?: string;
@@ -83,7 +116,8 @@ export function isGroundableMiss(
     !!r.spellId &&
     sameSpell(r.spellId, spellId) &&
     r.destUnitId !== totemId &&
-    Math.abs(r.logLine.timestamp - ts) <= GROUNDING_SAME_CAST_MS;
+    r.logLine.timestamp >= fromMs &&
+    r.logLine.timestamp <= ts + GROUNDING_SAME_CAST_MS;
   // the cast's own hit: not a periodic tick of an earlier cast of the
   // spell, and not a pet's damage folded into the owner's rows (branch
   // review 85-tk-L3-T481-1 #3)

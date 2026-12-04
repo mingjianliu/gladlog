@@ -9,10 +9,14 @@
  *  - `groundedNotGroundable`: counted — every printed `[GROUNDED]` line.
  *    Violation: no cast of that spell was aimed at a totem in the line's
  *    second, and none of the IMMUNE rows of it on a totem then is
- *    groundable. Kind = `Physical` / `landed on another unit as well`.
+ *    groundable. Kind = `Physical` / `landed on another unit as well`, or
+ *    `no cast into a totem and no IMMUNE row …` when the log has neither
+ *    shape in that second.
  *  - out of the total, `inventory | …`: IMMUNE rows of a control on a totem
- *    whose spell lands on another unit later than the same-cast window and
- *    inside 1 s — what the window leaves in.
+ *    whose spell reaches another unit (an aura applied or refreshed, the
+ *    caster's own direct hit, another miss row) outside the same-cast
+ *    window and inside 1 s, or 1–3 s — what the window leaves in; the
+ *    detail carries the nearest such row's offset.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { spellSchoolMask } from "@gladlog/analysis/src/data/spellSchools";
@@ -23,12 +27,22 @@ import {
   isGroundingTotemTarget,
 } from "@gladlog/analysis/src/utils/groundingRedirects";
 
-import { APPLIED, ev, type IRoundCtx, secOf, SUCCESS, tsOf } from "./ctx";
+import {
+  APPLIED,
+  ev,
+  type IRoundCtx,
+  REFRESH,
+  secOf,
+  SUCCESS,
+  tsOf,
+} from "./ctx";
 
 export const CHECKS = ["groundedNotGroundable"] as const;
 const INVENTORY = "inventory | lands elsewhere 0.1–1 s from the totem's row";
+const INVENTORY_FAR = "inventory | lands elsewhere 1–3 s from the totem's row";
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   `groundedNotGroundable|${INVENTORY}`,
+  `groundedNotGroundable|${INVENTORY_FAR}`,
 ]);
 
 const LINE = /^\s*(\d+:\d\d)\s+\[GROUNDED\]\s+.*'s (.+) was redirected into /;
@@ -65,11 +79,20 @@ export function run(ctx: IRoundCtx): void {
           isGroundingTotemTarget(r.destUnitId, r.destUnitName)
         )
           rows.push({ u, r });
-    if (
-      rows.length === 0 ||
-      rows.some((x) => isGroundableMiss(x.u, x.r, units))
-    )
+    if (rows.some((x) => isGroundableMiss(x.u, x.r, units))) continue;
+    // a line with neither shape behind it (branch review 85-tk-L3-T481-1
+    // #7: it passed unseen)
+    if (rows.length === 0) {
+      ctx.violate(
+        C,
+        "no cast into a totem and no IMMUNE row on one in the line's second",
+        ctx.start + sec * 1000,
+        `${ctx.roundKey}|${sec}|${name}|none`,
+        `${name}: nothing in the log behind the line`,
+        l.trim().slice(0, 200),
+      );
       continue;
+    }
     const first = rows[0]!;
     ctx.violate(
       C,
@@ -94,25 +117,47 @@ export function run(ctx: IRoundCtx): void {
       )
         continue;
       const name = nameOfId(r.spellId, r.spellName);
-      const late = units.some(
-        (v) =>
-          v.id !== r.destUnitId &&
-          ((v.auraEvents ?? []) as any[]).some(
-            (a) =>
-              a.srcUnitId === u.id &&
-              ev(a) === APPLIED &&
-              nameOfId(a.spellId, a.spellName) === name &&
-              Math.abs(tsOf(a) - tsOf(r)) > GROUNDING_SAME_CAST_MS &&
-              Math.abs(tsOf(a) - tsOf(r)) <= 1000,
-          ),
+      // every shape `isGroundableMiss` reads as the cast landing elsewhere
+      // (branch review 85-tk-L3-T481-1 #8: an aura's application alone
+      // missed a refresh, a hit and a miss row)
+      const same = (x: any) =>
+        !!x.spellId && nameOfId(x.spellId, x.spellName) === name;
+      const deltas: number[] = [];
+      const take = (x: any) => {
+        const d = tsOf(x) - tsOf(r);
+        if (Math.abs(d) > GROUNDING_SAME_CAST_MS && Math.abs(d) <= 3000)
+          deltas.push(d);
+      };
+      for (const v of units) {
+        if (v.id === r.destUnitId) continue;
+        for (const a of (v.auraEvents ?? []) as any[])
+          if (
+            a.srcUnitId === u.id &&
+            (ev(a) === APPLIED || ev(a) === REFRESH) &&
+            same(a)
+          )
+            take(a);
+      }
+      for (const d of (u.damageOut ?? []) as any[])
+        if (
+          d.destUnitId !== r.destUnitId &&
+          same(d) &&
+          ev(d) !== "SPELL_PERIODIC_DAMAGE" &&
+          (!d.srcUnitId || d.srcUnitId === u.id)
+        )
+          take(d);
+      for (const x of (u.missesOut ?? []) as any[])
+        if (x !== r && x.destUnitId !== r.destUnitId && same(x)) take(x);
+      if (deltas.length === 0) continue;
+      const nearest = deltas.reduce((a, b) =>
+        Math.abs(b) < Math.abs(a) ? b : a,
       );
-      if (!late) continue;
       ctx.violate(
         C,
-        INVENTORY,
+        Math.abs(nearest) <= 1000 ? INVENTORY : INVENTORY_FAR,
         tsOf(r),
         `${ctx.roundKey}|${u.id}|${tsOf(r)}|inv`,
-        `${name}: kept as groundable, the same spell lands on another unit within 1 s`,
+        `${name}: kept as groundable, the same spell reaches another unit ${nearest} ms from the totem's row`,
         "",
       );
     }

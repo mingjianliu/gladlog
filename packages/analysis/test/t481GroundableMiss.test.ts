@@ -56,3 +56,74 @@ describe("isGroundableMiss — which damage row is the cast's own (T481)", () =>
     ).toBe(true);
   });
 });
+
+describe("isGroundableMiss — a placed effect the totem walked into (T481 review #1)", () => {
+  // 62a69308 0:16: Binding Shot placed (no destination), its tether on the
+  // shaman 8 ms later; the totem summoned 7.8 s on logs IMMUNE to its stun
+  const BINDING_SHOT = "109248";
+  const TETHER = "117405";
+  const at = (
+    event: string,
+    t: number,
+    spellId: string,
+    dest: string | undefined,
+  ) => ({
+    logLine: { event, timestamp: t, parameters: [] },
+    timestamp: t,
+    spellId,
+    spellName: "Binding Shot",
+    srcUnitId: "hunter",
+    destUnitId: dest,
+  });
+  // the stun's row (Arcane); the tether's own is Physical and no redirect
+  const STUN = "117526";
+  const totemMiss = at(LogEvent.SPELL_MISSED, 59_945, STUN, "totem") as any;
+  const shaman = (appliedAt: number) =>
+    ({
+      id: "shaman",
+      auraEvents: [
+        at(LogEvent.SPELL_AURA_APPLIED, appliedAt, TETHER, "shaman"),
+      ],
+    }) as any;
+  const hunter = (casts: any[]) =>
+    ({
+      id: "hunter",
+      damageOut: [],
+      missesOut: [totemMiss],
+      spellCastEvents: casts,
+    }) as any;
+
+  it("it reached another unit after its placing: no redirect", () => {
+    expect(
+      isGroundableMiss(
+        hunter([
+          at(LogEvent.SPELL_CAST_SUCCESS, 51_271, BINDING_SHOT, undefined),
+        ]),
+        totemMiss,
+        [shaman(51_279)],
+      ),
+    ).toBe(false);
+  });
+
+  it("what it reached before this placing is another cast's", () => {
+    expect(
+      isGroundableMiss(
+        hunter([
+          at(LogEvent.SPELL_CAST_SUCCESS, 51_271, BINDING_SHOT, undefined),
+        ]),
+        totemMiss,
+        [shaman(20_000)],
+      ),
+    ).toBe(true);
+  });
+
+  it("an aimed cast keeps the same-cast window: a landing 2 s earlier is an earlier cast", () => {
+    expect(
+      isGroundableMiss(
+        hunter([at(LogEvent.SPELL_CAST_SUCCESS, 51_271, BINDING_SHOT, "x")]),
+        totemMiss,
+        [shaman(57_000)],
+      ),
+    ).toBe(true);
+  });
+});
