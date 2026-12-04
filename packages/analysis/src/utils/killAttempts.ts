@@ -172,6 +172,11 @@ import {
 } from "./killWindowTargetSelection";
 import { KW_BURST_MIN_DAMAGE } from "./offensiveWindows";
 import { analyzeOutgoingCCChains } from "./outgoingCcChains";
+import {
+  type IOwnShieldAbsorbed,
+  ownShieldAbsorbedIn,
+  ownShieldAbsorbedText,
+} from "./ownShieldAbsorb";
 import { pvpTrinketUses } from "./pvpTrinketUses";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
@@ -265,6 +270,11 @@ export interface IKillAttemptAttribution {
    * Regeneration) — worded as a proc, `self-saved (X)`, not `popped X`
    * (B192 review 3, b4112ca9 r1 0:39) */
   selfSavedByProc?: string[];
+  /** The target's own pressed shields that absorbed at least
+   * `OWN_SHIELD_MIN_ABSORBED` of the team's hits inside the rendered bracket
+   * (`ownShieldAbsorbedIn`), largest first: a `not enough damage` clause
+   * appends them (pipeline T511, ruling R147). */
+  ownShieldAbsorbed?: IOwnShieldAbsorbed[];
   outhealed: boolean;
   primary:
     | "trinketed"
@@ -2590,7 +2600,14 @@ function failureText(
     case "outhealed":
       return "healed through";
     case "pressure":
-      return "not enough damage";
+      // T511 (user ruling R147, 2026-12-04, R18's wording): the reason
+      // stays, and the shield the target pressed on itself that ate the
+      // team's hits is named with what it absorbed — `not enough damage
+      // (Holy Bulwark absorbed 297k)`; two shields, largest first. Not
+      // `popped X`: A7-补 and the GH #63 roster keep deciding the cause.
+      return attr.ownShieldAbsorbed?.length
+        ? `not enough damage (${attr.ownShieldAbsorbed.map(ownShieldAbsorbedText).join("; ")})`
+        : "not enough damage";
   }
 }
 
@@ -3694,6 +3711,15 @@ function attributeFailure(
     if (inCredit(d.logLine.timestamp)) damageIn += Math.abs(d.effectiveAmount);
   }
   const outhealed = healedIn > damageIn;
+  // T511 (ruling R147): the target's own pressed shields that ate the
+  // team's hits inside the bracket as it renders — from the attempt's own
+  // ms to the end of its last rendered second, the gate's reading
+  const ownShieldAbsorbed = ownShieldAbsorbedIn(
+    target,
+    new Set(friendlies.map((f) => f.id)),
+    fromMs,
+    matchStartMs + (toR + 1) * 1000,
+  );
 
   const primary: IKillAttemptAttribution["primary"] = trinketed
     ? "trinketed"
@@ -3731,6 +3757,7 @@ function attributeFailure(
     selfSaved,
     selfSavedAtS,
     ...(selfSavedByProc.length ? { selfSavedByProc } : {}),
+    ...(ownShieldAbsorbed.length ? { ownShieldAbsorbed } : {}),
     outhealed,
     primary,
   };

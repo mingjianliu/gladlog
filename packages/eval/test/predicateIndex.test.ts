@@ -208,6 +208,7 @@ import * as offensiveWindows from "@gladlog/analysis/src/utils/offensiveWindows"
 import * as offListPress from "@gladlog/analysis/src/utils/offListPress";
 import * as outgoingCcChains from "@gladlog/analysis/src/utils/outgoingCcChains";
 import * as overrideVariantEra from "@gladlog/analysis/src/utils/overrideVariantEra";
+import * as ownShieldAbsorb from "@gladlog/analysis/src/utils/ownShieldAbsorb";
 import * as petCommandsMod from "@gladlog/analysis/src/utils/petCommands";
 import * as positionAnalysis from "@gladlog/analysis/src/utils/positionAnalysis";
 import * as positionSampling from "@gladlog/analysis/src/utils/positionSampling";
@@ -5405,6 +5406,21 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/utils/overrideVariantEra.ts`,
     symbol: "offensiveCooldownIdAt",
     mod: overrideVariantEra,
+  },
+  {
+    file: `${A}/utils/ownShieldAbsorb.ts`,
+    symbol: "ownShieldAbsorbedIn",
+    mod: ownShieldAbsorb,
+  },
+  {
+    file: `${A}/utils/ownShieldAbsorb.ts`,
+    symbol: "OWN_SHIELD_MIN_ABSORBED",
+    mod: ownShieldAbsorb,
+  },
+  {
+    file: `${A}/utils/ownShieldAbsorb.ts`,
+    symbol: "ownShieldAbsorbedText",
+    mod: ownShieldAbsorb,
   },
   {
     file: `${A}/utils/kickLockout.ts`,

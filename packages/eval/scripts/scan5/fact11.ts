@@ -103,8 +103,15 @@
  *    put on itself, from a button — `isButtonPress` of the aura or a cast it
  *    is the effect of) absorbed ≥ 50k of our team's hits from the attempt's
  *    own first millisecond (`extractKillAttempts`' `fromSeconds`) to the end
- *    of its last rendered second. Kind = the shield. Counted: every such
- *    failed attempt line.
+ *    of its last rendered second, and the clause does not name it with that
+ *    amount — `not enough damage (<Shield> absorbed <N>k)`, pipeline T511,
+ *    user ruling R147 (R18's wording). The reading is the product's
+ *    (`ownShieldAbsorbedIn`). Kind = the shield. Counted: every such failed
+ *    attempt line.
+ *  - ownShieldAbsorbedAmount (T511): every `<Shield> absorbed <N>k` such a
+ *    clause prints is the log's absorbed sum of that shield inside the
+ *    bracket (`ownShieldAbsorbedIn`, rounded to whole thousands). Counted:
+ *    every printed shield.
  *  - areaCarryInDefenseless (D15): a `[KILL WINDOW] … (defenseless a–b)`
  *    span on a unit that carried, strictly inside it, an aura named as an
  *    area save (`ENEMY_AREA_SAVE_IDS`' casts, by English name — the log can
@@ -159,7 +166,6 @@ import {
 } from "@gladlog/analysis/src/data/auraActivation";
 import {
   castAndEffectIds,
-  castsOfEffectAura,
   effectAurasOfCast,
 } from "@gladlog/analysis/src/data/castEffectAuras";
 import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
@@ -210,7 +216,6 @@ import {
   immunityStopsSpellSchool,
   type ISaveAuraInterval,
   isImmunitySaveAura,
-  KW_OWN_ROTATIONAL_ABSORB_AURA_IDS,
   SAVE_CAST_AURA_PAIR_S,
   saveAuraIntervals,
   wallStopsEveryHit,
@@ -232,6 +237,10 @@ import {
   OVERRIDE_VARIANT_SHARES_BY_ERA,
   variantSharesCooldownAt,
 } from "@gladlog/analysis/src/utils/overrideVariantEra";
+import {
+  ownShieldAbsorbedIn,
+  ownShieldAbsorbedText,
+} from "@gladlog/analysis/src/utils/ownShieldAbsorb";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { isOffensiveCdFor } from "@gladlog/analysis/src/utils/spellDanger";
@@ -273,6 +282,7 @@ export const CHECKS = [
   "healMajorAsDefensive",
   "healerRosterAsEnemyBurst",
   "ownShieldNotPopped",
+  "ownShieldAbsorbedAmount",
   "areaCarryInDefenseless",
   "ownerGroundedUnstated",
   "castStopUnderUnloggedSilence",
@@ -1503,11 +1513,10 @@ function healerRosterAsEnemyBurst(ctx: IRoundCtx): void {
 }
 
 const FAILED_ATTEMPT_LINE =
-  /^ {2}\[(\d+:\d{2})–(\d+:\d{2})\] on (\S+) — .*\| FAILED: not enough damage/;
-const OWN_SHIELD_MIN_ABSORBED = 50_000;
+  /^ {2}\[(\d+:\d{2})–(\d+:\d{2})\] on (\S+) — .*\| FAILED: not enough damage(?: \(([^()]*)\))?/;
 
 function ownShieldNotPopped(ctx: IRoundCtx): void {
-  const ours = new Set(
+  const ours = new Set<string>(
     ctx.players
       .filter((u: any) => u.reaction === ctx.owner.reaction)
       .map((u: any) => u.id),
@@ -1541,34 +1550,37 @@ function ownShieldNotPopped(ctx: IRoundCtx): void {
     const lo =
       ctx.start + (attempt ? attempt.fromSeconds : secOf(m[1]!)) * 1000;
     const hi = ctx.start + (secOf(m[2]!) + 1) * 1000;
-    const bySpell = new Map<string, number>();
-    for (const r of (target.absorbsIn ?? []) as any[]) {
-      if (ev(r) !== undefined && ev(r) !== ABSORBED) continue;
-      if (r.srcUnitId !== target.id || !ours.has(r.attackerId)) continue;
-      const t = tsOf(r);
-      if (t < lo || t >= hi) continue;
-      const id = String(r.spellId);
-      // a rotational shield of the target's own (Power Word: Shield, Void
-      // Shield — user ruling 2026-10-21 (1)) is no defensive line
-      if (KW_OWN_ROTATIONAL_ABSORB_AURA_IDS.has(id)) continue;
-      const pressed =
-        isButtonPress(id) ||
-        castsOfEffectAura(id).some((c: string) => isButtonPress(c));
-      if (!pressed) continue;
-      bySpell.set(
-        id,
-        (bySpell.get(id) ?? 0) + Math.abs(Number(r.absorbedAmount) || 0),
-      );
-    }
-    for (const [id, amt] of bySpell) {
-      if (amt < OWN_SHIELD_MIN_ABSORBED) continue;
-      const name = nameOf(id, id);
+    // pipeline T511 (user ruling R147, R18's wording): the shield is named
+    // in the clause with what it absorbed — `not enough damage (Holy
+    // Bulwark absorbed 297k)`; the shields and their sums are the product's
+    // own reading (`ownShieldAbsorbedIn`, the floor `OWN_SHIELD_MIN_ABSORBED`)
+    const expected = ownShieldAbsorbedIn(target, ours, lo, hi).map(
+      ownShieldAbsorbedText,
+    );
+    const printed = m[4] ? m[4].split("; ") : [];
+    for (const e of expected) {
+      if (printed.includes(e)) continue;
+      const name = e.replace(/ absorbed \d+k$/, "");
       ctx.violate(
         "ownShieldNotPopped",
         name,
         lo,
         `${m[3]}:${name}:${m[1]}`,
-        `${name} absorbed ${Math.round(amt / 1000)}k of our hits, attempt reads not enough damage`,
+        `${e} of our hits, attempt reads not enough damage without it`,
+        l,
+      );
+    }
+    // …and every amount the clause prints is the log's absorbed sum of that
+    // shield inside the bracket (no other shield, no other number)
+    for (const p of printed) {
+      ctx.bump("ownShieldAbsorbedAmount");
+      if (expected.includes(p)) continue;
+      ctx.violate(
+        "ownShieldAbsorbedAmount",
+        p.replace(/ absorbed \d+k$/, ""),
+        lo,
+        `${m[3]}:${p}:${m[1]}`,
+        `prints \`${p}\`; the log's sums inside the bracket: ${expected.join("; ") || "none past the floor"}`,
         l,
       );
     }

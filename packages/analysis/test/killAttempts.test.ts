@@ -2428,6 +2428,55 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(ate.attribution?.selfSaved).toEqual(["Anti-Magic Shell"]);
   });
 
+  it("T511 (ruling R147): `not enough damage` names the target's own pressed shield with what it absorbed of the team's hits", async () => {
+    await ensureAnalysisData();
+    const IGNORE_PAIN = "190456";
+    const shield = (id: string, name: string, amount: number): any => ({
+      ...eaten("0x20", amount),
+      spellId: id,
+      spellName: name,
+    });
+    // Anti-Magic Shell held out by the school test (A7-补: 60k shadow eaten
+    // against 200k physical), so the reason stays and the amount is added
+    const dk = (absorbsIn: any[]) =>
+      stunned({
+        auraEvents: [
+          ...stunAuras("e1", KIDNEY, 10, 5),
+          ...up(AMS, "e1", "e1", 11, 16),
+        ],
+        spellCastEvents: [press(AMS, "0000000000000000", 11)],
+        absorbsIn,
+      });
+    const physical = () => attacker([hit("0x1", 200_000)]);
+    const ams = run(dk([shield(AMS, "Anti-Magic Shell", 60_400)]), physical());
+    expect(ams.attribution?.primary).toBe("pressure");
+    expect(formatKillAttemptsForContext([ams]).join("\n")).toContain(
+      "FAILED: not enough damage (Anti-Magic Shell absorbed 60k)",
+    );
+    // below the 50k floor: the reason alone
+    const small = run(dk([shield(AMS, "Anti-Magic Shell", 49_000)]), physical());
+    expect(formatKillAttemptsForContext([small]).join("\n")).toMatch(
+      /FAILED: not enough damage(?! \()/,
+    );
+    // two shields: both, largest first
+    const two = run(
+      dk([
+        shield(AMS, "Anti-Magic Shell", 60_000),
+        shield(IGNORE_PAIN, "Ignore Pain", 95_000),
+      ]),
+      physical(),
+    );
+    expect(formatKillAttemptsForContext([two]).join("\n")).toContain(
+      "FAILED: not enough damage (Ignore Pain absorbed 95k; Anti-Magic Shell absorbed 60k)",
+    );
+    // the team's hits only: a shield's soak of someone else's hit is not counted
+    const other = run(
+      dk([{ ...shield(AMS, "Anti-Magic Shell", 60_000), attackerId: "x9" }]),
+      physical(),
+    );
+    expect(other.attribution?.ownShieldAbsorbed).toBeUndefined();
+  });
+
   it("a target whose own record holds no damage: an immunity still counts, an absorb does not", async () => {
     await ensureAnalysisData();
     // An attempt needs 30k on the target in the attackers' `damageOut`, so
