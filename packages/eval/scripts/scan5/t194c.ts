@@ -366,7 +366,8 @@ function timeSpiralFreePressOnCooldown(ctx: IRoundCtx): void {
     // rows the product no longer sees the button at all
     const never = closers.find(
       (f) =>
-        f.ms <= toMs &&
+        // pressed by the row's end (the press, not its landing: T510)
+        f.pressMs <= toMs &&
         successesOf(unit)
           .filter((c) => f.ids.includes(String(c.spellId)))
           .every(isFreeRow),
@@ -377,7 +378,7 @@ function timeSpiralFreePressOnCooldown(ctx: IRoundCtx): void {
         `kick-eaten outRangeable=yes: ${nameOf(never.spellId)} pressed only for free, never spent`,
         toMs,
         factId,
-        `${unit.name}: every ${nameOf(never.spellId)} row this round is a Time Spiral free press (first ${fmtS((never.ms - ctx.start) / 1000)}), the row's span is ${castStart}–${t}s`,
+        `${unit.name}: every ${nameOf(never.spellId)} row this round is a Time Spiral free press (first ${fmtS((never.pressMs - ctx.start) / 1000)}), the row's span is ${castStart}–${t}s`,
         row.trim().slice(0, 240),
       );
   }

@@ -105,7 +105,10 @@ export function run(ctx: IRoundCtx): void {
         ctx.violate(
           C,
           `${name} | ${share < 0.5 ? "under half the cooldown" : share < 0.9 ? "50-90 % of the cooldown" : "90 %+ of the cooldown"}`,
-          cur.landedMs,
+          // dated at the press the reader was asked before (a Time Spiral
+          // free leap's landing row comes later: pipeline T510 codex -1b,
+          // fa06e324 r1 125.135 s pressed, +125828ms landed)
+          cur.atMs,
           `${ctx.roundKey}|${u.id}|${ids[0]}|${cur.landedMs}`,
           `${u.name} pressed ${pressed} ${gapS.toFixed(1)} s after the last one; the reader had it not ready (cooldown ${cd?.cooldownSeconds ?? "?"} s x${cd?.charges ?? "?"})`,
         );

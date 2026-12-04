@@ -59,7 +59,10 @@ import {
   ON_GCD_SPELL_IDS,
 } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import { timeSpiralPressInstantMs } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
+import {
+  TIME_SPIRAL_FREE_PRESSES,
+  timeSpiralPressInstantMs,
+} from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import {
   enemySourceIds,
   spellPressBlockedAt,
@@ -435,6 +438,23 @@ for (const f of files) {
           ? pressId
           : canonicalSpellId(pressId, logInstantOf(legacy, atMs));
       };
+      // the cast rows of each Time Spiral movement button, grouped once per
+      // unit (T510 codex -1b: re-filtering every row for every row cost
+      // 55-60 ms a round on fa06e324 r1)
+      const spiralRowsMs = new Map<string, number[]>();
+      for (const id of Object.values(TIME_SPIRAL_FREE_PRESSES).flatMap(
+        (r) => r.spellIds,
+      ))
+        spiralRowsMs.set(canonicalSpellId(id), []);
+      for (const r of (u.spellCastEvents ?? []) as Array<{
+        logLine: { event: string; timestamp: number };
+        spellId?: string;
+      }>) {
+        if (r.logLine.event !== "SPELL_CAST_SUCCESS") continue;
+        spiralRowsMs
+          .get(canonicalSpellId(String(r.spellId)))
+          ?.push(r.logLine.timestamp);
+      }
       for (const e of u.spellCastEvents ?? []) {
         if (e.logLine.event !== "SPELL_CAST_SUCCESS") continue;
         const pressId = String(e.spellId);
@@ -446,24 +466,16 @@ for (const f of files) {
         // the instant the ledger keeps for it (pipeline T510 codex -1 #4:
         // d90bd21f r5, 48.9 s in freeAt and 49.5 s here)
         const button = canonicalSpellId(pressId);
+        const buttonRowsMs = spiralRowsMs.get(button);
         const pressMs =
-          timeSpiralPressInstantMs(
-            u,
-            button,
-            (
-              (u.spellCastEvents ?? []) as Array<{
-                logLine: { event: string; timestamp: number };
-                spellId?: string;
-              }>
-            )
-              .filter(
-                (r) =>
-                  r.logLine.event === "SPELL_CAST_SUCCESS" &&
-                  canonicalSpellId(String(r.spellId)) === button,
-              )
-              .map((r) => r.logLine.timestamp),
-            e.logLine.timestamp,
-          ) ?? castRowActivationMs(u, pressId, e.logLine.timestamp);
+          (buttonRowsMs &&
+            timeSpiralPressInstantMs(
+              u,
+              button,
+              buttonRowsMs,
+              e.logLine.timestamp,
+            )) ??
+          castRowActivationMs(u, pressId, e.logLine.timestamp);
         if (pressMs > endMs) continue;
         if (isFormReshiftCast(u, e)) continue;
         const id = groupIdOf(pressId, pressMs);
