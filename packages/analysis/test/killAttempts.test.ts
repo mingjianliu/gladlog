@@ -2438,13 +2438,17 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     });
     // Anti-Magic Shell held out by the school test (A7-补: 60k shadow eaten
     // against 200k physical), so the reason stays and the amount is added
-    const dk = (absorbsIn: any[]) =>
+    const dk = (absorbsIn: any[], ignorePainPressed = true) =>
       stunned({
         auraEvents: [
           ...stunAuras("e1", KIDNEY, 10, 5),
           ...up(AMS, "e1", "e1", 11, 16),
+          ...up(IGNORE_PAIN, "e1", "e1", 11, 16),
         ],
-        spellCastEvents: [press(AMS, "0000000000000000", 11)],
+        spellCastEvents: [
+          press(AMS, "0000000000000000", 11),
+          ...(ignorePainPressed ? [press(IGNORE_PAIN, "e1", 11)] : []),
+        ],
         absorbsIn,
       });
     const physical = () => attacker([hit("0x1", 200_000)]);
@@ -2469,6 +2473,13 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(formatKillAttemptsForContext([two]).join("\n")).toContain(
       "FAILED: not enough damage (Ignore Pain absorbed 95k; Anti-Magic Shell absorbed 60k)",
     );
+    // a shield the target did not press (no press of it, none carrying it:
+    // ruling F20's pressed span) is not named, whatever it ate
+    const unpressed = run(
+      dk([shield(IGNORE_PAIN, "Ignore Pain", 95_000)], false),
+      physical(),
+    );
+    expect(unpressed.attribution?.ownShieldAbsorbed).toBeUndefined();
     // the team's hits only: a shield's soak of someone else's hit is not counted
     const other = run(
       dk([{ ...shield(AMS, "Anti-Magic Shell", 60_000), attackerId: "x9" }]),

@@ -1554,9 +1554,14 @@ function ownShieldNotPopped(ctx: IRoundCtx): void {
     // in the clause with what it absorbed — `not enough damage (Holy
     // Bulwark absorbed 297k)`; the shields and their sums are the product's
     // own reading (`ownShieldAbsorbedIn`, the floor `OWN_SHIELD_MIN_ABSORBED`)
-    const expected = ownShieldAbsorbedIn(target, ours, lo, hi).map(
-      ownShieldAbsorbedText,
-    );
+    const expected = ownShieldAbsorbedIn(
+      target,
+      ctx.players.filter((u: any) => u.reaction !== ctx.owner.reaction),
+      ctx.legacy,
+      ours,
+      lo,
+      hi,
+    ).map(ownShieldAbsorbedText);
     const printed = m[4] ? m[4].split("; ") : [];
     for (const e of expected) {
       if (printed.includes(e)) continue;

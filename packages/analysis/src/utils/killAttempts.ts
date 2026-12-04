@@ -3716,6 +3716,8 @@ function attributeFailure(
   // ms to the end of its last rendered second, the gate's reading
   const ownShieldAbsorbed = ownShieldAbsorbedIn(
     target,
+    enemies,
+    combat,
     new Set(friendlies.map((f) => f.id)),
     fromMs,
     matchStartMs + (toR + 1) * 1000,

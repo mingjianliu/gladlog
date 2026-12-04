@@ -5414,6 +5414,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/ownShieldAbsorb.ts`,
+    symbol: "ownPressedShieldRunSpansMs",
+    mod: ownShieldAbsorb,
+  },
+  {
+    file: `${A}/utils/ownShieldAbsorb.ts`,
     symbol: "OWN_SHIELD_MIN_ABSORBED",
     mod: ownShieldAbsorb,
   },
