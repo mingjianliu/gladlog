@@ -14,6 +14,10 @@
 // Pipeline T320 edited the `(cheat-death proc)` legends the same way (the
 // [ENEMY DEF] one and the [PROC] one now name the table's talents, and "names
 // the three procs" became "names the procs"): the producer's edit, in place.
+// Pipeline T445 (GH #225 R4, user ruling 2026-12-02) added one legend entry,
+// `[HEALER EXPOSURE] \`Critical / High / Moderate / Low burst\` = …`, to the
+// two goldens that carry the legend (findings.user, coach.user): the
+// producer's two lines inserted in place at bundle 1's assembly.
 //
 // One fixture (real-match-sample, with one injected death so it yields
 // candidates — it is trimmed to 90 s and has no player death) feeds all three
