@@ -112,7 +112,7 @@ describe("isGroundableMiss — a placed effect the totem walked into (T481 revie
           at(LogEvent.SPELL_CAST_SUCCESS, 51_271, BINDING_SHOT, undefined),
         ]),
         totemMiss,
-        [shaman(20_000)],
+        [shaman(51_221)],
       ),
     ).toBe(true);
   });

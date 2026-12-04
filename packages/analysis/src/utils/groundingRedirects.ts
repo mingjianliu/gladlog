@@ -104,9 +104,12 @@ export function isGroundableMiss(
     latestCastMs = at;
     placedAtMs = !c.destUnitId || /^0+$/.test(c.destUnitId) ? at : undefined;
   }
+  // from the placing itself: what the spell reached before it is the
+  // previous placing's (branch review 85-tk-L5-T481-2 #1: a trap landing
+  // 50 ms before the next trap was thrown)
   const fromMs =
     placedAtMs !== undefined
-      ? Math.min(placedAtMs - CAST_MISS_LEAD_MS, ts - GROUNDING_SAME_CAST_MS)
+      ? Math.min(placedAtMs, ts - GROUNDING_SAME_CAST_MS)
       : ts - GROUNDING_SAME_CAST_MS;
   const near = (r: {
     spellId?: string | null;
