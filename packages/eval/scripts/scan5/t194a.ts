@@ -455,8 +455,12 @@ function statedInstantInZoneBand(ctx: IRoundCtx): void {
         { cutoverEpochMs, before: "before", since: "since", zoneBandTakes },
         stated,
       );
-    if (side("before") === side("since")) continue;
+    // a regional go-live band is a ruled inventory row whatever the product
+    // takes inside it (T438's REGIONAL_BAND_TAKES pins both choices to one
+    // side), so classify membership before the ambiguity test (bundle 1
+    // assembly review 80-WSL-B284-1 #4)
     const regional = inRegionalGoliveBand(cutoverEpochMs, stated);
+    if (!regional && side("before") === side("since")) continue;
     ctx.violate(
       ZB,
       regional ? `${ZB_REGIONAL}${name}` : name,
