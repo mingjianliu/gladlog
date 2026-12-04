@@ -7265,10 +7265,18 @@ function analyzePlayerCCAndTrinketUncached(
           e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
       )
       .map((e) => e.logLine.timestamp);
-    for (const enemy of enemies) {
+    // T509 (533229d9 r4 0:17 / 0:58): an enemy's pet casts controls too — a
+    // Warlock pet's Seduction into the totem had its `[GROUNDED]` line
+    // (`groundedControls` walks every unit) and no credit here. The line
+    // names the pet's owner, its `sourceId` the pet (`actorLabel`).
+    for (const caster of [...enemies, ...enemyPets]) {
+      const enemy = enemies.find(
+        (e) => e.id === caster.id || e.id === caster.ownerId,
+      );
+      if (!enemy) continue;
       // F-E27: the shared redirect predicate — a cast aimed at the totem, or
       // an IMMUNE miss on it with no such cast (a trap has no destination).
-      for (const g of groundingRedirectsOf(enemy, avoidanceUnits)) {
+      for (const g of groundingRedirectsOf(caster, avoidanceUnits)) {
         // the cast's control, under its own id or its effect aura's
         // (`isControlCast`; Lightning Lasso casts 305483 and lands 305485 —
         // codex 20-F16-01 #3: `groundedControls` saw it, this did not)
@@ -7305,7 +7313,7 @@ function analyzePlayerCCAndTrinketUncached(
             avoidanceSpellId: GROUNDING_TOTEM_SPELL_ID,
             avoidanceSourceName: player.name,
             sourceName: enemy.name,
-            sourceId: enemy.id,
+            sourceId: caster.id,
             sourceSpec: enemySpecMap.get(enemy.id) ?? "Unknown",
           });
         }

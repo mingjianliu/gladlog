@@ -1642,6 +1642,45 @@ describe("analyzePlayerCCAndTrinket — CC Avoidance", () => {
     expect(result.ccAvoidedInstances[0].avoidanceSourceName).toBe("player-1");
   });
 
+  it("T509: an enemy pet's control into the totem is credited, named by its owner", () => {
+    // 533229d9 r4 0:17: a Warlock pet's Seduction (6358) cast onto the totem
+    const petCast = makeSpellCastEvent(
+      "6358",
+      MATCH_START + 12_000,
+      "grounding-totem-id",
+      "Grounding Totem",
+      "pet-1",
+      "Pet",
+    );
+    const player = makeUnit("player-1", {
+      class: CombatUnitClass.Shaman,
+      spec: CombatUnitSpec.Shaman_Restoration,
+      spellCastEvents: [
+        makeSpellCastEvent("204336", MATCH_START + 10_000, "", "") as any,
+      ],
+    });
+    const enemy = makeEnemy("enemy-1", "EnemyA");
+    const pet = makeUnit("pet-1", {
+      ownerId: "enemy-1",
+      spellCastEvents: [petCast as any],
+    });
+
+    // without the pet among the casters there is nothing to credit
+    expect(
+      analyzePlayerCCAndTrinket(player, [enemy], makeCombat())
+        .ccAvoidedInstances,
+    ).toHaveLength(0);
+    const result = analyzePlayerCCAndTrinket(player, [enemy], makeCombat(), [
+      pet,
+    ]);
+    expect(result.ccAvoidedInstances).toHaveLength(1);
+    const a = result.ccAvoidedInstances[0];
+    expect(a.spellId).toBe("6358");
+    expect(a.avoidanceSpellName).toBe("Grounding Totem");
+    expect(a.sourceName).toBe("EnemyA");
+    expect(a.sourceId).toBe("pet-1");
+  });
+
   it("does not credit a teammate's Grounding Totem to this shaman (GH #103 A6)", () => {
     // two-shaman team: the redirect lands 2 s after the OTHER shaman's totem;
     // this shaman's last Grounding was 20 s earlier, long expired
