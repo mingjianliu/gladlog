@@ -2633,6 +2633,12 @@ describe("GH #105: a landed CC is never also 'avoided'", () => {
     expect(trapIntoTotem(MATCH_START + 11_600)).toHaveLength(0);
   });
 
+  it("T512: … and none when a recast lands in the redirect's own instant (the gate's certain case)", () => {
+    expect(
+      trapIntoTotem(MATCH_START + 11_900, MATCH_START + 11_500),
+    ).toHaveLength(0);
+  });
+
   it("T512: … and none when it lands on the shaman later with no cast in between (an area that stands on)", () => {
     expect(trapIntoTotem(MATCH_START + 41_000)).toHaveLength(0);
   });

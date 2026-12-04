@@ -6240,6 +6240,10 @@ function analyzePlayerCCAndTrinketUncached(
      * per caster at its own instant (`checkCcAvoidedLandedConsistency`). A
      * cast with no row keeps the window's any-landing reading. */
     ownTrigger = false,
+    /** with `ownTrigger`: the caster's landing at the cast's own instant
+     * counts whatever cast it came from — the gate's certain case for a
+     * line it cannot tell a recast on (branch review 85-tk-L5-T512-1b #1) */
+    sameInstantCounts = false,
   ): boolean => {
     const atMs = cast.logLine.timestamp - matchStartMs;
     const castName = getEnglishSpellName(
@@ -6283,7 +6287,11 @@ function analyzePlayerCCAndTrinketUncached(
         afterCastMs >= -beforeMs &&
         afterCastMs <= afterMs &&
         sameControl(cc.spellId, cc.spellName) &&
-        (!ownTrigger || (byThisCaster(cc) && !laterCastOwns(cc)))
+        (!ownTrigger ||
+          (byThisCaster(cc) &&
+            (!laterCastOwns(cc) ||
+              (sameInstantCounts &&
+                Math.abs(afterCastMs) <= CC_LANDED_MATCH_WINDOW_MS))))
       );
     });
   };
@@ -7306,8 +7314,10 @@ function analyzePlayerCCAndTrinketUncached(
         // and the hunter's NEXT trap landing on the shaman inside the first
         // one's 60 s erased the credit). An area that stands on — a Ring of
         // Frost the shaman walks into after the totem — is still this
-        // cast's landing (branch review 85-tk-L5-T512-1 #1).
-        if (!landedOnPlayer({ ...cast, srcUnitId: caster.id }, true)) {
+        // cast's landing (branch review 85-tk-L5-T512-1 #1). The caster's
+        // landing at the redirect's own instant withholds it whatever cast
+        // it came from: the gate reads exactly that off the line.
+        if (!landedOnPlayer({ ...cast, srcUnitId: caster.id }, true, true)) {
           const castTimeMs = cast.logLine.timestamp;
           // the totem the spell went into, when the log names it: its owner
           // is the shaman credited (codex R6C-14 #2, c67114fb r1: a Mind

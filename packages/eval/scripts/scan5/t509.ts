@@ -20,17 +20,30 @@
  *    `hard control, no landing line` (pipeline T512, 5b724629 r5 0:10: a
  *    Freezing Trap IMMUNE on the totem lost its credit to the next trap
  *    landing on the shaman inside 60 s) when the spell is a control cast
- *    (`isControlCast`, the credit's own test) and no `[CC ON TEAM] <shaman>
- *    ← <spell>` line stands in the redirect's second or the next. Outside
- *    the total: `root, no credit (R143)` — user ruling 2026-12-03, only
- *    hard control earns the credit — and `landed on the shaman` (the
- *    credit asks `landedOnPlayer`).
+ *    (`isControlCast`, the credit's own test) and the log has no aura of
+ *    that name starting on the shaman within `CC_LANDED_MATCH_WINDOW_MS` of
+ *    the row that put it into the totem — the instant the gate calls
+ *    certain. Outside the total: `root, no credit (R143)` — user ruling
+ *    2026-12-03, only hard control earns the credit — and `landed on the
+ *    shaman`. Not mirrored: the producer also withholds the credit for a
+ *    standing area the shaman walks into later (`landedOnPlayer`,
+ *    `ownTrigger`); such a line would count here.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
+import { CC_LANDED_MATCH_WINDOW_MS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { isGroundingTotemTarget } from "@gladlog/analysis/src/utils/groundingRedirects";
 
-import { fmtS, type IRoundCtx, secOf, successesOf, tsOf } from "./ctx";
+import {
+  APPLIED,
+  ev,
+  fmtS,
+  type IRoundCtx,
+  REFRESH,
+  secOf,
+  successesOf,
+  tsOf,
+} from "./ctx";
 
 export const CHECKS = ["groundedNoShamanCredit"] as const;
 const LANDED = "player caster, landed on the shaman";
@@ -58,23 +71,23 @@ interface IGroundedLine {
   pid: string;
 }
 
-/** is the spell the line names a control cast — by the ids of the rows
- * that put it into a totem in the line's second (a cast aimed at one, an
- * IMMUNE row on one) */
-function hardControl(ctx: IRoundCtx, sec: number, spell: string): boolean {
-  const inSec = (r: any) => Math.floor((tsOf(r) - ctx.start) / 1000) === sec;
-  const named = (r: any) =>
-    !!r.spellId &&
-    getEnglishSpellName(String(r.spellId), r.spellName ?? "") === spell &&
-    isGroundingTotemTarget(r.destUnitId, r.destUnitName);
-  for (const u of ctx.units as any[]) {
+/** the rows that put the spell the line names into a totem in the line's
+ * second: a cast aimed at one, an IMMUNE row on one */
+function rowsIntoTotem(ctx: IRoundCtx, sec: number, spell: string): any[] {
+  const out: any[] = [];
+  for (const u of ctx.units as any[])
     for (const r of [
       ...successesOf(u),
       ...((u.missesOut ?? []) as any[]).filter((m) => m.missType === "IMMUNE"),
     ])
-      if (inSec(r) && named(r) && isControlCast(String(r.spellId))) return true;
-  }
-  return false;
+      if (
+        Math.floor((tsOf(r) - ctx.start) / 1000) === sec &&
+        !!r.spellId &&
+        getEnglishSpellName(String(r.spellId), r.spellName ?? "") === spell &&
+        isGroundingTotemTarget(r.destUnitId, r.destUnitName)
+      )
+        out.push(r);
+  return out;
 }
 
 export function run(ctx: IRoundCtx): void {
@@ -136,26 +149,27 @@ export function run(ctx: IRoundCtx): void {
       continue;
     const l = g.line;
     const caster = m[2]!;
-    const landed = ctx.lines.some((x) => {
-      const t =
-        /^\s*(\d+:\d\d)\s+\[CC ON TEAM\]\s+(\d+)\([^)]*\) ← (.+?) \(by /.exec(
-          x,
-        );
-      return (
-        !!t &&
-        t[2] === m[4] &&
-        t[3] === m[3] &&
-        secOf(t[1]!) >= sec &&
-        secOf(t[1]!) <= sec + 1
-      );
-    });
+    // the same instant, off the log's own timestamps (branch review
+    // 85-tk-L5-T512-1 #2: the printed second and the next misread a
+    // landing 0.2 s before the redirect and one 1.8 s after it)
+    const rows = rowsIntoTotem(ctx, sec, g.spell);
+    const landed = ((shaman.auraEvents ?? []) as any[]).some(
+      (a) =>
+        (ev(a) === APPLIED || ev(a) === REFRESH) &&
+        !!a.spellId &&
+        getEnglishSpellName(String(a.spellId), a.spellName ?? "") === g.spell &&
+        rows.some(
+          (r) => Math.abs(tsOf(a) - tsOf(r)) <= CC_LANDED_MATCH_WINDOW_MS,
+        ),
+    );
+    const hard = rows.some((r) => isControlCast(String(r.spellId)));
     ctx.violate(
       "groundedNoShamanCredit",
       /\)'s /.test(caster)
         ? "summon caster"
         : landed
           ? LANDED
-          : hardControl(ctx, sec, g.spell)
+          : hard
             ? HARD
             : ROOT,
       ctx.start + sec * 1000,
