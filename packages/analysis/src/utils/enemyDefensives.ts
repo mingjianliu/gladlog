@@ -46,9 +46,9 @@ import spellIdListsData, {
   ENEMY_INVISIBILITY_AURAS,
   ENEMY_ONLY_SAVE_IDS,
   ENEMY_PROC_SAVES,
-  procSaveLastsItsAura,
   ENEMY_REDIRECT_SAVE_IDS,
   type EnemyProcSaveEffect,
+  procSaveLastsItsAura,
 } from "../data/spellIdLists";
 import {
   immunityCoversSpell,

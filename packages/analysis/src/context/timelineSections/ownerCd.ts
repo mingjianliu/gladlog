@@ -42,6 +42,7 @@ import {
   THROUGHPUT_EMPOWER_DEFENSIVE_IDS,
   timingContextWithLabel,
 } from "../../utils/cooldowns";
+import { enemyTargetReaches } from "../../utils/deathOutcomeAnalysis";
 import { AOE_CC_LANDING_WINDOW_S } from "../../utils/drAnalysis";
 import { observedCastEndMs } from "../../utils/enemyCDs";
 import {
@@ -53,7 +54,6 @@ import {
   healAbsorbUseOf,
   healerCreditOf,
 } from "../../utils/healAbsorbSave";
-import { enemyTargetReaches } from "../../utils/deathOutcomeAnalysis";
 import { documentRecordsAttackSpell } from "../../utils/incomingPressure";
 import { fmtTime, fmtWholeSeconds } from "../../utils/renderGrid";
 import { buildRosterSides } from "../../utils/rosterSide";

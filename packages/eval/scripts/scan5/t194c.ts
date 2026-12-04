@@ -81,7 +81,6 @@ import {
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { unitCooldownLedger } from "@gladlog/analysis/src/utils/cooldowns";
-import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
   buildCastMatchIndex,
   DISPEL_CAST_MATCH_WINDOW_MS,
@@ -102,6 +101,7 @@ import {
   hiddenPressMs,
   isResyncBatchAt,
 } from "@gladlog/analysis/src/utils/hiddenPress";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
   APPLIED,
