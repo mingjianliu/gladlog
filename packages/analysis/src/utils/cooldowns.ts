@@ -91,6 +91,7 @@ import {
   STACKED_RATE_CARRIERS,
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
+  timeSpiralPressInstantMs,
   unitsOwnedBy,
   upToCooldownPctFor,
 } from "../data/talentScriptedCooldowns";
@@ -8142,11 +8143,10 @@ function buildCooldownEntry(
     );
   // Time Spiral (GH #176): the cast rows that consumed the unit's aura — a
   // press that neither spends a charge nor restarts the cooldown
-  const spiralMs = timeSpiralFreePressMs(
-    unit,
-    spell.spellId,
-    castRawCasts.map((c) => matchStartMs + c.timeSeconds * 1000),
+  const spiralRowsMs = castRawCasts.map(
+    (c) => matchStartMs + c.timeSeconds * 1000,
   );
+  const spiralMs = timeSpiralFreePressMs(unit, spell.spellId, spiralRowsMs);
   const spiralFree = new Set<ICooldownCast>(
     castRawCasts.filter((c) =>
       spiralMs.some(
@@ -8350,6 +8350,22 @@ function buildCooldownEntry(
       spendSlot(c);
       capFunded.add(c);
     }
+  }
+  // pipeline T510: a free press whose row is written at its landing (Heroic
+  // Leap) was made at the aura's REMOVED — the press's own instant, the one
+  // its [PRESS] line prints (`timeSpiralPressInstantMs`). Set after the fold
+  // above, which pairs presses by their rows; a free press spends nothing,
+  // so no reading of the fold moves with it
+  for (const c of spiralFree) {
+    const rowMs = matchStartMs + c.timeSeconds * 1000;
+    const pressMs = timeSpiralPressInstantMs(
+      unit,
+      spell.spellId,
+      spiralRowsMs,
+      spiralRowsMs.find((ms) => Math.abs(ms - rowMs) < 1) ?? rowMs,
+    );
+    if (pressMs !== undefined && Math.abs(pressMs - rowMs) >= 1)
+      c.timeSeconds = (pressMs - matchStartMs) / 1000;
   }
 
   // Presses of another spell from the same DB2 charge pool

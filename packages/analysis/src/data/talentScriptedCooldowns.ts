@@ -3816,6 +3816,32 @@ export function timeSpiralFreePressMs(
   spellId: string,
   castMs: readonly number[],
 ): number[] {
+  return timeSpiralFreePressPairs(unit, spellId, castMs).map((p) => p.rowMs);
+}
+
+/** pipeline T510: the instant a Time Spiral free press of `spellId` was
+ * made, for its cast row at `rowMs` — the aura's REMOVED for a spell whose
+ * row is written at its landing (`rowAfterRemovedMs`: Heroic Leap's 52174
+ * row 0.56–0.94 s after the consume, d90bd21f r3 16.768 s → 17.389 s), the
+ * row itself otherwise; undefined when the row is no free press. The press
+ * line and the ledger read it, and the gate that re-reads the line
+ * (scan5/offListPress) asks the same function. */
+export function timeSpiralPressInstantMs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  spellId: string,
+  castMs: readonly number[],
+  rowMs: number,
+): number | undefined {
+  return timeSpiralFreePressPairs(unit, spellId, castMs).find(
+    (p) => p.rowMs === rowMs,
+  )?.pressMs;
+}
+
+function timeSpiralFreePressPairs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  spellId: string,
+  castMs: readonly number[],
+): Array<{ rowMs: number; pressMs: number }> {
   const pairMs = new Map(
     Object.entries(TIME_SPIRAL_FREE_PRESSES)
       .filter(([, r]) => r.spellIds.includes(spellId))
@@ -3859,10 +3885,10 @@ export function timeSpiralFreePressMs(
       r - appliedMs >= TIME_SPIRAL_AURA_MS - TIME_SPIRAL_RAN_OUT_SLACK_MS
     );
   };
-  const out: number[] = [];
+  const out: Array<{ rowMs: number; pressMs: number }> = [];
   for (const { r, id, within, rowAfter } of removed) {
     if (rowAfter !== undefined && ranOut(id, r)) continue;
-    const press =
+    const row =
       rowAfter === undefined
         ? castMs
             .filter((c) => c <= r && r - c <= within)
@@ -3870,7 +3896,8 @@ export function timeSpiralFreePressMs(
         : castMs
             .filter((c) => c >= r && c - r <= rowAfter)
             .reduce((best, c) => Math.min(best, c), Number.POSITIVE_INFINITY);
-    if (Number.isFinite(press) && !out.includes(press)) out.push(press);
+    if (Number.isFinite(row) && !out.some((o) => o.rowMs === row))
+      out.push({ rowMs: row, pressMs: rowAfter === undefined ? row : r });
   }
   return out;
 }

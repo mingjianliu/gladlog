@@ -57,6 +57,7 @@ import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffect
 import {
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
+  timeSpiralPressInstantMs,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import { restatedRemovalReading } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
@@ -263,9 +264,25 @@ export function matchPressLines(ctx: IRoundCtx): {
     // renderer's own exclusion; GH #183: a cut Fire Breath at 0:35.4 took
     // the 0:35.99 press's line) — but it stays a next press below: the
     // empower could not start unless the spell was ready
+    // a Time Spiral free press logged at its landing is stated at its press
+    // (`timeSpiralPressInstantMs`, the renderer's own instant; pipeline
+    // T510)
+    const pressAtOf = (c: any): number =>
+      timeSpiralPressInstantMs(
+        unit,
+        canonicalSpellId(String(c.spellId)),
+        named
+          .filter(
+            (o) =>
+              canonicalSpellId(String(o.spellId)) ===
+              canonicalSpellId(String(c.spellId)),
+          )
+          .map(tsOf),
+        tsOf(c),
+      ) ?? tsOf(c);
     const press = presses.filter(
       (c) =>
-        Math.floor((tsOf(c) - ctx.start) / 1000) === second &&
+        Math.floor((pressAtOf(c) - ctx.start) / 1000) === second &&
         !unreleasedHoldMs(unit, String(c.spellId), [tsOf(c)]).length,
     )[k];
     if (press && /\bfree press\b/.test(m[5] ?? "")) freeRows.add(press);

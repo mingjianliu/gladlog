@@ -43,6 +43,7 @@ import { SpellTag } from "../data/spellTypes";
 import { PRESS_OUTCOME_AURAS } from "../data/talentDurationTooltips";
 import {
   timeSpiralEchoMs,
+  timeSpiralPressInstantMs,
   UNPRICED_COOLDOWN_TALENTS,
 } from "../data/talentScriptedCooldowns";
 import {
@@ -1852,7 +1853,24 @@ export function extractOffListPresses(
       if (unreleasedHoldMs(unit, c.spellId, [at]).length) continue;
       const entry = unitCooldownEntry(unit, combat, c.spellId);
       if (!entry) continue;
-      const t = (at - combat.startTime) / 1000;
+      // a Time Spiral free press logged at its landing (Heroic Leap) is
+      // stated at its press, the aura's REMOVED — the instant the ledger
+      // keeps for it (`timeSpiralPressInstantMs`, pipeline T510)
+      const button = canonicalSpellId(c.spellId);
+      const pressAt =
+        timeSpiralPressInstantMs(
+          unit,
+          button,
+          rows
+            .filter(
+              (r) =>
+                r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+                canonicalSpellId(String(r.spellId)) === button,
+            )
+            .map((r) => r.logLine.timestamp),
+          at,
+        ) ?? at;
+      const t = (pressAt - combat.startTime) / 1000;
       const dur = pressDuration(unit, c, allUnits, rows, roundEndAtMs);
       const cut = dur
         ? pressEffectCutShort(dur, unit, c, allUnits, rows, roundEndAtMs)

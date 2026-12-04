@@ -19,6 +19,7 @@ import {
   TIME_SPIRAL_PAIR_MS,
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
+  timeSpiralPressInstantMs,
 } from "../src/data/talentScriptedCooldowns";
 import {
   cdAvailableAt,
@@ -84,6 +85,14 @@ describe("Time Spiral — the free movement press", () => {
     expect(timeSpiralFreePressMs(out, LEAP, [T0 + 50_600])).toEqual([]);
     // the other classes' rows keep the row-first pairing
     expect(TIME_SPIRAL_FREE_PRESSES[ROGUE_SPIRAL]!.rowAfterRemovedMs).toBe(
+      undefined,
+    );
+    // pipeline T510: the landing row's press is the aura's REMOVED; a row
+    // that is no free press has none
+    expect(timeSpiralPressInstantMs(u, LEAP, rows, T0 + 53_137)).toBe(
+      T0 + 52_516,
+    );
+    expect(timeSpiralPressInstantMs(u, LEAP, rows, T0 + 46_438)).toBe(
       undefined,
     );
   });
