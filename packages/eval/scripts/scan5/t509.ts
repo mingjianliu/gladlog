@@ -73,8 +73,12 @@ interface IGroundedLine {
 
 /** the rows that put the spell the line names into a totem in the line's
  * second: a cast aimed at one, an IMMUNE row on one */
-function rowsIntoTotem(ctx: IRoundCtx, sec: number, spell: string): any[] {
-  const out: any[] = [];
+function rowsIntoTotem(
+  ctx: IRoundCtx,
+  sec: number,
+  spell: string,
+): Array<{ r: any; casterId: string }> {
+  const out: Array<{ r: any; casterId: string }> = [];
   for (const u of ctx.units as any[])
     for (const r of [
       ...successesOf(u),
@@ -86,7 +90,7 @@ function rowsIntoTotem(ctx: IRoundCtx, sec: number, spell: string): any[] {
         getEnglishSpellName(String(r.spellId), r.spellName ?? "") === spell &&
         isGroundingTotemTarget(r.destUnitId, r.destUnitName)
       )
-        out.push(r);
+        out.push({ r, casterId: u.id as string });
   return out;
 }
 
@@ -158,11 +162,18 @@ export function run(ctx: IRoundCtx): void {
         (ev(a) === APPLIED || ev(a) === REFRESH) &&
         !!a.spellId &&
         getEnglishSpellName(String(a.spellId), a.spellName ?? "") === g.spell &&
+        // that caster's, or its summon's (branch review 85-tk-L5-T512-1c:
+        // another caster's landing excused a missing credit)
         rows.some(
-          (r) => Math.abs(tsOf(a) - tsOf(r)) <= CC_LANDED_MATCH_WINDOW_MS,
+          (x) =>
+            Math.abs(tsOf(a) - tsOf(x.r)) <= CC_LANDED_MATCH_WINDOW_MS &&
+            (a.srcUnitId === x.casterId ||
+              (ctx.units as any[]).some(
+                (u) => u.id === a.srcUnitId && u.ownerId === x.casterId,
+              )),
         ),
     );
-    const hard = rows.some((r) => isControlCast(String(r.spellId)));
+    const hard = rows.some((x) => isControlCast(String(x.r.spellId)));
     ctx.violate(
       "groundedNoShamanCredit",
       /\)'s /.test(caster)
