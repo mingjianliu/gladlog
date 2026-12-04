@@ -2843,7 +2843,7 @@ export function hpAtPress(
           pairedAsRule()));
     // …and a heal the unit pressed itself, logged in the press's ms before
     // its cast row, is the cut when the press has no heal of its own
-    // (after the loop; global2's call on T495, 2026-12-03): 73296efc r6
+    // (after the loop; user ruling R146, 2026-12-03): 73296efc r6
     // 0:45, Holy Ritual 34.6 %, the hunter's own Exhilaration 55.1 %, then
     // Survival of the Fittest's cast row — 35 %. A press with its own heal
     // keeps that row as the cut, whatever else healed (fact8 D14): 5490dd17

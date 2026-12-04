@@ -521,7 +521,7 @@ describe("hpAtPress", () => {
     });
   });
 
-  it("T495（global2 裁决 a）：按键那一毫秒、施法行之前、自己按出的治疗是切点——它之前写的读数算（73296efc r6 0:45，35 % 不是 24 %）", () => {
+  it("T495（用户裁决 R146）：按键那一毫秒、施法行之前、自己按出的治疗是切点——它之前写的读数算（73296efc r6 0:45，35 % 不是 24 %）", () => {
     const SOTF = "264735";
     const EXH = "109304";
     const row = (ms: number, lineIndex: number, cur: number) => ({
