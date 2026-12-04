@@ -8,7 +8,10 @@
  * its closure inputs now arrive through `ctx`. Output is pinned by the 605-file
  * acceptanceCapture context hash.
  */
-import { isGhostAtRenderSecond } from "../../utils/combatStates";
+import {
+  isGhostAtRenderSecond,
+  isGhostAtRenderSecondOf,
+} from "../../utils/combatStates";
 import { gridHpPct, isDeadAtRenderSecond } from "../../utils/cooldowns";
 import { fmtTime } from "../../utils/renderGrid";
 import type { TimelineCtx } from "./ctx";
@@ -45,6 +48,14 @@ export function emitStateEntries(
   // like a death — a tick is due (inside the same emission gates as any other)
   const statusOf = (p: { isDead: boolean; isGhost: boolean }) =>
     p.isGhost ? "ghost" : p.isDead ? "dead" : "alive";
+  // the caller's intervals, else the unit's own aura rows — the reading the
+  // `[MATCH END]` row takes (`isGhostAtRenderSecondOf`), so the two agree
+  // when a caller passes no list (T514, branch review 85-tk-L5-T514-1 #1)
+  const ghostAt = (unit: (typeof friendlyHpUnits)[number]["unit"], t: number) =>
+    spiritOfRedemptionIntervals.some(
+      (i) =>
+        i.player.name === unit.name && isGhostAtRenderSecond(i.intervals, t),
+    ) || isGhostAtRenderSecondOf(unit, matchStartMs, t);
   const STATE_MIN_GAP_SECONDS = 3;
   let lastStateEmitT = -100;
 
@@ -55,10 +66,7 @@ export function emitStateEntries(
     const currentFriendlies = friendlyHpUnits.map(({ unit, label }) => {
       let isDead = isDeadAtRenderSecond(unit, matchStartMs, t);
 
-      const isGhost = spiritOfRedemptionIntervals.some(
-        (i) =>
-          i.player.name === unit.name && isGhostAtRenderSecond(i.intervals, t),
-      );
+      const isGhost = ghostAt(unit, t);
 
       const clamped = gridHpPct(unit, tsMs);
 
@@ -81,11 +89,7 @@ export function emitStateEntries(
         ? enemyHpUnits.map(({ unit, label }) => {
             let isDead = isDeadAtRenderSecond(unit, matchStartMs, t);
 
-            const isGhost = spiritOfRedemptionIntervals.some(
-              (i) =>
-                i.player.name === unit.name &&
-                isGhostAtRenderSecond(i.intervals, t),
-            );
+            const isGhost = ghostAt(unit, t);
 
             const clamped = gridHpPct(unit, tsMs);
 

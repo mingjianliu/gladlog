@@ -62,9 +62,11 @@ export function run(ctx: IRoundCtx): void {
         G,
         !ghost
           ? "ghost printed, not in the form"
-          : says.startsWith("dead")
+          : says.startsWith("dead") &&
+              // a recorded death (branch review 85-tk-L5-T514-1 #2)
+              (unit.deathRecords ?? []).length > 0
             ? DEAD_ROW
-            : "a number or ? printed in the form",
+            : "a number, ? or an unrecorded death printed in the form",
         tMs,
         `${unit.name}#endghost`,
         `[MATCH END] ${h[1]} prints ${says} for ${unit.name}; Spirit of Redemption at that second: ${ghost}`,
