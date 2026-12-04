@@ -178,7 +178,9 @@ describe("MatchStore 懒加载路径", () => {
 
   it("未标记、第 0 轮也没有 victimId(GH #256 Pa5 的老文档):有 raw.txt 才整档打开", async () => {
     const s = setup();
-    const inner = s as unknown as { index: Map<string, Record<string, unknown>> };
+    const inner = s as unknown as {
+      index: Map<string, Record<string, unknown>>;
+    };
     const { absorbVictims: _drop, ...meta } = inner.index.get(id)!;
     inner.index.set(id, meta);
     // no raw.txt: nothing can backfill it, the lazy path stays (codex T469-1b #2)
@@ -286,7 +288,12 @@ describe("MatchStore 懒加载路径", () => {
     >;
     writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads }));
     const map = setup2().roundLobbyMap();
-    expect(map.get(id)).toEqual({ lobbyId: id, index: 0, startTime: 1, win: true });
+    expect(map.get(id)).toEqual({
+      lobbyId: id,
+      index: 0,
+      startTime: 1,
+      win: true,
+    });
     expect(map.get("r2")).toEqual({
       lobbyId: id,
       index: 1,
@@ -302,6 +309,65 @@ describe("MatchStore 懒加载路径", () => {
     // a malformed v2 (heads not an array) maps nothing and does not throw
     writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads: {} }));
     expect(setup2().roundLobbyMap().size).toBe(0);
+  });
+
+  it("自愈改写了 shuffle 的 match.json → 等在途的构建结束后重建 v2 sidecar,第 2 轮起照样找得到大厅(B284 #3)", async () => {
+    const matchDir = join(dir, id);
+    const writeV2 = () => {
+      writeSidecar(matchDir, readFileSync(join(matchDir, "match.json")));
+      const idxPath = join(matchDir, "rounds.idx.json");
+      const v1 = JSON.parse(readFileSync(idxPath, "utf-8")) as object;
+      writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads }));
+    };
+    const run = async (changed: boolean) => {
+      const s = setup();
+      writeV2();
+      expect(s.roundLobbyMap().get("r2")?.lobbyId).toBe(id);
+      const inner = s as unknown as {
+        index: Map<string, Record<string, unknown>>;
+        idxBuilding: Map<string, Promise<boolean>>;
+        runSlimHeal: (f: string) => Promise<{ ok: boolean; changed?: boolean }>;
+        runRoundsIdxBuild: (x: string) => Promise<boolean>;
+        queueSlimHeal: (x: string) => Promise<void> | undefined;
+      };
+      inner.index.set(id, { ...inner.index.get(id), slimmed: false });
+      inner.runSlimHeal = async (f) => {
+        // the worker writes the slimmed doc back: size and mtime move
+        if (changed) writeFileSync(f, `${readFileSync(f, "utf-8")}\n`);
+        return { ok: true, changed };
+      };
+      const built: string[] = [];
+      inner.runRoundsIdxBuild = async (x) => {
+        built.push(x);
+        writeV2();
+        return true;
+      };
+      // a build already running read the bytes before the heal
+      let finishInFlight!: () => void;
+      inner.idxBuilding.set(
+        id,
+        new Promise<boolean>((r) => {
+          finishInFlight = () => r(true);
+        }),
+      );
+      await inner.queueSlimHeal(id);
+      if (changed) expect(s.roundLobbyMap().has("r2")).toBe(false);
+      expect(built).toEqual([]);
+      inner.idxBuilding.delete(id);
+      finishInFlight();
+      await new Promise((r) => setTimeout(r, 0));
+      return { s, built };
+    };
+    const healed = await run(true);
+    expect(healed.built).toEqual([id]);
+    expect(healed.s.roundLobbyMap().get("r2")).toEqual({
+      lobbyId: id,
+      index: 1,
+      startTime: 500,
+      win: false,
+    });
+    // mutation: a heal that wrote nothing back leaves the sidecar alone
+    expect((await run(false)).built).toEqual([]);
   });
 
   it("启动回填:v1 sidecar 照样懒打开，但会被重建成 v2;v2 跳过(GH #255 M4)", async () => {

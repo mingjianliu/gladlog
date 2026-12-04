@@ -1403,6 +1403,22 @@ export class MatchStore {
   /** Dedup in-flight self-heals; once the worker finishes, set the meta flag
    * and invalidate the byte cache (which still holds the fat copy). */
   private healing = new Map<string, Promise<void>>();
+  /** The self-heal worker (a field so tests can stand in for the build
+   * output vitest does not have). */
+  private runSlimHeal = runSlimHealWorker;
+  /**
+   * B284 #3 (T446 x T461): a heal that rewrote a shuffle's match.json moved
+   * its size / mtime, so the rounds sidecar no longer validates and
+   * `roundLobbyMap` silently drops the lobby — rounds 2+ lose their lobby id
+   * and index until the next open or startup. Rebuild it now, after any build
+   * already in flight (that one read the bytes before the heal).
+   */
+  private rebuildRoundsIdxAfterHeal(id: string): Promise<boolean> {
+    this.idxCache.delete(id);
+    const inFlight = this.idxBuilding.get(id);
+    const rebuild = () => this.runRoundsIdxBuild(id);
+    return inFlight ? inFlight.then(rebuild, rebuild) : rebuild();
+  }
   private statedTried = new Set<string>();
   private lobbyTried = new Set<string>();
   /** Queue the heal (deduped); the promise settles when it is done, and is
@@ -1439,11 +1455,13 @@ export class MatchStore {
     if (before?.slimmed && rawPath === undefined && !lobbyPass)
       return undefined;
     if (rawPath !== undefined) this.rawHealing.add(id);
-    const run = runSlimHealWorker(join(dir, "match.json"), rawPath)
+    const run = this.runSlimHeal(join(dir, "match.json"), rawPath)
       .then((res) => {
         if (!res.ok) return;
         const meta = this.index.get(id);
         if (!meta) return;
+        if (res.changed && meta.kind === "shuffle")
+          void this.rebuildRoundsIdxAfterHeal(id);
         const next: StoredMatchMeta = {
           ...meta,
           slimmed: true,
