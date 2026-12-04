@@ -117,6 +117,22 @@ describe("isGroundableMiss — a placed effect the totem walked into (T481 revie
     ).toBe(true);
   });
 
+  it("… also when the totem's row comes inside 100 ms of the placing", () => {
+    const early = at(LogEvent.SPELL_MISSED, 51_296, STUN, "totem") as any;
+    expect(
+      isGroundableMiss(
+        {
+          ...hunter([
+            at(LogEvent.SPELL_CAST_SUCCESS, 51_271, BINDING_SHOT, undefined),
+          ]),
+          missesOut: [early],
+        },
+        early,
+        [shaman(51_221)],
+      ),
+    ).toBe(true);
+  });
+
   it("an aimed cast keeps the same-cast window: a landing 2 s earlier is an earlier cast", () => {
     expect(
       isGroundableMiss(
