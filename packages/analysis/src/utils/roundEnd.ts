@@ -77,7 +77,10 @@ export function roundEndLegend(bracket: string | undefined): string[] {
         // not the bracketed tag: readers find the MATCH END line by it
         "  `the round ended` on any line (`still up …`, `still on them …`, `still channeling …`, `no end logged; …`) = one instant:",
         "    where the analysis stops, the second the timeline's last line (MATCH END) prints — the first death not traded within 5 s",
-        "    (a death on each side within 5 s is a trade, read to its second death), or a player leaving the arena; with neither,",
+        // user ruling R145 (2026-12-03): the parenthesis says what a trade
+        // is and no more — a clause on where a trade's round reads to was
+        // added in review round 3 and taken out again
+        "    (a death on each side within 5 s is a trade), or a player leaving the arena; with neither,",
         "    the end of the log.",
       ];
 }
