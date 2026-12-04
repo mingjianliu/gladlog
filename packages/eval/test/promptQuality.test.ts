@@ -1861,6 +1861,24 @@ describe("checkCcAvoidedLandedConsistency — a CC that landed cannot also have 
     expect(out[0]).toContain("line 1");
   });
 
+  it("T512: a Grounding Totem credit is stamped where the spell went into the totem — a later trap's landing inside 60 s is no twin, one in that second is", () => {
+    const trap =
+      "0:10  [CC AVOIDED?]   3(EShaman): Freezing Trap (by 6(MHunter)) did not land; Grounding Totem (own) active";
+    const lands = (at: string) =>
+      `${at}  [CC ON TEAM]   3(EShaman) ← Freezing Trap (by 6(MHunter)) | 3s [DR: Incapacitate Full]`;
+    expect(checkCcAvoidedLandedConsistency([trap, lands("0:40")])).toEqual([]);
+    expect(checkCcAvoidedLandedConsistency([trap, lands("0:10")])).toHaveLength(
+      1,
+    );
+    // an avoidance of another kind keeps the trap's own landing window
+    expect(
+      checkCcAvoidedLandedConsistency([
+        trap.replace("Grounding Totem (own)", "Phase Shift (own)"),
+        lands("0:40"),
+      ]),
+    ).toHaveLength(1);
+  });
+
   it("a logged miss whose caster's recast landed says so (— recast landed +Ns): that one landing answers it; a second landing, or no tag, still fails (user ruling 2026-10-27)", () => {
     const shroud =
       "2:36  [CC AVOIDED?]   3(PEvoker): Cyclone (by 4(BDruid)) logged IMMUNE; Nullifying Shroud (own) active";

@@ -2568,6 +2568,67 @@ describe("GH #105: a landed CC is never also 'avoided'", () => {
     expect(result.ccInstances.map((c) => c.spellId)).toContain("6789");
     expect(result.ccAvoidedInstances).toHaveLength(0);
   });
+
+  // T512 (5b724629 r5 0:10): the trap went off on the totem; the NEXT trap
+  // landing on the shaman inside the first one's 60 s is another trigger
+  const trapIntoTotem = (landsAtMs: number) => {
+    const player = makeUnit("player-1", {
+      class: CombatUnitClass.Shaman,
+      spec: CombatUnitSpec.Shaman_Restoration,
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "3355",
+          landsAtMs,
+          "enemy-1",
+          "player-1",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "3355",
+          landsAtMs + 3_000,
+          "enemy-1",
+          "player-1",
+        ),
+      ],
+      spellCastEvents: [
+        makeSpellCastEvent("204336", MATCH_START + 10_000, "", "") as any,
+      ],
+    });
+    const enemy = makeEnemy("enemy-1", "EnemyA");
+    enemy.spellCastEvents = [
+      makeSpellCastEvent("187650", MATCH_START + 9_800, "", "") as any,
+    ];
+    (enemy as any).missesOut = [
+      {
+        logLine: {
+          event: LogEvent.SPELL_MISSED,
+          timestamp: MATCH_START + 11_100,
+          parameters: [],
+        },
+        timestamp: MATCH_START + 11_100,
+        spellId: "3355",
+        spellName: "Freezing Trap",
+        missType: "IMMUNE",
+        srcUnitId: "enemy-1",
+        destUnitId: "grounding-totem-id",
+        destUnitName: "Grounding Totem",
+      },
+    ];
+    return analyzePlayerCCAndTrinket(player, [enemy], makeCombat())
+      .ccAvoidedInstances;
+  };
+
+  it("T512: a trap IMMUNE on the totem keeps its credit when the next trap lands on the shaman 30 s on", () => {
+    const avoided = trapIntoTotem(MATCH_START + 41_000);
+    expect(avoided).toHaveLength(1);
+    expect(avoided[0].spellId).toBe("3355");
+    expect(avoided[0].avoidanceSpellName).toBe("Grounding Totem");
+  });
+
+  it("T512: … and none when the trap is on the shaman in that instant", () => {
+    expect(trapIntoTotem(MATCH_START + 11_600)).toHaveLength(0);
+  });
 });
 
 describe("a CC with no REMOVED event closes at its full duration, not at match end (GH #77 gate finding)", () => {

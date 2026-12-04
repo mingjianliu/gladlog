@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the legacy parse objects are untyped */
 /**
  * scan5/t509.ts — pipeline T509 (codex 85-tk-L3-T481-1 #6; 533229d9 r4
  * 0:17 and 0:58): a Warlock pet's Seduction went into a Restoration
@@ -15,22 +16,29 @@
  *    its own (one placement takes one spell: a second redirect that close
  *    is folded into the first credit). Rendered
  *    text only. Kind `summon caster` when the line names the caster as a
- *    player's pet / guardian / totem — the ticket's class. A player
- *    caster's is out of the total, an inventory of what the credit leaves
- *    out by its own rules: `player caster, landed on the shaman` when a
- *    `[CC ON TEAM] <shaman> ← <spell>` line stands in the redirect's second
- *    or the next (the credit asks `landedOnPlayer`), else `player caster,
- *    no landing line` (a root: the credit is for hard control,
- *    `isControlCast`; a trap).
+ *    player's pet / guardian / totem — T509's class. A player caster's:
+ *    `hard control, no landing line` (pipeline T512, 5b724629 r5 0:10: a
+ *    Freezing Trap IMMUNE on the totem lost its credit to the next trap
+ *    landing on the shaman inside 60 s) when the spell is a control cast
+ *    (`isControlCast`, the credit's own test) and no `[CC ON TEAM] <shaman>
+ *    ← <spell>` line stands in the redirect's second or the next. Outside
+ *    the total: `root, no credit (R143)` — user ruling 2026-12-03, only
+ *    hard control earns the credit — and `landed on the shaman` (the
+ *    credit asks `landedOnPlayer`).
  */
-import { fmtS, type IRoundCtx, secOf } from "./ctx";
+import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
+import { isGroundingTotemTarget } from "@gladlog/analysis/src/utils/groundingRedirects";
+
+import { fmtS, type IRoundCtx, secOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = ["groundedNoShamanCredit"] as const;
 const LANDED = "player caster, landed on the shaman";
-const NO_LANDING = "player caster, no landing line";
+const ROOT = "player caster, root, no credit (R143)";
+const HARD = "player caster, hard control, no landing line";
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   `groundedNoShamanCredit|${LANDED}`,
-  `groundedNoShamanCredit|${NO_LANDING}`,
+  `groundedNoShamanCredit|${ROOT}`,
 ]);
 
 /** the producer's fold of two credits on one placement
@@ -48,6 +56,25 @@ interface IGroundedLine {
   caster: string;
   spell: string;
   pid: string;
+}
+
+/** is the spell the line names a control cast — by the ids of the rows
+ * that put it into a totem in the line's second (a cast aimed at one, an
+ * IMMUNE row on one) */
+function hardControl(ctx: IRoundCtx, sec: number, spell: string): boolean {
+  const inSec = (r: any) => Math.floor((tsOf(r) - ctx.start) / 1000) === sec;
+  const named = (r: any) =>
+    !!r.spellId &&
+    getEnglishSpellName(String(r.spellId), r.spellName ?? "") === spell &&
+    isGroundingTotemTarget(r.destUnitId, r.destUnitName);
+  for (const u of ctx.units as any[]) {
+    for (const r of [
+      ...successesOf(u),
+      ...((u.missesOut ?? []) as any[]).filter((m) => m.missType === "IMMUNE"),
+    ])
+      if (inSec(r) && named(r) && isControlCast(String(r.spellId))) return true;
+  }
+  return false;
 }
 
 export function run(ctx: IRoundCtx): void {
@@ -124,7 +151,13 @@ export function run(ctx: IRoundCtx): void {
     });
     ctx.violate(
       "groundedNoShamanCredit",
-      /\)'s /.test(caster) ? "summon caster" : landed ? LANDED : NO_LANDING,
+      /\)'s /.test(caster)
+        ? "summon caster"
+        : landed
+          ? LANDED
+          : hardControl(ctx, sec, g.spell)
+            ? HARD
+            : ROOT,
       ctx.start + sec * 1000,
       `${ctx.roundKey}|${m[4]}|${sec}|${m[3]}`,
       `${fmtS(sec)} ${caster}'s ${m[3]} into ${m[4]}'s Grounding Totem: no [CC AVOIDED?] credit on that shaman`,

@@ -183,7 +183,6 @@ import {
   CC_END_CAUSE_NOT_LOGGED,
   CC_ENDED_BY_LEAD,
   CC_FROM_OWN_TEAM_TAG,
-  CC_LANDED_MATCH_WINDOW_MS,
   CC_LOGGED_END_NOTE_RE_SRC,
   CC_REFRESHED_LEAD,
   CC_REFRESHED_NOTE_RE_SRC,
@@ -2483,12 +2482,14 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
     const at = c
       ? Number(c[1]) * 60 + Number(c[2])
       : Number(m[1]) * 60 + Number(m[2]);
-    const { beforeMs, afterMs } = logged
-      ? {
-          beforeMs: CC_LANDED_MATCH_WINDOW_MS,
-          afterMs: CC_LANDED_MATCH_WINDOW_MS,
-        }
-      : ccLandedMatchWindowMs(m[4]!);
+    // …and so is a Grounding Totem credit: its stamp is the instant the
+    // spell went into the totem (pipeline T512: a later trap landing on the
+    // shaman inside the first trap's 60 s is no contradiction)
+    const intoTotem = /; Grounding Totem\b/.test(line);
+    const { beforeMs, afterMs } = ccLandedMatchWindowMs(
+      m[4]!,
+      logged || intoTotem,
+    );
     // …and only its own caster's landing answers it (the producer's
     // `landedOnPlayer(…, ownTrigger)`: a second shaman's Capacitor Totem
     // stunning the mage in the second the first one's logged IMMUNE is no

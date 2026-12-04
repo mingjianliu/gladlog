@@ -756,10 +756,24 @@ const PULSE_ROWS_SPREAD_MS = 100;
  * (`promptQualityCheck.checkCcAvoidedLandedConsistency`) call this one
  * function, the gate with the name it re-parses.
  */
-export function ccLandedMatchWindowMs(castEnglishName: string): {
+export function ccLandedMatchWindowMs(
+  castEnglishName: string,
+  /** the stamp is the instant the control went off, not its cast — the
+   * log's own failed-control row (`logged <TYPE>`), or the row that put it
+   * into a Grounding Totem: the landing delay is spent, a landing later
+   * than the same instant is another trigger's (pipeline T512, 5b724629 r5
+   * 0:10: a Freezing Trap IMMUNE on the totem, and the next trap landing on
+   * the shaman inside the first one's 60 s erased the credit) */
+  wentOffAtStamp = false,
+): {
   beforeMs: number;
   afterMs: number;
 } {
+  if (wentOffAtStamp)
+    return {
+      beforeMs: CC_LANDED_MATCH_WINDOW_MS,
+      afterMs: CC_LANDED_MATCH_WINDOW_MS,
+    };
   let afterMs = CC_LANDED_MATCH_WINDOW_MS;
   for (const [castId, landing] of Object.entries(AOE_CC_LANDING_WINDOW_S))
     if (landing && getEnglishSpellName(castId) === castEnglishName)
@@ -6226,6 +6240,8 @@ function analyzePlayerCCAndTrinketUncached(
      * per caster at its own instant (`checkCcAvoidedLandedConsistency`). A
      * cast with no row keeps the window's any-landing reading. */
     ownTrigger = false,
+    /** the cast's stamp is the instant it went off (`ccLandedMatchWindowMs`) */
+    wentOffAtStamp = false,
   ): boolean => {
     const atMs = cast.logLine.timestamp - matchStartMs;
     const castName = getEnglishSpellName(
@@ -6234,7 +6250,10 @@ function analyzePlayerCCAndTrinketUncached(
     );
     // FT-T16 (D14): a control with a landing delay is matched as far after
     // the cast as it can land (`ccLandedMatchWindowMs`)
-    const { beforeMs, afterMs } = ccLandedMatchWindowMs(castName);
+    const { beforeMs, afterMs } = ccLandedMatchWindowMs(
+      castName,
+      wentOffAtStamp,
+    );
     const sameControl = (id: string | undefined, name: string | undefined) =>
       !!id &&
       (id === cast.spellId || getEnglishSpellName(id, name ?? "") === castName);
@@ -7286,7 +7305,11 @@ function analyzePlayerCCAndTrinketUncached(
           spellName: g.spellName,
           logLine: { timestamp: g.timestampMs },
         };
-        if (!landedOnPlayer(cast)) {
+        // the redirect's stamp is the instant the spell went into the totem
+        // (a cast aimed at it, or its IMMUNE row on it): a landing on the
+        // shaman answers it only at that instant (T512; the gate reads the
+        // same window off the line's `Grounding Totem`)
+        if (!landedOnPlayer(cast, false, true)) {
           const castTimeMs = cast.logLine.timestamp;
           // the totem the spell went into, when the log names it: its owner
           // is the shaman credited (codex R6C-14 #2, c67114fb r1: a Mind
