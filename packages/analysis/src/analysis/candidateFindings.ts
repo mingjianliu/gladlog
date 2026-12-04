@@ -88,8 +88,8 @@ import {
   REPOSITIONING_SPELL_IDS,
 } from "../utils/ccTrinketAnalysis";
 import {
-  STASIS_REPLAY_WINDOW_S,
   stasisReleasePressesMs,
+  stasisReplayHealedUnit,
 } from "../utils/combatStates";
 import {
   annotateDefensiveTimings,
@@ -4145,22 +4145,16 @@ function teamPlayEvents(
                   SELF_SAVE_ANSWER_IDS.has(e.spellId),
               )
               .map((e: any) => (e.logLine.timestamp - combat.startTime) / 1000),
-            // T502 codex -1 #1: a Stasis release whose replayed heals
-            // landed on the unit within the replay window
+            // T502 codex -1 #1: a Stasis release whose replayed spells
+            // healed the unit (codex -1b: their own heals, not another of
+            // the owner's in the same span — `stasisReplayHealedUnit`)
             ownerStasisReleases: (unitId: string) => {
               const target = (
                 Object.values(combat.units ?? {}) as ICombatUnit[]
               ).find((u) => u.id === unitId);
+              if (!target) return [];
               return stasisReleasePressesMs(owner)
-                .filter((ms) =>
-                  (target?.healIn ?? []).some(
-                    (h) =>
-                      h.srcUnitId === owner.id &&
-                      h.logLine.timestamp >= ms &&
-                      h.logLine.timestamp <=
-                        ms + STASIS_REPLAY_WINDOW_S * 1000,
-                  ),
-                )
+                .filter((ms) => stasisReplayHealedUnit(owner, ms, target))
                 .map((ms) => (ms - combat.startTime) / 1000);
             },
             teamSaveCastSeconds: friends.flatMap((f: any) =>

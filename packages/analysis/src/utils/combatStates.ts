@@ -1271,6 +1271,53 @@ export function stasisReleasePressesMs(unit: ICombatUnit): number[] {
   return out.sort((a, b) => a - b);
 }
 
+/**
+ * Whether the spells a Stasis release replayed healed `target`: a heal of a
+ * replayed row's own spell (`isStasisReplayCast`) on the target, logged at
+ * or after that row and inside the replay window, with no press of that
+ * spell by the Evoker between the row and the heal — that heal is the
+ * press's, not the stored dose's. Another of the Evoker's heals on the
+ * target in the same span (a fresh press, a Lifebind tick) is no replayed
+ * spell landing (pipeline T502 codex -1b: 1215 58e8cf55 r1 0:48, the three
+ * replays went to the Evoker and an ally, and the crisis target's Echo was
+ * a separate press 0.24 s after them).
+ */
+export function stasisReplayHealedUnit(
+  owner: ICombatUnit,
+  releaseMs: number,
+  target: Pick<ICombatUnit, "healIn">,
+): boolean {
+  const endMs = releaseMs + STASIS_REPLAY_WINDOW_S * 1000;
+  const rows = stasisReplayCasts(owner, releaseMs);
+  const replays = rows.filter((c) =>
+    isStasisReplayCast(
+      owner,
+      c.spellId,
+      c.logLine.timestamp,
+      c.logLine.lineIndex,
+    ),
+  );
+  return replays.some((r) => {
+    const fromMs = r.logLine.timestamp;
+    const pressedAgain = rows
+      .filter(
+        (c) =>
+          c.spellId === r.spellId &&
+          c.logLine.timestamp > fromMs &&
+          !replays.includes(c),
+      )
+      .map((c) => c.logLine.timestamp);
+    return (target.healIn ?? []).some(
+      (h) =>
+        h.srcUnitId === owner.id &&
+        h.spellId === r.spellId &&
+        h.logLine.timestamp >= fromMs &&
+        h.logLine.timestamp <= endMs &&
+        !pressedAgain.some((ms) => ms <= h.logLine.timestamp),
+    );
+  });
+}
+
 /** The ready aura came off with the Evoker alive: Stasis was released,
  * whether or not a row followed — run out at its 30 s (605 files | the
  * 1215-set: 43 | 142 releases with no release cast sit at 29.9–30.1 s), or

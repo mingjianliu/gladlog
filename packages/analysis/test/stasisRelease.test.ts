@@ -11,6 +11,7 @@ import { emitStasisEntries } from "../src/context/timelineSections/stasis";
 import {
   extractStasisEvents,
   isStasisReplayCast,
+  stasisReplayHealedUnit,
 } from "../src/utils/combatStates";
 
 const combat = { startTime: 0, endTime: 200_000 } as never;
@@ -1549,5 +1550,46 @@ describe("GH #176 — a replayed stored spell is not a press", () => {
       [cast("366155", "Reversion", 111_910)],
     );
     expect(isStasisReplayCast(v, "366155", 111_910)).toBe(false);
+  });
+});
+
+describe("T502 codex -1b — a release counts for the unit its replayed spells healed", () => {
+  const heal = (spellId: string, ms: number): any => ({
+    logLine: { event: LogEvent.SPELL_HEAL, timestamp: ms },
+    srcUnitId: "evoker",
+    spellId,
+  });
+  const evoker = (extra: any[] = []) =>
+    unit(
+      [...storing, aura(LogEvent.SPELL_AURA_REMOVED, "370562", 111_900)],
+      [...storedCasts, ...replays(111_900), ...extra],
+    );
+  it("the replayed Echo's own heal on the unit counts", () => {
+    expect(
+      stasisReplayHealedUnit(evoker(), 111_900, {
+        healIn: [heal("364343", 112_611)],
+      }),
+    ).toBe(true);
+  });
+  it("58e8cf55 r1 shape: an Echo pressed after the replays, and a Lifebind tick, are not the replays landing", () => {
+    expect(
+      stasisReplayHealedUnit(evoker([cast("364343", "Echo", 112_850)]), 111_900, {
+        healIn: [heal("364343", 112_850), heal("373268", 112_300)],
+      }),
+    ).toBe(false);
+  });
+  it("a heal of a replayed spell logged before its replay row, or past the window, is not it", () => {
+    expect(
+      stasisReplayHealedUnit(evoker(), 111_900, {
+        healIn: [heal("364343", 112_000), heal("366155", 113_500)],
+      }),
+    ).toBe(false);
+  });
+  it("a heal of another source is not the owner's", () => {
+    expect(
+      stasisReplayHealedUnit(evoker(), 111_900, {
+        healIn: [{ ...heal("364343", 112_611), srcUnitId: "other" }],
+      }),
+    ).toBe(false);
   });
 });
