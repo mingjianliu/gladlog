@@ -2483,8 +2483,11 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
       ? Number(c[1]) * 60 + Number(c[2])
       : Number(m[1]) * 60 + Number(m[2]);
     // …and so is a Grounding Totem credit: its stamp is the instant the
-    // spell went into the totem (pipeline T512: a later trap landing on the
-    // shaman inside the first trap's 60 s is no contradiction)
+    // spell went into the totem, and the producer leaves a later landing
+    // to a later cast of that caster (`landedOnPlayer(…, ownTrigger)`),
+    // which this text cannot see — the next trap landing on the shaman
+    // inside the first trap's 60 s (pipeline T512). Certain here: the same
+    // caster's landing at that instant.
     const intoTotem = /; Grounding Totem\b/.test(line);
     const { beforeMs, afterMs } = ccLandedMatchWindowMs(
       m[4]!,
@@ -2494,7 +2497,8 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
     // `landedOnPlayer(…, ownTrigger)`: a second shaman's Capacitor Totem
     // stunning the mage in the second the first one's logged IMMUNE is no
     // contradiction)
-    const caster = logged ? CC_LINE_CASTER_ID.exec(line)?.[1] : undefined;
+    const caster =
+      logged || intoTotem ? CC_LINE_CASTER_ID.exec(line)?.[1] : undefined;
     const twin = (landed.get(`${m[3]}\u0000${m[4]}`) ?? [])
       .filter(
         (l) =>

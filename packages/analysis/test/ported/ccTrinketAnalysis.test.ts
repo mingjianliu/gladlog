@@ -2571,7 +2571,7 @@ describe("GH #105: a landed CC is never also 'avoided'", () => {
 
   // T512 (5b724629 r5 0:10): the trap went off on the totem; the NEXT trap
   // landing on the shaman inside the first one's 60 s is another trigger
-  const trapIntoTotem = (landsAtMs: number) => {
+  const trapIntoTotem = (landsAtMs: number, nextTrapAtMs?: number) => {
     const player = makeUnit("player-1", {
       class: CombatUnitClass.Shaman,
       spec: CombatUnitSpec.Shaman_Restoration,
@@ -2598,6 +2598,9 @@ describe("GH #105: a landed CC is never also 'avoided'", () => {
     const enemy = makeEnemy("enemy-1", "EnemyA");
     enemy.spellCastEvents = [
       makeSpellCastEvent("187650", MATCH_START + 9_800, "", "") as any,
+      ...(nextTrapAtMs === undefined
+        ? []
+        : [makeSpellCastEvent("187650", nextTrapAtMs, "", "") as any]),
     ];
     (enemy as any).missesOut = [
       {
@@ -2620,7 +2623,7 @@ describe("GH #105: a landed CC is never also 'avoided'", () => {
   };
 
   it("T512: a trap IMMUNE on the totem keeps its credit when the next trap lands on the shaman 30 s on", () => {
-    const avoided = trapIntoTotem(MATCH_START + 41_000);
+    const avoided = trapIntoTotem(MATCH_START + 41_000, MATCH_START + 39_500);
     expect(avoided).toHaveLength(1);
     expect(avoided[0].spellId).toBe("3355");
     expect(avoided[0].avoidanceSpellName).toBe("Grounding Totem");
@@ -2628,6 +2631,10 @@ describe("GH #105: a landed CC is never also 'avoided'", () => {
 
   it("T512: … and none when the trap is on the shaman in that instant", () => {
     expect(trapIntoTotem(MATCH_START + 11_600)).toHaveLength(0);
+  });
+
+  it("T512: … and none when it lands on the shaman later with no cast in between (an area that stands on)", () => {
+    expect(trapIntoTotem(MATCH_START + 41_000)).toHaveLength(0);
   });
 });
 
