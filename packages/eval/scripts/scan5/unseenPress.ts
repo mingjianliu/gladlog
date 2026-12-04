@@ -7,7 +7,8 @@
  * the running 102543 as APPLIED — read as a press the log never had.
  *
  * Log truth, rows only (the same-named self auras of the printed spell on the
- * printed unit, whichever ids they are):
+ * printed unit, whichever ids they are; `sameNamedSelfAurasUpAt`, shared with
+ * the unseen `[PRESS]` line since pipeline T483):
  *  - the batch row = the first APPLIED of such an aura in the printed second;
  *  - `stillUp`: at that row another run of ANY of those auras was up: its last
  *    row before the batch is an APPLIED / REFRESH, no REMOVED after it, and
@@ -17,12 +18,10 @@
  * Kinds split `sameId` (the aura's own id was up — a re-listing outright) from
  * `sibling` (only a same-named other id was).
  */
-import {
-  getEnglishSpellName,
-  spellEffectData,
-} from "@gladlog/analysis/src/data/spellEffectData";
+import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { sameNamedSelfAurasUpAt } from "@gladlog/analysis/src/utils/hiddenPress";
 
-import { APPLIED, ev, type IRoundCtx, REFRESH, REMOVED, tsOf } from "./ctx";
+import { APPLIED, ev, type IRoundCtx, tsOf } from "./ctx";
 
 export const CHECKS = ["unseenPressStillUp"] as const;
 
@@ -56,20 +55,7 @@ export function run(ctx: IRoundCtx): void {
     if (!batch) continue;
     ctx.bump("unseenPressStillUp");
     const at = tsOf(batch);
-    const upIds = new Set<string>();
-    for (const id of new Set(rows.map((a) => a.spellId as string))) {
-      const before = rows.filter((a) => a.spellId === id && tsOf(a) < at);
-      const last = before[before.length - 1];
-      if (!last || ev(last) === REMOVED) continue;
-      if (ev(last) !== APPLIED && ev(last) !== REFRESH) continue;
-      const d = spellEffectData[id]?.durationSeconds;
-      const hasEndRow = rows.some(
-        (a) => a.spellId === id && ev(a) === REMOVED && tsOf(a) > at,
-      );
-      if (!hasEndRow && d && d > 0 && at > tsOf(last) + (d + 1) * 1000)
-        continue;
-      upIds.add(id);
-    }
+    const upIds = new Set(sameNamedSelfAurasUpAt(unit, name, at));
     if (upIds.size === 0) continue;
     ctx.violate(
       "unseenPressStillUp",

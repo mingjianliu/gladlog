@@ -80,6 +80,7 @@ import {
   hiddenPressCandidates,
   hiddenPressMs,
   isResyncBatchAt,
+  sameNamedSelfAurasUpAt,
 } from "./hiddenPress";
 import { logInstantOf } from "./logEra";
 import {
@@ -2037,6 +2038,11 @@ export function extractOffListPresses(
           at - lifeMs < combat.startTime - UNSEEN_PRESS_PREP_MS &&
           lastOffMs < combat.startTime - UNSEEN_PRESS_PREP_MS
         )
+          continue;
+        // the batch re-lists a copy the log's rows show still up: no press
+        // (the gate's reading, scan5/unseenPress `unseenPressStillUp` —
+        // dac75479 r6: a Dream Breath heal-over-time listed again at 0:25)
+        if (name !== "" && sameNamedSelfAurasUpAt(unit, name, at).length > 0)
           continue;
         // the press has its row: under another id of the button (Deep
         // Breath's aura 1236943 beside its cast 433874), or earlier while

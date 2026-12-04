@@ -25,7 +25,11 @@ import { ensureAnalysisData } from "../src/data/ensure";
 import { OBSERVED_CAST_SPELL_IDS } from "../src/data/observedCastSpellIds";
 import { buffFullDurationForCaster } from "../src/utils/buffDuration";
 import { ENEMY_DEF_UNSEEN_PRESS_TAG } from "../src/utils/enemyDefensives";
-import { canBeHiddenPress, hiddenPressMs } from "../src/utils/hiddenPress";
+import {
+  canBeHiddenPress,
+  hiddenPressMs,
+  sameNamedSelfAurasUpAt,
+} from "../src/utils/hiddenPress";
 import {
   extractOffListPresses,
   type IOffListPress,
@@ -249,6 +253,67 @@ describe("extractOffListPresses — a press made while unseen", () => {
         [150, true],
       ],
     );
+  });
+});
+
+describe("sameNamedSelfAurasUpAt — the log's rows show the copy still up at the batch (dac75479 r6)", () => {
+  const own = (ev: LogEvent, s: number) =>
+    makeAuraEvent(ev, SPRINT, T0 + s * 1000, PID, PID, "BUFF");
+  const upAt = (rows: any[], s: number) =>
+    sameNamedSelfAurasUpAt(rogue(rows), "Sprint", T0 + s * 1000);
+  it("refreshed, listed again, REMOVED only later: up, whatever its official length", () => {
+    const rows = [
+      own(LogEvent.SPELL_AURA_APPLIED, 100),
+      own(LogEvent.SPELL_AURA_REFRESH, 110),
+      ...batchWith(SPRINT, 150),
+      own(LogEvent.SPELL_AURA_REMOVED, 160),
+    ];
+    expect(upAt(rows, 150)).toEqual([SPRINT]);
+  });
+  it("its REMOVED before the batch, no row before the batch, or a lost REMOVED past its length: not up", () => {
+    expect(
+      upAt(
+        [
+          own(LogEvent.SPELL_AURA_APPLIED, 100),
+          own(LogEvent.SPELL_AURA_REMOVED, 108),
+          ...batchWith(SPRINT, 150),
+          own(LogEvent.SPELL_AURA_REMOVED, 160),
+        ],
+        150,
+      ),
+    ).toEqual([]);
+    expect(upAt(batchWith(SPRINT, 150), 150)).toEqual([]);
+    expect(
+      upAt(
+        [own(LogEvent.SPELL_AURA_APPLIED, 100), ...batchWith(SPRINT, 150)],
+        150,
+      ),
+    ).toEqual([]);
+  });
+  it("the unseen line asks it: a copy listed again while up is no press; one that came off is", () => {
+    const relisted = rogue([
+      own(LogEvent.SPELL_AURA_APPLIED, 100),
+      ...batchWith(SPRINT, 150),
+      own(LogEvent.SPELL_AURA_REMOVED, 160),
+    ]);
+    expect(
+      extractOffListPresses(
+        [relisted],
+        combatOf(relisted),
+        T0 + 300_000,
+      ).filter((p) => p.unseen),
+    ).toEqual([]);
+    const again = rogue([
+      own(LogEvent.SPELL_AURA_APPLIED, 100),
+      own(LogEvent.SPELL_AURA_REMOVED, 108),
+      ...batchWith(SPRINT, 150),
+      own(LogEvent.SPELL_AURA_REMOVED, 158),
+    ]);
+    expect(
+      extractOffListPresses([again], combatOf(again), T0 + 300_000)
+        .filter((p) => p.unseen)
+        .map((p) => Math.round(p.timeSeconds)),
+    ).toEqual([150]);
   });
 });
 

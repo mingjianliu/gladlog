@@ -282,6 +282,72 @@ export function ownAuraUpBeforeRow<
   return false;
 }
 
+/**
+ * The unit's own same-named auras on itself that the LOG's rows show up at
+ * `atMs` (a row of a re-stating batch): for each id of that name, its last
+ * row before `atMs` is an APPLIED / REFRESH — no REMOVED after it — and
+ * either its REMOVED is still to come in the log or its official length
+ * + 1 s has not run out (a run whose REMOVED the log lost is not up for
+ * ever). Rows only, no caster-resolved length: the reading scan5/unseenPress
+ * `unseenPressStillUp` checks a `[pressed while unseen]` line against, and
+ * the one the unseen `[PRESS]` line asks before it prints (pipeline T483:
+ * dac75479 r6, a Dream Breath heal-over-time 355941 refreshed at 16.07 s and
+ * listed again at 25.12 s with no REMOVED until 154 s — DB2 gives the aura
+ * 2 s, its real run is set by the empower rank).
+ */
+export function sameNamedSelfAurasUpAt(
+  unit: {
+    id: string;
+    auraEvents?: readonly {
+      spellId?: string | null;
+      spellName?: string | null;
+      srcUnitId: string;
+      destUnitId: string;
+      logLine: { event: string; timestamp: number };
+    }[];
+  },
+  name: string,
+  atMs: number,
+): string[] {
+  const rows = (unit.auraEvents ?? []).filter(
+    (a) =>
+      !!a.spellId &&
+      a.srcUnitId === unit.id &&
+      a.destUnitId === unit.id &&
+      getEnglishSpellName(a.spellId, a.spellName ?? "") === name,
+  );
+  const up: string[] = [];
+  for (const id of new Set(rows.map((a) => a.spellId as string))) {
+    let last: (typeof rows)[number] | undefined;
+    let endsLater = false;
+    for (const a of rows) {
+      if (a.spellId !== id) continue;
+      if (a.logLine.timestamp < atMs) last = a;
+      else if (
+        a.logLine.timestamp > atMs &&
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED
+      )
+        endsLater = true;
+    }
+    if (
+      !last ||
+      (last.logLine.event !== LogEvent.SPELL_AURA_APPLIED &&
+        last.logLine.event !== LogEvent.SPELL_AURA_REFRESH)
+    )
+      continue;
+    const d = spellEffectData[id]?.durationSeconds;
+    if (
+      !endsLater &&
+      d &&
+      d > 0 &&
+      atMs > last.logLine.timestamp + (d + 1) * 1000
+    )
+      continue;
+    up.push(id);
+  }
+  return up;
+}
+
 /** A same-named id that is a press of its own — the form variants of one
  * button (Stampeding Roar 106898 / bear 77761 / cat 77764: each an 8 s aura
  * with the 120 s cooldown in DB2). The ledger's variant-press rule

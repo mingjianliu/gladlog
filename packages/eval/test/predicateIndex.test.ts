@@ -6319,6 +6319,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "canBeHiddenPress",
     mod: hiddenPress,
   },
+  // pipeline T483: a batch row that lists a still-running copy again
+  {
+    file: `${A}/utils/hiddenPress.ts`,
+    symbol: "sameNamedSelfAurasUpAt",
+    mod: hiddenPress,
+  },
   // pipeline T321: a save pressed unseen — could its life have been full
   {
     file: `${A}/utils/enemyDefensives.ts`,
