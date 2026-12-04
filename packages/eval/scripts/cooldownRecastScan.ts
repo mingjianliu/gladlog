@@ -59,6 +59,7 @@ import {
   ON_GCD_SPELL_IDS,
 } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { timeSpiralPressInstantMs } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import {
   enemySourceIds,
   spellPressBlockedAt,
@@ -441,7 +442,28 @@ for (const f of files) {
         // Havoc Metamorphosis landing 200166 logged after the round's end
         // was pressed inside it (codex T310-1d, c964b67e r3: 185.545 s
         // activation, 186.471 s landing, round end 185.725 s)
-        const pressMs = castRowActivationMs(u, pressId, e.logLine.timestamp);
+        // …and a Time Spiral free leap at its press, the aura's REMOVED,
+        // the instant the ledger keeps for it (pipeline T510 codex -1 #4:
+        // d90bd21f r5, 48.9 s in freeAt and 49.5 s here)
+        const button = canonicalSpellId(pressId);
+        const pressMs =
+          timeSpiralPressInstantMs(
+            u,
+            button,
+            (
+              (u.spellCastEvents ?? []) as Array<{
+                logLine: { event: string; timestamp: number };
+                spellId?: string;
+              }>
+            )
+              .filter(
+                (r) =>
+                  r.logLine.event === "SPELL_CAST_SUCCESS" &&
+                  canonicalSpellId(String(r.spellId)) === button,
+              )
+              .map((r) => r.logLine.timestamp),
+            e.logLine.timestamp,
+          ) ?? castRowActivationMs(u, pressId, e.logLine.timestamp);
         if (pressMs > endMs) continue;
         if (isFormReshiftCast(u, e)) continue;
         const id = groupIdOf(pressId, pressMs);

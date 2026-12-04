@@ -262,6 +262,39 @@ describe("gapCloserStateAt", () => {
     expect(at(feral, 110)).toBeNull();
   });
 
+  it("T510 (codex -1 #2): a Time Spiral free Heroic Leap is just used from its press, the aura's REMOVED, through the flight to its landing row", () => {
+    // d90bd21f r3: pressed 16.768 s, landed (the 52174 row) 17.389 s
+    const war = kicker([
+      ["100", 2],
+      ["52174", 17.389],
+    ]);
+    (war as { auraEvents: unknown[] }).auraEvents = [
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        "375258",
+        T0 + 15_000,
+        "ev1",
+        "e1",
+        "BUFF",
+      ),
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED,
+        "375258",
+        T0 + 16_768,
+        "ev1",
+        "e1",
+        "BUFF",
+      ),
+    ];
+    const mid = at(war, 17.078);
+    expect(mid).toMatchObject({ state: "used", spellId: "52174" });
+    expect((mid as { agoS: number }).agoS).toBeCloseTo(0.31, 2);
+    expect(gapCloserPressesOf(war, combatOf(war))[1]).toMatchObject({
+      atMs: T0 + 16_768,
+      landedMs: T0 + 17_389,
+    });
+  });
+
   it("T359: a Metamorphosis press dated at its aura is just used before the 200166 landing row (codex 85-tk-L10-T359-1 #2)", () => {
     const dh = kicker([["200166", 33.809]], CombatUnitSpec.DemonHunter_Havoc);
     (dh as { auraEvents: unknown[] }).auraEvents = [

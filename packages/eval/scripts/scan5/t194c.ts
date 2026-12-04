@@ -77,6 +77,7 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
+  timeSpiralPressInstantMs,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { unitCooldownLedger } from "@gladlog/analysis/src/utils/cooldowns";
@@ -253,11 +254,20 @@ function passiveDispelPartPressedForm(ctx: IRoundCtx): void {
  * spell, over the cast rows of its button (a gap closer's other ids log the
  * same press — Heroic Leap's 52174), with the rows that echo one. */
 function timeSpiralFreeRows(unit: any): {
-  free: Array<{ ms: number; spellId: string; ids: readonly string[] }>;
+  free: Array<{
+    ms: number;
+    pressMs: number;
+    spellId: string;
+    ids: readonly string[];
+  }>;
   echoMs: Set<number>;
 } {
-  const free: Array<{ ms: number; spellId: string; ids: readonly string[] }> =
-    [];
+  const free: Array<{
+    ms: number;
+    pressMs: number;
+    spellId: string;
+    ids: readonly string[];
+  }> = [];
   const echoMs = new Set<number>();
   const casts = successesOf(unit);
   // movement rows only (a `notMovement` row — the Mistweaver set's kicks,
@@ -274,7 +284,16 @@ function timeSpiralFreeRows(unit: any): {
         .map(tsOf);
       for (const ms of timeSpiralFreePressMs(unit, spellId, castMs))
         if (!free.some((f) => f.ms === ms && f.ids === ids))
-          free.push({ ms, spellId, ids });
+          free.push({
+            ms,
+            // the press itself, which the [PRESS] line prints (a landing
+            // row's is the aura's REMOVED: pipeline T510 codex -1 #4,
+            // cb6f3e66 r4 2:08 pressed, 2:09 landed)
+            pressMs:
+              timeSpiralPressInstantMs(unit, spellId, castMs, ms) ?? ms,
+            spellId,
+            ids,
+          });
       for (const ms of timeSpiralEchoMs(unit, spellId, castMs)) echoMs.add(ms);
     }
   return { free, echoMs };
@@ -289,9 +308,9 @@ function timeSpiralFreePressOnCooldown(ctx: IRoundCtx): void {
         ctx.violate(
           TS,
           TS_EXPOSURE,
-          f.ms,
+          f.pressMs,
           `${u.id}#${f.spellId}#${f.ms}`,
-          `${u.name} ${nameOf(f.spellId)} free under Time Spiral at ${fmtS((f.ms - ctx.start) / 1000)}`,
+          `${u.name} ${nameOf(f.spellId)} free under Time Spiral at ${fmtS((f.pressMs - ctx.start) / 1000)}`,
         );
       }
   for (const row of (ctx.menu ?? "").split("\n")) {
@@ -338,7 +357,7 @@ function timeSpiralFreePressOnCooldown(ctx: IRoundCtx): void {
         `kick-eaten outRangeable=yes: ${cut.spellName} stated on cooldown after a free press`,
         toMs,
         factId,
-        `${unit.name}: without its ${closers.length} Time Spiral free press rows the gap closer reads ${cut.state} over ${castStart}–${t}s; free at ${closers.map((f) => fmtS((f.ms - ctx.start) / 1000)).join(", ")}`,
+        `${unit.name}: without its ${closers.length} Time Spiral free press rows the gap closer reads ${cut.state} over ${castStart}–${t}s; free at ${closers.map((f) => fmtS((f.pressMs - ctx.start) / 1000)).join(", ")}`,
         row.trim().slice(0, 240),
       );
       continue;

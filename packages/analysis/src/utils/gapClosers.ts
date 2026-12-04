@@ -42,7 +42,9 @@ import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
 } from "../data/spellEffectData";
+import { timeSpiralPressInstantMs } from "../data/talentScriptedCooldowns";
 import {
+  canonicalSpellId,
   lockCastsOf,
   playerTalentIdSets,
   unitCooldownAvailableAt,
@@ -319,7 +321,29 @@ function gapCloserPresses(
             )
             .sort((a, b) => b - a)[0]
         : undefined;
-    return { atMs: activation ?? landedMs, landedMs, spellId: c.spellId! };
+    // pipeline T510 (codex -1 #2): a Time Spiral free leap's row is its
+    // landing; the press is the aura's REMOVED, the instant its [PRESS] line
+    // and the ledger keep (`timeSpiralPressInstantMs`, d90bd21f r3: pressed
+    // 16.768 s, landed 17.389 s — "used" the whole flight)
+    const button = canonicalSpellId(c.spellId!);
+    const freePress = timeSpiralPressInstantMs(
+      unit,
+      button,
+      (unit.spellCastEvents ?? [])
+        .filter(
+          (r) =>
+            r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            !!r.spellId &&
+            canonicalSpellId(r.spellId) === button,
+        )
+        .map((r) => r.logLine.timestamp),
+      landedMs,
+    );
+    return {
+      atMs: activation ?? freePress ?? landedMs,
+      landedMs,
+      spellId: c.spellId!,
+    };
   });
 }
 
