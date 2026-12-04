@@ -211,10 +211,31 @@ export function formatTimeline(
   const RES_FORBEARANCE_RE = new RegExp(RES_FORBEARANCE_RE_SRC);
   // FT-T04: `cd:Divine Shield(Forbearance Ns)` is legended only when a row
   // carries it (the same convention).
-  // FT-T10: `unit:ghost` is legended only when a [STATE] tick carries it.
-  const ghostRendered = entries.some((e) =>
-    e.lines.some((l) => typeof l === "string" && STATE_GHOST_TOKEN_RE.test(l)),
+  const matchEndLines = buildMatchEndBlock({
+    matchStartMs,
+    matchEndMs,
+    matchEndSeconds,
+    bracket,
+    owner,
+    friends,
+    enemies: enemies ?? [],
+    friendlyDeaths,
+    enemyDeaths,
+    pid,
+    enemyPid,
+  });
+  // FT-T10: `unit:ghost` is legended only when a [STATE] tick carries it —
+  // or the [MATCH END] row does (T514).
+  const matchEndGhostRendered = matchEndLines.some((l) =>
+    /^ {2}(?:friends|enemies) .*:ghost\b/.test(l),
   );
+  const ghostRendered =
+    matchEndGhostRendered ||
+    entries.some((e) =>
+      e.lines.some(
+        (l) => typeof l === "string" && STATE_GHOST_TOKEN_RE.test(l),
+      ),
+    );
   // codex B9 #2: a [DMG SPIKE] whose last second is a ghost second
   const spikeGhostEndRendered = entries.some((e) =>
     e.lines.some(
@@ -574,7 +595,7 @@ export function formatTimeline(
     "    A measurement, not a verdict — the team's CC lines say whether they could act.",
     ...(ghostRendered
       ? [
-          "  `unit:ghost` on a [STATE] line = that priest is in Spirit of Redemption form at that second (pressed, or the",
+          `  \`unit:ghost\` on a [STATE] line${matchEndGhostRendered ? " or the [MATCH END] row" : ""} = that priest is in Spirit of Redemption form at that second (pressed, or the`,
           "    on-death proc): the form has no HP reading, so none is printed.",
         ]
       : []),
@@ -795,21 +816,7 @@ export function formatTimeline(
     }),
   );
 
-  outputLines.push(
-    ...buildMatchEndBlock({
-      matchStartMs,
-      matchEndMs,
-      matchEndSeconds,
-      bracket,
-      owner,
-      friends,
-      enemies: enemies ?? [],
-      friendlyDeaths,
-      enemyDeaths,
-      pid,
-      enemyPid,
-    }),
-  );
+  outputLines.push(...matchEndLines);
 
   // GH #99 item 5 (user ruling 2026-09-22): drop the no-change [RES] rows
   // whose every fact the surviving text already states — same predicate the

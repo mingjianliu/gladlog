@@ -46,6 +46,7 @@ import {
   IPlayerCCTrinketSummary,
 } from "../utils/ccTrinketAnalysis";
 import { isControlledPlayerFlags } from "../utils/charmedPlayer";
+import { isGhostAtRenderSecondOf } from "../utils/combatStates";
 import {
   allyReachTalentNote,
   castSpellName,
@@ -2775,6 +2776,17 @@ export function buildMatchEndBlock(params: {
   // 752313de 2:44: 96 % vs 95 %, a Renew 34 ms past the second). Match-end
   // HP is none of the Shared-Predicate rule's signed exceptions.
   const endGridMs = params.matchStartMs + Math.floor(matchEndSeconds) * 1000;
+  // T514: a priest in Spirit of Redemption form at that second is `ghost`,
+  // as on the `[STATE]` tick of the same second (`isGhostAtRenderSecondOf`,
+  // the tick's own rule) — the form has no HP reading (605 150 | 1215 45
+  // end rows printed a number beside a `ghost` tick).
+  const endSecond = Math.floor(matchEndSeconds);
+  const matchEndHpToken = (u: ICombatUnit): string => {
+    if (isGhostAtRenderSecondOf(u, params.matchStartMs, endSecond))
+      return "ghost";
+    const hp = gridHpPct(u, endGridMs);
+    return hp !== null ? `${hp}%` : "?";
+  };
   const orderedFriendsForEnd = [
     owner,
     ...friends.filter((u) => u.id !== owner.id),
@@ -2784,8 +2796,7 @@ export function buildMatchEndBlock(params: {
       const deathAt = friendDeathTimeByName.get(u.name) ?? 0;
       return `${pid(u.name)}:dead(${fmtTime(deathAt)})`;
     }
-    const hp = gridHpPct(u, endGridMs);
-    return `${pid(u.name)}:${hp !== null ? `${hp}%` : "?"}`;
+    return `${pid(u.name)}:${matchEndHpToken(u)}`;
   });
 
   const enemyParts = enemies.map((u) => {
@@ -2793,8 +2804,7 @@ export function buildMatchEndBlock(params: {
       const deathAt = enemyDeathTimeByName.get(u.name) ?? 0;
       return `${enemyPid(u.name)}:dead(${fmtTime(deathAt)})`;
     }
-    const hp = gridHpPct(u, endGridMs);
-    return `${enemyPid(u.name)}:${hp !== null ? `${hp}%` : "?"}`;
+    return `${enemyPid(u.name)}:${matchEndHpToken(u)}`;
   });
 
   const stateParts: string[] = [];

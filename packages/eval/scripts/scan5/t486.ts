@@ -10,12 +10,24 @@
  *    51 %; 752313de 2:44: 96 % vs 95 %, a Renew 34 ms past the second).
  *    Kinds: `above the grid`, `below the grid`, `no grid reading`, and a
  *    printed `?` where the grid has a reading.
+ *  - `matchEndGhostHp` (pipeline T514): counted — every unit on the row
+ *    that is in Spirit of Redemption form at the line's second
+ *    (`isGhostAtRenderSecondOf`, the `[STATE]` tick's own rule). Violation:
+ *    the row prints a number or `?` for it — the tick of that second says
+ *    `ghost`, the form has no HP reading. Also a violation: `ghost` printed
+ *    for a unit that is not in the form. Outside the total: the row says
+ *    `dead(m:ss)` for a unit the tick calls `ghost` (the death's own time,
+ *    another fact).
  */
+import { isGhostAtRenderSecondOf } from "@gladlog/analysis/src/utils/combatStates";
 import { gridHpPct } from "@gladlog/analysis/src/utils/cooldowns";
 
 import { type IRoundCtx, secOf } from "./ctx";
 
-export const CHECKS = ["matchEndHpOffGrid"] as const;
+export const CHECKS = ["matchEndHpOffGrid", "matchEndGhostHp"] as const;
+
+const DEAD_ROW = "the row says dead(m:ss), the tick says ghost";
+export const OUT_OF_TOTAL = [`matchEndGhostHp|${DEAD_ROW}`] as const;
 
 const HEAD = /^\s*(\d+:\d\d)\s+\[MATCH END\]/;
 const STATE_ROW = /^\s+(?:friends|enemies) /;
@@ -35,6 +47,30 @@ export function run(ctx: IRoundCtx): void {
     const tMs = ctx.start + secOf(h[1]!) * 1000;
     // a `?` is a claim too — "no reading" (codex #1: 3035741a r4 printed
     // `?` for a unit the grid read at 95 %)
+    const sec = secOf(h[1]!);
+    for (const x of row.matchAll(
+      /(\d+)\([^)]*\):(-?\d+%|\?|ghost|dead\([^)]*\))/g,
+    )) {
+      const unit = ctx.unitOfPid(x[1]!);
+      if (!unit) continue;
+      const G = "matchEndGhostHp";
+      const ghost = isGhostAtRenderSecondOf(unit, ctx.start, sec);
+      const says = x[2]!;
+      if (ghost) ctx.bump(G);
+      if (ghost === (says === "ghost")) continue;
+      ctx.violate(
+        G,
+        !ghost
+          ? "ghost printed, not in the form"
+          : says.startsWith("dead")
+            ? DEAD_ROW
+            : "a number or ? printed in the form",
+        tMs,
+        `${unit.name}#endghost`,
+        `[MATCH END] ${h[1]} prints ${says} for ${unit.name}; Spirit of Redemption at that second: ${ghost}`,
+        row.trim().slice(0, 200),
+      );
+    }
     for (const x of row.matchAll(/(\d+)\([^)]*\):(-?\d+%|\?)/g)) {
       const unit = ctx.unitOfPid(x[1]!);
       if (!unit) continue;

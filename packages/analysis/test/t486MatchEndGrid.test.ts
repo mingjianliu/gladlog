@@ -5,11 +5,17 @@
  * (752313de 2:44: 96 % printed, the grid reads 95 %, a Renew 34 ms past the
  * second).
  */
+import { LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import { buildMatchEndBlock } from "../src/context/timelineHelpers";
+import { isGhostAtRenderSecondOf } from "../src/utils/combatStates";
 import { gridHpPct } from "../src/utils/cooldowns";
-import { makeAdvancedAction, makeUnit } from "./ported/testHelpers";
+import {
+  makeAdvancedAction,
+  makeAuraEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 const MAX = 1_000;
 const block = (endSeconds: number, rows: Array<[number, number]>) => {
@@ -63,5 +69,43 @@ describe("[MATCH END] HP reads the grid (T486)", () => {
   it("no row before the second inside the sampler's radius: the first after it", () => {
     expect(block(10.5, [[10_200, 400]]).state).toBe("  friends Owner:40%");
     expect(block(10.5, [[2_000, 400]]).state).toBe("  friends Owner:?");
+  });
+
+  it("T514: a priest in Spirit of Redemption at the printed second is ghost, as on the tick", () => {
+    const priest = makeUnit("unit-1", {
+      name: "Owner",
+      advancedActions: [makeAdvancedAction(163_900, 0, 0, MAX, 700)],
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "27827",
+          162_400,
+          "unit-1",
+          "unit-1",
+          "BUFF",
+        ),
+      ],
+    });
+    const mate = makeUnit("unit-2", {
+      name: "Mate",
+      advancedActions: [makeAdvancedAction(163_900, 0, 0, MAX, 700)],
+    });
+    const row = (endSeconds: number) =>
+      buildMatchEndBlock({
+        matchStartMs: 0,
+        matchEndMs: endSeconds * 1000,
+        matchEndSeconds: endSeconds,
+        owner: priest,
+        friends: [priest, mate],
+        enemies: [],
+        friendlyDeaths: [],
+        enemyDeaths: [],
+        pid: (n) => n,
+        enemyPid: (n) => n,
+      }).at(-1);
+    expect(isGhostAtRenderSecondOf(priest, 0, 164)).toBe(true);
+    expect(row(164.4)).toBe("  friends Owner:ghost Mate:70%");
+    // the second before the form: the grid's number
+    expect(isGhostAtRenderSecondOf(priest, 0, 162)).toBe(false);
   });
 });
