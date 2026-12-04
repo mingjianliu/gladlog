@@ -1,12 +1,7 @@
 import { readFileSync, renameSync, writeFileSync } from "fs";
 import { parentPort, workerData } from "worker_threads";
 
-import { slimStoredDoc } from "../shared/slimDoc";
-import {
-  backfillLobbyStart,
-  backfillStatedStart,
-  openingInstantsOf,
-} from "../shared/statedStartBackfill";
+import { healStoredDoc } from "../shared/healStoredDoc";
 
 /**
  * One-shot self-healing worker (since doc bytes are passed through, main no
@@ -30,6 +25,11 @@ import {
  * `statedStartTime` (shared/statedStartBackfill `backfillLobbyStart`; no
  * raw.txt needed, so it runs on every pass, after the stated heal).
  * `lobbyComplete` = every round carries it now (true for a match).
+ *
+ * And the absorb rows' `victimId` of a document stored before the parser kept
+ * it (GH #256 Pa5, shared/absorbVictimBackfill), from the same raw.txt read;
+ * `absorbVictimsComplete` = every absorb row names its victim now. raw.txt is
+ * only ever read. All of it is one pass, shared/healStoredDoc.
  */
 try {
   const { filePath, rawPath } = workerData as {
@@ -39,19 +39,11 @@ try {
   const doc = JSON.parse(readFileSync(filePath, "utf8")) as {
     data?: { rounds?: Array<{ sequenceNumber: number; linesTotal: number }> };
   };
-  const slimChanged = slimStoredDoc(doc);
-  let stated = { changed: false, complete: false };
-  if (rawPath !== undefined) {
-    let openings: Array<number | null> | null = null;
-    try {
-      openings = openingInstantsOf(readFileSync(rawPath, "utf8"));
-    } catch {
-      /* no raw.txt: only report what the document already carries */
-    }
-    stated = backfillStatedStart(doc, openings);
-  }
-  const lobby = backfillLobbyStart(doc);
-  const changed = slimChanged || stated.changed || lobby.changed;
+  const { changed, statedComplete, lobbyComplete, absorbVictimsComplete } =
+    healStoredDoc(
+      doc,
+      rawPath === undefined ? null : () => readFileSync(rawPath, "utf8"),
+    );
   if (changed) {
     const tmp = filePath + ".slim-tmp";
     writeFileSync(tmp, JSON.stringify(doc));
@@ -66,8 +58,9 @@ try {
   parentPort!.postMessage({
     ok: true,
     changed,
-    statedComplete: stated.complete,
-    lobbyComplete: lobby.complete,
+    statedComplete,
+    lobbyComplete,
+    absorbVictimsComplete,
     roundLinesTotal,
   });
 } catch {

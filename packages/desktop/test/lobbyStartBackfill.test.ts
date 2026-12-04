@@ -103,7 +103,16 @@ describe("backfillLobbyStart", () => {
 });
 
 describe("needsHeal:读档时是否排后台自愈", () => {
-  const base = { id: "x", startTime: 1, endTime: 2, result: "1", storedAt: 1 };
+  // every other mark set (GH #256 Pa5's absorbVictims, T469): what these
+  // cases vary is the lobby / slim / stated marks
+  const base = {
+    id: "x",
+    startTime: 1,
+    endTime: 2,
+    result: "1",
+    storedAt: 1,
+    absorbVictims: true,
+  };
 
   it("已标 statedInstant 但没有 lobbyInstant 的 shuffle → 再自愈一次", () => {
     expect(
@@ -141,6 +150,19 @@ describe("needsHeal:读档时是否排后台自愈", () => {
       needsHeal({
         ...base,
         kind: "shuffle",
+        statedInstant: true,
+        lobbyInstant: true,
+      } as never),
+    ).toBe(true);
+  });
+
+  it("T469:吸收行受害者未确认(absorbVictims 缺)的文档也排一次自愈 —— 与大厅补全同一条路径", () => {
+    const { absorbVictims: _drop, ...noMark } = base;
+    expect(
+      needsHeal({
+        ...noMark,
+        kind: "shuffle",
+        slimmed: true,
         statedInstant: true,
         lobbyInstant: true,
       } as never),

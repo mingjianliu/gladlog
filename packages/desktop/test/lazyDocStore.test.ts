@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -93,6 +94,8 @@ describe("MatchStore 懒加载路径", () => {
       slimmed: true,
       statedInstant: true,
       lobbyInstant: true,
+      // a doc stored by the current parser (GH #256 Pa5 mark)
+      absorbVictims: true,
     });
     return s;
   };
@@ -171,6 +174,22 @@ describe("MatchStore 懒加载路径", () => {
       A,
       A,
     ]);
+  });
+
+  it("未标记、第 0 轮也没有 victimId(GH #256 Pa5 的老文档):有 raw.txt 才整档打开", async () => {
+    const s = setup();
+    const inner = s as unknown as { index: Map<string, Record<string, unknown>> };
+    const { absorbVictims: _drop, ...meta } = inner.index.get(id)!;
+    inner.index.set(id, meta);
+    // no raw.txt: nothing can backfill it, the lazy path stays (codex T469-1b #2)
+    expect((await s.getLazy(id))?.mode).toBe("perRound");
+    // with raw.txt: the whole doc is opened, whose read decides
+    writeFileSync(join(dir, id, "raw.txt"), "x\n");
+    try {
+      expect((await s.getLazy(id))?.mode).toBe("full");
+    } finally {
+      rmSync(join(dir, id, "raw.txt"));
+    }
   });
 
   it("越界轮号:null", async () => {

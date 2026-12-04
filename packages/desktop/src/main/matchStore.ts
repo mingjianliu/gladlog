@@ -154,13 +154,15 @@ export async function readNthLine(
   }
 }
 
-/** Does a stored document still need the background self-heal: not slimmed,
- * no `statedStartTime` (T200), or a shuffle whose rounds lack their lobby's
- * instant (T446). */
+/** Does a stored document still need the background self-heal (one pass,
+ * shared/healStoredDoc): not slimmed, no `statedStartTime` (T200), absorb
+ * rows not yet known to name their victim (GH #256 Pa5), or a shuffle whose
+ * rounds lack their lobby's instant (T446). */
 export function needsHeal(meta: StoredMatchMeta): boolean {
   return (
     !meta.slimmed ||
     !meta.statedInstant ||
+    !meta.absorbVictims ||
     (meta.kind === "shuffle" && !meta.lobbyInstant)
   );
 }
@@ -183,6 +185,7 @@ function runSlimHealWorker(
   changed?: boolean;
   statedComplete?: boolean;
   lobbyComplete?: boolean;
+  absorbVictimsComplete?: boolean;
   roundLinesTotal?: Array<{ seq: number; lines: number }>;
 }> {
   return new Promise((resolve) => {
@@ -300,6 +303,12 @@ export interface StoredMatchMeta {
    * until it has run each round of the report reads its own opening as the
    * lobby. Not used for a match (it has no lobby). */
   lobbyInstant?: boolean;
+  /** Every absorb row of the stored doc names its victim (`victimId`) —
+   * written by the parser since 00ee71108 (2026-08-23), backfilled from
+   * raw.txt by the self-heal worker for a document stored before
+   * (GH #256 Pa5). Missing = not known yet: the read path queues the heal,
+   * which checks the rows and only rewrites the doc when one lacks it. */
+  absorbVictims?: boolean;
   /** Per-round {seq: sequenceNumber, lines: linesTotal} for a shuffle
    * (ascending seq) — used by rawLine provenance to compute the raw.txt line
    * offset (predicate: seq < roundSeq; round numbers are not guaranteed to
@@ -548,6 +557,7 @@ function prepareStoredMatch(
       lobbyInstant: item.rounds.every(
         (r) => r.lobbyStatedStartTime !== undefined,
       ),
+      absorbVictims: true, // and every absorb row's victimId
       roundLinesTotal: [...item.rounds]
         .sort((a, b) => a.sequenceNumber - b.sequenceNumber)
         .map((r) => ({ seq: r.sequenceNumber, lines: r.linesTotal })),
@@ -576,6 +586,7 @@ function prepareStoredMatch(
     ...metaExtras(item as unknown as Parameters<typeof metaExtras>[0]),
     slimmed: true, // slim at write time (compose already trimmed params)
     statedInstant: true, // the parser wrote statedStartTime
+    absorbVictims: true, // and every absorb row's victimId
     structuralIssues: structuralIssueCodes(item),
   };
   return { id, meta, data: { ...item, rawLines: undefined } };
@@ -1019,12 +1030,37 @@ export class MatchStore {
     const cached = this.lru.get(id);
     if (cached !== undefined) return cached;
     try {
-      const buf = await fsp.readFile(
-        join(this.rootDir, safeName(id), "match.json"),
-      );
-      this.lru.set(id, buf);
+      const file = join(this.rootDir, safeName(id), "match.json");
+      // taken before the read: a backfill that finishes while this open is
+      // reading the old file must still be waited for (codex T469-1d)
+      const pendingBefore = this.absorbBackfillPending(id);
+      const inFlightBefore = this.healing.get(id);
+      const buf = await fsp.readFile(file);
+      this.noteAbsorbVictims(id, buf);
       const meta = this.index.get(id);
-      if (meta && needsHeal(meta)) this.queueSlimHeal(id);
+      // decided before the heal is queued (queueing records the attempt);
+      // bytes that name a victim need nothing, whatever was pending
+      const backfill =
+        !buf.includes('"victimId"') &&
+        (pendingBefore || this.absorbBackfillPending(id));
+      const heal =
+        (meta && needsHeal(meta) ? this.queueSlimHeal(id) : undefined) ??
+        inFlightBefore;
+      // GH #256 Pa5 (codex T469-1 #1): a doc whose absorb rows name no victim
+      // would show no shield credit until reopened — this open waits for the
+      // backfill and hands over the healed bytes. Only a doc stored before
+      // 00ee71108 ever waits, once a session at most (2 of 203 in the local
+      // library); a heal that cannot backfill (no raw.txt, already tried this
+      // session) is not waited for (codex T469-1b #3).
+      if (backfill) {
+        if (heal) await heal;
+        // whatever the pass wrote, hand over (and cache) the doc as it is on
+        // disk now, never the bytes read before it ran (codex T469-1b #1)
+        const now = await fsp.readFile(file);
+        this.lru.set(id, now);
+        return now;
+      }
+      this.lru.set(id, buf);
       return buf;
     } catch {
       return null;
@@ -1055,6 +1091,8 @@ export class MatchStore {
     // lobby's yet opens whole (the consumer backfills it from round 0,
     // parseDocBytes) and heals in the background (get() queues it)
     if (meta.kind === "shuffle" && meta.lobbyInstant) {
+      // taken before the read (codex T469-1d): see get()
+      const lazyPendingBefore = this.absorbBackfillPending(id);
       const idx = this.readRoundsIdx(id);
       if (idx && idx.rounds.length > 0) {
         try {
@@ -1073,7 +1111,22 @@ export class MatchStore {
             // Same self-heal hook as get(): a foreign fat doc stays readable
             // and heals in the background (the rewrite bumps mtime, which
             // invalidates this sidecar; the guard rebuilds it).
-            if (needsHeal(meta)) this.queueSlimHeal(id);
+            this.noteAbsorbVictims(id, round0);
+            const now = this.index.get(id) ?? meta;
+            const r0Victims = round0.includes('"victimId"');
+            // GH #256 Pa5: round 0 names no victim and a backfill can run —
+            // open the whole doc, whose read decides (and, for an old doc,
+            // waits for the backfill); the sidecar is rebuilt after the
+            // rewrite. One that cannot be backfilled keeps the lazy path
+            // (codex T469-1b #2).
+            if (
+              !r0Victims &&
+              (lazyPendingBefore || this.absorbBackfillPending(id))
+            ) {
+              const bytes = await this.get(id);
+              return bytes ? { mode: "full", bytes } : null;
+            }
+            if (needsHeal(now)) this.queueSlimHeal(id);
             return {
               mode: "perRound",
               shell,
@@ -1304,14 +1357,59 @@ export class MatchStore {
     }
   }
 
+  /** GH #256 Pa5: would the self-heal pass run the absorb backfill for this
+   * doc now? Not marked, raw.txt beside it, not tried this session (the
+   * once-per-session rule `queueSlimHeal` applies to raw-backed passes). */
+  private absorbBackfillPending(id: string): boolean {
+    const meta = this.index.get(id);
+    if (!meta || meta.absorbVictims) return false;
+    // one already running (a hover prefetch started it): the click waits for
+    // it too (codex T469-1c)
+    if (this.rawHealing.has(id)) return true;
+    return (
+      !this.statedTried.has(id) &&
+      existsSync(join(this.rootDir, safeName(id), "raw.txt"))
+    );
+  }
+  /** Docs whose raw-backed self-heal pass is running now. */
+  private rawHealing = new Set<string>();
+
+  /**
+   * GH #256 Pa5: mark a doc's absorb rows as naming their victims from bytes
+   * the open already read, with no parse. The parser writes `victimId` on
+   * every absorb row since 00ee71108 and on none before (the 2 affected docs
+   * of the local library: 0 of 6,820 rows; the other 201: every row), so
+   * one `"victimId"` in the bytes means the doc needs no backfill. Only a doc
+   * without one is left to the self-heal worker, which parses it — without
+   * this, every doc stored before the mark existed would be parsed once in
+   * the background on its first open, to learn that it is fine.
+   */
+  private noteAbsorbVictims(id: string, bytes: Buffer): void {
+    const meta = this.index.get(id);
+    if (!meta || meta.absorbVictims || !bytes.includes('"victimId"')) return;
+    const next: StoredMatchMeta = { ...meta, absorbVictims: true };
+    this.index.set(id, next);
+    try {
+      writeFileSync(
+        join(this.rootDir, safeName(id), "meta.json"),
+        JSON.stringify(next, null, 2),
+      );
+      this.appendIndexLine(next);
+    } catch {
+      /* best-effort: the mark is set again on the next open */
+    }
+  }
+
   /** Dedup in-flight self-heals; once the worker finishes, set the meta flag
    * and invalidate the byte cache (which still holds the fat copy). */
-  private healing = new Set<string>();
+  private healing = new Map<string, Promise<void>>();
   private statedTried = new Set<string>();
   private lobbyTried = new Set<string>();
-  private queueSlimHeal(id: string): void {
-    if (this.healing.has(id)) return;
-    this.healing.add(id);
+  /** Queue the heal (deduped); the promise settles when it is done, and is
+   * undefined when there is nothing to run. */
+  private queueSlimHeal(id: string): Promise<void> | undefined {
+    const inFlight = this.healing.get(id);
+    if (inFlight) return inFlight;
     const dir = join(this.rootDir, safeName(id));
     const before = this.index.get(id);
     // T200: a document stored before the parser kept statedStartTime gets
@@ -1319,8 +1417,11 @@ export class MatchStore {
     // (once per session: a document whose raw.txt does not have one opening
     // line per stored round stays unmarked, and is not parsed again on every
     // read)
+    // (GH #256 Pa5: the absorb rows' victims come from the same raw.txt
+    // read, under the same once-per-session rule; a doc without raw.txt is
+    // left as it is)
     const rawPath =
-      before?.statedInstant ||
+      (before?.statedInstant && before?.absorbVictims) ||
       this.statedTried.has(id) ||
       !existsSync(join(dir, "raw.txt"))
         ? undefined
@@ -1335,11 +1436,10 @@ export class MatchStore {
     if (lobbyPass) this.lobbyTried.add(id);
     // nothing to slim, nothing to read the instants from, no lobby to write:
     // no pass
-    if (before?.slimmed && rawPath === undefined && !lobbyPass) {
-      this.healing.delete(id);
-      return;
-    }
-    void runSlimHealWorker(join(dir, "match.json"), rawPath)
+    if (before?.slimmed && rawPath === undefined && !lobbyPass)
+      return undefined;
+    if (rawPath !== undefined) this.rawHealing.add(id);
+    const run = runSlimHealWorker(join(dir, "match.json"), rawPath)
       .then((res) => {
         if (!res.ok) return;
         const meta = this.index.get(id);
@@ -1351,6 +1451,7 @@ export class MatchStore {
           ...(res.lobbyComplete && meta.kind === "shuffle"
             ? { lobbyInstant: true }
             : {}),
+          ...(res.absorbVictimsComplete ? { absorbVictims: true } : {}),
           ...(res.roundLinesTotal
             ? { roundLinesTotal: res.roundLinesTotal }
             : {}),
@@ -1367,7 +1468,12 @@ export class MatchStore {
       .catch(() => {
         /* best-effort: the next read queues it again */
       })
-      .finally(() => this.healing.delete(id));
+      .finally(() => {
+        this.healing.delete(id);
+        this.rawHealing.delete(id);
+      });
+    this.healing.set(id, run);
+    return run;
   }
 
   /**
