@@ -2024,6 +2024,11 @@ export function cdHoardedEvents(
      * window and the row accused it of holding everything). They answer
      * the owner's OWN crisis only. */
     ownerSelfSaveCastSeconds?: readonly number[];
+    /** T502 codex -1 #1: the owner's Stasis releases (`stasisReleasePressesMs`,
+     * a SUCCESS or a ready aura come off with its stored spells replayed)
+     * whose replayed heals reached THIS unit — an answer like a wall cast on
+     * it (seconds). */
+    ownerStasisReleases?: (unitId: string) => readonly number[];
   },
   /** Triage 2026-09-29 H1: what the owner gate saw — `actWindowFor(...)
    * .stateIn` over the SAME inputs as `ownerCouldRespond`. The gate passes an
@@ -2395,7 +2400,13 @@ export function cdHoardedEvents(
         // T181: the owner's own self-save that is no ledger wall (Alter
         // Time's return), in the owner's own crisis
         (src.own &&
-          (teamAnswers?.ownerSelfSaveCastSeconds ?? []).some(inWindow));
+          (teamAnswers?.ownerSelfSaveCastSeconds ?? []).some(inWindow)) ||
+        // T502 codex -1 #1 (1215 0f780baf r2 1:59: released at 120.367 s,
+        // Dream Breath and Verdant Embrace on the crisis unit 14 / 211 ms
+        // later): a Stasis release whose stored heals reached this unit
+        (teamAnswers?.ownerStasisReleases?.(src.crisisUnit.id) ?? []).some(
+          inWindow,
+        );
       if (spent) {
         if (tracing)
           trace.push({
@@ -2675,11 +2686,17 @@ export function cdHoardedEvents(
               x.timeSeconds > windowToS &&
               x.timeSeconds <= windowToS + CD_HOARD_RESPONSE_S,
           );
-          return c
-            ? [
-                `${cd.spellName}${c.targetName && cdCanHelpAnotherUnit(cd) ? ` → ${c.targetName}` : ""} ${off(c.timeSeconds)}s`,
-              ]
-            : [];
+          // a talent-shared wall's copy names the ally it reached (the
+          // `allyCopyOn` the `[YOU] [CD]` line reads), in the `X → whom` form
+          // t238 and the legend read (T502 codex -1 #2: ec96f167 r6 1:43,
+          // `Obsidian Scales → <the evoker>` for a copy on the crisis unit)
+          if (!c) return [];
+          const to = c.allyCopyOn
+            ? ` → ${c.allyCopyOn}`
+            : c.targetName && cdCanHelpAnotherUnit(cd)
+              ? ` → ${c.targetName}`
+              : "";
+          return [`${cd.spellName}${to} ${off(c.timeSeconds)}s`];
         })
         .join("; ");
       const teamAnswered = (teamLedgers ?? [])

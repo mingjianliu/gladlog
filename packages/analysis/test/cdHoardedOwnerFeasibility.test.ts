@@ -1031,3 +1031,49 @@ describe("Emerald Communion 370960 (F-H10)", () => {
     expect(isTeamSaveCD("370960")).toBe(true);
   });
 });
+
+describe("cdHoardedEvents — T502 codex -1: a Stasis release that reached the unit answers it; a late copy names its ally", () => {
+  const answers = (releases: (unitId: string) => number[]) => ({
+    ownerPeelCastSeconds: [],
+    teamSaveCastSeconds: [],
+    ownerStasisReleases: releases,
+  });
+  const run = (
+    cds: ReturnType<typeof cd>[],
+    releases: (unitId: string) => number[] = () => [],
+  ) =>
+    cdHoardedEvents(
+      [{ crisisUnit: MATE, own: false, points: [point(60)] }],
+      cds,
+      OWNER,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      answers(releases),
+    );
+
+  it("a Stasis release whose stored heals reached the crisis unit is a response (1215 0f780baf r2 1:59)", () => {
+    expect(run([cd()])).toHaveLength(1);
+    expect(run([cd()], (id) => (id === MATE.id ? [60.4] : []))).toHaveLength(0);
+    // one that reached someone else answers nothing here
+    expect(run([cd()], (id) => (id === "x" ? [60.4] : []))).toHaveLength(1);
+  });
+
+  it("a late Obsidian Scales whose copy landed on the crisis unit names that ally (605 ec96f167 r6 1:43)", () => {
+    const scales = {
+      ...cd(),
+      spellId: "363916",
+      spellName: "Obsidian Scales",
+      // the evoker's talent lets the press reach an ally (the ledger row's
+      // `allyReach`, as on the real row)
+      allyReach: true,
+      casts: [
+        { timeSeconds: 67, targetName: OWNER.name, allyCopyOn: MATE.name },
+      ],
+    };
+    const rows = run([scales as ReturnType<typeof cd>]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.facts!.pressedLate).toBe("Obsidian Scales → Mate-R +7.0s");
+  });
+});
