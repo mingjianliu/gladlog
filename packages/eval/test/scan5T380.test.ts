@@ -175,6 +175,9 @@ function scan(opts: {
 }
 
 const FORCED = "forced a full immunity (a win — re-open after it drops)";
+/** R162: the clause as the producer prints it, naming the immunity */
+const forcedNaming = (name: string): string =>
+  `forced a full immunity (${name}, a win — re-open after it drops)`;
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -182,7 +185,30 @@ beforeAll(async () => {
 
 describe("killAttemptImmunityCoverage (T380)", () => {
   it("accepts a Blessing of Protection against a physical go read as forced", () => {
-    expect(scan({ cause: FORCED, school: PHYSICAL, baited: true })).toEqual([]);
+    expect(
+      scan({
+        cause: forcedNaming("Blessing of Protection"),
+        school: PHYSICAL,
+        baited: true,
+      }),
+    ).toEqual([]);
+  });
+
+  it("R162: flags a forced clause that does not name the immunity that held (codex 85-tk-L9-T505-4 #1)", () => {
+    const shape = { school: PHYSICAL, baited: true };
+    expect(scan({ ...shape, cause: FORCED })).toEqual([
+      "forced, names not the held immunities",
+    ]);
+    expect(scan({ ...shape, cause: forcedNaming("Ice Block") })).toEqual([
+      "forced, names not the held immunities",
+    ]);
+    expect(
+      scan({
+        ...shape,
+        cause:
+          "forced a full immunity [up since 0:09] (Blessing of Protection, a win — re-open after it drops)",
+      }),
+    ).toEqual([]);
   });
 
   it("flags forced on a Blessing of Protection against a shadow go (A30)", () => {
@@ -206,7 +232,7 @@ describe("killAttemptImmunityCoverage (T380)", () => {
     // …and the other way round it covers
     expect(
       scan({
-        cause: FORCED,
+        cause: forcedNaming("Blessing of Protection"),
         school: PHYSICAL,
         schools: [SHADOW, PHYSICAL],
         baited: true,
@@ -245,7 +271,7 @@ describe("killAttemptImmunityCoverage (T380)", () => {
   it("a full immunity covers every school", () => {
     expect(
       scan({
-        cause: FORCED,
+        cause: forcedNaming("Divine Shield"),
         school: SHADOW,
         aura: DIVINE_SHIELD,
         baited: true,

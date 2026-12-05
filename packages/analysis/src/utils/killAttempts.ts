@@ -1833,7 +1833,8 @@ export interface IKillAttemptAlreadyUp {
 }
 
 /** What an immunity that was already up is called in the opportunity clause:
- * `forced a full immunity [up since m:ss]` names no spell. */
+ * the generic name of an immunity already up (the FAILED clause names it
+ * since R162, `immunityAuraNames`; the opportunity clause does not). */
 /** Rule 2: a save aura already up when the attempt began (applied before
  * `fromMs`, still up at it) that may count as up then
  * (`saveAuraCountsWhenAlreadyUp`). */

@@ -32,7 +32,10 @@
  *       baited` (one held, the attribution still has none): the line reads
  *       forced, the attribution does not;
  *     - `held, not forced`: the attribution forced an immunity, the line
- *       does not read so.
+ *       does not read so;
+ *     - `forced, names not the held immunities` (R162): both read forced,
+ *       and the immunities the clause names are not the ones that cover
+ *       and held.
  *    fact11's `immunityBaitedSelfBroken` reads the stealth side of the same
  *    fact. Counted: every FAILED line with a unique attempt that reads
  *    forced, is baited, or whose window holds an immunity. A bracket two
@@ -63,6 +66,10 @@ export const CHECKS = ["killAttemptImmunityCoverage"] as const;
 const KILL_ATTEMPT_FAILED =
   /^\s*\[(\d+:\d\d)–(\d+:\d\d)\] on (\S.*?) — .*? \| FAILED: ([^|]*)/;
 const FORCED = "forced a full immunity";
+/** R162: `forced a full immunity[ [up since m:ss]] (A/B, a win — …)` — 1 =
+ * the immunities it names */
+const IMMUNITY_NAMES =
+  /forced a full immunity(?: \[up since \d+:\d\d\])? \(([^()]*?), a win — /;
 
 export function run(ctx: IRoundCtx): void {
   const C = "killAttemptImmunityCoverage";
@@ -152,7 +159,28 @@ export function run(ctx: IRoundCtx): void {
         .map(([k, v]) => `${k}:${Math.round(v)}`)
         .join(" ");
     const factId = `${target.name}:${m[1]}`;
-    if (forced === baited) continue;
+    if (forced && baited) {
+      // R162: the clause names the immunities that counted — the ones that
+      // cover and held (codex 85-tk-L9-T505-4 #1)
+      const printed = (IMMUNITY_NAMES.exec(m[4]!)?.[1] ?? "")
+        .split("/")
+        .filter(Boolean);
+      const want = [
+        ...new Set(held.map((iv) => nameOf(iv.spellId, iv.spellName ?? ""))),
+      ];
+      const key = (xs: string[]) => [...new Set(xs)].sort().join("/");
+      if (key(printed) !== key(want))
+        ctx.violate(
+          C,
+          "forced, names not the held immunities",
+          Math.round(fromMs),
+          factId,
+          `${target.name} [${m[1]}–${m[2]}]: names ${printed.join("/") || "no immunity"}; the immunities that cover and held: ${want.join("/") || "none"}`,
+          l,
+        );
+      continue;
+    }
+    if (!forced && !baited) continue;
     if (forced && immunities.length === 0)
       ctx.violate(
         C,
