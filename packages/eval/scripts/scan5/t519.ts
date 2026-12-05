@@ -18,10 +18,15 @@
  *    than the press's. Kind: the spell.
  *  - `aoeControlLandingSplit`: counted — the presses the first check lists. A
  *    violation when the timeline prints a `[CC CAST]` line of the spell by
- *    the presser (not its summon) in the landing's second. Kind: the spell,
- *    and `, landing past the fold latency` when the first landing lies more
- *    than `AOE_CC_FOLD_LATENCY_MS` (the fold's own bound) after the press —
- *    a landing the cast line does not take by design (Chaos Nova +779 ms).
+ *    the presser (not its summon) in the landing's second. Kind: the spell.
+ *  - `aoeControlLandingSplitPastLatency` (measured only): the same split when
+ *    the first landing lies more than `AOE_CC_FOLD_LATENCY_MS` (the fold's
+ *    own bound) after the press — a landing the cast line does not take by
+ *    design (Chaos Nova 47867c33 r3 +779 ms).
+ *
+ * A cast is paired with the `AOE_CC_SPELL_IDS` auras of its own English name,
+ * as the fold pairs them (Shockwave 46968 -> 132168); a landing past the
+ * round's end is none (the product drops it).
  */
 import {
   AOE_CC_FOLD_LATENCY_MS,
@@ -34,11 +39,27 @@ import { type IRoundCtx, nameOf } from "./ctx";
 export const CHECKS = [
   "aoeControlLandsNextSecond",
   "aoeControlLandingSplit",
+  "aoeControlLandingSplitPastLatency",
 ] as const;
 
 export const MEASURED_ONLY: ReadonlySet<string> = new Set([
   "aoeControlLandsNextSecond",
+  "aoeControlLandingSplitPastLatency",
 ]);
+
+/** the area-control aura ids by English name: the fold's own pairing of a
+ * cast with its landings */
+const AOE_AURA_IDS_BY_NAME = (() => {
+  const m = new Map<string, Set<string>>();
+  for (const id of AOE_CC_SPELL_IDS) {
+    const n = nameOf(id, "");
+    if (!n) continue;
+    const set = m.get(n) ?? new Set<string>();
+    set.add(id);
+    m.set(n, set);
+  }
+  return m;
+})();
 
 /** how far after the press its first landing is looked for */
 const LANDING_LOOK_MS = 2000;
@@ -57,6 +78,7 @@ export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
   const A = "aoeControlLandsNextSecond";
   const B = "aoeControlLandingSplit";
+  const P = "aoeControlLandingSplitPastLatency";
   const side = (ctx.owner as any).reaction;
   const players = ctx.players as any[];
   const friendly = players.filter((u) => u.reaction === side);
@@ -78,21 +100,32 @@ export function run(ctx: IRoundCtx): void {
     const pid = ctx.pidOf(unit.name);
     for (const c of (unit.spellCastEvents ?? []) as any[]) {
       if (c.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
-      if (!AOE_CC_SPELL_IDS.has(c.spellId)) continue;
+      // the fold pairs a cast with the area-control auras of its own
+      // English name (`findAndConsumeAoeCC`: Shockwave pressed as 46968
+      // lands as 132168 — codex 85-tk-L8-T519-1 #1, c97f4842 r1 0:25.999)
+      const name = nameOf(c.spellId, c.spellName ?? c.spellId);
+      const auraIds = AOE_AURA_IDS_BY_NAME.get(name);
+      if (!auraIds) continue;
       const castMs: number = c.logLine.timestamp;
       if (castMs < ctx.start || castMs > ctx.roundEndAt) continue;
       let firstMs = Infinity;
       for (const e of enemies)
         for (const a of (e.auraEvents ?? []) as any[]) {
-          if (a.spellId !== c.spellId || a.srcUnitId !== unit.id) continue;
+          if (!auraIds.has(a.spellId) || a.srcUnitId !== unit.id) continue;
           if (!enemyIds.has(a.destUnitId)) continue;
           if (!LANDED.has(a.logLine?.event)) continue;
           const t: number = a.logLine.timestamp;
-          if (t >= castMs && t <= castMs + LANDING_LOOK_MS && t < firstMs)
+          if (
+            t >= castMs &&
+            t <= castMs + LANDING_LOOK_MS &&
+            // the product drops an application past the round's end
+            // (codex 85-tk-L8-T519-1 #6)
+            t <= ctx.roundEndAt &&
+            t < firstMs
+          )
             firstMs = t;
         }
       if (firstMs === Infinity) continue;
-      const name = nameOf(c.spellId, c.spellName ?? c.spellId);
       ctx.bump(A);
       const castSec = Math.floor((castMs - ctx.start) / 1000);
       const landSec = Math.floor((firstMs - ctx.start) / 1000);
@@ -106,10 +139,8 @@ export function run(ctx: IRoundCtx): void {
       );
       if (line)
         ctx.violate(
-          B,
-          firstMs - castMs > AOE_CC_FOLD_LATENCY_MS
-            ? `${name}, landing past the fold latency`
-            : name,
+          firstMs - castMs > AOE_CC_FOLD_LATENCY_MS ? P : B,
+          name,
           firstMs,
           fact,
           detail,
