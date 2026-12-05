@@ -252,6 +252,16 @@ export function castMsOfAnchor(
 }
 
 export function run(ctx: IRoundCtx): void {
+  // the round AS LOGGED (user ruling R158, as R156 for fact12): a `[RES]` row
+  // before the analysed end prints what the full log's row prints (R148), so
+  // "still up at the end" and an aura's REMOVED are read off the log, not off
+  // the round cut at its end — whose end every such removal lies past by
+  // construction. On an uncut round the two are one.
+  const logged: any = (ctx as any).logged ?? ctx.legacy;
+  const endMs: number = logged?.endTime ?? ctx.end;
+  const loggedUnits: any[] = logged?.units
+    ? Object.values(logged.units)
+    : (ctx.units as any[]);
   const lines = ctx.text.split("\n");
   const pidsOfSpec = new Map<string, string[]>();
   for (const l of lines) {
@@ -269,8 +279,9 @@ export function run(ctx: IRoundCtx): void {
       if (!e) continue;
       const pids = pidsOfSpec.get(e[2]!) ?? [];
       if (pids.length !== 1) continue;
-      const holder = ctx.unitOfPid(pids[0]);
-      if (!holder) continue;
+      const cutHolder = ctx.unitOfPid(pids[0]);
+      if (!cutHolder) continue;
+      const holder = logged?.units?.[cutHolder.id] ?? cutHolder;
       const name = e[1]!.replace(/ \(no press\)$/, "");
       const left = Number(e[3]);
       const rowMs = ctx.start + atS * 1000;
@@ -288,8 +299,8 @@ export function run(ctx: IRoundCtx): void {
       // once per holder, name and round, not per [RES] row (pipeline T421)
       const upAll = perRound(
         ctx.legacy,
-        `t41|upAtLogEnd|${holder.id}|${name}|${ctx.end}`,
-        () => aurasUpAtLogEnd(ctx.units as any[], holder, name, ctx.end),
+        `t41|upAtLogEnd|${holder.id}|${name}|${endMs}`,
+        () => aurasUpAtLogEnd(loggedUnits, holder, name, endMs),
       ).filter((o) => o.appliedMs <= rowMs + 1000);
       const nearPress = (o: IOpenAura) =>
         pressesMs.some((t) => Math.abs(t - o.appliedMs) <= PRESS_PAIR_MS);
@@ -342,7 +353,7 @@ export function run(ctx: IRoundCtx): void {
               holder,
               o.lastSeenMs,
             );
-            return full !== undefined && o.lastSeenMs + full * 1000 > ctx.end;
+            return full !== undefined && o.lastSeenMs + full * 1000 > endMs;
           });
         if (open) {
           ctx.bump("resNoPressExactLeft");
@@ -352,7 +363,7 @@ export function run(ctx: IRoundCtx): void {
               name,
               rowMs,
               `${holder.id}|${name}|${open.appliedMs}`,
-              `${name} (no press): applied ${rel(open.lastSeenMs)}s, still up at the log end ${rel(ctx.end)}s; the ${atS}s row prints an exact ${left}s left`,
+              `${name} (no press): applied ${rel(open.lastSeenMs)}s, still up at the log end ${rel(endMs)}s; the ${atS}s row prints an exact ${left}s left`,
               l.trim().slice(0, 220),
             );
         }
@@ -382,7 +393,7 @@ export function run(ctx: IRoundCtx): void {
                 // between the cast and its application is no sample yet
                 // (codex 85-tk-EVAL-T204-1 #3)
                 castMsOfAnchor(pressesMs, anchorMs),
-                ctx.legacy as never,
+                logged as never,
               )
             : undefined;
           const full =
@@ -398,7 +409,7 @@ export function run(ctx: IRoundCtx): void {
         .filter(
           ({ o, ownEndMs }) =>
             (o.removedMs ?? ownEndMs ?? -Infinity) > dueMs &&
-            (o.removedMs !== undefined || (ownEndMs ?? -Infinity) > ctx.end),
+            (o.removedMs !== undefined || (ownEndMs ?? -Infinity) > endMs),
         )
         .sort(
           (a, b) =>
@@ -409,10 +420,10 @@ export function run(ctx: IRoundCtx): void {
       const { o, ownEndMs } = judged;
       // the line prints the effect's own end, past the slice's: right, a
       // REMOVED logged later still (a talent's extension) notwithstanding
-      if (ownEndMs !== undefined && ownEndMs > ctx.end && ownEndMs <= dueMs)
+      if (ownEndMs !== undefined && ownEndMs > endMs && ownEndMs <= dueMs)
         continue;
       const ownPastLine =
-        ownEndMs !== undefined && ownEndMs > ctx.end && ownEndMs > dueMs;
+        ownEndMs !== undefined && ownEndMs > endMs && ownEndMs > dueMs;
       ctx.violate(
         "resEnemyLeftPastLogEnd",
         noPress
@@ -424,7 +435,7 @@ export function run(ctx: IRoundCtx): void {
               : "never removed",
         rowMs,
         `${holder.id}|${name}|${o.appliedMs}`,
-        `${name}: applied ${rel(o.lastSeenMs)}s, ${o.removedMs === undefined ? "no REMOVED" : `REMOVED ${rel(o.removedMs)}s`}, own end ${ownEndMs === undefined ? "unknown" : `${rel(ownEndMs)}s`}, log end ${rel(ctx.end)}s; the ${atS}s row prints ${left}s left`,
+        `${name}: applied ${rel(o.lastSeenMs)}s, ${o.removedMs === undefined ? "no REMOVED" : `REMOVED ${rel(o.removedMs)}s`}, own end ${ownEndMs === undefined ? "unknown" : `${rel(ownEndMs)}s`}, log end ${rel(endMs)}s; the ${atS}s row prints ${left}s left`,
         l.trim().slice(0, 220),
       );
     }
