@@ -9,9 +9,11 @@
  * at 0:16.02 — `[YOU] [CC]   War Stomp` at 0:15, `[CC CAST]   War Stomp (by
  * 1(RPaladin)) → 5(AWarrior)` at 0:16 (wsl2 check T492-5).
  *
- * Truth from the log rows: every SPELL_CAST_SUCCESS of an `AOE_CC_SPELL_IDS`
- * id by a friendly player inside the round, and the first APPLIED / REFRESH
- * of that id from that player on an enemy player within `LANDING_LOOK_MS`.
+ * Truth from the log rows: every SPELL_CAST_SUCCESS by a friendly player
+ * inside the round of a cast the cooldown line prints as a control
+ * (`printsAsControlPress`) with an area-control aura of its name, and the
+ * first APPLIED / REFRESH of such an aura from that player on an enemy
+ * player within `LANDING_LOOK_MS`.
  *
  *  - `aoeControlLandsNextSecond` (measured only): counted — every such press
  *    with a landing; listed — the ones whose landing's whole second is later
@@ -19,17 +21,23 @@
  *  - `aoeControlLandingSplit`: counted — the presses the first check lists. A
  *    violation when the timeline prints a `[CC CAST]` line of the spell by
  *    the presser (not its summon) in the landing's second. Kind: the spell.
- *  - `aoeControlLandingSplitPastLatency` (measured only): the same split when
- *    the first landing lies more than `AOE_CC_FOLD_LATENCY_MS` (the fold's
- *    own bound) after the press — a landing the cast line does not take by
- *    design (Chaos Nova 47867c33 r3 +779 ms).
+ *  - `aoeControlLandingSplitPastLatency` (measured only): counted — the
+ *    listed presses whose first landing lies past the span the fold takes
+ *    for the cast (its `AOE_CC_LANDING_WINDOW_S` / `AOE_CC_FOLD_WINDOW_S`
+ *    window, else `AOE_CC_FOLD_LATENCY_MS`); listed — those printed split, a
+ *    landing the cast line does not take by design (Chaos Nova 47867c33 r3
+ *    +779 ms). Such a press is not counted in `aoeControlLandingSplit`'s
+ *    violations.
  *
  * A cast is paired with the `AOE_CC_SPELL_IDS` auras of its own English name,
  * as the fold pairs them (Shockwave 46968 -> 132168); a landing past the
  * round's end is none (the product drops it).
  */
+import { printsAsControlPress } from "@gladlog/analysis/src/utils/castMissRows";
 import {
   AOE_CC_FOLD_LATENCY_MS,
+  AOE_CC_FOLD_WINDOW_S,
+  AOE_CC_LANDING_WINDOW_S,
   AOE_CC_SPELL_IDS,
 } from "@gladlog/analysis/src/utils/drAnalysis";
 import { LogEvent } from "@gladlog/parser-compat";
@@ -103,6 +111,10 @@ export function run(ctx: IRoundCtx): void {
       // the fold pairs a cast with the area-control auras of its own
       // English name (`findAndConsumeAoeCC`: Shockwave pressed as 46968
       // lands as 132168 — codex 85-tk-L8-T519-1 #1, c97f4842 r1 0:25.999)
+      // only a cast the cooldown line prints as a control reaches the fold
+      // (codex 85-tk-L8-T519-1b #1: Earthquake 462620 lands 77505 by name,
+      // ea013a89 r3 0:37.904, and is no control press)
+      if (!printsAsControlPress(c.spellId)) continue;
       const name = nameOf(c.spellId, c.spellName ?? c.spellId);
       const auraIds = AOE_AURA_IDS_BY_NAME.get(name);
       if (!auraIds) continue;
@@ -137,9 +149,17 @@ export function run(ctx: IRoundCtx): void {
       const line = ccCast.find(
         (l) => l.sec === landSec && l.spell === name && l.by === pid,
       );
+      // the span the fold takes for this cast: its own landing / fold window
+      // when it has one (Bull Rush 1.5 s — codex -1b #2), else the latency
+      const win =
+        AOE_CC_LANDING_WINDOW_S[c.spellId] ?? AOE_CC_FOLD_WINDOW_S[c.spellId];
+      const pastBound =
+        firstMs - castMs > (win ? win.toS * 1000 : AOE_CC_FOLD_LATENCY_MS);
+      // the measured-only check counts what it reads (codex -1b #3)
+      if (pastBound) ctx.bump(P);
       if (line)
         ctx.violate(
-          firstMs - castMs > AOE_CC_FOLD_LATENCY_MS ? P : B,
+          pastBound ? P : B,
           name,
           firstMs,
           fact,
