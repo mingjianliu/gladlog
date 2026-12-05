@@ -181,6 +181,8 @@ MATCH TIMELINE
     (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;
     `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before
     then. A fact, not a verdict.
+    `[pressed while unseen]` on [PRESS] = pressed while that player was out of the log's sight (the press row is lost); the
+    line stands where the log showed its aura again, the latest the press can have been, and states no return.
   `[no CC aura logged]` = your team's aimed control went off, but the log shows no control aura and no miss row on that target; `— X was up` names an avoidance aura the target had at the cast. `— hit X` = an area control that reached those enemy players (its damage, or a miss row of it) and put no control on anyone; `DR: <family> Immune` = they were at immune diminishing returns for it.
   `N purgeable buffs on it then` / `k of N purgeable buffs on it` (purge and missed-purge lines) = how many Magic buffs a
     purge could remove were on that enemy at that moment, the named one included (raid buffs count); k = how many of them
@@ -227,6 +229,7 @@ MATCH TIMELINE
 0:09  [STATE]   enemies 4(DPriest):97
 0:10  [YOU] [CAST]   Penance → self
 0:12  [CC ON TEAM]   1(DPriest) ← Cheap Shot (by 6(ARogue)) | 1s [DR: Stun Full] | ended by 2(RPaladin)'s Blessing of Sanctuary
+0:13  [PRESS]   6(ARogue) (Assassination Rogue): Sprint (60s cd) [pressed while unseen]
 0:13  [OFFENSIVE WINDOW]   0:13–0:42 | peak spike 0.63M on 2(RPaladin) (Retribution Paladin) over 0:29–0:39 | CDs: Power Infusion@0:13 + Ray of Frost@0:16 + Frozen Orb@0:27
       [RES] rdy:Pain Suppression[2/2],Desperate Prayer,Power Infusion,Psychic Scream,Ultimate Penitence,Evangelism,2:Divine Shield,2:Blessing of Spellwarding,2:Blessing of Sacrifice,2:Divine Protection,2:Lay on Hands,2:Divine Toll,2:Execution Sentence,2:Avenging Wrath,2:Hammer of Justice,2:Blinding Light,3:Volley,3:Aspect of the Turtle,3:Exhilaration,3:Feign Death,3:Survival of the Fittest[2/2],3:Trueshot,3:Freezing Trap,3:Binding Shot,3:Roar of Sacrifice,3:Master's Call  cd:3:Intimidation(40s) | Atonements: 3  enemy:Power Infusion/Discipline Priest(15s left)  cc:1/Cheap Shot-1s[stun],2/Sap-1s
 0:13  [ENEMY CD]   4(DPriest) (Discipline Priest): Power Infusion (purgeable; unpurged for 15s; 5 purgeable buffs on it then)

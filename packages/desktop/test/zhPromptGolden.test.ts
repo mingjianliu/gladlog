@@ -18,6 +18,10 @@
 // `[HEALER EXPOSURE] \`Critical / High / Moderate / Low burst\` = …`, to the
 // two goldens that carry the legend (findings.user, coach.user): the
 // producer's two lines inserted in place at bundle 1's assembly.
+// Pipeline T483 added the `[pressed while unseen]` legend entry (two lines)
+// and the fixture's one unseen press, `0:13 [PRESS] … Sprint (60s cd)
+// [pressed while unseen]`, to the same two goldens: inserted in place at
+// bundle 1's assembly, nothing regenerated.
 //
 // One fixture (real-match-sample, with one injected death so it yields
 // candidates — it is trimmed to 90 s and has no player death) feeds all three
