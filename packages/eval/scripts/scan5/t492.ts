@@ -22,6 +22,13 @@
  *    one of them, a landed one being stated by its `[CC ON ENEMY]` lines
  *    alone). Kinds as above, and `more [CC] lines than presses` when a
  *    unit's cast lines of one racial outnumber its presses of the round.
+ *  - `controlLandingLine`: counted — every `[YOU] [CC]` / `[TEAM] [CC]` /
+ *    `[CC CAST]` line that names a racial control a friendly unit pressed in
+ *    the round. Violations (wsl2 check T492-3, both printed by the first
+ *    fix): `[CC CAST] beside the cast line` — the press has its cast line
+ *    and a later landing group still printed one of its own (d4244239 r1
+ *    0:41); `an enemy listed twice` — one label twice after `→` (5dcb71bc r5
+ *    0:13 `→ 6(HPaladin), 6(HPaladin) [2 enemies]`).
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
@@ -38,6 +45,7 @@ import { roundOffListPresses } from "./perRound";
 export const CHECKS = [
   "controlPressFiledAsPress",
   "controlPressHasCcLine",
+  "controlLandingLine",
 ] as const;
 
 const LINE_AT = /^\s*(\d+):(\d\d)\s+(.*)$/;
@@ -112,6 +120,46 @@ export function run(ctx: IRoundCtx): void {
           .slice(0, 300),
       );
     }
+  }
+  const L = "controlLandingLine";
+  const racialNames = new Set<string>();
+  for (const unit of friendly)
+    for (const cd of offKitControlCooldowns(presses, unit.id)) {
+      const name = getEnglishSpellName(cd.spellId, "");
+      if (name && isRacialControlPress(cd.spellId)) racialNames.add(name);
+    }
+  for (const l of timed) {
+    const isCast = CC_CAST_LINE.test(l.text);
+    const isAoe = l.text.includes("[CC CAST]");
+    if (!isCast && !isAoe) continue;
+    const name = [...racialNames].find((n) => l.text.includes(n));
+    if (!name) continue;
+    ctx.bump(L);
+    const labels =
+      (l.text.split("→")[1] ?? "").match(/\d+\([A-Za-z]+\)/g) ?? [];
+    const kind = isAoe
+      ? "[CC CAST] beside the cast line"
+      : new Set(labels).size !== labels.length
+        ? "an enemy listed twice"
+        : undefined;
+    if (isAoe && new Set(labels).size !== labels.length)
+      ctx.violate(
+        L,
+        `an enemy listed twice: ${name}`,
+        ctx.start + l.t * 1000,
+        `${ctx.roundKey}|${name}|${l.t}|twice-aoe`,
+        `${name} at ${l.t}s`,
+        l.text.slice(0, 200),
+      );
+    if (!kind) continue;
+    ctx.violate(
+      L,
+      `${kind}: ${name}`,
+      ctx.start + l.t * 1000,
+      `${ctx.roundKey}|${name}|${l.t}|${kind}`,
+      `${name} at ${l.t}s`,
+      l.text.slice(0, 200),
+    );
   }
   for (const p of presses) {
     if (!isRacialControlPress(p.spellId)) continue;
