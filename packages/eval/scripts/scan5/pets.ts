@@ -72,6 +72,7 @@ import {
   latestTotemRelocationMs,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import { parseBurstAnsweredLine } from "@gladlog/analysis/src/context/burstAnswered";
+import { BACKLASH_DAMAGE_SUFFIX } from "@gladlog/analysis/src/data/backlashCc";
 import { summonedAtMs } from "@gladlog/analysis/src/utils/summonLife";
 
 import {
@@ -119,10 +120,28 @@ const UNIT_DESTROYED_RE =
 const KILL_RE = new RegExp(
   String.raw`^\s*(\d+:\d{2})\s+\[KILL\]\s+(${LABEL}) .*?\(killing blow: (.*?)(?:; most damage|\)$)`,
 );
+/** a credit's spell may carry the backlash suffix (R126, `damageSpellLabel`:
+ * "Unstable Affliction (dispel backlash)"; codex 85-tk-L2-T491-1 #5, a
+ * backlash killing blow parsed to nothing and skipped the check) */
+const BACKLASH_SUFFIX_RE = BACKLASH_DAMAGE_SUFFIX.replace(
+  /[.*+?^${}()|[\]\\]/g,
+  "\\$&",
+);
 const CREDIT_RE = new RegExp(
-  String.raw`(?:^|, )(${SUMMON_LABEL}|\[pet\]|[^,—]+?) — ([^\[,(]+?)(?: \[[^\]]*\])?(?: \((\d[^)]*)\))?(?=, |$)`,
+  String.raw`(?:^|, )(${SUMMON_LABEL}|\[pet\]|[^,—]+?) — ([^\[,(]+?(?:${BACKLASH_SUFFIX_RE})?)(?: \[[^\]]*\])?(?: \((\d[^)]*)\))?(?=, |$)`,
   "g",
 );
+/** The credits of a `[KILL]` killing-blow / `[UNIT DESTROYED]` killed-by
+ * list: each entry's source label, spell and amount (`CREDIT_RE`). */
+export function killCreditsOf(
+  credits: string,
+): { label: string; spell: string; amount: string | undefined }[] {
+  return [...credits.matchAll(CREDIT_RE)].map((m) => ({
+    label: m[1]!.trim(),
+    spell: m[2]!.trim(),
+    amount: m[3],
+  }));
+}
 const CC_NOT_LANDED_RE =
   /^\s*(\d+:\d{2})\s+\[CC NOT LANDED\]\s+(\S+) ← (.+?) \(by (.+?)\) — logged [A-Z]+/;
 const CC_AVOIDED_RE =
@@ -389,11 +408,7 @@ export function run(ctx: IRoundCtx): void {
       u?.info ? u.reaction : playerOf(u?.id)?.reaction;
     const judge = (sec: number, victim: any, credits: string, line: string) => {
       ctx.bump("petKillCredit");
-      const parsed = [...credits.matchAll(CREDIT_RE)].map((m) => ({
-        label: m[1]!.trim(),
-        spell: m[2]!.trim(),
-        amount: m[3],
-      }));
+      const parsed = killCreditsOf(credits);
       if (parsed.length === 0) return;
       const vSide = sideOf(victim);
       const why: string[] = [];

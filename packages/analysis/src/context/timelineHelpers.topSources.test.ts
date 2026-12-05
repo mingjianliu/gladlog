@@ -808,4 +808,41 @@ describe("R126 (GH #258 A9): Unstable Affliction's dispel backlash", () => {
       "5 — Unstable Affliction",
     );
   });
+
+  it("自己驱散自己身上的 UA:反噬在 (own) 项里也单列(落地的、被自己盾吃掉的都算)", () => {
+    // codex 85-tk-L2-T491-1 #1, ec7bd3f5 r0 0:55.590: the warlock's own
+    // reflected UA dispelled, 61k DoT + 128k backlash read as one `(own)`
+    const own = (spellId: string, amount: number) => ({
+      ...ua(spellId, amount),
+      srcUnitId: "Player-W",
+      srcUnitFlags: 0x511,
+    });
+    const eaten = {
+      timestamp: T0 + 6_000,
+      absorbedAmount: 34_000,
+      attackerId: "Player-W",
+      attackSpellId: "196364",
+      attackSpellName: "Unstable Affliction",
+      srcUnitFlags: 0x511,
+      logLine: { timestamp: T0 + 6_000, parameters: [] },
+    };
+    const unit = {
+      id: "Player-W",
+      reaction: CombatUnitReaction.Friendly,
+      damageIn: [own("1259790", 61_000), own("196364", 94_000)],
+      absorbsIn: [eaten],
+    } as never;
+    const out = getTopDamageSourcesInWindow(
+      unit,
+      T0 + 10_000,
+      10_000,
+      3,
+      new Map(),
+      new Map(),
+    );
+    expect(out).toEqual([
+      "Unstable Affliction (dispel backlash) (own) (128k; 34k of it absorbed)",
+      "Unstable Affliction (own) (61k)",
+    ]);
+  });
 });

@@ -2585,7 +2585,9 @@ export function getTopDamageSourcesInWindow(
     // "deferred" only for an identified delayed-damage effect — a direct
     // self-hit (Shadow Word: Death) is the unit's own, not deferred (codex
     // review of batch 7)
-    const selfName = getEnglishSpellName(d.spellId ?? "", d.spellName ?? "");
+    // a self-dispelled backlash is its own entry here too (R126, codex
+    // 85-tk-L2-T491-1 #1: ec7bd3f5 r0 0:55.590 merged into the DoT's `(own)`)
+    const selfName = damageSpellLabel(d.spellId ?? "", d.spellName ?? "");
     const hit = self
       ? {
           ability: DEFERRED_DAMAGE_SPELL_IDS.has(d.spellId ?? "")
@@ -2668,7 +2670,7 @@ export function getTopDamageSourcesInWindow(
       const amt = Math.abs(a.absorbedAmount);
       const spellKey = hitSpellKey(a.attackSpellId);
       if (amt <= 0 || spellKey === "") continue;
-      const selfName = getEnglishSpellName(
+      const selfName = damageSpellLabel(
         a.attackSpellId ?? "",
         a.attackSpellName ?? "",
       );
