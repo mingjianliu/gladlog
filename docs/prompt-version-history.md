@@ -9653,9 +9653,12 @@ the cut round: resNoPressExactLeft 24 | 3; T507-8, Mac, 2b972cdb5 ->
 135b6d165, T490 + T507 with R158's t41: in-total 605 27928 -> 1194, 1215
 12234 -> 1102; gates diff only checkAuraEndWithinRound 220 | 118 -> 0;
 resEnemyPartVsFullLog 0 of 192184 | 0 of 74433 owner-seconds,
-resNoPressExactLeft 0 | 0, resEnemyLeftPastLogEnd 0 | 0; two in-total rises,
-neither a new wrong line: healingWindowEndVsFullLog the same 29 | 14 windows
-now printed from the cut round (T516's class, R155) and ownShieldNotPopped
+resNoPressExactLeft 0 | 0, resEnemyLeftPastLogEnd 0 | 0; two in-total rises:
+healingWindowEndVsFullLog, the same 29 | 14 differing windows, of which 26 |
+11 now print the cut round's [HEALING] text (reader-visible, e.g. 1627f7f8
+r1 5:54 Power Infusion's last bucket `10–14.998s` -> `10–15s`; the known
+T516 issue, R155 asks for the full-log end) and 3 | 3 print neither; and
+ownShieldNotPopped
 Holy Bulwark 90 -> 93 on the 605, one fact on three owners that is T511's
 class). Assembly review
 80-WSL-B284-1: #1 lint ceiling and #2 predicate-index rows fixed in assembly
