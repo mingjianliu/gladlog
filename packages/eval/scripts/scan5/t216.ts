@@ -26,6 +26,7 @@
  *    lines (`[YOU] [CC]`), see `runCc`.
  */
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
+import { isStasisReplayCast } from "@gladlog/analysis/src/utils/combatStates";
 
 import {
   APPLIED,
@@ -151,12 +152,19 @@ export function run(ctx: IRoundCtx): void {
     const name = parts.name;
     const secMs = ctx.start + secOf(parts.time) * 1000;
     const named = (r: any) => nameOf(r.spellId, r.spellName ?? "") === name;
+    // a Stasis replay row is no press (`isStasisReplayCast`, T501; T520)
     const press = successesOf(owner).find(
       (c) =>
         named(c) &&
         (!named1 || c.destUnitId === named1.id) &&
         tsOf(c) >= secMs &&
-        tsOf(c) < secMs + 1000,
+        tsOf(c) < secMs + 1000 &&
+        !isStasisReplayCast(
+          owner,
+          String(c.spellId),
+          tsOf(c),
+          c.logLine?.lineIndex,
+        ),
     );
     if (!press || ccSpellIds.has(String(press.spellId))) continue;
     const pressMs = tsOf(press);

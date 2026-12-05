@@ -1926,6 +1926,30 @@ describe("intoDefenseLanded", () => {
     expect(seen(ally, "Kill Command ×2", wall)).toEqual([]);
   });
 
+  // T520 (wide 6bf9a4d0 r2 1:05): Pierce the Veil 1245483's hit is Voidblade
+  // 1245414, the companion row beside it (T436); the product prints the
+  // button, and the two presses take the two Voidblade rows in press order
+  const voidblade = (pierceAt: number) => ({
+    spellCastEvents: [
+      cast(31_000, "Ally", "1245412", "Voidblade", "Target"),
+      cast(31_000, "Ally", "1245414", "Voidblade", "Target"),
+      cast(pierceAt, "Ally", "1245483", "Pierce the Veil", "Target"),
+      cast(pierceAt, "Ally", "1245414", "Voidblade", "Target"),
+    ],
+    damageOut: [
+      hitOn(31_100, "1245414", "Voidblade"),
+      hitOn(pierceAt + 100, "1245414", "Voidblade"),
+    ],
+  });
+
+  it("Pierce the Veil lands as its Voidblade hit: one Voidblade and one Pierce the Veil (T520)", () => {
+    expect(seen(voidblade(34_000), "Voidblade + Pierce the Veil")).toEqual([]);
+  });
+
+  it("flags a Pierce the Veil printed as a second Voidblade (T520)", () => {
+    expect(seen(voidblade(34_000), "Voidblade ×2")).toHaveLength(1);
+  });
+
   it("flags a cast that landed inside and was left off (D52)", () => {
     const ally = {
       spellCastEvents: [31_000, 33_000].map((t) =>

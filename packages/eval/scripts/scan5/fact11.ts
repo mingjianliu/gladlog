@@ -193,7 +193,10 @@ import {
   breakAbilityPresses,
   readyTrinketRacialNameAt,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
-import { auraIsImmunityForm } from "@gladlog/analysis/src/utils/combatStates";
+import {
+  auraIsImmunityForm,
+  isStasisReplayCast,
+} from "@gladlog/analysis/src/utils/combatStates";
 import {
   canonicalSpellId,
   castSpellName,
@@ -664,10 +667,19 @@ function pressImmuneTagChecks(ctx: IRoundCtx): void {
             return pid !== undefined && head.includes(`${pid}(`);
           });
     if (!actor) continue;
+    // a Stasis replay row is no press: the line is the owner's own press
+    // (`isStasisReplayCast`, T501 — T520, wide WoWCombatLog-101926 r9 1:00:
+    // Echo replayed at 60.384 s, pressed into a Cyclone at 60.850 s)
     const press = castsOf(actor).find(
       (c) =>
         Math.floor((tsOf(c) - ctx.start) / 1000) === sec &&
-        head.includes(nameOf(c.spellId, c.spellName)),
+        head.includes(nameOf(c.spellId, c.spellName)) &&
+        !isStasisReplayCast(
+          actor,
+          String(c.spellId),
+          tsOf(c),
+          c.logLine?.lineIndex,
+        ),
     );
     if (!press) continue;
     const id = String(press.spellId);

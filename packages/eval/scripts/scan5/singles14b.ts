@@ -60,7 +60,9 @@ import { CAST_INTERRUPTED_REASONS } from "@gladlog/analysis/src/utils/castBarOut
 import { empowerSpans } from "@gladlog/analysis/src/utils/castCommitSpans";
 import {
   COMPANION_CAST_ROW_MS,
+  companionRowOf,
   COPY_CAST_IDS,
+  isCompanionCastRow,
   pressImpactRow,
 } from "@gladlog/analysis/src/utils/castPress";
 import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration";
@@ -554,7 +556,45 @@ function checkIntoDefense(ctx: IRoundCtx): void {
     const landingCaster = pressLandingCaster(caster, ctx.units);
     const countsOf = (iv: (typeof ivs)[number]) => {
       const { fromMs, toMs } = iv;
-      return [...printedOf].map(([spell, printed]) => {
+      const casterRows = successesOf(caster);
+      // T520: a press whose effect the log writes under another name lands
+      // under that name, and every press of that effect name claims its
+      // rows in one queue — the product's `pressLandingRows` keyed by
+      // `effectOf` (T436, `companionRowOf`): Pierce the Veil 1245483's hit
+      // is Voidblade 1245414, so a Voidblade and a Pierce the Veil into one
+      // wall take the two Voidblade rows in press order (wide 6bf9a4d0 r2
+      // 1:05)
+      const effectNameOf = (c: any): string => {
+        const comp = companionRowOf(c, casterRows) ?? c;
+        return getEnglishSpellName(String(comp.spellId), comp.spellName ?? "");
+      };
+      // …every press of such an effect name takes its turn, printed in this
+      // line or not (a Pierce the Veil pressed before the wall still takes
+      // the first Voidblade row)
+      const atTarget = casterRows.filter(
+        (c: any) => !!c.spellId && c.destUnitId === target.id,
+      );
+      const englishOf = (c: any) =>
+        getEnglishSpellName(String(c.spellId), c.spellName ?? "");
+      const effects = new Set(
+        atTarget
+          .filter((c: any) => printedOf.has(englishOf(c)))
+          .map(effectNameOf),
+      );
+      const spellsRead = new Set([
+        ...printedOf.keys(),
+        ...atTarget
+          .filter((c: any) => effects.has(effectNameOf(c)))
+          .map(englishOf),
+      ]);
+      type PressRow = {
+        t: number;
+        line?: number;
+        spell: string;
+        effect: string;
+        spellId: string;
+      };
+      const allPresses: PressRow[] = [...spellsRead].flatMap((spell) => {
         const same = (id: any, nm: any) =>
           !!id && getEnglishSpellName(String(id), nm ?? "") === spell;
         // one press of a spell the log writes under two ids in one instant
@@ -566,6 +606,10 @@ function checkIntoDefense(ctx: IRoundCtx): void {
               tsOf(c) < roundEndAt &&
               same(c.spellId, c.spellName) &&
               !COPY_CAST_IDS.has(String(c.spellId)) &&
+              // a companion row rides on another press (T436
+              // `isCompanionCastRow`: Voidblade's hit 1245414 beside a
+              // Pierce the Veil 1245483)
+              !isCompanionCastRow(c, casterRows) &&
               // a charge press is counted at its impact row (fact10 D28:
               // The Hunt 1246167 → 1246169), the product's `pressImpactRow`
               pressImpactRow(c, successesOf(caster)) === undefined,
@@ -573,7 +617,7 @@ function checkIntoDefense(ctx: IRoundCtx): void {
           .sort((a: any, b: any) => tsOf(a) - tsOf(b));
         // each press with its own row in the log, when it is that row (an
         // empowered spell goes off at its release)
-        const pressRows: { t: number; line?: number }[] = rowsOfSpell
+        const pressRows: PressRow[] = rowsOfSpell
           .filter(
             (c: any, i: number) =>
               !rowsOfSpell.some(
@@ -596,15 +640,36 @@ function checkIntoDefense(ctx: IRoundCtx): void {
                 spellNameKey(h.spellId, h.spellName) === key &&
                 Math.abs(h.startMs - t) <= EMPOWER_HOLD_ROW_MS,
             );
-            if (hold) return hold.interrupted ? [] : [{ t: hold.endMs }];
+            const tag = {
+              spell,
+              effect: effectNameOf(c),
+              spellId: String(c.spellId),
+            };
+            if (hold)
+              return hold.interrupted ? [] : [{ t: hold.endMs, ...tag }];
             return ((caster.empowerStarts ?? []) as any[]).some(
               (st) =>
                 spellNameKey(st.spellId, st.spellName) === key &&
                 Math.abs(tsOf(st) - t) <= EMPOWER_HOLD_ROW_MS,
             )
               ? []
-              : [{ t, line: c.logLine?.lineIndex as number | undefined }];
+              : [
+                  {
+                    t,
+                    line: c.logLine?.lineIndex as number | undefined,
+                    ...tag,
+                  },
+                ];
           });
+        return pressRows;
+      });
+      const inside = new Map<string, number>();
+      for (const effect of new Set(allPresses.map((p) => p.effect))) {
+        const pressRows = allPresses
+          .filter((p) => p.effect === effect)
+          .sort((x, y) => x.t - y.t);
+        const same = (id: any, nm: any) =>
+          !!id && getEnglishSpellName(String(id), nm ?? "") === effect;
         const presses = pressRows.map((p) => p.t);
         // one row per hit: a hit eaten whole writes SPELL_MISSED and
         // SPELL_ABSORBED; a DoT or a channel lands as its aura going on, and
@@ -677,8 +742,7 @@ function checkIntoDefense(ctx: IRoundCtx): void {
         ].sort((a, b) => a.t - b.t);
         const wallAuraId = iv.key.split("|")[0]!;
         let next = 0;
-        let inside = 0;
-        for (const { t, line: pressLine } of pressRows) {
+        for (const { t, line: pressLine, spell, spellId } of pressRows) {
           while (next < rows.length && rows[next]!.t < t - 50) next++;
           const first = rows[next];
           const matched = first !== undefined && first.t <= t + 1500;
@@ -718,12 +782,12 @@ function checkIntoDefense(ctx: IRoundCtx): void {
             claim!.refusedOutright &&
             refusedByAnotherAura(
               wallAuraId,
-              row!.spellId ?? String(rowsOfSpell[0]?.spellId ?? ""),
+              row!.spellId ?? spellId,
               { immune: true },
               aurasRefusingSpellAt(
                 target,
                 ctx.units,
-                row!.spellId ?? String(rowsOfSpell[0]?.spellId ?? ""),
+                row!.spellId ?? spellId,
                 row!.t,
                 row!.lineIndex,
               ),
@@ -741,10 +805,16 @@ function checkIntoDefense(ctx: IRoundCtx): void {
             )
           )
             continue;
-          if (at >= fromMs && at <= toMs) inside++;
+          if (at >= fromMs && at <= toMs)
+            inside.set(spell, (inside.get(spell) ?? 0) + 1);
         }
-        return { spell, printed, inside, iv };
-      });
+      }
+      return [...printedOf].map(([spell, printed]) => ({
+        spell,
+        printed,
+        inside: inside.get(spell) ?? 0,
+        iv,
+      }));
     };
     const perWindow = ivs.map(countsOf);
     const worst =
