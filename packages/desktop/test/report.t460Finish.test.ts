@@ -2,7 +2,10 @@
 // card's teammate-external counterfactual read the headline's predicates.
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
-import { finishDeathOfLegacy } from "../src/renderer/src/report/derive/deathReasons";
+import {
+  decidingDeathOfLegacy,
+  finishDeathOfLegacy,
+} from "../src/renderer/src/report/derive/deathReasons";
 import { givableCounterfactuals } from "../src/renderer/src/report/derive/deathRecap";
 
 const T0 = 1_000_000;
@@ -52,6 +55,49 @@ describe("页头「终结时刻」:定局的那次阵亡", () => {
     expect(finishDeathOfLegacy(marks(all), legacyOf("3v3", all))?.unitId).toBe(
       "x",
     );
+  });
+
+  // user ruling R161 (pipeline T521, 4c07a58b): a won round whose friendly
+  // death was traded — the finish is the enemy's lone death that decided it,
+  // not our traded death (the headline's pick)
+  it("赢的一局、我方阵亡被换掉 → 终结是对方定局的那次阵亡", () => {
+    const all = [
+      unit("a", true, [61.6]),
+      unit("b", true, []),
+      unit("x", false, [62.5]),
+      unit("y", false, [87.8]),
+    ];
+    const legacy = legacyOf("3v3", all);
+    expect(decidingDeathOfLegacy(legacy)).toEqual({
+      unitId: "y",
+      ms: T0 + 87_800,
+    });
+    expect(finishDeathOfLegacy(marks(all), legacy)).toEqual({
+      t: T0 + 87_800,
+      unitId: "y",
+    });
+  });
+
+  // the round ends at a trade's second death after the lone one: the finish
+  // is still the lone death, at its own instant
+  it("定局阵亡之后才完成的互换 → 终结仍是那次没被换掉的阵亡", () => {
+    const all = [unit("a", true, [50, 53]), unit("x", false, [54])];
+    // a@50 traded with x@54? pairing: a@50 ↔ x@54 (4 s); a@53 lone; the
+    // round ends at x@54, the later second death of the trade begun at 50
+    const legacy = legacyOf("3v3", all);
+    expect(decidingDeathOfLegacy(legacy)).toEqual({
+      unitId: "a",
+      ms: T0 + 53_000,
+    });
+    expect(finishDeathOfLegacy(marks(all), legacy)).toEqual({
+      t: T0 + 53_000,
+      unitId: "a",
+    });
+  });
+
+  it("离开结束的一局 → 没有定局阵亡,终结走原来的挑法", () => {
+    const all = [unit("a", true, []), unit("x", false, [])];
+    expect(decidingDeathOfLegacy(legacyOf("3v3", all))).toBeUndefined();
   });
 
   it("没有阵亡 → null", () => {

@@ -1,4 +1,9 @@
-import { headlineDeath, playableEndMs } from "@gladlog/analysis";
+import {
+  decidingDeath,
+  finishDeathPick,
+  headlineDeath,
+  playableEndMs,
+} from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import type { DeathRecap } from "./deathRecap";
@@ -96,23 +101,47 @@ export function headlineRecap(
   }
 }
 
+/** The round's deciding death (analysis's `decidingDeath`: the lone death
+ * the round ends at — user ruling R161), or undefined when a leave or
+ * nothing ended the round. */
+export function decidingDeathOfLegacy(
+  legacy: ReturnType<typeof toLegacySafe>,
+): { unitId: string; ms: number } | undefined {
+  return decidingDeath(legacy, Object.values(legacy.units));
+}
+
+/** `decidingDeathOfLegacy` of a report source; undefined when it cannot be
+ * converted (a trimmed fixture). */
+export function decidingDeathOfSource(
+  source: ReportSource,
+): { unitId: string; ms: number } | undefined {
+  try {
+    return decidingDeathOfLegacy(toLegacySafe(source));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * The death the header's "finish" link replays: the headline's pick with its
- * fallback (`headlineDeath` — our side's last death at or before the last
- * playable instant, else the last death of anyone at or before it), over the
- * timeline's death marks. A 3v3's clean-up death after the deciding one is
- * not the finish (GH #255 M3, the same fact as the headline).
+ * The death the header's "finish" link replays, over the timeline's death
+ * marks: the round's deciding death (user ruling R161, pipeline T521 —
+ * `finishDeathPick` over `decidingDeath`), never our side's traded death in
+ * a round the enemy's lone death decided; with none (a leave, every death
+ * traded), the headline's pick with its fallback (`headlineDeath`). The
+ * replay's jump to the death makes the same pick over its tracks. A 3v3's
+ * clean-up death after the deciding one is never the finish (GH #255 M3).
  */
 export function finishDeathOfLegacy<T extends { t: number; unitId: string }>(
   deaths: readonly T[],
   legacy: ReturnType<typeof toLegacySafe>,
 ): T | null {
-  return headlineDeath(
+  return finishDeathPick(
     deaths,
     (d) => d.t,
+    (d) => d.unitId,
     (d) => legacy.units[d.unitId]?.reaction === CombatUnitReaction.Friendly,
+    decidingDeathOfLegacy(legacy),
     playableEndOfLegacy(legacy),
-    true,
   );
 }
 

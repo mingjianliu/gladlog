@@ -109,6 +109,7 @@ describe("a player leaving the arena ends the round (T490)", () => {
       atMs: at(30),
       why: "death",
       unitId: "b",
+      deathMs: at(30),
       trades: 0,
     });
   });
@@ -265,6 +266,7 @@ describe("a player leaving the arena ends the round (T490)", () => {
         atMs: at(47),
         why: "death",
         unitId: "h",
+        deathMs: at(47),
         trades: 1,
         loggedEndMs: at(60),
       });

@@ -546,9 +546,11 @@ export function MatchReport({
     [source, L2, lang, namesVersion],
   );
   // Hero line facts (UI review #1): finisher = the death that decided the
-  // round (`finishDeath`: the headline's pick with its fallback, over
-  // timeline.deaths, which already excludes unconscious states and
-  // non-players) — never a clean-up death after it (GH #255); turning point
+  // round (`finishDeath`: the deciding death, R161 / T521, else the
+  // headline's pick with its fallback, over timeline.deaths, which already
+  // excludes unconscious states and non-players) — never a clean-up death
+  // after it (GH #255), never our traded death in a round the enemy's lone
+  // death decided; turning point
   // = the latest phase that has one (mid beats early: first death / burst
   // resolved over first defensive CD). Rounds under 90 s have none.
   const lastDeath = useMemo(() => {

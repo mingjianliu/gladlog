@@ -1,4 +1,4 @@
-import { arenaObstacles, fmtTime, headlineDeath } from "@gladlog/analysis";
+import { arenaObstacles, finishDeathPick, fmtTime } from "@gladlog/analysis";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { MessageKey } from "../../../../shared/i18n";
@@ -10,6 +10,7 @@ import { castBarAt, deriveCastBars } from "../derive/castBars";
 import { deriveCasts } from "../derive/casts";
 import { dampeningAt, deriveDampeningSeries } from "../derive/dampeningSeries";
 import {
+  decidingDeathOfSource,
   laneNotesFromRecaps,
   playableEndOfSource,
 } from "../derive/deathReasons";
@@ -285,17 +286,19 @@ export function ReplayView({
     return () => cancelAnimationFrame(raf);
   }, [playing, endTime, speed]);
 
-  // The death the report headline is about (`headlineDeath`, the pick
-  // MatchReport's `headlineRecap` makes): our side's last death at or before
-  // the last playable instant, else the last death before it (a round we won
-  // ends on theirs).
+  // The death the header's finish link replays (`finishDeathPick`, the pick
+  // MatchReport's `finishDeath` makes): the round's deciding death (user
+  // ruling R161, pipeline T521), else our side's last death at or before the
+  // last playable instant, else the last death before it.
   const playableEnd = useMemo(() => playableEndOfSource(source), [source]);
-  const lastDeathTrack = headlineDeath(
+  const deciding = useMemo(() => decidingDeathOfSource(source), [source]);
+  const lastDeathTrack = finishDeathPick(
     tracks.filter((tr) => tr.deathT != null),
     (tr) => tr.deathT!,
+    (tr) => tr.unitId,
     (tr) => tr.side === "friendly",
+    deciding,
     playableEnd,
-    true,
   );
 
   if (tracks.length === 0) {
