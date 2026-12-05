@@ -1844,7 +1844,7 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(bop.attribution?.primary).toBe("immunity-baited");
     expect(bop.attribution?.immunityUpSinceS).toBeCloseTo(4.3, 6);
     expect(formatKillAttemptsForContext([bop]).join("\n")).toContain(
-      "FAILED: forced a full immunity [up since 0:04] (a win — re-open after it drops)",
+      "FAILED: forced a full immunity [up since 0:04] (Blessing of Protection, a win — re-open after it drops)",
     );
     // Mass Invisibility (aura 414664) counts exactly like Vanish (user ruling
     // U-KA3b, 2026-10-06): up on the target as the attempt began, it is why
@@ -2126,7 +2126,7 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(inside.attribution?.primary).toBe("immunity-baited");
     expect(inside.attribution?.immunityUpSinceS).toBeUndefined();
     expect(formatKillAttemptsForContext([inside]).join("\n")).toContain(
-      "FAILED: forced a full immunity (a win — re-open after it drops)",
+      "FAILED: forced a full immunity (Mass Invisibility, a win — re-open after it drops)",
     );
   });
 
@@ -2167,7 +2167,7 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     );
     expect(a.attribution?.primary).toBe("trinketed");
     expect(formatKillAttemptsForContext([a]).join("\n")).toContain(
-      "FAILED: target trinketed out; forced a full immunity (a win — re-open after it drops)",
+      "FAILED: target trinketed out; forced a full immunity (Divine Shield, a win — re-open after it drops)",
     );
   });
 
@@ -2231,38 +2231,27 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       attacker([at("0x1", 10.5, 20_000), at("0x40", 14, 80_000)]),
     );
     expect(quietWhileUp.attribution?.immunityBaited).toBe(true);
-    // the magic sent into it and refused (an IMMUNE miss, no amount) is the
-    // immunity working, whatever landed beside it
-    const refusedMiss: any = {
-      destUnitId: "e1",
-      spellId: SUNFIRE,
-      spellSchoolId: "0x40",
-      missType: "IMMUNE",
-      logLine: {
-        event: LogEvent.SPELL_MISSED,
-        timestamp: ms(12.5),
-        parameters: [],
-      },
-    };
+    // R162 (user ruling 2026-12-05, "去掉这条规则，照 R133 字面"): the magic
+    // sent into it and refused (an IMMUNE miss, no amount) is no cover of
+    // its own — only the share of what landed while it was up counts
     const refused = run(cloaked(), {
-      ...attacker([at("0x1", 12, 20_000), at("0x40", 14, 80_000)]),
-      missesOut: [refusedMiss],
-    });
-    expect(refused.attribution?.immunityBaited).toBe(true);
-    expect(refused.attribution?.primary).toBe("immunity-baited");
-    // …a refused swing is not in its schools
-    const swingMissed = run(cloaked(), {
       ...attacker([at("0x1", 12, 20_000), at("0x40", 14, 80_000)]),
       missesOut: [
         {
-          ...refusedMiss,
-          spellId: undefined,
-          spellSchoolId: undefined,
-          logLine: { ...refusedMiss.logLine, event: LogEvent.SWING_MISSED },
+          destUnitId: "e1",
+          spellId: SUNFIRE,
+          spellSchoolId: "0x40",
+          missType: "IMMUNE",
+          logLine: {
+            event: LogEvent.SPELL_MISSED,
+            timestamp: ms(12.5),
+            parameters: [],
+          },
         },
       ],
     });
-    expect(swingMissed.attribution?.immunityBaited).toBe(false);
+    expect(refused.attribution?.immunityBaited).toBe(false);
+    expect(refused.attribution?.defensivePopped).toEqual(["Cloak of Shadows"]);
   });
 
   it("R133 (codex 85-tk-L9-T505-1 #1 / #3): the up-span ends on the aura's own rows, and a hit is in its share only when it stops every school of it", async () => {
@@ -2291,28 +2280,20 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       spellSchoolId: school,
     });
     const after = at("0x40", 14, 80_000);
-    // #1, the opening edge: a magic attack refused in Cloak's own
-    // millisecond counts only when it is logged after Cloak's APPLIED
-    const refusedAt = (lineIndex: number) =>
-      run(cloaked(), {
-        ...attacker([at("0x1", 12, 20_000), after]),
-        missesOut: [
-          {
-            destUnitId: "e1",
-            spellId: SUNFIRE,
-            spellSchoolId: "0x40",
-            missType: "IMMUNE",
-            logLine: {
-              event: LogEvent.SPELL_MISSED,
-              timestamp: ms(11),
-              parameters: [],
-              lineIndex,
-            },
-          },
-        ],
-      });
-    expect(refusedAt(93).attribution?.immunityBaited).toBe(false);
-    expect(refusedAt(107).attribution?.immunityBaited).toBe(true);
+    // #1, the opening edge: a magic hit of Cloak's own millisecond is in its
+    // up-time only when it is logged after Cloak's APPLIED (30k magic + 20k
+    // physical is 60 % its schools; the physical alone is none)
+    const magicAt = (lineIndex: number) =>
+      run(
+        cloaked(),
+        attacker([
+          row(at("0x40", 11, 30_000), lineIndex),
+          at("0x1", 12, 20_000),
+          after,
+        ]),
+      );
+    expect(magicAt(93).attribution?.immunityBaited).toBe(false);
+    expect(magicAt(107).attribution?.immunityBaited).toBe(true);
     // #1, the closing edge: a swing of Cloak's last millisecond landed under
     // it only when it is logged before the REMOVED
     const swingAt = (lineIndex: number) =>

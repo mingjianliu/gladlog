@@ -19,10 +19,10 @@
  *    enemies as the team, a logged application, `isImmunitySaveAura`,
  *    `killAttemptImmunityInWindow`), whether each covers the attempt's
  *    damage (`killAttemptImmunityCoversUpTimeOf`, A30 as R133 reads it:
- *    over the immunity's own up-time inside the attempt, an attack of the
- *    attackers it refused, or its schools at least `SCHOOL_SAVE_MIN_SHARE`
- *    of the damage aimed at the target, landed and absorbed; with no damage
- *    it covers) and
+ *    over the immunity's own up-time inside the attempt, its schools at least
+ *    `SCHOOL_SAVE_MIN_SHARE` of the damage aimed at the target, landed and
+ *    absorbed; with no damage it covers; an attack it refused is no cover of
+ *    its own, R162) and
  *    whether it held (a stealth-kind one a hit, `stealthEndedByHitInRound`,
  *    or its holder's own action, `stealthOwnActionEndS`, ended inside the
  *    round did not). Kinds:
@@ -123,7 +123,6 @@ export function run(ctx: IRoundCtx): void {
       killAttemptImmunityCoversUpTimeOf(
         iv,
         target,
-        sides!.friends,
         fromMs,
         creditToMs,
         ctx.legacy,

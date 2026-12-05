@@ -87,12 +87,8 @@ import { buffFullDurationForCaster } from "./buffDuration";
 import {
   burstCastSpan,
   type IAuraCloseRow,
-  immunityWallOfMask,
   isLoggedOutsideAuraRows,
   KILL_CREDIT_SLACK_S,
-  petsOf,
-  roundDamageEvidenceOf,
-  wallRefusedAttackOf,
 } from "./burstLedger";
 import { enemySourceIds, silenceIntervals } from "./cannotCastIntervals";
 import { isPressHitRow, pressRefusedImmuneOn } from "./castMissRows";
@@ -222,6 +218,11 @@ export interface IKillAttemptAttribution {
    * external beside a trinket or a break (T235). Optional for hand-built
    * fixtures. */
   immunityNames?: string[];
+  /** the immunity auras themselves, by rendered name, in the order they
+   * counted — what `forced a full immunity (A/B, a win — …)` names (user
+   * ruling R162, 2026-12-05: the verdict names the immunity). Optional for
+   * hand-built fixtures. */
+  immunityAuraNames?: string[];
   /** Pipeline T325 (user-approved wording 2026-11-28): the stealth-kind
    * immunities that would have stood here as the full immunity but whose
    * unseen end was the target's own action (`untargetableEndS`) — each
@@ -1974,15 +1975,13 @@ export function killAttemptImmunityUpSpanMs(
  * immunity was gone (8c340abf 3:54: Cloak of Shadows up 230.819–235.818 s,
  * only a swing and Mighty Bash landed while it was up, Sunfire and runes
  * from 238 s; ~90 % magic over the old span). It covers when, over that
- * span,
- *  - the attackers sent an attack into it that it refused
- *    (`wallRefusedAttackOf` over the immunity's own mask — the immunity
- *    working: what it refuses lands nothing, so no share can show it), or
- *  - its schools are at least `SCHOOL_SAVE_MIN_SHARE` of the damage aimed
- *    at the target (`killAttemptDamageBySchool`, landed plus absorbed, every
- *    source; a hit in its share only when it stops every school of it,
- *    `killAttemptImmunityCovers`), with no damage at all reading "covers"
- *    as before.
+ * span its schools are at least `SCHOOL_SAVE_MIN_SHARE` of the damage
+ * aimed at the target (`killAttemptDamageBySchool`, landed plus absorbed,
+ * every source; a hit in its share only when it stops every school of it,
+ * `killAttemptImmunityCovers`), with no damage at all reading "covers" as
+ * before. An attack it refused is no cover of its own (user ruling R162,
+ * 2026-12-05: "去掉这条规则，照 R133 字面" — 37c9c76d r4 2:06, one refused
+ * attack made Blessing of Protection "cover" a Soul Fire burst).
  * Where the span starts on the immunity's application or ends on its logged
  * close, the rows of that millisecond on the far side of the aura's own row
  * are outside it (`killAttemptImmunityRowBounds`).
@@ -1995,8 +1994,6 @@ export function killAttemptImmunityCoversUpTime(
     "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
   >,
   target: ICombatUnit,
-  /** the attacking side's units and their pets (`killAttemptAttackersOf`) */
-  attackers: readonly ICombatUnit[],
   matchStartMs: number,
   fromMs: number,
   creditToMs: number,
@@ -2018,19 +2015,6 @@ export function killAttemptImmunityCoversUpTime(
     matchStartMs,
     span,
   );
-  if (
-    wallRefusedAttackOf(
-      immunityWallOfMask(iv.spellId, mask),
-      attackers,
-      target.id,
-      up.fromMs,
-      up.toMs,
-      roundDamageEvidenceOf(attackers),
-      closeRow,
-      openRow,
-    )
-  )
-    return true;
   const inside = <R extends { logLine: { timestamp: number } }>(
     rows: readonly R[] | undefined,
   ): R[] =>
@@ -2105,16 +2089,6 @@ function killAttemptImmunityRowBounds(
   return { openRow, closeRow, up };
 }
 
-/** The attempt's attackers as `killAttemptImmunityCoversUpTime` reads them:
- * the attacking side's units and their pets (`petsOf` — a pet's misses are
- * its own rows, not its owner's). */
-export function killAttemptAttackersOf(
-  friendlies: readonly ICombatUnit[],
-  combat: IArenaMatch | IShuffleRound,
-): ICombatUnit[] {
-  return [...friendlies, ...friendlies.flatMap((f) => petsOf(f, combat))];
-}
-
 /** `killAttemptImmunityCoversUpTime` with the round's sides, attack-spell
  * reading and attackers built from `combat` — what the gate reads. */
 export function killAttemptImmunityCoversUpTimeOf(
@@ -2123,7 +2097,6 @@ export function killAttemptImmunityCoversUpTimeOf(
     "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
   >,
   target: ICombatUnit,
-  friendlies: readonly ICombatUnit[],
   fromMs: number,
   creditToMs: number,
   combat: IArenaMatch | IShuffleRound,
@@ -2132,7 +2105,6 @@ export function killAttemptImmunityCoversUpTimeOf(
   return killAttemptImmunityCoversUpTime(
     iv,
     target,
-    killAttemptAttackersOf(friendlies, combat),
     combat.startTime,
     fromMs,
     creditToMs,
@@ -2359,7 +2331,11 @@ function failureText(
   const upSince = immunityWasUp
     ? ` [up since ${fmtTime(attr.immunityUpSinceS!)}]`
     : "";
-  const immunityText = `forced a full immunity${upSince} (a win — re-open after it drops)`;
+  // R162: the immunity is named (`immunityAuraNames`)
+  const named = attr.immunityAuraNames?.length
+    ? `${attr.immunityAuraNames.join("/")}, `
+    : "";
+  const immunityText = `forced a full immunity${upSince} (${named}a win — re-open after it drops)`;
   /** the immunity's clause, recorded as already up where it is written */
   const immunity = (): string => {
     if (immunityWasUp)
@@ -3057,12 +3033,10 @@ function attributeFailure(
     killAttemptImmunityCovers(spellId, damageBySchoolNow);
   // R133: an immunity whose aura the round shows is read over its own
   // up-time inside the attempt (`killAttemptImmunityCoversUpTime`)
-  let attackers: ICombatUnit[] | undefined;
   const immunityCoversIv = (iv: ISaveAuraInterval): boolean =>
     killAttemptImmunityCoversUpTime(
       iv,
       target,
-      (attackers ??= killAttemptAttackersOf(friendlies, combat)),
       matchStartMs,
       fromMs,
       creditToMs,
@@ -3093,6 +3067,7 @@ function attributeFailure(
   let immunityInside = false;
   let immunityUpSinceS: number | undefined;
   const immunityNames = new Set<string>();
+  const immunityAuraNames = new Set<string>();
   const immunityIvs = new Set<ISaveAuraInterval>();
   const stealthSelfEnded: IStealthSelfEnded[] = [];
   const defensivePopped: string[] = [];
@@ -3182,6 +3157,7 @@ function attributeFailure(
     if (!brokeItself && immunityWouldCount) {
       immunityBaited = true;
       immunityNames.add(getEnglishSpellName(iv.spellId, iv.spellName));
+      immunityAuraNames.add(getEnglishSpellName(iv.spellId, iv.spellName));
       immunityIvs.add(iv);
       if (immunityInSpan) immunityInside = true;
       else immunityUpSinceS = Math.max(immunityUpSinceS ?? 0, iv.fromS);
@@ -3641,6 +3617,9 @@ function attributeFailure(
     brokeOut,
     immunityBaited,
     ...(immunityNames.size ? { immunityNames: [...immunityNames] } : {}),
+    ...(immunityAuraNames.size
+      ? { immunityAuraNames: [...immunityAuraNames] }
+      : {}),
     ...(stealthSelfEnded.length ? { stealthSelfEnded } : {}),
     ...(immunityBaited && !immunityInside && immunityUpSinceS !== undefined
       ? { immunityUpSinceS }
