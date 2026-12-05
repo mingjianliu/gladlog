@@ -269,6 +269,17 @@ export function getHighValueSpellIds(
   /** the player's team, itself included */
   ownTeamIds: ReadonlySet<string> = new Set(),
 ): Set<string> {
+  return highValueShareOf(unit, ownTeamIds).ids;
+}
+
+/** `getHighValueSpellIds` with whether there was damage to measure at all:
+ * an empty set from a unit that dealt damage is "no ability reached 5 %",
+ * not "no damage data" (codex 85-tk-L9-T491-2 #2: keying the backlash apart
+ * could leave a set empty that its caller then read as "count every cast"). */
+export function highValueShareOf(
+  unit: Pick<ICombatUnit, "damageOut">,
+  ownTeamIds: ReadonlySet<string> = new Set(),
+): { ids: Set<string>; measured: boolean } {
   const totals: Record<string, number> = {};
   let grandTotal = 0;
   type AbsorbedRow = { attackSpellId?: string; attackSpellName?: string };
@@ -301,13 +312,17 @@ export function getHighValueSpellIds(
     grandTotal += amount;
   }
 
-  if (grandTotal === 0) return new Set(Object.keys(totals));
+  if (grandTotal === 0)
+    return { ids: new Set(Object.keys(totals)), measured: false };
   const threshold = grandTotal * HIGH_VALUE_DAMAGE_SHARE;
-  return new Set(
-    Object.entries(totals)
-      .filter(([, v]) => v >= threshold)
-      .map(([k]) => k),
-  );
+  return {
+    ids: new Set(
+      Object.entries(totals)
+        .filter(([, v]) => v >= threshold)
+        .map(([k]) => k),
+    ),
+    measured: true,
+  };
 }
 
 /**
@@ -364,7 +379,8 @@ export function buildOffensiveWasteSummary(
   const allUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
 
   for (const friend of friends) {
-    const highValueIds = getHighValueSpellIds(friend, ownTeamIds);
+    const highValue = highValueShareOf(friend, ownTeamIds);
+    const highValueIds = highValue.ids;
     const successRows = friend.spellCastEvents.filter(
       (e) =>
         e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -576,7 +592,7 @@ export function buildOffensiveWasteSummary(
                   ).has(window.spellId)));
             return (
               isHighValueCC ||
-              highValueIds.size === 0 ||
+              (!highValue.measured && highValueIds.size === 0) ||
               highValueIds.has(
                 spellNameKey(effectOf(e).spellId, effectOf(e).spellName),
               )
@@ -1033,7 +1049,7 @@ export function pressLandingRows<T extends LandingPress>(
 ): Map<T, IPressLanding> {
   const keyOf = (press: T): string => {
     const eff = effectOf(press);
-    return `${press.destUnitId}|${spellNameKey(eff.spellId, eff.spellName)}`;
+    return `${press.destUnitId}|${damageShareKey(eff.spellId, eff.spellName)}`;
   };
   const rowsByKey = new Map<string, IPressLanding[]>();
   const add = (
@@ -1046,7 +1062,7 @@ export function pressLandingRows<T extends LandingPress>(
     lineIndex?: number,
     immune?: boolean,
   ) => {
-    const key = `${destUnitId}|${spellNameKey(spellId, spellName)}`;
+    const key = `${destUnitId}|${damageShareKey(spellId, spellName)}`;
     const row: IPressLanding = {
       atMs,
       spellId: attack ? (spellId ?? null) : null,
@@ -1093,7 +1109,7 @@ export function pressLandingRows<T extends LandingPress>(
   const ticksByKey = new Map<string, number[]>();
   for (const d of caster.damageOut ?? []) {
     if (d.logLine?.event !== LogEvent.SPELL_PERIODIC_DAMAGE) continue;
-    const k = `${d.destUnitId}|${spellNameKey(d.spellId ?? "", d.spellName ?? "")}`;
+    const k = `${d.destUnitId}|${damageShareKey(d.spellId ?? "", d.spellName ?? "")}`;
     const list = ticksByKey.get(k);
     if (list) list.push(d.logLine.timestamp);
     else ticksByKey.set(k, [d.logLine.timestamp]);
@@ -1107,7 +1123,7 @@ export function pressLandingRows<T extends LandingPress>(
           a.logLine?.event,
           a.logLine.timestamp,
           ticksByKey.get(
-            `${unit.id}|${spellNameKey(a.spellId, a.spellName)}`,
+            `${unit.id}|${damageShareKey(a.spellId, a.spellName)}`,
           ) ?? [],
         )
       )

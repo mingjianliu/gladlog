@@ -111,7 +111,9 @@ export function damageShareKey(
 }
 
 /** Are two rows the same spell — the same id, or the same English name
- * (`spellNameKey`)? */
+ * (`damageShareKey`: a dispel backlash named like its debuff is not its
+ * debuff — R126; codex 85-tk-L9-T491-2 #3, a Karma absorb of 196364 read as
+ * the warlock pressing Unstable Affliction into it)? */
 export function isSameSpell(
   aId: string | null | undefined,
   aName: string | null | undefined,
@@ -119,7 +121,9 @@ export function isSameSpell(
   bName: string | null | undefined,
 ): boolean {
   if (!aId || !bId) return false;
-  return aId === bId || spellNameKey(aId, aName) === spellNameKey(bId, bName);
+  return (
+    aId === bId || damageShareKey(aId, aName) === damageShareKey(bId, bName)
+  );
 }
 
 export function pressBehindDamageOf(

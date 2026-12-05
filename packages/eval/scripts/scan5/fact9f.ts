@@ -33,6 +33,7 @@
  *    just before the hit's own row. Read from the raw lines: the fix is in
  *    the parser.
  */
+import { damageSpellLabel } from "@gladlog/analysis/src/context/timelineHelpers";
 import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
   CAST_MISS_LEAD_MS,
@@ -377,7 +378,9 @@ function nilAttacker(ctx: IRoundCtx): void {
     if (p[0] !== "SPELL_ABSORBED" || p[1] !== NIL || p.length < 20) continue;
     const victim = p[5]!;
     const spellId = p[9]!;
-    const english = nameOf(spellId, p[10]!);
+    // the rendered label (`damageSpellLabel`): a dispel backlash named like
+    // its debuff carries its suffix (R126; codex 85-tk-L9-T491-2 #5)
+    const english = damageSpellLabel(spellId, nameOf(spellId, p[10]!));
     if (!unknown.has(english) || named.has(english)) continue;
     const t0 = msOfHead(line.slice(0, sep));
     for (let j = i + 1; j < Math.min(rows.length, i + 40); j++) {

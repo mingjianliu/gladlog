@@ -30,6 +30,7 @@ import { burstDangerLabel, dispelPriorityLabel, drChip } from "./enumLabels";
 import { toLegacySafe } from "./legacySource";
 import { spellNoPressText } from "./phraseText";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
+import { withBacklashSuffix } from "./spellLabel";
 import { shortUnitName } from "./teamSide";
 import type { ReportSource } from "./types";
 
@@ -326,8 +327,10 @@ function deriveKeyMomentsUncached(
           t: cc.atSeconds,
           kind: "cc",
           side: "enemy",
+          // a dispel backlash's silence says so, as every other view's name
+          // does (`withBacklashSuffix`, ruling 12-05; codex 85-tk-L9-T491-2 #4)
           title: translate(lang, "report.keyMoment.ccTaken", {
-            spell: cc.spellName,
+            spell: withBacklashSuffix(cc.spellId, cc.spellName, lang),
           }),
           detail: `${cc.durationSeconds.toFixed(0)}s${
             cc.trinketState === "used"
@@ -351,7 +354,7 @@ function deriveKeyMomentsUncached(
           kind: "cc",
           side: "friendly",
           title: translate(lang, "report.keyMoment.ccLanded", {
-            spell: cc.spellName,
+            spell: withBacklashSuffix(cc.spellId, cc.spellName, lang),
           }),
           detail: `${cc.durationSeconds.toFixed(0)}s → ${shortUnitName(e.name)}${drSuffix(cc.drInfo, lang)}`,
           unitNames: [cc.sourceName, e.name],
