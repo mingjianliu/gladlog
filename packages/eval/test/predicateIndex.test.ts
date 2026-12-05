@@ -1957,6 +1957,13 @@ const INDEX_A: PredicateRow[] = [
     symbol: "offKitControlPressHasNoPressLine",
     mod: offListPress,
   },
+  // pipeline T519: an area control's landing logged just past the second's
+  // edge folds into the press's cast line — the fold, scan5/t519, scan5/t492
+  {
+    file: `${A}/utils/drAnalysis.ts`,
+    symbol: "AOE_CC_FOLD_LATENCY_MS",
+    mod: drAnalysis,
+  },
   // pipeline T119: a [MINOR DISPELS] line states a press only through a
   // deliberate part (read by lineStatesPress, so by scan5/listGap too)
   {

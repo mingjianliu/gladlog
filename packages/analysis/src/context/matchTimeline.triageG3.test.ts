@@ -9,7 +9,10 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../data/ensure";
-import { OWNER_AOE_CC_NO_PLAYER_TAG } from "../utils/drAnalysis";
+import {
+  AOE_CC_FOLD_LATENCY_MS,
+  OWNER_AOE_CC_NO_PLAYER_TAG,
+} from "../utils/drAnalysis";
 import { buildMatchTimeline, BuildMatchTimelineParams } from "./matchTimeline";
 
 /**
@@ -1136,6 +1139,54 @@ describe("T492 (裁决 R127): 名册外的控制技按键(种族技)按控制技
       expect(
         t.split("\n").filter((l) => l.includes("[TEAM] [CC]")),
       ).toHaveLength(1);
+    });
+  });
+
+  describe("T519: 落点比按键晚几毫秒、跨过整秒", () => {
+    const run = (landAt: number) => {
+      const owner = mkUnit(ME[0], ME[1], {
+        spellCastEvents: [
+          ev(LogEvent.SPELL_CAST_SUCCESS, WAR_STOMP, 15_991, ME, ["", ""]),
+        ] as never,
+      });
+      const t = buildMatchTimeline(
+        params(owner, [hostile(ENEMY)], {
+          offListPresses: [
+            press(owner, WAR_STOMP, "War Stomp", 15.991),
+          ] as never,
+          outgoingCCChains: [
+            {
+              targetName: ENEMY[1],
+              targetSpec: "Havoc Demon Hunter",
+              applications: [
+                {
+                  atSeconds: landAt,
+                  spellId: WAR_STOMP,
+                  spellName: "War Stomp",
+                  casterName: ME[1],
+                  sourceUnitId: ME[0],
+                  durationSeconds: 2,
+                  drInfo: { category: "Stun", level: "Full", sequenceIndex: 0 },
+                },
+              ],
+            },
+          ] as never,
+        }),
+      );
+      return t.split("\n").filter((l) => l.includes("War Stomp"));
+    };
+
+    it("e20c35b2 r5: 0:15.991 按下、0:16.016 落地 —— 并进施法行，没有 [CC CAST]", () => {
+      const lines = run(16.016);
+      const you = lines.filter((l) => l.includes("[YOU] [CC]"));
+      expect(you).toHaveLength(1);
+      expect(you[0]).toContain("→");
+      expect(lines.some((l) => l.includes("[CC CAST]"))).toBe(false);
+    });
+
+    it("晚过 AOE_CC_FOLD_LATENCY_MS 的落点不并(那是另一回事)", () => {
+      const lines = run(15.991 + AOE_CC_FOLD_LATENCY_MS / 1000 + 0.2);
+      expect(lines.some((l) => l.includes("[CC CAST]"))).toBe(true);
     });
   });
 

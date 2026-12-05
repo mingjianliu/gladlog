@@ -358,6 +358,21 @@ export const AOE_CC_FOLD_WINDOW_S: Readonly<
   "255654": { fromS: 0, toS: 1.5, every: true },
 };
 
+/**
+ * Pipeline T519: how long after a press the first landing of an area control
+ * may be logged and still fold into the press's own cast line when it falls
+ * in the next rendered second (the fold's default is the press's own whole
+ * second, `findAndConsumeAoeCC`). Without it a press at m:ss.999 whose stun
+ * is logged 1 ms later prints a cast line with no target and a separate
+ * `[CC CAST]` line for the same press. Corpus (wsl2 scan T519-1, the T492
+ * head's captures): every such press of our side, 605 16 | 1215 10 — 23 of
+ * them land +1 .. +158 ms after the press (War Stomp e20c35b2 r5 +25 ms,
+ * Psychic Scream 1f72854f r5 +158 ms); three land far later and are not this
+ * shape (Chaos Nova 47867c33 r3 +779 ms and 0a118f43 r1 +1353 ms, Shadowfury
+ * 18d94249 r1 +764 ms). Read by the fold and by scan5/t519 and scan5/t492.
+ */
+export const AOE_CC_FOLD_LATENCY_MS = 250;
+
 /** What the owner's cast line says when one of these, cast un-aimed, reached
  * no enemy player: no aura, no damage and no miss row of it — its caster's
  * or its summons' — on one (FT-T14; written by `ownerNoCcAuraTag`; one that

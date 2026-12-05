@@ -11,7 +11,11 @@
  * `consumedAoeEvents` set). Output is pinned by the 605-file acceptanceCapture
  * context hash.
  */
-import { extractAoeCCEvents, type IAoeCCEvent } from "../../utils/drAnalysis";
+import {
+  AOE_CC_FOLD_LATENCY_MS,
+  extractAoeCCEvents,
+  type IAoeCCEvent,
+} from "../../utils/drAnalysis";
 import { toRenderSecond } from "../../utils/renderGrid";
 import type { TimelineCtx } from "./ctx";
 
@@ -59,7 +63,16 @@ export function prepareAoeCcFolding(
       if (landing) {
         const after = aoe.atSeconds - castTimeSeconds;
         if (after < landing.fromS || after > landing.toS) return false;
-      } else if (toRenderSecond(aoe.atSeconds) !== castSec) return false;
+      } else if (
+        toRenderSecond(aoe.atSeconds) !== castSec &&
+        // a landing logged just past the second's edge is still this
+        // press's (T519: a fear 1 ms after a press at m:ss.999)
+        !(
+          aoe.atSeconds >= castTimeSeconds &&
+          (aoe.atSeconds - castTimeSeconds) * 1000 <= AOE_CC_FOLD_LATENCY_MS
+        )
+      )
+        return false;
       if (aoe.spellName !== spellName) return false;
       // rows a PLAYER wrote are that player's landings, whatever the names
       // say: the GUID decides (T492, codex 85-tk-L8-T492-1b: a same-named
