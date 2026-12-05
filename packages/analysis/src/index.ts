@@ -82,7 +82,7 @@ export * from "./utils/outgoingCcChains";
 export * from "./utils/positionSampling";
 export * from "./utils/rawStreams";
 export * from "./utils/renderGrid";
-export { roundEndMs } from "./utils/roundEnd";
+export { decidingDeath, roundEndMs } from "./utils/roundEnd";
 // pipeline T490 / T507: where the analysed round is over (the first untraded
 // death or a leave) and the round cut there — the desktop readers' source
 export {

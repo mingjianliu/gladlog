@@ -208,6 +208,26 @@ export function playableEndMs(
 }
 
 /**
+ * The death that decided the round (user ruling R161, pipeline T521): the
+ * lone death `roundOver` ends the round at (T490, R131 — the first death no
+ * trade answered; a Solo Shuffle round's first death), its unit and its own
+ * instant. Undefined when a leave ended the round or nothing did (every
+ * death traded, or none). The header's "finish" link and the replay's jump
+ * to the death replay it (`finishDeathPick`).
+ */
+export function decidingDeath(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  combat: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  units: any[],
+): { unitId: string; ms: number } | undefined {
+  const over = roundOver(combat ?? { startTime: 0, endTime: Infinity }, units);
+  return over?.why === "death" && over.deathMs !== undefined
+    ? { unitId: over.unitId, ms: over.deathMs }
+    : undefined;
+}
+
+/**
  * Was a control still on when the round ended — so cut there, and its line
  * says `still on them when the round ended`? Its removal is after the round's
  * end, or the log never closed it (`noRemoved`: its end is an estimate the

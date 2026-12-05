@@ -163,3 +163,34 @@ export function headlineDeath<T>(
     ? pool.reduce((a, b) => (atMs(b) > atMs(a) ? b : a))
     : null;
 }
+
+/**
+ * The death the header's "finish" link and the replay's jump to the death go
+ * to (user ruling R161, pipeline T521): the round's deciding death
+ * (`decidingDeath`) — of `deaths`, its unit's death nearest its instant —
+ * never our side's traded death in a round the enemy's lone death decided
+ * (4c07a58b: the link went to an Arms Warrior at 61.6 s, traded; the Frost
+ * Mage at 87.8 s decided the round). With no deciding death (a leave ended
+ * the round, every death was traded, or its unit is not among `deaths`), the
+ * headline's pick with its fallback (`headlineDeath`). The headline recap
+ * itself stays `headlineDeath`'s.
+ */
+export function finishDeathPick<T>(
+  deaths: readonly T[],
+  atMs: (d: T) => number,
+  unitIdOf: (d: T) => string,
+  isFriendly: (d: T) => boolean,
+  deciding: { unitId: string; ms: number } | undefined,
+  playableEndMs: number | undefined,
+): T | null {
+  if (deciding) {
+    const own = deaths.filter((d) => unitIdOf(d) === deciding.unitId);
+    if (own.length > 0)
+      return own.reduce((a, b) =>
+        Math.abs(atMs(b) - deciding.ms) < Math.abs(atMs(a) - deciding.ms)
+          ? b
+          : a,
+      );
+  }
+  return headlineDeath(deaths, atMs, isFriendly, playableEndMs, true);
+}

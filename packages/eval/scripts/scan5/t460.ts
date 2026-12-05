@@ -30,7 +30,10 @@
  *    end`). Counted: every round with a headline.
  *  - `finishDeathPlayable`: the header's "finish" death (MatchReport's
  *    `lastDeath`, `finishDeathOfLegacy` over the recaps' deaths) is after
- *    `roundEndAt`. Counted: every round with a death.
+ *    `roundEndAt` (`after the playable end`), or is not the round's deciding
+ *    death (`not the deciding death`, user ruling R161, pipeline T521:
+ *    analysis's `decidingDeath` — its unit, its instant within 0.1 s).
+ *    Counted: every round with a death.
  *  - `headlineDeathOnTrack` (measured): the headline's death is not its
  *    unit's first death, or the unit has no position samples — what the
  *    replay's tracks (first death only, positioned units only) cannot show.
@@ -41,6 +44,7 @@
  */
 import {
   analyzePlayerCCAndTrinket,
+  decidingDeath,
   externalUnusedInputOf,
   extractMajorCooldowns,
   givableExternalsAtDeath,
@@ -251,6 +255,9 @@ export function run(ctx: IRoundCtx): void {
   if (finish) {
     ctx.bump("finishDeathPlayable");
     const ms = ctx.start + finish.deathS * 1000;
+    // R161 (T521): the finish is the round's deciding death — its unit, at
+    // its instant to the printed tenth (analysis's `decidingDeath`)
+    const deciding = decidingDeath(ctx.legacy, ctx.players);
     if (ms > ctx.roundEndAt)
       ctx.violate(
         "finishDeathPlayable",
@@ -259,6 +266,19 @@ export function run(ctx: IRoundCtx): void {
         `${finish.unitId}|${Math.round(ms)}`,
         `finish ${finish.unitName} ${fmtS(finish.deathS)}, the round was decided at ${fmtS((ctx.roundEndAt - ctx.start) / 1000)}`,
       );
+    else if (
+      deciding &&
+      (finish.unitId !== deciding.unitId || Math.abs(ms - deciding.ms) >= 100)
+    ) {
+      const du = ctx.legacy.units?.[deciding.unitId];
+      ctx.violate(
+        "finishDeathPlayable",
+        "not the deciding death",
+        Math.round(ms),
+        `${finish.unitId}|${Math.round(ms)}`,
+        `finish ${finish.unitName} ${fmtS(finish.deathS)} (${ctx.legacy.units?.[finish.unitId]?.reaction === du?.reaction ? "same side" : "other side"}), the deciding death ${du?.name ?? deciding.unitId} ${fmtS((deciding.ms - ctx.start) / 1000)}`,
+      );
+    }
   }
   const head = headlineRecapOfLegacy(recaps, ctx.legacy, false);
   if (head) {

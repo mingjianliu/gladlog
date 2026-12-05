@@ -135,6 +135,10 @@ export interface IRoundOver {
   why: "death" | "leave";
   /** the player whose lone death, or whose leave, ended it */
   unitId: string;
+  /** that lone death's own instant (a death ending): `atMs` is later when an
+   * earlier trade's second death comes after it (pipeline T521, R161: the
+   * header's finish link replays this death) */
+  deathMs?: number;
   /** deaths before it that were trades (R131), in pairs */
   trades: number;
 }
@@ -199,7 +203,13 @@ export function roundOverAmong(
     // the death's own millisecond included: the round's end batch takes
     // the survivors' Dampening off with it (branch review -2 #5)
     return d && d.ms <= leaveMs
-      ? { atMs: d.ms, why: "death", unitId: d.unitId, trades: 0 }
+      ? {
+          atMs: d.ms,
+          why: "death",
+          unitId: d.unitId,
+          deathMs: d.ms,
+          trades: 0,
+        }
       : byLeave(0);
   }
   const partner = new Map<IRoundDeath, IRoundDeath>();
@@ -236,7 +246,7 @@ export function roundOverAmong(
       const m = partner.get(e);
       if (m && e.ms <= d.ms && m.ms > atMs && m.ms <= leaveMs) atMs = m.ms;
     }
-    return { atMs, why: "death", unitId: d.unitId, trades };
+    return { atMs, why: "death", unitId: d.unitId, deathMs: d.ms, trades };
   }
   return byLeave(trades);
 }
