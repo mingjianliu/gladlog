@@ -46,6 +46,7 @@ import {
 import { charmedStrictlyAt } from "./charmedPlayer";
 import { auraIsImmunityForm } from "./combatStates";
 import {
+  canonicalSpellId,
   cdWholeSecond,
   chargeAvailabilityTransitions,
   earliestCooldownSecondsFor,
@@ -71,6 +72,7 @@ import {
   stealthImmunityHitMs,
 } from "./enemyDefensives";
 import { formatExposureEnemyRef } from "./exposureEnemyRef";
+import { logInstantOf } from "./logEra";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -1674,6 +1676,21 @@ export const TALENT_TRIGGERED_CONTROL_BUTTONS: Readonly<
   // 21 s and 43 s into the 90 s cooldown.
   "377048": ["279302"], // Absolute Zero ← Frostwyrm's Fury
 };
+/** T487 (codex 85-tk-L2-T487-1 #4): a press logged under a talent's variant
+ * id is a press of the button it overrides — Breath of Eons under
+ * Maneuverability logs 442204 (`canonicalSpellId` → 403631, the shared alias
+ * source). 1215: 14 Augmentation 442204 presses (T487-2). */
+function buttonAliasOf(
+  unit: ICombatUnit,
+  spellId: string,
+  atMs: number,
+  buttons: readonly string[],
+): boolean {
+  const at = logInstantOf(unit, atMs);
+  const canon = canonicalSpellId(spellId, at);
+  return buttons.some((b) => canonicalSpellId(b, at) === canon);
+}
+
 /** A landing within this of a press (or of an earlier landing) is that
  * press's: 3.6 s measured max, one flight stunning several units. Read for
  * every control: a landing with no press beside it is a press the log lost
@@ -1727,7 +1744,7 @@ function auraLandingsFrom(
  * cooldown could overstate the wait, so nothing is dropped then. A summon's
  * control pressed by the summon is never on the owner's cast list → kept.
  */
-function enemyCcOnCooldownAt(
+export function enemyCcOnCooldownAt(
   enemy: ICombatUnit,
   ccSpellId: string,
   matchStartMs: number,
@@ -1766,7 +1783,8 @@ function enemyCcOnCooldownAt(
     if (
       e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       e.spellId &&
-      buttons.includes(e.spellId)
+      (buttons.includes(e.spellId) ||
+        buttonAliasOf(enemy, e.spellId, e.logLine.timestamp, buttons))
     )
       castIds.add(e.spellId);
   const castPresses = [...castIds].flatMap((id) =>

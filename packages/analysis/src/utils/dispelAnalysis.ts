@@ -74,6 +74,7 @@ import {
   playerTalentIdSets,
   PVP_TALENT_REPLACES,
   specToString,
+  unreleasedHoldMs,
 } from "./cooldowns";
 import {
   buildCcCategoryHistory,
@@ -744,7 +745,13 @@ function abilitiesReadyAtSeconds(
       c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       !!c.spellId &&
       [...ids].some((id) => presses(c, id)) &&
-      c.logLine.timestamp < atMs,
+      c.logLine.timestamp < atMs &&
+      // an empowered hold cut short (SPELL_EMPOWER_INTERRUPT) spent no
+      // charge — the cooldown ledger's own reading (`unreleasedHoldMs`;
+      // codex 85-tk-L2-T487-1 #1, 33f98dfd r1 143.558 s: the alias admitted
+      // the hold's SUCCESS row of 382266)
+      unreleasedHoldMs(unit, String(c.spellId), [c.logLine.timestamp])
+        .length === 0,
   );
   const atS = (atMs - matchStartMs) / 1000;
   let back = -Infinity;

@@ -180,6 +180,37 @@ describe("F-P7 fixtures (codex r2)", () => {
       expect(w.purgeReadyAtSeconds).toBe(36);
     }
   });
+  it("T487(codex 85-tk-L2-T487-1 #1):被打断的蓄力(SPELL_EMPOWER_INTERRUPT)没放出去,不花净化的冷却", () => {
+    // 33f98dfd r1 143.558 s: Fire Breath 382266 started, the hold cut short
+    // 0.1 s later — the cooldown ledger reads a charge in hand
+    const row = (event: string, t: number) => ({
+      spellId: "382266",
+      spellName: "Fire Breath",
+      timestamp: at(t),
+      srcUnitId: "h1",
+      destUnitId: "e1",
+      logLine: { event, timestamp: at(t), parameters: [] },
+    });
+    // makeUnit keeps no empower rows: set on the unit, as the parser does
+    const evoker = (cut: boolean) =>
+      Object.assign(
+        makeUnit("h1", {
+          name: "Evoker-R-US",
+          spec: CombatUnitSpec.Evoker_Devastation,
+          class: CombatUnitClass.Evoker,
+          reaction: CombatUnitReaction.Friendly,
+          info: { pvpTalents: ["378438"] },
+          spellCastEvents: [row(LogEvent.SPELL_CAST_SUCCESS, 6)],
+        }),
+        {
+          empowerStarts: [row("SPELL_EMPOWER_START", 6)],
+          empowerEnds: cut ? [] : [row("SPELL_EMPOWER_END", 7)],
+          empowerInterrupts: cut ? [row("SPELL_EMPOWER_INTERRUPT", 6.1)] : [],
+        },
+      );
+    expect(windowOf(evoker(true), bopOn(12, 15.5)).purgeWasOnCD).toBe(false);
+    expect(windowOf(evoker(false), bopOn(12, 15.5)).purgeWasOnCD).toBe(true);
+  });
   it("no earlier cast → ready, no suffix", () => {
     const w = windowOf(hunter(), bopOn(15, 25));
     expect(w.purgeWasOnCD).toBe(false);
