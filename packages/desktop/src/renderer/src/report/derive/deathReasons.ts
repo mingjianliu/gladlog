@@ -54,16 +54,6 @@ export function playableEndOfLegacy(
   return playableEndMs(legacy, Object.values(legacy.units));
 }
 
-/** `playableEndOfLegacy` of a report source; undefined when it cannot be
- * converted (a trimmed fixture). */
-export function playableEndOfSource(source: ReportSource): number | undefined {
-  try {
-    return playableEndOfLegacy(toLegacySafe(source));
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * The recap the report's headline is about (`withFallback` false) and the
  * one it opens on entering a match (`withFallback` true: a round we won
@@ -110,25 +100,14 @@ export function decidingDeathOfLegacy(
   return decidingDeath(legacy, Object.values(legacy.units));
 }
 
-/** `decidingDeathOfLegacy` of a report source; undefined when it cannot be
- * converted (a trimmed fixture). */
-export function decidingDeathOfSource(
-  source: ReportSource,
-): { unitId: string; ms: number } | undefined {
-  try {
-    return decidingDeathOfLegacy(toLegacySafe(source));
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * The death the header's "finish" link replays, over the timeline's death
  * marks: the round's deciding death (user ruling R161, pipeline T521 —
  * `finishDeathPick` over `decidingDeath`), never our side's traded death in
  * a round the enemy's lone death decided; with none (a leave, every death
  * traded), the headline's pick with its fallback (`headlineDeath`). The
- * replay's jump to the death makes the same pick over its tracks. A 3v3's
+ * replay's jump to the death takes this pick itself (ReplayView `finish`,
+ * branch review 85-tk-L3-T521-1 #1). A 3v3's
  * clean-up death after the deciding one is never the finish (GH #255 M3).
  */
 export function finishDeathOfLegacy<T extends { t: number; unitId: string }>(

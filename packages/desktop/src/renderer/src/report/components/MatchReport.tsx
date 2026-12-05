@@ -556,7 +556,14 @@ export function MatchReport({
   const lastDeath = useMemo(() => {
     if (!timeline) return null;
     const d = finishDeath(timeline.deaths, source);
-    return d ? { name: d.name, tS: (d.t - timeline.start) / 1000 } : null;
+    return d
+      ? {
+          name: d.name,
+          tS: (d.t - timeline.start) / 1000,
+          unitId: d.unitId,
+          tMs: d.t,
+        }
+      : null;
   }, [timeline, source]);
   const dispelDash = useMemo(
     () =>
@@ -1401,6 +1408,7 @@ export function MatchReport({
             matchId={videoMatchId ?? resolvedMatchId}
             onMomentDive={handleMomentDive}
             deathRecaps={deathRecaps}
+            finish={lastDeath}
           />
         )}
         {/* not gated on `timeline`: a round switch restarts the staged fill

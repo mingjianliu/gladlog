@@ -1862,11 +1862,6 @@ const INDEX_A: PredicateRow[] = [
     mod: deathRecapReasons,
   },
   {
-    file: "packages/desktop/src/renderer/src/report/derive/deathReasons.ts",
-    symbol: "decidingDeathOfSource",
-    mod: deathReasons,
-  },
-  {
     file: `${A}/utils/roundEnd.ts`,
     symbol: "decidingDeath",
     mod: roundEnd,

@@ -1,4 +1,4 @@
-import { arenaObstacles, finishDeathPick, fmtTime } from "@gladlog/analysis";
+import { arenaObstacles, fmtTime } from "@gladlog/analysis";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { MessageKey } from "../../../../shared/i18n";
@@ -9,11 +9,7 @@ import { classColor, classGlyph, specIconName } from "../data/gameConstants";
 import { castBarAt, deriveCastBars } from "../derive/castBars";
 import { deriveCasts } from "../derive/casts";
 import { dampeningAt, deriveDampeningSeries } from "../derive/dampeningSeries";
-import {
-  decidingDeathOfSource,
-  laneNotesFromRecaps,
-  playableEndOfSource,
-} from "../derive/deathReasons";
+import { laneNotesFromRecaps } from "../derive/deathReasons";
 import type { DeathRecap } from "../derive/deathRecap";
 import { spellNoPressText } from "../derive/phraseText";
 import {
@@ -85,8 +81,16 @@ export function ReplayView({
   onLastT,
   onMomentDive,
   deathRecaps,
+  finish,
 }: {
   source: ReportSource;
+  /** The header's finish death (MatchReport's `finishDeath` pick: user
+   * ruling R161, pipeline T521): "watch the death" jumps to this death —
+   * its unit, its instant — and is shown only when that unit has a track
+   * (branch review 85-tk-L3-T521-1 #1: picked over the tracks, which carry
+   * positioned units and their first death only, it could name another
+   * death than the header). */
+  finish?: { unitId: string; tMs: number } | null;
   /** The report's death recaps: their established reasons (immunity left
    * unpressed, external not given / CC'd) are pinned in the GCD lanes at the
    * death, through the same deathReasons predicate as the report headline. */
@@ -286,20 +290,11 @@ export function ReplayView({
     return () => cancelAnimationFrame(raf);
   }, [playing, endTime, speed]);
 
-  // The death the header's finish link replays (`finishDeathPick`, the pick
-  // MatchReport's `finishDeath` makes): the round's deciding death (user
-  // ruling R161, pipeline T521), else our side's last death at or before the
-  // last playable instant, else the last death before it.
-  const playableEnd = useMemo(() => playableEndOfSource(source), [source]);
-  const deciding = useMemo(() => decidingDeathOfSource(source), [source]);
-  const lastDeathTrack = finishDeathPick(
-    tracks.filter((tr) => tr.deathT != null),
-    (tr) => tr.deathT!,
-    (tr) => tr.unitId,
-    (tr) => tr.side === "friendly",
-    deciding,
-    playableEnd,
-  );
+  // "watch the death": the header's own finish death (`finish`), on its
+  // unit's track — never a pick of our own over the tracks
+  const finishTrack = finish
+    ? tracks.find((tr) => tr.unitId === finish.unitId)
+    : undefined;
 
   if (tracks.length === 0) {
     return (
@@ -1288,17 +1283,17 @@ export function ReplayView({
             </button>
           ))}
         </div>
-        {lastDeathTrack && (
+        {finish && finishTrack && (
           <button
             className="rpt-btn rpt-replay-jump-death"
             data-testid="replay-jump-death"
             onClick={() => {
-              setT(Math.max(startTime, lastDeathTrack.deathT! - DEATH_LEAD_MS));
+              setT(Math.max(startTime, finish.tMs - DEATH_LEAD_MS));
               setPlaying(false);
             }}
           >
             {tt("report.replay.jumpDeath", {
-              name: shortUnitName(lastDeathTrack.name),
+              name: shortUnitName(finishTrack.name),
               s: DEATH_LEAD_MS / 1000,
             })}
           </button>
