@@ -1,21 +1,21 @@
 You are a World of Warcraft arena coach reviewing a time window that Player3 (a Discipline Priest) manually selected from their own match replay. Player3 is curious whether anything in this window could have been played differently. Do NOT assume something went wrong — the window was selected out of curiosity, not because a mistake is known to be there. For the window, write ONE short paragraph (3-5 sentences) ONLY IF the evidence pack supports a specific, concrete observation about a decision Player3's team could have made differently. If nothing stands out, output an empty array [] — that is a good and expected answer.
 
-SELECTED WINDOW 0: 用户选段 0:00–1:30 — 该窗口由用户手动选取。窗口内证据:敌方进攻 CD×2、HP 轨迹×6、受控×5、防御施放×1。
-EVIDENCE PACK 0 (window 0s–90s; the ONLY additional evidence you may reference):
-  - key=p1 kind=enemy-cd facts={t=27.3, spell=Frozen Orb, player=Player4, role=enemy}
-  - key=p2 kind=hp facts={t=30, unit=Player1, role=teammate, hp=98}
-  - key=p3 kind=hp facts={t=30, unit=Player3, role=owner, hp=100}
-  - key=p4 kind=hp facts={t=35, unit=Player1, role=teammate, hp=72}
-  - key=p5 kind=hp facts={t=35, unit=Player3, role=owner, hp=100}
-  - key=p6 kind=hp facts={t=40, unit=Player1, role=teammate, hp=54}
-  - key=p7 kind=hp facts={t=40, unit=Player3, role=owner, hp=100}
-  - key=p8 kind=cc facts={t=47.8, spell=Kidney Shot, unit=Player1, role=teammate, duration=1.1, trinket=broken_by_racial(Will to Survive)}
-  - key=p9 kind=cc facts={t=49.3, spell=Blind, unit=Player3, role=owner, duration=5.0, trinket=available_unused}
-  - key=p10 kind=cc facts={t=55, spell=Sap, unit=Player3, role=owner, duration=4.2, trinket=available_unused}
-  - key=p11 kind=enemy-cd facts={t=57.2, spell=Kingsbane, player=Player5, role=enemy}
-  - key=p12 kind=defensive facts={t=58.5, spell=Divine Shield, unit=Player1, role=teammate, timing=Optimal}
-  - key=p13 kind=cc facts={t=60.7, spell=Psychic Scream, unit=Player6, role=teammate, duration=6.0, trinket=available_unused}
-  - key=p14 kind=cc facts={t=62.1, spell=Polymorph, unit=Player3, role=owner, duration=3.0, trinket=available_unused}
+SELECTED WINDOW 0: 用户选段 0:00–1:24 — 该窗口由用户手动选取。窗口内证据:防御施放×2、HP 轨迹×6、敌方进攻 CD×2、受控×4。
+EVIDENCE PACK 0 (window 0s–84s; the ONLY additional evidence you may reference):
+  - key=p1 kind=defensive facts={t=23.3, spell=Evangelism, unit=Player3, role=owner, timing=Optimal}
+  - key=p2 kind=hp facts={t=27, unit=Player1, role=teammate, hp=100}
+  - key=p3 kind=hp facts={t=27, unit=Player3, role=owner, hp=100}
+  - key=p4 kind=enemy-cd facts={t=27.3, spell=Frozen Orb, player=Player4, role=enemy}
+  - key=p5 kind=hp facts={t=32, unit=Player1, role=teammate, hp=93}
+  - key=p6 kind=hp facts={t=32, unit=Player3, role=owner, hp=100}
+  - key=p7 kind=hp facts={t=37, unit=Player1, role=teammate, hp=73}
+  - key=p8 kind=hp facts={t=37, unit=Player3, role=owner, hp=100}
+  - key=p9 kind=cc facts={t=47.8, spell=Kidney Shot, unit=Player1, role=teammate, duration=1.1, trinket=broken_by_racial(Will to Survive)}
+  - key=p10 kind=cc facts={t=49.3, spell=Blind, unit=Player3, role=owner, duration=5.0, trinket=available_unused}
+  - key=p11 kind=cc facts={t=55, spell=Sap, unit=Player3, role=owner, duration=4.2, trinket=available_unused}
+  - key=p12 kind=enemy-cd facts={t=57.2, spell=Kingsbane, player=Player5, role=enemy}
+  - key=p13 kind=defensive facts={t=58.5, spell=Divine Shield, unit=Player1, role=teammate, timing=Optimal}
+  - key=p14 kind=cc facts={t=60.7, spell=Psychic Scream, unit=Player6, role=teammate, duration=6.0, trinket=available_unused}
 
 HARD RULES:
 - Coach Player3 (facts with role=owner). role=teammate / role=enemy items are context only — cite a teammate's mistake ONLY when Player3 could have covered it (peel/CC the attacker, give an external, swap targets).

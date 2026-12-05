@@ -1193,7 +1193,11 @@ export function MatchReport({
                     rich={rich}
                     onJumpT={handleSeekEvent}
                     onRetry={() =>
-                      void runWindowAi(winAi.range, {
+                      // the user's selection, not the card's clamped range:
+                      // a window cut at the analysed end shows 20–40 s for
+                      // a 20–85 s selection, and the request's own guard
+                      // compares against the selection (T507 review #8)
+                      void runWindowAi(timeRangeRef.current ?? winAi.range, {
                         // Only an audit-empty retry needs to bypass the cache
                         // (#21 item11 review-round fix): error/busy are never
                         // cached to disk so force is a no-op for them, but pass
@@ -1460,7 +1464,9 @@ export function MatchReport({
                   rich={rich}
                   onJumpT={handleSeekEvent}
                   onRetry={() =>
-                    void runWindowAi(winAi.range, {
+                    // the user's selection, as on the report tab (T507
+                    // review -2 #3)
+                    void runWindowAi(timeRangeRef.current ?? winAi.range, {
                       force: winAi.state.phase === "audit-empty",
                     })
                   }

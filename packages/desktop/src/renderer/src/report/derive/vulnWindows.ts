@@ -89,6 +89,10 @@ function deriveVulnBandsUncached(source: ReportSource): VulnBand[] {
 }
 
 /** deriveVulnBandsUncached, kept per source object across mounts (see sourceMemo.ts). */
-export function deriveVulnBands(source: ReportSource): ReturnType<typeof deriveVulnBandsUncached> {
-  return sourceMemo(source, "deriveVulnBands", () => deriveVulnBandsUncached(source));
+export function deriveVulnBands(
+  source: ReportSource,
+): ReturnType<typeof deriveVulnBandsUncached> {
+  return sourceMemo(source, "deriveVulnBands", () =>
+    deriveVulnBandsUncached(source),
+  );
 }

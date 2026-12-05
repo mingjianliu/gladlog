@@ -29,8 +29,15 @@ import type { VerifiedComparison } from "./verifiedComparison";
  * rendered from cell.rotationSummary — deliberately DIGIT-FREE (shares become
  * the words standard/common/occasional) so the model can never echo a raw
  * number claimChecker would kill.
+ *
+ * v4 (2026-12-03, pipeline T507, user ruling R139): the match's own metrics
+ * are taken over the analysed round — up to its first untraded death or a
+ * leave (`combatUpToRoundOver`) — where they were taken over the whole log,
+ * so a stored comparison holds rates on the old span (branch review
+ * 85-tk-L3-T507-1 #15: 0.67 casts / min stored against 1.50 computed). The
+ * prompt text did not change; the dimensions' span did.
  */
-export const COMPARE_PROMPT_VERSION = 3;
+export const COMPARE_PROMPT_VERSION = 4;
 
 export function buildExemplarLedPrompt(
   vc: VerifiedComparison,
@@ -67,7 +74,9 @@ export function buildExemplarLedPrompt(
     ? [
         ...rot.openers
           .slice(0, 2)
-          .map((o) => `  - ${shareWord(o.share)} opener in this cohort: ${o.seq}`),
+          .map(
+            (o) => `  - ${shareWord(o.share)} opener in this cohort: ${o.seq}`,
+          ),
         ...rot.sequences
           .slice(0, 3)
           .map((q) => `  - ${shareWord(q.share)} chain: ${q.seq}`),

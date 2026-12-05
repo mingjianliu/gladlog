@@ -2,6 +2,7 @@ import { analyzePlayerCCAndTrinket, kickPressRows } from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
+import { analysedSpan } from "./analysedSpan";
 import { dispelSummaryOf } from "./dispelSummary";
 import { toLegacySafe } from "./legacySource";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
@@ -69,6 +70,21 @@ function deriveStatsTableUncached(
   try {
     const legacy = toLegacySafe(source);
     const durationS = Math.max(1, rangeDurationS(legacy, range));
+    // Pipeline T507 (user ruling R137, 2026-12-03): a rate is taken over the
+    // ANALYSED span — the round is over at its first untraded death or a
+    // leave (`analysedSpan`, the one reading) — while the counts and the
+    // detail lists keep every logged entry. `ccTakenPct` is this table's
+    // one rate: its seconds and its denominator both stop at that end.
+    const span = analysedSpan(source);
+    const rateRange: TimeRange | null | undefined = span
+      ? {
+          fromS: range?.fromS ?? 0,
+          toS: Math.min(range?.toS ?? span.endS, span.endS),
+        }
+      : range;
+    const rateDurationS = span
+      ? Math.max(1, rateRange!.toS - rateRange!.fromS)
+      : durationS;
     const inR = eventInRange(legacy, range);
     const players = Object.values(legacy.units).filter((u) => u.info);
     if (players.length === 0) return [];
@@ -150,7 +166,18 @@ function deriveStatsTableUncached(
         kicksCast,
         kicksTaken: kicksTakenInWindow.length,
         ccTakenS: Math.round(ccTakenS * 10) / 10,
-        ccTakenPct: Math.round((100 * ccTakenS) / durationS),
+        ccTakenPct: Math.round(
+          (100 *
+            (span
+              ? cc.ccInstances.reduce(
+                  (sum, i) =>
+                    sum +
+                    overlapSeconds(i.atSeconds, i.durationSeconds, rateRange),
+                  0,
+                )
+              : ccTakenS)) /
+            rateDurationS,
+        ),
         cleanses,
         purges,
         detail: {

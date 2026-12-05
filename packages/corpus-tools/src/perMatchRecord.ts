@@ -1,4 +1,5 @@
 import {
+  combatUpToRoundOver,
   computeDpsMetrics,
   computeHealerMetrics,
   enemyCompArchetype,
@@ -26,6 +27,12 @@ export function combatToRecords(
   combat: any,
   gates: KeystoneGate[],
 ): PerMatchRecord[] {
+  // The analysed round (pipeline T507; user rulings R125 / R131 / R137): the
+  // desktop's pro-comparison rates the user's match over the round up to its
+  // first untraded death or a leave, so the reference records are taken
+  // over the same span (branch review 85-tk-L3-T507-1 #4: 1.50 casts / min
+  // on the desktop against 0.67 here for one player)
+  combat = combatUpToRoundOver(combat);
   const players = (Object.values(combat.units) as any[]).filter((u) => u.info);
   const friendly = players.filter(
     (u) => u.reaction === CombatUnitReaction.Friendly,

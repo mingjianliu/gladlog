@@ -1,5 +1,6 @@
 import {
   analysisDataReady,
+  combatUpToRoundOver,
   computeDpsMetrics,
   computeHealerMetrics,
   enemyCompArchetype,
@@ -259,9 +260,16 @@ export function ProComparisonVerified({
       const owner = resolveOwner(legacy);
       if (!owner) return null;
       const enemies = players.filter((u) => u.reaction !== owner.reaction);
+      // Pipeline T507 (user ruling R137): the comparison's per-minute
+      // numbers are taken over the analysed span — the round up to its first
+      // untraded death or a leave, the round the prompt reads (branch review
+      // 85-tk-L3-T490-2 #3: 3 control casts read 1.46 / min over the logged
+      // 123.6 s and 1.85 over the analysed 97.4 s; the healer's value
+      // differed in 194 | 64 rounds of 605 | 1215)
+      const analysed = combatUpToRoundOver(legacy);
       const metrics = isHealerSpec(owner.spec)
-        ? computeHealerMetrics(legacy, owner.name)
-        : computeDpsMetrics(legacy, owner.name);
+        ? computeHealerMetrics(analysed, owner.name)
+        : computeDpsMetrics(analysed, owner.name);
       const talents = (owner.info?.talents ?? [])
         .map((t: { id1: number }) => t.id1)
         .filter(Boolean);

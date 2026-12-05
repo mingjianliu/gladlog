@@ -7,6 +7,7 @@
 import { LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
+import { ensureAnalysisData } from "../src/data/ensure";
 import { ARENA_LEAVE_AURA_ID } from "../src/utils/advancedActions";
 import {
   ARENA_LEAVE_BEFORE_END_MS,
@@ -14,14 +15,23 @@ import {
   arenaLeaveOfRound,
   combatUpToRoundOver,
   cutOfRound,
+  loggedRoundForEffectLength,
   rawStreamsInRound,
   roundOver,
   roundOverAmong,
   TRADE_WINDOW_MS,
   unitInRound,
 } from "../src/utils/arenaLeave";
+import {
+  enemyEffectOwnEndSeconds,
+  reconstructEnemyCDTimeline,
+} from "../src/utils/enemyCDs";
 import { playableEndMs } from "../src/utils/roundEnd";
-import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 const T0 = 1_000_000;
 const at = (s: number) => T0 + s * 1000;
@@ -306,5 +316,197 @@ describe("a player leaving the arena ends the round (T490)", () => {
     const cut = combatUpToRoundOver(round([dead, player("o"), pet]));
     expect(cut.endTime).toBe(at(40));
     expect(Object.keys(cut.units)).not.toContain("pet");
+  });
+
+  // pipeline T507, branch review 85-tk-L3-T490-1 #5
+  it("a row of the end's own millisecond logged after the ending row is past the end", () => {
+    const line = <T>(row: T, n: number): T => {
+      (row as { logLine: { lineIndex?: number } }).logLine.lineIndex = n;
+      return row;
+    };
+    const cast = (s: number, n: number) =>
+      line(
+        {
+          logLine: { event: "SPELL_CAST_SUCCESS", timestamp: at(s) },
+          timestamp: at(s),
+          spellId: "8936",
+        },
+        n,
+      );
+    const leaver = player("l", {
+      auraEvents: [line(off("l", 30), 10)],
+      spellCastEvents: [cast(30, 9), cast(30, 13)],
+    });
+    const stayer = player("s", { spellCastEvents: [cast(30, 12)] });
+    const cut = combatUpToRoundOver(round([leaver, stayer]));
+    expect(cut.endTime).toBe(at(30));
+    // before the removal's line: in; after it, in the same millisecond: out
+    expect(unitInRound(cut, leaver).spellCastEvents).toHaveLength(1);
+    expect(unitInRound(cut, stayer).spellCastEvents).toHaveLength(0);
+    // the removal itself stays
+    expect(unitInRound(cut, leaver).auraEvents).toHaveLength(1);
+  });
+
+  // branch review 85-tk-L3-T507-1 #1 #7 #16
+  it("the ending row of a millisecond: the deciding death's own, and the first of two leaves", () => {
+    const dead = (id: string, reaction: number, s: number, n: number) =>
+      player(id, {
+        reaction,
+        deathRecords: [{ timestamp: at(s), lineIndex: n }],
+      });
+    // an enemy at 29 s; allies A (line 10) and B (line 12) at 30 s: A is
+    // traded, B is the death that ends the round and stays in it
+    const cut = combatUpToRoundOver({
+      ...round([
+        dead("e", 2, 29, 5),
+        dead("a", 1, 30, 10),
+        dead("b", 1, 30, 12),
+      ]),
+      durationInSeconds: 60,
+    });
+    expect(cut.endTime).toBe(at(30));
+    expect(cut.units["b"]!.deathRecords).toHaveLength(1);
+    expect(cut.units["a"]!.deathRecords).toHaveLength(1);
+    expect((cut as { durationInSeconds?: number }).durationInSeconds).toBe(30);
+    // two players leave in one millisecond, rows 10 and 20: a cast on row 15
+    // is after the first leave
+    const row = (n: number, e: ReturnType<typeof off>) => {
+      (e.logLine as { lineIndex?: number }).lineIndex = n;
+      return e;
+    };
+    const late = player("l2", { auraEvents: [row(20, off("l2", 30))] });
+    const early = player("l1", { auraEvents: [row(10, off("l1", 30))] });
+    const caster = player("c", {
+      spellCastEvents: [
+        {
+          logLine: {
+            event: "SPELL_CAST_SUCCESS",
+            timestamp: at(30),
+            lineIndex: 15,
+          },
+          timestamp: at(30),
+          spellId: "8936",
+        },
+      ],
+    });
+    const left = combatUpToRoundOver(round([late, early, caster]));
+    expect(left.endTime).toBe(at(30));
+    expect(unitInRound(left, caster).spellCastEvents).toHaveLength(0);
+  });
+
+  // branch review 85-tk-L3-T507-2 #1 #2
+  it("two deaths of one millisecond are ordered by their log line; a dying player's removal is not the leave's row", () => {
+    const dead = (id: string, n: number) =>
+      player(id, {
+        reaction: 1,
+        deathRecords: [{ timestamp: at(30), lineIndex: n }],
+      });
+    const cast = (s: number, n: number) => ({
+      logLine: { event: "SPELL_CAST_SUCCESS", timestamp: at(s), lineIndex: n },
+      timestamp: at(s),
+      spellId: "8936",
+    });
+    // no trade: the death on line 10 ends the round whichever unit is first
+    const caster = player("c", { spellCastEvents: [cast(30, 11)] });
+    for (const order of [
+      [dead("late", 12), dead("early", 10), caster],
+      [dead("early", 10), dead("late", 12), caster],
+    ]) {
+      const cut = combatUpToRoundOver(round(order));
+      expect(roundOver(round(order))?.unitId).toBe("early");
+      expect(cut.units["early"]!.deathRecords).toHaveLength(1);
+      expect(cut.units["late"]!.deathRecords).toHaveLength(0);
+      expect(unitInRound(cut, caster).spellCastEvents).toHaveLength(0);
+    }
+    // A loses Dampening on line 8 and dies on line 10; B leaves on line 12,
+    // all in one millisecond: the cast on line 9 and A's death are before
+    // the leave
+    const line = (n: number, e: ReturnType<typeof off>) => {
+      (e.logLine as { lineIndex?: number }).lineIndex = n;
+      return e;
+    };
+    const dying = player("a", {
+      reaction: 1,
+      auraEvents: [line(8, off("a", 20))],
+      deathRecords: [{ timestamp: at(20), lineIndex: 10 }],
+    });
+    const leaver = player("b", {
+      reaction: 2,
+      auraEvents: [line(12, off("b", 20))],
+    });
+    const mid = player("m", { spellCastEvents: [cast(20, 9), cast(20, 13)] });
+    const left = combatUpToRoundOver(round([dying, leaver, mid]));
+    expect(roundOver(round([dying, leaver, mid]))?.why).toBe("leave");
+    expect(left.units["a"]!.deathRecords).toHaveLength(1);
+    expect(unitInRound(left, mid).spellCastEvents).toHaveLength(1);
+  });
+
+  // user ruling R148 (2026-12-04, supersedes R142's wording): a [RES] row
+  // before the analysed end prints the time left the full log shows
+  it("a press still running past the round's end takes its own end from the full log's timeline (R148)", async () => {
+    await ensureAnalysisData();
+    const AVATAR = "107574";
+    const aura = (event: LogEvent, s: number) => ({
+      ...makeAuraEvent(event, AVATAR, at(s), "war", "war", "BUFF"),
+      srcUnitName: "war",
+    });
+    const { SPELL_AURA_APPLIED: ON, SPELL_AURA_REMOVED: OFF } = LogEvent;
+    const dead = player("mate", {
+      reaction: 1,
+      deathRecords: [{ timestamp: at(25) }],
+    });
+    const timelines = (rows: ReturnType<typeof aura>[], presses = [20]) => {
+      const war = player("war", {
+        reaction: 2,
+        spec: "71",
+        spellCastEvents: presses.map((s) =>
+          makeSpellCastEvent(AVATAR, at(s), "war", "war", "war"),
+        ),
+        auraEvents: rows,
+      });
+      const logged = round([war, dead]);
+      const cut = combatUpToRoundOver(logged);
+      expect(cut.endTime).toBe(at(25));
+      expect(loggedRoundForEffectLength(cut)).toBe(logged);
+      expect(loggedRoundForEffectLength(logged)).toBe(logged);
+      const of = (c: typeof logged, u: unknown) =>
+        reconstructEnemyCDTimeline([u as never], c as never).players[0]
+          ?.offensiveCDs ?? [];
+      return {
+        full: of(logged, war),
+        cut: of(cut, unitInRound(cut, war)),
+      };
+    };
+    // open at the end, closed 5 s past it: the log's 10 s, not the table's
+    const a = timelines([aura(ON, 20), aura(OFF, 30)]);
+    expect(a.full).toHaveLength(1);
+    expect(a.cut).toHaveLength(1);
+    expect(enemyEffectOwnEndSeconds(a.cut[0]!)).toBe(
+      enemyEffectOwnEndSeconds(a.full[0]!),
+    );
+    expect(enemyEffectOwnEndSeconds(a.cut[0]!)).toBe(30);
+    // R149: with the own end known, the burst span ends there too — not at
+    // the table's 20 s the cut round, with no REMOVED row, had given it
+    expect(a.cut[0]!.buffEndSeconds).toBe(30);
+    // …and is never lengthened: the log shows 30 s, the table says 20
+    const long = timelines([aura(ON, 20), aura(OFF, 50)]);
+    expect(enemyEffectOwnEndSeconds(long.cut[0]!)).toBe(50);
+    expect(long.cut[0]!.buffEndSeconds).toBeLessThanOrEqual(40);
+    // an earlier press that ended inside the round keeps its own end when a
+    // later one runs past it (branch review 85-tk-L3-T507-5 #1)
+    const b = timelines(
+      [aura(ON, 5), aura(OFF, 11), aura(ON, 20), aura(OFF, 30)],
+      [5, 20],
+    );
+    expect(b.cut.map(enemyEffectOwnEndSeconds)).toEqual(
+      b.full.map(enemyEffectOwnEndSeconds),
+    );
+    expect(enemyEffectOwnEndSeconds(b.cut[0]!)).toBe(11);
+    // R151 (branch review 85-tk-L3-T507-6 #4): the only REMOVED in the
+    // end's own millisecond counts (≥ the end)
+    const c = timelines([aura(ON, 20), aura(OFF, 25)]);
+    expect(enemyEffectOwnEndSeconds(c.cut[0]!)).toBe(
+      enemyEffectOwnEndSeconds(c.full[0]!),
+    );
   });
 });

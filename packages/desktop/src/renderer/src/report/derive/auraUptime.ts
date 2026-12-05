@@ -178,5 +178,7 @@ export function deriveAuraUptime(
   range?: TimeRange | null,
 ): ReturnType<typeof deriveAuraUptimeUncached> {
   if (range != null) return deriveAuraUptimeUncached(source, range);
-  return sourceMemo(source, "deriveAuraUptime", () => deriveAuraUptimeUncached(source, range));
+  return sourceMemo(source, "deriveAuraUptime", () =>
+    deriveAuraUptimeUncached(source, range),
+  );
 }

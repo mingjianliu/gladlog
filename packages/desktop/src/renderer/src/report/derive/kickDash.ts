@@ -1,10 +1,11 @@
 import { analyzeKickAudit, type IKickAuditEntry } from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
+import { analysedEndSeconds } from "./analysedSpan";
 import { MISSED_KICK_TEXT, missedKickLabel } from "./kickText";
 import { toLegacySafe } from "./legacySource";
 import { sourceMemo } from "./sourceMemo";
-import { type TimeRange,tInRange } from "./timeRange";
+import { type TimeRange, tInRange } from "./timeRange";
 import type { ReportSource } from "./types";
 
 export interface KickDashRow {
@@ -32,6 +33,9 @@ export interface KickDashRow {
    *  the label (the audit says "silenced" only where cast-bar data exists). */
   landedRate: number | null;
   entries: IKickAuditEntry[];
+  /** the analysed end of the round, seconds, when it is before the log's
+   * (T507 / R137): an entry after it is listed and marked by the panel */
+  analysedEndS?: number;
 }
 
 /**
@@ -51,6 +55,7 @@ function deriveKickDashUncached(
 ): KickDashRow[] {
   try {
     const legacy = toLegacySafe(source);
+    const analysedEndS = analysedEndSeconds(source);
     const players = Object.values(legacy.units).filter((u) => u.info);
     const friends = players.filter(
       (u) => u.reaction === CombatUnitReaction.Friendly,
@@ -93,6 +98,7 @@ function deriveKickDashUncached(
         total: entries.length,
         landedRate: decided > 0 ? landed / decided : null,
         entries,
+        ...(analysedEndS !== undefined ? { analysedEndS } : {}),
       });
     }
     // Our side first, and within each group sorted by cast count descending
@@ -114,5 +120,7 @@ export function deriveKickDash(
   range?: TimeRange | null,
 ): ReturnType<typeof deriveKickDashUncached> {
   if (range != null) return deriveKickDashUncached(source, range);
-  return sourceMemo(source, "deriveKickDash", () => deriveKickDashUncached(source, range));
+  return sourceMemo(source, "deriveKickDash", () =>
+    deriveKickDashUncached(source, range),
+  );
 }

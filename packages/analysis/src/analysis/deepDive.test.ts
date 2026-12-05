@@ -416,7 +416,14 @@ describe("offensivePackItems(进攻证据映射,纯函数)", () => {
   const entry: IBurstLedgerEntry = {
     fromSeconds: 40,
     toSeconds: 44,
-    spells: [{ spellId: "1", spellName: "Combustion", castTimeSeconds: 40, spanToSeconds: 50 }],
+    spells: [
+      {
+        spellId: "1",
+        spellName: "Combustion",
+        castTimeSeconds: 40,
+        spanToSeconds: 50,
+      },
+    ],
     totalDamage: 500000,
     damageByTarget: [
       {
@@ -814,7 +821,9 @@ describe("buildDeepDivePack:死亡锚定「可用未用」事实进包", () => {
         "Owner-Area52",
         mode,
       );
-      expect(prompt).toContain("(window 113.9s–120.9s;");
+      // the window's end is clamped to the analysed round's end, the
+      // death at 113.957 s (pipeline T507; it was the framed 120.96 → 120.9)
+      expect(prompt).toContain("(window 113.9s–113.9s;");
       expect(prompt).not.toContain("114.0");
     }
   });

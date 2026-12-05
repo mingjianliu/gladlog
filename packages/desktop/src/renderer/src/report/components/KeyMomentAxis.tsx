@@ -198,10 +198,21 @@ export function KeyMomentAxis({
     return "var(--accent-line)";
   };
 
+  // T507 / R137: a moment after the analysed end is listed and tagged
+  const outsideTag = (
+    <span
+      className="rpt-outside-tag"
+      data-testid="outside-span-tag"
+      title={t("report.outsideSpan.title")}
+    >
+      {t("report.outsideSpan.tag")}
+    </span>
+  );
+
   const minorNode = (m: KeyMoment, key: string) => (
     <button
       key={key}
-      className={`rpt-axis-node-minor k-${m.kind} s-${m.side}`}
+      className={`rpt-axis-node-minor k-${m.kind} s-${m.side}${m.afterAnalysedEnd ? " rpt-axis-outside" : ""}`}
       data-testid="axis-node-minor"
       title={
         onSeek ? t("report.finding.jumpTo", { t: fmtTime(m.jumpT) }) : undefined
@@ -211,6 +222,7 @@ export function KeyMomentAxis({
       <span className="rpt-axis-icon">{KIND_ICON[m.kind]}</span>
       <span className="rpt-axis-title">{m.title}</span>
       {m.detail && <span className="rpt-axis-detail">{m.detail}</span>}
+      {m.afterAnalysedEnd && outsideTag}
     </button>
   );
 
@@ -232,6 +244,7 @@ export function KeyMomentAxis({
           {titles.slice(0, 2).join(" · ")}
           {titles.length > 2 ? " …" : ""}
         </span>
+        {e.ms.some((m) => m.afterAnalysedEnd) && outsideTag}
       </button>
     );
   };
@@ -244,7 +257,7 @@ export function KeyMomentAxis({
       return (
         <button
           key={e.key}
-          className={`rpt-axis-node k-${e.m.kind} s-${e.m.side}`}
+          className={`rpt-axis-node k-${e.m.kind} s-${e.m.side}${e.m.afterAnalysedEnd ? " rpt-axis-outside" : ""}`}
           data-testid="axis-node"
           title={
             onSeek
@@ -261,6 +274,7 @@ export function KeyMomentAxis({
             </span>
           )}
           {e.m.detail && <span className="rpt-axis-detail">{e.m.detail}</span>}
+          {e.m.afterAnalysedEnd && outsideTag}
         </button>
       );
     return (

@@ -2561,6 +2561,43 @@ pre {
   font-size: 12px;
 }
 /* 恐慌性使用徽标(#10 T5)——事件行内联,同一份 detectPanicDefensives 判定。 */
+/* T507 / R137:分析结束点之后的条目——照常列出,加同一个低调标注 */
+/* 面板标题旁的说明:合计含分析范围外的条目(T507,R150) */
+.rpt-outside-note {
+  margin-left: 10px;
+  color: var(--text-dim, #9aa);
+  font-size: 11px;
+  font-weight: normal;
+}
+.rpt-outside-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--text-dim, #9aa);
+  border-radius: 3px;
+  color: var(--text-dim, #9aa);
+  font-size: 10px;
+  font-weight: normal;
+  white-space: nowrap;
+}
+.rpt-axis-outside {
+  opacity: 0.7;
+}
+.rpt-pressure-outside {
+  opacity: 0.35;
+}
+
+/* T507:分析结束点之后的死亡——照常列出,只加一个低调的标注 */
+.rpt-recap-outside {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--text-dim, #9aa);
+  border-radius: 3px;
+  color: var(--text-dim, #9aa);
+  font-size: 10px;
+  font-weight: normal;
+  white-space: nowrap;
+}
+
 .rpt-recap-panic-badge {
   margin-left: 4px;
   color: var(--loss);

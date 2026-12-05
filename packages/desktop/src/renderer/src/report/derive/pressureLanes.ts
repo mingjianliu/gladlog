@@ -6,6 +6,7 @@ import {
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
+import { analysedEndSeconds } from "./analysedSpan";
 import { exposureLevelLabel } from "./enumLabels";
 import { toLegacySafe } from "./legacySource";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
@@ -19,6 +20,9 @@ export interface PressureBand {
   /** k DPS computed from the rounded whole-second window length (≥1), on the
    *  same basis as the [DMG SPIKE] lines. */
   dpsK: number;
+  /** begins after the analysed end of the round (T507 / R137: drawn, and
+   * marked) */
+  afterAnalysedEnd?: true;
 }
 export interface ExposureMark {
   tS: number;
@@ -26,6 +30,8 @@ export interface ExposureMark {
   /** Hover text (in the UI language, assembled in derive): threat count /
    *  trinket state / LoS cover distance. */
   title: string;
+  /** after the analysed end of the round (T507 / R137) */
+  afterAnalysedEnd?: true;
 }
 
 /** Pressure-lane derive (#4): the spike threshold and window use the same
@@ -98,7 +104,18 @@ function derivePressureLanesUncached(
         };
       });
 
-    return { spikes, exposures };
+    // T507 / R137: every band and mark stays; one after the analysed end
+    // (`analysedSpan`) carries the mark
+    const endS = analysedEndSeconds(source);
+    if (endS === undefined) return { spikes, exposures };
+    return {
+      spikes: spikes.map((b) =>
+        b.fromS > endS ? { ...b, afterAnalysedEnd: true as const } : b,
+      ),
+      exposures: exposures.map((e) =>
+        e.tS > endS ? { ...e, afterAnalysedEnd: true as const } : e,
+      ),
+    };
   } catch {
     return { spikes: [], exposures: [] };
   }

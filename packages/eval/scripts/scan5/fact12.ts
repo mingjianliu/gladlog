@@ -67,10 +67,16 @@ function resEnemyEffectAfterDeath(ctx: IRoundCtx): void {
    * (`casterAuraOutlives`, the one `[RES]`'s death cut reads; its intervals
    * the builder's, so a REMOVED written with no source closes the holder's
    * open interval — codex P2 on attempt 1) */
+  // …asked of the round AS LOGGED (user rulings R152 / R154): whether a
+  // death ends an effect is read off the rows after it, and a round cut at
+  // that death has none — the product takes the full log's verdict there
+  // (`reconstructEnemyCDTimeline`'s copy step), and so does this check. On
+  // an uncut round the two are one.
+  const loggedUnits = (ctx.logged as any)?.units ?? ctx.legacy.units;
   const combat = {
     startTime: ctx.start,
-    endTime: ctx.end,
-    units: ctx.legacy.units,
+    endTime: (ctx.logged as any)?.endTime ?? ctx.end,
+    units: loggedUnits,
   };
   const outlives = (holder: any, name: string, untilMs: number) => {
     // X's own name, and the auras X's effect runs on — the product's
@@ -119,7 +125,11 @@ function resEnemyEffectAfterDeath(ctx: IRoundCtx): void {
       if (!cut) continue;
       ctx.bump("resEnemyEffectAfterDeath");
       const name = e[1]!.replace(/ \(no press\)$/, "");
-      const r = outlives(holder, name, cut.ms + DEATH_CASCADE_MS);
+      const r = outlives(
+        loggedUnits[holder.id] ?? holder,
+        name,
+        cut.ms + DEATH_CASCADE_MS,
+      );
       if (r.outlives) continue;
       ctx.violate(
         "resEnemyEffectAfterDeath",

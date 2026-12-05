@@ -7,6 +7,11 @@ const plural = (n: string | number, one: string, many: string): string =>
 // Terms follow src/shared/i18n/glossary.ts.
 export const enReportCards = {
   // ── shared across report cards ──
+  "report.outsideSpan.tag": "outside the AI analysis span",
+  "report.outsideSpan.totals":
+    "totals include entries outside the analysis span",
+  "report.outsideSpan.title":
+    "The analysed round ends at the first death that was not traded (or when a player left). This entry came after it: it is listed, the AI did not read it, and no conclusion is drawn from it.",
   "report.common.replayHere": "Replay this moment",
   "report.common.all": "All",
   "report.common.clear": "Clear",

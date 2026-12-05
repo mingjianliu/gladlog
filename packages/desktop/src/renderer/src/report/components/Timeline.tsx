@@ -525,7 +525,7 @@ export function Timeline({
             <rect
               key={`ps${i}`}
               data-testid="pressure-spike"
-              className="rpt-pressure-spike"
+              className={`rpt-pressure-spike${s.afterAnalysedEnd ? " rpt-pressure-outside" : ""}`}
               x={x1}
               width={Math.max(3, x2 - x1) /* min width, as bands do */}
               y={H - PAD.b - LANE_H}
@@ -541,7 +541,9 @@ export function Timeline({
                 name: shortUnitName(s.targetName),
                 m: dmgM,
                 k: s.dpsK,
-              })}${onRangeSelect ? t("report.timeline.pressureClick") : ""}`}</title>
+              })}${onRangeSelect ? t("report.timeline.pressureClick") : ""}${
+                s.afterAnalysedEnd ? ` · ${t("report.outsideSpan.tag")}` : ""
+              }`}</title>
             </rect>
           );
         })}
@@ -552,10 +554,14 @@ export function Timeline({
             <path
               key={`pe${i}`}
               data-testid="pressure-exposure"
-              className={`rpt-pressure-exposure rpt-pressure-exposure-${e.label.toLowerCase()}`}
+              className={`rpt-pressure-exposure rpt-pressure-exposure-${e.label.toLowerCase()}${e.afterAnalysedEnd ? " rpt-pressure-outside" : ""}`}
               d={`M ${cx} ${cy - 5} L ${cx + 4} ${cy} L ${cx} ${cy + 5} L ${cx - 4} ${cy} Z`}
             >
-              <title>{e.title}</title>
+              <title>
+                {e.afterAnalysedEnd
+                  ? `${e.title} · ${t("report.outsideSpan.tag")}`
+                  : e.title}
+              </title>
             </path>
           );
         })}

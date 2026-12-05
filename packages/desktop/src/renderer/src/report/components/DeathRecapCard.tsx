@@ -381,6 +381,15 @@ export function DeathRecapCard({
           {t(enemy ? "report.deathCard.titleEnemy" : "report.deathCard.title")}{" "}
           — <span title={recap.unitName}>{shortUnitName(recap.unitName)}</span>{" "}
           @ {fmtTime(recap.deathS)}
+          {recap.afterAnalysedEnd && (
+            <span
+              className="rpt-recap-outside"
+              data-testid="death-recap-outside"
+              title={t("report.outsideSpan.title")}
+            >
+              {t("report.outsideSpan.tag")}
+            </span>
+          )}
         </span>
         <span className="rpt-recap-actions">
           <button

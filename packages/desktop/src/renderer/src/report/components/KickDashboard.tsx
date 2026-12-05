@@ -47,6 +47,19 @@ export function KickDashboard({
     <div className="rpt-ledger" data-testid="kick-dash">
       <div className="rpt-ledger-head">
         <span className="rpt-ledger-title">{t("report.kickDash.title")}</span>
+        {rows.some(
+          (r) =>
+            r.analysedEndS !== undefined &&
+            r.entries.some((k) => k.atSeconds > r.analysedEndS!),
+        ) && (
+          <span
+            className="rpt-outside-note"
+            data-testid="outside-span-totals"
+            title={t("report.outsideSpan.title")}
+          >
+            {t("report.outsideSpan.totals")}
+          </span>
+        )}
       </div>
       <table className="rpt-stats">
         <thead>
@@ -124,6 +137,16 @@ export function KickDashboard({
                             {fmtTime(k.atSeconds)}
                           </span>{" "}
                           {k.kickSpellName}
+                          {r.analysedEndS !== undefined &&
+                            k.atSeconds > r.analysedEndS && (
+                              <span
+                                className="rpt-outside-tag"
+                                data-testid="outside-span-tag"
+                                title={t("report.outsideSpan.title")}
+                              >
+                                {t("report.outsideSpan.tag")}
+                              </span>
+                            )}
                           {k.result === "landed" &&
                             ` ${t("report.kicks.landed", { spell: k.interruptedSpellName ?? "" })}`}
                           {k.result === "juked" &&

@@ -13,6 +13,7 @@ import {
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
+import { analysedEndSeconds } from "./analysedSpan";
 import { dispelSummaryOf } from "./dispelSummary";
 import { toLegacySafe } from "./legacySource";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
@@ -36,6 +37,8 @@ function lockedSecondsSuffix(
  * tS = relative seconds. */
 export interface DispelInstance {
   tS: number;
+  /** after the analysed end of the round (T507 / R137: listed, and marked) */
+  afterAnalysedEnd?: true;
   label: string;
   /** The unit the ▶ jump focuses the camera on (caster or target). */
   unitName: string;
@@ -67,6 +70,9 @@ export interface DispelDashRow {
 }
 
 export interface DispelDash {
+  /** where the analysed round ended, when before the log's end: the panel
+   * says its totals include entries outside the span (T507, R150) */
+  analysedEndS?: number;
   rows: DispelDashRow[];
   /** Friendly-side totals — the single source for the KPI chip and the
    * engagement tab label (they used to each reduce `rows`). */
@@ -341,12 +347,22 @@ function deriveDispelDashUncached(
       }))
       .sort((a, b) => a.tS - b.tS);
 
+    // T507 / R137: every logged entry stays; one after the analysed end
+    // (`analysedSpan`) carries the mark
+    const endS = analysedEndSeconds(source);
+    const marked = (list: DispelInstance[]): DispelInstance[] =>
+      endS === undefined
+        ? list
+        : list.map((i) =>
+            i.tS > endS ? { ...i, afterAnalysedEnd: true as const } : i,
+          );
     return {
-      rows,
+      rows: rows.map((r) => ({ ...r, events: marked(r.events) })),
       totals,
-      missedPurges,
-      missedCleanses,
+      missedPurges: marked(missedPurges),
+      missedCleanses: marked(missedCleanses),
       ccEfficiency: ours.ccEfficiency,
+      ...(endS !== undefined ? { analysedEndS: endS } : {}),
     };
   } catch {
     return EMPTY;

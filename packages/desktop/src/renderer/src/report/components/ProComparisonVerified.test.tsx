@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { render, screen } from "@testing-library/react";
-import { beforeEach,describe, expect, it, test, vi } from "vitest";
+import { beforeEach, describe, expect, it, test, vi } from "vitest";
 
 import { ProComparisonVerified } from "./ProComparisonVerified";
 

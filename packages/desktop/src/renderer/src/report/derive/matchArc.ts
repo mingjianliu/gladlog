@@ -80,6 +80,10 @@ function deriveMatchArcUncached(source: ReportSource): IMatchArcPhase[] {
 }
 
 /** deriveMatchArcUncached, kept per source object across mounts (see sourceMemo.ts). */
-export function deriveMatchArc(source: ReportSource): ReturnType<typeof deriveMatchArcUncached> {
-  return sourceMemo(source, "deriveMatchArc", () => deriveMatchArcUncached(source));
+export function deriveMatchArc(
+  source: ReportSource,
+): ReturnType<typeof deriveMatchArcUncached> {
+  return sourceMemo(source, "deriveMatchArc", () =>
+    deriveMatchArcUncached(source),
+  );
 }

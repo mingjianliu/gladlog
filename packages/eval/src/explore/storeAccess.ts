@@ -28,6 +28,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import {
+  combatUpToRoundOver,
   fmtTime,
   isHealerSpec,
   parseRawStreams,
@@ -159,7 +160,16 @@ export function loadLegacyRound(
     kind === "shuffle" && typeof roundId === "string" && roundId
       ? roundId
       : matchId;
-  return { legacy, kind, roundSeq: resolvedRoundSeq, analysisId };
+  // Pipeline T507 (rulings R125 / R131): explore answers about the round
+  // the prompt reads — cut at its first untraded death or a leave — so its
+  // `overview` duration and deaths agree with the prompt's [MATCH END]
+  // (branch review 85-tk-L3-T490-1 #6: 3:15 against the prompt's 3:01)
+  return {
+    legacy: combatUpToRoundOver(legacy),
+    kind,
+    roundSeq: resolvedRoundSeq,
+    analysisId,
+  };
 }
 
 /**

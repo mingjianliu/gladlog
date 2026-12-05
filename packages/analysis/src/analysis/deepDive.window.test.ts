@@ -99,7 +99,9 @@ describe("windowOverride 等价性", () => {
       candidates,
       "Owner-Area52",
     );
-    // finding anchor 100 → window [70, 105] (PACK_BEFORE_S=30, clamped to durS 105)
+    // finding anchor 100 → window [70, 100]: PACK_BEFORE_S=30, and the pack
+    // ends where the round is over — the death at 100 s (pipeline T507; it
+    // was the logged end, 105)
     const viaOverride = buildDeepDivePack(
       combat,
       finding,
@@ -112,7 +114,7 @@ describe("windowOverride 等价性", () => {
     expect(viaOverride!.items).toEqual(viaFinding!.items);
     expect(viaOverride!.facts).toEqual(viaFinding!.facts);
     expect(viaOverride!.anchorFrom).toBe(70);
-    expect(viaOverride!.anchorTo).toBe(105);
+    expect(viaOverride!.anchorTo).toBe(100);
   });
 
   it("override 时不依赖 finding.eventIds(合成空锚点也能构包)", () => {
@@ -140,7 +142,8 @@ describe("windowOverride 等价性", () => {
       { fromS: -5, toS: 999 },
     );
     expect(p!.anchorFrom).toBe(0);
-    expect(p!.anchorTo).toBe(105);
+    // …durS being the analysed round's: the death at 100 s (T507)
+    expect(p!.anchorTo).toBe(100);
   });
 });
 

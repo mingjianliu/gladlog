@@ -4,6 +4,7 @@ import {
 } from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
+import { analysedEndSeconds } from "./analysedSpan";
 import { toLegacySafe } from "./legacySource";
 import { sourceMemo } from "./sourceMemo";
 import { overlapSeconds, type TimeRange } from "./timeRange";
@@ -21,6 +22,9 @@ export interface CCChainRow {
    * on immunity (wasted CC). */
   wasted: boolean;
   apps: IOutgoingCCApplication[];
+  /** the analysed end of the round, seconds, when it is before the log's
+   * (T507 / R137): an application after it is listed and marked */
+  analysedEndS?: number;
 }
 
 const EMPTY: { rows: CCChainRow[] } = { rows: [] };
@@ -50,6 +54,7 @@ function deriveCCChainDashUncached(
 ): { rows: CCChainRow[] } {
   try {
     const legacy = toLegacySafe(source);
+    const analysedEndS = analysedEndSeconds(source);
     const players = Object.values(legacy.units).filter((u) => u.info);
     const friends = players.filter(
       (u) => u.reaction === CombatUnitReaction.Friendly,
@@ -89,6 +94,7 @@ function deriveCCChainDashUncached(
           (a) => a.drInfo.level === "25%" || a.drInfo.level === "Immune",
         ),
         apps,
+        ...(analysedEndS !== undefined ? { analysedEndS } : {}),
       });
     }
     return { rows: rows.sort((a, b) => b.chainLen - a.chainLen) };
@@ -104,5 +110,7 @@ export function deriveCCChainDash(
   range?: TimeRange | null,
 ): ReturnType<typeof deriveCCChainDashUncached> {
   if (range != null) return deriveCCChainDashUncached(source, range);
-  return sourceMemo(source, "deriveCCChainDash", () => deriveCCChainDashUncached(source, range));
+  return sourceMemo(source, "deriveCCChainDash", () =>
+    deriveCCChainDashUncached(source, range),
+  );
 }

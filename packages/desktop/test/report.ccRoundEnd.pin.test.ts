@@ -144,14 +144,20 @@ describe("战报的控制读者与 prompt 的构建器:交给 analyzePlayerCCAnd
       const end = bracket === SOLO_SHUFFLE ? death : legacy.endTime;
       expect(roundEndMs(legacy)).toBe(end);
       expect(death).toBeLessThan(legacy.endTime);
+      // Pipeline T490 / T507 (R125 / R131 / R137): outside Solo Shuffle the
+      // PROMPT reads the round cut at its first untraded death — the death
+      // here — while the report's cards read the round as logged, list every
+      // entry and mark those after the cut. The two no longer ask with one
+      // round there; Solo Shuffle is unchanged.
+      const cutAtDeath = bracket !== SOLO_SHUFFLE;
 
       // the prompt asks for every friendly, with the round itself
       for (const f of friends) {
         expect(prompt.get(f.id)!.asked).toMatchObject({
-          roundEnd: end,
+          roundEnd: cutAtDeath ? death : end,
           zone: "1911",
           bracket,
-          units: true,
+          units: !cutAtDeath,
         });
       }
       expect(prompt.get(friends[0]!.id)!.asked.pets.length).toBeGreaterThan(0);
@@ -170,7 +176,7 @@ describe("战报的控制读者与 prompt 的构建器:交给 analyzePlayerCCAnd
           // and where the prompt asked about the same player: the same
           // question, the same answer
           const want = prompt.get(id);
-          if (!want) continue;
+          if (!want || cutAtDeath) continue;
           expect(call.asked, `${name} ${id}`).toEqual(want.asked);
           expect(call.got, `${name} ${id}`).toEqual(want.got);
         }

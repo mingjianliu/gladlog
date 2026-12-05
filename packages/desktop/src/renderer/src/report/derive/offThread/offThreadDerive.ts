@@ -135,8 +135,7 @@ function getWorker(): Worker | null {
     const w = new Worker(new URL("./derive.worker.ts", import.meta.url), {
       type: "module",
     });
-    w.onmessage = (e: MessageEvent<DeriveWorkerReply>) =>
-      settleReply(e.data);
+    w.onmessage = (e: MessageEvent<DeriveWorkerReply>) => settleReply(e.data);
     w.onerror = (ev) => {
       ev.preventDefault();
       console.warn(`[derive-worker] failed, deriving in place: ${ev.message}`);
@@ -418,8 +417,7 @@ export function setDeriveWorkerForTest(w: Worker | null | undefined): void {
   watchdog = null;
   worker = w;
   if (w) {
-    w.onmessage = (e: MessageEvent<DeriveWorkerReply>) =>
-      settleReply(e.data);
+    w.onmessage = (e: MessageEvent<DeriveWorkerReply>) => settleReply(e.data);
   }
   pending.clear();
   tokens.clear();

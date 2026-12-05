@@ -24,6 +24,7 @@ import {
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
+import { deathOutsideAnalysedRound } from "./analysedSpan";
 import { resolveOwner } from "./analysisInput";
 import { toLegacySafe } from "./legacySource";
 import { getRawStreamsSync } from "./rawStreamsCache";
@@ -170,6 +171,15 @@ export interface DeathRecap {
    * kept (honesty ethics: marginal/fatal stay silent).
    */
   counterfactuals: ICounterfactualHit[];
+  /**
+   * The death is after the analysed end of the round (pipeline T507; user
+   * rulings R125 / R131 and 2026-12-03 「全列，截止后的标一下」): the round
+   * the AI reads is over at its first untraded death or a leave. The card
+   * is still listed, says so, and carries no conclusions —
+   * `availableImmunities`, `missedExternals` and `counterfactuals` are
+   * empty; what happened (`events` / `rows`, the mitigation that ran) stays.
+   */
+  afterAnalysedEnd?: true;
 }
 
 const DEF_TYPES = new Set(["immunities", "buffs_defensive"]);
@@ -209,7 +219,35 @@ function deriveDeathRecapsUncached(
 ): DeathRecap[] {
   try {
     const legacy = toLegacySafe(source);
-    return deathRecapsOfLegacy(legacy, lang, rawStreams);
+    // the analysed end, from the one producer (`combatUpToRoundOver`): a
+    // death after it is listed and marked, without conclusions (T507)
+    const outside = deathOutsideAnalysedRound(source);
+    return deathRecapsOfLegacy(legacy, lang, rawStreams).map((r) =>
+      outside(r.unitId, Math.round(legacy.startTime + r.deathS * 1000))
+        ? {
+            ...r,
+            // no verdict on what was pressed either (-1 #10: `⚠Panic`)
+            events: r.events.map(({ panic: _panic, ...e }) => e),
+            rows: r.rows.map((row) =>
+              row.type === "event"
+                ? {
+                    ...row,
+                    event: (({ panic: _panic, ...e }) => e)(row.event),
+                  }
+                : row.type === "folded"
+                  ? {
+                      ...row,
+                      events: row.events.map(({ panic: _panic, ...e }) => e),
+                    }
+                  : row,
+            ),
+            availableImmunities: [],
+            missedExternals: [],
+            counterfactuals: [],
+            afterAnalysedEnd: true as const,
+          }
+        : r,
+    );
   } catch {
     return [];
   }

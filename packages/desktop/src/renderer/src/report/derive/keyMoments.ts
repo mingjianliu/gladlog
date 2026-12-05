@@ -24,6 +24,7 @@ import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
 import { SPEC_NAMES_ZH } from "../data/specNames";
+import { analysedEndSeconds, deathOutsideAnalysedRound } from "./analysedSpan";
 import { resolveOwner } from "./analysisInput";
 import { burstDangerLabel, dispelPriorityLabel, drChip } from "./enumLabels";
 import { toLegacySafe } from "./legacySource";
@@ -54,6 +55,10 @@ export interface KeyMoment {
   side: "friendly" | "enemy";
   title: string;
   detail?: string;
+  /** The moment is after the analysed end of the round (pipeline T507, user
+   * ruling R137: event cards list every logged entry and mark those after
+   * the cut — `analysedSpan`). */
+  afterAnalysedEnd?: true;
   /** Language-independent identity of the moment (T382-2, the findingKey
    * rule): kind + the source fact's own ids and log time, never a translated
    * title — the axis keys its rows (and their expanded segments) by it, so a
@@ -477,11 +482,27 @@ function deriveKeyMomentsUncached(
     }
   }
 
+  const analysedEndS = analysedEndSeconds(source);
+  const outsideDeath = deathOutsideAnalysedRound(source);
+  const deathsOutside = new Set<string>();
+  if (analysedEndS !== undefined)
+    for (const u of Object.values(legacy.units))
+      for (const d of u.deathRecords ?? [])
+        if (outsideDeath(u.id, d.timestamp))
+          // the death moment's own id, by unit id: a summon of the same
+          // name is another unit (T507 review -2 #4)
+          deathsOutside.add(`death:${u.id}:${d.timestamp}`);
   return uniqueMomentIds(
     out
       .map((m): KeyMoment => ({
         ...m,
         weight: MAJOR_KINDS.has(m.kind) ? "major" : "minor",
+        ...(analysedEndS !== undefined &&
+        (m.t > analysedEndS ||
+          // a death of the end's own millisecond that the cut left out
+          (m.kind === "death" && deathsOutside.has(m.id)))
+          ? { afterAnalysedEnd: true as const }
+          : {}),
       }))
       .sort((a, b) => a.t - b.t),
   );

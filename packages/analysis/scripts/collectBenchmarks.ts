@@ -1,4 +1,3 @@
- 
 /**
  * CLI: Collect benchmarks from local WoW combat logs
  *
@@ -22,7 +21,8 @@ import fs from "fs-extra";
 import path from "path";
 
 import { createBenchmarkAccumulator } from "../src/benchmark/metrics";
-import { type SampleMeta,stratifiedSample } from "../src/benchmark/stratify";
+import { type SampleMeta, stratifiedSample } from "../src/benchmark/stratify";
+import { combatUpToRoundOver } from "../src/utils/arenaLeave";
 import { isHealerSpec, specToString } from "../src/utils/cooldowns";
 import { BASELINE_RATING_FLOOR } from "../src/utils/specBaselines";
 
@@ -206,7 +206,11 @@ async function main() {
       parser.on("match", (m: any) => {
         if (selectedCombatIds.has(m.id) && !seen.has(m.id)) {
           seen.add(m.id);
-          benchAcc.add(toLegacyMatch(m));
+          // the analysed round (pipeline T507; R125 / R131 / R137): the
+          // desktop's pro-comparison rates its own match over that span, so
+          // the baseline's duration and sums stop at the same end (a Solo
+          // Shuffle round below is not cut)
+          benchAcc.add(combatUpToRoundOver(toLegacyMatch(m)));
           matchedCount++;
         }
       });

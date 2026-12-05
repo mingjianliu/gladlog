@@ -6,6 +6,7 @@ import {
   interpolate,
 } from "../compare/claimChecker";
 import { dmgSpikeWindowsOf } from "../context/timelineHelpers";
+import { combatUpToRoundOver } from "../utils/arenaLeave";
 import {
   analyzeBurstLedger,
   type IBurstLedgerEntry,
@@ -361,6 +362,10 @@ export function buildDeepDivePack(
   /** Language of the chip labels (display only; facts are unaffected). */
   lang: PackLang = "zh",
 ): DeepDivePack | null {
+  // pipeline T507 (rulings R125 / R131; user 2026-12-03: the packs that feed
+  // the AI are cut like the prompt): the round read from here on is the
+  // round up to where it is over — the pack's span and every row in it
+  combat = combatUpToRoundOver(combat);
   const L = PACK_LABELS[lang];
   const byId = new Map(candidates.map((c) => [c.id, c]));
   const ts = (finding.eventIds ?? [])
@@ -369,6 +374,8 @@ export function buildDeepDivePack(
     .map((c) => c.t);
   if (!windowOverride && ts.length === 0) return null; // whole-match observations have no anchor — don't deep-dive
   const durS = ((combat?.endTime ?? 0) - (combat?.startTime ?? 0)) / 1000;
+  // a user-framed window that begins after the analysed end holds nothing
+  if (windowOverride && windowOverride.fromS > durS) return null;
   const anchorFrom = windowOverride
     ? Math.max(0, windowOverride.fromS)
     : Math.max(0, Math.min(...ts) - PACK_BEFORE_S);
@@ -850,6 +857,8 @@ export function buildOffensiveDeepDivePack(
    * spell / unit names and "HP" only, the same in both languages. */
   _lang: PackLang = "zh",
 ): DeepDivePack | null {
+  // the round up to where it is over, as buildDeepDivePack (T507)
+  combat = combatUpToRoundOver(combat);
   const byId = new Map(candidates.map((c) => [c.id, c]));
   const cands = (finding.eventIds ?? [])
     .map((id) => byId.get(id))
@@ -859,6 +868,8 @@ export function buildOffensiveDeepDivePack(
     .map((c) => c.t);
   if (!windowOverride && ts.length === 0) return null;
   const durS = ((combat?.endTime ?? 0) - (combat?.startTime ?? 0)) / 1000;
+  // a user-framed window that begins after the analysed end holds nothing
+  if (windowOverride && windowOverride.fromS > durS) return null;
   const anchorFrom = windowOverride
     ? Math.max(0, windowOverride.fromS)
     : Math.max(0, Math.min(...ts) - PACK_BEFORE_S);

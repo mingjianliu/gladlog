@@ -96,8 +96,12 @@ function deriveBurstLedgerUncached(source: ReportSource): BurstLedgerResult {
 }
 
 /** deriveBurstLedgerUncached, kept per source object across mounts (see sourceMemo.ts). */
-export function deriveBurstLedger(source: ReportSource): ReturnType<typeof deriveBurstLedgerUncached> {
-  return sourceMemo(source, "deriveBurstLedger", () => deriveBurstLedgerUncached(source));
+export function deriveBurstLedger(
+  source: ReportSource,
+): ReturnType<typeof deriveBurstLedgerUncached> {
+  return sourceMemo(source, "deriveBurstLedger", () =>
+    deriveBurstLedgerUncached(source),
+  );
 }
 
 /**
@@ -111,7 +115,8 @@ export function burstSpellsLabel(
   spells: ReadonlyArray<{ spellName: string }>,
 ): string {
   const counts = new Map<string, number>();
-  for (const s of spells) counts.set(s.spellName, (counts.get(s.spellName) ?? 0) + 1);
+  for (const s of spells)
+    counts.set(s.spellName, (counts.get(s.spellName) ?? 0) + 1);
   return [...counts]
     .map(([name, n]) => (n > 1 ? `${name} ×${n}` : name))
     .join(" + ");

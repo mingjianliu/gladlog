@@ -107,7 +107,11 @@ function parseBlocks(src: string): Block[] {
       const head = splitRow(lines[i]!);
       i += 2; // header row + separator row
       const rows: string[][] = [];
-      while (i < lines.length && lines[i]!.trim() !== "" && lines[i]!.includes("|"))
+      while (
+        i < lines.length &&
+        lines[i]!.trim() !== "" &&
+        lines[i]!.includes("|")
+      )
         rows.push(splitRow(lines[i++]!));
       blocks.push({ kind: "table", head, rows });
       continue;
@@ -289,7 +293,9 @@ function renderBlocks(
   rich: RichTextFn,
   keyBase: string,
 ): ReactNode[] {
-  return parseBlocks(src).map((b, i) => renderBlock(b, rich, `${keyBase}-${i}`));
+  return parseBlocks(src).map((b, i) =>
+    renderBlock(b, rich, `${keyBase}-${i}`),
+  );
 }
 
 /** Render a short Markdown passage as React nodes.
@@ -297,5 +303,7 @@ function renderBlocks(
  * just without the spell icons. */
 export function renderMarkdown(text: string, rich?: RichTextFn): ReactNode {
   const render: RichTextFn = rich ?? ((t: string) => t);
-  return <div className="coach-chat-md">{renderBlocks(text, render, "md")}</div>;
+  return (
+    <div className="coach-chat-md">{renderBlocks(text, render, "md")}</div>
+  );
 }

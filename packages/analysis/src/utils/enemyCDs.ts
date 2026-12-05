@@ -33,6 +33,7 @@ import {
   getEnglishSpellName,
   spellEffectData,
 } from "../data/spellEffectData";
+import { loggedRoundForEffectLength } from "./arenaLeave";
 import { dropAuraRebroadcasts, type IAuraInterval } from "./auraIntervals";
 import { withReapplicationRefreshes } from "./auraRebroadcast";
 import {
@@ -91,7 +92,7 @@ import {
   TWIN_CAST_BEFORE_S,
 } from "./offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "./overrideVariantEra";
-import { fmtTime } from "./renderGrid";
+import { fmtTime, toRenderSecond } from "./renderGrid";
 import { buildRosterSides } from "./rosterSide";
 import { roundDamageEndMs, roundEndMs, shuffleRoundEndMs } from "./roundEnd";
 import {
@@ -223,6 +224,9 @@ export interface IEnemyCDCast {
 }
 
 export interface IEnemyPlayerTimeline {
+  /** the unit: two enemies can share a display name (branch review
+   * 85-tk-L3-T507-5 #5) */
+  readonly unitId?: string;
   readonly playerName: string;
   readonly specName: string;
   readonly offensiveCDs: readonly IEnemyCDCast[];
@@ -3057,6 +3061,7 @@ function reconstructEnemyCDTimelineUncached(
 
     if (offensiveCDs.length > 0 || offensiveFacts.length > 0) {
       players.push({
+        unitId: enemy.id,
         playerName: enemy.name,
         specName: specToString(enemy.spec),
         offensiveCDs,
@@ -3080,6 +3085,103 @@ function reconstructEnemyCDTimelineUncached(
       }
       delete cd.windowEndSeconds;
     }
+
+  // R148 (user ruling 2026-12-04, pipeline T507; supersedes R142's
+  // wording): a `[RES]` row before the analysed round's end prints the
+  // `Ns left` the full log shows. No second reader of aura rows (two were
+  // written and both returned from review — 85-tk-L3-T507-4, -5): the
+  // timeline of the round AS LOGGED is built by this same function, and a
+  // press whose effect the full log shows running past the analysed end
+  // takes that press's own end, and whether it is an upper bound, from its
+  // twin there (same unit, spell and press instant). One field,
+  // `ownEndSeconds`; spans and windows stay the cut round's.
+  const loggedRound = loggedRoundForEffectLength(combat);
+  if (loggedRound !== combat) {
+    const inLogged = (u: ICombatUnit | undefined) =>
+      u && (loggedRound.units?.[u.id] as ICombatUnit | undefined);
+    const full = reconstructEnemyCDTimeline(
+      enemies.map(inLogged).filter((u): u is ICombatUnit => !!u),
+      loggedRound,
+      inLogged(owner),
+      friendlies?.map(inLogged).filter((u): u is ICombatUnit => !!u),
+      opts,
+    );
+    const endS = (combat.endTime - matchStartMs) / 1000;
+    for (const p of players) {
+      const twinPlayer = full.players.find((f) => f.unitId === p.unitId);
+      if (!twinPlayer) continue;
+      const twins = [
+        ...twinPlayer.offensiveCDs,
+        ...(twinPlayer.offensiveFacts ?? []),
+      ];
+      // one twin per press (branch review 85-tk-L3-T507-6 #3: two
+      // occurrences of one spell and instant both took the first)
+      const taken = new Set<IEnemyCDCast>();
+      for (const cd of [...p.offensiveCDs, ...(p.offensiveFacts ?? [])]) {
+        if (cd.castTimeSeconds > endS) continue;
+        // exact matches only (user ruling R151): a press the two timelines
+        // date or name differently keeps what the cut round gave it
+        const twin = twins.find(
+          (t) =>
+            !taken.has(t) &&
+            t.spellId === cd.spellId &&
+            t.castTimeSeconds === cd.castTimeSeconds,
+        );
+        if (!twin) continue;
+        taken.add(twin);
+        // R154 (user ruling 2026-12-04, after check T507-5; it replaces
+        // the conditions of R151 #1 and R152): the full log's verdict on
+        // the press, whole — no test of this round's own. Judging "still
+        // running at the end" by the cut round's end skipped every effect
+        // that outran its table length (Malevolence 20 s in the table, on
+        // for 36 s: 25 | 3 presses), and a holder's death at the end, which
+        // the cut round does not make a death cut of, was listed in the
+        // death's second (114 | 10 rows).
+        // R157 (user ruling 2026-12-04, branch review 85-tk-L3-T507-7):
+        // the twin's FIELDS, never a value the row derives from them — the
+        // row computes its own window (`resEnemyEffectWindow`: the own end)
+        // and its count (the later of that and the official end beside a
+        // death cut). Writing that count into the own end kept a Deathmark
+        // whose target had died listed after its observed removal (-7 #1,
+        // #5).
+        // 1. its death cut, when the row's own test can see it up to the
+        //    end: the row stops at the cut's rendered second, so one in the
+        //    end's second after the end's instant counts (-7 #3: cut at
+        //    25.010 s, the warrior dead at 25.020 s); the only reader of the
+        //    field is that row (`resEnemyActiveParts`)
+        if (
+          twin.deathCutAtSeconds !== undefined &&
+          toRenderSecond(twin.deathCutAtSeconds) <= toRenderSecond(endS)
+        )
+          cd.deathCutAtSeconds = twin.deathCutAtSeconds;
+        else delete cd.deathCutAtSeconds;
+        if (twin.deathCutOfficialEndSeconds === undefined)
+          delete cd.deathCutOfficialEndSeconds;
+        else cd.deathCutOfficialEndSeconds = twin.deathCutOfficialEndSeconds;
+        // 2. its own end
+        const ownEnd = enemyEffectOwnEndSeconds(twin);
+        if (enemyEffectOwnEndSeconds(cd) !== ownEnd) cd.ownEndSeconds = ownEnd;
+        // 3. its bound (`enemyEffectLeftIsUpperBound`)
+        if (enemyEffectLeftIsUpperBound(twin)) cd.ownEndIsUpperBound = true;
+        else delete cd.ownEndIsUpperBound;
+        // 4. a press the game refused (-7 #2: IMMUNE 1 ms after the end)
+        if (twin.refusedAtPress) cd.refusedAtPress = true;
+        else delete cd.refusedAtPress;
+        // R149 (user ruling 2026-12-04; branch review 85-tk-L3-T507-5 #9):
+        // with the effect's own end known, the burst span ends there — the
+        // cut round, with no REMOVED row, had given it the table length
+        // (Deathmark removed at 30 s, its burst reported to 36 s). A bound
+        // is no known end, and the span is never lengthened here; an end at
+        // the press instant is one (-7 #4: a refused channel, 0:24–0:24).
+        if (
+          !cd.ownEndIsUpperBound &&
+          ownEnd >= cd.castTimeSeconds &&
+          ownEnd < cd.buffEndSeconds
+        )
+          cd.buffEndSeconds = ownEnd;
+      }
+    }
+  }
 
   // Find aligned burst windows: clusters of 2+ casts within BURST_CLUSTER_SECONDS
   // (a combat with no end stated has no round end to stop at)

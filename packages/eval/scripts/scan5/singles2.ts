@@ -87,6 +87,7 @@ import { readFileSync } from "node:fs";
 import { resEnemyEffectWindow } from "@gladlog/analysis/src/context/resourceSnapshot";
 import { isResRowLine } from "@gladlog/analysis/src/context/resRow";
 import spellReach from "@gladlog/analysis/src/data/spellReachGenerated.json";
+import { cutOfRound, endRowLine } from "@gladlog/analysis/src/utils/arenaLeave";
 import { CONTROL_FAILED_MISS_TYPES } from "@gladlog/analysis/src/utils/castMissRows";
 import { GROUNDING_TOTEM_WINDOW_S } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
@@ -790,8 +791,20 @@ function groundingAteOmitted(ctx: IRoundCtx): void {
       const t = guid ? teamOf(ctx, ownerOrSelf(ctx, guid)) : undefined;
       return t !== undefined && t !== totemTeam;
     };
+    // …up to the analysed round's end (`cutOfRound`): a spell the totem
+    // ate after it is not read, so the line does not name it (T490-5:
+    // totem 6:58, the round over 6:59, the eaten spell 7:00)
+    // …by its log line inside the end's own millisecond (`endRowLine`, the
+    // cut's own order — branch review 85-tk-L3-T507-4 #7)
+    const over = cutOfRound(ctx.legacy as never);
+    const overMs = over?.atMs ?? Infinity;
+    const overLine = over ? endRowLine(ctx.logged as never, over) : undefined;
     const inWin = rows.filter(
-      (r) => r.ms >= summon.ms && r.ms <= summon.ms + GROUNDING_WINDOW_MS,
+      (r) =>
+        r.ms >= summon.ms &&
+        r.ms <= summon.ms + GROUNDING_WINDOW_MS &&
+        (r.ms < overMs ||
+          (r.ms === overMs && (overLine === undefined || r.i <= overLine))),
     );
     const damaged = new Set<string>();
     for (const r of inWin)

@@ -149,6 +149,10 @@ export interface IRoundDeath {
   unitId: string;
   /** the unit's side (`reaction`) */
   side: unknown;
+  /** the death row's log line, when the document keeps line numbers: the
+   * order of two deaths of one millisecond (branch review 85-tk-L3-T507-2
+   * #1 — without it the order was the units' iteration order) */
+  line?: number;
 }
 
 /**
@@ -182,7 +186,9 @@ export function roundOverAmong(
   leave: IArenaLeave | undefined,
   soloShuffle: boolean,
 ): IRoundOver | undefined {
-  const sorted = [...deaths].sort((a, b) => a.ms - b.ms);
+  const sorted = [...deaths].sort(
+    (a, b) => a.ms - b.ms || (a.line ?? 0) - (b.line ?? 0),
+  );
   const leaveMs = leave?.atMs ?? Infinity;
   const byLeave = (trades: number): IRoundOver | undefined =>
     leave
@@ -261,7 +267,12 @@ export function roundOver(
         typeof d.timestamp === "number" &&
         (combat.startTime === undefined || d.timestamp >= combat.startTime)
       )
-        deaths.push({ ms: d.timestamp, unitId: u.id, side: u.reaction });
+        deaths.push({
+          ms: d.timestamp,
+          unitId: u.id,
+          side: u.reaction,
+          line: rowLine(d),
+        });
   }
   return roundOverAmong(
     deaths,
@@ -308,7 +319,68 @@ const isArenaSettingRow = (row: unknown): boolean =>
  * that carry a log instant (`logLine.timestamp`, or a bare `timestamp` —
  * death records), but for the arena's Dampening rows
  * (`isArenaSettingRow`). The unit itself when nothing is after it. */
-function unitUpTo<U extends object>(unit: U, untilMs: number): U {
+const rowLine = (row: unknown): number | undefined => {
+  const r = row as { lineIndex?: unknown; logLine?: { lineIndex?: unknown } };
+  if (typeof r?.logLine?.lineIndex === "number") return r.logLine.lineIndex;
+  if (typeof r?.lineIndex === "number") return r.lineIndex;
+  return undefined;
+};
+
+/** The log line of the row that ended the round, when the document keeps
+ * line numbers:
+ *  - a leave: the EARLIEST Dampening removal of the end's millisecond on
+ *    a player it is not the death teardown of (two players leaving in one batch: the first row ended it
+ *    — branch review 85-tk-L3-T507-1 #7);
+ *  - a death: the deciding death's own row (`over.unitId`'s) when it is in
+ *    the end's millisecond; when the end is the later second death of a
+ *    trade, the LAST death row of that millisecond — every death up to the
+ *    end is in the round (-1 #1: an ally traded on line 10 and the lone
+ *    death on line 12 of one millisecond; the cut took line 10 and dropped
+ *    the death that ended the round). */
+export function endRowLine(
+  combat: ILeaveCombat,
+  over: IRoundOver,
+): number | undefined {
+  const lines: Array<{ line: number; unitId: string }> = [];
+  for (const u of Object.values(combat.units ?? {}) as LeaveUnit[]) {
+    if (!u?.info) continue;
+    const rows: unknown[] =
+      over.why === "leave"
+        ? // a removal that is the unit's own death's is no leave (-2 #2: a
+          // dying player's removal on line 8 cut a cast on line 9 and the
+          // death on line 10, before the leave on line 12)
+          dampeningOffAtDeath(u, over.atMs)
+          ? []
+          : (u.auraEvents ?? []).filter(
+              (a) =>
+                a.spellId === DAMPENING_AURA_ID &&
+                a.logLine.event === "SPELL_AURA_REMOVED",
+            )
+        : (u.deathRecords ?? []);
+    for (const r of rows) {
+      if (rowMs(r) !== over.atMs) continue;
+      const li = rowLine(r);
+      if (li !== undefined) lines.push({ line: li, unitId: u.id });
+    }
+  }
+  if (lines.length === 0) return undefined;
+  if (over.why === "leave") return Math.min(...lines.map((l) => l.line));
+  const own = lines.filter((l) => l.unitId === over.unitId);
+  return own.length > 0
+    ? Math.min(...own.map((l) => l.line))
+    : Math.max(...lines.map((l) => l.line));
+}
+
+function unitUpTo<U extends object>(
+  unit: U,
+  untilMs: number,
+  /** the ending row's log line: a row of the end's own millisecond logged
+   * after it is past the end too (pipeline T507; branch review
+   * 85-tk-L3-T490-1 #5 — f08202c8: a Regrowth cast three lines after the
+   * leave's Dampening removal printed as `[YOU] [CAST]`). Rows without a
+   * line number stay. */
+  endLine?: number,
+): U {
   let out: Record<string, unknown> | undefined;
   for (const [k, v] of Object.entries(unit)) {
     if (!Array.isArray(v) || v.length === 0) continue;
@@ -316,13 +388,33 @@ function unitUpTo<U extends object>(unit: U, untilMs: number): U {
       continue;
     const kept = v.filter((row) => {
       const t = rowMs(row);
-      return t === undefined || t <= untilMs || isArenaSettingRow(row);
+      if (t === undefined || isArenaSettingRow(row)) return true;
+      if (t !== untilMs || endLine === undefined) return t <= untilMs;
+      const line = rowLine(row);
+      return line === undefined || line <= endLine;
     });
     if (kept.length === v.length) continue;
     out ??= { ...(unit as Record<string, unknown>) };
     out[k] = kept;
   }
   return (out as U | undefined) ?? unit;
+}
+
+/** a cut round's round as logged */
+const LOGGED = new WeakMap<object, object>();
+
+/**
+ * The round as logged behind a cut round, the round itself otherwise.
+ *
+ * For ONE reading only (user ruling R148, 2026-12-04, pipeline T507): the
+ * `Ns left` a `[RES]` row before the analysed end prints is the full log's
+ * — `reconstructEnemyCDTimeline` builds the logged round's timeline and
+ * copies a press's own end from it (check T490-5: three Doom Winds presses
+ * read `8s left`, the table length, where the log shows 10 s). Nothing else
+ * past the end is read: do not use this for any other fact.
+ */
+export function loggedRoundForEffectLength<C extends object>(combat: C): C {
+  return (LOGGED.get(combat) as C | undefined) ?? combat;
 }
 
 const CUT = new WeakMap<object, { fp: string; out: object }>();
@@ -376,12 +468,13 @@ export function combatUpToRoundOver<C extends ILeaveCombat>(combat: C): C {
       SOLO_SHUFFLE;
   if (over && !shuffleDeath && over.atMs < combat.endTime) {
     const units: Record<string, unknown> = {};
+    const endLine = endRowLine(combat, over);
     for (const [k, u] of Object.entries(combat.units ?? {})) {
       if (!u || typeof u !== "object") {
         units[k] = u;
         continue;
       }
-      const cut = unitUpTo(u as object, over.atMs);
+      const cut = unitUpTo(u as object, over.atMs, endLine);
       // a summon whose every row is after the round: not a unit of it (a
       // pet called after the end is in no roster); a player always is
       if (
@@ -398,8 +491,14 @@ export function combatUpToRoundOver<C extends ILeaveCombat>(combat: C): C {
       units,
       roundOver: over,
       loggedEndTime: combat.endTime,
+      // the legacy round's own duration field follows its end (-1 #16)
+      ...(typeof (combat as { durationInSeconds?: unknown })
+        .durationInSeconds === "number"
+        ? { durationInSeconds: (over.atMs - combat.startTime) / 1000 }
+        : {}),
     };
     IS_CUT.add(out);
+    LOGGED.set(out, combat);
   }
   CUT.set(combat, { fp, out });
   return out;

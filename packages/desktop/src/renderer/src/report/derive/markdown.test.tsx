@@ -34,7 +34,9 @@ describe("renderMarkdown", () => {
   });
 
   test("表格:表头与数据行分别落在 thead/tbody", () => {
-    const el = html("| 技能 | 冷却 |\n| --- | --- |\n| Kick | 15s |\n| Fear | 30s |");
+    const el = html(
+      "| 技能 | 冷却 |\n| --- | --- |\n| Kick | 15s |\n| Fear | 30s |",
+    );
     expect(el.querySelectorAll("thead th")).toHaveLength(2);
     expect(el.querySelectorAll("tbody tr")).toHaveLength(2);
     expect(el.querySelector("tbody td")?.textContent).toBe("Kick");
@@ -50,9 +52,9 @@ describe("renderMarkdown", () => {
 
   test("引用与分割线", () => {
     const el = html("结论\n\n> 注意 \n> 第二条\n\n---");
-    expect(el.querySelector("blockquote.coach-md-quote")?.textContent).toContain(
-      "第二条",
-    );
+    expect(
+      el.querySelector("blockquote.coach-md-quote")?.textContent,
+    ).toContain("第二条");
     expect(el.querySelector("hr.coach-md-hr")).not.toBeNull();
   });
 
@@ -69,7 +71,9 @@ describe("renderMarkdown", () => {
   });
 
   test("安全:javascript: 链接降级为纯文本,http(s) 才生成 a", () => {
-    const el = html("[点我](javascript:alert(1)) 和 [文档](https://example.com)");
+    const el = html(
+      "[点我](javascript:alert(1)) 和 [文档](https://example.com)",
+    );
     const links = [...el.querySelectorAll("a")];
     expect(links).toHaveLength(1);
     expect(links[0]?.getAttribute("href")).toBe("https://example.com");

@@ -2,6 +2,7 @@ import {
   buildDeepDivePack,
   buildMatchContext,
   buildWindowPack,
+  combatUpToRoundOver,
   DEEP_DIVE_MAX,
   type DeepDivePack,
   extractCandidateFindings,
@@ -229,7 +230,12 @@ export function buildWindowAnalysisRequest(
     // values, so an out-of-range window would pull in out-of-bounds candidates
     // (left over from Task 1; a TimeRangeBar drag is naturally in range, so the
     // clamp is defensive).
-    const durationS = (source.endTime - source.startTime) / 1000;
+    // …and to the ANALYSED span (pipeline T507; R125 / R131): the round is
+    // over at its first untraded death or a leave, and a window that begins
+    // after that has nothing the AI reads
+    const analysed = combatUpToRoundOver(legacy);
+    const durationS = (analysed.endTime - source.startTime) / 1000;
+    if (fromS > durationS) return null;
     const clampedFromS = Math.max(0, Math.min(fromS, durationS));
     const clampedToS = Math.max(0, Math.min(toS, durationS));
     // Intent guard (BACKLOG #26 Task 2): same pure synchronous read as

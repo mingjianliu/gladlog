@@ -96,6 +96,10 @@ export function dampeningAt(
 }
 
 /** deriveDampeningSeriesUncached, kept per source object across mounts (see sourceMemo.ts). */
-export function deriveDampeningSeries(source: ReportSource): ReturnType<typeof deriveDampeningSeriesUncached> {
-  return sourceMemo(source, "deriveDampeningSeries", () => deriveDampeningSeriesUncached(source));
+export function deriveDampeningSeries(
+  source: ReportSource,
+): ReturnType<typeof deriveDampeningSeriesUncached> {
+  return sourceMemo(source, "deriveDampeningSeries", () =>
+    deriveDampeningSeriesUncached(source),
+  );
 }

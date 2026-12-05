@@ -9,9 +9,8 @@ import type { ReportSource } from "./types";
 /** Hoisted above the import above: vi.mock is hoisted to the top of the file,
  * but the factory must still be able to see this spy. */
 const { englishNameIndexMock } = vi.hoisted(() => ({
-  englishNameIndexMock: vi.fn<
-    () => ReadonlyMap<string, readonly string[]> | null
-  >(),
+  englishNameIndexMock:
+    vi.fn<() => ReadonlyMap<string, readonly string[]> | null>(),
 }));
 
 // Keep everything else real — SpellInline reads SPELL_ICONS_GENERATED from the

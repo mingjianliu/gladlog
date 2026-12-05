@@ -3,6 +3,10 @@
 // verbatim from the components.
 export const zhReportCards = {
   // ── shared across report cards ──
+  "report.outsideSpan.tag": "不在 AI 分析范围内",
+  "report.outsideSpan.totals": "合计含分析范围外的条目",
+  "report.outsideSpan.title":
+    "这一轮的分析在第一个未被互换的死亡(或有人离场)时结束;这一条在那之后:照常列出,AI 没有读它,也不对它下结论。",
   "report.common.replayHere": "回放此刻",
   "report.common.all": "全部",
   "report.common.clear": "清除",

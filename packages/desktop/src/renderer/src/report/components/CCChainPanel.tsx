@@ -43,6 +43,19 @@ export function CCChainPanel({
     <div className="rpt-ledger" data-testid="cc-chain-dash">
       <div className="rpt-ledger-head">
         <span className="rpt-ledger-title">{t("report.ccChain.title")}</span>
+        {rows.some(
+          (r) =>
+            r.analysedEndS !== undefined &&
+            r.apps.some((a) => a.atSeconds > r.analysedEndS!),
+        ) && (
+          <span
+            className="rpt-outside-note"
+            data-testid="outside-span-totals"
+            title={t("report.outsideSpan.title")}
+          >
+            {t("report.outsideSpan.totals")}
+          </span>
+        )}
       </div>
       <table className="rpt-stats">
         <thead>
@@ -107,6 +120,16 @@ export function CCChainPanel({
                             <span className="rpt-stats-detail-t">
                               {fmtTime(a.atSeconds)}
                             </span>{" "}
+                            {r.analysedEndS !== undefined &&
+                              a.atSeconds > r.analysedEndS && (
+                                <span
+                                  className="rpt-outside-tag"
+                                  data-testid="outside-span-tag"
+                                  title={t("report.outsideSpan.title")}
+                                >
+                                  {t("report.outsideSpan.tag")}
+                                </span>
+                              )}
                             {spellLabel(a.spellId, a.spellName, lang)} ·{" "}
                             {a.casterName} ·{" "}
                             {/* no DR family, no tier to state (T125) */}

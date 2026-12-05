@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type CohortDim,cohortDims } from "./cohortDims";
+import { type CohortDim, cohortDims } from "./cohortDims";
 
 const dim = (partial: Partial<CohortDim>): CohortDim => ({
   key: "offensiveIndex",
@@ -31,9 +31,7 @@ describe("cohortDims", () => {
   it("评分方向修正:正向指标 score=percentile,反向指标 score=100-percentile", () => {
     const [pos] = cohortDims([dim({ key: "offensiveIndex", percentile: 30 })]);
     expect(pos.score).toBe(30);
-    const [neg] = cohortDims([
-      dim({ key: "reactionLatency", percentile: 30 }),
-    ]);
+    const [neg] = cohortDims([dim({ key: "reactionLatency", percentile: 30 })]);
     expect(neg.score).toBe(70);
   });
 });

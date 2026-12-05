@@ -142,6 +142,10 @@ function deriveTimelineUncached(m: ReportSource): TimelineData {
 }
 
 /** deriveTimelineUncached, kept per source object across mounts (see sourceMemo.ts). */
-export function deriveTimeline(source: ReportSource): ReturnType<typeof deriveTimelineUncached> {
-  return sourceMemo(source, "deriveTimeline", () => deriveTimelineUncached(source));
+export function deriveTimeline(
+  source: ReportSource,
+): ReturnType<typeof deriveTimelineUncached> {
+  return sourceMemo(source, "deriveTimeline", () =>
+    deriveTimelineUncached(source),
+  );
 }

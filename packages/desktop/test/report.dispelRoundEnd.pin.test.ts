@@ -146,21 +146,28 @@ describe("战报的驱散读者与 prompt 的构建器:交给 reconstructDispelS
     expect(mistakes.ends.every((t) => t === death)).toBe(true);
   });
 
-  it("其他赛制:三方问到的都是日志结束", () => {
+  // Pipeline T490 / T507 (R125 / R131 / R137): outside Solo Shuffle the
+  // prompt (and the candidate layer the mistakes card calls first) reads
+  // the round cut at its first untraded death; the panel lists the round as
+  // logged and marks what lies after the cut.
+  it("其他赛制:prompt 问到第一个未被互换的死亡,面板问到日志结束", () => {
     const { legacy, prompt, dash, mistakes } = askedWith(
       roundEndFixture("3v3"),
     );
+    const death = legacy.startTime + ROUND_END_DEATH_S * 1000;
     expect(prompt.n).toBeGreaterThanOrEqual(2);
     expect(dash.n).toBe(2);
     expect(mistakes.n).toBeGreaterThanOrEqual(1);
-    expect(prompt.ends.every((t) => t === legacy.endTime)).toBe(true);
+    expect(prompt.ends.every((t) => t === death)).toBe(true);
     expect(dash.ends.every((t) => t === legacy.endTime)).toBe(true);
-    expect(mistakes.ends.every((t) => t === legacy.endTime)).toBe(true);
+    expect(mistakes.ends.at(-1)).toBe(legacy.endTime);
   });
 });
 
 describe("战报的驱散读者与 prompt 的构建器:交的是同一个回合、同样的两边宠物,拿回的是同一份汇总", () => {
-  it.each([SOLO_SHUFFLE, "3v3"])(
+  // Solo Shuffle only since T490 / T507: elsewhere the prompt's round is the
+  // cut one and the panel's the logged one (the test above)
+  it.each([SOLO_SHUFFLE])(
     "%s:面板与卡片交的地图、赛制、单位与宠物就是 prompt 交的;汇总逐字段相同",
     (bracket) => {
       const { legacy, prompt, dash, mistakes } = askedWith(

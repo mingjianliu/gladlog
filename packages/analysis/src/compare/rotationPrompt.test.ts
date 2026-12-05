@@ -61,6 +61,7 @@ describe("rotation section in the exemplar-led prompt", () => {
   });
 
   it("prompt version is bumped so stale cohort caches invalidate", () => {
-    expect(COMPARE_PROMPT_VERSION).toBe(3);
+    // 4: the metrics' span moved to the analysed round (T507, R139)
+    expect(COMPARE_PROMPT_VERSION).toBe(4);
   });
 });

@@ -1169,6 +1169,149 @@ export function resEnemyEffectWindow(
       };
 }
 
+/**
+ * The `enemy:` part of a `[RES]` row at the render second `timeSeconds`:
+ * the enemy offensive effects running then, each with its time left. Cut out
+ * of `buildResourceSnapshot` verbatim (pipeline T507, user ruling R157) so
+ * that scan5/t507 `resEnemyPartVsFullLog` renders it from a cut round's
+ * timeline and from the logged round's and compares the text — one renderer.
+ */
+export function resEnemyActiveParts(
+  enemyCDTimeline: IEnemyCDTimeline,
+  timeSeconds: number,
+  matchStartMs: number | undefined,
+  ownerUnit: ICombatUnit | undefined,
+): string[] {
+  // B116: render each active enemy offensive CD with its REMAINING active duration,
+  // counting DOWN as "Ns left". The prior code emitted elapsed-since-cast, which counted
+  // UP and was misread near expiry as a freshly-cast / long-active CD (e.g. Avatar shown
+  // as (4s)->(15s) growing instead of shrinking). "left" also disambiguates from the
+  // friendly cd: field, where (Ns) means "N seconds until the CD is READY again".
+  const enemyActiveParts: string[] = [];
+  for (const player of enemyCDTimeline.players) {
+    // F20 D24: one window per (enemy, cooldown). A re-press that REFRESHes
+    // the running aura (1263fff6 1:41 + 1:45 Soul Immolation, one aura
+    // instance APPLIED…REMOVED) is not a second window — the entry keeps the
+    // latest end of the presses that are running (on a tie the first one's
+    // name: a press before a cast-less `(no press)` occurrence of the same
+    // chain — 4caab013 0:55 Volley), in first-press order.
+    const windows = new Map<
+      string,
+      {
+        spellName: string;
+        end: number;
+        leftEnd: number;
+        /** `leftEnd` is an upper bound (T140: a proc's effect still up as
+         * the slice ended) — true only while no exact end reaches as far */
+        leftIsUpperBound: boolean;
+      }
+    >();
+    // fact7 class 3: a fact row runs too, the [ENEMY CD] line beside this row
+    // says so — but only one with an effect span: the 8 s below is the burst
+    // member's fallback and would state a window Divine Toll never had
+    const running = [
+      ...player.offensiveCDs,
+      ...(player.offensiveFacts ?? []).filter(
+        // …asked of the effect's own end, the one this row counts to (R154:
+        // in a cut round a fact pressed in the last second has no span of
+        // its own and the full log's end — Tip the Scales, 3 rows)
+        (f) => enemyEffectOwnEndSeconds(f) > f.castTimeSeconds,
+      ),
+    ].sort((a, b) => a.castTimeSeconds - b.castTimeSeconds);
+    for (const cd of running) {
+      // Shown until its effect ends — `buffEndSeconds`, the burst span's own
+      // end (the observed aura chain, else the official duration; triage
+      // G16). The old 30 s cap made a chain the log shows running 52 s read
+      // "5s left" at 35 s (codex review): no cap. If duration is 0 (instant
+      // cast), show it for 8 seconds to ensure AI has context.
+      // …its own end when it was still up as the slice ended (T41)
+      const window = resEnemyEffectWindow(cd);
+      if (!window) continue;
+      const end = window.endSeconds;
+      // F20 D25: spent by the row's second on the friendly half's predicate
+      // (`pressSpentBy` — the rendered second, A45), not `ago >= 0` against
+      // the floored row time, which dropped every press at s + 0.xxx.
+      if (!pressSpentBy(cd.castTimeSeconds, timeSeconds)) continue;
+      if (timeSeconds > end) continue;
+      // an effect a death ended is over from that death's rendered second
+      // on: the row prints the `[DEATH]` above it, so the GH #167
+      // no-hindsight reason for the official time left below is gone (T03,
+      // fact12 D18: 65d7e61a r0 2:20 `Bladestorm/Arms Warrior(5s left)`
+      // under the warrior's own death — REMOVED 2:20.004, UNIT_DIED
+      // 2:20.030). The death is the holder's, or the Solo Shuffle round's
+      // ending one (`deathCutAtSeconds`); an effect that outlives its holder
+      // (a DoT on its target, a Power Infusion on an ally) runs on, and so
+      // does one whose copy on the caster's pet outlives the death's cascade
+      // (`casterAuraOutlives`: a death cut decides it alone). An effect that
+      // ended in its holder's death cascade with no cut (its official end
+      // there too) is over from the death's second.
+      if (
+        cd.deathCutAtSeconds !== undefined &&
+        toRenderSecond(cd.deathCutAtSeconds) <= timeSeconds
+      )
+        continue;
+      if (
+        cd.deathCutOfficialEndSeconds === undefined &&
+        player.deathSeconds !== undefined &&
+        toRenderSecond(player.deathSeconds) <= timeSeconds &&
+        end <= player.deathSeconds + DEATH_CASCADE_MS / 1000
+      )
+        continue;
+      // an activation of a cooldown's effect (fact10, Chosen of Frostbrood's
+      // free Frostwyrm's Fury 1265384 6 s into the first one's slow — one
+      // aura, refreshed) is that cooldown's window, as an override variant
+      // is (`offensiveEffectCdId`, the window builder's own mapping)
+      const startAt =
+        matchStartMs === undefined
+          ? undefined
+          : logInstantOf(ownerUnit, matchStartMs);
+      const key = canonicalSpellId(
+        offensiveCooldownIdAt(cd.spellId, startAt) ?? cd.spellId,
+        startAt,
+      );
+      const prev = windows.get(key);
+      // an effect its holder's death cut short: shown until the death, its
+      // time left the official one — the death is not known before it
+      // (GH #167); merged on its own — a refresh that ends before a cut
+      // press's official end does not shorten it (codex 20-G167-02)
+      const leftEnd = Math.max(
+        end,
+        cd.deathCutOfficialEndSeconds ?? end,
+        prev?.leftEnd ?? end,
+      );
+      // the bound belongs to the occurrence that reaches furthest; an exact
+      // end at least as late makes the entry exact
+      const ownLeftEnd = Math.max(end, cd.deathCutOfficialEndSeconds ?? end);
+      const ownUpper = enemyEffectLeftIsUpperBound(cd);
+      const leftIsUpperBound =
+        prev === undefined || ownLeftEnd > prev.leftEnd
+          ? ownUpper
+          : ownLeftEnd === prev.leftEnd
+            ? prev.leftIsUpperBound && ownUpper
+            : prev.leftIsUpperBound;
+      if (prev === undefined || end > prev.end)
+        windows.set(key, {
+          spellName: cd.spellName,
+          end,
+          leftEnd,
+          leftIsUpperBound,
+        });
+      else {
+        prev.leftEnd = leftEnd;
+        prev.leftIsUpperBound = leftIsUpperBound;
+      }
+    }
+    for (const w of windows.values()) {
+      const remainingSeconds = Math.max(1, Math.round(w.leftEnd - timeSeconds));
+      enemyActiveParts.push(
+        `${w.spellName}/${player.specName}(${w.leftIsUpperBound ? "≤" : ""}${remainingSeconds}s left)`,
+      );
+    }
+  }
+
+  return enemyActiveParts;
+}
+
 export function buildResourceSnapshot(params: ResourceSnapshotParams): string {
   const line = buildResourceSnapshotOnce(params);
   // fact2 (2026-10-20): a first-5-s row that prints says what was ready on
@@ -1411,130 +1554,12 @@ function buildResourceSnapshotOnce({
   }
 
   // ── enemy: active offensive CDs (omit when empty) ──────────────────────────
-  // B116: render each active enemy offensive CD with its REMAINING active duration,
-  // counting DOWN as "Ns left". The prior code emitted elapsed-since-cast, which counted
-  // UP and was misread near expiry as a freshly-cast / long-active CD (e.g. Avatar shown
-  // as (4s)->(15s) growing instead of shrinking). "left" also disambiguates from the
-  // friendly cd: field, where (Ns) means "N seconds until the CD is READY again".
-  const enemyActiveParts: string[] = [];
-  for (const player of enemyCDTimeline.players) {
-    // F20 D24: one window per (enemy, cooldown). A re-press that REFRESHes
-    // the running aura (1263fff6 1:41 + 1:45 Soul Immolation, one aura
-    // instance APPLIED…REMOVED) is not a second window — the entry keeps the
-    // latest end of the presses that are running (on a tie the first one's
-    // name: a press before a cast-less `(no press)` occurrence of the same
-    // chain — 4caab013 0:55 Volley), in first-press order.
-    const windows = new Map<
-      string,
-      {
-        spellName: string;
-        end: number;
-        leftEnd: number;
-        /** `leftEnd` is an upper bound (T140: a proc's effect still up as
-         * the slice ended) — true only while no exact end reaches as far */
-        leftIsUpperBound: boolean;
-      }
-    >();
-    // fact7 class 3: a fact row runs too, the [ENEMY CD] line beside this row
-    // says so — but only one with an effect span: the 8 s below is the burst
-    // member's fallback and would state a window Divine Toll never had
-    const running = [
-      ...player.offensiveCDs,
-      ...(player.offensiveFacts ?? []).filter(
-        (f) => f.buffEndSeconds > f.castTimeSeconds,
-      ),
-    ].sort((a, b) => a.castTimeSeconds - b.castTimeSeconds);
-    for (const cd of running) {
-      // Shown until its effect ends — `buffEndSeconds`, the burst span's own
-      // end (the observed aura chain, else the official duration; triage
-      // G16). The old 30 s cap made a chain the log shows running 52 s read
-      // "5s left" at 35 s (codex review): no cap. If duration is 0 (instant
-      // cast), show it for 8 seconds to ensure AI has context.
-      // …its own end when it was still up as the slice ended (T41)
-      const window = resEnemyEffectWindow(cd);
-      if (!window) continue;
-      const end = window.endSeconds;
-      // F20 D25: spent by the row's second on the friendly half's predicate
-      // (`pressSpentBy` — the rendered second, A45), not `ago >= 0` against
-      // the floored row time, which dropped every press at s + 0.xxx.
-      if (!pressSpentBy(cd.castTimeSeconds, timeSeconds)) continue;
-      if (timeSeconds > end) continue;
-      // an effect a death ended is over from that death's rendered second
-      // on: the row prints the `[DEATH]` above it, so the GH #167
-      // no-hindsight reason for the official time left below is gone (T03,
-      // fact12 D18: 65d7e61a r0 2:20 `Bladestorm/Arms Warrior(5s left)`
-      // under the warrior's own death — REMOVED 2:20.004, UNIT_DIED
-      // 2:20.030). The death is the holder's, or the Solo Shuffle round's
-      // ending one (`deathCutAtSeconds`); an effect that outlives its holder
-      // (a DoT on its target, a Power Infusion on an ally) runs on, and so
-      // does one whose copy on the caster's pet outlives the death's cascade
-      // (`casterAuraOutlives`: a death cut decides it alone). An effect that
-      // ended in its holder's death cascade with no cut (its official end
-      // there too) is over from the death's second.
-      if (
-        cd.deathCutAtSeconds !== undefined &&
-        toRenderSecond(cd.deathCutAtSeconds) <= timeSeconds
-      )
-        continue;
-      if (
-        cd.deathCutOfficialEndSeconds === undefined &&
-        player.deathSeconds !== undefined &&
-        toRenderSecond(player.deathSeconds) <= timeSeconds &&
-        end <= player.deathSeconds + DEATH_CASCADE_MS / 1000
-      )
-        continue;
-      // an activation of a cooldown's effect (fact10, Chosen of Frostbrood's
-      // free Frostwyrm's Fury 1265384 6 s into the first one's slow — one
-      // aura, refreshed) is that cooldown's window, as an override variant
-      // is (`offensiveEffectCdId`, the window builder's own mapping)
-      const startAt =
-        matchStartMs === undefined
-          ? undefined
-          : logInstantOf(ownerUnit, matchStartMs);
-      const key = canonicalSpellId(
-        offensiveCooldownIdAt(cd.spellId, startAt) ?? cd.spellId,
-        startAt,
-      );
-      const prev = windows.get(key);
-      // an effect its holder's death cut short: shown until the death, its
-      // time left the official one — the death is not known before it
-      // (GH #167); merged on its own — a refresh that ends before a cut
-      // press's official end does not shorten it (codex 20-G167-02)
-      const leftEnd = Math.max(
-        end,
-        cd.deathCutOfficialEndSeconds ?? end,
-        prev?.leftEnd ?? end,
-      );
-      // the bound belongs to the occurrence that reaches furthest; an exact
-      // end at least as late makes the entry exact
-      const ownLeftEnd = Math.max(end, cd.deathCutOfficialEndSeconds ?? end);
-      const ownUpper = enemyEffectLeftIsUpperBound(cd);
-      const leftIsUpperBound =
-        prev === undefined || ownLeftEnd > prev.leftEnd
-          ? ownUpper
-          : ownLeftEnd === prev.leftEnd
-            ? prev.leftIsUpperBound && ownUpper
-            : prev.leftIsUpperBound;
-      if (prev === undefined || end > prev.end)
-        windows.set(key, {
-          spellName: cd.spellName,
-          end,
-          leftEnd,
-          leftIsUpperBound,
-        });
-      else {
-        prev.leftEnd = leftEnd;
-        prev.leftIsUpperBound = leftIsUpperBound;
-      }
-    }
-    for (const w of windows.values()) {
-      const remainingSeconds = Math.max(1, Math.round(w.leftEnd - timeSeconds));
-      enemyActiveParts.push(
-        `${w.spellName}/${player.specName}(${w.leftIsUpperBound ? "≤" : ""}${remainingSeconds}s left)`,
-      );
-    }
-  }
-
+  const enemyActiveParts = resEnemyActiveParts(
+    enemyCDTimeline,
+    timeSeconds,
+    matchStartMs,
+    ownerUnit,
+  );
   if (enemyActiveParts.length > 0) {
     line += `  enemy:${enemyActiveParts.join(",")}`;
   }

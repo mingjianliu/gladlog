@@ -19,6 +19,15 @@ function InstanceList({
       {items.map((i, k) => (
         <span key={k} className="rpt-stats-detail-item">
           <span className="rpt-stats-detail-t">{fmtTime(i.tS)}</span> {i.label}
+          {i.afterAnalysedEnd && (
+            <span
+              className="rpt-outside-tag"
+              data-testid="outside-span-tag"
+              title={t("report.outsideSpan.title")}
+            >
+              {t("report.outsideSpan.tag")}
+            </span>
+          )}
           {onSeek && (
             <button
               className="rpt-stats-detail-jump"
@@ -69,6 +78,19 @@ export function DispelDashboard({
     <div className="rpt-ledger" data-testid="dispel-dash">
       <div className="rpt-ledger-head">
         <span className="rpt-ledger-title">{t("report.dispelCard.title")}</span>
+        {[
+          ...rows.flatMap((r) => r.events),
+          ...missedPurges,
+          ...missedCleanses,
+        ].some((i) => i.afterAnalysedEnd) && (
+          <span
+            className="rpt-outside-note"
+            data-testid="outside-span-totals"
+            title={t("report.outsideSpan.title")}
+          >
+            {t("report.outsideSpan.totals")}
+          </span>
+        )}
       </div>
       {rows.length > 0 && (
         <table className="rpt-stats">

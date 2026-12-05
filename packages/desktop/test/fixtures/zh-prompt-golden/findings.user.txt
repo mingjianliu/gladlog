@@ -4,7 +4,7 @@ Match context (for reasoning about the arc — do NOT cite anything not in the e
 ARENA MATCH — ANALYSIS REQUEST
 
 MATCH FACTS
-  Spec: Discipline Priest (Healer)  |  Bracket: 3v3  |  Result: Win  |  Duration: 1:30  |  Map: Mugambala
+  Spec: Discipline Priest (Healer)  |  Bracket: 3v3  |  Result: Win  |  Duration: 1:24  |  Map: Mugambala
   My team: Retribution Paladin (Player1-Test), Discipline Priest (Player3-Test), Marksmanship Hunter (Player6-Test)
   Enemy team: Discipline Priest (Player2-Test), Frost Mage (Player4-Test), Assassination Rogue (Player5-Test)
 
@@ -27,7 +27,7 @@ INCOMING DAMAGE BASELINES (per 10s window, ≥2100 personal rating):
   Discipline Priest (n=438): p50 15k | p90 184k
   Marksmanship Hunter (n=166): p50 221k | p90 693k
 
-DAMPENING (3v3): started at 10%, ended at 10% at match end
+DAMPENING (3v3): n/a — match ended (84s) before dampening ramped (10% at end)
 
 <healer_offense>
 HEALER OFFENSE (each line states the condition it holds under):
@@ -51,15 +51,15 @@ HEALER OFFENSE (each line states the condition it holds under):
     <cooldowns>Pain Suppression [123–180s, 2 Charges, lasts 8s], Desperate Prayer [90s, lasts 20s] [UNUSED], Power Infusion [120s], Psychic Scream [30s], Ultimate Penitence [240s, lasts 6.5s] [UNUSED], Evangelism [45s]</cooldowns>
   </unit>
   <unit id="5" name="Player4-Test" spec="Frost Mage" role="enemy">
-    <cooldowns>Snowdrift [45s] [UNUSED], Ice Block [120s, 2 Charges, lasts 10s] [UNUSED], Ice Barrier [25–30s, 2 Charges, lasts 4s], Greater Invisibility [60s], Alter Time [50s, lasts 10s] [UNUSED], Mass Invisibility [120s, lasts 12s] [UNUSED], Dragon's Breath [40s] [UNUSED], Ring of Frost [40s], Ray of Frost [49–60s, 2 Charges], Frozen Orb [44–60s]</cooldowns>
+    <cooldowns>Snowdrift [45s] [UNUSED], Ice Block [120s, 2 Charges, lasts 10s] [UNUSED], Ice Barrier [25–30s, 2 Charges, lasts 4s], Greater Invisibility [60s], Alter Time [50s, lasts 10s] [UNUSED], Mass Invisibility [120s, lasts 12s] [UNUSED], Dragon's Breath [40s] [UNUSED], Ring of Frost [40s] [UNUSED], Ray of Frost [49–60s, 2 Charges], Frozen Orb [44–60s]</cooldowns>
   </unit>
   <unit id="6" name="Player5-Test" spec="Assassination Rogue" role="enemy">
-    <cooldowns>Kingsbane [60s], Cloak of Shadows [120s, lasts 5s], Evasion [120s, lasts 10s] [UNUSED], Deathmark [120s], Blind [120s], Kidney Shot [30s], Smoke Bomb [180s] [UNUSED], Vanish [120s, 2 Charges], Dismantle [45s], Crimson Vial [30s]</cooldowns>
+    <cooldowns>Kingsbane [60s], Cloak of Shadows [120s, lasts 5s], Evasion [120s, lasts 10s] [UNUSED], Deathmark [120s] [UNUSED], Blind [120s], Kidney Shot [30s], Smoke Bomb [180s] [UNUSED], Vanish [120s, 2 Charges], Dismantle [45s], Crimson Vial [30s]</cooldowns>
   </unit>
   NOTE: `[a–Ns]` on a kit = a cooldown that combat shortens (a talent like Anger Management, or presses this round brought back early by events): it is back N s after a press at the latest, and has been seen back after a s at the soonest.
 </player_loadout>
 
-ENEMY CC KIT (threats to you, plus every control that landed on you this round, marked `landed N×`): Frost Mage (Player4-Test): Ring of Frost [Incapacitate] (landed 1×), Polymorph [Incapacitate] (landed 2×); Assassination Rogue (Player5-Test): Cheap Shot [Stun] (landed 2×), Blind [Disorient] (landed 1×), Sap [Incapacitate] (landed 1×), Garrote - Silence [Silence] (landed 1×); Discipline Priest (Player2-Test): Psychic Scream [Disorient] (landed 1×)
+ENEMY CC KIT (threats to you, plus every control that landed on you this round, marked `landed N×`): Frost Mage (Player4-Test): Polymorph [Incapacitate] (landed 2×); Assassination Rogue (Player5-Test): Cheap Shot [Stun] (landed 1×), Blind [Disorient] (landed 1×), Sap [Incapacitate] (landed 1×), Garrote - Silence [Silence] (landed 1×); Discipline Priest (Player2-Test): Psychic Scream [Disorient] (landed 1×)
 
 MATCH TIMELINE
   Units: M = Million damage (1,000,000), k = Thousand damage (1,000)
@@ -167,7 +167,9 @@ MATCH TIMELINE
     a PvP trinket ended it early.
   [DISARM] = a disarm on that player (your team's or an enemy): weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.
   `the round ended` on any line (`still up …`, `still on them …`, `still channeling …`, `no end logged; …`) = one instant:
-    the end of the log, the second the timeline's last line (MATCH END) prints.
+    where the analysis stops, the second the timeline's last line (MATCH END) prints — the first death not traded within 5 s
+    (a death on each side within 5 s is a trade), or a player leaving the arena; with neither,
+    the end of the log.
   [PRESS] = a player pressed a button that no other line names — one with a cooldown of 45 s or more, or one of
     a few shorter ones picked for what they do (Fade, Grounding Totem, Shimmer, Thunder Focus Tea, Eye Beam …): a
     movement, utility, defensive, throughput or offensive button (Divine Steed, Shadowmeld, Gladiator's Badge,
@@ -211,8 +213,6 @@ MATCH TIMELINE
     clause = the log shows no such aura on you.
   [YOU] [CAST] lines inside the 10s before a friendly death are printed per cast with the target's HP
     at the press, even for spells that are folded `(xN over Ns)` elsewhere; the fold still counts them.
-  [STACKED DEFENSIVES] = two major defensives from two different players were up on the same friendly at once; the line says who cast each and what the later one blocked (a Time Dilation / Stretch Time: what it held back, which lands later) — a fact about the stack, not a verdict (the later aura often keeps working after the first expires).
-    At most 2 per round.
 [PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; `(no press)` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. `(with X)` = it went out together with that player's press of X (within 50 ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. `(cheat-death proc)` = a talent (Cauterize / Cheat Death / Defy Fate / Kill or Be Killed / Purgatory) refused a killing blow on that player — a passive, not a press, and they could still be hit.
 
 [PERSPECTIVE: Log Owner - Discipline Priest]
@@ -235,7 +235,7 @@ MATCH TIMELINE
 0:13  [ENEMY BUFF]   5(FMage): Power Infusion (purgeable; unpurged for 10s; purgers were CC'd/locked out for 7.2s of it — not actionable; 5 purgeable buffs on it then)
 0:13  [TEAM] [CC]   3(MHunter) (Marksmanship Hunter) cast Intimidation → 6(ARogue)
 0:13  [CC ON ENEMY]   6(ARogue) ← Intimidation (by 3(MHunter)) (1s) [DR: Stun Full] | ended by their PvP trinket
-0:13  [HEALER EXPOSURE]   Critical burst — healer trinket ready — healer already in Cheap Shot until 0:14 (the DR levels count it) — exposure: Full DR, trinket ready | IN LoS: Frost Mage: Ring of Frost Full DR, Polymorph Full DR | → Full-DR CC in LoS; healer trinket up (sole CC counter)
+0:13  [HEALER EXPOSURE]   Critical burst — healer trinket ready — healer already in Cheap Shot until 0:14 (the DR levels count it) — exposure: Full DR, trinket ready | IN LoS: Frost Mage: Polymorph Full DR | → Full-DR CC in LoS; healer trinket up (sole CC counter)
 0:14  [PRESS]   5(FMage) (Frost Mage): Shimmer (2 charges, 28.5s cd, a charge left)
 0:14  [CC REMOVED]   2(RPaladin)'s Blessing of Sanctuary removed 6(ARogue)'s Cheap Shot from 1(DPriest) after 1s (~3s of it left)
 0:14  [PRESS]   2(RPaladin) (Retribution Paladin): Blessing of Sanctuary (lasts 5s, 60s cd, back 1:14)
@@ -382,47 +382,35 @@ MATCH TIMELINE
 1:17  [YOU] [CAST]   Purify → 2(RPaladin) (82% HP)
 1:18  [YOU] [CAST]   Shadow Word: Pain (59% HP)
 1:20  [STATE]   friends 2(RPaladin):84
-1:20  [ENEMY DEF]   6(ARogue) (Assassination Rogue): Feint (20%, 6.0s) (at 100% HP)
+1:20  [ENEMY DEF]   6(ARogue) (Assassination Rogue): Feint (20%, 3.4s — still up when the round ended) (at 100% HP)
 1:20  [ENEMY CD]   5(FMage) (Frost Mage): Frozen Orb (cast 2 of 2)
-1:20  [HEALER EXPOSURE]   High burst — healer trinket ready — exposure: Full DR, trinket ready — LoS break ~20.5yd away (pillar-blocks 6(ARogue)) — that enemy only | IN LoS: Assassination Rogue: Cheap Shot Full DR | → Full-DR CC in LoS; healer trinket up (sole CC counter)
 1:21  [YOU] [CAST]   Shadow Word: Pain → 6(ARogue) (99% HP)
 1:22  [STATE]   friends 1(DPriest):99 2(RPaladin):85 3(MHunter):98 / enemies 5(FMage):99 6(ARogue):99
 1:22  [TEAM] [CC]   3(MHunter) (Marksmanship Hunter) cast Intimidation → 4(DPriest)
       [RES] rdy:Δ +2:Divine Protection +3:Freezing Trap +3:Master's Call -3:Intimidation  cd:3:Intimidation(40s) | Atonements: 1  enemy:Frozen Orb/Frost Mage(14s left)
-1:22  [CC ON ENEMY]   4(DPriest) ← Intimidation (by 3(MHunter)) (3s) [DR: Stun Full]
+1:22  [CC ON ENEMY]   4(DPriest) ← Intimidation (by 3(MHunter)) (still on them when the round ended, 2s in) [DR: Stun Full]
 1:22  [YOU] [CAST]   Penance → 6(ARogue) (96% HP)
 1:23  [STATE]   friends 2(RPaladin):88 3(MHunter):95 / enemies 6(ARogue):93
-1:23  [CC ON TEAM]   2(RPaladin) ← Kidney Shot (by 6(ARogue)) | 5s [DR: Stun Full] | 6.8yd from caster | trinket: ON CD (56s left); Will to Survive: ON CD (146s left)
+1:23  [CC ON TEAM]   2(RPaladin) ← Kidney Shot (by 6(ARogue)) | still on them when the round ended, 1s in [DR: Stun Full] | 6.8yd from caster | trinket: ON CD (56s left); Will to Survive: ON CD (146s left)
 1:23  [TEAM] [CC]   3(MHunter) (Marksmanship Hunter) cast Freezing Trap
-1:24  [STACKED DEFENSIVES]   2(RPaladin) had Pain Suppression (from you) and Divine Protection (from 2(RPaladin)) up together 1:24–1:30 (6s); the later one, Divine Protection, blocked ~0% of their max HP during the overlap (~0% over its full 5s run) — a fact about the stack, not a verdict
 1:24  [STATE]   friends 2(RPaladin):dead 3(MHunter):94 / enemies 6(ARogue):87
 1:24  [YOU] [CD]   Pain Suppression → 2(RPaladin) (75% HP, -5%/s, 58k DPS) | dampening: 10% | cheaper available: Evangelism
-1:24  [DEATH]  2(RPaladin) (Retribution Paladin — friendly) | dampening: 10%
-      [RES] rdy:Pain Suppression[1/2],Desperate Prayer,Psychic Scream,Ultimate Penitence,Evangelism,2:Blessing of Spellwarding,2:Blessing of Sacrifice,2:Lay on Hands,2:Execution Sentence,2:Avenging Wrath,3:Aspect of the Turtle,3:Exhilaration,3:Survival of the Fittest[2/2],3:Binding Shot,3:Master's Call  cd:Power Infusion(59s),2:Divine Shield(184s),2:Divine Protection(63s),2:Divine Toll(4s),2:Hammer of Justice(6s),2:Blinding Light(56s),3:Volley(15s),3:Feign Death(10s),3:Trueshot(32s),3:Freezing Trap(24s),3:Intimidation(38s),3:Roar of Sacrifice(58s) | Atonements: 1  enemy:Frozen Orb/Frost Mage(12s left)  focus:2  cc:2/Kidney Shot-4s[stun]
+1:24  [DEATH]  2(RPaladin) (Retribution Paladin — friendly) (Unused: Divine Protection) | dampening: 10%
+      [RES] rdy:Pain Suppression[1/2],Desperate Prayer,Psychic Scream,Ultimate Penitence,Evangelism,2:Blessing of Spellwarding,2:Blessing of Sacrifice,2:Divine Protection,2:Lay on Hands,2:Execution Sentence,2:Avenging Wrath,3:Aspect of the Turtle,3:Exhilaration,3:Survival of the Fittest[2/2],3:Binding Shot,3:Master's Call  cd:Power Infusion(59s),2:Divine Shield(184s),2:Divine Toll(4s),2:Hammer of Justice(6s),2:Blinding Light(56s),3:Volley(15s),3:Feign Death(10s),3:Trueshot(32s),3:Freezing Trap(24s),3:Intimidation(38s),3:Roar of Sacrifice(58s) | Atonements: 1  enemy:Frozen Orb/Frost Mage(12s left)  focus:2  cc:2/Kidney Shot-<1s[stun]
                HP (T = 1:24, the death line's second): 77% at T-15s → 86% at T-10s → 83% at T-5s → 85% at T-3s → 85% at T-2s → 88% at T-1s → dead
                Top damage in final 10s: 5(FMage) — Shatter (61k), 5(FMage) — Flurry (34k), 6(ARogue) — Rupture (18k)
                Mitigation audit note: each row below is an independent single-technique estimate — no stacking/interaction across rows is modeled
                Mitigation audit: Power Word: Shield active 7.3s in the final 10s (not in the mitigation table — not modeled in the arithmetic)
                Mitigation audit: Pain Suppression blocked ~0k (≈0% max HP) over 0.1s active in the final 10s
-1:24  [YOU] [CAST]   Power Word: Shield → 2(RPaladin) [cast succeeded before CC landed]
-1:24  [PRESS]   6(ARogue) (Assassination Rogue): Sprint (lasts 12s, 60s cd, back 2:24)
-1:24  [TEAM] [PROC]   2(RPaladin) (Retribution Paladin): Shield of Vengeance (no press)
-1:24  [TEAM] [CD]   2(RPaladin) (Retribution Paladin): Divine Protection
-1:24  [ENEMY DEF]   6(ARogue) (Assassination Rogue): Vanish (immune, end not logged) (at 85% HP)
-1:25  [STATE]   friends 2(RPaladin):dead 3(MHunter):92 / enemies 6(ARogue):85
-1:25  [CC ON ENEMY]   4(DPriest) ← Freezing Trap (by 3(MHunter)) (still on them when the round ended, 5s in) [DR: Incapacitate Full]
-1:25  [CC ON TEAM]   1(DPriest) ← Cheap Shot (by 6(ARogue)) | 4s [DR: Stun Full] | 9.6yd from caster
-1:26  [SILENCE]   2(RPaladin) ← Garrote - Silence (by 6(ARogue)) | 3s
-1:27  [PRESS]   5(FMage) (Frost Mage): Shimmer (2 charges, 28.5s cd, back 1:39)
-1:28  [STATE]   friends 2(RPaladin):dead 3(MHunter):92 / enemies 6(ARogue):83
-1:28  [ENEMY CD]   6(ARogue) (Assassination Rogue): Deathmark
-1:28  [CC ON TEAM]   1(DPriest) ← Ring of Frost (by 5(FMage)) | still on them when the round ended, 2s in [DR: Incapacitate Full] | 7.9yd from caster
-1:29  [STATE]   friends 2(RPaladin):dead 3(MHunter):92 / enemies 6(ARogue):79
-1:29  [SILENCE]   2(RPaladin) ← Garrote - Silence (by 6(ARogue)) | still on them when the round ended, 1s in
-1:29  [CC ON TEAM]   2(RPaladin) ← Ring of Frost (by 5(FMage)) | still on them when the round ended, <1s in [DR: Incapacitate Full] | 3.5yd from caster | trinket: ON CD (50s left); Will to Survive: ON CD (140s left)
 
-1:30  [MATCH END]   damp: 10%
-  friends 1(DPriest):100% 2(RPaladin):dead(1:24) 3(MHunter):92% / enemies 4(DPriest):? 5(FMage):100% 6(ARogue):54%
+KILL SEQUENCE
+1:20  [ENEMY CD]             Frozen Orb active
+1:23  [DEFENSIVE AVAILABLE]  1(DPriest): Pain Suppression available but unused (free to press it for the last 18.9s before the death)
+1:23  [DEFENSIVE AVAILABLE]  2(RPaladin): Divine Protection available but unused (free to press it for the last 2.8s before the death)
+1:24  [KILL]                 2(RPaladin) (Retribution Paladin) dead (most damage in final 5s: 5(FMage) — Shatter (61k))
+
+1:24  [MATCH END]   damp: 10%   (the log runs on to 1:30; nothing after this death is read)
+  friends 1(DPriest):100% 2(RPaladin):dead(1:24) 3(MHunter):94% / enemies 4(DPriest):100% 5(FMage):100% 6(ARogue):87%
 
 DEATHS WITH MISSED OPTIONS
   [1:24] Player1-Test died — Player3-Test had Pain Suppression available, caster's longest stretch free to cast it 5.0s of the last 5s
@@ -449,9 +437,6 @@ OBSERVED CONSEQUENCES — what the log shows happened to a team's HP while its h
 0:55  [CONSEQ]   friendly healer 1(DPriest) in Sap for 4s → during it: 2(RPaladin) 63% → low 20% at 0:58
 0:59  [CONSEQ]   friendly healer 1(DPriest) in Garrote - Silence (silence) for 3s → during it: no teammate dropped 10% or more (2(RPaladin) 48% → low 48% at 0:59, 3(MHunter) 100% → low 99% at 1:02)
 1:02  [CONSEQ]   friendly healer 1(DPriest) in Polymorph for 3s → during it: no teammate dropped 10% or more (2(RPaladin) 50% → low 50% at 1:03, 3(MHunter) 99% → low 99% at 1:02)
-1:22  [CONSEQ]   enemy healer 4(DPriest) in Intimidation for 3s → during it: 6(ARogue) 97% → low 85% at 1:24
-1:25  [CONSEQ]   enemy healer 4(DPriest) in Freezing Trap for 5s → during it: 6(ARogue) 85% → low 54% at 1:29
-1:25  [CONSEQ]   friendly healer 1(DPriest) in Cheap Shot for 4s → during it: no teammate dropped 10% or more (3(MHunter) 92% → low 92% at 1:25)
 
 PEEL OPTIONS — before a friendly death: an INSTANT crowd control a teammate (or the victim) had ready on the enemy who did most of the victim's damage in the 10 s before the death, and did not use. Every counted second had: the CC reaction-ready, its owner free to act, the target in range and line of sight, not already CC'd, not immune, not at Immune DR, and no ready ability of the target's own that breaks that kind of CC. Enemy dispels are not considered. Distance, DR and the target's PvP trinket are read at the first usable second ('at m:ss'); they can change later in the span (DR resets, trinket comes up), but every counted second passed every check above. Use it only as an extra way the player could have taken pressure off, in your own words; never say using it would have saved the teammate, and never call not using it a mistake.
 1:15–1:24  [PEEL OPTION]  3(MHunter) Binding Shot → 5(FMage): usable 10 s, not used | 5(FMage) did 77% of 2(RPaladin)'s damage taken in the 10 s before dying at 1:24 | at 1:15: 26.5yd, DR Full, 5(FMage) PvP trinket ready

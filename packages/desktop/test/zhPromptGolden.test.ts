@@ -11,6 +11,19 @@
 // The loadout's ownership note got the same treatment from pipeline T254
 // (ruling R107: "…or a defensive or a silence every player of that spec owns
 // without a talent").
+// Pipeline T490 / T507 (user rulings R125 / R131 / R132, 2026-12-03): the
+// fixture's 3v3 round has a friendly death at 1:24 that was not traded,
+// 6 s before its log ends, so the analysed round — and each of the three
+// user prompts — now ends there. This one time the three `*.user.txt`
+// goldens were re-captured, since the producer's change is the removal of
+// every line after the cut: findings.user / coach.user 37 lines out, 22 in;
+// window.user 16 / 16 (Duration 1:24, [MATCH END] with its note, the
+// legend's round-end sentence, `still … when the round ended` spans, the
+// header sections that count to the end). The three system prompts are
+// untouched. The i18n guarantee is what the next change must keep.
+// The round-end legend's trade clause was then edited in place in two
+// goldens (findings.user, coach.user) by ruling R145: ", read to its second
+// death" out of the parenthesis — the same edit the producer got.
 // Pipeline T320 edited the `(cheat-death proc)` legends the same way (the
 // [ENEMY DEF] one and the [PROC] one now name the table's talents, and "names
 // the three procs" became "names the procs"): the producer's edit, in place.
