@@ -9622,9 +9622,11 @@ T465 T467 T468 T471 T473 T474 T475 T476 T479 T480 T481 T482 T484 T486 T488
 T489 T493 T495 T500 T501 T502 T503 T504 T506 T509 T510 T512 (first 60), then
 deltas T451 T452 T477 T469 (+ T446 round-index delta) T483 (+ shared-reader
 delta) T494 T514 T518 T492 T519 T490 T507. Headline reader-visible changes:
-the round's playable end is the first untraded death, or a player leaving,
-or (Solo Shuffle) the round's first death (T490; in a won round with no
-friendly death the header's finish death follows it, R160); a [RES] row's
+the round's playable end is the instant the round was decided (T490's
+roundOverAmong: the death no trade answers, carried to the trading death when
+trades overlap; a player leaving; or Solo Shuffle's first death), and in a
+won round decided by an enemy death with no friendly death the header's
+finish death is that deciding death (R160); a [RES] row's
 `enemy:` offensive-effect field before the analysed end prints what the full
 log's row prints, copied field by field from its exact twin (T507; R148,
 R152, R154, R157; the friendly target's own control still reads the
