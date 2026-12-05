@@ -33,7 +33,10 @@
  *    6(HPaladin) [2 enemies]`).
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import { AOE_CC_FOLD_WINDOW_S } from "@gladlog/analysis/src/utils/drAnalysis";
+import {
+  AOE_CC_FOLD_LATENCY_MS,
+  AOE_CC_FOLD_WINDOW_S,
+} from "@gladlog/analysis/src/utils/drAnalysis";
 import {
   isRacialControlPress,
   offKitControlCooldowns,
@@ -54,11 +57,15 @@ export const CHECKS = [
 const LINE_AT = /^\s*(\d+):(\d\d)\s+(.*)$/;
 const CC_CAST_LINE = /\[(YOU|TEAM)\] \[CC\]/;
 /** whole seconds a cast line can stand before a landing line of its press:
- * the longest fold window (`AOE_CC_FOLD_WINDOW_S`), rounded up over the
+ * the longest fold window (`AOE_CC_FOLD_WINDOW_S`, or the fold latency
+ * `AOE_CC_FOLD_LATENCY_MS` past the second's edge), rounded up over the
  * second's floor */
 const CAST_LINE_BEFORE_S =
   Math.ceil(
-    Math.max(...Object.values(AOE_CC_FOLD_WINDOW_S).map((w) => w.toS)),
+    Math.max(
+      AOE_CC_FOLD_LATENCY_MS / 1000,
+      ...Object.values(AOE_CC_FOLD_WINDOW_S).map((w) => w.toS),
+    ),
   ) + 1;
 
 export function run(ctx: IRoundCtx): void {

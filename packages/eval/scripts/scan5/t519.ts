@@ -18,9 +18,15 @@
  *    than the press's. Kind: the spell.
  *  - `aoeControlLandingSplit`: counted — the presses the first check lists. A
  *    violation when the timeline prints a `[CC CAST]` line of the spell by
- *    the presser (not its summon) in the landing's second. Kind: the spell.
+ *    the presser (not its summon) in the landing's second. Kind: the spell,
+ *    and `, landing past the fold latency` when the first landing lies more
+ *    than `AOE_CC_FOLD_LATENCY_MS` (the fold's own bound) after the press —
+ *    a landing the cast line does not take by design (Chaos Nova +779 ms).
  */
-import { AOE_CC_SPELL_IDS } from "@gladlog/analysis/src/utils/drAnalysis";
+import {
+  AOE_CC_FOLD_LATENCY_MS,
+  AOE_CC_SPELL_IDS,
+} from "@gladlog/analysis/src/utils/drAnalysis";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import { type IRoundCtx, nameOf } from "./ctx";
@@ -101,7 +107,9 @@ export function run(ctx: IRoundCtx): void {
       if (line)
         ctx.violate(
           B,
-          name,
+          firstMs - castMs > AOE_CC_FOLD_LATENCY_MS
+            ? `${name}, landing past the fold latency`
+            : name,
           firstMs,
           fact,
           detail,
