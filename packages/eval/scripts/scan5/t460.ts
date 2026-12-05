@@ -34,6 +34,12 @@
  *    death (`not the deciding death`, user ruling R161, pipeline T521:
  *    analysis's `decidingDeath` — its unit, its instant within 0.1 s).
  *    Counted: every round with a death.
+ *  - `finishReplayJump` (measured; branch review 85-tk-L3-T521-1 #1): the
+ *    replay's former jump to the death — `finishDeathPick` over its tracks
+ *    (the players with position samples, each carrying its first death
+ *    only) — names another death than the header's finish: the finish's unit
+ *    has no track, the finish is not its unit's first death, or another
+ *    death. Counted: every round with a finish.
  *  - `headlineDeathOnTrack` (measured): the headline's death is not its
  *    unit's first death, or the unit has no position samples — what the
  *    replay's tracks (first death only, positioned units only) cannot show.
@@ -47,6 +53,7 @@ import {
   decidingDeath,
   externalUnusedInputOf,
   extractMajorCooldowns,
+  finishDeathPick,
   givableExternalsAtDeath,
 } from "@gladlog/analysis";
 import { EXTERNAL_FREE_WINDOW_S } from "@gladlog/analysis/src/analysis/candidates/death";
@@ -55,6 +62,7 @@ import {
   deathTeardownWindowsMs,
   teardownOfRemoval,
 } from "@gladlog/analysis/src/utils/unitDeath";
+import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import {
   deathReasons,
@@ -80,9 +88,11 @@ export const CHECKS = [
   "deathCounterfactualNotGivable",
   "finishDeathPlayable",
   "headlineDeathOnTrack",
+  "finishReplayJump",
 ] as const;
 export const MEASURED_ONLY: ReadonlySet<string> = new Set([
   "headlineDeathOnTrack",
+  "finishReplayJump",
 ]);
 
 /** An open aura row older than this is a lost REMOVED, not an external
@@ -277,6 +287,49 @@ export function run(ctx: IRoundCtx): void {
         Math.round(ms),
         `${finish.unitId}|${Math.round(ms)}`,
         `finish ${finish.unitName} ${fmtS(finish.deathS)} (${ctx.legacy.units?.[finish.unitId]?.reaction === du?.reaction ? "same side" : "other side"}), the deciding death ${du?.name ?? deciding.unitId} ${fmtS((deciding.ms - ctx.start) / 1000)}`,
+      );
+    }
+  }
+  if (finish) {
+    // branch review 85-tk-L3-T521-1 #1: the replay's jump picked over its
+    // tracks (`finishDeathPick` over the positioned players, each with its
+    // first death) — what it named against the header's finish
+    ctx.bump("finishReplayJump");
+    const tracks = (ctx.players as any[])
+      .filter((u) => (u.advancedActions ?? []).length > 0)
+      .map((u) => ({
+        unitId: u.id as string,
+        deathT: Math.min(
+          ...((u.deathRecords ?? []) as any[]).map((d) => d.timestamp),
+        ),
+      }))
+      .filter((tr) => Number.isFinite(tr.deathT));
+    const finishMs = ctx.start + finish.deathS * 1000;
+    const jump = finishDeathPick(
+      tracks,
+      (tr) => tr.deathT,
+      (tr) => tr.unitId,
+      (tr) =>
+        ctx.legacy.units[tr.unitId]?.reaction === CombatUnitReaction.Friendly,
+      decidingDeath(ctx.legacy, ctx.players),
+      ctx.roundEndAt,
+    );
+    if (
+      !jump ||
+      jump.unitId !== finish.unitId ||
+      Math.abs(jump.deathT - finishMs) >= 100
+    ) {
+      const ft = tracks.find((tr) => tr.unitId === finish.unitId);
+      ctx.violate(
+        "finishReplayJump",
+        !ft
+          ? "no track for the finish's unit"
+          : Math.abs(ft.deathT - finishMs) >= 100
+            ? "the finish is not its unit's first death"
+            : "another death",
+        Math.round(finishMs),
+        `${finish.unitId}|jump`,
+        `finish ${finish.unitName} ${fmtS(finish.deathS)}; the replay's pick over its tracks: ${jump ? `${ctx.legacy.units[jump.unitId]?.name ?? jump.unitId} ${fmtS((jump.deathT - ctx.start) / 1000)}` : "none"}`,
       );
     }
   }
