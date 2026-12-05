@@ -1349,7 +1349,17 @@ describe("continueCliChat", () => {
       run,
     });
     expect(out).toBe("codex 回答");
-    expect(calls[0]!.slice(0, 3)).toEqual(["exec", "resume", "sid-c"]);
+    expect(calls[0]!.slice(0, 9)).toEqual([
+      "exec",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "resume",
+      "sid-c",
+      "-",
+      "-m",
+    ]);
     expect(calls[0]).not.toContain("--ephemeral");
   });
 });

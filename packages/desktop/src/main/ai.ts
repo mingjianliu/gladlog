@@ -86,7 +86,11 @@ export function buildCoachSystemPrompt(
 }
 
 export type { AiBackend } from "../shared/aiModels";
-import type { AiBackend, AiModelSelection } from "../shared/aiModels";
+import {
+  type AiBackend,
+  type AiBackendCommands,
+  resolveAiCommand,
+} from "../shared/aiModels";
 import type { Language } from "../shared/i18n/index";
 
 interface AiClientSettings {
@@ -94,14 +98,7 @@ interface AiClientSettings {
   deepseekApiKey?: string | null;
   aiBackend?: AiBackend | null;
   aiBackendCommand?: string | null;
-  /**
-   * resolveAiClient never reads this field itself (backend alone is enough to
-   * pick the factory) -- it is listed only so that the merged backendOverride
-   * snapshot run() passes in as {...settings, aiBackend, aiModels} does not
-   * trip TS's excess-property check (the caller and resolveAiModel share one
-   * settings snapshot, so the field shapes should match).
-   */
-  aiModels?: AiModelSelection | null;
+  aiBackendCommands?: AiBackendCommands;
   /** UI language: the local / DeepSeek clients throw their errors in it. */
   language?: Language | null;
 }
@@ -114,9 +111,9 @@ interface AiClientSettings {
 export function resolveAiClient(
   settings: AiClientSettings,
   anthropicFactory?: (key: string) => AnthropicLike,
+  backend = settings.aiBackend ?? "anthropic",
 ): AnthropicLike | null {
-  const backend = settings.aiBackend ?? "anthropic";
-  const cmd = settings.aiBackendCommand || undefined;
+  const cmd = resolveAiCommand(settings, backend) ?? undefined;
   const lang = settings.language ?? "zh";
   if (backend === "claudeCli") return claudeCliClientFactory({ cmd, lang });
   // When cmd ends in .mjs, agyClientFactory internally uses the legacy wrapper-

@@ -60,8 +60,9 @@ Three time ranges — today / 7 days / all: match count and win rate, rating cur
 ## Settings
 
 - **WoW folder**: changing it restarts the watcher.
-- **AI backend**: five options — the Anthropic API and the DeepSeek API (both need a key), and the Claude, agy, and Codex CLIs (local, no key; the command path is auto-detected, and you can enter it by hand if it lives somewhere unusual). Each backend has its own model dropdown.
-- **API key**: keys are encrypted on disk and the UI never shows more than "configured". You can clear one at any time. Note that with an API backend the match summary goes to that provider's servers, whereas the local CLIs keep the call on your machine (apart from whatever the CLI itself does).
+- **AI backend**. Choose Anthropic or DeepSeek with an API key, or Claude, agy, Codex, or CodeBuddy with its CLI. Each backend remembers its model. The app detects CLI paths automatically and remembers manual paths per backend.
+- **Codex**. Install the [Codex CLI](https://developers.openai.com/codex/cli), then run `codex login` in a terminal and sign in with ChatGPT. Under **Settings → AI analysis**, choose **Codex (local)** and select a model. If detection fails, enter the full path to the CLI. You can also pick an available Codex model from the match report's **Analyze with another model** menu.
+- **API key**. Keys are encrypted on disk and the UI only shows whether a key is configured. You can clear a key at any time. The selected provider processes the match summary, including when the request is sent through its local CLI.
 - **Language** (top of the page): Chinese or English, for the interface and the AI replies alike (see [Language](#language)).
 - **AI self-review** (off by default): after an analysis, the same model checks its own findings once more against the match data — it corrects or removes statements the data does not support and never adds new ones. It costs one extra AI call per analysis (roughly double the AI usage, 1–2 minutes longer). A result that went through it says "AI self-reviewed" above the findings; if the check fails, you get the original findings marked "Not self-reviewed". Turning it on or off makes already-analyzed matches show as not analyzed until you re-run them.
 

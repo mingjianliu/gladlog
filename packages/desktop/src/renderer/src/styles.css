@@ -4825,7 +4825,10 @@ button.rpt-mistakes-showminor:hover {
   color: var(--ink);
   white-space: nowrap;
 }
-.rpt-ai-model-menu button:hover {
+.rpt-ai-model-menu button:disabled {
+  color: var(--ink-2);
+}
+.rpt-ai-model-menu button:enabled:hover {
   background: var(--surface-2);
   color: var(--accent);
 }

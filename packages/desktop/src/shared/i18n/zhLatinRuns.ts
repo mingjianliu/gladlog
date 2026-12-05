@@ -44,6 +44,7 @@ export const ZH_REPORT_LATIN_TERMS: ReadonlySet<string> = new Set([
   "CC",
   "CD",
   "CLI",
+  "Codex",
   "Ctrl",
   "DPS",
   "DR",

@@ -41,6 +41,7 @@ import { basename, join } from "path";
 
 import {
   AI_BACKENDS,
+  type AiBackendCommands,
   type AiModelSelection,
   isCliAiBackend,
   resolveAiModel,
@@ -679,6 +680,7 @@ export function createAnalysisService(deps: {
     wowDirectory: string | null;
     aiBackend?: AiBackend;
     aiBackendCommand?: string | null;
+    aiBackendCommands?: AiBackendCommands;
     language?: Language | null;
     /** AI self-review (user 2026-10-15): default off; absent = off. */
     aiSelfReview?: boolean;
@@ -921,18 +923,7 @@ export function createAnalysisService(deps: {
       );
 
     if (input.candidates.length === 0) return fallback("no-candidates");
-    // Fold the override into a single snapshot: resolveAiClient looks only at
-    // this synthesized settings object and never re-inspects backendOverride
-    // -- that avoids the "client decides one way, model decides another"
-    // divergence.
-    const client = resolveAiClient(
-      {
-        ...settings,
-        aiBackend: backend,
-        aiModels: { ...settings.aiModels, [backend]: model },
-      },
-      deps.clientFactory,
-    );
+    const client = resolveAiClient(settings, deps.clientFactory, backend);
     if (!client) return fallback("no-client");
 
     try {
@@ -1355,22 +1346,14 @@ export function createAnalysisService(deps: {
         );
       }
     }
-    // Same technique as run()'s backendOverride snapshot (see the matching
-    // comment inside run() above): resolveAiClient and resolveAiModel see
-    // only this one synthesized settings object, so the backend the client
-    // uses, the model actually sent, and the backend/model the result is
-    // written back under all come from one source -- no "client decides one
-    // way, model decides another" divergence allowed.
-    const mergedSettings = {
-      ...settings,
+    const model = resolveAiModel({
       aiBackend: backend,
       aiModels: {
         ...settings.aiModels,
         [backend]: slotModel ?? settings.aiModels?.[backend],
       },
-    };
-    const model = resolveAiModel(mergedSettings);
-    const client = resolveAiClient(mergedSettings, deps.clientFactory);
+    });
+    const client = resolveAiClient(settings, deps.clientFactory, backend);
     // No client / no pack: mark deepened to prevent re-triggering, content
     // stays at the first round.
     // A deep dive belongs to the most recent analysis (spec decision): it

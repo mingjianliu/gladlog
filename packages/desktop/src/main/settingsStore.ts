@@ -4,8 +4,12 @@ import { dirname } from "path";
 import {
   AI_BACKENDS,
   type AiBackend,
+  type AiBackendCommands,
   type AiModelSelection,
+  CLI_AI_BACKENDS,
+  isCliAiBackend,
   isKnownModel,
+  resolveAiCommand,
 } from "../shared/aiModels";
 import { atomicWriteFileSync } from "../shared/atomicWrite";
 import { type Language, LANGUAGES } from "../shared/i18n/index";
@@ -31,7 +35,9 @@ export interface GladlogSettings {
   aiModels: AiModelSelection;
   // Debug: route LLM calls to a local CLI instead of the Anthropic API.
   aiBackend: AiBackend;
+  /** Legacy on-disk field and effective command for the selected backend. */
   aiBackendCommand: string | null;
+  aiBackendCommands?: AiBackendCommands;
   /** UI language, which is also the AI reply language (spec 2026-11-23 §6.1).
    * null = the user has not chosen yet: main falls back to the OS locale
    * (main/language.ts effectiveLanguage) and the renderer shows the first-run
@@ -239,6 +245,15 @@ export function sanitizeSettingsPatch(
   if (out.aiBackend !== undefined && !AI_BACKENDS.includes(out.aiBackend)) {
     const { aiBackend: _bad, ...rest } = out;
     out = rest;
+  }
+  if (out.aiBackendCommands !== undefined) {
+    const commands: AiBackendCommands = {};
+    for (const backend of CLI_AI_BACKENDS) {
+      const command = out.aiBackendCommands?.[backend];
+      if (command === null || typeof command === "string")
+        commands[backend] = command?.trim() || null;
+    }
+    out = { ...out, aiBackendCommands: commands };
   }
   // null is legal (back to "not chosen"); anything else must be a known
   // language.
@@ -462,11 +477,24 @@ export class SettingsStore {
     // rather than reaching consumers (it keys AI cache file names).
     if (merged.language !== null && !LANGUAGES.includes(merged.language))
       merged.language = null;
+    merged.aiBackendCommand = resolveAiCommand(merged);
     return merged;
   }
   save(partial: Partial<GladlogSettings>): GladlogSettings {
     const current = this.get();
     const next = { ...current, ...partial };
+    const commands: AiBackendCommands = {
+      // Before changing backend, attach any legacy path to its saved backend.
+      ...(current.aiBackendCommand
+        ? { [current.aiBackend]: current.aiBackendCommand }
+        : {}),
+      ...current.aiBackendCommands,
+      ...partial.aiBackendCommands,
+    };
+    if (isCliAiBackend(next.aiBackend) && partial.aiBackendCommand !== undefined)
+      commands[next.aiBackend] = partial.aiBackendCommand;
+    next.aiBackendCommands = commands;
+    next.aiBackendCommand = resolveAiCommand(next);
     const rawOnDisk = this.readRaw();
     const onDisk: Record<string, unknown> = { ...next };
     for (const field of SECRET_FIELDS) {

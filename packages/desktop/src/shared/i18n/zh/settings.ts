@@ -56,7 +56,7 @@ export const zhSettings = {
   "settings.backend.codex": "Codex(本地)",
   "settings.backend.codebuddy": "CodeBuddy CLI(本地)",
   "settings.backend.note":
-    "本地 CLI(Claude/agy/Codex/CodeBuddy)不走网络;DeepSeek 为官方 API,需 key 且数据出机",
+    "CLI 后端使用本机已安装的工具和登录状态。所选服务商会处理对局摘要。",
   "settings.model.label": "模型",
   "settings.model.saved": "模型已保存",
   // Model option labels that carry a translatable note (shared/aiModels.ts).
@@ -70,6 +70,8 @@ export const zhSettings = {
     "留空自动检测;或填 agy 可执行文件完整路径(.mjs 走旧包装脚本)",
   "settings.command.placeholder": "留空自动检测;或填 {tool} 可执行文件完整路径",
   "settings.command.saved": "命令路径已保存",
+  "settings.command.codexLogin":
+    "安装 Codex CLI 后，在终端运行 codex login 并用 ChatGPT 账号登录。",
   "settings.command.detected": "已检测到:{path}",
   "settings.command.notDetected":
     "未检测到 {tool},请安装后重开设置页,或填写完整路径",

@@ -61,7 +61,7 @@ export const enSettings = {
   "settings.backend.codex": "Codex (local)",
   "settings.backend.codebuddy": "CodeBuddy CLI (local)",
   "settings.backend.note":
-    "Local CLIs (Claude/agy/Codex/CodeBuddy) don't go through the network; DeepSeek is the official API: it needs a key and data leaves your machine",
+    "CLI backends use the installed tool and its sign-in. The selected provider processes the match summary.",
   "settings.model.label": "Model",
   "settings.model.saved": "Model saved",
   "settings.model.option.hy3": "Hy3 (free)",
@@ -75,6 +75,8 @@ export const enSettings = {
   "settings.command.placeholder":
     "Leave empty to auto-detect, or enter the full path to the {tool} executable",
   "settings.command.saved": "Command path saved",
+  "settings.command.codexLogin":
+    "Install Codex CLI and run codex login in a terminal to sign in with ChatGPT.",
   "settings.command.detected": "Detected: {path}",
   "settings.command.notDetected":
     "{tool} not found; install it and reopen Settings, or enter the full path",

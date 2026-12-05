@@ -3,6 +3,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { describe, expect, it } from "vitest";
 
+import { resolveAiCommand } from "../shared/aiModels";
 import {
   type SafeStorageLike,
   sanitizeSettingsPatch,
@@ -28,6 +29,27 @@ function fakeSafeStorage(available = true): SafeStorageLike {
 function tmpPath(): string {
   return join(mkdtempSync(join(tmpdir(), "gl-settings-")), "settings.json");
 }
+
+it("keeps legacy and newly configured CLI paths with their own backends", () => {
+  const path = tmpPath();
+  writeFileSync(
+    path,
+    JSON.stringify({ aiBackend: "agy", aiBackendCommand: "/custom/agy" }),
+  );
+  const store = new SettingsStore(path);
+  expect(store.get().aiBackendCommand).toBe("/custom/agy");
+  expect(store.save({ aiBackend: "codex" }).aiBackendCommand).toBeNull();
+  store.save({ aiBackendCommands: { codex: "/custom/codex" } });
+  expect(store.save({ aiBackend: "agy" }).aiBackendCommand).toBe("/custom/agy");
+  expect(resolveAiCommand(store.get(), "codex")).toBe("/custom/codex");
+  expect(
+    new SettingsStore(path).save({ aiBackend: "codex" }).aiBackendCommand,
+  ).toBe("/custom/codex");
+  expect(
+    store.save({ aiBackendCommands: { codex: null } }).aiBackendCommand,
+  ).toBeNull();
+  expect(store.save({ aiBackend: "agy" }).aiBackendCommand).toBe("/custom/agy");
+});
 
 describe("SettingsStore + safeStorage", () => {
   it("encrypt-on-save: 落盘是 {__enc} 形状,不是明文", () => {

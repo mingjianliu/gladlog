@@ -226,6 +226,25 @@ export function isCliAiBackend(backend: string): backend is CliAiBackend {
   return (CLI_AI_BACKENDS as readonly string[]).includes(backend);
 }
 
+export type AiBackendCommands = Partial<Record<CliAiBackend, string | null>>;
+
+export function resolveAiCommand(
+  settings: {
+    aiBackend?: AiBackend | null;
+    aiBackendCommand?: string | null;
+    aiBackendCommands?: AiBackendCommands;
+  },
+  backend = settings.aiBackend,
+): string | null {
+  if (!backend || !isCliAiBackend(backend)) return null;
+  const command = settings.aiBackendCommands
+    ? settings.aiBackendCommands[backend]
+    : backend === settings.aiBackend
+      ? settings.aiBackendCommand
+      : null;
+  return typeof command === "string" ? command.trim() || null : null;
+}
+
 export function isKnownModel(backend: AiBackend, id: string): boolean {
   return AI_MODELS[backend].some((m) => m.id === id);
 }

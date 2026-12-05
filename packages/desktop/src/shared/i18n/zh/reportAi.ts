@@ -78,6 +78,7 @@ export const zhReportAi = {
   "report.ai.reanalyze": "重新分析",
   "report.ai.preparing": "正在准备分析数据…",
   "report.ai.pickModel": "选用其他模型分析",
+  "report.ai.codexSetup": "Codex · 前往设置 → AI 分析配置",
   "report.ai.default": " (默认)",
   "report.ai.demoTitle": "用一份演示数据看看分析长什么样(与本场无关)",
   "report.ai.demoBtn": "看一个演示分析",

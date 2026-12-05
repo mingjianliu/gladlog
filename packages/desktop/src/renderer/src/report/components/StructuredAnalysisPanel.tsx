@@ -7,11 +7,13 @@ import {
 import type { LearnedRule } from "@gladlog/analysis/src/learning/types";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import type { GladlogSettings } from "../../../../main/settingsStore";
 import {
   AI_BACKENDS,
   AI_MODELS,
   type AiBackend,
   BACKEND_CLI_TOOL,
+  resolveAiCommand,
   resolveAiModel,
 } from "../../../../shared/aiModels";
 import type { AnalysisFallbackReason } from "../../../../shared/analysisFallback";
@@ -173,12 +175,15 @@ export function StructuredAnalysisPanel({
   const [resync, setResync] = useState(0);
   // Settings snapshot for the split-button menu (Task 4): only the sentinel
   // fields (key truthiness) and the current global default backend/model.
-  const [aiSettings, setAiSettings] = useState<{
-    anthropicApiKey?: string | null;
-    deepseekApiKey?: string | null;
-    aiBackend?: AiBackend | null;
-    aiModels?: Partial<Record<AiBackend, string>> | null;
-  } | null>(null);
+  const [aiSettings, setAiSettings] = useState<Partial<Pick<
+    GladlogSettings,
+    | "anthropicApiKey"
+    | "deepseekApiKey"
+    | "aiBackend"
+    | "aiModels"
+    | "aiBackendCommand"
+    | "aiBackendCommands"
+  >> | null>(null);
   const [flags, setFlags] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState("");
   // 「分析中」状态行(2026-08-05 生产反馈:CLI 后端假流式,分钟级零信号,
@@ -295,16 +300,7 @@ export function StructuredAnalysisPanel({
     try {
       void bridge()
         .settings.get()
-        .then((s) => {
-          setAiSettings(
-            s as {
-              anthropicApiKey?: string | null;
-              deepseekApiKey?: string | null;
-              aiBackend?: AiBackend | null;
-              aiModels?: Partial<Record<AiBackend, string>> | null;
-            },
-          );
-        })
+        .then(setAiSettings)
         .catch(() => {});
     } catch {
       /* test stub lacks this facet */
@@ -799,8 +795,7 @@ export function StructuredAnalysisPanel({
 
   // Split button "analyze with another model" (Task 4).
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  // null = not probed yet; after probing it is a backend->path map (the three
-  // local CLI backends only).
+  // null = not probed yet; after probing it is a path map for local CLIs.
   const [cliDetected, setCliDetected] = useState<Partial<
     Record<AiBackend, string | null>
   > | null>(null);
@@ -847,15 +842,14 @@ export function StructuredAnalysisPanel({
     };
   }, [modelMenuOpen]);
 
-  // Backend availability: the three local CLI backends follow the probe result
-  // (treated as unavailable until the probe finishes; the async setCliDetected
-  // backfill causes one extra render right as the menu opens, which is
-  // expected); anthropic/deepseek follow the settings sentinel's truthiness
-  // (per the brief: truthy is enough, no comparison against the REDACTED
-  // constant -- a real key and a masked string are both non-empty strings).
+  // Local CLIs use a configured path or the auto-detection result. API
+  // backends use the redacted key's truthiness.
   const isBackendAvailable = (b: AiBackend): boolean => {
     const cliTool = BACKEND_CLI_TOOL[b];
-    if (cliTool) return !!cliDetected && cliDetected[b] != null;
+    if (cliTool)
+      return (
+        resolveAiCommand(aiSettings ?? {}, b) !== null || cliDetected?.[b] != null
+      );
     if (b === "anthropic") return !!aiSettings?.anthropicApiKey;
     if (b === "deepseek") return !!aiSettings?.deepseekApiKey;
     return false;
@@ -1021,6 +1015,13 @@ export function StructuredAnalysisPanel({
                       })}
                     </div>
                   ))}
+                  {cliDetected && !isBackendAvailable("codex") && (
+                    <div className="rpt-ai-model-group" role="group">
+                      <button type="button" role="menuitem" disabled>
+                        {t("report.ai.codexSetup")}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </>

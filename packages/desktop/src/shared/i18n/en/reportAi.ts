@@ -87,6 +87,7 @@ export const enReportAi = {
   "report.ai.reanalyze": "Re-analyze",
   "report.ai.preparing": "Preparing analysis data…",
   "report.ai.pickModel": "Analyze with another model",
+  "report.ai.codexSetup": "Codex · Set up in Settings → AI analysis",
   "report.ai.default": " (default)",
   "report.ai.demoTitle":
     "See what an analysis looks like, using demo data (unrelated to this match)",

@@ -7,6 +7,7 @@ import {
   AI_MODELS,
   type AiBackend,
   BACKEND_CLI_TOOL,
+  isCliAiBackend,
   modelLabel,
   resolveAiModel,
 } from "../../../shared/aiModels";
@@ -112,7 +113,6 @@ export function SettingsPanel() {
   const [settings, setSettings] = useState<GladlogSettings | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [dsKeyInput, setDsKeyInput] = useState("");
-  const [cmdInput, setCmdInput] = useState("");
   const [obsUrlInput, setObsUrlInput] = useState("");
   const [obsPwInput, setObsPwInput] = useState("");
   // The OBS connection-test / auto-config outcome, worded at render time so a
@@ -157,7 +157,6 @@ export function SettingsPanel() {
       .settings.get()
       .then((s) => {
         setSettings(s);
-        setCmdInput(s.aiBackendCommand ?? "");
         setObsUrlInput(s.obsWebsocketUrl ?? "");
         setKeepInput(String(s.recordingKeepCount));
       });
@@ -262,6 +261,7 @@ export function SettingsPanel() {
   // old fixtures), hence the optional chaining plus catch.
   const backend = settings?.aiBackend;
   const cmdSaved = settings?.aiBackendCommand;
+  const cliBackend = backend && isCliAiBackend(backend) ? backend : null;
   const [detected, setDetected] = useState<{
     backend: AiBackend;
     path: string | null;
@@ -636,11 +636,12 @@ export function SettingsPanel() {
           </select>
           <span />
 
-          {BACKEND_CLI_TOOL[settings.aiBackend] != null && (
+          {cliBackend && (
             <>
               <span className="settings-k">{t("settings.command.label")}</span>
               <span>
                 <input
+                  key={cliBackend}
                   placeholder={
                     settings.aiBackend === "agy"
                       ? t("settings.command.placeholderAgy")
@@ -648,16 +649,17 @@ export function SettingsPanel() {
                           tool: BACKEND_CLI_TOOL[settings.aiBackend] ?? "",
                         })
                   }
-                  value={cmdInput}
-                  onChange={(e) => setCmdInput(e.target.value)}
-                  onBlur={() =>
-                    void save(
-                      { aiBackendCommand: cmdInput.trim() || null },
-                      t("settings.command.saved"),
-                    )
-                  }
+                  defaultValue={cmdSaved ?? ""}
+                  onBlur={(e) => {
+                    const command = e.currentTarget.value.trim() || null;
+                    if (command !== cmdSaved)
+                      void save(
+                        { aiBackendCommands: { [cliBackend]: command } },
+                        t("settings.command.saved"),
+                      );
+                  }}
                 />
-                {!cmdInput.trim() &&
+                {!cmdSaved &&
                   detected?.backend === settings.aiBackend && (
                     <span className="settings-note">
                       {detected.path
@@ -669,6 +671,11 @@ export function SettingsPanel() {
                           })}
                     </span>
                   )}
+                {cliBackend === "codex" && (
+                  <span className="settings-note">
+                    {t("settings.command.codexLogin")}
+                  </span>
+                )}
               </span>
               <span />
             </>

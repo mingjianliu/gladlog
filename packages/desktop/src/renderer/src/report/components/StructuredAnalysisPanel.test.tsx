@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { untilText } from "../../../../../test/support/untilDom";
 import { buildAnalysisInput } from "../derive/analysisInput";
 import { slotLabel } from "../derive/slotLabel";
+import type { ReportSource } from "../derive/types";
 import { StructuredAnalysisPanel } from "./StructuredAnalysisPanel";
 
 // The split-button tests (Task 4) need a click to actually reach
@@ -1051,11 +1052,35 @@ describe("split 箭头:选用其他模型分析(Task 4)", () => {
     // agy's CLI path was detected → all its models appear; a non-default
     // backend carries no marker
     expect(within(menu).getByText(slotLabel("agy:gemini-4-neon-medium"))).toBeTruthy();
-    // unavailable backends are absent: claudeCli/codex undetected, deepseek
-    // has no key
+    // Codex keeps a setup entry when its CLI cannot be found.
     expect(within(menu).queryByText(/Claude CLI/)).toBeNull();
-    expect(within(menu).queryByText(/^Codex/)).toBeNull();
+    const setup = await within(menu).findByRole<HTMLButtonElement>("menuitem", {
+      name: "Codex · 前往设置 → AI 分析配置",
+    });
+    expect(setup.disabled).toBe(true);
     expect(within(menu).queryByText(/DeepSeek/)).toBeNull();
+  });
+
+  it("lets an explicitly configured Codex run from the picker even with another default backend", async () => {
+    const fx = pickerFixture({
+      settings: { aiBackendCommands: { codex: "/custom/codex" } },
+    });
+    render(
+      <StructuredAnalysisPanel
+        source={{ units: {}, startInfo: {} } as unknown as ReportSource}
+        matchId="m1"
+      />,
+    );
+    await screen.findByText(/第30秒阵亡/);
+    fireEvent.click(screen.getByRole("button", { name: "选用其他模型分析" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Codex · GPT-6.2-Astra" }),
+    );
+    expect(fx.analysis.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        backendOverride: { backend: "codex", model: "gpt-6.2-astra" },
+      }),
+    );
   });
 
   it("菜单开着时点主按钮跑默认分析 → 菜单同步关闭,不留可点的旧菜单项(agy flash 复核)", async () => {
