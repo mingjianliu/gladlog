@@ -9645,8 +9645,15 @@ gate 8698 -> 0; three in-total wide rises (5 rows) are ticketed as T520.
 Oracle FULL (ORACLE-417997464): 1244 pairs, 0 new diffs. Each delta carried
 its own clean check (T451-4, T469-2, T483-10, T492-6, T494-2, T514-1, T518-1,
 T519-2, T507-7 on T507's pre-rebase 4080cc8f1, where scan5/t41 still read
-the cut round: resNoPressExactLeft 24 | 3; T507-8, the check of T490 + T507
-with R158's t41 on 135b6d165, is pending at this entry). Assembly review
+the cut round: resNoPressExactLeft 24 | 3; T507-8, Mac, 2b972cdb5 ->
+135b6d165, T490 + T507 with R158's t41: in-total 605 27928 -> 1194, 1215
+12234 -> 1102; gates diff only checkAuraEndWithinRound 220 | 118 -> 0;
+resEnemyPartVsFullLog 0 of 192184 | 0 of 74433 owner-seconds,
+resNoPressExactLeft 0 | 0, resEnemyLeftPastLogEnd 0 | 0; two in-total rises,
+neither a new wrong line: healingWindowEndVsFullLog the same 29 | 14 windows
+now printed from the cut round (T516's class, R155) and ownShieldNotPopped
+Holy Bulwark 90 -> 93 on the 605, one fact on three owners that is T511's
+class). Assembly review
 80-WSL-B284-1: #1 lint ceiling and #2 predicate-index rows fixed in assembly
 fix-ups (the first dedupe, which had rewritten four unrelated rows, was
 reverted and redone table-rows-only), #3 T446 x T461 round index fixed by the
