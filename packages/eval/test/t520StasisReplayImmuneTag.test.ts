@@ -52,7 +52,7 @@ const selfAura = (spellId: string, atS: number, event: string) =>
     auraType: "BUFF",
   });
 
-function units(): { owner: any; lock: any } {
+function units(realTo = "Lock", refusedAtS = 60.85): { owner: any; lock: any } {
   const owner = makeUnit("Evoker", {
     spec: CombatUnitSpec.Evoker_Preservation,
     reaction: 1,
@@ -72,7 +72,7 @@ function units(): { owner: any; lock: any } {
       // the release's copies, and the owner's own Echo between them
       cast(ECHO, "Echo", 60.384),
       cast(REVERSION, "Reversion", 60.74),
-      cast(ECHO, "Echo", 60.85),
+      cast(ECHO, "Echo", 60.85, realTo),
       cast(CAUTERIZING_FLAME, "Cauterizing Flame", 61.107),
     ],
     healOut: [
@@ -86,7 +86,7 @@ function units(): { owner: any; lock: any } {
   });
   // makeUnit keeps no misses
   (owner as any).missesOut = [
-    row(LogEvent.SPELL_MISSED, 60.85, {
+    row(LogEvent.SPELL_MISSED, refusedAtS, {
       spellId: ECHO,
       spellName: "Echo",
       srcUnitId: "Evoker",
@@ -117,13 +117,19 @@ function units(): { owner: any; lock: any } {
   return { owner, lock };
 }
 
-function scan(run: (ctx: any) => void): string[] {
-  const { owner, lock } = units();
+function scan(
+  run: (ctx: any) => void,
+  check: string,
+  realTo?: string,
+  refusedAtS?: number,
+): { seen: number; judged: number } {
+  const { owner, lock } = units(realTo, refusedAtS);
   const players = [
     { ...owner, pid: "1" },
     { ...lock, pid: "2" },
   ];
-  const seen: string[] = [];
+  let seen = 0;
+  let judged = 0;
   run({
     lines: [LINE],
     text: LINE,
@@ -143,10 +149,14 @@ function scan(run: (ctx: any) => void): string[] {
     start: START,
     end: ms(600),
     roundEndAt: ms(600),
-    violate: (check: string) => seen.push(check),
-    bump: () => {},
+    violate: (c: string) => {
+      if (c === check) seen++;
+    },
+    bump: (c: string) => {
+      if (c === check) judged++;
+    },
   });
-  return seen;
+  return { seen, judged };
 }
 
 beforeAll(async () => {
@@ -154,14 +164,29 @@ beforeAll(async () => {
 });
 
 describe("T520: a Stasis replay row is no press of a tagged line", () => {
-  it("fact11 pressImmuneTagLanded reads the owner's own Echo, not the replay that landed", () => {
-    expect(scan(runFact11).filter((c) => c === "pressImmuneTagLanded")).toEqual(
-      [],
-    );
+  it("fact11 pressImmuneTagLanded judges the owner's own Echo, not the replay that landed", () => {
+    expect(scan(runFact11, "pressImmuneTagLanded")).toEqual({
+      seen: 0,
+      judged: 1,
+    });
   });
-  it("t216 immuneTagAfterOwnAura reads the owner's own Echo, not the replay's aura", () => {
-    expect(scan(runT216).filter((c) => c === "immuneTagAfterOwnAura")).toEqual(
-      [],
-    );
+  it("t216 immuneTagAfterOwnAura judges the owner's own Echo, not the replay's aura", () => {
+    expect(scan(runT216, "immuneTagAfterOwnAura")).toEqual({
+      seen: 0,
+      judged: 1,
+    });
+  });
+  // codex 85-tk-L9-T520-1 #1 (constructed): the owner's own Echo went to
+  // itself and the refusal on the warlock was the replay's — a line aimed
+  // at the warlock is read off the replay, as before, and stays flagged
+  it("a line aimed where only the replay went is still read off the replay", () => {
+    expect(scan(runFact11, "pressImmuneTagLanded", "Evoker", 60.65)).toEqual({
+      seen: 1,
+      judged: 1,
+    });
+    expect(scan(runT216, "immuneTagAfterOwnAura", "Evoker", 60.65)).toEqual({
+      seen: 1,
+      judged: 1,
+    });
   });
 });

@@ -1915,6 +1915,41 @@ describe("intoDefenseLanded", () => {
     expect(seenAfterDeath).toEqual([]);
   });
 
+  // codex 85-tk-L9-T520-1 #2: Felblade's hit 213243 logged in the round,
+  // its button 232893 after the round's ending death — the hit is the
+  // round's own press, the button no press of it
+  it("a button after the round's ending death takes no in-round row (T520)", () => {
+    const ally = {
+      startInfo: { bracket: "Rated Solo Shuffle" },
+      spellCastEvents: [
+        cast(30_900, "Ally", "213243", "Felblade", "Target"),
+        cast(31_000, "Ally", "232893", "Felblade", "Target"),
+        cast(34_995, "Ally", "213243", "Felblade", "Target"),
+        cast(35_005, "Ally", "232893", "Felblade", "Target"),
+      ],
+      damageOut: [
+        hitOn(30_901, "213243", "Felblade"),
+        hitOn(34_996, "213243", "Felblade"),
+      ],
+    };
+    const v = of(
+      scan(
+        runSingles14b,
+        [
+          unit("Ally", "1", 1, ally),
+          unit("Target", "2", 2, {
+            info: {},
+            auraEvents: wallRows(30_000, 40_000),
+            deathRecords: [{ timestamp: at(35_000) }],
+          }),
+        ],
+        [line("Felblade ×2")],
+      ),
+      "intoDefenseLanded",
+    );
+    expect(v).toEqual([]);
+  });
+
   it("a wall the log re-applied inside its second is two intervals, the line one of them (4-1 0:19)", () => {
     const ally = {
       spellCastEvents: [31_000, 33_000].map((t) =>
@@ -1948,6 +1983,57 @@ describe("intoDefenseLanded", () => {
 
   it("flags a Pierce the Veil printed as a second Voidblade (T520)", () => {
     expect(seen(voidblade(34_000), "Voidblade ×2")).toHaveLength(1);
+  });
+
+  // Pierce the Veil pressed at 39.9 s inside the wall, its Voidblade hit at
+  // 40.1 s after it: it landed outside (read under its hit's name)
+  it("Pierce the Veil lands where its Voidblade hit lands, not at its press (T520)", () => {
+    const ally = voidblade(39_900);
+    ally.damageOut = [
+      hitOn(31_100, "1245414", "Voidblade"),
+      hitOn(40_100, "1245414", "Voidblade"),
+    ];
+    expect(seen(ally, "Voidblade + Pierce the Veil")).toHaveLength(1);
+    expect(seen(ally, "Voidblade")).toEqual([]);
+  });
+
+  // codex 85-tk-L9-T520-1 #4: presses of one instant take the rows in the
+  // log's order — Pierce the Veil logged first takes the hit inside
+  it("presses of one instant claim their hits in log order (T520)", () => {
+    const rowAt = (r: any, lineIndex: number) => ({
+      ...r,
+      logLine: { ...r.logLine, lineIndex },
+    });
+    const ally = {
+      spellCastEvents: [
+        rowAt(cast(39_900, "Ally", "1245483", "Pierce the Veil", "Target"), 1),
+        rowAt(cast(39_900, "Ally", "1245414", "Voidblade", "Target"), 2),
+        rowAt(cast(39_900, "Ally", "1245412", "Voidblade", "Target"), 3),
+        rowAt(cast(39_900, "Ally", "1245414", "Voidblade", "Target"), 4),
+      ],
+      damageOut: [
+        hitOn(39_950, "1245414", "Voidblade"),
+        hitOn(40_100, "1245414", "Voidblade"),
+      ],
+    };
+    expect(seen(ally, "Pierce the Veil")).toEqual([]);
+    expect(seen(ally, "Voidblade")).toHaveLength(1);
+  });
+
+  // codex 85-tk-L9-T520-1 #3: a reflection is read off the press's own id
+  it("a Pierce the Veil reflected under its own id landed on nobody here (T520)", () => {
+    const ally: any = voidblade(32_000);
+    ally.damageOut = [hitOn(31_100, "1245414", "Voidblade")];
+    ally.missesOut = [
+      rowOf(LogEvent.SPELL_MISSED, 32_010, {
+        spellId: "1245483",
+        spellName: "Pierce the Veil",
+        destUnitId: "Target",
+        missType: "REFLECT",
+      }),
+    ];
+    expect(seen(ally, "Voidblade + Pierce the Veil")).toHaveLength(1);
+    expect(seen(ally, "Voidblade")).toEqual([]);
   });
 
   it("flags a cast that landed inside and was left off (D52)", () => {

@@ -47,6 +47,7 @@
  */
 import { damageImmuneControlUpAt } from "@gladlog/analysis/src/analysis/candidates/massDispel";
 import { isDotAura } from "@gladlog/analysis/src/context/matchTimelineSections";
+import { castAndEffectIds } from "@gladlog/analysis/src/data/castEffectAuras";
 import {
   getEnglishSpellName,
   spellEffectData,
@@ -556,7 +557,13 @@ function checkIntoDefense(ctx: IRoundCtx): void {
     const landingCaster = pressLandingCaster(caster, ctx.units);
     const countsOf = (iv: (typeof ivs)[number]) => {
       const { fromMs, toMs } = iv;
-      const casterRows = successesOf(caster);
+      // the round's own rows: a button logged after the round's ending
+      // death is no press, and no row rides on it (codex 85-tk-L9-T520-1
+      // #2: Felblade's hit 213243 at 34.995 s, the death at 35.000 s, its
+      // button 232893 at 35.005 s)
+      const casterRows = successesOf(caster).filter(
+        (c: any) => tsOf(c) < roundEndAt,
+      );
       // T520: a press whose effect the log writes under another name lands
       // under that name, and every press of that effect name claims its
       // rows in one queue — the product's `pressLandingRows` keyed by
@@ -589,6 +596,9 @@ function checkIntoDefense(ctx: IRoundCtx): void {
       ]);
       type PressRow = {
         t: number;
+        /** the cast row's place in the log: presses of one instant claim
+         * rows in log order (codex 85-tk-L9-T520-1 #4) */
+        ord: number;
         line?: number;
         spell: string;
         effect: string;
@@ -644,6 +654,9 @@ function checkIntoDefense(ctx: IRoundCtx): void {
               spell,
               effect: effectNameOf(c),
               spellId: String(c.spellId),
+              ord:
+                (c.logLine?.lineIndex as number | undefined) ??
+                casterRows.indexOf(c),
             };
             if (hold)
               return hold.interrupted ? [] : [{ t: hold.endMs, ...tag }];
@@ -667,7 +680,7 @@ function checkIntoDefense(ctx: IRoundCtx): void {
       for (const effect of new Set(allPresses.map((p) => p.effect))) {
         const pressRows = allPresses
           .filter((p) => p.effect === effect)
-          .sort((x, y) => x.t - y.t);
+          .sort((x, y) => x.t - y.t || x.ord - y.ord);
         const same = (id: any, nm: any) =>
           !!id && getEnglishSpellName(String(id), nm ?? "") === effect;
         const presses = pressRows.map((p) => p.t);
@@ -683,9 +696,24 @@ function checkIntoDefense(ctx: IRoundCtx): void {
             !(ev(d) as string).startsWith("SPELL_PERIODIC") &&
             same(d.spellId, d.spellName),
         );
-        const reflected = missed
-          .filter((d) => d.missType === "REFLECT")
-          .map((d) => tsOf(d) as number);
+        // reflected: keyed to the press itself, its id family or its own
+        // name, not to the effect's (the product's `reflectedBack`; codex
+        // 85-tk-L9-T520-1 #3: a Pierce the Veil reflected under 1245483)
+        const reflectedOf = (spell: string, spellId: string): number[] => {
+          const family = castAndEffectIds(spellId);
+          return ((landingCaster.missesOut ?? []) as any[])
+            .filter(
+              (d) =>
+                d.missType === "REFLECT" &&
+                d.destUnitId === target.id &&
+                !(ev(d) as string).startsWith("SPELL_PERIODIC") &&
+                !!d.spellId &&
+                (family.has(String(d.spellId)) ||
+                  getEnglishSpellName(String(d.spellId), d.spellName ?? "") ===
+                    spell),
+            )
+            .map((d) => tsOf(d) as number);
+        };
         // the caster's periodic ticks of the spell on the target: a stack
         // a tick added is no landing (the product's `isTickStackRow`)
         const tickMs = ((caster.damageOut ?? []) as any[])
@@ -760,7 +788,8 @@ function checkIntoDefense(ctx: IRoundCtx): void {
             ? { atMs: row!.t, lineIndex: row!.lineIndex }
             : { atMs: t, lineIndex: pressLine, atPress: true as const };
           // reflected: it went back at the caster and landed on nobody here
-          if (reflected.some((r) => r >= t && r <= t + 1500)) continue;
+          if (reflectedOf(spell, spellId).some((r) => r >= t && r <= t + 1500))
+            continue;
           // a hit through a wall that stops every hit went through it, it
           // was not pressed into it (fact11 D21, `landedThroughWall`)
           if (matched && landedThroughWall(wallAuraId, row!)) continue;

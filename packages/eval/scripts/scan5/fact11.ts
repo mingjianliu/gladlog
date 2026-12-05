@@ -669,18 +669,30 @@ function pressImmuneTagChecks(ctx: IRoundCtx): void {
     if (!actor) continue;
     // a Stasis replay row is no press: the line is the owner's own press
     // (`isStasisReplayCast`, T501 — T520, wide WoWCombatLog-101926 r9 1:00:
-    // Echo replayed at 60.384 s, pressed into a Cyclone at 60.850 s)
-    const press = castsOf(actor).find(
+    // Echo replayed at 60.384 s, pressed into a Cyclone at 60.850 s). The
+    // unit the line aims at comes first, and a line with no other press
+    // there is still read off the replay (the parent's reading), never
+    // skipped (codex 85-tk-L9-T520-1 #1)
+    const inSecond = castsOf(actor).filter(
       (c) =>
         Math.floor((tsOf(c) - ctx.start) / 1000) === sec &&
-        head.includes(nameOf(c.spellId, c.spellName)) &&
-        !isStasisReplayCast(
-          actor,
-          String(c.spellId),
-          tsOf(c),
-          c.logLine?.lineIndex,
-        ),
+        head.includes(nameOf(c.spellId, c.spellName)),
     );
+    const arrow = / → (\d+)\(/.exec(head);
+    const aimed = arrow ? ctx.unitOfPid(arrow[1]!) : undefined;
+    const aimedOk = (c: any) => !aimed || c.destUnitId === aimed.id;
+    const notReplay = (c: any) =>
+      !isStasisReplayCast(
+        actor,
+        String(c.spellId),
+        tsOf(c),
+        c.logLine?.lineIndex,
+      );
+    const press =
+      inSecond.find((c) => notReplay(c) && aimedOk(c)) ??
+      inSecond.find(aimedOk) ??
+      inSecond.find(notReplay) ??
+      inSecond[0];
     if (!press) continue;
     const id = String(press.spellId);
     const name = nameOf(press.spellId, press.spellName);

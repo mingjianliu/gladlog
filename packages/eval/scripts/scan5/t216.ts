@@ -152,20 +152,26 @@ export function run(ctx: IRoundCtx): void {
     const name = parts.name;
     const secMs = ctx.start + secOf(parts.time) * 1000;
     const named = (r: any) => nameOf(r.spellId, r.spellName ?? "") === name;
-    // a Stasis replay row is no press (`isStasisReplayCast`, T501; T520)
-    const press = successesOf(owner).find(
+    // a Stasis replay row is no press (`isStasisReplayCast`, T501; T520);
+    // with no other press on the unit the line is read off the replay (the
+    // parent's reading), never skipped (codex 85-tk-L9-T520-1 #1)
+    const candidates = successesOf(owner).filter(
       (c) =>
         named(c) &&
         (!named1 || c.destUnitId === named1.id) &&
         tsOf(c) >= secMs &&
-        tsOf(c) < secMs + 1000 &&
-        !isStasisReplayCast(
-          owner,
-          String(c.spellId),
-          tsOf(c),
-          c.logLine?.lineIndex,
-        ),
+        tsOf(c) < secMs + 1000,
     );
+    const press =
+      candidates.find(
+        (c) =>
+          !isStasisReplayCast(
+            owner,
+            String(c.spellId),
+            tsOf(c),
+            c.logLine?.lineIndex,
+          ),
+      ) ?? candidates[0];
     if (!press || ccSpellIds.has(String(press.spellId))) continue;
     const pressMs = tsOf(press);
     // the first such IMMUNE row per unit
