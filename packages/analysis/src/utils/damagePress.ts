@@ -31,6 +31,10 @@
  */
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import {
+  BACKLASH_DAMAGE_SUFFIX,
+  backlashSharesDebuffName,
+} from "../data/backlashCc";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { empowerSpans, type EmpowerSpanUnit } from "./castCommitSpans";
 
@@ -83,6 +87,27 @@ export function spellNameKey(
 ): string {
   if (!spellId) return "";
   return getEnglishSpellName(spellId, spellName ?? "") || spellId;
+}
+
+/** The key a damage row's share of a unit's damage is summed under: its
+ * spell's English name (`spellNameKey`), except a dispel backlash named
+ * like its debuff (196364, Unstable Affliction's), which is its own ability
+ * (R126 「单列」) — keyed with the prompt's `BACKLASH_DAMAGE_SUFFIX`, so its
+ * damage never qualifies the debuff's casts as high-value (codex
+ * 85-tk-L2-T491-1 #4: 605 3 | 1215 3 units). Read by
+ * `getHighValueSpellIds` and the scan5 `abilityIntoWallShare` audit. */
+export function damageShareKey(
+  spellId: string | null | undefined,
+  spellName?: string | null,
+): string {
+  const key = spellNameKey(spellId, spellName);
+  if (!spellId) return key;
+  const id = String(spellId);
+  return backlashSharesDebuffName(id, (x) =>
+    getEnglishSpellName(x, x === id ? (spellName ?? "") : ""),
+  )
+    ? `${key}${BACKLASH_DAMAGE_SUFFIX}`
+    : key;
 }
 
 /** Are two rows the same spell — the same id, or the same English name

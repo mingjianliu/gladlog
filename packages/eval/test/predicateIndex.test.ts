@@ -2960,6 +2960,18 @@ const INDEX_A: PredicateRow[] = [
     symbol: "backlashCcTag",
     mod: backlashCc,
   },
+  // T491 (R126): a dispel backlash named like its debuff is its own ability —
+  // its label test and the damage-share key
+  {
+    file: `${A}/data/backlashCc.ts`,
+    symbol: "backlashSharesDebuffName",
+    mod: backlashCc,
+  },
+  {
+    file: `${A}/utils/damagePress.ts`,
+    symbol: "damageShareKey",
+    mod: damagePress,
+  },
   {
     file: `${E}/quality/promptQualityCheck.ts`,
     symbol: "checkBacklashSilenceFamily",

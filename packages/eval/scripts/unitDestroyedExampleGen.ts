@@ -8,7 +8,10 @@
  *
  * Usage: npx tsx packages/eval/scripts/unitDestroyedExampleGen.ts --manifest <txt> [--offset 0] [--limit 40] [--show 3]
  */
-import { CRITICAL_NON_PLAYER_NPC_NAMES } from "@gladlog/analysis/src/context/timelineHelpers";
+import {
+  CRITICAL_NON_PLAYER_NPC_NAMES,
+  damageSpellLabel,
+} from "@gladlog/analysis/src/context/timelineHelpers";
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import { GladLogParser, parseLine } from "@gladlog/parser";
 import {
@@ -98,7 +101,12 @@ for (const path of files) {
       t: p.timestamp,
       dest: p.base.destGuid,
       src: p.base.srcGuid,
-      spell: p.spell?.spellName ?? "Melee",
+      // the production label's spell part (`damageSpellLabel`: a dispel
+      // backlash named like its debuff says so, R126; codex
+      // 85-tk-L2-T491-1 #6)
+      spell: p.spell
+        ? damageSpellLabel(String(p.spell.spellId), p.spell.spellName)
+        : "Melee",
     });
   }
   for (const combat of combats) {

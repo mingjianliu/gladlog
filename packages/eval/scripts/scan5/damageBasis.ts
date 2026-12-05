@@ -110,6 +110,7 @@ import {
 import { auraCloseRow } from "@gladlog/analysis/src/utils/auraIntervals";
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
+import { damageShareKey } from "@gladlog/analysis/src/utils/damagePress";
 import {
   drWallMissesSpellSchool,
   immunityStopsSpellSchool,
@@ -842,10 +843,12 @@ function abilityIntoWallShare(ctx: IRoundCtx): void {
     ctx.bump("abilityIntoWallShare");
     // what the legend's 5 % is of (D53): a hit a shield ate counts under its
     // own attack spell (`spellId` is the shield), a swing's has none
+    // the producer's key (`damageShareKey`): a dispel backlash named like
+    // its debuff is its own ability (R126; codex 85-tk-L2-T491-1 #4)
     const name = (d: any) =>
       ev(d) === ABSORBED
-        ? nameOf(d.attackSpellId, d.attackSpellName) || "melee"
-        : nameOf(d.spellId, d.spellName) || "melee";
+        ? damageShareKey(d.attackSpellId, d.attackSpellName) || "melee"
+        : damageShareKey(d.spellId, d.spellName) || "melee";
     const totals = new Map<string, number>();
     // the ids a spell's rows are logged under, for DB2's reading of it
     const rowIdsOf = new Map<string, Set<string>>();

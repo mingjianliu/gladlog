@@ -43,7 +43,7 @@ import {
   PRESS_EFFECT_LEAD_MS,
   specToString,
 } from "./cooldowns";
-import { spellNameKey } from "./damagePress";
+import { damageShareKey, spellNameKey } from "./damagePress";
 import {
   drWallMissesSpellSchool,
   immunityLastsItsAura,
@@ -260,7 +260,9 @@ function buildDefenseWindows(
  * a spell's damage under another id than its cast, and the casts below are
  * matched by the same key (fact5 D7 / D8: Execute's cast 281000 lands as
  * 260798 — 17 % of an Arms Warrior's damage, never counted into Barkskin or
- * Divine Protection).
+ * Divine Protection). A dispel backlash named like its debuff is its own
+ * key (`damageShareKey`, R126): Unstable Affliction's 196364 does not add to
+ * the DoT's casts' share.
  */
 export function getHighValueSpellIds(
   unit: Pick<ICombatUnit, "damageOut">,
@@ -292,7 +294,7 @@ export function getHighValueSpellIds(
         }
       : dmg;
     const id = hit.spellId
-      ? spellNameKey(hit.spellId, hit.spellName ?? "")
+      ? damageShareKey(hit.spellId, hit.spellName ?? "")
       : "melee";
     const amount = Math.abs(dmg.effectiveAmount ?? 0);
     totals[id] = (totals[id] ?? 0) + amount;
