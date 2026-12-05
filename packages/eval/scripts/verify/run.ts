@@ -39,6 +39,7 @@ import { createHash } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -84,13 +85,16 @@ import {
   clearChunk,
   codeIdentity,
   finishedChunks,
+  type IResumeKey,
   isAnyWalkFile,
   isInsideDir,
   makeStageDir,
   readSplitRun,
   removeWalk,
+  resumableChunks,
   resumableSplit,
   resumableWalkDir,
+  sliceKey,
   STAGE_MARKER,
   WALK_FILE,
   writeChunkState,
@@ -258,8 +262,24 @@ async function loadScans(): Promise<Array<{ spec: ISpec; scan: IScan }>> {
   return out;
 }
 
+/** the runner's pid, handed to each worker it starts: read from the
+ * environment, not from `process.ppid` at some later point, so a runner that
+ * died while the worker was still loading is noticed too */
+const RUNNER_PID_ENV = "GLADLOG_VERIFY_RUNNER_PID";
+
 async function worker(k: number, n: number, statePath: string): Promise<void> {
+  /** a worker whose runner is gone stops before it writes again: a runner
+   * killed alone (not its group) must not leave a worker that finishes into
+   * the next run's walk of the same chunk (codex 85-tk-L5-T518-1 #2) */
+  const parent = Number(process.env[RUNNER_PID_ENV] ?? process.ppid);
+  const orphaned = (): void => {
+    if (process.ppid === parent) return;
+    // written before the exit: a pipe is written asynchronously on macOS
+    writeSync(2, `verify: worker ${k}/${n}: its runner is gone, stopping\n`);
+    process.exit(1);
+  };
   const scans = await loadScans();
+  orphaned();
   // the parent's cut, never this process's own: see `writeSplit`
   const run = readSplitRun(dirname(statePath), k, n);
   const unmapped: string[] = [];
@@ -271,6 +291,7 @@ async function worker(k: number, n: number, statePath: string): Promise<void> {
    * the strings, and a kept fragment of a raw line otherwise keeps its whole
    * archive's text alive (15 % free memory on the wide capture without this) */
   const flush = (): void => {
+    orphaned();
     for (const { spec, scan } of scans)
       writeFileSync(
         `${statePath}.${spec.name}.${parts}`,
@@ -287,6 +308,7 @@ async function worker(k: number, n: number, statePath: string): Promise<void> {
     run,
     (ctx) => {
       if (ctx.archive !== archive) {
+        orphaned();
         tracker?.step(archive, named);
         if (archive && process.memoryUsage().heapUsed > FLUSH_MB * 1e6) flush();
         archive = ctx.archive;
@@ -303,8 +325,9 @@ async function worker(k: number, n: number, statePath: string): Promise<void> {
   );
   tracker?.step(archive, named);
   flush();
-  // last, and whole or not at all: its presence is what marks the chunk
-  // finished for a resume (T518)
+  orphaned();
+  // last, and whole or not at all: a resume keeps a chunk by it, for the run
+  // of the split it was walked over (T518)
   writeChunkState(
     statePath,
     serialize({
@@ -313,6 +336,7 @@ async function worker(k: number, n: number, statePath: string): Promise<void> {
       parts,
       timing,
       coverage: tracker?.rows ?? [],
+      slice: sliceKey(run),
     }),
   );
 }
@@ -376,6 +400,7 @@ function runWorker(
       env: {
         ...process.env,
         NODE_OPTIONS: `--max-old-space-size=${WORKER_HEAP_MB}`,
+        [RUNNER_PID_ENV]: String(process.pid),
       },
     });
     children.push(p);
@@ -549,31 +574,64 @@ async function main(): Promise<void> {
   }
   /** the code this walk runs; a walk of other code is never resumed */
   const code = JOIN_FROM ? null : codeIdentity(import.meta.dirname);
+  /** what a rerun has to match to keep this walk's chunks (T518): for a
+   * capture with no hash of its own, the contexts' whole text as well (an
+   * edited context keeps its name and first line) */
+  let resumeKey: IResumeKey | null = null;
+  if (code !== null) {
+    let inputs = "capture.sha256";
+    if (captureHash === null) {
+      const h = createHash("sha256");
+      for (const f of selected)
+        h.update(readFileSync(join(DIR!, f.shard, "context", f.name)));
+      inputs = h.digest("hex");
+    }
+    resumeKey = { walk, code, inputs };
+  }
   /** chunks a walk this one repeats finished before it stopped (T518) */
   let resumed: number[] = [];
   /** the walk's directory: the kept walk to join, or this run's own beside
    * `--out`, where a rerun finds the chunks it finished */
   const tmp = JOIN_FROM ? resolve(JOIN_FROM) : resumableWalkDir(OUT!);
   if (!JOIN_FROM) {
-    const kept = existsSync(tmp)
-      ? resumableSplit(tmp, walk, code, CHUNKS, selected)
+    let there: ReturnType<typeof lstatSync> | undefined;
+    try {
+      there = lstatSync(tmp);
+    } catch {
+      // nothing there yet
+    }
+    // a link or a file under the walk's name is not this runner's: nothing
+    // in it is cleared through it (codex 85-tk-L5-T518-1 #6)
+    if (there && !there.isDirectory()) {
+      console.error(
+        `verify: ${tmp} is not a directory this runner made, left as it is; move it away to run`,
+      );
+      process.exit(1);
+    }
+    const kept = there
+      ? resumableSplit(tmp, resumeKey, CHUNKS, selected)
       : undefined;
     if (kept) {
       // the recorded cut, never a new one: the finished chunks were cut by it
       split = kept;
-      resumed = finishedChunks(tmp, CHUNKS);
-    } else if (existsSync(tmp)) {
+      resumed = resumableChunks(
+        tmp,
+        kept,
+        specs.map((s) => s.name),
+      );
+    } else if (there) {
       // another walk's (other capture, scans, split or code): its chunks
       // cannot join this one. Cleared only when it holds nothing but walk
-      // files, never recursively through something else.
-      const foreign = readdirSync(tmp).filter((n) => !isAnyWalkFile(n));
+      // files, and only the names that were checked.
+      const names = readdirSync(tmp);
+      const foreign = names.filter((n) => !isAnyWalkFile(n));
       if (foreign.length > 0) {
         console.error(
           `verify: ${tmp} holds files that are not a walk's (${foreign.slice(0, 3).join(", ")}), left as it is; move it away to run`,
         );
         process.exit(1);
       }
-      for (const n of readdirSync(tmp)) rmSync(join(tmp, n), { force: true });
+      for (const n of names) rmSync(join(tmp, n), { force: true });
     }
     mkdirSync(tmp, { recursive: true });
   }
@@ -615,9 +673,12 @@ async function main(): Promise<void> {
     else if (
       !walked &&
       !JOIN_FROM &&
-      code !== null &&
+      resumeKey !== null &&
       existsSync(tmp) &&
-      finishedChunks(tmp, CHUNKS).length > 0
+      finishedChunks(tmp, CHUNKS).length > 0 &&
+      // a chunk walked after the code changed carries the old identity: a
+      // walk whose code moved under it is not kept (codex 85-tk-L5-T518-1 #5)
+      codeIdentity(import.meta.dirname) === code
     )
       console.error(
         `verify: the walk did not finish; kept the ${finishedChunks(tmp, CHUNKS).length} of ${CHUNKS} chunks it finished in ${tmp}: a rerun with the same arguments and code walks only the others`,
@@ -627,6 +688,7 @@ async function main(): Promise<void> {
         tmp,
         CHUNKS,
         specs.map((s) => s.name),
+        walk,
       ) &&
       !JOIN_FROM
     )
@@ -671,7 +733,7 @@ async function main(): Promise<void> {
     // `resume.json` always has the split it names
     if (split && resumed.length === 0 && !JOIN_FROM) {
       writeSplit(tmp, split);
-      if (code !== null) writeResume(tmp, walk, code);
+      if (resumeKey !== null) writeResume(tmp, resumeKey);
     }
     // the one shutdown: it also kills, after 5 s, a worker SIGTERM left
     const stopWatch = watchMemory(children, () => void stopWorkers());
@@ -697,10 +759,12 @@ async function main(): Promise<void> {
       const lane = async (): Promise<void> => {
         while (next < todo.length && !dead && !stopping) {
           const k = todo[next++]!;
-          // what an unfinished walk of this chunk left goes first
-          clearChunk(tmp, k);
           for (let attempt = 1; ; attempt++)
             try {
+              // what an unfinished walk of this chunk, or the attempt SIGILL
+              // ended, left goes first: no state of one attempt beside the
+              // parts of another (codex 85-tk-L5-T518-1 #1)
+              clearChunk(tmp, k);
               const c0 = Date.now();
               await runWorker(k, CHUNKS, paths[k]!, children);
               console.error(

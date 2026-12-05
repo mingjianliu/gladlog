@@ -23,7 +23,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
-import { deserialize } from "node:v8";
+import { deserialize, serialize } from "node:v8";
 
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
@@ -44,8 +44,8 @@ import { type IScan, isMainScan } from "../scripts/verify/scan";
 import {
   failedReportTails,
   kindsOfScans,
-  ReportTail,
   reportPrinter,
+  ReportTail,
   runIsolatedReport,
 } from "../scripts/verify/scanFailure";
 import {
@@ -59,9 +59,11 @@ import {
   makeStageDir,
   readSplitRun,
   removeWalk,
-  RESUME_FILE,
+  resumableChunks,
   resumableSplit,
   resumableWalkDir,
+  RESUME_FILE,
+  sliceKey,
   STAGE_MARKER,
   writeChunkState,
   writeResume,
@@ -1469,6 +1471,9 @@ describe("a walk that did not finish, resumed (T518)", () => {
       "walk.json",
       "split.json",
       "resume.json",
+      // a kill inside its write must not block every later run (codex
+      // 85-tk-L5-T518-1 #8)
+      "resume.json.tmp",
       "w0.bin",
       "w27.bin.tmp",
       "w27.bin.anyScan.3",
@@ -1504,26 +1509,67 @@ describe("a walk that did not finish, resumed (T518)", () => {
     expect(readdirSync(dir).sort()).toEqual(["w10.bin", "w10.bin.gates.0"]);
   });
 
-  it("resumes only the same walk of the same code over the same selection", () => {
+  it("resumes only the same walk of the same code and inputs over the same selection", () => {
     const dir = mkdtempSync(join(tmpdir(), "verify-walk-"));
     const sel = files(5);
     const split = [sel.slice(0, 2), sel.slice(2, 3), sel.slice(3)];
+    const key = { walk: "W", code: "C", inputs: "I" };
     writeSplit(dir, split);
     // no resume.json: an older runner's walk, or one killed before it wrote it
-    expect(resumableSplit(dir, "W", "C", 3, sel)).toBeUndefined();
-    writeResume(dir, "W", "C");
+    expect(resumableSplit(dir, key, 3, sel)).toBeUndefined();
+    writeResume(dir, key);
     expect(readdirSync(dir).sort()).toEqual([RESUME_FILE, "split.json"]);
-    expect(resumableSplit(dir, "W", "C", 3, sel)).toEqual(split);
-    expect(resumableSplit(dir, "W2", "C", 3, sel)).toBeUndefined();
-    expect(resumableSplit(dir, "W", "C2", 3, sel)).toBeUndefined();
-    expect(resumableSplit(dir, "W", null, 3, sel)).toBeUndefined();
-    expect(resumableSplit(dir, "W", "C", 2, sel)).toBeUndefined();
-    expect(resumableSplit(dir, "W", "C", 3, sel.slice(0, 4))).toBeUndefined();
-    const other = files(5);
-    other[4] = { ...other[4]!, ownerNo: 9 };
-    expect(resumableSplit(dir, "W", "C", 3, other)).toBeUndefined();
+    expect(resumableSplit(dir, key, 3, sel)).toEqual(split);
+    for (const other of [
+      { ...key, walk: "W2" },
+      { ...key, code: "C2" },
+      { ...key, inputs: "I2" },
+    ])
+      expect(resumableSplit(dir, other, 3, sel)).toBeUndefined();
+    expect(resumableSplit(dir, null, 3, sel)).toBeUndefined();
+    expect(resumableSplit(dir, key, 2, sel)).toBeUndefined();
+    expect(resumableSplit(dir, key, 3, sel.slice(0, 4))).toBeUndefined();
+    const moved = files(5);
+    moved[4] = { ...moved[4]!, ownerNo: 9 };
+    expect(resumableSplit(dir, key, 3, moved)).toBeUndefined();
     writeFileSync(join(dir, "split.json"), "[[");
-    expect(resumableSplit(dir, "W", "C", 3, sel)).toBeUndefined();
+    expect(resumableSplit(dir, key, 3, sel)).toBeUndefined();
+  });
+
+  it("keeps a chunk only for its own run of the split, with every part it counts (codex 85-tk-L5-T518-1 #9, #10)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "verify-walk-"));
+    const sel = files(5);
+    const split = [sel.slice(0, 1), sel.slice(1, 3), sel.slice(3)];
+    const state = (run: typeof sel, parts: number) =>
+      serialize({ parts, slice: sliceKey(run) });
+    writeChunkState(chunkStatePath(dir, 0), state(split[0]!, 1));
+    writeFileSync(join(dir, "w0.bin.gates.0"), "x");
+    // chunk 1's state was walked over another cut's run (B C of 1,2,2 kept
+    // under a split of 2,2,1 would read B C as C D)
+    writeChunkState(chunkStatePath(dir, 1), state(sel.slice(2, 4), 1));
+    writeFileSync(join(dir, "w1.bin.gates.0"), "x");
+    // chunk 2 counts two parts and has one
+    writeChunkState(chunkStatePath(dir, 2), state(split[2]!, 2));
+    writeFileSync(join(dir, "w2.bin.gates.0"), "x");
+    expect(resumableChunks(dir, split, SCANS)).toEqual([0]);
+    writeFileSync(join(dir, "w2.bin.gates.1"), "x");
+    expect(resumableChunks(dir, split, SCANS)).toEqual([0, 2]);
+    // a scan the walk runs with no part at all
+    expect(resumableChunks(dir, split, [...SCANS, "fact2Scan"])).toEqual([]);
+    writeFileSync(chunkStatePath(dir, 0), "not a state");
+    expect(resumableChunks(dir, split, SCANS)).toEqual([2]);
+  });
+
+  it("takes a resume manifest out of a walk only when it names that walk (codex 85-tk-L5-T518-1 #7)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "verify-walk-"));
+    for (const f of ["walk.json", "split.json", "w0.bin", "notes.txt"])
+      writeFileSync(join(dir, f), "x");
+    writeFileSync(join(dir, RESUME_FILE), '{"walk":"another tool"}');
+    expect(removeWalk(dir, 1, SCANS, "W")).toBe(false);
+    expect(readdirSync(dir).sort()).toEqual(["notes.txt", RESUME_FILE]);
+    writeResume(dir, { walk: "W", code: "C", inputs: "I" });
+    rmSync(join(dir, "notes.txt"));
+    expect(removeWalk(dir, 1, SCANS, "W")).toBe(true);
   });
 
   it("puts the walk beside --out, named after it", () => {
@@ -1531,13 +1577,23 @@ describe("a walk that did not finish, resumed (T518)", () => {
     expect(resumableWalkDir("/a/b/reports/")).toBe("/a/b/.verify-walk-reports");
   });
 
-  it("names the code by commit, diff and untracked files, and nothing outside a repository", () => {
+  it("names the code by commit, diff and untracked files, and nothing outside a repository or without git", () => {
     const id = codeIdentity(__dirname);
     expect(id).toMatch(/^[0-9a-f]{40}\+[0-9a-f]{64}$/);
     expect(codeIdentity(__dirname)).toBe(id);
+    // asked from the top of the tree: the same from any directory in it
+    expect(codeIdentity(join(__dirname, "..", "scripts", "verify"))).toBe(id);
     expect(codeIdentity(mkdtempSync(join(tmpdir(), "verify-nogit-")))).toBe(
       null,
     );
+    // codex 85-tk-L5-T518-1 #11: no git on PATH is no identity, not a throw
+    const path = process.env.PATH;
+    process.env.PATH = mkdtempSync(join(tmpdir(), "verify-nopath-"));
+    try {
+      expect(codeIdentity(__dirname)).toBe(null);
+    } finally {
+      process.env.PATH = path;
+    }
   });
 
   const runArgs = (cap: string, out: string, ...more: string[]) => [
@@ -1566,12 +1622,15 @@ describe("a walk that did not finish, resumed (T518)", () => {
     return cap;
   };
   /** the run in its own process group, stopped with `signal` (to the whole
-   * group, as the job runner's cut does) once `chunks` chunks are done */
+   * group, as the job runner's cut does, or to the runner alone) once
+   * `chunks` chunks are done */
   const stopAfter = (
     cap: string,
     out: string,
     chunks: number,
     signal: NodeJS.Signals,
+    runnerOnly = false,
+    delayMs = 0,
   ): Promise<string> =>
     new Promise((done) => {
       const p = spawn(
@@ -1588,7 +1647,10 @@ describe("a walk that did not finish, resumed (T518)", () => {
           (err.match(/verify: chunk \d+\/5 done/g) ?? []).length >= chunks
         ) {
           sent = true;
-          process.kill(-p.pid!, signal);
+          setTimeout(
+            () => process.kill(runnerOnly ? p.pid! : -p.pid!, signal),
+            delayMs,
+          );
         }
       });
       p.on("close", () => done(err));
@@ -1640,7 +1702,11 @@ describe("a walk that did not finish, resumed (T518)", () => {
       walkDir,
       listContextFiles(cap).map((f) => [f]),
     );
-    writeResume(walkDir, "another walk", "another code");
+    writeResume(walkDir, {
+      walk: "another walk",
+      code: "another code",
+      inputs: "",
+    });
     writeChunkState(chunkStatePath(walkDir, 0), Buffer.from("not a state"));
     writeFileSync(join(walkDir, "w0.bin.gates.0"), "not a state");
     const r = run(cap, out, "--workers", "1", "--chunks", "5");
@@ -1658,5 +1724,57 @@ describe("a walk that did not finish, resumed (T518)", () => {
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain("holds files that are not a walk's");
     expect(readdirSync(walkDir)).toEqual(["notes.txt"]);
+
+    // a link under the walk's name is followed for nothing (codex
+    // 85-tk-L5-T518-1 #6)
+    rmSync(walkDir, { recursive: true });
+    const elsewhere = mkdtempSync(join(tmpdir(), "verify-elsewhere-"));
+    writeFileSync(join(elsewhere, "split.json"), "not the walk's\n");
+    symlinkSync(elsewhere, walkDir);
+    const linked = run(cap, out, "--workers", "1", "--chunks", "5");
+    expect(linked.status).toBe(1);
+    expect(linked.stderr).toContain("is not a directory this runner made");
+    expect(readdirSync(elsewhere)).toEqual(["split.json"]);
+  }, 180_000);
+
+  it("walks a chunk again whose context changed under a capture with no hash", async () => {
+    const cap = capture();
+    const whole = join(cap, "whole");
+    expect(run(cap, whole, "--workers", "1", "--chunks", "5").status).toBe(0);
+    const out = join(cap, "out");
+    await stopAfter(cap, out, 2, "SIGTERM");
+    expect(
+      finishedChunks(join(cap, ".verify-walk-out"), 5).length,
+    ).toBeGreaterThan(0);
+    // the same name and first line, another owner line
+    writeFileSync(
+      join(cap, "s0", "context", "1-1-1.txt"),
+      "/nowhere/1\nowner2\n",
+    );
+    const again = run(cap, out, "--workers", "1", "--chunks", "5");
+    expect(again.status).toBe(0);
+    expect(again.stderr).not.toContain("resuming");
+    expect(
+      (again.stderr.match(/verify: chunk \d+\/5 done/g) ?? []).length,
+    ).toBe(5);
+  }, 180_000);
+
+  it("a worker whose runner was killed alone stops, and the rerun resumes to the same reports (codex 85-tk-L5-T518-1 #2)", async () => {
+    const cap = capture();
+    const whole = join(cap, "whole");
+    expect(run(cap, whole, "--workers", "1", "--chunks", "5").status).toBe(0);
+    const out = join(cap, "out");
+    // the next chunk's worker is loading its scans when its runner dies
+    const err = await stopAfter(cap, out, 1, "SIGKILL", true, 2000);
+    // the stop resolves once the worker, which shares its stderr, is gone too
+    expect(err).toContain("verify: worker 1/5: its runner is gone, stopping");
+    expect(finishedChunks(join(cap, ".verify-walk-out"), 5)).toEqual([0]);
+    const again = run(cap, out, "--workers", "1", "--chunks", "5");
+    expect(again.status).toBe(0);
+    expect(again.stderr).toContain("resuming the walk");
+    for (const f of ["gates.txt", "gates.json"])
+      expect(readFileSync(join(out, f), "utf8")).toBe(
+        readFileSync(join(whole, f), "utf8"),
+      );
   }, 180_000);
 });

@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import nodePath from "node:path";
+import { deserialize } from "node:v8";
 
 import type { IContextFile } from "./rounds";
 
@@ -111,18 +112,23 @@ export const chunkStatePath = (walkDir: string, k: number): string =>
 /** a name a walk of `chunks` chunks over `scans` writes into its directory:
  * the two manifests, the state file of each of its chunks and that chunk's
  * parts of one of its scans. Another walk's chunk (`w27.bin` beside a walk of
- * one) and a part of a scan this walk did not run are not its own. */
+ * one) and a part of a scan this walk did not run are not its own. The resume
+ * manifest is named here too; `removeWalk` takes it only when it names the
+ * walk being removed. */
 export function isWalkFile(
   name: string,
   chunks: number,
   scans: readonly string[],
 ): boolean {
-  if (name === WALK_FILE || name === SPLIT_FILE || name === RESUME_FILE)
+  if (name === WALK_FILE || name === SPLIT_FILE || isResumeFile(name))
     return true;
   const m = /^w(0|[1-9]\d*)\.bin(?:\.tmp|\.([^.]+)\.\d+)?$/.exec(name);
   if (m === null || Number(m[1]) >= chunks) return false;
   return m[2] === undefined || scans.includes(m[2]);
 }
+
+const isResumeFile = (name: string): boolean =>
+  name === RESUME_FILE || name === `${RESUME_FILE}.tmp`;
 
 /** a name any walk could have written, whatever its chunks and scans: what a
  * walk directory of this runner's own naming (`resumableWalkDir`) may hold
@@ -130,12 +136,11 @@ export function isWalkFile(
 export const isAnyWalkFile = (name: string): boolean =>
   name === WALK_FILE ||
   name === SPLIT_FILE ||
-  name === RESUME_FILE ||
+  isResumeFile(name) ||
   /^w(0|[1-9]\d*)\.bin(?:\.tmp|\.[^.]+\.\d+)?$/.test(name);
 
 /** chunk `k`'s state, written whole or not at all: a worker killed while
- * writing it leaves no state file, so a chunk with one is a finished chunk
- * (T518: a resume keeps exactly those) */
+ * writing it leaves no state file (T518: a resume reads only whole ones) */
 export function writeChunkState(statePath: string, data: Buffer): void {
   const tmp = `${statePath}.tmp`;
   writeFileSync(tmp, data);
@@ -148,8 +153,43 @@ export const finishedChunks = (walkDir: string, chunks: number): number[] =>
     existsSync(chunkStatePath(walkDir, k)),
   );
 
-/** what a chunk about to be walked again left: its state, a half-written one
- * and the parts it flushed (a retry writes them all again from part 0) */
+/** what binds a chunk's state to its own run of the split: a state is only
+ * kept for the run it was walked over */
+export const sliceKey = (run: readonly IContextFile[]): string =>
+  createHash("sha256").update(JSON.stringify(run)).digest("hex");
+
+/** the chunks of a recorded split a rerun keeps: a state file that reads,
+ * was walked over that chunk's own run (`sliceKey`) and has every part it
+ * counts for every scan of the walk. Anything short of that is walked again
+ * (codex 85-tk-L5-T518-1 #9, #10). */
+export function resumableChunks(
+  walkDir: string,
+  split: readonly IContextFile[][],
+  scans: readonly string[],
+): number[] {
+  const out: number[] = [];
+  split.forEach((run, k) => {
+    const path = chunkStatePath(walkDir, k);
+    try {
+      const state = deserialize(readFileSync(path)) as {
+        parts?: unknown;
+        slice?: unknown;
+      };
+      if (state.slice !== sliceKey(run) || !Number.isInteger(state.parts))
+        return;
+      for (const scan of scans)
+        for (let i = 0; i < (state.parts as number); i++)
+          if (!existsSync(`${path}.${scan}.${i}`)) return;
+      out.push(k);
+    } catch {
+      // no state, or one that does not read: walked again
+    }
+  });
+  return out;
+}
+
+/** what a chunk about to be walked (again) left: its state, a half-written
+ * one and the parts it flushed (every attempt writes them all from part 0) */
 export function clearChunk(walkDir: string, k: number): void {
   const prefix = `w${k}.bin`;
   for (const name of readdirSync(walkDir))
@@ -162,45 +202,55 @@ export function clearChunk(walkDir: string, k: number): void {
 }
 
 /** the code a walk runs: the commit checked out where `dir` lies, the diff of
- * the working tree against it and every untracked file under `packages/` that
- * is not ignored (a walk's or a stage's own directory left out: a run inside
- * the tree would otherwise change the identity it is resumed by).
+ * the whole working tree against it (asked from the top of the tree, so no
+ * `diff.relative` narrows it) and every untracked file under `packages/` that
+ * is not ignored (a walk's or a stage's own directory, and logs, left out: a
+ * run inside the tree would otherwise change the identity it is resumed by).
  * Null when git cannot say (no repository, no git): such a walk is never
  * resumed. Chunk states of other code would join into a report no code
  * makes, so a resume asks for the same identity (`--join-from` does not: it
  * reruns the report writer on a finished walk). */
 export function codeIdentity(dir: string): string | null {
-  const git = (...args: string[]) =>
-    spawnSync("git", ["-C", dir, ...args], {
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", ["-C", cwd, ...args], {
       encoding: "buffer",
       maxBuffer: 1 << 30,
     });
-  const head = git("rev-parse", "HEAD");
-  const diff = git("diff", "HEAD", "--binary");
-  const top = git("rev-parse", "--show-toplevel");
-  const root = top.stdout.toString().trim();
-  const untracked = spawnSync(
-    "git",
-    [
-      "-C",
-      root,
-      "ls-files",
-      "--others",
-      "--exclude-standard",
-      "-z",
-      "--",
-      "packages",
-    ],
-    { encoding: "buffer", maxBuffer: 1 << 30 },
+    return r.error || r.status !== 0 || !r.stdout ? null : r.stdout;
+  };
+  const top = git(dir, "rev-parse", "--show-toplevel");
+  if (top === null) return null;
+  const root = top.toString().trim();
+  const head = git(root, "rev-parse", "HEAD");
+  const diff = git(
+    root,
+    "diff",
+    "HEAD",
+    "--binary",
+    "--no-ext-diff",
+    "--no-textconv",
   );
-  if ([head, diff, untracked, top].some((r) => r.status !== 0 || r.error))
-    return null;
+  const untracked = git(
+    root,
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "-z",
+    "--",
+    "packages",
+  );
+  if (head === null || diff === null || untracked === null) return null;
   const h = createHash("sha256");
-  h.update(diff.stdout);
-  const names = untracked.stdout
+  h.update(diff);
+  const names = untracked
     .toString()
     .split("\0")
-    .filter((n) => n && !n.split("/").some((seg) => seg.startsWith(".verify-")))
+    .filter(
+      (n) =>
+        n &&
+        !n.endsWith(".log") &&
+        !n.split("/").some((seg) => seg.startsWith(".verify-")),
+    )
     .sort();
   for (const name of names) {
     h.update(`\0${name}\0`);
@@ -210,34 +260,56 @@ export function codeIdentity(dir: string): string | null {
       return null;
     }
   }
-  return `${head.stdout.toString().trim()}+${h.digest("hex")}`;
+  return `${head.toString().trim()}+${h.digest("hex")}`;
 }
 
-/** what a walk records before its first chunk, so a rerun knows it is the
- * same walk: the walk's manifest (`walk.json`'s text) and its code */
-export function writeResume(walkDir: string, walk: string, code: string): void {
+/** what a walk has to match to be resumed: its manifest (`walk.json`'s
+ * text), the code it runs and, for a capture with no hash of its own, the
+ * contents of the contexts it reads */
+export interface IResumeKey {
+  walk: string;
+  code: string;
+  inputs: string;
+}
+
+/** recorded before the walk's first chunk, after its split */
+export function writeResume(walkDir: string, key: IResumeKey): void {
   const path = nodePath.join(walkDir, RESUME_FILE);
-  writeFileSync(`${path}.tmp`, JSON.stringify({ walk, code }));
+  writeFileSync(`${path}.tmp`, JSON.stringify(key));
   renameSync(`${path}.tmp`, path);
 }
 
-/** the chunks of the walk recorded in `walkDir` that a rerun can keep: the
- * recorded split when the directory holds this walk (`walk`, same code) and
- * that split cuts exactly `selected` (names in walk order) into `chunks`
- * runs; undefined when it holds anything else or nothing */
+/** the walk text a directory's resume manifest names, if it reads */
+function resumeWalkOf(path: string): string | undefined {
+  try {
+    const kept = JSON.parse(readFileSync(path, "utf8")) as { walk?: unknown };
+    return typeof kept.walk === "string" ? kept.walk : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** the split of the walk recorded in `walkDir` that a rerun can resume: when
+ * the directory holds this walk (the same `key`) and its split cuts exactly
+ * `selected`, in walk order, into `chunks` runs; undefined when it holds
+ * anything else or nothing, and always when there is no key */
 export function resumableSplit(
   walkDir: string,
-  walk: string,
-  code: string | null,
+  key: IResumeKey | null,
   chunks: number,
   selected: readonly IContextFile[],
 ): IContextFile[][] | undefined {
-  if (code === null) return undefined;
+  if (key === null) return undefined;
   try {
     const kept = JSON.parse(
       readFileSync(nodePath.join(walkDir, RESUME_FILE), "utf8"),
-    ) as { walk?: unknown; code?: unknown };
-    if (kept.walk !== walk || kept.code !== code) return undefined;
+    ) as Partial<IResumeKey>;
+    if (
+      kept.walk !== key.walk ||
+      kept.code !== key.code ||
+      kept.inputs !== key.inputs
+    )
+      return undefined;
     const runs = JSON.parse(
       readFileSync(nodePath.join(walkDir, SPLIT_FILE), "utf8"),
     ) as IContextFile[][];
@@ -259,11 +331,14 @@ export function resumableSplit(
  * the directory itself when that leaves it empty. `--join-from` may name a
  * directory that holds more than the walk (the capture itself, restored
  * states beside its contexts, another walk's states): whatever else is there
- * stays, and so does the directory. True when the directory is gone. */
+ * stays, and so does the directory. A resume manifest goes only when it
+ * names this walk (`walk`): another tool's `resume.json` is not the walk's
+ * (codex 85-tk-L5-T518-1 #7). True when the directory is gone. */
 export function removeWalk(
   dir: string,
   chunks: number,
   scans: readonly string[],
+  walk?: string,
 ): boolean {
   let entries;
   try {
@@ -271,9 +346,16 @@ export function removeWalk(
   } catch {
     return true;
   }
-  for (const e of entries)
-    if (e.isFile() && isWalkFile(e.name, chunks, scans))
-      rmSync(nodePath.join(dir, e.name), { force: true });
+  for (const e of entries) {
+    if (!e.isFile() || !isWalkFile(e.name, chunks, scans)) continue;
+    const path = nodePath.join(dir, e.name);
+    if (
+      isResumeFile(e.name) &&
+      (walk === undefined || resumeWalkOf(path) !== walk)
+    )
+      continue;
+    rmSync(path, { force: true });
+  }
   try {
     rmdirSync(dir);
     return true;
