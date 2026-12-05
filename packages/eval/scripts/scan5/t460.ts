@@ -36,8 +36,8 @@
  *    Counted: every round with a death.
  *  - `finishReplayJump` (measured; branch review 85-tk-L3-T521-1 #1): the
  *    replay's former jump to the death — `finishDeathPick` over its tracks
- *    (the players with position samples, each carrying its first death
- *    only) — names another death than the header's finish: the finish's unit
+ *    (as `deriveReplay` builds them: the round as logged, its players with a
+ *    sample of finite position, each carrying its first death only) — names another death than the header's finish: the finish's unit
  *    has no track, the finish is not its unit's first death, or another
  *    death. Counted: every round with a finish.
  *  - `headlineDeathOnTrack` (measured): the headline's death is not its
@@ -62,7 +62,7 @@ import {
   deathTeardownWindowsMs,
   teardownOfRemoval,
 } from "@gladlog/analysis/src/utils/unitDeath";
-import { CombatUnitReaction } from "@gladlog/parser-compat";
+import { CombatUnitReaction, CombatUnitType } from "@gladlog/parser-compat";
 
 import {
   deathReasons,
@@ -295,8 +295,23 @@ export function run(ctx: IRoundCtx): void {
     // tracks (`finishDeathPick` over the positioned players, each with its
     // first death) — what it named against the header's finish
     ctx.bump("finishReplayJump");
-    const tracks = (ctx.players as any[])
-      .filter((u) => (u.advancedActions ?? []).length > 0)
+    // the tracks as `deriveReplay` builds them: the round as logged, its
+    // players (kind Player) with at least one sample of finite position, each
+    // with its first death (branch review 85-tk-L3-T521-2: the cut round's
+    // units, any sample, read both a correct jump as wrong and the reverse)
+    const loggedUnits = Object.values(
+      (ctx.logged ?? ctx.legacy).units ?? {},
+    ) as any[];
+    const tracks = loggedUnits
+      .filter(
+        (u) =>
+          u.type === CombatUnitType.Player &&
+          ((u.advancedActions ?? []) as any[]).some(
+            (a) =>
+              Number.isFinite(a.advancedActorPositionX) &&
+              Number.isFinite(a.advancedActorPositionY),
+          ),
+      )
       .map((u) => ({
         unitId: u.id as string,
         deathT: Math.min(
