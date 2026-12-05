@@ -9622,10 +9622,13 @@ T465 T467 T468 T471 T473 T474 T475 T476 T479 T480 T481 T482 T484 T486 T488
 T489 T493 T495 T500 T501 T502 T503 T504 T506 T509 T510 T512 (first 60), then
 deltas T451 T452 T477 T469 (+ T446 round-index delta) T483 (+ shared-reader
 delta) T494 T514 T518 T492 T519 T490 T507. Headline reader-visible changes:
-the round's playable end is the first untraded death (T490; the header's
-finish death follows it, R160); a [RES] row before the analysed end prints
-what the full log's row prints, copied field by field from its exact twin
-(T507; R148, R152, R154, R157; scan5/t41 reads the round as logged, R158); a
+the round's playable end is the first untraded death, or a player leaving,
+or (Solo Shuffle) the round's first death (T490; in a won round with no
+friendly death the header's finish death follows it, R160); a [RES] row's
+`enemy:` offensive-effect field before the analysed end prints what the full
+log's row prints, copied field by field from its exact twin (T507; R148,
+R152, R154, R157; the friendly target's own control still reads the
+analysed round; scan5/t41 reads the round as logged, R158); a
 press made while its player was out of the log's sight gets its [PRESS] line
 (T483); an enemy racial control files as a control, not a [PRESS] (T492,
 R127); an area control's landing logged just past the press's second folds
@@ -9639,7 +9642,9 @@ checkHealerExposureLegendCarrier 3051 | 2583 -> 0 (T445). Wide 728
 gate 8698 -> 0; three in-total wide rises (5 rows) are ticketed as T520.
 Oracle FULL (ORACLE-417997464): 1244 pairs, 0 new diffs. Each delta carried
 its own clean check (T451-4, T469-2, T483-10, T492-6, T494-2, T514-1, T518-1,
-T519-2, T507-7; T507-8 confirms T490 + T507 on 135b6d165). Assembly review
+T519-2, T507-7 on T507's pre-rebase 4080cc8f1, where scan5/t41 still read
+the cut round: resNoPressExactLeft 24 | 3; T507-8, the check of T490 + T507
+with R158's t41 on 135b6d165, is pending at this entry). Assembly review
 80-WSL-B284-1: #1 lint ceiling and #2 predicate-index rows fixed in assembly
 fix-ups (the first dedupe, which had rewritten four unrelated rows, was
 reverted and redone table-rows-only), #3 T446 x T461 round index fixed by the
