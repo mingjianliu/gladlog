@@ -922,13 +922,18 @@ export { playableEndMs, threesDecidedMs };
 
 /** Did a player of the other side die within `TRADE_WINDOW_MS` of this
  * friendly death (R131's trade, as the menu asks it)? */
-function deathWasTraded(deathMs: number, units: any[]): boolean {
+function deathWasTraded(
+  deathMs: number,
+  units: ReadonlyArray<
+    Partial<Pick<ICombatUnit, "info" | "reaction" | "deathRecords">>
+  >,
+): boolean {
   return units.some(
     (u) =>
       u?.info &&
       u.reaction !== CombatUnitReaction.Friendly &&
       (u.deathRecords ?? []).some(
-        (d: any) => Math.abs(d.timestamp - deathMs) <= TRADE_WINDOW_MS,
+        (d) => Math.abs(d.timestamp - deathMs) <= TRADE_WINDOW_MS,
       ),
   );
 }

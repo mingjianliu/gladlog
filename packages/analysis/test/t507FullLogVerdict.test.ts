@@ -60,7 +60,9 @@ function rows(units: Unit[], endS: number) {
   };
   const cut = combatUpToRoundOver(logged as never) as typeof logged;
   expect(cut.endTime).toBe(at(endS));
-  const enemies = units.filter((u) => (u as any).reaction === 2);
+  const enemies = units.filter(
+    (u) => (u as { reaction?: number }).reaction === 2,
+  );
   const all = reconstructEnemyCDTimeline(enemies, logged as never);
   // the full log's presses up to the end only, as the corpus gate reads it
   const upTo = <T extends { castTimeSeconds: number }>(cds?: readonly T[]) =>
@@ -157,7 +159,7 @@ describe("a cut round's [RES] rows up to the end print the full log's (T507, R15
       spec: "259",
       spellCastEvents: [press(DEATHMARK, 24.99, "rog", "mate")],
     });
-    (rog as any).missesOut = [
+    (rog as { missesOut?: unknown[] }).missesOut = [
       {
         srcUnitId: "rog",
         destUnitId: "mate",
@@ -184,7 +186,7 @@ describe("a cut round's [RES] rows up to the end print the full log's (T507, R15
       spec: "64",
       spellCastEvents: [press(RAY_OF_FROST, 24.99, "mage", "mate")],
     });
-    (mage as any).missesOut = [
+    (mage as { missesOut?: unknown[] }).missesOut = [
       {
         srcUnitId: "mage",
         destUnitId: "mate",
