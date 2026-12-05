@@ -40,14 +40,17 @@ describe("页头「终结时刻」:定局的那次阵亡", () => {
     });
   });
 
-  it("我方没人阵亡(赢的一局)→ 回退到对方最后一次阵亡", () => {
+  // user ruling R160 (2026-12-05): the finish follows the round's end
+  // (T490: the first death that is no trade) — x's death at 90 s, untraded,
+  // decided the round; y's at 120 s is after it
+  it("我方没人阵亡(赢的一局)→ 定局的是对方第一次没被换掉的阵亡", () => {
     const all = [
       unit("a", true, []),
       unit("x", false, [90]),
       unit("y", false, [120]),
     ];
     expect(finishDeathOfLegacy(marks(all), legacyOf("3v3", all))?.unitId).toBe(
-      "y",
+      "x",
     );
   });
 
