@@ -52,7 +52,30 @@ const selfAura = (spellId: string, atS: number, event: string) =>
     auraType: "BUFF",
   });
 
-function units(realTo = "Lock", refusedAtS = 60.85): { owner: any; lock: any } {
+interface IShape {
+  /** where the owner's own Echo (60.850 s) went */
+  realTo?: string;
+  /** where the replay (60.384 s) went, healed and left its aura */
+  replayTo?: string;
+  /** the IMMUNE row: when, and on whom */
+  refusedAtS?: number;
+  refusedOn?: string;
+  line?: string;
+}
+const echoAura = (dest: string) =>
+  row(LogEvent.SPELL_AURA_APPLIED, 60.384, {
+    spellId: ECHO,
+    spellName: "Echo",
+    srcUnitId: "Evoker",
+    destUnitId: dest,
+    auraType: "BUFF",
+  });
+function units({
+  realTo = "Lock",
+  replayTo = "Lock",
+  refusedAtS = 60.85,
+  refusedOn = "Lock",
+}: IShape): { owner: any; lock: any } {
   const owner = makeUnit("Evoker", {
     spec: CombatUnitSpec.Evoker_Preservation,
     reaction: 1,
@@ -63,14 +86,17 @@ function units(realTo = "Lock", refusedAtS = 60.85): { owner: any; lock: any } {
       selfAura(STORING, 21.8, LogEvent.SPELL_AURA_REMOVED),
       selfAura(READY, 21.8, LogEvent.SPELL_AURA_APPLIED),
       selfAura(READY, 60.367, LogEvent.SPELL_AURA_REMOVED),
+      ...(replayTo === "Evoker" ? [echoAura("Evoker")] : []),
     ],
     spellCastEvents: [
       cast(STORING, "Stasis", 16, "Evoker"),
-      cast(ECHO, "Echo", 18.8),
+      // stored aimed where it is replayed (`isStasisReplayCast` reads the
+      // stored cast's unit)
+      cast(ECHO, "Echo", 18.8, replayTo),
       cast(REVERSION, "Reversion", 20.3),
       cast(CAUTERIZING_FLAME, "Cauterizing Flame", 21.8),
       // the release's copies, and the owner's own Echo between them
-      cast(ECHO, "Echo", 60.384),
+      cast(ECHO, "Echo", 60.384, replayTo),
       cast(REVERSION, "Reversion", 60.74),
       cast(ECHO, "Echo", 60.85, realTo),
       cast(CAUTERIZING_FLAME, "Cauterizing Flame", 61.107),
@@ -80,7 +106,7 @@ function units(realTo = "Lock", refusedAtS = 60.85): { owner: any; lock: any } {
         spellId: ECHO,
         spellName: "Echo",
         srcUnitId: "Evoker",
-        destUnitId: "Lock",
+        destUnitId: replayTo,
       }),
     ],
   });
@@ -90,7 +116,7 @@ function units(realTo = "Lock", refusedAtS = 60.85): { owner: any; lock: any } {
       spellId: ECHO,
       spellName: "Echo",
       srcUnitId: "Evoker",
-      destUnitId: "Lock",
+      destUnitId: refusedOn,
       missType: "IMMUNE",
     }),
   ];
@@ -98,13 +124,7 @@ function units(realTo = "Lock", refusedAtS = 60.85): { owner: any; lock: any } {
     spec: CombatUnitSpec.Warlock_Affliction,
     reaction: 1,
     auraEvents: [
-      row(LogEvent.SPELL_AURA_APPLIED, 60.384, {
-        spellId: ECHO,
-        spellName: "Echo",
-        srcUnitId: "Evoker",
-        destUnitId: "Lock",
-        auraType: "BUFF",
-      }),
+      ...(replayTo === "Lock" ? [echoAura("Lock")] : []),
       row(LogEvent.SPELL_AURA_APPLIED, 60.766, {
         spellId: "33786",
         spellName: "Cyclone",
@@ -120,10 +140,10 @@ function units(realTo = "Lock", refusedAtS = 60.85): { owner: any; lock: any } {
 function scan(
   run: (ctx: any) => void,
   check: string,
-  realTo?: string,
-  refusedAtS?: number,
+  shape: IShape = {},
 ): { seen: number; judged: number } {
-  const { owner, lock } = units(realTo, refusedAtS);
+  const { owner, lock } = units(shape);
+  const line = shape.line ?? LINE;
   const players = [
     { ...owner, pid: "1" },
     { ...lock, pid: "2" },
@@ -131,8 +151,8 @@ function scan(
   let seen = 0;
   let judged = 0;
   run({
-    lines: [LINE],
-    text: LINE,
+    lines: [line],
+    text: line,
     menu: "",
     rawLines: [],
     legacy: {
@@ -180,11 +200,32 @@ describe("T520: a Stasis replay row is no press of a tagged line", () => {
   // itself and the refusal on the warlock was the replay's — a line aimed
   // at the warlock is read off the replay, as before, and stays flagged
   it("a line aimed where only the replay went is still read off the replay", () => {
-    expect(scan(runFact11, "pressImmuneTagLanded", "Evoker", 60.65)).toEqual({
+    const shape = { realTo: "Evoker", refusedAtS: 60.65 };
+    expect(scan(runFact11, "pressImmuneTagLanded", shape)).toEqual({
       seen: 1,
       judged: 1,
     });
-    expect(scan(runT216, "immuneTagAfterOwnAura", "Evoker", 60.65)).toEqual({
+    expect(scan(runT216, "immuneTagAfterOwnAura", shape)).toEqual({
+      seen: 1,
+      judged: 1,
+    });
+  });
+  // codex 85-tk-L9-T520-2 (constructed): the same with the targets swapped
+  // — the replay healed the Evoker and was refused there, the own Echo went
+  // to the warlock, and the line reads `→ self`, the product's spelling
+  it("a `→ self` line is aimed at the owner", () => {
+    const shape = {
+      realTo: "Lock",
+      replayTo: "Evoker",
+      refusedOn: "Evoker",
+      refusedAtS: 60.65,
+      line: "1:00  [YOU] [CAST]   Echo → self [IMMUNE — Cyclone was up]",
+    };
+    expect(scan(runFact11, "pressImmuneTagLanded", shape)).toEqual({
+      seen: 1,
+      judged: 1,
+    });
+    expect(scan(runT216, "immuneTagAfterOwnAura", shape)).toEqual({
       seen: 1,
       judged: 1,
     });

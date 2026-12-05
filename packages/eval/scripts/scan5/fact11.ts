@@ -678,8 +678,14 @@ function pressImmuneTagChecks(ctx: IRoundCtx): void {
         Math.floor((tsOf(c) - ctx.start) / 1000) === sec &&
         head.includes(nameOf(c.spellId, c.spellName)),
     );
+    // `→ self` is the actor (the product's `resolveTarget`; codex
+    // 85-tk-L9-T520-2)
     const arrow = / → (\d+)\(/.exec(head);
-    const aimed = arrow ? ctx.unitOfPid(arrow[1]!) : undefined;
+    const aimed = arrow
+      ? ctx.unitOfPid(arrow[1]!)
+      : / → self\b/.test(head)
+        ? actor
+        : undefined;
     const aimedOk = (c: any) => !aimed || c.destUnitId === aimed.id;
     const notReplay = (c: any) =>
       !isStasisReplayCast(

@@ -126,7 +126,7 @@ const LINE_RE =
 /** the spell a tagged owner line prints, and the unit it names (if any) */
 export function taggedLineParts(
   l: string,
-): { time: string; name: string; pid?: string } | null {
+): { time: string; name: string; pid?: string; self?: true } | null {
   const m = LINE_RE.exec(l);
   if (!m) return null;
   const body = m[2]!;
@@ -135,7 +135,15 @@ export function taggedLineParts(
     .replace(/ → .*$/, "")
     .replace(/\s+[([].*$/, "")
     .trim();
-  return { time: m[1]!, name, ...(arrow ? { pid: arrow[1] } : {}) };
+  // `→ self`: the owner (the product's `resolveTarget`; codex
+  // 85-tk-L9-T520-2)
+  const self = !arrow && / → self\b/.test(body);
+  return {
+    time: m[1]!,
+    name,
+    ...(arrow ? { pid: arrow[1] } : {}),
+    ...(self ? { self: true as const } : {}),
+  };
 }
 const MISS_WINDOW_MS = 2500;
 const SAME_INSTANT_MS = 100;
@@ -147,7 +155,12 @@ export function run(ctx: IRoundCtx): void {
   for (const l of ctx.lines) {
     const parts = taggedLineParts(l);
     if (!parts) continue;
-    const named1 = parts.pid !== undefined ? ctx.unitOfPid(parts.pid) : null;
+    const named1 =
+      parts.pid !== undefined
+        ? ctx.unitOfPid(parts.pid)
+        : parts.self
+          ? owner
+          : null;
     if (parts.pid !== undefined && !named1) continue;
     const name = parts.name;
     const secMs = ctx.start + secOf(parts.time) * 1000;
