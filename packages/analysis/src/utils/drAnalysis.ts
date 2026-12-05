@@ -350,9 +350,12 @@ export const AOE_CC_LANDING_WINDOW_S: Readonly<
  *    second `[CC CAST]` line. The window is the charge plus 0.5 s of slack.
  */
 export const AOE_CC_FOLD_WINDOW_S: Readonly<
-  Record<string, { fromS: number; toS: number }>
+  Record<string, { fromS: number; toS: number; every: true }>
 > = {
-  "255654": { fromS: 0, toS: 1.5 },
+  // `every`: the cast line takes every landing group of the window, not the
+  // first alone — the charge stuns one enemy after another (wsl2 check
+  // T492-3: 605 27 | 1215 12 leftover `[CC CAST]` lines)
+  "255654": { fromS: 0, toS: 1.5, every: true },
 };
 
 /** What the owner's cast line says when one of these, cast un-aimed, reached
@@ -2004,7 +2007,12 @@ export function extractAoeCCEvents(chains: IOutgoingCCChain[]): IAoeCCEvent[] {
       };
       events.push(evt);
       currentEvent.set(pairKey, evt);
-    } else {
+    } else if (!prev.targets.some((t) => t.name === app.targetName)) {
+      // an enemy is one target of the event however many aura rows it got
+      // (T492, wsl2 check T492-3: Bull Rush wrote its stun twice on one
+      // enemy inside the window and the line read `→ 6(HPaladin),
+      // 6(HPaladin) [2 enemies]`, 5dcb71bc r5 0:13; no other spell of the
+      // set does on 605 | 1215 at the ticket's base)
       prev.targets.push({
         name: app.targetName,
         durationSeconds: app.durationSeconds,

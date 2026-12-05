@@ -45,7 +45,7 @@ export function prepareAoeCcFolding(
     /** a delayed control's landing window after the cast
      * (`AOE_CC_LANDING_WINDOW_S`); absent = it lands in the cast's own
      * rendered second */
-    landing?: { fromS: number; toS: number },
+    landing?: { fromS: number; toS: number; every?: boolean },
     /** the presser's GUID: an event its own aura rows carry (`sourceUnitId`)
      * is taken before one a unit of the same owner wrote — a guardian's
      * Psychic Scream in the same second is the guardian's, not this press's
@@ -85,7 +85,19 @@ export function prepareAoeCcFolding(
     const aoe = own ?? aoeCCEvents.find(matches);
     if (!aoe) return undefined;
     consumedAoeEvents.add(aoe);
-    return aoe;
+    if (!landing?.every) return aoe;
+    // a charge reaches its targets one after another: every landing group of
+    // the window is this press's, each enemy once (T492, wsl2 check T492-3:
+    // d4244239 r1 0:40, the group of the next second printed as a `[CC CAST]`
+    // line beside the cast line)
+    const targets = [...aoe.targets];
+    for (const later of aoeCCEvents) {
+      if (later.sourceUnitId !== aoe.sourceUnitId || !matches(later)) continue;
+      consumedAoeEvents.add(later);
+      for (const t of later.targets)
+        if (!targets.some((x) => x.name === t.name)) targets.push(t);
+    }
+    return { ...aoe, targets };
   }
 
   // The cast line keeps its own target part verbatim (primary target plus any

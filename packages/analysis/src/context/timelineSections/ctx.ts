@@ -329,7 +329,7 @@ export interface TimelineCtx {
     casterName: string,
     spellName: string,
     isOwnerCast: boolean,
-    landing?: { fromS: number; toS: number },
+    landing?: { fromS: number; toS: number; every?: boolean },
     casterUnitId?: string,
   ) => IAoeCCEvent | undefined;
   formatAoeTargetPart: (aoe: IAoeCCEvent, existingTargetPart: string) => string;

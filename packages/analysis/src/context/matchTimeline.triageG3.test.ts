@@ -1009,6 +1009,50 @@ describe("T492 (裁决 R127): 名册外的控制技按键(种族技)按控制技
       expect(lines.some((l) => l.includes("[CC CAST]"))).toBe(false);
     });
 
+    it("wsl2 核对 T492-3: 冲撞先后撞到两个敌人、同一个敌人写了两行晕 —— 一行，每个敌人一次，没有 [CC CAST]", () => {
+      const owner = mkUnit(ME[0], ME[1], {
+        spellCastEvents: [
+          ev(LogEvent.SPELL_CAST_SUCCESS, BULL_RUSH, 39_864, ME, ["", ""]),
+        ] as never,
+      });
+      const app = (atSeconds: number) => ({
+        atSeconds,
+        spellId: "255723",
+        spellName: "Bull Rush",
+        casterName: ME[1],
+        sourceUnitId: ME[0],
+        durationSeconds: 1.5,
+        drInfo: { category: "Stun", level: "Full", sequenceIndex: 0 },
+      });
+      const t = buildMatchTimeline(
+        params(owner, [hostile(ENEMY), hostile(OTHER)], {
+          offListPresses: [
+            press(owner, BULL_RUSH, "Bull Rush", 39.864),
+          ] as never,
+          outgoingCCChains: [
+            {
+              targetName: ENEMY[1],
+              targetSpec: "Havoc Demon Hunter",
+              // two aura rows on one enemy inside the grouping window
+              applications: [app(39.9), app(40.1)],
+            },
+            {
+              targetName: OTHER[1],
+              targetSpec: "Havoc Demon Hunter",
+              // the next landing group, a second later
+              applications: [app(40.9)],
+            },
+          ] as never,
+        }),
+      );
+      const lines = t.split("\n").filter((l) => l.includes("Bull Rush"));
+      const you = lines.filter((l) => l.includes("[YOU] [CC]"));
+      expect(you).toHaveLength(1);
+      expect(you[0]).toContain("[2 enemies]");
+      expect(you[0]!.split("→")[1]!.split(",")).toHaveLength(2);
+      expect(lines.some((l) => l.includes("[CC CAST]"))).toBe(false);
+    });
+
     it("-1b: 另一个玩家(别的服、同名)0.5 秒后按的 Bull Rush 的落地不归录制者这一行", () => {
       const O: [string, string] = ["Player-1-AAAA", "Demow"];
       const M: [string, string] = ["Player-2-BBBB", "Demow-Area52-US"];
