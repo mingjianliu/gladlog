@@ -2151,5 +2151,13 @@
  *  press's `lasts` no longer hands off to the next press's own aura (Dream
  *  Breath read 2.5 s for a 22 s run). T460 changes the report only, not the
  *  prompt. See docs/prompt-version-history.md.
+ *
+ * v694 (2026-12-05; bundle 1 of the 12-02 round on dev/v0.3.0, pipeline
+ *  B284): 72 tickets' fact-layer fixes -- the round's playable end (T490),
+ *  [RES] rows before the end read the full log (T507, R148/R157), unseen
+ *  presses get their [PRESS] line (T483), racial controls file as controls
+ *  (T492), area-control landings fold across the second (T519), the
+ *  [HEALER EXPOSURE] burst label's legend (T445) and the rest. See
+ *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 693;
+export const PROMPT_VERSION = 694;
