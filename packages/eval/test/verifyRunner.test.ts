@@ -5,7 +5,7 @@
  * one a new check can break without any error: an accumulator its report reads
  * that `state()` does not carry reads empty after the merge.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -49,12 +49,22 @@ import {
   runIsolatedReport,
 } from "../scripts/verify/scanFailure";
 import {
+  chunkStatePath,
+  clearChunk,
+  codeIdentity,
+  finishedChunks,
+  isAnyWalkFile,
   isInsideDir,
   isWalkFile,
   makeStageDir,
   readSplitRun,
   removeWalk,
+  RESUME_FILE,
+  resumableSplit,
+  resumableWalkDir,
   STAGE_MARKER,
+  writeChunkState,
+  writeResume,
   writeSplit,
 } from "../scripts/verify/stage";
 
@@ -1033,7 +1043,9 @@ describe("the walk's own files (T263, B197 review 1 and 2, B198 review 2)", () =
     for (const f of [
       "walk.json",
       "split.json",
+      "resume.json",
       "w0.bin",
+      "w0.bin.tmp",
       "w12.bin",
       "w3.bin.gates.0",
       "w3.bin.corpusFactScan5.17",
@@ -1439,4 +1451,212 @@ describe("every accumulator a report reads crosses the merge", () => {
     );
     expect(lost).toEqual([]);
   });
+});
+
+describe("a walk that did not finish, resumed (T518)", () => {
+  const SCANS = ["gates"];
+  const files = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      shard: "s0",
+      name: `${i + 1}-1-1.txt`,
+      fileNo: i + 1,
+      round: 1,
+      ownerNo: i + 1,
+    }));
+
+  it("names any walk's files, whatever its chunks and scans, and nothing else", () => {
+    for (const f of [
+      "walk.json",
+      "split.json",
+      "resume.json",
+      "w0.bin",
+      "w27.bin.tmp",
+      "w27.bin.anyScan.3",
+    ])
+      expect(isAnyWalkFile(f), f).toBe(true);
+    for (const f of ["notes.txt", "w.bin", "w03.bin", "s0", "walk.json.bak"])
+      expect(isAnyWalkFile(f), f).toBe(false);
+  });
+
+  it("keeps a chunk's state whole or not at all, and clears only that chunk", () => {
+    const dir = mkdtempSync(join(tmpdir(), "verify-walk-"));
+    writeChunkState(chunkStatePath(dir, 1), Buffer.from("state"));
+    expect(readdirSync(dir)).toEqual(["w1.bin"]);
+    // a kill between the two writes leaves the temp file only: not finished
+    writeFileSync(join(dir, "w2.bin.tmp"), "half");
+    expect(finishedChunks(dir, 3)).toEqual([1]);
+    for (const f of [
+      "w1.bin.gates.0",
+      "w1.bin.gates.1",
+      "w10.bin",
+      "w10.bin.gates.0",
+      "w2.bin.gates.0",
+    ])
+      writeFileSync(join(dir, f), "x");
+    clearChunk(dir, 1);
+    expect(readdirSync(dir).sort()).toEqual([
+      "w10.bin",
+      "w10.bin.gates.0",
+      "w2.bin.gates.0",
+      "w2.bin.tmp",
+    ]);
+    clearChunk(dir, 2);
+    expect(readdirSync(dir).sort()).toEqual(["w10.bin", "w10.bin.gates.0"]);
+  });
+
+  it("resumes only the same walk of the same code over the same selection", () => {
+    const dir = mkdtempSync(join(tmpdir(), "verify-walk-"));
+    const sel = files(5);
+    const split = [sel.slice(0, 2), sel.slice(2, 3), sel.slice(3)];
+    writeSplit(dir, split);
+    // no resume.json: an older runner's walk, or one killed before it wrote it
+    expect(resumableSplit(dir, "W", "C", 3, sel)).toBeUndefined();
+    writeResume(dir, "W", "C");
+    expect(readdirSync(dir).sort()).toEqual([RESUME_FILE, "split.json"]);
+    expect(resumableSplit(dir, "W", "C", 3, sel)).toEqual(split);
+    expect(resumableSplit(dir, "W2", "C", 3, sel)).toBeUndefined();
+    expect(resumableSplit(dir, "W", "C2", 3, sel)).toBeUndefined();
+    expect(resumableSplit(dir, "W", null, 3, sel)).toBeUndefined();
+    expect(resumableSplit(dir, "W", "C", 2, sel)).toBeUndefined();
+    expect(resumableSplit(dir, "W", "C", 3, sel.slice(0, 4))).toBeUndefined();
+    const other = files(5);
+    other[4] = { ...other[4]!, ownerNo: 9 };
+    expect(resumableSplit(dir, "W", "C", 3, other)).toBeUndefined();
+    writeFileSync(join(dir, "split.json"), "[[");
+    expect(resumableSplit(dir, "W", "C", 3, sel)).toBeUndefined();
+  });
+
+  it("puts the walk beside --out, named after it", () => {
+    expect(resumableWalkDir("/a/b/reports")).toBe("/a/b/.verify-walk-reports");
+    expect(resumableWalkDir("/a/b/reports/")).toBe("/a/b/.verify-walk-reports");
+  });
+
+  it("names the code by commit, diff and untracked files, and nothing outside a repository", () => {
+    const id = codeIdentity(__dirname);
+    expect(id).toMatch(/^[0-9a-f]{40}\+[0-9a-f]{64}$/);
+    expect(codeIdentity(__dirname)).toBe(id);
+    expect(codeIdentity(mkdtempSync(join(tmpdir(), "verify-nogit-")))).toBe(
+      null,
+    );
+  });
+
+  const runArgs = (cap: string, out: string, ...more: string[]) => [
+    "--import",
+    "tsx",
+    join(SCRIPTS, "verify/run.ts"),
+    cap,
+    "--out",
+    out,
+    "--scans",
+    SCANS.join(","),
+    ...more,
+  ];
+  const run = (cap: string, out: string, ...more: string[]) =>
+    spawnSync(process.execPath, runArgs(cap, out, ...more), {
+      cwd: join(__dirname, ".."),
+      encoding: "utf8",
+    });
+  /** five archives, one owner view each */
+  const capture = (): string => {
+    const cap = mkdtempSync(join(tmpdir(), "verify-"));
+    const context = join(cap, "s0", "context");
+    mkdirSync(context, { recursive: true });
+    for (let i = 1; i <= 5; i++)
+      writeFileSync(join(context, `${i}-1-1.txt`), `/nowhere/${i}\nowner\n`);
+    return cap;
+  };
+  /** the run in its own process group, stopped with `signal` (to the whole
+   * group, as the job runner's cut does) once `chunks` chunks are done */
+  const stopAfter = (
+    cap: string,
+    out: string,
+    chunks: number,
+    signal: NodeJS.Signals,
+  ): Promise<string> =>
+    new Promise((done) => {
+      const p = spawn(
+        process.execPath,
+        runArgs(cap, out, "--workers", "1", "--chunks", "5"),
+        { cwd: join(__dirname, ".."), detached: true },
+      );
+      let err = "";
+      let sent = false;
+      p.stderr.on("data", (d: Buffer) => {
+        err += d.toString();
+        if (
+          !sent &&
+          (err.match(/verify: chunk \d+\/5 done/g) ?? []).length >= chunks
+        ) {
+          sent = true;
+          process.kill(-p.pid!, signal);
+        }
+      });
+      p.on("close", () => done(err));
+    });
+
+  for (const signal of ["SIGTERM", "SIGKILL"] as const)
+    it(`a walk stopped by ${signal} keeps its finished chunks, and the rerun walks only the others to the same reports`, async () => {
+      const cap = capture();
+      const whole = join(cap, "whole");
+      expect(run(cap, whole, "--workers", "1", "--chunks", "5").status).toBe(0);
+      const out = join(cap, "out");
+      const err = await stopAfter(cap, out, 2, signal);
+      const walkDir = join(cap, ".verify-walk-out");
+      const kept = finishedChunks(walkDir, 5);
+      expect(kept.length).toBeGreaterThanOrEqual(2);
+      expect(kept.length).toBeLessThan(5);
+      expect(existsSync(join(out, "gates.txt"))).toBe(false);
+      if (signal === "SIGTERM")
+        expect(err).toContain(
+          `kept the ${kept.length} of 5 chunks it finished in ${walkDir}`,
+        );
+
+      const again = run(cap, out, "--workers", "1", "--chunks", "5");
+      expect(again.status).toBe(0);
+      expect(again.stderr).toContain(
+        `resuming the walk in ${walkDir}: ${kept.length} of 5 chunks finished before, walking ${5 - kept.length}`,
+      );
+      expect(again.stdout).toContain("5/5 contexts");
+      expect(
+        (again.stderr.match(/verify: chunk \d+\/5 done/g) ?? []).length,
+      ).toBe(5 - kept.length);
+      for (const f of ["gates.txt", "gates.json"])
+        expect(readFileSync(join(out, f), "utf8")).toBe(
+          readFileSync(join(whole, f), "utf8"),
+        );
+      // the verdict took the walk with it
+      expect(existsSync(walkDir)).toBe(false);
+    }, 180_000);
+
+  it("walks again from the start when the kept walk is another one, and leaves a directory that holds anything else", () => {
+    const cap = capture();
+    const whole = join(cap, "whole");
+    expect(run(cap, whole, "--workers", "1", "--chunks", "5").status).toBe(0);
+    const out = join(cap, "out");
+    const walkDir = join(cap, ".verify-walk-out");
+    mkdirSync(walkDir);
+    // a walk of other code: its chunks must not be joined
+    writeSplit(
+      walkDir,
+      listContextFiles(cap).map((f) => [f]),
+    );
+    writeResume(walkDir, "another walk", "another code");
+    writeChunkState(chunkStatePath(walkDir, 0), Buffer.from("not a state"));
+    writeFileSync(join(walkDir, "w0.bin.gates.0"), "not a state");
+    const r = run(cap, out, "--workers", "1", "--chunks", "5");
+    expect(r.status).toBe(0);
+    expect(r.stderr).not.toContain("resuming");
+    for (const f of ["gates.txt", "gates.json"])
+      expect(readFileSync(join(out, f), "utf8")).toBe(
+        readFileSync(join(whole, f), "utf8"),
+      );
+    expect(existsSync(walkDir)).toBe(false);
+
+    mkdirSync(walkDir);
+    writeFileSync(join(walkDir, "notes.txt"), "mine\n");
+    const refused = run(cap, out, "--workers", "1", "--chunks", "5");
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("holds files that are not a walk's");
+    expect(readdirSync(walkDir)).toEqual(["notes.txt"]);
+  }, 180_000);
 });

@@ -24,7 +24,12 @@
  * what a join is rerun for); the reports do not depend on any of the three.
  * The parent cuts the walk once and records it (`split.json`) for every worker
  * and retry; a verdict takes the walk's own files out of its directory and
- * removes the directory only if that leaves it empty. `--files N` keeps the first N
+ * removes the directory only if that leaves it empty. A walk that did not finish
+ * (a signal, a dead worker, the memory watch, a SIGKILL) keeps the chunks it
+ * finished in `.verify-walk-<out's name>` beside `--out`; the next run with the
+ * same capture, selection, split, scan list and code walks only the chunks
+ * that directory lacks, then joins them all in run order (T518: a job cut by
+ * the window's hard stop no longer walks the corpus again). `--files N` keeps the first N
  * contexts (a quick pass); `--freeze` deep-freezes the rows, which proves no
  * check writes to what the owners and scans share; `--coverage` writes
  * `coverage.json` for `verify/coverSet.ts`.
@@ -35,7 +40,6 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -77,12 +81,20 @@ import {
 } from "./scanFailure";
 import {
   chunkStatePath,
+  clearChunk,
+  codeIdentity,
+  finishedChunks,
+  isAnyWalkFile,
   isInsideDir,
   makeStageDir,
   readSplitRun,
   removeWalk,
+  resumableSplit,
+  resumableWalkDir,
   STAGE_MARKER,
   WALK_FILE,
+  writeChunkState,
+  writeResume,
   writeSplit,
 } from "./stage";
 import { timed, timing } from "./timing";
@@ -291,7 +303,9 @@ async function worker(k: number, n: number, statePath: string): Promise<void> {
   );
   tracker?.step(archive, named);
   flush();
-  writeFileSync(
+  // last, and whole or not at all: its presence is what marks the chunk
+  // finished for a resume (T518)
+  writeChunkState(
     statePath,
     serialize({
       unmapped,
@@ -533,9 +547,36 @@ async function main(): Promise<void> {
       process.exit(1);
     }
   }
-  const tmp = JOIN_FROM
-    ? resolve(JOIN_FROM)
-    : mkdtempSync(join(dirname(resolve(OUT!)), ".verify-"));
+  /** the code this walk runs; a walk of other code is never resumed */
+  const code = JOIN_FROM ? null : codeIdentity(import.meta.dirname);
+  /** chunks a walk this one repeats finished before it stopped (T518) */
+  let resumed: number[] = [];
+  /** the walk's directory: the kept walk to join, or this run's own beside
+   * `--out`, where a rerun finds the chunks it finished */
+  const tmp = JOIN_FROM ? resolve(JOIN_FROM) : resumableWalkDir(OUT!);
+  if (!JOIN_FROM) {
+    const kept = existsSync(tmp)
+      ? resumableSplit(tmp, walk, code, CHUNKS, selected)
+      : undefined;
+    if (kept) {
+      // the recorded cut, never a new one: the finished chunks were cut by it
+      split = kept;
+      resumed = finishedChunks(tmp, CHUNKS);
+    } else if (existsSync(tmp)) {
+      // another walk's (other capture, scans, split or code): its chunks
+      // cannot join this one. Cleared only when it holds nothing but walk
+      // files, never recursively through something else.
+      const foreign = readdirSync(tmp).filter((n) => !isAnyWalkFile(n));
+      if (foreign.length > 0) {
+        console.error(
+          `verify: ${tmp} holds files that are not a walk's (${foreign.slice(0, 3).join(", ")}), left as it is; move it away to run`,
+        );
+        process.exit(1);
+      }
+      for (const n of readdirSync(tmp)) rmSync(join(tmp, n), { force: true });
+    }
+    mkdirSync(tmp, { recursive: true });
+  }
   // a kept walk and the reports joined from it stay apart (the directories
   // themselves, whatever the two paths spell). The verdict takes the walk's
   // own files out of the kept directory and nothing else (`removeWalk`).
@@ -560,11 +601,26 @@ async function main(): Promise<void> {
    * The walk's own files are those of this run's chunks and scans: a joined
    * walk's `walk.json` is this run's, character for character (refused
    * above otherwise), so both are what the kept walk recorded. */
+  /** the signal handler and the `finally` below both get here on a stop:
+   * once is the whole of it */
+  let dropped = false;
   const dropTmp = (): void => {
+    if (dropped) return;
+    dropped = true;
     if (stage) rmSync(stage, { recursive: true, force: true });
     if (walked && !judged)
       console.error(
-        `verify: the walk finished and the join did not; kept its states, join them with --join-from ${tmp}`,
+        `verify: the walk finished and the join did not; kept its states, join them with --join-from ${tmp} (or rerun: the same run walks nothing again)`,
+      );
+    else if (
+      !walked &&
+      !JOIN_FROM &&
+      code !== null &&
+      existsSync(tmp) &&
+      finishedChunks(tmp, CHUNKS).length > 0
+    )
+      console.error(
+        `verify: the walk did not finish; kept the ${finishedChunks(tmp, CHUNKS).length} of ${CHUNKS} chunks it finished in ${tmp}: a rerun with the same arguments and code walks only the others`,
       );
     else if (
       !removeWalk(
@@ -611,10 +667,25 @@ async function main(): Promise<void> {
     const paths = Array.from({ length: CHUNKS }, (_, k) =>
       chunkStatePath(tmp, k),
     );
-    if (split) writeSplit(tmp, split);
+    // a fresh walk records its cut, then itself: a directory with
+    // `resume.json` always has the split it names
+    if (split && resumed.length === 0 && !JOIN_FROM) {
+      writeSplit(tmp, split);
+      if (code !== null) writeResume(tmp, walk, code);
+    }
     // the one shutdown: it also kills, after 5 s, a worker SIGTERM left
     const stopWatch = watchMemory(children, () => void stopWorkers());
     try {
+      const kept = new Set(resumed);
+      /** the chunks this run walks: all of them, or those a stopped walk of
+       * the same run did not finish */
+      const todo = Array.from({ length: CHUNKS }, (_, k) => k).filter(
+        (k) => !kept.has(k),
+      );
+      if (!JOIN_FROM && resumed.length > 0)
+        console.error(
+          `verify: resuming the walk in ${tmp}: ${resumed.length} of ${CHUNKS} chunks finished before, walking ${todo.length}`,
+        );
       let next = 0;
       let dead = false;
       const walkStart = Date.now();
@@ -624,8 +695,10 @@ async function main(): Promise<void> {
       /** one of `WORKERS` lanes: the next chunk not yet taken, until none is
        * left or a chunk died */
       const lane = async (): Promise<void> => {
-        while (next < CHUNKS && !dead && !stopping) {
-          const k = next++;
+        while (next < todo.length && !dead && !stopping) {
+          const k = todo[next++]!;
+          // what an unfinished walk of this chunk left goes first
+          clearChunk(tmp, k);
           for (let attempt = 1; ; attempt++)
             try {
               const c0 = Date.now();
@@ -653,11 +726,10 @@ async function main(): Promise<void> {
         laneEnds.push(Math.round((Date.now() - walkStart) / 1000));
       };
       if (!JOIN_FROM) {
-        await Promise.all(
-          Array.from({ length: Math.min(WORKERS, CHUNKS) }, lane),
-        );
+        const lanes = Math.min(WORKERS, todo.length);
+        await Promise.all(Array.from({ length: lanes }, lane));
         console.error(
-          `verify: ${CHUNKS} chunks on ${Math.min(WORKERS, CHUNKS)} workers; workers finished at ${laneEnds.join(", ")} s (tail ${laneEnds.at(-1)! - laneEnds[0]!} s)`,
+          `verify: ${CHUNKS} chunks on ${lanes} workers; workers finished at ${laneEnds.join(", ")} s (tail ${lanes > 0 ? laneEnds.at(-1)! - laneEnds[0]! : 0} s)`,
         );
         // a worker that exited 0 as the stop began fails no lane
         if (stopping) throw new Error("verify: the walk was stopped");
