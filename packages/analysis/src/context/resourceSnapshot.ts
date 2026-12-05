@@ -41,6 +41,7 @@ import {
   pressSpentBy,
   readyAfterReductions,
   specToString,
+  unreleasedHoldMs,
   warpClock,
 } from "../utils/cooldowns";
 import { positionalWallReach } from "../utils/deathOutcomeAnalysis";
@@ -468,7 +469,17 @@ export function buildPlayerLoadout(
   // coach can judge usage — a castable tool never used in the match is tagged [UNUSED].
   const ownerCastIds = new Set<string>();
   for (const e of owner.spellCastEvents ?? []) {
-    if (e.spellId) ownerCastIds.add(e.spellId);
+    if (!e.spellId) continue;
+    // T487 (codex 85-tk-L9-T487-2 #2): a press under a talent's variant id
+    // reaches the ability through the alias (`getPvpToolkit`); a hold of it
+    // cut short spent nothing (`unreleasedHoldMs`, the ledger's reading) and
+    // is no use of the tool. A base-id row keeps its reading.
+    if (
+      canonicalSpellId(e.spellId, logEpochMs) !== e.spellId &&
+      unreleasedHoldMs(owner, e.spellId, [e.logLine.timestamp]).length > 0
+    )
+      continue;
+    ownerCastIds.add(e.spellId);
   }
   const toolkit = getPvpToolkit(
     owner.info?.pvpTalents,
