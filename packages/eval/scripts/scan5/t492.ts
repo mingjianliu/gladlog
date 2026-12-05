@@ -27,10 +27,13 @@
  *    the round. Violations (wsl2 check T492-3, both printed by the first
  *    fix): `[CC CAST] beside the cast line` — the press has its cast line
  *    and a later landing group still printed one of its own (d4244239 r1
- *    0:41); `an enemy listed twice` — one label twice after `→` (5dcb71bc r5
- *    0:13 `→ 6(HPaladin), 6(HPaladin) [2 enemies]`).
+ *    0:41; the cast line of the same presser stands in that second or the
+ *    `CAST_LINE_BEFORE_S` before); `an enemy listed twice` — one label twice
+ *    in the target list after `→` (5dcb71bc r5 0:13 `→ 6(HPaladin),
+ *    6(HPaladin) [2 enemies]`).
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { AOE_CC_FOLD_WINDOW_S } from "@gladlog/analysis/src/utils/drAnalysis";
 import {
   isRacialControlPress,
   offKitControlCooldowns,
@@ -50,6 +53,13 @@ export const CHECKS = [
 
 const LINE_AT = /^\s*(\d+):(\d\d)\s+(.*)$/;
 const CC_CAST_LINE = /\[(YOU|TEAM)\] \[CC\]/;
+/** whole seconds a cast line can stand before a landing line of its press:
+ * the longest fold window (`AOE_CC_FOLD_WINDOW_S`), rounded up over the
+ * second's floor */
+const CAST_LINE_BEFORE_S =
+  Math.ceil(
+    Math.max(...Object.values(AOE_CC_FOLD_WINDOW_S).map((w) => w.toS)),
+  ) + 1;
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
@@ -128,38 +138,53 @@ export function run(ctx: IRoundCtx): void {
       const name = getEnglishSpellName(cd.spellId, "");
       if (name && isRacialControlPress(cd.spellId)) racialNames.add(name);
     }
-  for (const l of timed) {
-    const isCast = CC_CAST_LINE.test(l.text);
-    const isAoe = l.text.includes("[CC CAST]");
-    if (!isCast && !isAoe) continue;
-    const name = [...racialNames].find((n) => l.text.includes(n));
-    if (!name) continue;
+  // the target list alone: what follows the first `[` is an annotation that
+  // names units again (`[2 enemies]`, the DR note — codex 85-tk-L8-T492-4 #1,
+  // 0cfef4d1 r5 1:56, a correct War Stomp line read as a duplicate)
+  const targetLabels = (text: string): string[] =>
+    (text.split("→")[1] ?? "").split("[")[0]!.match(/\d+\([A-Za-z]+\)/g) ?? [];
+  const racialLines = timed
+    .map((l) => ({
+      ...l,
+      isAoe: l.text.includes("[CC CAST]"),
+      name: [...racialNames].find((n) => l.text.includes(n)),
+    }))
+    .filter(
+      (l): l is typeof l & { name: string } =>
+        l.name !== undefined && (l.isAoe || CC_CAST_LINE.test(l.text)),
+    );
+  for (const l of racialLines) {
     ctx.bump(L);
-    const labels =
-      (l.text.split("→")[1] ?? "").match(/\d+\([A-Za-z]+\)/g) ?? [];
-    const kind = isAoe
-      ? "[CC CAST] beside the cast line"
-      : new Set(labels).size !== labels.length
-        ? "an enemy listed twice"
-        : undefined;
-    if (isAoe && new Set(labels).size !== labels.length)
+    const labels = targetLabels(l.text);
+    const kinds: string[] = [];
+    if (new Set(labels).size !== labels.length)
+      kinds.push("an enemy listed twice");
+    // beside a cast line: the same racial, the same presser, the cast line in
+    // the `[CC CAST]` line's second or the `CAST_LINE_BEFORE_S` before it (a
+    // landing with no press line near it is the landing's own line — codex
+    // 85-tk-L8-T492-4 #2)
+    if (
+      l.isAoe &&
+      racialLines.some(
+        (c) =>
+          !c.isAoe &&
+          c.name === l.name &&
+          l.t - c.t >= 0 &&
+          l.t - c.t <= CAST_LINE_BEFORE_S &&
+          pressLineCaster(c.text, c.name, ownerPid) ===
+            pressLineCaster(l.text, l.name, ownerPid),
+      )
+    )
+      kinds.push("[CC CAST] beside the cast line");
+    for (const kind of kinds)
       ctx.violate(
         L,
-        `an enemy listed twice: ${name}`,
+        `${kind}: ${l.name}`,
         ctx.start + l.t * 1000,
-        `${ctx.roundKey}|${name}|${l.t}|twice-aoe`,
-        `${name} at ${l.t}s`,
+        `${ctx.roundKey}|${l.name}|${l.t}|${kind}`,
+        `${l.name} at ${l.t}s`,
         l.text.slice(0, 200),
       );
-    if (!kind) continue;
-    ctx.violate(
-      L,
-      `${kind}: ${name}`,
-      ctx.start + l.t * 1000,
-      `${ctx.roundKey}|${name}|${l.t}|${kind}`,
-      `${name} at ${l.t}s`,
-      l.text.slice(0, 200),
-    );
   }
   for (const p of presses) {
     if (!isRacialControlPress(p.spellId)) continue;
