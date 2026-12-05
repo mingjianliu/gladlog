@@ -9615,13 +9615,13 @@ counterfactual); the prompt is unchanged (cover 0 lines). The bump only rotates
 the cache for the matches whose empower lines changed.
 
 v694 (2026-12-05; bundle 1 of the 12-02 round on dev/v0.3.0, pipeline B284,
-assembled by linear cherry-pick onto 2dc191799). Members (72): T328 T343 T405
+assembled by linear cherry-pick onto 2dc191799). Members (73): T328 T343 T405
 T409 T422 T423 T424 T425 T426 T427 T428 T429 T430 T431 T434 T435 T436 T437
 T438 T439 T440 T441 T443 T444 T445 T446 T447 T448 T450 T453 T461 T462 T464
 T465 T467 T468 T471 T473 T474 T475 T476 T479 T480 T481 T482 T484 T486 T488
 T489 T493 T495 T500 T501 T502 T503 T504 T506 T509 T510 T512 (first 60), then
 deltas T451 T452 T477 T469 (+ T446 round-index delta) T483 (+ shared-reader
-delta) T494 T514 T518 T492 T519 T490 T507. Headline reader-visible changes:
+delta) T494 T514 T518 T492 T519 T490 T507 T491. Headline reader-visible changes:
 the round's playable end is the instant the round was decided (T490's
 roundOverAmong: the death no trade answers, carried to the trading death when
 trades overlap; a player leaving; or Solo Shuffle's first death), and in a
@@ -9635,7 +9635,11 @@ press made while its player was out of the log's sight gets its [PRESS] line
 (T483); an enemy racial control files as a control, not a [PRESS] (T492,
 R127); an area control's landing logged just past the press's second folds
 into its cast line (T519); a legend entry says the [HEALER EXPOSURE] burst
-label is relative to the whole round (T445, GH #225 R4). Corpus (check
+label is relative to the whole round (T445, GH #225 R4); Unstable
+Affliction's dispel backlash is its own ability in Top sources, the death
+lines and the desktop's damage tables, still counted in total damage (T491;
+R126, R159). T491-4 (a6732ba9d vs bundle1-pre): 57 | 78 lines moved, every
+one the backlash label; gates diff 0. Corpus (check
 B284-1, WSL1, 2dc191799 -> 417997464, the first 60): in-total violations 605
 9917 -> 408, 1215 9279 -> 858; every rise inventory-only (Shimmer
 backBeforeNextSplit 0 -> 3 is T513's open class); gates diff is only

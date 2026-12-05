@@ -2153,12 +2153,13 @@
  *  prompt. See docs/prompt-version-history.md.
  *
  * v694 (2026-12-05; bundle 1 of the 12-02 round on dev/v0.3.0, pipeline
- *  B284): 72 tickets' fact-layer fixes -- the round's playable end (T490),
+ *  B284): 73 tickets' fact-layer fixes -- the round's playable end (T490),
  *  a [RES] row's `enemy:` field before the end reads the full log (T507,
  *  R148/R157), unseen
  *  presses get their [PRESS] line (T483), racial controls file as controls
  *  (T492), area-control landings fold across the second (T519), the
- *  [HEALER EXPOSURE] burst label's legend (T445) and the rest. See
+ *  [HEALER EXPOSURE] burst label's legend (T445), UA's dispel backlash as
+ *  its own ability (T491) and the rest. See
  *  docs/prompt-version-history.md.
  */
 export const PROMPT_VERSION = 694;
