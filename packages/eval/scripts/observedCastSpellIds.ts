@@ -13,12 +13,17 @@
  *
  * Usage: tsx observedCastSpellIds.ts --manifest <file> [--manifest <file> …]
  *   > packages/analysis/src/data/observedCastSpellIdsGenerated.json
- * A file that fails to read or parse is counted and skipped (stderr).
+ * A file that fails to read or parse is counted in `skipped` and named on
+ * stderr; the run then exits non-zero (`unreadableLog`, pipeline T451).
  */
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
-import { readFileSync } from "fs";
 import { basename } from "path";
-import { gunzipSync } from "zlib";
+
+import {
+  forEachLogFileLine,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 
 const argv = process.argv.slice(2);
 const manifests = argv.flatMap((a, i) =>
@@ -30,12 +35,7 @@ if (manifests.length === 0) {
 }
 const files = [
   ...new Set(
-    manifests.flatMap((m) =>
-      readFileSync(m, "utf8")
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean),
-    ),
+    manifests.flatMap((m) => readManifest(m)),
   ),
 ];
 const ids = new Set<number>();
@@ -48,13 +48,11 @@ for (const f of files) {
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
   try {
-    const raw = readFileSync(f);
-    const text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-    for (const line of text.split("\n")) parser.push(line);
+    forEachLogFileLine(f, (line) => parser.push(line));
     parser.end();
   } catch (e) {
     nFailed++;
-    console.error(`skip ${f}: ${e instanceof Error ? e.message : String(e)}`);
+    unreadableLog(f, e);
     continue;
   }
   nFiles++;

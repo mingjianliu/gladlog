@@ -13,9 +13,8 @@
  * Usage: npx tsx packages/eval/scripts/hiddenPressRefusedScan.ts --manifest <m> [--out <rows.txt>]
  */
 /* eslint-disable @typescript-eslint/no-explicit-any -- legacy parse objects */
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import {
@@ -28,16 +27,18 @@ import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 
+import {
+  forEachLogFileLine,
+  readManifest,
+  unreadableLog,
+} from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
 const outPath = arg("--out", "");
 
 await ensureAnalysisData();
-const files = readFileSync(manifest, "utf8")
-  .split("\n")
-  .map((s) => s.trim())
-  .filter(Boolean);
+const files = readManifest(manifest);
 
 const byId = new Map<string, { refused: boolean; n: number; rounds: number }>();
 const rows: string[] = [];
@@ -49,15 +50,13 @@ for (const f of files) {
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
   parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-  let text: string;
   try {
-    const raw = readFileSync(resolve(f));
-    text = (f.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8");
-  } catch {
+    forEachLogFileLine(resolve(f), (line) => parser.push(line));
+  } catch (e) {
+    unreadableLog(f, e);
     continue;
   }
   nFiles++;
-  for (const line of text.split("\n")) parser.push(line);
   parser.end();
   const tag = f.split("/").pop()!.slice(0, 8);
   items.forEach((m, ri) => {
