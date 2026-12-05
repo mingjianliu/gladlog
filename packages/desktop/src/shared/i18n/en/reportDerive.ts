@@ -126,6 +126,7 @@ export const enReportDerive = {
   // ── shared spell fallbacks ──
   "report.spell.melee": "Melee",
   "report.spell.absorb": "Absorb",
+  "report.spell.dispelBacklashSuffix": " (dispel backlash)",
 
   // ── pressureLanes.ts ──
   "report.pressure.trinketAvailable": "trinket ready",

@@ -1,6 +1,7 @@
 import { getEnglishSpellName } from "@gladlog/analysis";
+import { backlashSharesDebuffName } from "@gladlog/analysis/src/data/backlashCc";
 
-import type { Language } from "../../../../shared/i18n";
+import { type Language, translate } from "../../../../shared/i18n";
 
 /**
  * A log spell name in the UI language (spec §8 item 1).
@@ -19,6 +20,36 @@ import type { Language } from "../../../../shared/i18n";
  * Per row in big lists: two hash lookups, no allocation.
  */
 export function spellLabel(
+  spellId: string | number | null | undefined,
+  logName: string | null | undefined,
+  lang: Language,
+): string {
+  return withBacklashSuffix(
+    spellId,
+    spellLabelOf(spellId, logName, lang),
+    lang,
+  );
+}
+
+/** User ruling 12-05 「桌面也单列」 (R126 on the desktop): a dispel backlash
+ * named like its debuff (Unstable Affliction's 196364) is its own ability —
+ * "Unstable Affliction (dispel backlash)" / "…（驱散反噬）" — in every list,
+ * recap and grouping key that reads this name
+ * (`backlashSharesDebuffName`, the prompt's own test). */
+export function withBacklashSuffix(
+  spellId: string | number | null | undefined,
+  name: string,
+  lang: Language,
+): string {
+  const id = spellId == null ? "" : String(spellId);
+  return name &&
+    id !== "" &&
+    backlashSharesDebuffName(id, (x) => getEnglishSpellName(x, null))
+    ? `${name}${translate(lang, "report.spell.dispelBacklashSuffix")}`
+    : name;
+}
+
+function spellLabelOf(
   spellId: string | number | null | undefined,
   logName: string | null | undefined,
   lang: Language,

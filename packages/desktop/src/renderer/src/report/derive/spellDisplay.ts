@@ -1,7 +1,7 @@
 import { getEnglishSpellName } from "@gladlog/analysis";
 
 import type { Language } from "../../../../shared/i18n";
-import { spellLabel } from "./spellLabel";
+import { spellLabel, withBacklashSuffix } from "./spellLabel";
 
 /** Single source for spell names in the render layer (P2-1): by default it
  * returns the logged name verbatim (same criterion as the GCD lanes and the
@@ -15,8 +15,18 @@ export function displaySpellName(
   logName: string | null | undefined,
   lang: Language = "zh",
 ): string {
-  return (
-    (lang === "en" ? spellLabel(spellId, logName, lang) : logName) ||
-    getEnglishSpellName(spellId ?? "", null)
+  if (lang === "en")
+    return (
+      spellLabel(spellId, logName, lang) ||
+      withBacklashSuffix(
+        spellId,
+        getEnglishSpellName(spellId ?? "", null),
+        lang,
+      )
+    );
+  return withBacklashSuffix(
+    spellId,
+    logName || getEnglishSpellName(spellId ?? "", null),
+    lang,
   );
 }

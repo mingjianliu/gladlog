@@ -106,6 +106,7 @@ export const zhReportDerive = {
   // ── shared spell fallbacks (ccBreakDash.ts / detailBreakdown.ts) ──
   "report.spell.melee": "近战",
   "report.spell.absorb": "吸收",
+  "report.spell.dispelBacklashSuffix": "（驱散反噬）",
 
   // ── pressureLanes.ts (healer-exposure hover text) ──
   "report.pressure.trinketAvailable": "饰品在手",

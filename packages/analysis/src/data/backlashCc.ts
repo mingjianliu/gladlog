@@ -61,6 +61,22 @@ export const BACKLASH_DEBUFF_OF: ReadonlyMap<string, string> = new Map(
  * The suffix the label takes. */
 export const BACKLASH_DAMAGE_SUFFIX = " (dispel backlash)";
 
+/** R126: does this damage spell take `BACKLASH_DAMAGE_SUFFIX` — a backlash
+ * aura whose English name is its debuff's (196364 "Unstable Affliction" like
+ * the DoT 1259790; Sin and Punishment keeps its own name)? `englishNameOf`
+ * resolves an id (this module stays dependency-free). The one test of
+ * `damageSpellLabel` (prompt) and the desktop's `spellLabel` /
+ * `displaySpellName` (user ruling 12-05 「桌面也单列」). */
+export function backlashSharesDebuffName(
+  spellId: string,
+  englishNameOf: (id: string) => string,
+): boolean {
+  const debuff = BACKLASH_DEBUFF_OF.get(spellId);
+  return (
+    debuff !== undefined && englishNameOf(debuff) === englishNameOf(spellId)
+  );
+}
+
 /** Pipeline T392, user ruling 2026-11-30: is this aura a dispel backlash —
  * the control a unit takes from its own dispel (Sin and Punishment 87204,
  * the Unstable Affliction silence 196364)? Such a control is the dispeller's

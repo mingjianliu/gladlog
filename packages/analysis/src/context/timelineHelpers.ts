@@ -11,7 +11,10 @@ import {
 import { saveCoversPressureOn } from "../analysis/candidates/cooldownTiming";
 import { DEATH_CC_LOOKBACK_S } from "../analysis/candidates/death";
 import { isNotMajorDefensive } from "../data/abilityProfile";
-import { BACKLASH_DAMAGE_SUFFIX, BACKLASH_DEBUFF_OF } from "../data/backlashCc";
+import {
+  BACKLASH_DAMAGE_SUFFIX,
+  backlashSharesDebuffName,
+} from "../data/backlashCc";
 import { ownEffectAurasOfCast } from "../data/castEffectAuras";
 import {
   CHANNELED_SPELL_IDS,
@@ -1945,8 +1948,9 @@ export function damageSpellLabel(
   spellName: string | null | undefined,
 ): string {
   const name = getEnglishSpellName(spellId, spellName);
-  const debuff = BACKLASH_DEBUFF_OF.get(spellId);
-  return debuff !== undefined && getEnglishSpellName(debuff, "") === name
+  return backlashSharesDebuffName(spellId, (id) =>
+    id === spellId ? name : getEnglishSpellName(id, ""),
+  )
     ? `${name}${BACKLASH_DAMAGE_SUFFIX}`
     : name;
 }
