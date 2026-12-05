@@ -66,10 +66,16 @@ export function prepareAoeCcFolding(
       } else if (
         toRenderSecond(aoe.atSeconds) !== castSec &&
         // a landing logged just past the second's edge is still this
-        // press's (T519: a fear 1 ms after a press at m:ss.999)
+        // press's (T519: a fear 1 ms after a press at m:ss.999) — rows the
+        // presser itself wrote only: a summon's control of the next second
+        // stays its own line (codex 85-tk-L8-T519-1 #2), and the bound is
+        // read in whole milliseconds (#5: 0.250 s in floats is 250.0000000002)
         !(
+          casterUnitId !== undefined &&
+          aoe.sourceUnitId === casterUnitId &&
           aoe.atSeconds >= castTimeSeconds &&
-          (aoe.atSeconds - castTimeSeconds) * 1000 <= AOE_CC_FOLD_LATENCY_MS
+          Math.round((aoe.atSeconds - castTimeSeconds) * 1000) <=
+            AOE_CC_FOLD_LATENCY_MS
         )
       )
         return false;

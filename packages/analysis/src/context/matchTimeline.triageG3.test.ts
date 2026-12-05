@@ -1143,7 +1143,7 @@ describe("T492 (裁决 R127): 名册外的控制技按键(种族技)按控制技
   });
 
   describe("T519: 落点比按键晚几毫秒、跨过整秒", () => {
-    const run = (landAt: number) => {
+    const run = (landAt: number, source: string = ME[0]) => {
       const owner = mkUnit(ME[0], ME[1], {
         spellCastEvents: [
           ev(LogEvent.SPELL_CAST_SUCCESS, WAR_STOMP, 15_991, ME, ["", ""]),
@@ -1164,7 +1164,7 @@ describe("T492 (裁决 R127): 名册外的控制技按键(种族技)按控制技
                   spellId: WAR_STOMP,
                   spellName: "War Stomp",
                   casterName: ME[1],
-                  sourceUnitId: ME[0],
+                  sourceUnitId: source,
                   durationSeconds: 2,
                   drInfo: { category: "Stun", level: "Full", sequenceIndex: 0 },
                 },
@@ -1181,6 +1181,16 @@ describe("T492 (裁决 R127): 名册外的控制技按键(种族技)按控制技
       const you = lines.filter((l) => l.includes("[YOU] [CC]"));
       expect(you).toHaveLength(1);
       expect(you[0]).toContain("→");
+      expect(lines.some((l) => l.includes("[CC CAST]"))).toBe(false);
+    });
+
+    it("codex T519-1 #2: 下一秒的落点是自己召唤物写的 —— 不并，仍是它自己的一行", () => {
+      const lines = run(16.016, "Creature-0-0-0-0-1-0000000001");
+      expect(lines.some((l) => l.includes("[CC CAST]"))).toBe(true);
+    });
+
+    it("codex T519-1 #5: 正好晚 AOE_CC_FOLD_LATENCY_MS 也并(按整毫秒比)", () => {
+      const lines = run(15.991 + AOE_CC_FOLD_LATENCY_MS / 1000);
       expect(lines.some((l) => l.includes("[CC CAST]"))).toBe(false);
     });
 
