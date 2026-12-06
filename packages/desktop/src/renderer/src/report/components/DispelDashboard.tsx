@@ -18,7 +18,7 @@ function InstanceList({
   return (
     <div className="rpt-stats-detail-group">
       {items.map((i, k) => (
-        <span key={k} className="rpt-stats-detail-item">
+        <span key={k} className="rpt-stats-detail-item rpt-dispel-instance">
           <span className="rpt-stats-detail-t">{fmtTime(i.tS)}</span>{" "}
           {i.parts ? <SpellMessage parts={i.parts} /> : i.label}
           {i.afterAnalysedEnd && (

@@ -2952,6 +2952,12 @@ pre {
   font-size: 12px;
   white-space: nowrap;
 }
+/* A dispel row can carry several conditions before its replay button. */
+.rpt-dispel-instance {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .rpt-stats-detail-t {
   color: var(--accent);
 }
