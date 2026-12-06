@@ -490,6 +490,45 @@ describe("local AI backends", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("surfaces the final Claude authentication error from stdout", async () => {
+    const run: Runner = async (_file, _args, _stdin, opts) => {
+      opts?.onStdoutLine?.(
+        JSON.stringify({
+          type: "result",
+          is_error: true,
+          result: "Failed to authenticate: this login reached its time limit.",
+        }),
+      );
+      throw new Error("claude.exe exited 1: ");
+    };
+    await expect(
+      collect(claudeCliClientFactory({ cmd: "claude", run, lang: "en" })),
+    ).rejects.toThrow(
+      /^Failed to authenticate: this login reached its time limit\. Run claude auth login to sign in again\.$/,
+    );
+  });
+
+  it("reads the agy deadline diagnostic past the stderr preview limit", async () => {
+    const pending = withVersionHint(
+      () => defaultRun("agy.exe", [], ""),
+      "agy",
+      Promise.resolve({ ok: true, version: "1.0" }),
+      "en",
+    );
+    const child = vi.mocked(spawn).mock.results.at(-1)!.value;
+    child.stderr.emit(
+      "data",
+      Buffer.from(
+        "x".repeat(350) +
+          '\nAGY_ERROR: {"short_error":"partial output","status":"DEADLINE_EXCEEDED"}',
+      ),
+    );
+    child.emit("close", 3);
+    await expect(pending).rejects.toThrow(
+      /^agy timed out waiting for a complete response\.$/,
+    );
+  });
+
   it("agy strips the [agy-run] header line", async () => {
     const run: Runner = async () =>
       "[agy-run] role=ask model=x\nREAL BODY\nmore";
@@ -510,7 +549,7 @@ describe("local AI backends", () => {
       "--model",
       "m",
       "--timeout",
-      "110",
+      "290",
       "hi",
     ]);
   });
@@ -565,7 +604,7 @@ describe("local AI backends", () => {
     expect(gotArgs[gotArgs.indexOf("--model") + 1]).toBe("m");
     expect(gotArgs).toContain("--new-project");
     expect(gotArgs).toContain("--sandbox");
-    expect(gotArgs[gotArgs.indexOf("--print-timeout") + 1]).toBe("110s");
+    expect(gotArgs[gotArgs.indexOf("--print-timeout") + 1]).toBe("290s");
   });
 
   it("agy 直调:--model 传 agy 自己的模型 id(gemini-4-carbon-high,不传显示名)", async () => {
@@ -1326,6 +1365,7 @@ describe("continueCliChat", () => {
       run,
     });
     expect(out).toBe("回答");
+    expect(calls[0]![calls[0]!.indexOf("--print-timeout") + 1]).toBe("290s");
     expect(calls[0]).toContain("--conversation");
     expect(calls[0]).toContain("conv-1");
     expect(calls[0]).not.toContain("--new-project");

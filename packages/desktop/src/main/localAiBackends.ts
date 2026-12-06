@@ -25,6 +25,20 @@ import {
 // `claude -p` carries agentic overhead and is slow on big prompts (minutes);
 // agy/Gemini is much faster. Generous ceiling so a real completion can land.
 const TIMEOUT_MS = 300_000;
+// Leave the CLI time to print its diagnostic before the process watchdog kills it.
+const AGY_PRINT_SECONDS = TIMEOUT_MS / 1000 - 10;
+
+class BackendDiagnostic extends Error {}
+
+class CliExitError extends Error {
+  constructor(
+    file: string,
+    code: number | null,
+    readonly stderr: string,
+  ) {
+    super(`${file} exited ${code}: ${stderr.slice(0, 300)}`);
+  }
+}
 // Auto-incrementing sequence for codex `-o` temp file names: one main process
 // can have two streams in flight at once (onRunAll firing analysis + compare
 // together is a real scenario), and plain Date.now()+pid collides within the
@@ -58,12 +72,7 @@ const CODEX_OUT_SPILL_DIR = join(tmpdir(), "gladlog-codex-out");
 // spill inside the module, not at import time — tests import this module
 // heavily and never spill, and should not pay that cost / side effect).
 const sweptSpillDirs = new Set<string>();
-// Staleness criterion: agy runs with --print-timeout 110s and codex with an
-// overall TIMEOUT_MS of 300s, so the lifetime of a spill file in a normal call
-// is on the order of "the duration of the function call"; 1 hour is tens of
-// times that margin — a file older than that can only be a leftover from a
-// previous process that was killed / crashed and exited before reaching the
-// finally cleanup (a full match prompt, containing match data).
+// One hour is well beyond the five-minute process watchdog.
 const STALE_SPILL_MS = 60 * 60 * 1000;
 
 /**
@@ -279,7 +288,7 @@ export const defaultRun: Runner = (file, args, stdin, opts) =>
     };
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      reject(new Error(`${file} timed out after ${TIMEOUT_MS}ms`));
+      reject(new BackendDiagnostic(`${file} timed out after ${TIMEOUT_MS}ms`));
     }, TIMEOUT_MS);
     const onAbort = () => {
       clearTimeout(timer);
@@ -314,8 +323,10 @@ export const defaultRun: Runner = (file, args, stdin, opts) =>
       if (code === 0) resolve(Buffer.concat(outChunks).toString("utf8"));
       else
         reject(
-          new Error(
-            `${file} exited ${code}: ${Buffer.concat(errChunks).toString("utf8").slice(0, 300)}`,
+          new CliExitError(
+            file,
+            code,
+            Buffer.concat(errChunks).toString("utf8"),
           ),
         );
     });
@@ -392,6 +403,29 @@ export async function withVersionHint<T>(
     // (which would defeat the whole point of making coach chat abortable, via
     // our own error-wrapping layer). Fixed in coach-chat task-5 review.
     if (msg === "aborted") throw e instanceof Error ? e : new Error(msg);
+    if (e instanceof BackendDiagnostic) throw e;
+    if (tool === "agy") {
+      const stderr = e instanceof CliExitError ? e.stderr : msg;
+      const payload = /AGY_ERROR:[ \t]*(\{[^\r\n]*\})/.exec(stderr)?.[1];
+      if (payload) {
+        let diagnostic;
+        try {
+          diagnostic = JSON.parse(payload);
+        } catch {
+          // Older or truncated diagnostics fall through to the original stderr.
+        }
+        if (
+          typeof diagnostic?.status === "string" &&
+          diagnostic.status.startsWith("DEADLINE")
+        )
+          throw new BackendDiagnostic(translate(lang, "errors.ai.agyTimeout"));
+        if (
+          typeof diagnostic?.short_error === "string" &&
+          diagnostic.short_error.trim()
+        )
+          throw new BackendDiagnostic(diagnostic.short_error);
+      }
+    }
     if (!versionProbe) throw e instanceof Error ? e : new Error(msg);
     const probe = await versionProbe;
     const hint = probe.ok
@@ -488,7 +522,7 @@ export function claudeCliClientFactory(opts?: {
       let sawStreamJson = false;
       // 对象属性而非裸 let:赋值只发生在 onStdoutLine 闭包里,TS 的控制流
       // 分析对裸 let 会按初值把它钉成 null(下方判空直接收窄成 never)。
-      const parsed = { finalResult: null as string | null };
+      const parsed = { finalResult: null as string | null, isError: false };
       const onStdoutLine = (line: string) => {
         let obj: Record<string, unknown>;
         try {
@@ -500,6 +534,7 @@ export function claudeCliClientFactory(opts?: {
         sawStreamJson = true;
         if (obj.type === "result" && typeof obj.result === "string") {
           parsed.finalResult = obj.result;
+          parsed.isError = obj.is_error === true;
           return;
         }
         if (obj.type !== "stream_event" || obj.parent_tool_use_id != null)
@@ -537,7 +572,26 @@ export function claudeCliClientFactory(opts?: {
             ],
             prompt,
             { signal: params.signal, onStdoutLine, lang },
-          ),
+          ).catch((error: unknown) => {
+            if (
+              error instanceof BackendDiagnostic ||
+              (error instanceof Error && error.message === "aborted")
+            )
+              throw error;
+            if (parsed.isError && parsed.finalResult?.trim()) {
+              const reason = parsed.finalResult.trim();
+              const needsLogin =
+                /failed to authenticate|authentication failed|login (?:expired|reached its time limit)/i.test(
+                  reason,
+                );
+              throw new BackendDiagnostic(
+                needsLogin && !reason.includes("claude auth login")
+                  ? translate(lang, "errors.ai.claudeLogin", { reason })
+                  : reason,
+              );
+            }
+            throw error;
+          }),
         "claude",
         versionProbe,
         lang,
@@ -577,7 +631,12 @@ export function claudeCliClientFactory(opts?: {
 
       if (runErr) {
         const msg = runErr instanceof Error ? runErr.message : String(runErr);
-        if (sawStreamJson || msg === "aborted" || msg.startsWith("aborted("))
+        if (
+          runErr instanceof BackendDiagnostic ||
+          sawStreamJson ||
+          msg === "aborted" ||
+          msg.startsWith("aborted(")
+        )
           throw runErr;
         // 兜底 1:老版本 CLI 不认 stream-json 相关 flag —— 回退整段文本模式
         const out = await withVersionHint(
@@ -1045,7 +1104,7 @@ function assertWinPromptFits(
 /**
  * The agy backend. By default it spawns the `agy` binary directly
  * (auto-detected path):
- * `agy --print <prompt> --model <full name> --print-timeout 110s --new-project --sandbox`
+ * `agy --print <prompt> --model <full name> --print-timeout <seconds> --new-project --sandbox`
  * — no wrapper script involved, so any machine with agy installed works out of
  * the box.
  *
@@ -1088,7 +1147,7 @@ export function agyClientFactory(opts?: {
             "--model",
             params.model,
             "--timeout",
-            "110",
+            String(AGY_PRINT_SECONDS),
             prompt,
           ],
           "",
@@ -1150,7 +1209,7 @@ export function agyClientFactory(opts?: {
                 "--model",
                 agyCliModelName(params.model),
                 "--print-timeout",
-                "110s",
+                `${AGY_PRINT_SECONDS}s`,
                 "--new-project",
                 "--sandbox",
                 ...extraArgs,
@@ -1292,7 +1351,7 @@ export async function continueCliChat(input: {
               "--model",
               agyCliModelName(input.model),
               "--print-timeout",
-              "110s",
+              `${AGY_PRINT_SECONDS}s`,
               "--conversation",
               input.sessionId,
               "--sandbox",
