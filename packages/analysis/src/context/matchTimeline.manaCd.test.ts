@@ -127,7 +127,8 @@ function paramsWith(owner: ICombatUnit): BuildMatchTimelineParams {
   };
 }
 
-/** Cut at an untraded teammate death, retaining the source round for buff ends. */
+/** Cut at an untraded teammate death; the aura's removal lies past the cut,
+ * so the cut round reads the buff on its pressed length (T516, R163). */
 function cutBuffParams(
   params: BuildMatchTimelineParams,
   auraEndMs: number,
@@ -198,7 +199,7 @@ describe("Innervate is reported as resource, not throughput", () => {
     expect(timeline).toContain("22% -> 41% mana (+19pp over 8s)");
   });
 
-  it("T516:回合后才移除的激活延长取样窗，法力仍取回合结束时的值", () => {
+  it("T516 R163:回合后才移除的激活不延长取样窗，按主动施放时长读法力", () => {
     const owner = mkOwner({
       advancedActions: [
         advSample("o", 30_000, 22_000, 100_000),
@@ -214,7 +215,7 @@ describe("Innervate is reported as resource, not throughput", () => {
       .split("\n")
       .filter((line) => line.startsWith("      [MANA]"));
     expect(mana).toEqual([
-      "      [MANA]       self: 22% -> 54% mana (+32pp over 9s)",
+      "      [MANA]       self: 22% -> 41% mana (+19pp over 8s)",
     ]);
   });
 
@@ -321,7 +322,7 @@ describe("[HEALING] / [ROT PRESSURE] legends print only with their line family",
     expect(timeline).not.toContain("[ROT PRESSURE]");
   });
 
-  it("T516:治疗桶读完整日志的光环终点，只计分析回合内的治疗", () => {
+  it("T516 R163:截短回合看不到光环移除时，治疗桶按主动施放时长结束", () => {
     const owner = mkOwner({
       class: CombatUnitClass.Priest,
       spec: CombatUnitSpec.Priest_Holy,
@@ -336,11 +337,11 @@ describe("[HEALING] / [ROT PRESSURE] legends print only with their line family",
       .split("\n")
       .filter((line) => line.startsWith("      [HEALING]"));
     expect(healing).toEqual([
-      "      [HEALING]    0–5s: 9.0k HPS | 5–10s: 0.0k HPS | 10–15s: 0.0k HPS | 15–18s: 6.7k HPS | Overheal: 0%",
+      "      [HEALING]    0–5s: 9.0k HPS | 5–10s: 0.0k HPS | 10–15s: 0.0k HPS | Overheal: 0%",
     ]);
   });
 
-  it("T516:起手的治疗块按完整光环窗口决定是否显示", () => {
+  it("T516 R163:起手的治疗块按截短回合里的窗口决定是否显示", () => {
     const owner = mkOwner({
       class: CombatUnitClass.Priest,
       spec: CombatUnitSpec.Priest_Holy,
@@ -350,9 +351,9 @@ describe("[HEALING] / [ROT PRESSURE] legends print only with their line family",
     const healing = buildMatchTimeline(params)
       .split("\n")
       .filter((line) => line.startsWith("      [HEALING]"));
-    expect(healing).toEqual([
-      "      [HEALING]    0–5s: 0.1k HPS | 5–10s: 0.0k HPS | 10–15s: 0.0k HPS | 15–18s: 2.0k HPS | Overheal: 0%",
-    ]);
+    // The 21 s heal lies past the pressed-length window (5–20 s), so the
+    // block has nothing worth printing.
+    expect(healing).toEqual([]);
   });
 
   it("a Power Infusion press with healing logged → the block and its legend, once", () => {
