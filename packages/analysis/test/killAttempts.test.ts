@@ -2257,6 +2257,29 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(formatKillAttemptsForContext([quietRefused]).join("\n")).toContain(
       "forced a full immunity (Cloak of Shadows, a win — re-open after it drops)",
     );
+    // …but a shield that ate a hit of no known school under it is damage
+    // there (in the total, stopped by no school): the share is not empty, so
+    // the refusal does not decide (codex 85-tk-L9-T505-5, constructed)
+    const absorbedUnknown = run(
+      { ...cloaked(), absorbsIn: [eaten("0x0", 60_000)] },
+      {
+        ...quiet(),
+        missesOut: [
+          {
+            destUnitId: "e1",
+            spellId: SUNFIRE,
+            spellSchoolId: "0x40",
+            missType: "IMMUNE",
+            logLine: {
+              event: LogEvent.SPELL_MISSED,
+              timestamp: ms(12.5),
+              parameters: [],
+            },
+          },
+        ],
+      },
+    );
+    expect(absorbedUnknown.attribution?.immunityBaited).toBe(false);
     // R162 (user ruling 2026-12-05, "去掉这条规则，照 R133 字面"): the magic
     // sent into it and refused (an IMMUNE miss, no amount) is no cover of
     // its own — only the share of what landed while it was up counts

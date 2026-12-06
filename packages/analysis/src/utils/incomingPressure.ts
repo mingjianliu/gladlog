@@ -650,6 +650,12 @@ export function incomingPressureBySchool(
    * the HP reading), so a row exactly `DMG_WINDOW_MS` back is in neither
    * this split nor the `dmg2s` it stands beside. */
   fromExclusive = false,
+  /** An absorbed hit whose school cannot be told (`absorbedHitSchoolMask`
+   * undefined) goes in under school 0 instead of being left out — in the
+   * total, stopped by no school (pipeline T505 / R165, codex
+   * 85-tk-L9-T505-5: a kill attempt immunity's up-time share must not read
+   * empty with an absorbed hit in it). */
+  unknownAbsorbAsNoSchool = false,
 ): Record<string, number> {
   const before = (t: number): boolean =>
     fromExclusive ? t <= fromMs : t < fromMs;
@@ -700,7 +706,9 @@ export function incomingPressureBySchool(
     if (isDeferredTickId(a.attackSpellId)) continue;
     // not pressure on the unit: the aura that ate it sat on the attacker
     if (isAttackerSideAbsorb(a)) continue;
-    const mask = absorbedHitSchoolMask(a, swingWhenNoSpell);
+    const mask =
+      absorbedHitSchoolMask(a, swingWhenNoSpell) ??
+      (unknownAbsorbAsNoSchool ? 0 : undefined);
     if (mask === undefined) continue;
     add(mask, Math.abs(Number(a.absorbedAmount) || 0));
   }

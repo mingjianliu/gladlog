@@ -1883,6 +1883,9 @@ export function killAttemptDamageBySchool(
   creditToMs: number,
   sides: RosterSides,
   recordsAttackSpell: boolean,
+  /** an absorbed hit of no known school in the total, under school 0
+   * (`incomingPressureBySchool`'s `unknownAbsorbAsNoSchool`) */
+  unknownAbsorbAsNoSchool = false,
 ): Record<string, number> {
   return incomingPressureBySchool(
     target,
@@ -1890,6 +1893,8 @@ export function killAttemptDamageBySchool(
     creditToMs,
     sides,
     recordsAttackSpell,
+    false,
+    unknownAbsorbAsNoSchool,
   );
 }
 
@@ -2051,12 +2056,15 @@ export function killAttemptImmunityUpTimeReading(
           absorbsIn: inside(target.absorbsIn),
         }
       : target;
+  // an absorbed hit of no known school is in the total, stopped by no
+  // school — the share is not empty with it (codex 85-tk-L9-T505-5)
   const bySchool = killAttemptDamageBySchool(
     bounded,
     up.fromMs,
     up.toMs,
     sides,
     recordsAttackSpell,
+    true,
   );
   const total = Object.values(bySchool).reduce((a, b) => a + b, 0);
   if (total > 0)
