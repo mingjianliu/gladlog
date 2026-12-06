@@ -9,11 +9,10 @@
  * its closure inputs now arrive through `ctx`, and the six results come back
  * to the caller. Output is pinned by the 605-file acceptanceCapture context hash.
  */
-import { buffFullDurationForCaster } from "../../utils/buffDuration";
 import { castEndedCcWindow } from "../../utils/ccTrinketAnalysis";
 import { cdIsProcOnly } from "../../utils/cooldowns";
 import { isStunCcInstance } from "../../utils/drAnalysis";
-import { buffWindowEndMs } from "../../utils/enemyCDs";
+import { ownerBuffWindow, pressedBuffSeconds } from "../../utils/enemyCDs";
 import {
   interruptImmuneNoteAt,
   interruptImmuneWindows as interruptImmuneWindowsOf,
@@ -38,11 +37,7 @@ export function prepareOwnerCdContext(
     | "ccTrinketSummaries"
     | "matchEndMs"
     | "roundEndAtMs"
-  > & {
-    /** the round read (`params.combat`): the window's end is the round as
-     * logged's (R155, `buffWindowEndMs`) */
-    combat?: object;
-  },
+  >,
 ) {
   const {
     ownerCDs,
@@ -53,7 +48,6 @@ export function prepareOwnerCdContext(
     ccTrinketSummaries,
     matchEndMs,
     roundEndAtMs,
-    combat,
   } = ctx;
 
   // F114 (Variant C): precompute which amplifier-spell casts get a [HEALING] block.
@@ -67,28 +61,31 @@ export function prepareOwnerCdContext(
     // A proc-only entry's "casts" are aura activations, not presses — no
     // [HEALING] verdict on something nobody chose (round 3 N5).
     if (cdIsProcOnly(cd)) continue;
-    const duration = buffFullDurationForCaster(cd.spellId, owner);
-    if (!duration) continue;
+    if (!pressedBuffSeconds(cd.spellId, owner)) continue;
     const eligible: { timeSeconds: number; score: number }[] = [];
     for (const cast of cd.casts) {
       const fromMs = matchStartMs + cast.timeSeconds * 1000;
       // where the buff was seen to end, else the official length (work
-      // order 2026-10-15 #8), read on the round as logged (R155, pipeline
-      // T516) — the [HEALING] block reads the same window
-      const toMs = buffWindowEndMs(
+      // order 2026-10-15 #8), never past the round's end (R164) — the
+      // [HEALING] block reads the same window (`ownerBuffWindow`)
+      const toMs = ownerBuffWindow(
         owner,
         cd.spellId,
         fromMs,
-        duration,
         roundPlayers,
         matchStartMs,
         matchEndMs,
-        combat,
-      );
+        roundEndAtMs,
+      )!.toMs;
+      // a press at or after the round's end has no window left: it is no
+      // candidate (review 85-tk-L3-T516-4 #2 — scoring as an empty block it
+      // could displace a printable one; 1215: 6 such presses)
+      if (toMs <= fromMs) continue;
       const healStats = computeHealingInWindow(owner.healOut, fromMs, toMs);
-      const maxBucketHps = healStats
-        ? Math.max(...healStats.buckets.map((b) => b.hps))
-        : 0;
+      const maxBucketHps =
+        healStats && healStats.buckets.length > 0
+          ? Math.max(...healStats.buckets.map((b) => b.hps))
+          : 0;
       const isEarlyLowActivity =
         cast.timeSeconds < HEALING_WINDOW_EARLY_CD_SECONDS &&
         maxBucketHps < HEALING_WINDOW_MIN_HPS;

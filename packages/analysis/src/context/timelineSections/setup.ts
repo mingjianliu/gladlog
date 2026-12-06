@@ -27,7 +27,6 @@ import { OWN_COOLDOWN_SILENCE_IDS } from "../../data/ownCooldownSilences";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { immunityMechanics } from "../../data/spellSchools";
 import { offensiveReadBounds } from "../../utils/auraSurelyUp";
-import { buffFullDurationForCaster } from "../../utils/buffDuration";
 import {
   EMPOWER_PRESS_MATCH_MS,
   empowerSpans,
@@ -70,7 +69,7 @@ import {
   isNamedDrCategory,
   OWNER_AOE_CC_NO_PLAYER_TAG,
 } from "../../utils/drAnalysis";
-import { buffWindowEndMs } from "../../utils/enemyCDs";
+import { ownerBuffWindow } from "../../utils/enemyCDs";
 import { immunityStopsDamageSpell } from "../../utils/enemyDefensives";
 import { groundingEatenRedirects } from "../../utils/groundingRedirects";
 import { sumIncomingPressure } from "../../utils/incomingPressure";
@@ -291,8 +290,6 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
   ): string | null {
     if (!MANA_COOLDOWN_SPELL_IDS.has(spellId)) return null;
     // Caster-aware: the owner cast it, so their talents price its length.
-    const duration = buffFullDurationForCaster(spellId, owner);
-    if (!duration) return null;
     const target =
       (targetName
         ? allPlayers.find((u) => u.name === targetName)
@@ -303,21 +300,18 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     // …never past the round's end (codex 60-POSTHOC-05a #3: a Shuffle
     // Innervate read `30% -> 100%`, the mana after the deciding death
     // counted; `roundEndMs`, the one round end)
-    // …its end read on the round as logged, as the [HEALING] window's
-    // (R155, pipeline T516 — `buffWindowEndMs`)
-    const toMs = Math.min(
-      buffWindowEndMs(
-        owner,
-        spellId,
-        fromMs,
-        duration,
-        allPlayers,
-        matchStartMs,
-        matchEndMs,
-        params.combat,
-      ),
+    // (`ownerBuffWindow`, the window the [HEALING] block reads too — R164)
+    const win = ownerBuffWindow(
+      owner,
+      spellId,
+      fromMs,
+      allPlayers,
+      matchStartMs,
+      matchEndMs,
       roundEndMs({ endTime: matchEndMs, startInfo: { bracket } }, allPlayers),
     );
+    if (!win) return null;
+    const toMs = win.toMs;
     const spanS = Math.round((toMs - fromMs) / 100) / 10;
     const delta = resourceDeltaPct(target, fromMs, toMs, manaFallback);
     const who = target.id === owner.id ? "self" : pid(target.name);

@@ -58,6 +58,8 @@ import {
   buildKillSequenceBlock,
   buildMatchEndBlock,
   HEALING_BLOCK_LEGEND,
+  HEALING_ROUND_OVER_LEGEND,
+  HEALING_ROUND_OVER_MARK,
   OWN_AURA_CLAUSE_LEGEND,
   OWN_AURA_CLAUSE_PREFIX,
   TOP_SOURCE_MIXED_SCHOOL_LEGEND,
@@ -381,6 +383,15 @@ export function formatTimeline(
   // only when a line of the family rendered (the convention above).
   const healingBlockRendered = entries.some((e) =>
     e.lines.some((l) => typeof l === "string" && l.includes("[HEALING]")),
+  );
+  // R164: `(round over)` is legended only when a [HEALING] line carries it.
+  const healingRoundOverRendered = entries.some((e) =>
+    e.lines.some(
+      (l) =>
+        typeof l === "string" &&
+        l.includes("[HEALING]") &&
+        l.includes(HEALING_ROUND_OVER_MARK),
+    ),
   );
   // FT-T15 ④: the "also on you" clause is legended only when a line carries it.
   const ownAuraClauseRendered = entries.some((e) =>
@@ -775,6 +786,7 @@ export function formatTimeline(
         ]
       : []),
     ...(healingBlockRendered ? HEALING_BLOCK_LEGEND : []),
+    ...(healingRoundOverRendered ? HEALING_ROUND_OVER_LEGEND : []),
     ...(ownAuraClauseRendered ? OWN_AURA_CLAUSE_LEGEND : []),
     ...(rotPressureRendered ? ROT_PRESSURE_LEGEND : []),
     // F-C17 (triage res-readiness): the per-cast lines come from the healer

@@ -42,7 +42,10 @@ import {
   auraSurelyUpEndMs,
   auraSurelyUpUntilMs,
 } from "./auraSurelyUp";
-import { buffDurationOfApplication } from "./buffDuration";
+import {
+  buffDurationOfApplication,
+  buffFullDurationForCaster,
+} from "./buffDuration";
 import { channelEndSeconds, channelRefusedAtCast } from "./castCommitSpans";
 import {
   analyzePlayerCCAndTrinket,
@@ -2038,6 +2041,61 @@ export function casterAuraOutlives(
 const OWN_CAST_COMBAT = new WeakMap<object, AtomicArenaCombat>();
 
 /**
+ * The official length a buff window falls back to when the log shows no end
+ * of the press's buff: the length of a HARD CAST (`pressed`), never the
+ * shorter run a talent's proc of the same buff has (branch review
+ * 85-tk-L3-T516-1 #1, a9cb90b3: a Restoration Shaman's pressed Ascendance
+ * read to the Deeply Rooted Elements proc's 6 s, not its 15 s). Every reader
+ * of the window reads a press — the cooldown model's casts are presses
+ * (`isTalentProcRun` keeps proc runs out of them) — and so does the gate
+ * (scan5/t516 `healingWindowProcLength`). Undefined: no official length.
+ */
+export function pressedBuffSeconds(
+  spellId: string,
+  presser: Parameters<typeof buffFullDurationForCaster>[1],
+): number | undefined {
+  return buffFullDurationForCaster(spellId, presser, undefined, {
+    pressed: true,
+  });
+}
+
+/**
+ * The owner's buff window a `[HEALING]` block (its emission choice and its
+ * line) and a `[MANA]` line read: press → where the log shows the press's
+ * buff end on the cut round (`observedCastEndMs`, R163), else the hard-cast
+ * length (`pressedBuffSeconds`) — never past the round's end (`roundEndAtMs`,
+ * setup.ts's `roundEndMs`; user ruling R164: a window the round's end cuts
+ * reads to it, `roundOver`, and its last bucket says so). `rawToMs` is the
+ * end before that cut. Undefined: the spell has no official length.
+ */
+export function ownerBuffWindow(
+  owner: ICombatUnit,
+  spellId: string,
+  fromMs: number,
+  players: readonly ICombatUnit[],
+  matchStartMs: number,
+  matchEndMs: number,
+  roundEndAtMs: number,
+): { toMs: number; rawToMs: number; roundOver: boolean } | undefined {
+  const duration = pressedBuffSeconds(spellId, owner);
+  if (!duration) return undefined;
+  const rawToMs =
+    observedCastEndMs(
+      owner,
+      spellId,
+      fromMs,
+      players,
+      matchStartMs,
+      matchEndMs,
+    ) ?? fromMs + duration * 1000;
+  return {
+    toMs: Math.min(rawToMs, roundEndAtMs),
+    rawToMs,
+    roundOver: rawToMs > roundEndAtMs,
+  };
+}
+
+/**
  * `observedEffectEndSeconds` for a caller that has the round's players but
  * no combat object (the timeline sections), in epoch ms: where this press of
  * `spellId` by `caster` was seen to end, or null (the official length
@@ -2080,74 +2138,6 @@ export function observedCastEndMs(
     combat,
   );
   return end === null ? null : matchStartMs + end * 1000;
-}
-
-/** per round as logged: the round's players as logged, by the cut round's
- * player list they stand for (one combat per list in `observedCastEndMs`) */
-const LOGGED_PLAYERS = new WeakMap<
-  object,
-  WeakMap<readonly ICombatUnit[], ICombatUnit[]>
->();
-
-/**
- * Where the owner's buff window of a press ends, in epoch ms — the window a
- * `[HEALING]` block (its emission choice and its line) and a `[MANA]` line
- * read: the press's observed end (`observedCastEndMs`), else `castMs` plus
- * the official length `durationS`.
- *
- * Read on the round as logged (user ruling R155, 2026-12-04, pipeline
- * T516; as R148 for `[RES]`): in a round cut at its end the buff's closing
- * row can lie after the end, and the cut round would fall back to the table
- * length (Power Infusion read to 15 s where the log closes it at 15.014 s;
- * a 20 s one cut to 15 s). Only the window's END: what the window sums
- * (heals, mana) stays the cut round's, which the caller passes. `combat` is
- * the round the caller reads (the cut round, or a round as logged — then
- * the two readings are one); without it the players' round is read.
- */
-export function buffWindowEndMs(
-  caster: ICombatUnit,
-  spellId: string,
-  castMs: number,
-  durationS: number,
-  players: readonly ICombatUnit[],
-  matchStartMs: number,
-  matchEndMs: number,
-  combat?: object,
-): number {
-  const logged = combat
-    ? (loggedRoundForEffectLength(combat) as {
-        endTime: number;
-        units?: Record<string, ICombatUnit | undefined>;
-      })
-    : undefined;
-  if (logged && logged !== combat) {
-    const units = logged.units ?? {};
-    let byList = LOGGED_PLAYERS.get(logged);
-    if (!byList) LOGGED_PLAYERS.set(logged, (byList = new WeakMap()));
-    let asLogged = byList.get(players);
-    if (!asLogged)
-      byList.set(players, (asLogged = players.map((u) => units[u.id] ?? u)));
-    return (
-      observedCastEndMs(
-        units[caster.id] ?? caster,
-        spellId,
-        castMs,
-        asLogged,
-        matchStartMs,
-        logged.endTime,
-      ) ?? castMs + durationS * 1000
-    );
-  }
-  return (
-    observedCastEndMs(
-      caster,
-      spellId,
-      castMs,
-      players,
-      matchStartMs,
-      matchEndMs,
-    ) ?? castMs + durationS * 1000
-  );
 }
 
 /** How long after a press a damage row of its own name is still that

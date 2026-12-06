@@ -1756,6 +1756,41 @@ export const HEALING_WINDOW_EARLY_CD_SECONDS = 10;
  */
 export const HEALING_WINDOW_MIN_HPS = 1_000;
 
+/** What follows `[HEALING]    ` on a block's line: the buckets of
+ * `computeHealingInWindow` over the window and the overheal share — one
+ * renderer for the line (`ownerCd.ts`) and the gates (scan5/t516). With
+ * `roundOver` (user ruling R164: the round's end cut the window,
+ * `ownerBuffWindow`) the last bucket reads to the round's end to the tenth
+ * (to the ms where the tenth equals its start: review 85-tk-L3-T516-4 #5)
+ * and is marked `(round over)`. */
+export const HEALING_ROUND_OVER_MARK = " (round over)";
+export function renderHealingBlock(
+  healStats: ReturnType<typeof computeHealingInWindow>,
+  roundOver: boolean,
+): string {
+  if (!healStats || healStats.buckets.length === 0)
+    return "No healing logged during this window";
+  const last = healStats.buckets.length - 1;
+  // to the tenth; to the ms when the tenth would print no width (`10–10s`)
+  const cutEnd = (from: number, to: number) => {
+    const tenth = Number(to.toFixed(1));
+    return tenth === from ? Number(to.toFixed(3)) : tenth;
+  };
+  return `${healStats.buckets
+    .map((b, i) =>
+      roundOver && i === last
+        ? `${b.fromSeconds}–${cutEnd(b.fromSeconds, b.toSeconds)}s: ${(b.hps / 1000).toFixed(1)}k HPS${HEALING_ROUND_OVER_MARK}`
+        : `${b.fromSeconds}–${b.toSeconds}s: ${(b.hps / 1000).toFixed(1)}k HPS`,
+    )
+    .join(" | ")} | Overheal: ${healStats.overhealPct}%`;
+}
+
+/** Printed by formatTimeline only when a [HEALING] line carries the mark. */
+export const HEALING_ROUND_OVER_LEGEND: readonly string[] = [
+  "  `(round over)` on a [HEALING] block's last bucket = the round ended before the buff did: that bucket and the block stop at",
+  "    the round's end (seconds after the press), and nothing after it is counted.",
+];
+
 /** Bucket width of the [HEALING] block, in seconds. */
 export const HEALING_BUCKET_S = 5;
 

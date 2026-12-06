@@ -9,8 +9,15 @@
  * Log truth: rows of the owner's `healOut` with a player destination, between
  * the printed spell's press and the last printed bucket's end. Violation:
  * printed differs from that share by more than `SLACK_PCT` (the window's edge
- * rows; the line prints whole percent).
+ * rows; the line prints whole percent). A block marked `(round over)` (user
+ * ruling R164) prints its last end to the tenth, so its window is read to
+ * the round's end itself (`roundEndMs`, the end `ownerBuffWindow` cuts at;
+ * scan5/t516 reads the same) — T516-5: 605 2 | 1215 2 rows of the tenth
+ * reading, a heal between the round's end and the printed tenth.
  */
+import { HEALING_ROUND_OVER_MARK } from "@gladlog/analysis/src/context/timelineHelpers";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = ["overhealPrinted"] as const;
@@ -21,6 +28,14 @@ const HEALING = /\[HEALING\]\s+(.*)\| Overheal: (\d+)%/;
 
 export function run(ctx: IRoundCtx): void {
   let cd: { t: number; name: string } | undefined;
+  const round: any = ctx.legacy;
+  const roundEnd = roundEndMs(
+    {
+      endTime: round.endTime,
+      startInfo: { bracket: round.startInfo?.bracket },
+    },
+    (Object.values(round.units ?? {}) as any[]).filter((u) => u.info),
+  );
   const isPlayer = new Set(ctx.players.map((p) => p.id));
   for (const line of ctx.lines) {
     const c = CD.exec(line);
@@ -41,7 +56,9 @@ export function run(ctx: IRoundCtx): void {
         nameOf(e.spellId, e.spellName) === cd!.name,
     );
     const fromMs = press ? tsOf(press) : lo;
-    const toMs = fromMs + spanS * 1000;
+    const toMs = line.includes(HEALING_ROUND_OVER_MARK)
+      ? roundEnd
+      : fromMs + spanS * 1000;
     let amount = 0;
     let effective = 0;
     for (const r of (ctx.owner.healOut ?? []) as any[]) {

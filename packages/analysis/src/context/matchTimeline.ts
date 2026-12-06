@@ -593,7 +593,6 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ccTrinketSummaries,
     matchEndMs,
     roundEndAtMs,
-    combat: params.combat,
   });
 
   // T492 (ruling R127): the owner's and the teammates' off-roster control
@@ -639,6 +638,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ownerHardCcTagAt,
     ownerStunnedAtCast,
     ownerStunIdsAtCast,
+    roundEndAtMs,
   }));
 
   // ── [BUFF FADED] events (F70, B31: renamed from [CD EXPIRED]) ──────────────

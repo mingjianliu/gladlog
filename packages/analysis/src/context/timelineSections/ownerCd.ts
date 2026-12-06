@@ -19,7 +19,6 @@ import {
   auraMasteryPressTag,
   isNoWallButtonOf,
 } from "../../utils/auraMasteryBranch";
-import { buffFullDurationForCaster } from "../../utils/buffDuration";
 import {
   enemySourceIds,
   spellPressBlockedAt,
@@ -47,7 +46,7 @@ import {
   AOE_CC_FOLD_WINDOW_S,
   AOE_CC_LANDING_WINDOW_S,
 } from "../../utils/drAnalysis";
-import { buffWindowEndMs } from "../../utils/enemyCDs";
+import { ownerBuffWindow } from "../../utils/enemyCDs";
 import {
   computeEnemyInterruptAvailability,
   isInterruptUsable,
@@ -70,6 +69,7 @@ import {
   DMG_SPIKE_THRESHOLD,
   HEALING_AMPLIFIER_SPELL_IDS,
   pressGetsHealingBlock,
+  renderHealingBlock,
 } from "../timelineHelpers";
 import { ALTER_TIME_CAST_ID, alterTimeReturnSeconds } from "./alterTime";
 import type { DeferredSnapshot } from "./ctx";
@@ -115,6 +115,7 @@ export function emitOwnerCdEntries(
     | "ownerHardCcTagAt"
     | "ownerStunnedAtCast"
     | "ownerStunIdsAtCast"
+    | "roundEndAtMs"
   >,
 ): Pick<TimelineCtx, "procLinesEmitted"> {
   const {
@@ -149,6 +150,7 @@ export function emitOwnerCdEntries(
     ownerHardCcTagAt,
     ownerStunnedAtCast,
     ownerStunIdsAtCast,
+    roundEndAtMs,
   } = ctx;
   const roundPlayers = [...friends, ...(enemies ?? [])];
   // the cheaper note's press gate (T100), built on first use; `onSelf` is
@@ -272,38 +274,26 @@ export function emitOwnerCdEntries(
         pressGetsHealingBlock(cd.spellId, owner) &&
         healingEmissionTimes.get(cd.spellId)?.has(cast.timeSeconds)
       ) {
-        const duration = buffFullDurationForCaster(cd.spellId, owner);
-        if (duration) {
-          const fromMs = matchStartMs + cast.timeSeconds * 1000;
-          // the window the emission choice read (`prepareOwnerCdContext`):
-          // the observed end, else the official length (work order
-          // 2026-10-15 #8)
-          // …its end read on the round as logged (R155, pipeline T516)
-          const toMs = buffWindowEndMs(
-            owner,
-            cd.spellId,
-            fromMs,
-            duration,
-            roundPlayers,
-            matchStartMs,
-            params.matchEndMs,
-            params.combat,
+        const fromMs = matchStartMs + cast.timeSeconds * 1000;
+        // the window the emission choice read (`prepareOwnerCdContext`,
+        // `ownerBuffWindow`): the observed end, else the official length
+        // (work order 2026-10-15 #8), never past the round's end (R164)
+        const win = ownerBuffWindow(
+          owner,
+          cd.spellId,
+          fromMs,
+          roundPlayers,
+          matchStartMs,
+          params.matchEndMs,
+          roundEndAtMs,
+        );
+        if (win)
+          extraLines.push(
+            `      [HEALING]    ${renderHealingBlock(
+              computeHealingInWindow(owner.healOut, fromMs, win.toMs),
+              win.roundOver,
+            )}`,
           );
-          const healStats = computeHealingInWindow(owner.healOut, fromMs, toMs);
-          if (healStats) {
-            const bucketParts = healStats.buckets.map(
-              (b) =>
-                `${b.fromSeconds}–${b.toSeconds}s: ${(b.hps / 1000).toFixed(1)}k HPS`,
-            );
-            extraLines.push(
-              `      [HEALING]    ${bucketParts.join(" | ")} | Overheal: ${healStats.overhealPct}%`,
-            );
-          } else {
-            extraLines.push(
-              `      [HEALING]    No healing logged during this window`,
-            );
-          }
-        }
       }
 
       const manaNote = manaCooldownNote(

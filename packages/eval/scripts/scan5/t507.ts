@@ -21,21 +21,23 @@ import { resEnemyActiveParts } from "@gladlog/analysis/src/context/resourceSnaps
 import {
   computeHealingInWindow,
   pressGetsHealingBlock,
+  renderHealingBlock,
 } from "@gladlog/analysis/src/context/timelineHelpers";
 import {
   cutOfRound,
   endRowLine,
   roundOver,
 } from "@gladlog/analysis/src/utils/arenaLeave";
-import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import {
   observedCastEndMs,
+  pressedBuffSeconds,
   reconstructEnemyCDTimeline,
 } from "@gladlog/analysis/src/utils/enemyCDs";
 import {
   fmtTime,
   toRenderSecond,
 } from "@gladlog/analysis/src/utils/renderGrid";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import type { IRoundCtx } from "./ctx";
@@ -49,8 +51,9 @@ export const CHECKS = [
   "healingWindowEndVsFullLog",
 ] as const;
 
-// The two endpoints can differ even when production printed the right
-// window. This inventory does not associate page-wide text with one press.
+/** user ruling R163 (2026-12-05, superseding R155): the [HEALING] / [MANA]
+ * window ends on the cut round, so a window that differs from the round as
+ * logged is by decision — an inventory, not a rule */
 export const MEASURED_ONLY: ReadonlySet<string> = new Set([
   "healingWindowEndVsFullLog",
 ]);
@@ -163,8 +166,10 @@ function resEnemyPartVsFullLog(ctx: IRoundCtx): void {
 }
 
 /**
- * `healingWindowEndVsFullLog` — a COUNT for a recorded review finding
- * (85-tk-L3-T507-4 #3), no rule: the owner's `[HEALING]` block reads the
+ * `healingWindowEndVsFullLog` — an INVENTORY (measured only): user ruling
+ * R163 (2026-12-05, superseding R155 — pipeline T516) keeps the window's
+ * end on the cut round; first a count for a recorded review finding
+ * (85-tk-L3-T507-4 #3): the owner's `[HEALING]` block reads the
  * window `press → the buff's observed end, else its official length`
  * (`observedCastEndMs`). In a cut round the closing row can lie after the
  * end, so the window falls back to the official length. Per owner press of
@@ -185,21 +190,22 @@ function healingWindowEndVsFullLog(ctx: IRoundCtx): void {
     (Object.values(c.units ?? {}) as any[]).filter((u) => u.info);
   const cutPlayers = playersOf(cut);
   const fullPlayers = playersOf(logged);
-  const text = (toMs: number, fromMs: number) => {
-    const h = computeHealingInWindow(owner.healOut, fromMs, toMs);
-    return h
-      ? `${h.buckets
-          .map(
-            (b) =>
-              `${b.fromSeconds}–${b.toSeconds}s: ${(b.hps / 1000).toFixed(1)}k HPS`,
-          )
-          .join(" | ")} | Overheal: ${h.overhealPct}%`
-      : "No healing logged during this window";
-  };
+  // the block's text as the product renders it (`renderHealingBlock`),
+  // the window cut at the round's end (R164, `ownerBuffWindow`) — review
+  // 85-tk-L3-T516-4 #4
+  const roundEnd = roundEndMs(
+    { endTime: cut.endTime, startInfo: { bracket: cut.startInfo?.bracket } },
+    cutPlayers,
+  );
+  const text = (toMs: number, fromMs: number) =>
+    renderHealingBlock(
+      computeHealingInWindow(owner.healOut, fromMs, Math.min(toMs, roundEnd)),
+      toMs > roundEnd,
+    );
   for (const e of owner.spellCastEvents ?? []) {
     if (e.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
     if (!pressGetsHealingBlock(e.spellId, owner)) continue;
-    const duration = buffFullDurationForCaster(e.spellId, owner);
+    const duration = pressedBuffSeconds(e.spellId, owner);
     if (!duration) continue;
     const fromMs: number = e.timestamp;
     ctx.bump("healingWindowEndVsFullLog");
