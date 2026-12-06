@@ -2164,5 +2164,13 @@
  *
  * v695 (2026-12-05; T516 / R155): [HEALING] and [MANA] read the buff
  * closure from the full log while summing only the analysed round.
+ *
+ * v696 (2026-12-06; bundle 2 of the 12-02 round, pipeline B285: T505 T516
+ *  T520 T521): when the round ends before a [HEALING] window would, the
+ *  window ends there and its cut bucket is marked `(round over)` (T516,
+ *  R163/R164, replacing v695's R155 window); a KILL ATTEMPTS `forced a full
+ *  immunity` reads a school-limited immunity's share over its own up-time in
+ *  the attempt's credit window and names it (T505, R133/R162/R165). See
+ *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 695;
+export const PROMPT_VERSION = 696;
