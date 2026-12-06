@@ -57,9 +57,28 @@ function scan(opts: {
   rogueCastMs?: number;
   /** the two hits' schools (11 s, 13 s) when they differ; `school` else */
   schools?: [string, string];
+  /** our owner's swings the rogue refused (IMMUNE), at these ms */
+  refusedMs?: number[];
+  /** the check whose kinds are returned */
+  check?: string;
 }): string[] {
   const { aura = BLESSING_OF_PROTECTION, auraMs = 12_000 } = opts;
-  const owner = { id: "o", name: "Owner", pid: "1", reaction: 1, info: {} };
+  const owner = {
+    id: "o",
+    name: "Owner",
+    pid: "1",
+    reaction: 1,
+    info: {},
+    // swings: a physical attack whatever the round's damage evidence says
+    missesOut: (opts.refusedMs ?? []).map((ms) => ({
+      logLine: row(LogEvent.SWING_MISSED, ms),
+      timestamp: START + ms,
+      srcUnitId: "o",
+      srcUnitName: "Owner",
+      destUnitId: "r",
+      missType: "IMMUNE",
+    })),
+  };
   const mate = { id: "m", name: "Mate", pid: "2", reaction: 1, info: {} };
   const pal = {
     id: "p",
@@ -168,7 +187,8 @@ function scan(opts: {
     roundEndAt: START + 600_000,
     bump: () => {},
     violate: (check: string, kind: string) => {
-      if (check === "killAttemptImmunityCoverage") kinds.push(kind);
+      if (check === (opts.check ?? "killAttemptImmunityCoverage"))
+        kinds.push(kind);
     },
   } as any);
   return kinds;
@@ -266,6 +286,47 @@ describe("killAttemptImmunityCoverage (T380)", () => {
         baited: false,
       }),
     ).toEqual([]);
+  });
+
+  it("R165: with nothing landed while it was up, a refusal decides — counted in killAttemptImmunityEmptyShare", () => {
+    // Blessing of Protection from 14 s: both hits (11 s, 13 s) came before
+    const quiet = { school: PHYSICAL, auraMs: 14_000 };
+    expect(
+      scan({ ...quiet, cause: "not enough damage", baited: false }),
+    ).toEqual([]);
+    expect(
+      scan({
+        ...quiet,
+        cause: "not enough damage",
+        baited: false,
+        check: "killAttemptImmunityEmptyShare",
+      }),
+    ).toEqual(["none refused (no cover)"]);
+    // 995a7bff r1 3:22's shape: read forced with nothing aimed at it
+    expect(
+      scan({
+        ...quiet,
+        cause: forcedNaming("Blessing of Protection"),
+        baited: false,
+      }),
+    ).toEqual(["forced, uncovered"]);
+    // a physical attack refused under it: it covers
+    const refused = { ...quiet, refusedMs: [15_000] };
+    expect(
+      scan({
+        ...refused,
+        cause: forcedNaming("Blessing of Protection"),
+        baited: true,
+      }),
+    ).toEqual([]);
+    expect(
+      scan({
+        ...refused,
+        cause: forcedNaming("Blessing of Protection"),
+        baited: true,
+        check: "killAttemptImmunityEmptyShare",
+      }),
+    ).toEqual(["refused ≥ 1 (covers)"]);
   });
 
   it("a full immunity covers every school", () => {

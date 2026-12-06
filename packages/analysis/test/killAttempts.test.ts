@@ -2225,12 +2225,38 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(physicalWhileUp.attribution?.defensivePopped).toEqual([
       "Cloak of Shadows",
     ]);
-    // nothing landed while it was up: covers, as with no damage before
-    const quietWhileUp = run(
-      cloaked(),
-      attacker([at("0x1", 10.5, 20_000), at("0x40", 14, 80_000)]),
+    // R165 (user ruling 2026-12-05, "没伤害时，挡掉过攻击才算覆盖"): nothing
+    // landed while it was up — it covers only when it refused an attack
+    // there (995a7bff r1 3:22: nothing aimed at it, no cover)…
+    const quiet = () =>
+      attacker([at("0x1", 10.5, 20_000), at("0x40", 14, 80_000)]);
+    const quietWhileUp = run(cloaked(), quiet());
+    expect(quietWhileUp.attribution?.immunityBaited).toBe(false);
+    expect(quietWhileUp.attribution?.defensivePopped).toEqual([
+      "Cloak of Shadows",
+    ]);
+    // …and with a magic attack refused under it, it does (58778f62 r1 1:18:
+    // a Peaceweaver that refused a Flame Shock and let nothing land)
+    const quietRefused = run(cloaked(), {
+      ...quiet(),
+      missesOut: [
+        {
+          destUnitId: "e1",
+          spellId: SUNFIRE,
+          spellSchoolId: "0x40",
+          missType: "IMMUNE",
+          logLine: {
+            event: LogEvent.SPELL_MISSED,
+            timestamp: ms(12.5),
+            parameters: [],
+          },
+        },
+      ],
+    });
+    expect(quietRefused.attribution?.immunityBaited).toBe(true);
+    expect(formatKillAttemptsForContext([quietRefused]).join("\n")).toContain(
+      "forced a full immunity (Cloak of Shadows, a win — re-open after it drops)",
     );
-    expect(quietWhileUp.attribution?.immunityBaited).toBe(true);
     // R162 (user ruling 2026-12-05, "去掉这条规则，照 R133 字面"): the magic
     // sent into it and refused (an IMMUNE miss, no amount) is no cover of
     // its own — only the share of what landed while it was up counts
@@ -2295,9 +2321,17 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(magicAt(93).attribution?.immunityBaited).toBe(false);
     expect(magicAt(107).attribution?.immunityBaited).toBe(true);
     // #1, the closing edge: a swing of Cloak's last millisecond landed under
-    // it only when it is logged before the REMOVED
+    // it only when it is logged before the REMOVED (beside 10k shadow at
+    // 12 s: a third of its schools with the swing, all of them without)
     const swingAt = (lineIndex: number) =>
-      run(cloaked(), attacker([row(at("0x1", 13, 20_000), lineIndex), after]));
+      run(
+        cloaked(),
+        attacker([
+          at("0x20", 12, 10_000),
+          row(at("0x1", 13, 20_000), lineIndex),
+          after,
+        ]),
+      );
     expect(swingAt(199).attribution?.immunityBaited).toBe(false);
     expect(swingAt(201).attribution?.immunityBaited).toBe(true);
     // #3: a physical+shadow hit lands through Cloak — not in its share; a
@@ -2376,9 +2410,25 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     // An attempt needs 30k on the target in the attackers' `damageOut`, so
     // this needs a target record with nothing in it — built here without
     // the mirroring `run` does. (Every hit into Blessing of Protection is an
-    // IMMUNE miss with no amount; a shell nothing hit saved nobody.)
+    // IMMUNE miss with no amount; a shell nothing hit saved nobody.) With
+    // nothing landed under it, the immunity covers by the attack it refused
+    // (R165, 2026-12-05).
     const bare = (e1: any, mates: any[] = []) => {
-      const f1 = attacker();
+      const f1 = {
+        ...attacker(),
+        missesOut: [
+          {
+            srcUnitId: "f1",
+            destUnitId: "e1",
+            missType: "IMMUNE",
+            logLine: {
+              event: LogEvent.SWING_MISSED,
+              timestamp: ms(13),
+              parameters: [],
+            },
+          },
+        ],
+      };
       return extractKillAttempts(
         [f1],
         [e1, ...mates],

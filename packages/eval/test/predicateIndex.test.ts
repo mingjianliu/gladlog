@@ -1434,7 +1434,17 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/killAttempts.ts`,
-    symbol: "killAttemptImmunityCoversUpTimeOf",
+    symbol: "killAttemptImmunityUpTimeReading",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptImmunityUpTimeReadingOf",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptAttackersOf",
     mod: killAttempts,
   },
   // pipeline T380: a spell row aimed by a cast, by the cast's identity (GH #195), read by scan5 fact11 aimedHitAfterMs

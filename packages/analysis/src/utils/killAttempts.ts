@@ -87,8 +87,12 @@ import { buffFullDurationForCaster } from "./buffDuration";
 import {
   burstCastSpan,
   type IAuraCloseRow,
+  immunityWallOfMask,
   isLoggedOutsideAuraRows,
   KILL_CREDIT_SLACK_S,
+  petsOf,
+  roundDamageEvidenceOf,
+  wallRefusedAttackOf,
 } from "./burstLedger";
 import { enemySourceIds, silenceIntervals } from "./cannotCastIntervals";
 import { isPressHitRow, pressRefusedImmuneOn } from "./castMissRows";
@@ -1979,37 +1983,56 @@ export function killAttemptImmunityUpSpanMs(
  * span its schools are at least `SCHOOL_SAVE_MIN_SHARE` of the damage
  * aimed at the target (`killAttemptDamageBySchool`, landed plus absorbed,
  * every source; a hit in its share only when it stops every school of it,
- * `killAttemptImmunityCovers`), with no damage at all reading "covers" as
- * before. An attack it refused is no cover of its own (user ruling R162,
+ * `killAttemptImmunityCovers`). Whenever damage landed, that share alone
+ * decides: an attack it refused is no cover of its own (user ruling R162,
  * 2026-12-05: "去掉这条规则，照 R133 字面" — 37c9c76d r4 2:06, one refused
- * attack made Blessing of Protection "cover" a Soul Fire burst).
+ * attack made Blessing of Protection "cover" a Soul Fire burst). With no
+ * damage at all over the span, it covers only when it refused an attack of
+ * the attackers there (`wallRefusedAttackOf` over its own mask; user ruling
+ * R165, 2026-12-05: "没伤害时，挡掉过攻击才算覆盖" — 995a7bff r1 3:22, a
+ * Blessing of Protection 22 ms into the attempt with nothing aimed at it;
+ * 58778f62 r1 1:18, a Peaceweaver that refused a Flame Shock and let
+ * nothing land, still covers).
  * Where the span starts on the immunity's application or ends on its logged
  * close, the rows of that millisecond on the far side of the aura's own row
  * are outside it (`killAttemptImmunityRowBounds`).
  * An immunity with no school limit covers. One reading for
  * `attributeFailure` and scan5 t380's `killAttemptImmunityCoverage`.
  */
-export function killAttemptImmunityCoversUpTime(
+/** What `killAttemptImmunityCoversUpTime` read (R133 / R162 / R165): whether
+ * the immunity covers, whether nothing landed over its up-span (the share
+ * is empty), and — with an empty share — whether it refused an attack of
+ * the attackers there. An immunity with no school limit, or one whose
+ * up-time does not meet the attempt, covers with no reading. */
+export interface IKillAttemptImmunityUpTimeReading {
+  covers: boolean;
+  emptyShare: boolean;
+  refused?: boolean;
+}
+
+export function killAttemptImmunityUpTimeReading(
   iv: Pick<
     ISaveAuraInterval,
     "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
   >,
   target: ICombatUnit,
+  /** the attacking side's units and their pets (`killAttemptAttackersOf`) */
+  attackers: readonly ICombatUnit[],
   matchStartMs: number,
   fromMs: number,
   creditToMs: number,
   sides: RosterSides,
   recordsAttackSpell: boolean,
-): boolean {
+): IKillAttemptImmunityUpTimeReading {
   const mask = limitedImmunitySchoolMask(iv.spellId);
-  if (mask === undefined) return true;
+  if (mask === undefined) return { covers: true, emptyShare: false };
   const span = killAttemptImmunityUpSpanMs(
     iv,
     matchStartMs,
     fromMs,
     creditToMs,
   );
-  if (!span) return true;
+  if (!span) return { covers: true, emptyShare: false };
   const { openRow, closeRow, up } = killAttemptImmunityRowBounds(
     iv,
     target,
@@ -2028,15 +2051,60 @@ export function killAttemptImmunityCoversUpTime(
           absorbsIn: inside(target.absorbsIn),
         }
       : target;
-  return killAttemptImmunityCovers(iv.spellId, () =>
-    killAttemptDamageBySchool(
-      bounded,
-      up.fromMs,
-      up.toMs,
-      sides,
-      recordsAttackSpell,
-    ),
+  const bySchool = killAttemptDamageBySchool(
+    bounded,
+    up.fromMs,
+    up.toMs,
+    sides,
+    recordsAttackSpell,
   );
+  const total = Object.values(bySchool).reduce((a, b) => a + b, 0);
+  if (total > 0)
+    return {
+      covers: killAttemptImmunityCovers(iv.spellId, () => bySchool),
+      emptyShare: false,
+    };
+  // R165: nothing landed while it was up — it covers only when it refused
+  // an attack there
+  const refused = wallRefusedAttackOf(
+    immunityWallOfMask(iv.spellId, mask),
+    attackers,
+    target.id,
+    up.fromMs,
+    up.toMs,
+    roundDamageEvidenceOf(attackers),
+    closeRow,
+    openRow,
+  );
+  return { covers: refused, emptyShare: true, refused };
+}
+
+/** A30 as R133 / R162 / R165 read it: `killAttemptImmunityUpTimeReading`'s
+ * verdict. One reading for `attributeFailure` and scan5 t380's
+ * `killAttemptImmunityCoverage`. */
+export function killAttemptImmunityCoversUpTime(
+  iv: Pick<
+    ISaveAuraInterval,
+    "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
+  >,
+  target: ICombatUnit,
+  attackers: readonly ICombatUnit[],
+  matchStartMs: number,
+  fromMs: number,
+  creditToMs: number,
+  sides: RosterSides,
+  recordsAttackSpell: boolean,
+): boolean {
+  return killAttemptImmunityUpTimeReading(
+    iv,
+    target,
+    attackers,
+    matchStartMs,
+    fromMs,
+    creditToMs,
+    sides,
+    recordsAttackSpell,
+  ).covers;
 }
 
 /** Codex 85-tk-L9-T505-1 #1: the up-span's ends as log rows. Where the
@@ -2090,22 +2158,34 @@ function killAttemptImmunityRowBounds(
   return { openRow, closeRow, up };
 }
 
-/** `killAttemptImmunityCoversUpTime` with the round's sides, attack-spell
+/** The attempt's attackers as `killAttemptImmunityUpTimeReading` reads them:
+ * the attacking side's units and their pets (`petsOf` — a pet's misses are
+ * its own rows, not its owner's). */
+export function killAttemptAttackersOf(
+  friendlies: readonly ICombatUnit[],
+  combat: IArenaMatch | IShuffleRound,
+): ICombatUnit[] {
+  return [...friendlies, ...friendlies.flatMap((f) => petsOf(f, combat))];
+}
+
+/** `killAttemptImmunityUpTimeReading` with the round's sides, attack-spell
  * reading and attackers built from `combat` — what the gate reads. */
-export function killAttemptImmunityCoversUpTimeOf(
+export function killAttemptImmunityUpTimeReadingOf(
   iv: Pick<
     ISaveAuraInterval,
     "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
   >,
   target: ICombatUnit,
+  friendlies: readonly ICombatUnit[],
   fromMs: number,
   creditToMs: number,
   combat: IArenaMatch | IShuffleRound,
-): boolean {
+): IKillAttemptImmunityUpTimeReading {
   const units = Object.values(combat.units ?? {}) as ICombatUnit[];
-  return killAttemptImmunityCoversUpTime(
+  return killAttemptImmunityUpTimeReading(
     iv,
     target,
+    killAttemptAttackersOf(friendlies, combat),
     combat.startTime,
     fromMs,
     creditToMs,
@@ -3034,10 +3114,12 @@ function attributeFailure(
     killAttemptImmunityCovers(spellId, damageBySchoolNow);
   // R133: an immunity whose aura the round shows is read over its own
   // up-time inside the attempt (`killAttemptImmunityCoversUpTime`)
+  let attackers: ICombatUnit[] | undefined;
   const immunityCoversIv = (iv: ISaveAuraInterval): boolean =>
     killAttemptImmunityCoversUpTime(
       iv,
       target,
+      (attackers ??= killAttemptAttackersOf(friendlies, combat)),
       matchStartMs,
       fromMs,
       creditToMs,

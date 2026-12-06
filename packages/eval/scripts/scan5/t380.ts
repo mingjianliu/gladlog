@@ -18,11 +18,11 @@
  *    producer's predicates: its immunities (`saveAuraIntervals` with the
  *    enemies as the team, a logged application, `isImmunitySaveAura`,
  *    `killAttemptImmunityInWindow`), whether each covers the attempt's
- *    damage (`killAttemptImmunityCoversUpTimeOf`, A30 as R133 reads it:
+ *    damage (`killAttemptImmunityUpTimeReadingOf`, A30 as R133 reads it:
  *    over the immunity's own up-time inside the attempt, its schools at least
  *    `SCHOOL_SAVE_MIN_SHARE` of the damage aimed at the target, landed and
- *    absorbed; with no damage it covers; an attack it refused is no cover of
- *    its own, R162) and
+ *    absorbed, an attack it refused no cover of its own, R162; with nothing
+ *    landed it covers only when it refused an attack there, R165) and
  *    whether it held (a stealth-kind one a hit, `stealthEndedByHitInRound`,
  *    or its holder's own action, `stealthOwnActionEndS`, ended inside the
  *    round did not). Kinds:
@@ -36,6 +36,9 @@
  *     - `forced, names not the held immunities` (R162): both read forced,
  *       and the immunities the clause names are not the ones that cover
  *       and held.
+ *  - `killAttemptImmunityEmptyShare` (R165, measured only): the attempts
+ *    with an immunity nothing landed under, split by whether it refused an
+ *    attack there (`refused ≥ 1 (covers)` / `none refused (no cover)`).
  *    fact11's `immunityBaitedSelfBroken` reads the stealth side of the same
  *    fact. Counted: every FAILED line with a unique attempt that reads
  *    forced, is baited, or whose window holds an immunity. A bracket two
@@ -49,8 +52,8 @@ import {
 import {
   extractKillAttempts,
   killAttemptDamageBySchoolOf,
-  killAttemptImmunityCoversUpTimeOf,
   killAttemptImmunityInWindow,
+  killAttemptImmunityUpTimeReadingOf,
   killCreditEndMs,
   stealthEndedByHitInRound,
   stealthOwnActionEndS,
@@ -60,7 +63,16 @@ import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { splitTeams } from "../../src/explore/storeAccess";
 import { type IRoundCtx, nameOf, secOf } from "./ctx";
 
-export const CHECKS = ["killAttemptImmunityCoverage"] as const;
+export const CHECKS = [
+  "killAttemptImmunityCoverage",
+  "killAttemptImmunityEmptyShare",
+] as const;
+/** R165 (user ruling 2026-12-05): an inventory of the attempts whose
+ * immunity had nothing land over its up-time — the ones R165 decides by a
+ * refusal. No row of it says a line is false. */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "killAttemptImmunityEmptyShare",
+]);
 
 /** 1 = from m:ss, 2 = to m:ss, 3 = target, 4 = the FAILED segment */
 const KILL_ATTEMPT_FAILED =
@@ -125,16 +137,35 @@ export function run(ctx: IRoundCtx): void {
         creditToMs,
         ctx.legacy,
       ));
-    // R133: each immunity over its own up-time inside the attempt
-    const covers = immunities.filter((iv) =>
-      killAttemptImmunityCoversUpTimeOf(
+    // R133 / R162 / R165: each immunity over its own up-time inside the
+    // attempt — the share of what landed, or with nothing landed a refusal
+    const readings = new Map(
+      immunities.map((iv) => [
         iv,
-        target,
-        fromMs,
-        creditToMs,
-        ctx.legacy,
-      ),
+        killAttemptImmunityUpTimeReadingOf(
+          iv,
+          target,
+          sides!.friends,
+          fromMs,
+          creditToMs,
+          ctx.legacy,
+        ),
+      ]),
     );
+    const covers = immunities.filter((iv) => readings.get(iv)!.covers);
+    const empty = immunities.filter((iv) => readings.get(iv)!.emptyShare);
+    if (empty.length > 0) {
+      ctx.bump("killAttemptImmunityEmptyShare");
+      const refused = empty.filter((iv) => readings.get(iv)!.refused);
+      ctx.violate(
+        "killAttemptImmunityEmptyShare",
+        refused.length > 0 ? "refused ≥ 1 (covers)" : "none refused (no cover)",
+        Math.round(fromMs),
+        `${target.name}:${m[1]}`,
+        `${target.name} [${m[1]}–${m[2]}]: nothing landed while ${empty.map((iv) => `${nameOf(iv.spellId, iv.spellName ?? "")} ${iv.fromS.toFixed(3)}`).join(", ")} was up; refused an attack: ${refused.length > 0 ? "yes" : "no"}`,
+        l,
+      );
+    }
     // the producer's own break test (`attributeFailure`'s `brokeItself`):
     // a stealth-kind immunity a hit or its holder's own action ended
     // inside the round; every other immunity holds
