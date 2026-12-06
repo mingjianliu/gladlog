@@ -9,7 +9,9 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { makeAuraEvent, makeSpellCastEvent } from "../../test/ported/testHelpers";
 import { ensureAnalysisData } from "../data/ensure";
+import { combatUpToRoundOver } from "../utils/arenaLeave";
 import { buildMatchTimeline, BuildMatchTimelineParams } from "./matchTimeline";
 import {
   ROT_PRESSURE_HP_PCT,
@@ -125,6 +127,59 @@ function paramsWith(owner: ICombatUnit): BuildMatchTimelineParams {
   };
 }
 
+/** Cut at an untraded teammate death, retaining the source round for buff ends. */
+function cutBuffParams(
+  params: BuildMatchTimelineParams,
+  auraEndMs: number,
+  deathMs: number,
+  castMs = 30_000,
+): BuildMatchTimelineParams {
+  const { spellId, spellName } = params.ownerCDs[0]!;
+  const { id, name } = params.owner;
+  const aura = (event: LogEvent, atMs: number) => ({
+    ...makeAuraEvent(event, spellId, atMs, id, id, "BUFF"),
+    srcUnitName: name,
+    destUnitName: name,
+  });
+  const owner = {
+    ...params.owner,
+    info: { talents: [], pvpTalents: [] },
+    spellCastEvents: [
+      makeSpellCastEvent(spellId, castMs, id, name, id, name, 0, spellName),
+    ],
+    auraEvents: [
+      aura(LogEvent.SPELL_AURA_APPLIED, castMs),
+      aura(LogEvent.SPELL_AURA_REMOVED, auraEndMs),
+    ],
+  };
+  const mate = {
+    ...mkOwner({ id: "mate", name: "Mate" }),
+    info: { talents: [], pvpTalents: [] },
+    deathRecords: [{ timestamp: deathMs }],
+  };
+  const logged = {
+    startTime: MATCH_START_MS,
+    endTime: MATCH_END_MS,
+    units: { o: owner, mate },
+  };
+  const cut = combatUpToRoundOver(
+    logged as unknown as NonNullable<BuildMatchTimelineParams["combat"]>,
+  );
+  expect(cut.endTime).toBe(deathMs);
+  const cutOwner = cut.units.o!;
+  return {
+    ...params,
+    owner: cutOwner,
+    ownerCDs: params.ownerCDs.map((cd) => ({
+      ...cd,
+      casts: [{ timeSeconds: castMs / 1000 }],
+    })),
+    friends: [cutOwner, cut.units.mate!],
+    matchEndMs: cut.endTime,
+    combat: cut,
+  };
+}
+
 describe("Innervate is reported as resource, not throughput", () => {
   beforeAll(async () => {
     // durationSeconds comes from the dynamically loaded official table.
@@ -141,6 +196,26 @@ describe("Innervate is reported as resource, not throughput", () => {
     const timeline = buildMatchTimeline(paramsWith(owner));
     expect(timeline).toContain("[MANA]");
     expect(timeline).toContain("22% -> 41% mana (+19pp over 8s)");
+  });
+
+  it("T516:回合后才移除的激活延长取样窗，法力仍取回合结束时的值", () => {
+    const owner = mkOwner({
+      advancedActions: [
+        advSample("o", 30_000, 22_000, 100_000),
+        advSample("o", 38_000, 41_000, 100_000),
+        advSample("o", 39_000, 54_000, 100_000),
+        advSample("o", 40_000, 100_000, 100_000),
+      ],
+    });
+    const params = cutBuffParams(paramsWith(owner), 40_000, 39_000);
+    // Innervate reaches the timeline through promotion in normal output.
+    params.ownerCDs = [];
+    const mana = buildMatchTimeline(params)
+      .split("\n")
+      .filter((line) => line.startsWith("      [MANA]"));
+    expect(mana).toEqual([
+      "      [MANA]       self: 22% -> 54% mana (+32pp over 9s)",
+    ]);
   });
 
   it("never scores the cast on healing throughput", () => {
@@ -244,6 +319,40 @@ describe("[HEALING] / [ROT PRESSURE] legends print only with their line family",
     const timeline = buildMatchTimeline(paramsWith(mkOwner()));
     expect(timeline).not.toContain("[HEALING]");
     expect(timeline).not.toContain("[ROT PRESSURE]");
+  });
+
+  it("T516:治疗桶读完整日志的光环终点，只计分析回合内的治疗", () => {
+    const owner = mkOwner({
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Holy,
+      healOut: [
+        heal(31_000, 45_000, 45_000),
+        heal(45_500, 20_000, 20_000),
+        heal(47_500, 1_000_000, 1_000_000),
+      ],
+    });
+    const params = cutBuffParams(piParams(owner), 48_000, 47_000);
+    const healing = buildMatchTimeline(params)
+      .split("\n")
+      .filter((line) => line.startsWith("      [HEALING]"));
+    expect(healing).toEqual([
+      "      [HEALING]    0–5s: 9.0k HPS | 5–10s: 0.0k HPS | 10–15s: 0.0k HPS | 15–18s: 6.7k HPS | Overheal: 0%",
+    ]);
+  });
+
+  it("T516:起手的治疗块按完整光环窗口决定是否显示", () => {
+    const owner = mkOwner({
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Holy,
+      healOut: [heal(6_000, 500, 500), heal(21_000, 6_000, 6_000)],
+    });
+    const params = cutBuffParams(piParams(owner), 23_000, 22_000, 5_000);
+    const healing = buildMatchTimeline(params)
+      .split("\n")
+      .filter((line) => line.startsWith("      [HEALING]"));
+    expect(healing).toEqual([
+      "      [HEALING]    0–5s: 0.1k HPS | 5–10s: 0.0k HPS | 10–15s: 0.0k HPS | 15–18s: 2.0k HPS | Overheal: 0%",
+    ]);
   });
 
   it("a Power Infusion press with healing logged → the block and its legend, once", () => {

@@ -1349,7 +1349,7 @@ describe("continueCliChat", () => {
       run,
     });
     expect(out).toBe("codex 回答");
-    expect(calls[0]!.slice(0, 9)).toEqual([
+    expect(calls[0]).toEqual([
       "exec",
       "--sandbox",
       "read-only",
@@ -1359,6 +1359,10 @@ describe("continueCliChat", () => {
       "sid-c",
       "-",
       "-m",
+      "gpt-x",
+      "--skip-git-repo-check",
+      "-o",
+      expect.any(String),
     ]);
     expect(calls[0]).not.toContain("--ephemeral");
   });

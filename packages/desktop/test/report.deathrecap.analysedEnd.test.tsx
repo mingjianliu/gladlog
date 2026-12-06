@@ -5,12 +5,15 @@
  * end of the round — the first death that was not traded — is marked as
  * outside the AI analysis span and carries no conclusions.
  */
+import * as analysis from "@gladlog/analysis";
 import { render, screen } from "@testing-library/react";
+import { vi } from "vitest";
 
 import { CCChainPanel } from "../src/renderer/src/report/components/CCChainPanel";
 import { DeathRecapCard } from "../src/renderer/src/report/components/DeathRecapCard";
 import { DispelDashboard } from "../src/renderer/src/report/components/DispelDashboard";
 import { KickDashboard } from "../src/renderer/src/report/components/KickDashboard";
+import { Timeline } from "../src/renderer/src/report/components/Timeline";
 import { analysedSpan } from "../src/renderer/src/report/derive/analysedSpan";
 import { deriveCCChainDash } from "../src/renderer/src/report/derive/ccChainDash";
 import { deriveDeathRecaps } from "../src/renderer/src/report/derive/deathRecap";
@@ -19,7 +22,9 @@ import { deriveKeyMoments } from "../src/renderer/src/report/derive/keyMoments";
 import { deriveKickDash } from "../src/renderer/src/report/derive/kickDash";
 import { derivePressureLanes } from "../src/renderer/src/report/derive/pressureLanes";
 import { deriveStatsTable } from "../src/renderer/src/report/derive/statsTable";
+import { deriveTimeline } from "../src/renderer/src/report/derive/timeline";
 import type { ReportSource } from "../src/renderer/src/report/derive/types";
+import { translate } from "../src/shared/i18n";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
 
 const base = loadRealMatchFixture() as unknown as ReportSource;
@@ -148,6 +153,35 @@ describe("死亡回顾卡:分析结束点之后的死亡照列、加标注、不
       expect(b.afterAnalysedEnd).toBe(b.fromS > 40 ? true : undefined);
     for (const e of lanes.exposures)
       expect(e.afterAnalysedEnd).toBe(e.tS > 40 ? true : undefined);
+  });
+
+  it("压力泳道保留分析结束后的暴露，只有结束后的标记带提示", () => {
+    const source = withTwoDeaths();
+    // Pin what the lane does with a logged exposure on each side of its cut.
+    // Pressure-lane parity tests cover the exposure producer separately.
+    const computeExposures = vi.spyOn(analysis, "computeHealerExposureEvents");
+    computeExposures.mockReturnValueOnce(
+      [35, 45].map((atSeconds) => ({
+        atSeconds,
+        burstDangerLabel: "High",
+        trinketState: "available",
+        trinketAvailableAtSeconds: null,
+        threats: [],
+        exposureLabel: "Exposed",
+      })),
+    );
+    try {
+      const pressure = derivePressureLanes(source);
+      expect(computeExposures.mock.calls[0]?.[0].endTime).toBe(source.endTime);
+      render(<Timeline data={deriveTimeline(source)} pressure={pressure} />);
+      const marks = screen.getAllByTestId("pressure-exposure");
+      const tag = translate("zh", "report.outsideSpan.tag");
+      expect(marks).toHaveLength(2);
+      expect(marks[0]!.textContent).not.toContain(tag);
+      expect(marks[1]!.textContent).toContain(tag);
+    } finally {
+      computeExposures.mockRestore();
+    }
   });
 
   // branch review 85-tk-L3-T507-1 #3 #10: two deaths of ONE millisecond —

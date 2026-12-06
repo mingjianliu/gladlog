@@ -9667,3 +9667,8 @@ reverted and redone table-rows-only), #3 T446 x T461 round index fixed by the
 T446 delta, #4 T428 x T438 regional band classified first in scan5/t194a.
 Two zh goldens took the producer's new legend and line edits in place (T445,
 T483), nothing regenerated. Full presubmit green at 3f310a6f3 (Mac).
+
+v695 (2026-12-05, T516 / R155): the buff end used by the owner's
+`[HEALING]` and `[MANA]` windows follows its logged removal even if that
+row falls beyond the analysed round. Healing and mana readings still
+come from the analysed round.

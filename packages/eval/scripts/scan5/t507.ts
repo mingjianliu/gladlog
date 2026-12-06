@@ -49,6 +49,12 @@ export const CHECKS = [
   "healingWindowEndVsFullLog",
 ] as const;
 
+// The two endpoints can differ even when production printed the right
+// window. This inventory does not associate page-wide text with one press.
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "healingWindowEndVsFullLog",
+]);
+
 const DAMPENING = "110310";
 const rowMs = (r: any): number | undefined =>
   typeof r?.logLine?.timestamp === "number"

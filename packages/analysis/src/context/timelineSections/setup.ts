@@ -70,7 +70,7 @@ import {
   isNamedDrCategory,
   OWNER_AOE_CC_NO_PLAYER_TAG,
 } from "../../utils/drAnalysis";
-import { observedCastEndMs } from "../../utils/enemyCDs";
+import { buffWindowEndMs } from "../../utils/enemyCDs";
 import { immunityStopsDamageSpell } from "../../utils/enemyDefensives";
 import { groundingEatenRedirects } from "../../utils/groundingRedirects";
 import { sumIncomingPressure } from "../../utils/incomingPressure";
@@ -303,15 +303,19 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     // …never past the round's end (codex 60-POSTHOC-05a #3: a Shuffle
     // Innervate read `30% -> 100%`, the mana after the deciding death
     // counted; `roundEndMs`, the one round end)
+    // …its end read on the round as logged, as the [HEALING] window's
+    // (R155, pipeline T516 — `buffWindowEndMs`)
     const toMs = Math.min(
-      observedCastEndMs(
+      buffWindowEndMs(
         owner,
         spellId,
         fromMs,
+        duration,
         allPlayers,
         matchStartMs,
         matchEndMs,
-      ) ?? fromMs + duration * 1000,
+        params.combat,
+      ),
       roundEndMs({ endTime: matchEndMs, startInfo: { bracket } }, allPlayers),
     );
     const spanS = Math.round((toMs - fromMs) / 100) / 10;

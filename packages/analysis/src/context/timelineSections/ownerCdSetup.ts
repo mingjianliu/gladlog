@@ -13,7 +13,7 @@ import { buffFullDurationForCaster } from "../../utils/buffDuration";
 import { castEndedCcWindow } from "../../utils/ccTrinketAnalysis";
 import { cdIsProcOnly } from "../../utils/cooldowns";
 import { isStunCcInstance } from "../../utils/drAnalysis";
-import { observedCastEndMs } from "../../utils/enemyCDs";
+import { buffWindowEndMs } from "../../utils/enemyCDs";
 import {
   interruptImmuneNoteAt,
   interruptImmuneWindows as interruptImmuneWindowsOf,
@@ -38,7 +38,11 @@ export function prepareOwnerCdContext(
     | "ccTrinketSummaries"
     | "matchEndMs"
     | "roundEndAtMs"
-  >,
+  > & {
+    /** the round read (`params.combat`): the window's end is the round as
+     * logged's (R155, `buffWindowEndMs`) */
+    combat?: object;
+  },
 ) {
   const {
     ownerCDs,
@@ -49,6 +53,7 @@ export function prepareOwnerCdContext(
     ccTrinketSummaries,
     matchEndMs,
     roundEndAtMs,
+    combat,
   } = ctx;
 
   // F114 (Variant C): precompute which amplifier-spell casts get a [HEALING] block.
@@ -68,16 +73,18 @@ export function prepareOwnerCdContext(
     for (const cast of cd.casts) {
       const fromMs = matchStartMs + cast.timeSeconds * 1000;
       // where the buff was seen to end, else the official length (work
-      // order 2026-10-15 #8) — the [HEALING] block reads the same window
-      const toMs =
-        observedCastEndMs(
-          owner,
-          cd.spellId,
-          fromMs,
-          roundPlayers,
-          matchStartMs,
-          matchEndMs,
-        ) ?? fromMs + duration * 1000;
+      // order 2026-10-15 #8), read on the round as logged (R155, pipeline
+      // T516) — the [HEALING] block reads the same window
+      const toMs = buffWindowEndMs(
+        owner,
+        cd.spellId,
+        fromMs,
+        duration,
+        roundPlayers,
+        matchStartMs,
+        matchEndMs,
+        combat,
+      );
       const healStats = computeHealingInWindow(owner.healOut, fromMs, toMs);
       const maxBucketHps = healStats
         ? Math.max(...healStats.buckets.map((b) => b.hps))

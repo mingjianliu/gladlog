@@ -37,10 +37,18 @@ export function freshUserData(prefix: string): string {
 
 export async function launchApp(
   userData: string,
+  options?: { disableLibraryMaintenance?: boolean },
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     args: [MAIN_ENTRY],
-    env: { ...process.env, GLADLOG_E2E: "1", GLADLOG_E2E_USER_DATA: userData },
+    env: {
+      ...process.env,
+      GLADLOG_E2E: "1",
+      GLADLOG_E2E_USER_DATA: userData,
+      ...(options?.disableLibraryMaintenance
+        ? { GLADLOG_E2E_DISABLE_LIBRARY_MAINTENANCE: "1" }
+        : {}),
+    },
   });
   const page = await app.firstWindow();
   return { app, page };

@@ -47,7 +47,7 @@ import {
   AOE_CC_FOLD_WINDOW_S,
   AOE_CC_LANDING_WINDOW_S,
 } from "../../utils/drAnalysis";
-import { observedCastEndMs } from "../../utils/enemyCDs";
+import { buffWindowEndMs } from "../../utils/enemyCDs";
 import {
   computeEnemyInterruptAvailability,
   isInterruptUsable,
@@ -278,15 +278,17 @@ export function emitOwnerCdEntries(
           // the window the emission choice read (`prepareOwnerCdContext`):
           // the observed end, else the official length (work order
           // 2026-10-15 #8)
-          const toMs =
-            observedCastEndMs(
-              owner,
-              cd.spellId,
-              fromMs,
-              roundPlayers,
-              matchStartMs,
-              params.matchEndMs,
-            ) ?? fromMs + duration * 1000;
+          // …its end read on the round as logged (R155, pipeline T516)
+          const toMs = buffWindowEndMs(
+            owner,
+            cd.spellId,
+            fromMs,
+            duration,
+            roundPlayers,
+            matchStartMs,
+            params.matchEndMs,
+            params.combat,
+          );
           const healStats = computeHealingInWindow(owner.healOut, fromMs, toMs);
           if (healStats) {
             const bucketParts = healStats.buckets.map(

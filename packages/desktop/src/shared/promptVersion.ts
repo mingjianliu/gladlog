@@ -2161,5 +2161,8 @@
  *  [HEALER EXPOSURE] burst label's legend (T445), UA's dispel backlash as
  *  its own ability (T491) and the rest. See
  *  docs/prompt-version-history.md.
+ *
+ * v695 (2026-12-05; T516 / R155): [HEALING] and [MANA] read the buff
+ * closure from the full log while summing only the analysed round.
  */
-export const PROMPT_VERSION = 694;
+export const PROMPT_VERSION = 695;

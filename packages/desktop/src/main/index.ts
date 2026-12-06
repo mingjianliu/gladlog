@@ -574,28 +574,35 @@ else {
     store = new MatchStore(join(userData(), "matches"));
     const initialMetas = store.init();
     win = createWindow();
-    // perf-2 startup warm-up: the most recent match is the likeliest first
-    // click — ensure its per-round sidecar exists and its pages are warm.
-    // Delayed so it never competes with window startup IO.
-    setTimeout(() => {
-      const latest = initialMetas.reduce(
-        (a, b) => (b.startTime > (a?.startTime ?? -Infinity) ? b : a),
-        null as (typeof initialMetas)[number] | null,
-      );
-      if (latest) void store?.prefetch(latest.id);
-    }, 3000);
-    // perf-1 sidecar backfill: one worker at a time over shuffles that lack a
-    // valid rounds.idx.json (one-time per library; later startups stat-check
-    // and skip in milliseconds). Starts after the warm-up window, stops at
-    // quit between matches.
-    setTimeout(() => {
-      void store
-        ?.backfillRoundsIdx(() => quitting)
-        .then((r) => {
-          if (r.built > 0)
-            log.info(`[roundsIdx] backfilled ${r.built} sidecars`);
-        });
-    }, 10_000);
+    // The legacy-shuffle E2E drives the open path itself, without a second
+    // reader that could heal the fixture before the open or repair its index.
+    const deferLibraryMaintenanceForE2E =
+      process.env.GLADLOG_E2E === "1" &&
+      process.env.GLADLOG_E2E_DISABLE_LIBRARY_MAINTENANCE === "1";
+    if (!deferLibraryMaintenanceForE2E) {
+      // perf-2 startup warm-up: the most recent match is the likeliest first
+      // click — ensure its per-round sidecar exists and its pages are warm.
+      // Delayed so it never competes with window startup IO.
+      setTimeout(() => {
+        const latest = initialMetas.reduce(
+          (a, b) => (b.startTime > (a?.startTime ?? -Infinity) ? b : a),
+          null as (typeof initialMetas)[number] | null,
+        );
+        if (latest) void store?.prefetch(latest.id);
+      }, 3000);
+      // perf-1 sidecar backfill: one worker at a time over shuffles that lack a
+      // valid rounds.idx.json (one-time per library; later startups stat-check
+      // and skip in milliseconds). Starts after the warm-up window, stops at
+      // quit between matches.
+      setTimeout(() => {
+        void store
+          ?.backfillRoundsIdx(() => quitting)
+          .then((r) => {
+            if (r.built > 0)
+              log.info(`[roundsIdx] backfilled ${r.built} sidecars`);
+          });
+      }, 10_000);
+    }
     // SP-B2.1: the userData override path takes priority over the bundled corpus
     // — shipping a new reference_vectors.json needs no new installer, just drop
     // the file into the user data directory and restart the app. If the override

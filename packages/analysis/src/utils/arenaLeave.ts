@@ -406,12 +406,15 @@ const LOGGED = new WeakMap<object, object>();
 /**
  * The round as logged behind a cut round, the round itself otherwise.
  *
- * For ONE reading only (user ruling R148, 2026-12-04, pipeline T507): the
- * `Ns left` a `[RES]` row before the analysed end prints is the full log's
- * — `reconstructEnemyCDTimeline` builds the logged round's timeline and
- * copies a press's own end from it (check T490-5: three Doom Winds presses
- * read `8s left`, the table length, where the log shows 10 s). Nothing else
- * past the end is read: do not use this for any other fact.
+ * For TWO readings only. (1) User ruling R148, 2026-12-04, pipeline T507:
+ * the `Ns left` a `[RES]` row before the analysed end prints is the full
+ * log's — `reconstructEnemyCDTimeline` builds the logged round's timeline
+ * and copies a press's own end from it (check T490-5: three Doom Winds
+ * presses read `8s left`, the table length, where the log shows 10 s).
+ * (2) User ruling R155, pipeline T516: the END of the owner's buff window a
+ * `[HEALING]` block and a `[MANA]` line read (`buffWindowEndMs`); what the
+ * window sums stays the cut round's. Nothing else past the end is read: do
+ * not use this for any other fact.
  */
 export function loggedRoundForEffectLength<C extends object>(combat: C): C {
   return (LOGGED.get(combat) as C | undefined) ?? combat;

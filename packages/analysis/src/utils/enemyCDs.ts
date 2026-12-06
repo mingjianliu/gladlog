@@ -2082,6 +2082,74 @@ export function observedCastEndMs(
   return end === null ? null : matchStartMs + end * 1000;
 }
 
+/** per round as logged: the round's players as logged, by the cut round's
+ * player list they stand for (one combat per list in `observedCastEndMs`) */
+const LOGGED_PLAYERS = new WeakMap<
+  object,
+  WeakMap<readonly ICombatUnit[], ICombatUnit[]>
+>();
+
+/**
+ * Where the owner's buff window of a press ends, in epoch ms — the window a
+ * `[HEALING]` block (its emission choice and its line) and a `[MANA]` line
+ * read: the press's observed end (`observedCastEndMs`), else `castMs` plus
+ * the official length `durationS`.
+ *
+ * Read on the round as logged (user ruling R155, 2026-12-04, pipeline
+ * T516; as R148 for `[RES]`): in a round cut at its end the buff's closing
+ * row can lie after the end, and the cut round would fall back to the table
+ * length (Power Infusion read to 15 s where the log closes it at 15.014 s;
+ * a 20 s one cut to 15 s). Only the window's END: what the window sums
+ * (heals, mana) stays the cut round's, which the caller passes. `combat` is
+ * the round the caller reads (the cut round, or a round as logged — then
+ * the two readings are one); without it the players' round is read.
+ */
+export function buffWindowEndMs(
+  caster: ICombatUnit,
+  spellId: string,
+  castMs: number,
+  durationS: number,
+  players: readonly ICombatUnit[],
+  matchStartMs: number,
+  matchEndMs: number,
+  combat?: object,
+): number {
+  const logged = combat
+    ? (loggedRoundForEffectLength(combat) as {
+        endTime: number;
+        units?: Record<string, ICombatUnit | undefined>;
+      })
+    : undefined;
+  if (logged && logged !== combat) {
+    const units = logged.units ?? {};
+    let byList = LOGGED_PLAYERS.get(logged);
+    if (!byList) LOGGED_PLAYERS.set(logged, (byList = new WeakMap()));
+    let asLogged = byList.get(players);
+    if (!asLogged)
+      byList.set(players, (asLogged = players.map((u) => units[u.id] ?? u)));
+    return (
+      observedCastEndMs(
+        units[caster.id] ?? caster,
+        spellId,
+        castMs,
+        asLogged,
+        matchStartMs,
+        logged.endTime,
+      ) ?? castMs + durationS * 1000
+    );
+  }
+  return (
+    observedCastEndMs(
+      caster,
+      spellId,
+      castMs,
+      players,
+      matchStartMs,
+      matchEndMs,
+    ) ?? castMs + durationS * 1000
+  );
+}
+
 /** How long after a press a damage row of its own name is still that
  * press's delivery. Not a travel-time table: one bound for every button,
  * and the same button's next press ends the reading first. 605 at
