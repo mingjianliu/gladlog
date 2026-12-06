@@ -18,6 +18,7 @@ import { dispelSummaryOf } from "./dispelSummary";
 import { toLegacySafe } from "./legacySource";
 import { langMemoKey, sourceMemo } from "./sourceMemo";
 import { displaySpellName } from "./spellDisplay";
+import { spellMessage, type SpellMessagePart } from "./spellMessage";
 import { type TimeRange, tInRange } from "./timeRange";
 import type { ReportSource } from "./types";
 
@@ -40,6 +41,7 @@ export interface DispelInstance {
   /** after the analysed end of the round (T507 / R137: listed, and marked) */
   afterAnalysedEnd?: true;
   label: string;
+  parts?: SpellMessagePart[];
   /** The unit the ▶ jump focuses the camera on (caster or target). */
   unitName: string;
   /** proc or rider — not a cleanse decision (analysis `dispelKind`,
@@ -155,11 +157,11 @@ export function scopedMissedPurgeInstances(
         why.onCooldownThroughout;
       out.push({
         tS: w.timeSeconds,
-        label: translate(lang, "report.dispel.scopedMissed", {
-          spell: fmtName(w.spellId, w.spellName, lang),
+        ...spellMessage(lang, "report.dispel.scopedMissed", {
+          spell: { id: w.spellId, name: fmtName(w.spellId, w.spellName, lang) },
           enemy: w.enemyName,
           s: Math.round(w.durationSeconds),
-          tool: w.viaScopedTool.name,
+          tool: { name: w.viaScopedTool.name },
           holder: f.name,
           locked: why.lockedOut
             ? translate(lang, "report.dispel.holderLocked", {
@@ -225,15 +227,21 @@ function deriveDispelDashUncached(
       d.dispelKind === "deliberate";
     const toInstance = (d: IDispelEvent): DispelInstance => ({
       tS: d.timeSeconds,
-      label: translate(lang, "report.dispel.instance", {
-        dispelSpell: fmtName(d.dispelSpellId, d.dispelSpellName, lang),
+      ...spellMessage(lang, "report.dispel.instance", {
+        dispelSpell: {
+          id: d.dispelSpellId,
+          name: fmtName(d.dispelSpellId, d.dispelSpellName, lang),
+        },
         verb: translate(
           lang,
           d.isSpellSteal
             ? "report.dispel.verbSteal"
             : "report.dispel.verbDispel",
         ),
-        removed: fmtName(d.removedSpellId, d.removedSpellName, lang),
+        removed: {
+          id: d.removedSpellId,
+          name: fmtName(d.removedSpellId, d.removedSpellName, lang),
+        },
         target: d.targetName,
         fatal: d.wasFatal ? translate(lang, "report.dispel.fatal") : "",
         passive: isDeliberate(d)
@@ -293,8 +301,8 @@ function deriveDispelDashUncached(
       .filter((w) => tInRange(w.timeSeconds, range))
       .map((w) => ({
         tS: w.timeSeconds,
-        label: translate(lang, "report.dispel.missedPurge", {
-          spell: fmtName(w.spellId, w.spellName, lang),
+        ...spellMessage(lang, "report.dispel.missedPurge", {
+          spell: { id: w.spellId, name: fmtName(w.spellId, w.spellName, lang) },
           enemy: w.enemyName,
           s: Math.round(w.durationSeconds),
           killWindow: w.duringKillWindow
@@ -327,9 +335,9 @@ function deriveDispelDashUncached(
       .filter((w) => tInRange(w.timeSeconds, range))
       .map((w) => ({
         tS: w.timeSeconds,
-        label: translate(lang, "report.dispel.missedCleanse", {
+        ...spellMessage(lang, "report.dispel.missedCleanse", {
           target: w.targetName,
-          spell: fmtName(w.spellId, w.spellName, lang),
+          spell: { id: w.spellId, name: fmtName(w.spellId, w.spellName, lang) },
           s: Math.round(w.durationSeconds),
           cd: w.cleanseWasOnCD
             ? translate(lang, "report.dispel.cleanseOnCd")

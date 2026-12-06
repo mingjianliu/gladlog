@@ -6,6 +6,7 @@ import { classColor } from "../data/gameConstants";
 import type { CCChainRow } from "../derive/ccChainDash";
 import { drLevelLabel } from "../derive/enumLabels";
 import { spellLabel } from "../derive/spellLabel";
+import { ReportSpellIcon } from "./ReportSpellIcon";
 import { UnitName } from "./UnitName";
 
 /**
@@ -130,8 +131,11 @@ export function CCChainPanel({
                                   {t("report.outsideSpan.tag")}
                                 </span>
                               )}
-                            {spellLabel(a.spellId, a.spellName, lang)} ·{" "}
-                            {a.casterName} ·{" "}
+                            <ReportSpellIcon
+                              id={a.spellId}
+                              name={spellLabel(a.spellId, a.spellName, lang)}
+                            />{" "}
+                            · {a.casterName} ·{" "}
                             {/* no DR family, no tier to state (T125) */}
                             {!isNamedDrCategory(a.drInfo.category) ? (
                               <span className="rpt-stats-dim">—</span>

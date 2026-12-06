@@ -570,6 +570,14 @@ if (scene === "video") {
 // show the English UI (spec 2026-11-23 §7 checks it). Without the param the
 // tree is unwrapped and renders in the zh default, as the visual baselines
 // expect.
+// Opt in only for snapshots that exercise the successful icon-cache path.
+if (new URLSearchParams(window.location.search).get("icons") === "sample") {
+  (
+    window as unknown as {
+      __gladlogFixture: { icon: { get: () => Promise<string> } };
+    }
+  ).__gladlogFixture.icon.get = async () => FAKE_ICON;
+}
 const langParam = new URLSearchParams(window.location.search).get("lang");
 const uiLang = langParam === "en" || langParam === "zh" ? langParam : null;
 void ensureAnalysisData().then(async () => {

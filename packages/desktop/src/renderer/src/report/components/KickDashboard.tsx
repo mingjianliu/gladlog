@@ -6,6 +6,9 @@ import { classColor } from "../data/gameConstants";
 import type { CastControlSummary } from "../derive/castControl";
 import type { KickDashRow } from "../derive/kickDash";
 import { missedKickLabel } from "../derive/kickText";
+import { spellMessage } from "../derive/spellMessage";
+import { spellLabel } from "../derive/spellLabel";
+import { ReportSpellIcon, SpellMessage } from "./ReportSpellIcon";
 import { UnitName } from "./UnitName";
 
 /**
@@ -136,7 +139,14 @@ export function KickDashboard({
                           <span className="rpt-stats-detail-t">
                             {fmtTime(k.atSeconds)}
                           </span>{" "}
-                          {k.kickSpellName}
+                          <ReportSpellIcon
+                            id={k.kickSpellId}
+                            name={spellLabel(
+                              k.kickSpellId,
+                              k.kickSpellName,
+                              lang,
+                            )}
+                          />
                           {r.analysedEndS !== undefined &&
                             k.atSeconds > r.analysedEndS && (
                               <span
@@ -147,26 +157,42 @@ export function KickDashboard({
                                 {t("report.outsideSpan.tag")}
                               </span>
                             )}
-                          {k.result === "landed" &&
-                            ` ${t("report.kicks.landed", { spell: k.interruptedSpellName ?? "" })}`}
-                          {k.result === "juked" &&
-                            ` ${
-                              k.jukedChannelStoppedAgoS !== undefined
-                                ? t("report.kicks.jukedChannel", {
-                                    spell: k.jukedBySpellName ?? "",
-                                  })
-                                : t("report.kicks.jukedFake", {
-                                    spell: k.jukedBySpellName ?? "",
-                                  })
-                            }`}
+                          {k.result === "landed" && (
+                            <SpellMessage
+                              parts={
+                                spellMessage(lang, "report.kicks.landed", {
+                                  spell: { name: k.interruptedSpellName ?? "" },
+                                }).parts
+                              }
+                            />
+                          )}
+                          {k.result === "juked" && (
+                            <SpellMessage
+                              parts={
+                                spellMessage(
+                                  lang,
+                                  k.jukedChannelStoppedAgoS !== undefined
+                                    ? "report.kicks.jukedChannel"
+                                    : "report.kicks.jukedFake",
+                                  { spell: { name: k.jukedBySpellName ?? "" } },
+                                ).parts
+                              }
+                            />
+                          )}
                           {k.result === "silenced" &&
-                            ` ${
-                              k.openCastSpellName
-                                ? t("report.kicks.silencedOpen", {
-                                    spell: k.openCastSpellName,
-                                  })
-                                : t("report.kicks.silenced")
-                            }`}
+                            (k.openCastSpellName ? (
+                              <SpellMessage
+                                parts={
+                                  spellMessage(
+                                    lang,
+                                    "report.kicks.silencedOpen",
+                                    { spell: { name: k.openCastSpellName } },
+                                  ).parts
+                                }
+                              />
+                            ) : (
+                              t("report.kicks.silenced")
+                            ))}
                           {k.result === "missed" &&
                             ` ${missedKickLabel(k, lang)}`}
                           {k.result === "unknown" &&
@@ -211,7 +237,7 @@ function CastControlStrip({
   c: CastControlSummary;
   onSeek?: (tSeconds: number, unitNames: string[]) => void;
 }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const [open, setOpen] = useState(false);
   return (
     <div className="rpt-stats-detail-group" data-testid="cast-control">
@@ -242,10 +268,14 @@ function CastControlStrip({
           <span key={i} className="rpt-stats-detail-item">
             <span className="rpt-stats-detail-t">{fmtTime(b.atSeconds)}</span>{" "}
             <UnitName name={b.kickerName} />
-            {t("report.castControl.baited", {
-              kick: b.kickSpellName,
-              bait: b.baitSpellName,
-            })}
+            <SpellMessage
+              parts={
+                spellMessage(lang, "report.castControl.baited", {
+                  kick: { name: b.kickSpellName },
+                  bait: { name: b.baitSpellName },
+                }).parts
+              }
+            />
             {onSeek && (
               <button
                 className="rpt-stats-detail-jump"
