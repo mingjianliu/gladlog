@@ -4,9 +4,20 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MANAGED_OBS_PREF_DEFAULTS } from "../shared/managedObsPrefs";
+import type { CaptureBackend } from "./captureBackend";
+import {
+  assembleManagedRecording,
+  createManagedAssemblyState,
+  stopRecorderForQuit,
+} from "./managedAssembly";
 import { createManagedObsBackend } from "./managedObsBackend";
 import type { ManagedObsWs } from "./managedObsClient";
+import type { ObsClientLike } from "./obsClient";
 import { MANAGED_CANVAS } from "./obsConfigWriter";
+import { createQuitLifecycleHandler } from "./quitLifecycle";
+import { createRecorderService } from "./recorder";
+import { RecordingsStore } from "./recordingsStore";
 
 /** POISON marker: task-4 brief rule 1 — StopRecord.outputPath keeps
  * returning the FIRST chunk after any split and must NEVER be read by the
@@ -167,6 +178,481 @@ function makeBackend() {
     now,
   });
 }
+
+describe("app quit during managed OBS recording", () => {
+  const originalPlatform = process.platform;
+
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: originalPlatform });
+  });
+
+  function latch() {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  }
+
+  function makeQuittingApp(
+    clients: FakeManagedObsWs[],
+    opts?: { installed: boolean; externalClient: ObsClientLike },
+  ) {
+    const order: string[] = [];
+    const recordings = new RecordingsStore(recDir);
+    const state = createManagedAssemblyState();
+    const getSettings = () => ({
+      ...MANAGED_OBS_PREF_DEFAULTS,
+      recordingEnabled: true,
+      recordingMode: "managed" as const,
+      recordingKeepCount: 20,
+      recordingMaxBytes: 0,
+      obsWebsocketUrl: null,
+      obsWebsocketPassword: null,
+    });
+    let backend: CaptureBackend | undefined;
+    let processStop: (() => Promise<void>) | undefined;
+    const recorder = createRecorderService({
+      getSettings,
+      recordings,
+      clientFactory: () => {
+        if (opts) return opts.externalClient;
+        throw new Error("unexpected external OBS client");
+      },
+      emit: () => {},
+      get managedBackend() {
+        return backend;
+      },
+      get managedProcessStop() {
+        return processStop;
+      },
+      now,
+    });
+    let wowAppeared: () => void = () => {
+      throw new Error("watcher did not start");
+    };
+    const assemble = () =>
+      assembleManagedRecording({
+        state,
+        getSettings,
+        getWsPassword: () => "pw",
+        defaultRecDir: recDir,
+        assets: { root: recDir, installed: () => opts?.installed ?? true },
+        writeObsConfig: () => {},
+        clearSentinels: () => {},
+        spawnManagedObs: () => ({
+          ready: Promise.resolve({ wsUrl: "ws://127.0.0.1:4466" }),
+          onLogLine: () => () => {},
+          stop: async () => {
+            order.push("process.stop");
+          },
+          killSync: () => {},
+          exited: () => null,
+          pid: () => 4321,
+        }),
+        createManagedObsBackend: (deps) =>
+          createManagedObsBackend({
+            ...deps,
+            clientFactory: () => {
+              const next = clients.shift();
+              if (!next) throw new Error("unexpected managed OBS connection");
+              return next;
+            },
+            now,
+          }),
+        createWowProcessWatch: ({ onUp }) => ({
+          start: () => {
+            wowAppeared = onUp;
+          },
+          stop: () => {
+            order.push("watch.stop");
+          },
+        }),
+        setRecorderManagedBackend: (value) => {
+          backend = value ?? undefined;
+        },
+        setRecorderManagedProcessStop: (value) => {
+          processStop = value ?? undefined;
+        },
+        onWowUp: () => recorder.onWowUp(),
+        onWowDown: () => recorder.onWowDown(),
+        emitStatus: () => {},
+      });
+    const quit = createQuitLifecycleHandler({
+      stopRecorder: () => stopRecorderForQuit(state, recorder),
+      stopHost: () => {
+        order.push("host.stop");
+      },
+      quit: () => {
+        order.push("app.quit");
+      },
+      timeoutMs: 8_000,
+    });
+    const event = { preventDefault: vi.fn() };
+    return {
+      assemble,
+      recorder,
+      recordings,
+      order,
+      wowAppeared: () => wowAppeared(),
+      quit,
+      event,
+    };
+  }
+
+  it.each(["during cleanup", "after cleanup"])(
+    "does not start recording or index a chunk when a late handshake finishes %s",
+    async (releaseAt) => {
+      const first = new FakeManagedObsWs();
+      first.connect = async () => {
+        throw new Error("OBS was still starting");
+      };
+      const handshake = latch();
+      const handshaking = latch();
+      fake.connect = () => {
+        handshaking.release();
+        return handshake.promise;
+      };
+      const app = makeQuittingApp([first, fake]);
+      await app.assemble();
+      const tail = join(recDir, "unexpected.mp4");
+      fake.handlers.StartRecord = async () => {
+        writeFileSync(tail, "video");
+        fake.emit("RecordStateChanged", {
+          outputState: "OBS_WEBSOCKET_OUTPUT_STARTED",
+          outputPath: tail,
+        });
+        return {};
+      };
+
+      app.wowAppeared();
+      await handshaking.promise;
+      app.quit.onBeforeQuit(app.event);
+      app.quit.onBeforeQuit(app.event);
+      if (releaseAt === "during cleanup") handshake.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(app.order).toEqual([
+        "watch.stop",
+        "process.stop",
+        "host.stop",
+        "app.quit",
+      ]);
+      handshake.release();
+      await app.quit.waitForIdle();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(app.event.preventDefault).toHaveBeenCalledTimes(2);
+      expect({
+        starts: fake.callLog.filter(({ req }) => req === "StartRecord").length,
+        chunks: app.recordings.list().length,
+      }).toEqual({ starts: 0, chunks: 0 });
+      expect(fake.disconnectCalls).toBe(1);
+    },
+  );
+
+  it("blocks an assembly queued before the quit request from spawning managed OBS", async () => {
+    const app = makeQuittingApp([fake]);
+    const assembled = app.assemble();
+    app.quit.onBeforeQuit(app.event);
+    await assembled;
+    await app.quit.waitForIdle();
+
+    expect(fake.connectCalls).toHaveLength(0);
+    expect(app.order).toEqual(["host.stop", "app.quit"]);
+  });
+
+  it("finalizes an active tail before quitting and discards a split queued by a match opening", async () => {
+    const tail = join(recDir, "tail.mp4");
+    const next = join(recDir, "unexpected-split.mp4");
+    const app = makeQuittingApp([fake]);
+    await app.assemble();
+    const startReply = latch();
+    const stopReply = latch();
+    fake.handlers.StartRecord = async () => {
+      writeFileSync(tail, "video");
+      fake.emit("RecordStateChanged", {
+        outputState: "OBS_WEBSOCKET_OUTPUT_STARTED",
+        outputPath: tail,
+      });
+      await startReply.promise;
+      return {};
+    };
+    fake.handlers.SplitRecordFile = async () => {
+      writeFileSync(next, "video");
+      fake.emit("RecordFileChanged", { newOutputPath: next });
+      return {};
+    };
+    fake.handlers.StopRecord = async () => {
+      app.order.push("StopRecord");
+      await stopReply.promise;
+      return poisonOutputPath();
+    };
+    app.wowAppeared();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.recordings.list()).toMatchObject([
+      { videoPath: tail, stoppedAt: null },
+    ]);
+
+    nowMs += 5_000;
+    app.recorder.onSegmentOpen({ startTime: nowMs, bracket: "3v3" });
+    app.quit.onBeforeQuit(app.event);
+    const repeatedStop = app.recorder.stop();
+    expect(app.order).toEqual(["watch.stop"]);
+    startReply.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.order).toEqual(["watch.stop", "StopRecord"]);
+    stopReply.release();
+    await app.quit.waitForIdle();
+    await repeatedStop;
+
+    expect(app.order).toEqual([
+      "watch.stop",
+      "StopRecord",
+      "process.stop",
+      "host.stop",
+      "app.quit",
+    ]);
+    expect(app.recordings.list()).toMatchObject([
+      { videoPath: tail, stoppedAt: nowMs },
+    ]);
+    expect(
+      fake.callLog.filter(({ req }) => req === "SplitRecordFile"),
+    ).toHaveLength(0);
+    expect(fake.disconnectCalls).toBe(1);
+  });
+
+  it.each([
+    { request: "StartRecord", splitEventDelay: 0 },
+    { request: "SplitRecordFile", splitEventDelay: 0 },
+    { request: "SplitRecordFile", splitEventDelay: 5_100 },
+    { request: "CreateRecordChapter", splitEventDelay: 0 },
+  ])(
+    "stops and indexes the tail with a pending $request reply (file event delay $splitEventDelay ms)",
+    async ({ request, splitEventDelay }) => {
+      const initial = join(recDir, "initial.mp4");
+      const split = join(recDir, "split.mp4");
+      const reply = latch();
+      const sendSplitEvent = () => {
+        writeFileSync(split, "video");
+        fake.emit("RecordFileChanged", { newOutputPath: split });
+      };
+      fake.handlers.StartRecord = async () => {
+        writeFileSync(initial, "video");
+        fake.emit("RecordStateChanged", {
+          outputState: "OBS_WEBSOCKET_OUTPUT_STARTED",
+          outputPath: initial,
+        });
+        if (request === "StartRecord") {
+          await reply.promise;
+          throw new Error("late OBS acknowledgement failure");
+        }
+        return {};
+      };
+      fake.handlers.SplitRecordFile = async () => {
+        if (!splitEventDelay) sendSplitEvent();
+        if (request !== "SplitRecordFile") return {};
+        await reply.promise;
+        throw new Error("late OBS acknowledgement failure");
+      };
+      fake.handlers.CreateRecordChapter = async () => {
+        await reply.promise;
+        throw new Error("late OBS acknowledgement failure");
+      };
+
+      const app = makeQuittingApp([fake]);
+      fake.handlers.StopRecord = async () => {
+        app.order.push("StopRecord");
+        return poisonOutputPath();
+      };
+      await app.assemble();
+      app.wowAppeared();
+      await vi.advanceTimersByTimeAsync(0);
+      if (request !== "StartRecord") {
+        nowMs += 1_000;
+        app.recorder.onSegmentOpen({ startTime: nowMs, bracket: "3v3" });
+        await vi.advanceTimersByTimeAsync(splitEventDelay);
+        if (splitEventDelay) {
+          nowMs += splitEventDelay;
+          sendSplitEvent();
+        }
+      }
+      const paths = request === "StartRecord" ? [initial] : [initial, split];
+      expect(app.recordings.list().map((row) => row.videoPath)).toEqual(paths);
+      expect(fake.callLog.filter(({ req }) => req === request)).toHaveLength(1);
+
+      app.quit.onBeforeQuit(app.event);
+      await vi.advanceTimersByTimeAsync(8_000);
+      await app.quit.waitForIdle();
+
+      expect({
+        stops: fake.callLog.filter(({ req }) => req === "StopRecord").length,
+        openChunks: app.recordings
+          .list()
+          .filter((row) => row.stoppedAt === null).length,
+      }).toEqual({ stops: 1, openChunks: 0 });
+      expect(app.order).toEqual([
+        "watch.stop",
+        "StopRecord",
+        "process.stop",
+        "host.stop",
+        "app.quit",
+      ]);
+      const finalized = app.recordings.list();
+      expect(finalized.map((row) => row.videoPath)).toEqual(paths);
+      reply.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(app.recordings.list()).toEqual(finalized);
+    },
+  );
+
+  it.each([1, 2])(
+    "only the current split releases quit after %i timed-out split(s)",
+    async (staleSplits) => {
+      nowMs = Date.now();
+      const paths = [
+        join(recDir, "first.mp4"),
+        ...Array.from({ length: staleSplits }, (_, i) =>
+          join(recDir, `late-${i + 1}.mp4`),
+        ),
+        join(recDir, "tail.mp4"),
+      ];
+      const boundaries = [nowMs];
+      const writeVideo = (path: string) => writeFileSync(path, "video");
+      const reply = latch();
+      const splitRequest = vi.fn(async () => {
+        await reply.promise;
+        return {};
+      });
+      for (let i = 0; i < staleSplits; i += 1)
+        splitRequest.mockResolvedValueOnce({});
+      fake.handlers.StartRecord = async () => {
+        writeVideo(paths[0]!);
+        fake.emit("RecordStateChanged", {
+          outputState: "OBS_WEBSOCKET_OUTPUT_STARTED",
+          outputPath: paths[0]!,
+        });
+        return {};
+      };
+      fake.handlers.SplitRecordFile = splitRequest;
+      const app = makeQuittingApp([fake]);
+      fake.handlers.StopRecord = async () => {
+        app.order.push("StopRecord");
+        return poisonOutputPath();
+      };
+      await app.assemble();
+      app.wowAppeared();
+      await vi.advanceTimersByTimeAsync(0);
+
+      for (let i = 0; i < staleSplits; i += 1) {
+        nowMs += 65_100;
+        await vi.advanceTimersByTimeAsync(65_100); // idle split and event timeout
+      }
+      expect(splitRequest).toHaveBeenCalledTimes(staleSplits);
+      app.recorder.onSegmentOpen({ startTime: nowMs, bracket: "3v3" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(splitRequest).toHaveBeenCalledTimes(staleSplits + 1);
+
+      app.quit.onBeforeQuit(app.event);
+      for (const path of paths.slice(1, -1)) {
+        boundaries.push((nowMs += 100));
+        writeVideo(path);
+        fake.emit("RecordFileChanged", { newOutputPath: path });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(app.order).not.toContain("StopRecord");
+      }
+      const tail = paths.at(-1)!;
+      boundaries.push((nowMs += 100));
+      writeVideo(tail);
+      fake.emit("RecordFileChanged", { newOutputPath: tail });
+      nowMs += 100;
+      await vi.advanceTimersByTimeAsync(8_000);
+      await app.quit.waitForIdle();
+
+      expect({
+        stops: fake.callLog.filter(({ req }) => req === "StopRecord").length,
+        openChunks: app.recordings
+          .list()
+          .filter((row) => row.stoppedAt === null).length,
+      }).toEqual({ stops: 1, openChunks: 0 });
+      expect(app.order).toEqual([
+        "watch.stop",
+        "StopRecord",
+        "process.stop",
+        "host.stop",
+        "app.quit",
+      ]);
+      expect(app.recordings.list()).toMatchObject(
+        paths.map((videoPath, i) => ({
+          videoPath,
+          startedAt: boundaries[i],
+          stoppedAt: boundaries[i + 1] ?? nowMs,
+        })),
+      );
+      reply.release();
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  );
+
+  it("stops and indexes a recording whose STARTED event arrives after an inactive status poll", async () => {
+    const tail = join(recDir, "slow.mp4");
+    fake.handlers.GetRecordStatus = async () => ({ outputActive: false });
+    const app = makeQuittingApp([fake]);
+    await app.assemble();
+    app.wowAppeared();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(
+      fake.callLog.filter(({ req }) => req === "GetRecordStatus"),
+    ).toHaveLength(1);
+
+    writeFileSync(tail, "video");
+    fake.emit("RecordStateChanged", {
+      outputState: "OBS_WEBSOCKET_OUTPUT_STARTED",
+      outputPath: tail,
+    });
+    app.recorder.onWowDown();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect({
+      stops: fake.callLog.filter(({ req }) => req === "StopRecord").length,
+      indexed: app.recordings.list().length,
+    }).toEqual({ stops: 1, indexed: 1 });
+    expect(app.recordings.list()).toMatchObject([
+      { videoPath: tail, stoppedAt: nowMs },
+    ]);
+  });
+
+  it("skips external OBS starts after quit when managed OBS assets are absent", async () => {
+    const connect = latch();
+    const externalStart = vi.fn(async () => {});
+    const app = makeQuittingApp([], {
+      installed: false,
+      externalClient: {
+        connect: () => connect.promise,
+        startRecord: externalStart,
+        stopRecord: async () => ({ outputPath: join(recDir, "external.mp4") }),
+        getRecordStatus: async () => ({ outputActive: false }),
+        disconnect: async () => {},
+        onClosed: () => {},
+      },
+    });
+    await app.assemble();
+    app.recorder.onSegmentOpen({ startTime: nowMs, bracket: "3v3" });
+    await vi.advanceTimersByTimeAsync(0);
+    app.quit.onBeforeQuit(app.event);
+    app.recorder.onSegmentOpen({ startTime: nowMs, bracket: "3v3" });
+    connect.release();
+    await app.quit.waitForIdle();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(externalStart).toHaveBeenCalledTimes(0);
+    expect(app.recordings.list()).toEqual([]);
+  });
+});
 
 describe("startContinuous — 监听顺序 + 首分片", () => {
   it("attaches RecordStateChanged/RecordFileChanged listeners BEFORE calling StartRecord", async () => {

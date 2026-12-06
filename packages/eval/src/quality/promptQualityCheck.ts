@@ -1401,7 +1401,50 @@ const SOLO_BURST_LINE = new RegExp(
  * D16, while KILL WINDOWS' `pressed inside` lists it) overlapped says so:
  * `(a healer's Avenging Wrath is not counted)` (`healerHeldNotCountedNote`).
  *
- * Re-derived from the rendered text: the healer's `[TEAM] [CD] … (Holy
+ * New corpus builds record the producer's observed overlaps in burst order.
+ * Re-read the numbered rendered lines and check the exact note against those
+ * overlaps. The nominal kit duration alone cannot prove a buff was still up
+ * (#256 QG3).
+ */
+export function checkBurstSoloHealerHeldNote(
+  lines: string[],
+  overlaps?: readonly (readonly string[])[],
+): string[] {
+  if (overlaps === undefined) return checkLegacyBurstSoloHealerHeldNote(lines);
+
+  const failures: string[] = [];
+  let burstCount = 0;
+  let expected: string | undefined;
+  for (const [i, line] of lines.entries()) {
+    const head = line.match(/^\s*Burst #(\d+) — /);
+    if (head) {
+      burstCount += 1;
+      if (Number(head[1]) !== burstCount)
+        failures.push(
+          `line ${i + 1}: 第 ${burstCount} 段爆发的编号写成了 #${head[1]}`,
+        );
+      const spells = overlaps[burstCount - 1];
+      expected = spells && healerHeldNotCountedNote(spells);
+      continue;
+    }
+    if (line === "</burst_ledger>") expected = undefined;
+    const solo = line.match(SOLO_BURST_LINE);
+    if (!solo || expected === undefined || solo[1] === expected) continue;
+    failures.push(
+      expected
+        ? `line ${i + 1}: Solo 爆发的队友治疗大招重叠注应为「${expected.trim()}」`
+        : `line ${i + 1}: Solo 爆发没有重叠的队友治疗大招，却写了「${solo[1]!.trim()}」`,
+    );
+  }
+  if (burstCount !== overlaps.length)
+    failures.push(
+      `爆发账本共有 ${burstCount} 个标题，分析记录了 ${overlaps.length} 个爆发`,
+    );
+  return failures;
+}
+
+/**
+ * Archived corpora have only rendered text: the healer's `[TEAM] [CD] … (Holy
  * Paladin): Avenging Wrath` press second `p`, its roster `lasts Ls`, and the
  * burst header's floored `from–to`.
  *   - forward (only where the overlap is certain on the floored grid): a press
@@ -1410,7 +1453,7 @@ const SOLO_BURST_LINE = new RegExp(
  *   - reverse: a note needs a press that can overlap at all (`p <= to` and
  *     `p + L + 1 >= from`; any press when the roster has no `lasts`).
  */
-export function checkBurstSoloHealerHeldNote(lines: string[]): string[] {
+function checkLegacyBurstSoloHealerHeldNote(lines: string[]): string[] {
   const failures: string[] = [];
   const pairs = healerHeldRenderedPairs();
   // roster: unit id → { spell → lasts } for teammate units of a healer spec
@@ -9119,7 +9162,9 @@ export function checkMatch(
   hardFailures.push(...checkBurstTargetHpConsistency(lines));
   hardFailures.push(...checkBurstTargetDamageParts(lines));
   hardFailures.push(...checkBurstAllyOverlap(lines));
-  hardFailures.push(...checkBurstSoloHealerHeldNote(lines));
+  hardFailures.push(
+    ...checkBurstSoloHealerHeldNote(lines, entry.healerHeldBurstOverlaps),
+  );
   hardFailures.push(...checkVulnerableOwnerDamage(lines));
   hardFailures.push(...checkContestedCastRisk(lines));
   hardFailures.push(...checkEnemyCcKitLanded(lines));

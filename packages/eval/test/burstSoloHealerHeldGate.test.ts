@@ -1,5 +1,15 @@
+import {
+  analyzeBurstLedger,
+  formatBurstLedgerForContext,
+} from "@gladlog/analysis";
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "../../analysis/test/ported/testHelpers";
 import { checkBurstSoloHealerHeldNote } from "../src/quality/promptQualityCheck";
 
 /**
@@ -16,8 +26,8 @@ const roster = (spec = "Holy Paladin", role = "teammate") => [
 ];
 const press = (t: string, spec = "Holy Paladin") =>
   `${t}  [TEAM] [CD]   3(HPaladin) (${spec}): Avenging Wrath`;
-const head = (from: string, to: string) =>
-  `  Burst #6 — ${from}–${to} | Stormkeeper`;
+const head = (from: string, to: string, number = 6) =>
+  `  Burst #${number} — ${from}–${to} | Stormkeeper`;
 const SOLO = "    No ally offensive CD on you during this burst.";
 const NOTED =
   "    No ally offensive CD on you during this burst (a healer's Avenging Wrath is not counted).";
@@ -115,6 +125,105 @@ describe("checkBurstSoloHealerHeldNote", () => {
         ...roster(),
         press("1:00"),
       ]),
+    ).toHaveLength(1);
+  });
+});
+
+describe("checkBurstSoloHealerHeldNote with parsed burst evidence (#256 QG3)", () => {
+  const start = 1_000_000;
+  const at = (seconds: number) => start + 1_000 * seconds;
+
+  function paladin(
+    id: string,
+    name: string,
+    spec: CombatUnitSpec,
+    pressed: number,
+    removed: number,
+  ) {
+    const spell = "31884";
+    const aura = (event: LogEvent, seconds: number) => ({
+      ...makeAuraEvent(event, spell, at(seconds), id, id, "BUFF"),
+      srcUnitName: name,
+      destUnitName: name,
+    });
+    return makeUnit(id, {
+      name,
+      spec,
+      info: { teamId: "0" },
+      spellCastEvents: [
+        makeSpellCastEvent(
+          spell,
+          at(pressed),
+          id,
+          name,
+          id,
+          name,
+          0,
+          "Avenging Wrath",
+        ),
+      ],
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, pressed),
+        aura(LogEvent.SPELL_AURA_REMOVED, removed),
+      ],
+    });
+  }
+
+  it.each([
+    { removed: 40, overlap: false },
+    { removed: 50, overlap: true },
+  ])(
+    "uses the logged end at 0:$removed and rejects the wrong note",
+    ({ removed, overlap }) => {
+      const owner = paladin(
+        "1", "Ret", CombatUnitSpec.Paladin_Retribution, 45, 48,
+      );
+      const healer = paladin(
+        "3", "Holy", CombatUnitSpec.Paladin_Holy, 32, removed,
+      );
+      const enemy = makeUnit("4", { name: "Enemy", info: { teamId: "1" } });
+      const combat = {
+        startTime: start,
+        endTime: at(90),
+        units: { [owner.id]: owner, [healer.id]: healer, [enemy.id]: enemy },
+      } as Parameters<typeof analyzeBurstLedger>[3];
+      const ledger = analyzeBurstLedger(owner, [healer], [enemy], combat);
+      const overlaps = ledger.map((burst) => burst.healerHeldOverlapping ?? []);
+      expect(overlaps).toEqual([overlap ? ["Avenging Wrath"] : []]);
+
+      const correct = overlap ? NOTED : SOLO;
+      const incorrect = overlap ? SOLO : NOTED;
+      const lines = [
+        ...formatBurstLedgerForContext(ledger, [], []),
+        ...roster(),
+        press("0:32"),
+      ];
+      expect(lines).toContain(correct);
+      expect(checkBurstSoloHealerHeldNote(lines, overlaps)).toEqual([]);
+      expect(
+        checkBurstSoloHealerHeldNote(
+          lines.map((line) => (line === correct ? incorrect : line)),
+          overlaps,
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each([1, 3])("rejects burst #%i in position 2", (number) => {
+    expect(
+      checkBurstSoloHealerHeldNote(
+        [head("0:30", "0:40", 1), SOLO, head("1:10", "1:20", number), NOTED],
+        [[], ["Avenging Wrath"]],
+      ),
+    ).toEqual([expect.stringContaining("编号")]);
+  });
+
+  it("rejects a missing burst even when the first note is correct", () => {
+    expect(
+      checkBurstSoloHealerHeldNote(
+        [head("0:30", "0:40", 1), SOLO],
+        [[], ["Avenging Wrath"]],
+      ),
     ).toHaveLength(1);
   });
 });

@@ -54,13 +54,17 @@ d("real logs → prompts → every hardFailure gate", () => {
         const out = mkdtempSync(
           join(tmpdir(), `gl-real-${ownerFilter}-${prompt}-`),
         );
-        const { entries } = await buildCorpus({
+        await buildCorpus({
           logPaths: logs,
           outDir: out,
           ownerFilter,
           prompt,
           strict: true,
         });
+        // The CLI checks a persisted index, not the builder's in-memory entries.
+        const entries = JSON.parse(
+          readFileSync(join(out, "index.json"), "utf-8"),
+        ) as IndexEntry[];
         expect(entries.length).toBeGreaterThan(0);
         // every round of every file: the parser's own rounds, in order
         expect(entries.map((e) => e.matchId)).toEqual(
@@ -68,12 +72,17 @@ d("real logs → prompts → every hardFailure gate", () => {
         );
         const failures: string[] = [];
         let menuRows = 0;
-        for (const e of entries as IndexEntry[]) {
+        for (const e of entries) {
           const nnn = String(e.ordinal).padStart(3, "0");
           const manifest = JSON.parse(
             readFileSync(join(out, "manifests", `${nnn}.json`), "utf-8"),
           ) as CoverageManifest;
           const text = readFileSync(join(out, e.file), "utf-8");
+          if (text.includes("<burst_ledger>")) {
+            expect(e.healerHeldBurstOverlaps).toHaveLength(
+              [...text.matchAll(/^\s*Burst #\d+ — /gm)].length,
+            );
+          }
           menuRows += text
             .split("\n")
             .filter((l) => l.trimStart().startsWith("- id=")).length;

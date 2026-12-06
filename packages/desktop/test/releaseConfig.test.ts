@@ -157,16 +157,22 @@ describe("Windows 安装器语言(spec 2026-11-23 §6.6)", () => {
     expect(existsSync(nshPath)).toBe(true);
   });
 
-  it("installer.nsh 在 customInstall 宏里把语言写进 $INSTDIR 下 main 读取的那个文件名", () => {
+  it("customInstall 把 2052 映射到 zh、其他语言映射到 en，并写进 main 读取的文件", () => {
     const code = nshCode();
     expect(code).toMatch(/!macro\s+customInstall\b/);
     expect(code).toMatch(/!macroend/);
     // Same file name main reads (readInstallerLanguage) -- one source.
     expect(code).toContain(`"$INSTDIR\\${INSTALLER_LANGUAGE_FILE}"`);
-    // 2052 = zh-CN LCID → "zh"; everything else → "en".
-    expect(code).toMatch(/\$LANGUAGE\s*==?\s*2052/);
-    expect(code).toMatch(/"zh"/);
-    expect(code).toMatch(/"en"/);
+    expect(code.replace(/\s+/g, " ")).toContain(
+      [
+        "${If} $LANGUAGE == 2052",
+        'StrCpy $0 "zh"',
+        "${Else}",
+        'StrCpy $0 "en"',
+        "${EndIf}",
+      ].join(" "),
+    );
+    expect(code).toMatch(/\bFileWrite\s+\$1\s+\$0\b/);
   });
 
   /** True when every File* line (FileOpen / FileWrite / FileClose) sits

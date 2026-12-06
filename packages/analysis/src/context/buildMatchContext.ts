@@ -33,6 +33,7 @@ import {
   analyzeBurstLedger,
   auditWindowTargeting,
   formatBurstLedgerForContext,
+  type IBurstLedgerEntry,
 } from "../utils/burstLedger";
 import { enemySourceIds } from "../utils/cannotCastIntervals";
 import { castBarsOfCooldown, castBarStartsInRound } from "../utils/castCancels";
@@ -197,6 +198,8 @@ export function buildMatchContext(
     /** The round's raw.txt pass (`parseRawStreams`) — the mana fallback for
      * stored documents without power samples (reliability audit D2). */
     rawStreams?: RawStreams;
+    /** Corpus verification records the facts behind the numbered lines. */
+    onBurstLedger?: (bursts: readonly IBurstLedgerEntry[]) => void;
   } = {},
 ): string {
   // pipeline T490 (user ruling R125): a player leaving the arena ends the
@@ -782,6 +785,7 @@ export function buildMatchContext(
   // (analyzeBurstLedger / auditWindowTargeting / analyzeKickAudit); a healer
   // owner never enters this branch, so healer prompts are byte-identical.
   if (!healer) {
+    options.onBurstLedger?.(ownerBurstLedger);
     const ledgerLines = formatBurstLedgerForContext(
       ownerBurstLedger,
       auditWindowTargeting(

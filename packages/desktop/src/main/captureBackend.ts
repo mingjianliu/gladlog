@@ -37,16 +37,20 @@ export interface BackendHealth {
 
 export interface CaptureBackend {
   /** WoW 在跑 → 开始连续录。幂等——已经在连续录时再调用是no-op。 */
-  startContinuous(): Promise<void>;
+  // Cancellation skips startup before the record request is sent. Once it
+  // has been sent, the caller must still stop and finalize the recording.
+  startContinuous(signal?: AbortSignal): Promise<void>;
   /** 停止连续录,返回刚关闭的分片(没有分片时为 null)。 */
   stopContinuous(): Promise<CaptureChunk | null>;
   /** 切一刀,返回刚被关闭的分片(还没有分片时为 null)。backend 自己从不主动分片
    * ——分片时机完全由调用方(Task 5 的对局边界检测)掌握。 */
-  splitChunk(): Promise<CaptureChunk | null>;
-  /** 订阅分片开启(首个分片 / 每次 RecordFileChanged)。返回退订函数。 */
-  onChunkOpened(cb: (c: CaptureChunk) => void): () => void;
+  splitChunk(signal?: AbortSignal): Promise<CaptureChunk | null>;
+  /** Subscribe to new chunks and the previous chunk closed by a split. */
+  onChunkOpened(
+    cb: (opened: CaptureChunk, closed?: CaptureChunk) => void,
+  ): () => void;
   /** hybrid_mp4 章节标记,U3;失败静默(纯增强,从不影响录制主链路)。 */
-  markChapter(name: string): Promise<void>;
+  markChapter(name: string, signal?: AbortSignal): Promise<void>;
   probe(): Promise<BackendHealth>;
   shutdown(): Promise<void>;
 }

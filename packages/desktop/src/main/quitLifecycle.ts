@@ -22,7 +22,7 @@
  * while this layer depends on three pure function dependencies and can be
  * tested completely without electron. */
 interface QuitLifecycleDeps {
-  /** Usually `() => recorder?.stop() ?? Promise.resolve()` */
+  /** Stop recording and any managed startup work. */
   stopRecorder: () => Promise<void>;
   /** Usually `() => host?.stop()` */
   stopHost: () => void;

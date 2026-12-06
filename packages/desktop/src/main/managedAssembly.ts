@@ -1,9 +1,9 @@
+import { type Language, translate } from "../shared/i18n/index";
 import {
   type ManagedObsPrefs,
   managedObsPrefsChanged,
   resolveRecordingDir,
 } from "../shared/managedObsPrefs";
-import { type Language, translate } from "../shared/i18n/index";
 import { MANAGED_WS_PORT } from "../shared/obsAsset";
 import type { CaptureBackend } from "./captureBackend";
 import type {
@@ -16,7 +16,11 @@ import type {
 } from "./managedObsProcess";
 import type { ObsAssets } from "./obsAssets";
 import type { ObsConfigSpec } from "./obsConfigWriter";
-import { isManagedActive, type RecorderStatus } from "./recorder";
+import {
+  isManagedActive,
+  type RecorderService,
+  type RecorderStatus,
+} from "./recorder";
 
 /**
  * Task-5b 装配层(main/index.ts 启动/退出序列的可测核心)。The brief's 7-step
@@ -32,6 +36,7 @@ import { isManagedActive, type RecorderStatus } from "./recorder";
  */
 export interface ManagedAssemblyState {
   running: boolean;
+  closing: boolean;
   handle: ManagedObsHandle | null;
   backend: ManagedObsBackend | null;
   watch: { start(): void; stop(): void } | null;
@@ -79,11 +84,22 @@ export type AssemblySettings = Parameters<typeof isManagedActive>[0] &
 export function createManagedAssemblyState(): ManagedAssemblyState {
   return {
     running: false,
+    closing: false,
     handle: null,
     backend: null,
     watch: null,
     chain: Promise.resolve(),
   };
+}
+
+export function stopRecorderForQuit(
+  state: ManagedAssemblyState,
+  recorder: Pick<RecorderService, "stop"> | null,
+): Promise<void> {
+  state.closing = true;
+  state.watch?.stop();
+  state.watch = null;
+  return recorder?.stop({ quitting: true }) ?? Promise.resolve();
 }
 
 /** Runs `fn` after every previously-queued operation on this state has
@@ -190,6 +206,7 @@ export function assembleManagedRecording(
 }
 
 async function doAssemble(deps: AssembleManagedRecordingDeps): Promise<void> {
+  if (deps.state.closing) return;
   const s = deps.getSettings();
   // Step 1 + the `④ managedActive=false → 全程零调用` test: this must be the
   // very first thing checked, before even `assets.installed()`, so a
@@ -290,7 +307,7 @@ async function doAssemble(deps: AssembleManagedRecordingDeps): Promise<void> {
     // Shut down while configureSession() was still running (app quit during
     // startup, GH #213 review): the session is over -- no "not ready"
     // status, no WoW watcher for a backend that will never record.
-    if (health.disposed) return;
+    if (deps.state.closing || health.disposed) return;
     if (!health.ready) {
       deps.emitStatus({
         enabled: s.recordingEnabled,

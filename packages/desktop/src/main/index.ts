@@ -35,6 +35,7 @@ import {
   createManagedAssemblyState,
   createManagedRestartCoordinator,
   reactToManagedToggle,
+  stopRecorderForQuit,
   teardownManagedRecording,
 } from "./managedAssembly";
 import { createManagedObsBackend } from "./managedObsBackend";
@@ -127,7 +128,7 @@ const defaultRecordingsDir = () => join(userData(), "recordings");
 // keep recording forever after the process dies. See the semantics comment in
 // quitLifecycle.ts; here we only wire in the three electron-specific dependencies.
 const quitLifecycle = createQuitLifecycleHandler({
-  stopRecorder: () => recorder?.stop() ?? Promise.resolve(),
+  stopRecorder: () => stopRecorderForQuit(managedAssemblyState, recorder),
   stopHost: () => host?.stop(),
   // #21 item9: for completeness, also shut down in-flight AI analysis (CLI
   // subprocesses / DeepSeek fetches); not a pre-existing bug (they would die

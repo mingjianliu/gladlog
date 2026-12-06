@@ -29,6 +29,9 @@ export interface IndexEntry {
    * viewpoint from it (absent = old corpus, where the gates fall back to the
    * friendly healer). */
   ownerName?: string;
+  /** Observed teammate healer CDs that overlap each numbered burst, in
+   * ledger order. An empty list for a burst means no overlap. */
+  healerHeldBurstOverlaps?: string[][];
 }
 
 /** The owner a corpus prompt is written for. `healer` = the friendly healer,
@@ -165,9 +168,15 @@ export async function buildCorpus(opts: {
         // Build prompt (the timeline variant is the default, matching
         // production; GLADLOG_TIMELINE_PROMPT=0 falls back to the sparse variant
         // for a control arm)
+        let healerHeldBurstOverlaps: IndexEntry["healerHeldBurstOverlaps"];
         const richContext = buildMatchContext(combat, friends, enemies, {
           owner,
           rawStreams: roundRawStreams(combat, content),
+          onBurstLedger: (bursts) => {
+            healerHeldBurstOverlaps = bursts.map(
+              (burst) => burst.healerHeldOverlapping ?? [],
+            );
+          },
         });
         // GLADLOG_CORPUS_PROMPT=findings renders the PRODUCTION single-shot
         // prompt (candidate menu + legend + rich context, exactly what
@@ -228,6 +237,7 @@ export async function buildCorpus(opts: {
           spec: specToString(owner.spec) || String(owner.spec),
           result,
           ownerName: owner.name,
+          healerHeldBurstOverlaps,
         });
 
         ordinal++;

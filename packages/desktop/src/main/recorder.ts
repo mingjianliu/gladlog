@@ -209,7 +209,7 @@ export interface RecorderService {
     url?: string | null;
     password?: string | null;
   }): Promise<{ ok: boolean; error?: string }>;
-  stop(): Promise<void>;
+  stop(options?: { quitting: boolean }): Promise<void>;
   /** Run retention immediately (double-gate prune: count + bytes). Never
    * throws -- retention must never break the caller (startup wiring,
    * failure-path recovery). */
@@ -297,6 +297,7 @@ export function createRecorderService(deps: {
   let client: ObsClientLike | null = null;
   let connected = false;
   let recording = false;
+  let quitting = false;
   /** Gotcha caught in review round: reconcileWithReality() cannot rely on
    * GetRecordStatus's outputActive alone — that only proves "OBS is
    * recording", not "gladlog told it to record". When the user has OBS open
@@ -400,9 +401,26 @@ export function createRecorderService(deps: {
    * others. */
   let managedStartRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let chunkOpenedUnsub: (() => void) | null = null;
+  const indexedManagedClosures = new WeakSet<CaptureChunk>();
   let managedChain: Promise<void> = Promise.resolve();
+  let managedWork: {
+    backend: CaptureBackend;
+    abort: AbortController;
+    stop?: Promise<void>;
+  } | null = null;
+  function workFor(backend: CaptureBackend) {
+    if (managedWork?.backend !== backend) {
+      managedWork = { backend, abort: new AbortController() };
+    }
+    return managedWork;
+  }
+  const managedIsStopping = () =>
+    managedWork?.stop !== undefined &&
+    managedWork.backend === deps.managedBackend;
   const runManaged = (fn: () => Promise<void>) => {
-    managedChain = managedChain.then(fn).catch(() => {});
+    const done = managedChain.then(fn);
+    managedChain = done.catch(() => {});
+    return done;
   };
 
   const status = (): RecorderStatus => {
@@ -480,6 +498,7 @@ export function createRecorderService(deps: {
   }
   function armManagedIdleTimer(): void {
     clearManagedIdleTimer();
+    if (managedIsStopping()) return;
     managedIdleTimer = setTimeout(() => {
       runManaged(() => managedSplit("idle"));
     }, IDLE_SPLIT_MS);
@@ -499,6 +518,7 @@ export function createRecorderService(deps: {
   function armManagedMaxChunkTimer(): void {
     clearManagedMaxChunkTimer();
     clearManagedStuckTimer();
+    if (managedIsStopping()) return;
     managedMaxChunkPending = false;
     managedMaxChunkTimer = setTimeout(onManagedMaxChunkTimeout, MAX_CHUNK_MS);
   }
@@ -557,8 +577,9 @@ export function createRecorderService(deps: {
    * backend calls -- not even a subscribe. */
   function ensureChunkOpenedSubscription(): void {
     if (chunkOpenedUnsub || !deps.managedBackend) return;
-    chunkOpenedUnsub = deps.managedBackend.onChunkOpened((c: CaptureChunk) => {
+    chunkOpenedUnsub = deps.managedBackend.onChunkOpened((c, closed) => {
       deps.recordings.openChunk(c.videoPath, c.startedAt);
+      if (closed) indexManagedClosure(closed);
       armManagedMaxChunkTimer();
       // A fresh chunk just opened; the idle-split clock only runs outside a
       // match window (the hard invariant: never split mid-match), so only
@@ -566,6 +587,14 @@ export function createRecorderService(deps: {
       // segmentClose.
       if (!managedInMatch) armManagedIdleTimer();
     });
+  }
+
+  function indexManagedClosure(closed: CaptureChunk): void {
+    // The file event and matching split request report the same chunk.
+    if (indexedManagedClosures.has(closed)) return;
+    deps.recordings.closeChunk(closed.videoPath, closed.stoppedAt ?? now());
+    indexedManagedClosures.add(closed);
+    pruneNow();
   }
 
   /** Shared by stop()'s managed branch and onWowDown -- both need "ask the
@@ -577,9 +606,16 @@ export function createRecorderService(deps: {
    * slightly different surrounding try/catch shapes already). */
   async function closeManagedTailChunk(backend: CaptureBackend): Promise<void> {
     const closed = await backend.stopContinuous();
-    if (closed) {
-      deps.recordings.closeChunk(closed.videoPath, closed.stoppedAt ?? now());
-      pruneNow();
+    if (closed) indexManagedClosure(closed);
+  }
+
+  async function markManagedChapter(name: string): Promise<void> {
+    const backend = deps.managedBackend;
+    if (!backend || managedIsStopping()) return;
+    try {
+      await backend.markChapter(name, workFor(backend).abort.signal);
+    } catch {
+      /* Chapters are an optional enhancement. */
     }
   }
 
@@ -600,10 +636,12 @@ export function createRecorderService(deps: {
     // settings flicker mid-session must not leave an already-open chunk
     // stranded forever. onWowDown remains the authoritative "actually stop"
     // signal.
-    if (!deps.managedBackend) return;
+    const backend = deps.managedBackend;
+    if (!backend || managedIsStopping()) return;
+    const signal = workFor(backend).abort.signal;
     let closed: CaptureChunk | null = null;
     try {
-      closed = await deps.managedBackend.splitChunk();
+      closed = await backend.splitChunk(signal);
       lastError = null;
     } catch (e) {
       lastError = String(e);
@@ -611,9 +649,8 @@ export function createRecorderService(deps: {
       // opened" -- both must fall into the same no-retry-storm handling below.
     }
     if (closed) {
-      deps.recordings.closeChunk(closed.videoPath, closed.stoppedAt ?? now());
-      pruneNow();
-    } else {
+      indexManagedClosure(closed);
+    } else if (!signal.aborted) {
       console.warn(`[recorder] splitChunk 未产出新分片,跳过(reason=${reason})`);
       // onChunkOpened will not fire for a failed split (no new chunk was
       // actually opened by the backend) -- without this, a failed split would
@@ -667,14 +704,18 @@ export function createRecorderService(deps: {
    * this function to tell "assembly forgot a step" apart from "OBS genuinely
    * isn't ready yet" -- they are indistinguishable from in here by design. */
   async function attemptManagedStart(isRetry: boolean): Promise<void> {
-    if (!deps.managedBackend) return;
+    const backend = deps.managedBackend;
+    if (!backend || managedIsStopping()) return;
+    const signal = workFor(backend).abort.signal;
     let health: BackendHealth | null = null;
     try {
-      await deps.managedBackend.startContinuous();
-      health = await deps.managedBackend.probe();
+      await backend.startContinuous(signal);
+      if (signal.aborted) return;
+      health = await backend.probe();
     } catch (e) {
-      lastError = String(e);
+      if (!signal.aborted) lastError = String(e);
     }
+    if (signal.aborted) return;
     // 复核 NEW-9: captured regardless of ready -- sourceActive is orthogonal
     // diagnostic info (did the capture source actually produce a picture the
     // last time configureSession's captureProbe ran), not a success gate.
@@ -923,8 +964,9 @@ export function createRecorderService(deps: {
   return {
     onSegmentOpen(info) {
       const s = deps.getSettings();
-      if (!s.recordingEnabled) return;
+      if (!s.recordingEnabled || quitting) return;
       if (isManagedActive(s) && deps.managedBackend) {
+        if (managedIsStopping()) return;
         // Hard invariant (task-5 brief): NEVER split during a match. Pausing
         // the idle timer here, synchronously, is deliberate -- it must not
         // wait for the managed chain to drain, or an idle timeout already
@@ -965,23 +1007,17 @@ export function createRecorderService(deps: {
           // Order matters: split FIRST so the chapter marker lands at ~0s of
           // the match's own chunk rather than at the tail of the lobby's.
           if (splitAtOpen) await managedSplit("match-open");
-          try {
-            // U3: hybrid_mp4 chapter marker -- pure enhancement, failure is
-            // silent by CaptureBackend's own contract and must never touch
-            // lastError or block the match from being tracked.
-            await deps.managedBackend!.markChapter(`match ${info.bracket}`);
-          } catch {
-            /* markChapter is enhancement-only; silent per interface contract */
-          }
+          await markManagedChapter(`match ${info.bracket}`);
         });
         return;
       }
       if (now() - info.startTime > STALE_SEGMENT_MS) return; // history, see STALE_SEGMENT_MS
       segmentOwner = info.fileKey ?? null;
       run(async () => {
-        if (recording) return; // back-to-back / DOUBLE_START: same recording keeps covering
+        if (recording || quitting) return;
         try {
           await ensureConnected();
+          if (quitting) return;
           try {
             await withTimeout(client!.startRecord(), "StartRecord");
           } catch (e) {
@@ -998,6 +1034,7 @@ export function createRecorderService(deps: {
             // reconcileWithReality).
             if (!isAlreadyActiveError(e) || !weStartedRecording) throw e;
             await closeOrphanRecording();
+            if (quitting) return;
             await withTimeout(client!.startRecord(), "StartRecord");
           }
           startedAt = now();
@@ -1040,6 +1077,7 @@ export function createRecorderService(deps: {
       // through to the bypass branch here would silently strand the open
       // chunk (see managedSplit's comment on the same tradeoff).
       if (managedInMatch && deps.managedBackend) {
+        if (managedIsStopping()) return;
         managedInMatch = false;
         const stale =
           info.endTime === null
@@ -1064,11 +1102,8 @@ export function createRecorderService(deps: {
         managedMaxChunkPending = false;
         clearManagedStuckTimer();
         runManaged(async () => {
-          try {
-            await deps.managedBackend!.markChapter("match end");
-          } catch {
-            /* enhancement-only; silent per interface contract */
-          }
+          await markManagedChapter("match end");
+          if (managedIsStopping()) return;
           if (deferredMaxChunkSplit) {
             console.warn(
               "[recorder] 对局结束,执行此前因 MAX_CHUNK_MS 推迟的分片",
@@ -1203,12 +1238,8 @@ export function createRecorderService(deps: {
         }),
       );
     },
-    async stop() {
-      // Task-5b exit sequence, point 1: managed teardown lives HERE, not in
-      // a separate assembly-layer function, so the existing before-quit
-      // chain's stopRecorder closure (`() => recorder?.stop() ?? ...`)
-      // covers managed automatically with no index.ts changes at quit time.
-      //
+    async stop(options) {
+      if (options?.quitting) quitting = true;
       // Gated on `deps.managedBackend` presence ALONE, not
       // `isManagedActive(s) && deps.managedBackend` like status()/onWowUp/
       // onWowDown -- deliberately, mirroring managedSplit()'s own rationale:
@@ -1218,74 +1249,52 @@ export function createRecorderService(deps: {
       // releasing the OBS process/websocket -- only THIS branch knows how.
       if (deps.managedBackend) {
         const backend = deps.managedBackend;
-        await new Promise<void>((res) =>
-          runManaged(async () => {
-            clearManagedIdleTimer();
-            clearManagedMaxChunkTimer();
-            clearManagedStuckTimer();
-            clearManagedStartRetryTimer();
-            if (managedRunning) {
-              try {
-                await closeManagedTailChunk(backend);
-              } catch (e) {
-                lastError = String(e);
-              }
-            }
+        const work = workFor(backend);
+        if (work.stop) return work.stop;
+        const stopProcess = deps.managedProcessStop;
+        clearManagedIdleTimer();
+        clearManagedMaxChunkTimer();
+        clearManagedStuckTimer();
+        clearManagedStartRetryTimer();
+        work.stop = runManaged(async () => {
+          if (managedRunning) {
             try {
-              await backend.shutdown();
+              await closeManagedTailChunk(backend);
             } catch (e) {
               lastError = String(e);
             }
-            try {
-              await deps.managedProcessStop?.();
-            } catch (e) {
-              lastError = String(e);
-            }
-            // 复核 C1 (task-5b review round 2): chunkOpenedUnsub was assigned
-            // once (ensureChunkOpenedSubscription's own guard: `if
-            // (chunkOpenedUnsub || !deps.managedBackend) return`) and never
-            // cleared anywhere -- an off→on runtime toggle injects a BRAND
-            // NEW managedBackend (a fresh OBS process), but the stale
-            // subscription's non-null check silently skipped subscribing to
-            // it. No race needed to hit this: enable (subscribes to
-            // backend1) → disable (this branch runs, backend1 torn down) →
-            // enable again (assembly spawns backend2) → the next onWowUp
-            // sees a non-null chunkOpenedUnsub and never subscribes to
-            // backend2 -- recordings.openChunk is never called again for the
-            // rest of the session (video files exist on disk with no index
-            // row: no association, no VOD, and the idle/max-chunk timers
-            // that ensureChunkOpenedSubscription's callback arms never get
-            // armed either -- one unbounded file). Unsubscribing from the
-            // OLD backend and resetting to null here means the NEXT
-            // onWowUp's ensureChunkOpenedSubscription() call is free to
-            // subscribe to whatever backend is injected next.
-            if (chunkOpenedUnsub) {
-              chunkOpenedUnsub();
-              chunkOpenedUnsub = null;
-            }
-            managedRunning = false;
-            managedConnected = false;
-            managedRecording = false;
-            managedSourceActive = null;
-            managedInMatch = false;
-            managedOpenStale = false;
-            segmentOwner = null;
-            managedMaxChunkPending = false;
-            // 复核 I6 (task-5b review round 2): pushStatus was missing here
-            // entirely (unlike onWowDown, which already pushes) -- after a
-            // managed teardown the settings-page status row would keep
-            // showing whatever the last managed status was (often
-            // "connected"/"recording") until some unrelated later event
-            // happened to push again. Runs while `deps.managedBackend` is
-            // still non-null (the assembly layer only clears it AFTER this
-            // whole stop() call resolves), so status() still takes the
-            // managed branch and reports the just-reset false/false/null
-            // triple -- exactly the clean "torn down" snapshot wanted.
-            pushStatus();
-            res();
-          }),
-        );
-        return;
+          }
+          try {
+            await backend.shutdown();
+          } catch (e) {
+            lastError = String(e);
+          }
+          try {
+            await stopProcess?.();
+          } catch (e) {
+            lastError = String(e);
+          }
+          // Release the listener so a subsequent enable subscribes to its
+          // newly injected backend (task-5b review C1).
+          chunkOpenedUnsub?.();
+          chunkOpenedUnsub = null;
+          managedRunning = false;
+          managedConnected = false;
+          managedRecording = false;
+          managedSourceActive = null;
+          managedInMatch = false;
+          managedOpenStale = false;
+          segmentOwner = null;
+          managedMaxChunkPending = false;
+          // Publish the stopped state while assembly still holds the
+          // managed backend reference (task-5b review I6).
+          pushStatus();
+        });
+        // Fence new starts and splits before waiting for the current work.
+        // Cancellation releases startup readiness waits but preserves a
+        // recording request already sent, so the queued stop can index it.
+        work.abort.abort();
+        return work.stop;
       }
       await new Promise<void>((res) =>
         run(async () => {
@@ -1311,7 +1320,8 @@ export function createRecorderService(deps: {
     pruneNow,
     onWowUp() {
       const s = deps.getSettings();
-      if (!isManagedActive(s) || !deps.managedBackend) return;
+      if (!isManagedActive(s) || !deps.managedBackend || managedIsStopping())
+        return;
       if (managedRunning) return; // idempotent: duplicate up-signal must not double-start
       managedRunning = true;
       ensureChunkOpenedSubscription();
@@ -1319,7 +1329,8 @@ export function createRecorderService(deps: {
     },
     onWowDown() {
       const s = deps.getSettings();
-      if (!isManagedActive(s) || !deps.managedBackend) return;
+      if (!isManagedActive(s) || !deps.managedBackend || managedIsStopping())
+        return;
       if (!managedRunning) return;
       managedRunning = false;
       managedConnected = false;

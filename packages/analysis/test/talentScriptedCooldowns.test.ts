@@ -1,4 +1,10 @@
-import { LogEvent } from "@gladlog/parser-compat";
+import {
+  CombatResult,
+  CombatUnitClass,
+  CombatUnitSpec,
+  type IArenaMatch,
+  LogEvent,
+} from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -29,6 +35,8 @@ import {
   chargeStateAt,
   entryAvailabilityTransitions,
   freeRecastWindowEndSeconds,
+  unitCooldownEntry,
+  unitHoldsScriptedTalent,
   warpClock,
 } from "../src/utils/cooldowns";
 import {
@@ -39,6 +47,11 @@ import {
   PER_RANK_COOLDOWN_TALENTS,
 } from "../src/utils/talentModifiers";
 import { talentsOf } from "../src/utils/talents";
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 describe("RULED_COOLDOWN_VALUES — 静电充能每级 10 秒(用户裁 2026-09-26)", () => {
   const mods = [
@@ -1530,6 +1543,75 @@ describe("charge simulation with per-press effects (IChargeEffects)", () => {
       chargeStateAt([40, 41], 120, 2, 41, { idleCapSeconds: 15 }).nextRecharge,
     ).toBe(145);
   });
+});
+
+describe("T504 — Barrier Diffusion 的充能返还", () => {
+  it.each([
+    ["炽热屏障", CombatUnitSpec.Mage_Fire, "235313", 108656, 134186, false],
+    ["寒冰护体", CombatUnitSpec.Mage_Frost, "11426", 108655, 134185, true],
+    ["棱光屏障", CombatUnitSpec.Mage_Arcane, "235450", 108664, 134194, true],
+  ])(
+    "%s 的第一层充能在 38 秒时是否已恢复",
+    (_, spec, spellId, node, talent, ready) => {
+      const startTime = 1_000_000;
+      const mageId = "player-1";
+      const aura = (event: LogEvent, seconds: number) =>
+        makeAuraEvent(
+          event,
+          spellId,
+          startTime + seconds * 1000,
+          mageId,
+          mageId,
+          "BUFF",
+        );
+      const auraRows = [
+        aura(LogEvent.SPELL_AURA_APPLIED, 10),
+        aura(LogEvent.SPELL_AURA_REMOVED, 12),
+        aura(LogEvent.SPELL_AURA_APPLIED, 14),
+      ];
+      const mage = makeUnit(mageId, {
+        class: CombatUnitClass.Mage,
+        spec,
+        info: {
+          talents: [
+            { id1: 62091, id2: 80147, count: 1 }, // Barrier Diffusion
+            { id1: node, id2: talent, count: 1 }, // Improved Barrier: +1 charge
+          ],
+          pvpTalents: [],
+        },
+        spellCastEvents: [10, 14].map((seconds) =>
+          makeSpellCastEvent(spellId, startTime + seconds * 1000, mageId),
+        ),
+        actionOut: auraRows,
+        auraEvents: auraRows,
+      });
+      const combat: IArenaMatch = {
+        dataType: "ArenaMatch",
+        startTime,
+        endTime: startTime + 60_000,
+        units: { [mageId]: mage },
+        startInfo: { bracket: "2v2", zoneId: "1505", isRanked: true },
+        playerId: mageId,
+        playerTeamId: "0",
+        result: CombatResult.Unknown,
+        winningTeamId: null,
+        rawLines: [],
+        durationInSeconds: 60,
+        hasAdvancedLogging: false,
+        timezone: "UTC",
+        wowVersion: "retail",
+      };
+      const entry = unitCooldownEntry(mage, combat, spellId)!;
+      expect(unitHoldsScriptedTalent(mage, "455428")).toBe(true);
+      expect(entry.charges).toBe(2);
+      expect(entry.casts.map((cast) => cast.timeSeconds)).toEqual([10, 14]);
+      // The first charge comes back at 40 s, or 37.5 s if the 12 s removal
+      // gave 2.5 s back. Both charges have been spent by the comparison.
+      expect(cdAvailableAt(entry, 35)).toBe(false);
+      expect(cdAvailableAt(entry, 38)).toBe(ready);
+      expect(cdAvailableAt(entry, 40)).toBe(true);
+    },
+  );
 });
 
 describe("hotfix-dated talent numbers (cooldown mastery 2026-10-20)", () => {

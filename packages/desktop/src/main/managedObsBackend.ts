@@ -293,6 +293,8 @@ export function createManagedObsBackend(
   let disposed = false;
   let listenersAttached = false;
   let continuousActive = false;
+  // The request may have reached OBS even if its response timed out.
+  let recordRequested = false;
   let sessionConfigured = false;
   let encoder: string | null = null;
   let sourceActive = false;
@@ -307,7 +309,8 @@ export function createManagedObsBackend(
   // the snapshot still protects the returned chunk's identity).
   let stopInFlight = false;
 
-  const openChunkListeners = new Set<(c: CaptureChunk) => void>();
+  type ChunkOpenedListener = Parameters<CaptureBackend["onChunkOpened"]>[0];
+  const openChunkListeners = new Set<ChunkOpenedListener>();
   const pendingFirstChunkWaiters = new Set<() => void>();
   // Review fix (Important #2): waiters are keyed by the videoPath they
   // expect the NEXT RecordFileChanged to close, captured from currentChunk
@@ -318,7 +321,7 @@ export function createManagedObsBackend(
   // side already timed out) leaves a still-pending waiter armed instead of
   // silently satisfying it with the wrong chunk.
   const pendingSplitWaiters = new Set<
-    (closed: CaptureChunk | null) => boolean
+    (closed: CaptureChunk | null, openedPath: string, stale: boolean) => boolean
   >();
   // Review fix (Important #2, hardening beyond the reviewer's literal
   // suggestion): pure identity matching alone is NOT sufficient. If a split
@@ -329,20 +332,19 @@ export function createManagedObsBackend(
   // plain videoPath match would let the late orphan satisfy the wrong
   // waiter. obs-websocket gives no per-request correlation id on
   // RecordFileChanged, so the client-side fix is: once a wait times out,
-  // remember that an answer for that exact identity is still "owed" by OBS.
-  // When that answer finally arrives, let it update the ledger (it's a real
-  // transition) but do NOT offer it to any currently-pending waiter — that
-  // waiter's own request is a logically different ask, even if it happens to
-  // expect the same string right now.
-  const staleExpectedClosingPaths = new Set<string | null>();
+  // count how many answers are still owed for the current file. Each late
+  // event advances the expected path and carries any remaining debt forward
+  // without confirming the new request.
+  const staleSplitsByClosingPath = new Map<string | null, number>();
 
-  function notifyOpened(c: CaptureChunk): void {
-    for (const cb of openChunkListeners) cb(c);
+  function notifyOpened(opened: CaptureChunk, closed?: CaptureChunk): void {
+    for (const cb of openChunkListeners) cb(opened, closed);
   }
 
   function openFirstChunk(path: string): void {
     if (stopInFlight) return; // 规则(review #1):stop 途中的开启事件不算数
     if (currentChunk) return; // race between event and fallback scan — first wins
+    continuousActive = true;
     currentChunk = { videoPath: path, startedAt: nowFn(), stoppedAt: null };
     const waiters = [...pendingFirstChunkWaiters];
     pendingFirstChunkWaiters.clear();
@@ -351,7 +353,8 @@ export function createManagedObsBackend(
   }
 
   function handleChunkSplitEvent(newPath: string): void {
-    if (stopInFlight) return; // 规则(review #1):stop 途中的分片事件不算数——
+    if (stopInFlight || currentChunk?.videoPath === newPath) return;
+    // 规则(review #1):stop 途中的分片事件不算数——
     // 无论是"正在录的分片被意外关闭"还是"冒出一个没人管的新分片",在我们已经
     // 决定要停止的这段时间里都不应该改写账本。
     // Review minor: 只取一次墙钟,新旧分片共用同一个时间点——否则两次 nowFn()
@@ -363,21 +366,21 @@ export function createManagedObsBackend(
       : null;
     const closedPath = closed ? closed.videoPath : null;
     currentChunk = { videoPath: newPath, startedAt: splitAt, stoppedAt: null };
-    // If this event pays off a stale (already-timed-out) split's debt, the
-    // ledger update above still stands (it's a real OBS transition), but the
-    // event is not eligible to satisfy anyone else's wait — see
-    // staleExpectedClosingPaths' doc comment.
-    const paysStaleDebt = staleExpectedClosingPaths.delete(closedPath);
-    if (!paysStaleDebt) {
-      // Review fix (Important #2): offer the event to every pending waiter,
-      // but only remove the ones that actually claim it (closed chunk's path
-      // matches what they're waiting for). Iterate a snapshot since a waiter
-      // callback mutates the live Set.
-      for (const waiterFn of [...pendingSplitWaiters]) {
-        if (waiterFn(closed)) pendingSplitWaiters.delete(waiterFn);
+    const staleSplits = staleSplitsByClosingPath.get(closedPath) ?? 0;
+    if (staleSplits > 0) {
+      staleSplitsByClosingPath.delete(closedPath);
+      if (staleSplits > 1)
+        staleSplitsByClosingPath.set(
+          newPath,
+          (staleSplitsByClosingPath.get(newPath) ?? 0) + staleSplits - 1,
+        );
+    }
+    for (const waiter of pendingSplitWaiters) {
+      if (waiter(closed, newPath, staleSplits > 0)) {
+        pendingSplitWaiters.delete(waiter);
       }
     }
-    notifyOpened(currentChunk);
+    notifyOpened(currentChunk, closed ?? undefined);
   }
 
   function attachListeners(c: ManagedObsWs): void {
@@ -395,7 +398,7 @@ export function createManagedObsBackend(
     const attachedEpoch = epoch;
     const live = () => client === c && epoch === attachedEpoch;
     c.on("RecordStateChanged", (data) => {
-      if (!live()) return;
+      if (!live() || !recordRequested) return;
       const outputState = data.outputState;
       const outputPath = data.outputPath;
       if (
@@ -408,7 +411,7 @@ export function createManagedObsBackend(
       }
     });
     c.on("RecordFileChanged", (data) => {
-      if (!live()) return;
+      if (!live() || !recordRequested) return;
       const newOutputPath = data.newOutputPath;
       if (typeof newOutputPath === "string" && newOutputPath.length > 0) {
         handleChunkSplitEvent(newOutputPath);
@@ -459,47 +462,63 @@ export function createManagedObsBackend(
    * 匹配的那次,而不是被随便一个事件喂饱。 */
   function waitForSplitEvent(
     ms: number,
-    expectedClosingPath: string | null,
-  ): {
-    promise: Promise<CaptureChunk | null | undefined>;
-    cancel: () => void;
-  } {
-    let settled = false;
+    initialClosingPath: string | null,
+  ) {
+    let expectedClosingPath = initialClosingPath;
+    let received = false;
+    let timedOut = false;
     let resolveFn!: (v: CaptureChunk | null | undefined) => void;
+    let confirm!: (v: CaptureChunk | null) => void;
     const promise = new Promise<CaptureChunk | null | undefined>((res) => {
       resolveFn = res;
+    });
+    const confirmed = new Promise<CaptureChunk | null>((resolve) => {
+      confirm = resolve;
     });
     // Returns true iff this event was consumed (matched) — the caller
     // (handleChunkSplitEvent) only removes the waiter from the pending set
     // when this returns true, so a mismatch leaves it armed.
-    const waiterFn = (closed: CaptureChunk | null): boolean => {
-      if (settled) return true; // already resolved by our own timeout — detach
+    const waiterFn = (
+      closed: CaptureChunk | null,
+      openedPath: string,
+      stale: boolean,
+    ): boolean => {
       const closedPath = closed ? closed.videoPath : null;
       if (closedPath !== expectedClosingPath) return false; // orphan/late event, not ours
-      settled = true;
+      if (stale) {
+        expectedClosingPath = openedPath;
+        return false;
+      }
+      received = true;
       clearTimeout(timer);
       resolveFn(closed);
+      confirm(closed);
       return true;
     };
     const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      pendingSplitWaiters.delete(waiterFn);
-      // The request itself succeeded (only a wait, not the SplitRecordFile
-      // call, timed out) — OBS may still deliver the real event later. Mark
-      // the debt so that late arrival updates the ledger but can't be
-      // mistaken for a DIFFERENT, subsequently-issued split's own answer.
-      staleExpectedClosingPaths.add(expectedClosingPath);
+      timedOut = true;
+      // Keep observing this request while its RPC reply might still be
+      // pending. Only this request can use the late event during teardown.
       resolveFn(undefined);
     }, ms);
     pendingSplitWaiters.add(waiterFn);
     return {
       promise,
-      cancel: () => {
-        if (settled) return;
-        settled = true;
+      confirmed,
+      get received() {
+        return received;
+      },
+      finish: () => {
         clearTimeout(timer);
         pendingSplitWaiters.delete(waiterFn);
+        // Any late event still owed belongs to this previous request and
+        // must not complete another split with the same expected path.
+        if (timedOut && !received) {
+          staleSplitsByClosingPath.set(
+            expectedClosingPath,
+            (staleSplitsByClosingPath.get(expectedClosingPath) ?? 0) + 1,
+          );
+        }
       },
     };
   }
@@ -508,18 +527,52 @@ export function createManagedObsBackend(
     req: string,
     data?: Record<string, unknown>,
   ): Promise<Record<string, unknown> | null> {
-    if (!client) {
+    const requestClient = client;
+    if (!requestClient) {
       lastError = t("errors.obs.requestNotConnected", { req });
       return null;
     }
     try {
-      return await withTimeout(client.call(req, data), CALL_TIMEOUT_MS, req);
-    } catch (err) {
-      lastError = t("errors.obs.requestFailed", {
+      return await withTimeout(
+        requestClient.call(req, data),
+        CALL_TIMEOUT_MS,
         req,
-        error: errMessage(err),
-      });
+      );
+    } catch (err) {
+      if (client === requestClient) {
+        lastError = t("errors.obs.requestFailed", {
+          req,
+          error: errMessage(err),
+        });
+      }
       return null;
+    }
+  }
+
+  const stoppedBeforeReply = Symbol("stopped before OBS reply");
+
+  // Keep normal RPC ordering. During teardown, recording operations can
+  // proceed on file confirmation. Optional chapter markers can stop waiting
+  // immediately. The race still observes the eventual RPC reply.
+  async function waitForReplyOrStop<T>(
+    reply: Promise<T>,
+    signal?: AbortSignal,
+    confirmation?: Promise<unknown>,
+  ): Promise<T | typeof stoppedBeforeReply> {
+    if (!signal) return reply;
+    let onStop!: () => void;
+    const stopping = new Promise<void>((resolve) => {
+      onStop = resolve;
+    });
+    signal.addEventListener("abort", onStop, { once: true });
+    if (signal.aborted) onStop();
+    try {
+      const stopped = Promise.all([stopping, confirmation]).then(
+        (): typeof stoppedBeforeReply => stoppedBeforeReply,
+      );
+      return await Promise.race([reply, stopped]);
+    } finally {
+      signal.removeEventListener("abort", onStop);
     }
   }
 
@@ -664,10 +717,9 @@ export function createManagedObsBackend(
     }
   }
 
-  async function startContinuous(): Promise<void> {
-    if (continuousActive) return; // 幂等(规则 10)
+  async function prepareToRecord(signal?: AbortSignal): Promise<boolean> {
     const ok = await ensureConnected();
-    if (!ok) return;
+    if (!ok || signal?.aborted) return false;
     // 没有采集源就绝不开录(Windows 真机 2026-11-12 22:05):装配层那次
     // configureSession() 没走到 CreateInput 就静默失败了,但 watch 照样起来,
     // onWowUp → 这里 StartRecord 了一个空场景 —— 16 分钟只有声音的黑屏,
@@ -676,28 +728,53 @@ export function createManagedObsBackend(
     // 重试与横幅 —— 下一次重试会再补配一次,直到成功。
     if (!sessionConfigured) {
       await configureSession();
+      if (disposed || signal?.aborted) return false;
       if (!sessionConfigured) {
         console.warn(
           `[recorder] 托管 OBS 会话未配好(采集源没建上),暂不开录:${lastError ?? "unknown"}`,
         );
-        return;
+        return false;
       }
     }
+    return true;
+  }
+
+  async function startContinuous(signal?: AbortSignal): Promise<void> {
+    if (continuousActive || disposed || signal?.aborted) return;
+    // Readiness can take longer than Electron's quit timeout. The recorder
+    // can proceed to shutdown while startup is waiting for it. Keep the
+    // record request outside this wait so a request already sent can finish
+    // on the recorder's queue before the active tail is stopped.
+    let cancel: () => void;
+    const ready = await new Promise<boolean>((resolve, reject) => {
+      cancel = () => resolve(false);
+      signal?.addEventListener("abort", cancel, { once: true });
+      void prepareToRecord(signal).then(resolve, reject);
+    }).finally(() => signal?.removeEventListener("abort", cancel));
+    if (!ready || disposed || signal?.aborted) return;
 
     const firstChunkWait = currentChunk
       ? null
       : waitForFirstChunkEvent(FIRST_CHUNK_EVENT_TIMEOUT_MS);
+    let unsubscribe!: () => void;
+    const confirmed = new Promise<void>((resolve) => {
+      unsubscribe = onChunkOpened(() => resolve());
+      if (currentChunk) resolve();
+    });
     const startedAtMs = nowFn();
-    const result = await callWithTimeout("StartRecord");
-    if (result === null) {
-      firstChunkWait?.cancel();
-      return;
-    }
-    continuousActive = true;
+    recordRequested = true;
+    try {
+      const result = await waitForReplyOrStop(
+        callWithTimeout("StartRecord"),
+        signal,
+        confirmed,
+      );
+      if (result === null || result === stoppedBeforeReply || disposed) return;
+      continuousActive = true;
 
-    if (firstChunkWait) {
-      await firstChunkWait.promise;
-      if (!currentChunk) {
+      if (firstChunkWait) {
+        await firstChunkWait.promise;
+        if (disposed || currentChunk) return;
         // 真机症状 2026-09-09:OBS 弹出"启动录像失败"的模态框,而这里什么都
         // 没察觉 —— obs-websocket 的 StartRecord 只是转调
         // obs_frontend_recording_start() 就立刻回 200,输出起没起来它不等
@@ -705,9 +782,16 @@ export function createManagedObsBackend(
         // perform blocking wait")。所以 StartRecord 成功 + 没有 STARTED 事件
         // 有两种完全不同的解释:事件迟到,或者输出压根没起来。分辨它们只要一
         // 次 GetRecordStatus —— 不问,就会把后者当成前者,继续往下走兜底扫描。
-        const status = await callWithTimeout("GetRecordStatus");
+        const status = await waitForReplyOrStop(
+          callWithTimeout("GetRecordStatus"),
+          signal,
+          confirmed,
+        );
+        if (status === stoppedBeforeReply || disposed || currentChunk) return;
         if (status !== null && status["outputActive"] !== true) {
           continuousActive = false;
+          // The poll can precede OBS's STARTED event. A sent StartRecord
+          // remains ours to observe and stop until the session ends.
           lastError = t("errors.obs.recordNotStarted");
           return;
         }
@@ -721,11 +805,14 @@ export function createManagedObsBackend(
           lastError = t("errors.obs.firstChunkUnknown", { dir: deps.recDir });
         }
       }
+    } finally {
+      unsubscribe();
+      firstChunkWait?.cancel();
     }
   }
 
   async function stopContinuous(): Promise<CaptureChunk | null> {
-    if (!client) return null;
+    if (!client || (!recordRequested && !currentChunk)) return null;
     // Review fix (Important #1): snapshot BEFORE the await, and gate the
     // event handlers with stopInFlight for the duration — a RecordFileChanged
     // that lands while StopRecord is in flight (e.g. a split whose event was
@@ -745,6 +832,7 @@ export function createManagedObsBackend(
       stopInFlight = false;
     }
     continuousActive = false;
+    recordRequested = false;
     if (!chunkAtStopStart) return null;
     const closed: CaptureChunk = { ...chunkAtStopStart, stoppedAt: nowFn() };
     currentChunk = null;
@@ -760,7 +848,7 @@ export function createManagedObsBackend(
   // actually asked for.
   let splitQueue: Promise<void> = Promise.resolve();
 
-  async function doSplitOnce(): Promise<CaptureChunk | null> {
+  async function doSplitOnce(signal?: AbortSignal): Promise<CaptureChunk | null> {
     if (!client || !connected) {
       lastError = t("errors.obs.splitNotConnected");
       return null;
@@ -773,22 +861,30 @@ export function createManagedObsBackend(
     // 先注册等待者,再发请求 —— 避免事件比"开始等待"更早到达导致漏接(brief 规则
     // 3 的等待顺序,也是让这条路径在同步 fake 与异步真实事件下都不出竞态的关键)。
     const wait = waitForSplitEvent(SPLIT_EVENT_TIMEOUT_MS, expectedClosingPath);
-    const result = await callWithTimeout("SplitRecordFile");
-    if (result === null) {
-      wait.cancel();
-      return null;
+    try {
+      const result = await waitForReplyOrStop(
+        callWithTimeout("SplitRecordFile"),
+        signal,
+        wait.confirmed,
+      );
+      if (result === stoppedBeforeReply || (signal?.aborted && wait.received)) {
+        return await wait.confirmed;
+      }
+      if (result === null) return null;
+      const closed = await wait.promise;
+      if (closed === undefined) {
+        lastError = t("errors.obs.splitTimeout", {
+          ms: SPLIT_EVENT_TIMEOUT_MS,
+        });
+        return null;
+      }
+      return closed;
+    } finally {
+      wait.finish();
     }
-    const closed = await wait.promise;
-    if (closed === undefined) {
-      lastError = t("errors.obs.splitTimeout", {
-        ms: SPLIT_EVENT_TIMEOUT_MS,
-      });
-      return null;
-    }
-    return closed;
   }
 
-  async function splitChunk(): Promise<CaptureChunk | null> {
+  async function splitChunk(signal?: AbortSignal): Promise<CaptureChunk | null> {
     const previous = splitQueue;
     let release!: () => void;
     splitQueue = new Promise<void>((res) => {
@@ -796,25 +892,29 @@ export function createManagedObsBackend(
     });
     await previous; // wait for any split already in flight to fully settle
     try {
-      return await doSplitOnce();
+      if (signal?.aborted) return null;
+      return await doSplitOnce(signal);
     } finally {
       release();
     }
   }
 
-  function onChunkOpened(cb: (c: CaptureChunk) => void): () => void {
+  function onChunkOpened(cb: ChunkOpenedListener): () => void {
     openChunkListeners.add(cb);
     return () => openChunkListeners.delete(cb);
   }
 
-  async function markChapter(name: string): Promise<void> {
+  async function markChapter(name: string, signal?: AbortSignal): Promise<void> {
     // 规则 6:纯增强,失败静默 —— 不设 lastError,不抛出。
-    if (!client || !connected) return;
+    if (!client || !connected || signal?.aborted) return;
     try {
-      await withTimeout(
-        client.call("CreateRecordChapter", { chapterName: name }),
-        CALL_TIMEOUT_MS,
-        "CreateRecordChapter",
+      await waitForReplyOrStop(
+        withTimeout(
+          client.call("CreateRecordChapter", { chapterName: name }),
+          CALL_TIMEOUT_MS,
+          "CreateRecordChapter",
+        ),
+        signal,
       );
     } catch {
       // 静默吞掉——hybrid_mp4 之外的容器本来就会失败,这是预期路径。
@@ -846,6 +946,7 @@ export function createManagedObsBackend(
     connected = false;
     listenersAttached = false;
     continuousActive = false;
+    recordRequested = false;
     sessionConfigured = false;
     encoder = null;
     currentChunk = null;

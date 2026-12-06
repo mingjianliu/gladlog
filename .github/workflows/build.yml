@@ -44,6 +44,11 @@ jobs:
         # signature that macOS reports as "damaged". Windows just goes unsigned.
         run: npm -w @gladlog/desktop run ${{ matrix.script }}
 
+      - name: Smoke test the Windows installer and first launch
+        if: runner.os == 'Windows'
+        timeout-minutes: 12
+        run: python -X utf8 packages/desktop/qa/windows/installer.py
+
       - uses: actions/upload-artifact@v4
         with:
           name: gladlog-${{ runner.os }}
