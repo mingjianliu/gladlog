@@ -9681,9 +9681,12 @@ ends before a healing cooldown's buff window would, the [HEALING] window
 ends at the round's end, its last bucket running to the cut and marked
 `(round over)` (e.g. `10–12.3s: 4.1k HPS (round over)`), so no whole 0.0k
 bucket prints past the round's end and no heal after it is counted (a
-window that ends inside the round is unchanged, with no mark); a buff whose
-removal the cut round does not log reads its hard-cast length, not a talent
-proc's and not the full log's removal (T516; R155 superseded by R163, then
+window that ends inside the round gets no mark); a buff whose removal the
+cut round does not log reads its hard-cast length, not a talent proc's and
+not the full log's removal, so such a window can end earlier than v695's
+and drop a late bucket (6ee275e3b's Power Infusion case: pressed at 30 s,
+round cut at 47 s, removal logged at 48 s; v695 printed a 15–18s bucket,
+v696 ends the window at 45 s) (T516; R155 superseded by R163, then
 R164; 6ee275e3b's three R155 test cases repinned to R163); a KILL ATTEMPTS
 `forced a full immunity` reads a school-limited immunity's in-school share
 over its own up-time inside the attempt's credit window (the printed
@@ -9693,7 +9696,10 @@ there covering only when it refused an attack there, and names the immunity
 (T505; R133, R162, R165); a press under a talent's variant spell id is the
 ability's press for <pvp_toolkit> and purge readiness, and a cut empower
 hold spends no purge charge, so Scouring Flame no longer reads `[UNUSED]`
-when Fire Breath purged (T487, GH #225 §E 9 / GH #258); the desktop
+in the 4 | 8 <pvp_toolkit> lines below, where Fire Breath purged (T487, GH
+#225 §E 9 / GH #258; deferred: an interrupted Fire Breath press and its
+retry logged in the same millisecond drop both press rows, and Scouring
+Flame still reads `[UNUSED]` then); the desktop
 header's finish link goes to the deciding death, falling back to the
 headline death when the round has none (every death traded, or a leave),
 and the replay's jump goes to that same death, hidden when its unit has no
@@ -9711,7 +9717,10 @@ changed, each an owner's <pvp_toolkit> dropping Scouring Flame's
 `[UNUSED]` and nothing else; gates diff 0 | 0; violation kinds rose 0 | 0,
 fell 0 | 0. T487 on one 605 match (96ada059, t487Count --every 1, local):
 readings that disagree with the purge-charge ledger after an interrupted
-hold 510 -> 40; the 40 left are the static recharge replay, deferred.
+hold 510 -> 40; the counter shows only that an interrupt came in the 60 s
+before each of the 40 left, and their cause is not traced here (the
+residuals T487-2 traced to the static recharge replay, deferred, came from
+other matches).
 Member checks: T505-7 (4ee66f1db -> 7aae88d5a; KILL ATTEMPTS FAILED lines
 changed for 529 | 389 distinct attempts, including those that stay `forced
 a full immunity` and only gain the immunity's name; 4 | 3 distinct attempts

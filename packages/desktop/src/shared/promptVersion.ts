@@ -2172,7 +2172,8 @@
  *  immunity` reads a school-limited immunity's share over its own up-time in
  *  the attempt's credit window and names it (T505, R133/R162/R165); a press
  *  under a talent's variant id is the ability's press, so Scouring Flame no
- *  longer reads [UNUSED] when Fire Breath purged (T487). See
+ *  longer reads [UNUSED] where Fire Breath purged, except when an
+ *  interrupted press and its retry share a millisecond (T487). See
  *  docs/prompt-version-history.md.
  */
 export const PROMPT_VERSION = 696;
