@@ -9675,35 +9675,47 @@ come from the analysed round.
 
 v696 (2026-12-06; bundle 2 of the 12-02 round, pipeline B285, assembled on
 dev/v0.3.0 4ee66f1db and moved onto cbb085475; v695 is 6ee275e3b's R155
-window, which this bundle's T516 replaces per R163 / R164). Members (4): T505 T516 T520 T521. Reader-visible changes:
-when the analysed round ends before a healing cooldown's buff window would,
-the [HEALING] window ends at the round's end, its last bucket running to the
-cut and marked `(round over)` (e.g. `10–12.3s: 4.1k HPS (round over)`), so no
-whole 0.0k bucket prints past the round's end and no heal after it is
-counted (a window that ends inside the round is unchanged, with no mark); a
-hard-cast buff whose end the log lost falls back to its pressed length, not a
-talent proc's (T516; R155 superseded by R163, then R164); a KILL ATTEMPTS
+window, which this bundle's T516 replaces per R163 / R164). Members (5):
+T487 T505 T516 T520 T521. Reader-visible changes: when the analysed round
+ends before a healing cooldown's buff window would, the [HEALING] window
+ends at the round's end, its last bucket running to the cut and marked
+`(round over)` (e.g. `10–12.3s: 4.1k HPS (round over)`), so no whole 0.0k
+bucket prints past the round's end and no heal after it is counted (a
+window that ends inside the round is unchanged, with no mark); a buff whose
+removal the cut round does not log reads its hard-cast length, not a talent
+proc's and not the full log's removal (T516; R155 superseded by R163, then
+R164; 6ee275e3b's three R155 test cases repinned to R163); a KILL ATTEMPTS
 `forced a full immunity` reads a school-limited immunity's in-school share
-over its own up-time inside the attempt's credit window (the printed bracket
-plus up to 5 s, capped at the round's end), with nothing landed there
-covering only when it refused an attack there, and names the immunity
+over its own up-time inside the attempt's credit window (the printed
+bracket plus up to 5 s, capped at the round's end), with nothing landed
+there covering only when it refused an attack there, and names the immunity
 (`forced a full immunity (Peaceweaver, a win — re-open after it drops)`)
-(T505; R133, R162, R165); the desktop header's finish link goes to the
-deciding death, falling back to the headline death when the round has none
-(every death traded, or a leave), and the replay's jump goes to that same
-death, hidden when its unit has no replay track (T521, R161; prompt
-unchanged); T520 aligns three scan5 checks only. Combined check B285-1
-(wsl2, 4ee66f1db -> c6837d75a, 605 + 1215, both sides on the candidate's scan
-code): [HEALING] lines moved 78 | 55; gates diff 0 | 0; violation kinds
-rose 0 | 0; in-total 2751 -> 1165 | 2336 -> 1088, among the falls
-healingBucketPastRoundEnd 84 -> 0 | 72 -> 0 and killAttemptImmunityCoverage
-`forced, names not the held immunities` 1101 -> 0 | 822 -> 0; fact11
-immunityBaitedSelfBroken checks 1430 -> 1094 | 1122 -> 816 rows, fewer
-because T505 moves lines out of `forced a full immunity`. Member checks:
-T505-7 (4ee66f1db -> 7aae88d5a; KILL ATTEMPTS FAILED lines changed for
-529 | 389 distinct attempts, including those that stay `forced a full
-immunity` and only gain the immunity's name; 4 | 3 distinct attempts move
-into `forced a full immunity`; attempts with nothing landed under an
+(T505; R133, R162, R165); a press under a talent's variant spell id is the
+ability's press for <pvp_toolkit> and purge readiness, and a cut empower
+hold spends no purge charge, so Scouring Flame no longer reads `[UNUSED]`
+when Fire Breath purged (T487, GH #225 §E 9 / GH #258); the desktop
+header's finish link goes to the deciding death, falling back to the
+headline death when the round has none (every death traded, or a leave),
+and the replay's jump goes to that same death, hidden when its unit has no
+replay track (T521, R161; prompt unchanged); T520 aligns three scan5 checks
+only. Combined check B285-2 (wsl1, cbb085475 -> d622743a3, without T487,
+605 | 1215, both sides on the candidate's scan code): [HEALING] lines moved
+78 | 55, of which 77 | 54 new lines carry `(round over)`; gates diff
+0 | 0; violation kinds rose 0 | 0; in-total 2736 -> 1165 | 2331 -> 1088,
+among the falls healingBucketPastRoundEnd 69 -> 0 | 67 -> 0 and
+killAttemptImmunityCoverage `forced, names not the held immunities`
+1101 -> 0 | 822 -> 0; fact11 immunityBaitedSelfBroken checks 1430 -> 1094 |
+1122 -> 816 rows, fewer because T505 moves lines out of `forced a full
+immunity`. T487 delta T487-5 (mac, d622743a3 -> 17dc27971): 4 | 8 lines
+changed, each an owner's <pvp_toolkit> dropping Scouring Flame's
+`[UNUSED]` and nothing else; gates diff 0 | 0; violation kinds rose 0 | 0,
+fell 0 | 0. T487 on one 605 match (96ada059, t487Count --every 1, local):
+readings that disagree with the purge-charge ledger after an interrupted
+hold 510 -> 40; the 40 left are the static recharge replay, deferred.
+Member checks: T505-7 (4ee66f1db -> 7aae88d5a; KILL ATTEMPTS FAILED lines
+changed for 529 | 389 distinct attempts, including those that stay `forced
+a full immunity` and only gain the immunity's name; 4 | 3 distinct attempts
+move into `forced a full immunity`; attempts with nothing landed under an
 immunity: 43 | 56 distinct that refused an attack and cover, 8 | 13 that
 did not and no longer cover); T505-8 (7aae88d5a -> 09899f70b, the last fix
 alone: captures identical); T516-6 (on 4ee66f1db); T520-3 (135b6d165 ->
@@ -9711,5 +9723,7 @@ alone: captures identical); T516-6 (on 4ee66f1db); T520-3 (135b6d165 ->
 identical); T521-3 (on 4ee66f1db: finish link off the deciding death 1215
 0/985 after the fix, both sides on the fixed scan); the 605 before -> after,
 1/1267 -> 0/1267 (only 4c07a58b), is a local replay of the 4ee66f1db 605
-capture with the pre-fix and fixed pickers. Assembly review 80-WSL-B285-1:
-APPROVE.
+capture with the pre-fix and fixed pickers; T487-3 (on bundle1-pre
+50a655b15: the same 4 | 8 <pvp_toolkit> lines). Assembly review
+80-WSL-B285-1: APPROVE (before the move and before T487; T487's own last
+round, 85-tk-L9-T487-3, left two findings recorded as deferred).
