@@ -333,6 +333,14 @@ export interface IEventCooldownReduction {
     landedOnly?: true;
     exceptSelfAuraId?: string;
     extraSecondsByTalent?: Readonly<Record<string, number>>;
+    /** Confirm the same target's Shatter and exclude any real stack loss. */
+    virtualShatter?: {
+      hitIds: readonly string[];
+      stackLoss: NonNullable<
+        IEventCooldownReduction["triggerOwnAuraStacksLost"]
+      >;
+      requiredTalents: readonly string[];
+    };
   };
   /** "Interrupting a spell with X", for a channel the game counts and the
    * log shows no interrupt row for: the unit's own cast of `castIds` on a
@@ -524,6 +532,19 @@ const BREWS = ["322507", "1241059", "119582", "115203", "115399"] as const;
  * cast's own millisecond (0–1 ms, 125/125 in 41243fd2); wider would take a
  * buff that ran out beside the cast (codex 85-tk-L6-T270-1 #5). */
 const BLACKOUT_COMBO_SPENT_MS = 5;
+
+const FREEZING_SHATTER_STACK_LOSS = {
+  auraIds: ["1221389"],
+  atOwnHitIds: ["228598", "1246949"],
+} as const;
+
+const FINGERS_OF_FROST_ICE_LANCE = {
+  auraIds: ["44544"],
+  byCastIds: ["30455"],
+  hitIds: ["228598"],
+  landedOnly: true,
+  exceptSelfAuraId: "1247730",
+} as const;
 
 export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   Record<string, IEventCooldownReduction>
@@ -1822,12 +1843,30 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     talentSpellId: "1281638",
     targets: ["84714", "198149"],
     triggerCastIds: [],
-    triggerOwnAuraStacksLost: {
-      auraIds: ["1221389"],
-      atOwnHitIds: ["228598", "1246949"],
-    },
+    triggerOwnAuraStacksLost: FREEZING_SHATTER_STACK_LOSS,
     seconds: 0.1,
     note: "White Out — each Freezing stack an Ice Lance shatters: Frozen Orb −0.1 s",
+  },
+  // GH #158: the six virtual stacks of an ordinary Fingers of Frost use
+  // also feed White Out (DB2 1294838, 0.1 s/stack, PvP ×1). Price only the
+  // two-talent configuration from the 12.1.5 replay: four base stacks plus
+  // Heart of Ice and Polished Focus, one each through label 5382.
+  "1281638:fingers": {
+    talentSpellId: "1281638",
+    targets: ["84714", "198149"],
+    triggerCastIds: [],
+    triggerBuffedUseTargets: {
+      ...FINGERS_OF_FROST_ICE_LANCE,
+      withinMs: 0,
+      windowMs: 800,
+      virtualShatter: {
+        hitIds: ["1246949"],
+        stackLoss: FREEZING_SHATTER_STACK_LOSS,
+        requiredTalents: ["1247799", "1261082"],
+      },
+    },
+    seconds: 0.6,
+    note: "White Out — confirmed ordinary Fingers of Frost Shatter: Frozen Orb −0.6 s",
   },
   // Glaciate (Frost, 1247798; T135): "When Ice Lance Shatters a stack of
   // Freezing, the cooldown of Ray of Frost is reduced by 0.10 sec." DB2
@@ -1840,10 +1879,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   "1247798": {
     targets: ["205021"],
     triggerCastIds: [],
-    triggerOwnAuraStacksLost: {
-      auraIds: ["1221389"],
-      atOwnHitIds: ["228598", "1246949"],
-    },
+    triggerOwnAuraStacksLost: FREEZING_SHATTER_STACK_LOSS,
     seconds: 0.1,
     note: "Glaciate — each Freezing stack an Ice Lance shatters: Ray of Frost −0.1 s",
   },
@@ -1856,13 +1892,9 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     targets: ["205021"],
     triggerCastIds: [],
     triggerBuffedUseTargets: {
-      auraIds: ["44544"],
-      byCastIds: ["30455"],
-      hitIds: ["228598"],
+      ...FINGERS_OF_FROST_ICE_LANCE,
       withinMs: 25,
       windowMs: 1000,
-      landedOnly: true,
-      exceptSelfAuraId: "1247730",
       extraSecondsByTalent: { "1247799": 0.1, "1261082": 0.1 },
     },
     seconds: 0.4,
@@ -2709,6 +2741,17 @@ export function ownAuraStacksLostTimesMs(
     Partial<Pick<ICombatUnit, "missesOut" | "actionOut">>,
   c: NonNullable<IEventCooldownReduction["triggerOwnAuraStacksLost"]>,
 ): number[] {
+  const out: number[] = [];
+  for (const { atMs, stacks } of ownAuraStackLosses(unit, c))
+    for (let i = 0; i < stacks; i++) out.push(atMs);
+  return out;
+}
+
+function ownAuraStackLosses(
+  unit: Pick<ICombatUnit, "damageOut"> &
+    Partial<Pick<ICombatUnit, "missesOut" | "actionOut">>,
+  c: NonNullable<IEventCooldownReduction["triggerOwnAuraStacksLost"]>,
+): Array<{ atMs: number; dest: string; stacks: number }> {
   const hitAt = new Set<string>();
   for (const e of landedHitRows(unit, c.atOwnHitIds))
     if (e.destUnitId) hitAt.add(`${e.destUnitId}@${e.logLine.timestamp}`);
@@ -2720,7 +2763,7 @@ export function ownAuraStacksLostTimesMs(
         (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
     );
   const stacks = new Map<string, number>();
-  const out: number[] = [];
+  const out: Array<{ atMs: number; dest: string; stacks: number }> = [];
   for (const e of rows) {
     const key = `${e.destUnitId}|${e.spellId}`;
     const before = stacks.get(key) ?? 0;
@@ -2736,7 +2779,11 @@ export function ownAuraStacksLostTimesMs(
     else if (ev === LogEvent.SPELL_AURA_REMOVED) after = 0;
     stacks.set(key, after);
     if (after < before && hitAt.has(`${e.destUnitId}@${e.logLine.timestamp}`))
-      for (let i = 0; i < before - after; i++) out.push(e.logLine.timestamp);
+      out.push({
+        atMs: e.logLine.timestamp,
+        dest: e.destUnitId,
+        stacks: before - after,
+      });
   }
   return out;
 }
@@ -3320,12 +3367,29 @@ export function auraConsumedTriggers(
 /** The per-target triggers of a buffed use (`triggerBuffedUseTargets`). */
 export function buffedUseTargetTriggers(
   unit: Pick<ICombatUnit, "spellCastEvents" | "damageOut"> &
-    Partial<Pick<ICombatUnit, "auraEvents" | "missesOut" | "id">>,
+    Partial<Pick<ICombatUnit, "auraEvents" | "missesOut" | "id" | "actionOut">>,
   r: Pick<IEventCooldownReduction, "triggerBuffedUseTargets" | "seconds">,
   holds?: (talentSpellId: string) => boolean,
 ): IEventTrigger[] {
   const c = r.triggerBuffedUseTargets;
   if (!c) return [];
+  const proof = c.virtualShatter;
+  if (proof && (!unit.id || !proof.requiredTalents.every((id) => holds?.(id))))
+    return [];
+  const shatters =
+    proof &&
+    new Set(
+      landedHitRows(unit, proof.hitIds).map(
+        (e) => `${e.destUnitId}@${e.logLine.timestamp}`,
+      ),
+    );
+  const realLosses =
+    proof &&
+    new Set(
+      ownAuraStackLosses(unit, proof.stackLoss).map(
+        (e) => `${e.dest}@${e.atMs}`,
+      ),
+    );
   const base = typeof r.seconds === "number" ? r.seconds : r.seconds.base;
   const per = Object.entries(c.extraSecondsByTalent ?? {}).reduce(
     (sec, [talent, bonus]) => sec + (holds?.(talent) ? bonus : 0),
@@ -3344,7 +3408,8 @@ export function buffedUseTargetTriggers(
       (e) =>
         (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
           e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE) &&
-        c.auraIds.includes(String(e.spellId)),
+        c.auraIds.includes(String(e.spellId)) &&
+        (!proof || (e.srcUnitId === unit.id && e.destUnitId === unit.id)),
     )
     .map((e) => e.logLine.timestamp);
   const hits = c.landedOnly
@@ -3356,15 +3421,47 @@ export function buffedUseTargetTriggers(
     .map((e) => ({ t: e.logLine.timestamp, dest: e.destUnitId }))
     .sort((a, b) => a.t - b.t);
   const out: IEventTrigger[] = [];
-  casts.forEach((t, i) => {
+  const uses = proof ? [...new Set(casts)] : casts;
+  uses.forEach((t, i) => {
     if (!consumed.some((x) => Math.abs(x - t) <= c.withinMs)) return;
     if (c.exceptSelfAuraId && selfAuraUpAt(unit, c.exceptSelfAuraId, t)) return;
-    const endMs = Math.min(casts[i + 1] ?? Infinity, t + c.windowMs);
+    if (
+      proof &&
+      c.exceptSelfAuraId &&
+      (unit.auraEvents ?? []).some(
+        (e) =>
+          (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+            e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE) &&
+          String(e.spellId) === c.exceptSelfAuraId &&
+          Math.abs(e.logLine.timestamp - t) <= 1,
+      )
+    )
+      return;
+    const endMs = Math.min(uses[i + 1] ?? Infinity, t + c.windowMs);
     const seen = new Set<string>();
     for (const h of rows) {
       if (h.t < t - BUFFED_USE_ROW_LEAD_MS || h.t > endMs) continue;
       // a row that names no destination is not evidence of another enemy
       if (!h.dest || seen.has(h.dest)) continue;
+      if (shatters && realLosses) {
+        // A projectile assigned to two possible launches is inconclusive.
+        if (
+          h.dest === unit.id ||
+          h.t >= endMs ||
+          h.t < Math.max(t, (uses[i - 1] ?? -Infinity) + c.windowMs)
+        )
+          continue;
+        const shatterAt = [h.t, h.t - 1, h.t + 1].find((at) =>
+          shatters.has(`${h.dest}@${at}`),
+        );
+        if (
+          shatterAt === undefined ||
+          [shatterAt - 1, shatterAt, shatterAt + 1].some((at) =>
+            realLosses.has(`${h.dest}@${at}`),
+          )
+        )
+          continue;
+      }
       seen.add(h.dest);
       out.push({ atMs: h.t, seconds: per });
     }

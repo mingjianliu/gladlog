@@ -1509,6 +1509,90 @@ describe("event-reduction triggers: interrupts, school casts, per-row hits, mini
     }
   });
 
+  it("White Out credits ordinary Fingers of Frost only on a proven virtual Shatter target", () => {
+    const hit = (id: string, atMs: number, destUnitId: string) =>
+      row("SPELL_DAMAGE", id, atMs, { destUnitId });
+    const miss = (
+      id: string,
+      atMs: number,
+      destUnitId: string,
+      missType: string,
+    ) => row("SPELL_MISSED", id, atMs, { destUnitId, missType });
+    const aura = (event: LogEvent, id: string, atMs: number) =>
+      makeAuraEvent(event, id, T0 + atMs, "mage", "mage", "BUFF");
+    const unit = makeUnit("mage", {
+      spellCastEvents: [
+        row("SPELL_CAST_SUCCESS", "30455", 1000),
+        row("SPELL_CAST_SUCCESS", "30455", 3000),
+        row("SPELL_CAST_SUCCESS", "30455", 5000),
+        row("SPELL_CAST_FAILED", "30455", 7000),
+      ],
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "44544", 1000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "44544", 3000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "1247730", 2950),
+        aura(LogEvent.SPELL_AURA_REMOVED, "1247730", 3000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "44544", 7000),
+      ],
+      damageOut: [
+        hit("228598", 1120, "virtual"),
+        hit("228598", 1120, "virtual"),
+        hit("1246949", 1121, "virtual"),
+        hit("1246949", 1122, "shielded"),
+        hit("228598", 1122, "real"),
+        hit("1246949", 1122, "real"),
+        hit("228598", 1123, "no-shatter"),
+        hit("1246949", 1124, "reflected"),
+        hit("1246949", 1125, "immune"),
+        hit("228598", 1126, "mage"),
+        hit("1246949", 1126, "mage"),
+        hit("228598", 3100, "thermal"),
+        hit("1246949", 3100, "thermal"),
+        hit("228598", 5100, "no-fingers"),
+        hit("1246949", 5100, "no-fingers"),
+        hit("228598", 7100, "failed"),
+        hit("1246949", 7100, "failed"),
+      ],
+      actionOut: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "1221389",
+          T0 + 800,
+          "mage",
+          "real",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "1221389",
+          T0 + 1122,
+          "mage",
+          "real",
+        ),
+      ],
+    });
+    unit.missesOut = [
+      miss("228598", 1120, "virtual", "ABSORB"),
+      miss("228598", 1122, "shielded", "ABSORB"),
+      miss("228598", 1124, "reflected", "REFLECT"),
+      miss("228598", 1125, "immune", "IMMUNE"),
+    ] as NonNullable<typeof unit.missesOut>;
+    const selected = new Set(["1281638", "1247799", "1261082"]);
+    const read = (spellId: string) => {
+      const holds = (id: string) => selected.has(id);
+      return eventTriggersFor(unit, eventReductionsFor(spellId, holds), holds)
+        .filter((trigger) => Math.abs(trigger.seconds - 0.6) < 1e-9)
+        .map((trigger) => trigger.atMs - T0);
+    };
+    for (const spell of ["84714", "198149"]) {
+      expect(read(spell)).toEqual([1120, 1122]);
+    }
+    selected.delete("1247799");
+    expect(read("84714")).toEqual([]);
+    selected.add("1247799");
+    selected.delete("1281638");
+    expect(read("84714")).toEqual([]);
+  });
+
   it("Rumbling Earth: one trigger for a Shockwave that struck 3+ units, none for 2", () => {
     const hit = (at: number, dest: string) =>
       row("SPELL_DAMAGE", "46968", at, { destUnitId: dest });
