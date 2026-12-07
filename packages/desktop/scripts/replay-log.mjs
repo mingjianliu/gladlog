@@ -1,5 +1,5 @@
 // scripts/replay-log.mjs
-import { writeFileSync } from "node:fs";
+import { constants, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -10,7 +10,8 @@ const arg = (name, dflt) => {
 const source = arg("source", null);
 const dest = arg("dest", null);
 const chunk = Number(arg("chunk", "500"));
-const interval = Number(arg("interval", "300"));
+const intervalArg = arg("interval", "300");
+const interval = intervalArg?.trim() ? Number(intervalArg) : NaN;
 if (!source || !dest) {
   console.error(
     "usage: node replay-log.mjs --source <log> --dest <dest> [--chunk N] [--interval ms]",
@@ -59,7 +60,7 @@ const input = await open(source, "r");
 try {
   const src = await input.stat({ bigint: true });
   if (!src.isFile()) throw new Error("source must be a regular file");
-  const output = await open(dest, "a");
+  const output = await open(dest, constants.O_WRONLY | constants.O_CREAT);
   try {
     const dst = await output.stat({ bigint: true });
     if (src.dev === dst.dev && src.ino === dst.ino)

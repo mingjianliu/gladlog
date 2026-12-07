@@ -166,6 +166,9 @@ export class FilePipeline {
         this.cp = { offset: 0, firstLineChecksum };
       },
       line: (line, startOffset) => {
+        // A capped restart can replay this opening line before the file
+        // grows. The active parser now owns it; a later END needs no rewind.
+        if (startOffset === this.retired?.segmentStart) this.retired = null;
         if (!this.parser.hasOpenSegment()) this.idleAt = startOffset;
         this.parser.push(line);
       },

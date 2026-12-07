@@ -19,9 +19,9 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function replay(chunk: string) {
+function replay(chunk: string, interval = "0") {
   return spawnSync(process.execPath, [
-    script, "--source", source, "--dest", dest, "--chunk", chunk, "--interval", "0",
+    script, "--source", source, "--dest", dest, "--chunk", chunk, "--interval", interval,
   ], { timeout: 5000, encoding: "utf8" });
 }
 
@@ -29,6 +29,13 @@ it.each(["0", "-1", "oops", "0.5"])("无效批大小 %s 保留已有目标文件
   writeFileSync(source, "a\nb\n");
   writeFileSync(dest, "existing");
   expect(replay(chunk).status).toBe(1);
+  expect(readFileSync(dest, "utf8")).toBe("existing");
+});
+
+it.each(["", "   "])("空白间隔保留已有目标文件 %#", (interval) => {
+  writeFileSync(source, "a");
+  writeFileSync(dest, "existing");
+  expect(replay("1", interval).status).toBe(1);
   expect(readFileSync(dest, "utf8")).toBe("existing");
 });
 
