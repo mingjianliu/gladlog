@@ -57,6 +57,8 @@
  *     and when it owns none: no reading for a cast that leaves an
  *     ally-reaching aura (`leavesAllyAura`: Prescience → 410089), else the
  *     row's enemy as before (Holy Shock at an enemy).
+ *   - Prescience aimed at a known hostile pet or summon is measured to
+ *     the unique other friendly player who received its 410089 aura (#227).
  *   - A row naming an ally keeps it (a heal's aura can land under another id
  *     — Rejuvenation 774 → Germination 155777 — while a proc puts the cast's
  *     own id on someone else), except a cast whose own id does not reach
@@ -97,7 +99,9 @@ import { spellRangeForCaster } from "@gladlog/analysis/src/utils/spellRange";
 import { GladLogParser } from "@gladlog/parser";
 import {
   CombatUnitReaction,
+  CombatUnitType,
   getUnitReaction,
+  getUnitType,
   type ICombatUnit,
   LogEvent,
   toLegacyMatch,
@@ -120,6 +124,8 @@ const num = (f: string, d: number) => Number(flag(f) ?? d);
 const TARGET_TOL_MS = 500;
 const CASTER_TOL_MS = 50;
 const PLACEHOLDER_YD = 100;
+const PRESCIENCE = "409311";
+const PRESCIENCE_AURA = "410089";
 /** how long after the cast its aura's landing on an ally names the target */
 export const RECIPIENT_MS = 500;
 /** …and before it: the landing can be logged ahead of its cast row (1 ms) */
@@ -268,6 +274,41 @@ export function buffRecipientOf(
   return to.has(casterId) ? { kind: "self" } : { kind: "none" };
 }
 
+/** Prescience can auto-select a friendly player when the enemy target is
+ * a pet or summon. With no roster team for that unit, require the cast
+ * row's explicit reactions and use the ordinary aura ownership window. */
+export function enemyNonPlayerPrescienceRecipient(
+  row: { srcUnitFlags?: number; destUnitFlags?: number },
+  knownNonPlayerId: string | undefined,
+  landings: readonly IBuffLanding[] | undefined,
+  cast: ICasterCast,
+  casts: readonly ICasterCast[],
+  casterId: string,
+): string | undefined {
+  const source = getUnitReaction(row.srcUnitFlags ?? 0);
+  const target = getUnitReaction(row.destUnitFlags ?? 0);
+  const kind = getUnitType(row.destUnitFlags ?? 0);
+  if (
+    cast.spellId !== PRESCIENCE ||
+    rowNamesNobody(knownNonPlayerId) ||
+    (kind !== CombatUnitType.Pet &&
+      kind !== CombatUnitType.Guardian &&
+      kind !== CombatUnitType.NPC) ||
+    source === CombatUnitReaction.Neutral ||
+    target === CombatUnitReaction.Neutral ||
+    !isEnemyRow(row, false)
+  )
+    return undefined;
+  const recipient = buffRecipientOf(
+    landings?.filter((landing) => landing.spellId === PRESCIENCE_AURA),
+    cast,
+    casts,
+    casterId,
+    undefined,
+  );
+  return recipient.kind === "ally" ? recipient.id : undefined;
+}
+
 function sampleAt(u: any, ms: number, tol: number) {
   const s: any = binarySearchClosest(
     getSortedAdvancedActions(u),
@@ -396,6 +437,24 @@ async function main(): Promise<void> {
             }
             moved = copy.id !== dest?.id;
             target = copy;
+          } else if (
+            spellId === PRESCIENCE &&
+            inRound &&
+            !named &&
+            !rowNamesNobody(c.destUnitId) &&
+            combat.units?.[c.destUnitId]
+          ) {
+            const recipient = enemyNonPlayerPrescienceRecipient(
+              c,
+              c.destUnitId,
+              landings.get(caster.id),
+              casterCasts[i]!,
+              casterCasts,
+              caster.id,
+            );
+            if (recipient === undefined) continue;
+            moved = true;
+            target = byId.get(recipient)!;
           } else if (!dest) {
             // a row naming nobody (not the caster) whose buff landed on one
             // ally: read for a press DB2 puts on one ally (T302), counted

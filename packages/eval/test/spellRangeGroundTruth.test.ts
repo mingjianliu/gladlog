@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   buffLandingsByCaster,
   buffRecipientOf,
+  enemyNonPlayerPrescienceRecipient,
   isEnemyRow,
   leavesAllyAura,
   readsNoDestRow,
@@ -62,6 +63,46 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
     unit("A", [aura("E", "A", "410089", 1_000)]),
     unit("X", [aura("E", "X", "410089", 1_000, "DEBUFF")]),
   ];
+
+  it("measures Prescience aimed at a known hostile pet only to its unique aura recipient (#227)", () => {
+    const pet = "Pet-0-0-0-0-1-1";
+    const cast = { spellId: "409311", ms: 1_000 };
+    const hostile = { srcUnitFlags: 0x10, destUnitFlags: 0x1048 };
+    const read = (
+      row = hostile,
+      knownPet: string | null = pet,
+      players = onA,
+      press = cast,
+    ) =>
+      enemyNonPlayerPrescienceRecipient(
+        row,
+        knownPet ?? undefined,
+        landingsOf(players),
+        press,
+        [press],
+        "E",
+      );
+    expect(read()).toBe("A");
+    // An opposing evoker sees the log owner's friendly summon as an enemy.
+    expect(read({ srcUnitFlags: 1352, destUnitFlags: 8465 })).toBe("A");
+    expect(read({ ...hostile, destUnitFlags: 0x1010 })).toBeUndefined();
+    expect(read({ ...hostile, srcUnitFlags: 0x40 })).toBeUndefined();
+    expect(read({ ...hostile, destUnitFlags: 0x1000 })).toBeUndefined();
+    expect(
+      read({ ...hostile, destUnitFlags: 0x0440 }, "Player-1-1"),
+    ).toBeUndefined();
+    expect(read({ ...hostile, destUnitFlags: 0x0040 })).toBeUndefined();
+    expect(read(hostile, "0000000000000000")).toBeUndefined();
+    expect(read(hostile, null)).toBeUndefined();
+    expect(read(hostile, pet, [unit("E")])).toBeUndefined();
+    expect(
+      read(hostile, pet, [unit("E", [aura("E", "E", "410089", 1_000)])]),
+    ).toBeUndefined();
+    expect(
+      read(hostile, pet, [...onA, unit("B", [aura("E", "B", "410089", 1_000)])]),
+    ).toBeUndefined();
+    expect(read(hostile, pet, onA, { ...cast, spellId: "774" })).toBeUndefined();
+  });
 
   it("measures Prescience to the ally its aura 410089 landed on", () => {
     expect(recipient(onA, 1_000)).toEqual({ kind: "ally", id: "A" });
