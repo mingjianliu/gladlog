@@ -29,7 +29,8 @@
  *    own refusals (only the owner's are logged) of such a spell with a
  *    not-ready reason (`NOT_READY_REASONS`), no own cast success in the
  *    `GCD_S` before it (an off-GCD spell, `OFF_GCD_SPELL_IDS`, is set aside
- *    only inside `SAME_PRESS_S` of its own cast row: the key held down), at
+ *    only inside `SAME_PRESS_S` of its own cast row: the key held down), no
+ *    own success still inside the button's separate DB2 RecoveryTime, at
  *    an instant the model has the spell certainly back (`cdAvailableAt` on
  *    the presses before, both at the refusal and `REFUSED_SLACK_S` before
  *    it), inside the round (`roundEndMs`). Kind = the spell. Checked = the
@@ -52,6 +53,7 @@ import {
   CC_BREAK_CAST_IDS,
 } from "@gladlog/analysis/src/data/ccBreakAbilities";
 import { OFF_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
+import { shortSpellRecoveryMs } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   ALLY_CAST_COOLDOWN_REDUCTIONS,
   TIME_SPIRAL_FREE_PRESSES,
@@ -62,6 +64,7 @@ import {
 } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import {
   allyCooldownTriggersOf,
+  canonicalSpellId,
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdMaybeAvailableAt,
@@ -73,6 +76,7 @@ import {
   yardsBetweenAt,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { hiddenAuraLifeMs } from "@gladlog/analysis/src/utils/hiddenPress";
+import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { LogEvent } from "@gladlog/parser-compat";
 
@@ -95,11 +99,8 @@ const REFUSED_SLACK_S = 1;
  * A refusal of an off-GCD spell this soon after its own cast row is the same
  * key press repeated. Measured on the 605 | 1215 sets: 364 | 515 of the
  * off-GCD refusals the model had "back" sat within 0.5 s of the spell's own
- * row, 10 | 20 between 0.5 and 1.5 s. (T425: 5 | 2 reported rows sit
- * 0.52–0.82 s after the row with a charge in hand — Death Charge, Divine
- * Steed, Leap of Faith. Two real presses go out that close too (e0e45175 r2:
- * Divine Steed 0.74 s apart), so the spacing does not say which they are and
- * they stay reported: codex 85-tk-L1-T425-1 #4.)
+ * row, 10 | 20 between 0.5 and 1.5 s. This heuristic is independent of DB2
+ * RecoveryTime, which on charge spells can also explain later refusals.
  */
 const SAME_PRESS_S = 0.5;
 /**
@@ -265,6 +266,7 @@ export function run(ctx: IRoundCtx): void {
   if (!owner) return;
   const ownRows = successesOf(owner).map((c) => ({
     id: String(c.spellId),
+    atMs: tsOf(c),
     s: (tsOf(c) - ctx.start) / 1000,
   }));
   const own = ownRows.map((r) => r.s);
@@ -289,6 +291,29 @@ export function run(ctx: IRoundCtx): void {
     // a refusal after the round's end (`roundEndMs`, where the ledger stops)
     // is not judged (codex 85-tk-L9-T318-1c #3)
     if (ctx.start + t * 1000 >= roundEnd) continue;
+    // Death Charge, Divine Steed and Leap of Faith have a short
+    // SpellCooldowns.RecoveryTime even with a spare charge or free recast.
+    // Use the failed button's own value and actual success rows. Log spacing
+    // does not invalidate a success (e0e45175 r2: two Steeds 743 ms apart).
+    const recoveryMs = shortSpellRecoveryMs(id);
+    if (recoveryMs !== undefined) {
+      const failedAtMs = ctx.start + Math.round(t * 1000);
+      const button = canonicalSpellId(id, logInstantOf(owner, failedAtMs));
+      if (
+        ownRows.some((r) => {
+          const elapsedMs = failedAtMs - r.atMs;
+          return (
+            elapsedMs >= 0 &&
+            elapsedMs < recoveryMs &&
+            (r.id === id ||
+              // A landing/effect alias has no short RecoveryTime of its own.
+              (shortSpellRecoveryMs(r.id) !== undefined &&
+                canonicalSpellId(r.id, logInstantOf(owner, r.atMs)) === button))
+          );
+        })
+      )
+        continue;
+    }
     // an off-GCD spell (Shimmer) is not refused by the global cooldown
     if (
       OFF_GCD_SPELL_IDS.has(id)

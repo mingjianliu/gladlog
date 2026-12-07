@@ -5,6 +5,7 @@
  * ledger dates only at its latest.
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { unitCooldownEntry } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   CombatUnitClass,
   CombatUnitReaction,
@@ -221,5 +222,71 @@ describe("moveRepress — a press the ledger dates only at its latest", () => {
       { check: "moveRepressNoAllyCharge", kind: "Sprint" },
     ]);
     expect(scan(rogue([10, 20], []), [])).toHaveLength(1);
+  });
+});
+
+describe("GH #248 — separate same-button RecoveryTime", () => {
+  const success = LogEvent.SPELL_CAST_SUCCESS;
+
+  it("Death Charge's 819 ms refusal fits its own recovery even with a spare charge", () => {
+    const dk = unit("dk", {
+      class: CombatUnitClass.DeathKnight,
+      spec: CombatUnitSpec.DeathKnight_Unholy,
+      info: {
+        talents: [
+          { id1: 95060, id2: 123412, count: 1 },
+          { id1: 102007, id2: 126015, count: 1 }, // Death's Echo
+        ],
+        pvpTalents: [],
+      },
+      spellCastEvents: [
+        row(success, "444347", 6.636, "dk"),
+        row(success, "444347", 9.001, "dk"),
+      ],
+    });
+    expect(scan(dk, [["444347", 7.455]])).toEqual([]);
+    // The base button is the same key. Exactly 1,000 ms is outside recovery.
+    expect(scan(dk, [["48265", 7.635]])).toEqual([]);
+    expect(scan(dk, [["48265", 7.636]])).toHaveLength(1);
+  });
+
+  it("Leap of Faith's 617 ms refusal fits its recovery during Save the Day", () => {
+    const priest = unit("priest", {
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Holy,
+      info: {
+        talents: [{ id1: 94675, id2: 119331, count: 1 }],
+        pvpTalents: [],
+      },
+      spellCastEvents: [row(success, "73325", 189.057, "priest", "ally")],
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, "458650", 189.059, "priest"),
+      ],
+    });
+    expect(scan(priest, [["73325", 189.674]])).toEqual([]);
+    expect(scan(priest, [["73325", 190.057]])).toHaveLength(1);
+  });
+
+  it("Divine Steed uses 750 ms, and both logged successes 743 ms apart survive", () => {
+    const steed = "190784";
+    const paladin = unit("paladin", {
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Holy,
+      info: {
+        talents: [{ id1: 81605, id2: 102592, count: 1 }],
+        pvpTalents: [],
+      },
+      spellCastEvents: [row(success, steed, 126.036, "paladin")],
+    });
+    expect(scan(paladin, [[steed, 126.785]])).toEqual([]);
+    expect(scan(paladin, [[steed, 126.786]])).toHaveLength(1);
+    paladin.spellCastEvents.push(row(success, steed, 126.779, "paladin"));
+    const cd = unitCooldownEntry(
+      paladin,
+      { startTime: START, endTime: at(300), units: { paladin } } as any,
+      steed,
+    );
+    expect(cd?.casts.map((c) => c.timeSeconds)).toEqual([126.036, 126.779]);
+    expect(scan(paladin, [])).toEqual([]);
   });
 });

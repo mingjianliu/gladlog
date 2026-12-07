@@ -12,6 +12,8 @@ export interface IMinedSpell {
   spellId: string;
   name: string;
   cooldownSeconds?: number;
+  /** DB2 SpellCooldowns.RecoveryTime up to 1.5 s, separate from GCD and recharge. */
+  shortRecoveryMs?: number;
   charges?: {
     charges?: number;
     chargeCooldownSeconds?: number;
@@ -51,6 +53,11 @@ export const spellEffectData = (() => {
   }
   return merged;
 })();
+
+/** The DB2 interval between presses of this button, in milliseconds. */
+export function shortSpellRecoveryMs(spellId: string): number | undefined {
+  return SPELL_EFFECTS_GENERATED[spellId]?.shortRecoveryMs;
+}
 
 // ── Effective cooldown: one predicate ───────────────────────────────────────
 /**

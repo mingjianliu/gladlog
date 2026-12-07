@@ -73,6 +73,28 @@ describe("mineSpellEffects(fixture goldens)", () => {
     };
     const m = mineSpellEffects(gcdCsv, new Set(["1714"]));
     expect(m["1714"].cooldownSeconds).toBeUndefined();
+    expect(m["1714"].shortRecoveryMs).toBeUndefined();
+  });
+
+  it("keeps short RecoveryTime independently of category and charge recovery", () => {
+    const m = mineSpellEffects(
+      {
+        ...csv,
+        spellCooldowns: [
+          {
+            DifficultyID: "0",
+            SpellID: "108271",
+            RecoveryTime: "750",
+            CategoryRecoveryTime: "1300",
+            StartRecoveryTime: "1500",
+          },
+        ],
+      },
+      new Set(["108271"]),
+    );
+    expect(m["108271"].shortRecoveryMs).toBe(750);
+    expect(m["108271"].cooldownSeconds).toBeUndefined();
+    expect(m["108271"].charges?.chargeCooldownSeconds).toBe(20);
   });
 
   it("无 name 的候选被跳过", () => {
