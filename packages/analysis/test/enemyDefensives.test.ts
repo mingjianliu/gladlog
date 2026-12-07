@@ -64,6 +64,7 @@ import {
   splitAtRepressRefresh,
   wallTableIdOfAura,
 } from "../src/utils/enemyDefensives";
+import { makeHealEvent } from "./ported/testHelpers";
 
 /**
  * GH #97 `[ENEMY DEF]` source predicate. Pins the boundaries that would
@@ -2002,6 +2003,21 @@ describe("Survival of the Fittest produced by Smoke Screen (GH #247)", () => {
         removed(wall, hunterId, hunterId, 13),
       ],
     });
+  const delayedHunter = (delayMs: number, healRow = 41, castRow = healRow + 1) => {
+    const exhilaration = castBy(heal, 10 + delayMs / 1000);
+    const hunter = makeHunter([
+      { ...exhilaration, logLine: { ...exhilaration.logLine, lineIndex: castRow } },
+    ]);
+    hunter.auraEvents[0].logLine.lineIndex = 40;
+    const selfHeal = makeHealEvent(ms(10), hunterId, 10_000);
+    hunter.healOut = [{
+      ...selfHeal,
+      spellId: heal,
+      destUnitId: hunterId,
+      logLine: { ...selfHeal.logLine, lineIndex: healRow },
+    }];
+    return hunter;
+  };
   const price = (
     hunter: ReturnType<typeof makeHunter>,
     sourceId = hunterId,
@@ -2057,6 +2073,56 @@ describe("Survival of the Fittest produced by Smoke Screen (GH #247)", () => {
     hunter.spec = "253";
     hunter.info.talents = [{ id1: 94967, id2: 117564, count: 1 }];
     expect(price(hunter)).toBe(33);
+  });
+
+  it.each([[2, 41], [3, 42], [51, 41], [78, 42], [79, 41]])(
+    "prices a delayed %d ms success when the same hunter's self-heal is on row %d",
+    (delayMs, healRow) => {
+      const hunter = delayedHunter(delayMs, healRow);
+      expect(price(hunter)).toBe(12.5);
+    },
+  );
+
+  it("keeps direct-cast strength when a successful direct press competes in the same rows", () => {
+    const hunter = delayedHunter(78, 42);
+    const direct = castBy(wall, 9.998, hunterId, "Survie du plus fort");
+    hunter.spellCastEvents.unshift({
+      ...direct,
+      logLine: { ...direct.logLine, lineIndex: 38 },
+    });
+    expect(price(hunter)).toBe(25);
+  });
+
+  it("does not match consecutive rows from a different press seconds later", () => {
+    const hunter = delayedHunter(2_000, 42);
+    hunter.healOut[0].logLine.timestamp = ms(12);
+    expect(price(hunter)).toBe(25);
+  });
+
+  it("uses the aura row immediately before the heal when the same millisecond contains a restatement", () => {
+    const hunter = delayedHunter(78);
+    const aura = hunter.auraEvents[0];
+    hunter.auraEvents.unshift({ ...aura, logLine: { ...aura.logLine, lineIndex: 30 } });
+    expect(price(hunter)).toBe(12.5);
+  });
+
+  it("requires the observed talent, self-heal, and ordered success for a delayed pairing", () => {
+    const noTalent = delayedHunter(9);
+    noTalent.info.talents = [];
+    const noLoadout = delayedHunter(9);
+    noLoadout.info = {};
+    const otherTarget = delayedHunter(9);
+    otherTarget.healOut[0].destUnitId = "pet";
+    const otherSource = delayedHunter(9);
+    otherSource.healOut[0].srcUnitId = "other-hunter";
+    const missingRow = delayedHunter(9);
+    delete missingRow.auraEvents[0].logLine.lineIndex;
+    for (const hunter of [
+      noTalent, noLoadout, otherTarget, otherSource, missingRow,
+      delayedHunter(9, 39, 41), delayedHunter(9, 41, 44),
+    ]) {
+      expect(price(hunter)).toBe(25);
+    }
   });
 
   it.each([

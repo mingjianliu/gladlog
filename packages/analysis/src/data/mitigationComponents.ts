@@ -74,7 +74,7 @@ export interface IMitigationContext {
    * round in Solo Shuffle). Absent = talents cannot be attributed. */
   caster?: Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> &
     ILogClock &
-    Partial<Pick<ICombatUnit, "id" | "auraEvents" | "logStatedStartMs">>;
+    Partial<Pick<ICombatUnit, "id" | "auraEvents" | "healOut" | "logStatedStartMs">>;
   /** Parsed epoch of the aura application, for dated base values and
    * modifiers. Without one, `unitLogInstant` dates the caster's round. */
   atMs?: number;
