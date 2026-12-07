@@ -9757,3 +9757,8 @@ v702 (2026-12-07, GH #198): the cooldown ledger, `[PRESS]` timeline and
 its scan keep a second Outlaw Sprint press after Time Spiral when the log
 pairs it with its own Sprint refresh. The press that consumed Time Spiral
 keeps its free status.
+
+v703 (2026-12-07, GH #200): the Soul Immolation ledger credits the confirmed
+Hunt or Predator's Wake impact on 12.1.7 as well as 12.1.5. The impact returns
+one charge for Devourers with Violent Transformation and Tempered Soul,
+preserving the running recharge.

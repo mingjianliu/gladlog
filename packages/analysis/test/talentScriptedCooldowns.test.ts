@@ -2161,7 +2161,10 @@ describe("Violent Transformation — entering Void Metamorphosis resets Voidblad
 });
 
 describe("GH #200 — The Hunt refunds one Soul Immolation charge", () => {
-  it("uses the confirmed impact in 12.1.5 on Devourer with both talents", () => {
+  it.each([
+    ["12.1.5", Date.UTC(2026, 9, 18, 22)],
+    ["12.1.7", Date.UTC(2026, 11, 4)],
+  ])("uses the confirmed impact in %s on Devourer with both talents", (_patch, date) => {
     const eventsAt = (
       date: number,
       held = ["452409", "1246555"],
@@ -2181,7 +2184,6 @@ describe("GH #200 — The Hunt refunds one Soul Immolation charge", () => {
       return eventTriggersFor(u, eventReductionsFor("1241937", holds, spec), holds)
         .filter((t) => t.seconds > 0);
     };
-    const date = Date.UTC(2026, 9, 18, 22);
     expect(eventsAt(date)).toEqual([
       { atMs: date + 1200, seconds: Number.POSITIVE_INFINITY, oneCharge: true },
     ]);
@@ -2189,6 +2191,5 @@ describe("GH #200 — The Hunt refunds one Soul Immolation charge", () => {
     expect(eventsAt(date, ["1246555"])).toEqual([]);
     expect(eventsAt(date, ["452409", "1246555"], "577")).toEqual([]);
     expect(eventsAt(Date.UTC(2026, 9, 10))).toEqual([]);
-    expect(eventsAt(Date.UTC(2026, 11, 2))).toEqual([]);
   });
 });

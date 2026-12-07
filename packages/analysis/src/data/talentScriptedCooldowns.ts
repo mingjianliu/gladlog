@@ -450,14 +450,7 @@ export interface IPowerSpendTrigger {
 
 /** Seconds the game changed on a date (`ILogDatedNumber`, utils/logEra.ts —
  * read through `logDatedNumberAt`). */
-export type ILogDatedSeconds = ILogDatedNumber & {
-  /** End of the evidenced build range when the later value is unverified. */
-  untilEpochMs?: number;
-};
-
-// Stop at the start of the 12.1.7 rollout day (Blizzard, 2026-12-01).
-// The 12.1.5 logs verify the refund; rollout and later logs stay unpriced.
-const PATCH_1217_ROLLOUT_DAY_MS = Date.UTC(2026, 11, 1);
+export type ILogDatedSeconds = ILogDatedNumber;
 
 /** Seconds that are not the same for every holder: `bySpec` for a holder of
  * that spec (the unit's COMBATANT_INFO spec id), `base` for everyone else. */
@@ -1658,8 +1651,10 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     note: "Violent Transformation — entering Void Metamorphosis resets Voidblade and Soul Immolation",
   },
   // GH #200: the shared Hunt / Predator's Wake impact logs 1246169.
-  // Verified on 12.1.5 Devourers with Violent Transformation and Tempered
-  // Soul. The impact returns one charge, preserving the running recharge.
+  // Verified in 12.1.5 and 12.1.7 with Violent Transformation and Tempered
+  // Soul on Devourer. The impact returns one charge and preserves its running
+  // recharge. In 12.1.7 replays it explains 20 otherwise impossible presses
+  // and 20 that previously needed the empirical cooldown floor.
   "452409:hunt-refund-1215": {
     talentSpellId: "452409",
     requiresTalentId: "1246555",
@@ -1675,11 +1670,10 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
           since: Number.POSITIVE_INFINITY,
           zoneBandTakes: PATCH_1215_ZONE_BAND_TAKES,
           uncertainTakes: "before",
-          untilEpochMs: PATCH_1217_ROLLOUT_DAY_MS,
         },
       },
     },
-    note: "Violent Transformation with Tempered Soul (12.1.5) — The Hunt impact returns one Soul Immolation charge",
+    note: "Violent Transformation with Tempered Soul — The Hunt impact returns one Soul Immolation charge from 12.1.5",
   },
   // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
   // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
@@ -2819,14 +2813,6 @@ export function eventReductionSecondsAt(
   const dated =
     holderSpec === undefined ? undefined : r.seconds.bySpec[holderSpec];
   if (!dated) return r.seconds.base;
-  if (
-    dated.untilEpochMs !== undefined &&
-    logDatedNumberAt(
-      { cutoverEpochMs: dated.untilEpochMs, before: 0, since: 1 },
-      logEpochMs,
-    )
-  )
-    return r.seconds.base;
   return logDatedNumberAt(dated, logEpochMs);
 }
 
