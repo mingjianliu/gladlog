@@ -438,7 +438,14 @@ export interface IPowerSpendTrigger {
 
 /** Seconds the game changed on a date (`ILogDatedNumber`, utils/logEra.ts —
  * read through `logDatedNumberAt`). */
-export type ILogDatedSeconds = ILogDatedNumber;
+export type ILogDatedSeconds = ILogDatedNumber & {
+  /** End of the evidenced build range when the later value is unverified. */
+  untilEpochMs?: number;
+};
+
+// Stop at the start of the 12.1.7 rollout day (Blizzard, 2026-12-01).
+// The 12.1.5 logs verify the refund; rollout and later logs stay unpriced.
+const PATCH_1217_ROLLOUT_DAY_MS = Date.UTC(2026, 11, 1);
 
 /** Seconds that are not the same for every holder: `bySpec` for a holder of
  * that spec (the unit's COMBATANT_INFO spec id), `base` for everyone else. */
@@ -1625,6 +1632,30 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: Number.POSITIVE_INFINITY,
     note: "Violent Transformation — entering Void Metamorphosis resets Voidblade and Soul Immolation",
   },
+  // GH #200: the shared Hunt / Predator's Wake impact logs 1246169.
+  // Verified on 12.1.5 Devourers with Violent Transformation and Tempered
+  // Soul. The impact returns one charge, preserving the running recharge.
+  "452409:hunt-refund-1215": {
+    talentSpellId: "452409",
+    requiresTalentId: "1246555",
+    targets: ["1241937"],
+    triggerCastIds: ["1246169"],
+    oneCharge: true,
+    seconds: {
+      base: 0,
+      bySpec: {
+        [CombatUnitSpec.DemonHunter_Devourer]: {
+          cutoverEpochMs: PATCH_1215_GOLIVE_EPOCH_MS,
+          before: 0,
+          since: Number.POSITIVE_INFINITY,
+          zoneBandTakes: PATCH_1215_ZONE_BAND_TAKES,
+          uncertainTakes: "before",
+          untilEpochMs: PATCH_1217_ROLLOUT_DAY_MS,
+        },
+      },
+    },
+    note: "Violent Transformation with Tempered Soul (12.1.5) — The Hunt impact returns one Soul Immolation charge",
+  },
   // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
   // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
   // 1272422 effect 0, a dummy, 10000, PvpMultiplier 1. The 285 files dated
@@ -2653,6 +2684,14 @@ export function eventReductionSecondsAt(
   const dated =
     holderSpec === undefined ? undefined : r.seconds.bySpec[holderSpec];
   if (!dated) return r.seconds.base;
+  if (
+    dated.untilEpochMs !== undefined &&
+    logDatedNumberAt(
+      { cutoverEpochMs: dated.untilEpochMs, before: 0, since: 1 },
+      logEpochMs,
+    )
+  )
+    return r.seconds.base;
   return logDatedNumberAt(dated, logEpochMs);
 }
 

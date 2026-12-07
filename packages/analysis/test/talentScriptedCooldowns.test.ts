@@ -2012,3 +2012,36 @@ describe("Violent Transformation — entering Void Metamorphosis resets Voidblad
     );
   });
 });
+
+describe("GH #200 — The Hunt refunds one Soul Immolation charge", () => {
+  it("uses the confirmed impact in 12.1.5 on Devourer with both talents", () => {
+    const eventsAt = (
+      date: number,
+      held = ["452409", "1246555"],
+      spec = "1480",
+    ) => {
+      const u = {
+        spec,
+        spellCastEvents: [
+          makeSpellCastEvent("1246167", date, "enemy"),
+          makeSpellCastEvent("1259431", date + 1000, "enemy"),
+          makeSpellCastEvent("1246169", date + 1200, "enemy"),
+        ],
+        damageOut: [],
+        missesOut: [],
+      } as unknown as Parameters<typeof eventTriggersFor>[0];
+      const holds = (id: string) => held.includes(id);
+      return eventTriggersFor(u, eventReductionsFor("1241937", holds, spec), holds)
+        .filter((t) => t.seconds > 0);
+    };
+    const date = Date.UTC(2026, 9, 18, 22);
+    expect(eventsAt(date)).toEqual([
+      { atMs: date + 1200, seconds: Number.POSITIVE_INFINITY, oneCharge: true },
+    ]);
+    expect(eventsAt(date, ["452409"])).toEqual([]);
+    expect(eventsAt(date, ["1246555"])).toEqual([]);
+    expect(eventsAt(date, ["452409", "1246555"], "577")).toEqual([]);
+    expect(eventsAt(Date.UTC(2026, 9, 10))).toEqual([]);
+    expect(eventsAt(Date.UTC(2026, 11, 2))).toEqual([]);
+  });
+});
