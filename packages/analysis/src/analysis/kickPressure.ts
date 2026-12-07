@@ -62,6 +62,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { isHealerHeldOffensive } from "../data/healerHeldOffensive";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { burstCastSpan } from "../utils/burstLedger";
 import {
@@ -283,7 +284,8 @@ export function kickPressureFor(params: {
           (u.spellCastEvents ?? []).map((e) => String(e.spellId ?? "")),
         );
         for (const id of kit) {
-          if (!isOffensiveCdFor(id, u.spec)) continue;
+          if (!isOffensiveCdFor(id, u.spec) || isHealerHeldOffensive(id, u.spec))
+            continue;
           if (!kitSpellReadyAt(u, id, s, start, talents.get(u.id)!, combat))
             continue;
           // readiness is read on the rendered second (`s` = floor of the

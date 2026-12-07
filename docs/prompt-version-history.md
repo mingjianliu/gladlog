@@ -9762,3 +9762,6 @@ v703 (2026-12-07, GH #200): the Soul Immolation ledger credits the confirmed
 Hunt or Predator's Wake impact on 12.1.7 as well as 12.1.5. The impact returns
 one charge for Devourers with Violent Transformation and Tempered Soul,
 preserving the running recharge.
+
+v706 (2026-12-07, GH #226): the kick-eaten candidate's ready burst list uses
+the shared healer-holder rule for Avenging Wrath and offensive racials.
