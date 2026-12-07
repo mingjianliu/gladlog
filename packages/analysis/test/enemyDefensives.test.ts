@@ -7,6 +7,7 @@ import { CRISIS_PROC_ANSWERS } from "../src/analysis/crisisDecisionPoints";
 import { ABILITY_EFFECTS_GENERATED } from "../src/data/abilityEffectsGenerated";
 import castEffectAurasJson from "../src/data/castEffectAuraGenerated.json";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { wallDoorPct } from "../src/data/mitigationComponents";
 import {
   MITIGATION_TABLE,
   SELF_WALL_AURA_TO_CAST_ID,
@@ -1976,5 +1977,117 @@ describe("selfSaveCasts — a self-save aura with no press of its own (user ruli
         0,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("Survival of the Fittest produced by Smoke Screen (GH #247)", () => {
+  const wall = "264735";
+  const heal = "109304";
+  const hunterId = "hunter";
+  const castBy = (id: string, at: number, source = hunterId, name = "") => ({
+    ...cast(id, "0000000000000000", at),
+    srcUnitId: source,
+    spellName: name,
+  });
+  const makeHunter = (casts: ReturnType<typeof castBy>[]) =>
+    unit(hunterId, {
+      spec: "254",
+      info: { talents: [{ id1: 94959, id2: 123779, count: 1 }] },
+      spellCastEvents: casts,
+      auraEvents: [
+        {
+          ...applied(wall, hunterId, hunterId, 10),
+          spellName: "Survie du plus fort",
+        },
+        removed(wall, hunterId, hunterId, 13),
+      ],
+    });
+  const price = (
+    hunter: ReturnType<typeof makeHunter>,
+    sourceId = hunterId,
+    targetId = hunterId,
+  ) =>
+    wallDoorPct(wall, {
+      caster: hunter,
+      carrierIsCaster: true,
+      atMs: ms(10),
+      application: { sourceId, targetId },
+    });
+
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+
+  it.each([9.999, 10, 10.001])(
+    "prices the same hunter's proc at 12.5 (cast at %s)",
+    (at) => {
+      const hunter = makeHunter([castBy(heal, at, hunterId, "Enthousiasme")]);
+      expect(price(hunter)).toBe(12.5);
+      expect(
+        enemyDefensiveEvents(hunter, [hunter], combat).filter(
+          (e) => e.spellId === wall,
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          pct: 12.5,
+          spellId: wall,
+          noPressLogged: true,
+        }),
+      ]);
+    },
+  );
+
+  it.each([9.999, 10, 10.001])(
+    "a direct cast at %s takes priority by ID on a French client",
+    (at) => {
+      const hunter = makeHunter([
+        castBy(heal, 10),
+        castBy(wall, at, hunterId, "Survie du plus fort"),
+      ]);
+      expect(price(hunter)).toBe(25);
+      expect(enemyDefensiveEvents(hunter, [hunter], combat)[0]).toMatchObject({
+        pct: 25,
+        pressSeconds: at,
+      });
+    },
+  );
+
+  it("an active Shell Cover wall retains its talent modifier", () => {
+    const hunter = makeHunter([castBy(wall, 10)]);
+    hunter.spec = "253";
+    hunter.info.talents = [{ id1: 94967, id2: 117564, count: 1 }];
+    expect(price(hunter)).toBe(33);
+  });
+
+  it.each([
+    ["no cast", []],
+    ["cast two milliseconds away", [castBy(heal, 10.002)]],
+    ["a different hunter's heal", [castBy(heal, 10, "other-hunter")]],
+    ["spell name alone", [castBy("116670", 10, hunterId, "Exhilaration")]],
+    [
+      "a failed heal",
+      [
+        {
+          ...castBy(heal, 10),
+          logLine: { event: LogEvent.SPELL_CAST_FAILED, timestamp: ms(10) },
+        },
+      ],
+    ],
+  ])("keeps the baseline for a short aura with %s", (_, casts) => {
+    expect(price(makeHunter(casts))).toBe(25);
+  });
+
+  it("requires this application and keeps another hunter or a pet out of the pairing", () => {
+    const hunter = makeHunter([castBy(heal, 10)]);
+    expect(price(hunter, "other-hunter")).toBe(25);
+    expect(price(hunter, hunterId, "pet")).toBe(25);
+    expect(
+      wallDoorPct(wall, {
+        caster: hunter,
+        carrierIsCaster: true,
+        atMs: ms(10),
+      }),
+    ).toBe(25);
+    expect(price({ ...hunter, auraEvents: [] })).toBe(25);
   });
 });

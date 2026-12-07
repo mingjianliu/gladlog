@@ -5246,6 +5246,17 @@ function dpsOwnerEvents(
       // A school-limited immunity (Cloak / BoP / Spellwarding) is no longer
       // `isImmunity` (ruling F-BI-full) but is not a mitigation wall either:
       // it stays out of this accusation, exactly as before.
+      const wallContext = (d: (typeof t.defensivesHit)[number]) => ({
+        carrierIsCaster: !d.appliedByOther,
+        caster:
+          players.find((u) => u.id === d.casterId) ??
+          players.find((u) => u.name === d.casterName),
+        atMs:
+          d.startOffsetMs === undefined
+            ? undefined
+            : combat.startTime + b.fromSeconds * 1000 + d.startOffsetMs,
+        application: { sourceId: d.casterId, targetId: t.unitId },
+      });
       const hits = t.defensivesHit
         .filter(
           (d) => !d.isImmunity && !SCHOOL_LIMITED_IMMUNITY_IDS.has(d.spellId),
@@ -5255,14 +5266,7 @@ function dpsOwnerEvents(
           // strongest component's lower bound; immunity components included,
           // exactly as the table read did — `isImmunity` above is the
           // ledger's own exclusion).
-          const ctx = {
-            carrierIsCaster: !d.appliedByOther,
-            caster: players.find((u) => u.name === d.casterName),
-            atMs:
-              d.startOffsetMs === undefined
-                ? undefined
-                : combat.startTime + b.fromSeconds * 1000 + d.startOffsetMs,
-          };
+          const ctx = wallContext(d);
           // a wall matched through its own aura id prices as its table row
           // (fact2 C10: Greater Invisibility 110959 → 110960, Blur, Fortifying
           // Brew — dropped here by an undefined lookup, not by a decision)
@@ -5318,10 +5322,7 @@ function dpsOwnerEvents(
           isImmunity: d.isImmunity,
           appliedByOther: !!d.appliedByOther,
           pct:
-            wallDoorPct(d.spellId, {
-              carrierIsCaster: !d.appliedByOther,
-              caster: players.find((u) => u.name === d.casterName),
-            }) ?? null,
+            wallDoorPct(wallTableIdOfAura(d.spellId), wallContext(d)) ?? null,
         })),
       });
       if (!hit) {

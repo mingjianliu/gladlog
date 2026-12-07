@@ -3269,6 +3269,7 @@ export function enemyDefensiveEventsUncached(
         carrierIsCaster: true,
         caster: enemy,
         atMs: combat.startTime + seconds * 1000,
+        application: { sourceId: iv.srcUnitId, targetId: enemy.id },
       });
     const pct = pctAt(iv.fromS);
     if (Number.isFinite(press) && !putUp(press) && press > roundEndS) {

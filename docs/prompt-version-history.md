@@ -9740,3 +9740,8 @@ round, 85-tk-L9-T487-3, left two findings recorded as deferred).
 v697 (2026-12-07, GH #247): Blur's PvP baseline is 15% from the August 25
 hotfix and 25% on older logs. The shared mitigation resolver adds Desperate
 Instincts' 10 points to either value. See the [replay verification](blur-247-verification.md).
+
+v698 (2026-12-07, GH #247): a logged Smoke Screen copy of Survival of the
+Fittest shares the mitigation resolver's 12.5% value (rendered 13%), with
+the hunter's own successful cast IDs deciding which copy the aura is.
+See the [replay verification](smoke-screen-247-verification.md).

@@ -34,6 +34,10 @@ import { logInstantOf } from "../utils/logEra";
 import { UNDATED_LOG_INSTANT } from "../utils/logEra";
 import { logDatedNumberAt } from "../utils/logEra";
 import { logDatedInRolloutAt } from "../utils/logEra";
+import {
+  SURVIVAL_OF_THE_FITTEST_ID,
+  survivalOfTheFittestOrigin,
+} from "../utils/survivalOfTheFittest";
 import { specPassiveOwnership } from "../utils/talentModifiers";
 import { talentModifierOwnershipOf } from "../utils/talentOwnership";
 import { unitLogInstant } from "../utils/talents";
@@ -70,10 +74,13 @@ export interface IMitigationContext {
    * round in Solo Shuffle). Absent = talents cannot be attributed. */
   caster?: Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> &
     ILogClock &
-    Partial<Pick<ICombatUnit, "auraEvents" | "logStatedStartMs">>;
+    Partial<Pick<ICombatUnit, "id" | "auraEvents" | "logStatedStartMs">>;
   /** Parsed epoch of the aura application, for dated base values and
    * modifiers. Without one, `unitLogInstant` dates the caster's round. */
   atMs?: number;
+  /** The logged aura whose application is at atMs. Omitted for presses in
+   * hand or hypothetical mitigation, even when dated. */
+  application?: { sourceId?: string; targetId: string };
 }
 
 /** The log instant a dated value is read at (`IMitigationContext.atMs`).
@@ -99,12 +106,25 @@ export function resolveMitigation(
     ctx.carrierIsCaster,
     entry.datedPct ? mitigationLogMs(ctx) : undefined,
   );
+  const { application, caster, atMs } = ctx;
+  const smokeScreen =
+    spellId === SURVIVAL_OF_THE_FITTEST_ID &&
+    caster?.id !== undefined &&
+    application?.sourceId === caster.id &&
+    application.targetId === caster.id &&
+    atMs !== undefined &&
+    survivalOfTheFittestOrigin(caster, atMs) ===
+      "smoke-screen";
+  // DB2 Smoke Screen 430709 effect #1 (aura 4, points 50) scales the PvP
+  // base. Shell Cover is a different hero tree, so its modifier never
+  // applies to this copy. Keep the fractional strength for arithmetic.
+  const base = smokeScreen ? pct / 2 : pct;
   const components: IResolvedMitigationComponent[] = [
     {
       kind: pct >= 100 ? "immunity" : "pct",
       schoolMask: entry.schoolMask,
-      pctMin: pct,
-      pctMax: pct,
+      pctMin: base,
+      pctMax: base,
     },
   ];
   const unresolved: string[] = [];
@@ -134,7 +154,7 @@ export function resolveMitigation(
       );
   }
   const mods = talentMitigationModifiersFor(spellId);
-  if (mods.length && getFactConfig().talentMitigation)
+  if (!smokeScreen && mods.length && getFactConfig().talentMitigation)
     applyTalentModifiers(
       spellId,
       ctx,

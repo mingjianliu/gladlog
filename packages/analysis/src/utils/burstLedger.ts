@@ -94,7 +94,6 @@ import { roundEndMs } from "./roundEnd";
 
 type SpellEntry = { type: string };
 const SPELLS = spellsData as Record<string, SpellEntry>;
-
 /** Immunity + major-defensive ids a burst can be wasted into (same list the kill-window
  * target snapshot uses for "defensives spent"). */
 // GH #31 ② (2026-09-02): shared official-face predicate replaces the hand set
@@ -190,6 +189,8 @@ export interface IBurstDefensiveHit {
   /** name of the unit that cast the aura (GH #96 M3b: talents belong to the
    * caster). Optional for hand-built fixtures. */
   casterName?: string;
+  /** GUID of the logged aura source when available. */
+  casterId?: string;
   /** Seconds from the burst's start to the aura's application, one decimal;
    *  ≤ 0 = already up when the burst opened. Reliability round 2 (a0a4,
    *  1c12): "Target had a major defensive up" was read as "you opened into
@@ -1581,6 +1582,7 @@ export function analyzeBurstLedgerUncached(
             iv.srcUnitId ?? ""
           ],
           atMs: iv.startMs,
+          application: { sourceId: iv.srcUnitId, targetId: target.id },
         });
         if (
           wallIsOutsideBurst(
@@ -1614,6 +1616,7 @@ export function analyzeBurstLedgerUncached(
           isImmunity: FULL_IMMUNITY_IDS.has(iv.spellId),
           appliedByOther: iv.srcUnitName !== target.name,
           casterName: iv.srcUnitName,
+          casterId: iv.srcUnitId,
           startOffsetSeconds: Math.round((iv.startMs - fromMs) / 100) / 10,
           startOffsetMs: iv.startMs - fromMs,
           endOffsetMs: endMs - fromMs,

@@ -56,6 +56,7 @@ import {
 } from "../utils/incomingPressure";
 import { buildRosterSides } from "../utils/rosterSide";
 import { roundEndMs } from "../utils/roundEnd";
+import { splitSmokeScreenMitigation } from "../utils/survivalOfTheFittest";
 
 /** external ∪ big-personal defensives — the two lists the product already
  * treats as "major"; small cooldowns (Fade, PW:S) are on neither */
@@ -153,7 +154,9 @@ export function majorWallIntervals(
   // stack (`withoutImmunityBranchWalls`, ruling R53, pipeline T213)
   return withoutImmunityBranchWalls(
     target,
-    buildAuraIntervals(target, combat, playersById),
+    splitSmokeScreenMitigation(
+      buildAuraIntervals(target, combat, playersById), target, combat?.startTime ?? 0,
+    ),
     combat?.startTime ?? 0,
   )
     .flatMap((iv) => {
@@ -295,10 +298,12 @@ export function stackedDefensivePairs(
           first.srcUnitName === owner.name ||
           second.srcUnitName === owner.name;
         if (!involvesOwner) continue;
-        const caster2 = byName.get(second.srcUnitName);
+        const caster2 = second.srcUnitId === target.id ? target : byName.get(second.srcUnitName);
         const res = resolveMitigation(stackedDefensiveKeyOf(second.spellId)!, {
           carrierIsCaster: second.srcUnitName === target.name,
           caster: caster2,
+          atMs: combat.startTime + second.fromS * 1000,
+          application: { sourceId: second.srcUnitId, targetId: target.id },
         });
         const pct = res
           ? strongestComponentPct(res, { includeImmunity: true })

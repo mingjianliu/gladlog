@@ -82,6 +82,7 @@ type EvidenceKind =
   | "enemy-offensive-active"
   | "enemy-offensive-cast"
   | "los";
+import { splitSmokeScreenMitigation } from "@gladlog/analysis/src/utils/survivalOfTheFittest";
 
 /** Zones GH #83 records as traced from minimaps, never void-analysis calibrated. */
 const MINIMAP_TRACED_ZONES: ReadonlySet<string> = new Set([
@@ -307,7 +308,9 @@ export function buildCrisisAnswerEvidence(
   const heals = ownerAtT.healIn ?? [];
   const unclassified: string[] = [];
   const seenAura = new Set<string>();
-  for (const iv of buildAuraIntervals(ownerAtT, atT.round)) {
+  for (const iv of splitSmokeScreenMitigation(
+    buildAuraIntervals(ownerAtT, atT.round), ownerAtT, atT.round.startTime,
+  )) {
     if (!(iv.fromS <= tRel && iv.toS >= tRel)) continue;
     const key = `${iv.spellId}|${iv.srcUnitName}`;
     if (seenAura.has(key)) continue;
@@ -347,6 +350,7 @@ export function buildCrisisAnswerEvidence(
           carrierIsCaster: fromSelf,
           ...(srcUnit ? { caster: srcUnit } : {}),
           atMs: appliedMs,
+          application: { sourceId: iv.srcUnitId, targetId: ownerId },
         });
     const prof = abilityProfile(iv.spellId);
     const srcIsEnemy = [...enemyIds].some((id) => nameById.get(id) === src);
@@ -699,6 +703,7 @@ export function buildCrisisAnswerEvidence(
       carrierIsCaster: a.srcUnitId === ownerId,
       ...(auraCaster ? { caster: auraCaster } : {}),
       atMs: a.timestamp,
+      application: { sourceId: a.srcUnitId, targetId: ownerId },
     }).filter((x) => x !== "damage" && x !== "heals");
     if (f.length === 0 || [...enemyIds].includes(playerOf(a.srcUnitId)))
       continue;

@@ -101,6 +101,7 @@ export function accountedSave(
     fromS: number;
     toS: number;
     atMs?: number;
+    sourceId?: string;
   },
   carrier: { unit: ICombatUnit; isCaster: boolean },
 ): IAccountedSave | undefined {
@@ -114,6 +115,7 @@ export function accountedSave(
       carrierIsCaster: carrier.isCaster,
       caster: carrier.isCaster ? carrier.unit : undefined,
       atMs: save.atMs,
+      application: { sourceId: save.sourceId, targetId: carrier.unit.id },
     });
     const pct = res && strongestComponentPct(res)?.pctMin;
     if (!pct || pct <= 0 || pct >= 100) continue;

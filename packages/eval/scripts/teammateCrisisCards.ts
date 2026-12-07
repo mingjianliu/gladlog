@@ -288,6 +288,8 @@ for (const f of files) {
                 const res = resolveMitigation(iv.spellId, {
                   carrierIsCaster: fromSelf,
                   caster: fromSelf ? mate : owner,
+            atMs: legacy.startTime + iv.fromS * 1000,
+            application: { sourceId: iv.srcUnitId, targetId: mate.id },
                 });
                 const pct = res
                   ? strongestComponentPct(res, { includeImmunity: true })
