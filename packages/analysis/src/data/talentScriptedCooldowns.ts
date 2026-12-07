@@ -1285,6 +1285,19 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: Number.POSITIVE_INFINITY,
     note: "Chaotic Transformation — active Metamorphosis resets Eye Beam and Blade Dance",
   },
+  // Righteous Cause (Retribution, 402912): self aura 402916 has DB2
+  // effect 1049583 on the Blade of Justice class mask. The confirmed proc
+  // returns one charge (SimC reset(true)), leaving a running recharge in
+  // place if a second charge is missing. 2202981c r4: Blade of Justice at
+  // 130.589 s, aura gained at 131.813 s, next press at 141.218 s (GH #226).
+  "402912": {
+    targets: ["184575"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedNoCastIds: ["402916"],
+    seconds: Number.POSITIVE_INFINITY,
+    oneCharge: true,
+    note: "Righteous Cause — confirmed proc returns one Blade of Justice charge",
+  },
   // Time Walk (Mage, 1244087): "Alter Time resets the cooldown of Blink and
   // Shimmer when you return." Dummy only. The return is the end of the
   // mage's own Alter Time aura 342246 (recast or expiry; keyed on the 342247

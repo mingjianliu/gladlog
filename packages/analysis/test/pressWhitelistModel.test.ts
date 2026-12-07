@@ -26,6 +26,7 @@ import {
 } from "../src/data/talentScriptedCooldowns";
 import { buffFullDurationForCaster } from "../src/utils/buffDuration";
 import {
+  cdChargeStateAt,
   cdSecondsUntilReady,
   chargeSpendTimesOf,
   pressReadyAgainAtSeconds,
@@ -804,6 +805,54 @@ describe("Chaotic Transformation — active Metamorphosis resets Blade Dance and
     expect(beam.casts[0]?.reductions).toEqual([
       { atSeconds: 21.961, seconds: Number.POSITIVE_INFINITY },
     ]);
+  });
+});
+
+describe("Righteous Cause — an observed proc returns one Blade of Justice charge (#226)", () => {
+  const paladin = (twoCharges: boolean, holdsCause = true) =>
+    makeUnit(PID, {
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Retribution,
+      info: {
+        talents: [
+          { id1: 81526, id2: 102498, count: 1 },
+          ...(holdsCause ? [{ id1: 81523, id2: 102494, count: 1 }] : []),
+          ...(twoCharges ? [{ id1: 92838, id2: 115023, count: 1 }] : []),
+        ],
+        pvpTalents: [],
+      },
+      spellCastEvents: (twoCharges
+        ? [125_000, 130_589, 134_000]
+        : [130_589, 141_218]
+      ).map((ms) => makeSpellCastEvent("184575", T0 + ms, "enemy")),
+      actionOut: [131_813, 135_000].map((ms) =>
+        row(LogEvent.SPELL_AURA_APPLIED, "402916", ms),
+      ),
+    });
+  const blade = (u: ReturnType<typeof paladin>) =>
+    unitCooldownEntry(u, combatOf(u), "184575")!;
+
+  it("2202981c r4: the single charge is back when the observed aura starts", () => {
+    expect(pressReadyAgainAtSeconds(blade(paladin(false)), 130.589)).toBeCloseTo(
+      131.813,
+      6,
+    );
+    expect(
+      pressReadyAgainAtSeconds(blade(paladin(false, false)), 130.589),
+    ).toBeGreaterThan(131.813);
+  });
+
+  it("returns one of two spent charges and a restatement does not refund again", () => {
+    const entry = blade(paladin(true));
+    expect(entry.charges).toBe(2);
+    const spends = chargeSpendTimesOf(entry);
+    const beforeProc = cdChargeStateAt(entry, spends, 131.8);
+    expect(beforeProc.charges).toBe(0);
+    expect(cdChargeStateAt(entry, spends, 131.9)).toEqual({
+      charges: 1,
+      nextRecharge: beforeProc.nextRecharge,
+    });
+    expect(cdChargeStateAt(entry, spends, 135.1).charges).toBe(0);
   });
 });
 
