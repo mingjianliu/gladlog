@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { StoredMatchMeta } from "../../main/matchStore";
+import type { LogsStatusSnapshot } from "../../preload/api";
 import type { MessageKey } from "../../shared/i18n";
 import { startAutoAnalyzeListener } from "./batch/autoAnalyze";
 import { bridge } from "./bridge";
@@ -123,6 +124,26 @@ export default function App({
     } catch {
       /* noop */
     }
+  }, []);
+
+  const [quarantinedFile, setQuarantinedFile] = useState<string>();
+  const [devZone, setDevZone] = useState(initialDevZone);
+  useEffect(() => {
+    const logs = bridge()?.logs;
+    let useSnapshot = true;
+    const apply = (s: LogsStatusSnapshot | null) =>
+      setQuarantinedFile(s?.watching ? s.latestQuarantinedFile : undefined);
+    const unsubscribe = logs?.onStatusChanged?.((s) => {
+      useSnapshot = false;
+      apply(s);
+    });
+    void logs?.getStatus?.().then((s) => {
+      if (useSnapshot) apply(s);
+    }).catch(() => {});
+    return () => {
+      useSnapshot = false;
+      unsubscribe?.();
+    };
   }, []);
 
   const [recWarn, setRecWarn] = useState(false);
@@ -474,7 +495,7 @@ export default function App({
         <div className="app-rec-warn">{t("recorder.notConnectedBanner")}</div>
       )}
       {appView === "dev" ? (
-        <DevPanel initialZone={initialDevZone} />
+        <DevPanel initialZone={devZone} />
       ) : appView === "radar" ? (
         <SpecTimingRadar />
       ) : appView === "settings" ? (
@@ -518,6 +539,15 @@ export default function App({
             }
           >
             <aside className="app-sidebar">
+              {quarantinedFile && (
+                <div className="app-rec-warn log-quarantine-notice" role="status">
+                  {t("nav.quarantine.notice", { file: quarantinedFile })}{" "}
+                  <button onClick={() => {
+                    setDevZone("watch");
+                    setAppView("dev");
+                  }}>{t("nav.quarantine.details")}</button>
+                </div>
+              )}
               <BatchAnalyzeBar
                 metas={metas}
                 selected={batchSelected}

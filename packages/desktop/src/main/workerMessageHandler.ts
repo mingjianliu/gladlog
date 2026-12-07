@@ -68,6 +68,7 @@ export function createWorkerMessageHandler(
         watching: msg.watching,
         logsDir: msg.logsDir,
         files: msg.files,
+        latestQuarantinedFile: msg.latestQuarantinedFile,
       };
       deps.setStatus(status);
       deps.emit("gladlog:logs:statusChanged", status);
