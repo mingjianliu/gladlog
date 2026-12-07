@@ -674,12 +674,12 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
     const entry = unitCooldownEntry(u, combatOf(u), EYE_BEAM)!;
     return pressReadyAgainAtSeconds(entry, 13)! - 13 - entry.cooldownSeconds;
   };
-  it("the trigger is the cast whose own dose left 2 or 3 stacks", () => {
+  it("the trigger is the cast whose own dose raised the count to 2–4 stacks", () => {
     const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
     const at = (u: ReturnType<typeof havoc>) =>
       castDoseTriggerTimesMs(u, t).map((ms) => ms - T0);
     expect(at(havoc(1))).toEqual([20_000]); // 2 → 3
-    expect(at(havoc(2))).toEqual([]); // 3 → 4: the stack that fills it
+    expect(at(havoc(2))).toEqual([20_000]); // 3 → 4
     expect(at(havoc(3))).toEqual([]); // full, no dose
     expect(at(havoc(1, 4, false))).toEqual([]); // no dose logged
   });
@@ -761,11 +761,19 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
   it("776c428b r589 0:13: 1 stack before, Essence Break to 3 — 25 s, not 27.5", () => {
     expect(backAt(havoc(1))).toBeCloseTo(-5, 6);
   });
-  it("2 stacks before, Essence Break fills the fourth: the press's own 25 s", () => {
-    expect(backAt(havoc(2))).toBeCloseTo(-5, 6);
+  it("004c79d3 r3: Essence Break fills the fourth stack and brings Eye Beam back 2.5 s earlier (#226)", () => {
+    expect(backAt(havoc(2))).toBeCloseTo(-7.5, 6);
+  });
+  it("a restated fourth stack grants no reduction", () => {
+    const full = havoc(3);
+    (full.auraEvents as any[]).push(
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 20_010, { amount: 4 }),
+    );
+    expect(backAt(full)).toBeCloseTo(-7.5, 6);
   });
   it("fewer than 4 pieces: the dose row alone takes nothing off", () => {
     expect(backAt(havoc(1, 3))).toBeCloseTo(-2.5, 6);
+    expect(backAt(havoc(2, 3))).toBeCloseTo(-5, 6);
   });
 });
 

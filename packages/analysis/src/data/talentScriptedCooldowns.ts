@@ -743,16 +743,11 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   //   1 before, dose to 3: 25.17 s (n 30, 13 under 27.5; 30.03 with none, n 4)
   //   2 before, dose to 4: 25.05 s (n 22) against 25.01 with none (n 77)
   //   3 / 4 before (no dose possible): 22.47 (n 96) / 19.98 (n 218)
-  // so a dose to 2 or 3 gives 2.5 s and the dose that fills the fourth
-  // stack gives nothing (`maxStacksAfter` 3). The corpus chose it on thin
-  // evidence, no mechanism known: crediting it would move the return in 17
-  // of those 22 pairs (the full 2.5 s in 11, less in 6 where the dose is
-  // late), and none of the 17 was pressed before the uncredited 25 s
-  // (e34064e8 r3: 52 ms after it) — where, of the Eye Beam pairs with the
-  // dose early enough for the full 2.5 s, the dose to 2 was pressed
-  // before its uncredited cooldown in 6 of 9 and the dose to 3 in 12 of
-  // 27. No refusal lies between the two readings; the row keeps the later
-  // one (a later `back` than the truth, never an early "ready").
+  // Rechecked for GH #226: SimC checks 1–3 stacks before the trigger, so
+  // 3 → 4 also returns 2.5 s. In 004c79d3 r3, Eye Beam at 35.937 s was
+  // followed by the dose to four at 57.947 s and a successful recast at
+  // 60.153 s, before the old 25 s return. An unchanged count at the cap
+  // still grants no credit.
   // A first application (0 → 1, an Essence Break before any Eye Beam: 1 in
   // the 285 logs, no Eye Beam on cooldown) is outside what was measured —
   // `minStacksAfter` 2.
@@ -768,12 +763,12 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       byCastIds: ["258860"],
       auraId: "1214887",
       minStacksAfter: 2,
-      maxStacksAfter: 3,
+      maxStacksAfter: 4,
     },
     seconds: 2.5,
     ownedBySetBonus: { itemSetId: "2056", pieces: 4, specs: ["577"] },
     requiresTalentId: "258887",
-    note: "Havoc 12.1 4pc — Essence Break's Cycle of Hatred stack (to 2 or 3): Eye Beam −2.5 s",
+    note: "Havoc 12.1 4pc — Essence Break's Cycle of Hatred stack (to 2–4): Eye Beam −2.5 s",
   },
   // Slipstream (Scalecommander, 441257; T137): 「$?s403631[Breath of Eons]
   // [Deep Breath] resets a charge of Hover」 — a dummy; the press of the

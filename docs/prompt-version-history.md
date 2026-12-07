@@ -9765,3 +9765,7 @@ preserving the running recharge.
 
 v706 (2026-12-07, GH #226): the kick-eaten candidate's ready burst list uses
 the shared healer-holder rule for Avenging Wrath and offensive racials.
+
+v707 (2026-12-07, GH #226): an Essence Break that builds the fourth Cycle
+of Hatred stack also returns 2.5 seconds to Eye Beam for Havoc four-piece
+holders, updating the cooldown shown on the `[PRESS]` line.
