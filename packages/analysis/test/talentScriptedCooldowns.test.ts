@@ -775,7 +775,9 @@ describe("ownAuraEndTimesMs — an own aura's end the log left out (GH #179 batc
           id: "me",
           actionOut,
           actionIn,
-          spellCastEvents: [],
+          spellCastEvents: [
+            makeSpellCastEvent("342247", T0 + 148_001, "me", "me", "me"),
+          ],
           damageOut: [],
           missesOut: [],
         } as unknown as Parameters<typeof eventTriggerTimesMs>[0],

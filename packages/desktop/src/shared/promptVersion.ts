@@ -2176,4 +2176,4 @@
  *  interrupted press and its retry share a millisecond (T487). See
  *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 709;
+export const PROMPT_VERSION = 710;

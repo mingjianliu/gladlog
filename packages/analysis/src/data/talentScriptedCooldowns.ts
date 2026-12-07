@@ -34,6 +34,7 @@ import {
 } from "../utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "../utils/buffDuration";
 import { isFormReshiftCast } from "../utils/castPress";
+import { CAST_ROW_LAG_MAX_MS } from "../utils/castRowLag";
 import type { LogInstant } from "../utils/logEra";
 import { logInstantOf } from "../utils/logEra";
 import {
@@ -204,6 +205,9 @@ export interface IEventCooldownReduction {
    * effect is on the aura running its course or being used on the unit, not
    * on its removal (Time Walk: "when you return"). */
   ownAuraEndNotTaken?: true;
+  /** An observed early removal of this self aura needs its own return cast
+   * or heal. Natural expiry and ends without a dated application still count. */
+  ownAuraEndReturnEvidence?: { castId: string; healId: string };
   /** Credit only a logged end of an observed self-cast aura on the holder.
    * A matching self energize (value) proves an aura (key) in a resync batch. */
   ownAuraEndObservedSelf?: Readonly<Record<string, string>>;
@@ -1306,11 +1310,15 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // 118.88 s). The owner's refusals the game answered while the model had the
   // spell back, the reset at a taken Alter Time the only thing that had it
   // back, 605 | 1215: Blink 4 | 0, Shimmer 4 | 6.
+  // An early removal without the return cast or heal is also no return
+  // (GH #248: 49643222 r1, 120.972–129.759 s, no position rewind;
+  // Blink at 136.817 s spent the last charge and 144.017 s was refused).
   "1244087": {
     targets: ["212653", "1953"],
     triggerCastIds: [],
     triggerOwnAuraEndIds: ["342246"],
     ownAuraEndNotTaken: true,
+    ownAuraEndReturnEvidence: { castId: "342247", healId: "1219545" },
     seconds: Number.POSITIVE_INFINITY,
     note: "Time Walk — Alter Time's return resets Blink / Shimmer",
   },
@@ -2126,6 +2134,9 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
  * a unit can close in that time). */
 export const EVENT_HIT_SAME_USE_MS = 300;
 
+/** A logged removal this close to the DB2 duration can be natural expiry. */
+const AURA_EXPIRY_LOG_SLACK_MS = 100;
+
 /**
  * When an aura of `auraIds` the unit sourced ended (epoch ms, ascending) —
  * `triggerOwnAuraEndIds`' reading: every SPELL_AURA_REMOVED / REFRESH row
@@ -2142,7 +2153,10 @@ export const EVENT_HIT_SAME_USE_MS = 300;
  */
 export function ownAuraEndTimesMs(
   unit: Partial<
-    Pick<ICombatUnit, "actionOut" | "actionIn" | "auraEvents" | "id">
+    Pick<
+      ICombatUnit,
+      "actionOut" | "actionIn" | "auraEvents" | "spellCastEvents" | "id"
+    >
   >,
   auraIds: readonly string[],
   /** the round's end (epoch ms): no end is inferred past it — the log goes
@@ -2157,6 +2171,7 @@ export function ownAuraEndTimesMs(
     fromMs: number;
     energizeByAura: Readonly<Record<string, string>>;
   },
+  returnEvidence?: IEventCooldownReduction["ownAuraEndReturnEvidence"],
 ): number[] {
   const out: number[] = [];
   const rows = (unit.actionOut ?? []).filter((e) =>
@@ -2244,7 +2259,27 @@ export function ownAuraEndTimesMs(
   for (const e of rows)
     if (isEnd(e) && !taken(e) && !elsewhere(e)) out.push(e.logLine.timestamp);
   const self = unit.id;
-  if (self === undefined || untilMs === undefined) return out;
+  if (self === undefined || (untilMs === undefined && !returnEvidence))
+    return out;
+  const returnMs = returnEvidence && [
+    ...(unit.spellCastEvents ?? [])
+      .filter(
+        (e) =>
+          e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          e.srcUnitId === self &&
+          String(e.spellId) === returnEvidence.castId,
+      )
+      .map((e) => e.logLine.timestamp),
+    ...(unit.actionOut ?? [])
+      .filter(
+        (e) =>
+          e.logLine.event === LogEvent.SPELL_HEAL &&
+          e.srcUnitId === self &&
+          e.destUnitId === self &&
+          String(e.spellId) === returnEvidence.healId,
+      )
+      .map((e) => e.logLine.timestamp),
+  ];
   // the unit's own copy in log order (a same-millisecond REMOVED after an
   // APPLIED is that aura removed at once, not the one before it — codex
   // review of batch 3c #1)
@@ -2264,16 +2299,25 @@ export function ownAuraEndTimesMs(
   const lastsMs = (id: string) =>
     (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
   const infer = (ms: number) => {
-    if (ms <= untilMs) out.push(ms);
+    if (untilMs !== undefined && ms <= untilMs) out.push(ms);
   };
   // an end row that is the open aura's, logged right after the APPLIED of
   // the next one in the same millisecond (a recast): read once, as that end
-  const endOfPrevious = new Set<(typeof own)[number]>();
+  const endOfPrevious = new Map<(typeof own)[number], number>();
+  const earlyWithoutReturn = new Set<number>();
   for (let i = 0; i < own.length; i++) {
     const e = own[i]!;
     const id = String(e.spellId);
     const at = e.logLine.timestamp;
     if (e.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+      const appliedAt = endOfPrevious.get(e) ?? open.get(id);
+      if (
+        returnMs &&
+        appliedAt !== undefined &&
+        at - appliedAt < lastsMs(id) - AURA_EXPIRY_LOG_SLACK_MS &&
+        !returnMs.some((ms) => Math.abs(ms - at) <= CAST_ROW_LAG_MAX_MS)
+      )
+        earlyWithoutReturn.add(at);
       if (!endOfPrevious.has(e)) open.delete(id);
       continue;
     }
@@ -2300,7 +2344,7 @@ export function ownAuraEndTimesMs(
       // duration ended then, and this end row is the new one's (codex 3c
       // round 3)
       const prevLive = lastsMs(id) === 0 || prev + lastsMs(id) >= at;
-      if (sameMsEnd && prevLive) endOfPrevious.add(sameMsEnd);
+      if (sameMsEnd && prevLive) endOfPrevious.set(sameMsEnd, prev);
       else infer(Math.min(prev + lastsMs(id), at));
     }
     open.set(id, at);
@@ -2310,7 +2354,7 @@ export function ownAuraEndTimesMs(
   // its return reset Shimmer, pressed again at 1:46, 24 s into a 28.5 s
   // recharge)
   for (const [id, at] of open) if (lastsMs(id) > 0) infer(at + lastsMs(id));
-  return out.sort((a, b) => a - b);
+  return out.filter((ms) => !earlyWithoutReturn.has(ms)).sort((a, b) => a - b);
 }
 
 /**
@@ -2517,6 +2561,7 @@ export function eventTriggerTimesMs(
     | "triggerOwnAuraEndIds"
     | "ownAuraEndNotTaken"
     | "ownAuraEndObservedSelf"
+    | "ownAuraEndReturnEvidence"
     | "triggerSelfAuraAppliedIds"
     | "triggerSelfAuraAppliedNoCastIds"
     | "triggerEnergizeIds"
@@ -2626,6 +2671,7 @@ export function eventTriggerTimesMs(
               energizeByAura: r.ownAuraEndObservedSelf,
             }
           : undefined,
+        r.ownAuraEndReturnEvidence,
       ),
     );
   const interruptIds = r.triggerInterruptIds;
@@ -4115,7 +4161,6 @@ export const TIME_SPIRAL_PAIR_MS = 50;
  * out (`rowAfterRemovedMs` rows; 605 | 1215 warrior rows: the 3 | 18 consumed
  * ones end 1.3–8.9 s in, the 7 | 17 others at 9.98–10.02 s) */
 const TIME_SPIRAL_AURA_MS = 10_000;
-const TIME_SPIRAL_RAN_OUT_SLACK_MS = 100;
 
 /** The instants (ms) `unit` pressed `spellId` for free under Time Spiral:
  * a cast row of the spell followed within `TIME_SPIRAL_PAIR_MS` by the
@@ -4193,7 +4238,7 @@ function timeSpiralFreePressPairs(
     }
     return (
       appliedMs !== undefined &&
-      r - appliedMs >= TIME_SPIRAL_AURA_MS - TIME_SPIRAL_RAN_OUT_SLACK_MS
+      r - appliedMs >= TIME_SPIRAL_AURA_MS - AURA_EXPIRY_LOG_SLACK_MS
     );
   };
   const out: Array<{ rowMs: number; pressMs: number }> = [];

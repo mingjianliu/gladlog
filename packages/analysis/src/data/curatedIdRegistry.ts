@@ -1877,6 +1877,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...(r.triggerCastIntoChannel?.channelIds ?? []),
         ...(r.triggerOwnAuraEndIds ?? []),
         ...Object.values(r.ownAuraEndObservedSelf ?? {}),
+        ...Object.values(r.ownAuraEndReturnEvidence ?? {}),
         ...(r.triggerSelfAuraAppliedIds ?? []),
         ...(r.triggerSelfAuraAppliedNoCastIds ?? []),
         ...(r.triggerEnergizeIds ?? []),

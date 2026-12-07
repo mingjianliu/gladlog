@@ -9777,3 +9777,7 @@ result remains a range floor.
 v709 (2026-12-07, GH #235): A re-listed Tree of Life supported by Swiftmend
 and the Reforestation stack restart appears as an aura-only activation when
 the removal row is missing. It no longer spends the button's cooldown.
+
+v710 (2026-12-07, GH #248): Time Walk keeps Blink and Shimmer on their
+existing recharge after an observed premature Alter Time removal without
+a return cast or return heal.
