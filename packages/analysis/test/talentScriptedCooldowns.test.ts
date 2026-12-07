@@ -1446,6 +1446,69 @@ describe("event-reduction triggers: interrupts, school casts, per-row hits, mini
     expect(total).toBeCloseTo(1.7, 6);
   });
 
+  it("Laying Down Arms credits one end per observed self-cast Armament refresh or removal", () => {
+    const apply = LogEvent.SPELL_AURA_APPLIED;
+    const refresh = LogEvent.SPELL_AURA_REFRESH;
+    const remove = LogEvent.SPELL_AURA_REMOVED;
+    const aura = (
+      event: LogEvent,
+      at: number,
+      spell = "432502",
+      src = "pal",
+      dst = "pal",
+    ) => makeAuraEvent(event, spell, T0 + at, src, dst, "BUFF");
+    const restated = aura(apply, 1850, "432496");
+    const castInBatch = aura(apply, 1900);
+    const u = makeUnit("pal", {
+      auraEvents: [
+        restated,
+        ...Array.from({ length: 5 }, (_, i) => aura(apply, 1851, String(i))),
+        castInBatch,
+        ...Array.from({ length: 5 }, (_, i) => aura(apply, 1901, String(i))),
+      ],
+      actionOut: [
+        aura(apply, 100), // previous round
+        aura(remove, 1100),
+        aura(refresh, 1200), // no observed active armament
+        aura(apply, 1300, "432496", "pal", "ally"),
+        aura(refresh, 1400, "432496", "pal", "ally"),
+        aura(apply, 1500, "432496", "ally"),
+        aura(remove, 1600, "432496", "ally"),
+        aura(apply, 1700, "432607"), // the absorption shield is not an Armament
+        aura(remove, 1800, "432607"),
+        restated,
+        aura(refresh, 1870, "432496"),
+        castInBatch,
+        aura(LogEvent.SPELL_ENERGIZE, 1900, "432472"),
+        aura(refresh, 3000),
+        aura(refresh, 3000), // duplicate
+        aura(remove, 3900),
+        aura(remove, 3900), // duplicate
+        aura(apply, 4000, "432496"),
+        aura(remove, 6000, "432496"), // lobby cleanup
+      ],
+    });
+    const holds = (id: string) => id === "432866";
+    for (const id of ["633", "471195"]) {
+      expect(
+        eventTriggersFor(
+          u,
+          eventReductionsFor(id, holds),
+          holds,
+          undefined,
+          T0 + 5000,
+          undefined,
+          undefined,
+          T0 + 1000,
+        ),
+      ).toEqual([
+        { atMs: T0 + 3000, seconds: 15 },
+        { atMs: T0 + 3900, seconds: 15 },
+      ]);
+      expect(eventReductionsFor(id, () => false)).toEqual([]);
+    }
+  });
+
   it("Rumbling Earth: one trigger for a Shockwave that struck 3+ units, none for 2", () => {
     const hit = (at: number, dest: string) =>
       row("SPELL_DAMAGE", "46968", at, { destUnitId: dest });

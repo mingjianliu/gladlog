@@ -203,6 +203,9 @@ export interface IEventCooldownReduction {
    * effect is on the aura running its course or being used on the unit, not
    * on its removal (Time Walk: "when you return"). */
   ownAuraEndNotTaken?: true;
+  /** Credit only a logged end of an observed self-cast aura on the holder.
+   * A matching self energize (value) proves an aura (key) in a resync batch. */
+  ownAuraEndObservedSelf?: Readonly<Record<string, string>>;
   /** "Entering X": the unit's own buff of these ids applied on itself. */
   triggerSelfAuraAppliedIds?: readonly string[];
   /** A proc the log shows only as the unit's own SPELL_ENERGIZE row of these
@@ -1747,6 +1750,17 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: 3,
     note: "Valiance — Infusion of Light / Shining Light spent: Holy Armaments −3 s",
   },
+  // GH #158: Laying Down Arms (DB2 12.1.5.70783 effect 1121857,
+  // scripted 15,000 ms, PvP ×1). Two 12.1.5 windows account for the
+  // recast with ends and refreshes of the holder's own full Armaments.
+  "432866": {
+    targets: ["633", "471195"],
+    triggerCastIds: [],
+    triggerOwnAuraEndIds: ["432496", "432502"],
+    ownAuraEndObservedSelf: { "432496": "432459", "432502": "432472" },
+    seconds: 15,
+    note: "Laying Down Arms — self Armament ends or refreshes: Lay on Hands −15 s",
+  },
   // Ace Up Your Sleeve (Outlaw, 381828; GH #176): 「正中眉心每消耗一个连击
   // 点数，便有3%的几率获得4个连击点数并重置其冷却时间」. The proc is logged
   // only as its energize 394120 on the press's own millisecond (605 file
@@ -2105,6 +2119,10 @@ export function ownAuraEndTimesMs(
    * SPELL_STOLEN of the aura on it sits beside is left out, and so is every
    * end of a copy on another unit (the one a thief holds) */
   notTaken?: boolean,
+  observedSelf?: {
+    fromMs: number;
+    energizeByAura: Readonly<Record<string, string>>;
+  },
 ): number[] {
   const out: number[] = [];
   const rows = (unit.actionOut ?? []).filter((e) =>
@@ -2113,6 +2131,61 @@ export function ownAuraEndTimesMs(
   const isEnd = (e: (typeof rows)[number]) =>
     e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
     e.logLine.event === LogEvent.SPELL_AURA_REFRESH;
+  if (observedSelf) {
+    const self = unit.id;
+    if (!self) return [];
+    const own = rows
+      .filter(
+        (e) =>
+          e.srcUnitId === self &&
+          e.destUnitId === self &&
+          e.logLine.timestamp >= observedSelf.fromMs &&
+          e.logLine.timestamp < (untilMs ?? Infinity),
+      )
+      .sort(
+        (a, b) =>
+          a.logLine.timestamp - b.logLine.timestamp ||
+          (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+      );
+    const energize = new Set(
+      (unit.actionOut ?? [])
+        .filter(
+          (e) =>
+            e.logLine.event === LogEvent.SPELL_ENERGIZE &&
+            e.srcUnitId === self &&
+            e.destUnitId === self,
+        )
+        .map((e) => `${e.spellId}@${e.logLine.timestamp}`),
+    );
+    const open = new Set<string>();
+    const lastEnd = new Map<string, number>();
+    for (const e of own) {
+      const id = String(e.spellId);
+      const at = e.logLine.timestamp;
+      const ev = e.logLine.event;
+      if (ev !== LogEvent.SPELL_AURA_APPLIED && !isEnd(e)) continue;
+      if (
+        ev !== LogEvent.SPELL_AURA_REMOVED &&
+        unit.auraEvents &&
+        !energize.has(`${observedSelf.energizeByAura[id]}@${at}`) &&
+        isResyncBatchAt({ id: self, auraEvents: unit.auraEvents }, at)
+      ) {
+        open.delete(id);
+        continue;
+      }
+      if (ev === LogEvent.SPELL_AURA_APPLIED) {
+        open.add(id);
+        continue;
+      }
+      if (!open.has(id)) continue;
+      if (lastEnd.get(id) !== at) {
+        out.push(at);
+        lastEnd.set(id, at);
+      }
+      if (ev === LogEvent.SPELL_AURA_REMOVED) open.delete(id);
+    }
+    return out;
+  }
   const takes = notTaken
     ? (unit.actionIn ?? []).filter(
         (x) =>
@@ -2409,6 +2482,7 @@ export function eventTriggerTimesMs(
     | "triggerInterruptIds"
     | "triggerOwnAuraEndIds"
     | "ownAuraEndNotTaken"
+    | "ownAuraEndObservedSelf"
     | "triggerSelfAuraAppliedIds"
     | "triggerSelfAuraAppliedNoCastIds"
     | "triggerEnergizeIds"
@@ -2426,6 +2500,8 @@ export function eventTriggerTimesMs(
   /** the holder's talents, for `creatureLifeTalent`; absent → the longer
    * life */
   holds?: (talentSpellId: string) => boolean,
+  /** Start of the analyzed round for observed self-aura lifetimes. */
+  fromMs?: number,
 ): number[] {
   const schoolMask = r.triggerCastSchoolMask;
   const out = unit.spellCastEvents
@@ -2505,7 +2581,18 @@ export function eventTriggerTimesMs(
   const auraEndIds = r.triggerOwnAuraEndIds;
   if (auraEndIds?.length)
     out.push(
-      ...ownAuraEndTimesMs(unit, auraEndIds, untilMs, r.ownAuraEndNotTaken),
+      ...ownAuraEndTimesMs(
+        unit,
+        auraEndIds,
+        untilMs,
+        r.ownAuraEndNotTaken,
+        r.ownAuraEndObservedSelf
+          ? {
+              fromMs: fromMs ?? -Infinity,
+              energizeByAura: r.ownAuraEndObservedSelf,
+            }
+          : undefined,
+      ),
     );
   const interruptIds = r.triggerInterruptIds;
   if (interruptIds?.length)
@@ -2743,6 +2830,8 @@ export function eventTriggersFor(
    * `creatureLifeMs`: their casts and the owner-field-only ones; absent →
    * the summoned ones alone, on spawn + life */
   ownedUnits?: readonly OwnedUnit[],
+  /** Start of the analyzed round for observed self-aura lifetimes. */
+  fromMs?: number,
 ): IEventTrigger[] {
   const holderSpec = unit.spec === undefined ? undefined : String(unit.spec);
   const bonused = (
@@ -2788,16 +2877,21 @@ export function eventTriggersFor(
         setBonused(
           r,
           bonused(r, [
-            ...eventTriggerTimesMs(unit, r, untilMs, ownedUnits, holds).map(
-              (atMs) => ({
-                atMs,
-                seconds: eventReductionSecondsAt(
-                  r,
-                  holderSpec,
-                  logInstantOf(unit, atMs),
-                ),
-              }),
-            ),
+            ...eventTriggerTimesMs(
+              unit,
+              r,
+              untilMs,
+              ownedUnits,
+              holds,
+              fromMs,
+            ).map((atMs) => ({
+              atMs,
+              seconds: eventReductionSecondsAt(
+                r,
+                holderSpec,
+                logInstantOf(unit, atMs),
+              ),
+            })),
             ...(r.triggerPowerSpend
               ? powerSpendTriggers(unit, r.triggerPowerSpend, holderSpec, holds)
               : []),

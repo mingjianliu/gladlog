@@ -8664,6 +8664,7 @@ function buildCooldownEntry(
           roundEndAtMs,
           otherUnitById,
           ownedUnits,
+          matchStartMs,
         ).filter(triggerInRound),
         ...allyTriggers,
       ]
@@ -8694,6 +8695,7 @@ function buildCooldownEntry(
           roundEndAtMs,
           otherUnitById,
           ownedUnits,
+          matchStartMs,
         ).filter(triggerInRound),
         ...allyTriggers,
       ]
