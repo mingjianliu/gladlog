@@ -165,7 +165,9 @@ export function builderNewApplication(
       )
     )
       return true;
-    const d = buffFullDurationForCaster(spellId, src, anchorMs);
+    const d = buffFullDurationForCaster(spellId, src, anchorMs, {
+      onUnitId: a.destUnitId,
+    });
     const atMs = a.logLine.timestamp;
     if (d === undefined) return false;
     // …inside its length, or past it while the run still ticked: the run

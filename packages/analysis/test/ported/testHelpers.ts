@@ -187,6 +187,7 @@ export function makeUnit(
     damageOut?: AnyObj[];
     /** Victim-keyed absorbs — the hits a shield ate for this unit. */
     absorbsIn?: AnyObj[];
+    healIn?: AnyObj[];
     healOut?: AnyObj[];
     advancedActions?: AnyObj[];
     petSpellCastEvents?: AnyObj[];
@@ -208,7 +209,7 @@ export function makeUnit(
     info: overrides.info as ICombatUnit["info"],
     damageIn: (overrides.damageIn ?? []) as ICombatUnit["damageIn"],
     damageOut: (overrides.damageOut ?? []) as ICombatUnit["damageOut"],
-    healIn: [],
+    healIn: (overrides.healIn ?? []) as ICombatUnit["healIn"],
     healOut: (overrides.healOut ?? []) as ICombatUnit["healOut"],
     absorbsIn: (overrides.absorbsIn ?? []) as ICombatUnit["absorbsIn"],
     absorbsOut: [],

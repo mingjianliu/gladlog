@@ -121,7 +121,7 @@ export function resentAuraApplications<
     srcUnitId?: string;
   },
 >(
-  caster: Partial<Pick<ICombatUnit, "spec" | "info" | "spellCastEvents">>,
+  caster: Partial<Pick<ICombatUnit, "id" | "spec" | "info" | "spellCastEvents">>,
   rows: readonly R[],
   auraId: string,
   /** the unit the rows sit on: its ticks carry a run re-stated past its
@@ -132,13 +132,14 @@ export function resentAuraApplications<
   >,
 ): ReadonlySet<R> {
   const out = new Set<R>();
+  const onUnit = holder?.id === undefined ? undefined : { onUnitId: holder.id };
   let lastSeenMs: number | undefined;
   for (const a of rows) {
     const ev = a.logLine.event;
     const t = a.logLine.timestamp;
     if (ev === LogEvent.SPELL_AURA_APPLIED) {
       if (lastSeenMs !== undefined) {
-        const d = officialDurationS(auraId, caster as never, lastSeenMs);
+        const d = officialDurationS(auraId, caster as never, lastSeenMs, onUnit);
         if (
           appliedRestatesRun(
             caster.spellCastEvents ?? [],

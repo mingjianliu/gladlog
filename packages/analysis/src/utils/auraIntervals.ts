@@ -219,19 +219,17 @@ const OPEN_EVENTS = new Set<string>([
  */
 export function officialDurationS(
   spellId: string,
-  caster:
-    | (Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> & CastParamCaster)
-    | undefined,
+  caster: Parameters<typeof buffFullDurationForCaster>[1],
   /** The cap's anchor time — lets a cast-parameter aura (empower level, combo
    * points; GH #65 item 1) be priced by the cast that produced it. */
   atMs?: number,
-  /** the unit the aura is on and its rows, so a per-hit / per-crit talent
+  /** the unit the aura is on and its rows, so a self-only, per-hit or per-crit talent
    * (Painful Punishment, Haunting Shadows, Burn to Ash) prices this
    * application (`buffFullDurationForCaster`'s `onUnitId` / `onUnitAuras`;
    * pipeline T290, coordinator 2026-11-28: the builder's cap passes them) */
   onUnit?: {
     onUnitId: string;
-    onUnitAuras: ICombatUnit["auraEvents"];
+    onUnitAuras?: ICombatUnit["auraEvents"];
     /** a refreshed copy's carried-over seconds, for the per-hit walk only */
     carriedSeconds?: number;
   },
@@ -926,7 +924,7 @@ export function buildAuraIntervalsUncached(
       } else {
         // Already up but no APPLIED was seen: back up by at most the official
         // duration
-        const d = officialDurationS(id, casterOf(a.srcUnitId));
+        const d = officialDurationS(id, casterOf(a.srcUnitId), undefined, onUnit);
         open.set(key, {
           fromS: d === null ? 0 : Math.max(0, t - d),
           lastSeenS: t,
@@ -990,7 +988,12 @@ export function buildAuraIntervalsUncached(
           priorCloseToS !== undefined &&
           t - priorCloseToS <= DUPLICATE_CLOSE_WINDOW_S;
         if (!isDuplicateReport) {
-          const d = officialDurationS(id, casterOf(a.srcUnitId));
+          const d = officialDurationS(
+            id,
+            casterOf(a.srcUnitId),
+            undefined,
+            onUnit,
+          );
           out.push({
             spellId: id,
             spellName: a.spellName ?? "",

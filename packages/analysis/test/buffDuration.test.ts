@@ -54,6 +54,41 @@ const timelessMagic = (count: number) => ({
 });
 
 describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
+  it("#238 愈合按实读等级计价，前者只在明确自施时生效", () => {
+    const lingering = { id1: 82240, id2: 103319, count: 1 };
+    const thriving = { id1: 82068, id2: 103124, count: 2 };
+    const balance = makeUnit("balance", {
+      spec: CombatUnitSpec.Druid_Balance,
+      info: { talents: [lingering], pvpTalents: [] },
+    });
+    const restoration = makeUnit("restoration", {
+      spec: CombatUnitSpec.Druid_Restoration,
+      info: { talents: [lingering, thriving], pvpTalents: [] },
+    });
+    const feral = makeUnit("feral", {
+      spec: CombatUnitSpec.Druid_Feral,
+      info: { talents: [lingering], pvpTalents: [] },
+    });
+    const withoutLingering = (count: number) =>
+      makeUnit("restoration", {
+        spec: CombatUnitSpec.Druid_Restoration,
+        info: { talents: [{ ...thriving, count }], pvpTalents: [] },
+      });
+    const estimate = (caster: typeof balance, onUnitId?: string) =>
+      buffFullDurationForCaster("8936", caster, 1_000, { onUnitId });
+
+    expect(estimate(balance, balance.id)).toBe(9);
+    expect(estimate(balance, "ally")).toBe(6);
+    expect(estimate(balance)).toBe(6);
+    expect(estimate({ ...balance, info: undefined }, balance.id)).toBe(6);
+    expect(estimate(restoration, restoration.id)).toBe(15);
+    expect(estimate(restoration, "ally")).toBe(12);
+    expect(estimate(restoration)).toBe(12);
+    expect(estimate(withoutLingering(2), "ally")).toBe(12);
+    expect(estimate(withoutLingering(1), restoration.id)).toBe(9);
+    expect(estimate(feral, feral.id)).toBe(6);
+  });
+
   it("无施法者 → 沿用「典型施法者」值,与加天赋层之前逐字节一致", () => {
     // 这三条覆盖值本身就是带天赋的数(语料里几乎人人点),没有施法者时它比
     // 无天赋基础值更接近事实 —— 所以不动,任何还没接到本谓词的消费点行为不变。

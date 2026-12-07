@@ -203,6 +203,10 @@ function summonedEffectSeconds(spellId: string): number | undefined {
  * scan5/t290 and the interval builder read the same constant (T290). */
 export const PANDEMIC_CARRY_SHARE = 0.3;
 
+type BuffDurationCaster = Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> &
+  Partial<Pick<ICombatUnit, "id">> &
+  CastParamCaster;
+
 /**
  * Duration of a non-CC buff AS CAST BY THIS UNIT — the buff/CD twin of
  * `ccDuration.ts` → `ccFullDurationForCaster`, and the single predicate every
@@ -230,9 +234,7 @@ export const PANDEMIC_CARRY_SHARE = 0.3;
  */
 export function buffFullDurationForCaster(
   spellId: string,
-  caster:
-    | (Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> & CastParamCaster)
-    | undefined,
+  caster: BuffDurationCaster | undefined,
   atMs?: number,
   /** `pressed`: the length of a hard cast — a `replaceSeconds` row prices
    * the proc a talent produces, not the press (GH #176: Restoration's
@@ -240,7 +242,7 @@ export function buffFullDurationForCaster(
    * 6 s) */
   opts?: {
     pressed?: boolean;
-    /** the unit this application is on, for a per-crit talent
+    /** the unit this application is on, for a self-only or per-crit talent
      * (`ITooltipPerCritDuration`: Burn to Ash grows each Truth's Wake copy
      * by its own crit ticks); without it that talent adds nothing */
     onUnitId?: string;
@@ -342,9 +344,7 @@ function casterWindowExtensionSeconds(
 
 function talentedDuration(
   spellId: string,
-  caster:
-    | (Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> & CastParamCaster)
-    | undefined,
+  caster: BuffDurationCaster | undefined,
   atMs?: number,
   pressed = false,
   onUnitId?: string,
@@ -438,6 +438,8 @@ function talentedDuration(
     // Spec gate first: a modifier for another spec must not even reach the
     // rank-0 fallback below, or it would short-circuit this caster's own one.
     if (!inSpec(m)) continue;
+    if ("selfOnly" in m && m.selfOnly && (!onUnitId || onUnitId !== caster.id))
+      continue;
     // modifier predicate (GH #96 review): the plain one reads another spec's
     // talent as baseline "yes", whose rank-0 path below then returns early and
     // skips this caster's own later modifiers

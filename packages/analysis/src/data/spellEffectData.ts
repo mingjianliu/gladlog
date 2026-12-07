@@ -550,13 +550,15 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
      * definite "no" skips it): Fire Breath's +4 s shows only on holders of
      * both Deep Exhalation and Blast Furnace (GH #183). */
     alsoRequiresTalentId?: string;
+    /** Applies only when the application names its caster as the recipient. */
+    selfOnly?: true;
     /** An unreadable rank of this talent leaves the row out and the rows
      * after it still price — the length the spell had before the row was
      * added — instead of falling back to the typical value (which would
      * throw away a reduction the caster is known to hold: Hatefury Rituals
      * behind Scalding Flames, codex 85-tk-L6-T474-1 #1). */
     unreadSkips?: true;
-    /** Seconds added per rank (DB2 aura 107, EffectBasePointsF in ms). */
+    /** Seconds added per rank. Usually DB2 aura 107, EffectBasePointsF in ms. */
     addSeconds?: number;
     /** Percent added per rank (DB2 aura 108). Applied AFTER `addSeconds`. */
     pct?: number;
@@ -1440,6 +1442,25 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
   // + holder split on the arithmetic), which is what Rule 7 asks of a shorter
   // number. Numbers are holder cells near expected / holder cells, then
   // non-holder cells at base / non-holder cells.
+  "8936": [
+    {
+      talentSpellId: "231040",
+      specs: ["102", "105"], // Balance, Restoration
+      untalentedBaseSeconds: 6,
+      addSeconds: 3,
+      selfOnly: true,
+      unreadSkips: true,
+      note: "Lingering Healing (GH #238) — DB2 scripted effect 1194457 is +3000 ms, and the Regrowth tooltip branch requires a self-cast. Balance: 29/32 complete self-casts by rank-1 holders at 9 ±0.3 s across the archive and download samples. ff511764 r0 still ticks at 32.864 s after applying at 24.613 s. Restoration: ranks stack with Thriving Vegetation. Feral is outside the verified scope.",
+    },
+    {
+      talentSpellId: "447131",
+      specs: ["105"], // Restoration
+      untalentedBaseSeconds: 6,
+      addSeconds: 3,
+      unreadSkips: true,
+      note: "Thriving Vegetation (GH #238) — DB2 effect 1144923 is a +3000 ms duration SpellMod whose class mask covers Regrowth. At rank 2, direct casts on an ally end at 12 ±0.3 s in 95/247 archive and 257/889 download runs. With Lingering Healing on self, 22/60 and 49/133 end at 15 ±0.3 s. FLAG: longer runs and Circle of Life and Death are outside this model.",
+    },
+  ],
   "774": [
     {
       talentSpellId: "231040",
