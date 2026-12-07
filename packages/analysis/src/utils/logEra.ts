@@ -339,6 +339,10 @@ export const PATCH_1215_REGION_BANDS: Readonly<Record<string, number>> = {
  */
 export const HOTFIX_2026_08_18_EPOCH_MS = Date.UTC(2026, 7, 18, 15, 0, 0);
 
+/** The project's North American cutover for the August 25 PvP hotfix.
+ * Shared by the cooldown and mitigation rules for that hotfix. */
+export const HOTFIX_2026_08_25_EPOCH_MS = Date.UTC(2026, 7, 25, 15, 0, 0);
+
 /**
  * Where the 2026-08-18 hotfix went live later than its US instant: EU, up to
  * the first EU log that carries it. The instant is the corpus's alone — the

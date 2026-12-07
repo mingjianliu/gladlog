@@ -5258,6 +5258,10 @@ function dpsOwnerEvents(
           const ctx = {
             carrierIsCaster: !d.appliedByOther,
             caster: players.find((u) => u.name === d.casterName),
+            atMs:
+              d.startOffsetMs === undefined
+                ? undefined
+                : combat.startTime + b.fromSeconds * 1000 + d.startOffsetMs,
           };
           // a wall matched through its own aura id prices as its table row
           // (fact2 C10: Greater Invisibility 110959 → 110960, Blur, Fortifying

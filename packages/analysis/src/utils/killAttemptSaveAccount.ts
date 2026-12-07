@@ -100,6 +100,7 @@ export function accountedSave(
     castId?: string;
     fromS: number;
     toS: number;
+    atMs?: number;
   },
   carrier: { unit: ICombatUnit; isCaster: boolean },
 ): IAccountedSave | undefined {
@@ -112,6 +113,7 @@ export function accountedSave(
     const res = resolveMitigation(key, {
       carrierIsCaster: carrier.isCaster,
       caster: carrier.isCaster ? carrier.unit : undefined,
+      atMs: save.atMs,
     });
     const pct = res && strongestComponentPct(res)?.pctMin;
     if (!pct || pct <= 0 || pct >= 100) continue;

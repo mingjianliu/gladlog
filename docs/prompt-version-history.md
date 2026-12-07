@@ -9736,3 +9736,7 @@ capture with the pre-fix and fixed pickers; T487-3 (on bundle1-pre
 50a655b15: the same 4 | 8 <pvp_toolkit> lines). Assembly review
 80-WSL-B285-1: APPROVE (before the move and before T487; T487's own last
 round, 85-tk-L9-T487-3, left two findings recorded as deferred).
+
+v697 (2026-12-07, GH #247): Blur's PvP baseline is 15% from the August 25
+hotfix and 25% on older logs. The shared mitigation resolver adds Desperate
+Instincts' 10 points to either value. See the [replay verification](blur-247-verification.md).

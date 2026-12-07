@@ -29,7 +29,7 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { getFactConfig } from "../facts/factProviderConfig";
 import { isCasterSideLinkAura } from "../utils/brokenRowBreaker";
-import type { LogInstant } from "../utils/logEra";
+import type { ILogClock, LogInstant } from "../utils/logEra";
 import { logInstantOf } from "../utils/logEra";
 import { UNDATED_LOG_INSTANT } from "../utils/logEra";
 import { logDatedNumberAt } from "../utils/logEra";
@@ -69,15 +69,14 @@ export interface IMitigationContext {
   /** the unit that cast the aura, THIS round's unit (talent ownership is per
    * round in Solo Shuffle). Absent = talents cannot be attributed. */
   caster?: Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> &
-    Partial<Pick<ICombatUnit, "auraEvents" | "logClockOffsetMs">>;
-  /** the application's log epoch, for a dated modifier (`datedModPct`);
-   * absent = the caster's earliest cast or aura row (`unitLogEpochMs` — a
-   * match is minutes long, a cutover's zone uncertainty 14 h), else today's
-   * value */
+    ILogClock &
+    Partial<Pick<ICombatUnit, "auraEvents" | "logStatedStartMs">>;
+  /** Parsed epoch of the aura application, for dated base values and
+   * modifiers. Without one, `unitLogInstant` dates the caster's round. */
   atMs?: number;
 }
 
-/** The log epoch a dated modifier is read at (`IMitigationContext.atMs`).
+/** The log instant a dated value is read at (`IMitigationContext.atMs`).
  * codex review 2026-11-05: a caster with aura rows and no cast row read NaN
  * — today's value — on a historical log. */
 function mitigationLogMs(ctx: IMitigationContext): LogInstant {
@@ -95,7 +94,11 @@ export function resolveMitigation(
   const entry = MITIGATION_TABLE[spellId];
   if (!entry) return undefined;
   // carrier pricing stays in ONE accessor (shared-predicate rule)
-  const pct = mitigationPctFor(entry, ctx.carrierIsCaster);
+  const pct = mitigationPctFor(
+    entry,
+    ctx.carrierIsCaster,
+    entry.datedPct ? mitigationLogMs(ctx) : undefined,
+  );
   const components: IResolvedMitigationComponent[] = [
     {
       kind: pct >= 100 ? "immunity" : "pct",

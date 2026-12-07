@@ -22,6 +22,7 @@ import spellIdLists, {
 } from "../src/data/spellIdLists";
 import { immunitySchoolMask } from "../src/data/spellSchools";
 import talentEffectInventory from "../src/data/talentEffectInventoryGenerated.json";
+import { HOTFIX_2026_08_25_EPOCH_MS } from "../src/data/talentMitigationModifiers";
 import { auraOnlyActivations } from "../src/utils/auraOnlyActivations";
 import { AURA_ONLY_ACTIVATION_IDS } from "../src/utils/cooldowns";
 import { EXTERNAL_DEFENSIVE_SPELLS } from "../src/utils/deathOutcomeAnalysis";
@@ -1295,24 +1296,54 @@ describe("a wall keyed by its cast is found under its logged aura (F-E1a)", () =
     expect(evs[0].observedSeconds).toBeCloseTo(15, 5);
   });
 
-  it("an enemy Blur: one self wall at 25 %, timed by the 212800 aura", () => {
+  it.each([
+    ["1480", 0, 15],
+    ["577", 1, 25],
+  ])(
+    "an enemy Blur on spec %s at talent rank %i uses the 212800 aura",
+    (spec, rank, pct) => {
+      const dh = unit("e1", {
+        spec,
+        info: {
+          talents: rank ? [{ id1: 93016, id2: 115248, count: rank }] : [],
+        },
+        spellCastEvents: [cast(BLUR_CAST, "0000000000000000", 82)],
+        auraEvents: [
+          applied(BLUR_AURA, "e1", "e1", 82),
+          removed(BLUR_AURA, "e1", "e1", 92),
+        ],
+      });
+      const evs = enemyDefensiveEvents(dh, [dh], combat);
+      expect(evs).toHaveLength(1);
+      expect(evs[0]).toMatchObject({
+        kind: "self",
+        spellId: BLUR_AURA,
+        pct,
+        atSeconds: 82,
+      });
+      expect(evs[0].observedSeconds).toBeCloseTo(10, 5);
+    },
+  );
+
+  it("prices each Blur application on its own stated side of the August hotfix", () => {
+    const statedStart = HOTFIX_2026_08_25_EPOCH_MS - 50_000;
     const dh = unit("e1", {
-      spec: "577",
-      spellCastEvents: [cast(BLUR_CAST, "0000000000000000", 82)],
+      spec: "1480",
+      logClockOffsetMs: statedStart - MATCH_START,
+      spellCastEvents: [
+        cast(BLUR_CAST, "0000000000000000", 10),
+        cast(BLUR_CAST, "0000000000000000", 82),
+      ],
       auraEvents: [
+        applied(BLUR_AURA, "e1", "e1", 10),
+        removed(BLUR_AURA, "e1", "e1", 20),
         applied(BLUR_AURA, "e1", "e1", 82),
         removed(BLUR_AURA, "e1", "e1", 92),
       ],
     });
-    const evs = enemyDefensiveEvents(dh, [dh], combat);
-    expect(evs).toHaveLength(1);
-    expect(evs[0]).toMatchObject({
-      kind: "self",
-      spellId: BLUR_AURA,
-      pct: MITIGATION_TABLE[BLUR_CAST].pct,
-      atSeconds: 82,
-    });
-    expect(evs[0].observedSeconds).toBeCloseTo(10, 5);
+    expect(enemyDefensiveEvents(dh, [dh], combat).map((e) => e.pct)).toEqual([
+      25, 15,
+    ]);
   });
 
   it("an enemy Greater Invisibility: one fact event `invisible`, its length from the 110960 aura — no wall, no percentage (rulings R58 / R61)", () => {

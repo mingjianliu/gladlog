@@ -1,9 +1,19 @@
+import {
+  HOTFIX_2026_08_25_EPOCH_MS,
+  type ILogDatedNumber,
+  logDatedNumberAt,
+  type LogInstant,
+  UNDATED_LOG_INSTANT,
+} from "../utils/logEra";
 import { ownEffectAurasKeyedBy } from "./castEffectAuras";
 import generated from "./mitigationGenerated.json";
 
 export interface IMitigationEntry {
-  /** Damage reduction percentage, 0-100; immunities = 100. */
+  /** Base table value, 0–100; immunities = 100. Dated rows keep this value
+   * for membership and read their application value through `mitigationPctFor`. */
   pct: number;
+  /** PvP base reduction by log date, before adding caster talent modifiers. */
+  datedPct?: ILogDatedNumber;
   /** School mask this applies to, same bit semantics as the log's
    * spellSchoolId (0x7F all / 0x7E magic only / 0x1 physical only). */
   schoolMask: number;
@@ -95,7 +105,20 @@ export const MITIGATION_OVERRIDES: Record<string, IMitigationEntry> = {
 
   // —— The mitigation aura hangs off a different id (the generation layer can't find it by cast id) ——
   "51052": { pct: 30, schoolMask: 0x7e }, // Anti-Magic Zone: DR aura 145629 (observed), aura87 −15/126 × PvpMultiplier 2 = 30 % in PvP (2026-09-04 user ruling "PvP 值为官方值", BACKLOG #41; was 15 = the PvE number); the same-named 332831 (-20) is not observed and judged not live
-  "198589": { pct: 25, schoolMask: 0x7f }, // Blur 疾影术:DR aura 212800(S2 归档已观测),`aura87 pts=-25 misc=127`;cast id 198589 自己只有一条 `E64 trig=212800`,所以生成层按 cast id 找不到它。2026-08-22 用户确认「的确是减伤,而且是大技能」后补登记
+  // Blur casts 198589, which triggers 212800's all-school aura 87 (−25).
+  // GH #247: both specs' PvP auras (1256955 / 1256964) add +10 to that
+  // signed effect through class mask 67108864 after the August 25 hotfix.
+  // Use the shared hotfix cutover. The verified matches bracket the change,
+  // with no per-region switchover time for Blur.
+  "198589": {
+    pct: 25,
+    schoolMask: 0x7f,
+    datedPct: {
+      cutoverEpochMs: HOTFIX_2026_08_25_EPOCH_MS,
+      before: 25,
+      since: 15,
+    },
+  },
   // NOT Greater Invisibility 110959 (user ruling R58, 2026-11-18): it had a 60 % row here from
   // 2026-09-26 on the strength of buff 113862 (`aura87 pts=-60 misc=127`). Nothing triggers that
   // buff (110959 triggers 110960 only, 110960 triggers nothing; DB2 12.1.5.70391), the 110959 tooltip
@@ -240,16 +263,18 @@ export const DEFLECTION_IDS: ReadonlySet<string> = new Set(
  * The percentage an aura is worth on the unit that carries it — the single
  * predicate for pricing a mitigation aura found ON a unit (burst ledger
  * `defensivesHit`, the kill-attempt "popped a defensive" attribution, the
- * death-window mitigation audit). A cooldown IN HAND is always the caster's
- * own value (`entry.pct`); only an aura observed on somebody else can be the
+ * death-window mitigation audit). A cooldown IN HAND uses the caster's
+ * own value; only an aura observed on somebody else can be the
  * shared copy, and only entries that declare `pctOnOthers` have one.
  */
 export function mitigationPctFor(
   entry: IMitigationEntry,
   appliedToCaster: boolean,
+  at: LogInstant = UNDATED_LOG_INSTANT,
 ): number {
-  if (appliedToCaster || entry.pctOnOthers === undefined) return entry.pct;
-  return entry.pctOnOthers;
+  if (!appliedToCaster && entry.pctOnOthers !== undefined)
+    return entry.pctOnOthers;
+  return entry.datedPct ? logDatedNumberAt(entry.datedPct, at) : entry.pct;
 }
 
 /**

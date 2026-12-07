@@ -456,6 +456,7 @@ export function computeMitigationAudit(
     // an ally-applied Flameshaper Obsidian Scales is 15 %, the Evoker's own 30 %.
     const res = resolveMitigation(whitelistKeyOf(iv.spellId) ?? iv.spellId, {
       carrierIsCaster: iv.srcUnitName === victim.name,
+      atMs: combat.startTime + iv.fromS * 1000,
       // the caster by name from the round's roster (talent impact audit
       // 2026-09-26: an ally-cast external was priced without its caster's
       // talents)

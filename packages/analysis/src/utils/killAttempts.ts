@@ -3292,6 +3292,7 @@ function attributeFailure(
           carrierIsCaster: bySelf,
           // M3b: talents are attributable only to a self-cast here (no roster)
           caster: bySelf ? target : undefined,
+          atMs: startMs,
         })!,
         { includeImmunity: true },
       )?.pctMin ?? 0) >= MITIGATION_AURA_MIN_PCT
@@ -3315,6 +3316,7 @@ function attributeFailure(
               castId: wallId,
               fromS: iv.fromS,
               toS: iv.toS,
+              atMs: startMs,
             },
             { unit: target, isCaster: bySelf },
           )

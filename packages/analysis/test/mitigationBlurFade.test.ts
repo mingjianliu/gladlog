@@ -7,7 +7,11 @@ import {
 } from "../src/data/mitigationComponents";
 import { MITIGATION_TABLE } from "../src/data/mitigationData";
 import observed from "../src/data/observedSpellIdsGenerated.json";
-import { talentMitigationModifiersFor } from "../src/data/talentMitigationModifiers";
+import {
+  HOTFIX_2026_08_25_EPOCH_MS,
+  talentMitigationModifiersFor,
+} from "../src/data/talentMitigationModifiers";
+import { LOG_ZONE_UNCERTAINTY_MS } from "../src/utils/logEra";
 
 // GH #164 / GH #126 row 203 (2026-11-05, 605 new-season files): Havoc's Blur
 // is 35 % with Desperate Instincts (holders 0.650, Devourer 0.750); Fade
@@ -32,30 +36,59 @@ const pct = (spellId: string, spec: string, holds: string[]) =>
   );
 
 describe("Blur + Desperate Instincts", () => {
-  it("reads 35 % for a holder (Havoc) and 25 % without it (Devourer)", () => {
-    expect(pct("198589", "577", ["205411"])).toEqual({
-      pctMin: 35,
-      pctMax: 35,
-    });
-    expect(pct("198589", "1480", [])).toEqual({ pctMin: 25, pctMax: 25 });
-  });
+  const cutover = HOTFIX_2026_08_25_EPOCH_MS;
 
-  it("the 35 % crosses the burst-into-mitigation door only for a holder", () => {
-    const door = (holds: string[]) =>
-      wallDoorPct("198589", {
-        carrierIsCaster: true,
-        caster: caster("577", holds),
-      });
-    expect(door(["205411"])).toBe(35);
-    expect(door([])).toBe(25);
-  });
+  it.each([
+    ["577", ["205411"], 35, 25],
+    ["577", [], 25, 15],
+    ["1480", [], 25, 15],
+  ])(
+    "prices spec %s with talents %j on both sides of the hotfix",
+    (spec, holds, before, since) => {
+      const ctx = { carrierIsCaster: true, caster: caster(spec, holds) };
+      const oldAt = cutover - LOG_ZONE_UNCERTAINTY_MS - 1;
+      for (const [atMs, expected] of [
+        [oldAt, before],
+        [cutover, since],
+      ]) {
+        const at = { ...ctx, atMs };
+        expect(strongestComponentPct(resolveMitigation("198589", at)!)).toEqual(
+          {
+            pctMin: expected,
+            pctMax: expected,
+          },
+        );
+        expect(wallDoorPct("198589", at)).toBe(expected);
+      }
+    },
+  );
 
-  it("an unknown caster keeps 25 % as the claim, 35 % as the ceiling", () => {
+  it("reads the current baseline for an undated log and preserves unknown talent ownership", () => {
     expect(
       strongestComponentPct(
         resolveMitigation("198589", { carrierIsCaster: true })!,
       ),
-    ).toEqual({ pctMin: 25, pctMax: 35 });
+    ).toEqual({ pctMin: 15, pctMax: 25 });
+  });
+
+  it("dates an aura-only caster from its stated log clock", () => {
+    const atMs = cutover + 60_000;
+    const auraOnly = {
+      spec: "1480",
+      info: { holds: [] },
+      spellCastEvents: [],
+      auraEvents: [{ logLine: { timestamp: atMs } }],
+      logClockOffsetMs: -2 * 60_000,
+    } as never;
+    expect(
+      wallDoorPct("198589", { carrierIsCaster: true, caster: auraOnly }),
+    ).toBe(25);
+    expect(
+      wallDoorPct("198589", {
+        carrierIsCaster: true,
+        atMs: cutover - 60_000,
+      }),
+    ).toBe(15);
   });
 });
 
@@ -73,7 +106,9 @@ describe("Fade is Translucent Image's 10 %", () => {
     expect(pct("586", "257", [])).toEqual({ pctMin: 0, pctMax: 0 });
     const unknown = resolveMitigation("586", { carrierIsCaster: true })!;
     expect(strongestComponentPct(unknown)).toEqual({ pctMin: 0, pctMax: 10 });
-    expect(unknown.unresolved).toEqual(["talent 373446 on 586: caster unknown"]);
+    expect(unknown.unresolved).toEqual([
+      "talent 373446 on 586: caster unknown",
+    ]);
   });
 
   it("the ids the corpus split read are live", () => {

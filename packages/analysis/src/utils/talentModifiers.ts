@@ -1,5 +1,9 @@
 import talentModifiersJson from "../data/talentModifiers.json";
-import { HOTFIX_2026_08_18_EPOCH_MS, type ILogDatedNumber } from "./logEra";
+import {
+  HOTFIX_2026_08_18_EPOCH_MS,
+  HOTFIX_2026_08_25_EPOCH_MS,
+  type ILogDatedNumber,
+} from "./logEra";
 
 /**
  * Mapping of base spell IDs to talent-driven modifications, organized by class.
@@ -182,8 +186,7 @@ export const CALL_OF_OHNAHRA_HOTFIX_EPOCH_MS = Date.UTC(2026, 8, 22, 0, 0, 0);
  * of unknown date) as the CURRENT value. The 08-18 instant is kept in
  * `logEra.ts` with its EU band (`HOTFIX_2026_08_18_REGION_BANDS`, T405).
  */
-export { HOTFIX_2026_08_18_EPOCH_MS };
-export const HOTFIX_2026_08_25_EPOCH_MS = Date.UTC(2026, 7, 25, 15, 0, 0);
+export { HOTFIX_2026_08_18_EPOCH_MS, HOTFIX_2026_08_25_EPOCH_MS };
 export const HOTFIX_2026_09_01_EPOCH_MS = Date.UTC(2026, 8, 1, 15, 0, 0);
 /** 12.1.0 PvP hotfix of 2026-10-06 (GH #157), the same convention */
 export const HOTFIX_2026_10_06_EPOCH_MS = Date.UTC(2026, 9, 6, 15, 0, 0);
