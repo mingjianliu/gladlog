@@ -619,6 +619,18 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     },
     note: "Storm Conduit — Lightning Bolt / Chain Lightning −1 s; Restoration −4 s before the 2026-08-18 hotfix, −2 s since (corpus + community date, FLAG)",
   },
+  // Thunderlord (GH #220 P3), a single-rank Protection talent. DB2
+  // 12.1.5.70391 effects 0 and 1 are script dummies (1500 ms and 3 targets,
+  // both PvP multiplier 1); only the separate radius effect masks 1160.
+  // Thunder Blast replaces Thunder Clap and uses the same per-use cap.
+  "385840": {
+    targets: ["1160"],
+    triggerCastIds: [],
+    triggerHitIds: ["6343", "435222"],
+    maxHitsPerUse: 3,
+    seconds: 1.5,
+    note: "Thunderlord — Thunder Clap or Thunder Blast: Demoralizing Shout −1.5 s per landed target, up to three",
+  },
   // Cull the Weak (fact8 class 6, D21 / D48): "Casting Unstable Affliction or
   // Seed of Corruption reduces the cooldown of Dark Harvest by 1.5 sec." DB2
   // 12.1.5.70575: 1259886 effect 0, aura 4 (a dummy, no mask), base 1500 ms,

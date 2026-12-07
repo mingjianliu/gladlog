@@ -855,6 +855,28 @@ describe('eventTriggerTimesMs — one reading of "a trigger happened" (FT F20)',
     });
     expect(seconds(u)).toEqual([10.3, 10.32]);
   });
+  it("Thunderlord credits at most three landed targets per Thunder Clap or Thunder Blast", () => {
+    const thunderlord = eventReductionsFor("1160", (id) => id === "385840");
+    expect(thunderlord).toHaveLength(1);
+    expect(eventReductionsFor("1160", () => false)).toEqual([]);
+    expect(eventReductionSecondsAt(thunderlord[0]!, "73", 0)).toBe(1.5);
+    const hit = (spell: string, ms: number, destUnitId: string) =>
+      row("SPELL_DAMAGE", spell, ms, { destUnitId });
+    const u = unit({
+      damage: [
+        hit("6343", 1000, "a"),
+        hit("6343", 1000, "a"),
+        hit("6343", 1001, "b"),
+        hit("6343", 1003, "d"),
+        hit("435222", 5000, "a"),
+      ],
+      misses: [
+        row("SPELL_MISSED", "6343", 1002, { destUnitId: "c", missType: "ABSORB" }),
+        row("SPELL_MISSED", "435222", 5000, { destUnitId: "e", missType: "IMMUNE" }),
+      ],
+    });
+    expect(seconds(u, thunderlord[0])).toEqual([1, 1.001, 1.002, 5]);
+  });
   it("Pyres landing in one instant are separate uses: the k-th row on a unit is the k-th Pyre, each capped on its own (T89)", () => {
     const pyre = EVENT_COOLDOWN_REDUCTIONS["375777:pyre"]!;
     expect(pyre).toMatchObject({ maxHitsPerUse: 5, simultaneousUses: true });
