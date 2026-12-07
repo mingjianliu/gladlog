@@ -68,6 +68,7 @@
       "output": "dist-app",
       "buildResources": "build"
     },
+    "afterPack": "build/mac-update/embed.cjs",
     "afterSign": "build/afterSign.cjs",
     "extraResources": [
       {

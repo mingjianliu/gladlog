@@ -117,7 +117,7 @@ git -C $G worktree remove "$WT"                    # node_modules 被 gitignore,
 
 每次推醒后都能一次跑完。重派前也先 `ps` 一遍,别叠加游离进程。
 
-## 3. 进 worktree 之后:先 `npm install`
+## 3. 进 worktree 之后:先 `npm ci`
 
 `.claude/worktrees/*` 没有自己的 node_modules 时,Node 解析会向上爬到主 checkout 的
 `~/code/gladlog/node_modules`,`@gladlog/*` 的 workspace 符号链接指向**主 checkout 当前
@@ -125,7 +125,9 @@ git -C $G worktree remove "$WT"                    # node_modules 被 gitignore,
 (2026-07-29 实锤:主 checkout 停在 `feature/obs-recording`,worktree 引用不到 main 新加的
 `englishNameIndex`)。
 
-进 worktree 后、presubmit/typecheck 前先跑一次 `npm install`(有缓存,约 1 分钟)。
+worktree 根目录的 `node_modules` 如果软链到另一棵 worktree,`@gladlog/*` 会解析到
+那棵树的源码,测试和 typecheck 都会跑错代码。每棵 worktree 在运行测试、presubmit 或
+typecheck 前,都在自己的根目录执行一次 `npm ci`。
 **vitest 能过不代表解析对** —— vite alias 直指 src,tsc 走 node_modules。
 
 ## 4. worktree 会话里的 Bash 守卫会拒掉正常命令

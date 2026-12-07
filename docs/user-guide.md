@@ -11,6 +11,8 @@
 
 **Importing historical logs**: use **Import historical logs…** on the settings page or in the first-run wizard → select as many old `WoWCombatLog*.txt` files as you like → they are parsed into the library automatically. Re-importing is safe; matches are deduplicated.
 
+On Mac, drag gladlog into Applications on first install. In **Settings → About → Check for updates**, review the new version and choose **Install Update**. The updater verifies the download with gladlog’s release key and offers to restart. Older Mac builds require one manual upgrade to a version with this button.
+
 ## Language
 
 gladlog runs in Chinese or English, and one setting decides which.

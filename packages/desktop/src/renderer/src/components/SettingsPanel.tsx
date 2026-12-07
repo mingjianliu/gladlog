@@ -72,6 +72,8 @@ function describeUpdate(
   t: TFn,
 ): string {
   switch (s.phase) {
+    case "native":
+      return t("update.macCheck");
     case "disabled":
       return s.reason === "platform"
         ? t("update.disabled.platform")

@@ -7,10 +7,11 @@ const ago = (n: unknown, unit: string): string =>
 
 export const enUpdate = {
   "update.disabled.platform":
-    "Auto-update is only available in the Windows installer build",
+    "This build does not support in-app updates",
   "update.disabled.portable":
     "The portable (zip) build does not auto-update; use the installer build instead",
   "update.disabled.dev": "Update checks are off in development mode",
+  "update.macCheck": "Check for a new version of gladlog",
   "update.checking": "Checking…",
   "update.downloading": "Downloading {version} · {percent}%",
   "update.readyOnQuit": "Version {version} is ready and installs when you quit",

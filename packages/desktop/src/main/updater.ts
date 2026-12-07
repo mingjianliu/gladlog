@@ -19,6 +19,7 @@ import {
 const INSTALL_WATCHDOG_MS = 10_000;
 
 export type UpdateState =
+  | { phase: "native" }
   | { phase: "disabled"; reason: "platform" | "dev" | "portable" }
   | { phase: "idle"; lastCheckedAt: number | null }
   | { phase: "checking" }
@@ -85,9 +86,7 @@ export function evaluateGate(env: UpdaterEnv): GateResult {
     const [owner, repo] = env.testFeed.split("/");
     return { ok: true, feed: { owner, repo } };
   }
-  // mac is excluded on purpose: build/afterSign.cjs signs ad-hoc, and
-  // Squirrel.Mac requires the update to match the running app's designated
-  // requirement, which an ad-hoc identity can never satisfy.
+  // Mac releases use Sparkle and a pinned Ed25519 key in macUpdater.ts.
   if (env.platform !== "win32") return { ok: false, reason: "platform" };
   let entries: string[];
   try {
@@ -270,12 +269,7 @@ export function createUpdaterService(deps: UpdaterDeps): UpdaterService {
   // are still owned entirely by this module -- dispose() is the only thing
   // that clears them; the wiring in main/index.ts must not build a second
   // pair.
-  const firstCheckTimer = setTimeout(() => {
-    void autoCheck();
-  }, FIRST_CHECK_DELAY_MS);
-  const pollTimer = setInterval(() => {
-    void autoCheck();
-  }, CHECK_INTERVAL_MS);
+  const stopChecks = scheduleUpdateChecks(autoCheck);
 
   async function install(): Promise<void> {
     if (state.phase !== "ready" || installing) return;
@@ -343,8 +337,17 @@ export function createUpdaterService(deps: UpdaterDeps): UpdaterService {
       // vitest worker (and, in production, the process) awake after dispose.
       if (installWatchdog) clearTimeout(installWatchdog);
       installWatchdog = null;
-      clearTimeout(firstCheckTimer);
-      clearInterval(pollTimer);
+      stopChecks();
     },
+  };
+}
+
+
+export function scheduleUpdateChecks(check: () => Promise<void>): () => void {
+  const first = setTimeout(() => void check(), FIRST_CHECK_DELAY_MS);
+  const poll = setInterval(() => void check(), CHECK_INTERVAL_MS);
+  return () => {
+    clearTimeout(first);
+    clearInterval(poll);
   };
 }

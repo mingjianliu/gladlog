@@ -37,6 +37,20 @@ jobs:
 
       - run: npm ci
 
+      - name: Prepare Mac update verification key
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          GLADLOG_MAC_UPDATE_SEED: ${{ secrets.GLADLOG_MAC_UPDATE_SEED }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GLADLOG_MAC_UPDATE_SEED" && "$GITHUB_REF_TYPE" != tag ]]; then
+            echo "Mac preview build without an update feed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          key=$(node packages/desktop/build/mac-update/release.cjs public-key)
+          echo "GLADLOG_MAC_UPDATE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
+
       - name: Package
         # No signing certs in CI. On macOS we let electron-builder fall back to
         # an ad-hoc signature (runnable after clearing quarantine) rather than
@@ -49,6 +63,12 @@ jobs:
         timeout-minutes: 12
         run: python -X utf8 packages/desktop/qa/windows/installer.py
 
+      - name: Sign Mac update feed and package
+        if: runner.os == 'macOS' && env.GLADLOG_MAC_UPDATE_PUBLIC_KEY != ''
+        env:
+          GLADLOG_MAC_UPDATE_SEED: ${{ secrets.GLADLOG_MAC_UPDATE_SEED }}
+        run: node packages/desktop/build/mac-update/release.cjs appcast
+
       - uses: actions/upload-artifact@v4
         with:
           name: gladlog-${{ runner.os }}
@@ -58,6 +78,7 @@ jobs:
             packages/desktop/dist-app/*.zip
             packages/desktop/dist-app/latest*.yml
             packages/desktop/dist-app/*.blockmap
+            packages/desktop/dist-app/appcast-*.xml
           if-no-files-found: ignore
 
       - name: Release (tags only)
@@ -70,3 +91,4 @@ jobs:
             packages/desktop/dist-app/*.zip
             packages/desktop/dist-app/latest*.yml
             packages/desktop/dist-app/*.blockmap
+            packages/desktop/dist-app/appcast-*.xml
