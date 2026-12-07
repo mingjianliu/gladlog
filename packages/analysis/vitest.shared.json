@@ -216,6 +216,7 @@
     "test/healerExposureEvents.test.ts",
     "test/healingVerdicts.test.ts",
     "test/heraldProcBundleIds.test.ts",
+    "test/hoverRecoveryRate.test.ts",
     "test/hpAtPress.test.ts",
     "test/hypothermia.test.ts",
     "test/immuneMissRowSweep.test.ts",

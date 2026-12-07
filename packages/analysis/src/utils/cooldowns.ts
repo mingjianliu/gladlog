@@ -6352,6 +6352,34 @@ function stackedRateWindows(
   return out;
 }
 
+/** The two fixed rates already contribute their additive terms to warpClock.
+ * Add the cross term once over the union of their overlaps. */
+function multiplicativeRateOverlap(
+  recovery: readonly IRateWindow[] = [],
+  duration: readonly IRateWindow[] = [],
+): IRateWindow[] {
+  if (!recovery.length || !duration.length) return [];
+  const mult = 1 + (recovery[0]!.mult - 1) * (duration[0]!.mult - 1);
+  const overlaps = recovery
+    .flatMap((a) =>
+      duration.map((b) => ({
+        fromSeconds: Math.max(a.fromSeconds, b.fromSeconds),
+        toSeconds: Math.min(a.toSeconds, b.toSeconds),
+        mult,
+      })),
+    )
+    .filter((w) => w.fromSeconds < w.toSeconds)
+    .sort((a, b) => a.fromSeconds - b.fromSeconds);
+  const windows: IRateWindow[] = [];
+  for (const w of overlaps) {
+    const last = windows.at(-1);
+    if (last && w.fromSeconds <= last.toSeconds)
+      last.toSeconds = Math.max(w.toSeconds, last.toSeconds);
+    else windows.push(w);
+  }
+  return windows;
+}
+
 /** Batch C table lookup (generated; see genConditionalCooldowns.ts). */
 type ConditionalMod =
   | { carrier: string; kind: "rate"; mult: number }
@@ -8183,21 +8211,32 @@ function buildCooldownEntry(
   // unit's own that speeds the recovery warps the clock — read before the
   // event reductions, which act on that clock
   let rateWindows: IRateWindow[] | undefined;
+  const hoverRates =
+    spell.spellId === "358267" ? new Map<string, IRateWindow[]>() : undefined;
   for (const m of conditional) {
     if (m.kind !== "rate") continue;
     const ivs = carriers?.get(m.carrier) ?? [];
     if (!ivs.length) continue;
     const perStack = STACKED_RATE_CARRIERS[m.carrier];
-    rateWindows = [
-      ...(rateWindows ?? []),
-      ...(perStack
-        ? stackedRateWindows(unit, m.carrier, ivs, perStack, matchStartMs)
-        : ivs.map((iv) => ({
-            fromSeconds: iv.fromS,
-            toSeconds: iv.toS,
-            mult: m.mult,
-          }))),
-    ];
+    const windows = perStack
+      ? stackedRateWindows(unit, m.carrier, ivs, perStack, matchStartMs)
+      : ivs.map((iv) => ({
+          fromSeconds: iv.fromS,
+          toSeconds: iv.toS,
+          mult: m.mult,
+        }));
+    (rateWindows ??= []).push(...windows);
+    if (!perStack) hoverRates?.set(m.carrier, windows);
+  }
+  if (hoverRates && rateWindows) {
+    // GH #254, charge category 1948: Time Skip (148, +1000%) scales
+    // recovery on top of Bronze's duration multiplier (454, -15%).
+    rateWindows.push(
+      ...multiplicativeRateOverlap(
+        hoverRates.get("404977"),
+        hoverRates.get("381748"),
+      ),
+    );
   }
   // the recharge a paid press started, on the rate-warped clock (Berserk /
   // Incarnation run Frenzied Regeneration's ×20) — event reductions and a
