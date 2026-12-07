@@ -8229,13 +8229,13 @@ function buildCooldownEntry(
     if (!perStack) hoverRates?.set(m.carrier, windows);
   }
   if (hoverRates && rateWindows) {
-    // GH #254, charge category 1948: Time Skip (148, +1000%) scales
-    // recovery on top of Bronze's duration multiplier (454, -15%).
+    // GH #254, charge category 1948: Time Skip and Flow State (148,
+    // +1000% and +10%) each scale recovery on top of Bronze's duration
+    // multiplier (454, -15%). Temporal Burst still contributes its own rate.
+    const bronze = hoverRates.get("381748");
     rateWindows.push(
-      ...multiplicativeRateOverlap(
-        hoverRates.get("404977"),
-        hoverRates.get("381748"),
-      ),
+      ...multiplicativeRateOverlap(hoverRates.get("404977"), bronze),
+      ...multiplicativeRateOverlap(hoverRates.get("390148"), bronze),
     );
   }
   // the recharge a paid press started, on the rate-warped clock (Berserk /

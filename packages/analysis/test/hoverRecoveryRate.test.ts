@@ -8,8 +8,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
+  CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdChargesReadyAt,
+  cdMaybeAvailableAt,
   cdRealisedSecondsUntilReady,
   unitCooldownEntry,
   warpClock,
@@ -23,6 +25,8 @@ import {
 const HOVER = "358267";
 const BRONZE = "381748";
 const TIME_SKIP = "404977";
+const FLOW_STATE = "390148";
+const TEMPORAL_BURST = "431698";
 const VERDANT_EMBRACE = "360995";
 const BRONZE_RATE = 1 / 0.85;
 const PLAYER = "player-1";
@@ -142,5 +146,38 @@ describe("Hover recovery under Time Skip and Blessing of the Bronze (GH #254)", 
     ]);
     expect(cdChargesReadyAt(hover, 8.4)).toBe(0);
     expect(cdChargesReadyAt(hover, 9)).toBe(1);
+  });
+});
+
+describe("Hover recovery under Flow State and Blessing of the Bronze (GH #254)", () => {
+  it("applies the pair without Time Skip and keeps the possible and certain bounds on that clock", () => {
+    const hover = entry([
+      ...aura(BRONZE, 10, 30, ALLY),
+      ...aura(FLOW_STATE, 12, 28),
+    ]);
+    const { tau, inverse } = warpClock(hover.rateWindows ?? []);
+    expect(tau(28) - tau(12)).toBeCloseTo(16 * 1.1 * BRONZE_RATE, 8);
+    const earliestCooldownSeconds = hover.cooldownSeconds - 1;
+    const earliest = inverse(tau(5) + earliestCooldownSeconds);
+    const latest = inverse(tau(5) + hover.cooldownSeconds);
+    const query = (earliest + latest) / 2 - CD_INSTANT_SLACK_S;
+    const bounded = { ...hover, earliestCooldownSeconds };
+    expect(cdAvailableAt(bounded, query)).toBe(false);
+    expect(cdMaybeAvailableAt(bounded, query)).toBe(true);
+  });
+
+  it("adds both confirmed pair terms when Temporal Burst is also active", () => {
+    const hover = entry([
+      ...aura(BRONZE, 10, 16, ALLY),
+      ...aura(TIME_SKIP, 12, 14),
+      ...aura(FLOW_STATE, 12, 14),
+      ...aura(TEMPORAL_BURST, 12, 14),
+    ]);
+    const { tau } = warpClock(hover.rateWindows ?? []);
+    // Temporal Burst opens with 30 stacks, contributing 0.15 to the rate.
+    expect(tau(14) - tau(12)).toBeCloseTo(
+      2 * (11 * BRONZE_RATE + 0.1 * BRONZE_RATE + 0.15),
+      8,
+    );
   });
 });
