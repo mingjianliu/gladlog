@@ -175,3 +175,99 @@ describe("#238 愈合缺失移除时的区间", () => {
     },
   );
 });
+
+describe("#238 逆转主版与回响副本的末跳下界", () => {
+  const reversion = "366155";
+  const echoReversion = "367364";
+  const targetId = "target";
+  const sourceId = "evoker";
+  const aura = (event: LogEvent, spell: string, s: number) =>
+    makeAuraEvent(event, spell, at(s), sourceId, targetId);
+  const tick = (
+    spell: string,
+    s: number,
+    source = sourceId,
+    target = targetId,
+  ): ReturnType<typeof makeUnit>["healIn"][number] => {
+    const heal = makeHealEvent(at(s), source, 100);
+    return {
+      ...heal,
+      destUnitId: target,
+      spellId: spell,
+      logLine: { ...heal.logLine, event: LogEvent.SPELL_PERIODIC_HEAL },
+    } as ReturnType<typeof makeUnit>["healIn"][number];
+  };
+  const roundWith = (target: ReturnType<typeof makeUnit>) => ({
+    startTime: T0,
+    endTime: at(340),
+    units: { [targetId]: target, [sourceId]: makeUnit(sourceId) },
+  });
+
+  it("两种 ID 分别读本来源、本目标的周期治疗，忽略其他来源、目标和直接治疗", () => {
+    // d9af1082 r0 (main) and f87e13c3 r0 (Echo): both tick past their cap.
+    const direct = tick(reversion, 154);
+    direct.logLine.event = LogEvent.SPELL_HEAL;
+    const target = makeUnit(targetId, {
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, reversion, 134.322),
+        aura(LogEvent.SPELL_AURA_APPLIED, echoReversion, 304.83),
+        aura(LogEvent.SPELL_AURA_APPLIED, "8936", 330),
+      ],
+      healIn: [
+        tick(reversion, 147.46),
+        tick(reversion, 151, "another-evoker"),
+        tick(reversion, 153, sourceId, "another-ally"),
+        direct,
+        tick(echoReversion, 321.682),
+        tick("8936", 337),
+      ],
+    });
+
+    expect(buildAuraIntervals(target, roundWith(target))).toMatchObject([
+      { spellId: reversion, fromS: 134.322, toS: 147.46, inferredEnd: true },
+      { spellId: echoReversion, fromS: 304.83, toS: 321.682, inferredEnd: true },
+      { spellId: "8936", fromS: 330, toS: 336, inferredEnd: true },
+    ]);
+  });
+
+  it("治疗跳不越过已记录的移除", () => {
+    const target = makeUnit(targetId, {
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, reversion, 134.322),
+        aura(LogEvent.SPELL_AURA_REMOVED, reversion, 147.8),
+      ],
+      healIn: [tick(reversion, 147.46), tick(reversion, 150)],
+    });
+
+    expect(buildAuraIntervals(target, roundWith(target))).toMatchObject([
+      { fromS: 134.322, toS: 147.8, inferredEnd: false },
+    ]);
+  });
+
+  it("末跳只延长推断下界，不能把下一次施加并入上一段", () => {
+    const target = makeUnit(targetId, {
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, reversion, 134.322),
+        aura(LogEvent.SPELL_AURA_APPLIED, reversion, 148),
+        aura(LogEvent.SPELL_AURA_REMOVED, reversion, 151),
+      ],
+      healIn: [tick(reversion, 147.46), tick(reversion, 149)],
+    });
+
+    expect(buildAuraIntervals(target, roundWith(target))).toMatchObject([
+      { fromS: 134.322, toS: 147.46, inferredEnd: true },
+      { fromS: 148, toS: 151, inferredEnd: false },
+    ]);
+  });
+
+  it("同一个区间缓存接到新治疗跳后重读推断下界", () => {
+    const target = makeUnit(targetId, {
+      auraEvents: [aura(LogEvent.SPELL_AURA_APPLIED, reversion, 134.322)],
+    });
+    const combat = roundWith(target);
+    expect(buildAuraIntervals(target, combat)[0]?.toS).toBeCloseTo(146.322);
+
+    target.healIn.push(tick(reversion, 147.46));
+    expect(buildAuraIntervals(target, combat)[0]?.toS).toBeCloseTo(147.46);
+  });
+});

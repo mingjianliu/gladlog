@@ -204,6 +204,12 @@ const OPEN_EVENTS = new Set<string>([
   "SPELL_AURA_APPLIED_DOSE",
 ]);
 
+/** Healing ticks that prove a Reversion copy was still up (GH #238). */
+export const REVERSION_PERIODIC_HEAL_IDS: ReadonlySet<string> = new Set([
+  "366155", // Reversion
+  "367364", // Echo's Reversion
+]);
+
 /**
  * Official aura duration in seconds AS CAST BY `caster`; no data -> null (no
  * cap). Single predicate (`buffFullDurationForCaster`, 2026-09-06) so the
@@ -606,13 +612,16 @@ export function buildAuraIntervalsUncached(
    * A tick a shield ate whole or an immunity refused is a tick
    * (SPELL_PERIODIC_MISSED, GH #173 item 19). */
   let tickSecondsByKey: Map<string, number[]> | undefined;
+  let healSecondsByKey: Map<string, number[]> | undefined;
   const lastTickIn = (
     key: string,
     afterS: number,
     untilS: number,
+    kind: "damage" | "reversion-heal" = "damage",
   ): number | undefined => {
-    if (!tickSecondsByKey) {
-      tickSecondsByKey = new Map();
+    let ticks = kind === "damage" ? tickSecondsByKey : healSecondsByKey;
+    if (!ticks) {
+      const index = new Map<string, number[]>();
       const add = (
         row: { spellId?: string | null; srcUnitId?: string; timestamp: number },
         event: string,
@@ -620,18 +629,32 @@ export function buildAuraIntervalsUncached(
       ) => {
         if (event !== want || !row.spellId) return;
         const k = keyOf(row.spellId, row.srcUnitId ?? "");
-        const list = tickSecondsByKey!.get(k);
+        const list = index.get(k);
         const at = (row.timestamp - combat.startTime) / 1000;
         if (list) list.push(at);
-        else tickSecondsByKey!.set(k, [at]);
+        else index.set(k, [at]);
       };
-      for (const d of unit.damageIn ?? [])
-        add(d, d.logLine.event, LogEvent.SPELL_PERIODIC_DAMAGE);
-      for (const m of unit.missesIn ?? [])
-        add(m, m.logLine.event, LogEvent.SPELL_PERIODIC_MISSED);
+      if (kind === "damage") {
+        for (const d of unit.damageIn ?? [])
+          add(d, d.logLine.event, LogEvent.SPELL_PERIODIC_DAMAGE);
+        for (const m of unit.missesIn ?? [])
+          add(m, m.logLine.event, LogEvent.SPELL_PERIODIC_MISSED);
+        tickSecondsByKey = index;
+      } else {
+        for (const h of unit.healIn ?? [])
+          if (
+            h.srcUnitId &&
+            h.destUnitId === unit.id &&
+            h.spellId &&
+            REVERSION_PERIODIC_HEAL_IDS.has(h.spellId)
+          )
+            add(h, h.logLine.event, LogEvent.SPELL_PERIODIC_HEAL);
+        healSecondsByKey = index;
+      }
+      ticks = index;
     }
     let last: number | undefined;
-    for (const at of tickSecondsByKey.get(key) ?? [])
+    for (const at of ticks.get(key) ?? [])
       if (
         at > afterS &&
         at < untilS &&
@@ -645,15 +668,23 @@ export function buildAuraIntervalsUncached(
    * the later of the source's last tick and the last accepted re-statement. */
   const carriedPastCap = (
     key: string,
+    spellId: string,
     o: Open,
     capS: number,
     untilS: number,
   ): number | undefined => {
     const tick = lastTickIn(key, capS, untilS);
-    const restated =
-      o.restatedS !== undefined && o.restatedS > capS ? o.restatedS : undefined;
-    if (tick === undefined) return restated;
-    return restated === undefined ? tick : Math.max(tick, restated);
+    // GH #238: these heal rows are a lower bound on an unobserved end.
+    // The next application still gets the existing re-statement checks.
+    const heal = REVERSION_PERIODIC_HEAL_IDS.has(spellId)
+      ? lastTickIn(key, capS, untilS, "reversion-heal")
+      : undefined;
+    const seenThrough = Math.max(
+      tick ?? capS,
+      heal ?? capS,
+      o.restatedS ?? capS,
+    );
+    return seenThrough > capS ? seenThrough : undefined;
   };
   // BACKLOG #28: most recent emitted-CLOSE instant per spellId (any source),
   // whether from a real pairing or an earlier fallback — see module header.
@@ -852,7 +883,7 @@ export function buildAuraIntervalsUncached(
         const tickedTo =
           d === null || capS >= t
             ? undefined
-            : carriedPastCap(key, existing, capS, pressAfterS ?? t);
+            : carriedPastCap(key, id, existing, capS, pressAfterS ?? t);
         out.push({
           spellId: id,
           spellName: existing.spellName,
@@ -1028,7 +1059,7 @@ export function buildAuraIntervalsUncached(
     const tickedTo =
       d === null || capS >= durationS
         ? undefined
-        : carriedPastCap(key, o, capS, Infinity);
+        : carriedPastCap(key, id, o, capS, Infinity);
     out.push({
       spellId: id,
       spellName: o.spellName,
@@ -1368,6 +1399,7 @@ interface AuraIntervalsEntry {
   unitId: string;
   len: number;
   dmgLen: number;
+  healLen: number;
   missLen: number;
   startTime: number;
   endTime: number;
@@ -1452,6 +1484,7 @@ export function buildAuraIntervals(
   // the close rows read the holder's killing blows (`auraCloseRow`)
   // …and an inferred end reads its periodic rows, missed ones too (T193)
   const dmgLen = unit.damageIn?.length ?? -1;
+  const healLen = unit.healIn?.length ?? -1;
   const missLen = unit.missesIn?.length ?? -1;
   const chargelessEndMs = chargelessReadEndMs(combat);
   const hit = entries.find(
@@ -1459,6 +1492,7 @@ export function buildAuraIntervals(
       e.unitId === unit.id &&
       e.len === events.length &&
       e.dmgLen === dmgLen &&
+      e.healLen === healLen &&
       e.missLen === missLen &&
       e.startTime === combat.startTime &&
       e.endTime === combat.endTime &&
@@ -1473,6 +1507,7 @@ export function buildAuraIntervals(
     unitId: unit.id,
     len: events.length,
     dmgLen,
+    healLen,
     missLen,
     startTime: combat.startTime,
     endTime: combat.endTime,
