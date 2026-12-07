@@ -16,6 +16,7 @@ import {
   castKeyOfAura,
   castsOfEffectAura,
   effectAurasOfCast,
+  PRESS_REFRESH_PAIR_MS,
 } from "../data/castEffectAuras";
 import { HASTE_DURATION_SPELL_IDS } from "../data/channeledGenerated";
 import { CRISIS_PROC_ANSWERS } from "../data/crisisProcAnswers";
@@ -2501,8 +2502,7 @@ export function saveAuraIntervalsUncached(
   });
 }
 
-/** A cast row and the REFRESH it makes share a millisecond or so. */
-export const PRESS_REFRESH_PAIR_MS = 20;
+export { PRESS_REFRESH_PAIR_MS } from "../data/castEffectAuras";
 
 /**
  * Is the cast at `pressS` a press landing on a copy of the aura that was

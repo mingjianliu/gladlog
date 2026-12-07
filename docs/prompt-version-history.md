@@ -9752,3 +9752,8 @@ Fatal Echoes reapplications, and non-Thermal Fingers of Frost impacts for
 Glaciate. A confirmed 12.1.5 The Hunt impact returns one Soul Immolation
 charge on the supported Devourer build. The remaining Thermal Void stack
 count is open.
+
+v702 (2026-12-07, GH #198): the cooldown ledger, `[PRESS]` timeline and
+its scan keep a second Outlaw Sprint press after Time Spiral when the log
+pairs it with its own Sprint refresh. The press that consumed Time Spiral
+keeps its free status.

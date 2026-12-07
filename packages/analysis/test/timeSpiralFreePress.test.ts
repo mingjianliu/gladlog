@@ -7,7 +7,9 @@
 import {
   AtomicArenaCombat,
   CombatUnitClass,
+  CombatUnitPowerType,
   CombatUnitSpec,
+  type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -24,11 +26,16 @@ import {
 import {
   cdAvailableAt,
   chargeSpendTimesOf,
+  cooldownViewBefore,
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
 import { extractOffListPresses } from "../src/utils/offListPress";
-import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -39,6 +46,15 @@ const T0 = 1_000_000;
 const SPRINT = "2983";
 const ROGUE_SPIRAL = "375255";
 
+const sprintRefresh = (atMs: number, source = PID, target = PID) =>
+  makeAuraEvent(
+    LogEvent.SPELL_AURA_REFRESH,
+    SPRINT,
+    T0 + atMs,
+    source,
+    target,
+    "BUFF",
+  );
 const removed = (auraId: string, atMs: number): any => ({
   logLine: { event: LogEvent.SPELL_AURA_REMOVED, timestamp: T0 + atMs },
   timestamp: T0 + atMs,
@@ -219,6 +235,89 @@ describe("Time Spiral — the free movement press", () => {
     ).toEqual([10, 40]);
     // 0.94 s later (an Evoker's Hover charge on the corpus) is a press
     expect(TIME_SPIRAL_ECHO_MS).toBeLessThan(940);
+  });
+
+  it("GH #198: a second Outlaw Sprint with its own refresh starts a paid cooldown", () => {
+    // 696cea08 r3: the free press consumes Time Spiral; the next press's
+    // refresh is logged a millisecond before its success row.
+    const u = rogue(
+      [35.641, 35.874, 200],
+      [removed(ROGUE_SPIRAL, 35_642), sprintRefresh(35_873)],
+    );
+    const finisher = makeSpellCastEvent(
+      "315341",
+      T0 + 43_000,
+      "enemy-1",
+    ) as unknown as ISpellEvent;
+    finisher.powerCosts = [{ type: CombatUnitPowerType.ComboPoints, cost: 5 }];
+    u.spellCastEvents.splice(2, 0, finisher);
+    const entry = unitCooldownEntry(u, combatOf(u), SPRINT)!;
+    expect(
+      entry.casts.map((c) => [c.timeSeconds, c.freeRecast ?? false]),
+    ).toEqual([
+      [35.641, true],
+      [35.874, false],
+      [200, false],
+    ]);
+    const back = 35.874 + entry.cooldownSeconds - 4;
+    expect(pressReadyAgainAtSeconds(entry, 35.874)).toBeCloseTo(back, 6);
+    expect(cdAvailableAt(entry, 45)).toBe(false);
+    expect(cdAvailableAt(cooldownViewBefore(entry, 200), 200)).toBe(true);
+    const sprintPresses = extractOffListPresses(
+      [u],
+      combatOf(u),
+      T0 + 300_000,
+    ).filter((p) => p.spellId === SPRINT);
+    expect(sprintPresses.map((p) => [p.timeSeconds, p.free ?? false])).toEqual([
+      [35.641, true],
+      [35.874, false],
+      [200, false],
+    ]);
+    expect(sprintPresses[0]!.readyAgainAtSeconds).toBe(35.641);
+    expect(sprintPresses[1]!.readyAgainAtSeconds).toBeCloseTo(back, 6);
+  });
+
+  it.each([
+    ["the free press's own refresh", sprintRefresh(35_641)],
+    ["outside the cast–refresh pairing window", sprintRefresh(35_850)],
+    ["another unit's refresh on the rogue", sprintRefresh(35_873, "other")],
+    ["the rogue's refresh on another unit", sprintRefresh(35_873, PID, "other")],
+  ])("keeps the short echo with %s", (_label, refresh) => {
+    const u = rogue([35.641, 35.874], [removed(ROGUE_SPIRAL, 35_642), refresh]);
+    expect(timeSpiralEchoMs(u, SPRINT, [T0 + 35_641, T0 + 35_874])).toEqual([
+      T0 + 35_874,
+    ]);
+  });
+
+  it("assigns a refresh to only its nearest Sprint success", () => {
+    const u = rogue(
+      [35.641, 35.874, 35.880],
+      [removed(ROGUE_SPIRAL, 35_642), sprintRefresh(35_873)],
+    );
+    expect(
+      timeSpiralEchoMs(u, SPRINT, [T0 + 35_641, T0 + 35_874, T0 + 35_880]),
+    ).toEqual([T0 + 35_880]);
+  });
+
+  it("leaves a Sprint row inside the free press's 50 ms window an echo", () => {
+    const u = rogue(
+      [35.641, 35.686],
+      [removed(ROGUE_SPIRAL, 35_642), sprintRefresh(35_685)],
+    );
+    expect(timeSpiralEchoMs(u, SPRINT, [T0 + 35_641, T0 + 35_686])).toEqual([
+      T0 + 35_686,
+    ]);
+  });
+
+  it("preserves the Subtlety short-row reading with a self refresh", () => {
+    const u = rogue(
+      [35.641, 35.874],
+      [removed(ROGUE_SPIRAL, 35_642), sprintRefresh(35_873)],
+    );
+    u.spec = CombatUnitSpec.Rogue_Subtlety;
+    expect(timeSpiralEchoMs(u, SPRINT, [T0 + 35_641, T0 + 35_874])).toEqual([
+      T0 + 35_874,
+    ]);
   });
 
   it("a free press spends no charge of the 2-second dedup window (codex review round 2)", () => {

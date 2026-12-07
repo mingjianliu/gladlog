@@ -45,6 +45,7 @@ import { isResyncBatchAt } from "../utils/resyncBatch";
 import { nonPlayerUnitKill } from "../utils/summonLife";
 import { superchargedFinisherRows } from "../utils/superchargedPoints";
 import { PATCH_1215_GOLIVE_EPOCH_MS } from "../utils/talents";
+import { PRESS_REFRESH_PAIR_MS } from "./castEffectAuras";
 import { SUPERCHARGED_FINISHERS } from "./castParamDurations";
 import {
   type ISetBonusEventCredit,
@@ -4211,25 +4212,58 @@ function timeSpiralFreePressPairs(
 
 /**
  * A cast row of the same spell this soon after a Time Spiral free press is
- * the free press's echo, not a press (GH #176 codex review): on the 132
+ * normally the free press's echo (GH #176 codex review): on the 132
  * Time Spiral / Stasis files of the 605 set, 2 of 143 free presses have one,
  * 0.255 s and 0.258 s later (Subtlety Sprint, Marksmanship Aspect of the
- * Cheetah), both 2.7 s / 8.6 s before the cooldown could be back and neither
- * putting its aura up. The next-nearest row is an Evoker's Hover charge
+ * Cheetah), both 2.7 s / 8.6 s before the cooldown could be back.
+ * The next-nearest row is an Evoker's Hover charge
  * 0.94 s later, a press of its own.
  */
 export const TIME_SPIRAL_ECHO_MS = 500;
 
+/** GH #198 only adjudicated Sprint pairs more than 50 ms apart. */
+const SPRINT_REPRESS_MIN_GAP_MS = 50;
+
 /** The rows of `castMs` that echo a Time Spiral free press of `spellId`. */
 export function timeSpiralEchoMs(
-  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spec">,
   spellId: string,
   castMs: readonly number[],
 ): number[] {
   const free = timeSpiralFreePressMs(unit, spellId, castMs);
   if (!free.length) return [];
-  return castMs.filter((c) =>
+  const echoes = castMs.filter((c) =>
     free.some((f) => c > f && c - f <= TIME_SPIRAL_ECHO_MS),
+  );
+  if (
+    !echoes.length ||
+    spellId !== "2983" ||
+    unit.spec !== CombatUnitSpec.Rogue_Outlaw
+  )
+    return echoes;
+
+  // GH #198: 696cea08 r3 (35.641 s free, 35.874 s paid) and four other
+  // Outlaw pairs have a second self REFRESH. Bind each refresh to its
+  // uniquely nearest success. The free press's refresh stays with it,
+  // and one refresh can corroborate at most one paid press.
+  const refreshes = (unit.auraEvents ?? []).filter(
+    (a) =>
+      a.spellId === spellId &&
+      a.logLine.event === LogEvent.SPELL_AURA_REFRESH &&
+      a.srcUnitId === unit.id &&
+      a.destUnitId === unit.id,
+  );
+  return echoes.filter(
+    (c) =>
+      free.some((f) => c > f && c - f <= SPRINT_REPRESS_MIN_GAP_MS) ||
+      !refreshes.some((a) => {
+        const at = a.logLine.timestamp;
+        const gap = Math.abs(c - at);
+        return (
+          gap <= PRESS_REFRESH_PAIR_MS &&
+          castMs.every((other) => other === c || Math.abs(other - at) > gap)
+        );
+      }),
   );
 }
 
