@@ -39,6 +39,7 @@ import { getEnglishSpellName, spellEffectData } from "../data/spellEffectData";
 import { auraStandsForPressAt } from "./auraActivationEra";
 import { dropAuraRebroadcasts } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
+import { FORM_COOLDOWN_BUFF_PAIR_MS, isFormReshiftCast } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 // a call-time use only (cooldowns.ts imports this module)
 import {
@@ -172,6 +173,118 @@ const PRESS_ROW_PAIR_MS = 1000;
  * rows' own order apart (Divine Hymn's cast 1 ms after its Guardian Spirit,
  * b81efd46 r1). */
 const CARRIER_PRESS_PAIR_MS = 50;
+
+type ReforestationUnit = Pick<
+  ICombatUnit,
+  "id" | "auraEvents" | "spellCastEvents"
+> &
+  Partial<Pick<ICombatUnit, "healOut" | "deathRecords" | "actionIn">>;
+
+/** GH #235, 76a56909 r1 112.098s: in the Tree of Life re-listing the
+ * Reforestation marker's removal is missing. Its last row gave three stacks,
+ * the druid's Swiftmend heal precedes the paired form auras by 40 ms, and
+ * the next Swiftmend starts the marker again. Read the same evidence for the
+ * cooldown and the healing-major aura line. Callers check the batch. */
+export function isReforestationWithoutRemovalAt(
+  unit: ReforestationUnit,
+  auraId: string,
+  ms: number,
+  fromMs: number,
+  toMs: number,
+): boolean {
+  if (auraId !== "33891") return false;
+  const swiftmend = "18562";
+  const marker = "392360";
+  const healStart = Math.max(fromMs, ms - CARRIER_PRESS_PAIR_MS);
+  const healEnd = Math.min(toMs, ms + CARRIER_PRESS_PAIR_MS);
+  const swiftmendHeal = (unit.healOut ?? []).find(
+    (h) =>
+      h.srcUnitId === unit.id &&
+      h.spellId === swiftmend &&
+      h.logLine.event === LogEvent.SPELL_HEAL &&
+      h.logLine.timestamp >= healStart &&
+      h.logLine.timestamp <= healEnd,
+  );
+  if (!swiftmendHeal) return false;
+  const casts = unit.spellCastEvents ?? [];
+  if (
+    casts.some(
+      (c) =>
+        c.spellId === auraId &&
+        c.srcUnitId === unit.id &&
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        Math.abs(c.logLine.timestamp - ms) <= PRESS_ROW_PAIR_MS &&
+        !isFormReshiftCast(unit, c),
+    )
+  )
+    return false;
+
+  const selfAuras = (unit.auraEvents ?? []).filter(
+    (a) =>
+      a.srcUnitId === unit.id &&
+      a.destUnitId === unit.id &&
+      a.logLine.timestamp >= fromMs &&
+      a.logLine.timestamp <= toMs,
+  );
+  if (
+    !selfAuras.some(
+      (a) =>
+        a.spellId === FORM_COOLDOWN_BUFF_BY_CAST_ID[auraId] &&
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        Math.abs(a.logLine.timestamp - ms) <= RESYNC_BATCH_SPAN_MS,
+    )
+  )
+    return false;
+
+  const markers = selfAuras.filter((a) => a.spellId === marker);
+  const batchStart = ms - RESYNC_BATCH_SPAN_MS;
+  const previous = markers
+    .filter((a) => a.logLine.timestamp < batchStart)
+    .at(-1);
+  const reset = markers.find((a) => a.logLine.timestamp >= batchStart);
+  if (
+    previous?.logLine.event !== LogEvent.SPELL_AURA_APPLIED_DOSE ||
+    previous.amount !== 3 ||
+    previous.logLine.timestamp >= swiftmendHeal.logLine.timestamp ||
+    reset?.logLine.event !== LogEvent.SPELL_AURA_APPLIED
+  )
+    return false;
+
+  const laterSwiftmends = casts.filter(
+    (c) =>
+      c.srcUnitId === unit.id &&
+      c.spellId === swiftmend &&
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      c.logLine.timestamp > previous.logLine.timestamp &&
+      c.logLine.timestamp <= reset.logLine.timestamp,
+  );
+  if (laterSwiftmends.some((c) => c.logLine.timestamp < healStart)) return false;
+  const nextSwiftmend = laterSwiftmends.find(
+    (c) => c.logLine.timestamp > healEnd,
+  );
+  if (
+    !nextSwiftmend ||
+    reset.logLine.timestamp - nextSwiftmend.logLine.timestamp >
+      FORM_COOLDOWN_BUFF_PAIR_MS
+  )
+    return false;
+
+  // A death, dispel or steal can explain the new one-stack application
+  // without the observed Swiftmend having consumed the previous stacks.
+  const sinceLastStack = (at: number) =>
+    at >= previous.logLine.timestamp && at <= reset.logLine.timestamp;
+  return (
+    !(unit.deathRecords ?? []).some((d) => sinceLastStack(d.timestamp)) &&
+    !(unit.actionIn ?? []).some(
+      (a) =>
+        a.destUnitId === unit.id &&
+        a.extraSpellId === marker &&
+        (a.logLine.event === LogEvent.SPELL_DISPEL ||
+          a.logLine.event === LogEvent.SPELL_STOLEN) &&
+        sinceLastStack(a.logLine.timestamp),
+    )
+  );
+}
 
 const HIDDEN_AURA_LIFE_SLACK_MS = 1000;
 
@@ -568,8 +681,7 @@ export function chargelessOwnAuraMs(
 }
 
 function batchAuraReadings(
-  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
-    Partial<Pick<ICombatUnit, "actionOut">>,
+  unit: ReforestationUnit & Partial<Pick<ICombatUnit, "actionOut">>,
   spellId: string,
   fromMs: number,
   toMs: number,
@@ -834,6 +946,7 @@ function batchAuraReadings(
         // Instincts' Frenzied Regeneration, T134): no press made unseen —
         // the proc spends no charge
         !isProcOwnActivationAt(unit, spellId, ms) &&
+        !isReforestationWithoutRemovalAt(unit, a.spellId!, ms, fromMs, toMs) &&
         !summonBorne(a.spellId!, ms) &&
         !isCastBorneAuraAt(unit, a.spellId!, ms) &&
         !formBuffUpBefore(ms) &&

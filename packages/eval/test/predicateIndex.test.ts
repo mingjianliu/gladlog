@@ -6400,6 +6400,11 @@ const INDEX_B: PredicateRow[] = [
     symbol: "hiddenPressMs",
     mod: hiddenPress,
   },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
+    symbol: "isReforestationWithoutRemovalAt",
+    mod: hiddenPress,
+  },
   // pipeline T483: is the aura a button whose press the log writes at all
   {
     file: `${A}/utils/hiddenPress.ts`,

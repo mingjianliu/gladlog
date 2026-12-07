@@ -9773,3 +9773,7 @@ holders, updating the cooldown shown on the `[PRESS]` line.
 v708 (2026-12-07, GH #227): Marksmanship Scatter Shot uses the logged
 level-90 mastery rating in the reach shared by CC context and eval. The
 result remains a range floor.
+
+v709 (2026-12-07, GH #235): A re-listed Tree of Life supported by Swiftmend
+and the Reforestation stack restart appears as an aura-only activation when
+the removal row is missing. It no longer spends the button's cooldown.
