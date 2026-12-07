@@ -142,8 +142,15 @@ export class FilePipeline {
    * the checkpoint always lands on one. What gets persisted is further
    * capped by the matches main has not acknowledged yet (`checkpoint`). */
   processFlush(): void {
-    if (this.retired && fileSize(this.filePath) > this.retired.size)
-      this.unretire();
+    if (this.retired) {
+      const size = fileSize(this.filePath);
+      if (size >= 0 && size < this.retired.size) {
+        this.retired = null;
+      } else if (size > this.retired.size) {
+        this.unretire();
+      }
+    }
+    const previousOffset = this.tail.offset;
     const r = readTail(this.filePath, this.tail, {
       rotated: (firstLineChecksum) => {
         // A rotation discards the old parser. parser.end() is a no-op when
@@ -166,16 +173,23 @@ export class FilePipeline {
         this.cp = { offset: 0, firstLineChecksum };
       },
       line: (line, startOffset) => {
-        // A capped restart can replay this opening line before the file
-        // grows. The active parser now owns it; a later END needs no rewind.
-        if (startOffset === this.retired?.segmentStart) this.retired = null;
         if (!this.parser.hasOpenSegment()) this.idleAt = startOffset;
         this.parser.push(line);
       },
     });
     this.tail = r.state;
+    const hasOpenSegment = this.parser.hasOpenSegment();
+    const segmentStart = this.retired?.segmentStart;
+    if (
+      segmentStart !== undefined &&
+      (hasOpenSegment || (previousOffset <= segmentStart && this.tail.offset > segmentStart))
+    ) {
+      // A capped restart may already have reopened a segment or read past
+      // the retired boundary, even when that boundary is no longer a line start.
+      this.retired = null;
+    }
     this.cp = {
-      offset: this.parser.hasOpenSegment() ? this.idleAt : this.tail.offset,
+      offset: hasOpenSegment ? this.idleAt : this.tail.offset,
       firstLineChecksum: this.tail.firstLineChecksum,
     };
   }
