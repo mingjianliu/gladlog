@@ -909,6 +909,41 @@ describe('eventTriggerTimesMs — one reading of "a trigger happened" (FT F20)',
     expect(givebacks(both, ["27243", 14_900])).toEqual([1000, 3000, 14_900]);
     expect(givebacks(both, ["1259790", 15_001])).toEqual([1000, 3000, 15_001]);
   });
+  it("Glaciate credits each landed target of a non-Thermal Fingers of Frost Ice Lance", () => {
+    const givebacks = (held: string[]) => {
+      const own = { srcUnitId: "mage", destUnitId: "mage" };
+      const u = {
+        id: "mage",
+        spellCastEvents: [1000, 3000, 5000].map((ms) =>
+          row("SPELL_CAST_SUCCESS", "30455", ms),
+        ),
+        auraEvents: [
+          row("SPELL_AURA_REMOVED_DOSE", "44544", 1000, own),
+          row("SPELL_AURA_APPLIED", "1247730", 2500, own),
+          row("SPELL_AURA_REMOVED", "1247730", 3000, own),
+          row("SPELL_AURA_REMOVED", "44544", 3001, own),
+        ],
+        damageOut: [
+          row("SPELL_DAMAGE", "228598", 1300, { destUnitId: "a" }),
+          row("SPELL_DAMAGE", "228598", 1300, { destUnitId: "a" }),
+          row("SPELL_DAMAGE", "228598", 3300, { destUnitId: "a" }),
+          row("SPELL_DAMAGE", "228598", 5300, { destUnitId: "a" }),
+        ],
+        missesOut: [
+          row("SPELL_MISSED", "228598", 1500, { destUnitId: "b", missType: "ABSORB" }),
+          row("SPELL_MISSED", "228598", 1550, { destUnitId: "c", missType: "IMMUNE" }),
+        ],
+      } as unknown as Parameters<typeof eventTriggersFor>[0];
+      const holds = (id: string) => held.includes(id);
+      return eventTriggersFor(u, eventReductionsFor("205021", holds), holds);
+    };
+    const base = givebacks(["1247798"]);
+    expect(base.map((t) => t.atMs - T0)).toEqual([1300, 1500]);
+    expect(base.map((t) => t.seconds)).toEqual([0.4, 0.4]);
+    expect(givebacks(["1247798", "1247799", "1261082"])[0]?.seconds)
+      .toBeCloseTo(0.6);
+    expect(givebacks(["1247799", "1261082"])).toEqual([]);
+  });
   it("Pyres landing in one instant are separate uses: the k-th row on a unit is the k-th Pyre, each capped on its own (T89)", () => {
     const pyre = EVENT_COOLDOWN_REDUCTIONS["375777:pyre"]!;
     expect(pyre).toMatchObject({ maxHitsPerUse: 5, simultaneousUses: true });

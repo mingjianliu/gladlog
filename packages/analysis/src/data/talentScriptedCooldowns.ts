@@ -327,6 +327,9 @@ export interface IEventCooldownReduction {
     hitIds: readonly string[];
     withinMs: number;
     windowMs: number;
+    landedOnly?: true;
+    exceptSelfAuraId?: string;
+    extraSecondsByTalent?: Readonly<Record<string, number>>;
   };
   /** "Interrupting a spell with X", for a channel the game counts and the
    * log shows no interrupt row for: the unit's own cast of `castIds` on a
@@ -1799,6 +1802,27 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: 0.1,
     note: "Glaciate — each Freezing stack an Ice Lance shatters: Ray of Frost −0.1 s",
   },
+  // GH #158: Fingers of Frost shatters virtual stacks on each landed
+  // target without removing Freezing. DB2 1246769 effect 3 gives four;
+  // label 5382 covers it for 1247799 and 1261082 (aura 219, misc 32, +1
+  // each). Thermal Void's virtual stack count remains unpriced.
+  "1247798:fingers": {
+    talentSpellId: "1247798",
+    targets: ["205021"],
+    triggerCastIds: [],
+    triggerBuffedUseTargets: {
+      auraIds: ["44544"],
+      byCastIds: ["30455"],
+      hitIds: ["228598"],
+      withinMs: 25,
+      windowMs: 1000,
+      landedOnly: true,
+      exceptSelfAuraId: "1247730",
+      extraSecondsByTalent: { "1247799": 0.1, "1261082": 0.1 },
+    },
+    seconds: 0.4,
+    note: "Glaciate — non-Thermal Fingers of Frost: Ray of Frost −0.4 s per landed Ice Lance target, plus −0.1 s per stack talent",
+  },
   // Red Thirst (Blood): "Every 10 Runic Power spent reduces the cooldown of
   // Vampiric Blood by 2.0 sec" — s1 2 000, s2 10. Runic Power is ×10 in the
   // log (Death Strike 450 = 45). Holders 13 of 13 recasts under the model,
@@ -2752,7 +2776,7 @@ export function eventTriggersFor(
                 )
               : []),
             ...(r.triggerBuffedUseTargets
-              ? buffedUseTargetTriggers(unit, r)
+              ? buffedUseTargetTriggers(unit, r, holds)
               : []),
             ...(r.triggerCastDose
               ? castDoseTriggerTimesMs(unit, r.triggerCastDose).map((atMs) => ({
@@ -3163,12 +3187,17 @@ export function auraConsumedTriggers(
 /** The per-target triggers of a buffed use (`triggerBuffedUseTargets`). */
 export function buffedUseTargetTriggers(
   unit: Pick<ICombatUnit, "spellCastEvents" | "damageOut"> &
-    Partial<Pick<ICombatUnit, "auraEvents" | "missesOut">>,
+    Partial<Pick<ICombatUnit, "auraEvents" | "missesOut" | "id">>,
   r: Pick<IEventCooldownReduction, "triggerBuffedUseTargets" | "seconds">,
+  holds?: (talentSpellId: string) => boolean,
 ): IEventTrigger[] {
   const c = r.triggerBuffedUseTargets;
   if (!c) return [];
-  const per = typeof r.seconds === "number" ? r.seconds : r.seconds.base;
+  const base = typeof r.seconds === "number" ? r.seconds : r.seconds.base;
+  const per = Object.entries(c.extraSecondsByTalent ?? {}).reduce(
+    (sec, [talent, bonus]) => sec + (holds?.(talent) ? bonus : 0),
+    base,
+  );
   const casts = unit.spellCastEvents
     .filter(
       (e) =>
@@ -3185,17 +3214,18 @@ export function buffedUseTargetTriggers(
         c.auraIds.includes(String(e.spellId)),
     )
     .map((e) => e.logLine.timestamp);
-  const rows = [
-    ...unit.damageOut.filter((e) => c.hitIds.includes(String(e.spellId))),
-    ...(unit.missesOut ?? []).filter((e) =>
-      c.hitIds.includes(String(e.spellId)),
-    ),
-  ]
+  const hits = c.landedOnly
+    ? landedHitRows(unit, c.hitIds)
+    : [...unit.damageOut, ...(unit.missesOut ?? [])].filter((e) =>
+        c.hitIds.includes(String(e.spellId)),
+      );
+  const rows = hits
     .map((e) => ({ t: e.logLine.timestamp, dest: e.destUnitId }))
     .sort((a, b) => a.t - b.t);
   const out: IEventTrigger[] = [];
   casts.forEach((t, i) => {
     if (!consumed.some((x) => Math.abs(x - t) <= c.withinMs)) return;
+    if (c.exceptSelfAuraId && selfAuraUpAt(unit, c.exceptSelfAuraId, t)) return;
     const endMs = Math.min(casts[i + 1] ?? Infinity, t + c.windowMs);
     const seen = new Set<string>();
     for (const h of rows) {

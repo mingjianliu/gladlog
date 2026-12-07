@@ -1850,6 +1850,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...(r.creatureLifeTalent ? [r.creatureLifeTalent.talentSpellId] : []),
         ...(r.triggerBuffedUseTargets?.auraIds ?? []),
         ...(r.triggerBuffedUseTargets?.byCastIds ?? []),
+        ...(r.triggerBuffedUseTargets?.exceptSelfAuraId
+          ? [r.triggerBuffedUseTargets.exceptSelfAuraId]
+          : []),
+        ...Object.keys(r.triggerBuffedUseTargets?.extraSecondsByTalent ?? {}),
         ...(r.triggerCastTargetTicks?.byCastIds ?? []),
         ...(r.triggerCastTargetTicks?.tickIds ?? []),
         ...(r.triggerInterruptIds ?? []),
