@@ -25,6 +25,7 @@ export interface LogsStatusSnapshot {
   watching: boolean;
   logsDir: string;
   files: FileStatus[];
+  latestQuarantinedFile?: string;
 }
 export interface DiagnosticEntry {
   fileKey?: string;

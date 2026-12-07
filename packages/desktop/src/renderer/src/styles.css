@@ -248,6 +248,9 @@ pre {
   min-height: 0;
   background: var(--surface);
 }
+.log-quarantine-notice {
+  overflow-wrap: anywhere;
+}
 .app-sidebar-splitter {
   cursor: col-resize;
   background: var(--hairline);

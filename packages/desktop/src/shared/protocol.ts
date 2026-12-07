@@ -74,6 +74,7 @@ export type WorkerToMain =
       watching: boolean;
       logsDir: string;
       files: FileStatus[];
+      latestQuarantinedFile?: string;
       current?: { fileKey: string; offset: number }; // position being processed (for crash attribution)
     };
 

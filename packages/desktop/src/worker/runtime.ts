@@ -126,6 +126,25 @@ export function createWorkerRuntime(opts: {
     return out;
   };
 
+  // Keep the most recent write separate from "current", which points to
+  // whichever file the parser is processing (also during historical catch-up).
+  const writeTimes = new Map<string, number>();
+  let latestQuarantinedFile: string | undefined;
+  const refreshQuarantineNotice = () => {
+    let newest = Date.now() - quietCloseMs;
+    let latest: string | undefined;
+    for (const [name, mtime] of writeTimes) {
+      if (mtime > newest) {
+        newest = mtime;
+        latest = name;
+      } else if (mtime === newest) {
+        latest = undefined; // No unique latest writer.
+      }
+    }
+    latestQuarantinedFile =
+      latest && config?.quarantined.includes(latest) ? latest : undefined;
+  };
+
   const postStatus = (
     watching: boolean,
     current?: { fileKey: string; offset: number },
@@ -136,6 +155,7 @@ export function createWorkerRuntime(opts: {
       logsDir: config?.logsDir ?? "",
       files: fileStatuses(),
       current,
+      latestQuarantinedFile,
     });
   };
 
@@ -213,6 +233,10 @@ export function createWorkerRuntime(opts: {
 
   /** Segment quiet valve tick: see the SEGMENT_QUIET_CLOSE_MS comment. */
   const quietSweep = (): void => {
+    if (latestQuarantinedFile) {
+      refreshQuarantineNotice();
+      if (!latestQuarantinedFile) postStatus(true);
+    }
     const now = Date.now();
     for (const [key, p] of pipelines) {
       if (!p.hasOpenSegment) continue;
@@ -241,6 +265,8 @@ export function createWorkerRuntime(opts: {
   const configure = (next: WorkerConfig): void => {
     teardown();
     config = next;
+    writeTimes.clear();
+    latestQuarantinedFile = undefined;
     registry = loadCheckpoints(next.checkpointsPath);
     let names: string[];
     try {
@@ -257,6 +283,10 @@ export function createWorkerRuntime(opts: {
       return;
     }
     const files = startupOrder(next.logsDir, names);
+    if (next.quarantined.length) {
+      for (const file of files) writeTimes.set(file.name, file.mtimeMs);
+      refreshQuarantineNotice();
+    }
     const newestMtimeMs = files.reduce(
       (m, f) => Math.max(m, f.mtimeMs),
       -Infinity,
@@ -287,6 +317,14 @@ export function createWorkerRuntime(opts: {
       quietPeriodMs: next.quietPeriodMs,
       watchFn: opts.watchFn,
       onFlush: async (fileNames) => {
+        if (next.quarantined.length) {
+          for (const name of fileNames) {
+            const mtime = mtimeOf(join(next.logsDir, name));
+            if (mtime === null) writeTimes.delete(name);
+            else writeTimes.set(name, mtime);
+          }
+          refreshQuarantineNotice();
+        }
         for (const name of fileNames) flushFile(basename(name));
         if (config) saveCheckpoints(config.checkpointsPath, registry);
         postStatus(true);
