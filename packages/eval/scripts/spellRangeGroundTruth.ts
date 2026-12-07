@@ -18,9 +18,8 @@
  *                n ≥ --long-min-n — possibly too long (a "could reach" claim
  *                would be optimistic). Weak evidence: players rarely use full
  *                range, so this lists candidates, it does not convict.
- *   PLACEHOLDER  the model is ≥ 100 yd (DB2's vision-range row / unlimited):
- *                the row is not a cast range; the observed p99 is printed
- *                instead.
+ *   PLACEHOLDER  the model is ≥ 100 yd (DB2's vision-range row / unlimited)
+ *                unless the spell has a verified cast range on that row.
  * An ally buff is measured to the unit it lands on, not to the cast row's
  * destination (T298): Prescience 409311's row names the caster's enemy
  * target while its aura 410089 goes to an ally.
@@ -95,7 +94,10 @@ import {
 } from "@gladlog/analysis/src/utils/allyCopyWall";
 import { binarySearchClosest } from "@gladlog/analysis/src/utils/binarySearch";
 import { specToString } from "@gladlog/analysis/src/utils/cooldowns";
-import { spellRangeForCaster } from "@gladlog/analysis/src/utils/spellRange";
+import {
+  PLACEHOLDER_RANGE_YD,
+  spellRangeForCaster,
+} from "@gladlog/analysis/src/utils/spellRange";
 import { GladLogParser } from "@gladlog/parser";
 import {
   CombatUnitReaction,
@@ -123,7 +125,6 @@ const flag = (f: string): string | undefined => {
 const num = (f: string, d: number) => Number(flag(f) ?? d);
 const TARGET_TOL_MS = 500;
 const CASTER_TOL_MS = 50;
-const PLACEHOLDER_YD = 100;
 const PRESCIENCE = "409311";
 const PRESCIENCE_AURA = "410089";
 /** how long after the cast its aura's landing on an ally names the target */
@@ -326,6 +327,16 @@ const q = (sorted: number[], p: number) =>
     : sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]!;
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
+/** The same RangeIndex 6 can be a placeholder on an effect and a nominal
+ * cast range. Tricks of the Trade's targeted cast advertises 100 yd (#227).
+ * The scan still uses the original threshold for every other row. */
+export function isRangeScanPlaceholder(spellId: string, model: number): boolean {
+  return (
+    model >= PLACEHOLDER_RANGE_YD &&
+    !(spellId === "57934" && model === PLACEHOLDER_RANGE_YD)
+  );
+}
+
 async function main(): Promise<void> {
   await ensureAnalysisData();
   const every = num("--every", 20);
@@ -522,7 +533,8 @@ async function main(): Promise<void> {
           const g = agg.get(key) ?? { dist: [], model: [], beyond: 0 };
           g.dist.push(dist);
           g.model.push(model);
-          if (model < PLACEHOLDER_YD && dist > model + slack) g.beyond++;
+          if (!isRangeScanPlaceholder(spellId, model) && dist > model + slack)
+            g.beyond++;
           agg.set(key, g);
           casts++;
         }
@@ -554,7 +566,7 @@ async function main(): Promise<void> {
     const p99 = q(d, 0.99);
     const beyondShare = g.beyond / g.dist.length;
     const flags: string[] = [];
-    if (model >= PLACEHOLDER_YD) flags.push("PLACEHOLDER");
+    if (isRangeScanPlaceholder(spellId, model)) flags.push("PLACEHOLDER");
     else {
       if (beyondShare >= shortShare) flags.push("SHORT");
       if (g.dist.length >= longMinN && model - p99 >= longGap)

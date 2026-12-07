@@ -2,6 +2,7 @@
  * spellRangeGroundTruth (pipeline T298): an ally buff is measured to the
  * ally its aura landed on, not to the cast row's destination.
  */
+import { spellRangeForCaster } from "@gladlog/analysis/src/utils/spellRange";
 import { LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
@@ -10,6 +11,7 @@ import {
   buffRecipientOf,
   enemyNonPlayerPrescienceRecipient,
   isEnemyRow,
+  isRangeScanPlaceholder,
   leavesAllyAura,
   readsNoDestRow,
   RECIPIENT_LEAD_MS,
@@ -19,6 +21,17 @@ import {
 } from "../scripts/spellRangeGroundTruth";
 
 type Players = Parameters<typeof buffLandingsByCaster>[0];
+
+it("uses Tricks of the Trade's advertised range and still flags pet commands and effects (#227)", () => {
+  const tricks = spellRangeForCaster(null, "57934")!;
+  expect(tricks).toBe(100);
+  expect(isRangeScanPlaceholder("57934", tricks)).toBe(false);
+  for (const [id, expected] of [["119910", 50000], ["19577", 100]] as const) {
+    const model = spellRangeForCaster(null, id)!;
+    expect(model).toBe(expected);
+    expect(isRangeScanPlaceholder(id, model)).toBe(true);
+  }
+});
 const aura = (
   src: string,
   dest: string,
