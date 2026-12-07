@@ -40,9 +40,12 @@ export const LEVEL_90_ERA_EPOCH_MS = Date.UTC(2026, 1, 26, 23, 0, 0);
 export const STAT_BLOCK_LENGTH = 22;
 /** spell haste, counted from the end of the block */
 const HASTE_SPELL_FROM_END = 7;
+const MASTERY_FROM_END = 5;
+const BASE_MASTERY_POINTS = 8;
 
 const TABLE = raw as unknown as {
   hasteRatingPerPercent: number;
+  masteryRatingPerPoint: number;
   drCurve: [number, number][];
 };
 
@@ -53,22 +56,31 @@ export function hasteRatingOf(
     | (Pick<ICombatUnit, "info"> & Parameters<typeof unitLogInstant>[0])
     | undefined,
 ): number | undefined {
-  const s = unit?.info?.statValues;
+  const rating = statRatingOf(unit?.info?.statValues, HASTE_SPELL_FROM_END);
+  if (rating === undefined || !unit) return undefined;
+  const epoch = ratingLogEpochMs(unit);
+  return Number.isFinite(epoch) && epoch < LEVEL_90_ERA_EPOCH_MS
+    ? undefined
+    : rating;
+}
+
+function statRatingOf(
+  s: number[] | undefined,
+  fromEnd: number,
+): number | undefined {
   if (!s || s.length !== STAT_BLOCK_LENGTH) return undefined;
-  if (isBeforeLevel90Era(unit!)) return undefined;
-  const v = s[s.length - HASTE_SPELL_FROM_END];
+  const v = s[s.length - fromEnd];
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 }
 
-const eraCache = new WeakMap<object, boolean>();
-function isBeforeLevel90Era(
+const eraCache = new WeakMap<object, number>();
+function ratingLogEpochMs(
   unit: Parameters<typeof unitLogInstant>[0],
-): boolean {
+): number {
   let v = eraCache.get(unit);
   if (v === undefined) {
     const at = unitLogInstant(unit);
-    const ms = typeof at === "object" && at !== null ? at.statedMs : at;
-    v = Number.isFinite(ms) && ms < LEVEL_90_ERA_EPOCH_MS;
+    v = typeof at === "object" && at !== null ? at.statedMs : at;
     eraCache.set(unit, v);
   }
   return v;
@@ -77,7 +89,10 @@ function isBeforeLevel90Era(
 /** The percent a rating buys after the diminishing curve (piecewise linear
  * on the curve's points; past the last point at the last segment's slope). */
 export function hastePercentFromRating(rating: number): number {
-  const x = rating / TABLE.hasteRatingPerPercent;
+  return diminishedSecondaryPoints(rating / TABLE.hasteRatingPerPercent);
+}
+
+function diminishedSecondaryPoints(x: number): number {
   const pts = TABLE.drCurve;
   for (let i = 1; i < pts.length; i++) {
     const [x0, y0] = pts[i - 1]!;
@@ -87,6 +102,21 @@ export function hastePercentFromRating(rating: number): number {
   const [xa, ya] = pts[pts.length - 2]!;
   const [xb, yb] = pts[pts.length - 1]!;
   return yb + ((x - xb) * (yb - ya)) / (xb - xa);
+}
+
+/** Level-90 starting mastery points from the logged stat block. Baseline
+ * mastery is added after diminishing the rating-derived points. */
+export function masteryPointsOf(
+  unit: NonNullable<Parameters<typeof hasteRatingOf>[0]>,
+): number | undefined {
+  const rating = statRatingOf(unit.info?.statValues, MASTERY_FROM_END);
+  if (rating === undefined) return undefined;
+  const epoch = ratingLogEpochMs(unit);
+  if (!Number.isFinite(epoch) || epoch < LEVEL_90_ERA_EPOCH_MS) return undefined;
+  return (
+    BASE_MASTERY_POINTS +
+    diminishedSecondaryPoints(rating / TABLE.masteryRatingPerPoint)
+  );
 }
 
 /** 1 + the haste the unit's logged rating alone gives (≥ 1); undefined

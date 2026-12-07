@@ -9769,3 +9769,7 @@ the shared healer-holder rule for Avenging Wrath and offensive racials.
 v707 (2026-12-07, GH #226): an Essence Break that builds the fourth Cycle
 of Hatred stack also returns 2.5 seconds to Eye Beam for Havoc four-piece
 holders, updating the cooldown shown on the `[PRESS]` line.
+
+v708 (2026-12-07, GH #227): Marksmanship Scatter Shot uses the logged
+level-90 mastery rating in the reach shared by CC context and eval. The
+result remains a range floor.
