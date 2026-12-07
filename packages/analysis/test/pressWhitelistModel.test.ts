@@ -768,6 +768,45 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
   });
 });
 
+describe("Chaotic Transformation — active Metamorphosis resets Blade Dance and Death Sweep (#226)", () => {
+  const havoc = (activeMeta: boolean, danceId = "210152") =>
+    makeUnit(PID, {
+      class: CombatUnitClass.DemonHunter,
+      spec: CombatUnitSpec.DemonHunter_Havoc,
+      info: { talents: [{ id1: 91024, id2: 112947, count: 1 }], pvpTalents: [] },
+      spellCastEvents: [
+        makeSpellCastEvent(danceId, T0 + 16_591, ""),
+        makeSpellCastEvent("198013", T0 + 21_043, ""),
+        ...(activeMeta
+          ? [makeSpellCastEvent("200166", T0 + 21_961, "")]
+          : []),
+        makeSpellCastEvent("210152", T0 + 22_204, ""),
+      ],
+      auraEvents: [row(LogEvent.SPELL_AURA_APPLIED, "162264", 21_043)],
+    });
+
+  it("96ada059 r1: the active landing returns both buttons; Demonic alone does not", () => {
+    const active = havoc(true);
+    for (const danceId of ["210152", "188499"]) {
+      const unit = havoc(true, danceId);
+      const entry = unitCooldownEntry(unit, combatOf(unit), danceId)!;
+      expect(pressReadyAgainAtSeconds(entry, 16.591)).toBeCloseTo(21.961, 6);
+      const passive = havoc(false, danceId);
+      const demonicOnly = unitCooldownEntry(passive, combatOf(passive), danceId)!;
+      expect(pressReadyAgainAtSeconds(demonicOnly, 16.591)).toBeGreaterThan(
+        22.204,
+      );
+    }
+    const sweep = unitCooldownEntry(active, combatOf(active), "210152")!;
+    expect(chargeSpendTimesOf(sweep)).toEqual([16.591, 22.204]);
+    const beam = unitCooldownEntry(active, combatOf(active), "198013")!;
+    expect(pressReadyAgainAtSeconds(beam, 21.043)).toBeCloseTo(21.961, 6);
+    expect(beam.casts[0]?.reductions).toEqual([
+      { atSeconds: 21.961, seconds: Number.POSITIVE_INFINITY },
+    ]);
+  });
+});
+
 describe("Cycle of Hatred under a Metamorphosis reset (codex review #3)", () => {
   it("seconds left before the reset read the press's own base", () => {
     const EYE_BEAM = "198013";

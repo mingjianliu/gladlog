@@ -1273,18 +1273,17 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     setBonus: DEVASTATION_4PC_CAUSALITY,
     note: "Causality — Fire Breath / Eternity Surge −0.4 s per enemy struck by Pyre (≤ 2 s)",
   },
-  // Chaotic Transformation (Havoc, 388112): "When you activate
-  // Metamorphosis, the cooldowns of Blade Dance and Eye Beam are
-  // immediately reset." The press is logged as the landing 200166 (191427
-  // never is); entering demon form through Demonic (Eye Beam itself) is no
-  // reset. Every Eye Beam pair under the 20 s floor has a 200166 between
-  // (dev 87, hold-out 64). Abyssal Gaze 452497 shares Eye Beam's category.
-  // Every Havoc unit holds it — no control group, none required.
+  // Chaotic Transformation (Havoc, 388112): active Metamorphosis resets
+  // Blade Dance and Eye Beam (DB2 tooltip, shared categories 1640 and the
+  // Eye Beam / Abyssal Gaze category). The press is logged by its landing
+  // 200166. Demonic (162264) only changes form. In 96ada059 r1, Death Sweep
+  // at 16.591 s was followed by Demonic at 21.043 s, active Metamorphosis
+  // at 21.961 s and Death Sweep again at 22.204 s (GH #226).
   "388112": {
-    targets: ["198013", "452497"],
+    targets: ["198013", "452497", "188499", "210152"],
     triggerCastIds: ["200166"],
     seconds: Number.POSITIVE_INFINITY,
-    note: "Chaotic Transformation — Metamorphosis resets Eye Beam",
+    note: "Chaotic Transformation — active Metamorphosis resets Eye Beam and Blade Dance",
   },
   // Time Walk (Mage, 1244087): "Alter Time resets the cooldown of Blink and
   // Shimmer when you return." Dummy only. The return is the end of the
