@@ -6,6 +6,125 @@ One section per release, listing every change and the commit behind it (on the
 `git log v<prev>..v<new>` basis; release and docs-only commits go under "Other").
 The release procedure is documented in `.claude/skills/release`.
 
+## v0.3.0 (2026-12-07)
+
+This release brings together the 12-02 pipeline round's two bundles — B284 (73 tickets, PROMPT_VERSION 694) and B285 (5 tickets, PROMPT_VERSION 696, which replaces the interim 695) — and commits from main and dev: Codex analysis repaired and surfaced in the report, buff-window fixes, signed in-app updates on macOS through Sparkle, a Windows installer smoke test and a cleaner managed-OBS shutdown. Corpus numbers below are on the 605-file and 1,215-file captures, written `605 | 1215`. User rulings set the scope where the facts alone could not: a round ends at the first death not traded within 5 s or when a player leaves; a racial control is a control; a dispel off a summon is printed but counted nowhere; a school-limited immunity is judged over its own up-time; a healing window stops at the round's end.
+
+Highlights:
+
+- **The analysis stops where the round was decided**: at the first death not traded within 5 s, or the moment a player leaves the arena. Nothing after it is read, `[MATCH END]` says where the log ran on to, and the report marks what came after.
+- **Signed in-app updates on macOS**: Settings → About → Check for updates downloads, verifies and installs a new version. Codex coach chat works again on current Codex CLIs, and the report shows how to set Codex up when the CLI is missing.
+- **Solo Shuffle rounds 2–6 in the character notebook**, each with its own result and date; death-recap notes in the GCD lanes become a small marker that no longer covers any cast.
+- **More fact lines say how things ended**: enemy defensives say how they were removed (590 | 657 lines), an Ice Wall says when it was dispelled or destroyed, kill attempts name the immunity they forced, and friendly heal procs print their own `[PROC]` line.
+- **Fewer phantom presses and wrong readings**: a press made while unseen gets its `[PRESS]` line, a racial control files as a control, one press that writes two cast rows is one press, and the HP on a press line no longer jumps back because of a heal that landed after it.
+- **Cooldown and duration fixes**: the Unholy plagues and Wither, Heroic Leap under Time Spiral, Blazing Barrier, Alter Time's reset, the knockback DR family and cooldown reductions after the round was over.
+
+Review and checks: every ticket had a codex review of its branch, and each bundle had an assembly review and a check on both captures (every changed line kind accounted to its tickets, gates identical, every rise in a scan count explained). The wide check over 728 logs on the final head ran 77,546 → 3,444 in-total violations; the parser oracle found 0 new diffs over 1,244 pairs. What was found and not fixed is recorded for the next round (among them: an interrupted Fire Breath and its retry logged in the same millisecond still leave Scouring Flame `[UNUSED]`). T511 — a kill attempt naming the absorbed amount of a shield the target pressed on itself — is not in this release.
+
+### Desktop — updates and AI backends
+
+- `9d1775eab` **Signed in-app updates on macOS** (Sparkle): Settings → About → Check for updates shows the new version and installs it; the download is verified with gladlog's release key and the app offers to restart. A Mac build from before this release needs one manual upgrade to get the button.
+- `023040949` **Codex analysis repaired.** When the Codex CLI is missing, the match report says how to set it up (Settings → AI analysis); a command path set for one backend stays with that backend, so a Codex override runs the right executable; and coach chat resumes on current Codex CLI versions.
+
+### Desktop — report, notebook and stored matches
+
+- `13cd0ea54` `3772bd7be` `ec1f55acb` **Solo Shuffle rounds 2–6 appear in the character notebook** with their own result and date, and "open match" opens the lobby on that round. The first launch after updating rebuilds every Solo Shuffle's round index once in the background — one match at a time; quitting pauses it.
+- `13cd0ea54` `070c4f62a` `ec1f55acb` Death-recap notes in the GCD lanes are now a small marker on the death line; hover or focus it to read the note, and it can be dismissed. No cast block is covered any more, and clicks reach the casts.
+- `13cd0ea54` The character switcher keeps the page's character listed in a narrowed period, a spec icon no longer lags behind its title, and the batch bar folds after an empty start.
+- `f0b4caaae` `0f22e8197` `7b2bae38b` `57a3242dc` `d5bd4c190` `80487d4bb` `35c37a80f` `47ecd8c26` The header's finish link and the replay's jump go to the death that decided the round — in a won round, the enemy death, not our earlier traded one — falling back to the headline death when every death was traded or a player left (rulings R160, R161). The jump is hidden when that unit has no replay track. Finish links off the deciding death on the 605: 1 → 0.
+- `39c2f147f` Matches stored by v0.1.29 or earlier get their shields back in the healing-received report: the first time such a match is opened, its absorb rows are completed from the raw log kept beside it (raw.txt is only read). Matches stored since v0.1.30 are not changed.
+- `e66461ce9` `1357f29bf` An older stored Solo Shuffle reads its lobby date from round 0, so a fact dated by a game patch no longer switches sides between rounds; a repair that rewrites a stored shuffle rebuilds its round index too.
+- `2ca07cf7f` Unstable Affliction's dispel backlash is its own ability in the report's damage tables and key-moment titles too — `Unstable Affliction (dispel backlash)` (user ruling 2026-12-05).
+
+### Desktop — reliability and release checks
+
+- `cbb085475` Managed OBS: quitting the app fences off new recording work, so no recording starts after shutdown; a start or split is confirmed by OBS's file events while its reply is pending, and a best-effort chapter request no longer holds up closing the recording.
+- `cbb085475` A Windows installer smoke test installs the built app with both installer languages and checks that interactive and silent reinstalls keep the saved language.
+
+### AI analysis — where the round ends
+
+- `f30379e48` `a9da6d3fd` `a9dcc9b40` `6630edc75` `3e65d6465` `b1064f4a5` `81d7df5ae` `9c74edda1` `8b1371e7e` `57b5b98e5` `b1b6635f2` `a7b79d2fe` `3f310a6f3` **The analysis stops where the round was decided.** Outside Solo Shuffle, a round ends at the first death that is not traded within 5 s — a trade keeps both deaths and reads on — or at the moment a living player leaves the arena; a Solo Shuffle round, which already stopped at its deciding death, is also cut by a leave (rulings R125, R131). Nothing after that point is read for anyone: a player who has left no longer has cooldowns "ready" for a teammate dying later. `[MATCH END]` says where the log ran on to — `(the log runs on to m:ss; nothing after this death is read)` (ruling R132) — and the legend states the rule. 1,125 | 435 match contexts change.
+- `9647a344f` `135b6d165` Every other reader follows that end. In the report, death cards, key moments, dispel, kick and CC-chain entries and pressure bands after it are still listed, marked as after the analysed end (ruling R137), and rates are over the analysed span; the window and deep-dive packs sent to the AI are cut like the prompt. A `[RES]` row before the end prints exactly what the uncut log prints (0 differences over 192,184 | 74,433 owner-seconds; rulings R148, R152, R154, R157).
+- `6ee275e3b` `bbe99433c` A healing cooldown's `[HEALING]` window that the round's end cuts short ends there, its last bucket marked `(round over)` — `10–12.3s: 4.1k HPS (round over)` — so no 0.0k bucket prints past the end and no heal after it counts (buckets past the end 69 | 67 → 0; 77 | 54 lines gain the mark). A buff whose removal the cut round does not log reads its hard-cast length, not a talent proc's; the `[MANA]` line reads the same window (rulings R163, R164, which replace the interim v695 reading).
+- `be93c756f` `29344f82c` Cooldown readings no longer count reductions that happen after the round is over (a Solo Shuffle round ends at its deciding death): a cooldown's "back m:ss" and remaining time are no longer shortened by what the player did after the round was decided (rounds with a changed line 192 | 143).
+- `1b205497b` A press after the round's end no longer answers an enemy burst.
+- `5d607f934` `d7e3aec22` `43acc97b6` Hidden-press and no-charge readings stop at the round's end, and so do the "cast k of n" counts on `[ENEMY CD]`, `[ENEMY HEAL CD]` and `[ENEMY UTILITY]` (147 lines in 21 rounds on the 605); the purge count reads only the round's units.
+- `2d71859f8` `a7fc054a8` A warlock's pet first seen after the round's end is not part of the round: a Sayaad summoned between rounds no longer appears in the roster or decides whether the team can purge (roster lines changed in 8 | 6 rounds).
+- `cbbbb5461` A player who leaves a decided match is reset to full HP by the game; that reset is no longer read as HP, so the last reading stays the last real one (12 | 13 readings that read the reset's 100 %).
+- `20763b30c` `f8e305c82` `8ae031989` `ddc2235b4` The `[MATCH END]` HP row is read at its printed second, as the `[STATE]` line of that second is (rows that disagreed 3,172 | 2,859 → 0).
+- `39d808fb0` `8fedcd811` The match-end HP row shows "ghost" for a Holy Priest in Spirit of Redemption, matching the state line of the same second, instead of an HP number (150 | 45 rows → 0).
+- `0d6025276` A short Solo Shuffle round whose dampening did climb no longer says it "ended before dampening ramped"; the line gives the start and the end value instead (54 | 96 prompts).
+
+### AI analysis — kill attempts, saves and defensives
+
+- `de8f07900` `d369ab7bd` `ebfa3df77` `e60881732` `a202ee49e` `5b330af55` `a98dfb36e` `82966b2cf` `745ceb718` **A kill attempt that forced an immunity names it** — `forced a full immunity (Peaceweaver, a win — re-open after it drops)`. A school-limited immunity (Cloak of Shadows, Blessing of Protection, Peaceweaver, Spellwarding …) counts by the in-school share of the damage over its own up-time inside the attempt; with nothing landed while it was up, it counts only if it refused an attack (rulings R133, R162, R165). 529 | 389 attempts' lines change, most of them only gaining the name.
+- `9a436fe3e` Kill or Be Killed and Purgatory keep their holder alive for as long as the aura runs: the holder is no longer "defenseless" then, and a kill attempt over it no longer reads as "not enough damage" (user ruling 2026-11-28).
+- `8e5690485` `425a603db` `70416208b` A ready baseline defensive the player never pressed this round counts as available: STAYED IN no longer says "no defensive CD available" while one was ready (31 | 20 → 0), and the death card and the deep dive read the same (ruling R5).
+- `53b6f3f38` `2415b4343` `3cffd3442` `d1636efb7` `3d605bd07` `2dc72b1ff` `be8d49398` A "cheaper alternative" is one that was ready at the press, even a short ready stretch (missed 20 | 17 → 0); a multi-charge one needs a charge at that instant (4 | 7 → 0); the death card offers a cheaper save only if it was ready while its holder was free to press it (2 | 0 → 0).
+- `412e66719` `13f1ecc4b` `95b8eaa53` An ally's 15 % copy of an Evoker's Obsidian Scales is no longer counted as a major defensive: `[STACKED DEFENSIVES]` no longer pairs it with a real wall (−26 / +6 | −216 / +40 lines), and a crisis it covered is no longer skipped by the held-cooldown check. An Evoker's own Stasis release whose replayed heals landed on the player in danger now counts as answering that crisis.
+- `2758f4c4f` `85f2a7d04` A friendly low-health heal proc — Nature's Guardian, Blood Draw, Veteran Vitality — prints its own `[YOU] [PROC]` / `[TEAM] [PROC]` line, as the enemy side already did (188 | 169 lines).
+- `e8b7f842f` `fc2f1c4eb` `c8a534231` `b9dfd6506` `768c39c25` `8d64493b4` `ba781223d` `4abf9bd4b` `1ac9b9755` `e32623675` `417997464` The HP printed on a press line no longer jumps back to an older reading because of a heal that landed right after the press. A Healthstone (or a Power Word: Radiance) used just before another button is no longer mistaken for that button's own heal, so the line shows the HP after it (rulings R130, R146; 32 | 26 lines).
+- `106d180d9` `357dc7778` `[BUFF FADED] … (expired, estimated)` is no longer printed while the next press's refresh keeps the buff up, and Touch of Karma's `(used up — absorbed N)` includes the hit that used it up (558k → 613k in one case).
+
+### AI analysis — controls, kicks and Grounding Totem
+
+- `448b9890a` `43afd5a42` `20f661ae8` `f5d80d955` `8daa9e5d9` **Racial controls file as controls** — Bull Rush, War Stomp, Haymaker, Quaking Palm: ours print `[YOU] [CC]` / `[TEAM] [CC]` lines with `[hit no enemy player]` when they caught nobody, an enemy's has no line of its own like an enemy class control, and CC USE counts them (ruling R127; racial `[PRESS]` lines 262 | 206 → 0).
+- `e0f0d6ef2` `d20a4d7dd` `9f9cfacc7` `cba7ea9c3` `f04cdc3a7` `2b972cdb5` An area control whose stun was logged a few milliseconds into the next second — Psychic Scream, Leg Sweep, Chaos Nova, Shockwave, War Stomp … — folds into its cast line instead of printing a separate `[CC CAST]` line (40 | 30 → 0).
+- `3fae6e724` `26de4c75a` `63037d14a` Once a control has landed on a unit, a later immunity to the same aura on that unit is no longer tagged as the press being refused (Snowdrift, Song of Chi-Ji; ruling R129; 16 | 9 lines).
+- `03144b1e2` Axe Toss's interrupt part refused by an immunity is no failed control: the `[CC NOT LANDED]` lines go (6 on the 605) and the owner's view prints the `[KICK]` line instead (7 | 1).
+- `8c65bfd72` `ef1a79edc` `18dab446e` `15c13588b` A silence's `[CC BOOKMARK]` run needs a cast the silence could have stopped inside that run; a bar a teammate kicked counts.
+- `40547f5e1` A ready kicker with no position sample makes the kick-eaten count of kickers in range unknown instead of stating it exactly (14 | 20 menu rows).
+- `9bc0d42eb` A kick refused by a reflect or an immunity is not "baited" (25 | 26 kick-eaten rows), and an enemy Impending Victory prints `Impending Victory (heal Nk)` on its `[ENEMY DEF]` line (1,295 | 819 lines).
+- `9e6e9907a` `a0ac07836` The knockback DR family comes from the game's own data (DB2 DiminishType 8): Typhoon, Thunderstorm, Gorefiend's Grasp, Wing Buffet, Rising Dragon Sweep and the rest now share their DR (applications with no DR category 683 | 844 → 0).
+- `75f985fcb` `3382c4c5f` `303166196` `66af64ae7` A Warrior's Charge is now one press. Its arrival, logged as a second Charge row, no longer reads as a second Charge: a root that caught the warrior mid-charge no longer says they cast Charge while rooted, and cohort openers no longer show "Charge → Charge".
+- `c568d27b1` An attack refused by an immunity is no longer counted as landing because the next cast of the same spell hit. The "into <defensive>" lines count it as refused.
+- `9d720e8da` `af009f9a1` `1c881b35d` `abf3b8c2d` `c51dee245` `[GROUNDED]` is no longer printed when a Grounding Totem merely stood in an area effect that also hit a player (a Binding Shot, a trap already on the ground): only a spell the totem actually took for the team is listed (13 | 3 → 0).
+- `97c88926a` `37d80e7be` A pet's control eaten by a Grounding Totem (a Felguard's Axe Toss, a Succubus' Seduction) is now credited to the shaman as an avoided control, named by the pet's owner.
+- `21255ef47` `9291025b2` `608b0ab03` `9f68e41ed` A Freezing Trap eaten by a Grounding Totem keeps its "avoided" credit even when the hunter's next trap lands on the shaman later. Roots eaten by the totem are still listed as grounded and earn no credit (ruling R143).
+
+### AI analysis — dispels, reflects and enemy lines
+
+- `3df8cb8c7` `e19991e58` `bfe10046b` An enemy defensive whose label gives no length (a spell reflect, a dodge, a heal) now says how it ended when the log shows why: "Nether Ward (spell reflect — dispelled by …)", "stolen by …", "ended at death", or "still up when the round ended". One the player cancelled early says nothing more (590 | 657 lines).
+- `88e07ad9c` An Ice Wall that a Mass Dispel takes down early now says so: its line reads "lasts 15s — dispelled at m:ss" instead of the full 15 s (4 | 3 walls).
+- `0e6fc25e9` `d47011035` `a78f45768` `f32211cbc` An Ice Wall that is broken down early now says so: its line reads "lasts 15s — destroyed at m:ss" (24 | 23 walls; ruling R135). A wall that stands its full 15 s, or falls with its mage's death, is unchanged.
+- `c60c9c1e0` `3e8b614c7` `824da3b44` `20ec377ab` `b6332ac85` `6c0fca730` `bce2d0bd0` `6f0239407` `7eb00cb0d` A dispel or purge off a player's summon — a pet, a totem, an Ice Wall — is printed on `[MINOR DISPELS]` naming the summon, and counted nowhere (ruling R124); passive procs and riders off a summon stay unprinted (user ruling 2026-12-03), and Mass Dispel's effect rows fold into its press.
+- `9c80c52e8` `c893b8fa9` `bb2473b07` `b1ff01804` Unstable Affliction's dispel backlash is its own entry in Top sources, the death lines and `[KILL]`, still counted in total damage (rulings R126, R159; 57 | 78 lines).
+- `054f01a79` `efdda3a14` `e1c8a3519` `[REFLECTED]`: one press and its companion damage are one line even when one part passes the 5 % floor alone, and Spell Reflection returns the log does not split are one line that says so (4 | 5 lines).
+- `9c964dd14` `cc6f7173e` An offensive debuff that Reverse Magic sent back to its caster is no cooldown of that caster (ruling R128; no printed line changes on either capture).
+- `a82afff7e` An enemy Dark Pact refused by an immunity now reads refused: another unit's shield eating the warlock's hits is no landing.
+- `33275b845` `465d3ed24` Two legend entries: `(heal Nk)` on `[ENEMY DEF]` is Impending Victory's own heal, a fact only; and a `[HEALER EXPOSURE]` label (Critical / High / Moderate / Low) is relative to the whole round's average damage rate.
+- `825609afb` `05f464e84` `17dc27971` A press under a talent's variant spell id is the ability's press: Scouring Flame no longer reads `[UNUSED]` when Fire Breath under Font of Magic purged (4 | 8 lines), a cut empower hold spends no purge charge, and Breath of Eons triggers Terror of the Skies.
+
+### AI analysis — cooldowns, durations and press lines
+
+- `22a6db151` `836676456` `84ee1e64e` `caa42c85e` `9f5d3b989` `80e24d5b7` `50a655b15` A press made while its player was out of the log's sight gets its `[PRESS]` line, tagged `[pressed while unseen]`; an aura that nothing presses is no hidden press (missing lines 1,057 | 927 → 0).
+- `049a046f5` One button press that writes a second cast row under another id is one press — Flame Shock, Greater Invisibility, Intervene, Shuriken Storm, Skull Bash, Voidblade and Pierce the Veil, Consuming Fire (8,141 | 6,596 doubled rows at the issue's count).
+- `bbbf82c86` `b574b19e8` `647265191` `2a89b780a` `53978e1d9` Virulent Plague and Dread Plague grow by what the spells say extends them — Death Coil, Epidemic, Necrotic Coil and Graveyard +1 s per hit, Blightburst +3 s per Putrefy explosion, Infliction of Sorrow +3 s per Vampiric Strike hit (plagues past their priced length 1,814 | 995 → 1,176 | 529).
+- `7a1d91834` `674fef269` `d0accccda` `eb753f369` `ad4ad6311` Scalding Flames gives Wither +3 s for Destruction (Wither past its priced length 709 | 782 → 328 | 356).
+- `dcc39d47c` `a9ab8ff45` A DoT that another spell re-applies starts over there: Flame Shock through Lava Lash (Molten Assault), and Unstable Affliction's own re-application (Unstable Affliction past its length 40 | 23 → 2 | 0).
+- `31eb73acb` A periodic copy whose removal the log never wrote ends at its last tick (Dawnlight held open 17 | 22 → 0).
+- `2cfd1787c` `58b4e083a` `2411d0922` A Heroic Leap made under an ally's Time Spiral is free, and prints as Heroic Leap's `[PRESS]` again (impossible re-leaps 1 | 12 → 0).
+- `0d6d47d05` `bbbfb001c` `e75290fbe` A Heroic Leap pressed for free under an ally's Time Spiral is now listed at the second it was pressed, not the second it landed (up to one second later; 2 | 13 lines).
+- `f55d44923` Alter Time's reset of Blink and Shimmer (Time Walk) is no longer given when an enemy dispelled or stole the Alter Time — the game refuses those presses.
+- `ce7199a42` `32629cdc8` Barrier Diffusion gives Blazing Barrier nothing back; the game refused presses the model had ready (126 | 16 → 0).
+- `09ada7a29` European logs of 2026-08-18 read the Retribution hotfix's old side until it went live there the next morning: Divine Protection 63 s, Blessing of Sacrifice 60 s.
+- `a15ebfa38` `573af139a` `89f97c66b` A spell released from Stasis prints no fresh `[YOU] [CD]` / `[YOU] [CAST]` line and is not counted in a folded `(xN)` (16 | 91 → 0; folded 34 | 132 → 0).
+- `b575f01b0` A `[STATE]` second with no HP reading before it reads the first reading after it, not a later one in the same millisecond (7288b7c7 r0 1:56: 80 % → 77 %).
+
+### Other
+
+- `a0d7f6cdb` `ea041d929` PROMPT_VERSION 694 (bundle 1) and 696 (bundle 2); this release commit: version 0.3.0 and the CHANGELOG.
+- `896f07f46` `045f3769a` `509942bc7` `e51e55b70` `4ee66f1db` `311350d4d` `3a64e1ee5` Prompt-version history entries for bundles 1 and 2.
+- `4a86ef24e` `2db1f44b8` `dc3dac143` `7c0f7a89b` Documentation: a duplicated predicate-index paragraph removed, Essence Break's early Cycle of Hatred stacks recorded as known open, and a parallel-sessions note.
+- `0039c1147` `aa2176d06` `cf734db71` `b3c0ce9dd` `989d64e0c` `114d2497d` `e284ac89f` `35c37a80f` `d622743a3` `745ceb718` `417997464` `3f310a6f3` Bundle assembly fix-ups: import order, predicate-index rows, two Chinese goldens edited in place, and tests repinned to the final rulings.
+- `cb0620336` `b407c21ce` `70ce1c277` `c962f56d3` `a491bb311` `2d4e4a7b6` `2c73b22da` `8667e7f32` `59f71a0b6` `5a9e87fab` `1d20d3fd0` `a815fe646` `1e7fbedda` `50a655b15` Corpus tooling reads every log line by line, never as one string (a 569 MB archive now reads 66 rounds instead of none), and fails loudly on an empty, gzipped-as-text or unreadable input instead of reporting zero.
+- `1d822242f` `f3cd60050` A verify walk that was stopped resumes with only its missing chunks, with reports byte-identical to an uninterrupted run.
+- `d1e281668` `d302a8c23` `0a2afdf4f` `989d64e0c` `83802337a` `03519b230` `95c10db5c` `5f27fb57f` `b41c984f9` `37a9b253e` `3b7e1a52a` `4089bedcd` `6ef273895` `c6334aea6` `4b57057d4` `fdc910e2a` `379ddf29c` `31a0b20a7` `cfb25d1fa` `135b6d165` Scan gates read the producer's own predicates: inventory checks leave the violation total, regional go-live bands and round ends follow the product, and three wide-capture rises were check lag. Along the way an interrupted empower hold is no longer read as a full-level press.
+- `c188a9499` The recast-floor generator no longer pairs undated presses.
+- `b00ef40af` `6746baf2e` Data generation fails without a pinned game build instead of taking Wago's latest.
+- `347084ec0` `1a5132073` `e80a8414e` Desktop tests run in a private temporary folder removed afterwards (444 leftover entries per run → 1).
+- `c3bfd507c` `6ee275e3b` `cbb085475` The AI settings visual baseline, and regression tests for the Codex override and resume, an old shuffle's migration before notebook navigation, the burst ledger's healer overlaps, undated recast windows and the Fire, Frost and Arcane barrier cases.
+
 ## v0.2.1 (2026-12-03)
 
 A patch on v0.2.0 for two problems found after it shipped, plus an update of the AI model lists (PROMPT_VERSION 692 → 693). Corpus numbers are on the 605-file and 1,215-file captures, written `605 | 1215`.
