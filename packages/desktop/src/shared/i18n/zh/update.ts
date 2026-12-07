@@ -1,9 +1,10 @@
 // Baseline (zh) dictionary for the `update.*` namespace: the top-bar update
 // banner and the update row on the settings page.
 export const zhUpdate = {
-  "update.disabled.platform": "仅 Windows 安装版支持自动更新",
+  "update.disabled.platform": "此版本不支持应用内更新",
   "update.disabled.portable": "绿色版(zip)不自动更新,请改用安装版",
   "update.disabled.dev": "开发模式不检查更新",
+  "update.macCheck": "检查是否有新版 gladlog",
   "update.checking": "正在检查…",
   "update.downloading": "正在下载 {version} · {percent}%",
   "update.readyOnQuit": "新版 {version} 已就绪,退出时安装",

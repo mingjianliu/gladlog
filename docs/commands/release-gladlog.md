@@ -20,7 +20,7 @@ prohibition on reusing a version. Argument: the target version, e.g. `0.1.28`
   user says "overwrite N" *and* has been told the consequence (every machine
   already on `vN` compares version numbers, matches, and never receives the fix).
 - The CHANGELOG section format, and syncing it onto the GitHub Release.
-- Asset acceptance: the **7 required assets**, and the character-exact
+- Asset acceptance: the **8 required assets**, and the character-exact
   `latest.yml` ↔ asset-name cross-check. `latest.yml` is the auto-update
   lifeline — if it is missing or its `path`/`url` disagree with the real asset
   names by one character, every Windows client fails its update check silently
@@ -30,6 +30,12 @@ prohibition on reusing a version. Argument: the target version, e.g. `0.1.28`
   matches the headSha you pushed (a watcher exit was misreported as green on
   2026-08-11). If the tag push does not deliver a run at all, fall back to
   `gh workflow run build.yml --ref <tag>`; never re-push the tag.
+
+## Mac update signing
+
+The macOS job reads the repository Actions secret `GLADLOG_MAC_UPDATE_SEED`, a base64-encoded 32-byte Ed25519 seed. Keep a protected backup and reuse the same key for subsequent releases. A different seed breaks the chain of trust for installed clients. For initial setup, generate the seed in a private file with `openssl rand -base64 32` and pass that file on stdin to `gh secret set GLADLOG_MAC_UPDATE_SEED`. The package step receives only the derived public key.
+
+Sparkle checks the signed `appcast-arm64.xml` from the latest stable GitHub Release. Its enclosure points to that release’s signed DMG. A local Mac build includes the updater when `GLADLOG_MAC_UPDATE_PUBLIC_KEY` is set during packaging.
 
 ## Release-notes install footer (append under the changelog body)
 

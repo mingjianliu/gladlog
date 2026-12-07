@@ -78,7 +78,7 @@ gh release view v0.1.X --json assets -q '.assets[].name'
 另一条 run 或提前退出。所以上面第三行是必需的 —— `headSha` 必须等于你打 tag 的那个
 commit,`conclusion` 必须是 `success`,两样都对上了才算数。
 
-必须见到下列 7 个资产,逐字符核对:
+必须见到下列 8 个资产,逐字符核对:
 
 - `gladlog.Setup.0.1.X.exe` —— 安装包
 - `gladlog.Setup.0.1.X.exe.blockmap` —— 差分下载用
@@ -86,11 +86,12 @@ commit,`conclusion` 必须是 `success`,两样都对上了才算数。
 - `latest.yml` —— **自动更新的命门**,漏传的后果是所有 Windows 客户端静默检查失败
 - `gladlog-0.1.X-arm64.dmg`
 - `gladlog-0.1.X-arm64-mac.zip`
-- `latest-mac.yml` —— mac 侧同款,当前 mac 不启用自动更新,留着以备将来买证书
+- `latest-mac.yml` —— electron-builder 生成的 Mac 元数据
+- `appcast-arm64.xml` —— Sparkle 验签的更新清单，enclosure URL 必须指向本次发布的 DMG
 
 少了 = 某平台构建挂了,`gh run view $RUN --log-failed` 查。
 另外还会带上 mac 侧的 `*-arm64.dmg.blockmap` / `*-arm64-mac.zip.blockmap`,
-有无都不影响(mac 不走自动更新),不作硬门。
+Sparkle 下载清单指定的完整 DMG，无需 blockmap。
 
 **再加一条名字一致性核对**(比比对 sha512 更早暴露问题):
 

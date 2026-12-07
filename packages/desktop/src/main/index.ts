@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import datagenManifest from "@gladlog/analysis/src/data/datagen-manifest.json";
 import { app, BrowserWindow, safeStorage, screen } from "electron";
 import log from "electron-log/main";
-import { readdirSync } from "fs";
+import { existsSync, readdirSync } from "fs";
 import { dirname, join } from "path";
 
 import type { LogsStatusSnapshot } from "../preload/api";
@@ -30,6 +30,7 @@ import {
   withEffectiveLanguage,
 } from "./language";
 import { createLearningService } from "./learning";
+import { createMacUpdater } from "./macUpdater";
 import {
   assembleManagedRecording,
   createManagedAssemblyState,
@@ -361,8 +362,18 @@ const updaterEnv: UpdaterEnv = {
 // can only be hit by a malformed GLADLOG_UPDATER_TEST_FEED on a packaged
 // build (an internal test knob), never by an ordinary user, so a loud startup
 // failure is the correct trade-off, not a bug to fix.
+const macUpdates =
+  app.isPackaged &&
+  process.platform === "darwin" &&
+  existsSync(join(process.resourcesPath, "mac-update.node"));
 const updaterGate = evaluateGate(updaterEnv);
-let updaterService: UpdaterService | null = null;
+let updaterService: UpdaterService | null = macUpdates
+  ? createMacUpdater(
+      process.resourcesPath,
+      () => settings.get().autoCheckUpdates,
+      pushUpdateState,
+    )
+  : null;
 
 function pushUpdateState(state: UpdateState): void {
   win?.webContents.send("gladlog:update:state", state);
@@ -385,6 +396,7 @@ const updaterFacade = {
 };
 
 async function initUpdater(): Promise<void> {
+  if (macUpdates) return;
   if (!updaterGate.ok) {
     log.info(`[updater] disabled: ${updaterGate.reason}`);
     pushUpdateState(updaterFacade.getState());
