@@ -44,7 +44,7 @@ import { unitLogInstant } from "../utils/talents";
 import {
   immunityMaskStopsSchool,
   MITIGATION_TABLE,
-  mitigationPctFor,
+  mitigationPctBoundsFor,
 } from "./mitigationData";
 import { talentMitigationModifiersFor } from "./talentMitigationModifiers";
 
@@ -101,7 +101,7 @@ export function resolveMitigation(
   const entry = MITIGATION_TABLE[spellId];
   if (!entry) return undefined;
   // carrier pricing stays in ONE accessor (shared-predicate rule)
-  const pct = mitigationPctFor(
+  const { pctMin, pctMax } = mitigationPctBoundsFor(
     entry,
     ctx.carrierIsCaster,
     entry.datedPct ? mitigationLogMs(ctx) : undefined,
@@ -118,16 +118,18 @@ export function resolveMitigation(
   // DB2 Smoke Screen 430709 effect #1 (aura 4, points 50) scales the PvP
   // base. Shell Cover is a different hero tree, so its modifier never
   // applies to this copy. Keep the fractional strength for arithmetic.
-  const base = smokeScreen ? pct / 2 : pct;
+  const multiplier = smokeScreen ? 0.5 : 1;
   const components: IResolvedMitigationComponent[] = [
     {
-      kind: pct >= 100 ? "immunity" : "pct",
+      kind: pctMin >= 100 ? "immunity" : "pct",
       schoolMask: entry.schoolMask,
-      pctMin: base,
-      pctMax: base,
+      pctMin: pctMin * multiplier,
+      pctMax: pctMax * multiplier,
     },
   ];
-  const unresolved: string[] = [];
+  const unresolved: string[] = pctMin === pctMax
+    ? []
+    : [`mitigation ${spellId}: hotfix rollout window`];
   // the whole reduction is a talent's (Fade = Translucent Image, GH #126 row
   // 203): a caster without it gets 0, an unknown one 0 as the claim and the
   // table value as the ceiling

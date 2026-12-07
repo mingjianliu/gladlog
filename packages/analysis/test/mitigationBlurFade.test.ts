@@ -90,6 +90,62 @@ describe("Blur + Desperate Instincts", () => {
       }),
     ).toBe(15);
   });
+
+  const regionalContext = (
+    region: string | undefined,
+    statedMs: number,
+    spec: string,
+    holds: string[],
+  ) => {
+    const logClockOffsetMs = 6 * 60 * 60 * 1000;
+    return {
+      carrierIsCaster: true,
+      caster: Object.assign(caster(spec, holds), {
+        logRegion: region,
+        logClockOffsetMs,
+      }),
+      atMs: statedMs - logClockOffsetMs,
+    };
+  };
+
+  it.each([
+    ["EU", Date.UTC(2026, 7, 25, 18, 25), "577", ["205411"], 35],
+    ["US", Date.UTC(2026, 7, 25, 18, 25), "577", ["205411"], 25],
+    [undefined, Date.UTC(2026, 7, 25, 18, 25), "577", ["205411"], 25],
+    ["EU", Date.UTC(2026, 7, 26, 0, 39, 32, 984), "577", ["205411"], 35],
+    ["EU", Date.UTC(2026, 7, 26, 3, 6, 34, 154), "577", ["205411"], 25],
+    ["CN", Date.UTC(2026, 7, 26, 9, 50), "1480", [], 25],
+    ["CN", Date.UTC(2026, 7, 26, 14, 4, 14, 926), "577", ["205411"], 35],
+    ["CN", Date.UTC(2026, 7, 27, 12, 11, 41, 865), "1480", [], 15],
+  ])(
+    "prices region %s at stated instant %d for spec %s",
+    (region, statedMs, spec, holds, expected) => {
+      const ctx = regionalContext(region, statedMs, spec, holds);
+      const resolved = resolveMitigation("198589", ctx)!;
+      expect(strongestComponentPct(resolved)).toEqual({
+        pctMin: expected,
+        pctMax: expected,
+      });
+      expect(resolved.unresolved).toEqual([]);
+      expect(wallDoorPct("198589", ctx)).toBe(expected);
+    },
+  );
+
+  it.each([
+    ["EU", Date.UTC(2026, 7, 26, 0, 39, 32, 985), "577", ["205411"], 25, 35],
+    ["CN", Date.UTC(2026, 7, 27, 12, 11, 41, 864), "1480", [], 15, 25],
+  ])(
+    "retains both possible strengths for region %s during the rollout",
+    (region, statedMs, spec, holds, pctMin, pctMax) => {
+      const ctx = regionalContext(region, statedMs, spec, holds);
+      const resolved = resolveMitigation("198589", ctx)!;
+      expect(strongestComponentPct(resolved)).toEqual({ pctMin, pctMax });
+      expect(resolved.unresolved).toEqual([
+        "mitigation 198589: hotfix rollout window",
+      ]);
+      expect(wallDoorPct("198589", ctx)).toBe(pctMin);
+    },
+  );
 });
 
 describe("Fade is Translucent Image's 10 %", () => {

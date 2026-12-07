@@ -2,18 +2,27 @@ import {
   HOTFIX_2026_08_25_EPOCH_MS,
   type ILogDatedNumber,
   logDatedNumberAt,
+  logIsFrom,
   type LogInstant,
   UNDATED_LOG_INSTANT,
 } from "../utils/logEra";
 import { ownEffectAurasKeyedBy } from "./castEffectAuras";
 import generated from "./mitigationGenerated.json";
 
+interface IRegionalRollout {
+  lastBeforeMs: number;
+  firstSinceMs: number;
+}
+
 export interface IMitigationEntry {
   /** Base table value, 0–100; immunities = 100. Dated rows keep this value
-   * for membership and read their application value through `mitigationPctFor`. */
+   * for membership and read their application value through `mitigationPctBoundsFor`. */
   pct: number;
   /** PvP base reduction by log date, before adding caster talent modifiers. */
-  datedPct?: ILogDatedNumber;
+  datedPct?: ILogDatedNumber & {
+    /** Observed bounds on this rule's rollout, in stated log instants. */
+    regionalRollouts?: Readonly<Partial<Record<string, IRegionalRollout>>>;
+  };
   /** School mask this applies to, same bit semantics as the log's
    * spellSchoolId (0x7F all / 0x7E magic only / 0x1 physical only). */
   schoolMask: number;
@@ -108,8 +117,10 @@ export const MITIGATION_OVERRIDES: Record<string, IMitigationEntry> = {
   // Blur casts 198589, which triggers 212800's all-school aura 87 (−25).
   // GH #247: both specs' PvP auras (1256955 / 1256964) add +10 to that
   // signed effect through class mask 67108864 after the August 25 hotfix.
-  // Use the shared hotfix cutover. The verified matches bracket the change,
-  // with no per-region switchover time for Blur.
+  // Use the August 25 cutover for the existing fallback. EU and CN maintenance
+  // is bracketed by damage readings on either side (#247). The gap between
+  // these stated log instants leaves the base uncertain; the rollout is
+  // specific to Blur so the other August 25 rules keep their own dating.
   "198589": {
     pct: 25,
     schoolMask: 0x7f,
@@ -117,6 +128,16 @@ export const MITIGATION_OVERRIDES: Record<string, IMitigationEntry> = {
       cutoverEpochMs: HOTFIX_2026_08_25_EPOCH_MS,
       before: 25,
       since: 15,
+      regionalRollouts: {
+        EU: {
+          lastBeforeMs: Date.UTC(2026, 7, 26, 0, 39, 32, 984),
+          firstSinceMs: Date.UTC(2026, 7, 26, 3, 6, 34, 154),
+        },
+        CN: {
+          lastBeforeMs: Date.UTC(2026, 7, 26, 14, 4, 14, 926),
+          firstSinceMs: Date.UTC(2026, 7, 27, 12, 11, 41, 865),
+        },
+      },
     },
   },
   // NOT Greater Invisibility 110959 (user ruling R58, 2026-11-18): it had a 60 % row here from
@@ -260,21 +281,53 @@ export const DEFLECTION_IDS: ReadonlySet<string> = new Set(
 );
 
 /**
- * The percentage an aura is worth on the unit that carries it — the single
+ * The percentage bounds an aura is worth on the unit that carries it — the single
  * predicate for pricing a mitigation aura found ON a unit (burst ledger
  * `defensivesHit`, the kill-attempt "popped a defensive" attribution, the
  * death-window mitigation audit). A cooldown IN HAND uses the caster's
  * own value; only an aura observed on somebody else can be the
  * shared copy, and only entries that declare `pctOnOthers` have one.
  */
+export function mitigationPctBoundsFor(
+  entry: IMitigationEntry,
+  appliedToCaster: boolean,
+  at: LogInstant = UNDATED_LOG_INSTANT,
+): { pctMin: number; pctMax: number } {
+  const dated = entry.datedPct;
+  if (!appliedToCaster && entry.pctOnOthers !== undefined) {
+    return { pctMin: entry.pctOnOthers, pctMax: entry.pctOnOthers };
+  }
+  if (
+    dated &&
+    typeof at === "object" &&
+    at.region &&
+    Number.isFinite(at.statedMs)
+  ) {
+    const rollout = dated.regionalRollouts?.[at.region];
+    if (rollout) {
+      // These endpoints come from the same stated clock as the query. The
+      // observed old and new applications themselves have known strengths.
+      if (at.statedMs <= rollout.lastBeforeMs)
+        return { pctMin: dated.before, pctMax: dated.before };
+      if (logIsFrom(at, rollout.firstSinceMs))
+        return { pctMin: dated.since, pctMax: dated.since };
+      return {
+        pctMin: Math.min(dated.before, dated.since),
+        pctMax: Math.max(dated.before, dated.since),
+      };
+    }
+  }
+  const pct = dated ? logDatedNumberAt(dated, at) : entry.pct;
+  return { pctMin: pct, pctMax: pct };
+}
+
+/** The lower bound of the same carrier pricing, for scalar callers. */
 export function mitigationPctFor(
   entry: IMitigationEntry,
   appliedToCaster: boolean,
   at: LogInstant = UNDATED_LOG_INSTANT,
 ): number {
-  if (!appliedToCaster && entry.pctOnOthers !== undefined)
-    return entry.pctOnOthers;
-  return entry.datedPct ? logDatedNumberAt(entry.datedPct, at) : entry.pct;
+  return mitigationPctBoundsFor(entry, appliedToCaster, at).pctMin;
 }
 
 /**
