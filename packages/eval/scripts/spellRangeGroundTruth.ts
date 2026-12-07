@@ -92,6 +92,7 @@ import {
   allyCopyRecipient,
   isAllyCopyWallId,
 } from "@gladlog/analysis/src/utils/allyCopyWall";
+import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
 import { binarySearchClosest } from "@gladlog/analysis/src/utils/binarySearch";
 import { specToString } from "@gladlog/analysis/src/utils/cooldowns";
 import {
@@ -104,6 +105,7 @@ import {
   CombatUnitType,
   getUnitReaction,
   getUnitType,
+  type ICombatEvent,
   type ICombatUnit,
   LogEvent,
   toLegacyMatch,
@@ -127,6 +129,7 @@ const TARGET_TOL_MS = 500;
 const CASTER_TOL_MS = 50;
 const PRESCIENCE = "409311";
 const PRESCIENCE_AURA = "410089";
+const SPATIAL_PARADOX_SELF_AURA = "406732";
 /** how long after the cast its aura's landing on an ally names the target */
 export const RECIPIENT_MS = 500;
 /** …and before it: the landing can be logged ahead of its cast row (1 ms) */
@@ -321,6 +324,67 @@ function sampleAt(u: any, ms: number, tol: number) {
   return { x: s.advancedActorPositionX, y: s.advancedActorPositionY };
 }
 
+/** GH #227: DB2 effect 1081267 doubles the 25 yd Prescience cast range
+ * through label 16. Apply it only to the audited 25 yd model. The
+ * combination with Arcane Reach has no landed-cast verification. */
+export function scanRangeAtCast(
+  caster: ICombatUnit,
+  cast: Pick<ICombatEvent, "spellId" | "logLine">,
+  combat: Parameters<typeof buildAuraIntervals>[1],
+): number | null {
+  const spellId = String(cast.spellId);
+  const base = spellRangeForCaster(caster, spellId);
+  const { timestamp, lineIndex } = cast.logLine;
+  if (
+    spellId !== PRESCIENCE ||
+    base !== 25 ||
+    timestamp < combat.startTime ||
+    timestamp > combat.endTime
+  )
+    return base;
+
+  // The interval builder prices a lost removal and honors logged ends.
+  // Require a seen application or refresh and use row order at the cast.
+  const latest = caster.auraEvents
+    ?.filter((a) => {
+      const row = a.logLine;
+      return (
+        a.spellId === SPATIAL_PARADOX_SELF_AURA &&
+        a.srcUnitId === caster.id &&
+        a.destUnitId === caster.id &&
+        a.auraType === "BUFF" &&
+        row.timestamp >= combat.startTime &&
+        (row.timestamp < timestamp ||
+          (row.timestamp === timestamp &&
+            row.lineIndex !== undefined &&
+            lineIndex !== undefined &&
+            row.lineIndex < lineIndex))
+      );
+    })
+    .sort(
+      (a, b) =>
+        a.logLine.timestamp - b.logLine.timestamp ||
+        (a.logLine.lineIndex ?? -1) - (b.logLine.lineIndex ?? -1),
+    )
+    .at(-1);
+  if (!latest || !BUFF_LANDING.has(latest.logLine.event)) return base;
+
+  const at = (timestamp - combat.startTime) / 1000;
+  const seenAt = (latest.logLine.timestamp - combat.startTime) / 1000;
+  const active = buildAuraIntervals(caster, combat).some(
+    (interval) =>
+      interval.spellId === SPATIAL_PARADOX_SELF_AURA &&
+      interval.srcUnitId === caster.id &&
+      (interval.seenFromS ?? interval.fromS) <= seenAt &&
+      (at < interval.toS ||
+        (at === interval.toS &&
+          interval.toRow?.ms === timestamp &&
+          lineIndex !== undefined &&
+          lineIndex < interval.toRow.lineIndex)),
+  );
+  return active ? base * 2 : base;
+}
+
 const q = (sorted: number[], p: number) =>
   sorted.length === 0
     ? NaN
@@ -420,7 +484,7 @@ async function main(): Promise<void> {
           const named = byId.get(c.destUnitId);
           const dest = named && named.id !== caster.id ? named : undefined;
           const spellId = String(c.spellId);
-          const model = spellRangeForCaster(caster, spellId);
+          const model = scanRangeAtCast(caster, c, combat);
           if (model === null) continue;
           if (!names.has(spellId))
             names.set(spellId, getEnglishSpellName(spellId, c.spellName));

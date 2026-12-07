@@ -17,6 +17,7 @@ import {
   RECIPIENT_LEAD_MS,
   RECIPIENT_MS,
   rowNamesNobody,
+  scanRangeAtCast,
   spellReachesAllies,
 } from "../scripts/spellRangeGroundTruth";
 
@@ -309,5 +310,81 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
     for (const id of ["370665", "33763", "204361", "48438", "10060", "20473"])
       expect(leavesAllyAura(id)).toBe(false); // Rescue, Lifebloom, Bloodlust,
     // Wild Growth, Power Infusion, Holy Shock
+  });
+});
+
+describe("Prescience's logged Spatial Paradox range (#227)", () => {
+  const round = { startTime: 1_000, endTime: 30_000 };
+  const row = (
+    event: LogEvent,
+    timestamp: number,
+    lineIndex: number,
+    dest = "E",
+    src = "E",
+    id = "406732",
+  ) => ({
+    ...aura(src, dest, id, timestamp, "BUFF", event),
+    timestamp,
+    logLine: { event, timestamp, lineIndex },
+  });
+  const rangeAt = (
+    rows: unknown[],
+    timestamp: number,
+    lineIndex: number,
+    spellId = "409311",
+    spellCastEvents: unknown[] = [],
+  ) =>
+    scanRangeAtCast(
+      { ...unit("E", rows), spec: "1473", spellCastEvents } as never,
+      {
+        spellId,
+        logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp, lineIndex },
+      } as never,
+      round,
+    );
+
+  it("reads application, refresh and removal in cast-row order", () => {
+    const applied = row(LogEvent.SPELL_AURA_APPLIED, 2_000, 10);
+    const refreshed = row(LogEvent.SPELL_AURA_REFRESH, 10_000, 20);
+    const removed = row(LogEvent.SPELL_AURA_REMOVED, 15_000, 30);
+    const rows = [applied, refreshed, removed];
+    expect(rangeAt(rows, 2_000, 9)).toBe(25);
+    expect(rangeAt(rows, 2_000, 11)).toBe(50);
+    expect(rangeAt(rows, 14_000, 29)).toBe(50);
+    expect(rangeAt(rows, 15_000, 29)).toBe(50);
+    expect(rangeAt(rows, 15_000, 31)).toBe(25);
+    expect(rangeAt([refreshed], 9_000, 19)).toBe(25);
+    expect(rangeAt([refreshed], 10_000, 21)).toBe(50);
+    expect(rangeAt([applied], 29_000, 100)).toBe(25);
+    expect(rangeAt([applied, refreshed], 32_000, 100)).toBe(25);
+  });
+
+  it("requires the caster's own aura in the round and changes only Prescience", () => {
+    const applied = row(LogEvent.SPELL_AURA_APPLIED, 2_000, 10);
+    expect(
+      rangeAt([row(LogEvent.SPELL_AURA_APPLIED, 800, 1)], 3_000, 20),
+    ).toBe(25);
+    expect(
+      rangeAt([row(LogEvent.SPELL_AURA_APPLIED, 2_000, 1, "A")], 3_000, 20),
+    ).toBe(25);
+    expect(
+      rangeAt(
+        [row(LogEvent.SPELL_AURA_APPLIED, 2_000, 1, "E", "A", "406789")],
+        3_000,
+        20,
+      ),
+    ).toBe(25);
+    expect(rangeAt([applied], 3_000, 20, "774")).toBe(
+      spellRangeForCaster(null, "774"),
+    );
+  });
+
+  it("keeps the Arcane Reach combination at the passive model pending evidence", () => {
+    const applied = row(LogEvent.SPELL_AURA_APPLIED, 2_000, 10);
+    const arcaneReach = {
+      spellId: "454983",
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: 1_500 },
+    };
+    expect(rangeAt([applied], 3_000, 20, "409311", [arcaneReach])).toBe(30);
   });
 });
