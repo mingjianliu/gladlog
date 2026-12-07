@@ -28,7 +28,10 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import { ALLY_DISPEL_MATCH_TOLERANCE_S } from "../utils/auraRebroadcast";
+import {
+  ALLY_DISPEL_MATCH_TOLERANCE_S,
+  fatalEchoExpiryReapplications,
+} from "../utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "../utils/buffDuration";
 import { isFormReshiftCast } from "../utils/castPress";
 import type { LogInstant } from "../utils/logEra";
@@ -142,6 +145,8 @@ export interface IEventCooldownReduction {
   targets: readonly string[];
   /** the unit's own successful casts that drop it */
   triggerCastIds: readonly string[];
+  /** Fatal Echoes re-applies UA without a button press (GH #158). */
+  triggerFatalEcho?: { auraId: string; seedId: string };
   /** A talent worded "each enemy hit by X": the unit's own damage rows of
    * these ids drop it too — one trigger per enemy hit (`eventTriggerTimesMs`). */
   triggerHitIds?: readonly string[];
@@ -660,6 +665,16 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     triggerCastIds: ["1259790", "27243"],
     seconds: 1.5,
     note: "Cull the Weak — Unstable Affliction / Seed of Corruption −1.5 s",
+  },
+  // Fatal Echoes re-applies UA and triggers Cull the Weak, which supplies
+  // the give-back (the PvP coefficient is the same as on its active casts).
+  "1260229": {
+    targets: ["1257052"],
+    requiresTalentId: "1259886",
+    triggerCastIds: [],
+    triggerFatalEcho: { auraId: "1259790", seedId: "27243" },
+    seconds: 1.5,
+    note: "Cull the Weak — confirmed Fatal Echoes reapplication: Dark Harvest −1.5 s",
   },
   // Wingleader (fact8 class 1, D7 / D8 / D28 / D29): "Mass Disintegrate reduces
   // the remaining cooldown of Deep Breath by 1.0 sec for each target struck."
@@ -2327,6 +2342,7 @@ export function eventTriggerTimesMs(
   r: Pick<
     IEventCooldownReduction,
     | "triggerCastIds"
+    | "triggerFatalEcho"
     | "triggerHitIds"
     | "maxHitsPerUse"
     | "simultaneousUses"
@@ -2367,6 +2383,15 @@ export function eventTriggerTimesMs(
     )
     .map((e) => e.logLine.timestamp);
   const appliedIds = r.triggerSelfAuraAppliedIds;
+  if (r.triggerFatalEcho)
+    out.push(
+      ...fatalEchoExpiryReapplications(
+        unit.actionOut ?? [],
+        unit.spellCastEvents,
+        r.triggerFatalEcho.auraId,
+        r.triggerFatalEcho.seedId,
+      ),
+    );
   if (appliedIds?.length)
     for (const e of unit.actionOut ?? [])
       if (

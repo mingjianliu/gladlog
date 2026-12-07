@@ -877,6 +877,38 @@ describe('eventTriggerTimesMs — one reading of "a trigger happened" (FT F20)',
     });
     expect(seconds(u, thunderlord[0])).toEqual([1, 1.001, 1.002, 5]);
   });
+  it("Cull the Weak counts Fatal Echoes only on a tight, cast-less UA expiry pair", () => {
+    const givebacks = (held: string[], castNear?: [string, number], gap = 0) => {
+      const target = { destUnitId: "enemy", srcUnitId: "caster" };
+      const ua = "1259790";
+      const casts = [
+        row("SPELL_CAST_SUCCESS", ua, 1000, target),
+        row("SPELL_CAST_SUCCESS", ua, 3000, target),
+      ];
+      if (castNear)
+        casts.push(row("SPELL_CAST_SUCCESS", ...castNear, target));
+      const actionOut = [
+        row("SPELL_AURA_APPLIED", ua, 1000, target),
+        row("SPELL_AURA_APPLIED_DOSE", ua, 3000, target),
+        row("SPELL_AURA_REFRESH", ua, 7500, target),
+        row("SPELL_AURA_REMOVED", ua, 15_000, target),
+        row("SPELL_AURA_APPLIED", ua, 15_000 + gap, target),
+      ].map((a) => ({ ...a, timestamp: a.logLine.timestamp }));
+      const holds = (id: string) => held.includes(id);
+      const u = {
+        ...{ spellCastEvents: casts, actionOut, damageOut: [], missesOut: [] },
+        id: "caster",
+      } as unknown as Parameters<typeof eventTriggersFor>[0];
+      return eventTriggersFor(u, eventReductionsFor("1257052", holds), holds)
+        .map((t) => t.atMs - T0);
+    };
+    const both = ["1259886", "1260229"];
+    expect(givebacks(both)).toEqual([1000, 3000, 15_000]);
+    expect(givebacks(["1259886"])).toEqual([1000, 3000]);
+    expect(givebacks(both, undefined, 1200)).toEqual([1000, 3000]);
+    expect(givebacks(both, ["27243", 14_900])).toEqual([1000, 3000, 14_900]);
+    expect(givebacks(both, ["1259790", 15_001])).toEqual([1000, 3000, 15_001]);
+  });
   it("Pyres landing in one instant are separate uses: the k-th row on a unit is the k-th Pyre, each capped on its own (T89)", () => {
     const pyre = EVENT_COOLDOWN_REDUCTIONS["375777:pyre"]!;
     expect(pyre).toMatchObject({ maxHitsPerUse: 5, simultaneousUses: true });

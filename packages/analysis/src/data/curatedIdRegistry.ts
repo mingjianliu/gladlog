@@ -1842,6 +1842,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...(r.unlessTalentId ? [r.unlessTalentId] : []),
         ...r.targets,
         ...r.triggerCastIds,
+        ...(r.triggerFatalEcho
+          ? [r.triggerFatalEcho.auraId, r.triggerFatalEcho.seedId]
+          : []),
         ...(r.triggerHitIds ?? []),
         ...(r.triggerSummonIds ?? []),
         ...(r.creatureLifeTalent ? [r.creatureLifeTalent.talentSpellId] : []),
