@@ -1507,6 +1507,16 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: Number.POSITIVE_INFINITY,
     note: "Zenith — its press resets Rising Sun Kick",
   },
+  // GH #234: the proc grants the Rushing Wind Kick replacement (1250554,
+  // DB2 aura 332) and resets Rising Sun Kick. The replacement's press
+  // consumes the buff; it already leaves the normal kick's charge alone.
+  "1250566": {
+    targets: ["107428"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedNoCastIds: ["1250554"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Rushing Wind Kick — gaining the replacement buff resets Rising Sun Kick",
+  },
   // NOT a row, FLAG — Combo Breaker. The sentence "When Tiger Palm causes
   // the Blackout Kick! effect, the cooldown of Rising Sun Kick is reset" is
   // on spell 262107, which is no node of the 12.1.5 tree (`talentIdMap`);

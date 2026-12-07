@@ -5290,10 +5290,9 @@ export function sharesChargePool(spellIdA: string, spellIdB: string): boolean {
  * read as a press of the pool, 356 | 381 presses of the kick came before
  * the model had it back after one, 243 | 268 of them within 2 s of it. For Mistweaver the same id replaces the kick outright
  * (T240) and spends the charge: not listed.
- * FLAG, not modelled: those 243 | 268 say more than "no lock" — the kick
- * is back right after a Rushing Wind Kick (kick 0 s, Rushing Wind Kick
- * 3.0 s, kick 4.2 s). No tooltip sentence says so. Registered in
- * curatedIdRegistry.
+ * The reset happens at the replacement buff's application, through
+ * the shared event-reduction mechanism (GH #234), and the
+ * replacement press spends the buff. Registered in curatedIdRegistry.
  */
 export const SHARED_CHARGE_NOT_SPENT_BY_SPEC: Readonly<
   Record<string, ReadonlySet<string>>
