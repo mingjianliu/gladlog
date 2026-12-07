@@ -94,6 +94,7 @@ import {
   timeSpiralPressInstantMs,
   unitsOwnedBy,
   upToCooldownPctFor,
+  VERDANT_EMBRACE_PRIMACY,
 } from "../data/talentScriptedCooldowns";
 import {
   STUN_PURGE_GENERATED,
@@ -6352,6 +6353,57 @@ function stackedRateWindows(
   return out;
 }
 
+/** Primacy adds haste points on top of the rating already priced into the
+ * recharge. Credit only spans between the holder's observed aura rows. */
+function primacyRateWindows(
+  unit: ICombatUnit,
+  startMs: number,
+  endMs: number,
+  ratingHasteFactor: number,
+): IRateWindow[] | undefined {
+  const { auraId, hastePerStack, maxStacks } = VERDANT_EMBRACE_PRIMACY;
+  const rows = (unit.auraEvents ?? [])
+    .filter((row) =>
+      row.spellId === auraId && row.destUnitId === unit.id &&
+      row.logLine.timestamp >= startMs && row.logLine.timestamp <= endMs,
+    )
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp ||
+      (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+    );
+  let windows: IRateWindow[] | undefined;
+  let stacks = 0;
+  let fromSeconds = 0;
+  for (const row of rows) {
+    const toSeconds = (row.logLine.timestamp - startMs) / 1000;
+    if (stacks > 0 && toSeconds > fromSeconds) {
+      (windows ??= []).push({
+        fromSeconds,
+        toSeconds,
+        mult: 1 + hastePerStack * stacks / ratingHasteFactor,
+      });
+    }
+    switch (row.logLine.event) {
+      case LogEvent.SPELL_AURA_APPLIED:
+        if (stacks === 0) stacks = 1;
+        break;
+      case LogEvent.SPELL_AURA_APPLIED_DOSE:
+      case LogEvent.SPELL_AURA_REMOVED_DOSE:
+        stacks = Math.min(maxStacks, row.amount ?? stacks);
+        break;
+      case LogEvent.SPELL_AURA_REFRESH:
+        break;
+      case LogEvent.SPELL_AURA_REMOVED:
+        stacks = 0;
+        break;
+      default:
+        // A broken row also ends the observed span.
+        stacks = 0;
+    }
+    fromSeconds = toSeconds;
+  }
+  return windows;
+}
+
 /** The two fixed rates already contribute their additive terms to warpClock.
  * Add the cross term once over the union of their overlaps. */
 function multiplicativeRateOverlap(
@@ -7879,6 +7931,7 @@ function buildCooldownEntry(
     cooldownSeconds,
     charges: baselineCharges,
     unhastedCooldownSeconds,
+    hasteFactor,
   } = unitCooldownOf(unit, spell.spellId)!;
 
   // A shift back into Tree of Life form while its buff runs logs a cast of
@@ -8210,7 +8263,16 @@ function buildCooldownEntry(
   // Batch C rate rows (conditionalCooldownsGenerated.json): a buff of the
   // unit's own that speeds the recovery warps the clock — read before the
   // event reductions, which act on that clock
-  let rateWindows: IRateWindow[] | undefined;
+  let rateWindows =
+    spell.spellId === VERDANT_EMBRACE_PRIMACY.spellId &&
+    unit.spec === CombatUnitSpec.Evoker_Preservation
+      ? primacyRateWindows(
+          unit,
+          matchStartMs,
+          matchStartMs + matchDurationSeconds * 1000,
+          hasteFactor ?? 1,
+        )
+      : undefined;
   const hoverRates =
     spell.spellId === "358267" ? new Map<string, IRateWindow[]>() : undefined;
   for (const m of conditional) {

@@ -4091,6 +4091,16 @@ export const STACKED_RATE_CARRIERS: Readonly<
   },
 };
 
+// GH #219: Preservation passive 356810 (DB2 row 1283586, aura 457) links
+// Verdant Embrace's category 2471 to haste. Primacy's row 1119562 (aura
+// 193) gives 3% haste per stack with a PvP multiplier of 1 and a cap of 3.
+export const VERDANT_EMBRACE_PRIMACY = {
+  spellId: "360995",
+  auraId: "431654",
+  hastePerStack: 0.03,
+  maxStacks: 3,
+};
+
 /** a Time Spiral aura's REMOVED this long after a cast row is that press */
 export const TIME_SPIRAL_PAIR_MS = 50;
 /** the class auras' length (DB2 SpellDuration: 10 s on each of 375226 …

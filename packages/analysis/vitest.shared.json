@@ -341,6 +341,7 @@
     "test/triageG9RoundEnd.test.ts",
     "test/untargetableEnd.test.ts",
     "test/usableWhileCcShim.test.ts",
+    "test/verdantEmbracePrimacy.test.ts",
     "test/visionObscured.test.ts",
     "test/warlockPets.test.ts",
     "test/wo3Part2Facts.test.ts",

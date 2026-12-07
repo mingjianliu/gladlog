@@ -413,6 +413,7 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
   UNPRICED_COOLDOWN_TALENTS,
   UP_TO_COOLDOWN_REDUCTIONS,
+  VERDANT_EMBRACE_PRIMACY,
 } from "./talentScriptedCooldowns";
 import { WARLOCK_PET_CAST_FUNCTION } from "./warlockPets";
 
@@ -1796,6 +1797,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("STACKED_RATE_CARRIERS", "data/talentScriptedCooldowns.ts", "aura", () =>
     Object.keys(STACKED_RATE_CARRIERS),
   ),
+  t("VERDANT_EMBRACE_PRIMACY", "data/talentScriptedCooldowns.ts", "mixed", () => [
+    VERDANT_EMBRACE_PRIMACY.spellId,
+    VERDANT_EMBRACE_PRIMACY.auraId,
+  ]),
   t(
     "TIME_SPIRAL_FREE_PRESSES",
     "data/talentScriptedCooldowns.ts",
