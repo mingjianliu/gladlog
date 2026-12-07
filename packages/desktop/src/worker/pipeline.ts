@@ -225,7 +225,9 @@ export class FilePipeline {
    * under the same id and deduped by the store (the worker's stageMatch finds
    * it on disk and sends nothing). */
   private unretire(): void {
-    const at = this.retired!.segmentStart;
+    // At startup the tail may still precede the retired segment: the
+    // persisted checkpoint also protects earlier matches awaiting an ack.
+    const at = Math.min(this.tail.offset, this.retired!.segmentStart);
     this.retired = null;
     this.tail = {
       offset: at,

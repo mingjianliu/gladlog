@@ -349,6 +349,27 @@ describe("FilePipeline checkpoint at the last IDLE boundary (GH #211)", () => {
     expect(c.pipe.checkpoint.offset).toBe(0);
   });
 
+  it("退役后崩溃且文件已增长:从未确认的前一场恢复,两场均送达", () => {
+    const f = join(dir(), "WoWCombatLog-1.txt");
+    const first = START(0) + cast(1) + END(2);
+    writeFileSync(f, first + START(10) + cast(11));
+    const pipe = new FilePipeline({
+      fileKey: "k",
+      filePath: f,
+      checkpoint: null,
+      emit: () => {}, // The first match has not reached disk.
+    });
+    pipe.processFlush();
+    pipe.retire();
+    expect(pipe.checkpoint.offset).toBe(0);
+    expect(pipe.checkpoint.retired?.segmentStart).toBe(Buffer.byteLength(first));
+    appendFileSync(f, END(12));
+
+    const recovered = run(f, pipe.checkpoint);
+    expect(recovered.of("match")).toHaveLength(2);
+    expect(recovered.pipe.checkpoint.offset).toBe(readFileSync(f).length);
+  });
+
   it("退役后文件被轮转:退役记录作废,之后的增长不会倒回旧偏移重读", () => {
     const f = join(dir(), "WoWCombatLog-1.txt");
     writeFileSync(f, START(0) + cast(1) + cast(2));
