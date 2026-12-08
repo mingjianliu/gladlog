@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-16T15:39:02.267Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:52.437Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect.Effect 28 (SUMMON) on the spell or one EffectTriggerSpell hop;
  *   restricted to the observed universe
  * ids: 185

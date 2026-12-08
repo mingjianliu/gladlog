@@ -1,8 +1,8 @@
 /**
- * Generated at: 2026-12-03T06:11:49.097Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:01:56.149Z
+ * Build: 12.1.7.71319
  * Source: DB2 SpellCategories.DiminishType(1=root 4=stun 8=knockback 16=incap 32=disorient 64=silence 128=disarm)
- * stun:651 incapacitate:325 root:139 disorient:226 silence:61 knockback:138 disarm:9
+ * stun:653 incapacitate:325 root:139 disorient:226 silence:61 knockback:140 disarm:9
  */
 
 export const DR_CATEGORIES_GENERATED: Record<string, string[]> = {
@@ -704,6 +704,8 @@ export const DR_CATEGORIES_GENERATED: Record<string, string[]> = {
     "1264503",
     "1275813",
     "1288373",
+    "1291181",
+    "1292812",
     "1295087",
     "1296700",
     "1296958",
@@ -1560,12 +1562,14 @@ export const DR_CATEGORIES_GENERATED: Record<string, string[]> = {
     "1272244",
     "1275812",
     "1276084",
+    "1276363",
     "1289080",
     "1291706",
     "1291770",
     "1294651",
     "1296733",
     "1299191",
+    "1314122",
     "1315479",
     "1315587"
   ]

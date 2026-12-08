@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-04T10:03:40.289Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:21.344Z
+ * Build: 12.1.7.71319
  * Source: SpellCooldowns has a row and StartRecoveryTime==0 (off-GCD player-
  *   activated abilities), restricted to the observed universe
  * ids: 422 off, 1007 on

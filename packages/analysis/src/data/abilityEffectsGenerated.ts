@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-01T17:48:17.231Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:03:38.872Z
+ * Build: 12.1.7.71319
  * Source: DB2 SpellEffect — aura 69 (absorb, school mask = MiscValue_0), Effect 10/136 + aura 8/20
  *   (healing, split self vs ally by ImplicitTarget), aura 118/259
  *   (healing received %), aura 31 (movement speed %). One EffectTriggerSpell hop,

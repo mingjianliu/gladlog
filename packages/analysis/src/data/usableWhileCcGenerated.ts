@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-16T15:39:33.507Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:03:29.349Z
+ * Build: 12.1.7.71319
  * Source: DB2 SpellMisc.Attributes_0..16, the NAMED bits (SimulationCraft
  *   sc_spell_info.cpp attribute table / TrinityCore SharedDefines.h; global
  *   index = column × 32 + bit), see scripts/datagen/genUsableWhileCc.ts:

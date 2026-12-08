@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-26T03:04:42.746Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:29.754Z
+ * Build: 12.1.7.71319
  * Source: SpellCategories.DefenseType (2 Melee, 3 Ranged) and SpellMisc
  *   Attributes_3 bit 17 (Suppress Target Procs), restricted to the observed
  *   universe

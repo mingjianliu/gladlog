@@ -1,6 +1,6 @@
 {
  "_meta": {
-  "build": "12.1.5.70391",
+  "build": "12.1.7.71319",
   "generator": "scripts/datagen/genConditionalCooldowns.ts"
  },
  "byTarget": {
@@ -1629,6 +1629,23 @@
     "carrier": "381732",
     "kind": "rate",
     "mult": 1.1764705882352942
+   }
+  ],
+  "461039": [
+   {
+    "carrier": "390148",
+    "kind": "rate",
+    "mult": 1.1
+   },
+   {
+    "carrier": "404977",
+    "kind": "rate",
+    "mult": 11
+   },
+   {
+    "carrier": "431698",
+    "kind": "rate",
+    "mult": 1.005
    }
   ],
   "467307": [

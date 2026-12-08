@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-29T03:29:22.179Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:35.131Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect EffectAura 36 (MOD_SHAPESHIFT) → SpellShapeshiftForm.CreatureType
  *   (non-zero), restricted to the observed universe
  * ids: 10

@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-28T17:44:50.343Z
- * Build: 12.1.5.70575
+ * Generated at: 2026-12-08T09:02:42.851Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect.EffectAura 332 (OVERRIDE_ACTIONBAR_SPELLS) pairs
  *   variant (EffectBasePointsF) → overridden (EffectMiscValue_0) that draw on
  *   one cooldown (same Category with CategoryRecoveryTime > 0 on both, or the

@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-11T13:57:54.225Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:37.124Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect Effect 96 (CHARGE) / 149 (CHARGE_DEST) with an
  *   EffectTriggerSpell, both ends in the observed universe
  * edges: 5

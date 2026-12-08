@@ -1,9 +1,9 @@
 /**
- * Generated at: 2026-10-16T15:38:59.259Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:40.297Z
+ * Build: 12.1.7.71319
  * Source: SpellCategories.ChargeCategory shared by ≥ 2 observed spells whose
  *   SpellCategory row has charges; restricted to the observed universe
- * spells: 92 in 36 charge pools
+ * spells: 91 in 36 charge pools
  */
 
 /** spell id → the DB2 charge category (pool) it spends from */
@@ -34,7 +34,6 @@ export const SHARED_CHARGE_CATEGORY: Readonly<Record<string, string>> = {
   "185123": "1612",
   "194223": "2328",
   "195072": "1545",
-  "199507": "1512",
   "204018": "1392",
   "204157": "1612",
   "206572": "1211",

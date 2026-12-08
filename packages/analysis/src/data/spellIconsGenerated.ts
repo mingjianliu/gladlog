@@ -1,7 +1,7 @@
 /**
- * Generated at: 2026-10-16T15:38:28.049Z
- * Build: 12.1.5.70391
- * Mined: 43527 (universe = corpus-attested u SpellCooldowns u candidates)
+ * Generated at: 2026-12-08T09:01:40.919Z
+ * Build: 12.1.7.71319
+ * Mined: 43918 (universe = corpus-attested u SpellCooldowns u candidates)
  * The data lives in the .json of the same name (vite json.stringify ->
  * JSON.parse loading — the big-JSON lesson).
  * That .json is dictionary-encoded {names, ids}: icon names repeat heavily, so

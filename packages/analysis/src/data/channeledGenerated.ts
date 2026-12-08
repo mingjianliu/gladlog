@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-01T18:03:33.030Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:24.211Z
+ * Build: 12.1.7.71319
  * Source: SpellMisc Attributes_1 bit 2 (Is Channelled) or bit
  *   6 (Is Self Channelled), without a SpellEmpower row, restricted to
  *   the observed universe

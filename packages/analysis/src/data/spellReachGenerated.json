@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-30T10:38:50.881Z",
-  "build": "12.1.5.70391",
+  "generatedAt": "2026-12-08T09:02:08.024Z",
+  "build": "12.1.7.71319",
   "spells": {
     "17": {"rangeYards":40,"radiusYards":0,"reachYards":40,"rangeMods":[{"talent":"459559","pct":15}]},
     "53": {"rangeYards":5,"radiusYards":0,"reachYards":5},

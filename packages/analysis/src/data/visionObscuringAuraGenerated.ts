@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-14T23:31:41.572Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:57.420Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect aura 322 (MOD_INTERFERE_TARGETTING) on the spell itself; restricted to the
  *   observed universe; area casts: SpellEffect 179 (CREATE_AREATRIGGER) on an observed spell named like
  *   an aura-322 spell

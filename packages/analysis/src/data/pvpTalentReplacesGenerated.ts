@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-16T15:38:34.273Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:01:45.586Z
+ * Build: 12.1.7.71319
  * Source: DB2 PvpTalent.OverridesSpellID (the official replacement relation)
  *   plus a same-name id bridge through classSpells
  * Pairs: 17

@@ -72,8 +72,16 @@
       "pct": 30,
       "schoolMask": 127
     },
+    "387804": {
+      "pct": 15,
+      "schoolMask": 127
+    },
     "403876": {
       "pct": 20,
+      "schoolMask": 127
+    },
+    "414658": {
+      "pct": 70,
       "schoolMask": 127
     },
     "473909": {

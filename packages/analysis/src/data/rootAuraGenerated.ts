@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-16T15:39:05.179Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:54.757Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect aura 26 / 455 (MOD_ROOT / MOD_ROOT_2) on the spell itself; restricted to the
  *   observed universe
  * ids: 28

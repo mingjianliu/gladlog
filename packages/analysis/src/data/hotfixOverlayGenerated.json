@@ -2,92 +2,24 @@
   "meta": {
     "source": "simulationcraft",
     "branch": "midnight",
-    "commit": "196974b32d6b3133a977de79f877d07f678b733c",
-    "clientBuild": "12.1.5.70391",
-    "hotfixDate": "2026-10-15",
-    "hotfixBuild": "70391",
-    "hotfixHash": "8cd1b04592ea9290717d1b33445cc1a273301567deb53e52628c13a9db644c3a",
-    "fetchedAt": "2026-10-16T15:37:45.127Z",
+    "commit": "23531295509a45365c45538c209a764583879d9b",
+    "clientBuild": "12.1.7.71319",
+    "hotfixDate": "2026-12-05",
+    "hotfixBuild": "71319",
+    "hotfixHash": "5a896343e4675b1721c8683a260812bd2301f9fa827b399cc0f3d59bb2f57286",
+    "fetchedAt": "2026-12-08T09:00:59.256Z",
     "fieldColumns": {
       "5": "EffectAura",
+      "9": "EffectBonusCoefficient",
       "10": "BonusCoefficientFromAP",
       "14": "EffectBasePointsF",
       "24": "ImplicitTarget_0",
+      "25": "ImplicitTarget_1",
       "27": "PvpMultiplier",
       "29": "EffectAttributes"
     }
   },
-  "effects": {
-    "179719": {
-      "spellId": 137035,
-      "columns": {
-        "EffectBasePointsF": 29
-      },
-      "unmapped": []
-    },
-    "191060": {
-      "spellId": 137035,
-      "columns": {
-        "EffectBasePointsF": 29
-      },
-      "unmapped": []
-    },
-    "191061": {
-      "spellId": 137035,
-      "columns": {
-        "EffectBasePointsF": 29
-      },
-      "unmapped": []
-    },
-    "191062": {
-      "spellId": 137035,
-      "columns": {
-        "EffectBasePointsF": 29
-      },
-      "unmapped": []
-    },
-    "876221": {
-      "spellId": 5487,
-      "columns": {
-        "EffectAura": 108,
-        "EffectBasePointsF": -100
-      },
-      "unmapped": [
-        {
-          "field": 15,
-          "old": 0,
-          "new": 34
-        }
-      ]
-    },
-    "1347195": {
-      "spellId": 1315094,
-      "columns": {},
-      "unmapped": [
-        {
-          "field": 18,
-          "old": 1315096,
-          "new": 0
-        }
-      ]
-    },
-    "1347204": {
-      "spellId": 1315101,
-      "columns": {},
-      "unmapped": [
-        {
-          "field": 18,
-          "old": 1315117,
-          "new": 0
-        }
-      ]
-    }
-  },
-  "spellHotfixIds": [
-    279043,
-    386081,
-    1310255,
-    1310258
-  ],
+  "effects": {},
+  "spellHotfixIds": [],
   "powerHotfixes": []
 }

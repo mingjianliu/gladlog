@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-29T10:22:07.334Z
- * Build: 12.1.5.70575
+ * Generated at: 2026-12-08T09:02:47.853Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect Effect 38 (DISPEL) / 126 (STEAL), EffectMiscValue_0 = 1 (Magic):
  *   EffectBasePointsF = Magic buffs one press removes per target; observed
  *   spells only. Generator: scripts/datagen/genPurgeRemovals.ts

@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-31T08:45:56.662Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:27.741Z
+ * Build: 12.1.7.71319
  * Source: SpellCategories.DefenseType, SpellMisc Attributes_0 bit 21 (No Active
  *   Defense) and SpellMisc.Speed, restricted to the observed universe
  * ids: 2188

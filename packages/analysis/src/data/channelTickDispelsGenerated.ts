@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-20T06:46:35.907Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:39.428Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect aura 23 (PERIODIC_TRIGGER_SPELL) whose
  *   EffectTriggerSpell has a dispel effect (Effect 38 / 126), both ends in
  *   the observed universe

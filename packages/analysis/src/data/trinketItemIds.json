@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-11-02T22:40:49.089Z",
+  "generatedAt": "2026-12-08T09:01:13.335Z",
   "sources": {
-    "itemSparseCsv": "https://wago.tools/db2/ItemSparse/csv?build=12.1.5.70391",
-    "itemEffectCsv": "https://wago.tools/db2/ItemEffect/csv?build=12.1.5.70391",
-    "itemXItemEffectCsv": "https://wago.tools/db2/ItemXItemEffect/csv?build=12.1.5.70391"
+    "itemSparseCsv": "https://wago.tools/db2/ItemSparse/csv?build=12.1.7.71319",
+    "itemEffectCsv": "https://wago.tools/db2/ItemEffect/csv?build=12.1.7.71319",
+    "itemXItemEffectCsv": "https://wago.tools/db2/ItemXItemEffect/csv?build=12.1.7.71319"
   },
   "adaptationNameFragment": "Sigil of Adaptation",
   "relentlessNameFragment": "Relentless",

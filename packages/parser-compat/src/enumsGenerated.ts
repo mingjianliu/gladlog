@@ -1,7 +1,7 @@
 // GENERATED — do not hand-edit. Produced by
 // packages/analysis/scripts/datagen/genCombatUnitEnums.ts from Blizzard DB2
 // (ChrSpecialization / ChrClasses).
-// build: 12.1.5.70391
+// build: 12.1.7.71319
 //
 // Both the specId and classId values are Blizzard game-data facts; see the
 // generator's doc comment for the member naming rules.
@@ -51,6 +51,9 @@ export enum CombatUnitSpec {
   Evoker_Preservation = "1468",
   Evoker_Augmentation = "1473",
   DemonHunter_Devourer = "1480",
+  Traveler_Witch = "1496",
+  Traveler_Slayer = "1497",
+  Traveler_Inquisitor = "1498",
 }
 
 /** Class. Values are Blizzard's official ChrClasses.ID — identical to the
@@ -70,4 +73,5 @@ export enum CombatUnitClass {
   Druid = 11,
   DemonHunter = 12,
   Evoker = 13,
+  Traveler = 15,
 }

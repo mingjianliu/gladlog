@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-22T05:14:49.155Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:03:32.582Z
+ * Build: 12.1.7.71319
  * Source: DB2 SpellEffect.ImplicitTarget_0/_1 (DifficultyID 0), dummy
  *   effects ignored unless they are all the spell has, one
  *   EffectTriggerSpell hop followed. See scripts/datagen/genSpellTargeting.ts

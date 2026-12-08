@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-01T06:55:06.793Z
- * Build: 12.1.5.70575
+ * Generated at: 2026-12-08T09:01:54.893Z
+ * Build: 12.1.7.71319
  * Source: DB2 TraitDefinition.OverridesSpellID (the official replacement relation)
  *   kept when the overridden spell's cooldown ≥ 30 s and the talent is a button
  *   (cooldown > 0); SpellEffect aura 332 rows carried by an aura named as the talent
@@ -45,7 +45,8 @@ export const TALENT_REPLACES_GENERATED: Record<string, string[]> = {
     "31884"
   ],
   "403631": [
-    "357210"
+    "357210",
+    "433874"
   ],
   "405397": [
     "853"

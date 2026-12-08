@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-12-01T05:52:36.687Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:45.384Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect.EffectAura 36 (MOD_SHAPESHIFT) — the spell's own aura
  *   is a shapeshift form; observed ids only. Generator:
  *   scripts/datagen/genShapeshiftForms.ts

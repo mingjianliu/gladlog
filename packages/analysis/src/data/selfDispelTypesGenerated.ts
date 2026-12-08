@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-29T17:17:30.703Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:50.009Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect Effect 38 (DISPEL), ImplicitTarget_0 = 1 (caster), EffectMiscValue_0 = dispel type; observed spells only
  * Generator: packages/analysis/scripts/datagen/genSelfDispelTypes.ts
  */

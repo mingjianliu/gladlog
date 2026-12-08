@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-10-30T08:26:29.761Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:31.682Z
+ * Build: 12.1.7.71319
  * Source: SpellMisc Attributes_1 bit 19 (Exclude Caster), restricted to the
  *   observed universe
  * ids: 45

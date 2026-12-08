@@ -1,8 +1,8 @@
 /**
- * Generated at: 2026-10-16T15:37:42.034Z
- * Build: 12.1.5.70391
- * Candidates: 9615
- * Mined: 9609
+ * Generated at: 2026-12-08T09:00:57.202Z
+ * Build: 12.1.7.71319
+ * Candidates: 9751
+ * Mined: 9745
  * The data lives in the .json of the same name (vite json.stringify ->
  * JSON.parse loading — the big-JSON lesson).
  */

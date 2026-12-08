@@ -1,6 +1,6 @@
 /**
- * Generated at: 2026-11-15T15:11:55.798Z
- * Build: 12.1.5.70391
+ * Generated at: 2026-12-08T09:02:57.863Z
+ * Build: 12.1.7.71319
  * Source: SpellEffect ImplicitTarget_0/_1 on every row (dummy rows included) and one
  *   EffectTriggerSpell hop; universe = observed ∪ class catalogue. See
  *   scripts/datagen/genVisionObscuringAuras.ts for the rule and its controls.

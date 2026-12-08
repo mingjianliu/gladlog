@@ -1,6 +1,6 @@
 // GENERATED — do not hand-edit. Produced by
 // packages/analysis/scripts/datagen/genSpecIcons.ts.
-// build: 12.1.5.70391
+// build: 12.1.7.71319
 // specId -> icon base name (the naming shared by zamimg / wow.tools).
 
 export const SPEC_ICONS: Record<string, string> = {
@@ -43,5 +43,8 @@ export const SPEC_ICONS: Record<string, string> = {
   "1467": "classicon_evoker_devastation",
   "1468": "classicon_evoker_preservation",
   "1473": "classicon_evoker_augmentation",
-  "1480": "classicon_demonhunter_void"
+  "1480": "classicon_demonhunter_void",
+  "1496": "70_inscription_steamy_romance_novel_kit",
+  "1497": "70_inscription_steamy_romance_novel_kit",
+  "1498": "70_inscription_steamy_romance_novel_kit"
 };

@@ -1,7 +1,7 @@
 {
   "_meta": {
-    "generatedAt": "2026-10-16T15:39:27.302Z",
-    "build": "12.1.5.70391",
+    "generatedAt": "2026-12-08T09:03:18.774Z",
+    "build": "12.1.7.71319",
     "source": "zhCN Spell.Description_lang tooltip predicate over the talent spell universe (talentIdMap class/spec/hero nodes ∪ PvpTalent pool); percentage resolved through the placeholder the tooltip points at",
     "universeSize": 3491,
     "tooltipHits": 68,

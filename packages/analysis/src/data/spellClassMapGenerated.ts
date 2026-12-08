@@ -1,7 +1,7 @@
 /**
- * Generated at: 2026-10-16T15:38:23.057Z
- * Build: 12.1.5.70391
- * Entries: 249
+ * Generated at: 2026-12-08T09:01:33.427Z
+ * Build: 12.1.7.71319
+ * Entries: 251
  */
 
 export const SPELL_TO_CLASSES: Record<string, number[]> = {
@@ -1208,6 +1208,38 @@ export const SPELL_TO_CLASSES: Record<string, number[]> = {
     32
   ],
   "1231411": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14
+  ],
+  "1237885": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14
+  ],
+  "1238686": [
     1,
     2,
     3,
