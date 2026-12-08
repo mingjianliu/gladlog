@@ -13,6 +13,7 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { ABILITY_EFFECTS_GENERATED } from "../../data/abilityEffectsGenerated";
 import { isNotMajorDefensive } from "../../data/abilityProfile";
+import { isHealerHeldOffensive } from "../../data/healerHeldOffensive";
 import { MITIGATION_TABLE } from "../../data/mitigationData";
 import { OFF_GCD_SPELL_IDS } from "../../data/offGcdGenerated";
 import { getEnglishSpellName } from "../../data/spellEffectData";
@@ -2725,7 +2726,11 @@ export function cdHoardedEvents(
       // Power Infusion and Voidform 1–2 s before the 37 % reading with
       // Dispersion ready.
       const ownBurstPressed = ownerCds
-        .filter((cd) => isOffensiveLedgerCd(cd))
+        .filter(
+          (cd) =>
+            isOffensiveLedgerCd(cd) &&
+            !isHealerHeldOffensive(cd.spellId, ownerUnit?.spec),
+        )
         .flatMap((cd) =>
           cd.casts
             .filter(
