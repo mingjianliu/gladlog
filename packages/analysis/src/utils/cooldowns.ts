@@ -81,6 +81,7 @@ import {
   eventReductionsFor,
   eventTriggersFor,
   freeRecastWindowFor,
+  FRENZIED_REGENERATION_STARLORD,
   idleCreditCapFor,
   type IEventTrigger,
   type IFreeRecastWindow,
@@ -6353,18 +6354,20 @@ function stackedRateWindows(
   return out;
 }
 
-/** Primacy adds haste points on top of the rating already priced into the
- * recharge. Credit only spans between the holder's observed aura rows. */
-function primacyRateWindows(
+/** A per-stack recovery rate backed by observed aura rows on the holder.
+ * An open tail receives credit through the last observation. */
+function observedDoseRateWindows(
   unit: ICombatUnit,
   startMs: number,
   endMs: number,
-  ratingHasteFactor: number,
+  { auraId, maxStacks }: { auraId: string; maxStacks: number },
+  multiplierAtStacks: (stacks: number) => number,
+  selfCastOnly = false,
 ): IRateWindow[] | undefined {
-  const { auraId, hastePerStack, maxStacks } = VERDANT_EMBRACE_PRIMACY;
   const rows = (unit.auraEvents ?? [])
     .filter((row) =>
       row.spellId === auraId && row.destUnitId === unit.id &&
+      (!selfCastOnly || row.srcUnitId === unit.id) &&
       row.logLine.timestamp >= startMs && row.logLine.timestamp <= endMs,
     )
     .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp ||
@@ -6379,7 +6382,7 @@ function primacyRateWindows(
       (windows ??= []).push({
         fromSeconds,
         toSeconds,
-        mult: 1 + hastePerStack * stacks / ratingHasteFactor,
+        mult: multiplierAtStacks(stacks),
       });
     }
     switch (row.logLine.event) {
@@ -8263,16 +8266,40 @@ function buildCooldownEntry(
   // Batch C rate rows (conditionalCooldownsGenerated.json): a buff of the
   // unit's own that speeds the recovery warps the clock — read before the
   // event reductions, which act on that clock
-  let rateWindows =
+  let rateWindows: IRateWindow[] | undefined;
+  if (
     spell.spellId === VERDANT_EMBRACE_PRIMACY.spellId &&
     unit.spec === CombatUnitSpec.Evoker_Preservation
-      ? primacyRateWindows(
-          unit,
-          matchStartMs,
-          matchStartMs + matchDurationSeconds * 1000,
-          hasteFactor ?? 1,
-        )
-      : undefined;
+  ) {
+    rateWindows = observedDoseRateWindows(
+      unit,
+      matchStartMs,
+      roundEndAtMs,
+      VERDANT_EMBRACE_PRIMACY,
+      (stacks) =>
+        1 + (VERDANT_EMBRACE_PRIMACY.hastePerStack * stacks) / (hasteFactor ?? 1),
+    );
+  }
+  const starlord = FRENZIED_REGENERATION_STARLORD;
+  if (
+    spell.spellId === starlord.spellId &&
+    unit.spec === CombatUnitSpec.Druid_Balance &&
+    ratingHasteFactorOf(unit) !== undefined &&
+    holds(starlord.talentId)
+  ) {
+    const rank = ranks?.get(starlord.talentId);
+    if (rank) {
+      // Starlord multiplies the already rating-scaled recharge clock.
+      rateWindows = observedDoseRateWindows(
+        unit,
+        matchStartMs,
+        roundEndAtMs,
+        starlord,
+        (stacks) => 1 + starlord.hastePerRankPerStack * rank * stacks,
+        true,
+      );
+    }
+  }
   const hoverRates =
     spell.spellId === "358267" ? new Map<string, IRateWindow[]>() : undefined;
   for (const m of conditional) {

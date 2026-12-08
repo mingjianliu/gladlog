@@ -4309,6 +4309,17 @@ export const VERDANT_EMBRACE_PRIMACY = {
   maxStacks: 3,
 };
 
+// GH #219: Druid passive 137009 (DB2 effect 191162) scales charge
+// category 1568 with haste. Starlord's talent/holder aura effects
+// 298293/736174 give 2% per rank per stack (PvP multiplier 1, max 3).
+export const FRENZIED_REGENERATION_STARLORD = {
+  spellId: "22842",
+  talentId: "202345",
+  auraId: "279709",
+  hastePerRankPerStack: 0.02,
+  maxStacks: 3,
+};
+
 /** a Time Spiral aura's REMOVED this long after a cast row is that press */
 export const TIME_SPIRAL_PAIR_MS = 50;
 /** the class auras' length (DB2 SpellDuration: 10 s on each of 375226 …

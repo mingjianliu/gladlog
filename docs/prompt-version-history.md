@@ -9797,3 +9797,6 @@ before the Execute that consumed Sudden Death in the cooldown ledger.
 
 v715 (2026-12-07, GH #179): Wake of Ashes does not extend its Truth's Wake
 duration for a crit at the exact millisecond that the same copy runs out.
+
+v716 (2026-12-08, GH #219): Balance Druid Frenzied Regeneration recovers
+faster during observed Starlord stacks, using the logged talent rank.
