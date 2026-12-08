@@ -1,4 +1,5 @@
 import { englishNameIndex, SPELL_ICONS_GENERATED } from "@gladlog/analysis";
+
 import type { ReportSpell, SpellMessagePart } from "../derive/spellMessage";
 import { SpellIcon } from "./SpellIcon";
 

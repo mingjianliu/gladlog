@@ -6,8 +6,8 @@ import { classColor } from "../data/gameConstants";
 import type { CastControlSummary } from "../derive/castControl";
 import type { KickDashRow } from "../derive/kickDash";
 import { missedKickLabel } from "../derive/kickText";
-import { spellMessage } from "../derive/spellMessage";
 import { spellLabel } from "../derive/spellLabel";
+import { spellMessage } from "../derive/spellMessage";
 import { ReportSpellIcon, SpellMessage } from "./ReportSpellIcon";
 import { UnitName } from "./UnitName";
 
