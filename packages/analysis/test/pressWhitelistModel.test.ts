@@ -9,10 +9,12 @@ import {
   AtomicArenaCombat,
   CombatUnitClass,
   CombatUnitSpec,
+  type IMissEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { gcdLockedUntilS } from "../src/analysis/candidates/shared";
 import { wearsSetBonus } from "../src/data/classSetBonuses";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { isWeaponClassAttackRow } from "../src/data/spellDamageClass";
@@ -26,15 +28,17 @@ import {
 } from "../src/data/talentScriptedCooldowns";
 import { buffFullDurationForCaster } from "../src/utils/buffDuration";
 import {
+  cdAvailableAt,
   cdChargeStateAt,
   cdSecondsUntilReady,
   chargeSpendTimesOf,
+  cooldownViewBefore,
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
   unreleasedHoldMs,
 } from "../src/utils/cooldowns";
 import { extractOffListPresses } from "../src/utils/offListPress";
-import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -861,6 +865,116 @@ describe("Righteous Cause — an observed proc returns one Blade of Justice char
       nextRecharge: beforeProc.nextRecharge,
     });
     expect(cdChargeStateAt(entry, spends, 135.1).charges).toBe(0);
+  });
+});
+
+describe("Grand Crusader — Avenger's Shield recovery (GH #219)", () => {
+  const shield = "31935";
+  const grandCrusader = "85416";
+  const hammer = "204019";
+  const start = Date.UTC(2026, 7, 15);
+  const cast = (ms: number, id = shield) =>
+    makeSpellCastEvent(id, start + ms, "enemy");
+  const proc = (event: LogEvent, ms: number, source = PID, target = PID) =>
+    makeAuraEvent(event, grandCrusader, start + ms, source, target, "BUFF");
+  const ledger = (
+    actionOut: ReturnType<typeof proc>[],
+    {
+      casts = [cast(32_505)],
+      holdsTalent = true,
+      rating = 966,
+      missesIn = [] as IMissEvent[],
+    } = {},
+  ) => {
+    const statValues = Array<number>(22).fill(0);
+    statValues[15] = rating;
+    const u = makeUnit(PID, {
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Protection,
+      info: {
+        statValues,
+        talents: holdsTalent ? [{ id1: 81487, id2: 102453, count: 1 }] : [],
+        pvpTalents: [],
+      },
+      spellCastEvents: casts,
+      actionOut,
+    });
+    u.missesIn = missesIn;
+    const combat = {
+      ...combatOf(u),
+      startTime: start,
+      endTime: start + 90_000,
+    };
+    return unitCooldownEntry(u, combat, shield)!;
+  };
+
+  it("5bc54887 r0: the first observed self proc returns the shield at 33.322 s", () => {
+    const entry = ledger([proc(LogEvent.SPELL_AURA_APPLIED, 33_322)], {
+      casts: [cast(32_505), cast(38_613)],
+    });
+    expect(entry.cooldownSeconds).toBeCloseTo(12.299665, 6);
+    expect(pressReadyAgainAtSeconds(entry, 32.505)).toBeCloseTo(33.322, 6);
+    expect(cdAvailableAt(cooldownViewBefore(entry, 38.613), 38.613)).toBe(true);
+    expect(pressReadyAgainAtSeconds(entry, 38.613)).toBeCloseTo(50.912665, 6);
+  });
+
+  it("a restatement and refresh cannot reset again, but a new application can", () => {
+    const entry = ledger(
+      [
+        proc(LogEvent.SPELL_AURA_APPLIED, 33_322),
+        proc(LogEvent.SPELL_AURA_APPLIED, 39_000),
+        proc(LogEvent.SPELL_AURA_REFRESH, 39_500),
+        proc(LogEvent.SPELL_AURA_REMOVED, 40_000),
+        proc(LogEvent.SPELL_AURA_APPLIED, 42_500),
+      ],
+      { casts: [cast(32_505), cast(38_613)] },
+    );
+    expect(pressReadyAgainAtSeconds(entry, 38.613)).toBeCloseTo(42.5, 6);
+  });
+
+  it("a self proc without the talent does not return the shield", () => {
+    const entry = ledger([proc(LogEvent.SPELL_AURA_APPLIED, 33_322)], {
+      holdsTalent: false,
+    });
+    expect(pressReadyAgainAtSeconds(entry, 32.505)).toBeCloseTo(44.804665, 6);
+  });
+
+  it("a refresh, removal, non-self aura, hammer and avoidance do not trigger a reset", () => {
+    const timestamp = start + 27_100;
+    const dodge: IMissEvent = {
+      logLine: { event: LogEvent.SWING_MISSED, timestamp, parameters: [] },
+      timestamp,
+      spellId: "0",
+      spellName: "",
+      srcUnitId: "enemy",
+      srcUnitName: "Enemy",
+      srcUnitFlags: 0,
+      destUnitId: PID,
+      destUnitName: "Paladin",
+      destUnitFlags: 0,
+      missType: "DODGE",
+      amount: 0,
+    };
+    const entry = ledger(
+      [
+        proc(LogEvent.SPELL_AURA_REMOVED, 19_093),
+        proc(LogEvent.SPELL_AURA_REFRESH, 24_000),
+        proc(LogEvent.SPELL_AURA_APPLIED, 25_000, PID, "ally"),
+        proc(LogEvent.SPELL_AURA_APPLIED, 26_000, "ally"),
+      ],
+      { casts: [cast(19_092), cast(27_000, hammer)], rating: 270, missesIn: [dodge] },
+    );
+    // 3942e462 r0: the old aura came off between 19.092 and 32.118 s.
+    expect(pressReadyAgainAtSeconds(entry, 19.092)).toBeCloseTo(33.224762, 6);
+    expect(cdAvailableAt(entry, 32.118)).toBe(false);
+  });
+
+  it("3942e462 r0: the proc returns the shield during Blessed Hammer's GCD", () => {
+    const entry = ledger([proc(LogEvent.SPELL_AURA_APPLIED, 17_743)], {
+      casts: [cast(12_209), cast(17_743, hammer)],
+    });
+    expect(cdAvailableAt(entry, 18.517)).toBe(true);
+    expect(gcdLockedUntilS([12.209, 17.743], 18.517)).toBeCloseTo(19.243, 6);
   });
 });
 

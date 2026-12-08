@@ -1310,6 +1310,18 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: Number.POSITIVE_INFINITY,
     note: "Chaotic Transformation — active Metamorphosis resets Eye Beam and Blade Dance",
   },
+  // Grand Crusader (Protection, 85043): the self aura 85416's DB2 effect
+  // 86619 covers Avenger's Shield (31935). 5bc54887 r0: shield at 32.505 s,
+  // aura applied at 33.322 s, shield again at 38.613 s. Blessed Hammer and
+  // avoidance can roll the proc. The aura's actual start dates the reset.
+  // A repeated APPLIED while it is up gives nothing back (GH #219).
+  "85043": {
+    targets: ["31935"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedNoCastIds: ["85416"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Grand Crusader — confirmed proc resets Avenger's Shield",
+  },
   // Righteous Cause (Retribution, 402912): self aura 402916 has DB2
   // effect 1049583 on the Blade of Justice class mask. The confirmed proc
   // returns one charge (SimC reset(true)), leaving a running recharge in
