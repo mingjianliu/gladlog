@@ -188,6 +188,9 @@ describe("敌方 CC 链面板(#10 T5)", () => {
     fireEvent.click(row!);
     const detailItems = container.querySelectorAll(".rpt-stats-detail-item");
     expect(detailItems.length).toBe(3);
+    expect(
+      detailItems[0]!.querySelector(".rpt-inline-spell")?.getAttribute("title"),
+    ).toBe(dash.rows[0]!.apps[0]!.spellName);
     // At least one 25%/immune tier flagged red (rpt-ledger-chip-bad) — here it
     // is the 3rd one (Immune)
     const badChips = container.querySelectorAll(

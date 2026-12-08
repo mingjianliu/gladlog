@@ -112,6 +112,12 @@ describe("dispel dashboard splits deliberate vs passive (UI review #3)", () => {
     expect(dash.totals).toEqual({ friendlyDeliberate: 1, friendlyPassive: 2 });
     const passive = row!.events.filter((e) => e.passive);
     expect(passive).toHaveLength(2);
+    expect(row!.events.find((e) => !e.passive)?.parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "527" }),
+        expect.objectContaining({ id: "589" }),
+      ]),
+    );
     expect(passive.every((e) => e.label.endsWith("(被动)"))).toBe(true);
     expect(row!.events.find((e) => !e.passive)!.label).not.toContain("被动");
   });

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useT } from "../../i18n/LangProvider";
 import { classColor } from "../data/gameConstants";
 import type { DispelDash, DispelInstance } from "../derive/dispelDash";
+import { SpellMessage } from "./ReportSpellIcon";
 import { UnitName } from "./UnitName";
 
 function InstanceList({
@@ -17,8 +18,9 @@ function InstanceList({
   return (
     <div className="rpt-stats-detail-group">
       {items.map((i, k) => (
-        <span key={k} className="rpt-stats-detail-item">
-          <span className="rpt-stats-detail-t">{fmtTime(i.tS)}</span> {i.label}
+        <span key={k} className="rpt-stats-detail-item rpt-dispel-instance">
+          <span className="rpt-stats-detail-t">{fmtTime(i.tS)}</span>{" "}
+          {i.parts ? <SpellMessage parts={i.parts} /> : i.label}
           {i.afterAnalysedEnd && (
             <span
               className="rpt-outside-tag"

@@ -6,6 +6,7 @@ import { classColor } from "../data/gameConstants";
 import type { AuraUptime, AuraUptimeRow } from "../derive/auraUptime";
 import { spellLabel } from "../derive/spellLabel";
 import type { TimeRange } from "../derive/timeRange";
+import { ReportSpellIcon } from "./ReportSpellIcon";
 import { UnitName } from "./UnitName";
 
 const BAR_W = 420;
@@ -42,7 +43,9 @@ export function AuraUptimeCard({
         key={`${r.unitId}:${r.spellId}`}
         className={r.reaction === "Hostile" ? "rpt-stats-enemy" : ""}
       >
-        <td className="rpt-aura-spell rpt-aura-indent">{spell}</td>
+        <td className="rpt-aura-spell rpt-aura-indent">
+          <ReportSpellIcon id={r.spellId} name={spell} />
+        </td>
         <td className="rpt-aura-bar-cell">
           <svg
             viewBox={`0 0 ${BAR_W} 12`}
