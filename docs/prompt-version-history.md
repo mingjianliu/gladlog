@@ -9785,3 +9785,6 @@ a return cast or return heal.
 v711 (2026-12-07, GH #158): in the verified 12.1.5 talent setup, a landed
 Ice Lance that spent Thermal Void and Fingers of Frost credits twelve
 virtual Shatter stacks per confirmed target to Glaciate and White Out.
+
+v712 (2026-12-07, GH #158): a teammate's qualifying Divine Steed with Lead
+the Charge takes three seconds off Spirit Walk's running cooldown.

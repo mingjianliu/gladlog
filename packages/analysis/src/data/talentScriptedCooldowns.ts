@@ -4671,9 +4671,14 @@ export function eventReducedCooldownSeconds(
  *    Rush 8 of 8), Evoker (Hover 9 of 25), Mage (Shimmer 3 of 5), Monk
  *    (Roll 11 of 22, Chi Torpedo 2 of 15), Paladin (Divine Steed 7 of 8).
  *    Left at the official number, open: Rogue (Sprint 3 of 81 explained
- *    and 2 new refusals, both Outlaw), Shaman (Spirit Walk 1 of 1), and the
- *    classes with no such press (Death Knight, Druid, Hunter, Priest,
- *    Warlock, Warrior).
+ *    and 2 new refusals, both Outlaw) and the classes with no such press
+ *    (Death Knight, Druid, Hunter, Priest, Warlock, Warrior).
+ *  - GH #158 confirms Spirit Walk (58875) from the Shaman Time Spiral row.
+ *    On 23 logs, regular re-presses judged early fell from 3/88 to 0/88.
+ *    A Restoration Shaman pressed at 29.821 and 86.957 s, with a holder's
+ *    Steed at 68.441 s and 9.361 yd. An Enhancement Shaman had a separate
+ *    59.125 s re-press. Two observed cooldown refusals stayed on cooldown;
+ *    neither interval had an eligible Steed.
  *
  * c96dcb74 r1: Shimmer pressed 11.78 / 19.99 s, the Holy Paladin's Divine
  * Steed 15.58 s and 21.97 s (both inside 12 yd), Shimmer pressed again 34.272 s —
@@ -4690,8 +4695,7 @@ export interface IAllyCastCooldownReduction {
   seconds: number;
   note: string;
 }
-/** the Time Spiral class rows Lead the Charge is established for: Demon
- * Hunter, Evoker, Mage, Monk, Paladin */
+/** Time Spiral class rows verified in full for Lead the Charge. */
 const LEAD_THE_CHARGE_CLASS_ROWS = [
   "375229",
   "375234",
@@ -4704,9 +4708,12 @@ export const ALLY_CAST_COOLDOWN_REDUCTIONS: Readonly<
 > = {
   "469780": {
     triggerCastIds: ["190784"],
-    targets: LEAD_THE_CHARGE_CLASS_ROWS.flatMap(
-      (row) => TIME_SPIRAL_FREE_PRESSES[row]!.spellIds,
-    ),
+    targets: [
+      ...LEAD_THE_CHARGE_CLASS_ROWS.flatMap(
+        (row) => TIME_SPIRAL_FREE_PRESSES[row]!.spellIds,
+      ),
+      "58875", // Spirit Walk — the verified spell from the Shaman row
+    ],
     withinYards: 12,
     seconds: 3,
     note: "Lead the Charge — a teammate's Divine Steed within 12 yd takes 3 s off the major movement ability",
