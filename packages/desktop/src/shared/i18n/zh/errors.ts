@@ -11,6 +11,8 @@ export const zhErrors = {
   "errors.ai.versionHint": "{message}({hint},可能版本不兼容)",
   "errors.ai.agyPromptTooLong":
     "agy 后端经命令行传入 prompt,本次 {length} 字符超出 Windows 命令行上限(约 32K):请改用 Claude CLI 或 Anthropic API 后端",
+  "errors.ai.agyTimeout": "agy 等待完整回复超时。",
+  "errors.ai.claudeLogin": "{reason} 请运行 claude auth login 重新登录。",
   "errors.ai.agyStatus": "agy 返回 status={status}",
   "errors.ai.cmdMetachar":
     "内部错误:传给 {file}(经 cmd.exe 执行的 .cmd/.bat)的参数含 cmd.exe 元字符(& | ^ % < > 之一)——cmd.exe 重新解析 argv 时会把它当命令 语法而非字面文本,已拒绝执行。这类内容必须先落盘,argv 只传文件路径。",
