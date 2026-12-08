@@ -978,6 +978,107 @@ describe("Grand Crusader — Avenger's Shield recovery (GH #219)", () => {
   });
 });
 
+describe("Felblade spends around Vengeful Retreat (GH #219)", () => {
+  const felblade = "232893";
+  const companion = "213243";
+  const retreat = "198793";
+  const start = Date.UTC(2026, 7, 15);
+  const cast = (id: string, ms: number, source = PID, target = "enemy") =>
+    makeSpellCastEvent(id, start + ms, target, target, source);
+  const ledger = (
+    casts: ReturnType<typeof cast>[],
+    talent = 123047,
+    rating = 274,
+  ) => {
+    const statValues = Array<number>(22).fill(0);
+    statValues[15] = rating;
+    const unit = makeUnit(PID, {
+      class: CombatUnitClass.DemonHunter,
+      spec: CombatUnitSpec.DemonHunter_Havoc,
+      info: {
+        statValues,
+        talents: [{ id1: 94911, id2: talent, count: 1 }],
+        pvpTalents: [],
+      },
+      spellCastEvents: casts,
+    });
+    return unitCooldownEntry(
+      unit,
+      { ...combatOf(unit), startTime: start, endTime: start + 90_000 },
+      felblade,
+    )!;
+  };
+  const spends = (entry: ReturnType<typeof ledger>) =>
+    chargeSpendTimesOf(entry);
+
+  it("cecd30b1 r0: the second press starts recovery at 41.836 s after its own companion", () => {
+    const hit = cast(companion, 41_835);
+    const second = cast(felblade, 41_836);
+    const entry = ledger([
+      cast(companion, 39_843),
+      cast(felblade, 39_845),
+      cast(retreat, 41_146, PID, ""),
+      hit,
+      second,
+      { ...hit },
+      { ...second },
+    ]);
+    expect(spends(entry)).toEqual([39.845, 41.836]);
+    expect(pressReadyAgainAtSeconds(entry, 41.836)).toBeCloseTo(53.132534, 6);
+    for (const refusal of [49.697, 49.873, 50.032, 50.191])
+      expect(cdAvailableAt(cooldownViewBefore(entry, refusal), refusal)).toBe(false);
+  });
+
+  it.each([
+    "no talent",
+    "unknown choice",
+    "no retreat",
+    "other caster",
+    "late retreat",
+    "missing first hit",
+    "missing second hit",
+    "wrong hit target",
+  ])(
+    "keeps the normal fold with %s",
+    (shape) => {
+      const firstHit = cast(companion, 39_843);
+      const secondHit = cast(
+        companion, 41_835, PID, shape === "wrong hit target" ? "other-enemy" : "enemy",
+      );
+      const first = cast(felblade, 39_845);
+      const second = cast(felblade, 41_836);
+      const moves = shape === "no retreat" ? [] : [
+        cast(
+          retreat,
+          shape === "late retreat" ? 41_836 : 41_146,
+          shape === "other caster" ? "ally" : PID,
+          "",
+        ),
+      ];
+      const entry = ledger([
+        ...(shape === "missing first hit" ? [] : [firstHit]),
+        first,
+        ...moves,
+        ...(shape === "missing second hit" ? [] : [secondHit]),
+        second,
+      ], shape === "no talent" ? 117508 : shape === "unknown choice" ? 0 : 123047);
+      expect(spends(entry)).toEqual([39.845]);
+    },
+  );
+
+  it("3160606f r0: retreat alone gives no predicted return at +0.603 s", () => {
+    const entry = ledger([
+      cast(companion, 67_442),
+      cast(felblade, 67_442),
+      cast(retreat, 72_587, PID, ""),
+      cast(companion, 73_381),
+      cast(felblade, 73_381),
+    ], 123047, 589);
+    expect(cdAvailableAt(cooldownViewBefore(entry, 73.190), 73.190)).toBe(false);
+    expect(spends(entry)).toEqual([67.442, 73.381]);
+  });
+});
+
 describe("Cycle of Hatred under a Metamorphosis reset (codex review #3)", () => {
   it("seconds left before the reset read the press's own base", () => {
     const EYE_BEAM = "198013";

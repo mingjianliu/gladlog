@@ -314,6 +314,32 @@ describe("log-shape matrix", () => {
     });
   });
 
+  describe("unitCooldownAvailableAt — Felblade after a witnessed second press", () => {
+    function hunter() {
+      const cast = (id: string, seconds: number) =>
+        makeSpellCastEvent(id, ms(seconds), "e1", "Enemy", "hunter");
+      return makeUnit("hunter", {
+        spec: CombatUnitSpec.DemonHunter_Havoc,
+        info: { talents: [{ id1: 94911, id2: 123047, count: 1 }], pvpTalents: [] },
+        spellCastEvents: [
+          cast("213243", 39.843),
+          cast("232893", 39.845),
+          cast("198793", 41.146),
+          cast("213243", 41.835),
+          cast("232893", 41.836),
+        ],
+      });
+    }
+    const ready = (units: ICombatUnit[]) =>
+      unitCooldownAvailableAt(units[0]!, combatOf(units) as never, "232893", 52.2);
+
+    it("reads the second recharge after the neutral log shapes", () => {
+      expect(ready([hunter()])).toBe(false);
+      for (const shape of NEUTRAL_SHAPES)
+        expect(ready(shape.apply([hunter()])), shape.name).toBe(false);
+    });
+  });
+
   describe("observedEffectEndSeconds — T308, an Avatar the log never closes", () => {
     const AVATAR = "107574";
     /** the owner's own row of Avatar (the chain reads its source by name) */

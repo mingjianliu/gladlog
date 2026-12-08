@@ -80,6 +80,7 @@ import {
   eventReducedCooldownSeconds,
   eventReductionsFor,
   eventTriggersFor,
+  FELBLADE_RETREAT_SPENDS,
   freeRecastWindowFor,
   FRENZIED_REGENERATION_STARLORD,
   idleCreditCapFor,
@@ -144,6 +145,7 @@ import {
 } from "./castMissRows";
 import {
   COMPANION_CAST_ROWS,
+  companionRowOf,
   COPY_CAST_IDS,
   isCompanionCastRow,
   isFormReshiftCast,
@@ -7907,6 +7909,56 @@ export function allyCooldownTriggersOf(
   ).filter((g) => g.atMs >= combat.startTime && g.atMs <= endMs);
 }
 
+/** A successful Retreat between two buttons with separate T288 companion
+ * rows corroborates both spends (GH #219, cecd30b1 r0). */
+function felbladeRetreatSeparatesPresses(
+  unit: ICombatUnit,
+  startMs: number,
+  endMs: number,
+  fromSeconds: number,
+  toSeconds: number,
+): boolean {
+  const { spellId, retreatId } = FELBLADE_RETREAT_SPENDS;
+  const rows = unit.spellCastEvents.filter(
+    (row) =>
+      row.srcUnitId === unit.id &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      row.logLine.timestamp >= startMs &&
+      row.logLine.timestamp <= endMs &&
+      (row.spellId === spellId ||
+        row.spellId === retreatId ||
+        COMPANION_CAST_ROWS.get(row.spellId ?? "")?.includes(spellId)),
+  );
+  const pressAt = (seconds: number) =>
+    rows.find(
+      (row) =>
+        row.spellId === spellId &&
+        (row.logLine.timestamp - startMs) / 1000 === seconds,
+    );
+  const first = pressAt(fromSeconds);
+  const second = pressAt(toSeconds);
+  if (!first || !second) return false;
+
+  type CastLogLine = (typeof rows)[number]["logLine"];
+  const before = (a: CastLogLine, b: CastLogLine) =>
+    a.timestamp < b.timestamp ||
+    (a.timestamp === b.timestamp &&
+      a.lineIndex !== undefined &&
+      b.lineIndex !== undefined &&
+      a.lineIndex < b.lineIndex);
+  const retreatedBetween = rows.some(
+    (row) =>
+      row.spellId === retreatId &&
+      before(first.logLine, row.logLine) &&
+      before(row.logLine, second.logLine),
+  );
+  if (!retreatedBetween) return false;
+
+  const firstHit = companionRowOf(first, rows);
+  const secondHit = companionRowOf(second, rows);
+  return firstHit !== undefined && secondHit !== undefined && firstHit !== secondHit;
+}
+
 function buildCooldownEntry(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
@@ -8450,6 +8502,15 @@ function buildCooldownEntry(
       (prevPaid !== undefined && c.timeSeconds >= paidReadyAt(prevPaid)) ||
       (freeWindow !== undefined && pressesInWindow < 2) ||
       resetBetween(last.timeSeconds, c.timeSeconds) ||
+      (spell.spellId === FELBLADE_RETREAT_SPENDS.spellId &&
+        holds(FELBLADE_RETREAT_SPENDS.talentId) &&
+        felbladeRetreatSeparatesPresses(
+          unit,
+          matchStartMs,
+          roundEndAtMs,
+          last.timeSeconds,
+          c.timeSeconds,
+        )) ||
       // a press spending a buff stack is its own press (T240: two
       // tea-empowered kicks inside 2 s)
       spentBuffStack(c) ||

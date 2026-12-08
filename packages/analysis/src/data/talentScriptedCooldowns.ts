@@ -4320,6 +4320,14 @@ export const FRENZIED_REGENERATION_STARLORD = {
   maxStacks: 3,
 };
 
+// GH #219: for Unhindered Assault, a logged Vengeful Retreat can separate
+// two genuine Felblade presses that the ledger would otherwise fold.
+export const FELBLADE_RETREAT_SPENDS = {
+  spellId: "232893",
+  talentId: "444931",
+  retreatId: "198793",
+};
+
 /** a Time Spiral aura's REMOVED this long after a cast row is that press */
 export const TIME_SPIRAL_PAIR_MS = 50;
 /** the class auras' length (DB2 SpellDuration: 10 s on each of 375226 …
