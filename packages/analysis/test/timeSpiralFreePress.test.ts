@@ -578,3 +578,88 @@ it("leaves a logged Sprint in the restating millisecond on the existing path", (
   expect(cooldown.casts[0]?.timedAtLatest).toBeUndefined();
   expect(cooldown.casts[0]?.freeRecast).toBeUndefined();
 });
+
+describe("Sprint success re-stated with arena preparation (#220)", () => {
+  const enemy = "enemy-1";
+  const other = "enemy-2";
+  const openerMs = 8_395;
+  function read({
+    preparation = true,
+    priorSapAt = 6_812,
+    sapTo = enemy,
+    secondSapAt,
+    refreshedSapAt,
+    fullLength = false,
+  }: {
+    preparation?: boolean;
+    priorSapAt?: number;
+    sapTo?: string;
+    secondSapAt?: number;
+    refreshedSapAt?: number;
+    fullLength?: boolean;
+  } = {}) {
+    const prep = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "32727", T0 + openerMs, PID, PID, "BUFF");
+    const sprintRow = makeSpellCastEvent(SPRINT, T0 + openerMs, "", "", PID);
+    const sapRow = makeSpellCastEvent("6770", T0 + openerMs, sapTo, "", PID);
+    const u = rogue([], [
+      ...(preparation ? [prep] : []),
+      ...[SPRINT, "21562", "2383", "108211", "110310", "359082"].map((id) =>
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + openerMs, PID, PID, "BUFF"),
+      ),
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, SPRINT, T0 + openerMs + 1, PID, PID, "BUFF"),
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED, SPRINT,
+        T0 + openerMs + (fullLength ? 11_956 : 6_884), PID, PID, "BUFF",
+      ),
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, SPRINT, T0 + 64_191, PID, PID, "BUFF"),
+    ]);
+    u.spec = CombatUnitSpec.Rogue_Assassination;
+    u.info!.talents = [
+      { id1: 90687, id2: 112575, count: 1 },
+      { id1: 101714, id2: 125615, count: 1 },
+    ];
+    u.spellCastEvents = [
+      ...(secondSapAt === undefined ? [] : [makeSpellCastEvent("6770", T0 + secondSapAt, enemy, "", PID)]),
+      sprintRow,
+      sapRow,
+      makeSpellCastEvent(SPRINT, T0 + 64_191, "", "", PID),
+    ] as ISpellEvent[];
+    const fight = combatOf(u);
+    fight.units[enemy] = makeUnit(enemy, {
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "6770", T0 + priorSapAt, PID, enemy),
+        ...(refreshedSapAt === undefined
+          ? []
+          : [makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, "6770", T0 + refreshedSapAt, PID, enemy)]),
+      ],
+    });
+    fight.units[other] = makeUnit(other);
+    const ledger = unitCooldownEntry(u, fight, SPRINT)!;
+    const presses = extractOffListPresses([u], fight, fight.endTime).filter((p) => p.spellId === SPRINT);
+    return { ledger, presses };
+  }
+
+  it("retains the success and removes its exact return from the press line", () => {
+    const { ledger, presses } = read();
+    expect(ledger.casts[0]).toMatchObject({ timeSeconds: 8.395, timedAtLatest: true });
+    expect(presses.map((p) => p.timeSeconds)).toEqual([8.395, 64.191]);
+    expect(presses[0]?.cooldownUnpriced).toBe(true);
+    expect(presses[0]?.unseen).toBeUndefined();
+    expect(presses[1]?.cooldownUnpriced).toBeUndefined();
+  });
+
+  it.each([
+    ["no preparation loss", { preparation: false }],
+    ["Sap applied in the same batch", { priorSapAt: openerMs }],
+    ["Sap cast at another target", { sapTo: other }],
+    ["Sap has another success already recorded", { secondSapAt: 6_811 }],
+    ["another Sap application can back the success", { refreshedSapAt: openerMs + 11 }],
+    ["a near-complete double application outside a preparation batch", { fullLength: true, preparation: false }],
+    ["a full Sprint alongside a re-stated Sap", { fullLength: true }],
+  ] as const)("keeps the logged instant given %s", (_name, options) => {
+    const { ledger, presses } = read(options);
+    expect(ledger.casts[0]?.timedAtLatest).toBeUndefined();
+    expect(presses[0]?.cooldownUnpriced).toBeUndefined();
+    expect(presses[0]?.readyAgainAtSeconds).toEqual(expect.any(Number));
+  });
+});

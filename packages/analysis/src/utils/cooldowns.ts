@@ -124,6 +124,7 @@ import {
   AURA_MASTERY_ID,
   auraMasteryPressWallStartMs,
 } from "./auraMasteryBranch";
+import { REAPPLY_CAST_LEAD_MS } from "./auraRebroadcast";
 import {
   auraRunCapOf,
   auraSurelyUpEndMs,
@@ -185,7 +186,7 @@ import {
 } from "./overrideVariantEra";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime, toRenderSecond } from "./renderGrid";
-import { isResyncBatchAt } from "./resyncBatch";
+import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import {
@@ -2127,9 +2128,10 @@ export interface ICooldownCast {
    * `freeRecast` that stands on the last press that spent one, not a free
    * press (GH #183). */
   unreleased?: true;
-  /** No cast row dates this press: it is timed at the latest it can have
+  /** No cast row dates this press exactly: it is timed at the latest it can have
    * been (`hiddenPressMs`: the batch that re-stated the unit;
-   * `effectEvidenceCastSeconds`: its effect's first row), so the real press
+   * `effectEvidenceCastSeconds`: its effect's first row; a success may
+   * also be re-stated with its aura), so the real press
    * is at or before `timeSeconds`. A reader measuring a recast from it has
    * an upper bound, not an instant (codex 85-tk-E-T16-2b). */
   timedAtLatest?: true;
@@ -8143,6 +8145,104 @@ function hiddenSprintSpiralPresses(
   return free;
 }
 
+/** GH #220: the opening batch in beb7317a r0 re-stated both Sprint
+ * and Sap successes. The exact same Sap had already landed on its target. */
+function sprintSuccessWasRestated(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  at: number,
+  index: number | undefined,
+): boolean {
+  if (index === undefined || !isResyncBatchAt(unit, at)) return false;
+  const inBatch = (ms: number) => Math.abs(ms - at) <= RESYNC_BATCH_SPAN_MS;
+  const own = unit.auraEvents.filter(
+    (row) => row.srcUnitId === unit.id && row.destUnitId === unit.id,
+  );
+  const preparationEnd = own.find(
+    (row) =>
+      row.spellId === "32727" &&
+      row.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      row.logLine.timestamp >= combat.startTime,
+  );
+  if (
+    !preparationEnd ||
+    !inBatch(preparationEnd.logLine.timestamp) ||
+    preparationEnd.logLine.lineIndex === undefined ||
+    preparationEnd.logLine.lineIndex >= index
+  )
+    return false;
+  const sprint = own.filter((row) => row.spellId === "2983");
+  const applied = sprint.find(
+    (row) =>
+      row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      inBatch(row.logLine.timestamp),
+  );
+  if (!applied) return false;
+  const appliedAt = applied.logLine.timestamp;
+  const end = sprint.find(
+    (row) =>
+      row.logLine.timestamp >= appliedAt &&
+      !(row.logLine.event === LogEvent.SPELL_AURA_APPLIED && inBatch(row.logLine.timestamp)),
+  );
+  if (
+    end?.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+    inBatch(end.logLine.timestamp)
+  )
+    return false;
+  const endedAt = end.logLine.timestamp;
+  const duration = buffFullDurationForCaster("2983", unit, appliedAt);
+  const during = (ms: number) => appliedAt <= ms && ms <= endedAt;
+  if (
+    duration === undefined ||
+    endedAt >= appliedAt + duration * 1000 - AURA_EXPIRY_LOG_SLACK_MS ||
+    (unit.deathRecords ?? []).some((row) => during(row.timestamp)) ||
+    (unit.actionIn ?? []).some(
+      (row) =>
+        row.destUnitId === unit.id &&
+        row.extraSpellId === "2983" &&
+        (row.logLine.event === LogEvent.SPELL_DISPEL ||
+          row.logLine.event === LogEvent.SPELL_STOLEN) &&
+        during(row.logLine.timestamp),
+    )
+  )
+    return false;
+  const sap = unit.spellCastEvents.filter(
+    (row) =>
+      row.spellId === "6770" &&
+      row.srcUnitId === unit.id &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      row.logLine.timestamp >= combat.startTime &&
+      row.logLine.timestamp <= at + RESYNC_BATCH_SPAN_MS,
+  );
+  const cast = sap[0];
+  if (
+    sap.length !== 1 ||
+    !cast?.destUnitId ||
+    !inBatch(cast.logLine.timestamp) ||
+    cast.logLine.lineIndex === undefined ||
+    cast.logLine.lineIndex <= index
+  )
+    return false;
+  const target = combat.units[cast.destUnitId];
+  const beforeBatch = at - RESYNC_BATCH_SPAN_MS;
+  const matching = target?.auraEvents.filter(
+    (row) =>
+      row.spellId === "6770" &&
+      row.srcUnitId === unit.id &&
+      row.destUnitId === target.id &&
+      row.logLine.timestamp >= combat.startTime &&
+      row.logLine.timestamp <= cast.logLine.timestamp + REAPPLY_CAST_LEAD_MS &&
+      (row.logLine.timestamp < beforeBatch ||
+        row.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        row.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+  );
+  return (
+    matching?.length === 1 &&
+    matching[0]!.logLine.timestamp < beforeBatch &&
+    matching[0]!.logLine.event === LogEvent.SPELL_AURA_APPLIED
+  );
+}
+
 function buildCooldownEntry(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
@@ -8233,6 +8333,12 @@ function buildCooldownEntry(
       );
       const timeSeconds = (pressMs - matchStartMs) / 1000;
       const cast: ICooldownCast = { timeSeconds };
+      if (
+        spell.spellId === "2983" &&
+        e.srcUnitId === unit.id &&
+        sprintSuccessWasRestated(unit, combat, pressMs, e.logLine.lineIndex)
+      )
+        cast.timedAtLatest = true;
       const pressedId = overrideVariantPressId(
         e.spellId,
         spell,

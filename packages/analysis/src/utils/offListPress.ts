@@ -357,9 +357,8 @@ export interface IOffListPress {
   /** the model's cooldown for this unit (talents and charges resolved) */
   cooldownSeconds: number;
   charges: number;
-  /** the unit holds a talent whose effect on this cooldown the model
-   * cannot price (`UNPRICED_COOLDOWN_TALENTS`): the line states the press
-   * and neither `cooldownSeconds` nor a return */
+  /** The press does not state a cooldown or return: its talent effect is
+   * unpriced, or a re-stated success only gives the latest press time. */
   cooldownUnpriced?: true;
   /** pipeline T492 (ruling R127): the press is a control
    * (`isRacialControlPress`) — the unit's cooldown entry of it, for the
@@ -2060,7 +2059,16 @@ export function extractOffListPresses(
                 : {}),
             }
           : {}),
-        ...(holdsUnpricedCooldownTalent(unit, c.spellId)
+        // An opening Sprint success can have a latest time rather than
+        // an exact time. Keep its press line, without stating a return.
+        ...(holdsUnpricedCooldownTalent(unit, c.spellId) ||
+        (c.spellId === "2983" &&
+          entry.casts.some(
+            (k) =>
+              k.timedAtLatest &&
+              !k.unreleased &&
+              Math.abs(k.timeSeconds - t) < 1e-6,
+          ))
           ? { cooldownUnpriced: true as const }
           : {}),
         ...(entry.casts.some(

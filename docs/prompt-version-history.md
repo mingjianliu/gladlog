@@ -9816,3 +9816,9 @@ v720 (2026-12-08, GH #220): a hidden Sprint entirely inside a directly
 logged Time Spiral grant can use the free press and keep the prior paid
 Sprint's cooldown. Across 134 archives, T318 early re-presses fell from
 26/678 to 25/678, with contradictory refusals at 0/3,382 in both runs.
+
+v721 (2026-12-08, GH #220): a Sprint success re-stated in the opening
+preparation batch gives an upper bound on the press time when its shortened
+own aura and an independently dated Sap support the later logging. Keep
+the press line without an exact return. The four-archive off-list scan
+keeps 41 Sprint lines, with exact-return contradictions at 1/16 → 0/15.
