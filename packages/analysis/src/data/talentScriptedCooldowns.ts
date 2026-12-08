@@ -340,6 +340,8 @@ export interface IEventCooldownReduction {
     exceptSelfAuraId?: string;
     /** Require both Ice Lance spends, or omit that use from ordinary Glaciate. */
     thermalVoid?: "require" | "exclude";
+    /** The double spend still applies on the 12.1.7 live rule for this talent. */
+    thermalVoidVerifiedIn1217?: true;
     extraSecondsByTalent?: Readonly<Record<string, number>>;
     /** Confirm the same target's Shatter and exclude any real stack loss. */
     virtualShatter?: {
@@ -542,7 +544,7 @@ const FREEZING_SHATTER_STACK_LOSS = {
 const THERMAL_VOID_AURA_ID = "1247730";
 const THERMAL_FINGERS_TALENTS = ["1247729", "1247799", "1261082"] as const;
 const THERMAL_FINGERS_SPEND_MS = 1;
-// Stop at the start of the 12.1.7 maintenance (Dec 1, 07:00 PST).
+// White Out's double-spend evidence stops at the 12.1.7 maintenance.
 // Midnight UTC would drop the confirmed 194.992 s Orb re-press played
 // during the prior Pacific evening (GH #158).
 const PATCH_1217_MAINTENANCE_EPOCH_MS = Date.UTC(2026, 11, 1, 15);
@@ -1930,7 +1932,8 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // GH #158: Fingers of Frost shatters virtual stacks on each landed
   // target without removing Freezing. DB2 1246769 effect 3 gives four;
   // label 5382 covers it for 1247799 and 1261082 (aura 219, misc 32, +1
-  // each). The confirmed double spend uses the separate twelve-stack rule.
+  // each). In 12.1.5 and 12.1.7, the confirmed double spend uses the
+  // separate twelve-stack rule for Glaciate.
   "1247798:fingers": {
     talentSpellId: "1247798",
     targets: ["205021"],
@@ -1939,6 +1942,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       ...FINGERS_OF_FROST_ICE_LANCE,
       exceptSelfAuraId: THERMAL_VOID_AURA_ID,
       thermalVoid: "exclude",
+      thermalVoidVerifiedIn1217: true,
       withinMs: 25,
       windowMs: 1000,
       extraSecondsByTalent: { "1247799": 0.1, "1261082": 0.1 },
@@ -1950,7 +1954,10 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     talentSpellId: "1247798",
     targets: ["205021"],
     triggerCastIds: [],
-    triggerBuffedUseTargets: THERMAL_ICE_LANCE_SHATTER,
+    triggerBuffedUseTargets: {
+      ...THERMAL_ICE_LANCE_SHATTER,
+      thermalVoidVerifiedIn1217: true,
+    },
     seconds: 1.2,
     note: "Glaciate — Thermal Void and Fingers of Frost Shatter: Ray of Frost −1.2 s",
   },
@@ -3555,7 +3562,7 @@ export function buffedUseTargetTriggers(
       const paired =
         uniquelySpentAt(thermalSpends, distinctUses, t) &&
         uniquelySpentAt(fingersSpends, distinctUses, t) &&
-        thermalFingersEraAt(logInstantOf(unit, t));
+        thermalFingersEraAt(logInstantOf(unit, t), c.thermalVoidVerifiedIn1217);
       if (paired !== requiresThermal) return;
     }
     if (c.exceptSelfAuraId && selfAuraUpAt(unit, c.exceptSelfAuraId, t)) return;
@@ -3618,7 +3625,7 @@ function uniquelySpentAt(
   );
 }
 
-function thermalFingersEraAt(at: LogInstant): boolean {
+function thermalFingersEraAt(at: LogInstant, verifiedIn1217?: true): boolean {
   return (
     logDatedAt(
       {
@@ -3630,14 +3637,15 @@ function thermalFingersEraAt(at: LogInstant): boolean {
       },
       at,
     ) &&
-    !logDatedAt(
-      {
-        cutoverEpochMs: PATCH_1217_MAINTENANCE_EPOCH_MS,
-        before: false,
-        since: true,
-      },
-      at,
-    )
+    (verifiedIn1217 ||
+      !logDatedAt(
+        {
+          cutoverEpochMs: PATCH_1217_MAINTENANCE_EPOCH_MS,
+          before: false,
+          since: true,
+        },
+        at,
+      ))
   );
 }
 

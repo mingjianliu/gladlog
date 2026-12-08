@@ -1734,15 +1734,20 @@ describe("event-reduction triggers: interrupts, school casts, per-row hits, mini
         expect(thermalAt(givebacks(spell, held.filter((id) => id !== missing))))
           .toEqual([]);
       }
-      for (const days of [-35, 25]) {
-        expect(thermalAt(givebacks(spell, held, days * 86_400_000))).toEqual([]);
-      }
+      const before1215 = -35 * 86_400_000;
+      expect(thermalAt(givebacks(spell, held, before1215))).toEqual([]);
       const beforeMaintenance = Date.UTC(2026, 11, 1, 4) - start;
       const afterMaintenanceStart = Date.UTC(2026, 11, 1, 15) - start;
       expect(thermalAt(givebacks(spell, held, beforeMaintenance))).toEqual(
         expected,
       );
-      expect(thermalAt(givebacks(spell, held, afterMaintenanceStart))).toEqual([]);
+      const modernCredits = givebacks(spell, held, afterMaintenanceStart);
+      expect(thermalAt(modernCredits)).toEqual(spell === "205021" ? expected : []);
+      if (spell === "205021") {
+        expect(modernCredits.filter((t) => t.atMs === at(5270))).toEqual([
+          { atMs: at(5270), seconds: 1.2 },
+        ]);
+      }
       expect(
         thermalAt(givebacks(spell, held, 0, { ...unit, actionOut: undefined })),
       ).toEqual([]);

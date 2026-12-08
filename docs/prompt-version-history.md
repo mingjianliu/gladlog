@@ -9788,3 +9788,6 @@ virtual Shatter stacks per confirmed target to Glaciate and White Out.
 
 v712 (2026-12-07, GH #158): a teammate's qualifying Divine Steed with Lead
 the Charge takes three seconds off Spirit Walk's running cooldown.
+
+v713 (2026-12-07, GH #158): in 12.1.7, Glaciate credits the verified
+Thermal Void and Fingers of Frost Shatter to Ray of Frost.
