@@ -3749,10 +3749,9 @@ export interface IMajorCooldownInfo {
    *  `cdRecastFloorGenerated.json`). `cooldownSeconds` stays the latest: past
    *  it the spell is certainly ready; between the two it MAY be. */
   earliestCooldownSeconds?: number;
-  /** Batch C (talent impact audit 2026-09-26): stretches when a buff of the
-   *  unit's own made this cooldown recover `mult` × faster (Time Skip →
-   *  Obsidian Scales, Berserk → Frenzied Regeneration). Every availability
-   *  question runs on the warped clock (`warpClock`). */
+  /** Stretches when an aura on the unit changes the recovery rate (Time
+   *  Skip speeds Obsidian Scales; Delirium slows Assassination Sprint).
+   *  Availability uses the same rate windows through `warpClock`. */
   rateWindows?: ReadonlyArray<IRateWindow>;
   /** A multi-charge entry's per-press effects (event give-backs, idle
    * credit) — the charge simulation's input (`IChargeEffects`); single-charge
@@ -6303,7 +6302,9 @@ export function cooldownMayReturnEarlyFor(
     onInterruptReductionFor(spellId, holds) > 0 ||
     (!!stackCd && holds(stackCd.talentSpellId)) ||
     consumedBuffPressCooldownFor(spellId, String(specIdNum)) !== undefined ||
-    conditionalCooldownsOf(spellId).length > 0 ||
+    conditionalCooldownsOf(spellId).some(
+      (mod) => mod.kind !== "rate" || mod.mult > 1,
+    ) ||
     idleCreditCapFor(spellId, holds) > 0 ||
     upToCooldownPctFor(spellId, holds) > 0 ||
     (!!own &&
@@ -6418,18 +6419,23 @@ function multiplicativeRateOverlap(
 ): IRateWindow[] {
   if (!recovery.length || !duration.length) return [];
   const mult = 1 + (recovery[0]!.mult - 1) * (duration[0]!.mult - 1);
-  const overlaps = recovery
-    .flatMap((a) =>
+  return unionFixedRateWindows(
+    recovery.flatMap((a) =>
       duration.map((b) => ({
         fromSeconds: Math.max(a.fromSeconds, b.fromSeconds),
         toSeconds: Math.min(a.toSeconds, b.toSeconds),
         mult,
       })),
-    )
-    .filter((w) => w.fromSeconds < w.toSeconds)
-    .sort((a, b) => a.fromSeconds - b.fromSeconds);
+    ),
+  );
+}
+
+/** Merge the windows of one fixed modifier, independent of aura source. */
+function unionFixedRateWindows(spans: IRateWindow[]): IRateWindow[] {
+  spans.sort((a, b) => a.fromSeconds - b.fromSeconds);
   const windows: IRateWindow[] = [];
-  for (const w of overlaps) {
+  for (const w of spans) {
+    if (w.fromSeconds >= w.toSeconds) continue;
     const last = windows.at(-1);
     if (last && w.fromSeconds <= last.toSeconds)
       last.toSeconds = Math.max(w.toSeconds, last.toSeconds);
@@ -6440,7 +6446,7 @@ function multiplicativeRateOverlap(
 
 /** Batch C table lookup (generated; see genConditionalCooldowns.ts). */
 type ConditionalMod =
-  | { carrier: string; kind: "rate"; mult: number }
+  | { carrier: string; kind: "rate"; mult: number; spec?: string }
   | { carrier: string; kind: "snapshot"; flatS?: number; pct?: number }
   | { carrier: string; kind: "charges"; n: number };
 function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
@@ -8390,8 +8396,8 @@ function buildCooldownEntry(
     ? selfBuffIntervalsOf(unit, combat)
     : undefined;
   const carriers = buffIntervals?.byId;
-  // Batch C rate rows (conditionalCooldownsGenerated.json): a buff of the
-  // unit's own that speeds the recovery warps the clock — read before the
+  // Batch C rate rows (conditionalCooldownsGenerated.json): an aura on the
+  // unit changes the speed of its recovery clock — read before the
   // event reductions, which act on that clock
   let rateWindows: IRateWindow[] | undefined;
   if (
@@ -8430,7 +8436,8 @@ function buildCooldownEntry(
   const hoverRates =
     spell.spellId === "358267" ? new Map<string, IRateWindow[]>() : undefined;
   for (const m of conditional) {
-    if (m.kind !== "rate") continue;
+    if (m.kind !== "rate" || (m.spec !== undefined && m.spec !== unit.spec))
+      continue;
     const ivs = carriers?.get(m.carrier) ?? [];
     if (!ivs.length) continue;
     const perStack = STACKED_RATE_CARRIERS[m.carrier];
@@ -8441,7 +8448,10 @@ function buildCooldownEntry(
           toSeconds: iv.toS,
           mult: m.mult,
         }));
-    (rateWindows ??= []).push(...windows);
+    // Delirium is one slowdown even when two casters' auras overlap.
+    (rateWindows ??= []).push(
+      ...(m.mult < 1 ? unionFixedRateWindows(windows) : windows),
+    );
     if (!perStack) hoverRates?.set(m.carrier, windows);
   }
   if (hoverRates && rateWindows) {

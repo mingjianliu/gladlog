@@ -9807,3 +9807,7 @@ casts Divine Steed.
 
 v718 (2026-12-08, GH #220): Sprint uses the holder's opening Blessing of
 the Bronze through the same caster's first logged resync of that aura.
+
+v719 (2026-12-08, GH #220): Assassination Sprint recovers at half speed
+while affected by Delirium. Across 28 archives, T318 found 2/25 → 0/25
+contradictory cooldown refusals and 0/19 → 0/19 early re-presses.

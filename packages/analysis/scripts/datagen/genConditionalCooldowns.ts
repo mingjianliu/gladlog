@@ -6,7 +6,7 @@
  * Two kinds, per agy review of the design (2026-09-26):
  *   - "rate": charge / category recovery-rate auras (454 charge recovery
  *     multiplier, 148 category recovery rate). While the carrier aura is up
- *     the cooldown clock runs `mult` × faster (mult = 1 + v/100 for 148,
+ *     the cooldown clock runs at `mult` × its normal rate (mult = 1 + v/100 for 148,
  *     1 / (1 − p) for 454, a −100 % capped at ×20). Applied to single-charge
  *     and charge spells alike (the charge simulation runs on the warped clock).
  *   - "snapshot": SpellMod cooldown rows (aura 107/108/218/219 op 11, 453/341)
@@ -82,7 +82,7 @@ interface Row {
   activation: string;
 }
 type Mod =
-  | { carrier: string; kind: "rate"; mult: number }
+  | { carrier: string; kind: "rate"; mult: number; spec?: string }
   | { carrier: string; kind: "snapshot"; flatS?: number; pct?: number }
   | { carrier: string; kind: "charges"; n: number };
 
@@ -240,9 +240,14 @@ async function main() {
       continue;
     if (r.DifficultyID && r.DifficultyID !== "0") continue;
     if (!observed.has(r.SpellID ?? "")) continue;
+    // GH #220: effect 352485 slows label 219. The other Delirium effect
+    // (aura 173, category 216) does not apply to Sprint.
+    const delirium = r.SpellID === "233397" && aura === 143;
     const pvp = r.PvpMultiplier === undefined ? 1 : Number(r.PvpMultiplier);
-    const v =
-      Math.round(Number(r.EffectBasePointsF ?? 0) * (pvp || 1) * 1000) / 1000;
+    const points = delirium
+      ? pvpBasePoints(r)
+      : Number(r.EffectBasePointsF ?? 0) * (pvp || 1);
+    const v = Math.round(points * 1000) / 1000;
     // 454 is a charge-recovery MULTIPLIER (−15 → 1 / 0.85), the others a
     // rate bonus (+100 → ×2) — the first pass's two formulas
     const p = -v / 100;
@@ -252,7 +257,7 @@ async function main() {
           ? RATE_CAP
           : Math.min(RATE_CAP, 1 / (1 - p))
         : Math.min(RATE_CAP, 1 + v / 100);
-    if (!(mult > 1)) continue;
+    if (!(mult > 1 || (delirium && mult > 0 && mult < 1))) continue;
     const misc0 = Number(r.EffectMiscValue_0 ?? 0);
     let targets: string[] = [];
     if (aura === 148 || aura === 454)
@@ -271,8 +276,17 @@ async function main() {
           .filter((t) => masks.some((m, i) => (m & t.masks[i]!) !== 0))
           .map((t) => t.id);
     }
-    for (const t of new Set(targets))
-      if (hasCooldown(t)) add(t, { carrier: r.SpellID!, kind: "rate", mult });
+    for (const t of new Set(targets)) {
+      if (!hasCooldown(t)) continue;
+      if (delirium) {
+        // The observed window fit is for Assassination Sprint. Outlaw's
+        // Restless Blades interaction and other label targets are unresolved.
+        if (t === "2983")
+          add(t, { carrier: r.SpellID!, kind: "rate", mult, spec: "259" });
+      } else {
+        add(t, { carrier: r.SpellID!, kind: "rate", mult });
+      }
+    }
   }
   // Third pass (fact10 D6): a SpellLabel cooldown SpellMod (aura 218 pct /
   // 219 flat, op 11 in misc0, the label in misc1) on an observed carrier no

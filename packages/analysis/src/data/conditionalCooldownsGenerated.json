@@ -47,6 +47,12 @@
   ],
   "2983": [
    {
+    "carrier": "233397",
+    "kind": "rate",
+    "mult": 0.5,
+    "spec": "259"
+   },
+   {
     "carrier": "1259614",
     "kind": "rate",
     "mult": 3
