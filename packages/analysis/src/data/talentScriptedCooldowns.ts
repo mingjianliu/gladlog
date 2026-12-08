@@ -39,6 +39,7 @@ import type { LogInstant } from "../utils/logEra";
 import { logInstantOf } from "../utils/logEra";
 import {
   type ILogDatedNumber,
+  logDatedAt,
   logDatedNumberAt,
   PATCH_1215_ZONE_BAND_TAKES,
 } from "../utils/logEra";
@@ -337,6 +338,8 @@ export interface IEventCooldownReduction {
     windowMs: number;
     landedOnly?: true;
     exceptSelfAuraId?: string;
+    /** Require both Ice Lance spends, or omit that use from ordinary Glaciate. */
+    thermalVoid?: "require" | "exclude";
     extraSecondsByTalent?: Readonly<Record<string, number>>;
     /** Confirm the same target's Shatter and exclude any real stack loss. */
     virtualShatter?: {
@@ -536,12 +539,32 @@ const FREEZING_SHATTER_STACK_LOSS = {
   atOwnHitIds: ["228598", "1246949"],
 } as const;
 
+const THERMAL_VOID_AURA_ID = "1247730";
+const THERMAL_FINGERS_TALENTS = ["1247729", "1247799", "1261082"] as const;
+const THERMAL_FINGERS_SPEND_MS = 1;
+// Stop at the start of the 12.1.7 maintenance (Dec 1, 07:00 PST).
+// Midnight UTC would drop the confirmed 194.992 s Orb re-press played
+// during the prior Pacific evening (GH #158).
+const PATCH_1217_MAINTENANCE_EPOCH_MS = Date.UTC(2026, 11, 1, 15);
 const FINGERS_OF_FROST_ICE_LANCE = {
   auraIds: ["44544"],
   byCastIds: ["30455"],
   hitIds: ["228598"],
   landedOnly: true,
-  exceptSelfAuraId: "1247730",
+} as const;
+const VIRTUAL_ICE_LANCE_SHATTER = {
+  hitIds: ["1246949"],
+  stackLoss: FREEZING_SHATTER_STACK_LOSS,
+} as const;
+const THERMAL_ICE_LANCE_SHATTER = {
+  ...FINGERS_OF_FROST_ICE_LANCE,
+  thermalVoid: "require",
+  withinMs: THERMAL_FINGERS_SPEND_MS,
+  windowMs: 800,
+  virtualShatter: {
+    ...VIRTUAL_ICE_LANCE_SHATTER,
+    requiredTalents: THERMAL_FINGERS_TALENTS,
+  },
 } as const;
 
 export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
@@ -1867,16 +1890,27 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     triggerCastIds: [],
     triggerBuffedUseTargets: {
       ...FINGERS_OF_FROST_ICE_LANCE,
+      exceptSelfAuraId: THERMAL_VOID_AURA_ID,
       withinMs: 0,
       windowMs: 800,
       virtualShatter: {
-        hitIds: ["1246949"],
-        stackLoss: FREEZING_SHATTER_STACK_LOSS,
+        ...VIRTUAL_ICE_LANCE_SHATTER,
         requiredTalents: ["1247799", "1261082"],
       },
     },
     seconds: 0.6,
     note: "White Out — confirmed ordinary Fingers of Frost Shatter: Frozen Orb −0.6 s",
+  },
+  // GH #158: in the verified 12.1.5 setup Thermal Void doubles the six
+  // virtual stacks (4 + 1 + 1) on each confirmed landed target. The hit's
+  // separate 0.5 s still comes from White Out's ordinary hit rule.
+  "1281638:thermal-fingers": {
+    talentSpellId: "1281638",
+    targets: ["84714", "198149"],
+    triggerCastIds: [],
+    triggerBuffedUseTargets: THERMAL_ICE_LANCE_SHATTER,
+    seconds: 1.2,
+    note: "White Out — Thermal Void and Fingers of Frost Shatter: Frozen Orb −1.2 s",
   },
   // Glaciate (Frost, 1247798; T135): "When Ice Lance Shatters a stack of
   // Freezing, the cooldown of Ray of Frost is reduced by 0.10 sec." DB2
@@ -1896,19 +1930,29 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // GH #158: Fingers of Frost shatters virtual stacks on each landed
   // target without removing Freezing. DB2 1246769 effect 3 gives four;
   // label 5382 covers it for 1247799 and 1261082 (aura 219, misc 32, +1
-  // each). Thermal Void's virtual stack count remains unpriced.
+  // each). The confirmed double spend uses the separate twelve-stack rule.
   "1247798:fingers": {
     talentSpellId: "1247798",
     targets: ["205021"],
     triggerCastIds: [],
     triggerBuffedUseTargets: {
       ...FINGERS_OF_FROST_ICE_LANCE,
+      exceptSelfAuraId: THERMAL_VOID_AURA_ID,
+      thermalVoid: "exclude",
       withinMs: 25,
       windowMs: 1000,
       extraSecondsByTalent: { "1247799": 0.1, "1261082": 0.1 },
     },
     seconds: 0.4,
     note: "Glaciate — non-Thermal Fingers of Frost: Ray of Frost −0.4 s per landed Ice Lance target, plus −0.1 s per stack talent",
+  },
+  "1247798:thermal-fingers": {
+    talentSpellId: "1247798",
+    targets: ["205021"],
+    triggerCastIds: [],
+    triggerBuffedUseTargets: THERMAL_ICE_LANCE_SHATTER,
+    seconds: 1.2,
+    note: "Glaciate — Thermal Void and Fingers of Frost Shatter: Ray of Frost −1.2 s",
   },
   // Red Thirst (Blood): "Every 10 Runic Power spent reduces the cooldown of
   // Vampiric Blood by 2.0 sec" — s1 2 000, s2 10. Runic Power is ×10 in the
@@ -3414,14 +3458,18 @@ export function buffedUseTargetTriggers(
   const c = r.triggerBuffedUseTargets;
   if (!c) return [];
   const proof = c.virtualShatter;
+  const requiresThermal = c.thermalVoid === "require";
+  const isOwnHit = (e: { srcUnitId?: string }) =>
+    !requiresThermal || e.srcUnitId === unit.id;
   if (proof && (!unit.id || !proof.requiredTalents.every((id) => holds?.(id))))
     return [];
+  if (requiresThermal && !unit.actionOut) return [];
   const shatters =
     proof &&
     new Set(
-      landedHitRows(unit, proof.hitIds).map(
-        (e) => `${e.destUnitId}@${e.logLine.timestamp}`,
-      ),
+      landedHitRows(unit, proof.hitIds)
+        .filter(isOwnHit)
+        .map((e) => `${e.destUnitId}@${e.logLine.timestamp}`),
     );
   const realLosses =
     proof &&
@@ -3430,6 +3478,20 @@ export function buffedUseTargetTriggers(
         (e) => `${e.dest}@${e.atMs}`,
       ),
     );
+  if (proof && realLosses && requiresThermal) {
+    // A clipped log may show the loss without the earlier stack count.
+    for (const e of unit.actionOut ?? []) {
+      if (
+        e.srcUnitId === unit.id &&
+        e.destUnitId &&
+        proof.stackLoss.auraIds.includes(String(e.spellId)) &&
+        (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+          e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE)
+      ) {
+        realLosses.add(`${e.destUnitId}@${e.logLine.timestamp}`);
+      }
+    }
+  }
   const base = typeof r.seconds === "number" ? r.seconds : r.seconds.base;
   const per = Object.entries(c.extraSecondsByTalent ?? {}).reduce(
     (sec, [talent, bonus]) => sec + (holds?.(talent) ? bonus : 0),
@@ -3452,18 +3514,50 @@ export function buffedUseTargetTriggers(
         (!proof || (e.srcUnitId === unit.id && e.destUnitId === unit.id)),
     )
     .map((e) => e.logLine.timestamp);
+  const ownSpendRows =
+    c.thermalVoid &&
+    unit.id &&
+    THERMAL_FINGERS_TALENTS.every((id) => holds?.(id))
+      ? (unit.auraEvents ?? []).filter(
+          (e) => e.srcUnitId === unit.id && e.destUnitId === unit.id,
+        )
+      : [];
+  const thermalSpends = ownSpendRows
+    .filter(
+      (e) =>
+        String(e.spellId) === THERMAL_VOID_AURA_ID &&
+        e.logLine.event === LogEvent.SPELL_AURA_REMOVED,
+    )
+    .map((e) => e.logLine.timestamp);
+  const fingersSpends = ownSpendRows
+    .filter(
+      (e) =>
+        c.auraIds.includes(String(e.spellId)) &&
+        (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+          e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE),
+    )
+    .map((e) => e.logLine.timestamp);
   const hits = c.landedOnly
     ? landedHitRows(unit, c.hitIds)
     : [...unit.damageOut, ...(unit.missesOut ?? [])].filter((e) =>
         c.hitIds.includes(String(e.spellId)),
       );
   const rows = hits
+    .filter(isOwnHit)
     .map((e) => ({ t: e.logLine.timestamp, dest: e.destUnitId }))
     .sort((a, b) => a.t - b.t);
   const out: IEventTrigger[] = [];
-  const uses = proof ? [...new Set(casts)] : casts;
+  const distinctUses = proof || c.thermalVoid ? [...new Set(casts)] : casts;
+  const uses = proof ? distinctUses : casts;
   uses.forEach((t, i) => {
     if (!consumed.some((x) => Math.abs(x - t) <= c.withinMs)) return;
+    if (c.thermalVoid) {
+      const paired =
+        uniquelySpentAt(thermalSpends, distinctUses, t) &&
+        uniquelySpentAt(fingersSpends, distinctUses, t) &&
+        thermalFingersEraAt(logInstantOf(unit, t));
+      if (paired !== requiresThermal) return;
+    }
     if (c.exceptSelfAuraId && selfAuraUpAt(unit, c.exceptSelfAuraId, t)) return;
     if (
       proof &&
@@ -3507,6 +3601,44 @@ export function buffedUseTargetTriggers(
     }
   });
   return out;
+}
+
+function uniquelySpentAt(
+  spends: readonly number[],
+  casts: readonly number[],
+  atMs: number,
+): boolean {
+  return spends.some(
+    (spend) =>
+      Math.abs(spend - atMs) <= THERMAL_FINGERS_SPEND_MS &&
+      !casts.some(
+        (cast) =>
+          cast !== atMs && Math.abs(cast - spend) <= THERMAL_FINGERS_SPEND_MS,
+      ),
+  );
+}
+
+function thermalFingersEraAt(at: LogInstant): boolean {
+  return (
+    logDatedAt(
+      {
+        cutoverEpochMs: PATCH_1215_GOLIVE_EPOCH_MS,
+        before: false,
+        since: true,
+        zoneBandTakes: PATCH_1215_ZONE_BAND_TAKES,
+        uncertainTakes: "before",
+      },
+      at,
+    ) &&
+    !logDatedAt(
+      {
+        cutoverEpochMs: PATCH_1217_MAINTENANCE_EPOCH_MS,
+        before: false,
+        since: true,
+      },
+      at,
+    )
+  );
 }
 
 /** A hit row can sit a few ms before its cast row in the log. */

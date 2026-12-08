@@ -9781,3 +9781,7 @@ the removal row is missing. It no longer spends the button's cooldown.
 v710 (2026-12-07, GH #248): Time Walk keeps Blink and Shimmer on their
 existing recharge after an observed premature Alter Time removal without
 a return cast or return heal.
+
+v711 (2026-12-07, GH #158): in the verified 12.1.5 talent setup, a landed
+Ice Lance that spent Thermal Void and Fingers of Frost credits twelve
+virtual Shatter stacks per confirmed target to Glaciate and White Out.

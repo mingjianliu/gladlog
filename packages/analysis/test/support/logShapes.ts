@@ -49,6 +49,7 @@ const STREAMS = [
   "spellCastEvents",
   "damageIn",
   "damageOut",
+  "missesOut",
   "healIn",
   "healOut",
   "absorbsIn",

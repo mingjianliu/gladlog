@@ -49,9 +49,11 @@ import {
 import { talentsOf } from "../src/utils/talents";
 import {
   makeAuraEvent,
+  makeDamageEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
+import { castRowLag, lostRemoved, NEUTRAL_SHAPES } from "./support/logShapes";
 
 describe("RULED_COOLDOWN_VALUES — 静电充能每级 10 秒(用户裁 2026-09-26)", () => {
   const mods = [
@@ -1593,6 +1595,170 @@ describe("event-reduction triggers: interrupts, school casts, per-row hits, mini
     selected.add("1247799");
     selected.delete("1281638");
     expect(read("84714")).toEqual([]);
+  });
+
+  it("credits confirmed Thermal Void virtual Shatters for Ray and both Orb buttons", () => {
+    const start = Date.UTC(2026, 10, 10);
+    const at = (ms: number) => start + ms;
+    const lance = (ms: number) =>
+      makeSpellCastEvent("30455", at(ms), "main", "Target", "mage");
+    const hit = (spellId: string, ms: number, dest: string, source = "mage") => ({
+      ...makeDamageEvent(at(ms), 1000, dest),
+      spellId,
+      srcUnitId: source,
+    });
+    const miss = (ms: number, destUnitId: string, missType: string) => ({
+      ...hit("228598", ms, destUnitId),
+      missType,
+      logLine: { event: LogEvent.SPELL_MISSED, timestamp: at(ms) },
+    });
+    const aura = (
+      event: LogEvent,
+      spell: string,
+      ms: number,
+      source = "mage",
+      dest = "mage",
+    ) =>
+      makeAuraEvent(
+        event,
+        spell,
+        at(ms),
+        source,
+        dest,
+        source === dest ? "BUFF" : "DEBUFF",
+      );
+    const remove = LogEvent.SPELL_AURA_REMOVED;
+    const unit = makeUnit("mage", {
+      spec: CombatUnitSpec.Mage_Frost,
+      spellCastEvents: [
+        1000, 3000, 5000, 7000, 9000, 10_000, 10_200, 12_000, 12_002, 14_000,
+      ].map(lance),
+      auraEvents: [
+        aura(remove, "1247730", 1000),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "44544", 1001),
+        aura(remove, "44544", 3001),
+        aura(remove, "1247730", 3001),
+        aura(remove, "1247730", 4999),
+        aura(remove, "44544", 5000),
+        aura(remove, "1247730", 7000), // no Fingers of Frost
+        aura(remove, "44544", 9000), // ordinary Fingers of Frost
+        aura(remove, "1247730", 9000, "other"),
+        aura(remove, "1247730", 10_000),
+        aura(remove, "44544", 10_000),
+        aura(remove, "1247730", 12_001), // two plausible launches
+        aura(remove, "44544", 12_001),
+        aura(remove, "44544", 14_000),
+      ],
+      damageOut: [
+        hit("228598", 1250, "main"),
+        hit("228598", 1251, "main"),
+        hit("1246949", 1251, "main"),
+        hit("1246949", 1260, "cleave"),
+        hit("1246949", 1265, "immune"),
+        hit("1246949", 1266, "reflect"),
+        hit("1246949", 1267, "shatter-only"),
+        hit("228598", 1268, "pet-hit", "pet"),
+        hit("1246949", 1268, "pet-hit"),
+        hit("228598", 1269, "pet-shatter"),
+        hit("1246949", 1269, "pet-shatter", "pet"),
+        hit("228598", 1270, "real"),
+        hit("1246949", 1270, "real"),
+        hit("228598", 1271, "clipped"),
+        hit("1246949", 1271, "clipped"),
+        hit("228598", 3270, "main"),
+        hit("1246949", 3270, "main"),
+        hit("228598", 5270, "main"),
+        hit("1246949", 5270, "main"),
+        hit("228598", 7270, "main"),
+        hit("1246949", 7270, "main"),
+        hit("228598", 9270, "main"),
+        hit("1246949", 9270, "main"),
+        hit("228598", 10_270, "main"),
+        hit("1246949", 10_270, "main"),
+        hit("228598", 12_270, "main"),
+        hit("1246949", 12_270, "main"),
+        hit("228598", 14_270, "main"),
+        hit("1246949", 14_270, "main"),
+      ],
+      actionOut: [
+        aura(LogEvent.SPELL_AURA_APPLIED, "1221389", 800, "mage", "real"),
+        aura(remove, "1221389", 1270, "mage", "real"),
+        aura(
+          LogEvent.SPELL_AURA_REMOVED_DOSE,
+          "1221389",
+          1271,
+          "mage",
+          "clipped",
+        ),
+      ],
+    });
+    unit.missesOut = [
+      miss(1260, "cleave", "ABSORB"),
+      miss(1265, "immune", "IMMUNE"),
+      miss(1266, "reflect", "REFLECT"),
+    ] as NonNullable<typeof unit.missesOut>;
+    const held = ["1247729", "1247799", "1261082", "1247798", "1281638"];
+    const givebacks = (
+      spellId: string,
+      talents = held,
+      logClockOffsetMs = 0,
+      observed: Parameters<typeof eventTriggersFor>[0] = unit,
+    ) => {
+      const holds = (id: string) => talents.includes(id);
+      const clocked = { ...observed, logClockOffsetMs };
+      return eventTriggersFor(
+        clocked,
+        eventReductionsFor(spellId, holds),
+        holds,
+      );
+    };
+    const thermalAt = (credits: ReturnType<typeof givebacks>) =>
+      credits
+        .filter((t) => t.seconds === 1.2)
+        .map((t) => Math.round(t.atMs - start));
+    const expected = [1250, 1260, 3270, 5270];
+    for (const spell of ["205021", "84714", "198149"]) {
+      const credits = givebacks(spell);
+      expect(thermalAt(credits)).toEqual(expected);
+      expect(
+        credits.filter((t) => t.atMs === at(5270)).map((t) => t.seconds),
+      ).toEqual(spell === "205021" ? [1.2] : [0.5, 1.2]);
+      expect(
+        credits.filter((t) => t.atMs === at(1270)).map((t) => t.seconds),
+      ).toEqual(spell === "205021" ? [0.1] : [0.5, 0.1]);
+      expect(credits.filter((t) => t.atMs === at(14_270)).at(-1)?.seconds)
+        .toBeCloseTo(0.6);
+      for (const missing of [
+        "1247729", "1247799", "1261082", spell === "205021" ? "1247798" : "1281638",
+      ]) {
+        expect(thermalAt(givebacks(spell, held.filter((id) => id !== missing))))
+          .toEqual([]);
+      }
+      for (const days of [-35, 25]) {
+        expect(thermalAt(givebacks(spell, held, days * 86_400_000))).toEqual([]);
+      }
+      const beforeMaintenance = Date.UTC(2026, 11, 1, 4) - start;
+      const afterMaintenanceStart = Date.UTC(2026, 11, 1, 15) - start;
+      expect(thermalAt(givebacks(spell, held, beforeMaintenance))).toEqual(
+        expected,
+      );
+      expect(thermalAt(givebacks(spell, held, afterMaintenanceStart))).toEqual([]);
+      expect(
+        thermalAt(givebacks(spell, held, 0, { ...unit, actionOut: undefined })),
+      ).toEqual([]);
+    }
+    const readingUnder = (shape: (typeof NEUTRAL_SHAPES)[number]) =>
+      thermalAt(givebacks("205021", held, 0, shape.apply([unit])[0]!));
+    for (const shape of NEUTRAL_SHAPES) {
+      // A 120 ms reporting lag falls outside the proven consumption window.
+      expect(readingUnder(shape), shape.name)
+        .toEqual(shape.name === castRowLag().name ? [] : expected);
+    }
+    for (const absent of ["1247730", "44544"]) {
+      expect(readingUnder(lostRemoved([absent]))).toEqual(
+        absent === "44544" ? [1250, 1260] : [],
+      );
+    }
   });
 
   it("Rumbling Earth: one trigger for a Shockwave that struck 3+ units, none for 2", () => {
