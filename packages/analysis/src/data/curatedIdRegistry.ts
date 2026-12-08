@@ -390,6 +390,7 @@ import spellIdLists, {
   INVISIBLE_FACT_LINE_IDS,
   MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS,
 } from "./spellIdLists";
+import { SPELL_NAME_PATCHES } from "./spellNamePatches";
 import { HAND_UNPARRYABLE_SPELL_IDS } from "./spellParry";
 import { trinketSpellIds } from "./spellTags";
 import {
@@ -473,6 +474,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("SPELL_EFFECT_OVERRIDES", "data/spellEffectOverrides.ts", "cast", () =>
     keys(SPELL_EFFECT_OVERRIDES),
+  ),
+  t("SPELL_NAME_PATCHES", "data/spellNamePatches.ts", "mixed", () =>
+    keys(SPELL_NAME_PATCHES),
   ),
   // GH #86 (2026-09-22): a warlock pet's signature casts, the fallback that
   // names the pet when its npcId is not listed; the npcId half of the same

@@ -35,4 +35,15 @@ describe("spellLabel(§8 第 1 条:英文模式下的技能名)", () => {
   it("接受数字 id", () => {
     expect(spellLabel(17, "真言术:盾", "en")).toBe("Power Word: Shield");
   });
+
+  it.each([
+    [1325140, "Rune der kritischen Masse"],
+    [1325431, "Rune of Critical Mass"],
+    [1325432, "Rune of Critical Mass"],
+    [1325540, "臨界爆發符文"],
+  ])("uses the English Critical Mass name for proc %i", (id, logName) => {
+    expect(spellLabel(id, logName, "en")).toBe("Rune of Critical Mass");
+    expect(getEnglishSpellName(String(id), null)).toBe("Rune of Critical Mass");
+    expect(spellLabel(id, logName, "zh")).toBe(logName);
+  });
 });

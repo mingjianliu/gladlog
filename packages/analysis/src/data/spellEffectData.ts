@@ -3,6 +3,7 @@ import { KICK_LOCKOUT_OBSERVED } from "./kickLockoutObservedGenerated";
 import { SPELL_CATEGORIES } from "./spellCategories";
 import { SPELL_EFFECTS_GENERATED } from "./spellEffectGenerated";
 import { SPELL_EFFECT_OVERRIDES } from "./spellEffectOverrides";
+import { SPELL_NAME_PATCHES } from "./spellNamePatches";
 
 /*
  Interface and export for data mined from the WOW spells db itself
@@ -1774,6 +1775,7 @@ export function getEnglishSpellName(
 ): string {
   return (
     spellNamesMap[spellId] ??
+    SPELL_NAME_PATCHES[spellId] ??
     spellEffectData[spellId]?.name ??
     // the log's own name is the recording client's: a zhCN / zhTW / koKR
     // client writes it in its script, and an id the name table lacks (a
