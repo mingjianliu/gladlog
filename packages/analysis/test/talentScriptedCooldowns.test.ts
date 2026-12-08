@@ -1901,6 +1901,29 @@ describe("Unrelenting Onslaught: Sudden Death used × Executioner stacks", () =>
       auraConsumedTriggers(u, r).map((g) => [(g.atMs - T0) / 1000, g.seconds]),
     ).toEqual([[10.05, 10]]);
   });
+
+  it("reads Executioner before Execute and credits it at the paired Sudden Death removal", () => {
+    const unit = {
+      spellCastEvents: [
+        ev("SPELL_CAST_SUCCESS", "163201", 10_000),
+        ev("SPELL_CAST_SUCCESS", "163201", 20_000),
+      ],
+      auraEvents: [
+        ev("SPELL_AURA_APPLIED", "445584", 7000),
+        ev("SPELL_AURA_APPLIED_DOSE", "445584", 8000, 3),
+        ev("SPELL_AURA_APPLIED", "52437", 9000),
+        ev("SPELL_AURA_REMOVED_DOSE", "445584", 10_001, 2),
+        ev("SPELL_AURA_REMOVED_DOSE", "52437", 10_012, 1),
+        ev("SPELL_AURA_REMOVED", "445584", 19_000),
+        ev("SPELL_AURA_APPLIED", "445584", 20_000),
+        ev("SPELL_AURA_REMOVED", "52437", 20_010),
+      ],
+    } as never;
+
+    expect(auraConsumedTriggers(unit, r)).toEqual([
+      { atMs: T0 + 10_012, earnedAtMs: T0 + 10_000, seconds: 15 },
+    ]);
+  });
 });
 
 describe("charge simulation with per-press effects (IChargeEffects)", () => {

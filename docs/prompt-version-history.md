@@ -9791,3 +9791,6 @@ the Charge takes three seconds off Spirit Walk's running cooldown.
 
 v713 (2026-12-07, GH #158): in 12.1.7, Glaciate credits the verified
 Thermal Void and Fingers of Frost Shatter to Ray of Frost.
+
+v714 (2026-12-07, GH #158): Unrelenting Onslaught reads Executioner stacks
+before the Execute that consumed Sudden Death in the cooldown ledger.

@@ -305,7 +305,8 @@ export interface IEventCooldownReduction {
   /** "Using Sudden Death": the unit's own buff of `auraIds` removed (or a
    * dose of it) within `withinMs` of its own cast of `byCastIds` — an
    * expiry or a cast without the removal is no use. With `perStackOfAuraId`
-   * the use gives `seconds` × that buff's stacks just before it (none → 0). */
+   * the use gives `seconds` × that buff's stacks before the paired cast
+   * (none → 0). */
   triggerAuraConsumed?: {
     auraIds: readonly string[];
     byCastIds: readonly string[];
@@ -3436,15 +3437,17 @@ export function auraConsumedTriggers(
       continue;
     if (t - lastUse <= c.withinMs) continue; // one removal row per use
     lastUse = t;
-    const stacks = c.perStackOfAuraId
-      ? selfAuraStacksBefore(unit, c.perStackOfAuraId, t)
-      : 1;
     // the use is its cast: the removal can be logged past the round's end
     // (codex 85-tk-L6-T468-1 #1: 41243fd2 1:43, Execute 103.295 s, the
     // deciding death 103.306 s, Sudden Death removed 103.326 s)
     const earnedAtMs = paired.reduce((a, b) =>
       Math.abs(b - t) < Math.abs(a - t) ? b : a,
     );
+    // Executioner can expire in the gap between Execute and the logged
+    // Sudden Death removal (GH #158). Read its stacks before Execute.
+    const stacks = c.perStackOfAuraId
+      ? selfAuraStacksBefore(unit, c.perStackOfAuraId, earnedAtMs)
+      : 1;
     if (stacks > 0)
       out.push({
         atMs: t,
