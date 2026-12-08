@@ -7906,6 +7906,7 @@ export function allyCooldownTriggersOf(
         ),
       };
     }),
+    unit.spec,
   ).filter((g) => g.atMs >= combat.startTime && g.atMs <= endMs);
 }
 

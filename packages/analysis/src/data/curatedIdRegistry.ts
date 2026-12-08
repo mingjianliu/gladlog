@@ -1841,6 +1841,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ...Object.values(ALLY_CAST_COOLDOWN_REDUCTIONS).flatMap((r) => [
         ...r.triggerCastIds,
         ...r.targets,
+        ...Object.values(r.targetsBySpec ?? {}).flat(),
       ]),
     ],
   ),

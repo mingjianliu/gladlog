@@ -9800,3 +9800,7 @@ duration for a crit at the exact millisecond that the same copy runs out.
 
 v716 (2026-12-08, GH #219): Balance Druid Frenzied Regeneration recovers
 faster during observed Starlord stacks, using the logged talent rank.
+
+v717 (2026-12-08, GH #220): Lead the Charge takes three seconds off
+Assassination Sprint's running cooldown when a qualifying nearby teammate
+casts Divine Steed.
