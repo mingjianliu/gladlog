@@ -79,6 +79,82 @@ const combatOf = (u: any) =>
     units: { [PID]: u },
   }) as unknown as AtomicArenaCombat;
 
+describe("Sprint under opening Blessing of the Bronze (#220)", () => {
+  const bronze = "381754";
+  const caster = "evoker-1";
+  const restatedAt = 4_734;
+  const applied = (id: string, at: number, source = PID) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + at, source, PID, "BUFF");
+
+  function sprintEntry({
+    openingSource = caster,
+    batch = true,
+    interruption,
+  }: {
+    openingSource?: string | null;
+    batch?: boolean;
+    interruption?: LogEvent;
+  } = {}) {
+    // 3b9fc0bb r5: Sprint is first shown one millisecond before Bronze.
+    const u = rogue(batch ? [51.488] : [4.733, 51.488], [
+      ...(interruption === LogEvent.SPELL_AURA_REMOVED
+        ? [removed(bronze, 1_000)]
+        : []),
+      applied(SPRINT, 4_733),
+      applied(bronze, restatedAt, caster),
+      ...(batch
+        ? ["21562", "2383", "108211", "110310", "359082"].map((id) =>
+            applied(id, restatedAt),
+          )
+        : []),
+      removed(SPRINT, 12_141),
+    ]);
+    u.spec = CombatUnitSpec.Rogue_Assassination;
+    u.info!.talents = [{ id1: 90687, id2: 112575, count: 1 }];
+    if (openingSource)
+      u.info!.interestingAurasJSON = JSON.stringify([openingSource, 381754, 1]);
+    if (interruption === LogEvent.UNIT_DIED)
+      u.deathRecords = [
+        { event: interruption, timestamp: T0 + 1_000, parameters: [] },
+      ];
+    if (
+      interruption === LogEvent.SPELL_DISPEL ||
+      interruption === LogEvent.SPELL_STOLEN
+    ) {
+      u.actionIn.push({
+        ...makeAuraEvent(interruption, "30449", T0 + 1_000, "enemy-1", PID),
+        extraSpellId: bronze,
+      } as ISpellEvent);
+    }
+    return unitCooldownEntry(u, combatOf(u), SPRINT)!;
+  }
+
+  it("prices the opener at 51 seconds and keeps its latest-only timestamp", () => {
+    const entry = sprintEntry();
+    expect(entry.cooldownSeconds).toBe(60);
+    expect(entry.casts[0]).toMatchObject({
+      timeSeconds: 4.733,
+      timedAtLatest: true,
+      baseCooldownSeconds: 51,
+    });
+    expect(entry.casts[1]?.timeSeconds).toBe(51.488);
+  });
+
+  it.each([
+    ["no opening aura", { openingSource: null }],
+    ["a different opening caster", { openingSource: "evoker-2" }],
+    ["an ordinary application", { batch: false }],
+    ["an earlier removal", { interruption: LogEvent.SPELL_AURA_REMOVED }],
+    ["an earlier dispel", { interruption: LogEvent.SPELL_DISPEL }],
+    ["an earlier steal", { interruption: LogEvent.SPELL_STOLEN }],
+    ["an earlier death", { interruption: LogEvent.UNIT_DIED }],
+  ] as const)("keeps the opener at 60 seconds after %s", (_reason, options) => {
+    const entry = sprintEntry(options);
+    expect(entry.casts[0]?.timeSeconds).toBe(4.733);
+    expect(entry.casts[0]?.baseCooldownSeconds ?? entry.cooldownSeconds).toBe(60);
+  });
+});
+
 describe("Time Spiral — the free movement press", () => {
   it("T424 (GH #241): Heroic Leap's row is written at the landing — the aura goes first, the row follows", () => {
     const LEAP = "6544";

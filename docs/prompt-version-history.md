@@ -9804,3 +9804,6 @@ faster during observed Starlord stacks, using the logged talent rank.
 v717 (2026-12-08, GH #220): Lead the Charge takes three seconds off
 Assassination Sprint's running cooldown when a qualifying nearby teammate
 casts Divine Steed.
+
+v718 (2026-12-08, GH #220): Sprint uses the holder's opening Blessing of
+the Bronze through the same caster's first logged resync of that aura.

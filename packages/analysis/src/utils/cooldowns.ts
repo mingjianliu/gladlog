@@ -182,6 +182,7 @@ import {
 } from "./overrideVariantEra";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime, toRenderSecond } from "./renderGrid";
+import { isResyncBatchAt } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import {
@@ -6450,6 +6451,67 @@ function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
   );
 }
 
+const SPRINT_BRONZE_AURA = "381754";
+
+/** The opening Bronze on Sprint's holder survives to a same-source resync
+ * (GH #220: 3b9fc0bb r5 logs Sprint 1 ms before Bronze). The batch dates
+ * the first sighting of each aura, independent of their application order. */
+function sprintOpeningBronzeUntil(
+  unit: ICombatUnit,
+  startMs: number,
+  caster: unknown,
+  observed: readonly IAuraInterval[],
+): number | undefined {
+  if (typeof caster !== "string" || !caster || caster === "0") return;
+  if (observed.some((iv) => iv.fromS <= 0)) return;
+  const first = (unit.auraEvents ?? []).find(
+    (a) =>
+      a.spellId === SPRINT_BRONZE_AURA &&
+      a.destUnitId === unit.id &&
+      a.logLine.timestamp >= startMs,
+  );
+  if (
+    first?.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+    first.srcUnitId !== caster
+  )
+    return;
+
+  const firstMs = first.logLine.timestamp;
+  const firstS = (firstMs - startMs) / 1000;
+  if (
+    !observed.some((iv) => iv.fromS === firstS && iv.srcUnitId === caster) ||
+    !isResyncBatchAt(unit, firstMs)
+  )
+    return;
+
+  // With no row order on an older archive, a same-ms loss can break continuity.
+  const beforeOrUnordered = (row: { timestamp: number; lineIndex?: number }) =>
+    row.timestamp >= startMs &&
+    (row.timestamp < firstMs ||
+      (row.timestamp === firstMs &&
+        (row.lineIndex === undefined ||
+          first.logLine.lineIndex === undefined ||
+          row.lineIndex < first.logLine.lineIndex)));
+  if (
+    (unit.deathRecords ?? []).some(beforeOrUnordered) ||
+    (unit.actionIn ?? []).some(
+      (a) =>
+        a.destUnitId === unit.id &&
+        a.extraSpellId === SPRINT_BRONZE_AURA &&
+        (a.logLine.event === LogEvent.SPELL_DISPEL ||
+          a.logLine.event === LogEvent.SPELL_STOLEN) &&
+        beforeOrUnordered(a.logLine),
+    )
+  )
+    return;
+  return firstS;
+}
+
+interface SelfBuffIntervals {
+  byId: Map<string, IAuraInterval[]>;
+  sprintOpeningBronzeUntilS?: number;
+}
+
 /** Buff intervals ON a unit, by aura id — the carriers of the batch C
  * modifiers. Memoised per (unit, combat). Whoever applied it: an aura's
  * effect is its holder's (fix-F16, 2026-10-22: Blessing of the Bronze
@@ -6458,15 +6520,16 @@ function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
  * carried). */
 const selfBuffCache = new WeakMap<
   ICombatUnit,
-  { combat: AtomicArenaCombat; byId: Map<string, IAuraInterval[]> }
+  { combat: AtomicArenaCombat; intervals: SelfBuffIntervals }
 >();
 function selfBuffIntervalsOf(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
-): Map<string, IAuraInterval[]> {
+): SelfBuffIntervals {
   const hit = selfBuffCache.get(unit);
-  if (hit && hit.combat === combat) return hit.byId;
+  if (hit && hit.combat === combat) return hit.intervals;
   const byId = new Map<string, IAuraInterval[]>();
+  const intervals: SelfBuffIntervals = { byId };
   for (const iv of buildAuraIntervals(unit, combat)) {
     const l = byId.get(iv.spellId) ?? [];
     l.push(iv);
@@ -6488,7 +6551,17 @@ function selfBuffIntervalsOf(
     const durationS = (combat.endTime - combat.startTime) / 1000;
     for (let i = 0; i + 1 < flat.length; i += 3) {
       const id = String(flat[i + 1]);
-      if (byId.has(id)) continue;
+      const observed = byId.get(id);
+      if (observed) {
+        if (id === SPRINT_BRONZE_AURA && unit.class === CombatUnitClass.Rogue)
+          intervals.sprintOpeningBronzeUntilS ??= sprintOpeningBronzeUntil(
+            unit,
+            combat.startTime,
+            flat[i],
+            observed,
+          );
+        continue;
+      }
       const removed = (unit.auraEvents ?? []).find(
         (a) =>
           a.spellId === id &&
@@ -6511,8 +6584,8 @@ function selfBuffIntervalsOf(
       ]);
     }
   }
-  selfBuffCache.set(unit, { combat, byId });
-  return byId;
+  selfBuffCache.set(unit, { combat, intervals });
+  return intervals;
 }
 
 /**
@@ -8313,9 +8386,10 @@ function buildCooldownEntry(
   // buffs that change this cooldown — read before the presses are folded,
   // which a raised charge cap and the rate-warped recharge clock decide
   const conditional = conditionalCooldownsOf(spell.spellId);
-  const carriers = conditional.length
+  const buffIntervals = conditional.length
     ? selfBuffIntervalsOf(unit, combat)
     : undefined;
+  const carriers = buffIntervals?.byId;
   // Batch C rate rows (conditionalCooldownsGenerated.json): a buff of the
   // unit's own that speeds the recovery warps the clock — read before the
   // event reductions, which act on that clock
@@ -8714,10 +8788,19 @@ function buildCooldownEntry(
       if (m.kind !== "snapshot") continue;
       const ivs = carriers.get(m.carrier) ?? [];
       if (!ivs.length) continue;
+      const openingUntilS =
+        spell.spellId === "2983" && m.carrier === SPRINT_BRONZE_AURA
+          ? buffIntervals?.sprintOpeningBronzeUntilS
+          : undefined;
       for (const c of casts) {
         if (c.cooldownSecondsOverride !== undefined || snapshotPriced.has(c))
           continue;
+        const underOpeningBronze =
+          openingUntilS !== undefined &&
+          c.timeSeconds >= 0 &&
+          c.timeSeconds < openingUntilS;
         if (
+          !underOpeningBronze &&
           !ivs.some(
             (iv) => iv.fromS <= c.timeSeconds && c.timeSeconds <= iv.toS,
           )
