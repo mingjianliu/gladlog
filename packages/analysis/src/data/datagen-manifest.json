@@ -1,6 +1,6 @@
 {
   "build": "12.1.7.71319",
-  "generatedAt": "2026-12-08T09:03:43.853Z",
+  "generatedAt": "2026-12-08T17:59:45.533Z",
   "artifacts": {
     "talentIdMap.json": {
       "specs": 40
@@ -40,7 +40,7 @@
     },
     "conditionalCooldownsGenerated.json": {
       "entries": 121,
-      "modifiers": 306
+      "modifiers": 307
     },
     "mitigationGenerated.json": {
       "entries": 22,
