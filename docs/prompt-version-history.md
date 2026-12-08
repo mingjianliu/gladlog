@@ -9822,3 +9822,8 @@ preparation batch gives an upper bound on the press time when its shortened
 own aura and an independently dated Sap support the later logging. Keep
 the press line without an exact return. The four-archive off-list scan
 keeps 41 Sprint lines, with exact-return contradictions at 1/16 → 0/15.
+
+v722 (2026-12-08, GH #226): `cd-hoarded` uses the holder's spec when
+listing recent offensive presses. A healer's Blood Fury stays out of
+`ownBurstPressed`, while Power Infusion and a damage dealer's Blood Fury
+remain eligible.

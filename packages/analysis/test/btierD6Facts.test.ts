@@ -10,6 +10,7 @@
  *    pressed in the 2 s before the crisis reading (537209d8 @29).
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { CombatUnitSpec } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -20,6 +21,7 @@ import {
   OWN_BURST_LEAD_S,
 } from "../src/analysis/candidates/cooldownTiming";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { makeUnit } from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -334,5 +336,29 @@ describe("cd-hoarded ownBurstPressed (B2-②)", () => {
     );
     expect(evts[0]!.facts["t"]).toBe("29");
     expect(evts[0]!.facts["ownBurstPressed"]).toBe("Voidform 0.5s before");
+  });
+
+  it("26b20451 r4: keeps Power Infusion but omits the Holy Priest's Blood Fury", () => {
+    const evts = cdHoardedEvents(
+      [own(41)],
+      [
+        dispersion,
+        burst("33702", "Blood Fury", [40.582]),
+        burst("10060", "Power Infusion", [40.6]),
+      ],
+      makeUnit(OWNER.id, { name: OWNER.name, spec: CombatUnitSpec.Priest_Holy }),
+    );
+    expect(evts).toHaveLength(1);
+    expect(evts[0]!.facts["ownBurstPressed"]).toBe("Power Infusion 0.4s before");
+  });
+
+  it("keeps Blood Fury on a damage spec", () => {
+    const evts = cdHoardedEvents(
+      [own(41)],
+      [dispersion, burst("33702", "Blood Fury", [40.582])],
+      makeUnit(OWNER.id, { name: OWNER.name, spec: CombatUnitSpec.Warrior_Arms }),
+    );
+    expect(evts).toHaveLength(1);
+    expect(evts[0]!.facts["ownBurstPressed"]).toBe("Blood Fury 0.4s before");
   });
 });
