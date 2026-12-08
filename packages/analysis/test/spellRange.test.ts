@@ -130,12 +130,12 @@ describe("spellRangeForCaster", () => {
   });
 
   // Pipeline T381: Mastery: Sniper Training 193468 lengthens every
-  // Marksmanship shot by a share of mastery the log does not give (DB2:
+  // Marksmanship shot by a share of mastery not known mid-round (DB2:
   // aura 108 on SpellMod range with base points 0, a Marksmanship spec
   // spell). Range ground truth at d6be4e375, target sampled within 150 ms,
   // casts at or past the model - 3 yd: Marksmanship's Scatter Shot past
   // 20 + 5 yd on 25.7 % (605) / 16.3 % (1215), Beast Mastery's 9.7 / 0.0 %.
-  it("a mastery's range share adds nothing, makes the range a floor, and the accusation abstains", () => {
+  it("without a stat block mastery leaves the base range as a floor and the accusation abstains", () => {
     const mm = unit("254");
     expect(spellRangeForCaster(mm, "213691")).toBe(20);
     expect(spellRangeIsFloor(mm, "213691")).toBe(true);
@@ -155,6 +155,37 @@ describe("spellRangeForCaster", () => {
     expect(spellRangeIsFloor(unit("254"), "2061")).toBe(false);
     expect(spellRangeIsFloor(unit("0"), "2061")).toBe(false);
     expect(spellRangeIsFloor(null, "213691")).toBe(false);
+  });
+
+  it("prices the logged Marksmanship Scatter Shot floor and keeps T381 abstention (#227)", () => {
+    function rated(spec: string, rating: number, at = Date.UTC(2026, 7, 14)) {
+      const statValues = Array<number>(22).fill(0);
+      statValues[17] = rating;
+      return { spec, info: { statValues }, logStatedStartMs: at } as never;
+    }
+    const mm = rated("254", 754);
+    const floor = 20 * (1 + (8 + 754 / 46) * 0.00625);
+    expect(spellRangeForCaster(mm, "213691")).toBeCloseTo(floor);
+    expect(spellReachForCaster(mm, "213691")).toBeCloseTo(floor);
+    expect(ccThreatReachYards(mm, "213691")).toBeCloseTo(floor);
+    expect(spellRangeIsFloor(mm, "213691")).toBe(true);
+    expect(spellReachToAccuse(mm, "213691")).toBeNull();
+    expect(spellRangeForCaster(mm, "147362")).toBe(40);
+    expect(spellRangeForCaster(mm, "19801")).toBe(40);
+    expect(spellRangeIsFloor(mm, "147362")).toBe(true);
+    expect(spellReachToAccuse(mm, "147362")).toBeNull();
+    expect(spellRangeForCaster(rated("253", 754), "213691")).toBe(20);
+    expect(spellRangeForCaster(rated("254", -1), "213691")).toBe(20);
+    expect(spellRangeForCaster(rated("254", NaN), "213691")).toBe(20);
+    expect(spellRangeForCaster(rated("254", 754, NaN), "213691")).toBe(20);
+    expect(
+      spellRangeForCaster(rated("254", 754, Date.UTC(2026, 0, 1)), "213691"),
+    ).toBe(20);
+    expect(spellRangeForCaster(rated("254", 0), "213691")).toBe(21);
+    // 45 points before diminishing is 43 after it, plus 8 baseline.
+    expect(spellRangeForCaster(rated("254", 45 * 46), "213691")).toBeCloseTo(
+      26.375,
+    );
   });
 });
 

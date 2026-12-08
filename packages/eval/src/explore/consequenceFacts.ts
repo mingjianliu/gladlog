@@ -395,7 +395,12 @@ export function buildConsequenceLines(
       const id = aura.spellId ? wallTableIdOfAura(aura.spellId) : aura.spellId;
       if (!id || !(MITIGATION_AURA_IDS.has(id) || WALL_IN_HAND_MIT_IDS.has(id)))
         continue;
-      const comp = resolveMitigation(id, { carrierIsCaster: true, caster: e });
+      const comp = resolveMitigation(id, {
+        carrierIsCaster: true,
+        caster: e,
+        atMs: aura.logLine.timestamp,
+        application: { sourceId: aura.srcUnitId, targetId: e.id },
+      });
       if (
         !comp ||
         (strongestComponentPct(comp, { includeImmunity: true })?.pctMin ?? 0) <

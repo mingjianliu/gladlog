@@ -7,6 +7,8 @@ export const enNav = {
   "nav.tab.radar": "Timing radar",
   "nav.tab.dev": "Developer",
   "nav.readingLibrary": "Reading your match library…",
+  "nav.quarantine.notice": "After repeated crashes while reading {file}, gladlog paused importing matches from this file.",
+  "nav.quarantine.details": "View log status",
   "nav.loading": "Loading...",
   "nav.selectMatch": "Select a match",
   "nav.onboard.welcome": "Welcome to gladlog",

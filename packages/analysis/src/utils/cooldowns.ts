@@ -75,12 +75,15 @@ import { replacedSpellIds } from "../data/talentReplaces";
 import { TALENT_REPLACE_VARIANT_IDS } from "../data/talentReplaceVariants";
 import {
   allyCastTriggersFor,
+  AURA_EXPIRY_LOG_SLACK_MS,
   consumedBuffPressCooldownFor,
   consumedBuffPressMs,
   eventReducedCooldownSeconds,
   eventReductionsFor,
   eventTriggersFor,
+  FELBLADE_RETREAT_SPENDS,
   freeRecastWindowFor,
+  FRENZIED_REGENERATION_STARLORD,
   idleCreditCapFor,
   type IEventTrigger,
   type IFreeRecastWindow,
@@ -89,11 +92,14 @@ import {
   PER_PRESS_OWN_DOSE_MS,
   PER_PRESS_STACK_COOLDOWNS,
   STACKED_RATE_CARRIERS,
+  TIME_SPIRAL_AURA_MS,
+  TIME_SPIRAL_PAIR_MS,
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
   timeSpiralPressInstantMs,
   unitsOwnedBy,
   upToCooldownPctFor,
+  VERDANT_EMBRACE_PRIMACY,
 } from "../data/talentScriptedCooldowns";
 import {
   STUN_PURGE_GENERATED,
@@ -118,6 +124,7 @@ import {
   AURA_MASTERY_ID,
   auraMasteryPressWallStartMs,
 } from "./auraMasteryBranch";
+import { REAPPLY_CAST_LEAD_MS } from "./auraRebroadcast";
 import {
   auraRunCapOf,
   auraSurelyUpEndMs,
@@ -142,6 +149,7 @@ import {
 } from "./castMissRows";
 import {
   COMPANION_CAST_ROWS,
+  companionRowOf,
   COPY_CAST_IDS,
   isCompanionCastRow,
   isFormReshiftCast,
@@ -152,7 +160,7 @@ import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
-import { hiddenPressMs, isPressVariantOf } from "./hiddenPress";
+import { hiddenPressEarliestMs, hiddenPressMs, isPressVariantOf } from "./hiddenPress";
 import {
   incomingPressureEvents,
   isRedistributedDamageRow,
@@ -178,6 +186,7 @@ import {
 } from "./overrideVariantEra";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime, toRenderSecond } from "./renderGrid";
+import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import {
@@ -2119,9 +2128,10 @@ export interface ICooldownCast {
    * `freeRecast` that stands on the last press that spent one, not a free
    * press (GH #183). */
   unreleased?: true;
-  /** No cast row dates this press: it is timed at the latest it can have
+  /** No cast row dates this press exactly: it is timed at the latest it can have
    * been (`hiddenPressMs`: the batch that re-stated the unit;
-   * `effectEvidenceCastSeconds`: its effect's first row), so the real press
+   * `effectEvidenceCastSeconds`: its effect's first row; a success may
+   * also be re-stated with its aura), so the real press
    * is at or before `timeSeconds`. A reader measuring a recast from it has
    * an upper bound, not an instant (codex 85-tk-E-T16-2b). */
   timedAtLatest?: true;
@@ -3744,10 +3754,9 @@ export interface IMajorCooldownInfo {
    *  `cdRecastFloorGenerated.json`). `cooldownSeconds` stays the latest: past
    *  it the spell is certainly ready; between the two it MAY be. */
   earliestCooldownSeconds?: number;
-  /** Batch C (talent impact audit 2026-09-26): stretches when a buff of the
-   *  unit's own made this cooldown recover `mult` × faster (Time Skip →
-   *  Obsidian Scales, Berserk → Frenzied Regeneration). Every availability
-   *  question runs on the warped clock (`warpClock`). */
+  /** Stretches when an aura on the unit changes the recovery rate (Time
+   *  Skip speeds Obsidian Scales; Delirium slows Assassination Sprint).
+   *  Availability uses the same rate windows through `warpClock`. */
   rateWindows?: ReadonlyArray<IRateWindow>;
   /** A multi-charge entry's per-press effects (event give-backs, idle
    * credit) — the charge simulation's input (`IChargeEffects`); single-charge
@@ -5290,10 +5299,9 @@ export function sharesChargePool(spellIdA: string, spellIdB: string): boolean {
  * read as a press of the pool, 356 | 381 presses of the kick came before
  * the model had it back after one, 243 | 268 of them within 2 s of it. For Mistweaver the same id replaces the kick outright
  * (T240) and spends the charge: not listed.
- * FLAG, not modelled: those 243 | 268 say more than "no lock" — the kick
- * is back right after a Rushing Wind Kick (kick 0 s, Rushing Wind Kick
- * 3.0 s, kick 4.2 s). No tooltip sentence says so. Registered in
- * curatedIdRegistry.
+ * The reset happens at the replacement buff's application, through
+ * the shared event-reduction mechanism (GH #234), and the
+ * replacement press spends the buff. Registered in curatedIdRegistry.
  */
 export const SHARED_CHARGE_NOT_SPENT_BY_SPEC: Readonly<
   Record<string, ReadonlySet<string>>
@@ -6299,7 +6307,9 @@ export function cooldownMayReturnEarlyFor(
     onInterruptReductionFor(spellId, holds) > 0 ||
     (!!stackCd && holds(stackCd.talentSpellId)) ||
     consumedBuffPressCooldownFor(spellId, String(specIdNum)) !== undefined ||
-    conditionalCooldownsOf(spellId).length > 0 ||
+    conditionalCooldownsOf(spellId).some(
+      (mod) => mod.kind !== "rate" || mod.mult > 1,
+    ) ||
     idleCreditCapFor(spellId, holds) > 0 ||
     upToCooldownPctFor(spellId, holds) > 0 ||
     (!!own &&
@@ -6353,9 +6363,95 @@ function stackedRateWindows(
   return out;
 }
 
+/** A per-stack recovery rate backed by observed aura rows on the holder.
+ * An open tail receives credit through the last observation. */
+function observedDoseRateWindows(
+  unit: ICombatUnit,
+  startMs: number,
+  endMs: number,
+  { auraId, maxStacks }: { auraId: string; maxStacks: number },
+  multiplierAtStacks: (stacks: number) => number,
+  selfCastOnly = false,
+): IRateWindow[] | undefined {
+  const rows = (unit.auraEvents ?? [])
+    .filter((row) =>
+      row.spellId === auraId && row.destUnitId === unit.id &&
+      (!selfCastOnly || row.srcUnitId === unit.id) &&
+      row.logLine.timestamp >= startMs && row.logLine.timestamp <= endMs,
+    )
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp ||
+      (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+    );
+  let windows: IRateWindow[] | undefined;
+  let stacks = 0;
+  let fromSeconds = 0;
+  for (const row of rows) {
+    const toSeconds = (row.logLine.timestamp - startMs) / 1000;
+    if (stacks > 0 && toSeconds > fromSeconds) {
+      (windows ??= []).push({
+        fromSeconds,
+        toSeconds,
+        mult: multiplierAtStacks(stacks),
+      });
+    }
+    switch (row.logLine.event) {
+      case LogEvent.SPELL_AURA_APPLIED:
+        if (stacks === 0) stacks = 1;
+        break;
+      case LogEvent.SPELL_AURA_APPLIED_DOSE:
+      case LogEvent.SPELL_AURA_REMOVED_DOSE:
+        stacks = Math.min(maxStacks, row.amount ?? stacks);
+        break;
+      case LogEvent.SPELL_AURA_REFRESH:
+        break;
+      case LogEvent.SPELL_AURA_REMOVED:
+        stacks = 0;
+        break;
+      default:
+        // A broken row also ends the observed span.
+        stacks = 0;
+    }
+    fromSeconds = toSeconds;
+  }
+  return windows;
+}
+
+/** The two fixed rates already contribute their additive terms to warpClock.
+ * Add the cross term once over the union of their overlaps. */
+function multiplicativeRateOverlap(
+  recovery: readonly IRateWindow[] = [],
+  duration: readonly IRateWindow[] = [],
+): IRateWindow[] {
+  if (!recovery.length || !duration.length) return [];
+  const mult = 1 + (recovery[0]!.mult - 1) * (duration[0]!.mult - 1);
+  return unionFixedRateWindows(
+    recovery.flatMap((a) =>
+      duration.map((b) => ({
+        fromSeconds: Math.max(a.fromSeconds, b.fromSeconds),
+        toSeconds: Math.min(a.toSeconds, b.toSeconds),
+        mult,
+      })),
+    ),
+  );
+}
+
+/** Merge the windows of one fixed modifier, independent of aura source. */
+function unionFixedRateWindows(spans: IRateWindow[]): IRateWindow[] {
+  spans.sort((a, b) => a.fromSeconds - b.fromSeconds);
+  const windows: IRateWindow[] = [];
+  for (const w of spans) {
+    if (w.fromSeconds >= w.toSeconds) continue;
+    const last = windows.at(-1);
+    if (last && w.fromSeconds <= last.toSeconds)
+      last.toSeconds = Math.max(w.toSeconds, last.toSeconds);
+    else windows.push(w);
+  }
+  return windows;
+}
+
 /** Batch C table lookup (generated; see genConditionalCooldowns.ts). */
 type ConditionalMod =
-  | { carrier: string; kind: "rate"; mult: number }
+  | { carrier: string; kind: "rate"; mult: number; spec?: string }
   | { carrier: string; kind: "snapshot"; flatS?: number; pct?: number }
   | { carrier: string; kind: "charges"; n: number };
 function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
@@ -6366,6 +6462,67 @@ function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
   );
 }
 
+const SPRINT_BRONZE_AURA = "381754";
+
+/** The opening Bronze on Sprint's holder survives to a same-source resync
+ * (GH #220: 3b9fc0bb r5 logs Sprint 1 ms before Bronze). The batch dates
+ * the first sighting of each aura, independent of their application order. */
+function sprintOpeningBronzeUntil(
+  unit: ICombatUnit,
+  startMs: number,
+  caster: unknown,
+  observed: readonly IAuraInterval[],
+): number | undefined {
+  if (typeof caster !== "string" || !caster || caster === "0") return;
+  if (observed.some((iv) => iv.fromS <= 0)) return;
+  const first = (unit.auraEvents ?? []).find(
+    (a) =>
+      a.spellId === SPRINT_BRONZE_AURA &&
+      a.destUnitId === unit.id &&
+      a.logLine.timestamp >= startMs,
+  );
+  if (
+    first?.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+    first.srcUnitId !== caster
+  )
+    return;
+
+  const firstMs = first.logLine.timestamp;
+  const firstS = (firstMs - startMs) / 1000;
+  if (
+    !observed.some((iv) => iv.fromS === firstS && iv.srcUnitId === caster) ||
+    !isResyncBatchAt(unit, firstMs)
+  )
+    return;
+
+  // With no row order on an older archive, a same-ms loss can break continuity.
+  const beforeOrUnordered = (row: { timestamp: number; lineIndex?: number }) =>
+    row.timestamp >= startMs &&
+    (row.timestamp < firstMs ||
+      (row.timestamp === firstMs &&
+        (row.lineIndex === undefined ||
+          first.logLine.lineIndex === undefined ||
+          row.lineIndex < first.logLine.lineIndex)));
+  if (
+    (unit.deathRecords ?? []).some(beforeOrUnordered) ||
+    (unit.actionIn ?? []).some(
+      (a) =>
+        a.destUnitId === unit.id &&
+        a.extraSpellId === SPRINT_BRONZE_AURA &&
+        (a.logLine.event === LogEvent.SPELL_DISPEL ||
+          a.logLine.event === LogEvent.SPELL_STOLEN) &&
+        beforeOrUnordered(a.logLine),
+    )
+  )
+    return;
+  return firstS;
+}
+
+interface SelfBuffIntervals {
+  byId: Map<string, IAuraInterval[]>;
+  sprintOpeningBronzeUntilS?: number;
+}
+
 /** Buff intervals ON a unit, by aura id — the carriers of the batch C
  * modifiers. Memoised per (unit, combat). Whoever applied it: an aura's
  * effect is its holder's (fix-F16, 2026-10-22: Blessing of the Bronze
@@ -6374,15 +6531,16 @@ function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
  * carried). */
 const selfBuffCache = new WeakMap<
   ICombatUnit,
-  { combat: AtomicArenaCombat; byId: Map<string, IAuraInterval[]> }
+  { combat: AtomicArenaCombat; intervals: SelfBuffIntervals }
 >();
 function selfBuffIntervalsOf(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
-): Map<string, IAuraInterval[]> {
+): SelfBuffIntervals {
   const hit = selfBuffCache.get(unit);
-  if (hit && hit.combat === combat) return hit.byId;
+  if (hit && hit.combat === combat) return hit.intervals;
   const byId = new Map<string, IAuraInterval[]>();
+  const intervals: SelfBuffIntervals = { byId };
   for (const iv of buildAuraIntervals(unit, combat)) {
     const l = byId.get(iv.spellId) ?? [];
     l.push(iv);
@@ -6404,7 +6562,17 @@ function selfBuffIntervalsOf(
     const durationS = (combat.endTime - combat.startTime) / 1000;
     for (let i = 0; i + 1 < flat.length; i += 3) {
       const id = String(flat[i + 1]);
-      if (byId.has(id)) continue;
+      const observed = byId.get(id);
+      if (observed) {
+        if (id === SPRINT_BRONZE_AURA && unit.class === CombatUnitClass.Rogue)
+          intervals.sprintOpeningBronzeUntilS ??= sprintOpeningBronzeUntil(
+            unit,
+            combat.startTime,
+            flat[i],
+            observed,
+          );
+        continue;
+      }
       const removed = (unit.auraEvents ?? []).find(
         (a) =>
           a.spellId === id &&
@@ -6427,8 +6595,8 @@ function selfBuffIntervalsOf(
       ]);
     }
   }
-  selfBuffCache.set(unit, { combat, byId });
-  return byId;
+  selfBuffCache.set(unit, { combat, intervals });
+  return intervals;
 }
 
 /**
@@ -7822,7 +7990,257 @@ export function allyCooldownTriggersOf(
         ),
       };
     }),
+    unit.spec,
   ).filter((g) => g.atMs >= combat.startTime && g.atMs <= endMs);
+}
+
+/** A successful Retreat between two buttons with separate T288 companion
+ * rows corroborates both spends (GH #219, cecd30b1 r0). */
+function felbladeRetreatSeparatesPresses(
+  unit: ICombatUnit,
+  startMs: number,
+  endMs: number,
+  fromSeconds: number,
+  toSeconds: number,
+): boolean {
+  const { spellId, retreatId } = FELBLADE_RETREAT_SPENDS;
+  const rows = unit.spellCastEvents.filter(
+    (row) =>
+      row.srcUnitId === unit.id &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      row.logLine.timestamp >= startMs &&
+      row.logLine.timestamp <= endMs &&
+      (row.spellId === spellId ||
+        row.spellId === retreatId ||
+        COMPANION_CAST_ROWS.get(row.spellId ?? "")?.includes(spellId)),
+  );
+  const pressAt = (seconds: number) =>
+    rows.find(
+      (row) =>
+        row.spellId === spellId &&
+        (row.logLine.timestamp - startMs) / 1000 === seconds,
+    );
+  const first = pressAt(fromSeconds);
+  const second = pressAt(toSeconds);
+  if (!first || !second) return false;
+
+  type CastLogLine = (typeof rows)[number]["logLine"];
+  const before = (a: CastLogLine, b: CastLogLine) =>
+    a.timestamp < b.timestamp ||
+    (a.timestamp === b.timestamp &&
+      a.lineIndex !== undefined &&
+      b.lineIndex !== undefined &&
+      a.lineIndex < b.lineIndex);
+  const retreatedBetween = rows.some(
+    (row) =>
+      row.spellId === retreatId &&
+      before(first.logLine, row.logLine) &&
+      before(row.logLine, second.logLine),
+  );
+  if (!retreatedBetween) return false;
+
+  const firstHit = companionRowOf(first, rows);
+  const secondHit = companionRowOf(second, rows);
+  return firstHit !== undefined && secondHit !== undefined && firstHit !== secondHit;
+}
+
+/** A directly cast Time Spiral can fund a hidden Sprint whose entire
+ * possible press window is inside that grant, with no other eligible press.
+ * GH #220, 63312c97 r0: 46.493 s grant, Sprint in [48.708, 51.272] s. */
+function hiddenSprintSpiralPresses(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  hidden: readonly ICooldownCast[],
+  roundEndAtMs: number,
+): ICooldownCast[] {
+  const start = combat.startTime;
+  const grants = unit.auraEvents.filter(
+    (row) => row.spellId === "375255" && row.destUnitId === unit.id,
+  );
+  if (!grants.length) return [];
+  const windows = hidden.map((press) => {
+    const latest = start + Math.round(press.timeSeconds * 1000);
+    const earliest =
+      hiddenPressEarliestMs(unit, "2983", latest, roundEndAtMs) ?? -Infinity;
+    return { press, latest, earliest };
+  });
+  const known = unit.spellCastEvents.filter(
+    (row) =>
+      row.spellId === "2983" &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+  const free: ICooldownCast[] = [];
+  for (const grant of grants) {
+    const granted = grant.logLine.timestamp;
+    if (
+      grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      granted < start ||
+      !grant.srcUnitId
+    )
+      continue;
+    const triggerRows = combat.units[grant.srcUnitId]?.spellCastEvents.filter(
+      (row) =>
+        row.spellId === "374968" &&
+        row.srcUnitId === grant.srcUnitId &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        row.logLine.timestamp >= start &&
+        Math.abs(row.logLine.timestamp - granted) <= TIME_SPIRAL_PAIR_MS,
+    );
+    if (triggerRows?.length !== 1) continue;
+    const castAt = triggerRows[0]!.logLine.timestamp;
+    const startEarliest = Math.min(castAt, granted);
+    const startLatest = Math.max(castAt, granted);
+    const expires = startEarliest + TIME_SPIRAL_AURA_MS;
+    // A natural expiry can be logged just after the grant's nominal end.
+    // The press must fit before expiry, but a removal can still rule it out.
+    const observeThrough =
+      startLatest + TIME_SPIRAL_AURA_MS + AURA_EXPIRY_LOG_SLACK_MS;
+    const during = (ms: number) => startEarliest <= ms && ms <= expires;
+    const nextFromCaster = grants.find(
+      (row) =>
+        row.srcUnitId === grant.srcUnitId &&
+        row.logLine.timestamp > granted &&
+        row.logLine.timestamp <= roundEndAtMs,
+    );
+    const otherGrant = grants.some((row) => {
+      if (row === grant) return false;
+      const at = row.logLine.timestamp;
+      return (
+        (startEarliest <= at && at <= observeThrough) ||
+        (at > startEarliest - TIME_SPIRAL_AURA_MS &&
+          at < startEarliest &&
+          (row.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+            row.logLine.event === LogEvent.SPELL_AURA_REFRESH))
+      );
+    });
+    if (
+      observeThrough > roundEndAtMs ||
+      nextFromCaster?.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+      otherGrant ||
+      known.some((row) => during(row.logLine.timestamp)) ||
+      (unit.deathRecords ?? []).some((row) => during(row.timestamp)) ||
+      (unit.actionIn ?? []).some(
+        (row) =>
+          row.destUnitId === unit.id &&
+          row.extraSpellId === "375255" &&
+          (row.logLine.event === LogEvent.SPELL_DISPEL ||
+            row.logLine.event === LogEvent.SPELL_STOLEN) &&
+          startEarliest <= row.logLine.timestamp &&
+          row.logLine.timestamp <= observeThrough,
+      )
+    )
+      continue;
+    const candidates = windows.filter(
+      (w) => w.latest >= startEarliest && w.earliest <= expires,
+    );
+    if (candidates.length !== 1) continue;
+    const candidate = candidates[0]!;
+    if (
+      candidate.earliest > startLatest &&
+      candidate.earliest <= candidate.latest &&
+      candidate.latest < expires
+    )
+      free.push(candidate.press);
+  }
+  return free;
+}
+
+/** GH #220: the opening batch in beb7317a r0 re-stated both Sprint
+ * and Sap successes. The exact same Sap had already landed on its target. */
+function sprintSuccessWasRestated(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  at: number,
+  index: number | undefined,
+): boolean {
+  if (index === undefined || !isResyncBatchAt(unit, at)) return false;
+  const inBatch = (ms: number) => Math.abs(ms - at) <= RESYNC_BATCH_SPAN_MS;
+  const own = unit.auraEvents.filter(
+    (row) => row.srcUnitId === unit.id && row.destUnitId === unit.id,
+  );
+  const preparationEnd = own.find(
+    (row) =>
+      row.spellId === "32727" &&
+      row.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      row.logLine.timestamp >= combat.startTime,
+  );
+  if (
+    !preparationEnd ||
+    !inBatch(preparationEnd.logLine.timestamp) ||
+    preparationEnd.logLine.lineIndex === undefined ||
+    preparationEnd.logLine.lineIndex >= index
+  )
+    return false;
+  const sprint = own.filter((row) => row.spellId === "2983");
+  const applied = sprint.find(
+    (row) =>
+      row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      inBatch(row.logLine.timestamp),
+  );
+  if (!applied) return false;
+  const appliedAt = applied.logLine.timestamp;
+  const end = sprint.find(
+    (row) =>
+      row.logLine.timestamp >= appliedAt &&
+      !(row.logLine.event === LogEvent.SPELL_AURA_APPLIED && inBatch(row.logLine.timestamp)),
+  );
+  if (
+    end?.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+    inBatch(end.logLine.timestamp)
+  )
+    return false;
+  const endedAt = end.logLine.timestamp;
+  const duration = buffFullDurationForCaster("2983", unit, appliedAt);
+  const during = (ms: number) => appliedAt <= ms && ms <= endedAt;
+  if (
+    duration === undefined ||
+    endedAt >= appliedAt + duration * 1000 - AURA_EXPIRY_LOG_SLACK_MS ||
+    (unit.deathRecords ?? []).some((row) => during(row.timestamp)) ||
+    (unit.actionIn ?? []).some(
+      (row) =>
+        row.destUnitId === unit.id &&
+        row.extraSpellId === "2983" &&
+        (row.logLine.event === LogEvent.SPELL_DISPEL ||
+          row.logLine.event === LogEvent.SPELL_STOLEN) &&
+        during(row.logLine.timestamp),
+    )
+  )
+    return false;
+  const sap = unit.spellCastEvents.filter(
+    (row) =>
+      row.spellId === "6770" &&
+      row.srcUnitId === unit.id &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      row.logLine.timestamp >= combat.startTime &&
+      row.logLine.timestamp <= at + RESYNC_BATCH_SPAN_MS,
+  );
+  const cast = sap[0];
+  if (
+    sap.length !== 1 ||
+    !cast?.destUnitId ||
+    !inBatch(cast.logLine.timestamp) ||
+    cast.logLine.lineIndex === undefined ||
+    cast.logLine.lineIndex <= index
+  )
+    return false;
+  const target = combat.units[cast.destUnitId];
+  const beforeBatch = at - RESYNC_BATCH_SPAN_MS;
+  const matching = target?.auraEvents.filter(
+    (row) =>
+      row.spellId === "6770" &&
+      row.srcUnitId === unit.id &&
+      row.destUnitId === target.id &&
+      row.logLine.timestamp >= combat.startTime &&
+      row.logLine.timestamp <= cast.logLine.timestamp + REAPPLY_CAST_LEAD_MS &&
+      (row.logLine.timestamp < beforeBatch ||
+        row.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        row.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+  );
+  return (
+    matching?.length === 1 &&
+    matching[0]!.logLine.timestamp < beforeBatch &&
+    matching[0]!.logLine.event === LogEvent.SPELL_AURA_APPLIED
+  );
 }
 
 function buildCooldownEntry(
@@ -7852,6 +8270,7 @@ function buildCooldownEntry(
     cooldownSeconds,
     charges: baselineCharges,
     unhastedCooldownSeconds,
+    hasteFactor,
   } = unitCooldownOf(unit, spell.spellId)!;
 
   // A shift back into Tree of Life form while its buff runs logs a cast of
@@ -7914,6 +8333,12 @@ function buildCooldownEntry(
       );
       const timeSeconds = (pressMs - matchStartMs) / 1000;
       const cast: ICooldownCast = { timeSeconds };
+      if (
+        spell.spellId === "2983" &&
+        e.srcUnitId === unit.id &&
+        sprintSuccessWasRestated(unit, combat, pressMs, e.logLine.lineIndex)
+      )
+        cast.timedAtLatest = true;
       const pressedId = overrideVariantPressId(
         e.spellId,
         spell,
@@ -8159,6 +8584,14 @@ function buildCooldownEntry(
       ),
     ),
   );
+  if (spell.spellId === "2983" && hiddenRawCasts.length)
+    for (const cast of hiddenSprintSpiralPresses(
+      unit,
+      combat,
+      hiddenRawCasts,
+      roundEndAtMs,
+    ))
+      spiralFree.add(cast);
   // An empowered press logs its SPELL_CAST_SUCCESS at the empower START; a
   // hold that ended in SPELL_EMPOWER_INTERRUPT went out never and started no
   // cooldown (GH #183, 605-file subsets, one-charge evokers: 0 of 872
@@ -8177,28 +8610,77 @@ function buildCooldownEntry(
   // buffs that change this cooldown — read before the presses are folded,
   // which a raised charge cap and the rate-warped recharge clock decide
   const conditional = conditionalCooldownsOf(spell.spellId);
-  const carriers = conditional.length
+  const buffIntervals = conditional.length
     ? selfBuffIntervalsOf(unit, combat)
     : undefined;
-  // Batch C rate rows (conditionalCooldownsGenerated.json): a buff of the
-  // unit's own that speeds the recovery warps the clock — read before the
+  const carriers = buffIntervals?.byId;
+  // Batch C rate rows (conditionalCooldownsGenerated.json): an aura on the
+  // unit changes the speed of its recovery clock — read before the
   // event reductions, which act on that clock
   let rateWindows: IRateWindow[] | undefined;
+  if (
+    spell.spellId === VERDANT_EMBRACE_PRIMACY.spellId &&
+    unit.spec === CombatUnitSpec.Evoker_Preservation
+  ) {
+    rateWindows = observedDoseRateWindows(
+      unit,
+      matchStartMs,
+      roundEndAtMs,
+      VERDANT_EMBRACE_PRIMACY,
+      (stacks) =>
+        1 + (VERDANT_EMBRACE_PRIMACY.hastePerStack * stacks) / (hasteFactor ?? 1),
+    );
+  }
+  const starlord = FRENZIED_REGENERATION_STARLORD;
+  if (
+    spell.spellId === starlord.spellId &&
+    unit.spec === CombatUnitSpec.Druid_Balance &&
+    ratingHasteFactorOf(unit) !== undefined &&
+    holds(starlord.talentId)
+  ) {
+    const rank = ranks?.get(starlord.talentId);
+    if (rank) {
+      // Starlord multiplies the already rating-scaled recharge clock.
+      rateWindows = observedDoseRateWindows(
+        unit,
+        matchStartMs,
+        roundEndAtMs,
+        starlord,
+        (stacks) => 1 + starlord.hastePerRankPerStack * rank * stacks,
+        true,
+      );
+    }
+  }
+  const hoverRates =
+    spell.spellId === "358267" ? new Map<string, IRateWindow[]>() : undefined;
   for (const m of conditional) {
-    if (m.kind !== "rate") continue;
+    if (m.kind !== "rate" || (m.spec !== undefined && m.spec !== unit.spec))
+      continue;
     const ivs = carriers?.get(m.carrier) ?? [];
     if (!ivs.length) continue;
     const perStack = STACKED_RATE_CARRIERS[m.carrier];
-    rateWindows = [
-      ...(rateWindows ?? []),
-      ...(perStack
-        ? stackedRateWindows(unit, m.carrier, ivs, perStack, matchStartMs)
-        : ivs.map((iv) => ({
-            fromSeconds: iv.fromS,
-            toSeconds: iv.toS,
-            mult: m.mult,
-          }))),
-    ];
+    const windows = perStack
+      ? stackedRateWindows(unit, m.carrier, ivs, perStack, matchStartMs)
+      : ivs.map((iv) => ({
+          fromSeconds: iv.fromS,
+          toSeconds: iv.toS,
+          mult: m.mult,
+        }));
+    // Delirium is one slowdown even when two casters' auras overlap.
+    (rateWindows ??= []).push(
+      ...(m.mult < 1 ? unionFixedRateWindows(windows) : windows),
+    );
+    if (!perStack) hoverRates?.set(m.carrier, windows);
+  }
+  if (hoverRates && rateWindows) {
+    // GH #254, charge category 1948: Time Skip and Flow State (148,
+    // +1000% and +10%) each scale recovery on top of Bronze's duration
+    // multiplier (454, -15%). Temporal Burst still contributes its own rate.
+    const bronze = hoverRates.get("381748");
+    rateWindows.push(
+      ...multiplicativeRateOverlap(hoverRates.get("404977"), bronze),
+      ...multiplicativeRateOverlap(hoverRates.get("390148"), bronze),
+    );
   }
   // the recharge a paid press started, on the rate-warped clock (Berserk /
   // Incarnation run Frenzied Regeneration's ×20) — event reductions and a
@@ -8323,6 +8805,15 @@ function buildCooldownEntry(
       (prevPaid !== undefined && c.timeSeconds >= paidReadyAt(prevPaid)) ||
       (freeWindow !== undefined && pressesInWindow < 2) ||
       resetBetween(last.timeSeconds, c.timeSeconds) ||
+      (spell.spellId === FELBLADE_RETREAT_SPENDS.spellId &&
+        holds(FELBLADE_RETREAT_SPENDS.talentId) &&
+        felbladeRetreatSeparatesPresses(
+          unit,
+          matchStartMs,
+          roundEndAtMs,
+          last.timeSeconds,
+          c.timeSeconds,
+        )) ||
       // a press spending a buff stack is its own press (T240: two
       // tea-empowered kicks inside 2 s)
       spentBuffStack(c) ||
@@ -8525,10 +9016,19 @@ function buildCooldownEntry(
       if (m.kind !== "snapshot") continue;
       const ivs = carriers.get(m.carrier) ?? [];
       if (!ivs.length) continue;
+      const openingUntilS =
+        spell.spellId === "2983" && m.carrier === SPRINT_BRONZE_AURA
+          ? buffIntervals?.sprintOpeningBronzeUntilS
+          : undefined;
       for (const c of casts) {
         if (c.cooldownSecondsOverride !== undefined || snapshotPriced.has(c))
           continue;
+        const underOpeningBronze =
+          openingUntilS !== undefined &&
+          c.timeSeconds >= 0 &&
+          c.timeSeconds < openingUntilS;
         if (
+          !underOpeningBronze &&
           !ivs.some(
             (iv) => iv.fromS <= c.timeSeconds && c.timeSeconds <= iv.toS,
           )
@@ -8665,6 +9165,7 @@ function buildCooldownEntry(
           roundEndAtMs,
           otherUnitById,
           ownedUnits,
+          matchStartMs,
         ).filter(triggerInRound),
         ...allyTriggers,
       ]
@@ -8695,6 +9196,7 @@ function buildCooldownEntry(
           roundEndAtMs,
           otherUnitById,
           ownedUnits,
+          matchStartMs,
         ).filter(triggerInRound),
         ...allyTriggers,
       ]

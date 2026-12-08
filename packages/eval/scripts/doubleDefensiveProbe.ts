@@ -170,6 +170,8 @@ for (const f of files) {
           const res = resolveMitigation(second.spellId, {
             carrierIsCaster: second.srcUnitName === target.name,
             caster: caster2,
+            atMs: legacy.startTime + second.fromS * 1000,
+            application: { sourceId: second.srcUnitId, targetId: target.id },
           });
           const pct = res
             ? strongestComponentPct(res, { includeImmunity: true })

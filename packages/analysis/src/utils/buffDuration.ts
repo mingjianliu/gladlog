@@ -203,6 +203,10 @@ function summonedEffectSeconds(spellId: string): number | undefined {
  * scan5/t290 and the interval builder read the same constant (T290). */
 export const PANDEMIC_CARRY_SHARE = 0.3;
 
+type BuffDurationCaster = Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> &
+  Partial<Pick<ICombatUnit, "id">> &
+  CastParamCaster;
+
 /**
  * Duration of a non-CC buff AS CAST BY THIS UNIT — the buff/CD twin of
  * `ccDuration.ts` → `ccFullDurationForCaster`, and the single predicate every
@@ -230,9 +234,7 @@ export const PANDEMIC_CARRY_SHARE = 0.3;
  */
 export function buffFullDurationForCaster(
   spellId: string,
-  caster:
-    | (Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> & CastParamCaster)
-    | undefined,
+  caster: BuffDurationCaster | undefined,
   atMs?: number,
   /** `pressed`: the length of a hard cast — a `replaceSeconds` row prices
    * the proc a talent produces, not the press (GH #176: Restoration's
@@ -240,7 +242,7 @@ export function buffFullDurationForCaster(
    * 6 s) */
   opts?: {
     pressed?: boolean;
-    /** the unit this application is on, for a per-crit talent
+    /** the unit this application is on, for a self-only or per-crit talent
      * (`ITooltipPerCritDuration`: Burn to Ash grows each Truth's Wake copy
      * by its own crit ticks); without it that talent adds nothing */
     onUnitId?: string;
@@ -264,6 +266,8 @@ export function buffFullDurationForCaster(
      * back from, when not `atMs`: an aura row logged ahead of its own cast
      * row (GH #179 3d) — `atMs` still bounds the per-event extensions */
     paramAtMs?: number;
+    /** Natural end of this same application, if the press can confirm one. */
+    naturalRemovalMs?: number;
   },
 ): number | undefined {
   const talented = talentedDuration(
@@ -276,6 +280,7 @@ export function buffFullDurationForCaster(
     opts?.onUnitAuras,
     opts?.carriedSeconds,
     opts?.allUnits,
+    opts?.naturalRemovalMs,
   );
   // fact8 D15: a class set bonus, on top of everything the talents give
   return talented === undefined
@@ -342,9 +347,7 @@ function casterWindowExtensionSeconds(
 
 function talentedDuration(
   spellId: string,
-  caster:
-    | (Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> & CastParamCaster)
-    | undefined,
+  caster: BuffDurationCaster | undefined,
   atMs?: number,
   pressed = false,
   onUnitId?: string,
@@ -352,6 +355,7 @@ function talentedDuration(
   onUnitAuras?: ICombatUnit["auraEvents"],
   carriedSeconds = 0,
   allUnits?: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
+  naturalRemovalMs?: number,
 ): number | undefined {
   if (NO_FIXED_DURATION_IDS.has(spellId)) return undefined;
   // T337: a Havoc demon form runs what its presses and Eye Beams gave it
@@ -399,6 +403,7 @@ function talentedDuration(
             onUnitAuras,
             carriedSeconds,
             allUnits,
+            naturalRemovalMs,
           );
   }
 
@@ -438,6 +443,8 @@ function talentedDuration(
     // Spec gate first: a modifier for another spec must not even reach the
     // rank-0 fallback below, or it would short-circuit this caster's own one.
     if (!inSpec(m)) continue;
+    if ("selfOnly" in m && m.selfOnly && (!onUnitId || onUnitId !== caster.id))
+      continue;
     // modifier predicate (GH #96 review): the plain one reads another spec's
     // talent as baseline "yes", whose rank-0 path below then returns early and
     // skips this caster's own later modifiers
@@ -483,6 +490,7 @@ function talentedDuration(
               onUnitAuras,
               carriedSeconds,
               allUnits,
+              naturalRemovalMs,
             );
     }
     // A proc-producing talent replaces the duration outright and does not
@@ -504,6 +512,7 @@ function talentedDuration(
       onUnitAuras,
       carriedSeconds,
       allUnits,
+      naturalRemovalMs,
     )
   );
 }
@@ -564,6 +573,7 @@ function perEventExtensionSeconds(
   onUnitAuras?: ICombatUnit["auraEvents"],
   carriedSeconds = 0,
   allUnits?: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
+  naturalRemovalMs?: number,
 ): number {
   if (atMs === undefined) return 0;
   const p = perEventFor(spellId, caster);
@@ -584,6 +594,7 @@ function perEventExtensionSeconds(
           baseSeconds,
           atMs,
           onUnitId,
+          naturalRemovalMs,
         );
   if (p.event === "hit-on-target")
     return onUnitId === undefined
@@ -1421,8 +1432,9 @@ function auraGainExtensionSeconds(
  * GH #183: a per-crit talent's seconds on one application — each critical
  * tick of the aura's own damage by `caster` on `onUnitId` inside the
  * (growing) duration adds `addSecondsPerEvent`; a fully absorbed crit (an
- * ABSORB miss with its crit flag) counts the same. A tick at the end
- * millisecond still lands.
+ * ABSORB miss with its crit flag) counts the same. A crit at the current
+ * expiry still extends unless this copy naturally ended in that millisecond
+ * (GH #179: 45e12c2b r1 and edd32034 r3).
  */
 function perCritExtensionSeconds(
   p: ITooltipPerEventDuration,
@@ -1431,6 +1443,7 @@ function perCritExtensionSeconds(
   baseSeconds: number,
   atMs: number,
   onUnitId: string,
+  naturalRemovalMs?: number,
 ): number {
   const crits = [
     ...(caster.damageOut ?? []).filter((d) => d.crit),
@@ -1446,7 +1459,8 @@ function perCritExtensionSeconds(
     .sort((a, b) => a - b);
   let ext = 0;
   for (const t of crits) {
-    if (t > atMs + (baseSeconds + ext) * 1000) break;
+    const expiryMs = atMs + (baseSeconds + ext) * 1000;
+    if (t > expiryMs || (t === expiryMs && t === naturalRemovalMs)) break;
     ext += p.addSecondsPerEvent;
   }
   return ext;

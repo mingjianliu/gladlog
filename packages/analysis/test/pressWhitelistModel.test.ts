@@ -9,10 +9,12 @@ import {
   AtomicArenaCombat,
   CombatUnitClass,
   CombatUnitSpec,
+  type IMissEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { gcdLockedUntilS } from "../src/analysis/candidates/shared";
 import { wearsSetBonus } from "../src/data/classSetBonuses";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { isWeaponClassAttackRow } from "../src/data/spellDamageClass";
@@ -26,14 +28,17 @@ import {
 } from "../src/data/talentScriptedCooldowns";
 import { buffFullDurationForCaster } from "../src/utils/buffDuration";
 import {
+  cdAvailableAt,
+  cdChargeStateAt,
   cdSecondsUntilReady,
   chargeSpendTimesOf,
+  cooldownViewBefore,
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
   unreleasedHoldMs,
 } from "../src/utils/cooldowns";
 import { extractOffListPresses } from "../src/utils/offListPress";
-import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -673,12 +678,12 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
     const entry = unitCooldownEntry(u, combatOf(u), EYE_BEAM)!;
     return pressReadyAgainAtSeconds(entry, 13)! - 13 - entry.cooldownSeconds;
   };
-  it("the trigger is the cast whose own dose left 2 or 3 stacks", () => {
+  it("the trigger is the cast whose own dose raised the count to 2–4 stacks", () => {
     const t = EVENT_COOLDOWN_REDUCTIONS["1296612"]!.triggerCastDose!;
     const at = (u: ReturnType<typeof havoc>) =>
       castDoseTriggerTimesMs(u, t).map((ms) => ms - T0);
     expect(at(havoc(1))).toEqual([20_000]); // 2 → 3
-    expect(at(havoc(2))).toEqual([]); // 3 → 4: the stack that fills it
+    expect(at(havoc(2))).toEqual([20_000]); // 3 → 4
     expect(at(havoc(3))).toEqual([]); // full, no dose
     expect(at(havoc(1, 4, false))).toEqual([]); // no dose logged
   });
@@ -760,11 +765,317 @@ describe("Havoc 4pc — an Essence Break's Cycle of Hatred stack inside Eye Beam
   it("776c428b r589 0:13: 1 stack before, Essence Break to 3 — 25 s, not 27.5", () => {
     expect(backAt(havoc(1))).toBeCloseTo(-5, 6);
   });
-  it("2 stacks before, Essence Break fills the fourth: the press's own 25 s", () => {
-    expect(backAt(havoc(2))).toBeCloseTo(-5, 6);
+  it("004c79d3 r3: Essence Break fills the fourth stack and brings Eye Beam back 2.5 s earlier (#226)", () => {
+    expect(backAt(havoc(2))).toBeCloseTo(-7.5, 6);
+  });
+  it("a restated fourth stack grants no reduction", () => {
+    const full = havoc(3);
+    (full.auraEvents as any[]).push(
+      row(LogEvent.SPELL_AURA_APPLIED_DOSE, STACKS, 20_010, { amount: 4 }),
+    );
+    expect(backAt(full)).toBeCloseTo(-7.5, 6);
   });
   it("fewer than 4 pieces: the dose row alone takes nothing off", () => {
     expect(backAt(havoc(1, 3))).toBeCloseTo(-2.5, 6);
+    expect(backAt(havoc(2, 3))).toBeCloseTo(-5, 6);
+  });
+});
+
+describe("Chaotic Transformation — active Metamorphosis resets Blade Dance and Death Sweep (#226)", () => {
+  const havoc = (activeMeta: boolean, danceId = "210152") =>
+    makeUnit(PID, {
+      class: CombatUnitClass.DemonHunter,
+      spec: CombatUnitSpec.DemonHunter_Havoc,
+      info: { talents: [{ id1: 91024, id2: 112947, count: 1 }], pvpTalents: [] },
+      spellCastEvents: [
+        makeSpellCastEvent(danceId, T0 + 16_591, ""),
+        makeSpellCastEvent("198013", T0 + 21_043, ""),
+        ...(activeMeta
+          ? [makeSpellCastEvent("200166", T0 + 21_961, "")]
+          : []),
+        makeSpellCastEvent("210152", T0 + 22_204, ""),
+      ],
+      auraEvents: [row(LogEvent.SPELL_AURA_APPLIED, "162264", 21_043)],
+    });
+
+  it("96ada059 r1: the active landing returns both buttons; Demonic alone does not", () => {
+    const active = havoc(true);
+    for (const danceId of ["210152", "188499"]) {
+      const unit = havoc(true, danceId);
+      const entry = unitCooldownEntry(unit, combatOf(unit), danceId)!;
+      expect(pressReadyAgainAtSeconds(entry, 16.591)).toBeCloseTo(21.961, 6);
+      const passive = havoc(false, danceId);
+      const demonicOnly = unitCooldownEntry(passive, combatOf(passive), danceId)!;
+      expect(pressReadyAgainAtSeconds(demonicOnly, 16.591)).toBeGreaterThan(
+        22.204,
+      );
+    }
+    const sweep = unitCooldownEntry(active, combatOf(active), "210152")!;
+    expect(chargeSpendTimesOf(sweep)).toEqual([16.591, 22.204]);
+    const beam = unitCooldownEntry(active, combatOf(active), "198013")!;
+    expect(pressReadyAgainAtSeconds(beam, 21.043)).toBeCloseTo(21.961, 6);
+    expect(beam.casts[0]?.reductions).toEqual([
+      { atSeconds: 21.961, seconds: Number.POSITIVE_INFINITY },
+    ]);
+  });
+});
+
+describe("Righteous Cause — an observed proc returns one Blade of Justice charge (#226)", () => {
+  const paladin = (twoCharges: boolean, holdsCause = true) =>
+    makeUnit(PID, {
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Retribution,
+      info: {
+        talents: [
+          { id1: 81526, id2: 102498, count: 1 },
+          ...(holdsCause ? [{ id1: 81523, id2: 102494, count: 1 }] : []),
+          ...(twoCharges ? [{ id1: 92838, id2: 115023, count: 1 }] : []),
+        ],
+        pvpTalents: [],
+      },
+      spellCastEvents: (twoCharges
+        ? [125_000, 130_589, 134_000]
+        : [130_589, 141_218]
+      ).map((ms) => makeSpellCastEvent("184575", T0 + ms, "enemy")),
+      actionOut: [131_813, 135_000].map((ms) =>
+        row(LogEvent.SPELL_AURA_APPLIED, "402916", ms),
+      ),
+    });
+  const blade = (u: ReturnType<typeof paladin>) =>
+    unitCooldownEntry(u, combatOf(u), "184575")!;
+
+  it("2202981c r4: the single charge is back when the observed aura starts", () => {
+    expect(pressReadyAgainAtSeconds(blade(paladin(false)), 130.589)).toBeCloseTo(
+      131.813,
+      6,
+    );
+    expect(
+      pressReadyAgainAtSeconds(blade(paladin(false, false)), 130.589),
+    ).toBeGreaterThan(131.813);
+  });
+
+  it("returns one of two spent charges and a restatement does not refund again", () => {
+    const entry = blade(paladin(true));
+    expect(entry.charges).toBe(2);
+    const spends = chargeSpendTimesOf(entry);
+    const beforeProc = cdChargeStateAt(entry, spends, 131.8);
+    expect(beforeProc.charges).toBe(0);
+    expect(cdChargeStateAt(entry, spends, 131.9)).toEqual({
+      charges: 1,
+      nextRecharge: beforeProc.nextRecharge,
+    });
+    expect(cdChargeStateAt(entry, spends, 135.1).charges).toBe(0);
+  });
+});
+
+describe("Grand Crusader — Avenger's Shield recovery (GH #219)", () => {
+  const shield = "31935";
+  const grandCrusader = "85416";
+  const hammer = "204019";
+  const start = Date.UTC(2026, 7, 15);
+  const cast = (ms: number, id = shield) =>
+    makeSpellCastEvent(id, start + ms, "enemy");
+  const proc = (event: LogEvent, ms: number, source = PID, target = PID) =>
+    makeAuraEvent(event, grandCrusader, start + ms, source, target, "BUFF");
+  const ledger = (
+    actionOut: ReturnType<typeof proc>[],
+    {
+      casts = [cast(32_505)],
+      holdsTalent = true,
+      rating = 966,
+      missesIn = [] as IMissEvent[],
+    } = {},
+  ) => {
+    const statValues = Array<number>(22).fill(0);
+    statValues[15] = rating;
+    const u = makeUnit(PID, {
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Protection,
+      info: {
+        statValues,
+        talents: holdsTalent ? [{ id1: 81487, id2: 102453, count: 1 }] : [],
+        pvpTalents: [],
+      },
+      spellCastEvents: casts,
+      actionOut,
+    });
+    u.missesIn = missesIn;
+    const combat = {
+      ...combatOf(u),
+      startTime: start,
+      endTime: start + 90_000,
+    };
+    return unitCooldownEntry(u, combat, shield)!;
+  };
+
+  it("5bc54887 r0: the first observed self proc returns the shield at 33.322 s", () => {
+    const entry = ledger([proc(LogEvent.SPELL_AURA_APPLIED, 33_322)], {
+      casts: [cast(32_505), cast(38_613)],
+    });
+    expect(entry.cooldownSeconds).toBeCloseTo(12.299665, 6);
+    expect(pressReadyAgainAtSeconds(entry, 32.505)).toBeCloseTo(33.322, 6);
+    expect(cdAvailableAt(cooldownViewBefore(entry, 38.613), 38.613)).toBe(true);
+    expect(pressReadyAgainAtSeconds(entry, 38.613)).toBeCloseTo(50.912665, 6);
+  });
+
+  it("a restatement and refresh cannot reset again, but a new application can", () => {
+    const entry = ledger(
+      [
+        proc(LogEvent.SPELL_AURA_APPLIED, 33_322),
+        proc(LogEvent.SPELL_AURA_APPLIED, 39_000),
+        proc(LogEvent.SPELL_AURA_REFRESH, 39_500),
+        proc(LogEvent.SPELL_AURA_REMOVED, 40_000),
+        proc(LogEvent.SPELL_AURA_APPLIED, 42_500),
+      ],
+      { casts: [cast(32_505), cast(38_613)] },
+    );
+    expect(pressReadyAgainAtSeconds(entry, 38.613)).toBeCloseTo(42.5, 6);
+  });
+
+  it("a self proc without the talent does not return the shield", () => {
+    const entry = ledger([proc(LogEvent.SPELL_AURA_APPLIED, 33_322)], {
+      holdsTalent: false,
+    });
+    expect(pressReadyAgainAtSeconds(entry, 32.505)).toBeCloseTo(44.804665, 6);
+  });
+
+  it("a refresh, removal, non-self aura, hammer and avoidance do not trigger a reset", () => {
+    const timestamp = start + 27_100;
+    const dodge: IMissEvent = {
+      logLine: { event: LogEvent.SWING_MISSED, timestamp, parameters: [] },
+      timestamp,
+      spellId: "0",
+      spellName: "",
+      srcUnitId: "enemy",
+      srcUnitName: "Enemy",
+      srcUnitFlags: 0,
+      destUnitId: PID,
+      destUnitName: "Paladin",
+      destUnitFlags: 0,
+      missType: "DODGE",
+      amount: 0,
+    };
+    const entry = ledger(
+      [
+        proc(LogEvent.SPELL_AURA_REMOVED, 19_093),
+        proc(LogEvent.SPELL_AURA_REFRESH, 24_000),
+        proc(LogEvent.SPELL_AURA_APPLIED, 25_000, PID, "ally"),
+        proc(LogEvent.SPELL_AURA_APPLIED, 26_000, "ally"),
+      ],
+      { casts: [cast(19_092), cast(27_000, hammer)], rating: 270, missesIn: [dodge] },
+    );
+    // 3942e462 r0: the old aura came off between 19.092 and 32.118 s.
+    expect(pressReadyAgainAtSeconds(entry, 19.092)).toBeCloseTo(33.224762, 6);
+    expect(cdAvailableAt(entry, 32.118)).toBe(false);
+  });
+
+  it("3942e462 r0: the proc returns the shield during Blessed Hammer's GCD", () => {
+    const entry = ledger([proc(LogEvent.SPELL_AURA_APPLIED, 17_743)], {
+      casts: [cast(12_209), cast(17_743, hammer)],
+    });
+    expect(cdAvailableAt(entry, 18.517)).toBe(true);
+    expect(gcdLockedUntilS([12.209, 17.743], 18.517)).toBeCloseTo(19.243, 6);
+  });
+});
+
+describe("Felblade spends around Vengeful Retreat (GH #219)", () => {
+  const felblade = "232893";
+  const companion = "213243";
+  const retreat = "198793";
+  const start = Date.UTC(2026, 7, 15);
+  const cast = (id: string, ms: number, source = PID, target = "enemy") =>
+    makeSpellCastEvent(id, start + ms, target, target, source);
+  const ledger = (
+    casts: ReturnType<typeof cast>[],
+    talent = 123047,
+    rating = 274,
+  ) => {
+    const statValues = Array<number>(22).fill(0);
+    statValues[15] = rating;
+    const unit = makeUnit(PID, {
+      class: CombatUnitClass.DemonHunter,
+      spec: CombatUnitSpec.DemonHunter_Havoc,
+      info: {
+        statValues,
+        talents: [{ id1: 94911, id2: talent, count: 1 }],
+        pvpTalents: [],
+      },
+      spellCastEvents: casts,
+    });
+    return unitCooldownEntry(
+      unit,
+      { ...combatOf(unit), startTime: start, endTime: start + 90_000 },
+      felblade,
+    )!;
+  };
+  const spends = (entry: ReturnType<typeof ledger>) =>
+    chargeSpendTimesOf(entry);
+
+  it("cecd30b1 r0: the second press starts recovery at 41.836 s after its own companion", () => {
+    const hit = cast(companion, 41_835);
+    const second = cast(felblade, 41_836);
+    const entry = ledger([
+      cast(companion, 39_843),
+      cast(felblade, 39_845),
+      cast(retreat, 41_146, PID, ""),
+      hit,
+      second,
+      { ...hit },
+      { ...second },
+    ]);
+    expect(spends(entry)).toEqual([39.845, 41.836]);
+    expect(pressReadyAgainAtSeconds(entry, 41.836)).toBeCloseTo(53.132534, 6);
+    for (const refusal of [49.697, 49.873, 50.032, 50.191])
+      expect(cdAvailableAt(cooldownViewBefore(entry, refusal), refusal)).toBe(false);
+  });
+
+  it.each([
+    "no talent",
+    "unknown choice",
+    "no retreat",
+    "other caster",
+    "late retreat",
+    "missing first hit",
+    "missing second hit",
+    "wrong hit target",
+  ])(
+    "keeps the normal fold with %s",
+    (shape) => {
+      const firstHit = cast(companion, 39_843);
+      const secondHit = cast(
+        companion, 41_835, PID, shape === "wrong hit target" ? "other-enemy" : "enemy",
+      );
+      const first = cast(felblade, 39_845);
+      const second = cast(felblade, 41_836);
+      const moves = shape === "no retreat" ? [] : [
+        cast(
+          retreat,
+          shape === "late retreat" ? 41_836 : 41_146,
+          shape === "other caster" ? "ally" : PID,
+          "",
+        ),
+      ];
+      const entry = ledger([
+        ...(shape === "missing first hit" ? [] : [firstHit]),
+        first,
+        ...moves,
+        ...(shape === "missing second hit" ? [] : [secondHit]),
+        second,
+      ], shape === "no talent" ? 117508 : shape === "unknown choice" ? 0 : 123047);
+      expect(spends(entry)).toEqual([39.845]);
+    },
+  );
+
+  it("3160606f r0: retreat alone gives no predicted return at +0.603 s", () => {
+    const entry = ledger([
+      cast(companion, 67_442),
+      cast(felblade, 67_442),
+      cast(retreat, 72_587, PID, ""),
+      cast(companion, 73_381),
+      cast(felblade, 73_381),
+    ], 123047, 589);
+    expect(cdAvailableAt(cooldownViewBefore(entry, 73.190), 73.190)).toBe(false);
+    expect(spends(entry)).toEqual([67.442, 73.381]);
   });
 });
 

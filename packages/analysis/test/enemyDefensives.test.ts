@@ -7,6 +7,7 @@ import { CRISIS_PROC_ANSWERS } from "../src/analysis/crisisDecisionPoints";
 import { ABILITY_EFFECTS_GENERATED } from "../src/data/abilityEffectsGenerated";
 import castEffectAurasJson from "../src/data/castEffectAuraGenerated.json";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { wallDoorPct } from "../src/data/mitigationComponents";
 import {
   MITIGATION_TABLE,
   SELF_WALL_AURA_TO_CAST_ID,
@@ -22,6 +23,7 @@ import spellIdLists, {
 } from "../src/data/spellIdLists";
 import { immunitySchoolMask } from "../src/data/spellSchools";
 import talentEffectInventory from "../src/data/talentEffectInventoryGenerated.json";
+import { HOTFIX_2026_08_25_EPOCH_MS } from "../src/data/talentMitigationModifiers";
 import { auraOnlyActivations } from "../src/utils/auraOnlyActivations";
 import { AURA_ONLY_ACTIVATION_IDS } from "../src/utils/cooldowns";
 import { EXTERNAL_DEFENSIVE_SPELLS } from "../src/utils/deathOutcomeAnalysis";
@@ -62,6 +64,7 @@ import {
   splitAtRepressRefresh,
   wallTableIdOfAura,
 } from "../src/utils/enemyDefensives";
+import { makeHealEvent } from "./ported/testHelpers";
 
 /**
  * GH #97 `[ENEMY DEF]` source predicate. Pins the boundaries that would
@@ -1295,24 +1298,54 @@ describe("a wall keyed by its cast is found under its logged aura (F-E1a)", () =
     expect(evs[0].observedSeconds).toBeCloseTo(15, 5);
   });
 
-  it("an enemy Blur: one self wall at 25 %, timed by the 212800 aura", () => {
+  it.each([
+    ["1480", 0, 15],
+    ["577", 1, 25],
+  ])(
+    "an enemy Blur on spec %s at talent rank %i uses the 212800 aura",
+    (spec, rank, pct) => {
+      const dh = unit("e1", {
+        spec,
+        info: {
+          talents: rank ? [{ id1: 93016, id2: 115248, count: rank }] : [],
+        },
+        spellCastEvents: [cast(BLUR_CAST, "0000000000000000", 82)],
+        auraEvents: [
+          applied(BLUR_AURA, "e1", "e1", 82),
+          removed(BLUR_AURA, "e1", "e1", 92),
+        ],
+      });
+      const evs = enemyDefensiveEvents(dh, [dh], combat);
+      expect(evs).toHaveLength(1);
+      expect(evs[0]).toMatchObject({
+        kind: "self",
+        spellId: BLUR_AURA,
+        pct,
+        atSeconds: 82,
+      });
+      expect(evs[0].observedSeconds).toBeCloseTo(10, 5);
+    },
+  );
+
+  it("prices each Blur application on its own stated side of the August hotfix", () => {
+    const statedStart = HOTFIX_2026_08_25_EPOCH_MS - 50_000;
     const dh = unit("e1", {
-      spec: "577",
-      spellCastEvents: [cast(BLUR_CAST, "0000000000000000", 82)],
+      spec: "1480",
+      logClockOffsetMs: statedStart - MATCH_START,
+      spellCastEvents: [
+        cast(BLUR_CAST, "0000000000000000", 10),
+        cast(BLUR_CAST, "0000000000000000", 82),
+      ],
       auraEvents: [
+        applied(BLUR_AURA, "e1", "e1", 10),
+        removed(BLUR_AURA, "e1", "e1", 20),
         applied(BLUR_AURA, "e1", "e1", 82),
         removed(BLUR_AURA, "e1", "e1", 92),
       ],
     });
-    const evs = enemyDefensiveEvents(dh, [dh], combat);
-    expect(evs).toHaveLength(1);
-    expect(evs[0]).toMatchObject({
-      kind: "self",
-      spellId: BLUR_AURA,
-      pct: MITIGATION_TABLE[BLUR_CAST].pct,
-      atSeconds: 82,
-    });
-    expect(evs[0].observedSeconds).toBeCloseTo(10, 5);
+    expect(enemyDefensiveEvents(dh, [dh], combat).map((e) => e.pct)).toEqual([
+      25, 15,
+    ]);
   });
 
   it("an enemy Greater Invisibility: one fact event `invisible`, its length from the 110960 aura — no wall, no percentage (rulings R58 / R61)", () => {
@@ -1945,5 +1978,182 @@ describe("selfSaveCasts — a self-save aura with no press of its own (user ruli
         0,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("Survival of the Fittest produced by Smoke Screen (GH #247)", () => {
+  const wall = "264735";
+  const heal = "109304";
+  const hunterId = "hunter";
+  const castBy = (id: string, at: number, source = hunterId, name = "") => ({
+    ...cast(id, "0000000000000000", at),
+    srcUnitId: source,
+    spellName: name,
+  });
+  const makeHunter = (casts: ReturnType<typeof castBy>[]) =>
+    unit(hunterId, {
+      spec: "254",
+      info: { talents: [{ id1: 94959, id2: 123779, count: 1 }] },
+      spellCastEvents: casts,
+      auraEvents: [
+        {
+          ...applied(wall, hunterId, hunterId, 10),
+          spellName: "Survie du plus fort",
+        },
+        removed(wall, hunterId, hunterId, 13),
+      ],
+    });
+  const delayedHunter = (delayMs: number, healRow = 41, castRow = healRow + 1) => {
+    const exhilaration = castBy(heal, 10 + delayMs / 1000);
+    const hunter = makeHunter([
+      { ...exhilaration, logLine: { ...exhilaration.logLine, lineIndex: castRow } },
+    ]);
+    hunter.auraEvents[0].logLine.lineIndex = 40;
+    const selfHeal = makeHealEvent(ms(10), hunterId, 10_000);
+    hunter.healOut = [{
+      ...selfHeal,
+      spellId: heal,
+      destUnitId: hunterId,
+      logLine: { ...selfHeal.logLine, lineIndex: healRow },
+    }];
+    return hunter;
+  };
+  const price = (
+    hunter: ReturnType<typeof makeHunter>,
+    sourceId = hunterId,
+    targetId = hunterId,
+  ) =>
+    wallDoorPct(wall, {
+      caster: hunter,
+      carrierIsCaster: true,
+      atMs: ms(10),
+      application: { sourceId, targetId },
+    });
+
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+
+  it.each([9.999, 10, 10.001])(
+    "prices the same hunter's proc at 12.5 (cast at %s)",
+    (at) => {
+      const hunter = makeHunter([castBy(heal, at, hunterId, "Enthousiasme")]);
+      expect(price(hunter)).toBe(12.5);
+      expect(
+        enemyDefensiveEvents(hunter, [hunter], combat).filter(
+          (e) => e.spellId === wall,
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          pct: 12.5,
+          spellId: wall,
+          noPressLogged: true,
+        }),
+      ]);
+    },
+  );
+
+  it.each([9.999, 10, 10.001])(
+    "a direct cast at %s takes priority by ID on a French client",
+    (at) => {
+      const hunter = makeHunter([
+        castBy(heal, 10),
+        castBy(wall, at, hunterId, "Survie du plus fort"),
+      ]);
+      expect(price(hunter)).toBe(25);
+      expect(enemyDefensiveEvents(hunter, [hunter], combat)[0]).toMatchObject({
+        pct: 25,
+        pressSeconds: at,
+      });
+    },
+  );
+
+  it("an active Shell Cover wall retains its talent modifier", () => {
+    const hunter = makeHunter([castBy(wall, 10)]);
+    hunter.spec = "253";
+    hunter.info.talents = [{ id1: 94967, id2: 117564, count: 1 }];
+    expect(price(hunter)).toBe(33);
+  });
+
+  it.each([[2, 41], [3, 42], [51, 41], [78, 42], [79, 41]])(
+    "prices a delayed %d ms success when the same hunter's self-heal is on row %d",
+    (delayMs, healRow) => {
+      const hunter = delayedHunter(delayMs, healRow);
+      expect(price(hunter)).toBe(12.5);
+    },
+  );
+
+  it("keeps direct-cast strength when a successful direct press competes in the same rows", () => {
+    const hunter = delayedHunter(78, 42);
+    const direct = castBy(wall, 9.998, hunterId, "Survie du plus fort");
+    hunter.spellCastEvents.unshift({
+      ...direct,
+      logLine: { ...direct.logLine, lineIndex: 38 },
+    });
+    expect(price(hunter)).toBe(25);
+  });
+
+  it("does not match consecutive rows from a different press seconds later", () => {
+    const hunter = delayedHunter(2_000, 42);
+    hunter.healOut[0].logLine.timestamp = ms(12);
+    expect(price(hunter)).toBe(25);
+  });
+
+  it("uses the aura row immediately before the heal when the same millisecond contains a restatement", () => {
+    const hunter = delayedHunter(78);
+    const aura = hunter.auraEvents[0];
+    hunter.auraEvents.unshift({ ...aura, logLine: { ...aura.logLine, lineIndex: 30 } });
+    expect(price(hunter)).toBe(12.5);
+  });
+
+  it("requires the observed talent, self-heal, and ordered success for a delayed pairing", () => {
+    const noTalent = delayedHunter(9);
+    noTalent.info.talents = [];
+    const noLoadout = delayedHunter(9);
+    noLoadout.info = {};
+    const otherTarget = delayedHunter(9);
+    otherTarget.healOut[0].destUnitId = "pet";
+    const otherSource = delayedHunter(9);
+    otherSource.healOut[0].srcUnitId = "other-hunter";
+    const missingRow = delayedHunter(9);
+    delete missingRow.auraEvents[0].logLine.lineIndex;
+    for (const hunter of [
+      noTalent, noLoadout, otherTarget, otherSource, missingRow,
+      delayedHunter(9, 39, 41), delayedHunter(9, 41, 44),
+    ]) {
+      expect(price(hunter)).toBe(25);
+    }
+  });
+
+  it.each([
+    ["no cast", []],
+    ["cast two milliseconds away", [castBy(heal, 10.002)]],
+    ["a different hunter's heal", [castBy(heal, 10, "other-hunter")]],
+    ["spell name alone", [castBy("116670", 10, hunterId, "Exhilaration")]],
+    [
+      "a failed heal",
+      [
+        {
+          ...castBy(heal, 10),
+          logLine: { event: LogEvent.SPELL_CAST_FAILED, timestamp: ms(10) },
+        },
+      ],
+    ],
+  ])("keeps the baseline for a short aura with %s", (_, casts) => {
+    expect(price(makeHunter(casts))).toBe(25);
+  });
+
+  it("requires this application and keeps another hunter or a pet out of the pairing", () => {
+    const hunter = makeHunter([castBy(heal, 10)]);
+    expect(price(hunter, "other-hunter")).toBe(25);
+    expect(price(hunter, hunterId, "pet")).toBe(25);
+    expect(
+      wallDoorPct(wall, {
+        caster: hunter,
+        carrierIsCaster: true,
+        atMs: ms(10),
+      }),
+    ).toBe(25);
+    expect(price({ ...hunter, auraEvents: [] })).toBe(25);
   });
 });

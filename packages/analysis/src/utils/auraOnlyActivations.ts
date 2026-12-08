@@ -29,6 +29,7 @@ import {
 } from "./enemyDefensives";
 import {
   chargelessBatchAuraMs,
+  isReforestationWithoutRemovalAt,
   isResyncBatchAt,
   relistedRunAt,
 } from "./hiddenPress";
@@ -106,17 +107,25 @@ export function castlessHealCdAuras(
     if (castId === undefined) continue;
     const ms = a.logLine.timestamp;
     if (ms < matchStartMs || ms > endMs) continue;
-    // a batch row is the hidden-press reading's — but for one it found no
-    // charge for and that lists no run under way again (T276)
+    // A batch row is the hidden-press reading's, except for a confirmed
+    // Reforestation proc or a chargeless aura that is new (T276).
+    const inBatch = isResyncBatchAt(unit, ms);
+    const reforestationProc =
+      inBatch &&
+      isReforestationWithoutRemovalAt(unit, a.spellId!, ms, matchStartMs, endMs);
     if (
-      isResyncBatchAt(unit, ms) &&
+      inBatch &&
+      !reforestationProc &&
       !(
         chargelessBatchAuraMs(unit, castId, matchStartMs, endMs).includes(ms) &&
         !relistedRunAt(unit, a.spellId!, ms, endMs)
       )
     )
       continue;
+    // A confirmed proc has already checked the batch's press pairing.
+    // A Tree of Life cast outside that pair is a separate event.
     if (
+      !reforestationProc &&
       pressesOf(castId, a.spellId!).some(
         (p) => Math.abs(p - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,
       )

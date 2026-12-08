@@ -4,7 +4,7 @@
  * `back m:ss` is checked against (codex review of the #176 diff).
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { run } from "../scripts/scan5/offListPress";
@@ -160,6 +160,27 @@ describe("offListPressLine — the next press", () => {
         "0:58  [PRESS]   1(SRogue) (Subtlety Rogue): Sprint (60s cd, free press, back 1:10)",
       ]),
     ).toEqual([]);
+  });
+
+  it("GH #198: the paired Outlaw Sprint refresh backs a second line in the same second", () => {
+    const unit = {
+      id: "p1",
+      name: "Rogue",
+      spec: CombatUnitSpec.Rogue_Outlaw,
+      spellCastEvents: [cast("2983", 35_641), cast("2983", 35_874)],
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_REMOVED, "375255", 35_642),
+        aura(LogEvent.SPELL_AURA_REFRESH, "2983", 35_873),
+      ],
+    };
+    const lines = [
+      "0:35  [YOU] [PRESS]   Sprint (60s cd, free press, ready again)",
+      "0:35  [YOU] [PRESS]   Sprint (60s cd, back 0:52)",
+    ];
+    expect(scan(unit, lines)).toEqual([]);
+    expect(
+      scan({ ...unit, auraEvents: unit.auraEvents.slice(0, 1) }, lines),
+    ).toMatchObject([{ kind: "noPress" }]);
   });
 
   it("a Stasis replay is no next press", () => {

@@ -26,6 +26,7 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { castsOfEffectAura } from "../data/castEffectAuras";
 import closeInRaw from "../data/ccCloseInGenerated.json";
+import { masteryPointsOf } from "../data/hasteRating";
 import raw from "../data/spellReachGenerated.json";
 import { aimedAtEnemyUnit } from "../data/spellTargeting";
 import { CC_MAX_CAST_RANGE_YARDS } from "./positionSampling";
@@ -43,10 +44,10 @@ interface RangeMod {
    * (GH #120). Same contract as `ICDModifier.specIds`. */
   specIds?: string[];
   /** a mastery's percentage (Mastery: Sniper Training 193468 on every
-   * Marksmanship shot): the row holds no number — the share scales with the
-   * caster's mastery, which the log does not give. It adds nothing here
-   * ("unknown never lengthens"), and for a caster who owns it the table range
-   * is only a floor: the accusing readers abstain (`spellReachToAccuse`,
+   * Marksmanship shot): the row holds no number. The opening stat block
+   * can price Scatter Shot's known share, while dynamic mastery remains
+   * unknown. For a caster who owns the modifier the range is only a floor:
+   * the accusing readers abstain (`spellReachToAccuse`,
    * `spellRangeIsFloor`). Pipeline T381. */
   unknownMagnitude?: boolean;
 }
@@ -91,16 +92,31 @@ function modified(
   base: number,
   mods: RangeMod[] | undefined,
   caster: Caster | null | undefined,
+  pct = 0,
 ): number {
-  if (!caster || !mods || base <= 0) return base;
+  if (!caster || base <= 0) return base;
   let flat = 0;
-  let pct = 0;
-  for (const m of mods) {
+  for (const m of mods ?? []) {
     if (m.unknownMagnitude || !holds(caster, m)) continue;
     flat += m.flat ?? 0;
     pct += m.pct ?? 0;
   }
   return (base + flat) * (1 + pct / 100);
+}
+
+function modifiedRange(
+  e: ReachEntry,
+  spellId: string,
+  caster: Caster | null | undefined,
+): number {
+  // #227: Sniper Training (193468), effect 283823 (aura 108/op 5, class
+  // set 9, word 3 mask 33554432), covers Scatter Shot. DB2 gives 0.625%
+  // range per mastery point and a PvP multiplier of 1.
+  const masteryPct =
+    spellId === "213691" && caster && String(caster.spec) === "254"
+      ? (masteryPointsOf(caster) ?? 0) * 0.625
+      : 0;
+  return modified(e.rangeYards, e.rangeMods, caster, masteryPct);
 }
 
 /** Does a modifier of unknown size (`RangeMod.unknownMagnitude`) apply to this
@@ -125,7 +141,7 @@ function specKnown(caster: Caster): boolean {
 
 /**
  * Is `spellRangeForCaster(caster, spellId)` only a floor for this caster —
- * the spell is lengthened by a modifier whose size the log does not give
+ * the spell is lengthened by a modifier whose full size the log does not give
  * (a mastery: Mastery: Sniper Training on every Marksmanship shot)? A reader
  * may still say "inside the range" from the number; "outside it" — or "out of
  * its reach", the permission and accusation side — it may not. Pipeline T381:
@@ -173,7 +189,7 @@ export function spellRangeForCaster(
 ): number | null {
   const e = SPELLS[spellId];
   if (!e || !(e.rangeYards > 0)) return null;
-  return modified(e.rangeYards, e.rangeMods, caster);
+  return modifiedRange(e, spellId, caster);
 }
 
 /**
@@ -302,7 +318,7 @@ export function ccThreatReachYards(
   const e = SPELLS[spellId];
   if (!e) return null;
   if (e.rangeYards > 0 && e.rangeYards < PLACEHOLDER_RANGE_YD)
-    return modified(e.rangeYards, e.rangeMods, caster);
+    return modifiedRange(e, spellId, caster);
   if (
     e.rangeYards === 0 &&
     e.radiusYards > 0 &&
@@ -523,7 +539,7 @@ export function spellReachForCaster(
 ): number | null {
   const e = SPELLS[spellId];
   if (!e) return null;
-  const range = modified(e.rangeYards, e.rangeMods, caster);
+  const range = modifiedRange(e, spellId, caster);
   const radius = modified(e.radiusYards, e.radiusMods, caster);
   const reach = radius > 0 ? (range > 0 ? range + radius : radius) : range;
   return reach > 0 ? reach : null;

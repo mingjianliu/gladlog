@@ -16,6 +16,7 @@ import {
   castKeyOfAura,
   castsOfEffectAura,
   effectAurasOfCast,
+  PRESS_REFRESH_PAIR_MS,
 } from "../data/castEffectAuras";
 import { HASTE_DURATION_SPELL_IDS } from "../data/channeledGenerated";
 import { CRISIS_PROC_ANSWERS } from "../data/crisisProcAnswers";
@@ -2501,8 +2502,7 @@ export function saveAuraIntervalsUncached(
   });
 }
 
-/** A cast row and the REFRESH it makes share a millisecond or so. */
-export const PRESS_REFRESH_PAIR_MS = 20;
+export { PRESS_REFRESH_PAIR_MS } from "../data/castEffectAuras";
 
 /**
  * Is the cast at `pressS` a press landing on a copy of the aura that was
@@ -3264,6 +3264,14 @@ export function enemyDefensiveEventsUncached(
     // round end 42.5, press 43.17) is not this round's: the copy stands
     // alone, read against the round's end like any other aura. One AT the
     // round's end is, as the timeline keeps it (codex 20-F24-11 #2).
+    const pctAt = (seconds: number) =>
+      wallDoorPct(tableId, {
+        carrierIsCaster: true,
+        caster: enemy,
+        atMs: combat.startTime + seconds * 1000,
+        application: { sourceId: iv.srcUnitId, targetId: enemy.id },
+      });
+    const pct = pctAt(iv.fromS);
     if (Number.isFinite(press) && !putUp(press) && press > roundEndS) {
       out.push({
         atSeconds: iv.fromS,
@@ -3273,7 +3281,7 @@ export function enemyDefensiveEventsUncached(
         casterId: enemy.id,
         ...(procSource ? { procSource } : {}),
         kind: immune ? "immune" : "self",
-        pct: wallDoorPct(tableId, { carrierIsCaster: true, caster: enemy }),
+        pct,
         observedSeconds: observed,
         ...(unseenPressed(iv)
           ? {
@@ -3295,7 +3303,7 @@ export function enemyDefensiveEventsUncached(
         casterId: enemy.id,
         ...(procSource ? { procSource } : {}),
         kind: immune ? ("immune" as const) : ("self" as const),
-        pct: wallDoorPct(tableId, { carrierIsCaster: true, caster: enemy }),
+        pct,
       };
       out.push({
         ...common,
@@ -3310,6 +3318,7 @@ export function enemyDefensiveEventsUncached(
       out.push({
         ...common,
         atSeconds: press,
+        pct: pctAt(press),
         pressSeconds: press,
         ...pressIdentity,
         observedSeconds: iv.toS - press,
@@ -3334,7 +3343,7 @@ export function enemyDefensiveEventsUncached(
       // aura. The raw table value printed Barkskin 20 % while the candidate
       // priced it 30 % (GH #114). An immunity-kind save has no table row, so
       // no pct — the line prints `immune` for it.
-      pct: wallDoorPct(tableId, { carrierIsCaster: true, caster: enemy }),
+      pct,
       observedSeconds: observed,
       ...(Number.isFinite(press)
         ? earlyEndOf(enemy, iv, iv.spellId)

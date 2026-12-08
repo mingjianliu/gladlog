@@ -83,6 +83,43 @@ describe("createWorkerRuntime", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it("隔离只提示近期有写入的最新日志,切换文件、并列或静默后清除", async () => {
+    const { logsDir, config } = setup();
+    const bad = "WoWCombatLog-quarantined.txt";
+    const good = "WoWCombatLog-healthy.txt";
+    const touch = (name: string, ageMs: number) => {
+      const time = new Date(Date.now() - ageMs);
+      writeFileSync(join(logsDir, name), "");
+      utimesSync(join(logsDir, name), time, time);
+    };
+    touch(bad, 10_000);
+    touch(good, 1000);
+    const h = harness();
+    const rt = createWorkerRuntime({ transport: h.transport, watchFn: h.watchFn });
+    const latest = () => h.out.filter(m => m.type === "status").at(-1)?.latestQuarantinedFile;
+    const update = async (name: string, age: number) => {
+      touch(name, age);
+      h.fileEvent(name);
+      await vi.advanceTimersByTimeAsync(110);
+    };
+    try {
+      h.send({ type: "configure", config: { ...config, quarantined: [bad] } });
+      expect(latest()).toBeUndefined();
+      await update(bad, 0);
+      expect(latest()).toBe(bad);
+      await update(good, 110);
+      expect(latest()).toBeUndefined();
+      await update(good, 0);
+      expect(latest()).toBeUndefined();
+      await update(bad, 0);
+      expect(latest()).toBe(bad);
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(latest()).toBeUndefined();
+    } finally {
+      rt.dispose();
+    }
+  });
+
   it("configure → initial scan 已有文件并发出 match + status", () => {
     const { logsDir, config } = setup();
     writeFileSync(join(logsDir, "WoWCombatLog-1.txt"), MATCH);

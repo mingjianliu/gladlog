@@ -3,6 +3,8 @@ import {
   AtomicArenaCombat,
   CombatUnitClass,
   CombatUnitSpec,
+  type IHpEvent,
+  type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -31,12 +33,160 @@ import {
 } from "../src/utils/trinketType";
 import {
   makeAuraEvent,
+  makeDamageEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
+});
+
+describe("Wake of Ashes — Truth's Wake's terminal crit (GH #179)", () => {
+  const start = 1_000_000;
+  const applied = start + 23;
+  const wake = "255937";
+  const dot = "403695";
+  const removed = LogEvent.SPELL_AURA_REMOVED;
+  const application = LogEvent.SPELL_AURA_APPLIED;
+  const period = LogEvent.SPELL_PERIODIC_DAMAGE;
+  const aura = (event: LogEvent, time: number, target = "enemy") =>
+    makeAuraEvent(event, dot, time, "pal", target);
+  const tick = (offset: number, target = "enemy"): IHpEvent => {
+    const row = makeDamageEvent(applied + offset, 100, target);
+    return {
+      ...row,
+      spellId: dot,
+      srcUnitId: "pal",
+      crit: true,
+      logLine: { ...row.logLine, event: period },
+    } as IHpEvent;
+  };
+
+  function duration(
+    endsAt: number,
+    {
+      earlyCrit = true,
+      absorbed = false,
+      roundEnd = Infinity,
+      targetExtras = [],
+      afterRemoval = [],
+      dispelled = false,
+      nextPressAt = Infinity,
+    }: {
+      earlyCrit?: boolean;
+      absorbed?: boolean;
+      roundEnd?: number;
+      targetExtras?: ReturnType<typeof makeAuraEvent>[];
+      afterRemoval?: ReturnType<typeof makeAuraEvent>[];
+      dispelled?: boolean;
+      nextPressAt?: number;
+    } = {},
+  ) {
+    const cast = makeSpellCastEvent(wake, start, "enemy", "Enemy", "pal") as
+      ISpellEvent;
+    const edge = tick(earlyCrit ? 11_000 : 9_000);
+    const caster = makeUnit("pal", {
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Retribution,
+      info: {
+        talents: [{ id1: 92686, id2: 114824, count: 1 }],
+        pvpTalents: [],
+      },
+      spellCastEvents: Number.isFinite(nextPressAt)
+        ? [cast, makeSpellCastEvent(wake, nextPressAt, "enemy", "Enemy", "pal")]
+        : [cast],
+      damageOut: [
+        ...(earlyCrit ? [tick(3_000)] : []),
+        // This copy never extends the selected target's window.
+        tick(1_000, "other"),
+        ...(absorbed ? [] : [edge]),
+      ],
+    });
+    if (absorbed)
+      (caster.missesOut ??= []).push({
+        ...edge,
+        logLine: { ...edge.logLine, event: LogEvent.SPELL_PERIODIC_MISSED },
+        missType: "ABSORB",
+        amount: 100,
+      });
+    const target = makeUnit("enemy", {
+      auraEvents: [
+        aura(application, applied),
+        ...targetExtras,
+        aura(removed, applied + endsAt),
+        ...afterRemoval,
+      ],
+      actionIn: dispelled
+        ? [
+            {
+              ...makeSpellCastEvent("527", applied + endsAt, "enemy"),
+              logLine: {
+                event: LogEvent.SPELL_DISPEL,
+                timestamp: applied + endsAt,
+              },
+              extraSpellId: dot,
+            },
+          ]
+        : [],
+    });
+    const other = makeUnit("other", {
+      auraEvents: [
+        aura(application, applied, "other"),
+        aura(removed, applied + 11_000, "other"),
+      ],
+    });
+    return pressDuration(
+      caster,
+      cast,
+      [caster, target, other],
+      caster.spellCastEvents,
+      roundEnd,
+    );
+  }
+
+  it("keeps an earlier +2 but skips the crit exactly at this copy's expiry (45e12c2b r1)", () => {
+    expect(duration(11_000)).toMatchObject({
+      durationSeconds: 11,
+      unit: { id: "enemy" },
+      row: { spellId: dot },
+    });
+  });
+
+  it("skips a terminal crit at the base expiry (edd32034 r3)", () => {
+    expect(duration(9_000, { earlyCrit: false })?.durationSeconds).toBe(9);
+  });
+
+  it("credits a fully absorbed edge crit when this copy stays up (fdf73b68 r1)", () => {
+    expect(duration(13_000, { absorbed: true })?.durationSeconds).toBe(13);
+  });
+
+  it("does not treat a later removal as terminal evidence", () => {
+    expect(duration(11_001)?.durationSeconds).toBe(13);
+  });
+
+  it("keeps the modeled length without a natural end inside the press's window", () => {
+    expect(
+      duration(11_000, { roundEnd: applied + 11_000 })?.durationSeconds,
+    ).toBe(13);
+    expect(
+      duration(11_000, { nextPressAt: applied + 11_000 })?.durationSeconds,
+    ).toBe(13);
+    expect(duration(11_000, { dispelled: true })?.durationSeconds).toBe(13);
+  });
+
+  it("does not use a removal after a refresh or before a re-broadcast", () => {
+    expect(
+      duration(11_000, {
+        targetExtras: [aura(LogEvent.SPELL_AURA_REFRESH, applied + 4_000)],
+      })?.durationSeconds,
+    ).toBe(13);
+    expect(
+      duration(11_000, {
+        afterRemoval: [aura(application, applied + 11_001)],
+      })?.durationSeconds,
+    ).toBe(13);
+  });
 });
 
 describe("[PRESS] — which presses (GH #176, user ruling 2026-11-02)", () => {

@@ -7,7 +7,9 @@
 import {
   AtomicArenaCombat,
   CombatUnitClass,
+  CombatUnitPowerType,
   CombatUnitSpec,
+  type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -24,11 +26,16 @@ import {
 import {
   cdAvailableAt,
   chargeSpendTimesOf,
+  cooldownViewBefore,
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
 import { extractOffListPresses } from "../src/utils/offListPress";
-import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -39,6 +46,15 @@ const T0 = 1_000_000;
 const SPRINT = "2983";
 const ROGUE_SPIRAL = "375255";
 
+const sprintRefresh = (atMs: number, source = PID, target = PID) =>
+  makeAuraEvent(
+    LogEvent.SPELL_AURA_REFRESH,
+    SPRINT,
+    T0 + atMs,
+    source,
+    target,
+    "BUFF",
+  );
 const removed = (auraId: string, atMs: number): any => ({
   logLine: { event: LogEvent.SPELL_AURA_REMOVED, timestamp: T0 + atMs },
   timestamp: T0 + atMs,
@@ -62,6 +78,82 @@ const combatOf = (u: any) =>
     endTime: T0 + 300_000,
     units: { [PID]: u },
   }) as unknown as AtomicArenaCombat;
+
+describe("Sprint under opening Blessing of the Bronze (#220)", () => {
+  const bronze = "381754";
+  const caster = "evoker-1";
+  const restatedAt = 4_734;
+  const applied = (id: string, at: number, source = PID) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + at, source, PID, "BUFF");
+
+  function sprintEntry({
+    openingSource = caster,
+    batch = true,
+    interruption,
+  }: {
+    openingSource?: string | null;
+    batch?: boolean;
+    interruption?: LogEvent;
+  } = {}) {
+    // 3b9fc0bb r5: Sprint is first shown one millisecond before Bronze.
+    const u = rogue(batch ? [51.488] : [4.733, 51.488], [
+      ...(interruption === LogEvent.SPELL_AURA_REMOVED
+        ? [removed(bronze, 1_000)]
+        : []),
+      applied(SPRINT, 4_733),
+      applied(bronze, restatedAt, caster),
+      ...(batch
+        ? ["21562", "2383", "108211", "110310", "359082"].map((id) =>
+            applied(id, restatedAt),
+          )
+        : []),
+      removed(SPRINT, 12_141),
+    ]);
+    u.spec = CombatUnitSpec.Rogue_Assassination;
+    u.info!.talents = [{ id1: 90687, id2: 112575, count: 1 }];
+    if (openingSource)
+      u.info!.interestingAurasJSON = JSON.stringify([openingSource, 381754, 1]);
+    if (interruption === LogEvent.UNIT_DIED)
+      u.deathRecords = [
+        { event: interruption, timestamp: T0 + 1_000, parameters: [] },
+      ];
+    if (
+      interruption === LogEvent.SPELL_DISPEL ||
+      interruption === LogEvent.SPELL_STOLEN
+    ) {
+      u.actionIn.push({
+        ...makeAuraEvent(interruption, "30449", T0 + 1_000, "enemy-1", PID),
+        extraSpellId: bronze,
+      } as ISpellEvent);
+    }
+    return unitCooldownEntry(u, combatOf(u), SPRINT)!;
+  }
+
+  it("prices the opener at 51 seconds and keeps its latest-only timestamp", () => {
+    const entry = sprintEntry();
+    expect(entry.cooldownSeconds).toBe(60);
+    expect(entry.casts[0]).toMatchObject({
+      timeSeconds: 4.733,
+      timedAtLatest: true,
+      baseCooldownSeconds: 51,
+    });
+    expect(entry.casts[1]?.timeSeconds).toBe(51.488);
+  });
+
+  it.each([
+    ["no opening aura", { openingSource: null }],
+    ["a different opening caster", { openingSource: "evoker-2" }],
+    ["an ordinary application", { batch: false }],
+    ["an earlier removal", { interruption: LogEvent.SPELL_AURA_REMOVED }],
+    ["an earlier dispel", { interruption: LogEvent.SPELL_DISPEL }],
+    ["an earlier steal", { interruption: LogEvent.SPELL_STOLEN }],
+    ["an earlier death", { interruption: LogEvent.UNIT_DIED }],
+  ] as const)("keeps the opener at 60 seconds after %s", (_reason, options) => {
+    const entry = sprintEntry(options);
+    expect(entry.casts[0]?.timeSeconds).toBe(4.733);
+    expect(entry.casts[0]?.baseCooldownSeconds ?? entry.cooldownSeconds).toBe(60);
+  });
+});
 
 describe("Time Spiral — the free movement press", () => {
   it("T424 (GH #241): Heroic Leap's row is written at the landing — the aura goes first, the row follows", () => {
@@ -221,6 +313,89 @@ describe("Time Spiral — the free movement press", () => {
     expect(TIME_SPIRAL_ECHO_MS).toBeLessThan(940);
   });
 
+  it("GH #198: a second Outlaw Sprint with its own refresh starts a paid cooldown", () => {
+    // 696cea08 r3: the free press consumes Time Spiral; the next press's
+    // refresh is logged a millisecond before its success row.
+    const u = rogue(
+      [35.641, 35.874, 200],
+      [removed(ROGUE_SPIRAL, 35_642), sprintRefresh(35_873)],
+    );
+    const finisher = makeSpellCastEvent(
+      "315341",
+      T0 + 43_000,
+      "enemy-1",
+    ) as unknown as ISpellEvent;
+    finisher.powerCosts = [{ type: CombatUnitPowerType.ComboPoints, cost: 5 }];
+    u.spellCastEvents.splice(2, 0, finisher);
+    const entry = unitCooldownEntry(u, combatOf(u), SPRINT)!;
+    expect(
+      entry.casts.map((c) => [c.timeSeconds, c.freeRecast ?? false]),
+    ).toEqual([
+      [35.641, true],
+      [35.874, false],
+      [200, false],
+    ]);
+    const back = 35.874 + entry.cooldownSeconds - 4;
+    expect(pressReadyAgainAtSeconds(entry, 35.874)).toBeCloseTo(back, 6);
+    expect(cdAvailableAt(entry, 45)).toBe(false);
+    expect(cdAvailableAt(cooldownViewBefore(entry, 200), 200)).toBe(true);
+    const sprintPresses = extractOffListPresses(
+      [u],
+      combatOf(u),
+      T0 + 300_000,
+    ).filter((p) => p.spellId === SPRINT);
+    expect(sprintPresses.map((p) => [p.timeSeconds, p.free ?? false])).toEqual([
+      [35.641, true],
+      [35.874, false],
+      [200, false],
+    ]);
+    expect(sprintPresses[0]!.readyAgainAtSeconds).toBe(35.641);
+    expect(sprintPresses[1]!.readyAgainAtSeconds).toBeCloseTo(back, 6);
+  });
+
+  it.each([
+    ["the free press's own refresh", sprintRefresh(35_641)],
+    ["outside the cast–refresh pairing window", sprintRefresh(35_850)],
+    ["another unit's refresh on the rogue", sprintRefresh(35_873, "other")],
+    ["the rogue's refresh on another unit", sprintRefresh(35_873, PID, "other")],
+  ])("keeps the short echo with %s", (_label, refresh) => {
+    const u = rogue([35.641, 35.874], [removed(ROGUE_SPIRAL, 35_642), refresh]);
+    expect(timeSpiralEchoMs(u, SPRINT, [T0 + 35_641, T0 + 35_874])).toEqual([
+      T0 + 35_874,
+    ]);
+  });
+
+  it("assigns a refresh to only its nearest Sprint success", () => {
+    const u = rogue(
+      [35.641, 35.874, 35.880],
+      [removed(ROGUE_SPIRAL, 35_642), sprintRefresh(35_873)],
+    );
+    expect(
+      timeSpiralEchoMs(u, SPRINT, [T0 + 35_641, T0 + 35_874, T0 + 35_880]),
+    ).toEqual([T0 + 35_880]);
+  });
+
+  it("leaves a Sprint row inside the free press's 50 ms window an echo", () => {
+    const u = rogue(
+      [35.641, 35.686],
+      [removed(ROGUE_SPIRAL, 35_642), sprintRefresh(35_685)],
+    );
+    expect(timeSpiralEchoMs(u, SPRINT, [T0 + 35_641, T0 + 35_686])).toEqual([
+      T0 + 35_686,
+    ]);
+  });
+
+  it("preserves the Subtlety short-row reading with a self refresh", () => {
+    const u = rogue(
+      [35.641, 35.874],
+      [removed(ROGUE_SPIRAL, 35_642), sprintRefresh(35_873)],
+    );
+    u.spec = CombatUnitSpec.Rogue_Subtlety;
+    expect(timeSpiralEchoMs(u, SPRINT, [T0 + 35_641, T0 + 35_874])).toEqual([
+      T0 + 35_874,
+    ]);
+  });
+
   it("a free press spends no charge of the 2-second dedup window (codex review round 2)", () => {
     // Roll: two charges baseline, freed by the Monk's aura
     const ROLL = "109132";
@@ -284,5 +459,207 @@ describe("Time Spiral — the free movement press", () => {
         (w) => Math.abs(w.fromSeconds - back) < 1e-6,
       ),
     ).toBe(true);
+  });
+});
+
+describe("hidden Sprint under a directly logged Time Spiral grant (#220)", () => {
+  const casterId = "evoker-1";
+  function entry({
+    grantSource = casterId,
+    grantAt = 46_493,
+    castAt = 46_493,
+    removedAt,
+    sprintRemovedAt = 61_708,
+    extraGrantAt,
+    ordinaryPressAt,
+    diedAt,
+    dispelledAt,
+    roundEnd,
+  }: {
+    grantSource?: string;
+    grantAt?: number;
+    castAt?: number;
+    removedAt?: number;
+    sprintRemovedAt?: number;
+    extraGrantAt?: number;
+    ordinaryPressAt?: number;
+    diedAt?: number;
+    dispelledAt?: number;
+    roundEnd?: number;
+  } = {}) {
+    const apply = (id: string, at: number, src = PID) =>
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + at, src, PID, "BUFF");
+    const batch = (at: number) =>
+      [SPRINT, "21562", "2383", "108211", "110310", "359082"].map((id) =>
+        apply(id, at),
+      );
+    const u = rogue(
+      ordinaryPressAt === undefined ? [] : [ordinaryPressAt / 1000],
+      [
+        apply("381754", 1_000, casterId),
+        ...batch(7_418),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, SPRINT, T0 + 12_728, PID, PID, "BUFF"),
+        apply(ROGUE_SPIRAL, grantAt, grantSource),
+        ...batch(51_272),
+        ...(removedAt === undefined ? [] : [removed(ROGUE_SPIRAL, removedAt)]),
+        ...(extraGrantAt === undefined ? [] : [apply(ROGUE_SPIRAL, extraGrantAt, grantSource)]),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, SPRINT, T0 + sprintRemovedAt, PID, PID, "BUFF"),
+      ].sort((a, b) => a.logLine.timestamp - b.logLine.timestamp),
+    );
+    u.spec = CombatUnitSpec.Rogue_Assassination;
+    // Featherfoot extends Sprint to the 12 seconds seen in 63312c97 r0.
+    u.info!.talents = [
+      { id1: 90687, id2: 112575, count: 1 },
+      { id1: 101714, id2: 125615, count: 1 },
+    ];
+    if (diedAt !== undefined)
+      u.deathRecords = [
+        { event: LogEvent.UNIT_DIED, timestamp: T0 + diedAt, parameters: [] },
+      ];
+    if (dispelledAt !== undefined) {
+      const dispel = makeSpellCastEvent("527", T0 + dispelledAt, PID);
+      dispel.logLine.event = LogEvent.SPELL_DISPEL;
+      dispel.extraSpellId = ROGUE_SPIRAL;
+      u.actionIn = [dispel as ISpellEvent];
+    }
+    const caster = makeUnit(casterId, {
+      spellCastEvents: [makeSpellCastEvent("374968", T0 + castAt, "", "", casterId)],
+    });
+    const fight = combatOf(u);
+    fight.units[casterId] = caster;
+    if (roundEnd !== undefined) fight.endTime = T0 + roundEnd;
+    return unitCooldownEntry(u, fight, SPRINT)!;
+  }
+
+  it("keeps the hidden press at its latest and anchors its return to the paid press", () => {
+    const cooldown = entry();
+    const hidden = cooldown.casts.find((c) => c.timeSeconds === 51.272);
+    expect(hidden).toMatchObject({ timedAtLatest: true, freeRecast: true, freeRecastOf: 7.418 });
+    expect(pressReadyAgainAtSeconds(cooldown, 51.272)).toBeCloseTo(58.418, 6);
+    expect(chargeSpendTimesOf(cooldown)).not.toContain(51.272);
+  });
+
+  it.each([
+    ["a grant from a different caster", { grantSource: "another-evoker" }],
+    ["an unpaired re-listing after the cast", { grantAt: 46_800 }],
+    ["a removal before the possible press", { removedAt: 48_000 }],
+    ["a logged natural expiry slightly after ten seconds", { removedAt: 56_497 }],
+    ["a later removal from the same caster", { removedAt: 56_700 }],
+    ["a time window that crosses the grant start", { sprintRemovedAt: 58_000 }],
+    ["a time window that crosses the expiry", { grantAt: 40_493, castAt: 40_493 }],
+    ["a second application in the same window", { extraGrantAt: 49_000 }],
+    ["a previous application still within its lifetime", { extraGrantAt: 44_000 }],
+    ["a logged Sprint in the grant window", { ordinaryPressAt: 47_000 }],
+    ["the recipient dies during the grant", { diedAt: 50_000 }],
+    ["the recipient's grant is dispelled", { dispelledAt: 50_000 }],
+    ["the round ends before grant expiry", { roundEnd: 54_000 }],
+  ] as const)("keeps the press paid given %s", (_name, options) => {
+    const cooldown = entry(options);
+    const hidden = cooldown.casts.find((c) => c.timeSeconds === 51.272);
+    expect(hidden).toMatchObject({ timedAtLatest: true });
+    expect(hidden?.freeRecast).toBeUndefined();
+  });
+});
+
+it("leaves a logged Sprint in the restating millisecond on the existing path", () => {
+  const u = rogue([51.272], [
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, ROGUE_SPIRAL, T0 + 46_493, "evoker-1", PID, "BUFF"),
+    ...[SPRINT, "21562", "2383", "108211", "110310", "359082"].map((id) =>
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + 51_272, PID, PID, "BUFF"),
+    ),
+    makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, SPRINT, T0 + 61_708, PID, PID, "BUFF"),
+  ]);
+  const fight = combatOf(u);
+  fight.units["evoker-1"] = makeUnit("evoker-1", {
+    spellCastEvents: [makeSpellCastEvent("374968", T0 + 46_493, "", "", "evoker-1")],
+  });
+  const cooldown = unitCooldownEntry(u, fight, SPRINT)!;
+  expect(cooldown.casts).toHaveLength(1);
+  expect(cooldown.casts[0]?.timedAtLatest).toBeUndefined();
+  expect(cooldown.casts[0]?.freeRecast).toBeUndefined();
+});
+
+describe("Sprint success re-stated with arena preparation (#220)", () => {
+  const enemy = "enemy-1";
+  const other = "enemy-2";
+  const openerMs = 8_395;
+  function read({
+    preparation = true,
+    priorSapAt = 6_812,
+    sapTo = enemy,
+    secondSapAt,
+    refreshedSapAt,
+    fullLength = false,
+  }: {
+    preparation?: boolean;
+    priorSapAt?: number;
+    sapTo?: string;
+    secondSapAt?: number;
+    refreshedSapAt?: number;
+    fullLength?: boolean;
+  } = {}) {
+    const prep = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "32727", T0 + openerMs, PID, PID, "BUFF");
+    const sprintRow = makeSpellCastEvent(SPRINT, T0 + openerMs, "", "", PID);
+    const sapRow = makeSpellCastEvent("6770", T0 + openerMs, sapTo, "", PID);
+    const u = rogue([], [
+      ...(preparation ? [prep] : []),
+      ...[SPRINT, "21562", "2383", "108211", "110310", "359082"].map((id) =>
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + openerMs, PID, PID, "BUFF"),
+      ),
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, SPRINT, T0 + openerMs + 1, PID, PID, "BUFF"),
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED, SPRINT,
+        T0 + openerMs + (fullLength ? 11_956 : 6_884), PID, PID, "BUFF",
+      ),
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, SPRINT, T0 + 64_191, PID, PID, "BUFF"),
+    ]);
+    u.spec = CombatUnitSpec.Rogue_Assassination;
+    u.info!.talents = [
+      { id1: 90687, id2: 112575, count: 1 },
+      { id1: 101714, id2: 125615, count: 1 },
+    ];
+    u.spellCastEvents = [
+      ...(secondSapAt === undefined ? [] : [makeSpellCastEvent("6770", T0 + secondSapAt, enemy, "", PID)]),
+      sprintRow,
+      sapRow,
+      makeSpellCastEvent(SPRINT, T0 + 64_191, "", "", PID),
+    ] as ISpellEvent[];
+    const fight = combatOf(u);
+    fight.units[enemy] = makeUnit(enemy, {
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "6770", T0 + priorSapAt, PID, enemy),
+        ...(refreshedSapAt === undefined
+          ? []
+          : [makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, "6770", T0 + refreshedSapAt, PID, enemy)]),
+      ],
+    });
+    fight.units[other] = makeUnit(other);
+    const ledger = unitCooldownEntry(u, fight, SPRINT)!;
+    const presses = extractOffListPresses([u], fight, fight.endTime).filter((p) => p.spellId === SPRINT);
+    return { ledger, presses };
+  }
+
+  it("retains the success and removes its exact return from the press line", () => {
+    const { ledger, presses } = read();
+    expect(ledger.casts[0]).toMatchObject({ timeSeconds: 8.395, timedAtLatest: true });
+    expect(presses.map((p) => p.timeSeconds)).toEqual([8.395, 64.191]);
+    expect(presses[0]?.cooldownUnpriced).toBe(true);
+    expect(presses[0]?.unseen).toBeUndefined();
+    expect(presses[1]?.cooldownUnpriced).toBeUndefined();
+  });
+
+  it.each([
+    ["no preparation loss", { preparation: false }],
+    ["Sap applied in the same batch", { priorSapAt: openerMs }],
+    ["Sap cast at another target", { sapTo: other }],
+    ["Sap has another success already recorded", { secondSapAt: 6_811 }],
+    ["another Sap application can back the success", { refreshedSapAt: openerMs + 11 }],
+    ["a near-complete double application outside a preparation batch", { fullLength: true, preparation: false }],
+    ["a full Sprint alongside a re-stated Sap", { fullLength: true }],
+  ] as const)("keeps the logged instant given %s", (_name, options) => {
+    const { ledger, presses } = read(options);
+    expect(ledger.casts[0]?.timedAtLatest).toBeUndefined();
+    expect(presses[0]?.cooldownUnpriced).toBeUndefined();
+    expect(presses[0]?.readyAgainAtSeconds).toEqual(expect.any(Number));
   });
 });

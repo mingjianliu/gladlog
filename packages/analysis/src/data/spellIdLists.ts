@@ -77,7 +77,7 @@ const spellIdLists = {
     // reports "no mitigation" at a death the player shielded through.
     "17", // Power Word: Shield (Priest)
     "421453", // Ultimate Penitence (Priest)
-    "198589", // Blur(恶魔猎手)—— 25% 全学派个人墙,减伤挂在 buff 212800 上;2026-08-22 补登记(此前整个减伤体系不认识它:白名单、减伤表、无减伤表三处皆无)
+    "198589", // Blur (Demon Hunter) — all-school reduction on aura 212800, dated in mitigationData.
     // Ancient of Lore 知识古树(奶德 PvP 天赋,12.1 回归)—— 30% 全学派个人墙,减伤行就在
     // cast id 自己身上(DB2@12.1.0.69404 `aura87 pts=-30 misc=127`,EffectIndex 2),生成层
     // 一进白名单就能挖到,不用手工 override。补丁说明写的是 20%,官方表与 wowhead tooltip

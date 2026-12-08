@@ -195,6 +195,7 @@ export interface IKillAttemptStun {
   casterName: string;
   drLevel: DRLevel;
 }
+import { splitSmokeScreenMitigation } from "./survivalOfTheFittest";
 
 /** Why a non-converted attempt failed. Flags are independently observable;
  * `primary` picks the first true one in declaration order (trinket beats
@@ -3188,7 +3189,7 @@ function attributeFailure(
   // (up before the log saw it) is skipped — only a logged application counts.
   const targetIntervals = readings.saveIntervals();
   const roundUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
-  for (const iv of targetIntervals) {
+  for (const iv of splitSmokeScreenMitigation(targetIntervals, target, matchStartMs)) {
     if (iv.inferredStart) continue;
     const startMs = matchStartMs + iv.fromS * 1000;
     const upAtStart = upAtFrom(iv);
@@ -3292,6 +3293,8 @@ function attributeFailure(
           carrierIsCaster: bySelf,
           // M3b: talents are attributable only to a self-cast here (no roster)
           caster: bySelf ? target : undefined,
+          atMs: startMs,
+          application: { sourceId: iv.srcUnitId, targetId: target.id },
         })!,
         { includeImmunity: true },
       )?.pctMin ?? 0) >= MITIGATION_AURA_MIN_PCT
@@ -3315,6 +3318,8 @@ function attributeFailure(
               castId: wallId,
               fromS: iv.fromS,
               toS: iv.toS,
+              atMs: startMs,
+              sourceId: iv.srcUnitId,
             },
             { unit: target, isCaster: bySelf },
           )

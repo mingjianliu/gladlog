@@ -10,6 +10,7 @@ import {
   CombatUnitClass,
   CombatUnitReaction,
   CombatUnitSpec,
+  LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -23,11 +24,15 @@ import {
 import {
   allyCooldownTriggersOf,
   cdAvailableAt,
+  chargeSpendTimesOf,
+  cooldownViewBefore,
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
+import { extractOffListPresses } from "../src/utils/offListPress";
 import {
   makeAdvancedAction,
+  makeAuraEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
@@ -42,6 +47,7 @@ const STEED = "190784";
 const SHIMMER = "212653";
 const SPRINT = "2983";
 const ROLL = "109132";
+const SPIRIT_WALK = "58875";
 const ROW = ALLY_CAST_COOLDOWN_REDUCTIONS[LEAD_THE_CHARGE]!;
 
 /** a unit standing at (x, 0) for the whole round, a sample every second
@@ -90,6 +96,58 @@ const combatOf = (...units: Array<ReturnType<typeof makeUnit>>) =>
     units: Object.fromEntries(units.map((u) => [u.id, u])),
   }) as unknown as AtomicArenaCombat;
 
+const shaman = (presses: number[], freeAt?: number) =>
+  makeUnit("shaman-1", {
+    class: CombatUnitClass.Shaman,
+    spec: CombatUnitSpec.Shaman_Restoration,
+    info: { talents: [], pvpTalents: [] },
+    spellCastEvents: presses.map((s) =>
+      makeSpellCastEvent(SPIRIT_WALK, T0 + Math.round(s * 1000), ""),
+    ),
+    advancedActions: standingAt(0),
+    auraEvents:
+      freeAt === undefined
+        ? []
+        : [
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_APPLIED,
+              "375256",
+              T0 + freeAt * 1000 - 1000,
+              "evoker-1",
+              "shaman-1",
+              "BUFF",
+            ),
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_REMOVED,
+              "375256",
+              T0 + freeAt * 1000 + 5,
+              "evoker-1",
+              "shaman-1",
+              "BUFF",
+            ),
+          ],
+  });
+
+function rogue(spec: CombatUnitSpec = CombatUnitSpec.Rogue_Assassination) {
+  const id = "rogue-1";
+  return makeUnit(id, {
+    class: CombatUnitClass.Rogue,
+    spec,
+    info: {
+      // Improved Sprint prices this loadout's 120 s DB2 cooldown at 60 s.
+      talents: [{ id1: 90687, id2: 112575, count: 1 }],
+      pvpTalents: [],
+    },
+    spellCastEvents: [961, 59_256].map((ms) =>
+      makeSpellCastEvent(SPRINT, T0 + ms, id, id, id),
+    ),
+    auraEvents: [953, 59_254].map((ms) =>
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, SPRINT, T0 + ms, id, id, "BUFF"),
+    ),
+    advancedActions: standingAt(0),
+  });
+}
+
 describe("Lead the Charge — a teammate's Divine Steed on the movement cooldown", () => {
   it("the row: Divine Steed, 3 s, 12 yd, and only the classes it is established for", () => {
     expect(ROW.triggerCastIds).toEqual([STEED]);
@@ -103,7 +161,7 @@ describe("Lead the Charge — a teammate's Divine Steed on the movement cooldown
       (r) => r.spellIds,
     );
     for (const id of ROW.targets) expect(spiral).toContain(id);
-    // left at the official number: Sprint (Rogue), Heroic Leap (Warrior)
+    // Sprint is not a class-wide target. Heroic Leap is still unverified.
     expect(ROW.targets).not.toContain(SPRINT);
     expect(ROW.targets).not.toContain("6544");
   });
@@ -149,6 +207,99 @@ describe("Lead the Charge — a teammate's Divine Steed on the movement cooldown
     expect(cdAvailableAt(entry, 11.778 + cd - 6 + 0.01)).toBe(true);
     expect(cdAvailableAt(plain, 11.778 + cd - 6 + 0.01)).toBe(false);
   });
+
+  it("credits one nearby friendly Steed per press on Spirit Walk (GH #158)", () => {
+    // Real sequence: 29.821 s Spirit Walk, 68.441 s Steed, 86.957 s Spirit Walk.
+    const u = shaman([29.821, 86.957]);
+    const nearby = paladin([68.441, 68.461], 9.361);
+    const outOfRange = paladin([60], 23.575, { id: "far-paladin" });
+    const noTalent = paladin([62], 5, { id: "no-talent", holds: false });
+    const enemy = paladin([64], 5, { id: "enemy-paladin", enemy: true });
+    const startOnly = paladin([66], 5, { id: "interrupted-paladin" });
+    startOnly.spellCastEvents[0]!.logLine.event = LogEvent.SPELL_CAST_START;
+    const combat = combatOf(u, nearby, outOfRange, noTalent, enemy, startOnly);
+    const entry = unitCooldownEntry(u, combat, SPIRIT_WALK)!;
+    const before = cooldownViewBefore(entry, 86.957);
+    expect(allyCooldownTriggersOf(u, combat, SPIRIT_WALK)).toEqual([
+      { atMs: T0 + 68_441, seconds: 3 },
+    ]);
+    expect(cdAvailableAt(before, 86)).toBe(false);
+    expect(cdAvailableAt(before, 86.957)).toBe(true);
+    expect(pressReadyAgainAtSeconds(entry, 29.821)).toBeCloseTo(86.821, 6);
+  });
+
+  it("keeps Time Spiral free and does not carry idle Steed credit into Spirit Walk", () => {
+    const u = shaman([10, 40, 67.1], 40);
+    const entry = unitCooldownEntry(
+      u,
+      combatOf(u, paladin([5, 50, 130], 8)),
+      SPIRIT_WALK,
+    )!;
+    expect(entry.casts[1]!.freeRecast).toBe(true);
+    expect(chargeSpendTimesOf(entry)).toEqual([10, 67.1]);
+    expect(pressReadyAgainAtSeconds(entry, 40)).toBeCloseTo(67, 6);
+    expect(pressReadyAgainAtSeconds(entry, 67.1)).toBeCloseTo(127.1, 6);
+  });
+
+  it("Assassination Sprint gets one three-second reduction at the qualifying Steed (GH #220)", () => {
+    // df1229fb r0: the same paladin cast Steed at 43.84 yd and then 8.39 yd.
+    const u = rogue();
+    const p = makeUnit("paladin-1", {
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Holy,
+      info: {
+        talents: [{ id1: 103867, id2: 128263, count: 1 }],
+        pvpTalents: [],
+      },
+      spellCastEvents: [16_936, 46_957].map((ms) =>
+        makeSpellCastEvent(STEED, T0 + ms, ""),
+      ),
+      advancedActions: [
+        makeAdvancedAction(T0 + 16_936, 43.84, 0),
+        makeAdvancedAction(T0 + 46_957, 8.39, 0),
+      ],
+    });
+    const combat = combatOf(u, p);
+    expect(allyCooldownTriggersOf(u, combat, SPRINT)).toEqual([
+      { atMs: T0 + 46_957, seconds: 3 },
+    ]);
+    const entry = unitCooldownEntry(u, combat, SPRINT)!;
+    const beforeSecondPress = cooldownViewBefore(entry, 59.256);
+    expect(entry.cooldownSeconds).toBe(60);
+    expect(entry.casts.map((cast) => cast.timeSeconds)).toEqual([0.961, 59.256]);
+    expect(cdAvailableAt(beforeSecondPress, 50.553)).toBe(false);
+    expect(cdAvailableAt(beforeSecondPress, 59.256)).toBe(true);
+    expect(pressReadyAgainAtSeconds(entry, 0.961)).toBeCloseTo(57.961, 6);
+    const firstPress = extractOffListPresses([u], combat, T0 + 300_000).find(
+      (press) => press.spellId === SPRINT,
+    );
+    expect(firstPress?.readyAgainAtSeconds).toBeCloseTo(57.961, 6);
+  });
+
+  it("gives Assassination Sprint no reduction without a nearby friendly talent holder", () => {
+    const u = rogue();
+    const unknownDistance = paladin([40], 0, { id: "unplaced-paladin" });
+    unknownDistance.advancedActions = [];
+    const combat = combatOf(
+      u,
+      paladin([40], 12.1),
+      paladin([40], 5, { id: "no-talent", holds: false }),
+      paladin([40], 5, { id: "enemy-paladin", enemy: true }),
+      unknownDistance,
+    );
+    expect(allyCooldownTriggersOf(u, combat, SPRINT)).toEqual([]);
+    const entry = unitCooldownEntry(u, combat, SPRINT)!;
+    expect(pressReadyAgainAtSeconds(entry, 0.961)).toBeCloseTo(60.961, 6);
+  });
+
+  it.each([CombatUnitSpec.Rogue_Outlaw, CombatUnitSpec.Rogue_Subtlety])(
+    "leaves Lead the Charge out of Sprint for rogue spec %s",
+    (spec) => {
+      const u = rogue(spec);
+      const p = paladin([46.957], 8);
+      expect(allyCooldownTriggersOf(u, combatOf(u, p), SPRINT)).toEqual([]);
+    },
+  );
 
   it("a charge spell: the give-back pulls in the charge recharging then (Roll)", () => {
     const monk = (pressS: number[]) =>

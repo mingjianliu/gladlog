@@ -101,9 +101,11 @@ export function mineSpellEffects(
       const recTime = Number(cdRow.RecoveryTime) || 0;
       const catRecTime = Number(cdRow.CategoryRecoveryTime) || 0;
       const ms = Math.max(recTime, catRecTime);
-      // GCD artifact filter: a "cooldown" of <=1.5s is the global cooldown,
-      // not the spell's own cooldown (a charge-based spell's real cooldown
-      // lives in chargeCooldownSeconds)
+      // Keep the short same-button interval separate from the long cooldown
+      // and charge recharge. The GCD is StartRecoveryTime, a different field.
+      if (recTime > 0 && recTime <= 1500) {
+        mined.shortRecoveryMs = recTime;
+      }
       if (ms > 1500) {
         mined.cooldownSeconds = ms / 1000;
       }

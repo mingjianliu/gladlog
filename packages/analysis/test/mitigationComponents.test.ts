@@ -99,7 +99,7 @@ describe("wallDoorPct (GH #114 — one price for [ENEMY DEF] and the burst-into-
       "utf8",
     );
     // the aura is resolved to its table key first (F-E1a: Blur's 212800 → 198589)
-    expect(src).toContain("pct: wallDoorPct(tableId");
+    expect(src).toContain("wallDoorPct(tableId, {");
     expect(src).not.toMatch(/pct:\s*MITIGATION_TABLE\[/);
   });
 });

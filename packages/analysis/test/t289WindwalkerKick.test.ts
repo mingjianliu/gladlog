@@ -45,6 +45,8 @@ const BOK_PROC = "116768";
 const TIGER_PALM = "100780";
 const SHARP = "261917";
 const COMBO = "137384";
+const RUSHING_WIND = "1250566";
+const REPLACEMENT = "1250554";
 const ALL = new Set([SHARP, COMBO, ZENITH]);
 const rowsFor = (spell: string, held: ReadonlySet<string>, spec = "269") =>
   eventReductionsFor(spell, (t) => held.has(t), spec);
@@ -146,6 +148,29 @@ describe("T289 Windwalker kick cooldowns", () => {
       [row("SPELL_AURA_APPLIED", BOK_PROC, 12.5)],
     );
     expect(eventReducedCooldownSeconds(10, 24, triggers(fof, FOF))).toBe(24);
+  });
+
+  it("resets Rising Sun Kick when the replacement is granted, once per application", () => {
+    const u = unit(
+      [
+        row("SPELL_CAST_SUCCESS", RSK, 10),
+        row("SPELL_CAST_SUCCESS", BOK, 13),
+        row("SPELL_CAST_SUCCESS", "467307", 14),
+        row("SPELL_CAST_SUCCESS", RSK, 15),
+      ],
+      [
+        row("SPELL_AURA_APPLIED", REPLACEMENT, 13),
+        row("SPELL_AURA_APPLIED", REPLACEMENT, 13.5),
+        row("SPELL_AURA_REMOVED", REPLACEMENT, 14),
+      ],
+    );
+    const held = new Set([RUSHING_WIND]);
+    expect(triggers(u, RSK, held)).toEqual([
+      { atSeconds: 13, seconds: Number.POSITIVE_INFINITY },
+    ]);
+    expect(triggers(u, RSK, new Set())).toEqual([]);
+    expect(triggers(u, "467307", held)).toEqual([]);
+    expect(triggers(u, FOF, held)).toEqual([]);
   });
 });
 

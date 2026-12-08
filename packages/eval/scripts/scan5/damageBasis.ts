@@ -987,7 +987,14 @@ function stackedWallPrice(ctx: IRoundCtx): void {
     const ofLater = (a: any) =>
       nameOf(a.spellId, a.spellName) === m[7] &&
       (!laterFrom || a.srcUnitId === laterFrom.id);
-    const carrierAura = ((unit.auraEvents ?? []) as any[]).find(ofLater);
+    const overlapStartS = +m[3]! * 60 + +m[4]!;
+    const auraRows = (unit.auraEvents ?? []) as any[];
+    const application = auraRows.find(
+      (a) => ofLater(a) &&
+        (ev(a) === APPLIED || ev(a) === "SPELL_AURA_REFRESH") &&
+        Math.floor((tsOf(a) - ctx.start) / 1000) === overlapStartS,
+    );
+    const carrierAura = application ?? auraRows.find(ofLater);
     if (!carrierAura) continue;
     // the product's key (`stackedDefensiveKeyOf`: Fortifying Brew runs as
     // 120954, the table holds 115203 — keyed on the aura the line went
@@ -996,6 +1003,10 @@ function stackedWallPrice(ctx: IRoundCtx): void {
     const res = resolveMitigation(stackedDefensiveKeyOf(auraId) ?? auraId, {
       carrierIsCaster: carrierAura.srcUnitId === unit.id,
       caster: ctx.units.find((u) => u.id === carrierAura.srcUnitId),
+      ...(application ? {
+        atMs: tsOf(application),
+        application: { sourceId: application.srcUnitId, targetId: unit.id },
+      } : {}),
     });
     const pct = res
       ? strongestComponentPct(res, { includeImmunity: true })

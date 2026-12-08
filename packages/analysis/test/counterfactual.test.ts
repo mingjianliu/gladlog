@@ -23,6 +23,7 @@ import {
   IMissedExternal,
   offCooldownForLastSecondsBy,
 } from "../src/utils/deathOutcomeAnalysis";
+import { makeAuraEvent, makeHealEvent, makeSpellCastEvent } from "./ported/testHelpers";
 
 // ---------------------------------------------------------------------------
 // Fixture helpers (copied from deepDive.test.ts's mkUnit style: damageIn with
@@ -126,6 +127,46 @@ describe("counterfactualTier(三档谓词,量化报告同口径)", () => {
 });
 
 describe("computeMitigationAudit(A 形态)", () => {
+  test.each([[1, 0], [78, 0], [78, -2], [78, 20]])("prices a Smoke Screen copy (+%d ms) and its direct refresh (%d ms) separately", (delayMs, directLagMs) => {
+    const hunter = mkVictim("hunter", [
+      { atS: 53, amount: 87_500, school: "0x4" },
+      { atS: 56, amount: 75_000, school: "0x4" },
+    ]);
+    const wall = "264735";
+    const ownAura = (event: LogEvent, time: number) =>
+      makeAuraEvent(event, wall, time, hunter.id, hunter.id, "BUFF");
+    hunter.spec = CombatUnitSpec.Hunter_Marksmanship;
+    hunter.info = { talents: [{ id1: 94959, id2: 123779, count: 1 }] } as ICombatUnit["info"];
+    hunter.auraEvents = [
+      ownAura(LogEvent.SPELL_AURA_APPLIED, 52_000),
+      ownAura(LogEvent.SPELL_AURA_REFRESH, 54_000),
+      ownAura(LogEvent.SPELL_AURA_REMOVED, 58_000),
+    ].map((a) => ({
+      ...a,
+      srcUnitName: hunter.name,
+    })) as typeof hunter.auraEvents;
+    hunter.auraEvents[0].logLine.lineIndex = 40;
+    hunter.auraEvents[1].logLine.lineIndex = 49;
+    const heal = makeHealEvent(52_000, hunter.id, 10_000) as unknown as ICombatUnit["healOut"][number];
+    hunter.healOut = [{
+      ...heal,
+      spellId: "109304",
+      destUnitId: hunter.id,
+      logLine: { ...heal.logLine, lineIndex: 41 },
+    }];
+    const exhilaration = makeSpellCastEvent("109304", 52_000 + delayMs, hunter.id, hunter.name, hunter.id);
+    hunter.spellCastEvents = [
+      { ...exhilaration, logLine: { ...exhilaration.logLine, lineIndex: 42 } },
+      makeSpellCastEvent(wall, 54_000 + directLagMs, "0000000000000000", "nil", hunter.id),
+    ] as typeof hunter.spellCastEvents;
+    hunter.spellCastEvents[1].logLine.lineIndex = directLagMs < 0 ? 48 : 50;
+    const combat = { ...combatOf(), units: { [hunter.id]: hunter } };
+    const rows = computeMitigationAudit(hunter, combat, 60).rows.filter(
+      (r) => r.spellId === wall,
+    );
+    expect(rows.map((r) => r.blockedAmount)).toEqual([12_500, 25_000]);
+  });
+
   test("pipeline T124: Anti-Magic Zone 51052 runs as 145629 on the players in it (always source-less) — the audit keys it by the cast", () => {
     expect(isMitigationAuditKey("145629")).toBe(false);
     expect(isMitigationAuditKey("51052")).toBe(true);

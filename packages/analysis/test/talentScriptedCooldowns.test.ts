@@ -49,9 +49,11 @@ import {
 import { talentsOf } from "../src/utils/talents";
 import {
   makeAuraEvent,
+  makeDamageEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
+import { castRowLag, lostRemoved, NEUTRAL_SHAPES } from "./support/logShapes";
 
 describe("RULED_COOLDOWN_VALUES — 静电充能每级 10 秒(用户裁 2026-09-26)", () => {
   const mods = [
@@ -775,7 +777,9 @@ describe("ownAuraEndTimesMs — an own aura's end the log left out (GH #179 batc
           id: "me",
           actionOut,
           actionIn,
-          spellCastEvents: [],
+          spellCastEvents: [
+            makeSpellCastEvent("342247", T0 + 148_001, "me", "me", "me"),
+          ],
           damageOut: [],
           missesOut: [],
         } as unknown as Parameters<typeof eventTriggerTimesMs>[0],
@@ -854,6 +858,95 @@ describe('eventTriggerTimesMs — one reading of "a trigger happened" (FT F20)',
       ],
     });
     expect(seconds(u)).toEqual([10.3, 10.32]);
+  });
+  it("Thunderlord credits at most three landed targets per Thunder Clap or Thunder Blast", () => {
+    const thunderlord = eventReductionsFor("1160", (id) => id === "385840");
+    expect(thunderlord).toHaveLength(1);
+    expect(eventReductionsFor("1160", () => false)).toEqual([]);
+    expect(eventReductionSecondsAt(thunderlord[0]!, "73", 0)).toBe(1.5);
+    const hit = (spell: string, ms: number, destUnitId: string) =>
+      row("SPELL_DAMAGE", spell, ms, { destUnitId });
+    const u = unit({
+      damage: [
+        hit("6343", 1000, "a"),
+        hit("6343", 1000, "a"),
+        hit("6343", 1001, "b"),
+        hit("6343", 1003, "d"),
+        hit("435222", 5000, "a"),
+      ],
+      misses: [
+        row("SPELL_MISSED", "6343", 1002, { destUnitId: "c", missType: "ABSORB" }),
+        row("SPELL_MISSED", "435222", 5000, { destUnitId: "e", missType: "IMMUNE" }),
+      ],
+    });
+    expect(seconds(u, thunderlord[0])).toEqual([1, 1.001, 1.002, 5]);
+  });
+  it("Cull the Weak counts Fatal Echoes only on a tight, cast-less UA expiry pair", () => {
+    const givebacks = (held: string[], castNear?: [string, number], gap = 0) => {
+      const target = { destUnitId: "enemy", srcUnitId: "caster" };
+      const ua = "1259790";
+      const casts = [
+        row("SPELL_CAST_SUCCESS", ua, 1000, target),
+        row("SPELL_CAST_SUCCESS", ua, 3000, target),
+      ];
+      if (castNear)
+        casts.push(row("SPELL_CAST_SUCCESS", ...castNear, target));
+      const actionOut = [
+        row("SPELL_AURA_APPLIED", ua, 1000, target),
+        row("SPELL_AURA_APPLIED_DOSE", ua, 3000, target),
+        row("SPELL_AURA_REFRESH", ua, 7500, target),
+        row("SPELL_AURA_REMOVED", ua, 15_000, target),
+        row("SPELL_AURA_APPLIED", ua, 15_000 + gap, target),
+      ].map((a) => ({ ...a, timestamp: a.logLine.timestamp }));
+      const holds = (id: string) => held.includes(id);
+      const u = {
+        ...{ spellCastEvents: casts, actionOut, damageOut: [], missesOut: [] },
+        id: "caster",
+      } as unknown as Parameters<typeof eventTriggersFor>[0];
+      return eventTriggersFor(u, eventReductionsFor("1257052", holds), holds)
+        .map((t) => t.atMs - T0);
+    };
+    const both = ["1259886", "1260229"];
+    expect(givebacks(both)).toEqual([1000, 3000, 15_000]);
+    expect(givebacks(["1259886"])).toEqual([1000, 3000]);
+    expect(givebacks(both, undefined, 1200)).toEqual([1000, 3000]);
+    expect(givebacks(both, ["27243", 14_900])).toEqual([1000, 3000, 14_900]);
+    expect(givebacks(both, ["1259790", 15_001])).toEqual([1000, 3000, 15_001]);
+  });
+  it("Glaciate credits each landed target of a non-Thermal Fingers of Frost Ice Lance", () => {
+    const givebacks = (held: string[]) => {
+      const own = { srcUnitId: "mage", destUnitId: "mage" };
+      const u = {
+        id: "mage",
+        spellCastEvents: [1000, 3000, 5000].map((ms) =>
+          row("SPELL_CAST_SUCCESS", "30455", ms),
+        ),
+        auraEvents: [
+          row("SPELL_AURA_REMOVED_DOSE", "44544", 1000, own),
+          row("SPELL_AURA_APPLIED", "1247730", 2500, own),
+          row("SPELL_AURA_REMOVED", "1247730", 3000, own),
+          row("SPELL_AURA_REMOVED", "44544", 3001, own),
+        ],
+        damageOut: [
+          row("SPELL_DAMAGE", "228598", 1300, { destUnitId: "a" }),
+          row("SPELL_DAMAGE", "228598", 1300, { destUnitId: "a" }),
+          row("SPELL_DAMAGE", "228598", 3300, { destUnitId: "a" }),
+          row("SPELL_DAMAGE", "228598", 5300, { destUnitId: "a" }),
+        ],
+        missesOut: [
+          row("SPELL_MISSED", "228598", 1500, { destUnitId: "b", missType: "ABSORB" }),
+          row("SPELL_MISSED", "228598", 1550, { destUnitId: "c", missType: "IMMUNE" }),
+        ],
+      } as unknown as Parameters<typeof eventTriggersFor>[0];
+      const holds = (id: string) => held.includes(id);
+      return eventTriggersFor(u, eventReductionsFor("205021", holds), holds);
+    };
+    const base = givebacks(["1247798"]);
+    expect(base.map((t) => t.atMs - T0)).toEqual([1300, 1500]);
+    expect(base.map((t) => t.seconds)).toEqual([0.4, 0.4]);
+    expect(givebacks(["1247798", "1247799", "1261082"])[0]?.seconds)
+      .toBeCloseTo(0.6);
+    expect(givebacks(["1247799", "1261082"])).toEqual([]);
   });
   it("Pyres landing in one instant are separate uses: the k-th row on a unit is the k-th Pyre, each capped on its own (T89)", () => {
     const pyre = EVENT_COOLDOWN_REDUCTIONS["375777:pyre"]!;
@@ -1357,6 +1450,322 @@ describe("event-reduction triggers: interrupts, school casts, per-row hits, mini
     expect(total).toBeCloseTo(1.7, 6);
   });
 
+  it("Laying Down Arms credits one end per observed self-cast Armament refresh or removal", () => {
+    const apply = LogEvent.SPELL_AURA_APPLIED;
+    const refresh = LogEvent.SPELL_AURA_REFRESH;
+    const remove = LogEvent.SPELL_AURA_REMOVED;
+    const aura = (
+      event: LogEvent,
+      at: number,
+      spell = "432502",
+      src = "pal",
+      dst = "pal",
+    ) => makeAuraEvent(event, spell, T0 + at, src, dst, "BUFF");
+    const restated = aura(apply, 1850, "432496");
+    const castInBatch = aura(apply, 1900);
+    const u = makeUnit("pal", {
+      auraEvents: [
+        restated,
+        ...Array.from({ length: 5 }, (_, i) => aura(apply, 1851, String(i))),
+        castInBatch,
+        ...Array.from({ length: 5 }, (_, i) => aura(apply, 1901, String(i))),
+      ],
+      actionOut: [
+        aura(apply, 100), // previous round
+        aura(remove, 1100),
+        aura(refresh, 1200), // no observed active armament
+        aura(apply, 1300, "432496", "pal", "ally"),
+        aura(refresh, 1400, "432496", "pal", "ally"),
+        aura(apply, 1500, "432496", "ally"),
+        aura(remove, 1600, "432496", "ally"),
+        aura(apply, 1700, "432607"), // the absorption shield is not an Armament
+        aura(remove, 1800, "432607"),
+        restated,
+        aura(refresh, 1870, "432496"),
+        castInBatch,
+        aura(LogEvent.SPELL_ENERGIZE, 1900, "432472"),
+        aura(refresh, 3000),
+        aura(refresh, 3000), // duplicate
+        aura(remove, 3900),
+        aura(remove, 3900), // duplicate
+        aura(apply, 4000, "432496"),
+        aura(remove, 6000, "432496"), // lobby cleanup
+      ],
+    });
+    const holds = (id: string) => id === "432866";
+    for (const id of ["633", "471195"]) {
+      expect(
+        eventTriggersFor(
+          u,
+          eventReductionsFor(id, holds),
+          holds,
+          undefined,
+          T0 + 5000,
+          undefined,
+          undefined,
+          T0 + 1000,
+        ),
+      ).toEqual([
+        { atMs: T0 + 3000, seconds: 15 },
+        { atMs: T0 + 3900, seconds: 15 },
+      ]);
+      expect(eventReductionsFor(id, () => false)).toEqual([]);
+    }
+  });
+
+  it("White Out credits ordinary Fingers of Frost only on a proven virtual Shatter target", () => {
+    const hit = (id: string, atMs: number, destUnitId: string) =>
+      row("SPELL_DAMAGE", id, atMs, { destUnitId });
+    const miss = (
+      id: string,
+      atMs: number,
+      destUnitId: string,
+      missType: string,
+    ) => row("SPELL_MISSED", id, atMs, { destUnitId, missType });
+    const aura = (event: LogEvent, id: string, atMs: number) =>
+      makeAuraEvent(event, id, T0 + atMs, "mage", "mage", "BUFF");
+    const unit = makeUnit("mage", {
+      spellCastEvents: [
+        row("SPELL_CAST_SUCCESS", "30455", 1000),
+        row("SPELL_CAST_SUCCESS", "30455", 3000),
+        row("SPELL_CAST_SUCCESS", "30455", 5000),
+        row("SPELL_CAST_FAILED", "30455", 7000),
+      ],
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "44544", 1000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "44544", 3000),
+        aura(LogEvent.SPELL_AURA_APPLIED, "1247730", 2950),
+        aura(LogEvent.SPELL_AURA_REMOVED, "1247730", 3000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "44544", 7000),
+      ],
+      damageOut: [
+        hit("228598", 1120, "virtual"),
+        hit("228598", 1120, "virtual"),
+        hit("1246949", 1121, "virtual"),
+        hit("1246949", 1122, "shielded"),
+        hit("228598", 1122, "real"),
+        hit("1246949", 1122, "real"),
+        hit("228598", 1123, "no-shatter"),
+        hit("1246949", 1124, "reflected"),
+        hit("1246949", 1125, "immune"),
+        hit("228598", 1126, "mage"),
+        hit("1246949", 1126, "mage"),
+        hit("228598", 3100, "thermal"),
+        hit("1246949", 3100, "thermal"),
+        hit("228598", 5100, "no-fingers"),
+        hit("1246949", 5100, "no-fingers"),
+        hit("228598", 7100, "failed"),
+        hit("1246949", 7100, "failed"),
+      ],
+      actionOut: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "1221389",
+          T0 + 800,
+          "mage",
+          "real",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "1221389",
+          T0 + 1122,
+          "mage",
+          "real",
+        ),
+      ],
+    });
+    unit.missesOut = [
+      miss("228598", 1120, "virtual", "ABSORB"),
+      miss("228598", 1122, "shielded", "ABSORB"),
+      miss("228598", 1124, "reflected", "REFLECT"),
+      miss("228598", 1125, "immune", "IMMUNE"),
+    ] as NonNullable<typeof unit.missesOut>;
+    const selected = new Set(["1281638", "1247799", "1261082"]);
+    const read = (spellId: string) => {
+      const holds = (id: string) => selected.has(id);
+      return eventTriggersFor(unit, eventReductionsFor(spellId, holds), holds)
+        .filter((trigger) => Math.abs(trigger.seconds - 0.6) < 1e-9)
+        .map((trigger) => trigger.atMs - T0);
+    };
+    for (const spell of ["84714", "198149"]) {
+      expect(read(spell)).toEqual([1120, 1122]);
+    }
+    selected.delete("1247799");
+    expect(read("84714")).toEqual([]);
+    selected.add("1247799");
+    selected.delete("1281638");
+    expect(read("84714")).toEqual([]);
+  });
+
+  it("credits confirmed Thermal Void virtual Shatters for Ray and both Orb buttons", () => {
+    const start = Date.UTC(2026, 10, 10);
+    const at = (ms: number) => start + ms;
+    const lance = (ms: number) =>
+      makeSpellCastEvent("30455", at(ms), "main", "Target", "mage");
+    const hit = (spellId: string, ms: number, dest: string, source = "mage") => ({
+      ...makeDamageEvent(at(ms), 1000, dest),
+      spellId,
+      srcUnitId: source,
+    });
+    const miss = (ms: number, destUnitId: string, missType: string) => ({
+      ...hit("228598", ms, destUnitId),
+      missType,
+      logLine: { event: LogEvent.SPELL_MISSED, timestamp: at(ms) },
+    });
+    const aura = (
+      event: LogEvent,
+      spell: string,
+      ms: number,
+      source = "mage",
+      dest = "mage",
+    ) =>
+      makeAuraEvent(
+        event,
+        spell,
+        at(ms),
+        source,
+        dest,
+        source === dest ? "BUFF" : "DEBUFF",
+      );
+    const remove = LogEvent.SPELL_AURA_REMOVED;
+    const unit = makeUnit("mage", {
+      spec: CombatUnitSpec.Mage_Frost,
+      spellCastEvents: [
+        1000, 3000, 5000, 7000, 9000, 10_000, 10_200, 12_000, 12_002, 14_000,
+      ].map(lance),
+      auraEvents: [
+        aura(remove, "1247730", 1000),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "44544", 1001),
+        aura(remove, "44544", 3001),
+        aura(remove, "1247730", 3001),
+        aura(remove, "1247730", 4999),
+        aura(remove, "44544", 5000),
+        aura(remove, "1247730", 7000), // no Fingers of Frost
+        aura(remove, "44544", 9000), // ordinary Fingers of Frost
+        aura(remove, "1247730", 9000, "other"),
+        aura(remove, "1247730", 10_000),
+        aura(remove, "44544", 10_000),
+        aura(remove, "1247730", 12_001), // two plausible launches
+        aura(remove, "44544", 12_001),
+        aura(remove, "44544", 14_000),
+      ],
+      damageOut: [
+        hit("228598", 1250, "main"),
+        hit("228598", 1251, "main"),
+        hit("1246949", 1251, "main"),
+        hit("1246949", 1260, "cleave"),
+        hit("1246949", 1265, "immune"),
+        hit("1246949", 1266, "reflect"),
+        hit("1246949", 1267, "shatter-only"),
+        hit("228598", 1268, "pet-hit", "pet"),
+        hit("1246949", 1268, "pet-hit"),
+        hit("228598", 1269, "pet-shatter"),
+        hit("1246949", 1269, "pet-shatter", "pet"),
+        hit("228598", 1270, "real"),
+        hit("1246949", 1270, "real"),
+        hit("228598", 1271, "clipped"),
+        hit("1246949", 1271, "clipped"),
+        hit("228598", 3270, "main"),
+        hit("1246949", 3270, "main"),
+        hit("228598", 5270, "main"),
+        hit("1246949", 5270, "main"),
+        hit("228598", 7270, "main"),
+        hit("1246949", 7270, "main"),
+        hit("228598", 9270, "main"),
+        hit("1246949", 9270, "main"),
+        hit("228598", 10_270, "main"),
+        hit("1246949", 10_270, "main"),
+        hit("228598", 12_270, "main"),
+        hit("1246949", 12_270, "main"),
+        hit("228598", 14_270, "main"),
+        hit("1246949", 14_270, "main"),
+      ],
+      actionOut: [
+        aura(LogEvent.SPELL_AURA_APPLIED, "1221389", 800, "mage", "real"),
+        aura(remove, "1221389", 1270, "mage", "real"),
+        aura(
+          LogEvent.SPELL_AURA_REMOVED_DOSE,
+          "1221389",
+          1271,
+          "mage",
+          "clipped",
+        ),
+      ],
+    });
+    unit.missesOut = [
+      miss(1260, "cleave", "ABSORB"),
+      miss(1265, "immune", "IMMUNE"),
+      miss(1266, "reflect", "REFLECT"),
+    ] as NonNullable<typeof unit.missesOut>;
+    const held = ["1247729", "1247799", "1261082", "1247798", "1281638"];
+    const givebacks = (
+      spellId: string,
+      talents = held,
+      logClockOffsetMs = 0,
+      observed: Parameters<typeof eventTriggersFor>[0] = unit,
+    ) => {
+      const holds = (id: string) => talents.includes(id);
+      const clocked = { ...observed, logClockOffsetMs };
+      return eventTriggersFor(
+        clocked,
+        eventReductionsFor(spellId, holds),
+        holds,
+      );
+    };
+    const thermalAt = (credits: ReturnType<typeof givebacks>) =>
+      credits
+        .filter((t) => t.seconds === 1.2)
+        .map((t) => Math.round(t.atMs - start));
+    const expected = [1250, 1260, 3270, 5270];
+    for (const spell of ["205021", "84714", "198149"]) {
+      const credits = givebacks(spell);
+      expect(thermalAt(credits)).toEqual(expected);
+      expect(
+        credits.filter((t) => t.atMs === at(5270)).map((t) => t.seconds),
+      ).toEqual(spell === "205021" ? [1.2] : [0.5, 1.2]);
+      expect(
+        credits.filter((t) => t.atMs === at(1270)).map((t) => t.seconds),
+      ).toEqual(spell === "205021" ? [0.1] : [0.5, 0.1]);
+      expect(credits.filter((t) => t.atMs === at(14_270)).at(-1)?.seconds)
+        .toBeCloseTo(0.6);
+      for (const missing of [
+        "1247729", "1247799", "1261082", spell === "205021" ? "1247798" : "1281638",
+      ]) {
+        expect(thermalAt(givebacks(spell, held.filter((id) => id !== missing))))
+          .toEqual([]);
+      }
+      const before1215 = -35 * 86_400_000;
+      expect(thermalAt(givebacks(spell, held, before1215))).toEqual([]);
+      const beforeMaintenance = Date.UTC(2026, 11, 1, 4) - start;
+      const afterMaintenanceStart = Date.UTC(2026, 11, 1, 15) - start;
+      expect(thermalAt(givebacks(spell, held, beforeMaintenance))).toEqual(
+        expected,
+      );
+      const modernCredits = givebacks(spell, held, afterMaintenanceStart);
+      expect(thermalAt(modernCredits)).toEqual(spell === "205021" ? expected : []);
+      if (spell === "205021") {
+        expect(modernCredits.filter((t) => t.atMs === at(5270))).toEqual([
+          { atMs: at(5270), seconds: 1.2 },
+        ]);
+      }
+      expect(
+        thermalAt(givebacks(spell, held, 0, { ...unit, actionOut: undefined })),
+      ).toEqual([]);
+    }
+    const readingUnder = (shape: (typeof NEUTRAL_SHAPES)[number]) =>
+      thermalAt(givebacks("205021", held, 0, shape.apply([unit])[0]!));
+    for (const shape of NEUTRAL_SHAPES) {
+      // A 120 ms reporting lag falls outside the proven consumption window.
+      expect(readingUnder(shape), shape.name)
+        .toEqual(shape.name === castRowLag().name ? [] : expected);
+    }
+    for (const absent of ["1247730", "44544"]) {
+      expect(readingUnder(lostRemoved([absent]))).toEqual(
+        absent === "44544" ? [1250, 1260] : [],
+      );
+    }
+  });
+
   it("Rumbling Earth: one trigger for a Shockwave that struck 3+ units, none for 2", () => {
     const hit = (at: number, dest: string) =>
       row("SPELL_DAMAGE", "46968", at, { destUnitId: dest });
@@ -1491,6 +1900,29 @@ describe("Unrelenting Onslaught: Sudden Death used × Executioner stacks", () =>
     expect(
       auraConsumedTriggers(u, r).map((g) => [(g.atMs - T0) / 1000, g.seconds]),
     ).toEqual([[10.05, 10]]);
+  });
+
+  it("reads Executioner before Execute and credits it at the paired Sudden Death removal", () => {
+    const unit = {
+      spellCastEvents: [
+        ev("SPELL_CAST_SUCCESS", "163201", 10_000),
+        ev("SPELL_CAST_SUCCESS", "163201", 20_000),
+      ],
+      auraEvents: [
+        ev("SPELL_AURA_APPLIED", "445584", 7000),
+        ev("SPELL_AURA_APPLIED_DOSE", "445584", 8000, 3),
+        ev("SPELL_AURA_APPLIED", "52437", 9000),
+        ev("SPELL_AURA_REMOVED_DOSE", "445584", 10_001, 2),
+        ev("SPELL_AURA_REMOVED_DOSE", "52437", 10_012, 1),
+        ev("SPELL_AURA_REMOVED", "445584", 19_000),
+        ev("SPELL_AURA_APPLIED", "445584", 20_000),
+        ev("SPELL_AURA_REMOVED", "52437", 20_010),
+      ],
+    } as never;
+
+    expect(auraConsumedTriggers(unit, r)).toEqual([
+      { atMs: T0 + 10_012, earnedAtMs: T0 + 10_000, seconds: 15 },
+    ]);
   });
 });
 
@@ -1921,5 +2353,39 @@ describe("Violent Transformation — entering Void Metamorphosis resets Voidblad
       19.589,
       6,
     );
+  });
+});
+
+describe("GH #200 — The Hunt refunds one Soul Immolation charge", () => {
+  it.each([
+    ["12.1.5", Date.UTC(2026, 9, 18, 22)],
+    ["12.1.7", Date.UTC(2026, 11, 4)],
+  ])("uses the confirmed impact in %s on Devourer with both talents", (_patch, date) => {
+    const eventsAt = (
+      date: number,
+      held = ["452409", "1246555"],
+      spec = "1480",
+    ) => {
+      const u = {
+        spec,
+        spellCastEvents: [
+          makeSpellCastEvent("1246167", date, "enemy"),
+          makeSpellCastEvent("1259431", date + 1000, "enemy"),
+          makeSpellCastEvent("1246169", date + 1200, "enemy"),
+        ],
+        damageOut: [],
+        missesOut: [],
+      } as unknown as Parameters<typeof eventTriggersFor>[0];
+      const holds = (id: string) => held.includes(id);
+      return eventTriggersFor(u, eventReductionsFor("1241937", holds, spec), holds)
+        .filter((t) => t.seconds > 0);
+    };
+    expect(eventsAt(date)).toEqual([
+      { atMs: date + 1200, seconds: Number.POSITIVE_INFINITY, oneCharge: true },
+    ]);
+    expect(eventsAt(date, ["452409"])).toEqual([]);
+    expect(eventsAt(date, ["1246555"])).toEqual([]);
+    expect(eventsAt(date, ["452409", "1246555"], "577")).toEqual([]);
+    expect(eventsAt(Date.UTC(2026, 9, 10))).toEqual([]);
   });
 });

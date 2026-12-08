@@ -142,8 +142,15 @@ export class FilePipeline {
    * the checkpoint always lands on one. What gets persisted is further
    * capped by the matches main has not acknowledged yet (`checkpoint`). */
   processFlush(): void {
-    if (this.retired && fileSize(this.filePath) > this.retired.size)
-      this.unretire();
+    if (this.retired) {
+      const size = fileSize(this.filePath);
+      if (size >= 0 && size < this.retired.size) {
+        this.retired = null;
+      } else if (size > this.retired.size) {
+        this.unretire();
+      }
+    }
+    const previousOffset = this.tail.offset;
     const r = readTail(this.filePath, this.tail, {
       rotated: (firstLineChecksum) => {
         // A rotation discards the old parser. parser.end() is a no-op when
@@ -171,8 +178,18 @@ export class FilePipeline {
       },
     });
     this.tail = r.state;
+    const hasOpenSegment = this.parser.hasOpenSegment();
+    const segmentStart = this.retired?.segmentStart;
+    if (
+      segmentStart !== undefined &&
+      (hasOpenSegment || (previousOffset <= segmentStart && this.tail.offset > segmentStart))
+    ) {
+      // A capped restart may already have reopened a segment or read past
+      // the retired boundary, even when that boundary is no longer a line start.
+      this.retired = null;
+    }
     this.cp = {
-      offset: this.parser.hasOpenSegment() ? this.idleAt : this.tail.offset,
+      offset: hasOpenSegment ? this.idleAt : this.tail.offset,
       firstLineChecksum: this.tail.firstLineChecksum,
     };
   }
@@ -225,7 +242,9 @@ export class FilePipeline {
    * under the same id and deduped by the store (the worker's stageMatch finds
    * it on disk and sends nothing). */
   private unretire(): void {
-    const at = this.retired!.segmentStart;
+    // At startup the tail may still precede the retired segment: the
+    // persisted checkpoint also protects earlier matches awaiting an ack.
+    const at = Math.min(this.tail.offset, this.retired!.segmentStart);
     this.retired = null;
     this.tail = {
       offset: at,

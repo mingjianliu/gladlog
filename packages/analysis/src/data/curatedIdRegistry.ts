@@ -53,6 +53,7 @@ import {
   DARK_SIMULACRUM_ID,
 } from "../context/timelineSections/friendlyUtilityPress";
 import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
+import { REVERSION_PERIODIC_HEAL_IDS } from "../utils/auraIntervals";
 import {
   AURA_MASTERY_ID,
   AURA_MASTERY_IMMUNITY_AURA_ID,
@@ -389,6 +390,7 @@ import spellIdLists, {
   INVISIBLE_FACT_LINE_IDS,
   MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS,
 } from "./spellIdLists";
+import { SPELL_NAME_PATCHES } from "./spellNamePatches";
 import { HAND_UNPARRYABLE_SPELL_IDS } from "./spellParry";
 import { trinketSpellIds } from "./spellTags";
 import {
@@ -405,7 +407,9 @@ import {
   CONSUMED_BUFF_PRESS_COOLDOWNS,
   EVENT_COOLDOWN_REDUCTIONS,
   eventReductionOwner,
+  FELBLADE_RETREAT_SPENDS,
   FREE_RECAST_WINDOWS,
+  FRENZIED_REGENERATION_STARLORD,
   IDLE_COOLDOWN_CREDITS,
   ON_INTERRUPT_COOLDOWN_REDUCTIONS,
   PER_PRESS_STACK_COOLDOWNS,
@@ -413,6 +417,7 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
   UNPRICED_COOLDOWN_TALENTS,
   UP_TO_COOLDOWN_REDUCTIONS,
+  VERDANT_EMBRACE_PRIMACY,
 } from "./talentScriptedCooldowns";
 import { WARLOCK_PET_CAST_FUNCTION } from "./warlockPets";
 
@@ -469,6 +474,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("SPELL_EFFECT_OVERRIDES", "data/spellEffectOverrides.ts", "cast", () =>
     keys(SPELL_EFFECT_OVERRIDES),
+  ),
+  t("SPELL_NAME_PATCHES", "data/spellNamePatches.ts", "mixed", () =>
+    keys(SPELL_NAME_PATCHES),
   ),
   // GH #86 (2026-09-22): a warlock pet's signature casts, the fallback that
   // names the pet when its npcId is not listed; the npcId half of the same
@@ -1399,6 +1407,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("NO_FIXED_DURATION_IDS", "utils/buffDuration.ts", "cast", () =>
     set(NO_FIXED_DURATION_IDS),
   ),
+  t("REVERSION_PERIODIC_HEAL_IDS", "utils/auraIntervals.ts", "aura", () =>
+    [...REVERSION_PERIODIC_HEAL_IDS],
+  ),
   t("SPELL_DURATION_OVERRIDES", "utils/buffDuration.ts", "mixed", () =>
     keys(SPELL_DURATION_OVERRIDES),
   ),
@@ -1796,6 +1807,20 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("STACKED_RATE_CARRIERS", "data/talentScriptedCooldowns.ts", "aura", () =>
     Object.keys(STACKED_RATE_CARRIERS),
   ),
+  t("VERDANT_EMBRACE_PRIMACY", "data/talentScriptedCooldowns.ts", "mixed", () => [
+    VERDANT_EMBRACE_PRIMACY.spellId,
+    VERDANT_EMBRACE_PRIMACY.auraId,
+  ]),
+  t("FRENZIED_REGENERATION_STARLORD", "data/talentScriptedCooldowns.ts", "mixed", () => [
+    FRENZIED_REGENERATION_STARLORD.spellId,
+    FRENZIED_REGENERATION_STARLORD.talentId,
+    FRENZIED_REGENERATION_STARLORD.auraId,
+  ]),
+  t("FELBLADE_RETREAT_SPENDS", "data/talentScriptedCooldowns.ts", "mixed", () => [
+    FELBLADE_RETREAT_SPENDS.spellId,
+    FELBLADE_RETREAT_SPENDS.talentId,
+    FELBLADE_RETREAT_SPENDS.retreatId,
+  ]),
   t(
     "TIME_SPIRAL_FREE_PRESSES",
     "data/talentScriptedCooldowns.ts",
@@ -1816,6 +1841,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ...Object.values(ALLY_CAST_COOLDOWN_REDUCTIONS).flatMap((r) => [
         ...r.triggerCastIds,
         ...r.targets,
+        ...Object.values(r.targetsBySpec ?? {}).flat(),
       ]),
     ],
   ),
@@ -1842,11 +1868,24 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...(r.unlessTalentId ? [r.unlessTalentId] : []),
         ...r.targets,
         ...r.triggerCastIds,
+        ...(r.triggerFatalEcho
+          ? [r.triggerFatalEcho.auraId, r.triggerFatalEcho.seedId]
+          : []),
         ...(r.triggerHitIds ?? []),
         ...(r.triggerSummonIds ?? []),
         ...(r.creatureLifeTalent ? [r.creatureLifeTalent.talentSpellId] : []),
         ...(r.triggerBuffedUseTargets?.auraIds ?? []),
         ...(r.triggerBuffedUseTargets?.byCastIds ?? []),
+        ...(r.triggerBuffedUseTargets?.hitIds ?? []),
+        ...(r.triggerBuffedUseTargets?.virtualShatter?.hitIds ?? []),
+        ...(r.triggerBuffedUseTargets?.virtualShatter?.requiredTalents ?? []),
+        ...(r.triggerBuffedUseTargets?.virtualShatter?.stackLoss.auraIds ?? []),
+        ...(r.triggerBuffedUseTargets?.virtualShatter?.stackLoss.atOwnHitIds ??
+          []),
+        ...(r.triggerBuffedUseTargets?.exceptSelfAuraId
+          ? [r.triggerBuffedUseTargets.exceptSelfAuraId]
+          : []),
+        ...Object.keys(r.triggerBuffedUseTargets?.extraSecondsByTalent ?? {}),
         ...(r.triggerCastTargetTicks?.byCastIds ?? []),
         ...(r.triggerCastTargetTicks?.tickIds ?? []),
         ...(r.triggerInterruptIds ?? []),
@@ -1854,6 +1893,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...(r.triggerCastIntoChannel?.castIds ?? []),
         ...(r.triggerCastIntoChannel?.channelIds ?? []),
         ...(r.triggerOwnAuraEndIds ?? []),
+        ...Object.values(r.ownAuraEndObservedSelf ?? {}),
+        ...Object.values(r.ownAuraEndReturnEvidence ?? {}),
         ...(r.triggerSelfAuraAppliedIds ?? []),
         ...(r.triggerSelfAuraAppliedNoCastIds ?? []),
         ...(r.triggerEnergizeIds ?? []),

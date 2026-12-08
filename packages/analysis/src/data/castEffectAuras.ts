@@ -31,6 +31,9 @@ import { LogEvent } from "@gladlog/parser-compat";
 import generated from "./castEffectAuraGenerated.json";
 import nominations from "./castEffectNominationsGenerated.json";
 
+/** A cast row and the REFRESH it makes share a millisecond or so. */
+export const PRESS_REFRESH_PAIR_MS = 20;
+
 interface Row {
   aura: string;
   casts: number;

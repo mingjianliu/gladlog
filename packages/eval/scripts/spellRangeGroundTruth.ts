@@ -18,9 +18,8 @@
  *                n ≥ --long-min-n — possibly too long (a "could reach" claim
  *                would be optimistic). Weak evidence: players rarely use full
  *                range, so this lists candidates, it does not convict.
- *   PLACEHOLDER  the model is ≥ 100 yd (DB2's vision-range row / unlimited):
- *                the row is not a cast range; the observed p99 is printed
- *                instead.
+ *   PLACEHOLDER  the model is ≥ 100 yd (DB2's vision-range row / unlimited)
+ *                unless the spell has a verified cast range on that row.
  * An ally buff is measured to the unit it lands on, not to the cast row's
  * destination (T298): Prescience 409311's row names the caster's enemy
  * target while its aura 410089 goes to an ally.
@@ -57,6 +56,8 @@
  *     and when it owns none: no reading for a cast that leaves an
  *     ally-reaching aura (`leavesAllyAura`: Prescience → 410089), else the
  *     row's enemy as before (Holy Shock at an enemy).
+ *   - Prescience aimed at a known hostile pet or summon is measured to
+ *     the unique other friendly player who received its 410089 aura (#227).
  *   - A row naming an ally keeps it (a heal's aura can land under another id
  *     — Rejuvenation 774 → Germination 155777 — while a proc puts the cast's
  *     own id on someone else), except a cast whose own id does not reach
@@ -91,13 +92,20 @@ import {
   allyCopyRecipient,
   isAllyCopyWallId,
 } from "@gladlog/analysis/src/utils/allyCopyWall";
+import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
 import { binarySearchClosest } from "@gladlog/analysis/src/utils/binarySearch";
 import { specToString } from "@gladlog/analysis/src/utils/cooldowns";
-import { spellRangeForCaster } from "@gladlog/analysis/src/utils/spellRange";
+import {
+  PLACEHOLDER_RANGE_YD,
+  spellRangeForCaster,
+} from "@gladlog/analysis/src/utils/spellRange";
 import { GladLogParser } from "@gladlog/parser";
 import {
   CombatUnitReaction,
+  CombatUnitType,
   getUnitReaction,
+  getUnitType,
+  type ICombatEvent,
   type ICombatUnit,
   LogEvent,
   toLegacyMatch,
@@ -119,7 +127,9 @@ const flag = (f: string): string | undefined => {
 const num = (f: string, d: number) => Number(flag(f) ?? d);
 const TARGET_TOL_MS = 500;
 const CASTER_TOL_MS = 50;
-const PLACEHOLDER_YD = 100;
+const PRESCIENCE = "409311";
+const PRESCIENCE_AURA = "410089";
+const SPATIAL_PARADOX_SELF_AURA = "406732";
 /** how long after the cast its aura's landing on an ally names the target */
 export const RECIPIENT_MS = 500;
 /** …and before it: the landing can be logged ahead of its cast row (1 ms) */
@@ -268,6 +278,41 @@ export function buffRecipientOf(
   return to.has(casterId) ? { kind: "self" } : { kind: "none" };
 }
 
+/** Prescience can auto-select a friendly player when the enemy target is
+ * a pet or summon. With no roster team for that unit, require the cast
+ * row's explicit reactions and use the ordinary aura ownership window. */
+export function enemyNonPlayerPrescienceRecipient(
+  row: { srcUnitFlags?: number; destUnitFlags?: number },
+  knownNonPlayerId: string | undefined,
+  landings: readonly IBuffLanding[] | undefined,
+  cast: ICasterCast,
+  casts: readonly ICasterCast[],
+  casterId: string,
+): string | undefined {
+  const source = getUnitReaction(row.srcUnitFlags ?? 0);
+  const target = getUnitReaction(row.destUnitFlags ?? 0);
+  const kind = getUnitType(row.destUnitFlags ?? 0);
+  if (
+    cast.spellId !== PRESCIENCE ||
+    rowNamesNobody(knownNonPlayerId) ||
+    (kind !== CombatUnitType.Pet &&
+      kind !== CombatUnitType.Guardian &&
+      kind !== CombatUnitType.NPC) ||
+    source === CombatUnitReaction.Neutral ||
+    target === CombatUnitReaction.Neutral ||
+    !isEnemyRow(row, false)
+  )
+    return undefined;
+  const recipient = buffRecipientOf(
+    landings?.filter((landing) => landing.spellId === PRESCIENCE_AURA),
+    cast,
+    casts,
+    casterId,
+    undefined,
+  );
+  return recipient.kind === "ally" ? recipient.id : undefined;
+}
+
 function sampleAt(u: any, ms: number, tol: number) {
   const s: any = binarySearchClosest(
     getSortedAdvancedActions(u),
@@ -279,11 +324,82 @@ function sampleAt(u: any, ms: number, tol: number) {
   return { x: s.advancedActorPositionX, y: s.advancedActorPositionY };
 }
 
+/** GH #227: DB2 effect 1081267 doubles the 25 yd Prescience cast range
+ * through label 16. Apply it only to the audited 25 yd model. The
+ * combination with Arcane Reach has no landed-cast verification. */
+export function scanRangeAtCast(
+  caster: ICombatUnit,
+  cast: Pick<ICombatEvent, "spellId" | "logLine">,
+  combat: Parameters<typeof buildAuraIntervals>[1],
+): number | null {
+  const spellId = String(cast.spellId);
+  const base = spellRangeForCaster(caster, spellId);
+  const { timestamp, lineIndex } = cast.logLine;
+  if (
+    spellId !== PRESCIENCE ||
+    base !== 25 ||
+    timestamp < combat.startTime ||
+    timestamp > combat.endTime
+  )
+    return base;
+
+  // The interval builder prices a lost removal and honors logged ends.
+  // Require a seen application or refresh and use row order at the cast.
+  const latest = caster.auraEvents
+    ?.filter((a) => {
+      const row = a.logLine;
+      return (
+        a.spellId === SPATIAL_PARADOX_SELF_AURA &&
+        a.srcUnitId === caster.id &&
+        a.destUnitId === caster.id &&
+        a.auraType === "BUFF" &&
+        row.timestamp >= combat.startTime &&
+        (row.timestamp < timestamp ||
+          (row.timestamp === timestamp &&
+            row.lineIndex !== undefined &&
+            lineIndex !== undefined &&
+            row.lineIndex < lineIndex))
+      );
+    })
+    .sort(
+      (a, b) =>
+        a.logLine.timestamp - b.logLine.timestamp ||
+        (a.logLine.lineIndex ?? -1) - (b.logLine.lineIndex ?? -1),
+    )
+    .at(-1);
+  if (!latest || !BUFF_LANDING.has(latest.logLine.event)) return base;
+
+  const at = (timestamp - combat.startTime) / 1000;
+  const seenAt = (latest.logLine.timestamp - combat.startTime) / 1000;
+  const active = buildAuraIntervals(caster, combat).some(
+    (interval) =>
+      interval.spellId === SPATIAL_PARADOX_SELF_AURA &&
+      interval.srcUnitId === caster.id &&
+      (interval.seenFromS ?? interval.fromS) <= seenAt &&
+      (at < interval.toS ||
+        (at === interval.toS &&
+          interval.toRow?.ms === timestamp &&
+          lineIndex !== undefined &&
+          lineIndex < interval.toRow.lineIndex)),
+  );
+  return active ? base * 2 : base;
+}
+
 const q = (sorted: number[], p: number) =>
   sorted.length === 0
     ? NaN
     : sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]!;
 const r1 = (x: number) => Math.round(x * 10) / 10;
+
+/** The same RangeIndex 6 can be a placeholder on an effect and a nominal
+ * cast range. Tricks of the Trade's targeted cast advertises 100 yd (#227).
+ * The scan still uses the original threshold for every other row. */
+export function isRangeScanPlaceholder(spellId: string, model: number): boolean {
+  return (
+    model >= PLACEHOLDER_RANGE_YD &&
+    !(spellId === "57934" && model === PLACEHOLDER_RANGE_YD)
+  );
+}
 
 async function main(): Promise<void> {
   await ensureAnalysisData();
@@ -368,7 +484,7 @@ async function main(): Promise<void> {
           const named = byId.get(c.destUnitId);
           const dest = named && named.id !== caster.id ? named : undefined;
           const spellId = String(c.spellId);
-          const model = spellRangeForCaster(caster, spellId);
+          const model = scanRangeAtCast(caster, c, combat);
           if (model === null) continue;
           if (!names.has(spellId))
             names.set(spellId, getEnglishSpellName(spellId, c.spellName));
@@ -396,6 +512,24 @@ async function main(): Promise<void> {
             }
             moved = copy.id !== dest?.id;
             target = copy;
+          } else if (
+            spellId === PRESCIENCE &&
+            inRound &&
+            !named &&
+            !rowNamesNobody(c.destUnitId) &&
+            combat.units?.[c.destUnitId]
+          ) {
+            const recipient = enemyNonPlayerPrescienceRecipient(
+              c,
+              c.destUnitId,
+              landings.get(caster.id),
+              casterCasts[i]!,
+              casterCasts,
+              caster.id,
+            );
+            if (recipient === undefined) continue;
+            moved = true;
+            target = byId.get(recipient)!;
           } else if (!dest) {
             // a row naming nobody (not the caster) whose buff landed on one
             // ally: read for a press DB2 puts on one ally (T302), counted
@@ -463,7 +597,8 @@ async function main(): Promise<void> {
           const g = agg.get(key) ?? { dist: [], model: [], beyond: 0 };
           g.dist.push(dist);
           g.model.push(model);
-          if (model < PLACEHOLDER_YD && dist > model + slack) g.beyond++;
+          if (!isRangeScanPlaceholder(spellId, model) && dist > model + slack)
+            g.beyond++;
           agg.set(key, g);
           casts++;
         }
@@ -495,7 +630,7 @@ async function main(): Promise<void> {
     const p99 = q(d, 0.99);
     const beyondShare = g.beyond / g.dist.length;
     const flags: string[] = [];
-    if (model >= PLACEHOLDER_YD) flags.push("PLACEHOLDER");
+    if (isRangeScanPlaceholder(spellId, model)) flags.push("PLACEHOLDER");
     else {
       if (beyondShare >= shortShare) flags.push("SHORT");
       if (g.dist.length >= longMinN && model - p99 >= longGap)

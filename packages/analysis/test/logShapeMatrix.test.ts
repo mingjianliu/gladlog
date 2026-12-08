@@ -280,6 +280,66 @@ describe("log-shape matrix", () => {
     });
   });
 
+  describe("unitCooldownAvailableAt — Verdant Embrace under Primacy", () => {
+    const verdant = "360995";
+    const primacy = "431654";
+    function evoker() {
+      const id = "evoker";
+      const aura = (event: LogEvent, seconds: number) =>
+        makeAuraEvent(event, primacy, ms(seconds), id, id, "BUFF");
+      return makeUnit(id, {
+        spec: CombatUnitSpec.Evoker_Preservation,
+        info: { talents: [], pvpTalents: [] },
+        spellCastEvents: [makeSpellCastEvent(verdant, ms(1), id, id, id)],
+        auraEvents: [
+          { ...aura(LogEvent.SPELL_AURA_APPLIED_DOSE, 2), amount: 3 },
+          aura(LogEvent.SPELL_AURA_REFRESH, 2),
+          aura(LogEvent.SPELL_AURA_REFRESH, 6),
+          aura(LogEvent.SPELL_AURA_REMOVED, 10),
+        ],
+      });
+    }
+    const ready = (units: ICombatUnit[]) =>
+      unitCooldownAvailableAt(units[0]!, combatOf(units) as never, verdant, 18.1);
+
+    it("keeps the observed haste through same-ms refresh and dose rows", () => {
+      expect(ready([evoker()])).toBe(true);
+      for (const shape of NEUTRAL_SHAPES)
+        expect(ready(shape.apply([evoker()])), shape.name).toBe(true);
+    });
+
+    it("stops credit at the last observed row if the removal is missing", () => {
+      const units = lostRemoved([primacy]).apply([evoker()]);
+      expect(ready(units)).toBe(false);
+    });
+  });
+
+  describe("unitCooldownAvailableAt — Felblade after a witnessed second press", () => {
+    function hunter() {
+      const cast = (id: string, seconds: number) =>
+        makeSpellCastEvent(id, ms(seconds), "e1", "Enemy", "hunter");
+      return makeUnit("hunter", {
+        spec: CombatUnitSpec.DemonHunter_Havoc,
+        info: { talents: [{ id1: 94911, id2: 123047, count: 1 }], pvpTalents: [] },
+        spellCastEvents: [
+          cast("213243", 39.843),
+          cast("232893", 39.845),
+          cast("198793", 41.146),
+          cast("213243", 41.835),
+          cast("232893", 41.836),
+        ],
+      });
+    }
+    const ready = (units: ICombatUnit[]) =>
+      unitCooldownAvailableAt(units[0]!, combatOf(units) as never, "232893", 52.2);
+
+    it("reads the second recharge after the neutral log shapes", () => {
+      expect(ready([hunter()])).toBe(false);
+      for (const shape of NEUTRAL_SHAPES)
+        expect(ready(shape.apply([hunter()])), shape.name).toBe(false);
+    });
+  });
+
   describe("observedEffectEndSeconds — T308, an Avatar the log never closes", () => {
     const AVATAR = "107574";
     /** the owner's own row of Avatar (the chain reads its source by name) */

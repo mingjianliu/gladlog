@@ -5,11 +5,13 @@
  * (`hiddenPressMs`), on the `[ENEMY DEF]` / KILL ATTEMPTS path too
  * (`selfSaveCasts`).
  */
-import { LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import { buildAuraIntervalsUncached } from "../src/utils/auraIntervals";
+import { castlessHealCdAuras } from "../src/utils/auraOnlyActivations";
+import { isFormReshiftCast } from "../src/utils/castPress";
 import { cooldownMayReturnEarlyFor } from "../src/utils/cooldowns";
 import {
   enemyDefensiveEventsUncached,
@@ -27,6 +29,12 @@ import {
   RESYNC_BATCH_MIN_APPLIED,
   RESYNC_BATCH_SPAN_MS,
 } from "../src/utils/hiddenPress";
+import {
+  makeAuraEvent,
+  makeHealEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 const T0 = 1_000_000;
 const EVASION = "5277";
@@ -149,6 +157,189 @@ describe("hiddenPressMs", () => {
     };
     expect(hiddenPressMs(rogue(batch(30), [cast]), EVASION, T0)).toEqual([]);
     expect(hiddenPressMs(rogue(batch(3)), EVASION, T0)).toEqual([]);
+  });
+});
+
+describe("Reforestation with its removal missing (GH #235)", () => {
+  const tree = "33891";
+  const marker = "392360";
+  const swiftmend = "18562";
+  const druid = "druid";
+  const resetAt = BATCH_MS + 9_242;
+  const endMs = BATCH_MS + 20_000;
+  const ownAura = (event: LogEvent, id: string, ms: number) =>
+    makeAuraEvent(event, id, ms, druid, druid, "BUFF");
+  const cast = (id: string, ms: number) =>
+    makeSpellCastEvent(id, ms, "ally", "Ally", druid);
+
+  function reforestation(options: {
+    healSource?: string;
+    healOffsetMs?: number;
+    formSource?: string;
+    previousStacks?: number;
+    resetCastMs?: number;
+    earlierSwiftmend?: boolean;
+    lostStacks?: boolean;
+    died?: boolean;
+    dispelled?: boolean;
+    treePressAt?: number;
+    treePressStartsNewForm?: boolean;
+  } = {}) {
+    return makeUnit(druid, {
+      spec: CombatUnitSpec.Druid_Restoration,
+      auraEvents: [
+        {
+          ...ownAura(LogEvent.SPELL_AURA_APPLIED_DOSE, marker, BATCH_MS - 21_252),
+          amount: options.previousStacks ?? 3,
+        },
+        ...(options.lostStacks
+          ? [ownAura(LogEvent.SPELL_AURA_REMOVED_DOSE, marker, BATCH_MS - 100)]
+          : []),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "117679",
+          BATCH_MS,
+          options.formSource ?? druid,
+          druid,
+          "BUFF",
+        ),
+        ownAura(LogEvent.SPELL_AURA_APPLIED, tree, BATCH_MS),
+        ...Array.from({ length: RESYNC_BATCH_MIN_APPLIED }, (_, i) =>
+          ownAura(LogEvent.SPELL_AURA_APPLIED, String(900_000 + i), BATCH_MS),
+        ),
+        ...(options.treePressAt !== undefined &&
+        options.treePressAt > BATCH_MS + RESYNC_BATCH_SPAN_MS
+          ? [
+              ownAura(
+                LogEvent.SPELL_AURA_REMOVED,
+                tree,
+                options.treePressAt - 20,
+              ),
+              ownAura(LogEvent.SPELL_AURA_APPLIED, tree, options.treePressAt),
+              ...(options.treePressStartsNewForm
+                ? [
+                    ownAura(
+                      LogEvent.SPELL_AURA_REFRESH,
+                      "117679",
+                      options.treePressAt,
+                    ),
+                  ]
+                : []),
+            ]
+          : []),
+        ownAura(LogEvent.SPELL_AURA_APPLIED, marker, resetAt),
+        ownAura(LogEvent.SPELL_AURA_REMOVED, tree, BATCH_MS + 9_977),
+      ],
+      spellCastEvents: [
+        ...(options.earlierSwiftmend ? [cast(swiftmend, BATCH_MS - 2_000)] : []),
+        ...(options.treePressAt === undefined
+          ? []
+          : [cast(tree, options.treePressAt)]),
+        cast(swiftmend, options.resetCastMs ?? resetAt - 10),
+      ],
+      healOut: [
+        {
+          ...makeHealEvent(
+            BATCH_MS + (options.healOffsetMs ?? -40),
+            options.healSource ?? druid,
+            100,
+          ),
+          spellId: swiftmend,
+        },
+      ],
+      deathRecords: options.died
+        ? [{ event: LogEvent.UNIT_DIED, timestamp: BATCH_MS - 100 }]
+        : [],
+      actionIn: options.dispelled
+        ? [
+            {
+              destUnitId: druid,
+              extraSpellId: marker,
+              logLine: {
+                event: LogEvent.SPELL_DISPEL,
+                timestamp: BATCH_MS - 100,
+              },
+            },
+          ]
+        : [],
+    });
+  }
+
+  it("keeps the aura-only activation and spends no cooldown when the trigger and restart are logged", () => {
+    const unit = reforestation();
+    expect(hiddenPressMs(unit, tree, T0, endMs)).toEqual([]);
+    expect(castlessHealCdAuras(unit, T0, endMs)).toEqual([
+      expect.objectContaining({
+        atSeconds: (BATCH_MS - T0) / 1000,
+        spellId: tree,
+        family: "heal",
+      }),
+    ]);
+  });
+
+  it.each([
+    { healSource: "someone-else" },
+    { healOffsetMs: -51 },
+    { formSource: "someone-else" },
+    { previousStacks: 2 },
+    { resetCastMs: resetAt - 51 },
+    { earlierSwiftmend: true },
+    { lostStacks: true },
+    { died: true },
+    { dispelled: true },
+  ])("preserves the unseen press without the complete sequence (%j)", (options) => {
+    const unit = reforestation(options);
+    expect(hiddenPressMs(unit, tree, T0, endMs)).toEqual([BATCH_MS]);
+    expect(castlessHealCdAuras(unit, T0, endMs)).toEqual([]);
+  });
+
+  it("does not borrow the restart from after the window being analyzed", () => {
+    const unit = reforestation();
+    expect(hiddenPressMs(unit, tree, T0, resetAt - 1)).toEqual([BATCH_MS]);
+    expect(castlessHealCdAuras(unit, T0, resetAt - 1)).toEqual([]);
+  });
+
+  it("keeps a real Tree of Life press beside the batch ahead of the inferred proc", () => {
+    const unit = reforestation({ treePressAt: BATCH_MS + 3 });
+    const presses = pressRowsWithHidden(
+      unit,
+      (id) => id === tree,
+      T0,
+      endMs,
+    ).filter((row) => row.spellId === tree);
+    expect(
+      presses.map((row) => [row.logLine.timestamp, row.unseenPress]),
+    ).toEqual([[BATCH_MS + 3, undefined]]);
+    expect(castlessHealCdAuras(unit, T0, endMs)).toEqual([]);
+  });
+
+  it.each([
+    { kind: "a new activation", delayMs: 1_200, treePressStartsNewForm: true },
+    { kind: "a shift back", delayMs: 1_200, treePressStartsNewForm: false },
+    { kind: "a shift back", delayMs: 800, treePressStartsNewForm: false },
+  ])("keeps the Reforestation proc beside $kind $delayMs ms later", (test) => {
+    const treePressAt = BATCH_MS + test.delayMs;
+    const unit = reforestation({
+      treePressAt,
+      treePressStartsNewForm: test.treePressStartsNewForm,
+    });
+    const presses = pressRowsWithHidden(
+      unit,
+      (id) => id === tree,
+      T0,
+      endMs,
+    ).filter((row) => row.spellId === tree && !isFormReshiftCast(unit, row));
+    expect(
+      presses.map((row) => [row.logLine.timestamp, row.unseenPress]),
+    ).toEqual(test.treePressStartsNewForm ? [[treePressAt, undefined]] : []);
+    expect(hiddenPressMs(unit, tree, T0, endMs)).toEqual([]);
+    expect(castlessHealCdAuras(unit, T0, endMs)).toEqual([
+      expect.objectContaining({
+        atSeconds: (BATCH_MS - T0) / 1000,
+        spellId: tree,
+        family: "heal",
+      }),
+    ]);
   });
 });
 

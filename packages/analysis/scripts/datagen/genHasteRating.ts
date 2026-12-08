@@ -6,7 +6,8 @@
  * 1. The rating one percent of haste costs at the arena level — the client
  *    GameTable `CombatRatings` (FileDataID 1391669), row = level, columns
  *    "Haste - Melee" / "Haste - Ranged" / "Haste - Spell" (asserted equal).
- *    12.0.1 … 12.1.5: 44 at level 90.
+ *    12.0.1 … 12.1.5: 44 at level 90. The Mastery column is 46 rating
+ *    per point at that level, used for Scatter Shot's logged range floor.
  * 2. The secondary-stat diminishing curve — DB2 `CurvePoint`, CurveID 21024
  *    (the id the public simulator applies to every secondary rating): x = the
  *    percent the rating buys before diminishing, y = after. 12.0.1 … 12.1.5:
@@ -68,7 +69,7 @@ async function main() {
     .filter((l) => l.trim() !== "")
     .map((l) => l.split("\t"));
   const header = gt[0]!;
-  for (const c of ["Level", ...HASTE_COLUMNS]) {
+  for (const c of ["Level", ...HASTE_COLUMNS, "Mastery"]) {
     if (!header.includes(c)) throw new Error(`CombatRatings: no column ${c}`);
   }
   const row = gt.find(
@@ -79,6 +80,12 @@ async function main() {
   if (!haste.every((v) => Number.isFinite(v) && v > 0 && v === haste[0])) {
     throw new Error(
       `CombatRatings level ${ARENA_LEVEL}: haste columns ${haste}`,
+    );
+  }
+  const masteryRatingPerPoint = Number(row[header.indexOf("Mastery")]);
+  if (!Number.isFinite(masteryRatingPerPoint) || masteryRatingPerPoint <= 0) {
+    throw new Error(
+      `CombatRatings level ${ARENA_LEVEL}: mastery ${masteryRatingPerPoint}`,
     );
   }
 
@@ -111,10 +118,11 @@ async function main() {
     meta: {
       producer: "packages/analysis/scripts/datagen/genHasteRating.ts",
       build,
-      source: `GameTable CombatRatings (FileDataID ${COMBAT_RATINGS_FDID}) level ${ARENA_LEVEL} ${HASTE_COLUMNS.join(" / ")}; DB2 CurvePoint CurveID ${DR_CURVE_ID} (checked by shape: the only curve that is the identity to 30 and below it after)`,
+      source: `GameTable CombatRatings (FileDataID ${COMBAT_RATINGS_FDID}) level ${ARENA_LEVEL} ${HASTE_COLUMNS.join(" / ")} / Mastery; DB2 CurvePoint CurveID ${DR_CURVE_ID} (checked by shape: the only curve that is the identity to 30 and below it after)`,
     },
     level: ARENA_LEVEL,
     hasteRatingPerPercent: haste[0]!,
+    masteryRatingPerPoint,
     drCurveId: Number(DR_CURVE_ID),
     drCurve: pointsOf(DR_CURVE_ID),
   };

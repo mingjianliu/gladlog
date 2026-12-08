@@ -28,13 +28,18 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import { ALLY_DISPEL_MATCH_TOLERANCE_S } from "../utils/auraRebroadcast";
+import {
+  ALLY_DISPEL_MATCH_TOLERANCE_S,
+  fatalEchoExpiryReapplications,
+} from "../utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "../utils/buffDuration";
 import { isFormReshiftCast } from "../utils/castPress";
+import { CAST_ROW_LAG_MAX_MS } from "../utils/castRowLag";
 import type { LogInstant } from "../utils/logEra";
 import { logInstantOf } from "../utils/logEra";
 import {
   type ILogDatedNumber,
+  logDatedAt,
   logDatedNumberAt,
   PATCH_1215_ZONE_BAND_TAKES,
 } from "../utils/logEra";
@@ -42,6 +47,7 @@ import { isResyncBatchAt } from "../utils/resyncBatch";
 import { nonPlayerUnitKill } from "../utils/summonLife";
 import { superchargedFinisherRows } from "../utils/superchargedPoints";
 import { PATCH_1215_GOLIVE_EPOCH_MS } from "../utils/talents";
+import { PRESS_REFRESH_PAIR_MS } from "./castEffectAuras";
 import { SUPERCHARGED_FINISHERS } from "./castParamDurations";
 import {
   type ISetBonusEventCredit,
@@ -142,6 +148,8 @@ export interface IEventCooldownReduction {
   targets: readonly string[];
   /** the unit's own successful casts that drop it */
   triggerCastIds: readonly string[];
+  /** Fatal Echoes re-applies UA without a button press (GH #158). */
+  triggerFatalEcho?: { auraId: string; seedId: string };
   /** A talent worded "each enemy hit by X": the unit's own damage rows of
    * these ids drop it too — one trigger per enemy hit (`eventTriggerTimesMs`). */
   triggerHitIds?: readonly string[];
@@ -198,6 +206,12 @@ export interface IEventCooldownReduction {
    * effect is on the aura running its course or being used on the unit, not
    * on its removal (Time Walk: "when you return"). */
   ownAuraEndNotTaken?: true;
+  /** An observed early removal of this self aura needs its own return cast
+   * or heal. Natural expiry and ends without a dated application still count. */
+  ownAuraEndReturnEvidence?: { castId: string; healId: string };
+  /** Credit only a logged end of an observed self-cast aura on the holder.
+   * A matching self energize (value) proves an aura (key) in a resync batch. */
+  ownAuraEndObservedSelf?: Readonly<Record<string, string>>;
   /** "Entering X": the unit's own buff of these ids applied on itself. */
   triggerSelfAuraAppliedIds?: readonly string[];
   /** A proc the log shows only as the unit's own SPELL_ENERGIZE row of these
@@ -291,7 +305,8 @@ export interface IEventCooldownReduction {
   /** "Using Sudden Death": the unit's own buff of `auraIds` removed (or a
    * dose of it) within `withinMs` of its own cast of `byCastIds` — an
    * expiry or a cast without the removal is no use. With `perStackOfAuraId`
-   * the use gives `seconds` × that buff's stacks just before it (none → 0). */
+   * the use gives `seconds` × that buff's stacks before the paired cast
+   * (none → 0). */
   triggerAuraConsumed?: {
     auraIds: readonly string[];
     byCastIds: readonly string[];
@@ -322,6 +337,21 @@ export interface IEventCooldownReduction {
     hitIds: readonly string[];
     withinMs: number;
     windowMs: number;
+    landedOnly?: true;
+    exceptSelfAuraId?: string;
+    /** Require both Ice Lance spends, or omit that use from ordinary Glaciate. */
+    thermalVoid?: "require" | "exclude";
+    /** The double spend still applies on the 12.1.7 live rule for this talent. */
+    thermalVoidVerifiedIn1217?: true;
+    extraSecondsByTalent?: Readonly<Record<string, number>>;
+    /** Confirm the same target's Shatter and exclude any real stack loss. */
+    virtualShatter?: {
+      hitIds: readonly string[];
+      stackLoss: NonNullable<
+        IEventCooldownReduction["triggerOwnAuraStacksLost"]
+      >;
+      requiredTalents: readonly string[];
+    };
   };
   /** "Interrupting a spell with X", for a channel the game counts and the
    * log shows no interrupt row for: the unit's own cast of `castIds` on a
@@ -507,6 +537,39 @@ const BREWS = ["322507", "1241059", "119582", "115203", "115399"] as const;
  * buff that ran out beside the cast (codex 85-tk-L6-T270-1 #5). */
 const BLACKOUT_COMBO_SPENT_MS = 5;
 
+const FREEZING_SHATTER_STACK_LOSS = {
+  auraIds: ["1221389"],
+  atOwnHitIds: ["228598", "1246949"],
+} as const;
+
+const THERMAL_VOID_AURA_ID = "1247730";
+const THERMAL_FINGERS_TALENTS = ["1247729", "1247799", "1261082"] as const;
+const THERMAL_FINGERS_SPEND_MS = 1;
+// White Out's double-spend evidence stops at the 12.1.7 maintenance.
+// Midnight UTC would drop the confirmed 194.992 s Orb re-press played
+// during the prior Pacific evening (GH #158).
+const PATCH_1217_MAINTENANCE_EPOCH_MS = Date.UTC(2026, 11, 1, 15);
+const FINGERS_OF_FROST_ICE_LANCE = {
+  auraIds: ["44544"],
+  byCastIds: ["30455"],
+  hitIds: ["228598"],
+  landedOnly: true,
+} as const;
+const VIRTUAL_ICE_LANCE_SHATTER = {
+  hitIds: ["1246949"],
+  stackLoss: FREEZING_SHATTER_STACK_LOSS,
+} as const;
+const THERMAL_ICE_LANCE_SHATTER = {
+  ...FINGERS_OF_FROST_ICE_LANCE,
+  thermalVoid: "require",
+  withinMs: THERMAL_FINGERS_SPEND_MS,
+  windowMs: 800,
+  virtualShatter: {
+    ...VIRTUAL_ICE_LANCE_SHATTER,
+    requiredTalents: THERMAL_FINGERS_TALENTS,
+  },
+} as const;
+
 export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   Record<string, IEventCooldownReduction>
 > = {
@@ -619,6 +682,18 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     },
     note: "Storm Conduit — Lightning Bolt / Chain Lightning −1 s; Restoration −4 s before the 2026-08-18 hotfix, −2 s since (corpus + community date, FLAG)",
   },
+  // Thunderlord (GH #220 P3), a single-rank Protection talent. DB2
+  // 12.1.5.70391 effects 0 and 1 are script dummies (1500 ms and 3 targets,
+  // both PvP multiplier 1); only the separate radius effect masks 1160.
+  // Thunder Blast replaces Thunder Clap and uses the same per-use cap.
+  "385840": {
+    targets: ["1160"],
+    triggerCastIds: [],
+    triggerHitIds: ["6343", "435222"],
+    maxHitsPerUse: 3,
+    seconds: 1.5,
+    note: "Thunderlord — Thunder Clap or Thunder Blast: Demoralizing Shout −1.5 s per landed target, up to three",
+  },
   // Cull the Weak (fact8 class 6, D21 / D48): "Casting Unstable Affliction or
   // Seed of Corruption reduces the cooldown of Dark Harvest by 1.5 sec." DB2
   // 12.1.5.70575: 1259886 effect 0, aura 4 (a dummy, no mask), base 1500 ms,
@@ -648,6 +723,16 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     triggerCastIds: ["1259790", "27243"],
     seconds: 1.5,
     note: "Cull the Weak — Unstable Affliction / Seed of Corruption −1.5 s",
+  },
+  // Fatal Echoes re-applies UA and triggers Cull the Weak, which supplies
+  // the give-back (the PvP coefficient is the same as on its active casts).
+  "1260229": {
+    targets: ["1257052"],
+    requiresTalentId: "1259886",
+    triggerCastIds: [],
+    triggerFatalEcho: { auraId: "1259790", seedId: "27243" },
+    seconds: 1.5,
+    note: "Cull the Weak — confirmed Fatal Echoes reapplication: Dark Harvest −1.5 s",
   },
   // Wingleader (fact8 class 1, D7 / D8 / D28 / D29): "Mass Disintegrate reduces
   // the remaining cooldown of Deep Breath by 1.0 sec for each target struck."
@@ -688,16 +773,11 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   //   1 before, dose to 3: 25.17 s (n 30, 13 under 27.5; 30.03 with none, n 4)
   //   2 before, dose to 4: 25.05 s (n 22) against 25.01 with none (n 77)
   //   3 / 4 before (no dose possible): 22.47 (n 96) / 19.98 (n 218)
-  // so a dose to 2 or 3 gives 2.5 s and the dose that fills the fourth
-  // stack gives nothing (`maxStacksAfter` 3). The corpus chose it on thin
-  // evidence, no mechanism known: crediting it would move the return in 17
-  // of those 22 pairs (the full 2.5 s in 11, less in 6 where the dose is
-  // late), and none of the 17 was pressed before the uncredited 25 s
-  // (e34064e8 r3: 52 ms after it) — where, of the Eye Beam pairs with the
-  // dose early enough for the full 2.5 s, the dose to 2 was pressed
-  // before its uncredited cooldown in 6 of 9 and the dose to 3 in 12 of
-  // 27. No refusal lies between the two readings; the row keeps the later
-  // one (a later `back` than the truth, never an early "ready").
+  // Rechecked for GH #226: SimC checks 1–3 stacks before the trigger, so
+  // 3 → 4 also returns 2.5 s. In 004c79d3 r3, Eye Beam at 35.937 s was
+  // followed by the dose to four at 57.947 s and a successful recast at
+  // 60.153 s, before the old 25 s return. An unchanged count at the cap
+  // still grants no credit.
   // A first application (0 → 1, an Essence Break before any Eye Beam: 1 in
   // the 285 logs, no Eye Beam on cooldown) is outside what was measured —
   // `minStacksAfter` 2.
@@ -713,12 +793,12 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       byCastIds: ["258860"],
       auraId: "1214887",
       minStacksAfter: 2,
-      maxStacksAfter: 3,
+      maxStacksAfter: 4,
     },
     seconds: 2.5,
     ownedBySetBonus: { itemSetId: "2056", pieces: 4, specs: ["577"] },
     requiresTalentId: "258887",
-    note: "Havoc 12.1 4pc — Essence Break's Cycle of Hatred stack (to 2 or 3): Eye Beam −2.5 s",
+    note: "Havoc 12.1 4pc — Essence Break's Cycle of Hatred stack (to 2–4): Eye Beam −2.5 s",
   },
   // Slipstream (Scalecommander, 441257; T137): 「$?s403631[Breath of Eons]
   // [Deep Breath] resets a charge of Hover」 — a dummy; the press of the
@@ -1218,18 +1298,42 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     setBonus: DEVASTATION_4PC_CAUSALITY,
     note: "Causality — Fire Breath / Eternity Surge −0.4 s per enemy struck by Pyre (≤ 2 s)",
   },
-  // Chaotic Transformation (Havoc, 388112): "When you activate
-  // Metamorphosis, the cooldowns of Blade Dance and Eye Beam are
-  // immediately reset." The press is logged as the landing 200166 (191427
-  // never is); entering demon form through Demonic (Eye Beam itself) is no
-  // reset. Every Eye Beam pair under the 20 s floor has a 200166 between
-  // (dev 87, hold-out 64). Abyssal Gaze 452497 shares Eye Beam's category.
-  // Every Havoc unit holds it — no control group, none required.
+  // Chaotic Transformation (Havoc, 388112): active Metamorphosis resets
+  // Blade Dance and Eye Beam (DB2 tooltip, shared categories 1640 and the
+  // Eye Beam / Abyssal Gaze category). The press is logged by its landing
+  // 200166. Demonic (162264) only changes form. In 96ada059 r1, Death Sweep
+  // at 16.591 s was followed by Demonic at 21.043 s, active Metamorphosis
+  // at 21.961 s and Death Sweep again at 22.204 s (GH #226).
   "388112": {
-    targets: ["198013", "452497"],
+    targets: ["198013", "452497", "188499", "210152"],
     triggerCastIds: ["200166"],
     seconds: Number.POSITIVE_INFINITY,
-    note: "Chaotic Transformation — Metamorphosis resets Eye Beam",
+    note: "Chaotic Transformation — active Metamorphosis resets Eye Beam and Blade Dance",
+  },
+  // Grand Crusader (Protection, 85043): the self aura 85416's DB2 effect
+  // 86619 covers Avenger's Shield (31935). 5bc54887 r0: shield at 32.505 s,
+  // aura applied at 33.322 s, shield again at 38.613 s. Blessed Hammer and
+  // avoidance can roll the proc. The aura's actual start dates the reset.
+  // A repeated APPLIED while it is up gives nothing back (GH #219).
+  "85043": {
+    targets: ["31935"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedNoCastIds: ["85416"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Grand Crusader — confirmed proc resets Avenger's Shield",
+  },
+  // Righteous Cause (Retribution, 402912): self aura 402916 has DB2
+  // effect 1049583 on the Blade of Justice class mask. The confirmed proc
+  // returns one charge (SimC reset(true)), leaving a running recharge in
+  // place if a second charge is missing. 2202981c r4: Blade of Justice at
+  // 130.589 s, aura gained at 131.813 s, next press at 141.218 s (GH #226).
+  "402912": {
+    targets: ["184575"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedNoCastIds: ["402916"],
+    seconds: Number.POSITIVE_INFINITY,
+    oneCharge: true,
+    note: "Righteous Cause — confirmed proc returns one Blade of Justice charge",
   },
   // Time Walk (Mage, 1244087): "Alter Time resets the cooldown of Blink and
   // Shimmer when you return." Dummy only. The return is the end of the
@@ -1244,11 +1348,15 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // 118.88 s). The owner's refusals the game answered while the model had the
   // spell back, the reset at a taken Alter Time the only thing that had it
   // back, 605 | 1215: Blink 4 | 0, Shimmer 4 | 6.
+  // An early removal without the return cast or heal is also no return
+  // (GH #248: 49643222 r1, 120.972–129.759 s, no position rewind;
+  // Blink at 136.817 s spent the last charge and 144.017 s was refused).
   "1244087": {
     targets: ["212653", "1953"],
     triggerCastIds: [],
     triggerOwnAuraEndIds: ["342246"],
     ownAuraEndNotTaken: true,
+    ownAuraEndReturnEvidence: { castId: "342247", healId: "1219545" },
     seconds: Number.POSITIVE_INFINITY,
     note: "Time Walk — Alter Time's return resets Blink / Shimmer",
   },
@@ -1495,6 +1603,16 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: Number.POSITIVE_INFINITY,
     note: "Zenith — its press resets Rising Sun Kick",
   },
+  // GH #234: the proc grants the Rushing Wind Kick replacement (1250554,
+  // DB2 aura 332) and resets Rising Sun Kick. The replacement's press
+  // consumes the buff; it already leaves the normal kick's charge alone.
+  "1250566": {
+    targets: ["107428"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedNoCastIds: ["1250554"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Rushing Wind Kick — gaining the replacement buff resets Rising Sun Kick",
+  },
   // NOT a row, FLAG — Combo Breaker. The sentence "When Tiger Palm causes
   // the Blackout Kick! effect, the cooldown of Rising Sun Kick is reset" is
   // on spell 262107, which is no node of the 12.1.5 tree (`talentIdMap`);
@@ -1584,6 +1702,31 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     triggerSelfAuraAppliedIds: ["1217607"],
     seconds: Number.POSITIVE_INFINITY,
     note: "Violent Transformation — entering Void Metamorphosis resets Voidblade and Soul Immolation",
+  },
+  // GH #200: the shared Hunt / Predator's Wake impact logs 1246169.
+  // Verified in 12.1.5 and 12.1.7 with Violent Transformation and Tempered
+  // Soul on Devourer. The impact returns one charge and preserves its running
+  // recharge. In 12.1.7 replays it explains 20 otherwise impossible presses
+  // and 20 that previously needed the empirical cooldown floor.
+  "452409:hunt-refund-1215": {
+    talentSpellId: "452409",
+    requiresTalentId: "1246555",
+    targets: ["1241937"],
+    triggerCastIds: ["1246169"],
+    oneCharge: true,
+    seconds: {
+      base: 0,
+      bySpec: {
+        [CombatUnitSpec.DemonHunter_Devourer]: {
+          cutoverEpochMs: PATCH_1215_GOLIVE_EPOCH_MS,
+          before: 0,
+          since: Number.POSITIVE_INFINITY,
+          zoneBandTakes: PATCH_1215_ZONE_BAND_TAKES,
+          uncertainTakes: "before",
+        },
+      },
+    },
+    note: "Violent Transformation with Tempered Soul — The Hunt impact returns one Soul Immolation charge from 12.1.5",
   },
   // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
   // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
@@ -1676,6 +1819,17 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: 3,
     note: "Valiance — Infusion of Light / Shining Light spent: Holy Armaments −3 s",
   },
+  // GH #158: Laying Down Arms (DB2 12.1.5.70783 effect 1121857,
+  // scripted 15,000 ms, PvP ×1). Two 12.1.5 windows account for the
+  // recast with ends and refreshes of the holder's own full Armaments.
+  "432866": {
+    targets: ["633", "471195"],
+    triggerCastIds: [],
+    triggerOwnAuraEndIds: ["432496", "432502"],
+    ownAuraEndObservedSelf: { "432496": "432459", "432502": "432472" },
+    seconds: 15,
+    note: "Laying Down Arms — self Armament ends or refreshes: Lay on Hands −15 s",
+  },
   // Ace Up Your Sleeve (Outlaw, 381828; GH #176): 「正中眉心每消耗一个连击
   // 点数，便有3%的几率获得4个连击点数并重置其冷却时间」. The proc is logged
   // only as its energize 394120 on the press's own millisecond (605 file
@@ -1737,12 +1891,41 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     talentSpellId: "1281638",
     targets: ["84714", "198149"],
     triggerCastIds: [],
-    triggerOwnAuraStacksLost: {
-      auraIds: ["1221389"],
-      atOwnHitIds: ["228598", "1246949"],
-    },
+    triggerOwnAuraStacksLost: FREEZING_SHATTER_STACK_LOSS,
     seconds: 0.1,
     note: "White Out — each Freezing stack an Ice Lance shatters: Frozen Orb −0.1 s",
+  },
+  // GH #158: the six virtual stacks of an ordinary Fingers of Frost use
+  // also feed White Out (DB2 1294838, 0.1 s/stack, PvP ×1). Price only the
+  // two-talent configuration from the 12.1.5 replay: four base stacks plus
+  // Heart of Ice and Polished Focus, one each through label 5382.
+  "1281638:fingers": {
+    talentSpellId: "1281638",
+    targets: ["84714", "198149"],
+    triggerCastIds: [],
+    triggerBuffedUseTargets: {
+      ...FINGERS_OF_FROST_ICE_LANCE,
+      exceptSelfAuraId: THERMAL_VOID_AURA_ID,
+      withinMs: 0,
+      windowMs: 800,
+      virtualShatter: {
+        ...VIRTUAL_ICE_LANCE_SHATTER,
+        requiredTalents: ["1247799", "1261082"],
+      },
+    },
+    seconds: 0.6,
+    note: "White Out — confirmed ordinary Fingers of Frost Shatter: Frozen Orb −0.6 s",
+  },
+  // GH #158: in the verified 12.1.5 setup Thermal Void doubles the six
+  // virtual stacks (4 + 1 + 1) on each confirmed landed target. The hit's
+  // separate 0.5 s still comes from White Out's ordinary hit rule.
+  "1281638:thermal-fingers": {
+    talentSpellId: "1281638",
+    targets: ["84714", "198149"],
+    triggerCastIds: [],
+    triggerBuffedUseTargets: THERMAL_ICE_LANCE_SHATTER,
+    seconds: 1.2,
+    note: "White Out — Thermal Void and Fingers of Frost Shatter: Frozen Orb −1.2 s",
   },
   // Glaciate (Frost, 1247798; T135): "When Ice Lance Shatters a stack of
   // Freezing, the cooldown of Ray of Frost is reduced by 0.10 sec." DB2
@@ -1755,12 +1938,41 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   "1247798": {
     targets: ["205021"],
     triggerCastIds: [],
-    triggerOwnAuraStacksLost: {
-      auraIds: ["1221389"],
-      atOwnHitIds: ["228598", "1246949"],
-    },
+    triggerOwnAuraStacksLost: FREEZING_SHATTER_STACK_LOSS,
     seconds: 0.1,
     note: "Glaciate — each Freezing stack an Ice Lance shatters: Ray of Frost −0.1 s",
+  },
+  // GH #158: Fingers of Frost shatters virtual stacks on each landed
+  // target without removing Freezing. DB2 1246769 effect 3 gives four;
+  // label 5382 covers it for 1247799 and 1261082 (aura 219, misc 32, +1
+  // each). In 12.1.5 and 12.1.7, the confirmed double spend uses the
+  // separate twelve-stack rule for Glaciate.
+  "1247798:fingers": {
+    talentSpellId: "1247798",
+    targets: ["205021"],
+    triggerCastIds: [],
+    triggerBuffedUseTargets: {
+      ...FINGERS_OF_FROST_ICE_LANCE,
+      exceptSelfAuraId: THERMAL_VOID_AURA_ID,
+      thermalVoid: "exclude",
+      thermalVoidVerifiedIn1217: true,
+      withinMs: 25,
+      windowMs: 1000,
+      extraSecondsByTalent: { "1247799": 0.1, "1261082": 0.1 },
+    },
+    seconds: 0.4,
+    note: "Glaciate — non-Thermal Fingers of Frost: Ray of Frost −0.4 s per landed Ice Lance target, plus −0.1 s per stack talent",
+  },
+  "1247798:thermal-fingers": {
+    talentSpellId: "1247798",
+    targets: ["205021"],
+    triggerCastIds: [],
+    triggerBuffedUseTargets: {
+      ...THERMAL_ICE_LANCE_SHATTER,
+      thermalVoidVerifiedIn1217: true,
+    },
+    seconds: 1.2,
+    note: "Glaciate — Thermal Void and Fingers of Frost Shatter: Ray of Frost −1.2 s",
   },
   // Red Thirst (Blood): "Every 10 Runic Power spent reduces the cooldown of
   // Vampiric Blood by 2.0 sec" — s1 2 000, s2 10. Runic Power is ×10 in the
@@ -1986,6 +2198,9 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
  * a unit can close in that time). */
 export const EVENT_HIT_SAME_USE_MS = 300;
 
+/** A logged removal this close to the DB2 duration can be natural expiry. */
+export const AURA_EXPIRY_LOG_SLACK_MS = 100;
+
 /**
  * When an aura of `auraIds` the unit sourced ended (epoch ms, ascending) —
  * `triggerOwnAuraEndIds`' reading: every SPELL_AURA_REMOVED / REFRESH row
@@ -2002,7 +2217,10 @@ export const EVENT_HIT_SAME_USE_MS = 300;
  */
 export function ownAuraEndTimesMs(
   unit: Partial<
-    Pick<ICombatUnit, "actionOut" | "actionIn" | "auraEvents" | "id">
+    Pick<
+      ICombatUnit,
+      "actionOut" | "actionIn" | "auraEvents" | "spellCastEvents" | "id"
+    >
   >,
   auraIds: readonly string[],
   /** the round's end (epoch ms): no end is inferred past it — the log goes
@@ -2013,6 +2231,11 @@ export function ownAuraEndTimesMs(
    * SPELL_STOLEN of the aura on it sits beside is left out, and so is every
    * end of a copy on another unit (the one a thief holds) */
   notTaken?: boolean,
+  observedSelf?: {
+    fromMs: number;
+    energizeByAura: Readonly<Record<string, string>>;
+  },
+  returnEvidence?: IEventCooldownReduction["ownAuraEndReturnEvidence"],
 ): number[] {
   const out: number[] = [];
   const rows = (unit.actionOut ?? []).filter((e) =>
@@ -2021,6 +2244,61 @@ export function ownAuraEndTimesMs(
   const isEnd = (e: (typeof rows)[number]) =>
     e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
     e.logLine.event === LogEvent.SPELL_AURA_REFRESH;
+  if (observedSelf) {
+    const self = unit.id;
+    if (!self) return [];
+    const own = rows
+      .filter(
+        (e) =>
+          e.srcUnitId === self &&
+          e.destUnitId === self &&
+          e.logLine.timestamp >= observedSelf.fromMs &&
+          e.logLine.timestamp < (untilMs ?? Infinity),
+      )
+      .sort(
+        (a, b) =>
+          a.logLine.timestamp - b.logLine.timestamp ||
+          (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+      );
+    const energize = new Set(
+      (unit.actionOut ?? [])
+        .filter(
+          (e) =>
+            e.logLine.event === LogEvent.SPELL_ENERGIZE &&
+            e.srcUnitId === self &&
+            e.destUnitId === self,
+        )
+        .map((e) => `${e.spellId}@${e.logLine.timestamp}`),
+    );
+    const open = new Set<string>();
+    const lastEnd = new Map<string, number>();
+    for (const e of own) {
+      const id = String(e.spellId);
+      const at = e.logLine.timestamp;
+      const ev = e.logLine.event;
+      if (ev !== LogEvent.SPELL_AURA_APPLIED && !isEnd(e)) continue;
+      if (
+        ev !== LogEvent.SPELL_AURA_REMOVED &&
+        unit.auraEvents &&
+        !energize.has(`${observedSelf.energizeByAura[id]}@${at}`) &&
+        isResyncBatchAt({ id: self, auraEvents: unit.auraEvents }, at)
+      ) {
+        open.delete(id);
+        continue;
+      }
+      if (ev === LogEvent.SPELL_AURA_APPLIED) {
+        open.add(id);
+        continue;
+      }
+      if (!open.has(id)) continue;
+      if (lastEnd.get(id) !== at) {
+        out.push(at);
+        lastEnd.set(id, at);
+      }
+      if (ev === LogEvent.SPELL_AURA_REMOVED) open.delete(id);
+    }
+    return out;
+  }
   const takes = notTaken
     ? (unit.actionIn ?? []).filter(
         (x) =>
@@ -2045,7 +2323,27 @@ export function ownAuraEndTimesMs(
   for (const e of rows)
     if (isEnd(e) && !taken(e) && !elsewhere(e)) out.push(e.logLine.timestamp);
   const self = unit.id;
-  if (self === undefined || untilMs === undefined) return out;
+  if (self === undefined || (untilMs === undefined && !returnEvidence))
+    return out;
+  const returnMs = returnEvidence && [
+    ...(unit.spellCastEvents ?? [])
+      .filter(
+        (e) =>
+          e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          e.srcUnitId === self &&
+          String(e.spellId) === returnEvidence.castId,
+      )
+      .map((e) => e.logLine.timestamp),
+    ...(unit.actionOut ?? [])
+      .filter(
+        (e) =>
+          e.logLine.event === LogEvent.SPELL_HEAL &&
+          e.srcUnitId === self &&
+          e.destUnitId === self &&
+          String(e.spellId) === returnEvidence.healId,
+      )
+      .map((e) => e.logLine.timestamp),
+  ];
   // the unit's own copy in log order (a same-millisecond REMOVED after an
   // APPLIED is that aura removed at once, not the one before it — codex
   // review of batch 3c #1)
@@ -2065,16 +2363,25 @@ export function ownAuraEndTimesMs(
   const lastsMs = (id: string) =>
     (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
   const infer = (ms: number) => {
-    if (ms <= untilMs) out.push(ms);
+    if (untilMs !== undefined && ms <= untilMs) out.push(ms);
   };
   // an end row that is the open aura's, logged right after the APPLIED of
   // the next one in the same millisecond (a recast): read once, as that end
-  const endOfPrevious = new Set<(typeof own)[number]>();
+  const endOfPrevious = new Map<(typeof own)[number], number>();
+  const earlyWithoutReturn = new Set<number>();
   for (let i = 0; i < own.length; i++) {
     const e = own[i]!;
     const id = String(e.spellId);
     const at = e.logLine.timestamp;
     if (e.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+      const appliedAt = endOfPrevious.get(e) ?? open.get(id);
+      if (
+        returnMs &&
+        appliedAt !== undefined &&
+        at - appliedAt < lastsMs(id) - AURA_EXPIRY_LOG_SLACK_MS &&
+        !returnMs.some((ms) => Math.abs(ms - at) <= CAST_ROW_LAG_MAX_MS)
+      )
+        earlyWithoutReturn.add(at);
       if (!endOfPrevious.has(e)) open.delete(id);
       continue;
     }
@@ -2101,7 +2408,7 @@ export function ownAuraEndTimesMs(
       // duration ended then, and this end row is the new one's (codex 3c
       // round 3)
       const prevLive = lastsMs(id) === 0 || prev + lastsMs(id) >= at;
-      if (sameMsEnd && prevLive) endOfPrevious.add(sameMsEnd);
+      if (sameMsEnd && prevLive) endOfPrevious.set(sameMsEnd, prev);
       else infer(Math.min(prev + lastsMs(id), at));
     }
     open.set(id, at);
@@ -2111,7 +2418,7 @@ export function ownAuraEndTimesMs(
   // its return reset Shimmer, pressed again at 1:46, 24 s into a 28.5 s
   // recharge)
   for (const [id, at] of open) if (lastsMs(id) > 0) infer(at + lastsMs(id));
-  return out.sort((a, b) => a - b);
+  return out.filter((ms) => !earlyWithoutReturn.has(ms)).sort((a, b) => a - b);
 }
 
 /**
@@ -2305,6 +2612,7 @@ export function eventTriggerTimesMs(
   r: Pick<
     IEventCooldownReduction,
     | "triggerCastIds"
+    | "triggerFatalEcho"
     | "triggerHitIds"
     | "maxHitsPerUse"
     | "simultaneousUses"
@@ -2316,6 +2624,8 @@ export function eventTriggerTimesMs(
     | "triggerInterruptIds"
     | "triggerOwnAuraEndIds"
     | "ownAuraEndNotTaken"
+    | "ownAuraEndObservedSelf"
+    | "ownAuraEndReturnEvidence"
     | "triggerSelfAuraAppliedIds"
     | "triggerSelfAuraAppliedNoCastIds"
     | "triggerEnergizeIds"
@@ -2333,6 +2643,8 @@ export function eventTriggerTimesMs(
   /** the holder's talents, for `creatureLifeTalent`; absent → the longer
    * life */
   holds?: (talentSpellId: string) => boolean,
+  /** Start of the analyzed round for observed self-aura lifetimes. */
+  fromMs?: number,
 ): number[] {
   const schoolMask = r.triggerCastSchoolMask;
   const out = unit.spellCastEvents
@@ -2345,6 +2657,15 @@ export function eventTriggerTimesMs(
     )
     .map((e) => e.logLine.timestamp);
   const appliedIds = r.triggerSelfAuraAppliedIds;
+  if (r.triggerFatalEcho)
+    out.push(
+      ...fatalEchoExpiryReapplications(
+        unit.actionOut ?? [],
+        unit.spellCastEvents,
+        r.triggerFatalEcho.auraId,
+        r.triggerFatalEcho.seedId,
+      ),
+    );
   if (appliedIds?.length)
     for (const e of unit.actionOut ?? [])
       if (
@@ -2403,7 +2724,19 @@ export function eventTriggerTimesMs(
   const auraEndIds = r.triggerOwnAuraEndIds;
   if (auraEndIds?.length)
     out.push(
-      ...ownAuraEndTimesMs(unit, auraEndIds, untilMs, r.ownAuraEndNotTaken),
+      ...ownAuraEndTimesMs(
+        unit,
+        auraEndIds,
+        untilMs,
+        r.ownAuraEndNotTaken,
+        r.ownAuraEndObservedSelf
+          ? {
+              fromMs: fromMs ?? -Infinity,
+              energizeByAura: r.ownAuraEndObservedSelf,
+            }
+          : undefined,
+        r.ownAuraEndReturnEvidence,
+      ),
     );
   const interruptIds = r.triggerInterruptIds;
   if (interruptIds?.length)
@@ -2520,6 +2853,17 @@ export function ownAuraStacksLostTimesMs(
     Partial<Pick<ICombatUnit, "missesOut" | "actionOut">>,
   c: NonNullable<IEventCooldownReduction["triggerOwnAuraStacksLost"]>,
 ): number[] {
+  const out: number[] = [];
+  for (const { atMs, stacks } of ownAuraStackLosses(unit, c))
+    for (let i = 0; i < stacks; i++) out.push(atMs);
+  return out;
+}
+
+function ownAuraStackLosses(
+  unit: Pick<ICombatUnit, "damageOut"> &
+    Partial<Pick<ICombatUnit, "missesOut" | "actionOut">>,
+  c: NonNullable<IEventCooldownReduction["triggerOwnAuraStacksLost"]>,
+): Array<{ atMs: number; dest: string; stacks: number }> {
   const hitAt = new Set<string>();
   for (const e of landedHitRows(unit, c.atOwnHitIds))
     if (e.destUnitId) hitAt.add(`${e.destUnitId}@${e.logLine.timestamp}`);
@@ -2531,7 +2875,7 @@ export function ownAuraStacksLostTimesMs(
         (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
     );
   const stacks = new Map<string, number>();
-  const out: number[] = [];
+  const out: Array<{ atMs: number; dest: string; stacks: number }> = [];
   for (const e of rows) {
     const key = `${e.destUnitId}|${e.spellId}`;
     const before = stacks.get(key) ?? 0;
@@ -2547,7 +2891,11 @@ export function ownAuraStacksLostTimesMs(
     else if (ev === LogEvent.SPELL_AURA_REMOVED) after = 0;
     stacks.set(key, after);
     if (after < before && hitAt.has(`${e.destUnitId}@${e.logLine.timestamp}`))
-      for (let i = 0; i < before - after; i++) out.push(e.logLine.timestamp);
+      out.push({
+        atMs: e.logLine.timestamp,
+        dest: e.destUnitId,
+        stacks: before - after,
+      });
   }
   return out;
 }
@@ -2633,6 +2981,8 @@ export function eventTriggersFor(
    * `creatureLifeMs`: their casts and the owner-field-only ones; absent →
    * the summoned ones alone, on spawn + life */
   ownedUnits?: readonly OwnedUnit[],
+  /** Start of the analyzed round for observed self-aura lifetimes. */
+  fromMs?: number,
 ): IEventTrigger[] {
   const holderSpec = unit.spec === undefined ? undefined : String(unit.spec);
   const bonused = (
@@ -2678,16 +3028,21 @@ export function eventTriggersFor(
         setBonused(
           r,
           bonused(r, [
-            ...eventTriggerTimesMs(unit, r, untilMs, ownedUnits, holds).map(
-              (atMs) => ({
-                atMs,
-                seconds: eventReductionSecondsAt(
-                  r,
-                  holderSpec,
-                  logInstantOf(unit, atMs),
-                ),
-              }),
-            ),
+            ...eventTriggerTimesMs(
+              unit,
+              r,
+              untilMs,
+              ownedUnits,
+              holds,
+              fromMs,
+            ).map((atMs) => ({
+              atMs,
+              seconds: eventReductionSecondsAt(
+                r,
+                holderSpec,
+                logInstantOf(unit, atMs),
+              ),
+            })),
             ...(r.triggerPowerSpend
               ? powerSpendTriggers(unit, r.triggerPowerSpend, holderSpec, holds)
               : []),
@@ -2705,7 +3060,7 @@ export function eventTriggersFor(
                 )
               : []),
             ...(r.triggerBuffedUseTargets
-              ? buffedUseTargetTriggers(unit, r)
+              ? buffedUseTargetTriggers(unit, r, holds)
               : []),
             ...(r.triggerCastDose
               ? castDoseTriggerTimesMs(unit, r.triggerCastDose).map((atMs) => ({
@@ -3094,15 +3449,17 @@ export function auraConsumedTriggers(
       continue;
     if (t - lastUse <= c.withinMs) continue; // one removal row per use
     lastUse = t;
-    const stacks = c.perStackOfAuraId
-      ? selfAuraStacksBefore(unit, c.perStackOfAuraId, t)
-      : 1;
     // the use is its cast: the removal can be logged past the round's end
     // (codex 85-tk-L6-T468-1 #1: 41243fd2 1:43, Execute 103.295 s, the
     // deciding death 103.306 s, Sudden Death removed 103.326 s)
     const earnedAtMs = paired.reduce((a, b) =>
       Math.abs(b - t) < Math.abs(a - t) ? b : a,
     );
+    // Executioner can expire in the gap between Execute and the logged
+    // Sudden Death removal (GH #158). Read its stacks before Execute.
+    const stacks = c.perStackOfAuraId
+      ? selfAuraStacksBefore(unit, c.perStackOfAuraId, earnedAtMs)
+      : 1;
     if (stacks > 0)
       out.push({
         atMs: t,
@@ -3116,12 +3473,52 @@ export function auraConsumedTriggers(
 /** The per-target triggers of a buffed use (`triggerBuffedUseTargets`). */
 export function buffedUseTargetTriggers(
   unit: Pick<ICombatUnit, "spellCastEvents" | "damageOut"> &
-    Partial<Pick<ICombatUnit, "auraEvents" | "missesOut">>,
+    Partial<Pick<ICombatUnit, "auraEvents" | "missesOut" | "id" | "actionOut">>,
   r: Pick<IEventCooldownReduction, "triggerBuffedUseTargets" | "seconds">,
+  holds?: (talentSpellId: string) => boolean,
 ): IEventTrigger[] {
   const c = r.triggerBuffedUseTargets;
   if (!c) return [];
-  const per = typeof r.seconds === "number" ? r.seconds : r.seconds.base;
+  const proof = c.virtualShatter;
+  const requiresThermal = c.thermalVoid === "require";
+  const isOwnHit = (e: { srcUnitId?: string }) =>
+    !requiresThermal || e.srcUnitId === unit.id;
+  if (proof && (!unit.id || !proof.requiredTalents.every((id) => holds?.(id))))
+    return [];
+  if (requiresThermal && !unit.actionOut) return [];
+  const shatters =
+    proof &&
+    new Set(
+      landedHitRows(unit, proof.hitIds)
+        .filter(isOwnHit)
+        .map((e) => `${e.destUnitId}@${e.logLine.timestamp}`),
+    );
+  const realLosses =
+    proof &&
+    new Set(
+      ownAuraStackLosses(unit, proof.stackLoss).map(
+        (e) => `${e.dest}@${e.atMs}`,
+      ),
+    );
+  if (proof && realLosses && requiresThermal) {
+    // A clipped log may show the loss without the earlier stack count.
+    for (const e of unit.actionOut ?? []) {
+      if (
+        e.srcUnitId === unit.id &&
+        e.destUnitId &&
+        proof.stackLoss.auraIds.includes(String(e.spellId)) &&
+        (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+          e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE)
+      ) {
+        realLosses.add(`${e.destUnitId}@${e.logLine.timestamp}`);
+      }
+    }
+  }
+  const base = typeof r.seconds === "number" ? r.seconds : r.seconds.base;
+  const per = Object.entries(c.extraSecondsByTalent ?? {}).reduce(
+    (sec, [talent, bonus]) => sec + (holds?.(talent) ? bonus : 0),
+    base,
+  );
   const casts = unit.spellCastEvents
     .filter(
       (e) =>
@@ -3135,31 +3532,136 @@ export function buffedUseTargetTriggers(
       (e) =>
         (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
           e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE) &&
-        c.auraIds.includes(String(e.spellId)),
+        c.auraIds.includes(String(e.spellId)) &&
+        (!proof || (e.srcUnitId === unit.id && e.destUnitId === unit.id)),
     )
     .map((e) => e.logLine.timestamp);
-  const rows = [
-    ...unit.damageOut.filter((e) => c.hitIds.includes(String(e.spellId))),
-    ...(unit.missesOut ?? []).filter((e) =>
-      c.hitIds.includes(String(e.spellId)),
-    ),
-  ]
+  const ownSpendRows =
+    c.thermalVoid &&
+    unit.id &&
+    THERMAL_FINGERS_TALENTS.every((id) => holds?.(id))
+      ? (unit.auraEvents ?? []).filter(
+          (e) => e.srcUnitId === unit.id && e.destUnitId === unit.id,
+        )
+      : [];
+  const thermalSpends = ownSpendRows
+    .filter(
+      (e) =>
+        String(e.spellId) === THERMAL_VOID_AURA_ID &&
+        e.logLine.event === LogEvent.SPELL_AURA_REMOVED,
+    )
+    .map((e) => e.logLine.timestamp);
+  const fingersSpends = ownSpendRows
+    .filter(
+      (e) =>
+        c.auraIds.includes(String(e.spellId)) &&
+        (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+          e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE),
+    )
+    .map((e) => e.logLine.timestamp);
+  const hits = c.landedOnly
+    ? landedHitRows(unit, c.hitIds)
+    : [...unit.damageOut, ...(unit.missesOut ?? [])].filter((e) =>
+        c.hitIds.includes(String(e.spellId)),
+      );
+  const rows = hits
+    .filter(isOwnHit)
     .map((e) => ({ t: e.logLine.timestamp, dest: e.destUnitId }))
     .sort((a, b) => a.t - b.t);
   const out: IEventTrigger[] = [];
-  casts.forEach((t, i) => {
+  const distinctUses = proof || c.thermalVoid ? [...new Set(casts)] : casts;
+  const uses = proof ? distinctUses : casts;
+  uses.forEach((t, i) => {
     if (!consumed.some((x) => Math.abs(x - t) <= c.withinMs)) return;
-    const endMs = Math.min(casts[i + 1] ?? Infinity, t + c.windowMs);
+    if (c.thermalVoid) {
+      const paired =
+        uniquelySpentAt(thermalSpends, distinctUses, t) &&
+        uniquelySpentAt(fingersSpends, distinctUses, t) &&
+        thermalFingersEraAt(logInstantOf(unit, t), c.thermalVoidVerifiedIn1217);
+      if (paired !== requiresThermal) return;
+    }
+    if (c.exceptSelfAuraId && selfAuraUpAt(unit, c.exceptSelfAuraId, t)) return;
+    if (
+      proof &&
+      c.exceptSelfAuraId &&
+      (unit.auraEvents ?? []).some(
+        (e) =>
+          (e.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+            e.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE) &&
+          String(e.spellId) === c.exceptSelfAuraId &&
+          Math.abs(e.logLine.timestamp - t) <= 1,
+      )
+    )
+      return;
+    const endMs = Math.min(uses[i + 1] ?? Infinity, t + c.windowMs);
     const seen = new Set<string>();
     for (const h of rows) {
       if (h.t < t - BUFFED_USE_ROW_LEAD_MS || h.t > endMs) continue;
       // a row that names no destination is not evidence of another enemy
       if (!h.dest || seen.has(h.dest)) continue;
+      if (shatters && realLosses) {
+        // A projectile assigned to two possible launches is inconclusive.
+        if (
+          h.dest === unit.id ||
+          h.t >= endMs ||
+          h.t < Math.max(t, (uses[i - 1] ?? -Infinity) + c.windowMs)
+        )
+          continue;
+        const shatterAt = [h.t, h.t - 1, h.t + 1].find((at) =>
+          shatters.has(`${h.dest}@${at}`),
+        );
+        if (
+          shatterAt === undefined ||
+          [shatterAt - 1, shatterAt, shatterAt + 1].some((at) =>
+            realLosses.has(`${h.dest}@${at}`),
+          )
+        )
+          continue;
+      }
       seen.add(h.dest);
       out.push({ atMs: h.t, seconds: per });
     }
   });
   return out;
+}
+
+function uniquelySpentAt(
+  spends: readonly number[],
+  casts: readonly number[],
+  atMs: number,
+): boolean {
+  return spends.some(
+    (spend) =>
+      Math.abs(spend - atMs) <= THERMAL_FINGERS_SPEND_MS &&
+      !casts.some(
+        (cast) =>
+          cast !== atMs && Math.abs(cast - spend) <= THERMAL_FINGERS_SPEND_MS,
+      ),
+  );
+}
+
+function thermalFingersEraAt(at: LogInstant, verifiedIn1217?: true): boolean {
+  return (
+    logDatedAt(
+      {
+        cutoverEpochMs: PATCH_1215_GOLIVE_EPOCH_MS,
+        before: false,
+        since: true,
+        zoneBandTakes: PATCH_1215_ZONE_BAND_TAKES,
+        uncertainTakes: "before",
+      },
+      at,
+    ) &&
+    (verifiedIn1217 ||
+      !logDatedAt(
+        {
+          cutoverEpochMs: PATCH_1217_MAINTENANCE_EPOCH_MS,
+          before: false,
+          since: true,
+        },
+        at,
+      ))
+  );
 }
 
 /** A hit row can sit a few ms before its cast row in the log. */
@@ -3797,14 +4299,42 @@ export const STACKED_RATE_CARRIERS: Readonly<
   },
 };
 
+// GH #219: Preservation passive 356810 (DB2 row 1283586, aura 457) links
+// Verdant Embrace's category 2471 to haste. Primacy's row 1119562 (aura
+// 193) gives 3% haste per stack with a PvP multiplier of 1 and a cap of 3.
+export const VERDANT_EMBRACE_PRIMACY = {
+  spellId: "360995",
+  auraId: "431654",
+  hastePerStack: 0.03,
+  maxStacks: 3,
+};
+
+// GH #219: Druid passive 137009 (DB2 effect 191162) scales charge
+// category 1568 with haste. Starlord's talent/holder aura effects
+// 298293/736174 give 2% per rank per stack (PvP multiplier 1, max 3).
+export const FRENZIED_REGENERATION_STARLORD = {
+  spellId: "22842",
+  talentId: "202345",
+  auraId: "279709",
+  hastePerRankPerStack: 0.02,
+  maxStacks: 3,
+};
+
+// GH #219: for Unhindered Assault, a logged Vengeful Retreat can separate
+// two genuine Felblade presses that the ledger would otherwise fold.
+export const FELBLADE_RETREAT_SPENDS = {
+  spellId: "232893",
+  talentId: "444931",
+  retreatId: "198793",
+};
+
 /** a Time Spiral aura's REMOVED this long after a cast row is that press */
 export const TIME_SPIRAL_PAIR_MS = 50;
 /** the class auras' length (DB2 SpellDuration: 10 s on each of 375226 …
  * 375258), and how far short of it a REMOVED still reads as the aura running
  * out (`rowAfterRemovedMs` rows; 605 | 1215 warrior rows: the 3 | 18 consumed
  * ones end 1.3–8.9 s in, the 7 | 17 others at 9.98–10.02 s) */
-const TIME_SPIRAL_AURA_MS = 10_000;
-const TIME_SPIRAL_RAN_OUT_SLACK_MS = 100;
+export const TIME_SPIRAL_AURA_MS = 10_000;
 
 /** The instants (ms) `unit` pressed `spellId` for free under Time Spiral:
  * a cast row of the spell followed within `TIME_SPIRAL_PAIR_MS` by the
@@ -3882,7 +4412,7 @@ function timeSpiralFreePressPairs(
     }
     return (
       appliedMs !== undefined &&
-      r - appliedMs >= TIME_SPIRAL_AURA_MS - TIME_SPIRAL_RAN_OUT_SLACK_MS
+      r - appliedMs >= TIME_SPIRAL_AURA_MS - AURA_EXPIRY_LOG_SLACK_MS
     );
   };
   const out: Array<{ rowMs: number; pressMs: number }> = [];
@@ -3904,25 +4434,58 @@ function timeSpiralFreePressPairs(
 
 /**
  * A cast row of the same spell this soon after a Time Spiral free press is
- * the free press's echo, not a press (GH #176 codex review): on the 132
+ * normally the free press's echo (GH #176 codex review): on the 132
  * Time Spiral / Stasis files of the 605 set, 2 of 143 free presses have one,
  * 0.255 s and 0.258 s later (Subtlety Sprint, Marksmanship Aspect of the
- * Cheetah), both 2.7 s / 8.6 s before the cooldown could be back and neither
- * putting its aura up. The next-nearest row is an Evoker's Hover charge
+ * Cheetah), both 2.7 s / 8.6 s before the cooldown could be back.
+ * The next-nearest row is an Evoker's Hover charge
  * 0.94 s later, a press of its own.
  */
 export const TIME_SPIRAL_ECHO_MS = 500;
 
+/** GH #198 only adjudicated Sprint pairs more than 50 ms apart. */
+const SPRINT_REPRESS_MIN_GAP_MS = 50;
+
 /** The rows of `castMs` that echo a Time Spiral free press of `spellId`. */
 export function timeSpiralEchoMs(
-  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spec">,
   spellId: string,
   castMs: readonly number[],
 ): number[] {
   const free = timeSpiralFreePressMs(unit, spellId, castMs);
   if (!free.length) return [];
-  return castMs.filter((c) =>
+  const echoes = castMs.filter((c) =>
     free.some((f) => c > f && c - f <= TIME_SPIRAL_ECHO_MS),
+  );
+  if (
+    !echoes.length ||
+    spellId !== "2983" ||
+    unit.spec !== CombatUnitSpec.Rogue_Outlaw
+  )
+    return echoes;
+
+  // GH #198: 696cea08 r3 (35.641 s free, 35.874 s paid) and four other
+  // Outlaw pairs have a second self REFRESH. Bind each refresh to its
+  // uniquely nearest success. The free press's refresh stays with it,
+  // and one refresh can corroborate at most one paid press.
+  const refreshes = (unit.auraEvents ?? []).filter(
+    (a) =>
+      a.spellId === spellId &&
+      a.logLine.event === LogEvent.SPELL_AURA_REFRESH &&
+      a.srcUnitId === unit.id &&
+      a.destUnitId === unit.id,
+  );
+  return echoes.filter(
+    (c) =>
+      free.some((f) => c > f && c - f <= SPRINT_REPRESS_MIN_GAP_MS) ||
+      !refreshes.some((a) => {
+        const at = a.logLine.timestamp;
+        const gap = Math.abs(c - at);
+        return (
+          gap <= PRESS_REFRESH_PAIR_MS &&
+          castMs.every((other) => other === c || Math.abs(other - at) > gap)
+        );
+      }),
   );
 }
 
@@ -4149,10 +4712,19 @@ export function eventReducedCooldownSeconds(
  *    explains more than once and with no new refusal: Demon Hunter (Fel
  *    Rush 8 of 8), Evoker (Hover 9 of 25), Mage (Shimmer 3 of 5), Monk
  *    (Roll 11 of 22, Chi Torpedo 2 of 15), Paladin (Divine Steed 7 of 8).
- *    Left at the official number, open: Rogue (Sprint 3 of 81 explained
- *    and 2 new refusals, both Outlaw), Shaman (Spirit Walk 1 of 1), and the
- *    classes with no such press (Death Knight, Druid, Hunter, Priest,
- *    Warlock, Warrior).
+ *    The initial scan left Rogue open (Sprint 3 of 81 explained and 2 new
+ *    refusals, both Outlaw), along with the classes with no such press
+ *    (Death Knight, Druid, Hunter, Priest, Warlock, Warrior).
+ *  - GH #158 confirms Spirit Walk (58875) from the Shaman Time Spiral row.
+ *    On 23 logs, regular re-presses judged early fell from 3/88 to 0/88.
+ *    A Restoration Shaman pressed at 29.821 and 86.957 s, with a holder's
+ *    Steed at 68.441 s and 9.361 yd. An Enhancement Shaman had a separate
+ *    59.125 s re-press. Two observed cooldown refusals stayed on cooldown;
+ *    neither interval had an eligible Steed.
+ *  - GH #220 confirms Assassination Sprint (2983) from the Rogue Time
+ *    Spiral row. In df1229fb r0 a talent holder's Steed at 46.957 s
+ *    and 8.39 yd falls between the 0.961 s and 59.256 s Sprint presses.
+ *    The Steed at 16.936 s and 43.84 yd gives no reduction.
  *
  * c96dcb74 r1: Shimmer pressed 11.78 / 19.99 s, the Holy Paladin's Divine
  * Steed 15.58 s and 21.97 s (both inside 12 yd), Shimmer pressed again 34.272 s —
@@ -4163,14 +4735,15 @@ export interface IAllyCastCooldownReduction {
   triggerCastIds: readonly string[];
   /** the teammates' spells whose remaining cooldown drops */
   targets: readonly string[];
+  /** additional targets verified for the recipient's specialization */
+  targetsBySpec?: Readonly<Record<string, readonly string[]>>;
   /** "nearby": the teammate is at most this far from the holder at the
    * cast (a distance the log does not give is no trigger) */
   withinYards: number;
   seconds: number;
   note: string;
 }
-/** the Time Spiral class rows Lead the Charge is established for: Demon
- * Hunter, Evoker, Mage, Monk, Paladin */
+/** Time Spiral class rows verified in full for Lead the Charge. */
 const LEAD_THE_CHARGE_CLASS_ROWS = [
   "375229",
   "375234",
@@ -4183,9 +4756,13 @@ export const ALLY_CAST_COOLDOWN_REDUCTIONS: Readonly<
 > = {
   "469780": {
     triggerCastIds: ["190784"],
-    targets: LEAD_THE_CHARGE_CLASS_ROWS.flatMap(
-      (row) => TIME_SPIRAL_FREE_PRESSES[row]!.spellIds,
-    ),
+    targets: [
+      ...LEAD_THE_CHARGE_CLASS_ROWS.flatMap(
+        (row) => TIME_SPIRAL_FREE_PRESSES[row]!.spellIds,
+      ),
+      "58875", // Spirit Walk — the verified spell from the Shaman row
+    ],
+    targetsBySpec: { [CombatUnitSpec.Rogue_Assassination]: ["2983"] },
     withinYards: 12,
     seconds: 3,
     note: "Lead the Charge — a teammate's Divine Steed within 12 yd takes 3 s off the major movement ability",
@@ -4211,10 +4788,13 @@ export function allyCastTriggersFor(
      * the log places either of them nowhere near that instant */
     yardsAt: (atMs: number) => number | undefined;
   }>,
+  targetSpec = "",
 ): IEventTrigger[] {
   const out: IEventTrigger[] = [];
   for (const [talent, r] of Object.entries(ALLY_CAST_COOLDOWN_REDUCTIONS)) {
-    if (!r.targets.includes(spellId)) continue;
+    const specTargets = r.targetsBySpec?.[targetSpec];
+    if (!r.targets.includes(spellId) && !specTargets?.includes(spellId))
+      continue;
     for (const m of mates) {
       if (!m.holds(talent)) continue;
       // one press logged twice is one press (the ledger's own fold of two

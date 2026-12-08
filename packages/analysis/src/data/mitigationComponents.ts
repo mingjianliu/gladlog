@@ -29,18 +29,22 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { getFactConfig } from "../facts/factProviderConfig";
 import { isCasterSideLinkAura } from "../utils/brokenRowBreaker";
-import type { LogInstant } from "../utils/logEra";
+import type { ILogClock, LogInstant } from "../utils/logEra";
 import { logInstantOf } from "../utils/logEra";
 import { UNDATED_LOG_INSTANT } from "../utils/logEra";
 import { logDatedNumberAt } from "../utils/logEra";
 import { logDatedInRolloutAt } from "../utils/logEra";
+import {
+  SURVIVAL_OF_THE_FITTEST_ID,
+  survivalOfTheFittestOrigin,
+} from "../utils/survivalOfTheFittest";
 import { specPassiveOwnership } from "../utils/talentModifiers";
 import { talentModifierOwnershipOf } from "../utils/talentOwnership";
 import { unitLogInstant } from "../utils/talents";
 import {
   immunityMaskStopsSchool,
   MITIGATION_TABLE,
-  mitigationPctFor,
+  mitigationPctBoundsFor,
 } from "./mitigationData";
 import { talentMitigationModifiersFor } from "./talentMitigationModifiers";
 
@@ -69,15 +73,17 @@ export interface IMitigationContext {
   /** the unit that cast the aura, THIS round's unit (talent ownership is per
    * round in Solo Shuffle). Absent = talents cannot be attributed. */
   caster?: Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> &
-    Partial<Pick<ICombatUnit, "auraEvents" | "logClockOffsetMs">>;
-  /** the application's log epoch, for a dated modifier (`datedModPct`);
-   * absent = the caster's earliest cast or aura row (`unitLogEpochMs` — a
-   * match is minutes long, a cutover's zone uncertainty 14 h), else today's
-   * value */
+    ILogClock &
+    Partial<Pick<ICombatUnit, "id" | "auraEvents" | "healOut" | "logStatedStartMs">>;
+  /** Parsed epoch of the aura application, for dated base values and
+   * modifiers. Without one, `unitLogInstant` dates the caster's round. */
   atMs?: number;
+  /** The logged aura whose application is at atMs. Omitted for presses in
+   * hand or hypothetical mitigation, even when dated. */
+  application?: { sourceId?: string; targetId: string };
 }
 
-/** The log epoch a dated modifier is read at (`IMitigationContext.atMs`).
+/** The log instant a dated value is read at (`IMitigationContext.atMs`).
  * codex review 2026-11-05: a caster with aura rows and no cast row read NaN
  * — today's value — on a historical log. */
 function mitigationLogMs(ctx: IMitigationContext): LogInstant {
@@ -95,16 +101,35 @@ export function resolveMitigation(
   const entry = MITIGATION_TABLE[spellId];
   if (!entry) return undefined;
   // carrier pricing stays in ONE accessor (shared-predicate rule)
-  const pct = mitigationPctFor(entry, ctx.carrierIsCaster);
+  const { pctMin, pctMax } = mitigationPctBoundsFor(
+    entry,
+    ctx.carrierIsCaster,
+    entry.datedPct ? mitigationLogMs(ctx) : undefined,
+  );
+  const { application, caster, atMs } = ctx;
+  const smokeScreen =
+    spellId === SURVIVAL_OF_THE_FITTEST_ID &&
+    caster?.id !== undefined &&
+    application?.sourceId === caster.id &&
+    application.targetId === caster.id &&
+    atMs !== undefined &&
+    survivalOfTheFittestOrigin(caster, atMs) ===
+      "smoke-screen";
+  // DB2 Smoke Screen 430709 effect #1 (aura 4, points 50) scales the PvP
+  // base. Shell Cover is a different hero tree, so its modifier never
+  // applies to this copy. Keep the fractional strength for arithmetic.
+  const multiplier = smokeScreen ? 0.5 : 1;
   const components: IResolvedMitigationComponent[] = [
     {
-      kind: pct >= 100 ? "immunity" : "pct",
+      kind: pctMin >= 100 ? "immunity" : "pct",
       schoolMask: entry.schoolMask,
-      pctMin: pct,
-      pctMax: pct,
+      pctMin: pctMin * multiplier,
+      pctMax: pctMax * multiplier,
     },
   ];
-  const unresolved: string[] = [];
+  const unresolved: string[] = pctMin === pctMax
+    ? []
+    : [`mitigation ${spellId}: hotfix rollout window`];
   // the whole reduction is a talent's (Fade = Translucent Image, GH #126 row
   // 203): a caster without it gets 0, an unknown one 0 as the claim and the
   // table value as the ceiling
@@ -131,7 +156,7 @@ export function resolveMitigation(
       );
   }
   const mods = talentMitigationModifiersFor(spellId);
-  if (mods.length && getFactConfig().talentMitigation)
+  if (!smokeScreen && mods.length && getFactConfig().talentMitigation)
     applyTalentModifiers(
       spellId,
       ctx,

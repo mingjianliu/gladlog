@@ -367,6 +367,7 @@ function procOutsideBurst(
       carrierIsCaster: on.srcUnitId === target.id,
       caster: ctx.units.find((u: any) => u.id === on.srcUnitId),
       atMs: ivFromMs,
+      application: { sourceId: on.srcUnitId, targetId: target.id },
     }),
     owner,
     pets,

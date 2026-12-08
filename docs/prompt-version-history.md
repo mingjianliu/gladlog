@@ -9736,3 +9736,89 @@ capture with the pre-fix and fixed pickers; T487-3 (on bundle1-pre
 50a655b15: the same 4 | 8 <pvp_toolkit> lines). Assembly review
 80-WSL-B285-1: APPROVE (before the move and before T487; T487's own last
 round, 85-tk-L9-T487-3, left two findings recorded as deferred).
+
+v697 (2026-12-07, GH #247): Blur's PvP baseline is 15% from the August 25
+hotfix and 25% on older logs. The shared mitigation resolver adds Desperate
+Instincts' 10 points to either value. See the [replay verification](blur-247-verification.md).
+
+v698 (2026-12-07, GH #247): a logged Smoke Screen copy of Survival of the
+Fittest shares the mitigation resolver's 12.5% value (rendered 13%), with
+the hunter's own successful cast IDs deciding which copy the aura is.
+See the [replay verification](smoke-screen-247-verification.md).
+
+v699 (2026-12-07, GH #220, #234, #158, #200): the cooldown model credits
+Thunderlord's landed hits, Rising Sun Kick's replacement proc, confirmed
+Fatal Echoes reapplications, and non-Thermal Fingers of Frost impacts for
+Glaciate. A confirmed 12.1.5 The Hunt impact returns one Soul Immolation
+charge on the supported Devourer build. The remaining Thermal Void stack
+count is open.
+
+v702 (2026-12-07, GH #198): the cooldown ledger, `[PRESS]` timeline and
+its scan keep a second Outlaw Sprint press after Time Spiral when the log
+pairs it with its own Sprint refresh. The press that consumed Time Spiral
+keeps its free status.
+
+v703 (2026-12-07, GH #200): the Soul Immolation ledger credits the confirmed
+Hunt or Predator's Wake impact on 12.1.7 as well as 12.1.5. The impact returns
+one charge for Devourers with Violent Transformation and Tempered Soul,
+preserving the running recharge.
+
+v706 (2026-12-07, GH #226): the kick-eaten candidate's ready burst list uses
+the shared healer-holder rule for Avenging Wrath and offensive racials.
+
+v707 (2026-12-07, GH #226): an Essence Break that builds the fourth Cycle
+of Hatred stack also returns 2.5 seconds to Eye Beam for Havoc four-piece
+holders, updating the cooldown shown on the `[PRESS]` line.
+
+v708 (2026-12-07, GH #227): Marksmanship Scatter Shot uses the logged
+level-90 mastery rating in the reach shared by CC context and eval. The
+result remains a range floor.
+
+v709 (2026-12-07, GH #235): A re-listed Tree of Life supported by Swiftmend
+and the Reforestation stack restart appears as an aura-only activation when
+the removal row is missing. It no longer spends the button's cooldown.
+
+v710 (2026-12-07, GH #248): Time Walk keeps Blink and Shimmer on their
+existing recharge after an observed premature Alter Time removal without
+a return cast or return heal.
+
+v711 (2026-12-07, GH #158): in the verified 12.1.5 talent setup, a landed
+Ice Lance that spent Thermal Void and Fingers of Frost credits twelve
+virtual Shatter stacks per confirmed target to Glaciate and White Out.
+
+v712 (2026-12-07, GH #158): a teammate's qualifying Divine Steed with Lead
+the Charge takes three seconds off Spirit Walk's running cooldown.
+
+v713 (2026-12-07, GH #158): in 12.1.7, Glaciate credits the verified
+Thermal Void and Fingers of Frost Shatter to Ray of Frost.
+
+v714 (2026-12-07, GH #158): Unrelenting Onslaught reads Executioner stacks
+before the Execute that consumed Sudden Death in the cooldown ledger.
+
+v715 (2026-12-07, GH #179): Wake of Ashes does not extend its Truth's Wake
+duration for a crit at the exact millisecond that the same copy runs out.
+
+v716 (2026-12-08, GH #219): Balance Druid Frenzied Regeneration recovers
+faster during observed Starlord stacks, using the logged talent rank.
+
+v717 (2026-12-08, GH #220): Lead the Charge takes three seconds off
+Assassination Sprint's running cooldown when a qualifying nearby teammate
+casts Divine Steed.
+
+v718 (2026-12-08, GH #220): Sprint uses the holder's opening Blessing of
+the Bronze through the same caster's first logged resync of that aura.
+
+v719 (2026-12-08, GH #220): Assassination Sprint recovers at half speed
+while affected by Delirium. Across 28 archives, T318 found 2/25 → 0/25
+contradictory cooldown refusals and 0/19 → 0/19 early re-presses.
+
+v720 (2026-12-08, GH #220): a hidden Sprint entirely inside a directly
+logged Time Spiral grant can use the free press and keep the prior paid
+Sprint's cooldown. Across 134 archives, T318 early re-presses fell from
+26/678 to 25/678, with contradictory refusals at 0/3,382 in both runs.
+
+v721 (2026-12-08, GH #220): a Sprint success re-stated in the opening
+preparation batch gives an upper bound on the press time when its shortened
+own aura and an independently dated Sap support the later logging. Keep
+the press line without an exact return. The four-archive off-list scan
+keeps 41 Sprint lines, with exact-return contradictions at 1/16 → 0/15.

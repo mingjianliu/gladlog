@@ -123,6 +123,51 @@ describe("kickPressureFor", () => {
 
   const calm = friendlyMage({ 0: 100 });
 
+  it("keeps a calm kick unlisted when only the Holy paladin has Avenging Wrath ready (#226)", () => {
+    const wings = enemyRet([120]);
+    const kick = { atSeconds: 113.9, lockoutDurationSeconds: 3 };
+    const withPaladin = (spec: CombatUnitSpec) =>
+      kickPressureFor({
+        combat,
+        owner,
+        friends: [
+          owner,
+          { ...wings, spec, reaction: CombatUnitReaction.Friendly },
+        ],
+        enemies: [],
+      })(kick);
+
+    const holy = withPaladin(CombatUnitSpec.Paladin_Holy);
+    expect(holy.burstReady).toEqual([]);
+    expect(kickIsHarmless(holy)).toBe(true);
+    expect(withPaladin(CombatUnitSpec.Paladin_Retribution).burstReady).toEqual([
+      "Ret: Avenging Wrath",
+    ]);
+  });
+
+  it("excludes a Restoration shaman's Blood Fury while retaining the damage dealer's burst (#226)", () => {
+    const shaman = makeUnit("f3", {
+      name: "Shaman",
+      spec: CombatUnitSpec.Shaman_Restoration,
+      reaction: CombatUnitReaction.Friendly,
+      info: {},
+      advancedActions: hpWalk({ 0: 100 }),
+      spellCastEvents: [
+        makeSpellCastEvent("20572", T0 + 120_000, "f3", "Shaman", "f3", "Shaman"),
+      ],
+    });
+    const ret = { ...enemyRet([120]), reaction: CombatUnitReaction.Friendly };
+    const result = kickPressureFor({
+      combat,
+      owner,
+      friends: [owner, shaman, ret],
+      enemies: [],
+    })({ atSeconds: 10.6, lockoutDurationSeconds: 3 });
+
+    expect(result.burstReady).toEqual(["Ret: Avenging Wrath"]);
+    expect(kickIsHarmless(result)).toBe(false);
+  });
+
   it("the low is read inside the lockout only: a tick after the lock's last second is not (work order 2026-10-14b Part 2, user 10-14)", () => {
     // kick 72.5, 3 s lock → its seconds are 72..75; the mage is at 30 % only
     // on the 76 tick (1bad0a5c's shape: the post-lock tick was the only ≤ 40)

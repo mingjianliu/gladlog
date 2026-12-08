@@ -2,22 +2,37 @@
  * spellRangeGroundTruth (pipeline T298): an ally buff is measured to the
  * ally its aura landed on, not to the cast row's destination.
  */
+import { spellRangeForCaster } from "@gladlog/analysis/src/utils/spellRange";
 import { LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import {
   buffLandingsByCaster,
   buffRecipientOf,
+  enemyNonPlayerPrescienceRecipient,
   isEnemyRow,
+  isRangeScanPlaceholder,
   leavesAllyAura,
   readsNoDestRow,
   RECIPIENT_LEAD_MS,
   RECIPIENT_MS,
   rowNamesNobody,
+  scanRangeAtCast,
   spellReachesAllies,
 } from "../scripts/spellRangeGroundTruth";
 
 type Players = Parameters<typeof buffLandingsByCaster>[0];
+
+it("uses Tricks of the Trade's advertised range and still flags pet commands and effects (#227)", () => {
+  const tricks = spellRangeForCaster(null, "57934")!;
+  expect(tricks).toBe(100);
+  expect(isRangeScanPlaceholder("57934", tricks)).toBe(false);
+  for (const [id, expected] of [["119910", 50000], ["19577", 100]] as const) {
+    const model = spellRangeForCaster(null, id)!;
+    expect(model).toBe(expected);
+    expect(isRangeScanPlaceholder(id, model)).toBe(true);
+  }
+});
 const aura = (
   src: string,
   dest: string,
@@ -62,6 +77,46 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
     unit("A", [aura("E", "A", "410089", 1_000)]),
     unit("X", [aura("E", "X", "410089", 1_000, "DEBUFF")]),
   ];
+
+  it("measures Prescience aimed at a known hostile pet only to its unique aura recipient (#227)", () => {
+    const pet = "Pet-0-0-0-0-1-1";
+    const cast = { spellId: "409311", ms: 1_000 };
+    const hostile = { srcUnitFlags: 0x10, destUnitFlags: 0x1048 };
+    const read = (
+      row = hostile,
+      knownPet: string | null = pet,
+      players = onA,
+      press = cast,
+    ) =>
+      enemyNonPlayerPrescienceRecipient(
+        row,
+        knownPet ?? undefined,
+        landingsOf(players),
+        press,
+        [press],
+        "E",
+      );
+    expect(read()).toBe("A");
+    // An opposing evoker sees the log owner's friendly summon as an enemy.
+    expect(read({ srcUnitFlags: 1352, destUnitFlags: 8465 })).toBe("A");
+    expect(read({ ...hostile, destUnitFlags: 0x1010 })).toBeUndefined();
+    expect(read({ ...hostile, srcUnitFlags: 0x40 })).toBeUndefined();
+    expect(read({ ...hostile, destUnitFlags: 0x1000 })).toBeUndefined();
+    expect(
+      read({ ...hostile, destUnitFlags: 0x0440 }, "Player-1-1"),
+    ).toBeUndefined();
+    expect(read({ ...hostile, destUnitFlags: 0x0040 })).toBeUndefined();
+    expect(read(hostile, "0000000000000000")).toBeUndefined();
+    expect(read(hostile, null)).toBeUndefined();
+    expect(read(hostile, pet, [unit("E")])).toBeUndefined();
+    expect(
+      read(hostile, pet, [unit("E", [aura("E", "E", "410089", 1_000)])]),
+    ).toBeUndefined();
+    expect(
+      read(hostile, pet, [...onA, unit("B", [aura("E", "B", "410089", 1_000)])]),
+    ).toBeUndefined();
+    expect(read(hostile, pet, onA, { ...cast, spellId: "774" })).toBeUndefined();
+  });
 
   it("measures Prescience to the ally its aura 410089 landed on", () => {
     expect(recipient(onA, 1_000)).toEqual({ kind: "ally", id: "A" });
@@ -255,5 +310,81 @@ describe("spellRangeGroundTruth — ally-buff recipient (T298)", () => {
     for (const id of ["370665", "33763", "204361", "48438", "10060", "20473"])
       expect(leavesAllyAura(id)).toBe(false); // Rescue, Lifebloom, Bloodlust,
     // Wild Growth, Power Infusion, Holy Shock
+  });
+});
+
+describe("Prescience's logged Spatial Paradox range (#227)", () => {
+  const round = { startTime: 1_000, endTime: 30_000 };
+  const row = (
+    event: LogEvent,
+    timestamp: number,
+    lineIndex: number,
+    dest = "E",
+    src = "E",
+    id = "406732",
+  ) => ({
+    ...aura(src, dest, id, timestamp, "BUFF", event),
+    timestamp,
+    logLine: { event, timestamp, lineIndex },
+  });
+  const rangeAt = (
+    rows: unknown[],
+    timestamp: number,
+    lineIndex: number,
+    spellId = "409311",
+    spellCastEvents: unknown[] = [],
+  ) =>
+    scanRangeAtCast(
+      { ...unit("E", rows), spec: "1473", spellCastEvents } as never,
+      {
+        spellId,
+        logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp, lineIndex },
+      } as never,
+      round,
+    );
+
+  it("reads application, refresh and removal in cast-row order", () => {
+    const applied = row(LogEvent.SPELL_AURA_APPLIED, 2_000, 10);
+    const refreshed = row(LogEvent.SPELL_AURA_REFRESH, 10_000, 20);
+    const removed = row(LogEvent.SPELL_AURA_REMOVED, 15_000, 30);
+    const rows = [applied, refreshed, removed];
+    expect(rangeAt(rows, 2_000, 9)).toBe(25);
+    expect(rangeAt(rows, 2_000, 11)).toBe(50);
+    expect(rangeAt(rows, 14_000, 29)).toBe(50);
+    expect(rangeAt(rows, 15_000, 29)).toBe(50);
+    expect(rangeAt(rows, 15_000, 31)).toBe(25);
+    expect(rangeAt([refreshed], 9_000, 19)).toBe(25);
+    expect(rangeAt([refreshed], 10_000, 21)).toBe(50);
+    expect(rangeAt([applied], 29_000, 100)).toBe(25);
+    expect(rangeAt([applied, refreshed], 32_000, 100)).toBe(25);
+  });
+
+  it("requires the caster's own aura in the round and changes only Prescience", () => {
+    const applied = row(LogEvent.SPELL_AURA_APPLIED, 2_000, 10);
+    expect(
+      rangeAt([row(LogEvent.SPELL_AURA_APPLIED, 800, 1)], 3_000, 20),
+    ).toBe(25);
+    expect(
+      rangeAt([row(LogEvent.SPELL_AURA_APPLIED, 2_000, 1, "A")], 3_000, 20),
+    ).toBe(25);
+    expect(
+      rangeAt(
+        [row(LogEvent.SPELL_AURA_APPLIED, 2_000, 1, "E", "A", "406789")],
+        3_000,
+        20,
+      ),
+    ).toBe(25);
+    expect(rangeAt([applied], 3_000, 20, "774")).toBe(
+      spellRangeForCaster(null, "774"),
+    );
+  });
+
+  it("keeps the Arcane Reach combination at the passive model pending evidence", () => {
+    const applied = row(LogEvent.SPELL_AURA_APPLIED, 2_000, 10);
+    const arcaneReach = {
+      spellId: "454983",
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: 1_500 },
+    };
+    expect(rangeAt([applied], 3_000, 20, "409311", [arcaneReach])).toBe(30);
   });
 });

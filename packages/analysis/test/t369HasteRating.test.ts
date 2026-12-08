@@ -4,9 +4,10 @@
  * conversion: 44 rating per 1 % at level 90 (GameTable CombatRatings) and the
  * secondary-stat DR curve (CurvePoint 21024).
  */
-import { CombatUnitClass, CombatUnitSpec } from "@gladlog/parser-compat";
-import { describe, expect, it } from "vitest";
+import { type AtomicArenaCombat, CombatUnitClass, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, describe, expect, it } from "vitest";
 
+import { ensureAnalysisData } from "../src/data/ensure";
 import {
   hastePercentFromRating,
   hasteRatingOf,
@@ -16,9 +17,13 @@ import {
 import raw from "../src/data/hasteRatingGenerated.json";
 import {
   earliestCooldownSecondsFor,
+  pressReadyAgainAtSeconds,
+  unitCooldownAvailableAt,
+  unitCooldownEntry,
   unitCooldownOf,
+  warpClock,
 } from "../src/utils/cooldowns";
-import { makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 // a 22-field block, spell haste 7th from the end (layout: T144)
 const block = (haste: number) => [
@@ -135,5 +140,101 @@ describe("T369 — codex 85-claude-b-T369-1", () => {
     expect(earliestCooldownSecondsFor("22842", "103", 20, 36)).toBe(20);
     // without a stated one: as before
     expect(earliestCooldownSecondsFor("22842", "103", 36)).toBe(28.8);
+  });
+});
+
+describe("Balance Frenzied Regeneration under Starlord (GH #219)", () => {
+  beforeAll(ensureAnalysisData);
+  const FR = "22842";
+  const holder = "player-1";
+  const start = Date.UTC(2026, 7, 15);
+  const cast = (ms: number) => makeSpellCastEvent(FR, start + ms, holder);
+  const aura = (event: LogEvent, ms: number, amount?: number, source = holder, target = holder, id = "279709") => ({
+    ...makeAuraEvent(event, id, start + ms, source, target, "BUFF"),
+    amount,
+  });
+  const setup = (
+    auraEvents: ReturnType<typeof aura>[],
+    { rank = 2, spec = CombatUnitSpec.Druid_Balance, spellCastEvents = [cast(54_252)] } = {},
+  ) => {
+    const unit = makeUnit(holder, {
+      class: CombatUnitClass.Druid,
+      spec,
+      info: {
+        statValues: block(233),
+        talents: rank ? [{ id1: 88207, id2: 109840, count: rank }] : [],
+        pvpTalents: [],
+      },
+      spellCastEvents,
+      auraEvents,
+    });
+    const combat = { startTime: start, endTime: start + 120_000, units: { [holder]: unit } } as unknown as AtomicArenaCombat;
+    return { unit, combat, entry: unitCooldownEntry(unit, combat, FR)! };
+  };
+
+  it("444d3464 r0: one stack at rank two moves the return into the replay's tolerance", () => {
+    const events = [
+      aura(LogEvent.SPELL_AURA_APPLIED, 63_106),
+      aura(LogEvent.SPELL_AURA_REMOVED, 83_118),
+    ];
+    const spellCastEvents = [cast(54_252), cast(87_632)];
+    const { unit, combat, entry } = setup(events, { spellCastEvents });
+    const baseline = setup([], { spellCastEvents });
+    expect(pressReadyAgainAtSeconds(baseline.entry, 54.252)).toBeCloseTo(88.442, 3);
+    expect(pressReadyAgainAtSeconds(entry, 54.252)).toBeCloseTo(87.641, 3);
+    expect(unitCooldownAvailableAt(baseline.unit, baseline.combat, FR, 87.632, { before: true })).toBe(false);
+    expect(unitCooldownAvailableAt(unit, combat, FR, 87.632, { before: true })).toBe(true);
+  });
+
+  it("uses the reported dose with the logged rank, caps it at three, and returns to rating speed", () => {
+    const dose = aura(LogEvent.SPELL_AURA_APPLIED_DOSE, 64_000, 4);
+    const events = [
+      aura(LogEvent.SPELL_AURA_APPLIED, 60_000),
+      dose,
+      { ...dose },
+      aura(LogEvent.SPELL_AURA_REFRESH, 64_000),
+      aura(LogEvent.SPELL_AURA_REMOVED_DOSE, 66_000, 2),
+      aura(LogEvent.SPELL_AURA_REMOVED, 67_000),
+    ];
+    const { entry } = setup(events);
+    const { tau } = warpClock(entry.rateWindows ?? []);
+    expect(tau(64) - tau(60)).toBeCloseTo(4.16, 8);
+    expect(tau(66) - tau(64)).toBeCloseTo(2.24, 8);
+    expect(tau(67) - tau(66)).toBeCloseTo(1.08, 8);
+    expect(tau(68) - tau(67)).toBeCloseTo(1, 8);
+    const rankOne = warpClock(setup(events, { rank: 1 }).entry.rateWindows ?? []).tau;
+    expect(rankOne(66) - rankOne(64)).toBeCloseTo(2.12, 8);
+  });
+
+  it("a different caster, holder or specialization cannot start the Starlord rate", () => {
+    const self = [aura(LogEvent.SPELL_AURA_APPLIED, 60_000), aura(LogEvent.SPELL_AURA_REMOVED, 65_000)];
+    const feral = setup(self, { spec: CombatUnitSpec.Druid_Feral }).entry;
+    expect(feral.rateWindows).toEqual(setup([], { spec: CombatUnitSpec.Druid_Feral }).entry.rateWindows);
+    expect(setup(self, { rank: 0 }).entry.rateWindows).toBeUndefined();
+    expect(setup([
+      aura(LogEvent.SPELL_AURA_APPLIED, 58_000, undefined, "ally"),
+      aura(LogEvent.SPELL_AURA_APPLIED, 59_000, undefined, holder, "ally"),
+      aura(LogEvent.SPELL_AURA_REFRESH, 60_000),
+      self[1]!,
+    ]).entry.rateWindows).toBeUndefined();
+  });
+
+  it("a missing removal credits only the interval backed by the dose rows", () => {
+    const { entry } = setup([
+      aura(LogEvent.SPELL_AURA_APPLIED_DOSE, 60_000, 2),
+      aura(LogEvent.SPELL_AURA_REMOVED_DOSE, 64_000, 1),
+    ]);
+    expect(entry.rateWindows).toEqual([{ fromSeconds: 60, toSeconds: 64, mult: 1.08 }]);
+  });
+
+  it("Well-Honed Instincts in a Starlord window spends no charge", () => {
+    const { entry } = setup([
+      aura(LogEvent.SPELL_AURA_APPLIED, 60_000),
+      aura(LogEvent.SPELL_AURA_APPLIED, 61_000, undefined, holder, holder, "382912"),
+      aura(LogEvent.SPELL_AURA_APPLIED, 61_000, undefined, holder, holder, FR),
+      aura(LogEvent.SPELL_AURA_REMOVED, 65_000),
+    ]);
+    expect(entry.casts.map((row) => row.timeSeconds)).toEqual([54.252]);
+    expect(entry.rateWindows).toEqual([{ fromSeconds: 60, toSeconds: 65, mult: 1.04 }]);
   });
 });

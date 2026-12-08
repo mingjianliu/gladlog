@@ -19,18 +19,11 @@
  * Talent modifiers add percentage points to the component they target
  * (Barkskin 20 + Oakskin 10 = 30), design D3.
  */
-import type { ILogDatedNumber } from "../utils/logEra";
+import { HOTFIX_2026_08_25_EPOCH_MS, type ILogDatedNumber } from "../utils/logEra";
 
 type TalentMitigationValidation = "promoted" | "unvalidated";
 
-/**
- * The 2026-08-25 PvP hotfix (Blizzard's hotfix notes: "Divine Protection now
- * reduces damage taken by 20% in PvP combat (was 25%)" — server-side, not in
- * DB2). Read at the North American hotfix hour, 15:00 UTC, as
- * `HOTFIX_2026_08_18_EPOCH_MS`; `logDatedNumberAt` gives the old number only
- * to a log certainly before it in every zone.
- */
-export const HOTFIX_2026_08_25_EPOCH_MS = Date.UTC(2026, 7, 25, 15, 0, 0);
+export { HOTFIX_2026_08_25_EPOCH_MS };
 
 /**
  * The 2026-09-01 PvP hotfix to Feral's Survival Instincts (Blizzard, "Hotfixes:
@@ -310,18 +303,16 @@ export const TALENT_MITIGATION_MODIFIERS: readonly ITalentMitigationModifier[] =
         "Fortifying Brew + Ironshell Brew: Windwalker holders 0.700 (0.696–0.700), 98 units / 68 players, non-holders 0.800 (38); Mistweaver holders 0.700 (0.657–0.816), 5 units, non-holders 0.804 (54), expected 0.70; newseason every 10, 2026-11-02",
     },
     {
-      // GH #164 (2026-11-05): Desperate Instincts 205411, aura 107 misc 23 on
-      // effect 3 of 212800 (Blur's −25), class mask covering 198589 and
-      // 212800. Every Havoc demon hunter of the 605 files holds it; the
-      // Devourer's Blur (no holders) is the control. Keyed by the table's
-      // cast id, as Ironshell Brew is.
+      // Desperate Instincts 205411 aura 107 misc 23 increases the reduction
+      // of 212800's third effect by 10 points (class mask 67108864). The
+      // talent's separate low-health reduction does not modify Blur.
       auraSpellId: "198589",
       talentSpellId: "205411",
       schoolMask: 127,
       modPct: 10,
       validation: "promoted",
       evidence:
-        "Blur + Desperate Instincts: Havoc holders 0.650 (90% 0.650–0.652), 139 units / 82 players (player-clustered 0.650–0.652), expected 0.65; Devourer non-holders 0.750 (46 units); new-season 605 files, 2026-11-05 (runs/cat1-2026-11-05/dur/mt-605.txt). The Havoc and Devourer PvP auras' Blur rows (expected 0.85) are out of band on both specs and not modelled",
+        "GH #164 / #247: pre-hotfix Havoc rank 1 passed through 0.650 (90% 0.650–0.652; 139 unit-rounds / 82 players), Devourer rank 0 passed through 0.750 (46 unit-rounds). Post-hotfix clean Blur edges read 0.750 and 0.850 respectively. The 10-point talent modifier holds on either side of the dated base.",
     },
   ];
 

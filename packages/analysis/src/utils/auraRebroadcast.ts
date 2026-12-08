@@ -1,4 +1,4 @@
-import { LogEvent } from "@gladlog/parser-compat";
+import { type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
 
 import { SHAPESHIFT_FORM_AURA_IDS } from "../data/shapeshiftFormsGenerated";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
@@ -119,6 +119,7 @@ function rebroadcastPairs<
   /** a REMOVED → APPLIED pair this says is a NEW application is kept (the
    * control path: a recast its source logged — fact1215 112-1) */
   isNewApplication?: (removed: T, applied: T) => boolean,
+  gapOf = auraRebroadcastGapMs,
 ): Array<[applied: T, removed: T]> {
   const key = (a: T) =>
     `${a.spellId}|${a.srcUnitId ?? ""}|${a.destUnitId ?? ""}`;
@@ -142,7 +143,7 @@ function rebroadcastPairs<
       // and then) is not its half, but stays pending for the APPLIED that
       // follows it — codex post-hoc review of FT-T08 step 1.
       const pending = (pendingRemoved.get(k) ?? []).filter(
-        (r) => a.timestamp - r.timestamp <= auraRebroadcastGapMs(a.spellId),
+        (r) => a.timestamp - r.timestamp <= gapOf(a.spellId),
       );
       const at = pending.findIndex(
         (r) =>
@@ -238,6 +239,56 @@ export const EXPIRY_REAPPLYING_AURAS: Readonly<
  * pair can sit — scan5/t290 keys its "pair on the old end" split with
  * this constant. */
 export const EXPIRY_REAPPLY_TOLERANCE_MS = 500;
+
+function nearAuraExpiry(atMs: number, anchorMs: number, lengthMs: number) {
+  return Math.abs(atMs - anchorMs - lengthMs) <= EXPIRY_REAPPLY_TOLERANCE_MS;
+}
+
+/**
+ * GH #158: credit Fatal Echoes only on a tight T343 pair at a logged UA
+ * cast's expiry. A cast anchor also covers multi-stack UA, whose REFRESH
+ * and dose rows cannot date the individual stacks. Seed can apply UA to
+ * a different target from its cast, so veto it regardless of cast target.
+ */
+export function fatalEchoExpiryReapplications(
+  ownRows: readonly ISpellEvent[],
+  ownCasts: readonly ISpellEvent[],
+  auraId: string,
+  seedId: string,
+): number[] {
+  const length = EXPIRY_REAPPLYING_AURAS[auraId]?.lengthMs;
+  if (length === undefined) return [];
+  const casts = ownCasts.filter(
+    (e) =>
+      e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      (e.spellId === auraId || e.spellId === seedId),
+  );
+  return rebroadcastPairs(
+    ownRows.filter((e) => e.spellId === auraId && e.destUnitId),
+    undefined,
+    () => 25,
+  )
+    .filter(([a, removed]) => {
+      const targetCasts = casts.filter((e) => e.destUnitId === a.destUnitId);
+      return (
+        !castBacksReapplication(a, targetCasts) &&
+        !casts.some((e) => {
+          const delta = a.timestamp - e.logLine.timestamp;
+          return (
+            (e.spellId === seedId || e.destUnitId === a.destUnitId) &&
+            delta >= -50 &&
+            delta <= REAPPLY_CAST_LEAD_MS
+          );
+        }) &&
+        targetCasts.some(
+          (e) =>
+            e.spellId === auraId &&
+            nearAuraExpiry(removed.timestamp, e.logLine.timestamp, length),
+        )
+      );
+    })
+    .map(([a]) => a.timestamp);
+}
 
 /**
  * pipeline T331: is a re-broadcast pair's APPLIED a re-application — a cast
@@ -399,7 +450,7 @@ function expiryReapplications<
       const anchor = anchorMs.get(k);
       if (
         typeof anchor === "number" &&
-        Math.abs(a.timestamp - (anchor + length)) <= EXPIRY_REAPPLY_TOLERANCE_MS
+        nearAuraExpiry(a.timestamp, anchor, length)
       ) {
         out.push([a, half]);
         anchorMs.set(k, null);

@@ -420,7 +420,7 @@ export function emitEnemyDefEntries(
               )
             : d.kind === "immune"
               ? immuneLabelOf(d.spellId)
-              : `${d.pct}%`;
+              : `${d.pct?.toFixed(0)}%`;
         const hpStr = hpPct !== null ? ` (at ${hpPct.toFixed(0)}% HP)` : "";
         // F15 C5: a copy no press put up says so; fact3 D35: a press made
         // while the unit was unseen, too

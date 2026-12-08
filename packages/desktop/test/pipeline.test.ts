@@ -349,6 +349,88 @@ describe("FilePipeline checkpoint at the last IDLE boundary (GH #211)", () => {
     expect(c.pipe.checkpoint.offset).toBe(0);
   });
 
+  it("退役后崩溃且文件已增长:从未确认的前一场恢复,两场均送达", () => {
+    const f = join(dir(), "WoWCombatLog-1.txt");
+    const first = START(0) + cast(1) + END(2);
+    writeFileSync(f, first + START(10) + cast(11));
+    const pipe = new FilePipeline({
+      fileKey: "k",
+      filePath: f,
+      checkpoint: null,
+      emit: () => {}, // The first match has not reached disk.
+    });
+    pipe.processFlush();
+    pipe.retire();
+    expect(pipe.checkpoint.offset).toBe(0);
+    expect(pipe.checkpoint.retired?.segmentStart).toBe(Buffer.byteLength(first));
+    appendFileSync(f, END(12));
+
+    const recovered = run(f, pipe.checkpoint);
+    expect(recovered.of("match")).toHaveLength(2);
+    expect(recovered.pipe.checkpoint.offset).toBe(readFileSync(f).length);
+  });
+
+  it("退役后重启先读回单排,再收到 END 时不会重复轮次", () => {
+    const f = join(dir(), "WoWCombatLog-1.txt");
+    writeFileSync(f, SHUFFLE(10) + cast(11) + SHUFFLE(20) + cast(21));
+    const pipe = new FilePipeline({
+      fileKey: "k",
+      filePath: f,
+      checkpoint: null,
+      emit: () => {},
+    });
+    pipe.processFlush();
+    pipe.retire();
+    const restored = run(f, pipe.checkpoint);
+    appendFileSync(f, END(30));
+    restored.pipe.processFlush();
+    const shuffles = restored.of("shuffle");
+    expect(shuffles).toHaveLength(1);
+    expect(shuffles[0]).toHaveProperty("payload.rounds.length", 2);
+  });
+
+  it("退役后同首行日志截短再增长:checkpoint 保留当前对局的 START", () => {
+    const f = join(dir(), "WoWCombatLog-1.txt");
+    const prefix = START(0) + cast(1);
+    const original = prefix + END(2) + START(10) + cast(11);
+    writeFileSync(f, original);
+    const pipe = new FilePipeline({ fileKey: "k", filePath: f, checkpoint: null, emit: () => {} });
+    pipe.processFlush();
+    pipe.retire();
+    expect(pipe.checkpoint.offset).toBe(0);
+
+    writeFileSync(f, prefix);
+    const restored = run(f, pipe.checkpoint);
+    appendFileSync(f, cast(2) + cast(3));
+    expect(readFileSync(f).length).toBeGreaterThan(Buffer.byteLength(original));
+    restored.pipe.processFlush();
+    expect(restored.pipe.checkpoint.offset).toBe(0);
+
+    appendFileSync(f, END(4));
+    expect(run(f, restored.pipe.checkpoint).of("match")).toHaveLength(1);
+  });
+
+  it("同大小重写跨过旧退役位置:已读完一场后不会再保留退役记录", () => {
+    const f = join(dir(), "WoWCombatLog-1.txt");
+    const first = START(0) + cast(1) + END(2);
+    const unfinished = START(10) + cast(11);
+    writeFileSync(f, first + unfinished);
+    const pipe = new FilePipeline({ fileKey: "k", filePath: f, checkpoint: null, emit: () => {} });
+    pipe.processFlush();
+    pipe.retire();
+    expect(pipe.checkpoint.retired?.segmentStart).toBe(Buffer.byteLength(first));
+
+    // Keep the first line and file size, but extend the END across the old byte offset.
+    writeFileSync(f, first.slice(0, -1) + " ".repeat(Buffer.byteLength(unfinished)) + "\n");
+    const restored = run(f, pipe.checkpoint);
+    expect(restored.of("match")).toHaveLength(1);
+    expect(restored.pipe.checkpoint.retired).toBeUndefined();
+
+    appendFileSync(f, unfinished + END(12));
+    restored.pipe.processFlush();
+    expect(restored.of("match")).toHaveLength(2);
+  });
+
   it("退役后文件被轮转:退役记录作废,之后的增长不会倒回旧偏移重读", () => {
     const f = join(dir(), "WoWCombatLog-1.txt");
     writeFileSync(f, START(0) + cast(1) + cast(2));

@@ -51,6 +51,7 @@ import {
   isRedistributedDamageRow,
 } from "./incomingPressure";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
+import { splitSmokeScreenMitigation } from "./survivalOfTheFittest";
 
 /**
  * counterfactual.ts — mitigation counterfactual accounting (#17b): the
@@ -377,7 +378,9 @@ export function whitelistedIntervalsInDeathWindow(
   // (`withoutImmunityBranchWalls`, ruling R53, pipeline T213)
   for (const iv of withoutImmunityBranchWalls(
     victim,
-    buildAuraIntervals(victim, combat, selfCaster),
+    splitSmokeScreenMitigation(
+      buildAuraIntervals(victim, combat, selfCaster), victim, combat.startTime,
+    ),
     combat.startTime,
   )) {
     if (whitelistKeyOf(iv.spellId) === undefined) continue;
@@ -456,11 +459,13 @@ export function computeMitigationAudit(
     // an ally-applied Flameshaper Obsidian Scales is 15 %, the Evoker's own 30 %.
     const res = resolveMitigation(whitelistKeyOf(iv.spellId) ?? iv.spellId, {
       carrierIsCaster: iv.srcUnitName === victim.name,
+      atMs: combat.startTime + iv.fromS * 1000,
+      application: { sourceId: iv.srcUnitId, targetId: victim.id },
       // the caster by name from the round's roster (talent impact audit
       // 2026-09-26: an ally-cast external was priced without its caster's
       // talents)
       caster:
-        iv.srcUnitName === victim.name
+        iv.srcUnitId === victim.id || iv.srcUnitName === victim.name
           ? victim
           : unitByName(combat.units, iv.srcUnitName),
     });
