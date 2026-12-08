@@ -9794,3 +9794,6 @@ Thermal Void and Fingers of Frost Shatter to Ray of Frost.
 
 v714 (2026-12-07, GH #158): Unrelenting Onslaught reads Executioner stacks
 before the Execute that consumed Sudden Death in the cooldown ledger.
+
+v715 (2026-12-07, GH #179): Wake of Ashes does not extend its Truth's Wake
+duration for a crit at the exact millisecond that the same copy runs out.

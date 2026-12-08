@@ -1467,6 +1467,48 @@ function pressWindowEarlyEnd(
   return { own: own ?? row, startMs, endMs, removed };
 }
 
+/** A recorded end that the Truth's Wake crit walk may use as expiry evidence. */
+function truthsWakeNaturalRemovalMs(
+  unit: ICombatUnit,
+  applied: ICombatUnit["auraEvents"][number],
+  casterRows: ICombatUnit["spellCastEvents"],
+  pressSpellId: string,
+  untilMs: number,
+): number | undefined {
+  const end = auraInstanceEndMs(unit, applied);
+  if (end === undefined || end >= untilMs) return undefined;
+  const copyRows = unit.auraEvents.filter(
+    (a) =>
+      a.spellId === applied.spellId &&
+      a.srcUnitId === applied.srcUnitId &&
+      a.destUnitId === unit.id,
+  );
+  const from = copyRows.indexOf(applied);
+  const to = copyRows.findIndex(
+    (a, i) =>
+      i > from &&
+      a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      a.logLine.timestamp === end,
+  );
+  const start = applied.logLine.timestamp;
+  if (
+    to < 0 ||
+    copyRows
+      .slice(from + 1, to)
+      .some(
+        (a) =>
+          a.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED_DOSE,
+      ) ||
+    restatedRemovalReading(copyRows, to, casterRows, pressSpellId) !== "end" ||
+    auraCutCause(unit, applied) ||
+    removedInDeathTeardown(deathTeardownWindowsMs(unit), end) ||
+    timeStopHeldSeconds(unit, start, (end - start) / 1000, applied)
+  )
+    return undefined;
+  return end;
+}
+
 /** The duration a press's line prints, and the APPLIED row it is read
  * from: the first of `pressAuraCandidates` (bounded by the caster's next
  * press of the spell among `casterRows`) whose talented duration is at least
@@ -1641,6 +1683,16 @@ export function pressDuration(
         onUnitId: unit.id,
         onUnitAuras: unit.auraEvents,
         paramAtMs: Math.max(row.logLine.timestamp, landAt),
+        naturalRemovalMs:
+          row.spellId === "403695" && cast.spellId !== undefined
+            ? truthsWakeNaturalRemovalMs(
+                unit,
+                row,
+                casterRows,
+                cast.spellId,
+                Math.min(nextPressMs ?? Infinity, roundEndAtMs),
+              )
+            : undefined,
       },
     );
     if (base === undefined || base < PRESS_LINE_MIN_DURATION_S) continue;
