@@ -350,6 +350,36 @@ export function hiddenAuraLifeMs(
     : Infinity;
 }
 
+/** Lower bound on the press that put up a re-stated own aura: its first
+ * subsequent row must be REMOVED, and the aura has a finite maximum life.
+ * If the bound falls after the batch, that removal cannot prove a press at
+ * or before the batch. No overlap is inferred through a later application. */
+export function hiddenPressEarliestMs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  auraId: string,
+  latestMs: number,
+  throughMs = Infinity,
+): number | undefined {
+  const life = hiddenAuraLifeMs(auraId, unit, latestMs);
+  if (!Number.isFinite(life)) return;
+  let nextMs = Infinity;
+  let isRemoval = false;
+  for (const aura of unit.auraEvents ?? []) {
+    if (
+      String(aura.spellId) !== auraId ||
+      aura.srcUnitId !== unit.id ||
+      aura.destUnitId !== unit.id
+    )
+      continue;
+    const ms = aura.logLine?.timestamp ?? aura.timestamp;
+    if (ms > latestMs && ms <= throughMs && ms < nextMs) {
+      nextMs = ms;
+      isRemoval = aura.logLine?.event === LogEvent.SPELL_AURA_REMOVED;
+    }
+  }
+  if (isRemoval) return nextMs - life;
+}
+
 /**
  * Is the aura of `row` — an APPLIED of the unit's own aura on itself, one of
  * `rows` (the unit's own rows, re-broadcasts dropped) — already up just

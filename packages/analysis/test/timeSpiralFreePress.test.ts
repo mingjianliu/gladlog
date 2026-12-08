@@ -461,3 +461,120 @@ describe("Time Spiral — the free movement press", () => {
     ).toBe(true);
   });
 });
+
+describe("hidden Sprint under a directly logged Time Spiral grant (#220)", () => {
+  const casterId = "evoker-1";
+  function entry({
+    grantSource = casterId,
+    grantAt = 46_493,
+    castAt = 46_493,
+    removedAt,
+    sprintRemovedAt = 61_708,
+    extraGrantAt,
+    ordinaryPressAt,
+    diedAt,
+    dispelledAt,
+    roundEnd,
+  }: {
+    grantSource?: string;
+    grantAt?: number;
+    castAt?: number;
+    removedAt?: number;
+    sprintRemovedAt?: number;
+    extraGrantAt?: number;
+    ordinaryPressAt?: number;
+    diedAt?: number;
+    dispelledAt?: number;
+    roundEnd?: number;
+  } = {}) {
+    const apply = (id: string, at: number, src = PID) =>
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + at, src, PID, "BUFF");
+    const batch = (at: number) =>
+      [SPRINT, "21562", "2383", "108211", "110310", "359082"].map((id) =>
+        apply(id, at),
+      );
+    const u = rogue(
+      ordinaryPressAt === undefined ? [] : [ordinaryPressAt / 1000],
+      [
+        apply("381754", 1_000, casterId),
+        ...batch(7_418),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, SPRINT, T0 + 12_728, PID, PID, "BUFF"),
+        apply(ROGUE_SPIRAL, grantAt, grantSource),
+        ...batch(51_272),
+        ...(removedAt === undefined ? [] : [removed(ROGUE_SPIRAL, removedAt)]),
+        ...(extraGrantAt === undefined ? [] : [apply(ROGUE_SPIRAL, extraGrantAt, grantSource)]),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, SPRINT, T0 + sprintRemovedAt, PID, PID, "BUFF"),
+      ].sort((a, b) => a.logLine.timestamp - b.logLine.timestamp),
+    );
+    u.spec = CombatUnitSpec.Rogue_Assassination;
+    // Featherfoot extends Sprint to the 12 seconds seen in 63312c97 r0.
+    u.info!.talents = [
+      { id1: 90687, id2: 112575, count: 1 },
+      { id1: 101714, id2: 125615, count: 1 },
+    ];
+    if (diedAt !== undefined)
+      u.deathRecords = [
+        { event: LogEvent.UNIT_DIED, timestamp: T0 + diedAt, parameters: [] },
+      ];
+    if (dispelledAt !== undefined) {
+      const dispel = makeSpellCastEvent("527", T0 + dispelledAt, PID);
+      dispel.logLine.event = LogEvent.SPELL_DISPEL;
+      dispel.extraSpellId = ROGUE_SPIRAL;
+      u.actionIn = [dispel as ISpellEvent];
+    }
+    const caster = makeUnit(casterId, {
+      spellCastEvents: [makeSpellCastEvent("374968", T0 + castAt, "", "", casterId)],
+    });
+    const fight = combatOf(u);
+    fight.units[casterId] = caster;
+    if (roundEnd !== undefined) fight.endTime = T0 + roundEnd;
+    return unitCooldownEntry(u, fight, SPRINT)!;
+  }
+
+  it("keeps the hidden press at its latest and anchors its return to the paid press", () => {
+    const cooldown = entry();
+    const hidden = cooldown.casts.find((c) => c.timeSeconds === 51.272);
+    expect(hidden).toMatchObject({ timedAtLatest: true, freeRecast: true, freeRecastOf: 7.418 });
+    expect(pressReadyAgainAtSeconds(cooldown, 51.272)).toBeCloseTo(58.418, 6);
+    expect(chargeSpendTimesOf(cooldown)).not.toContain(51.272);
+  });
+
+  it.each([
+    ["a grant from a different caster", { grantSource: "another-evoker" }],
+    ["an unpaired re-listing after the cast", { grantAt: 46_800 }],
+    ["a removal before the possible press", { removedAt: 48_000 }],
+    ["a logged natural expiry slightly after ten seconds", { removedAt: 56_497 }],
+    ["a later removal from the same caster", { removedAt: 56_700 }],
+    ["a time window that crosses the grant start", { sprintRemovedAt: 58_000 }],
+    ["a time window that crosses the expiry", { grantAt: 40_493, castAt: 40_493 }],
+    ["a second application in the same window", { extraGrantAt: 49_000 }],
+    ["a previous application still within its lifetime", { extraGrantAt: 44_000 }],
+    ["a logged Sprint in the grant window", { ordinaryPressAt: 47_000 }],
+    ["the recipient dies during the grant", { diedAt: 50_000 }],
+    ["the recipient's grant is dispelled", { dispelledAt: 50_000 }],
+    ["the round ends before grant expiry", { roundEnd: 54_000 }],
+  ] as const)("keeps the press paid given %s", (_name, options) => {
+    const cooldown = entry(options);
+    const hidden = cooldown.casts.find((c) => c.timeSeconds === 51.272);
+    expect(hidden).toMatchObject({ timedAtLatest: true });
+    expect(hidden?.freeRecast).toBeUndefined();
+  });
+});
+
+it("leaves a logged Sprint in the restating millisecond on the existing path", () => {
+  const u = rogue([51.272], [
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, ROGUE_SPIRAL, T0 + 46_493, "evoker-1", PID, "BUFF"),
+    ...[SPRINT, "21562", "2383", "108211", "110310", "359082"].map((id) =>
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + 51_272, PID, PID, "BUFF"),
+    ),
+    makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, SPRINT, T0 + 61_708, PID, PID, "BUFF"),
+  ]);
+  const fight = combatOf(u);
+  fight.units["evoker-1"] = makeUnit("evoker-1", {
+    spellCastEvents: [makeSpellCastEvent("374968", T0 + 46_493, "", "", "evoker-1")],
+  });
+  const cooldown = unitCooldownEntry(u, fight, SPRINT)!;
+  expect(cooldown.casts).toHaveLength(1);
+  expect(cooldown.casts[0]?.timedAtLatest).toBeUndefined();
+  expect(cooldown.casts[0]?.freeRecast).toBeUndefined();
+});

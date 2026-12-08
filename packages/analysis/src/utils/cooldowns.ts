@@ -75,6 +75,7 @@ import { replacedSpellIds } from "../data/talentReplaces";
 import { TALENT_REPLACE_VARIANT_IDS } from "../data/talentReplaceVariants";
 import {
   allyCastTriggersFor,
+  AURA_EXPIRY_LOG_SLACK_MS,
   consumedBuffPressCooldownFor,
   consumedBuffPressMs,
   eventReducedCooldownSeconds,
@@ -91,6 +92,8 @@ import {
   PER_PRESS_OWN_DOSE_MS,
   PER_PRESS_STACK_COOLDOWNS,
   STACKED_RATE_CARRIERS,
+  TIME_SPIRAL_AURA_MS,
+  TIME_SPIRAL_PAIR_MS,
   timeSpiralEchoMs,
   timeSpiralFreePressMs,
   timeSpiralPressInstantMs,
@@ -156,7 +159,7 @@ import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
-import { hiddenPressMs, isPressVariantOf } from "./hiddenPress";
+import { hiddenPressEarliestMs, hiddenPressMs, isPressVariantOf } from "./hiddenPress";
 import {
   incomingPressureEvents,
   isRedistributedDamageRow,
@@ -8039,6 +8042,107 @@ function felbladeRetreatSeparatesPresses(
   return firstHit !== undefined && secondHit !== undefined && firstHit !== secondHit;
 }
 
+/** A directly cast Time Spiral can fund a hidden Sprint whose entire
+ * possible press window is inside that grant, with no other eligible press.
+ * GH #220, 63312c97 r0: 46.493 s grant, Sprint in [48.708, 51.272] s. */
+function hiddenSprintSpiralPresses(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  hidden: readonly ICooldownCast[],
+  roundEndAtMs: number,
+): ICooldownCast[] {
+  const start = combat.startTime;
+  const grants = unit.auraEvents.filter(
+    (row) => row.spellId === "375255" && row.destUnitId === unit.id,
+  );
+  if (!grants.length) return [];
+  const windows = hidden.map((press) => {
+    const latest = start + Math.round(press.timeSeconds * 1000);
+    const earliest =
+      hiddenPressEarliestMs(unit, "2983", latest, roundEndAtMs) ?? -Infinity;
+    return { press, latest, earliest };
+  });
+  const known = unit.spellCastEvents.filter(
+    (row) =>
+      row.spellId === "2983" &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+  const free: ICooldownCast[] = [];
+  for (const grant of grants) {
+    const granted = grant.logLine.timestamp;
+    if (
+      grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      granted < start ||
+      !grant.srcUnitId
+    )
+      continue;
+    const triggerRows = combat.units[grant.srcUnitId]?.spellCastEvents.filter(
+      (row) =>
+        row.spellId === "374968" &&
+        row.srcUnitId === grant.srcUnitId &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        row.logLine.timestamp >= start &&
+        Math.abs(row.logLine.timestamp - granted) <= TIME_SPIRAL_PAIR_MS,
+    );
+    if (triggerRows?.length !== 1) continue;
+    const castAt = triggerRows[0]!.logLine.timestamp;
+    const startEarliest = Math.min(castAt, granted);
+    const startLatest = Math.max(castAt, granted);
+    const expires = startEarliest + TIME_SPIRAL_AURA_MS;
+    // A natural expiry can be logged just after the grant's nominal end.
+    // The press must fit before expiry, but a removal can still rule it out.
+    const observeThrough =
+      startLatest + TIME_SPIRAL_AURA_MS + AURA_EXPIRY_LOG_SLACK_MS;
+    const during = (ms: number) => startEarliest <= ms && ms <= expires;
+    const nextFromCaster = grants.find(
+      (row) =>
+        row.srcUnitId === grant.srcUnitId &&
+        row.logLine.timestamp > granted &&
+        row.logLine.timestamp <= roundEndAtMs,
+    );
+    const otherGrant = grants.some((row) => {
+      if (row === grant) return false;
+      const at = row.logLine.timestamp;
+      return (
+        (startEarliest <= at && at <= observeThrough) ||
+        (at > startEarliest - TIME_SPIRAL_AURA_MS &&
+          at < startEarliest &&
+          (row.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+            row.logLine.event === LogEvent.SPELL_AURA_REFRESH))
+      );
+    });
+    if (
+      observeThrough > roundEndAtMs ||
+      nextFromCaster?.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+      otherGrant ||
+      known.some((row) => during(row.logLine.timestamp)) ||
+      (unit.deathRecords ?? []).some((row) => during(row.timestamp)) ||
+      (unit.actionIn ?? []).some(
+        (row) =>
+          row.destUnitId === unit.id &&
+          row.extraSpellId === "375255" &&
+          (row.logLine.event === LogEvent.SPELL_DISPEL ||
+            row.logLine.event === LogEvent.SPELL_STOLEN) &&
+          startEarliest <= row.logLine.timestamp &&
+          row.logLine.timestamp <= observeThrough,
+      )
+    )
+      continue;
+    const candidates = windows.filter(
+      (w) => w.latest >= startEarliest && w.earliest <= expires,
+    );
+    if (candidates.length !== 1) continue;
+    const candidate = candidates[0]!;
+    if (
+      candidate.earliest > startLatest &&
+      candidate.earliest <= candidate.latest &&
+      candidate.latest < expires
+    )
+      free.push(candidate.press);
+  }
+  return free;
+}
+
 function buildCooldownEntry(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
@@ -8374,6 +8478,14 @@ function buildCooldownEntry(
       ),
     ),
   );
+  if (spell.spellId === "2983" && hiddenRawCasts.length)
+    for (const cast of hiddenSprintSpiralPresses(
+      unit,
+      combat,
+      hiddenRawCasts,
+      roundEndAtMs,
+    ))
+      spiralFree.add(cast);
   // An empowered press logs its SPELL_CAST_SUCCESS at the empower START; a
   // hold that ended in SPELL_EMPOWER_INTERRUPT went out never and started no
   // cooldown (GH #183, 605-file subsets, one-charge evokers: 0 of 872

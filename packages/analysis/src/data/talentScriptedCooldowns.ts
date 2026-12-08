@@ -2199,7 +2199,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
 export const EVENT_HIT_SAME_USE_MS = 300;
 
 /** A logged removal this close to the DB2 duration can be natural expiry. */
-const AURA_EXPIRY_LOG_SLACK_MS = 100;
+export const AURA_EXPIRY_LOG_SLACK_MS = 100;
 
 /**
  * When an aura of `auraIds` the unit sourced ended (epoch ms, ascending) —
@@ -4334,7 +4334,7 @@ export const TIME_SPIRAL_PAIR_MS = 50;
  * 375258), and how far short of it a REMOVED still reads as the aura running
  * out (`rowAfterRemovedMs` rows; 605 | 1215 warrior rows: the 3 | 18 consumed
  * ones end 1.3–8.9 s in, the 7 | 17 others at 9.98–10.02 s) */
-const TIME_SPIRAL_AURA_MS = 10_000;
+export const TIME_SPIRAL_AURA_MS = 10_000;
 
 /** The instants (ms) `unit` pressed `spellId` for free under Time Spiral:
  * a cast row of the spell followed within `TIME_SPIRAL_PAIR_MS` by the

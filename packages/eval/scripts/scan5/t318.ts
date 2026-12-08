@@ -75,10 +75,9 @@ import {
   unitCooldownEntry,
   yardsBetweenAt,
 } from "@gladlog/analysis/src/utils/cooldowns";
-import { hiddenAuraLifeMs } from "@gladlog/analysis/src/utils/hiddenPress";
+import { hiddenPressEarliestMs } from "@gladlog/analysis/src/utils/hiddenPress";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
-import { LogEvent } from "@gladlog/parser-compat";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
@@ -127,20 +126,10 @@ function undatedEarliestS(
   startMs: number,
 ): number | undefined {
   const atMs = startMs + cast.timeSeconds * 1000;
-  const life = hiddenAuraLifeMs(auraId, u, atMs);
-  if (!Number.isFinite(life)) return undefined;
-  const next = ((u.auraEvents ?? []) as any[])
-    .filter(
-      (a) =>
-        String(a.spellId) === auraId &&
-        a.srcUnitId === u.id &&
-        a.destUnitId === u.id &&
-        tsOf(a) > atMs,
-    )
-    .sort((a, b) => tsOf(a) - tsOf(b))[0];
-  if (!next || next.logLine.event !== LogEvent.SPELL_AURA_REMOVED)
-    return undefined;
-  return Math.min(cast.timeSeconds, (tsOf(next) - life - startMs) / 1000);
+  const earliestMs = hiddenPressEarliestMs(u, auraId, atMs);
+  return earliestMs === undefined
+    ? undefined
+    : Math.min(cast.timeSeconds, (earliestMs - startMs) / 1000);
 }
 
 /** the entry as it stood before `t`: its later presses out, and the charge

@@ -9811,3 +9811,8 @@ the Bronze through the same caster's first logged resync of that aura.
 v719 (2026-12-08, GH #220): Assassination Sprint recovers at half speed
 while affected by Delirium. Across 28 archives, T318 found 2/25 → 0/25
 contradictory cooldown refusals and 0/19 → 0/19 early re-presses.
+
+v720 (2026-12-08, GH #220): a hidden Sprint entirely inside a directly
+logged Time Spiral grant can use the free press and keep the prior paid
+Sprint's cooldown. Across 134 archives, T318 early re-presses fell from
+26/678 to 25/678, with contradictory refusals at 0/3,382 in both runs.

@@ -6402,6 +6402,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/hiddenPress.ts`,
+    symbol: "hiddenPressEarliestMs",
+    mod: hiddenPress,
+  },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
     symbol: "isReforestationWithoutRemovalAt",
     mod: hiddenPress,
   },
