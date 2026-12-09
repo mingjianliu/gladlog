@@ -333,7 +333,12 @@ describe("hpAtPress", () => {
   });
 
   describe("T495 codex 85-tk-L6-T495-1：自己按出的治疗——按治疗者的施法行认、不认按键本身、不认伴随行", () => {
-    const sampleAt = (id: string, ms: number, lineIndex: number, cur: number) => ({
+    const sampleAt = (
+      id: string,
+      ms: number,
+      lineIndex: number,
+      cur: number,
+    ) => ({
       ...sample(id, 0, cur),
       timestamp: T0 + ms,
       logLine: { timestamp: T0 + ms, parameters: [], lineIndex },
@@ -620,6 +625,72 @@ describe("hpAtPress", () => {
     expect(
       hpAtPress(u as never, T0 + 43_000, { spellId: DP, srcUnitId: "P" }),
     ).toBe(81);
+  });
+
+  it("T552（GH #268 F2）：光环行与它带的治疗领先施法行 74 ms，仍按光环行锚定，读治疗前（b7f63b92 2:38 Survival of the Fittest → Exhilaration）", () => {
+    const SOTF = "264735";
+    const EXH = "109304";
+    const row = (s: number, lineIndex: number, cur: number) => ({
+      ...sample("P", s, cur, 1_163_478),
+      logLine: {
+        timestamp: T0 + Math.round(s * 1000),
+        parameters: [],
+        lineIndex,
+      },
+    });
+    // two earlier presses log aura + heal + cast in one ms (1:05, 2:26)
+    const ACTS = [
+      { aura: 65_000, cast: 65_000 },
+      { aura: 146_000, cast: 146_000 },
+      { aura: 158_144, cast: 158_218 },
+    ];
+    const u = {
+      ...unit(
+        // the heal's own row (line 91) carries the healed reading
+        [row(158.143, 85, 836_967), row(158.144, 92, 994_036)],
+        ACTS.map((a, i) => ({
+          spellId: EXH,
+          srcUnitId: "P",
+          logLine: {
+            timestamp: T0 + a.aura,
+            parameters: [],
+            lineIndex: 11 + 40 * i,
+          },
+        })),
+      ),
+      auraEvents: ACTS.map((a, i) => ({
+        spellId: SOTF,
+        srcUnitId: "P",
+        destUnitId: "P",
+        logLine: {
+          event: LogEvent.SPELL_AURA_APPLIED,
+          timestamp: T0 + a.aura,
+          parameters: [],
+          lineIndex: 10 + 40 * i,
+        },
+      })),
+      spellCastEvents: ACTS.map((a, i) => ({
+        spellId: SOTF,
+        srcUnitId: "P",
+        logLine: {
+          event: LogEvent.SPELL_CAST_SUCCESS,
+          timestamp: T0 + a.cast,
+          parameters: [],
+          lineIndex: 13 + 40 * i,
+        },
+      })),
+    };
+    const press = { spellId: SOTF, srcUnitId: "P" };
+    // 836,967 / 1,163,478 = 71.9 %, not the post-heal 85 %
+    expect(hpAtPress(u as never, T0 + 158_218, press)).toBe(72);
+    // one activation alone is no rule: the heal stays (a coincidence)
+    const alone = {
+      ...u,
+      healIn: [u.healIn[2]],
+      auraEvents: [u.auraEvents[2]],
+      spellCastEvents: [u.spellCastEvents[2]],
+    };
+    expect(hpAtPress(alone as never, T0 + 158_218, press)).toBe(85);
   });
 
   it("fact9 D18：按键光环行与它触发的治疗同毫秒、光环行在前，也认这次治疗（4e8cabf7 1:10 Survival of the Fittest → Exhilaration）", () => {

@@ -2696,6 +2696,13 @@ export function hpAtPress(
    * cast row */
   const selfPressedLines: number[] = [];
   const healIns = unit.healIn ?? [];
+  const pressAuraRows = (unit.auraEvents ?? []).filter(
+    (a) =>
+      a.spellId === cast.spellId &&
+      a.srcUnitId === cast.srcUnitId &&
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+  );
   for (const h of healIns) {
     const t = h.logLine.timestamp;
     // a press's first HoT tick rides its aura, which can lead the cast row
@@ -2704,9 +2711,16 @@ export function hpAtPress(
     // Regeneration APPLIED + first tick at .490, cast row .545 — 55 ms, the
     // line read the post-tick 42 % for a 33.7 % press)
     const periodic = h.logLine.event === LogEvent.SPELL_PERIODIC_HEAL;
-    const leadMs = periodic
-      ? AURA_BEFORE_CAST_ROW_MAX_MS
-      : PRESS_EFFECT_LEAD_MS;
+    // …and so does a direct heal in the ms of the press's own aura row: the
+    // activation is anchored on that row, which may lead the cast row by the
+    // same lag (pipeline T552, GH #268 F2: b7f63b92 2:38.144, Survival of
+    // the Fittest's APPLIED and the Exhilaration heal it carries 74 ms
+    // before the cast row — read the healed 85 % for a 72 % press). Whether
+    // such a heal is the press's own is still the pairing rule's below.
+    const leadMs =
+      periodic || pressAuraRows.some((a) => a.logLine.timestamp === t)
+        ? AURA_BEFORE_CAST_ROW_MAX_MS
+        : PRESS_EFFECT_LEAD_MS;
     if (t < pressMs - leadMs || t > pressMs) continue;
     const ownEffect = isOwnEffect(h);
     // …or a direct heal its own aura's row follows in the same ms (a heal
@@ -2728,13 +2742,6 @@ export function hpAtPress(
     // own spell was pressed there is that press's, its aura copy no
     // activation of ours (an Exhilaration's Survival of the Fittest copy,
     // codex 20-F24-11 #1).
-    const pressAuraRows = (unit.auraEvents ?? []).filter(
-      (a) =>
-        a.spellId === cast.spellId &&
-        a.srcUnitId === cast.srcUnitId &&
-        (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-          a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
-    );
     const auraRowAfter = pressAuraRows.some(
       (a) =>
         a.logLine.timestamp === t &&
