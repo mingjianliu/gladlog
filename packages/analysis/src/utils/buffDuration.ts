@@ -153,6 +153,19 @@ export const TIMEWALKER_LENGTHENED_IDS: ReadonlySet<string> = new Set([
   "459574", // Imminent Destruction
 ]);
 
+/**
+ * Target copies of 374968 whose observed lives support the same Timewalker
+ * floor as 375234. They are separate from the DB2 mask above. GH #179:
+ * excluding Time Stop, lives >10.6 s by spec (Aug/Dev/Pres):
+ * Druid 1/5, 0/40, 0/39; Priest 9/19, 0/120, 0/16; Shaman 2/3, 0/29, 0/37.
+ * Only the press's selected copy has this evidence.
+ */
+export const TIME_SPIRAL_PRESS_FLOOR_COPY_IDS: ReadonlySet<string> = new Set([
+  "375230", // Druid
+  "375254", // Priest
+  "375256", // Shaman
+]);
+
 /** Does this caster's copy of the aura run past its printed length by an
  * amount the log cannot price (`TIMEWALKER_LENGTHENED_IDS`)? The renderers
  * print the length as a floor (`lasts 10s+`) and the gates that re-read it

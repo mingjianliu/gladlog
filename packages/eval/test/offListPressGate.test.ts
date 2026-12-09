@@ -487,3 +487,28 @@ describe("offListPressLine — a press logged under its button's alias (bundle C
     expect(seen[0]!.detail).toContain("pressed 3:16");
   });
 });
+
+it("GH #179: scan5 reads the Timewalker floor from the same Time Spiral copy as the producer", () => {
+  const line = "0:10  [PRESS]   1(Evoker) (Augmentation Evoker): Time Spiral (lasts 10s, 120s cd)";
+  const evoker = {
+    id: "p1",
+    name: "Evoker",
+    spec: CombatUnitSpec.Evoker_Augmentation,
+    spellCastEvents: [{ ...cast("374968", 10_000), destUnitId: "p2" }],
+    auraEvents: [],
+  };
+  const priest = {
+    id: "p2",
+    auraEvents: [
+      { ...aura(LogEvent.SPELL_AURA_APPLIED, "375254", 10_000), destUnitId: "p2" },
+      { ...aura(LogEvent.SPELL_AURA_REMOVED, "375254", 10_900 + 10_000), destUnitId: "p2" },
+    ],
+    actionOut: Array.from({ length: 54 }, (_, i) =>
+      cast("1", 10_100 + i * 200),
+    ),
+  };
+  const check = (unit: typeof evoker) =>
+    scan(unit, [line], priest).filter(({ kind }) => kind === "lastsBeyond");
+  expect(check({ ...evoker, spec: CombatUnitSpec.Evoker_Devastation })).toHaveLength(1);
+  expect(check(evoker)).toHaveLength(0);
+});

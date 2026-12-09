@@ -55,6 +55,7 @@ import {
 import {
   buffDurationIsFloorForCaster,
   buffFullDurationForCaster,
+  TIME_SPIRAL_PRESS_FLOOR_COPY_IDS,
 } from "./buffDuration";
 import { printsAsControlPress } from "./castMissRows";
 import { castParamPartsAt } from "./castParam";
@@ -1805,7 +1806,11 @@ export function pressDuration(
       return undefined;
     return {
       durationSeconds: len,
-      floor: buffDurationIsFloorForCaster(row.spellId!, caster),
+      floor:
+        buffDurationIsFloorForCaster(row.spellId!, caster) ||
+        (cast.spellId === "374968" &&
+          TIME_SPIRAL_PRESS_FLOOR_COPY_IDS.has(row.spellId!) &&
+          buffDurationIsFloorForCaster("375234", caster)),
       unit,
       row,
       followUps,

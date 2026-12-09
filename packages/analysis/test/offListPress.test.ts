@@ -2020,3 +2020,29 @@ describe("T492: offKitControlCooldowns (codex 85-tk-L8-T492-1 #1)", () => {
     ]);
   });
 });
+
+describe("GH #179: Time Spiral's observed Timewalker copies", () => {
+  it.each(["375230", "375254", "375256"])(
+    "uses the 10-second floor for an Augmentation caster's %s copy only",
+    (id) => {
+      for (const spec of [
+        CombatUnitSpec.Evoker_Augmentation,
+        CombatUnitSpec.Evoker_Devastation,
+        CombatUnitSpec.Evoker_Preservation,
+      ]) {
+        const at = 1_000_000;
+        const cast = makeSpellCastEvent("374968", at, "ally", "Ally", "ev");
+        const ev = makeUnit("ev", { spec, spellCastEvents: [cast] });
+        const ally = makeUnit("ally", {
+          auraEvents: [
+            makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, at, "ev", "ally", "BUFF"),
+          ],
+        });
+        expect(pressDuration(ev, ev.spellCastEvents[0]!, [ev, ally], ev.spellCastEvents)).toMatchObject({
+          durationSeconds: 10,
+          floor: spec === CombatUnitSpec.Evoker_Augmentation,
+        });
+      }
+    },
+  );
+});
