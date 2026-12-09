@@ -424,14 +424,16 @@ const hpReadingRowsCache = new WeakMap<IAdvancedAction[], IAdvancedAction[]>();
 
 /** The rows a point HP reading may stand on: every row up to the unit's
  * leaving the arena (`arenaLeaveCutIndex`), a stale-max one read over its new
- * max (`hpReadingMaxHp`, fact10 D18 / D33 — it used to be dropped). */
+ * max (`hpReadingMaxHp`, fact10 D18 / D33 — it used to be dropped), and none
+ * on neither scale (`neitherScaleHpRows`, T551). */
 export function hpReadingRows(unit: LeaveUnit): IAdvancedAction[] {
   const rows = getSortedAdvancedActions(unit);
   const cut = arenaLeaveCutIndex(unit);
-  if (cut >= rows.length) return rows;
+  const neither = neitherScaleHpRows(unit);
+  if (cut >= rows.length && neither.size === 0) return rows;
   const hit = hpReadingRowsCache.get(rows);
   if (hit) return hit;
-  const out = rows.slice(0, cut);
+  const out = rows.slice(0, cut).filter((a) => !neither.has(a));
   hpReadingRowsCache.set(rows, out);
   return out;
 }
