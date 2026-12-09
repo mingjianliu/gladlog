@@ -126,8 +126,8 @@ describe("T625: an enemy area control that hit nobody", () => {
       friends: [owner],
       pid: () => "1(HPaladin)",
       enemyPid: () => "4(FDKnight)",
-      addEntry: (_t: number, l: string) => {
-        lines.push(l);
+      addEntry: (_t, ...l) => {
+        lines.push(l[0] as string);
         return true;
       },
       entries: [],

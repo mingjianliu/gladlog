@@ -47,6 +47,7 @@ import {
 } from "@gladlog/analysis/src/utils/offListPress";
 
 import { type IRoundCtx, nameOf, secOf, tsOf } from "./ctx";
+import { withoutHitNobody } from "./offListPress";
 import { producerPressMs } from "./producerPress";
 
 export const CHECKS = ["setCooldownBack", "setFadeWhileUp"] as const;
@@ -100,7 +101,7 @@ function offListPressesOf(ctx: IRoundCtx): IOffListPress[] {
 function runCooldown(ctx: IRoundCtx): void {
   spells ??= cooldownSpells();
   for (const line of ctx.lines) {
-    const m = PRESS_LINE.exec(line);
+    const m = PRESS_LINE.exec(withoutHitNobody(line));
     if (!m) continue;
     const spell = spells.get(m[4]!.trim());
     if (!spell) continue;

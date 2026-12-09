@@ -69,6 +69,7 @@ import * as friendlyUtilityPress from "@gladlog/analysis/src/context/timelineSec
 import * as healerCastGapFiller from "@gladlog/analysis/src/context/timelineSections/healerCastGapFiller";
 import * as timelineKick from "@gladlog/analysis/src/context/timelineSections/kick";
 import * as minorDispelsSection from "@gladlog/analysis/src/context/timelineSections/minorDispels";
+import * as offListPressSection from "@gladlog/analysis/src/context/timelineSections/offListPress";
 import * as timelineSetup from "@gladlog/analysis/src/context/timelineSections/setup";
 import * as stasisSection from "@gladlog/analysis/src/context/timelineSections/stasis";
 import * as unitLabel from "@gladlog/analysis/src/context/unitLabel";
@@ -2034,6 +2035,16 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/offListPress.ts`,
     symbol: "isOffListPressId",
     mod: offListPress,
+  },
+  {
+    file: `${A}/utils/offListPress.ts`,
+    symbol: "areaControlPressHitNobody",
+    mod: offListPress,
+  },
+  {
+    file: `${A}/context/timelineSections/offListPress.ts`,
+    symbol: "OFF_LIST_PRESS_HIT_NOBODY_TAG",
+    mod: offListPressSection,
   },
   {
     file: `${A}/utils/offListPress.ts`,

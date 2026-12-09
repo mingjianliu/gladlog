@@ -40,6 +40,7 @@ import {
 } from "@gladlog/analysis/src/data/hasteScaledCooldowns";
 
 import { type IRoundCtx, nameOf } from "./ctx";
+import { withoutHitNobody } from "./offListPress";
 
 export const CHECKS = ["hasteScaledExactBack"] as const;
 
@@ -91,7 +92,7 @@ export function run(ctx: IRoundCtx): void {
       }
       return;
     }
-    const p = PRESS.exec(l);
+    const p = PRESS.exec(withoutHitNobody(l));
     if (p) {
       const u = p[1] !== undefined ? ctx.owner : ctx.unitOfPid(p[3]);
       const name = p[1] ?? p[4]!;

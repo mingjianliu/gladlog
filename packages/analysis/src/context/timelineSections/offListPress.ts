@@ -26,6 +26,10 @@ import { fmtTime } from "../../utils/renderGrid";
 import type { TimelineCtx } from "./ctx";
 
 export const OFF_LIST_PRESS_TAG = "[PRESS]";
+/** T625 (ruling R177): the tail of a `[PRESS]` line whose enemy roster area
+ * control reached no one (`areaControlPressHitNobody`). The gates read the
+ * line without it (scan5 `offListPress` / `t35` / `t111`). */
+export const OFF_LIST_PRESS_HIT_NOBODY_TAG = "(hit nobody)";
 
 /** The legend of a `[PRESS]` line that carries `[pressed while unseen]`
  * (pipeline T483), printed when one does. */
@@ -152,7 +156,7 @@ export function emitOffListPressEntries(
       p.unseen ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}` : ""
     }${
       // T625 (ruling R177): an enemy area control that reached no one
-      p.hitNobody ? " (hit nobody)" : ""
+      p.hitNobody ? ` ${OFF_LIST_PRESS_HIT_NOBODY_TAG}` : ""
     }`;
     const line =
       p.unit.id === owner.id

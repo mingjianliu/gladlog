@@ -5,6 +5,9 @@
  * cooldown and the duration worked out before the line is printed).
  *
  * Check `offListPressLine`, kinds:
+ *  - `hitNobodyButReached`: the line ends `(hit nobody)` (T625, ruling R177)
+ *    and the press it stands on reached a unit (`areaControlPressHitNobody`,
+ *    the producer's predicate, says no); the line is read without the tail;
  *  - `noPress`: no SPELL_CAST_SUCCESS of the named spell by that unit in the
  *    line's second (a button whose press logs only its aura —
  *    `NO_CAST_LOG_PRESS_IDS`, fact11 D42 — the ledger's aura-read press);
@@ -62,6 +65,7 @@
  * Truth is the log's rows; the parse of the line is the only shared part.
  */
 import { BUFF_FADE_EARLY_TOLERANCE_S } from "@gladlog/analysis/src/context/timelineHelpers";
+import { OFF_LIST_PRESS_HIT_NOBODY_TAG } from "@gladlog/analysis/src/context/timelineSections/offListPress";
 import { NO_CAST_LOG_PRESS_IDS } from "@gladlog/analysis/src/data/auraActivation";
 import { SHARED_CHARGE_CATEGORY } from "@gladlog/analysis/src/data/sharedChargeGenerated";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
@@ -86,6 +90,7 @@ import {
   hiddenPressMs,
 } from "@gladlog/analysis/src/utils/hiddenPress";
 import {
+  areaControlPressHitNobody,
   auraCutCause,
   extractOffListPresses,
   lineStatesPress,
@@ -239,10 +244,22 @@ function unseenPressRows(unit: any, name: string, ctx: IRoundCtx): any[] {
 }
 
 const UNSEEN_SUFFIX = ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`;
+/** T625: the tail of an enemy area control that reached no one */
+export const HIT_NOBODY_SUFFIX = ` ${OFF_LIST_PRESS_HIT_NOBODY_TAG}`;
+/** a `[PRESS]` line read without T625's `(hit nobody)` tail (it follows the
+ * fields' parenthesis, so a reader of `name (fields)` takes the line without
+ * it — scan5 `t35` / `t111` read it so too) */
+export function withoutHitNobody(line: string): string {
+  return line.endsWith(HIT_NOBODY_SUFFIX)
+    ? line.slice(0, -HIT_NOBODY_SUFFIX.length)
+    : line;
+}
 
 export interface IMatchedPress {
   /** the line carries `[pressed while unseen]` (T483) */
   unseen: boolean;
+  /** the line ends `(hit nobody)` (T625) */
+  hitNobody: boolean;
   line: string;
   m: RegExpExecArray;
   second: number;
@@ -269,7 +286,10 @@ export function matchPressLines(ctx: IRoundCtx): {
   for (const line of ctx.lines) {
     // the unseen tag follows the parenthesis: read the line without it
     const unseen = line.includes(UNSEEN_SUFFIX);
-    const m = PRESS_LINE.exec(unseen ? line.replace(UNSEEN_SUFFIX, "") : line);
+    // T625's `(hit nobody)` tail follows the fields' parenthesis too
+    const hitNobody = line.endsWith(HIT_NOBODY_SUFFIX);
+    const bare = withoutHitNobody(line);
+    const m = PRESS_LINE.exec(unseen ? bare.replace(UNSEEN_SUFFIX, "") : bare);
     if (!m) continue;
     const second = secOf(m[1]!);
     const unit = m[2] ? ctx.owner : ctx.unitOfPid(m[3]!);
@@ -337,7 +357,7 @@ export function matchPressLines(ctx: IRoundCtx): {
         !unreleasedHoldMs(unit, String(c.spellId), [tsOf(c)]).length,
     )[k];
     if (press && /\bfree press\b/.test(m[5] ?? "")) freeRows.add(press);
-    matched.push({ unseen, line, m, second, unit, presses, press });
+    matched.push({ unseen, hitNobody, line, m, second, unit, presses, press });
   }
   return { matched, freeRows };
 }
@@ -502,6 +522,25 @@ export function run(ctx: IRoundCtx): void {
       );
       continue;
     }
+    // T625 (ruling R177): `(hit nobody)` re-read on the press the line
+    // stands on, by the producer's predicate (`areaControlPressHitNobody`:
+    // no aura of it applied or refreshed, no miss, no damage, in its window)
+    if (
+      one.hitNobody &&
+      !areaControlPressHitNobody(
+        unit,
+        press,
+        (ctx.players ?? []) as ICombatUnit[],
+      )
+    )
+      ctx.violate(
+        "offListPressLine",
+        "hitNobodyButReached",
+        at0,
+        `${ctx.roundKey}|${m[3] ?? "you"}|${name}|${second}`,
+        `${name} at ${fmtS(second)}: the press reached a unit`,
+        line,
+      );
     if (one.unseen) {
       // a press the log wrote is not one made unseen (codex
       // 85-tk-L1-T483-1 #5): raw rows, by the button's name
