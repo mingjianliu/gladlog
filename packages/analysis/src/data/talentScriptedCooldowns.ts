@@ -364,6 +364,23 @@ export interface IEventCooldownReduction {
     auraIds: readonly string[];
     atOwnHitIds: readonly string[];
   };
+  /** "X reduces the cooldown … for each unique target struck, up to N sec",
+   * for a channel that pulses (Spinning Crane Kick): a use is the unit's own
+   * cast of `byCastIds`, its rows the landed hits of `hitIds`
+   * (`landedHitRows`) from the cast to the next cast of `byCastIds` or
+   * `windowMs`. ONE trigger per use that shows all its `pulses` (hit
+   * instants more than `CHANNEL_PULSE_GAP_MS` apart), at the last pulse:
+   * `seconds` × the distinct units struck, at most `maxTargets` of them. A
+   * channel the log shows fewer pulses of gives nothing (pipeline T530: the
+   * corpus has no refused press that tells a cut channel's return apart).
+   * `channelTargetTriggers`. */
+  triggerChannelTargets?: {
+    byCastIds: readonly string[];
+    hitIds: readonly string[];
+    pulses: number;
+    windowMs: number;
+    maxTargets: number;
+  };
   /** "Mass Disintegrate … for each target struck": a use is the unit's own
    * cast of `byCastIds` that consumed `auraIds` within `withinMs` of it. One
    * trigger per distinct unit its rows of `hitIds` reached — damage, periodic
@@ -1710,6 +1727,35 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     },
     seconds: 2,
     note: "Xuen's Battlegear — a Rising Sun Kick critical strike: Fists of Fury −2 s (the PvP value)",
+  },
+  // Xuen's Battlegear (392993), the Spinning Crane Kick half (pipeline T530,
+  // GH #234): "Spinning Crane Kick reduces the cooldown of Fists of Fury by
+  // ${$s4/1000}.1 sec for each unique target struck, up to ${$s5/1000}.1
+  // sec." DB2 12.1.7.71319: SpellEffect 1310867 (#3, a dummy, no mask — the
+  // tooltip names both spells) base 500 ms × PvpMultiplier 0.5 = 0.25 s a
+  // target, 1310868 (#4) base 2500 × 0.5 = 1.25 s at most: 5 targets. The
+  // channel 101546 pulses its damage 107270 four times (the cast's instant
+  // and three periodic triggers). Corpus (the issue's 12-08 replay, 104
+  // logs): Fists of Fury 35.682 s, a Spinning Crane Kick at 42.602 s whose
+  // four pulses struck 4 distinct units in 12 rows, a refused press at
+  // 53.340 s and the next one through at 53.533 s — back at 54.539 s
+  // without the row, 53.539 s with it. Per hit row, or the PvE 0.5 s a
+  // target, lets the refused press through. A channel cut short has no
+  // such pair to read, and gets nothing. The talent's Rising Sun Kick half
+  // is its own row (T529).
+  "392993:sck": {
+    talentSpellId: "392993",
+    targets: ["113656"],
+    triggerCastIds: [],
+    triggerChannelTargets: {
+      byCastIds: ["101546"],
+      hitIds: ["107270"],
+      pulses: 4,
+      windowMs: 2000,
+      maxTargets: 5,
+    },
+    seconds: 0.25,
+    note: "Xuen's Battlegear — a full Spinning Crane Kick: Fists of Fury −0.25 s per unique target struck, up to 1.25 s",
   },
   // RESETS.
   // Zenith (1249625): "Activating Zenith resets the remaining cooldown on
@@ -3290,6 +3336,7 @@ export function eventTriggersFor(
             ...(r.triggerBuffedUseTargets
               ? buffedUseTargetTriggers(unit, r, holds)
               : []),
+            ...(r.triggerChannelTargets ? channelTargetTriggers(unit, r) : []),
             ...(r.triggerCastDose
               ? castDoseTriggerTimesMs(unit, r.triggerCastDose).map((atMs) => ({
                   atMs,
@@ -3778,6 +3825,56 @@ export function auraConsumedTriggers(
         ...(earnedAtMs !== t ? { earnedAtMs } : {}),
       });
   }
+  return out;
+}
+
+/** Hit rows of one pulse of a channel share an instant; rows further apart
+ * than this are different pulses (`triggerChannelTargets`). Spinning Crane
+ * Kick pulses every 0.5 s ÷ haste: 0.25 s apart at 100 % haste. */
+export const CHANNEL_PULSE_GAP_MS = 100;
+
+/** The one trigger of each completed channel (`triggerChannelTargets`). */
+export function channelTargetTriggers(
+  unit: Pick<ICombatUnit, "spellCastEvents" | "damageOut"> &
+    Partial<Pick<ICombatUnit, "missesOut">>,
+  r: Pick<IEventCooldownReduction, "triggerChannelTargets" | "seconds">,
+): IEventTrigger[] {
+  const c = r.triggerChannelTargets;
+  if (!c) return [];
+  const per = typeof r.seconds === "number" ? r.seconds : r.seconds.base;
+  const casts = unit.spellCastEvents
+    .filter(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.byCastIds.includes(String(e.spellId)),
+    )
+    .map((e) => e.logLine.timestamp)
+    .sort((a, b) => a - b);
+  const hits = landedHitRows(unit, c.hitIds)
+    .map((e) => ({ t: e.logLine.timestamp, dest: e.destUnitId }))
+    .sort((a, b) => a.t - b.t);
+  const out: IEventTrigger[] = [];
+  casts.forEach((castMs, i) => {
+    const untilMs = Math.min(
+      castMs + c.windowMs,
+      casts[i + 1] ?? Number.POSITIVE_INFINITY,
+    );
+    const own = hits.filter((h) => h.t >= castMs && h.t < untilMs);
+    let pulses = 0;
+    let last = Number.NEGATIVE_INFINITY;
+    const units = new Set<string>();
+    for (const h of own) {
+      if (h.t - last > CHANNEL_PULSE_GAP_MS) pulses++;
+      last = h.t;
+      // a row that names no destination is not evidence of another unit
+      if (h.dest) units.add(h.dest);
+    }
+    if (pulses < c.pulses || units.size === 0) return;
+    out.push({
+      atMs: last,
+      seconds: per * Math.min(units.size, c.maxTargets),
+    });
+  });
   return out;
 }
 

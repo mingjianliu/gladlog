@@ -8,7 +8,8 @@
  *
  * This is a FLOOR on the unit's haste, never its haste: spec passives that
  * add a percent, procs and buffs (Borrowed Time, Power Infusion …) and rating
- * gained during the round are not in it. A cooldown priced with it is the
+ * gained during the round are not in it. A talent that is a flat percent
+ * the whole round is the exception (`PASSIVE_HASTE_TALENTS`, T530). A cooldown priced with it is the
  * latest the spell can be back, not when it is back. Corpus check (T369,
  * 605 + 1215 raw logs): hard-cast speed over the rating-only prediction has a
  * median of 1.00–1.07 for most specs, 1.14–1.64 for some (part of that is
@@ -140,4 +141,35 @@ export function hasteRatingRead(
   unit: Parameters<typeof hasteRatingOf>[0],
 ): boolean {
   return ratingHasteFactorOf(unit) !== undefined;
+}
+
+/**
+ * Talents that are a flat percent of haste the whole round (pipeline T530,
+ * GH #234): the rating floor leaves a spec's passive percent out, and a
+ * holder's haste-scaled cooldown read late by exactly that percent. Talent
+ * spell id → percent, multiplied onto the rating factor
+ * (`passiveHasteFactorOf`).
+ *
+ *  - Veteran's Eye 450987 (Monk, Shado-Pan): "Haste increased by 5%". DB2
+ *    12.1.7.71319 SpellEffect 1151269 — aura 193 (all haste), base 5, PvP
+ *    multiplier 1, no class mask (it is the unit's haste, not one spell's),
+ *    a passive with no duration.
+ *
+ * Hand list: registered in curatedIdRegistry. A talent that grants haste
+ * only while something is up (a stacking buff, a proc) does not belong
+ * here.
+ */
+export const PASSIVE_HASTE_TALENTS: Readonly<Record<string, number>> = {
+  "450987": 5,
+};
+
+/** The product of (1 + percent) over the `PASSIVE_HASTE_TALENTS` the unit
+ * holds (`holds`: the ledger's ownership question); 1 with none. */
+export function passiveHasteFactorOf(
+  holds: (talentId: string) => boolean,
+): number {
+  let f = 1;
+  for (const [talentId, pct] of Object.entries(PASSIVE_HASTE_TALENTS))
+    if (holds(talentId)) f *= 1 + pct / 100;
+  return f;
 }

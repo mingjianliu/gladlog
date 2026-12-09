@@ -36,7 +36,10 @@ import {
   CURATED_ABILITY_FACTS,
 } from "../data/curatedAbilityFacts";
 import { DISCOVERY_TAG_RULES } from "../data/discoveryRules";
-import { ratingHasteFactorOf } from "../data/hasteRating";
+import {
+  passiveHasteFactorOf,
+  ratingHasteFactorOf,
+} from "../data/hasteRating";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
 import { isHealerHeldOffensive } from "../data/healerHeldOffensive";
 import {
@@ -6552,9 +6555,18 @@ export function unitCooldownOf(
   // latest it can be back, now nearer the truth. Divided here, the one
   // per-unit arithmetic, so the ledger and every outside reader move
   // together; a rate window of the unit's own multiplies on top.
-  const hasteFactor = isHasteScaledCooldown(spellId, unit.spec)
+  // …times the flat percent of a talent held the whole round
+  // (`PASSIVE_HASTE_TALENTS`, T530: Veteran's Eye 5 %) — haste sources
+  // multiply. Only on a readable rating: without it the unit's haste is
+  // unknown, and the entry stays unpriced as before.
+  const ratingFactor = isHasteScaledCooldown(spellId, unit.spec)
     ? ratingHasteFactorOf(unit)
     : undefined;
+  const hasteFactor =
+    ratingFactor === undefined
+      ? undefined
+      : ratingFactor *
+        passiveHasteFactorOf((t) => unitHoldsScriptedTalent(unit, t));
   if (hasteFactor !== undefined && hasteFactor > 1 && cooldownSeconds > 0)
     return {
       cooldownSeconds: cooldownSeconds / hasteFactor,

@@ -339,6 +339,7 @@ import {
   ENEMY_HEAL_CD_IDS,
   ENEMY_HEAL_CD_ROSTER_ELSEWHERE,
 } from "./enemyHealCds";
+import { PASSIVE_HASTE_TALENTS } from "./hasteRating";
 import { HEALER_HELD_OFFENSIVE_SPEC } from "./healerHeldOffensive";
 import { HEALING_VERDICTS, PROPOSED_HEALING_VERDICTS } from "./healingVerdicts";
 import {
@@ -678,6 +679,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     ...LOOSE_IMPACT_IDS.keys(),
     ...[...LOOSE_IMPACT_IDS.values()].flat(),
   ]),
+  // T530 (GH #234): talents that are a flat percent of haste
+  t("hasteRating.PASSIVE_HASTE_TALENTS", "data/hasteRating.ts", "talent", () =>
+    Object.keys(PASSIVE_HASTE_TALENTS),
+  ),
   // codex 85-tk-K-T99-2: the mapping's values are ids the readers key on too
   // (the first press, and the aura scan5/t99 finds a release by)
   t(
@@ -1998,6 +2003,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...(r.triggerHitIds ?? []),
         ...(r.triggerSummonIds ?? []),
         ...(r.creatureLifeTalent ? [r.creatureLifeTalent.talentSpellId] : []),
+        ...(r.triggerChannelTargets?.byCastIds ?? []),
+        ...(r.triggerChannelTargets?.hitIds ?? []),
         ...(r.triggerBuffedUseTargets?.auraIds ?? []),
         ...(r.triggerBuffedUseTargets?.byCastIds ?? []),
         ...(r.triggerBuffedUseTargets?.hitIds ?? []),
