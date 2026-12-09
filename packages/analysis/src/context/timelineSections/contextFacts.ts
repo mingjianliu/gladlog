@@ -34,6 +34,12 @@ export const DR_CLASH_LEGEND = [
  * landings on one millisecond as well — the prior one is the earlier
  * application of the target's DR chain either way. No gate reads the number.
  */
+/** How many `[DR CLASH]` lines one prompt prints (both levels share it).
+ * User ruling R216 (2026-12-09, 「提高到 6 行」): 3 → 6 once the Immune level
+ * joined (T624) — uncapped, 605 had 1123 of 2918 prompts with a clash over 3,
+ * 340 over 6, 64 over 10 (worst 19). */
+export const DR_CLASH_CAP = 6;
+
 export function drClashGapText(gapSeconds: number): string {
   return gapSeconds < 0.1 ? "<0.1s" : `${gapSeconds}s`;
 }
@@ -138,8 +144,7 @@ export function emitContextFactEntries(
         )
       : [];
 
-  const DR_CLASH_CAP = 3;
-  // cc-dr F-DC1: the cap keeps the owner's own clashes first — (1) the owner
+  // cc-dr F-DC1: the cap (R216: 6) keeps the owner's own clashes first — (1) the owner
   // is the diminished caster, (2) the owner is the prior caster, (3) the
   // rest; time order within — then renders the kept ones in time order (it
   // kept the first three by time and dropped the owner's later ones).

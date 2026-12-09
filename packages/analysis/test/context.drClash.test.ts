@@ -10,6 +10,7 @@ import {
   buildMatchTimeline,
   DR_CLASH_LEGEND,
 } from "../src/context/matchTimeline";
+import { DR_CLASH_CAP } from "../src/context/timelineSections/contextFacts";
 import { IOutgoingCCChain } from "../src/utils/drAnalysis";
 
 const T0 = 1_000_000;
@@ -196,7 +197,7 @@ describe("buildMatchTimeline — [DR CLASH] context lines (GH #67 S3)", () => {
 });
 
 describe("[DR CLASH] cap keeps the owner's clashes first (triage cc-dr F-DC1)", () => {
-  it("an owner clash later than three teammate clashes still renders", () => {
+  it("an owner clash later than a cap's worth of teammate clashes still renders (R216: 6)", () => {
     const owner = makeUnit({ id: "P1", name: "OwnerPlayer" });
     const mate = makeUnit({ id: "P2", name: "MateA" });
     const mate2 = makeUnit({ id: "P3", name: "MateB" });
@@ -214,7 +215,10 @@ describe("[DR CLASH] cap keeps the owner's clashes first (triage cc-dr F-DC1)", 
       targetSpec: "Restoration Shaman",
       applications: [app(t, "MateA", "Full"), app(t + 4, second, "50%")],
     });
-    const enemies = ["E1", "E2", "E3", "E4"].map((n) =>
+    expect(DR_CLASH_CAP).toBe(6);
+    // a cap's worth of teammate clashes, one more, then the owner's own
+    const names = Array.from({ length: DR_CLASH_CAP + 2 }, (_, i) => `E${i + 1}`);
+    const enemies = names.map((n) =>
       makeUnit({ id: n, name: n, reaction: CombatUnitReaction.Hostile }),
     );
     const timeline = buildMatchTimeline({
@@ -237,17 +241,14 @@ describe("[DR CLASH] cap keeps the owner's clashes first (triage cc-dr F-DC1)", 
       friendlyDeaths: [],
       enemyDeaths: [],
       criticalWindowSeconds: new Set(),
-      outgoingCCChains: [
-        chain("E1", 10, "MateB"),
-        chain("E2", 20, "MateB"),
-        chain("E3", 30, "MateB"),
-        chain("E4", 40, "OwnerPlayer"),
-      ] as IOutgoingCCChain[],
+      outgoingCCChains: names.map((n, i) =>
+        chain(n, 5 + i * 6, i === names.length - 1 ? "OwnerPlayer" : "MateB"),
+      ) as IOutgoingCCChain[],
     });
     const clashLines = timeline
       .split("\n")
       .filter((l) => l.includes("[DR CLASH]   "));
-    expect(clashLines).toHaveLength(3);
+    expect(clashLines).toHaveLength(DR_CLASH_CAP);
     expect(clashLines.some((l) => l.includes("your Gouge on"))).toBe(true);
     // rendered in time order
     const times = clashLines.map((l) => l.trim().slice(0, 4));
