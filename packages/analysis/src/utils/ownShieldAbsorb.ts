@@ -19,6 +19,22 @@ import {
 } from "./enemyDefensives";
 import { isResyncBatchAt } from "./resyncBatch";
 
+/**
+ * Damage reduction the log writes as absorbs, which is no shield (user
+ * ruling R168, 12-06: 「第一个我觉得就是不用算了」): Tranquility 740's own
+ * SPELL_ABSORBED rows are the channel's damage reduction, so the
+ * `not enough damage (<Shield> absorbed <N>k)` clause never names it (1215
+ * 7b14969f r4 1:09–1:18 printed "Tranquility absorbed 107k"). DB2 cannot tell
+ * it from a shield (740 carries aura 69, as every shield does), hence the
+ * list. Completeness: of the absorb auras the clause named on 605 | 1215
+ * (Holy Bulwark, First In, Last Out, Chi Cocoon, Sacrosanct Crusade,
+ * Anti-Magic Shell, Ignore Pain, Celestial Brew, Tranquility), Tranquility is
+ * the only reduction. Registered in curatedIdRegistry.
+ */
+export const ABSORB_LOGGED_REDUCTION_IDS: ReadonlySet<string> = new Set([
+  "740", // Tranquility (Restoration Druid)
+]);
+
 /** A shield is named once it absorbed this much of the team's hits inside
  * the attempt (the D46 gate's floor since fact-audit 11, reused by R147). */
 export const OWN_SHIELD_MIN_ABSORBED = 50_000;
@@ -187,7 +203,8 @@ export function ownShieldAbsorbedIn(
     return (
       t >= fromMs &&
       t < toMs &&
-      !KW_OWN_ROTATIONAL_ABSORB_AURA_IDS.has(String(r.spellId))
+      !KW_OWN_ROTATIONAL_ABSORB_AURA_IDS.has(String(r.spellId)) &&
+      !ABSORB_LOGGED_REDUCTION_IDS.has(String(r.spellId))
     );
   });
   if (rows.length === 0) return [];

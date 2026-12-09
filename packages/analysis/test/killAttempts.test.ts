@@ -2486,6 +2486,22 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       physical(),
     );
     expect(other.attribution?.ownShieldAbsorbed).toBeUndefined();
+    // R168: Tranquility's damage reduction is logged as absorbs on its own
+    // id; it is no shield, whatever it ate (1215 7b14969f r4: 107k)
+    const TRANQUILITY = "740";
+    const druid = stunned({
+      auraEvents: [
+        ...stunAuras("e1", KIDNEY, 10, 5),
+        ...up(TRANQUILITY, "e1", "e1", 11, 16),
+      ],
+      spellCastEvents: [press(TRANQUILITY, "e1", 11)],
+      absorbsIn: [shield(TRANQUILITY, "Tranquility", 107_000)],
+    });
+    const tranq = run(druid, physical());
+    expect(tranq.attribution?.ownShieldAbsorbed).toBeUndefined();
+    expect(formatKillAttemptsForContext([tranq]).join("\n")).toMatch(
+      /FAILED: not enough damage(?! \()/,
+    );
   });
 
   it("a target whose own record holds no damage: an immunity still counts, an absorb does not", async () => {

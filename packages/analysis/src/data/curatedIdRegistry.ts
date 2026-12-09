@@ -240,6 +240,7 @@ import {
   PRESS_LINE_WHITELIST_IDS,
   TIME_STOP_AURA_IDS,
 } from "../utils/offListPress";
+import { ABSORB_LOGGED_REDUCTION_IDS } from "../utils/ownShieldAbsorb";
 import {
   DISMISS_PET_SPELL_ID,
   PET_COMMAND_SPELL_IDS,
@@ -712,6 +713,13 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "utils/enemyDefensives.ts",
     "aura",
     () => set(KW_OWN_ROTATIONAL_ABSORB_AURA_IDS),
+  ),
+  // R168(用户裁决 12-06):记成吸收的减伤(宁静 740)不算 R147 那句里的护盾。
+  t(
+    "ABSORB_LOGGED_REDUCTION_IDS",
+    "utils/ownShieldAbsorb.ts",
+    "aura",
+    () => set(ABSORB_LOGGED_REDUCTION_IDS),
   ),
   // R50(用户裁决 11-18,GitHub #223):击杀窗口跨度机里反魔法护罩的按键持有
   // 到它自己的 REMOVED 为止;施法 id = 光环 id。
