@@ -6,29 +6,51 @@
  * states all three: `data-backfill` ("loading" | "done"), `data-rows` (match
  * rows in the filtered list) and each mounted row's `data-row` ordinal.
  *
+ * A build from before T575 has none of the three and mounts every row: each
+ * reader falls back to the old DOM reading when the list lacks `data-rows`,
+ * so a before/after run can still measure the older build.
+ *
  * All exports are page-side JavaScript as strings: tsx's keepNames helper does
  * not exist in the page, so the probes evaluate strings, not functions.
  */
 const LIST = "document.querySelector('[data-testid=match-list]')";
+/** Rows of a pre-T575 build, where every row is mounted. */
+const OLD_ROWS = `${LIST}?.querySelectorAll("li:not(.mlr-group):not(.loading-more)")`;
+/** true when the list states its rows (T575 and later). */
+const WINDOWED = `(${LIST}?.dataset.rows !== undefined)`;
 
 /** true once the list's meta backfill has finished. */
-export const LIST_BACKFILL_DONE = `${LIST}?.dataset.backfill === 'done'`;
+export const LIST_BACKFILL_DONE = `(${WINDOWED} ? ${LIST}.dataset.backfill === 'done' : !!${LIST} && !document.querySelector('.loading-more'))`;
 
 /** The number of match rows the list holds (mounted or not). */
-export const LIST_ROW_COUNT = `Number(${LIST}?.dataset.rows ?? 0)`;
+export const LIST_ROW_COUNT = `(${WINDOWED} ? Number(${LIST}.dataset.rows) : (${OLD_ROWS}?.length ?? 0))`;
 
 /** The mounted `<li>` of the n-th match row (null when not mounted). */
 export const listRow = (n: number): string =>
-  `${LIST}?.querySelector('li[data-row="${n}"]')`;
+  `(${WINDOWED} ? ${LIST}.querySelector('li[data-row="${n}"]') : (${OLD_ROWS}?.[${n}] ?? null))`;
 
 /**
  * A promise that scrolls the list until the n-th match row is mounted and
  * stays in view; resolves true, or false when the list holds no such row.
+ * It first jumps to the row's proportional position (rows * n / count), so
+ * the walk that follows is a few screens whatever the list's length.
  */
 export const revealListRow = (n: number): string => `(async () => {
   const ul = ${LIST};
-  if (!ul || !(${n} < Number(ul.dataset.rows ?? 0))) return false;
+  if (!ul) return false;
+  if (!${WINDOWED}) {
+    const li = ${OLD_ROWS}[${n}];
+    if (!li) return false;
+    li.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+  const count = Number(ul.dataset.rows);
+  if (!(${n} < count)) return false;
   const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (!ul.querySelector('li[data-row="${n}"]')) {
+    ul.scrollTop = Math.max(0, (ul.scrollHeight * ${n}) / count - ul.clientHeight / 2);
+    await frame();
+  }
   for (let k = 0; k < 2000; k++) {
     const li = ul.querySelector('li[data-row="${n}"]');
     if (li) {
