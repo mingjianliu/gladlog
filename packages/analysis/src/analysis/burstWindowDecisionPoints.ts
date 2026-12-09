@@ -56,6 +56,7 @@ import {
 } from "../utils/cannotCastIntervals";
 import { PRESS_TRIGGERED_CAST_IDS } from "../utils/castMissRows";
 import { COPY_CAST_IDS } from "../utils/castPress";
+import { isGhostAtRenderSecondOf } from "../utils/combatStates";
 import {
   auraOnlyActivationSeconds,
   canHelpAnotherUnit,
@@ -2156,6 +2157,14 @@ export function burstWindowDecisionPoints(
   // the round's end (`roundEndMs`): a printed bottom is not read past it
   // (fact10 D30 follow-up, GH #191)
   const roundEndAtMs: number = roundEndMs(combat);
+  // the seconds a window's low is not read on: past the round's end, and
+  // where the unit's `[STATE]` tick prints `ghost` (T553, as
+  // `windowTroughOffGhost`)
+  const offGhostAndRoundEnd = (f: ICombatUnit) => {
+    const past = secondsPastRoundEnd(start, roundEndAtMs);
+    return (sec: number) =>
+      (past?.(sec) ?? false) || isGhostAtRenderSecondOf(f, start, sec);
+  };
   // CombatUnitReaction.Friendly === 1 (parser-compat enums.ts)
   const friendlyReaction = opts.friendlyReaction ?? 1;
   const friendlies = players.filter((u) => u.reaction === friendlyReaction);
@@ -2832,6 +2841,12 @@ export function burstWindowDecisionPoints(
         let startHpPct: number | null = null;
         let startHpSec: number | null = null;
         for (let s = tSec; s <= outcomeEndSec; s++) {
+          // a second the tick prints `ghost` has no reading (Spirit of
+          // Redemption keeps its HP fields frozen — pipeline T553, GH #268
+          // F4: db0c41fc 0:26–0:34, a priest's 21 % ghost read as the window's
+          // lowest and picked over a Feral at 31 %); checked before the
+          // death, as `gridEndpointHpPct` does
+          if (isGhostAtRenderSecondOf(f, start, s)) continue;
           if (isDeadAtRenderSecond(f, start, s)) break;
           const hp = gridHpPct(f, start + s * 1000);
           if (hp === null) continue;
@@ -2858,7 +2873,8 @@ export function burstWindowDecisionPoints(
                 // ticks of seconds that begin after it (fact10 D30
                 // follow-up, GH #191: cover set 31-3 `bottomed at 32%`, the
                 // round's lowest 36 %, the hits after the round-ending death)
-                secondsPastRoundEnd(start, roundEndAtMs),
+                // — nor a ghost second (T553)
+                offGhostAndRoundEnd(f),
                 roundClippedTroughSpan(
                   start,
                   tSec,
@@ -3255,7 +3271,7 @@ export function burstWindowDecisionPoints(
       start,
       p.tSec,
       read.toSec,
-      secondsPastRoundEnd(start, roundEndAtMs),
+      offGhostAndRoundEnd(f),
       roundClippedTroughSpan(start, p.tSec, read.toSec, roundEndAtMs),
     );
     // R73 as narrowed by the user (2026-11-19): the line says where it was
