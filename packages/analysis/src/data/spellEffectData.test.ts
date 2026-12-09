@@ -14,12 +14,19 @@ import { SPELL_EFFECT_OVERRIDES } from "./spellEffectOverrides";
  * spellEffectOverrides.ts 的 DISPEL_TYPES 补丁循环修过一次,但没覆盖主表。
  */
 describe("spellEffectData 双层合并:dispelType 字段级恢复", () => {
-  it("被 override 的 id 保留生成层 dispelType(冰箱 Magic / 死亡印记 Bleed),同时校准字段仍由 override 说了算", () => {
+  it("被 override 的 id 保留生成层 dispelType(冰箱 / 圣盾术 Magic),同时校准字段仍由 override 说了算", () => {
     // Ice Block: override 手工 cd=240/dur=10,生成层 dispelType=Magic(群体驱散可解)
     expect(spellEffectData["45438"]?.dispelType).toBe("Magic");
     expect(spellEffectData["45438"]?.cooldownSeconds).toBe(240);
-    // Deathmark: override 手工 cd=120/dur=16,生成层 dispelType=Bleed(灼烧之焰可解)
-    expect(spellEffectData["360194"]?.dispelType).toBe("Bleed");
+    // Divine Shield: override 手工 cd=300/dur=8,生成层 dispelType=Magic
+    expect(spellEffectData["642"]?.dispelType).toBe("Magic");
+    expect(spellEffectData["642"]?.cooldownSeconds).toBe(300);
+    // Deathmark 曾是这里的 Bleed 例子。12.1.7.71319 起 DB2
+    // SpellCategories.DispelType 为 0(12.1.5 为 11 = Bleed),生成层不再有
+    // dispelType,这里只留校准字段(pipeline T524,GH #266.2)。日志:12 月
+    // 210 份下载里没有一条 SPELL_DISPEL 点名 360194;灼烧之焰 13 次落在带
+    // 印记的目标上,印记 0 次被移除(12.1.5 及更早的 703 份里 65 次也是 0 次
+    // —— 那时移除它的只有治疗绷带 212640,15 次;12 月的日志里没人用过绷带)。
     expect(spellEffectData["360194"]?.cooldownSeconds).toBe(120);
   });
 

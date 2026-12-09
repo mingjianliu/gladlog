@@ -7,6 +7,7 @@ import spellIdLists from "../../src/data/spellIdLists";
 import talentIdMap from "../../src/data/talentIdMap.json";
 import { TEAM_HEAL_CD_IDS } from "../../src/utils/cooldowns";
 import { writeArtifact } from "./lib/emit";
+import { obtainableSpellIds, unobtainableNominations } from "./lib/obtainable";
 import {
   applyHotfixOverlay,
   dataDirOf,
@@ -122,6 +123,7 @@ export async function main(): Promise<void> {
     chrSpecRaw,
     tdepRaw,
     curvePointRaw,
+    skillLineAbilityRaw,
   ] = await Promise.all([
     fetchTable("SpellEffect", build, cacheDir),
     fetchTable("SpellClassOptions", build, cacheDir),
@@ -135,6 +137,7 @@ export async function main(): Promise<void> {
     fetchTable("ChrSpecialization", build, cacheDir),
     fetchTable("TraitDefinitionEffectPoints", build, cacheDir),
     fetchTable("CurvePoint", build, cacheDir),
+    fetchTable("SkillLineAbility", build, cacheDir),
   ]);
   const spellLabelRows = parseCsv(spellLabelRaw).rows;
   // Spec passives as cooldown-modifier sources (GH #106, 2026-09-24): 50 DB2
@@ -181,10 +184,14 @@ export async function main(): Promise<void> {
   for (const key of Object.keys(SPELL_CATEGORIES)) {
     trackedSpellIds.add(key);
   }
+  // The DiminishType table is DB2-wide (creature copies, dead variants): it
+  // joins the universe below, after every other source, so the ids only it
+  // names can be told apart (pipeline T524).
+  const drNominated = new Set<string>();
   if (spellClassMap.diminishingReturns) {
     for (const catList of Object.values(spellClassMap.diminishingReturns)) {
       for (const item of catList) {
-        trackedSpellIds.add(item.spellId);
+        drNominated.add(item.spellId);
       }
     }
   }
@@ -250,6 +257,39 @@ export async function main(): Promise<void> {
   for (const id of extraKeys) {
     trackedSpellIds.add(id);
   }
+
+  // Pipeline T524 (GH #266.1): a control only the DiminishType table names,
+  // with no acquisition path in DB2, gets no cooldown modifiers — Wing Buffet
+  // 461039 (90 s, taught by nothing, never logged) under Heavy Wingbeats'
+  // −120 s label row came out at −30 s. The evidence inventory below keeps
+  // the whole universe.
+  const skillLineAbility = parseCsv(skillLineAbilityRaw);
+  assertColumns(skillLineAbility.header, ["Spell"], "SkillLineAbility");
+  const talentSpellIds = new Set<string>();
+  for (const tree of talentIdMap as Array<Record<string, unknown>>)
+    for (const key of ["classNodes", "specNodes", "heroNodes", "subTreeNodes"])
+      for (const node of (tree[key] as Array<{ entries?: unknown[] }>) ?? [])
+        for (const e of (node.entries ?? []) as Array<{ spellId?: number }>)
+          if (e.spellId) talentSpellIds.add(String(e.spellId));
+  for (const pool of Object.values(PVP_TALENT_POOL_GENERATED))
+    for (const id of Object.keys(pool)) talentSpellIds.add(id);
+  const unobtainable = unobtainableNominations(
+    drNominated,
+    trackedSpellIds,
+    obtainableSpellIds({
+      skillLineAbilityRows: skillLineAbility.rows,
+      specializationSpellRows: specSpellsCsv.rows,
+      spellEffectRows,
+      talentSpellIds,
+    }),
+  );
+  for (const id of drNominated) trackedSpellIds.add(id);
+  const cooldownTrackedSpellIds = new Set(
+    [...trackedSpellIds].filter((id) => !unobtainable.has(id)),
+  );
+  console.log(
+    `DiminishType-only spells with no acquisition path in DB2 (no cooldown modifiers): ${unobtainable.size} of ${drNominated.size}`,
+  );
 
   // Temporary-buff sources: a finite SpellDuration (> 0 ms). Passive talents
   // carry DurationIndex 0 or an infinite (-1) duration and stay eligible.
@@ -369,7 +409,7 @@ export async function main(): Promise<void> {
     spellClassOptionsRows,
     spellCategoriesRows,
     spellNameRows,
-    trackedSpellIds,
+    cooldownTrackedSpellIds,
     temporarySourceIds,
     spellLabelRows,
     specSpells,

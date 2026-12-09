@@ -1,6 +1,6 @@
 {
   "build": "12.1.7.71319",
-  "generatedAt": "2026-12-08T17:59:45.533Z",
+  "generatedAt": "2026-12-09T00:16:24.215Z",
   "artifacts": {
     "talentIdMap.json": {
       "specs": 40
@@ -30,7 +30,7 @@
       "relentless": 10
     },
     "talentModifiers.json": {
-      "trackedSpells": 708
+      "trackedSpells": 685
     },
     "talentEffectInventoryGenerated.json": {
       "rows": 10250,

@@ -679,14 +679,6 @@
       "sourceRowId": "1024755"
     }
   ],
-  "18278": [
-    {
-      "talentSpellId": "382297",
-      "effect": "reduce_cd",
-      "value": 5,
-      "sourceRowId": "1013600"
-    }
-  ],
   "18499": [
     {
       "talentSpellId": "1271925",
@@ -3108,14 +3100,6 @@
       "sourceRowId": "1128872"
     }
   ],
-  "196942": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
   "197626": [
     {
       "talentSpellId": "451211",
@@ -3547,46 +3531,6 @@
       "sourceRowId": "303788"
     }
   ],
-  "219215": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
-  "219216": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
-  "219217": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
-  "219218": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
-  "219219": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
   "221527": [
     {
       "talentSpellId": "205596",
@@ -3634,23 +3578,6 @@
       "effect": "replace_spell",
       "value": 454353,
       "sourceRowId": "1164292"
-    }
-  ],
-  "235235": [
-    {
-      "talentSpellId": "387807",
-      "effect": "reduce_cd",
-      "value": 5,
-      "sourceRowId": "1022851"
-    },
-    {
-      "talentSpellId": "431067",
-      "effect": "reduce_cd_pct",
-      "value": 30,
-      "sourceRowId": "1118575",
-      "onlySpecIds": [
-        "63"
-      ]
     }
   ],
   "235313": [
@@ -3744,39 +3671,6 @@
       "isConditional": true
     }
   ],
-  "268467": [
-    {
-      "talentSpellId": "431067",
-      "effect": "reduce_cd_pct",
-      "value": 30,
-      "sourceRowId": "1118816",
-      "onlySpecIds": [
-        "64"
-      ]
-    }
-  ],
-  "268473": [
-    {
-      "talentSpellId": "431067",
-      "effect": "reduce_cd_pct",
-      "value": 30,
-      "sourceRowId": "1118816",
-      "onlySpecIds": [
-        "64"
-      ]
-    }
-  ],
-  "268474": [
-    {
-      "talentSpellId": "431067",
-      "effect": "reduce_cd_pct",
-      "value": 30,
-      "sourceRowId": "1118816",
-      "onlySpecIds": [
-        "64"
-      ]
-    }
-  ],
   "268475": [
     {
       "talentSpellId": "431067",
@@ -3789,14 +3683,6 @@
     }
   ],
   "269352": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
-  "269355": [
     {
       "talentSpellId": "204268",
       "effect": "reduce_cd",
@@ -3916,23 +3802,7 @@
       "sourceRowId": "301483"
     }
   ],
-  "277780": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
   "277784": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
-  "277785": [
     {
       "talentSpellId": "204268",
       "effect": "reduce_cd",
@@ -4072,14 +3942,6 @@
     }
   ],
   "309328": [
-    {
-      "talentSpellId": "204268",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "301483"
-    }
-  ],
-  "309329": [
     {
       "talentSpellId": "204268",
       "effect": "reduce_cd",
@@ -4245,14 +4107,6 @@
       "onlySpecIds": [
         "268"
       ]
-    }
-  ],
-  "330873": [
-    {
-      "talentSpellId": "202226",
-      "effect": "reduce_cd",
-      "value": -6,
-      "sourceRowId": "298051"
     }
   ],
   "332544": [
@@ -5973,17 +5827,6 @@
       "sourceRowId": "301163"
     }
   ],
-  "389631": [
-    {
-      "talentSpellId": "431067",
-      "effect": "reduce_cd_pct",
-      "value": 30,
-      "sourceRowId": "1118816",
-      "onlySpecIds": [
-        "64"
-      ]
-    }
-  ],
   "390148": [
     {
       "talentSpellId": "412713",
@@ -6307,14 +6150,6 @@
       "sourceRowId": "1080328"
     }
   ],
-  "405397": [
-    {
-      "talentSpellId": "234299",
-      "effect": "reduce_cd",
-      "value": 15,
-      "sourceRowId": "353965"
-    }
-  ],
   "405874": [
     {
       "talentSpellId": "412713",
@@ -6488,14 +6323,6 @@
         "1467",
         "1473"
       ]
-    }
-  ],
-  "409438": [
-    {
-      "talentSpellId": "412713",
-      "effect": "reduce_cd_pct",
-      "value": 10,
-      "sourceRowId": "1080328"
     }
   ],
   "409560": [
@@ -6730,20 +6557,6 @@
       "effect": "reduce_cd_pct",
       "value": 10,
       "sourceRowId": "1080328"
-    }
-  ],
-  "427114": [
-    {
-      "talentSpellId": "391271",
-      "effect": "reduce_cd_pct",
-      "value": 10,
-      "sourceRowId": "1028651"
-    },
-    {
-      "talentSpellId": "436162",
-      "effect": "reduce_cd",
-      "value": -10,
-      "sourceRowId": "1166311"
     }
   ],
   "427773": [
@@ -7335,20 +7148,6 @@
       "sourceRowId": "1080328"
     }
   ],
-  "461039": [
-    {
-      "talentSpellId": "368838",
-      "effect": "reduce_cd",
-      "value": 120,
-      "sourceRowId": "913547"
-    },
-    {
-      "talentSpellId": "412713",
-      "effect": "reduce_cd_pct",
-      "value": 10,
-      "sourceRowId": "1080803"
-    }
-  ],
   "466904": [
     {
       "talentSpellId": "356962",
@@ -7464,22 +7263,6 @@
       "effect": "reduce_cd",
       "value": 45,
       "sourceRowId": "357702"
-    }
-  ],
-  "473290": [
-    {
-      "talentSpellId": "387807",
-      "effect": "reduce_cd",
-      "value": 5,
-      "sourceRowId": "1022851"
-    }
-  ],
-  "473291": [
-    {
-      "talentSpellId": "387807",
-      "effect": "reduce_cd",
-      "value": 5,
-      "sourceRowId": "1022851"
     }
   ],
   "473728": [
