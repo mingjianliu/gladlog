@@ -40,6 +40,7 @@ const SHADOWMELD = "58984";
 const TRANSFER = "119996"; // Transcendence: Transfer — no aura, dodges a targeted control
 const DIVINE_STEED = "190784";
 const DIVINE_STEED_AURA = "221883";
+const HOVER = "358267";
 
 /** An enemy mage Polymorphs the player at CAST_AT; nothing lands. The player
  *  pressed `move` at CAST_AT + pressAt; `auraUntil` = when the move's aura
@@ -120,6 +121,85 @@ describe("[CC AVOIDED?] mobility path — the move's aura must still be up at th
     expect(avoided(SHADOWMELD, -1_000, 0)).toHaveLength(1);
   });
 
+  it("an ineligible move does not end the search (codex -1 #4)", () => {
+    // Shadowmeld over before the hit, Roll (cannot dodge a Polymorph) next,
+    // Transcendence: Transfer 0.2 s after the hit — Transfer is credited
+    const s0 = analyzePlayerCCAndTrinket(
+      makeUnit("player-1", {
+        name: "PlayerNelf",
+        spec: CombatUnitSpec.Monk_Mistweaver,
+        reaction: CombatUnitReaction.Friendly,
+        spellCastEvents: [
+          makeSpellCastEvent(
+            SHADOWMELD,
+            CAST_AT - 1_000,
+            "0000000000000000",
+            "nil",
+            "player-1",
+            "PlayerNelf",
+          ),
+          makeSpellCastEvent(
+            "109132",
+            CAST_AT - 100,
+            "0000000000000000",
+            "nil",
+            "player-1",
+            "PlayerNelf",
+          ),
+          makeSpellCastEvent(
+            TRANSFER,
+            CAST_AT + 200,
+            "0000000000000000",
+            "nil",
+            "player-1",
+            "PlayerNelf",
+          ),
+        ],
+        auraEvents: [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            SHADOWMELD,
+            CAST_AT - 1_000,
+            "player-1",
+            "player-1",
+            "BUFF",
+          ),
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_REMOVED,
+            SHADOWMELD,
+            CAST_AT - 200,
+            "player-1",
+            "player-1",
+            "BUFF",
+          ),
+        ],
+      }),
+      [
+        makeUnit("enemy-1", {
+          name: "Enemy",
+          spec: CombatUnitSpec.Mage_Frost,
+          reaction: CombatUnitReaction.Hostile,
+          spellCastEvents: [
+            makeSpellCastEvent(
+              POLYMORPH,
+              CAST_AT,
+              "player-1",
+              "PlayerNelf",
+              "enemy-1",
+              "Enemy",
+              0,
+              getEnglishSpellName(POLYMORPH),
+            ),
+          ],
+        }),
+      ],
+      combat as never,
+    ).ccAvoidedInstances;
+    expect(
+      s0.map((a) => [a.avoidanceSpellName, a.avoidancePressedAfterS]),
+    ).toEqual([["Transcendence: Transfer", 0.2]]);
+  });
+
   it("a move that left no aura keeps its credit", () => {
     expect(
       avoided(TRANSFER, -1_000, undefined).map((a) => a.avoidanceSpellName),
@@ -179,6 +259,114 @@ describe("mobilityPressAura (T547)", () => {
     expect(mobilityPressAura(steed, press(DIVINE_STEED, CAST_AT), own)).toEqual(
       { fromMs: CAST_AT + 10, untilMs: CAST_AT + 3_010 },
     );
+  });
+
+  it("reads a DB2 effect aura, not a name (codex -1 #2: Angelic Feather 121557)", () => {
+    const u = makeUnit("player-1", {
+      auraEvents: [
+        // a same-prefix aura of another spell first: no reading of it
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "371704",
+          CAST_AT + 1,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "121557",
+          CAST_AT + 2,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "121557",
+          CAST_AT + 4_002,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+      ],
+    });
+    expect(mobilityPressAura(u, press("121536", CAST_AT), own)).toEqual({
+      fromMs: CAST_AT + 2,
+      untilMs: CAST_AT + 4_002,
+    });
+    expect(mobilityPressAura(u, press(HOVER, CAST_AT), own)).toBeUndefined();
+  });
+
+  it("ends at its own copy's REMOVED, after the application (codex -1 #1)", () => {
+    const u = makeUnit("player-1", {
+      auraEvents: [
+        // an older run's REMOVED in the same ms, before the application
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          SHADOWMELD,
+          CAST_AT,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          SHADOWMELD,
+          CAST_AT,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+        // another source's copy removed: not this one
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          SHADOWMELD,
+          CAST_AT + 300,
+          "ally-2",
+          "player-1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          SHADOWMELD,
+          CAST_AT + 8_000,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+      ],
+    });
+    expect(mobilityPressAura(u, press(SHADOWMELD, CAST_AT), own)?.untilMs).toBe(
+      CAST_AT + 8_000,
+    );
+  });
+
+  it("with no REMOVED, its length runs from the last REFRESH (codex -1 #3)", () => {
+    const u = makeUnit("player-1", {
+      spec: CombatUnitSpec.Paladin_Holy,
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          DIVINE_STEED_AURA,
+          CAST_AT,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REFRESH,
+          DIVINE_STEED_AURA,
+          CAST_AT + 2_000,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+      ],
+    });
+    const r = mobilityPressAura(u, press(DIVINE_STEED, CAST_AT), own)!;
+    expect(r.untilMs - (CAST_AT + 2_000)).toBeGreaterThan(0);
+    expect(r.untilMs).toBeGreaterThan(CAST_AT + 2_000);
   });
 
   it("ignores an aura from someone else, or logged past the lead window", () => {

@@ -965,13 +965,18 @@ export const MOBILITY_AURA_LEAD_MS = 500;
 /**
  * T547 (GH #268 C): the aura a repositioning press put on its presser and
  * when that aura ended. The aura is the first APPLIED / REFRESH on the
- * player, from them or a summon of theirs (Wind Rush Totem), within
- * `MOBILITY_AURA_LEAD_MS` after the press, of the press's own id or with an
- * English name that starts with the move's (Divine Steed 190784 → 221883 /
- * 254471, Wind Rush Totem → Wind Rush). It ends at its next REMOVED, else
- * after its official length (`buffFullDurationForCaster`; unknown = open).
- * Undefined = the press left no aura on them (Roll, Gust of Wind, an Angel's
- * Feather not stepped on yet).
+ * player, from them or a summon of theirs, within `MOBILITY_AURA_LEAD_MS`
+ * after the press, of the press's own id or one of its DB2 effect auras
+ * (`effectAurasOfCast`: Angel's Feather 121536 → Angelic Feather 121557,
+ * Divine Steed 190784 → 221883 / 254471 …) — never by name (codex
+ * 85-tk-L11-T547-1 #2: a name prefix took Hover Infusion for Hover and
+ * missed Angelic Feather). It ends at the next REMOVED of that copy (same
+ * id, same source, after the application), else its official length
+ * (`buffFullDurationForCaster`; unknown = open) after its last APPLIED /
+ * REFRESH from that source (-1 #1 / #3). Undefined = the press left no
+ * aura DB2 ties to it (Roll, an Angel's Feather not stepped on yet, Wind
+ * Rush Totem — its aura comes from the totem under an id DB2 does not link)
+ * — no reading, so no credit is dropped.
  */
 export function mobilityPressAura(
   player: Pick<
@@ -981,13 +986,11 @@ export function mobilityPressAura(
   press: { spellId?: string | null; logLine: { timestamp: number } },
   isOwnSource: (srcId: string | undefined) => boolean,
 ): { fromMs: number; untilMs: number } | undefined {
+  if (!press.spellId) return undefined;
   const pressMs = press.logLine.timestamp;
-  const stem = (REPOSITIONING_SPELL_IDS.get(press.spellId ?? "") ?? "").replace(
-    / Totem$/,
-    "",
-  );
+  const ids = new Set([press.spellId, ...effectAurasOfCast(press.spellId)]);
   const rows = player.auraEvents ?? [];
-  const applied = rows.find(
+  const at = rows.findIndex(
     (a) =>
       (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
         a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
@@ -995,27 +998,37 @@ export function mobilityPressAura(
       a.logLine.timestamp >= pressMs &&
       a.logLine.timestamp <= pressMs + MOBILITY_AURA_LEAD_MS &&
       isOwnSource(a.srcUnitId) &&
-      (a.spellId === press.spellId ||
-        (stem !== "" &&
-          getEnglishSpellName(a.spellId ?? "", a.spellName ?? "").startsWith(
-            stem,
-          ))),
+      !!a.spellId &&
+      ids.has(a.spellId),
   );
-  if (!applied?.spellId) return undefined;
+  if (at < 0) return undefined;
+  const applied = rows[at]!;
   const fromMs = applied.logLine.timestamp;
-  const removed = rows.find(
-    (a) =>
-      a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
-      a.spellId === applied.spellId &&
-      a.destUnitId === player.id &&
-      a.logLine.timestamp >= fromMs,
+  let lastOnMs = fromMs;
+  for (let k = at + 1; k < rows.length; k++) {
+    const a = rows[k]!;
+    if (
+      a.spellId !== applied.spellId ||
+      a.destUnitId !== player.id ||
+      a.srcUnitId !== applied.srcUnitId
+    )
+      continue;
+    if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED)
+      return { fromMs, untilMs: a.logLine.timestamp };
+    if (
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+      a.logLine.event === LogEvent.SPELL_AURA_REFRESH
+    )
+      lastOnMs = a.logLine.timestamp;
+  }
+  const official = buffFullDurationForCaster(
+    applied.spellId!,
+    player,
+    lastOnMs,
   );
-  const official = buffFullDurationForCaster(applied.spellId, player, fromMs);
   return {
     fromMs,
-    untilMs:
-      removed?.logLine.timestamp ??
-      (official === undefined ? Infinity : fromMs + official * 1000),
+    untilMs: official === undefined ? Infinity : lastOnMs + official * 1000,
   };
 }
 
@@ -7229,6 +7242,10 @@ function analyzePlayerCCAndTrinketUncached(
                 !e.destUnitId ||
                 e.destUnitId === "0000000000000000" ||
                 e.destUnitId === player.id) &&
+              // the control's own eligibility while choosing, so an
+              // ineligible move does not end the search (codex
+              // 85-tk-L11-T547-1 #4)
+              applicableIds.has(e.spellId) &&
               !mobilityAuraOverBeforeHit(e),
           );
           if (
