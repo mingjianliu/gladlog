@@ -2,7 +2,9 @@ import { parseLine } from "../src/l1/parseLine";
 import { Segmenter } from "../src/l2/segmenter";
 import type { Segment, ShuffleClose } from "../src/l2/types";
 import { buildMatch, buildShuffle, sidesFromTeams } from "../src/l3/compose";
+import type { MatchResult } from "../src/l3/model";
 import type { GladMatch, GladShuffle } from "../src/l3/model";
+import { shuffleResult } from "../src/l3/outcome";
 
 const TZ = { timezone: "UTC" } as const;
 
@@ -216,5 +218,56 @@ describe("sidesFromTeams — a player's side is its COMBATANT_INFO team (fact5 F
     const other = new Map([["x", { info: { teamId: 1 }, reaction: "Friendly" }]]);
     sidesFromTeams(other, null);
     expect(other.get("x")!.reaction).toBe("Friendly");
+  });
+});
+
+describe("shuffleResult — a lobby's whole-match result (T619, ruling R172)", () => {
+  const six = (w: number, l: number, u = 0): MatchResult[] => [
+    ...Array<MatchResult>(w).fill("Win"),
+    ...Array<MatchResult>(l).fill("Lose"),
+    ...Array<MatchResult>(u).fill("Unknown"),
+  ];
+  it("no winner on the closing row: the recorder's rounds decide (3-3 Draw, 4-2 Win, 2-4 Lose)", () => {
+    expect(shuffleResult(-1, 0, six(3, 3))).toBe("Draw");
+    expect(shuffleResult(-1, 1, six(4, 2))).toBe("Win");
+    expect(shuffleResult(-1, 0, six(2, 4))).toBe("Lose");
+  });
+  it("no winner and undecided rounds → Unknown", () => {
+    expect(shuffleResult(-1, 0, six(2, 2, 2))).toBe("Unknown");
+    expect(shuffleResult(-1, 0, [])).toBe("Unknown");
+  });
+  it("a fully decided 3-3 is a Draw whatever the closing row says", () => {
+    expect(shuffleResult(0, 0, six(3, 3))).toBe("Draw");
+    expect(shuffleResult(1, 0, six(3, 3))).toBe("Draw");
+  });
+  it("a closing row with a winner keeps the team comparison (as every decided lobby on the r2100 set)", () => {
+    expect(shuffleResult(1, 1, six(4, 2))).toBe("Win");
+    expect(shuffleResult(0, 1, six(2, 4))).toBe("Lose");
+    expect(shuffleResult(0, 0, six(1, 0, 2))).toBe("Win");
+    expect(shuffleResult(null, 0, six(4, 2))).toBe("Unknown");
+  });
+});
+
+describe("buildShuffle — a 3-3 lobby with no winner is a Draw (T619)", () => {
+  // six rounds, the recorder (Player-1-A) wins rounds 1, 3, 5 and loses 2, 4, 6
+  const round = (ownerWins: boolean) => [
+    "ARENA_MATCH_START,1504,40,Rated Solo Shuffle,0",
+    CI("Player-1-A", 0, 257, 2400),
+    CI("Player-2-B", 1, 71, 2380),
+    ownerWins ? DIE("Player-2-B", "Bob-Y", 0) : DIE("Player-1-A", "Alice-X", 0),
+  ];
+  const lines = [0, 1, 2, 3, 4, 5].flatMap((i) => round(i % 2 === 0));
+  const { shuffles } = collect([...lines, "ARENA_MATCH_END,-1,300,1729,1730"]);
+  const s = buildShuffle(shuffles[0]!);
+  it("rounds 3-3, lobby Draw (it was Lose)", () => {
+    expect(s.rounds.map((r) => r.result)).toEqual([
+      "Win",
+      "Lose",
+      "Win",
+      "Lose",
+      "Win",
+      "Lose",
+    ]);
+    expect(s.result).toBe("Draw");
   });
 });

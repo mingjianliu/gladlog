@@ -6,7 +6,7 @@ import { slimMatchParams } from "../slim";
 import { collectEvents } from "./collect";
 import { classIdOf } from "./data/specToClass";
 import type { GladMatch, GladShuffle, GladShuffleRound } from "./model";
-import { matchResult, roundWinner } from "./outcome";
+import { matchResult, roundWinner, shuffleResult } from "./outcome";
 import { buildRoster } from "./roster";
 
 // FNV-1a 32-bit rolling hash
@@ -277,7 +277,11 @@ export function buildShuffle(close: ShuffleClose): GladShuffle {
     : null;
   const lastRound = rounds[rounds.length - 1];
   const playerTeamId = lastRound ? lastRound.playerTeamId : null;
-  const result = matchResult(endWinner, playerTeamId);
+  const result = shuffleResult(
+    endWinner,
+    playerTeamId,
+    rounds.map((r) => r.result),
+  );
 
   return {
     kind: "shuffle",

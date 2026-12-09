@@ -10,6 +10,33 @@ export function matchResult(
   return winningTeamId === playerTeamId ? "Win" : "Lose";
 }
 
+/**
+ * A Solo Shuffle lobby's whole-match result for the recorder (pipeline T619,
+ * user ruling R172). The closing ARENA_MATCH_END names a winning team that
+ * matches the recorder's round tally whenever it names one; when it names
+ * none (-1: 208 of 746 r2100 lobbies, 206 of them 3-3 and 2 of them 4-2) the
+ * team comparison read every such lobby as a loss. The recorder's own rounds
+ * decide it then — more won than lost: Win, fewer: Lose, even: Draw — and a
+ * fully decided 3-3 is a Draw whatever the closing row says. A tally with
+ * undecided rounds and no winner on the closing row is Unknown.
+ */
+export function shuffleResult(
+  endWinningTeamId: number | null,
+  playerTeamId: number | null,
+  roundResults: readonly MatchResult[],
+): MatchResult {
+  const wins = roundResults.filter((r) => r === "Win").length;
+  const losses = roundResults.filter((r) => r === "Lose").length;
+  const decided =
+    roundResults.length > 0 && wins + losses === roundResults.length;
+  if (decided && wins === losses) return "Draw";
+  if (endWinningTeamId === -1) {
+    if (!decided) return "Unknown";
+    return wins > losses ? "Win" : "Lose";
+  }
+  return matchResult(endWinningTeamId, playerTeamId);
+}
+
 export function roundWinner(
   deaths: { destId: string }[],
   teamOf: (unitId: string) => number | null
