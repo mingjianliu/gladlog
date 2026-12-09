@@ -9,6 +9,7 @@ import {
   EDGE_GUARD_MS,
   EDGE_MS,
   edgeReadings,
+  edgeStateReader,
   type IWallHit,
   nameToAuras,
 } from "../scripts/scan5/talentWall";
@@ -212,5 +213,105 @@ describe("scan5 talentWallPrinted — printed name to aura ids (T295)", () => {
       "403876",
       "498",
     ]);
+  });
+});
+
+describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, GH #247)", () => {
+  const aura = (
+    event: string,
+    spellId: string,
+    ms: number,
+    src: string,
+    dest = "victim",
+    amount?: number,
+  ) => ({
+    spellId,
+    srcUnitId: src,
+    destUnitId: dest,
+    amount,
+    auraType: "DEBUFF",
+    logLine: { event, timestamp: ms },
+  });
+  const SPHERE = "411038";
+  const HAUNT = "48181";
+  const WAR = "327096";
+  const DEVOTION = "465";
+
+  it("a damage-taken debuff on the unit changes every attacker's state, at its own rows", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [
+        aura("SPELL_AURA_APPLIED", SPHERE, 100_000, "lock"),
+        aura("SPELL_AURA_REFRESH", SPHERE, 103_000, "lock"),
+        aura("SPELL_AURA_REMOVED", SPHERE, 110_000, "lock"),
+      ],
+    };
+    const state = edgeStateReader(victim, [victim]);
+    expect(state(99_999, "mage")).toBe("");
+    expect(state(100_000, "mage")).toBe(state(105_000, "rogue"));
+    expect(state(105_000, "mage")).not.toBe("");
+    expect(state(110_000, "mage")).toBe("");
+  });
+
+  it("an attacker's own amp is a state of that attacker's and its pets' hits only", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [aura("SPELL_AURA_APPLIED", HAUNT, 100_000, "lock")],
+    };
+    const pet = { id: "felhunter", ownerId: "lock", auraEvents: [] };
+    const state = edgeStateReader(victim, [victim, pet]);
+    expect(state(101_000, "lock")).not.toBe("");
+    expect(state(101_000, "felhunter")).toBe(state(101_000, "lock"));
+    expect(state(101_000, "mage")).toBe("");
+  });
+
+  it("each stack count is its own state", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [
+        aura("SPELL_AURA_APPLIED", WAR, 100_000, "dk"),
+        aura("SPELL_AURA_APPLIED_DOSE", WAR, 102_000, "dk", "victim", 2),
+        aura("SPELL_AURA_REFRESH", WAR, 103_000, "dk"),
+        aura("SPELL_AURA_REMOVED_DOSE", WAR, 106_000, "dk", "victim", 1),
+      ],
+    };
+    const state = edgeStateReader(victim, [victim]);
+    expect(state(101_000, "dk")).not.toBe(state(102_500, "dk"));
+    // a refresh keeps the count
+    expect(state(102_500, "dk")).toBe(state(104_000, "dk"));
+    expect(state(107_000, "dk")).toBe(state(101_000, "dk"));
+  });
+
+  it("an aura first seen at its removal was on since before the round", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [aura("SPELL_AURA_REMOVED", DEVOTION, 100_000, "paladin")],
+    };
+    const state = edgeStateReader(victim, [victim]);
+    expect(state(50_000, "mage")).not.toBe("");
+    expect(state(100_500, "mage")).toBe("");
+  });
+
+  it("Devotion Aura under its paladin's Aura Mastery is another state", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [aura("SPELL_AURA_APPLIED", DEVOTION, 90_000, "paladin")],
+    };
+    const paladin = {
+      id: "paladin",
+      auraEvents: [
+        {
+          ...aura("SPELL_AURA_APPLIED", "31821", 100_000, "paladin", "paladin"),
+          auraType: "BUFF",
+        },
+        {
+          ...aura("SPELL_AURA_REMOVED", "31821", 108_000, "paladin", "paladin"),
+          auraType: "BUFF",
+        },
+      ],
+    };
+    const state = edgeStateReader(victim, [victim, paladin]);
+    expect(state(95_000, "mage")).not.toBe(state(104_000, "mage"));
+    expect(state(95_000, "mage")).toBe(state(109_000, "mage"));
   });
 });

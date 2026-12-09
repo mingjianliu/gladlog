@@ -434,6 +434,11 @@ import {
   UP_TO_COOLDOWN_REDUCTIONS,
   VERDANT_EMBRACE_PRIMACY,
 } from "./talentScriptedCooldowns";
+import {
+  WALL_EDGE_DERIVED_DAMAGE_IDS,
+  WALL_EDGE_SOURCE_BOOSTS,
+  WALL_EDGE_STATE_AURAS,
+} from "./wallEdgeInterference";
 import { WARLOCK_PET_CAST_FUNCTION } from "./warlockPets";
 
 /** What kind of id the list holds — decides which corpus event stream can vouch for it. */
@@ -940,6 +945,18 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "data/enemyCausedSelfDamage.ts",
     "cast",
     () => [...ENEMY_CAUSED_SELF_DAMAGE_IDS.keys()],
+  ),
+  // scan5 talentWallPrinted's edge states and derived damage rows (no
+  // product reader; pipeline T535, GH #247)
+  t("WALL_EDGE_STATE_AURAS", "data/wallEdgeInterference.ts", "aura", () => [
+    ...WALL_EDGE_STATE_AURAS.keys(),
+    ...WALL_EDGE_SOURCE_BOOSTS.values(),
+  ]),
+  t(
+    "WALL_EDGE_DERIVED_DAMAGE_IDS",
+    "data/wallEdgeInterference.ts",
+    "cast",
+    () => [...WALL_EDGE_DERIVED_DAMAGE_IDS.keys()],
   ),
   t("CD_ROLE_TAGS", "utils/cooldowns.ts", "cast", () => keys(CD_ROLE_TAGS)),
   t("TEAM_HEAL_CD_IDS", "utils/cooldowns.ts", "cast", () =>

@@ -81,6 +81,14 @@
  * drifting baseline. Eight facts of the 605 are that, each with the print
  * confirmed on a narrower pair (the review's table); a dispute from this
  * scan is a lead to replay, not a verdict.
+ * Pipeline T535 (GH #247, #267 #247-a -b -c) takes the part of that limit a
+ * table can name: a hit's component carries the state of
+ * `WALL_EDGE_STATE_AURAS` it landed in (Sphere of Despair, Glimpse, Enduring
+ * Bloodstone, Devotion Aura with its paladin's Aura Mastery; Haunt, Stellar
+ * Amplification, Soul Reaper and War for their source's hits), so a pair
+ * across an edge is read within one state, and `WALL_EDGE_DERIVED_DAMAGE_IDS`
+ * rows (Void Shield's reflection, Searing Light, Astral Smolder) are no hit.
+ * Nothing is normalised by a percentage: a pair in two states is no pair.
  */
 import {
   MITIGATION_TABLE,
@@ -88,6 +96,11 @@ import {
 } from "@gladlog/analysis/src/data/mitigationData";
 import talentMitigationGenerated from "@gladlog/analysis/src/data/talentMitigationGenerated.json";
 import { TALENT_MITIGATION_MODIFIERS } from "@gladlog/analysis/src/data/talentMitigationModifiers";
+import {
+  WALL_EDGE_DERIVED_DAMAGE_IDS,
+  WALL_EDGE_SOURCE_BOOSTS,
+  WALL_EDGE_STATE_AURAS,
+} from "@gladlog/analysis/src/data/wallEdgeInterference";
 import { wallStartOfRowMs } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import {
   isDeferredTickId,
@@ -162,7 +175,11 @@ function runsOf(
   ids: ReadonlySet<string>,
   endOfPlayMs: number,
   oneWall = false,
+  /** the aura's own rows as they are, not the product's reading of a wall */
+  rawRows = false,
 ): [number, number][] {
+  const startOf = (id: string, open: number) =>
+    rawRows ? open : wallStartOfRowMs(id, unit, open);
   const out: [number, number][] = [];
   // one opening per aura: two of them overlapping are two runs
   const opens = new Map<string, number>();
@@ -176,7 +193,7 @@ function runsOf(
       // a run is a wall from the product's one reading of it
       // (`wallStartOfRowMs`: an Aura Mastery run from its switch to
       // Devotion Aura, or not at all — 80-PIPE-170c-B156)
-      const from = wallStartOfRowMs(String(a.spellId), unit, open);
+      const from = startOf(String(a.spellId), open);
       if (from !== undefined && from < tsOf(a)) {
         const last = out[out.length - 1];
         if (oneWall && last && from - last[1] <= REBROADCAST_MS)
@@ -188,7 +205,7 @@ function runsOf(
   }
   // still up at the end of play: the run reaches it
   for (const [id, open] of opens) {
-    const from = wallStartOfRowMs(id, unit, open);
+    const from = startOf(id, open);
     if (from === undefined || from >= endOfPlayMs) continue;
     const last = out[out.length - 1];
     if (oneWall && last && from - last[1] <= REBROADCAST_MS)
@@ -196,6 +213,101 @@ function runsOf(
     else out.push([from, endOfPlayMs]);
   }
   return out;
+}
+
+const DOSE_EVENTS: ReadonlySet<string> = new Set([
+  "SPELL_AURA_APPLIED_DOSE",
+  "SPELL_AURA_REMOVED_DOSE",
+]);
+
+/**
+ * The state of `WALL_EDGE_STATE_AURAS` a hit on `unit` lands in, as a key:
+ * which of them are on the unit at `ms` (with their stack count, and
+ * whether the aura's source holds its `WALL_EDGE_SOURCE_BOOSTS` buff), the
+ * `source`-scoped ones only for a hit of the aura's source or of one of its
+ * pets. Two hits with one key differ by nothing this table knows.
+ *
+ * An aura whose first row in the round is not an APPLIED was on from the
+ * start (Devotion Aura put up before the gates).
+ */
+export function edgeStateReader(
+  unit: any,
+  units: readonly any[],
+): (ms: number, srcGuid: string) => string {
+  interface ISeg {
+    id: string;
+    src: string;
+    from: number;
+    to: number;
+    stacks: number;
+  }
+  const segs: ISeg[] = [];
+  const open = new Map<string, ISeg>();
+  const seen = new Set<string>();
+  for (const a of (unit.auraEvents ?? []) as any[]) {
+    const id = String(a.spellId);
+    if (!WALL_EDGE_STATE_AURAS.has(id) || a.destUnitId !== unit.id) continue;
+    const key = `${id}|${a.srcUnitId}`;
+    const at = tsOf(a);
+    const cur =
+      open.get(key) ??
+      // first seen by a row that is not its application: on since before
+      (ev(a) !== APPLIED && !seen.has(key)
+        ? { id, src: String(a.srcUnitId), from: -Infinity, to: at, stacks: 1 }
+        : undefined);
+    seen.add(key);
+    if (ev(a) === REMOVED) {
+      if (cur) segs.push({ ...cur, to: at });
+      open.delete(key);
+      continue;
+    }
+    // a stack change closes the segment at the old count
+    const stacks = DOSE_EVENTS.has(ev(a))
+      ? Number(a.amount) || (cur?.stacks ?? 1)
+      : ev(a) === APPLIED
+        ? Number(a.amount) || 1
+        : (cur?.stacks ?? 1);
+    if (cur && cur.stacks !== stacks) segs.push({ ...cur, to: at });
+    open.set(
+      key,
+      cur && cur.stacks === stacks
+        ? cur
+        : { id, src: String(a.srcUnitId), from: at, to: Infinity, stacks },
+    );
+  }
+  for (const s of open.values()) segs.push({ ...s, to: Infinity });
+  // the boost buff's runs on each state aura's source
+  const boostRuns = new Map<string, [number, number][]>();
+  const boostedAt = (s: ISeg, ms: number): boolean => {
+    const boost = WALL_EDGE_SOURCE_BOOSTS.get(s.id);
+    if (!boost) return false;
+    const key = `${boost}|${s.src}`;
+    let runs = boostRuns.get(key);
+    if (!runs) {
+      const srcUnit = units.find((u) => u.id === s.src);
+      runs = srcUnit
+        ? runsOf(srcUnit, new Set([boost]), Infinity, false, true)
+        : [];
+      boostRuns.set(key, runs);
+    }
+    return runs.some(([a, b]) => ms >= a && ms <= b);
+  };
+  const ownerOf = new Map<string, string>(
+    units.filter((u) => u.ownerId).map((u) => [u.id, String(u.ownerId)]),
+  );
+  return (ms, srcGuid) =>
+    segs
+      .filter((s) => {
+        if (ms < s.from || ms >= s.to) return false;
+        return (
+          WALL_EDGE_STATE_AURAS.get(s.id)!.scope === "all" ||
+          s.src === srcGuid ||
+          ownerOf.get(srcGuid) === s.src
+        );
+      })
+      .map((s) => `${s.id}@${s.src}x${s.stacks}${boostedAt(s, ms) ? "+" : ""}`)
+      .sort()
+      .join(",");
 }
 
 export interface IWallHit {
@@ -334,6 +446,7 @@ export function run(ctx: IRoundCtx): void {
       ctx.roundEndAt,
     );
     const anyWall = [...others, ...wallRuns];
+    const edgeState = edgeStateReader(unit, ctx.units);
     const blockedComponents = new Set<string>();
     const hits: IWallHit[] = [];
     for (const raw of ctx.rawLines) {
@@ -353,6 +466,8 @@ export function run(ctx: IRoundCtx): void {
       // is not a hit the wall prices
       if (isDeferredTickId(spellId) || REDISTRIBUTION_DAMAGE_IDS.has(spellId))
         continue;
+      // nor is a share of another amount (a reflection, a pool's ticks)
+      if (WALL_EDGE_DERIVED_DAMAGE_IDS.has(spellId)) continue;
       let ratio: number;
       if (miss) {
         if (miss[3] === "1" || !+miss[2]!) continue;
@@ -363,7 +478,10 @@ export function run(ctx: IRoundCtx): void {
           (pl.damage.amount + pl.damage.absorbed + pl.damage.blocked) /
           pl.damage.baseAmount;
       }
-      const component = `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}`;
+      // one attacker's one spell in one state of everything else the
+      // table knows to move a hit (`edgeStateReader`): a pair across the
+      // edge differs by the wall only
+      const component = `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}|${edgeState(ms, pl.base.srcGuid)}`;
       if (!miss && pl.damage.blocked > 0) blockedComponents.add(component);
       hits.push({ ms, component, ratio, ...(miss ? { fromMiss: true } : {}) });
     }
