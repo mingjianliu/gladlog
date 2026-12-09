@@ -1,22 +1,20 @@
 {
  "meta": {
   "producer": "packages/eval/scripts/castEffectAuraScan.ts",
-  "nominations": "castEffectNominationsGenerated.json (build 12.1.5.70391)",
-  "manifest": "/Users/mingjianliu/code/gladlog-eval-private/corpus/manifest-archive-2026-08-28-newseason.txt",
+  "nominations": "castEffectNominationsGenerated.json (build 12.1.7.71319)",
+  "manifest": "$GLADLOG_EVAL_HOME/corpus/manifest-archive-2026-08-28-newseason.txt (every 5th, 3627 files; pipeline T586 on wsl2)",
   "every": 5,
-  "filesRead": 1429,
+  "filesRead": 3627,
   "rule": "a cast hits a nominated aura when the same root caster (summons resolved; a source-less application counts for the one root caster with a nominating cast in the window) applies it within 60 s after the cast (once per cast); a pair is kept when hits >= 10 the aura's covered share (applications with a nominating cast by the same root caster in the window before them / all applications) >= 0.5, and >= 0.5 of the hits come within 3 s of the cast or >= 0.9 of the aura's applications with that cast in the window before them come within 3 s of its nearest one (a talent-only nomination needs the latter); a name pair is refused when >= 0.5 of its casts went out with the aura up and saw it REMOVED within 300 ms, or >= 0.5 of its nearest-cast applications came from a summon other than the one that cast",
-  "keep": "additive: the 270 pairs of the table generated 2026-10-28T23:05:02.469Z (1429 files, castEffectNominationsGenerated.json (build 12.1.5.70391)) kept as they were; 0 added by this run; 5 refused by this run's consumed / sibling test dropped",
-  "generatedAt": "2026-11-05T07:18:54.956Z",
-  "t124": "pipeline T124: a source-less application counts for the one root caster with a nominating cast in the window; the two pairs that rule adds (51052 -> 145629 Anti-Magic Zone, 204331 -> 208997 Counterstrike Totem) were measured on every 5th file of the manifest (3627 files read) and added to this table as they were; no other row changed. That run also keeps 11 pairs this table lacks without the rule (a larger sample than the 1429 files above) — left for the next season refresh."
+  "generatedAt": "2026-12-09T22:23:07.866Z"
  },
  "casts": {
   "66": [
    {
     "aura": "32612",
-    "casts": 12,
-    "hits": 11,
-    "hitsWithin3s": 11,
+    "casts": 37,
+    "hits": 35,
+    "hitsWithin3s": 33,
     "medianDelayS": 2,
     "coveredShare": 1,
     "via": "name"
@@ -25,9 +23,9 @@
   "100": [
    {
     "aura": "105771",
-    "casts": 8816,
-    "hits": 8568,
-    "hitsWithin3s": 7883,
+    "casts": 18862,
+    "hits": 18338,
+    "hitsWithin3s": 16836,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -36,42 +34,42 @@
   "136": [
    {
     "aura": "290819",
-    "casts": 1059,
-    "hits": 727,
-    "hitsWithin3s": 721,
+    "casts": 2058,
+    "hits": 1388,
+    "hitsWithin3s": 1374,
     "medianDelayS": 0.01,
-    "coveredShare": 0.939,
+    "coveredShare": 0.912,
     "via": "name"
    }
   ],
   "172": [
    {
     "aura": "146739",
-    "casts": 3717,
-    "hits": 3706,
-    "hitsWithin3s": 3570,
+    "casts": 7141,
+    "hits": 7120,
+    "hitsWithin3s": 6881,
     "medianDelayS": 0,
-    "coveredShare": 0.728,
+    "coveredShare": 0.722,
     "via": "name+trigger"
    }
   ],
   "348": [
    {
     "aura": "157736",
-    "casts": 40,
-    "hits": 40,
-    "hitsWithin3s": 37,
+    "casts": 43,
+    "hits": 43,
+    "hitsWithin3s": 40,
     "medianDelayS": 0,
-    "coveredShare": 0.886,
+    "coveredShare": 0.792,
     "via": "name"
    }
   ],
   "783": [
    {
     "aura": "165961",
-    "casts": 1580,
-    "hits": 1580,
-    "hitsWithin3s": 1580,
+    "casts": 3327,
+    "hits": 3327,
+    "hitsWithin3s": 3327,
     "medianDelayS": 0,
     "coveredShare": 0.988,
     "via": "name"
@@ -80,18 +78,18 @@
   "1122": [
    {
     "aura": "111685",
-    "casts": 562,
-    "hits": 560,
-    "hitsWithin3s": 560,
+    "casts": 1152,
+    "hits": 1149,
+    "hitsWithin3s": 1149,
     "medianDelayS": 1.01,
     "coveredShare": 1,
     "via": "name+trigger"
    },
    {
     "aura": "22703",
-    "casts": 562,
-    "hits": 515,
-    "hitsWithin3s": 515,
+    "casts": 1152,
+    "hits": 1056,
+    "hitsWithin3s": 1056,
     "medianDelayS": 1.01,
     "coveredShare": 1,
     "via": "trigger"
@@ -100,62 +98,75 @@
   "1706": [
    {
     "aura": "111759",
-    "casts": 17,
-    "hits": 17,
-    "hitsWithin3s": 17,
+    "casts": 28,
+    "hits": 28,
+    "hitsWithin3s": 28,
     "medianDelayS": 0,
-    "coveredShare": 0.85,
+    "coveredShare": 0.9,
     "via": "name"
    }
   ],
   "1822": [
    {
     "aura": "155722",
-    "casts": 6291,
-    "hits": 6281,
-    "hitsWithin3s": 6204,
+    "casts": 12430,
+    "hits": 12402,
+    "hitsWithin3s": 12267,
     "medianDelayS": 0,
-    "coveredShare": 0.957,
+    "coveredShare": 0.953,
     "via": "name+trigger"
    },
    {
     "aura": "163505",
-    "casts": 5757,
-    "hits": 2615,
-    "hitsWithin3s": 1409,
-    "medianDelayS": 0,
-    "coveredShare": 0.784,
-    "via": "name"
+    "casts": 12430,
+    "hits": 5626,
+    "hitsWithin3s": 2374,
+    "medianDelayS": 9.1,
+    "coveredShare": 0.818,
+    "via": "name",
+    "nearApps": 2434,
+    "nearWithin3s": 2222
    }
   ],
   "1856": [
    {
     "aura": "11327",
-    "casts": 3075,
-    "hits": 3073,
-    "hitsWithin3s": 3073,
+    "casts": 6061,
+    "hits": 6058,
+    "hitsWithin3s": 6058,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "1953": [
    {
     "aura": "119415",
-    "casts": 5862,
-    "hits": 741,
-    "hitsWithin3s": 741,
+    "casts": 11260,
+    "hits": 1261,
+    "hitsWithin3s": 1261,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 0.997,
+    "via": "name"
+   }
+  ],
+  "2565": [
+   {
+    "aura": "132404",
+    "casts": 10,
+    "hits": 10,
+    "hitsWithin3s": 10,
+    "medianDelayS": 0,
+    "coveredShare": 0.8,
     "via": "name"
    }
   ],
   "3411": [
    {
     "aura": "147833",
-    "casts": 1588,
-    "hits": 1564,
-    "hitsWithin3s": 1553,
+    "casts": 3268,
+    "hits": 3214,
+    "hitsWithin3s": 3196,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -164,9 +175,9 @@
   "5782": [
    {
     "aura": "118699",
-    "casts": 4918,
-    "hits": 4584,
-    "hitsWithin3s": 4050,
+    "casts": 10037,
+    "hits": 9349,
+    "hitsWithin3s": 8240,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -175,44 +186,44 @@
   "6343": [
    {
     "aura": "435203",
-    "casts": 2554,
-    "hits": 2446,
-    "hitsWithin3s": 2150,
+    "casts": 5987,
+    "hits": 5722,
+    "hitsWithin3s": 4965,
     "medianDelayS": 0,
-    "coveredShare": 0.906,
+    "coveredShare": 0.912,
     "via": "name"
    }
   ],
   "8921": [
    {
     "aura": "164812",
-    "casts": 6677,
-    "hits": 6644,
-    "hitsWithin3s": 6471,
+    "casts": 13015,
+    "hits": 12961,
+    "hitsWithin3s": 12590,
     "medianDelayS": 0,
-    "coveredShare": 0.995,
+    "coveredShare": 0.992,
     "via": "name"
    }
   ],
   "12294": [
    {
     "aura": "198819",
-    "casts": 21717,
-    "hits": 16971,
-    "hitsWithin3s": 3164,
-    "medianDelayS": 20.26,
+    "casts": 55971,
+    "hits": 44614,
+    "hitsWithin3s": 8338,
+    "medianDelayS": 20.15,
     "coveredShare": 1,
     "via": "name",
-    "nearApps": 4220,
-    "nearWithin3s": 4214
+    "nearApps": 11237,
+    "nearWithin3s": 11222
    }
   ],
   "16979": [
    {
     "aura": "45334",
-    "casts": 237,
-    "hits": 223,
-    "hitsWithin3s": 220,
+    "casts": 536,
+    "hits": 507,
+    "hitsWithin3s": 502,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "trigger"
@@ -221,9 +232,9 @@
   "17877": [
    {
     "aura": "1311913",
-    "casts": 372,
-    "hits": 355,
-    "hitsWithin3s": 351,
+    "casts": 860,
+    "hits": 819,
+    "hitsWithin3s": 805,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -232,39 +243,39 @@
   "19505": [
    {
     "aura": "1276610",
-    "casts": 2281,
-    "hits": 11,
-    "hitsWithin3s": 11,
+    "casts": 4322,
+    "hits": 16,
+    "hitsWithin3s": 16,
     "medianDelayS": 0,
-    "coveredShare": 0.917,
+    "coveredShare": 0.889,
     "via": "name"
    }
   ],
   "19574": [
    {
     "aura": "186254",
-    "casts": 4207,
-    "hits": 4207,
-    "hitsWithin3s": 4207,
+    "casts": 8261,
+    "hits": 8261,
+    "hitsWithin3s": 8261,
     "medianDelayS": 0,
-    "coveredShare": 0.992,
+    "coveredShare": 0.99,
     "via": "name"
    },
    {
     "aura": "1285912",
-    "casts": 4207,
-    "hits": 4175,
-    "hitsWithin3s": 4163,
+    "casts": 8261,
+    "hits": 8188,
+    "hitsWithin3s": 8160,
     "medianDelayS": 0.51,
-    "coveredShare": 0.996,
+    "coveredShare": 0.994,
     "via": "name"
    },
    {
     "aura": "1235388",
-    "casts": 4207,
-    "hits": 4052,
-    "hitsWithin3s": 2882,
-    "medianDelayS": 1.31,
+    "casts": 8261,
+    "hits": 7915,
+    "hitsWithin3s": 5566,
+    "medianDelayS": 1.32,
     "coveredShare": 0.998,
     "via": "name"
    }
@@ -272,31 +283,40 @@
   "19577": [
    {
     "aura": "24394",
-    "casts": 2777,
-    "hits": 2529,
-    "hitsWithin3s": 2392,
+    "casts": 5544,
+    "hits": 5020,
+    "hitsWithin3s": 4740,
     "medianDelayS": 0,
-    "coveredShare": 0.929,
+    "coveredShare": 0.928,
+    "via": "name"
+   },
+   {
+    "aura": "1258508",
+    "casts": 5544,
+    "hits": 18,
+    "hitsWithin3s": 18,
+    "medianDelayS": 0,
+    "coveredShare": 0.967,
     "via": "name"
    }
   ],
   "20271": [
    {
     "aura": "197277",
-    "casts": 15677,
-    "hits": 15598,
-    "hitsWithin3s": 13743,
-    "medianDelayS": 0.57,
-    "coveredShare": 0.981,
+    "casts": 31336,
+    "hits": 31187,
+    "hitsWithin3s": 27390,
+    "medianDelayS": 0.58,
+    "coveredShare": 0.976,
     "via": "name"
    }
   ],
   "22570": [
    {
     "aura": "203123",
-    "casts": 1866,
-    "hits": 1783,
-    "hitsWithin3s": 1731,
+    "casts": 3767,
+    "hits": 3617,
+    "hitsWithin3s": 3531,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -305,9 +325,9 @@
   "23920": [
    {
     "aura": "385391",
-    "casts": 4278,
-    "hits": 4277,
-    "hitsWithin3s": 4276,
+    "casts": 8970,
+    "hits": 8969,
+    "hitsWithin3s": 8967,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -316,88 +336,99 @@
   "24275": [
    {
     "aura": "1291678",
-    "casts": 7729,
-    "hits": 3501,
-    "hitsWithin3s": 1377,
-    "medianDelayS": 6.27,
+    "casts": 20372,
+    "hits": 9068,
+    "hitsWithin3s": 3564,
+    "medianDelayS": 6.18,
     "coveredShare": 1,
     "via": "name",
-    "nearApps": 1193,
-    "nearWithin3s": 1193
+    "nearApps": 3083,
+    "nearWithin3s": 3081
    }
   ],
   "26573": [
    {
     "aura": "188370",
-    "casts": 74,
-    "hits": 44,
-    "hitsWithin3s": 22,
-    "medianDelayS": 6.8,
-    "coveredShare": 0.96,
+    "casts": 189,
+    "hits": 122,
+    "hitsWithin3s": 82,
+    "medianDelayS": 0,
+    "coveredShare": 0.938,
     "via": "name"
    }
   ],
   "30449": [
    {
     "aura": "1270828",
-    "casts": 3393,
-    "hits": 740,
-    "hitsWithin3s": 716,
+    "casts": 6955,
+    "hits": 1744,
+    "hitsWithin3s": 1676,
     "medianDelayS": 0,
-    "coveredShare": 0.992,
+    "coveredShare": 0.994,
     "via": "name"
    }
   ],
   "31821": [
    {
     "aura": "317929",
-    "casts": 1164,
-    "hits": 63,
-    "hitsWithin3s": 63,
+    "casts": 2178,
+    "hits": 120,
+    "hitsWithin3s": 120,
     "medianDelayS": 0,
-    "coveredShare": 0.976,
+    "coveredShare": 0.987,
     "via": "name"
    }
   ],
   "33076": [
    {
     "aura": "41635",
-    "casts": 49669,
-    "hits": 49650,
-    "hitsWithin3s": 48586,
-    "medianDelayS": 0.23,
-    "coveredShare": 0.936,
+    "casts": 98181,
+    "hits": 98137,
+    "hitsWithin3s": 96028,
+    "medianDelayS": 0.24,
+    "coveredShare": 0.93,
     "via": "name"
    }
   ],
   "33763": [
    {
     "aura": "1227806",
-    "casts": 8569,
-    "hits": 8419,
-    "hitsWithin3s": 7180,
+    "casts": 18307,
+    "hits": 18006,
+    "hitsWithin3s": 15359,
     "medianDelayS": 0.01,
     "coveredShare": 0.993,
+    "via": "name"
+   }
+  ],
+  "34477": [
+   {
+    "aura": "35079",
+    "casts": 32,
+    "hits": 31,
+    "hitsWithin3s": 31,
+    "medianDelayS": 0.5,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "43265": [
    {
     "aura": "188290",
-    "casts": 1424,
-    "hits": 1374,
-    "hitsWithin3s": 1022,
+    "casts": 2841,
+    "hits": 2737,
+    "hitsWithin3s": 2028,
     "medianDelayS": 0.09,
-    "coveredShare": 0.544,
+    "coveredShare": 0.564,
     "via": "name"
    }
   ],
   "46968": [
    {
     "aura": "132168",
-    "casts": 2681,
-    "hits": 2520,
-    "hitsWithin3s": 2438,
+    "casts": 5591,
+    "hits": 5257,
+    "hitsWithin3s": 5081,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -406,29 +437,29 @@
   "49028": [
    {
     "aura": "81256",
-    "casts": 18,
-    "hits": 18,
-    "hitsWithin3s": 18,
+    "casts": 22,
+    "hits": 22,
+    "hitsWithin3s": 22,
     "medianDelayS": 0,
-    "coveredShare": 0.985,
+    "coveredShare": 0.988,
     "via": "name"
    }
   ],
   "49376": [
    {
     "aura": "50259",
-    "casts": 1691,
-    "hits": 1691,
-    "hitsWithin3s": 1691,
+    "casts": 3342,
+    "hits": 3340,
+    "hitsWithin3s": 3340,
     "medianDelayS": 0,
-    "coveredShare": 0.936,
+    "coveredShare": 0.932,
     "via": "trigger"
    }
   ],
   "49576": [
    {
     "aura": "1233502",
-    "casts": 2053,
+    "casts": 5667,
     "hits": 36,
     "hitsWithin3s": 11,
     "medianDelayS": 14.35,
@@ -452,18 +483,18 @@
   "53271": [
    {
     "aura": "62305",
-    "casts": 588,
-    "hits": 588,
-    "hitsWithin3s": 586,
+    "casts": 1049,
+    "hits": 1048,
+    "hitsWithin3s": 1046,
     "medianDelayS": 0,
     "coveredShare": 0.993,
     "via": "name"
    },
    {
     "aura": "54216",
-    "casts": 588,
-    "hits": 588,
-    "hitsWithin3s": 586,
+    "casts": 1049,
+    "hits": 1046,
+    "hitsWithin3s": 1043,
     "medianDelayS": 0.01,
     "coveredShare": 0.999,
     "via": "name"
@@ -472,20 +503,20 @@
   "53600": [
    {
     "aura": "132403",
-    "casts": 56,
-    "hits": 53,
-    "hitsWithin3s": 41,
+    "casts": 321,
+    "hits": 306,
+    "hitsWithin3s": 164,
     "medianDelayS": 0,
-    "coveredShare": 0.976,
+    "coveredShare": 0.966,
     "via": "name"
    }
   ],
   "54216": [
    {
     "aura": "62305",
-    "casts": 1613,
-    "hits": 1605,
-    "hitsWithin3s": 1597,
+    "casts": 3202,
+    "hits": 3185,
+    "hitsWithin3s": 3171,
     "medianDelayS": 0,
     "coveredShare": 0.993,
     "via": "name"
@@ -494,40 +525,62 @@
   "57934": [
    {
     "aura": "221630",
-    "casts": 480,
-    "hits": 388,
-    "hitsWithin3s": 370,
-    "medianDelayS": 0.37,
-    "coveredShare": 0.983,
+    "casts": 966,
+    "hits": 788,
+    "hitsWithin3s": 749,
+    "medianDelayS": 0.36,
+    "coveredShare": 0.99,
     "via": "name"
    },
    {
     "aura": "59628",
-    "casts": 480,
-    "hits": 88,
-    "hitsWithin3s": 85,
-    "medianDelayS": 0.28,
-    "coveredShare": 0.979,
+    "casts": 966,
+    "hits": 172,
+    "hitsWithin3s": 162,
+    "medianDelayS": 0.31,
+    "coveredShare": 0.989,
+    "via": "name"
+   }
+  ],
+  "61882": [
+   {
+    "aura": "77505",
+    "casts": 125,
+    "hits": 79,
+    "hitsWithin3s": 41,
+    "medianDelayS": 2.66,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "62305": [
    {
     "aura": "54216",
-    "casts": 1614,
-    "hits": 1613,
-    "hitsWithin3s": 1612,
+    "casts": 3207,
+    "hits": 3203,
+    "hitsWithin3s": 3201,
     "medianDelayS": 0.01,
     "coveredShare": 0.999,
+    "via": "name"
+   }
+  ],
+  "62618": [
+   {
+    "aura": "81782",
+    "casts": 11,
+    "hits": 11,
+    "hitsWithin3s": 11,
+    "medianDelayS": 0.03,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "64843": [
    {
     "aura": "64844",
-    "casts": 2398,
-    "hits": 2396,
-    "hitsWithin3s": 2396,
+    "casts": 4687,
+    "hits": 4683,
+    "hitsWithin3s": 4681,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -536,9 +589,9 @@
   "64844": [
    {
     "aura": "64843",
-    "casts": 9625,
-    "hits": 2398,
-    "hitsWithin3s": 2398,
+    "casts": 18827,
+    "hits": 4689,
+    "hitsWithin3s": 4689,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -547,30 +600,30 @@
   "77575": [
    {
     "aura": "191587",
-    "casts": 2782,
-    "hits": 2663,
-    "hitsWithin3s": 1770,
+    "casts": 5028,
+    "hits": 4828,
+    "hitsWithin3s": 3257,
     "medianDelayS": 0,
     "coveredShare": 0.739,
     "via": "trigger"
    },
    {
     "aura": "1240996",
-    "casts": 2782,
-    "hits": 2542,
-    "hitsWithin3s": 2058,
+    "casts": 5028,
+    "hits": 4609,
+    "hitsWithin3s": 3743,
     "medianDelayS": 0,
-    "coveredShare": 0.849,
+    "coveredShare": 0.848,
     "via": "trigger"
    }
   ],
   "77606": [
    {
     "aura": "77616",
-    "casts": 43,
-    "hits": 40,
-    "hitsWithin3s": 26,
-    "medianDelayS": 1.56,
+    "casts": 105,
+    "hits": 99,
+    "hitsWithin3s": 67,
+    "medianDelayS": 1.49,
     "coveredShare": 1,
     "via": "name"
    }
@@ -578,21 +631,21 @@
   "77758": [
    {
     "aura": "192090",
-    "casts": 288,
-    "hits": 277,
-    "hitsWithin3s": 246,
+    "casts": 460,
+    "hits": 440,
+    "hitsWithin3s": 391,
     "medianDelayS": 0,
-    "coveredShare": 0.998,
+    "coveredShare": 0.997,
     "via": "name"
    }
   ],
   "81262": [
    {
     "aura": "1232285",
-    "casts": 33866,
-    "hits": 33716,
-    "hitsWithin3s": 31400,
-    "medianDelayS": -0.01,
+    "casts": 72560,
+    "hits": 72223,
+    "hitsWithin3s": 67293,
+    "medianDelayS": -0.02,
     "coveredShare": 0.994,
     "via": "name"
    }
@@ -600,108 +653,108 @@
   "88625": [
    {
     "aura": "200200",
-    "casts": 9317,
-    "hits": 7719,
-    "hitsWithin3s": 7360,
+    "casts": 18449,
+    "hits": 15367,
+    "hitsWithin3s": 14656,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "200196",
-    "casts": 9317,
-    "hits": 1273,
-    "hitsWithin3s": 1204,
+    "casts": 18449,
+    "hits": 2465,
+    "hitsWithin3s": 2349,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "89753": [
    {
     "aura": "89751",
-    "casts": 3504,
-    "hits": 2946,
-    "hitsWithin3s": 510,
-    "medianDelayS": 24.8,
-    "coveredShare": 0.941,
+    "casts": 10893,
+    "hits": 9296,
+    "hitsWithin3s": 1506,
+    "medianDelayS": 19.39,
+    "coveredShare": 0.95,
     "via": "name",
-    "nearApps": 510,
-    "nearWithin3s": 510
+    "nearApps": 1506,
+    "nearWithin3s": 1504
    }
   ],
   "89808": [
    {
     "aura": "1276623",
-    "casts": 185,
-    "hits": 168,
-    "hitsWithin3s": 168,
+    "casts": 454,
+    "hits": 429,
+    "hitsWithin3s": 429,
     "medianDelayS": -0.01,
-    "coveredShare": 0.977,
+    "coveredShare": 0.984,
     "via": "name"
    }
   ],
   "93402": [
    {
     "aura": "164815",
-    "casts": 5920,
-    "hits": 5914,
-    "hitsWithin3s": 5826,
+    "casts": 11892,
+    "hits": 11874,
+    "hitsWithin3s": 11675,
     "medianDelayS": 0,
-    "coveredShare": 0.998,
+    "coveredShare": 0.999,
     "via": "name"
    }
   ],
   "97462": [
    {
     "aura": "97463",
-    "casts": 969,
-    "hits": 969,
-    "hitsWithin3s": 969,
+    "casts": 2058,
+    "hits": 2058,
+    "hitsWithin3s": 2058,
     "medianDelayS": 0,
-    "coveredShare": 0.998,
+    "coveredShare": 0.999,
     "via": "name"
    }
   ],
   "98008": [
    {
     "aura": "325174",
-    "casts": 478,
-    "hits": 476,
-    "hitsWithin3s": 476,
+    "casts": 964,
+    "hits": 958,
+    "hitsWithin3s": 958,
     "medianDelayS": 0.03,
-    "coveredShare": 1,
+    "coveredShare": 0.999,
     "via": "name"
    }
   ],
   "101545": [
    {
     "aura": "123586",
-    "casts": 713,
-    "hits": 560,
-    "hitsWithin3s": 516,
-    "medianDelayS": 0.91,
-    "coveredShare": 0.998,
+    "casts": 1345,
+    "hits": 1053,
+    "hitsWithin3s": 963,
+    "medianDelayS": 0.9,
+    "coveredShare": 0.999,
     "via": "name"
    }
   ],
   "102543": [
    {
     "aura": "252071",
-    "casts": 681,
-    "hits": 681,
-    "hitsWithin3s": 681,
+    "casts": 1290,
+    "hits": 1290,
+    "hitsWithin3s": 1290,
     "medianDelayS": 0,
-    "coveredShare": 0.957,
+    "coveredShare": 0.953,
     "via": "name+trigger"
    }
   ],
   "102793": [
    {
     "aura": "127797",
-    "casts": 1172,
-    "hits": 1148,
-    "hitsWithin3s": 1135,
+    "casts": 2469,
+    "hits": 2421,
+    "hitsWithin3s": 2395,
     "medianDelayS": 0.05,
     "coveredShare": 0.998,
     "via": "name"
@@ -710,9 +763,9 @@
   "104773": [
    {
     "aura": "449587",
-    "casts": 795,
-    "hits": 154,
-    "hitsWithin3s": 154,
+    "casts": 1662,
+    "hits": 291,
+    "hitsWithin3s": 291,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "trigger"
@@ -721,10 +774,10 @@
   "107570": [
    {
     "aura": "132169",
-    "casts": 4972,
-    "hits": 4729,
-    "hitsWithin3s": 4421,
-    "medianDelayS": 0.35,
+    "casts": 10503,
+    "hits": 9984,
+    "hitsWithin3s": 9345,
+    "medianDelayS": 0.36,
     "coveredShare": 1,
     "via": "name"
    }
@@ -732,29 +785,29 @@
   "109248": [
    {
     "aura": "117405",
-    "casts": 3546,
-    "hits": 3407,
-    "hitsWithin3s": 3229,
+    "casts": 6990,
+    "hits": 6726,
+    "hitsWithin3s": 6378,
     "medianDelayS": 0.06,
-    "coveredShare": 0.979,
+    "coveredShare": 0.975,
     "via": "name"
    },
    {
     "aura": "117526",
-    "casts": 3546,
-    "hits": 3225,
-    "hitsWithin3s": 2662,
-    "medianDelayS": 0.99,
-    "coveredShare": 0.975,
+    "casts": 6990,
+    "hits": 6366,
+    "hitsWithin3s": 5253,
+    "medianDelayS": 0.98,
+    "coveredShare": 0.971,
     "via": "name"
    }
   ],
   "110959": [
    {
     "aura": "110960",
-    "casts": 2048,
-    "hits": 2048,
-    "hitsWithin3s": 2048,
+    "casts": 4023,
+    "hits": 4023,
+    "hitsWithin3s": 4023,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -763,9 +816,9 @@
   "113724": [
    {
     "aura": "82691",
-    "casts": 1471,
-    "hits": 1214,
-    "hitsWithin3s": 1000,
+    "casts": 2796,
+    "hits": 2294,
+    "hitsWithin3s": 1883,
     "medianDelayS": 0.12,
     "coveredShare": 1,
     "via": "name"
@@ -774,9 +827,9 @@
   "114050": [
    {
     "aura": "1219480",
-    "casts": 417,
-    "hits": 417,
-    "hitsWithin3s": 417,
+    "casts": 870,
+    "hits": 870,
+    "hitsWithin3s": 870,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -785,9 +838,9 @@
   "114051": [
    {
     "aura": "466772",
-    "casts": 487,
-    "hits": 474,
-    "hitsWithin3s": 473,
+    "casts": 864,
+    "hits": 835,
+    "hitsWithin3s": 834,
     "medianDelayS": 0.03,
     "coveredShare": 0.899,
     "via": "trigger"
@@ -796,9 +849,9 @@
   "115008": [
    {
     "aura": "119085",
-    "casts": 1264,
-    "hits": 1209,
-    "hitsWithin3s": 1125,
+    "casts": 2790,
+    "hits": 2672,
+    "hitsWithin3s": 2489,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -807,42 +860,42 @@
   "115151": [
    {
     "aura": "119611",
-    "casts": 2321,
-    "hits": 2247,
-    "hitsWithin3s": 1526,
+    "casts": 4705,
+    "hits": 4556,
+    "hitsWithin3s": 3194,
     "medianDelayS": 0,
-    "coveredShare": 0.772,
+    "coveredShare": 0.752,
     "via": "name"
    }
   ],
   "115175": [
    {
     "aura": "198533",
-    "casts": 3604,
-    "hits": 3183,
-    "hitsWithin3s": 2771,
+    "casts": 7688,
+    "hits": 6732,
+    "hitsWithin3s": 5881,
     "medianDelayS": 0,
-    "coveredShare": 0.986,
+    "coveredShare": 0.982,
     "via": "name"
    }
   ],
   "115203": [
    {
     "aura": "120954",
-    "casts": 563,
-    "hits": 562,
-    "hitsWithin3s": 562,
+    "casts": 1101,
+    "hits": 1100,
+    "hitsWithin3s": 1100,
     "medianDelayS": 0,
-    "coveredShare": 0.998,
+    "coveredShare": 0.999,
     "via": "name"
    }
   ],
   "115546": [
    {
     "aura": "116189",
-    "casts": 705,
-    "hits": 418,
-    "hitsWithin3s": 418,
+    "casts": 1394,
+    "hits": 834,
+    "hitsWithin3s": 831,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -851,9 +904,9 @@
   "115750": [
    {
     "aura": "105421",
-    "casts": 2114,
-    "hits": 2010,
-    "hitsWithin3s": 2010,
+    "casts": 4162,
+    "hits": 3959,
+    "hitsWithin3s": 3959,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -862,42 +915,42 @@
   "116095": [
    {
     "aura": "116706",
-    "casts": 2933,
-    "hits": 2267,
-    "hitsWithin3s": 1275,
+    "casts": 5570,
+    "hits": 4282,
+    "hitsWithin3s": 2405,
     "medianDelayS": 1.01,
-    "coveredShare": 0.908,
+    "coveredShare": 0.9,
     "via": "name"
    }
   ],
   "119909": [
    {
     "aura": "6358",
-    "casts": 1209,
-    "hits": 1078,
-    "hitsWithin3s": 869,
-    "medianDelayS": 1.12,
-    "coveredShare": 0.738,
+    "casts": 2129,
+    "hits": 1862,
+    "hitsWithin3s": 1505,
+    "medianDelayS": 1.1,
+    "coveredShare": 0.748,
     "via": "name"
    }
   ],
   "119914": [
    {
     "aura": "89766",
-    "casts": 429,
-    "hits": 406,
-    "hitsWithin3s": 339,
-    "medianDelayS": 0.44,
-    "coveredShare": 0.591,
+    "casts": 1082,
+    "hits": 1026,
+    "hitsWithin3s": 871,
+    "medianDelayS": 0.43,
+    "coveredShare": 0.627,
     "via": "name"
    }
   ],
   "120517": [
    {
     "aura": "449840",
-    "casts": 11,
-    "hits": 11,
-    "hitsWithin3s": 11,
+    "casts": 39,
+    "hits": 39,
+    "hitsWithin3s": 39,
     "medianDelayS": 2.6,
     "coveredShare": 1,
     "via": "name"
@@ -906,9 +959,9 @@
   "120644": [
    {
     "aura": "453094",
-    "casts": 289,
-    "hits": 289,
-    "hitsWithin3s": 289,
+    "casts": 582,
+    "hits": 580,
+    "hitsWithin3s": 580,
     "medianDelayS": 2.6,
     "coveredShare": 1,
     "via": "name"
@@ -917,9 +970,9 @@
   "121536": [
    {
     "aura": "121557",
-    "casts": 9753,
-    "hits": 9483,
-    "hitsWithin3s": 9015,
+    "casts": 19649,
+    "hits": 19111,
+    "hitsWithin3s": 18187,
     "medianDelayS": 0,
     "coveredShare": 0.999,
     "via": "name"
@@ -928,18 +981,18 @@
   "122470": [
    {
     "aura": "125174",
-    "casts": 454,
-    "hits": 447,
-    "hitsWithin3s": 447,
+    "casts": 878,
+    "hits": 869,
+    "hitsWithin3s": 869,
     "medianDelayS": 0,
-    "coveredShare": 1,
+    "coveredShare": 0.999,
     "via": "name"
    },
    {
     "aura": "124280",
-    "casts": 454,
-    "hits": 447,
-    "hitsWithin3s": 442,
+    "casts": 878,
+    "hits": 868,
+    "hitsWithin3s": 850,
     "medianDelayS": 0.4,
     "coveredShare": 1,
     "via": "name"
@@ -948,10 +1001,10 @@
   "124007": [
    {
     "aura": "124009",
-    "casts": 31,
-    "hits": 30,
-    "hitsWithin3s": 30,
-    "medianDelayS": 0.81,
+    "casts": 78,
+    "hits": 75,
+    "hitsWithin3s": 73,
+    "medianDelayS": 0.93,
     "coveredShare": 1,
     "via": "trigger"
    }
@@ -959,32 +1012,43 @@
   "132764": [
    {
     "aura": "1306960",
-    "casts": 10179,
-    "hits": 10178,
-    "hitsWithin3s": 10173,
+    "casts": 20221,
+    "hits": 20218,
+    "hitsWithin3s": 20199,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "157982": [
    {
     "aura": "740",
-    "casts": 945,
-    "hits": 251,
-    "hitsWithin3s": 251,
+    "casts": 2224,
+    "hits": 580,
+    "hitsWithin3s": 580,
     "medianDelayS": 0,
-    "coveredShare": 0.988,
+    "coveredShare": 0.993,
     "via": "name"
    }
   ],
   "167105": [
    {
     "aura": "208086",
-    "casts": 4254,
-    "hits": 4223,
-    "hitsWithin3s": 4184,
+    "casts": 8715,
+    "hits": 8642,
+    "hitsWithin3s": 8552,
     "medianDelayS": 0.55,
+    "coveredShare": 1,
+    "via": "name"
+   }
+  ],
+  "185311": [
+   {
+    "aura": "354494",
+    "casts": 5545,
+    "hits": 18,
+    "hitsWithin3s": 15,
+    "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    }
@@ -992,62 +1056,62 @@
   "185313": [
    {
     "aura": "185422",
-    "casts": 3221,
-    "hits": 3221,
-    "hitsWithin3s": 3219,
+    "casts": 6197,
+    "hits": 6197,
+    "hitsWithin3s": 6195,
     "medianDelayS": 0,
-    "coveredShare": 0.995,
+    "coveredShare": 0.997,
     "via": "name"
    }
   ],
   "186257": [
    {
     "aura": "356781",
-    "casts": 1256,
-    "hits": 43,
-    "hitsWithin3s": 42,
+    "casts": 2478,
+    "hits": 109,
+    "hitsWithin3s": 107,
     "medianDelayS": 0,
-    "coveredShare": 0.95,
+    "coveredShare": 0.975,
     "via": "name"
    }
   ],
   "187650": [
    {
     "aura": "3355",
-    "casts": 5968,
-    "hits": 5187,
-    "hitsWithin3s": 4399,
-    "medianDelayS": 0.59,
-    "coveredShare": 0.982,
+    "casts": 11667,
+    "hits": 10197,
+    "hitsWithin3s": 8740,
+    "medianDelayS": 0.58,
+    "coveredShare": 0.985,
     "via": "name"
    },
    {
     "aura": "203337",
-    "casts": 5968,
-    "hits": 363,
-    "hitsWithin3s": 295,
-    "medianDelayS": 0.71,
-    "coveredShare": 0.985,
+    "casts": 11667,
+    "hits": 689,
+    "hitsWithin3s": 568,
+    "medianDelayS": 0.61,
+    "coveredShare": 0.992,
     "via": "name"
    }
   ],
   "187698": [
    {
     "aura": "135299",
-    "casts": 366,
-    "hits": 335,
-    "hitsWithin3s": 252,
-    "medianDelayS": 0.81,
-    "coveredShare": 0.985,
+    "casts": 683,
+    "hits": 619,
+    "hitsWithin3s": 473,
+    "medianDelayS": 0.77,
+    "coveredShare": 0.963,
     "via": "name"
    }
   ],
   "187874": [
    {
     "aura": "1252415",
-    "casts": 2637,
-    "hits": 2624,
-    "hitsWithin3s": 2177,
+    "casts": 4863,
+    "hits": 4833,
+    "hitsWithin3s": 3973,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -1056,108 +1120,117 @@
   "190784": [
    {
     "aura": "221883",
-    "casts": 6598,
-    "hits": 3718,
-    "hitsWithin3s": 3718,
+    "casts": 12846,
+    "hits": 7019,
+    "hitsWithin3s": 7019,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "221886",
-    "casts": 6598,
-    "hits": 1428,
-    "hitsWithin3s": 1428,
+    "casts": 12846,
+    "hits": 2590,
+    "hitsWithin3s": 2590,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "221885",
-    "casts": 6598,
-    "hits": 369,
-    "hitsWithin3s": 369,
-    "medianDelayS": 0,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "276111",
-    "casts": 6598,
-    "hits": 289,
-    "hitsWithin3s": 289,
+    "casts": 12846,
+    "hits": 794,
+    "hitsWithin3s": 794,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "276112",
-    "casts": 6598,
-    "hits": 280,
-    "hitsWithin3s": 280,
+    "casts": 12846,
+    "hits": 683,
+    "hitsWithin3s": 683,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "276111",
+    "casts": 12846,
+    "hits": 486,
+    "hitsWithin3s": 486,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "254474",
-    "casts": 6598,
-    "hits": 148,
-    "hitsWithin3s": 148,
+    "casts": 12846,
+    "hits": 340,
+    "hitsWithin3s": 340,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "254472",
-    "casts": 6598,
-    "hits": 91,
-    "hitsWithin3s": 91,
-    "medianDelayS": 0,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "254473",
-    "casts": 6598,
-    "hits": 66,
-    "hitsWithin3s": 66,
-    "medianDelayS": 0,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "294133",
-    "casts": 6598,
-    "hits": 63,
-    "hitsWithin3s": 63,
+    "casts": 12846,
+    "hits": 237,
+    "hitsWithin3s": 237,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "221887",
-    "casts": 6598,
-    "hits": 55,
-    "hitsWithin3s": 55,
+    "casts": 12846,
+    "hits": 193,
+    "hitsWithin3s": 193,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
-    "aura": "363608",
-    "casts": 6598,
-    "hits": 47,
-    "hitsWithin3s": 47,
+    "aura": "254473",
+    "casts": 12846,
+    "hits": 173,
+    "hitsWithin3s": 173,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "254471",
-    "casts": 6598,
-    "hits": 39,
-    "hitsWithin3s": 39,
+    "casts": 12846,
+    "hits": 113,
+    "hitsWithin3s": 113,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "294133",
+    "casts": 12846,
+    "hits": 109,
+    "hitsWithin3s": 109,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "363608",
+    "casts": 12846,
+    "hits": 82,
+    "hitsWithin3s": 82,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "453804",
+    "casts": 12846,
+    "hits": 27,
+    "hitsWithin3s": 27,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -1166,9 +1239,9 @@
   "192058": [
    {
     "aura": "118905",
-    "casts": 2592,
-    "hits": 2182,
-    "hitsWithin3s": 2095,
+    "casts": 5143,
+    "hits": 4360,
+    "hitsWithin3s": 4205,
     "medianDelayS": 2.01,
     "coveredShare": 1,
     "via": "name"
@@ -1177,7 +1250,7 @@
   "192081": [
    {
     "aura": "1251877",
-    "casts": 29,
+    "casts": 194,
     "hits": 25,
     "hitsWithin3s": 13,
     "medianDelayS": 0.01,
@@ -1192,49 +1265,49 @@
     "hits": 42,
     "hitsWithin3s": 41,
     "medianDelayS": 0.36,
-    "coveredShare": 0.943,
+    "coveredShare": 0.845,
     "via": "trigger"
    }
   ],
   "198137": [
    {
     "aura": "1236942",
-    "casts": 3328,
-    "hits": 2903,
-    "hitsWithin3s": 2171,
-    "medianDelayS": 0.73,
-    "coveredShare": 0.997,
+    "casts": 7086,
+    "hits": 6181,
+    "hitsWithin3s": 4689,
+    "medianDelayS": 0.7,
+    "coveredShare": 0.995,
     "via": "name"
    },
    {
     "aura": "198034",
-    "casts": 2444,
-    "hits": 1585,
-    "hitsWithin3s": 502,
-    "medianDelayS": 26.96,
-    "coveredShare": 0.998,
+    "casts": 7086,
+    "hits": 4664,
+    "hitsWithin3s": 1447,
+    "medianDelayS": 27.38,
+    "coveredShare": 0.997,
     "via": "name",
-    "nearApps": 504,
-    "nearWithin3s": 502
+    "nearApps": 1461,
+    "nearWithin3s": 1448
    }
   ],
   "198533": [
    {
     "aura": "115175",
-    "casts": 3483,
-    "hits": 3483,
-    "hitsWithin3s": 3483,
+    "casts": 7775,
+    "hits": 7775,
+    "hitsWithin3s": 7775,
     "medianDelayS": 0,
-    "coveredShare": 0.863,
+    "coveredShare": 0.864,
     "via": "name"
    }
   ],
   "198589": [
    {
     "aura": "212800",
-    "casts": 1665,
-    "hits": 1663,
-    "hitsWithin3s": 1663,
+    "casts": 3458,
+    "hits": 3456,
+    "hitsWithin3s": 3454,
     "medianDelayS": 0,
     "coveredShare": 0.999,
     "via": "name+trigger"
@@ -1243,20 +1316,20 @@
   "198793": [
    {
     "aura": "198813",
-    "casts": 4138,
-    "hits": 1339,
-    "hitsWithin3s": 1106,
+    "casts": 8444,
+    "hits": 2594,
+    "hitsWithin3s": 2095,
     "medianDelayS": 0,
-    "coveredShare": 1,
+    "coveredShare": 0.997,
     "via": "name+trigger"
    }
   ],
   "198898": [
    {
     "aura": "198909",
-    "casts": 669,
-    "hits": 615,
-    "hitsWithin3s": 572,
+    "casts": 1407,
+    "hits": 1312,
+    "hitsWithin3s": 1231,
     "medianDelayS": 0.06,
     "coveredShare": 1,
     "via": "name"
@@ -1265,9 +1338,9 @@
   "200166": [
    {
     "aura": "247121",
-    "casts": 925,
-    "hits": 709,
-    "hitsWithin3s": 709,
+    "casts": 1854,
+    "hits": 1441,
+    "hitsWithin3s": 1441,
     "medianDelayS": 0.01,
     "coveredShare": 1,
     "via": "name"
@@ -1287,20 +1360,20 @@
   "204019": [
    {
     "aura": "204301",
-    "casts": 45,
-    "hits": 40,
-    "hitsWithin3s": 25,
-    "medianDelayS": 1.69,
-    "coveredShare": 1,
+    "casts": 371,
+    "hits": 362,
+    "hitsWithin3s": 261,
+    "medianDelayS": 0.71,
+    "coveredShare": 0.997,
     "via": "name"
    }
   ],
   "204066": [
    {
     "aura": "1270292",
-    "casts": 26,
-    "hits": 26,
-    "hitsWithin3s": 26,
+    "casts": 42,
+    "hits": 42,
+    "hitsWithin3s": 42,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -1320,9 +1393,9 @@
   "205636": [
    {
     "aura": "205644",
-    "casts": 1185,
-    "hits": 69,
-    "hitsWithin3s": 55,
+    "casts": 2310,
+    "hits": 164,
+    "hitsWithin3s": 133,
     "medianDelayS": 0.02,
     "coveredShare": 1,
     "via": "name"
@@ -1331,22 +1404,22 @@
   "206930": [
    {
     "aura": "228645",
-    "casts": 52,
-    "hits": 42,
-    "hitsWithin3s": 19,
+    "casts": 59,
+    "hits": 48,
+    "hitsWithin3s": 21,
     "medianDelayS": 6.68,
     "coveredShare": 1,
     "via": "name",
-    "nearApps": 45,
-    "nearWithin3s": 45
+    "nearApps": 48,
+    "nearWithin3s": 48
    }
   ],
   "207684": [
    {
     "aura": "207685",
-    "casts": 842,
-    "hits": 609,
-    "hitsWithin3s": 608,
+    "casts": 1763,
+    "hits": 1312,
+    "hitsWithin3s": 1311,
     "medianDelayS": 2.07,
     "coveredShare": 1,
     "via": "name"
@@ -1355,31 +1428,31 @@
   "212382": [
    {
     "aura": "1306960",
-    "casts": 15,
-    "hits": 15,
-    "hitsWithin3s": 15,
+    "casts": 22,
+    "hits": 22,
+    "hitsWithin3s": 22,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "212396": [
    {
     "aura": "1306960",
-    "casts": 96,
-    "hits": 96,
-    "hitsWithin3s": 96,
+    "casts": 409,
+    "hits": 409,
+    "hitsWithin3s": 409,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "212459": [
    {
     "aura": "212460",
-    "casts": 79,
-    "hits": 79,
-    "hitsWithin3s": 79,
+    "casts": 206,
+    "hits": 206,
+    "hitsWithin3s": 206,
     "medianDelayS": 0.02,
     "coveredShare": 1,
     "via": "name"
@@ -1388,64 +1461,64 @@
   "212653": [
    {
     "aura": "236645",
-    "casts": 2339,
-    "hits": 283,
-    "hitsWithin3s": 283,
+    "casts": 4830,
+    "hits": 625,
+    "hitsWithin3s": 625,
     "medianDelayS": 0,
-    "coveredShare": 1,
+    "coveredShare": 0.997,
     "via": "name"
    }
   ],
   "215652": [
    {
     "aura": "217824",
-    "casts": 11,
-    "hits": 11,
-    "hitsWithin3s": 9,
-    "medianDelayS": 0.35,
-    "coveredShare": 0.895,
+    "casts": 48,
+    "hits": 48,
+    "hitsWithin3s": 39,
+    "medianDelayS": 0.56,
+    "coveredShare": 0.956,
     "via": "name+trigger"
    }
   ],
   "217200": [
    {
     "aura": "246152",
-    "casts": 13853,
-    "hits": 13768,
-    "hitsWithin3s": 11185,
+    "casts": 27394,
+    "hits": 27230,
+    "hitsWithin3s": 22015,
     "medianDelayS": 0,
-    "coveredShare": 0.995,
+    "coveredShare": 0.996,
     "via": "name"
    }
   ],
   "219199": [
    {
     "aura": "1306960",
-    "casts": 1657,
-    "hits": 1657,
-    "hitsWithin3s": 1655,
+    "casts": 2854,
+    "hits": 2854,
+    "hitsWithin3s": 2850,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "228260": [
    {
     "aura": "194249",
-    "casts": 813,
-    "hits": 813,
-    "hitsWithin3s": 813,
+    "casts": 1583,
+    "hits": 1583,
+    "hitsWithin3s": 1583,
     "medianDelayS": 0.01,
-    "coveredShare": 0.998,
+    "coveredShare": 0.997,
     "via": "name"
    }
   ],
   "255654": [
    {
     "aura": "255723",
-    "casts": 563,
-    "hits": 412,
-    "hitsWithin3s": 412,
+    "casts": 1091,
+    "hits": 788,
+    "hitsWithin3s": 788,
     "medianDelayS": 0.08,
     "coveredShare": 1,
     "via": "name"
@@ -1454,18 +1527,18 @@
   "255937": [
    {
     "aura": "403695",
-    "casts": 5228,
-    "hits": 5138,
-    "hitsWithin3s": 4910,
+    "casts": 10487,
+    "hits": 10287,
+    "hitsWithin3s": 9806,
     "medianDelayS": 0.02,
-    "coveredShare": 1,
+    "coveredShare": 0.999,
     "via": "trigger"
    },
    {
     "aura": "255941",
-    "casts": 5228,
-    "hits": 1240,
-    "hitsWithin3s": 952,
+    "casts": 10487,
+    "hits": 2449,
+    "hitsWithin3s": 1881,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -1474,9 +1547,9 @@
   "258860": [
    {
     "aura": "320338",
-    "casts": 1184,
-    "hits": 1132,
-    "hitsWithin3s": 1085,
+    "casts": 2322,
+    "hits": 2216,
+    "hitsWithin3s": 2127,
     "medianDelayS": 0.32,
     "coveredShare": 1,
     "via": "name"
@@ -1485,29 +1558,40 @@
   "259495": [
    {
     "aura": "269747",
-    "casts": 2935,
-    "hits": 2797,
-    "hitsWithin3s": 2727,
+    "casts": 6121,
+    "hits": 5702,
+    "hitsWithin3s": 5560,
     "medianDelayS": 0.31,
-    "coveredShare": 0.998,
+    "coveredShare": 0.997,
     "via": "name"
    },
    {
     "aura": "1253171",
-    "casts": 2935,
-    "hits": 128,
-    "hitsWithin3s": 122,
+    "casts": 6121,
+    "hits": 391,
+    "hitsWithin3s": 383,
     "medianDelayS": 0.28,
-    "coveredShare": 1,
+    "coveredShare": 0.998,
     "via": "name"
+   }
+  ],
+  "260364": [
+   {
+    "aura": "260369",
+    "casts": 24,
+    "hits": 22,
+    "hitsWithin3s": 22,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name+trigger"
    }
   ],
   "263165": [
    {
     "aura": "289577",
-    "casts": 974,
-    "hits": 965,
-    "hitsWithin3s": 952,
+    "casts": 1800,
+    "hits": 1781,
+    "hitsWithin3s": 1762,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -1516,9 +1600,9 @@
   "264130": [
    {
     "aura": "334581",
-    "casts": 372,
-    "hits": 372,
-    "hitsWithin3s": 372,
+    "casts": 850,
+    "hits": 850,
+    "hitsWithin3s": 850,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -1527,22 +1611,22 @@
   "264178": [
    {
     "aura": "460553",
-    "casts": 2021,
-    "hits": 533,
-    "hitsWithin3s": 258,
-    "medianDelayS": 3.84,
+    "casts": 6475,
+    "hits": 2327,
+    "hitsWithin3s": 1042,
+    "medianDelayS": 4.71,
     "coveredShare": 1,
     "via": "trigger",
-    "nearApps": 251,
-    "nearWithin3s": 240
+    "nearApps": 1001,
+    "nearWithin3s": 974
    }
   ],
   "271877": [
    {
     "aura": "271896",
-    "casts": 145,
-    "hits": 145,
-    "hitsWithin3s": 145,
+    "casts": 307,
+    "hits": 307,
+    "hitsWithin3s": 304,
     "medianDelayS": 0.06,
     "coveredShare": 1,
     "via": "name"
@@ -1551,18 +1635,18 @@
   "272682": [
    {
     "aura": "54216",
-    "casts": 1118,
-    "hits": 1058,
-    "hitsWithin3s": 1027,
+    "casts": 2341,
+    "hits": 2220,
+    "hitsWithin3s": 2162,
     "medianDelayS": 0.01,
     "coveredShare": 0.999,
     "via": "name"
    },
    {
     "aura": "62305",
-    "casts": 1118,
-    "hits": 1053,
-    "hitsWithin3s": 1018,
+    "casts": 2341,
+    "hits": 2210,
+    "hitsWithin3s": 2144,
     "medianDelayS": 0,
     "coveredShare": 0.993,
     "via": "name"
@@ -1571,31 +1655,31 @@
   "274837": [
    {
     "aura": "274838",
-    "casts": 1456,
-    "hits": 1449,
-    "hitsWithin3s": 1439,
+    "casts": 2818,
+    "hits": 2799,
+    "hitsWithin3s": 2779,
     "medianDelayS": 0.21,
-    "coveredShare": 0.701,
+    "coveredShare": 0.663,
     "via": "name"
    }
   ],
   "275779": [
    {
     "aura": "197277",
-    "casts": 104,
-    "hits": 103,
-    "hitsWithin3s": 88,
-    "medianDelayS": 0.55,
-    "coveredShare": 0.981,
+    "casts": 437,
+    "hits": 434,
+    "hitsWithin3s": 367,
+    "medianDelayS": 0.52,
+    "coveredShare": 0.976,
     "via": "name"
    }
   ],
   "279302": [
    {
     "aura": "279303",
-    "casts": 195,
-    "hits": 188,
-    "hitsWithin3s": 180,
+    "casts": 395,
+    "hits": 386,
+    "hitsWithin3s": 375,
     "medianDelayS": 0.05,
     "coveredShare": 1,
     "via": "name"
@@ -1604,31 +1688,31 @@
   "304051": [
    {
     "aura": "1306960",
-    "casts": 348,
-    "hits": 347,
-    "hitsWithin3s": 347,
+    "casts": 784,
+    "hits": 783,
+    "hitsWithin3s": 783,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 1,
     "via": "name"
    }
   ],
   "305483": [
    {
     "aura": "305485",
-    "casts": 964,
-    "hits": 892,
-    "hitsWithin3s": 874,
+    "casts": 1950,
+    "hits": 1805,
+    "hitsWithin3s": 1768,
     "medianDelayS": 0,
-    "coveredShare": 1,
+    "coveredShare": 0.999,
     "via": "name"
    }
   ],
   "316531": [
    {
     "aura": "147833",
-    "casts": 1177,
-    "hits": 1156,
-    "hitsWithin3s": 1148,
+    "casts": 2470,
+    "hits": 2419,
+    "hitsWithin3s": 2404,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -1637,20 +1721,20 @@
   "321507": [
    {
     "aura": "210824",
-    "casts": 1009,
-    "hits": 995,
-    "hitsWithin3s": 986,
+    "casts": 1764,
+    "hits": 1739,
+    "hitsWithin3s": 1727,
     "medianDelayS": 0.01,
-    "coveredShare": 0.996,
+    "coveredShare": 0.997,
     "via": "name+trigger"
    }
   ],
   "335096": [
    {
     "aura": "113344",
-    "casts": 1320,
-    "hits": 1308,
-    "hitsWithin3s": 1282,
+    "casts": 3212,
+    "hits": 3182,
+    "hitsWithin3s": 3095,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -1659,20 +1743,20 @@
   "342245": [
    {
     "aura": "342246",
-    "casts": 2337,
-    "hits": 2337,
-    "hitsWithin3s": 2337,
+    "casts": 4551,
+    "hits": 4551,
+    "hitsWithin3s": 4551,
     "medianDelayS": 0,
-    "coveredShare": 0.997,
+    "coveredShare": 0.996,
     "via": "name+trigger"
    }
   ],
   "343294": [
    {
     "aura": "1241521",
-    "casts": 2160,
-    "hits": 2132,
-    "hitsWithin3s": 2089,
+    "casts": 4029,
+    "hits": 3977,
+    "hitsWithin3s": 3899,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -1681,18 +1765,18 @@
   "343527": [
    {
     "aura": "1234189",
-    "casts": 841,
-    "hits": 830,
-    "hitsWithin3s": 830,
+    "casts": 1734,
+    "hits": 1721,
+    "hitsWithin3s": 1721,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
    },
    {
     "aura": "1260251",
-    "casts": 841,
-    "hits": 828,
-    "hitsWithin3s": 828,
+    "casts": 1734,
+    "hits": 1718,
+    "hitsWithin3s": 1717,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -1701,9 +1785,9 @@
   "352278": [
    {
     "aura": "353703",
-    "casts": 215,
-    "hits": 214,
-    "hitsWithin3s": 214,
+    "casts": 427,
+    "hits": 425,
+    "hitsWithin3s": 425,
     "medianDelayS": 1,
     "coveredShare": 1,
     "via": "name"
@@ -1712,9 +1796,9 @@
   "353082": [
    {
     "aura": "353084",
-    "casts": 15,
-    "hits": 11,
-    "hitsWithin3s": 9,
+    "casts": 21,
+    "hits": 17,
+    "hitsWithin3s": 13,
     "medianDelayS": 0.21,
     "coveredShare": 1,
     "via": "name"
@@ -1723,18 +1807,18 @@
   "353294": [
    {
     "aura": "353293",
-    "casts": 26,
-    "hits": 26,
-    "hitsWithin3s": 26,
+    "casts": 34,
+    "hits": 34,
+    "hitsWithin3s": 34,
     "medianDelayS": 0.03,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "353821",
-    "casts": 26,
-    "hits": 19,
-    "hitsWithin3s": 19,
+    "casts": 34,
+    "hits": 27,
+    "hitsWithin3s": 27,
     "medianDelayS": 2.06,
     "coveredShare": 1,
     "via": "name"
@@ -1743,20 +1827,20 @@
   "353703": [
    {
     "aura": "352278",
-    "casts": 215,
-    "hits": 215,
-    "hitsWithin3s": 215,
+    "casts": 427,
+    "hits": 426,
+    "hitsWithin3s": 426,
     "medianDelayS": -0.01,
-    "coveredShare": 1,
+    "coveredShare": 0.998,
     "via": "name"
    }
   ],
   "353753": [
    {
     "aura": "353807",
-    "casts": 43,
-    "hits": 43,
-    "hitsWithin3s": 39,
+    "casts": 90,
+    "hits": 88,
+    "hitsWithin3s": 82,
     "medianDelayS": 0.02,
     "coveredShare": 1,
     "via": "name"
@@ -1765,18 +1849,18 @@
   "355936": [
    {
     "aura": "355941",
-    "casts": 2139,
-    "hits": 2127,
-    "hitsWithin3s": 2015,
+    "casts": 3852,
+    "hits": 3832,
+    "hitsWithin3s": 3633,
     "medianDelayS": 0.49,
-    "coveredShare": 0.99,
+    "coveredShare": 0.989,
     "via": "name"
    },
    {
     "aura": "376788",
-    "casts": 2139,
-    "hits": 1961,
-    "hitsWithin3s": 1583,
+    "casts": 3852,
+    "hits": 3438,
+    "hitsWithin3s": 2700,
     "medianDelayS": 0.53,
     "coveredShare": 1,
     "via": "name"
@@ -1785,21 +1869,21 @@
   "356719": [
    {
     "aura": "356723",
-    "casts": 2084,
-    "hits": 1922,
-    "hitsWithin3s": 1922,
+    "casts": 4097,
+    "hits": 3780,
+    "hitsWithin3s": 3780,
     "medianDelayS": 0.2,
-    "coveredShare": 0.997,
+    "coveredShare": 0.996,
     "via": "trigger"
    }
   ],
   "357208": [
    {
     "aura": "357209",
-    "casts": 2451,
-    "hits": 2390,
-    "hitsWithin3s": 2160,
-    "medianDelayS": 0.7,
+    "casts": 4456,
+    "hits": 4349,
+    "hitsWithin3s": 3937,
+    "medianDelayS": 0.71,
     "coveredShare": 1,
     "via": "name"
    }
@@ -1807,32 +1891,32 @@
   "357210": [
    {
     "aura": "353759",
-    "casts": 423,
-    "hits": 393,
-    "hitsWithin3s": 393,
+    "casts": 750,
+    "hits": 708,
+    "hitsWithin3s": 708,
     "medianDelayS": 0.77,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "372245",
-    "casts": 206,
-    "hits": 196,
-    "hitsWithin3s": 196,
+    "casts": 750,
+    "hits": 667,
+    "hitsWithin3s": 667,
     "medianDelayS": 0.78,
     "coveredShare": 1,
     "via": "talent",
-    "nearApps": 546,
-    "nearWithin3s": 544
+    "nearApps": 1681,
+    "nearWithin3s": 1679
    }
   ],
   "358385": [
    {
     "aura": "355689",
-    "casts": 479,
-    "hits": 418,
-    "hitsWithin3s": 418,
-    "medianDelayS": 0.31,
+    "casts": 861,
+    "hits": 749,
+    "hitsWithin3s": 748,
+    "medianDelayS": 0.3,
     "coveredShare": 1,
     "via": "name"
    }
@@ -1840,10 +1924,10 @@
   "360995": [
    {
     "aura": "409895",
-    "casts": 3934,
-    "hits": 2066,
-    "hitsWithin3s": 2049,
-    "medianDelayS": 0.31,
+    "casts": 7264,
+    "hits": 4013,
+    "hitsWithin3s": 3988,
+    "medianDelayS": 0.33,
     "coveredShare": 1,
     "via": "name"
    }
@@ -1851,9 +1935,9 @@
   "361195": [
    {
     "aura": "409895",
-    "casts": 4885,
-    "hits": 2539,
-    "hitsWithin3s": 2408,
+    "casts": 8953,
+    "hits": 4898,
+    "hitsWithin3s": 4648,
     "medianDelayS": 0.03,
     "coveredShare": 1,
     "via": "name"
@@ -1862,49 +1946,40 @@
   "361469": [
    {
     "aura": "361500",
-    "casts": 1657,
-    "hits": 19,
-    "hitsWithin3s": 15,
-    "medianDelayS": 0.49,
+    "casts": 3019,
+    "hits": 39,
+    "hitsWithin3s": 31,
+    "medianDelayS": 0.43,
     "coveredShare": 1,
     "via": "name"
    }
   ],
   "364342": [
    {
-    "aura": "381750",
-    "casts": 215,
-    "hits": 39,
-    "hitsWithin3s": 39,
-    "medianDelayS": 0,
-    "coveredShare": 0.5,
-    "via": "name+trigger"
-   },
-   {
     "aura": "381752",
-    "casts": 215,
-    "hits": 37,
-    "hitsWithin3s": 37,
+    "casts": 398,
+    "hits": 68,
+    "hitsWithin3s": 68,
     "medianDelayS": 0,
-    "coveredShare": 0.521,
+    "coveredShare": 0.504,
     "via": "name+trigger"
    },
    {
     "aura": "381757",
-    "casts": 215,
-    "hits": 21,
-    "hitsWithin3s": 21,
+    "casts": 398,
+    "hits": 43,
+    "hitsWithin3s": 43,
     "medianDelayS": 0,
-    "coveredShare": 0.564,
+    "coveredShare": 0.5,
     "via": "name+trigger"
    }
   ],
   "365350": [
    {
     "aura": "365362",
-    "casts": 582,
-    "hits": 582,
-    "hitsWithin3s": 582,
+    "casts": 1024,
+    "hits": 1024,
+    "hitsWithin3s": 1024,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -1913,20 +1988,20 @@
   "366155": [
    {
     "aura": "367364",
-    "casts": 1154,
-    "hits": 1085,
-    "hitsWithin3s": 891,
-    "medianDelayS": 0.01,
-    "coveredShare": 0.682,
+    "casts": 2207,
+    "hits": 2076,
+    "hitsWithin3s": 1684,
+    "medianDelayS": 0.02,
+    "coveredShare": 0.699,
     "via": "name"
    }
   ],
   "370665": [
    {
     "aura": "370666",
-    "casts": 364,
-    "hits": 364,
-    "hitsWithin3s": 364,
+    "casts": 631,
+    "hits": 630,
+    "hitsWithin3s": 630,
     "medianDelayS": 0.01,
     "coveredShare": 1,
     "via": "name"
@@ -1935,18 +2010,18 @@
   "370965": [
    {
     "aura": "370969",
-    "casts": 1652,
-    "hits": 1632,
-    "hitsWithin3s": 1632,
+    "casts": 3300,
+    "hits": 3246,
+    "hitsWithin3s": 3246,
     "medianDelayS": 0.17,
     "coveredShare": 1,
     "via": "name+trigger"
    },
    {
     "aura": "370970",
-    "casts": 1652,
-    "hits": 1450,
-    "hitsWithin3s": 1450,
+    "casts": 3300,
+    "hits": 2903,
+    "hitsWithin3s": 2903,
     "medianDelayS": 0.27,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -1955,18 +2030,18 @@
   "370966": [
    {
     "aura": "370969",
-    "casts": 1598,
-    "hits": 1499,
-    "hitsWithin3s": 1497,
+    "casts": 3197,
+    "hits": 3014,
+    "hitsWithin3s": 3011,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
    },
    {
     "aura": "370970",
-    "casts": 1598,
-    "hits": 1450,
-    "hitsWithin3s": 1450,
+    "casts": 3197,
+    "hits": 2903,
+    "hitsWithin3s": 2903,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -1975,34 +2050,97 @@
   "374968": [
    {
     "aura": "375234",
-    "casts": 279,
-    "hits": 279,
-    "hitsWithin3s": 279,
+    "casts": 491,
+    "hits": 490,
+    "hitsWithin3s": 490,
     "medianDelayS": 0,
-    "coveredShare": 0.997,
+    "coveredShare": 0.996,
     "via": "name"
    },
    {
     "aura": "375254",
-    "casts": 279,
-    "hits": 64,
-    "hitsWithin3s": 64,
+    "casts": 491,
+    "hits": 115,
+    "hitsWithin3s": 115,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "375238",
-    "casts": 279,
-    "hits": 53,
-    "hitsWithin3s": 52,
+    "casts": 491,
+    "hits": 91,
+    "hitsWithin3s": 90,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
+    "aura": "375258",
+    "casts": 491,
+    "hits": 74,
+    "hitsWithin3s": 74,
+    "medianDelayS": 0,
+    "coveredShare": 0.987,
+    "via": "name"
+   },
+   {
     "aura": "375230",
-    "casts": 279,
+    "casts": 491,
+    "hits": 72,
+    "hitsWithin3s": 72,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "375255",
+    "casts": 491,
+    "hits": 59,
+    "hitsWithin3s": 59,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "375256",
+    "casts": 491,
+    "hits": 54,
+    "hitsWithin3s": 54,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "375240",
+    "casts": 491,
+    "hits": 53,
+    "hitsWithin3s": 53,
+    "medianDelayS": 0,
+    "coveredShare": 0.982,
+    "via": "name"
+   },
+   {
+    "aura": "375253",
+    "casts": 491,
+    "hits": 51,
+    "hitsWithin3s": 51,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "375229",
+    "casts": 491,
+    "hits": 50,
+    "hitsWithin3s": 50,
+    "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   },
+   {
+    "aura": "375257",
+    "casts": 491,
     "hits": 42,
     "hitsWithin3s": 42,
     "medianDelayS": 0,
@@ -2010,82 +2148,19 @@
     "via": "name"
    },
    {
-    "aura": "375258",
-    "casts": 279,
+    "aura": "375226",
+    "casts": 491,
     "hits": 40,
     "hitsWithin3s": 40,
-    "medianDelayS": 0,
-    "coveredShare": 0.977,
-    "via": "name"
-   },
-   {
-    "aura": "375255",
-    "casts": 279,
-    "hits": 39,
-    "hitsWithin3s": 39,
-    "medianDelayS": 0,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "375240",
-    "casts": 279,
-    "hits": 33,
-    "hitsWithin3s": 33,
-    "medianDelayS": 0,
-    "coveredShare": 0.971,
-    "via": "name"
-   },
-   {
-    "aura": "375256",
-    "casts": 279,
-    "hits": 33,
-    "hitsWithin3s": 33,
-    "medianDelayS": 0,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "375226",
-    "casts": 279,
-    "hits": 26,
-    "hitsWithin3s": 26,
-    "medianDelayS": 0,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "375253",
-    "casts": 279,
-    "hits": 24,
-    "hitsWithin3s": 24,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "375252",
-    "casts": 279,
-    "hits": 20,
-    "hitsWithin3s": 20,
-    "medianDelayS": 0,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "375229",
-    "casts": 279,
-    "hits": 19,
-    "hitsWithin3s": 19,
-    "medianDelayS": 0,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "375257",
-    "casts": 279,
-    "hits": 19,
-    "hitsWithin3s": 19,
+    "casts": 491,
+    "hits": 38,
+    "hitsWithin3s": 38,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -2094,9 +2169,9 @@
   "376079": [
    {
     "aura": "376080",
-    "casts": 2398,
-    "hits": 2289,
-    "hitsWithin3s": 2289,
+    "casts": 5097,
+    "hits": 4840,
+    "hitsWithin3s": 4840,
     "medianDelayS": 0.41,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -2105,10 +2180,10 @@
   "382266": [
    {
     "aura": "357209",
-    "casts": 200,
-    "hits": 194,
-    "hitsWithin3s": 180,
-    "medianDelayS": 0.6,
+    "casts": 347,
+    "hits": 338,
+    "hitsWithin3s": 320,
+    "medianDelayS": 0.62,
     "coveredShare": 1,
     "via": "name"
    }
@@ -2116,19 +2191,19 @@
   "382614": [
    {
     "aura": "355941",
-    "casts": 38,
-    "hits": 37,
-    "hitsWithin3s": 36,
-    "medianDelayS": 0.4,
-    "coveredShare": 0.99,
+    "casts": 77,
+    "hits": 75,
+    "hitsWithin3s": 73,
+    "medianDelayS": 0.38,
+    "coveredShare": 0.989,
     "via": "name"
    },
    {
     "aura": "376788",
-    "casts": 38,
-    "hits": 36,
-    "hitsWithin3s": 31,
-    "medianDelayS": 0.43,
+    "casts": 77,
+    "hits": 69,
+    "hitsWithin3s": 54,
+    "medianDelayS": 0.4,
     "coveredShare": 1,
     "via": "name"
    }
@@ -2136,18 +2211,18 @@
   "384100": [
    {
     "aura": "384102",
-    "casts": 1340,
-    "hits": 1340,
-    "hitsWithin3s": 1340,
+    "casts": 2837,
+    "hits": 2837,
+    "hitsWithin3s": 2837,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
    },
    {
     "aura": "1219209",
-    "casts": 1340,
-    "hits": 488,
-    "hitsWithin3s": 488,
+    "casts": 2837,
+    "hits": 1154,
+    "hitsWithin3s": 1154,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "trigger"
@@ -2156,9 +2231,9 @@
   "384352": [
    {
     "aura": "466772",
-    "casts": 85,
-    "hits": 85,
-    "hitsWithin3s": 85,
+    "casts": 192,
+    "hits": 192,
+    "hitsWithin3s": 192,
     "medianDelayS": 0.01,
     "coveredShare": 0.899,
     "via": "name+trigger"
@@ -2167,9 +2242,9 @@
   "385059": [
    {
     "aura": "385060",
-    "casts": 526,
-    "hits": 515,
-    "hitsWithin3s": 507,
+    "casts": 1254,
+    "hits": 1231,
+    "hitsWithin3s": 1213,
     "medianDelayS": 0.11,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -2178,20 +2253,20 @@
   "385627": [
    {
     "aura": "394095",
-    "casts": 2224,
-    "hits": 2156,
-    "hitsWithin3s": 2131,
+    "casts": 4448,
+    "hits": 4323,
+    "hitsWithin3s": 4278,
     "medianDelayS": 0.24,
-    "coveredShare": 1,
+    "coveredShare": 0.999,
     "via": "name"
    }
   ],
   "385899": [
    {
     "aura": "387626",
-    "casts": 3767,
-    "hits": 3767,
-    "hitsWithin3s": 3767,
+    "casts": 7662,
+    "hits": 7662,
+    "hitsWithin3s": 7661,
     "medianDelayS": 0,
     "coveredShare": 0.999,
     "via": "name+trigger"
@@ -2200,9 +2275,9 @@
   "386951": [
    {
     "aura": "399680",
-    "casts": 28,
-    "hits": 28,
-    "hitsWithin3s": 28,
+    "casts": 54,
+    "hits": 54,
+    "hitsWithin3s": 54,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -2211,28 +2286,28 @@
   "389794": [
    {
     "aura": "390171",
-    "casts": 329,
-    "hits": 320,
-    "hitsWithin3s": 312,
-    "medianDelayS": 0.09,
+    "casts": 791,
+    "hits": 759,
+    "hitsWithin3s": 740,
+    "medianDelayS": 0.08,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "389823",
-    "casts": 329,
-    "hits": 316,
-    "hitsWithin3s": 307,
+    "casts": 791,
+    "hits": 738,
+    "hitsWithin3s": 711,
     "medianDelayS": 0.09,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "389831",
-    "casts": 329,
-    "hits": 256,
-    "hitsWithin3s": 209,
-    "medianDelayS": 2.11,
+    "casts": 791,
+    "hits": 591,
+    "hitsWithin3s": 471,
+    "medianDelayS": 2.12,
     "coveredShare": 1,
     "via": "name"
    }
@@ -2240,48 +2315,48 @@
   "389823": [
    {
     "aura": "390171",
-    "casts": 1761,
-    "hits": 1715,
-    "hitsWithin3s": 1694,
+    "casts": 4211,
+    "hits": 4118,
+    "hitsWithin3s": 4070,
     "medianDelayS": 0.01,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "389831",
-    "casts": 1761,
-    "hits": 1249,
-    "hitsWithin3s": 1079,
+    "casts": 4211,
+    "hits": 2973,
+    "hitsWithin3s": 2476,
     "medianDelayS": 2.01,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "389794",
-    "casts": 1761,
-    "hits": 732,
-    "hitsWithin3s": 414,
-    "medianDelayS": -0.02,
-    "coveredShare": 0.711,
+    "casts": 4211,
+    "hits": 1779,
+    "hitsWithin3s": 927,
+    "medianDelayS": 0.54,
+    "coveredShare": 0.738,
     "via": "name"
    }
   ],
   "390171": [
    {
     "aura": "389823",
-    "casts": 3310,
-    "hits": 2785,
-    "hitsWithin3s": 2495,
+    "casts": 7417,
+    "hits": 6184,
+    "hitsWithin3s": 5551,
     "medianDelayS": 0.02,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "389831",
-    "casts": 3310,
-    "hits": 2421,
-    "hitsWithin3s": 2145,
-    "medianDelayS": 1.01,
+    "casts": 7417,
+    "hits": 5444,
+    "hitsWithin3s": 4744,
+    "medianDelayS": 1.1,
     "coveredShare": 1,
     "via": "name"
    }
@@ -2289,18 +2364,18 @@
   "395152": [
    {
     "aura": "395296",
-    "casts": 97,
-    "hits": 97,
-    "hitsWithin3s": 97,
+    "casts": 138,
+    "hits": 138,
+    "hitsWithin3s": 138,
     "medianDelayS": 0,
-    "coveredShare": 0.972,
+    "coveredShare": 0.974,
     "via": "name"
    }
   ],
   "396286": [
    {
     "aura": "431620",
-    "casts": 140,
+    "casts": 189,
     "hits": 21,
     "hitsWithin3s": 15,
     "medianDelayS": 1.14,
@@ -2311,9 +2386,9 @@
   "406732": [
    {
     "aura": "406789",
-    "casts": 49,
-    "hits": 46,
-    "hitsWithin3s": 46,
+    "casts": 86,
+    "hits": 78,
+    "hitsWithin3s": 78,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -2322,51 +2397,51 @@
   "407028": [
    {
     "aura": "407032",
-    "casts": 238,
-    "hits": 225,
-    "hitsWithin3s": 224,
-    "medianDelayS": 0.21,
-    "coveredShare": 0.982,
+    "casts": 429,
+    "hits": 408,
+    "hitsWithin3s": 401,
+    "medianDelayS": 0.24,
+    "coveredShare": 0.988,
     "via": "name+trigger"
    }
   ],
   "407480": [
    {
     "aura": "406648",
-    "casts": 549,
-    "hits": 547,
-    "hitsWithin3s": 537,
+    "casts": 1130,
+    "hits": 1127,
+    "hitsWithin3s": 1111,
     "medianDelayS": 0.01,
-    "coveredShare": 0.987,
+    "coveredShare": 0.994,
     "via": "trigger"
    },
    {
     "aura": "1266331",
-    "casts": 549,
-    "hits": 547,
-    "hitsWithin3s": 537,
+    "casts": 1130,
+    "hits": 1127,
+    "hitsWithin3s": 1111,
     "medianDelayS": 0.01,
-    "coveredShare": 0.987,
+    "coveredShare": 0.994,
     "via": "trigger"
    }
   ],
   "409311": [
    {
     "aura": "410089",
-    "casts": 149,
-    "hits": 149,
-    "hitsWithin3s": 147,
+    "casts": 225,
+    "hits": 225,
+    "hitsWithin3s": 223,
     "medianDelayS": 0,
-    "coveredShare": 0.997,
+    "coveredShare": 0.989,
     "via": "name"
    }
   ],
   "410126": [
    {
     "aura": "410201",
-    "casts": 1239,
-    "hits": 1188,
-    "hitsWithin3s": 1173,
+    "casts": 2270,
+    "hits": 2191,
+    "hitsWithin3s": 2168,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -2375,43 +2450,43 @@
   "426591": [
    {
     "aura": "426593",
-    "casts": 864,
-    "hits": 854,
-    "hitsWithin3s": 852,
+    "casts": 1582,
+    "hits": 1566,
+    "hitsWithin3s": 1564,
     "medianDelayS": 0,
-    "coveredShare": 1,
+    "coveredShare": 0.999,
     "via": "name+trigger"
    }
   ],
   "427917": [
    {
     "aura": "427912",
-    "casts": 181,
-    "hits": 181,
-    "hitsWithin3s": 180,
+    "casts": 376,
+    "hits": 376,
+    "hitsWithin3s": 374,
     "medianDelayS": 0.01,
-    "coveredShare": 0.955,
+    "coveredShare": 0.956,
     "via": "name"
    }
   ],
   "428545": [
    {
     "aura": "164812",
-    "casts": 22121,
-    "hits": 21684,
-    "hitsWithin3s": 17007,
+    "casts": 46298,
+    "hits": 45356,
+    "hitsWithin3s": 35256,
     "medianDelayS": 0.01,
-    "coveredShare": 0.995,
+    "coveredShare": 0.992,
     "via": "name"
    }
   ],
   "431044": [
    {
     "aura": "468655",
-    "casts": 3317,
-    "hits": 3275,
-    "hitsWithin3s": 3152,
-    "medianDelayS": 0.43,
+    "casts": 6567,
+    "hits": 6480,
+    "hitsWithin3s": 6261,
+    "medianDelayS": 0.41,
     "coveredShare": 1,
     "via": "name+trigger"
    }
@@ -2419,40 +2494,40 @@
   "431398": [
    {
     "aura": "431625",
-    "casts": 6594,
-    "hits": 6405,
-    "hitsWithin3s": 4432,
-    "medianDelayS": 0.93,
-    "coveredShare": 0.993,
+    "casts": 13580,
+    "hits": 13204,
+    "hitsWithin3s": 9073,
+    "medianDelayS": 0.94,
+    "coveredShare": 0.99,
     "via": "name"
    }
   ],
   "432459": [
    {
     "aura": "432496",
-    "casts": 2000,
-    "hits": 2000,
-    "hitsWithin3s": 2000,
+    "casts": 3823,
+    "hits": 3823,
+    "hitsWithin3s": 3823,
     "medianDelayS": 0,
-    "coveredShare": 0.941,
+    "coveredShare": 0.939,
     "via": "name+trigger"
    },
    {
     "aura": "432607",
-    "casts": 2000,
-    "hits": 1996,
-    "hitsWithin3s": 1955,
+    "casts": 3823,
+    "hits": 3817,
+    "hitsWithin3s": 3750,
     "medianDelayS": 0,
-    "coveredShare": 0.943,
+    "coveredShare": 0.942,
     "via": "name"
    }
   ],
   "432472": [
    {
     "aura": "432502",
-    "casts": 1713,
-    "hits": 1713,
-    "hitsWithin3s": 1713,
+    "casts": 3245,
+    "hits": 3245,
+    "hitsWithin3s": 3245,
     "medianDelayS": 0,
     "coveredShare": 0.796,
     "via": "name+trigger"
@@ -2461,40 +2536,40 @@
   "433874": [
    {
     "aura": "1236943",
-    "casts": 797,
-    "hits": 797,
-    "hitsWithin3s": 797,
+    "casts": 1518,
+    "hits": 1518,
+    "hitsWithin3s": 1518,
     "medianDelayS": 0.01,
-    "coveredShare": 0.954,
+    "coveredShare": 0.965,
     "via": "name"
    },
    {
     "aura": "353759",
-    "casts": 797,
-    "hits": 781,
-    "hitsWithin3s": 750,
+    "casts": 1518,
+    "hits": 1488,
+    "hitsWithin3s": 1435,
     "medianDelayS": 1.02,
     "coveredShare": 1,
     "via": "name"
    },
    {
     "aura": "372245",
-    "casts": 460,
-    "hits": 439,
-    "hitsWithin3s": 410,
-    "medianDelayS": 1.2,
+    "casts": 1518,
+    "hits": 1463,
+    "hitsWithin3s": 1372,
+    "medianDelayS": 1.1,
     "coveredShare": 1,
     "via": "talent",
-    "nearApps": 1146,
-    "nearWithin3s": 1116
+    "nearApps": 3540,
+    "nearWithin3s": 3438
    }
   ],
   "433895": [
    {
     "aura": "433925",
-    "casts": 108,
-    "hits": 107,
-    "hitsWithin3s": 80,
+    "casts": 459,
+    "hits": 456,
+    "hitsWithin3s": 380,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "trigger"
@@ -2503,20 +2578,31 @@
   "434242": [
    {
     "aura": "439209",
-    "casts": 19,
-    "hits": 19,
-    "hitsWithin3s": 19,
+    "casts": 66,
+    "hits": 66,
+    "hitsWithin3s": 66,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
    }
   ],
+  "434763": [
+   {
+    "aura": "434767",
+    "casts": 19,
+    "hits": 18,
+    "hitsWithin3s": 18,
+    "medianDelayS": 0,
+    "coveredShare": 0.633,
+    "via": "name+trigger"
+   }
+  ],
   "439209": [
    {
     "aura": "434242",
-    "casts": 19,
-    "hits": 19,
-    "hitsWithin3s": 19,
+    "casts": 66,
+    "hits": 66,
+    "hitsWithin3s": 66,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -2525,9 +2611,9 @@
   "439843": [
    {
     "aura": "434765",
-    "casts": 277,
-    "hits": 272,
-    "hitsWithin3s": 271,
+    "casts": 621,
+    "hits": 614,
+    "hitsWithin3s": 608,
     "medianDelayS": 0.01,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -2535,32 +2621,32 @@
   ],
   "442204": [
    {
+    "aura": "409560",
+    "casts": 55,
+    "hits": 52,
+    "hitsWithin3s": 52,
+    "medianDelayS": 1.2,
+    "coveredShare": 0.942,
+    "via": "trigger"
+   },
+   {
     "aura": "372245",
-    "casts": 43,
-    "hits": 38,
-    "hitsWithin3s": 38,
+    "casts": 55,
+    "hits": 50,
+    "hitsWithin3s": 50,
     "medianDelayS": 1.21,
     "coveredShare": 1,
     "via": "talent",
-    "nearApps": 100,
-    "nearWithin3s": 96
-   },
-   {
-    "aura": "409560",
-    "casts": 38,
-    "hits": 36,
-    "hitsWithin3s": 36,
-    "medianDelayS": 1.2,
-    "coveredShare": 0.926,
-    "via": "trigger"
+    "nearApps": 151,
+    "nearWithin3s": 145
    }
   ],
   "444740": [
    {
     "aura": "444741",
-    "casts": 10711,
-    "hits": 10710,
-    "hitsWithin3s": 10708,
+    "casts": 19806,
+    "hits": 19805,
+    "hitsWithin3s": 19803,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -2569,21 +2655,21 @@
   "445468": [
    {
     "aura": "445474",
-    "casts": 6229,
-    "hits": 6216,
-    "hitsWithin3s": 5844,
+    "casts": 12485,
+    "hits": 12462,
+    "hitsWithin3s": 11787,
     "medianDelayS": 0,
-    "coveredShare": 0.972,
+    "coveredShare": 0.973,
     "via": "name+trigger"
    }
   ],
   "452538": [
    {
     "aura": "452917",
-    "casts": 9782,
-    "hits": 9481,
-    "hitsWithin3s": 7783,
-    "medianDelayS": 0.02,
+    "casts": 19354,
+    "hits": 18805,
+    "hitsWithin3s": 15382,
+    "medianDelayS": 0.03,
     "coveredShare": 0.999,
     "via": "name"
    }
@@ -2591,10 +2677,21 @@
   "458128": [
    {
     "aura": "1241077",
-    "casts": 2886,
-    "hits": 2861,
-    "hitsWithin3s": 2749,
+    "casts": 5528,
+    "hits": 5467,
+    "hitsWithin3s": 5266,
     "medianDelayS": 0,
+    "coveredShare": 1,
+    "via": "name"
+   }
+  ],
+  "462620": [
+   {
+    "aura": "77505",
+    "casts": 78,
+    "hits": 35,
+    "hitsWithin3s": 18,
+    "medianDelayS": 2.04,
     "coveredShare": 1,
     "via": "name"
    }
@@ -2602,9 +2699,9 @@
   "466930": [
    {
     "aura": "468572",
-    "casts": 1987,
-    "hits": 1979,
-    "hitsWithin3s": 1930,
+    "casts": 4030,
+    "hits": 4005,
+    "hitsWithin3s": 3924,
     "medianDelayS": 0.25,
     "coveredShare": 0.967,
     "via": "name"
@@ -2613,82 +2710,95 @@
   "474421": [
    {
     "aura": "24394",
-    "casts": 1131,
-    "hits": 1057,
-    "hitsWithin3s": 1021,
+    "casts": 2125,
+    "hits": 1983,
+    "hitsWithin3s": 1917,
     "medianDelayS": 0,
-    "coveredShare": 0.929,
+    "coveredShare": 0.928,
     "via": "name"
    }
   ],
   "1233448": [
    {
     "aura": "1235391",
-    "casts": 1968,
-    "hits": 1967,
-    "hitsWithin3s": 1967,
+    "casts": 3729,
+    "hits": 3728,
+    "hitsWithin3s": 3728,
     "medianDelayS": 0,
-    "coveredShare": 0.999,
+    "coveredShare": 0.998,
     "via": "name"
    }
   ],
   "1236943": [
    {
     "aura": "433874",
-    "casts": 1670,
-    "hits": 1594,
-    "hitsWithin3s": 1594,
+    "casts": 3144,
+    "hits": 3034,
+    "hitsWithin3s": 3032,
     "medianDelayS": -0.01,
-    "coveredShare": 1,
-    "via": "name"
-   },
-   {
-    "aura": "353759",
-    "casts": 1670,
-    "hits": 1562,
-    "hitsWithin3s": 1502,
-    "medianDelayS": 1.01,
-    "coveredShare": 1,
+    "coveredShare": 0.999,
     "via": "name"
    },
    {
     "aura": "372245",
-    "casts": 1004,
-    "hits": 954,
-    "hitsWithin3s": 896,
-    "medianDelayS": 1.19,
+    "casts": 3144,
+    "hits": 3026,
+    "hitsWithin3s": 2844,
+    "medianDelayS": 1.08,
     "coveredShare": 1,
     "via": "talent",
-    "nearApps": 1246,
-    "nearWithin3s": 1218
+    "nearApps": 3691,
+    "nearWithin3s": 3596
+   },
+   {
+    "aura": "353759",
+    "casts": 3144,
+    "hits": 2976,
+    "hitsWithin3s": 2874,
+    "medianDelayS": 1.01,
+    "coveredShare": 1,
+    "via": "name"
    }
   ],
   "1237885": [
    {
     "aura": "1238467",
-    "casts": 30,
-    "hits": 29,
-    "hitsWithin3s": 29,
+    "casts": 65,
+    "hits": 61,
+    "hitsWithin3s": 61,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
    },
    {
     "aura": "1238474",
-    "casts": 30,
-    "hits": 23,
-    "hitsWithin3s": 23,
+    "casts": 65,
+    "hits": 53,
+    "hitsWithin3s": 53,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
    }
   ],
+  "1239356": [
+   {
+    "aura": "1239422",
+    "casts": 1534,
+    "hits": 1460,
+    "hitsWithin3s": 536,
+    "medianDelayS": 4.86,
+    "coveredShare": 0.996,
+    "via": "name",
+    "nearApps": 488,
+    "nearWithin3s": 454
+   }
+  ],
   "1241871": [
    {
     "aura": "1224810",
-    "casts": 471,
-    "hits": 470,
-    "hitsWithin3s": 470,
+    "casts": 929,
+    "hits": 928,
+    "hitsWithin3s": 928,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -2697,10 +2807,10 @@
   "1243807": [
    {
     "aura": "1244079",
-    "casts": 11,
-    "hits": 11,
-    "hitsWithin3s": 11,
-    "medianDelayS": 0.49,
+    "casts": 23,
+    "hits": 23,
+    "hitsWithin3s": 23,
+    "medianDelayS": 0.5,
     "coveredShare": 1,
     "via": "name"
    }
@@ -2708,9 +2818,9 @@
   "1244023": [
    {
     "aura": "1244079",
-    "casts": 55,
-    "hits": 55,
-    "hitsWithin3s": 55,
+    "casts": 114,
+    "hits": 114,
+    "hitsWithin3s": 114,
     "medianDelayS": 0.01,
     "coveredShare": 1,
     "via": "name"
@@ -2719,29 +2829,29 @@
   "1245470": [
    {
     "aura": "1245523",
-    "casts": 845,
-    "hits": 629,
-    "hitsWithin3s": 330,
+    "casts": 1842,
+    "hits": 1369,
+    "hitsWithin3s": 717,
     "medianDelayS": 2.66,
-    "coveredShare": 0.732,
+    "coveredShare": 0.73,
     "via": "name"
    }
   ],
   "1246167": [
    {
     "aura": "1246168",
-    "casts": 286,
-    "hits": 285,
-    "hitsWithin3s": 282,
+    "casts": 634,
+    "hits": 631,
+    "hitsWithin3s": 624,
     "medianDelayS": 0.24,
     "coveredShare": 1,
     "via": "name+trigger"
    },
    {
     "aura": "370970",
-    "casts": 286,
-    "hits": 272,
-    "hitsWithin3s": 249,
+    "casts": 634,
+    "hits": 599,
+    "hitsWithin3s": 535,
     "medianDelayS": 0.37,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -2750,18 +2860,18 @@
   "1246169": [
    {
     "aura": "1246168",
-    "casts": 682,
-    "hits": 667,
-    "hitsWithin3s": 641,
+    "casts": 1495,
+    "hits": 1454,
+    "hitsWithin3s": 1393,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
    },
    {
     "aura": "370970",
-    "casts": 682,
-    "hits": 642,
-    "hitsWithin3s": 598,
+    "casts": 1495,
+    "hits": 1401,
+    "hitsWithin3s": 1299,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
@@ -2770,30 +2880,30 @@
   "1247078": [
    {
     "aura": "1247117",
-    "casts": 866,
-    "hits": 825,
-    "hitsWithin3s": 805,
+    "casts": 1815,
+    "hits": 1736,
+    "hitsWithin3s": 1697,
     "medianDelayS": 0.01,
-    "coveredShare": 0.945,
+    "coveredShare": 0.95,
     "via": "name+trigger"
    }
   ],
   "1259431": [
    {
     "aura": "1246168",
-    "casts": 424,
-    "hits": 418,
-    "hitsWithin3s": 411,
-    "medianDelayS": 0.2,
+    "casts": 925,
+    "hits": 912,
+    "hitsWithin3s": 894,
+    "medianDelayS": 0.22,
     "coveredShare": 1,
     "via": "trigger"
    },
    {
     "aura": "370970",
-    "casts": 424,
-    "hits": 386,
-    "hitsWithin3s": 349,
-    "medianDelayS": 0.36,
+    "casts": 925,
+    "hits": 841,
+    "hitsWithin3s": 764,
+    "medianDelayS": 0.37,
     "coveredShare": 1,
     "via": "trigger"
    }
@@ -2801,9 +2911,9 @@
   "1263884": [
    {
     "aura": "1271863",
-    "casts": 4709,
-    "hits": 4693,
-    "hitsWithin3s": 4570,
+    "casts": 9050,
+    "hits": 9021,
+    "hitsWithin3s": 8816,
     "medianDelayS": 0.01,
     "coveredShare": 1,
     "via": "name"
@@ -2825,10 +2935,10 @@
   "1265384": [
    {
     "aura": "279303",
-    "casts": 165,
-    "hits": 144,
-    "hitsWithin3s": 143,
-    "medianDelayS": 0.69,
+    "casts": 345,
+    "hits": 310,
+    "hitsWithin3s": 308,
+    "medianDelayS": 0.7,
     "coveredShare": 1,
     "via": "name"
    }
@@ -2836,31 +2946,31 @@
   "1267068": [
    {
     "aura": "1267765",
-    "casts": 2838,
-    "hits": 2838,
-    "hitsWithin3s": 2838,
+    "casts": 5683,
+    "hits": 5683,
+    "hitsWithin3s": 5683,
     "medianDelayS": 0.01,
-    "coveredShare": 1,
+    "coveredShare": 0.999,
     "via": "name"
    }
   ],
   "1269383": [
    {
     "aura": "1269394",
-    "casts": 5991,
-    "hits": 5759,
-    "hitsWithin3s": 3235,
-    "medianDelayS": 0.22,
-    "coveredShare": 0.996,
+    "casts": 12085,
+    "hits": 11634,
+    "hitsWithin3s": 6599,
+    "medianDelayS": 0,
+    "coveredShare": 0.997,
     "via": "trigger"
    }
   ],
   "1270292": [
    {
     "aura": "204066",
-    "casts": 26,
-    "hits": 26,
-    "hitsWithin3s": 26,
+    "casts": 42,
+    "hits": 42,
+    "hitsWithin3s": 42,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -2869,10 +2979,10 @@
   "1271980": [
    {
     "aura": "376080",
-    "casts": 695,
-    "hits": 119,
-    "hitsWithin3s": 108,
-    "medianDelayS": -0.08,
+    "casts": 1378,
+    "hits": 235,
+    "hitsWithin3s": 217,
+    "medianDelayS": -0.07,
     "coveredShare": 1,
     "via": "name"
    }
@@ -2880,9 +2990,9 @@
   "1283718": [
    {
     "aura": "1283719",
-    "casts": 37,
-    "hits": 34,
-    "hitsWithin3s": 34,
+    "casts": 52,
+    "hits": 45,
+    "hitsWithin3s": 45,
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name"
@@ -2891,11 +3001,11 @@
   "1292321": [
    {
     "aura": "359618",
-    "casts": 745,
-    "hits": 740,
-    "hitsWithin3s": 685,
+    "casts": 1422,
+    "hits": 1413,
+    "hitsWithin3s": 1306,
     "medianDelayS": 0,
-    "coveredShare": 0.558,
+    "coveredShare": 0.546,
     "via": "trigger"
    }
   ]
