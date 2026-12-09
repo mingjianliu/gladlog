@@ -305,12 +305,24 @@ export const MINOR_DISPEL_CAST_MERGE_S = 0.05;
 export const MINOR_DISPEL_CASTS_SHOWN = 4;
 
 /**
+ * T627 (ruling R179): a non-deliberate part's instants, as their rendered
+ * seconds — at most MINOR_DISPEL_CASTS_SHOWN, then `+N`, as a deliberate
+ * part's casts. scan5/t119 reads the printed list against this.
+ */
+export function minorDispelInstantTimes(instants: readonly number[]): string {
+  const shown = instants.slice(0, MINOR_DISPEL_CASTS_SHOWN).map(fmtTime);
+  const more = instants.length - shown.length;
+  return shown.join(", ") + (more > 0 ? `, +${more}` : "");
+}
+
+/**
  * One fold part (user ruling A18 = A, 2026-09-30; triage missed-cleanse F-P2 /
  * F-P3). A deliberate part lists its CASTS — `Spell ×N (m:ss removed、names;
  * …)`, at most MINOR_DISPEL_CASTS_SHOWN then `+N` — so a purge inside a kill
  * window no longer reads as happening at the line's first second, and `×N`
  * counts casts, not removed effects (f4647408: two Greater Purges removed
- * three buffs and read `x3`). A passive part counts its instants.
+ * three buffs and read `x3`). A passive part counts its instants and, with
+ * more than one, lists their times (T627, ruling R179).
  */
 export function formatMinorDispelPart(m: {
   spellName: string;
@@ -336,9 +348,12 @@ export function formatMinorDispelPart(m: {
         )
       )
         instants.push(e.timeSeconds);
-    return instants.length > 1
-      ? `${m.spellName} x${instants.length}`
-      : m.spellName;
+    if (instants.length < 2) return m.spellName;
+    // T627 (GH #268 G2, ruling R179): several instants list their times, as
+    // a deliberate part lists its casts — `Disengage (side effect of the
+    // cast) x2 (0:07, 0:33)`; the line's own stamp is only the first
+    // (30570a19-r3 D5 read the 0:33 one at 0:07)
+    return `${m.spellName} x${instants.length} (${minorDispelInstantTimes(instants)})`;
   }
   const casts: Array<{
     t: number;

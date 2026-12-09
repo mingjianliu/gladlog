@@ -87,4 +87,20 @@ describe("scan5 minorPartStampedEarly", () => {
       ]),
     ).toEqual(["foldedLater"]);
   });
+
+  // T627 (ruling R179): the part lists its instants' times
+  it("a part that lists its times: no foldedLater; a wrong list is timesDiffer", () => {
+    expect(
+      kinds([
+        "0:22  [MINOR DISPELS]   2(Druid): Incarnation: Tree of Life (side effect of the cast) x2 (0:22, 2:06) (low-priority, folded)",
+        "1:00  [MINOR DISPELS]   2(Druid): Incarnation: Tree of Life (passive) (low-priority, folded)",
+      ]),
+    ).toEqual([]);
+    expect(
+      kinds([
+        "0:22  [MINOR DISPELS]   2(Druid): Incarnation: Tree of Life (side effect of the cast) x2 (0:22, 2:05) (low-priority, folded)",
+        "1:00  [MINOR DISPELS]   2(Druid): Incarnation: Tree of Life (passive) (low-priority, folded)",
+      ]),
+    ).toEqual(["timesDiffer"]);
+  });
 });

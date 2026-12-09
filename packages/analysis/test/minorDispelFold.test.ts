@@ -108,14 +108,33 @@ describe("formatMinorDispelPart", () => {
       "Dispel Magic ×5 (1:14 Wild Growth; 3:01 Lifebloom; 3:02 Rejuvenation; 3:03 Rejuvenation、Mark of the Wild, +1)",
     );
   });
-  it("a passive part keeps the bare count", () => {
+  // T627 (GH #268 G2, ruling R179): its instants' times, as a deliberate
+  // part lists its casts; past MINOR_DISPEL_CASTS_SHOWN, `+N`
+  it("a passive part counts its instants and lists their times", () => {
     expect(
       formatMinorDispelPart({
         spellName: "Phantasm (passive)",
         passive: true,
         events: [ev(1, "1", "a"), ev(2, "1", "a")],
       }),
-    ).toBe("Phantasm (passive) x2");
+    ).toBe("Phantasm (passive) x2 (0:01, 0:02)");
+    expect(
+      formatMinorDispelPart({
+        spellName: "Disengage (side effect of the cast)",
+        passive: true,
+        events: [7, 7.01, 33, 61, 62, 90].map((t) => ev(t, "1", "a")),
+      }),
+    ).toBe(
+      "Disengage (side effect of the cast) x5 (0:07, 0:33, 1:01, 1:02, +1)",
+    );
+    // one instant: the line's own stamp is its time
+    expect(
+      formatMinorDispelPart({
+        spellName: "Phantasm (passive)",
+        passive: true,
+        events: [ev(1, "1", "a"), ev(1.02, "2", "b")],
+      }),
+    ).toBe("Phantasm (passive)");
   });
 });
 
@@ -194,7 +213,7 @@ describe("F11: a rider that came with its own cast is not `(passive)`", () => {
     // T119 (ruling R49 = A): the passive part states no time, so it is on
     // its own line at its own first removal, never at the 0:22 of another
     expect(lines).toEqual([
-      "0:22  [MINOR DISPELS]   2(Druid): Incarnation: Tree of Life (side effect of the cast) x2 (low-priority, folded)",
+      "0:22  [MINOR DISPELS]   2(Druid): Incarnation: Tree of Life (side effect of the cast) x2 (0:22, 2:06) (low-priority, folded)",
       "1:00  [MINOR DISPELS]   2(Druid): Incarnation: Tree of Life (passive) (low-priority, folded)",
     ]);
   });
@@ -243,7 +262,7 @@ describe("F11: a rider that came with its own cast is not `(passive)`", () => {
       _allUnits: [],
     });
     expect(lines).toEqual([
-      "0:22  [MINOR DISPELS]   1(Monk): Swift Art (side effect of the cast) x3 (low-priority, folded)",
+      "0:22  [MINOR DISPELS]   1(Monk): Swift Art (side effect of the cast) x3 (0:22, 1:03, 1:47) (low-priority, folded)",
       "0:30  [MINOR DISPELS]   1(Monk): Detox ×2 (0:30 Earthbind; 1:20 Earthbind) (low-priority, folded)",
       "1:43  [MINOR DISPELS]   1(Monk): Fortifying Brew (side effect of the cast), Cleanse the Weak (passive) (low-priority, folded)",
     ]);

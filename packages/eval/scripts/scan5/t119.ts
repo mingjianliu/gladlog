@@ -16,9 +16,14 @@
  *    removal is in a later second than the line's stamp. Kind `foldedLater`
  *    (out of the total): the first is in the stamp's second, a later one is
  *    not — the counted `xN` fold. Counted: every such part with a row.
+ *    T627 (GH #268 G2, ruling R179): a part of several instants lists their
+ *    times (`x2 (0:07, 0:33)`). With the list printed, `foldedLater` does
+ *    not apply (the part states each second); violation `timesDiffer`: the
+ *    printed list is not `minorDispelInstantTimes` of the part's instants.
  */
 import {
   MINOR_DISPEL_CAST_MERGE_S,
+  minorDispelInstantTimes,
   minorDispelPartTag,
 } from "@gladlog/analysis/src/context/timelineSections/minorDispels";
 import {
@@ -35,7 +40,8 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 
 const LINE =
   /^\s*(\d+:\d\d)\s+\[MINOR DISPELS\]\s+(\d+)\([^)]*\)('s \w+)?: (.*?)(?: \(low-priority, folded\))?\s*$/;
-const PART = /^(.+?) \((passive|side effect of the cast)\)(?: x\d+)?$/;
+const PART =
+  /^(.+?) \((passive|side effect of the cast)\)(?: x\d+(?: \(([^()]*)\))?)?$/;
 
 /** top-level `, ` split (a deliberate part's list nests `, +N`) */
 function partsOf(body: string): string[] {
@@ -164,7 +170,18 @@ export function checkMinorParts(
           `${part} first removed at ${fmtS(secs[0]!)}; the line is stamped ${m[1]}`,
           l.trim(),
         );
-      else if (secs.some((s) => s > stamp))
+      else if (p[3] !== undefined) {
+        const want = minorDispelInstantTimes(instants);
+        if (p[3] !== want)
+          ctx.violate(
+            C,
+            "timesDiffer",
+            atMs,
+            `${unit.id}#${part}#${m[1]}`,
+            `${name} ${tag} lists (${p[3]}); its removals read (${want})`,
+            l.trim(),
+          );
+      } else if (secs.some((s) => s > stamp))
         ctx.violate(
           C,
           "foldedLater",
