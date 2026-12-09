@@ -50,6 +50,8 @@
  * Usage:
  *   npx tsx packages/eval/scripts/castEffectAuraScan.ts --manifest <m> [--every N] [--emit]
  *     --emit writes packages/analysis/src/data/castEffectAuraGenerated.json
+ *     (or the file `--emit-path <file>` names: a remote run that must not
+ *     write into its checkout, pipeline T586)
  */
 import nominationsData from "@gladlog/analysis/src/data/castEffectNominationsGenerated.json";
 import { readFileSync, writeFileSync } from "fs";
@@ -84,16 +86,17 @@ const MAX_SIBLING_SHARE = 0.5;
 
 function parseArgs() {
   const a = process.argv.slice(2);
-  const out = { manifest: "", every: 1, emit: false, keep: "" };
+  const out = { manifest: "", every: 1, emit: false, keep: "", emitPath: "" };
   for (let i = 0; i < a.length; i++) {
     if (a[i] === "--manifest") out.manifest = a[++i] ?? "";
     else if (a[i] === "--every") out.every = Number(a[++i]);
     else if (a[i] === "--emit") out.emit = true;
     else if (a[i] === "--keep") out.keep = a[++i] ?? "";
+    else if (a[i] === "--emit-path") out.emitPath = a[++i] ?? "";
   }
   if (!out.manifest || !Number.isFinite(out.every) || out.every < 1) {
     console.error(
-      "usage: castEffectAuraScan.ts --manifest <path> [--every N] [--emit] [--keep <table.json>]",
+      "usage: castEffectAuraScan.ts --manifest <path> [--every N] [--emit [--emit-path <file>]] [--keep <table.json>]",
     );
     process.exit(1);
   }
@@ -482,10 +485,12 @@ console.log(
 );
 
 if (args.emit) {
-  const out = resolve(
-    import.meta.dirname,
-    "../../analysis/src/data/castEffectAuraGenerated.json",
-  );
+  const out = args.emitPath
+    ? resolve(args.emitPath)
+    : resolve(
+        import.meta.dirname,
+        "../../analysis/src/data/castEffectAuraGenerated.json",
+      );
   // --keep <table>: an additive emit — every pair of that earlier table stays
   // as it was, and this run only adds the pairs it keeps that the table
   // lacks. For a rule change measured on a sample of a corpus that has since
