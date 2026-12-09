@@ -6747,6 +6747,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "reflectorOwnIdAt",
     mod: spellOutcomeLines,
   },
+  // pipeline T558: whether a row is a reflect's return (Top sources, t159)
+  {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "reflectReturnOf",
+    mod: spellOutcomeLines,
+  },
   // F20 D9 / D13: what one trinket press removed; the [DEATH] trinket tag
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,

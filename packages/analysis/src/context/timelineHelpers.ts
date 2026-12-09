@@ -13,6 +13,7 @@ import { DEATH_CC_LOOKBACK_S } from "../analysis/candidates/death";
 import { isNotMajorDefensive } from "../data/abilityProfile";
 import {
   BACKLASH_DAMAGE_SUFFIX,
+  BACKLASH_DEBUFF_OF,
   backlashSharesDebuffName,
 } from "../data/backlashCc";
 import { ownEffectAurasOfCast } from "../data/castEffectAuras";
@@ -44,7 +45,10 @@ import {
   pressBlockedIntervalsForSpells,
 } from "../utils/cannotCastIntervals";
 import { channelAuraTail, channelEndSeconds } from "../utils/castCommitSpans";
-import { pressImmuneMissRows } from "../utils/castMissRows";
+import {
+  isCountedReflectRow,
+  pressImmuneMissRows,
+} from "../utils/castMissRows";
 import {
   auraBreakAtRemoval,
   IPlayerCCTrinketSummary,
@@ -120,6 +124,7 @@ import {
   deathTeardownWindowsMs,
   removedInDeathTeardown,
 } from "../utils/unitDeath";
+import { reflectReturnOf } from "./spellOutcomeLines";
 import {
   type ReflectedAbsorbOwnIds,
   reflectedReturnAbsorbOwnIds,
@@ -2432,6 +2437,49 @@ export function getTopDamageSourcesInWindow(
   reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds,
 ): string[] {
   const startMs = endMs - windowMs;
+  // the unit's own spells an enemy reflected (pipeline T558): a reflected
+  // copy logs caster → caster, and its damage is the reflector's
+  const ownReflects = (unit.missesOut ?? [])
+    .filter(isCountedReflectRow)
+    .map((m) => ({
+      t: m.logLine.timestamp,
+      spellId: String(m.spellId),
+      reflectorId: m.destUnitId,
+      reflectorName: m.destUnitName,
+      reflectorFlags: m.destUnitFlags,
+    }))
+    .sort((x, y) => x.t - y.t);
+  /** `<reflector> — <spell> (reflected)` for the unit's own spell that came
+   * back on it from a reflect (`reflectReturnOf`, the reading scan5
+   * `burstRatioOwnSideDamage` shares; GH #268 I2: eb13e321 r3, a reflected
+   * Pestilence ticking on its Death Knight read `Pestilence (own)`), the
+   * label the ruled `(reflected)` form gives it (#268 I1); null otherwise */
+  const reflectedSelfHit = (
+    spellId: string | undefined,
+    spellName: string | undefined,
+    atMs: number,
+    school: string | null,
+  ): { ability: string; school: string | null } | null => {
+    if (!spellId || ownReflects.length === 0) return null;
+    // a dispel backlash on the caster is its side's own dispel of the copy
+    // — its own entry (R126; codex 85-tk-L2-T491-1 #1), not the reflector's
+    if (BACKLASH_DEBUFF_OF.has(spellId)) return null;
+    const r = reflectReturnOf(unit, unit.id, ownReflects, spellId, atMs);
+    if (!r?.reflectorId) return null;
+    const parts = damageEventParts(
+      {
+        spellId,
+        spellName,
+        srcUnitId: r.reflectorId,
+        srcUnitName: r.reflectorName,
+        srcUnitFlags: r.reflectorFlags,
+      } as ICombatUnit["damageIn"][number],
+      playerIdMap,
+      enemyIdMap,
+      summonOwners,
+    );
+    return { ability: `${parts.ability} (reflected)`, school };
+  };
   // a melee swing is spellId "0" on a damage event and no attack spell on an
   // absorb — one key for both (agy review of batch 12: 70 "melee" lines split
   // from their "Melee" hits)
@@ -2683,12 +2731,17 @@ export function getTopDamageSourcesInWindow(
     // 85-tk-L2-T491-1 #1: ec7bd3f5 r0 0:55.590 merged into the DoT's `(own)`)
     const selfName = damageSpellLabel(d.spellId ?? "", d.spellName ?? "");
     const hit = self
-      ? {
+      ? (reflectedSelfHit(
+          d.spellId,
+          d.spellName,
+          d.logLine.timestamp,
+          damageEventParts(d, playerIdMap, enemyIdMap, summonOwners).school,
+        ) ?? {
           ability: DEFERRED_DAMAGE_SPELL_IDS.has(d.spellId ?? "")
             ? `deferred ${selfName} (own)`
             : `${selfName} (own)`,
           school: null,
-        }
+        })
       : damageEventParts(d, playerIdMap, enemyIdMap, summonOwners);
     if (d.srcUnitId)
       keyOfHit.set(hitKey(d.srcUnitId, d.spellId, d.srcUnitFlags), hit);
@@ -2768,10 +2821,20 @@ export function getTopDamageSourcesInWindow(
         a.attackSpellId ?? "",
         a.attackSpellName ?? "",
       );
-      const ability = DEFERRED_DAMAGE_SPELL_IDS.has(a.attackSpellId ?? "")
-        ? `deferred ${selfName} (own)`
-        : `${selfName} (own)`;
-      add(ability, null, amt);
+      // …or the reflector's, when the reflect brought it back (T558)
+      const reflected = reflectedSelfHit(
+        a.attackSpellId,
+        a.attackSpellName,
+        a.timestamp,
+        keyOfHit.get(hitKey(a.attackerId, a.attackSpellId, a.srcUnitFlags))
+          ?.school ?? null,
+      );
+      const ability = reflected
+        ? reflected.ability
+        : DEFERRED_DAMAGE_SPELL_IDS.has(a.attackSpellId ?? "")
+          ? `deferred ${selfName} (own)`
+          : `${selfName} (own)`;
+      add(ability, reflected?.school ?? null, amt);
       absorbedIn.set(ability, (absorbedIn.get(ability) ?? 0) + amt);
       continue;
     }
