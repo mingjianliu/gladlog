@@ -212,6 +212,92 @@ export function staleMaxHpNewMax(
   return out;
 }
 
+/** How far before a max-HP step up's first new-max row a row on neither
+ * scale is looked for (`neitherScaleHpRows`): 7792ca1a-r2's Bear Form wrote
+ * its first part-rescaled row 537 ms before the new max. */
+export const NEITHER_SCALE_LOOKBACK_MS = 1000;
+/** A row on neither scale rose off the reading before the step by at least
+ * this, in HP points of the old max, more than the heals and hits between
+ * explain. */
+const NEITHER_SCALE_MIN_JUMP_PCT = 3;
+
+const neitherScaleCache = new WeakMap<
+  IAdvancedAction[],
+  ReadonlySet<IAdvancedAction>
+>();
+
+/**
+ * T551 (GH #268 F1, 7792ca1a-r2 0:17.656, a druid into Bear Form): the rows a
+ * max-HP step UP wrote with the current partly rescaled ahead of the max —
+ * 927,117 / 1,100,020 = 84 %, then 1,066,184 / 1,100,020 = 97 % on the cast
+ * row, then 1,387,069 / 1,644,523 = 84 % 537 ms later. Such a row's current
+ * is on neither scale (65 % over the new max), so it is no HP reading at all:
+ * `hpReadingRows` leaves it out, and a reading falls back to the row before.
+ *
+ * Before the first new-max row `A` (max m1 > m0), within
+ * `NEITHER_SCALE_LOOKBACK_MS`: the nearest old-max row `B` such that `A`
+ * recovers `B`'s reading (`STALE_MAX_HP_RECOVERED_PCT`, the heals and hits
+ * logged between added to `B`'s current — the current was rescaled with the
+ * max: `A` ≈ `B` × m1 / m0), and every old-max row between rose off `B` by at
+ * least `NEITHER_SCALE_MIN_JUMP_PCT` more than the heals and hits between
+ * explain, and is not on the new scale either (those are `staleMaxHpNewMax`'s
+ * rows, read over the new max). The scale-agnostic signature of a partial
+ * multiplicative rescale; Fortifying Brew's additive grant is
+ * `staleMaxHpNewMax`'s.
+ */
+export function neitherScaleHpRows(
+  unit: Pick<ICombatUnit, "advancedActions" | "id"> &
+    Partial<Pick<ICombatUnit, "damageIn" | "healIn">>,
+  lookbackMs: number = NEITHER_SCALE_LOOKBACK_MS,
+): ReadonlySet<IAdvancedAction> {
+  const sorted = getSortedAdvancedActions(unit);
+  const memo = lookbackMs === NEITHER_SCALE_LOOKBACK_MS;
+  const cached = memo ? neitherScaleCache.get(sorted) : undefined;
+  if (cached) return cached;
+  const out = new Set<IAdvancedAction>();
+  const stale = staleMaxHpNewMax(unit);
+  const rows = sorted.filter(
+    (a) => a.advancedActorId === unit.id && a.advancedActorMaxHp > 0,
+  );
+  const net = (a: IAdvancedAction, b: IAdvancedAction) =>
+    amountLoggedBetween(unit.healIn, a, b) -
+    amountLoggedBetween(unit.damageIn, a, b);
+  for (let j = 1; j < rows.length; j++) {
+    const A = rows[j]!;
+    const m0 = rows[j - 1]!.advancedActorMaxHp;
+    const m1 = A.advancedActorMaxHp;
+    if (m1 <= m0) continue;
+    const t = A.logLine.timestamp;
+    for (let i = j - 2; i >= 0; i--) {
+      const B = rows[i]!;
+      if (B.advancedActorMaxHp !== m0) break;
+      if (t - B.logLine.timestamp > lookbackMs) break;
+      const before = (100 * (B.advancedActorCurrentHp + net(B, A))) / m0;
+      if (
+        Math.abs((100 * A.advancedActorCurrentHp) / m1 - before) >
+        STALE_MAX_HP_RECOVERED_PCT
+      )
+        continue;
+      const mid = rows.slice(i + 1, j);
+      const onNeither = mid.every((r) => {
+        if (stale.has(r)) return false;
+        const at = B.advancedActorCurrentHp + net(B, r);
+        return (
+          (100 * (r.advancedActorCurrentHp - at)) / m0 >=
+            NEITHER_SCALE_MIN_JUMP_PCT &&
+          Math.abs((100 * r.advancedActorCurrentHp) / m1 - (100 * at) / m0) >
+            STALE_MAX_HP_RECOVERED_PCT
+        );
+      });
+      if (!onNeither) continue;
+      for (const r of mid) out.add(r);
+      break;
+    }
+  }
+  if (memo) neitherScaleCache.set(sorted, out);
+  return out;
+}
+
 /** The arena's Dampening aura (`utils/dampening.ts` `DAMPENING_AURA_ID`,
  * equality unit-tested): on every player from the gates' opening, taken off
  * only when the arena lets the player go. */
