@@ -19,6 +19,7 @@ import { getEnglishSpellName } from "../src/data/spellEffectData";
 import {
   analyzePlayerCCAndTrinket,
   MOBILITY_AURA_LEAD_MS,
+  mobilityAuraJudgeKey,
   mobilityPressAura,
 } from "../src/utils/ccTrinketAnalysis";
 import {
@@ -43,7 +44,7 @@ const DIVINE_STEED_AURA = "221883";
 /** An enemy mage Polymorphs the player at CAST_AT; nothing lands. The player
  *  pressed `move` at CAST_AT + pressAt; `auraUntil` = when the move's aura
  *  (its own id) was REMOVED, undefined = the move left no aura. */
-function avoided(move: string, pressAt: number, auraUntil: number | undefined) {
+function summary(move: string, pressAt: number, auraUntil: number | undefined) {
   const enemy = makeUnit("enemy-1", {
     name: "Enemy",
     spec: CombatUnitSpec.Mage_Frost,
@@ -99,9 +100,10 @@ function avoided(move: string, pressAt: number, auraUntil: number | undefined) {
             ),
           ],
   });
-  return analyzePlayerCCAndTrinket(player, [enemy], combat as never)
-    .ccAvoidedInstances;
+  return analyzePlayerCCAndTrinket(player, [enemy], combat as never);
 }
+const avoided = (move: string, pressAt: number, auraUntil?: number) =>
+  summary(move, pressAt, auraUntil).ccAvoidedInstances;
 
 describe("[CC AVOIDED?] mobility path — the move's aura must still be up at the hit (T547)", () => {
   beforeAll(async () => {
@@ -122,6 +124,16 @@ describe("[CC AVOIDED?] mobility path — the move's aura must still be up at th
     expect(
       avoided(TRANSFER, -1_000, undefined).map((a) => a.avoidanceSpellName),
     ).toEqual(["Transcendence: Transfer"]);
+  });
+
+  it("the judged instant is on the summary under the line's key — the one scan5/t547 reads", () => {
+    const s = summary(SHADOWMELD, -1_000, -200);
+    // a Polymorph hits at its cast; the line would be dated 1:00
+    expect(
+      s.mobilityAuraJudgeMs?.[
+        mobilityAuraJudgeKey("player-1", getEnglishSpellName(POLYMORPH), 60)
+      ],
+    ).toBe(CAST_AT);
   });
 
   it("a press after the hit keeps its pressed +N.Ns credit (ruling 2026-10-27)", () => {

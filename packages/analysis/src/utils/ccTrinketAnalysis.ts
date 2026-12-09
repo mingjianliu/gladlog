@@ -153,7 +153,7 @@ import {
   trinketUseRemainingSeconds,
 } from "./pvpTrinketUses";
 import type { CastFailedEvent } from "./rawStreams";
-import { fmtTime, fmtWholeSeconds } from "./renderGrid";
+import { fmtTime, fmtWholeSeconds, toRenderSecond } from "./renderGrid";
 import { rootIntervalsOf } from "./rootReachability";
 import { playableEndMs, roundEndMs, stillOnAtRoundEnd } from "./roundEnd";
 import {
@@ -946,6 +946,17 @@ export const REPOSITIONING_SPELL_IDS = new Map<string, string>([
   ["783", "Travel Form"],
   ["24858", "Moonkin Form"],
 ]);
+
+/** The key of `IPlayerCCTrinketSummary.mobilityAuraJudgeMs`: the player, the
+ * control's printed name and the rendered second of its `[CC AVOIDED?]`
+ * line (the hit's, `atSeconds`). */
+export function mobilityAuraJudgeKey(
+  playerId: string,
+  controlName: string,
+  renderedSecond: number,
+): string {
+  return `${playerId}|${controlName}|${renderedSecond}`;
+}
 
 /** How long after a repositioning press its aura may be logged on the
  * presser (`mobilityPressAura`). */
@@ -3567,6 +3578,12 @@ export interface IPlayerCCTrinketSummary {
   /** CC avoidance/mitigation/breaks. Always populated by analyzePlayerCCAndTrinket
    * (empty array when none) — part of the summary contract. */
   ccAvoidedInstances: ICCAvoidedInstance[];
+  /** T547: the instant the mobility path judged a move's aura at, for each
+   * enemy control it read — its go-off, else the hit of a control that is
+   * not a ground one — keyed by `mobilityAuraJudgeKey` (the player, the
+   * control's printed name, the `[CC AVOIDED?]` line's rendered second).
+   * The one reading scan5/t547 checks a printed line against. */
+  mobilityAuraJudgeMs?: Readonly<Record<string, number>>;
   /** Controls that are DR history on this player but none of its
    * `ccInstances` (fact6 F20: its own control reflected back onto an enemy,
    * any other source no window admits) — `drInfo.category` is the family,
@@ -6267,6 +6284,7 @@ function analyzePlayerCCAndTrinketUncached(
 
   // ─── CC Avoidance Correlation Logic ───────────────────────────────────────
   const ccAvoidedInstances: ICCAvoidedInstance[] = [];
+  const mobilityAuraJudgeMs: Record<string, number> = {};
   const ccImmuneUncredited: NonNullable<
     IPlayerCCTrinketSummary["ccImmuneUncredited"]
   > = [];
@@ -7173,6 +7191,14 @@ function analyzePlayerCCAndTrinketUncached(
           // has no hit instant, and a press after the hit keeps the
           // `pressed +N.Ns` reading (user ruling 2026-10-27).
           const auraJudgeMs = goOffMs ?? (isGroundCC ? undefined : hit.ms);
+          if (auraJudgeMs !== undefined)
+            mobilityAuraJudgeMs[
+              mobilityAuraJudgeKey(
+                player.id,
+                ccSpellName,
+                toRenderSecond((hit.ms - matchStartMs) / 1000),
+              )
+            ] = auraJudgeMs;
           const mobilityAuraOverBeforeHit = (e: {
             spellId?: string | null;
             logLine: { timestamp: number };
@@ -7516,6 +7542,7 @@ function analyzePlayerCCAndTrinketUncached(
     disarmInstances,
     interruptInstances,
     ccAvoidedInstances,
+    mobilityAuraJudgeMs,
     ccImmuneUncredited,
     drHistoryOnly: historyOnly.map((h) => ({
       atSeconds: (h.applyMs - matchStartMs) / 1000,

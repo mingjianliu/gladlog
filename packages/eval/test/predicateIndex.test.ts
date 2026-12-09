@@ -6631,6 +6631,11 @@ const INDEX_B: PredicateRow[] = [
     mod: ccTrinketAnalysis,
   },
   {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "mobilityPressAura",
+    mod: ccTrinketAnalysis,
+  },
+  {
     file: `${A}/utils/spellMechanics.ts`,
     symbol: "ccMechanicOf",
     mod: spellMechanics,
