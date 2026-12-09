@@ -204,10 +204,15 @@ const OPEN_EVENTS = new Set<string>([
   "SPELL_AURA_APPLIED_DOSE",
 ]);
 
-/** Healing ticks that prove a Reversion copy was still up (GH #238). */
-export const REVERSION_PERIODIC_HEAL_IDS: ReadonlySet<string> = new Set([
+/** Heal-over-time auras whose own periodic heals, same source onto the same
+ * holder, are a lower bound on an end the log does not record (GH #238):
+ * Reversion and Echo's copy (1448a0f01: 9/9 → 0/9 ends before the last tick),
+ * Regrowth (pipeline T533, #238-b: 11/11 → 0/11 on Codex's 17-candidate
+ * replay). */
+export const PERIODIC_HEAL_LOWER_BOUND_IDS: ReadonlySet<string> = new Set([
   "366155", // Reversion
   "367364", // Echo's Reversion
+  "8936", // Regrowth
 ]);
 
 /**
@@ -617,7 +622,7 @@ export function buildAuraIntervalsUncached(
     key: string,
     afterS: number,
     untilS: number,
-    kind: "damage" | "reversion-heal" = "damage",
+    kind: "damage" | "heal" = "damage",
   ): number | undefined => {
     let ticks = kind === "damage" ? tickSecondsByKey : healSecondsByKey;
     if (!ticks) {
@@ -646,7 +651,7 @@ export function buildAuraIntervalsUncached(
             h.srcUnitId &&
             h.destUnitId === unit.id &&
             h.spellId &&
-            REVERSION_PERIODIC_HEAL_IDS.has(h.spellId)
+            PERIODIC_HEAL_LOWER_BOUND_IDS.has(h.spellId)
           )
             add(h, h.logLine.event, LogEvent.SPELL_PERIODIC_HEAL);
         healSecondsByKey = index;
@@ -676,8 +681,8 @@ export function buildAuraIntervalsUncached(
     const tick = lastTickIn(key, capS, untilS);
     // GH #238: these heal rows are a lower bound on an unobserved end.
     // The next application still gets the existing re-statement checks.
-    const heal = REVERSION_PERIODIC_HEAL_IDS.has(spellId)
-      ? lastTickIn(key, capS, untilS, "reversion-heal")
+    const heal = PERIODIC_HEAL_LOWER_BOUND_IDS.has(spellId)
+      ? lastTickIn(key, capS, untilS, "heal")
       : undefined;
     const seenThrough = Math.max(
       tick ?? capS,
@@ -955,7 +960,12 @@ export function buildAuraIntervalsUncached(
       } else {
         // Already up but no APPLIED was seen: back up by at most the official
         // duration
-        const d = officialDurationS(id, casterOf(a.srcUnitId), undefined, onUnit);
+        const d = officialDurationS(
+          id,
+          casterOf(a.srcUnitId),
+          undefined,
+          onUnit,
+        );
         open.set(key, {
           fromS: d === null ? 0 : Math.max(0, t - d),
           lastSeenS: t,

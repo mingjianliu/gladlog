@@ -53,7 +53,7 @@ import {
   DARK_SIMULACRUM_ID,
 } from "../context/timelineSections/friendlyUtilityPress";
 import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
-import { REVERSION_PERIODIC_HEAL_IDS } from "../utils/auraIntervals";
+import { PERIODIC_HEAL_LOWER_BOUND_IDS } from "../utils/auraIntervals";
 import {
   AURA_MASTERY_ID,
   AURA_MASTERY_IMMUNITY_AURA_ID,
@@ -1415,8 +1415,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("NO_FIXED_DURATION_IDS", "utils/buffDuration.ts", "cast", () =>
     set(NO_FIXED_DURATION_IDS),
   ),
-  t("REVERSION_PERIODIC_HEAL_IDS", "utils/auraIntervals.ts", "aura", () =>
-    [...REVERSION_PERIODIC_HEAL_IDS],
+  t("PERIODIC_HEAL_LOWER_BOUND_IDS", "utils/auraIntervals.ts", "aura", () =>
+    [...PERIODIC_HEAL_LOWER_BOUND_IDS],
   ),
   t("SPELL_DURATION_OVERRIDES", "utils/buffDuration.ts", "mixed", () =>
     keys(SPELL_DURATION_OVERRIDES),

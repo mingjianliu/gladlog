@@ -114,13 +114,19 @@ describe("#238 愈合缺失移除时的区间", () => {
 
   it("重报核对与区间构建都使用已知的自施目标", () => {
     const applied = (s: number) =>
-      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, regrowth, at(s), druidId, druidId);
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        regrowth,
+        at(s),
+        druidId,
+        druidId,
+      );
     const first = applied(10);
     const repeated = applied(17.5);
     const druid = balance([first, repeated]);
-    expect(resentAuraApplications(druid, druid.auraEvents, regrowth, druid)).toEqual(
-      new Set([repeated]),
-    );
+    expect(
+      resentAuraApplications(druid, druid.auraEvents, regrowth, druid),
+    ).toEqual(new Set([repeated]));
     expect(
       buildAuraIntervals(druid, {
         startTime: T0,
@@ -225,8 +231,14 @@ describe("#238 逆转主版与回响副本的末跳下界", () => {
 
     expect(buildAuraIntervals(target, roundWith(target))).toMatchObject([
       { spellId: reversion, fromS: 134.322, toS: 147.46, inferredEnd: true },
-      { spellId: echoReversion, fromS: 304.83, toS: 321.682, inferredEnd: true },
-      { spellId: "8936", fromS: 330, toS: 336, inferredEnd: true },
+      {
+        spellId: echoReversion,
+        fromS: 304.83,
+        toS: 321.682,
+        inferredEnd: true,
+      },
+      // pipeline T533: Regrowth's own tick carries it too (was toS 336)
+      { spellId: "8936", fromS: 330, toS: 337, inferredEnd: true },
     ]);
   });
 
@@ -269,5 +281,78 @@ describe("#238 逆转主版与回响副本的末跳下界", () => {
 
     target.healIn.push(tick(reversion, 147.46));
     expect(buildAuraIntervals(target, combat)[0]?.toS).toBeCloseTo(147.46);
+  });
+});
+
+describe("#238-b 愈合缺移除时以本来源、本目标的周期治疗为下界(T533)", () => {
+  const regrowth = "8936";
+  const targetId = "target";
+  const sourceId = "druid";
+  const aura = (event: LogEvent, s: number, source = sourceId) =>
+    makeAuraEvent(event, regrowth, at(s), source, targetId);
+  const heal = (
+    s: number,
+    event = LogEvent.SPELL_PERIODIC_HEAL,
+    source = sourceId,
+    target = targetId,
+  ): ReturnType<typeof makeUnit>["healIn"][number] => {
+    const h = makeHealEvent(at(s), source, 100);
+    return {
+      ...h,
+      destUnitId: target,
+      spellId: regrowth,
+      logLine: { ...h.logLine, event },
+    } as ReturnType<typeof makeUnit>["healIn"][number];
+  };
+  const roundWith = (target: ReturnType<typeof makeUnit>) => ({
+    startTime: T0,
+    endTime: at(300),
+    units: { [targetId]: target, [sourceId]: makeUnit(sourceId) },
+  });
+
+  it("推断终点延到最后一跳;他人、他人目标的跳和直接治疗不算", () => {
+    const target = makeUnit(targetId, {
+      auraEvents: [aura(LogEvent.SPELL_AURA_APPLIED, 24.613)],
+      healIn: [
+        heal(24.613, LogEvent.SPELL_HEAL),
+        heal(31.679),
+        heal(32.864),
+        heal(33.5, LogEvent.SPELL_PERIODIC_HEAL, "another-druid"),
+        heal(33.6, LogEvent.SPELL_PERIODIC_HEAL, sourceId, "another-ally"),
+        heal(33.7, LogEvent.SPELL_HEAL),
+      ],
+    });
+    // no caster info: the 6 s cap; ff511764 r0's ticks at 31.679 / 32.864
+    expect(buildAuraIntervals(target, roundWith(target))).toMatchObject([
+      { spellId: regrowth, fromS: 24.613, toS: 32.864, inferredEnd: true },
+    ]);
+  });
+
+  it("下一次施加之后的跳归新的一段", () => {
+    const target = makeUnit(targetId, {
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 24.613),
+        aura(LogEvent.SPELL_AURA_APPLIED, 32),
+        aura(LogEvent.SPELL_AURA_REMOVED, 40),
+      ],
+      healIn: [heal(31.679), heal(33)],
+    });
+    expect(buildAuraIntervals(target, roundWith(target))).toMatchObject([
+      { fromS: 24.613, toS: 31.679, inferredEnd: true },
+      { fromS: 32, toS: 40, inferredEnd: false },
+    ]);
+  });
+
+  it("已记录的移除优先", () => {
+    const target = makeUnit(targetId, {
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 24.613),
+        aura(LogEvent.SPELL_AURA_REMOVED, 29),
+      ],
+      healIn: [heal(31.679)],
+    });
+    expect(buildAuraIntervals(target, roundWith(target))).toMatchObject([
+      { fromS: 24.613, toS: 29, inferredEnd: false },
+    ]);
   });
 });
