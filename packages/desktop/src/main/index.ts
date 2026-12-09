@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 
 import datagenManifest from "@gladlog/analysis/src/data/datagen-manifest.json";
-import { app, BrowserWindow, safeStorage, screen } from "electron";
+import { app, BrowserWindow, safeStorage, screen, shell } from "electron";
 import log from "electron-log/main";
 import { existsSync, readdirSync } from "fs";
 import { dirname, join } from "path";
+import { pathToFileURL } from "url";
 
 import type { LogsStatusSnapshot } from "../preload/api";
 import { resolveRecordingDir } from "../shared/managedObsPrefs";
@@ -43,6 +44,7 @@ import {
 import { createManagedObsBackend } from "./managedObsBackend";
 import { spawnManagedObs } from "./managedObsProcess";
 import { MatchStore } from "./matchStore";
+import { installNavigationGuard } from "./navigationGuard";
 import { createObsAssets, type ObsInstallProgress } from "./obsAssets";
 import { realObsClient } from "./obsClient";
 import { clearSentinels, writeObsConfig } from "./obsConfigWriter";
@@ -516,9 +518,18 @@ function createWindow(): BrowserWindow {
     });
   });
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const rendererFile = join(import.meta.dirname, "../renderer/index.html");
+  // T578: the window only ever shows the app document; any other navigation
+  // is refused and a web link opens in the system browser.
+  installNavigationGuard(
+    w.webContents,
+    process.env["ELECTRON_RENDERER_URL"] ?? pathToFileURL(rendererFile).href,
+    (url) => shell.openExternal(url),
+    (url) => log.warn(`[nav] refused navigation to ${url.slice(0, 200)}`),
+  );
   if (process.env["ELECTRON_RENDERER_URL"])
     w.loadURL(process.env["ELECTRON_RENDERER_URL"]);
-  else w.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+  else w.loadFile(rendererFile);
   return w;
 }
 

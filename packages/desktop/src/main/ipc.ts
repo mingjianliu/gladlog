@@ -16,6 +16,7 @@ import { importLogFiles } from "./importLogs";
 import { effectiveLanguage } from "./language";
 import type { LearningService } from "./learning";
 import type { MatchStore } from "./matchStore";
+import { isExternalWebUrl } from "./navigationGuard";
 import type { RecorderService } from "./recorder";
 import {
   type GladlogSettings,
@@ -308,7 +309,7 @@ export function registerIpc(deps: {
     return dirPath;
   });
   ipcMain.handle("gladlog:app:openExternal", (_e, url: string) => {
-    if (/^https?:\/\//.test(url)) return shell.openExternal(url);
+    if (isExternalWebUrl(url)) return shell.openExternal(url);
     return undefined;
   });
   // Write text to disk + system save dialog (the developer page's "export
