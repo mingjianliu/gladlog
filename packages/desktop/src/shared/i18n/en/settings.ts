@@ -56,7 +56,7 @@ export const enSettings = {
   "settings.anthropicKey.guide2":
     "Under API Keys, create a key; add credits under Billing if the console asks.",
   "settings.anthropicKey.guide3":
-    "Paste the key above and click Save. It is stored only on this computer, encrypted by your system's keychain.",
+    "Paste the key above and click Save. It is stored only on this computer, encrypted with your system's keychain where available.",
   "settings.anthropicKey.guideOpen":
     "Open the Anthropic console",
   "settings.anthropicKey.guideAlt":

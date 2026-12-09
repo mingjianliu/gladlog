@@ -51,7 +51,7 @@ export const zhSettings = {
   "settings.anthropicKey.guide2":
     "在 API Keys 里新建一个 key;控制台提示时在 Billing 里充值。",
   "settings.anthropicKey.guide3":
-    "把 key 粘到上面并点「保存」。key 只存在这台电脑上,由系统钥匙串加密。",
+    "把 key 粘到上面并点「保存」。key 只存在这台电脑上(系统支持时由钥匙串加密)。",
   "settings.anthropicKey.guideOpen":
     "打开 Anthropic 控制台",
   "settings.anthropicKey.guideAlt":
