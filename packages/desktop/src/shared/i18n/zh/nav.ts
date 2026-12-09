@@ -11,6 +11,14 @@ export const zhNav = {
   "nav.quarantine.details": "查看日志状态",
   "nav.loading": "加载中...",
   "nav.selectMatch": "选择一场对局",
+  "nav.acl.title":
+    "开启高级战斗记录",
+  "nav.acl.step1":
+    "在游戏里打开 选项 → 系统 → 网络,勾选「高级战斗记录」(Advanced Combat Logging)。",
+  "nav.acl.step2":
+    "开打前在聊天框输入 /combatlog,开始写战斗日志。",
+  "nav.acl.step3":
+    "之后打的对局才有位置和血量,战报与回放才完整;没开记录打完的对局无法事后补上。",
   "nav.onboard.welcome": "欢迎使用 gladlog",
   "nav.onboard.step1": "选择 WoW 安装目录(自动定位战斗日志并开始监控)",
   "nav.onboard.step2": "打一场竞技场,或导入历史日志",

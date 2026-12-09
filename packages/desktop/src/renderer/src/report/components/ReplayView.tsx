@@ -2,6 +2,7 @@ import { arenaObstacles, fmtTime } from "@gladlog/analysis";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { MessageKey } from "../../../../shared/i18n";
+import { AdvancedLoggingHelp } from "../../components/AdvancedLoggingHelp";
 import { useT } from "../../i18n/LangProvider";
 import arenaFloorsJson from "../data/arenaFloors.json";
 import { arenaMap, arenaPx, arenaToPx } from "../data/arenaMaps";
@@ -300,6 +301,7 @@ export function ReplayView({
     return (
       <div className="rpt-replay rpt-replay-empty">
         <p className="rpt-dim">{tt("report.replay.noPositions")}</p>
+        {source.hasAdvancedLogging === false && <AdvancedLoggingHelp />}
       </div>
     );
   }

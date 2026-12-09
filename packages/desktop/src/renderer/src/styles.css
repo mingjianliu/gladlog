@@ -4064,6 +4064,35 @@ pre {
   color: var(--mute);
 }
 
+/* 高级战斗记录的开启步骤(T581):新手引导里与回放空态里同一个块;
+ * 回放空态整体居中,这里把步骤列表本身靠左,读起来是一张清单。 */
+.acl-help {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--ink-2);
+  text-align: left;
+}
+.rpt-replay-empty .acl-help {
+  display: inline-block;
+  max-width: 520px;
+}
+.acl-help-title {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.acl-help ol {
+  margin: 0;
+  padding-left: 18px;
+}
+.acl-help li + li {
+  margin-top: 4px;
+}
+
 .import-btn {
   display: inline-flex;
   align-items: center;

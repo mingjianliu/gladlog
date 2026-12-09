@@ -11,6 +11,14 @@ export const enNav = {
   "nav.quarantine.details": "View log status",
   "nav.loading": "Loading...",
   "nav.selectMatch": "Select a match",
+  "nav.acl.title":
+    "Turn on Advanced Combat Logging",
+  "nav.acl.step1":
+    "In WoW, open Options → System → Network and tick “Advanced Combat Logging”.",
+  "nav.acl.step2":
+    "Before you play, type /combatlog in chat to start writing the combat log.",
+  "nav.acl.step3":
+    "Matches played after that carry positions and health for the report and the replay; a match already played without it cannot be filled in later.",
   "nav.onboard.welcome": "Welcome to gladlog",
   "nav.onboard.step1":
     "Choose your WoW install folder (gladlog finds the combat log and starts watching it)",

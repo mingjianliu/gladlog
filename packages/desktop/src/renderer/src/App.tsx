@@ -5,6 +5,7 @@ import type { LogsStatusSnapshot } from "../../preload/api";
 import type { MessageKey } from "../../shared/i18n";
 import { startAutoAnalyzeListener } from "./batch/autoAnalyze";
 import { bridge } from "./bridge";
+import { AdvancedLoggingHelp } from "./components/AdvancedLoggingHelp";
 import { BatchAnalyzeBar } from "./components/BatchAnalyzeBar";
 import { deriveRatingDeltas } from "./components/dashboard";
 import { DevPanel } from "./components/DevPanel";
@@ -813,6 +814,7 @@ export default function App({
                       </button>{" "}
                       <ImportButton />
                       <p className="onboard-hint">{t("nav.onboard.hint")}</p>
+                      <AdvancedLoggingHelp />
                     </>
                   ) : (
                     <>
