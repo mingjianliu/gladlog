@@ -631,9 +631,11 @@ npx tsx packages/eval/scripts/durationTalentScan.ts \
 #    PENDING lines (2026-11-06): CC_DURATION_TALENT_MODIFIERS entries written on DB2 + tooltip alone
 #    (`corpusPending`, e.g. Airborne Irritant → Blind −35 %, no holder in the corpus when added). Read
 #    each one: holders measured near `expected` → drop `corpusPending`; holders elsewhere → a ruling.
-#    (Airborne Irritant's was dropped 2026-12-08 on a per-lifetime holder split of the archive's 105
-#    holder files; the cell gate's 20 holder cells is out of reach for a control cast once or twice a
-#    round, so read per-lifetime numbers for a CC entry. No entry is pending now.)
+#    (Airborne Irritant's was dropped 2026-12-08 on the per-lifetime columns over the archive's 105
+#    holder files: 0 holder lifetimes longer than expected + 0.5 s. Its cell verdict stayed "not
+#    promoted": Blind 2094 had 10 holder cells, under the 20-cell gate, and 427773 had 37 with only 8
+#    near expected, most holder Blinds ending early. For a CC reduction read the `longer` column.
+#    No entry is pending now.)
 npx tsx packages/eval/scripts/buffDurationScan.ts \
   --manifest $GLADLOG_EVAL_HOME/corpus/manifest-archive-<date>.txt --every 120 --gap --dose-unclean
 #    A length that grows with presses after the application (TOOLTIP_PER_EVENT_DURATIONS,

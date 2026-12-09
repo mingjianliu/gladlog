@@ -301,8 +301,12 @@ if (dumpTo) {
   console.log(`dumped ${files.length} files / ${rounds} rounds to ${dumpTo}`);
   process.exit(0);
 }
+/** dumps merged that carry no lifetimes (written before T595): the
+ * per-lifetime columns then cover only part of the files */
+let dumpsWithoutLifetimes = 0;
 for (const path of fromDumps) {
   const d = JSON.parse(readFileSync(path, "utf8")) as Dump;
+  if (d.lifetimesByAura === undefined) dumpsWithoutLifetimes++;
   scannedFiles += d.files;
   rounds += d.rounds;
   for (const [aura, cells] of Object.entries(d.cellsByAura))
@@ -370,9 +374,11 @@ const out = CANDIDATES.map((c) => {
   // reduction, the number that refutes it (an aura cannot outlive its
   // duration; Game-Behaviour Rule 7). Columns only; the verdict is unchanged.
   const lives = { yes: [] as number[], no: [] as number[] };
-  for (const g of measuredAura
-    ? (lifetimesByAura.get(measuredAura) ?? [])
-    : []) {
+  // the cell aura, else the target itself when it has lifetimes but no
+  // cell reached a mode (and no alias was chosen); alias and verdict stay
+  // the cells' (codex 85-tk-L11-T595-1 #1)
+  const lifeAura = measuredAura ?? c.target;
+  for (const g of lifetimesByAura.get(lifeAura) ?? []) {
     const o = g.own[c.talent];
     if (o === "yes" || o === "no") lives[o].push(...g.vs);
   }
@@ -384,7 +390,12 @@ const out = CANDIDATES.map((c) => {
         : xs.filter((x) => Math.abs(x - expected) <= 0.25).length,
     longer:
       expected === undefined ? 0 : xs.filter((x) => x > expected + 0.5).length,
-    max: xs.length ? Math.round(Math.max(...xs) * 1000) / 1000 : null,
+    // a loop, not Math.max(...xs): a merged season run can hold more
+    // lifetimes than a call takes arguments (codex 85-tk-L11-T595-1 #2)
+    max: xs.length
+      ? Math.round(xs.reduce((m, x) => (x > m ? x : m), -Infinity) * 1000) /
+        1000
+      : null,
   });
   const holderLives = lifeCols(lives.yes);
   const nonHolderLives = lifeCols(lives.no);
@@ -421,6 +432,7 @@ const out = CANDIDATES.map((c) => {
     holders: { cells: b.yes.length, near, top: modal(b.yes).slice(0, 3) },
     nonHolders: { cells: b.no.length, top: modal(b.no).slice(0, 3) },
     unknown: b.unknown.length,
+    lifeAura,
     holderLives,
     nonHolderLives,
     verdict,
@@ -451,7 +463,14 @@ const pending = Object.entries(CC_DURATION_TALENT_MODIFIERS).flatMap(
 function livesText(r: (typeof out)[number]): string {
   const h = r.holderLives;
   const n = r.nonHolderLives;
-  return `holder lifetimes ${h.n} near ${h.near} longer ${h.longer} max ${h.max} | non-holder lifetimes ${n.n} longer ${n.longer} max ${n.max}`;
+  const on =
+    r.measuredAura === null && h.n + n.n > 0
+      ? ` (on ${r.lifeAura}, no cell aura)`
+      : "";
+  const partial = dumpsWithoutLifetimes
+    ? ` PARTIAL: ${dumpsWithoutLifetimes} of ${fromDumps.length} dumps carry no lifetimes`
+    : "";
+  return `holder lifetimes ${h.n} near ${h.near} longer ${h.longer} max ${h.max} | non-holder lifetimes ${n.n} near ${n.near} longer ${n.longer} max ${n.max}${on}${partial}`;
 }
 
 const outDir = join(home, "reports/talent-integration-2026-09-13");
