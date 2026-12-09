@@ -119,7 +119,7 @@ export function run(ctx: IRoundCtx): void {
           ambiguous(`${inst.length} producer windows at ${m[1]}`);
           continue;
         }
-        const instMs = ctx.start + Math.round(inst[0]! * 1000);
+        const instMs = ctx.start + inst[0]! * 1000;
         const hp = getUnitPositionAtTime(healer, instMs, INTERP_MAX_GAP_MS);
         const read = readThreat(ref, s[1]!).flatMap(({ enemy, ids }) => {
           if (!enemy) return [];
@@ -130,13 +130,17 @@ export function run(ctx: IRoundCtx): void {
             CC_MAX_CAST_RANGE_YARDS,
             Math.max(
               ...(ids.length ? ids : [undefined]).map((id) =>
-                ccThreatRadiusYards(enemy, id, (press) =>
-                  placingPressReadyAt(
-                    enemy,
-                    ctx.legacy as any,
-                    press,
-                    inst[0]!,
-                  ),
+                ccThreatRadiusYards(
+                  enemy,
+                  id,
+                  (press) =>
+                    placingPressReadyAt(
+                      enemy,
+                      ctx.legacy as any,
+                      press,
+                      inst[0]!,
+                    ),
+                  { combat: ctx.legacy, timestamp: instMs },
                 ),
               ),
             ),

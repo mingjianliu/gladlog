@@ -796,8 +796,7 @@ function ccFirstReachSecond(
    * usability have to hold in the same second */
   usableAt: (t: number) => boolean = () => true,
 ): number | null {
-  const reach = ccThreatReachYards(owner, spellId);
-  if (reach === null) return null;
+  if (ccThreatReachYards(owner, spellId) === null) return null;
   const zone = String(combat.startInfo?.zoneId ?? "");
   // …and the healer could take it then: no aura that stops this control on
   // the whole rendered second (`ccTargetBlockerIntervals`, the CC sampler's
@@ -810,14 +809,19 @@ function ccFirstReachSecond(
   // healer dead at 3:24.845 drew a Psychic Scream at 3:25 once its wiped
   // Adaptation lockout read on cooldown, T278)
   const deathMs = firstDeathMs(healer);
-  for (let t = Math.floor(seg.fromSeconds); t < seg.toSeconds; t++)
+  for (let t = Math.floor(seg.fromSeconds); t < seg.toSeconds; t++) {
+    const usableSecond = Math.max(t, seg.fromSeconds);
     if (
-      combat.startTime + Math.max(t, seg.fromSeconds) * 1000 < deathMs &&
-      usableAt(Math.max(t, seg.fromSeconds)) &&
-      !immuneAt(t) &&
-      ccReachAt(owner, healer, reach, zone, combat.startTime + t * 1000).ok
+      combat.startTime + usableSecond * 1000 >= deathMs ||
+      !usableAt(usableSecond) ||
+      immuneAt(t)
     )
-      return Math.max(t, seg.fromSeconds);
+      continue;
+    const timestamp = combat.startTime + t * 1000;
+    const reach = ccThreatReachYards(owner, spellId, { combat, timestamp });
+    if (reach !== null && ccReachAt(owner, healer, reach, zone, timestamp).ok)
+      return usableSecond;
+  }
   return null;
 }
 

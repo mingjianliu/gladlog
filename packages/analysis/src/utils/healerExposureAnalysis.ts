@@ -722,8 +722,8 @@ export function analyzeHealerExposureAtBurst(
   /** every unit of the round, so a summon's CC is credited to its owner
    * (pets-summons F-PS3); absent = player-sourced CC only */
   allUnits?: Iterable<ICombatUnit>,
-  /** the round, for the healer's immunity-form spans and the enemies'
-   * cooldown ledger (`placingPressReadyAt`); absent = neither read */
+  /** The round, for immunity-form spans, placed controls' cooldowns
+   * (`placingPressReadyAt`) and temporary range buffs. */
   combat?: AtomicArenaCombat,
 ): IHealerExposureList {
   const enemyCCHistory = buildEnemyCCHistory(
@@ -767,6 +767,7 @@ export function analyzeHealerExposureAtBurst(
   const inCombatFromMs = healerInCombatFromMs(healer, enemies, allUnits);
   for (const window of burstWindows) {
     const windowMs = matchStartMs + window.fromSeconds * 1000;
+    const reachMoment = combat ? { combat, timestamp: windowMs } : undefined;
     // T128: a control the healer's up avoidance aura would stop is no threat
     const coverOf = healerCcCoverAt(healer, windowMs, matchStartMs, unitsById);
     if (
@@ -927,7 +928,7 @@ export function analyzeHealerExposureAtBurst(
         // family carries the same DR, so the exposure label cannot move.
         // a placed control (Capacitor Totem) reaches as far as its press
         // could put it while that press is in hand (T356)
-        if (distance > ccThreatRadiusYards(enemy, spellId, pressReady))
+        if (distance > ccThreatRadiusYards(enemy, spellId, pressReady, reachMoment))
           continue;
         // Q2 at the window's instant — a control landing on that very ms is
         // on (fact6 D10: the window opened on the Cyclone's own ms; the line

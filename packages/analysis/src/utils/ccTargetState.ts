@@ -118,6 +118,7 @@ export type CcTargetState =
 export interface CcSampler {
   spellId: string;
   mech: number;
+  /** Reach without a momentary range buff. Geometry reads the sampled moment. */
   reachYards: number;
   stateAt(target: ICombatUnit, s: number): CcTargetState;
 }
@@ -508,7 +509,11 @@ export function ccSamplerFor(params: {
         return { ok: false, reason: "target-cc" };
       if (f.blockers.some((iv) => overlapsSecond(iv, s)))
         return { ok: false, reason: "target-immune" };
-      const geo = ccReachAt(owner, target, reach, zone, ms);
+      const reachAtSecond = ccThreatReachYards(owner, cd.spellId, {
+        combat,
+        timestamp: ms,
+      }) ?? reach;
+      const geo = ccReachAt(owner, target, reachAtSecond, zone, ms);
       if (!geo.ok) return { ok: false, reason: geo.reason };
       const dist = geo.distanceYards;
       const dr = catKnown ? drLevelNextAt(f.drHistory, ms) : "n/a";

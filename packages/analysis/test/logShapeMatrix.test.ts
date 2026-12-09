@@ -21,6 +21,7 @@ import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
 import { unitCooldownAvailableAt } from "../src/utils/cooldowns";
 import { observedEffectEndSeconds } from "../src/utils/enemyCDs";
 import { untargetableEndS } from "../src/utils/enemyDefensives";
+import { ccThreatReachYards } from "../src/utils/spellRange";
 import { interruptImmuneWindows } from "../src/utils/talentBehaviors";
 import {
   makeAuraEvent,
@@ -175,6 +176,33 @@ describe("log-shape matrix", () => {
         const full = ccFullDurationSeconds(iv.spellId);
         if (full !== undefined)
           expect(iv.toS - iv.fromS, iv.spellId).toBeLessThanOrEqual(full + 1);
+      }
+    });
+  });
+
+  describe("ccThreatReachYards — Hammer of Justice under Spatial Paradox", () => {
+    const paradox = "406789";
+    const units = () => [
+      makeUnit("paladin", {
+        spec: CombatUnitSpec.Paladin_Holy,
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, paradox, ms(5), "evoker", "paladin", "BUFF"),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, paradox, ms(14), "evoker", "paladin", "BUFF"),
+        ],
+      }),
+      makeUnit("evoker", { spec: CombatUnitSpec.Evoker_Devastation }),
+    ];
+    const read = (players: ICombatUnit[]) => {
+      const combat = combatOf(players);
+      return [4, 10, 16].map((s) =>
+        ccThreatReachYards(byId(players, "paladin"), "853", { combat, timestamp: ms(s) }),
+      );
+    };
+    it("keeps the same reach across neutral log shapes and caps a lost removal", () => {
+      const expected = [10, 20, 10];
+      expect(read(units())).toEqual(expected);
+      for (const shape of [...NEUTRAL_SHAPES, lostRemoved([paradox])]) {
+        expect(read(shape.apply(units())), shape.name).toEqual(expected);
       }
     });
   });

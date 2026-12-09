@@ -293,6 +293,7 @@
     "test/selfDefensiveMechanism.test.ts",
     "test/sharedCharge.test.ts",
     "test/smoke.test.ts",
+    "test/spatialParadoxHoj.test.ts",
     "test/spellDurationOverrideAgreement.test.ts",
     "test/spellNameLookup.test.ts",
     "test/spellSchools.test.ts",

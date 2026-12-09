@@ -825,18 +825,18 @@ function runRound(ctx: IContext): void {
       if (!m) continue;
       const healer = byName.get(m[4]!);
       if (!healer) continue;
-      const reach = Math.max(
+      const ids = idsByName.get(m[3]!) ?? [];
+      const baseReach = Math.max(
         -1,
-        ...(idsByName.get(m[3]!) ?? []).map(
-          (id) => ccThreatReachYards(owner, id) ?? -1,
-        ),
+        ...ids.map((id) => ccThreatReachYards(owner, id) ?? -1),
       );
-      if (reach < 0) continue;
+      if (baseReach < 0) continue;
       bump("ccReadyOutOfReach");
       const a = secOf(m[1]!);
       const b = secOf(m[2]!);
       let reachable = false;
       let minD = Infinity;
+      let maxReach = baseReach;
       for (let x = a; x <= b && !reachable; x++) {
         const ms = start + x * 1000;
         const po = getUnitPositionAtTime(owner, ms, INTERP_MAX_GAP_MS);
@@ -847,6 +847,13 @@ function runRound(ctx: IContext): void {
         }
         const d = distanceBetween(po, ph);
         minD = Math.min(minD, d);
+        const reach = Math.max(
+          -1,
+          ...ids.map((id) =>
+            ccThreatReachYards(owner, id, { combat: legacy, timestamp: ms }) ?? -1,
+          ),
+        );
+        maxReach = Math.max(maxReach, reach);
         if (d <= reach + 3) reachable = true;
       }
       if (!reachable)
@@ -855,7 +862,7 @@ function runRound(ctx: IContext): void {
           m[3]!,
           start + a * 1000,
           `${owner.id}:${healer.id}:${a}`,
-          `${m[1]}–${m[2]} ${m[3]} (reach ${reach} yd) "ready on enemy healer" ${healer.name}: nearest ${Math.round(minD)} yd`,
+          `${m[1]}–${m[2]} ${m[3]} (max reach ${maxReach} yd) "ready on enemy healer" ${healer.name}: nearest ${Math.round(minD)} yd`,
           l.trim().slice(0, 200),
         );
     }

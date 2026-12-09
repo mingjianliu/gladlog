@@ -22,13 +22,14 @@
  * to the hitbox, so casts land ~2 yd past these numbers — callers that
  * ACCUSE on "out of range" should allow for it (`RANGE_HITBOX_SLACK_YD`).
  */
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { castsOfEffectAura } from "../data/castEffectAuras";
 import closeInRaw from "../data/ccCloseInGenerated.json";
 import { masteryPointsOf } from "../data/hasteRating";
 import raw from "../data/spellReachGenerated.json";
 import { aimedAtEnemyUnit } from "../data/spellTargeting";
+import { buildAuraIntervals } from "./auraIntervals";
 import { CC_MAX_CAST_RANGE_YARDS } from "./positionSampling";
 import { specPassiveOwned } from "./talentModifiers";
 import { talentModifierOwnershipOf } from "./talentOwnership";
@@ -313,6 +314,76 @@ export const CC_THREAT_REACH_RULED_YD: Readonly<Record<string, number>> = {
   "198909": 15, // Song of Chi-Ji (disorient)
 };
 
+const HAMMER_OF_JUSTICE_ID = "853";
+export const SPATIAL_PARADOX_HEALER_AURA_ID = "406789";
+
+interface CcReachMoment {
+  combat: Parameters<typeof buildAuraIntervals>[1];
+  timestamp: number;
+  /** A real log row can distinguish an application or removal in its ms. */
+  lineIndex?: number;
+}
+
+function spatialParadoxActive(
+  caster: ICombatUnit,
+  { combat, timestamp, lineIndex }: CcReachMoment,
+): boolean {
+  const seconds = (timestamp - combat.startTime) / 1000;
+  const rows = caster.auraEvents?.filter(
+    (aura) =>
+      aura.spellId === SPATIAL_PARADOX_HEALER_AURA_ID &&
+      aura.destUnitId === caster.id,
+  );
+  if (!rows?.length) return false;
+  const openings = rows.filter(
+    (aura) =>
+      (aura.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        aura.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+      (aura.timestamp < timestamp ||
+        (aura.timestamp === timestamp &&
+          (lineIndex === undefined ||
+            aura.logLine.lineIndex === undefined ||
+            aura.logLine.lineIndex < lineIndex))),
+  );
+  if (!openings.length) return false;
+  // The interval builder joins same-ms rebroadcasts for time-based readers.
+  // For a press row, a REMOVED before that row still needs a subsequent opening.
+  const closes = new Map<string, number>();
+  if (lineIndex !== undefined) {
+    for (const row of rows) {
+      const index = row.logLine.lineIndex;
+      if (
+        row.timestamp === timestamp &&
+        row.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        index !== undefined && index < lineIndex
+      ) {
+        const source = row.srcUnitId;
+        closes.set(source, Math.max(closes.get(source) ?? -1, index));
+      }
+    }
+  }
+  return buildAuraIntervals(caster, combat).some(
+    (interval) =>
+      interval.spellId === SPATIAL_PARADOX_HEALER_AURA_ID &&
+      (seconds < interval.toS ||
+        (seconds === interval.toS &&
+          interval.toRow?.ms === timestamp &&
+          lineIndex !== undefined &&
+          lineIndex < interval.toRow.lineIndex)) &&
+      // A lone removal can backfill an interval, and a first refresh can
+      // backdate its start. Require a logged opening of this run.
+      openings.some(
+        (aura) =>
+          aura.srcUnitId === interval.srcUnitId &&
+          (aura.timestamp - combat.startTime) / 1000 >=
+            (interval.seenFromS ?? interval.fromS) &&
+          (!closes.has(aura.srcUnitId) ||
+            (aura.timestamp === timestamp &&
+              (aura.logLine.lineIndex ?? -1) > closes.get(aura.srcUnitId)!)),
+      ),
+  );
+}
+
 /**
  * How far a crowd control reaches from its caster, for "could this enemy CC
  * that unit" — GH #83 (user 2026-09-23: "距离都可以算进来"). A cast range when
@@ -322,18 +393,27 @@ export const CC_THREAT_REACH_RULED_YD: Readonly<Record<string, number>> = {
  * resolve through the cast that triggers them (genSpellReach, Fear 118699 →
  * 5782). null when neither is known or the only number is the 100 yd
  * placeholder — callers fall back to their generic bound. A ruled reach
- * (`CC_THREAT_REACH_RULED_YD`) comes first.
+ * (`CC_THREAT_REACH_RULED_YD`) comes first. Without a moment, the reach
+ * has no temporary aura modifiers.
  */
 export function ccThreatReachYards(
-  caster: Caster | null | undefined,
+  caster: ICombatUnit | null | undefined,
   spellId: string,
+  moment?: CcReachMoment,
 ): number | null {
   const ruled = CC_THREAT_REACH_RULED_YD[spellId];
   if (ruled !== undefined) return ruled;
   const e = SPELLS[spellId];
   if (!e) return null;
-  if (e.rangeYards > 0 && e.rangeYards < PLACEHOLDER_RANGE_YD)
-    return modifiedRange(e, spellId, caster);
+  if (e.rangeYards > 0 && e.rangeYards < PLACEHOLDER_RANGE_YD) {
+    const range = modifiedRange(e, spellId, caster);
+    // GH #237: DB2 SpellEffect 1081271, aura 218 / op 5, adds 100%
+    // to label 16 (853), with PvP multiplier 1, on the healer's copy.
+    return spellId === HAMMER_OF_JUSTICE_ID &&
+      caster && moment && spatialParadoxActive(caster, moment)
+      ? 2 * range
+      : range;
+  }
   if (
     e.rangeYards === 0 &&
     e.radiusYards > 0 &&
@@ -393,25 +473,26 @@ const CLOSE_IN = (
  * The generic CC_MAX_CAST_RANGE_YARDS when neither the id nor a press of it
  * has a reach. */
 export function ccThreatRadiusYards(
-  caster: Caster | null | undefined,
+  caster: ICombatUnit | null | undefined,
   spellId: string | undefined,
   /** is that press of the control in the caster's hand at the moment
    * (`placingPressReadyAt` in healerExposureAnalysis); absent = no press is */
   pressReady?: (pressId: string) => boolean,
+  moment?: CcReachMoment,
 ): number {
   if (!spellId) return CC_MAX_CAST_RANGE_YARDS;
-  const own = ownThreatRadiusYards(caster, spellId, false);
+  const own = ownThreatRadiusYards(caster, spellId, false, moment);
   if (own !== null) {
     const placed = pressReady
       ? placingPressesOf(spellId)
           .filter((p) => pressReady(p))
-          .map((p) => ownThreatRadiusYards(caster, p, true))
+          .map((p) => ownThreatRadiusYards(caster, p, true, moment))
           .filter((r): r is number => r !== null)
       : [];
     return Math.max(own, ...placed);
   }
   const byPress = castsOfEffectAura(spellId)
-    .map((press) => ownThreatRadiusYards(caster, press, true))
+    .map((press) => ownThreatRadiusYards(caster, press, true, moment))
     .filter((r): r is number => r !== null);
   return byPress.length > 0 ? Math.max(...byPress) : CC_MAX_CAST_RANGE_YARDS;
 }
@@ -452,10 +533,11 @@ export function placingPressesOf(spellId: string): string[] {
  *   codex 85-tk-L8-T311-1b #1); Overrun 202246 the same shape. Their
  *   auras keep the generic bound. */
 function pressThreatReachYards(
-  caster: Caster | null | undefined,
+  caster: ICombatUnit | null | undefined,
   spellId: string,
+  moment?: CcReachMoment,
 ): number | null {
-  const reach = ccThreatReachYards(caster, spellId);
+  const reach = ccThreatReachYards(caster, spellId, moment);
   const e = SPELLS[spellId];
   if (
     reach === null ||
@@ -479,14 +561,15 @@ function pressThreatReachYards(
  * untalented one. A shortened reach keeps its own (Perpetual Paralysis:
  * 15 yd, codex 85-tk-L8-T311-1 #3). */
 function ownThreatRadiusYards(
-  caster: Caster | null | undefined,
+  caster: ICombatUnit | null | undefined,
   spellId: string,
   asPress: boolean,
+  moment?: CcReachMoment,
 ): number | null {
-  const reachOf = (c: Caster | null | undefined) =>
+  const reachOf = (c: ICombatUnit | null | undefined) =>
     asPress
-      ? pressThreatReachYards(c, spellId)
-      : ccThreatReachYards(c, spellId);
+      ? pressThreatReachYards(c, spellId, moment)
+      : ccThreatReachYards(c, spellId, moment);
   const reach = reachOf(caster);
   if (reach === null) return null;
   const measured = CLOSE_IN[spellId]?.p85;

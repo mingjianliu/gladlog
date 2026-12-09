@@ -6698,6 +6698,11 @@ const INDEX_B: PredicateRow[] = [
     mod: ccTargetState,
   },
   {
+    file: `${A}/utils/spellRange.ts`,
+    symbol: "ccThreatReachYards",
+    mod: spellRange,
+  },
+  {
     file: `${A}/utils/ccTargetState.ts`,
     symbol: "pvpTrinketReadyAtSecond",
     mod: ccTargetState,

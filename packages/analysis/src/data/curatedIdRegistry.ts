@@ -277,6 +277,7 @@ import {
   CC_THREAT_REACH_RULED_YD,
   HEALER_REACH_SPELLS,
   SNIPER_TRAINING_PRICED_IDS,
+  SPATIAL_PARADOX_HEALER_AURA_ID,
 } from "../utils/spellRange";
 import {
   OUT_OF_COMBAT_ONLY_CONTROL_IDS,
@@ -1197,6 +1198,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("SNIPER_TRAINING_PRICED_IDS", "utils/spellRange.ts", "cast", () =>
     set(SNIPER_TRAINING_PRICED_IDS),
   ),
+  t("SPATIAL_PARADOX_HEALER_AURA_ID", "utils/spellRange.ts", "aura", () => [
+    SPATIAL_PARADOX_HEALER_AURA_ID,
+  ]),
   t("HEALER_REACH_SPELLS", "utils/spellRange.ts", "cast", () =>
     set(Object.values(HEALER_REACH_SPELLS).flat()),
   ),
