@@ -2705,6 +2705,21 @@ export const LOCK_IGNORING_CAST_IDS: ReadonlySet<string> = new Set([
  * instant a hardcast — the conservative direction for a line whose whole
  * point is not to over-claim "kept casting". */
 export const CAST_START_LOOKBACK_S = 6;
+/** Below this a SPELL_CAST_START → SPELL_CAST_SUCCESS pair is an instant, not
+ * a bar: a Hot Streak Pyroblast (3–27 ms), a warlock's Command Demon, whose
+ * START mirrors the demon's own bar 0–1 ms before its SUCCESS (pipeline
+ * T557, GH #268 H4: b7f63b92 1:26 `Seduction; hard cast`). The enemy
+ * hard-cast lines (`enemyHardCast.ts`) and `switchWasHardCast` read it. */
+export const HARD_CAST_MIN_MS = 300;
+/** Whether a cast start at `startS` opens the bar of the same spell's
+ * SUCCESS at `successS` (seconds, one clock): at least `HARD_CAST_MIN_MS`
+ * before it and at most `CAST_START_LOOKBACK_S`. */
+export function castStartOpensBar(startS: number, successS: number): boolean {
+  const leadMs = Math.round((successS - startS) * 1000);
+  return (
+    leadMs >= HARD_CAST_MIN_MS && startS >= successS - CAST_START_LOOKBACK_S
+  );
+}
 /** How far after a SUCCESS another id's SUCCESS of the same press is
  *  logged (preview: Chrono Flames' Living Flame row, 2 ms). */
 export const COMPANION_SUCCESS_MS = 10;
