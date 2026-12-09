@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { WorkerToMain } from "../shared/protocol";
 import type { StoredMatchMeta } from "./matchStore";
-import { createWorkerMessageHandler } from "./workerMessageHandler";
+import {
+  createWorkerMessageHandler,
+  recoverStagedMatches,
+} from "./workerMessageHandler";
 
 const META: StoredMatchMeta = {
   id: "m1",
@@ -265,5 +268,64 @@ describe("createWorkerMessageHandler(实时路径 live 标志)", () => {
         detail: "boom",
       }),
     );
+  });
+});
+
+// GH #214: matches the worker staged before a crash, committed at the next
+// start through the same steps as a live one.
+describe("recoverStagedMatches(启动时提交上次崩溃留下的暂存对局)", () => {
+  const M2: StoredMatchMeta = { ...META, id: "m2" };
+  const M3: StoredMatchMeta = { ...META, id: "m3" };
+
+  it("入库的每一场:关联录像 + 带 live:true 通知;已在库的不通知;一场失败不挡后面的", () => {
+    const emit = vi.fn();
+    const logWarn = vi.fn();
+    const recorder = { associate: vi.fn() };
+    const commitStaged = vi.fn(
+      (
+        staged: { id: string; meta: StoredMatchMeta },
+        _opts?: { deferSidecar?: boolean },
+      ) => {
+        if (staged.id === "m2") throw new Error("EBUSY: rename");
+        // m3 is already in the store
+        return { stored: staged.id === "m1", meta: staged.meta };
+      },
+    );
+    const store = {
+      takeStagedLeftBehind: () =>
+        [META, M2, M3].map((meta) => ({
+          id: meta.id,
+          meta,
+          stagingDir: `/x/.staged-${meta.id}-1-1`,
+        })),
+      commitStaged,
+    };
+    const n = recoverStagedMatches({ store, recorder, emit, logWarn });
+    expect(n).toBe(1);
+    expect(commitStaged).toHaveBeenCalledTimes(3);
+    // the sidecar of a recovered shuffle is left to the startup backfill
+    expect(commitStaged.mock.calls.map((c) => c[1])).toEqual([
+      { deferSidecar: true },
+      { deferSidecar: true },
+      { deferSidecar: true },
+    ]);
+    expect(recorder.associate.mock.calls).toEqual([[META]]);
+    expect(emit.mock.calls).toEqual([
+      ["gladlog:logs:matchStored", { ...META, live: true }],
+    ]);
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    expect(String(logWarn.mock.calls[0]![0])).toContain("m2");
+  });
+
+  it("没有遗留暂存:什么都不做", () => {
+    const emit = vi.fn();
+    const n = recoverStagedMatches({
+      store: { takeStagedLeftBehind: () => [], commitStaged: vi.fn() },
+      recorder: null,
+      emit,
+      logWarn: vi.fn(),
+    });
+    expect(n).toBe(0);
+    expect(emit).not.toHaveBeenCalled();
   });
 });

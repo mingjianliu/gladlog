@@ -510,9 +510,9 @@ export interface StagedMatch {
   id: string;
   meta: StoredMatchMeta;
   /** absolute; under the store's root, `.`-prefixed so init() never indexes
-   * it as it is. The worker's (`STAGED_PREFIX`) is complete by construction,
-   * and init() commits it if a crash left it behind; store()'s own `.tmp-`
-   * is removed. */
+   * it as it is. The worker's (`STAGED_PREFIX`) is complete by construction
+   * and survives a crash (`takeStagedLeftBehind`); store()'s own `.tmp-` is
+   * removed by init(). */
   stagingDir: string;
 }
 
@@ -618,6 +618,33 @@ function storedMetaNamesId(rootDir: string, id: string): boolean {
   }
 }
 
+/** A meta.json read three ways: a usable row, not one (missing, not JSON, no
+ * id), or a file that is there and could not be read. */
+function readMetaFile(
+  path: string,
+):
+  | { state: "ok"; meta: StoredMatchMeta }
+  | { state: "none" }
+  | { state: "unreadable" } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR"
+      ? { state: "none" }
+      : { state: "unreadable" };
+  }
+  try {
+    const meta = JSON.parse(text) as StoredMatchMeta | null;
+    if (meta && typeof meta.id === "string" && meta.id)
+      return { state: "ok", meta };
+  } catch {
+    /* not JSON */
+  }
+  return { state: "none" };
+}
+
 function writeStagedFiles(
   stagingDir: string,
   prepared: PreparedMatch,
@@ -654,7 +681,8 @@ let stageSeq = 0;
 const STAGE_WRITING_PREFIX = ".stage-";
 /** A staging directory whose three files are all written: the worker renames
  * `.stage-…` to `.staged-…` as its last step, so the name itself says the
- * copy is whole. init() commits one a crash left behind (GH #214). */
+ * copy is whole. init() leaves it; the start commits one a crash left
+ * behind (`takeStagedLeftBehind`, GH #214). */
 export const STAGED_PREFIX = ".staged-";
 
 /**
@@ -677,9 +705,10 @@ export const STAGED_PREFIX = ".staged-";
  *
  * The files are written under `.stage-…` and the directory is renamed to
  * `.staged-…` once all three are down. From then on the copy does not depend
- * on the source log: if the app dies before main commits it, the next
- * init() commits it (GH #214: the log could be overwritten in that window
- * and the checkpoint moved on, and init() used to delete the only copy).
+ * on the source log: if the app dies before main commits it, the next start
+ * commits it (`takeStagedLeftBehind`; GH #214: the log could be overwritten
+ * in that window and the checkpoint moved on, and init() used to delete the
+ * only copy).
  */
 export function stageMatch(
   rootDir: string,
@@ -773,33 +802,13 @@ export class MatchStore {
         } catch {
           /* retried on the next start */
         }
-    // A staging directory the worker finished and main never committed (the
-    // app died in between) is a whole match, and may be the only copy: the
-    // log it came from can have been overwritten and the checkpoint moved
-    // past it (GH #214). Move it into place; the loop below indexes it.
-    let recovered = false;
-    for (const n of names) {
-      if (!n.startsWith(STAGED_PREFIX)) continue;
-      try {
-        if (this.recoverStaged(join(this.rootDir, n))) recovered = true;
-      } catch {
-        /* left where it is; retried on the next start */
-      }
-    }
-    if (recovered)
-      try {
-        names = readdirSync(this.rootDir);
-      } catch {
-        /* keep the earlier listing */
-      }
     const nameSet = new Set(
       names.filter((n) => !n.startsWith(".") && !n.startsWith("_")),
     );
     const indexedDirs = new Set(
       [...this.index.values()].map((m) => safeName(m.id)),
     );
-    // a recovered staged match is in this.index and not yet in the file
-    let repaired = recovered;
+    let repaired = false;
     // Recover dirs present on disk but missing from the index (crash between
     // dir write and index append).
     for (const name of nameSet) {
@@ -830,35 +839,55 @@ export class MatchStore {
   }
 
   /**
-   * init()'s half of a commit the app died before (GH #214): move a finished
-   * staging directory to its match's place, unless that match is already
-   * there. The index is init()'s to fix: a directory in place with a
-   * meta.json naming its id is indexed by the reconcile that follows, and an
-   * index row for the id is replaced by the staged meta. True when the
-   * directory was moved into place.
+   * Finished staging directories a previous run left behind (GH #214): the
+   * worker staged a match and the app died before main committed it. Each is
+   * a whole match and may be the only copy -- the log it came from can have
+   * been overwritten and the checkpoint moved past it -- so the caller
+   * commits it the way a live one is committed (`recoverStagedMatches` in
+   * workerMessageHandler.ts: commitStaged, recording link, announcement).
+   * Call it after init() and before the log worker starts, so no directory
+   * listed here is one the worker is still about to post.
+   *
+   * What is not a staged match is removed: no meta.json, one that does not
+   * parse or names no id, or a directory missing match.json or raw.txt (a
+   * damaged or half-restored copy must not shadow a replay from the log).
+   * What could not be READ is left where it is for the next start -- a
+   * transient error (EMFILE, EACCES, EBUSY) says nothing about the copy --
+   * and so is a staged copy whose match directory cannot be read: replacing
+   * that directory would also drop the analysis files in it.
    */
-  private recoverStaged(stagingDir: string): boolean {
-    let meta: StoredMatchMeta | null = null;
+  takeStagedLeftBehind(): StagedMatch[] {
+    let names: string[];
     try {
-      const m = JSON.parse(
-        readFileSync(join(stagingDir, "meta.json"), "utf-8"),
-      ) as StoredMatchMeta;
-      if (m && typeof m.id === "string" && m.id) meta = m;
+      names = readdirSync(this.rootDir);
     } catch {
-      /* not a staged match */
+      return [];
     }
-    // The same dedup as the worker's (stageMatch) and commitStaged's: a
-    // match already in place wins, and the staged copy goes.
-    if (!meta || storedMetaNamesId(this.rootDir, meta.id)) {
-      rmSync(stagingDir, { recursive: true, force: true });
-      return false;
+    const out: StagedMatch[] = [];
+    for (const n of names.sort()) {
+      if (!n.startsWith(STAGED_PREFIX)) continue;
+      const stagingDir = join(this.rootDir, n);
+      const staged = readMetaFile(join(stagingDir, "meta.json"));
+      if (staged.state === "unreadable") continue;
+      const whole =
+        staged.state === "ok" &&
+        existsSync(join(stagingDir, "match.json")) &&
+        existsSync(join(stagingDir, "raw.txt"));
+      if (!whole) {
+        try {
+          rmSync(stagingDir, { recursive: true, force: true });
+        } catch {
+          /* retried on the next start */
+        }
+        continue;
+      }
+      const inPlace = readMetaFile(
+        join(this.rootDir, safeName(staged.meta.id), "meta.json"),
+      );
+      if (inPlace.state === "unreadable") continue;
+      out.push({ id: staged.meta.id, meta: staged.meta, stagingDir });
     }
-    const finalDir = join(this.rootDir, safeName(meta.id));
-    rmSync(finalDir, { recursive: true, force: true });
-    renameWithRetrySync(stagingDir, finalDir);
-    this.index.set(meta.id, meta);
-    if (meta.kind === "shuffle") this.queueRoundsIdxBuild(meta.id);
-    return true;
+    return out;
   }
 
   store(item: GladMatch | GladShuffle): {
@@ -886,7 +915,15 @@ export class MatchStore {
    * append, milliseconds whatever the match size. Dedup is the same as
    * store()'s: an indexed id with an intact meta.json drops the staged copy.
    */
-  commitStaged(staged: StagedMatch): {
+  commitStaged(
+    staged: StagedMatch,
+    opts?: {
+      /** Leave a shuffle's per-round sidecar to the startup backfill (one
+       * worker at a time) instead of starting its worker now: several
+       * commits in a row before the window is up would start one each. */
+      deferSidecar?: boolean;
+    },
+  ): {
     stored: boolean;
     meta: StoredMatchMeta | null;
   } {
@@ -902,7 +939,8 @@ export class MatchStore {
     this.appendIndexLine(meta);
     // perf-1: build the per-round sidecar right away — the user typically opens
     // a match moments after it lands, and the worker beats the click.
-    if (meta.kind === "shuffle") this.queueRoundsIdxBuild(id);
+    if (meta.kind === "shuffle" && !opts?.deferSidecar)
+      this.queueRoundsIdxBuild(id);
     return { stored: true, meta };
   }
 

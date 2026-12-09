@@ -43,14 +43,7 @@ export function createWorkerMessageHandler(
       // persist a checkpoint past this match. A store that throws sends no
       // ack, so the match is replayed after a restart instead of lost.
       deps.ack(msg.fileKey, msg.ackId);
-      if (r.stored && r.meta) {
-        deps.recorder?.associate(r.meta);
-        const live: StoredMatchMeta & { live: true } = {
-          ...r.meta,
-          live: true,
-        };
-        deps.emit("gladlog:logs:matchStored", live);
-      }
+      if (r.stored && r.meta) announceStored(deps, r.meta);
     } else if (msg.type === "segmentOpen") {
       deps.recorder?.onSegmentOpen({
         startTime: msg.startTime,
@@ -83,4 +76,54 @@ export function createWorkerMessageHandler(
       deps.emit("gladlog:logs:diagnostic", entry);
     }
   };
+}
+
+/** What follows a match landing in the store: its recording is linked and
+ * the renderer hears of it as a live match. */
+function announceStored(
+  deps: {
+    recorder: Pick<RecorderService, "associate"> | null;
+    emit: (channel: string, payload: unknown) => void;
+  },
+  meta: StoredMatchMeta,
+): void {
+  deps.recorder?.associate(meta);
+  const live: StoredMatchMeta & { live: true } = { ...meta, live: true };
+  deps.emit("gladlog:logs:matchStored", live);
+}
+
+/**
+ * Commit the matches a previous run staged and died before committing (GH
+ * #214), exactly as the handler above commits a live `matchStaged`: stored,
+ * its recording linked, announced. Before this they were deleted at start
+ * and the worker read them again from the log -- which loses the match when
+ * the log no longer holds it -- so the same consumers must hear of them now
+ * that the replay finds them already stored. There is no worker to ack: the
+ * worker's replay dedups against the stored match by itself.
+ *
+ * Run it once the recorder exists and before the log worker starts. One
+ * match failing (a rename Windows refuses) is logged and left for the next
+ * start; the others still go through. Returns how many were stored.
+ */
+export function recoverStagedMatches(deps: {
+  store: Pick<MatchStore, "takeStagedLeftBehind" | "commitStaged">;
+  recorder: Pick<RecorderService, "associate"> | null;
+  emit: (channel: string, payload: unknown) => void;
+  logWarn: (msg: string) => void;
+}): number {
+  let stored = 0;
+  for (const staged of deps.store.takeStagedLeftBehind()) {
+    try {
+      const r = deps.store.commitStaged(staged, { deferSidecar: true });
+      if (r.stored && r.meta) {
+        stored++;
+        announceStored(deps, r.meta);
+      }
+    } catch (e) {
+      deps.logWarn(
+        `[matchStore] staged match ${staged.id} not recovered: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+  return stored;
 }

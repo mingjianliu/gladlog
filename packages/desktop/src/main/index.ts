@@ -68,7 +68,10 @@ import {
 import { handleVodProtocol, registerVodScheme } from "./vodProtocol";
 import { loadWindowState, MIN_WINDOW, saveWindowState } from "./windowState";
 import { WorkerHost } from "./workerHost";
-import { createWorkerMessageHandler } from "./workerMessageHandler";
+import {
+  createWorkerMessageHandler,
+  recoverStagedMatches,
+} from "./workerMessageHandler";
 import { createWowProcessWatch } from "./wowProcessWatch";
 
 app.setName("gladlog");
@@ -743,6 +746,25 @@ else {
     // and win is created above in this same block.
     void initUpdater().catch((e) => log.error("[updater] init failed:", e));
     learning.init();
+    // GH #214: matches the worker staged before a crash are committed now,
+    // through the live path's own steps (recording link, announcement) --
+    // after the recorder exists, before the worker starts and replays the
+    // log. The window may still be loading: its announcement waits for the
+    // page, as the replay's used to arrive after the worker's first parse.
+    const recovered = recoverStagedMatches({
+      store,
+      recorder,
+      emit: (ch, payload) => {
+        const wc = win?.webContents;
+        if (!wc) return;
+        if (wc.isLoading())
+          wc.once("did-finish-load", () => wc.send(ch, payload));
+        else wc.send(ch, payload);
+      },
+      logWarn: (m) => log.warn(m),
+    });
+    if (recovered > 0)
+      log.info(`[matchStore] recovered ${recovered} staged match(es)`);
     startMonitoring(settings.get());
   });
   app.on("window-all-closed", () => {

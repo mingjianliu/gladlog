@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -352,7 +353,12 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
   // GH #214: the app died after the worker staged a match and before main
   // committed it. The log it came from may be gone (overwritten in that
   // window, checkpoint moved on), so the staged copy is the only one.
-  it("init() commits a finished staging dir a crash left behind: same files and index row as a live commit", () => {
+  const recover = (s: MatchStore) =>
+    s
+      .takeStagedLeftBehind()
+      .map((st) => s.commitStaged(st, { deferSidecar: true }));
+
+  it("a finished staging dir a crash left behind survives init() and commits to the same files and index row as a live commit", () => {
     const a = mkdtempSync(join(tmpdir(), "ms-st-crash-a-"));
     const live = new MatchStore(a);
     live.init();
@@ -361,20 +367,24 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
     const b = mkdtempSync(join(tmpdir(), "ms-st-crash-b-"));
     const left = stageMatch(b, withRaw("m1", 1), 5)!;
     const s = new MatchStore(b);
-    expect(s.init().map((m) => m.id)).toEqual(["m1"]);
-    expect(existsSync(left.stagingDir)).toBe(false);
+    expect(s.init()).toEqual([]);
+    expect(existsSync(left.stagingDir)).toBe(true);
+    expect(recover(s).map((r) => r.stored)).toEqual([true]);
+    expect(s.list().map((m) => m.id)).toEqual(["m1"]);
     for (const f of ["meta.json", "match.json", "raw.txt", "../_index.ndjson"])
       expect(readFileSync(join(b, "m1", f), "utf-8")).toBe(
         readFileSync(join(a, "m1", f), "utf-8"),
       );
     expect(readdirSync(b).filter((n) => n.startsWith("."))).toEqual([]);
-    // and it is still there on the start after that
-    expect(new MatchStore(b).init().map((m) => m.id)).toEqual(["m1"]);
+    // and it is still there on the start after that, with nothing to recover
+    const next = new MatchStore(b);
+    expect(next.init().map((m) => m.id)).toEqual(["m1"]);
+    expect(next.takeStagedLeftBehind()).toEqual([]);
     // the worker, re-reading the log from its checkpoint, stages nothing
     expect(stageMatch(b, withRaw("m1", 1), 9)).toBeNull();
   });
 
-  it("init() removes a staging dir that was still being written, and one whose meta.json is unreadable", () => {
+  it("init() removes a staging dir that was still being written; a finished one that is not a whole match is removed, not committed", () => {
     const dir = mkdtempSync(join(tmpdir(), "ms-st-half-"));
     // died mid-write: meta.json and half a match.json under the writing name
     mkdirSync(join(dir, ".stage-m1-1-1"));
@@ -383,48 +393,100 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
       JSON.stringify({ id: "m1" }),
     );
     writeFileSync(join(dir, ".stage-m1-1-1", "match.json"), '{"schemaVer');
+    // meta.json that does not parse
     mkdirSync(join(dir, ".staged-m2-1-2"));
     writeFileSync(join(dir, ".staged-m2-1-2", "meta.json"), "{");
+    // a good meta.json and no match.json (a half-restored copy)
+    const whole = stageMatch(dir, withRaw("m3", 3), 5)!;
+    rmSync(join(whole.stagingDir, "match.json"));
     const s = new MatchStore(dir);
     expect(s.init()).toEqual([]);
+    expect(s.takeStagedLeftBehind()).toEqual([]);
     expect(readdirSync(dir)).toEqual(["_index.ndjson"]);
   });
 
-  it("init(): two staged copies of one match commit once; a match already in place keeps its files", () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a staged copy whose meta.json cannot be read is left alone, and so is one whose stored match cannot be read",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "ms-st-eacces-"));
+      const s = new MatchStore(dir);
+      s.init();
+      // (1) the staged meta.json is unreadable
+      const a = stageMatch(dir, withRaw("m1", 1), 5)!;
+      chmodSync(join(a.stagingDir, "meta.json"), 0o000);
+      // (2) the match is stored (with an analysis file beside it) and its
+      // meta.json is unreadable while a second copy sits staged
+      s.store(withRaw("m2", 2));
+      writeFileSync(join(dir, "m2", "analysis-v2.en.json"), "{}");
+      writeFileSync(join(dir, "m2", "meta.json"), "{"); // lets stageMatch stage
+      const b = stageMatch(dir, withRaw("m2", 2), 6)!;
+      chmodSync(join(dir, "m2", "meta.json"), 0o000);
+      try {
+        expect(s.takeStagedLeftBehind()).toEqual([]);
+        expect(existsSync(a.stagingDir)).toBe(true);
+        expect(existsSync(b.stagingDir)).toBe(true);
+        expect(existsSync(join(dir, "m2", "analysis-v2.en.json"))).toBe(true);
+      } finally {
+        chmodSync(join(a.stagingDir, "meta.json"), 0o644);
+        chmodSync(join(dir, "m2", "meta.json"), 0o644);
+      }
+      // readable again: the first is offered
+      expect(s.takeStagedLeftBehind().map((x) => x.id)).toContain("m1");
+    },
+  );
+
+  it("two staged copies of one match commit once; a match already in place keeps its files", () => {
     const dir = mkdtempSync(join(tmpdir(), "ms-st-two-"));
     stageMatch(dir, withRaw("m1", 1), 5);
     stageMatch(dir, withRaw("m1", 1), 6);
     const s = new MatchStore(dir);
-    const rows = s.init();
-    expect(rows).toHaveLength(1);
+    s.init();
+    expect(recover(s).map((r) => r.stored)).toEqual([true, false]);
     expect(readdirSync(dir).sort()).toEqual(["_index.ndjson", "m1"]);
-    const kept = rows[0]!.storedAt;
+    const kept = s.list()[0]!.storedAt;
 
     // a later staged copy of the stored match: the stored one stays
-    mkdirSync(join(dir, ".staged-m1-9-9"));
-    writeFileSync(
-      join(dir, ".staged-m1-9-9", "meta.json"),
-      JSON.stringify({ ...rows[0], storedAt: 77 }),
-    );
-    const again = new MatchStore(dir).init();
-    expect(again.map((m) => m.storedAt)).toEqual([kept]);
-    expect(readdirSync(dir).sort()).toEqual(["_index.ndjson", "m1"]);
+    writeFileSync(join(dir, "m1", "meta.json"), "{"); // lets stageMatch stage
+    const late = stageMatch(dir, withRaw("m1", 1), 77)!;
+    writeFileSync(join(dir, "m1", "meta.json"), JSON.stringify(s.list()[0]));
+    const s2 = new MatchStore(dir);
+    s2.init();
+    expect(recover(s2).map((r) => r.stored)).toEqual([false]);
+    expect(s2.list().map((m) => m.storedAt)).toEqual([kept]);
+    expect(existsSync(late.stagingDir)).toBe(false);
   });
 
-  it("init(): a staged copy replaces an indexed match whose meta.json is broken, and the index row follows", () => {
+  it("a staged copy replaces an indexed match whose meta.json is broken, and the index row follows", () => {
     const dir = mkdtempSync(join(tmpdir(), "ms-st-heal-"));
     const s = new MatchStore(dir);
     s.init();
     s.store(withRaw("m1", 1));
     writeFileSync(join(dir, "m1", "meta.json"), "{");
     stageMatch(dir, withRaw("m1", 1), 31);
-    const rows = new MatchStore(dir).init();
-    expect(rows.map((m) => [m.id, m.storedAt])).toEqual([["m1", 31]]);
-    expect(
-      readFileSync(join(dir, "_index.ndjson"), "utf-8")
-        .split("\n")
-        .filter(Boolean)
-        .map((l) => (JSON.parse(l) as { storedAt: number }).storedAt),
-    ).toEqual([31]);
+    const s2 = new MatchStore(dir);
+    s2.init();
+    expect(recover(s2).map((r) => r.stored)).toEqual([true]);
+    expect(s2.list().map((m) => [m.id, m.storedAt])).toEqual([["m1", 31]]);
+    expect(new MatchStore(dir).init().map((m) => [m.id, m.storedAt])).toEqual([
+      ["m1", 31],
+    ]);
+  });
+
+  it("deferSidecar: a recovered shuffle starts no sidecar worker", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ms-st-idx-"));
+    const s = new MatchStore(dir);
+    s.init();
+    let queued = 0;
+    (s as unknown as { queueRoundsIdxBuild: () => void }).queueRoundsIdxBuild =
+      () => void queued++;
+    const meta = { ...stageMatch(dir, withRaw("m1", 1), 5)!.meta };
+    const staged = s.takeStagedLeftBehind()[0]!;
+    staged.meta = { ...meta, kind: "shuffle" };
+    s.commitStaged(staged, { deferSidecar: true });
+    expect(queued).toBe(0);
+    const again = stageMatch(dir, withRaw("m2", 2), 5)!;
+    again.meta = { ...again.meta, kind: "shuffle" };
+    s.commitStaged(again);
+    expect(queued).toBe(1);
   });
 });
