@@ -120,6 +120,7 @@ import {
   deathTeardownWindowsMs,
   removedInDeathTeardown,
 } from "../utils/unitDeath";
+import { reflectedReturnOwnIdOfAbsorb } from "./spellOutcomeLines";
 import {
   ALTER_TIME_CAST_ID,
   ALTER_TIME_RETURN_ID,
@@ -2774,6 +2775,38 @@ export function getTopDamageSourcesInWindow(
     if (amt <= 0) continue;
     // delayed, not absorbed — it is the "deferred …" row when it lands
     if (isDeferralAbsorb(a)) continue;
+    // T629 (GH #268 I1, ruling R183): the part of a reflected return a
+    // shield ate is logged under the reflected spell's id — it joins the
+    // reflector's return entry (`… — Spell Reflection` / `… — Nether Ward`),
+    // not an attack of the reflector's under that spell's name
+    const reflectOwnId = reflectedReturnOwnIdOfAbsorb(
+      unit,
+      a,
+      unitById?.(a.attackerId),
+    );
+    if (reflectOwnId !== undefined) {
+      const ret =
+        keyOfHit.get(hitKey(a.attackerId, reflectOwnId, aFlags)) ??
+        damageEventParts(
+          {
+            srcUnitId: a.attackerId,
+            srcUnitName: unitNames?.get(a.attackerId) ?? "",
+            srcUnitFlags: aFlags,
+            spellId: reflectOwnId,
+            spellName: getEnglishSpellName(reflectOwnId, ""),
+            spellSchoolId: ((m) =>
+              m === undefined ? undefined : `0x${m.toString(16)}`)(
+              absorbedHitSchoolMask(a, recordsAttackSpell),
+            ),
+          } as ICombatUnit["damageIn"][number],
+          playerIdMap,
+          enemyIdMap,
+          summonOwners,
+        );
+      add(ret.ability, ret.school, amt);
+      absorbedIn.set(ret.ability, (absorbedIn.get(ret.ability) ?? 0) + amt);
+      continue;
+    }
     const noSpell = hitSpellKey(a.attackSpellId) === "";
     const swing = noSpell && recordsAttackSpell;
     const unknownAttack = noSpell && !recordsAttackSpell;

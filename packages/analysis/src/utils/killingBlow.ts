@@ -76,7 +76,7 @@ export type UnitById = (
   id: string,
 ) =>
   | (Pick<ICombatUnit, "damageIn"> &
-      Partial<Pick<ICombatUnit, "id" | "auraEvents">>)
+      Partial<Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">>)
   | undefined;
 
 /** The log's own link between a split and the hit that moved it, when it

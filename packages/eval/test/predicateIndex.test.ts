@@ -6647,6 +6647,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "reflectRowsByCaster",
     mod: spellOutcomeLines,
   },
+  // pipeline T629 (ruling R183): the absorbed part of a reflected return
+  {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "reflectedReturnOwnIdOfAbsorb",
+    mod: spellOutcomeLines,
+  },
   // F20 D9 / D13: what one trinket press removed; the [DEATH] trinket tag
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,

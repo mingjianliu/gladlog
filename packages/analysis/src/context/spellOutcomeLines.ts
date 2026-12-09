@@ -517,6 +517,97 @@ export function reflectOwnIdRowGap(
 export const REFLECT_DIRECT_RETURN_MS = 3000;
 
 /**
+ * Pipeline T629 (GH #268 I1 = #225 §E 7, user ruling R183): the absorbed
+ * part of a reflected return. A return comes back under the reflector's own
+ * id (`REFLECT_OWN_DAMAGE_IDS`) when it lands, but a shield on the caster
+ * logs the part it ate under the REFLECTED spell's id, the reflector as the
+ * attacker (c8f3c912: a Pyroblast Nether Ward sent back, its absorbed part
+ * read `<warlock> — Pyroblast` beside `<warlock> — Nether Ward`; 1449b795 r0
+ * 0:58.7: a Chaos Bolt's under Spell Reflection). The own id that part
+ * belongs to, or undefined when the row is no such part:
+ *  - the row's attacker is not the caster and its spell is no own id;
+ *  - the caster's counted REFLECT row (`isCountedReflectRow`) of that spell
+ *    (by id or English name) on that attacker lies from
+ *    `REFLECT_OWN_ID_LEAD_MS` after the row to `REFLECT_DIRECT_RETURN_MS`
+ *    before it — the window an own-id row pairs with its REFLECT row in;
+ *  - the reflector shows which own id it reflects with: a row of that id
+ *    from it on the caster (landed or absorbed) within
+ *    `REFLECT_DIRECT_RETURN_MS` of the row, else its own aura of the id up
+ *    in the `REFLECT_DIRECT_RETURN_MS` before the row;
+ *  - and the reflector pressed no spell of that name in the
+ *    `REFLECT_DIRECT_RETURN_MS` before the row (a warlock reflecting a
+ *    warlock's Chaos Bolt while casting its own: the hit can be its own).
+ */
+export function reflectedReturnOwnIdOfAbsorb(
+  caster: Pick<ICombatUnit, "id" | "missesOut" | "damageIn" | "absorbsIn">,
+  a: { attackerId?: string; attackSpellId?: string; timestamp: number },
+  reflector?: Partial<Pick<ICombatUnit, "auraEvents" | "spellCastEvents">>,
+): string | undefined {
+  const src = a.attackerId;
+  const id = a.attackSpellId;
+  if (!src || !id || src === caster.id || REFLECT_OWN_DAMAGE_IDS.has(id))
+    return undefined;
+  const name = getEnglishSpellName(id, "");
+  const same = (x: string | undefined) =>
+    !!x && (x === id || (name !== "" && getEnglishSpellName(x, "") === name));
+  const ts = a.timestamp;
+  const inReach = (rowMs: number) =>
+    ts >= rowMs - REFLECT_OWN_ID_LEAD_MS &&
+    ts - rowMs <= REFLECT_DIRECT_RETURN_MS;
+  if (
+    !(caster.missesOut ?? []).some(
+      (m) =>
+        isCountedReflectRow(m) &&
+        m.destUnitId === src &&
+        same(m.spellId) &&
+        inReach(m.logLine.timestamp),
+    )
+  )
+    return undefined;
+  if (
+    (reflector?.spellCastEvents ?? []).some(
+      (c) =>
+        same(c.spellId) &&
+        c.logLine.timestamp <= ts &&
+        ts - c.logLine.timestamp <= REFLECT_DIRECT_RETURN_MS,
+    )
+  )
+    return undefined;
+  const near = (rowMs: number) =>
+    Math.abs(rowMs - ts) <= REFLECT_DIRECT_RETURN_MS;
+  for (const own of REFLECT_OWN_DAMAGE_IDS)
+    if (
+      (caster.damageIn ?? []).some(
+        (d) =>
+          d.spellId === own && d.srcUnitId === src && near(d.logLine.timestamp),
+      ) ||
+      (caster.absorbsIn ?? []).some(
+        (x) =>
+          x.attackSpellId === own && x.attackerId === src && near(x.timestamp),
+      )
+    )
+      return own;
+  // its aura of the id up at some point of the window before the row (a
+  // Spell Reflection is spent by the reflect it makes: REMOVED in that ms)
+  for (const own of REFLECT_OWN_DAMAGE_IDS) {
+    let up = false;
+    for (const e of reflector?.auraEvents ?? []) {
+      if (e.logLine.timestamp > ts) break;
+      if (e.spellId !== own) continue;
+      if (e.logLine.event === LogEvent.SPELL_AURA_REMOVED)
+        up = ts - e.logLine.timestamp <= REFLECT_DIRECT_RETURN_MS;
+      else if (
+        e.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        e.logLine.event === LogEvent.SPELL_AURA_REFRESH
+      )
+        up = true;
+    }
+    if (up) return own;
+  }
+  return undefined;
+}
+
+/**
  * Can a reflected `id` of `caster` own a damage return? The official profile
  * says it deals damage, or the caster's own hits of it (by id or English
  * name) are in this round — a scripted damage spell the profile misses (Fel
