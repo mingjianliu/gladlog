@@ -1079,6 +1079,129 @@ describe("Felblade spends around Vengeful Retreat (GH #219)", () => {
   });
 });
 
+describe("Havoc 4pc — Eye Beam credits Essence Break's running cooldown (#217.3)", () => {
+  const ESSENCE_BREAK = "258860";
+  const EYE_BEAM = "198013";
+  const ABYSSAL_GAZE = "452497";
+  const STACKS = "1214887";
+
+  function havoc({
+    beamId = EYE_BEAM,
+    beamAt = 24_174,
+    beamEvent = LogEvent.SPELL_CAST_SUCCESS,
+    beforeEssence = 1,
+    beamDose = beforeEssence + 2,
+    pieces = 4,
+    hasTalent = true,
+    recastAt,
+  }: {
+    beamId?: string;
+    beamAt?: number;
+    beamEvent?: LogEvent;
+    beforeEssence?: number;
+    beamDose?: number | null;
+    pieces?: number;
+    hasTalent?: boolean;
+    recastAt?: number;
+  } = {}) {
+    const beam = makeSpellCastEvent(beamId, T0 + beamAt, "");
+    beam.logLine.event = beamEvent;
+    const dose = (at: number, amount: number) =>
+      row(
+        amount === 1
+          ? LogEvent.SPELL_AURA_APPLIED
+          : LogEvent.SPELL_AURA_APPLIED_DOSE,
+        STACKS,
+        at,
+        { amount },
+      );
+    return makeUnit(PID, {
+      class: CombatUnitClass.DemonHunter,
+      spec: CombatUnitSpec.DemonHunter_Havoc,
+      info: {
+        talents: hasTalent ? [{ id1: 91032, id2: 112955, count: 1 }] : [],
+        pvpTalents: [],
+        equipment: ["271535", "271536", "271537", "271538"]
+          .slice(0, pieces)
+          .map((id) => ({ id })),
+      },
+      spellCastEvents: [
+        makeSpellCastEvent(ESSENCE_BREAK, T0 + 20_000, ""),
+        beam,
+        ...(recastAt === undefined
+          ? []
+          : [makeSpellCastEvent(ESSENCE_BREAK, T0 + recastAt, "")]),
+      ],
+      auraEvents: [
+        ...(beforeEssence > 0 ? [dose(5_000, 1)] : []),
+        ...(beforeEssence > 1 ? [dose(6_000, beforeEssence)] : []),
+        dose(20_009, beforeEssence + 1),
+        ...(beamDose === null ? [] : [dose(beamAt + 22, beamDose)]),
+      ],
+    });
+  }
+
+  function returns(u: ReturnType<typeof havoc>, endAt = 300_000) {
+    const combat = { ...combatOf(u), endTime: T0 + endAt };
+    return extractOffListPresses([u], combat, combat.endTime)
+      .filter((press) => press.spellId === ESSENCE_BREAK)
+      .map((press) => press.readyAgainAtSeconds);
+  }
+
+  it("e7264a66 r3: an Eye Beam dose to 3 brings the return from 55 to 52.5", () => {
+    expect(returns(havoc())).toEqual([52.5]);
+  });
+
+  it("Abyssal Gaze also credits a confirmed dose to 2", () => {
+    expect(returns(havoc({ beamId: ABYSSAL_GAZE, beforeEssence: 0 }))).toEqual([
+      55,
+    ]);
+  });
+
+  it("6e3bcedf r3: the fourth stack keeps the 32.5 s return", () => {
+    expect(returns(havoc({ beforeEssence: 2, beamAt: 36_131 }))).toEqual([52.5]);
+  });
+
+  it("the cast must succeed and add a stack; repeated counts and missing doses give no credit", () => {
+    expect(returns(havoc({ beamEvent: LogEvent.SPELL_CAST_START }))).toEqual([
+      55,
+    ]);
+    expect(returns(havoc({ beamDose: 2 }))).toEqual([55]);
+    expect(returns(havoc({ beamDose: null }))).toEqual([55]);
+    const firstApplication = havoc({ beamDose: 1 });
+    firstApplication.auraEvents!.splice(
+      2,
+      0,
+      row(LogEvent.SPELL_AURA_REMOVED, STACKS, 22_000),
+    );
+    expect(returns(firstApplication)).toEqual([55]);
+  });
+
+  it("a first-seen dose has no logged previous stack to credit", () => {
+    const u = havoc();
+    u.auraEvents!.splice(0, 2);
+    expect(returns(u)).toEqual([60]);
+  });
+
+  it("requires both the four-piece bonus and Cycle of Hatred", () => {
+    expect(returns(havoc({ pieces: 3 }))).toEqual([60]);
+    expect(returns(havoc({ hasTalent: false }))).toEqual([60]);
+  });
+
+  it("a dose near the return cannot backdate it; unused credit never reaches the next press", () => {
+    expect(returns(havoc({ beamAt: 54_000, recastAt: 57_000 }))).toEqual([
+      54, 89.5,
+    ]);
+    expect(returns(havoc({ beamAt: 56_000, recastAt: 57_000 }))).toEqual([
+      55, 89.5,
+    ]);
+  });
+
+  it("a cast after the playable end cannot shorten an in-round press", () => {
+    expect(returns(havoc(), 23_000)).toEqual([55]);
+  });
+});
+
 describe("Cycle of Hatred under a Metamorphosis reset (codex review #3)", () => {
   it("seconds left before the reset read the press's own base", () => {
     const EYE_BEAM = "198013";

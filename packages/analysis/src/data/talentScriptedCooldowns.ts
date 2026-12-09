@@ -812,6 +812,25 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     requiresTalentId: "258887",
     note: "Havoc 12.1 4pc — Essence Break's Cycle of Hatred stack (to 2–4): Eye Beam −2.5 s",
   },
+  // The reciprocal 4pc effect (GH #217.3). In e7264a66 r3, Eye Beam's dose
+  // to 3 brings Essence Break's return from 55.011 s to 52.511 s, before
+  // the recast at 52.585 s. In 6e3bcedf r3, five clean cooldown refusals
+  // at +31.442–32.281 s rule out credit for the dose that fills stack 4.
+  "1296612:essence-break": {
+    talentSpellId: "1296612",
+    targets: ["258860"],
+    triggerCastIds: [],
+    triggerCastDose: {
+      byCastIds: ["198013", "452497"],
+      auraId: "1214887",
+      minStacksAfter: 2,
+      maxStacksAfter: 3,
+    },
+    seconds: 2.5,
+    ownedBySetBonus: { itemSetId: "2056", pieces: 4, specs: ["577"] },
+    requiresTalentId: "258887",
+    note: "Havoc 12.1 4pc — Eye Beam's Cycle of Hatred stack (to 2 or 3): Essence Break −2.5 s",
+  },
   // Slipstream (Scalecommander, 441257; T137): 「$?s403631[Breath of Eons]
   // [Deep Breath] resets a charge of Hover」 — a dummy; the press of the
   // breath is the trigger (357210, its Scalecommander override 433874, the
