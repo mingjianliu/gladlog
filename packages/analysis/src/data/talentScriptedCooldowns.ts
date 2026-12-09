@@ -70,6 +70,10 @@ export interface IFreeRecastWindow {
    * applied after the press lands, removed in the free press's own
    * millisecond or on expiry — rather than `windowS` from the press. */
   windowAuraId?: string;
+  /** The loadout's `[a–Ns]` counts this window's free recast as the button
+   * seen back (user ruling R182, 2026-12-08: Strafing Run's Deep Breath).
+   * Only where ruled: the other windows keep their kit entry as it was. */
+  kitCountsRecast?: true;
 }
 
 export const FREE_RECAST_WINDOWS: Readonly<Record<string, IFreeRecastWindow>> =
@@ -117,9 +121,18 @@ export const FREE_RECAST_WINDOWS: Readonly<Record<string, IFreeRecastWindow>> =
     // free presses 1.71–9.19 s after the opener; a free press → next opener
     // gap as short as 39.45 s, so the cooldown stays on the opener, this
     // table's shape.
+    // The window is the self aura 1266165 "Strafing Run" (pipeline T628,
+    // ruling R182: read from the log, as Time Spiral's free presses are):
+    // applied in the opener's millisecond and removed in the free press's
+    // own (36139e8c: openers 26.1 / 73.3 / 125.0 s, free presses 15.8 /
+    // 12.1 / 8.8 s later, each with the REMOVED 0–1 ms after its cast row).
+    // The loadout counts the free recast (`kitCountsRecast`): `Deep Breath
+    // [43–60s]` stood above those three returns.
     "1266151": {
       spellId: "433874",
       windowS: 18,
+      windowAuraId: "1266165",
+      kitCountsRecast: true,
       note: "Strafing Run — Deep Breath again within 18 s",
     },
     // Death's Arrival (Rogue, GH #176): "[Shadowstep][Grappling Hook] may be

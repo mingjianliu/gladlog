@@ -415,8 +415,14 @@ export function buildPlayerLoadout(
       modelled >= cd.cooldownSeconds - CD_SECONDS_FLOAT_NOISE
     )
       return `${stated}s`;
+    // R182 (T628): a free recast the loadout counts (`kitRecast`, Strafing
+    // Run's Deep Breath) lowers the low end whether or not anything else
+    // shortened the entry
+    const countedRecast = (cd.casts ?? []).some(
+      (c) => c.kitRecast && c.timeSeconds <= recastUntilS,
+    );
     const soonest = cdWholeSecond(
-      cdWholeSecond(modelled) < cd.cooldownSeconds
+      cdWholeSecond(modelled) < cd.cooldownSeconds || countedRecast
         ? Math.min(
             modelled,
             ownShortestRecast(cd, recastUntilS)?.gapSeconds ??

@@ -189,6 +189,32 @@ describe("ownShortestRecast (T316)", () => {
       }),
     ).toEqual({ gapSeconds: 87, fromSeconds: 10 });
   });
+  // pipeline T628, ruling R182: Strafing Run's free Deep Breath is the
+  // button seen back (36139e8c: 26.1 → 41.9 → 73.3 → 85.4 → 125.0 → 133.8 s)
+  it("裁决 R182:配置表计入的免费再按(kitRecast)证明按钮已回,间隔从开窗的那次算;它自己不启动冷却", () => {
+    const free = { freeRecast: true, kitRecast: true as const };
+    expect(
+      ownShortestRecast({
+        casts: [
+          c(26.1),
+          c(41.9, free),
+          c(73.3),
+          c(85.4, free),
+          c(125.0),
+          c(133.8, free),
+        ],
+        charges: 1,
+      }),
+    ).toEqual({ gapSeconds: expect.closeTo(8.8, 6), fromSeconds: 125.0 });
+    // an uncounted free press (Time Spiral, another talent's window) still
+    // proves nothing
+    expect(
+      ownShortestRecast({
+        casts: [c(26.1), c(41.9, { freeRecast: true }), c(73.3)],
+        charges: 1,
+      }),
+    ).toEqual({ gapSeconds: expect.closeTo(47.2, 6), fromSeconds: 26.1 });
+  });
   it("回合可玩结束之后的按键不读", () => {
     expect(
       ownShortestRecast({ casts: [c(10), c(95)], charges: 1 }, 90),

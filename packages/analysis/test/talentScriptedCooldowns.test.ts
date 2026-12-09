@@ -498,6 +498,58 @@ describe("freeRecastWindowEndSeconds — Death's Arrival's window is its aura's 
   });
 });
 
+// pipeline T628, ruling R182 (2026-12-08): Strafing Run's free Deep Breath is
+// read off its self aura 1266165, and the loadout counts it
+describe("Strafing Run — the window is the 1266165 aura's life (T628, R182)", () => {
+  const START = 1_000_000;
+  const row = (event: LogEvent, s: number) => ({
+    spellId: "1266165",
+    destUnitId: "me",
+    timestamp: START + s * 1000,
+    logLine: { event },
+  });
+  const unit = (auraEvents: unknown[]) =>
+    ({ id: "me", auraEvents }) as unknown as Parameters<
+      typeof freeRecastWindowEndSeconds
+    >[0];
+  const w = FREE_RECAST_WINDOWS["1266151"]!;
+
+  it("the table names the aura, and only this window is counted by the loadout", () => {
+    expect(w).toMatchObject({
+      spellId: "433874",
+      windowS: 18,
+      windowAuraId: "1266165",
+      kitCountsRecast: true,
+    });
+    expect(
+      Object.entries(FREE_RECAST_WINDOWS)
+        .filter(([, v]) => v.kitCountsRecast)
+        .map(([k]) => k),
+    ).toEqual(["1266151"]);
+  });
+  it("36139e8c: applied in the opener's millisecond, removed by the free press 15.803 s later", () => {
+    const u = unit([
+      row(LogEvent.SPELL_AURA_APPLIED, 26.1),
+      row(LogEvent.SPELL_AURA_REMOVED, 41.903),
+      row(LogEvent.SPELL_AURA_APPLIED, 73.355),
+      row(LogEvent.SPELL_AURA_REMOVED, 85.452),
+    ]);
+    // never shorter than 18 s from the press: the free press at 41.903 is
+    // inside it either way
+    expect(freeRecastWindowEndSeconds(u, w, 26.1, START)).toBeCloseTo(44.1, 6);
+    expect(freeRecastWindowEndSeconds(u, w, 73.355, START)).toBeCloseTo(
+      91.355,
+      6,
+    );
+  });
+  it("no aura row in the log: 18 s from the press", () => {
+    expect(freeRecastWindowEndSeconds(unit([]), w, 26.1, START)).toBeCloseTo(
+      44.1,
+      6,
+    );
+  });
+});
+
 describe("a free press with event reductions stands on the opener's clock", () => {
   it("the static reading counts from the opener, its triggers included (Deep Breath)", () => {
     const reductions = [{ atSeconds: 105, seconds: 5 }];

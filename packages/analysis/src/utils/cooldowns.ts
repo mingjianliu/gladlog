@@ -2102,6 +2102,9 @@ export interface ICooldownCast {
   /** This press WAS the free recast: it neither spends nor restarts the
    * cooldown (its override is anchored on the press that opened the window). */
   freeRecast?: boolean;
+  /** This free recast is one the loadout counts as the button seen back
+   * (`IFreeRecastWindow.kitCountsRecast`, ruling R182) — `ownShortestRecast`. */
+  kitRecast?: true;
   /** After this press a buff's bonus charge (aura 411, a raised charge cap:
    * Call of the Elder Druid's Frenzied Regeneration) was in hand over this
    * span — the spell was available then though this press's recharge ran
@@ -4695,7 +4698,10 @@ export function earliestCooldownSecondsFor(
  * (`freeRecast`), and not one timed at the latest it can have been
  * (`timedAtLatest`: a gap from it reads short). `ready`: every press that
  * proves the button back — those, and a hold that never went out
- * (`unreleased`). A `timedAtLatest` entry proves nothing either: it is an
+ * (`unreleased`), and a talent window's free recast where the user ruled
+ * the loadout counts it (`kitRecast`: Strafing Run's Deep Breath, R182 —
+ * the gap runs from the press that opened the window). A `timedAtLatest`
+ * entry proves nothing either: it is an
  * aura with no cast row, and that aura can be another spell's doing
  * (codex 85-tk-L8-T316-1 #1: Divine Hymn puts Guardian Spirit on the
  * priest 2.4 s after the real press, T336). A multi-charge entry has no single return:
@@ -4714,7 +4720,7 @@ export function ownShortestRecast(
       if (c.timedAtLatest) continue;
       spent.push(c.timeSeconds);
       ready.push(c.timeSeconds);
-    } else if (c.unreleased) ready.push(c.timeSeconds);
+    } else if (c.unreleased || c.kitRecast) ready.push(c.timeSeconds);
   }
   spent.sort((x, y) => x - y);
   let best: { gapSeconds: number; fromSeconds: number } | undefined;
@@ -9378,6 +9384,7 @@ function buildCooldownEntry(
         // Breath read `(39–60s)` under a free press, 8 s into a 60 s cooldown)
         c.reductions = opener.reductions;
         c.freeRecastOf = opener.timeSeconds;
+        if (freeWindow.kitCountsRecast) c.kitRecast = true;
         used = true;
         continue;
       }
