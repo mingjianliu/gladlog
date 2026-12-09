@@ -29,6 +29,16 @@ import { isControlledPetGuid } from "./cannotCastIntervals";
 
 type CastRow = ICombatUnit["spellCastEvents"][number];
 
+/** A pet's press re-keyed as its owner's save: the pet's own cast id kept
+ * (`petCastSpellId`), for what the log wrote of the press itself — its miss
+ * row is the pet's, under that id (codex 85-tk-L11-T549-1 #3). */
+export type PetPressRow = CastRow & { petCastSpellId: string };
+
+/** How far from the pet's button row its effect sub-spell's row may sit
+ * for that row to name who the press went to (`petPressedSaveRows`: 2 ms
+ * on the corpus — 53271 at .986, 54216 at .988). */
+const PET_EFFECT_ROW_PAIR_MS = 50;
+
 const saveOfPetCastCache = new WeakMap<
   ReadonlySet<string>,
   Map<string, string | null>
@@ -69,14 +79,17 @@ export function ownerSaveOfPetCast(
  * The unit's controlled pets' SPELL_CAST_SUCCESS rows of a spell that
  * presses one of `saveIds` (`ownerSaveOfPetCast`), re-keyed as that save:
  * `spellId` / `spellName` the save's, the rest the pet's row (its source,
- * target, time and line). Rows the owner also logged as its own press are
- * left out.
+ * time and line). Its target is the unit the press went to: the button row's,
+ * unless that names the pet itself — then the target of the pet's own row of
+ * the save's effect in the same instant (codex 85-tk-L11-T549-1 #2, 1215
+ * 4b54036e r4 1:11.680: 53271 on the pet, its 54216 on the hunter). Rows the
+ * owner also logged as its own press are left out.
  */
 export function petPressedSaveRows(
-  unit: Pick<ICombatUnit, "spellCastEvents" | "petSpellCastEvents">,
+  unit: Partial<Pick<ICombatUnit, "spellCastEvents" | "petSpellCastEvents">>,
   saveIds: ReadonlySet<string>,
-): CastRow[] {
-  const out: CastRow[] = [];
+): PetPressRow[] {
+  const out: PetPressRow[] = [];
   for (const c of unit.petSpellCastEvents ?? []) {
     if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
     if (!c.spellId || !isControlledPetGuid(c.srcUnitId)) continue;
@@ -90,11 +103,73 @@ export function petPressedSaveRows(
         Math.abs(o.logLine.timestamp - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,
     );
     if (ownerLogged) continue;
+    const onItself = c.destUnitId === c.srcUnitId;
+    const effectRow = onItself
+      ? (unit.petSpellCastEvents ?? []).find(
+          (e) =>
+            e !== c &&
+            e.srcUnitId === c.srcUnitId &&
+            e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            !!e.spellId &&
+            effectAurasOfCast(save).includes(e.spellId) &&
+            !!e.destUnitId &&
+            e.destUnitId !== "0000000000000000" &&
+            e.destUnitId !== c.srcUnitId &&
+            Math.abs(e.logLine.timestamp - ms) <= PET_EFFECT_ROW_PAIR_MS,
+        )
+      : undefined;
     out.push({
       ...c,
+      ...(effectRow
+        ? {
+            destUnitId: effectRow.destUnitId,
+            destUnitName: effectRow.destUnitName,
+          }
+        : {}),
       spellId: save,
       spellName: getEnglishSpellName(save, c.spellName ?? ""),
+      petCastSpellId: c.spellId,
     });
   }
   return out;
+}
+
+/** The pet's press of its owner's save logged its own miss row (IMMUNE,
+ * MISS …) on the unit it went to, under the pet's cast id, within
+ * `missWindowMs` — and no aura of the save landed on the owner within
+ * `SAVE_CAST_AURA_PAIR_S`: the press did nothing (codex 85-tk-L11-T549-1 #3,
+ * 605 0418dc7a 1:17: 53271 SUCCESS and IMMUNE on the hunter in one ms). The
+ * owner's own press reads its `missesOut` the same way
+ * (`enemyDefensives.savePressMissed`). */
+export function petSavePressMissed(
+  owner: Pick<ICombatUnit, "id" | "auraEvents"> &
+    Partial<Pick<ICombatUnit, "missesIn">>,
+  row: PetPressRow,
+  units: readonly Pick<ICombatUnit, "id" | "missesIn">[],
+  missWindowMs: number,
+): boolean {
+  const ms = row.logLine.timestamp;
+  const target =
+    row.destUnitId === owner.id
+      ? owner
+      : units.find((u) => u.id === row.destUnitId);
+  const missed = (target?.missesIn ?? []).some(
+    (m) =>
+      m.spellId === row.petCastSpellId &&
+      m.srcUnitId === row.srcUnitId &&
+      Math.abs(m.timestamp - ms) <= missWindowMs,
+  );
+  if (!missed) return false;
+  const ids = new Set([
+    row.spellId ?? "",
+    ...effectAurasOfCast(row.spellId ?? ""),
+  ]);
+  return !(owner.auraEvents ?? []).some(
+    (a) =>
+      !!a.spellId &&
+      ids.has(a.spellId) &&
+      a.destUnitId === owner.id &&
+      a.logLine.event !== LogEvent.SPELL_AURA_REMOVED &&
+      Math.abs(a.logLine.timestamp - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,
+  );
 }
