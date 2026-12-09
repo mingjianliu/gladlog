@@ -2,11 +2,15 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { CHAT_STOPPED_MESSAGE } from "../../../../shared/chatProtocol";
+import {
+  CHAT_STOPPED_MESSAGE,
+  type ChatEvidence,
+} from "../../../../shared/chatProtocol";
 import type { Language } from "../../../../shared/i18n/index";
 import { bridge } from "../../bridge";
 import { useT } from "../../i18n/LangProvider";
 import { buildAnalysisInput } from "../derive/analysisInput";
+import { buildChatEvidence } from "../derive/chatEvidence";
 import { renderMarkdown } from "../derive/markdown";
 import type { ReportSource } from "../derive/types";
 import { ContentLangBadge } from "./ContentLangBadge";
@@ -127,7 +131,23 @@ export function CoachChatCard({
     // only when this send came from the draft (fromDraft) — see the note above.
     if (fromDraft) setDraft("");
     try {
-      let r = await bridge().chat.send({ matchId, question, lang: sendLang });
+      // What the answer may cite (GH #262): built once per send from the
+      // same analysis input the findings prompt came from, and sent with
+      // both the first call and the reseed retry. null (no owner, a trimmed
+      // document) only means the turn is stored without citations.
+      let evidence: ChatEvidence | undefined;
+      try {
+        await ensureAnalysisData();
+        evidence = buildChatEvidence(source, matchId) ?? undefined;
+      } catch {
+        /* the question is still sent */
+      }
+      let r = await bridge().chat.send({
+        matchId,
+        question,
+        lang: sendLang,
+        evidence,
+      });
       if (r.status === "need-reseed") {
         await ensureAnalysisData();
         const input = buildAnalysisInput(source, matchId);
@@ -158,6 +178,7 @@ export function CoachChatCard({
             ownerName: input.ownerName,
             findingsSummary,
           },
+          evidence,
         });
       }
       if (r.status === "ok") {

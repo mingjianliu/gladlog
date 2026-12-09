@@ -10,6 +10,7 @@ import type { RecorderStatus } from "../main/recorder";
 import type { GladlogSettings } from "../main/settingsStore";
 import type { UpdateState } from "../main/updater";
 import type { AiBackend } from "../shared/aiModels";
+import type { ChatEvidence } from "../shared/chatProtocol";
 import type { Language } from "../shared/i18n/index";
 import type { ManagedObsPrefs } from "../shared/managedObsPrefs";
 import type { OpenTraceIo, OpenTraceRecord } from "../shared/openTrace";
@@ -415,6 +416,10 @@ export interface GladlogApi {
         ownerName?: string;
         findingsSummary: string;
       };
+      /** What the answer may cite in this match (GH #262,
+       * derive/chatEvidence.ts); main checks the answer's citations against
+       * it before storing the turn. */
+      evidence?: ChatEvidence;
     }): Promise<ChatSendResult>;
     cancel(matchId: string): Promise<void>;
   };

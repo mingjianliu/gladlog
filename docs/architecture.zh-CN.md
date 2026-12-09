@@ -452,7 +452,8 @@ L2 拥有两样对下游要紧的东西:
         ├── raw.txt               原始日志行,按 "\n" 拼接
         ├── analysis-v2.<lang>.json     AI findings,按模型分槽(见下)
         ├── windowAnalysis.<lang>.json  选段分析,LRU 上限 20
-        └── compare.json                参照语料对比结果
+        ├── compare.json                参照语料对比结果
+        └── matchRecord.json            本场复盘记录:最新报告 + 教练问答
 ```
 
 ### 写入是原子的
@@ -496,6 +497,8 @@ interface AnalysisSlot<T> {
 同一场再换个模型跑,是**加一槽**而不是覆盖旧槽 —— 这正是多模型并排对比能成立的原因。`toSlottedDoc` 把 v1 的单结果文件在内存里懒包装成单槽 v2(不回写文件);`resolveActiveSlot` 是唯一的读侧判据;`upsertSlot` 是唯一的写侧判据;`slotKeyOf` / `splitSlotKey` 是槽键唯一被拼接与拆分的地方。
 
 缓存失效由 `PROMPT_VERSION` 加语言决定。文件名是 `analysis-v2.<lang>.json`;旧的 `analysis-v2.json`(语言分键之前写的,那时输出恒为英文)只在请求英文时才会被读。
+
+`matchRecord.json` 是每场唯一一份不分语言、后端、模型的文档(`shared/matchRecord.ts`、`main/matchRecord.ts`):`{schemaVersion, matchId, audit, turns[]}`。`audit` 是最新一次成功的报告(`auditedAt`、`backend`、`model`、最终展示的 findings,空报告带 `fallbackReason`);成功的一轮覆盖它,不管之前是哪个模型跑的,失败或取消的一轮不动它。教练每答完一个问题追加一条 turn(`turnId`、`askedAt`、实际回答的后端和模型、`question`、`analysis[]`、`answer`)。分析步骤来自模型附在回复末尾的一个块(`main/coachChatAnalysis.ts`):main 把这个块从玩家看到的文字里去掉,引用——事件 id,或对象加相对比赛开始的起止秒数——只有本场能核对上才保留。回复里没有可读的块时,存 `analysis: []`。
 
 `windowAnalysis.<lang>.json` 是至多 20 条选段分析的 LRU,每条各自带 `promptVersion` 戳 —— 按条不按文件,因为一个文件里装着许多互不相干的窗口,一次版本 bump 不该把它们全炸掉。
 

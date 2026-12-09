@@ -35,6 +35,11 @@
 // and the fixture's one unseen press, `0:13 [PRESS] … Sprint (60s cd)
 // [pressed while unseen]`, to the same two goldens: inserted in place at
 // bundle 1's assembly, nothing regenerated.
+// Pipeline T569 (GH #262, user ruling 2026-12-08: the coach chat produces its
+// analysis steps) appended the analysis-block instruction after the question
+// in coach.user — the producer's four lines (coachChatAnalysis.ts
+// ANALYSIS_BLOCK_INSTRUCTION, the same text in both languages), added in
+// place; nothing else in that golden moved.
 //
 // One fixture (real-match-sample, with one injected death so it yields
 // candidates — it is trimmed to 90 s and has no player death) feeds all three

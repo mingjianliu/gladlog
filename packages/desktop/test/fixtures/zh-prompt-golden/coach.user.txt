@@ -446,3 +446,8 @@ CC USE — your control cooldowns this round. `cast N×` counts completed casts.
   Counts: Psychic Scream not cast
 
 The user now asks: 我这场为什么输了?
+
+After your answer, append one final block in exactly this form, with nothing after it:
+<analysis-steps>[{"text": "...", "evidence": [{"event": "<event id>"}, {"unit": "<unit name>", "from": <seconds>, "to": <seconds>}]}]</analysis-steps>
+It is a JSON array with one element per step of the analysis behind your answer. "text": what you checked, what you observed, and what that supports, in the language of your answer. "evidence": what that step rests on — {"event": id} names an event by its id from this match's event menu; {"unit": name, "from": s, "to": s} names a span of that unit's health line, the unit written as in the match context and the bounds in whole seconds from the match start. Cite only what the step actually used; a step with nothing to point at has "evidence": []. If the answer needed no look at the match, write <analysis-steps>[]</analysis-steps>.
+The block is read by the app and never shown: do not mention it in your answer, and do not put it in a code fence.

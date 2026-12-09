@@ -452,7 +452,8 @@ Everything user-generated lives under Electron's `userData` directory — `~/Lib
         ├── raw.txt               the exact source lines, joined by "\n"
         ├── analysis-v2.<lang>.json     AI findings, per-model slots (see below)
         ├── windowAnalysis.<lang>.json  selected-window analyses, LRU of 20
-        └── compare.json                the reference-corpus comparison result
+        ├── compare.json                the reference-corpus comparison result
+        └── matchRecord.json            the match's review record: latest report + coach Q&A turns
 ```
 
 ### Writes are atomic
@@ -496,6 +497,8 @@ interface AnalysisSlot<T> {
 Running the same match through a second model adds a slot instead of overwriting one, which is what makes side-by-side model comparison possible. `toSlottedDoc` lazily wraps a v1 single-result file into a one-slot v2 in memory (it does not rewrite the file); `resolveActiveSlot` is the single read predicate; `upsertSlot` is the single write predicate; `slotKeyOf` / `splitSlotKey` are the only places a slot key is joined or split.
 
 Cache invalidation is by `PROMPT_VERSION` plus language. Files are named `analysis-v2.<lang>.json`; a legacy `analysis-v2.json` (written before language keying, when output was always English) is read only when the requested language is `en`.
+
+`matchRecord.json` is the one per-match document that does not depend on language, backend or model (`shared/matchRecord.ts`, `main/matchRecord.ts`): `{schemaVersion, matchId, audit, turns[]}`. `audit` is the latest successful report (`auditedAt`, `backend`, `model`, the findings as shown, and `fallbackReason` on an empty one); a successful run replaces it whatever model ran before, and a failed or cancelled run leaves it alone. Each answered coach question appends one turn (`turnId`, `askedAt`, the backend and model that answered, `question`, `analysis[]`, `answer`). The analysis steps come from a block the model appends to its reply (`main/coachChatAnalysis.ts`): main cuts the block off the text the player sees and keeps a citation — an event id, or a unit and a span in seconds from the match start — only when the match confirms it. A reply without a readable block is stored with `analysis: []`.
 
 `windowAnalysis.<lang>.json` is an LRU of at most 20 window analyses, each stamped with its own `promptVersion` — per entry, not per file, because one file holds many unrelated windows and a version bump should not nuke all of them.
 

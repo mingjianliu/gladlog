@@ -13,7 +13,10 @@ import {
   splitSlotKey,
   toSlottedDoc,
 } from "../shared/analysisCache";
-import { CHAT_STOPPED_MESSAGE } from "../shared/chatProtocol";
+import {
+  CHAT_STOPPED_MESSAGE,
+  type ChatEvidence,
+} from "../shared/chatProtocol";
 import { type Language, translate } from "../shared/i18n/index";
 import { PROMPT_VERSION } from "../shared/promptVersion";
 import {
@@ -24,6 +27,13 @@ import {
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { type AnalysisResult, selfReviewMatches } from "./analysis";
 import {
+  chatEventMenu,
+  parseAnalysisSteps,
+  readChatEvidence,
+  splitAnalysisBlock,
+  withAnalysisBlockInstruction,
+} from "./coachChatAnalysis";
+import {
   agyClientFactory,
   claudeCliClientFactory,
   type CliChatBackend,
@@ -31,6 +41,7 @@ import {
   codexClientFactory,
   continueCliChat,
 } from "./localAiBackends";
+import { appendMatchTurn } from "./matchRecord";
 
 export type ChatMessage = {
   role: "user" | "assistant";
@@ -179,6 +190,9 @@ export function createCoachChatService(deps: {
      * thread main would write (codex B2#1). */
     lang: Language;
     seed?: ChatSeed;
+    /** What the answer's analysis steps may cite (GH #262); citations are
+     * stored only when this confirms them. */
+    evidence?: ChatEvidence;
   }): Promise<ChatSendResult>;
   cancel(matchId: string): Promise<void>;
 } {
@@ -222,6 +236,8 @@ export function createCoachChatService(deps: {
     seed: ChatSeed;
     history: ChatMessage[];
     question: string;
+    /** The event menu a new session needs to cite event ids ("" = none). */
+    eventMenu: string;
     signal: AbortSignal;
   }): Promise<{ sessionId: string; reply: string }> {
     const hist = p.history.slice(-SEED_HISTORY_MAX);
@@ -235,6 +251,7 @@ export function createCoachChatService(deps: {
       `Full match context:`,
       p.seed.richContext,
       ``,
+      ...(p.eventMenu ? [`Event menu of this match:`, p.eventMenu, ``] : []),
       ...(histText
         ? [
             p.history.length > SEED_HISTORY_MAX
@@ -244,7 +261,7 @@ export function createCoachChatService(deps: {
             ``,
           ]
         : []),
-      `The user now asks: ${p.question}`,
+      `The user now asks: ${withAnalysisBlockInstruction(p.question)}`,
     ].join("\n");
     const client = seedClient(p.backend, p.cmd, p.lang);
     const hint = p.backend === "claudeCli" ? randomUUID() : undefined;
@@ -328,6 +345,7 @@ export function createCoachChatService(deps: {
       question: string;
       lang: Language;
       seed?: ChatSeed;
+      evidence?: ChatEvidence;
     }): Promise<ChatSendResult> {
       const { backend, lang, cmd, isCli, selfReviewOn } = ctx();
       if (!isCli) return { status: "unsupported" };
@@ -335,6 +353,8 @@ export function createCoachChatService(deps: {
       // pinned in another language, or untagged, must not land in it.
       if (input.lang !== lang) return { status: "lang-mismatch" };
       if (inFlight.has(input.matchId)) return { status: "busy" };
+      const askedAt = Date.now();
+      const evidence = readChatEvidence(input.evidence);
       const path = chatPath(deps.matchesDir, input.matchId, lang);
       const doc = readDoc(path);
       let thread = doc.threads[backend];
@@ -373,6 +393,7 @@ export function createCoachChatService(deps: {
             seed: input.seed,
             history: thread.messages,
             question: input.question,
+            eventMenu: chatEventMenu(evidence),
             signal: ac.signal,
           });
           thread.sessionId = seeded.sessionId;
@@ -387,7 +408,7 @@ export function createCoachChatService(deps: {
               backend: backend as CliChatBackend,
               cmd,
               sessionId: thread.sessionId,
-              question: input.question,
+              question: withAnalysisBlockInstruction(input.question),
               model: thread.model,
               signal: ac.signal,
               lang,
@@ -400,15 +421,37 @@ export function createCoachChatService(deps: {
         }
         if (ac.signal.aborted)
           return { status: "error", message: CHAT_STOPPED_MESSAGE };
+        // The reply carries the analysis block the question asked for
+        // (coachChatAnalysis.ts). The player sees, and the thread keeps, the
+        // answer without it; the steps go into the match record below.
+        const { answer, block } = splitAnalysisBlock(reply);
         const now = Date.now();
         thread.messages = [
           ...thread.messages,
           { role: "user", content: input.question, at: now },
-          { role: "assistant", content: reply, at: now },
+          { role: "assistant", content: answer, at: now },
         ];
         doc.threads[backend] = thread;
         writeDoc(deps.matchesDir, input.matchId, path, doc);
-        return { status: "ok", reply };
+        // The match record (GH #262): one turn per answered question, with
+        // the backend and model that actually answered, the analysis steps
+        // the reply's block gave (none when it is missing or unreadable) and
+        // the citations the match confirms. Best-effort: the thread above is
+        // what the chat itself reads.
+        try {
+          appendMatchTurn(deps.matchesDir, input.matchId, {
+            turnId: randomUUID(),
+            askedAt,
+            backend,
+            model: thread.model,
+            question: input.question,
+            analysis: parseAnalysisSteps(block, evidence),
+            answer,
+          });
+        } catch {
+          /* a failed record write must not fail an answered question */
+        }
+        return { status: "ok", reply: answer };
       } catch (err) {
         return {
           status: "error",

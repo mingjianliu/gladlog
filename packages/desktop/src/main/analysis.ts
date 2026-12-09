@@ -68,6 +68,7 @@ import {
 } from "./ai";
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { recordAiDebug } from "./aiDebugLog";
+import { updateMatchRecord, writeMatchAudit } from "./matchRecord";
 
 type AnalysisInput = {
   matchId: string;
@@ -969,6 +970,9 @@ export function createAnalysisService(deps: {
     const finish = (result: AnalysisResult, record = false) => {
       clearRunning();
       const dir = join(deps.matchesDir, input.matchId);
+      // One instant for the slot and for the match record's head, so the two
+      // name the same report.
+      const finishedAt = Date.now();
       let persisted = false;
       try {
         mkdirSync(dir, { recursive: true });
@@ -1003,6 +1007,7 @@ export function createAnalysisService(deps: {
           lang,
           slotKey,
           result,
+          finishedAt,
         );
         const tmp = `${target}.tmp`;
         writeFileSync(tmp, JSON.stringify(doc), "utf-8");
@@ -1011,6 +1016,27 @@ export function createAnalysisService(deps: {
       } catch {
         /* the result is still shown from the done event below; the event says
            it never reached disk (GH #230) */
+      }
+      // The match record's head (GH #262): the latest successful report, for
+      // whichever language / backend / model ran it. "Successful" is the
+      // learning ledger's own test (`record`): the model ran, or the round
+      // had nothing to coach. A no-client or bad-json fallback, an error and
+      // a cancelled run never reach here with `record`, so the previous
+      // successful report stays. Best-effort like the ledger write below.
+      if (record) {
+        try {
+          writeMatchAudit(deps.matchesDir, input.matchId, {
+            auditedAt: finishedAt,
+            backend,
+            model,
+            findings: result.findings,
+            ...(result.fallbackReason
+              ? { fallbackReason: result.fallbackReason }
+              : {}),
+          });
+        } catch {
+          /* a failed record write must not affect the main analysis flow */
+        }
       }
       // slotKey rides along on the done event (Task 4 handoff item): the slot
       // this run just wrote is exactly the lastSlotKey upsertSlot has just
@@ -1543,6 +1569,26 @@ export function createAnalysisService(deps: {
         const tmp = cachedPath + ".tmp";
         writeFileSync(tmp, JSON.stringify(updated), "utf-8");
         renameSync(tmp, cachedPath);
+        // The match record's head follows (GH #262): its findings are "as
+        // finally shown", and the deep dive just changed what this report
+        // shows. Only when the head is still this very report -- same
+        // backend and model, the findings this round deepened; a newer
+        // report (another language's, another model's) is left alone. Not a
+        // new report: `auditedAt` stays.
+        try {
+          const split = splitSlotKey(doc.lastSlotKey);
+          updateMatchRecord(deps.matchesDir, input.matchId, (r) =>
+            r.audit &&
+            split &&
+            r.audit.backend === split.backend &&
+            r.audit.model === split.model &&
+            sameFindings(r.audit.findings, input.findings)
+              ? { ...r, audit: { ...r.audit, findings } }
+              : null,
+          );
+        } catch {
+          /* best-effort, as in run() */
+        }
         // slotKey = doc.lastSlotKey: the deep dive only modifies this slot,
         // so it *is* "the slot this round wrote", matching the slotKey
         // semantics of run()'s finish() (see the comment inside run() above).

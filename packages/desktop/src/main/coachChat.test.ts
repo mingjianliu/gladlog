@@ -5,8 +5,11 @@ import { join } from "node:path";
 import { SELF_REVIEW_PROMPT_VERSION } from "@gladlog/analysis/src/analysis/selfReview";
 import { expect, it, vi } from "vitest";
 
+import type { ChatEvidence } from "../shared/chatProtocol";
 import { PROMPT_VERSION } from "../shared/promptVersion";
 import { createCoachChatService } from "./coachChat";
+import { withAnalysisBlockInstruction } from "./coachChatAnalysis";
+import { readMatchRecord, writeMatchAudit } from "./matchRecord";
 
 function seedAnalysisCache(
   dir: string,
@@ -87,7 +90,7 @@ it("send:resume 成功,消息追加并落盘;重开服务能读回(续聊)", asy
   expect(chatRunner.mock.calls[0]![0]).toMatchObject({
     backend: "claudeCli",
     sessionId: "sid-a",
-    question: "问",
+    question: withAnalysisBlockInstruction("问"),
     model: "claude-sonnet-5",
   });
   // Persisted to disk + read back by a fresh instance
@@ -326,4 +329,166 @@ it("当前语言没有线程、另一种语言有:getState 把它作为只读历
   const zhSt = await zh.getState("m1");
   expect(zhSt.status).toBe("ready");
   expect((zhSt as { history?: unknown }).history).toBeUndefined();
+});
+
+const evidence: ChatEvidence = {
+  events: [{ id: "death:a:30", type: "death", t: "30", unitNames: ["Me-R"] }],
+  unitNames: ["Me-R", "Mate-R"],
+  durationS: 120,
+};
+const withBlock = (answer: string, steps: unknown) =>
+  `${answer}\n\n<analysis-steps>${JSON.stringify(steps)}</analysis-steps>`;
+
+it("每场记录(#262):答完一轮追加一条 turn,带分析步骤和核对过的引用;界面和线程只留正文", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-"));
+  seedAnalysisCache(dir, "m1", { sessionId: "sid-a" });
+  const chatRunner = vi.fn(async (_params?: unknown) =>
+    withBlock("重叠了 2 秒。", [
+      {
+        text: "对照两个减伤的生效区间",
+        evidence: [
+          { event: "death:a:30" },
+          { event: "made-up" },
+          { unit: "Mate-R", from: 28, to: 30 },
+        ],
+      },
+    ]),
+  );
+  const svc = createCoachChatService({
+    getSettings: settings,
+    matchesDir: dir,
+    chatRunner: chatRunner as never,
+  });
+  const r = await svc.send({
+    matchId: "m1",
+    question: "这波减伤重叠了多久?",
+    lang: "zh",
+    evidence,
+  });
+  expect(r).toEqual({ status: "ok", reply: "重叠了 2 秒。" });
+  const st = (await svc.getState("m1")) as {
+    messages: Array<{ role: string; content: string }>;
+  };
+  expect(st.messages.map((m) => m.content)).toEqual([
+    "这波减伤重叠了多久?",
+    "重叠了 2 秒。",
+  ]);
+  const rec = readMatchRecord(dir, "m1")!;
+  expect(rec.turns).toHaveLength(1);
+  expect(rec.turns[0]).toMatchObject({
+    backend: "claudeCli",
+    model: "claude-sonnet-5",
+    question: "这波减伤重叠了多久?",
+    answer: "重叠了 2 秒。",
+    analysis: [
+      {
+        text: "对照两个减伤的生效区间",
+        evidenceRefs: [
+          { kind: "event", eventId: "death:a:30" },
+          { kind: "hpRange", unit: "Mate-R", startS: 28, endS: 30 },
+        ],
+      },
+    ],
+  });
+  expect(rec.turns[0]!.turnId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(typeof rec.turns[0]!.askedAt).toBe("number");
+});
+
+it("每场记录(#262):模型没给块或块写坏,回答照存、analysis 为空,这一轮不失败", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-"));
+  seedAnalysisCache(dir, "m1", { sessionId: "sid-a" });
+  const chatRunner = vi
+    .fn()
+    .mockResolvedValueOnce("没有块的回答")
+    .mockResolvedValueOnce(
+      "坏块的回答\n<analysis-steps>[{oops</analysis-steps>",
+    );
+  const svc = createCoachChatService({
+    getSettings: settings,
+    matchesDir: dir,
+    chatRunner: chatRunner as never,
+  });
+  expect(
+    await svc.send({ matchId: "m1", question: "一", lang: "zh", evidence }),
+  ).toEqual({ status: "ok", reply: "没有块的回答" });
+  expect(
+    await svc.send({ matchId: "m1", question: "二", lang: "zh", evidence }),
+  ).toEqual({ status: "ok", reply: "坏块的回答" });
+  const rec = readMatchRecord(dir, "m1")!;
+  expect(rec.turns.map((t) => [t.question, t.answer, t.analysis])).toEqual([
+    ["一", "没有块的回答", []],
+    ["二", "坏块的回答", []],
+  ]);
+  expect(rec.turns[0]!.turnId).not.toBe(rec.turns[1]!.turnId);
+});
+
+it("每场记录(#262):失败或停止的一轮不追加;重新审计只换页首,问答原样", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-"));
+  seedAnalysisCache(dir, "m1", { sessionId: "sid-a" });
+  const chatRunner = vi
+    .fn()
+    .mockResolvedValueOnce(withBlock("答", []))
+    .mockRejectedValueOnce(new Error("session not found"));
+  const svc = createCoachChatService({
+    getSettings: settings,
+    matchesDir: dir,
+    chatRunner: chatRunner as never,
+  });
+  await svc.send({ matchId: "m1", question: "一", lang: "zh", evidence });
+  expect(
+    await svc.send({ matchId: "m1", question: "二", lang: "zh", evidence }),
+  ).toEqual({ status: "need-reseed" });
+  const turns = readMatchRecord(dir, "m1")!.turns;
+  expect(turns).toHaveLength(1);
+  writeMatchAudit(dir, "m1", {
+    auditedAt: 7,
+    backend: "codex",
+    model: "y",
+    findings: [],
+  });
+  expect(readMatchRecord(dir, "m1")!.turns).toEqual(turns);
+});
+
+it("每场记录(#262):播种新 session 时把事件菜单和块指令一起发出去", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-"));
+  seedAnalysisCache(dir, "m1", {
+    emptySession: true,
+    selfReview: {
+      version: SELF_REVIEW_PROMPT_VERSION,
+      status: "reviewed",
+    },
+  });
+  let sent = "";
+  const seedClient = () => ({
+    async *stream(params: {
+      sessionIdHint?: string;
+      messages: Array<{ content: string }>;
+    }) {
+      sent = params.messages[0]!.content;
+      yield {
+        delta: withBlock("播种回答", [
+          { text: "s", evidence: [{ event: "death:a:30" }] },
+        ]),
+      };
+      yield { sessionId: params.sessionIdHint ?? "new-sid" };
+    },
+  });
+  const svc = createCoachChatService({
+    getSettings: () => ({ ...settings(), aiSelfReview: true }),
+    matchesDir: dir,
+    seedClient: seedClient as never,
+  });
+  const r = await svc.send({
+    matchId: "m1",
+    question: "问",
+    lang: "zh",
+    seed: { richContext: "CTX", spec: "Holy Paladin", findingsSummary: "F1" },
+    evidence,
+  });
+  expect(r).toEqual({ status: "ok", reply: "播种回答" });
+  expect(sent).toContain("  - id=death:a:30 type=death t=30s units=Me-R");
+  expect(sent).toContain(withAnalysisBlockInstruction("问"));
+  expect(readMatchRecord(dir, "m1")!.turns[0]!.analysis).toEqual([
+    { text: "s", evidenceRefs: [{ kind: "event", eventId: "death:a:30" }] },
+  ]);
 });

@@ -5,3 +5,22 @@
  * A protocol sentinel, never rendered: its value stays as it was.
  */
 export const CHAT_STOPPED_MESSAGE = "已停止";
+
+/**
+ * What a coach-chat answer may cite in this match (GH #262). The renderer
+ * builds it from the same analysis input the findings prompt was built from
+ * (derive/chatEvidence.ts) and sends it with every question; main checks each
+ * citation of the answer's analysis steps against it before storing the turn
+ * (main/coachChatAnalysis.ts). A question sent without it stores no
+ * citations: what cannot be checked is not kept.
+ */
+export type ChatEvidence = {
+  /** The match's event menu: the ids an answer may cite. `t` is the event's
+   * own time fact (seconds from the match start), absent on a whole-round
+   * observation. */
+  events: Array<{ id: string; type: string; t?: string; unitNames: string[] }>;
+  /** Names of the match's players, as the match context writes them. */
+  unitNames: string[];
+  /** Length of the match in seconds: a cited span lies inside it. */
+  durationS: number;
+};
