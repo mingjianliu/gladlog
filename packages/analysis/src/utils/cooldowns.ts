@@ -2450,6 +2450,54 @@ export const PRESS_HP_LINE_TAGS: readonly string[] = [
 ];
 
 /**
+ * User ruling R178 (2026-12-08, pipeline T626; GH #268 F3 = GH #225 R9):
+ * an activation of the unit's own aura that the log wrote NO cast row for
+ * (a passive: Well-Honed Instincts' Frenzied Regeneration) has its aura's
+ * APPLIED row as the press's row — the D31 rule with the aura row as the
+ * cut. A reading of the unit in that ms logged before that row is its HP at
+ * the activation (f170d4e6 3:42.992: a Dawnlight tick 39.4 %, then the
+ * APPLIED — the line read the 42 % of the reading before that ms; 1e136067
+ * 2:36: 37 % read 45 %).
+ *
+ * Returns the line of the APPLIED row of `cast.spellId` the unit put on
+ * itself at `pressMs`; undefined when another unit pressed it, when the
+ * reader named the press's row itself, or when a cast row of the press (its
+ * own id, the aura's cast, the reader's `pressSpellId`) is logged within
+ * `AURA_BEFORE_CAST_ROW_MAX_MS` of it — that press has a cast row, and its
+ * rule is the cast row's.
+ */
+export function castlessActivationRowLine(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">,
+  pressMs: number,
+  cast: {
+    spellId: string;
+    srcUnitId: string;
+    pressSpellId?: string;
+    pressLineIndex?: number;
+  },
+): number | undefined {
+  if (cast.srcUnitId !== unit.id || cast.pressLineIndex !== undefined)
+    return undefined;
+  const pressed = (unit.spellCastEvents ?? []).some(
+    (c) =>
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      !!c.spellId &&
+      (isCastOrEffect(c.spellId, cast.spellId) ||
+        c.spellId === cast.pressSpellId) &&
+      Math.abs(c.logLine.timestamp - pressMs) <= AURA_BEFORE_CAST_ROW_MAX_MS,
+  );
+  if (pressed) return undefined;
+  return (unit.auraEvents ?? []).find(
+    (a) =>
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      a.spellId === cast.spellId &&
+      a.srcUnitId === unit.id &&
+      a.destUnitId === unit.id &&
+      a.logLine.timestamp === pressMs,
+  )?.logLine.lineIndex;
+}
+
+/**
  * HP% (0–100) of `unit` at a press — the reading the log holds JUST BEFORE
  * the press took effect (triage hp-state F-R8 / enemy-def F-E11, ruling A21).
  * A press made in the closest call of a round read like an ordinary moment
@@ -2547,7 +2595,7 @@ export function hpAtPress(
         ? cast.presser.spellCastEvents
         : undefined;
   /** the line of the press's own cast row in its ms */
-  const castRowLine =
+  const loggedCastRowLine =
     cast.srcUnitId !== unit.id && cast.pressLineIndex !== undefined
       ? cast.pressLineIndex
       : (presserRows ?? []).find(
@@ -2562,6 +2610,10 @@ export function hpAtPress(
               c.spellId === cast.pressSpellId) &&
             c.logLine.timestamp === pressMs,
         )?.logLine.lineIndex;
+  /** …or, for an activation the log wrote no cast row for, the line of its
+   * aura's APPLIED row (`castlessActivationRowLine`, ruling R178) */
+  const castRowLine =
+    loggedCastRowLine ?? castlessActivationRowLine(unit, pressMs, cast);
   /** an own heal of the press (its effect, or the heal it triggered) set
    * the cut */
   let ownHealCut = false;
