@@ -745,6 +745,30 @@ export function filterRealPresses<
 }
 
 /**
+ * Whether two spell ids are one press: the same id, the same English name
+ * (a skin or button variant — Typhoon's button 132469 and its cast 61391),
+ * or an override variant of the other (`OVERRIDE_VARIANTS_GENERATED`, either
+ * way). The legs `pressRowOfLedgerId` tries in order, as one test: the
+ * readers that ask "did this press go out" without a time to search near
+ * (pipeline T561, GH #268 J3: c3b9a3ae r1 1:06, a "Not yet recovered" row of
+ * 132469 80 ms after Typhoon 61391 went out was listed in `refusedPresses`
+ * as a spell that never went out). `aName` / `bName` are the rows' own
+ * names, the fallback when the id has no English name.
+ */
+export function pressIdsMatch(
+  a: string,
+  b: string,
+  aName = "",
+  bName = "",
+): boolean {
+  if (a === b) return true;
+  if (OVERRIDE_VARIANTS_GENERATED[a] === b) return true;
+  if (OVERRIDE_VARIANTS_GENERATED[b] === a) return true;
+  const na = getEnglishSpellName(a, aName);
+  return !!na && na === getEnglishSpellName(b, bName);
+}
+
+/**
  * The `SPELL_CAST_SUCCESS` row of a press the cooldown ledger keys as
  * `spellId`, within `toleranceMs` of `castMs`: that id's own row, else a skin
  * variant of the same English name, else an override variant of the button
