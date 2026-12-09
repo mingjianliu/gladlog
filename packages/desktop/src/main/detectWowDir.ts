@@ -65,8 +65,9 @@ const FLAVOR_FOLDER = /^_[a-z0-9_]+_$/i;
 const WALK_UP_LEVELS = 6;
 
 /**
- * The product a flavor folder's `.flavor.info` names, or null when the file
- * is absent or names none. The file is a one-row table in Blizzard's
+ * The product a flavor folder's `.flavor.info` names: null when the file is
+ * absent, "" when it is present but names none (such a folder is not taken
+ * for retail by its name). The file is a one-row table in Blizzard's
  * pipe-separated layout: a header line of `Name!TYPE:size` columns
  * (`Product Flavor!STRING:0`) and a data line (`wow`); a header column whose
  * name holds "flavor" picks the value, else the first column does. A file
@@ -81,23 +82,25 @@ export function flavorProduct(
   p: PathApi = path,
 ): string | null {
   const text = probe.readText?.(p.join(flavorDir, FLAVOR_INFO)) ?? null;
-  if (!text) return null;
+  if (text === null) return null;
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"));
-  if (!lines.length) return null;
+  if (!lines.length) return "";
   let col = 0;
   let row = lines[0]!;
   const header = lines[0]!.split("|");
   if (header.some((c) => c.includes("!"))) {
-    if (lines.length < 2) return null;
+    if (lines.length < 2) return "";
     const named = header.findIndex((c) => /flavor/i.test(c.split("!")[0]!));
     col = named >= 0 ? named : 0;
     row = lines[1]!;
+  } else {
+    // no header row: the first token of the first line
+    row = row.split(/\s+/)[0]!;
   }
-  const value = (row.split("|")[col] ?? "").trim().toLowerCase();
-  return value || null;
+  return (row.split("|")[col] ?? "").trim().toLowerCase();
 }
 
 /** A flavor folder is the retail game's: its `.flavor.info` names the retail
@@ -171,7 +174,9 @@ export function resolveWowFlavorDir(
     if (up === dir) break;
     dir = up;
     if (isFlavorDir(dir, probe, p)) return dir;
-    if (isInstallRoot(dir, probe, p)) return picked; // inside a root, not a flavor
+    // inside an install root but in no flavor folder (Data\…): the retail one
+    if (isInstallRoot(dir, probe, p))
+      return retailFlavorsOf(dir, probe, p)[0] ?? picked;
   }
   return picked;
 }

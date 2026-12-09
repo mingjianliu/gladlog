@@ -131,7 +131,7 @@ describe("flavorProduct", () => {
     ]);
     expect(flavorProduct("/a/_retail_", probe)).toBe("wow");
     expect(flavorProduct("/a/_classic_era_", probe)).toBe("wow_classic_era");
-    expect(flavorProduct("/a/_empty_", probe)).toBeNull();
+    expect(flavorProduct("/a/_empty_", probe)).toBe(""); // present, names none
     expect(flavorProduct("/a/_none_", probe)).toBeNull();
   });
 });
@@ -220,7 +220,7 @@ describe("review cases (codex 85-tk-L14-T577-1)", () => {
     expect(flavorProduct("/a/_retail_", probe)).toBe("wow");
     expect(flavorProduct("/a/_x_", probe)).toBe("wow_classic_era");
     expect(flavorProduct("/a/_y_", probe)).toBe("wowt");
-    expect(flavorProduct("/a/_z_", probe)).toBeNull();
+    expect(flavorProduct("/a/_z_", probe)).toBe(""); // header row only
     const root = W("C:/Program Files (x86)/World of Warcraft");
     const win = fsOf(
       [
@@ -331,5 +331,31 @@ describe("review cases (codex 85-tk-L14-T577-1)", () => {
     expect(
       detectWowDirCandidates({ platform: "win32", probe, drives: ["C"] }),
     ).toEqual([W("C:/World of Warcraft/_retail_")]);
+  });
+
+  it("-1b #1 a saved folder inside the install root but outside any flavor folder reads the retail Logs", () => {
+    const root = "/g/World of Warcraft";
+    const probe = fsOf([
+      [`${root}/.build.info`, "x"],
+      `${root}/_retail_/Logs`,
+      `${root}/Data/data`,
+    ]);
+    expect(resolveLogsDir(`${root}/Data/data`, probe)).toBe(
+      `${root}/_retail_/Logs`,
+    );
+  });
+
+  it("-1b #4 a .flavor.info naming no product does not let the folder name vouch for retail", () => {
+    const root = "/Applications/World of Warcraft";
+    const probe = fsOf([
+      [`${root}/_retail_/.flavor.info`, "Product Flavor!STRING:0\r\n"],
+      `${root}/_retail_/Logs`,
+    ]);
+    expect(detectWowDirCandidates({ platform: "darwin", probe })).toEqual([]);
+  });
+
+  it("-1b #5 a header-less file reads its first token", () => {
+    const probe = fsOf([["/a/_retail_/.flavor.info", "wow extra\n"]]);
+    expect(flavorProduct("/a/_retail_", probe)).toBe("wow");
   });
 });
