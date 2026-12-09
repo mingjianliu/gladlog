@@ -3357,6 +3357,11 @@ const INDEX_A: PredicateRow[] = [
     mod: advancedActions,
   },
   {
+    file: `${A}/utils/advancedActions.ts`,
+    symbol: "neitherScaleHpRows",
+    mod: advancedActions,
+  },
+  {
     file: `${A}/utils/arenaLeave.ts`,
     symbol: "arenaLeave",
     mod: arenaLeave,
