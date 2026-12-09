@@ -5,15 +5,23 @@ import { checkParserInvariants } from "../src/invariants";
 import type { GladMatch, GladMatchBase } from "../src/l3/model";
 import { synthArenaLog } from "../src/testing/synthLog";
 
-function parseSynth(): GladMatch {
-  const parser = new GladLogParser();
+function parseSynth(opts?: {
+  timezone?: string;
+  lines?: string[];
+}): GladMatch {
+  const parser = new GladLogParser({ timezone: opts?.timezone });
   let match: GladMatch | null = null;
   parser.on("match", (m) => (match = m));
-  for (const line of synthArenaLog().split("\n")) parser.push(line);
+  for (const line of opts?.lines ?? synthArenaLog().split("\n"))
+    parser.push(line);
   parser.end();
   if (!match) throw new Error("synth log did not produce a match");
   return match;
 }
+
+/** A zone no test host runs in (UTC+14, no DST): parsing the synth log's
+ *  unsigned-offset lines in it moves every timestamp off the host's reading. */
+const FOREIGN_ZONE = "Pacific/Kiritimati";
 
 describe("A2 parser 不变量", () => {
   it("合成日志:零违规(锁死物性断言)", () => {
@@ -136,5 +144,54 @@ describe("A2 parser 不变量", () => {
     clone.units[anyId]!.ownerId = "Pet-0-404";
     const v = checkParserInvariants(clone);
     expect(v.some((x) => x.code === "pet-owner-resolves")).toBe(true);
+  });
+
+  describe("line-resolves re-reads in the parse's own zone (T567)", () => {
+    it("records the explicit zone, and \"local\" without one", () => {
+      expect(parseSynth().timezone).toBe("local");
+      expect(parseSynth({ timezone: FOREIGN_ZONE }).timezone).toBe(
+        FOREIGN_ZONE,
+      );
+    });
+
+    it("explicit zone ≠ host zone: zero violations", () => {
+      const m = parseSynth({ timezone: FOREIGN_ZONE });
+      // the zone really moved the timestamps, or this test proves nothing
+      expect(m.startTime).not.toBe(parseSynth().startTime);
+      expect(checkParserInvariants(m)).toEqual([]);
+    });
+
+    it("a wrong line under an explicit zone still fails", () => {
+      const m = parseSynth({ timezone: FOREIGN_ZONE });
+      const clone = JSON.parse(JSON.stringify(m)) as GladMatchBase;
+      const u = Object.values(clone.units).find(
+        (x) => x.damageOut.length > 0,
+      )!;
+      u.damageOut[0]!.lineIndex = (u.damageOut[0]!.lineIndex ?? 0) + 1;
+      expect(
+        checkParserInvariants(clone).some((x) => x.code === "line-resolves"),
+      ).toBe(true);
+    });
+
+    it("a recorded zone that is not the parse's still fails (the re-read follows the record)", () => {
+      const clone = JSON.parse(
+        JSON.stringify(parseSynth({ timezone: FOREIGN_ZONE })),
+      ) as GladMatchBase;
+      clone.timezone = "local";
+      expect(
+        checkParserInvariants(clone).some((x) => x.code === "line-resolves"),
+      ).toBe(true);
+    });
+
+    it("control: a signed-offset log reads the same in any zone", () => {
+      const signed = synthArenaLog()
+        .split("\n")
+        .map((l) => l.replace("  ", "-5  "));
+      const host = parseSynth({ lines: signed });
+      const foreign = parseSynth({ lines: signed, timezone: FOREIGN_ZONE });
+      expect(foreign.startTime).toBe(host.startTime);
+      expect(checkParserInvariants(host)).toEqual([]);
+      expect(checkParserInvariants(foreign)).toEqual([]);
+    });
   });
 });

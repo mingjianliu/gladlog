@@ -41,7 +41,7 @@ export class GladLogParser {
     this.segmenter.onMatch((seg, end) => {
       this.emit("matchSegment", seg);
       try {
-        const m = buildMatch(seg, end);
+        const m = buildMatch(seg, end, this.timezone);
         this.emit("match", m);
       } catch {
         this.emit("diagnostic", { code: "BUILD_FAILED" });
@@ -51,7 +51,7 @@ export class GladLogParser {
     this.segmenter.onShuffle((s) => {
       this.emit("shuffleSegments", s);
       try {
-        const shuffle = buildShuffle(s);
+        const shuffle = buildShuffle(s, this.timezone);
         this.emit("shuffle", shuffle);
       } catch {
         this.emit("diagnostic", { code: "BUILD_FAILED" });

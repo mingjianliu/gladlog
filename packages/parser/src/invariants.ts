@@ -1,5 +1,6 @@
 import { parseLine } from "./l1/parseLine";
 import type { GladMatchBase, GladUnit } from "./l3/model";
+import { parseOptionsOf } from "./l3/timezone";
 
 /**
  * A2 parser invariants (verifiability roadmap): physical assertions that must
@@ -73,6 +74,8 @@ const EVENT_ARRAYS = [
 
 export function checkParserInvariants(m: GladMatchBase): InvariantViolation[] {
   const out: InvariantViolation[] = [];
+  // the re-read below reads each line in the parse's own zone (T567)
+  const reparseOpts = parseOptionsOf(m);
 
   if (!(m.startTime < m.endTime)) {
     out.push({
@@ -177,7 +180,7 @@ export function checkParserInvariants(m: GladMatchBase): InvariantViolation[] {
         continue;
       }
       const raw = m.rawLines[e.lineIndex];
-      const reparsed = raw === undefined ? null : parseLine(raw);
+      const reparsed = raw === undefined ? null : parseLine(raw, reparseOpts);
       // healAbsorbsIn stores decoded fields only, no eventName; its source line
       // is always a SPELL_HEAL_ABSORBED. Without this the check compared
       // undefined against the line and flagged every such unit (23 on a

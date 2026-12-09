@@ -8,6 +8,7 @@ import { classIdOf } from "./data/specToClass";
 import type { GladMatch, GladShuffle, GladShuffleRound } from "./model";
 import { matchResult, roundWinner, shuffleResult } from "./outcome";
 import { buildRoster } from "./roster";
+import { LOCAL_TIMEZONE } from "./timezone";
 
 // FNV-1a 32-bit rolling hash
 function calculateFnv1a32(lines: string[]): string {
@@ -46,7 +47,11 @@ export function sidesFromTeams(
       u.reaction = u.info.teamId === playerTeamId ? "Friendly" : "Hostile";
 }
 
-export function buildMatch(seg: Segment, end: ParsedLine): GladMatch {
+export function buildMatch(
+  seg: Segment,
+  end: ParsedLine,
+  timezone?: string,
+): GladMatch {
   const roster = buildRoster(seg.records);
   const gladUnitsMap = collectEvents(seg.records, roster);
 
@@ -107,7 +112,7 @@ export function buildMatch(seg: Segment, end: ParsedLine): GladMatch {
     linesDropped: 0,
     rawLines,
     hasAdvancedLogging,
-    timezone: "local",
+    timezone: timezoneOfParse(timezone),
     statedStartTime: statedInstantOf(seg.startLine),
   };
 }
@@ -129,6 +134,7 @@ function buildShuffleRound(
   seg: Segment,
   index: number,
   resolvedOwnerId: string | null,
+  timezone?: string,
 ): GladShuffleRound {
   const roster = buildRoster(seg.records);
   const gladUnitsMap = collectEvents(seg.records, roster);
@@ -233,12 +239,15 @@ function buildShuffleRound(
     linesDropped: 0,
     rawLines,
     hasAdvancedLogging,
-    timezone: "local",
+    timezone: timezoneOfParse(timezone),
     statedStartTime: statedInstantOf(seg.startLine),
   };
 }
 
-export function buildShuffle(close: ShuffleClose): GladShuffle {
+export function buildShuffle(
+  close: ShuffleClose,
+  timezone?: string,
+): GladShuffle {
   let ownerId: string | null = null;
   for (const roundSeg of close.rounds) {
     const rst = buildRoster(roundSeg.records);
@@ -252,7 +261,7 @@ export function buildShuffle(close: ShuffleClose): GladShuffle {
   // themselves have no ARENA_MATCH_END)
   const teamMmr = teamMmrOf(close.end);
   const built = close.rounds.map((roundSeg, idx) =>
-    buildShuffleRound(roundSeg, idx, ownerId),
+    buildShuffleRound(roundSeg, idx, ownerId, timezone),
   );
   // and the instant the lobby opened (its first round's), for a dated rule
   // decided once per lobby (pipeline T268)
@@ -291,6 +300,13 @@ export function buildShuffle(close: ShuffleClose): GladShuffle {
     rawLines,
     result,
   };
+}
+
+/** `GladMatchBase.timezone`: the zone the parse read unsigned-offset lines
+ * in — the explicit `GladLogParser` `timezone` option, or "local" (the host's
+ * zone) when none was given. */
+function timezoneOfParse(timezone: string | undefined): string {
+  return timezone ?? LOCAL_TIMEZONE;
 }
 
 /** The instant a parsed line states for itself (`GladMatchBase.statedStartTime`);

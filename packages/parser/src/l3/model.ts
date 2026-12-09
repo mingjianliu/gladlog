@@ -211,6 +211,10 @@ export interface GladMatchBase {
   linesDropped: number;
   rawLines: string[];
   hasAdvancedLogging: boolean;
+  /** The zone the parse read lines with an unsigned offset in: the
+   * `GladLogParser` `timezone` option, or `LOCAL_TIMEZONE` ("local", the
+   * host's zone) when none was given. A re-read of a raw line must use it
+   * (`parseOptionsOf`; invariants.ts line-resolves, pipeline T567). */
   timezone: string;
   /** The instant the segment's opening line states for itself
    * (`logLineInstantMs`, l1/statedInstant.ts: the line's wall clock by the

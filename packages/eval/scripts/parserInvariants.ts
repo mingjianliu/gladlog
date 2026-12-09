@@ -10,7 +10,11 @@
  * invariants and write down why.
  *
  * Usage:
- *   npx tsx packages/eval/scripts/parserInvariants.ts --manifest <file>
+ *   npx tsx packages/eval/scripts/parserInvariants.ts --manifest <file> [--timezone <IANA zone>]
+ *
+ * `--timezone` parses with an explicit zone (GladLogParser's `timezone`
+ * option) instead of the host's; run it under a different host `TZ` to check
+ * that the line-resolves re-read follows the parse's zone (T567).
  */
 
 import {
@@ -21,21 +25,23 @@ import {
 
 import { forEachLogFileLine, readManifest } from "../src/corpus/logLines";
 
-function parseArgs(): { manifest: string } {
+function parseArgs(): { manifest: string; timezone?: string } {
   const args = process.argv.slice(2);
   let manifest = "";
+  let timezone: string | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--manifest") manifest = args[i + 1] ?? "";
+    if (args[i] === "--timezone") timezone = args[i + 1] || undefined;
   }
   if (!manifest) {
     console.error("Error: --manifest <file> is required");
     process.exit(1);
   }
-  return { manifest };
+  return { manifest, timezone };
 }
 
 async function main() {
-  const { manifest } = parseArgs();
+  const { manifest, timezone } = parseArgs();
   const logPaths = readManifest(manifest);
 
   const byCode = new Map<string, { count: number; samples: string[] }>();
@@ -59,7 +65,7 @@ async function main() {
   for (const logPath of logPaths) {
     // Archive logs are .gz: read as utf-8 they parse to zero combats and the
     // scan used to print "zero violations" over nothing (2026-09-23).
-    const parser = new GladLogParser();
+    const parser = new GladLogParser({ timezone });
     parser.on("match", (m) => record(m.id, m));
     parser.on("shuffle", (s) => {
       for (const r of s.rounds) record(`${r.id}#r${r.sequenceNumber}`, r);
