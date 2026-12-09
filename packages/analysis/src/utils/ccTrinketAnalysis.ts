@@ -947,6 +947,67 @@ export const REPOSITIONING_SPELL_IDS = new Map<string, string>([
   ["24858", "Moonkin Form"],
 ]);
 
+/** How long after a repositioning press its aura may be logged on the
+ * presser (`mobilityPressAura`). */
+export const MOBILITY_AURA_LEAD_MS = 500;
+
+/**
+ * T547 (GH #268 C): the aura a repositioning press put on its presser and
+ * when that aura ended. The aura is the first APPLIED / REFRESH on the
+ * player, from them or a summon of theirs (Wind Rush Totem), within
+ * `MOBILITY_AURA_LEAD_MS` after the press, of the press's own id or with an
+ * English name that starts with the move's (Divine Steed 190784 → 221883 /
+ * 254471, Wind Rush Totem → Wind Rush). It ends at its next REMOVED, else
+ * after its official length (`buffFullDurationForCaster`; unknown = open).
+ * Undefined = the press left no aura on them (Roll, Gust of Wind, an Angel's
+ * Feather not stepped on yet).
+ */
+export function mobilityPressAura(
+  player: Pick<
+    ICombatUnit,
+    "id" | "auraEvents" | "spec" | "info" | "spellCastEvents"
+  >,
+  press: { spellId?: string | null; logLine: { timestamp: number } },
+  isOwnSource: (srcId: string | undefined) => boolean,
+): { fromMs: number; untilMs: number } | undefined {
+  const pressMs = press.logLine.timestamp;
+  const stem = (REPOSITIONING_SPELL_IDS.get(press.spellId ?? "") ?? "").replace(
+    / Totem$/,
+    "",
+  );
+  const rows = player.auraEvents ?? [];
+  const applied = rows.find(
+    (a) =>
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+      a.destUnitId === player.id &&
+      a.logLine.timestamp >= pressMs &&
+      a.logLine.timestamp <= pressMs + MOBILITY_AURA_LEAD_MS &&
+      isOwnSource(a.srcUnitId) &&
+      (a.spellId === press.spellId ||
+        (stem !== "" &&
+          getEnglishSpellName(a.spellId ?? "", a.spellName ?? "").startsWith(
+            stem,
+          ))),
+  );
+  if (!applied?.spellId) return undefined;
+  const fromMs = applied.logLine.timestamp;
+  const removed = rows.find(
+    (a) =>
+      a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      a.spellId === applied.spellId &&
+      a.destUnitId === player.id &&
+      a.logLine.timestamp >= fromMs,
+  );
+  const official = buffFullDurationForCaster(applied.spellId, player, fromMs);
+  return {
+    fromMs,
+    untilMs:
+      removed?.logLine.timestamp ??
+      (official === undefined ? Infinity : fromMs + official * 1000),
+  };
+}
+
 /** the repositions by name — a buff they leave carries its own id
  * (Angel's Feather 121536 → 121557) */
 const REPOSITIONING_NAMES: ReadonlySet<string> = new Set(
@@ -7101,6 +7162,32 @@ function analyzePlayerCCAndTrinketUncached(
           // the Roll / Shadowmeld). With no landing logged the ±1.5 s
           // reading stands (the trap nobody stepped on: 8, undecidable).
           const goOffMs = isGroundCC ? firstGoOffMs(enemy, cast) : undefined;
+          // T547 (GH #268 C; user 2026-12-08: "只修光环已结束的"): a move
+          // that put an aura on the player, pressed before the control hit,
+          // whose aura was over by then did not carry them out of it — the
+          // line would read "<move> active" for an aura already gone
+          // (1215 1e2d3b73 r0 1:07: a Wild Charge over 0.29 s before the
+          // Freezing Trap sprang; 605 b4473d67 r0 2:52: Shadowmeld over 0.18 s before a Capacitor
+          // Totem's pulse). Read at the go-off, else at the hit of a control
+          // that is not a ground one; a ground control that caught nobody
+          // has no hit instant, and a press after the hit keeps the
+          // `pressed +N.Ns` reading (user ruling 2026-10-27).
+          const auraJudgeMs = goOffMs ?? (isGroundCC ? undefined : hit.ms);
+          const mobilityAuraOverBeforeHit = (e: {
+            spellId?: string | null;
+            logLine: { timestamp: number };
+          }): boolean => {
+            if (auraJudgeMs === undefined) return false;
+            if (e.logLine.timestamp > auraJudgeMs) return false;
+            const aura = mobilityPressAura(
+              player,
+              e,
+              (src) =>
+                src === player.id ||
+                unitsById.get(src ?? "")?.ownerId === player.id,
+            );
+            return aura !== undefined && aura.untilMs < auraJudgeMs;
+          };
           const mobilityCast = player.spellCastEvents.find(
             (e) =>
               e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -7115,7 +7202,8 @@ function analyzePlayerCCAndTrinketUncached(
               (!TARGET_BOUND_MOBILITY_IDS.has(e.spellId) ||
                 !e.destUnitId ||
                 e.destUnitId === "0000000000000000" ||
-                e.destUnitId === player.id),
+                e.destUnitId === player.id) &&
+              !mobilityAuraOverBeforeHit(e),
           );
           if (
             mobilityCast &&
