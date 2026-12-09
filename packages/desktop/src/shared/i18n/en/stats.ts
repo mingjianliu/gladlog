@@ -49,6 +49,7 @@ export const enStats = {
     "No stable patterns yet — once more matches are analyzed (the same problem {hits}+ times within {window} matches) they show up here automatically.",
   "stats.result.win": "Win",
   "stats.result.loss": "Loss",
+  "stats.result.draw": "3-3 draw",
   "stats.notebook.markFixed": "Mark as fixed",
   "stats.notebook.markRecurring": "Mark as still doing it",
   "stats.notebook.openMatch": "Open match →",

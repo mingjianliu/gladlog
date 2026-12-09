@@ -39,6 +39,7 @@ export const zhStats = {
     "还没有稳定模式 —— 分析的对局多了(同类问题近 {window} 场出现 {hits} 次以上)会自动出现在这里。",
   "stats.result.win": "胜",
   "stats.result.loss": "负",
+  "stats.result.draw": "3-3 平局",
   "stats.notebook.markFixed": "标记为已改进",
   "stats.notebook.markRecurring": "标记为还在犯",
   "stats.notebook.openMatch": "打开该场 →",

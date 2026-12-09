@@ -80,6 +80,10 @@ export interface Dashboard {
 }
 
 const isWin = (m: StoredMatchMeta): boolean => m.result.toLowerCase() === "win";
+/** A drawn Solo Shuffle lobby (parser T619, ruling R172): the recorder went
+ * 3-3. */
+const isDraw = (m: StoredMatchMeta): boolean =>
+  m.result.toLowerCase() === "draw";
 
 export function periodStart(period: DashPeriod, now: number): number {
   if (period === "all") return 0;
@@ -121,13 +125,9 @@ export function deriveDashboard(
   let rateGames = 0;
   let rateWins = 0;
   for (const m of rows) {
-    if (m.kind === "shuffle" && m.roundStats && m.roundStats.length > 0) {
-      rateGames += m.roundStats.length;
-      rateWins += m.roundStats.filter((r) => r.win).length;
-    } else {
-      rateGames++;
-      if (isWin(m)) rateWins++;
-    }
+    const r = rateOf(m);
+    rateGames += r.n;
+    rateWins += r.w;
   }
 
   const durations = rows
@@ -355,11 +355,14 @@ function rateOf(m: StoredMatchMeta): { w: number; n: number; perRound: boolean }
       perRound: true,
     };
   }
+  // T620 (ruling R172): a drawn lobby with no rounds stored is 3 of 6
+  if (m.kind === "shuffle" && isDraw(m)) return { w: 3, n: 6, perRound: true };
   return { w: isWin(m) ? 1 : 0, n: 1, perRound: false };
 }
 
 /** 1 / 0 / -1: won, even (a 3-3 lobby), lost. A shuffle lobby is judged by
- * its rounds, never by the lobby-level `result`. */
+ * its rounds when they are stored, else by its `result` (a "Draw" is even,
+ * T620). */
 export function matchOutcome(m: StoredMatchMeta): 1 | 0 | -1 {
   const r = rateOf(m);
   if (!r.perRound) return r.w ? 1 : -1;

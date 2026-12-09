@@ -7,7 +7,7 @@ import { startAutoAnalyzeListener } from "./batch/autoAnalyze";
 import { bridge } from "./bridge";
 import { AdvancedLoggingHelp } from "./components/AdvancedLoggingHelp";
 import { BatchAnalyzeBar } from "./components/BatchAnalyzeBar";
-import { deriveRatingDeltas } from "./components/dashboard";
+import { deriveRatingDeltas, matchOutcome } from "./components/dashboard";
 import { DevPanel } from "./components/DevPanel";
 import { ImportButton } from "./components/ImportButton";
 import {
@@ -520,13 +520,13 @@ export default function App({
       else groups.push({ key, label: dayLabel(d), summary: "", items: [m] });
     }
     for (const g of groups) {
-      const wins = g.items.filter((m) =>
-        m.result.toLowerCase().startsWith("win"),
-      ).length;
+      // T620: a lobby is won, lost or even by matchOutcome (a 3-3 Solo
+      // Shuffle is neither); `n` still counts every match of the day
+      const outcomes = g.items.map(matchOutcome);
       g.summary = t("matchList.group.summary", {
         n: g.items.length,
-        wins,
-        losses: g.items.length - wins,
+        wins: outcomes.filter((o) => o > 0).length,
+        losses: outcomes.filter((o) => o < 0).length,
       });
     }
     return groups;

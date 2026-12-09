@@ -81,6 +81,15 @@ const minMax = (values: number[]): [number, number] => {
 const rateBarColor = (pct: number): string =>
   pct >= 55 ? "var(--win)" : pct <= 45 ? "var(--loss)" : "#9397ab";
 
+/** The notebook entry's result label: a drawn Solo Shuffle lobby (the
+ * recorder went 3-3, ruling R172) is neither a win nor a loss (T620). */
+export function notebookResultKey(result: string): MessageKey {
+  const r = result.toLowerCase();
+  if (r === "win") return "stats.result.win";
+  if (r === "draw") return "stats.result.draw";
+  return "stats.result.loss";
+}
+
 function RatingCurve({
   series,
 }: {
@@ -820,7 +829,7 @@ export function StatsDashboard({
                                   "")
                                 : (e.bracket ?? "")}
                               {e.result
-                                ? ` · ${e.result.toLowerCase() === "win" ? t("stats.result.win") : t("stats.result.loss")}`
+                                ? ` · ${t(notebookResultKey(e.result))}`
                                 : ""}
                             </span>
                             <span

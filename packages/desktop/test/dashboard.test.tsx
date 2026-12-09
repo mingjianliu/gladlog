@@ -625,3 +625,36 @@ describe("战绩页:专精头像 + 按角色的错题本", () => {
     ]);
   });
 });
+
+describe("3-3 的单排算平局(T620,裁决 R172)", () => {
+  const draw = (over: Partial<StoredMatchMeta> = {}) =>
+    meta({ kind: "shuffle", bracket: "Rated Solo Shuffle", result: "Draw", ...over });
+  it("没存逐轮记录的平局:既不算胜也不算负,胜率按 6 轮里 3 胜", () => {
+    expect(matchOutcome(draw())).toBe(0);
+    const d = deriveDashboard([draw(), meta({ result: "win" })], "all", NOW);
+    expect([d.rateWins, d.rateGames]).toEqual([3 + 1, 6 + 1]);
+  });
+  it("有逐轮记录时仍按轮算(3-3 本来就是平)", () => {
+    const rounds = [true, false, true, false, true, false].map((win) => ({
+      win,
+      enemySpecIds: [64],
+    })) as unknown as StoredMatchMeta["roundStats"];
+    expect(matchOutcome(draw({ roundStats: rounds }))).toBe(0);
+    expect(matchOutcome(meta({ kind: "shuffle", result: "Lose", roundStats: rounds }))).toBe(0);
+  });
+  it("普通对局照旧:win → 胜,其余 → 负", () => {
+    expect(matchOutcome(meta({ result: "win" }))).toBe(1);
+    expect(matchOutcome(meta({ result: "Lose" }))).toBe(-1);
+  });
+});
+
+describe("错题本条目的胜负标签(T620)", () => {
+  it("Draw → 3-3 平局,不再显示为负", async () => {
+    const { notebookResultKey } = await import(
+      "../src/renderer/src/components/StatsDashboard"
+    );
+    expect(notebookResultKey("Draw")).toBe("stats.result.draw");
+    expect(notebookResultKey("Win")).toBe("stats.result.win");
+    expect(notebookResultKey("Lose")).toBe("stats.result.loss");
+  });
+});
