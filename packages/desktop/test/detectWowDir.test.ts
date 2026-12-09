@@ -6,10 +6,12 @@ import {
   type FsProbe,
   resolveLogsDir,
   resolveWowFlavorDir,
+  responsiveWindowsDrives,
+  WIN_DRIVES,
 } from "../src/main/detectWowDir";
 
-/** A fake filesystem: `files` maps a file path to its text; every folder
- * listed, and every parent of a listed path, exists. */
+/** A fake filesystem: an entry with text is a file, a bare entry a folder;
+ * every parent of an entry is a folder. */
 const fsOf = (
   entries: Array<string | [string, string]>,
   p: typeof path.posix | typeof path.win32 = path.posix,
@@ -26,6 +28,7 @@ const fsOf = (
   }
   return {
     exists: (x) => all.has(x),
+    isDir: (x) => all.has(x) && !texts.has(x),
     readText: (x) => texts.get(x) ?? null,
     listDir: (x) =>
       [...all]
@@ -34,6 +37,8 @@ const fsOf = (
   };
 };
 const W = (s: string) => s.replace(/\//g, "\\");
+/** `.flavor.info` as the launcher writes it: a header row and a value row. */
+const BPSV = (product: string) => `Product Flavor!STRING:0\r\n${product}\r\n`;
 
 describe("detectWowDirCandidates", () => {
   it("win32: an install with Logs is found; one without Logs is not", () => {
@@ -67,7 +72,7 @@ describe("detectWowDirCandidates", () => {
     const probe = fsOf(
       [
         W("C:/Program Files (x86)/World of Warcraft/_retail_/Logs"), // no .flavor.info
-        [W("D:/World of Warcraft/_retail_/.flavor.info"), "wow\n"],
+        [W("D:/World of Warcraft/_retail_/.flavor.info"), BPSV("wow")],
         W("D:/World of Warcraft/_retail_/Logs"),
         // a retail game in an oddly named folder, recognised by its product
         [W("F:/World of Warcraft/_live_/.flavor.info"), "#Flavor\nwow\n"],
@@ -198,5 +203,133 @@ describe("resolveWowFlavorDir / resolveLogsDir", () => {
     expect(resolveLogsDir(W("D:/WoW"), probe, path.win32)).toBe(
       W("D:/WoW/_retail_/Logs"),
     );
+  });
+});
+
+describe("review cases (codex 85-tk-L14-T577-1)", () => {
+  it("#1 the two-line .flavor.info (header + value) names the product, not the header", () => {
+    const probe = fsOf([
+      ["/a/_retail_/.flavor.info", BPSV("wow")],
+      [
+        "/a/_x_/.flavor.info",
+        "Product Flavor!STRING:0|Other!DEC:4\nwow_classic_era|3\n",
+      ],
+      ["/a/_y_/.flavor.info", "Other!DEC:4|Product Flavor!STRING:0\n3|wowt\n"],
+      ["/a/_z_/.flavor.info", "Product Flavor!STRING:0\n"],
+    ]);
+    expect(flavorProduct("/a/_retail_", probe)).toBe("wow");
+    expect(flavorProduct("/a/_x_", probe)).toBe("wow_classic_era");
+    expect(flavorProduct("/a/_y_", probe)).toBe("wowt");
+    expect(flavorProduct("/a/_z_", probe)).toBeNull();
+    const root = W("C:/Program Files (x86)/World of Warcraft");
+    const win = fsOf(
+      [
+        [W(`${root}/_retail_/.flavor.info`), BPSV("wow")],
+        W(`${root}/_retail_/Logs`),
+      ],
+      path.win32,
+    );
+    expect(detectWowDirCandidates({ platform: "win32", probe: win })).toEqual([
+      W(`${root}/_retail_`),
+    ]);
+    expect(resolveLogsDir(root, win, path.win32)).toBe(
+      W(`${root}/_retail_/Logs`),
+    );
+  });
+
+  it("#2 a picked folder with its own Logs is kept, whatever its siblings are named", () => {
+    const probe = fsOf(["/home/u/archives/Logs", "/home/u/_retail_/notes"]);
+    expect(resolveLogsDir("/home/u/archives", probe)).toBe(
+      "/home/u/archives/Logs",
+    );
+    // nor does a bare `_retail_` sibling make the parent an install for a pick below it
+    expect(
+      resolveLogsDir(
+        "/home/u/stuff/x",
+        fsOf(["/home/u/stuff/x", "/home/u/_retail_/n"]),
+      ),
+    ).toBe("/home/u/stuff/x");
+  });
+
+  it("#2 a log folder the player keeps inside the install stays theirs", () => {
+    const probe = fsOf([
+      "/g/WoW/_retail_/Logs",
+      "/g/WoW/_retail_/MyArchive/Logs",
+    ]);
+    expect(resolveLogsDir("/g/WoW/_retail_/MyArchive", probe)).toBe(
+      "/g/WoW/_retail_/MyArchive/Logs",
+    );
+    // a folder inside the install without its own Logs still walks up
+    expect(
+      resolveLogsDir(
+        "/g/WoW/_retail_/Screenshots",
+        fsOf(["/g/WoW/_retail_/Logs", "/g/WoW/_retail_/Screenshots"]),
+      ),
+    ).toBe("/g/WoW/_retail_/Logs");
+  });
+
+  it("#3 a leftover _retail_ does not hide a confirmed retail folder with Logs", () => {
+    const root = "/Applications/World of Warcraft";
+    const probe = fsOf([
+      `${root}/_retail_/Interface`,
+      [`${root}/_live_/.flavor.info`, BPSV("wow")],
+      `${root}/_live_/Logs`,
+    ]);
+    expect(detectWowDirCandidates({ platform: "darwin", probe })).toEqual([
+      `${root}/_live_`,
+    ]);
+    expect(resolveLogsDir(root, probe)).toBe(`${root}/_live_/Logs`);
+  });
+
+  it("#5 a confirmed flavor folder named without underscores is found from its root", () => {
+    const root = W("D:/World of Warcraft");
+    const probe = fsOf(
+      [[W(`${root}/Live/.flavor.info`), BPSV("wow")], W(`${root}/Live/Logs`)],
+      path.win32,
+    );
+    expect(detectWowDirCandidates({ platform: "win32", probe })).toEqual([
+      W(`${root}/Live`),
+    ]);
+    expect(resolveLogsDir(root, probe, path.win32)).toBe(
+      W(`${root}/Live/Logs`),
+    );
+  });
+
+  it("#6 a file named Logs is not a log folder", () => {
+    const root = "/Applications/World of Warcraft";
+    const probe = fsOf([
+      [`${root}/_retail_/Logs`, "not a folder"],
+      `${root}/_retail_/Interface`,
+    ]);
+    expect(detectWowDirCandidates({ platform: "darwin", probe })).toEqual([]);
+  });
+
+  it("#4 drive roots that do not answer in time are skipped, and none blocks the others", async () => {
+    vi.useFakeTimers();
+    try {
+      const stat = (root: string) =>
+        root === "Z:\\"
+          ? new Promise(() => {}) // a disconnected mapped drive: never answers
+          : root === "C:\\" || root === "D:\\"
+            ? Promise.resolve({})
+            : Promise.reject(new Error("ENOENT"));
+      const pending = responsiveWindowsDrives(stat, 1500);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(await pending).toEqual(["C", "D"]);
+      expect(WIN_DRIVES).not.toContain("A");
+    } finally {
+      vi.useRealTimers();
+    }
+    const probe = fsOf(
+      [
+        W("E:/World of Warcraft/_retail_/Logs"),
+        W("C:/World of Warcraft/_retail_/Logs"),
+      ],
+      path.win32,
+    );
+    // only the drives main found responsive are scanned
+    expect(
+      detectWowDirCandidates({ platform: "win32", probe, drives: ["C"] }),
+    ).toEqual([W("C:/World of Warcraft/_retail_")]);
   });
 });

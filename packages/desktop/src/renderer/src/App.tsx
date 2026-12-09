@@ -132,8 +132,24 @@ export default function App({
   useEffect(() => {
     const logs = bridge()?.logs;
     let useSnapshot = true;
-    const apply = (s: LogsStatusSnapshot | null) =>
+    let dirKnown = false;
+    const apply = (s: LogsStatusSnapshot | null) => {
       setQuarantinedFile(s?.watching ? s.latestQuarantinedFile : undefined);
+      // T577: main looks for an install after the window opens, so the
+      // folder can be found after the settings were first read; the watcher
+      // starting is the moment to read it again (once).
+      if (s?.watching && !dirKnown) {
+        dirKnown = true;
+        try {
+          void bridge()
+            .settings.get()
+            .then((x) => setWowDir((cur) => cur ?? x.wowDirectory))
+            .catch(() => {});
+        } catch {
+          /* the test stub may not have a settings surface */
+        }
+      }
+    };
     const unsubscribe = logs?.onStatusChanged?.((s) => {
       useSnapshot = false;
       apply(s);

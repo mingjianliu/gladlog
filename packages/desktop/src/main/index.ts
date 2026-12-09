@@ -19,6 +19,7 @@ import {
   detectWowDirCandidates,
   realFsProbe,
   resolveLogsDir,
+  responsiveWindowsDrives,
 } from "./detectWowDir";
 import { applyE2eEnv } from "./e2eEnv";
 import { exportReportImage } from "./exportImage";
@@ -556,16 +557,30 @@ const onWorkerMessage = createWorkerMessageHandler({
 });
 
 function startMonitoring(s: GladlogSettings): void {
-  let dir = s.wowDirectory;
-  if (!dir) {
-    dir =
+  const dir = s.wowDirectory;
+  if (dir) {
+    watchWowDir(dir);
+    return;
+  }
+  // No folder yet: look for an install (T577). The drive letters are probed
+  // off the main thread with a timeout first — a disconnected mapped drive
+  // must not stall startup — and a folder the player picks meanwhile wins.
+  void (async () => {
+    const drives =
+      process.platform === "win32" ? await responsiveWindowsDrives() : [];
+    const found =
       detectWowDirCandidates({
         platform: process.platform,
         probe: realFsProbe(),
+        drives,
       })[0] ?? null;
-    if (dir) settings.save({ wowDirectory: dir });
-  }
-  if (!dir) return; // wait for the user to pick one manually
+    if (!found || settings.get().wowDirectory) return; // wait for a manual pick
+    settings.save({ wowDirectory: found });
+    watchWowDir(found);
+  })().catch((e) => log.warn(`[detectWowDir] ${String(e)}`));
+}
+
+function watchWowDir(dir: string): void {
   const config = workerConfig(dir);
   if (host) host.reconfigure(config);
   else {
