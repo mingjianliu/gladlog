@@ -645,6 +645,17 @@ function readMetaFile(
   return { state: "none" };
 }
 
+/** Is the file there? `unknown` when the lookup itself failed. */
+function fileThere(path: string): "there" | "absent" | "unknown" {
+  try {
+    statSync(path);
+    return "there";
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "absent" : "unknown";
+  }
+}
+
 function writeStagedFiles(
   stagingDir: string,
   prepared: PreparedMatch,
@@ -869,10 +880,12 @@ export class MatchStore {
       const stagingDir = join(this.rootDir, n);
       const staged = readMetaFile(join(stagingDir, "meta.json"));
       if (staged.state === "unreadable") continue;
-      const whole =
-        staged.state === "ok" &&
-        existsSync(join(stagingDir, "match.json")) &&
-        existsSync(join(stagingDir, "raw.txt"));
+      const payload = ["match.json", "raw.txt"].map((f) =>
+        fileThere(join(stagingDir, f)),
+      );
+      // "cannot tell" is not "missing": the copy stays for the next start
+      if (payload.includes("unknown")) continue;
+      const whole = staged.state === "ok" && !payload.includes("absent");
       if (!whole) {
         try {
           rmSync(stagingDir, { recursive: true, force: true });
@@ -918,17 +931,33 @@ export class MatchStore {
   commitStaged(
     staged: StagedMatch,
     opts?: {
-      /** Leave a shuffle's per-round sidecar to the startup backfill (one
-       * worker at a time) instead of starting its worker now: several
-       * commits in a row before the window is up would start one each. */
-      deferSidecar?: boolean;
+      /** A copy a previous run left behind (`takeStagedLeftBehind`), not one
+       * the worker just posted. Two differences. The match in place is read
+       * three ways: one whose meta.json names this id wins and the copy
+       * goes; one whose meta.json cannot be READ is not replaced -- the call
+       * throws and both stay for the next start (replacing would drop the
+       * analysis files beside it on a transient error); anything else is
+       * replaced. And a shuffle's per-round sidecar is left to the startup
+       * backfill (one worker at a time): several commits in a row before
+       * the window is up would start one worker each. */
+      recovered?: boolean;
     },
   ): {
     stored: boolean;
     meta: StoredMatchMeta | null;
   } {
     const { id, meta, stagingDir } = staged;
-    if (this.index.has(id) && storedMetaIntact(this.rootDir, id)) {
+    if (opts?.recovered) {
+      const inPlace = readMetaFile(
+        join(this.rootDir, safeName(id), "meta.json"),
+      );
+      if (inPlace.state === "unreadable")
+        throw new Error(`meta.json of stored match ${id} cannot be read`);
+      if (inPlace.state === "ok" && inPlace.meta.id === id) {
+        rmSync(stagingDir, { recursive: true, force: true });
+        return { stored: false, meta: this.index.get(id) ?? inPlace.meta };
+      }
+    } else if (this.index.has(id) && storedMetaIntact(this.rootDir, id)) {
       rmSync(stagingDir, { recursive: true, force: true });
       return { stored: false, meta: this.index.get(id)! };
     }
@@ -939,7 +968,7 @@ export class MatchStore {
     this.appendIndexLine(meta);
     // perf-1: build the per-round sidecar right away — the user typically opens
     // a match moments after it lands, and the worker beats the click.
-    if (meta.kind === "shuffle" && !opts?.deferSidecar)
+    if (meta.kind === "shuffle" && !opts?.recovered)
       this.queueRoundsIdxBuild(id);
     return { stored: true, meta };
   }

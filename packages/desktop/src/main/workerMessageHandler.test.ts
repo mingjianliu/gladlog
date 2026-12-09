@@ -284,7 +284,7 @@ describe("recoverStagedMatches(启动时提交上次崩溃留下的暂存对局)
     const commitStaged = vi.fn(
       (
         staged: { id: string; meta: StoredMatchMeta },
-        _opts?: { deferSidecar?: boolean },
+        _opts?: { recovered?: boolean },
       ) => {
         if (staged.id === "m2") throw new Error("EBUSY: rename");
         // m3 is already in the store
@@ -305,9 +305,9 @@ describe("recoverStagedMatches(启动时提交上次崩溃留下的暂存对局)
     expect(commitStaged).toHaveBeenCalledTimes(3);
     // the sidecar of a recovered shuffle is left to the startup backfill
     expect(commitStaged.mock.calls.map((c) => c[1])).toEqual([
-      { deferSidecar: true },
-      { deferSidecar: true },
-      { deferSidecar: true },
+      { recovered: true },
+      { recovered: true },
+      { recovered: true },
     ]);
     expect(recorder.associate.mock.calls).toEqual([[META]]);
     expect(emit.mock.calls).toEqual([

@@ -700,6 +700,27 @@ else {
         return managedRefs.processStop;
       },
     });
+    // GH #214: matches the worker staged before a crash are committed now,
+    // through the live path's own steps (recording link, announcement) --
+    // after the recorder exists, before its start-up pruning (a recording
+    // that belongs to one of them is still unlinked, and pruning unlinked
+    // chunks first could delete it) and before the worker starts and
+    // replays the log. The window may still be loading: its announcement waits for the
+    // page, as the replay's used to arrive after the worker's first parse.
+    const recovered = recoverStagedMatches({
+      store,
+      recorder,
+      emit: (ch, payload) => {
+        const wc = win?.webContents;
+        if (!wc) return;
+        if (wc.isLoading())
+          wc.once("did-finish-load", () => wc.send(ch, payload));
+        else wc.send(ch, payload);
+      },
+      logWarn: (m) => log.warn(m),
+    });
+    if (recovered > 0)
+      log.info(`[matchStore] recovered ${recovered} staged match(es)`);
     recorder.pruneNow();
     // Review Important #2: connect once at startup so a healthy setup does
     // not show "未连接" until the first match opens. Fire-and-forget -- it
@@ -746,25 +767,6 @@ else {
     // and win is created above in this same block.
     void initUpdater().catch((e) => log.error("[updater] init failed:", e));
     learning.init();
-    // GH #214: matches the worker staged before a crash are committed now,
-    // through the live path's own steps (recording link, announcement) --
-    // after the recorder exists, before the worker starts and replays the
-    // log. The window may still be loading: its announcement waits for the
-    // page, as the replay's used to arrive after the worker's first parse.
-    const recovered = recoverStagedMatches({
-      store,
-      recorder,
-      emit: (ch, payload) => {
-        const wc = win?.webContents;
-        if (!wc) return;
-        if (wc.isLoading())
-          wc.once("did-finish-load", () => wc.send(ch, payload));
-        else wc.send(ch, payload);
-      },
-      logWarn: (m) => log.warn(m),
-    });
-    if (recovered > 0)
-      log.info(`[matchStore] recovered ${recovered} staged match(es)`);
     startMonitoring(settings.get());
   });
   app.on("window-all-closed", () => {

@@ -114,7 +114,7 @@ export function recoverStagedMatches(deps: {
   let stored = 0;
   for (const staged of deps.store.takeStagedLeftBehind()) {
     try {
-      const r = deps.store.commitStaged(staged, { deferSidecar: true });
+      const r = deps.store.commitStaged(staged, { recovered: true });
       if (r.stored && r.meta) {
         stored++;
         announceStored(deps, r.meta);

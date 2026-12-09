@@ -356,7 +356,7 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
   const recover = (s: MatchStore) =>
     s
       .takeStagedLeftBehind()
-      .map((st) => s.commitStaged(st, { deferSidecar: true }));
+      .map((st) => s.commitStaged(st, { recovered: true }));
 
   it("a finished staging dir a crash left behind survives init() and commits to the same files and index row as a live commit", () => {
     const a = mkdtempSync(join(tmpdir(), "ms-st-crash-a-"));
@@ -472,7 +472,45 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
     ]);
   });
 
-  it("deferSidecar: a recovered shuffle starts no sidecar worker", () => {
+  it("an indexed match whose meta.json is `{}` and whose match.json is gone loses to the staged copy", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ms-st-bare2-"));
+    const s = new MatchStore(dir);
+    s.init();
+    s.store(withRaw("m1", 1));
+    writeFileSync(join(dir, "m1", "meta.json"), "{}");
+    rmSync(join(dir, "m1", "match.json"));
+    stageMatch(dir, withRaw("m1", 1), 31);
+    expect(recover(s).map((r) => r.stored)).toEqual([true]);
+    expect(existsSync(join(dir, "m1", "match.json"))).toBe(true);
+    expect(s.list().map((m) => m.storedAt)).toEqual([31]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "the stored match turning unreadable between the listing and the commit: the commit throws, both copies stay",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "ms-st-late-"));
+      const s = new MatchStore(dir);
+      s.init();
+      s.store(withRaw("m1", 1));
+      writeFileSync(join(dir, "m1", "analysis-v2.en.json"), "{}");
+      const good = readFileSync(join(dir, "m1", "meta.json"), "utf-8");
+      writeFileSync(join(dir, "m1", "meta.json"), "{"); // lets stageMatch stage
+      const st = stageMatch(dir, withRaw("m1", 1), 6)!;
+      writeFileSync(join(dir, "m1", "meta.json"), good);
+      const listed = s.takeStagedLeftBehind();
+      expect(listed.map((x) => x.id)).toEqual(["m1"]);
+      chmodSync(join(dir, "m1", "meta.json"), 0o000);
+      try {
+        expect(() => s.commitStaged(listed[0]!, { recovered: true })).toThrow();
+      } finally {
+        chmodSync(join(dir, "m1", "meta.json"), 0o644);
+      }
+      expect(existsSync(st.stagingDir)).toBe(true);
+      expect(existsSync(join(dir, "m1", "analysis-v2.en.json"))).toBe(true);
+    },
+  );
+
+  it("a recovered shuffle starts no sidecar worker", () => {
     const dir = mkdtempSync(join(tmpdir(), "ms-st-idx-"));
     const s = new MatchStore(dir);
     s.init();
@@ -482,7 +520,7 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
     const meta = { ...stageMatch(dir, withRaw("m1", 1), 5)!.meta };
     const staged = s.takeStagedLeftBehind()[0]!;
     staged.meta = { ...meta, kind: "shuffle" };
-    s.commitStaged(staged, { deferSidecar: true });
+    s.commitStaged(staged, { recovered: true });
     expect(queued).toBe(0);
     const again = stageMatch(dir, withRaw("m2", 2), 5)!;
     again.meta = { ...again.meta, kind: "shuffle" };
