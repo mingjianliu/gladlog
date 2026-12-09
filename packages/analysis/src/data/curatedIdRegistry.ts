@@ -1901,6 +1901,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...Object.values(r.ownAuraEndReturnEvidence ?? {}),
         ...(r.triggerSelfAuraAppliedIds ?? []),
         ...(r.triggerSelfAuraAppliedNoCastIds ?? []),
+        // pipeline T529
+        ...(r.triggerCritHitUses?.hitIds ?? []),
         ...(r.triggerEnergizeIds ?? []),
         ...(r.triggerCastDose?.byCastIds ?? []),
         ...(r.triggerCastDose ? [r.triggerCastDose.auraId] : []),

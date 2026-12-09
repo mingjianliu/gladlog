@@ -214,6 +214,18 @@ export interface IEventCooldownReduction {
   ownAuraEndObservedSelf?: Readonly<Record<string, string>>;
   /** "Entering X": the unit's own buff of these ids applied on itself. */
   triggerSelfAuraAppliedIds?: readonly string[];
+  /** "X critical strikes": one trigger per USE of the unit's own landed hits
+   * of `hitIds` (`landedHitRows`: a damage row, or a hit a shield ate whole)
+   * that holds a critical strike, at the use's first critical row. A use is
+   * the rows inside `sameUseMs` of its first one (a kick and the extra hit
+   * it triggers are one kick). A use whose rows of a `singleTargetOnlyIds`
+   * id reached more than one unit is no trigger (`critHitUseTimesMs`,
+   * pipeline T529). */
+  triggerCritHitUses?: {
+    hitIds: readonly string[];
+    sameUseMs: number;
+    singleTargetOnlyIds?: readonly string[];
+  };
   /** A proc the log shows only as the unit's own SPELL_ENERGIZE row of these
    * ids (Ace Up Your Sleeve 394120: the 4 combo points and the reset are one
    * effect, logged as the energize on the press's own millisecond). */
@@ -1592,6 +1604,34 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     creditBonus: { whileSelfAura: { auraId: "1249625", pct: 100 } },
     note: "Sharp Reflexes — Blackout Kick: Rising Sun Kick and Fists of Fury −1 s (−2 s inside Zenith)",
   },
+  // Xuen's Battlegear (392993; pipeline T529, GH #234): "Rising Sun Kick
+  // critical strikes reduce the cooldown of Fists of Fury by ${$m2/1000}
+  // sec." DB2 12.1.7.71319, effect 1 (row 1031619): 4,000 ms with
+  // PvpMultiplier 0.5 — 2 s in an arena; the talent's own class-mask effect
+  // 0 (row 1031618, +crit) covers the kick's hit 185099, Glory of the
+  // Dawn's 392959 and Rushing Wind Kick's 468179. Corpus (the issue's
+  // replays, the model's own readiness predicate): the ordinary kick's crit
+  // at 2 s, Fists of Fury re-presses earlier than the model 434 → 234 of
+  // 1,333; at 4 s a logged refusal turns ready (press 23.281 s, a fully
+  // absorbed crit 33.222 s, refused at 36.766 s and 36.960 s, cast again at
+  // 37.401 s — 4 s has it back at 36.531 s), so the PvP value stands. A
+  // single-target Rushing Wind Kick's crit 17 → 7 of 47, Glory of the Dawn's
+  // 13 → 5 of 35. One credit per kick: the kick and the Glory hit it
+  // triggers are one use (58 files: Glory's row 0–450 ms after the kick's in
+  // 258 of 348, never 600–1,000 ms) — whether a double crit pays twice is
+  // open, as is a Rushing Wind Kick that hit several targets (no credit).
+  // The talent's Spinning Crane Kick clause is not read here.
+  "392993": {
+    targets: ["113656"],
+    triggerCastIds: [],
+    triggerCritHitUses: {
+      hitIds: ["185099", "468179", "392959"],
+      sameUseMs: 600,
+      singleTargetOnlyIds: ["468179"],
+    },
+    seconds: 2,
+    note: "Xuen's Battlegear — a Rising Sun Kick critical strike: Fists of Fury −2 s (the PvP value)",
+  },
   // RESETS.
   // Zenith (1249625): "Activating Zenith resets the remaining cooldown on
   // Rising Sun Kick." A Zenith press sat between 253 | 246 of the kick's
@@ -2627,6 +2667,7 @@ export function eventTriggerTimesMs(
     | "ownAuraEndObservedSelf"
     | "ownAuraEndReturnEvidence"
     | "triggerSelfAuraAppliedIds"
+    | "triggerCritHitUses"
     | "triggerSelfAuraAppliedNoCastIds"
     | "triggerEnergizeIds"
     | "triggerCastSchoolMask"
@@ -2674,6 +2715,8 @@ export function eventTriggerTimesMs(
         appliedIds.includes(String(e.spellId))
       )
         out.push(e.logLine.timestamp);
+  if (r.triggerCritHitUses)
+    out.push(...critHitUseTimesMs(unit, r.triggerCritHitUses));
   const uncastIds = r.triggerSelfAuraAppliedNoCastIds;
   if (uncastIds?.length) {
     const castMs = unit.spellCastEvents
@@ -2839,6 +2882,44 @@ export function landedHitRows(
         hitIds.includes(String(e.spellId)),
     ),
   ];
+}
+
+/** `triggerCritHitUses`: the instant of the first critical row of each use
+ * of the unit's landed hits of `c.hitIds` that has one — none for a use
+ * whose `singleTargetOnlyIds` rows reached two or more units. */
+export function critHitUseTimesMs(
+  unit: Pick<ICombatUnit, "damageOut"> &
+    Partial<Pick<ICombatUnit, "missesOut">>,
+  c: NonNullable<IEventCooldownReduction["triggerCritHitUses"]>,
+): number[] {
+  const rows = landedHitRows(unit, c.hitIds)
+    .map((e) => ({
+      t: e.logLine.timestamp,
+      id: String(e.spellId),
+      dest: e.destUnitId,
+      crit: (e as { crit?: true }).crit === true,
+    }))
+    .sort((a, b) => a.t - b.t);
+  const out: number[] = [];
+  let use: typeof rows = [];
+  const flush = () => {
+    if (!use.length) return;
+    const wide = (c.singleTargetOnlyIds ?? []).some(
+      (id) =>
+        new Set(use.filter((r) => r.id === id).map((r) => r.dest)).size > 1,
+    );
+    const crit = use.find((r) => r.crit);
+    if (!wide && crit) out.push(crit.t);
+  };
+  for (const r of rows) {
+    if (use.length && r.t - use[0]!.t > c.sameUseMs) {
+      flush();
+      use = [];
+    }
+    use.push(r);
+  }
+  flush();
+  return out;
 }
 
 /**
