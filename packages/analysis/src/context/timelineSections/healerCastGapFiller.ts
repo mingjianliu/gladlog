@@ -149,6 +149,10 @@ export function purgePressRemovalCount(
   return Math.max(1, Math.min(cap, counted));
 }
 
+/** The longest gap a folded `[YOU] [CAST]` line bridges between two casts
+ * — the spam fold's; scan5/t554 reads it. */
+export const SPAM_FOLD_MAX_GAP_SECONDS = 30;
+
 export function emitHealerCastGapFillerEntries(
   ctx: Pick<
     TimelineCtx,
@@ -315,7 +319,6 @@ export function emitHealerCastGapFillerEntries(
   // windows (entries are time-sorted at assembly, so a fold line emitted at
   // its start second renders chronologically).
   const SPAM_FOLD_THRESHOLD = 12;
-  const SPAM_FOLD_MAX_GAP_SECONDS = 30;
   // GH #97: friendly-death windows (death − DEATH_WINDOW_S … death) where
   // the spam fold steps aside, the per-window unfold budget, and the
   // target-HP tag a per-cast line carries — the [STATE] tick's sampler at
