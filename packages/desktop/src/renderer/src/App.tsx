@@ -20,6 +20,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { SidebarSplitter } from "./components/SidebarSplitter";
 import { StatsDashboard } from "./components/StatsDashboard";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { useListWindow } from "./components/useListWindow";
 import { useT } from "./i18n/LangProvider";
 import {
   canOpenRound,
@@ -472,6 +473,27 @@ export default function App({
     return groups;
   }, [metas, filter, t]);
 
+  // T575: the list renders only the rows in view (useListWindow); a filter
+  // change or a backfill page no longer builds one row per match. Keys are
+  // the React keys; the estimates are the rendered heights (row 57.75px: the
+  // T80 measurement; date header 29.5px: 7 + 5 padding, 16.5 line, 1 border)
+  // and only stand in until a row has been measured.
+  const listEntries = useMemo(
+    () =>
+      grouped.flatMap((g) => [
+        { key: `g:${g.key}`, group: g, meta: null },
+        ...g.items.map((m) => ({ key: m.id, group: null, meta: m })),
+      ]),
+    [grouped],
+  );
+  const listKeys = useMemo(() => listEntries.map((e) => e.key), [listEntries]);
+  const estimateListEntry = useCallback(
+    (i: number) => (listEntries[i]?.group ? 29.5 : 57.75),
+    [listEntries],
+  );
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const listWindow = useListWindow(listRef, listKeys, estimateListEntry);
+
   return (
     <div className="app-container">
       <header className="app-topbar">
@@ -540,12 +562,19 @@ export default function App({
           >
             <aside className="app-sidebar">
               {quarantinedFile && (
-                <div className="app-rec-warn log-quarantine-notice" role="status">
+                <div
+                  className="app-rec-warn log-quarantine-notice"
+                  role="status"
+                >
                   {t("nav.quarantine.notice", { file: quarantinedFile })}{" "}
-                  <button onClick={() => {
-                    setDevZone("watch");
-                    setAppView("dev");
-                  }}>{t("nav.quarantine.details")}</button>
+                  <button
+                    onClick={() => {
+                      setDevZone("watch");
+                      setAppView("dev");
+                    }}
+                  >
+                    {t("nav.quarantine.details")}
+                  </button>
                 </div>
               )}
               <BatchAnalyzeBar
@@ -558,39 +587,53 @@ export default function App({
                 filter={filter}
                 onChange={setFilter}
               />
-              <ul data-testid="match-list" className="match-list">
-                {grouped.flatMap((g) => [
-                  <li key={`g:${g.key}`} className="mlr-group">
-                    <span>{g.label}</span>
-                    <span className="mlr-group-sum">{g.summary}</span>
-                  </li>,
-                  ...g.items.map((m) => (
-                    <li
-                      key={m.id}
-                      className={m.id === selectedId ? "sel" : ""}
-                      onClick={() => {
-                        if (m.id !== selectedId) beginOpen(m.id, "match");
-                        setSelectedId(m.id);
-                      }}
-                      onMouseEnter={() => prefetchMatch(m.id)}
-                    >
-                      <MatchListRow
-                        meta={m}
-                        ratingDelta={ratingDeltas.get(m.id)}
-                        checked={batchSelected.has(m.id)}
-                        onToggleCheck={() =>
-                          setBatchSelected((cur) => {
-                            const next = new Set(cur);
-                            if (next.has(m.id)) next.delete(m.id);
-                            else next.add(m.id);
-                            return next;
-                          })
-                        }
-                      />
-                    </li>
-                  )),
-                ])}
-                {hasMore && (
+              <ul
+                data-testid="match-list"
+                className="match-list"
+                ref={listRef}
+                style={{
+                  paddingTop: listWindow.padTop,
+                  paddingBottom: listWindow.padBottom,
+                }}
+              >
+                {listEntries
+                  .slice(listWindow.start, listWindow.end)
+                  .map(({ key, group: g, meta: m }) =>
+                    g ? (
+                      <li key={key} data-vkey={key} className="mlr-group">
+                        <span>{g.label}</span>
+                        <span className="mlr-group-sum">{g.summary}</span>
+                      </li>
+                    ) : m ? (
+                      <li
+                        key={key}
+                        data-vkey={key}
+                        className={m.id === selectedId ? "sel" : ""}
+                        onClick={() => {
+                          if (m.id !== selectedId) beginOpen(m.id, "match");
+                          setSelectedId(m.id);
+                        }}
+                        onMouseEnter={() => prefetchMatch(m.id)}
+                      >
+                        <MatchListRow
+                          meta={m}
+                          ratingDelta={ratingDeltas.get(m.id)}
+                          checked={batchSelected.has(m.id)}
+                          onToggleCheck={() =>
+                            setBatchSelected((cur) => {
+                              const next = new Set(cur);
+                              if (next.has(m.id)) next.delete(m.id);
+                              else next.add(m.id);
+                              return next;
+                            })
+                          }
+                        />
+                      </li>
+                    ) : null,
+                  )}
+                {/* only at the list's real end: past the window it would sit
+                    above the bottom padding, in the middle of the list */}
+                {hasMore && listWindow.end === listEntries.length && (
                   <li className="loading-more">{t("matchList.loadingMore")}</li>
                 )}
               </ul>
