@@ -691,6 +691,15 @@ describe("hpAtPress", () => {
       spellCastEvents: [u.spellCastEvents[2]],
     };
     expect(hpAtPress(alone as never, T0 + 158_218, press)).toBe(85);
+    // …nor when the heal is logged before the aura row in its ms: only the
+    // aura row's lag lets it in, so only the rule names it (T552 check,
+    // 718a8c44 r1 3:43: Fueled by Violence before Avatar's APPLIED)
+    const h0 = alone.healIn[0] as { logLine: object };
+    const before = {
+      ...alone,
+      healIn: [{ ...h0, logLine: { ...h0.logLine, lineIndex: 89 } }],
+    };
+    expect(hpAtPress(before as never, T0 + 158_218, press)).toBe(85);
   });
 
   it("fact9 D18：按键光环行与它触发的治疗同毫秒、光环行在前，也认这次治疗（4e8cabf7 1:10 Survival of the Fittest → Exhilaration）", () => {

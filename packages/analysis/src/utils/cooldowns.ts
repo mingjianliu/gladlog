@@ -2722,6 +2722,12 @@ export function hpAtPress(
         ? AURA_BEFORE_CAST_ROW_MAX_MS
         : PRESS_EFFECT_LEAD_MS;
     if (t < pressMs - leadMs || t > pressMs) continue;
+    // a direct heal only the aura row's lag lets in is the press's by the
+    // pairing rule alone, logged before or after that row (pipeline T552
+    // check, 1215 718a8c44 r1 3:43: the warrior's once-a-second Fueled by
+    // Violence 383104 logged just before Avatar's APPLIED, 56 ms before the
+    // cast row — a coincidence read as Avatar's heal, 46 % for 47 %)
+    const auraLagOnly = !periodic && pressMs - t > PRESS_EFFECT_LEAD_MS;
     const ownEffect = isOwnEffect(h);
     // …or a direct heal its own aura's row follows in the same ms (a heal
     // the press triggers under another id: Enraged Regeneration's
@@ -2977,7 +2983,7 @@ export function hpAtPress(
       // then the vial's aura row — read 26 % for a 44 % press)
       !healPressedThere &&
       !ridesHealerPress &&
-      (auraRowAfter ||
+      ((auraRowAfter && !auraLagOnly) ||
         // …or the press's aura row in a later ms, up to the cast row: the
         // same pairing a millisecond apart, so it too needs the rule
         // (pipeline T286, audit-1215 03 D1: dac75479 r5 0:13, Invigorating
