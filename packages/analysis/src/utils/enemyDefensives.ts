@@ -107,6 +107,7 @@ import {
 import { isDeferralWall } from "./incomingPressure";
 import { TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { CHANNEL_STOPPED_MAX_SHARE } from "./kickAudit";
+import { petPressedSaveRows } from "./petPressedSaves";
 import {
   isProcOwnActivationAt,
   PROC_OWN_ACTIVATION_PAIR_MS,
@@ -1579,7 +1580,12 @@ export function selfSaveCasts(
     noPressLogged?: true;
     procOwned?: true;
   }> = [];
-  for (const cast of enemy.spellCastEvents ?? []) {
+  // T549 (GH #268 E1): a save the unit's pet pressed as its own spell
+  // (Master's Call, the pet's 53271 with no 272682 row) is the unit's press
+  for (const cast of [
+    ...(enemy.spellCastEvents ?? []),
+    ...petPressedSaveRows(enemy, SELF_SAVE_IDS),
+  ]) {
     if (cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
     if (!cast.spellId || !SELF_SAVE_IDS.has(cast.spellId)) continue;
     if (isExternalSaveId(cast.spellId) && cast.destUnitId !== enemy.id)
@@ -3621,7 +3627,12 @@ export function enemyDefensiveEventsUncached(
     });
   }
 
-  for (const cast of enemy.spellCastEvents ?? []) {
+  // …the pet's press of an external-capable save on an ally included
+  // (T549: Master's Call cast by the pet on a teammate)
+  for (const cast of [
+    ...(enemy.spellCastEvents ?? []),
+    ...petPressedSaveRows(enemy, SELF_SAVE_IDS),
+  ]) {
     if (cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
     // F15 C1 (fact1215, 2026-10-16): a talent-shared wall's press that put
     // its copy on an ally (Flameshaper Obsidian Scales) is an external on

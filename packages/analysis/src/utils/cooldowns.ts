@@ -185,6 +185,7 @@ import {
   ownCooldownVariantOf,
   variantSharesCooldownAt,
 } from "./overrideVariantEra";
+import { petPressedSaveRows } from "./petPressedSaves";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
 import { fmtTime, toRenderSecond } from "./renderGrid";
@@ -6907,8 +6908,10 @@ export function extractMajorCooldownsUncached(
   const talentSets = playerTalentIdSets(unit);
   const { talentedSpellIds, pvpTalentIds } = talentSets;
   // Build a fast lookup of all spell IDs the player actually cast this match.
+  // T549 (GH #268 E1): a save the unit's pet pressed as its own spell
+  // (Master's Call, the pet's 53271 with no 272682 row) is the unit's cast
   const castSpellIds = new Set<string>(
-    unit.spellCastEvents
+    [...unit.spellCastEvents, ...petPressedSaveRows(unit, ENEMY_ONLY_SAVE_IDS)]
       .filter((e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
       .map((e) => e.spellId)
       .filter((id): id is string => id !== null),
@@ -8530,11 +8533,17 @@ function buildCooldownEntry(
   // A shift back into Tree of Life form while its buff runs logs a cast of
   // the cooldown's id and is no press (`isFormReshiftCast`; F15 C6 gave
   // 33891 a roster row, so the ledger reads its casts now).
-  const castEvents = unit.spellCastEvents.filter(
-    (e) =>
-      isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
-      !isFormReshiftCast(unit, e),
-  );
+  const castEvents = [
+    ...unit.spellCastEvents,
+    // T549: the pet's press of the unit's save (`petPressedSaveRows`)
+    ...petPressedSaveRows(unit, ENEMY_ONLY_SAVE_IDS),
+  ]
+    .filter(
+      (e) =>
+        isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
+        !isFormReshiftCast(unit, e),
+    )
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
 
   const isDefOrExternal = spell.tags.includes(SpellTag.Defensive);
   const isControl = spell.tags.includes(SpellTag.Control);
