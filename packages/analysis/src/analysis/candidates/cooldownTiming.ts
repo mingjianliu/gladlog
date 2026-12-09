@@ -2473,6 +2473,21 @@ export function cdHoardedEvents(
           cdHelpsRecipient(cd, own) &&
           cdAvailableAt(cd, point.tSec),
       );
+      const readySpellIds = ready.map((cd) => cd.spellId);
+      const freeSpan = ownerFreeSpan(point.tSec);
+      const act =
+        ownerActState?.(
+          windowFromS,
+          freeSpan.toS,
+          freeSpan.fromS,
+          readySpellIds,
+          own,
+        ) ?? null;
+      // T565 (GH #225 E14, f19caa3b r0): a press the game rejected after the
+      // owner died ("You are dead") or after the round ended is no attempt —
+      // the rejected presses are read over the window F-H5 states
+      // (`act.endS`, cut at death and the round end), not past it
+      const attemptEndS = act ? Math.min(act.endS, windowToS) : windowToS;
       const failedHits = rawStreams
         ? [...ready, ...heals].flatMap((cd) =>
             filterIntentGuardEvidence(
@@ -2480,7 +2495,7 @@ export function cdHoardedEvents(
                 rawStreams,
                 owner.id,
                 windowFromS,
-                windowToS,
+                attemptEndS,
                 Number(cd.spellId),
               ),
               // Feign Death's casts are its Survival Tactics 202748
@@ -2559,16 +2574,6 @@ export function cdHoardedEvents(
       // I05 (c): and a stun is not counted against a cooldown the game lets
       // a stunned player press (`actWindowFor`'s `stunPressable`) — the
       // stun stays in `ownerCc`, the legend says why the time still counts
-      const readySpellIds = ready.map((cd) => cd.spellId);
-      const freeSpan = ownerFreeSpan(point.tSec);
-      const act =
-        ownerActState?.(
-          windowFromS,
-          freeSpan.toS,
-          freeSpan.fromS,
-          readySpellIds,
-          own,
-        ) ?? null;
       const off = (s: number) => {
         const d = s - t;
         return `${d >= 0 ? "+" : ""}${d.toFixed(1)}`;

@@ -795,6 +795,40 @@ describe("cdHoardedEvents — signed 09-30 facts", () => {
     expect(full!.facts!.windowS).toBeUndefined();
   });
 
+  it("T565: a press rejected after the owner died is no attempt (f19caa3b r0)", () => {
+    const reject = (tSeconds: number, reason: string) => ({
+      tSeconds,
+      unitGuid: "h",
+      spellId: 33206,
+      spellName: "Pain Suppression",
+      reason,
+    });
+    // dies 2.6 s after t; one reject while alive, one after it in the
+    // client's own language (f19caa3b's printed "client reason not
+    // translated"; an English "You are dead" the guard already drops)
+    const rawStreams = {
+      available: true,
+      manaSamples: [],
+      castFailed: [
+        reject(61.2, "Can't do that while stunned"),
+        reject(62.85, "你死了"),
+      ],
+    };
+    const [e] = run(stunned(61, 61.1, 62.6), { rawStreams });
+    expect(e!.facts!.windowS).toBe("2.6");
+    // was "+1.2…+2.8s" with two attempts
+    expect(e!.facts!.attemptedAt).toBe("+1.2s");
+    // only the reject after death: no attempt at all
+    const [only] = run(stunned(61, 61.1, 62.6), {
+      rawStreams: {
+        ...rawStreams,
+        castFailed: [reject(62.85, "你死了")],
+      },
+    });
+    expect(only!.facts!.attempted).toBeUndefined();
+    expect(only!.facts!.attemptedAt).toBeUndefined();
+  });
+
   it("F-H7 / F-H9: the crisis unit's own save and another teammate's ally save are stated, not credited", () => {
     const save = (spellId: string, spellName: string, s: number) => ({
       spellId,

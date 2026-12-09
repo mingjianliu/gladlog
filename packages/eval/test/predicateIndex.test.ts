@@ -4847,6 +4847,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "checkCdHoardedOwnerFree",
     mod: promptQualityCheck,
   },
+  // pipeline T565 (GH #225 E14): the rejected presses stay inside windowS
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkCdHoardedAttemptInWindow",
+    mod: promptQualityCheck,
+  },
   {
     file: `${A}/utils/cannotCastIntervals.ts`,
     symbol: "namedCannotCastIntervals",

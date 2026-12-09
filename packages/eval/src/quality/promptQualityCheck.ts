@@ -7113,6 +7113,36 @@ export function checkCdHoardedOwnerFree(lines: string[]): string[] {
 }
 
 /**
+ * Pipeline T565 (GH #225 E14, f19caa3b r0): a cd-hoarded row's rejected
+ * presses (`attemptedAt`, offsets from `facts.t`) lie inside the window the
+ * row states — `windowS` when the owner's death or the round end cut it
+ * (F-H5). The Devastation Evoker died at 0:44.6 and an Obsidian Scales
+ * rejected at 0:44.85 ("You are dead") printed `attemptedAt=+2.9s` beside
+ * `windowS=2.6`. Both numbers are offsets from the same `t` printed to one
+ * decimal, so a row the producer may print (a reject at or before the cut)
+ * always passes. Before, at 0.3.2 8343697bf: 605 3 | 1215 1 rows.
+ */
+export function checkCdHoardedAttemptInWindow(lines: string[]): string[] {
+  const failures: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.includes("type=cd-hoarded ")) continue;
+    const m = line.match(MENU_LINE_FACTS);
+    if (!m) continue;
+    const f = parseFactsBlock(m[1]!);
+    const at = f["attemptedAt"];
+    const windowS = f["windowS"];
+    if (at === undefined || windowS === undefined) continue;
+    const last = Number(at.replace(/s$/, "").split("…").at(-1));
+    if (last > Number(windowS))
+      failures.push(
+        `line ${i + 1}: cd-hoarded attemptedAt=${at} reaches past the row's windowS=${windowS} — a press rejected after the owner died or the round ended is no attempt (T565)`,
+      );
+  }
+  return failures;
+}
+
+/**
  * kick-eaten `postKick` lists refused presses in three kinds of clause, each
  * with its count and the presses (`Spell×n +a/+b s`, one offset per press):
  *   pressed Nx but rejected (…)                                   — "not ready"
@@ -9311,6 +9341,7 @@ export function checkMatch(
   hardFailures.push(...checkCjkLeak(lines));
   hardFailures.push(...checkKickWaitedOutConsistency(lines));
   hardFailures.push(...checkCdHoardedOwnerFree(lines));
+  hardFailures.push(...checkCdHoardedAttemptInWindow(lines));
   hardFailures.push(...checkLegendCrossReferences(lines));
   hardFailures.push(...checkFindingsCountFollowsMenu(lines));
   hardFailures.push(...checkBareRosterPossessive(lines));
