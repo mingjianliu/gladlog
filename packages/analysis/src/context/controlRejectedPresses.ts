@@ -69,9 +69,17 @@ export type ControlRejectKind = "control" | "silence";
  * Pipeline T560 (GH #268 J2, a8755977 D3): the de-DE charm text "Das geht
  * nicht, während Euer Status 'betört' ist." was in none of those files — a
  * de-DE owner's two presses under Mind Control 605 lost their `pressed
- * during it:` clause. Added from that log's rows; the forward check per
- * round is scan5/t560 (`controlReasonOffTable`: a refused press under one
- * control mechanic whose text is in no reason table).
+ * during it:` clause. Added from that log's rows. The forward check re-run
+ * over 605 + 1215 (eval-private `pipeline/remote-jobs/T560-count.result`;
+ * `t560ReasonScan`: every SPELL_CAST_FAILED text in no reason table, with
+ * the control mechanic up on the presser when exactly one was) found none
+ * missing on the 605 and 14 on the 1215, each on one mechanic in all of its
+ * single-control rows: es banished (94) / horrified (45) / incapacitated
+ * (16), zh-TW banished (68) / frozen (27) / silenced (5), fr banished (66) /
+ * charmed (10) / sapped (6) / possessed (4), de asleep (45) / incapacitated
+ * (21) / disoriented (18), ru asleep (9). The forward check per round is
+ * scan5/t560 (`controlReasonOffTable`: a refused press under one control
+ * mechanic whose text is in no reason table).
  */
 export const CONTROL_REJECT_REASONS: Readonly<
   Record<ControlRejectKind, readonly string[]>
@@ -119,6 +127,8 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "無法在癱瘓狀態下這麼做",
     "不能在昏迷狀態執行該動作",
     "無法在逃跑狀態下那樣做",
+    "無法在放逐狀態下這麼做", // T560
+    "無法在冰凍狀態下這麼做", // T560
     // ko
     "기절 중에는 불가능합니다.",
     "도망 중에는 불가능합니다.",
@@ -138,6 +148,9 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "No puedes hacer eso mientras estás desorientado",
     "No puedes hacer eso mientras estás confundido",
     "No puedes hacer eso durante el embelesamiento",
+    "No puedes hacer eso mientras estás desterrado", // T560
+    "No puedes hacer eso mientras estás horrorizado", // T560
+    "No puedes hacer eso mientras estás incapacitado", // T560
     "No controlas tus acciones",
     "Te han poseído",
     // fr
@@ -150,6 +163,10 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "Impossible lorsque vous êtes gelé(e)",
     "Impossible quand étourdi(e)",
     "Impossible sous Confusion",
+    "Impossible lorsque vous êtes banni(e)", // T560
+    "Impossible lorsque vous êtes charmé(e)", // T560
+    "Impossible lorsque vous êtes assommé(e)", // T560
+    "Quelque chose vous possède", // T560
     // de
     "Das geht nicht, während Euer Status 'betäubt' ist.",
     "Das geht nicht, während Euer Status 'verbannt' ist.",
@@ -158,6 +175,9 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "Das geht nicht, während Euer Status 'fliehend' ist.",
     "Das geht nicht, während Euer Status 'ausgeschaltet' ist.",
     "Das geht nicht, während Euer Status 'betört' ist.", // charmed (T560)
+    "Das geht nicht, während Euer Status 'in Schlaf versetzt' ist.", // T560
+    "Das geht nicht, während Euer Status 'handlungsunfähig' ist.", // T560
+    "Das geht nicht, während Euer Status 'desorientiert' ist.", // T560
     "Das ist im betäubten Zustand nicht möglich.",
     "Ihr seid nicht für Eure Handlungen verantwortlich.",
     // ru
@@ -172,6 +192,7 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "Вы оглушены и не можете этого сделать.",
     "Вы в замешательстве и не можете этого сделать.",
     "Вы не можете контролировать свои действия.",
+    "Действие невозможно. Причина: сон.", // T560
     // pt
     "Você não pode fazer isto enquanto estiver atordoado",
     "Você não pode fazer isto enquanto estiver fugindo",
@@ -188,6 +209,7 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "无法在沉默时那样做",
     "不能在沉默状态中实施该动作",
     "不能在沉默狀態中執行該動作",
+    "無法在沉默狀態下這麼做", // T560
     "침묵 중에는 불가능합니다.",
     "No puedes hacer eso mientras estás silenciado",
     "Impossible lorsque réduit au silence",
@@ -244,6 +266,7 @@ export const CONTROL_REJECT_MECHANIC: Readonly<Record<string, number>> = {
   无法在惊骇时那样做: 24,
   無法在恐懼狀態下這麼做: 24,
   "Действие невозможно. Причина: ужас.": 24,
+  "No puedes hacer eso mientras estás horrorizado": 24, // T560
   // 2 disoriented
   "Can't do that while disoriented": 2,
   无法在迷惑时那样做: 2,
@@ -252,6 +275,7 @@ export const CONTROL_REJECT_MECHANIC: Readonly<Record<string, number>> = {
   "No puedes hacer eso mientras estás desorientado": 2,
   "Impossible lorsque vous êtes désorienté(e)": 2,
   "Действие невозможно. Причина: дезориентация.": 2,
+  "Das geht nicht, während Euer Status 'desorientiert' ist.": 2, // T560
   "Você não pode fazer isto enquanto estiver desnorteado": 2,
   // 17 polymorphed
   "Can't do that while polymorphed": 17,
@@ -265,6 +289,7 @@ export const CONTROL_REJECT_MECHANIC: Readonly<Record<string, number>> = {
   "얼어 붙음 중에는 불가능합니다.": 13,
   "Impossible lorsque vous êtes gelé(e)": 13,
   "Das geht nicht, während Euer Status 'eingefroren' ist.": 13,
+  無法在冰凍狀態下這麼做: 13, // T560
   "Você não pode fazer isto enquanto estiver congelado": 13,
   // 14 incapacitated
   "Can't do that while incapacitated": 14,
@@ -272,24 +297,32 @@ export const CONTROL_REJECT_MECHANIC: Readonly<Record<string, number>> = {
   "행동 불가 중에는 불가능합니다.": 14,
   "Impossible lorsque vous êtes stupéfié(e)": 14,
   "Действие невозможно. Причина: паралич.": 14,
+  "No puedes hacer eso mientras estás incapacitado": 14, // T560
+  "Das geht nicht, während Euer Status 'handlungsunfähig' ist.": 14, // T560
   "Você não pode fazer isto enquanto estiver incapacitado": 14,
   // 18 banished (Cyclone)
   "Can't do that while banished": 18,
   无法在放逐时那样做: 18,
   "Das geht nicht, während Euer Status 'verbannt' ist.": 18,
   "Действие невозможно. Причина: изгнание.": 18,
+  "No puedes hacer eso mientras estás desterrado": 18, // T560
+  無法在放逐狀態下這麼做: 18, // T560
+  "Impossible lorsque vous êtes banni(e)": 18, // T560
   // 30 sapped
   "Can't do that while sapped": 30,
   无法在闷棍时那样做: 30,
   "No puedes hacer eso mientras estás aporreado": 30,
   "Das geht nicht, während Euer Status 'ausgeschaltet' ist.": 30,
   "의식 불명 중에는 불가능합니다.": 30,
+  "Impossible lorsque vous êtes assommé(e)": 30, // T560
   // 10 asleep
   "Can't do that while asleep": 10,
   无法在沉睡时那样做: 10,
   無法在沉睡狀態下這麼做: 10,
   "수면 중에는 불가능합니다.": 10,
   "Impossible lorsque vous êtes endormi(e)": 10,
+  "Das geht nicht, während Euer Status 'in Schlaf versetzt' ist.": 10, // T560
+  "Действие невозможно. Причина: сон.": 10, // T560
   // 1 charmed / possessed
   "Can't do that while charmed": 1,
   无法在魅惑时那样做: 1,
@@ -297,6 +330,8 @@ export const CONTROL_REJECT_MECHANIC: Readonly<Record<string, number>> = {
   "Você não pode fazer isto enquanto estiver enfeitiçado": 1,
   // a8755977 (T560): both rows under Mind Control 605
   "Das geht nicht, während Euer Status 'betört' ist.": 1,
+  "Impossible lorsque vous êtes charmé(e)": 1, // T560
+  "Quelque chose vous possède": 1, // T560
   "You are possessed": 1,
   你被占据了: 1,
 };

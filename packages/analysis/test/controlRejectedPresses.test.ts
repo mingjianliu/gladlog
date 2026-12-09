@@ -94,6 +94,29 @@ describe("CONTROL_REJECT_REASONS — the reason table", () => {
     expect(CONTROL_REJECT_MECHANIC[betoert]).toBe(1);
   });
 
+  it("T560:1215 语料正向检查补上的 14 条,各自落在唯一的机制上", () => {
+    const added: Array<[string, number | undefined]> = [
+      ["No puedes hacer eso mientras estás desterrado", 18],
+      ["無法在放逐狀態下這麼做", 18],
+      ["Impossible lorsque vous êtes banni(e)", 18],
+      ["No puedes hacer eso mientras estás horrorizado", 24],
+      ["Das geht nicht, während Euer Status 'in Schlaf versetzt' ist.", 10],
+      ["Действие невозможно. Причина: сон.", 10],
+      ["無法在冰凍狀態下這麼做", 13],
+      ["Das geht nicht, während Euer Status 'handlungsunfähig' ist.", 14],
+      ["No puedes hacer eso mientras estás incapacitado", 14],
+      ["Das geht nicht, während Euer Status 'desorientiert' ist.", 2],
+      ["Impossible lorsque vous êtes charmé(e)", 1],
+      ["Impossible lorsque vous êtes assommé(e)", 30],
+      ["Quelque chose vous possède", 1],
+    ];
+    for (const [text, mech] of added) {
+      expect(controlRejectKindOf(text)).toBe("control");
+      expect(CONTROL_REJECT_MECHANIC[text]).toBe(mech);
+    }
+    expect(controlRejectKindOf("無法在沉默狀態下這麼做")).toBe("silence");
+  });
+
   it("not ready, range, and the look-alikes left out on purpose are no control reason", () => {
     for (const reason of [
       "Not yet recovered",
