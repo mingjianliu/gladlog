@@ -232,7 +232,16 @@ export function run(ctx: IRoundCtx): void {
       // `isTalentProcRun`), so the length is a hard cast's — the product's
       // `pressed` reading, not the shorter proc run a `replaceSeconds` row
       // prices (T654: Restoration's pressed Ascendance runs 15 s, read against
-      // the Deeply Rooted Elements proc's 6 s, 1215 7 rows "late >0.2s")
+      // the Deeply Rooted Elements proc's 6 s, 1215 7 rows "late >0.2s").
+      // Known open, left flagged (not suppressed): a DRE proc inside a
+      // pressed 114052 run extends it in place by 6 s with no new 114052 row,
+      // and nothing models that, so such a run stays "late >0.2s" by 6 s.
+      // 1215 log 41243fd2 r2/r3/r5: 24.0 s runs by a Preeminence holder
+      // (18 s + 6 s; the same caster's other presses ran 18.0 s). Pressed
+      // 114052 runs whose APPLIED is in the press's ms, 605 + 1215 raw logs:
+      // 15.0 s ×10, 18.0 s ×8, 21.0 s ×3, 24.0 s ×5 — base or Preeminence,
+      // each with or without +6 s. No printed line reads Ascendance's length
+      // (T610), so 1215's 3 rows stay as the record.
       const pressS =
         buffFullDurationForCaster(runAura, owner, castMs, { pressed: true }) ??
         buffFullDurationForCaster(id, owner, castMs, { pressed: true }) ??
