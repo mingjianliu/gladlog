@@ -5909,6 +5909,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/auraIntervals.ts`,
+    symbol: "grantedBudgetRestatement",
+    mod: auraIntervals,
+  },
+  {
+    file: `${A}/utils/auraIntervals.ts`,
     symbol: "chargelessRestatementReader",
     mod: auraIntervals,
   },

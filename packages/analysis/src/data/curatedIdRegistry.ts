@@ -54,7 +54,11 @@ import {
   DARK_SIMULACRUM_ID,
 } from "../context/timelineSections/friendlyUtilityPress";
 import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
-import { PERIODIC_HEAL_LOWER_BOUND_IDS } from "../utils/auraIntervals";
+import {
+  GRANTED_AURA_BUDGETS,
+  OWN_EFFECT_END_EVIDENCE,
+  PERIODIC_HEAL_LOWER_BOUND_IDS,
+} from "../utils/auraIntervals";
 import {
   AURA_MASTERY_ID,
   AURA_MASTERY_IMMUNITY_AURA_ID,
@@ -1434,6 +1438,20 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("PERIODIC_HEAL_LOWER_BOUND_IDS", "utils/auraIntervals.ts", "aura", () =>
     [...PERIODIC_HEAL_LOWER_BOUND_IDS],
   ),
+  // T532 (GH #238): rows that carry an unlogged end past its cap
+  t("OWN_EFFECT_END_EVIDENCE", "utils/auraIntervals.ts", "mixed", () => [
+    ...Object.keys(OWN_EFFECT_END_EVIDENCE),
+    ...Object.values(OWN_EFFECT_END_EVIDENCE).flatMap(
+      (e) => e.ownDamageIds ?? [],
+    ),
+  ]),
+  t("GRANTED_AURA_BUDGETS", "utils/auraIntervals.ts", "mixed", () => [
+    ...Object.keys(GRANTED_AURA_BUDGETS),
+    ...Object.values(GRANTED_AURA_BUDGETS).flatMap((g) => [
+      ...g.castIds,
+      g.budgetAuraId,
+    ]),
+  ]),
   t("SPELL_DURATION_OVERRIDES", "utils/buffDuration.ts", "mixed", () =>
     keys(SPELL_DURATION_OVERRIDES),
   ),

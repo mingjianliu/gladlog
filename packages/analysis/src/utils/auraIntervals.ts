@@ -216,6 +216,87 @@ export const PERIODIC_HEAL_LOWER_BOUND_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Pipeline T532 (GH #238 items 1, 13): a self aura whose effect the log goes
+ * on showing after the official-length cap of an end it never logged. The
+ * holder's own rows are a LOWER bound on that end, as a source's ticks are
+ * (T193); the next application still gets the re-statement checks.
+ *  - Volley 260243 (6 s; Ranger's Finesse lengthens it, unpriced): the
+ *    hunter's own pulse damage 260247.
+ *  - Duplicate 1259171 (20 s; its extensions are unpriced): a successful
+ *    cast by the creature this application's SPELL_SUMMON row named.
+ * Measured against runs with a LOGGED end (64 local logs, t532Count): a
+ * Volley pulse came more than 0.3 s after its REMOVED in 6 of 391 runs, a
+ * creature's cast in 8 of 57 (0.4–3.2 s after) — the effect can outlive the
+ * marker by that much, so the bound is evidence, not proof, and the
+ * interval keeps `inferredEnd`.
+ * Hand list: registered in curatedIdRegistry.
+ */
+export const OWN_EFFECT_END_EVIDENCE: Readonly<
+  Record<string, { ownDamageIds?: readonly string[]; summonCasts?: true }>
+> = {
+  "260243": { ownDamageIds: ["260247"] },
+  "1259171": { summonCasts: true },
+};
+
+/** How close to an application its SPELL_SUMMON row (`summonCasts`) and its
+ * granting cast (`GRANTED_AURA_BUDGETS`) are logged, either side. */
+export const APPLICATION_ROW_PAIR_MS = 150;
+
+/**
+ * Pipeline T532 (GH #238 item 6): an aura another press of its holder
+ * grants for that press's own length. Incarnation: Chosen of Elune (20 s)
+ * puts both Eclipses (15 s as their own button) up for as long as it runs,
+ * so an Eclipse listed again by a re-stating batch 15–20 s after the
+ * Incarnation cast is the run under way, not a new one (7bf8753a r2:
+ * Incarnation and both Eclipses 20.973 s, all three listed again 39.196 s,
+ * all three removed 40.970 s — the Eclipses read 20.973–35.973 s, then
+ * 39.196–40.970 s). The budget only admits a re-statement: an Eclipse that
+ * is not listed again still ends at its own length (an Incarnation can end
+ * early). Aura id → the casts that grant it and the aura whose official
+ * length is the budget. Hand list: registered in curatedIdRegistry.
+ */
+export const GRANTED_AURA_BUDGETS: Readonly<
+  Record<string, { castIds: readonly string[]; budgetAuraId: string }>
+> = {
+  "48517": { castIds: ["102560", "390414", "383410"], budgetAuraId: "102560" },
+  "48518": { castIds: ["102560", "390414", "383410"], budgetAuraId: "102560" },
+};
+
+/**
+ * `GRANTED_AURA_BUDGETS`: is an APPLIED of `auraId` at `atMs`, past its own
+ * length from the open run's anchor `anchorMs`, that run listed again —
+ * the source cast a granting spell within `APPLICATION_ROW_PAIR_MS` of the
+ * anchor, the row lies inside the granting aura's official length from it,
+ * and it sits in a re-stating batch. The one reading for the builder and
+ * `appliedRestatesRun`.
+ */
+export function grantedBudgetRestatement(
+  pressRows: ReadonlyArray<{
+    spellId?: string | null;
+    logLine: { timestamp: number };
+  }>,
+  auraId: string,
+  atMs: number,
+  anchorMs: number,
+  inResyncBatch: () => boolean,
+): boolean {
+  const grant = GRANTED_AURA_BUDGETS[auraId];
+  if (!grant) return false;
+  const budgetS = officialDurationS(grant.budgetAuraId, undefined);
+  if (budgetS === null || atMs > anchorMs + budgetS * 1000) return false;
+  if (
+    !pressRows.some(
+      (c) =>
+        !!c.spellId &&
+        grant.castIds.includes(c.spellId) &&
+        Math.abs(c.logLine.timestamp - anchorMs) <= APPLICATION_ROW_PAIR_MS,
+    )
+  )
+    return false;
+  return inResyncBatch();
+}
+
+/**
  * Official aura duration in seconds AS CAST BY `caster`; no data -> null (no
  * cap). Single predicate (`buffFullDurationForCaster`, 2026-09-06) so the
  * override layer and the caster's talent ranks reach this cap too.
@@ -669,6 +750,47 @@ export function buildAuraIntervalsUncached(
         last = at;
     return last;
   };
+  /** `OWN_EFFECT_END_EVIDENCE`: the last row of the holder's own effect
+   * after `capS` and before `untilS`, for a run the holder itself put up. */
+  const ownEffectSeenS = (
+    spellId: string,
+    o: Open,
+    capS: number,
+    untilS: number,
+  ): number | undefined => {
+    const evidence = OWN_EFFECT_END_EVIDENCE[spellId];
+    if (!evidence || o.srcUnitId !== unit.id) return undefined;
+    const seen: number[] = [];
+    if (evidence.ownDamageIds)
+      for (const d of unit.damageOut ?? [])
+        if (
+          d.logLine.event === LogEvent.SPELL_DAMAGE &&
+          !!d.spellId &&
+          evidence.ownDamageIds.includes(d.spellId)
+        )
+          seen.push(rel(d.logLine.timestamp));
+    if (evidence.summonCasts) {
+      // the creature this run's own SPELL_SUMMON named, never an earlier
+      // run's (each application summons its own)
+      const fromMs = combat.startTime + o.fromS * 1000;
+      for (const e of unit.actionOut ?? []) {
+        if (
+          e.logLine.event !== LogEvent.SPELL_SUMMON ||
+          e.spellId !== spellId ||
+          Math.abs(e.logLine.timestamp - fromMs) > APPLICATION_ROW_PAIR_MS
+        )
+          continue;
+        for (const c of combat.units?.[e.destUnitId]?.spellCastEvents ?? [])
+          if (c.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+            seen.push(rel(c.logLine.timestamp));
+      }
+    }
+    let last: number | undefined;
+    for (const at of seen)
+      if (at > capS && at < untilS && at <= durationS && at > (last ?? capS))
+        last = at;
+    return last;
+  };
   /** Where the evidence carries an end the log never showed, past its cap:
    * the later of the source's last tick and the last accepted re-statement. */
   const carriedPastCap = (
@@ -684,9 +806,11 @@ export function buildAuraIntervalsUncached(
     const heal = PERIODIC_HEAL_LOWER_BOUND_IDS.has(spellId)
       ? lastTickIn(key, capS, untilS, "heal")
       : undefined;
+    const effect = ownEffectSeenS(spellId, o, capS, untilS);
     const seenThrough = Math.max(
       tick ?? capS,
       heal ?? capS,
+      effect ?? capS,
       o.restatedS ?? capS,
     );
     return seenThrough > capS ? seenThrough : undefined;
@@ -853,6 +977,18 @@ export function buildAuraIntervalsUncached(
               { id: unit.id, auraEvents: resyncRows ?? unit.auraEvents },
               a.timestamp,
             ),
+          ) ||
+          // …or inside the length of the press that granted it (T532)
+          grantedBudgetRestatement(
+            caster.spellCastEvents ?? [],
+            id,
+            a.timestamp,
+            combat.startTime + existing.lastSeenS * 1000,
+            () =>
+              isResyncBatchAt(
+                { id: unit.id, auraEvents: resyncRows ?? unit.auraEvents },
+                a.timestamp,
+              ),
           )) &&
         // Fear casts 5782 and applies 118699 (codex review of batch 9: a
         // real second Fear was swallowed as a rebroadcast)
@@ -1190,6 +1326,22 @@ export function appliedRestatesRun(
   if (sourcePressedAuraNear(pressRows, auraId, atMs)) return false;
   const capMs = anchorMs + durationS * 1000;
   if (atMs <= capMs) return true;
+  // inside the length of the press that granted it (T532)
+  if (
+    grantedBudgetRestatement(
+      pressRows,
+      auraId,
+      atMs,
+      anchorMs,
+      () =>
+        !!holder?.id &&
+        isResyncBatchAt(
+          { id: holder.id, auraEvents: holder.auraEvents ?? [] },
+          atMs,
+        ),
+    )
+  )
+    return true;
   // the ticks carry the run only up to the press this row stands for (B269,
   // codex 80-WSL-BW57-12 #1)
   if (
@@ -1411,6 +1563,8 @@ interface AuraIntervalsEntry {
   dmgLen: number;
   healLen: number;
   missLen: number;
+  dmgOutLen: number;
+  actionOutLen: number;
   startTime: number;
   endTime: number;
   castsFp: number;
@@ -1496,6 +1650,9 @@ export function buildAuraIntervals(
   const dmgLen = unit.damageIn?.length ?? -1;
   const healLen = unit.healIn?.length ?? -1;
   const missLen = unit.missesIn?.length ?? -1;
+  // …and its own effect's rows (T532, `OWN_EFFECT_END_EVIDENCE`)
+  const dmgOutLen = unit.damageOut?.length ?? -1;
+  const actionOutLen = unit.actionOut?.length ?? -1;
   const chargelessEndMs = chargelessReadEndMs(combat);
   const hit = entries.find(
     (e) =>
@@ -1504,6 +1661,8 @@ export function buildAuraIntervals(
       e.dmgLen === dmgLen &&
       e.healLen === healLen &&
       e.missLen === missLen &&
+      e.dmgOutLen === dmgOutLen &&
+      e.actionOutLen === actionOutLen &&
       e.startTime === combat.startTime &&
       e.endTime === combat.endTime &&
       e.castsFp === castsFp &&
@@ -1519,6 +1678,8 @@ export function buildAuraIntervals(
     dmgLen,
     healLen,
     missLen,
+    dmgOutLen,
+    actionOutLen,
     startTime: combat.startTime,
     endTime: combat.endTime,
     castsFp,
