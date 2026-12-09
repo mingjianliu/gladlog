@@ -6040,6 +6040,13 @@ const INDEX_B: PredicateRow[] = [
     symbol: "AURA_STILL_UP_AT_ROUND_END",
     mod: roundEnd,
   },
+  // T555 (GH #268 G3): a `[RES]` `cc:` entry of a control the round ended
+  // on says so, not the seconds to the cut
+  {
+    file: `${A}/context/resLedgerPrune.ts`,
+    symbol: "resCcRemainingOf",
+    mod: resLedgerPrune,
+  },
   // 2026-10-11: one round end for every line that says "the round ended"
   {
     file: `${A}/utils/roundEnd.ts`,

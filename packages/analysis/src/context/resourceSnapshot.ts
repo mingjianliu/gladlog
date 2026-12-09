@@ -69,7 +69,7 @@ import {
   KIT_REFUSED_PRESS_LEGEND,
   kitRefusedPressesOf,
 } from "./kitUnusedNote";
-import { resCcRemainingText } from "./resLedgerPrune";
+import { resCcRemainingOf, resCcRemainingText } from "./resLedgerPrune";
 
 // F169: number of friendly units with an active Atonement (194384) at a given time. Disc Priest
 // healing scales with Atonement count, so this is a core throughput signal for the spec.
@@ -1641,9 +1641,9 @@ function buildResourceSnapshotOnce({
       (cc) => cc.durationSeconds,
     );
     if (activeCC) {
-      const remaining = resCcRemainingText(
-        activeCC.atSeconds + activeCC.durationSeconds - timeSeconds,
-      );
+      // a control the round ended on prints the round's end, not the
+      // seconds to its clipped end (T555)
+      const remaining = resCcRemainingOf(activeCC, timeSeconds);
       const isStun = isStunCcInstance(activeCC);
       const stunTag = isStun ? "[stun]" : "";
       const trinketUsedNow =
@@ -1663,9 +1663,7 @@ function buildResourceSnapshotOnce({
       (r) => r.durationSeconds,
     );
     if (activeRoot) {
-      const remaining = resCcRemainingText(
-        activeRoot.atSeconds + activeRoot.durationSeconds - timeSeconds,
-      );
+      const remaining = resCcRemainingOf(activeRoot, timeSeconds);
       ccParts.push(`${pid(name)}/${activeRoot.spellName}-${remaining}[root]`);
     }
 
@@ -1676,9 +1674,7 @@ function buildResourceSnapshotOnce({
       (d) => d.durationSeconds,
     );
     if (activeDisarm) {
-      const remaining = resCcRemainingText(
-        activeDisarm.atSeconds + activeDisarm.durationSeconds - timeSeconds,
-      );
+      const remaining = resCcRemainingOf(activeDisarm, timeSeconds);
       ccParts.push(
         `${pid(name)}/${activeDisarm.spellName}-${remaining}[disarm]`,
       );

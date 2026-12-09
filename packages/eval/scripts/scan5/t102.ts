@@ -28,7 +28,11 @@
  *    is left out. A root or disarm ends by the analysis's `roundEndMs`, as
  *    it clips them; a kick keeps its full lockout, as it renders. A SPELL_INTERRUPT row the log wrote twice is one. Kind = K.
  */
-import { resCcRemainingText } from "@gladlog/analysis/src/context/resLedgerPrune";
+import {
+  RES_CC_REMAINING_RE_SRC,
+  RES_CC_ROUND_END_TEXT,
+  resCcRemainingText,
+} from "@gladlog/analysis/src/context/resLedgerPrune";
 import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   disarmSpellIds,
@@ -52,8 +56,9 @@ interface IInst {
 
 const TIME_RE = /^\s*(\d+):(\d\d)\s/;
 const RES_CC_RE = /\[RES\].*?\s\scc:(\S.*?)(?:\s\s|$)/;
-const ENTRY_RE =
-  /^(\d+)\/(.+?)-(<1s|\d+s)(?:\[stun\])?(?:\[trinketed\])?(\[root\]|\[disarm\]|\[kick\])?$/;
+const ENTRY_RE = new RegExp(
+  String.raw`^(\d+)\/(.+?)-(${RES_CC_REMAINING_RE_SRC})(?:\[stun\])?(?:\[trinketed\])?(\[root\]|\[disarm\]|\[kick\])?$`,
+);
 /** an unlisted instance ending this much later than what was listed is a
  * drop; below it the log and the analysis's lengths may differ by rounding */
 const SLACK_MS = 200;
@@ -180,8 +185,14 @@ export function run(ctx: IRoundCtx): void {
           .filter((x) => x.iv.name === en.name);
         // of the instances that render as the entry, the one the producer
         // prints: a root / disarm slot takes the longest (1c #1)
+        // …and a control the round ended on (T555) prints the round's end:
+        // an instance that runs to it
         const exact = same
-          .filter((x) => resCcRemainingText(leftS(x.iv)) === en.text)
+          .filter((x) =>
+            en.text === RES_CC_ROUND_END_TEXT
+              ? x.iv.to >= roundEnd
+              : resCcRemainingText(leftS(x.iv)) === en.text,
+          )
           .reduce<(typeof same)[number] | undefined>(
             (b, x) => (!b || x.iv.to > b.iv.to ? x : b),
             undefined,

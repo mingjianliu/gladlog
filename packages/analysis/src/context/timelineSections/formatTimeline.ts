@@ -47,7 +47,11 @@ import {
   ROT_PRESSURE_LEGEND,
 } from "../matchTimelineSections";
 import { NO_CREDITED_SPIKE_CLAUSE } from "../peakSpikePlacement";
-import { pruneZeroLossResRows } from "../resLedgerPrune";
+import {
+  isResRow,
+  pruneZeroLossResRows,
+  RES_CC_ROUND_END_TEXT,
+} from "../resLedgerPrune";
 import {
   RES_FORBEARANCE_RE_SRC,
   RES_HYPOTHERMIA_RE_SRC,
@@ -216,6 +220,14 @@ export function formatTimeline(
     e.lines.some((l) => typeof l === "string" && l.includes("(no mana ")),
   );
   const RES_FORBEARANCE_RE = new RegExp(RES_FORBEARANCE_RE_SRC);
+  const resCcRoundEndRendered = entries.some((e) =>
+    e.lines.some(
+      (l) =>
+        typeof l === "string" &&
+        isResRow(l) &&
+        l.includes(`-${RES_CC_ROUND_END_TEXT}`),
+    ),
+  );
   // FT-T04: `cd:Divine Shield(Forbearance Ns)` is legended only when a row
   // carries it (the same convention).
   const matchEndLines = buildMatchEndBlock({
@@ -457,6 +469,13 @@ export function formatTimeline(
     "    `cc:N/<spell>-Rs` = friendly N was under that control then, about R s of it left (`[stun]` a stun, `[trinketed]` a stun",
     "    they pressed a PvP trinket within 1 s of, `[root]` a root — they could still cast, `[disarm]` a disarm, `[kick]` a school",
     "    lockout); several are comma-separated.",
+    // T555 (GH #268 G3): legended only when a row carries it (the F-C16
+    // convention)
+    ...(resCcRoundEndRendered
+      ? [
+          `    \`cc:N/<spell>-${RES_CC_ROUND_END_TEXT}\` = that control was still on them when ${ROUND_ENDED_WORDS}; what it had left past that is not read.`,
+        ]
+      : []),
     "  [RES] rdy: = abilities READY then. `rdy:Δ` = unchanged since the previous [RES], but for its tokens (`~X[k/N]` = X is still ready, now k of N charges);",
     // res-readiness F-C3 (ruling res R2 = A): off cooldown, but not payable —
     // legended only when a row carries the tag (the F-C16 convention)
