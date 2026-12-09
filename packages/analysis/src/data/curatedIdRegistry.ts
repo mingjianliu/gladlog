@@ -132,6 +132,7 @@ import {
   HAND_CANONICAL_IDS,
   HYPOTHERMIA_AURA_ID,
   HYPOTHERMIA_GATED_IDS,
+  LIFE_SAVING_IMMUNITY_IDS,
   NON_SUBSTITUTE_DEFENSIVE_IDS,
   NOT_DEFENSIVE_BY_NAME_IDS,
   PASSIVE_PROC_CAST_IDS,
@@ -1018,6 +1019,11 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("USABLE_WHILE_FEARED_GAP_IDS", "utils/cooldowns.ts", "cast", () =>
     set(USABLE_WHILE_FEARED_GAP_IDS),
+  ),
+  // T656, user ruling R214: the big life-saving immunities no judgment counts
+  // as a way out of a control
+  t("LIFE_SAVING_IMMUNITY_IDS", "utils/cooldowns.ts", "cast", () =>
+    set(LIFE_SAVING_IMMUNITY_IDS),
   ),
   t("USABLE_WHILE_CC_CONDITIONAL", "utils/cooldowns.ts", "cast", () =>
     keys(USABLE_WHILE_CC_CONDITIONAL),

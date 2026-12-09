@@ -52,7 +52,7 @@ import {
 import {
   extractMajorCooldowns,
   playerTalentIdSets,
-  usableWhileStunned,
+  usableWhileStunnedInJudgment,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { isStunDrAura } from "@gladlog/analysis/src/utils/drAnalysis";
 import { kickLockoutSecondsFor } from "@gladlog/analysis/src/utils/kickLockout";
@@ -315,7 +315,9 @@ export function run(ctx: IRoundCtx): void {
             ? isWeaponRequiredCast(alt.spellId)
             : iv.kind === "control"
               ? isStunDrAura(iv.spellId)
-                ? !usableWhileStunned(alt.spellId, pvpTalents)
+                ? // the note's own reading (T656, ruling R214: no big
+                  // life-saving immunity through the stun)
+                  !usableWhileStunnedInJudgment(alt.spellId, pvpTalents)
                 : true
               : intervalBlocksSpell(iv, alt.spellId)),
       );

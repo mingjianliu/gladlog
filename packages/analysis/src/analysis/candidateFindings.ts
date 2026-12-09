@@ -4632,6 +4632,9 @@ function teamPlayEvents(
                   !pressIds.some((id) =>
                     stunLetsPress(b, id, {
                       onSelf: true,
+                      // T656 (ruling R214): cc-avoidable keeps a big
+                      // life-saving immunity as a way through the stun
+                      lifeSavingCounts: true,
                       pvpTalentIds: new Set(
                         (owner.info?.pvpTalents ?? []).map(String),
                       ),

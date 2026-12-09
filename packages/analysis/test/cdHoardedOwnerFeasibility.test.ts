@@ -439,8 +439,17 @@ describe("stunLetsPress — which interval a named cooldown is pressable through
   const NO_TALENTS = new Set<string>();
 
   it("the immunity-purge route of U-T1 and DB2's allow-while-stunned bit, through a stun only", () => {
+    // the game's answer (the death readers' `lifeSavingCounts`)…
     for (const id of ["642", "45438", "48792", "33206"])
+      expect(
+        stunLetsPress(stun(HOJ), id, { lifeSavingCounts: true }),
+      ).toBe(true);
+    // …and a judgment's (T656, ruling R214): Divine Shield / Ice Block are
+    // big life-saving immunities, never pressed through a control there
+    for (const id of ["48792", "33206"])
       expect(stunLetsPress(stun(HOJ), id, {})).toBe(true);
+    for (const id of ["642", "45438"])
+      expect(stunLetsPress(stun(HOJ), id, {})).toBe(false);
     // not through a fear, a silence, or a kick lockout
     expect(stunLetsPress(stun("8122"), "48792", {})).toBe(false);
     expect(stunLetsPress(stun("1330"), "48792", {})).toBe(false);

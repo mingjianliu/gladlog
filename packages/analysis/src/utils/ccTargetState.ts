@@ -59,6 +59,7 @@ import { auraIsImmunityForm } from "./combatStates";
 import {
   cdReadyInTimeAt,
   type IMajorCooldownInfo,
+  isLifeSavingImmunity,
   kitSpellReadyAt,
   playerTalentIdSets,
   USABLE_WHILE_CC_SPELL_IDS,
@@ -172,6 +173,14 @@ export function breakToolsFor(
   // Banish 0 / 4) — a druid with Cyclone ready cannot break a Paralysis
   // with it.
   //
+  // T656 (user ruling R214, 2026-12-09): a big life-saving immunity (Divine
+  // Shield, Ice Block, Aspect of the Turtle — `isLifeSavingImmunity`) is
+  // never a way out here, under ANY control and by either route, though the
+  // game may allow it: too precious to spend breaking a CC (「这个适用于所有
+  // 控制 这种保命大技能太宝贵了」). A CC bookmark / peel option on a Paladin
+  // or Mage with it ready stays. Icebound Fortitude, the designed breakers
+  // and the racials stay. Do not add it back without a ruling.
+  //
   // T656 fact fixes, on the immunity route only:
   //  - "lands on its caster" is read as the immunity not reaching an ally
   //    (`abilityProfile().reachesAlly`): Time Stop 378441 puts an ALLY in
@@ -182,11 +191,12 @@ export function breakToolsFor(
   //    A soft control (a root, a silence) keeps the ungated reading.
   return [...ids].filter(
     (id) =>
-      explicitlyBreaksMechanic(id, mech) ||
-      (auraBlocksMechanic(id, mech) === true &&
-        !abilityProfile(id).hitsEnemy &&
-        !abilityProfile(id).reachesAlly &&
-        (usableIn === null ? !hardCc : usableIn.has(id))),
+      !isLifeSavingImmunity(id) &&
+      (explicitlyBreaksMechanic(id, mech) ||
+        (auraBlocksMechanic(id, mech) === true &&
+          !abilityProfile(id).hitsEnemy &&
+          !abilityProfile(id).reachesAlly &&
+          (usableIn === null ? !hardCc : usableIn.has(id)))),
   );
 }
 

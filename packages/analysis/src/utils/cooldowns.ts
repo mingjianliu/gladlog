@@ -860,6 +860,54 @@ export function usableWhileStunned(
 }
 
 /**
+ * The big life-saving immunities (保命大技能) — pipeline T656, user ruling
+ * R214 (2026-12-09, final): Divine Shield, Ice Block, Aspect of the Turtle.
+ * The game lets some of them be pressed through a control (Divine Shield and
+ * Ice Block purge a stun — U-T1, `USABLE_WHILE_STUNNED_BY_PURGE_IDS` — and a
+ * fear), but they are too precious to spend breaking a CC unless it saves a
+ * life, so NO judgment line counts them as a way out of ANY control: not the
+ * target-could-break reading behind [CC BOOKMARK] / [PEEL OPTION]
+ * (`ccTargetState`), not "could press it through the stun" (the positioning
+ * "(you could not cast for Ns of it)" clause, [CD PRIOR], the cheaper-
+ * defensive note, cooldown timing). User: 「这个适用于所有控制 这种保命大技能
+ * 太宝贵了」, and on the note 「也不用」.
+ *
+ * Kept, by the same ruling: the death readers (the death line's "locked out
+ * but available" list and its free-to-press time, the death-window freedom
+ * reading) and cc-avoidable's `avoidableWith` — 「保留，快死时交就是保命」.
+ * They pass `lifeSavingCounts`. Icebound Fortitude, the designed breakers,
+ * the PvP trinket and the racials are not in this set and stay breakers.
+ * Do not widen or narrow it without a ruling.
+ */
+export const LIFE_SAVING_IMMUNITY_IDS: ReadonlySet<string> = new Set([
+  "642", // Divine Shield
+  "45438", // Ice Block
+  "186265", // Aspect of the Turtle
+]);
+
+/** Is `spellId` one of R214's big life-saving immunities? */
+export function isLifeSavingImmunity(spellId: string): boolean {
+  return LIFE_SAVING_IMMUNITY_IDS.has(spellId);
+}
+
+/**
+ * `usableWhileStunned` as a JUDGMENT line reads it (R214): the game's answer,
+ * minus the big life-saving immunities, which no judgment counts as pressed
+ * through a control. The death readers and cc-avoidable keep the game's
+ * answer (`usableWhileStunned`).
+ */
+export function usableWhileStunnedInJudgment(
+  spellId: string,
+  pvpTalentIds?: ReadonlySet<string>,
+  selfCastUnderStuns?: readonly string[],
+): boolean {
+  return (
+    !isLifeSavingImmunity(spellId) &&
+    usableWhileStunned(spellId, pvpTalentIds, selfCastUnderStuns)
+  );
+}
+
+/**
  * Forbearance: Paladin's Divine Shield / Lay on Hands / Blessing of Protection / Blessing of Spellwarding
  * share a 30s lockout. A defensive that reads "available" by its own cooldown is UNCASTABLE on the paladin
  * if they self-applied Forbearance within the last 30s — so it must not be listed as "unused"/"available"
@@ -9923,8 +9971,10 @@ export function findCheaperDefensiveAlternatives(
         // U-T2: the same when a group save answered the caster's own danger only.
         ((!!opts.castTargetIsTeammate && !opts.onlyCasterUnderFire) ||
           !SELF_CAST_NOOP_EXTERNAL_IDS.has(other.spellId)) &&
+        // R214: the cheaper-defensive note never offers a big life-saving
+        // immunity as a press through the stun
         (!opts.stunnedCaster ||
-          usableWhileStunned(
+          usableWhileStunnedInJudgment(
             other.spellId,
             opts.stunnedCaster.pvpTalentIds,
             opts.stunnedCaster.selfCastUnderStuns,

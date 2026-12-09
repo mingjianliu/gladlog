@@ -170,7 +170,11 @@ describe("codex 20-F15-17 — the two review findings", () => {
     ]);
   });
   it("a stun one spell can be pressed through still stops the other spell of the set", () => {
-    const ICE_BLOCK = "45438"; // Frost, usable while stunned (U-T1)
+    // T656 (ruling R214): Ice Block, the case this was written on, is a big
+    // life-saving immunity no judgment presses through a stun any more —
+    // Pain Suppression (Holy, DB2's allow-while-stunned bit) under a Holy
+    // lock is the same shape
+    const PAIN_SUPPRESSION = "33206"; // Holy, usable while stunned
     const GREATER_INVIS = "110959"; // Arcane
     const u = unitWith(
       [
@@ -182,7 +186,7 @@ describe("codex 20-F15-17 — the two review findings", () => {
           logLine: { event: LogEvent.SPELL_INTERRUPT, timestamp: T0 + 10_000 },
           timestamp: T0 + 10_000,
           spellId: "6552",
-          extraSpellId: "116",
+          extraSpellId: "585", // Smite: a Holy lock
           srcUnitId: "e",
           destUnitId: "u",
         },
@@ -191,19 +195,19 @@ describe("codex 20-F15-17 — the two review findings", () => {
     const act = actWindowFor(u, enemyIds, T0, Infinity, [u], {
       pvpTalentIds: new Set(),
     });
-    const frostLockEnd =
+    const holyLockEnd =
       cannotCastRuns(
-        cannotCastIntervalsForSpells(u, enemyIds, [ICE_BLOCK], [u]).filter(
+        cannotCastIntervalsForSpells(u, enemyIds, [PAIN_SUPPRESSION], [u]).filter(
           (iv) => iv.lockout,
         ),
       )[0]!.to - T0;
-    // both stopped from the stun's start to the Frost lock's end; Ice Block
+    // both stopped from the stun's start to the Holy lock's end; Pain Suppression
     // alone goes through the stun, Greater Invisibility alone through the lock
-    const bothBlockedS = (Math.min(frostLockEnd, 14_000) - 11_000) / 1000;
+    const bothBlockedS = (Math.min(holyLockEnd, 14_000) - 11_000) / 1000;
     expect(bothBlockedS).toBeGreaterThan(0);
-    const state = act.stateIn(10, 15, 10, [ICE_BLOCK, GREATER_INVIS], true);
+    const state = act.stateIn(10, 15, 10, [PAIN_SUPPRESSION, GREATER_INVIS], true);
     expect(state!.freeAfterS).toBeCloseTo(5 - bothBlockedS, 3);
-    // each alone: Ice Block free outside the lock, Greater Invisibility
+    // each alone: Pain Suppression free outside the lock, Greater Invisibility
     // free outside the stun
     expect(
       act.stateIn(10, 15, 10, [GREATER_INVIS], true)!.freeAfterS,

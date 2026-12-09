@@ -3312,6 +3312,10 @@ export function buildKillSequenceBlock(params: {
                     [u.cd.spellId],
                     params.allUnits as ICombatUnit[] | undefined,
                     u.player.name === dyingUnit.name,
+                    // T656 (ruling R214): the death line keeps a big
+                    // life-saving immunity as pressable through the stun
+                    // (「快死时交就是保命」)
+                    { lifeSavingCounts: true },
                   ),
                   matchStartMs + Math.round(deathTime * 1000),
                 ),

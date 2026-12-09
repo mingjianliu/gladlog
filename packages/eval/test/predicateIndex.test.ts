@@ -1025,6 +1025,26 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/cooldowns.ts`,
+    symbol: "LIFE_SAVING_IMMUNITY_IDS",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "isLifeSavingImmunity",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "usableWhileStunnedInJudgment",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/ccTargetState.ts`,
+    symbol: "breakToolsFor",
+    mod: ccTargetState,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
     symbol: "usableWhileStunned",
     mod: cooldowns,
   },

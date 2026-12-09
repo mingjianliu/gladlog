@@ -830,6 +830,9 @@ export function deathWindowFreedom(
           [optionSpellId],
           roundUnits,
           optionOnSelf,
+          // T656 (ruling R214): at a death a big life-saving immunity
+          // pressed through the stun IS the save — the game's answer
+          { lifeSavingCounts: true },
         );
   // fact3 D12 (20e0f243 5:57): a stretch the unit could not pay for the
   // option is no stretch free to cast it (`unaffordableIntervals`, the

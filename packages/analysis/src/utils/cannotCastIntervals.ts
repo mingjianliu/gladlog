@@ -27,6 +27,7 @@ import { castingLockIntervalsOf } from "./castingLocks";
 import { isCompanionCastRow } from "./castPress";
 import { charmedAt } from "./charmedPlayer";
 import {
+  isLifeSavingImmunity,
   lockCastsOf,
   playerTalentIdSets,
   pressReadyAgainAtSeconds,
@@ -36,6 +37,7 @@ import {
   USABLE_WHILE_CONFUSED_SPELL_IDS,
   USABLE_WHILE_FEARED_SPELL_IDS,
   usableWhileStunned,
+  usableWhileStunnedInJudgment,
 } from "./cooldowns";
 import {
   getDRCategory,
@@ -605,19 +607,27 @@ export function intervalBlocksSpellAt(
  * Opt-in (`actWindowFor`'s `stunPressable`): `intervalBlocksSpell` itself
  * still takes every hard-CC aura as stopping everything (a silence only what
  * DB2 lets it prevent), for every other reader.
+ *
+ * T656 (user ruling R214): a big life-saving immunity (Divine Shield, Ice
+ * Block — `isLifeSavingImmunity`) is NOT let through, though the game allows
+ * it: no judgment counts spending one to get out of a control. Only the
+ * death readers and cc-avoidable's `avoidableWith` pass `lifeSavingCounts`
+ * (「快死时交就是保命」) and read the game's answer.
  */
 export function stunLetsPress(
   iv: Pick<NamedCannotCastInterval, "lockout" | "spellId" | "onPetId">,
   spellId: string,
-  ctx: { pvpTalentIds?: ReadonlySet<string>; onSelf?: boolean },
+  ctx: {
+    pvpTalentIds?: ReadonlySet<string>;
+    onSelf?: boolean;
+    lifeSavingCounts?: boolean;
+  },
 ): boolean {
   if (iv.lockout || iv.onPetId !== undefined) return false;
   if (!isStunDrAura(iv.spellId)) return false;
-  return usableWhileStunned(
-    spellId,
-    ctx.pvpTalentIds,
-    ctx.onSelf ? [iv.spellId] : undefined,
-  );
+  return (
+    ctx.lifeSavingCounts ? usableWhileStunned : usableWhileStunnedInJudgment
+  )(spellId, ctx.pvpTalentIds, ctx.onSelf ? [iv.spellId] : undefined);
 }
 
 /**
@@ -639,6 +649,10 @@ export function hardCcLetsPress(
   spellId: string,
 ): boolean {
   if (iv.lockout || iv.onPetId !== undefined) return false;
+  // T656 (R214): a big life-saving immunity is never pressed through a
+  // control in a judgment (the cheaper-defensive note included — user:
+  // 「所有控制都不考虑」)
+  if (isLifeSavingImmunity(spellId)) return false;
   const mech = ccMechanicOf(iv.spellId);
   const state = mech === undefined ? null : mechanicStateOf(mech);
   return state === "feared"
@@ -731,8 +745,11 @@ export function pressBlockedIntervalsForSpells(
   /** `hardCcPerSpell`: a hard CC that is no stun stops a spell only when the
    * game does not let the spell through it (`hardCcStopsSpell` — Dispersion
    * through a Fear), `spellPressBlockedAt`'s reading for a set of spells.
-   * Off, every such CC stops every spell (the unasked reading). */
-  opts: { hardCcPerSpell?: boolean } = {},
+   * Off, every such CC stops every spell (the unasked reading).
+   * `lifeSavingCounts`: a stun lets a big life-saving immunity through, the
+   * game's answer — the death readers only (T656, ruling R214;
+   * `stunLetsPress`). */
+  opts: { hardCcPerSpell?: boolean; lifeSavingCounts?: boolean } = {},
 ): NamedCannotCastInterval[] {
   const { pvpTalentIds } = playerTalentIdSets(unit);
   return intervalsForSpells(
@@ -744,7 +761,11 @@ export function pressBlockedIntervalsForSpells(
     spellIds,
     (iv, spellId) =>
       intervalBlocksSpell(iv, spellId) &&
-      !stunLetsPress(iv, spellId, { pvpTalentIds, onSelf }) &&
+      !stunLetsPress(iv, spellId, {
+        pvpTalentIds,
+        onSelf,
+        lifeSavingCounts: opts.lifeSavingCounts,
+      }) &&
       (!opts.hardCcPerSpell || hardCcStopsSpell(iv, spellId)),
   );
 }
