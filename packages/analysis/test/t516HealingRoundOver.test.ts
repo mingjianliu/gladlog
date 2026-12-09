@@ -52,12 +52,13 @@ describe("[HEALING] stops at the round's end (R164)", () => {
   });
 });
 
-describe("[HEALING] folds a very short (round over) tail (R166, T522)", () => {
+describe("[HEALING] folds a very short last bucket (R166 T522, R206 T650)", () => {
   it("the B285-2 shape: 5–5.003s folds into 0–5s, read to the ms", () => {
     // 1215 0cfef4d1 r5 2:18: 242,776 effective healing in the first 5 s
     const h = computeHealingInWindow([heal(2, 242_776)], T0, T0 + 5_003);
+    // uncut, it folds as well (R206)
     expect(renderHealingBlock(h, false)).toBe(
-      "0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS | Overheal: 0%",
+      "0–5.003s: 48.5k HPS | Overheal: 0%",
     );
     // was `0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS (round over)`; over 5.003 s
     expect(renderHealingBlock(h, true)).toBe(
@@ -94,14 +95,34 @@ describe("[HEALING] folds a very short (round over) tail (R166, T522)", () => {
     );
   });
 
-  it("a short tail the round's end did not cut is not folded", () => {
+  it("a short tail the round's end did not cut folds too (R206, T650)", () => {
     const h = computeHealingInWindow(
       [heal(1, 50_000), heal(5.2, 4_000)],
       T0,
       T0 + 5_400,
     );
+    // was `0–5s: 10.0k HPS | 5–5.4s: 10.0k HPS`
     expect(renderHealingBlock(h, false)).toBe(
-      "0–5s: 10.0k HPS | 5–5.4s: 10.0k HPS | Overheal: 0%",
+      "0–5.4s: 10.0k HPS | Overheal: 0%",
+    );
+  });
+
+  it("an uncut tail a few ms past an edge prints its own end (R206)", () => {
+    const h = computeHealingInWindow(
+      [heal(1, 50_000), heal(6, 40_000), heal(11, 30_000), heal(15.01, 9_000)],
+      T0,
+      T0 + 15_015,
+    );
+    // was `… | 10–15s: 6.0k HPS | 15–15.015s: 600.0k HPS`
+    expect(renderHealingBlock(h, false)).toBe(
+      "0–5s: 10.0k HPS | 5–10s: 8.0k HPS | 10–15.015s: 7.8k HPS | Overheal: 0%",
+    );
+  });
+
+  it("an uncut tail of 1 s or more stays", () => {
+    const h = computeHealingInWindow([heal(1, 50_000)], T0, T0 + 6_000);
+    expect(renderHealingBlock(h, false)).toBe(
+      "0–5s: 10.0k HPS | 5–6s: 0.0k HPS | Overheal: 0%",
     );
   });
 });

@@ -1766,19 +1766,20 @@ export const HEALING_WINDOW_MIN_HPS = 1_000;
 export const HEALING_ROUND_OVER_MARK = " (round over)";
 
 /**
- * User ruling R166 (T522): a `(round over)` last bucket narrower than this on
- * the rendering grid (its printed end minus its start) folds into the bucket
- * before it, which then reads to the round's end and carries the mark —
- * `0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS (round over)` prints
- * `0–5.003s: … (round over)`. The one test for the renderer
- * (`renderHealingBlock`) and the gate (`checkHealingRoundOverTail`).
+ * User rulings R166 (T522) and R206 (T650): a last `[HEALING]` bucket
+ * narrower than this on the rendering grid (its printed end minus its start)
+ * folds into the bucket before it, whether the round's end cut the window
+ * (`0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS (round over)` prints
+ * `0–5.003s: … (round over)`) or the buff's logged end fell just past a
+ * bucket edge (`10–15s | 15–15.007s` prints `10–15.007s`). The one test for
+ * the renderer (`renderHealingBlock`) and the gate (`checkHealingShortTail`).
  */
-export const HEALING_ROUND_OVER_TAIL_FOLD_S = 1;
-export function isFoldedRoundOverTail(
+export const HEALING_TAIL_FOLD_S = 1;
+export function isFoldedHealingTail(
   fromSeconds: number,
   printedEndSeconds: number,
 ): boolean {
-  return printedEndSeconds - fromSeconds < HEALING_ROUND_OVER_TAIL_FOLD_S;
+  return printedEndSeconds - fromSeconds < HEALING_TAIL_FOLD_S;
 }
 
 export function renderHealingBlock(
@@ -1793,14 +1794,17 @@ export function renderHealingBlock(
     const tenth = Number(to.toFixed(1));
     return tenth === from || tenth === edge ? Number(to.toFixed(3)) : tenth;
   };
+  // the last bucket's end as printed: cut by the round's end, or as is
+  const printedEnd = (from: number, to: number, edge?: number) =>
+    roundOver ? cutEnd(from, to, edge) : to;
   let buckets = healStats.buckets;
   let foldedEdge: number | undefined;
-  if (roundOver && buckets.length >= 2) {
+  if (buckets.length >= 2) {
     const tail = buckets[buckets.length - 1]!;
     if (
-      isFoldedRoundOverTail(
+      isFoldedHealingTail(
         tail.fromSeconds,
-        cutEnd(tail.fromSeconds, tail.toSeconds),
+        printedEnd(tail.fromSeconds, tail.toSeconds),
       )
     ) {
       const prev = buckets[buckets.length - 2]!;
@@ -1820,8 +1824,8 @@ export function renderHealingBlock(
   const last = buckets.length - 1;
   return `${buckets
     .map((b, i) =>
-      roundOver && i === last
-        ? `${b.fromSeconds}–${cutEnd(b.fromSeconds, b.toSeconds, foldedEdge)}s: ${(b.hps / 1000).toFixed(1)}k HPS${HEALING_ROUND_OVER_MARK}`
+      i === last
+        ? `${b.fromSeconds}–${printedEnd(b.fromSeconds, b.toSeconds, foldedEdge)}s: ${(b.hps / 1000).toFixed(1)}k HPS${roundOver ? HEALING_ROUND_OVER_MARK : ""}`
         : `${b.fromSeconds}–${b.toSeconds}s: ${(b.hps / 1000).toFixed(1)}k HPS`,
     )
     .join(" | ")} | Overheal: ${healStats.overhealPct}%`;
@@ -1831,8 +1835,7 @@ export function renderHealingBlock(
 export const HEALING_ROUND_OVER_LEGEND: readonly string[] = [
   "  `(round over)` on a [HEALING] block's last bucket = the round ended before the buff did: that bucket and the block stop at",
   "    the round's end (seconds after the press, rounded; its HPS is over the time to the round's end itself), and nothing",
-  `    after it is counted. When that bucket would print narrower than ${HEALING_ROUND_OVER_TAIL_FOLD_S} s and another bucket comes before it, it is folded`,
-  `    into that one, which then runs up to ${HEALING_ROUND_OVER_TAIL_FOLD_S} s longer than the others.`,
+  "    after it is counted.",
 ];
 
 /** Bucket width of the [HEALING] block, in seconds. */
@@ -1847,10 +1850,11 @@ export const HEALING_BUCKET_S = 5;
 export const HEALING_BLOCK_LEGEND: readonly string[] = [
   "  [HEALING] under one of your own throughput-cooldown presses = YOUR OWN healing over that buff's full duration from the",
   `    press, in ${HEALING_BUCKET_S} s buckets: \`a–bs\` = seconds after the press, HPS = your effective healing per second (overheal left`,
-  "    out); `Overheal` = the share of your healing in the whole span that was overheal. At most two presses of a spell get",
-  "    the block: the first, and of the later ones the one with the most overheal and the lowest peak bucket — that",
-  `    spell's weakest later use, not a typical one. A press in the first ${HEALING_WINDOW_EARLY_CD_SECONDS} s with every bucket under ${HEALING_WINDOW_MIN_HPS / 1000}k HPS gets none. A`,
-  "    press without the block was not measured.",
+  "    out); `Overheal` = the share of your healing in the whole span that was overheal. A last bucket that would print",
+  `    narrower than ${HEALING_TAIL_FOLD_S} s is folded into the bucket before it, which then runs up to ${HEALING_TAIL_FOLD_S} s longer than the others.`,
+  "    At most two presses of a spell get the block: the first, and of the later ones the one with the most overheal and",
+  `    the lowest peak bucket — that spell's weakest later use, not a typical one. A press in the first ${HEALING_WINDOW_EARLY_CD_SECONDS} s with every`,
+  `    bucket under ${HEALING_WINDOW_MIN_HPS / 1000}k HPS gets none. A press without the block was not measured.`,
 ];
 
 /** The clause a throughput-buff press on a teammate carries when the log

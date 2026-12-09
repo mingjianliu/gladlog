@@ -3762,16 +3762,16 @@ const INDEX_B: PredicateRow[] = [
     symbol: "HEALING_BUCKET_S",
     mod: timelineHelpers,
   },
-  // pipeline T522 (R166): a (round over) tail under 1 s folds; the gate
-  // reads the printed buckets with the same test
+  // pipeline T522 / T650 (R166, R206): a last [HEALING] bucket under 1 s
+  // folds; the gate reads the printed buckets with the same test
   {
     file: `${A}/context/timelineHelpers.ts`,
-    symbol: "isFoldedRoundOverTail",
+    symbol: "isFoldedHealingTail",
     mod: timelineHelpers,
   },
   {
     file: `${E}/quality/promptQualityCheck.ts`,
-    symbol: "checkHealingRoundOverTail",
+    symbol: "checkHealingShortTail",
     mod: promptQualityCheck,
   },
   {
