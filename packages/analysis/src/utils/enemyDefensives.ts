@@ -228,6 +228,17 @@ export const RIDER_ABSORB_SAVE_AURAS: ReadonlyMap<string, string> = new Map([
   // are 22812 / 61336 (`ownShieldLinksGenerated`: 620 applications, 611
   // with a press over the generator's corpus).
   ["385787", "Matted Fur"],
+  // Chi Cocoon (pipeline T622, GH #268 A2, user ruling R174 2026-12-08): the
+  // absorb shield a Mistweaver's Invoke Chi-Ji (406220) / Invoke Yu'lon
+  // (406139) and each Enveloping Mist under them (1260681) put on the monk
+  // and its allies — no cast of its own (db0c41fc: a 394k Chi Cocoon ate
+  // every hit of a kill attempt that read "not enough damage", and no line
+  // named it). On the monk it is its own rider shield; on a teammate it is
+  // an external `Chi Cocoon → unit (absorb Nk, Ts) [no press logged]`
+  // (`enemyDefensiveEvents`' aura-only branch).
+  ["406220", "Chi Cocoon"],
+  ["1260681", "Chi Cocoon"],
+  ["406139", "Chi Cocoon"],
 ]);
 
 /**
@@ -3958,6 +3969,35 @@ export function enemyDefensiveEventsUncached(
       // externals — the same aura evidence, the same missing cast (fact5
       // D13, 12b865cc 3:36: a Leap of Faith from a priest in Shadowmeld, its
       // interval built and no event out of it).
+      // …and a rider absorb shield on an ally (T622, ruling R174: Chi
+      // Cocoon): no press of its own exists to pair, the aura is the event
+      const riderName = RIDER_ABSORB_SAVE_AURAS.get(iv.spellId);
+      if (riderName !== undefined && !iv.inferredStart) {
+        const absorbed = absorbedDuring(mate, inRound(iv), combat.startTime);
+        out.push({
+          atSeconds: iv.fromS,
+          spellId: iv.spellId,
+          spellName: riderName,
+          casterName: enemy.name,
+          casterId: enemy.id,
+          kind: "external",
+          effect: "absorb",
+          noPressLogged: true,
+          ...(absorbed !== undefined ? { absorbedAmount: absorbed } : {}),
+          recipientId: mate.id,
+          recipientName: mate.name,
+          observedSeconds: iv.toS - iv.fromS,
+          auraFromS: iv.fromS,
+          auraToS: iv.toS,
+          auraInferredStart: iv.inferredStart,
+          auraInferredEnd: iv.inferredEnd,
+          ...(iv.toRow ? { auraToRow: iv.toRow } : {}),
+          auraSrcName: iv.srcUnitName,
+          // no press, so its own length is not a pressed spell's
+          ...lengthFreeEnd(earlyEndOf(mate, iv, iv.spellId)),
+        });
+        continue;
+      }
       if (!isExternalSaveId(iv.spellId) || iv.inferredStart) continue;
       const paired = out.some(
         (d) =>

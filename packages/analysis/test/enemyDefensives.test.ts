@@ -1253,6 +1253,8 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
       ["Angelic Bulwark", "absorb"],
       ["Cauterize", "cheat-death proc"],
       ["Cheat Death", "cheat-death proc"],
+      // a rider absorb shield (RIDER_ABSORB_SAVE_AURAS, ruling R174, T622)
+      ["Chi Cocoon", "absorb"],
       ["Defy Fate", "cheat-death proc"],
       ["Feign Death", "absorb"],
       ["Kill or Be Killed", "cheat-death proc"],
@@ -2300,5 +2302,96 @@ describe("Survival of the Fittest produced by Smoke Screen (GH #247)", () => {
       }),
     ).toBe(25);
     expect(price({ ...hunter, auraEvents: [] })).toBe(25);
+  });
+});
+
+// Pipeline T622 (GH #268 A2), user ruling R174 2026-12-08: Chi Cocoon, the
+// absorb shield a Mistweaver's Invoke Chi-Ji / Yu'lon and the Enveloping
+// Mists under them put up, has no cast of its own. On a teammate it is an
+// external; on the monk its own rider shield.
+describe("enemyDefensiveEvents — Chi Cocoon 是没有按键的护盾 (T622)", () => {
+  const CHI_COCOON = "406220";
+  const CHI_COCOON_ENV = "1260681";
+  const absorbed = (id: string, dest: string, atS: number, amount: number) =>
+    ({
+      spellId: id,
+      spellName: "Chi Cocoon",
+      srcUnitId: "monk",
+      srcUnitName: "monk",
+      destUnitId: dest,
+      destUnitName: dest,
+      attackerId: "f1",
+      absorbedAmount: amount,
+      timestamp: ms(atS),
+      logLine: {
+        event: LogEvent.SPELL_ABSORBED,
+        timestamp: ms(atS),
+        parameters: [],
+      },
+    }) as any;
+
+  it("在队友身上:一条外部护盾事件,带吸收量和「没有按键」", () => {
+    for (const id of [CHI_COCOON, CHI_COCOON_ENV, "406139"])
+      expect(RIDER_ABSORB_SAVE_AURAS.get(id)).toBe("Chi Cocoon");
+    const monk = unit("monk", { spec: "270" });
+    const mate = unit("e2", {
+      auraEvents: [
+        { ...applied(CHI_COCOON, "monk", "e2", 30), amount: 394_000 },
+        { ...removed(CHI_COCOON, "monk", "e2", 34.5), amount: 0 },
+      ],
+      absorbsIn: [
+        absorbed(CHI_COCOON, "e2", 31, 200_000),
+        absorbed(CHI_COCOON, "e2", 34, 194_000),
+      ],
+    });
+    const evs = enemyDefensiveEvents(monk, [monk, mate], combat);
+    expect(evs).toHaveLength(1);
+    expect(evs[0]).toMatchObject({
+      kind: "external",
+      effect: "absorb",
+      spellId: CHI_COCOON,
+      spellName: "Chi Cocoon",
+      recipientId: "e2",
+      casterId: "monk",
+      absorbedAmount: 394_000,
+      noPressLogged: true,
+      atSeconds: 30,
+    });
+    expect(evs[0].observedSeconds).toBeCloseTo(4.5, 3);
+    // the recipient's own events carry no copy of it
+    expect(enemyDefensiveEvents(mate, [monk, mate], combat)).toEqual([]);
+  });
+
+  it("在武僧自己身上:自己的护盾,不是外部", () => {
+    const monk = unit("monk", {
+      spec: "270",
+      auraEvents: [
+        { ...applied(CHI_COCOON_ENV, "monk", "monk", 40), amount: 150_000 },
+        { ...removed(CHI_COCOON_ENV, "monk", "monk", 43), amount: 0 },
+      ],
+      absorbsIn: [absorbed(CHI_COCOON_ENV, "monk", 41, 150_000)],
+    });
+    const evs = enemyDefensiveEvents(monk, [monk], combat);
+    expect(evs).toHaveLength(1);
+    expect(evs[0]).toMatchObject({
+      kind: "self-save",
+      effect: "absorb",
+      spellName: "Chi Cocoon",
+      absorbedAmount: 150_000,
+      noPressLogged: true,
+    });
+  });
+
+  it("别的骑乘护盾(复仇之盾)在别人身上也只有施放者自己的那条", () => {
+    const pal = unit("e1", {
+      auraEvents: [
+        applied("184662", "e1", "e1", 10),
+        removed("184662", "e1", "e1", 12),
+      ],
+    });
+    const mate = unit("e2");
+    expect(
+      enemyDefensiveEvents(pal, [pal, mate], combat).map((e) => e.kind),
+    ).toEqual(["self-save"]);
   });
 });

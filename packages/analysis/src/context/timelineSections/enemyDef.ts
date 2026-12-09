@@ -305,17 +305,22 @@ export function emitEnemyDefEntries(
         // fact7 D33: a control removal on an ally is no grip / redirect;
         // the label its own press carries (user ruling 2026-10-27)
         const mechanism = selfDefensiveMechanism(d.spellId);
+        // T622 (ruling R174): a rider absorb shield on an ally prints what
+        // it absorbed, as the caster's own does — `(absorb Nk, Ts)`
         const what =
           mechanism?.kind === "control removal"
             ? withEarly(selfDefensiveLabelWords(mechanism))
-            : dur;
+            : d.effect === "absorb"
+              ? withEarly(enemySaveEffectNote("absorb", d.absorbedAmount, dur))
+              : dur;
+        const noPress = d.noPressLogged ? ` ${ENEMY_DEF_NO_PRESS_TAG}` : "";
         // fact9 D1: a talent-shared wall's ally copy says it is one —
         // the legend's `X + N% copy → unit` (F23 D23's friendly form); its
         // caster's own line above carries the wall at full strength
         const onWhom = isAllyCopyWallId(d.spellId)
           ? allyCopyClause(d.spellId, enemyPid(d.recipientName ?? ""))
           : ` → ${enemyPid(d.recipientName ?? "")}`;
-        line = `${d.spellName}${onWhom}${what ? ` (${what})` : ""}${burstStr}${hpStr}${saveStr}${duringStr}`;
+        line = `${d.spellName}${onWhom}${what ? ` (${what})` : ""}${noPress}${burstStr}${hpStr}${saveStr}${duringStr}`;
       } else if (d.kind === "area") {
         // Ruling A15 (2026-09-30): who pressed it and when — no %, no
         // recipients, no duration, no HP (nobody is "the target"). fact2

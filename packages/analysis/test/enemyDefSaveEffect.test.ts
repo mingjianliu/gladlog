@@ -305,6 +305,9 @@ describe("[ENEMY DEF] names an effect save by its effect (FT-T07, ruling D8)", (
         // Matted Fur, the rider absorb under Barkskin (ruling 2026-11-29)
         applied("385787", 105, 1000),
         removed("385787", 107, 1000),
+        // Chi Cocoon, the rider absorb of Invoke Chi-Ji (ruling R174, T622)
+        applied("406220", 108, 1000),
+        removed("406220", 109, 1000),
         // Angelic Bulwark, the passive absorb (fact10 D25)
         applied("114214", 110, 1000),
         removed("114214", 112, 1000),
