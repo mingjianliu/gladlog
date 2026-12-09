@@ -48,6 +48,8 @@ const api: GladlogApi = {
     onImportProgress: sub("gladlog:import:progress"),
   },
   matches: {
+    cleanupPlan: () => ipcRenderer.invoke("gladlog:library:cleanupPlan"),
+    cleanupRun: () => ipcRenderer.invoke("gladlog:library:cleanupRun"),
     list: () => ipcRenderer.invoke("gladlog:matches:list"),
     get: (id) =>
       ipcRenderer

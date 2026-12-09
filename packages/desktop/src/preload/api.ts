@@ -3,6 +3,7 @@ import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 
 import type { ChatSendResult, ChatState } from "../main/coachChat";
 import type { LearningState } from "../main/learning";
+import type { CleanupSummary } from "../main/libraryCleanup";
 import type { ObsAudioDevice } from "../main/managedObsBackend";
 import type { StoredMatchMeta } from "../main/matchStore";
 import type { ObsInstallProgress } from "../main/obsAssets";
@@ -65,6 +66,14 @@ export interface GladlogApi {
     ): () => void;
   };
   matches: {
+    /** T642: what a disk cleanup of the library would free (sizes only). */
+    cleanupPlan(): Promise<CleanupSummary>;
+    /** T642: clear the library's regenerable data (never raw.txt). */
+    cleanupRun(): Promise<{
+      removed: number;
+      freedBytes: number;
+      skipped: number;
+    }>;
     list(): Promise<StoredMatchMeta[]>;
     get(id: string): Promise<unknown | null>;
     /** perf-1: like get(), but a shuffle with a ready per-round sidecar comes

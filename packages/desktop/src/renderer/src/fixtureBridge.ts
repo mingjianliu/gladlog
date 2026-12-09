@@ -179,6 +179,18 @@ export function installFixtureBridge(): void {
       },
     },
     matches: {
+      async cleanupPlan() {
+        return {
+          count: 0,
+          bytesByKind: { roundsIdx: 0, staleAnalysis: 0, temp: 0 },
+          totalBytes: 0,
+          libraryBytes: 0,
+          rawBytes: 0,
+        };
+      },
+      async cleanupRun() {
+        return { removed: 0, freedBytes: 0, skipped: 0 };
+      },
       async list(): Promise<StoredMatchMeta[]> {
         return [
           {

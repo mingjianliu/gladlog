@@ -35,6 +35,22 @@ export const enSettings = {
   "settings.group.ai": "AI analysis",
   "settings.group.recording": "Match recording (OBS)",
   "settings.group.about": "About",
+  "settings.group.storage":
+    "Storage",
+  "settings.storage.note":
+    "Clears only data the app can rebuild: per-round indexes, analysis results from older app versions and leftover temporary files. Raw combat logs, matches, your flags and coach chats are never touched.",
+  "settings.storage.check":
+    "Check",
+  "settings.storage.summary":
+    "Match library {total}, of which raw combat logs {raw} (always kept). Can be freed: {free} ({n} files).",
+  "settings.storage.run":
+    "Free up {free}",
+  "settings.storage.done":
+    "Freed {freed} ({n} files).",
+  "settings.storage.nothing":
+    "Nothing to clear.",
+  "settings.storage.failed":
+    "The cleanup could not run; nothing was removed that it could not rebuild.",
   "settings.wowDir.label": "WoW folder",
   "settings.wowDir.unset":
     "Not set: choose it and the combat log is watched automatically",

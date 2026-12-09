@@ -8397,3 +8397,14 @@ td.radar-matrix-spec {
 .rpt-ai-noai strong {
   color: var(--ink);
 }
+
+/* 设置页「存储」(T642):说明与结果两行,按钮沿用 .settings-actions。 */
+.settings-storage-note,
+.settings-storage-summary {
+  margin: 6px 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.settings-storage-note {
+  color: var(--mute);
+}

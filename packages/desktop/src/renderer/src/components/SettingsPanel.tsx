@@ -47,6 +47,7 @@ import {
 } from "../update/updateBridge";
 import { ImportButton } from "./ImportButton";
 import { ManagedObsPrefsRows } from "./ManagedObsPrefsRows";
+import { StorageCleanup } from "./StorageCleanup";
 
 /** Where an Anthropic API key is created (T641). */
 const ANTHROPIC_CONSOLE_URL = "https://console.anthropic.com/settings/keys";
@@ -1127,6 +1128,8 @@ export function SettingsPanel() {
           <span />
         </div>
       </section>
+
+      <StorageCleanup />
 
       <section className="dash-card">
         {groupHead(t("settings.group.about"), "about")}

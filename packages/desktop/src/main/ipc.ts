@@ -15,6 +15,11 @@ import type { CompareService } from "./compare";
 import { importLogFiles } from "./importLogs";
 import { effectiveLanguage } from "./language";
 import type { LearningService } from "./learning";
+import {
+  planLibraryCleanup,
+  runLibraryCleanup,
+  summarizeCleanup,
+} from "./libraryCleanup";
 import type { MatchStore } from "./matchStore";
 import { isExternalWebUrl } from "./navigationGuard";
 import type { RecorderService } from "./recorder";
@@ -206,6 +211,16 @@ export function registerIpc(deps: {
     });
     shell.showItemInFolder(r.dir);
     return r;
+  });
+  // T642 (ruling R202): disk cleanup of regenerable data; raw.txt is never
+  // touched. The page only ever sees sizes; the run re-plans here.
+  const cleanupDir = () => join(app.getPath("userData"), "matches");
+  ipcMain.handle("gladlog:library:cleanupPlan", async () =>
+    summarizeCleanup(await planLibraryCleanup(cleanupDir())),
+  );
+  ipcMain.handle("gladlog:library:cleanupRun", async () => {
+    const dir = cleanupDir();
+    return runLibraryCleanup(dir, await planLibraryCleanup(dir));
   });
   ipcMain.handle(
     "gladlog:matches:exportImage",

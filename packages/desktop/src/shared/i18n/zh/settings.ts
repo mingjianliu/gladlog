@@ -34,6 +34,22 @@ export const zhSettings = {
   "settings.group.ai": "AI 分析",
   "settings.group.recording": "对局录像(OBS)",
   "settings.group.about": "关于",
+  "settings.group.storage":
+    "存储",
+  "settings.storage.note":
+    "只清理应用能自己重建的数据:逐轮索引、旧版本的分析结果、残留的临时文件。原始战斗日志、对局、你的标记和教练对话永远不动。",
+  "settings.storage.check":
+    "检查",
+  "settings.storage.summary":
+    "对局库共 {total},其中原始战斗日志 {raw}(始终保留)。可释放:{free}({n} 个文件)。",
+  "settings.storage.run":
+    "释放 {free}",
+  "settings.storage.done":
+    "已释放 {freed}({n} 个文件)。",
+  "settings.storage.nothing":
+    "没有可清理的内容。",
+  "settings.storage.failed":
+    "清理没能完成;没有删掉任何不能重建的东西。",
   "settings.wowDir.label": "WoW 目录",
   "settings.wowDir.unset": "未设置 —— 选择后自动开始监控战斗日志",
   "settings.history.label": "历史日志",
