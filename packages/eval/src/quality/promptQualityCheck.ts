@@ -7147,6 +7147,55 @@ export function checkKickEatenRefusedForAnotherReason(
   return failures;
 }
 
+/** The `postKick` clauses for "not ready" presses that were not this lock's
+ * doing — its own cooldown, the GCD or another kick's lock. */
+const POST_KICK_OWN_CD_HEADS: ReadonlySet<string> = new Set([
+  "outside the locked school",
+  POST_KICK_NOT_STOPPED_HEAD.trim(),
+  POST_KICK_LATER_LOCK_HEAD.trim(),
+  POST_KICK_EARLIER_LOCK_HEAD.trim(),
+]);
+
+/**
+ * kick-eaten `postKick`, ruling R203 (2026-12-08; GH #268 D2, pipeline
+ * T647): outside the idle form ("no cast …" / "no successful cast …", which
+ * covers the whole 5 s window and says so), the four own-cooldown clauses
+ * list only the presses made before the lock's end, as the in-school and
+ * other-reason lists do (ruling A′18). They were not cut there: f170d4e6
+ * listed a Moonfire refused 3.142 s after the kick as "outside the locked
+ * school" under `lockout=3.0`.
+ *
+ * On the rendered text: an offset prints floored to 0.1 s and `lockout`
+ * rounded to 0.1 s, so a press inside the lock never prints an offset above
+ * `lockout`. The lock can end earlier than `lockout` (a success or cast bar
+ * of the locked school, `kickTextLockEndMs`) and the row does not print
+ * that end: this is a lower bound, `candidateFindings.test.ts` pins the
+ * boundary itself on the producer.
+ */
+export function checkKickEatenOwnCdInsideLockout(lines: string[]): string[] {
+  const failures: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.includes("type=kick-eaten ")) continue;
+    const m = line.match(MENU_LINE_FACTS);
+    if (!m) continue;
+    const f = parseFactsBlock(m[1]!);
+    const postKick = f["postKick"] ?? "";
+    const lockout = Number(f["lockout"]);
+    if (!Number.isFinite(lockout) || /^no (successful )?cast /.test(postKick))
+      continue;
+    for (const c of postKick.matchAll(POST_KICK_COUNTED_CLAUSE)) {
+      if (!POST_KICK_OWN_CD_HEADS.has(c[1]!)) continue;
+      for (const o of c[3]!.match(/\+\d+\.\d/g) ?? [])
+        if (Number(o) > lockout)
+          failures.push(
+            `line ${i + 1}: kick-eaten postKick lists a press ${o}s after the kick under "${c[1]}", after the lock ended (lockout=${f["lockout"]})`,
+          );
+    }
+  }
+  return failures;
+}
+
 /**
  * kick-eaten `ourLowT` / `theirLowT` sit inside the lockout the row prints
  * (work order 2026-10-14b Part 2): the low is read from the second the kick
@@ -9234,6 +9283,7 @@ export function checkMatch(
   hardFailures.push(...checkStayedInForcedMove(lines));
   hardFailures.push(...checkKickEatenRefusedForAnotherReason(lines));
   hardFailures.push(...checkKickEatenLowInsideLockout(lines));
+  hardFailures.push(...checkKickEatenOwnCdInsideLockout(lines));
   hardFailures.push(...checkKickEatenKickSilence(lines));
   hardFailures.push(...checkKickEatenRangeFacts(lines));
   hardFailures.push(...checkEnemyDefRefConsistency(lines));

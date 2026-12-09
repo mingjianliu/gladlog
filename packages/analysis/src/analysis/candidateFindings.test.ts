@@ -2241,8 +2241,10 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
     );
     expect(f).toBe(
       // I01: the two Reversion presses were refused "out of range" — the log's
-      // own reason, not the lock — and the one after the lock is not printed
-      "acted on another school 1.4s later (Echo; not a hard cast); pressed 2x but rejected (Verdant Embrace×2 +0.9/+1.1s) inside the lockout; refused for another reason 2x — out of range (Reversion×2 +2.6/+2.7s); outside the locked school 1x not ready yet — its own cooldown or the GCD (Reversion +4.2s)",
+      // own reason, not the lock — and the one after the lock is not printed;
+      // nor is the not-ready Reversion 4.2 s after the kick (ruling R203:
+      // it was listed "outside the locked school" until then)
+      "acted on another school 1.4s later (Echo; not a hard cast); pressed 2x but rejected (Verdant Embrace×2 +0.9/+1.1s) inside the lockout; refused for another reason 2x — out of range (Reversion×2 +2.6/+2.7s)",
     );
     expect(f).not.toContain(", ");
   });
@@ -2376,6 +2378,49 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
     expect(f).toBe(
       "acted on another school 0.8s later (Starsurge; not a hard cast); outside the locked school 2x not ready yet — its own cooldown or the GCD (Starsurge×2 +1.5/+2.4s)",
     );
+  });
+
+  // Ruling R203 (2026-12-08; GH #268 D2, pipeline T647 — f170d4e6: Skull
+  // Bash on Cyclone, Moonfire "not yet recovered" 3.142 s after the kick
+  // under a 3.0 s lock)
+  describe("kick-eaten: the own-cooldown clauses list only presses made before the lock's end (R203)", () => {
+    const switched = {
+      postKick: "switched",
+      switchSpellName: "Echo",
+      switchDelayS: 1.4,
+      switchWasHardCast: false,
+    };
+    it("a press outside the school after the lock ended is not listed; one inside it is", () => {
+      expect(
+        postKickOf(natureKick(switched), [
+          failed(102.9, 155625),
+          failed(103.142, 155625),
+        ]),
+      ).toBe(
+        "acted on another school 1.4s later (Echo; not a hard cast); outside the locked school 1x not ready yet — its own cooldown or the GCD (Moonfire +2.9s)",
+      );
+      expect(postKickOf(natureKick(switched), [failed(103.142, 155625)])).toBe(
+        "acted on another school 1.4s later (Echo; not a hard cast)",
+      );
+    });
+    it("the boundary is the lock the text reads: at the lock's end is after it, and a success of the locked school ends it", () => {
+      expect(postKickOf(natureKick(switched), [failed(103, 155625)])).toBe(
+        "acted on another school 1.4s later (Echo; not a hard cast)",
+      );
+      expect(
+        postKickOf(natureKick({ ...switched, lockEndedBySuccessS: 1 }), [
+          failed(100.9, 155625),
+          failed(101.5, 155625),
+        ]),
+      ).toBe(
+        "acted on another school 1.4s later (Echo; not a hard cast); outside the locked school 1x not ready yet — its own cooldown or the GCD (Moonfire +0.9s)",
+      );
+    });
+    it("the idle form covers the whole window and keeps it", () => {
+      expect(postKickOf(natureKick(), [failed(103.142, 155625)])).toBe(
+        "no cast for 5s after the kick; outside the locked school 1x not ready yet — its own cooldown or the GCD (Moonfire +3.1s)",
+      );
+    });
   });
 
   it("kick-eaten: a not-ready reject within 0.3 s of the same spell's success is a key repeat and is not counted (F-K7c, ruling A32)", () => {

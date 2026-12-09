@@ -89,7 +89,7 @@ describe("fact9 D8 / D9 — a second kick inside the first one's window (1d6eee5
 });
 
 describe("fact9 D12 — an unsilenceable spell of the locked school (1eb4dd55 r1 0:35.6)", () => {
-  it("Heart of the Wild under a Nature Skull Bash is a spell the lock does not stop; Rake stays outside", () => {
+  it("Heart of the Wild under a Nature Skull Bash is a spell the lock does not stop; Rake, pressed after the lock, is not listed (R203)", () => {
     const k = {
       atSeconds: 35.623,
       lockoutDurationSeconds: 3,
@@ -108,8 +108,10 @@ describe("fact9 D12 — an unsilenceable spell of the locked school (1eb4dd55 r1
     expect(f).toContain(
       "a spell the lock does not stop 2x not ready yet — its own cooldown or the GCD (Heart of the Wild×2 +2.2/+2.4s)",
     );
-    expect(f).toContain("outside the locked school 1x");
-    expect(f).toContain("(Rake +4.1s)");
+    // ruling R203: the Rake refusal 4.1 s after the kick came after the
+    // 3 s lock; it was listed "outside the locked school" until then
+    expect(f).not.toContain("outside the locked school");
+    expect(f).not.toContain("Rake +4.1s");
   });
 });
 

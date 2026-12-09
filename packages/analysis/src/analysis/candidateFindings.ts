@@ -2964,7 +2964,15 @@ export function postKickFact(
   };
   const ownCd = allRejected.filter((h) => isOwnCd(h) || ownCdProven(h));
   const rejected = allRejected.filter((h) => !isOwnCd(h) && !ownCdProven(h));
-  const ownCdLike = ownCd.filter(isOwnCd);
+  // Ruling R203 (2026-12-08, GH #268 D2, pipeline T647; f170d4e6: Moonfire
+  // refused 3.142 s after the kick listed "outside the locked school" under
+  // a 3.0 s lock): these clauses list only the presses made before the
+  // lock's end (`textLockEndMs`), as the in-school list and the
+  // other-reason list do (ruling A′18, `otherShown` below) — the idle form
+  // alone covers the whole window
+  const ownCdLike = ownCd
+    .filter(isOwnCd)
+    .filter((h) => k.postKick === "idle" || ms(h.tSeconds) < lockEnd);
   const notStopped = ownCdLike.filter(notStoppedInSchool);
   const lockedLater = ownCdLike.filter(
     (h) => !notStoppedInSchool(h) && otherLockAt(h) === "later",

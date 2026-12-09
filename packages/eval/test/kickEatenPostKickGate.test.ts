@@ -9,7 +9,10 @@ import { POST_KICK_OTHER_REASON_HEAD } from "@gladlog/analysis/src/analysis/cand
 import { REFUSAL_WHY_WORDS } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { describe, expect, it } from "vitest";
 
-import { checkKickEatenRefusedForAnotherReason } from "../src/quality/promptQualityCheck";
+import {
+  checkKickEatenOwnCdInsideLockout,
+  checkKickEatenRefusedForAnotherReason,
+} from "../src/quality/promptQualityCheck";
 
 const menuLine = (postKick: string) =>
   `  - id=kick-eaten:P1:169 type=kick-eaten t=169.3s units=Me/Sham facts={t=169.3, interrupted=Dream Breath, kick=Wind Shear, source=Sham, lockout=3.0, postKick=${postKick}, yourCancels=2}`;
@@ -19,7 +22,7 @@ describe("checkKickEatenRefusedForAnotherReason", () => {
     expect(
       checkKickEatenRefusedForAnotherReason([
         menuLine(
-          "acted on another school 1.4s later (Echo; not a hard cast); pressed 2x but rejected (Verdant Embrace×2 +0.9/+1.1s) inside the lockout; refused for another reason 2x — out of range (Reversion×2 +2.6/+2.7s); outside the locked school 1x not ready yet — its own cooldown or the GCD (Reversion +4.2s)",
+          "acted on another school 1.4s later (Echo; not a hard cast); pressed 2x but rejected (Verdant Embrace×2 +0.9/+1.1s) inside the lockout; refused for another reason 2x — out of range (Reversion×2 +2.6/+2.7s); outside the locked school 1x not ready yet — its own cooldown or the GCD (Reversion +2.8s)",
         ),
         menuLine(
           "no successful cast for 5s after the kick; pressed 3x but rejected (Polymorph×3 +2.8/+3.0/+3.4s); refused for another reason 5x — silenced (Frostfire Bolt×3 +1.8/+1.9/+2.1s、Fire Blast×2 +2.3/+2.5s); refused for another reason 1x — vision obscured (Smoke Bomb) (Counterspell +4.0s)",
@@ -101,5 +104,45 @@ describe("checkKickEatenRefusedForAnotherReason", () => {
       `"${POST_KICK_OTHER_REASON_HEAD}Nx — <reason> (…)"`,
     );
     for (const why of REFUSAL_WHY_WORDS) expect(legend, why).toContain(why);
+  });
+});
+
+// Ruling R203 (GH #268 D2, pipeline T647): outside the idle form the
+// own-cooldown clauses list only presses made before the lock's end
+describe("checkKickEatenOwnCdInsideLockout", () => {
+  it("passes presses inside the lock, the idle form, and the lists it does not read", () => {
+    expect(
+      checkKickEatenOwnCdInsideLockout([
+        menuLine(
+          "acted on another school 1.4s later (Echo; not a hard cast); outside the locked school 2x not ready yet — its own cooldown or the GCD (Reversion×2 +2.9/+3.0s)",
+        ),
+        menuLine(
+          "no successful cast for 5s after the kick; outside the locked school 1x not ready yet — its own cooldown or the GCD (Moonfire +3.1s)",
+        ),
+        menuLine(
+          "no cast for 5s after the kick; inside a later kick's lockout 1x not ready yet (Pyroblast +4.2s)",
+        ),
+        menuLine(
+          "first successful cast 3.4s later; kicked again 1x (Pyroblast +3.3s by Mind Freeze)",
+        ),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("flags a press after the lock in each of the four clauses (f170d4e6: Moonfire +3.1s under lockout=3.0)", () => {
+    const f = checkKickEatenOwnCdInsideLockout([
+      menuLine(
+        "acted on another school 1.4s later (Echo; not a hard cast); outside the locked school 2x not ready yet — its own cooldown or the GCD (Moonfire×2 +2.9/+3.1s)",
+      ),
+      menuLine(
+        "first cast 0.4s later; a spell the lock does not stop 1x not ready yet — its own cooldown or the GCD (Heart of the Wild +3.2s)",
+      ),
+      menuLine(
+        "first cast 0.4s later; inside a later kick's lockout 1x not ready yet (Pyroblast +4.2s); still inside an earlier kick's lockout 1x not ready yet (Blazing Barrier +3.5s)",
+      ),
+    ]);
+    expect(f).toHaveLength(4);
+    expect(f[0]).toContain("+3.1s");
+    expect(f[0]).toContain("outside the locked school");
   });
 });
