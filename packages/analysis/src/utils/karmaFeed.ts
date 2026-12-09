@@ -64,6 +64,34 @@ const SLACK_MS = 50;
  * 90 s cooldown). */
 const KARMA_REDIRECT_MAX_S = 30;
 
+/**
+ * When the Touch of Karma pressed at `pressMs` went up: the earliest
+ * APPLIED of its buff or its absorb aura (`TOUCH_OF_KARMA_ID` /
+ * `TOUCH_OF_KARMA_ABSORB_ID`) the monk put on itself in the `SLACK_MS`
+ * before the cast row, else the cast row's own ms. The clause's "pressed 1 s
+ * or more after it went up" counts from here (pipeline T562, GH #268 J4:
+ * db0c41fc 1:26, the absorb aura 1 ms before the cast row and an instant
+ * Aimed Shot exactly 1.000 s after the aura, filed "pressed before that").
+ */
+export function karmaUpMs(
+  monk: Partial<Pick<ICombatUnit, "id" | "auraEvents">>,
+  pressMs: number,
+): number {
+  let up = pressMs;
+  for (const a of monk.auraEvents ?? []) {
+    if (
+      a.spellId !== TOUCH_OF_KARMA_ABSORB_ID &&
+      a.spellId !== TOUCH_OF_KARMA_ID
+    )
+      continue;
+    if (a.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
+    if (a.srcUnitId !== monk.id || a.destUnitId !== monk.id) continue;
+    if (a.timestamp < pressMs - SLACK_MS || a.timestamp > pressMs) continue;
+    up = Math.min(up, a.timestamp);
+  }
+  return up;
+}
+
 export interface IKarmaFeed {
   /** our players' damage it absorbed from spells pressed REACTION_WINDOW_S or
    * more after it went up, largest first */
@@ -91,7 +119,8 @@ export interface IKarmaFeed {
  * `allUnits` resolves a pet to its owner.
  */
 export function karmaFeedOf(
-  monk: Pick<ICombatUnit, "id" | "absorbsIn" | "damageOut">,
+  monk: Pick<ICombatUnit, "id" | "absorbsIn" | "damageOut"> &
+    Partial<Pick<ICombatUnit, "auraEvents">>,
   pressSeconds: number,
   nextPressSeconds: number | undefined,
   // `PressCaster`: the press rule reads cast starts and empower holds too —
