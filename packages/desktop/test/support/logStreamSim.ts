@@ -31,11 +31,14 @@
  * -- left to the real clock, the two drift apart by 120 ms per tick and after
  * a few hundred scenarios a file still being written looks minutes old.
  */
+import { GladLogParser } from "@gladlog/parser";
+import { createHash } from "crypto";
 import {
   appendFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -47,6 +50,7 @@ import { vi } from "vitest";
 import { MatchStore } from "../../src/main/matchStore";
 import { createWorkerMessageHandler } from "../../src/main/workerMessageHandler";
 import type { MainToWorker, WorkerToMain } from "../../src/shared/protocol";
+import type { ParserLike } from "../../src/worker/pipeline";
 import {
   createWorkerRuntime,
   type WorkerTransport,
@@ -107,7 +111,12 @@ function makeItem(
   return { item: { kind: "match", lines, closed }, t: t + 30 };
 }
 
-export type SessionFile = { name: string; bytes: Buffer };
+export type SessionFile = {
+  name: string;
+  bytes: Buffer;
+  /** Every item in the file has its END (unknown for a real log). */
+  closed?: boolean;
+};
 
 /**
  * A session of one or two log files. Only the last item of a file may be
@@ -138,6 +147,7 @@ export function generateSession(rnd: () => number): SessionFile[] {
       // The digits only make the names differ; the runtime orders by mtime.
       name: `WoWCombatLog-0630${26 + f}_0${f}0000.txt`,
       bytes: Buffer.from(text, "utf-8"),
+      closed: items.every((it) => it.closed),
     });
     t += 600;
   }
@@ -180,6 +190,10 @@ function newWorld(tag: string): World {
 class App {
   readonly store: MatchStore;
   private readonly inbox: WorkerToMain[] = [];
+  /** "stored" acks main has sent that the worker has not received yet. */
+  private readonly acks: MainToWorker[] = [];
+  /** Lines this start's parsers were given. */
+  parsedLines = 0;
   private deliver: ((m: MainToWorker) => void) | null = null;
   private fsCb: ((ev: string, f: string) => void) | null = null;
   private readonly rt: { dispose(): void };
@@ -192,6 +206,12 @@ class App {
     private readonly notified: string[],
   ) {
     this.store = new MatchStore(w.config.matchesDir);
+    // The per-round sidecar of a stored shuffle is built by a worker thread
+    // after the commit: nothing the watcher chain depends on, and hundreds
+    // of threads over a run. Not started here.
+    (
+      this.store as unknown as { queueRoundsIdxBuild: (id: string) => void }
+    ).queueRoundsIdxBuild = () => {};
     this.store.init();
     this.handle = createWorkerMessageHandler({
       store: this.store,
@@ -203,7 +223,7 @@ class App {
       setStatus: () => {},
       logWarn: () => {},
       ack: (fileKey, ackId) =>
-        this.deliver!({ type: "stored", fileKey, ackId }),
+        void this.acks.push({ type: "stored", fileKey, ackId }),
     });
     const transport: WorkerTransport = {
       post: (m) => {
@@ -216,6 +236,15 @@ class App {
     };
     this.rt = createWorkerRuntime({
       transport,
+      parserFactory: () => {
+        const parser = new GladLogParser() as unknown as ParserLike;
+        const push = parser.push.bind(parser);
+        parser.push = (line: string) => {
+          this.parsedLines++;
+          push(line);
+        };
+        return parser;
+      },
       watchFn: ((_dir: string, cb: (ev: string, f: string) => void) => {
         this.fsCb = cb;
         return { close() {} };
@@ -227,9 +256,33 @@ class App {
   fileEvent(name: string): void {
     this.fsCb?.("change", name);
   }
-  /** Main handles everything the worker has posted so far, in order. */
+  /** Main handles everything the worker has posted so far, in order, and
+   * the worker receives every ack. */
   drain(): void {
     for (const m of this.inbox.splice(0)) this.handle(m);
+    this.deliverAcks();
+  }
+  /** Main handles its messages up to the first one that stores a match,
+   * whose ack stays in flight. False when there was none. */
+  handleOne(): boolean {
+    // Status and diagnostic messages carry no ack: go on to the first
+    // message that stores something, and stop after it.
+    let handled = false;
+    for (let m = this.inbox.shift(); m; m = this.inbox.shift()) {
+      this.handle(m);
+      handled = true;
+      if (this.acks.length > 0) break;
+    }
+    return handled;
+  }
+  /** The worker receives the acks in flight. */
+  acksInFlight(): number {
+    return this.acks.length;
+  }
+  deliverAcks(): number {
+    const acks = this.acks.splice(0);
+    for (const a of acks) this.deliver!(a);
+    return acks.length;
   }
   /** Mutation only: main tells the worker "stored" for what it was sent and
    * then dies before storing any of it. The product never does this (the
@@ -243,19 +296,35 @@ class App {
       )
         this.deliver!({ type: "stored", fileKey: m.fileKey, ackId: m.ackId });
   }
-  /** The process is gone. Whatever main had not handled is lost. */
+  /** The process is gone. Whatever main had not handled is lost, and so is
+   * every ack the worker had not received. */
   stop(): void {
     this.inbox.length = 0;
+    this.acks.length = 0;
     this.rt.dispose();
   }
 }
 
 export type StoredRow = string;
 
-const rows = (store: MatchStore): StoredRow[] =>
+/** One row per stored match. The digest of its raw.txt is in it: a lobby's
+ * id, times and result come from its first round and its END, so a line
+ * lost or doubled in a later round shows nowhere else. */
+const rows = (store: MatchStore, matchesDir: string): StoredRow[] =>
   store
     .list()
-    .map((m) => `${m.kind} ${m.id} ${m.startTime}-${m.endTime} ${m.result}`)
+    .map((m) => {
+      let raw = "unreadable";
+      try {
+        raw = createHash("sha1")
+          .update(readFileSync(join(matchesDir, m.id, "raw.txt")))
+          .digest("hex")
+          .slice(0, 10);
+      } catch {
+        /* reported as a differing row */
+      }
+      return `${m.kind} ${m.id} ${m.startTime}-${m.endTime} ${m.result} raw=${raw}`;
+    })
     .sort();
 
 const stagings = (matchesDir: string): string[] => {
@@ -290,6 +359,10 @@ export type ScenarioOptions = {
    * for a local run): written one after the other, in this order. The seed
    * still decides every cut and every interleaving. */
   files?: SessionFile[];
+  /** One app from the first byte to the last, never restarted: what the
+   * live path alone stores (`liveActual`). The crash and quit rolls become
+   * a tick. */
+  live?: boolean;
 };
 
 export type ScenarioResult = {
@@ -307,9 +380,20 @@ export type ScenarioResult = {
   /** matchStaged messages posted by one more start after everything was
    * stored: a session that settled re-stages nothing. */
   restagedAfterSettle: number;
+  /** Lines given to a parser by that same extra start. */
+  parsedAfterSettle: number;
+  /** Every item of every file has its END. */
+  closed: boolean;
+  fileCount: number;
+  /** `live` only: the rows and the announcements of the one running app,
+   * read before any restart. */
+  liveActual: StoredRow[] | null;
+  liveNotified: string[] | null;
   starts: number;
   crashes: number;
   appends: number;
+  /** Crashes with a stored match's ack still in flight to the worker. */
+  crashesWithAckInFlight: number;
 };
 
 export async function runScenario(
@@ -328,6 +412,9 @@ export async function runScenario(
   let starts = 0;
   let crashes = 0;
   let appends = 0;
+  let crashesWithAckInFlight = 0;
+  let liveActual: StoredRow[] | null = null;
+  let liveNotified: string[] | null = null;
 
   // Held in an object: `start` assigns it from a closure, which a bare
   // `let` would hide from the type narrowing below.
@@ -342,7 +429,7 @@ export async function runScenario(
     trace.push("tick");
   };
 
-  if (rnd() < 0.7) start();
+  if (opts.live || rnd() < 0.7) start();
   for (let fi = 0; fi < files.length; fi++) {
     const f = files[fi]!;
     const path = join(w.logsDir, f.name);
@@ -364,14 +451,34 @@ export async function runScenario(
         trace.push(`append ${f.name} +${n}${seen ? "" : " (no event)"}`);
       } else if (roll < 0.75) {
         if (live.app) await tick();
-      } else if (roll < 0.9) {
+      } else if (roll < 0.83) {
         if (live.app) {
           live.app.drain();
           trace.push("main handles its inbox");
         }
+      } else if (roll < 0.87) {
+        // One message, and its ack not yet with the worker: a crash can now
+        // fall between two queued commits, or between a commit and its ack.
+        if (live.app?.handleOne()) {
+          trace.push("main handles one message");
+          // ...and often dies right there.
+          if (!opts.live && rnd() < 0.4) {
+            if (live.app.acksInFlight() > 0) crashesWithAckInFlight++;
+            live.app.stop();
+            live.app = null;
+            crashes++;
+            trace.push("crash");
+            if (rnd() < 0.8) start();
+          }
+        }
+      } else if (roll < 0.9) {
+        if (live.app?.deliverAcks()) trace.push("worker receives acks");
+      } else if (opts.live) {
+        await tick();
       } else if (roll < 0.95) {
         if (live.app) {
           if (opts.ackWithoutStoring) live.app.ackWithoutStoring();
+          if (live.app.acksInFlight() > 0) crashesWithAckInFlight++;
           live.app.stop();
           live.app = null;
           crashes++;
@@ -391,7 +498,7 @@ export async function runScenario(
     }
     // The client moves on (or the session ends). The file it leaves behind
     // may age past the quiet threshold before the app next starts.
-    if (fi < files.length - 1 && rnd() < 0.6) {
+    if (fi < files.length - 1 && rnd() < 0.6 && !opts.live) {
       age(path, OLD_S);
       trace.push(`${f.name} goes quiet`);
     }
@@ -403,7 +510,15 @@ export async function runScenario(
     const running: App = live.app;
     for (const f of files) running.fileEvent(f.name);
     await tick();
-    if (rnd() < 0.3) {
+    if (opts.live) {
+      // The whole session was written under this one app, every byte has
+      // been announced and a flush has run: what it holds now is what the
+      // player sees without restarting.
+      running.drain();
+      liveActual = rows(running.store, w.config.matchesDir);
+      liveNotified = [...notified];
+      trace.push("quit");
+    } else if (rnd() < 0.3) {
       if (opts.ackWithoutStoring) running.ackWithoutStoring();
       crashes++;
       trace.push("crash");
@@ -428,8 +543,9 @@ export async function runScenario(
   }
   const last = new App(w, notified);
   const restagedAfterSettle = last.staged;
+  const parsedAfterSettle = last.parsedLines;
   last.drain();
-  const actual = rows(last.store);
+  const actual = rows(last.store, w.config.matchesDir);
   last.stop();
 
   // The oracle: the same final files, read once by a fresh install.
@@ -439,7 +555,7 @@ export async function runScenario(
   const oracleNotified: string[] = [];
   const oa = new App(o, oracleNotified);
   oa.drain();
-  const expected = rows(oa.store);
+  const expected = rows(oa.store, o.config.matchesDir);
   oa.stop();
 
   const leftoverStagings = stagings(w.config.matchesDir);
@@ -454,8 +570,14 @@ export async function runScenario(
     notified,
     leftoverStagings,
     restagedAfterSettle,
+    parsedAfterSettle,
+    closed: files.every((f) => f.closed === true),
+    fileCount: files.length,
+    liveActual,
+    liveNotified,
     starts,
     crashes,
     appends,
+    crashesWithAckInFlight,
   };
 }
