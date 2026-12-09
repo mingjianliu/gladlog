@@ -80,12 +80,32 @@ describe("开场前按下的盾被重新列出", () => {
     expect(ownPressedShieldSpansMs(u, ICE_BARRIER, T, T + 30_000)).toEqual([]);
   });
 
-  it("之前有过按键(超过一分钟):仍按原规则,不算", () => {
+  it("T621 (裁决 R173):之前按过、已超过一分钟,回合中途被重新列出:也算", () => {
     const u = unit(
       [cast(ICE_BARRIER, T - 70_000), cast(ICE_BARRIER, T + 40_000)],
       batch(T),
     );
-    expect(ownPressedShieldSpansMs(u, ICE_BARRIER, T, T + 30_000)).toEqual([]);
+    expect(ownPressedShieldSpansMs(u, ICE_BARRIER, T, T + 30_000)).toEqual([
+      { fromMs: T, toMs: T + 30_000 },
+    ]);
+    // only an earlier press, none later: the id is still this unit's button
+    const earlier = unit([cast(ICE_BARRIER, T - 70_000)], batch(T));
+    expect(
+      ownPressedShieldSpansMs(earlier, ICE_BARRIER, T, T + 30_000),
+    ).toEqual([{ fromMs: T, toMs: T + 30_000 }]);
+    // a press inside the lookback already accounts for the start: one span
+    const recent = unit([cast(ICE_BARRIER, T - 20_000)], batch(T));
+    expect(
+      ownPressedShieldSpansMs(recent, ICE_BARRIER, T, T + 30_000),
+    ).toEqual([{ fromMs: T, toMs: T + 30_000 }]);
+    // not in a re-stating batch: an old press does not reach it
+    const lone = unit(
+      [cast(ICE_BARRIER, T - 70_000)],
+      [applied(ICE_BARRIER, T)],
+    );
+    expect(ownPressedShieldSpansMs(lone, ICE_BARRIER, T, T + 30_000)).toEqual(
+      [],
+    );
   });
 
   it("起点被前移时按日志里的 APPLIED 判批次", () => {

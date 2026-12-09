@@ -16,13 +16,17 @@
  * (fact8 D10, multi-target Void Shield) counts when it sits beside the run's
  * start. A run starts no later than the shield's first absorb for the target
  * since it last came off (fact11 D19: an APPLIED re-stated late, after the
- * target was unseen).
+ * target was unseen). Pipeline T621 (ruling R173): a run that starts while
+ * the target carries the buff a press put on it (Holy Bulwark's 432496, from
+ * a press at the target or a self-press's Solidarity copy) is that press's.
  */
 import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { castsOfEffectAura } from "@gladlog/analysis/src/data/castEffectAuras";
 import { riderCastsOfShield } from "@gladlog/analysis/src/data/ownShieldLinks";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import {
   ALLY_SHIELD_PRESS_PAIR_MS,
+  allyShieldCarrierSpansMs,
   isStolenAuraAcquisition,
   NO_TARGET_GUID,
   OWN_SHIELD_PRESS_LOOKBACK_MS,
@@ -224,13 +228,28 @@ export function shieldDefenseless(
             castsOfEffectAura(id).includes(String(c.spellId)) ||
             riderCastsOfShield(id).includes(String(c.spellId))),
       );
-      if (!press) continue;
+      // pipeline T621 (ruling R173): …or the run started while u carried
+      // the buff a press of the caster put on it — aimed at u, or at the
+      // caster with its copy on u (`allyShieldCarrierSpansMs`, the product's
+      // own reading of the carrier; the run's logged start and the press's
+      // lookback are checked here)
+      const carried = press
+        ? undefined
+        : allyShieldCarrierSpansMs(u, caster, id).find(
+            (p) =>
+              tsOf(runStart) >= p.fromMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
+              tsOf(runStart) <= p.toMs &&
+              t <= p.pressMs + OWN_SHIELD_PRESS_LOOKBACK_MS,
+          );
+      if (!press && !carried) continue;
       ctx.violate(
         check,
         "pressed",
         t,
         `${u.id}#${span[0]}#${id}`,
-        `${u.name} span ${m[2]} ate ${name} ${id} from ${caster.name} (press ${press.spellId} +${tsOf(press) - ctx.start}ms)`,
+        press
+          ? `${u.name} span ${m[2]} ate ${name} ${id} from ${caster.name} (press ${press.spellId} +${tsOf(press) - ctx.start}ms)`
+          : `${u.name} span ${m[2]} ate ${name} ${id} from ${caster.name} (laid by the carrier of its press +${carried!.pressMs - ctx.start}ms)`,
         line,
       );
       break;

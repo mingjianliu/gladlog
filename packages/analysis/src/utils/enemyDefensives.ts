@@ -17,6 +17,7 @@ import {
   castsOfEffectAura,
   effectAurasOfCast,
   PRESS_REFRESH_PAIR_MS,
+  triggeredEffectAurasOfCast,
 } from "../data/castEffectAuras";
 import { HASTE_DURATION_SPELL_IDS } from "../data/channeledGenerated";
 import { CRISIS_PROC_ANSWERS } from "../data/crisisProcAnswers";
@@ -326,6 +327,15 @@ export const KW_REDIRECT_PROTECTION_AURA_IDS: ReadonlySet<string> = new Set([
 export const OWN_SHIELD_PRESS_LOOKBACK_MS = 60_000;
 /** How far before an ally's shield's run its press may lie to have put it up. */
 export const ALLY_SHIELD_PRESS_PAIR_MS = 1000;
+/** How long after a press its carrier buff may take to land on a unit —
+ * Holy Bulwark travels (pipeline T621, GH #268 A1). 80 logs with a Holy
+ * Armaments press: the 432496 buff rose on the press's target 0–2 s after
+ * 503 times, 2–3 s after 34, 3–5 s after 19; beside a press at the caster
+ * itself, on a teammate, 34 of 36 inside 0.25 s. */
+export const ALLY_SHIELD_CARRIER_LAND_MAX_MS = 3000;
+/** How far past its carrier's REMOVED row a shield's last run may start (the
+ * last pulse is written beside the removal: 14 ms after it, T621). */
+export const ALLY_SHIELD_CARRIER_END_SLACK_MS = 100;
 /** The destination GUID of a cast row with no target. */
 export { NO_TARGET_GUID } from "./stealthActionEnd";
 // the summon-applied immunity's castless press (T566): defined beside the
@@ -372,6 +382,92 @@ export function isStolenAuraAcquisition(
       x.logLine.timestamp >= fromMs &&
       x.logLine.timestamp <= toMs,
   );
+}
+
+/** One stretch of a press's carrier buff on a unit (`allyShieldCarrierSpansMs`). */
+export interface IAllyShieldCarrierSpan {
+  /** the press's cast row */
+  pressMs: number;
+  /** the carrier's row on the holder the press put there */
+  fromMs: number;
+  /** the carrier's REMOVED on the holder plus
+   * `ALLY_SHIELD_CARRIER_END_SLACK_MS`; Infinity when the log has none */
+  toMs: number;
+}
+
+/**
+ * Pipeline T621 (GH #268 A1, user ruling R173 2026-12-08): the stretches in
+ * which `holder` carried the buff a press of `caster`'s shield put on it —
+ * the shield's carrier, the aura DB2 chains to the cast by trigger
+ * (`triggeredEffectAurasOfCast`: Holy Bulwark 432459 → 432496, which lays the
+ * shield 432607 again every 2 s as a new run). A press counts when it was
+ * aimed at the holder, or at the caster itself and the carrier rose on the
+ * holder beside it (Lightsmith's Solidarity copy: the ruling counts it as a
+ * shield an ally pressed on it); the carrier's APPLIED / REFRESH on the
+ * holder is the first from the caster at most
+ * `ALLY_SHIELD_CARRIER_LAND_MAX_MS` after the press. A carrier that rose
+ * with no such press (a proc's armament) is nobody's press (ruling F20).
+ * One reading for `ownPressedShieldSpansMs` and its gate (scan5 allyShield).
+ */
+export function allyShieldCarrierSpansMs(
+  holder: Pick<ICombatUnit, "id"> & Partial<Pick<ICombatUnit, "auraEvents">>,
+  caster: Pick<ICombatUnit, "id" | "spellCastEvents">,
+  shieldSpellId: string,
+): IAllyShieldCarrierSpan[] {
+  const rows = holder.auraEvents;
+  if (!rows || caster.id === holder.id) return [];
+  const name = getEnglishSpellName(shieldSpellId, "");
+  const castIds = ownShieldPressCastIds(shieldSpellId);
+  const out: IAllyShieldCarrierSpan[] = [];
+  for (const c of caster.spellCastEvents ?? []) {
+    if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !c.spellId) continue;
+    if (c.destUnitId !== holder.id && c.destUnitId !== caster.id) continue;
+    if (
+      !castIds.has(c.spellId) &&
+      !(name !== "" && getEnglishSpellName(c.spellId, "") === name)
+    )
+      continue;
+    const carriers = triggeredEffectAurasOfCast(c.spellId).filter(
+      (id) => id !== shieldSpellId,
+    );
+    if (carriers.length === 0) continue;
+    const pressMs = c.logLine.timestamp;
+    const onHolder = rows.filter(
+      (a) =>
+        !!a.spellId &&
+        carriers.includes(a.spellId) &&
+        a.srcUnitId === caster.id &&
+        a.destUnitId === holder.id,
+    );
+    const land = onHolder
+      .filter(
+        (a) =>
+          (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+            a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+          a.logLine.timestamp >= pressMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
+          a.logLine.timestamp <= pressMs + ALLY_SHIELD_CARRIER_LAND_MAX_MS,
+      )
+      .sort((x, y) => x.logLine.timestamp - y.logLine.timestamp)[0];
+    if (!land) continue;
+    const fromMs = land.logLine.timestamp;
+    const endMs = Math.min(
+      Infinity,
+      ...onHolder
+        .filter(
+          (a) =>
+            a.spellId === land.spellId &&
+            a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+            a.logLine.timestamp > fromMs,
+        )
+        .map((a) => a.logLine.timestamp),
+    );
+    out.push({
+      pressMs,
+      fromMs,
+      toMs: endMs + ALLY_SHIELD_CARRIER_END_SLACK_MS,
+    });
+  }
+  return out;
 }
 
 /**
@@ -475,6 +571,32 @@ export function ownPressedShieldSpansMs(
     if (fromMs < toMs || (pointRun && fromMs === toMs))
       out.push({ fromMs, toMs });
   }
+  // T621 (ruling R173): an ally's shield that its press's carrier buff lays
+  // — the run starts while the holder carries that buff, however long after
+  // the press (Holy Bulwark: the first run 1.2–2 s after a targeted press,
+  // then a new run every 2 s; 6d25662a: `defenseless 4:52–5:12` while the
+  // shield absorbed 130k), and on a teammate beside a self-press
+  // (Solidarity's copy). Read from the run's logged start, to the press's
+  // lookback as every pressed shield.
+  if (!own) {
+    for (const p of allyShieldCarrierSpansMs(holder, caster, spellId)) {
+      if (
+        loggedStartMs < p.fromMs - AURA_BEFORE_CAST_ROW_MAX_MS ||
+        loggedStartMs > p.toMs
+      )
+        continue;
+      const fromMs = Math.max(
+        runStartMs,
+        p.pressMs - AURA_BEFORE_CAST_ROW_MAX_MS,
+      );
+      const toMs = Math.min(runEndMs, p.pressMs + OWN_SHIELD_PRESS_LOOKBACK_MS);
+      if (
+        (fromMs < toMs || (pointRun && fromMs === toMs)) &&
+        !out.some((o) => o.fromMs === fromMs && o.toMs === toMs)
+      )
+        out.push({ fromMs, toMs });
+    }
+  }
   // A rider whose holder logged no cast of any of its carrying presses this
   // round: the log cannot show the press, so the rider's own application
   // stands for it — the table's own denominator (the Devourer's Shift puts
@@ -514,20 +636,14 @@ export function ownPressedShieldSpansMs(
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         c.spellId === spellId,
     );
+    // T621 (ruling R173: "counts, as do re-listed Ice Barrier runs"): the
+    // same holds for a run the log listed again later in the round — the
+    // holder went unseen and came back with the shield, its press older
+    // than the lookback or never written. What is asked is that no press
+    // already accounts for the run's start, not that none came before it.
     if (
       presses.length > 0 &&
-      presses.every(
-        (c) =>
-          c.logLine.timestamp > loggedStartMs + AURA_BEFORE_CAST_ROW_MAX_MS,
-      ) &&
-      !(caster.spellCastEvents ?? []).some(
-        (c) =>
-          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-          !!c.spellId &&
-          c.logLine.timestamp <= loggedStartMs + AURA_BEFORE_CAST_ROW_MAX_MS &&
-          (castIds.has(c.spellId) ||
-            (name !== "" && getEnglishSpellName(c.spellId, "") === name)),
-      ) &&
+      !out.some((o) => o.fromMs <= runStartMs) &&
       isResyncBatchAt(
         holder as Pick<ICombatUnit, "id" | "auraEvents">,
         loggedStartMs,

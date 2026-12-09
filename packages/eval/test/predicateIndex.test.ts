@@ -5208,6 +5208,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "allyShieldCarrierSpansMs",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
     symbol: "isStolenAuraAcquisition",
     mod: enemyDefensives,
   },
