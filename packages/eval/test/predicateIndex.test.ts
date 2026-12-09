@@ -4716,6 +4716,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "aimedControlLandingAuras",
     mod: burstWindowDecisionPoints,
   },
+  // pipeline T563: the pre-opener check from the control's landing
+  {
+    file: `${A}/analysis/burstWindowDecisionPoints.ts`,
+    symbol: "aimedPreOpenerStillUp",
+    mod: burstWindowDecisionPoints,
+  },
   {
     file: `${A}/analysis/burstWindowDecisionPoints.ts`,
     symbol: "AIMED_CONTROL_LANDING_LEAD_MS",

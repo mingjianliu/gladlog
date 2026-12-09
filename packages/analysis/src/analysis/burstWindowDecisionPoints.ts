@@ -2699,17 +2699,30 @@ export function burstWindowDecisionPoints(
           effectOnUnitIds === undefined &&
           officialSelfOnlyHeal(c.spellId) &&
           !spread.namedOnOther;
+        // (T563: from its landing — one still in flight at the opener is
+        // not checked, as a landed control's is not)
         const preOpenerStillUp =
           category === "control" &&
           c.tMs < leadRawMs &&
           !INTERRUPT_IDS.has(c.spellId)
-            ? aimedControlUpAt(
-                units.find((u) => u.id === c.dest),
-                c.unitId,
-                c.spellId,
-                c.tMs,
-                leadRawMs,
-              )
+            ? (() => {
+                const dest = units.find((u) => u.id === c.dest);
+                return aimedPreOpenerStillUp(
+                  dest,
+                  c.unitId,
+                  c.spellId,
+                  c.tMs,
+                  leadRawMs,
+                  aimedControlLandingAuras(
+                    dest,
+                    c.unitId,
+                    c.spellId,
+                    c.tMs,
+                    friendlyPlayerOf,
+                    roundDamageEndAtMs,
+                  ),
+                );
+              })()
             : undefined;
         const landed =
           category === "control"
