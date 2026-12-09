@@ -243,6 +243,7 @@ import {
   ASCENDANCE_ENH_ID,
   DEMONIC_TALENT_ID,
   DOOM_WINDS_PRESS_ID,
+  DEATH_TRIGGERED_WRATH,
   EYE_BEAM_ID,
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
@@ -1774,6 +1775,16 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ASCENDANCE_ENH_ID,
     ],
   ),
+  t("DEATH_TRIGGERED_WRATH", "utils/offensiveAuraOccurrences.ts", "mixed", () => [
+    DEATH_TRIGGERED_WRATH.aura,
+    DEATH_TRIGGERED_WRATH.directPress,
+    DEATH_TRIGGERED_WRATH.wake,
+  ]),
+  t("DEATH_TRIGGERED_WRATH.talents", "utils/offensiveAuraOccurrences.ts", "talent", () => [
+    DEATH_TRIGGERED_WRATH.radiantGlory,
+    DEATH_TRIGGERED_WRATH.divineWrath,
+    DEATH_TRIGGERED_WRATH.zealotsParagon,
+  ]),
   // T340: own effects the active / started readers leave to their press
   t(
     "PRESS_OWNED_INERT_EFFECT_AURA_IDS",

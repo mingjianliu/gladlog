@@ -1,4 +1,4 @@
-import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitSpec, ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { NO_PRESS_SUFFIX } from "../analysis/phraseParts";
 import {
@@ -19,6 +19,7 @@ import {
   auraSurelyUpUntilMs,
   otherEffectAurasOf,
 } from "./auraSurelyUp";
+import { bracketKey } from "./bracketKey";
 import {
   buffDurationOfApplication,
   buffFullDurationForCaster,
@@ -48,7 +49,12 @@ import { logInstantOf } from "./logEra";
 import { isResyncBatchAt } from "./resyncBatch";
 import { roundEndMs } from "./roundEnd";
 import { offensiveDangerWeight } from "./spellDanger";
-import { talentOwnershipOf } from "./talentOwnership";
+import {
+  talentModifierOwnershipOf,
+  talentOwnershipOf,
+  talentRankOf,
+} from "./talentOwnership";
+import { firstDeathMs } from "./unitDeath";
 
 /**
  * GH #119 — offensive-cooldown effects whose only evidence is an AURA.
@@ -139,6 +145,20 @@ export const OFFENSIVE_FORM_FACT_AURAS: ReadonlyMap<string, string> = new Map([
  * files lasted 0.4–10.3 s, i.e. short procs, not late-landing presses. */
 export const TWIN_CAST_BEFORE_S = 3;
 export const TWIN_CAST_AFTER_S = 0.5;
+
+export const DEATH_TRIGGERED_WRATH = {
+  aura: "454351",
+  directPress: "31884",
+  wake: "255937",
+  radiantGlory: "458359",
+  divineWrath: "406872",
+  zealotsParagon: "391142",
+} as const;
+
+// GH #224: Instrument of Retribution (404752) grants 9 s. The 3v3
+// logs put UNIT_DIED within 150 ms of the aura's own application.
+const INSTRUMENT_DURATION_MS = 9_000;
+const TEAMMATE_DEATH_MATCH_MS = 150;
 
 /**
  * fact5 D16 class (F18; user ruling 2026-10-25, 「通用规则」): every other
@@ -470,6 +490,8 @@ export interface IAuraOffensiveOccurrence {
    * talent proc). A death-cut observed end keeps it for "time left" (GH
    * #167, codex 20-G167-06). */
   officialEndMs?: number;
+  /** A modeled end with no REMOVED row, even if the estimate is inside the log. */
+  inferredEndIsUpperBound?: true;
   /** 0 when no cooldown was spent (a proc / unresolved form) */
   cooldownSeconds: number;
   /** when the cooldown comes back; null = no button (proc) */
@@ -526,7 +548,102 @@ export interface IAuraOccurrenceResult {
   }>;
 }
 
-type Bounds = { startTime: number; endTime: number };
+type Bounds = {
+  startTime: number;
+  endTime: number;
+  startInfo?: { bracket?: string };
+};
+
+function teammateDeathsForWrath(
+  unit: ICombatUnit,
+  roundUnits: RoundUnits | undefined,
+  bounds: Bounds,
+): number[] {
+  const team = unit.info?.teamId;
+  if (
+    unit.spec !== CombatUnitSpec.Paladin_Retribution ||
+    team === undefined ||
+    bracketKey(bounds.startInfo?.bracket) !== "3v3" ||
+    !(unit.auraEvents ?? []).some((a) => a.spellId === DEATH_TRIGGERED_WRATH.aura)
+  )
+    return [];
+  return (Object.values(roundUnits ?? {}) as ICombatUnit[])
+    .filter((u) => u.id !== unit.id && u.info?.teamId === team)
+    .flatMap((u) =>
+      (u.consciousDeathRecords ?? u.deathRecords ?? [])
+        .map((d) => d.timestamp)
+        .filter((ms) => ms >= bounds.startTime && ms <= bounds.endTime),
+    );
+}
+
+/**
+ * GH #224: a single Wake during the death-triggered wings adds the
+ * caster's ordinary Wake duration to the original 9 s. Five full POVs
+ * from three matches ended at 20.992–21.007 s with no second aura row.
+ */
+function deathTriggeredWrathEnd(
+  unit: ICombatUnit,
+  events: ICombatUnit["auraEvents"],
+  teammateDeaths: readonly number[],
+  startMs: number,
+  untilMs: number,
+): number | undefined {
+  const { aura, directPress, wake, radiantGlory, divineWrath, zealotsParagon } =
+    DEATH_TRIGGERED_WRATH;
+  if (
+    !teammateDeaths.some(
+      (ms) => Math.abs(ms - startMs) <= TEAMMATE_DEATH_MATCH_MS,
+    ) ||
+    !events.some(
+      (a) =>
+        a.spellId === aura &&
+        a.srcUnitId === unit.id &&
+        a.destUnitId === unit.id &&
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        a.logLine.timestamp === startMs,
+    ) ||
+    isResyncBatchAt(unit, startMs) ||
+    talentRankOf(unit, radiantGlory) !== 1 ||
+    talentRankOf(unit, divineWrath) !== 2 ||
+    talentModifierOwnershipOf(unit, zealotsParagon) !== "no"
+  )
+    return undefined;
+  const related = (unit.spellCastEvents ?? []).filter(
+    (c) =>
+      c.srcUnitId === unit.id &&
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      (c.spellId === aura || c.spellId === directPress || c.spellId === wake) &&
+      c.logLine.timestamp >= startMs - TWIN_CAST_BEFORE_S * 1000 &&
+      c.logLine.timestamp <= untilMs,
+  );
+  const firstEndMs = startMs + INSTRUMENT_DURATION_MS;
+  const extension = related.find((c) => c.logLine.timestamp < firstEndMs);
+  if (
+    extension?.spellId !== wake ||
+    extension.logLine.timestamp <= startMs + TWIN_CAST_AFTER_S * 1000
+  )
+    return undefined;
+  const wakeSeconds = buffFullDurationForCaster(
+    aura,
+    unit,
+    extension.logLine.timestamp,
+  );
+  if (wakeSeconds === undefined) return undefined;
+  const endMs = firstEndMs + wakeSeconds * 1000;
+  if (
+    related.some((c) => c !== extension && c.logLine.timestamp < endMs) ||
+    events.some(
+      (a) =>
+        a.spellId === aura &&
+        a.destUnitId === unit.id &&
+        a.logLine.timestamp > startMs &&
+        a.logLine.timestamp < endMs &&
+        a.logLine.timestamp <= untilMs,
+    )
+  )
+    return undefined;
+  return endMs;
+}
 
 function castTimes(unit: ICombatUnit, ids: ReadonlySet<string>): number[] {
   const out: number[] = [];
@@ -589,7 +706,8 @@ export function auraOffensiveOccurrences(
   // is read again (codex 85-tk-L5-T308-1b #10, 1c #8, 1d #6; the miss rows
   // key T301's reflected runs, codex 80-WSL-BWB-1 #3)
   const roundUnits = (bounds as { units?: RoundUnits }).units;
-  const key = `${roundDispelRows(roundUnits).length}:${bounds.startTime}:${bounds.endTime}:${roundEnd ?? "-"}:${unit.damageOut?.length ?? 0}:${unit.healOut?.length ?? 0}:${unit.spellCastEvents?.length ?? 0}:${unit.deathRecords?.length ?? 0}:${unit.auraEvents?.length ?? 0}:${unit.missesOut?.length ?? 0}:${OFFENSIVE_AURA_FLAGS.demonic}`;
+  const teammateDeaths = teammateDeathsForWrath(unit, roundUnits, bounds);
+  const key = `${roundDispelRows(roundUnits).length}:${bounds.startTime}:${bounds.endTime}:${roundEnd ?? "-"}:${unit.damageOut?.length ?? 0}:${unit.healOut?.length ?? 0}:${unit.spellCastEvents?.length ?? 0}:${unit.deathRecords?.length ?? 0}:${unit.auraEvents?.length ?? 0}:${unit.missesOut?.length ?? 0}:${OFFENSIVE_AURA_FLAGS.demonic}:${teammateDeaths.join(",")}`;
   let byKey = cache.get(unit);
   if (!byKey) {
     byKey = new Map();
@@ -690,7 +808,8 @@ export function auraOffensiveOccurrences(
   const lifeOf = (iv: (typeof intervals)[number]) => {
     const startMs = bounds.startTime + iv.fromS * 1000;
     let endMs = bounds.startTime + iv.toS * 1000;
-    const endObserved = !iv.inferredEnd;
+    let endObserved = !iv.inferredEnd;
+    let inferredEndIsUpperBound = false;
     /** the aura's own official end for this caster, from its own start */
     const auraFull = buffDurationOfApplication(iv.spellId, unit, startMs);
     let auraOfficialEndMs =
@@ -764,8 +883,28 @@ export function auraOffensiveOccurrences(
       // s after an Ascendance at 12.5 s, the life read off at 19.2 s)
       else if (life.pressMs > startMs)
         endMs = Math.max(endMs, Math.min(life.capMs, roundEnd, nextPressMs));
+      if (
+        iv.spellId === DEATH_TRIGGERED_WRATH.aura &&
+        iv.anchorsS?.length === 1
+      ) {
+        const deathMs = firstDeathMs(unit);
+        const untilMs = Math.min(roundEnd, bounds.endTime, deathMs);
+        const extendedEndMs = deathTriggeredWrathEnd(unit, events, teammateDeaths, startMs, untilMs);
+        if (extendedEndMs !== undefined && endMs <= extendedEndMs) {
+          auraOfficialEndMs = extendedEndMs;
+          endMs = Math.min(extendedEndMs, untilMs);
+          endObserved = endMs === deathMs;
+          inferredEndIsUpperBound = !endObserved;
+        }
+      }
     }
-    return { startMs, endMs, endObserved, auraOfficialEndMs };
+    return {
+      startMs,
+      endMs,
+      endObserved,
+      auraOfficialEndMs,
+      inferredEndIsUpperBound,
+    };
   };
   const lives = intervals.map(lifeOf);
   // T255's ownership reads the same life the occurrence prints: a press
@@ -784,7 +923,8 @@ export function auraOffensiveOccurrences(
     auraType: auraTypeOf(iv.spellId, lives[i]!.startMs),
   }));
   for (const [i, iv] of intervals.entries()) {
-    const { startMs, endMs, endObserved, auraOfficialEndMs } = lives[i]!;
+    const { startMs, endMs, endObserved, auraOfficialEndMs, inferredEndIsUpperBound } =
+      lives[i]!;
     const formName = OFFENSIVE_FORM_FACT_AURAS.get(iv.spellId);
     if (formName !== undefined) {
       if (iv.inferredStart) continue;
@@ -1162,6 +1302,9 @@ export function auraOffensiveOccurrences(
           // it: still up as the slice ends, `[RES]` counts to it as an
           // upper bound (T140, codex 85-tk-CD-T140-1 #1) instead of to the
           // slice's end as if the log had shown it
+          ...(inferredEndIsUpperBound
+            ? { inferredEndIsUpperBound: true as const }
+            : {}),
           ...(auraOfficialEndMs !== undefined
             ? { officialEndMs: auraOfficialEndMs }
             : {}),

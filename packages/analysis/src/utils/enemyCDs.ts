@@ -3002,10 +3002,12 @@ function reconstructEnemyCDTimelineUncached(
         // a proc's official end is a bound wherever the row counts to it:
         // still up as the slice ended, or cut by a death before it (the
         // death does not show the proc had that long left — codex
-        // 85-tk-CD-T140-1 #2)
-        ...(o.spellName.endsWith(NO_PRESS_SUFFIX) &&
-        ((upAtSliceEnd && o.officialEndMs! > o.endMs) ||
-          "deathCutOfficialEndSeconds" in cut)
+        // 85-tk-CD-T140-1 #2), or when avenging wrath's extension supplies
+        // the estimate without an observed end (GH #224)
+        ...(o.inferredEndIsUpperBound ||
+        (o.spellName.endsWith(NO_PRESS_SUFFIX) &&
+          ((upAtSliceEnd && o.officialEndMs! > o.endMs) ||
+            "deathCutOfficialEndSeconds" in cut))
           ? { ownEndIsUpperBound: true as const }
           : {}),
         dangerWeight: o.dangerWeight,

@@ -27,6 +27,8 @@ const { SPELL_AURA_APPLIED: ON, SPELL_AURA_REMOVED: OFF } = LogEvent;
 const AVATAR = "107574";
 const DEATHMARK = "360194";
 const RAY_OF_FROST = "205021";
+const WRATH = "454351";
+const WAKE = "255937";
 
 type Unit = ReturnType<typeof makeUnit>;
 const player = (id: string, reaction: number, extra: object = {}): Unit =>
@@ -50,12 +52,49 @@ const aura = (
 const press = (spellId: string, s: number, src: string, dest = src) =>
   makeSpellCastEvent(spellId, at(s), dest, dest, src, src);
 
+function wrathOverlap({
+  wakeAt = [24.495],
+  divineWrathRank = 2,
+  deathTeam = "1",
+  observedEnd,
+}: {
+  wakeAt?: readonly number[];
+  divineWrathRank?: number;
+  deathTeam?: string;
+  observedEnd?: number;
+} = {}) {
+  const ret = player("ret", 2, {
+    spec: "70",
+    info: {
+      teamId: "1",
+      talents: [
+        { id1: 81549, id2: 102525, count: 1 },
+        { id1: 93160, id2: 115439, count: divineWrathRank },
+      ],
+      pvpTalents: [],
+    },
+    auraEvents: [
+      aura(ON, WRATH, 20, "ret", "ret"),
+      ...(observedEnd === undefined
+        ? []
+        : [aura(OFF, WRATH, observedEnd, "ret", "ret")]),
+    ],
+    spellCastEvents: wakeAt.map((t) => press(WAKE, t, "ret")),
+  });
+  const dead = player("dead", deathTeam === "1" ? 2 : 1, {
+    info: { teamId: deathTeam, talents: [], pvpTalents: [] },
+    ...died(20.011),
+  });
+  return [ret, dead, player("mate", 1)];
+}
+
 /** the row's `enemy:` part from the cut round's timeline and the logged
  * round's, second by second up to the end; the enemy side is reaction 2 */
-function rows(units: Unit[], endS: number) {
+function rows(units: Unit[], endS: number, loggedEndS = 60) {
   const logged = {
     startTime: T0,
-    endTime: at(60),
+    endTime: at(loggedEndS),
+    startInfo: { bracket: "3v3" },
     units: Object.fromEntries(units.map((u) => [u.id, u])),
   };
   const cut = combatUpToRoundOver(logged as never) as typeof logged;
@@ -108,6 +147,29 @@ describe("a cut round's [RES] rows up to the end print the full log's (T507, R15
     const r = rows([war, player("mate", 1, died(25))], 25);
     expect(differing(r)).toEqual([]);
     expect(r.out.find((x) => x.t === 24)?.full).toContain("Avatar");
+  });
+
+  it("death-triggered wings count the later Wake in RES without extending the cut span (GH #224)", () => {
+    const r = rows(wrathOverlap(), 20.011, 36.089);
+    expect(differing(r)).toEqual([]);
+    expect(r.out.at(-1)?.cut).toContain("(≤21s left)");
+    const wings = r.tlCut.players[0]!.offensiveCDs.filter((c) => c.spellId === WRATH);
+    expect(wings).toHaveLength(1);
+    expect(wings[0]?.castTimeSeconds).toBe(20);
+    expect(wings[0]?.buffEndSeconds).toBeCloseTo(20.011, 3);
+  });
+
+  it.each([
+    ["an observed removal", { observedEnd: 35 }, "(15s left)"],
+    ["an opponent's death", { deathTeam: "0" }, "(12s left)"],
+    ["Wake before the aura", { wakeAt: [19.5] }, "(12s left)"],
+    ["Wake after the first nine seconds", { wakeAt: [29] }, "(12s left)"],
+    ["more than one Wake", { wakeAt: [24.495, 30] }, "(12s left)"],
+    ["a different Divine Wrath rank", { divineWrathRank: 1 }, "(10s left)"],
+  ] as const)("keeps the log or existing duration with %s (GH #224)", (_name, options, expected) => {
+    const r = rows(wrathOverlap(options), 20.011, 36.089);
+    expect(differing(r)).toEqual([]);
+    expect(r.out.at(-1)?.cut).toContain(expected);
   });
 
   // branch review 85-tk-L3-T507-7 #3: the cut lies at 25.010 s, the holder
