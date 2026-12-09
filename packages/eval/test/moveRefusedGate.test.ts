@@ -14,6 +14,7 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { makeAdvancedAction } from "../../analysis/test/ported/testHelpers";
 import { run } from "../scripts/scan5/t318";
 
 const START = 1_000_000;
@@ -338,5 +339,44 @@ describe("moveRefused — Chi Torpedo is on no global cooldown (pipeline T537, G
     expect(scan(w, [[TELEPORT, 95]])).toEqual([
       { check: "moveRefusedNoAllyCharge", kind: "Demonic Circle: Teleport" },
     ]);
+  });
+});
+
+describe("moveRepress — a trigger after the re-press explains nothing (codex 85-tk-L1-T537-1 #2)", () => {
+  const TELEPORT = "48020";
+  const STEED = "190784";
+  const standing = Array.from({ length: 301 }, (_, s) =>
+    makeAdvancedAction(at(s), 0, 0),
+  );
+  const pair = (steedS: number) => {
+    const w = unit("warlock", {
+      class: CombatUnitClass.Warlock,
+      spec: CombatUnitSpec.Warlock_Affliction,
+      spellCastEvents: [
+        row(LogEvent.SPELL_CAST_SUCCESS, TELEPORT, 10, "warlock"),
+        row(LogEvent.SPELL_CAST_SUCCESS, TELEPORT, 37.9, "warlock"),
+      ],
+      advancedActions: standing,
+    });
+    const p = unit("paladin", {
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Holy,
+      info: { talents: [], pvpTalents: ["469780"] },
+      spellCastEvents: [
+        row(LogEvent.SPELL_CAST_SUCCESS, STEED, steedS, "paladin"),
+      ],
+      advancedActions: standing,
+    });
+    return scan(w, [], [p]);
+  };
+
+  it("a Steed 0.2 s after the second Teleport does not bring the first one back for it", () => {
+    expect(pair(38.1)).toEqual([
+      { check: "moveRepressNoAllyCharge", kind: "Demonic Circle: Teleport" },
+    ]);
+  });
+
+  it("a Steed before it does: 30 − 3 s, back at 37.5 s", () => {
+    expect(pair(37.5)).toEqual([]);
   });
 });

@@ -71,6 +71,7 @@ import {
   cdSecondsUntilReady,
   type IMajorCooldownInfo,
   playerTalentIdSets,
+  readyAfterReductions,
   SPELL_CANONICAL_IDS,
   unitCooldownEntry,
   yardsBetweenAt,
@@ -142,6 +143,37 @@ function undatedEarliestS(
     : Math.min(cast.timeSeconds, (earliestMs - startMs) / 1000);
 }
 
+/** a single-charge press as it stood before `t`: its override (the final
+ * return, every trigger of its cooldown counted) read again with the
+ * triggers before `t` only — `cdSecondsUntilReady`'s arithmetic
+ * (`readyAfterReductions`). Codex 85-tk-L1-T537-1 #2, 57d013ea r6: Teleport
+ * pressed 25.19 s and 48.10 s, a Steed at 48.21 s; the override had the
+ * first press back at 48.21 s, inside `cdAvailableAt`'s look-ahead of the
+ * second, 3.1 s short without that Steed. */
+function withoutReductionsFrom<C extends IMajorCooldownInfo["casts"][number]>(
+  cd: IMajorCooldownInfo,
+  c: C,
+  t: number,
+): C {
+  if (
+    !c.reductions?.some((r) => r.atSeconds >= t) ||
+    c.freeRecastOf !== undefined
+  )
+    return c;
+  const earlier = c.reductions.filter((r) => r.atSeconds < t);
+  const ready = readyAfterReductions(
+    c.timeSeconds +
+      (c.baseCooldownSeconds ?? cd.cooldownSeconds) -
+      (c.idleCreditSeconds ?? 0),
+    earlier,
+  );
+  return {
+    ...c,
+    cooldownSecondsOverride: ready - c.timeSeconds,
+    reductions: earlier.length ? earlier : undefined,
+  };
+}
+
 /** the entry as it stood before `t`: its later presses out, and the charge
  * simulation's give-backs from `t` on with them (a Steed 0.25 s after a
  * press is inside `cdAvailableAt`'s look-ahead and must not explain it) */
@@ -150,7 +182,7 @@ function before(cd: IMajorCooldownInfo, t: number): IMajorCooldownInfo {
   const fx = cd.chargeEffects;
   return {
     ...cd,
-    casts: cd.casts.filter(keep),
+    casts: cd.casts.filter(keep).map((c) => withoutReductionsFrom(cd, c, t)),
     ...(cd.sharedCasts ? { sharedCasts: cd.sharedCasts.filter(keep) } : {}),
     ...(fx?.reductions
       ? {
