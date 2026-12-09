@@ -189,6 +189,23 @@ export function warlockRanPurgePet(
   /** the round's end (`warlockPetChronology`'s cut); absent = no cut */
   roundEndMs?: number,
 ): boolean | undefined {
+  return warlockRanPet(
+    owner,
+    WARLOCK_PET_FUNCTION["417"]!.pet,
+    units,
+    roundEndMs,
+  );
+}
+
+/** Did this warlock's logged pets include a `petName` (the roster's own
+ * predicate, `warlockPetFunctions`)? `undefined`: no pet of theirs logged. */
+function warlockRanPet(
+  owner: Pick<ICombatUnit, "id" | "spec"> &
+    Partial<Pick<ICombatUnit, "petSpellCastEvents">>,
+  petName: string,
+  units?: Iterable<PetUnit>,
+  roundEndMs?: number,
+): boolean | undefined {
   if (!WARLOCK_SPEC_IDS.has(String(owner.spec))) return undefined;
   let pool: Iterable<PetUnit> | undefined = units;
   if (pool === undefined) {
@@ -207,7 +224,27 @@ export function warlockRanPurgePet(
   }
   const pets = warlockPetFunctions(owner, pool, 0, roundEndMs);
   if (pets.length === 0) return undefined;
-  return pets.some((p) => p.fn.pet === WARLOCK_PET_FUNCTION["417"]!.pet);
+  return pets.some((p) => p.fn.pet === petName);
+}
+
+/**
+ * Did this warlock's logged pet(s) include the Imp — the pet whose Singe
+ * Magic removes a Magic effect from an ally (pipeline T631, ruling R185)?
+ * The reading of `warlockRanPurgePet`, for the Imp: `undefined` when no pet
+ * of theirs is logged at all.
+ */
+export function warlockRanCleansePet(
+  owner: Pick<ICombatUnit, "id" | "spec"> &
+    Partial<Pick<ICombatUnit, "petSpellCastEvents">>,
+  units?: Iterable<PetUnit>,
+  roundEndMs?: number,
+): boolean | undefined {
+  return warlockRanPet(
+    owner,
+    WARLOCK_PET_FUNCTION["416"]!.pet,
+    units,
+    roundEndMs,
+  );
 }
 
 /**
@@ -226,12 +263,59 @@ export function warlockPurgePetSpans(
   matchStartMs: number,
   roundEndMs?: number,
 ): Array<{ fromSeconds: number; toSeconds: number }> | undefined {
+  return warlockPetSpans(
+    owner,
+    units,
+    matchStartMs,
+    roundEndMs,
+    WARLOCK_PET_FUNCTION["417"]!.pet,
+  );
+}
+
+/** The same spans for the Imp — the pet whose Singe Magic cleanses an ally
+ * (pipeline T631, ruling R185). */
+export function warlockCleansePetSpans(
+  owner: Pick<ICombatUnit, "id" | "spec">,
+  units: Iterable<PetUnit>,
+  matchStartMs: number,
+  roundEndMs?: number,
+): Array<{ fromSeconds: number; toSeconds: number }> | undefined {
+  return warlockPetSpans(
+    owner,
+    units,
+    matchStartMs,
+    roundEndMs,
+    WARLOCK_PET_FUNCTION["416"]!.pet,
+  );
+}
+
+/** This warlock's Imp unit(s) among `units` (`petFunctionOf`'s reading). */
+export function warlockCleansePetUnits<T extends PetUnit>(
+  owner: Pick<ICombatUnit, "id" | "spec">,
+  units: Iterable<T>,
+): T[] {
+  if (!WARLOCK_SPEC_IDS.has(String(owner.spec))) return [];
+  const imp = WARLOCK_PET_FUNCTION["416"]!.pet;
+  return [...units].filter(
+    (u) =>
+      u.ownerId === owner.id &&
+      String(u.id).startsWith("Pet-") &&
+      petFunctionOf(u)?.pet === imp,
+  );
+}
+
+function warlockPetSpans(
+  owner: Pick<ICombatUnit, "id" | "spec">,
+  units: Iterable<PetUnit>,
+  matchStartMs: number,
+  roundEndMs: number | undefined,
+  petName: string,
+): Array<{ fromSeconds: number; toSeconds: number }> | undefined {
   const pets = warlockPetChronology(owner, units, matchStartMs, roundEndMs);
   if (pets.length === 0) return undefined;
-  const felhunter = WARLOCK_PET_FUNCTION["417"]!.pet;
   const out: Array<{ fromSeconds: number; toSeconds: number }> = [];
   pets.forEach((p, i) => {
-    if (p.fn.pet !== felhunter) return;
+    if (p.fn.pet !== petName) return;
     const from = i === 0 ? -Infinity : (p.fromSeconds ?? Infinity);
     const next = pets.slice(i + 1).find((q) => q.fromSeconds !== null);
     // D7 (user 2026-10-24): the Felhunter's purge ends with it — its

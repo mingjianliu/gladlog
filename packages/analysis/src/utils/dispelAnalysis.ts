@@ -115,7 +115,13 @@ import {
   talentsOf,
 } from "./talents";
 import { threatActiveAt } from "./threatAssessment";
-import { warlockPurgePetSpans, warlockRanPurgePet } from "./warlockPet";
+import {
+  warlockCleansePetSpans,
+  warlockCleansePetUnits,
+  warlockPurgePetSpans,
+  warlockRanCleansePet,
+  warlockRanPurgePet,
+} from "./warlockPet";
 
 export type DispelPriority = "Critical" | "High" | "Medium" | "Low";
 import {
@@ -310,12 +316,76 @@ const teamHasBalanceDruid = (team: readonly ICombatUnit[]): boolean =>
 /** @internal exported for data/curatedIdRegistry (corpus rot scan) */
 export const DISPEL_COOLDOWNS_BY_SPELL = new Map<string, number>([
   ["374251", 60], // Cauterizing Flame (Preservation Evoker)
+  // T631 (ruling R185): DB2 SpellCooldowns as `spellEffectData` holds them
+  ["32375", 120], // Mass Dispel (talent rows in talentModifiers.json apply)
+  ["89808", 15], // Singe Magic (the Imp's own cast)
+  ["132411", 15], // Singe Magic (Command Demon, the sacrificed Imp's)
   ["475", 0], // Remove Curse (Mage)
   ["2782", 0], // Remove Corruption (Druid)
 ]);
 
 /** What a cleanse press costs when the table above has no entry. */
 export const DEFAULT_CLEANSE_CD_S = 8;
+
+/**
+ * Removals whose cooldown runs from the PRESS, whatever it removed
+ * (pipeline T631, ruling R185) — unlike a single-target cleanse, which
+ * costs its cooldown only when it removes something, so the dispel events
+ * are its whole history. Mass Dispel pressed on an enemy's Ice Block, or a
+ * Singe Magic that found nothing, writes no friendly dispel row and is
+ * still gone for its cooldown. Keyed by the removal's table id
+ * (`CLEANSE_SPELLS_BY_TYPE`) → the cast ids its presses are logged under.
+ */
+export const CAST_PRICED_REMOVAL_PRESS_IDS: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "32375": ["32375"],
+  "89808": ["89808", "119905", "132411"],
+};
+const CAST_PRICED_REMOVAL_IDS: ReadonlySet<string> = new Set(
+  Object.entries(CAST_PRICED_REMOVAL_PRESS_IDS).flatMap(([id, press]) => [
+    id,
+    ...press,
+  ]),
+);
+
+/**
+ * Is the dispeller's cast-priced removal `removalId` on cooldown at `atMs`:
+ * a SPELL_CAST_SUCCESS of one of its press ids — the dispeller's own, or
+ * one of its pets' (the Imp presses Singe Magic itself) — inside the
+ * removal's cooldown (`cleanseRecoveryOf`, the dispeller's talents) before
+ * `atMs`.
+ */
+export function castPricedRemovalOnCooldown(
+  dispeller: ICombatUnit,
+  removalId: string,
+  atMs: number,
+  units: Iterable<ICombatUnit>,
+): boolean {
+  const pressIds = CAST_PRICED_REMOVAL_PRESS_IDS[removalId];
+  if (!pressIds) return false;
+  const { cooldownSeconds } = cleanseRecoveryOf(
+    removalId,
+    new Set((dispeller.info?.pvpTalents ?? []).map(String)),
+    dispeller.spec,
+    playerTalentIdSets(dispeller),
+  );
+  const rows = [
+    ...(dispeller.spellCastEvents ?? []),
+    ...(dispeller.petSpellCastEvents ?? []),
+    ...[...units]
+      .filter((u) => u.ownerId === dispeller.id)
+      .flatMap((u) => u.spellCastEvents ?? []),
+  ];
+  return rows.some(
+    (c) =>
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      !!c.spellId &&
+      pressIds.includes(c.spellId) &&
+      c.logLine.timestamp < atMs &&
+      atMs - c.logLine.timestamp < cooldownSeconds * 1000,
+  );
+}
 
 /**
  * How long the caster's cleanse is actually gone for, and how many presses
@@ -493,8 +563,15 @@ export const CLEANSE_SPELLS_BY_TYPE: Readonly<
 > = {
   Magic: {
     [CombatUnitSpec.Paladin_Holy]: ["4987"], // Cleanse
-    [CombatUnitSpec.Priest_Discipline]: ["527"], // Purify
-    [CombatUnitSpec.Priest_Holy]: ["527"],
+    // Purify; Mass Dispel 32375 where talented (T631, ruling R185: it
+    // counts as a feasible cleanse, behind its own cooldown)
+    [CombatUnitSpec.Priest_Discipline]: ["527", "32375"],
+    [CombatUnitSpec.Priest_Holy]: ["527", "32375"],
+    [CombatUnitSpec.Priest_Shadow]: ["32375"],
+    // the Imp's Singe Magic (T631, ruling R185: a pet's dispel counts)
+    [CombatUnitSpec.Warlock_Affliction]: ["89808"],
+    [CombatUnitSpec.Warlock_Demonology]: ["89808"],
+    [CombatUnitSpec.Warlock_Destruction]: ["89808"],
     [CombatUnitSpec.Druid_Restoration]: ["88423"], // Nature's Cure
     [CombatUnitSpec.Shaman_Restoration]: ["77130"], // Purify Spirit
     [CombatUnitSpec.Monk_Mistweaver]: ["115450"], // Detox
@@ -1286,12 +1363,13 @@ function passesDispelTalentGate(
   return judged.some((t) => talented.has(t));
 }
 
+/** Mass Dispel: a priest class talent; removes Magic from allies in its
+ * area (and purges enemies). */
+export const MASS_DISPEL_SPELL_ID = "32375";
+
 /**
  * Returns true if the unit can defensively cleanse the given debuff type from an ally,
  * accounting for talent-gated abilities (e.g. Shadow Priest Purify Disease).
- *
- * Note: Warlock Imp Singe Magic (party magic cleanse) is not tracked — it is a pet
- * ability with no reliable signal in player cast events.
  */
 export function canDefensiveCleanse(
   unit: ICombatUnit,
@@ -1300,7 +1378,18 @@ export function canDefensiveCleanse(
   if (!passesDispelTalentGate(unit, dispelType)) return false;
   switch (dispelType) {
     case "Magic":
-      return MAGIC_REMOVERS.has(unit.spec);
+      if (MAGIC_REMOVERS.has(unit.spec)) return true;
+      // T631 (user ruling R185, 2026-12-08): Mass Dispel and a pet's
+      // dispel count as feasible cleanses, behind the cooldown, range and
+      // control doors. A Shadow priest holds Mass Dispel as a class talent
+      // (Discipline / Holy are removers by Purify already); a warlock's
+      // Singe Magic is the Imp's, so the Imp must be the pet the log shows
+      // (`warlockRanCleansePet`; no pet logged = not claimed).
+      if (unit.spec === CombatUnitSpec.Priest_Shadow)
+        return hasTalentedAbility(unit, MASS_DISPEL_SPELL_ID);
+      if (WARLOCK_SPECS.has(unit.spec))
+        return warlockRanCleansePet(unit) === true;
+      return false;
     case "Poison":
       return POISON_REMOVERS.has(unit.spec);
     case "Curse":
@@ -1346,7 +1435,11 @@ export function removalSpellIdsFor(
   // Devastation / Augmentation) — held, as `passesDispelTalentGate` reads it
   const free = getSpecFreeOrEntrySpellIds(specIdNum);
   const f = ids.filter(
-    (id) => !tree.has(id) || free.has(id) || hasTalentedAbility(unit, id),
+    (id) =>
+      // Mass Dispel beside the spec's own cleanse is listed only when the
+      // loadout shows it (T631): an unread loadout claims no second button
+      (id !== MASS_DISPEL_SPELL_ID || hasTalentedAbility(unit, id)) &&
+      (!tree.has(id) || free.has(id) || hasTalentedAbility(unit, id)),
   );
   return f.length ? f : ids;
 }
@@ -3553,6 +3646,48 @@ function reconstructDispelSummaryUncached(
         MISSED_PURGE_THRESHOLD_S,
     );
   };
+  // T631 (ruling R185): a warlock cleanses Magic only while the Imp is the
+  // pet out — the same reading, for the Imp's spans
+  const cleansePetSpanCache = new Map<
+    string,
+    ReturnType<typeof warlockCleansePetSpans>
+  >();
+  const cleansePetOutDuring = (
+    u: ICombatUnit,
+    fromMs: number,
+    toMs: number,
+  ): boolean => {
+    if (!WARLOCK_SPECS.has(u.spec) || roundUnits.length === 0) return true;
+    if (!cleansePetSpanCache.has(u.id))
+      cleansePetSpanCache.set(
+        u.id,
+        warlockCleansePetSpans(u, roundUnits, combat.startTime, roundEnd),
+      );
+    const spans = cleansePetSpanCache.get(u.id);
+    if (spans === undefined) return true;
+    const fromS = (fromMs - combat.startTime) / 1000;
+    const toS = (toMs - combat.startTime) / 1000;
+    return spans.some(
+      (sp) =>
+        Math.min(toS, sp.toSeconds) - Math.max(fromS, sp.fromSeconds) >=
+        MISSED_CLEANSE_THRESHOLD_S,
+    );
+  };
+  // Singe Magic's 30 yd run from the Imp, not the warlock: the reach door
+  // sweeps the Imp's own positions for a warlock dispeller (none logged:
+  // the warlock's, as before)
+  const reachUnitOf = new Map<ICombatUnit, ICombatUnit>();
+  const cleanseReachUnits = (
+    dispellers: ICombatUnit[],
+    type: DispelType,
+  ): ICombatUnit[] =>
+    dispellers.map((d) => {
+      if (type !== "Magic" || !WARLOCK_SPECS.has(d.spec)) return d;
+      const imp = warlockCleansePetUnits(d, roundUnits)[0];
+      if (!imp) return d;
+      reachUnitOf.set(imp, d);
+      return imp;
+    });
   // …and the feasibility reads the same spans: outside them the warlock's
   // purge is locked (`cannotCastOf`)
   cannotCastSrc.purgePetAbsentOf = (u) => {
@@ -3586,7 +3721,12 @@ function reconstructDispelSummaryUncached(
               : [],
           charmed: true,
         }
-      : { units: teamDispelCapability.get(type) ?? [], charmed: false };
+      : {
+          units: (teamDispelCapability.get(type) ?? []).filter(
+            (u) => type !== "Magic" || cleansePetOutDuring(u, fromMs, toMs),
+          ),
+          charmed: false,
+        };
   const unitMap = new Map<string, ICombatUnit>(
     [...friends, ...enemies, ...friendlyPets, ...enemyPets].map((u) => [
       u.id,
@@ -4447,6 +4587,10 @@ function reconstructDispelSummaryUncached(
               // `proc`, 484 events per 250 logs) used to count here as a burned
               // 8s cleanse cooldown and suppressed real missed-cleanse findings.
               if (c.dispelKind !== "deliberate") return false;
+              // a press of a cast-priced removal (Mass Dispel, Singe Magic)
+              // is read off its cast row below, on its own cooldown — it
+              // never spends the dispeller's ordinary cleanse (T631)
+              if (CAST_PRICED_REMOVAL_IDS.has(c.dispelSpellId)) return false;
               // …and only a press of a spell that removes this debuff's type:
               // the cleanse that was "on CD" must be the one that could take
               // it (fact5 D1, 04a1bde9 2:27: a Naturalize — Magic / Poison —
@@ -4496,19 +4640,43 @@ function reconstructDispelSummaryUncached(
                 .filter(([name, n]) => n >= (chargesByName.get(name) ?? 1))
                 .map(([name]) => name),
             );
+            // T631 (ruling R185): a dispeller is out of cleanses only when
+            // every removal it holds for this type is — its ordinary
+            // cleanse by the count above (none held: nothing to count),
+            // and each cast-priced one (Mass Dispel, Singe Magic) by its
+            // own press inside its own cooldown
+            const outOfCleanses = (d: ICombatUnit): boolean => {
+              const held = removalSpellIdsFor(d, windowDispelType, charmed);
+              const ordinary = held.filter(
+                (id) => !CAST_PRICED_REMOVAL_IDS.has(id),
+              );
+              if (ordinary.length > 0 && !dispellersWhoUsedCD.has(d.name))
+                return false;
+              const castPriced = held.filter((id) =>
+                CAST_PRICED_REMOVAL_IDS.has(id),
+              );
+              if (ordinary.length === 0 && castPriced.length === 0)
+                return dispellersWhoUsedCD.has(d.name);
+              return castPriced.every((id) =>
+                castPricedRemovalOnCooldown(d, id, applyTs, friendlyPets),
+              );
+            };
 
             // If every active dispeller who wasn't CC'd had used their cleanse recently...
             if (
               activeDispellers.length > 0 &&
-              activeDispellers.every((d) => dispellersWhoUsedCD.has(d.name))
+              activeDispellers.every(outOfCleanses)
             ) {
               cleanseWasOnCD = true;
-              const lastCleanse = recentCleanses[recentCleanses.length - 1]; // allyCleanse is sorted by timeSeconds
-              cdBurnedOn = {
-                spellName: lastCleanse.removedSpellName,
-                priority: lastCleanse.priority,
-                secondsBefore: applyRelative - lastCleanse.timeSeconds,
-              };
+              // allyCleanse is sorted by timeSeconds; a dispeller whose only
+              // removal is cast-priced leaves no cleanse event to name
+              const lastCleanse = recentCleanses[recentCleanses.length - 1];
+              if (lastCleanse)
+                cdBurnedOn = {
+                  spellName: lastCleanse.removedSpellName,
+                  priority: lastCleanse.priority,
+                  secondsBefore: applyRelative - lastCleanse.timeSeconds,
+                };
             }
           }
 
@@ -4600,17 +4768,19 @@ function reconstructDispelSummaryUncached(
               cannotCastSrc,
             ),
             ...reachFacts(
-              capableDispellers,
+              cleanseReachUnits(capableDispellers, windowDispelType),
               unit,
               applyTs,
               MISSED_CLEANSE_THRESHOLD_S * 1000,
               removal.ts,
               zoneId,
-              (d) =>
-                dispelReachYards(
-                  d,
-                  CLEANSE_SPELLS_BY_TYPE[windowDispelType][d.spec],
-                ),
+              (d) => {
+                const owner = reachUnitOf.get(d) ?? d;
+                return dispelReachYards(
+                  owner,
+                  CLEANSE_SPELLS_BY_TYPE[windowDispelType][owner.spec],
+                );
+              },
               combat.startTime,
             ),
             drChainRisk: computeDrChainRisk(

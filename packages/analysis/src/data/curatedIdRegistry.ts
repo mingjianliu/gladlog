@@ -167,6 +167,7 @@ import {
 } from "../utils/demonForm";
 import {
   BACKLASH_CC_SPELL_IDS,
+  CAST_PRICED_REMOVAL_PRESS_IDS,
   CLEANSE_SPELLS_BY_TYPE,
   COMP_DEPENDENT_PURGE_TARGETS,
   DISPEL_COOLDOWNS_BY_SPELL,
@@ -1119,6 +1120,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("DISPEL_COOLDOWNS_BY_SPELL", "utils/dispelAnalysis.ts", "cast", () =>
     set(DISPEL_COOLDOWNS_BY_SPELL.keys()),
+  ),
+  // T631: removals priced from the press (Mass Dispel, Singe Magic)
+  t("CAST_PRICED_REMOVAL_PRESS_IDS", "utils/dispelAnalysis.ts", "cast", () =>
+    set(Object.values(CAST_PRICED_REMOVAL_PRESS_IDS).flatMap((ids) => ids)),
   ),
   // talent impact audit 2026-09-26: dispel types that need a talent
   t("ATTACK_LOCK_AURA_IDS", "utils/castingLocks.ts", "aura", () =>
