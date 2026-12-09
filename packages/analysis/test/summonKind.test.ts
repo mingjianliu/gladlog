@@ -72,6 +72,42 @@ describe("summonKindWord (FT-T14)", () => {
     );
   });
 
+  it("T556:Creature- GUID 但标志位是 PET 类型(0x1000)的是 pet —— bdc3b3a8 的水元素", () => {
+    const waterElemental = "Creature-0-3020-617-12099-78116-0000175277";
+    // the unit at hand: its parsed type decides
+    expect(
+      summonKindWord(waterElemental, {
+        unit: { actionIn: [], type: CombatUnitType.Pet } as never,
+      }),
+    ).toBe("pet");
+    expect(
+      summonKindOf(waterElemental, {
+        actionIn: [],
+        type: CombatUnitType.Pet,
+      } as never),
+    ).toBe("pet");
+    // no unit: the event's own type
+    expect(
+      summonKindWord(waterElemental, { srcType: CombatUnitType.Pet }),
+    ).toBe("pet");
+    // a unit ever flagged Guardian is a guardian, whatever the event says
+    expect(
+      summonKindWord(waterElemental, {
+        unit: { actionIn: [], type: CombatUnitType.Guardian } as never,
+        srcType: CombatUnitType.Pet,
+      }),
+    ).toBe("guardian");
+    // a totem stays a totem
+    expect(
+      summonKindWord(creature("61245"), {
+        unit: {
+          ...(summoned("192058") as object),
+          type: CombatUnitType.Pet,
+        } as never,
+      }),
+    ).toBe("totem");
+  });
+
   it("没有 GUID(只带名字的旧文档)时沿用事件的单位类型", () => {
     expect(summonKindWord(undefined)).toBe("pet");
     expect(

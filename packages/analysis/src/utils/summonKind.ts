@@ -7,9 +7,15 @@
  * Healing Stream Totem a shaman's pet (`← Capacitor Totem (by 6(RShaman)'s
  * pet)`), a unit the round never had. The kind is read off the log:
  *  - a `Pet-` GUID is a permanent pet (the unit type of every one of them is
- *    Pet, and no `Creature-` GUID has that type);
+ *    Pet);
  *  - a unit a totem spell summoned (its own SPELL_SUMMON's official English
  *    name has the word "Totem"), or whose listed npc name does, is a totem;
+ *  - a `Creature-` GUID whose flags carry the PET type (0x1000) is a pet too
+ *    (pipeline T556, GH #268 H3: bdc3b3a8 logs a Frost Mage's Water
+ *    Elemental as `Creature-…-78116` with flags 0x1111 on every row, and it
+ *    read `guardian`). The parser's unit type (`ICombatUnit.type`, a unit
+ *    ever flagged Guardian stays Guardian) when the unit is at hand, else
+ *    the event's own type;
  *  - any other summoned creature is a guardian — the word the damage rows
  *    already used.
  * Without a GUID (a document that carries only a name) the event's unit type
@@ -38,8 +44,8 @@ const TOTEM_NAME = /\bTotem\b/;
 export function summonKindWord(
   sourceId: string | undefined,
   evidence: {
-    /** The summoned unit, for its own SPELL_SUMMON line. */
-    unit?: Pick<ICombatUnit, "actionIn">;
+    /** The summoned unit, for its own SPELL_SUMMON line and its type. */
+    unit?: Pick<ICombatUnit, "actionIn"> & Partial<Pick<ICombatUnit, "type">>;
     /** The npc's listed English name, when the caller has a table for it. */
     npcName?: string;
     /** The event's unit type — the only evidence when there is no GUID. */
@@ -59,5 +65,6 @@ export function summonKindWord(
     TOTEM_NAME.test(getEnglishSpellName(summon.spellId, summon.spellName ?? ""))
   )
     return "totem";
+  if ((unit?.type ?? srcType) === CombatUnitType.Pet) return "pet";
   return "guardian";
 }

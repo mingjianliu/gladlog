@@ -2269,7 +2269,7 @@ function summonLabel(
  * T218 — an unlisted totem that deals damage read `guardian`). */
 export function summonKindOf(
   sourceId: string | undefined,
-  unit?: Pick<ICombatUnit, "actionIn">,
+  unit?: Pick<ICombatUnit, "actionIn"> & Partial<Pick<ICombatUnit, "type">>,
   srcType?: CombatUnitType,
 ): SummonKindWord {
   return summonKindWord(sourceId, {
