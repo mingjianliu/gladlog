@@ -1,9 +1,10 @@
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { describe, expect,it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import * as Enums from "../src/enums";
+import * as Generated from "../src/enumsGenerated";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -86,6 +87,25 @@ describe("Legacy Enum Compatibility", () => {
     // The old numbering must not quietly return: Hunter was 2 in the old dump,
     // officially it is 3.
     expect((tsEnum as any).Hunter).not.toBe(manifest.CombatUnitClass.Hunter);
+  });
+
+  it("leaves the non-arena Traveler class and its specs out (ruling R169)", () => {
+    // The generated DB2 table carries them; the compat layer filters them.
+    expect(Generated.CombatUnitSpec.Traveler_Witch).toBe("1496");
+    expect(Generated.CombatUnitClass.Traveler).toBe(15);
+
+    const specValues = Object.values(Enums.CombatUnitSpec) as string[];
+    for (const id of ["1496", "1497", "1498"]) {
+      expect(specValues).not.toContain(id);
+    }
+    expect("Traveler_Witch" in Enums.CombatUnitSpec).toBe(false);
+
+    const cls = Enums.CombatUnitClass as unknown as Record<string, unknown>;
+    expect(cls.Traveler).toBeUndefined();
+    expect(cls[15]).toBeUndefined();
+    // The numeric enum's reverse mapping stays for the arena classes.
+    expect(cls[13]).toBe("Evoker");
+    expect(cls[0]).toBe("None");
   });
 
   it("should match the manifest exactly for CombatUnitReaction", () => {

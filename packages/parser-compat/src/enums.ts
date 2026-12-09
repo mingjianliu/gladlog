@@ -7,7 +7,8 @@
  * Every enum is now anchored to a public Blizzard fact of its own:
  *
  * - CombatUnitSpec / CombatUnitClass: generated from DB2, see
- *   ./enumsGenerated.ts.
+ *   ./enumsGenerated.ts, minus the non-arena Traveler class and specs
+ *   (ruling R169; filtered below).
  * - LogEvent: the values ARE the event names that appear verbatim in the log
  *   file — dictated by the log format, no room for invention.
  * - CombatUnitPowerType: member names and values from Blizzard's client API
@@ -18,7 +19,65 @@
  *   compared across versions).
  */
 
-export { CombatUnitClass, CombatUnitSpec } from "./enumsGenerated";
+import {
+  CombatUnitClass as GeneratedCombatUnitClass,
+  CombatUnitSpec as GeneratedCombatUnitSpec,
+} from "./enumsGenerated";
+
+/**
+ * The legacy contract keeps the arena classes and specs only: 41 specs, 14
+ * classes (ruling R169, 2026-12-08). Since 12.1.7 the DB2 tables also carry
+ * the Traveler class (ChrClasses 15) and its three specs (Witch 1496, Slayer
+ * 1497, Inquisitor 1498), which belong to a separate game mode and have never
+ * appeared in an arena log (COMBATANT_INFO rows with those specs: 0 of 7036 on
+ * the 605 corpus, 0 of 5910 on 1215). The generator writes the official table
+ * untouched; the filter lives here, in the compat layer. Add a member back
+ * once its class shows up in arena logs.
+ */
+const NON_ARENA_SPECS = [
+  GeneratedCombatUnitSpec.Traveler_Witch,
+  GeneratedCombatUnitSpec.Traveler_Slayer,
+  GeneratedCombatUnitSpec.Traveler_Inquisitor,
+] as const;
+const NON_ARENA_CLASSES = [GeneratedCombatUnitClass.Traveler] as const;
+
+type NonArenaSpecKey =
+  "Traveler_Witch" | "Traveler_Slayer" | "Traveler_Inquisitor";
+type NonArenaClassKey = "Traveler";
+
+/** Specialization. Values are Blizzard specId strings (exactly the number that
+ * appears in COMBATANT_INFO). The runtime object leaves the non-arena specs
+ * out; the type stays the generated enum's, so every type relation the
+ * generated enum had (exhaustive records, narrowing) is unchanged. */
+export type CombatUnitSpec = GeneratedCombatUnitSpec;
+export const CombatUnitSpec: Omit<
+  typeof GeneratedCombatUnitSpec,
+  NonArenaSpecKey
+> = Object.freeze(
+  Object.fromEntries(
+    Object.entries(GeneratedCombatUnitSpec).filter(
+      ([, v]) => !(NON_ARENA_SPECS as readonly string[]).includes(v),
+    ),
+  ),
+) as Omit<typeof GeneratedCombatUnitSpec, NonArenaSpecKey>;
+
+/** Class. Values are Blizzard's official ChrClasses.ID (identical to the
+ * classId in the log). The runtime object leaves the non-arena class out,
+ * together with its numeric enum's reverse-mapping entry; the type stays the
+ * generated enum's, as for CombatUnitSpec. */
+export type CombatUnitClass = GeneratedCombatUnitClass;
+export const CombatUnitClass: Omit<
+  typeof GeneratedCombatUnitClass,
+  NonArenaClassKey
+> = Object.freeze(
+  Object.fromEntries(
+    Object.entries(GeneratedCombatUnitClass).filter(
+      ([k, v]) =>
+        !(NON_ARENA_CLASSES as readonly unknown[]).includes(v) &&
+        !(NON_ARENA_CLASSES as readonly unknown[]).includes(Number(k)),
+    ),
+  ),
+) as Omit<typeof GeneratedCombatUnitClass, NonArenaClassKey>;
 
 /**
  * Combat-log event names. Value and member name are literally identical —

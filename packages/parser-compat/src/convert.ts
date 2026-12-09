@@ -74,7 +74,7 @@ function reactionToLegacy(reaction: string): CombatUnitReaction {
  */
 const KNOWN_CLASS_IDS = new Set<number>(
   Object.values(CombatUnitClass).filter(
-    (v): v is CombatUnitClass => typeof v === "number",
+    (v: unknown): v is CombatUnitClass => typeof v === "number",
   ),
 );
 
