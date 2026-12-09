@@ -1827,6 +1827,125 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
     expect(landed.responded).toBe(true);
   });
 
+  // T527 (GH #226 item 27): where a healing cooldown's heal landed is read
+  // from its own rows
+  describe("T527 治疗大招治了谁,读它自己的治疗行", () => {
+    const LOH = "471195";
+    const COMMUNION = "370960";
+    const OVERFLOW = "370984";
+    const healRow = (
+      spellId: string,
+      tSec: number,
+      src: string,
+      dest: string,
+    ) => ({
+      timestamp: T0 + tSec * 1000,
+      spellId,
+      srcUnitId: src,
+      destUnitId: dest,
+      logLine: { timestamp: T0 + tSec * 1000 },
+    });
+    const unit = (id: string, over: Record<string, unknown> = {}) =>
+      friendly({
+        id,
+        name: `${id}-R`,
+        advancedActions: hpTrack(id, 0, 40, 100),
+        ...over,
+      });
+    const run = (units: ReturnType<typeof friendly>[]) =>
+      burstWindowDecisionPoints(
+        combat([...units, hostile({ spellCastEvents: [cast(AR, 10)] })]),
+      )[0]!;
+
+    it("受压者自己把圣疗给了队友(a70ff89c r5):治疗行只在队友身上,不算它的回应", () => {
+      const p = run([
+        pressuredFriend({ spellCastEvents: [cast(LOH, 14, "F3")] }),
+        unit("F3", { healIn: [healRow(LOH, 14.001, "F1", "F3")] }),
+      ]);
+      const r = p.responseCasts[0]!;
+      expect([r.category, r.effectOnUnitIds]).toEqual(["healCd", ["F3"]]);
+      expect(pressWentElsewhere(p.pressured!, r)).toBe(true);
+      expect(p.responded).toBe(false);
+    });
+
+    it("队友把圣疗给了受压者:算回应;日志里一条治疗行都没有时保留原读法", () => {
+      const onPressured = run([
+        pressuredFriend({ healIn: [healRow(LOH, 14.001, "F2", "F1")] }),
+        unit("F2", { spellCastEvents: [cast(LOH, 14, "F1")] }),
+      ]);
+      expect(onPressured.responseCasts[0]!.effectOnUnitIds).toEqual(["F1"]);
+      expect(onPressured.responded).toBe(true);
+      const noRow = run([
+        pressuredFriend(),
+        unit("F2", { spellCastEvents: [cast(LOH, 14, "F3")] }),
+        unit("F3"),
+      ]);
+      expect(noRow.responseCasts[0]!.effectOnUnitIds).toBeUndefined();
+      expect(
+        pressWentElsewhere(noRow.pressured!, noRow.responseCasts[0]!),
+      ).toBe(false);
+    });
+
+    it("队友对自己放的圣疗(0551e539 r0):治疗行只在它自己身上,不算别人的回应;受压者对自己放的算", () => {
+      const mate = run([
+        pressuredFriend(),
+        unit("F2", {
+          spellCastEvents: [cast(LOH, 14, "F2")],
+          healIn: [healRow(LOH, 14.001, "F2", "F2")],
+        }),
+      ]);
+      expect(mate.responseCasts[0]!.effectOnUnitIds).toEqual(["F2"]);
+      expect(pressWentElsewhere(mate.pressured!, mate.responseCasts[0]!)).toBe(
+        true,
+      );
+      expect(mate.responded).toBe(false);
+      const own = run([
+        pressuredFriend({
+          spellCastEvents: [cast(LOH, 14, "F1")],
+          healIn: [healRow(LOH, 14.001, "F1", "F1")],
+        }),
+      ]);
+      expect(own.responseCasts[0]!.effectOnUnitIds).toEqual(["F1"]);
+      expect(own.responded).toBe(true);
+    });
+
+    it("翡翠交融的溢出治疗只落在第三人(2d4d9d9d r2):不算受压者的回应;落在受压者身上就算;没有溢出保留原读法", () => {
+      const communion = (overflowOn?: string) => {
+        const druid = unit("F2", {
+          spellCastEvents: [cast(COMMUNION, 14)],
+          auraEvents: [
+            aura(LogEvent.SPELL_AURA_APPLIED, COMMUNION, 14, "F2", "F2"),
+          ],
+          healIn: [healRow(COMMUNION, 15, "F2", "F2")],
+        });
+        const over = (id: string) =>
+          overflowOn === id ? [healRow(OVERFLOW, 17.8, "F2", id)] : [];
+        return run([
+          pressuredFriend({ healIn: over("F1") }),
+          druid,
+          unit("F3", { healIn: over("F3") }),
+        ]);
+      };
+      const third = communion("F3");
+      expect(third.responseCasts[0]!.effectOnUnitIds).toEqual(["F2", "F3"]);
+      expect(
+        pressWentElsewhere(third.pressured!, third.responseCasts[0]!),
+      ).toBe(true);
+      expect(third.responded).toBe(false);
+      const onPressured = communion("F1");
+      expect(onPressured.responseCasts[0]!.effectOnUnitIds).toEqual([
+        "F2",
+        "F1",
+      ]);
+      expect(onPressured.responded).toBe(true);
+      // nobody else healed: T123's reading stands (R75 — it still answers)
+      const selfOnly = communion();
+      expect(selfOnly.responseCasts[0]!.effectOnUnitIds).toBeUndefined();
+      expect(selfOnly.responseCasts[0]!.selfOnlyEffect).toBe(true);
+      expect(selfOnly.responded).toBe(true);
+    });
+  });
+
   // assembly review 80-PIPE-169-B155 (84d80c66 r1 1:45): the ignored
   // healing CD is the official self-only verdict's (Dark Pact, Exhilaration)
   // — not a press whose own rows merely show it on its caster

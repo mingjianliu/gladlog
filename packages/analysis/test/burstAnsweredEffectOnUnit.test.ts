@@ -60,7 +60,13 @@ describe("pipeline T123: an answer counts for a unit only when its effect is on 
         at(84.1),
         at(92.6),
       ),
-    ).toEqual({ auraHolderIds: ["D"], namedOnOther: false });
+    ).toEqual({
+      auraHolderIds: ["D"],
+      namedOnOther: false,
+      // T527: the rows under its name, and its own heal row, are on the druid
+      namedOnIds: ["D"],
+      healedByIdIds: ["D"],
+    });
   });
 
   it("Emerald Communion's overflow heal (370984, same name) on an ally is a row under its name", () => {

@@ -350,7 +350,14 @@ export interface BurstResponseCast {
    * died. Credit-line only — `responded` never reads it
    * (slow-defensive-response is unchanged). Absent when it was not. */
   afterPressuredDeath?: true;
-  /** A wall / external / healing CD pressed at no unit or at its caster
+  /** Pipeline T527: also the players a healing CD aimed at another friendly
+   * player has a heal / aura row on, and — for a heal of its caster alone
+   * whose overflow heals others under its name (Emerald Communion) — the
+   * caster plus the players that overflow healed. `pressWentElsewhere`
+   * reads these two (a press that healed others and not the pressured
+   * unit); with no row on anyone the field stays absent.
+   *
+   * A wall / external / healing CD pressed at no unit or at its caster
    * whose own aura (`castAndEffectIds`) went on a friendly player other than
    * its caster: every friendly player that aura went on
    * (`pressEffectSpread`). Pipeline T123: an aura logged per recipient
@@ -441,7 +448,11 @@ type SpreadRow = {
  *    cast's id or one of its effect auras (`castAndEffectIds`);
  *  - `namedOnOther`: whether a player other than `casterId` got an aura or
  *    heal row under the cast's own name (another id of the same spell —
- *    Emerald Communion's overflow heal).
+ *    Emerald Communion's overflow heal);
+ *  - `namedOnIds`: every player, the caster too, with such a row (pipeline
+ *    T527) — `namedOnOther` is "one of them is not the caster";
+ *  - `healedByIdIds`: the players with a HEAL row of the cast's own id or
+ *    one of its effect ids — the press's own heal row.
  * `scan5/t123.ts` reads the same rows.
  */
 export function pressEffectSpread(
@@ -455,7 +466,12 @@ export function pressEffectSpread(
   castSpellId: string,
   fromMs: number,
   toMs: number,
-): { auraHolderIds: string[]; namedOnOther: boolean } {
+): {
+  auraHolderIds: string[];
+  namedOnOther: boolean;
+  namedOnIds: string[];
+  healedByIdIds: string[];
+} {
   const ids = castAndEffectIds(castSpellId);
   const name = getEnglishSpellName(castSpellId);
   const inSpan = (r: SpreadRow): boolean =>
@@ -476,16 +492,26 @@ export function pressEffectSpread(
         inSpan(a) &&
         match(a),
     );
+  const namedOnIds = players
+    .filter(
+      (u) =>
+        auraOn(u, byName) ||
+        (u.healIn ?? []).some(
+          (h) => h.destUnitId === u.id && inSpan(h) && byName(h),
+        ),
+    )
+    .map((u) => u.id);
   return {
     auraHolderIds: players.filter((u) => auraOn(u, byId)).map((u) => u.id),
-    namedOnOther: players.some(
-      (u) =>
-        u.id !== casterId &&
-        (auraOn(u, byName) ||
-          (u.healIn ?? []).some(
-            (h) => h.destUnitId === u.id && inSpan(h) && byName(h),
-          )),
-    ),
+    namedOnOther: namedOnIds.some((id) => id !== casterId),
+    namedOnIds,
+    healedByIdIds: players
+      .filter((u) =>
+        (u.healIn ?? []).some(
+          (h) => h.destUnitId === u.id && inSpan(h) && byId(h),
+        ),
+      )
+      .map((u) => u.id),
   };
 }
 
@@ -2497,8 +2523,18 @@ export function burstWindowDecisionPoints(
             : null;
         // T123: where an untargeted / self-cast answer's effect went — its
         // aura and heal rows, up to its next press or the response window
+        // T527 (GH #226 item 27): a healing cooldown AIMED at another
+        // friendly player is read the same way — its rows say whom it
+        // healed (a70ff89c r5: the pressured paladin's Lay on Hands on a
+        // teammate stood as its own answer)
+        const aimedHealCd =
+          category === "healCd" &&
+          !isNoDest(c.dest) &&
+          c.dest !== c.unitId &&
+          friendlies.some((f) => f.id === c.dest);
         const spread =
-          category !== "control" && (isNoDest(c.dest) || c.dest === c.unitId)
+          category !== "control" &&
+          (isNoDest(c.dest) || c.dest === c.unitId || aimedHealCd)
             ? (() => {
                 const nextMs = Math.min(
                   Infinity,
@@ -2534,7 +2570,38 @@ export function burstWindowDecisionPoints(
           (id) => id !== c.unitId,
         )
           ? spread.auraHolderIds
-          : undefined;
+          : spread && aimedHealCd
+            ? // whoever has a row of it; none logged → the old reading
+              spread.namedOnIds.length
+              ? [...new Set([...spread.auraHolderIds, ...spread.namedOnIds])]
+              : undefined
+            : // T527: a healing cooldown its caster AIMED at itself — one
+              // that can be aimed at others (not an official self-only
+              // heal, which keeps R75's reading) — whose own heal row is on
+              // the caster and which has no row of its name on anyone
+              // else healed the caster and nobody else (0551e539 r0 1:14:
+              // a teammate paladin's Lay on Hands on itself stood as the
+              // answer to another unit's window)
+              spread &&
+                category === "healCd" &&
+                c.dest === c.unitId &&
+                !officialSelfOnlyHeal(c.spellId) &&
+                spread.healedByIdIds.includes(c.unitId) &&
+                !spread.namedOnOther
+              ? [c.unitId]
+              : // T527: a heal of its caster alone that reaches the team by
+                // another id of its name (`TEAM_HEAL_CD_IDS`: Emerald
+                // Communion's overflow 370984) went on the caster and on the
+                // players that overflow healed — 2d4d9d9d r2, pressed 79.536
+                // s, the one overflow heal at 83.380 s on a third player.
+                // Nobody else healed → the old reading (R75)
+                spread &&
+                  category === "healCd" &&
+                  officialSelfOnlyHeal(c.spellId) &&
+                  TEAM_HEAL_CD_IDS.has(c.spellId) &&
+                  spread.namedOnOther
+                ? [...new Set([c.unitId, ...spread.namedOnIds])]
+                : undefined;
         const selfOnlyEffect =
           spread !== undefined &&
           effectOnUnitIds === undefined &&

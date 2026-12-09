@@ -64,6 +64,33 @@ import { roundCombatSpan } from "./perRound";
 export const CHECKS = ["externalSpanEndsEarly", "killWindowReadyGrid"] as const;
 const C = "externalSpanEndsEarly";
 const R = "killWindowReadyGrid";
+/** The window around an external's event in which its aura's start row is
+ * looked for (ms before / after the event). */
+export const AURA_START_LEAD_MS = 500;
+export const AURA_START_LAG_MS = 2500;
+/** The checker's fallback start for an external's aura (pipeline T527): the
+ * first row of the recipient's `absorbsIn` — the press's own shield
+ * (`isPressAura` on the row's shield id), owned by the press's caster — in
+ * the same window the APPLIED row is looked for in. Undefined when the
+ * shield absorbed nothing there. */
+export function shieldAbsorbStartMs(
+  absorbsIn: ReadonlyArray<any>,
+  isPressAura: (spellId: string) => boolean,
+  fromCaster: (row: any) => boolean,
+  atMs: number,
+): number | undefined {
+  const ts = absorbsIn
+    .filter(
+      (r) =>
+        isPressAura(String(r.spellId)) &&
+        fromCaster(r) &&
+        tsOf(r) >= atMs - AURA_START_LEAD_MS &&
+        tsOf(r) <= atMs + AURA_START_LAG_MS,
+    )
+    .map((r) => tsOf(r));
+  return ts.length ? Math.min(...ts) : undefined;
+}
+
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   `${C}|cut in an earlier rendered second, no window opens there`,
   `${C}|no REMOVED row for the aura`,
@@ -192,13 +219,27 @@ export function run(ctx: IRoundCtx): void {
         .filter(
           (a) =>
             (ev(a) === APPLIED || ev(a) === REFRESH) &&
-            tsOf(a) >= atMs - 500 &&
-            tsOf(a) <= atMs + 2500,
+            tsOf(a) >= atMs - AURA_START_LEAD_MS &&
+            tsOf(a) <= atMs + AURA_START_LAG_MS,
         )
         .sort((x, y) => Math.abs(tsOf(x) - atMs) - Math.abs(tsOf(y) - atMs))[0];
-      const off = on
-        ? rows.find((a) => ev(a) === REMOVED && tsOf(a) > tsOf(on))
-        : undefined;
+      // pipeline T527 (GH #226 item 39): no APPLIED / REFRESH row beside
+      // the press, but the press's own shield already absorbed there — the
+      // aura was up and its APPLIED row is late (4a43b45a r0: Life Cocoon
+      // cast 49.269 s, absorbing from 49.449 s, APPLIED logged at 51.880 s,
+      // REMOVED 61.282 s). The first such absorb is the fallback start
+      const startMs = on
+        ? tsOf(on)
+        : shieldAbsorbStartMs(
+            (recipient?.absorbsIn ?? []) as any[],
+            isPressAura,
+            fromCaster,
+            atMs,
+          );
+      const off =
+        startMs !== undefined
+          ? rows.find((a) => ev(a) === REMOVED && tsOf(a) > startMs)
+          : undefined;
       if (!off) {
         ctx.violate(C, "no REMOVED row for the aura", atMs, key, "");
         continue;
