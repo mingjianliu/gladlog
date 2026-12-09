@@ -457,7 +457,7 @@ L2 拥有两样对下游要紧的东西:
 
 ### 写入是原子的
 
-一场对局先写进 `.tmp-<dir>`(日志 worker 写的是 `.stage-<dir>-<pid>-<n>`),再 `rename` 覆盖到最终目录;崩溃留下的这类暂存目录由 `init()` 清掉。NDJSON 索引正常路径只追加,需要修复时用 tmp + rename 整体重写。`MatchStore.init()` 会拿磁盘上的目录名与索引对账 —— 把「目录在、索引行因崩溃丢了」的对局捞回来,把「目录已不在」的索引项删掉。同一套 tmp + rename 纪律也用于 `checkpoints.ts`、`learningLedger.compact()`、分析缓存与 `slimWorker.ts`。
+一场对局先写进 `.tmp-<dir>`(日志 worker 写的是 `.stage-<dir>-<pid>-<n>`,三个文件写完后改名为 `.staged-<dir>-<pid>-<n>`),再 `rename` 覆盖到最终目录。崩溃留下的 `.tmp-` 和 `.stage-` 目录由 `init()` 清掉;留下的 `.staged-` 目录由 `init()` 提交入库:它是一场完整的对局,而它来自的日志可能已经不再有这一场。NDJSON 索引正常路径只追加,需要修复时用 tmp + rename 整体重写。`MatchStore.init()` 会拿磁盘上的目录名与索引对账 —— 把「目录在、索引行因崩溃丢了」的对局捞回来,把「目录已不在」的索引项删掉。同一套 tmp + rename 纪律也用于 `checkpoints.ts`、`learningLedger.compact()`、分析缓存与 `slimWorker.ts`。
 
 ### 实际会长到多大
 

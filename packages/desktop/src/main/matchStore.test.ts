@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -282,7 +283,7 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
     viaStage.init();
     const staged = stageMatch(b, withRaw("m1", 7), 42);
     expect(staged).not.toBeNull();
-    expect(staged!.stagingDir.startsWith(join(b, ".stage-"))).toBe(true);
+    expect(staged!.stagingDir.startsWith(join(b, ".staged-"))).toBe(true);
     const r = viaStage.commitStaged(staged!);
     expect(r.stored).toBe(true);
     for (const f of ["meta.json", "match.json", "raw.txt"])
@@ -348,11 +349,82 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  it("init() removes staging dirs a crash left behind and indexes none of them", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ms-st-crash-"));
-    const left = stageMatch(dir, withRaw("m1", 1), 5)!;
+  // GH #214: the app died after the worker staged a match and before main
+  // committed it. The log it came from may be gone (overwritten in that
+  // window, checkpoint moved on), so the staged copy is the only one.
+  it("init() commits a finished staging dir a crash left behind: same files and index row as a live commit", () => {
+    const a = mkdtempSync(join(tmpdir(), "ms-st-crash-a-"));
+    const live = new MatchStore(a);
+    live.init();
+    live.commitStaged(stageMatch(a, withRaw("m1", 1), 5)!);
+
+    const b = mkdtempSync(join(tmpdir(), "ms-st-crash-b-"));
+    const left = stageMatch(b, withRaw("m1", 1), 5)!;
+    const s = new MatchStore(b);
+    expect(s.init().map((m) => m.id)).toEqual(["m1"]);
+    expect(existsSync(left.stagingDir)).toBe(false);
+    for (const f of ["meta.json", "match.json", "raw.txt", "../_index.ndjson"])
+      expect(readFileSync(join(b, "m1", f), "utf-8")).toBe(
+        readFileSync(join(a, "m1", f), "utf-8"),
+      );
+    expect(readdirSync(b).filter((n) => n.startsWith("."))).toEqual([]);
+    // and it is still there on the start after that
+    expect(new MatchStore(b).init().map((m) => m.id)).toEqual(["m1"]);
+    // the worker, re-reading the log from its checkpoint, stages nothing
+    expect(stageMatch(b, withRaw("m1", 1), 9)).toBeNull();
+  });
+
+  it("init() removes a staging dir that was still being written, and one whose meta.json is unreadable", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ms-st-half-"));
+    // died mid-write: meta.json and half a match.json under the writing name
+    mkdirSync(join(dir, ".stage-m1-1-1"));
+    writeFileSync(
+      join(dir, ".stage-m1-1-1", "meta.json"),
+      JSON.stringify({ id: "m1" }),
+    );
+    writeFileSync(join(dir, ".stage-m1-1-1", "match.json"), '{"schemaVer');
+    mkdirSync(join(dir, ".staged-m2-1-2"));
+    writeFileSync(join(dir, ".staged-m2-1-2", "meta.json"), "{");
     const s = new MatchStore(dir);
     expect(s.init()).toEqual([]);
-    expect(existsSync(left.stagingDir)).toBe(false);
+    expect(readdirSync(dir)).toEqual(["_index.ndjson"]);
+  });
+
+  it("init(): two staged copies of one match commit once; a match already in place keeps its files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ms-st-two-"));
+    stageMatch(dir, withRaw("m1", 1), 5);
+    stageMatch(dir, withRaw("m1", 1), 6);
+    const s = new MatchStore(dir);
+    const rows = s.init();
+    expect(rows).toHaveLength(1);
+    expect(readdirSync(dir).sort()).toEqual(["_index.ndjson", "m1"]);
+    const kept = rows[0]!.storedAt;
+
+    // a later staged copy of the stored match: the stored one stays
+    mkdirSync(join(dir, ".staged-m1-9-9"));
+    writeFileSync(
+      join(dir, ".staged-m1-9-9", "meta.json"),
+      JSON.stringify({ ...rows[0], storedAt: 77 }),
+    );
+    const again = new MatchStore(dir).init();
+    expect(again.map((m) => m.storedAt)).toEqual([kept]);
+    expect(readdirSync(dir).sort()).toEqual(["_index.ndjson", "m1"]);
+  });
+
+  it("init(): a staged copy replaces an indexed match whose meta.json is broken, and the index row follows", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ms-st-heal-"));
+    const s = new MatchStore(dir);
+    s.init();
+    s.store(withRaw("m1", 1));
+    writeFileSync(join(dir, "m1", "meta.json"), "{");
+    stageMatch(dir, withRaw("m1", 1), 31);
+    const rows = new MatchStore(dir).init();
+    expect(rows.map((m) => [m.id, m.storedAt])).toEqual([["m1", 31]]);
+    expect(
+      readFileSync(join(dir, "_index.ndjson"), "utf-8")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => (JSON.parse(l) as { storedAt: number }).storedAt),
+    ).toEqual([31]);
   });
 });

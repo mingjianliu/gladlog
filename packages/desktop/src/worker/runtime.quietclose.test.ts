@@ -162,7 +162,7 @@ describe("worker 侧写盘(GH #149)", () => {
     const staged = t.msgs.filter((m) => m.type === "matchStaged");
     expect(staged).toHaveLength(1);
     const s = staged[0] as Extract<WorkerToMain, { type: "matchStaged" }>;
-    expect(s.staged.stagingDir.startsWith(join(store, ".stage-"))).toBe(true);
+    expect(s.staged.stagingDir.startsWith(join(store, ".staged-"))).toBe(true);
     for (const f of ["meta.json", "match.json", "raw.txt"])
       expect(existsSync(join(s.staged.stagingDir, f))).toBe(true);
     t.rt.dispose();
