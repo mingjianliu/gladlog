@@ -54,10 +54,14 @@ describe("[HEALING] stops at the round's end (R164)", () => {
 
 describe("[HEALING] folds a very short (round over) tail (R166, T522)", () => {
   it("the B285-2 shape: 5–5.003s folds into 0–5s, read to the ms", () => {
-    const h = computeHealingInWindow([heal(2, 243_000)], T0, T0 + 5_003);
-    // was `0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS (round over)`
+    // 1215 0cfef4d1 r5 2:18: 242,776 effective healing in the first 5 s
+    const h = computeHealingInWindow([heal(2, 242_776)], T0, T0 + 5_003);
+    expect(renderHealingBlock(h, false)).toBe(
+      "0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS | Overheal: 0%",
+    );
+    // was `0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS (round over)`; over 5.003 s
     expect(renderHealingBlock(h, true)).toBe(
-      "0–5.003s: 48.6k HPS (round over) | Overheal: 0%",
+      "0–5.003s: 48.5k HPS (round over) | Overheal: 0%",
     );
   });
 

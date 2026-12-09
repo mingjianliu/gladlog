@@ -1830,7 +1830,9 @@ export function renderHealingBlock(
 /** Printed by formatTimeline only when a [HEALING] line carries the mark. */
 export const HEALING_ROUND_OVER_LEGEND: readonly string[] = [
   "  `(round over)` on a [HEALING] block's last bucket = the round ended before the buff did: that bucket and the block stop at",
-  "    the round's end (seconds after the press), and nothing after it is counted.",
+  "    the round's end (seconds after the press), and nothing after it is counted. A last stretch under",
+  `    ${HEALING_ROUND_OVER_TAIL_FOLD_S} s is folded into the bucket before it, which then runs up to ${HEALING_ROUND_OVER_TAIL_FOLD_S} s longer than the others; its HPS is`,
+  "    over its whole printed span.",
 ];
 
 /** Bucket width of the [HEALING] block, in seconds. */
