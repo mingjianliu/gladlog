@@ -52,6 +52,26 @@ describe("spellEffectData 双层合并:dispelType 字段级恢复", () => {
     expect(spellEffectData["871"]?.charges).toBeUndefined();
   });
 
+  it("durationSeconds 字段级恢复(GH #123 item 12,裁决 2026-12-08,T599):override 对时长沉默时保留生成层官方值", () => {
+    // 脚踢 1766 的 override 只写冷却 15 s;生成层 PvP 锁定 3 s 以前被整对象展开吞掉。
+    expect(SPELL_EFFECT_OVERRIDES["1766"]?.durationSeconds).toBeUndefined();
+    expect(spellEffectData["1766"]?.durationSeconds).toBe(3);
+    expect(spellEffectData["1766"]?.cooldownSeconds).toBe(15);
+    const lost: string[] = [];
+    for (const [id, ov] of Object.entries(SPELL_EFFECT_OVERRIDES)) {
+      const gen = SPELL_EFFECTS_GENERATED[id];
+      if (gen?.durationSeconds === undefined) continue;
+      const want = ov.durationSeconds ?? gen.durationSeconds;
+      if (spellEffectData[id]?.durationSeconds !== want) lost.push(id);
+    }
+    expect(lost).toEqual([]);
+  });
+
+  it("显式写了时长的 override 仍然胜出:法术反制 2139 裁定 6 s(生成层 5 s)", () => {
+    expect(SPELL_EFFECTS_GENERATED["2139"]?.durationSeconds).toBe(5);
+    expect(spellEffectData["2139"]?.durationSeconds).toBe(6);
+  });
+
   it("符文武器增效 47568 不再有手工 override:按 DB2 是 2 充能 / 30 s 回转、无持续时间(triage kick-eaten F-K2,裁决 C7)", () => {
     // 12.x 里它是循环伤害按钮:605 个 S2 文件 392 次施放、0 次光环。回填
     // 120 s / 20 s 会让它重新变成「爆发窗口」。

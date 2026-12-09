@@ -37,11 +37,20 @@ export interface IMinedSpell {
 // Counter Shot / Blessing of Spellwarding / Apocalypse = Magic, Deathmark =
 // Bleed). This is the SAME shadowing bug the DISPEL_TYPES patch loop in
 // spellEffectOverrides.ts fixed for itself on 2026-07-25 — that fix never
-// reached the main table. Field-restore dispelType only: the calibration
-// fields (cd/duration/charges) stay override-authoritative as written, since
-// their silence is itself a hand-modeling choice (e.g. generated
-// charges 1×180s for Shield Wall contradicts the calibrated 210s —
-// restoring charges wholesale would mix the two models).
+// reached the main table. The cooldown calibration fields (cd/charges) stay
+// override-authoritative as written, since their silence is itself a
+// hand-modeling choice (e.g. generated charges 1×180s for Shield Wall
+// contradicts the calibrated 210s — restoring charges wholesale would mix
+// the two models).
+//
+// durationSeconds is field-restored too (GH #123 item 12, user ruling
+// 2026-12-08: keep the official generated duration; pipeline T599). No
+// override entry that is silent on duration models it by hand: they list a
+// button for its cooldown (`e("1766", "Kick", 15)`), and the spread used to
+// delete the official length with it — 11 ids at 12.1.7 (ten kicks' PvP
+// lockouts and Solar Beam 78675), the shadowing `kickLockoutOfficialSeconds`
+// had worked around field by field. An override that sets a duration still
+// wins.
 export const spellEffectData = (() => {
   const merged = {
     ...SPELL_EFFECTS_GENERATED,
@@ -51,6 +60,11 @@ export const spellEffectData = (() => {
     const gen = (SPELL_EFFECTS_GENERATED as Record<string, IMinedSpell>)[id];
     if (gen?.dispelType != null && merged[id]!.dispelType === undefined)
       merged[id] = { ...merged[id]!, dispelType: gen.dispelType };
+    if (
+      gen?.durationSeconds !== undefined &&
+      merged[id]!.durationSeconds === undefined
+    )
+      merged[id] = { ...merged[id]!, durationSeconds: gen.durationSeconds };
   }
   return merged;
 })();
@@ -228,24 +242,20 @@ export function ccFullDurationSeconds(spellId: string): number | undefined {
  * p50 = 6.10 against an official 5 — a second population at 6 s, not a late
  * bin. The test gates the ruled value against the corpus MODE instead of p25.
  *
- * Why the official value is read field-by-field and not through the merged
- * `spellEffectData`: the override layer lists most kicks for their COOLDOWN
- * (`e("1766", "Kick", 15)`), and the whole-object spread in the merge then
- * replaces the generated entry — deleting its `durationSeconds`, the same
- * shadowing that ate `dispelType` on 2026-08-19. An override that sets a kick
- * duration explicitly still wins (that is how a DB2 error would be patched);
- * an override that is silent on duration falls through to the generated
- * official value instead of to the corpus table.
+ * The override layer lists most kicks for their COOLDOWN
+ * (`e("1766", "Kick", 15)`); until pipeline T599 the whole-object spread in
+ * the merge then deleted the generated `durationSeconds`, and this function
+ * read the two layers field by field to get past it. The merge now restores
+ * the generated duration itself (GH #123 item 12), so the merged table
+ * answers the same: an override that sets a kick duration explicitly still
+ * wins (that is how a DB2 error would be patched); one that is silent on
+ * duration falls through to the generated official value instead of to the
+ * corpus table.
  */
 export function kickLockoutOfficialSeconds(
   kickSpellId: string,
 ): number | undefined {
-  return (
-    (SPELL_EFFECT_OVERRIDES as Record<string, IMinedSpell>)[kickSpellId]
-      ?.durationSeconds ??
-    (SPELL_EFFECTS_GENERATED as Record<string, IMinedSpell>)[kickSpellId]
-      ?.durationSeconds
-  );
+  return spellEffectData[kickSpellId]?.durationSeconds;
 }
 
 export function kickLockoutSeconds(kickSpellId: string): number {
