@@ -270,10 +270,10 @@ export function getUnitRawPositionAtTime(
  * samples (`getUnitRawPositionAtTime`) — the topological contract above.
  * null = unknown (no raw sample pair within `maxGapMs`, or `hasLineOfSight`
  * has no answer: an unmapped arena, a unit on an elevated structure); readers
- * treat only `false` as disproven. The one LoS reading of
- * `enemyTargetReaches` (GH #141 item 5) and of `canReachTargetAt`'s
- * unit-to-unit form (kick-priority, codex review of batch B10: a Felhunter
- * between two pillar-blocked samples read in sight on the interpolated point).
+ * treat only `false` as disproven. One of the two readings behind
+ * `losBlockedOnBothReadings` / `losBlockedOnEitherReading`; since pipeline
+ * T635 (ruling R189) no product reader reads it alone — until then
+ * `enemyTargetReaches`, `ccReachAt` and `canReachTargetAt` did.
  */
 export function rawLineOfSightAt(
   zoneId: string,
@@ -375,26 +375,38 @@ function losTwoReadings(
  * topological contract above (pipeline T38, GH #141 item 4 / #148 item 6b:
  * the sweep read interpolated points, which can sit inside a pillar neither
  * sample is behind, or in the open between two samples both behind one).
- * true = some swept second with a sample pair is not blocked (unmapped
- * geometry counts as in sight); false = every one is blocked; null = no
- * swept second has a sample pair.
+ * Since pipeline T635 (user ruling R189, 2026-12-08) each swept second is
+ * read on BOTH readings (`losBlockedOnEitherReading` /
+ * `losBlockedOnBothReadings`, R70 / R72): a second supports "in
+ * sight" only when neither reading says blocked, and "blocked" only when
+ * both do.
+ * true = some swept second with a raw sample pair has neither reading
+ * blocked (unmapped geometry counts as in sight); false = every such second
+ * is blocked on both readings; null = no swept second has a sample pair;
+ * "disputed" = the two readings disagree on a second and no second is clear
+ * on both — neither side is supported, so `[HEALER EXPOSURE]` leaves the
+ * enemy off the line and the gate flags a claim that names it.
  */
-export function rawLosSweepInSight(
+export function losSweepInSight(
   zoneId: string,
   a: ICombatUnit,
   b: ICombatUnit,
   flooredMs: number,
-): boolean | null {
+): boolean | null | "disputed" {
   let sawAny = false;
+  let disagreed = false;
   for (let dt = -LOS_SWEEP_SLACK_S; dt <= LOS_SWEEP_SLACK_S; dt++) {
     const ts = flooredMs + dt * 1000;
     const pa = getUnitRawPositionAtTime(a, ts, LOS_SWEEP_GAP_MS);
     const pb = getUnitRawPositionAtTime(b, ts, LOS_SWEEP_GAP_MS);
     if (!pa || !pb) continue;
     sawAny = true;
-    if (hasLineOfSight(zoneId, pa, pb) !== false) return true;
+    if (losBlockedOnEitherReading(zoneId, a, b, ts, LOS_SWEEP_GAP_MS) !== true)
+      return true;
+    if (losBlockedOnBothReadings(zoneId, a, b, ts, LOS_SWEEP_GAP_MS) !== true)
+      disagreed = true;
   }
-  return sawAny ? false : null;
+  return !sawAny ? null : disagreed ? "disputed" : false;
 }
 
 // ---------------------------------------------------------------------------

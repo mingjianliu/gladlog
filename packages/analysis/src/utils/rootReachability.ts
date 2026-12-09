@@ -43,7 +43,8 @@ import {
   distanceBetween,
   getUnitPositionAtTime,
   type IPosition,
-  rawLineOfSightAt,
+  losBlockedOnBothReadings,
+  losBlockedOnEitherReading,
 } from "./losAnalysis";
 import { CLOSE_RANGE_YARDS, isDeadAt } from "./positionAnalysis";
 import { CC_MAX_CAST_RANGE_YARDS, LOS_SWEEP_GAP_MS } from "./positionSampling";
@@ -173,13 +174,19 @@ function roleOf(unit: ICombatUnit): RootedRole {
  * that scale). With `checkLoS=true`, LoS **not disproven** counts as
  * reachable (`hasLineOfSight` returns null on an unknown map / no zoneId).
  *
- * `losFromUnit`: the unit standing at `from`. LoS is read on the two units'
- * nearest RAW samples (`rawLineOfSightAt`, the `losAnalysis` contract),
- * distance on the interpolated points (kick-priority since the codex review
- * of batch B10; every caller since pipeline T38 — [ROOT], `rootReachProvenS`,
- * the kill-window and summon reach, the burst-window delivery gate. Until
- * then those read `from` and the target's interpolated point, which can sit
- * inside a pillar neither sample is behind).
+ * `losFromUnit`: the unit standing at `from`. Distance reads the
+ * interpolated points; LoS reads BOTH readings of `losAnalysis` — the two
+ * units' nearest raw samples and their interpolated points (pipeline T635,
+ * user ruling R189, 2026-12-08: the raw-only readers move to the two-reading
+ * predicates of R70 / R72, and whichever side is the assertion needs both in
+ * support). `true` = no reading says blocked (`losBlockedOnEitherReading`);
+ * `false` = both do (`losBlockedOnBothReadings`). Where one reading says
+ * blocked and the other does not, neither side is supported: `losDisputed`
+ * "unknown" (default) answers null — for a reader that states each side;
+ * "unreachable" answers false — for a reader whose only statement is the
+ * reach (the burst-window delivery gate, the kill window), which treats
+ * null as reachable for missing data. From pipeline T38 until T635 the LoS
+ * read the raw pair alone.
  */
 export function canReachTargetAt(
   from: IPosition,
@@ -189,17 +196,37 @@ export function canReachTargetAt(
   rangeYards: number,
   checkLoS: boolean,
   losFromUnit: ICombatUnit,
+  /** where a line of sight the two readings DISAGREE on goes (see above) */
+  losDisputed: "unknown" | "unreachable" = "unknown",
 ): boolean | null {
   if (isDeadAt(target, tMs)) return null;
   const q = getUnitPositionAtTime(target, tMs, LOS_SWEEP_GAP_MS);
   if (!q) return null;
   const d = distanceBetween(from, q);
   if (d > rangeYards) return false;
-  if (!checkLoS) return true;
-  const los = !zoneId
-    ? null
-    : rawLineOfSightAt(zoneId, losFromUnit, target, tMs, LOS_SWEEP_GAP_MS);
-  return los !== false; // LoS not disproven counts as reachable
+  if (!checkLoS || !zoneId) return true;
+  // LoS not disproven (no sample pair, unmapped geometry) counts as reachable
+  if (
+    losBlockedOnEitherReading(
+      zoneId,
+      losFromUnit,
+      target,
+      tMs,
+      LOS_SWEEP_GAP_MS,
+    ) !== true
+  )
+    return true;
+  if (
+    losBlockedOnBothReadings(
+      zoneId,
+      losFromUnit,
+      target,
+      tMs,
+      LOS_SWEEP_GAP_MS,
+    ) === true
+  )
+    return false;
+  return losDisputed === "unknown" ? null : false;
 }
 
 /**

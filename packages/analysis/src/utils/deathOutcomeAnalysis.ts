@@ -52,7 +52,6 @@ import {
   distanceBetween,
   getUnitPositionAtTime,
   losBlockedOnEitherReading,
-  rawLineOfSightAt,
 } from "./losAnalysis";
 import { LOS_SWEEP_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
@@ -1038,10 +1037,9 @@ export function positionalWallReach(
  * accusation set, the kill sequence's [DEFENSIVE AVAILABLE]) plus the
  * `[DEATH] (Unused: …)` list (codex round 7); a missing
  * position sample or an unknown reach fails CLOSED. GH #141 item 5 (T25):
- * the enemy must also be in line of sight — `rawLineOfSightAt`, the two units'
- * nearest raw samples (`getUnitRawPositionAtTime`, the `losAnalysis` contract
- * the dispel reach check follows), falsified only (an unmapped arena, no
- * `zoneId`, no raw sample pair, or a unit on an elevated structure passes).
+ * the enemy must also be in line of sight — not blocked on either reading
+ * (`losBlockedOnEitherReading`, T635), falsified only (an unmapped arena, no
+ * `zoneId`, no sample pair, or a unit on an elevated structure passes).
  */
 export function enemyTargetReaches(
   spellId: string,
@@ -1059,13 +1057,14 @@ export function enemyTargetReaches(
     const b = getUnitPositionAtTime(e, atMs, LOS_SWEEP_GAP_MS);
     if (!b || distanceBetween(a, b) > reach) return false;
     if (!zoneId) return true;
-    // LoS is topological: it reads the nearest RAW samples, never the
-    // interpolated point (`losAnalysis` contract, as the dispel reach check
-    // does; codex review of B5: an interpolated enemy between two clear
-    // samples can sit inside a pillar). Distance keeps interpolating. No raw
-    // sample pair = LoS not disproven.
+    // "could have pressed it on this enemy" is the assertion, so it stands
+    // down when EITHER reading — the nearest raw samples or the interpolated
+    // points — says blocked (`losBlockedOnEitherReading`; pipeline T635,
+    // user ruling R189 / R72; raw pair alone from T25 until then). Distance
+    // keeps interpolating. No answer on either = LoS not disproven.
     return (
-      rawLineOfSightAt(zoneId, holder, e, atMs, LOS_SWEEP_GAP_MS) !== false
+      losBlockedOnEitherReading(zoneId, holder, e, atMs, LOS_SWEEP_GAP_MS) !==
+      true
     );
   });
 }

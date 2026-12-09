@@ -2123,7 +2123,7 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/losAnalysis.ts`,
-    symbol: "rawLosSweepInSight",
+    symbol: "losSweepInSight",
     mod: losAnalysis,
   },
   {

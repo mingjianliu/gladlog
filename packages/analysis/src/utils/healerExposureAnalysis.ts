@@ -78,8 +78,8 @@ import {
   getUnitPositionAtTime,
   getUnitRawPositionAtTime,
   IPosition,
+  losSweepInSight,
   nearestLosBreakOption,
-  rawLosSweepInSight,
 } from "./losAnalysis";
 import { CC_MAX_CAST_RANGE_YARDS, INTERP_MAX_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
@@ -816,8 +816,8 @@ export function analyzeHealerExposureAtBurst(
       if (!enemyPos) continue;
 
       // LoS uses the exact semantics of the eval positioning gate (G5) — the
-      // one function `rawLosSweepInSight`: sweep ±2s at integer seconds, each
-      // on the two units' nearest RAW samples (3s max gap); the enemy is "in
+      // one function `losSweepInSight`: sweep ±2s at integer seconds, each
+      // on both readings since T635 (3s max gap); the enemy is "in
       // LoS" if ANY evaluable instant has LoS (unmapped geometry = visible).
       // A single-instant check pairs non-simultaneous samples; the sweep is
       // what makes one reading consistent (G5 take 2, 2026-07-15 audit).
@@ -829,9 +829,14 @@ export function analyzeHealerExposureAtBurst(
       // flips borderline pillar geometry (death-trace fix, same class).
       const flooredWindowMs =
         matchStartMs + Math.floor(window.fromSeconds) * 1000;
-      // Blocked only when positions exist and NO swept instant had LoS.
-      const losBlocked =
-        rawLosSweepInSight(zoneId, healer, enemy, flooredWindowMs) === false;
+      // Blocked only when positions exist and every swept instant is blocked
+      // on BOTH readings (T635, R189). A sweep the two readings disagree on
+      // supports neither `IN LoS:` nor `Pillar-blocked:` (R72: each side
+      // needs both), so the enemy is left off the line; a sweep with no
+      // sample pair stays on the IN LoS side, as before.
+      const sight = losSweepInSight(zoneId, healer, enemy, flooredWindowMs);
+      if (sight === "disputed") continue;
+      const losBlocked = sight === false;
 
       // B26: enemies beyond CC range or in CC cannot threaten the healer.
       // GH #83: "beyond CC range" is per CC below (its own reach + how far

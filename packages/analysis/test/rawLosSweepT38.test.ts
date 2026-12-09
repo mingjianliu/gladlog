@@ -12,7 +12,7 @@ import { ensureAnalysisData } from "../src/data/ensure";
 import {
   getUnitPositionAtTime,
   hasLineOfSight,
-  rawLosSweepInSight,
+  losSweepInSight,
 } from "../src/utils/losAnalysis";
 import { LOS_SWEEP_GAP_MS } from "../src/utils/positionSampling";
 import { canReachTargetAt } from "../src/utils/rootReachability";
@@ -77,25 +77,25 @@ describe("canReachTargetAt — LoS on raw samples for every caller", () => {
   });
 });
 
-describe("rawLosSweepInSight — the [HEALER EXPOSURE] sweep and its gate", () => {
+describe("losSweepInSight — the [HEALER EXPOSURE] sweep and its gate", () => {
   it("in sight when a raw pair of the sweep is, though every swept interpolated point is blocked", () => {
     // sweep of 2 s ± 2 s: the crossing unit's raw samples are A (0–2 s) and
     // B (2–4 s), both in sight
-    expect(rawLosSweepInSight(ZONE, still(D), crossing(), T0 + 2000)).toBe(
+    expect(losSweepInSight(ZONE, still(D), crossing(), T0 + 2000)).toBe(
       true,
     );
   });
   it("blocked when every raw pair is", () => {
     expect(
-      rawLosSweepInSight(ZONE, still(D), still(MID, "t2"), T0 + 2000),
+      losSweepInSight(ZONE, still(D), still(MID, "t2"), T0 + 2000),
     ).toBe(false);
   });
   it("null with no raw pair inside the sweep; an unmapped arena counts as in sight", () => {
     expect(
-      rawLosSweepInSight(ZONE, still(D), still(MID, "t2"), T0 + 60_000),
+      losSweepInSight(ZONE, still(D), still(MID, "t2"), T0 + 60_000),
     ).toBeNull();
     expect(
-      rawLosSweepInSight("no-such-zone", still(D), still(MID, "t2"), T0 + 2000),
+      losSweepInSight("no-such-zone", still(D), still(MID, "t2"), T0 + 2000),
     ).toBe(true);
   });
 });

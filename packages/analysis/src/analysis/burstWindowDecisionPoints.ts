@@ -3105,6 +3105,10 @@ export function burstWindowDecisionPoints(
               externalReachYards(cd.spellId, u),
               true,
               u,
+              // "a teammate could deliver" is the assertion: a line of
+              // sight the two readings disagree on does not support it
+              // (T635, R189 / R72); missing data still fails open
+              "unreachable",
             ) !== false,
         );
       };

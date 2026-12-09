@@ -81,7 +81,7 @@ import {
 import {
   distanceBetween,
   getUnitPositionAtTime,
-  rawLineOfSightAt,
+  losBlockedOnEitherReading,
 } from "./losAnalysis";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { roundEndMs } from "./roundEnd";
@@ -197,11 +197,15 @@ export function ccReachAt(
   if (!po || !pt) return { ok: false, reason: "no-position" };
   const dist = distanceBetween(po, pt);
   if (dist > reachYards) return { ok: false, reason: "out-of-range" };
-  // LoS is topological: the two units' nearest RAW samples, never the
-  // interpolated points the distance reads (`rawLineOfSightAt`, the
-  // `losAnalysis` contract kick-priority and `enemyTargetReaches` follow;
-  // codex review of batch B5, T31). No raw pair = not disproven.
-  if (rawLineOfSightAt(zone, owner, target, ms, INTERP_MAX_GAP_MS) === false)
+  // "this control could land" is the assertion: it stands down when EITHER
+  // reading of the line of sight — the nearest raw samples or the
+  // interpolated points — says blocked (`losBlockedOnEitherReading`;
+  // pipeline T635, user ruling R189 / R72; the raw pair alone from T31 until
+  // then). No answer on either = not disproven.
+  if (
+    losBlockedOnEitherReading(zone, owner, target, ms, INTERP_MAX_GAP_MS) ===
+    true
+  )
     return { ok: false, reason: "los" };
   return { ok: true, distanceYards: dist };
 }

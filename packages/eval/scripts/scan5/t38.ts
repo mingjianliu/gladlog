@@ -9,7 +9,7 @@
  * between two samples — which can sit inside a pillar neither sample is
  * behind, or in the open between two samples that are both behind one.
  *
- * Truth = `rawLosSweepInSight` — that sweep on raw samples (within
+ * Truth = `losSweepInSight` — that sweep on raw samples (within
  * `LOS_SWEEP_GAP_MS`, then the arena geometry): in sight if any swept second
  * with a sample pair is not blocked. The producer's own reading, called,
  * never re-implemented (FIX-CONTRACT §7); the 605 base count was taken with
@@ -21,7 +21,7 @@
  * spec without a unit label) or has no raw pair in the sweep is not counted.
  */
 import { isHealerSpec, specToString } from "@gladlog/analysis";
-import { rawLosSweepInSight } from "@gladlog/analysis/src/utils/losAnalysis";
+import { losSweepInSight } from "@gladlog/analysis/src/utils/losAnalysis";
 import { LOS_SWEEP_SLACK_S } from "@gladlog/analysis/src/utils/positionSampling";
 
 import type { IRoundCtx } from "./ctx";
@@ -66,7 +66,7 @@ export function run(ctx: IRoundCtx): void {
     for (const c of claims) {
       const enemy = enemyOf(c.ref);
       if (!enemy || enemy.id === subject.id) continue;
-      const truth = rawLosSweepInSight(zone, subject, enemy, ms);
+      const truth = losSweepInSight(zone, subject, enemy, ms);
       if (truth === null) continue;
       ctx.bump("exposureLosRawSweep");
       if (truth === c.inLos) continue;

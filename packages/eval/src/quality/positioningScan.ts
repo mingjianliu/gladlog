@@ -92,9 +92,9 @@ import {
   isHealerSpec,
   LOS_SWEEP_GAP_MS,
   LOS_SWEEP_SLACK_S,
+  losSweepInSight,
   ownerDisplacementYards,
   positionSampleInstants,
-  rawLosSweepInSight,
   spanMeasuredEnemy,
   topEnemyDamagerInSpan,
 } from "@gladlog/analysis";
@@ -864,14 +864,14 @@ export function checkGeoClaims(
         }
         // Grounded if any sample within ±slack has LoS (sub-second jitter at a
         // pillar edge is not a false claim) — the producer's own sweep
-        // (`rawLosSweepInSight`: raw samples, the same seconds and gap)
+        // (`losSweepInSight`: both readings, the same seconds and gap)
         // [HEALER EXPOSURE] always takes the friendly healer as its subject
         // (healerExposureAnalysis anchors on healerUnit); when the owner is a
         // DPS, recomputing against the owner is a subject mismatch (measured
         // in D2).
         const exposureSubject =
           ctx.friends.find((u) => isHealerSpec(u.spec)) ?? ctx.owner;
-        const inSight = rawLosSweepInSight(
+        const inSight = losSweepInSight(
           ctx.zoneId,
           exposureSubject,
           enemy,
@@ -882,7 +882,14 @@ export function checkGeoClaims(
           continue;
         }
         checked++;
-        if (!inSight) {
+        if (inSight === "disputed") {
+          // the producer leaves such an enemy off the line (T635, R189)
+          violations.push({
+            claim,
+            code: "G5_LOS_DISPUTED",
+            detail: `LoS-break suggested vs ${claim.unitName} but the raw and the interpolated reading disagree throughout ${claim.atSeconds}±2s`,
+          });
+        } else if (!inSight) {
           violations.push({
             claim,
             code: "G5_ALREADY_BROKEN",

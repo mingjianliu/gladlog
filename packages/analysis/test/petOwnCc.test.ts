@@ -893,7 +893,9 @@ describe("readers", () => {
         ).toBe("Pet-2");
     });
 
-    it("B10 #3: line of sight reads the raw samples, distance the interpolated point", () => {
+    it("B10 #3 / T635: 原始采样说挡住、插值点说看得见时,既不算够得着也不算够不着", () => {
+      // (until T635 the raw pair alone decided and this read `inRange: false`;
+      // ruling R189: each side needs both readings)
       // zone 1505: the Felhunter at y 6623.5 at 69 s and 6643.5 at 71 s, the
       // healer at (-2034.5, 6623.5); at 70 s the raw pair is blocked, the
       // interpolated point is not
@@ -908,7 +910,7 @@ describe("readers", () => {
       );
       const f = pointWith(warlock, [pet], h, "1505");
       expect(f.distanceYd).toBeCloseTo(Math.hypot(20, 10), 5);
-      expect(f).toMatchObject({ inRange: false, feasible: false });
+      expect(f).toMatchObject({ inRange: null, feasible: false });
     });
   });
 });

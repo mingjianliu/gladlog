@@ -97,7 +97,19 @@ function friendlyReachesAt(
       : null;
   const yards =
     evokerRange !== null ? evokerRange + RANGE_HITBOX_SLACK_YD : KW_REACH_YARDS;
-  return canReachTargetAt(pos, target, tMs, zoneId, yards, true, f);
+  // `reachable` is the accusing side here and the caller reads null as
+  // reachable: a line of sight the two readings disagree on does not
+  // support it (T635, R189 / R72)
+  return canReachTargetAt(
+    pos,
+    target,
+    tMs,
+    zoneId,
+    yards,
+    true,
+    f,
+    "unreachable",
+  );
 }
 
 /** A cooldown named on a kill-window line with the second it is about. */
