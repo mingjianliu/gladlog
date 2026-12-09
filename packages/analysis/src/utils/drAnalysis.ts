@@ -1832,7 +1832,7 @@ export interface IDrImmuneAttempt {
 }
 
 /**
- * Detects instances where a friendly CC landed at diminished DR (50% or Immune)
+ * Detects instances where a friendly CC landed at 50% DR, or was refused as Immune by DR,
  * because a DIFFERENT friendly player applied a CC in the same DR category
  * within the reset window (GH #67 S3, docs/archive/rulings-pending-2026-09-18.md).
  *

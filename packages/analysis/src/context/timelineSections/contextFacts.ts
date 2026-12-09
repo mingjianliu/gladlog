@@ -20,7 +20,7 @@ import { formatStackedDefensiveLines } from "../stackedDefensives";
 import type { TimelineCtx } from "./ctx";
 
 export const DR_CLASH_LEGEND = [
-  "  [DR CLASH] = a friendly CC landed at diminished DR (50% or Immune) because another teammate",
+  "  [DR CLASH] = a friendly CC landed at 50% DR, or was refused as Immune by DR, because another teammate",
   "    used a CC in the same category within the reset window — a timing note about DR conflict, not a verdict.",
 ];
 
