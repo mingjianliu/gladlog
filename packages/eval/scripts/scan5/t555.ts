@@ -10,7 +10,14 @@
  * first REMOVED of it from that caster or a BROKEN line no REMOVED
  * supersedes (`dropSupersededAuraBreaks`), with no end row its official
  * length. It is one the round ended on by the analysis's own predicate
- * (`stillOnAtRoundEnd` against `roundEndMs`).
+ * (`stillOnAtRoundEnd` against `roundEndMs`). The control's bounds are the
+ * analysis's own (T555-1 check, 21 rows on 605 + 1215, every one this
+ * gate's reading): a REMOVED → APPLIED re-send its source did not recast for
+ * is one control (`dropAuraRebroadcasts` with `ccRecastSplitsResend` — e7264a66
+ * r1 0:25, a Mighty Bash re-sent at 26.208 s and on when the round ended), and
+ * a REFRESH its source cast for ends it and opens the next (`ccRecastBetween`,
+ * ruling A51 — 869a16c0 r2 1:06, a Polymorph recast at 67.0 s whose first cast
+ * printed `-1s` to the recast).
  *
  *  - `resCcRoundEndText`: every hard-CC / root / disarm entry of a `[RES]`
  *    `cc:` (a kick keeps its full lockout and is not read), matched by name
@@ -23,13 +30,28 @@ import {
   RES_CC_ROUND_END_TEXT,
 } from "@gladlog/analysis/src/context/resLedgerPrune";
 import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
-import { dropSupersededAuraBreaks } from "@gladlog/analysis/src/utils/auraRebroadcast";
+import {
+  dropAuraRebroadcasts,
+  dropSupersededAuraBreaks,
+} from "@gladlog/analysis/src/utils/auraRebroadcast";
+import {
+  ccRecastBetween,
+  ccRecastSplitsResend,
+} from "@gladlog/analysis/src/utils/drAnalysis";
 import {
   roundEndMs,
   stillOnAtRoundEnd,
 } from "@gladlog/analysis/src/utils/roundEnd";
 
-import { APPLIED, ev, type IRoundCtx, nameOf, REMOVED, tsOf } from "./ctx";
+import {
+  APPLIED,
+  ev,
+  type IRoundCtx,
+  nameOf,
+  REFRESH,
+  REMOVED,
+  tsOf,
+} from "./ctx";
 
 export const CHECKS = ["resCcRoundEndText"] as const;
 
@@ -54,28 +76,62 @@ function controlsOf(ctx: IRoundCtx, unit: any, roundEnd: number): IControl[] {
       .filter((u) => u.reaction !== unit.reaction)
       .map((u) => u.id as string),
   );
-  const auras = dropSupersededAuraBreaks(
-    ((unit.auraEvents ?? []) as any[]).filter((a) => a.destUnitId === unit.id),
+  const byId = new Map(ctx.units.map((u) => [u.id as string, u]));
+  const own = ((unit.auraEvents ?? []) as any[]).filter(
+    (a) => a.destUnitId === unit.id,
   );
+  const auras = dropSupersededAuraBreaks(
+    dropAuraRebroadcasts(
+      own,
+      ccRecastSplitsResend(unit.id, own, (id) => byId.get(id)),
+    ),
+  );
+  // a REFRESH from the control's own source that the source cast for
+  const recastAt = (src: string, id: string, fromMs: number, atMs: number) => {
+    const s = byId.get(src);
+    const owner = s?.ownerId ? byId.get(s.ownerId) : undefined;
+    return ccRecastBetween([s, owner], id, unit.id, fromMs, atMs);
+  };
   const out: IControl[] = [];
   auras.forEach((a, i) => {
     if (ev(a) !== APPLIED || !enemy.has(a.srcUnitId)) return;
     const id = String(a.spellId ?? "");
-    const end = auras
-      .slice(i + 1)
-      .find(
-        (r) =>
-          String(r.spellId) === id &&
-          ((ev(r) === REMOVED && r.srcUnitId === a.srcUnitId) || BROKEN(ev(r))),
-      );
     const lenS = spellEffectData[id]?.durationSeconds;
-    if (!end && !lenS) return;
-    const to = end ? tsOf(end) : tsOf(a) + lenS! * 1000;
+    let from = tsOf(a);
+    for (const r of auras.slice(i + 1)) {
+      if (String(r.spellId) !== id) continue;
+      const sameSrc = r.srcUnitId === a.srcUnitId;
+      if (
+        ev(r) === REFRESH &&
+        sameSrc &&
+        recastAt(a.srcUnitId, id, from, tsOf(r))
+      ) {
+        out.push({
+          name: nameOf(id, a.spellName),
+          from,
+          to: tsOf(r),
+          roundEnded: stillOnAtRoundEnd(tsOf(r), false, roundEnd),
+        });
+        from = tsOf(r);
+        continue;
+      }
+      if ((ev(r) === REMOVED && sameSrc) || BROKEN(ev(r))) {
+        out.push({
+          name: nameOf(id, a.spellName),
+          from,
+          to: tsOf(r),
+          roundEnded: stillOnAtRoundEnd(tsOf(r), false, roundEnd),
+        });
+        return;
+      }
+    }
+    if (!lenS) return;
+    const to = from + lenS * 1000;
     out.push({
       name: nameOf(id, a.spellName),
-      from: tsOf(a),
+      from,
       to,
-      roundEnded: stillOnAtRoundEnd(to, !end, roundEnd),
+      roundEnded: stillOnAtRoundEnd(to, true, roundEnd),
     });
   });
   return out;
