@@ -47,8 +47,11 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { vi } from "vitest";
 
-import { MatchStore } from "../../src/main/matchStore";
-import { createWorkerMessageHandler } from "../../src/main/workerMessageHandler";
+import { MatchStore, STAGED_PREFIX } from "../../src/main/matchStore";
+import {
+  createWorkerMessageHandler,
+  recoverStagedMatches,
+} from "../../src/main/workerMessageHandler";
 import type { MainToWorker, WorkerToMain } from "../../src/shared/protocol";
 import type { ParserLike } from "../../src/worker/pipeline";
 import {
@@ -204,6 +207,8 @@ class App {
   constructor(
     w: World,
     private readonly notified: string[],
+    /** Mutation only: this start skips the staged-match recovery. */
+    skipRecovery = false,
   ) {
     this.store = new MatchStore(w.config.matchesDir);
     // The per-round sidecar of a stored shuffle is built by a worker thread
@@ -213,13 +218,25 @@ class App {
       this.store as unknown as { queueRoundsIdxBuild: (id: string) => void }
     ).queueRoundsIdxBuild = () => {};
     this.store.init();
+    const emit = (ch: string, payload: unknown) => {
+      if (ch === "gladlog:logs:matchStored")
+        this.notified.push((payload as { id: string }).id);
+    };
+    // As main does at start, before the log worker exists: a match the last
+    // run's worker staged and main never committed is committed now (GH
+    // #214). Without it the copy stays under the store root and the match
+    // comes back only if its log still holds it.
+    if (!skipRecovery)
+      recoverStagedMatches({
+        store: this.store,
+        recorder: null,
+        emit,
+        logWarn: () => {},
+      });
     this.handle = createWorkerMessageHandler({
       store: this.store,
       recorder: null,
-      emit: (ch, payload) => {
-        if (ch === "gladlog:logs:matchStored")
-          this.notified.push((payload as { id: string }).id);
-      },
+      emit,
       setStatus: () => {},
       logWarn: () => {},
       ack: (fileKey, ackId) =>
@@ -284,17 +301,25 @@ class App {
     for (const a of acks) this.deliver!(a);
     return acks.length;
   }
-  /** Mutation only: main tells the worker "stored" for what it was sent and
-   * then dies before storing any of it. The product never does this (the
-   * handler acks after the store call returns); the simulator must notice. */
+  /** Mutation only: main tells the worker "stored" for what it was sent,
+   * keeps no copy of it, and dies. The ack lets the worker's checkpoint move
+   * past the match, so nothing reads it again. A staged match's directory is
+   * removed with the ack: left in place it is a durable copy, and the next
+   * start's recovery would store it (that is the product working, not the
+   * mutation). The product never does this (the handler acks after the
+   * store call returns); the simulator must notice. */
   ackWithoutStoring(): void {
-    for (const m of this.inbox.splice(0))
+    for (const m of this.inbox.splice(0)) {
       if (
-        m.type === "match" ||
-        m.type === "shuffle" ||
-        m.type === "matchStaged"
+        m.type !== "match" &&
+        m.type !== "shuffle" &&
+        m.type !== "matchStaged"
       )
-        this.deliver!({ type: "stored", fileKey: m.fileKey, ackId: m.ackId });
+        continue;
+      if (m.type === "matchStaged")
+        rmSync(m.staged.stagingDir, { recursive: true, force: true });
+      this.deliver!({ type: "stored", fileKey: m.fileKey, ackId: m.ackId });
+    }
   }
   /** The process is gone. Whatever main had not handled is lost, and so is
    * every ack the worker had not received. */
@@ -329,7 +354,11 @@ const rows = (store: MatchStore, matchesDir: string): StoredRow[] =>
 
 const stagings = (matchesDir: string): string[] => {
   try {
-    return readdirSync(matchesDir).filter((n) => n.startsWith(".stage-"));
+    // `.stage-`: a copy the worker was still writing. `.staged-`: a whole
+    // copy main never committed. Neither outlives a settled session.
+    return readdirSync(matchesDir).filter(
+      (n) => n.startsWith(".stage-") || n.startsWith(STAGED_PREFIX),
+    );
   } catch {
     return [];
   }
@@ -363,6 +392,9 @@ export type ScenarioOptions = {
    * live path alone stores (`liveActual`). The crash and quit rolls become
    * a tick. */
   live?: boolean;
+  /** Mutation check: no start runs the staged-match recovery. A correct
+   * simulator reports the staged copies left behind under this. */
+  skipRecovery?: boolean;
 };
 
 export type ScenarioResult = {
@@ -375,7 +407,8 @@ export type ScenarioResult = {
   actual: StoredRow[];
   /** Ids main announced as newly stored, over every start of the session. */
   notified: string[];
-  /** `.stage-*` directories left under the store root at the end. */
+  /** `.stage-*` and `.staged-*` directories left under the store root at
+   * the end. */
   leftoverStagings: string[];
   /** matchStaged messages posted by one more start after everything was
    * stored: a session that settled re-stages nothing. */
@@ -420,7 +453,7 @@ export async function runScenario(
   // `let` would hide from the type narrowing below.
   const live: { app: App | null } = { app: null };
   const start = () => {
-    live.app = new App(w, notified);
+    live.app = new App(w, notified, opts.skipRecovery);
     starts++;
     trace.push("start");
   };
@@ -534,14 +567,14 @@ export async function runScenario(
   // a checkpoint that lets the second read on) catches everything up.
   settleMtimes(w, files);
   for (let i = 0; i < 2; i++) {
-    const a = new App(w, notified);
+    const a = new App(w, notified, opts.skipRecovery);
     starts++;
     await vi.advanceTimersByTimeAsync(120);
     a.drain();
     a.stop();
     trace.push("settle start");
   }
-  const last = new App(w, notified);
+  const last = new App(w, notified, opts.skipRecovery);
   const restagedAfterSettle = last.staged;
   const parsedAfterSettle = last.parsedLines;
   last.drain();

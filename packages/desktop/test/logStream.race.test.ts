@@ -108,7 +108,21 @@ describe("流式日志模拟器:监视链路的竞态(T579)", () => {
     for (const seed of SEEDS.slice(0, 100))
       results.push(await runScenario(seed, { ackWithoutStoring: true }));
     const lost = results.filter((r) => r.actual.length < r.expected.length);
+    process.stdout.write(
+      `[logStream.race] premature-ack mutation: ${lost.length} of ${results.length} seeds lose a match\n`,
+    );
     expect(lost.length).toBeGreaterThan(0);
+  }, 300_000);
+
+  it("变异自检:启动时不恢复暂存对局 → 模拟器报出留下的暂存目录", async () => {
+    const results: ScenarioResult[] = [];
+    for (const seed of SEEDS.slice(0, 100))
+      results.push(await runScenario(seed, { skipRecovery: true }));
+    const left = results.filter((r) => r.leftoverStagings.length > 0);
+    process.stdout.write(
+      `[logStream.race] no-recovery mutation: ${left.length} of ${results.length} seeds leave ${left.reduce((n, r) => n + r.leftoverStagings.length, 0)} staged directories\n`,
+    );
+    expect(left.length).toBeGreaterThan(0);
   }, 300_000);
 
   // Without this, the restarts hide a dead live path: every seed above ends
