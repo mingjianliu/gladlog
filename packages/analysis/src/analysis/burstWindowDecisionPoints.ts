@@ -1367,6 +1367,29 @@ export function landedPreOpenerStillUp(
 }
 
 /**
+ * F-B4's pre-opener check for an aimed control, as `landedPreOpenerStillUp`
+ * reads a landed one: only a control that LANDED before the lead cast can
+ * have expired before it. Undefined (no check) when its first landing aura
+ * (`landings`, `aimedControlLandingAuras`) came at or after the lead cast —
+ * a projectile still in flight at the opener (pipeline T563, GH #268 J5,
+ * b7f63b92 0:19: a Mortal Coil cast 0.18 s before Blood Fury landed on the
+ * DK 0.15 s after it, read as expired, and only its Havoc copy on the hunter
+ * was credited) — or not at all (`landed` says that).
+ */
+export function aimedPreOpenerStillUp(
+  dest: Parameters<typeof aimedControlUpAt>[0],
+  casterId: string,
+  castSpellId: string,
+  castMs: number,
+  leadMs: number,
+  landings: readonly ControlLandingAura[],
+): boolean | undefined {
+  const first = Math.min(...landings.map((l) => l.atMs));
+  if (!(first < leadMs)) return undefined;
+  return aimedControlUpAt(dest, casterId, castSpellId, castMs, leadMs);
+}
+
+/**
  * Does a cast of `castId` make the control aura `auraSpellId` — its own
  * spell, its cast id through the cast→effect table (Ring of Frost 113724 →
  * 82691, Lasso 305483 → 305485, Capacitor Totem → Static Charge), or the
