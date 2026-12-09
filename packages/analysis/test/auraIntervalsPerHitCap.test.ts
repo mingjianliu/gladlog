@@ -3,7 +3,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src";
 import { buildAuraIntervalsUncached } from "../src/utils/auraIntervals";
-import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 // Pipeline T290 (coordinator 2026-11-28): the builder's cap for an aura whose
 // REMOVED the log lost prices the application on the unit it is on, so a
@@ -239,5 +243,105 @@ describe("邪恶瘟疫按命中延长(T473)", () => {
         ],
       ),
     ).toEqual([[10, 35]]);
+  });
+});
+
+describe("Holy Fire extends an observed Empyreal Blaze copy (GH #251, T332)", () => {
+  const HOLY_FIRE = "14914";
+  const EMPYREAL_BLAZE = { id1: 82640, id2: 103777, count: 1 };
+  const row = (ev: LogEvent, s: number, source = "priest") =>
+    makeAuraEvent(ev, HOLY_FIRE, at(s), source, "enemy-1");
+  const applied = (s: number) => row(LogEvent.SPELL_AURA_APPLIED, s);
+  const refreshed = (s: number) => row(LogEvent.SPELL_AURA_REFRESH, s);
+  const removed = (s: number) => row(LogEvent.SPELL_AURA_REMOVED, s);
+  const cast = (s: number, target: string) =>
+    makeSpellCastEvent(HOLY_FIRE, at(s), target, target, "priest");
+
+  function replay({
+    rows = [
+      applied(62.723),
+      refreshed(63.972),
+      applied(73.569),
+      removed(76.302),
+    ],
+    casts = [cast(62.723, "enemy-1"), cast(74.479, "enemy-2")],
+    talent = true,
+    aliveUntil,
+  }: {
+    rows?: ReturnType<typeof row>[];
+    casts?: ReturnType<typeof cast>[];
+    talent?: boolean;
+    aliveUntil?: number;
+  } = {}) {
+    const priest = makeUnit("priest", {
+      spec: CombatUnitSpec.Priest_Holy,
+      info: { talents: talent ? [EMPYREAL_BLAZE] : [] },
+      spellCastEvents: casts,
+    });
+    const target = makeUnit("enemy-1", {
+      info: { talents: [] },
+      auraEvents: rows,
+      deathRecords:
+        aliveUntil === undefined ? [] : [{ timestamp: at(aliveUntil) }],
+    });
+    const other = makeUnit("enemy-2", { info: { talents: [] } });
+    return buildAuraIntervalsUncached(target, {
+      startTime: T0,
+      endTime: at(80),
+      units: { priest, [target.id]: target, [other.id]: other },
+    }).filter((iv) => iv.spellId === HOLY_FIRE);
+  }
+
+  it("does not split the original copy at a re-list beside a cast on someone else (beb7317a r1)", () => {
+    const iv = replay();
+    expect(iv.map(({ fromS, toS }) => [fromS, toS])).toEqual([
+      [62.723, 76.302],
+    ]);
+    expect(iv[0]?.inferredEnd).toBe(false);
+  });
+
+  it("retains a new same-target cast, a targetless cast, and the ordinary loadout behavior", () => {
+    for (const options of [
+      { casts: [cast(62.723, "enemy-1"), cast(73.568, "enemy-1")] },
+      { casts: [cast(62.723, "enemy-1"), cast(74.479, "")] },
+      { talent: false },
+    ]) {
+      expect(replay(options).map(({ fromS }) => fromS)).toEqual([
+        62.723, 73.569,
+      ]);
+    }
+  });
+
+  it("prices each native refresh from the previous cap when the close is missing", () => {
+    const [iv] = replay({ rows: [applied(50), refreshed(55), refreshed(61)] });
+    expect(iv).toMatchObject({ fromS: 50, toS: 71, inferredEnd: true });
+    expect(iv?.anchorCapsS).toEqual([57, 64, 71]);
+  });
+
+  it("keeps a delayed application with a known same-target recast separate", () => {
+    const iv = replay({
+      rows: [applied(50), refreshed(51), applied(61), removed(64)],
+      casts: [cast(59.2, "enemy-1")],
+    });
+    expect(iv.map(({ fromS, toS }) => [fromS, toS])).toEqual([
+      [50, 61],
+      [61, 64],
+    ]);
+  });
+
+  it("does not add a full extension for a synthetic refresh from a close-and-apply pair", () => {
+    const [iv] = replay({
+      rows: [applied(50), removed(54.999), applied(55)],
+      casts: [cast(54.998, "enemy-1")],
+    });
+    expect(iv).toMatchObject({ fromS: 50, toS: 62, inferredEnd: true });
+  });
+
+  it("does not extend an orphan or expired refresh, or infer uptime after a death", () => {
+    expect(replay({ rows: [refreshed(63.972)] })[0]?.toS).toBeCloseTo(70.972);
+    expect(replay({ rows: [applied(50), refreshed(58)] })[0]?.toS).toBe(65);
+    expect(
+      replay({ rows: [applied(50), refreshed(55)], aliveUntil: 60 })[0]?.toS,
+    ).toBe(60);
   });
 });

@@ -2509,6 +2509,40 @@ describe("rotDotCount", () => {
   // is the run re-stated (`builderNewApplication`), as the product reads it
   const held = (rows: any[]) => rows.map((r) => ({ ...r, destUnitId: "Mage" }));
   const rogue = unit("Rogue", "2", 2);
+  it("prices Holy Fire's native Empyreal Blaze refresh at the reported second (GH #251)", () => {
+    const priest = unit("Priest", "2", 2, {
+      spec: CombatUnitSpec.Priest_Holy,
+      info: { talents: [{ id1: 82640, id2: 103777, count: 1 }] },
+      spellCastEvents: [
+        rowOf(LogEvent.SPELL_CAST_SUCCESS, 30_000, {
+          spellId: "14914",
+          destUnitId: "Mage",
+        }),
+        rowOf(LogEvent.SPELL_CAST_SUCCESS, 41_756, {
+          spellId: "14914",
+          destUnitId: "Other",
+        }),
+      ],
+    });
+    const other = unit("Other", "3", 1, { info: {} });
+    const start = [
+      debuff(LogEvent.SPELL_AURA_APPLIED, 30_000, "14914", "Priest"),
+      debuff(LogEvent.SPELL_AURA_REFRESH, 31_250, "14914", "Priest"),
+    ];
+    const reListed = [
+      ...start,
+      debuff(LogEvent.SPELL_AURA_APPLIED, 40_846, "14914", "Priest"),
+      debuff(LogEvent.SPELL_AURA_REMOVED, 43_579, "14914", "Priest"),
+    ];
+    for (const rows of [start, reListed]) {
+      const facts = {
+        auraEvents: held(rows),
+        damageIn: [tick(39_900, "14914", "Priest")],
+      };
+      expect(seen(facts, 1, [], [priest, other])).toEqual([]);
+      expect(seen(facts, 0, [], [priest, other])).toHaveLength(1);
+    }
+  });
   const ticksOf = (spellId: string, from: number, to: number, step: number) => {
     const out = [];
     for (let ms = from; ms <= to; ms += step)

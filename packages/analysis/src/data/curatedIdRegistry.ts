@@ -55,7 +55,9 @@ import {
 } from "../context/timelineSections/friendlyUtilityPress";
 import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
 import {
+  EMPYREAL_BLAZE_TALENT_ID,
   GRANTED_AURA_BUDGETS,
+  HOLY_FIRE_AURA_ID,
   OWN_EFFECT_END_EVIDENCE,
   PERIODIC_HEAL_LOWER_BOUND_IDS,
 } from "../utils/auraIntervals";
@@ -1537,6 +1539,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ...g.castIds,
       ...g.ownPressIds,
     ]),
+  ]),
+  t("HOLY_FIRE_AURA_ID", "utils/auraIntervals.ts", "aura", () => [
+    HOLY_FIRE_AURA_ID,
+  ]),
+  t("EMPYREAL_BLAZE_TALENT_ID", "utils/auraIntervals.ts", "talent", () => [
+    EMPYREAL_BLAZE_TALENT_ID,
   ]),
   t("SPELL_DURATION_OVERRIDES", "utils/buffDuration.ts", "mixed", () =>
     keys(SPELL_DURATION_OVERRIDES),

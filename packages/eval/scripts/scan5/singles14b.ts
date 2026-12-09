@@ -55,6 +55,9 @@ import {
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import {
   auraCloseRow,
+  buildAuraIntervals,
+  hasEmpyrealBlaze,
+  HOLY_FIRE_AURA_ID,
   officialDurationS,
 } from "@gladlog/analysis/src/utils/auraIntervals";
 import { CAST_INTERRUPTED_REASONS } from "@gladlog/analysis/src/utils/castBarOutcomes";
@@ -230,6 +233,10 @@ function periodicMissedRows(ctx: IRoundCtx): Set<string> {
 }
 
 function checkRotDots(ctx: IRoundCtx): void {
+  const holyFireByTarget = new Map<
+    string,
+    ReturnType<typeof buildAuraIntervals>
+  >();
   for (const line of ctx.lines) {
     const m =
       /^\s*(\d+:\d\d)\s+\[ROT PRESSURE\]\s+(.+?) at \d+% HP with (\d+) active DoTs/.exec(
@@ -256,7 +263,14 @@ function checkRotDots(ctx: IRoundCtx): void {
     const newOf = new Map<string, ReturnType<typeof builderNewApplication>>();
     const isNewOf = (id: string) => {
       let f = newOf.get(id);
-      if (!f) newOf.set(id, (f = builderNewApplication(byId, id)));
+      if (!f)
+        newOf.set(
+          id,
+          (f = builderNewApplication(byId, id, {
+            startTime: ctx.start,
+            endTime: ctx.end,
+          })),
+        );
       return f;
     };
     for (const a of debuffRows) {
@@ -327,7 +341,34 @@ function checkRotDots(ctx: IRoundCtx): void {
       // combo-point length (Rip, Rupture) read at the second is the next
       // finisher's (GH #173 item 19: a 5-point Rip refreshed at 0:37, lost
       // REMOVED, read 4 s of a later 1-point press and "gone" at 0:52)
-      const d = officialDurationS(id, caster, anchor);
+      let d = officialDurationS(id, caster, anchor);
+      if (id === HOLY_FIRE_AURA_ID && hasEmpyrealBlaze(caster)) {
+        let runs = holyFireByTarget.get(unit.id);
+        if (!runs) {
+          const auraEvents = debuffRows.filter(
+            (a) => a.spellId === id && tsOf(a) <= ctx.end,
+          );
+          runs = buildAuraIntervals(
+            { ...unit, auraEvents },
+            { startTime: ctx.start, endTime: ctx.end, units: byId },
+            new Map(ctx.players.map((p) => [p.id, p])),
+            unit.auraEvents,
+          );
+          holyFireByTarget.set(unit.id, runs);
+        }
+        for (const run of runs) {
+          if (run.srcUnitId !== src || !run.inferredEnd) continue;
+          const i =
+            run.anchorsS?.findIndex(
+              (a) => ctx.start + Math.round(a * 1000) === anchor,
+            ) ?? -1;
+          const cap = run.anchorCapsS?.[i];
+          if (cap === undefined) continue;
+          const end = ctx.start + Math.round(Math.min(cap, run.toS) * 1000);
+          d = (end - anchor) / 1000;
+          break;
+        }
+      }
       if (d === null) return false;
       // a REMOVED under a unit with no run of its own is this run's, the
       // Mind-Control shape the loop above pairs too

@@ -14,8 +14,11 @@ import { sourcePressedAuraNear } from "@gladlog/analysis/src/data/castEffectAura
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   appliedRestatesRun,
+  buildAuraIntervalsUncached,
   chargelessRestatementReader,
   dropAuraRebroadcasts,
+  hasEmpyrealBlaze,
+  HOLY_FIRE_AURA_ID,
   supersededAuraBreaks,
 } from "@gladlog/analysis/src/utils/auraIntervals";
 import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
@@ -24,7 +27,7 @@ import {
   castParamAt,
   type CastParamCaster,
 } from "@gladlog/analysis/src/utils/castParam";
-import { LogEvent } from "@gladlog/parser-compat";
+import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 export interface IAuraRunRow {
   spellId?: string | null;
@@ -135,12 +138,14 @@ export function builderNewApplication(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- legacy parse objects
   units: Record<string, any>,
   spellId: string,
+  round?: { startTime: number; endTime: number },
 ): (applied: IAuraRunRow, anchorMs: number) => boolean {
   /** per holder: the builder's T276 join (`chargelessRestatementReader`) */
   const chargeless = new Map<
     string,
     ReturnType<typeof chargelessRestatementReader>
   >();
+  const holyFireRestatements = new Map<string, Set<IAuraRunRow>>();
   return (a, anchorMs) => {
     // a batch row of the holder's own cooldown aura it had no charge to
     // press is the run under way listed again, wherever its cap lies — the
@@ -158,6 +163,30 @@ export function builderNewApplication(
         return false;
     }
     const src = units[a.srcUnitId ?? ""];
+    if (spellId === HOLY_FIRE_AURA_ID && holder && hasEmpyrealBlaze(src)) {
+      // The extension depends on all earlier anchors of this copy. Ask
+      // the shared builder which APPLIED rows were kept on the prior run.
+      const holderRows: ICombatUnit["auraEvents"] = holder.auraEvents ?? [];
+      let restated = holyFireRestatements.get(holder.id);
+      if (!restated) {
+        const endTime = round?.endTime ?? Infinity;
+        const auraEvents = holderRows.filter(
+          (r) => r.spellId === spellId && r.logLine.timestamp <= endTime,
+        );
+        const recorded = new Set<ICombatUnit["auraEvents"][number]>();
+        if (auraEvents.length) {
+          buildAuraIntervalsUncached(
+            { ...holder, auraEvents },
+            { startTime: round?.startTime ?? 0, endTime, units },
+            undefined,
+            holderRows,
+            recorded,
+          );
+        }
+        holyFireRestatements.set(holder.id, (restated = recorded));
+      }
+      if (holderRows.some((r) => r === a)) return !restated.has(a);
+    }
     if (
       sourcePressedAuraNear(
         src?.spellCastEvents ?? [],

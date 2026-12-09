@@ -31,6 +31,7 @@ import {
 } from "./hiddenPress";
 import { TOUCH_OF_KARMA_ABSORB_ID, TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { roundEndMs } from "./roundEnd";
+import { getPlayerTalentedSpellInfo, talentsOf } from "./talents";
 
 /**
  * auraIntervals.ts -- aura interval sets (phase 4 item 4, the WoWAnalyzer Auras
@@ -223,6 +224,23 @@ export const PERIODIC_HEAL_LOWER_BOUND_IDS: ReadonlySet<string> = new Set([
   "367364", // Echo's Reversion
   "8936", // Regrowth
 ]);
+
+export const HOLY_FIRE_AURA_ID = "14914";
+export const EMPYREAL_BLAZE_TALENT_ID = "372616";
+
+export function hasEmpyrealBlaze(
+  caster: Parameters<typeof buffFullDurationForCaster>[1],
+): boolean {
+  if (!caster) return false;
+  const talents = talentsOf(caster);
+  return (
+    !!talents &&
+    (getPlayerTalentedSpellInfo(Number(caster.spec), talents)?.has(
+      EMPYREAL_BLAZE_TALENT_ID,
+    ) ??
+      false)
+  );
+}
 
 /**
  * Pipeline T532 (GH #238 items 1, 13): a self aura whose effect the log goes
@@ -571,6 +589,8 @@ export function buildAuraIntervalsUncached(
    * on the holder (codex 20-F24-13 #2: an offensive-aura or DoT stream
    * holds too few rows to see a batch, and the two readers disagreed) */
   resyncRows?: ICombatUnit["auraEvents"],
+  /** Optional record of the APPLIED rows kept on their existing run. */
+  restatedRows = new Set<ICombatUnit["auraEvents"][number]>(),
 ): IAuraInterval[] {
   const casters =
     castersById ??
@@ -601,7 +621,6 @@ export function buildAuraIntervalsUncached(
   // are no end of that run's walk either (codex 85-tk-L8-T290-1c #1:
   // 06865b18, Shadow Word: Pain re-stated at 153.402 s stopped the walk
   // before Penance bolts at 161.154 / 161.748 s — 20 s read, 23 s lived)
-  const restatedRows = new Set<(typeof unit.auraEvents)[number]>();
   let walkRows = { size: 0, rows: unit.auraEvents };
   const onUnitAt = () => {
     if (walkRows.size !== restatedRows.size)
@@ -633,6 +652,30 @@ export function buildAuraIntervalsUncached(
       ? onUnit
       : { ...onUnit, carriedSeconds: plain * PANDEMIC_CARRY_SHARE };
   };
+  // T332 / GH #251: Empyreal Blaze 372616 extends its own caster's Holy
+  // Fire by one whole base duration per native REFRESH while the copy is
+  // still active. DB2 12.1.5/12.1.7: SpellMisc 5500 → Duration 165 (7 s);
+  // Effect 1274625 points to 14914. 1,611/1,967 untruncated archive runs
+  // close within 0.15 s of full extension, versus 78 for 30% pandemic.
+  const openHolyFire = (id: string, src: string | undefined, fromS: number) => {
+    if (id !== HOLY_FIRE_AURA_ID || !hasEmpyrealBlaze(casterOf(src)))
+      return undefined;
+    const baseS = officialDurationS(id, undefined);
+    return baseS === null ? undefined : { baseS, capsS: [fromS + baseS] };
+  };
+  const fullRefreshCapS = (o: Open, i = o.anchorsS.length - 1) =>
+    i > 0 ? o.empyrealBlaze?.capsS[i] : undefined;
+  const capDuration = (id: string, o: Open, src: string | undefined) => {
+    const cap = fullRefreshCapS(o);
+    return cap === undefined
+      ? officialDurationS(
+          id,
+          casterOf(src),
+          combat.startTime + o.lastSeenS * 1000,
+          onUnitOf(id, o, src),
+        )
+      : cap - o.lastSeenS;
+  };
   /** every anchor of a run priced as its cap is (`anchorCapsS`): the last
    * one at `d`, the length the run was just capped by. Priced when a reader
    * first asks, then kept: a per-hit walk per anchor of every capped run
@@ -650,10 +693,15 @@ export function buildAuraIntervalsUncached(
     if (d === null) return;
     const anchors = [...o.anchorsS];
     const refreshed = [...o.anchorRefreshed];
+    const fullCaps = o.empyrealBlaze?.capsS.slice();
     let memo: { caps: number[] | undefined } | undefined;
     const price = (): number[] | undefined => {
       const caps: number[] = [];
       for (const [i, at] of anchors.entries()) {
+        if (i > 0 && fullCaps?.[i] !== undefined) {
+          caps.push(fullCaps[i]!);
+          continue;
+        }
         const di =
           i === anchors.length - 1
             ? d
@@ -704,6 +752,8 @@ export function buildAuraIntervalsUncached(
     renewedS: number[];
     /** for each of `anchorsS`: was it a REFRESH row (`refreshed`) */
     anchorRefreshed: boolean[];
+    /** The extension cap at each observed anchor, when proven. */
+    empyrealBlaze?: { baseS: number; capsS: (number | undefined)[] };
     /** its last falling stack (`doseLostS`) */
     doseLostS?: number;
     inferredStart: boolean;
@@ -723,6 +773,14 @@ export function buildAuraIntervalsUncached(
   const keyOf = (spellId: string, srcUnitId: string) =>
     `${spellId}:${srcUnitId}`;
   const out: IAuraInterval[] = [];
+  const holyFireRecasts = new Set<string>();
+  const targetDeathS = (o: Open): number =>
+    (unit.deathRecords ?? []).reduce((end, row) => {
+      const t = (row.timestamp - combat.startTime) / 1000;
+      return t >= o.fromS ? Math.min(end, t) : end;
+    }, Infinity);
+  let nativeHolyFireRefreshes:
+    Set<ICombatUnit["auraEvents"][number]> | undefined;
   /** pipeline T193: an official-length cap is a guess the ticks can overrule.
    * A periodic row of the aura's own id, from its source, on this unit says
    * the aura is still up: Virulent Plague is kept running with no REFRESH
@@ -1085,14 +1143,10 @@ export function buildAuraIntervalsUncached(
       // not a new press. Undecidable without the caster's casts or an
       // official duration: then the anti-artifact split below stands.
       const caster = casterOf(a.srcUnitId);
-      const dOpen = existing
-        ? officialDurationS(
-            id,
-            caster,
-            combat.startTime + existing.lastSeenS * 1000,
-            onUnitOf(id, existing, a.srcUnitId),
-          )
-        : null;
+      const dOpen = existing ? capDuration(id, existing, a.srcUnitId) : null;
+      const fullRefresh =
+        existing !== undefined && fullRefreshCapS(existing) !== undefined;
+      const deathS = fullRefresh ? targetDeathS(existing) : Infinity;
       // …or past it, while the source's ticks have carried the aura to
       // within `TICKING_RESTATED_S` of this row: an aura kept running with no
       // REFRESH row (Virulent Plague) is re-stated like any other (54c07981
@@ -1114,11 +1168,24 @@ export function buildAuraIntervalsUncached(
         pastCap && pressAfterS === undefined
           ? lastTickIn(key, existing.lastSeenS, t)
           : undefined;
+      // The 74.479 s cast in beb7317a r1 went to a different player.
+      // Preserve same-target and targetless/unknown casts as split evidence.
+      const presses = caster?.spellCastEvents ?? [];
+      const castRows = fullRefresh
+        ? presses.filter(
+            (c) =>
+              !c.destUnitId ||
+              c.destUnitId === unit.id ||
+              !(combat.units?.[c.destUnitId] ?? casterOf(c.destUnitId))?.info,
+          )
+        : presses;
       const rebroadcast =
         existing !== undefined &&
         ev === LogEvent.SPELL_AURA_APPLIED &&
         caster !== undefined &&
         dOpen !== null &&
+        t < deathS &&
+        (!fullRefresh || pressAfterS === undefined) &&
         (t <= existing.lastSeenS + dOpen ||
           tickingRestatement(tickBefore, existing.lastSeenS + dOpen, t, () =>
             isResyncBatchAt(
@@ -1140,7 +1207,7 @@ export function buildAuraIntervalsUncached(
           )) &&
         // Fear casts 5782 and applies 118699 (codex review of batch 9: a
         // real second Fear was swallowed as a rebroadcast)
-        !sourcePressedAuraNear(caster.spellCastEvents ?? [], id, a.timestamp);
+        !sourcePressedAuraNear(castRows, id, a.timestamp);
       // …or a batch row its holder had no charge to press (T276): the run
       // under way, wherever its cap lies
       const relistedNoCharge =
@@ -1162,24 +1229,26 @@ export function buildAuraIntervalsUncached(
         // 修复前后来的 REMOVED 会配给最初的 APPLIED —— 实测一个 REMOVED
         // 缺失 + 重新施放的 5s 暗影斗篷被拼成 130s 区间。DOSE 是叠层、
         // REFRESH 是续时,都不重开 —— 只挪封顶锚(lastSeenS)。
-        const d = officialDurationS(
-          id,
-          casterOf(a.srcUnitId),
-          combat.startTime + existing.lastSeenS * 1000,
-          onUnitOf(id, existing, a.srcUnitId),
-        );
+        const d = dOpen;
+        if (fullRefresh && pressAfterS !== undefined)
+          holyFireRecasts.add(`${a.srcUnitId}:${t}`);
         const capS = existing.lastSeenS + (d ?? 0);
         const tickedTo =
           d === null || capS >= t
             ? undefined
             : carriedPastCap(key, id, existing, capS, pressAfterS ?? t);
+        // T539's death cut on top of T532's own-effect / ticked end
+        const toS = Math.min(
+          deathS,
+          d === null ? t : (tickedTo?.toS ?? Math.min(t, capS)),
+        );
         out.push({
           spellId: id,
           spellName: existing.spellName,
           srcUnitName: existing.srcUnitName,
           srcUnitId: existing.srcUnitId,
           fromS: existing.fromS,
-          toS: d === null ? t : (tickedTo?.toS ?? Math.min(t, capS)),
+          toS,
           inferredStart: existing.inferredStart,
           ...(existing.seenFromS === undefined
             ? {}
@@ -1191,7 +1260,7 @@ export function buildAuraIntervalsUncached(
             ? {}
             : { doseLostS: existing.doseLostS }),
           ...(tickedTo === undefined ? {} : { capToS: capS }),
-          ...(tickedTo && tickedTo.seenS < tickedTo.toS
+          ...(tickedTo && tickedTo.seenS < toS
             ? { seenToS: tickedTo.seenS }
             : {}),
         });
@@ -1202,6 +1271,7 @@ export function buildAuraIntervalsUncached(
           anchorsS: [t],
           renewedS: [t],
           anchorRefreshed: [false],
+          empyrealBlaze: openHolyFire(id, a.srcUnitId, t),
           inferredStart: false,
           spellName: a.spellName ?? existing.spellName,
           srcUnitName: a.srcUnitName,
@@ -1211,6 +1281,7 @@ export function buildAuraIntervalsUncached(
         existing.lastSeenS = t; // DOSE 叠层:活动证据,只挪封顶锚
         existing.anchorsS.push(t);
         existing.anchorRefreshed.push(false);
+        existing.empyrealBlaze?.capsS.push(undefined);
         existing.refreshed = false;
       } else {
         // fact9 D19 (5f992d25 1:26): an aura first shown inside a batch that
@@ -1232,6 +1303,10 @@ export function buildAuraIntervalsUncached(
           anchorsS: [fromS ?? t],
           renewedS: [fromS ?? t],
           anchorRefreshed: [false],
+          empyrealBlaze:
+            ev === LogEvent.SPELL_AURA_APPLIED
+              ? openHolyFire(id, a.srcUnitId, fromS ?? t)
+              : undefined,
           inferredStart: false,
           spellName: a.spellName ?? "",
           srcUnitName: a.srcUnitName,
@@ -1242,6 +1317,25 @@ export function buildAuraIntervalsUncached(
       const existing = open.get(key);
       const t = rel(a.timestamp);
       if (existing) {
+        const blaze = existing.empyrealBlaze;
+        if (blaze) {
+          const previous = blaze.capsS[blaze.capsS.length - 1];
+          nativeHolyFireRefreshes ??= new Set(
+            unit.auraEvents.filter(
+              (r) =>
+                r.spellId === HOLY_FIRE_AURA_ID &&
+                r.logLine.event === LogEvent.SPELL_AURA_REFRESH,
+            ),
+          );
+          blaze.capsS.push(
+            previous !== undefined &&
+              t < previous &&
+              t < targetDeathS(existing) &&
+              nativeHolyFireRefreshes.has(a)
+              ? previous + (t > existing.lastSeenS ? blaze.baseS : 0)
+              : undefined,
+          );
+        }
         existing.lastSeenS = t; // 续时:同段延长,挪封顶锚
         existing.anchorsS.push(t);
         existing.renewedS.push(t);
@@ -1350,25 +1444,25 @@ export function buildAuraIntervalsUncached(
     // No REMOVED seen: extend by at most the official duration (short auras no
     // longer stay dashed all the way to the end of the match). 封顶锚在
     // lastSeenS(REFRESH/DOSE 续时后从最后一次活动起算,2026-08-21)。
-    const d = officialDurationS(
-      id,
-      casterOf(srcUnitId),
-      combat.startTime + o.lastSeenS * 1000,
-      onUnitOf(id, o, srcUnitId),
-    );
+    const d = capDuration(id, o, srcUnitId);
+    const endS =
+      fullRefreshCapS(o) === undefined
+        ? durationS
+        : Math.min(durationS, targetDeathS(o));
     const capS = o.lastSeenS + (d ?? 0);
     const tickedTo =
       d === null || capS >= durationS
         ? undefined
         : carriedPastCap(key, id, o, capS, Infinity);
+    // T539's death cut (`endS`) on top of T532's own-effect / ticked end
+    const toS = d === null ? endS : Math.min(endS, tickedTo?.toS ?? capS);
     out.push({
       spellId: id,
       spellName: o.spellName,
       srcUnitName: o.srcUnitName,
       srcUnitId: o.srcUnitId,
       fromS: o.fromS,
-      toS:
-        d === null ? durationS : (tickedTo?.toS ?? Math.min(durationS, capS)),
+      toS,
       inferredStart: o.inferredStart,
       ...(o.seenFromS === undefined ? {} : { seenFromS: o.seenFromS }),
       inferredEnd: true,
@@ -1376,9 +1470,7 @@ export function buildAuraIntervalsUncached(
       anchorsS: o.anchorsS,
       ...(o.doseLostS === undefined ? {} : { doseLostS: o.doseLostS }),
       ...(tickedTo === undefined ? {} : { capToS: capS }),
-      ...(tickedTo && tickedTo.seenS < tickedTo.toS
-        ? { seenToS: tickedTo.seenS }
-        : {}),
+      ...(tickedTo && tickedTo.seenS < toS ? { seenToS: tickedTo.seenS } : {}),
     });
     defineAnchorCaps(out[out.length - 1]!, id, o, srcUnitId, d);
   }
@@ -1386,6 +1478,13 @@ export function buildAuraIntervalsUncached(
   out.sort((a, b) => a.fromS - b.fromS || a.spellId.localeCompare(b.spellId));
   // GH #136.3: a re-announced aura is one press for every reader
   const joined = joinReappliedIntervals(out, (_name, spellId, iv) => {
+    // A verified same-target press can precede a delayed APPLIED by more
+    // than the generic join's pairing radius.
+    if (
+      spellId === HOLY_FIRE_AURA_ID &&
+      holyFireRecasts.has(`${iv.srcUnitId}:${iv.fromS}`)
+    )
+      return undefined;
     const caster = casterOf(iv.srcUnitId);
     return caster
       ? pressSecondsOfAura(caster.spellCastEvents, spellId, combat.startTime)
@@ -1724,6 +1823,8 @@ interface AuraIntervalsEntry {
   missLen: number;
   dmgOutLen: number;
   actionOutLen: number;
+  deaths: ICombatUnit["deathRecords"] | undefined;
+  deathLen: number;
   startTime: number;
   endTime: number;
   castsFp: number;
@@ -1807,13 +1908,15 @@ export function buildAuraIntervals(
     byCasters.set(casters, entries);
   }
   // the close rows read the holder's killing blows (`auraCloseRow`)
-  // …and an inferred end reads its periodic rows, missed ones too (T193)
+  // …and an inferred end reads its periodic rows, missed ones too (T193),
+  // or the holder's death during an extended Holy Fire run (GH #251).
   const dmgLen = unit.damageIn?.length ?? -1;
   const healLen = unit.healIn?.length ?? -1;
   const missLen = unit.missesIn?.length ?? -1;
   // …and its own effect's rows (T532, `OWN_EFFECT_END_EVIDENCE`)
   const dmgOutLen = unit.damageOut?.length ?? -1;
   const actionOutLen = unit.actionOut?.length ?? -1;
+  const deathLen = unit.deathRecords?.length ?? -1;
   const chargelessEndMs = chargelessReadEndMs(combat);
   const hit = entries.find(
     (e) =>
@@ -1824,6 +1927,8 @@ export function buildAuraIntervals(
       e.missLen === missLen &&
       e.dmgOutLen === dmgOutLen &&
       e.actionOutLen === actionOutLen &&
+      e.deaths === unit.deathRecords &&
+      e.deathLen === deathLen &&
       e.startTime === combat.startTime &&
       e.endTime === combat.endTime &&
       e.castsFp === castsFp &&
@@ -1841,6 +1946,8 @@ export function buildAuraIntervals(
     missLen,
     dmgOutLen,
     actionOutLen,
+    deaths: unit.deathRecords,
+    deathLen,
     startTime: combat.startTime,
     endTime: combat.endTime,
     castsFp,
