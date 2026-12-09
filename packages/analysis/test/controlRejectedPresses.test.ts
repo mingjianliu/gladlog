@@ -15,6 +15,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { NOT_READY_REASONS } from "../src/analysis/candidates/shared";
 import {
+  CONTROL_REJECT_MECHANIC,
   CONTROL_REJECT_REASONS,
   controlRejectKindOf,
   formatPressedDuringNote,
@@ -85,6 +86,12 @@ describe("CONTROL_REJECT_REASONS — the reason table", () => {
     expect(controlRejectKindOf("기절 중에는 불가능합니다.")).toBe("control");
     expect(controlRejectKindOf("Can't do that while silenced")).toBe("silence");
     expect(controlRejectKindOf("无法在沉默时那样做")).toBe("silence");
+  });
+
+  it("T560:de-DE 的魅惑文本是控制原因,机制 1(a8755977 精神控制下两次被拒)", () => {
+    const betoert = "Das geht nicht, während Euer Status 'betört' ist.";
+    expect(controlRejectKindOf(betoert)).toBe("control");
+    expect(CONTROL_REJECT_MECHANIC[betoert]).toBe(1);
   });
 
   it("not ready, range, and the look-alikes left out on purpose are no control reason", () => {

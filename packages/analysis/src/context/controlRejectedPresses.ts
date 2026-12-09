@@ -65,6 +65,13 @@ export type ControlRejectKind = "control" | "silence";
  *
  * it-IT has no press in those files and is not listed. A text missing here
  * only loses a note (the press is not stated); it can never state a false one.
+ *
+ * Pipeline T560 (GH #268 J2, a8755977 D3): the de-DE charm text "Das geht
+ * nicht, während Euer Status 'betört' ist." was in none of those files — a
+ * de-DE owner's two presses under Mind Control 605 lost their `pressed
+ * during it:` clause. Added from that log's rows; the forward check per
+ * round is scan5/t560 (`controlReasonOffTable`: a refused press under one
+ * control mechanic whose text is in no reason table).
  */
 export const CONTROL_REJECT_REASONS: Readonly<
   Record<ControlRejectKind, readonly string[]>
@@ -150,6 +157,7 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "Das geht nicht, während Euer Status 'eingefroren' ist.",
     "Das geht nicht, während Euer Status 'fliehend' ist.",
     "Das geht nicht, während Euer Status 'ausgeschaltet' ist.",
+    "Das geht nicht, während Euer Status 'betört' ist.", // charmed (T560)
     "Das ist im betäubten Zustand nicht möglich.",
     "Ihr seid nicht für Eure Handlungen verantwortlich.",
     // ru
@@ -287,6 +295,8 @@ export const CONTROL_REJECT_MECHANIC: Readonly<Record<string, number>> = {
   无法在魅惑时那样做: 1,
   "No puedes hacer eso mientras estás embelesado": 1,
   "Você não pode fazer isto enquanto estiver enfeitiçado": 1,
+  // a8755977 (T560): both rows under Mind Control 605
+  "Das geht nicht, während Euer Status 'betört' ist.": 1,
   "You are possessed": 1,
   你被占据了: 1,
 };
