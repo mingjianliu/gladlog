@@ -1,6 +1,8 @@
 import {
   ALLY_REACH_GRANTED_BY_TALENT,
+  allyCopyRecipient,
   ENEMY_TARGET_DEFENSIVE_IDS,
+  isAllyCopyWallId,
   isCompanionCastRow,
   isEnemyCdWindowSpell,
   rendersOnCaster,
@@ -8,6 +10,7 @@ import {
   SPELL_ICONS_GENERATED,
 } from "@gladlog/analysis";
 
+import { toLegacySafe } from "./legacySource";
 import { sideOfUnit } from "./teamSide";
 import type { ReportSource } from "./types";
 
@@ -84,6 +87,34 @@ export function deriveCasts(m: ReportSource, unitId: string): CastRow[] {
       casterSide !== "unknown" && side !== "unknown" && side !== casterSide
     );
   };
+  // T592 (GH #252 C3): a talent-shared wall's copy lands on whichever ally the
+  // log shows it on, not on the cast's destination (the caster's target,
+  // often someone else or an enemy) — analysis's `allyCopyRecipient`, the
+  // reading of the prompt's `+ 15% copy → ally` clause; no copy → no target.
+  // The legacy units are built only for a unit that pressed such a wall;
+  // undefined (no conversion) keeps the destination reading below.
+  let legacyUnits: ReturnType<typeof toLegacySafe>["units"] | null | undefined;
+  const allyCopyTarget = (e: (typeof u.casts)[number]): string | undefined => {
+    if (!isAllyCopyWallId(String(e.spellId))) return undefined;
+    if (legacyUnits === undefined) {
+      try {
+        legacyUnits = toLegacySafe(m).units;
+      } catch {
+        legacyUnits = null;
+      }
+    }
+    if (!legacyUnits) return undefined;
+    const copy = allyCopyRecipient(
+      unitId,
+      {
+        spellId: String(e.spellId),
+        destUnitId: e.destId,
+        logLine: { timestamp: e.timestamp },
+      },
+      Object.values(legacyUnits),
+    );
+    return copy?.name ?? "";
+  };
   const row =
     (byPet: boolean) =>
     (e: (typeof u.casts)[number]): CastRow => ({
@@ -92,12 +123,11 @@ export function deriveCasts(m: ReportSource, unitId: string): CastRow[] {
       spellName: e.spellName,
       // analysis's own answer, imported: the prompt renders such a press
       // on its caster (`rendersOnCaster`, the `[YOU] [CD]` / `[TEAM]` lines)
-      targetName: castRowDestinationIsNoTarget(
-        String(e.spellId),
-        onOtherSide(e.destId),
-      )
-        ? ""
-        : e.destName,
+      targetName:
+        (byPet ? undefined : allyCopyTarget(e)) ??
+        (castRowDestinationIsNoTarget(String(e.spellId), onOtherSide(e.destId))
+          ? ""
+          : e.destName),
       byPet,
       icon: SPELL_ICONS_GENERATED[String(e.spellId)],
     });

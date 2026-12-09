@@ -184,3 +184,63 @@ describe("filterGcdNoise(GCD 泳道滤噪,2026-07-25 用户实测 44.5% 折叠)"
     expect(rendersOnCaster("421453")).toBe(false);
   });
 });
+
+describe("天赋共享的墙:泳道箭头指向日志里真拿到副本的队友(T592,GH #252 C3)", () => {
+  it("黑曜鳞片对着 A 放、副本落在 B → 箭头是 B;没落副本 → 不画目标", async () => {
+    const real = (await import("./fixtures/real-match-sample.json"))
+      .default as unknown as {
+      playerTeamId: number;
+      units: Record<
+        string,
+        {
+          id: string;
+          name: string;
+          info?: { teamId: number };
+          casts: Array<Record<string, unknown>>;
+          auraEvents: Array<Record<string, unknown>>;
+        }
+      >;
+    };
+    const doc = structuredClone(real);
+    const mates = Object.values(doc.units).filter(
+      (u) => u.info?.teamId === doc.playerTeamId,
+    );
+    const [caster, aimed, got] = mates as [
+      (typeof mates)[number],
+      (typeof mates)[number],
+      (typeof mates)[number],
+    ];
+    const t0 = Number(caster.casts[0]!.timestamp);
+    const press = (t: number) => ({
+      ...caster.casts[0],
+      timestamp: t,
+      eventName: "SPELL_CAST_SUCCESS",
+      spellId: 363916,
+      spellName: "Obsidian Scales",
+      srcId: caster.id,
+      srcName: caster.name,
+      destId: aimed.id,
+      destName: aimed.name,
+    });
+    caster.casts.push(press(t0 + 1_000), press(t0 + 60_000));
+    caster.casts.sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
+    // the first press's copy lands on `got`, 3 ms after the cast row; the
+    // second press puts no copy anywhere
+    got.auraEvents.push({
+      timestamp: t0 + 1_003,
+      eventName: "SPELL_AURA_APPLIED",
+      spellId: 363916,
+      spellName: "Obsidian Scales",
+      srcId: caster.id,
+      srcName: caster.name,
+      destId: got.id,
+      destName: got.name,
+      auraType: "BUFF",
+      amount: null,
+    });
+    const scales = deriveCasts(doc as never, caster.id).filter(
+      (r) => r.spellId === 363916,
+    );
+    expect(scales.map((r) => r.targetName)).toEqual([got.name, ""]);
+  });
+});

@@ -3947,9 +3947,32 @@ export function ccSecondsInSpan(
   fromMs: number,
   toMs: number,
 ): number {
+  return mergedCcSecondsInSpan(
+    ccInstances.filter(
+      (cc) => BACKLASH_AURA_CC_TYPE.get(cc.spellId) !== "silence",
+    ),
+    roundStartMs,
+    fromMs,
+    toMs,
+  );
+}
+
+/** The seconds of [fromMs, toMs] covered by any of `ccInstances`,
+ *  overlapping ones counted once — `ccSecondsInSpan` without its
+ *  dispel-backlash exclusion. The desktop stats table reads it (T592, GH #252
+ *  C2): its CC column still counts a backlash silence as CC taken, so it
+ *  shares the merge, not the exclusion (docs/predicate-index.md, "Not yet
+ *  unified"). */
+export function mergedCcSecondsInSpan(
+  ccInstances: ReadonlyArray<
+    Pick<ICCInstance, "atSeconds" | "durationSeconds">
+  >,
+  roundStartMs: number,
+  fromMs: number,
+  toMs: number,
+): number {
   const spans: { start: number; end: number }[] = [];
   for (const cc of ccInstances) {
-    if (BACKLASH_AURA_CC_TYPE.get(cc.spellId) === "silence") continue;
     const start = Math.max(roundStartMs + cc.atSeconds * 1000, fromMs);
     const end = Math.min(
       roundStartMs + (cc.atSeconds + cc.durationSeconds) * 1000,

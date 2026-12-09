@@ -1,4 +1,8 @@
-import { analyzePlayerCCAndTrinket, kickPressRows } from "@gladlog/analysis";
+import {
+  analyzePlayerCCAndTrinket,
+  kickPressRows,
+  mergedCcSecondsInSpan,
+} from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
@@ -58,6 +62,21 @@ export interface StatsRow {
  * category table); the render layer never rebuilds a whitelist — that is where
  * whitelist rot is born.
  */
+/** `mergedCcSecondsInSpan` over a relative-seconds window (null: the whole
+ * round). */
+function ccSecondsInRange(
+  instances: Parameters<typeof mergedCcSecondsInSpan>[0],
+  startMs: number,
+  range: TimeRange | null | undefined,
+): number {
+  return mergedCcSecondsInSpan(
+    instances,
+    startMs,
+    range ? startMs + range.fromS * 1000 : -Infinity,
+    range ? startMs + range.toS * 1000 : Infinity,
+  );
+}
+
 /** range (time-window linkage ①): filtering happens at the FACT layer — the
  * decisions are still computed on the full stream (state inference must not be
  * polluted by the window), and only then are facts filtered by timestamp and
@@ -126,9 +145,15 @@ function deriveStatsTableUncached(
       const ccInWindow = cc.ccInstances.filter(
         (i) => overlapSeconds(i.atSeconds, i.durationSeconds, range) > 0,
       );
-      const ccTakenS = ccInWindow.reduce(
-        (s, i) => s + overlapSeconds(i.atSeconds, i.durationSeconds, range),
-        0,
+      // T592 (GH #252 C2): the seconds under control, overlapping controls
+      // counted once (the merge of the kit's `ccSecondsInSpan`); summing the
+      // instances counted a stretch under two controls twice. The table still
+      // counts a dispel-backlash silence, which the kit leaves out (fact3
+      // D37) — a classification the table has not been ruled on.
+      const ccTakenS = ccSecondsInRange(
+        cc.ccInstances,
+        legacy.startTime,
+        range,
       );
       const kicksTakenInWindow = cc.interruptInstances.filter((i) =>
         tInRange(i.atSeconds, range),
@@ -169,12 +194,7 @@ function deriveStatsTableUncached(
         ccTakenPct: Math.round(
           (100 *
             (span
-              ? cc.ccInstances.reduce(
-                  (sum, i) =>
-                    sum +
-                    overlapSeconds(i.atSeconds, i.durationSeconds, rateRange),
-                  0,
-                )
+              ? ccSecondsInRange(cc.ccInstances, legacy.startTime, rateRange)
               : ccTakenS)) /
             rateDurationS,
         ),

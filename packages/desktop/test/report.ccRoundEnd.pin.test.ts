@@ -227,12 +227,30 @@ describe("战报的控制读者:回合终结死亡时还在身上的控制止于
       expect(i.tS + lengthOf(i.label)).toBeLessThanOrEqual(
         ROUND_END_DEATH_S + 0.05,
       );
-    // and the row's 被控 seconds are the instances it lists
-    for (const r of [shuffle.row, threes.row])
-      expect(r.ccTakenS).toBeCloseTo(
-        r.detail.ccTaken.reduce((s, i) => s + lengthOf(i.label), 0),
-        0,
+    // and the row's 被控 seconds are the stretches it lists, overlapping
+    // controls counted once (T592, GH #252 C2: the sum counted them twice)
+    const unionS = (spans: Array<[number, number]>) => {
+      let total = 0;
+      let cur: [number, number] | null = null;
+      for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+        if (cur && a <= cur[1]) cur[1] = Math.max(cur[1], b);
+        else {
+          if (cur) total += cur[1] - cur[0];
+          cur = [a, b];
+        }
+      }
+      return total + (cur ? cur[1] - cur[0] : 0);
+    };
+    for (const r of [shuffle.row, threes.row]) {
+      const spans = r.detail.ccTaken.map(
+        (i) => [i.tS, i.tS + lengthOf(i.label)] as [number, number],
       );
+      expect(r.ccTakenS).toBeCloseTo(unionS(spans), 0);
+      // this fixture's controls do overlap: the old sum is larger
+      expect(spans.reduce((s, [a, b]) => s + b - a, 0)).toBeGreaterThan(
+        r.ccTakenS + 0.5,
+      );
+    }
     expect(threes.row.ccTakenS).toBeGreaterThan(shuffle.row.ccTakenS + 2 - 0.1);
   });
 });
