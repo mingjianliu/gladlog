@@ -3,7 +3,11 @@
  * cast as its own 53271, with no 272682 row of the hunter's, is the hunter's
  * press — on `[ENEMY DEF]` (`selfSaveCasts`) and on the friendly ledger.
  */
-import { CombatUnitReaction, CombatUnitSpec } from "@gladlog/parser-compat";
+import {
+  CombatUnitReaction,
+  CombatUnitSpec,
+  LogEvent,
+} from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -12,8 +16,13 @@ import { SELF_SAVE_IDS, selfSaveCasts } from "../src/utils/enemyDefensives";
 import {
   ownerSaveOfPetCast,
   petPressedSaveRows,
+  petSavePressMissed,
 } from "../src/utils/petPressedSaves";
-import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 const START = 1_000_000;
 const PRESS = START + 25_000;
@@ -84,7 +93,57 @@ describe("petPressedSaveRows (T549)", () => {
   it("selfSaveCasts lists the pet's press once, as a press", () => {
     const saves = selfSaveCasts(hunter(petPress(PRESS)), START);
     expect(saves).toEqual([
-      { atSeconds: 25, spellId: "272682", spellName: "Master's Call" },
+      {
+        atSeconds: 25,
+        spellId: "272682",
+        spellName: "Master's Call",
+        presserId: PET,
+      },
     ]);
+  });
+
+  it("a button aimed at the pet goes to whom its effect row names (codex -1 #2)", () => {
+    const rows = petPressedSaveRows(
+      hunter([
+        makeSpellCastEvent("53271", PRESS, PET, "Pet", PET, "Pet"),
+        makeSpellCastEvent("54216", PRESS, HUNTER, "Hunter", PET, "Pet"),
+      ]),
+      SELF_SAVE_IDS,
+    );
+    expect(rows.map((r) => r.destUnitId)).toEqual([HUNTER]);
+  });
+
+  it("a press the log refused, with no aura after it, did nothing (codex -1 #3)", () => {
+    const miss = {
+      logLine: { event: LogEvent.SPELL_MISSED, timestamp: PRESS },
+      timestamp: PRESS,
+      spellId: "53271",
+      srcUnitId: PET,
+      destUnitId: HUNTER,
+      missType: "IMMUNE",
+      amount: 0,
+    };
+    const h = {
+      ...hunter(petPress(PRESS)),
+      missesIn: [miss],
+    } as never;
+    const [row] = petPressedSaveRows(h, SELF_SAVE_IDS);
+    expect(petSavePressMissed(h, row!, [], 200)).toBe(true);
+    expect(selfSaveCasts(h, START)).toEqual([]);
+    // the aura landed after all: the press stands
+    const landed = {
+      ...(h as object),
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "54216",
+          PRESS + 2,
+          PET,
+          HUNTER,
+          "BUFF",
+        ),
+      ],
+    } as never;
+    expect(petSavePressMissed(landed, row!, [], 200)).toBe(false);
   });
 });
