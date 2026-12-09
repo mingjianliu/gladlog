@@ -150,6 +150,9 @@ export function emitOffListPressEntries(
     const what = `${parts.length ? `${name} (${parts.join(", ")})` : name}${
       // T483: a press the log did not see, stood where its aura showed again
       p.unseen ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}` : ""
+    }${
+      // T625 (ruling R177): an enemy area control that reached no one
+      p.hitNobody ? " (hit nobody)" : ""
     }`;
     const line =
       p.unit.id === owner.id

@@ -104,7 +104,10 @@ import {
   formatOffensiveWasteForContext,
 } from "../utils/offensiveWasteAnalysis";
 import { computeOffensiveWindows } from "../utils/offensiveWindows";
-import { extractOffListPresses } from "../utils/offListPress";
+import {
+  extractHitNobodyControlPresses,
+  extractOffListPresses,
+} from "../utils/offListPress";
 import { analyzeOutgoingCCChains } from "../utils/outgoingCcChains";
 import {
   computeOwnerPositionEvents,
@@ -1197,11 +1200,19 @@ export function buildMatchContext(
     cdPriorCohort,
     stackedDefensives,
     // GH #176: the presses no list names, on the shared cooldown model
-    offListPresses: extractOffListPresses(
-      [...friends, ...enemies] as ICombatUnit[],
-      combat,
-      roundEndMs(combat),
-    ),
+    offListPresses: [
+      ...extractOffListPresses(
+        [...friends, ...enemies] as ICombatUnit[],
+        combat,
+        roundEndMs(combat),
+      ),
+      // T625 (ruling R177): an enemy roster area control that hit nobody
+      ...extractHitNobodyControlPresses(
+        enemies as ICombatUnit[],
+        combat,
+        roundEndMs(combat),
+      ),
+    ].sort((a, b) => a.timeSeconds - b.timeSeconds),
   } as BuildMatchTimelineParams);
   const { timelineText, positionLines: positionLinesXref } =
     applyLegendCrossRefs(timelineTextRaw, positionLines);

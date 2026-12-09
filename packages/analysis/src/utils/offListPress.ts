@@ -25,7 +25,7 @@ import {
 
 import { BUFF_FADE_EARLY_TOLERANCE_S } from "../context/timelineHelpers";
 import { NO_CAST_LOG_PRESS_IDS } from "../data/auraActivation";
-import { effectAurasOfCast } from "../data/castEffectAuras";
+import { castAndEffectIds, effectAurasOfCast } from "../data/castEffectAuras";
 import { PRESS_APPLICATIONS_OVERLAP } from "../data/castParamDurations";
 import { classMetadata } from "../data/classSpells";
 import { healerSaveCdStripDefensive } from "../data/healerSaveCd";
@@ -78,6 +78,7 @@ import {
   unitCooldownLedger,
   unreleasedHoldMs,
 } from "./cooldowns";
+import { AOE_CC_SPELL_IDS, aoeCcLandingWindowFor } from "./drAnalysis";
 import { isEffectHolderUnit } from "./effectHolder";
 import { SAVE_CAST_AURA_PAIR_S } from "./enemyDefensives";
 import {
@@ -401,6 +402,10 @@ export interface IOffListPress {
    * `[pressed while unseen]` and states neither a length nor a return — both
    * would count from an instant the log does not have. */
   unseen?: true;
+  /** pipeline T625 (GH #268 E2, ruling R177): an area control on a roster
+   * that put its aura on nobody, logged no miss and did no damage
+   * (`areaControlPressHitNobody`): the line ends `(hit nobody)` */
+  hitNobody?: true;
 }
 
 /** The entry as it stood at the press: its later presses out. The ready
@@ -2339,6 +2344,116 @@ export function extractOffListPresses(
           unseen: true,
         });
       }
+    }
+  }
+  return out.sort((a, b) => a.timeSeconds - b.timeSeconds);
+}
+
+/**
+ * Pipeline T625 (GH #268 E2, user ruling R177: `[PRESS]` with "(hit
+ * nobody)"): did this area-control press reach no unit at all — no aura of
+ * its own ids (`castAndEffectIds`) applied or refreshed on any unit, no miss
+ * row and no damage row of them, from the caster or a summon of its, inside
+ * its landing window? The window is the area-control table's
+ * (`aoeCcLandingWindowFor`, the friendly `[hit no enemy player]` tag's), else
+ * the cast row −100 ms … +2.5 s; a control the table can not time (`null`)
+ * is never called empty. Only an area control (`AOE_CC_SPELL_IDS`): an aimed
+ * one reached its target whatever the log wrote.
+ */
+export function areaControlPressHitNobody(
+  unit: ICombatUnit,
+  cast: { spellId?: string; logLine: { timestamp: number } },
+  allUnits: readonly ICombatUnit[],
+): boolean {
+  if (!cast.spellId) return false;
+  const own = castAndEffectIds(cast.spellId);
+  if (![...own].some((id) => AOE_CC_SPELL_IDS.has(id))) return false;
+  const landing = aoeCcLandingWindowFor(
+    cast.spellId,
+    playerTalentIdSets(unit).pvpTalentIds,
+  );
+  if (landing === null) return false;
+  const t0 = cast.logLine.timestamp;
+  const inWindow = landing
+    ? (ms: number) =>
+        ms >= t0 + landing.fromS * 1000 - 100 && ms <= t0 + landing.toS * 1000
+    : (ms: number) => ms >= t0 - 100 && ms <= t0 + 2500;
+  const sources = new Set([
+    unit.id,
+    ...allUnits.filter((u) => u.ownerId === unit.id).map((u) => u.id),
+  ]);
+  const ownIn = (id: string | undefined, ms: number) =>
+    id !== undefined && own.has(id) && inWindow(ms);
+  for (const u of allUnits)
+    if (
+      (u.auraEvents ?? []).some(
+        (x) =>
+          sources.has(x.srcUnitId) &&
+          (x.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+            x.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+          ownIn(x.spellId, x.timestamp),
+      )
+    )
+      return false;
+  for (const u of allUnits) {
+    if (!sources.has(u.id)) continue;
+    if ((u.missesOut ?? []).some((m) => ownIn(m.spellId, m.timestamp)))
+      return false;
+    if ((u.damageOut ?? []).some((d) => ownIn(d.spellId, d.timestamp)))
+      return false;
+  }
+  return true;
+}
+
+/**
+ * Pipeline T625 (GH #268 E2, ruling R177): the round's ENEMY presses of a
+ * roster area control that hit nobody (`areaControlPressHitNobody`), as
+ * `[PRESS]` presses carrying `hitNobody`. A roster press has no `[PRESS]`
+ * line otherwise (`isRosterPressId`), and every control family reads
+ * landings — 7792ca1a-r2's Blinding Sleet that reached no one was on no line.
+ * Our side's are the `[CC]` cast line's `[hit no enemy player]`, so only the
+ * enemy's are read here (`enemies`). Kept out of `extractOffListPresses`:
+ * its other readers (the `[PRESS]` gates, CC USE) count only the presses no
+ * roster names.
+ */
+export function extractHitNobodyControlPresses(
+  enemies: readonly ICombatUnit[],
+  combat: AtomicArenaCombat,
+  roundEndAtMs: number,
+): IOffListPress[] {
+  const out: IOffListPress[] = [];
+  const allUnits = Object.values(combat.units) as ICombatUnit[];
+  for (const unit of enemies) {
+    const rows = unit.spellCastEvents ?? [];
+    for (const c of rows) {
+      if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !c.spellId)
+        continue;
+      const at = c.logLine.timestamp;
+      if (at < combat.startTime || at > roundEndAtMs) continue;
+      if (!isRosterPressId(c.spellId) || !printsAsControlPress(c.spellId))
+        continue;
+      if (isNoPressRow(c, rows)) continue;
+      if (!areaControlPressHitNobody(unit, c, allUnits)) continue;
+      const entry = unitCooldownEntry(unit, combat, c.spellId);
+      const t = (at - combat.startTime) / 1000;
+      out.push({
+        unit,
+        spellId: c.spellId,
+        timeSeconds: t,
+        cooldownSeconds: entry
+          ? (entry.casts.find(
+              (k) => !k.unreleased && Math.abs(k.timeSeconds - t) < 0.05,
+            )?.baseCooldownSeconds ??
+            entry.unhastedCooldownSeconds ??
+            entry.cooldownSeconds)
+          : 0,
+        charges: entry?.charges ?? 1,
+        readyAgainAtSeconds: entry
+          ? pressReadyAgainAtSeconds(upToPress(entry, t), t)
+          : null,
+        ...(entry ? {} : { cooldownUnpriced: true as const }),
+        hitNobody: true,
+      });
     }
   }
   return out.sort((a, b) => a.timeSeconds - b.timeSeconds);
