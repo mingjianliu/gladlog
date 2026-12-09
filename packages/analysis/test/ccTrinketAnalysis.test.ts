@@ -1355,6 +1355,8 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
       stasisRemovedAfterS?: number,
       /** own buffs applied (id, seconds after the kick) */
       buffsApplied: Array<[string, number]> = [],
+      /** own buffs removed (id, seconds after the kick) */
+      buffsRemoved: Array<[string, number]> = [],
     ) => {
       const player = makeUnit("player-1", {
         name: "Owner",
@@ -1387,6 +1389,16 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
           ...buffsApplied.map(([id, dt]) =>
             makeAuraEvent(
               LogEvent.SPELL_AURA_APPLIED,
+              id,
+              MATCH_START + 10_000 + dt * 1000,
+              "player-1",
+              "player-1",
+              "BUFF",
+            ),
+          ),
+          ...buffsRemoved.map(([id, dt]) =>
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_REMOVED,
               id,
               MATCH_START + 10_000 + dt * 1000,
               "player-1",
@@ -1478,6 +1490,55 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
     it("a locked-school success at or after the modelled lockout end is not a cut", () => {
       const k = kicked(["33786", "Cyclone"], [["61295", 3.0]]);
       expect(k.lockEndedBySuccessS).toBeNull();
+    });
+
+    it("Overgrowth 礼包自己写的回春行不是按键，不证明锁定结束（T649，R204：4da68e83 r2 0:28）", () => {
+      // Cyclone 33786 = Nature; Rejuvenation (Germination) 155777 = Nature;
+      // Incarnation: Tree of Life 33891 = Physical. The Tree of Life press
+      // spends Overgrowth 1301989 and the bundle's Germination row is logged
+      // 4 ms ahead of it, 67 ms into the 3 s lock.
+      const bundle = kicked(
+        ["33786", "Cyclone"],
+        [
+          ["155777", 0.067],
+          ["33891", 0.071],
+        ],
+        undefined,
+        [],
+        [["1301989", 0.068]],
+      );
+      expect(bundle.lockEndedBySuccessS).toBeNull();
+      // the same two rows with no Overgrowth leaving: Germination is a press
+      const press = kicked(
+        ["33786", "Cyclone"],
+        [
+          ["155777", 0.067],
+          ["33891", 0.071],
+        ],
+      );
+      expect(press.lockEndedBySuccessS).toBeCloseTo(0.067, 5);
+      // Overgrowth leaves but no other press sits beside the row: nothing
+      // says which press spent the buff, the row stays a press
+      const alone = kicked(
+        ["33786", "Cyclone"],
+        [["155777", 1.5]],
+        undefined,
+        [],
+        [["1301989", 1.501]],
+      );
+      expect(alone.lockEndedBySuccessS).toBeCloseTo(1.5, 5);
+      // the Regrowth press that spends the buff is a press and ends the lock
+      const regrowth = kicked(
+        ["33786", "Cyclone"],
+        [
+          ["155777", 2.0],
+          ["8936", 2.001],
+        ],
+        undefined,
+        [],
+        [["1301989", 2.001]],
+      );
+      expect(regrowth.lockEndedBySuccessS).toBeCloseTo(2.001, 5);
     });
 
     it("Demonic Circle: Teleport inside a Shadow lock does not prove the lock ended (FLAG, LOCK_IGNORING_CAST_IDS)", () => {

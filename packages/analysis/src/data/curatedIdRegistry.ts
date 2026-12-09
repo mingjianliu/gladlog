@@ -260,6 +260,10 @@ import {
 } from "../utils/offListPress";
 import { ABSORB_LOGGED_REDUCTION_IDS } from "../utils/ownShieldAbsorb";
 import {
+  OVERGROWTH_BUFF_ID,
+  OVERGROWTH_BUNDLE_CAST_IDS,
+} from "../utils/overgrowthBundle";
+import {
   DISMISS_PET_SPELL_ID,
   PET_COMMAND_SPELL_IDS,
   PET_SUMMON_SPELL_IDS,
@@ -1469,6 +1473,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("LOCK_IGNORING_CAST_IDS", "utils/ccTrinketAnalysis.ts", "cast", () =>
     set(LOCK_IGNORING_CAST_IDS),
   ),
+  // pipeline T649: the Rejuvenation rows an Overgrowth bundle writes, and
+  // the buff whose removal marks them — no press of the druid's
+  t("OVERGROWTH_BUNDLE_CAST_IDS", "utils/overgrowthBundle.ts", "mixed", () => [
+    ...set(OVERGROWTH_BUNDLE_CAST_IDS),
+    OVERGROWTH_BUFF_ID,
+  ]),
   // pipeline T322: the spells a buff puts on a button, and those buffs —
   // not held by a lock that landed before the buff
   t("LOCK_LATE_OVERRIDE_BUFFS", "utils/lockLateOverride.ts", "mixed", () => [

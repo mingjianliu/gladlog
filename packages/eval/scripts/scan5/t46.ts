@@ -42,6 +42,10 @@ import {
   lateOverrideSpansInLock,
 } from "@gladlog/analysis/src/utils/lockLateOverride";
 import {
+  isOvergrowthBundleRow,
+  overgrowthSpentMs,
+} from "@gladlog/analysis/src/utils/overgrowthBundle";
+import {
   isSilenceableCast,
   isUnsilenceableCast,
 } from "@gladlog/analysis/src/utils/spellMechanics";
@@ -152,7 +156,12 @@ export function run(ctx: IRoundCtx): void {
       (k) => ev(k) === "SPELL_INTERRUPT" && enemy.has(k.srcUnitId),
     );
     if (kicks.length === 0) continue;
-    const casts = successesOf(p);
+    const allSuccesses = successesOf(p);
+    const ogSpent = overgrowthSpentMs(p);
+    // the Rejuvenation row an Overgrowth bundle writes is no press (T649)
+    const casts = allSuccesses.filter(
+      (c) => !isOvergrowthBundleRow(c, allSuccesses, ogSpent),
+    );
     const failed = failedAll.filter(
       (f) => f.unitGuid === p.id && NOT_READY_REASONS.has(f.reason),
     );

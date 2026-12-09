@@ -69,6 +69,10 @@ import {
 } from "@gladlog/analysis/src/utils/combatStates";
 import { kickLockoutSecondsFor } from "@gladlog/analysis/src/utils/kickLockout";
 import {
+  isOvergrowthBundleRow,
+  overgrowthSpentMs,
+} from "@gladlog/analysis/src/utils/overgrowthBundle";
+import {
   ccMechanicOf,
   isSchoolLockableCast,
   isSchoolLockExemptCast,
@@ -180,8 +184,13 @@ function kickRows(ctx: IRoundCtx): void {
     // the analysis's lock-end casts: the SUCCESS rows, plus a Stasis release
     // the log wrote no SUCCESS for, read off the ready aura's early REMOVED
     // (`stasisReleasePressesMs`, ccTrinketAnalysis' castTimes — GH #182)
-    const successes = ((owner.spellCastEvents ?? []) as any[]).filter(
+    const allSuccesses = ((owner.spellCastEvents ?? []) as any[]).filter(
       (c) => ev(c) === "SPELL_CAST_SUCCESS",
+    );
+    const ogSpent = overgrowthSpentMs(owner);
+    // the Rejuvenation row an Overgrowth bundle writes is no press (T649)
+    const successes = allSuccesses.filter(
+      (c) => !isOvergrowthBundleRow(c, allSuccesses, ogSpent),
     );
     const lockEndCasts = [
       ...successes,

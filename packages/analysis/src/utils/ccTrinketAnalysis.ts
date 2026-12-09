@@ -136,6 +136,7 @@ import {
   losBlockedOnBothReadings,
   positionSampleSpanMs,
 } from "./losAnalysis";
+import { isOvergrowthBundleRow, overgrowthSpentMs } from "./overgrowthBundle";
 import { commandReflectRows, petCommands } from "./petCommands";
 import {
   CC_MAX_PLAUSIBLE_RANGE_YARDS,
@@ -5978,6 +5979,7 @@ function analyzePlayerCCAndTrinketUncached(
     const successRows = player.spellCastEvents.filter(
       (e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
     );
+    const overgrowthSpent = overgrowthSpentMs(player);
     const castTimes = successRows
       .filter(
         (e) =>
@@ -5987,7 +5989,12 @@ function analyzePlayerCCAndTrinketUncached(
           // nor is an auto-attack swing or a row riding on another press
           // (pipeline T12: 1d26a991 Crusading Strikes 2.1–2.6 s after each
           // kick, 4cacc702 the Sundering Lava Lash triggers).
-          !isNoPlayerPressRow(e, successRows),
+          !isNoPlayerPressRow(e, successRows) &&
+          // nor is the Rejuvenation row an Overgrowth bundle writes beside
+          // the Regrowth / Tree of Life press that spent the buff (pipeline
+          // T649, ruling R204: 4da68e83 r2 0:28, a Germination row 67 ms
+          // into a 3.0 s Nature lock read as the cast that ended it)
+          !isOvergrowthBundleRow(e, successRows, overgrowthSpent),
       )
       .map((e) => ({
         t: (e.logLine.timestamp - matchStartMs) / 1000,
