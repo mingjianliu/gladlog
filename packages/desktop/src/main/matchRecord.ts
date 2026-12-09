@@ -1,7 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, renameSync } from "fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { join } from "path";
 
-import { atomicWriteFileSync } from "../shared/atomicWrite";
 import {
   type AnalysisStep,
   emptyMatchRecord,
@@ -89,8 +95,32 @@ export function updateMatchRecord(
   mkdirSync(join(matchesDir, matchId), { recursive: true });
   const p = matchRecordPath(matchesDir, matchId);
   if (l.status === "invalid") renameSync(p, `${p}.invalid`);
-  atomicWriteFileSync(p, JSON.stringify(next));
+  replaceFile(p, JSON.stringify(next));
   return true;
+}
+
+/**
+ * tmp + rename, and the record on disk is never removed to make room: a
+ * rename that fails (on Windows, while another process holds the target
+ * open) is tried once more and then given up, leaving the previous record
+ * where it was. Not shared/atomicWrite.ts: its retry deletes the target
+ * first, which is right for a file that can be rebuilt (a checkpoint, an
+ * index) and wrong for this one -- two failed renames in a row would leave
+ * no record at all, and the turns in it exist nowhere else in this form.
+ */
+function replaceFile(path: string, data: string): void {
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, data, "utf-8");
+  try {
+    try {
+      renameSync(tmp, path);
+    } catch {
+      renameSync(tmp, path);
+    }
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 /** A successful report becomes the record's head, whatever backend or model

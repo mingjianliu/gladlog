@@ -193,3 +193,23 @@ it("清单的形状再怪也不抛:当作没有清单", () => {
     readChatEvidence({ events, unitNames: [], durationS: 1 }),
   ).toBeUndefined();
 });
+
+it("标记里面的 JSON 又套了代码围栏:照样读出步骤,正文不漏", () => {
+  const steps = [{ text: "s", evidence: [] }];
+  const r = splitAnalysisBlock(
+    "| a | b |\n|---|---|\n| 1 | 2 |\n\n<analysis-steps>\n```json\n" +
+      JSON.stringify(steps, null, 1) +
+      "\n```\n</analysis-steps>",
+  );
+  expect(r.answer).toBe("| a | b |\n|---|---|\n| 1 | 2 |");
+  expect(JSON.parse(r.block!)).toEqual(steps);
+});
+
+it("坏块只去掉它自己:后面的话和后面的好块都留着", () => {
+  const good = [{ text: "二", evidence: [] }];
+  const r = splitAnalysisBlock(
+    `回答\n<analysis-steps>[{"text": "一"},]</analysis-steps>\nKeep trinket for the next stun.\n${block(good)}`,
+  );
+  expect(r.answer).toBe("回答\n\nKeep trinket for the next stun.");
+  expect(JSON.parse(r.block!)).toEqual(good);
+});

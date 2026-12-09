@@ -61,11 +61,13 @@ export function CoachChatCard({
   const [draft, setDraft] = useState("");
   const [available, setAvailable] = useState(true);
   const msgsRef = useRef<HTMLDivElement | null>(null);
-  // "Stop" pressed during this send. main can only cancel a request it has;
+  // "Stop" pressed during a send. main can only cancel a request it has;
   // while doSend is still preparing one (loading the analysis tables,
-  // building the evidence or the seed) the press is remembered here and
-  // checked before each call to main.
-  const stoppedRef = useRef(false);
+  // building the evidence or the seed) the press is remembered on that
+  // send's own token and checked before each call to main. One token per
+  // send: the card stays mounted across Solo Shuffle rounds, and a stop in
+  // one round must not reach a send still preparing in another.
+  const sendRef = useRef<{ stopped: boolean } | null>(null);
 
   async function refresh() {
     try {
@@ -125,10 +127,11 @@ export function CoachChatCard({
     // thread it would write -- a switch mid-flight must not put this
     // question, or a seed from the other language, into the new thread.
     const sendLang: Language = lang;
-    stoppedRef.current = false;
+    const thisSend = { stopped: false };
+    sendRef.current = thisSend;
     // Same outcome as a stop main reports (see the branch below).
     const stoppedEarly = () => {
-      if (!stoppedRef.current) return false;
+      if (!thisSend.stopped) return false;
       if (fromDraft) setDraft(question);
       else setFailed(question);
       setPending(null);
@@ -324,7 +327,7 @@ export function CoachChatCard({
         {pending ? (
           <button
             onClick={() => {
-              stoppedRef.current = true;
+              if (sendRef.current) sendRef.current.stopped = true;
               void bridge().chat.cancel(matchId);
             }}
           >

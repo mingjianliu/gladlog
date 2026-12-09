@@ -53,9 +53,13 @@ export function chatEventMenu(evidence: ChatEvidence | undefined): string {
 const FENCE_BEFORE = /(?:```[a-zA-Z]*[ \t]*\r?\n)?[ \t]*$/;
 const FENCE_AFTER = /^[ \t]*(?:\r?\n```)?/;
 
+// The JSON a model fenced inside the tags.
+const INNER_FENCE = /^```[a-zA-Z]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/;
+
 const parsesAsArray = (text: string): unknown[] | null => {
   try {
-    const v: unknown = JSON.parse(text.trim());
+    const body = text.trim();
+    const v: unknown = JSON.parse(INNER_FENCE.exec(body)?.[1] ?? body);
     return Array.isArray(v) ? v : null;
   } catch {
     return null;
@@ -71,7 +75,7 @@ const parsesAsArray = (text: string): unknown[] | null => {
  * the answer, with a fence line around it, and their steps are joined in
  * order (`block` is one JSON array). Something that starts like a block --
  * an opening tag followed by `[` or `{` -- but never becomes readable JSON
- * is cut out too, up to its last closing tag or the end of the reply: a
+ * is cut out too, through its closing tag or to the end of the reply: a
  * half-written or garbled block must not reach the screen, and gives no
  * steps. `block` is null when the reply has no readable block.
  */
@@ -102,12 +106,12 @@ export function splitAnalysisBlock(reply: string): {
       }
     }
     if (!parsed && /^\s*[[{]/.test(body)) {
-      // Meant as a block, unreadable: drop it whole.
-      const lastClose = body.lastIndexOf(ANALYSIS_BLOCK_CLOSE);
+      // Meant as a block, unreadable: drop it, through its own closing tag
+      // (what follows -- more of the answer, another block -- is read on),
+      // or to the end of the reply when it never closes.
+      const ownClose = body.indexOf(ANALYSIS_BLOCK_CLOSE);
       end =
-        lastClose === -1
-          ? body.length
-          : lastClose + ANALYSIS_BLOCK_CLOSE.length;
+        ownClose === -1 ? body.length : ownClose + ANALYSIS_BLOCK_CLOSE.length;
     }
     if (end === -1) {
       // The tag as plain text: it stays in the answer.

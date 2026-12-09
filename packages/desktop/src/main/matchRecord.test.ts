@@ -173,3 +173,19 @@ it("文件在但读不出来:不挪走、不覆盖", () => {
   }
   expect(readFileSync(p, "utf-8")).toBe(newer);
 });
+
+it("替换失败(目标是个目录,rename 两次都失败):抛错,不留 .tmp,原来的东西还在", () => {
+  const d = dir();
+  // A directory where the record should be: unreadable as a file, so never
+  // touched...
+  mkdirSync(matchRecordPath(d, "m1"), { recursive: true });
+  expect(appendMatchTurn(d, "m1", turn("t1"))).toBe(false);
+  // ...and for a match with no record, a tmp path that cannot be renamed
+  // onto its target leaves nothing behind.
+  mkdirSync(join(d, "m2"), { recursive: true });
+  appendMatchTurn(d, "m2", turn("t1"));
+  const before = readFileSync(matchRecordPath(d, "m2"), "utf-8");
+  mkdirSync(`${matchRecordPath(d, "m2")}.tmp`); // the tmp name is taken by a directory
+  expect(() => appendMatchTurn(d, "m2", turn("t2"))).toThrow();
+  expect(readFileSync(matchRecordPath(d, "m2"), "utf-8")).toBe(before);
+});
