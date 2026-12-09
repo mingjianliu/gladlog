@@ -233,6 +233,7 @@ import * as spellMechanics from "@gladlog/analysis/src/utils/spellMechanics";
 import * as spellRange from "@gladlog/analysis/src/utils/spellRange";
 import * as stats from "@gladlog/analysis/src/utils/stats";
 import * as stealthActionEnd from "@gladlog/analysis/src/utils/stealthActionEnd";
+import * as stealthControl from "@gladlog/analysis/src/utils/stealthControl";
 import * as summonKind from "@gladlog/analysis/src/utils/summonKind";
 import * as summonLife from "@gladlog/analysis/src/utils/summonLife";
 import * as summonOwner from "@gladlog/analysis/src/utils/summonOwner";
@@ -6864,6 +6865,12 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/utils/ccTargetState.ts`,
     symbol: "ccTargetBlockerIntervals",
     mod: ccTargetState,
+  },
+  // pipeline T559: the stealth runs a unit-targeted control is blocked by
+  {
+    file: `${A}/utils/stealthControl.ts`,
+    symbol: "stealthRunIntervals",
+    mod: stealthControl,
   },
   // fact6 D8 (F20): the immunity form; a control suggestion inside a
   // printed full immunity
