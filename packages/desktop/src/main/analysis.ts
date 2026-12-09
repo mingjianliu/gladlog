@@ -363,11 +363,20 @@ async function mapLimit<T, R>(
 /** In-flight file reads for the whole-library scans. */
 const SCAN_CONCURRENCY = 8;
 
+/** The part of a finding the cross-match views read (aggregate / notebook,
+ * findingKey). The scan keeps only this, so its memo does not hold every
+ * match's whole result in memory. */
+type ScannedFinding = Pick<Finding, "category" | "title" | "severity"> & {
+  explanation?: string;
+  eventIds?: string[];
+};
+
 type AnalyzedMatchDir = {
   /** Directory name under matchesDir (the round id for shuffle rounds). */
   dir: string;
-  /** The active slot, already checked against PROMPT_VERSION. */
-  slot: AnalysisSlot<AnalysisResult>;
+  /** The active slot, already checked against PROMPT_VERSION, reduced to
+   * what the whole-library views read. */
+  slot: { createdAt: number; result: { findings: ScannedFinding[] } };
   /** Language the slot was generated in (contentLangOfCacheFile of the file
    * that was read). */
   contentLang: Language;
@@ -410,6 +419,20 @@ type ShuffleRoundRef = {
  * process for the whole call (same class as the rebuildIndex freeze in
  * matchStore.ts). Output order is the readdir order; a directory with no
  * candidate file, a stale or unparsable cache is simply absent.
+ *
+ * Memoised per directory (T574, GH #226.3): the stats page and its notebook
+ * re-ran this scan on every entry, reading and parsing every analysis file
+ * (~150 ms at 1,100 analysed matches). A directory's row is kept with the
+ * stat signature of every file that decided it -- each candidate tried up to
+ * the chosen one (a missing or failing earlier candidate can become the
+ * chosen one), findingFlags.json, meta.json and the lobby's meta.json -- and
+ * is reused only while every signature is unchanged and the inputs (candidate
+ * paths, slot key, self-review switch, round ref) are the same. So an
+ * analysis write, a flag change, a meta rewrite by MatchStore (store, index
+ * rebuild), a deleted or a new match, a language switch (other candidate
+ * paths) and a new PROMPT_VERSION (a new process) all re-read, with no
+ * writer having to announce itself. The signature is taken before the read,
+ * so a write racing the read is seen by the next scan.
  */
 async function readAnalyzedMatchDirs(
   matchesDir: string,
@@ -417,6 +440,7 @@ async function readAnalyzedMatchDirs(
   legacySlotKey: string,
   selfReviewOn?: boolean,
   roundLobby?: Map<string, ShuffleRoundRef>,
+  memo?: ScanMemo,
 ): Promise<AnalyzedMatchDir[]> {
   let dirs: string[] = [];
   try {
@@ -424,98 +448,175 @@ async function readAnalyzedMatchDirs(
       (d) => !d.startsWith(".") && !d.startsWith("_"),
     );
   } catch {
+    memo?.clear();
     return [];
   }
-  const readJson = async (path: string): Promise<unknown> =>
-    JSON.parse(await fsp.readFile(path, "utf-8"));
   const rows = await mapLimit(
     dirs,
     SCAN_CONCURRENCY,
     async (dir): Promise<AnalyzedMatchDir | null> => {
-      // The first candidate whose active slot passes (codex A#6): a stale or
-      // corrupt file earlier in the list must not hide a valid one after it.
-      // "Passes" includes a stored result (codex F2#8), the same test
-      // getCached / readSlottedDoc apply: a current-version slot with
-      // `result: null` is skipped like a stale one.
-      let file: string | undefined;
-      let slot: AnalysisSlot<AnalysisResult> | null = null;
-      for (const f of candidates(dir)) {
-        try {
-          const found = currentSlot(
-            toSlottedDoc<AnalysisResult>(await readJson(f), legacySlotKey),
-            undefined,
-            selfReviewOn,
-          );
-          if (found?.result) {
-            file = f;
-            slot = found;
-            break;
-          }
-        } catch {
-          /* missing or corrupt: try the next candidate */
-        }
+      const round = roundLobby?.get(dir);
+      const paths = candidates(dir);
+      const key = JSON.stringify([
+        paths,
+        legacySlotKey,
+        selfReviewOn ?? null,
+        round ?? null,
+      ]);
+      const kept = memo?.get(dir);
+      if (kept && kept.key === key) {
+        const now = await Promise.all(kept.sigs.map(([p]) => fileSig(p)));
+        if (now.every((sig, i) => sig === kept.sigs[i]![1])) return kept.row;
       }
-      if (!file || !slot) return null;
-      try {
-        const base = join(matchesDir, dir);
-        let flags: Record<string, string> = {};
-        try {
-          flags = (await readJson(join(base, "findingFlags.json"))) as Record<
-            string,
-            string
-          >;
-        } catch {
-          /* no flags */
-        }
-        let meta: AnalyzedMatchDir["meta"] = null;
-        try {
-          meta = (await readJson(
-            join(base, "meta.json"),
-          )) as AnalyzedMatchDir["meta"];
-        } catch {
-          /* no meta: callers fall back to the directory name */
-        }
-        // A shuffle round (GH #255 M4): rounds 2+ have no meta.json of their
-        // own — read the lobby's (stored under round 1's id) — and every
-        // round, round 1 included, takes its own start time and outcome: the
-        // lobby meta carries the lobby's start and overall result. The id
-        // stays this directory (flags are keyed there); `lobbyId` +
-        // `roundIndex` are what opens the round.
-        const round = roundLobby?.get(dir);
-        if (round) {
-          if (!meta) {
-            try {
-              meta = (await readJson(
-                join(matchesDir, round.lobbyId, "meta.json"),
-              )) as NonNullable<AnalyzedMatchDir["meta"]>;
-            } catch {
-              /* lobby meta unreadable: the round's own facts below still hold */
-            }
-          }
-          const { result: _lobbyResult, ...rest } = meta ?? {};
-          meta = {
-            ...rest,
-            id: dir,
-            ...(round.startTime != null ? { startTime: round.startTime } : {}),
-            ...(round.win != null ? { result: round.win ? "Win" : "Lose" } : {}),
-            lobbyId: round.lobbyId,
-            roundIndex: round.index,
-          };
-        }
-        return {
-          dir,
-          slot,
-          contentLang: contentLangOfCacheFile(file),
-          flags,
-          meta,
-        };
-      } catch {
-        /* skip corrupt files */
-        return null;
-      }
+      const sigs: Array<[string, FileSig]> = [];
+      const readJson = async (path: string): Promise<unknown> => {
+        const sig = await fileSig(path);
+        sigs.push([path, sig]);
+        if (sig === MISSING_FILE) throw new Error(`missing ${path}`);
+        return JSON.parse(await fsp.readFile(path, "utf-8"));
+      };
+      const row = await readAnalyzedMatchDir(
+        matchesDir,
+        dir,
+        paths,
+        legacySlotKey,
+        selfReviewOn,
+        round,
+        readJson,
+      );
+      memo?.set(dir, { key, sigs, row });
+      return row;
     },
   );
+  if (memo) {
+    const present = new Set(dirs);
+    for (const dir of [...memo.keys()]) if (!present.has(dir)) memo.delete(dir);
+  }
   return rows.filter((r): r is AnalyzedMatchDir => r !== null);
+}
+
+/** A file's identity for the scan memo: MISSING_FILE, or its change time,
+ * modification time (both ns), size and inode. Every writer here replaces
+ * the file (tmp + rename: a new inode) or rewrites it (new mtime / ctime). */
+type FileSig = string;
+const MISSING_FILE: FileSig = "-";
+async function fileSig(path: string): Promise<FileSig> {
+  try {
+    const s = await fsp.stat(path, { bigint: true });
+    return `${s.ctimeNs}:${s.mtimeNs}:${s.size}:${s.ino}`;
+  } catch {
+    return MISSING_FILE;
+  }
+}
+
+/** readAnalyzedMatchDirs' per-directory memo, one per scan kind (a service
+ * owns it): the row, the inputs it was computed for, and the signature of
+ * every file it read, in read order. */
+type ScanMemo = Map<
+  string,
+  { key: string; sigs: Array<[string, FileSig]>; row: AnalyzedMatchDir | null }
+>;
+
+/** One directory of readAnalyzedMatchDirs, read through `readJson` (which
+ * records each file's signature and throws on a missing file). */
+async function readAnalyzedMatchDir(
+  matchesDir: string,
+  dir: string,
+  paths: string[],
+  legacySlotKey: string,
+  selfReviewOn: boolean | undefined,
+  round: ShuffleRoundRef | undefined,
+  readJson: (path: string) => Promise<unknown>,
+): Promise<AnalyzedMatchDir | null> {
+  // The first candidate whose active slot passes (codex A#6): a stale or
+  // corrupt file earlier in the list must not hide a valid one after it.
+  // "Passes" includes a stored result (codex F2#8), the same test
+  // getCached / readSlottedDoc apply: a current-version slot with
+  // `result: null` is skipped like a stale one.
+  let file: string | undefined;
+  let slot: AnalysisSlot<AnalysisResult> | null = null;
+  for (const f of paths) {
+    try {
+      const found = currentSlot(
+        toSlottedDoc<AnalysisResult>(await readJson(f), legacySlotKey),
+        undefined,
+        selfReviewOn,
+      );
+      if (found?.result) {
+        file = f;
+        slot = found;
+        break;
+      }
+    } catch {
+      /* missing or corrupt: try the next candidate */
+    }
+  }
+  if (!file || !slot) return null;
+  try {
+    const base = join(matchesDir, dir);
+    let flags: Record<string, string> = {};
+    try {
+      flags = (await readJson(join(base, "findingFlags.json"))) as Record<
+        string,
+        string
+      >;
+    } catch {
+      /* no flags */
+    }
+    let meta: AnalyzedMatchDir["meta"] = null;
+    try {
+      meta = (await readJson(
+        join(base, "meta.json"),
+      )) as AnalyzedMatchDir["meta"];
+    } catch {
+      /* no meta: callers fall back to the directory name */
+    }
+    // A shuffle round (GH #255 M4): rounds 2+ have no meta.json of their
+    // own — read the lobby's (stored under round 1's id) — and every
+    // round, round 1 included, takes its own start time and outcome: the
+    // lobby meta carries the lobby's start and overall result. The id
+    // stays this directory (flags are keyed there); `lobbyId` +
+    // `roundIndex` are what opens the round.
+    if (round) {
+      if (!meta) {
+        try {
+          meta = (await readJson(
+            join(matchesDir, round.lobbyId, "meta.json"),
+          )) as NonNullable<AnalyzedMatchDir["meta"]>;
+        } catch {
+          /* lobby meta unreadable: the round's own facts below still hold */
+        }
+      }
+      const { result: _lobbyResult, ...rest } = meta ?? {};
+      meta = {
+        ...rest,
+        id: dir,
+        ...(round.startTime != null ? { startTime: round.startTime } : {}),
+        ...(round.win != null ? { result: round.win ? "Win" : "Lose" } : {}),
+        lobbyId: round.lobbyId,
+        roundIndex: round.index,
+      };
+    }
+    const findings: ScannedFinding[] = (slot.result.findings ?? []).map(
+      (f) => ({
+        category: f.category,
+        title: f.title,
+        severity: f.severity,
+        ...(f.explanation !== undefined ? { explanation: f.explanation } : {}),
+        ...(f.eventIds !== undefined ? { eventIds: f.eventIds } : {}),
+      }),
+    );
+    return {
+      dir,
+      slot: { createdAt: slot.createdAt, result: { findings } },
+      contentLang: contentLangOfCacheFile(file),
+      flags,
+      meta,
+    };
+  } catch {
+    /* skip corrupt files */
+    return null;
+  }
 }
 
 /**
@@ -714,6 +815,10 @@ export function createAnalysisService(deps: {
   // awaiting its backend at that point. With per-match counting the next
   // round would be handed 1 again and that stale round, holding 1 as well,
   // would judge itself current and write/emit its old result.
+  // readAnalyzedMatchDirs' memos (T574): one for the cross-match views
+  // (aggregate / notebook share their inputs), one for listAnalyzed.
+  const crossMatchScanMemo: ScanMemo = new Map();
+  const analyzedScanMemo: ScanMemo = new Map();
   const generations = new Map<string, number>();
   let genSeq = 0;
   const nextGen = (matchId: string) => {
@@ -1884,6 +1989,7 @@ export function createAnalysisService(deps: {
         "legacy:unknown",
         undefined,
         deps.roundLobbies?.(),
+        crossMatchScanMemo,
       );
       const byCategory = new Map<
         string,
@@ -1987,6 +2093,7 @@ export function createAnalysisService(deps: {
         "legacy:unknown",
         undefined,
         deps.roundLobbies?.(),
+        crossMatchScanMemo,
       );
       type Entry = {
         matchId: string;
@@ -2112,6 +2219,7 @@ export function createAnalysisService(deps: {
         currentSlotKey(settings),
         settings.aiSelfReview === true,
         deps.roundLobbies?.(),
+        analyzedScanMemo,
       );
       // getCached returns `slot.result`, so a current slot whose stored
       // result is missing was never "analyzed" for the batch either.
