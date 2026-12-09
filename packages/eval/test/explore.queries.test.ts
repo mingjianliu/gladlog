@@ -1,6 +1,4 @@
 // packages/eval/test/explore.queries.test.ts
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 
 import {
   cdAvailableAt,
@@ -15,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import { runQuery } from "../src/explore/matchExplore";
 import {
   DEFAULT_MATCH_DIR,
+  hasStoredMatches,
   loadIndex,
   loadLegacyRound,
   pickRows,
@@ -140,7 +139,7 @@ describe("cdSecondsUntilReady parity with cdAvailableAt", () => {
   });
 });
 
-const hasLibrary = existsSync(join(DEFAULT_MATCH_DIR, "_index.ndjson"));
+const hasLibrary = hasStoredMatches(DEFAULT_MATCH_DIR);
 
 describe.skipIf(!hasLibrary)("runQuery against real library", () => {
   it("all 11 subcommands run clean on a real >120s round (mana/drink exercise the real raw.txt path via readRawText+parseRawStreams, same as the CLI shell)", async () => {

@@ -1,5 +1,5 @@
 // packages/eval/test/explore.storeAccess.test.ts
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_MATCH_DIR,
+  hasStoredMatches,
   loadIndex,
   loadLegacyRound,
   overviewLines,
@@ -75,7 +76,7 @@ describe("readRawText (BACKLOG #26 Task 5)", () => {
   });
 });
 
-const hasLibrary = existsSync(join(DEFAULT_MATCH_DIR, "_index.ndjson"));
+const hasLibrary = hasStoredMatches(DEFAULT_MATCH_DIR);
 
 describe.skipIf(!hasLibrary)("storeAccess against real library", () => {
   it("loads a real round and renders an overview", async () => {
@@ -115,3 +116,21 @@ describe.skipIf(!hasLibrary)(
     });
   },
 );
+
+describe("hasStoredMatches (T648)", () => {
+  it("no index → false; an index with no match → false; one match → true", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gl-has-"));
+    expect(hasStoredMatches(dir)).toBe(false);
+    writeFileSync(join(dir, "_index.ndjson"), "");
+    expect(hasStoredMatches(dir)).toBe(false);
+    writeFileSync(join(dir, "_index.ndjson"), "\n");
+    expect(hasStoredMatches(dir)).toBe(false);
+    writeFileSync(
+      join(dir, "_index.ndjson"),
+      JSON.stringify({ id: "m1" }) + "\n",
+    );
+    expect(hasStoredMatches(dir)).toBe(true);
+    writeFileSync(join(dir, "_index.ndjson"), "{not json\n");
+    expect(hasStoredMatches(dir)).toBe(false);
+  });
+});

@@ -23,7 +23,7 @@
  * `isHealerSpec`) rather than re-deriving any of their logic, and per the
  * plan's global constraint, eval never imports `@gladlog/desktop`.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -73,6 +73,18 @@ interface StoredMetaRow {
  * module header). Row order in the returned array is otherwise whatever
  * `Map` iteration gives (insertion order of first-seen id); callers that
  * need a specific order (recency, filtering) go through `pickRows`. */
+/** The library has an index that lists at least one match — what the tests
+ * that read the local library need (T648: a Mac with an empty library has
+ * the index file but no match in it). */
+export function hasStoredMatches(matchesDir: string): boolean {
+  if (!existsSync(join(matchesDir, "_index.ndjson"))) return false;
+  try {
+    return loadIndex(matchesDir).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function loadIndex(matchesDir: string): StoredMetaRow[] {
   const text = readFileSync(join(matchesDir, "_index.ndjson"), "utf8").trim();
   const byId = new Map<string, StoredMetaRow>();
