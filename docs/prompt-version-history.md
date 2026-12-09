@@ -9845,3 +9845,21 @@ fully staged match is no longer deleted when the app stops before moving
 it into place (T600, GH #214). Eval: Airborne Irritant's Blind holder
 pricing (3.25 s) drops its corpusPending flag on the archive's holder
 split (T595).
+
+v725 (2026-12-09; pipeline B288b: T522 T569 T579 T647): a [HEALING] block's
+last `(round over)` bucket that would print narrower than 1 s folds into
+the bucket before it, which then reads to the round's end (T522, R166 /
+R205); the round-over legend gains the fold sentence (R207). On 605 |
+1215 this changes 9 | 4 [HEALING] lines, and the legend appears in the
+77 | 54 prompts that have a round-over block. Coach Q&A (not the analysis
+prompt): each question carries an instruction for a final analysis-steps
+block, which is cut from the shown answer and stored with its confirmed
+citations in the per-match review record (T569, GH #262, R191 / R208).
+Kick-eaten menu rows: on an acted / switched row the postKick own-cooldown
+clauses ("outside the locked school", "a spell the lock does not stop",
+"inside a later / still inside an earlier kick's lockout") list only the
+presses before the lock's end, like the in-school list; the idle form
+still covers the whole window (T647, R203, GH #268 D2). Hard gate
+checkKickEatenOwnCdInsideLockout: 605 91 | 1215 124 -> 0 | 0, with 62 |
+70 kick-eaten menu rows changed. Tests only: the streaming log simulator
+runs staged-match recovery at every start (T579, GH #151).
