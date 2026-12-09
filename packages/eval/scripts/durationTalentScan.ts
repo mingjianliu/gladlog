@@ -69,7 +69,7 @@ import {
   readManifest,
   unreadableLog,
 } from "../src/corpus/logLines";
-import { casterUnitOf } from "./lib/auraRuns";
+import { casterUnitOfAuraRow } from "./lib/auraRuns";
 import { arg } from "./lib/cli";
 
 const manifest = arg("--manifest", "");
@@ -246,7 +246,8 @@ for (const f of files) {
           const d = Math.round(((t - o.t) / 1000) * 2) / 2;
           if (d < 0 || d > 120) continue;
           // a summon's aura is its owner's cell (buffDurationScan's reading)
-          const cellKey = `${casterUnitOf(legacy.units as Record<string, { id: string; info?: unknown; ownerId?: string }>, e.srcUnitId)?.id ?? e.srcUnitId ?? ""}|${spellId}`;
+          // …and a source-less zone's the player who pressed it (T594)
+          const cellKey = `${casterUnitOfAuraRow(legacy.units as Record<string, { id: string; info?: unknown; ownerId?: string }>, e.srcUnitId, spellId, o.t)?.id ?? e.srcUnitId ?? ""}|${spellId}`;
           const h = hist.get(cellKey) ?? new Map<number, number>();
           h.set(d, (h.get(d) ?? 0) + 1);
           hist.set(cellKey, h);

@@ -34,7 +34,6 @@
 import { writeFileSync } from "node:fs";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import tooltips from "@gladlog/analysis/src/data/talentDurationTooltipsGenerated.json";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
@@ -46,6 +45,7 @@ import {
   readManifest,
   unreadableLog,
 } from "../src/corpus/logLines";
+import { casterUnitOfAuraRow } from "./lib/auraRuns";
 
 interface Entry {
   talentSpellId: string;
@@ -132,44 +132,15 @@ const accOf = (w: { e: Entry; base: number; key: string }, auraId: string) => {
   return a;
 };
 
-/** a nil-source aura's press: a SUCCESS of its name this long before it */
-const NIL_SOURCE_PRESS_LEAD_MS = 1000;
-const NIL_GUID = "0000000000000000";
-/**
- * Whose talents price an application (pipeline T14, GH #123.2): the source
- * player; a summon's owner (the parse's `ownerId` of the source GUID); for a
- * row the log writes with no source at all (Anti-Magic Zone's 145629 is
- * `0000000000000000,nil` on every APPLIED) the one player whose
- * SPELL_CAST_SUCCESS of a spell of the aura's English name came within
- * `NIL_SOURCE_PRESS_LEAD_MS` before it — none or two, and it is nobody's.
- * Before this the zone had no holder and no non-holder, so Assimilation's
- * +2 s was never measured.
- */
-function casterOf(
+/** Whose talents price an application (pipeline T14, GH #123.2): the shared
+ * `casterUnitOfAuraRow` — the source player, a summon's owner, or for a
+ * source-less row the one player who pressed the aura's name just before. */
+const casterOf = casterUnitOfAuraRow as (
   units: Record<string, any>,
   srcUnitId: string | undefined,
   auraId: string,
   appliedAt: number,
-): any {
-  const src = units[srcUnitId ?? ""];
-  if (src?.info) return src;
-  if (src?.ownerId) return units[src.ownerId];
-  if (srcUnitId && srcUnitId !== NIL_GUID) return undefined;
-  const name = getEnglishSpellName(auraId, "");
-  if (!name) return undefined;
-  const pressers = Object.values(units).filter(
-    (u: any) =>
-      u.info &&
-      (u.spellCastEvents ?? []).some(
-        (c: any) =>
-          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-          appliedAt - c.logLine.timestamp >= 0 &&
-          appliedAt - c.logLine.timestamp <= NIL_SOURCE_PRESS_LEAD_MS &&
-          getEnglishSpellName(c.spellId ?? "", "") === name,
-      ),
-  );
-  return pressers.length === 1 ? pressers[0] : undefined;
-}
+) => any;
 
 const files = readManifest(manifest).filter((_, i) => i % every === 0);
 let rounds = 0;

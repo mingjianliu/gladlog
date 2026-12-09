@@ -11,6 +11,7 @@
  * one). Only clean, ended runs come back. `buffDurationScan --per-app` reads these.
  */
 import { sourcePressedAuraNear } from "@gladlog/analysis/src/data/castEffectAuras";
+import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   appliedRestatesRun,
   chargelessRestatementReader,
@@ -197,6 +198,57 @@ export function casterUnitOf<U extends { info?: unknown; ownerId?: string }>(
   const src = units[srcUnitId ?? ""];
   if (src?.info) return src;
   return src?.ownerId ? units[src.ownerId] : src;
+}
+
+/** How long before a source-less aura's APPLIED its press is logged
+ * (`casterUnitOfAuraRow`). */
+export const NIL_SOURCE_PRESS_LEAD_MS = 1000;
+const NIL_GUID = "0000000000000000";
+
+/**
+ * The player behind one APPLIED row of an aura: `casterUnitOf` (the source,
+ * or a summon's owner), and for a row the log writes with no source at all
+ * (Anti-Magic Zone's 145629 is `0000000000000000,nil` on every APPLIED) the
+ * one player whose SPELL_CAST_SUCCESS of a spell of the aura's English name
+ * came within `NIL_SOURCE_PRESS_LEAD_MS` before it — none or two, and it is
+ * nobody's. One reading for `talentDurationVerify`, `durationTalentScan` and
+ * `buffDurationScan` (pipeline T594, GH #123.1a: the two scans keyed the
+ * zone's cells on an empty source, so Assimilation's +2 s had 0 holder and
+ * 0 non-holder cells there while the verifier measured it).
+ */
+export function casterUnitOfAuraRow<
+  U extends {
+    info?: unknown;
+    ownerId?: string;
+    spellCastEvents?: ReadonlyArray<{
+      spellId?: string | null;
+      logLine: { event: string; timestamp: number };
+    }>;
+  },
+>(
+  units: Record<string, U>,
+  srcUnitId: string | undefined,
+  auraId: string,
+  appliedAtMs: number,
+): U | undefined {
+  const src = units[srcUnitId ?? ""];
+  if (src?.info) return src;
+  if (src?.ownerId) return units[src.ownerId];
+  if (srcUnitId && srcUnitId !== NIL_GUID) return undefined;
+  const name = getEnglishSpellName(auraId, "");
+  if (!name) return undefined;
+  const pressers = Object.values(units).filter(
+    (u) =>
+      u.info &&
+      (u.spellCastEvents ?? []).some(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          appliedAtMs - c.logLine.timestamp >= 0 &&
+          appliedAtMs - c.logLine.timestamp <= NIL_SOURCE_PRESS_LEAD_MS &&
+          getEnglishSpellName(c.spellId ?? "", "") === name,
+      ),
+  );
+  return pressers.length === 1 ? pressers[0] : undefined;
 }
 
 /**

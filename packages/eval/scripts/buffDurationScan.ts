@@ -61,6 +61,7 @@ import {
 import {
   builderNewApplication,
   casterUnitOf,
+  casterUnitOfAuraRow,
   cleanAuraRuns,
   pressedAtApplication,
 } from "./lib/auraRuns";
@@ -521,7 +522,13 @@ for (const f of files) {
           if (!o || !o.clean) continue;
           const d = Math.round(((t - o.t) / 1000) * 2) / 2;
           if (d < 0 || d > 120) continue;
-          const src = casterUnitOf(legacy.units, a.srcUnitId);
+          // a source-less zone is its presser's cell (T594, GH #123.1a)
+          const src = casterUnitOfAuraRow(
+            legacy.units,
+            a.srcUnitId,
+            spellId,
+            o.t,
+          );
           if (!src?.info) continue;
           const lh = lifetimes.get(spellId) ?? new Map<number, number>();
           lh.set(d, (lh.get(d) ?? 0) + 1);
