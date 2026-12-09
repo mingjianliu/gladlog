@@ -1072,15 +1072,44 @@ export function wallRefusedAttackOf(
    * millisecond logged before it met no aura (`isLoggedOutsideAuraRows`) */
   openRow?: IAuraCloseRow,
 ): boolean {
+  return (
+    wallRefusedAttackRows(
+      res,
+      attackers,
+      targetId,
+      fromMs,
+      toMs,
+      isDamaging,
+      closeRow,
+      openRow,
+    ).length > 0
+  );
+}
+
+/** The rows `wallRefusedAttackOf` counts as refused attacks, in the
+ * attackers' order (pipeline T623, user ruling R175 = (c) 2026-12-09: each
+ * refused hit gets an estimated amount, `refusedHitEstimate`). */
+export function wallRefusedAttackRows<
+  M extends NonNullable<ICombatUnit["missesOut"]>[number],
+>(
+  res: Pick<IResolvedMitigation, "components" | "spellId"> | undefined,
+  attackers: ReadonlyArray<{ missesOut?: readonly M[] }>,
+  targetId: string,
+  fromMs: number,
+  toMs: number,
+  isDamaging: (spellId: string) => boolean | undefined,
+  closeRow?: IAuraCloseRow,
+  openRow?: IAuraCloseRow,
+): M[] {
   const immunities = (res?.components ?? []).filter(
     (c) => c.kind === "immunity",
   );
   const meleeWall =
     res !== undefined &&
     MITIGATION_VERDICTS[res.spellId]?.nonMeleeVerdict !== undefined;
-  if (immunities.length === 0 && !meleeWall) return false;
-  return attackers.some((u) =>
-    (u.missesOut ?? []).some((m) => {
+  if (immunities.length === 0 && !meleeWall) return [];
+  return attackers.flatMap((u) =>
+    (u.missesOut ?? []).filter((m) => {
       if (
         m.destUnitId !== targetId ||
         m.logLine.timestamp < fromMs ||

@@ -53,6 +53,7 @@ import {
   extractKillAttempts,
   killAttemptDamageBySchoolOf,
   killAttemptImmunityInWindow,
+  killAttemptImmunityShareCovers,
   killAttemptImmunityUpTimeReadingOf,
   killCreditEndMs,
   stealthEndedByHitInRound,
@@ -66,13 +67,47 @@ import { type IRoundCtx, nameOf, secOf } from "./ctx";
 export const CHECKS = [
   "killAttemptImmunityCoverage",
   "killAttemptImmunityEmptyShare",
+  "killAttemptImmunityRefusalEstimate",
+  "killAttemptRefusalNoneEstimate",
+  "killAttemptRefusalNoneVerdict",
 ] as const;
 /** R165 (user ruling 2026-12-05): an inventory of the attempts whose
  * immunity had nothing land over its up-time — the ones R165 decides by a
  * refusal. No row of it says a line is false. */
 export const MEASURED_ONLY: ReadonlySet<string> = new Set([
   "killAttemptImmunityEmptyShare",
+  "killAttemptImmunityRefusalEstimate",
+  "killAttemptRefusalNoneEstimate",
+  "killAttemptRefusalNoneVerdict",
 ]);
+
+/** T623: the whole hits (amount + its own absorbed) of `spellKey` ("" = a
+ * swing) by `srcUnitId` in the archive's rounds other than this one, on any
+ * unit — `refusedHitEstimate`'s round reading over the other rounds */
+function otherRoundHits(
+  ctx: IRoundCtx,
+  srcUnitId: string,
+  spellKey: string,
+): number[] {
+  const out: number[] = [];
+  const key = (id: unknown) =>
+    !id || String(id) === "0" ? "" : String(id);
+  ctx.archiveRounds().forEach((r, i) => {
+    if (!r || i === ctx.round - 1) return;
+    for (const u of Object.values(r.units ?? {}) as any[])
+      for (const d of u.damageOut ?? [])
+        if (d.srcUnitId === srcUnitId && key(d.spellId) === spellKey) {
+          const whole = Math.abs(d.amount ?? 0) + (d.absorbed ?? 0);
+          if (whole > 0) out.push(whole);
+        }
+  });
+  return out;
+}
+function medianOfHits(xs: readonly number[]): number {
+  const v = [...xs].sort((a, b) => a - b);
+  const mid = v.length >> 1;
+  return v.length % 2 ? v[mid]! : (v[mid - 1]! + v[mid]!) / 2;
+}
 
 /** 1 = from m:ss, 2 = to m:ss, 3 = target, 4 = the FAILED segment */
 const KILL_ATTEMPT_FAILED =
@@ -163,6 +198,72 @@ export function run(ctx: IRoundCtx): void {
         Math.round(fromMs),
         `${target.name}:${m[1]}`,
         `${target.name} [${m[1]}–${m[2]}]: nothing landed while ${empty.map((iv) => `${nameOf(iv.spellId, iv.spellName ?? "")} ${iv.fromS.toFixed(3)}`).join(", ")} was up; refused an attack: ${refused.length > 0 ? "yes" : "no"}`,
+        l,
+      );
+    }
+    // T623 (R175 = c, measured only): the immunities with damage landed
+    // that refused attacks, whether the estimates turned the verdict, and
+    // where each estimate came from (`refusedHitEstimate`)
+    for (const iv of immunities) {
+      const rd = readings.get(iv)!;
+      const est = rd.refusedEstimates ?? [];
+      if (est.length === 0) continue;
+      ctx.bump("killAttemptImmunityRefusalEstimate");
+      const n = (k: string) => est.filter((e) => e.source === k).length;
+      ctx.violate(
+        "killAttemptImmunityRefusalEstimate",
+        rd.covers === rd.coversWithoutRefusals
+          ? `same verdict (${rd.covers ? "covers" : "no cover"})`
+          : rd.covers
+            ? "turns to covers"
+            : "turns to no cover",
+        Math.round(fromMs),
+        `${target.name}:${m[1]}:${iv.spellId}:${iv.fromS.toFixed(3)}`,
+        `${target.name} [${m[1]}–${m[2]}] ${nameOf(iv.spellId, iv.spellName ?? "")} ${iv.fromS.toFixed(3)}: ${est.length} refused (${n("round")} round, ${n("corpus")} corpus, ${n("none")} none) ≈ ${Math.round(est.reduce((a, e) => a + e.amount, 0) / 1000)}k: ${est.map((e) => `${nameOf(e.spellId, "") || "melee"} ${Math.round(e.amount / 1000)}k ${e.source}`).join(", ")}`,
+        l,
+      );
+    }
+    // T623 (measured only): would the source's landed hits of the same
+    // spell in the shuffle's OTHER rounds fill a 'none' estimate, and would
+    // that turn the verdict — the match-level fallback the prompt builder
+    // cannot read (it sees one round); swings apart
+    for (const iv of immunities) {
+      const rd = readings.get(iv)!;
+      const none = (rd.refusedEstimates ?? []).filter(
+        (e) => e.source === "none",
+      );
+      if (none.length === 0 || !rd.share) continue;
+      let filled = 0;
+      for (const e of none) {
+        const hits = otherRoundHits(ctx, e.srcUnitId, e.spellId);
+        ctx.bump("killAttemptRefusalNoneEstimate");
+        ctx.violate(
+          "killAttemptRefusalNoneEstimate",
+          `${e.spellId === "" ? "swing" : "spell"}: ${hits.length > 0 ? "another round fills it" : "no other round has it"}`,
+          e.atMs,
+          `${target.name}:${m[1]}:${iv.spellId}:${e.srcUnitId}:${e.atMs}`,
+          `${target.name} [${m[1]}–${m[2]}] ${nameOf(iv.spellId, iv.spellName ?? "")}: refused ${nameOf(e.spellId, "") || "melee"} from ${e.srcUnitId}${hits.length > 0 ? ` — other rounds' median ${Math.round(medianOfHits(hits) / 1000)}k over ${hits.length} hits` : ""}`,
+          l,
+        );
+        if (hits.length > 0) filled += medianOfHits(hits);
+      }
+      const base = (rd.refusedEstimates ?? []).reduce(
+        (a, e) => a + e.amount,
+        0,
+      );
+      const would = killAttemptImmunityShareCovers(
+        rd.share.covered + base + filled,
+        rd.share.total + base + filled,
+      );
+      ctx.bump("killAttemptRefusalNoneVerdict");
+      ctx.violate(
+        "killAttemptRefusalNoneVerdict",
+        would === rd.covers
+          ? "same verdict with other rounds"
+          : `other rounds would turn it to ${would ? "covers" : "no cover"}`,
+        Math.round(fromMs),
+        `${target.name}:${m[1]}:${iv.spellId}:${iv.fromS.toFixed(3)}`,
+        `${target.name} [${m[1]}–${m[2]}] ${nameOf(iv.spellId, iv.spellName ?? "")}: ${none.length} 'none' estimates, verdict ${rd.covers ? "covers" : "no cover"} (${rd.coversWithoutRefusals ? "covers" : "no cover"} before the estimates)`,
         l,
       );
     }

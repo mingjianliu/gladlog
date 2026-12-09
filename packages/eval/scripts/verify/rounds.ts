@@ -82,6 +82,10 @@ export interface IContext {
   /** the archive's lines (`text.split("\n")` of the whole file — never the
    * text itself: a log past V8's string limit has none, GH #228 / T451) */
   fileLines: () => readonly string[];
+  /** every round of the archive as logged (`toLegacyMatch`, uncut), in
+   * order — a Solo Shuffle's other rounds (pipeline T623's measured-only
+   * would-fill count); built on first ask, once per archive */
+  archiveRounds: () => readonly any[];
 }
 
 interface IRound {
@@ -267,6 +271,7 @@ export function forEachContext(
   let cacheKey = "";
   let items: GladMatch[] = [];
   let fileLines: string[] = [];
+  let archiveRounds: any[] | undefined;
   /** why the cached archive gave no rounds, when reading it failed */
   let archiveError: string | undefined;
   /** how many rounds the cached archive's parse gave */
@@ -317,12 +322,14 @@ export function forEachContext(
         // "(archive)", the same words as a missing round)
         const lines = timed("walk: read and gunzip", () => readLogLines(path));
         fileLines = lines;
+        archiveRounds = undefined;
         items = timed("walk: parse", () => parseLines(lines));
         parsedRounds = items.length;
       } catch (e) {
         parsedRounds = 0;
         items = [];
         fileLines = [];
+        archiveRounds = undefined;
         archiveError = e instanceof Error ? e.message : String(e);
         // stated as unmapped, which the parent aggregates and fails on: a
         // worker exiting 1 here read as a dead worker (codex
@@ -428,6 +435,14 @@ export function forEachContext(
       },
       rawAbsolute: () => rawStreamsOfLines(fileLines),
       fileLines: () => fileLines,
+      archiveRounds: () =>
+        (archiveRounds ??= items.map((it) => {
+          try {
+            return toLegacyMatch({ ...it, rawLines: [] } as GladMatch);
+          } catch {
+            return undefined;
+          }
+        })),
     });
     if (lastOwner.get(`${f.shard}:${f.fileNo}:${f.round}`) === i) {
       rounds.delete(f.round);

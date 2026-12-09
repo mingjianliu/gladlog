@@ -77,6 +77,7 @@ import {
   strongestComponentPct,
 } from "../data/mitigationComponents";
 import { immunityMaskStopsSchool } from "../data/mitigationData";
+import { refusedHitCorpusMedian } from "../data/refusedHitCorpusMedian";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import {
   ENEMY_AREA_SAVE_IDS,
@@ -93,6 +94,7 @@ import {
   petsOf,
   roundDamageEvidenceOf,
   wallRefusedAttackOf,
+  wallRefusedAttackRows,
 } from "./burstLedger";
 import { enemySourceIds, silenceIntervals } from "./cannotCastIntervals";
 import { isPressHitRow, pressRefusedImmuneOn } from "./castMissRows";
@@ -1956,18 +1958,46 @@ export function killAttemptSchoolSaveCovers(
 export function killAttemptImmunityCovers(
   spellId: string,
   damageBySchool: () => Record<string, number>,
+  /** T623 (R175 = c): the estimated amount of the attacks it refused, in
+   * its schools (`refusedHitEstimate`) — in the share and in the total */
+  refusedInSchool = 0,
 ): boolean {
-  const mask = limitedImmunitySchoolMask(spellId);
-  if (mask === undefined) return true;
+  if (limitedImmunitySchoolMask(spellId) === undefined) return true;
+  const { covered, total } = killAttemptImmunityShare(
+    spellId,
+    damageBySchool(),
+  );
+  return killAttemptImmunityShareCovers(
+    covered + refusedInSchool,
+    total + refusedInSchool,
+  );
+}
+
+/** `killAttemptImmunityCovers`' share: the damage of `bySchool` in the
+ * immunity's schools (every school of a hit stopped) and the total. */
+export function killAttemptImmunityShare(
+  spellId: string,
+  bySchool: Record<string, number>,
+): { covered: number; total: number } {
+  const mask = limitedImmunitySchoolMask(spellId) ?? 0;
   let total = 0;
   let covered = 0;
-  for (const [school, amount] of Object.entries(damageBySchool())) {
+  for (const [school, amount] of Object.entries(bySchool)) {
     total += amount;
     // a hit of no known school (0x0) is in no immunity's share (codex
     // 85-tk-L9-T505-2: the empty mask passes the every-school test)
     const s = Number(school);
     if (s > 0 && immunityMaskStopsSchool(mask, s)) covered += amount;
   }
+  return { covered, total };
+}
+
+/** The A30 bar on a share: covered at least `SCHOOL_SAVE_MIN_SHARE` of the
+ * total (no damage: covers). scan5 t380 re-weighs with it. */
+export function killAttemptImmunityShareCovers(
+  covered: number,
+  total: number,
+): boolean {
   return total > 0 ? covered / total >= SCHOOL_SAVE_MIN_SHARE : true;
 }
 
@@ -2026,6 +2056,76 @@ export interface IKillAttemptImmunityUpTimeReading {
   covers: boolean;
   emptyShare: boolean;
   refused?: boolean;
+  /** T623 (R175 = c): with damage landed, the attacks it refused over its
+   * up-span and the amount each was estimated at */
+  refusedEstimates?: IRefusedHitEstimate[];
+  /** …and the verdict R133's share alone gave (before the estimates) */
+  coversWithoutRefusals?: boolean;
+  /** …and R133's share over the up-span before the estimates: the damage
+   * in the immunity's schools and the total (scan5 t380 re-weighs it) */
+  share?: { covered: number; total: number };
+}
+
+/** T623: one refused hit and the amount it is estimated at. `round`: the
+ * median whole hit (landed plus absorbed) of the same spell from the same
+ * source in this round; `corpus`: the spell's corpus median
+ * (`REFUSED_HIT_CORPUS_MEDIAN`); `none`: neither — it adds nothing. */
+export interface IRefusedHitEstimate {
+  spellId: string;
+  srcUnitId: string;
+  atMs: number;
+  amount: number;
+  source: "round" | "corpus" | "none";
+}
+
+/** The median of `xs` (non-empty). */
+function medianOf(xs: readonly number[]): number {
+  const v = [...xs].sort((a, b) => a - b);
+  const mid = v.length >> 1;
+  return v.length % 2 ? v[mid]! : (v[mid - 1]! + v[mid]!) / 2;
+}
+
+/**
+ * Pipeline T623 (GH #268 A4, user ruling R175 = (c), 2026-12-09 「给被挡的
+ * 攻击估一个伤害再算占比」): a hit an immunity refused carries no amount; it is
+ * estimated at the median landed amount of that same attack — the same
+ * spell (a swing: the same source's swings) from the same source, over the
+ * round's landed hits of it on any unit, each the whole hit (`amount` plus
+ * the row's own `absorbed`) — and, when the source landed none, at the
+ * spell's corpus median (`corpusMedian`); a swing has no corpus median.
+ * The rows are the attackers' (a pet's hits sit in its owner's
+ * `damageOut` under the pet's id).
+ */
+export function refusedHitEstimate(
+  row: {
+    spellId?: string;
+    srcUnitId?: string;
+    logLine: { timestamp: number; event: string };
+  },
+  attackers: ReadonlyArray<Pick<ICombatUnit, "damageOut">>,
+  corpusMedian: (spellId: string) => number | undefined = refusedHitCorpusMedian,
+): IRefusedHitEstimate {
+  const swing = (row.logLine.event as string).startsWith("SWING");
+  const key = (id: string | undefined) => (!id || id === "0" ? "" : id);
+  const spellKey = swing ? "" : key(row.spellId);
+  const base = {
+    spellId: spellKey,
+    srcUnitId: row.srcUnitId ?? "",
+    atMs: row.logLine.timestamp,
+  };
+  const hits: number[] = [];
+  for (const u of attackers)
+    for (const d of u.damageOut ?? [])
+      if (d.srcUnitId === row.srcUnitId && key(d.spellId) === spellKey) {
+        const whole = Math.abs(d.amount) + (d.absorbed ?? 0);
+        if (whole > 0) hits.push(whole);
+      }
+  if (hits.length > 0)
+    return { ...base, amount: medianOf(hits), source: "round" };
+  const c = spellKey === "" ? undefined : corpusMedian(spellKey);
+  return c !== undefined && c > 0
+    ? { ...base, amount: c, source: "corpus" }
+    : { ...base, amount: 0, source: "none" };
 }
 
 export function killAttemptImmunityUpTimeReading(
@@ -2080,11 +2180,37 @@ export function killAttemptImmunityUpTimeReading(
     true,
   );
   const total = Object.values(bySchool).reduce((a, b) => a + b, 0);
-  if (total > 0)
+  if (total > 0) {
+    // T623 (R175 = c; R162 / R165 stand): each attack it refused there joins
+    // R133's in-school share at its estimated amount — a lone refused jab
+    // beside a big out-of-school burst still does not cover (37c9c76d r4
+    // 2:06), refusals that would have been most of the go do (eb13e321 r3)
+    const refusedEstimates = wallRefusedAttackRows(
+      immunityWallOfMask(iv.spellId, mask),
+      attackers,
+      target.id,
+      up.fromMs,
+      up.toMs,
+      roundDamageEvidenceOf(attackers),
+      closeRow,
+      openRow,
+    ).map((m) => refusedHitEstimate(m, attackers));
+    const refusedInSchool = refusedEstimates.reduce((a, e) => a + e.amount, 0);
     return {
-      covers: killAttemptImmunityCovers(iv.spellId, () => bySchool),
+      covers: killAttemptImmunityCovers(
+        iv.spellId,
+        () => bySchool,
+        refusedInSchool,
+      ),
       emptyShare: false,
+      refusedEstimates,
+      coversWithoutRefusals: killAttemptImmunityCovers(
+        iv.spellId,
+        () => bySchool,
+      ),
+      share: killAttemptImmunityShare(iv.spellId, bySchool),
     };
+  }
   // R165: nothing landed while it was up — it covers only when it refused
   // an attack there
   const refused = wallRefusedAttackOf(

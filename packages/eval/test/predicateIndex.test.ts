@@ -108,6 +108,7 @@ import * as periodicAuraGenerated from "@gladlog/analysis/src/data/periodicAuraG
 import * as purgeRemovalsGenerated from "@gladlog/analysis/src/data/purgeRemovalsGenerated";
 import * as pvpTalentReplacesGenerated from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import * as racialAbilities from "@gladlog/analysis/src/data/racialAbilities";
+import * as refusedHitCorpusMedian from "@gladlog/analysis/src/data/refusedHitCorpusMedian";
 import * as rootAuraGenerated from "@gladlog/analysis/src/data/rootAuraGenerated";
 import * as scopedPurges from "@gladlog/analysis/src/data/scopedPurges";
 import * as secondStagePresses from "@gladlog/analysis/src/data/secondStagePresses";
@@ -1464,6 +1465,31 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/killAttempts.ts`,
     symbol: "killAttemptImmunityUpTimeReadingOf",
     mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "refusedHitEstimate",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptImmunityShare",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptImmunityShareCovers",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "wallRefusedAttackRows",
+    mod: burstLedger,
+  },
+  {
+    file: `${A}/data/refusedHitCorpusMedian.ts`,
+    symbol: "refusedHitCorpusMedian",
+    mod: refusedHitCorpusMedian,
   },
   {
     file: `${A}/utils/killAttempts.ts`,
