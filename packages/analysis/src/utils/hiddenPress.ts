@@ -42,6 +42,10 @@ import { dropAuraRebroadcasts, SAVE_CAST_AURA_PAIR_S } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { FORM_COOLDOWN_BUFF_PAIR_MS, isFormReshiftCast } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
+import {
+  DREAM_BREATH_REPLAY_ID,
+  stasisDreamBreathReleaseMs,
+} from "./combatStates";
 // a call-time use only (cooldowns.ts imports this module)
 import {
   cooldownMayReturnEarlyFor,
@@ -451,10 +455,14 @@ export function hiddenAuraLifeMs(
   caster?: unknown,
   atMs?: number,
 ): number {
+  const unit = caster as ICombatUnit | undefined;
+  const paramAtMs =
+    spellId === DREAM_BREATH_REPLAY_ID && atMs !== undefined && unit?.id
+      ? stasisDreamBreathReleaseMs(unit, atMs)
+      : undefined;
   const talented =
-    caster !== undefined &&
-    (caster as { spellCastEvents?: unknown }).spellCastEvents !== undefined
-      ? buffFullDurationForCaster(spellId, caster as never, atMs)
+    unit?.spellCastEvents !== undefined
+      ? buffFullDurationForCaster(spellId, unit, atMs, { paramAtMs })
       : null;
   const d = talented ?? spellEffectData[spellId]?.durationSeconds;
   return typeof d === "number" && d > 0

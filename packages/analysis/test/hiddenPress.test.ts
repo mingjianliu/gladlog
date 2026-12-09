@@ -1115,3 +1115,83 @@ describe("hiddenPressMs — an aura another cast of the unit brings (CAST_BORNE_
     ]);
   });
 });
+
+describe("GH #179: a replayed Dream Breath still up during a resync", () => {
+  const {
+    SPELL_AURA_APPLIED: APPLIED,
+    SPELL_AURA_REMOVED: REMOVED,
+    SPELL_AURA_REFRESH: REFRESH,
+    SPELL_AURA_REMOVED_DOSE: DOSE,
+  } = LogEvent;
+  const evoker = "player-1";
+  const hot = "355941";
+  const at = (ms: number) => T0 + ms;
+  const own = (event: LogEvent, id: string, ms: number) =>
+    makeAuraEvent(event, id, at(ms), evoker, evoker, "BUFF");
+  const cast = (id: string, ms: number) =>
+    makeSpellCastEvent(id, at(ms), evoker, "Evoker", evoker);
+  const empower = (event: string, ms: number, level: number) => {
+    const row = cast("355936", ms);
+    return { ...row, level, logLine: { ...row.logLine, event } } as any;
+  };
+  const restate = (ms: number) => [
+    own(APPLIED, hot, ms),
+    ...Array.from({ length: 8 }, (_, i) =>
+      own(APPLIED, String(900_000 + i), ms),
+    ),
+  ];
+  const tick = (ms: number) => {
+    const row = makeHealEvent(at(ms), evoker, 100);
+    return {
+      ...row,
+      spellId: hot,
+      logLine: { ...row.logLine, event: LogEvent.SPELL_PERIODIC_HEAL },
+    };
+  };
+  const fixture = (startLogged: boolean) => {
+    const u = makeUnit(evoker, {
+      spec: CombatUnitSpec.Evoker_Preservation,
+      spellCastEvents: [
+        cast("370537", 4793),
+        cast("361195", 5135),
+        cast("355936", 6329),
+        cast("361195", 8433),
+        cast("361195", 15669),
+        cast(hot, 16071),
+        cast("361195", 16447),
+      ],
+      auraEvents: [
+        own(APPLIED, "370537", 4793),
+        own(DOSE, "370537", 5507),
+        own(APPLIED, hot, 6773),
+        own(DOSE, "370537", 6783),
+        own(REMOVED, "370537", 9106),
+        own(APPLIED, "370562", 9106),
+        own(REMOVED, "370562", 15661),
+        own(REFRESH, hot, 16071),
+        ...restate(25118),
+        own(REMOVED, hot, 32_000),
+        ...restate(163170),
+      ],
+      healOut: [tick(24232), tick(25581)],
+    });
+    if (startLogged)
+      u.empowerStarts!.push(empower("SPELL_EMPOWER_START", 6329, 0));
+    u.empowerEnds!.push(
+      empower("SPELL_EMPOWER_END", 6761, 1),
+      empower("SPELL_EMPOWER_END", 163442, 1),
+    );
+    return u;
+  };
+
+  it("dac75479 r6: doesn't spend at the HoT resync, still finds the hidden released cast", () => {
+    const u = fixture(true);
+    expect(hiddenAuraLifeMs(hot, u, at(16071))).toBe(17_000);
+    expect(hiddenPressMs(u, "355936", T0)).toEqual([at(163170)]);
+  });
+
+  it("keeps the ordinary lifetime when the stored empower span can't be paired", () => {
+    const u = fixture(false);
+    expect(hiddenAuraLifeMs(hot, u, at(16071))).toBe(3_000);
+  });
+});

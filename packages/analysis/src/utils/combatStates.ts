@@ -839,6 +839,33 @@ export interface IStasisDoseWalk {
     lineIndex: number | undefined;
   }>;
 }
+/**
+ * GH #179, dac75479 r6: a Stasis Dream Breath replay uses the stored
+ * release's empower level. The replay's own timestamp has no empower.
+ * The dose and completed hold must both be unambiguous.
+ */
+export function stasisDreamBreathReleaseMs(
+  unit: ICombatUnit,
+  replayMs: number,
+): number | undefined {
+  const matchingDoses = stasisDoseWalks(unit).flatMap((walk) =>
+    walk.replays
+      .filter((r) => r.spellId === DREAM_BREATH_REPLAY_ID && r.ms === replayMs)
+      .map((r) => walk.doses[r.dose]),
+  );
+  const dose = matchingDoses[0];
+  if (matchingDoses.length !== 1 || dose?.length !== 1) return undefined;
+  const stored = dose[0]!;
+  const holds = empowerSpans(unit)?.filter(
+    (h) =>
+      !h.interrupted &&
+      h.level > 0 &&
+      h.spellId === stored.spellId &&
+      Math.abs(h.startMs - stored.pressMs) <= EMPOWER_START_AT_CAST_MS,
+  );
+  return holds?.length === 1 ? holds[0]!.endMs : undefined;
+}
+
 const stasisDoseWalksCache = new WeakMap<ICombatUnit, IStasisDoseWalk[]>();
 /** @internal exported for the release line and the scans */
 export function stasisDoseWalks(unit: ICombatUnit): IStasisDoseWalk[] {
