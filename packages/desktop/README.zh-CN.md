@@ -76,7 +76,7 @@ input: {
 | `workerMessageHandler.ts` | 67    | `createWorkerMessageHandler(deps)` —— `WorkerToMain` 消息(`match`/`shuffle`/`segmentOpen`/`segmentClose`/`status`/`diagnostic`)的纯路由。                                                      |
 | `obsClient.ts`            | 38    | `realObsClient()` —— `obs-websocket-js` 的薄封装,配 `ObsClientLike` 接口供测试用假实现。                                                                                                       |
 | `vodProtocol.ts`          | 58    | `registerVodScheme()`/`handleVodProtocol()` —— 自定义 `vod://` 特权协议,带 HTTP range 支持地服务录像文件。                                                                                     |
-| `detectWowDir.ts`         | 30    | `detectWowDirCandidates()`/`resolveLogsDir()` —— Windows 上的 WoW 安装路径探测。                                                                                                               |
+| `detectWowDir.ts`         | 203   | `detectWowDirCandidates()`/`resolveWowFlavorDir()`/`resolveLogsDir()` —— WoW 安装探测(Windows 各盘、macOS /Applications;`.flavor.info` 确认正式服),以及把选中的文件夹上溯/下探到正式服版本目录。                        |
 | `crashPolicy.ts`          | 28    | `nextCrashRecord()` —— 决定何时把反复崩溃的日志文件打入隔离区的纯函数。                                                                                                                        |
 | `aiDebugLog.ts`           | 24    | `recordAiDebug`/`listAiDebug` —— 最近 AI prompt/回复的内存环形缓冲,供开发面板用。                                                                                                              |
 | `e2eEnv.ts`               | 19    | `e2eUserDataDir(env)` —— `GLADLOG_E2E=1` 下把 `userData` 重定向到一次性路径。                                                                                                                  |

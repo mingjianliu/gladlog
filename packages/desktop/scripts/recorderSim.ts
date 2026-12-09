@@ -51,6 +51,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
+import { resolveLogsDir } from "../src/main/detectWowDir";
 import { extractMatches, TS_SEP } from "./recorderSimSource";
 
 // Restated product constants (checked against, never driving the product):
@@ -125,11 +126,6 @@ function loadSettings(): { userData: string; s: AppSettings } | null {
   return null;
 }
 
-/** detectWowDir.ts resolveLogsDir: <dir>/Logs when it exists, else <dir>. */
-function resolveLogsDir(wowDir: string): string {
-  const logs = join(wowDir, "Logs");
-  return existsSync(logs) ? logs : wowDir;
-}
 
 /** Format an epoch ms as the combat log does, in this machine's local time,
  * with an explicit "+-H" offset suffix (parser/src/l1/timestamp.ts reads it
