@@ -1956,6 +1956,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         // pipeline T529
         ...(r.triggerCritHitUses?.hitIds ?? []),
         ...(r.triggerEnergizeIds ?? []),
+        ...(r.triggerCastAppliedAuraTargets?.byCastIds ?? []),
+        ...(r.triggerCastAppliedAuraTargets
+          ? [r.triggerCastAppliedAuraTargets.auraId]
+          : []),
         ...(r.triggerCastDose?.byCastIds ?? []),
         ...(r.triggerCastDose ? [r.triggerCastDose.auraId] : []),
         // weekly review 2026-10-24: the id fields 5dcd31c added — a

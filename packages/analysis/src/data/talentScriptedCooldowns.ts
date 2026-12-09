@@ -398,6 +398,20 @@ export interface IEventCooldownReduction {
     minStacksAfter: number;
     maxStacksAfter: number;
   };
+  /** "For each enemy you X through / X applies <debuff> to": the unit's own
+   * cast of `byCastIds` and the OTHER units its `auraId` then rises on — a
+   * SPELL_AURA_APPLIED or SPELL_AURA_REFRESH the unit sourced, at most
+   * `withinMs` after the cast and before the unit's next such cast. One
+   * trigger per unit, at most `maxTargets` a cast, at the cast's
+   * millisecond. A row a cast of `auraId` itself stands beside (the unit's
+   * own SUCCESS of that id in the window) is that cast's, not this one's
+   * (`castAppliedAuraTargetTriggers`). */
+  triggerCastAppliedAuraTargets?: {
+    byCastIds: readonly string[];
+    auraId: string;
+    withinMs: number;
+    maxTargets: number;
+  };
   /** What one trigger gives back. Not always one number, so no reader takes
    * it from here: `eventTriggersFor` hands every trigger out with its own
    * seconds (`eventReductionSecondsAt`). `Infinity` is a RESET: the spell is
@@ -1382,6 +1396,26 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // An early removal without the return cast or heal is also no return
   // (GH #248: 49643222 r1, 120.972–129.759 s, no position rewind;
   // Blink at 136.817 s spent the last charge and 144.017 s was refused).
+  // Ethereal Blink (Mage PvP talent 410939; GH #248, pipeline T538): "Blink
+  // and Shimmer apply Slow at $s2% effectiveness to all enemies you Blink
+  // through. For each enemy you Blink through, the cooldown of Blink and
+  // Shimmer are reduced by $s3 sec, up to $s4 sec." DB2 12.1.7 inventory:
+  // four dummy effects (aura 42 / 4, no mask, no label — a server script),
+  // base points 1 / 100 / 1 / 5. The log shows an enemy blinked through as
+  // the mage's Slow (31589) rising on it beside the Blink / Shimmer row,
+  // with no Slow cast of the mage's own.
+  "410939": {
+    targets: ["1953", "212653"],
+    triggerCastIds: [],
+    triggerCastAppliedAuraTargets: {
+      byCastIds: ["1953", "212653"],
+      auraId: "31589",
+      withinMs: 300,
+      maxTargets: 5,
+    },
+    seconds: 1,
+    note: "Ethereal Blink — Blink / Shimmer −1 s per enemy blinked through, up to 5",
+  },
   "1244087": {
     targets: ["212653", "1953"],
     triggerCastIds: [],
@@ -3172,6 +3206,19 @@ export function eventTriggersFor(
                   ),
                 }))
               : []),
+            ...(r.triggerCastAppliedAuraTargets
+              ? castAppliedAuraTargetTimesMs(
+                  unit,
+                  r.triggerCastAppliedAuraTargets,
+                ).map((atMs) => ({
+                  atMs,
+                  seconds: eventReductionSecondsAt(
+                    r,
+                    holderSpec,
+                    logInstantOf(unit, atMs),
+                  ),
+                }))
+              : []),
             ...(r.triggerHostileTaken ? hostileTakenTriggers(unit, r) : []),
             ...(r.triggerCastTargetTicks
               ? castTargetTickTriggers(unit, r, holderSpec)
@@ -3356,6 +3403,55 @@ function ownStackGainRowIn(
     }
   }
   return undefined;
+}
+
+/** When a cast of `t.byCastIds` put the unit's `t.auraId` on other units
+ * (`triggerCastAppliedAuraTargets`): the cast's millisecond, once per unit
+ * the aura rose on, at most `t.maxTargets` a cast. */
+export function castAppliedAuraTargetTimesMs(
+  unit: Pick<ICombatUnit, "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut" | "id">>,
+  t: NonNullable<IEventCooldownReduction["triggerCastAppliedAuraTargets"]>,
+): number[] {
+  const casts = unit.spellCastEvents
+    .filter(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        t.byCastIds.includes(String(e.spellId)),
+    )
+    .map((e) => e.logLine.timestamp)
+    .sort((a, b) => a - b);
+  if (casts.length === 0) return [];
+  // the aura's own button, pressed in the window, owns the rows beside it
+  const ownPresses = unit.spellCastEvents
+    .filter(
+      (e) =>
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        String(e.spellId) === t.auraId,
+    )
+    .map((e) => e.logLine.timestamp);
+  const rows = (unit.actionOut ?? []).filter(
+    (e) =>
+      String(e.spellId) === t.auraId &&
+      (e.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        e.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+      e.destUnitId !== unit.id,
+  );
+  const out: number[] = [];
+  casts.forEach((atMs, i) => {
+    // a press logged twice is one press: the later row reads the window
+    if (casts[i + 1] !== undefined && casts[i + 1]! - atMs <= 50) return;
+    const untilMs = Math.min(atMs + t.withinMs, casts[i + 1] ?? Infinity);
+    if (ownPresses.some((p) => p >= atMs - 50 && p <= untilMs)) return;
+    const hit = new Set<string>();
+    for (const e of rows) {
+      const ms = e.logLine.timestamp;
+      if (ms >= atMs && ms <= untilMs && ms < (casts[i + 1] ?? Infinity))
+        hit.add(e.destUnitId);
+    }
+    for (let k = 0; k < Math.min(hit.size, t.maxTargets); k++) out.push(atMs);
+  });
+  return out;
 }
 
 /** The triggers of a channel's ticks on its cast's target
@@ -4870,7 +4966,12 @@ export const ALLY_CAST_COOLDOWN_REDUCTIONS: Readonly<
       "58875", // Spirit Walk — the verified spell from the Shaman row
       "48020", // Demonic Circle: Teleport — the Warlock row (GH #248)
     ],
-    targetsBySpec: { [CombatUnitSpec.Rogue_Assassination]: ["2983"] },
+    targetsBySpec: {
+      [CombatUnitSpec.Rogue_Assassination]: ["2983"],
+      // GH #248 (pipeline T538): Subtlety Sprint too — a 62.592 → 120.454 s
+      // pair with a holder's Steed at 90.064 s and 7.13 yd (120 − 3 s)
+      [CombatUnitSpec.Rogue_Subtlety]: ["2983"],
+    },
     withinYards: 12,
     seconds: 3,
     note: "Lead the Charge — a teammate's Divine Steed within 12 yd takes 3 s off the major movement ability",

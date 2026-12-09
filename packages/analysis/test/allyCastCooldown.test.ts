@@ -334,14 +334,19 @@ describe("Lead the Charge — a teammate's Divine Steed on the movement cooldown
     expect(pressReadyAgainAtSeconds(entry, 0.961)).toBeCloseTo(60.961, 6);
   });
 
-  it.each([CombatUnitSpec.Rogue_Outlaw, CombatUnitSpec.Rogue_Subtlety])(
-    "leaves Lead the Charge out of Sprint for rogue spec %s",
-    (spec) => {
-      const u = rogue(spec);
-      const p = paladin([46.957], 8);
-      expect(allyCooldownTriggersOf(u, combatOf(u, p), SPRINT)).toEqual([]);
-    },
-  );
+  it("leaves Lead the Charge out of Sprint for an Outlaw rogue", () => {
+    const u = rogue(CombatUnitSpec.Rogue_Outlaw);
+    const p = paladin([46.957], 8);
+    expect(allyCooldownTriggersOf(u, combatOf(u, p), SPRINT)).toEqual([]);
+  });
+
+  it("T538 (GH #248): a Subtlety rogue's Sprint takes it too", () => {
+    const u = rogue(CombatUnitSpec.Rogue_Subtlety);
+    const p = paladin([46.957], 8);
+    expect(
+      allyCooldownTriggersOf(u, combatOf(u, p), SPRINT).map((g) => g.seconds),
+    ).toEqual([3]);
+  });
 
   it("a charge spell: the give-back pulls in the charge recharging then (Roll)", () => {
     const monk = (pressS: number[]) =>

@@ -1,0 +1,121 @@
+/**
+ * Pipeline T538 (GH #248): Ethereal Blink (Mage PvP talent 410939) takes 1 s
+ * off Blink / Shimmer per enemy blinked through, up to 5 — read as the
+ * mage's Slow rising on other units beside the Blink / Shimmer row. And a
+ * teammate's Lead the Charge reaches a Subtlety rogue's Sprint.
+ */
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { describe, expect, it } from "vitest";
+
+import {
+  ALLY_CAST_COOLDOWN_REDUCTIONS,
+  castAppliedAuraTargetTimesMs,
+  EVENT_COOLDOWN_REDUCTIONS,
+  eventReductionsFor,
+  eventTriggersFor,
+} from "../src/data/talentScriptedCooldowns";
+
+const T0 = 1_000_000;
+const row = (
+  event: LogEvent,
+  spellId: string,
+  ms: number,
+  destUnitId = "mage",
+) => ({
+  logLine: { event, timestamp: T0 + ms },
+  timestamp: T0 + ms,
+  spellId,
+  srcUnitId: "mage",
+  destUnitId,
+});
+const mage = (casts: unknown[], out: unknown[]) =>
+  ({
+    id: "mage",
+    spec: CombatUnitSpec.Mage_Frost,
+    spellCastEvents: casts,
+    actionOut: out,
+    damageOut: [],
+    missesOut: [],
+  }) as never;
+const T = EVENT_COOLDOWN_REDUCTIONS["410939"]!.triggerCastAppliedAuraTargets!;
+const slow = (ms: number, dest: string, ev = LogEvent.SPELL_AURA_APPLIED) =>
+  row(ev, "31589", ms, dest);
+const blink = (ms: number, id = "1953") =>
+  row(LogEvent.SPELL_CAST_SUCCESS, id, ms);
+
+describe("T538 虚灵闪现:每穿过一个敌人减 1 秒", () => {
+  it("闪现旁边升起的减速,每个单位算一次,刷新也算", () => {
+    const u = mage(
+      [blink(1000)],
+      [
+        slow(1010, "e1"),
+        slow(1010, "e2", LogEvent.SPELL_AURA_REFRESH),
+        slow(1020, "e1", LogEvent.SPELL_AURA_REFRESH),
+      ],
+    );
+    expect(castAppliedAuraTargetTimesMs(u, T)).toEqual([T0 + 1000, T0 + 1000]);
+    expect(
+      eventTriggersFor(u, [EVENT_COOLDOWN_REDUCTIONS["410939"]!]).map(
+        (g) => g.seconds,
+      ),
+    ).toEqual([1, 1]);
+  });
+
+  it("一次最多 5 个;窗口外的、落在自己身上的不算", () => {
+    const u = mage(
+      [blink(1000, "212653")],
+      [
+        ...["a", "b", "c", "d", "e", "f"].map((d) => slow(1005, d)),
+        slow(1005, "mage"),
+        slow(1400, "g"),
+      ],
+    );
+    expect(castAppliedAuraTargetTimesMs(u, T)).toHaveLength(5);
+    expect(
+      castAppliedAuraTargetTimesMs(mage([blink(1000)], [slow(1400, "g")]), T),
+    ).toEqual([]);
+  });
+
+  it("窗口里有自己按的减速:那些行是减速自己的,不算", () => {
+    const u = mage(
+      [blink(1000), row(LogEvent.SPELL_CAST_SUCCESS, "31589", 1100)],
+      [slow(1100, "e1")],
+    );
+    expect(castAppliedAuraTargetTimesMs(u, T)).toEqual([]);
+  });
+
+  it("两次闪现各读各的行;同一次按键记两行只算一次", () => {
+    const u = mage(
+      [blink(1000, "212653"), blink(1200, "212653")],
+      [slow(1010, "e1"), slow(1210, "e1"), slow(1210, "e2")],
+    );
+    expect(castAppliedAuraTargetTimesMs(u, T)).toEqual([
+      T0 + 1000,
+      T0 + 1200,
+      T0 + 1200,
+    ]);
+    const twice = mage([blink(1000), blink(1001)], [slow(1010, "e1")]);
+    expect(castAppliedAuraTargetTimesMs(twice, T)).toEqual([T0 + 1001]);
+  });
+
+  it("只有带这个 PvP 天赋的法师读这一行", () => {
+    const has = (held: string[]) =>
+      eventReductionsFor("1953", (t) => held.includes(t)).some(
+        (r) => r.triggerCastAppliedAuraTargets !== undefined,
+      );
+    expect(has(["410939"])).toBe(true);
+    expect(has([])).toBe(false);
+    expect(
+      eventReductionsFor("212653", (t) => t === "410939").length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe("T538 Lead the Charge 也减敏锐的疾跑", () => {
+  it("刺杀与敏锐在表里,狂徒不在", () => {
+    const by = ALLY_CAST_COOLDOWN_REDUCTIONS["469780"]!.targetsBySpec!;
+    expect(by[CombatUnitSpec.Rogue_Subtlety]).toEqual(["2983"]);
+    expect(by[CombatUnitSpec.Rogue_Assassination]).toEqual(["2983"]);
+    expect(by[CombatUnitSpec.Rogue_Outlaw]).toBeUndefined();
+  });
+});
