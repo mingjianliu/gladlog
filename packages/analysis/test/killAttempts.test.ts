@@ -2501,7 +2501,18 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(tranq.attribution?.ownShieldAbsorbed).toBeUndefined();
     expect(formatKillAttemptsForContext([tranq]).join("\n")).toMatch(
       /FAILED: not enough damage(?! \()/,
-    );
+    );    // FT-T02b: a deferral shield's absorb rows are not absorbed damage —
+    // Time Dilation self-cast that held back 120k is not named either
+    const TIME_DILATION = "357170";
+    const evoker = stunned({
+      auraEvents: [
+        ...stunAuras("e1", KIDNEY, 10, 5),
+        ...up(TIME_DILATION, "e1", "e1", 11, 16),
+      ],
+      spellCastEvents: [press(TIME_DILATION, "e1", 11)],
+      absorbsIn: [shield(TIME_DILATION, "Time Dilation", 120_000)],
+    });
+    expect(run(evoker, physical()).attribution?.ownShieldAbsorbed).toBeUndefined();
   });
 
   it("a target whose own record holds no damage: an immunity still counts, an absorb does not", async () => {

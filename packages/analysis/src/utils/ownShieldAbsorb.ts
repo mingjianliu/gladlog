@@ -17,6 +17,7 @@ import {
   ownPressedShieldSpansMs,
   saveAuraIntervals,
 } from "./enemyDefensives";
+import { isDeferralAbsorb } from "./incomingPressure";
 import { isResyncBatchAt } from "./resyncBatch";
 
 /**
@@ -29,7 +30,11 @@ import { isResyncBatchAt } from "./resyncBatch";
  * list. Completeness: of the absorb auras the clause named on 605 | 1215
  * (Holy Bulwark, First In, Last Out, Chi Cocoon, Sacrosanct Crusade,
  * Anti-Magic Shell, Ignore Pain, Celestial Brew, Tranquility), Tranquility is
- * the only reduction. Registered in curatedIdRegistry.
+ * the only reduction. Registered in curatedIdRegistry. A deferral shield's
+ * rows (Time Dilation, Stretch Time: `isDeferralAbsorb`) are left out too —
+ * user ruling FT-T02b (10-09): its SPELL_ABSORBED is not absorbed damage; the
+ * same predicate, one more reader (T511-2 forward check: Time Dilation was
+ * credited in 605 4 | 1215 2 attempts at >= 50k, printed in 0 | 0).
  */
 export const ABSORB_LOGGED_REDUCTION_IDS: ReadonlySet<string> = new Set([
   "740", // Tranquility (Restoration Druid)
@@ -204,7 +209,8 @@ export function ownShieldAbsorbedIn(
       t >= fromMs &&
       t < toMs &&
       !KW_OWN_ROTATIONAL_ABSORB_AURA_IDS.has(String(r.spellId)) &&
-      !ABSORB_LOGGED_REDUCTION_IDS.has(String(r.spellId))
+      !ABSORB_LOGGED_REDUCTION_IDS.has(String(r.spellId)) &&
+      !isDeferralAbsorb({ spellId: String(r.spellId) })
     );
   });
   if (rows.length === 0) return [];
