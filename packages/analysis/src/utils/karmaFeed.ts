@@ -141,7 +141,8 @@ export function karmaFeedOf(
     pressMs + KARMA_ABSORB_WINDOW_S * 1000 + SLACK_MS,
     nextMs - SLACK_MS,
   );
-  const cutMs = pressMs + REACTION_WINDOW_S * 1000;
+  // from when it went up — its aura, not the cast row (T562)
+  const cutMs = karmaUpMs(monk, pressMs) + REACTION_WINDOW_S * 1000;
   const playerById = new Map(ourPlayers.map((p) => [p.id, p]));
   const ownerOf = new Map(
     allUnits
