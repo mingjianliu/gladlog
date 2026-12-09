@@ -2,6 +2,7 @@
 import {
   AtomicArenaCombat,
   CombatUnitClass,
+  CombatUnitPowerType,
   CombatUnitSpec,
   type IHpEvent,
   type ISpellEvent,
@@ -1525,6 +1526,10 @@ describe("[PRESS] lasts — a row the log wrote ahead of the cast row (GH #179 3
     const own = makeAuraEvent(APPLIED, "315341", T - 6, "rog", "rog", "BUFF");
     const rog = makeUnit("rog", {
       spellCastEvents: [first, second],
+      advancedActions: [{
+        timestamp: T,
+        advancedActorPowers: [{ type: CombatUnitPowerType.ComboPoints, current: 5, max: 7 }],
+      }],
       auraEvents: [
         own,
         makeAuraEvent(REMOVED, "315341", T + 794, "rog", "rog", "BUFF"),

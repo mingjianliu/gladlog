@@ -30,7 +30,7 @@ beforeAll(async () => {
 
 /** [seconds after T0, combo points] — each press re-states the aura 6 ms ahead */
 const rogue = (
-  presses: Array<[number, number]>,
+  presses: Array<[number, number?]>,
   extraRows: ReturnType<typeof makeAuraEvent>[] = [],
 ) => {
   const u = makeUnit("r", {
@@ -41,9 +41,10 @@ const rogue = (
     ),
     advancedActions: presses.map(([s, cp]) => ({
       timestamp: T0 + s * 1000,
-      advancedActorPowers: [
-        { type: CombatUnitPowerType.ComboPoints, current: cp, max: 7 },
-      ],
+      advancedActorPowers:
+        cp === undefined
+          ? [{ type: CombatUnitPowerType.Energy, current: 45, max: 100 }]
+          : [{ type: CombatUnitPowerType.ComboPoints, current: cp, max: 7 }],
     })),
   } as unknown as Parameters<typeof makeUnit>[1]);
   const rows: ReturnType<typeof makeAuraEvent>[] = [];
@@ -189,5 +190,21 @@ describe("T397 A1: Between the Eyes lasts as long as an earlier press still runs
     );
     const d = pressDuration(u, u.spellCastEvents[1]!, [u], u.spellCastEvents);
     expect(d?.durationSeconds).toBe(12);
+  });
+});
+
+describe("GH #179: Between the Eyes with no logged combo points", () => {
+  it("be315629 r6: the energy-only SUCCESS leaves its 2-second placeholder unprinted", () => {
+    const u = rogue([[0, 4], [39.084], [70, 3]]);
+    const rows = u.spellCastEvents;
+    expect(pressDuration(u, rows[0]!, [u], rows)?.durationSeconds).toBe(10);
+    expect(pressDuration(u, rows[1]!, [u], rows)).toBeUndefined();
+    expect(pressDuration(u, rows[2]!, [u], rows)?.durationSeconds).toBe(8);
+  });
+
+  it("keeps the independently priced earlier stack with points", () => {
+    const u = rogue([[0, 7], [1]]);
+    const rows = u.spellCastEvents;
+    expect(pressDuration(u, rows[1]!, [u], rows)?.durationSeconds).toBeCloseTo(15.006);
   });
 });

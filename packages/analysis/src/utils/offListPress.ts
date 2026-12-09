@@ -57,6 +57,7 @@ import {
   buffFullDurationForCaster,
 } from "./buffDuration";
 import { printsAsControlPress } from "./castMissRows";
+import { castParamPartsAt } from "./castParam";
 import { isNoPressRow } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { oppressingRoarOnAt, prismaticBarrierOnAtMs } from "./ccBreakAnalysis";
@@ -1794,6 +1795,14 @@ export function pressDuration(
         len,
         earlierPressesRunSeconds(caster, unit, cast, row, casterRows),
       );
+    // be315629 r6: an energy-only SUCCESS leaves the finisher's points
+    // unknown. Omit the 2 s placeholder, keeping an earlier priced stack.
+    if (
+      row.spellId === "315341" &&
+      len === 2 &&
+      castParamPartsAt(caster, row.spellId, Math.max(row.timestamp, landAt)) === null
+    )
+      return undefined;
     return {
       durationSeconds: len,
       floor: buffDurationIsFloorForCaster(row.spellId!, caster),
