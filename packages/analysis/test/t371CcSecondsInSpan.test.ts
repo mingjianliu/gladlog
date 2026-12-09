@@ -3,10 +3,7 @@ import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import { isDispelBacklashAura } from "../src/data/backlashCc";
-import {
-  ccSecondsInSpan,
-  mergedCcSecondsInSpan,
-} from "../src/utils/ccTrinketAnalysis";
+import { ccSecondsInSpan } from "../src/utils/ccTrinketAnalysis";
 import { reconstructEnemyCDTimeline } from "../src/utils/enemyCDs";
 import {
   makeAuraEvent,
@@ -223,33 +220,5 @@ describe("enemyCDs healer-CC share reads the healer's ccInstances (T371)", () =>
       w.threatScore * w.damageRatio * (1 + Math.min(covered / span, 1) * 0.8),
       5,
     );
-  });
-});
-
-describe("mergedCcSecondsInSpan — the merge without the backlash exclusion (T592)", () => {
-  const inst = (
-    spellId: string,
-    atSeconds: number,
-    durationSeconds: number,
-  ) => ({
-    spellId,
-    atSeconds,
-    durationSeconds,
-  });
-  it("counts overlapping controls once; ccSecondsInSpan is it minus backlash silences", () => {
-    // 3 s stun at 10 s, 4 s fear at 11 s (overlap 2 s), a 4 s backlash silence at 20 s
-    const all = [
-      inst("408", 10, 3),
-      inst("5782", 11, 4),
-      inst("196364", 20, 4),
-    ];
-    expect(mergedCcSecondsInSpan(all, T0, -Infinity, Infinity)).toBe(5 + 4);
-    expect(ccSecondsInSpan(all, T0, -Infinity, Infinity)).toBe(5);
-    // clipped to a window
-    expect(mergedCcSecondsInSpan(all, T0, T0 + 12_000, T0 + 22_000)).toBe(
-      3 + 2,
-    );
-    // the sum the stats table used to print
-    expect(all.reduce((s, i) => s + i.durationSeconds, 0)).toBe(11);
   });
 });

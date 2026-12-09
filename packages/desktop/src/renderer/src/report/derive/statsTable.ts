@@ -1,7 +1,8 @@
 import {
   analyzePlayerCCAndTrinket,
+  ccSecondsInSpan,
+  isBacklashSilenceCc,
   kickPressRows,
-  mergedCcSecondsInSpan,
 } from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
@@ -62,14 +63,13 @@ export interface StatsRow {
  * category table); the render layer never rebuilds a whitelist — that is where
  * whitelist rot is born.
  */
-/** `mergedCcSecondsInSpan` over a relative-seconds window (null: the whole
- * round). */
+/** `ccSecondsInSpan` over a relative-seconds window (null: the whole round). */
 function ccSecondsInRange(
-  instances: Parameters<typeof mergedCcSecondsInSpan>[0],
+  instances: Parameters<typeof ccSecondsInSpan>[0],
   startMs: number,
   range: TimeRange | null | undefined,
 ): number {
-  return mergedCcSecondsInSpan(
+  return ccSecondsInSpan(
     instances,
     startMs,
     range ? startMs + range.fromS * 1000 : -Infinity,
@@ -142,14 +142,17 @@ function deriveStatsTableUncached(
       // CC instances inside the window: overlap > 0 counts toward the instance
       // count, and duration counts only the overlapping part (a
       // boundary-crossing instance does not vanish wholesale)
+      // T592 (user ruling 12-09): a dispel-backlash silence is no control
+      // (fact3 D37) — out of the list and the seconds, as in the prompt
       const ccInWindow = cc.ccInstances.filter(
-        (i) => overlapSeconds(i.atSeconds, i.durationSeconds, range) > 0,
+        (i) =>
+          !isBacklashSilenceCc(i.spellId) &&
+          overlapSeconds(i.atSeconds, i.durationSeconds, range) > 0,
       );
-      // T592 (GH #252 C2): the seconds under control, overlapping controls
-      // counted once (the merge of the kit's `ccSecondsInSpan`); summing the
-      // instances counted a stretch under two controls twice. The table still
-      // counts a dispel-backlash silence, which the kit leaves out (fact3
-      // D37) — a classification the table has not been ruled on.
+      // T592 (GH #252 C2): the seconds under control are the kit's
+      // `ccSecondsInSpan` — overlapping controls counted once (summing the
+      // instances counted a stretch under two controls twice), backlash
+      // silences left out
       const ccTakenS = ccSecondsInRange(
         cc.ccInstances,
         legacy.startTime,

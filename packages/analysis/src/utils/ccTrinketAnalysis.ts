@@ -3927,6 +3927,14 @@ export function printsUnderCcOnTeamTag(
   );
 }
 
+/** A dispel-backlash silence (the Unstable Affliction silence 196364): a
+ *  `[SILENCE]`, not a control (fact3 D37). `ccSecondsInSpan` leaves it out of
+ *  the controlled seconds, and the desktop stats table leaves it out of its CC
+ *  column and list (T592, user ruling 12-09). */
+export function isBacklashSilenceCc(spellId: string): boolean {
+  return BACKLASH_AURA_CC_TYPE.get(spellId) === "silence";
+}
+
 /** How many seconds of [fromMs, toMs] a unit spent under a control, read
  *  off its own `ccInstances` (T371, GH #132 item 11) — the instances its
  *  `[CC ON TEAM]` lines print: paired per application and source, a REFRESH
@@ -3947,32 +3955,9 @@ export function ccSecondsInSpan(
   fromMs: number,
   toMs: number,
 ): number {
-  return mergedCcSecondsInSpan(
-    ccInstances.filter(
-      (cc) => BACKLASH_AURA_CC_TYPE.get(cc.spellId) !== "silence",
-    ),
-    roundStartMs,
-    fromMs,
-    toMs,
-  );
-}
-
-/** The seconds of [fromMs, toMs] covered by any of `ccInstances`,
- *  overlapping ones counted once — `ccSecondsInSpan` without its
- *  dispel-backlash exclusion. The desktop stats table reads it (T592, GH #252
- *  C2): its CC column still counts a backlash silence as CC taken, so it
- *  shares the merge, not the exclusion (docs/predicate-index.md, "Not yet
- *  unified"). */
-export function mergedCcSecondsInSpan(
-  ccInstances: ReadonlyArray<
-    Pick<ICCInstance, "atSeconds" | "durationSeconds">
-  >,
-  roundStartMs: number,
-  fromMs: number,
-  toMs: number,
-): number {
   const spans: { start: number; end: number }[] = [];
   for (const cc of ccInstances) {
+    if (isBacklashSilenceCc(cc.spellId)) continue;
     const start = Math.max(roundStartMs + cc.atSeconds * 1000, fromMs);
     const end = Math.min(
       roundStartMs + (cc.atSeconds + cc.durationSeconds) * 1000,
