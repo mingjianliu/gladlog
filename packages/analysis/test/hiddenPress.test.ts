@@ -172,24 +172,32 @@ describe("Reforestation with its removal missing (GH #235)", () => {
   const cast = (id: string, ms: number) =>
     makeSpellCastEvent(id, ms, "ally", "Ally", druid);
 
-  function reforestation(options: {
-    healSource?: string;
-    healOffsetMs?: number;
-    formSource?: string;
-    previousStacks?: number;
-    resetCastMs?: number;
-    earlierSwiftmend?: boolean;
-    lostStacks?: boolean;
-    died?: boolean;
-    dispelled?: boolean;
-    treePressAt?: number;
-    treePressStartsNewForm?: boolean;
-  } = {}) {
+  function reforestation(
+    options: {
+      healSource?: string;
+      healOffsetMs?: number;
+      formSource?: string;
+      previousStacks?: number;
+      resetCastMs?: number;
+      earlierSwiftmend?: boolean;
+      lostStacks?: boolean;
+      died?: boolean;
+      dispelled?: boolean;
+      treePressAt?: number;
+      treePressStartsNewForm?: boolean;
+      noHeal?: boolean;
+      sotf?: { offsetMs: number; event?: LogEvent; source?: string };
+    } = {},
+  ) {
     return makeUnit(druid, {
       spec: CombatUnitSpec.Druid_Restoration,
       auraEvents: [
         {
-          ...ownAura(LogEvent.SPELL_AURA_APPLIED_DOSE, marker, BATCH_MS - 21_252),
+          ...ownAura(
+            LogEvent.SPELL_AURA_APPLIED_DOSE,
+            marker,
+            BATCH_MS - 21_252,
+          ),
           amount: options.previousStacks ?? 3,
         },
         ...(options.lostStacks
@@ -227,26 +235,42 @@ describe("Reforestation with its removal missing (GH #235)", () => {
                 : []),
             ]
           : []),
+        ...(options.sotf
+          ? [
+              makeAuraEvent(
+                options.sotf.event ?? LogEvent.SPELL_AURA_APPLIED,
+                "114108",
+                BATCH_MS + options.sotf.offsetMs,
+                options.sotf.source ?? druid,
+                druid,
+                "BUFF",
+              ),
+            ]
+          : []),
         ownAura(LogEvent.SPELL_AURA_APPLIED, marker, resetAt),
         ownAura(LogEvent.SPELL_AURA_REMOVED, tree, BATCH_MS + 9_977),
       ],
       spellCastEvents: [
-        ...(options.earlierSwiftmend ? [cast(swiftmend, BATCH_MS - 2_000)] : []),
+        ...(options.earlierSwiftmend
+          ? [cast(swiftmend, BATCH_MS - 2_000)]
+          : []),
         ...(options.treePressAt === undefined
           ? []
           : [cast(tree, options.treePressAt)]),
         cast(swiftmend, options.resetCastMs ?? resetAt - 10),
       ],
-      healOut: [
-        {
-          ...makeHealEvent(
-            BATCH_MS + (options.healOffsetMs ?? -40),
-            options.healSource ?? druid,
-            100,
-          ),
-          spellId: swiftmend,
-        },
-      ],
+      healOut: options.noHeal
+        ? []
+        : [
+            {
+              ...makeHealEvent(
+                BATCH_MS + (options.healOffsetMs ?? -40),
+                options.healSource ?? druid,
+                100,
+              ),
+              spellId: swiftmend,
+            },
+          ],
       deathRecords: options.died
         ? [{ event: LogEvent.UNIT_DIED, timestamp: BATCH_MS - 100 }]
         : [],
@@ -287,11 +311,49 @@ describe("Reforestation with its removal missing (GH #235)", () => {
     { lostStacks: true },
     { died: true },
     { dispelled: true },
-  ])("preserves the unseen press without the complete sequence (%j)", (options) => {
-    const unit = reforestation(options);
-    expect(hiddenPressMs(unit, tree, T0, endMs)).toEqual([BATCH_MS]);
-    expect(castlessHealCdAuras(unit, T0, endMs)).toEqual([]);
+  ])(
+    "preserves the unseen press without the complete sequence (%j)",
+    (options) => {
+      const unit = reforestation(options);
+      expect(hiddenPressMs(unit, tree, T0, endMs)).toEqual([BATCH_MS]);
+      expect(castlessHealCdAuras(unit, T0, endMs)).toEqual([]);
+    },
+  );
+
+  // pipeline T531, d02ff7c4 r6 63.757 s: no Swiftmend heal, a fresh Soul of
+  // the Forest 62 ms after the form
+  it("reads a fresh Soul of the Forest as the trigger when no heal is logged (T531)", () => {
+    const unit = reforestation({ noHeal: true, sotf: { offsetMs: 62 } });
+    expect(hiddenPressMs(unit, tree, T0, endMs)).toEqual([]);
+    expect(castlessHealCdAuras(unit, T0, endMs)).toEqual([
+      expect.objectContaining({
+        atSeconds: (BATCH_MS - T0) / 1000,
+        spellId: tree,
+        family: "heal",
+      }),
+    ]);
   });
+
+  it.each([
+    { noHeal: true },
+    {
+      noHeal: true,
+      sotf: { offsetMs: 62, event: LogEvent.SPELL_AURA_REFRESH },
+    },
+    { noHeal: true, sotf: { offsetMs: 201 } },
+    { noHeal: true, sotf: { offsetMs: -1 } },
+    { noHeal: true, sotf: { offsetMs: 62, source: "someone-else" } },
+    { noHeal: true, sotf: { offsetMs: 62 }, previousStacks: 2 },
+    { noHeal: true, sotf: { offsetMs: 62 }, resetCastMs: resetAt - 51 },
+    { noHeal: true, sotf: { offsetMs: 62 }, died: true },
+  ])(
+    "preserves the unseen press without a fresh Soul of the Forest proof (%j)",
+    (options) => {
+      const unit = reforestation(options);
+      expect(hiddenPressMs(unit, tree, T0, endMs)).toEqual([BATCH_MS]);
+      expect(castlessHealCdAuras(unit, T0, endMs)).toEqual([]);
+    },
+  );
 
   it("does not borrow the restart from after the window being analyzed", () => {
     const unit = reforestation();

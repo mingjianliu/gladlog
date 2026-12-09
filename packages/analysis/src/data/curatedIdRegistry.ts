@@ -203,6 +203,7 @@ import {
   CAST_BORNE_AURA_IDS,
   HERALD_PROC_BUNDLE_IDS,
   PRESS_PROOF_AURA_IDS,
+  REFORESTATION_PROOF,
   SUMMON_BORNE_AURA_IDS,
 } from "../utils/hiddenPress";
 import {
@@ -1232,6 +1233,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ...CAST_BORNE_AURA_IDS.keys(),
       ...[...CAST_BORNE_AURA_IDS.values()].flat(),
     ]),
+  ),
+  t("REFORESTATION_PROOF", "utils/hiddenPress.ts", "mixed", () =>
+    Object.values(REFORESTATION_PROOF),
   ),
   t("SUMMON_BORNE_AURA_IDS", "utils/hiddenPress.ts", "aura", () =>
     set([

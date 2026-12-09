@@ -180,11 +180,31 @@ type ReforestationUnit = Pick<
 > &
   Partial<Pick<ICombatUnit, "healOut" | "deathRecords" | "actionIn">>;
 
+/** GH #235 / pipeline T531, d02ff7c4 r6 63.757 s: with no Swiftmend heal
+ * logged, a fresh Soul of the Forest (114108 APPLIED, not a refresh) on the
+ * druid up to this long after the re-listed form stands for the Swiftmend
+ * that consumed the three stacks — Swiftmend is what grants it (#235: 1,352 of
+ * 1,355 visible Swiftmends paired to a new or refreshed one). On the visible
+ * Swiftmend procs with their marker removal and heal logged, the new or
+ * refreshed buff lands 0–199 ms after the form: 605 343, 1215 432 procs
+ * (T531 scratch scan); d02ff7c4's lands 62 ms after it. */
+export const REFORESTATION_SOTF_LAG_MS = 200;
+
+/** The ids `isReforestationWithoutRemovalAt` reads (curatedIdRegistry). */
+export const REFORESTATION_PROOF = {
+  tree: "33891", // Incarnation: Tree of Life
+  swiftmend: "18562",
+  marker: "392360", // Reforestation's stack counter
+  soulOfTheForest: "114108", // the buff Swiftmend grants
+} as const;
+
 /** GH #235, 76a56909 r1 112.098s: in the Tree of Life re-listing the
  * Reforestation marker's removal is missing. Its last row gave three stacks,
  * the druid's Swiftmend heal precedes the paired form auras by 40 ms, and
- * the next Swiftmend starts the marker again. Read the same evidence for the
- * cooldown and the healing-major aura line. Callers check the batch. */
+ * the next Swiftmend starts the marker again. With no heal logged, a fresh
+ * Soul of the Forest stands for it (`REFORESTATION_SOTF_LAG_MS`, T531). Read
+ * the same evidence for the cooldown and the healing-major aura line.
+ * Callers check the batch. */
 export function isReforestationWithoutRemovalAt(
   unit: ReforestationUnit,
   auraId: string,
@@ -192,9 +212,8 @@ export function isReforestationWithoutRemovalAt(
   fromMs: number,
   toMs: number,
 ): boolean {
-  if (auraId !== "33891") return false;
-  const swiftmend = "18562";
-  const marker = "392360";
+  if (auraId !== REFORESTATION_PROOF.tree) return false;
+  const { swiftmend, marker } = REFORESTATION_PROOF;
   const healStart = Math.max(fromMs, ms - CARRIER_PRESS_PAIR_MS);
   const healEnd = Math.min(toMs, ms + CARRIER_PRESS_PAIR_MS);
   const swiftmendHeal = (unit.healOut ?? []).find(
@@ -205,7 +224,19 @@ export function isReforestationWithoutRemovalAt(
       h.logLine.timestamp >= healStart &&
       h.logLine.timestamp <= healEnd,
   );
-  if (!swiftmendHeal) return false;
+  // T531: no heal logged — a fresh Soul of the Forest just after the form
+  const anchorMs =
+    swiftmendHeal?.logLine.timestamp ??
+    (unit.auraEvents ?? []).find(
+      (a) =>
+        a.spellId === REFORESTATION_PROOF.soulOfTheForest &&
+        a.srcUnitId === unit.id &&
+        a.destUnitId === unit.id &&
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        a.logLine.timestamp >= ms &&
+        a.logLine.timestamp <= Math.min(toMs, ms + REFORESTATION_SOTF_LAG_MS),
+    )?.logLine.timestamp;
+  if (anchorMs === undefined) return false;
   const casts = unit.spellCastEvents ?? [];
   if (
     casts.some(
@@ -245,7 +276,7 @@ export function isReforestationWithoutRemovalAt(
   if (
     previous?.logLine.event !== LogEvent.SPELL_AURA_APPLIED_DOSE ||
     previous.amount !== 3 ||
-    previous.logLine.timestamp >= swiftmendHeal.logLine.timestamp ||
+    previous.logLine.timestamp >= anchorMs ||
     reset?.logLine.event !== LogEvent.SPELL_AURA_APPLIED
   )
     return false;
@@ -258,7 +289,8 @@ export function isReforestationWithoutRemovalAt(
       c.logLine.timestamp > previous.logLine.timestamp &&
       c.logLine.timestamp <= reset.logLine.timestamp,
   );
-  if (laterSwiftmends.some((c) => c.logLine.timestamp < healStart)) return false;
+  if (laterSwiftmends.some((c) => c.logLine.timestamp < healStart))
+    return false;
   const nextSwiftmend = laterSwiftmends.find(
     (c) => c.logLine.timestamp > healEnd,
   );
