@@ -8553,6 +8553,8 @@ function buildCooldownEntry(
       castEvents.map((e) => e.logLine.timestamp),
     ),
   );
+  const directHarpoonPresses =
+    spell.spellId === "190925" ? new Set<ICooldownCast>() : undefined;
   const castRawCasts: ICooldownCast[] = castEvents
     .filter((e) => !isPassiveProcCast(e))
     // #36(a): an echo copy (Dream Breath 355941 etc.) is not a press — as a
@@ -8658,6 +8660,8 @@ function buildCooldownEntry(
         if (hp !== null) cast.targetHpPct = hp;
         else delete cast.targetHpPct;
       }
+      if (directHarpoonPresses && e.spellId === spell.spellId)
+        directHarpoonPresses.add(cast);
       return cast;
     });
 
@@ -9082,6 +9086,10 @@ function buildCooldownEntry(
           )
       : undefined;
     const otherReason =
+      // GH #236: two direct Harpoon successes 1.132–1.990 s apart each
+      // rooted their target, including repeat hits on the same target.
+      // Keep both after the duplicate-row guard above.
+      (directHarpoonPresses?.has(last) && directHarpoonPresses.has(c)) ||
       (prevPaid !== undefined && c.timeSeconds >= paidReadyAt(prevPaid)) ||
       (freeWindow !== undefined && pressesInWindow < 2) ||
       resetBetween(last.timeSeconds, c.timeSeconds) ||

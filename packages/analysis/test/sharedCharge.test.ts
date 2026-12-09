@@ -11,6 +11,7 @@ import {
   AtomicArenaCombat,
   CombatUnitClass,
   CombatUnitSpec,
+  LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -27,9 +28,10 @@ import {
   cdSecondsUntilReady,
   extractMajorCooldowns,
   spendsSharedChargeOf,
+  unitCooldownEntry,
 } from "../src/utils/cooldowns";
 import { isAvailableAt } from "../src/utils/deathOutcomeAnalysis";
-import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 const T0 = 1_000_000;
 
@@ -251,4 +253,65 @@ describe("a second charge pressed inside the 2 s dedupe window", () => {
     );
     expect(ds?.casts).toHaveLength(1);
   });
+});
+
+describe("Harpoon press deduplication (GH #236)", () => {
+  // The quick pairs in 0f4c60b6 and 3f916ea9 each have two root rows.
+  it.each([
+    ["a different target", "enemy-2", LogEvent.SPELL_AURA_APPLIED, 1_990, 207, 225],
+    ["the same target", "enemy-1", LogEvent.SPELL_AURA_REFRESH, 1_132, 310, 318],
+  ] as const)(
+    "keeps a quick second Harpoon press on %s and folds duplicate rows",
+    (_label, secondTarget, secondAura, gapMs, firstRootMs, secondRootMs) => {
+      const harpoon = "190925";
+      const hunterId = "hunter";
+      const first = T0 + 10_000;
+      const second = first + gapMs;
+      const later = T0 + 33_000;
+      const cast = (at: number, target: string) =>
+        makeSpellCastEvent(harpoon, at, target, target, hunterId);
+      const hunter = makeUnit(hunterId, {
+        class: CombatUnitClass.Hunter,
+        spec: CombatUnitSpec.Hunter_Survival,
+        spellCastEvents: [
+          cast(first, "enemy-1"),
+          cast(first, "enemy-1"),
+          cast(first + 49, "enemy-1"),
+          cast(second, secondTarget),
+          cast(second, secondTarget),
+          cast(later, secondTarget),
+        ],
+      });
+      const roots = [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          harpoon,
+          first + firstRootMs,
+          hunterId,
+          "enemy-1",
+        ),
+        makeAuraEvent(
+          secondAura,
+          harpoon,
+          second + secondRootMs,
+          hunterId,
+          secondTarget,
+        ),
+      ];
+      const combat = combatOf(hunter);
+      for (const target of new Set(["enemy-1", secondTarget])) {
+        combat.units[target] = makeUnit(target, {
+          auraEvents: roots.filter((root) => root.destUnitId === target),
+        });
+      }
+
+      const entry = unitCooldownEntry(hunter, combat, harpoon);
+      expect(entry).toMatchObject({ charges: 1, cooldownSeconds: 20 });
+      expect(entry?.casts.map((press) => press.timeSeconds)).toEqual([
+        10,
+        (second - T0) / 1000,
+        33,
+      ]);
+    },
+  );
 });
