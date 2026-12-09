@@ -9827,3 +9827,11 @@ v722 (2026-12-08, GH #226): `cd-hoarded` uses the holder's spec when
 listing recent offensive presses. A healer's Blood Fury stays out of
 `ownBurstPressed`, while Power Infusion and a damage dealer's Blood Fury
 remain eligible.
+
+v723 (2026-12-08; pipeline B286: T524 T525, GH #266): no prompt line
+changes. The cooldown-modifier compile leaves out the ids that only DB2's
+DiminishType table names and that DB2 gives no way to obtain (23 entries,
+among them the unused Wing Buffet twin 461039; 0 log rows on 605 | 1215),
+Deathmark's dispel type follows the 12.1.7 DB2 row, and the parser-compat
+enums keep the legacy 41 specs / 14 classes without the non-arena Traveler
+class (ruling R169).
