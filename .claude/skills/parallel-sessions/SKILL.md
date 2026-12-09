@@ -128,6 +128,12 @@ git -C $G worktree remove "$WT"                    # node_modules 被 gitignore,
 worktree 根目录的 `node_modules` 如果软链到另一棵 worktree,`@gladlog/*` 会解析到
 那棵树的源码,测试和 typecheck 都会跑错代码。每棵 worktree 在运行测试、presubmit 或
 typecheck 前,都在自己的根目录执行一次 `npm ci`。
+
+修复流水线的车道不手敲 `npm ci`,用 `$GLADLOG_EVAL_HOME/pipeline/tools/wt_setup.sh <T> --base <ref>`
+建树:它给这棵 worktree 建自己的 `node_modules` 垫片(第三方包链到主 checkout 的安装,
+`@gladlog/*` 和 `.bin` 复制成指向本树的相对链接),lock 不一致才退回 `npm install`,
+最后自检每个 `@gladlog/*` 都解析在本树里,不过就退出 2;现成的树用
+`wt_setup.sh --check <dir>` 复查。流水线以外的会话照上面在自己根目录 `npm ci`。
 **vitest 能过不代表解析对** —— vite alias 直指 src,tsc 走 node_modules。
 
 ## 4. worktree 会话里的 Bash 守卫会拒掉正常命令
