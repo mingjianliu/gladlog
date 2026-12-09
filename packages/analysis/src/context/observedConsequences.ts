@@ -57,6 +57,7 @@ import {
 import {
   fmtKickLockoutSecondsBare,
   kickLockoutSecondsFor,
+  kickTextLockEndMs,
 } from "../utils/kickLockout";
 import { fmtTime } from "../utils/renderGrid";
 import { roundEndMs } from "../utils/roundEnd";
@@ -265,6 +266,31 @@ function noDropBody(died: string): string {
     : `no teammate dropped ${CONSEQ_DROP_MIN_PCT}% or more`;
 }
 
+/**
+ * When the school lock of a kick on `victim` ended, in seconds since the
+ * match start, not yet cut at the round's end: the end the kick-eaten text
+ * reads (`kickTextLockEndMs` over the victim's own interrupt instance — the
+ * modelled lockout or, earlier, its first success / cast bar of the locked
+ * school, ruling A23 + WO3 Part 2). One end for the `[CONSEQ]` line and the
+ * kick-eaten row of the same kick (GH #268 D, pipeline T548). A kick the
+ * victim's summary does not carry (no summary, a source it does not read)
+ * keeps the modelled end `kickS + lockS`.
+ */
+export function healerKickLockEndS(
+  summaries: ReadonlyArray<
+    Pick<IPlayerCCTrinketSummary, "playerName" | "interruptInstances">
+  >,
+  victim: Pick<ICombatUnit, "name">,
+  kickS: number,
+  lockS: number,
+): number {
+  const kickMs = Math.round(kickS * 1000);
+  const inst = summaries
+    .find((s) => s.playerName === victim.name)
+    ?.interruptInstances.find((k) => Math.round(k.atSeconds * 1000) === kickMs);
+  return inst ? kickTextLockEndMs(inst) / 1000 : kickS + lockS;
+}
+
 export function formatObservedConsequences(params: {
   combat: IArenaMatch | IShuffleRound;
   friends: ICombatUnit[];
@@ -309,8 +335,17 @@ export function formatObservedConsequences(params: {
       );
       const { team, label, who } = sideOf(victim);
       const mates = team.filter((m) => m.id !== victim.id);
-      // the lockout's readings stop at the round's end (#1)
-      const lockEndS = Math.min(t + lockS, (roundEnd - start) / 1000);
+      // …and where the lock itself ended (GH #268 D, pipeline T548): the
+      // victim's first success or cast bar of the locked school proves it
+      // over before its modelled end (`kickTextLockEndMs`, the kick-eaten
+      // text's own end — 55e6d459 r0 0:49: the enemy healer cast the locked
+      // school 3.1 s into a 6 s lock and the line read `low 20% at
+      // 0:54`, 27 % at 0:51 inside the lock), and never past the round's
+      // end (#1)
+      const lockEndS = Math.min(
+        healerKickLockEndS([...friendlyCC, ...enemyCC], victim, t, lockS),
+        (roundEnd - start) / 1000,
+      );
       const drops = teamDrops(mates, label, start, t, lockEndS);
       const died = diedIn(mates, label, start, t, lockEndS);
       const tail = consequenceTail(drops, died);

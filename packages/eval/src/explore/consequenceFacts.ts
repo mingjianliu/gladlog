@@ -22,7 +22,10 @@
  *
  * Not product code: lives in eval until the user reads the examples.
  */
-import { teamDrops } from "@gladlog/analysis/src/context/observedConsequences";
+import {
+  healerKickLockEndS,
+  teamDrops,
+} from "@gladlog/analysis/src/context/observedConsequences";
 import {
   resolveMitigation,
   strongestComponentPct,
@@ -138,6 +141,33 @@ export function buildConsequenceLines(
     return d ? sec(d.timestamp) : null;
   };
 
+  const enemyPets = Object.values(combat.units ?? {}).filter(
+    (u: any) => u.ownerId && enemies.some((e) => e.id === u.ownerId),
+  );
+  const friendlyPets = Object.values(combat.units ?? {}).filter(
+    (u: any) => u.ownerId && friends.some((f) => f.id === u.ownerId),
+  );
+  // a unit's own summary (its interrupt instances carry the lock's end),
+  // read as the context builder reads it: against the other side and its pets
+  const summaries = new Map<
+    string,
+    ReturnType<typeof analyzePlayerCCAndTrinket>
+  >();
+  const kickSummaryOf = (u: (typeof players)[number]) => {
+    let s = summaries.get(u.id);
+    if (!s) {
+      const isFriend = friends.some((f) => f.id === u.id);
+      s = analyzePlayerCCAndTrinket(
+        u,
+        isFriend ? enemies : friends,
+        combat,
+        (isFriend ? enemyPets : friendlyPets) as never,
+      );
+      summaries.set(u.id, s);
+    }
+    return s;
+  };
+
   // 1) Kicks → the cast is gone; when did the victim next complete a cast.
   const seen = new Set<string>();
   for (const kicker of players) {
@@ -180,16 +210,24 @@ export function buildConsequenceLines(
         // the [CONSEQ] line's own readings (`teamDrops`: the HP at the
         // landing, the trough of the lockout's own span — GH #138)
         const mates = teamOf(victim).filter((m) => m.id !== victim.id);
+        // …and its own lock end (`healerKickLockEndS`, pipeline T548): the
+        // victim's first success / cast bar of the locked school ends it
+        const lockEndS = healerKickLockEndS(
+          [kickSummaryOf(victim)],
+          victim,
+          t,
+          lockS,
+        );
         const drops = teamDrops(
           mates,
           (name) => L(mates.find((m) => m.name === name)),
           start,
           t,
-          t + lockS,
+          lockEndS,
         ).parts;
         const died = teamOf(victim).filter((m) => {
           const d = deathS(m);
-          return d !== null && d >= t && d <= t + lockS;
+          return d !== null && d >= t && d <= lockEndS;
         });
         if (drops.length)
           teamPart += `; inside the ${fmtKickLockoutSecondsBare(lockS)}s lockout: ${drops.join(", ")}`;
@@ -205,12 +243,6 @@ export function buildConsequenceLines(
   }
 
   // 2) A healer CC'd ≥ 2 s → what their team's HP did inside it.
-  const enemyPets = Object.values(combat.units ?? {}).filter(
-    (u: any) => u.ownerId && enemies.some((e) => e.id === u.ownerId),
-  );
-  const friendlyPets = Object.values(combat.units ?? {}).filter(
-    (u: any) => u.ownerId && friends.some((f) => f.id === u.ownerId),
-  );
   for (const healer of players.filter((u) => isHealerSpec(u.spec))) {
     const isFriend = friends.some((f) => f.id === healer.id);
     const opp = isFriend ? enemies : friends;

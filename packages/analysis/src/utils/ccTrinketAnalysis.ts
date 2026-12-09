@@ -2068,8 +2068,10 @@ export interface IInterruptInstance {
    * Totem、Riptide×2) inside the lockout; first successful cast 1.0s later" —
    * the two Riptide rejects came after Surging Totem had gone out.
    *
-   * Read by the kick-eaten TEXT only. `lockoutDurationSeconds` stays the
-   * modelled lockout for [RES], CONSEQ and the cannot-cast intervals.
+   * Read by the kick-eaten TEXT and its pressure window, and by the
+   * `[CONSEQ]` line of the same kick (`healerKickLockEndS`, pipeline T548) —
+   * each through `kickTextLockEndMs`. `lockoutDurationSeconds` stays the
+   * modelled lockout for [RES] and the cannot-cast intervals.
    * null / absent = the log shows no such cast. Never set by a cast that does
    * not prove it: `LOCK_IGNORING_CAST_IDS`, a Stasis replay
    * (`stasisReplayWindows`), a spell a buff put on the button after the

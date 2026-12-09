@@ -302,7 +302,9 @@ export function kickLockoutSecondsFor(
  * the kick-eaten text (`postKick`, the rejected-press split) and of the
  * row's pressure window (`kickPressure`: `ourLow*` / `theirLow*` / burst) —
  * until pipeline T69 each computed it, one in ms and one in seconds (GH
- * #134, "lock end, no shared predicate").
+ * #134, "lock end, no shared predicate") — and, since pipeline T548 (GH
+ * #268 D), of the `[CONSEQ]` kicked-healer line's span
+ * (`healerKickLockEndS`, `observedConsequences.ts`).
  *
  * Whole milliseconds: `lockEndedBySuccessS` is `cast − kick`, and adding
  * the kick back is one ulp above the cast's own instant when the
