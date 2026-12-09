@@ -54,9 +54,7 @@
  * The examples carry the top own-side spell of the window.
  */
 import {
-  REFLECT_DAMAGE_WINDOW_S,
-  REFLECT_OWN_ID_LEAD_MS,
-  reflectedCopyUp,
+  reflectReturnOf,
   reflectRowsByCaster,
 } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { ENEMY_CAUSED_SELF_DAMAGE_IDS } from "@gladlog/analysis/src/data/enemyCausedSelfDamage";
@@ -172,19 +170,18 @@ export function isReflectedReturn(
 ): boolean {
   const list = reflects.get(e.srcUnitId ?? "");
   if (!list) return false;
-  const id = String(e.spellId ?? "");
-  const name = id ? getEnglishSpellName(id, "") : "";
-  const t = e.logLine?.timestamp ?? NaN;
-  return list.some(
-    (r) =>
-      (r.spellId === id || (name !== "" && r.name === name)) &&
-      t >= r.t - REFLECT_OWN_ID_LEAD_MS &&
-      (t - r.t <= REFLECT_DAMAGE_WINDOW_S * 1000 ||
-        // the reflected copy's ticks on its caster, for as long as its aura
-        // runs (`reflectedCopyUp`, the product's own; codex
-        // 85-claude-b-T330-1b: 64d4fe00 r2 Wither, four ticks 21–27 s on)
-        (u.id === e.srcUnitId &&
-          reflectedCopyUp(u, id, e.srcUnitId, t, r.t, r.t))),
+  // the product's own reading (`reflectReturnOf`, shared with the Top
+  // sources list since pipeline T558): the reflected copy's ticks on its
+  // caster count for as long as its aura runs (codex 85-claude-b-T330-1b:
+  // 64d4fe00 r2 Wither, four ticks 21–27 s on)
+  return (
+    reflectReturnOf(
+      u,
+      String(e.srcUnitId),
+      list,
+      String(e.spellId ?? ""),
+      e.logLine?.timestamp ?? NaN,
+    ) !== undefined
   );
 }
 

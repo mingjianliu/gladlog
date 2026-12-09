@@ -750,6 +750,36 @@ export function reflectedCopyUp(
   );
 }
 
+/** The reflect a damage row of `srcId`'s spell on `victim` is the return of,
+ *  if any: of the caster's REFLECT rows (`reflects`, time order), one of the
+ *  same spell (id, or English name — a reflected Unstable Affliction's
+ *  backlash 196364 is named as its 1259790) from `REFLECT_OWN_ID_LEAD_MS`
+ *  before the row to `REFLECT_DAMAGE_WINDOW_S` after it (`reflectedSpells`'
+ *  own bounds), or later while the reflected copy's aura still runs on its
+ *  caster, when the victim is the caster (`reflectedCopyUp`). The enemy's
+ *  doing written in the caster's name. Read by the Top sources list
+ *  (`getTopDamageSourcesInWindow`, pipeline T558: a reflected Pestilence
+ *  ticking on its Death Knight read `Pestilence (own)`) and by scan5
+ *  `burstRatioOwnSideDamage` (pipeline T330, `isReflectedReturn`). */
+export function reflectReturnOf<R extends { t: number; spellId: string }>(
+  victim: Pick<ICombatUnit, "id" | "auraEvents">,
+  srcId: string,
+  reflects: readonly R[],
+  spellId: string,
+  ts: number,
+): R | undefined {
+  const name = spellId ? getEnglishSpellName(spellId, "") : "";
+  return reflects.find(
+    (r) =>
+      (r.spellId === spellId ||
+        (name !== "" && getEnglishSpellName(r.spellId, "") === name)) &&
+      ts >= r.t - REFLECT_OWN_ID_LEAD_MS &&
+      (ts - r.t <= REFLECT_DAMAGE_WINDOW_S * 1000 ||
+        (victim.id === srcId &&
+          reflectedCopyUp(victim, spellId, srcId, ts, r.t, r.t))),
+  );
+}
+
 /** Each caster's counted REFLECT rows, in time order, as `reflectedSpells`
  *  reads them: its own rows less those a pet command moved away, the rows
  *  moved to it (`commandReflectRows`), and the Spell Reflection returns the
