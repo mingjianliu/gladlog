@@ -305,6 +305,11 @@ export function decodeAdvanced(
   };
 }
 
+/** A miss's amount slot when the line gives one, else 0 (ruling R171). */
+function amountOrZero(n: number): number {
+  return Number.isFinite(n) ? n : 0;
+}
+
 /**
  * `*_MISSED`'s outcome fields, immediately after the spell triple (swings have
  * no spell triple, so `at` differs).
@@ -320,6 +325,10 @@ export function decodeMissed(
 ): {
   missType: string;
   isOffHand: boolean;
+  /** The amount slot (an ABSORB miss's absorbed amount). A miss that gives no
+   * amount (`IMMUNE,nil,ST`) is 0, in memory and in stored JSON alike, so 0
+   * here can also mean "not given" (GH #225 P2, ruling R171, pipeline T618;
+   * it used to be NaN in memory and null in JSON). */
   amount: number;
   /** An ABSORB miss's own critical flag (`ABSORB,offHand,amount,total,crit`):
    * a fully absorbed crit is still a crit for effects keyed on crits (Burn to
@@ -331,7 +340,7 @@ export function decodeMissed(
   return {
     missType,
     isOffHand: params[at + 1] === "1",
-    amount: parseInt10(params[at + 2]),
+    amount: amountOrZero(parseInt10(params[at + 2])),
     critical: missType === "ABSORB" && decodeCritical(params[at + 4]),
   };
 }

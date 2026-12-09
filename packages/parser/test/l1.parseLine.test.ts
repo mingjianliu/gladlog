@@ -120,4 +120,24 @@ describe("*_MISSED critical flag (GH #183)", () => {
       critical: false,
     });
   });
+
+  it("a miss that gives no amount stores 0, in memory and in JSON (ruling R171, T618)", () => {
+    const immune = parseLine(
+      missed('157375,"Stormfury",0x8,IMMUNE,nil,ST', "SPELL_MISSED"),
+      { timezone: "UTC" },
+    )!;
+    expect(immune.missed?.amount).toBe(0);
+    expect(JSON.parse(JSON.stringify(immune.missed)).amount).toBe(0);
+    // an explicit zero and a real absorbed amount read as written
+    const zero = parseLine(
+      missed('188389,"Flame Shock",0xc,ABSORB,nil,0,4645,nil,ST'),
+      { timezone: "UTC" },
+    )!;
+    expect(zero.missed?.amount).toBe(0);
+    const absorbed = parseLine(
+      missed('188389,"Flame Shock",0xc,ABSORB,nil,4061,4645,nil,ST'),
+      { timezone: "UTC" },
+    )!;
+    expect(absorbed.missed?.amount).toBe(4061);
+  });
 });

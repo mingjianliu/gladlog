@@ -112,7 +112,8 @@ export interface IHealAbsorbEvent {
  */
 export interface IMissEvent extends ICombatEvent {
   missType: string;
-  /** For ABSORB misses, the absorbed amount; 0/NaN otherwise. */
+  /** For ABSORB misses, the absorbed amount. 0 when the line gives none
+   * (`IMMUNE,nil,ST`), so 0 can also mean "not given" (ruling R171). */
   amount: number;
   /** A fully absorbed critical strike (ABSORB misses only). */
   crit?: true;

@@ -137,6 +137,8 @@ export interface GladEmpowerEvent extends GladEventBase {
  * `missType === "ABSORB"` restates the line's own SPELL_ABSORBED. */
 export interface GladMissEvent extends GladEventBase {
   missType: string;
+  /** An ABSORB miss's absorbed amount. 0 when the line gives no amount
+   * (`IMMUNE,nil,ST`), so 0 can also mean "not given" (ruling R171). */
   amount: number;
   /** An ABSORB miss that was a critical strike; absent otherwise (and on
    * documents stored before 2026-11-03). */
