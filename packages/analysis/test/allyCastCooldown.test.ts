@@ -48,6 +48,7 @@ const SHIMMER = "212653";
 const SPRINT = "2983";
 const ROLL = "109132";
 const SPIRIT_WALK = "58875";
+const TELEPORT = "48020";
 const ROW = ALLY_CAST_COOLDOWN_REDUCTIONS[LEAD_THE_CHARGE]!;
 
 /** a unit standing at (x, 0) for the whole round, a sample every second
@@ -142,7 +143,14 @@ function rogue(spec: CombatUnitSpec = CombatUnitSpec.Rogue_Assassination) {
       makeSpellCastEvent(SPRINT, T0 + ms, id, id, id),
     ),
     auraEvents: [953, 59_254].map((ms) =>
-      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, SPRINT, T0 + ms, id, id, "BUFF"),
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        SPRINT,
+        T0 + ms,
+        id,
+        id,
+        "BUFF",
+      ),
     ),
     advancedActions: standingAt(0),
   });
@@ -228,6 +236,38 @@ describe("Lead the Charge — a teammate's Divine Steed on the movement cooldown
     expect(pressReadyAgainAtSeconds(entry, 29.821)).toBeCloseTo(86.821, 6);
   });
 
+  it("Demonic Circle: Teleport comes back 3 s earlier after a nearby holder's Steed (GH #248)", () => {
+    // Real sequence, a warlock without Impish Instincts: Teleport 121.288 s,
+    // Steed 141.742 s, Teleport again 149.300 s against a 30 s cooldown.
+    const warlock = (presses: number[]) =>
+      makeUnit("warlock-1", {
+        class: CombatUnitClass.Warlock,
+        spec: CombatUnitSpec.Warlock_Affliction,
+        info: { talents: [], pvpTalents: [] },
+        spellCastEvents: presses.map((s) =>
+          makeSpellCastEvent(TELEPORT, T0 + Math.round(s * 1000), ""),
+        ),
+        advancedActions: standingAt(0),
+      });
+    const u = warlock([121.288, 149.3]);
+    const combat = combatOf(u, paladin([141.742], 5));
+    const entry = unitCooldownEntry(u, combat, TELEPORT)!;
+    expect(allyCooldownTriggersOf(u, combat, TELEPORT)).toEqual([
+      { atMs: T0 + 141_742, seconds: 3 },
+    ]);
+    const before = cooldownViewBefore(entry, 149.3);
+    expect(cdAvailableAt(before, 147)).toBe(false);
+    expect(cdAvailableAt(before, 149.3)).toBe(true);
+    expect(pressReadyAgainAtSeconds(entry, 121.288)).toBeCloseTo(148.288, 6);
+
+    // no holder in range: the official 30 s stands
+    const far = combatOf(u, paladin([141.742], 20));
+    expect(allyCooldownTriggersOf(u, far, TELEPORT)).toEqual([]);
+    expect(
+      pressReadyAgainAtSeconds(unitCooldownEntry(u, far, TELEPORT)!, 121.288),
+    ).toBeCloseTo(151.288, 6);
+  });
+
   it("keeps Time Spiral free and does not carry idle Steed credit into Spirit Walk", () => {
     const u = shaman([10, 40, 67.1], 40);
     const entry = unitCooldownEntry(
@@ -266,7 +306,9 @@ describe("Lead the Charge — a teammate's Divine Steed on the movement cooldown
     const entry = unitCooldownEntry(u, combat, SPRINT)!;
     const beforeSecondPress = cooldownViewBefore(entry, 59.256);
     expect(entry.cooldownSeconds).toBe(60);
-    expect(entry.casts.map((cast) => cast.timeSeconds)).toEqual([0.961, 59.256]);
+    expect(entry.casts.map((cast) => cast.timeSeconds)).toEqual([
+      0.961, 59.256,
+    ]);
     expect(cdAvailableAt(beforeSecondPress, 50.553)).toBe(false);
     expect(cdAvailableAt(beforeSecondPress, 59.256)).toBe(true);
     expect(pressReadyAgainAtSeconds(entry, 0.961)).toBeCloseTo(57.961, 6);

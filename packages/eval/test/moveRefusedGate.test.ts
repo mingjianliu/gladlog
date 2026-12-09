@@ -290,3 +290,53 @@ describe("GH #248 — separate same-button RecoveryTime", () => {
     expect(scan(paladin, [])).toEqual([]);
   });
 });
+
+describe("moveRefused — Chi Torpedo is on no global cooldown (pipeline T537, GH #248)", () => {
+  const CHI_TORPEDO = "115008";
+  const TIGER_PALM = "100780";
+  const monk = (own: Array<[string, number]>) =>
+    unit("monk", {
+      class: CombatUnitClass.Monk,
+      spec: CombatUnitSpec.Monk_Mistweaver,
+      spellCastEvents: own.map(([id, s]) =>
+        row(LogEvent.SPELL_CAST_SUCCESS, id, s, "monk"),
+      ),
+    });
+
+  it("a refusal 0.6 s after an own on-GCD success is judged: DB2 gives 115008 no SpellCooldowns row", () => {
+    const m = monk([
+      [CHI_TORPEDO, 10],
+      [TIGER_PALM, 89.4],
+    ]);
+    expect(
+      unitCooldownEntry(m, { units: { monk: m } } as any, CHI_TORPEDO),
+    ).toBeDefined();
+    expect(scan(m, [[CHI_TORPEDO, 90]])).toEqual([
+      { check: "moveRefusedNoAllyCharge", kind: "Chi Torpedo" },
+    ]);
+  });
+
+  it("the key held down inside 0.5 s of its own row is still set aside", () => {
+    const m = monk([
+      [CHI_TORPEDO, 10],
+      [CHI_TORPEDO, 89.7],
+    ]);
+    expect(scan(m, [[CHI_TORPEDO, 90]])).toEqual([]);
+  });
+
+  it("an on-GCD button (Demonic Circle: Teleport) is still refused by the global cooldown", () => {
+    const TELEPORT = "48020";
+    const w = unit("warlock", {
+      class: CombatUnitClass.Warlock,
+      spec: CombatUnitSpec.Warlock_Affliction,
+      spellCastEvents: [
+        row(LogEvent.SPELL_CAST_SUCCESS, TELEPORT, 10, "warlock"),
+        row(LogEvent.SPELL_CAST_SUCCESS, "172", 89.4, "warlock"),
+      ],
+    });
+    expect(scan(w, [[TELEPORT, 90]])).toEqual([]);
+    expect(scan(w, [[TELEPORT, 95]])).toEqual([
+      { check: "moveRefusedNoAllyCharge", kind: "Demonic Circle: Teleport" },
+    ]);
+  });
+});

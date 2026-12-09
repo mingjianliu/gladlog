@@ -28,7 +28,7 @@
  *  - `moveRefusedAllyCharge` / `moveRefusedNoAllyCharge`: the log owner's
  *    own refusals (only the owner's are logged) of such a spell with a
  *    not-ready reason (`NOT_READY_REASONS`), no own cast success in the
- *    `GCD_S` before it (an off-GCD spell, `OFF_GCD_SPELL_IDS`, is set aside
+ *    `GCD_S` before it (an off-GCD spell, one not in `ON_GCD_SPELL_IDS`, is set aside
  *    only inside `SAME_PRESS_S` of its own cast row: the key held down), no
  *    own success still inside the button's separate DB2 RecoveryTime, at
  *    an instant the model has the spell certainly back (`cdAvailableAt` on
@@ -52,7 +52,7 @@ import {
   breakRemovesCc,
   CC_BREAK_CAST_IDS,
 } from "@gladlog/analysis/src/data/ccBreakAbilities";
-import { OFF_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
+import { ON_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { shortSpellRecoveryMs } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   ALLY_CAST_COOLDOWN_REDUCTIONS,
@@ -102,6 +102,16 @@ const REFUSED_SLACK_S = 1;
  * RecoveryTime, which on charge spells can also explain later refusals.
  */
 const SAME_PRESS_S = 0.5;
+/**
+ * The global cooldown refuses a press only of a spell DB2 puts on it: a
+ * SpellCooldowns row with StartRecoveryTime > 0 (`ON_GCD_SPELL_IDS`). A
+ * button with no row at all is on none — Chi Torpedo 115008, Roll's
+ * replacement on the same charge category 1365, with no StartRecoveryCategory
+ * either (GH #248, pipeline T537: 281 of 1,005 Chi Torpedo successes sat
+ * inside 0.5 s of an own on-GCD success). Of the scan's targets it is the
+ * only one in neither generated set.
+ */
+const offGcd = (id: string) => !ON_GCD_SPELL_IDS.has(id);
 /**
  * How long before its landing row a press of a button logged at the landing
  * can be refused as "not ready": the key repeated in the air. Heroic Leap,
@@ -305,17 +315,13 @@ export function run(ctx: IRoundCtx): void {
     }
     // an off-GCD spell (Shimmer) is not refused by the global cooldown
     if (
-      OFF_GCD_SPELL_IDS.has(id)
+      offGcd(id)
         ? ownRows.some((r) => r.id === id && r.s <= t && t - r.s < SAME_PRESS_S)
         : own.some((s) => s <= t && t - s < GCD_S)
     )
       continue;
     // a cast bar starts the global cooldown with no success row yet
-    if (
-      !OFF_GCD_SPELL_IDS.has(id) &&
-      ownStarts.some((s) => s <= t && t - s < GCD_S)
-    )
-      continue;
+    if (!offGcd(id) && ownStarts.some((s) => s <= t && t - s < GCD_S)) continue;
     // the key repeated while the press it repeats is in the air
     if (
       ownRows.some(

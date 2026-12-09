@@ -4806,6 +4806,13 @@ export function eventReducedCooldownSeconds(
  *    Spiral row. In df1229fb r0 a talent holder's Steed at 46.957 s
  *    and 8.39 yd falls between the 0.961 s and 59.256 s Sprint presses.
  *    The Steed at 16.936 s and 43.84 yd gives no reduction.
+ *  - GH #248 (pipeline T537) confirms Demonic Circle: Teleport (48020), the
+ *    whole Warlock Time Spiral row. A warlock without Impish Instincts
+ *    pressed at 121.288 and 149.300 s against a 30 s cooldown, with a
+ *    holder's Steed at 141.742 s inside 12 yd: back at 148.288 s. Two
+ *    Impish Instincts holders pressed again at 40.401 and 44.167 s, before
+ *    the earliest their own credit allows (43.296 / 46.408 s) and after it
+ *    with one Steed's 3 s (40.296 / 43.408 s).
  *
  * c96dcb74 r1: Shimmer pressed 11.78 / 19.99 s, the Holy Paladin's Divine
  * Steed 15.58 s and 21.97 s (both inside 12 yd), Shimmer pressed again 34.272 s —
@@ -4842,6 +4849,7 @@ export const ALLY_CAST_COOLDOWN_REDUCTIONS: Readonly<
         (row) => TIME_SPIRAL_FREE_PRESSES[row]!.spellIds,
       ),
       "58875", // Spirit Walk — the verified spell from the Shaman row
+      "48020", // Demonic Circle: Teleport — the Warlock row (GH #248)
     ],
     targetsBySpec: { [CombatUnitSpec.Rogue_Assassination]: ["2983"] },
     withinYards: 12,
