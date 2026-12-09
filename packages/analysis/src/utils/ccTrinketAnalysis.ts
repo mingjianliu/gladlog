@@ -6244,10 +6244,7 @@ function analyzePlayerCCAndTrinketUncached(
       if (switchCast !== undefined && haveCastStarts) {
         const hasStart = (c: { spellId: string; t: number }) =>
           castStarts.some(
-            (st) =>
-              st.spellId === c.spellId &&
-              st.t <= c.t &&
-              st.t >= c.t - CAST_START_LOOKBACK_S,
+            (st) => st.spellId === c.spellId && castStartOpensBar(st.t, c.t),
           );
         // agy 40-FT-86: only an ON-GCD instant can be a companion row of the
         // bar's press — an off-GCD one (Pain Suppression, DB2
@@ -6282,12 +6279,12 @@ function analyzePlayerCCAndTrinketUncached(
       if (switchCast !== undefined) {
         const sc = switchCast;
         inst.switchSpellName = sc.spellName;
+        // a start that leads its SUCCESS by less than HARD_CAST_MIN_MS is an
+        // instant's (T557: Command Demon logs one 0–1 ms before)
         inst.switchWasHardCast = haveCastStarts
           ? castStarts.some(
               (st) =>
-                st.spellId === sc.spellId &&
-                st.t <= sc.t &&
-                st.t >= sc.t - CAST_START_LOOKBACK_S,
+                st.spellId === sc.spellId && castStartOpensBar(st.t, sc.t),
             )
           : null;
         // A hard cast acted when its bar began, not when it finished (work
@@ -6299,8 +6296,7 @@ function analyzePlayerCCAndTrinketUncached(
             (st) =>
               st.spellId === sc.spellId &&
               st.t > inst.atSeconds &&
-              st.t <= sc.t &&
-              st.t >= sc.t - CAST_START_LOOKBACK_S,
+              castStartOpensBar(st.t, sc.t),
           )
           .reduce<number | null>(
             (m, st) => (m === null || st.t > m ? st.t : m),

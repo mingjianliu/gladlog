@@ -43,6 +43,7 @@ import {
 import {
   analyzePlayerCCAndTrinket,
   CAST_START_LOOKBACK_S,
+  castStartOpensBar,
   COMPANION_SUCCESS_MS,
   type IInterruptInstance,
   postKickSeverityRank,
@@ -202,9 +203,7 @@ export async function collect(limit: number): Promise<{
       if (!haveStarts) { row.unknown++; continue; }
       const isHard = starts.some(
         (s) =>
-          s.spellId === trigger.spellId &&
-          s.t <= trigger.t &&
-          s.t >= trigger.t - CAST_START_LOOKBACK_S,
+          s.spellId === trigger.spellId && castStartOpensBar(s.t, trigger.t),
       );
       const isEmpowered =
         !isHard &&
@@ -340,9 +339,7 @@ async function examples(limit: number, want: number): Promise<void> {
       if (!trigger) continue;
       const isHard = starts.some(
         (st) =>
-          st.spellId === trigger.spellId &&
-          st.t <= trigger.t &&
-          st.t >= trigger.t - CAST_START_LOOKBACK_S,
+          st.spellId === trigger.spellId && castStartOpensBar(st.t, trigger.t),
       );
       shown++;
       console.log(`\n${"=".repeat(78)}`);

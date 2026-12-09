@@ -1777,6 +1777,13 @@ const INDEX_A: PredicateRow[] = [
     symbol: "CAST_START_LOOKBACK_S",
     mod: ccTrinketAnalysis,
   },
+  // T557 (GH #268 H4): a cast start opens a bar only HARD_CAST_MIN_MS
+  // before its SUCCESS
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "castStartOpensBar",
+    mod: ccTrinketAnalysis,
+  },
   {
     file: `${A}/analysis/candidateFindings.ts`,
     symbol: "kickEatenEvents",
