@@ -111,7 +111,7 @@ import {
   isProcOwnActivationAt,
   PROC_OWN_ACTIVATION_PAIR_MS,
 } from "./procTriggeredCast";
-import { toRenderSecond } from "./renderGrid";
+import { fmtTime, toRenderSecond } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
 import {
   ENEMY_DEF_EARLY_CLAUSE_RE_SRC,
@@ -1203,7 +1203,7 @@ export const isShieldOnEnemyCdLine = (line: string): boolean =>
 
 /** The start of `enemySaveEffectNote`'s parenthesis, as rendered. */
 const ENEMY_SAVE_EFFECT_NOTE_RE = new RegExp(
-  String.raw`^\((?:(absorb)(?: (?:\d+|<1)k)?(?:, \d+\.\ds\b|, ${ENEMY_DEF_END_NOT_LOGGED}\)|(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\))|(heal proc)(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\)|(cheat-death proc)(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\)|(drops targets)${FEIGN_NO_TACTICS_NOTE.slice("drops targets".length).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\))`,
+  String.raw`^\((?:(absorb)(?: (?:\d+|<1)k)?(?: total)?(?:, \d+:\d\d–\d+:\d\d\)|, \d+\.\ds\b|, ${ENEMY_DEF_END_NOT_LOGGED}\)|(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\))|(heal proc)(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\)|(cheat-death proc)(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\)|(drops targets)${FEIGN_NO_TACTICS_NOTE.slice("drops targets".length).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:${ENEMY_DEF_EARLY_CLAUSE_RE_SRC})?\))`,
 );
 
 /** The effect a rendered `[ENEMY DEF]` parenthesis states (the text that
@@ -4049,4 +4049,110 @@ export function enemyDefensiveEventsUncached(
   }
 
   return out.sort((a, b) => a.atSeconds - b.atSeconds);
+}
+
+/**
+ * The rider shields the `[ENEMY DEF]` listing folds, by the name the line
+ * prints. User ruling 2026-12-09 on pipeline T622 (「每次赤尊合并成一行」,
+ * then, on a measured grid, "25 s gap, no floor"): a Mistweaver's Chi Cocoon
+ * comes from Invoke Chi-Ji / Yu'lon and from every Enveloping Mist — 10 logs
+ * with a Mistweaver printed 348 `[ENEMY DEF]` Chi Cocoon lines, about 12 a
+ * context for the monk's team; folded they are 185. The events stay one per
+ * shield (KILL ATTEMPTS reads those).
+ */
+export const RIDER_SHIELD_FOLD_NAMES: ReadonlySet<string> = new Set([
+  "Chi Cocoon",
+]);
+/** A folded line's chain: the next shield of the same caster on the same
+ * unit starts at most this long after the previous one STARTED (the ruling's
+ * 25 s; no press is asked for, and no shield is too small to count). */
+export const RIDER_SHIELD_FOLD_GAP_S = 25;
+
+/** One folded `[ENEMY DEF]` line (`riderShieldFolds`). */
+export interface IRiderShieldFold {
+  /** how many shields the line stands for (≥ 2) */
+  count: number;
+  /** the sum of what they absorbed; undefined when the log names none */
+  absorbedAmount?: number;
+  /** when the last of them ended, seconds from the match start */
+  toSeconds: number;
+}
+
+/**
+ * The folds among one caster's events (`enemyDefensiveEvents`): the shields
+ * of `RIDER_SHIELD_FOLD_NAMES` with no press of their own, on one unit (a
+ * teammate, or the caster), chained while each starts within
+ * `RIDER_SHIELD_FOLD_GAP_S` of the one before. `leaders` holds the first
+ * shield of each chain of two or more, `folded` the rest; a shield alone in
+ * its chain keeps its own line.
+ */
+export function riderShieldFolds(
+  caster: Pick<ICombatUnit, "id">,
+  events: readonly IEnemyDefensiveEvent[],
+): {
+  leaders: Map<IEnemyDefensiveEvent, IRiderShieldFold>;
+  folded: Set<IEnemyDefensiveEvent>;
+} {
+  const byUnit = new Map<string, IEnemyDefensiveEvent[]>();
+  for (const d of events) {
+    if (!d.noPressLogged || d.effect !== "absorb") continue;
+    if (d.kind !== "external" && d.kind !== "self-save") continue;
+    if (!RIDER_SHIELD_FOLD_NAMES.has(d.spellName)) continue;
+    const key = `${d.spellName}|${d.kind === "external" ? d.recipientId : caster.id}`;
+    byUnit.set(key, [...(byUnit.get(key) ?? []), d]);
+  }
+  const leaders = new Map<IEnemyDefensiveEvent, IRiderShieldFold>();
+  const folded = new Set<IEnemyDefensiveEvent>();
+  for (const list of byUnit.values()) {
+    const sorted = [...list].sort((a, b) => a.atSeconds - b.atSeconds);
+    const chains: IEnemyDefensiveEvent[][] = [];
+    for (const d of sorted) {
+      const chain = chains[chains.length - 1];
+      if (
+        chain &&
+        d.atSeconds - chain[chain.length - 1]!.atSeconds <=
+          RIDER_SHIELD_FOLD_GAP_S
+      )
+        chain.push(d);
+      else chains.push([d]);
+    }
+    for (const chain of chains) {
+      if (chain.length < 2) continue;
+      const amounts = chain
+        .map((d) => d.absorbedAmount)
+        .filter((n): n is number => n !== undefined);
+      leaders.set(chain[0]!, {
+        count: chain.length,
+        ...(amounts.length
+          ? { absorbedAmount: amounts.reduce((x, y) => x + y, 0) }
+          : {}),
+        toSeconds: Math.max(
+          ...chain.map(
+            (d) => d.auraToS ?? d.atSeconds + (d.observedSeconds ?? 0),
+          ),
+        ),
+      });
+      for (const d of chain.slice(1)) folded.add(d);
+    }
+  }
+  return { leaders, folded };
+}
+
+/** A folded `[ENEMY DEF]` line's ` ×N … (absorb Nk total, m:ss–m:ss)`:
+ * groups 1–2 = the span's ends. One reader for the gates that pair a KILL
+ * ATTEMPTS cause with the line that names it (`checkEnemyDefRefConsistency`). */
+export const RIDER_SHIELD_FOLD_LINE_RE =
+  / ×\d+(?: → \S+)? \(absorb(?: \d+k total)?, (\d+:\d\d)–(\d+:\d\d)\)/;
+
+/** `absorb 310k total, 0:16–0:28` — the note of a folded line
+ * (`riderShieldFolds`); `absorb, 0:16–0:28` when the log names no amount. */
+export function riderShieldFoldNote(
+  fold: IRiderShieldFold,
+  fromSeconds: number,
+): string {
+  const k =
+    fold.absorbedAmount === undefined
+      ? ""
+      : ` ${Math.round(fold.absorbedAmount / 1000)}k total`;
+  return `absorb${k}, ${fmtTime(fromSeconds)}–${fmtTime(fold.toSeconds)}`;
 }

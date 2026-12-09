@@ -237,6 +237,7 @@ import {
   isShieldOnEnemyCdLine,
   ownWallLineNames,
   PASSIVE_ABSORB_PROC_AURAS,
+  RIDER_SHIELD_FOLD_LINE_RE,
   SAVE_AURA_END_UNSEEN_NAMES,
   schoolLimitedImmunityNames,
   selfSaveMechanismOfName,
@@ -5136,9 +5137,10 @@ function killAttemptCauseNames(cause: string): {
 }
 /** `m:ss  [ENEMY DEF]   <pid> (<spec>): <Spell> (…)` / `: <Spell> → <pid> (…)`
  * / an ally copy `: <Spell> + 15% copy → <pid> (…)` (fact9 D1) — an
- * external's match ends in ` → ` either way */
+ * external's match ends in ` → ` either way; a folded rider shield
+ * (`riderShieldFolds`, T622) carries ` ×N` after its name, outside group 3 */
 const ENEMY_DEF_LINE = new RegExp(
-  String.raw`^(\d+):(\d\d) {2}${ENEMY_DEF_TAG_RE_SRC} {3}[^:]+: (.+?)(?: \(| → | \+ \d+% copy → |$)`,
+  String.raw`^(\d+):(\d\d) {2}${ENEMY_DEF_TAG_RE_SRC} {3}[^:]+: (.+?)(?: ×\d+)?(?: \(| → | \+ \d+% copy → |$)`,
 );
 /** The unit a `[ENEMY DEF]` line's save is ON: the recipient of an external
  * (`… → 4(ORogue) …`), else the unit that pressed it (the line's own id). */
@@ -5174,6 +5176,9 @@ interface EnemyDefLine {
   /** an area save (`X (area)`), with the rendered id of the unit that
    * pressed it */
   areaCasterId?: string;
+  /** a folded rider-shield line (`riderShieldFolds`, T622): the second its
+   * last shield ended — the line names the save over [atS, foldToS] */
+  foldToS?: number;
 }
 function enemyDefLinesOf(lines: readonly string[]): EnemyDefLine[] {
   const defs: EnemyDefLine[] = [];
@@ -5183,6 +5188,7 @@ function enemyDefLinesOf(lines: readonly string[]): EnemyDefLine[] {
     // a heal fact line (GH #225 A7) is a fact only: no KILL ATTEMPTS cause
     // stands on it (codex 85-tk-L2-T437-1 #4)
     if (healFactNames().has(m[3]!)) continue;
+    const fold = RIDER_SHIELD_FOLD_LINE_RE.exec(line);
     const recipient = ENEMY_DEF_RECIPIENT_ID.exec(line);
     // fact11 D17: a wall that empowers an aura (`AURA_EMPOWERING_WALLS`:
     // Aura Mastery through Devotion Aura) reaches the aura's holders — the
@@ -5202,6 +5208,13 @@ function enemyDefLinesOf(lines: readonly string[]): EnemyDefLine[] {
       canBeImmunity:
         recipient !== null || line.includes(": " + m[3] + " (immune"),
       ...(area ? { areaCasterId: ENEMY_DEF_CASTER_ID.exec(line)?.[1] } : {}),
+      ...(fold
+        ? {
+            foldToS:
+              Number(fold[2]!.split(":")[0]) * 60 +
+              Number(fold[2]!.split(":")[1]),
+          }
+        : {}),
     });
   }
   return defs;
@@ -5333,8 +5346,9 @@ export function checkEnemyDefRefConsistency(lines: string[]): string[] {
           d.areaCasterId !== undefined
             ? (lifetimes.get(d.areaCasterId)?.get(spell) ?? 0)
             : 0;
+        // a folded rider-shield line names the save over its whole span
         return (
-          d.atS >= lo - ENEMY_DEF_PAIR_SLACK_S - reachS &&
+          (d.foldToS ?? d.atS) >= lo - ENEMY_DEF_PAIR_SLACK_S - reachS &&
           d.atS <= hi + ENEMY_DEF_PAIR_SLACK_S
         );
       });

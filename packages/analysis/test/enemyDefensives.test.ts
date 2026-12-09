@@ -56,6 +56,11 @@ import {
   REMOVED_EARLY_SLACK_S,
   renderedExternalSpanS,
   RIDER_ABSORB_SAVE_AURAS,
+  RIDER_SHIELD_FOLD_GAP_S,
+  RIDER_SHIELD_FOLD_LINE_RE,
+  RIDER_SHIELD_FOLD_NAMES,
+  riderShieldFoldNote,
+  riderShieldFolds,
   SAVE_AURA_END_UNSEEN_IDS,
   SAVE_AURA_END_UNSEEN_NAMES,
   saveAuraCountsWhenAlreadyUp,
@@ -2393,5 +2398,122 @@ describe("enemyDefensiveEvents — Chi Cocoon 是没有按键的护盾 (T622)", 
     expect(
       enemyDefensiveEvents(pal, [pal, mate], combat).map((e) => e.kind),
     ).toEqual(["self-save"]);
+  });
+});
+
+describe("riderShieldFolds — 同一武僧对同一单位连续的 Chi Cocoon 合并成一行 (T622)", () => {
+  const cocoon = (
+    atSeconds: number,
+    recipientId: string | undefined,
+    absorbedAmount?: number,
+    spellName = "Chi Cocoon",
+  ) =>
+    ({
+      kind: recipientId ? "external" : "self-save",
+      effect: "absorb",
+      noPressLogged: true,
+      spellId: "1260681",
+      spellName,
+      atSeconds,
+      auraToS: atSeconds + 10,
+      ...(recipientId ? { recipientId } : {}),
+      ...(absorbedAmount !== undefined ? { absorbedAmount } : {}),
+    }) as never;
+  const monk = { id: "monk" };
+
+  it("前一个盾开始后 25 秒内开始的下一个盾进同一行,25 秒整也算,超过就另起", () => {
+    const ev = [
+      cocoon(10, "a", 100_000),
+      cocoon(35, "a", 60_000),
+      cocoon(60.5, "a", 5_000),
+      cocoon(86, "a", 1_000),
+    ];
+    const { leaders, folded } = riderShieldFolds(monk, ev);
+    // 10 → 35 (25 s) → 60.5 (25.5 s: a new chain) → 86 (25.5 s: another)
+    expect([...leaders.keys()]).toEqual([ev[0]]);
+    expect(leaders.get(ev[0]!)).toEqual({
+      count: 2,
+      absorbedAmount: 160_000,
+      toSeconds: 45,
+    });
+    expect([...folded]).toEqual([ev[1]]);
+  });
+
+  it("链是一个接一个的:每个只和前一个比,整条可以很长", () => {
+    const ev = [0, 20, 40, 60, 80].map((t) => cocoon(t, "a", 10_000));
+    const { leaders, folded } = riderShieldFolds(monk, ev);
+    expect(leaders.get(ev[0]!)).toEqual({
+      count: 5,
+      absorbedAmount: 50_000,
+      toSeconds: 90,
+    });
+    expect(folded.size).toBe(4);
+  });
+
+  it("不同单位各算各的,武僧自己的也是单独一条链", () => {
+    const ev = [
+      cocoon(10, "a", 1),
+      cocoon(11, "b", 2),
+      cocoon(12, undefined, 3),
+      cocoon(13, "a", 4),
+      cocoon(14, undefined, 5),
+    ];
+    const { leaders, folded } = riderShieldFolds(monk, ev);
+    expect([...leaders.keys()]).toEqual([ev[0], ev[2]]);
+    expect(leaders.get(ev[0]!)!.count).toBe(2);
+    expect(leaders.get(ev[2]!)!.count).toBe(2);
+    // the lone shield on b keeps its own line
+    expect(folded.has(ev[1]!)).toBe(false);
+  });
+
+  it("没有下限:再小的盾也算进去;日志没给吸收量时不写总量", () => {
+    const small = [cocoon(10, "a", 300), cocoon(12, "a", 200)];
+    expect(
+      riderShieldFolds(monk, small).leaders.get(small[0]!)!.absorbedAmount,
+    ).toBe(500);
+    const none = [cocoon(10, "a"), cocoon(12, "a")];
+    const fold = riderShieldFolds(monk, none).leaders.get(none[0]!)!;
+    expect(fold.absorbedAmount).toBeUndefined();
+    expect(riderShieldFoldNote(fold, 10)).toBe("absorb, 0:10–0:22");
+  });
+
+  it("只合并名单里的护盾,而且只合并没有按键的那种", () => {
+    const other = [
+      cocoon(10, "a", 1, "Holy Bulwark"),
+      cocoon(12, "a", 1, "Holy Bulwark"),
+    ];
+    expect(riderShieldFolds(monk, other).leaders.size).toBe(0);
+    const pressed = [cocoon(10, "a", 1), cocoon(12, "a", 1)].map((d) => ({
+      ...(d as object),
+      noPressLogged: undefined,
+    })) as never[];
+    expect(riderShieldFolds(monk, pressed).leaders.size).toBe(0);
+    expect(RIDER_SHIELD_FOLD_GAP_S).toBe(25);
+    expect([...RIDER_SHIELD_FOLD_NAMES]).toEqual(["Chi Cocoon"]);
+  });
+
+  it("合并行的写法,以及门规读区间用的那条正则", () => {
+    const note = riderShieldFoldNote(
+      { count: 7, absorbedAmount: 581_400, toSeconds: 186 },
+      101,
+    );
+    expect(note).toBe("absorb 581k total, 1:41–3:06");
+    const line = `1:41  [ENEMY DEF]   6(MMonk) (Mistweaver Monk): Chi Cocoon ×7 → 5(RPaladin) (${note}) [no press logged]`;
+    expect(RIDER_SHIELD_FOLD_LINE_RE.exec(line)!.slice(1, 3)).toEqual([
+      "1:41",
+      "3:06",
+    ]);
+    // the monk's own: no arrow
+    expect(
+      RIDER_SHIELD_FOLD_LINE_RE.test(
+        "2:18  [ENEMY DEF]   6(MMonk) (Mistweaver Monk): Chi Cocoon ×5 (absorb 473k total, 2:18–3:21) [no press logged]",
+      ),
+    ).toBe(true);
+    // a lone shield's line is no fold
+    expect(
+      RIDER_SHIELD_FOLD_LINE_RE.test(
+        "Chi Cocoon → 4(SPriest) (absorb 2k, 10.0s) [no press logged]",
+      ),
+    ).toBe(false);
   });
 });

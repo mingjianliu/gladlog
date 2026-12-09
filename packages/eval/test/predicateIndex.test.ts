@@ -3398,6 +3398,16 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "riderShieldFolds",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "RIDER_SHIELD_FOLD_LINE_RE",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
     symbol: "enemySaveEffectOfNote",
     mod: enemyDefensives,
   },

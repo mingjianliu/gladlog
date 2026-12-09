@@ -37,6 +37,8 @@ import {
   immunitySchoolWords,
   limitedImmunitySchoolMask,
   renderedObservedSeconds,
+  riderShieldFoldNote,
+  riderShieldFolds,
   wallTableIdOfAura,
 } from "../../utils/enemyDefensives";
 import {
@@ -155,8 +157,17 @@ export function emitEnemyDefEntries(
       combatSpan,
       roundEndAtMs,
     );
+    // user ruling 2026-12-09 (T622): a monk's chained Chi Cocoons on one
+    // unit are one line (`riderShieldFolds`)
+    const folds = riderShieldFolds(
+      enemy,
+      events.filter((d) => d.atSeconds >= 0 && d.atSeconds <= matchEndSeconds),
+    );
     for (const d of events) {
       if (d.atSeconds < 0 || d.atSeconds > matchEndSeconds) continue;
+      if (folds.folded.has(d)) continue;
+      const fold = folds.leaders.get(d);
+      const foldCount = fold ? ` ×${fold.count}` : "";
       // a wall a switch of auras opened has no line of its own: the press
       // has its line (`isAuraMasterySwitchWallEvent`)
       if (
@@ -310,9 +321,13 @@ export function emitEnemyDefEntries(
         const what =
           mechanism?.kind === "control removal"
             ? withEarly(selfDefensiveLabelWords(mechanism))
-            : d.effect === "absorb"
-              ? withEarly(enemySaveEffectNote("absorb", d.absorbedAmount, dur))
-              : dur;
+            : fold
+              ? riderShieldFoldNote(fold, d.atSeconds)
+              : d.effect === "absorb"
+                ? withEarly(
+                    enemySaveEffectNote("absorb", d.absorbedAmount, dur),
+                  )
+                : dur;
         const noPress = d.noPressLogged ? ` ${ENEMY_DEF_NO_PRESS_TAG}` : "";
         // fact9 D1: a talent-shared wall's ally copy says it is one —
         // the legend's `X + N% copy → unit` (F23 D23's friendly form); its
@@ -320,7 +335,8 @@ export function emitEnemyDefEntries(
         const onWhom = isAllyCopyWallId(d.spellId)
           ? allyCopyClause(d.spellId, enemyPid(d.recipientName ?? ""))
           : ` → ${enemyPid(d.recipientName ?? "")}`;
-        line = `${d.spellName}${onWhom}${what ? ` (${what})` : ""}${noPress}${burstStr}${hpStr}${saveStr}${duringStr}`;
+        // a folded line carries no `during it`: that fact is one shield's
+        line = `${d.spellName}${foldCount}${onWhom}${what ? ` (${what})` : ""}${noPress}${burstStr}${hpStr}${saveStr}${fold ? "" : duringStr}`;
       } else if (d.kind === "area") {
         // Ruling A15 (2026-09-30): who pressed it and when — no %, no
         // recipients, no duration, no HP (nobody is "the target"). fact2
@@ -342,8 +358,9 @@ export function emitEnemyDefEntries(
         //  - else the press's mechanism (`selfDefensiveMechanism`), a
         //    percentage reduction with how long its aura was up;
         //  - a press no source classifies prints no label at all.
-        const label =
-          d.effect !== undefined
+        const label = fold
+          ? riderShieldFoldNote(fold, d.atSeconds)
+          : d.effect !== undefined
             ? enemySaveEffectNote(d.effect, d.absorbedAmount, dur)
             : // GH #225 A7: a heal fact press says what it healed
               d.healedAmount !== undefined
@@ -399,7 +416,7 @@ export function emitEnemyDefEntries(
           : d.unseenPress
             ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`
             : "";
-        line = `${d.spellName}${label ? ` (${withEarly(label)})` : ""}${noPress}${burstStr}${hpStr}${selfSaveStr}${karmaStr}${channelStr}`;
+        line = `${d.spellName}${foldCount}${label ? ` (${fold ? label : withEarly(label)})` : ""}${noPress}${burstStr}${hpStr}${selfSaveStr}${karmaStr}${channelStr}`;
       } else {
         // F15 C2: a school-limited immunity says which schools it stops
         // (`immuneLabelOf`)

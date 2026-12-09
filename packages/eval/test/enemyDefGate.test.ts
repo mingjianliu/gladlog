@@ -43,6 +43,27 @@ const ROSTER = [
 ];
 
 describe("checkEnemyDefRefConsistency", () => {
+  it("一行合并的 Chi Cocoon 覆盖它的整段(T622):段内任何一秒的原因都对得上,段外的对不上", () => {
+    const lines = (span: string) => [
+      LEGEND,
+      ...ROSTER,
+      "1:12  [ENEMY DEF]   6(HPriest) (Holy Priest): Chi Cocoon ×3 → 4(ORogue) (absorb 148k total, 1:12–1:40) [no press logged] (target at 88% HP)",
+      ATTEMPT(span, "saved by external (Chi Cocoon)"),
+    ];
+    // the cause's shield is the chain's third, long after the line's second
+    expect(checkEnemyDefRefConsistency(lines("1:31–1:38"))).toEqual([]);
+    // HAS TEETH: an attempt after the folded span finds no line
+    expect(checkEnemyDefRefConsistency(lines("1:55–2:05"))).toHaveLength(1);
+    // …and a lone shield's line still covers only its own second
+    const lone = lines("1:31–1:38").map((l) =>
+      l.replace(
+        "Chi Cocoon ×3 → 4(ORogue) (absorb 148k total, 1:12–1:40)",
+        "Chi Cocoon → 4(ORogue) (absorb 48k, 10.0s)",
+      ),
+    );
+    expect(checkEnemyDefRefConsistency(lone)).toHaveLength(1);
+  });
+
   it("reads `A [up since m:ss] + B together` (GH #146 item 2): A as an external, B through its own popped clause", () => {
     const lines = (ironbarkAt: string) => [
       LEGEND,
