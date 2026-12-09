@@ -5,9 +5,14 @@ import {
   COPY_CAST_IDS,
   filterRealPresses,
   FORM_COOLDOWN_BUFF_PAIR_MS,
+  isAutoEffectRow,
   isCompanionCastRow,
   isFormReshiftCast,
   isNoPressRow,
+  isPressImpactRow,
+  LATER_STAGE_COPY_IDS,
+  looseImpactPress,
+  pressImpactRow,
 } from "./castPress";
 import { isInstantCast } from "./spellMechanics";
 
@@ -288,6 +293,85 @@ describe("castPress — the lines no test pinned", () => {
     ).toBe(false);
     expect(isCompanionCastRow(rejuv, [rejuv, row("155777", T - 5, "t1")])).toBe(
       true,
+    );
+  });
+  // GH #244 / pipeline T534
+  const success = (
+    spellId: string,
+    at: number,
+    destUnitId = "t1",
+    lineIndex?: number,
+  ) => ({
+    spellId,
+    destUnitId,
+    logLine: { timestamp: at, event: "SPELL_CAST_SUCCESS", lineIndex },
+  });
+  it("isAutoEffectRow: a swing / hit / tick row is the game's; a button's later stage is the player's", () => {
+    for (const id of ["385060", "385061", "385062", "199658", "27576"]) {
+      const r = success(id, T);
+      expect(isAutoEffectRow(r, [r])).toBe(true);
+    }
+    const again = success("1271980", T);
+    expect(isNoPressRow(again, [again])).toBe(true);
+    expect(isAutoEffectRow(again, [again])).toBe(false);
+    // every later stage is a copy id (the set only subtracts from the table)
+    for (const id of LATER_STAGE_COPY_IDS)
+      expect(COPY_CAST_IDS.has(id)).toBe(true);
+    const ordinary = success("2061", T);
+    expect(isAutoEffectRow(ordinary, [ordinary])).toBe(false);
+  });
+  it("The Hunt's impact logged 1 ms ahead of its press row is that press", () => {
+    const impact = success("370966", T - 1, "t1", 10);
+    const press = success("370965", T, "t1", 11);
+    const rows = [impact, press];
+    // the strict rule (after the press) does not take it
+    expect(pressImpactRow(press, rows)).toBeUndefined();
+    expect(looseImpactPress(impact, rows)).toBe(press);
+    expect(isPressImpactRow(impact, rows)).toBe(true);
+    expect(isNoPressRow(impact, rows)).toBe(true);
+    expect(isNoPressRow(press, rows)).toBe(false);
+    expect(filterRealPresses(rows)).toEqual([press]);
+  });
+  it("The Hunt's impact landing on another unit is that press; the strict reading keeps none", () => {
+    const press = success("370965", T, "t1", 10);
+    const impact = success("370966", T + 875, "warrior", 30);
+    const rows = [press, impact];
+    expect(pressImpactRow(press, rows)).toBeUndefined();
+    expect(looseImpactPress(impact, rows)).toBe(press);
+    expect(isNoPressRow(impact, rows)).toBe(true);
+    expect(filterRealPresses(rows)).toEqual([press]);
+  });
+  it("the loose rule takes nothing a strict pairing owns, and one row per press", () => {
+    // an ordinary press and its impact: strict, not loose
+    const press = success("370965", T, "t1", 10);
+    const impact = success("370966", T + 400, "t1", 20);
+    expect(looseImpactPress(impact, [press, impact])).toBeUndefined();
+    expect(isPressImpactRow(impact, [press, impact])).toBe(true);
+    // a second impact row elsewhere beside a strictly paired press stays
+    // what it was: the press already has its impact
+    const stray = success("370966", T + 900, "t2", 30);
+    expect(isNoPressRow(stray, [press, impact, stray])).toBe(false);
+    // two unpaired rows after one press: only the nearer is its impact
+    const near = success("370966", T + 300, "t2", 20);
+    const far = success("370966", T + 900, "t3", 30);
+    expect(isNoPressRow(near, [press, near, far])).toBe(true);
+    expect(isNoPressRow(far, [press, near, far])).toBe(false);
+    // no press in reach, or one more than 5 ms after the row: no pairing
+    const lone = success("370966", T);
+    expect(isNoPressRow(lone, [lone])).toBe(false);
+    const early = success("370966", T - 6, "t1", 1);
+    expect(isNoPressRow(early, [early, press])).toBe(false);
+    const late = success("370966", T + 2_501, "t2", 40);
+    expect(isNoPressRow(late, [press, late])).toBe(false);
+    // only the ids seen in that shape: the Devourer variant's impact and
+    // Charge's arrival at another target stay rows of their own
+    const devourer = success("1246169", T + 300, "t2", 20);
+    expect(
+      isNoPressRow(devourer, [success("1246167", T, "t1", 10), devourer]),
+    ).toBe(false);
+    const arrival = success("126664", T + 300, "t2", 20);
+    expect(isNoPressRow(arrival, [success("100", T, "t1", 10), arrival])).toBe(
+      false,
     );
   });
   it("isNoPressRow: an ordinary cast is a press; a copy id is not", () => {

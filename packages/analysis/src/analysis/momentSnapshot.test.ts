@@ -360,6 +360,42 @@ describe("buildCastFlowLines", () => {
     ]);
   });
 
+  // GH #244 / pipeline T534
+  it("奥丁之怒的三条挥击行、狩猎的落地行不另出一行;冠军之矛的再按照出", () => {
+    const at = (ms: number, id: string, name: string, dest = "e") => ({
+      ...castEvent(ms, id, name),
+      destUnitId: dest,
+    });
+    const a = mkUnit("a", "Alpha-Area52", true, CombatUnitSpec.Warrior_Fury, {
+      spellCastEvents: [
+        at(10_000, "385059", "Odyn's Fury"),
+        at(10_100, "385060", "Odyn's Fury"),
+        at(10_200, "385061", "Odyn's Fury Off-Hand"),
+        at(10_300, "385062", "Odyn's Fury"),
+        at(14_000, "376079", "Champion's Spear"),
+        at(15_500, "1271980", "Champion's Spear"),
+        at(20_000, "370965", "The Hunt"),
+        at(20_875, "370966", "The Hunt", "other"),
+      ],
+    });
+    const combat = { startTime: 0, endTime: 100_000, units: { a } };
+    expect(buildCastFlowLines(combat, 0, 30)).toEqual([
+      "0:10 Alpha(Fury Warrior) → Odyn's Fury",
+      "0:14 Alpha(Fury Warrior) → Champion's Spear",
+      "0:15 Alpha(Fury Warrior) → Champion's Spear",
+      "0:20 Alpha(Fury Warrior) → The Hunt",
+    ]);
+    // a fragment row with no button (Shattered Souls) does not break an
+    // idle gap
+    const idle = mkUnit("b", "Beta-Area52", true, CombatUnitSpec.Warrior_Fury, {
+      spellCastEvents: [at(15_000, "228537", "Shattered Souls")],
+    });
+    expect(largestCastGap(idle, 10, 20, 0)).toEqual({
+      fromT: 10,
+      toT: 20,
+      gapS: 10,
+    });
+  });
   it("超过 90 次施法:保留前 89 行 + 追加 (+N more)", () => {
     const times = Array.from({ length: 95 }, (_, i) => i * 1000);
     const a = mkUnit("a", "Alpha-Area52", true, CombatUnitSpec.Warrior_Arms, {

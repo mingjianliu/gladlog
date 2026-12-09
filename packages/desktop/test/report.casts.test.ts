@@ -55,6 +55,79 @@ describe("deriveCasts", () => {
   });
 });
 
+// GH #244 / pipeline T534: the rows the game writes for a press already made
+// (a swing, a charge's impact) are no action of their own in the lanes, and
+// they no longer make the button's name read as tick spam. A deliberate
+// later stage of a button stays.
+describe("deriveCasts:自动效果行不画成动作(T534)", () => {
+  const cast = (
+    timestamp: number,
+    spellId: number,
+    spellName: string,
+    destId = "E-1",
+    lineIndex?: number,
+  ) => ({ timestamp, spellId, spellName, destId, destName: destId, lineIndex });
+  const lanes = (casts: ReturnType<typeof cast>[]) =>
+    deriveCasts({ units: { "P-1": { casts, petCasts: [] } } } as never, "P-1");
+
+  it("奥丁之怒:一次按键写四行,只画按键;五次按键在 GCD 泳道里全部保留", async () => {
+    const { filterGcdNoise } =
+      await import("../src/renderer/src/report/derive/casts");
+    const press = (t: number) => [
+      cast(t, 385059, "Odyn's Fury"),
+      cast(t + 100, 385060, "Odyn's Fury"),
+      cast(t + 200, 385061, "Odyn's Fury Off-Hand"),
+      cast(t + 300, 385062, "Odyn's Fury"),
+    ];
+    const casts = [0, 45_000, 90_000, 135_000, 180_000].flatMap(press);
+    const rows = lanes(casts);
+    expect(rows.map((r) => r.spellId)).toEqual([
+      385059, 385059, 385059, 385059, 385059,
+    ]);
+    expect(filterGcdNoise(rows)).toHaveLength(5);
+    // what the lanes drew before: every row, and the lane then dropped the
+    // whole name as tick spam
+    const before = casts.map((c) => ({
+      t: c.timestamp,
+      spellId: c.spellId,
+      spellName: c.spellName,
+      targetName: "",
+      byPet: false,
+    }));
+    expect(
+      filterGcdNoise(before).filter((r) => r.spellId === 385059),
+    ).toHaveLength(0);
+  });
+  it("狩猎:落地行 370966 不另画,不论记在按键前 1 ms 还是落在别的单位上", () => {
+    expect(
+      lanes([
+        cast(10_000, 370965, "The Hunt", "E-1", 5),
+        cast(10_400, 370966, "The Hunt", "E-1", 9),
+      ]).map((r) => r.spellId),
+    ).toEqual([370965]);
+    expect(
+      lanes([
+        cast(9_999, 370966, "The Hunt", "E-1", 4),
+        cast(10_000, 370965, "The Hunt", "E-1", 5),
+      ]).map((r) => r.spellId),
+    ).toEqual([370965]);
+    expect(
+      lanes([
+        cast(10_000, 370965, "The Hunt", "E-1", 5),
+        cast(10_875, 370966, "The Hunt", "E-2", 9),
+      ]).map((r) => r.spellId),
+    ).toEqual([370965]);
+  });
+  it("冠军之矛的再按 1271980 是玩家自己按的,照画", () => {
+    expect(
+      lanes([
+        cast(1_000, 376079, "Champion's Spear"),
+        cast(2_500, 1271980, "Champion's Spear"),
+      ]).map((r) => r.spellId),
+    ).toEqual([376079, 1271980]);
+  });
+});
+
 describe("filterGcdNoise(GCD 泳道滤噪,2026-07-25 用户实测 44.5% 折叠)", () => {
   const row = (t: number, spellId: number, byPet = false) => ({
     t,

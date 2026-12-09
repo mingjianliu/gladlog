@@ -3,7 +3,7 @@ import {
   allyCopyRecipient,
   ENEMY_TARGET_DEFENSIVE_IDS,
   isAllyCopyWallId,
-  isCompanionCastRow,
+  isAutoEffectRow,
   isEnemyCdWindowSpell,
   rendersOnCaster,
   SPELL_CATEGORIES,
@@ -131,18 +131,27 @@ export function deriveCasts(m: ReportSource, unitId: string): CastRow[] {
       byPet,
       icon: SPELL_ICONS_GENERATED[String(e.spellId)],
     });
-  // A companion row (Germination's 774 beside its 155777, Evangelism's own
-  // 194509 Radiance beside the 472433 press) is no press of its own — the
-  // prompt's cast lines drop the same rows (`isCompanionCastRow`, GH #187).
+  // A row the game wrote for a press already made is no action of its own:
+  // a companion row (Germination's 774 beside its 155777, Evangelism's own
+  // 194509 Radiance beside the 472433 press — GH #187), a hit / swing / tick
+  // row (Odyn's Fury's 385060 / 385061 / 385062 after the 385059 button) or
+  // a charge's impact (The Hunt's 370966) — GH #244. Analysis's own answer,
+  // imported (`isAutoEffectRow`, the moment snapshot's cast flow reads it
+  // too); a button's deliberate later stage stays.
   const asRow = (e: (typeof u.casts)[number]) => ({
     spellId: String(e.spellId),
     destUnitId: e.destId,
-    logLine: { timestamp: e.timestamp },
+    destUnitName: e.destName,
+    logLine: {
+      timestamp: e.timestamp,
+      event: "SPELL_CAST_SUCCESS",
+      lineIndex: e.lineIndex,
+    },
   });
   const ownRows = u.casts.map(asRow);
   const own = u.casts.filter((_, i) => {
     const r = ownRows[i];
-    return !r || !isCompanionCastRow(r, ownRows);
+    return !r || !isAutoEffectRow(r, ownRows);
   });
   return [...own.map(row(false)), ...u.petCasts.map(row(true))].sort(
     (a, b) => a.t - b.t,

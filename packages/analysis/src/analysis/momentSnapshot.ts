@@ -17,7 +17,7 @@ import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
 import { castKeyOfAura } from "../data/castEffectAuras";
 import { buildAuraIntervals } from "../utils/auraIntervals";
-import { isCompanionCastRow } from "../utils/castPress";
+import { isAutoEffectRow } from "../utils/castPress";
 import {
   cdAvailableAt,
   cdIsProcOnly,
@@ -153,13 +153,13 @@ export function largestCastGap(
 ): { fromT: number; toT: number; gapS: number } | null {
   const events = (unit.spellCastEvents ?? []) as any[];
   const times = events
-    // GH #108: a passive proc does not break an idle gap; GH #188: nor a
-    // companion row of another press
+    // GH #108: a passive proc does not break an idle gap; GH #188 / #244:
+    // nor a row the game wrote for another press (`isAutoEffectRow`)
     .filter(
       (e) =>
         e.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
         !isPassiveProcCast(e) &&
-        !isCompanionCastRow(e, events),
+        !isAutoEffectRow(e, events),
     )
     .map((e) => (e.logLine.timestamp - matchStartMs) / 1000)
     .filter((s) => s >= fromS && s <= toS)
@@ -197,11 +197,12 @@ export function buildCastFlowLines(
     for (const e of events) {
       if (e.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
       if (isPassiveProcCast(e)) continue; // GH #108: not a press
-      // GH #188: nor a companion row. Not `COPY_CAST_IDS`: that table also
-      // holds a button's deliberate later stage (Champion's Spear's re-press
-      // 1271980), which IS the player acting (codex 85-tk-L3-T436-1b,
+      // GH #188 / #244: nor a row the game wrote for another press — a
+      // companion row, a hit / swing / tick row, a charge's impact. A
+      // button's deliberate later stage (Champion's Spear's re-press
+      // 1271980) IS the player acting and stays (codex 85-tk-L3-T436-1b,
       // b692663d r4 0:10.301)
-      if (isCompanionCastRow(e, events)) continue;
+      if (isAutoEffectRow(e, events)) continue;
       const relS = (e.logLine.timestamp - matchStartMs) / 1000;
       if (relS < fromS || relS > toS) continue;
       rows.push({

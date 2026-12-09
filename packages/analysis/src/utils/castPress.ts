@@ -450,6 +450,49 @@ export function companionRowOf<
   return best;
 }
 
+/** The `COPY_CAST_IDS` entries the player makes happen by pressing again —
+ * a button's deliberate later stage (Champion's Spear's re-press while the
+ * spear stands). Every other id of that table is written by the game for a
+ * press already made, or for no press at all. */
+export const LATER_STAGE_COPY_IDS: ReadonlySet<string> = new Set(["1271980"]);
+
+/** An id the game writes by itself: a hit, swing, tick, echo or fragment row
+ * (`COPY_CAST_IDS` without `LATER_STAGE_COPY_IDS`). */
+export function isAutoEffectCastId(spellId: string | undefined): boolean {
+  return (
+    !!spellId &&
+    COPY_CAST_IDS.has(spellId) &&
+    !LATER_STAGE_COPY_IDS.has(spellId)
+  );
+}
+
+/**
+ * Is this cast row something the game wrote, not something the player did —
+ * an auto effect (`isAutoEffectCastId`), the companion row of another press
+ * (`isCompanionCastRow`) or a charge press's impact (`isPressImpactRow`)?
+ * `isNoPressRow` minus the deliberate later stages: the predicate of the
+ * readers that show what a player DID (the replay's cast list, the GCD
+ * lane, the moment snapshot's cast flow and idle gap), where Champion's
+ * Spear's re-press is the player acting. GH #244 / pipeline T534: reading
+ * only the companion leg, those three showed one Odyn's Fury press as four
+ * actions (385059 and its swings 385060 / 385061 / 385062), and the GCD
+ * lane's same-name tick rule then hid the button with them.
+ */
+export function isAutoEffectRow<
+  T extends {
+    spellId?: string;
+    destUnitId?: string;
+    destUnitName?: string;
+    logLine: { timestamp: number; event?: string };
+  },
+>(e: T, rows: readonly T[]): boolean {
+  return (
+    isAutoEffectCastId(e.spellId) ||
+    isCompanionCastRow(e, rows) ||
+    isPressImpactRow(e, rows)
+  );
+}
+
 export function isNoPressRow<
   T extends {
     spellId?: string;
@@ -522,15 +565,94 @@ export function isPressImpactRow<
   const t = e.logLine.timestamp;
   // a press in the impact's own millisecond too: the line order decides
   // (`pressFollowUpCastRows`)
-  return rows.some(
-    (p) =>
-      p !== e &&
-      p.logLine.timestamp <= t &&
-      p.logLine.timestamp >= t - CAST_MISS_WINDOW_MS &&
-      !!p.spellId &&
-      !!PRESS_TRIGGERED_CAST_IDS.get(p.spellId)?.includes(e.spellId!) &&
-      pressImpactRow(p, rows) === e,
+  return (
+    rows.some(
+      (p) =>
+        p !== e &&
+        p.logLine.timestamp <= t &&
+        p.logLine.timestamp >= t - CAST_MISS_WINDOW_MS &&
+        !!p.spellId &&
+        !!PRESS_TRIGGERED_CAST_IDS.get(p.spellId)?.includes(e.spellId!) &&
+        pressImpactRow(p, rows) === e,
+    ) || looseImpactPress(e, rows) !== undefined
   );
+}
+
+/** How far ahead of its press's row an impact row is logged (the two share
+ * an instant; `pressFollowUpCastRows` gives a later press of the id the same
+ * 5 ms). */
+export const IMPACT_ROW_LEAD_MS = 5;
+
+/**
+ * Impact ids whose row the game is seen to write away from the strict shape
+ * (`looseImpactPress`), with the press each belongs to. Hand list, on corpus
+ * evidence only (GH #244): The Hunt 370965 → 370966. Its Devourer variant
+ * (1246167 / 1259431 → 1246169) showed neither shape in the same replay and
+ * stays strict, as does Charge's arrival 126664 (T475 pins a 126664 logged
+ * before its 100, or at another target, as a row of its own). Registered in
+ * curatedIdRegistry.
+ */
+export const LOOSE_IMPACT_IDS: ReadonlyMap<string, readonly string[]> = new Map(
+  [["370966", ["370965"]]],
+);
+
+/**
+ * The press an impact row belongs to when `pressImpactRow`'s strict rule
+ * (same target, logged after the press) names none — or undefined. Two
+ * shapes of The Hunt (GH #244, pipeline T534): the impact 370966 logged
+ * 1 ms AHEAD of its 370965 row at the same target, and the impact landing
+ * on another unit (the target had gained a teammate's Intervene; 370966's
+ * damage and root went to the warrior 875 ms after the press). Either read
+ * as a second press of The Hunt.
+ *
+ * Only for the ids of `LOOSE_IMPACT_IDS`, for a row no strict pairing
+ * takes, and only onto a press that has no
+ * strict impact of its own: the press of a triggering id nearest the row
+ * inside (`row − CAST_MISS_WINDOW_MS`, `row + IMPACT_ROW_LEAD_MS`], and the
+ * row must be the nearest such row to that press (one impact per press).
+ * The readers of what the impact did — the IMMUNE refusal, the charge
+ * return — keep the strict rule and the row's own target.
+ */
+export function looseImpactPress<
+  T extends {
+    spellId?: string;
+    destUnitId?: string;
+    logLine: { timestamp: number; event?: string };
+  },
+>(e: T, rows: readonly T[]): T | undefined {
+  const pressIds = e.spellId ? LOOSE_IMPACT_IDS.get(e.spellId) : undefined;
+  if (!pressIds || e.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS)
+    return undefined;
+  const success = rows.filter(
+    (r) => r.logLine?.event === LogEvent.SPELL_CAST_SUCCESS && !!r.spellId,
+  );
+  const presses = success.filter((r) => pressIds.includes(r.spellId!));
+  const strictImpacts = new Set<T>();
+  for (const p of presses) {
+    const own = pressImpactRow(p, rows);
+    if (own) strictImpacts.add(own);
+  }
+  if (strictImpacts.has(e)) return undefined;
+  const inReach = (row: T, p: T): boolean => {
+    const d = row.logLine.timestamp - p.logLine.timestamp;
+    return d >= -IMPACT_ROW_LEAD_MS && d <= CAST_MISS_WINDOW_MS;
+  };
+  const gap = (row: T, p: T) =>
+    Math.abs(row.logLine.timestamp - p.logLine.timestamp);
+  const free = presses.filter(
+    (p) => inReach(e, p) && pressImpactRow(p, rows) === undefined,
+  );
+  if (free.length === 0) return undefined;
+  const press = free.reduce((a, b) => (gap(e, b) < gap(e, a) ? b : a));
+  const at = success.indexOf(e);
+  const nearer = success.some((c, ci) => {
+    if (c === e || c.spellId !== e.spellId || strictImpacts.has(c))
+      return false;
+    if (!inReach(c, press)) return false;
+    const g = gap(c, press);
+    return g < gap(e, press) || (g === gap(e, press) && ci < at);
+  });
+  return nearer ? undefined : press;
 }
 
 /** Same-spellId events closer than this are ticks of one channel, not two
@@ -578,6 +700,9 @@ export function filterRealPresses<
           pressImpactRow(p as never, events as never) === e,
       );
       if (owner >= 0 && keep.has(owner)) continue;
+      // an impact no strict rule pairs (logged ahead of its press's row, or
+      // landed on another unit) is its press all the same (T534)
+      if (owner < 0 && looseImpactPress(e as never, events as never)) continue;
     }
     const t = e.logLine.timestamp;
     const prev = prevEventBySpell.get(id);

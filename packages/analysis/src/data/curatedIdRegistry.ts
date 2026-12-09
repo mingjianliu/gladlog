@@ -82,7 +82,12 @@ import {
   USABLE_IN_BLADESTORM_WITH_TALENT,
 } from "../utils/castingLocks";
 import { NO_PLAYER_CONTROL_IDS } from "../utils/castMissRows";
-import { COMPANION_CAST_ROWS, COPY_CAST_IDS } from "../utils/castPress";
+import {
+  COMPANION_CAST_ROWS,
+  COPY_CAST_IDS,
+  LATER_STAGE_COPY_IDS,
+  LOOSE_IMPACT_IDS,
+} from "../utils/castPress";
 import { ALLY_PULL_IDS } from "../utils/castStopEvidence";
 import {
   BREAKABLE_CC_SPELL_IDS,
@@ -650,6 +655,15 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "cast",
     () => [...SECOND_STAGE_PRESSES.keys()],
   ),
+  // T534 (GH #244): the copy ids that are a button's deliberate later
+  // stage, and the impact ids paired off the strict shape
+  t("castPress.LATER_STAGE_COPY_IDS", "utils/castPress.ts", "cast", () => [
+    ...LATER_STAGE_COPY_IDS,
+  ]),
+  t("castPress.LOOSE_IMPACT_IDS", "utils/castPress.ts", "cast", () => [
+    ...LOOSE_IMPACT_IDS.keys(),
+    ...[...LOOSE_IMPACT_IDS.values()].flat(),
+  ]),
   // codex 85-tk-K-T99-2: the mapping's values are ids the readers key on too
   // (the first press, and the aura scan5/t99 finds a release by)
   t(
