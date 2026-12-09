@@ -130,9 +130,12 @@ export function createLearningService(deps: {
       v: 1,
       matchId: meta.id ?? matchId,
       startTime: meta.startTime,
-      win: String(meta.result ?? "")
-        .toLowerCase()
-        .startsWith("win"),
+      // T652 (ruling R211): a drawn lobby (3-3, T619) is neither
+      win: /^draw/i.test(String(meta.result ?? ""))
+        ? null
+        : String(meta.result ?? "")
+            .toLowerCase()
+            .startsWith("win"),
       zoneId: meta.zoneId,
       bracket: meta.bracket,
       enemySpecs: (meta.teams?.[1] ?? [])

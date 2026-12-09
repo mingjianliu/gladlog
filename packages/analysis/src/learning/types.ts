@@ -20,7 +20,9 @@ export interface LedgerRun {
   matchId: string;
   /** Match start time (ms) — the window sort key (meta.json's startTime). */
   startTime: number;
-  win: boolean;
+  /** Won (true) or lost (false); null for a drawn Solo Shuffle lobby, which
+   * is neither (T652, ruling R211). */
+  win: boolean | null;
   zoneId?: string;
   bracket?: string;
   /** Enemy spec ids (meta.teams[1]); [] for legacy records without teams. */

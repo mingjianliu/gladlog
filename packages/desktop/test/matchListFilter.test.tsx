@@ -152,3 +152,42 @@ describe("列表筛选(MatchListFilter)", () => {
     expect(f).toEqual(EMPTY_FILTER);
   });
 });
+
+describe("胜负筛选加「平」(T652,裁决 R211)", () => {
+  const rounds = (w: number, l: number) =>
+    [
+      ...Array.from({ length: w }, () => ({ win: true, enemySpecIds: [64] })),
+      ...Array.from({ length: l }, () => ({ win: false, enemySpecIds: [64] })),
+    ] as unknown as StoredMatchMeta["roundStats"];
+  const all = [
+    meta({ id: "w" }),
+    meta({ id: "l", result: "Lose" }),
+    meta({ id: "d", kind: "shuffle", result: "Draw" }),
+    // stored before T619 as Lose, but its rounds say 3-3
+    meta({
+      id: "d-old",
+      kind: "shuffle",
+      result: "Lose",
+      roundStats: rounds(3, 3),
+    }),
+    meta({
+      id: "w-sh",
+      kind: "shuffle",
+      result: "Lose",
+      roundStats: rounds(4, 2),
+    }),
+  ];
+  const ids = (result: "win" | "loss" | "draw") =>
+    applyFilter(all, { ...EMPTY_FILTER, result }).map((m) => m.id);
+  it("胜 / 负 / 平 按 matchOutcome 分开,平局不再落进「负」", () => {
+    expect(ids("win")).toEqual(["w", "w-sh"]);
+    expect(ids("loss")).toEqual(["l"]);
+    expect(ids("draw")).toEqual(["d", "d-old"]);
+  });
+  it("筛选条有「平」按钮", () => {
+    render(
+      <MatchListFilter metas={all} filter={EMPTY_FILTER} onChange={() => {}} />,
+    );
+    expect(screen.getByText("平")).toBeTruthy();
+  });
+});

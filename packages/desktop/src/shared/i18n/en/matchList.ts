@@ -19,6 +19,7 @@ export const enMatchList = {
   "matchList.filter.all": "All",
   "matchList.filter.win": "Win",
   "matchList.filter.loss": "Loss",
+  "matchList.filter.draw": "Draw",
   "matchList.filter.bracketTitle": "Bracket",
   "matchList.filter.allBrackets": "All brackets",
   "matchList.filter.specTitle":

@@ -282,3 +282,42 @@ describe("learning 服务", () => {
     expect(r.description.zh).toContain("{{hits}}");
   });
 });
+
+describe("台账的胜负:平局两边都不算(T652,裁决 R211)", () => {
+  it("recordAnalysis:Draw → win null,Win → true,Lose → false", () => {
+    const root = mkdtempSync(join(tmpdir(), "gl-learn-draw-"));
+    for (const [id, result] of [
+      ["d", "Draw"],
+      ["w", "Win"],
+      ["l", "Lose"],
+    ] as const) {
+      mkdirSync(join(root, "matches", id), { recursive: true });
+      writeFileSync(
+        join(root, "matches", id, "meta.json"),
+        JSON.stringify({
+          id,
+          startTime: 1_000_000,
+          result,
+          bracket: "Rated Solo Shuffle",
+        }),
+      );
+    }
+    mkdirSync(join(root, "learning"), { recursive: true });
+    writeFileSync(
+      join(root, "learning", "backfill-done.json"),
+      JSON.stringify({ at: 1, scanned: 0 }),
+    );
+    const { svc } = mkService(root, "[]");
+    for (const id of ["d", "w", "l"])
+      svc.recordAnalysis({ matchId: id, findings: [], candidates: [] });
+    const rows = readFileSync(join(root, "learning", "ledger.ndjson"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { matchId: string; win: boolean | null });
+    expect(Object.fromEntries(rows.map((r) => [r.matchId, r.win]))).toEqual({
+      d: null,
+      w: true,
+      l: false,
+    });
+  });
+});

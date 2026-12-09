@@ -5,9 +5,10 @@ import type { StoredMatchMeta } from "../../../main/matchStore";
 import { useT } from "../i18n/LangProvider";
 import { useIconDataUrls } from "../report/components/useIconDataUrl";
 import { specIconName, specName } from "../report/data/gameConstants";
+import { matchOutcome } from "./dashboard";
 
 export interface ListFilter {
-  result: "all" | "win" | "loss";
+  result: "all" | "win" | "loss" | "draw";
   bracket: string; // "all" or a concrete value
   /**
    * Spec filter with same-team all-of semantics (backlog #9 uses one control
@@ -49,9 +50,12 @@ export function applyFilter(
     : null;
   const toMs = f.dateTo ? new Date(`${f.dateTo}T23:59:59.999`).getTime() : null;
   return metas.filter((m) => {
+    // T652 (ruling R211): won / lost / drawn as the stats pages judge a
+    // match (matchOutcome: a Solo Shuffle lobby by its rounds, 3-3 even)
     if (f.result !== "all") {
-      const r = m.result.toLowerCase();
-      if (f.result === "win" ? r !== "win" : r === "win") return false;
+      const o = matchOutcome(m);
+      const want = f.result === "win" ? 1 : f.result === "loss" ? -1 : 0;
+      if (o !== want) return false;
     }
     if (f.bracket !== "all" && m.bracket !== f.bracket) return false;
     if (f.zoneId !== null && m.zoneId !== f.zoneId) return false;
@@ -119,7 +123,7 @@ export function MatchListFilter({
   return (
     <div className="mlf" data-testid="list-filter">
       <div className="mlf-seg">
-        {(["all", "win", "loss"] as const).map((r) => (
+        {(["all", "win", "loss", "draw"] as const).map((r) => (
           <button
             key={r}
             className={filter.result === r ? "active" : ""}
@@ -129,7 +133,9 @@ export function MatchListFilter({
               ? t("matchList.filter.all")
               : r === "win"
                 ? t("matchList.filter.win")
-                : t("matchList.filter.loss")}
+                : r === "loss"
+                  ? t("matchList.filter.loss")
+                  : t("matchList.filter.draw")}
           </button>
         ))}
       </div>

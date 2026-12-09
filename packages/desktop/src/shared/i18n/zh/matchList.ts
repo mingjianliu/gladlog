@@ -12,6 +12,7 @@ export const zhMatchList = {
   "matchList.filter.all": "全部",
   "matchList.filter.win": "胜",
   "matchList.filter.loss": "负",
+  "matchList.filter.draw": "平",
   "matchList.filter.bracketTitle": "赛制",
   "matchList.filter.allBrackets": "全部赛制",
   "matchList.filter.specTitle": "加一个专精(选多个 = 同队组合检索)",
