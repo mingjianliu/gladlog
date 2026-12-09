@@ -2319,6 +2319,21 @@ pre {
   content-visibility: auto;
   contain-intrinsic-size: auto 38.75px;
 }
+/* T575: the list renders only the rows in view (useListWindow); these two
+   stand in for the rows above and below. Not padding on the list itself: the
+   list is a flex item, and its padding cannot shrink, so it would grow the
+   list (and its clientHeight, which picks the window) with every window. */
+.match-list::before,
+.match-list::after {
+  content: "";
+  display: block;
+}
+.match-list::before {
+  height: var(--vl-top, 0px);
+}
+.match-list::after {
+  height: var(--vl-bottom, 0px);
+}
 .match-list .loading-more {
   opacity: 0.6;
   font-style: italic;

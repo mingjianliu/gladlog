@@ -65,8 +65,18 @@ describe("match list renders only the rows in view (T575)", () => {
     const shown = rowsOf(list);
     expect(shown.length).toBeGreaterThan(5);
     expect(shown.length).toBeLessThan(60);
-    // the rows below the window are padding, not elements
-    expect(parseFloat(list.style.paddingBottom)).toBeGreaterThan(50_000);
+    // the rows below the window are the list's ::after (a CSS variable),
+    // not elements — and not padding on the list, a flex item that padding
+    // would grow (codex 85-tk-L14-T575-1 #1)
+    expect(
+      parseFloat(list.style.getPropertyValue("--vl-bottom")),
+    ).toBeGreaterThan(50_000);
+    expect(list.style.paddingTop).toBe("");
+    expect(list.style.paddingBottom).toBe("");
+    expect(list.dataset.rows).toBe("1100");
+    expect(list.dataset.backfill).toBe("done");
+    // each mounted row carries its ordinal among the match rows
+    expect(shown[0]!.dataset.row).toBe("0");
 
     const filter = screen.getByTestId("list-filter");
     const [, winBtn] = Array.from(

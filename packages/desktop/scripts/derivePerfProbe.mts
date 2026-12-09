@@ -21,6 +21,8 @@ import { writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 
+import { listRow, revealListRow } from "./probeListRows.mts";
+
 const [userData, outPath, rowsArg, launchesArg] = process.argv.slice(2);
 if (!userData || !outPath)
   throw new Error("usage: <userData> <out.json> [rows] [launches]");
@@ -98,7 +100,10 @@ for (let l = 0; l < LAUNCHES; l++) {
   // let the auto-opened first report settle before measuring anything
   await sw("", "!!document.querySelector('.rpt-match')", 2000);
   for (const row of ROWS) {
-    const click = `document.querySelectorAll('[data-testid=match-list] li:not(.mlr-group)')[${row}].click()`;
+    // the list mounts only the rows in view: bring this row in first
+    if (!(await page.evaluate(revealListRow(row))))
+      throw new Error(`no row ${row}`);
+    const click = `${listRow(row)}.click()`;
     const push = (step: string, r: Reading) => {
       out.push({ launch: l, row, step, ...r });
       console.log(

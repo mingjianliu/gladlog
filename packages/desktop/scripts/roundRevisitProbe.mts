@@ -32,6 +32,12 @@ import { writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 
+import {
+  LIST_BACKFILL_DONE,
+  listRow,
+  revealListRow,
+} from "./probeListRows.mts";
+
 const [userData, outPath, rowArg, launchesArg] = process.argv.slice(2);
 if (!userData || !outPath)
   throw new Error("usage: <userData> <out.json> [row] [launches]");
@@ -78,15 +84,14 @@ for (let l = 0; l < LAUNCHES; l++) {
   await page.waitForSelector("[data-testid=match-list] li:not(.mlr-group)", {
     timeout: 120_000,
   });
-  await page.waitForFunction(
-    () => !document.querySelector(".loading-more"),
-    null,
-    { timeout: 120_000 },
-  );
+  await page.waitForFunction(LIST_BACKFILL_DONE, null, { timeout: 120_000 });
   await page.waitForTimeout(1500);
   // A string, not a function: tsx's keepNames helper does not exist in the page.
+  // the list mounts only the rows in view: bring the row in first
+  if (!(await page.evaluate(revealListRow(ROW))))
+    throw new Error(`no row ${ROW}`);
   await page.evaluate(`(() => {
-    const li = document.querySelectorAll("[data-testid=match-list] li:not(.mlr-group):not(.loading-more)")[${ROW}];
+    const li = ${listRow(ROW)};
     if (!li) throw new Error("no row ${ROW}");
     if (li.className !== "sel") li.click();
   })()`);

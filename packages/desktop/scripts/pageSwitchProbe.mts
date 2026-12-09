@@ -38,6 +38,13 @@ import {
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
+import {
+  LIST_BACKFILL_DONE,
+  LIST_ROW_COUNT,
+  listRow,
+  revealListRow,
+} from "./probeListRows.mts";
+
 if (process.argv[2] === "--make-lib") {
   const [src, out, nArg] = process.argv.slice(3);
   if (!src || !out || !nArg) throw new Error("--make-lib <src lib> <userData> <N>");
@@ -138,8 +145,7 @@ const reportTab = (label: string) =>
   `[...document.querySelectorAll('.rpt-head-tabs button')].find(b=>b.textContent==='${label}').click()`;
 const reportTabDone = (label: string) =>
   `!![...document.querySelectorAll('.rpt-head-tabs button')].find(b=>b.textContent==='${label}'&&b.className==='active')`;
-const row = (i: number) =>
-  `document.querySelectorAll('[data-testid=match-list] li:not(.mlr-group):not(.loading-more)')[${i}]`;
+const row = listRow;
 const reportUp = `!!document.querySelector('.rpt-match') && !document.querySelector('.app-main > .empty-state')`;
 const matchesUp = `!!document.querySelector('[data-testid=match-list] li:not(.mlr-group)') && ${reportUp}`;
 
@@ -174,9 +180,7 @@ const rec = async (name: string, act: string, done: string) => {
 };
 
 // Switches measured while the meta backfill is still paging in (first seconds).
-const duringBackfill = await page.evaluate(
-  () => !!document.querySelector(".loading-more"),
-);
+const duringBackfill = !(await page.evaluate(LIST_BACKFILL_DONE));
 if (duringBackfill) {
   await rec(
     "backfill:matches→stats",
@@ -185,25 +189,18 @@ if (duringBackfill) {
   );
   await rec("backfill:stats→matches", topTab("对局"), matchesUp);
 }
-await page.waitForFunction(
-  () => !document.querySelector(".loading-more"),
-  null,
-  {
-    timeout: 120_000,
-  },
-);
+await page.waitForFunction(LIST_BACKFILL_DONE, null, { timeout: 120_000 });
 const backfillDoneMs = Date.now() - t0;
-const rowCount = await page.evaluate(
-  () =>
-    document.querySelectorAll("[data-testid=match-list] li:not(.mlr-group)")
-      .length,
-);
+const rowCount = (await page.evaluate(LIST_ROW_COUNT)) as number;
 const domNodes = () =>
   page.evaluate(() => document.querySelectorAll("*").length);
 const nodesMatches = await domNodes();
 
 for (let r = 0; r < REPS; r++) {
   for (const i of ROWS) {
+    // the list mounts only the rows in view: bring row i in first
+    if (!(await page.evaluate(revealListRow(i))))
+      throw new Error(`no row ${i}`);
     await rec(
       `select row ${i}`,
       `${row(i)}.click()`,

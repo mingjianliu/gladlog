@@ -487,6 +487,15 @@ export default function App({
     [grouped],
   );
   const listKeys = useMemo(() => listEntries.map((e) => e.key), [listEntries]);
+  // Match rows (date headers excluded) in the filtered list, and each row's
+  // ordinal among them: with only the rows in view mounted, the DOM no longer
+  // shows either (probes read `data-rows` / `data-row`).
+  const listMatchCount = listEntries.length - grouped.length;
+  const listRowOrdinal = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const e of listEntries) if (e.meta) out.set(e.key, out.size);
+    return out;
+  }, [listEntries]);
   const estimateListEntry = useCallback(
     (i: number) => (listEntries[i]?.group ? 29.5 : 57.75),
     [listEntries],
@@ -591,10 +600,14 @@ export default function App({
                 data-testid="match-list"
                 className="match-list"
                 ref={listRef}
-                style={{
-                  paddingTop: listWindow.padTop,
-                  paddingBottom: listWindow.padBottom,
-                }}
+                data-rows={listMatchCount}
+                data-backfill={hasMore ? "loading" : "done"}
+                style={
+                  {
+                    "--vl-top": `${listWindow.padTop}px`,
+                    "--vl-bottom": `${listWindow.padBottom}px`,
+                  } as React.CSSProperties
+                }
               >
                 {listEntries
                   .slice(listWindow.start, listWindow.end)
@@ -608,6 +621,7 @@ export default function App({
                       <li
                         key={key}
                         data-vkey={key}
+                        data-row={listRowOrdinal.get(key)}
                         className={m.id === selectedId ? "sel" : ""}
                         onClick={() => {
                           if (m.id !== selectedId) beginOpen(m.id, "match");
