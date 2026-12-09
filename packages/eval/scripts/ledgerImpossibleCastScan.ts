@@ -21,6 +21,11 @@
  * 12.1.0 / 12.1.5) and every spell's summary an `eras` split of its counts
  * (GH #160 item 3): a cooldown a patch changed is one number per era, and a
  * pooled count cannot say which side its impossible casts are on.
+ * Finer: every record carries `hotfixSides` and every spell's summary (and
+ * the head) a `hotfixEras` split — one bucket per side of each
+ * `DATED_COOLDOWN_VALUES` cutover whose number priced the entry's cooldown
+ * (`unitDatedCooldownRowsOf`; pipeline T584), so a hotfix's two values are
+ * counted apart.
  *
  * Usage:
  *   npx tsx packages/eval/scripts/ledgerImpossibleCastScan.ts --manifest <m> [--every 30] --out <file.jsonl>
@@ -34,6 +39,7 @@ import {
   cooldownViewBefore,
   extractMajorCooldowns,
   playerTalentIdSets,
+  unitDatedCooldownRowsOf,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
@@ -46,7 +52,13 @@ import {
   unreadableLog,
 } from "../src/corpus/logLines";
 import { arg } from "./lib/cli";
-import { bumpEra, type LogEra, logEraOf } from "./lib/logEra";
+import {
+  bumpEra,
+  bumpHotfixSides,
+  hotfixSideKeys,
+  type LogEra,
+  logEraOf,
+} from "./lib/logEra";
 
 const manifest = arg("--manifest", "");
 const every = Number(arg("--every", "30"));
@@ -70,12 +82,18 @@ interface Agg {
   specs: Record<string, number>;
   cooldowns: Record<string, number>;
   eras: Partial<Record<LogEra, IEraCounts>>;
+  hotfixEras: IHotfixCounts;
 }
+type IHotfixCounts = Record<
+  string,
+  Partial<Record<"before" | "since", IEraCounts>>
+>;
 type IEraCounts = Record<
   "entries" | "casts" | "impossible" | "floorExplained",
   number
 >;
 const eraTotals: Partial<Record<LogEra, IEraCounts>> = {};
+const hotfixTotals: IHotfixCounts = {};
 const agg = new Map<string, Agg>();
 let rounds = 0;
 let fileNo = 0;
@@ -156,6 +174,7 @@ for (const f of files) {
           specs: {},
           cooldowns: {},
           eras: {},
+          hotfixEras: {},
         };
         const eraCounts: IEraCounts = {
           entries: 1,
@@ -165,6 +184,13 @@ for (const f of files) {
         };
         bumpEra(a.eras, era, eraCounts);
         bumpEra(eraTotals, era, eraCounts);
+        // the entry's cooldown is `unitCooldownOf(u, cd.spellId)`'s
+        // (buildCooldownEntry): its dated numbers are that call's
+        const hotfixSides = hotfixSideKeys(
+          unitDatedCooldownRowsOf(u, String(cd.spellId)),
+        );
+        bumpHotfixSides(a.hotfixEras, hotfixSides, eraCounts);
+        bumpHotfixSides(hotfixTotals, hotfixSides, eraCounts);
         a.entries++;
         a.casts += times.length;
         a.impossible += impossibleAt.length;
@@ -179,6 +205,7 @@ for (const f of files) {
             file: f,
             round: rounds,
             era,
+            hotfixSides,
             unit: u.id,
             spec: u.spec,
             spellId: key,
@@ -218,6 +245,7 @@ console.log(
       totalCasts: rows.reduce((s, r) => s + r.casts, 0),
       totalImpossible: rows.reduce((s, r) => s + r.impossible, 0),
       eras: eraTotals,
+      hotfixEras: hotfixTotals,
       spells: rows,
     },
     null,

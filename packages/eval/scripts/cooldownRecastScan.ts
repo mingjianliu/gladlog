@@ -44,7 +44,11 @@
  * Every record carries the `era` of its round (`logEraOf`: pre-12.1 /
  * 12.1.0 / 12.1.5) and every summary row an `eras` split — counts and the
  * smallest model ratio per era (GH #160 item 3): a floor pooled over a patch
- * that changed the cooldown is the shorter era's.
+ * that changed the cooldown is the shorter era's. Finer: `hotfixSides` per
+ * record and a `hotfixEras` split per summary row and in the head — one
+ * bucket per side of each `DATED_COOLDOWN_VALUES` cutover whose number
+ * priced the cooldown read (`unitDatedCooldownRowsOf` on the same id as
+ * `unitCooldownOf`; pipeline T584).
  *
  * Usage:
  *   npx tsx packages/eval/scripts/cooldownRecastScan.ts --manifest <m> [--every 1] [--min-cd 8] [--spells <id>,…] [--no-gear] --out <file.jsonl> > summary.json
@@ -91,6 +95,7 @@ import {
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
   unitCooldownOf,
+  unitDatedCooldownRowsOf,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { castRowActivationMs } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
@@ -120,7 +125,13 @@ import {
   REJECT_QUEUED_MS,
 } from "./lib/chargeRecast";
 import { arg } from "./lib/cli";
-import { bumpEra, type LogEra, logEraOf } from "./lib/logEra";
+import {
+  bumpEra,
+  bumpHotfixSides,
+  hotfixSideKeys,
+  type LogEra,
+  logEraOf,
+} from "./lib/logEra";
 import {
   anchoredOnFlushedPress,
   earliestRoundSecondsOf,
@@ -296,7 +307,12 @@ interface Agg {
   free: Record<FreeSource, number>;
   eras: Partial<Record<LogEra, IEraCounts>>;
   eraMinModelRatio: Partial<Record<LogEra, number>>;
+  hotfixEras: IHotfixCounts;
 }
+type IHotfixCounts = Record<
+  string,
+  Partial<Record<"before" | "since", IEraCounts>>
+>;
 type IEraCounts = Record<
   | "records"
   | "pairs"
@@ -307,6 +323,7 @@ type IEraCounts = Record<
   number
 >;
 const eraTotals: Partial<Record<LogEra, IEraCounts>> = {};
+const hotfixTotals: IHotfixCounts = {};
 /** every model-impossible press once: file | round | unit | its exact time */
 const modelImpossibleDistinct = new Set<string>();
 const agg = new Map<string, Agg>();
@@ -510,7 +527,8 @@ for (const f of files) {
         // its own worth reading (Heroic Leap's logged 52174 read −10.5 s and
         // was skipped while the model priced it as 6544: codex
         // 85-tk-L10-T359-1b #7, 49643222 r0)
-        const own = unitCooldownOf(u, HAND_CANONICAL_IDS[id] ?? id);
+        const ownId = HAND_CANONICAL_IDS[id] ?? id;
+        const own = unitCooldownOf(u, ownId);
         if (!own || !(own.cooldownSeconds >= minCd)) continue;
         // two logged presses of the group (known gap, as on base — codex
         // T310-1b #1: an entry that counts another id's press, Pierce the
@@ -543,6 +561,7 @@ for (const f of files) {
           free: { unreleased: 0, window: 0, bonus: 0, spiral: 0 },
           eras: {},
           eraMinModelRatio: {},
+          hotfixEras: {},
         };
         for (let i = cap; i < t.length; i++) {
           a.pairs++;
@@ -892,6 +911,9 @@ for (const f of files) {
         };
         bumpEra(a.eras, era, eraCounts);
         bumpEra(eraTotals, era, eraCounts);
+        const hotfixSides = hotfixSideKeys(unitDatedCooldownRowsOf(u, ownId));
+        bumpHotfixSides(a.hotfixEras, hotfixSides, eraCounts);
+        bumpHotfixSides(hotfixTotals, hotfixSides, eraCounts);
         if (modelRatios.length)
           a.eraMinModelRatio[era] =
             Math.round(
@@ -904,6 +926,7 @@ for (const f of files) {
             file: f,
             round: rounds,
             era,
+            hotfixSides,
             unit: u.id,
             spec: u.spec,
             spellId: id,
@@ -1015,6 +1038,7 @@ console.log(
         { unreleased: 0, window: 0, bonus: 0, spiral: 0 },
       ),
       eras: eraTotals,
+      hotfixEras: hotfixTotals,
       spells: rows,
     },
     null,

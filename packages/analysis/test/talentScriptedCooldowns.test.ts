@@ -35,6 +35,7 @@ import {
   chargeStateAt,
   entryAvailabilityTransitions,
   freeRecastWindowEndSeconds,
+  type IDatedCooldownRowRead,
   unitCooldownEntry,
   unitHoldsScriptedTalent,
   warpClock,
@@ -2156,6 +2157,78 @@ describe("hotfix-dated talent numbers (cooldown mastery 2026-10-20)", () => {
     const ranks: Array<[string, number]> = [["382424", 2]];
     expect(cd("45438", 240, ["382424"], "62", AUG17, ranks)).toBe(180);
     expect(cd("45438", 240, ["382424"], "62", OCT10, ranks)).toBe(210);
+  });
+
+  describe("onDatedRow names each dated number priced and its side (T584)", () => {
+    const rows = (
+      target: string,
+      base: number,
+      talents: string[],
+      specId: string,
+      logEpochMs: number,
+      ranks: Array<[string, number]> = [],
+    ) => {
+      const seen: IDatedCooldownRowRead[] = [];
+      const priced = applyCdModifiers(
+        CD_TALENT_MODIFIERS[target],
+        base,
+        1,
+        new Set(talents),
+        new Set(),
+        {
+          specId,
+          logEpochMs,
+          talentRanks: new Map(ranks),
+          onDatedRow: (r) => seen.push(r),
+        },
+      ).cooldownSeconds;
+      // the observer changes nothing
+      expect(priced).toBe(cd(target, base, talents, specId, logEpochMs, ranks));
+      return seen;
+    };
+    const AUG18 = Date.UTC(2026, 7, 18, 15);
+
+    it("Retribution's Blessing of Sacrifice: the 08-18 bySpec number, before then since", () => {
+      expect(rows("6940", 120, ["384820"], "70", AUG17)).toEqual([
+        {
+          talentSpellId: "384820",
+          bySpec: "70",
+          cutoverEpochMs: AUG18,
+          side: "before",
+          value: 60,
+        },
+      ]);
+      expect(rows("6940", 120, ["384820"], "70", OCT10)).toEqual([
+        {
+          talentSpellId: "384820",
+          bySpec: "70",
+          cutoverEpochMs: AUG18,
+          side: "since",
+          value: 30,
+        },
+      ]);
+      // undated: the current side, as the number read
+      expect(rows("6940", 120, ["384820"], "70", Number.NaN)[0]!.side).toBe(
+        "since",
+      );
+    });
+
+    it("no dated number priced → nothing told (Holy keeps its passive's row; no talent held)", () => {
+      expect(rows("6940", 120, ["384820"], "65", AUG17)).toEqual([]);
+      expect(rows("6940", 120, [], "70", AUG17)).toEqual([]);
+    });
+
+    it("a per-rank % entry reports the value priced, × rank", () => {
+      const ranks: Array<[string, number]> = [["382424", 2]];
+      const r = rows("45438", 240, ["382424"], "62", AUG17, ranks);
+      expect(r).toHaveLength(1);
+      expect(r[0]).toMatchObject({
+        talentSpellId: "382424",
+        side: "before",
+        value: 60,
+      });
+      expect(r[0]!.bySpec).toBeUndefined();
+    });
   });
 });
 

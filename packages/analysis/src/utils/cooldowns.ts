@@ -166,9 +166,10 @@ import {
   isRedistributedDamageRow,
 } from "./incomingPressure";
 import type { LogInstant } from "./logEra";
+import type { ILogDatedNumber } from "./logEra";
 import { UNDATED_LOG_INSTANT } from "./logEra";
 import { logInstantOf } from "./logEra";
-import { logDatedNumberAt } from "./logEra";
+import { logDatedAt, logDatedNumberAt } from "./logEra";
 import { distanceBetween, getUnitPositionAtTime } from "./losAnalysis";
 import {
   auraOffensiveActiveAt,
@@ -5856,6 +5857,31 @@ export const FEIGN_DEATH_ROW_PAIR_MS = 1000;
  * rather than a new press. Every such buff lasts under 30 s. */
 export const AURA_PRESS_EXTENSION_WINDOW_S = 30;
 
+/** One `DATED_COOLDOWN_VALUES` number a cooldown was priced with
+ * (`applyCdModifiers`' `onDatedRow`). */
+export interface IDatedCooldownRowRead {
+  talentSpellId: string;
+  /** the holder spec whose `bySpec` number it is; absent → the entry's `value` */
+  bySpec?: string;
+  cutoverEpochMs: number;
+  /** the side of the cutover the log's date reads (`logDatedAt`) */
+  side: "before" | "since";
+  /** the number priced (× rank for a `perRank` entry) */
+  value: number;
+}
+
+/** Which side of a dated number's cutover `at` reads — `logDatedAt` itself,
+ * asked with the two side names, so it cannot drift from the number read. */
+function datedSideAt(
+  dated: ILogDatedNumber,
+  at: LogInstant,
+): "before" | "since" {
+  return logDatedAt<"before" | "since">(
+    { ...dated, before: "before", since: "since" },
+    at,
+  );
+}
+
 /**
  * Applies a spellId's `CD_TALENT_MODIFIERS` entries to a base cooldown +
  * charge count, given which talentSpellIds the unit has (regular/hero talents
@@ -5914,6 +5940,10 @@ export function applyCdModifiers(
     /** flat seconds the unit's set bonuses take off, summed with the talents'
      * flat rows before any % row (`setBonusReduceSecondsOf`) */
     setReduceSeconds?: number;
+    /** Told each `DATED_COOLDOWN_VALUES` number this call priced the
+     * cooldown with, and which side of its cutover the log's date read
+     * (`unitDatedCooldownRowsOf`; pipeline T584). Changes nothing. */
+    onDatedRow?: (row: IDatedCooldownRowRead) => void;
   },
 ): { cooldownSeconds: number; charges: number } {
   const specId = owner?.specId;
@@ -5968,6 +5998,24 @@ export function applyCdModifiers(
             datedNumber,
             owner?.logEpochMs ?? UNDATED_LOG_INSTANT,
           ) * (datedEntry!.perRank ? heldRank : 1);
+    // told only where the dated number is the one priced (a ruled value
+    // or an extra-charge row would not read it)
+    const tellDated = (): void => {
+      if (datedNumber === undefined || !owner?.onDatedRow) return;
+      owner.onDatedRow({
+        talentSpellId: mod.talentSpellId,
+        bySpec:
+          specId !== undefined && datedEntry!.bySpec?.[specId] !== undefined
+            ? specId
+            : undefined,
+        cutoverEpochMs: datedNumber.cutoverEpochMs,
+        side: datedSideAt(
+          datedNumber,
+          owner.logEpochMs ?? UNDATED_LOG_INSTANT,
+        ),
+        value: dated!,
+      });
+    };
     if (mod.effect === "extra_charge") {
       charges += tabled ?? mod.value;
     } else if (mod.effect === "reduce_cd") {
@@ -5976,6 +6024,7 @@ export function applyCdModifiers(
       if (ruled === undefined) {
         const v = dated ?? tabled;
         if (v !== undefined) {
+          tellDated();
           flatReduceSeconds += v;
           continue;
         }
@@ -5986,6 +6035,7 @@ export function applyCdModifiers(
         : 1;
       flatReduceSeconds += (ruled ?? mod.value) * rank;
     } else if (mod.effect === "reduce_cd_pct") {
+      tellDated();
       pctMultiplier *= 1 - (dated ?? tabled ?? mod.value) / 100;
     }
   }
@@ -6363,6 +6413,42 @@ export function applyCdTalentModifiers(
   );
 }
 
+/** `unitCooldownOf`'s talent arithmetic (`applyCdTalentModifiers` with the
+ * unit's talent sets), before its haste step; `onDatedRow` as in
+ * `applyCdModifiers`. Undefined when DB2 has no row. */
+function unitTalentResolvedCooldown(
+  unit: ICombatUnit,
+  spellId: string,
+  onDatedRow?: (row: IDatedCooldownRowRead) => void,
+): { cooldownSeconds: number; charges: number } | undefined {
+  const effectData = spellEffectData[spellId];
+  if (!effectData) return undefined;
+  const talentSets = playerTalentIdSets(unit);
+  return applyCdTalentModifiers(
+    spellId,
+    effectiveCooldownSeconds(spellId) ?? 0,
+    effectData.charges?.charges ?? 1,
+    talentSets.talentedSpellIds,
+    talentSets.pvpTalentIds,
+    onDatedRow ? { ...talentSets, onDatedRow } : talentSets,
+  );
+}
+
+/**
+ * The `DATED_COOLDOWN_VALUES` numbers `unitCooldownOf(unit, spellId)` prices
+ * the cooldown with, each with the side of its cutover the unit's log date
+ * reads — for a scan that splits its counts by hotfix era (GH #160 item 3,
+ * pipeline T584). Empty when none applies.
+ */
+export function unitDatedCooldownRowsOf(
+  unit: ICombatUnit,
+  spellId: string,
+): IDatedCooldownRowRead[] {
+  const rows: IDatedCooldownRowRead[] = [];
+  unitTalentResolvedCooldown(unit, spellId, (r) => rows.push(r));
+  return rows;
+}
+
 /**
  * Talent-resolved cooldown and charge cap of ONE spell for ONE unit — the
  * per-entry arithmetic `extractMajorCooldowns` uses (official cooldown / charge
@@ -6399,14 +6485,10 @@ export function unitCooldownOf(
   const effectData = spellEffectData[spellId];
   if (!effectData) return undefined;
   const talentSets = playerTalentIdSets(unit);
-  const { cooldownSeconds, charges } = applyCdTalentModifiers(
+  const { cooldownSeconds, charges } = unitTalentResolvedCooldown(
+    unit,
     spellId,
-    effectiveCooldownSeconds(spellId) ?? 0,
-    effectData.charges?.charges ?? 1,
-    talentSets.talentedSpellIds,
-    talentSets.pvpTalentIds,
-    talentSets,
-  );
+  )!;
   // pipeline T369 (GH #219 step 3): a cooldown the unit's spec scales by
   // haste (`isHasteScaledCooldown`, DB2 aura 416 / 457) recovers at least as
   // fast as the unit's logged haste rating alone makes it
