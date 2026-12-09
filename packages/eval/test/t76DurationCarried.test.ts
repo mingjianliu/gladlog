@@ -26,9 +26,12 @@ describe("durationPairCarriedBy", () => {
     expect(durationPairCarriedBy("999999999", "1244460")).toBeUndefined();
   });
 
-  it("a CC entry written on DB2 + tooltip alone is priced and still pending", () => {
+  it("a CC entry is priced, and pending only while it carries corpusPending", () => {
+    // Airborne Irritant's Blind rows: priced by the hand table; no longer
+    // pending once the holder split confirmed 3.25 s (T595)
     for (const blind of ["2094", "427773"]) {
       expect(durationPairCarriedBy(blind, "200733")).toBe("hand");
+      expect(durationPairCorpusPending(blind, "200733")).toBe(false);
     }
     expect(durationPairCorpusPending("97463", "424742")).toBe(false);
     // the answer, not its type (T208 / GH #218 10.8): pending is exactly

@@ -117,6 +117,19 @@ const cellsByAura = new Map<
   string,
   Array<{ v: number; own: Record<string, Own> }>
 >();
+/**
+ * aura id → every clean lifetime (seconds, unrounded), grouped per cell with
+ * the caster's ownership, whether or not the cell reached a mode (T595,
+ * 2026-12-08). A
+ * control is cast once or twice a round, so its cells rarely reach the 3
+ * segments the mode needs (Airborne Irritant's Blind: 10 holder cells from
+ * 724 holder lifetimes); the per-lifetime columns are what such an entry is
+ * read on. Columns only: the predeclared verdict below still reads the cells.
+ */
+const lifetimesByAura = new Map<
+  string,
+  Array<{ vs: number[]; own: Record<string, Own> }>
+>();
 /** target cast id → aura id applied by the same caster within 300 ms → count */
 const coApplied = new Map<string, Map<string, number>>();
 const TALENTS = [...new Set(CANDIDATES.map((c) => c.talent))];
@@ -166,6 +179,7 @@ for (const f of files) {
     }
     rounds++;
     const hist = new Map<string, Map<number, number>>();
+    const lives = new Map<string, number[]>();
     // casts of a target id, per caster, for the alias pass
     const targetCasts = new Map<string, Array<{ t: number; id: string }>>();
     for (const unit of Object.values(legacy.units) as any[]) {
@@ -232,17 +246,23 @@ for (const f of files) {
           const h = hist.get(cellKey) ?? new Map<number, number>();
           h.set(d, (h.get(d) ?? 0) + 1);
           hist.set(cellKey, h);
+          const l = lives.get(cellKey) ?? [];
+          l.push((t - o.t) / 1000);
+          lives.set(cellKey, l);
         }
       }
     }
     for (const [key, h] of hist) {
       const v = modeOf(h);
-      if (v === null) continue;
       const [srcId, spellId] = key.split("|") as [string, string];
       const caster = legacy.units[srcId];
       if (!caster?.info) continue;
       const own: Record<string, Own> = {};
       for (const t of TALENTS) own[t] = talentModifierOwnershipOf(caster, t);
+      const perLife = lifetimesByAura.get(spellId) ?? [];
+      perLife.push({ vs: lives.get(key) ?? [], own });
+      lifetimesByAura.set(spellId, perLife);
+      if (v === null) continue;
       const list = cellsByAura.get(spellId) ?? [];
       list.push({ v, own });
       cellsByAura.set(spellId, list);
@@ -259,6 +279,11 @@ type Dump = {
   files: number;
   rounds: number;
   cellsByAura: Record<string, Array<{ v: number; own: Record<string, Own> }>>;
+  /** absent in dumps written before T595 */
+  lifetimesByAura?: Record<
+    string,
+    Array<{ vs: number[]; own: Record<string, Own> }>
+  >;
   coApplied: Record<string, Record<string, number>>;
 };
 let scannedFiles = files.length;
@@ -267,6 +292,7 @@ if (dumpTo) {
     files: files.length,
     rounds,
     cellsByAura: Object.fromEntries(cellsByAura),
+    lifetimesByAura: Object.fromEntries(lifetimesByAura),
     coApplied: Object.fromEntries(
       [...coApplied].map(([k, m]) => [k, Object.fromEntries(m)]),
     ),
@@ -281,6 +307,11 @@ for (const path of fromDumps) {
   rounds += d.rounds;
   for (const [aura, cells] of Object.entries(d.cellsByAura))
     cellsByAura.set(aura, [...(cellsByAura.get(aura) ?? []), ...cells]);
+  for (const [aura, groups] of Object.entries(d.lifetimesByAura ?? {}))
+    lifetimesByAura.set(aura, [
+      ...(lifetimesByAura.get(aura) ?? []),
+      ...groups,
+    ]);
   for (const [t, m] of Object.entries(d.coApplied)) {
     const cur = coApplied.get(t) ?? new Map<string, number>();
     for (const [aura, n] of Object.entries(m))
@@ -334,6 +365,29 @@ const out = CANDIDATES.map((c) => {
     expected === undefined
       ? 0
       : b.yes.filter((x) => Math.abs(x - expected) <= 0.5).length;
+  // Per-lifetime columns (T595): every clean holder lifetime, not the cell
+  // modes. `longer` counts holder lifetimes past expected + 0.5 s — for a
+  // reduction, the number that refutes it (an aura cannot outlive its
+  // duration; Game-Behaviour Rule 7). Columns only; the verdict is unchanged.
+  const lives = { yes: [] as number[], no: [] as number[] };
+  for (const g of measuredAura
+    ? (lifetimesByAura.get(measuredAura) ?? [])
+    : []) {
+    const o = g.own[c.talent];
+    if (o === "yes" || o === "no") lives[o].push(...g.vs);
+  }
+  const lifeCols = (xs: number[]) => ({
+    n: xs.length,
+    near:
+      expected === undefined
+        ? 0
+        : xs.filter((x) => Math.abs(x - expected) <= 0.25).length,
+    longer:
+      expected === undefined ? 0 : xs.filter((x) => x > expected + 0.5).length,
+    max: xs.length ? Math.round(Math.max(...xs) * 1000) / 1000 : null,
+  });
+  const holderLives = lifeCols(lives.yes);
+  const nonHolderLives = lifeCols(lives.no);
   let verdict: string;
   if (c.value === 0) verdict = "not promoted: value 0 (scripted amount)";
   else if (expected === undefined || base === undefined)
@@ -367,6 +421,8 @@ const out = CANDIDATES.map((c) => {
     holders: { cells: b.yes.length, near, top: modal(b.yes).slice(0, 3) },
     nonHolders: { cells: b.no.length, top: modal(b.no).slice(0, 3) },
     unknown: b.unknown.length,
+    holderLives,
+    nonHolderLives,
     verdict,
   };
 });
@@ -386,11 +442,17 @@ const pending = Object.entries(CC_DURATION_TALENT_MODIFIERS).flatMap(
           target,
           talent: m.talentSpellId,
           verdict: row
-            ? `${row.verdict}; holder cells ${row.holders.cells}, near ${row.holders.near}, expected ${row.expected} s`
+            ? `${row.verdict}; holder cells ${row.holders.cells}, near ${row.holders.near}, expected ${row.expected} s; ${livesText(row)}`
             : "not in this candidate set",
         };
       }),
 );
+
+function livesText(r: (typeof out)[number]): string {
+  const h = r.holderLives;
+  const n = r.nonHolderLives;
+  return `holder lifetimes ${h.n} near ${h.near} longer ${h.longer} max ${h.max} | non-holder lifetimes ${n.n} longer ${n.longer} max ${n.max}`;
+}
 
 const outDir = join(home, "reports/talent-integration-2026-09-13");
 mkdirSync(outDir, { recursive: true });
@@ -401,7 +463,7 @@ writeFileSync(
 console.log(`files ${scannedFiles} rounds ${rounds}`);
 for (const r of out)
   console.log(
-    `${r.verdict.padEnd(48)} ${r.targetEn || r.targetZh} ${r.target}${r.measuredAura && r.measuredAura !== r.target ? `→aura ${r.measuredAura}` : ""} ← ${r.talentZh} ${r.talent} (${r.aura === "107" ? `${r.value / 1000}s` : `${r.value}%`}) base ${r.base} exp ${r.expected} | holders ${r.holders.cells} near ${r.holders.near} top ${JSON.stringify(r.holders.top)} | non ${r.nonHolders.cells} top ${JSON.stringify(r.nonHolders.top)} | unknown ${r.unknown}`,
+    `${r.verdict.padEnd(48)} ${r.targetEn || r.targetZh} ${r.target}${r.measuredAura && r.measuredAura !== r.target ? `→aura ${r.measuredAura}` : ""} ← ${r.talentZh} ${r.talent} (${r.aura === "107" ? `${r.value / 1000}s` : `${r.value}%`}) base ${r.base} exp ${r.expected} | holders ${r.holders.cells} near ${r.holders.near} top ${JSON.stringify(r.holders.top)} | non ${r.nonHolders.cells} top ${JSON.stringify(r.nonHolders.top)} | unknown ${r.unknown} | ${livesText(r)}`,
   );
 for (const p of pending)
   console.log(

@@ -79,7 +79,8 @@ describe("ccFullDurationForCaster — 天赋条件时长", () => {
   });
 
   // GH #123 (user ruling 2026-11-06): Airborne Irritant −35 % (DB2 −70 % ×
-  // PvP 0.5), written on DB2 + tooltip with no holder in the corpus yet
+  // PvP 0.5), written on DB2 + tooltip; T595 measured the holders on the
+  // archive and dropped `corpusPending`
   it("Airborne Irritant:持有者的致盲 5 s × 0.65 = 3.25 s;没有数据或没点的仍是 5 s", () => {
     const AIRBORNE_IRRITANT = { id1: 90741, id2: 117740, count: 1 };
     const holder = makeUnit("r1", {
@@ -99,7 +100,9 @@ describe("ccFullDurationForCaster — 天赋条件时长", () => {
     const unknown = makeUnit("r3", { spec: CombatUnitSpec.Rogue_Subtlety });
     expect(ccFullDurationForCaster("2094", unknown)).toBe(5);
     for (const id of ["2094", "427773"])
-      expect(CC_DURATION_TALENT_MODIFIERS[id]?.[0]?.corpusPending).toBeTruthy();
+      expect(
+        CC_DURATION_TALENT_MODIFIERS[id]?.[0]?.corpusPending,
+      ).toBeUndefined();
   });
 
   // GH #96 review (agy): ccFullDurationForCaster applies a modifier once, not
