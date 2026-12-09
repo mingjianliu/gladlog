@@ -2,7 +2,7 @@
 /**
  * scan5 `resCcRoundEndText` (T555): a control's bounds are the analysis's —
  * a recast REFRESH opens the next control, a re-send with no recast is the
- * same one (T555-1 check: 21 rows on 605 + 1215 were this gate's reading).
+ * same one (T555-1 check: 24 rows on 605 + 1215 were this gate's reading).
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { beforeAll, describe, expect, it } from "vitest";

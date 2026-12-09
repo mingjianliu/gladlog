@@ -11,8 +11,8 @@
  * supersedes (`dropSupersededAuraBreaks`), with no end row its official
  * length. It is one the round ended on by the analysis's own predicate
  * (`stillOnAtRoundEnd` against `roundEndMs`). The control's bounds are the
- * analysis's own (T555-1 check, 21 rows on 605 + 1215, every one this
- * gate's reading): a REMOVED → APPLIED re-send its source did not recast for
+ * analysis's own (T555-1 check: 24 rows, 605 6 and 1215 18, every one
+ * this gate's reading): a REMOVED → APPLIED re-send its source did not recast for
  * is one control (`dropAuraRebroadcasts` with `ccRecastSplitsResend` — e7264a66
  * r1 0:25, a Mighty Bash re-sent at 26.208 s and on when the round ended), and
  * a REFRESH its source cast for ends it and opens the next (`ccRecastBetween`,
