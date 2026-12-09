@@ -167,6 +167,64 @@ function unseenEndBrokenByHit(
   return stealthImmunityHitMs(unit, from, ms, units) !== undefined;
 }
 
+/** The spans `stealthedAt` reads `unit` stealthed in, half-open
+ * `[fromMs, toMs)` in log ms — the same runs: each APPLIED / REFRESH / dose
+ * row of a Prowl or Shadowmeld starts one (a later row of it restarts the
+ * run, as the point reading keeps the latest), and it ends at its REMOVED,
+ * the holder's first own action after its start
+ * (`holderFirstOwnActionAfterMs`) or — the log never ending it — the first
+ * hit that makes it a target again (`stealthImmunityHitMs`), whichever is
+ * first; `Infinity` when nothing ends it. Pipeline T559 (GH #268 J1,
+ * 30570a19 r3 1:02–1:04: Intimidation counted usable on a rogue in
+ * Shadowmeld): the blockers a unit-targeted control's free seconds are read
+ * against (`ccTargetBlockerIntervals`). A unit test holds it to
+ * `stealthedAt` point by point. */
+export function stealthRunIntervals(
+  unit: ICombatUnit,
+  units: Iterable<ICombatUnit> = [],
+): Array<{ spellId: string; fromMs: number; toMs: number }> {
+  const all = [...units];
+  const rows = (unit.auraEvents ?? []).filter(
+    (a) =>
+      !!a.spellId &&
+      BROKEN_BY_ACTION_IDS.has(a.spellId) &&
+      a.destUnitId === unit.id,
+  );
+  const out: Array<{ spellId: string; fromMs: number; toMs: number }> = [];
+  const close = (id: string, from: number, to: number) => {
+    let end = Math.min(to, holderFirstOwnActionAfterMs(unit, from, id, all));
+    // …and a run the log never ends, at the hit that finds it
+    // (`unseenEndBrokenByHit`: this application's own next row)
+    const next = rows.find(
+      (a) =>
+        a.spellId === id &&
+        a.logLine.timestamp > from &&
+        (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+          a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+    );
+    if (next?.logLine.event !== LogEvent.SPELL_AURA_REMOVED) {
+      const hit = stealthImmunityHitMs(unit, from, end, all);
+      if (hit !== undefined) end = Math.min(end, hit);
+    }
+    if (end > from) out.push({ spellId: id, fromMs: from, toMs: end });
+  };
+  const open = new Map<string, number>();
+  for (const a of rows) {
+    const id = a.spellId!;
+    const t = a.logLine.timestamp;
+    const from = open.get(id);
+    if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+      if (from !== undefined) close(id, from, t);
+      open.delete(id);
+      continue;
+    }
+    if (from !== undefined) close(id, from, t);
+    open.set(id, t);
+  }
+  for (const [id, from] of open) close(id, from, Infinity);
+  return out;
+}
+
 /** Is `unit` itself stealthed at `ms` — Prowl (both ids) or Shadowmeld up,
  * over by the holder's first own action (`BROKEN_BY_ACTION_IDS`, the reading
  * above). The buffs a stealth-only control also comes out under
