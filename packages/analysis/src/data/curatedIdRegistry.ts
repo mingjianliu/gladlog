@@ -259,6 +259,7 @@ import {
 import {
   CC_THREAT_REACH_RULED_YD,
   HEALER_REACH_SPELLS,
+  SNIPER_TRAINING_PRICED_IDS,
 } from "../utils/spellRange";
 import {
   OUT_OF_COMBAT_ONLY_CONTROL_IDS,
@@ -1133,6 +1134,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // R26 (2026-11-11): a cast id and the aura the log records for it
   t("CC_THREAT_REACH_RULED_YD", "utils/spellRange.ts", "mixed", () =>
     Object.keys(CC_THREAT_REACH_RULED_YD),
+  ),
+  t("SNIPER_TRAINING_PRICED_IDS", "utils/spellRange.ts", "cast", () =>
+    set(SNIPER_TRAINING_PRICED_IDS),
   ),
   t("HEALER_REACH_SPELLS", "utils/spellRange.ts", "cast", () =>
     set(Object.values(HEALER_REACH_SPELLS).flat()),

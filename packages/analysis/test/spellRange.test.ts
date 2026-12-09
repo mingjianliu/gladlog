@@ -170,10 +170,17 @@ describe("spellRangeForCaster", () => {
     expect(ccThreatReachYards(mm, "213691")).toBeCloseTo(floor);
     expect(spellRangeIsFloor(mm, "213691")).toBe(true);
     expect(spellReachToAccuse(mm, "213691")).toBeNull();
-    expect(spellRangeForCaster(mm, "147362")).toBe(40);
-    expect(spellRangeForCaster(mm, "19801")).toBe(40);
+    // pipeline T528 (#227-a): Counter Shot and Tranquilizing Shot share the
+    // same effect, so the same priced floor
+    const floor40 = 40 * (1 + (8 + 754 / 46) * 0.00625);
+    expect(spellRangeForCaster(mm, "147362")).toBeCloseTo(floor40);
+    expect(spellRangeForCaster(mm, "19801")).toBeCloseTo(floor40);
     expect(spellRangeIsFloor(mm, "147362")).toBe(true);
+    expect(spellRangeIsFloor(mm, "19801")).toBe(true);
     expect(spellReachToAccuse(mm, "147362")).toBeNull();
+    expect(spellReachToAccuse(mm, "19801")).toBeNull();
+    expect(spellRangeForCaster(rated("253", 754), "147362")).toBe(40);
+    expect(spellRangeForCaster(rated("253", 754), "19801")).toBe(40);
     expect(spellRangeForCaster(rated("253", 754), "213691")).toBe(20);
     expect(spellRangeForCaster(rated("254", -1), "213691")).toBe(20);
     expect(spellRangeForCaster(rated("254", NaN), "213691")).toBe(20);

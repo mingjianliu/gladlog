@@ -104,16 +104,31 @@ function modified(
   return (base + flat) * (1 + pct / 100);
 }
 
+/**
+ * The Marksmanship shots whose Sniper Training floor is priced from the
+ * mastery rating logged at the round's start (`masteryPointsOf`). DB2
+ * 193468 effect 283823 (aura 108 / op 5, class set 9, word 3 mask 33554432)
+ * covers all three; 0.625 % range per mastery point, PvP multiplier 1.
+ * GH #227: Scatter Shot (pipeline ee8162a20), then Counter Shot and
+ * Tranquilizing Shot (pipeline T528, #227-a: on the five witness logs the
+ * landed interrupts read out of reach 11/78 → 4/78, the landed dispels
+ * 2/41 → 1/41). The range stays a floor (`spellRangeIsFloor`, T381).
+ */
+export const SNIPER_TRAINING_PRICED_IDS: ReadonlySet<string> = new Set([
+  "213691", // Scatter Shot
+  "147362", // Counter Shot
+  "19801", // Tranquilizing Shot
+]);
+
 function modifiedRange(
   e: ReachEntry,
   spellId: string,
   caster: Caster | null | undefined,
 ): number {
-  // #227: Sniper Training (193468), effect 283823 (aura 108/op 5, class
-  // set 9, word 3 mask 33554432), covers Scatter Shot. DB2 gives 0.625%
-  // range per mastery point and a PvP multiplier of 1.
   const masteryPct =
-    spellId === "213691" && caster && String(caster.spec) === "254"
+    SNIPER_TRAINING_PRICED_IDS.has(spellId) &&
+    caster &&
+    String(caster.spec) === "254"
       ? (masteryPointsOf(caster) ?? 0) * 0.625
       : 0;
   return modified(e.rangeYards, e.rangeMods, caster, masteryPct);
