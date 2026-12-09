@@ -665,7 +665,27 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       specs: ["264"], // Shaman_Restoration
       untalentedBaseSeconds: 15,
       addSeconds: 3,
-      note: "Preeminence (Farseer, GH #176) — DB2 aura 107 misc 1 +3000 ms, class-mask word 3 131136 covering Ascendance (64) and Healing Tide Totem (131072); tooltip: 'while Ascendance or Healing Tide Totem is active … their durations are increased by 3 sec'. Corpus, 605 files: a PRESSED Ascendance by a holder lived 18.0 s ×2, a non-holder's 15.7 s ×1. Reached only by a press (`pressed`): the Deeply Rooted Elements row above returns the proc's 6 s first. Elemental (114050) holds it too in DB2 but no corpus holder: not priced",
+      note: "Preeminence (Farseer, GH #176) — DB2 aura 107 misc 1 +3000 ms, class-mask word 3 131136 covering Ascendance (64) and Healing Tide Totem (131072); tooltip: 'while Ascendance or Healing Tide Totem is active … their durations are increased by 3 sec'. Corpus, 605 files: a PRESSED Ascendance by a holder lived 18.0 s ×2, a non-holder's 15.7 s ×1. Reached only by a press (`pressed`): the Deeply Rooted Elements row above returns the proc's 6 s first. Elemental's Ascendance (cast 114050, aura 1219480) is priced on its own rows below (T568)",
+    },
+  ],
+  // pipeline T568 (GH #179.11): Preeminence on Elemental's Ascendance --
+  // the same DB2 row as the 114052 entry above; the cast and its aura
+  "114050": [
+    {
+      talentSpellId: "462443",
+      specs: ["262"], // Shaman_Elemental
+      untalentedBaseSeconds: 15,
+      addSeconds: 3,
+      note: "Preeminence (Farseer, GH #179.11) -- the 114052 entry's DB2 row 1172232 (aura 107 misc 1 +3000 ms, class-mask word 3 131136; talentEffectInventoryGenerated: 114050 and 1219480 via mask), Elemental's node 103640 entry 128224, single rank. Corpus, per-application lives of 1219480 ended in play (not at the owner's death, >= 1 s before the round end): 605 + 1215 (the 68 files with the aura), non-holders 307 of 309 at 15.0 s and none at 17.5 s or more, holders 1 of 1 at 18.0 s; #179's 2026-12-07 download set, holders 13 of 14 near 18 s, non-holders 0 of 9. 15 + 3 = 18. No other duration modifier covers either id (inventory: First Ascendant and 384444 are cooldown rows)",
+    },
+  ],
+  "1219480": [
+    {
+      talentSpellId: "462443",
+      specs: ["262"], // Shaman_Elemental
+      untalentedBaseSeconds: 15,
+      addSeconds: 3,
+      note: "Preeminence (Farseer, GH #179.11) -- the 114052 entry's DB2 row 1172232 (aura 107 misc 1 +3000 ms, class-mask word 3 131136; talentEffectInventoryGenerated: 114050 and 1219480 via mask), Elemental's node 103640 entry 128224, single rank. Corpus, per-application lives of 1219480 ended in play (not at the owner's death, >= 1 s before the round end): 605 + 1215 (the 68 files with the aura), non-holders 307 of 309 at 15.0 s and none at 17.5 s or more, holders 1 of 1 at 18.0 s; #179's 2026-12-07 download set, holders 13 of 14 near 18 s, non-holders 0 of 9. 15 + 3 = 18. No other duration modifier covers either id (inventory: First Ascendant and 384444 are cooldown rows) (the aura Elemental's 114050 press puts up, `offensiveAuraOccurrences` twin)",
     },
   ],
   "31884": [

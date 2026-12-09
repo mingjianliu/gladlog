@@ -604,6 +604,23 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
     expect(buffFullDurationForCaster("108280", plain)).toBe(10);
   });
 
+  it("T568(GH #179.11):元素升腾(施法 114050、光环 1219480)也按 Preeminence 15 → 18s", () => {
+    const PREEMINENCE_ELE = { id1: 103640, id2: 128224, count: 1 };
+    const holder = makeUnit("e1", {
+      spec: CombatUnitSpec.Shaman_Elemental,
+      info: { talents: [PREEMINENCE_ELE], pvpTalents: [] },
+    });
+    const plain = makeUnit("e2", {
+      spec: CombatUnitSpec.Shaman_Elemental,
+      info: { talents: [], pvpTalents: [] },
+    });
+    for (const id of ["114050", "1219480"]) {
+      expect(buffFullDurationForCaster(id, holder)).toBe(18);
+      expect(buffFullDurationForCaster(id, plain)).toBe(15);
+      expect(buffFullDurationForCaster(id, undefined)).toBe(15);
+    }
+  });
+
   it("GH #176:Catlike Reflexes 让猎豹守护的第一段 3s → 5s", () => {
     const CATLIKE = { id1: 109486, id2: 135709, count: 1 };
     const holder = makeUnit("h1", {
