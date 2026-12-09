@@ -788,6 +788,7 @@ export interface IPressCutShort {
 export function auraCutCause(
   holder: ICombatUnit,
   from: ICombatUnit["auraEvents"][number],
+  dispelPairMs = PRESS_CUT_CAUSE_PAIR_MS,
 ): IPressCutShort | undefined {
   const start = from.logLine.timestamp;
   const rows = holder.auraEvents.filter(
@@ -818,7 +819,7 @@ export function auraCutCause(
             x.logLine.event === LogEvent.SPELL_STOLEN) &&
           String((x as { extraSpellId?: string }).extraSpellId) ===
             String(from.spellId) &&
-          Math.abs(x.logLine.timestamp - t) <= PRESS_CUT_CAUSE_PAIR_MS,
+          Math.abs(x.logLine.timestamp - t) <= dispelPairMs,
       );
       return by
         ? {
@@ -1600,7 +1601,8 @@ export function pressDuration(
   }
   // an empowered press lands at its release (codex 20-179a #3: Dream
   // Breath's bundle at a 2 s release is no re-state)
-  const landAt = empowerReleaseMs(caster, cast, nextPressMs) ?? at;
+  const release = empowerReleaseMs(caster, cast, nextPressMs);
+  const landAt = release ?? at;
   const skipped = new Set<ICombatUnit>();
   // rows `pressEffectHandoffRow` named: the effect that ran, read at its
   // length whether its row is the application or a resync's re-statement
@@ -1675,6 +1677,45 @@ export function pressDuration(
     // placeholder). Extensions stay bounded by the row (codex 20-179d #1: a
     // Lightning Bolt between Spiritwalker's Grace's row and its SUCCESS
     // extends it)
+    let paramAtMs = Math.max(row.logLine.timestamp, landAt);
+    if (row.spellId === "357209") {
+      // 2d4d9d9d r4: the DoT transferred back to the caster in the
+      // millisecond it was dispelled from its original target.
+      if (
+        unit.id === caster.id &&
+        row.auraType === "DEBUFF" &&
+        candidates.some((other) => {
+          if (
+            other.unit.id === caster.id ||
+            other.row.spellId !== row.spellId ||
+            other.row.srcUnitId !== row.srcUnitId ||
+            other.row.auraType !== "DEBUFF" ||
+            other.row.logLine.timestamp >= row.logLine.timestamp
+          )
+            return false;
+          const cut = auraCutCause(other.unit, other.row, 0);
+          return cut?.cause === "dispelled" && cut.atMs === row.logLine.timestamp;
+        })
+      )
+        continue;
+      // ff31537b r4: the target's DoT landed 831 ms after the paired
+      // release. cfe9ade3 r6: Tip the Scales was consumed at the press,
+      // and the DoT followed 590 ms later.
+      if (release !== undefined) paramAtMs = release;
+      else {
+        const spentTip = (caster.auraEvents ?? []).some(
+          (a) =>
+            a.spellId === "370553" &&
+            a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+            a.logLine.timestamp === at &&
+            a.srcUnitId === caster.id &&
+            a.destUnitId === caster.id,
+        );
+        if (spentTip) paramAtMs = at;
+        if (castParamPartsAt(caster, row.spellId, paramAtMs) === null)
+          return undefined;
+      }
+    }
     const base = buffFullDurationForCaster(
       row.spellId!,
       caster,
@@ -1683,7 +1724,7 @@ export function pressDuration(
         pressed: true,
         onUnitId: unit.id,
         onUnitAuras: unit.auraEvents,
-        paramAtMs: Math.max(row.logLine.timestamp, landAt),
+        paramAtMs,
         naturalRemovalMs:
           row.spellId === "403695" && cast.spellId !== undefined
             ? truthsWakeNaturalRemovalMs(
@@ -1801,7 +1842,7 @@ export function pressDuration(
     if (
       row.spellId === "315341" &&
       len === 2 &&
-      castParamPartsAt(caster, row.spellId, Math.max(row.timestamp, landAt)) === null
+      castParamPartsAt(caster, row.spellId, paramAtMs) === null
     )
       return undefined;
     return {

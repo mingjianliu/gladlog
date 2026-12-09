@@ -2046,3 +2046,68 @@ describe("GH #179: Time Spiral's observed Timewalker copies", () => {
     },
   );
 });
+
+describe("GH #179: Fire Breath's release and target", () => {
+  const T = 1_000_000;
+  const { SPELL_AURA_APPLIED: APPLIED, SPELL_AURA_REMOVED: REMOVED } = LogEvent;
+  const breath = (caster: string, holder: string, ms: number) =>
+    makeAuraEvent(APPLIED, "357209", ms, caster, holder);
+
+  it.each([true, false])(
+    "cfe9ade3 r6: a DoT 590 ms later uses the same-ms Tip consumption only when present (%s)",
+    (tip) => {
+      const cast = makeSpellCastEvent("357208", T, "target", "Target", "ev");
+      const ev = makeUnit("ev", {
+        spellCastEvents: [cast],
+        auraEvents: tip ? [makeAuraEvent(REMOVED, "370553", T, "ev", "ev", "BUFF")] : [],
+      });
+      const target = makeUnit("target", { auraEvents: [breath("ev", "target", T + 590)] });
+      const d = pressDuration(ev, ev.spellCastEvents[0]!, [ev, target], ev.spellCastEvents);
+      expect(d?.durationSeconds).toBe(tip ? 12 : undefined);
+    },
+  );
+
+  it("ff31537b r4: a DoT 831 ms after an L1 release reads that release", () => {
+    const cast = makeSpellCastEvent("357208", T, "target", "Target", "ev");
+    const ev = makeUnit("ev", { spellCastEvents: [cast] });
+    ev.empowerEnds!.push({
+      ...makeSpellCastEvent("357208", T + 599, "target", "Target", "ev"),
+      level: 1,
+    } as any);
+    const target = makeUnit("target", { auraEvents: [breath("ev", "target", T + 1430)] });
+    expect(pressDuration(ev, ev.spellCastEvents[0]!, [ev, target], ev.spellCastEvents)?.durationSeconds).toBe(24);
+  });
+
+  it.each(["ev", "other"])(
+    "2d4d9d9d r4: a same-ms dispel only proves transfer for a debuff of the same source (%s)",
+    (source) => {
+      const cast = makeSpellCastEvent("357208", T, "", "", "ev");
+      const release = T + 495;
+      const transfer = release + 589;
+      const ev = makeUnit("ev", {
+        spellCastEvents: [cast],
+        auraEvents: [breath("ev", "ev", transfer)],
+      });
+      ev.empowerEnds!.push({
+        ...makeSpellCastEvent("357208", release, "", "", "ev"),
+        level: 1,
+      } as any);
+      const monk = makeUnit("monk", {
+        auraEvents: [
+          breath(source, "monk", release + 9),
+          makeAuraEvent(REMOVED, "357209", transfer, source, "monk"),
+        ],
+        actionIn: [{
+          logLine: { event: LogEvent.SPELL_DISPEL, timestamp: transfer },
+          spellId: "115203",
+          extraSpellId: "357209",
+          srcUnitId: "monk",
+          destUnitId: "monk",
+        }],
+      });
+      const d = pressDuration(ev, ev.spellCastEvents[0]!, [ev, monk], ev.spellCastEvents);
+      expect(d?.unit.id).toBe(source === "ev" ? "monk" : "ev");
+      expect(d?.durationSeconds).toBe(24);
+    },
+  );
+});
