@@ -365,6 +365,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     outgoingDrTag,
     ownerCcImmuneTag,
     ccImmuneTagFor,
+    channelCutTagFor,
     ownerCcMissTag,
     ownerNoCcAuraTag,
     noCcAuraTagFor,
@@ -851,6 +852,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     enemyPid,
     enemies,
     matchStartMs,
+    channelCutTagFor,
   });
 
   // ── [ENEMY DEF] events (GH #97, 2026-09-15) ────────────────────────────────
@@ -1295,6 +1297,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     addEntry,
     entries,
     presses: params.offListPresses ?? [],
+    channelCutTagFor,
   });
 
   // Precompute snapshots chronologically, then mutate entries in-place

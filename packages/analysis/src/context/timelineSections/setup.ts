@@ -76,6 +76,10 @@ import { immunityStopsDamageSpell } from "../../utils/enemyDefensives";
 import { groundingEatenRedirects } from "../../utils/groundingRedirects";
 import { sumIncomingPressure } from "../../utils/incomingPressure";
 import { PET_COMMAND_MS, petCommands } from "../../utils/petCommands";
+import {
+  channelCutByImmunityTag,
+  pressCutByImmunity,
+} from "../../utils/pressCutByImmunity";
 import { fmtTime, toRenderSecond } from "../../utils/renderGrid";
 import { resourceDeltaPct } from "../../utils/resourceAt";
 import { buildRosterSides } from "../../utils/rosterSide";
@@ -804,6 +808,61 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
   //    rendered bare. A press with no aimed dest says nothing (round-1
   //    retest idx 34, 26bfd4f3 0:39 Summon Darkglare).
   function ccImmuneTagFor(
+    unit: ICombatUnit,
+    spellId: string,
+    castTimeSeconds: number,
+    lineNamed?: ReadonlySet<string>,
+    onlyNamed = false,
+  ): string {
+    // T634 (R188): a press the game did not refuse can still have been cut
+    // mid-press by an immunity — the same lines say so
+    return (
+      pressRefusedTagFor(
+        unit,
+        spellId,
+        castTimeSeconds,
+        lineNamed,
+        onlyNamed,
+      ) || channelCutTagFor(unit, spellId, castTimeSeconds)
+    );
+  }
+  /**
+   * Pipeline T634 (GH #226.2, user ruling R188): a press that reached a unit
+   * and then met an immunity that went up on it mid-press
+   * (`pressCutByImmunity`) — ` [channel cut by X at m:ss]`, fact only. ""
+   * otherwise. Read for the press's own cast row's id, as the refused tag.
+   */
+  function channelCutTagFor(
+    unit: ICombatUnit,
+    spellId: string,
+    castTimeSeconds: number,
+  ): string {
+    const misses = ccSourceMissesOf(unit);
+    if (misses.length === 0) return "";
+    const castMs = matchStartMs + castTimeSeconds * 1000;
+    const rowSpellId =
+      pressRowOfLedgerId(unit.spellCastEvents ?? [], spellId, castMs, 100)
+        ?.spellId ?? spellId;
+    const cut = pressCutByImmunity(
+      rowSpellId,
+      castMs,
+      castMsBySpellOf(unit).get(rowSpellId) ?? [],
+      misses,
+      unit.damageOut ?? [],
+      (id) =>
+        (
+          allUnits?.find((u) => u.id === id) ??
+          allPlayers.find((u) => u.id === id)
+        )?.auraEvents,
+    );
+    return cut
+      ? channelCutByImmunityTag(
+          getEnglishSpellName(cut.auraId, ""),
+          (cut.atMs - matchStartMs) / 1000,
+        )
+      : "";
+  }
+  function pressRefusedTagFor(
     unit: ICombatUnit,
     spellId: string,
     castTimeSeconds: number,
@@ -1980,6 +2039,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     outgoingDrTag,
     ownerCcImmuneTag,
     ccImmuneTagFor,
+    channelCutTagFor,
     ownerCcMissTag,
     ownerNoCcAuraTag,
     noCcAuraTagFor,

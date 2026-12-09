@@ -263,6 +263,13 @@ export interface TimelineCtx {
     named?: ReadonlySet<string>,
     onlyNamed?: boolean,
   ) => string;
+  /** T634 (R188): ` [channel cut by X at m:ss]` when an immunity went up
+   * on a unit mid-press and refused the press's later hits there */
+  channelCutTagFor: (
+    unit: ICombatUnit,
+    spellId: string,
+    castTimeSeconds: number,
+  ) => string;
   /** cc-dr F-TM1: MISS / REFLECT / … on that caster's CC cast */
   ccMissTagFor: (
     unit: ICombatUnit,

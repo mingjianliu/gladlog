@@ -186,7 +186,8 @@ export function emitEnemyCdEntries(
     | "matchStartMs"
     | "matchEndSeconds"
     | "roundEndAtMs"
-  >,
+  > &
+    Partial<Pick<TimelineCtx, "channelCutTagFor">>,
 ): {
   ordinalRendered: boolean;
   healCdRendered: boolean;
@@ -286,7 +287,16 @@ export function emitEnemyCdEntries(
       const purgeNote = cdPurgeAnnotations.get(cd) ?? "";
       addEntry(
         cd.castTimeSeconds,
-        `${fmtTime(cd.castTimeSeconds)}  [ENEMY CD]   ${enemyPid(player.playerName)} (${player.specName}): ${cd.spellName}${seqAnnotation}${cd.unseenPress ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}` : ""}${purgeNote}`,
+        `${fmtTime(cd.castTimeSeconds)}  [ENEMY CD]   ${enemyPid(player.playerName)} (${player.specName}): ${cd.spellName}${seqAnnotation}${cd.unseenPress ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}` : ""}${
+          // T634 (R188): an immunity on our side cut the press mid-way
+          enemyUnit && !cd.unseenPress
+            ? (ctx.channelCutTagFor?.(
+                enemyUnit,
+                cd.spellId,
+                cd.castTimeSeconds,
+              ) ?? "")
+            : ""
+        }${purgeNote}`,
       );
     }
   }

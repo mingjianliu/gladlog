@@ -66,7 +66,12 @@ export function emitOffListPressEntries(
   ctx: Pick<
     TimelineCtx,
     "owner" | "friends" | "pid" | "enemyPid" | "addEntry" | "entries"
-  > & { presses: readonly IOffListPress[] },
+  > & {
+    presses: readonly IOffListPress[];
+    /** T634 (R188): ` [channel cut by X at m:ss]` for a press an immunity
+     * cut mid-way (`TimelineCtx.channelCutTagFor`) */
+    channelCutTagFor?: TimelineCtx["channelCutTagFor"];
+  },
 ): boolean {
   const { owner, friends, pid, enemyPid, addEntry, entries, presses } = ctx;
   const friendly = new Set(friends.map((f) => f.id));
@@ -153,7 +158,9 @@ export function emitOffListPressEntries(
       );
     const what = `${parts.length ? `${name} (${parts.join(", ")})` : name}${
       // T483: a press the log did not see, stood where its aura showed again
-      p.unseen ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}` : ""
+      p.unseen
+        ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`
+        : (ctx.channelCutTagFor?.(p.unit, p.spellId, p.timeSeconds) ?? "")
     }${
       // T625 (ruling R177): an enemy area control that reached no one
       p.hitNobody ? ` ${OFF_LIST_PRESS_HIT_NOBODY_TAG}` : ""
