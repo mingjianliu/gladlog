@@ -9835,3 +9835,13 @@ among them the unused Wing Buffet twin 461039; 0 log rows on 605 | 1215),
 Deathmark's dispel type follows the 12.1.7 DB2 row, and the parser-compat
 enums keep the legacy 41 specs / 14 classes without the non-arena Traveler
 class (ruling R169).
+
+v724 (2026-12-08; pipeline B287b: T574 T575 T595 T600): no prompt line
+changes. Desktop: the analysed-match scan behind the stats page and
+character records keeps a per-directory memo and reuses a settled row
+while its inputs and the signatures of the files it read still match
+(T574); the match list renders only the rows near its viewport (T575); a
+fully staged match is no longer deleted when the app stops before moving
+it into place (T600, GH #214). Eval: Airborne Irritant's Blind holder
+pricing (3.25 s) drops its corpusPending flag on the archive's holder
+split (T595).
