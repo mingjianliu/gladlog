@@ -477,7 +477,24 @@ export function withReapplicationRefreshes<
   const removedOf = new Map<T, T>();
   const taken = new Set<T>();
   const unbacked: Array<[applied: T, removed: T]> = [];
+  // T540: the first rows of a hit-re-applied aura's copy (`hitsOf` given:
+  // the interval builder) — its pair's REMOVED closes nothing a reader
+  // saw open, so the APPLIED is the first visible application and stays
+  const keyOf = (a: T) =>
+    `${a.spellId}|${a.srcUnitId ?? ""}|${a.destUnitId ?? ""}`;
+  const firstRowOf = new Map<string, T>();
+  if (hitsOf)
+    for (const a of events) {
+      if (!a.spellId || !REAPPLYING_HIT_IDS_BY_AURA[a.spellId]) continue;
+      if (!firstRowOf.has(keyOf(a))) firstRowOf.set(keyOf(a), a);
+    }
+  let keptFirst = false;
   for (const [a, half] of pairs) {
+    if (firstRowOf.get(keyOf(a)) === half) {
+      taken.add(half);
+      keptFirst = true;
+      continue;
+    }
     if (
       !castBacksReapplication(a, castsOf(a.srcUnitId)) &&
       !(
@@ -499,7 +516,7 @@ export function withReapplicationRefreshes<
     taken.add(half);
     removedOf.set(a, half);
   }
-  if (removedOf.size === 0) return events;
+  if (removedOf.size === 0 && !keptFirst) return events;
   const out: T[] = [];
   for (const a of events) {
     if (taken.has(a)) continue;

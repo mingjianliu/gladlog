@@ -159,6 +159,62 @@ describe("T540 — a Rune of Lingering pair with its rune's hit beside it is a r
   });
 });
 
+describe("T540 — a Rune of Lingering pair that is the copy's first rows keeps its APPLIED", () => {
+  const RUNE = "1287663";
+  const row = (event: LogEvent, s: number, src = "src") =>
+    makeAuraEvent(event, RUNE, at(s), src, "t1");
+  const round = (rows: ReturnType<typeof row>[]) => {
+    const target = makeUnit("t1", { auraEvents: rows });
+    const combat = {
+      startTime: T0,
+      endTime: at(140),
+      units: { t1: target, src: makeUnit("src") },
+    };
+    return span(buildAuraIntervals(target, combat), RUNE);
+  };
+  it("REMOVED + APPLIED 126.826 s, closed 129.272 s: the aura from the pair to its close", () => {
+    expect(
+      round([
+        row(LogEvent.SPELL_AURA_REMOVED, 126.826),
+        row(LogEvent.SPELL_AURA_APPLIED, 126.826),
+        row(LogEvent.SPELL_AURA_REMOVED, 129.272),
+      ]),
+    ).toEqual([[126.826, 129.272, false]]);
+  });
+  it("with no close: capped 8 s from the pair", () => {
+    expect(
+      round([
+        row(LogEvent.SPELL_AURA_REMOVED, 126.826),
+        row(LogEvent.SPELL_AURA_APPLIED, 126.826),
+      ]),
+    ).toEqual([[126.826, 134.826, true]]);
+  });
+  it("another source's copy before it does not make the pair a later row", () => {
+    expect(
+      round([
+        row(LogEvent.SPELL_AURA_APPLIED, 100, "other"),
+        row(LogEvent.SPELL_AURA_REMOVED, 104, "other"),
+        row(LogEvent.SPELL_AURA_REMOVED, 126.826),
+        row(LogEvent.SPELL_AURA_APPLIED, 126.826),
+        row(LogEvent.SPELL_AURA_REMOVED, 129.272),
+      ]),
+    ).toEqual([
+      [100, 104, false],
+      [126.826, 129.272, false],
+    ]);
+  });
+  it("a later pair of the copy is still one aura", () => {
+    expect(
+      round([
+        row(LogEvent.SPELL_AURA_APPLIED, 120),
+        row(LogEvent.SPELL_AURA_REMOVED, 126.826),
+        row(LogEvent.SPELL_AURA_APPLIED, 126.826),
+        row(LogEvent.SPELL_AURA_REMOVED, 127.5),
+      ]),
+    ).toEqual([[120, 127.5, false]]);
+  });
+});
+
 describe("T540 — Agony re-pressed with no aura row restarts an unlogged end's length", () => {
   const AGONY = "980";
   const round = (o: {
