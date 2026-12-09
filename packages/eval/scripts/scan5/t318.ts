@@ -80,6 +80,7 @@ import { hiddenPressEarliestMs } from "@gladlog/analysis/src/utils/hiddenPress";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
+import { REJECT_QUEUED_MS } from "../lib/chargeRecast";
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = [
@@ -300,7 +301,11 @@ export function run(ctx: IRoundCtx): void {
     atMs: tsOf(c),
     s: (tsOf(c) - ctx.start) / 1000,
   }));
-  const own = ownRows.map((r) => r.s);
+  // its casts that start the global cooldown: DB2's on-GCD ones only
+  // (`ON_GCD_SPELL_IDS`, cooldownRecastScan's reading) — an off-GCD one
+  // starts none (GH #252.B4: Teleport refused twice after Soulburn,
+  // 41243fd2 r6), nor a row in neither set
+  const own = ownRows.filter((r) => ON_GCD_SPELL_IDS.has(r.id)).map((r) => r.s);
   const ownStarts = ((owner.castStartEvents ?? []) as any[]).map(
     (e) => (tsOf(e) - ctx.start) / 1000,
   );
@@ -350,6 +355,19 @@ export function run(ctx: IRoundCtx): void {
       offGcd(id)
         ? ownRows.some((r) => r.id === id && r.s <= t && t - r.s < SAME_PRESS_S)
         : own.some((s) => s <= t && t - s < GCD_S)
+    )
+      continue;
+    // the press went out a moment later: the refusal is that press, queued
+    // (`REJECT_QUEUED_MS`, cooldownRecastScan's reading — GH #252.B4:
+    // 6cc00636 r1, Teleport refused 16 ms and 1 ms before its success,
+    // 0.15 s after an off-GCD Medallion)
+    if (
+      ownRows.some(
+        (r) =>
+          r.id === id &&
+          r.s >= t &&
+          r.atMs - (ctx.start + t * 1000) <= REJECT_QUEUED_MS,
+      )
     )
       continue;
     // a cast bar starts the global cooldown with no success row yet

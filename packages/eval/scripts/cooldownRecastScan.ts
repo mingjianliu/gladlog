@@ -113,7 +113,11 @@ import {
   readManifest,
   unreadableLog,
 } from "../src/corpus/logLines";
-import { chargeImpossibleAt, recastAggKey } from "./lib/chargeRecast";
+import {
+  chargeImpossibleAt,
+  recastAggKey,
+  REJECT_QUEUED_MS,
+} from "./lib/chargeRecast";
 import { arg } from "./lib/cli";
 import { bumpEra, type LogEra, logEraOf } from "./lib/logEra";
 import {
@@ -129,12 +133,6 @@ const minCd = Number(arg("--min-cd", "8"));
 /** a "not ready" refusal this soon after a cast of the unit's is its global
  * cooldown's, not the spell's (the longest unhasted GCD plus the row slack) */
 const REJECT_GCD_MS = 1600;
-/** a "not ready" refusal this soon before a success of the same spell is
- * that press, queued: 6cc00636 r59, Teleport refused 16 ms and 1 ms before
- * it went out, its cooldown long over. Refusals the cooldown explains sit
- * further out (codex -7 #1: fddc9b24 249 ms, 389530da 77 ms before the
- * success, both just short of the modelled return) */
-const REJECT_QUEUED_MS = 50;
 const out = arg("--out", "");
 const noGear = process.argv.includes("--no-gear");
 

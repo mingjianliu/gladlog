@@ -54,3 +54,11 @@ export const recastAggKey = (
   cd: number,
   charges: number,
 ): string => `${spellId}|${spec}|${cd}s×${Math.max(1, charges)}`;
+
+/** a "not ready" refusal this soon before a success of the same spell is
+ * that press, queued: 6cc00636 r59, Teleport refused 16 ms and 1 ms before
+ * it went out, its cooldown long over. Refusals the cooldown explains sit
+ * further out (codex -7 #1: fddc9b24 249 ms, 389530da 77 ms before the
+ * success, both just short of the modelled return). One number for
+ * cooldownRecastScan's refusals and scan5 t318's (GH #252.B4). */
+export const REJECT_QUEUED_MS = 50;

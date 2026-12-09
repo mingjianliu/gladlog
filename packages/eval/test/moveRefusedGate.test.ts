@@ -340,6 +340,38 @@ describe("moveRefused — Chi Torpedo is on no global cooldown (pipeline T537, G
       { check: "moveRefusedNoAllyCharge", kind: "Demonic Circle: Teleport" },
     ]);
   });
+
+  it("an off-GCD cast before the refusal starts no global cooldown: judged (GH #252.B4)", () => {
+    const TELEPORT = "48020";
+    const SOULBURN = "385899";
+    const w = unit("warlock", {
+      class: CombatUnitClass.Warlock,
+      spec: CombatUnitSpec.Warlock_Affliction,
+      spellCastEvents: [
+        row(LogEvent.SPELL_CAST_SUCCESS, TELEPORT, 10, "warlock"),
+        row(LogEvent.SPELL_CAST_SUCCESS, SOULBURN, 89.4, "warlock"),
+      ],
+    });
+    expect(scan(w, [[TELEPORT, 90]])).toEqual([
+      { check: "moveRefusedNoAllyCharge", kind: "Demonic Circle: Teleport" },
+    ]);
+  });
+
+  it("a refusal 16 ms before the press's own success is that press, queued: not judged", () => {
+    const TELEPORT = "48020";
+    const w = (successAt: number) =>
+      unit("warlock", {
+        class: CombatUnitClass.Warlock,
+        spec: CombatUnitSpec.Warlock_Affliction,
+        spellCastEvents: [
+          row(LogEvent.SPELL_CAST_SUCCESS, TELEPORT, 10, "warlock"),
+          row(LogEvent.SPELL_CAST_SUCCESS, TELEPORT, successAt, "warlock"),
+        ],
+      });
+    expect(scan(w(90.016), [[TELEPORT, 90]])).toEqual([]);
+    // 77 ms ahead is past the queue window (`REJECT_QUEUED_MS`)
+    expect(scan(w(90.077), [[TELEPORT, 90]])).toHaveLength(1);
+  });
 });
 
 describe("moveRepress — a trigger after the re-press explains nothing (codex 85-tk-L1-T537-1 #2)", () => {
