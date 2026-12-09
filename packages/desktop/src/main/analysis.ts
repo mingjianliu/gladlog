@@ -469,11 +469,29 @@ async function readAnalyzedMatchDirs(
         if (now.every((sig, i) => sig === kept.sigs[i]![1])) return kept.row;
       }
       const sigs: Array<[string, FileSig]> = [];
+      // A row is kept only when every file it read is settled: an I/O error
+      // (EBUSY / EPERM while another process holds the file) is not a
+      // property of the file's content, and a file modified within
+      // RACY_WINDOW_NS of this scan can be rewritten again inside one
+      // timestamp tick (1 s on HFS+, 2 s on FAT) with the same size, which
+      // its signature would not show (git's "racily clean" rule). Such a row
+      // is returned but re-read next time.
+      let keep = true;
+      const scanNs = BigInt(Date.now()) * 1_000_000n;
       const readJson = async (path: string): Promise<unknown> => {
-        const sig = await fileSig(path);
+        const st = await fileStat(path);
+        const sig = st ? sigOfStat(st) : MISSING_FILE;
         sigs.push([path, sig]);
-        if (sig === MISSING_FILE) throw new Error(`missing ${path}`);
-        return JSON.parse(await fsp.readFile(path, "utf-8"));
+        if (!st) throw new Error(`missing ${path}`);
+        if (scanNs - st.mtimeNs < RACY_WINDOW_NS) keep = false;
+        let text: string;
+        try {
+          text = await fsp.readFile(path, "utf-8");
+        } catch (e) {
+          keep = false;
+          throw e;
+        }
+        return JSON.parse(text);
       };
       const row = await readAnalyzedMatchDir(
         matchesDir,
@@ -484,7 +502,8 @@ async function readAnalyzedMatchDirs(
         round,
         readJson,
       );
-      memo?.set(dir, { key, sigs, row });
+      if (keep) memo?.set(dir, { key, sigs, row });
+      else memo?.delete(dir);
       return row;
     },
   );
@@ -500,13 +519,22 @@ async function readAnalyzedMatchDirs(
  * the file (tmp + rename: a new inode) or rewrites it (new mtime / ctime). */
 type FileSig = string;
 const MISSING_FILE: FileSig = "-";
-async function fileSig(path: string): Promise<FileSig> {
+/** Files modified this recently (ns) are not memoised (see the scan). */
+const RACY_WINDOW_NS = 3_000_000_000n;
+type FileStat = Awaited<ReturnType<typeof statBig>>;
+const statBig = (path: string) => fsp.stat(path, { bigint: true });
+async function fileStat(path: string): Promise<FileStat | null> {
   try {
-    const s = await fsp.stat(path, { bigint: true });
-    return `${s.ctimeNs}:${s.mtimeNs}:${s.size}:${s.ino}`;
+    return await statBig(path);
   } catch {
-    return MISSING_FILE;
+    return null;
   }
+}
+const sigOfStat = (s: FileStat): FileSig =>
+  `${s.ctimeNs}:${s.mtimeNs}:${s.size}:${s.ino}`;
+async function fileSig(path: string): Promise<FileSig> {
+  const s = await fileStat(path);
+  return s ? sigOfStat(s) : MISSING_FILE;
 }
 
 /** readAnalyzedMatchDirs' per-directory memo, one per scan kind (a service
@@ -597,15 +625,19 @@ async function readAnalyzedMatchDir(
         roundIndex: round.index,
       };
     }
-    const findings: ScannedFinding[] = (slot.result.findings ?? []).map(
-      (f) => ({
+    // Only object entries are projected: getCached / listAnalyzed count a
+    // current slot whatever its findings hold, and a malformed entry must
+    // not drop the whole directory from the scan.
+    const stored: unknown = slot.result.findings;
+    const findings: ScannedFinding[] = (Array.isArray(stored) ? stored : [])
+      .filter((f): f is Finding => typeof f === "object" && f !== null)
+      .map((f) => ({
         category: f.category,
         title: f.title,
         severity: f.severity,
         ...(f.explanation !== undefined ? { explanation: f.explanation } : {}),
         ...(f.eventIds !== undefined ? { eventIds: f.eventIds } : {}),
-      }),
-    );
+      }));
     return {
       dir,
       slot: { createdAt: slot.createdAt, result: { findings } },

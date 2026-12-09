@@ -4,6 +4,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
@@ -26,6 +27,15 @@ vi.mock("fs", async (importOriginal) => {
   };
 });
 const { promises } = await import("fs");
+
+// The scan does not keep a row read from a file modified within its racy
+// window (3 s), so files the tests mean to be settled are written with an
+// mtime a minute old. Their ctime (and usually inode) still changes.
+const put = (path: string, text: string) => {
+  writeFileSync(path, text);
+  const old = Date.now() / 1000 - 60;
+  utimesSync(path, old, old);
+};
 const readFileMock = promises.readFile as unknown as ReturnType<typeof vi.fn>;
 
 type F = {
@@ -69,9 +79,9 @@ const writeCache = (
   file: string,
   startTime: number,
   findings: F[],
-) => writeFileSync(join(dir, id, file), cacheDoc(startTime, findings));
+) => put(join(dir, id, file), cacheDoc(startTime, findings));
 const writeMeta = (id: string, startTime: number, result = "Win") =>
-  writeFileSync(
+  put(
     join(dir, id, "meta.json"),
     JSON.stringify({ id, startTime, zoneId: "1505", result, bracket: "3v3" }),
   );
@@ -102,7 +112,11 @@ beforeEach(() => {
   writeMatch("b", 2000, [f("打断", "b1", "e2")]);
   readFileMock.mockClear();
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  rmSync(dir, { recursive: true, force: true });
+  const actual = await vi.importActual<typeof import("fs")>("fs");
+  readFileMock.mockImplementation(actual.promises.readFile);
+});
 
 describe("whole-library scan memo (T574)", () => {
   it("an unchanged library is answered without reading a file, with the same result", async () => {
@@ -127,11 +141,13 @@ describe("whole-library scan memo (T574)", () => {
     expect(nb.find((g) => g.category === "生存")!.done).toBe(1);
     // and after a flags file written by someone else, replaced by rename
     const tmp = join(dir, "b", "findingFlags.json.tmp");
-    writeFileSync(
+    put(
       tmp,
       JSON.stringify({ [findingKey(f("打断", "b1", "e2"))]: "recurring" }),
     );
     renameSync(tmp, join(dir, "b", "findingFlags.json"));
+    const aged = Date.now() / 1000 - 60;
+    utimesSync(join(dir, "b", "findingFlags.json"), aged, aged);
     expect(
       (await s.notebook()).find((g) => g.category === "打断")!.recurring,
     ).toBe(1);
@@ -180,7 +196,7 @@ describe("whole-library scan memo (T574)", () => {
       .flatMap((g) => g.entries)
       .find((x) => x.matchId === "a")!;
     expect([e.title, e.contentLang]).toEqual(["a-en", "en"]);
-    writeFileSync(join(dir, "a", "analysis-v2.zh.json"), "{corrupt");
+    put(join(dir, "a", "analysis-v2.zh.json"), "{corrupt");
     e = (await s.notebook())
       .flatMap((g) => g.entries)
       .find((x) => x.matchId === "a")!;
@@ -203,7 +219,7 @@ describe("whole-library scan memo (T574)", () => {
   });
 
   it("a stale PROMPT_VERSION slot stays out, and its rewrite to the current version comes in", async () => {
-    writeFileSync(
+    put(
       join(dir, "b", "analysis-v2.zh.json"),
       JSON.stringify({
         schemaVersion: 1,
@@ -239,7 +255,7 @@ describe("whole-library scan memo (T574)", () => {
       .find((x) => x.matchId === "r2")!;
     expect(e.result).toBe("Lose");
     // the lobby's meta.json is read for a round without its own: its rewrite counts
-    writeFileSync(
+    put(
       join(dir, "a", "meta.json"),
       JSON.stringify({
         id: "a",
@@ -266,5 +282,69 @@ describe("whole-library scan memo (T574)", () => {
     expect(await s.listAnalyzed()).toEqual([]);
     selfReview = false;
     expect((await s.listAnalyzed()).sort()).toEqual(["a", "b"]);
+  });
+  it("a file modified within the racy window is read again on the next scan", async () => {
+    writeFileSync(
+      join(dir, "a", "analysis-v2.zh.json"),
+      cacheDoc(1000, [f("生存", "fresh", "e1")]),
+    );
+    const s = service();
+    expect(await titles(s)).toEqual(["a:fresh", "b:b1"]);
+    readFileMock.mockClear();
+    expect(await titles(s)).toEqual(["a:fresh", "b:b1"]);
+    const paths = readFileMock.mock.calls.map((c) => String(c[0]));
+    expect(
+      paths.some((p) => p.endsWith(join("a", "analysis-v2.zh.json"))),
+    ).toBe(true);
+    expect(paths.some((p) => p.includes(join(dir, "b")))).toBe(false);
+  });
+
+  it("a transient read error is not kept: the next scan reads the file again", async () => {
+    await service().setFlag("a", findingKey(f("生存", "a1", "e1")), "done");
+    const flags = join(dir, "a", "findingFlags.json");
+    const aged = Date.now() / 1000 - 60;
+    utimesSync(flags, aged, aged);
+    const s = service();
+    // the scan reads in parallel: route the one EBUSY to the flags file only
+    let busyServed = false;
+    readFileMock.mockImplementation(
+      async (path: unknown, ...rest: unknown[]) => {
+        const actual = await vi.importActual<typeof import("fs")>("fs");
+        if (String(path) === flags && !busyServed) {
+          busyServed = true;
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        }
+        return actual.promises.readFile(
+          path as string,
+          ...(rest as [BufferEncoding]),
+        );
+      },
+    );
+    const done = async () =>
+      (await s.notebook()).find((g) => g.category === "生存")!.done;
+    expect(await done()).toBe(0);
+    expect(busyServed).toBe(true);
+    expect(await done()).toBe(1);
+    expect(await done()).toBe(1);
+  });
+
+  it("a malformed finding entry does not drop the match", async () => {
+    put(
+      join(dir, "b", "analysis-v2.zh.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        promptVersion: PROMPT_VERSION,
+        language: "zh",
+        createdAt: 2000,
+        result: {
+          findings: [null, f("打断", "b5", "e2")],
+          dropped: 0,
+          hadNarration: true,
+        },
+      }),
+    );
+    const s = service();
+    expect((await s.listAnalyzed()).sort()).toEqual(["a", "b"]);
+    expect(await titles(s)).toEqual(["a:a1", "b:b5"]);
   });
 });
