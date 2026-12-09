@@ -355,6 +355,14 @@ describe("extractMajorCooldowns — a talent whose own spell the roster lists un
     casts: string[] = [],
   ) => unitOf(CombatUnitClass.Paladin, spec, talents, casts);
 
+  const EMPYREAL_WARD: Row = { id1: 103859, id2: 128255, count: 1 };
+  /** what the paladin holds beside Lay on Hands: Retribution's 471195 row
+   * needs Empyreal Ward (ruling R215, below) */
+  const heldWith = (spec: CombatUnitSpec): Row[] =>
+    spec === CombatUnitSpec.Paladin_Retribution
+      ? [LAY_ON_HANDS, EMPYREAL_WARD]
+      : [LAY_ON_HANDS];
+
   it.each([
     ["Retribution", CombatUnitSpec.Paladin_Retribution],
     ["Protection", CombatUnitSpec.Paladin_Protection],
@@ -362,7 +370,7 @@ describe("extractMajorCooldowns — a talent whose own spell the roster lists un
   ] as const)(
     "%s: Lay on Hands taken and never pressed ⇒ one row, 471195, tagged [UNUSED]; not taken ⇒ no row",
     (_name, spec) => {
-      const rows = ledgerOf(paladin(spec, [LAY_ON_HANDS])).filter(
+      const rows = ledgerOf(paladin(spec, heldWith(spec))).filter(
         (cd) => cd.spellName === "Lay on Hands",
       );
       expect(rows.map((r) => r.spellId)).toEqual(["471195"]);
@@ -380,15 +388,46 @@ describe("extractMajorCooldowns — a talent whose own spell the roster lists un
   ] as const)(
     "%s: the unpressed row carries the pressed row's cooldown, whichever id the press had",
     (_name, spec) => {
-      const unpressed = rowOf(paladin(spec, [LAY_ON_HANDS]), "Lay on Hands")!;
+      const unpressed = rowOf(paladin(spec, heldWith(spec)), "Lay on Hands")!;
       for (const castId of ["471195", "633"]) {
         const pressed = ledgerOf(
-          paladin(spec, [LAY_ON_HANDS], [castId]),
+          paladin(spec, heldWith(spec), [castId]),
         ).filter((cd) => cd.spellName === "Lay on Hands");
         expect(pressed).toHaveLength(1);
         expect(pressed[0]!.casts).toHaveLength(1);
         expect(pressed[0]!.cooldownSeconds).toBe(unpressed.cooldownSeconds);
         expect(pressed[0]!.tag).toBe(unpressed.tag);
+      }
+    },
+  );
+
+  // user ruling R215 (pipeline T640; 605 | 1215: 2 | 12 pressed
+  // player-rounds, 4 | 6 unpressed): without Empyreal Ward the button is 633
+  // itself
+  it("Retribution without Empyreal Ward: no row until 633 is pressed, then its own 633 row, Utility — never the 471195 Defensive row", () => {
+    const ret = (casts: string[] = []) =>
+      ledgerOf(
+        paladin(CombatUnitSpec.Paladin_Retribution, [LAY_ON_HANDS], casts),
+      ).filter((cd) => cd.spellName === "Lay on Hands");
+    expect(ret()).toEqual([]);
+    const pressed = ret(["633"]);
+    expect(pressed.map((r) => [r.spellId, r.tag, r.casts.length])).toEqual([
+      ["633", "Utility", 1],
+    ]);
+  });
+  it.each([
+    ["Holy", CombatUnitSpec.Paladin_Holy],
+    ["Protection", CombatUnitSpec.Paladin_Protection],
+  ] as const)(
+    "%s without Empyreal Ward keeps the Defensive row, pressed as 633 or not",
+    (_name, spec) => {
+      for (const casts of [[], ["633"]]) {
+        const rows = ledgerOf(paladin(spec, [LAY_ON_HANDS], casts)).filter(
+          (cd) => cd.spellName === "Lay on Hands",
+        );
+        expect(rows.map((r) => [r.tag, r.casts.length])).toEqual([
+          ["Defensive", casts.length],
+        ]);
       }
     },
   );
@@ -536,7 +575,10 @@ describe("completeness: every roster cooldown a talent of the spec names is in t
   // empty since fact11 D26 (user 2026-11-05): The Hunt, Devourer
   // (`1480|370965|1246167`, its own spell 1246167 off the roster, press-only)
   // is a roster row
-  const KNOWN_OPEN: Record<string, string> = {};
+  const KNOWN_OPEN: Record<string, string> = {
+    "70|471195|633":
+      "user ruling R215 (pipeline T640): Retribution's Lay on Hands without Empyreal Ward is its own 633 row, Utility, once pressed — no unpressed row",
+  };
 
   it("no pair without a row outside the known-open list, and no stale entry in it", () => {
     const open: string[] = [];

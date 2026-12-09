@@ -5225,6 +5225,12 @@ export function canonicalSpellId(
   return SPELL_CANONICAL_IDS[spellId] ?? spellId;
 }
 
+/** Empyreal Ward (paladin class talent): puts Lay on Hands 471195 in the
+ * place of the talent's own 633 (DB2 SpellEffect aura 332, base points
+ * 471195). */
+const EMPYREAL_WARD_TALENT_ID = "387791";
+const EMPYREAL_WARD_LAY_ON_HANDS_ID = "471195";
+
 /** All known spell IDs representing the same ability (including itself),
  * dated as `canonicalSpellId`. */
 export function spellAliasIds(
@@ -7124,10 +7130,22 @@ export function extractMajorCooldownsUncached(
   // the press (186 player-rounds of 432). Only where the roster has no row
   // for the talent's own id: Bladestorm 227847 has one, and 446035 stays the
   // variant press of it that it was.
+  //
+  // Not Retribution's Lay on Hands without Empyreal Ward (user ruling R215,
+  // pipeline T640): that paladin's button is 633 itself, a Utility row of its
+  // own once pressed and no row before — what it was until 2026-10-13, when
+  // this leg booked it on the 471195 Defensive row (605 | 1215: 2 | 12
+  // pressed player-rounds, 4 | 6 unpressed). Holy, and anyone with Empyreal
+  // Ward, keeps the Defensive row.
   const rosterIds = new Set(classData.abilities.map((a) => a.spellId));
+  const ownLayOnHands =
+    unit.spec === CombatUnitSpec.Paladin_Retribution &&
+    talentedSpellIds !== null &&
+    !talentedSpellIds.has(EMPYREAL_WARD_TALENT_ID);
   const talentsGrantButton = (spellId: string): boolean =>
     talentSets.grantedButtonIds.has(spellId) ||
     (talentedSpellIds !== null &&
+      !(ownLayOnHands && spellId === EMPYREAL_WARD_LAY_ON_HANDS_ID) &&
       spellAliasIds(spellId, logInstantOf(combat, matchStartMs)).some(
         (alias) =>
           alias !== spellId &&
