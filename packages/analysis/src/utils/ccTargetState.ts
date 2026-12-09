@@ -45,6 +45,7 @@ import { buildAuraIntervals, type IAuraInterval } from "./auraIntervals";
 import {
   cannotCastIntervalsForSpells,
   enemySourceIds,
+  isHardCcAura,
 } from "./cannotCastIntervals";
 import { castingLockIntervalsOf } from "./castingLocks";
 import {
@@ -139,8 +140,14 @@ export function pvpTrinketReadyAtSecond(
   return st === null || st.state === "uncertain" ? null : st.state === "ready";
 }
 
-/** The target's own abilities that break (or make it ignore) a CC of `mech`. */
-function breakToolsFor(target: ICombatUnit, mech: number): string[] {
+/** The target's own abilities that break (or make it ignore) a CC of `mech`.
+ * `hardCc`: the CC is a hard control (`isHardCcAura`), which the target can
+ * press nothing through but what a usable-while table lets through. */
+export function breakToolsFor(
+  target: ICombatUnit,
+  mech: number,
+  hardCc: boolean,
+): string[] {
   const state = mechanicStateOf(mech);
   const usableIn =
     state === "stunned"
@@ -164,12 +171,22 @@ function breakToolsFor(target: ICombatUnit, mech: number): string[] {
   // corpus: Cyclone's aura on the caster 5 times of 1,052, Imprison 0 / 38,
   // Banish 0 / 4) — a druid with Cyclone ready cannot break a Paralysis
   // with it.
+  //
+  // T656 fact fixes, on the immunity route only:
+  //  - "lands on its caster" is read as the immunity not reaching an ally
+  //    (`abilityProfile().reachesAlly`): Time Stop 378441 puts an ALLY in
+  //    stasis, and `hitsEnemy` alone let it through;
+  //  - a hard control with no usable-while table (incapacitate, polymorph,
+  //    sap, sleep, charm, banish …) lets no immunity be pressed — the same
+  //    reading as `hardCcLetsPress`; before, no table meant no gate at all.
+  //    A soft control (a root, a silence) keeps the ungated reading.
   return [...ids].filter(
     (id) =>
       explicitlyBreaksMechanic(id, mech) ||
       (auraBlocksMechanic(id, mech) === true &&
         !abilityProfile(id).hitsEnemy &&
-        (usableIn === null || usableIn.has(id))),
+        !abilityProfile(id).reachesAlly &&
+        (usableIn === null ? !hardCc : usableIn.has(id))),
   );
 }
 
@@ -444,7 +461,7 @@ export function ccSamplerFor(params: {
           // no length evidence past the round's end (codex 20-F25b-03)
           roundEndMs(combat),
         ),
-        tools: breakToolsFor(t, mech),
+        tools: breakToolsFor(t, mech, isHardCcAura(cd.spellId)),
         talents: playerTalentIdSets(t),
       };
       perTarget.set(t.id, f);
