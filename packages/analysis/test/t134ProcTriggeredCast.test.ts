@@ -312,3 +312,55 @@ describe("selfSaveCasts: an aura is up only within its life, not until a REMOVED
     expect(ownAuraUpBeforeRow(u, r4, rowsOf(fr(103))[0]!)).toBe(false);
   });
 });
+
+describe("T572: Defy Fate's copies on allies are its proc's, not presses", () => {
+  // GH #250.11, 696cea08 (1215): the evoker's own 404381 at 15.774 is the
+  // marker; its copies on two allies land 12 ms later, the evoker's unit
+  // logging no cast row. effectEvidenceCastSeconds read the copies as a press.
+  const DF = "404381";
+  const copy = (s: number, dest: string) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, DF, at(s), "p1", dest, "BUFF");
+  const roundOf = (withMarker: boolean) => {
+    const evoker = makeUnit("p1", {
+      class: CombatUnitClass.Evoker,
+      spec: CombatUnitSpec.Evoker_Augmentation,
+      auraEvents: withMarker
+        ? [
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_APPLIED,
+              DF,
+              at(15.774),
+              "p1",
+              "p1",
+              "BUFF",
+            ),
+          ]
+        : [],
+    });
+    const a = makeUnit("p2", { auraEvents: [copy(15.786, "p2")] });
+    const b = makeUnit("p3", { auraEvents: [copy(15.786, "p3")] });
+    const combat = {
+      startTime: START,
+      endTime: START + 300_000,
+      units: { p1: evoker, p2: a, p3: b },
+    } as unknown as AtomicArenaCombat;
+    return { evoker, combat };
+  };
+
+  it("the proc's marker beside them: no press", () => {
+    const { evoker, combat } = roundOf(true);
+    expect(isProcOwnActivationAt(evoker, DF, at(15.786))).toBe(true);
+    expect(
+      (unitCooldownEntry(evoker, combat, DF)?.casts ?? []).map(
+        (c) => c.timeSeconds,
+      ),
+    ).toEqual([]);
+  });
+
+  it("with no marker the copies still prove a press (the effect-evidence reading is unchanged)", () => {
+    const { evoker, combat } = roundOf(false);
+    expect(
+      unitCooldownEntry(evoker, combat, DF)!.casts.map((c) => c.timeSeconds),
+    ).toEqual([15.786]);
+  });
+});

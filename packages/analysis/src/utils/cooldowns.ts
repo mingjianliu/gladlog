@@ -185,6 +185,7 @@ import {
   variantSharesCooldownAt,
 } from "./overrideVariantEra";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
+import { isProcOwnActivationAt } from "./procTriggeredCast";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
@@ -5506,7 +5507,13 @@ export function effectEvidenceCastSeconds(
             !petCopy(a))) &&
         sources.has(a.srcUnitId) &&
         a.logLine.timestamp >= combat.startTime &&
-        !variantsEffect(a.logLine.timestamp),
+        !variantsEffect(a.logLine.timestamp) &&
+        // a low-HP proc's own activation (`isProcOwnActivationAt`, the
+        // hidden-press reading's predicate) spends no charge, its copies on
+        // allies included: Defy Fate puts 404381 on the evoker as its marker
+        // and on the allies near it 12-21 ms later (pipeline T572, GH
+        // #250.11; 696cea08, four procs, each read as a press)
+        !isProcOwnActivationAt(unit, spellId, a.logLine.timestamp),
     )
     .map((a) => a.logLine.timestamp)
     .sort((a, b) => a - b);
