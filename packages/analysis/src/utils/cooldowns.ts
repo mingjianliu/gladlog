@@ -2665,11 +2665,21 @@ export function hpAtPress(
       h.logLine.event !== LogEvent.SPELL_PERIODIC_HEAL &&
       isOwnEffect(h),
   );
+  // …the presser's pet's press of its save among them (T549: a Master's
+  // Call logged only as the pet's 53271 — codex 85-tk-L11-T549-1 #5, 605
+  // 62a69308 1:43: a reading of the press's ms logged before the pet's row
+  // is the press's HP)
+  const withPetPresses = (
+    u: Partial<Pick<ICombatUnit, "spellCastEvents" | "petSpellCastEvents">>,
+  ) => [
+    ...(u.spellCastEvents ?? []),
+    ...petPressedSaveRows(u, ENEMY_ONLY_SAVE_IDS),
+  ];
   const presserRows =
     cast.srcUnitId === unit.id
-      ? unit.spellCastEvents
+      ? withPetPresses(unit)
       : cast.presser?.id === cast.srcUnitId
-        ? cast.presser.spellCastEvents
+        ? withPetPresses(cast.presser)
         : undefined;
   /** the line of the press's own cast row in its ms */
   const loggedCastRowLine =

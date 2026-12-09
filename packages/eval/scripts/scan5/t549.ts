@@ -11,25 +11,40 @@
  *    pairing) inside the round, by a player's pet. A violation when no line
  *    of the family (`[ENEMY DEF]` for an enemy owner, `[YOU] [CD]` /
  *    `[TEAM] [CD]` for a friendly one) names the owner's pid and the save's
- *    name within a second of the press's rendered second. Kind
+ *    name within a second of the press's rendered second. A `[YOU] [CD]`
+ *    line prints no pid: its caster is the log owner (codex 85-tk-L11-T549-1
+ *    #1). A line marked `[no press logged]` / `(no press)` states no press
+ *    and does not count (-1 #8). An enemy press the log refused
+ *    (`petSavePressMissed`, the producer's test: its own miss row, no aura)
+ *    has no `[ENEMY DEF]` line by design and is skipped. Kind
  *    `<side> <save name>`.
  */
-import { SELF_SAVE_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
-import { petPressedSaveRows } from "@gladlog/analysis/src/utils/petPressedSaves";
+import {
+  SAVE_PRESS_MISS_MS,
+  SELF_SAVE_IDS,
+} from "@gladlog/analysis/src/utils/enemyDefensives";
+import {
+  petPressedSaveRows,
+  petSavePressMissed,
+} from "@gladlog/analysis/src/utils/petPressedSaves";
 
 import { fmtS, type IRoundCtx, secOf, tsOf } from "./ctx";
 
 export const CHECKS = ["petPressedSaveNoLine"] as const;
 
 const LINE =
-  /^\s*(\d+:\d\d)\s+(\[ENEMY DEF\]|\[YOU\] \[CD\]|\[TEAM\] \[CD\])\s+(\d+)\(/;
+  /^\s*(\d+:\d\d)\s+(\[ENEMY DEF\]|\[YOU\] \[CD\]|\[TEAM\] \[CD\])\s+(?:(\d+)\()?/;
+const NO_PRESS = /\[no press logged\]|\(no press\)/;
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
+  const ownerPid = ctx.pidOf(ctx.owner.name);
   const lines: { sec: number; tag: string; pid: string; text: string }[] = [];
   for (const l of ctx.lines) {
     const m = LINE.exec(l);
-    if (m) lines.push({ sec: secOf(m[1]!), tag: m[2]!, pid: m[3]!, text: l });
+    if (!m || NO_PRESS.test(l)) continue;
+    const pid = m[2] === "[YOU] [CD]" ? ownerPid : m[3];
+    if (pid) lines.push({ sec: secOf(m[1]!), tag: m[2]!, pid, text: l });
   }
   for (const unit of ctx.players as any[]) {
     const pid = ctx.pidOf(unit.name);
@@ -38,6 +53,8 @@ export function run(ctx: IRoundCtx): void {
     for (const row of petPressedSaveRows(unit, SELF_SAVE_IDS)) {
       const ms = tsOf(row);
       if (ms < ctx.start || ms > ctx.roundEndAt) continue;
+      if (enemy && petSavePressMissed(unit, row, ctx.units, SAVE_PRESS_MISS_MS))
+        continue;
       ctx.bump("petPressedSaveNoLine");
       const sec = Math.floor((ms - ctx.start) / 1000);
       const name = String(row.spellName);
