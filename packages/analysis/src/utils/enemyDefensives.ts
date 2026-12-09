@@ -99,6 +99,7 @@ import {
   hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
+  hiddenPressReadings,
   isCastBorneAuraAt,
   isResyncBatchAt,
   ownAuraUpBeforeRow,
@@ -3389,8 +3390,15 @@ export function enemyDefensiveEventsUncached(
   // fact3 D35: a wall pressed while its holder was unseen is a press, not
   // a copy a talent put up (`hiddenPressMs`)
   const unseenPressed = (iv: ISaveAuraInterval): boolean =>
-    hiddenPressMs(enemy, iv.spellId, combat.startTime, hiddenPressEndMs).some(
-      (ms) => Math.round(ms - combat.startTime) === Math.round(iv.fromS * 1000),
+    // the batch instant: the interval starts at the batch row (T550)
+    hiddenPressReadings(
+      enemy,
+      iv.spellId,
+      combat.startTime,
+      hiddenPressEndMs,
+    ).some(
+      ({ batchMs: ms }) =>
+        Math.round(ms - combat.startTime) === Math.round(iv.fromS * 1000),
     );
   for (const iv of intervalsOf(enemy)) {
     // fact6 D17 (F20 ruling 3): a teammate's proc immunity (Peaceweaver) is
@@ -3688,13 +3696,13 @@ export function enemyDefensiveEventsUncached(
     // printed `[pressed while unseen]` stays
     const unseen =
       press === undefined &&
-      hiddenPressMs(
+      hiddenPressReadings(
         enemy,
         AURA_MASTERY_ID,
         combat.startTime,
         hiddenPressEndMs,
       ).some(
-        (ms) =>
+        ({ batchMs: ms }) =>
           Math.abs(ms - combat.startTime - Math.round(iv.fromS * 1000)) <=
           AURA_MASTERY_BRANCH_PAIR_MS,
       );

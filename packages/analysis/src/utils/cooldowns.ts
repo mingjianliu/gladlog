@@ -8818,7 +8818,8 @@ function buildCooldownEntry(
   // A press made while the unit was unseen: its row is lost, its aura shows
   // up new in the batch that re-states the unit (`hiddenPressMs`, fact3
   // D35 — an enemy rogue's Evasion under Mass Invisibility read [UNUSED]).
-  // Timed at that batch, the latest it can have been.
+  // Timed at that batch, the latest it can have been — or at the unit's
+  // own earlier copy of the aura on an ally (T550, `sameCasterCopyCapMs`).
   const hiddenRawCasts: ICooldownCast[] = hiddenPressMs(
     unit,
     spell.spellId,

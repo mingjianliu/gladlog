@@ -781,7 +781,7 @@ export function hiddenPressMs(
   fromMs: number,
   toMs: number = Infinity,
 ): number[] {
-  return hiddenPressReadings(unit, spellId, fromMs, toMs).map((r) => r.batchMs);
+  return hiddenPressReadings(unit, spellId, fromMs, toMs).map((r) => r.pressMs);
 }
 
 /**
