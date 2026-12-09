@@ -44,6 +44,18 @@ export const zhSettings = {
   "settings.uiZoom.saved": "界面缩放已保存",
   "settings.anthropicKey.unset": "未设置(没有 key 时分析走确定性回退)",
   "settings.anthropicKey.saved": "API key 已保存",
+  "settings.anthropicKey.guideTitle":
+    "如何获取 Anthropic API key",
+  "settings.anthropicKey.guide1":
+    "登录 console.anthropic.com(没有账号先注册)。",
+  "settings.anthropicKey.guide2":
+    "在 API Keys 里新建一个 key;控制台提示时在 Billing 里充值。",
+  "settings.anthropicKey.guide3":
+    "把 key 粘到上面并点「保存」。key 只存在这台电脑上,由系统钥匙串加密。",
+  "settings.anthropicKey.guideOpen":
+    "打开 Anthropic 控制台",
+  "settings.anthropicKey.guideAlt":
+    "没有 key?也可以用本地 CLI 后端(Claude CLI、Codex、agy、CodeBuddy):在「后端」里选。",
   "settings.deepseekKey.unset":
     "未设置(没有 key 时分析走确定性回退;数据会发送到 api.deepseek.com)",
   "settings.deepseekKey.saveAria": "保存 DeepSeek key",

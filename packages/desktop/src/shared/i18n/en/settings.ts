@@ -49,6 +49,18 @@ export const enSettings = {
   "settings.anthropicKey.unset":
     "Not set (without a key, analysis uses the deterministic fallback)",
   "settings.anthropicKey.saved": "API key saved",
+  "settings.anthropicKey.guideTitle":
+    "How to get an Anthropic API key",
+  "settings.anthropicKey.guide1":
+    "Sign in at console.anthropic.com (create an account if you have none).",
+  "settings.anthropicKey.guide2":
+    "Under API Keys, create a key; add credits under Billing if the console asks.",
+  "settings.anthropicKey.guide3":
+    "Paste the key above and click Save. It is stored only on this computer, encrypted by your system's keychain.",
+  "settings.anthropicKey.guideOpen":
+    "Open the Anthropic console",
+  "settings.anthropicKey.guideAlt":
+    "No key? A local CLI backend (Claude CLI, Codex, agy, CodeBuddy) works too: pick it under Backend.",
   "settings.deepseekKey.unset":
     "Not set (without a key, analysis uses the deterministic fallback; data is sent to api.deepseek.com)",
   "settings.deepseekKey.saveAria": "Save DeepSeek key",

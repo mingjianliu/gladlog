@@ -48,6 +48,9 @@ import {
 import { ImportButton } from "./ImportButton";
 import { ManagedObsPrefsRows } from "./ManagedObsPrefsRows";
 
+/** Where an Anthropic API key is created (T641). */
+const ANTHROPIC_CONSOLE_URL = "https://console.anthropic.com/settings/keys";
+
 // 179MB (binary MiB rounding) -- matches the existing "179MB" copy used
 // elsewhere in this codebase (index.ts/obsAssets.ts comments); brief point 7.
 const OBS_DOWNLOAD_MB = Math.round(OBS_ZIP_BYTES / 1024 / 1024);
@@ -541,6 +544,37 @@ export function SettingsPanel() {
                   </button>
                 )}
               </span>
+              {!keySet && (
+                // T641 (GH #152 §14, ruling R200): getting a key, step by step
+                <div
+                  className="settings-guide"
+                  data-testid="anthropic-key-guide"
+                >
+                  <p className="settings-guide-title">
+                    {t("settings.anthropicKey.guideTitle")}
+                  </p>
+                  <ol>
+                    <li>{t("settings.anthropicKey.guide1")}</li>
+                    <li>{t("settings.anthropicKey.guide2")}</li>
+                    <li>{t("settings.anthropicKey.guide3")}</li>
+                  </ol>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        void bridge().app.openExternal(ANTHROPIC_CONSOLE_URL);
+                      } catch {
+                        /* the test stub may not have an app surface */
+                      }
+                    }}
+                  >
+                    {t("settings.anthropicKey.guideOpen")}
+                  </button>
+                  <p className="settings-guide-alt">
+                    {t("settings.anthropicKey.guideAlt")}
+                  </p>
+                </div>
+              )}
             </>
           )}
 

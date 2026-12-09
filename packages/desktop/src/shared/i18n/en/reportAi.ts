@@ -92,6 +92,10 @@ export const enReportAi = {
   "report.ai.demoTitle":
     "See what an analysis looks like, using demo data (unrelated to this match)",
   "report.ai.demoBtn": "See a demo analysis",
+  "report.ai.noAiTitle":
+    "No AI set up — the rest of this report works without it",
+  "report.ai.noAiBody":
+    "The timeline, death recaps, stats table, burst ledger and replay all come from the combat log. To add coaching text, set up an API key or a local CLI in Settings → AI analysis.",
   "report.ai.staleSlot": "Old-version slot · no usable result",
   "report.ai.cached": (p: MessageParams) =>
     `Cached · ${p.n} ${plural(p.n, "finding", "findings")}`,

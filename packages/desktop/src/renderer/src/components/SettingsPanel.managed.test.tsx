@@ -330,3 +330,25 @@ describe("SettingsPanel 录像模式(task-6)", () => {
     await screen.findByLabelText("OBS WebSocket 地址");
   });
 });
+
+describe("Anthropic API key 指引(T641,裁决 R200)", () => {
+  it("没填 key → 出三步指引,按钮打开控制台;填了 key → 不出", async () => {
+    mountWith({});
+    const guide = await screen.findByTestId("anthropic-key-guide");
+    expect(guide.querySelectorAll("li")).toHaveLength(3);
+    expect(guide.textContent).toContain("console.anthropic.com");
+    fireEvent.click(
+      screen.getByRole("button", { name: "打开 Anthropic 控制台" }),
+    );
+    const b = (bridge as unknown as ReturnType<typeof vi.fn>).mock.results[0]!
+      .value as { app: { openExternal: ReturnType<typeof vi.fn> } };
+    expect(b.app.openExternal).toHaveBeenCalledWith(
+      "https://console.anthropic.com/settings/keys",
+    );
+  });
+  it("key 已设置 → 不出指引", async () => {
+    mountWith({ settings: { anthropicApiKey: "••••" } });
+    await screen.findByText("已设置");
+    expect(screen.queryByTestId("anthropic-key-guide")).toBeNull();
+  });
+});

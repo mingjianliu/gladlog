@@ -203,6 +203,10 @@ describe("演示分析(UI review #7)", () => {
       />,
     );
     const btn = await screen.findByTestId("ai-demo-btn");
+    // T641: with no backend, the panel also says what works without AI
+    expect(screen.getByTestId("ai-no-backend").textContent).toContain(
+      "阵亡复盘",
+    );
     fireEvent.click(btn);
     expect(screen.getByTestId("ai-demo-banner").textContent).toContain(
       "演示数据",
@@ -249,6 +253,7 @@ describe("演示分析(UI review #7)", () => {
     await screen.findByRole("button", { name: "AI 分析" });
     await waitFor(() => expect(fx.ai.detectCli).toHaveBeenCalled());
     expect(screen.queryByTestId("ai-demo-btn")).toBeNull();
+    expect(screen.queryByTestId("ai-no-backend")).toBeNull();
   });
 });
 

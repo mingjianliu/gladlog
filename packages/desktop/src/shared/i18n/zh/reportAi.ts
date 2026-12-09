@@ -82,6 +82,10 @@ export const zhReportAi = {
   "report.ai.default": " (默认)",
   "report.ai.demoTitle": "用一份演示数据看看分析长什么样(与本场无关)",
   "report.ai.demoBtn": "看一个演示分析",
+  "report.ai.noAiTitle":
+    "还没配置 AI —— 这份战报的其余部分都不需要它",
+  "report.ai.noAiBody":
+    "时间线、阵亡复盘、数据表、爆发台账和回放都直接来自战斗日志。想要教练点评,在「设置 → AI 分析」里配 API key 或本地 CLI。",
   "report.ai.staleSlot": "旧版本槽 · 无可用结果",
   "report.ai.cached": "已缓存 · {n} 条 findings",
   "report.ai.maxSeverity": " · 最高严重度 {sev}",

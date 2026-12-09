@@ -8359,3 +8359,41 @@ td.radar-matrix-spec {
 .rpt-coach button {
   white-space: nowrap;
 }
+
+/* API key 指引(T641):设置页 Anthropic key 未设置时整行展开;AI 面板没有任何
+ * 后端时的说明块。 */
+.settings-guide {
+  grid-column: 1 / -1;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.settings-guide-title {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.settings-guide ol {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+.settings-guide-alt {
+  margin: 8px 0 0;
+  color: var(--mute);
+}
+.rpt-ai-noai {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.rpt-ai-noai strong {
+  color: var(--ink);
+}

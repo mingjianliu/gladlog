@@ -1028,6 +1028,13 @@ export function StructuredAnalysisPanel({
           )}
         </div>
         {!result && state === "idle" && !anyBackend && !demo && (
+          // T641 (GH #152 §14): with no AI set up, say what works without it
+          <div className="rpt-ai-noai" data-testid="ai-no-backend">
+            <strong>{t("report.ai.noAiTitle")}</strong>
+            <span>{t("report.ai.noAiBody")}</span>
+          </div>
+        )}
+        {!result && state === "idle" && !anyBackend && !demo && (
           <button
             type="button"
             className="rpt-btn"
