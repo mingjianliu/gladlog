@@ -89,14 +89,15 @@
  *      tail must then name that control, e.g. `(PvP Trinket available;
  *      Psychic Scream landed 0.5 s before the death)`.
  *    Kinds:
- *    - `noneButBreakable`: the `no breakable CC in the last 10 s` form with a
+ *    - `noneButBreakable`: the `no breakable control of 2 s or longer in the
+ *      last 10 s` form (R184; `no breakable CC …` before it) with a
  *      breakable control;
  *    - `deathCutUnnamed`: no breakable control, a death-cut one, and a tail
  *      that does not name it (the pre-fix `no breakable CC …`);
  *    - `deathCutLead`: the named control's `landed N s before` off the log
  *      by > 0.15 s;
  *    - `bareButNone`: the bare tag with neither;
- *    - `rootAtDeath` (not in the total): the `no breakable CC` form while a
+ *    - `rootAtDeath` (not in the total): the `no breakable …` form while a
  *      root ran to the death.
  */
 import { countsAsKillWindowDefensiveInHand } from "@gladlog/analysis/src/data/abilityProfile";
@@ -1101,7 +1102,7 @@ function deathBreakableCc(ctx: IRoundCtx): void {
             r.to! - tsOf(b) <= 300,
         ));
     const deathCut = cc.filter((r) => rounded(r) < 2 && atDeath(r));
-    const saysNone = /no breakable CC/.test(tail);
+    const saysNone = /no breakable (?:CC|control)\b/.test(tail);
     const fact = `${u.id}:${D}`;
     if (breakable.length > 0) {
       if (saysNone)

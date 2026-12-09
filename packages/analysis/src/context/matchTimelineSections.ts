@@ -10,8 +10,8 @@ import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
 import {
   breakableCcBeforeDeath,
-  DEATH_BREAKABLE_CC_LOOKBACK_S,
   deathCutCcBeforeDeath,
+  deathNoBreakableCcPhrase,
   IPlayerCCTrinketSummary,
   pvpTrinketRemainingSecondsAt,
   renderedCcDuration,
@@ -1226,7 +1226,7 @@ export function emitFriendlyDeathEntries<S>(params: {
         ? " (PvP Trinket available)"
         : deathCut
           ? ` (PvP Trinket available; ${deathCut.spellName} landed ${deathCut.leadSeconds} s before the death)`
-          : ` (PvP Trinket available; no breakable CC in the last ${DEATH_BREAKABLE_CC_LOOKBACK_S} s)`;
+          : ` (PvP Trinket available; ${deathNoBreakableCcPhrase()})`;
     const notePart = death.note ? ` [${death.note}]` : "";
     const deathLines: (string | S)[] = [
       `${fmtTime(death.atSeconds)}  [DEATH]  ${pid(death.name)} (${death.spec} — friendly)${unusedDefensives}${trinketPart}${notePart}${dampeningSuffix(params.dampeningAt, death.atSeconds, unitsByName.get(death.name))}`,

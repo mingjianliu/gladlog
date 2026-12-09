@@ -6592,6 +6592,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "deathNoBreakableCcPhrase",
+    mod: ccTrinketAnalysis,
+  },
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "printsUnderCcOnTeamTag",
     mod: ccTrinketAnalysis,
   },

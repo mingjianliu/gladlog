@@ -4038,6 +4038,16 @@ export function renderedCcSpanSeconds(lineText: string): number | undefined {
  *  `checkDeathTrinketCcConsistency` can re-parse it. */
 export const DEATH_BREAKABLE_CC_LOOKBACK_S = 10;
 export const DEATH_BREAKABLE_CC_MIN_S = 2;
+/** The `[DEATH]` tag's "none" clause. It states the floor (ruling R184, GH
+ *  #225 §D T45): a shorter control can have been on the unit, so a bare "no
+ *  breakable CC" read as "nothing at all". The gate builds its pattern from
+ *  the same text (`lookbackS` then a capture group). */
+export function deathNoBreakableCcPhrase(
+  minS: number = DEATH_BREAKABLE_CC_MIN_S,
+  lookbackS: number | string = DEATH_BREAKABLE_CC_LOOKBACK_S,
+): string {
+  return `no breakable control of ${minS} s or longer in the last ${lookbackS} s`;
+}
 
 export function breakableCcBeforeDeath(
   summary: Pick<IPlayerCCTrinketSummary, "ccInstances">,

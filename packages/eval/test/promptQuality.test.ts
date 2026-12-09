@@ -2576,7 +2576,8 @@ describe("checkDeathTrinketCcConsistency — the death line's trinket tag vs [CC
   const death = (tag: string) =>
     `2:53  [DEATH]  1(UDKnight) (Unholy Death Knight — friendly)${tag}`;
   const bare = " (PvP Trinket available)";
-  const none = " (PvP Trinket available; no breakable CC in the last 10 s)";
+  const none =
+    " (PvP Trinket available; no breakable control of 2 s or longer in the last 10 s)";
   it("a 1 s Lasso 5 s before (82a2d681) is not breakable: the 'none' form passes, the bare tag fails", () => {
     const lasso =
       "2:48  [CC ON TEAM]   1(UDKnight) ← Lightning Lasso (by 5(EShaman)) | 1s [DR: Stun Full]";

@@ -193,6 +193,7 @@ import {
   DEATH_BREAKABLE_CC_LOOKBACK_S,
   DEATH_BREAKABLE_CC_MIN_S,
   DEATH_CUT_CC_TAG_RE_SRC,
+  deathNoBreakableCcPhrase,
   DISARM_TRINKET_BROKE_HEAD,
   renderedCcSpanSeconds,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
@@ -2726,7 +2727,8 @@ export function checkCcAvoidedMissType(lines: string[]): string[] {
  * `[DEATH] … (PvP Trinket available)` vs the `[CC ON TEAM]` lines (triage
  * 2026-09-29 enemy-def F-E28, user ruling A28 2026-09-30). The bare tag
  * claims a breakable CC was on the dying player; the
- * `(PvP Trinket available; no breakable CC in the last 10 s)` form claims
+ * `(PvP Trinket available; no breakable control of 2 s or longer in the last
+ * 10 s)` form (`deathNoBreakableCcPhrase`; wording R184) claims
  * none. Breakable = a `[CC ON TEAM]` line on that player whose rendered span
  * (m:ss start + its printed `| Ns` / "after Ns") overlaps
  * [death − DEATH_BREAKABLE_CC_LOOKBACK_S, death] with N ≥
@@ -2747,7 +2749,7 @@ const CC_ON_TEAM_RENDERED_S = new RegExp(
   String.raw`\) \| (?:${CC_STILL_ON_AT_ROUND_END}, )?(\d+)s\b|after (\d+)s \(cut short`,
 );
 const DEATH_TRINKET_TAG = new RegExp(
-  String.raw`\(PvP Trinket available(?:(; no breakable CC in the last (\d+) s)|; ${DEATH_CUT_CC_TAG_RE_SRC})?\)`,
+  String.raw`\(PvP Trinket available(?:(; ${deathNoBreakableCcPhrase(DEATH_BREAKABLE_CC_MIN_S, String.raw`(\d+)`)})|; ${DEATH_CUT_CC_TAG_RE_SRC})?\)`,
 );
 /** A `[CC ON TEAM]` line's sub-second span (`| <1s`): never breakable, but a
  *  control the death can have cut */

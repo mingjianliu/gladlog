@@ -144,7 +144,7 @@ describe("checkDeathTrinketCcConsistency — a control the death cut short (D13,
     expect(
       checkDeathTrinketCcConsistency([
         scream,
-        death("; no breakable CC in the last 10 s"),
+        death("; no breakable control of 2 s or longer in the last 10 s"),
       ]),
     ).toHaveLength(1);
     expect(
@@ -179,7 +179,7 @@ describe("checkDeathTrinketCcConsistency — a control the death cut short (D13,
     expect(
       checkDeathTrinketCcConsistency([
         scream.replace(" | ended at their death", ""),
-        death("; no breakable CC in the last 10 s"),
+        death("; no breakable control of 2 s or longer in the last 10 s"),
       ]),
     ).toEqual([]);
   });
