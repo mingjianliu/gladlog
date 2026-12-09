@@ -2539,6 +2539,45 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       "FAILED: not enough damage (Anti-Magic Shell absorbed 55k)",
     );
     expect(withPet("x9")?.attribution?.ownShieldAbsorbed).toBeUndefined();
+    // T653: one shield under two aura ids — Chi Cocoon 406220 with Invoke
+    // Chi-Ji, 1260681 with the Enveloping Mist under it — is one entry,
+    // its amounts summed (605: `Chi Cocoon absorbed …; Chi Cocoon absorbed …`)
+    const COCOON = "406220";
+    const COCOON_ENV = "1260681";
+    const monk = (second: number) =>
+      stunned({
+        auraEvents: [
+          ...stunAuras("e1", KIDNEY, 10, 5),
+          ...up(COCOON, "e1", "e1", 11, 16),
+          ...up(COCOON_ENV, "e1", "e1", 11.5, 16),
+        ],
+        spellCastEvents: [press("325197", "e1", 11), press("124682", "e1", 11.5)],
+        absorbsIn: [
+          shield(COCOON, "Chi Cocoon", 60_000),
+          shield(COCOON_ENV, "Chi Cocoon", second),
+        ],
+      });
+    const cocoon = run(monk(55_000), physical());
+    expect(cocoon.attribution?.ownShieldAbsorbed).toEqual([
+      { spellId: COCOON, name: "Chi Cocoon", absorbed: 115_000 },
+    ]);
+    expect(formatKillAttemptsForContext([cocoon]).join("\n")).toContain(
+      "FAILED: not enough damage (Chi Cocoon absorbed 115k)",
+    );
+    // the floor is read on the sum; the entry carries the larger id
+    const halves = run(
+      stunned({
+        ...monk(0),
+        absorbsIn: [
+          shield(COCOON, "Chi Cocoon", 20_000),
+          shield(COCOON_ENV, "Chi Cocoon", 35_000),
+        ],
+      }),
+      physical(),
+    );
+    expect(halves.attribution?.ownShieldAbsorbed).toEqual([
+      { spellId: COCOON_ENV, name: "Chi Cocoon", absorbed: 55_000 },
+    ]);
   });
 
   it("a target whose own record holds no damage: an immunity still counts, an absorb does not", async () => {

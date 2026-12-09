@@ -189,6 +189,12 @@ export function ownPressedShieldRunSpansMs(
  *   Shield: `KW_OWN_ROTATIONAL_ABSORB_AURA_IDS`, user ruling 2026-10-21 (1))
  *   is not named.
  * - Two shields in one attempt are both named, each with its own amount.
+ * - One shield under two aura ids is one entry (pipeline T653): Chi Cocoon
+ *   406220 with Invoke Chi-Ji and 1260681 with the Enveloping Mists under
+ *   it read `Chi Cocoon absorbed Ak; Chi Cocoon absorbed Bk`. The ids are
+ *   told apart for the pressed spans; the amounts are summed under the name
+ *   the clause prints, the floor is read on the sum, and the entry carries
+ *   the id that absorbed most.
  */
 export function ownShieldAbsorbedIn(
   target: ICombatUnit,
@@ -259,13 +265,28 @@ export function ownShieldAbsorbedIn(
     cur.absorbed += Math.abs(Number(r.absorbedAmount) || 0);
     bySpell.set(id, cur);
   }
-  return [...bySpell]
-    .filter(([, v]) => v.absorbed >= OWN_SHIELD_MIN_ABSORBED)
-    .map(([spellId, v]) => ({
-      spellId,
-      name: getEnglishSpellName(spellId, v.name),
-      absorbed: v.absorbed,
-    }))
+  const byName = new Map<string, IOwnShieldAbsorbed & { top: number }>();
+  for (const [spellId, v] of bySpell) {
+    const name = getEnglishSpellName(spellId, v.name);
+    const cur = byName.get(name);
+    if (!cur) {
+      byName.set(name, {
+        spellId,
+        name,
+        absorbed: v.absorbed,
+        top: v.absorbed,
+      });
+      continue;
+    }
+    cur.absorbed += v.absorbed;
+    if (v.absorbed > cur.top) {
+      cur.top = v.absorbed;
+      cur.spellId = spellId;
+    }
+  }
+  return [...byName.values()]
+    .filter((v) => v.absorbed >= OWN_SHIELD_MIN_ABSORBED)
+    .map(({ spellId, name, absorbed }) => ({ spellId, name, absorbed }))
     .sort((a, b) => b.absorbed - a.absorbed);
 }
 
