@@ -30,7 +30,7 @@ describe("zeroFindingText:0 条 findings 时面板说的那句话,每种原因�
       zeroFindingText({ dropped: 0, fallbackReason }),
     );
     expect(texts[0]).toBe(
-      "本场无可指摘事件(无人阵亡、资源使用无明显问题)—— 这是好事,不硬编教练意见。",
+      "本场无可指摘事件(我方无人阵亡、资源使用无明显问题)—— 这是好事,不硬编教练意见。",
     );
     expect(texts[1]).toBe(
       "未配置 AI(设置里填 API key 或本地 CLI 后端),仅展示确定性事件。",
