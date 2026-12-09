@@ -284,10 +284,12 @@ describe("whole-library scan memo (T574)", () => {
     expect((await s.listAnalyzed()).sort()).toEqual(["a", "b"]);
   });
   it("a file modified within the racy window is read again on the next scan", async () => {
-    writeFileSync(
-      join(dir, "a", "analysis-v2.zh.json"),
-      cacheDoc(1000, [f("生存", "fresh", "e1")]),
-    );
+    const fresh = join(dir, "a", "analysis-v2.zh.json");
+    writeFileSync(fresh, cacheDoc(1000, [f("生存", "fresh", "e1")]));
+    // An mtime an hour ahead stays inside the window however long the
+    // worker pauses (a future mtime never counts as settled).
+    const ahead = Date.now() / 1000 + 3600;
+    utimesSync(fresh, ahead, ahead);
     const s = service();
     expect(await titles(s)).toEqual(["a:fresh", "b:b1"]);
     readFileMock.mockClear();
