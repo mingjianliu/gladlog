@@ -29,6 +29,7 @@ import { AURA_ONLY_ACTIVATION_IDS } from "../src/utils/cooldowns";
 import { EXTERNAL_DEFENSIVE_SPELLS } from "../src/utils/deathOutcomeAnalysis";
 import {
   absorbedDuring,
+  castlessImmunityPressesMs,
   effectSaves,
   ENEMY_SAVE_EFFECT_BY_NAME,
   enemyDefensiveEvents,
@@ -792,6 +793,82 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
     expect(evs[0].observedSeconds).toBeCloseTo(6, 5);
     // the guardian-sourced aura is not "the warrior pressed an immunity"
     expect(enemyDefensiveEvents(warrior, [pal, warrior], combat)).toEqual([]);
+  });
+
+  it("T566 — Guardian of the Forgotten Queen kept on the paladin with no cast row: the marker aura is the press, the guardian's 228050 its immunity", () => {
+    // b303f290 r0: SPELL_SUMMON and the paladin's own 228049 at 87.626, the
+    // guardian's 228050 on the paladin 87.819–92.676, no SPELL_CAST_SUCCESS
+    const pal = unit("e1", {
+      auraEvents: [
+        applied(GOTFQ_CAST, "e1", "e1", 87.626),
+        applied(GOTFQ_AURA, "guardian", "e1", 87.819),
+        removed(GOTFQ_AURA, "guardian", "e1", 92.676),
+      ],
+    });
+    expect(castlessImmunityPressesMs(pal, GOTFQ_CAST)).toEqual([ms(87.626)]);
+    const evs = enemyDefensiveEvents(pal, [pal], combat);
+    expect(evs).toHaveLength(1);
+    expect(evs[0]).toMatchObject({
+      kind: "immune",
+      spellId: GOTFQ_CAST,
+      spellName: "Guardian of the Forgotten Queen",
+      atSeconds: 87.626,
+    });
+    expect(evs[0].observedSeconds).toBeCloseTo(4.857, 3);
+    expect(evs[0].noPressLogged).toBeUndefined();
+  });
+
+  it("T566 — a press WITH a cast row is read off that row: the marker adds no second event, and a guardian sent to an ally leaves the paladin no immunity of its own", () => {
+    // 13:45:41: cast on an ally at 41.083, the shield on the paladin
+    // 41.203–41.334, then on the ally
+    const pal = unit("e1", {
+      spellCastEvents: [cast(GOTFQ_CAST, "e2", 41.083)],
+      auraEvents: [
+        applied(GOTFQ_CAST, "e1", "e1", 41.083),
+        applied(GOTFQ_AURA, "guardian", "e1", 41.203),
+        removed(GOTFQ_AURA, "guardian", "e1", 41.334),
+      ],
+    });
+    const ally = unit("e2", {
+      auraEvents: [
+        applied(GOTFQ_AURA, "guardian", "e2", 41.334),
+        removed(GOTFQ_AURA, "guardian", "e2", 47.361),
+      ],
+    });
+    expect(castlessImmunityPressesMs(pal, GOTFQ_CAST)).toEqual([]);
+    expect(
+      enemyDefensiveEvents(pal, [pal, ally], combat).map((e) => e.kind),
+    ).toEqual(["external"]);
+    // a self cast with its row: one event, as before
+    const self = unit("e1", {
+      spellCastEvents: [cast(GOTFQ_CAST, "e1", 60)],
+      auraEvents: [
+        applied(GOTFQ_CAST, "e1", "e1", 60),
+        applied(GOTFQ_AURA, "guardian", "e1", 60.2),
+        removed(GOTFQ_AURA, "guardian", "e1", 66.2),
+      ],
+    });
+    expect(
+      enemyDefensiveEvents(self, [self], combat).map((e) => e.kind),
+    ).toEqual(["immune"]);
+  });
+
+  it("T566 — the marker with no guardian shield on the unit, an ally's guardian with no marker, Time Stop: no castless press", () => {
+    const lone = unit("e1", {
+      auraEvents: [applied(GOTFQ_CAST, "e1", "e1", 30)],
+    });
+    expect(enemyDefensiveEvents(lone, [lone], combat)).toEqual([]);
+    const shielded = unit("e2", {
+      auraEvents: [
+        applied(GOTFQ_AURA, "guardian", "e2", 30.2),
+        removed(GOTFQ_AURA, "guardian", "e2", 36.2),
+      ],
+    });
+    expect(enemyDefensiveEvents(shielded, [shielded], combat)).toEqual([]);
+    const evoker = unit("e1", {
+      auraEvents: [applied(TIME_STOP, "e1", "e1", 30)],
+    });
+    expect(castlessImmunityPressesMs(evoker, TIME_STOP)).toEqual([]);
   });
 
   it("Nature's Guardian: the self heal is a `heal proc` self-save without a duration (ruling D8 — it was `immune`)", () => {

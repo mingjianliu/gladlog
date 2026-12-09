@@ -2647,6 +2647,41 @@ export function isIntervalFrom(
 }
 
 /**
+ * Pipeline T566: the presses (ms) of a summon-applied immunity
+ * (`ENEMY_IMMUNITY_EXTERNAL_CASTS`, cast id ≠ aura id) that the log wrote
+ * no cast row for — the unit's own marker aura under the CAST's id going up
+ * on itself (Guardian of the Forgotten Queen 228049, beside its
+ * SPELL_SUMMON), with no SPELL_CAST_SUCCESS of that id from the unit within
+ * `SAVE_CAST_AURA_PAIR_S`. A press with a cast row is read off that row —
+ * it names the unit the guardian goes to.
+ */
+export function castlessImmunityPressesMs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">,
+  castId: string,
+): number[] {
+  if (ENEMY_IMMUNITY_EXTERNAL_CASTS[castId] === castId) return [];
+  const castMs = (unit.spellCastEvents ?? [])
+    .filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && c.spellId === castId,
+    )
+    .map((c) => c.logLine.timestamp);
+  return (unit.auraEvents ?? [])
+    .filter(
+      (a) =>
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        a.spellId === castId &&
+        a.srcUnitId === unit.id &&
+        a.destUnitId === unit.id &&
+        !castMs.some(
+          (ms) =>
+            Math.abs(ms - a.logLine.timestamp) <= SAVE_CAST_AURA_PAIR_S * 1000,
+        ),
+    )
+    .map((a) => a.logLine.timestamp);
+}
+
+/**
  * The aura an external cast put on its recipient: the interval of the cast's
  * aura id (the cast id itself, or the immunity a summon applies —
  * `ENEMY_IMMUNITY_EXTERNAL_CASTS`) that starts within `SAVE_CAST_AURA_PAIR_S`
@@ -3681,6 +3716,41 @@ export function enemyDefensiveEventsUncached(
         ? earlyEndOf(recipient, paired, pairedAuraId)
         : { removedEarly: false }),
     });
+  }
+
+  // Pipeline T566 (GH #225 E15): a summon-applied immunity pressed with NO
+  // cast row. Guardian of the Forgotten Queen kept on the paladin logs its
+  // SPELL_SUMMON 228048 and the paladin's own marker aura 228049, then the
+  // guardian's 228050 on the paladin — and no SPELL_CAST_SUCCESS at all
+  // (b303f290 r0 1:27.6 and 2:23.8; 19 of the 43 summons in three logs,
+  // against 1 with a cast row naming the paladin and 23 naming an ally).
+  // The loop above reads cast rows only, so the owner's immunity had no
+  // line and the kill windows called it defenseless through it. The press
+  // is the marker aura's APPLIED (`castlessImmunityPressesMs`); the aura
+  // pairs with it as it does with a self cast.
+  for (const [castId, immunityAuraId] of Object.entries(
+    ENEMY_IMMUNITY_EXTERNAL_CASTS,
+  )) {
+    for (const ms of castlessImmunityPressesMs(enemy, castId)) {
+      const atSeconds = (ms - combat.startTime) / 1000;
+      const own = intervalsOf(enemy).find(
+        (iv) =>
+          iv.spellId === immunityAuraId &&
+          !isIntervalFrom(iv, enemy) &&
+          Math.abs(iv.fromS - atSeconds) <= SAVE_CAST_AURA_PAIR_S,
+      );
+      if (!own) continue;
+      out.push({
+        atSeconds,
+        spellId: castId,
+        spellName: getEnglishSpellName(castId, ""),
+        casterName: enemy.name,
+        casterId: enemy.id,
+        kind: "immune",
+        observedSeconds: own.toS - own.fromS,
+        ...earlyEndOf(enemy, own, immunityAuraId),
+      });
+    }
   }
 
   // B4a (2026-09-25): the caster's own defensives outside the wall table,
