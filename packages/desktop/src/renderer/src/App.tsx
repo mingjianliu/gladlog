@@ -21,6 +21,7 @@ import { SidebarSplitter } from "./components/SidebarSplitter";
 import { StatsDashboard } from "./components/StatsDashboard";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useListWindow } from "./components/useListWindow";
+import { formatDateTime } from "./i18n/format";
 import { useT } from "./i18n/LangProvider";
 import {
   canOpenRound,
@@ -43,6 +44,13 @@ import {
   type OpenTraceToken,
 } from "./openTrace";
 import { SpecTimingRadar } from "./radar/SpecTimingRadar";
+import {
+  matchWasRecorded,
+  RECORDER_LIGHT_LABEL,
+  RECORDER_LIGHT_TONE,
+  recorderLight,
+  type RecorderLightInput,
+} from "./recorderLight";
 import { MatchReport } from "./report/components/MatchReport";
 import {
   ReportShell,
@@ -70,7 +78,7 @@ export default function App({
   /** For visual-regression scenes: jump straight to one zone of the dev page. */
   initialDevZone?: "watch" | "inspect" | "ai" | "diag";
 } = {}) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const [appView, setAppView] = useState<AppView>(initialAppView);
   // The timing radar tab is hidden until it ships: main/specRadar.ts says
   // whether this run shows it (dev / GLADLOG_SPEC_RADAR=1). A bridge without
@@ -163,25 +171,57 @@ export default function App({
     };
   }, []);
 
-  const [recWarn, setRecWarn] = useState(false);
+  // Recorder state (T580): the top-bar light, the "not connected" banner (the
+  // recorder thinks it's armed but isn't connected to OBS —— the exact
+  // combination that previously meant "no video, and nobody finds out until
+  // after the match") and the "played without recording" banner all read
+  // recorderLight. null until the first status arrives / no recorder surface.
+  const [recStatus, setRecStatus] = useState<RecorderLightInput | null>(null);
+  const recLight = recStatus ? recorderLight(recStatus) : null;
+  const recWarn = recLight === "notConnected";
+  // The last match that ended while auto-record was on but overlapped no span
+  // the recorder reported itself recording; null when none / dismissed.
+  const [unrecorded, setUnrecorded] = useState<StoredMatchMeta | null>(null);
 
   useEffect(() => {
-    // The recorder thinks it's armed but isn't actually connected to OBS —— the
-    // exact combination that previously meant "no video, and nobody finds out
-    // until after the match". The test stub may not have a recorder surface.
-    const apply = (s: {
-      enabled: boolean;
-      connected: boolean;
-      recording: boolean;
-    }) => setRecWarn(s.enabled && !s.connected && !s.recording);
+    const mountedAt = Date.now();
+    let status: RecorderLightInput | null = null;
+    // Spans the recorder reported itself recording: [from, to|null].
+    const spans: Array<[number, number | null]> = [];
+    const apply = (s: RecorderLightInput) => {
+      status = s;
+      setRecStatus(s);
+      const open = spans.length > 0 && spans[spans.length - 1]![1] === null;
+      if (s.recording && !open) spans.push([Date.now(), null]);
+      if (!s.recording && open) spans[spans.length - 1]![1] = Date.now();
+    };
+    const offs: Array<() => void> = [];
     try {
       const api = bridge().recorder;
-      if (!api?.getStatus) return;
+      if (!api?.getStatus) return undefined;
       void api.getStatus().then(apply);
-      return api.onStatus?.(apply);
+      const off = api.onStatus?.(apply);
+      if (off) offs.push(off);
     } catch {
       /* the test stub may not have a recorder surface */
+      return undefined;
     }
+    try {
+      const off = bridge().logs.onMatchStored((m) => {
+        // Only a match played while this window was open (an import or a
+        // backfill of older logs is not "just played"), with auto-record on.
+        if (!status?.enabled || m.endTime < mountedAt) return;
+        setUnrecorded(
+          matchWasRecorded(m.startTime, m.endTime, spans, Date.now())
+            ? null
+            : m,
+        );
+      });
+      offs.push(off);
+    } catch {
+      /* the test stub may not have a logs surface */
+    }
+    return () => offs.forEach((off) => off());
   }, []);
 
   useEffect(() => {
@@ -536,10 +576,39 @@ export default function App({
               </button>
             ))}
         </div>
+        {recLight && (
+          <button
+            type="button"
+            className={`rec-light rec-light-${RECORDER_LIGHT_TONE[recLight]}`}
+            data-testid="rec-light"
+            title={t("recorder.light.title", {
+              status: t(RECORDER_LIGHT_LABEL[recLight]),
+            })}
+            onClick={() => setAppView("settings")}
+          >
+            <span className="rec-light-dot" aria-hidden />
+            {t(RECORDER_LIGHT_LABEL[recLight])}
+          </button>
+        )}
         <UpdateBanner />
       </header>
       {recWarn && (
         <div className="app-rec-warn">{t("recorder.notConnectedBanner")}</div>
+      )}
+      {unrecorded && (
+        <div className="app-rec-warn" role="status" data-testid="rec-unrecorded">
+          {t("recorder.unrecordedBanner", {
+            when: formatDateTime(unrecorded.startTime, lang, {
+              month: "numeric",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          })}{" "}
+          <button type="button" onClick={() => setUnrecorded(null)}>
+            {t("recorder.unrecordedDismiss")}
+          </button>
+        </div>
       )}
       {appView === "dev" ? (
         <DevPanel initialZone={devZone} />

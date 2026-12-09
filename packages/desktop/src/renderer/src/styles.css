@@ -156,6 +156,52 @@ pre {
   border-bottom: 1px solid var(--gold-dim);
 }
 
+/* 录像状态灯(T580):topbar 右端,紧挨更新提示位左边;点它进设置页。
+ * 绿 = 就绪/正在录,黄 = 连上了但画面是黑的,红 = 开着自动录像却没连上,
+ * 灰 = 没开自动录像。margin-left:auto 把它和后面的 .upd-slot 一起推到右端。 */
+.rec-light {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: transparent;
+  font-family: var(--font-data);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.rec-light:hover {
+  color: var(--ink);
+  border-color: var(--accent-line);
+}
+.rec-light + .upd-slot {
+  margin-left: 12px;
+}
+.rec-light-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mute);
+}
+.rec-light-ok .rec-light-dot {
+  background: var(--win);
+}
+.rec-light-warn .rec-light-dot {
+  background: var(--gold);
+}
+.rec-light-bad .rec-light-dot {
+  background: var(--loss);
+}
+.rec-light-bad {
+  color: var(--loss);
+}
+.app-rec-warn button {
+  margin-left: 8px;
+}
+
 /* 更新提示位:挂在 topbar 右端,不做成 .app-container 的兄弟横幅。
  *
  * 兄弟横幅是 flex item,默认 flex-shrink:1 会被 .app-layout(flex:1)挤扁,

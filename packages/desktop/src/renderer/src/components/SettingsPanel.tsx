@@ -32,6 +32,11 @@ import {
 import { bridge } from "../bridge";
 import { useT } from "../i18n/LangProvider";
 import { LanguageSegment } from "../i18n/LanguagePicker";
+import {
+  RECORDER_LIGHT_LABEL,
+  recorderLight,
+  type RecorderLightInput,
+} from "../recorderLight";
 import { applyUiZoom } from "../uiZoom";
 import {
   fetchUpdateState,
@@ -233,15 +238,9 @@ export function SettingsPanel() {
     }
   }
 
-  function recStatusText(s: {
-    enabled: boolean;
-    connected: boolean;
-    recording: boolean;
-  }): string {
-    if (!s.enabled) return t("recorder.status.disabled");
-    if (s.recording) return t("recorder.status.recording");
-    if (!s.connected) return t("recorder.status.notConnected");
-    return t("recorder.status.ready");
+  // the same reading as the top-bar light (T580)
+  function recStatusText(s: RecorderLightInput): string {
+    return t(RECORDER_LIGHT_LABEL[recorderLight(s)]);
   }
 
   function installPhaseLabel(phase: ObsInstallProgress["phase"]): string {
