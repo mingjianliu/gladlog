@@ -80,7 +80,6 @@ import {
   computeDampening,
   dampeningDangerMultiplier,
   dampeningForThreatWeight,
-  fmtDampening,
 } from "./dampening";
 import { isEffectHolderUnit } from "./effectHolder";
 import { isStolenAuraAcquisition } from "./enemyDefensives";
@@ -95,7 +94,7 @@ import {
   TWIN_CAST_BEFORE_S,
 } from "./offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "./overrideVariantEra";
-import { fmtTime, toRenderSecond } from "./renderGrid";
+import { toRenderSecond } from "./renderGrid";
 import { buildRosterSides } from "./rosterSide";
 import { roundDamageEndMs, roundEndMs, shuffleRoundEndMs } from "./roundEnd";
 import {
@@ -3547,94 +3546,8 @@ function reconstructEnemyCDTimelineUncached(
   return { players, alignedBurstWindows };
 }
 
-/**
- * Renders the enemy CD timeline as plain text lines for inclusion in the AI context prompt.
- * Outputs burst window summaries only — individual per-player cast timestamps are captured
- * by MATCH ARC and would dilute LLM attention if repeated here.
- */
-export function formatEnemyCDTimelineForContext(
-  timeline: IEnemyCDTimeline,
-  matchDurationSeconds: number,
-): string[] {
-  const lines: string[] = [];
-
-  lines.push("## Enemy Cooldown Timeline");
-
-  if (timeline.alignedBurstWindows.length === 0) {
-    lines.push(
-      timeline.players.length === 0
-        ? "  No enemy offensive cooldown data found."
-        : "  No coordinated enemy burst windows detected — sustained/individual pressure only.",
-    );
-    return lines;
-  }
-
-  lines.push(
-    "  (Threat = strength of the stacked CDs before outcome; Outcome = what actually happened. High threat with below-average damage usually means the burst was well defended — worth crediting.)",
-  );
-  timeline.alignedBurstWindows.forEach((w, idx) => {
-    // No `| Dampening:` where none is stated (a 2v2 round with no logged stack)
-    const dampStr =
-      w.dampeningPct === null
-        ? ""
-        : ` | Dampening: ${fmtDampening(w.dampeningPct)}`;
-    // Each CD carries its own cast time: the window is the union of "earliest
-    // cast -> latest buff end", and a list without times was once read as
-    // everything popping at the window start (059).
-    const cdNames = w.activeCDs
-      .map(
-        (c) =>
-          `${c.spellName} (${c.playerName}, cast ${fmtTime(c.castSeconds)})`,
-      )
-      .join(" + ");
-    const dmgM = (w.damageInWindow / 1_000_000).toFixed(2);
-    const ratioStr = `${w.damageRatio.toFixed(1)}× match avg rate`;
-    const healerStr = w.healerCCed ? "healer CCed" : "healer free";
-    lines.push(
-      `  #${idx + 1} — ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} | Threat: ${w.threatLabel} (${w.threatScore.toFixed(1)})${dampStr}`,
-    );
-    lines.push(`    CDs: ${cdNames}`);
-    lines.push(`    Outcome: ${dmgM}M damage (${ratioStr}) | ${healerStr}`);
-    if (w.mostPressuredTarget) {
-      const t = w.mostPressuredTarget;
-      const hpStr = [
-        t.startHpPct !== null ? `${t.startHpPct}% start` : null,
-        t.midHpPct !== null ? `${t.midHpPct}% mid` : null,
-        t.endHpPct !== null ? `${t.endHpPct}% end` : null,
-      ]
-        .filter(Boolean)
-        .join(" → ");
-      if (hpStr) lines.push(`    Most pressured: ${t.unitName} HP: ${hpStr}`);
-    }
-  });
-
-  // Include never-used offensive CDs as hallucination guard: if an enemy CD never appeared
-  // in a burst window, Claude should not claim it was used as part of a coordinated burst.
-  const unusedByCDId = new Set<string>();
-  for (const player of timeline.players) {
-    for (const cd of player.offensiveCDs) {
-      if (
-        cd.availableAgainAtSeconds !== null &&
-        cd.availableAgainAtSeconds > matchDurationSeconds
-      ) {
-        unusedByCDId.add(
-          `${player.specName}: ${cd.spellName} — not used again after ${fmtTime(cd.castTimeSeconds)}`,
-        );
-      }
-    }
-  }
-  if (unusedByCDId.size > 0) {
-    // Observational wording only: static CDs are often shortened by talents/procs (2026-07-03 audit:
-    // 2062 earlier-than-static recasts across the corpus), so never claim a CD "was still unavailable" —
-    // only that it was not SEEN again.
-    lines.push(
-      "  Not cast again before the match ended (note: talents/procs often shorten real cooldowns, so availability is not implied): " +
-        [...unusedByCDId].join("; "),
-    );
-  }
-
-  return lines;
-}
+// 2026-12-08 (GH #141.6 / #226.38, ruling R192): deleted `formatEnemyCDTimelineForContext`,
+// the old `## Enemy Cooldown Timeline` text renderer; nothing outside its own tests called it.
 
 /*
  * 2026-08-23 删除 `formatKillAttemptWindowsForContext` 与 `KILL_ATTEMPT_SPIKE_THRESHOLD`

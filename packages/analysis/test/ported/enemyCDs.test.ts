@@ -1,10 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 
-import {
-  formatEnemyCDTimelineForContext,
-  reconstructEnemyCDTimeline,
-} from "../../src/utils/enemyCDs";
+import { reconstructEnemyCDTimeline } from "../../src/utils/enemyCDs";
 import {
   makeAdvancedAction,
   makeAuraEvent,
@@ -214,26 +211,13 @@ describe("enemyCDs — timeline reconstruction", () => {
       reconstructEnemyCDTimeline(enemies(atS, withStack), combat2v2())
         .alignedBurstWindows[0];
 
-    it("states the derived start for the window (one dose below the first logged stack), and prints it", () => {
+    it("states the derived start for the window (one dose below the first logged stack)", () => {
       const early = windowOf(4);
       expect(early.fromSeconds).toBe(4);
       expect(early.dampeningPct).toBe(0.41);
       expect(windowOf(12).dampeningPct).toBe(0.42);
-      const text = formatEnemyCDTimelineForContext(
-        { players: [], alignedBurstWindows: [early] } as any,
-        120,
-      ).join("\n");
-      expect(text).toContain("| Threat: ");
-      expect(text).toContain("| Dampening: 41%");
-      // a round whose log printed no stack states none and prints none
-      const none = windowOf(4, false);
-      expect(none.dampeningPct).toBeNull();
-      expect(
-        formatEnemyCDTimelineForContext(
-          { players: [], alignedBurstWindows: [none] } as any,
-          120,
-        ).join("\n"),
-      ).not.toContain("Dampening:");
+      // a round whose log printed no stack states none
+      expect(windowOf(4, false).dampeningPct).toBeNull();
     });
 
     it("weights the threat with the stated value — one dose apart from the same burst just after the first stack, not a step from ×1.0", () => {
@@ -354,68 +338,6 @@ describe("enemyCDs — timeline reconstruction", () => {
     expect(window.dangerScore).toBeCloseTo(
       window.threatScore * window.damageRatio * 1.32,
       5,
-    );
-  });
-});
-
-describe("enemyCDs — formatting", () => {
-  it("formatEnemyCDTimelineForContext handles various empty states", () => {
-    const res1 = formatEnemyCDTimelineForContext(
-      { players: [], alignedBurstWindows: [] },
-      60,
-    );
-    expect(res1.join("\n")).toContain(
-      "No enemy offensive cooldown data found.",
-    );
-
-    const res2 = formatEnemyCDTimelineForContext(
-      {
-        players: [{ playerName: "P", specName: "S", offensiveCDs: [] }],
-        alignedBurstWindows: [],
-      },
-      60,
-    );
-    expect(res2.join("\n")).toContain(
-      "No coordinated enemy burst windows detected",
-    );
-  });
-
-  it("formatEnemyCDTimelineForContext lists unrecovered CDs (B63)", () => {
-    const timeline: any = {
-      players: [
-        {
-          playerName: "Mage",
-          specName: "Fire Mage",
-          offensiveCDs: [
-            {
-              spellName: "Combust",
-              castTimeSeconds: 100,
-              availableAgainAtSeconds: 220,
-            },
-          ],
-        },
-      ],
-      alignedBurstWindows: [
-        {
-          fromSeconds: 10,
-          toSeconds: 20,
-          activeCDs: [],
-          threatScore: 10,
-          threatLabel: "Critical",
-          dangerScore: 10,
-          dangerLabel: "Low",
-          dampeningPct: 0,
-          damageInWindow: 0,
-          damageRatio: 1,
-          healerCCed: false,
-        },
-      ],
-    };
-    // Match duration 120s < 220s recovery
-    const res = formatEnemyCDTimelineForContext(timeline, 120);
-    expect(res.join("\n")).toContain("Not cast again before the match ended");
-    expect(res.join("\n")).toContain(
-      "Fire Mage: Combust — not used again after 1:40",
     );
   });
 });
