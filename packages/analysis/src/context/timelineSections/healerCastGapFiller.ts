@@ -150,8 +150,26 @@ export function purgePressRemovalCount(
 }
 
 /** The longest gap a folded `[YOU] [CAST]` line bridges between two casts
- * — the spam fold's; scan5/t554 reads it. */
+ * — the spam fold's, and since T554 the F151 run's; scan5/t554 reads it. */
 export const SPAM_FOLD_MAX_GAP_SECONDS = 30;
+
+/**
+ * The count of a folded `[YOU] [CAST]` line: ` (xN over Ns)`, the span from
+ * its first cast to its last rounded to whole seconds and left out when it
+ * rounds to 0; nothing for one cast. One formatter for both folds — the spam
+ * fold and the F151 run (pipeline T554, GH #268 G1: the run printed `(x2)`
+ * at its first second for two casts 10.7 s apart). The gate scan5/t554 reads
+ * the printed span back against it.
+ */
+export function foldCountPart(
+  count: number,
+  startTimeSeconds: number,
+  lastTimeSeconds: number,
+): string {
+  if (count <= 1) return "";
+  const spanSeconds = Math.round(lastTimeSeconds - startTimeSeconds);
+  return ` (x${count}${spanSeconds > 0 ? ` over ${spanSeconds}s` : ""})`;
+}
 
 export function emitHealerCastGapFillerEntries(
   ctx: Pick<
@@ -297,6 +315,7 @@ export function emitHealerCastGapFillerEntries(
     displayName: string;
     targetLabel: string;
     startTimeSeconds: number;
+    lastTimeSeconds: number;
     count: number;
   } | null = null;
 
@@ -304,7 +323,13 @@ export function emitHealerCastGapFillerEntries(
     if (!activeFold) return;
     const { displayName, targetLabel, startTimeSeconds, count } = activeFold;
     const targetPart = targetLabel ? ` → ${targetLabel}` : "";
-    const countPart = count > 1 ? ` (x${count})` : "";
+    // the run's span, as the spam fold prints it (pipeline T554, GH #268
+    // G1: 9d8db00a r0 `0:03 Holy Shock (x2)`, the second cast 10.7 s later)
+    const countPart = foldCountPart(
+      count,
+      startTimeSeconds,
+      activeFold.lastTimeSeconds,
+    );
     addEntry(
       startTimeSeconds,
       `${fmtTime(startTimeSeconds)}  [YOU] [CAST]   ${displayName}${countPart}${targetPart}`,
@@ -462,11 +487,11 @@ export function emitHealerCastGapFillerEntries(
           ? [...f.targets][0]
           : "";
     const targetPart = target ? ` → ${target}` : "";
-    const spanSeconds = Math.round(f.lastTimeSeconds - f.startTimeSeconds);
-    const countPart =
-      f.count > 1
-        ? ` (x${f.count}${spanSeconds > 0 ? ` over ${spanSeconds}s` : ""})`
-        : "";
+    const countPart = foldCountPart(
+      f.count,
+      f.startTimeSeconds,
+      f.lastTimeSeconds,
+    );
     addEntry(
       f.startTimeSeconds,
       `${fmtTime(f.startTimeSeconds)}  [YOU] [CAST]   ${displayName}${countPart}${targetPart}`,
@@ -881,15 +906,19 @@ export function emitHealerCastGapFillerEntries(
       if (
         activeFold &&
         activeFold.displayName === displayName &&
-        activeFold.targetLabel === targetLabel
+        activeFold.targetLabel === targetLabel &&
+        // …a run, not two casts far apart: the spam fold's gap (T554)
+        timeSeconds - activeFold.lastTimeSeconds <= SPAM_FOLD_MAX_GAP_SECONDS
       ) {
         activeFold.count++;
+        activeFold.lastTimeSeconds = timeSeconds;
       } else {
         flushFold();
         activeFold = {
           displayName,
           targetLabel,
           startTimeSeconds: timeSeconds,
+          lastTimeSeconds: timeSeconds,
           count: 1,
         };
       }
