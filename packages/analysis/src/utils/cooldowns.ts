@@ -8881,11 +8881,21 @@ function buildCooldownEntry(
     }
     // a Time Spiral free press spends no charge: not one of the window's
     // (codex review round 2: Hover 39.06 / free 40 / 40.94 s is two spends)
+    // — nor is a press whose charge a full reset gave back before this one
+    // (pipeline T526, GH #226 item 7, a8512cca r2: Consuming Fire at 34.626
+    // s, active Metamorphosis at 34.966 s with Violent Transformation, then
+    // presses at 35.256 s and 36.191 s — the press before the reset took
+    // one of the window's two slots and the second press after it was
+    // folded away, so the pool read a charge it had spent)
     const pressesInWindow = casts.filter(
       (k) =>
         pressed.has(k) &&
         !spiralFree.has(k) &&
-        c.timeSeconds - k.timeSeconds <= 2,
+        c.timeSeconds - k.timeSeconds <= 2 &&
+        !(
+          k.timeSeconds < c.timeSeconds &&
+          resetBetween(k.timeSeconds, c.timeSeconds)
+        ),
     ).length;
     // A duplicate line at the same instant is one press, not two charges
     // (codex astra review): a human's second press lands ≥ 0.485 s later

@@ -239,6 +239,19 @@ export interface IEventCooldownReduction {
     sameUseMs: number;
     singleTargetOnlyIds?: readonly string[];
   };
+  /** "Your next X refreshes its own cooldown" (pipeline T526): the unit's
+   * own buff `auraId` REMOVED on itself at most `withinMs` after its own
+   * successful cast of `byCastIds` — the cast that spent it. A removal with
+   * no such cast before it (the buff ran out) is no trigger, and the trigger
+   * is the removal's instant: the same button pressed again right after it
+   * is the press the refresh pays for, which `triggerAuraConsumed` — pairing
+   * a cast on either side of the removal and dating the use at the nearest —
+   * would read as the spender. */
+  triggerSelfBuffSpentByCast?: {
+    auraId: string;
+    byCastIds: readonly string[];
+    withinMs: number;
+  };
   /** A proc the log shows only as the unit's own SPELL_ENERGIZE row of these
    * ids (Ace Up Your Sleeve 394120: the 4 combo points and the reset are one
    * effect, logged as the energize on the press's own millisecond). */
@@ -1809,6 +1822,46 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: Number.POSITIVE_INFINITY,
     note: "Violent Transformation — entering Void Metamorphosis resets Voidblade and Soul Immolation",
   },
+  // Violent Transformation on Havoc (pipeline T526, GH #226 item 7). DB2
+  // 12.1.7.71319, Spell 452409: "$?a212612[When you activate Metamorphosis,
+  // reset the cooldown of Immolation Aura][Entering Void Metamorphosis
+  // resets the cooldown of Voidblade and Soul Immolation]" — the first
+  // branch is Havoc's (212612); the effects are dummies, as on the Devourer
+  // row above. The press is logged by its landing 200166 (Chaotic
+  // Transformation's trigger; Demonic's 162264 only changes form). The
+  // targets are the four ids Immolation Aura's pool is pressed under:
+  // 258920, A Fire Inside's 427917, Consuming Fire 452487 and its companion
+  // 456640. a8512cca r2: Immolation Aura at 24.363 s, Consuming Fire at
+  // 34.626 s, active Metamorphosis at 34.966 s, then successful presses at
+  // 35.256 s and 36.191 s — both charges back.
+  "452409:havoc": {
+    talentSpellId: "452409",
+    targets: ["258920", "427917", "452487", "456640"],
+    triggerCastIds: ["200166"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Violent Transformation (Havoc) — active Metamorphosis resets Immolation Aura",
+  },
+  // Eternal Hunt (pipeline T526, GH #226 item 7). DB2 12.1.7.71319, Spell
+  // 1270901: "Fully channeling Eye Beam causes your next Blade Dance to
+  // refresh its own cooldown"; its buff 1271092 (8 s): "Your next Blade
+  // Dance immediately refreshes its cooldown". The log shows the spend as
+  // the buff's REMOVED after the Blade Dance / Death Sweep cast: 60 files
+  // holding the buff, 1,489 removals — 761 of them 400–700 ms after such a
+  // cast, 12 inside 400 ms or at 700–1000 ms, 9 at 1–3 s, and 707 with no
+  // such cast in the 3 s before (174 of those after 7.5–8.5 s up: it ran
+  // out). 96ada059 r1: applied 31.043 s, Death Sweep 34.050 s, removed
+  // 34.604 s, Death Sweep again 34.874 s.
+  "1270901": {
+    targets: ["188499", "210152"],
+    triggerCastIds: [],
+    triggerSelfBuffSpentByCast: {
+      auraId: "1271092",
+      byCastIds: ["188499", "210152"],
+      withinMs: 1000,
+    },
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Eternal Hunt — the Blade Dance that spends its buff refreshes its own cooldown",
+  },
   // GH #200: the shared Hunt / Predator's Wake impact logs 1246169.
   // Verified in 12.1.5 and 12.1.7 with Violent Transformation and Tempered
   // Soul on Devourer. The impact returns one charge and preserves its running
@@ -2734,6 +2787,7 @@ export function eventTriggerTimesMs(
     | "ownAuraEndReturnEvidence"
     | "triggerSelfAuraAppliedIds"
     | "triggerCritHitUses"
+    | "triggerSelfBuffSpentByCast"
     | "triggerSelfAuraAppliedNoCastIds"
     | "triggerEnergizeIds"
     | "triggerCastSchoolMask"
@@ -2783,6 +2837,28 @@ export function eventTriggerTimesMs(
         out.push(e.logLine.timestamp);
   if (r.triggerCritHitUses)
     out.push(...critHitUseTimesMs(unit, r.triggerCritHitUses));
+  const spent = r.triggerSelfBuffSpentByCast;
+  if (spent) {
+    const castMs = unit.spellCastEvents
+      .filter(
+        (e) =>
+          e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          spent.byCastIds.includes(String(e.spellId)),
+      )
+      .map((e) => e.logLine.timestamp);
+    for (const e of unit.actionOut ?? [])
+      if (
+        e.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        e.destUnitId === e.srcUnitId &&
+        String(e.spellId) === spent.auraId &&
+        castMs.some(
+          (ms) =>
+            ms <= e.logLine.timestamp &&
+            e.logLine.timestamp - ms <= spent.withinMs,
+        )
+      )
+        out.push(e.logLine.timestamp);
+  }
   const uncastIds = r.triggerSelfAuraAppliedNoCastIds;
   if (uncastIds?.length) {
     const castMs = unit.spellCastEvents

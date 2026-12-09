@@ -1965,6 +1965,13 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
         ...(r.triggerSelfAuraAppliedNoCastIds ?? []),
         // pipeline T529
         ...(r.triggerCritHitUses?.hitIds ?? []),
+        // pipeline T526
+        ...(r.triggerSelfBuffSpentByCast
+          ? [
+              r.triggerSelfBuffSpentByCast.auraId,
+              ...r.triggerSelfBuffSpentByCast.byCastIds,
+            ]
+          : []),
         ...(r.triggerEnergizeIds ?? []),
         ...(r.triggerCastAppliedAuraTargets?.byCastIds ?? []),
         ...(r.triggerCastAppliedAuraTargets
