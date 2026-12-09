@@ -31,6 +31,40 @@ function scanAt(absorbMs: number): string[] {
     pid: "4",
     reaction: 2,
     info: {},
+    // the warlock pressed Dark Pact at 2:50 (its aura up 2:50–3:05): the
+    // shield is the target's own pressed one, as the producer's
+    // `ownShieldAbsorbedIn` requires (pipeline T511, ruling F20's span)
+    spellCastEvents: [
+      {
+        spellId: DARK_PACT,
+        spellName: "Dark Pact",
+        srcUnitId: "w",
+        destUnitId: "0000000000000000",
+        logLine: {
+          event: LogEvent.SPELL_CAST_SUCCESS,
+          timestamp: START + 170_000,
+          parameters: [],
+        },
+      },
+    ],
+    auraEvents: [
+      [LogEvent.SPELL_AURA_APPLIED, 170_000],
+      [LogEvent.SPELL_AURA_REMOVED, 185_000],
+    ].map(([event, atMs]) => ({
+      spellId: DARK_PACT,
+      spellName: "Dark Pact",
+      srcUnitId: "w",
+      srcUnitName: "Lock",
+      destUnitId: "w",
+      destUnitName: "Lock",
+      timestamp: START + (atMs as number),
+      logLine: {
+        event,
+        timestamp: START + (atMs as number),
+        parameters: [],
+      },
+      auraType: "BUFF",
+    })),
     absorbsIn: [
       {
         timestamp: START + absorbMs,
