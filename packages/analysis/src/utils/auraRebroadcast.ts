@@ -208,6 +208,96 @@ export const REAPPLYING_CAST_IDS_BY_AURA: Readonly<
 };
 
 /**
+ * Pipeline T540 (GH #251 item 7): an aura a HIT of its source re-applies —
+ * no cast row leads the pair, the hit's own row stands beside it. The keys
+ * are the aura, the values that source's hit ids.
+ *
+ *  - Rune of Lingering 1287663 (8 s) ← Rune of Unleashed Fire 1286970 and
+ *    Rune of Void-Touched Orbs 1286716, on the unit they strike. Read on
+ *    the raw rows (634eaf20 r3): every APPLIED and every native REFRESH of
+ *    the rune has the source's 1286970 hit on that unit in its
+ *    millisecond. The issue's count, 1,863 raw logs: 133 REMOVED → APPLIED
+ *    pairs of one source on one unit, 117 with an Unleashed Fire hit or
+ *    absorbed hit beside them, 8 with a Void-Touched Orbs hit (those 8
+ *    also carry a native REFRESH), 8 with neither; one pair at 96.944 s
+ *    with its hit at 96.945 s ticked to 103.948 s and closed at 104.954 s,
+ *    8 s from the pair. A pair with no hit beside it stays one aura.
+ *
+ * `hitBacksReapplication` reads it; `withReapplicationRefreshes` applies
+ * it for a caller that passes the hits (the interval builder does). Hand
+ * list: registered in curatedIdRegistry.
+ */
+export const REAPPLYING_HIT_IDS_BY_AURA: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "1287663": ["1286970", "1286716"],
+};
+
+/** How far from a pair's APPLIED the hit that re-applied the aura is
+ * logged, either side (`REAPPLYING_HIT_IDS_BY_AURA`; observed 0–1 ms). */
+export const REAPPLY_HIT_PAIR_MS = 50;
+
+/**
+ * T540: is a re-broadcast pair's APPLIED a re-application by a hit — a
+ * landed hit (SPELL_DAMAGE, or a SPELL_MISSED a shield ABSORBed) of a
+ * `REAPPLYING_HIT_IDS_BY_AURA` spell from the aura's source on that unit
+ * within `REAPPLY_HIT_PAIR_MS`. `hits` are that source's hit rows.
+ */
+export function hitBacksReapplication(
+  applied: {
+    spellId?: string | null;
+    destUnitId?: string;
+    timestamp: number;
+  },
+  hits:
+    | ReadonlyArray<{
+        spellId?: string | null;
+        destUnitId?: string;
+        missType?: string;
+        logLine: { event: string; timestamp: number };
+      }>
+    | undefined,
+): boolean {
+  const ids = applied.spellId
+    ? REAPPLYING_HIT_IDS_BY_AURA[applied.spellId]
+    : undefined;
+  if (!ids || !hits) return false;
+  return hits.some(
+    (h) =>
+      !!h.spellId &&
+      ids.includes(h.spellId) &&
+      h.destUnitId === applied.destUnitId &&
+      (h.logLine.event === LogEvent.SPELL_DAMAGE ||
+        (h.logLine.event === LogEvent.SPELL_MISSED &&
+          h.missType === "ABSORB")) &&
+      Math.abs(h.logLine.timestamp - applied.timestamp) <= REAPPLY_HIT_PAIR_MS,
+  );
+}
+
+/**
+ * Pipeline T540 (GH #251 item 9): a DoT whose successful re-press on its
+ * own copy can write no aura row at all — no REFRESH, no REMOVED + APPLIED
+ * pair. Agony 980 at its stack cap: the issue's count has 2,569 of 5,490
+ * same-target re-presses with no APPLIED / REFRESH beside them (98 of 149
+ * on 61 local logs, t540Count), and of 66 clean stretches with a logged
+ * close, 31 close on the re-press + 18 s + the carried share (± 0.18 s),
+ * none on the length from the first application.
+ *
+ * Read narrowly: only for an end the log never showed, and only when the
+ * source's ticks already ran past the cap from the run's last stating row
+ * — then such a press inside the cap restarts the length
+ * (the interval builder's `silentRepressCapS`), as a REFRESH row would have. A run with a logged
+ * end, or one that stopped ticking inside its cap, reads as before. Hand
+ * list: registered in curatedIdRegistry.
+ */
+export const SILENT_REPRESS_AURAS: ReadonlySet<string> = new Set(["980"]);
+
+/** How near a re-press its aura row, or the row refusing it, is logged
+ * (`SILENT_REPRESS_AURAS`): a press this close after the run's last stating
+ * row is that row's own. */
+export const SILENT_REPRESS_ROW_MS = 100;
+
+/**
  * Pipeline T343: an aura that re-applies itself when it runs out — the pair
  * has no cast, and sits on the end of the copy it replaces. `lengthMs` is
  * the aura's length with no refresh behind it (asserted equal to
@@ -353,6 +443,9 @@ export function castBacksReapplication(
  * refreshed: its APPLIED + the aura's length. A copy a REFRESH (or an
  * earlier re-application) re-anchored has an end this module cannot price,
  * and its pairs stay one aura.
+ *
+ * T540: so is a pair a hit of the source re-applied
+ * (`hitBacksReapplication`), for a caller that passes `hitsOf`.
  */
 export function withReapplicationRefreshes<
   T extends {
@@ -373,6 +466,11 @@ export function withReapplicationRefreshes<
         logLine: { event: string; timestamp: number; lineIndex?: number };
       }>
     | undefined,
+  /** a source's landed hit rows, for an aura a hit re-applies
+   * (`hitBacksReapplication`, T540); absent: no pair re-anchors on a hit */
+  hitsOf?: (
+    srcUnitId: string | undefined,
+  ) => Parameters<typeof hitBacksReapplication>[1],
 ): readonly T[] {
   const pairs = rebroadcastPairs(events);
   if (pairs.length === 0) return events;
@@ -380,7 +478,14 @@ export function withReapplicationRefreshes<
   const taken = new Set<T>();
   const unbacked: Array<[applied: T, removed: T]> = [];
   for (const [a, half] of pairs) {
-    if (!castBacksReapplication(a, castsOf(a.srcUnitId))) {
+    if (
+      !castBacksReapplication(a, castsOf(a.srcUnitId)) &&
+      !(
+        !!a.spellId &&
+        !!REAPPLYING_HIT_IDS_BY_AURA[a.spellId] &&
+        hitBacksReapplication(a, hitsOf?.(a.srcUnitId))
+      )
+    ) {
       if (a.spellId && EXPIRY_REAPPLYING_AURAS[a.spellId])
         unbacked.push([a, half]);
       continue;

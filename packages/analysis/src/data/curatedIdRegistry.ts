@@ -68,6 +68,8 @@ import {
 import {
   EXPIRY_REAPPLYING_AURAS,
   REAPPLYING_CAST_IDS_BY_AURA,
+  REAPPLYING_HIT_IDS_BY_AURA,
+  SILENT_REPRESS_AURAS,
 } from "../utils/auraRebroadcast";
 import { CASTER_SIDE_LINK_AURA_IDS } from "../utils/brokenRowBreaker";
 import {
@@ -1445,6 +1447,14 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ]),
   t("EXPIRY_REAPPLYING_AURAS", "utils/auraRebroadcast.ts", "aura", () =>
     keys(EXPIRY_REAPPLYING_AURAS),
+  ),
+  // T540 (GH #251): an aura a hit re-applies; a re-press with no aura row
+  t("REAPPLYING_HIT_IDS_BY_AURA", "utils/auraRebroadcast.ts", "mixed", () => [
+    ...keys(REAPPLYING_HIT_IDS_BY_AURA),
+    ...Object.values(REAPPLYING_HIT_IDS_BY_AURA).flat(),
+  ]),
+  t("SILENT_REPRESS_AURAS", "utils/auraRebroadcast.ts", "aura", () =>
+    set(SILENT_REPRESS_AURAS),
   ),
   t("NO_FIXED_DURATION_IDS", "utils/buffDuration.ts", "cast", () =>
     set(NO_FIXED_DURATION_IDS),

@@ -12,6 +12,8 @@ import { analysisDataReady } from "../data/ensure";
 import { CC_DURATION_TALENT_MODIFIERS } from "../data/spellEffectData";
 import {
   dropAuraRebroadcasts,
+  SILENT_REPRESS_AURAS,
+  SILENT_REPRESS_ROW_MS,
   supersededAuraBreaks,
   withReapplicationRefreshes,
 } from "./auraRebroadcast";
@@ -845,6 +847,46 @@ export function buildAuraIntervalsUncached(
         last = at;
     return last;
   };
+  /** `SILENT_REPRESS_AURAS`: where the open run's cap lies once the
+   * source's successful casts of the aura on this unit since its last
+   * stating row are read as refreshes — each one inside the cap running
+   * then restarts the length and carries over what was left, at most the
+   * pandemic share. Undefined with no such cast. */
+  const silentRepressCapS = (
+    spellId: string,
+    o: Open,
+    capS: number,
+  ): number | undefined => {
+    if (!SILENT_REPRESS_AURAS.has(spellId)) return undefined;
+    const lengthS = capS - o.lastSeenS;
+    const presses = (casterOf(o.srcUnitId)?.spellCastEvents ?? [])
+      .filter(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          c.spellId === spellId &&
+          c.destUnitId === unit.id,
+      )
+      .map((c) => c.logLine.timestamp)
+      .sort((a, b) => a - b);
+    let cap = capS;
+    for (const ms of presses) {
+      const at = rel(ms);
+      if (at <= o.lastSeenS + SILENT_REPRESS_ROW_MS / 1000 || at > cap) continue;
+      // a press the unit refused (immune, reflected, missed) refreshes nothing
+      if (
+        (unit.missesIn ?? []).some(
+          (m) =>
+            m.logLine.event === LogEvent.SPELL_MISSED &&
+            m.spellId === spellId &&
+            m.srcUnitId === o.srcUnitId &&
+            Math.abs(m.logLine.timestamp - ms) <= SILENT_REPRESS_ROW_MS,
+        )
+      )
+        continue;
+      cap = at + lengthS + Math.min(cap - at, lengthS * PANDEMIC_CARRY_SHARE);
+    }
+    return cap > capS ? cap : undefined;
+  };
   /** Where the evidence carries an end the log never showed, past its cap:
    * the later of the source's last tick and the last accepted re-statement. */
   const carriedPastCap = (
@@ -855,6 +897,8 @@ export function buildAuraIntervalsUncached(
     untilS: number,
   ): number | undefined => {
     const tick = lastTickIn(key, capS, untilS);
+    const repressed =
+      tick === undefined ? undefined : silentRepressCapS(spellId, o, capS);
     // GH #238: these heal rows are a lower bound on an unobserved end.
     // The next application still gets the existing re-statement checks.
     const heal = PERIODIC_HEAL_LOWER_BOUND_IDS.has(spellId)
@@ -866,6 +910,7 @@ export function buildAuraIntervalsUncached(
       heal ?? capS,
       effect ?? capS,
       o.restatedS ?? capS,
+      repressed === undefined ? capS : Math.min(repressed, untilS, durationS),
     );
     return seenThrough > capS ? seenThrough : undefined;
   };
@@ -972,6 +1017,13 @@ export function buildAuraIntervalsUncached(
       (src) =>
         (casterOf(src) ?? (src ? combat.units?.[src] : undefined))
           ?.spellCastEvents,
+      // T540: the holder's own rows of what that source landed on it
+      (src) =>
+        src === undefined
+          ? undefined
+          : [...(unit.damageIn ?? []), ...(unit.missesIn ?? [])].filter(
+              (h) => h.srcUnitId === src,
+            ),
     ),
   )
     .filter((a) => a.destUnitId === unit.id && a.spellId && !notTheEnd.has(a))
