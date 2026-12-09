@@ -968,6 +968,10 @@ export function createAnalysisService(deps: {
     });
 
     const finish = (result: AnalysisResult, record = false) => {
+      // Read before clearRunning() reaps the generation: a run cancelled or
+      // superseded between its last stream check and here is not a
+      // successful report for the match record (below).
+      const stillCurrent = isCurrent(input.matchId, myGen);
       clearRunning();
       const dir = join(deps.matchesDir, input.matchId);
       // One instant for the slot and for the match record's head, so the two
@@ -1023,7 +1027,7 @@ export function createAnalysisService(deps: {
       // had nothing to coach. A no-client or bad-json fallback, an error and
       // a cancelled run never reach here with `record`, so the previous
       // successful report stays. Best-effort like the ledger write below.
-      if (record) {
+      if (record && stillCurrent) {
         try {
           writeMatchAudit(deps.matchesDir, input.matchId, {
             auditedAt: finishedAt,
@@ -1571,7 +1575,8 @@ export function createAnalysisService(deps: {
         renameSync(tmp, cachedPath);
         // The match record's head follows (GH #262): its findings are "as
         // finally shown", and the deep dive just changed what this report
-        // shows. Only when the head is still this very report -- same
+        // shows. Only when the head is still this very report -- the slot's
+        // own instant (run() stamps the slot and the head with one), same
         // backend and model, the findings this round deepened; a newer
         // report (another language's, another model's) is left alone. Not a
         // new report: `auditedAt` stays.
@@ -1580,6 +1585,7 @@ export function createAnalysisService(deps: {
           updateMatchRecord(deps.matchesDir, input.matchId, (r) =>
             r.audit &&
             split &&
+            r.audit.auditedAt === slot.createdAt &&
             r.audit.backend === split.backend &&
             r.audit.model === split.model &&
             sameFindings(r.audit.findings, input.findings)

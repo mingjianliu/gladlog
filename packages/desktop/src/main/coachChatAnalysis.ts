@@ -49,55 +49,97 @@ export function chatEventMenu(evidence: ChatEvidence | undefined): string {
     .join("\n");
 }
 
-// The block, with the code fence a model may put around it despite the
-// instruction. Greedy up to the LAST close tag after the LAST open tag.
-const FENCE_OPEN = "(?:```[a-zA-Z]*[ \\t]*\\r?\\n)?[ \\t]*";
-const FENCE_CLOSE = "[ \\t]*(?:\\r?\\n```)?";
+// A code fence line a model may put around the block despite the instruction.
+const FENCE_BEFORE = /(?:```[a-zA-Z]*[ \t]*\r?\n)?[ \t]*$/;
+const FENCE_AFTER = /^[ \t]*(?:\r?\n```)?/;
+
+const parsesAsArray = (text: string): unknown[] | null => {
+  try {
+    const v: unknown = JSON.parse(text.trim());
+    return Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+};
 
 /**
- * Split a reply into the answer the player sees and the raw block content.
- * The last opening tag starts the block; everything from it (and a fence
- * line directly before it) to the end of the reply is not part of the
- * answer, whether or not the block closes -- a half-written block must not
- * reach the screen. `block` is null when the reply has no opening tag, or
- * the tag never closes.
+ * Split a reply into the answer the player sees and the block content.
+ *
+ * A block is an opening tag, a JSON array, and a closing tag: the tags alone
+ * do not make one, so the tag quoted inside the answer (or inside a step's
+ * own text) is not mistaken for a delimiter. Every such block is cut out of
+ * the answer, with a fence line around it, and their steps are joined in
+ * order (`block` is one JSON array). Something that starts like a block --
+ * an opening tag followed by `[` or `{` -- but never becomes readable JSON
+ * is cut out too, up to its last closing tag or the end of the reply: a
+ * half-written or garbled block must not reach the screen, and gives no
+ * steps. `block` is null when the reply has no readable block.
  */
 export function splitAnalysisBlock(reply: string): {
   answer: string;
   block: string | null;
 } {
-  const open = reply.lastIndexOf(ANALYSIS_BLOCK_OPEN);
-  if (open === -1) return { answer: reply, block: null };
-  const head = reply
-    .slice(0, open)
-    .replace(new RegExp(`${FENCE_OPEN}$`), "")
-    .trimEnd();
-  const rest = reply.slice(open + ANALYSIS_BLOCK_OPEN.length);
-  const close = rest.lastIndexOf(ANALYSIS_BLOCK_CLOSE);
-  if (close === -1) return { answer: head, block: null };
-  // Text after the block ("nothing after it" was not followed) stays part of
-  // the answer; a closing fence line is dropped.
-  const tail = rest
-    .slice(close + ANALYSIS_BLOCK_CLOSE.length)
-    .replace(new RegExp(`^${FENCE_CLOSE}`), "")
-    .trim();
-  return {
-    answer: tail ? `${head}\n\n${tail}` : head,
-    block: rest.slice(0, close),
-  };
+  const steps: unknown[] = [];
+  let found = false;
+  let answer = "";
+  let rest = reply;
+  for (;;) {
+    const open = rest.indexOf(ANALYSIS_BLOCK_OPEN);
+    if (open === -1) break;
+    const body = rest.slice(open + ANALYSIS_BLOCK_OPEN.length);
+    // The nearest closing tag that leaves a JSON array in between.
+    let end = -1;
+    let parsed: unknown[] | null = null;
+    for (
+      let close = body.indexOf(ANALYSIS_BLOCK_CLOSE);
+      close !== -1;
+      close = body.indexOf(ANALYSIS_BLOCK_CLOSE, close + 1)
+    ) {
+      parsed = parsesAsArray(body.slice(0, close));
+      if (parsed) {
+        end = close + ANALYSIS_BLOCK_CLOSE.length;
+        break;
+      }
+    }
+    if (!parsed && /^\s*[[{]/.test(body)) {
+      // Meant as a block, unreadable: drop it whole.
+      const lastClose = body.lastIndexOf(ANALYSIS_BLOCK_CLOSE);
+      end =
+        lastClose === -1
+          ? body.length
+          : lastClose + ANALYSIS_BLOCK_CLOSE.length;
+    }
+    if (end === -1) {
+      // The tag as plain text: it stays in the answer.
+      answer += rest.slice(0, open + ANALYSIS_BLOCK_OPEN.length);
+      rest = body;
+      continue;
+    }
+    if (parsed) {
+      found = true;
+      steps.push(...parsed);
+    }
+    answer += rest.slice(0, open).replace(FENCE_BEFORE, "");
+    rest = body.slice(end).replace(FENCE_AFTER, "");
+  }
+  answer = (answer + rest).replace(/\n{3,}/g, "\n\n").trim();
+  return { answer, block: found ? JSON.stringify(steps) : null };
 }
 
-/** A cited unit is one of the match's players: the name as given, or its
- * part before the realm (`Name-Realm`). Returns the match's own spelling. */
+/**
+ * A cited unit is one of the match's players: the name exactly as the match
+ * has it, or -- when the citation gives no realm -- the bare name, provided
+ * it names exactly one player. A name with a realm that is not on the roster
+ * is nobody, never "the first player called that". Returns the match's own
+ * spelling.
+ */
 function matchUnit(name: string, unitNames: readonly string[]): string | null {
   const wanted = name.trim();
   if (!wanted) return null;
-  const bare = (n: string) => n.split("-")[0];
-  return (
-    unitNames.find((n) => n === wanted) ??
-    unitNames.find((n) => bare(n) === bare(wanted)) ??
-    null
-  );
+  if (unitNames.includes(wanted)) return wanted;
+  if (wanted.includes("-")) return null;
+  const sameBare = unitNames.filter((n) => n.split("-")[0] === wanted);
+  return sameBare.length === 1 ? sameBare[0]! : null;
 }
 
 function toRef(raw: unknown, evidence: ChatEvidence): EvidenceRef | null {
@@ -166,6 +208,16 @@ export function parseAnalysisSteps(
 /** The evidence as it crossed the IPC boundary (untyped there): the parts
  * with the right shape, or undefined when it is not usable at all. */
 export function readChatEvidence(v: unknown): ChatEvidence | undefined {
+  try {
+    return readChatEvidenceUnsafe(v);
+  } catch {
+    // Evidence is optional: whatever is wrong with it, the question is
+    // still answered, without citations.
+    return undefined;
+  }
+}
+
+function readChatEvidenceUnsafe(v: unknown): ChatEvidence | undefined {
   if (typeof v !== "object" || v === null) return undefined;
   const e = v as Record<string, unknown>;
   if (

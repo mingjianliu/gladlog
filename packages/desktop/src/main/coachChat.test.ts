@@ -492,3 +492,26 @@ it("每场记录(#262):播种新 session 时把事件菜单和块指令一起发
     { text: "s", evidenceRefs: [{ kind: "event", eventId: "death:a:30" }] },
   ]);
 });
+
+it("每场记录(#262):问题不是文字(IPC 不带类型)→ 拒绝,不调后端,不写线程和记录", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-"));
+  seedAnalysisCache(dir, "m1", { sessionId: "sid-a" });
+  const chatRunner = vi.fn(async (_params?: unknown) => "答");
+  const svc = createCoachChatService({
+    getSettings: settings,
+    matchesDir: dir,
+    chatRunner: chatRunner as never,
+  });
+  await svc.send({ matchId: "m1", question: "一", lang: "zh", evidence });
+  const r = await svc.send({
+    matchId: "m1",
+    question: 7 as unknown as string,
+    lang: "zh",
+    evidence,
+  });
+  expect(r.status).toBe("error");
+  expect(chatRunner).toHaveBeenCalledTimes(1);
+  expect(readMatchRecord(dir, "m1")!.turns.map((t) => t.question)).toEqual([
+    "一",
+  ]);
+});

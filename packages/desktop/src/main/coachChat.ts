@@ -352,6 +352,10 @@ export function createCoachChatService(deps: {
       // The thread written below is this language's: a question (and seed)
       // pinned in another language, or untagged, must not land in it.
       if (input.lang !== lang) return { status: "lang-mismatch" };
+      // The input crosses the IPC untyped; a question that is not text would
+      // be written into the thread and the match record as-is.
+      if (typeof input.question !== "string")
+        return { status: "error", message: "question must be a string" };
       if (inFlight.has(input.matchId)) return { status: "busy" };
       const askedAt = Date.now();
       const evidence = readChatEvidence(input.evidence);

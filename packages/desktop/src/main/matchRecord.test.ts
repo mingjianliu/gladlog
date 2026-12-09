@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -153,4 +154,22 @@ it("别的比赛的记录(matchId 对不上)不当作本场记录", () => {
     JSON.stringify({ schemaVersion: 1, matchId: "m2", audit: null, turns: [] }),
   );
   expect(readMatchRecord(d, "m1")).toBeNull();
+});
+
+it("文件在但读不出来:不挪走、不覆盖", () => {
+  if (process.platform === "win32" || process.getuid?.() === 0) return;
+  const d = dir();
+  mkdirSync(join(d, "m1"), { recursive: true });
+  const p = matchRecordPath(d, "m1");
+  const newer = JSON.stringify({ schemaVersion: 2, matchId: "m1" });
+  writeFileSync(p, newer);
+  chmodSync(p, 0o000);
+  try {
+    expect(readMatchRecord(d, "m1")).toBeNull();
+    expect(appendMatchTurn(d, "m1", turn("t1"))).toBe(false);
+    expect(existsSync(`${p}.invalid`)).toBe(false);
+  } finally {
+    chmodSync(p, 0o644);
+  }
+  expect(readFileSync(p, "utf-8")).toBe(newer);
 });

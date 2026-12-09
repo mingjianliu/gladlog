@@ -21,6 +21,7 @@ export type ChatEvidence = {
   events: Array<{ id: string; type: string; t?: string; unitNames: string[] }>;
   /** Names of the match's players, as the match context writes them. */
   unitNames: string[];
-  /** Length of the match in seconds: a cited span lies inside it. */
+  /** Length of the analysed span in seconds (the match up to where the
+   * round was over): a cited span lies inside it. */
   durationS: number;
 };

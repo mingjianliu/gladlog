@@ -41,18 +41,32 @@ const reply = (title: string) =>
  * key the test sets between runs. */
 function harness() {
   const dir = mkdtempSync(join(tmpdir(), "gl-record-"));
-  const state: { text: string; fail: boolean; key: string | null } = {
+  const state: {
+    text: string;
+    fail: boolean;
+    key: string | null;
+    language: "zh" | "en";
+    /** Runs when the stream has handed out its last piece. */
+    afterStream: (() => void) | null;
+  } = {
     text: "[]",
     fail: false,
     key: "k",
+    language: "zh",
+    afterStream: null,
   };
   const emitted: Array<{ ch: string; p: unknown }> = [];
   const s = createAnalysisService({
-    getSettings: () => ({ anthropicApiKey: state.key, wowDirectory: null }),
+    getSettings: () => ({
+      anthropicApiKey: state.key,
+      wowDirectory: null,
+      language: state.language,
+    }),
     clientFactory: () => ({
       async *stream() {
         if (state.fail) throw new Error("backend down");
         yield { delta: state.text };
+        state.afterStream?.();
       },
     }),
     matchesDir: dir,
@@ -205,5 +219,94 @@ describe("每场记录的页首(#262)", () => {
     );
     expect(deepened.auditedAt).toBe(first.auditedAt);
     expect(deepened.backend).toBe(first.backend);
+  });
+
+  it("跑完之前被取消的分析不进页首(取消时机逐个微任务试)", async () => {
+    // The gap that matters is a few microtasks wide: after the stream's
+    // last generation check, before run() reaches finish(). Try every depth.
+    // A cancel that lands before finish() emitted `done` cancelled the run;
+    // one that lands after it cancelled nothing.
+    let cancelledBeforeDone = 0;
+    for (let depth = 0; depth <= 8; depth++) {
+      const h = harness();
+      h.state.text = reply("Kept");
+      await h.s.run(input);
+      const before = readMatchRecord(h.dir, "m1");
+      h.emitted.length = 0;
+      h.state.text = reply("Cancelled");
+      h.state.afterStream = () => {
+        let p = Promise.resolve();
+        for (let i = 0; i < depth; i++) p = p.then(() => {});
+        void p.then(() => {
+          h.emitted.push({ ch: "test:cancel", p: null });
+          return h.s.cancel("m1");
+        });
+      };
+      await h.s.run(input);
+      await new Promise((r) => setTimeout(r, 0));
+      const order = h.emitted.map((e) => e.ch);
+      const done = order.indexOf("gladlog:analysis:done");
+      if (done !== -1 && order.indexOf("test:cancel") > done) continue;
+      if (done !== -1) cancelledBeforeDone++;
+      expect(readMatchRecord(h.dir, "m1"), `depth ${depth}`).toEqual(before);
+    }
+    // at least one depth really hit the gap (done emitted after the cancel)
+    expect(cancelledBeforeDone).toBeGreaterThan(0);
+  });
+
+  it("深挖旧语言的槽:页首已是另一种语言的新报告(同模型、同 findings)就不动", async () => {
+    const h = harness();
+    const pack = {
+      findingIndex: 0,
+      anchorFrom: 0,
+      anchorTo: 30,
+      items: [
+        {
+          key: "p1",
+          kind: "cc" as const,
+          t: 28,
+          label: "Fear → Healer(4.0s)",
+          unitNames: ["Healer-R"],
+          facts: { t: "28", spell: "Fear", duration: "4.0" },
+        },
+      ],
+      facts: { "p1.t": "28", "p1.spell": "Fear", "p1.duration": "4.0" },
+    };
+    h.state.language = "en";
+    h.state.text = reply("Death");
+    await h.s.run(input);
+    const en = readMatchRecord(h.dir, "m1")!.audit!;
+    await new Promise((r) => setTimeout(r, 5));
+    h.state.language = "zh";
+    await h.s.run(input);
+    const zh = readMatchRecord(h.dir, "m1")!.audit!;
+    expect(zh.auditedAt).toBeGreaterThan(en.auditedAt);
+    expect(zh.findings).toEqual(en.findings);
+
+    h.state.language = "en";
+    h.state.text = JSON.stringify([
+      {
+        findingIndex: 0,
+        deepDive: "At {{p1.t}}s the healer ate {{p1.spell}}. Swap earlier.",
+        citedKeys: ["p1"],
+      },
+    ]);
+    h.emitted.length = 0;
+    await h.s.deepen({
+      contentLang: "en" as const,
+      matchId: "m1",
+      findings: en.findings,
+      packs: [pack] as never,
+      spec: "Discipline Priest",
+    });
+    // the English slot was deepened...
+    const done = h.emitted
+      .filter((e) => e.ch === "gladlog:analysis:done")
+      .pop()!;
+    expect((done.p as { result: { deepened?: boolean } }).result.deepened).toBe(
+      true,
+    );
+    // ...and the head, the Chinese report, is as it was
+    expect(readMatchRecord(h.dir, "m1")!.audit).toEqual(zh);
   });
 });

@@ -337,3 +337,33 @@ it("教练回复按 Markdown 渲染;用户自己的提问保持纯文本", async
   // The user's own turn is not re-interpreted as markup.
   expect(screen.getByText("我的 **问题** 就这么写的")).toBeTruthy();
 });
+
+it("请求还没到 main 时按停止(#262:发送前要先备好可引用清单):不再发出,问题还给草稿", async () => {
+  let sends = 0;
+  stubChat(
+    {
+      status: "ready",
+      backend: "claudeCli",
+      model: "sonnet",
+      messages: [],
+      busy: false,
+    },
+    async () => {
+      sends++;
+      return { status: "ok", reply: "答" };
+    },
+  );
+  render(<CoachChatCard source={src} matchId="m1" />);
+  const input = await screen.findByRole("textbox");
+  fireEvent.change(input, { target: { value: "问题A" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  // still preparing: nothing has been sent to main yet
+  expect(sends).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "停止" }));
+  await screen.findByRole("button", { name: "发送" });
+  expect(sends).toBe(0);
+  expect(screen.queryByText(/发送失败/)).toBeNull();
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
+    "问题A",
+  );
+});

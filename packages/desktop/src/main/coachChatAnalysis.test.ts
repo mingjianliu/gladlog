@@ -135,3 +135,61 @@ it("IPC 过来的清单只留形状对的部分;整体不对就当没有", () =>
     durationS: 10,
   });
 });
+
+it("两个连着的块:都从正文里去掉,步骤按顺序合并", () => {
+  const r = splitAnalysisBlock(
+    `回答\n${block([{ text: "一", evidence: [] }])}\n${block([{ text: "二", evidence: [] }])}`,
+  );
+  expect(r.answer).toBe("回答");
+  expect(JSON.parse(r.block!)).toEqual([
+    { text: "一", evidence: [] },
+    { text: "二", evidence: [] },
+  ]);
+});
+
+it("正文里提到标记本身:不当成块,后面的话不被截掉", () => {
+  const reply = "A literal `<analysis-steps>` marks the start of the block.";
+  expect(splitAnalysisBlock(reply)).toEqual({ answer: reply, block: null });
+  const r = splitAnalysisBlock(`${reply}\n\n${block([])}`);
+  expect(r).toEqual({ answer: reply, block: "[]" });
+});
+
+it("步骤文本里带着标记:整块照样读出来,正文不漏 JSON", () => {
+  const steps = [
+    {
+      text: "the <analysis-steps> tag and </analysis-steps> too",
+      evidence: [],
+    },
+  ];
+  const r = splitAnalysisBlock(`回答\n${block(steps)}`);
+  expect(r.answer).toBe("回答");
+  expect(JSON.parse(r.block!)).toEqual(steps);
+});
+
+it("同名不同服:带服务器名必须完全对上;不带服务器名要只对上一个人", () => {
+  const ev: ChatEvidence = {
+    events: [],
+    unitNames: ["Alex-One", "Alex-Two", "Solo-Realm-CN"],
+    durationS: 60,
+  };
+  const cite = (unit: string) =>
+    parseAnalysisSteps(
+      JSON.stringify([{ text: "s", evidence: [{ unit, from: 1, to: 2 }] }]),
+      ev,
+    )[0]!.evidenceRefs;
+  expect(cite("Alex-Missing")).toEqual([]);
+  expect(cite("Alex")).toEqual([]);
+  expect(cite("Alex-Two")).toEqual([
+    { kind: "hpRange", unit: "Alex-Two", startS: 1, endS: 2 },
+  ]);
+  expect(cite("Solo")).toEqual([
+    { kind: "hpRange", unit: "Solo-Realm-CN", startS: 1, endS: 2 },
+  ]);
+});
+
+it("清单的形状再怪也不抛:当作没有清单", () => {
+  const events = Object.assign([{ id: "a", type: "death" }], { flatMap: 7 });
+  expect(
+    readChatEvidence({ events, unitNames: [], durationS: 1 }),
+  ).toBeUndefined();
+});

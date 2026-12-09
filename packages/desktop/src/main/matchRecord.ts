@@ -30,14 +30,22 @@ type Loaded =
   | { status: "ok"; record: MatchRecord }
   | { status: "missing" }
   | { status: "newer" }
-  | { status: "invalid" };
+  | { status: "invalid" }
+  // The file is there and could not be read: nothing is known about it.
+  | { status: "unreadable" };
 
 function load(matchesDir: string, matchId: string): Loaded {
   const p = matchRecordPath(matchesDir, matchId);
   if (!existsSync(p)) return { status: "missing" };
+  let text: string;
+  try {
+    text = readFileSync(p, "utf-8");
+  } catch {
+    return { status: "unreadable" };
+  }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(p, "utf-8"));
+    raw = JSON.parse(text);
   } catch {
     return { status: "invalid" };
   }
@@ -62,8 +70,9 @@ export function readMatchRecord(
  * (an empty one when the match has none yet) and returns the next, or null
  * to leave the file as it is. Returns whether a record was written.
  *
- * A record written by a newer app is never overwritten (returns false). A
- * file that is not a record is moved aside to `matchRecord.json.invalid`
+ * A record written by a newer app is never overwritten, and neither is a
+ * file that could not be read (both return false). A file that was read and
+ * is not a record is moved aside to `matchRecord.json.invalid`
  * before the fresh record replaces it, so nothing a person might want to
  * recover is destroyed. Throws on a failed write; both callers treat the
  * record as best-effort and catch.
@@ -74,7 +83,7 @@ export function updateMatchRecord(
   change: (current: MatchRecord) => MatchRecord | null,
 ): boolean {
   const l = load(matchesDir, matchId);
-  if (l.status === "newer") return false;
+  if (l.status === "newer" || l.status === "unreadable") return false;
   const next = change(l.status === "ok" ? l.record : emptyMatchRecord(matchId));
   if (!next) return false;
   mkdirSync(join(matchesDir, matchId), { recursive: true });

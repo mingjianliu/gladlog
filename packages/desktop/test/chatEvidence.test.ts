@@ -4,6 +4,11 @@ import { beforeAll, expect, it } from "vitest";
 import { buildAnalysisInput } from "../src/renderer/src/report/derive/analysisInput";
 import { buildChatEvidence } from "../src/renderer/src/report/derive/chatEvidence";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
+import {
+  ROUND_END_DEATH_S,
+  roundEndFixture,
+  SOLO_SHUFFLE,
+} from "./fixtures/roundEndFixture";
 
 const m = loadRealMatchFixture();
 
@@ -31,4 +36,17 @@ it("坏 source 不抛,返回 null", () => {
   expect(
     buildChatEvidence({ units: null } as unknown as typeof m, "bad"),
   ).toBeNull();
+});
+
+it("可引用的血线区间止于分析到的那一段:3v3 在第一个没换掉的阵亡处结束,之后教练没看过", () => {
+  const whole = buildChatEvidence(m, "fix-1")!.durationS;
+  const cut = buildChatEvidence(roundEndFixture("3v3"), "fix-2")!.durationS;
+  // Solo Shuffle keeps its span (arenaLeave.ts: its readers stop at the
+  // round's death themselves), exactly as the match context does.
+  const shuffle = buildChatEvidence(roundEndFixture(SOLO_SHUFFLE), "fix-3")!;
+  expect({ whole, cut, shuffle: shuffle.durationS }).toEqual({
+    whole: 90,
+    cut: ROUND_END_DEATH_S,
+    shuffle: 90,
+  });
 });

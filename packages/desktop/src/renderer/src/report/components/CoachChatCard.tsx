@@ -61,6 +61,11 @@ export function CoachChatCard({
   const [draft, setDraft] = useState("");
   const [available, setAvailable] = useState(true);
   const msgsRef = useRef<HTMLDivElement | null>(null);
+  // "Stop" pressed during this send. main can only cancel a request it has;
+  // while doSend is still preparing one (loading the analysis tables,
+  // building the evidence or the seed) the press is remembered here and
+  // checked before each call to main.
+  const stoppedRef = useRef(false);
 
   async function refresh() {
     try {
@@ -120,6 +125,15 @@ export function CoachChatCard({
     // thread it would write -- a switch mid-flight must not put this
     // question, or a seed from the other language, into the new thread.
     const sendLang: Language = lang;
+    stoppedRef.current = false;
+    // Same outcome as a stop main reports (see the branch below).
+    const stoppedEarly = () => {
+      if (!stoppedRef.current) return false;
+      if (fromDraft) setDraft(question);
+      else setFailed(question);
+      setPending(null);
+      return true;
+    };
     setPending(question);
     setFailed(null);
     // Fix for the in-flight draft being wiped (final review F6a): the clear
@@ -142,6 +156,7 @@ export function CoachChatCard({
       } catch {
         /* the question is still sent */
       }
+      if (stoppedEarly()) return;
       let r = await bridge().chat.send({
         matchId,
         question,
@@ -168,6 +183,7 @@ export function CoachChatCard({
           setPending(null);
           return;
         }
+        if (stoppedEarly()) return;
         r = await bridge().chat.send({
           matchId,
           question,
@@ -306,7 +322,12 @@ export function CoachChatCard({
           aria-label={t("report.chat.inputAria")}
         />
         {pending ? (
-          <button onClick={() => void bridge().chat.cancel(matchId)}>
+          <button
+            onClick={() => {
+              stoppedRef.current = true;
+              void bridge().chat.cancel(matchId);
+            }}
+          >
             {t("report.chat.stop")}
           </button>
         ) : (
