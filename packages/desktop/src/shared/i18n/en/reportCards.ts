@@ -332,4 +332,11 @@ export const enReportCards = {
   "report.header.zone": "Zone {id}",
   "report.shuffle.pillWin": " · W",
   "report.shuffle.pillLoss": " · L",
+  "report.coach.title": "Tips",
+  "report.coach.deaths": "Click a death marker on the timeline to open that death's recap.",
+  "report.coach.bands": "Click a shaded band on the timeline to watch that moment in the replay.",
+  "report.coach.drag": "Drag across the timeline to focus the numbers on that stretch of the match.",
+  "report.coach.chips": "Click a player's name above the cast lanes to show or hide their lane.",
+  "report.coach.casts": "Click a cast in a lane to jump the replay to it.",
+  "report.coach.gotIt": "Got it",
 };

@@ -13,6 +13,7 @@ import {
   openReportShows,
   openTimed,
 } from "../../openTrace";
+import { CoachMarks } from "../coach/coachMarks";
 import { buildWindowAnalysisRequest } from "../derive/analysisInput";
 import { deriveAuraUptime } from "../derive/auraUptime";
 import { deriveBurstLedger } from "../derive/burstLedger";
@@ -156,6 +157,7 @@ export function MatchReport({
   externalSeek = null,
   staged = false,
   skeletonTeamSizes = DEFAULT_TEAM_SIZES,
+  coachMarks = false,
 }: {
   source: ReportSource;
   roundLabel?: string;
@@ -195,6 +197,8 @@ export function MatchReport({
    * loading shell drew from the list row, so the frame does not move when the
    * match arrives. */
   skeletonTeamSizes?: readonly number[];
+  /** First-visit coach marks (T582): only the app shell turns them on. */
+  coachMarks?: boolean;
 }) {
   // Hoisted to the top: runWindowAi's matchId guard (see matchIdRef below) must
   // be able to read the current value before the closure is created — depends
@@ -1119,6 +1123,9 @@ export function MatchReport({
           <ReportBodySkeleton teamSizes={skeletonTeamSizes} />
         )}
         {view === "report" && L1 && (
+          <CoachMarks view="report" enabled={coachMarks} />
+        )}
+        {view === "report" && L1 && (
           <div className="rpt-body">
             {/* Hero (direction pass 2026-11-27): the one raised surface on
               the page — the death headline over the HP curve it happened
@@ -1398,6 +1405,9 @@ export function MatchReport({
             matchId={resolvedMatchId}
             onOpenRecap={openRecap}
           />
+        )}
+        {view === "replay" && (
+          <CoachMarks view="replay" enabled={coachMarks} />
         )}
         {view === "replay" && (
           <ReplayView

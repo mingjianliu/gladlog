@@ -763,6 +763,7 @@ export default function App({
                     initialRound={roundAsk?.index}
                     staged
                     skeletonTeamSizes={shellTeamSizes}
+                    coachMarks
                   />
                 ) : (
                   <MatchReport
@@ -774,6 +775,7 @@ export default function App({
                     }
                     staged
                     skeletonTeamSizes={shellTeamSizes}
+                    coachMarks
                   />
                 )
               ) : (isLoading || docId !== selectedId) && selectedMeta ? (

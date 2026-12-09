@@ -8329,3 +8329,33 @@ td.radar-matrix-spec {
     display: none;
   }
 }
+
+/* 首次进入的小提示卡(T582):战报 / 回放各一张,「知道了」后不再出现。 */
+.rpt-coach {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.rpt-coach-title {
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rpt-coach ul {
+  flex: 1;
+  margin: 0;
+  padding-left: 16px;
+}
+.rpt-coach li + li {
+  margin-top: 2px;
+}
+.rpt-coach button {
+  white-space: nowrap;
+}

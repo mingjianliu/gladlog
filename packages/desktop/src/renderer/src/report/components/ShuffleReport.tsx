@@ -16,6 +16,7 @@ export function ShuffleReport({
   onNeedRound,
   staged = false,
   skeletonTeamSizes,
+  coachMarks = false,
   initialRound = 0,
 }: {
   shuffle: StoredShuffle;
@@ -36,6 +37,8 @@ export function ShuffleReport({
   /** T93: passed through to MatchReport (fill the report in steps). */
   staged?: boolean;
   skeletonTeamSizes?: readonly number[];
+  /** First-visit coach marks (T582), passed to the round's report. */
+  coachMarks?: boolean;
   /** Round tab to open on (a notebook entry of a later round, GH #255 M4). */
   initialRound?: number;
 }) {
@@ -89,6 +92,7 @@ export function ShuffleReport({
           videoMatchId={videoMatchId}
           staged={staged}
           skeletonTeamSizes={skeletonTeamSizes}
+          coachMarks={coachMarks}
           ratingDelta={
             active === shuffle.rounds.length - 1 ? ratingDelta : null
           }

@@ -313,4 +313,11 @@ export const zhReportCards = {
   "report.header.zone": "地图 {id}",
   "report.shuffle.pillWin": " · 胜",
   "report.shuffle.pillLoss": " · 负",
+  "report.coach.title": "小提示",
+  "report.coach.deaths": "点时间轴上的阵亡标记,打开那次阵亡的复盘。",
+  "report.coach.bands": "点时间轴上的阴影区,回放跳到那一刻。",
+  "report.coach.drag": "在时间轴上拖出一段,数字只统计那一段。",
+  "report.coach.chips": "点施法泳道上方的玩家名,显示或隐藏这名玩家的泳道。",
+  "report.coach.casts": "点泳道里的一次施法,回放跳到那一下。",
+  "report.coach.gotIt": "知道了",
 };

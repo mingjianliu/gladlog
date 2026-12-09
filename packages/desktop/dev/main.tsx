@@ -17,6 +17,7 @@ import { resolveScene, type SceneName } from "./scenes";
 import type { StoredMatchMeta } from "../src/main/matchStore";
 import App from "../src/renderer/src/App";
 import { installFixtureBridge } from "../src/renderer/src/fixtureBridge";
+import { markAllCoachMarksSeen } from "../src/renderer/src/report/coach/coachMarks";
 import { LangProvider } from "../src/renderer/src/i18n/LangProvider";
 import {
   heavyMatch,
@@ -605,6 +606,9 @@ void ensureAnalysisData().then(async () => {
   ) : (
     <Harness />
   );
+  // The visual baselines show the views as a returning player sees them,
+  // without the first-visit coach marks (T582).
+  markAllCoachMarksSeen();
   createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       {uiLang ? (
