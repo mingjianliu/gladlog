@@ -8867,6 +8867,14 @@ on 605 28,620 -> 28,420; no violation kind rose on either corpus (fell:
 intoDefenseLanded over / under, pressImmuneTagLanded; on 605 also
 pressNamedRead / unregisteredCompanion 234 -> 229, lines T281 removes); gates
 identical on both.
+Correction (T433, GH #254 B256 F1; pipeline T585): T267 added more than
+Penance to the haste-scaled table: the table grew from 7 rows (7 specs) to 28
+rows (15 specs). None of those rows moves cooldownRecastScan; its Swiftmend
+row under Renewing Surge does. Swiftmend 18562's model-impossible count goes
+849 -> 431 on 605 (186 records change) and 967 -> 557 on 1215 (158 records).
+Penance 47540, the one table entry named above, is unchanged at 1,677 |
+4,272, and no other spell's count moves (4fbd93ad8 vs 071d5d415, every spell,
+58,741 | 49,332 records on both sides). No prompt line changes either way.
 
 v676 (pipeline batch B257, WSL bundle W2: T241 T166 T246; user ruling
 2026-11-26: bundled; T166's opener rule is the user's 2026-11-26 ruling: name
@@ -9054,6 +9062,12 @@ read against a 1.4 s marker). Final bundle on the cover set (wsl2, 87e3bc72c ->
 ce9d4c928, 1,140 contexts): in-total 11,533 -> 11,402, rose 0, gates identical;
 its last T284 commit was cover-checked in the lane (87e3bc72c -> ef784ed16:
 11,516 -> 11,402, rose 0).
+Correction (T433, GH #254 B264 F2; pipeline T585): T292 changed more than
+Frenzied Regeneration. Its Frenzied Regeneration lines are as stated (289 |
+185), and it also moved the own [RES] readiness reading of other free-recast
+spells: 22 lines in 22 contexts on 605 and 88 lines in 68 contexts on 1215
+(Deep Breath 17 | 61, Leap of Faith 3 | 24, Transcendence: Transfer 2 | 3),
+mostly by 1 s (batch B264's diff, 87e3bc72c -> 842058d06).
 
 v683 (pipeline batch B265, Mac bundle M4: T268 T270b T291 T307 T308, on dev
 842058d06). Full check on wsl2 (BM-5-M4, 842058d06 -> cb53c2111; 605 | 1215,
