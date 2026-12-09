@@ -35,6 +35,9 @@
  *    Spell → P` and the per-target `[DR: Cat — 4(X) L, 5(Y) L]` — Q1, the
  *    landing in the press second or the next.
  *  - `drClash`: `[DR CLASH] … Spell on P landed at 50%|Immune DR` — Q1.
+ *  - `drClashImmune`: `[DR CLASH] … Spell on P was IMMUNE (Cat DR)` (T624,
+ *    ruling R176: a refused control, no landing) — Q2 somewhere in that
+ *    second must be Immune, as `notLanded`.
  *  - `notLanded`: `[CC NOT LANDED] P ← Spell (by …) … (DR: Cat Immune)` —
  *    Q2 somewhere in that second must be Immune.
  *  - `exposure` / `exposureAlreadyIn`: `[HEALER EXPOSURE]` threats `IN LoS:
@@ -97,6 +100,7 @@ const READERS = [
   "ccTag",
   "castTag",
   "drClash",
+  "drClashImmune",
   "notLanded",
   "exposure",
   "exposureAlreadyIn",
@@ -538,6 +542,25 @@ export function run(ctx: IRoundCtx): void {
           m[3]!,
           l,
           S,
+          m[1]!,
+        );
+      continue;
+    }
+    // ── [DR CLASH] … was IMMUNE (Cat DR) (T624) ──
+    m =
+      /^\[DR CLASH\]\s+(?:your|\d+\([^)]*\)'s) (.+?) on (\d+)\([^)]*\) was IMMUNE \((\w+) DR\)/.exec(
+        body,
+      );
+    if (tm && m) {
+      const u = ctx.unitOfPid(m[2]);
+      if (u)
+        judgeQ2(
+          "drClashImmune",
+          u,
+          m[3]!,
+          [secStart(S), secStart(S) + 999],
+          "Immune",
+          l,
           m[1]!,
         );
       continue;

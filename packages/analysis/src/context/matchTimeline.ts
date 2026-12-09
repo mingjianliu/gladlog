@@ -367,6 +367,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     noCcAuraTagFor,
     ccMissTagFor,
     ccNotLandedLines,
+    drImmuneAttempts,
     ownerEmpowerTag,
     getCDTargetAndVelocityPart,
     snapshotFn,
@@ -1177,6 +1178,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     pid,
     enemyPid,
     enemyCCSummaries,
+    drImmuneAttempts,
   });
 
   // ── [HEALER INACTIVITY] events (healer only) ────────────────────────────────────

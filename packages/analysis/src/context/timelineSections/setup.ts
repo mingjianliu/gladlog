@@ -58,6 +58,7 @@ import {
   hpAtPress,
   isTeamHealCD,
   playerTalentIdSets,
+  specToString,
 } from "../../utils/cooldowns";
 import {
   AOE_CC_SPELL_IDS,
@@ -66,6 +67,7 @@ import {
   drLevelAtLanding,
   drLevelNextAt,
   getDRCategory,
+  type IDrImmuneAttempt,
   isNamedDrCategory,
   OWNER_AOE_CC_NO_PLAYER_TAG,
 } from "../../utils/drAnalysis";
@@ -1568,6 +1570,75 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
   }
 
   /**
+   * T624 (GH #268 B, ruling R176): every friendly control the game refused
+   * IMMUNE on an enemy player whose cause is the DR engine's Immune reading
+   * — the cause `[CC NOT LANDED]` and the cast lines' `[IMMUNE …]` print
+   * (`ccImmuneCauseOf`: an immunity aura or our own Cyclone, read first,
+   * leaves it out). A summon's row counts as its owner's; one control
+   * logged under its cast id and its effect id counts once per rendered
+   * second. `[DR CLASH]` names the teammate whose control put them there.
+   * Read-only: it consumes no miss.
+   */
+  function drImmuneAttempts(): IDrImmuneAttempt[] {
+    const out: IDrImmuneAttempt[] = [];
+    const seen = new Set<string>();
+    const friendIds = new Set(friends.map((f) => f.id));
+    const ownerOf = (u: ICombatUnit): ICombatUnit | undefined =>
+      friendIds.has(u.id)
+        ? u
+        : friends.find((f) => f.id === u.ownerId);
+    const casters = [
+      ...friends,
+      ...(allUnits ?? []).filter(
+        (u) => !friendIds.has(u.id) && !!u.ownerId && friendIds.has(u.ownerId),
+      ),
+    ];
+    for (const caster of casters) {
+      const player = ownerOf(caster);
+      if (!player) continue;
+      for (const m of caster.missesOut ?? []) {
+        if (m.logLine?.event !== LogEvent.SPELL_MISSED) continue;
+        if (m.missType !== "IMMUNE" || !m.spellId) continue;
+        if (!missReportsControl(m.spellId)) continue;
+        const target = (enemies ?? []).find((e) => e.id === m.destUnitId);
+        if (!target) continue;
+        const atSeconds = (m.timestamp - matchStartMs) / 1000;
+        if (atSeconds < 0 || atSeconds > matchEndSeconds) continue;
+        const why = ccImmuneCauseOf(m);
+        const dr = /^DR: (.+) Immune$/.exec(why);
+        if (!dr) continue;
+        const category = dr[1]!;
+        const key = `${player.id}|${target.id}|${category}|${toRenderSecond(atSeconds)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        // the press this row belongs to names the line (Storm Bolt, not its
+        // stun 132169), as the cast lines do (`missBelongsToCast`)
+        const cast = (caster.spellCastEvents ?? []).find(
+          (e) =>
+            e.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
+            !!e.spellId &&
+            castAndEffectIds(e.spellId).has(m.spellId!) &&
+            missBelongsToCast(caster, e.spellId, e.timestamp, m.timestamp),
+        );
+        const spellId = cast?.spellId ?? m.spellId;
+        out.push({
+          targetName: target.name,
+          category,
+          atSeconds,
+          casterName: player.name,
+          casterSpec: specToString(player.spec),
+          spellId,
+          spellName: getEnglishSpellName(
+            spellId,
+            cast?.spellName ?? m.spellName ?? "",
+          ),
+        });
+      }
+    }
+    return out.sort((a, b) => a.atSeconds - b.atSeconds);
+  }
+
+  /**
    * `[EMPOWER L?]` on the owner's empowered casts (Evoker). The release level
    * is the whole difference between a tap and a full charge — Dream Breath in
    * the S2 archive releases at L1 87% of the time (774 L1 / 20 L2 / 104 L3) —
@@ -1899,6 +1970,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     noCcAuraTagFor,
     ccMissTagFor,
     ccNotLandedLines,
+    drImmuneAttempts,
     ownerEmpowerTag,
     getCDTargetAndVelocityPart,
     snapshotFn,

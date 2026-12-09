@@ -1817,6 +1817,20 @@ export interface ITeammateDrClash {
   gapSeconds: number;
 }
 
+/** A friendly control the game refused IMMUNE on an enemy player while the
+ *  DR engine read that family at Immune (the `[CC NOT LANDED]` / cast-tag
+ *  `DR: <cat> Immune` cause, `ccImmuneCauseOf`). `casterName` is the
+ *  friendly player's (a summon's row counts as its owner's). */
+export interface IDrImmuneAttempt {
+  targetName: string;
+  category: string;
+  atSeconds: number;
+  casterName: string;
+  casterSpec: string;
+  spellId: string;
+  spellName: string;
+}
+
 /**
  * Detects instances where a friendly CC landed at diminished DR (50% or Immune)
  * because a DIFFERENT friendly player applied a CC in the same DR category
@@ -1831,6 +1845,12 @@ export interface ITeammateDrClash {
 export function detectTeammateDrClashes(
   chains: IOutgoingCCChain[],
   matchStartMs: number,
+  /** T624 (GH #268 B, ruling R176): friendly controls refused at DR Immune.
+   *  Each is a clash when the latest application of its family on the
+   *  target came from another friendly player (a DR-only predecessor — a
+   *  reflected control, one credited to no friendly — prints nothing, as on
+   *  the 50 % path). */
+  immuneAttempts: readonly IDrImmuneAttempt[] = [],
 ): ITeammateDrClash[] {
   const clashes: ITeammateDrClash[] = [];
   const resetS = drResetMsAt(matchStartMs) / 1000;
@@ -1886,6 +1906,37 @@ export function detectTeammateDrClashes(
         }
       }
     }
+  }
+
+  for (const att of immuneAttempts) {
+    const chain = chains.find((c) => c.targetName === att.targetName);
+    if (!chain) continue;
+    const prev = (chain.drHistory ?? chain.applications)
+      .filter(
+        (a) =>
+          a.drInfo?.category === att.category && a.atSeconds <= att.atSeconds,
+      )
+      .sort((x, y) => x.atSeconds - y.atSeconds)
+      .at(-1) as (IOutgoingCCApplication & { drOnly?: true }) | undefined;
+    if (!prev || prev.drOnly || prev.casterName === att.casterName) continue;
+    clashes.push({
+      targetName: chain.targetName,
+      targetSpec: chain.targetSpec,
+      category: att.category,
+      level: "Immune",
+      atSeconds: att.atSeconds,
+      priorCasterName: prev.casterName,
+      priorCasterSpec: prev.casterSpec,
+      priorSpellId: prev.spellId,
+      priorSpellName: prev.spellName,
+      priorAtSeconds: prev.atSeconds,
+      priorDurationSeconds: prev.durationSeconds,
+      diminishedCasterName: att.casterName,
+      diminishedCasterSpec: att.casterSpec,
+      diminishedSpellId: att.spellId,
+      diminishedSpellName: att.spellName,
+      gapSeconds: Math.round((att.atSeconds - prev.atSeconds) * 10) / 10,
+    });
   }
 
   clashes.sort((a, b) => a.atSeconds - b.atSeconds);

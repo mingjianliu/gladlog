@@ -20,7 +20,7 @@ import type {
   IPlayerCCTrinketSummary,
 } from "../../utils/ccTrinketAnalysis";
 import type { IMissedPurgeWindow } from "../../utils/dispelAnalysis";
-import type { IAoeCCEvent } from "../../utils/drAnalysis";
+import type { IAoeCCEvent, IDrImmuneAttempt } from "../../utils/drAnalysis";
 import type { IEnemyCDCast } from "../../utils/enemyCDs";
 import type { buildRosterSides } from "../../utils/rosterSide";
 import type { BuildMatchTimelineParams } from "../matchTimeline";
@@ -296,6 +296,8 @@ export interface TimelineCtx {
     onlyNamed?: boolean,
   ) => string;
   ownerCcMissTag: (spellId: string, castTimeSeconds: number) => string;
+  /** T624: friendly controls refused at DR Immune (`[DR CLASH]` Immune) */
+  drImmuneAttempts: () => IDrImmuneAttempt[];
   /** FT-T14: ` [hit no enemy player]` for an un-aimed area control
    * (`AOE_CC_SPELL_IDS`) with no aura, damage or miss row on any enemy
    * player, ` [no CC aura logged — hit …]` when it reached one and

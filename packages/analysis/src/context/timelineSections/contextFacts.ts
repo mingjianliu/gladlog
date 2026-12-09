@@ -53,6 +53,7 @@ export function emitContextFactEntries(
     | "pid"
     | "enemyPid"
     | "enemyCCSummaries"
+    | "drImmuneAttempts"
   >,
 ) {
   const {
@@ -68,6 +69,7 @@ export function emitContextFactEntries(
     pid,
     enemyPid,
     enemyCCSummaries,
+    drImmuneAttempts,
   } = ctx;
 
   // ── [BURST ANSWERED] context lines ─────────────────────────────────────────
@@ -129,7 +131,11 @@ export function emitContextFactEntries(
   // target on DR earlier within the reset window.
   const teammateDrClashes: ITeammateDrClash[] =
     outgoingCCChains && outgoingCCChains.length > 0
-      ? detectTeammateDrClashes(outgoingCCChains, matchStartMs)
+      ? detectTeammateDrClashes(
+          outgoingCCChains,
+          matchStartMs,
+          drImmuneAttempts(),
+        )
       : [];
 
   const DR_CLASH_CAP = 3;
@@ -163,7 +169,13 @@ export function emitContextFactEntries(
     // the diminished CC landed on an ENEMY: the enemy roster's label (`pid`
     // only knows the friendly side and printed the bare character name)
     const target = enemyPid(clash.targetName);
-    const line = `[DR CLASH]   ${victimWho} ${clash.diminishedSpellName} on ${target} landed at ${clash.level} DR (${clash.category}) — ${priorWho} ${clash.priorSpellName} ${drClashGapText(clash.gapSeconds)} earlier put them on DR`;
+    // T624 (ruling R176): the Immune level reads like the 50 % line, the
+    // refusal in place of the landing — `… on N was IMMUNE (Stun DR) — …`
+    const outcome =
+      clash.level === "Immune"
+        ? `was IMMUNE (${clash.category} DR)`
+        : `landed at ${clash.level} DR (${clash.category})`;
+    const line = `[DR CLASH]   ${victimWho} ${clash.diminishedSpellName} on ${target} ${outcome} — ${priorWho} ${clash.priorSpellName} ${drClashGapText(clash.gapSeconds)} earlier put them on DR`;
     drClashEntries.push({ atSeconds: clash.atSeconds, line });
     addEntry(clash.atSeconds, `${fmtTime(clash.atSeconds)}  ${line}`);
   }
