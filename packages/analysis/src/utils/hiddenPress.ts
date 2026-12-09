@@ -781,9 +781,29 @@ export function hiddenPressMs(
   fromMs: number,
   toMs: number = Infinity,
 ): number[] {
+  return hiddenPressReadings(unit, spellId, fromMs, toMs).map((r) => r.batchMs);
+}
+
+/**
+ * `hiddenPressMs`' presses with both instants: `batchMs`, the batch row
+ * that re-stated the unit's own aura, and `pressMs`, the instant the press
+ * is dated at — the batch, or earlier when the unit's own copy of the aura
+ * on an ally shows the press sooner (`sameCasterCopyCapMs`, T550 / GH #268
+ * E4: 04941e19 0:03, a Stampeding Roar re-listed on the druid 3.3 s after
+ * the druid's copy went on an ally at 0:00.311). A reader that pairs the
+ * press with the aura's own interval (it starts at the batch) reads
+ * `batchMs`.
+ */
+export function hiddenPressReadings(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents"> &
+    Partial<Pick<ICombatUnit, "actionOut">>,
+  spellId: string,
+  fromMs: number,
+  toMs: number = Infinity,
+): { batchMs: number; pressMs: number }[] {
   return batchAuraReadings(unit, spellId, fromMs, toMs)
     .filter((r) => !r.noCharge)
-    .map((r) => r.ms);
+    .map((r) => ({ batchMs: r.ms, pressMs: r.pressMs }));
 }
 
 /**
@@ -830,12 +850,50 @@ export function chargelessOwnAuraMs(
   return [...out].sort((a, b) => a - b);
 }
 
+/**
+ * T550 (GH #268 E4): the earliest instant the unit's own copy of `auraId` on
+ * an ally (an APPLIED in its `actionOut`, source the unit, target another
+ * unit) shows a hidden press was made, no later than `batchMs` — the batch
+ * row that re-stated the unit's own copy. Only a copy inside the aura's life
+ * before the batch (`lifeMs`: the press cannot be older than its aura),
+ * after the unit's own run before it ended (`notBeforeMs`), and with no
+ * logged press of the spell from `PRESS_ROW_PAIR_MS` before it to the batch
+ * (a logged press's copy is that press's). `batchMs` when there is none.
+ * 04941e19 0:03: Stampeding Roar 77764 on an ally from the druid at
+ * 0:00.311, the druid's own copy listed at 0:03.661, all three removed
+ * together at 0:08.317.
+ */
+export function sameCasterCopyCapMs(
+  unit: Pick<ICombatUnit, "id"> & Partial<Pick<ICombatUnit, "actionOut">>,
+  auraId: string,
+  batchMs: number,
+  opts: {
+    lifeMs: number;
+    pressMs: readonly number[];
+    notBeforeMs?: number;
+  },
+): number {
+  const lo = Math.max(batchMs - opts.lifeMs, opts.notBeforeMs ?? -Infinity);
+  let best = batchMs;
+  for (const b of unit.actionOut ?? []) {
+    if (b.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
+    if (b.spellId !== auraId || b.srcUnitId !== unit.id) continue;
+    if (!b.destUnitId || b.destUnitId === unit.id) continue;
+    const t = b.logLine.timestamp;
+    if (t < lo || t >= best) continue;
+    if (opts.pressMs.some((p) => p >= t - PRESS_ROW_PAIR_MS && p <= batchMs))
+      continue;
+    best = t;
+  }
+  return best;
+}
+
 function batchAuraReadings(
   unit: ReforestationUnit & Partial<Pick<ICombatUnit, "actionOut">>,
   spellId: string,
   fromMs: number,
   toMs: number,
-): { ms: number; noCharge: boolean; auraId: string }[] {
+): { ms: number; pressMs: number; noCharge: boolean; auraId: string }[] {
   const rows = (unit.auraEvents ?? []).filter(
     (a) => a.logLine.timestamp >= fromMs && a.logLine.timestamp <= toMs,
   );
@@ -909,7 +967,12 @@ function batchAuraReadings(
         (SUMMON_BORNE_AURA_IDS.get(b.spellId) ?? []).includes(id) &&
         Math.abs(b.logLine.timestamp - ms) <= RESYNC_BATCH_SPAN_MS,
     );
-  const out: { ms: number; noCharge: boolean; auraId: string }[] = [];
+  const out: {
+    ms: number;
+    pressMs: number;
+    noCharge: boolean;
+    auraId: string;
+  }[] = [];
   // up until its REMOVED — or, when the log lost the REMOVED, until the
   // aura's official length (+ 1 s) after its last (re)application (codex
   // 21-R12-a #3: an Evasion APPLIED at 10 s with no REMOVED kept `up` true
@@ -1079,6 +1142,19 @@ function batchAuraReadings(
         !isPressVariantOf(e.spellId, spellId) &&
         Math.abs(e.logLine.timestamp - ms) <= CARRIER_PRESS_PAIR_MS,
     );
+  // the end of the aura's run on the unit before `ms`: a copy on an ally
+  // before it belongs to that run's press, not this one
+  const lastRemovedBefore = (id: string, ms: number): number => {
+    let at = -Infinity;
+    for (const b of own)
+      if (
+        b.spellId === id &&
+        b.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        b.logLine.timestamp < ms
+      )
+        at = b.logLine.timestamp;
+    return at;
+  };
   for (const [i, a] of own.entries()) {
     if (!kept.has(a)) continue;
     const ms = a.logLine.timestamp;
@@ -1107,6 +1183,11 @@ function batchAuraReadings(
       )
         out.push({
           ms,
+          pressMs: sameCasterCopyCapMs(unit, a.spellId!, ms, {
+            lifeMs: lifeMs(a.spellId!, ms),
+            pressMs,
+            notBeforeMs: lastRemovedBefore(a.spellId!, ms),
+          }),
           noCharge: noChargeAt(i, ms) && (runUnderWayAt(i) || otherPressAt(ms)),
           auraId: a.spellId!,
         });
