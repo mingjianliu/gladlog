@@ -132,6 +132,12 @@ export function run(ctx: IRoundCtx): void {
     if (!cd || cd.isProcOnly) continue;
     const prior = cooldownViewBefore(cd, t);
     if (prior.casts.length === 0) continue;
+    // a press the ledger holds in the refusal's own millisecond is the press
+    // the row was written with: a pet's press of its owner's save logs the
+    // owner's not-ready row beside the pet's success (T549, 605 bdce91c4 r1
+    // 3:46.535: Master's Call, the pet's 53271 on an ally and the hunter's
+    // 272682 "Not yet recovered" in one ms, 176 s after the press before)
+    if (cd.casts.some((c) => Math.abs(c.timeSeconds - t) < 0.0005)) continue;
     // inside a kick's school lockout on the owner the log gives the same
     // reason (T504 triage: 605 91 | 1215 62 refusals); the product's own
     // reading of a lock for a spell at an instant, its end exclusive
