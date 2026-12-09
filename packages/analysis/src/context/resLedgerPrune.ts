@@ -38,6 +38,7 @@
  */
 import { renderedCcSpanSeconds } from "../utils/ccTrinketAnalysis";
 import { fmtWholeSeconds, WHOLE_SECONDS_RE_SRC } from "../utils/renderGrid";
+import { ROUND_ENDED_WORDS } from "../utils/roundEnd";
 import { stripPressedDuringNote } from "./controlRejectedPresses";
 
 /** Any `[RES]` ledger row. */
@@ -82,8 +83,33 @@ const fieldOf = (line: string, name: string): string | undefined => {
 export function resCcRemainingText(remainingSeconds: number): string {
   return fmtWholeSeconds(remainingSeconds);
 }
-/** `3/Wind Shear-1s[kick]`, `1/Psychic Scream-<1s` → spell name. */
-const CC_ENTRY = new RegExp(String.raw`^\d+\/(.+?)-${WHOLE_SECONDS_RE_SRC}`);
+/** A `cc:` entry of a control the round ended on (`stillOnAtRoundEnd`): the
+ * round's end, not a remaining time — the window was cut there and the
+ * control's own end past it is not read (ruling 2026-10-11, the words of
+ * `ROUND_ENDED_WORDS`). Pipeline T555, GH #268 G3: c8f3c912 1:19,
+ * `cc:1/Cyclone-<1s` for a Cyclone with 3.1 s left at the first death. */
+export const RES_CC_ROUND_END_TEXT = `on when ${ROUND_ENDED_WORDS}`;
+/** A `cc:` entry's remaining as a pattern source (no capture group): whole
+ * seconds (`resCcRemainingText`) or `RES_CC_ROUND_END_TEXT`. */
+export const RES_CC_REMAINING_RE_SRC = String.raw`(?:${WHOLE_SECONDS_RE_SRC}|${RES_CC_ROUND_END_TEXT})`;
+/** The remaining a `cc:` entry prints for a control on the unit at
+ * `timeSeconds`: `RES_CC_ROUND_END_TEXT` for one the round ended on, else
+ * its seconds to its end (`resCcRemainingText`). */
+export function resCcRemainingOf(
+  inst: {
+    atSeconds: number;
+    durationSeconds: number;
+    stillOnAtRoundEnd?: true;
+  },
+  timeSeconds: number,
+): string {
+  return inst.stillOnAtRoundEnd
+    ? RES_CC_ROUND_END_TEXT
+    : resCcRemainingText(inst.atSeconds + inst.durationSeconds - timeSeconds);
+}
+/** `3/Wind Shear-1s[kick]`, `1/Psychic Scream-<1s`,
+ * `1/Cyclone-on when the round ended` → spell name. */
+const CC_ENTRY = new RegExp(String.raw`^\d+\/(.+?)-${RES_CC_REMAINING_RE_SRC}`);
 /** `Trueshot/Marksmanship Hunter(6s left)` → spell name. */
 const CD_ENTRY = /^(.+?)\//;
 const CC_LANDING = /\[CC ON /;
