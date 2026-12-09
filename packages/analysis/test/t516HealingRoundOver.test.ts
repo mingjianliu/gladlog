@@ -37,10 +37,11 @@ describe("[HEALING] stops at the round's end (R164)", () => {
     );
   });
 
-  it("a cut a few ms past a bucket boundary: the end to the ms (review -4 #5)", () => {
+  it("a cut a few ms past a bucket boundary: folded, the end to the ms (review -4 #5, R166)", () => {
     const h = computeHealingInWindow([heal(10.005, 40_000)], T0, T0 + 10_012);
+    // was `… | 5–10s: 0.0k HPS | 10–10.012s: 3333.3k HPS (round over)`
     expect(renderHealingBlock(h, true)).toBe(
-      "0–5s: 0.0k HPS | 5–10s: 0.0k HPS | 10–10.012s: 3333.3k HPS (round over) | Overheal: 0%",
+      "0–5s: 0.0k HPS | 5–10.012s: 8.0k HPS (round over) | Overheal: 0%",
     );
   });
 
@@ -48,5 +49,55 @@ describe("[HEALING] stops at the round's end (R164)", () => {
     expect(
       renderHealingBlock(computeHealingInWindow([], T0, T0 + 15_000), true),
     ).toBe("No healing logged during this window");
+  });
+});
+
+describe("[HEALING] folds a very short (round over) tail (R166, T522)", () => {
+  it("the B285-2 shape: 5–5.003s folds into 0–5s, read to the ms", () => {
+    const h = computeHealingInWindow([heal(2, 243_000)], T0, T0 + 5_003);
+    // was `0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS (round over)`
+    expect(renderHealingBlock(h, true)).toBe(
+      "0–5.003s: 48.6k HPS (round over) | Overheal: 0%",
+    );
+  });
+
+  it("a tail printing 0.9 s wide folds; the merged HPS is over the whole span", () => {
+    const h = computeHealingInWindow(
+      [heal(1, 50_000), heal(6, 40_000), heal(10.5, 9_400)],
+      T0,
+      T0 + 10_940,
+    );
+    expect(renderHealingBlock(h, true)).toBe(
+      "0–5s: 10.0k HPS | 5–10.9s: 8.3k HPS (round over) | Overheal: 0%",
+    );
+  });
+
+  it("a tail printing 1.0 s wide stays (the grid, not the ms)", () => {
+    const h = computeHealingInWindow(
+      [heal(1, 50_000), heal(6, 40_000), heal(10.5, 9_600)],
+      T0,
+      T0 + 10_960,
+    );
+    expect(renderHealingBlock(h, true)).toBe(
+      "0–5s: 10.0k HPS | 5–10s: 8.0k HPS | 10–11s: 10.0k HPS (round over) | Overheal: 0%",
+    );
+  });
+
+  it("a single short bucket has nothing to fold into", () => {
+    const h = computeHealingInWindow([heal(0.2, 4_000)], T0, T0 + 400);
+    expect(renderHealingBlock(h, true)).toBe(
+      "0–0.4s: 10.0k HPS (round over) | Overheal: 0%",
+    );
+  });
+
+  it("a short tail the round's end did not cut is not folded", () => {
+    const h = computeHealingInWindow(
+      [heal(1, 50_000), heal(5.2, 4_000)],
+      T0,
+      T0 + 5_400,
+    );
+    expect(renderHealingBlock(h, false)).toBe(
+      "0–5s: 10.0k HPS | 5–5.4s: 10.0k HPS | Overheal: 0%",
+    );
   });
 });

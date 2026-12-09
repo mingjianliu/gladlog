@@ -113,6 +113,8 @@ import {
 } from "@gladlog/analysis/src/context/resRow";
 import { REFUSAL_WHY_WORDS } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import {
+  HEALING_ROUND_OVER_MARK,
+  isFoldedRoundOverTail,
   parseTopSourceEntries,
   TOP_SOURCE_LIST_RE,
 } from "@gladlog/analysis/src/context/timelineHelpers";
@@ -2194,6 +2196,33 @@ export function checkUnpurgedWithinRound(lines: string[]): string[] {
     if (to > end.second + 1)
       failures.push(
         `line ${i + 1}: 「${note[0]}」越过回合结束(起点 + 时长 = ${fmtTime(to)};${end.says}在 ${fmtTime(end.second)})—— ${line.trim().slice(0, 160)}`,
+      );
+  });
+  return failures;
+}
+
+/**
+ * User ruling R166 (pipeline T522): a `[HEALING]` block whose last bucket the
+ * round's end cut (`(round over)`) does not print that bucket narrower than
+ * `HEALING_ROUND_OVER_TAIL_FOLD_S` on the rendering grid when a bucket comes
+ * before it — such a tail folds into the bucket before it
+ * (`renderHealingBlock`, the same `isFoldedRoundOverTail`). Before, at
+ * 0.3.2 8343697bf: 605 9 | 1215 4 such blocks (of 77 | 54 `(round over)`
+ * blocks), e.g. 1215 0cfef4d1 r5 2:18 `0–5s: 48.6k HPS | 5–5.003s: 0.0k
+ * HPS (round over)` (B285-2).
+ */
+const HEALING_BUCKET_RE = /(\d+(?:\.\d+)?)–(\d+(?:\.\d+)?)s: -?[\d.]+k HPS/g;
+export function checkHealingRoundOverTail(lines: string[]): string[] {
+  const failures: string[] = [];
+  lines.forEach((line, i) => {
+    if (!line.includes("[HEALING]") || !line.includes(HEALING_ROUND_OVER_MARK))
+      return;
+    const buckets = [...line.matchAll(HEALING_BUCKET_RE)];
+    if (buckets.length < 2) return;
+    const tail = buckets[buckets.length - 1]!;
+    if (isFoldedRoundOverTail(Number(tail[1]), Number(tail[2])))
+      failures.push(
+        `line ${i + 1}: [HEALING] 的 (round over) 末桶 ${tail[1]}–${tail[2]}s 不足 1 秒却没有并入前一桶(R166)—— ${line.trim().slice(0, 200)}`,
       );
   });
   return failures;
@@ -9173,6 +9202,7 @@ export function checkMatch(
   hardFailures.push(...checkChannelInterruptedFadeExpired(lines));
   hardFailures.push(...checkNoEventAfterRoundEnd(lines));
   hardFailures.push(...checkUnpurgedWithinRound(lines));
+  hardFailures.push(...checkHealingRoundOverTail(lines));
   hardFailures.push(...checkCcEndCauseNotLogged(lines));
   hardFailures.push(...checkCcRefreshedNote(lines));
   hardFailures.push(...checkBehaviorPriorConsistency(lines));

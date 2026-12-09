@@ -1764,22 +1764,64 @@ export const HEALING_WINDOW_MIN_HPS = 1_000;
  * (to the ms where the tenth equals its start: review 85-tk-L3-T516-4 #5)
  * and is marked `(round over)`. */
 export const HEALING_ROUND_OVER_MARK = " (round over)";
+
+/**
+ * User ruling R166 (T522): a `(round over)` last bucket narrower than this on
+ * the rendering grid (its printed end minus its start) folds into the bucket
+ * before it, which then reads to the round's end and carries the mark —
+ * `0–5s: 48.6k HPS | 5–5.003s: 0.0k HPS (round over)` prints
+ * `0–5.003s: … (round over)`. The one test for the renderer
+ * (`renderHealingBlock`) and the gate (`checkHealingRoundOverTail`).
+ */
+export const HEALING_ROUND_OVER_TAIL_FOLD_S = 1;
+export function isFoldedRoundOverTail(
+  fromSeconds: number,
+  printedEndSeconds: number,
+): boolean {
+  return printedEndSeconds - fromSeconds < HEALING_ROUND_OVER_TAIL_FOLD_S;
+}
+
 export function renderHealingBlock(
   healStats: ReturnType<typeof computeHealingInWindow>,
   roundOver: boolean,
 ): string {
   if (!healStats || healStats.buckets.length === 0)
     return "No healing logged during this window";
-  const last = healStats.buckets.length - 1;
   // to the tenth; to the ms when the tenth would print no width (`10–10s`)
-  const cutEnd = (from: number, to: number) => {
+  // or, on a folded bucket, the grid edge it absorbed (`0–5s` for 0–5.003)
+  const cutEnd = (from: number, to: number, edge?: number) => {
     const tenth = Number(to.toFixed(1));
-    return tenth === from ? Number(to.toFixed(3)) : tenth;
+    return tenth === from || tenth === edge ? Number(to.toFixed(3)) : tenth;
   };
-  return `${healStats.buckets
+  let buckets = healStats.buckets;
+  let foldedEdge: number | undefined;
+  if (roundOver && buckets.length >= 2) {
+    const tail = buckets[buckets.length - 1]!;
+    if (
+      isFoldedRoundOverTail(
+        tail.fromSeconds,
+        cutEnd(tail.fromSeconds, tail.toSeconds),
+      )
+    ) {
+      const prev = buckets[buckets.length - 2]!;
+      const prevS = prev.toSeconds - prev.fromSeconds;
+      const tailS = tail.toSeconds - tail.fromSeconds;
+      buckets = [
+        ...buckets.slice(0, -2),
+        {
+          fromSeconds: prev.fromSeconds,
+          toSeconds: tail.toSeconds,
+          hps: (prev.hps * prevS + tail.hps * tailS) / (prevS + tailS),
+        },
+      ];
+      foldedEdge = prev.toSeconds;
+    }
+  }
+  const last = buckets.length - 1;
+  return `${buckets
     .map((b, i) =>
       roundOver && i === last
-        ? `${b.fromSeconds}–${cutEnd(b.fromSeconds, b.toSeconds)}s: ${(b.hps / 1000).toFixed(1)}k HPS${HEALING_ROUND_OVER_MARK}`
+        ? `${b.fromSeconds}–${cutEnd(b.fromSeconds, b.toSeconds, foldedEdge)}s: ${(b.hps / 1000).toFixed(1)}k HPS${HEALING_ROUND_OVER_MARK}`
         : `${b.fromSeconds}–${b.toSeconds}s: ${(b.hps / 1000).toFixed(1)}k HPS`,
     )
     .join(" | ")} | Overheal: ${healStats.overhealPct}%`;
