@@ -40,7 +40,9 @@
  *    early.
  *  - `fadeOffset` (all out of the total): every logged `expired` fade of a
  *    buff judged on length, its offset from the full length bucketed — the
- *    measured jitter behind `BUFF_FADE_EARLY_TOLERANCE_S`.
+ *    measured jitter behind `BUFF_FADE_EARLY_TOLERANCE_S`. The length is the
+ *    press's (`pressed`, T654): the line's cast is a press, never a talent's
+ *    shorter proc run of the same aura.
  */
 import {
   BUFF_FADE_EARLY_TOLERANCE_S,
@@ -225,13 +227,24 @@ export function run(ctx: IRoundCtx): void {
     const slackMs = Math.min(JITTER_MS, (fullS * 1000) / 2);
 
     if (expired && byLength) {
+      // the fade's offset from the press's own length: the line's cast is a
+      // press (the cooldown model keeps a talent's proc runs out of its casts,
+      // `isTalentProcRun`), so the length is a hard cast's — the product's
+      // `pressed` reading, not the shorter proc run a `replaceSeconds` row
+      // prices (T654: Restoration's pressed Ascendance runs 15 s, read against
+      // the Deeply Rooted Elements proc's 6 s, 1215 7 rows "late >0.2s")
+      const pressS =
+        buffFullDurationForCaster(runAura, owner, castMs, { pressed: true }) ??
+        buffFullDurationForCaster(id, owner, castMs, { pressed: true }) ??
+        fullS;
+      const pressEarlyMs = castMs + pressS * 1000 - removedMs;
       ctx.bump("fadeOffset");
       ctx.violate(
         "fadeOffset",
-        bucketOf(earlyMs),
+        bucketOf(pressEarlyMs),
         removedMs,
-        `${id}:${bucketOf(earlyMs)}`,
-        `${name} removed ${(earlyMs / 1000).toFixed(2)} s before its ${fullS} s`,
+        `${id}:${bucketOf(pressEarlyMs)}`,
+        `${name} removed ${(pressEarlyMs / 1000).toFixed(2)} s before its ${pressS} s`,
         line.trim(),
       );
     }
