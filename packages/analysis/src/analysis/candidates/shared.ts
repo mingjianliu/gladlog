@@ -6,6 +6,7 @@
  * facts once a producer has already decided to emit one.
  */
 import { refusalWhy } from "../../context/spellOutcomeLines";
+import { pressIdsMatch } from "../../utils/castPress";
 import {
   STASIS_RELEASE_SPELL_ID,
   stasisReplayWindows,
@@ -150,7 +151,9 @@ export const NOT_READY_REASONS: ReadonlySet<string> = new Set([
 export const KEY_REPEAT_AFTER_SUCCESS_S = 0.3;
 
 /** `hits` without the key-repeat rejects: a `NOT_READY_REASONS` hit at most
- * `KEY_REPEAT_AFTER_SUCCESS_S` after a success of the same spell id. */
+ * `KEY_REPEAT_AFTER_SUCCESS_S` after a success of the same press — the same
+ * id or one press under two ids (`pressIdsMatch`; pipeline T561, GH #268
+ * J3: Typhoon's button 132469 refused 80 ms after its cast 61391). */
 export function dropKeyRepeatRejects(
   hits: CastFailedEvent[],
   ownerCasts: { spellId: string; tSeconds: number }[],
@@ -161,7 +164,7 @@ export function dropKeyRepeatRejects(
         NOT_READY_REASONS.has(h.reason) &&
         ownerCasts.some(
           (c) =>
-            c.spellId === String(h.spellId) &&
+            pressIdsMatch(String(h.spellId), c.spellId, h.spellName) &&
             c.tSeconds <= h.tSeconds &&
             // in whole milliseconds, the log's own grid: as float seconds a
             // reject exactly 300 ms after the success was inside the window

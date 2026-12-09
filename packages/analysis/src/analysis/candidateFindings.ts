@@ -79,6 +79,7 @@ import {
   ownerCastCancels,
 } from "../utils/castCancels";
 import { isControlCast } from "../utils/castMissRows";
+import { pressIdsMatch } from "../utils/castPress";
 import { STOPPED_JUST_BEFORE_S } from "../utils/castStopEvidence";
 import {
   analyzePlayerCCAndTrinket,
@@ -1764,6 +1765,43 @@ function joinPressesWithOffsets(
     .join("、");
 }
 
+/**
+ * The owner's presses the game refused inside `[fromS, toS]` (seconds from
+ * `startTime`) of spells that did not go out at all in it — a spell that
+ * also went out inside the span is GCD key spam, not a button that was not
+ * there. One press under two ids is one spell (`pressIdsMatch`; pipeline
+ * T561, GH #268 J3: c3b9a3ae r1 1:06, Typhoon's button 132469 refused 80 ms
+ * after its cast 61391 went out was listed as a spell that never did).
+ * position-mistake's `refusedPresses`.
+ */
+export function refusedNeverWentOut(
+  owner: { id: string; spellCastEvents?: readonly unknown[] },
+  castFailed: readonly CastFailedEvent[],
+  startTime: number,
+  fromS: number,
+  toS: number,
+): CastFailedEvent[] {
+  const wentOut = ((owner.spellCastEvents ?? []) as any[])
+    .filter((c) => {
+      const tS = (c.logLine.timestamp - startTime) / 1000;
+      return (
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        tS >= fromS &&
+        tS <= toS
+      );
+    })
+    .map((c) => ({ id: String(c.spellId), name: String(c.spellName ?? "") }));
+  return castFailed.filter(
+    (f) =>
+      f.unitGuid === owner.id &&
+      f.tSeconds >= fromS &&
+      f.tSeconds <= toS &&
+      !wentOut.some((c) =>
+        pressIdsMatch(String(f.spellId), c.id, f.spellName, c.name),
+      ),
+  );
+}
+
 /** missed-purge mapping (pure function): a high-value enemy buff ran its full
  * duration without being purged. Only Critical/High, or windows falling inside
  * one of our kill windows, are reported; windows where purge was on cooldown
@@ -2866,13 +2904,14 @@ export function postKickFact(
   const otherReason = everyRejected.filter(
     (h) => !NOT_READY_REASONS.has(h.reason),
   );
-  // …and not one of a spell that had itself gone out inside this lock
-  const afterOwnSuccess = (h: CastFailedEvent) => {
-    const wentOutS = k.wentOutInLockS?.[String(h.spellId)];
-    return (
-      wentOutS !== undefined && ms(h.tSeconds) >= ms(k.atSeconds + wentOutS)
+  // …and not one of a spell that had itself gone out inside this lock (one
+  // press under two ids is one spell: `pressIdsMatch`, T561)
+  const afterOwnSuccess = (h: CastFailedEvent) =>
+    Object.entries(k.wentOutInLockS ?? {}).some(
+      ([id, wentOutS]) =>
+        pressIdsMatch(String(h.spellId), id, h.spellName) &&
+        ms(h.tSeconds) >= ms(k.atSeconds + wentOutS),
     );
-  };
   const allRejected = everyRejected.filter(
     (h) => NOT_READY_REASONS.has(h.reason) && !afterOwnSuccess(h),
   );
@@ -4551,26 +4590,12 @@ function teamPlayEvents(
         owner,
         rawStreams?.available
           ? (fromS: number, toS: number) => {
-              // a spell that also went out inside the span is GCD key spam,
-              // not a button that was not there: only the ones that never did
-              const wentOut = new Set(
-                ((owner.spellCastEvents ?? []) as any[])
-                  .filter((c) => {
-                    const tS = (c.logLine.timestamp - combat.startTime) / 1000;
-                    return (
-                      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-                      tS >= fromS &&
-                      tS <= toS
-                    );
-                  })
-                  .map((c) => String(c.spellId)),
-              );
-              const refused = rawStreams.castFailed.filter(
-                (f) =>
-                  f.unitGuid === owner.id &&
-                  f.tSeconds >= fromS &&
-                  f.tSeconds <= toS &&
-                  !wentOut.has(String(f.spellId)),
+              const refused = refusedNeverWentOut(
+                owner,
+                rawStreams.castFailed,
+                combat.startTime,
+                fromS,
+                toS,
               );
               const groups = new Map<string, CastFailedEvent[]>();
               for (const f of refused) {

@@ -575,6 +575,12 @@ const INDEX_A: PredicateRow[] = [
     symbol: "pressRowOfLedgerId",
     mod: castPress,
   },
+  // pipeline T561: one press under two ids, for the readers with no time
+  {
+    file: `${A}/utils/castPress.ts`,
+    symbol: "pressIdsMatch",
+    mod: castPress,
+  },
   {
     file: `${A}/utils/castMissRows.ts`,
     symbol: "CC_MISS_TAG_WORD",
