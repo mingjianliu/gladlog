@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -26,10 +27,31 @@ import {
  * turn when a question has been answered. Neither touches the other's part.
  */
 
+const MATCH_RECORD_FILE = "matchRecord.json";
+
 /** Path of a match's record file. Single source: the writers and the reader
  * all go through it. */
 export function matchRecordPath(matchesDir: string, matchId: string): string {
-  return join(matchesDir, matchId, "matchRecord.json");
+  return join(matchesDir, matchId, MATCH_RECORD_FILE);
+}
+
+/**
+ * A stored match's directory is about to be replaced by a fresh copy of the
+ * same match (its meta.json was broken, so the store repairs it from the
+ * log): copy the record into the fresh copy first. The record is the only
+ * thing in that directory the log cannot rebuild -- the turns exist nowhere
+ * else (codex review 80-WSL-B288b-1 P2). A copy, not a move: until the
+ * replacement's rename, the old directory still holds it, so a crash at any
+ * point leaves the record in at least one of the two. Throws when the record
+ * is there and cannot be copied, before anything is deleted.
+ */
+export function carryMatchRecord(
+  fromMatchDir: string,
+  toMatchDir: string,
+): void {
+  const from = join(fromMatchDir, MATCH_RECORD_FILE);
+  if (!existsSync(from)) return;
+  copyFileSync(from, join(toMatchDir, MATCH_RECORD_FILE));
 }
 
 type Loaded =

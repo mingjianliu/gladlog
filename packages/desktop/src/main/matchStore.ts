@@ -24,6 +24,7 @@ import {
 } from "../shared/atomicWrite";
 import { nullFiller, type RoundHead, roundWin } from "../shared/roundOffsets";
 import { mainEntryScript } from "./mainEntryScript";
+import { carryMatchRecord } from "./matchRecord";
 
 /** rounds.idx.json shape (written by roundsIdxWorker; size/mtime guard the
  * offsets against any rewrite of match.json). */
@@ -962,6 +963,8 @@ export class MatchStore {
       return { stored: false, meta: this.index.get(id)! };
     }
     const finalDir = join(this.rootDir, safeName(id));
+    // the same match's review record survives the replacement (GH #262)
+    carryMatchRecord(finalDir, stagingDir);
     rmSync(finalDir, { recursive: true, force: true });
     renameWithRetrySync(stagingDir, finalDir);
     this.index.set(id, meta);
