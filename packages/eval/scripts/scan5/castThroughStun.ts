@@ -41,6 +41,7 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { freeToPressMsBefore } from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
 import { isStunDrAura } from "@gladlog/analysis/src/utils/drAnalysis";
+import { LIFE_SAVING_NOT_A_WAY_OUT_NOTE } from "@gladlog/analysis/src/utils/positionAnalysis";
 import { unaffordableIntervals } from "@gladlog/analysis/src/utils/resourceAt";
 import {
   isSchoolLockExemptCast,
@@ -69,10 +70,14 @@ const AVAILABLE =
 const MISSED =
   /^\s*\[(\d+):(\d\d)\] (\S.*?) died — (\S.*?) had (.+?) available, .*?longest stretch free to cast it ([\d.]+)s of the last 5s/;
 // T668 (ruling R222): the number may carry "; broke it with X at m:ss" or
-// R222's note, and a span with no whole blocked second may still say it broke
-// a control ("(broke it with X at m:ss)")
-const STAYED =
-  /^\s*(\d+):(\d\d)–(\d+):(\d\d) \[.*a defensive CD was available \((?:you could not cast for (\d+)s of it)?(?:(?:; )?broke it with (.+?) at (\d+):(\d\d)|; Divine Shield \/ Ice Block \/ Turtle not counted as a way out)?\)/;
+// R222's note (`LIFE_SAVING_NOT_A_WAY_OUT_NOTE`, the producer's text), and a
+// span with no whole blocked second may still say it broke a control
+// ("(broke it with X at m:ss)")
+const STAYED = new RegExp(
+  String.raw`^\s*(\d+):(\d\d)–(\d+):(\d\d) \[.*a defensive CD was available \((?:you could not cast for (\d+)s of it)?(?:(?:; )?broke it with (.+?) at (\d+):(\d\d)|; ` +
+    LIFE_SAVING_NOT_A_WAY_OUT_NOTE.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") +
+    String.raw`)?\)`,
+);
 
 interface ISpan {
   from: number;
@@ -341,8 +346,9 @@ function cannotCast(ctx: IRoundCtx): void {
     }
     if (m[5] === undefined) continue;
     const printed = +m[5];
-    // T668 (rulings R214 + R222, pending the foreman's sign-off): the one
-    // press the line itself states — "broke it with X at m:ss", checked above
+    // T668 — SIGNED EXCEPTION, user ruling R224 (2026-12-10, 「只豁免行里写明
+    // 的那一次」; scope R214 + R222; docs/predicate-index.md, rule-history):
+    // the one press the line itself states — "broke it with X at m:ss", checked above
     // against the log — does not prove its stretch free, since R222 keeps
     // R214's number beside it. Any other press, a life-saving immunity the
     // line does not state included, still does.

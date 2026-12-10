@@ -1040,6 +1040,18 @@ const INDEX_A: PredicateRow[] = [
     symbol: "usableWhileStunnedInJudgment",
     mod: cooldowns,
   },
+  // pipeline T668 (rulings R222 / R224): STAYED IN's clause under R214, the
+  // signed gate exception
+  {
+    file: `${A}/utils/positionAnalysis.ts`,
+    symbol: "stayedInCannotCastClause",
+    mod: positionAnalysis,
+  },
+  {
+    file: `${A}/utils/positionAnalysis.ts`,
+    symbol: "LIFE_SAVING_NOT_A_WAY_OUT_NOTE",
+    mod: positionAnalysis,
+  },
   {
     file: `${A}/utils/ccTargetState.ts`,
     symbol: "breakToolsFor",
