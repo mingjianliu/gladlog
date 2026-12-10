@@ -405,7 +405,7 @@ export interface IEventCooldownReduction {
    * trigger per unit, at most `maxTargets` a cast, at the cast's
    * millisecond. A row a cast of `auraId` itself stands beside (the unit's
    * own SUCCESS of that id in the window) is that cast's, not this one's
-   * (`castAppliedAuraTargetTriggers`). */
+   * (`castAppliedAuraTargetUses`). */
   triggerCastAppliedAuraTargets?: {
     byCastIds: readonly string[];
     auraId: string;
@@ -3207,15 +3207,16 @@ export function eventTriggersFor(
                 }))
               : []),
             ...(r.triggerCastAppliedAuraTargets
-              ? castAppliedAuraTargetTimesMs(
+              ? castAppliedAuraTargetUses(
                   unit,
                   r.triggerCastAppliedAuraTargets,
-                ).map((atMs) => ({
+                ).map(({ atMs, earnedAtMs }) => ({
                   atMs,
+                  earnedAtMs,
                   seconds: eventReductionSecondsAt(
                     r,
                     holderSpec,
-                    logInstantOf(unit, atMs),
+                    logInstantOf(unit, earnedAtMs),
                   ),
                 }))
               : []),
@@ -3406,13 +3407,20 @@ function ownStackGainRowIn(
 }
 
 /** When a cast of `t.byCastIds` put the unit's `t.auraId` on other units
- * (`triggerCastAppliedAuraTargets`): the cast's millisecond, once per unit
- * the aura rose on, at most `t.maxTargets` a cast. */
-export function castAppliedAuraTargetTimesMs(
+ * (`triggerCastAppliedAuraTargets`): once per unit the aura rose on, at
+ * most `t.maxTargets` a cast. Each is dated at the aura's row on that unit
+ * — after the cast's own millisecond at the earliest, because the cast
+ * earned it: the press spends its charge first and the give-back then
+ * shortens the recharge that spend started, and a view of the ledger taken
+ * just before the press does not hold it (codex 85-tk-L13-T538-1 #1 / #2,
+ * 7a404f6a r0: Shimmer at 60.449 s with both charges and one unit slowed —
+ * dated at the cast, the give-back met a full pool and was lost, the
+ * charge read back at 88.949 s for 87.949 s). `earnedAtMs` is the cast. */
+export function castAppliedAuraTargetUses(
   unit: Pick<ICombatUnit, "spellCastEvents"> &
     Partial<Pick<ICombatUnit, "actionOut" | "id">>,
   t: NonNullable<IEventCooldownReduction["triggerCastAppliedAuraTargets"]>,
-): number[] {
+): Array<{ atMs: number; earnedAtMs: number }> {
   const casts = unit.spellCastEvents
     .filter(
       (e) =>
@@ -3420,7 +3428,10 @@ export function castAppliedAuraTargetTimesMs(
         t.byCastIds.includes(String(e.spellId)),
     )
     .map((e) => e.logLine.timestamp)
-    .sort((a, b) => a - b);
+    .sort((a, b) => a - b)
+    // a press logged twice is one press, read from its first row (#3: a
+    // second SUCCESS 30 ms on hid the aura that rose between the two)
+    .filter((ms, i, all) => i === 0 || ms - all[i - 1]! > 50);
   if (casts.length === 0) return [];
   // the aura's own button, pressed in the window, owns the rows beside it
   const ownPresses = unit.spellCastEvents
@@ -3437,19 +3448,23 @@ export function castAppliedAuraTargetTimesMs(
         e.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
       e.destUnitId !== unit.id,
   );
-  const out: number[] = [];
-  casts.forEach((atMs, i) => {
-    // a press logged twice is one press: the later row reads the window
-    if (casts[i + 1] !== undefined && casts[i + 1]! - atMs <= 50) return;
-    const untilMs = Math.min(atMs + t.withinMs, casts[i + 1] ?? Infinity);
-    if (ownPresses.some((p) => p >= atMs - 50 && p <= untilMs)) return;
-    const hit = new Set<string>();
+  const out: Array<{ atMs: number; earnedAtMs: number }> = [];
+  casts.forEach((castMs, i) => {
+    const untilMs = Math.min(castMs + t.withinMs, casts[i + 1] ?? Infinity);
+    if (ownPresses.some((p) => p >= castMs - 50 && p <= untilMs)) return;
+    // each unit's first row in the window
+    const hit = new Map<string, number>();
     for (const e of rows) {
       const ms = e.logLine.timestamp;
-      if (ms >= atMs && ms <= untilMs && ms < (casts[i + 1] ?? Infinity))
-        hit.add(e.destUnitId);
+      if (ms >= castMs && ms <= untilMs && ms < (casts[i + 1] ?? Infinity))
+        hit.set(e.destUnitId, Math.min(hit.get(e.destUnitId) ?? ms, ms));
     }
-    for (let k = 0; k < Math.min(hit.size, t.maxTargets); k++) out.push(atMs);
+    [...hit.values()]
+      .sort((a, b) => a - b)
+      .slice(0, t.maxTargets)
+      .forEach((ms) =>
+        out.push({ atMs: Math.max(ms, castMs + 1), earnedAtMs: castMs }),
+      );
   });
   return out;
 }

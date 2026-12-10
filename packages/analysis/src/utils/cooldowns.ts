@@ -5910,6 +5910,10 @@ export interface IChargeEffects {
     /** `seconds: Infinity` gives back one charge, the running recharge
      * kept, not every charge */
     oneCharge?: true;
+    /** when the use that earned it happened, if not at `atSeconds`
+     * (`IEventTrigger.earnedAtMs`): a view that leaves a press out leaves
+     * out what that press earned (`cooldownViewBefore`) */
+    earnedAtSeconds?: number;
   }>;
   /** the time spent at full charges before a press, up to this cap, comes
    * off the recharge that press starts (a round starts full) */
@@ -7593,11 +7597,27 @@ export function cooldownViewBefore<
   },
 >(entry: T, tSeconds: number): T {
   const keep = (c: { timeSeconds: number }) => c.timeSeconds < tSeconds;
+  // …and without what a press left out earned: a give-back dated just
+  // after the press that earned it would otherwise read that press as made
+  // with the charge it gave back (codex 85-tk-L13-T538-1 #2, 7a404f6a r0:
+  // the Shimmer of 86.215 s and its own Ethereal Blink second)
+  const dropped = [...entry.casts, ...(entry.sharedCasts ?? [])]
+    .filter((c) => !keep(c))
+    .map((c) => c.timeSeconds);
+  const effects = chargeEffectsOf(entry);
+  const reductions = effects?.reductions?.filter(
+    (r) =>
+      r.earnedAtSeconds === undefined ||
+      !dropped.some((t) => Math.abs(t - r.earnedAtSeconds!) < 0.001),
+  );
   return {
     ...entry,
     casts: entry.casts.filter(keep),
     ...(entry.sharedCasts
       ? { sharedCasts: entry.sharedCasts.filter(keep) }
+      : {}),
+    ...(effects?.reductions && reductions!.length !== effects.reductions.length
+      ? { chargeEffects: { ...effects, reductions } }
       : {}),
   };
 }
@@ -9212,6 +9232,9 @@ function buildCooldownEntry(
           atSeconds: (g.atMs - matchStartMs) / 1000,
           seconds: g.seconds,
           ...(g.oneCharge ? { oneCharge: g.oneCharge } : {}),
+          ...("earnedAtMs" in g && g.earnedAtMs !== undefined
+            ? { earnedAtSeconds: (g.earnedAtMs - matchStartMs) / 1000 }
+            : {}),
         })),
       ...(idleCap > 0 ? { idleCapSeconds: idleCap } : {}),
     };

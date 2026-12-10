@@ -9,11 +9,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   ALLY_CAST_COOLDOWN_REDUCTIONS,
-  castAppliedAuraTargetTimesMs,
+  castAppliedAuraTargetUses,
   EVENT_COOLDOWN_REDUCTIONS,
   eventReductionsFor,
   eventTriggersFor,
 } from "../src/data/talentScriptedCooldowns";
+import {
+  cdChargesAvailableAt,
+  cooldownViewBefore,
+} from "../src/utils/cooldowns";
 
 const T0 = 1_000_000;
 const row = (
@@ -53,7 +57,11 @@ describe("T538 虚灵闪现:每穿过一个敌人减 1 秒", () => {
         slow(1020, "e1", LogEvent.SPELL_AURA_REFRESH),
       ],
     );
-    expect(castAppliedAuraTargetTimesMs(u, T)).toEqual([T0 + 1000, T0 + 1000]);
+    // dated at each unit's first row, earned by the cast
+    expect(castAppliedAuraTargetUses(u, T)).toEqual([
+      { atMs: T0 + 1010, earnedAtMs: T0 + 1000 },
+      { atMs: T0 + 1010, earnedAtMs: T0 + 1000 },
+    ]);
     expect(
       eventTriggersFor(u, [EVENT_COOLDOWN_REDUCTIONS["410939"]!]).map(
         (g) => g.seconds,
@@ -70,9 +78,9 @@ describe("T538 虚灵闪现:每穿过一个敌人减 1 秒", () => {
         slow(1400, "g"),
       ],
     );
-    expect(castAppliedAuraTargetTimesMs(u, T)).toHaveLength(5);
+    expect(castAppliedAuraTargetUses(u, T)).toHaveLength(5);
     expect(
-      castAppliedAuraTargetTimesMs(mage([blink(1000)], [slow(1400, "g")]), T),
+      castAppliedAuraTargetUses(mage([blink(1000)], [slow(1400, "g")]), T),
     ).toEqual([]);
   });
 
@@ -81,7 +89,7 @@ describe("T538 虚灵闪现:每穿过一个敌人减 1 秒", () => {
       [blink(1000), row(LogEvent.SPELL_CAST_SUCCESS, "31589", 1100)],
       [slow(1100, "e1")],
     );
-    expect(castAppliedAuraTargetTimesMs(u, T)).toEqual([]);
+    expect(castAppliedAuraTargetUses(u, T)).toEqual([]);
   });
 
   it("两次闪现各读各的行;同一次按键记两行只算一次", () => {
@@ -89,13 +97,27 @@ describe("T538 虚灵闪现:每穿过一个敌人减 1 秒", () => {
       [blink(1000, "212653"), blink(1200, "212653")],
       [slow(1010, "e1"), slow(1210, "e1"), slow(1210, "e2")],
     );
-    expect(castAppliedAuraTargetTimesMs(u, T)).toEqual([
+    expect(castAppliedAuraTargetUses(u, T).map((x) => x.earnedAtMs)).toEqual([
       T0 + 1000,
       T0 + 1200,
       T0 + 1200,
     ]);
     const twice = mage([blink(1000), blink(1001)], [slow(1010, "e1")]);
-    expect(castAppliedAuraTargetTimesMs(twice, T)).toEqual([T0 + 1001]);
+    expect(castAppliedAuraTargetUses(twice, T)).toEqual([
+      { atMs: T0 + 1010, earnedAtMs: T0 + 1000 },
+    ]);
+    // the aura rose between the two rows of one press
+    const split = mage([blink(1000), blink(1030)], [slow(1020, "e1")]);
+    expect(castAppliedAuraTargetUses(split, T)).toEqual([
+      { atMs: T0 + 1020, earnedAtMs: T0 + 1000 },
+    ]);
+  });
+
+  it("减速和按键同一毫秒:仍排在按键之后", () => {
+    const u = mage([blink(1000)], [slow(1000, "e1")]);
+    expect(castAppliedAuraTargetUses(u, T)).toEqual([
+      { atMs: T0 + 1001, earnedAtMs: T0 + 1000 },
+    ]);
   });
 
   it("只有带这个 PvP 天赋的法师读这一行", () => {
@@ -108,6 +130,61 @@ describe("T538 虚灵闪现:每穿过一个敌人减 1 秒", () => {
     expect(
       eventReductionsFor("212653", (t) => t === "410939").length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe("T538 按键前的快照不带这次按键自己挣来的减冷却", () => {
+  const entry = {
+    casts: [{ timeSeconds: 60.449 }, { timeSeconds: 86.215 }],
+    cooldownSeconds: 28.5,
+    charges: 2,
+    chargeEffects: {
+      reductions: [
+        { atSeconds: 60.47, seconds: 1, earnedAtSeconds: 60.449 },
+        { atSeconds: 86.24, seconds: 1, earnedAtSeconds: 86.215 },
+        // another source's give-back in the same instant stays
+        { atSeconds: 86.24, seconds: 1 },
+      ],
+    },
+  };
+  it("留下更早按键挣来的,去掉被略去的那次按键挣来的", () => {
+    const view = cooldownViewBefore(entry, 86.215);
+    expect(view.casts).toEqual([{ timeSeconds: 60.449 }]);
+    expect(view.chargeEffects.reductions).toEqual([
+      { atSeconds: 60.47, seconds: 1, earnedAtSeconds: 60.449 },
+      { atSeconds: 86.24, seconds: 1 },
+    ]);
+  });
+  it("没有略去任何按键:原样", () => {
+    expect(cooldownViewBefore(entry, 200).chargeEffects).toBe(
+      entry.chargeEffects,
+    );
+  });
+  it("满层时按下:减冷却落在这次按键开始的充能上", () => {
+    // 7a404f6a r0: both charges in hand, pressed 60.449 s, one unit slowed
+    expect(
+      cdChargesAvailableAt(
+        {
+          cooldownSeconds: 28.5,
+          charges: 2,
+          chargeEffects: { reductions: [entry.chargeEffects.reductions[0]!] },
+        },
+        [60.449, 61],
+        87.96,
+      ),
+    ).toBe(1);
+    // dated at the press itself it met a full pool and was lost
+    expect(
+      cdChargesAvailableAt(
+        {
+          cooldownSeconds: 28.5,
+          charges: 2,
+          chargeEffects: { reductions: [{ atSeconds: 60.449, seconds: 1 }] },
+        },
+        [60.449, 61],
+        87.96,
+      ),
+    ).toBe(0);
   });
 });
 
