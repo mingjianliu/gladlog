@@ -13,6 +13,7 @@ import {
   CONTROL_ENDING_BUTTON_IDS,
   FULL_SCHOOL_PURGE_IDS,
 } from "../src/utils/cooldowns";
+import { wasSpellLockedOutThroughWindow } from "../src/utils/deathOutcomeAnalysis";
 import {
   ccMechanicOf,
   controlStateOf,
@@ -97,7 +98,14 @@ describe("T659 / R218 — 控制按光环类型和机制一起读", () => {
   });
 
   it("别的机制的昏迷光环：163 的键能按，只带 378 的不能", () => {
-    for (const cc of [SAP, GOUGE, PARALYSIS, FREEZING_TRAP, CYCLONE, IMPRISON]) {
+    for (const cc of [
+      SAP,
+      GOUGE,
+      PARALYSIS,
+      FREEZING_TRAP,
+      CYCLONE,
+      IMPRISON,
+    ]) {
       expect(hardCcLetsPress(iv(cc), BARKSKIN), cc).toBe(true);
       expect(hardCcLetsPress(iv(cc), DARK_PACT), cc).toBe(true);
       for (const m of [PAIN_SUPPRESSION, GUARDIAN_SPIRIT, DIVINE_PROTECTION])
@@ -137,7 +145,10 @@ describe("T659 / R218 — 控制按光环类型和机制一起读", () => {
       false,
     );
     expect(
-      controlLetsPress({ spellId: SAP, lockout: false, onPetId: "p" }, BARKSKIN),
+      controlLetsPress(
+        { spellId: SAP, lockout: false, onPetId: "p" },
+        BARKSKIN,
+      ),
     ).toBe(false);
   });
 });
@@ -154,7 +165,14 @@ describe("T659 / R219 — 没有标志位但能结束控制的键", () => {
 
   it("狂暴怒吼 / 狂暴之怒：恐惧、闷棍、凿击、麻痹、夺魂咆哮下可按；变形、恐怖、真晕下不可", () => {
     for (const id of [BERSERKER_SHOUT, BERSERKER_RAGE]) {
-      for (const cc of [FEAR, PSYCHIC_SCREAM, SAP, GOUGE, PARALYSIS, INCAP_ROAR])
+      for (const cc of [
+        FEAR,
+        PSYCHIC_SCREAM,
+        SAP,
+        GOUGE,
+        PARALYSIS,
+        INCAP_ROAR,
+      ])
         expect(controlLetsPress(iv(cc), id), `${id} ${cc}`).toBe(true);
       for (const cc of [POLYMORPH, MORTAL_COIL, HOJ, CYCLONE, FREEZING_TRAP])
         expect(controlLetsPress(iv(cc), id), `${id} ${cc}`).toBe(false);
@@ -213,5 +231,55 @@ describe("T659 / R219 — 没有标志位但能结束控制的键", () => {
         controlLetsPress(iv(cc), ICEBOUND, { lifeSavingCounts: true }),
         cc,
       ).toBe(false);
+  });
+});
+
+// codex 85-tk-L12-T659-1 #1: the death line's list asks for the button's own
+// pressable time in the window, not whether every control admits it
+describe("wasSpellLockedOutThroughWindow：按键自己在致死窗口里的可按时间", () => {
+  const BARKSKIN = "22812";
+  const lets = (spellId: string) => (ccId: string) =>
+    controlLetsPress({ spellId: ccId, lockout: false }, spellId, {
+      onSelf: true,
+      lifeSavingCounts: true,
+    });
+  const summary = (ccs: Array<[string, number, number]>) => ({
+    playerName: "P",
+    ccInstances: ccs.map(([spellId, atSeconds, durationSeconds]) => ({
+      spellId,
+      atSeconds,
+      durationSeconds,
+    })) as never,
+  });
+  it("变形术 15–18 s 接凿击 18–20 s：树皮术在凿击里有 2 s 可按，不算被锁", () => {
+    const s = summary([
+      [POLYMORPH, 15, 3],
+      [GOUGE, 18, 2],
+    ]);
+    expect(wasSpellLockedOutThroughWindow(s, 20, lets(BARKSKIN))).toBe(false);
+    // the whole window under Polymorph: Barkskin has no time
+    expect(
+      wasSpellLockedOutThroughWindow(
+        summary([[POLYMORPH, 10, 10]]),
+        20,
+        lets(BARKSKIN),
+      ),
+    ).toBe(true);
+  });
+  it("整个窗口都是放行它的控制：不算被锁；一个都不放行：被锁", () => {
+    expect(
+      wasSpellLockedOutThroughWindow(
+        summary([[GOUGE, 10, 10]]),
+        20,
+        lets(BARKSKIN),
+      ),
+    ).toBe(false);
+    expect(
+      wasSpellLockedOutThroughWindow(
+        summary([[GOUGE, 10, 10]]),
+        20,
+        () => false,
+      ),
+    ).toBe(true);
   });
 });

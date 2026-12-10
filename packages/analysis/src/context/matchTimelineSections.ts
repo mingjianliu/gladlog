@@ -56,6 +56,7 @@ import {
   lockoutWindowCcSpellIds,
   wasLockedOutByStunOnly,
   wasLockedOutThroughWindow,
+  wasSpellLockedOutThroughWindow,
 } from "../utils/deathOutcomeAnalysis";
 import { TIME_DILATION_ID } from "../utils/deferralShield";
 import { getAuraType } from "../utils/dispelAnalysis";
@@ -1135,31 +1136,29 @@ export function emitFriendlyDeathEntries<S>(params: {
                   ? lockoutWindowCcSpellIds(summary, death.atSeconds)
                   : undefined,
               )) ||
-            // T659 (user rulings R218 / R219): …or every control of the
-            // window lets the button through — by its aura type as well as
-            // its mechanic, a breaker that ends it, Divine Shield / Ice Block
-            // under any control (the death line keeps the game's answer for
-            // those, R214). `controlLetsPress`, the one predicate.
+            // T659 (user rulings R218 / R219): …or the button had its own
+            // pressable time in the window — only the controls that do not
+            // let it through count as locks (by aura type as well as
+            // mechanic, a breaker that ends the control, Divine Shield / Ice
+            // Block under any control: the death line keeps the game's
+            // answer for those, R214). `controlLetsPress`, the one predicate.
             (!!summary &&
-              (() => {
-                const ccIds = lockoutWindowCcSpellIds(
-                  summary,
-                  death.atSeconds,
-                );
-                const pvpTalentIds = new Set<string>(
-                  dyingUnit.info?.pvpTalents ?? [],
-                );
-                return (
-                  ccIds.length > 0 &&
-                  ccIds.every((ccId) =>
-                    controlLetsPress(
-                      { spellId: ccId, lockout: false },
-                      cd.spellId,
-                      { pvpTalentIds, onSelf: true, lifeSavingCounts: true },
-                    ),
-                  )
-                );
-              })()),
+              !wasSpellLockedOutThroughWindow(
+                summary,
+                death.atSeconds,
+                (ccId) =>
+                  controlLetsPress(
+                    { spellId: ccId, lockout: false },
+                    cd.spellId,
+                    {
+                      pvpTalentIds: new Set<string>(
+                        dyingUnit.info?.pvpTalents ?? [],
+                      ),
+                      onSelf: true,
+                      lifeSavingCounts: true,
+                    },
+                  ),
+              )),
         )
         // Forbearance: a paladin can't press Spellwarding/BoP/LoH/Divine Shield if it self-applied
         // Forbearance in the last 30s — don't list those as "unused" (false accusation).

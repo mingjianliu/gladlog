@@ -905,6 +905,30 @@ export function wasLockedOutThroughWindow(
 }
 
 /**
+ * `wasLockedOutThroughWindow` asked of one button: only the controls that do
+ * not let it through count as locks, so the answer is the button's own
+ * contiguous pressable time in the window (pipeline T659, rulings R218 /
+ * R219; codex 85-tk-L12-T659-1 #1: asking whether EVERY control of the
+ * window admits the button dropped a Barkskin with 2 s under a Gouge after a
+ * Polymorph). `letsPress(ccSpellId)` is the caller's `controlLetsPress`.
+ */
+export function wasSpellLockedOutThroughWindow(
+  ccSummary: Pick<IPlayerCCTrinketSummary, "playerName" | "ccInstances">,
+  deathSeconds: number,
+  letsPress: (ccSpellId: string) => boolean,
+  windowSeconds = LETHAL_WINDOW_SECONDS,
+): boolean {
+  return wasLockedOutThroughWindow(
+    {
+      playerName: ccSummary.playerName,
+      ccInstances: ccSummary.ccInstances.filter((cc) => !letsPress(cc.spellId)),
+    },
+    deathSeconds,
+    windowSeconds,
+  );
+}
+
+/**
  * True only when the player was locked out through the window (per
  * `wasLockedOutThroughWindow` above) AND every CC instance that contributed
  * to that lockout was Stun-category.
