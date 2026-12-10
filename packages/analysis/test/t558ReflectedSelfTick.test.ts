@@ -1,6 +1,6 @@
 /**
- * Pipeline T558 (GH #268 I2, eb13e321 r3): Reviless's Spell Reflection sent
- * Crøow's Pestilence back, and the copy ticked Crøow → Crøow for six
+ * Pipeline T558 (GH #268 I2, eb13e321 r3): a Warrior's Spell Reflection sent
+ * a Death Knight's Pestilence back, and the copy ticked DK → DK for six
  * seconds. Top sources listed it `Pestilence (own)` — self-inflicted. A
  * reflected copy's tick is the reflector's: `<reflector> — <spell>
  * (reflected)` (the #268 I1 ruling's form), read by `reflectReturnOf`, the
@@ -38,7 +38,7 @@ const tick = (atS: number, amount: number) => ({
   spellId: PESTILENCE,
   spellName: "Pestilence",
   srcUnitId: DK,
-  srcUnitName: "Crow-Realm",
+  srcUnitName: "Dk-Realm",
   srcUnitFlags: DK_FLAGS,
   destUnitId: DK,
   destUnitFlags: DK_FLAGS,
@@ -52,7 +52,7 @@ const tick = (atS: number, amount: number) => ({
 function deathKnight(reflected: boolean): ICombatUnit {
   return {
     id: DK,
-    name: "Crow-Realm",
+    name: "Dk-Realm",
     reaction: CombatUnitReaction.Friendly,
     missesOut: reflected
       ? [
@@ -62,7 +62,7 @@ function deathKnight(reflected: boolean): ICombatUnit {
             spellName: "Pestilence",
             srcUnitId: DK,
             destUnitId: WARRIOR,
-            destUnitName: "Reviless-Realm",
+            destUnitName: "Warrior-Realm",
             destUnitFlags: WARRIOR_FLAGS,
             logLine: { timestamp: T0 + 9_995 },
           },
@@ -83,8 +83,8 @@ const top = (u: ICombatUnit) =>
     T0 + 36_000,
     36_000,
     3,
-    new Map([["Crow-Realm", 1]]),
-    new Map([["Reviless-Realm", 4]]),
+    new Map([["Dk-Realm", 1]]),
+    new Map([["Warrior-Realm", 4]]),
   );
 
 describe("T558 — a reflected DoT copy ticking on its caster is the reflector's", () => {
@@ -113,7 +113,7 @@ describe("T558 — a reflected DoT copy ticking on its caster is the reflector's
           spellName: "Unstable Affliction",
           srcUnitId: DK,
           destUnitId: WARRIOR,
-          destUnitName: "Reviless-Realm",
+          destUnitName: "Warrior-Realm",
           destUnitFlags: WARRIOR_FLAGS,
           logLine: { timestamp: T0 + 9_995 },
         },

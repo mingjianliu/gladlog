@@ -2,8 +2,8 @@
 /**
  * scan5/t558.ts — pipeline T558 (GH #268 I2; eb13e321 r3 D4): a reflected
  * DoT copy ticking on its own caster was listed `<spell> (own)` in a Top
- * sources list — Crøow's Pestilence, sent back by Spell Reflection, ticked
- * Crøow → Crøow for six seconds and read self-inflicted.
+ * sources list — a Death Knight's Pestilence, sent back by Spell Reflection,
+ * ticked DK → DK for six seconds and read self-inflicted.
  *
  * Truth from the log: a unit's own damage row of its own spell that is a
  * reflect's return (`reflectReturnOf` over the product's REFLECT rows,
@@ -12,7 +12,8 @@
  *  - `topSourceOwnReflected`: every `<spell> (own)` entry of a `Top
  *    sources:` / `Top damage in final Ns:` list. Kind `reflected copy`: one
  *    of the round's units took such a reflected return of that spell in the
- *    15 s up to the line's second (the lists read at most that far back).
+ *    15 s up to the line's second (`lineSecond`: a window header's end; the
+ *    lists read at most that far back).
  *    An upper bound on the defect: the scan does not resolve which unit the
  *    list is about.
  */
@@ -30,6 +31,18 @@ export const CHECKS = ["topSourceOwnReflected"] as const;
 const LIST = /Top (?:sources|damage in final \d+s): (.+)$/;
 const OWN = /(?:^|, )((?:deferred )?[A-Z][^,()]*?) \(own\)/g;
 const LOOKBACK_MS = 15_000;
+
+/** The second a timeline line is read at: its own `m:ss`, or the end of a
+ *  window header's `m:ss–m:ss` (a `[DMG SPIKE]`'s list reads that window;
+ *  T558-1 check: read only as `m:ss `, a window header kept the line
+ *  before's second and the scan missed 3 of the 5 lists the fix changed). */
+export function lineSecond(line: string): number | undefined {
+  const m = /^\s*(\d+):(\d\d)(?:–(\d+):(\d\d))?\s/.exec(line);
+  if (!m) return undefined;
+  return m[3] !== undefined
+    ? Number(m[3]) * 60 + Number(m[4])
+    : Number(m[1]) * 60 + Number(m[2]);
+}
 
 export function run(ctx: IRoundCtx): void {
   const C = "topSourceOwnReflected";
@@ -57,8 +70,8 @@ export function run(ctx: IRoundCtx): void {
   }
   let sec = 0;
   for (const line of ctx.lines) {
-    const tm = /^\s*(\d+):(\d\d)\s/.exec(line);
-    if (tm) sec = Number(tm[1]) * 60 + Number(tm[2]);
+    const at = lineSecond(line);
+    if (at !== undefined) sec = at;
     const m = LIST.exec(line);
     if (!m) continue;
     const atMs = ctx.start + (sec + 1) * 1000;
