@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import type { ReportSource } from "../src/renderer/src/report/derive/types";
 import {
   ourTeamDied,
   zeroFindingText,
 } from "../src/renderer/src/report/derive/zeroFindingText";
-import type { ReportSource } from "../src/renderer/src/report/derive/types";
 import type { AnalysisFallbackReason } from "../src/shared/analysisFallback";
 
 const STALE = "未生成解说(旧版本缓存),点「重新分析」重新生成。";
