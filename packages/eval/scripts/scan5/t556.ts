@@ -10,11 +10,17 @@
  * Truth from the log: the owner's summons (`ownerId`) and the parser's unit
  * type of each (a unit ever flagged Guardian is a Guardian).
  *
- *  - `summonPetTypeWord`: every `N(Spec)'s guardian` label. Kind
- *    `ability`: the label names the summon's ability (`…'s guardian's X`)
- *    and every summon of that owner that cast X is a pet-typed `Creature-`
- *    unit. Kind `bare`: the label names no ability and the owner's only
- *    `Creature-` summons are pet-typed (no Guardian-typed one to mean).
+ *  - `summonPetTypeWord`: every `N(Spec)'s guardian` / `'s pet` label that
+ *    names what the summon did or had — `…'s guardian's X`, `…'s guardian —
+ *    X [`, `X (by …'s guardian)`, `X (off …'s guardian)` (codex
+ *    85-tk-L11-T556-1 #2: the dash and `(by …)` forms were read as bare and
+ *    skipped, and the `'s X` form ate the prose after X). The summons it can
+ *    be are the owner's that did X — cast it, or dealt, healed or applied it
+ *    (codex #1: Xuen's Crackling Tiger Lightning is no cast of its) — or,
+ *    for `(off …)`, that had X on them (codex #3: the owner's whole roster
+ *    stood in for the dispel's target). Kind `guardian`: the label says
+ *    guardian and every such summon is pet-typed. Kind `pet`: the label says
+ *    pet and none is. A label naming nothing is not read.
  */
 import { CombatUnitType } from "@gladlog/parser-compat";
 
@@ -22,58 +28,84 @@ import { type IRoundCtx, nameOf } from "./ctx";
 
 export const CHECKS = ["summonPetTypeWord"] as const;
 
-const LABEL =
-  /(\d+)\([A-Za-z]+\)'s guardian(?:'s ([A-Z][A-Za-z' :-]*[A-Za-z]))?/g;
+/** an English ability name: capitalised words, a lowercase joiner between */
+const NAME = String.raw`[A-Z][\w'’:-]*(?: (?:(?:of|the|and|to|in|from) )?[A-Z][\w'’:-]*)*`;
+const LABEL = String.raw`(\d+)\([A-Za-z]+\)'s (guardian|pet)`;
+const FORMS: { re: RegExp; did: boolean }[] = [
+  { re: new RegExp(`${LABEL}'s (${NAME})`, "g"), did: true },
+  { re: new RegExp(`${LABEL} — (${NAME}) \\[`, "g"), did: true },
+  { re: new RegExp(`(${NAME}) \\(by ${LABEL}\\)`, "g"), did: true },
+  { re: new RegExp(`(${NAME}) \\(off ${LABEL}\\)`, "g"), did: false },
+];
 
 export function run(ctx: IRoundCtx): void {
   const C = "summonPetTypeWord";
   const summonsOf = new Map<string, any[]>();
   for (const u of ctx.units as any[]) {
-    if (!u.ownerId || !String(u.id).startsWith("Creature-")) continue;
+    if (!u.ownerId || String(u.id).startsWith("Player-")) continue;
     const l = summonsOf.get(u.ownerId) ?? [];
     l.push(u);
     summonsOf.set(u.ownerId, l);
   }
-  const castNames = new Map<string, Set<string>>();
-  const namesOf = (u: any): Set<string> => {
-    let s = castNames.get(u.id);
+  const memo = new Map<string, Set<string>>();
+  const names = (key: string, rows: any[]): Set<string> => {
+    let s = memo.get(key);
     if (!s) {
       s = new Set(
-        ((u.spellCastEvents ?? []) as any[]).map((c) =>
-          nameOf(String(c.spellId ?? ""), c.spellName ?? ""),
-        ),
+        rows.map((c) => nameOf(String(c.spellId ?? ""), c.spellName ?? "")),
       );
-      castNames.set(u.id, s);
+      memo.set(key, s);
     }
     return s;
   };
+  const didNames = (u: any) =>
+    names(`did#${u.id}`, [
+      ...(u.spellCastEvents ?? []),
+      ...(u.damageOut ?? []),
+      ...(u.healOut ?? []),
+      ...(u.actionOut ?? []),
+    ]);
+  const hadNames = (u: any) =>
+    names(
+      `had#${u.id}`,
+      ((u.auraEvents ?? []) as any[]).filter((a) => a.destUnitId === u.id),
+    );
+  const isPet = (u: any) => u.type === CombatUnitType.Pet;
   let sec = 0;
   for (const line of ctx.lines) {
     const tm = /^\s*(\d+):(\d\d)\s/.exec(line);
     if (tm) sec = Number(tm[1]) * 60 + Number(tm[2]);
-    for (const m of line.matchAll(LABEL)) {
-      const owner = ctx.unitOfPid(m[1]!);
-      const summons = owner ? summonsOf.get(owner.id) : undefined;
-      if (!summons?.length) continue;
-      ctx.bump(C);
-      const isPet = (u: any) => u.type === CombatUnitType.Pet;
-      let kind: string | null = null;
-      if (m[2]) {
-        const casters = summons.filter((u) => namesOf(u).has(m[2]!));
-        if (casters.length > 0 && casters.every(isPet)) kind = "ability";
-      } else if (summons.every(isPet)) kind = "bare";
-      if (!kind) continue;
-      ctx.violate(
-        C,
-        kind,
-        ctx.start + sec * 1000,
-        `${owner.id}#${m[0]}#${sec}`,
-        `${m[0]}: ${summons
-          .filter(isPet)
-          .map((u) => u.name)
-          .join(", ")} — pet-typed in the log`,
-        line.trim(),
-      );
+    for (const { re, did } of FORMS) {
+      for (const m of line.matchAll(re)) {
+        // the label's groups come first in the `'s X` / dash forms
+        const [pid, word, raw] = m[1]!.match(/^\d+$/)
+          ? [m[1]!, m[2]!, m[3]!]
+          : [m[2]!, m[3]!, m[1]!];
+        const ability = raw.replace(/:$/, "");
+        const owner = ctx.unitOfPid(pid);
+        const summons = owner ? summonsOf.get(owner.id) : undefined;
+        if (!summons?.length) continue;
+        const them = summons.filter((u) =>
+          (did ? didNames(u) : hadNames(u)).has(ability),
+        );
+        if (them.length === 0) continue;
+        ctx.bump(C);
+        const kind =
+          word === "guardian" && them.every(isPet)
+            ? "guardian"
+            : word === "pet" && !them.some(isPet)
+              ? "pet"
+              : null;
+        if (!kind) continue;
+        ctx.violate(
+          C,
+          kind,
+          ctx.start + sec * 1000,
+          `${owner.id}#${word}#${ability}#${sec}`,
+          `${m[0]}: ${them.map((u) => `${u.name} (${isPet(u) ? "pet" : "not pet"}-typed)`).join(", ")}`,
+          line.trim(),
+        );
+      }
     }
   }
 }
