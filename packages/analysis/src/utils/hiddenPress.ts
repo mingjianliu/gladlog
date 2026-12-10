@@ -193,6 +193,17 @@ export function castlessImmunityPressesMs(
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && c.spellId === castId,
     )
     .map((c) => c.logLine.timestamp);
+  // …a cast aimed at the unit itself: the only one the line lets take the
+  // unit's own shield (codex 85-tk-L13-T566-3: a cast row with no target
+  // claims nothing, and the marker stays the press)
+  const selfCastMs = (unit.spellCastEvents ?? [])
+    .filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.spellId === castId &&
+        c.destUnitId === unit.id,
+    )
+    .map((c) => c.logLine.timestamp);
   const pairMs = SAVE_CAST_AURA_PAIR_S * 1000;
   // the shields a cast row took: the immunity aura going up on the unit
   // beside one. A marker beside such a shield is that cast's, however far
@@ -205,7 +216,7 @@ export function castlessImmunityPressesMs(
         a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
         a.spellId === auraId &&
         a.destUnitId === unit.id &&
-        castMs.some((ms) => Math.abs(ms - a.logLine.timestamp) <= pairMs),
+        selfCastMs.some((ms) => Math.abs(ms - a.logLine.timestamp) <= pairMs),
     )
     .map((a) => a.logLine.timestamp);
   return (

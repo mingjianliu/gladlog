@@ -852,6 +852,20 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
     // too (codex 85-tk-L13-T566-2: it read 87.626 where the line said
     // 89.226)
     expect(castlessImmunityPressesMs(both, GOTFQ_CAST)).toEqual([]);
+    // a cast row with no target claims no shield: the marker stays the
+    // press, in the ledger and on the line (codex 85-tk-L13-T566-3)
+    const untargeted = unit("e1", {
+      spellCastEvents: [cast(GOTFQ_CAST, "0000000000000000", 89.226)],
+      auraEvents: [applied(GOTFQ_CAST, "e1", "e1", 87.626), ...shield],
+    });
+    expect(castlessImmunityPressesMs(untargeted, GOTFQ_CAST)).toEqual([
+      ms(87.626),
+    ]);
+    expect(
+      enemyDefensiveEvents(untargeted, [untargeted], combat).map(
+        (e) => e.atSeconds,
+      ),
+    ).toEqual([87.626]);
     // a guardian the round knows as another paladin's
     const pal = unit("e1", {
       auraEvents: [applied(GOTFQ_CAST, "e1", "e1", 87.626), ...shield],
