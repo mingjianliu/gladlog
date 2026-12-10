@@ -71,7 +71,10 @@ import {
   type PeakSpikePlacement,
   peakSpikePlacement,
 } from "./peakSpikePlacement";
-import { rejectRunStatesRow } from "./spellOutcomeLines";
+import {
+  reflectedReturnAbsorbOwnIds,
+  rejectRunStatesRow,
+} from "./spellOutcomeLines";
 export {
   PEAK_SPIKE_MARKERS,
   peakSpikeMarker,
@@ -557,6 +560,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   emitUnitDestroyedEntries({
     bracket,
     allUnits,
+    _allUnits,
     matchEndMs,
     matchStartMs,
     enemyPid,
@@ -1156,6 +1160,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ownerName: owner.name,
     healerNames: friends.filter((f) => isHealerSpec(f.spec)).map((f) => f.name),
     roundEndAtMs,
+    reflectedAbsorbOwnIds: reflectedReturnAbsorbOwnIds(_allUnits, matchStartMs),
     addEntry,
   });
 

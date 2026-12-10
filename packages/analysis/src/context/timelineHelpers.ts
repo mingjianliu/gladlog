@@ -120,7 +120,10 @@ import {
   deathTeardownWindowsMs,
   removedInDeathTeardown,
 } from "../utils/unitDeath";
-import { reflectedReturnOwnIdOfAbsorb } from "./spellOutcomeLines";
+import {
+  type ReflectedAbsorbOwnIds,
+  reflectedReturnAbsorbOwnIds,
+} from "./spellOutcomeLines";
 import {
   ALTER_TIME_CAST_ID,
   ALTER_TIME_RETURN_ID,
@@ -2424,6 +2427,9 @@ export function getTopDamageSourcesInWindow(
   sides?: RosterSides,
   /** the units a split row's source is looked up in (`attackerBlowFor`) */
   unitById?: UnitById,
+  /** the absorb rows the `[REFLECTED]` allocator credited to a direct
+   * return (`reflectedReturnAbsorbOwnIds` over the round's units) */
+  reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds,
 ): string[] {
   const startMs = endMs - windowMs;
   // a melee swing is spellId "0" on a damage event and no attack spell on an
@@ -2779,31 +2785,30 @@ export function getTopDamageSourcesInWindow(
     // shield ate is logged under the reflected spell's id — it joins the
     // reflector's return entry (`… — Spell Reflection` / `… — Nether Ward`),
     // not an attack of the reflector's under that spell's name
-    const reflectOwnId = reflectedReturnOwnIdOfAbsorb(
-      unit,
-      a,
-      unitById?.(a.attackerId),
-    );
+    const reflectOwnId = reflectedAbsorbOwnIds?.get(a);
     if (reflectOwnId !== undefined) {
+      // the entry is the return's; the school is this part's own (codex
+      // 85-tk-L2-T629-1 #5, 127a193d 1:56: a Fire Incinerate's absorbed
+      // 275k took the landed Chaos Bolt return's school)
+      const own = damageEventParts(
+        {
+          srcUnitId: a.attackerId,
+          srcUnitName: unitNames?.get(a.attackerId) ?? "",
+          srcUnitFlags: aFlags,
+          spellId: reflectOwnId,
+          spellName: getEnglishSpellName(reflectOwnId, ""),
+          spellSchoolId: ((m) =>
+            m === undefined ? undefined : `0x${m.toString(16)}`)(
+            absorbedHitSchoolMask(a, recordsAttackSpell),
+          ),
+        } as ICombatUnit["damageIn"][number],
+        playerIdMap,
+        enemyIdMap,
+        summonOwners,
+      );
       const ret =
-        keyOfHit.get(hitKey(a.attackerId, reflectOwnId, aFlags)) ??
-        damageEventParts(
-          {
-            srcUnitId: a.attackerId,
-            srcUnitName: unitNames?.get(a.attackerId) ?? "",
-            srcUnitFlags: aFlags,
-            spellId: reflectOwnId,
-            spellName: getEnglishSpellName(reflectOwnId, ""),
-            spellSchoolId: ((m) =>
-              m === undefined ? undefined : `0x${m.toString(16)}`)(
-              absorbedHitSchoolMask(a, recordsAttackSpell),
-            ),
-          } as ICombatUnit["damageIn"][number],
-          playerIdMap,
-          enemyIdMap,
-          summonOwners,
-        );
-      add(ret.ability, ret.school, amt);
+        keyOfHit.get(hitKey(a.attackerId, reflectOwnId, aFlags)) ?? own;
+      add(ret.ability, own.school, amt);
       absorbedIn.set(ret.ability, (absorbedIn.get(ret.ability) ?? 0) + amt);
       continue;
     }
@@ -3411,6 +3416,15 @@ export function buildKillSequenceBlock(params: {
                   u.id === id && Array.isArray(u.damageIn),
               )
               .at(0),
+          // T629: the [REFLECTED] allocator's direct-return absorbs, over
+          // the units the [REFLECTED] lines read (`_allUnits`)
+          reflectedReturnAbsorbOwnIds(
+            (params.allUnits as readonly ICombatUnit[] | undefined) ?? [
+              ...friends,
+              ...enemies,
+            ],
+            params.matchStartMs,
+          ),
         );
         // Reliability round 3 N13 (7d1f): "Killer" was the largest 5 s source
         // (a 93k Scorch 2 s earlier) while the last half second was DK + pets.

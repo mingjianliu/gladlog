@@ -523,56 +523,25 @@ export const REFLECT_DIRECT_RETURN_MS = 3000;
  * logs the part it ate under the REFLECTED spell's id, the reflector as the
  * attacker (c8f3c912: a Pyroblast Nether Ward sent back, its absorbed part
  * read `<warlock> — Pyroblast` beside `<warlock> — Nether Ward`; 1449b795 r0
- * 0:58.7: a Chaos Bolt's under Spell Reflection). The own id that part
- * belongs to, or undefined when the row is no such part:
- *  - the row's attacker is not the caster and its spell is no own id;
- *  - the caster's counted REFLECT row (`isCountedReflectRow`) of that spell
- *    (by id or English name) on that attacker lies from
- *    `REFLECT_OWN_ID_LEAD_MS` after the row to `REFLECT_DIRECT_RETURN_MS`
- *    before it — the window an own-id row pairs with its REFLECT row in;
- *  - the reflector shows which own id it reflects with: a row of that id
- *    from it on the caster (landed or absorbed) within
- *    `REFLECT_DIRECT_RETURN_MS` of the row, else its own aura of the id up
- *    in the `REFLECT_DIRECT_RETURN_MS` before the row;
- *  - and the reflector pressed no spell of that name in the
- *    `REFLECT_DIRECT_RETURN_MS` before the row (a warlock reflecting a
- *    warlock's Chaos Bolt while casting its own: the hit can be its own).
+ * 0:58.7: a Chaos Bolt's under Spell Reflection).
+ *
+ * Which absorb rows are such parts is the `[REFLECTED]` allocator's call
+ * (`reflectedSpells` credits the row to a chain of that reflector), read
+ * through `reflectedReturnAbsorbOwnIds` — never a second reading (codex
+ * 85-tk-L2-T629-1 #1-#4, #6: a friendly-only reflector lookup, a mirror-cast
+ * veto blind to the cast's target, a pre-existing DoT, a copy's ticks and
+ * the returns `reflectRowsByCaster` recovers each split the two). This is
+ * only the own id the reflector returns with at `ts`: a row of that id from
+ * it on the caster (landed or absorbed) within `REFLECT_DIRECT_RETURN_MS`,
+ * else its own aura of the id up in the `REFLECT_DIRECT_RETURN_MS` before
+ * `ts` (a Spell Reflection is spent by the reflect it makes).
  */
-export function reflectedReturnOwnIdOfAbsorb(
-  caster: Pick<ICombatUnit, "id" | "missesOut" | "damageIn" | "absorbsIn">,
-  a: { attackerId?: string; attackSpellId?: string; timestamp: number },
-  reflector?: Partial<Pick<ICombatUnit, "auraEvents" | "spellCastEvents">>,
+export function reflectorOwnIdAt(
+  caster: Pick<ICombatUnit, "damageIn" | "absorbsIn">,
+  src: string,
+  ts: number,
+  reflector?: Partial<Pick<ICombatUnit, "auraEvents">>,
 ): string | undefined {
-  const src = a.attackerId;
-  const id = a.attackSpellId;
-  if (!src || !id || src === caster.id || REFLECT_OWN_DAMAGE_IDS.has(id))
-    return undefined;
-  const name = getEnglishSpellName(id, "");
-  const same = (x: string | undefined) =>
-    !!x && (x === id || (name !== "" && getEnglishSpellName(x, "") === name));
-  const ts = a.timestamp;
-  const inReach = (rowMs: number) =>
-    ts >= rowMs - REFLECT_OWN_ID_LEAD_MS &&
-    ts - rowMs <= REFLECT_DIRECT_RETURN_MS;
-  if (
-    !(caster.missesOut ?? []).some(
-      (m) =>
-        isCountedReflectRow(m) &&
-        m.destUnitId === src &&
-        same(m.spellId) &&
-        inReach(m.logLine.timestamp),
-    )
-  )
-    return undefined;
-  if (
-    (reflector?.spellCastEvents ?? []).some(
-      (c) =>
-        same(c.spellId) &&
-        c.logLine.timestamp <= ts &&
-        ts - c.logLine.timestamp <= REFLECT_DIRECT_RETURN_MS,
-    )
-  )
-    return undefined;
   const near = (rowMs: number) =>
     Math.abs(rowMs - ts) <= REFLECT_DIRECT_RETURN_MS;
   for (const own of REFLECT_OWN_DAMAGE_IDS)
@@ -587,8 +556,6 @@ export function reflectedReturnOwnIdOfAbsorb(
       )
     )
       return own;
-  // its aura of the id up at some point of the window before the row (a
-  // Spell Reflection is spent by the reflect it makes: REMOVED in that ms)
   for (const own of REFLECT_OWN_DAMAGE_IDS) {
     let up = false;
     for (const e of reflector?.auraEvents ?? []) {
@@ -606,6 +573,10 @@ export function reflectedReturnOwnIdOfAbsorb(
   }
   return undefined;
 }
+
+/** An absorb row (`absorbsIn`) of a reflected return's caster → the own id
+ * it folds into (`reflectorOwnIdAt`). */
+export type ReflectedAbsorbOwnIds = ReadonlyMap<object, string>;
 
 /**
  * Can a reflected `id` of `caster` own a damage return? The official profile
@@ -816,6 +787,9 @@ export function reflectedSpells(
    * the chains the floor drops (T406: a reflect window whose spells pass it
    * only summed) */
   minDamagePct: number = REFLECT_MIN_DAMAGE_PCT,
+  /** filled with the absorb rows credited to a direct return
+   * (`reflectedReturnAbsorbOwnIds`) */
+  absorbOwnIds?: Map<object, string>,
 ): IReflected[] {
   const byId = new Map(units.map((u) => [u.id, u]));
   const out: IReflected[] = [];
@@ -972,9 +946,10 @@ export function reflectedSpells(
       ts: number,
       amt: number,
     ) => {
-      if (!spellId) return;
+      if (!spellId) return undefined;
       const c = owning(spellId, src, ts);
       if (c) back.set(c, (back.get(c) ?? 0) + amt);
+      return c;
     };
     // a return logged under the reflector's own id → the reflector's
     // nearest damaging chain: a reflected control that deals no damage
@@ -1129,13 +1104,43 @@ export function reflectedSpells(
           Math.abs(a.absorbedAmount),
           false,
         );
-      else
-        credit(
+      else {
+        const c = credit(
           a.attackSpellId,
           a.attackerId,
           a.timestamp,
           Math.abs(a.absorbedAmount),
         );
+        // T629: the part a shield ate of a DIRECT return from the reflector
+        // (no reflected copy of the spell standing behind it: a copy's
+        // ticks land under the spell's own id, absorbed or not — codex
+        // 85-tk-L2-T629-1 #4) folds into the reflector's own-id entry
+        const src = a.attackerId;
+        if (
+          absorbOwnIds &&
+          c &&
+          src &&
+          src !== caster.id &&
+          src === c.first.destUnitId &&
+          !copyUp(
+            a.attackSpellId!,
+            src,
+            a.timestamp,
+            c.first.logLine.timestamp,
+            c.last,
+          ) &&
+          !copyUp(
+            a.attackSpellId!,
+            caster.id,
+            a.timestamp,
+            c.first.logLine.timestamp,
+            c.last,
+          )
+        ) {
+          const own = reflectorOwnIdAt(caster, src, a.timestamp, byId.get(src));
+          if (own) absorbOwnIds.set(a, own);
+        }
+      }
     const pressKeys = reflectPressKeys(
       caster,
       chains.map((c) => ({
@@ -2108,10 +2113,34 @@ export function rejectRunStatesRow(
   );
 }
 
-const reflectedLinesMemo = new WeakMap<
+const reflectedRunMemo = new WeakMap<
   readonly ICombatUnit[],
-  Map<string, IReflected[]>
+  Map<number, { all: IReflected[]; absorbOwnIds: Map<object, string> }>
 >();
+/** One `reflectedSpells` run per unit list and match start: its entries and
+ * the absorb rows it credited to a direct return. */
+function reflectedRun(
+  units: readonly ICombatUnit[],
+  matchStartMs: number,
+): { all: IReflected[]; absorbOwnIds: Map<object, string> } {
+  let byStart = reflectedRunMemo.get(units);
+  if (!byStart) reflectedRunMemo.set(units, (byStart = new Map()));
+  let run = byStart.get(matchStartMs);
+  if (!run) {
+    const absorbOwnIds = new Map<object, string>();
+    run = {
+      all: reflectedSpells(
+        units,
+        matchStartMs,
+        REFLECT_MIN_DAMAGE_PCT,
+        absorbOwnIds,
+      ),
+      absorbOwnIds,
+    };
+    byStart.set(matchStartMs, run);
+  }
+  return run;
+}
 /** The `[REFLECTED]` lines a timeline prints: `reflectedSpells` inside the
  * match (`0 ≤ atSeconds ≤ matchEndSeconds`), memoised per unit list — read
  * by the `[REFLECTED]` emitter and by `reflectLineRowKeys`. */
@@ -2120,18 +2149,20 @@ export function reflectedLines(
   matchStartMs: number,
   matchEndSeconds: number,
 ): IReflected[] {
-  let byKey = reflectedLinesMemo.get(units);
-  if (!byKey) reflectedLinesMemo.set(units, (byKey = new Map()));
-  const key = `${matchStartMs}|${matchEndSeconds}`;
-  let out = byKey.get(key);
-  if (!out)
-    byKey.set(
-      key,
-      (out = reflectedSpells(units, matchStartMs).filter(
-        (r) => r.atSeconds >= 0 && r.atSeconds <= matchEndSeconds,
-      )),
-    );
-  return out;
+  return reflectedRun(units, matchStartMs).all.filter(
+    (r) => r.atSeconds >= 0 && r.atSeconds <= matchEndSeconds,
+  );
+}
+
+/** Pipeline T629: the absorb rows the `[REFLECTED]` allocator credited to a
+ * reflector's direct return, each with the own id it folds into — what the
+ * damage-source lists (`getTopDamageSourcesInWindow`) read, so the two never
+ * split a return differently. The same run as `reflectedLines`. */
+export function reflectedReturnAbsorbOwnIds(
+  units: readonly ICombatUnit[],
+  matchStartMs: number,
+): ReflectedAbsorbOwnIds {
+  return reflectedRun(units, matchStartMs).absorbOwnIds;
 }
 
 /** `caster>reflector@ms#spell` of a REFLECT row — its own caster (a pet's

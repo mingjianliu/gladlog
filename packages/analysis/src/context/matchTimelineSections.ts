@@ -82,6 +82,7 @@ import {
 } from "../utils/renderGrid";
 import { type ManaFallback, manaReadingAt } from "../utils/resourceAt";
 import { buildRosterSides, type RosterSides } from "../utils/rosterSide";
+import type { ReflectedAbsorbOwnIds } from "./spellOutcomeLines";
 import { benchmarks } from "../utils/specBaselines";
 import { OFFENSIVE_CD_SPELL_IDS } from "../utils/spellDanger";
 import {
@@ -446,6 +447,10 @@ export function emitDmgSpikeEntries(params: {
   healerNames?: string[];
   /** the round's end (`roundEndMs`); a low is not read past it (fact10 D30) */
   roundEndAtMs?: number;
+  /** T629: the absorb rows the [REFLECTED] allocator credited to a direct
+   * return (`reflectedReturnAbsorbOwnIds` over the units the [REFLECTED]
+   * lines read) — the top sources fold them into the return's entry */
+  reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds;
   addEntry: (timeSeconds: number, ...lines: string[]) => void;
 }): void {
   const {
@@ -462,6 +467,7 @@ export function emitDmgSpikeEntries(params: {
     ownerName,
     healerNames,
     roundEndAtMs,
+    reflectedAbsorbOwnIds,
     addEntry,
   } = params;
 
@@ -609,6 +615,7 @@ export function emitDmgSpikeEntries(params: {
           unitNames,
           rosterSides,
           (id) => friends.find((u) => u.id === id),
+          reflectedAbsorbOwnIds,
         )
       : [];
     const sourceStr =

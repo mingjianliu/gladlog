@@ -27,12 +27,14 @@ import {
   summonedAtMs,
   summonLifetimeAtKillS,
 } from "../timelineHelpers";
+import { reflectedReturnAbsorbOwnIds } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
 
 export function emitUnitDestroyedEntries(
   ctx: Pick<
     TimelineCtx,
     | "allUnits"
+    | "_allUnits"
     | "matchEndMs"
     | "matchStartMs"
     | "enemyPid"
@@ -52,6 +54,7 @@ export function emitUnitDestroyedEntries(
   const {
     bracket,
     allUnits,
+    _allUnits,
     matchEndMs,
     matchStartMs,
     enemyPid,
@@ -192,6 +195,7 @@ export function emitUnitDestroyedEntries(
           unitNames,
           rosterSides,
           unitOfId,
+          reflectedReturnAbsorbOwnIds(_allUnits, matchStartMs),
         );
         if (topSources.length > 0)
           line += ` killed by: ${topSources.join(", ")}`;
@@ -244,6 +248,7 @@ export function emitUnitDestroyedEntries(
           unitNames,
           rosterSides,
           unitOfId,
+          reflectedReturnAbsorbOwnIds(_allUnits, matchStartMs),
         );
         if (topSources.length > 0)
           line += ` killed by: ${topSources.join(", ")}`;

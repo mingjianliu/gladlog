@@ -9,7 +9,10 @@
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { reflectedReturnOwnIdOfAbsorb } from "../src/context/spellOutcomeLines";
+import {
+  reflectedReturnAbsorbOwnIds,
+  reflectorOwnIdAt,
+} from "../src/context/spellOutcomeLines";
 import { getTopDamageSourcesInWindow } from "../src/context/timelineHelpers";
 import { ensureAnalysisData } from "../src/data/ensure";
 
@@ -47,15 +50,42 @@ const pyroAbsorb = (amount: number) => ({
     parameters: ["Player-W", "Lock-Illidan-US"],
   },
 });
-const victim = (missesOut: unknown[]) =>
+const victim = (
+  missesOut: unknown[],
+  over: {
+    absorbsIn?: unknown[];
+    damageIn?: unknown[];
+    auraEvents?: unknown[];
+  } = {},
+) =>
   ({
     id: "Player-V",
+    name: "Victim",
     reaction: CombatUnitReaction.Friendly,
     damageIn: [wardHit(40_000)],
     absorbsIn: [pyroAbsorb(30_000)],
+    auraEvents: [],
+    spellCastEvents: [],
+    damageOut: [],
     missesOut,
+    ...over,
   }) as never;
-const top = (unit: never) =>
+const warlock = (
+  over: { spellCastEvents?: unknown[]; auraEvents?: unknown[] } = {},
+) =>
+  ({
+    id: "Player-W",
+    name: "Lock-Illidan-US",
+    reaction: CombatUnitReaction.Hostile,
+    damageIn: [],
+    absorbsIn: [],
+    auraEvents: [],
+    spellCastEvents: [],
+    damageOut: [],
+    missesOut: [],
+    ...over,
+  }) as never;
+const top = (unit: never, units: never[] = [unit, warlock()]) =>
   getTopDamageSourcesInWindow(
     unit,
     T0 + 10_000,
@@ -65,6 +95,9 @@ const top = (unit: never) =>
     new Map([["Lock-Illidan-US", 5]]),
     undefined,
     new Map([["Player-W", "Lock-Illidan-US"]]),
+    undefined,
+    undefined,
+    reflectedReturnAbsorbOwnIds(units, T0),
   );
 
 beforeAll(async () => {
@@ -87,25 +120,53 @@ describe("T629: the absorbed part of a reflected return", () => {
     }
   });
 
-  it("the reflector's own press of that spell just before: no claim", () => {
-    const a = pyroAbsorb(30_000);
-    const caster = {
-      id: "Player-V",
-      missesOut: [reflectRow(T0 + 5_000)],
-      damageIn: [wardHit(40_000)],
-      absorbsIn: [a],
-    } as never;
-    expect(reflectedReturnOwnIdOfAbsorb(caster, a)).toBe(WARD);
-    expect(
-      reflectedReturnOwnIdOfAbsorb(caster, a, {
-        spellCastEvents: [
-          {
-            spellId: PYRO,
-            logLine: { timestamp: T0 + 4_000 },
+  it("a reflected copy's absorbed tick stays the spell's, as its landed ticks do (codex 85-tk-L2-T629-1 #4)", () => {
+    const copy = (ev: LogEvent, ms: number) => ({
+      spellId: PYRO,
+      srcUnitId: "Player-W",
+      destUnitId: "Player-V",
+      logLine: { event: ev, timestamp: ms },
+    });
+    const v = victim([reflectRow(T0 + 5_000)], {
+      auraEvents: [
+        copy(LogEvent.SPELL_AURA_APPLIED, T0 + 5_005),
+        copy(LogEvent.SPELL_AURA_REMOVED, T0 + 9_000),
+      ],
+    });
+    expect(top(v).some((l) => /^5 — Pyroblast\b/.test(l))).toBe(true);
+  });
+
+  it("the reflector's own cast of the spell does not veto the allocator's return (codex 85-tk-L2-T629-1 #2)", () => {
+    const v = victim([reflectRow(T0 + 5_000)]);
+    const w = warlock({
+      spellCastEvents: [
+        {
+          spellId: PYRO,
+          srcUnitId: "Player-W",
+          destUnitId: "Player-X",
+          logLine: {
+            event: LogEvent.SPELL_CAST_SUCCESS,
+            timestamp: T0 + 4_000,
           },
-        ] as never,
-      }),
-    ).toBeUndefined();
+        },
+      ],
+    });
+    const out = top(v, [v, w]);
+    expect(out[0]).toMatch(
+      /^5 — Nether Ward( \[[^\]]+\])? \(70k; 30k of it absorbed\)$/,
+    );
+  });
+
+  it("the absorbed part keeps its own school in the return's entry (codex 85-tk-L2-T629-1 #5)", () => {
+    const fireAbsorb = { ...pyroAbsorb(30_000), attackSpellSchool: 4 };
+    const chaosWard = { ...wardHit(40_000), spellSchoolId: "0x7c" };
+    const v = victim([reflectRow(T0 + 5_000)], {
+      damageIn: [chaosWard],
+      absorbsIn: [fireAbsorb],
+    });
+    const line = top(v)[0]!;
+    expect(line).toMatch(/^5 — Nether Ward/);
+    expect(line).toMatch(/Fire/);
   });
 
   it("a fully absorbed Spell Reflection return: the reflector's aura names the id", () => {
@@ -116,9 +177,9 @@ describe("T629: the absorbed part of a reflected return", () => {
       damageIn: [],
       absorbsIn: [a],
     } as never;
-    expect(reflectedReturnOwnIdOfAbsorb(caster, a)).toBeUndefined();
+    expect(reflectorOwnIdAt(caster, "Player-W", a.timestamp)).toBeUndefined();
     expect(
-      reflectedReturnOwnIdOfAbsorb(caster, a, {
+      reflectorOwnIdAt(caster, "Player-W", a.timestamp, {
         auraEvents: [
           {
             spellId: "23920",
