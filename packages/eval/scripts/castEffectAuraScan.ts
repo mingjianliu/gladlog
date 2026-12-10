@@ -84,7 +84,12 @@ const MIN_NEAR_FAST_SHARE = 0.9;
  * that eats a buff only when one is up, and is pressed far more often
  * without it, stays under half of ALL its casts (pipeline T586, codex
  * 85-tk-L13-T586-1: Blighted Arrow 1239356 eats the Risen Skulker's
- * 1239422, consumed 0.29 of its 1,534 casts, and was kept as its applier). */
+ * 1239422, consumed 0.29 of its 1,534 casts, and was kept as its applier).
+ * A removal is no eating when the same root caster puts the cast's own-id
+ * aura, or another of its nominees, up on that unit in the same ms: the
+ * cast stepped a staged buff (Hammer of Wrath 24275: a press with 1291678
+ * up logs 1291678 REMOVED + 24275 APPLIED at one ms, and the press after
+ * 24275 the reverse — 0284fcd9 21:51:28.2643). */
 const CONSUME_MS = 300;
 const MAX_CONSUMED_SHARE = 0.5;
 const MAX_SIBLING_SHARE = 0.5;
@@ -193,6 +198,10 @@ for (const f of files) {
   // is the one a charge spend logs with its REMOVED_DOSE at that ms
   let refreshes = new Map<string, number[]>();
   let doseSpends = new Map<string, number[]>();
+  // APPLIED / REFRESH rows per root caster|aura|destination of every aura
+  // whose id is a nominating cast's or a nominee's: a staged buff's step
+  // (`stepped`)
+  let stageApplies = new Map<string, number[]>();
   let upAtCast: Array<{
     t: number;
     key: string;
@@ -211,6 +220,17 @@ for (const f of files) {
     // its aura, it does not eat it)
     const within = (ts: number[] | undefined, from: number, to: number) =>
       (ts ?? []).some((x) => x >= from && x <= to);
+    // the removal at `r` on `d` came with the cast's own-id aura or another
+    // of its nominees going up there in the same ms: a step, not eating
+    const stepped = (who: string, pair: string, d: string, r: number) => {
+      const [c, aura] = pair.split("|") as [string, string];
+      const ids = [c, ...(nominations[c] ?? []).map((n) => n.aura)].filter(
+        (id) => id !== aura,
+      );
+      return ids.some((id) =>
+        within(stageApplies.get(`${who}|${id}|${d}`), r - 1, r + 1),
+      );
+    };
     for (const { t, key, dests, pair } of upAtCast) {
       inc(pairUpAtCast, pair);
       if (within(appliesAny.get(key), t - 100, t + CONSUME_MS)) continue;
@@ -235,7 +255,8 @@ for (const f of files) {
             (r) =>
               r >= t &&
               r <= t + CONSUME_MS &&
-              !within(appliesOn.get(`${key}|${d}`), r, r + CONSUME_MS),
+              !within(appliesOn.get(`${key}|${d}`), r, r + CONSUME_MS) &&
+              !stepped(key.slice(0, key.indexOf("|")), pair, d, r),
           ),
         )
       )
@@ -248,6 +269,7 @@ for (const f of files) {
     appliesAny = new Map();
     refreshes = new Map();
     doseSpends = new Map();
+    stageApplies = new Map();
     for (const app of apps) {
       const { t, e } = app;
       const noms = nominators.get(e)!;
@@ -376,9 +398,11 @@ for (const f of files) {
     if (ev !== "SPELL_AURA_APPLIED" && ev !== "SPELL_AURA_REFRESH") continue;
     const e = p[9]!;
     const noms = nominators.get(e);
-    if (!noms) continue;
+    if (!noms && !nominations[e]) continue;
     const t = tsMs(line);
     if (t === null) continue;
+    push(stageApplies, `${root(p[1]!)}|${e}|${p[5]}`, t);
+    if (!noms) continue;
     inc(auraApps, e);
     const who = root(p[1]!);
     // an APPLIED, or a REFRESH that no charge spend logged with it (read in
