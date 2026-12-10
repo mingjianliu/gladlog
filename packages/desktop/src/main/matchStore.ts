@@ -22,7 +22,8 @@ import {
   atomicWriteFileSync,
   renameWithRetrySync,
 } from "../shared/atomicWrite";
-import { nullFiller, type RoundHead, roundWin } from "../shared/roundOffsets";
+import { roundOutcomeOf } from "../shared/matchOutcome";
+import { nullFiller, type RoundHead } from "../shared/roundOffsets";
 import { mainEntryScript } from "./mainEntryScript";
 import { carryMatchRecord } from "./matchRecord";
 
@@ -433,11 +434,12 @@ function shuffleRoundStats(
         }
       }
       enemySpecIds.sort((a, b) => a - b);
-      const won = roundWin(r);
+      // the one round reading (`roundOutcomeOf`): no winner in the log is
+      // undecided, not a loss (B290 review #1)
+      const outcome = roundOutcomeOf(r);
       return {
-        win: won === true,
-        // no winner in the log: not a loss (B290 review #1)
-        ...(won === null ? { undecided: true as const } : {}),
+        win: outcome === "win",
+        ...(outcome === "undecided" ? { undecided: true as const } : {}),
         enemySpecIds,
       };
     });

@@ -40,7 +40,7 @@ import { join } from "path";
 import { type AiModelSelection, resolveAiModel } from "../shared/aiModels";
 import { resolveActiveSlot, toSlottedDoc } from "../shared/analysisCache";
 import type { Language } from "../shared/i18n/index";
-import { matchOutcome } from "../shared/matchOutcome";
+import { matchOutcome, type StoredRound } from "../shared/matchOutcome";
 import {
   type AiBackend,
   type AnthropicLike,
@@ -116,7 +116,8 @@ export function createLearningService(deps: {
       startTime?: number;
       result?: string;
       kind?: string;
-      roundStats?: Array<{ win: boolean }>;
+      roundStats?: Array<StoredRound>;
+      structuralIssues?: string[];
       zoneId?: string;
       bracket?: string;
       teams?: Array<Array<{ specId: number }>>;
@@ -490,12 +491,14 @@ export type LearningService = ReturnType<typeof createLearningService>;
 export function ledgerWin(meta: {
   result?: string;
   kind?: string;
-  roundStats?: ReadonlyArray<{ win: boolean }>;
+  roundStats?: ReadonlyArray<StoredRound>;
+  structuralIssues?: readonly string[];
 }): boolean | null {
   const o = matchOutcome({
     kind: meta.kind,
     result: String(meta.result ?? ""),
     roundStats: meta.roundStats,
+    structuralIssues: meta.structuralIssues,
   });
   return o === 0 ? null : o > 0;
 }

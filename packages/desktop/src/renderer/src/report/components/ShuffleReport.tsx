@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
 
+import {
+  type RoundOutcome,
+  roundOutcomeOf,
+  storedRoundOutcomes,
+} from "../../../../shared/matchOutcome";
 import { useT } from "../../i18n/LangProvider";
 import type { StoredShuffle } from "../derive/types";
 import { MatchReport } from "./MatchReport";
@@ -31,7 +36,11 @@ export function ShuffleReport({
   /** perf-1: W/L for the pill strip when a round is still a lazy null
    * placeholder (meta.roundStats; old rows without it degrade to a neutral
    * pill until the round loads). */
-  roundStats?: Array<{ win: boolean }>;
+  roundStats?: Array<{
+    win: boolean;
+    undecided?: boolean;
+    enemySpecIds?: readonly number[];
+  }>;
   /** perf-1: ask the App layer to load a lazily-omitted round. */
   onNeedRound?: (roundIndex: number) => void;
   /** T93: passed through to MatchReport (fill the report in steps). */
@@ -62,14 +71,19 @@ export function ShuffleReport({
     );
   // A loaded round, for the facts every round of the lobby shares.
   const known = shuffle.rounds.find((r) => r != null) ?? null;
-  const pillWin = (r: StoredShuffle["rounds"][number] | null, i: number) =>
-    r ? r.winningTeamId === r.playerTeamId : (roundStats?.[i]?.win ?? null);
+  // the one round reading (B290 review 2): a loaded round by its teams, a
+  // placeholder by its stored row; an undecided round is neither
+  const stored = storedRoundOutcomes({ roundStats }).rounds;
+  const outcomeOf = (
+    r: StoredShuffle["rounds"][number] | null,
+    i: number,
+  ): RoundOutcome | null => (r ? roundOutcomeOf(r) : (stored[i] ?? null));
   return (
     <div className="rpt-shuffle">
       <ShuffleHead
         roundCount={shuffle.rounds.length}
         result={shuffle.result}
-        wins={shuffle.rounds.map((r, i) => pillWin(r, i))}
+        outcomes={shuffle.rounds.map((r, i) => outcomeOf(r, i))}
         active={active}
         onSelect={setActive}
         onMove={move}
@@ -100,12 +114,7 @@ export function ShuffleReport({
       ) : (
         <ReportShell
           facts={{
-            result:
-              roundStats?.[active] == null
-                ? ""
-                : roundStats[active]!.win
-                  ? "Win"
-                  : "Loss",
+            result: OUTCOME_RESULT[stored[active] ?? "undecided"],
             bracket: known?.bracket ?? "Rated Solo Shuffle",
             zoneId: known?.zoneId ?? "",
             startTime: 0,
@@ -123,18 +132,26 @@ export function ShuffleReport({
 /** The lobby line: title + the W/L pill strip that is the round switcher.
  * Without onSelect it is the same strip as a still picture - the loading
  * shell draws it from the list row before the match is read (T93). */
+/** A round outcome as a report header's result text ("" = none said). */
+export const OUTCOME_RESULT: Record<RoundOutcome, string> = {
+  win: "Win",
+  loss: "Loss",
+  undecided: "",
+};
+
 export function ShuffleHead({
   roundCount,
   result,
-  wins,
+  outcomes,
   active,
   onSelect,
   onMove,
 }: {
   roundCount: number;
   result: string;
-  /** Per round: won, lost, or not known yet. */
-  wins: Array<boolean | null>;
+  /** Per round: won, lost, undecided (the log names no winner), or null
+   * while the round is not loaded and nothing is stored. */
+  outcomes: Array<RoundOutcome | null>;
   active: number;
   onSelect?: (i: number) => void;
   onMove?: (delta: number) => void;
@@ -143,17 +160,22 @@ export function ShuffleHead({
   // The lobby-level `result` reads "Lose" on a 3-3 lobby whose rating went
   // up; the rounds are the record, so once every round is known they are
   // what the title prints.
-  const won = wins.filter((w) => w === true).length;
-  const lost = wins.filter((w) => w === false).length;
+  // An undecided round counts on neither side (3W / 2L / 1 undecided reads
+  // 3-2, B290 review 2).
+  const won = outcomes.filter((o) => o === "win").length;
+  const lost = outcomes.filter((o) => o === "loss").length;
   const record =
-    wins.length > 0 && won + lost === wins.length ? `${won}-${lost}` : result;
+    outcomes.length > 0 && outcomes.every((o) => o !== null)
+      ? `${won}-${lost}`
+      : result;
   return (
     <div className="rpt-shuffle-head">
       <span className="rpt-shuffle-title">
         {t("report.shuffle.title", { n: roundCount, result: record })}
       </span>
       <span className="rpt-shuffle-seq" role="tablist">
-        {wins.map((win, i) => {
+        {outcomes.map((o, i) => {
+          const win = o === "win" ? true : o === "loss" ? false : null;
           return (
             <i
               key={i}

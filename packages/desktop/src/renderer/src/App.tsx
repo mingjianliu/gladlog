@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StoredMatchMeta } from "../../main/matchStore";
 import type { LogsStatusSnapshot } from "../../preload/api";
 import type { MessageKey } from "../../shared/i18n";
+import { storedRoundOutcomes } from "../../shared/matchOutcome";
 import { startAutoAnalyzeListener } from "./batch/autoAnalyze";
 import { bridge } from "./bridge";
 import { AdvancedLoggingHelp } from "./components/AdvancedLoggingHelp";
@@ -57,7 +58,11 @@ import {
   ReportShell,
   skeletonTeamSizes,
 } from "./report/components/ReportSkeleton";
-import { ShuffleHead, ShuffleReport } from "./report/components/ShuffleReport";
+import {
+  OUTCOME_RESULT,
+  ShuffleHead,
+  ShuffleReport,
+} from "./report/components/ShuffleReport";
 import { MatchPageActiveContext } from "./report/pageActive";
 import { useSidebarWidth } from "./sidebarWidth";
 import { applyUiZoom } from "./uiZoom";
@@ -866,11 +871,13 @@ function MatchShell({
       />
     );
   const stats = meta.roundStats ?? [];
+  // the one stored-round reading (B290 review 2)
+  const outcomes = storedRoundOutcomes(meta).rounds;
   return (
     <div className="rpt-shuffle">
       <ReportShell
         facts={{
-          result: stats[0] == null ? "" : stats[0].win ? "Win" : "Loss",
+          result: stats[0] == null ? "" : OUTCOME_RESULT[outcomes[0]!],
           bracket: meta.bracket,
           zoneId: meta.zoneId,
           startTime: meta.startTime,
@@ -887,7 +894,7 @@ function MatchShell({
           <ShuffleHead
             roundCount={stats.length}
             result={meta.result}
-            wins={stats.map((r) => r.win)}
+            outcomes={outcomes}
             active={0}
           />
         )}

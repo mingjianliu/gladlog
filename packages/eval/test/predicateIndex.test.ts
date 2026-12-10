@@ -282,6 +282,7 @@ import * as phraseText from "../../desktop/src/renderer/src/report/derive/phrase
 import * as teamSide from "../../desktop/src/renderer/src/report/derive/teamSide";
 import * as reportTimeRange from "../../desktop/src/renderer/src/report/derive/timeRange";
 import * as zhLatinRuns from "../../desktop/src/shared/i18n/zhLatinRuns";
+import * as matchOutcomeMod from "../../desktop/src/shared/matchOutcome";
 // desktop's package.json also restricts deep imports via `exports`, so this
 // goes by relative path too, same as corpus-tools above.
 import * as obsAsset from "../../desktop/src/shared/obsAsset";
@@ -7207,6 +7208,16 @@ const INDEX_B: PredicateRow[] = [
     file: "packages/desktop/src/renderer/src/components/dashboard.ts",
     symbol: "rateDisplay",
     mod: dashboard,
+  },
+  {
+    file: "packages/desktop/src/shared/matchOutcome.ts",
+    symbol: "roundOutcomeOf",
+    mod: matchOutcomeMod,
+  },
+  {
+    file: "packages/desktop/src/shared/matchOutcome.ts",
+    symbol: "storedRoundOutcomes",
+    mod: matchOutcomeMod,
   },
   {
     file: "packages/analysis/src/data/talentReplaces.ts",

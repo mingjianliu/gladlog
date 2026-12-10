@@ -169,12 +169,14 @@ describe("胜负筛选加「平」(T652,裁决 R211)", () => {
       kind: "shuffle",
       result: "Lose",
       roundStats: rounds(3, 3),
+      structuralIssues: [],
     }),
     meta({
       id: "w-sh",
       kind: "shuffle",
       result: "Lose",
       roundStats: rounds(4, 2),
+      structuralIssues: [],
     }),
   ];
   const ids = (result: "win" | "loss" | "draw") =>

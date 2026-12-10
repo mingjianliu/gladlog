@@ -1,5 +1,10 @@
 import type { StoredMatchMeta } from "../../../main/matchStore";
-import { isWin, matchOutcome, rateOf } from "../../../shared/matchOutcome";
+import {
+  isWin,
+  matchOutcome,
+  rateOf,
+  storedRoundOutcomes,
+} from "../../../shared/matchOutcome";
 
 export { matchOutcome };
 
@@ -170,14 +175,18 @@ export function deriveDashboard(
     // for shuffle.
     if (m.kind === "shuffle" && m.roundStats && m.roundStats.length > 0) {
       let counted = false;
-      for (const r of m.roundStats) {
-        if (r.enemySpecIds.length === 0) continue; // degraded row (missing teamId)
+      // the one stored-round reading (B290 review 2): an undecided round
+      // is no result against that group
+      const outcomes = storedRoundOutcomes(m).rounds;
+      m.roundStats.forEach((r, i) => {
+        if (r.enemySpecIds.length === 0) return; // degraded row (missing teamId)
+        if (outcomes[i] === "undecided") return;
         bumpComp(
           [...r.enemySpecIds].sort((a, b) => a - b),
-          r.win,
+          outcomes[i] === "win",
         );
         counted = true;
-      }
+      });
       if (!counted) legacyRows++;
       continue;
     }
