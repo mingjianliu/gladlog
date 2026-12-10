@@ -44,6 +44,7 @@ function scan(
     menu: `  - id=kick-eaten:o:20 type=kick-eaten t=20s units=a/b facts={postKick=acted on another school 1.0s later (${extra.name ?? "Pyroblast"}; ${says})}`,
     start: START,
     owner,
+    rawStreams: () => ({ available: false, castFailed: [] }),
     bump: () => {},
     violate: (_c: string, kind: string) => kinds.push(kind),
   } as any);
@@ -92,9 +93,37 @@ describe("scan5 switchHardCastFloor (T557)", () => {
         ],
         castStartEvents: [lf("SPELL_CAST_START", 20.1, "361469")],
       },
+      rawStreams: () => ({ available: false, castFailed: [] }),
       bump: () => {},
       violate: (_c: string, kind: string) => kinds.push(kind),
     } as any);
     expect(kinds).toEqual([]);
+  });
+  it("an interrupted bar's start is not the later instant's (codex -1b #2)", () => {
+    const kinds: string[] = [];
+    run({
+      menu: "  - id=kick-eaten:o:20 type=kick-eaten t=20s units=a/b facts={postKick=acted on another school 1.0s later (Pyroblast; hard cast)}",
+      start: START,
+      owner: {
+        id: "o",
+        spellCastEvents: [row("SPELL_CAST_SUCCESS", 21)],
+        castStartEvents: [row("SPELL_CAST_START", 20.5)],
+      },
+      rawStreams: () => ({
+        available: true,
+        castFailed: [
+          {
+            tSeconds: 20.7,
+            unitGuid: "o",
+            spellId: Number(PYRO),
+            spellName: "Pyroblast",
+            reason: "Interrupted",
+          },
+        ],
+      }),
+      bump: () => {},
+      violate: (_c: string, kind: string) => kinds.push(kind),
+    } as any);
+    expect(kinds).toEqual(["instant read as hard cast"]);
   });
 });

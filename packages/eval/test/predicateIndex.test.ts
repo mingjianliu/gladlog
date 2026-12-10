@@ -1790,6 +1790,11 @@ const INDEX_A: PredicateRow[] = [
     mod: ccTrinketAnalysis,
   },
   {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "barStopRowsOf",
+    mod: ccTrinketAnalysis,
+  },
+  {
     file: `${A}/analysis/candidateFindings.ts`,
     symbol: "kickEatenEvents",
     mod: candidateFindings,

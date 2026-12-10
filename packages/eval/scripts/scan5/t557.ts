@@ -20,6 +20,7 @@
  *    cannot find is not read.
  */
 import {
+  barStopRowsOf,
   castStartOpensBar,
   castSuccessKey,
   COMPANION_SUCCESS_MS,
@@ -49,7 +50,18 @@ export function run(ctx: IRoundCtx): void {
     (c) => ev(c) === "SPELL_CAST_START",
   );
   if (starts.length === 0) return;
-  const paired = pairCastStartsInLogOrder(starts, successes);
+  // the bars an interrupt or an interruption failure ended (the
+  // producer's `barStopRowsOf`)
+  const rs = ctx.rawStreams();
+  const paired = pairCastStartsInLogOrder(
+    starts,
+    successes,
+    barStopRowsOf(
+      owner,
+      rs.available ? rs.castFailed.filter((f) => f.unitGuid === owner.id) : [],
+      ctx.start,
+    ),
+  );
   const startOf = (c: any) =>
     paired.get(castSuccessKey(String(c.spellId), tsOf(c)));
   for (const line of ctx.menu.split("\n")) {

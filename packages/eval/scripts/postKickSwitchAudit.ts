@@ -44,6 +44,7 @@ import {
   analyzePlayerCCAndTrinket,
   CAST_START_LOOKBACK_S,
   castStartOpensBar,
+  barStopRowsOf,
   castSuccessKey,
   COMPANION_SUCCESS_MS,
   type IInterruptInstance,
@@ -180,7 +181,12 @@ export async function collect(limit: number): Promise<{
       }))
       .sort((a, b) => a.t - b.t);
     // production's own pairing: a SUCCESS's bar is its own start (T557)
-    const paired = pairCastStartsInLogOrder(rawStarts ?? [], successRows);
+    // no SPELL_CAST_FAILED stream here: the interrupts only
+    const paired = pairCastStartsInLogOrder(
+      rawStarts ?? [],
+      successRows,
+      barStopRowsOf(owner, [], startMs),
+    );
     const isHardCast = (c: { ms: number; t: number; spellId: string }) => {
       const own = paired.get(castSuccessKey(c.spellId, c.ms));
       return own !== undefined && castStartOpensBar((own - startMs) / 1000, c.t);
@@ -329,7 +335,12 @@ async function examples(limit: number, want: number): Promise<void> {
       }))
       .sort((a, b) => a.t - b.t);
     // production's own pairing: a SUCCESS's bar is its own start (T557)
-    const paired = pairCastStartsInLogOrder(rawStarts ?? [], successRows);
+    // no SPELL_CAST_FAILED stream here: the interrupts only
+    const paired = pairCastStartsInLogOrder(
+      rawStarts ?? [],
+      successRows,
+      barStopRowsOf(owner, [], startMs),
+    );
     const isHardCast = (c: { ms: number; t: number; spellId: string }) => {
       const own = paired.get(castSuccessKey(c.spellId, c.ms));
       return own !== undefined && castStartOpensBar((own - startMs) / 1000, c.t);

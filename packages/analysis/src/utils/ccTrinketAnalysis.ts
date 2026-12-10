@@ -66,7 +66,11 @@ import {
   isSilenceOnlyAura,
   silenceIntervals,
 } from "./cannotCastIntervals";
-import { castBarOutcomesOf, completedBarMedianS } from "./castBarOutcomes";
+import {
+  CAST_INTERRUPTED_REASONS,
+  castBarOutcomesOf,
+  completedBarMedianS,
+} from "./castBarOutcomes";
 import {
   CAST_MISS_WINDOW_MS,
   CONTROL_FAILED_MISS_TYPES,
@@ -2711,8 +2715,10 @@ export const CAST_START_LOOKBACK_S = 6;
  * (pipeline T557, GH #268 H4: b7f63b92 1:26 `Seduction; hard cast`). The
  * shortest real bars run 200–251 ms (Demonic Circle, 605 b4473d67; 1215
  * 127a193d 223 ms — codex 85-tk-L11-T557-1 #3: a 300 ms floor called them
- * instants). */
-export const CAST_START_MIRROR_MAX_MS = 100;
+ * instants), and an instant a proc made logs its START up to 116 ms before
+ * (codex -1b #3: Soulburn Demonic Gateway 100 ms, Hot Streak Pyroblast
+ * 116 ms, Stormkeeper Lightning Bolt 104 ms). */
+export const CAST_START_MIRROR_MAX_MS = 150;
 /** Whether a cast start at `startS` opens the bar of the same spell's
  * SUCCESS at `successS` (seconds, one clock): at least
  * `CAST_START_MIRROR_MAX_MS` before it and at most `CAST_START_LOOKBACK_S`.
@@ -2729,48 +2735,121 @@ interface ILogOrderRow {
   spellId?: string;
   logLine: { timestamp: number; lineIndex?: number };
 }
+/** A row that ended a cast bar without a SUCCESS: a SPELL_INTERRUPT of the
+ * spell on the unit, or a SPELL_CAST_FAILED with an interruption reason
+ * (`CAST_INTERRUPTED_REASONS`) — epoch ms. */
+export interface IBarStopRow {
+  spellId: string;
+  ms: number;
+}
 /** The key `pairCastStartsInLogOrder` reads a SUCCESS by. */
 export const castSuccessKey = (spellId: string, ms: number): string =>
   `${spellId}@${ms}`;
 /**
  * Each SUCCESS's own cast start, in log order (codex 85-tk-L11-T557-1 #2):
  * a SUCCESS takes the latest start of its spell logged before it that no
- * earlier SUCCESS took. A start one SUCCESS used opens no later bar — 605
- * 081952f3 r1, a Hot Streak Pyroblast's start and SUCCESS at 22.680 read as
- * the bar of the 25.609 one — and a start logged after a SUCCESS in its own
- * millisecond (a queued next cast) is the next one's. Map
- * `castSuccessKey(spellId, ms)` → the start's ms; the first SUCCESS of a
- * key wins.
+ * earlier SUCCESS took and no stop row ended (`stops`: an interrupted bar's
+ * start lends nothing to a later instant — codex -1b #2, 605 7686e97d r6:
+ * Pyroblast begun 120.174, "Interrupted" 120.257, a Hot Streak one out
+ * 120.334). A start one SUCCESS used opens no later bar — 605 081952f3 r1, a
+ * Hot Streak Pyroblast's start and SUCCESS at 22.680 read as the bar of the
+ * 25.609 one. A queued next cast's start is the next SUCCESS's: logged after
+ * a SUCCESS in its own millisecond, or less than `CAST_START_MIRROR_MAX_MS`
+ * before it with the spell's next row a SUCCESS (codex -1b #1, 1215
+ * a66ce65f r4: Void Blast begun 100.569, the next begun 101.359, the first
+ * out 101.361, the second 102.217). Map `castSuccessKey(spellId, ms)` → the
+ * start's ms; the first SUCCESS of a key wins.
  */
 export function pairCastStartsInLogOrder(
   starts: readonly ILogOrderRow[],
   successes: readonly ILogOrderRow[],
+  stops: readonly IBarStopRow[] = [],
 ): Map<string, number> {
-  const rows = [
-    ...starts.map((r) => ({ r, start: true })),
-    ...successes.map((r) => ({ r, start: false })),
-  ].sort(
+  type Row = { id: string; ms: number; line: number; kind: 0 | 1 | 2 };
+  const rows: Row[] = [
+    ...starts.map((r) => ({ r, kind: 0 as const })),
+    ...successes.map((r) => ({ r, kind: 2 as const })),
+  ].map(({ r, kind }) => ({
+    id: String(r.spellId ?? ""),
+    ms: r.logLine.timestamp,
+    line: r.logLine.lineIndex ?? 0,
+    kind,
+  }));
+  // a stop row has no line order: after its millisecond's starts, before
+  // its SUCCESSes
+  for (const st of stops)
+    rows.push({ id: st.spellId, ms: st.ms, line: -1, kind: 1 });
+  rows.sort(
     (a, b) =>
-      a.r.logLine.timestamp - b.r.logLine.timestamp ||
-      (a.r.logLine.lineIndex ?? 0) - (b.r.logLine.lineIndex ?? 0) ||
+      a.ms - b.ms ||
+      (a.kind === 1 || b.kind === 1 ? a.kind - b.kind : a.line - b.line) ||
       // no line order: a start before its own millisecond's SUCCESS
-      Number(b.start) - Number(a.start),
+      a.kind - b.kind,
   );
-  const open = new Map<string, number>();
-  const out = new Map<string, number>();
-  for (const { r, start } of rows) {
-    const id = String(r.spellId ?? "");
-    if (start) {
-      open.set(id, r.logLine.timestamp);
-      continue;
-    }
-    const at = open.get(id);
-    if (at === undefined) continue;
-    open.delete(id);
-    const key = castSuccessKey(id, r.logLine.timestamp);
-    if (!out.has(key)) out.set(key, at);
+  // each spell's next row kind after index i
+  const nextKind = new Map<number, 0 | 1 | 2>();
+  const lastOf = new Map<string, number>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    const j = lastOf.get(r.id);
+    if (j !== undefined && r.kind !== 1) nextKind.set(i, rows[j]!.kind);
+    if (r.kind !== 1) lastOf.set(r.id, i);
   }
+  const lookbackMs = CAST_START_LOOKBACK_S * 1000;
+  const open = new Map<string, number[]>();
+  const out = new Map<string, number>();
+  rows.forEach((r, i) => {
+    const list = open.get(r.id) ?? [];
+    if (r.kind === 0) {
+      list.push(r.ms);
+      open.set(r.id, list);
+      return;
+    }
+    if (r.kind === 1) {
+      // the bar it stopped: the latest start at or before it
+      if (list.length > 0) list.pop();
+      return;
+    }
+    const live = list.filter((ms) => ms >= r.ms - lookbackMs);
+    if (live.length === 0) {
+      open.set(r.id, []);
+      return;
+    }
+    const latest = live[live.length - 1]!;
+    const queued =
+      live.length >= 2 &&
+      r.ms - latest < CAST_START_MIRROR_MAX_MS &&
+      nextKind.get(i) === 2;
+    const at = queued ? live[live.length - 2]! : latest;
+    open.set(r.id, queued ? [latest] : []);
+    const key = castSuccessKey(r.id, r.ms);
+    if (!out.has(key)) out.set(key, at);
+  });
   return out;
+}
+
+/** The bar-stopping rows of `unit` (`IBarStopRow`): SPELL_INTERRUPTs of its
+ * spells, and its own interruption failures (`failed`, on the clock of
+ * `startMs`). */
+export function barStopRowsOf(
+  unit: Pick<ICombatUnit, "actionIn">,
+  failed: readonly CastFailedEvent[],
+  startMs: number,
+): IBarStopRow[] {
+  return [
+    ...(unit.actionIn ?? [])
+      .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
+      .map((a) => ({
+        spellId: String((a as { extraSpellId?: string }).extraSpellId ?? ""),
+        ms: a.logLine.timestamp,
+      })),
+    ...failed
+      .filter((f) => CAST_INTERRUPTED_REASONS.has(f.reason))
+      .map((f) => ({
+        spellId: String(f.spellId),
+        ms: Math.round(startMs + f.tSeconds * 1000),
+      })),
+  ].filter((r) => r.spellId !== "");
 }
 /** How far after a SUCCESS another id's SUCCESS of the same press is
  *  logged (preview: Chrono Flames' Living Flame row, 2 ms). */
@@ -6106,6 +6185,11 @@ function analyzePlayerCCAndTrinketUncached(
       rawCastStarts ?? [],
       (player.spellCastEvents ?? []).filter(
         (e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+      ),
+      barStopRowsOf(
+        player,
+        (castFailed ?? []).filter((e) => e.unitGuid === player.id),
+        matchStartMs,
       ),
     );
     /** the bar start of a cast, seconds — undefined for an instant */

@@ -19,6 +19,8 @@ import {
   analyzePlayerCCAndTrinket,
   CAST_START_MIRROR_MAX_MS,
   castStartOpensBar,
+  castSuccessKey,
+  pairCastStartsInLogOrder,
 } from "../src/utils/ccTrinketAnalysis";
 import {
   makeInterruptEvent,
@@ -104,11 +106,46 @@ describe("T557 — a cast start 0–1 ms before its SUCCESS is no bar", () => {
     expect(k.switchDelayS).toBeCloseTo(0.2, 5);
   });
 
-  it("门槛 100 ms:瞬发镜像 0–27 ms,最短真读条 200 ms", () => {
-    expect(CAST_START_MIRROR_MAX_MS).toBe(100);
-    expect(castStartOpensBar(20.9, 21)).toBe(true);
-    expect(castStartOpensBar(20.901, 21)).toBe(false);
+  it("门槛 150 ms:触发的瞬发最多早 116 ms,最短真读条 200 ms", () => {
+    expect(CAST_START_MIRROR_MAX_MS).toBe(150);
+    expect(castStartOpensBar(20.85, 21)).toBe(true);
+    expect(castStartOpensBar(20.851, 21)).toBe(false);
     expect(castStartOpensBar(14.9, 21)).toBe(false);
+  });
+
+  it("Hot Streak 炎爆早 116 ms 的 START 不是读条(codex -1b #3)", () => {
+    expect(switchAfterKick(116).switchWasHardCast).toBe(false);
+  });
+
+  const row = (ms: number, lineIndex: number) => ({
+    spellId: "1",
+    logLine: { timestamp: ms, lineIndex },
+  });
+  it("排队的下一发 START 早于上一发 SUCCESS 2 ms:各配各的(codex -1b #1)", () => {
+    // 1215 a66ce65f r4 Void Blast
+    const m = pairCastStartsInLogOrder(
+      [row(100_569, 1), row(101_359, 2)],
+      [row(101_361, 3), row(102_217, 4)],
+    );
+    expect(m.get(castSuccessKey("1", 101_361))).toBe(100_569);
+    expect(m.get(castSuccessKey("1", 102_217))).toBe(101_359);
+  });
+  it("被打断的读条不借给之后的瞬发(codex -1b #2)", () => {
+    // 605 7686e97d r6 Pyroblast
+    const m = pairCastStartsInLogOrder(
+      [row(120_174, 1)],
+      [row(120_334, 3)],
+      [{ spellId: "1", ms: 120_257 }],
+    );
+    expect(m.get(castSuccessKey("1", 120_334))).toBeUndefined();
+  });
+  it("同毫秒的瞬发镜像仍配给自己的 SUCCESS", () => {
+    const m = pairCastStartsInLogOrder(
+      [row(10_000, 1), row(15_000, 3)],
+      [row(12_000, 2), row(15_000, 4)],
+    );
+    expect(m.get(castSuccessKey("1", 12_000))).toBe(10_000);
+    expect(m.get(castSuccessKey("1", 15_000))).toBe(15_000);
   });
 
   it("223 ms 的真读条是硬读条 (codex -1 #3)", () => {
