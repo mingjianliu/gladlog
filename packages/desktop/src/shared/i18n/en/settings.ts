@@ -38,7 +38,7 @@ export const enSettings = {
   "settings.group.storage":
     "Storage",
   "settings.storage.note":
-    "Clears only data the app can rebuild: per-round indexes and leftover temporary files. Raw combat logs, matches, analyses, your flags and coach chats are never touched.",
+    "Clears only data the app can rebuild: the per-round indexes of Solo Shuffle matches. Raw combat logs, matches, analyses, your flags and coach chats are never touched.",
   "settings.storage.check":
     "Check",
   "settings.storage.summary":

@@ -37,7 +37,7 @@ export const zhSettings = {
   "settings.group.storage":
     "存储",
   "settings.storage.note":
-    "只清理应用能自己重建的数据:逐轮索引、残留的临时文件。原始战斗日志、对局、分析结果、你的标记和教练对话永远不动。",
+    "只清理应用能自己重建的数据:单排对局的逐轮索引。原始战斗日志、对局、分析结果、你的标记和教练对话永远不动。",
   "settings.storage.check":
     "检查",
   "settings.storage.summary":

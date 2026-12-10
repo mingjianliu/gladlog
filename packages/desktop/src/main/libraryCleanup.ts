@@ -6,14 +6,14 @@
  * coach chats) or a model's paid comparison. What is cleared:
  *
  * - `rounds.idx.json`: the per-round index of a shuffle's `match.json`,
- *   rebuilt lazily the next time the lobby opens (MatchStore perf-1);
- * - leftovers of an interrupted write: a `<name>.tmp` inside a match folder
- *   whose `<name>` exists and is at least as new (the write it belonged to
- *   completed later), once TEMP_MIN_AGE_MS old. A `.tmp` with no target, or
- *   a newer one, may be the only copy of a completed write whose rename
- *   failed (a paid comparison's `compare.json.tmp`): it is kept.
+ *   rebuilt lazily the next time the lobby opens (MatchStore perf-1).
  *
- * Not cleared (T642 review): analysis caches of any version — whole-match
+ * Not cleared (T642 review): `<name>.tmp` files — every writer reuses the
+ * same `<target>.tmp` name, so a leftover however old can be rewritten by a
+ * new write between the check and the unlink, and the write's rename then
+ * fails (round 3 note, round 4); a lone or newer `.tmp` may also be the only
+ * copy of a completed write whose rename failed (`compare.json.tmp`).
+ * Analysis caches of any version — whole-match
  * `analysis-v2*.json` slots are history the app still reads (getState's
  * model slots, the learning backfill's findings) and a new call cannot
  * restore them; a `windowAnalysis.*.json` can gain a fresh entry from a
@@ -32,7 +32,7 @@
 import { promises as fsp } from "fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "path";
 
-export type CleanupKind = "roundsIdx" | "temp";
+export type CleanupKind = "roundsIdx";
 
 export interface CleanupItem {
   path: string;
@@ -83,11 +83,6 @@ export const NEVER_REMOVED: ReadonlySet<string> = new Set([
 ]);
 
 const isCoachChat = (name: string) => /^coachChat\./.test(name);
-/** A temporary file or staging folder younger than this may belong to a
- * write in progress (an analysis being saved, a match being imported). */
-export const TEMP_MIN_AGE_MS = 10 * 60_000;
-const oldEnough = (mtimeMs: number, now: number) =>
-  now - mtimeMs >= TEMP_MIN_AGE_MS;
 async function sizeOf(path: string): Promise<number> {
   try {
     const st = await fsp.lstat(path);
@@ -102,24 +97,10 @@ async function sizeOf(path: string): Promise<number> {
 }
 
 /** Which of a match folder's entries the cleanup removes (and why). */
-async function classify(
-  dir: string,
-  name: string,
-  mtimeMs: number,
-  now: number,
-): Promise<CleanupKind | null> {
+function classify(name: string): CleanupKind | null {
   if (NEVER_REMOVED.has(name) || isCoachChat(name)) return null;
   if (name === "rounds.idx.json") return "roundsIdx";
-  if (name.endsWith(".tmp")) {
-    if (!oldEnough(mtimeMs, now)) return null;
-    // only a leftover whose target exists and is at least as new
-    try {
-      const target = await fsp.lstat(join(dir, name.slice(0, -".tmp".length)));
-      return target.isFile() && target.mtimeMs >= mtimeMs ? "temp" : null;
-    } catch {
-      return null;
-    }
-  }
+  // a `.tmp` is never cleared (round 4): see the header
   // analysis caches (whole-match and window) are never cleared: see above
   return null;
 }
@@ -127,7 +108,6 @@ async function classify(
 /** What a cleanup would remove; reads only. */
 export async function planLibraryCleanup(
   matchesDir: string,
-  now: number = Date.now(),
 ): Promise<CleanupPlan> {
   const items: CleanupItem[] = [];
   let libraryBytes = 0;
@@ -174,13 +154,12 @@ export async function planLibraryCleanup(
       if (!fst.isFile()) continue; // links and folders are not planned
       libraryBytes += fst.size;
       if (name === "raw.txt") rawBytes += fst.size;
-      const kind = await classify(path, name, fst.mtimeMs, now);
+      const kind = classify(name);
       if (kind) items.push({ path: file, kind, bytes: fst.size });
     }
   }
   const bytesByKind: Record<CleanupKind, number> = {
     roundsIdx: 0,
-    temp: 0,
   };
   for (const it of items) bytesByKind[it.kind] += it.bytes;
   return {
@@ -223,14 +202,12 @@ async function realParentIsMatchFolder(
 
 /**
  * Remove a plan's items. Each is re-checked first: a path outside the
- * library or named in NEVER_REMOVED is refused; a file is removed only if
- * `classify` still gives it the same kind (a match analysed since the plan
- * keeps its cache); a staging folder only if it still exists at the root.
+ * library or named in NEVER_REMOVED is refused, and so is a folder or a
+ * link; a file is removed only if `classify` still gives it the same kind.
  */
 export async function runLibraryCleanup(
   matchesDir: string,
   plan: Pick<CleanupPlan, "items">,
-  now: () => number = Date.now,
 ): Promise<{ removed: number; freedBytes: number; skipped: number }> {
   let removed = 0;
   let freedBytes = 0;
@@ -256,8 +233,7 @@ export async function runLibraryCleanup(
         skipped++;
         continue;
       }
-      const dir = dirname(it.path);
-      const kind = await classify(dir, name, st.mtimeMs, now());
+      const kind = classify(name);
       if (kind !== it.kind) {
         skipped++;
         continue;

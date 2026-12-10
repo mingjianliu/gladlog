@@ -9,7 +9,7 @@ vi.mock("../bridge");
 
 const plan = (totalBytes: number, count: number) => ({
   count,
-  bytesByKind: { roundsIdx: totalBytes, temp: 0 },
+  bytesByKind: { roundsIdx: totalBytes },
   totalBytes,
   libraryBytes: 5 * 1024 ** 3,
   rawBytes: 4 * 1024 ** 3,

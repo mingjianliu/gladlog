@@ -182,7 +182,7 @@ export function installFixtureBridge(): void {
       async cleanupPlan() {
         return {
           count: 0,
-          bytesByKind: { roundsIdx: 0, temp: 0 },
+          bytesByKind: { roundsIdx: 0 },
           totalBytes: 0,
           libraryBytes: 0,
           rawBytes: 0,

@@ -15,11 +15,12 @@ import {
   NEVER_REMOVED,
   planLibraryCleanup,
   runLibraryCleanup,
-  TEMP_MIN_AGE_MS,
 } from "./libraryCleanup";
 
 const PV = 700;
 const NOW = 1_800_000_000_000;
+/** fixture ages: "old" leftovers are past any write in progress */
+const TEMP_MIN_AGE_MS = 10 * 60_000;
 const old = (path: string) => {
   const t = (NOW - TEMP_MIN_AGE_MS - 60_000) / 1000;
   utimesSync(path, t, t);
@@ -95,18 +96,15 @@ function library(): string {
 }
 
 describe("library cleanup (T642, ruling R202)", () => {
-  it("plans only regenerable data: the index sidecar and a superseded temp file", async () => {
+  it("plans only regenerable data: the index sidecar", async () => {
     const dir = library();
-    const plan = await planLibraryCleanup(dir, NOW);
+    const plan = await planLibraryCleanup(dir);
     const names = plan.items.map((i) => i.path.slice(dir.length + 1)).sort();
     // not planned (review): analysis caches of any version (an all-stale
     // analysis-v2 is history learning reads; a window cache can gain a
     // fresh entry at any moment), staging folders (MatchStore.init's), an
     // orphan .tmp
-    expect(names).toEqual([
-      join("m1", "analysis-v2.zh.json.tmp"),
-      join("m1", "rounds.idx.json"),
-    ]);
+    expect(names).toEqual([join("m1", "rounds.idx.json")]);
     expect(plan.rawBytes).toBe(1500);
     expect(plan.bytesByKind.roundsIdx).toBe(50);
     expect(plan.totalBytes).toBe(plan.items.reduce((s, i) => s + i.bytes, 0));
@@ -114,11 +112,12 @@ describe("library cleanup (T642, ruling R202)", () => {
 
   it("running it removes exactly those, and every raw.txt (and the rest) survives", async () => {
     const dir = library();
-    const plan = await planLibraryCleanup(dir, NOW);
-    const r = await runLibraryCleanup(dir, plan, () => NOW);
-    expect([r.removed, r.skipped]).toEqual([2, 0]);
+    const plan = await planLibraryCleanup(dir);
+    const r = await runLibraryCleanup(dir, plan);
+    expect([r.removed, r.skipped]).toEqual([1, 0]);
     expect(readdirSync(join(dir, "m1")).sort()).toEqual([
       "analysis-v2.zh.json",
+      "analysis-v2.zh.json.tmp",
       "coachChat.zh.json",
       "compare.json",
       "findingFlags.json",
@@ -147,12 +146,12 @@ describe("library cleanup (T642, ruling R202)", () => {
     const forged = [
       ...[...NEVER_REMOVED].map((n) => ({
         path: join(dir, "m1", n),
-        kind: "temp" as const,
+        kind: "roundsIdx" as const,
         bytes: 1,
       })),
       {
         path: join(dir, "m1", "coachChat.zh.json"),
-        kind: "temp" as const,
+        kind: "roundsIdx" as const,
         bytes: 1,
       },
       {
@@ -160,19 +159,19 @@ describe("library cleanup (T642, ruling R202)", () => {
         kind: "roundsIdx" as const,
         bytes: 1,
       },
-      { path: dir, kind: "temp" as const, bytes: 1, dir: true },
+      { path: dir, kind: "roundsIdx" as const, bytes: 1, dir: true },
     ];
     // a writer rewrote m1's leftover temp file after the plan
-    const plan = await planLibraryCleanup(dir, NOW);
+    const plan = await planLibraryCleanup(dir);
     writeFileSync(join(dir, "m1", "analysis-v2.zh.json.tmp"), "writing");
     fresh(join(dir, "m1", "analysis-v2.zh.json.tmp"));
-    const r = await runLibraryCleanup(dir, { items: [...forged, ...plan.items] }, () => NOW);
+    const r = await runLibraryCleanup(dir, { items: [...forged, ...plan.items] });
     expect(existsSync(join(dir, "m1", "raw.txt"))).toBe(true);
     expect(existsSync(join(dir, "m1", "match.json"))).toBe(true);
     expect(existsSync(join(dir, "m1", "coachChat.zh.json"))).toBe(true);
     expect(existsSync(join(outside, "rounds.idx.json"))).toBe(true);
     expect(existsSync(join(dir, "m1", "analysis-v2.zh.json.tmp"))).toBe(true);
-    expect(r.skipped).toBe(forged.length + 1);
+    expect(r.skipped).toBe(forged.length);
   });
 
   it("a linked match folder is neither planned nor removed through (review #2)", async () => {
@@ -183,14 +182,14 @@ describe("library cleanup (T642, ruling R202)", () => {
     writeFileSync(join(backup, "x.json.tmp"), "b");
     old(join(backup, "x.json.tmp"));
     symlinkSync(backup, join(dir, "linked"), "dir");
-    const plan = await planLibraryCleanup(dir, NOW);
+    const plan = await planLibraryCleanup(dir);
     expect(plan.items.some((i) => i.path.includes("linked"))).toBe(false);
     const r = await runLibraryCleanup(dir, {
         items: [
           { path: join(dir, "linked", "rounds.idx.json"), kind: "roundsIdx", bytes: 1 },
-          { path: join(dir, "linked", "x.json.tmp"), kind: "temp", bytes: 1 },
+          { path: join(dir, "linked", "x.json.tmp"), kind: "roundsIdx", bytes: 1 },
         ],
-      }, () => NOW);
+      });
     expect(r).toMatchObject({ removed: 0, skipped: 2 });
     expect(existsSync(join(backup, "rounds.idx.json"))).toBe(true);
     expect(existsSync(join(backup, "x.json.tmp"))).toBe(true);
@@ -198,7 +197,7 @@ describe("library cleanup (T642, ruling R202)", () => {
 
   it("analysis caches of any version are never planned, nor removed when forged into a plan (review rounds 1-2: #3, #4)", async () => {
     const dir = library();
-    const plan = await planLibraryCleanup(dir, NOW);
+    const plan = await planLibraryCleanup(dir);
     const analysis = [
       join(dir, "m1", "analysis-v2.zh.json"), // every slot older
       join(dir, "m1", "windowAnalysis.zh.json"), // every entry older
@@ -210,13 +209,22 @@ describe("library cleanup (T642, ruling R202)", () => {
       dir,
       {
         items: analysis.flatMap((path) => [
-          { path, kind: "temp" as const, bytes: 1 },
+          { path, kind: "roundsIdx" as const, bytes: 1 },
           { path, kind: "roundsIdx" as const, bytes: 1 },
         ]),
-      },
-      () => NOW,
-    );
+      });
     expect(r).toMatchObject({ removed: 0, skipped: 6 });
     for (const f of analysis) expect(existsSync(f)).toBe(true);
+  });
+  it("no .tmp is ever cleared, even an old one whose target is newer (round 4: a writer reusing the name between the check and its rename would lose its write)", async () => {
+    const dir = library();
+    const tmp = join(dir, "m1", "analysis-v2.zh.json.tmp"); // 11 min old, target newer
+    const plan = await planLibraryCleanup(dir);
+    expect(plan.items.some((i) => i.path.endsWith(".tmp"))).toBe(false);
+    const r = await runLibraryCleanup(
+      dir,
+      { items: [{ path: tmp, kind: "roundsIdx", bytes: 1 }] });
+    expect(r).toMatchObject({ removed: 0, skipped: 1 });
+    expect(existsSync(tmp)).toBe(true);
   });
 });
