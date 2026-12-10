@@ -9863,3 +9863,34 @@ still covers the whole window (T647, R203, GH #268 D2). Hard gate
 checkKickEatenOwnCdInsideLockout: 605 91 | 1215 124 -> 0 | 0, with 62 |
 70 kick-eaten menu rows changed. Tests only: the streaming log simulator
 runs staged-match recovery at every start (T579, GH #151).
+
+v726 (2026-12-10; pipeline B289: T528 T529 T531 T533 T537 T543 T568 T572
+T636 T638): [PRESS] lines of a haste-scaled cooldown print the exact
+`back m:ss` again when the log gives the unit a haste rating, and keep
+"cooldown shortens with haste" only when it gives none; the legend
+sentence says so (T638, R195, reverses T111 for [PRESS]; [KICK], [RES]
+and [KILL WINDOW] keep the bound). On 605 | 1215 the 357 | 567 such lines
+are all Pierce the Veil, whose return is the unhasted 30 s pool it shares
+with Voidblade (20 s after a Voidrush Collapsing Star). Marksmanship's
+Sniper Training floor now prices Counter Shot and Tranquilizing Shot as
+it did Scatter Shot (T528, GH #227): kick-eaten / kick-priority-missed
+menu rows change only in the Marksmanship kick's range values (605 145 |
+1215 164 rows; no kick event added or dropped), and kick-priority-missed
+prints that range in whole yards. Cooldown ledger facts: a Windwalker's
+Rising Sun Kick critical strike takes 2 s off Fists of Fury (Xuen's
+Battlegear; presses read as made unavailable 204 -> 99 of 649 | 210 ->
+100 of 631) (T529, GH #234); a teammate Paladin's Divine Steed with Lead
+the Charge takes 3 s off a Warlock's Demonic Circle: Teleport (T537, GH
+#248); Havoc's 12.1 4-piece gives Essence Break 2.5 s back per Eye Beam /
+Abyssal Gaze dose to Cycle of Hatred stack 2 or 3 (T543, GH #217);
+Preeminence prices Elemental's Ascendance at 18 s (T568, GH #179; no WSL
+line moves, the corpus logs the aura's end). Aura and proc reading: a
+Regrowth whose removal is not logged lasts at least to its own last
+logged periodic heal (605 11/94 | 1215 8/55 inferred ends -> 0) (T533,
+GH #238); a fresh Soul of the Forest proves a Reforestation Tree of Life
+re-list when its Swiftmend heal is missing (T531, GH #235; 0 | 0 on 605 |
+1215); Defy Fate's copies on allies are no press (T572, GH #250; 1215 4
+ledger presses -> 0, no rendered line). Eval: scan5 t318 reads Chi
+Torpedo as off the global cooldown and judges a re-press without later
+triggers (T537). Dead code: formatEnemyCDTimelineForContext removed
+(T636, R192).
