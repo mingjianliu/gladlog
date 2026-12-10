@@ -2058,6 +2058,41 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
     expect(p.responded).toBe(false);
   });
 
+  // T599 review (05b762f1 r4 0:21.563): the restored lockout gave a missed
+  // Pummel an effect end; an interrupt's end is its landed lockout only
+  it("a missed interrupt has no effect end; the same interrupt landed ends at its lockout (T599)", () => {
+    const PUMMEL = "6552";
+    const run = (interrupted: boolean) =>
+      burstWindowDecisionPoints(
+        combat([
+          pressuredFriend({ spellCastEvents: [cast(PUMMEL, 12, "E1")] }),
+          hostile({
+            spellCastEvents: [cast(AR, 10)],
+            auraEvents: [],
+            actionIn: interrupted
+              ? [
+                  {
+                    srcUnitId: "F1",
+                    timestamp: T0 + 12_000,
+                    logLine: {
+                      event: LogEvent.SPELL_INTERRUPT,
+                      timestamp: T0 + 12_000,
+                    },
+                  },
+                ]
+              : [],
+          }),
+        ]),
+      )[0]!.responseCasts[0]!;
+    const missed = run(false);
+    expect(missed.landed).toBe(false);
+    expect(missed.effectEndSec).toBeUndefined();
+    const landed = run(true);
+    expect(landed.landed).toBe(true);
+    // 12 s press + Pummel's official 3 s lockout
+    expect(landed.effectEndSec).toBe(15);
+  });
+
   it("an aimed control that did not land carries its target and no application", () => {
     const r = burstWindowDecisionPoints(
       combat([

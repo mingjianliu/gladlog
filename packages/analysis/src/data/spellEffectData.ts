@@ -44,13 +44,15 @@ export interface IMinedSpell {
 // the two models).
 //
 // durationSeconds is field-restored too (GH #123 item 12, user ruling
-// 2026-12-08: keep the official generated duration; pipeline T599). No
-// override entry that is silent on duration models it by hand: they list a
-// button for its cooldown (`e("1766", "Kick", 15)`), and the spread used to
-// delete the official length with it — 11 ids at 12.1.7 (ten kicks' PvP
-// lockouts and Solar Beam 78675), the shadowing `kickLockoutOfficialSeconds`
-// had worked around field by field. An override that sets a duration still
-// wins.
+// 2026-12-08: keep the official generated duration; pipeline T599). The
+// restore reaches 11 ids at 12.1.7 (ten kicks' PvP lockouts and Solar Beam
+// 78675), and none of those overrides models the length by hand: each lists
+// a button for its cooldown (`e("1766", "Kick", 15)`), and the spread used to
+// delete the official length with it, which `kickLockoutOfficialSeconds` had
+// worked around field by field. (Elsewhere an override silent on duration
+// can still sit beside a hand model, e.g. Fear 5782's six seconds in
+// SPELL_CATEGORIES; it has no generated duration, so nothing is restored.)
+// An override that sets a duration still wins.
 export const spellEffectData = (() => {
   const merged = {
     ...SPELL_EFFECTS_GENERATED,

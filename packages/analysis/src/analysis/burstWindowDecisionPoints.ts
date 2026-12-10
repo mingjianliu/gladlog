@@ -2552,6 +2552,8 @@ export function burstWindowDecisionPoints(
                     : null;
         if (!category) continue;
         const casterUnit = units.find((u) => u.id === c.unitId);
+        // an interrupt's length is its lockout (T599): it ends something
+        // only when the interrupt landed, so a missed one gets no end
         const dur = casterUnit
           ? buffDurationOfApplication(c.spellId, casterUnit, c.tMs)
           : undefined;
@@ -2731,7 +2733,7 @@ export function burstWindowDecisionPoints(
           casterId: c.unitId,
           ...(observedEndS !== null
             ? { effectEndSec: Math.floor(observedEndS) }
-            : dur
+            : dur && !(INTERRUPT_IDS.has(c.spellId) && landed === false)
               ? { effectEndSec: Math.floor(castS + dur) }
               : {}),
           ...(preOpenerStillUp !== undefined ? { preOpenerStillUp } : {}),
