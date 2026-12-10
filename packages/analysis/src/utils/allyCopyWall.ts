@@ -55,6 +55,13 @@ export const ALLY_COPY_PAIR_MS = 500;
  * aimed at the enemy Diiscmo, copy on Dtn) put it on another. When two units
  * carry one, the cast's dest wins, else the closest in time.
  *
+ * T592 review (codex 85-tk-L14-T592-1 #1): only a unit on the caster's side
+ * (the log's `reaction`, read from the caster's own record in `units`)
+ * takes the copy, so every reader answers alike whatever set it passes —
+ * the friendly ledger and the report's cast lane pass every unit, the
+ * `[ENEMY DEF]` reader the caster's team. A caster missing from `units`
+ * keeps the unfiltered reading.
+ *
  * The one "did this press reach an ally" fact for the friendly ledger
  * (`ICooldownCast.allyCopyOn` → `[YOU] [CD]`, `[TEAM] [CD]`, cd-hoarded's
  * answered sets), the healer cast-gap promotion and the enemy side's
@@ -75,9 +82,13 @@ export function allyCopyRecipient(
   const spellId = cast.spellId;
   if (!spellId || !isAllyCopyWallId(spellId)) return undefined;
   const t = cast.logLine.timestamp;
+  const all = [...units];
+  const casterReaction = all.find((u) => u.id === casterId)?.reaction;
   let best: { unit: ICombatUnit; gap: number } | undefined;
-  for (const unit of units) {
+  for (const unit of all) {
     if (unit.id === casterId) continue;
+    if (casterReaction !== undefined && unit.reaction !== casterReaction)
+      continue;
     for (const a of unit.auraEvents ?? []) {
       if (
         a.spellId !== spellId ||

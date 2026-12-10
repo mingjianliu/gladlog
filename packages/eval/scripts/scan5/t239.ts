@@ -23,7 +23,16 @@
  *    counts what the raw destination would print.
  *    605 capture: 1,119 of 504,835 rows (Survival of the Fittest 934,
  *    Obsidian Scales 185); the 285 12.1.5 files: 1,013 of 399,550.
+ *    A talent-shared wall (`isAllyCopyWallId`: Obsidian Scales) is since
+ *    T592 drawn on the ally the log shows its copy on (`allyCopyRecipient`,
+ *    the lane's own reading), or with no target: its row is recorded
+ *    whenever that recipient is not the named unit — a teammate named with
+ *    no copy on it too (codex 85-tk-L14-T592-1 #2: 28a10ec7 0:36.103).
  */
+import {
+  allyCopyRecipient,
+  isAllyCopyWallId,
+} from "@gladlog/analysis/src/utils/allyCopyWall";
 import {
   ALLY_REACH_GRANTED_BY_TALENT,
   ENEMY_TARGET_DEFENSIVE_IDS,
@@ -60,7 +69,10 @@ export function run(ctx: IRoundCtx): void {
       const other = byId.get(dest);
       const otherSide =
         other?.reaction !== undefined && other.reaction !== p.reaction;
-      if (ALLY_REACH_GRANTED_BY_TALENT[id] !== undefined && !otherSide)
+      if (isAllyCopyWallId(id)) {
+        if (allyCopyRecipient(String(p.id), c, ctx.units as any[])?.id === dest)
+          continue;
+      } else if (ALLY_REACH_GRANTED_BY_TALENT[id] !== undefined && !otherSide)
         continue;
       const kind = !other?.info
         ? "another unit"

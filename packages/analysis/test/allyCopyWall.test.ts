@@ -138,6 +138,24 @@ describe("allyCopyWall", () => {
     ).toBe("a1");
   });
 
+  it("T592 review: only the caster's side takes the copy, whatever set the reader passes", () => {
+    // codex 85-tk-L14-T592-1 #1: aimed at an opponent who also carries an
+    // application from the caster, with the teammate carrying the copy —
+    // the dest-first tie-break used to name the opponent for a reader that
+    // passed every unit and the teammate for one that passed the team
+    const self = unit("ev", { reaction: 1, auraEvents: [applied("ev", "ev", 10)] });
+    const opp = unit("x1", { reaction: 2, auraEvents: [applied("ev", "x1", 10)] });
+    const mate = unit("a1", { reaction: 1, auraEvents: [applied("ev", "a1", 10)] });
+    expect(
+      allyCopyRecipient("ev", cast("x1", 10), [self, opp, mate])?.id,
+    ).toBe("a1");
+    expect(allyCopyRecipient("ev", cast("x1", 10), [self, mate])?.id).toBe(
+      "a1",
+    );
+    // the caster absent from the set: unfiltered, as before
+    expect(allyCopyRecipient("ev", cast("a1", 10), [mate])?.id).toBe("a1");
+  });
+
   it("[ENEMY DEF]: the ally copy is an external at 15 %, below the wall floor; the caster keeps its self line", () => {
     const evoker = unit("ev", {
       spellCastEvents: [cast("a1", 10)],
