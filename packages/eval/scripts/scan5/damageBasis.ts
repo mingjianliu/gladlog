@@ -1113,8 +1113,14 @@ export function stackedWallPrice(ctx: IRoundCtx): void {
     ).pct;
     ctx.bump("stackedWallPrice");
     const printed = +g.pct!;
-    const slack = Math.max(SLACK_PCT, truth * 0.2);
-    if (printed >= truth - slack && printed <= latest + slack) continue;
+    // the tolerance below is the floor's, above the ceiling's: a raised
+    // floor does not widen what the ceiling accepts (codex
+    // 85-tk-L1-T536-1c #1: a ~24 % on a ~20 % ceiling passed on a 4-point
+    // slack read from the floor)
+    const slackLow = Math.max(SLACK_PCT, truth * 0.2);
+    const slackHigh =
+      lo > hi ? Math.max(SLACK_PCT, priceTo(hi).pct * 0.2) : slackLow;
+    if (printed >= truth - slackLow && printed <= latest + slackHigh) continue;
     ctx.violate(
       "stackedWallPrice",
       printed > truth ? "high" : "low",

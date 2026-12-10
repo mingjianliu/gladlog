@@ -213,4 +213,15 @@ describe("scan5 stackedWallPrice — the card's refresh segment (T536)", () => {
     expect(r.scan([priced(0)]).details).toHaveLength(1);
     expect(r.scan([priced(90)]).details).toHaveLength(1);
   });
+  it("the floor does not widen the ceiling's tolerance (review 1c #1)", () => {
+    // 600k at 19.5 s inside the 0.6 s overlap: the card prints ~20 %
+    const r = round(19_100, 19_200, [[19_500, 600_000]], 600);
+    const line = r.lines.find((l) => /for under 1 s at 0:19/.test(l))!;
+    expect(line).toMatch(/blocked ~20% of their max HP during the overlap/);
+    expect(r.scan([line])).toEqual({ checked: 1, details: [] });
+    // four points over the ceiling is an overcount
+    expect(
+      r.scan([line.replace(/blocked ~\d+%/, "blocked ~24%")]).details,
+    ).toHaveLength(1);
+  });
 });
