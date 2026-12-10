@@ -73,12 +73,36 @@ describe("首次进入小提示(T582)", () => {
 
   // last in the file: a dismissal that could not be saved holds for the rest
   // of the session (module state)
+  it("还没画出来的控件不提(round 2:统计按钮出现前不提「统计」)", () => {
+    render(
+      <CoachMarks view="report" enabled without={["report.coach.stats"]} />,
+    );
+    const card = screen.getByTestId("coach-report");
+    expect(card.querySelectorAll("li")).toHaveLength(
+      COACH_TIPS.report.length - 1,
+    );
+    // the Stats tip's own words (the drag tip also names 「统计」)
+    expect(card.textContent).not.toContain("驱散");
+  });
+
+  // last in the file: a dismissal that could not be saved holds for the rest
+  // of the session (module state)
   it("存不进 localStorage 时「知道了」本次会话内仍然有效(review #7)", () => {
-    const real = localStorage.setItem;
-    Object.defineProperty(localStorage, "setItem", {
+    // a controlled stub (round 2: jsdom's own Storage ignored an override on
+    // the instance, so the old test never threw)
+    const real = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const mem = new Map<string, string>();
+    let throws = 0;
+    Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: () => {
-        throw new DOMException("full", "QuotaExceededError");
+      value: {
+        getItem: (k: string) => mem.get(k) ?? null,
+        setItem: () => {
+          throws++;
+          throw new DOMException("full", "QuotaExceededError");
+        },
+        removeItem: (k: string) => void mem.delete(k),
+        clear: () => mem.clear(),
       },
     });
     try {
@@ -86,15 +110,14 @@ describe("首次进入小提示(T582)", () => {
       fireEvent.click(
         screen.getByTestId("coach-replay").querySelector("button")!,
       );
+      expect(throws).toBe(1);
+      expect(mem.has("gladlog.coachMarks.replay")).toBe(false);
       expect(screen.queryByTestId("coach-replay")).toBeNull();
       unmount();
       render(<CoachMarks view="replay" enabled />);
       expect(screen.queryByTestId("coach-replay")).toBeNull();
     } finally {
-      Object.defineProperty(localStorage, "setItem", {
-        configurable: true,
-        value: real,
-      });
+      if (real) Object.defineProperty(globalThis, "localStorage", real);
     }
   });
 });

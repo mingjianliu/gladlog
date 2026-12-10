@@ -1124,7 +1124,14 @@ export function MatchReport({
         )}
         {/* T582 review #1: at L2, with the death recaps a marker click opens */}
         {view === "report" && L2 && (
-          <CoachMarks view="report" enabled={coachMarks} />
+          <CoachMarks
+            view="report"
+            enabled={coachMarks}
+            // the Stats mode appears with its rows (Meters' own condition)
+            without={
+              (statsRows?.length ?? 0) > 0 ? [] : ["report.coach.stats"]
+            }
+          />
         )}
         {view === "report" && L1 && (
           <div className="rpt-body">

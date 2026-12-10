@@ -62,9 +62,13 @@ export function markAllCoachMarksSeen(): void {
 export function CoachMarks({
   view,
   enabled,
+  without = [],
 }: {
   view: CoachView;
   enabled: boolean;
+  /** tips whose control is not drawn yet (the meters' Stats mode before
+   * its rows exist — round 2): left out until it is */
+  without?: readonly MessageKey[];
 }) {
   const { t } = useT();
   const [, setDismissed] = useState(false);
@@ -73,7 +77,9 @@ export function CoachMarks({
     <div className="rpt-coach" role="note" data-testid={`coach-${view}`}>
       <span className="rpt-coach-title">{t("report.coach.title")}</span>
       <ul>
-        {COACH_TIPS[view].map((k) => (
+        {COACH_TIPS[view]
+          .filter((k) => !without.includes(k))
+          .map((k) => (
           <li key={k}>{t(k)}</li>
         ))}
       </ul>
