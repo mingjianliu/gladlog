@@ -2369,6 +2369,31 @@ describe("enemyDefensiveEvents — Chi Cocoon 是没有按键的护盾 (T622)", 
     expect(enemyDefensiveEvents(mate, [monk, mate], combat)).toEqual([]);
   });
 
+  it("被偷走的 Chi Cocoon 不是武僧给的外部护盾(和自身护盾读法同一个偷取判断)", () => {
+    const monk = unit("monk", { spec: "270" });
+    const thief = unit("mage", {
+      auraEvents: [
+        { ...applied(CHI_COCOON, "monk", "mage", 30), amount: 394_000 },
+        { ...removed(CHI_COCOON, "monk", "mage", 34.5), amount: 0 },
+      ],
+      absorbsIn: [absorbed(CHI_COCOON, "mage", 31, 200_000)],
+      actionOut: [
+        {
+          srcUnitId: "mage",
+          spellId: "30449",
+          extraSpellId: CHI_COCOON,
+          timestamp: ms(30),
+          logLine: { event: LogEvent.SPELL_STOLEN, timestamp: ms(30) },
+        },
+      ],
+    });
+    expect(
+      enemyDefensiveEvents(monk, [monk, thief], combat).filter(
+        (e) => e.spellName === "Chi Cocoon",
+      ),
+    ).toEqual([]);
+  });
+
   it("在武僧自己身上:自己的护盾,不是外部", () => {
     const monk = unit("monk", {
       spec: "270",

@@ -3994,6 +3994,19 @@ export function enemyDefensiveEventsUncached(
       // …and a rider absorb shield on an ally (T622, ruling R174: Chi
       // Cocoon): no press of its own exists to pair, the aura is the event
       const riderName = RIDER_ABSORB_SAVE_AURAS.get(iv.spellId);
+      // …but not a copy the unit stole: it keeps the monk as its source,
+      // and a stolen shield is nobody's save (user ruling 2026-10-30, #167)
+      // — the theft question the own-shield reader asks
+      // (`ownShieldAbsorb.ts`), one predicate (codex 80-WSL-B291-1 #4)
+      if (
+        riderName !== undefined &&
+        isStolenAuraAcquisition(
+          mate,
+          iv.spellId,
+          combat.startTime + iv.fromS * 1000,
+        )
+      )
+        continue;
       if (riderName !== undefined && !iv.inferredStart) {
         const absorbed = absorbedDuring(mate, inRound(iv), combat.startTime);
         out.push({
