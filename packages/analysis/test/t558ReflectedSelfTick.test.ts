@@ -129,4 +129,57 @@ describe("T558 — a reflected DoT copy ticking on its caster is the reflector's
   it("没有反射行:仍是自己的 (own)", () => {
     expect(top(deathKnight(false))[0]).toMatch(/^Pestilence \(own\)/);
   });
+
+  it("两个反射者先后反射:记后一个(codex -1 #2)", () => {
+    const refl = (atMs: number, id: string, name: string, slot: number) => ({
+      missType: "REFLECT",
+      spellId: PESTILENCE,
+      spellName: "Pestilence",
+      srcUnitId: DK,
+      destUnitId: id,
+      destUnitName: name,
+      destUnitFlags: WARRIOR_FLAGS,
+      logLine: { timestamp: T0 + atMs },
+      slot,
+    });
+    const u = {
+      ...deathKnight(false),
+      missesOut: [
+        refl(1_000, WARRIOR, "Warrior-Realm", 4),
+        refl(9_995, "Player-3-WAR", "Other-Realm", 5),
+      ],
+      damageIn: [tick(11, 1_000)],
+    } as unknown as ICombatUnit;
+    const out = getTopDamageSourcesInWindow(
+      u,
+      T0 + 36_000,
+      36_000,
+      3,
+      new Map([["Dk-Realm", 1]]),
+      new Map([
+        ["Warrior-Realm", 4],
+        ["Other-Realm", 5],
+      ]),
+    );
+    expect(out[0]).toMatch(/^5 — Pestilence \(reflected\)/);
+  });
+
+  it("护盾整个吃掉的反射伤害保留学派(codex -1 #5)", () => {
+    const u = {
+      ...deathKnight(true),
+      damageIn: [],
+      absorbsIn: [
+        {
+          attackerId: DK,
+          attackSpellId: PESTILENCE,
+          attackSpellName: "Pestilence",
+          attackSpellSchool: "0x20",
+          absorbedAmount: 30_000,
+          timestamp: T0 + 11_000,
+          logLine: { timestamp: T0 + 11_000 },
+        },
+      ],
+    } as unknown as ICombatUnit;
+    expect(top(u)[0]).toMatch(/^4 — Pestilence \(reflected\) \[Shadow\]/);
+  });
 });

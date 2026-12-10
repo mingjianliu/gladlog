@@ -756,7 +756,8 @@ export function reflectedCopyUp(
  *  backlash 196364 is named as its 1259790) from `REFLECT_OWN_ID_LEAD_MS`
  *  before the row to `REFLECT_DAMAGE_WINDOW_S` after it (`reflectedSpells`'
  *  own bounds), or later while the reflected copy's aura still runs on its
- *  caster, when the victim is the caster (`reflectedCopyUp`). The enemy's
+ *  caster, when the victim is the caster (`reflectedCopyUp`); the latest
+ *  such reflect, whose return is the copy that ticks. The enemy's
  *  doing written in the caster's name. Read by the Top sources list
  *  (`getTopDamageSourcesInWindow`, pipeline T558: a reflected Pestilence
  *  ticking on its Death Knight read `Pestilence (own)`) and by scan5
@@ -769,15 +770,19 @@ export function reflectReturnOf<R extends { t: number; spellId: string }>(
   ts: number,
 ): R | undefined {
   const name = spellId ? getEnglishSpellName(spellId, "") : "";
-  return reflects.find(
-    (r) =>
-      (r.spellId === spellId ||
-        (name !== "" && getEnglishSpellName(r.spellId, "") === name)) &&
-      ts >= r.t - REFLECT_OWN_ID_LEAD_MS &&
-      (ts - r.t <= REFLECT_DAMAGE_WINDOW_S * 1000 ||
-        (victim.id === srcId &&
-          reflectedCopyUp(victim, spellId, srcId, ts, r.t, r.t))),
-  );
+  // the latest such reflect: a later reflector's return starts the copy
+  // that ticks now (codex 85-tk-L11-T558-1 #2: 1215 24b42e78 r1, a second
+  // reflect of Astral Smolder 8 s after the first read as the first's)
+  const fits = (r: R): boolean =>
+    (r.spellId === spellId ||
+      (name !== "" && getEnglishSpellName(r.spellId, "") === name)) &&
+    ts >= r.t - REFLECT_OWN_ID_LEAD_MS &&
+    (ts - r.t <= REFLECT_DAMAGE_WINDOW_S * 1000 ||
+      (victim.id === srcId &&
+        reflectedCopyUp(victim, spellId, srcId, ts, r.t, r.t)));
+  for (let i = reflects.length - 1; i >= 0; i--)
+    if (fits(reflects[i]!)) return reflects[i];
+  return undefined;
 }
 
 /** Each caster's counted REFLECT rows, in time order, as `reflectedSpells`

@@ -2826,8 +2826,24 @@ export function getTopDamageSourcesInWindow(
         a.attackSpellId,
         a.attackSpellName,
         a.timestamp,
+        // a landed hit's school, else the absorbed hit's own
+        // (`absorbedHitSchoolMask`; codex 85-tk-L11-T558-1 #5: a fully
+        // absorbed reflected Ray of Frost, f9db22a8 r4, lost its [Frost])
         keyOfHit.get(hitKey(a.attackerId, a.attackSpellId, a.srcUnitFlags))
-          ?.school ?? null,
+          ?.school ??
+          ((m) =>
+            m === undefined
+              ? null
+              : damageEventParts(
+                  {
+                    spellId: a.attackSpellId,
+                    spellName: a.attackSpellName,
+                    spellSchoolId: `0x${m.toString(16)}`,
+                  } as ICombatUnit["damageIn"][number],
+                  playerIdMap,
+                  enemyIdMap,
+                  summonOwners,
+                ).school)(absorbedHitSchoolMask(a, recordsAttackSpell)),
       );
       const ability = reflected
         ? reflected.ability

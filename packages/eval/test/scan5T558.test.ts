@@ -87,4 +87,31 @@ describe("scan5 topSourceOwnReflected (T558)", () => {
       ]),
     ).toEqual([]);
   });
+  it("a return a shield ate whole is a return (codex -1 #4)", () => {
+    const shielded = [
+      {
+        ...units[0],
+        damageIn: [],
+        absorbsIn: [
+          {
+            attackerId: MAGE,
+            attackSpellId: FLURRY,
+            attackSpellName: "Flurry",
+            absorbedAmount: 40_000,
+            timestamp: at(104.2),
+          },
+        ],
+      },
+      units[1],
+    ];
+    const kinds: string[] = [];
+    run({
+      lines: ["1:40–1:50  [DMG SPIKE]   2(FMage): 0.81M in 10s", LIST],
+      units: shielded,
+      start: START,
+      bump: () => {},
+      violate: (_c: string, kind: string) => kinds.push(kind),
+    } as any);
+    expect(kinds).toEqual(["reflected copy"]);
+  });
 });

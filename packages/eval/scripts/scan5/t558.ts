@@ -5,8 +5,8 @@
  * sources list — a Death Knight's Pestilence, sent back by Spell Reflection,
  * ticked DK → DK for six seconds and read self-inflicted.
  *
- * Truth from the log: a unit's own damage row of its own spell that is a
- * reflect's return (`reflectReturnOf` over the product's REFLECT rows,
+ * Truth from the log: a unit's own damage or absorb row of its own spell
+ * that is a reflect's return (`reflectReturnOf` over the product's REFLECT rows,
  * `reflectRowsByCaster`), a dispel backlash left out (its own entry, R126).
  *
  *  - `topSourceOwnReflected`: every `<spell> (own)` entry of a `Top
@@ -57,14 +57,28 @@ export function run(ctx: IRoundCtx): void {
       spellId: String(m.spellId),
     }));
     if (list.length === 0) continue;
-    for (const d of (u.damageIn ?? []) as any[]) {
-      if (d.srcUnitId !== u.id) continue;
-      const id = String(d.spellId ?? "");
+    // the hits that landed and the ones a shield ate (codex
+    // 85-tk-L11-T558-1 #4: f9db22a8 r4, a reflected Ray of Frost Ice Barrier
+    // took whole is only in `absorbsIn`)
+    const selfHits = [
+      ...((u.damageIn ?? []) as any[])
+        .filter((d) => d.srcUnitId === u.id)
+        .map((d) => ({ id: d.spellId, name: d.spellName, ts: tsOf(d) })),
+      ...((u.absorbsIn ?? []) as any[])
+        .filter((a) => a.attackerId === u.id)
+        .map((a) => ({
+          id: a.attackSpellId,
+          name: a.attackSpellName,
+          ts: a.timestamp,
+        })),
+    ];
+    for (const h of selfHits) {
+      const id = String(h.id ?? "");
       if (!id || BACKLASH_DEBUFF_OF.has(id)) continue;
-      if (!reflectReturnOf(u, u.id, list, id, tsOf(d))) continue;
-      const name = getEnglishSpellName(id, d.spellName ?? "");
+      if (!reflectReturnOf(u, u.id, list, id, h.ts)) continue;
+      const name = getEnglishSpellName(id, h.name ?? "");
       const l = returns.get(name) ?? [];
-      l.push(tsOf(d));
+      l.push(h.ts);
       returns.set(name, l);
     }
   }
