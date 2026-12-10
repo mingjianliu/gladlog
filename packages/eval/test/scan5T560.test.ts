@@ -8,7 +8,9 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { run } from "../scripts/scan5/t560";
+import { CONTROL_REJECT_REASONS } from "@gladlog/analysis/src/context/controlRejectedPresses";
+
+import { controlShaped, run } from "../scripts/scan5/t560";
 
 const START = 1_000_000;
 const at = (s: number) => START + s * 1000;
@@ -51,14 +53,18 @@ function scan(
   return out;
 }
 
+// a control-shaped text the table lacks (the de template, a state no
+// client writes)
+const UNTABLED = "Das geht nicht, während Euer Status 'versteinert' ist.";
+
 beforeAll(async () => {
   await ensureAnalysisData();
 });
 
 describe("scan5 controlReasonOffTable (T560)", () => {
   it("an untabled text under one control is flagged", () => {
-    expect(scan([{ t: 12, reason: "Unbekannter Grund" }])).toEqual([
-      { kind: "m18 | Unbekannter Grund", key: `${OWNER}#${at(12)}#355936` },
+    expect(scan([{ t: 12, reason: UNTABLED }])).toEqual([
+      { kind: `m18 | ${UNTABLED}`, key: `${OWNER}#${at(12)}#355936` },
     ]);
   });
   it("a reason another table words is no defect (codex -1 #3)", () => {
@@ -84,13 +90,50 @@ describe("scan5 controlReasonOffTable (T560)", () => {
     ).toEqual([]);
   });
   it("a press in the REMOVED millisecond is inside the control (codex -1 #4)", () => {
-    expect(scan([{ t: 16, reason: "Unbekannter Grund" }])).toHaveLength(1);
+    expect(scan([{ t: 16, reason: UNTABLED }])).toHaveLength(1);
   });
   it("two spells refused in one ms are two facts (codex -1 #5)", () => {
     const keys = scan([
-      { t: 12, reason: "Unbekannter Grund", spellId: 370553 },
-      { t: 12, reason: "Unbekannter Grund", spellId: 357208 },
+      { t: 12, reason: UNTABLED, spellId: 370553 },
+      { t: 12, reason: UNTABLED, spellId: 357208 },
     ]).map((v) => v.key);
     expect(new Set(keys).size).toBe(2);
+  });
+  it("a refusal not shaped like a control text is no defect (codex -1c #1)", () => {
+    expect(
+      scan([
+        { t: 11, reason: "Must have a Melee Weapon equipped in the main hand" },
+        { t: 12, reason: "必须在潜行中" },
+        { t: 13, reason: "You do not have a pet." },
+        { t: 14, reason: "Essence insuffisante" },
+        { t: 15, reason: "在竞技场内不能那么做。" },
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("controlShaped", () => {
+  it("every table text, and a new state in each template, is shaped", () => {
+    for (const t of [
+      ...CONTROL_REJECT_REASONS.control,
+      ...CONTROL_REJECT_REASONS.silence,
+    ])
+      expect(controlShaped(t), t).toBe(true);
+    for (const t of [
+      "Can't do that while petrified",
+      "无法在石化时那样做",
+      "Impossible lorsque vous êtes pétrifié(e)",
+      "석화 중에는 불가능합니다.",
+    ])
+      expect(controlShaped(t), t).toBe(true);
+  });
+  it("other refusal classes are not", () => {
+    for (const t of [
+      "You can't do that right now.",
+      "Not enough energy",
+      "Requires combo points",
+      "Must be in Stealth",
+    ])
+      expect(controlShaped(t), t).toBe(false);
   });
 });

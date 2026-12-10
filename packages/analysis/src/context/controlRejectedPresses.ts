@@ -80,9 +80,10 @@ export type ControlRejectKind = "control" | "silence";
  * (16), zh-TW banished (68) / frozen (27) / silenced (5), fr banished (66) /
  * charmed (10) / sapped (6) / possessed (4), de asleep (45) / incapacitated
  * (21) / disoriented (18), ru asleep (9). Codex 85-tk-L11-T560-1b #2 found
- * two fr texts that check missed (no single hard-control row: a silence,
- * and one horror row): "réduit(e) au silence" and "horrifié(e)", added. The
- * forward check per round is
+ * two fr texts still missing: "réduit(e) au silence" (no single hard-control
+ * row, a silence is none) and "horrifié(e)" (in the check's output, one row
+ * on 24, and passed over when the 14 were taken), both added. The forward
+ * check per round is
  * scan5/t560 (`controlReasonOffTable`: a refused press under one control
  * mechanic whose text is in no reason table).
  */

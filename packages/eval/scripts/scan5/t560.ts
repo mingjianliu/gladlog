@@ -14,16 +14,25 @@
  *    (`NOT_READY_REASONS`), and `refusalWhy` has no wording for it (control /
  *    silence, range / movement / sight, a stopped bar, an item cooldown, a
  *    resource — codex 85-tk-L11-T560-1 #3: `Item is not ready yet` was
- *    scored) — nor a refusal no control causes (`NOT_A_CONTROL_REASON`). A
- *    text that keeps landing on one mechanic is a control reason the table
- *    lacks. A press in the millisecond its control went up or came off is
+ *    scored) — nor a refusal no control causes (`NOT_A_CONTROL_REASON`) —
+ *    and it has the shape of the table's own texts (`controlShaped`: a
+ *    shared prefix plus suffix with one of them over half the shorter —
+ *    codex 85-tk-L11-T560-1c #1: the 106 rows left on 605 + 1215 were weapon
+ *    / stealth / pet / resource / combo-point requirements, none a control
+ *    text; a new locale's template is the corpus forward check's,
+ *    `t560ReasonScan`). A text that keeps landing on one mechanic is a
+ *    control reason the table lacks. A press in the millisecond its control went up or came off is
  *    inside it (the raw failed row has no line order; the producer's
  *    `pressedDuringControl` holds both ends — codex #4: 1215 2c8867a8 Dream
  *    Breath refused in Cyclone's REMOVED ms). The fact is the press: owner,
  *    ms and spell (codex #5).
  */
 import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
-import { controlRejectKindOf } from "@gladlog/analysis/src/context/controlRejectedPresses";
+import {
+  CONTROL_REJECT_MECHANIC,
+  CONTROL_REJECT_REASONS,
+  controlRejectKindOf,
+} from "@gladlog/analysis/src/context/controlRejectedPresses";
 import {
   REJECT_WHY_UNWORDED,
   refusalWhy,
@@ -37,14 +46,46 @@ export const CHECKS = ["controlReasonOffTable"] as const;
 
 /** refusals no control causes, met under one (1215: `No target`, the
  * press's target gone — codex 85-tk-L11-T560-1 #3; the arena's own
- * restriction, en / es / fr, the forms in the downloaded logs — codex -1b
- * #1: 605 Recuperate, 1215 Summon Stackable Stag) */
+ * restriction, en / es / fr / zh-CN, the forms in the downloaded logs —
+ * codex -1b #1: 605 Recuperate, 1215 Summon Stackable Stag; -1c #2; the
+ * table's own look-alikes left out on purpose, those shaped like its texts:
+ * the player's immunity, a pacify) */
 const NOT_A_CONTROL_REASON: ReadonlySet<string> = new Set([
   "No target",
   "You can't do that in an arena.",
   "No puedes hacer eso en una arena.",
   "Vous ne pouvez pas faire ça en arène.",
+  "在竞技场内不能那么做。",
+  "Can't do that while invulnerable",
+  "无法在无敌时那样做",
+  "Can't use that ability while pacified",
+  "不能在平靜狀態使用這個能力",
 ]);
+
+const TABLE_TEXTS: readonly string[][] = [
+  ...new Set([
+    ...CONTROL_REJECT_REASONS.control,
+    ...CONTROL_REJECT_REASONS.silence,
+    ...Object.keys(CONTROL_REJECT_MECHANIC),
+  ]),
+].map((t) => [...t]);
+
+/** `reason` shares with one of the table's texts a prefix plus a suffix
+ * covering at least half of the shorter of the two (code points: the
+ * template around the state word — "Impossible lorsque vous êtes …(e)",
+ * "无法在…时那样做", "… 중에는 불가능합니다.") */
+export function controlShaped(reason: string): boolean {
+  const r = [...reason];
+  return TABLE_TEXTS.some((t) => {
+    const n = Math.min(r.length, t.length);
+    let pre = 0;
+    while (pre < n && r[pre] === t[pre]) pre++;
+    let suf = 0;
+    while (suf < n - pre && r[r.length - 1 - suf] === t[t.length - 1 - suf])
+      suf++;
+    return pre + suf >= n / 2;
+  });
+}
 
 export function run(ctx: IRoundCtx): void {
   const C = "controlReasonOffTable";
@@ -85,7 +126,8 @@ export function run(ctx: IRoundCtx): void {
       controlRejectKindOf(reason) !== undefined ||
       NOT_READY_REASONS.has(reason) ||
       refusalWhy(reason) !== REJECT_WHY_UNWORDED ||
-      NOT_A_CONTROL_REASON.has(reason)
+      NOT_A_CONTROL_REASON.has(reason) ||
+      !controlShaped(reason)
     )
       continue;
     ctx.violate(
