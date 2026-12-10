@@ -466,6 +466,31 @@ export function empowerReleaseMs(
   )?.logLine.timestamp;
 }
 
+/** Whether `casterId`'s copy of `spellId` on `unit` was up at `atMs`: its
+ * last row at or before then opened or refreshed it (APPLIED / REFRESH / a
+ * dose), not a removal. */
+function upFromCasterAt(
+  unit: ICombatUnit,
+  spellId: string,
+  casterId: string,
+  atMs: number,
+): boolean {
+  let last: string | undefined;
+  for (const a of unit.auraEvents ?? [])
+    if (
+      a.spellId === spellId &&
+      a.srcUnitId === casterId &&
+      a.logLine.timestamp <= atMs
+    )
+      last = a.logLine.event;
+  return (
+    last === LogEvent.SPELL_AURA_APPLIED ||
+    last === LogEvent.SPELL_AURA_REFRESH ||
+    last === LogEvent.SPELL_AURA_APPLIED_DOSE ||
+    last === LogEvent.SPELL_AURA_REMOVED_DOSE
+  );
+}
+
 /** The aura rows a press may have put up — APPLIED / REFRESH by the caster
  * of its own or its effect aura's id — one per unit, the cast's target's
  * first: on the target within `PRESS_TARGET_AURA_LEAD_MS` (never at or past
@@ -1615,6 +1640,19 @@ export function pressDuration(
     // press's share, not the table's length (Holy Armaments: 605 files,
     // 96 + 71 of the presses printed `lasts 20s` lived 26–48 s)
     if (row.logLine.event === LogEvent.SPELL_AURA_REFRESH) return undefined;
+    // an empowered press lands at its release: an APPLIED after it on a unit
+    // whose copy from the caster was already up at the release re-states
+    // that copy, it is not this press's (codex 85-tk-L2-T542-1 #2, 1215
+    // 3c66550b r1: Fire Breath released at 63.497 s; the target's DoT from
+    // 46.748 s, ticking until 65.443 s, re-listed at 64.092 s read the new
+    // press's 22 s)
+    if (
+      release !== undefined &&
+      row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      row.logLine.timestamp > landAt &&
+      upFromCasterAt(unit, row.spellId!, caster.id, landAt)
+    )
+      continue;
     // a row the log re-stated after the unit was unseen (Vanish, Mass
     // Invisibility) is when the aura showed again, not when it went up —
     // the press's own row is the next candidate (GH #179: a Holy Bulwark

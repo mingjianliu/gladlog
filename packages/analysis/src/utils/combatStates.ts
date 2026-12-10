@@ -9,6 +9,7 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { dropAuraRebroadcasts, officialDurationS } from "./auraIntervals";
 import { empowerSpans } from "./castCommitSpans";
 import { COPY_CAST_IDS } from "./castPress";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { DAMPENING_AURA_ID } from "./dampening";
 import { aliveAfterRow } from "./killingBlow";
 import { roundEndMs } from "./roundEnd";
@@ -843,6 +844,10 @@ export interface IStasisDoseWalk {
  * GH #179, dac75479 r6: a Stasis Dream Breath replay uses the stored
  * release's empower level. The replay's own timestamp has no empower.
  * The dose and completed hold must both be unambiguous.
+ * `replayMs` is the replayed aura's row; the replay's cast row can follow it
+ * by up to `AURA_BEFORE_CAST_ROW_MAX_MS` (codex 85-tk-L2-T542-1 #1, 605
+ * 05b762f1 r1: the HoT at 115.018 s, the replay's cast at 115.019 s) — the
+ * one replay in that lead, else none.
  */
 export function stasisDreamBreathReleaseMs(
   unit: ICombatUnit,
@@ -850,7 +855,12 @@ export function stasisDreamBreathReleaseMs(
 ): number | undefined {
   const matchingDoses = stasisDoseWalks(unit).flatMap((walk) =>
     walk.replays
-      .filter((r) => r.spellId === DREAM_BREATH_REPLAY_ID && r.ms === replayMs)
+      .filter(
+        (r) =>
+          r.spellId === DREAM_BREATH_REPLAY_ID &&
+          r.ms >= replayMs &&
+          r.ms - replayMs <= AURA_BEFORE_CAST_ROW_MAX_MS,
+      )
       .map((r) => walk.doses[r.dose]),
   );
   const dose = matchingDoses[0];

@@ -489,7 +489,10 @@ describe("offListPressLine — a press logged under its button's alias (bundle C
 });
 
 it("GH #179: scan5 reads the Timewalker floor from the same Time Spiral copy as the producer", () => {
-  const line = "0:10  [PRESS]   1(Evoker) (Augmentation Evoker): Time Spiral (lasts 10s, 120s cd)";
+  // each spec's line as the producer renders it: Augmentation's copy is a
+  // floor (`10s+`), Devastation's is not (codex 85-tk-L2-T542-1 #5)
+  const lineOf = (spec: CombatUnitSpec) =>
+    `0:10  [PRESS]   1(Evoker) (Augmentation Evoker): Time Spiral (lasts 10s${spec === CombatUnitSpec.Evoker_Augmentation ? "+" : ""}, 120s cd)`;
   const evoker = {
     id: "p1",
     name: "Evoker",
@@ -508,7 +511,7 @@ it("GH #179: scan5 reads the Timewalker floor from the same Time Spiral copy as 
     ),
   };
   const check = (unit: typeof evoker) =>
-    scan(unit, [line], priest).filter(({ kind }) => kind === "lastsBeyond");
+    scan(unit, [lineOf(unit.spec)], priest).filter(({ kind }) => kind === "lastsBeyond");
   expect(check({ ...evoker, spec: CombatUnitSpec.Evoker_Devastation })).toHaveLength(1);
   expect(check(evoker)).toHaveLength(0);
 });

@@ -1148,7 +1148,7 @@ describe("GH #179: a replayed Dream Breath still up during a resync", () => {
       logLine: { ...row.logLine, event: LogEvent.SPELL_PERIODIC_HEAL },
     };
   };
-  const fixture = (startLogged: boolean) => {
+  const fixture = (startLogged: boolean, refreshMs = 16071) => {
     const u = makeUnit(evoker, {
       spec: CombatUnitSpec.Evoker_Preservation,
       spellCastEvents: [
@@ -1168,7 +1168,7 @@ describe("GH #179: a replayed Dream Breath still up during a resync", () => {
         own(REMOVED, "370537", 9106),
         own(APPLIED, "370562", 9106),
         own(REMOVED, "370562", 15661),
-        own(REFRESH, hot, 16071),
+        own(REFRESH, hot, refreshMs),
         ...restate(25118),
         own(REMOVED, hot, 32_000),
         ...restate(163170),
@@ -1188,6 +1188,17 @@ describe("GH #179: a replayed Dream Breath still up during a resync", () => {
     const u = fixture(true);
     expect(hiddenAuraLifeMs(hot, u, at(16071))).toBe(17_000);
     expect(hiddenPressMs(u, "355936", T0)).toEqual([at(163170)]);
+  });
+
+  it("codex 85-tk-L2-T542-1 #1 (605 05b762f1 r1): the HoT's row 1 ms ahead of the replay's cast still reads the stored rank", () => {
+    const u = fixture(true, 16070);
+    expect(hiddenAuraLifeMs(hot, u, at(16070))).toBe(17_000);
+    expect(hiddenPressMs(u, "355936", T0)).toEqual([at(163170)]);
+  });
+
+  it("a replay cast more than the row lag after the HoT is not its replay", () => {
+    const u = fixture(true, 16071 - 151);
+    expect(hiddenAuraLifeMs(hot, u, at(16071 - 151))).toBe(3_000);
   });
 
   it("keeps the ordinary lifetime when the stored empower span can't be paired", () => {

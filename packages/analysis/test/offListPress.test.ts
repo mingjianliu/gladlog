@@ -2110,4 +2110,28 @@ describe("GH #179: Fire Breath's release and target", () => {
       expect(d?.durationSeconds).toBe(24);
     },
   );
+
+  it.each([true, false])(
+    "codex 85-tk-L2-T542-1 #2 (1215 3c66550b r1): a copy already up at the release, re-listed after it, is not the press's (up %s)",
+    (up) => {
+      const cast = makeSpellCastEvent("357208", T, "", "", "ev");
+      const release = T + 836;
+      const ev = makeUnit("ev", { spellCastEvents: [cast] });
+      ev.empowerEnds!.push({
+        ...makeSpellCastEvent("357208", release, "", "", "ev"),
+        level: 1,
+      } as any);
+      const old = makeUnit("old", {
+        auraEvents: [
+          breath("ev", "old", T - 15_913),
+          ...(up ? [] : [makeAuraEvent(REMOVED, "357209", T - 1000, "ev", "old")]),
+          breath("ev", "old", release + 595),
+        ],
+      });
+      const fresh = makeUnit("fresh", { auraEvents: [breath("ev", "fresh", release + 1)] });
+      const d = pressDuration(ev, ev.spellCastEvents[0]!, [ev, old, fresh], ev.spellCastEvents);
+      expect(d?.unit.id).toBe(up ? "fresh" : "old");
+      expect(d?.durationSeconds).toBe(24);
+    },
+  );
 });
