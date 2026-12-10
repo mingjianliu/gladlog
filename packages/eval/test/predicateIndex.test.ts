@@ -1492,6 +1492,21 @@ const INDEX_A: PredicateRow[] = [
     mod: refusedHitCorpusMedian,
   },
   {
+    file: `${A}/data/refusedHitCorpusMedian.ts`,
+    symbol: "spellHitMedianKey",
+    mod: refusedHitCorpusMedian,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "refusedHitKey",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "landedWholeHit",
+    mod: killAttempts,
+  },
+  {
     file: `${A}/utils/killAttempts.ts`,
     symbol: "killAttemptAttackersOf",
     mod: killAttempts,

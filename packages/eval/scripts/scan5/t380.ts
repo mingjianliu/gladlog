@@ -58,10 +58,12 @@ import {
   killCreditEndMs,
   stealthEndedByHitInRound,
   stealthOwnActionEndS,
+  wholeHitMedian,
 } from "@gladlog/analysis/src/utils/killAttempts";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { splitTeams } from "../../src/explore/storeAccess";
+import { archiveHitKey } from "../verify/rounds";
 import { type IRoundCtx, nameOf, secOf } from "./ctx";
 
 export const CHECKS = [
@@ -81,32 +83,22 @@ export const MEASURED_ONLY: ReadonlySet<string> = new Set([
   "killAttemptRefusalNoneVerdict",
 ]);
 
-/** T623: the whole hits (amount + its own absorbed) of `spellKey` ("" = a
- * swing) by `srcUnitId` in the archive's rounds other than this one, on any
- * unit — `refusedHitEstimate`'s round reading over the other rounds */
+/** T623: the landed whole hits of `refused`'s attack (`refusedHitKey`) in
+ * the rounds of this round's shuffle other than this one, on any unit —
+ * `refusedHitEstimate`'s round reading over the other rounds */
 function otherRoundHits(
   ctx: IRoundCtx,
-  srcUnitId: string,
-  spellKey: string,
+  refused: { srcUnitId: string; kind: string; spellKey: string },
 ): number[] {
-  const out: number[] = [];
-  const key = (id: unknown) =>
-    !id || String(id) === "0" ? "" : String(id);
-  ctx.archiveRounds().forEach((r, i) => {
-    if (!r || i === ctx.round - 1) return;
-    for (const u of Object.values(r.units ?? {}) as any[])
-      for (const d of u.damageOut ?? [])
-        if (d.srcUnitId === srcUnitId && key(d.spellId) === spellKey) {
-          const whole = Math.abs(d.amount ?? 0) + (d.absorbed ?? 0);
-          if (whole > 0) out.push(whole);
-        }
-  });
-  return out;
-}
-function medianOfHits(xs: readonly number[]): number {
-  const v = [...xs].sort((a, b) => a - b);
-  const mid = v.length >> 1;
-  return v.length % 2 ? v[mid]! : (v[mid - 1]! + v[mid]!) / 2;
+  const all = ctx.archiveRoundHits();
+  const mine = all[ctx.round - 1];
+  if (!mine) return [];
+  const key = archiveHitKey(refused);
+  return all.flatMap((r, i) =>
+    i === ctx.round - 1 || r.group !== mine.group
+      ? []
+      : [...(r.hits.get(key) ?? [])],
+  );
 }
 
 /** 1 = from m:ss, 2 = to m:ss, 3 = target, 4 = the FAILED segment */
@@ -235,17 +227,21 @@ export function run(ctx: IRoundCtx): void {
       if (none.length === 0 || !rd.share) continue;
       let filled = 0;
       for (const e of none) {
-        const hits = otherRoundHits(ctx, e.srcUnitId, e.spellId);
+        const hits = otherRoundHits(ctx, {
+          srcUnitId: e.srcUnitId,
+          kind: e.kind,
+          spellKey: e.spellId,
+        });
         ctx.bump("killAttemptRefusalNoneEstimate");
         ctx.violate(
           "killAttemptRefusalNoneEstimate",
           `${e.spellId === "" ? "swing" : "spell"}: ${hits.length > 0 ? "another round fills it" : "no other round has it"}`,
           e.atMs,
           `${target.name}:${m[1]}:${iv.spellId}:${e.srcUnitId}:${e.atMs}`,
-          `${target.name} [${m[1]}–${m[2]}] ${nameOf(iv.spellId, iv.spellName ?? "")}: refused ${nameOf(e.spellId, "") || "melee"} from ${e.srcUnitId}${hits.length > 0 ? ` — other rounds' median ${Math.round(medianOfHits(hits) / 1000)}k over ${hits.length} hits` : ""}`,
+          `${target.name} [${m[1]}–${m[2]}] ${nameOf(iv.spellId, iv.spellName ?? "")}: refused ${nameOf(e.spellId, "") || "melee"} from ${e.srcUnitId}${hits.length > 0 ? ` — other rounds' median ${Math.round(wholeHitMedian(hits) / 1000)}k over ${hits.length} hits` : ""}`,
           l,
         );
-        if (hits.length > 0) filled += medianOfHits(hits);
+        if (hits.length > 0) filled += wholeHitMedian(hits);
       }
       const base = (rd.refusedEstimates ?? []).reduce(
         (a, e) => a + e.amount,

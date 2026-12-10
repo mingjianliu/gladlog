@@ -2073,13 +2073,15 @@ export interface IKillAttemptImmunityUpTimeReading {
 export interface IRefusedHitEstimate {
   spellId: string;
   srcUnitId: string;
+  /** how the refused attack would have hit (`attackKindOf`) */
+  kind: RefusedHitKind;
   atMs: number;
   amount: number;
   source: "round" | "corpus" | "none";
 }
 
 /** The median of `xs` (non-empty). */
-function medianOf(xs: readonly number[]): number {
+export function wholeHitMedian(xs: readonly number[]): number {
   const v = [...xs].sort((a, b) => a - b);
   const mid = v.length >> 1;
   return v.length % 2 ? v[mid]! : (v[mid - 1]! + v[mid]!) / 2;
@@ -2096,6 +2098,59 @@ function medianOf(xs: readonly number[]): number {
  * The rows are the attackers' (a pet's hits sit in its owner's
  * `damageOut` under the pet's id).
  */
+/** How an attack row hit (or would have): the swing, a periodic tick, a
+ * damage shield, else a direct hit (SPELL / RANGE) — from the row's event,
+ * the miss row and the damage row alike (`SPELL_PERIODIC_MISSED` ↔
+ * `SPELL_PERIODIC_DAMAGE`). */
+export type RefusedHitKind = "swing" | "periodic" | "shield" | "direct";
+export function attackKindOf(event: string): RefusedHitKind {
+  if (event.startsWith("SWING")) return "swing";
+  if (event.includes("PERIODIC")) return "periodic";
+  if (event.startsWith("DAMAGE_SHIELD")) return "shield";
+  return "direct";
+}
+
+/** The attack a refused (or landed) row is, for `refusedHitEstimate`: its
+ * source, its kind and its spell ("" for a swing). One predicate for the
+ * estimate, the corpus table (`genSpellHitMedian`) and the gate's
+ * other-rounds reading (scan5 t380). */
+export function refusedHitKey(row: {
+  spellId?: string;
+  srcUnitId?: string;
+  logLine: { event: string };
+}): { srcUnitId: string; kind: RefusedHitKind; spellKey: string } {
+  const kind = attackKindOf(row.logLine.event as string);
+  const spellKey =
+    kind === "swing" || !row.spellId || row.spellId === "0" ? "" : row.spellId;
+  return { srcUnitId: row.srcUnitId ?? "", kind, spellKey };
+}
+
+/** A landed damage row's whole hit (`amount` plus its own `absorbed`), or
+ * undefined for any other row — a `SPELL_ABSORBED` row restates a hit under
+ * the shield's id (codex 85-tk-L2-T623-1 #2). */
+export function landedWholeHit(d: {
+  amount?: number;
+  absorbed?: number;
+  logLine?: { event?: string };
+}): number | undefined {
+  if (!/_DAMAGE(_LANDED)?$/.test(String(d.logLine?.event ?? ""))) return;
+  const whole = Math.abs(d.amount ?? 0) + (d.absorbed ?? 0);
+  return whole > 0 ? whole : undefined;
+}
+
+/**
+ * Pipeline T623 (GH #268 A4, user ruling R175 = (c), 2026-12-09 「给被挡的
+ * 攻击估一个伤害再算占比」): a hit an immunity refused carries no amount; it is
+ * estimated at the median landed amount of that same attack — the same
+ * spell (a swing: the same source's swings) from the same source, of the
+ * same kind (a direct hit is not priced at its ticks: codex 85-tk-L2-T623-1
+ * #2, 0284fcd9 r4 Flame Shock 5,953.5 direct vs 3,811.5 pooled), over the
+ * round's landed hits of it on any unit, each the whole hit
+ * (`landedWholeHit`) — and, when the source landed none, at the spell's
+ * corpus median of that kind (`corpusMedian`); a swing has no corpus median.
+ * The rows are the attackers' (a pet's hits sit in its owner's
+ * `damageOut` under the pet's id).
+ */
 export function refusedHitEstimate(
   row: {
     spellId?: string;
@@ -2103,26 +2158,30 @@ export function refusedHitEstimate(
     logLine: { timestamp: number; event: string };
   },
   attackers: ReadonlyArray<Pick<ICombatUnit, "damageOut">>,
-  corpusMedian: (spellId: string) => number | undefined = refusedHitCorpusMedian,
+  corpusMedian: (
+    spellId: string,
+    kind: RefusedHitKind,
+  ) => number | undefined = refusedHitCorpusMedian,
 ): IRefusedHitEstimate {
-  const swing = (row.logLine.event as string).startsWith("SWING");
-  const key = (id: string | undefined) => (!id || id === "0" ? "" : id);
-  const spellKey = swing ? "" : key(row.spellId);
+  const k = refusedHitKey(row);
   const base = {
-    spellId: spellKey,
-    srcUnitId: row.srcUnitId ?? "",
+    spellId: k.spellKey,
+    srcUnitId: k.srcUnitId,
+    kind: k.kind,
     atMs: row.logLine.timestamp,
   };
   const hits: number[] = [];
   for (const u of attackers)
-    for (const d of u.damageOut ?? [])
-      if (d.srcUnitId === row.srcUnitId && key(d.spellId) === spellKey) {
-        const whole = Math.abs(d.amount) + (d.absorbed ?? 0);
-        if (whole > 0) hits.push(whole);
-      }
+    for (const d of u.damageOut ?? []) {
+      if (d.srcUnitId !== row.srcUnitId) continue;
+      const whole = landedWholeHit(d);
+      if (whole === undefined) continue;
+      const dk = refusedHitKey(d);
+      if (dk.kind === k.kind && dk.spellKey === k.spellKey) hits.push(whole);
+    }
   if (hits.length > 0)
-    return { ...base, amount: medianOf(hits), source: "round" };
-  const c = spellKey === "" ? undefined : corpusMedian(spellKey);
+    return { ...base, amount: wholeHitMedian(hits), source: "round" };
+  const c = k.spellKey === "" ? undefined : corpusMedian(k.spellKey, k.kind);
   return c !== undefined && c > 0
     ? { ...base, amount: c, source: "corpus" }
     : { ...base, amount: 0, source: "none" };

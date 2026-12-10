@@ -15,19 +15,29 @@ import {
 } from "../src/utils/killAttempts";
 
 const BOP = "1022"; // Blessing of Protection: physical
-const row = (spellId: string | undefined, swing = false) => ({
+const row = (
+  spellId: string | undefined,
+  swing = false,
+  event: LogEvent = swing ? LogEvent.SWING_MISSED : LogEvent.SPELL_MISSED,
+) => ({
   spellId,
   srcUnitId: "R",
-  logLine: {
-    timestamp: 10_000,
-    event: swing ? LogEvent.SWING_MISSED : LogEvent.SPELL_MISSED,
-  },
+  logLine: { timestamp: 10_000, event },
 });
-const hit = (spellId: string, amount: number, absorbed = 0, src = "R") => ({
+const hit = (
+  spellId: string,
+  amount: number,
+  absorbed = 0,
+  src = "R",
+  event: LogEvent = spellId === "0"
+    ? LogEvent.SWING_DAMAGE
+    : LogEvent.SPELL_DAMAGE,
+) => ({
   spellId,
   srcUnitId: src,
   amount: -amount,
   ...(absorbed ? { absorbed } : {}),
+  logLine: { event },
 });
 const attackers = (hits: unknown[]) => [{ damageOut: hits }] as never;
 
@@ -55,6 +65,48 @@ describe("refusedHitEstimate", () => {
     expect(
       refusedHitEstimate(row("100"), attackers([]), () => undefined),
     ).toMatchObject({ amount: 0, source: "none" });
+  });
+  it("a direct hit is priced at its direct hits, a tick at its ticks (codex 85-tk-L2-T623-1 #2, 0284fcd9 r4 Flame Shock)", () => {
+    const rows = attackers([
+      hit("188389", 6_000),
+      hit("188389", 5_900),
+      hit("188389", 1_000, 0, "R", LogEvent.SPELL_PERIODIC_DAMAGE),
+      hit("188389", 1_100, 0, "R", LogEvent.SPELL_PERIODIC_DAMAGE),
+      hit("188389", 1_200, 0, "R", LogEvent.SPELL_PERIODIC_DAMAGE),
+    ]);
+    expect(refusedHitEstimate(row("188389"), rows, () => 1)).toMatchObject({
+      amount: 5_950,
+      kind: "direct",
+      source: "round",
+    });
+    expect(
+      refusedHitEstimate(
+        row("188389", false, LogEvent.SPELL_PERIODIC_MISSED),
+        rows,
+        () => 1,
+      ),
+    ).toMatchObject({ amount: 1_100, kind: "periodic", source: "round" });
+  });
+  it("a SPELL_ABSORBED row is no landed hit; the corpus median is read by kind", () => {
+    const kinds: string[] = [];
+    expect(
+      refusedHitEstimate(
+        row("17"),
+        attackers([
+          {
+            spellId: "17",
+            srcUnitId: "R",
+            amount: 20_000,
+            logLine: { event: LogEvent.SPELL_ABSORBED },
+          },
+        ]),
+        (id, kind) => {
+          kinds.push(kind);
+          return 7_000;
+        },
+      ),
+    ).toMatchObject({ amount: 7_000, source: "corpus" });
+    expect(kinds).toEqual(["direct"]);
   });
   it("a swing reads the source's swings, and has no corpus median", () => {
     expect(
