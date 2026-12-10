@@ -12,12 +12,33 @@
  *    SPELL_CAST_SUCCESS of the same press (`pressIdsMatch`, the product's
  *    reading) lies inside the span for sure — at or after `t + 1` (the span
  *    starts in its floored second) and at or before the press.
+ *  - `kickEatenRefusalWentOut` (T561-1 check: refusedPressWentOut read 84 |
+ *    38 rows with none found, and the fix's whole effect was 11 kick-eaten
+ *    rows' refusal lists, 605 3 and 1215 8, which it did not read): every
+ *    item of a kick-eaten row's `pressed Nx but rejected (…) inside the
+ *    lockout` / `not ready yet — … (…)` list (`Name×k +a/+bs`, offsets after
+ *    `facts.t`). Its presses are the owner's not-ready SPELL_CAST_FAILED
+ *    rows of that English name within 0.1 s of those offsets. Kind `went
+ *    out`: a success of the same press (`pressIdsMatch`) lies after the
+ *    kick for sure (`t + 0.1`) and at or before the press — the key
+ *    repeating, or a spell that had gone out in the lock (Power Word:
+ *    Shield refused after it went out as Void Shield).
  */
+import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
 import { pressIdsMatch } from "@gladlog/analysis/src/utils/castPress";
 
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
-export const CHECKS = ["refusedPressWentOut"] as const;
+export const CHECKS = [
+  "refusedPressWentOut",
+  "kickEatenRefusalWentOut",
+] as const;
+
+const KICK_ROW = /type=kick-eaten t=([\d.]+)s /;
+const KICK_LISTS = [
+  /pressed \d+x but rejected \((.*?)\) inside the lockout/,
+  /not ready yet — its own cooldown or the GCD \((.*?)\)(?:[,;}]|$)/,
+];
 
 const ROW =
   /type=position-mistake t=(\d+)s .*?refusedPresses=([^}]*?)(?:, \w+=|\})/;
@@ -25,7 +46,9 @@ const ROW =
 export function run(ctx: IRoundCtx): void {
   const C = "refusedPressWentOut";
   const owner: any = ctx.owner;
-  if (!owner || !ctx.menu.includes("refusedPresses=")) return;
+  if (!owner) return;
+  const kicks = ctx.menu.includes("type=kick-eaten");
+  if (!kicks && !ctx.menu.includes("refusedPresses=")) return;
   const rs = ctx.rawStreams();
   if (!rs.available) return;
   const failed = rs.castFailed.filter((f) => f.unitGuid === owner.id);
@@ -74,6 +97,63 @@ export function run(ctx: IRoundCtx): void {
           ctx.start + hit.f.tSeconds * 1000,
           `${owner.id}#${t}#${name}`,
           `${name} refused at ${hit.f.tSeconds.toFixed(3)} (${hit.f.spellId}) after ${hit.c!.id} went out at ${hit.c!.s.toFixed(3)}`,
+          line.slice(0, 300),
+        );
+      }
+    }
+  }
+  if (kicks) kickEatenPass(ctx, owner, failed, wentOut);
+}
+
+function kickEatenPass(
+  ctx: IRoundCtx,
+  owner: any,
+  failed: {
+    tSeconds: number;
+    spellId: number;
+    spellName: string;
+    reason: string;
+  }[],
+  wentOut: { id: string; name: string; s: number }[],
+): void {
+  const C = "kickEatenRefusalWentOut";
+  for (const line of ctx.menu.split("\n")) {
+    const k = KICK_ROW.exec(line);
+    if (!k) continue;
+    const t = +k[1]!;
+    for (const re of KICK_LISTS) {
+      const l = re.exec(line);
+      if (!l) continue;
+      for (const item of l[1]!.split("、")) {
+        const im = /^(.+?)(?:×\d+)? ((?:\+[\d.]+\/?)+)s$/.exec(item);
+        if (!im) continue;
+        ctx.bump(C);
+        const name = im[1]!;
+        const offs = im[2]!.split("/").map((o) => +o.slice(1));
+        const hit = failed
+          .filter(
+            (f) =>
+              NOT_READY_REASONS.has(f.reason) &&
+              nameOf(f.spellId, f.spellName) === name &&
+              offs.some((o) => Math.abs(f.tSeconds - t - o) <= 0.1 + 1e-6),
+          )
+          .map((f) => ({
+            f,
+            c: wentOut.find(
+              (c) =>
+                c.s >= t + 0.1 &&
+                c.s <= f.tSeconds &&
+                pressIdsMatch(String(f.spellId), c.id, f.spellName, c.name),
+            ),
+          }))
+          .find((x) => x.c);
+        if (!hit) continue;
+        ctx.violate(
+          C,
+          "went out",
+          ctx.start + hit.f.tSeconds * 1000,
+          `${owner.id}#${t}#${name}#${hit.f.tSeconds}`,
+          `kick-eaten t=${t}: ${name} refused at ${hit.f.tSeconds.toFixed(3)} (${hit.f.spellId}) after ${hit.c!.id} went out at ${hit.c!.s.toFixed(3)}`,
           line.slice(0, 300),
         );
       }
