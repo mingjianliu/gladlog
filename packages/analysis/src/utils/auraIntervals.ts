@@ -252,22 +252,33 @@ export const APPLICATION_ROW_PAIR_MS = 150;
  * all three removed 40.970 s — the Eclipses read 20.973–35.973 s, then
  * 39.196–40.970 s). The budget only admits a re-statement: an Eclipse that
  * is not listed again still ends at its own length (an Incarnation can end
- * early). Aura id → the casts that grant it and the aura whose official
- * length is the budget. Hand list: registered in curatedIdRegistry.
+ * early). Aura id → the casts that grant it, each priced at its own
+ * official length (Celestial Alignment 383410 is 15 s, not Incarnation's
+ * 20), and the aura's own buttons: the generated cast → aura table has no
+ * pair for them (Solar Eclipse 1233346 → 48517, Lunar Eclipse 1233272 →
+ * 48518), and a press of one beside the row is a new run. Hand list:
+ * registered in curatedIdRegistry.
  */
 export const GRANTED_AURA_BUDGETS: Readonly<
-  Record<string, { castIds: readonly string[]; budgetAuraId: string }>
+  Record<string, { castIds: readonly string[]; ownPressIds: readonly string[] }>
 > = {
-  "48517": { castIds: ["102560", "390414", "383410"], budgetAuraId: "102560" },
-  "48518": { castIds: ["102560", "390414", "383410"], budgetAuraId: "102560" },
+  "48517": {
+    castIds: ["102560", "390414", "383410"],
+    ownPressIds: ["1233346"],
+  },
+  "48518": {
+    castIds: ["102560", "390414", "383410"],
+    ownPressIds: ["1233272"],
+  },
 };
 
 /**
  * `GRANTED_AURA_BUDGETS`: is an APPLIED of `auraId` at `atMs`, past its own
  * length from the open run's anchor `anchorMs`, that run listed again —
  * the source cast a granting spell within `APPLICATION_ROW_PAIR_MS` of the
- * anchor, the row lies inside the granting aura's official length from it,
- * and it sits in a re-stating batch. The one reading for the builder and
+ * anchor, the row lies inside that spell's own official length from it, it
+ * sits in a re-stating batch, and the source pressed none of the aura's own
+ * buttons within `APPLICATION_ROW_PAIR_MS` of the row. The one reading for the builder and
  * `appliedRestatesRun`.
  */
 export function grantedBudgetRestatement(
@@ -282,17 +293,28 @@ export function grantedBudgetRestatement(
 ): boolean {
   const grant = GRANTED_AURA_BUDGETS[auraId];
   if (!grant) return false;
-  const budgetS = officialDurationS(grant.budgetAuraId, undefined);
-  if (budgetS === null || atMs > anchorMs + budgetS * 1000) return false;
   if (
-    !pressRows.some(
+    pressRows.some(
       (c) =>
         !!c.spellId &&
-        grant.castIds.includes(c.spellId) &&
-        Math.abs(c.logLine.timestamp - anchorMs) <= APPLICATION_ROW_PAIR_MS,
+        grant.ownPressIds.includes(c.spellId) &&
+        Math.abs(c.logLine.timestamp - atMs) <= APPLICATION_ROW_PAIR_MS,
     )
   )
     return false;
+  // the longest of the granting spells cast beside the anchor
+  const budgetS = Math.max(
+    0,
+    ...pressRows
+      .filter(
+        (c) =>
+          !!c.spellId &&
+          grant.castIds.includes(c.spellId) &&
+          Math.abs(c.logLine.timestamp - anchorMs) <= APPLICATION_ROW_PAIR_MS,
+      )
+      .map((c) => officialDurationS(c.spellId!, undefined) ?? 0),
+  );
+  if (budgetS === 0 || atMs > anchorMs + budgetS * 1000) return false;
   return inResyncBatch();
 }
 
@@ -760,19 +782,42 @@ export function buildAuraIntervalsUncached(
   ): number | undefined => {
     const evidence = OWN_EFFECT_END_EVIDENCE[spellId];
     if (!evidence || o.srcUnitId !== unit.id) return undefined;
+    const fromMs = combat.startTime + o.fromS * 1000;
+    // a later press of the aura bounds what this run can show: its rows
+    // are that press's, whether or not its APPLIED was logged (codex
+    // 85-tk-L13-T532-1 #2)
+    const pressIds = [spellId, ...castsOfEffectAura(spellId)];
+    const nextPressMs = Math.min(
+      Infinity,
+      ...(unit.spellCastEvents ?? [])
+        .filter(
+          (c) =>
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            !!c.spellId &&
+            pressIds.includes(c.spellId) &&
+            c.logLine.timestamp > fromMs + APPLICATION_ROW_PAIR_MS,
+        )
+        .map((c) => c.logLine.timestamp),
+    );
+    // a row after the round is no evidence inside it: `rel` would clamp it
+    // onto the round's end (#1, 3ba337c9 r5: the round ended 104.098 s, a
+    // pulse at 104.426 s read as the end)
+    const usable = (ms: number) => ms <= combat.endTime && ms < nextPressMs;
     const seen: number[] = [];
     if (evidence.ownDamageIds)
       for (const d of unit.damageOut ?? [])
         if (
           d.logLine.event === LogEvent.SPELL_DAMAGE &&
+          // a summon's rows are merged into its owner's (#5)
+          d.srcUnitId === unit.id &&
           !!d.spellId &&
-          evidence.ownDamageIds.includes(d.spellId)
+          evidence.ownDamageIds.includes(d.spellId) &&
+          usable(d.logLine.timestamp)
         )
           seen.push(rel(d.logLine.timestamp));
     if (evidence.summonCasts) {
       // the creature this run's own SPELL_SUMMON named, never an earlier
       // run's (each application summons its own)
-      const fromMs = combat.startTime + o.fromS * 1000;
       for (const e of unit.actionOut ?? []) {
         if (
           e.logLine.event !== LogEvent.SPELL_SUMMON ||
@@ -780,8 +825,13 @@ export function buildAuraIntervalsUncached(
           Math.abs(e.logLine.timestamp - fromMs) > APPLICATION_ROW_PAIR_MS
         )
           continue;
-        for (const c of combat.units?.[e.destUnitId]?.spellCastEvents ?? [])
-          if (c.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+        // from the casters the call was given, as every other source (#6)
+        const creature = combat.units?.[e.destUnitId] ?? casterOf(e.destUnitId);
+        for (const c of creature?.spellCastEvents ?? [])
+          if (
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            c.logLine.timestamp <= combat.endTime
+          )
             seen.push(rel(c.logLine.timestamp));
       }
     }

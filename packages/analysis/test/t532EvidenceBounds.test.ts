@@ -17,6 +17,7 @@ import {
   buildAuraIntervals,
   GRANTED_AURA_BUDGETS,
   grantedBudgetRestatement,
+  officialDurationS,
   OWN_EFFECT_END_EVIDENCE,
 } from "../src/utils/auraIntervals";
 import {
@@ -52,12 +53,19 @@ describe("T532 — the tables", () => {
     });
     expect(APPLICATION_ROW_PAIR_MS).toBe(150);
   });
-  it("both Eclipses run on Incarnation's length", () => {
-    for (const id of ["48517", "48518"])
-      expect(GRANTED_AURA_BUDGETS[id]).toEqual({
+  it("both Eclipses run on the granting cast's length, and know their own button", () => {
+    expect(GRANTED_AURA_BUDGETS).toEqual({
+      "48517": {
         castIds: ["102560", "390414", "383410"],
-        budgetAuraId: "102560",
-      });
+        ownPressIds: ["1233346"],
+      },
+      "48518": {
+        castIds: ["102560", "390414", "383410"],
+        ownPressIds: ["1233272"],
+      },
+    });
+    expect(officialDurationS("102560", undefined)).toBe(20);
+    expect(officialDurationS("383410", undefined)).toBe(15);
   });
 });
 
@@ -66,7 +74,13 @@ describe("T532 — Volley's unlogged end follows the hunter's own pulses", () =>
   const round = (
     pulses: number[],
     applied: number[],
-    opts: { removed?: number; pulseId?: string; src?: string } = {},
+    opts: {
+      removed?: number;
+      pulseId?: string;
+      src?: string;
+      casts?: number[];
+      endS?: number;
+    } = {},
   ) => {
     const hunter = makeUnit("h", {
       auraEvents: [
@@ -82,8 +96,15 @@ describe("T532 — Volley's unlogged end follows the hunter's own pulses", () =>
         spellId: opts.pulseId ?? "260247",
         srcUnitId: opts.src ?? "h",
       })),
+      spellCastEvents: (opts.casts ?? []).map((s) =>
+        makeSpellCastEvent(VOLLEY, at(s), "t1", "Target", "h"),
+      ),
     });
-    const combat = { startTime: T0, endTime: at(120), units: { h: hunter } };
+    const combat = {
+      startTime: T0,
+      endTime: at(opts.endS ?? 120),
+      units: { h: hunter },
+    };
     return span(buildAuraIntervals(hunter, combat), VOLLEY);
   };
   it("no pulse past the cap: 6 s as before", () => {
@@ -110,6 +131,19 @@ describe("T532 — Volley's unlogged end follows the hunter's own pulses", () =>
       [23.5, 29.5, true],
     ]);
   });
+  it("a pulse logged after the round's end is no evidence inside it", () => {
+    // 3ba337c9 r5: the round ended 104.098 s, the last pulse inside it
+    // 103.929 s, one more at 104.426 s
+    expect(round([103.929, 104.426], [96.914], { endS: 104.098 })).toEqual([
+      [96.914, 103.929, true],
+    ]);
+  });
+  it("a later Volley cast whose APPLIED the log lacks bounds the first run", () => {
+    expect(round([56], [10], { casts: [10, 55] })).toEqual([[10, 16, true]]);
+  });
+  it("a summon's row under the pulse's id is not the hunter's pulse", () => {
+    expect(round([24], [10], { src: "pet" })).toEqual([[10, 16, true]]);
+  });
 });
 
 describe("T532 — Duplicate's unlogged end follows its creature's casts", () => {
@@ -118,6 +152,7 @@ describe("T532 — Duplicate's unlogged end follows its creature's casts", () =>
     summons: Array<[number, string]>,
     casts: Record<string, number[]>,
     applied: number[],
+    viaMap = false,
   ) => {
     const evoker = makeUnit("e", {
       auraEvents: applied.map((s) =>
@@ -139,11 +174,25 @@ describe("T532 — Duplicate's unlogged end follows its creature's casts", () =>
         ),
       });
     const combat = { startTime: T0, endTime: at(400), units };
+    if (viaMap)
+      return span(
+        buildAuraIntervals(
+          evoker,
+          { startTime: T0, endTime: at(400) },
+          new Map(Object.entries(units)) as never,
+        ),
+        DUP,
+      );
     return span(buildAuraIntervals(evoker, combat), DUP);
   };
   it("the creature casts 24.014 s in: the end is that cast", () => {
     expect(
       round([[317.602, "c1"]], { c1: [320, 330, 341.616] }, [317.602]),
+    ).toEqual([[317.602, 341.616, true]]);
+  });
+  it("the creature handed over in the casters map alone reads the same", () => {
+    expect(
+      round([[317.602, "c1"]], { c1: [320, 330, 341.616] }, [317.602], true),
     ).toEqual([[317.602, 341.616, true]]);
   });
   it("no cast past the cap: 20 s as before", () => {
@@ -179,14 +228,15 @@ describe("T532 — an Eclipse granted by Incarnation is one run inside its 20 s"
   const INCARNATION = "102560";
   const round = (o: {
     cast?: [string, number];
+    press?: [string, number];
     restated?: number;
     batchAt?: number;
     removed?: number;
   }) => {
     const druid = makeUnit("d", {
-      spellCastEvents: o.cast
-        ? [makeSpellCastEvent(o.cast[0], at(o.cast[1]), "d", "Druid", "d")]
-        : [],
+      spellCastEvents: [o.cast, o.press]
+        .filter((c): c is [string, number] => !!c)
+        .map(([id, s]) => makeSpellCastEvent(id, at(s), "d", "Druid", "d")),
       auraEvents: [
         buff(LogEvent.SPELL_AURA_APPLIED, SOLAR, 20.973, "d"),
         ...(o.batchAt === undefined ? [] : batch(o.batchAt, "d")),
@@ -250,6 +300,33 @@ describe("T532 — an Eclipse granted by Incarnation is one run inside its 20 s"
     ).toEqual([
       [20.973, 35.973, true],
       [41.5, 43, false],
+    ]);
+  });
+  it("Celestial Alignment grants for its own 15 s, not Incarnation's 20", () => {
+    expect(
+      round({
+        cast: ["383410", 20.973],
+        restated: 39.196,
+        batchAt: 39.196,
+        removed: 40.97,
+      }),
+    ).toEqual([
+      [20.973, 35.973, true],
+      [39.196, 40.97, false],
+    ]);
+  });
+  it("the Eclipse button pressed beside the batch row: a new run", () => {
+    expect(
+      round({
+        cast: [INCARNATION, 20.973],
+        press: ["1233346", 39.196],
+        restated: 39.196,
+        batchAt: 39.196,
+        removed: 40.97,
+      }),
+    ).toEqual([
+      [20.973, 35.973, true],
+      [39.196, 40.97, false],
     ]);
   });
   it("not listed again: the Eclipse still ends at its own 15 s", () => {

@@ -1449,7 +1449,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     ...Object.keys(GRANTED_AURA_BUDGETS),
     ...Object.values(GRANTED_AURA_BUDGETS).flatMap((g) => [
       ...g.castIds,
-      g.budgetAuraId,
+      ...g.ownPressIds,
     ]),
   ]),
   t("SPELL_DURATION_OVERRIDES", "utils/buffDuration.ts", "mixed", () =>
