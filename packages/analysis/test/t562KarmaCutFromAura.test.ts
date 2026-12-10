@@ -90,7 +90,7 @@ describe("T562:业报之触的 1 秒截点从光环上身算,不从施法行算"
       ),
     ).toBe(at(55.504));
     expect(
-      karmaUpMs(monk([applied(55.4, TOUCH_OF_KARMA_ABSORB_ID)]), at(55.504)),
+      karmaUpMs(monk([applied(55.3, TOUCH_OF_KARMA_ABSORB_ID)]), at(55.504)),
     ).toBe(at(55.504));
     const f = karmaFeedOf(
       monk([]),
@@ -102,5 +102,25 @@ describe("T562:业报之触的 1 秒截点从光环上身算,不从施法行算"
     );
     expect(f.fed).toEqual([]);
     expect(f.pressedBefore).toBe(92_682);
+  });
+
+  it("光环早 51 ms(共用的 150 ms 光环先于施法行界内,codex -1 #3)", () => {
+    const h = JSON.parse(JSON.stringify(hunter));
+    for (const c of h.spellCastEvents) {
+      c.timestamp = at(56.453);
+      c.logLine.timestamp = at(56.453);
+    }
+    expect(
+      karmaUpMs(monk([applied(55.453, TOUCH_OF_KARMA_ABSORB_ID)]), at(55.504)),
+    ).toBe(at(55.453));
+    const f = karmaFeedOf(
+      monk([applied(55.453, TOUCH_OF_KARMA_ABSORB_ID)]),
+      55.504,
+      undefined,
+      [h],
+      [h],
+      START,
+    );
+    expect(f.fed.map((x) => x.amount)).toEqual([92_682]);
   });
 });

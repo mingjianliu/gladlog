@@ -20,6 +20,7 @@
  */
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { REACTION_WINDOW_S } from "./cooldowns";
 import {
   pressBehindDamage,
@@ -67,7 +68,8 @@ const KARMA_REDIRECT_MAX_S = 30;
 /**
  * When the Touch of Karma pressed at `pressMs` went up: the earliest
  * APPLIED of its buff or its absorb aura (`TOUCH_OF_KARMA_ID` /
- * `TOUCH_OF_KARMA_ABSORB_ID`) the monk put on itself in the `SLACK_MS`
+ * `TOUCH_OF_KARMA_ABSORB_ID`) the monk put on itself in the
+ * `AURA_BEFORE_CAST_ROW_MAX_MS`
  * before the cast row, else the cast row's own ms. The clause's "pressed 1 s
  * or more after it went up" counts from here (pipeline T562, GH #268 J4:
  * db0c41fc 1:26, the absorb aura 1 ms before the cast row and an instant
@@ -86,7 +88,13 @@ export function karmaUpMs(
       continue;
     if (a.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
     if (a.srcUnitId !== monk.id || a.destUnitId !== monk.id) continue;
-    if (a.timestamp < pressMs - SLACK_MS || a.timestamp > pressMs) continue;
+    // the shared aura-before-own-cast-row bound (codex 85-tk-L11-T562-1 #3:
+    // a 50 ms one lost a shield 51 ms ahead and re-made D4)
+    if (
+      a.timestamp < pressMs - AURA_BEFORE_CAST_ROW_MAX_MS ||
+      a.timestamp > pressMs
+    )
+      continue;
     up = Math.min(up, a.timestamp);
   }
   return up;
@@ -142,7 +150,8 @@ export function karmaFeedOf(
     nextMs - SLACK_MS,
   );
   // from when it went up — its aura, not the cast row (T562)
-  const cutMs = karmaUpMs(monk, pressMs) + REACTION_WINDOW_S * 1000;
+  const upMs = karmaUpMs(monk, pressMs);
+  const cutMs = upMs + REACTION_WINDOW_S * 1000;
   const playerById = new Map(ourPlayers.map((p) => [p.id, p]));
   const ownerOf = new Map(
     allUnits
@@ -156,7 +165,12 @@ export function karmaFeedOf(
   let lastAbsorbMs: number | null = null;
   for (const a of monk.absorbsIn ?? []) {
     if (a.spellId !== TOUCH_OF_KARMA_ID) continue;
-    if (a.timestamp < pressMs - SLACK_MS || a.timestamp > absorbEndMs) continue;
+    // from the aura when it went up before the cast row
+    if (
+      a.timestamp < Math.min(pressMs - SLACK_MS, upMs) ||
+      a.timestamp > absorbEndMs
+    )
+      continue;
     const attackerId = a.attackerId ?? "";
     const direct = playerById.get(attackerId);
     // a pet's row counts for the total only: the press rule has no press for it

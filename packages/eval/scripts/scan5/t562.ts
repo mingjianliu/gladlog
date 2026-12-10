@@ -9,10 +9,13 @@
  *
  *  - `karmaFedFromAura`: every `[ENEMY DEF] … Touch of Karma` line with a
  *    `| fed by` clause whose press (the monk's 122470 cast row in the line's
- *    second) went up before its cast row (`karmaUpMs`). Kind `pressed in
- *    the lag`: a player of ours whose absorbed hits pressed (`pressBehindDamage`)
- *    from 1 s after the aura to 1 s after the cast row come to 0.5k or more
- *    and who is not named in the clause's fed list.
+ *    second) went up before its cast row (`karmaUpMs`); `checked` counts
+ *    those (codex 85-tk-L11-T562-1 #2). Kind `pressed in the lag`: a player
+ *    of ours whose absorbed hits pressed (`pressBehindDamage`) from 1 s
+ *    after the aura to 1 s after the cast row come to 0.5k or more and who
+ *    is not named in the clause's fed list. Kind `fed amount`: a player who
+ *    has such hits and is named, at another amount than the rounded sum of
+ *    every hit of theirs pressed 1 s or more after the aura (codex -1 #1).
  */
 import { pressBehindDamage } from "@gladlog/analysis/src/utils/damagePress";
 import {
@@ -46,29 +49,29 @@ export function run(ctx: IRoundCtx): void {
     if (!press) continue;
     const pressMs = tsOf(press);
     const upMs = karmaUpMs(monk, pressMs);
-    ctx.bump(C);
     if (upMs >= pressMs) continue;
+    ctx.bump(C);
     // the clause's fed list: its head's player and the bare `pid Nk` parts
     const parts = line.slice(line.indexOf(" | fed by") + 3).split(" · ");
-    const named = new Set(
-      parts
-        .map(
-          (p, i) =>
-            (i === 0
-              ? /\): (\d+)\([^)]*\) \d+k$/.exec(p)
-              : /^(\d+)\([^)]*\) \d+k$/.exec(p))?.[1],
-        )
-        .filter((x): x is string => !!x),
-    );
+    // unit id -> the k printed for it
+    const named = new Map<string, number>();
+    parts.forEach((p, i) => {
+      const nm = (
+        i === 0 ? /\): (\d+)\([^)]*\) (\d+)k$/ : /^(\d+)\([^)]*\) (\d+)k$/
+      ).exec(p);
+      const id = nm ? ctx.unitOfPid(nm[1])?.id : undefined;
+      if (id) named.set(id, +nm![2]!);
+    });
     const ours = new Map<string, any>(
       (ctx.players as any[])
         .filter((p) => p.reaction !== monk.reaction)
         .map((p) => [p.id, p]),
     );
     const lagFed = new Map<string, number>();
+    const allFed = new Map<string, number>();
     for (const a of (monk.absorbsIn ?? []) as any[]) {
       if (a.spellId !== TOUCH_OF_KARMA_ID) continue;
-      if (a.timestamp < pressMs || a.timestamp > pressMs + 10_050) continue;
+      if (a.timestamp < upMs || a.timestamp > pressMs + 10_050) continue;
       const p = ours.get(a.attackerId ?? "");
       if (!p) continue;
       const pm = pressBehindDamage(
@@ -77,14 +80,28 @@ export function run(ctx: IRoundCtx): void {
         a.attackSpellName,
         a.timestamp,
       );
-      if (pm === null || pm < upMs + 1000 || pm >= pressMs + 1000) continue;
+      if (pm === null || pm < upMs + 1000) continue;
+      allFed.set(p.id, (allFed.get(p.id) ?? 0) + a.absorbedAmount);
+      if (pm >= pressMs + 1000) continue;
       lagFed.set(p.id, (lagFed.get(p.id) ?? 0) + a.absorbedAmount);
     }
     for (const [id, amount] of lagFed) {
       if (Math.round(amount / 1000) <= 0) continue;
       const unit = ours.get(id);
-      const isNamed = [...named].some((n) => ctx.unitOfPid(n)?.id === id);
-      if (isNamed) continue;
+      const printedK = named.get(id);
+      if (printedK !== undefined) {
+        const wantK = Math.round((allFed.get(id) ?? 0) / 1000);
+        if (printedK !== wantK)
+          ctx.violate(
+            C,
+            "fed amount",
+            pressMs,
+            `${monk.id}#${pressMs}#${id}#amount`,
+            `${unit?.name ?? id}: printed ${printedK}k, ${wantK}k pressed 1 s or more after the aura`,
+            line.slice(0, 300),
+          );
+        continue;
+      }
       ctx.violate(
         C,
         "pressed in the lag",
