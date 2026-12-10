@@ -72,7 +72,8 @@ import { spellNameKey } from "@gladlog/analysis/src/utils/damagePress";
 import {
   canDefensiveCleanse,
   canOffensivePurge,
-  CLEANSE_SPELLS_BY_TYPE,
+  cleanseReachUnitAt,
+  cleanseReachYardsAt,
   dispelReachYards,
   getDispelType,
   isCdGatedPurger,
@@ -1090,19 +1091,28 @@ function checkReach(ctx: IRoundCtx, friends: any[]): void {
     const who = friends.filter((f: any) =>
       canDefensiveCleanse(f, type as never),
     );
+    // the unit each cleanse leaves from and its reach, as the product's
+    // window asks them (`cleanseReachUnitAt` / `cleanseReachYardsAt`, T631:
+    // a warlock's Singe Magic runs from the Imp, Mass Dispel reaches its
+    // range plus its radius; GH #173 item 15: this branch read a flat 40 yd)
+    const roundUnits = [...(ctx.units as Iterable<any>)];
+    const ownerOf = new Map<any, any>();
+    const from = who.map((d: any) => {
+      const u = cleanseReachUnitAt(d, type as never, roundUnits, tsOf(on));
+      if (u !== d) ownerOf.set(u, d);
+      return u;
+    });
     const hit = reached(
-      who,
+      from,
       target,
       tsOf(on) + 3000,
       sweepEnd(claimedEnd(tsOf(on), Number(c[3]))),
-      // each cleanser's own reach, as the product's window asks it (GH #173
-      // item 15: this branch read a flat 40 yd)
       (d: any) =>
-        dispelReachYards(
-          d,
-          CLEANSE_SPELLS_BY_TYPE[type as keyof typeof CLEANSE_SPELLS_BY_TYPE]?.[
-            d.spec as never
-          ],
+        cleanseReachYardsAt(
+          ownerOf.get(d) ?? d,
+          type as never,
+          tsOf(on),
+          roundUnits,
         ),
     );
     if (hit)

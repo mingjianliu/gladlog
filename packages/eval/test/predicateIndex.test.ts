@@ -750,6 +750,16 @@ const INDEX_A: PredicateRow[] = [
     mod: dispelAnalysis,
   },
   {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "cleanseReachUnitAt",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "cleanseReachYardsAt",
+    mod: dispelAnalysis,
+  },
+  {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "friendlyOffensiveCdActiveAt",
     mod: cooldowns,

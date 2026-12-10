@@ -134,19 +134,7 @@ export function warlockPetChronology(
     if (u.ownerId !== owner.id || !String(u.id).startsWith("Pet-")) continue;
     const fn = petFunctionOf(u);
     if (!fn) continue;
-    let firstMs = Infinity;
-    for (const stream of [
-      u.spellCastEvents,
-      u.damageOut,
-      u.damageIn,
-      u.auraEvents,
-      u.healIn,
-      u.healOut,
-    ])
-      for (const e of stream ?? []) {
-        const t = e.logLine?.timestamp ?? e.timestamp;
-        if (typeof t === "number" && t < firstMs) firstMs = t;
-      }
+    const firstMs = firstEventMs(u);
     if (
       roundEndMs !== undefined &&
       Number.isFinite(firstMs) &&
@@ -302,6 +290,42 @@ export function warlockCleansePetUnits<T extends PetUnit>(
       String(u.id).startsWith("Pet-") &&
       petFunctionOf(u)?.pet === imp,
   );
+}
+
+/** The Imp out at `atMs`: among this warlock's Imp units, one not dead by
+ * then, the latest first seen by then; with none seen by then, the first
+ * of the round (`warlockCleansePetUnits`). Undefined with no Imp unit. */
+export function warlockCleansePetUnitAt<T extends PetUnit>(
+  owner: Pick<ICombatUnit, "id" | "spec">,
+  units: Iterable<T>,
+  atMs: number,
+): T | undefined {
+  const imps = warlockCleansePetUnits(owner, units);
+  let best: { u: T; firstMs: number } | undefined;
+  for (const u of imps) {
+    const firstMs = firstEventMs(u);
+    if (firstMs > atMs || firstDeathMs(u) <= atMs) continue;
+    if (!best || firstMs > best.firstMs) best = { u, firstMs };
+  }
+  return best?.u ?? imps[0];
+}
+
+/** A pet unit's first logged event of any kind; Infinity with none. */
+function firstEventMs(u: PetUnit): number {
+  let firstMs = Infinity;
+  for (const stream of [
+    u.spellCastEvents,
+    u.damageOut,
+    u.damageIn,
+    u.auraEvents,
+    u.healIn,
+    u.healOut,
+  ])
+    for (const e of stream ?? []) {
+      const t = e.logLine?.timestamp ?? e.timestamp;
+      if (typeof t === "number" && t < firstMs) firstMs = t;
+    }
+  return firstMs;
 }
 
 function warlockPetSpans(

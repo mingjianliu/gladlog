@@ -137,11 +137,11 @@ import {
 import {
   annotateMissedPurgesWithKillWindows,
   canRemoveFrom,
-  cleanseSpellNamesFor,
   type IMissedCleanseWindow,
   type IMissedPurgeWindow,
   occupancyWithin,
   reconstructDispelSummary,
+  removalIdsInHandOver,
   removalSpellIdsFor,
 } from "../utils/dispelAnalysis";
 import { drResetMsAt } from "../utils/drAnalysis";
@@ -1317,6 +1317,42 @@ export function missedCleanseEvents(
 ): CandidateEvent[] {
   const roundUnitsForPurge = extra?.roundUnits;
   const roundEndForPurge = extra?.roundEndAtMs;
+  // …and the removal is in THIS unit's hand over the window (codex
+  // 85-tk-L13-T631-1 #1, 7397c44e r4: a teammate's ready cleanse kept the
+  // window, and the row named the owner's Mass Dispel 33.7 s into its
+  // cooldown). Read when the caller gives the round's clock and units.
+  const inHand = (u: any, w: (typeof windows)[number]): readonly string[] => {
+    const ids = removalSpellIdsFor(u, w.dispelType, w.targetCharmed);
+    if (occupancy?.matchStartMs === undefined || !roundUnitsForPurge)
+      return ids;
+    return removalIdsInHandOver(
+      u,
+      w.dispelType,
+      w.targetCharmed,
+      {
+        matchStartMs: occupancy.matchStartMs,
+        fromMs: occupancy.matchStartMs + w.timeSeconds * 1000,
+        toMs:
+          occupancy.matchStartMs + (w.timeSeconds + w.durationSeconds) * 1000,
+        ...(roundEndForPurge !== undefined
+          ? { roundEndMs: roundEndForPurge }
+          : {}),
+      },
+      roundUnitsForPurge,
+    );
+  };
+  // a unit with no listed button keeps the capability reading alone
+  const canRemoveNow = (u: any, w: (typeof windows)[number]): boolean =>
+    canRemoveFrom(
+      u,
+      w.dispelType,
+      w.targetCharmed,
+      w.targetName,
+      roundUnitsForPurge,
+      roundEndForPurge,
+    ) &&
+    (removalSpellIdsFor(u, w.dispelType, w.targetCharmed).length === 0 ||
+      inHand(u, w).length > 0);
   return windows
     .filter(
       (w) =>
@@ -1336,27 +1372,12 @@ export function missedCleanseEvents(
         !w.dispellersLockedOut &&
         w.losReachable !== false &&
         // Owner capability gate: solo shuffle has nobody to hand this off to.
-        (canRemoveFrom(
-          owner,
-          w.dispelType,
-          w.targetCharmed,
-          w.targetName,
-          roundUnitsForPurge,
-          roundEndForPurge,
-        ) ||
-          !isShuffle),
+        (canRemoveNow(owner, w) || !isShuffle),
     )
     .sort((a, b) => b.postCcDamage - a.postCcDamage)
     .slice(0, MISSED_CLEANSE_CAP)
     .map((w) => {
-      const ownerCanDispel = canRemoveFrom(
-        owner,
-        w.dispelType,
-        w.targetCharmed,
-        w.targetName,
-        roundUnitsForPurge,
-        roundEndForPurge,
-      );
+      const ownerCanDispel = canRemoveNow(owner, w);
       // F-C11 (A43 = B): one occupancy predicate — hard casts, a channel
       // shown only as a self-aura, drinking — for the owner and for the
       // teammate dispellers alike.
@@ -1376,14 +1397,7 @@ export function missedCleanseEvents(
       const eligible = friends.filter(
         (f) =>
           f.id !== owner.id &&
-          canRemoveFrom(
-            f,
-            w.dispelType,
-            w.targetCharmed,
-            w.targetName,
-            roundUnitsForPurge,
-            roundEndForPurge,
-          ) &&
+          canRemoveNow(f, w) &&
           (occupancy?.matchStartMs === undefined ||
             !((f.deathRecords ?? []) as any[]).some(
               (d) => d.timestamp <= winFrom,
@@ -1443,7 +1457,7 @@ export function missedCleanseEvents(
       );
       const rootFact = rootInst ? rootReachProvenFact(rootInst) : null;
       const dispelSpells = ownerCanDispel
-        ? cleanseSpellNamesFor(owner, w.dispelType, w.targetCharmed)
+        ? inHand(owner, w).map((id) => getEnglishSpellName(id))
         : [];
       const attempted =
         ownerCanDispel && occupancy?.rawStreams

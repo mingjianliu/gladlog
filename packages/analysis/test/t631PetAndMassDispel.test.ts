@@ -14,12 +14,19 @@ import { CURATED_ID_TABLES } from "../src/data/curatedIdRegistry";
 import {
   canDefensiveCleanse,
   CAST_PRICED_REMOVAL_PRESS_IDS,
+  castPricedRemovalBackAtMs,
   castPricedRemovalOnCooldown,
   CLEANSE_SPELLS_BY_TYPE,
+  cleanseReachUnitAt,
+  cleanseReachYardsAt,
   cleanseRecoveryOf,
   reconstructDispelSummary,
+  removalIdsInHandOver,
 } from "../src/utils/dispelAnalysis";
-import { warlockCleansePetSpans } from "../src/utils/warlockPet";
+import {
+  warlockCleansePetSpans,
+  warlockCleansePetUnitAt,
+} from "../src/utils/warlockPet";
 import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
 
 const START = 1_000_000;
@@ -177,5 +184,166 @@ describe("T631 漏驱散窗口", () => {
 
   it("带的是地狱犬:队里没人能驱魔法,没有窗口", () => {
     expect(run([["19505", START + 5_000]], FELHUNTER)).toHaveLength(0);
+  });
+});
+
+// Review round 1 (codex 85-tk-L13-T631-1)
+describe("T631 审查第一轮", () => {
+  const IMP2 = "Pet-0-1-1-1-416-0000000003";
+  const win = (fromS: number, toS: number) => ({
+    matchStartMs: START,
+    fromMs: START + fromS * 1000,
+    toMs: START + toS * 1000,
+  });
+
+  it("#1 这个人手里的驱散:群体驱散按过 33.7 秒时不在手里,冷却转好后在", () => {
+    const priest = makeUnit("p", { spec: CombatUnitSpec.Priest_Shadow });
+    Object.assign(priest, {
+      spellCastEvents: [cast("p", "32375", START + 90_758)] as never,
+    });
+    expect(
+      removalIdsInHandOver(priest, "Magic", false, win(124.506, 130), [priest]),
+    ).toEqual([]);
+    expect(
+      removalIdsInHandOver(priest, "Magic", false, win(211, 217), [priest]),
+    ).toEqual(["32375"]);
+    expect(
+      (castPricedRemovalBackAtMs(priest, "32375", START + 124_506, []) -
+        START) /
+        1000,
+    ).toBeCloseTo(210.758, 3);
+  });
+
+  it("#2 献祭了小鬼:术士自己按出的烧灼驱魔 132411 算他能驱魔法", () => {
+    const lock = makeUnit("w4", { spec: CombatUnitSpec.Warlock_Affliction });
+    expect(canDefensiveCleanse(lock, "Magic")).toBe(false);
+    Object.assign(lock, {
+      spellCastEvents: [cast("w4", "132411", START + 31_530)] as never,
+    });
+    expect(canDefensiveCleanse(lock, "Magic")).toBe(true);
+    // …and it leaves from the warlock, with no Imp span to cut by
+    expect(cleanseReachUnitAt(lock, "Magic", [lock], START + 40_000)).toBe(
+      lock,
+    );
+    expect(
+      removalIdsInHandOver(lock, "Magic", false, win(60, 66), [lock]),
+    ).toEqual(["89808"]);
+  });
+
+  it("#4 群体驱散够得着的距离是射程加半径", () => {
+    const priest = makeUnit("p", { spec: CombatUnitSpec.Priest_Shadow });
+    expect(cleanseReachYardsAt(priest, "Magic", START, [])).toBe(45);
+    const paladin = makeUnit("h", { spec: CombatUnitSpec.Paladin_Holy });
+    expect(cleanseReachYardsAt(paladin, "Magic", START, [])).toBe(40);
+  });
+
+  it("#5 #11 小鬼死了:烧灼驱魔不在手里;换了第二只小鬼后从第二只算", () => {
+    const { lock, pet } = warlockWith(IMP, [["3110", START + 5_000]]);
+    Object.assign(pet, { deathRecords: [{ timestamp: START + 20_000 }] });
+    expect(
+      removalIdsInHandOver(lock, "Magic", false, win(30, 38), [lock, pet]),
+    ).toEqual([]);
+    const second = makeUnit(IMP2, { name: "Pet2", ownerId: "w" });
+    Object.assign(second, {
+      spellCastEvents: [cast(IMP2, "3110", START + 25_000)] as never,
+    });
+    expect(warlockCleansePetUnitAt(lock, [pet, second], START + 30_000)).toBe(
+      second,
+    );
+    expect(warlockCleansePetUnitAt(lock, [pet, second], START + 10_000)).toBe(
+      pet,
+    );
+    expect(
+      removalIdsInHandOver(lock, "Magic", false, win(30, 38), [
+        lock,
+        pet,
+        second,
+      ]),
+    ).toEqual(["89808"]);
+  });
+
+  it("#9 群体驱散的冷却按对局日期读带日期的天赋行", () => {
+    const talents = {
+      talentedSpellIds: new Set(["426438"]),
+      talentRanks: null,
+    };
+    const undated = cleanseRecoveryOf("32375", undefined, "258", talents);
+    const dated = cleanseRecoveryOf("32375", undefined, "258", {
+      ...talents,
+      logEpochMs: Date.UTC(2026, 10, 15),
+    });
+    expect(dated.cooldownSeconds).toBeLessThan(undated.cooldownSeconds + 1);
+    expect([dated.cooldownSeconds, undated.cooldownSeconds]).toEqual([45, 60]);
+  });
+});
+
+describe("T631 审查第一轮:窗口", () => {
+  const run = (o: { impDiesAt?: number; stunOn?: "imp" | "lock" }) => {
+    const { lock, pet } = warlockWith(IMP, [["3110", START + 5_000]]);
+    if (o.impDiesAt !== undefined)
+      Object.assign(pet, {
+        deathRecords: [{ timestamp: START + o.impDiesAt * 1000 }],
+      });
+    const stun = (on: string) => [
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        "408",
+        START + 29_000,
+        "e",
+        on,
+      ),
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED,
+        "408",
+        START + 39_000,
+        "e",
+        on,
+      ),
+    ];
+    if (o.stunOn === "imp")
+      Object.assign(pet, { auraEvents: stun(IMP) as never });
+    if (o.stunOn === "lock")
+      Object.assign(lock, { auraEvents: stun("w") as never });
+    const mate = makeUnit("t", {
+      name: "Mate",
+      spec: CombatUnitSpec.Warrior_Arms,
+    });
+    Object.assign(mate, {
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "118",
+          START + 30_000,
+          "e",
+          "t",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "118",
+          START + 38_000,
+          "e",
+          "t",
+        ),
+      ] as never,
+    });
+    const enemy = makeUnit("e", { reaction: CombatUnitReaction.Hostile });
+    return reconstructDispelSummary(
+      [lock, mate],
+      [enemy],
+      {
+        startTime: START,
+        endTime: START + 120_000,
+        units: { w: lock, t: mate, e: enemy, [IMP]: pet },
+      } as never,
+      [pet],
+    ).missedCleanseWindows;
+  };
+  it("#5 唯一的小鬼在控制落地前死了:没有窗口", () => {
+    expect(run({})).toHaveLength(1);
+    expect(run({ impDiesAt: 20 })).toHaveLength(0);
+  });
+  it("#6 没见过小鬼放烧灼驱魔也按小鬼读:小鬼全程被晕没有窗口,术士被晕不影响", () => {
+    expect(run({ stunOn: "imp" })).toHaveLength(0);
+    expect(run({ stunOn: "lock" })).toHaveLength(1);
   });
 });

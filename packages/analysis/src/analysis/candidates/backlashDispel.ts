@@ -55,13 +55,16 @@ import {
 } from "../../utils/cooldowns";
 import {
   canDefensiveCleanse,
+  castPricedRemovalBackAtMs,
   cleanseRecoveryOf,
   DISPEL_PENALTY_SPELLS,
   type DispelPriority,
   distinctDispelPressSeconds,
   getDispelType,
   type IDispelEvent,
+  isCastPricedRemoval,
   reconstructDispelSummary,
+  removalSpellIdsFor,
 } from "../../utils/dispelAnalysis";
 import { isDeliberateDispel } from "../../utils/dispelKind";
 import { getDRCategory } from "../../utils/drAnalysis";
@@ -291,10 +294,33 @@ export function backlashDispelDecisionPoints(
   // Cleanse (199330) and Purify's second charge (196439) — not the bare
   // table value; charge-aware through the ledger's `chargeStateAt`.
   // Returns when the dispeller's cleanse is back (≤ atRel = ready now).
-  const readyAt = (f: UnitLike, atRel: number): number => {
+  // Per removal the dispeller holds for the type, and the soonest of them
+  // (codex 85-tk-L13-T631-1 #3, 823dce18 r3: Purify spent 4.1 s before a
+  // Vampiric Touch read "no dispeller available" with Mass Dispel never
+  // pressed that round): the ordinary cleanses by their dispel events, as
+  // before; a cast-priced removal (Mass Dispel, Singe Magic) by its own
+  // press rows, whatever it removed (`castPricedRemovalBackAtMs`).
+  const readyAt = (f: UnitLike, atRel: number, dtype: string): number => {
+    const held = removalSpellIdsFor(f as never, dtype as never);
+    const castPriced = held.filter(isCastPricedRemoval);
+    const ordinaryHeld = held.length === 0 || castPriced.length < held.length;
+    const atMs = combat.startTime + atRel * 1000;
+    const castPricedBack = castPriced.map(
+      (id) =>
+        (castPricedRemovalBackAtMs(
+          f as never,
+          id,
+          atMs,
+          friendlyPets as never,
+        ) -
+          combat.startTime) /
+        1000,
+    );
     const bySpell = new Map<string, number[]>();
     for (const c of cleanses) {
       if (c.sourceName !== f.name || c.timeSeconds >= atRel) continue;
+      // a cast-priced removal's dispel rows are its press rows' (above)
+      if (isCastPricedRemoval(c.dispelSpellId)) continue;
       bySpell.set(c.dispelSpellId, [
         ...(bySpell.get(c.dispelSpellId) ?? []),
         c.timeSeconds,
@@ -321,10 +347,10 @@ export function backlashDispelDecisionPoints(
       );
       if (st.charges === 0) back = Math.max(back, st.nextRecharge);
     }
-    return back;
+    return Math.min(ordinaryHeld ? back : Infinity, ...castPricedBack);
   };
-  const offCd = (f: UnitLike, atRel: number): boolean =>
-    readyAt(f, atRel) <= atRel;
+  const offCd = (f: UnitLike, atRel: number, dtype: string): boolean =>
+    readyAt(f, atRel, dtype) <= atRel;
   const activeBuffIds = (u: UnitLike, atMs: number): Set<string> => {
     const on = new Map<string, boolean>();
     for (const b of u.auraEvents ?? []) {
@@ -386,7 +412,7 @@ export function backlashDispelDecisionPoints(
       if (!dtype) continue;
       const capable = capableFor(dtype);
       if (capable.length === 0) continue;
-      const available = capable.filter((f) => offCd(f, applyRel));
+      const available = capable.filter((f) => offCd(f, applyRel, dtype));
 
       const removals = cleanses.filter(
         (c) =>
@@ -493,11 +519,11 @@ export function backlashDispelDecisionPoints(
         if (!ct) continue;
         const cap = capableFor(ct);
         if (cap.length === 0) continue;
-        if (cap.some((f) => offCd(f, app.atSeconds))) continue;
+        if (cap.some((f) => offCd(f, app.atSeconds, ct))) continue;
         // F-B1: how long the CC ran with every cleanse still down — "on
         // cooldown at landing" alone hid a cleanse back 0.33 s later
         // (9d899d10: Purify Spirit back 123.467, Coil 123.139 for 3.0 s).
-        const back = Math.min(...cap.map((f) => readyAt(f, app.atSeconds)));
+        const back = Math.min(...cap.map((f) => readyAt(f, app.atSeconds, ct)));
         cdCcHit = {
           targetName: app.targetName,
           spellName: getEnglishSpellName(app.spellId, app.spellName),
