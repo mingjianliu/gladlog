@@ -153,6 +153,12 @@ export function purgePressRemovalCount(
  * — the spam fold's, and since T554 the F151 run's; scan5/t554 reads it. */
 export const SPAM_FOLD_MAX_GAP_SECONDS = 30;
 
+/** B21: a same-name cast at the same target this close to a kept one is the
+ * same press logged twice (a cast id and its copy's, a re-logged row) and
+ * renders once; scan5/t554 counts the fold's casts by it (codex
+ * 85-tk-L11-T554-1 #1). */
+export const CAST_DEDUP_WINDOW_SECONDS = 0.5;
+
 /**
  * The count of a folded `[YOU] [CAST]` line: ` (xN over Ns)`, the span from
  * its first cast to its last rounded to whole seconds and left out when it
@@ -643,7 +649,7 @@ export function emitHealerCastGapFillerEntries(
       (c) =>
         c.name === displayName &&
         c.target === targetLabel &&
-        Math.abs(c.timeSeconds - timeSeconds) <= 0.5,
+        Math.abs(c.timeSeconds - timeSeconds) <= CAST_DEDUP_WINDOW_SECONDS,
     );
     if (isDuplicate) continue;
 
