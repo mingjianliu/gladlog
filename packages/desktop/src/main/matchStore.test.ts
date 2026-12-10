@@ -190,6 +190,7 @@ describe("shuffle 的逐轮记录:没有胜方的轮不记成输(B290 审查 #1)
       rawLines: ["L0", "L1", "L2", "END"],
     } as never);
     const meta = s.list().find((m) => m.kind === "shuffle")!;
+    expect(meta.roundOutcomesMarked).toBe(true);
     expect(meta.roundStats!.map(({ win, undecided }) => ({ win, undecided }))).toEqual([
       { win: true, undecided: undefined },
       { win: false, undecided: undefined },

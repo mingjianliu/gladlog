@@ -169,14 +169,12 @@ describe("胜负筛选加「平」(T652,裁决 R211)", () => {
       kind: "shuffle",
       result: "Lose",
       roundStats: rounds(3, 3),
-      structuralIssues: [],
     }),
     meta({
       id: "w-sh",
       kind: "shuffle",
       result: "Lose",
       roundStats: rounds(4, 2),
-      structuralIssues: [],
     }),
   ];
   const ids = (result: "win" | "loss" | "draw") =>
@@ -188,7 +186,13 @@ describe("胜负筛选加「平」(T652,裁决 R211)", () => {
   });
   it("逐轮记录不全的 2-2 存成 Lose:不算平,按大厅结果算负(review T652-1 #2)", () => {
     const part = [
-      meta({ id: "p", kind: "shuffle", result: "Lose", roundStats: rounds(2, 2) }),
+      meta({
+        id: "p",
+        kind: "shuffle",
+        result: "Lose",
+        roundStats: rounds(2, 2),
+        roundOutcomesMarked: true,
+      }),
     ];
     const pick = (result: "win" | "loss" | "draw") =>
       applyFilter(part, { ...EMPTY_FILTER, result }).map((m) => m.id);

@@ -23,9 +23,8 @@ export interface OutcomeMeta {
   kind?: string;
   result: string;
   roundStats?: ReadonlyArray<StoredRound>;
-  /** the parser's completeness codes (`round-no-winner`: a round closed
-   * with no decisive death); absent on rows stored before they existed */
-  structuralIssues?: readonly string[];
+  /** `roundStats` carries the `undecided` mark (stored from B290c on) */
+  roundOutcomesMarked?: boolean;
 }
 
 /** A shuffle round's outcome for the recorder. */
@@ -45,29 +44,27 @@ export function roundOutcomeOf(r: {
 }
 
 /**
- * The same reading from a stored meta's `roundStats`, re-derived on load:
- * a round marked `undecided` (B290c and later) is undecided; `win` is a win.
- * Rows stored before the mark existed wrote an undecided round as
- * `win: false`: their `false` is a certain loss only when the meta's own
- * completeness codes say every round had a winner (`structuralIssues`
- * present without `round-no-winner`). Otherwise `lossesCertain` is false —
- * the losses may hide undecided rounds, and readers keep the old
- * (pre-mark) reading, which never makes a draw of them.
+ * The same reading from a stored meta's `roundStats`: a round marked
+ * `undecided` (stored from B290c on) is undecided, `win` is a win, the rest
+ * losses. `marked`: the meta was stored with the mark (its
+ * `roundOutcomesMarked` flag, or a marked round) — a lobby stored before
+ * the mark existed cannot tell an undecided round from a loss, and is read
+ * as 0.3.2 read it (`matchOutcome`; user ruling 12-10, B290 review 3: no
+ * inference from the completeness codes).
  */
 export function storedRoundOutcomes(
-  m: Pick<OutcomeMeta, "roundStats" | "structuralIssues">,
-): { rounds: RoundOutcome[]; lossesCertain: boolean } {
+  m: Pick<OutcomeMeta, "roundStats" | "roundOutcomesMarked">,
+): {
+  rounds: RoundOutcome[];
+  marked: boolean;
+} {
   const rs = m.roundStats ?? [];
-  const marked = rs.some((r) => r.undecided === true);
-  const lossesCertain =
-    marked ||
-    (m.structuralIssues !== undefined &&
-      !m.structuralIssues.includes("round-no-winner"));
   return {
     rounds: rs.map((r) =>
       r.undecided === true ? "undecided" : r.win ? "win" : "loss",
     ),
-    lossesCertain,
+    marked:
+      m.roundOutcomesMarked === true || rs.some((r) => r.undecided === true),
   };
 }
 
@@ -102,28 +99,28 @@ export function rateOf(m: OutcomeMeta): {
 /** A Solo Shuffle lobby's round count. */
 const SHUFFLE_ROUNDS = 6;
 
-/** 1 / 0 / -1: won, even (a 3-3 lobby), lost. A shuffle lobby with exactly
- * six stored rounds, all DECIDED with certainty (`storedRoundOutcomes`), is
- * judged by them, and only 3 decided wins against 3 decided losses is even
- * (ruling R210; B290 review #1 and #3: an undecided round stored as a loss,
- * or a seventh stored round, made a lobby given to the other team read
- * 3-3). Otherwise — fewer or more rounds, an undecided one, or a pre-mark
- * row whose losses may hide one — the parser's lobby result decides when it
- * names one (Win / Lose / Draw: the closing row's winner beats an
- * incomplete tally, T620 review); with no named result the rounds decide,
- * and an even tally is no draw (a 1-1 cut at EOF is not won: -1, like any
- * unknown match). A shuffle with no rounds stored, and every other match,
- * reads its `result`. */
+/** 1 / 0 / -1: won, even (a 3-3 lobby), lost.
+ *
+ * A shuffle lobby whose rounds carry the `undecided` mark (B290c on) is
+ * judged by exactly six stored rounds, all decided, split 3-3 for even
+ * (ruling R210; B290 review #1 and #3); otherwise the parser's lobby result
+ * decides when it names one (Win / Lose / Draw: the closing row's winner
+ * beats an incomplete tally, T620 review), and with none an even tally is
+ * not won (-1).
+ *
+ * A lobby stored without the mark is read as 0.3.2 read it — by its stored
+ * rounds, wins against the rest (user ruling 12-10, B290 review 3: nothing
+ * reads worse than before; an old 4-2 stored Lose stays a win, an old
+ * decided 3-3 stored Lose stays even). A shuffle with no rounds stored, and
+ * every other match, reads its `result`. */
 export function matchOutcome(m: OutcomeMeta): 1 | 0 | -1 {
   if (m.kind === "shuffle" && m.roundStats && m.roundStats.length > 0) {
-    const { rounds, lossesCertain } = storedRoundOutcomes(m);
+    const { rounds, marked } = storedRoundOutcomes(m);
     const w = rounds.filter((r) => r === "win").length;
     const l = rounds.filter((r) => r === "loss").length;
-    if (
-      lossesCertain &&
-      rounds.length === SHUFFLE_ROUNDS &&
-      w + l === SHUFFLE_ROUNDS
-    )
+    // stored before the mark: 0.3.2's reading, by the rounds
+    if (!marked) return w > l ? 1 : w < l ? -1 : 0;
+    if (rounds.length === SHUFFLE_ROUNDS && w + l === SHUFFLE_ROUNDS)
       return w > l ? 1 : w < l ? -1 : 0;
     const res = m.result.toLowerCase();
     if (res === "win") return 1;

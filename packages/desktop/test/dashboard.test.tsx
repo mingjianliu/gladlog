@@ -435,8 +435,6 @@ describe("战绩页改版:按角色 × 赛制", () => {
       playerRating: 2400,
       result: "Lose",
       roundStats: [true, true, true, false, false, false].map((win) => ({ win, enemySpecIds: [] })),
-      // every round had a winner (the meta's completeness codes, B290c)
-      structuralIssues: [],
     }),
     // Pal: one match, team MMR only on another
     meta({ id: "b1", playerName: "Pal-Illi", startTime: at(10), playerRating: 1800 }),
@@ -642,12 +640,7 @@ describe("3-3 的单排算平局(T620,裁决 R172)", () => {
       enemySpecIds: [64],
     })) as unknown as StoredMatchMeta["roundStats"];
     expect(matchOutcome(draw({ roundStats: rounds }))).toBe(0);
-    // a modern meta: its completeness codes say every round had a winner
-    expect(
-      matchOutcome(
-        meta({ kind: "shuffle", result: "Lose", roundStats: rounds, structuralIssues: [] }),
-      ),
-    ).toBe(0);
+    expect(matchOutcome(meta({ kind: "shuffle", result: "Lose", roundStats: rounds }))).toBe(0);
   });
   it("普通对局照旧:win → 胜,其余 → 负", () => {
     expect(matchOutcome(meta({ result: "win" }))).toBe(1);
@@ -659,7 +652,14 @@ describe("3-3 的单排算平局(T620,裁决 R172)", () => {
       enemySpecIds: [64],
     })) as unknown as StoredMatchMeta["roundStats"];
     const sh = (result: string) =>
-      meta({ kind: "shuffle", bracket: "Rated Solo Shuffle", result, roundStats: four });
+      // stored with the round mark (B290c on); an unmarked row reads as 0.3.2
+      meta({
+        kind: "shuffle",
+        bracket: "Rated Solo Shuffle",
+        result,
+        roundStats: four,
+        roundOutcomesMarked: true,
+      });
     expect(matchOutcome(sh("Win"))).toBe(1);
     expect(matchOutcome(sh("Lose"))).toBe(-1);
     expect(matchOutcome(sh("Draw"))).toBe(0);
@@ -681,7 +681,7 @@ describe("只有 3 个已决的胜 + 3 个已决的负才是平(B290 审查 #1)"
       bracket: "Rated Solo Shuffle",
       result,
       roundStats,
-      structuralIssues: [],
+      roundOutcomesMarked: true,
     });
   it("3 胜 2 负 1 未决、大厅判给对面(Lose)→ 负,不是平", () => {
     const r = rounds("W", "W", "W", "L", "L", "U");

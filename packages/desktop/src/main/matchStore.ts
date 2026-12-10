@@ -330,6 +330,10 @@ export interface StoredMatchMeta {
     undecided?: true;
     enemySpecIds: number[];
   }>;
+  /** `roundStats` was written with the `undecided` mark (B290c on): its
+   * `win: false` rounds are losses. Absent on rows stored before — read as
+   * 0.3.2 read them (`matchOutcome`, user ruling 12-10). */
+  roundOutcomesMarked?: true;
   /** Structural completeness codes from the parser's
    * checkStructuralCompleteness (shuffle not 6 rounds, a round with no
    * decisive death, roster size off for the bracket, match with no result),
@@ -579,6 +583,7 @@ function prepareStoredMatch(
       roundStats: shuffleRoundStats(
         item.rounds as unknown as Parameters<typeof shuffleRoundStats>[0],
       ),
+      roundOutcomesMarked: true,
       structuralIssues: structuralIssueCodes(item),
     };
     const data = {
@@ -1083,6 +1088,7 @@ export class MatchStore {
           next.roundStats = shuffleRoundStats(
             rounds as Parameters<typeof shuffleRoundStats>[0],
           );
+          next.roundOutcomesMarked = true;
         }
       }
       writeFileSync(

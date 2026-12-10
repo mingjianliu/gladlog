@@ -15,10 +15,7 @@ import {
   matchOutcome,
 } from "../src/renderer/src/components/dashboard";
 import { ShuffleHead } from "../src/renderer/src/report/components/ShuffleReport";
-import {
-  roundOutcomeOf,
-  storedRoundOutcomes,
-} from "../src/shared/matchOutcome";
+import { roundOutcomeOf } from "../src/shared/matchOutcome";
 
 const NOW = new Date("2026-07-18T20:00:00Z").getTime();
 type R = "W" | "L" | "U";
@@ -89,20 +86,33 @@ describe("一个回合的胜负:没有胜方的回合不算输(B290 第二轮)",
   });
 });
 
-describe("旧形状的 meta(B290c 之前存的)在读时重推,拿不准时不当平(B290 第二轮)", () => {
-  const r = oldShape("W", "W", "W", "L", "L", "L"); // the 6th was undecided
-  it("完整性码说有回合没有胜方 → 不是平,按大厅结果(Lose → 负)", () => {
-    const m = shuffle({ roundStats: r, structuralIssues: ["round-no-winner"] });
-    expect(storedRoundOutcomes(m).lossesCertain).toBe(false);
-    expect(matchOutcome(m)).toBe(-1);
-    expect(ledgerWin(m)).toBe(false);
+describe("没有未决标记的旧 meta(B290c 之前存的)照 0.3.2 按回合读,不重新解释(用户 12-10,B290 第三轮)", () => {
+  it("新存的(带标记)和旧的不同:记了 4 轮负、大厅 Win 的不全记录,新的按大厅结果(+1),旧的照 0.3.2 按回合(-1)", () => {
+    const four = oldShape("L", "L", "L", "L");
+    expect(
+      matchOutcome(
+        shuffle({ result: "Win", roundStats: four, roundOutcomesMarked: true }),
+      ),
+    ).toBe(1);
+    expect(matchOutcome(shuffle({ result: "Win", roundStats: four }))).toBe(-1);
   });
-  it("没有完整性码的更旧行 → 也不当平", () => {
-    expect(matchOutcome(shuffle({ roundStats: r }))).toBe(-1);
+  it("第三轮 #1:旧的 4-2、存成 Lose、没有完整性码 → 胜(+1),和 0.3.2 一样", () => {
+    const m = shuffle({ roundStats: oldShape("W", "W", "W", "W", "L", "L") });
+    expect(matchOutcome(m)).toBe(1);
+    expect(ledgerWin(m)).toBe(true);
   });
-  it("完整性码说每轮都有胜方 → 六轮已决的 3-3 仍是平", () => {
-    expect(matchOutcome(shuffle({ roundStats: r, structuralIssues: [] }))).toBe(
-      0,
-    );
+  it("T619 之前存的、六轮已决的 3-3、存成 Lose(真实形状,如 07677a9c)→ 平,和 0.3.2 一样", () => {
+    const m = shuffle({ roundStats: oldShape("W", "L", "W", "L", "W", "L") });
+    expect(matchOutcome(m)).toBe(0);
+    expect(ledgerWin(m)).toBeNull();
+  });
+  it("第三轮 #2(已记录、不修):没标记的 3 胜 2 负 1 未决、存成 Lose,和上一条逐字节相同,照 0.3.2 读成平", () => {
+    // recorded case (user 12-10): an unmarked meta cannot tell this from the
+    // decided 3-3 above; 0 real occurrences (605 / 1215 / r2100)
+    const m = shuffle({
+      roundStats: oldShape("W", "W", "W", "L", "L", "L"),
+      structuralIssues: ["roster-size"],
+    });
+    expect(matchOutcome(m)).toBe(0);
   });
 });

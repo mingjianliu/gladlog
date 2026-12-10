@@ -117,7 +117,7 @@ export function createLearningService(deps: {
       result?: string;
       kind?: string;
       roundStats?: Array<StoredRound>;
-      structuralIssues?: string[];
+      roundOutcomesMarked?: boolean;
       zoneId?: string;
       bracket?: string;
       teams?: Array<Array<{ specId: number }>>;
@@ -492,13 +492,13 @@ export function ledgerWin(meta: {
   result?: string;
   kind?: string;
   roundStats?: ReadonlyArray<StoredRound>;
-  structuralIssues?: readonly string[];
+  roundOutcomesMarked?: boolean;
 }): boolean | null {
   const o = matchOutcome({
     kind: meta.kind,
     result: String(meta.result ?? ""),
     roundStats: meta.roundStats,
-    structuralIssues: meta.structuralIssues,
+    roundOutcomesMarked: meta.roundOutcomesMarked,
   });
   return o === 0 ? null : o > 0;
 }

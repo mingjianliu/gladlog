@@ -329,20 +329,10 @@ describe("台账的胜负:平局两边都不算(T652,裁决 R211)", () => {
     ];
     // stored before T619 as Lose, rounds 3-3 / 4-2 (07677a9c, 8c74d3d2)
     expect(
-      ledgerWin({
-        kind: "shuffle",
-        result: "Lose",
-        roundStats: rounds(3, 3),
-        structuralIssues: [],
-      }),
+      ledgerWin({ kind: "shuffle", result: "Lose", roundStats: rounds(3, 3) }),
     ).toBeNull();
     expect(
-      ledgerWin({
-        kind: "shuffle",
-        result: "Lose",
-        roundStats: rounds(4, 2),
-        structuralIssues: [],
-      }),
+      ledgerWin({ kind: "shuffle", result: "Lose", roundStats: rounds(4, 2) }),
     ).toBe(true);
     // a 3v3 match by its result
     expect(ledgerWin({ kind: "match", result: "Win" })).toBe(true);
