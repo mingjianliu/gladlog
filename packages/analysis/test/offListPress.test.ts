@@ -323,6 +323,12 @@ describe("[PRESS] — does a line already state the press", () => {
       ),
     ).toBe("2");
   });
+  it("a [CC AVOIDED?] line states the enemy caster's press (codex 85-tk-L2-T625-1 #4, a8512cca r3)", () => {
+    const avoided =
+      "[CC AVOIDED?]   1(HPaladin): Sigil of Misery (by 6(HDHunter)) did not land; Divine Steed (own) active";
+    expect(lineStatesPress(avoided, "Sigil of Misery", "6", "1")).toBe(true);
+    expect(lineStatesPress(avoided, "Sigil of Misery", "5", "1")).toBe(false);
+  });
   it("a press tag naming the spell for that caster states it; another caster's or a damage line does not", () => {
     const team = "[TEAM] [CD]   2(AMage) (Arcane Mage): Mirror Image";
     expect(lineStatesPress(team, "Mirror Image", "2", "1")).toBe(true);

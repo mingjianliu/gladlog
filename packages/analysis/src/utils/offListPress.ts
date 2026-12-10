@@ -150,9 +150,12 @@ export const PRESS_LINE_WHITELIST_IDS: ReadonlySet<string> = new Set([
   "436358", // Demolish
 ]);
 
-/** a printed `[tag]` that states a press of the spell it names */
+/** a printed `[tag]` that states a press of the spell it names —
+ * `[CC AVOIDED?]` names the enemy's press and its caster (codex
+ * 85-tk-L2-T625-1 #4: a8512cca r3 0:38, Sigil of Misery by 6(HDHunter)
+ * stated there and again as a `[PRESS]`) */
 export const PRESS_LINE_TAG =
-  /\[(YOU|TEAM)\] \[(CD|CC|PROC|CAST)\]|\[ENEMY (CD|DEF|UTILITY|HEAL CD|TRINKET|HARD CAST|PURGE|CLEANSE)\]|\[TRINKET\]|\[PRESS\]|\[(CLEANSE|PURGE|GRIP|KICK|DISARM|SILENCE|SHIELD|ROOT|DISPEL|MINOR DISPELS|CC ON ENEMY|CC ON TEAM|CC NOT LANDED|ENEMY SUMMON)\]/;
+  /\[(YOU|TEAM)\] \[(CD|CC|PROC|CAST)\]|\[ENEMY (CD|DEF|UTILITY|HEAL CD|TRINKET|HARD CAST|PURGE|CLEANSE)\]|\[TRINKET\]|\[PRESS\]|\[(CLEANSE|PURGE|GRIP|KICK|DISARM|SILENCE|SHIELD|ROOT|DISPEL|MINOR DISPELS|CC ON ENEMY|CC ON TEAM|CC NOT LANDED|CC AVOIDED\?|ENEMY SUMMON)\]/;
 
 /** Gladiator's Medallion, Adaptation's activation, the two racials that share
  * the PvP trinket's lock: printed by `[TRINKET]` / `[ENEMY TRINKET]` */
