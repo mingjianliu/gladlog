@@ -112,6 +112,23 @@ describe("T526 狂暴变形(浩劫):主动恶魔变形重置献祭光环", () =>
     ]);
     expect(unavailable(entry)).toEqual([]);
   });
+  it("和重置同一毫秒的按键在重置之后:它占一格，之后 0.1 秒的重复行被并掉", () => {
+    const u = havoc(
+      [A_FIRE_INSIDE, VIOLENT],
+      [
+        ["258920", 24_363],
+        ["200166", 34_966],
+        ["258920", 34_966],
+        ["258920", 35_766],
+        ["258920", 35_866],
+      ],
+    );
+    const entry = unitCooldownEntry(u, combatOf(u), "258920")!;
+    expect(entry.casts.map((c) => c.timeSeconds)).toEqual([
+      24.363, 34.966, 35.766,
+    ]);
+    expect(unavailable(entry)).toEqual([]);
+  });
   it("没点这个天赋:变形后的第二次按键读作没有充能", () => {
     const u = havoc(
       [A_FIRE_INSIDE],

@@ -8892,9 +8892,10 @@ function buildCooldownEntry(
         pressed.has(k) &&
         !spiralFree.has(k) &&
         c.timeSeconds - k.timeSeconds <= 2 &&
-        !(
-          k.timeSeconds < c.timeSeconds &&
-          resetBetween(k.timeSeconds, c.timeSeconds)
+        // (a reset after k: one in k's own millisecond comes before it, as
+        // the charge simulator applies it — codex 85-tk-L13-T526-1 #1)
+        !resetAtSeconds.some(
+          (r) => r > k.timeSeconds && r <= c.timeSeconds,
         ),
     ).length;
     // A duplicate line at the same instant is one press, not two charges
