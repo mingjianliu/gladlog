@@ -18,7 +18,9 @@ import {
 } from "./libraryCleanup";
 
 const PV = 700;
-const NOW = 1_800_000_000_000;
+// the real clock: cleanup reads Date.now() itself (round 4 review — a fixed
+// future NOW made "11 minutes old" look fresh to the parent's age check)
+const NOW = Date.now();
 /** fixture ages: "old" leftovers are past any write in progress */
 const TEMP_MIN_AGE_MS = 10 * 60_000;
 const old = (path: string) => {
