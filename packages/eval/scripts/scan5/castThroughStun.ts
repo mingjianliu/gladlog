@@ -35,6 +35,7 @@ import {
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { SpellTag } from "@gladlog/analysis/src/data/spellTypes";
 import {
+  isLifeSavingImmunity,
   unitCooldownEntry,
   usableWhileStunned,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -67,8 +68,11 @@ const AVAILABLE =
   /^\s*\d+:\d\d\s+\[DEFENSIVE AVAILABLE\]\s+(\d+)\([^)]*\): (.+?)(?: \([^)]*\))? available but unused \(free to press it for the last ([\d.]+)s before the death\)/;
 const MISSED =
   /^\s*\[(\d+):(\d\d)\] (\S.*?) died — (\S.*?) had (.+?) available, .*?longest stretch free to cast it ([\d.]+)s of the last 5s/;
+// T668 (ruling R222): the number may carry "; broke it with X at m:ss" or
+// R222's note, and a span with no whole blocked second may still say it broke
+// a control ("(broke it with X at m:ss)")
 const STAYED =
-  /^\s*(\d+):(\d\d)–(\d+):(\d\d) \[.*a defensive CD was available \(you could not cast for (\d+)s of it\)/;
+  /^\s*(\d+):(\d\d)–(\d+):(\d\d) \[.*a defensive CD was available \((?:you could not cast for (\d+)s of it)?(?:(?:; )?broke it with (.+?) at (\d+):(\d\d)|; Divine Shield \/ Ice Block \/ Turtle not counted as a way out)?\)/;
 
 interface ISpan {
   from: number;
@@ -310,10 +314,37 @@ function cannotCast(ctx: IRoundCtx): void {
     ctx.bump("cannotCastCountsAPress");
     const from = ctx.start + secOf(`${m[1]}:${m[2]}`) * 1000;
     const to = ctx.start + (secOf(`${m[3]}:${m[4]}`) + 1) * 1000;
-    const printed = +m[5]!;
+    // T668 (R222): "broke it with X at m:ss" — the owner's SUCCESS of that
+    // big life-saving immunity in that second, inside the span
+    if (m[6] !== undefined) {
+      const at = ctx.start + secOf(`${m[7]}:${m[8]}`) * 1000;
+      const logged = successesOf(unit).some(
+        (c) =>
+          isLifeSavingImmunity(String(c.spellId)) &&
+          getEnglishSpellName(String(c.spellId)) === m[6] &&
+          tsOf(c) >= Math.max(at, from) &&
+          tsOf(c) < Math.min(at + 1000, to),
+      );
+      if (!logged)
+        ctx.violate(
+          "cannotCastCountsAPress",
+          "brokeItUnlogged",
+          from,
+          `${m[1]}:${m[2]}`,
+          `says it broke a control with ${m[6]} at ${m[7]}:${m[8]}; no such press in that second of the span`,
+          line,
+        );
+    }
+    if (m[5] === undefined) continue;
+    const printed = +m[5];
+    // T656 (R214): a big life-saving immunity pressed under a control is no
+    // stretch the judgment reading calls free — the number is R214's reading
     const pressed = successesOf(unit).filter(
       (c) =>
-        defensive.has(String(c.spellId)) && tsOf(c) >= from && tsOf(c) < to,
+        defensive.has(String(c.spellId)) &&
+        !isLifeSavingImmunity(String(c.spellId)) &&
+        tsOf(c) >= from &&
+        tsOf(c) < to,
     );
     // the stretches of the span a defensive went out in
     const free = runs.filter(

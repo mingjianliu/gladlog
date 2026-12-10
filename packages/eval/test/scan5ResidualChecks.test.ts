@@ -1770,6 +1770,64 @@ describe("freeToPressBelowLog", () => {
   });
 });
 
+// pipeline T668 (ruling R222): STAYED IN's clause under R214
+describe("cannotCastCountsAPress — R214 / R222 forms", () => {
+  const stun = [
+    onUnit(APPLIED_ROW, 60_000, "853", "Hammer of Justice"),
+    onUnit(REMOVED_ROW, 63_000, "853", "Hammer of Justice"),
+  ];
+  const press = (id: string, ms: number) =>
+    rowOf(LogEvent.SPELL_CAST_SUCCESS, ms, { spellId: id, srcUnitId: "Owner" });
+  const line = (tail: string) =>
+    `    1:00–1:10 [High burst] 7.7→2.9yd from Foe — a defensive CD was available (${tail})`;
+  const seen = (spellCastEvents: any[], tail: string) =>
+    scan(
+      runCastThroughStun,
+      [unit("Owner", "1", 1, { auraEvents: stun, spellCastEvents })],
+      [line(tail)],
+    ).filter((v) => v.check === "cannotCastCountsAPress");
+
+  it("a Divine Shield pressed out of the stun is no stretch the judgment reading calls free (R214)", () => {
+    expect(
+      seen(
+        [press("642", 61_500)],
+        "you could not cast for 9s of it; broke it with Divine Shield at 1:01",
+      ),
+    ).toEqual([]);
+  });
+
+  it("re-parses R222's note form", () => {
+    expect(
+      seen(
+        [],
+        "you could not cast for 9s of it; Divine Shield / Ice Block / Turtle not counted as a way out",
+      ),
+    ).toEqual([]);
+  });
+
+  it("flags 'broke it with' when that press is not in that second", () => {
+    expect(
+      seen(
+        [press("642", 61_500)],
+        "you could not cast for 9s of it; broke it with Divine Shield at 1:05",
+      ).map((v) => v.kind),
+    ).toEqual(["brokeItUnlogged"]);
+    expect(
+      seen([press("642", 61_500)], "broke it with Ice Block at 1:01").map(
+        (v) => v.kind,
+      ),
+    ).toEqual(["brokeItUnlogged"]);
+  });
+
+  it("any other defensive pressed under the stun still flags the counted stretch", () => {
+    expect(
+      seen([press("22812", 61_500)], "you could not cast for 9s of it").map(
+        (v) => v.kind,
+      ),
+    ).toEqual(["pressedThroughIt"]);
+  });
+});
+
 describe("ledgerProcImmunityMissing", () => {
   const lines = ["  Burst #2 — 1:48–2:02 | x", "    Target: Holder 40%"];
   const team = (auraEvents: any[]) => [unit("Holder", "1", 1, { auraEvents })];

@@ -16,6 +16,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { abilityProfile, isNotMajorDefensive } from "../data/abilityProfile";
+import { getEnglishSpellName } from "../data/spellEffectData";
 import { SUMMON_SPELL_IDS } from "../data/summonGenerated";
 import { buildAuraIntervals } from "./auraIntervals";
 import { hitByAttackers } from "./burstHit";
@@ -24,7 +25,7 @@ import {
   enemySourceIds,
   pressBlockedIntervalsForSpells,
 } from "./cannotCastIntervals";
-import { ICCInstance } from "./ccTrinketAnalysis";
+import { ccsRemovedByPress, ICCInstance } from "./ccTrinketAnalysis";
 import {
   cdWholeSecond,
   FORBEARANCE_AURA_ID,
@@ -36,6 +37,7 @@ import {
   IMajorCooldownInfo,
   isDeadAtRenderSecond,
   isHealerSpec,
+  isLifeSavingImmunity,
   isMeleeSpec,
   lockoutDebuffStopsPress,
   secondsPastRoundEnd,
@@ -309,6 +311,16 @@ export interface IPositionEvent {
    *  CC, silence and a kick lockout per spell, a stun not against what a
    *  stunned player can press), read beside "a defensive CD was available". */
   ownerCannotCastSeconds?: number;
+  /** STAYED_IN (T668, ruling R222): `ownerCannotCastSeconds` read with the
+   *  game's answer — a big life-saving immunity pressed through a stun
+   *  (`lifeSavingCounts`) — differs from the judgment reading R214 prints:
+   *  the clause says those three are not counted as a way out. */
+  ownerCannotCastLifeSavingExcluded?: boolean;
+  /** STAYED_IN (T668, ruling R222): the owner's Divine Shield / Ice Block /
+   *  Turtle press inside the span that removed a control on them
+   *  (`ccsRemovedByPress`, the trinket / break notes' predicate) — the clause
+   *  says "broke it with X at m:ss". The first such press. */
+  ownerBrokeControlWith?: { spellName: string; atSeconds: number };
   /** STAYED_IN: the enemy `endDistanceYards` is measured to, and — when it
    *  is not `nearestEnemyName` — that start enemy's own distance at the end.
    *  The two names can differ only on the nearest-enemy fallback; a span
@@ -844,7 +856,17 @@ export function computeOwnerPositionEvents(params: {
    *  KITED skip rule and the root seconds — are the owner's movement roots
    *  (`rootIntervalsOf`, T44), the summary's only without an aura stream. */
   ownerCCSummary?: {
-    ccInstances: Array<Pick<ICCInstance, "atSeconds" | "durationSeconds">>;
+    /** T668: the fields `ccsRemovedByPress` reads ride along when present
+     * (the production summary is `analyzePlayerCCAndTrinket`'s) */
+    ccInstances: Array<
+      Pick<ICCInstance, "atSeconds" | "durationSeconds"> &
+        Partial<
+          Pick<
+            ICCInstance,
+            "expectedDurationSeconds" | "endedByLoggedCause" | "noRemoved"
+          >
+        >
+    >;
     rootInstances?: Array<{ atSeconds: number; durationSeconds: number }>;
   };
   isHealer: boolean;
@@ -988,6 +1010,66 @@ export function computeOwnerPositionEvents(params: {
       atSeconds,
       matchStartMs,
     );
+  // fact7 D30 / T440 / T656 (R214): the ms of [fromS, toS] no defensive ready
+  // at fromS could be pressed. `lifeSavingCounts` reads the game's answer (a
+  // big life-saving immunity goes out through a stun) — T668 compares the two
+  // readings for the R222 note; the clause prints the judgment one.
+  const cannotCastMs = (
+    fromS: number,
+    toS: number,
+    lifeSavingCounts = false,
+  ): number =>
+    coveredMsWithin(
+      pressBlockedIntervalsForSpells(
+        owner,
+        enemySourceIds(enemies, combatUnits),
+        defensiveCDs
+          .filter((cd) => pressableAt(cd, fromS))
+          .map((cd) => cd.spellId),
+        combatUnits,
+        true,
+        // T440 (codex 85-tk-L3-T440-1 #3, 32b6a359 r5 0:12): a Fear the ready
+        // defensive is pressed through (Dispersion) is no time it could not
+        // be pressed — `spellPressBlockedAt`'s reading
+        {
+          hardCcPerSpell: true,
+          ...(lifeSavingCounts ? { lifeSavingCounts } : {}),
+        },
+      ),
+      matchStartMs + fromS * 1000,
+      matchStartMs + toS * 1000,
+    );
+  // T668 (ruling R222): the owner's first Divine Shield / Ice Block / Turtle
+  // press in [fromS, toS] that removed a control on them — the break notes'
+  // predicate (`ccsRemovedByPress`)
+  const brokeControlWith = (
+    fromS: number,
+    toS: number,
+  ): { ownerBrokeControlWith?: { spellName: string; atSeconds: number } } => {
+    const fromMs = matchStartMs + fromS * 1000;
+    const toMs = matchStartMs + toS * 1000;
+    const press = (owner.spellCastEvents ?? []).find(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        !!c.spellId &&
+        isLifeSavingImmunity(c.spellId) &&
+        c.logLine.timestamp >= fromMs &&
+        c.logLine.timestamp <= toMs &&
+        ccsRemovedByPress(
+          ccInstances as ICCInstance[],
+          matchStartMs,
+          c.logLine.timestamp,
+        ).length > 0,
+    );
+    return press
+      ? {
+          ownerBrokeControlWith: {
+            spellName: getEnglishSpellName(press.spellId!, press.spellName),
+            atSeconds: (press.logLine.timestamp - matchStartMs) / 1000,
+          },
+        }
+      : {};
+  };
   for (const w of burstWindows) {
     const evalEnd = burstEvalEndSeconds(w.fromSeconds, w.toSeconds);
     const evalSpan = evalEnd - w.fromSeconds;
@@ -1480,25 +1562,13 @@ export function computeOwnerPositionEvents(params: {
           : {}),
         // fact7 D30: the sentence is about "a defensive CD": the time no
         // defensive that was ready at the span's start could be pressed
-        ownerCannotCastSeconds:
-          coveredMsWithin(
-            pressBlockedIntervalsForSpells(
-              owner,
-              enemySourceIds(enemies, combatUnits),
-              defensiveCDs
-                .filter((cd) => pressableAt(cd, w.fromSeconds))
-                .map((cd) => cd.spellId),
-              combatUnits,
-              true,
-              // T440 (codex 85-tk-L3-T440-1 #3, 32b6a359 r5 0:12): a Fear
-              // the ready defensive is pressed through (Dispersion) is no
-              // time it could not be pressed — `spellPressBlockedAt`'s
-              // reading
-              { hardCcPerSpell: true },
-            ),
-            matchStartMs + w.fromSeconds * 1000,
-            matchStartMs + evalEnd * 1000,
-          ) / 1000,
+        // (R214's judgment reading; T668 also reads the game's answer)
+        ownerCannotCastSeconds: cannotCastMs(w.fromSeconds, evalEnd) / 1000,
+        ...(cannotCastMs(w.fromSeconds, evalEnd, true) !==
+        cannotCastMs(w.fromSeconds, evalEnd)
+          ? { ownerCannotCastLifeSavingExcluded: true }
+          : {}),
+        ...brokeControlWith(w.fromSeconds, evalEnd),
         healerExposureLabel,
       });
     }
@@ -1979,6 +2049,38 @@ export const KITED_SECTION_HEADER =
   POSITIONING_BURST_ANSWERED_XREF +
   ".):";
 
+/** R222's note on STAYED IN's cannot-cast clause (T668). */
+export const LIFE_SAVING_NOT_A_WAY_OUT_NOTE =
+  "Divine Shield / Ice Block / Turtle not counted as a way out";
+
+/**
+ * STAYED IN's parenthesis after "a defensive CD was available" (F-S5; T668,
+ * ruling R222): the seconds of the span no ready defensive could be pressed
+ * (R214's reading), then — when the owner broke a control with Divine Shield
+ * / Ice Block / Turtle in the span — "broke it with X at m:ss", else, when
+ * R214 moved the number, the note that those three are not counted.
+ */
+export function stayedInCannotCastClause(
+  e: Pick<
+    IPositionEvent,
+    | "ownerCannotCastSeconds"
+    | "ownerCannotCastLifeSavingExcluded"
+    | "ownerBrokeControlWith"
+  >,
+): string {
+  const blockedS = e.ownerCannotCastSeconds ?? 0;
+  const parts: string[] = [];
+  if (blockedS >= 1)
+    parts.push(`you could not cast for ${Math.round(blockedS)}s of it`);
+  if (e.ownerBrokeControlWith)
+    parts.push(
+      `broke it with ${e.ownerBrokeControlWith.spellName} at ${fmtTime(e.ownerBrokeControlWith.atSeconds)}`,
+    );
+  else if (blockedS >= 1 && e.ownerCannotCastLifeSavingExcluded)
+    parts.push(LIFE_SAVING_NOT_A_WAY_OUT_NOTE);
+  return parts.length > 0 ? ` (${parts.join("; ")})` : "";
+}
+
 export function formatPositionEventsForContext(
   events: IPositionEvent[],
 ): string[] {
@@ -1998,13 +2100,12 @@ export function formatPositionEventsForContext(
     lines.push(STAYED_IN_SECTION_HEADER);
     for (const e of stayedIn) {
       // F-S5: availability is sampled at the span start; say how long of the
-      // span the owner could not have pressed it
-      const blockedS = e.ownerCannotCastSeconds ?? 0;
+      // span the owner could not have pressed it (`stayedInCannotCastClause`)
       const defStr =
         e.ownerDefensiveAvailable === undefined
           ? ""
           : e.ownerDefensiveAvailable
-            ? ` — a defensive CD was available${blockedS >= 1 ? ` (you could not cast for ${Math.round(blockedS)}s of it)` : ""}`
+            ? ` — a defensive CD was available${stayedInCannotCastClause(e)}`
             : e.ownerDefensiveBack
               ? ` — no defensive CD available at the start (${e.ownerDefensiveBack.spellName} back at ${fmtTime(cdWholeSecond(e.ownerDefensiveBack.atSeconds))})`
               : " — no defensive CD available";
