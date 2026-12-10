@@ -1919,6 +1919,12 @@ export function detectTeammateDrClashes(
       .sort((x, y) => x.atSeconds - y.atSeconds)
       .at(-1) as (IOutgoingCCApplication & { drOnly?: true }) | undefined;
     if (!prev || prev.drOnly || prev.casterName === att.casterName) continue;
+    // the chain the Immune stands on: a credited application that ended a
+    // reset before the refusal did not put them there — what did is not
+    // ours to name (codex 85-tk-L2-T624-1 #4: 129-6-818 2:37, a Hammer of
+    // Justice over by 2:16 blamed for a Stun DR Immune; the 50 % line's rule)
+    if (att.atSeconds - (prev.atSeconds + prev.durationSeconds) >= resetS)
+      continue;
     clashes.push({
       targetName: chain.targetName,
       targetSpec: chain.targetSpec,

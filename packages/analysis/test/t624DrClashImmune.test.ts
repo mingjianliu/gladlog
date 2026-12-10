@@ -103,8 +103,7 @@ function timeline(
     logLine: { event: LogEvent.SPELL_MISSED, timestamp: T0 + 15_000 },
   };
   const owner = unit("P1", "Owner", {
-    missesOut: (ownerRows.misses ??
-      (immuneBy === "P1" ? [miss] : [])) as never,
+    missesOut: (ownerRows.misses ?? (immuneBy === "P1" ? [miss] : [])) as never,
     spellCastEvents: (ownerRows.casts ?? []) as never,
   });
   const mate = unit("P2", "Mate", {
@@ -175,8 +174,14 @@ describe("T624: [DR CLASH] Immune level (ruling R176)", () => {
       logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: T0 + ms },
     });
     const clash = timeline("P1", {
-      misses: [miss("1833", "Cheap Shot", 15_000), miss("408", "Kidney Shot", 15_400)],
-      casts: [cast("1833", "Cheap Shot", 15_000), cast("408", "Kidney Shot", 15_400)],
+      misses: [
+        miss("1833", "Cheap Shot", 15_000),
+        miss("408", "Kidney Shot", 15_400),
+      ],
+      casts: [
+        cast("1833", "Cheap Shot", 15_000),
+        cast("408", "Kidney Shot", 15_400),
+      ],
     })
       .split("\n")
       .filter((l) => l.includes("was IMMUNE (Stun DR)"));
@@ -187,7 +192,12 @@ describe("T624: [DR CLASH] Immune level (ruling R176)", () => {
   });
 
   it("names the refused control as [CC NOT LANDED] does: Terror of the Skies, not Deep Breath (codex 85-tk-L2-T624-1 #1, 8f110f66 r1)", () => {
-    const row = (event: LogEvent, spellId: string, spellName: string, ms: number) => ({
+    const row = (
+      event: LogEvent,
+      spellId: string,
+      spellName: string,
+      ms: number,
+    ) => ({
       spellId,
       spellName,
       srcUnitId: "P1",
@@ -197,8 +207,12 @@ describe("T624: [DR CLASH] Immune level (ruling R176)", () => {
       logLine: { event, timestamp: T0 + ms },
     });
     const clash = timeline("P1", {
-      misses: [row(LogEvent.SPELL_MISSED, "372245", "Terror of the Skies", 15_000)],
-      casts: [row(LogEvent.SPELL_CAST_SUCCESS, "357210", "Deep Breath", 14_900)],
+      misses: [
+        row(LogEvent.SPELL_MISSED, "372245", "Terror of the Skies", 15_000),
+      ],
+      casts: [
+        row(LogEvent.SPELL_CAST_SUCCESS, "357210", "Deep Breath", 14_900),
+      ],
     })
       .split("\n")
       .filter((l) => l.includes("was IMMUNE (Stun DR)"));
@@ -209,6 +223,29 @@ describe("T624: [DR CLASH] Immune level (ruling R176)", () => {
 
   it("the caster of the latest application refused by its own DR prints nothing", () => {
     expect(timeline("P2")).not.toContain("was IMMUNE (Stun DR)");
+  });
+
+  it("detector: a predecessor that ended a reset before the refusal is no clash (codex 85-tk-L2-T624-1 #4)", () => {
+    const chains: IOutgoingCCChain[] = [
+      {
+        targetName: "T",
+        targetSpec: "x",
+        applications: [app(5, 5, "408", "Kidney Shot", "A", "Full", 0)],
+      },
+    ];
+    const att = (atSeconds: number) => ({
+      targetName: "T",
+      category: "Stun",
+      atSeconds,
+      casterName: "B",
+      casterSpec: "x",
+      spellId: "1833",
+      spellName: "Cheap Shot",
+    });
+    expect(detectTeammateDrClashes(chains, T0, [att(55)])).toEqual([]);
+    expect(detectTeammateDrClashes(chains, T0, [att(20)])).toMatchObject([
+      { level: "Immune", priorCasterName: "A" },
+    ]);
   });
 
   it("detector: a DR-only predecessor, another target or another family is no clash", () => {
@@ -235,13 +272,20 @@ describe("T624: [DR CLASH] Immune level (ruling R176)", () => {
     expect(detectTeammateDrClashes(chains, T0, [att])).toEqual([]);
     const plain = [{ ...chains[0]!, drHistory: undefined }];
     expect(detectTeammateDrClashes(plain, T0, [att])).toMatchObject([
-      { level: "Immune", priorCasterName: "A", diminishedCasterName: "B", gapSeconds: 5 },
+      {
+        level: "Immune",
+        priorCasterName: "A",
+        diminishedCasterName: "B",
+        gapSeconds: 5,
+      },
     ]);
     expect(
       detectTeammateDrClashes(plain, T0, [{ ...att, targetName: "U" }]),
     ).toEqual([]);
     expect(
-      detectTeammateDrClashes(plain, T0, [{ ...att, category: "Incapacitate" }]),
+      detectTeammateDrClashes(plain, T0, [
+        { ...att, category: "Incapacitate" },
+      ]),
     ).toEqual([]);
   });
 });
