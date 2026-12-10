@@ -372,6 +372,51 @@ describe("moveRefused — Chi Torpedo is on no global cooldown (pipeline T537, G
     // 77 ms ahead is past the queue window (`REJECT_QUEUED_MS`)
     expect(scan(w(90.077), [[TELEPORT, 90]])).toHaveLength(1);
   });
+
+  it("the global cooldown's cutoff is the recast scan's 1600 ms (codex 85-tk-L1-T590-1 #2)", () => {
+    const TELEPORT = "48020";
+    const CORRUPTION = "172";
+    const w = (castAt: number) =>
+      unit("warlock", {
+        class: CombatUnitClass.Warlock,
+        spec: CombatUnitSpec.Warlock_Affliction,
+        spellCastEvents: [
+          row(LogEvent.SPELL_CAST_SUCCESS, TELEPORT, 10, "warlock"),
+          row(LogEvent.SPELL_CAST_SUCCESS, CORRUPTION, castAt, "warlock"),
+        ],
+      });
+    // 7686e97d r2: refused 1517 ms after an on-GCD cast
+    expect(scan(w(88.483), [[TELEPORT, 90]])).toEqual([]);
+    expect(scan(w(88.39), [[TELEPORT, 90]])).toHaveLength(1);
+  });
+
+  it("an on-GCD press that writes only its aura starts the global cooldown too (codex 85-tk-L1-T590-1 #1)", () => {
+    const TELEPORT = "48020";
+    const RAIN_FROM_ABOVE = "206803";
+    const w = (auraAt: number | null) =>
+      unit("warlock", {
+        class: CombatUnitClass.Warlock,
+        spec: CombatUnitSpec.Warlock_Affliction,
+        spellCastEvents: [
+          row(LogEvent.SPELL_CAST_SUCCESS, TELEPORT, 10, "warlock"),
+        ],
+        auraEvents:
+          auraAt === null
+            ? []
+            : [
+                row(
+                  LogEvent.SPELL_AURA_APPLIED,
+                  RAIN_FROM_ABOVE,
+                  auraAt,
+                  "warlock",
+                ),
+              ],
+      });
+    // 928f085e r1: refused 366 ms into Rain from Above's global cooldown
+    expect(scan(w(89.634), [[TELEPORT, 90]])).toEqual([]);
+    expect(scan(w(85), [[TELEPORT, 90]])).toHaveLength(1);
+    expect(scan(w(null), [[TELEPORT, 90]])).toHaveLength(1);
+  });
 });
 
 describe("moveRepress — a trigger after the re-press explains nothing (codex 85-tk-L1-T537-1 #2)", () => {

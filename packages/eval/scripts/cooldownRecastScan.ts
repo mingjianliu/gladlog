@@ -116,6 +116,7 @@ import {
 import {
   chargeImpossibleAt,
   recastAggKey,
+  REJECT_GCD_MS,
   REJECT_QUEUED_MS,
 } from "./lib/chargeRecast";
 import { arg } from "./lib/cli";
@@ -130,9 +131,6 @@ import {
 const manifest = arg("--manifest", "");
 const every = Number(arg("--every", "1"));
 const minCd = Number(arg("--min-cd", "8"));
-/** a "not ready" refusal this soon after a cast of the unit's is its global
- * cooldown's, not the spell's (the longest unhasted GCD plus the row slack) */
-const REJECT_GCD_MS = 1600;
 const out = arg("--out", "");
 const noGear = process.argv.includes("--no-gear");
 

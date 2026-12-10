@@ -62,3 +62,10 @@ export const recastAggKey = (
  * success, both just short of the modelled return). One number for
  * cooldownRecastScan's refusals and scan5 t318's (GH #252.B4). */
 export const REJECT_QUEUED_MS = 50;
+
+/** a "not ready" refusal this soon after an on-GCD cast of the unit's is its
+ * global cooldown's, not the spell's (the longest unhasted GCD plus the row
+ * slack). One number for cooldownRecastScan's refusals and scan5 t318's
+ * (codex 85-tk-L1-T590-1 #2: t318 cut at 1500 ms and reported 7686e97d r2,
+ * Blink refused 1517 ms after a Pyroblast). */
+export const REJECT_GCD_MS = 1600;

@@ -28,7 +28,9 @@
  *  - `moveRefusedAllyCharge` / `moveRefusedNoAllyCharge`: the log owner's
  *    own refusals (only the owner's are logged) of such a spell with a
  *    not-ready reason (`NOT_READY_REASONS`), no own cast success in the
- *    `GCD_S` before it (an off-GCD spell, one not in `ON_GCD_SPELL_IDS`, is set aside
+ *    `REJECT_GCD_MS` before it — cast rows of on-GCD spells, and the aura-read
+ *    presses of an on-GCD button that writes no cast row
+ *    (`NO_CAST_LOG_PRESS_IDS`) — (an off-GCD spell, one not in `ON_GCD_SPELL_IDS`, is set aside
  *    only inside `SAME_PRESS_S` of its own cast row: the key held down), no
  *    own success still inside the button's separate DB2 RecoveryTime, at
  *    an instant the model has the spell certainly back (`cdAvailableAt` on
@@ -48,6 +50,7 @@ import {
   INTENT_GUARD_GCD_S,
   NOT_READY_REASONS,
 } from "@gladlog/analysis/src/analysis/candidates/shared";
+import { NO_CAST_LOG_PRESS_IDS } from "@gladlog/analysis/src/data/auraActivation";
 import {
   breakRemovesCc,
   CC_BREAK_CAST_IDS,
@@ -64,6 +67,7 @@ import {
 } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import {
   allyCooldownTriggersOf,
+  auraOnlyActivationSeconds,
   canonicalSpellId,
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
@@ -80,7 +84,7 @@ import { hiddenPressEarliestMs } from "@gladlog/analysis/src/utils/hiddenPress";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
-import { REJECT_QUEUED_MS } from "../lib/chargeRecast";
+import { REJECT_GCD_MS, REJECT_QUEUED_MS } from "../lib/chargeRecast";
 import { type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
 export const CHECKS = [
@@ -305,7 +309,19 @@ export function run(ctx: IRoundCtx): void {
   // (`ON_GCD_SPELL_IDS`, cooldownRecastScan's reading) — an off-GCD one
   // starts none (GH #252.B4: Teleport refused twice after Soulburn,
   // 41243fd2 r6), nor a row in neither set
-  const own = ownRows.filter((r) => ON_GCD_SPELL_IDS.has(r.id)).map((r) => r.s);
+  const roundEnd = roundEndMs(ctx.legacy);
+  const own = [
+    ...ownRows.filter((r) => ON_GCD_SPELL_IDS.has(r.id)).map((r) => r.s),
+    // an on-GCD button whose press writes no cast row, only its aura
+    // (`NO_CAST_LOG_PRESS_IDS`, the ledger's own dating of it — codex
+    // 85-tk-L1-T590-1 #1: 928f085e r1, Fel Rush refused 366 ms and 511 ms
+    // into Rain from Above's global cooldown)
+    ...[...NO_CAST_LOG_PRESS_IDS]
+      .filter((id) => ON_GCD_SPELL_IDS.has(id))
+      .flatMap((id) =>
+        auraOnlyActivationSeconds(owner, id, ctx.start, roundEnd),
+      ),
+  ];
   const ownStarts = ((owner.castStartEvents ?? []) as any[]).map(
     (e) => (tsOf(e) - ctx.start) / 1000,
   );
@@ -318,7 +334,6 @@ export function run(ctx: IRoundCtx): void {
     ctx.units,
     true,
   );
-  const roundEnd = roundEndMs(ctx.legacy);
   for (const f of ctx.rawStreams().castFailed) {
     if (f.unitGuid !== owner.id || !NOT_READY_REASONS.has(f.reason)) continue;
     const id = String(f.spellId);
@@ -354,7 +369,9 @@ export function run(ctx: IRoundCtx): void {
     if (
       offGcd(id)
         ? ownRows.some((r) => r.id === id && r.s <= t && t - r.s < SAME_PRESS_S)
-        : own.some((s) => s <= t && t - s < GCD_S)
+        : // the recast scan's cutoff (`REJECT_GCD_MS`), not the intent
+          // guard's 1.5 s: the refusal row trails the GCD's end
+          own.some((s) => s <= t && (t - s) * 1000 < REJECT_GCD_MS)
     )
       continue;
     // the press went out a moment later: the refusal is that press, queued
