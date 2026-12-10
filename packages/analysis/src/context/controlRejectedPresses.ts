@@ -73,11 +73,16 @@ export type ControlRejectKind = "control" | "silence";
  * over 605 + 1215 (eval-private `pipeline/remote-jobs/T560-count.result`;
  * `t560ReasonScan`: every SPELL_CAST_FAILED text in no reason table, with
  * the control mechanic up on the presser when exactly one was) found none
- * missing on the 605 and 14 on the 1215, each on one mechanic in all of its
- * single-control rows: es banished (94) / horrified (45) / incapacitated
+ * missing on the 605 and 14 on the 1215. Each control text sat on one
+ * mechanic in all of its single-control rows; the zh-TW silence text (a
+ * kind, no mechanic) sat on 17 in five and on 5 in one, the control up with
+ * the silence. By text: es banished (94) / horrified (45) / incapacitated
  * (16), zh-TW banished (68) / frozen (27) / silenced (5), fr banished (66) /
  * charmed (10) / sapped (6) / possessed (4), de asleep (45) / incapacitated
- * (21) / disoriented (18), ru asleep (9). The forward check per round is
+ * (21) / disoriented (18), ru asleep (9). Codex 85-tk-L11-T560-1b #2 found
+ * two fr texts that check missed (no single hard-control row: a silence,
+ * and one horror row): "réduit(e) au silence" and "horrifié(e)", added. The
+ * forward check per round is
  * scan5/t560 (`controlReasonOffTable`: a refused press under one control
  * mechanic whose text is in no reason table).
  */
@@ -167,6 +172,7 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "Impossible lorsque vous êtes charmé(e)", // T560
     "Impossible lorsque vous êtes assommé(e)", // T560
     "Quelque chose vous possède", // T560
+    "Impossible lorsque vous êtes horrifié(e)", // T560 (codex -1b #2)
     // de
     "Das geht nicht, während Euer Status 'betäubt' ist.",
     "Das geht nicht, während Euer Status 'verbannt' ist.",
@@ -213,6 +219,9 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "침묵 중에는 불가능합니다.",
     "No puedes hacer eso mientras estás silenciado",
     "Impossible lorsque réduit au silence",
+    // 1215 2c8867a8: Deep Breath ×2 under Garrote – Silence (codex -1b #2;
+    // 57 rows in 3 downloaded files)
+    "Impossible lorsque vous êtes réduit(e) au silence", // T560
     "Das geht nicht, während Euer Status 'zum Schweigen gebracht' ist.",
     "Das geht nicht, wenn Ihr zum Schweigen gebracht wurdet.",
     "Действие невозможно. Причина: немота.",
@@ -267,6 +276,8 @@ export const CONTROL_REJECT_MECHANIC: Readonly<Record<string, number>> = {
   無法在恐懼狀態下這麼做: 24,
   "Действие невозможно. Причина: ужас.": 24,
   "No puedes hacer eso mientras estás horrorizado": 24, // T560
+  // 1215 820bc81e: Echo refused under horror, its one row (codex -1b #2)
+  "Impossible lorsque vous êtes horrifié(e)": 24, // T560
   // 2 disoriented
   "Can't do that while disoriented": 2,
   无法在迷惑时那样做: 2,

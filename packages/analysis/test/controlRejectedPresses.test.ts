@@ -117,6 +117,14 @@ describe("CONTROL_REJECT_REASONS — the reason table", () => {
     expect(controlRejectKindOf("無法在沉默狀態下這麼做")).toBe("silence");
   });
 
+  it("T560:fr 的沉默与惊骇文本(codex -1b #2:2c8867a8 Deep Breath ×2、820bc81e Echo)", () => {
+    expect(
+      controlRejectKindOf("Impossible lorsque vous êtes réduit(e) au silence"),
+    ).toBe("silence");
+    const horror = "Impossible lorsque vous êtes horrifié(e)";
+    expect(controlRejectKindOf(horror)).toBe("control");
+    expect(CONTROL_REJECT_MECHANIC[horror]).toBe(24);
+  });
   it("not ready, range, and the look-alikes left out on purpose are no control reason", () => {
     for (const reason of [
       "Not yet recovered",

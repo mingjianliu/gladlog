@@ -36,8 +36,15 @@ import { APPLIED, ev, type IRoundCtx, REMOVED, tsOf } from "./ctx";
 export const CHECKS = ["controlReasonOffTable"] as const;
 
 /** refusals no control causes, met under one (1215: `No target`, the
- * press's target gone — codex 85-tk-L11-T560-1 #3) */
-const NOT_A_CONTROL_REASON: ReadonlySet<string> = new Set(["No target"]);
+ * press's target gone — codex 85-tk-L11-T560-1 #3; the arena's own
+ * restriction, en / es / fr, the forms in the downloaded logs — codex -1b
+ * #1: 605 Recuperate, 1215 Summon Stackable Stag) */
+const NOT_A_CONTROL_REASON: ReadonlySet<string> = new Set([
+  "No target",
+  "You can't do that in an arena.",
+  "No puedes hacer eso en una arena.",
+  "Vous ne pouvez pas faire ça en arène.",
+]);
 
 export function run(ctx: IRoundCtx): void {
   const C = "controlReasonOffTable";

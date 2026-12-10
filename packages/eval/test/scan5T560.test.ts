@@ -69,6 +69,20 @@ describe("scan5 controlReasonOffTable (T560)", () => {
       ]),
     ).toEqual([]);
   });
+  it("the arena's own restriction is no control defect (codex -1b #1)", () => {
+    expect(
+      scan([
+        { t: 12, reason: "You can't do that in an arena." },
+        { t: 13, reason: "No puedes hacer eso en una arena." },
+        { t: 14, reason: "Vous ne pouvez pas faire ça en arène." },
+      ]),
+    ).toEqual([]);
+  });
+  it("the fr horror text is tabled (codex -1b #2)", () => {
+    expect(
+      scan([{ t: 12, reason: "Impossible lorsque vous êtes horrifié(e)" }]),
+    ).toEqual([]);
+  });
   it("a press in the REMOVED millisecond is inside the control (codex -1 #4)", () => {
     expect(scan([{ t: 16, reason: "Unbekannter Grund" }])).toHaveLength(1);
   });
