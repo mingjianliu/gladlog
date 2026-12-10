@@ -72,7 +72,7 @@ import { spellNameKey } from "@gladlog/analysis/src/utils/damagePress";
 import {
   canDefensiveCleanse,
   canOffensivePurge,
-  cleanseReachUnitAt,
+  cleanseReachSweepUnits,
   cleanseReachYardsAt,
   dispelReachYards,
   getDispelType,
@@ -989,12 +989,14 @@ function checkReach(ctx: IRoundCtx, friends: any[]): void {
     fromMs: number,
     toMs: number,
     reachOf: (d: any) => number,
+    outAt?: (d: any, tMs: number) => boolean,
   ): { atMs: number; who: string } | undefined => {
     const t0 = ctx.start + Math.ceil((fromMs - ctx.start) / 1000) * 1000;
     for (let t = t0; t <= toMs; t += 1000) {
       const tp = getUnitPositionAtTime(target, t, LOS_SWEEP_GAP_MS);
       if (!tp) continue;
       for (const d of who) {
+        if (outAt && !outAt(d, t)) continue;
         const dp = getUnitPositionAtTime(d, t, LOS_SWEEP_GAP_MS);
         if (!dp || distanceBetween(dp, tp) > reachOf(d)) continue;
         const dr = zone
@@ -1095,15 +1097,19 @@ function checkReach(ctx: IRoundCtx, friends: any[]): void {
     // window asks them (`cleanseReachUnitAt` / `cleanseReachYardsAt`, T631:
     // a warlock's Singe Magic runs from the Imp, Mass Dispel reaches its
     // range plus its radius; GH #173 item 15: this branch read a flat 40 yd)
+    // …and which of them the sweep reads, and when
+    // (`cleanseReachSweepUnits`: a dispeller with nothing in hand lends no
+    // reach, each Imp only while it is the one out)
     const roundUnits = [...(ctx.units as Iterable<any>)];
-    const ownerOf = new Map<any, any>();
-    const from = who.map((d: any) => {
-      const u = cleanseReachUnitAt(d, type as never, roundUnits, tsOf(on));
-      if (u !== d) ownerOf.set(u, d);
-      return u;
-    });
+    const sweep = cleanseReachSweepUnits(
+      who,
+      type as never,
+      tsOf(on),
+      roundUnits,
+    );
+    const ownerOf = sweep.ownerOf as Map<any, any>;
     const hit = reached(
-      from,
+      sweep.from,
       target,
       tsOf(on) + 3000,
       sweepEnd(claimedEnd(tsOf(on), Number(c[3]))),
@@ -1114,6 +1120,7 @@ function checkReach(ctx: IRoundCtx, friends: any[]): void {
           tsOf(on),
           roundUnits,
         ),
+      sweep.outAt,
     );
     if (hit)
       ctx.violate(

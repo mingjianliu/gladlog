@@ -311,6 +311,7 @@ export function warlockCleansePetUnitAt<T extends PetUnit>(
 }
 
 /** A pet unit's first logged event of any kind; Infinity with none. */
+export const petFirstEventMs = (u: PetUnit): number => firstEventMs(u);
 function firstEventMs(u: PetUnit): number {
   let firstMs = Infinity;
   for (const stream of [

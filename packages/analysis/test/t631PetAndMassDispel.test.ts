@@ -17,6 +17,7 @@ import {
   castPricedRemovalBackAtMs,
   castPricedRemovalOnCooldown,
   CLEANSE_SPELLS_BY_TYPE,
+  cleanseReachSweepUnits,
   cleanseReachUnitAt,
   cleanseReachYardsAt,
   cleanseRecoveryOf,
@@ -345,5 +346,134 @@ describe("T631 审查第一轮:窗口", () => {
   it("#6 没见过小鬼放烧灼驱魔也按小鬼读:小鬼全程被晕没有窗口,术士被晕不影响", () => {
     expect(run({ stunOn: "imp" })).toHaveLength(0);
     expect(run({ stunOn: "lock" })).toHaveLength(1);
+  });
+});
+
+// Review round 2 (codex 85-tk-L13-T631-2)
+describe("T631 审查第二轮", () => {
+  const IMP2 = "Pet-0-1-1-1-416-0000000003";
+  it("用掉的群体驱散不替别人手里的驱散够距离;全队都用掉时照旧都算", () => {
+    const priest = makeUnit("p", { spec: CombatUnitSpec.Priest_Shadow });
+    Object.assign(priest, {
+      spellCastEvents: [cast("p", "32375", START + 1_000)] as never,
+    });
+    const paladin = makeUnit("h", { spec: CombatUnitSpec.Paladin_Holy });
+    const at = START + 30_000;
+    expect(
+      cleanseReachSweepUnits([priest, paladin], "Magic", at, [priest, paladin])
+        .from,
+    ).toEqual([paladin]);
+    expect(
+      cleanseReachSweepUnits([priest], "Magic", at, [priest]).from,
+    ).toEqual([priest]);
+    // back in hand after its 120 s
+    expect(
+      cleanseReachSweepUnits([priest, paladin], "Magic", START + 122_000, [
+        priest,
+        paladin,
+      ]).from,
+    ).toEqual([priest, paladin]);
+  });
+
+  it("窗口里转好的群体驱散:转好后还剩得下反应时间就在手里", () => {
+    const priest = makeUnit("p", { spec: CombatUnitSpec.Priest_Shadow });
+    Object.assign(priest, {
+      spellCastEvents: [cast("p", "32375", START + 1_000)] as never,
+    });
+    const win = (fromS: number, toS: number) => ({
+      matchStartMs: START,
+      fromMs: START + fromS * 1000,
+      toMs: START + toS * 1000,
+    });
+    // back 121 s: 3.5 s of a window to 124.5 s left
+    expect(
+      removalIdsInHandOver(priest, "Magic", false, win(116, 124.5), [priest]),
+    ).toEqual(["32375"]);
+    // 1.5 s left: not in hand
+    expect(
+      removalIdsInHandOver(priest, "Magic", false, win(116, 122.5), [priest]),
+    ).toEqual([]);
+  });
+
+  it("#11 射程按每一刻在场的那只小鬼扫:死掉的不再算,后来的那只从它出现起算", () => {
+    const { lock, pet } = warlockWith(IMP, [["3110", START + 5_000]]);
+    Object.assign(pet, { deathRecords: [{ timestamp: START + 30_500 }] });
+    const second = makeUnit(IMP2, { name: "Pet2", ownerId: "w" });
+    Object.assign(second, {
+      spellCastEvents: [cast(IMP2, "3110", START + 31_000)] as never,
+    });
+    const sweep = cleanseReachSweepUnits([lock], "Magic", START + 30_000, [
+      lock,
+      pet,
+      second,
+    ]);
+    expect(sweep.from).toEqual([pet, second]);
+    expect(sweep.ownerOf.get(second)).toBe(lock);
+    expect(sweep.outAt(pet, START + 30_000)).toBe(true);
+    expect(sweep.outAt(second, START + 30_000)).toBe(false);
+    expect(sweep.outAt(pet, START + 32_000)).toBe(false);
+    expect(sweep.outAt(second, START + 32_000)).toBe(true);
+  });
+
+  it("#6 前一只小鬼放过烧灼驱魔、已死:后一只被晕照样算被控", () => {
+    const run = (firstCast: string) => {
+      const { lock, pet } = warlockWith(IMP, [[firstCast, START + 5_000]]);
+      Object.assign(pet, { deathRecords: [{ timestamp: START + 20_000 }] });
+      const second = makeUnit(IMP2, { name: "Pet2", ownerId: "w" });
+      Object.assign(second, {
+        spellCastEvents: [cast(IMP2, "3110", START + 25_000)] as never,
+        auraEvents: [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            "408",
+            START + 29_000,
+            "e",
+            IMP2,
+          ),
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_REMOVED,
+            "408",
+            START + 39_000,
+            "e",
+            IMP2,
+          ),
+        ] as never,
+      });
+      const mate = makeUnit("t", {
+        name: "Mate",
+        spec: CombatUnitSpec.Warrior_Arms,
+      });
+      Object.assign(mate, {
+        auraEvents: [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            "118",
+            START + 30_000,
+            "e",
+            "t",
+          ),
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_REMOVED,
+            "118",
+            START + 38_000,
+            "e",
+            "t",
+          ),
+        ] as never,
+      });
+      const enemy = makeUnit("e", { reaction: CombatUnitReaction.Hostile });
+      return reconstructDispelSummary(
+        [lock, mate],
+        [enemy],
+        {
+          startTime: START,
+          endTime: START + 120_000,
+          units: { w: lock, t: mate, e: enemy, [IMP]: pet, [IMP2]: second },
+        } as never,
+        [pet, second],
+      ).missedCleanseWindows;
+    };
+    expect(run("3110")).toHaveLength(0);
+    expect(run("89808")).toHaveLength(0);
   });
 });

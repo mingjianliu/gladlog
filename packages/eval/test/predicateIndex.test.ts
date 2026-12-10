@@ -751,7 +751,7 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/dispelAnalysis.ts`,
-    symbol: "cleanseReachUnitAt",
+    symbol: "cleanseReachSweepUnits",
     mod: dispelAnalysis,
   },
   {

@@ -41,7 +41,6 @@ import { ALLY_DISPEL_MATCH_TOLERANCE_S } from "./auraRebroadcast";
 import {
   buildCannotCastIntervals,
   cannotCastIntervalsForSpells,
-  petCastersOf,
 } from "./cannotCastIntervals";
 import {
   CHANNEL_AURA_LAG_MS,
@@ -118,6 +117,7 @@ import {
 import { threatActiveAt } from "./threatAssessment";
 import { firstDeathMs } from "./unitDeath";
 import {
+  petFirstEventMs,
   warlockCleansePetSpans,
   warlockCleansePetUnitAt,
   warlockCleansePetUnits,
@@ -487,10 +487,16 @@ export function removalIdsInHandOver(
       win.fromMs,
       win.toMs,
     );
+  // a cast-priced removal is out when it is not back with the reaction
+  // floor left in the window — the late-cleanse latency's own reading, from
+  // when it was back (codex 85-tk-L13-T631-2: pressed 1 s, the debuff 116 s,
+  // back 121 s, cleansed 124.5 s — 3.5 s late in the summary, and the menu,
+  // asking at 116 s, said the owner could not dispel)
   return held.filter(
     (id) =>
       !(impGone && id === SINGE_MAGIC_ID) &&
-      !castPricedRemovalOnCooldown(unit, id, win.fromMs, units),
+      castPricedRemovalBackAtMs(unit, id, win.fromMs, units) <=
+        Math.max(win.fromMs, win.toMs - MISSED_CLEANSE_THRESHOLD_S * 1000),
   );
 }
 
@@ -518,6 +524,65 @@ export function cleanseReachUnitAt(
   )
     return dispeller;
   return warlockCleansePetUnitAt(dispeller, units, atMs) ?? dispeller;
+}
+
+/**
+ * The units the reach door sweeps for a window opening at `atMs`, and when
+ * each counts. One reading for the door and its gate (scan5/singles14b):
+ *  - a dispeller whose every removal for the type is cast-priced and inside
+ *    its cooldown at `atMs` reaches with nothing while another dispeller
+ *    has one in hand (codex 85-tk-L13-T631-2: a spent Mass Dispel's 45 yd
+ *    kept a window whose only ready cleanse was 60 yd away); with nobody
+ *    left, all stay — the cooldown door speaks for that window;
+ *  - a warlock's Singe Magic leaves from the Imp out at each instant
+ *    (`cleanseReachUnitAt`): every Imp unit of the round is swept, each
+ *    only while it is the one out (the same review: an Imp that died half
+ *    a second in was read for the whole sweep, its replacement never).
+ */
+export function cleanseReachSweepUnits(
+  dispellers: readonly ICombatUnit[],
+  dispelType: DispelType,
+  atMs: number,
+  units: readonly ICombatUnit[],
+): {
+  from: ICombatUnit[];
+  ownerOf: Map<ICombatUnit, ICombatUnit>;
+  outAt: (from: ICombatUnit, tMs: number) => boolean;
+} {
+  const inHand = dispellers.filter((d) => {
+    const held = removalSpellIdsFor(d, dispelType);
+    return (
+      held.length === 0 ||
+      held.some((id) => !castPricedRemovalOnCooldown(d, id, atMs, units))
+    );
+  });
+  const ownerOf = new Map<ICombatUnit, ICombatUnit>();
+  const from: ICombatUnit[] = [];
+  for (const d of inHand.length > 0 ? inHand : dispellers) {
+    const imps =
+      cleanseReachUnitAt(d, dispelType, units, atMs) === d
+        ? []
+        : warlockCleansePetUnits(d, units);
+    if (imps.length === 0) {
+      from.push(d);
+      continue;
+    }
+    for (const imp of imps) {
+      ownerOf.set(imp, d);
+      from.push(imp);
+    }
+  }
+  return {
+    from,
+    ownerOf,
+    outAt: (u, tMs) => {
+      const owner = ownerOf.get(u);
+      return (
+        owner === undefined ||
+        cleanseReachUnitAt(owner, dispelType, units, tMs) === u
+      );
+    },
+  };
 }
 
 /**
@@ -2804,23 +2869,31 @@ function cannotCastOf(
     const imps =
       spellIds?.length &&
       spellIds.every((id) => id === SINGE_MAGIC_ID) &&
-      !warlockHoldsSacrificedCleanse(unit) &&
-      petCastersOf(unit, src.units, SINGE_MAGIC_ID).length === 0
+      !warlockHoldsSacrificedCleanse(unit)
         ? warlockCleansePetUnits(unit, src.units ?? [])
         : [];
+    // (every Imp unit, whichever of them the log shows casting it: codex
+    // 85-tk-L13-T631-2 — an earlier Imp's Singe Magic made that Imp the
+    // only one asked, and a stun on its replacement read free. Each from
+    // when it is first seen — the round's first from the start — to its
+    // death.)
+    const firstSeen = imps.map((imp) => petFirstEventMs(imp));
+    const earliest = Math.min(Infinity, ...firstSeen);
     const ivs =
       imps.length > 0
-        ? imps.flatMap((imp) => {
+        ? imps.flatMap((imp, i) => {
             const diedMs = firstDeathMs(imp);
+            const outMs = firstSeen[i]! <= earliest ? -Infinity : firstSeen[i]!;
             return cannotCastIntervalsForSpells(
               imp,
               src.enemyIds,
               undefined,
               src.units,
             )
-              .filter((iv) => iv.from < diedMs)
+              .filter((iv) => iv.from < diedMs && iv.to > outMs)
               .map((iv) => ({
                 ...iv,
+                from: Math.max(iv.from, outMs),
                 to: Math.min(iv.to, diedMs),
                 onPetId: imp.id,
               }));
@@ -3105,11 +3178,13 @@ function firstDispellerReachMs(
   zoneId: string | undefined,
   reachOf: (dispeller: ICombatUnit) => number,
   matchStartMs: number,
+  outAt?: (dispeller: ICombatUnit, tMs: number) => boolean,
 ): { atMs: number | null; sawSamplePair: boolean } {
   const t0 = dispelReachSweepStartMs(applyTs, matchStartMs);
   let sawSamplePair = false;
   for (let t = t0; t <= toMs; t += 1000) {
     for (const d of dispellers) {
+      if (outAt && !outAt(d, t)) continue;
       const reach = pairInReachAt(d, target, t, zoneId, () => reachOf(d));
       if (reach === null) continue;
       sawSamplePair = true;
@@ -3137,6 +3212,9 @@ export function anyDispellerReachable(
   reachOf: (dispeller: ICombatUnit) => number,
   /** the round's start (absolute ms) — the render grid is round-relative */
   matchStartMs: number,
+  /** is this unit the one the cleanse leaves from at that instant
+   * (`cleanseReachSweepUnits`)? Absent = always. */
+  outAt?: (dispeller: ICombatUnit, tMs: number) => boolean,
 ): boolean | null {
   if (dispellers.length === 0) return null;
   const { atMs, sawSamplePair } = firstDispellerReachMs(
@@ -3147,6 +3225,7 @@ export function anyDispellerReachable(
     zoneId,
     reachOf,
     matchStartMs,
+    outAt,
   );
   return atMs !== null ? true : sawSamplePair ? false : null;
 }
@@ -3169,6 +3248,7 @@ export function reachFacts(
   zoneId: string | undefined,
   reachOf: (dispeller: ICombatUnit) => number,
   matchStartMs: number,
+  outAt?: (dispeller: ICombatUnit, tMs: number) => boolean,
 ): { losReachable: boolean | null; reachFromSeconds?: number } {
   const losReachable = anyDispellerReachable(
     dispellers,
@@ -3178,6 +3258,7 @@ export function reachFacts(
     zoneId,
     reachOf,
     matchStartMs,
+    outAt,
   );
   if (losReachable !== false) return { losReachable };
   const { atMs } = firstDispellerReachMs(
@@ -3188,6 +3269,7 @@ export function reachFacts(
     zoneId,
     reachOf,
     matchStartMs,
+    outAt,
   );
   return atMs === null
     ? { losReachable }
@@ -3886,20 +3968,9 @@ function reconstructDispelSummaryUncached(
       toMs,
     );
   };
-  // Singe Magic's 30 yd run from the Imp, not the warlock: the reach door
-  // sweeps the Imp's own positions for a warlock dispeller (none logged:
-  // the warlock's, as before) — `cleanseReachUnitAt`
-  const reachUnitOf = new Map<ICombatUnit, ICombatUnit>();
-  const cleanseReachUnits = (
-    dispellers: ICombatUnit[],
-    type: DispelType,
-    atMs: number,
-  ): ICombatUnit[] =>
-    dispellers.map((d) => {
-      const from = cleanseReachUnitAt(d, type, roundUnits, atMs);
-      if (from !== d) reachUnitOf.set(from, d);
-      return from;
-    });
+  // (Singe Magic's 30 yd run from the Imp, not the warlock: the reach door
+  // sweeps the Imp's own positions for a warlock dispeller —
+  // `cleanseReachSweepUnits`)
   // …and the control door reads the same spans: outside them Singe Magic
   // is locked (`cannotCastOf`; codex 85-tk-L13-T631-1 #6: an Imp stunned
   // until its death read free for the rest of the window)
@@ -5049,22 +5120,31 @@ function reconstructDispelSummaryUncached(
               removal.ts,
               cannotCastSrc,
             ),
-            ...reachFacts(
-              cleanseReachUnits(capableDispellers, windowDispelType, applyTs),
-              unit,
-              applyTs,
-              MISSED_CLEANSE_THRESHOLD_S * 1000,
-              removal.ts,
-              zoneId,
-              (d) =>
-                cleanseReachYardsAt(
-                  reachUnitOf.get(d) ?? d,
-                  windowDispelType,
-                  applyTs,
-                  friendlyPets,
-                ),
-              combat.startTime,
-            ),
+            ...(() => {
+              const sweep = cleanseReachSweepUnits(
+                capableDispellers,
+                windowDispelType,
+                applyTs,
+                roundUnits.length > 0 ? roundUnits : friendlyPets,
+              );
+              return reachFacts(
+                sweep.from,
+                unit,
+                applyTs,
+                MISSED_CLEANSE_THRESHOLD_S * 1000,
+                removal.ts,
+                zoneId,
+                (d) =>
+                  cleanseReachYardsAt(
+                    sweep.ownerOf.get(d) ?? d,
+                    windowDispelType,
+                    applyTs,
+                    friendlyPets,
+                  ),
+                combat.startTime,
+                sweep.outAt,
+              );
+            })(),
             drChainRisk: computeDrChainRisk(
               unit,
               spellId,
