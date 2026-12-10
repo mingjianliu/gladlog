@@ -36,7 +36,12 @@ export function run(ctx: IRoundCtx): void {
   const successes = rows
     .filter((c) => ev(c) === SUCCESS)
     .sort((a, b) => tsOf(a) - tsOf(b));
-  const starts = rows.filter((c) => ev(c) === "SPELL_CAST_START");
+  // the parser keeps cast starts apart from the cast rows
+  // (`castStartEvents`, the analysis's own source — T557-1 check: read
+  // from `spellCastEvents` alone, this gate saw no start and read 0 rows)
+  const starts = [...((owner.castStartEvents ?? []) as any[]), ...rows].filter(
+    (c) => ev(c) === "SPELL_CAST_START",
+  );
   if (starts.length === 0) return;
   for (const line of ctx.menu.split("\n")) {
     const m = ROW.exec(line);
