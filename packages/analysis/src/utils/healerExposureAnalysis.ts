@@ -940,12 +940,14 @@ export function analyzeHealerExposureAtBurst(
           matchStartMs,
         );
         if (healerDRLevel === "Immune") continue; // healer is immune — not a threat
-        if (disputed) {
-          disputedThreat = true;
-          continue;
-        }
         if (coverOf(spellId)) {
           covered++; // an up avoidance aura stops it (T128)
+          continue;
+        }
+        // asked after the cover: an aura that stops the control stops it on
+        // either reading of the sightline (codex 85-tk-L13-T635-2)
+        if (disputed) {
+          disputedThreat = true;
           continue;
         }
 

@@ -5,7 +5,11 @@
  * is the assertion needs both in support. Fixture: zone 1505, the north
  * pillar between D and MID (`rawLosSweepT38.test`).
  */
-import { CombatUnitClass, CombatUnitSpec } from "@gladlog/parser-compat";
+import {
+  CombatUnitClass,
+  CombatUnitSpec,
+  LogEvent,
+} from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -24,7 +28,11 @@ import {
 } from "../src/utils/losAnalysis";
 import { LOS_SWEEP_GAP_MS } from "../src/utils/positionSampling";
 import { canReachTargetAt } from "../src/utils/rootReachability";
-import { makeAdvancedAction, makeUnit } from "./ported/testHelpers";
+import {
+  makeAdvancedAction,
+  makeAuraEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 const T0 = 1_700_000_000_000;
 const ZONE = "1505";
@@ -179,11 +187,14 @@ describe("T635 击杀窗口:两种读法不一致", () => {
 describe("T635 治疗暴露:视线有争议的敌人", () => {
   const mage = (u: ReturnType<typeof unit>, name: string) =>
     Object.assign(u, { name, spec: CombatUnitSpec.Mage_Frost });
-  const run = (enemies: ReturnType<typeof unit>[]) =>
+  const run = (
+    enemies: ReturnType<typeof unit>[],
+    healer: ReturnType<typeof unit> = still(D, "h"),
+  ) =>
     analyzeHealerExposureAtBurst(
       [{ fromSeconds: 2, dangerLabel: "High" }] as never,
       enemies,
-      still(D, "h"),
+      healer,
       {
         trinketType: "Gladiator",
         trinketUseTimes: [0],
@@ -206,6 +217,24 @@ describe("T635 治疗暴露:视线有争议的敌人", () => {
     ]);
     expect(res).toHaveLength(0);
     expect(res.disputedWindows).toBe(1);
+  });
+  it("形态本来就挡得住的控制:视线有争议也照样算挡住(第二轮)", () => {
+    const inCat = Object.assign(still(D, "h"), {
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "768",
+          T0 + 500,
+          "h",
+          "h",
+          "BUFF",
+        ),
+      ],
+    });
+    const res = run([mage(weaving(), "Disputed")], inCat);
+    expect(res).toHaveLength(0);
+    expect(res.coveredWindows).toBe(1);
+    expect(res.disputedWindows).toBeUndefined();
   });
   it("有争议的敌人不影响已经站得住的 Critical", () => {
     const res = run([
