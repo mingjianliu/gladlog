@@ -397,6 +397,10 @@ describe("extractMajorCooldowns — a talent whose own spell the roster lists un
         expect(pressed[0]!.casts).toHaveLength(1);
         expect(pressed[0]!.cooldownSeconds).toBe(unpressed.cooldownSeconds);
         expect(pressed[0]!.tag).toBe(unpressed.tag);
+        expect([pressed[0]!.spellId, pressed[0]!.tag]).toEqual([
+          "471195",
+          "Defensive",
+        ]);
       }
     },
   );
@@ -413,6 +417,20 @@ describe("extractMajorCooldowns — a talent whose own spell the roster lists un
     const pressed = ret(["633"]);
     expect(pressed.map((r) => [r.spellId, r.tag, r.casts.length])).toEqual([
       ["633", "Utility", 1],
+    ]);
+  });
+
+  // codex 85-tk-L12-T640-1 #1 (constructed): an entry the node map cannot
+  // place leaves Empyreal Ward's ownership unknown — not a confirmed `no`
+  it("Retribution with a loadout entry the node map cannot place: Empyreal Ward is unknown, the 471195 Defensive row stays", () => {
+    const rows = ledgerOf(
+      paladin(CombatUnitSpec.Paladin_Retribution, [
+        LAY_ON_HANDS,
+        { id1: 999999, id2: EMPYREAL_WARD.id2, count: 1 },
+      ]),
+    ).filter((cd) => cd.spellName === "Lay on Hands");
+    expect(rows.map((r) => [r.spellId, r.tag])).toEqual([
+      ["471195", "Defensive"],
     ]);
   });
   it.each([

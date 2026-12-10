@@ -7141,7 +7141,9 @@ export function extractMajorCooldownsUncached(
   const ownLayOnHands =
     unit.spec === CombatUnitSpec.Paladin_Retribution &&
     talentedSpellIds !== null &&
-    !talentedSpellIds.has(EMPYREAL_WARD_TALENT_ID);
+    // a confirmed `no` only: a loadout with an entry the node map cannot
+    // place proves nothing about Empyreal Ward, and keeps the Defensive row
+    talentModifierOwnershipOf(unit, EMPYREAL_WARD_TALENT_ID) === "no";
   const talentsGrantButton = (spellId: string): boolean =>
     talentSets.grantedButtonIds.has(spellId) ||
     (talentedSpellIds !== null &&
