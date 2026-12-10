@@ -10,6 +10,7 @@ import {
   hardCcLetsPress,
 } from "../src/utils/cannotCastIntervals";
 import {
+  cdAvailableAt,
   CONTROL_ENDING_BUTTON_IDS,
   FULL_SCHOOL_PURGE_IDS,
 } from "../src/utils/cooldowns";
@@ -281,5 +282,25 @@ describe("wasSpellLockedOutThroughWindow：按键自己在致死窗口里的可�
         () => false,
       ),
     ).toBe(true);
+  });
+  it("可按的那段时间里按键还在冷却：不算可按（凿击 75–77 s、变形术 77–80 s，树皮术 78 s 才转好）", () => {
+    const s = summary([
+      [GOUGE, 75, 2],
+      [POLYMORPH, 77, 3],
+    ]);
+    // a ledger entry cast at 18 s on a 60 s cooldown: back at 78 s
+    const cd = {
+      spellId: BARKSKIN,
+      cooldownSeconds: 60,
+      casts: [{ timeSeconds: 18 }],
+      availableWindows: [],
+    } as never;
+    expect(cdAvailableAt(cd, 76)).toBe(false);
+    expect(cdAvailableAt(cd, 79)).toBe(true);
+    expect(wasSpellLockedOutThroughWindow(s, 80, lets(BARKSKIN), cd)).toBe(
+      true,
+    );
+    // the same window with the button ready throughout: 2 s under the Gouge
+    expect(wasSpellLockedOutThroughWindow(s, 80, lets(BARKSKIN))).toBe(false);
   });
 });

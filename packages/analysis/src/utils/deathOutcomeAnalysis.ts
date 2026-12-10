@@ -916,12 +916,37 @@ export function wasSpellLockedOutThroughWindow(
   ccSummary: Pick<IPlayerCCTrinketSummary, "playerName" | "ccInstances">,
   deathSeconds: number,
   letsPress: (ccSpellId: string) => boolean,
+  /** The button's ledger entry: the time it was still on cooldown inside the
+   * window is no pressable time (codex 85-tk-L12-T659-1b: a Barkskin back
+   * under the Polymorph that followed the Gouge it could have been pressed
+   * in). The walk of `freeToPressMsBefore`. */
+  cd?: Parameters<typeof cdAvailableAt>[0],
   windowSeconds = LETHAL_WINDOW_SECONDS,
 ): boolean {
+  const readyFor = cd
+    ? offCooldownForLastSecondsBy(
+        (t) => cdAvailableAt(cd, t),
+        deathSeconds,
+        windowSeconds,
+      )
+    : undefined;
+  const locks = ccSummary.ccInstances.filter((cc) => !letsPress(cc.spellId));
   return wasLockedOutThroughWindow(
     {
       playerName: ccSummary.playerName,
-      ccInstances: ccSummary.ccInstances.filter((cc) => !letsPress(cc.spellId)),
+      ccInstances:
+        readyFor === undefined
+          ? locks
+          : [
+              ...locks,
+              // on cooldown until `readyFor` before the death: a lock of its
+              // own for the gap rule (never a stun — only the gap is read)
+              {
+                spellId: "",
+                atSeconds: 0,
+                durationSeconds: Math.max(0, deathSeconds - readyFor),
+              } as (typeof locks)[number],
+            ],
     },
     deathSeconds,
     windowSeconds,

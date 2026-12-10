@@ -1158,6 +1158,7 @@ export function emitFriendlyDeathEntries<S>(params: {
                       lifeSavingCounts: true,
                     },
                   ),
+                cd,
               )),
         )
         // Forbearance: a paladin can't press Spellwarding/BoP/LoH/Divine Shield if it self-applied
