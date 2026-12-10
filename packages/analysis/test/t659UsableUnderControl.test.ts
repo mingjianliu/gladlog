@@ -297,9 +297,9 @@ describe("wasSpellLockedOutThroughWindow：按键自己在致死窗口里的可�
     } as never;
     expect(cdAvailableAt(cd, 76)).toBe(false);
     expect(cdAvailableAt(cd, 79)).toBe(true);
-    expect(wasSpellLockedOutThroughWindow(s, 80, lets(BARKSKIN), cd)).toBe(
-      true,
-    );
+    expect(
+      wasSpellLockedOutThroughWindow(s, 80, lets(BARKSKIN), undefined, cd),
+    ).toBe(true);
     // the same window with the button ready throughout: 2 s under the Gouge
     expect(wasSpellLockedOutThroughWindow(s, 80, lets(BARKSKIN))).toBe(false);
   });

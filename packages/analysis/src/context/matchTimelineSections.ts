@@ -1158,6 +1158,7 @@ export function emitFriendlyDeathEntries<S>(params: {
                       lifeSavingCounts: true,
                     },
                   ),
+                undefined,
                 cd,
               )),
         )

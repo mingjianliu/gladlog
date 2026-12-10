@@ -916,12 +916,12 @@ export function wasSpellLockedOutThroughWindow(
   ccSummary: Pick<IPlayerCCTrinketSummary, "playerName" | "ccInstances">,
   deathSeconds: number,
   letsPress: (ccSpellId: string) => boolean,
+  windowSeconds = LETHAL_WINDOW_SECONDS,
   /** The button's ledger entry: the time it was still on cooldown inside the
    * window is no pressable time (codex 85-tk-L12-T659-1b: a Barkskin back
    * under the Polymorph that followed the Gouge it could have been pressed
    * in). The walk of `freeToPressMsBefore`. */
   cd?: Parameters<typeof cdAvailableAt>[0],
-  windowSeconds = LETHAL_WINDOW_SECONDS,
 ): boolean {
   const readyFor = cd
     ? offCooldownForLastSecondsBy(
