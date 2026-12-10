@@ -400,6 +400,19 @@ describe("T540 — review round 1 (codex 85-tk-L13-T540-1)", () => {
     });
     expect(span(ivs, AGONY)).toEqual([[90, 143.4, true]]);
   });
+  it("第二轮 #1 静默重按在日志的 REFRESH 之前:REFRESH 带走的是重按之后的剩余", () => {
+    // applied 90 → 108; pressed 102 → 125.4; REFRESH 114 carries 5.4 →
+    // 137.4; a stack at 120; pressed 132 carries 5.4 → 155.4
+    const ivs = agony({
+      rows: [
+        [LogEvent.SPELL_AURA_REFRESH, 114],
+        [LogEvent.SPELL_AURA_APPLIED_DOSE, 120],
+      ],
+      presses: [102, 132],
+      ticks: [110, 121, 139],
+    });
+    expect(span(ivs, AGONY)).toEqual([[90, 155.4, true]]);
+  });
   it("#2 推算出的到期不是「看见还在」:carriedToMs 停在最后一跳", () => {
     const [iv] = agony({ presses: [102], ticks: [100, 108.5, 109.7] });
     expect(iv!.toS).toBeCloseTo(125.4, 3);
@@ -452,6 +465,52 @@ describe("T540 — review round 1 (codex 85-tk-L13-T540-1)", () => {
         [22.001],
       ),
     ).toEqual([
+      [10, 18, false],
+      [22, 30, false],
+    ]);
+  });
+  it("第二轮 #3 命中离两行一样近:归日志自己的 REFRESH,不归旁边那一对", () => {
+    expect(
+      rune(
+        [
+          [LogEvent.SPELL_AURA_APPLIED, 15],
+          [LogEvent.SPELL_AURA_REFRESH, 19.999],
+          [LogEvent.SPELL_AURA_REMOVED, 20.001],
+          [LogEvent.SPELL_AURA_APPLIED, 20.001],
+        ],
+        [20],
+      ),
+    ).toEqual([[15, 27.999, true]]);
+  });
+  it("第二轮 #2 结束那一行没写来源:照样算关掉了,之后的一对是新的一次", () => {
+    const rows = [
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, RUNE, at(10), "src", "t1"),
+      {
+        ...makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          RUNE,
+          at(18),
+          "src",
+          "t1",
+        ),
+        srcUnitId: "",
+        srcUnitName: "",
+      },
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, RUNE, at(22), "src", "t1"),
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, RUNE, at(22), "src", "t1"),
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, RUNE, at(30), "src", "t1"),
+    ];
+    const hit = makeDamageEvent(at(22.001), 100, "t1");
+    const target = makeUnit("t1", {
+      auraEvents: rows,
+      damageIn: [{ ...hit, spellId: "1286970", srcUnitId: "src" }],
+    } as never);
+    const combat = {
+      startTime: T0,
+      endTime: at(140),
+      units: { t1: target, src: makeUnit("src") },
+    };
+    expect(span(buildAuraIntervals(target, combat), RUNE)).toEqual([
       [10, 18, false],
       [22, 30, false],
     ]);

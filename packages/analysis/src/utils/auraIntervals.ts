@@ -890,14 +890,24 @@ export function buildAuraIntervalsUncached(
       )
       .map((c) => c.logLine.timestamp)
       .sort((a, b) => a - b);
+    // the renewals in time order, logged rows and silent presses together:
+    // a silent press before a logged REFRESH moves the expiry that REFRESH
+    // carries from (codex 85-tk-L13-T540-2 #1: applied 90, pressed 102,
+    // REFRESH 114 — it carries 5.4 s of the 125.4 the press gave, not 0)
     let cap = o.renewedS[0]! + lengthS;
-    for (const at of o.renewedS.slice(1))
-      cap = at + lengthS + (at <= cap ? Math.min(cap - at, carry) : 0);
-    const lastRenewedS = o.renewedS[o.renewedS.length - 1]!;
+    const rowS = SILENT_REPRESS_ROW_MS / 1000;
+    const steps = [
+      ...o.renewedS.slice(1).map((at) => ({ at, ms: undefined })),
+      ...presses.map((ms) => ({ at: rel(ms), ms })),
+    ].sort((a, b) => a.at - b.at || (a.ms === undefined ? -1 : 1));
     let pressed = false;
-    for (const ms of presses) {
-      const at = rel(ms);
-      if (at <= lastRenewedS + SILENT_REPRESS_ROW_MS / 1000 || at > cap)
+    for (const { at, ms } of steps) {
+      if (ms === undefined) {
+        cap = at + lengthS + (at <= cap ? Math.min(cap - at, carry) : 0);
+        continue;
+      }
+      // a press beside a row that states the aura is that row's own
+      if (at > cap || o.renewedS.some((r) => Math.abs(at - r) <= rowS))
         continue;
       // a press the unit refused (immune, reflected, missed) refreshes nothing
       if (

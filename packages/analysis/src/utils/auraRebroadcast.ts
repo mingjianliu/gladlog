@@ -525,6 +525,17 @@ export function withReapplicationRefreshes<
       if (ev === LogEvent.SPELL_AURA_REMOVED) {
         if (!openNow.get(keyOf(a))) closesNothing.add(a);
         openNow.set(keyOf(a), false);
+        // a close the log wrote with no source closes the unit's one open
+        // copy, whoever applied it — as the builder pairs it (codex
+        // 85-tk-L13-T540-2 #2)
+        if (!a.srcUnitId) {
+          const mine = `${a.spellId}|`;
+          const open = [...openNow].filter(
+            ([k, up]) =>
+              up && k.startsWith(mine) && k.endsWith(`|${a.destUnitId ?? ""}`),
+          );
+          if (open.length === 1) openNow.set(open[0]![0], false);
+        }
       } else if (
         ev === LogEvent.SPELL_AURA_APPLIED ||
         ev === LogEvent.SPELL_AURA_REFRESH
@@ -548,7 +559,9 @@ export function withReapplicationRefreshes<
       (h) =>
         !stating.some(
           (o) =>
-            Math.abs(o.timestamp - h.logLine.timestamp) <
+            // …a tie goes to the other row: a pair needs a hit of its own
+            // (codex 85-tk-L13-T540-2 #3)
+            Math.abs(o.timestamp - h.logLine.timestamp) <=
             Math.abs(a.timestamp - h.logLine.timestamp),
         ),
     );
