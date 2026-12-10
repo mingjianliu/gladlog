@@ -251,6 +251,11 @@ export const AOE_CC_SPELL_IDS = new Set<string>([
   // whose stun is this aura; fe1efd0b 1:13 landed it on pets and guardians
   // only. War Stomp 20549 is listed above.
   "255723", // Bull Rush's stun (the cast is 255654)
+  // pipeline T625 (codex 85-tk-L2-T625-1 #1, foreman 12-10 (a)): Blinding
+  // Light's disorient — an un-aimed area control around the paladin (the
+  // cast is 115750; 9af1eba3 r3 0:17, one that reached no one was on no
+  // line)
+  "105421", // Blinding Light's disorient (Paladin)
 ]);
 
 /**

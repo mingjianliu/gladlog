@@ -60,9 +60,9 @@ describe("T625: an enemy area control that hit nobody", () => {
   it("no aura, miss or damage of its ids: hit nobody, and one press of it", () => {
     const u = dk();
     const v = victim();
-    expect(
-      areaControlPressHitNobody(u, u.spellCastEvents[0]!, [u, v]),
-    ).toBe(true);
+    expect(areaControlPressHitNobody(u, u.spellCastEvents[0]!, [u, v])).toBe(
+      true,
+    );
     const presses = extractHitNobodyControlPresses(
       [u],
       combatOf(u, v),
@@ -77,14 +77,43 @@ describe("T625: an enemy area control that hit nobody", () => {
     );
   });
 
+  it("Blinding Light is an area control too (codex 85-tk-L2-T625-1 #1, 9af1eba3 r3)", () => {
+    const pal = makeUnit("pal-1", {
+      name: "Pal",
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Holy,
+      reaction: CombatUnitReaction.Hostile,
+      info: { talents: [], pvpTalents: [] },
+      spellCastEvents: [
+        makeSpellCastEvent("115750", AT, "", "nil", "pal-1", "Pal"),
+      ],
+    } as any);
+    const v = victim();
+    expect(
+      areaControlPressHitNobody(pal, pal.spellCastEvents[0]!, [pal, v]),
+    ).toBe(true);
+    const hit = victim([
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        "105421",
+        AT + 5,
+        "pal-1",
+        "p-1",
+      ),
+    ]);
+    expect(
+      areaControlPressHitNobody(pal, pal.spellCastEvents[0]!, [pal, hit]),
+    ).toBe(false);
+  });
+
   it("its disorient on anyone (a pet too), a miss row or a damage row: it hit someone", () => {
     const u = dk();
     const landed = victim([
       makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, SLEET, AT + 300, DK, "p-1"),
     ]);
-    expect(areaControlPressHitNobody(u, u.spellCastEvents[0]!, [u, landed])).toBe(
-      false,
-    );
+    expect(
+      areaControlPressHitNobody(u, u.spellCastEvents[0]!, [u, landed]),
+    ).toBe(false);
     const missed = dk();
     (missed as any).missesOut = [
       {
