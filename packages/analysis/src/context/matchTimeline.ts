@@ -1233,6 +1233,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   } = prepareStateInputs({
     allUnits,
     roundEndAtMs,
+    matchStartMs,
     friendlyDeaths,
     enemyDeaths,
     ownerCDs,

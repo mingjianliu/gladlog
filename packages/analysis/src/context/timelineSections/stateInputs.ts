@@ -10,7 +10,7 @@
  */
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
-import { canRemoveFrom } from "../../utils/dispelAnalysis";
+import { canRemoveAtWindow } from "../../utils/dispelAnalysis";
 import { extractAoeCCEvents } from "../../utils/drAnalysis";
 import { DMG_SPIKE_THRESHOLD } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
@@ -28,6 +28,7 @@ export function prepareStateInputs(
     | "dispelSummary"
     | "allUnits"
     | "roundEndAtMs"
+    | "matchStartMs"
     | "owner"
     | "outgoingCCChains"
     | "playerIdMap"
@@ -87,16 +88,16 @@ export function prepareStateInputs(
     if (pw.totalDamage >= DMG_SPIKE_THRESHOLD)
       keyMomentSeconds.add(Math.floor(pw.fromSeconds));
   }
+  // the second of an [UNCLEANSED DEBUFF] line the owner gets: the line's
+  // own gate (`canRemoveAtWindow`, T664 review: a suppressed line's second
+  // kept a key moment and displaced an HP snapshot)
   for (const miss of dispelSummary.missedCleanseWindows) {
     if (
-      canRemoveFrom(
-        owner,
-        miss.dispelType,
-        miss.targetCharmed,
-        miss.targetName,
-        ctx.allUnits,
-        ctx.roundEndAtMs,
-      )
+      canRemoveAtWindow(owner, miss, {
+        matchStartMs: ctx.matchStartMs,
+        units: ctx.allUnits,
+        roundEndAtMs: ctx.roundEndAtMs,
+      })
     )
       keyMomentSeconds.add(Math.floor(miss.timeSeconds));
   }

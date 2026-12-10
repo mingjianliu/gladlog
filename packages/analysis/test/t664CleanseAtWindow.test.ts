@@ -9,6 +9,7 @@ import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import { emitCleanseEntries } from "../src/context/timelineSections/cleanse";
+import { prepareStateInputs } from "../src/context/timelineSections/stateInputs";
 import {
   canRemoveAtWindow,
   type IMissedCleanseWindow,
@@ -89,5 +90,35 @@ describe("T664 [UNCLEANSED DEBUFF] 读漏驱散菜单的「当时」能力", () 
     };
     expect(lines(124.506)).toEqual([]);
     expect(lines(211)).toHaveLength(1);
+  });
+
+  it("[STATE] 的关键秒:不出那一行的窗口不再占一个关键秒(审查 T664-1 #2)", () => {
+    const keySeconds = (atS: number): Set<number> => {
+      const p = shadow();
+      return prepareStateInputs({
+        friendlyDeaths: [],
+        enemyDeaths: [],
+        ownerCDs: [],
+        teammateCDs: [],
+        enemyCDTimeline: { players: [] },
+        ccTrinketSummaries: [],
+        pressureWindows: [],
+        dispelSummary: {
+          missedCleanseWindows: [windowAt(atS)],
+          allyCleanse: [],
+        },
+        allUnits: [p],
+        roundEndAtMs: START + 300_000,
+        matchStartMs: START,
+        owner: p,
+        outgoingCCChains: [],
+        friends: [p],
+        pid: (n: string) => n,
+        enemies: [],
+        enemyPid: (n: string) => n,
+      } as never).keyMomentSeconds;
+    };
+    expect(keySeconds(124.506).has(124)).toBe(false);
+    expect(keySeconds(211).has(211)).toBe(true);
   });
 });
