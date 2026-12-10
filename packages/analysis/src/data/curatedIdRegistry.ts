@@ -21,6 +21,7 @@
 import {
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
+  SELF_HEAL_RELAY_IDS,
   SELF_SAVE_ANSWER_IDS,
   TEAM_HEAL_WALL_ANSWER_IDS,
   TOTEM_RELOCATION_IDS,
@@ -1336,6 +1337,13 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "analysis/burstWindowDecisionPoints.ts",
     "cast",
     () => set(TOTEM_RELOCATION_IDS),
+  ),
+  // T527: a caster's healing passed on to a bonded ally (Lifebind)
+  t(
+    "SELF_HEAL_RELAY_IDS",
+    "analysis/burstWindowDecisionPoints.ts",
+    "mixed",
+    () => set(SELF_HEAL_RELAY_IDS),
   ),
   t(
     "HEALER_TEAM_BURST_IDS",

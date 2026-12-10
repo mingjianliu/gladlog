@@ -66,6 +66,7 @@ describe("pipeline T123: an answer counts for a unit only when its effect is on 
       // T527: the rows under its name, and its own heal row, are on the druid
       namedOnIds: ["D"],
       healedByIdIds: ["D"],
+      relayedOnIds: [],
     });
   });
 

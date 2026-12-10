@@ -433,6 +433,19 @@ export function officialSelfOnlyHeal(spellId: string): boolean {
   return !!profile?.healsSelf && !profile.healsOthers;
 }
 
+/**
+ * Heal ids by which a unit's own healing is passed on to another player:
+ * Lifebind 373268 — Verdant Embrace bonds the evoker with an ally and the
+ * healing either receives heals the other for a share. A row of one from a
+ * press's caster, inside the press's span, on another player is that
+ * press's healing landing there (`pressEffectSpread.relayedOnIds`;
+ * pipeline T527, codex 85-tk-L13-T527-1 #1: one Emerald Communion tick
+ * writes its overflow 370984 on one ally and 373268 on the bonded one —
+ * 1 | 5 of the 90 | 205 Communion presses that overflowed on the 605 | 1215
+ * corpora). Hand list: registered in curatedIdRegistry.
+ */
+export const SELF_HEAL_RELAY_IDS: ReadonlySet<string> = new Set(["373268"]);
+
 type SpreadRow = {
   timestamp: number;
   spellId?: string;
@@ -452,7 +465,9 @@ type SpreadRow = {
  *  - `namedOnIds`: every player, the caster too, with such a row (pipeline
  *    T527) — `namedOnOther` is "one of them is not the caster";
  *  - `healedByIdIds`: the players with a HEAL row of the cast's own id or
- *    one of its effect ids — the press's own heal row.
+ *    one of its effect ids — the press's own heal row;
+ *  - `relayedOnIds`: the players other than `casterId` with a HEAL row of
+ *    `SELF_HEAL_RELAY_IDS` in the span (the caster's healing passed on).
  * `scan5/t123.ts` reads the same rows.
  */
 export function pressEffectSpread(
@@ -471,6 +486,7 @@ export function pressEffectSpread(
   namedOnOther: boolean;
   namedOnIds: string[];
   healedByIdIds: string[];
+  relayedOnIds: string[];
 } {
   const ids = castAndEffectIds(castSpellId);
   const name = getEnglishSpellName(castSpellId);
@@ -510,6 +526,19 @@ export function pressEffectSpread(
         (u.healIn ?? []).some(
           (h) => h.destUnitId === u.id && inSpan(h) && byId(h),
         ),
+      )
+      .map((u) => u.id),
+    relayedOnIds: players
+      .filter(
+        (u) =>
+          u.id !== casterId &&
+          (u.healIn ?? []).some(
+            (h) =>
+              h.destUnitId === u.id &&
+              inSpan(h) &&
+              h.spellId !== undefined &&
+              SELF_HEAL_RELAY_IDS.has(String(h.spellId)),
+          ),
       )
       .map((u) => u.id),
   };
@@ -2593,14 +2622,22 @@ export function burstWindowDecisionPoints(
                 // another id of its name (`TEAM_HEAL_CD_IDS`: Emerald
                 // Communion's overflow 370984) went on the caster and on the
                 // players that overflow healed — 2d4d9d9d r2, pressed 79.536
-                // s, the one overflow heal at 83.380 s on a third player.
-                // Nobody else healed → the old reading (R75)
+                // s, the one overflow heal at 83.380 s on a third player —
+                // and on the player its Lifebind passed that healing on to
+                // (`relayedOnIds`). Nobody else healed → the old reading
+                // (R75)
                 spread &&
                   category === "healCd" &&
                   officialSelfOnlyHeal(c.spellId) &&
                   TEAM_HEAL_CD_IDS.has(c.spellId) &&
                   spread.namedOnOther
-                ? [...new Set([c.unitId, ...spread.namedOnIds])]
+                ? [
+                    ...new Set([
+                      c.unitId,
+                      ...spread.namedOnIds,
+                      ...spread.relayedOnIds,
+                    ]),
+                  ]
                 : undefined;
         const selfOnlyEffect =
           spread !== undefined &&
