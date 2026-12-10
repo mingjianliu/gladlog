@@ -3,7 +3,9 @@
  * scan5/t563 (T563, codex 85-tk-L11-T563-1): an in-flight pre-opener
  * control answer must be credited — the line that credits another answer
  * after it (#4), an opener that is an aura-only proc (#5), the latency
- * tolerance on both sides (#7).
+ * tolerance on both sides (#7); codex 85-tk-L11-T563-1b: `Lay on Hands`
+ * read whole (#4), no landing after the round's end (#3), the two-sided
+ * tolerance with a second, unnamed burst caster (#5).
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { LogEvent } from "@gladlog/parser-compat";
@@ -37,8 +39,22 @@ const aura = (
   logLine: { event: LogEvent.SPELL_AURA_APPLIED, timestamp: at(s) },
 });
 
-function scan(line: string, openerPressed = true, coilAt = 54.9) {
+interface Opts {
+  openerPressed?: boolean;
+  /** [cast s, landing s, target id] of each Mortal Coil */
+  coils?: Array<[number, number, string]>;
+  endS?: number;
+}
+
+function scan(line: string, o: Opts = {}) {
   const out: string[] = [];
+  const details: string[] = [];
+  const openerPressed = o.openerPressed ?? true;
+  const coils = o.coils ?? [[54.9, 55.15, "ret"]];
+  const landingsOn = (id: string) =>
+    coils
+      .filter(([, , d]) => d === id)
+      .map(([, l]) => aura(COIL, "Mortal Coil", l, "lock", id));
   const pally: any = {
     id: "ret",
     name: "4(RPaladin)",
@@ -48,65 +64,91 @@ function scan(line: string, openerPressed = true, coilAt = 54.9) {
       ...(openerPressed
         ? []
         : [aura("31884", "Avenging Wrath", 55, "ret", "ret")]),
-      aura(COIL, "Mortal Coil", 55.15, "lock", "ret"),
+      ...landingsOn("ret"),
     ],
     damageOut: [{ destUnitId: "mage", timestamp: at(56) }],
+  };
+  const fmage: any = {
+    id: "fmage",
+    name: "6(FMage)",
+    reaction: 2,
+    spellCastEvents: [cast("190319", "Combustion", 55)],
+    auraEvents: landingsOn("fmage"),
+    damageOut: [{ destUnitId: "mage", timestamp: at(56.5) }],
   };
   const lock: any = {
     id: "lock",
     name: "1(AWarlock)",
     reaction: 1,
-    spellCastEvents: [cast(COIL, "Mortal Coil", coilAt, "ret")],
+    spellCastEvents: coils.map(([c, , d]) => cast(COIL, "Mortal Coil", c, d)),
   };
   const hpal: any = { id: "hpal", name: "3(HPaladin)", reaction: 1 };
   const mage: any = { id: "mage", name: "2(AMage)", reaction: 1 };
-  const units = [pally, lock, hpal, mage];
+  const units = [pally, fmage, lock, hpal, mage];
   const pid: Record<string, any> = {
     "1": lock,
     "2": mage,
     "3": hpal,
     "4": pally,
+    "6": fmage,
   };
   run({
     lines: [line],
     units,
     players: units,
     start: START,
+    end: at(o.endS ?? 120),
+    legacy: { units, endTime: at(o.endS ?? 120) },
     unitOfPid: (p: string) => pid[p],
     bump: () => {},
-    violate: (c: string, kind: string) => out.push(`${c}/${kind}`),
+    violate: (c: string, kind: string, _t: number, _k: string, d: string) => {
+      out.push(`${c}/${kind}`);
+      details.push(d);
+    },
   } as any);
-  return out;
+  return Object.assign(out, { details });
 }
 
 const LOH =
   "0:55  [BURST ANSWERED]   enemy opened Avenging Wrath (4(RPaladin)): 3(HPaladin) answered with Lay on Hands in 4.4s; 2(AMage) bottomed at 3% at 0:59";
 const COIL_LINE =
   "0:55  [BURST ANSWERED]   enemy opened Avenging Wrath (4(RPaladin)): 1(AWarlock) answered with Mortal Coil on 4(RPaladin) (3s) 0.1s before it opened; 2(AMage) bottomed at 3% at 0:59";
+const TWO_CASTERS_1_3 =
+  "0:55  [BURST ANSWERED]   enemy opened Avenging Wrath (+Combustion by 6(FMage) 0s later) (4(RPaladin)): 1(AWarlock) answered with Mortal Coil on 4(RPaladin) (3s) 1.3s before it opened; 2(AMage) bottomed at 3% at 0:59";
 
 beforeAll(async () => {
   await ensureAnalysisData();
 });
 
 describe("scan5 t563", () => {
-  it("a later answer credited over an in-flight control is flagged (codex -1 #4)", () => {
-    expect(scan(LOH)).toEqual([
+  it("a later answer credited over an in-flight control is flagged, the credit read whole (codex -1 #4, -1b #4)", () => {
+    const r = scan(LOH);
+    expect([...r]).toEqual([
       "burstAnsweredInFlightMissed/earlier in-flight answer",
     ]);
+    expect(r.details[0]).toContain("the line credits Lay on Hands");
   });
   it("the in-flight control credited: clean", () => {
-    expect(scan(COIL_LINE)).toEqual([]);
+    expect([...scan(COIL_LINE)]).toEqual([]);
   });
   it("an aura-only opener is read (codex -1 #5)", () => {
-    expect(scan(LOH, false)).toEqual([
+    expect([...scan(LOH, { openerPressed: false })]).toEqual([
       "burstAnsweredInFlightMissed/earlier in-flight answer",
     ]);
   });
-  it("a press far closer to the opener than the printed latency is not that answer (codex -1 #7)", () => {
-    // printed 0.1s before; a coil 1.0 s before is another press
-    const kinds = scan(COIL_LINE, true, 54.0);
-    expect(kinds).not.toContain(
-      "burstAnsweredInFlightTarget/in flight, not named",
-    );
+  it("two-sided latency: a press 0.1 s before at an unnamed burst caster is not the printed 1.3 s one (codex -1b #5)", () => {
+    // the named coil at the paladin 1.3 s before, in flight at the opener
+    const named: [number, number, string] = [53.7, 55.05, "ret"];
+    expect([
+      ...scan(TWO_CASTERS_1_3, { coils: [named, [54.9, 55.2, "fmage"]] }),
+    ]).toEqual([]);
+    // at the printed 1.3 s, the unnamed caster is a missing target
+    expect([
+      ...scan(TWO_CASTERS_1_3, { coils: [named, [53.72, 55.1, "fmage"]] }),
+    ]).toEqual(["burstAnsweredInFlightTarget/in flight, not named"]);
+  });
+  it("no landing after the round's end (codex -1b #3)", () => {
+    // the coil lands 55.15; the round ended at 55.1
+    expect([...scan(LOH, { endS: 55.1 })]).toEqual([]);
   });
 });

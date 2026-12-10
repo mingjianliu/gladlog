@@ -36,6 +36,8 @@ import {
   INTERRUPT_IDS,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import { NO_PRESS_SUFFIX } from "@gladlog/analysis/src/analysis/phraseParts";
+import { parseBurstAnsweredLine } from "@gladlog/analysis/src/context/burstAnswered";
+import { roundDamageEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import {
   APPLIED,
@@ -54,22 +56,28 @@ export const CHECKS = [
 
 const LINE = /^(\d+:\d{2}) {2}\[BURST ANSWERED\] +enemy opened (.+?) \(/;
 const OPENER_PID = /\((\d+)\([^)]*\)\): \d+\(/;
-const ANSWER =
-  /\): (\d+)\([^)]*\) answered with (.+?)(?: on (.+?))?(?: \(\d+s\))? (?:in ([\d.]+)s|([\d.]+)s before it opened);/;
 const SLACK_MS = 150;
 
 export function run(ctx: IRoundCtx): void {
   const units = ctx.units as any[];
   const byId = new Map(units.map((u) => [u.id, u]));
   const friendlyPlayerOf = (src: string) => byId.get(src)?.ownerId as string;
+  // no landing after the round's end, as the product reads it (codex -1b
+  // #3: `roundDamageEndMs`, T237 / T431)
+  const roundEndMs = roundDamageEndMs({
+    ...(ctx.legacy as any),
+    endTime: ctx.end,
+  });
   for (const line of ctx.lines) {
     if (!line.includes("[BURST ANSWERED]")) continue;
     const m = LINE.exec(line);
     const o = OPENER_PID.exec(line);
-    const a = ANSWER.exec(line);
+    // the product's own reader (codex 85-tk-L11-T563-1b #4: a bare regex
+    // split `Lay on Hands` at ` on `)
+    const a = parseBurstAnsweredLine(line);
     if (!m || !o || !a) continue;
     const opener = ctx.unitOfPid(o[1]);
-    const answerer = ctx.unitOfPid(a[1]);
+    const answerer = ctx.unitOfPid(/^(\d+)\(/.exec(a.answerer)?.[1]);
     const pressured = ctx.unitOfPid(
       /; (\d+)\([^)]*\) bottomed at/.exec(line)?.[1],
     );
@@ -131,6 +139,7 @@ export function run(ctx: IRoundCtx): void {
           id,
           ms,
           friendlyPlayerOf,
+          roundEndMs,
         );
         if (landings.length === 0) continue;
         if (Math.min(...landings.map((l) => l.atMs)) < openerMs) continue;
@@ -138,18 +147,19 @@ export function run(ctx: IRoundCtx): void {
         inFlight.push({ by: f, c, ms, dest });
       }
     }
-    if (a[5] !== undefined) {
+    const before = a.latencySec < 0;
+    if (before) {
       const C = "burstAnsweredInFlightTarget";
       ctx.bump(C);
-      const latencyMs = +a[5] * 1000;
+      const latencyMs = -a.latencySec * 1000;
       const named = new Set(
-        [...(a[3] ?? "").matchAll(/(\d+)\(/g)]
-          .map((x) => ctx.unitOfPid(x[1])?.id)
+        a.controlOn
+          .map((x) => ctx.unitOfPid(/^(\d+)\(/.exec(x.target)?.[1])?.id)
           .filter(Boolean),
       );
       for (const x of inFlight) {
         if (x.by.id !== answerer.id) continue;
-        if (nameOf(x.c.spellId, x.c.spellName) !== a[2]) continue;
+        if (nameOf(x.c.spellId, x.c.spellName) !== a.spellName) continue;
         if (Math.abs(openerMs - x.ms - latencyMs) > SLACK_MS) continue;
         if (named.has(x.dest.id)) continue;
         ctx.violate(
@@ -157,22 +167,21 @@ export function run(ctx: IRoundCtx): void {
           "in flight, not named",
           openerMs,
           `${answerer.id}#${x.ms}#${x.dest.id}`,
-          `${a[2]} cast ${openerMs - x.ms} ms before the opener at ${x.dest.name}; not named`,
+          `${a.spellName} cast ${openerMs - x.ms} ms before the opener at ${x.dest.name}; not named`,
           line.slice(0, 300),
         );
       }
     }
     const C2 = "burstAnsweredInFlightMissed";
     ctx.bump(C2);
-    const creditedMs =
-      a[5] !== undefined ? openerMs - +a[5] * 1000 : openerMs + +a[4]! * 1000;
+    const creditedMs = openerMs + a.latencySec * 1000;
     const first = inFlight
       .filter(
         (x) =>
           x.ms < creditedMs - SLACK_MS &&
           !(
             x.by.id === answerer.id &&
-            nameOf(x.c.spellId, x.c.spellName) === a[2]
+            nameOf(x.c.spellId, x.c.spellName) === a.spellName
           ),
       )
       .sort((p, q) => p.ms - q.ms)[0];
@@ -182,7 +191,7 @@ export function run(ctx: IRoundCtx): void {
       "earlier in-flight answer",
       openerMs,
       `${opener.id}#${openerMs}`,
-      `${nameOf(first.c.spellId, first.c.spellName)} by ${first.by.name} at ${first.dest.name} ${openerMs - first.ms} ms before the opener, landed after it; the line credits ${a[2]}`,
+      `${nameOf(first.c.spellId, first.c.spellName)} by ${first.by.name} at ${first.dest.name} ${openerMs - first.ms} ms before the opener, landed after it; the line credits ${a.spellName}`,
       line.slice(0, 300),
     );
   }

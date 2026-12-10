@@ -1768,6 +1768,41 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
   /** Storm Bolt's stun aura (107570 → 132169, `castEffectAuras.ts`). */
   const STORM_BOLT_STUN = "132169";
 
+  // pipeline T563 (codex 85-tk-L11-T563-1b #1): end to end from the units —
+  // a control cast before the opener is checked from its own landing aura
+  it("T563:开场前 0.3 s 施放、开场后才落地的风暴之锤不做过期检查;已在身上的从光环读(早于施法行 1 ms 也算)", () => {
+    const run = (auras: ReturnType<typeof aura>[]) => {
+      const e = hostile({ spellCastEvents: [cast(AR, 10)], auraEvents: auras });
+      const f = pressuredFriend({
+        spellCastEvents: [cast(STORM_BOLT, 9.7, "E1")],
+      });
+      return burstWindowDecisionPoints(combat([f, e]))[0]!.responseCasts.find(
+        (r) => r.spellId === STORM_BOLT,
+      )!;
+    };
+    // in flight at the opener (1215 41243fd2 r2 1:37: Storm Bolt 0.3 s
+    // before Combustion) — not checked
+    const inFlight = run([
+      aura(LogEvent.SPELL_AURA_APPLIED, STORM_BOLT_STUN, 10.1, "F1", "E1"),
+    ]);
+    expect(inFlight.landed).toBe(true);
+    expect(inFlight.latencySec).toBeCloseTo(-0.3, 5);
+    expect(inFlight.preOpenerStillUp).toBeUndefined();
+    // its aura logged 1 ms before its cast row (605 1b7f19cc r5) — up
+    expect(
+      run([
+        aura(LogEvent.SPELL_AURA_APPLIED, STORM_BOLT_STUN, 9.699, "F1", "E1"),
+      ]).preOpenerStillUp,
+    ).toBe(true);
+    // landed and gone before the opener — not up
+    expect(
+      run([
+        aura(LogEvent.SPELL_AURA_APPLIED, STORM_BOLT_STUN, 9.75, "F1", "E1"),
+        aura(LogEvent.SPELL_AURA_REMOVED, STORM_BOLT_STUN, 9.9, "F1", "E1"),
+      ]).preOpenerStillUp,
+    ).toBe(false);
+  });
+
   it("an aimed control carries its target and the aura application it landed as", () => {
     const e = hostile({
       spellCastEvents: [cast(AR, 10)],
