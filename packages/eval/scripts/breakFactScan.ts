@@ -129,7 +129,10 @@ import {
   rawStreamsForRound,
 } from "@gladlog/analysis/src/utils/rawStreams";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { canonicalSpellId } from "@gladlog/analysis/src/utils/cooldowns";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
+import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { unitLogEpochMs } from "@gladlog/analysis/src/utils/talents";
 import {
   type IAuraEvent,
   type IMissEvent,
@@ -798,26 +801,10 @@ function runRound(ctx: IContext): void {
         .filter((c) => !c.includes("[PASSIVE]"))
         .map((c) => c.replace(/ \[.*$/, "")),
     );
-    // the name the kit prints a press under: the roster's own (231895 is
-    // `Crusade` there and `Avenging Wrath` in getEnglishSpellName — codex
-    // 20-F15-28), else the English name
-    // — and only a button: a same-named id DB2 gives no cooldown of its own
-    // is a triggered sub-spell, no press (T99: The Hunt's impact 370966),
-    // unless it is a same-button second stage (R45: Alter Time's return,
-    // Stasis' release — `SECOND_STAGE_PRESSES`)
-    const kitName = (x: { spellId: number | string; spellName?: string }) => {
-      const id = String(x.spellId);
-      if (
-        !SECOND_STAGE_PRESSES.has(id) &&
-        spellEffectData[id] &&
-        !((effectiveCooldownSeconds(id) ?? 0) > 0)
-      )
-        return undefined;
-      return [
-        spellEffectData[id]?.name,
-        getEnglishSpellName(id, x.spellName ?? ""),
-      ].find((n): n is string => !!n && kit.has(n));
-    };
+    const kitName = (
+      x: { spellId: number | string; spellName?: string },
+      holder?: object,
+    ) => kitNameOfRefusedPress(x, kit, holder);
     for (const u of units) {
       const me = pidOf.get(u.name);
       if (!me || me.enemy || u.name !== ownerName) continue;
@@ -825,7 +812,7 @@ function runRound(ctx: IContext): void {
         (x) =>
           x.unitGuid === u.id &&
           CONTROL_REASONS.has(x.reason) &&
-          kitName(x) !== undefined,
+          kitName(x, u) !== undefined,
       );
       const wins: Array<{
         id: string;
@@ -916,7 +903,7 @@ function runRound(ctx: IContext): void {
           (want !== undefined
             ? holding.find((h) => ccMechanicOf(h.id) === want)
             : undefined) ?? holding[0]!;
-        const name = kitName(x)!;
+        const name = kitName(x, u)!;
         const m = counts.get(w.line) ?? new Map<string, number>();
         m.set(name, (m.get(name) ?? 0) + 1);
         counts.set(w.line, m);
@@ -1100,3 +1087,40 @@ export const scan: IScan<ReturnType<typeof state>> = {
 };
 
 if (isMainScan(import.meta.url)) await runScanCli(scan);
+
+/**
+ * The name the printed `<cooldowns>` kit lists a refused press under, or
+ * undefined: the roster's own name (231895 is `Crusade` there and `Avenging
+ * Wrath` in getEnglishSpellName — codex 20-F15-28), else the English name —
+ * and only a button: a same-named id DB2 gives no cooldown of its own is a
+ * triggered sub-spell, no press (T99: The Hunt's impact 370966), unless it
+ * is a same-button second stage (R45: Alter Time's return, Stasis' release —
+ * `SECOND_STAGE_PRESSES`) — or, an override variant, under the entry its
+ * cooldown is, dated by the round (`canonicalSpellId`, the producer's
+ * `isPressOfCooldown` reading: codex 85-tk-L11-T560-1 #2, a8755977
+ * Predator's Wake 1259431 is a press of The Hunt 1246167 in the kit).
+ */
+export function kitNameOfRefusedPress(
+  x: { spellId: number | string; spellName?: string },
+  kit: ReadonlySet<string>,
+  holder?: object,
+): string | undefined {
+  const id = String(x.spellId);
+  const own =
+    SECOND_STAGE_PRESSES.has(id) ||
+    !spellEffectData[id] ||
+    (effectiveCooldownSeconds(id) ?? 0) > 0
+      ? [
+          spellEffectData[id]?.name,
+          getEnglishSpellName(id, x.spellName ?? ""),
+        ].find((n): n is string => !!n && kit.has(n))
+      : undefined;
+  if (own !== undefined || holder === undefined) return own;
+  const canon = canonicalSpellId(
+    id,
+    logInstantOf(holder, unitLogEpochMs(holder as never)),
+  );
+  return canon === id
+    ? undefined
+    : kitNameOfRefusedPress({ spellId: canon }, kit);
+}

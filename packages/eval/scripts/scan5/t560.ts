@@ -10,15 +10,24 @@
  *  - `controlReasonOffTable`: every owner SPELL_CAST_FAILED row made while
  *    exactly one control mechanic was up on the owner (`ccMechanicOf` of
  *    its `ccSpellIds` auras, APPLIED to REMOVED). Kind `m<mechanic> |
- *    <text>`: the reason text is in no reason table — not a control /
- *    silence one (`controlRejectKindOf`), not "not ready"
- *    (`NOT_READY_REASONS`), not range / movement / sight
- *    (`REJECT_REASONS`). A text that keeps landing on one mechanic is a
- *    control reason the table lacks.
+ *    <text>`: the reason text is in no reason table — not "not ready"
+ *    (`NOT_READY_REASONS`), and `refusalWhy` has no wording for it (control /
+ *    silence, range / movement / sight, a stopped bar, an item cooldown, a
+ *    resource — codex 85-tk-L11-T560-1 #3: `Item is not ready yet` was
+ *    scored) — nor a refusal no control causes (`NOT_A_CONTROL_REASON`). A
+ *    text that keeps landing on one mechanic is a control reason the table
+ *    lacks. A press in the millisecond its control went up or came off is
+ *    inside it (the raw failed row has no line order; the producer's
+ *    `pressedDuringControl` holds both ends — codex #4: 1215 2c8867a8 Dream
+ *    Breath refused in Cyclone's REMOVED ms). The fact is the press: owner,
+ *    ms and spell (codex #5).
  */
 import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
 import { controlRejectKindOf } from "@gladlog/analysis/src/context/controlRejectedPresses";
-import { REJECT_REASONS } from "@gladlog/analysis/src/context/spellOutcomeLines";
+import {
+  REJECT_WHY_UNWORDED,
+  refusalWhy,
+} from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
 
@@ -26,9 +35,9 @@ import { APPLIED, ev, type IRoundCtx, REMOVED, tsOf } from "./ctx";
 
 export const CHECKS = ["controlReasonOffTable"] as const;
 
-const OTHER_TABLES = new Set<string>(
-  Object.values(REJECT_REASONS as Record<string, readonly string[]>).flat(),
-);
+/** refusals no control causes, met under one (1215: `No target`, the
+ * press's target gone — codex 85-tk-L11-T560-1 #3) */
+const NOT_A_CONTROL_REASON: ReadonlySet<string> = new Set(["No target"]);
 
 export function run(ctx: IRoundCtx): void {
   const C = "controlReasonOffTable";
@@ -60,7 +69,7 @@ export function run(ctx: IRoundCtx): void {
   for (const f of failed) {
     const ms = ctx.start + f.tSeconds * 1000;
     const mechs = new Set(
-      ivs.filter((iv) => iv.from <= ms && ms < iv.to).map((iv) => iv.mech),
+      ivs.filter((iv) => iv.from <= ms && ms <= iv.to).map((iv) => iv.mech),
     );
     if (mechs.size !== 1) continue;
     ctx.bump(C);
@@ -68,14 +77,15 @@ export function run(ctx: IRoundCtx): void {
     if (
       controlRejectKindOf(reason) !== undefined ||
       NOT_READY_REASONS.has(reason) ||
-      OTHER_TABLES.has(reason)
+      refusalWhy(reason) !== REJECT_WHY_UNWORDED ||
+      NOT_A_CONTROL_REASON.has(reason)
     )
       continue;
     ctx.violate(
       C,
       `m${[...mechs][0]} | ${reason}`,
       ms,
-      `${owner.id}#${Math.round(ms)}`,
+      `${owner.id}#${Math.round(ms)}#${f.spellId}`,
       `${f.spellName} refused "${reason}" with control mechanic ${[...mechs][0]} up`,
     );
   }
