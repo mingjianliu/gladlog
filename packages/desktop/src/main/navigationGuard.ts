@@ -18,10 +18,12 @@ export function isExternalWebUrl(url: string): boolean {
 /**
  * Whether the main window may navigate to `target`, given the URL of the app
  * document it loaded (`appUrl`): a dev-server app may go anywhere on its own
- * origin (Vite's reloads); a file app only to the same file (any query or
- * hash; the path compared decoded and case-insensitively, as a Windows drive
- * letter or an escaped space may be spelled either way). Unparseable URLs are
- * refused.
+ * origin and scheme (Vite's reloads — a blob: document reports its creator's
+ * origin, so the scheme is compared too); a file app only to the same file
+ * (any query or hash; the path compared decoded, with only a Windows drive
+ * letter's case folded — the rest of the path keeps its case, as a
+ * case-sensitive volume may hold a `gladlog.app` beside `Gladlog.app`).
+ * Unparseable URLs are refused.
  */
 export function isAllowedNavigation(target: string, appUrl: string): boolean {
   let t: URL;
@@ -39,29 +41,45 @@ export function isAllowedNavigation(target: string, appUrl: string): boolean {
       filePath(t.pathname) === filePath(a.pathname)
     );
   if (a.protocol === "http:" || a.protocol === "https:")
-    return t.origin === a.origin;
+    return t.protocol === a.protocol && t.origin === a.origin;
   return false;
 }
 
 const filePath = (pathname: string): string => {
+  let p = pathname;
   try {
-    return decodeURIComponent(pathname).toLowerCase();
+    p = decodeURIComponent(pathname);
   } catch {
-    return pathname.toLowerCase();
+    // keep the escaped spelling
   }
+  return p.replace(/^\/([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}:`);
 };
+
+/** The navigation event the guard reads (Electron's `will-navigate` /
+ * `will-redirect` details). */
+export interface NavigationEvent {
+  preventDefault(): void;
+  /** `will-redirect`: false for a subframe's redirect */
+  isMainFrame?: boolean;
+}
 
 /** The part of Electron's WebContents the guard uses. */
 export interface NavigationSource {
   on(
     event: "will-navigate",
-    listener: (event: { preventDefault(): void }, url: string) => void,
+    listener: (event: NavigationEvent, url: string) => void,
+  ): unknown;
+  on(
+    event: "will-redirect",
+    listener: (event: NavigationEvent, url: string) => void,
   ): unknown;
 }
 
 /**
  * Refuse every navigation of `contents` outside the app document at
- * `appUrl`; a refused http(s) link goes to `openExternal`.
+ * `appUrl`; a refused http(s) link goes to `openExternal`. A main-frame
+ * server redirect off the app document (a dev URL answering 302 elsewhere)
+ * is refused the same way, without opening anything: no one clicked it.
  */
 export function installNavigationGuard(
   contents: NavigationSource,
@@ -77,5 +95,11 @@ export function installNavigationGuard(
       Promise.resolve()
         .then(() => openExternal(url))
         .catch(() => {});
+  });
+  contents.on("will-redirect", (event, url) => {
+    if (event.isMainFrame === false) return;
+    if (isAllowedNavigation(url, appUrl)) return;
+    event.preventDefault();
+    onRefused?.(url);
   });
 }

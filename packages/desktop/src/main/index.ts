@@ -520,15 +520,17 @@ function createWindow(): BrowserWindow {
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const rendererFile = join(import.meta.dirname, "../renderer/index.html");
   // T578: the window only ever shows the app document; any other navigation
-  // is refused and a web link opens in the system browser.
+  // is refused and a web link opens in the system browser. One condition
+  // picks both the document loaded and the one guarded (an empty
+  // ELECTRON_RENDERER_URL loads the file, so the file is guarded).
+  const devUrl = process.env["ELECTRON_RENDERER_URL"];
   installNavigationGuard(
     w.webContents,
-    process.env["ELECTRON_RENDERER_URL"] ?? pathToFileURL(rendererFile).href,
+    devUrl ? devUrl : pathToFileURL(rendererFile).href,
     (url) => shell.openExternal(url),
     (url) => log.warn(`[nav] refused navigation to ${url.slice(0, 200)}`),
   );
-  if (process.env["ELECTRON_RENDERER_URL"])
-    w.loadURL(process.env["ELECTRON_RENDERER_URL"]);
+  if (devUrl) w.loadURL(devUrl);
   else w.loadFile(rendererFile);
   return w;
 }
