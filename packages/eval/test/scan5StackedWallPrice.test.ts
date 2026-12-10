@@ -201,15 +201,16 @@ describe("scan5 stackedWallPrice — the card's refresh segment (T536)", () => {
     const got = r.scan([r.lines[0]!.replace("blocked ~10%", "blocked ~25%")]);
     expect(got.details).toHaveLength(1);
   });
-  it("a line whose overlap sits inside one second is checked too (review 1 #2)", () => {
-    const r = round(13_500, 13_760, [[15_000, 300_000]]);
-    const under = (pct: number) =>
-      r.lines[0]!.replace(
-        /up together \d+:\d\d–\d+:\d\d \([\d.]+s\)/,
-        "up together for under 1 s at 0:13",
-      ).replace(/blocked ~\d+%/, `blocked ~${pct}%`);
-    // nothing landed between 13.76 s and 14.0 s
-    expect(r.scan([under(0)])).toEqual({ checked: 1, details: [] });
-    expect(r.scan([under(90)]).details).toHaveLength(1);
+  it("a line whose overlap sits inside one second is checked too, floor and ceiling (review 1 #2, 1b #1)", () => {
+    // pressed at 19.2 s and gone at 19.8 s under Pain Suppression
+    const r = round(19_100, 19_200, [[19_500, 300_000]], 600);
+    const line = r.lines.find((l) => /for under 1 s at 0:19/.test(l))!;
+    expect(line).toMatch(/blocked ~10% of their max HP during the overlap/);
+    const priced = (pct: number) =>
+      line.replace(/blocked ~\d+%/, `blocked ~${pct}%`);
+    expect(r.scan([line])).toEqual({ checked: 1, details: [] });
+    // the 300k at 19.5 s is inside the overlap: ~0 % is under it
+    expect(r.scan([priced(0)]).details).toHaveLength(1);
+    expect(r.scan([priced(90)]).details).toHaveLength(1);
   });
 });

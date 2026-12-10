@@ -1019,7 +1019,8 @@ export function stackedWallPrice(ctx: IRoundCtx): void {
     // second is the printed one; of two in that second (the copy at
     // 13.50 s, the press at 13.76 s) the line is the one long enough to be
     // a stack that reaches the printed end.
-    const later = stackedWallIntervalsOf(ctx, unit).find(
+    const walls = stackedWallIntervalsOf(ctx, unit);
+    const later = walls.find(
       (iv) =>
         nameOf(iv.spellId, iv.spellId) === g.later &&
         // the caster the card names (a totem's wall is its shaman's)
@@ -1079,7 +1080,30 @@ export function stackedWallPrice(ctx: IRoundCtx): void {
         rowOnlyHeld(fromMs, to);
       return { dmg, pct: ((dmg * b) / (1 - b) / maxHp) * 100 };
     };
-    const { dmg, pct: truth } = priceTo(hi);
+    // an overlap inside one second has no whole second to price up to: its
+    // floor is the overlap itself, to the earlier of the two walls' ends
+    // (codex 85-tk-L1-T536-1b #1 — 1215 s0/135-6: 0.7 s of Ironbark and
+    // Enraged Regeneration priced ~2 %, and a tampered ~0 % passed). The
+    // other wall is the one interval of the line's other name up when the
+    // later one starts; with none or several the floor stays empty.
+    const others =
+      overlapStartS === overlapEndS
+        ? walls.filter((iv) => {
+            const name = nameOf(iv.spellId, iv.spellId);
+            return (
+              iv !== later &&
+              iv.fromS <= later.fromS &&
+              iv.toS > later.fromS &&
+              (line.includes(` had ${name} (`) ||
+                line.includes(` and ${name} (`))
+            );
+          })
+        : [];
+    const lo =
+      others.length === 1
+        ? ctx.start + Math.min(others[0]!.toS, later.toS) * 1000
+        : hi;
+    const { dmg, pct: truth } = priceTo(Math.max(hi, lo));
     // the overlap ended inside the printed second and no later than the
     // later wall itself: damage after that wall's last millisecond is not
     // the stack's (codex 85-tk-L1-T536-1 #1 — on 605 s0/1-4-10 a hit after
