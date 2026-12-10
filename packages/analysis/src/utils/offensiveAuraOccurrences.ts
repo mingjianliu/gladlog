@@ -54,7 +54,7 @@ import {
   talentOwnershipOf,
   talentRankOf,
 } from "./talentOwnership";
-import { firstDeathMs } from "./unitDeath";
+import { firstDeathMs, removedByDeath } from "./unitDeath";
 
 /**
  * GH #119 — offensive-cooldown effects whose only evidence is an AURA.
@@ -638,7 +638,13 @@ function deathTriggeredWrathEnd(
         a.destUnitId === unit.id &&
         a.logLine.timestamp > startMs &&
         a.logLine.timestamp < endMs &&
-        a.logLine.timestamp <= untilMs,
+        a.logLine.timestamp <= untilMs &&
+        // the holder's own death strip is no end of the wings' (codex
+        // 85-tk-L2-T544-1 #1)
+        !(
+          a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+          removedByDeath([firstDeathMs(unit)], a.logLine.timestamp)
+        ),
     )
   )
     return undefined;
@@ -897,6 +903,31 @@ export function auraOffensiveOccurrences(
           inferredEndIsUpperBound = !endObserved;
         }
       }
+    }
+    // a logged end the holder's own death stripped keeps the Wake-extended
+    // official end for the countdown before it (codex 85-tk-L2-T544-1 #1:
+    // 5376e795 0:57.905, wings REMOVED at 68.727 s 17 ms before the
+    // paladin's death, the Wake at 59.020 s; `[RES]` printed `≤13s left`
+    // off the unextended 69.905 s)
+    else if (
+      !iv.inferredEnd &&
+      iv.spellId === DEATH_TRIGGERED_WRATH.aura &&
+      // a logged life carries no anchors: `deathTriggeredWrathEnd` itself
+      // refuses any other row of the aura inside it
+      removedByDeath([firstDeathMs(unit)], endMs, auraOfficialEndMs)
+    ) {
+      const extendedEndMs = deathTriggeredWrathEnd(
+        unit,
+        events,
+        teammateDeaths,
+        startMs,
+        Math.round(endMs),
+      );
+      if (
+        extendedEndMs !== undefined &&
+        (auraOfficialEndMs === undefined || extendedEndMs > auraOfficialEndMs)
+      )
+        auraOfficialEndMs = extendedEndMs;
     }
     return {
       startMs,

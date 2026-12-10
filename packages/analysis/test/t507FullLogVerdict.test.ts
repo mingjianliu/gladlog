@@ -57,11 +57,13 @@ function wrathOverlap({
   divineWrathRank = 2,
   deathTeam = "1",
   observedEnd,
+  retDiesAt,
 }: {
   wakeAt?: readonly number[];
   divineWrathRank?: number;
   deathTeam?: string;
   observedEnd?: number;
+  retDiesAt?: number;
 } = {}) {
   const ret = player("ret", 2, {
     spec: "70",
@@ -80,6 +82,7 @@ function wrathOverlap({
         : [aura(OFF, WRATH, observedEnd, "ret", "ret")]),
     ],
     spellCastEvents: wakeAt.map((t) => press(WAKE, t, "ret")),
+    ...(retDiesAt === undefined ? {} : died(retDiesAt)),
   });
   const dead = player("dead", deathTeam === "1" ? 2 : 1, {
     info: { teamId: deathTeam, talents: [], pvpTalents: [] },
@@ -157,6 +160,12 @@ describe("a cut round's [RES] rows up to the end print the full log's (T507, R15
     expect(wings).toHaveLength(1);
     expect(wings[0]?.castTimeSeconds).toBe(20);
     expect(wings[0]?.buffEndSeconds).toBeCloseTo(20.011, 3);
+  });
+
+  it("a removal the paladin's own death stripped keeps the Wake-extended countdown (codex 85-tk-L2-T544-1 #1, 5376e795)", () => {
+    const r = rows(wrathOverlap({ observedEnd: 30.83, retDiesAt: 30.847 }), 20.011, 36.089);
+    expect(differing(r)).toEqual([]);
+    expect(r.out.at(-1)?.cut).toContain("21s left)");
   });
 
   it.each([
