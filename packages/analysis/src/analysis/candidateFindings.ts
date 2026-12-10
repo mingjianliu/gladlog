@@ -136,12 +136,12 @@ import {
 } from "../utils/deathOutcomeAnalysis";
 import {
   annotateMissedPurgesWithKillWindows,
-  canRemoveFrom,
+  canRemoveAtWindow,
   type IMissedCleanseWindow,
   type IMissedPurgeWindow,
   occupancyWithin,
   reconstructDispelSummary,
-  removalIdsInHandOver,
+  removalIdsInHandForWindow,
   removalSpellIdsFor,
 } from "../utils/dispelAnalysis";
 import { drResetMsAt } from "../utils/drAnalysis";
@@ -1320,39 +1320,17 @@ export function missedCleanseEvents(
   // …and the removal is in THIS unit's hand over the window (codex
   // 85-tk-L13-T631-1 #1, 7397c44e r4: a teammate's ready cleanse kept the
   // window, and the row named the owner's Mass Dispel 33.7 s into its
-  // cooldown). Read when the caller gives the round's clock and units.
-  const inHand = (u: any, w: (typeof windows)[number]): readonly string[] => {
-    const ids = removalSpellIdsFor(u, w.dispelType, w.targetCharmed);
-    if (occupancy?.matchStartMs === undefined || !roundUnitsForPurge)
-      return ids;
-    return removalIdsInHandOver(
-      u,
-      w.dispelType,
-      w.targetCharmed,
-      {
-        matchStartMs: occupancy.matchStartMs,
-        fromMs: occupancy.matchStartMs + w.timeSeconds * 1000,
-        toMs:
-          occupancy.matchStartMs + (w.timeSeconds + w.durationSeconds) * 1000,
-        ...(roundEndForPurge !== undefined
-          ? { roundEndMs: roundEndForPurge }
-          : {}),
-      },
-      roundUnitsForPurge,
-    );
+  // cooldown). Read when the caller gives the round's clock and units —
+  // `canRemoveAtWindow`, shared with the [UNCLEANSED DEBUFF] line (T664).
+  const round = {
+    matchStartMs: occupancy?.matchStartMs,
+    units: roundUnitsForPurge,
+    roundEndAtMs: roundEndForPurge,
   };
-  // a unit with no listed button keeps the capability reading alone
+  const inHand = (u: any, w: (typeof windows)[number]): readonly string[] =>
+    removalIdsInHandForWindow(u, w, round);
   const canRemoveNow = (u: any, w: (typeof windows)[number]): boolean =>
-    canRemoveFrom(
-      u,
-      w.dispelType,
-      w.targetCharmed,
-      w.targetName,
-      roundUnitsForPurge,
-      roundEndForPurge,
-    ) &&
-    (removalSpellIdsFor(u, w.dispelType, w.targetCharmed).length === 0 ||
-      inHand(u, w).length > 0);
+    canRemoveAtWindow(u, w, round);
   return windows
     .filter(
       (w) =>

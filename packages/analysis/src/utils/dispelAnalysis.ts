@@ -494,6 +494,80 @@ export function removalIdsInHandOver(
   );
 }
 
+/** The slice of a missed-cleanse window the at-the-moment reading needs. */
+export interface ICleanseWindowRef {
+  dispelType: DispelType;
+  targetCharmed?: boolean;
+  targetName: string;
+  timeSeconds: number;
+  durationSeconds: number;
+}
+
+/** The round a missed-cleanse window sits in: its clock, its units and its
+ * end. Without the clock or the units the reading is the round-wide one. */
+export interface ICleanseRoundRef {
+  matchStartMs?: number;
+  units?: readonly ICombatUnit[];
+  roundEndAtMs?: number;
+}
+
+/** `removalIdsInHandOver` over a missed-cleanse window (the menu's
+ * reading, T631); `removalSpellIdsFor` when the round's clock or units are
+ * not given. */
+export function removalIdsInHandForWindow(
+  unit: ICombatUnit,
+  w: ICleanseWindowRef,
+  round: ICleanseRoundRef,
+): readonly string[] {
+  const ids = removalSpellIdsFor(unit, w.dispelType, w.targetCharmed);
+  if (round.matchStartMs === undefined || !round.units) return ids;
+  return removalIdsInHandOver(
+    unit,
+    w.dispelType,
+    w.targetCharmed,
+    {
+      matchStartMs: round.matchStartMs,
+      fromMs: round.matchStartMs + w.timeSeconds * 1000,
+      toMs: round.matchStartMs + (w.timeSeconds + w.durationSeconds) * 1000,
+      ...(round.roundEndAtMs !== undefined
+        ? { roundEndMs: round.roundEndAtMs }
+        : {}),
+    },
+    round.units,
+  );
+}
+
+/**
+ * Whether `unit` could remove a missed-cleanse window's debuff AT THE TIME:
+ * `canRemoveFrom` (the spec / charm / pet capability) and, for a unit with a
+ * listed removal button, one in hand over the window
+ * (`removalIdsInHandForWindow`: a Mass Dispel pressed inside its cooldown
+ * before the window, a sacrificed or dead Imp, are not). One predicate for
+ * the missed-cleanse menu (`missedCleanseEvents`: the Shuffle owner gate,
+ * `ownerCanDispel`, the eligible teammates) and the owner's
+ * `[UNCLEANSED DEBUFF]` timeline line (pipeline T664, codex
+ * 85-tk-L13-T631-2: 7397c44e r4 2:04 Frost Nova — the menu dropped the
+ * Shadow owner's spent Mass Dispel, the line stayed).
+ */
+export function canRemoveAtWindow(
+  unit: ICombatUnit,
+  w: ICleanseWindowRef,
+  round: ICleanseRoundRef,
+): boolean {
+  return (
+    canRemoveFrom(
+      unit,
+      w.dispelType,
+      w.targetCharmed,
+      w.targetName,
+      round.units,
+      round.roundEndAtMs,
+    ) &&
+    (removalSpellIdsFor(unit, w.dispelType, w.targetCharmed).length === 0 ||
+      removalIdsInHandForWindow(unit, w, round).length > 0)
+  );
+}
+
 /** The Imp's Singe Magic, as `CLEANSE_SPELLS_BY_TYPE` lists it. */
 export const SINGE_MAGIC_ID = "89808";
 

@@ -10,7 +10,7 @@
  */
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import {
-  canRemoveFrom,
+  canRemoveAtWindow,
   formatMissedCleanseExemption,
   formatMissedPurgeExemption,
   type IDispelEvent,
@@ -53,17 +53,17 @@ export function emitCleanseEntries(
   } = ctx;
 
   for (const miss of dispelSummary.missedCleanseWindows) {
-    // B16: only emit if the log owner's spec can actually remove this debuff
-    // type — from a charmed teammate only by an offensive purge (W1d, a5a8d31b)
+    // B16: only emit if the log owner can actually remove this debuff type —
+    // from a charmed teammate only by an offensive purge (W1d, a5a8d31b) —
+    // with a removal in hand over the window: the missed-cleanse menu's own
+    // reading (`canRemoveAtWindow`, pipeline T664: 7397c44e r4 2:04, a
+    // Shadow owner whose Mass Dispel was spent)
     if (
-      !canRemoveFrom(
-        owner,
-        miss.dispelType,
-        miss.targetCharmed,
-        miss.targetName,
-        ctx.allUnits,
-        ctx.roundEndAtMs,
-      )
+      !canRemoveAtWindow(owner, miss, {
+        matchStartMs,
+        units: ctx.allUnits,
+        roundEndAtMs: ctx.roundEndAtMs,
+      })
     )
       continue;
     // postCcDamage is the first POST_CC_PRESSURE_WINDOW_S after the debuff

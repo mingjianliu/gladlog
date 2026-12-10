@@ -760,6 +760,16 @@ const INDEX_A: PredicateRow[] = [
     mod: dispelAnalysis,
   },
   {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "canRemoveAtWindow",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "removalIdsInHandForWindow",
+    mod: dispelAnalysis,
+  },
+  {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "friendlyOffensiveCdActiveAt",
     mod: cooldowns,
