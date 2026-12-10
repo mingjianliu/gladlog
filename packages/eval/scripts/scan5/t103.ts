@@ -90,6 +90,9 @@ const BUCKETS = [
   "0.2..0.5s",
   "0.5..1.0s",
   "1.0..1.5s",
+  // a press's length past the producer's shorter proc reading (codex
+  // 85-tk-L11-T654-1 #2: an Ascendance pressed and removed 5 s early)
+  "early >1.5s",
 ] as const;
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "chargeSpentReadEarly|no spender seen",
@@ -107,7 +110,7 @@ const FADE_LINE = /^\s*(\d+:\d\d)\s+\[BUFF FADED\]\s+(.+?) \((.+)\)\s*$/;
 const JITTER_MS = BUFF_FADE_EARLY_TOLERANCE_S * 1000;
 const REMOVED_DOSE = "SPELL_AURA_REMOVED_DOSE";
 
-const bucketOf = (earlyMs: number): (typeof BUCKETS)[number] =>
+export const bucketOf = (earlyMs: number): (typeof BUCKETS)[number] =>
   earlyMs < -200
     ? "late >0.2s"
     : earlyMs <= 50
@@ -118,7 +121,9 @@ const bucketOf = (earlyMs: number): (typeof BUCKETS)[number] =>
           ? "0.2..0.5s"
           : earlyMs <= 1000
             ? "0.5..1.0s"
-            : "1.0..1.5s";
+            : earlyMs <= 1500
+              ? "1.0..1.5s"
+              : "early >1.5s";
 
 export function run(ctx: IRoundCtx): void {
   const owner = ctx.owner;
@@ -242,10 +247,23 @@ export function run(ctx: IRoundCtx): void {
       // 15.0 s ×10, 18.0 s ×8, 21.0 s ×3, 24.0 s ×5 — base or Preeminence,
       // each with or without +6 s. No printed line reads Ascendance's length
       // (T610), so 1215's 3 rows stay as the record.
-      const pressS =
-        buffFullDurationForCaster(runAura, owner, castMs, { pressed: true }) ??
-        buffFullDurationForCaster(id, owner, castMs, { pressed: true }) ??
-        fullS;
+      // …only for a cast its own SUCCESS row shows: the ledger also holds
+      // presses it inferred (`hiddenPressMs`), and a proc run with no row is
+      // the proc's length (codex 85-tk-L11-T654-1 #1: an Ascendance proc at
+      // 200 s after a press at 10 s read 9 s early against 15 s)
+      const ownRow = ((owner.spellCastEvents ?? []) as any[]).some(
+        (c) =>
+          ev(c) === SUCCESS &&
+          String(c.spellId) === id &&
+          Math.abs(Math.round(tsOf(c)) - castMs) <= 1,
+      );
+      const pressS = ownRow
+        ? (buffFullDurationForCaster(runAura, owner, castMs, {
+            pressed: true,
+          }) ??
+          buffFullDurationForCaster(id, owner, castMs, { pressed: true }) ??
+          fullS)
+        : fullS;
       const pressEarlyMs = castMs + pressS * 1000 - removedMs;
       ctx.bump("fadeOffset");
       ctx.violate(
