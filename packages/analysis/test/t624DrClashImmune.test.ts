@@ -77,7 +77,10 @@ const app = (
 
 /** Owner's Kidney Shot at 5 s (5 s), the teammate's Storm Bolt at 12 s
  * (2 s, 50 %), then `immuneBy`'s Cheap Shot at 15 s refused IMMUNE. */
-function timeline(immuneBy: "P1" | "P2"): string {
+function timeline(
+  immuneBy: "P1" | "P2",
+  ownerRows: { misses?: unknown[]; casts?: unknown[] } = {},
+): string {
   const aura = (ev: LogEvent, id: string, s: number, src: string) =>
     makeAuraEvent(ev, id, T0 + s * 1000, src, "E1");
   const enemy = unit("E1", "EnemyHealer", {
@@ -100,7 +103,9 @@ function timeline(immuneBy: "P1" | "P2"): string {
     logLine: { event: LogEvent.SPELL_MISSED, timestamp: T0 + 15_000 },
   };
   const owner = unit("P1", "Owner", {
-    missesOut: (immuneBy === "P1" ? [miss] : []) as never,
+    missesOut: (ownerRows.misses ??
+      (immuneBy === "P1" ? [miss] : [])) as never,
+    spellCastEvents: (ownerRows.casts ?? []) as never,
   });
   const mate = unit("P2", "Mate", {
     spec: CombatUnitSpec.Warrior_Arms,
@@ -148,6 +153,57 @@ describe("T624: [DR CLASH] Immune level (ruling R176)", () => {
     expect(clash).toEqual([
       "0:12  [DR CLASH]   Mate's Storm Bolt on EnemyHealer landed at 50% DR (Stun) — your Kidney Shot 7s earlier put them on DR",
       "0:15  [DR CLASH]   your Cheap Shot on EnemyHealer was IMMUNE (Stun DR) — Mate's Storm Bolt 3s earlier put them on DR",
+    ]);
+  });
+
+  it("one clash per press: Cheap Shot and Kidney Shot refused in one second both print (codex 85-tk-L2-T624-1 #2, 0cf7193d r5)", () => {
+    const miss = (spellId: string, spellName: string, ms: number) => ({
+      spellId,
+      spellName,
+      srcUnitId: "P1",
+      destUnitId: "E1",
+      missType: "IMMUNE",
+      timestamp: T0 + ms,
+      logLine: { event: LogEvent.SPELL_MISSED, timestamp: T0 + ms },
+    });
+    const cast = (spellId: string, spellName: string, ms: number) => ({
+      spellId,
+      spellName,
+      srcUnitId: "P1",
+      destUnitId: "E1",
+      timestamp: T0 + ms,
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: T0 + ms },
+    });
+    const clash = timeline("P1", {
+      misses: [miss("1833", "Cheap Shot", 15_000), miss("408", "Kidney Shot", 15_400)],
+      casts: [cast("1833", "Cheap Shot", 15_000), cast("408", "Kidney Shot", 15_400)],
+    })
+      .split("\n")
+      .filter((l) => l.includes("was IMMUNE (Stun DR)"));
+    expect(clash.map((l) => /your (.+?) on/.exec(l)?.[1])).toEqual([
+      "Cheap Shot",
+      "Kidney Shot",
+    ]);
+  });
+
+  it("names the refused control as [CC NOT LANDED] does: Terror of the Skies, not Deep Breath (codex 85-tk-L2-T624-1 #1, 8f110f66 r1)", () => {
+    const row = (event: LogEvent, spellId: string, spellName: string, ms: number) => ({
+      spellId,
+      spellName,
+      srcUnitId: "P1",
+      destUnitId: "E1",
+      missType: "IMMUNE",
+      timestamp: T0 + ms,
+      logLine: { event, timestamp: T0 + ms },
+    });
+    const clash = timeline("P1", {
+      misses: [row(LogEvent.SPELL_MISSED, "372245", "Terror of the Skies", 15_000)],
+      casts: [row(LogEvent.SPELL_CAST_SUCCESS, "357210", "Deep Breath", 14_900)],
+    })
+      .split("\n")
+      .filter((l) => l.includes("was IMMUNE (Stun DR)"));
+    expect(clash.map((l) => /your (.+?) on/.exec(l)?.[1])).toEqual([
+      "Terror of the Skies",
     ]);
   });
 

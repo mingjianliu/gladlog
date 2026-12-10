@@ -1608,9 +1608,6 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
         const dr = /^DR: (.+) Immune$/.exec(why);
         if (!dr) continue;
         const category = dr[1]!;
-        const key = `${player.id}|${target.id}|${category}|${toRenderSecond(atSeconds)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
         // the press this row belongs to names the line (Storm Bolt, not its
         // stun 132169), as the cast lines do (`missBelongsToCast`)
         const cast = (caster.spellCastEvents ?? []).find(
@@ -1620,7 +1617,25 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
             castAndEffectIds(e.spellId).has(m.spellId!) &&
             missBelongsToCast(caster, e.spellId, e.timestamp, m.timestamp),
         );
-        const spellId = cast?.spellId ?? m.spellId;
+        // one clash per press and target (codex 85-tk-L2-T624-1 #2:
+        // 0cf7193d r5, Cheap Shot 1:19.437 and Kidney Shot 1:19.881 both
+        // refused in one second; one Storm Bolt's two miss rows across a
+        // second boundary)
+        const key = cast
+          ? `${player.id}|${target.id}|press ${cast.spellId}@${cast.timestamp}`
+          : `${player.id}|${target.id}|${category}|${m.spellId}|${toRenderSecond(atSeconds)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        // …unless DB2 links the control to that press only through a talent,
+        // as `[CC NOT LANDED]` names it (codex 85-tk-L2-T624-1 #1: 8f110f66
+        // r1 0:18, Terror of the Skies, not the Deep Breath it rode in on)
+        const named =
+          cast &&
+          (cast.spellId === m.spellId ||
+            nominatedEffectAurasOfCast(cast.spellId!).includes(m.spellId))
+            ? cast
+            : undefined;
+        const spellId = named?.spellId ?? m.spellId;
         out.push({
           targetName: target.name,
           category,
@@ -1630,7 +1645,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
           spellId,
           spellName: getEnglishSpellName(
             spellId,
-            cast?.spellName ?? m.spellName ?? "",
+            named?.spellName ?? m.spellName ?? "",
           ),
         });
       }
