@@ -89,6 +89,11 @@
  * across an edge is read within one state, and `WALL_EDGE_DERIVED_DAMAGE_IDS`
  * rows (Void Shield's reflection, Searing Light, Astral Smolder) are no hit.
  * Nothing is normalised by a percentage: a pair in two states is no pair.
+ * What that costs is counted, not dropped: `talentWallStateUnread` (measured
+ * only) lists each wall whose hits give a reading when the states are
+ * ignored and none within one state — a print this check cannot judge
+ * until the table carries a percentage per aura. On the round-pin captures
+ * 7 | 15 of the prints the old key disputed are among them (605 | 1215).
  */
 import {
   MITIGATION_TABLE,
@@ -110,7 +115,15 @@ import { parseLine } from "@gladlog/parser";
 
 import { APPLIED, ev, type IRoundCtx, nameOf, REMOVED, tsOf } from "./ctx";
 
-export const CHECKS = ["talentWallPrinted"] as const;
+export const CHECKS = ["talentWallPrinted", "talentWallStateUnread"] as const;
+/** a wall the state split leaves without a reading says nothing about its
+ * line: the open gap, counted */
+export const MEASURED_ONLY: ReadonlySet<string> = new Set([
+  "talentWallStateUnread",
+]);
+/** a hit's component without the state it landed in */
+const stateless = (component: string): string =>
+  component.split("|").slice(0, 3).join("|");
 
 const MIN_COMPONENTS = 3;
 const TOLERANCE_PTS = 7;
@@ -485,14 +498,40 @@ export function run(ctx: IRoundCtx): void {
       if (!miss && pl.damage.blocked > 0) blockedComponents.add(component);
       hits.push({ ms, component, ratio, ...(miss ? { fromMiss: true } : {}) });
     }
-    const readings = edgeReadings(
+    const usable = hits.filter(
       // a miss row cannot say what was blocked
-      hits.filter((h) => !h.fromMiss || !blockedComponents.has(h.component)),
-      run,
-      (ms) => !others.some(([a, b]) => ms >= a && ms <= b),
-      (ms) => !anyWall.some(([a, b]) => ms >= a && ms <= b),
-      { open: ownsOpening, close: endedInPlay },
+      (h) => !h.fromMiss || !blockedComponents.has(h.component),
     );
+    const edgeArgs = [
+      run,
+      (ms: number) => !others.some(([a, b]) => ms >= a && ms <= b),
+      (ms: number) => !anyWall.some(([a, b]) => ms >= a && ms <= b),
+      { open: ownsOpening, close: endedInPlay },
+    ] as const;
+    const readings = edgeReadings(usable, ...edgeArgs);
+    // what the hits would read with the states ignored: where that is a
+    // reading and the state split leaves none, the wall goes unjudged
+    const pooled = edgeReadings(
+      usable.map((h) => ({ ...h, component: stateless(h.component) })),
+      ...edgeArgs,
+    );
+    if (pooled.length > 0) {
+      ctx.bump("talentWallStateUnread");
+      if (readings.length === 0)
+        ctx.violate(
+          "talentWallStateUnread",
+          m[4]!,
+          at,
+          `${unit.name}#${aura}#${run[0]}`,
+          `${unit.name} ${m[4]} printed ${printed}%: no pair of hits within one state of WALL_EDGE_STATE_AURAS; across states ${pooled
+            .map(
+              (r) =>
+                `${Math.round(r.reduction * 100)}% at its ${r.edge === "open" ? "start" : "end"} (${r.components} components)`,
+            )
+            .join(", ")} — not a reading`,
+          line,
+        );
+    }
     if (readings.length === 0) continue;
     const off = readings.filter(
       (r) => Math.abs(Math.round(r.reduction * 100) - printed) > TOLERANCE_PTS,
