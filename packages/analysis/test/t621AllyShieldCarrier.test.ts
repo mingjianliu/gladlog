@@ -191,6 +191,26 @@ describe("T621 队友的盾由按键的载体光环铺出来", () => {
     );
   });
 
+  it("按键后先上过又掉了的载体:之后重列批次里的那一份不算这次按键的", () => {
+    // pressed 0, up 4 s, off 5 s, listed again in a batch 10 s
+    const u = ally(
+      [
+        aura(CARRIER, A, 4000),
+        aura(CARRIER, R, 5000),
+        ...["1", "2", "3", "4", "5", "6", "7", "8"].map((id) => ({
+          ...aura(id, A, 10_000),
+          srcUnitId: "ally",
+        })),
+        aura(CARRIER, A, 10_000),
+        aura(CARRIER, R, 20_000),
+      ],
+      [12_100],
+    );
+    expect(allyShieldCarrierSpansMs(u, paladin([[0, "ally"]]), SHIELD)).toEqual(
+      [],
+    );
+  });
+
   it("落地那一毫秒里、排在它后面的 REMOVED 是这一段的结束", () => {
     const line = (r: ReturnType<typeof aura>, lineIndex: number) => ({
       ...r,
@@ -269,6 +289,59 @@ describe("T621 队友的盾由按键的载体光环铺出来", () => {
       { fromMs: T + 94_000, toMs: T + 95_000 },
       { fromMs: T + 100_000, toMs: T + 110_000 },
     ]);
+  });
+
+  it("重新列出的寒冰护体:吸收和重列之间按了一次,之前那次吸收照样算在内", () => {
+    // an absorb 94 s, pressed 98 s, listed again in a batch 100 s
+    const ICE = "11426";
+    const self = (id: string, event: LogEvent, ms: number) => ({
+      spellId: id,
+      srcUnitId: "mage",
+      destUnitId: "mage",
+      timestamp: T + ms,
+      logLine: { event, timestamp: T + ms },
+    });
+    const mage = {
+      id: "mage",
+      spellCastEvents: [
+        {
+          spellId: ICE,
+          destUnitId: "mage",
+          logLine: {
+            event: LogEvent.SPELL_CAST_SUCCESS,
+            timestamp: T + 98_000,
+          },
+        },
+      ],
+      absorbsIn: [
+        {
+          spellId: ICE,
+          srcUnitId: "mage",
+          absorbedAmount: 5000,
+          timestamp: T + 94_000,
+          logLine: { timestamp: T + 94_000 },
+        },
+      ],
+      auraEvents: [
+        ...["1", "2", "3", "4", "5", "6", "7", "8"].map((id) =>
+          self(id, A, 100_000),
+        ),
+        self(ICE, A, 100_000),
+        self(ICE, R, 110_000),
+      ],
+    } as never;
+    const spans = ownPressedShieldSpansMs(
+      mage,
+      ICE,
+      T + 94_000,
+      T + 110_000,
+      mage,
+      T + 100_000,
+    );
+    expect(
+      spans.some((o) => o.fromMs <= T + 94_000 && o.toMs >= T + 94_000),
+    ).toBe(true);
+    expect(spans.some((o) => o.toMs === T + 110_000)).toBe(true);
   });
 
   it("自己身上的盾不走载体这条路", () => {

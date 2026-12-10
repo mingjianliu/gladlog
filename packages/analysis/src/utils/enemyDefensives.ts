@@ -467,21 +467,31 @@ export function allyShieldCarrierSpansMs(
     );
     // …or, for a press aimed at the holder, the row the holder came back
     // into view with
-    const relisted =
-      seen || c.destUnitId !== holder.id
+    // into view with — the first the log says of a carrier on the holder
+    // after the press: one that went up and came off before the batch was
+    // not this batch's (codex 85-tk-L13-T621-2 #2: pressed 10 s, up 14 s,
+    // off 15 s, listed again 20 s credited a run at 22 s)
+    const firstAfter = seen
+      ? undefined
+      : [...onHolder]
+          .sort((x, y) => x.logLine.timestamp - y.logLine.timestamp)
+          .find((a) => a.logLine.timestamp > pressMs);
+    const relistedLifeS =
+      firstAfter?.spellId === undefined
         ? undefined
-        : ups.find((a) => {
-            const lifeS = buffFullDurationForCaster(a.spellId!, undefined);
-            return (
-              a.logLine.timestamp > pressMs &&
-              lifeS !== undefined &&
-              a.logLine.timestamp <= pressMs + lifeS * 1000 &&
-              isResyncBatchAt(
-                holder as Pick<ICombatUnit, "id" | "auraEvents">,
-                a.logLine.timestamp,
-              )
-            );
-          });
+        : buffFullDurationForCaster(firstAfter.spellId, undefined);
+    const relisted =
+      firstAfter &&
+      c.destUnitId === holder.id &&
+      ups.includes(firstAfter) &&
+      relistedLifeS !== undefined &&
+      firstAfter.logLine.timestamp <= pressMs + relistedLifeS * 1000 &&
+      isResyncBatchAt(
+        holder as Pick<ICombatUnit, "id" | "auraEvents">,
+        firstAfter.logLine.timestamp,
+      )
+        ? firstAfter
+        : undefined;
     const land = seen ?? relisted;
     if (!land) continue;
     const fromMs = land.logLine.timestamp;
@@ -698,10 +708,16 @@ export function ownPressedShieldSpansMs(
     // run out by the re-listing, leaves the re-listed stretch to stand for
     // itself (codex 85-tk-L13-T621-1 #3: pressed 35 s, an absorb 94 s,
     // listed again 100 s, removed 110 s read [94, 95] alone).
+    // …and a press between the earlier absorb and the re-listing covers
+    // the re-listing, not the absorb before it (codex 85-tk-L13-T621-2 #3:
+    // an absorb 94 s, pressed 98 s, listed again 100 s lost the 94 s)
     const startCovered = out.some((o) => o.fromMs <= runStartMs);
+    const loggedCovered = out.some(
+      (o) => o.fromMs <= loggedStartMs && loggedStartMs <= o.toMs,
+    );
     if (
       presses.length > 0 &&
-      !out.some((o) => o.fromMs <= loggedStartMs && loggedStartMs <= o.toMs) &&
+      !(startCovered && loggedCovered) &&
       isResyncBatchAt(
         holder as Pick<ICombatUnit, "id" | "auraEvents">,
         loggedStartMs,

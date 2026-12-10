@@ -136,6 +136,9 @@ export function shieldDefenseless(
     ctx.bump(check);
     const fromMs = ctx.start + (span[0]! + 1) * 1000;
     const toMs = ctx.start + span[1]! * 1000;
+    // one `stolen` a shield a span: an absorb before the re-stated row
+    // reads the same run as the ones after it
+    const stolenSeen = new Set<string>();
     for (const r of (u.absorbsIn ?? []) as any[]) {
       if (ev(r) !== undefined && ev(r) !== ABSORBED) continue;
       const t = tsOf(r);
@@ -156,15 +159,30 @@ export function shieldDefenseless(
             makers.has(String(c.spellId)) &&
             Math.abs(tsOf(c) - tsOf(a)) <= SAVE_CAST_AURA_PAIR_S * 1000,
         );
-      const runStart = ((u.auraEvents ?? []) as any[])
-        .filter(
+      const starts = ((u.auraEvents ?? []) as any[]).filter(
+        (a) =>
+          String(a.spellId) === id &&
+          a.srcUnitId === caster.id &&
+          (ev(a) === APPLIED || pressedRefresh(a)),
+      );
+      // …or, for an absorb before the run's first logged row, the row the
+      // log re-stated the shield with after it — the start the product
+      // moves back to this absorb (codex 85-tk-L13-T621-2 #1: carrier
+      // 10.020, absorb 12.010, shield listed again 13.600 s)
+      const runStart =
+        starts.filter((a) => tsOf(a) <= t).pop() ??
+        starts.find(
           (a) =>
-            String(a.spellId) === id &&
-            a.srcUnitId === caster.id &&
-            (ev(a) === APPLIED || pressedRefresh(a)) &&
-            tsOf(a) <= t,
-        )
-        .pop();
+            isResyncBatchAt(u, tsOf(a)) &&
+            !((u.auraEvents ?? []) as any[]).some(
+              (r) =>
+                String(r.spellId) === id &&
+                r.srcUnitId === caster.id &&
+                ev(r) === REMOVED &&
+                tsOf(r) >= t &&
+                tsOf(r) < tsOf(a),
+            ),
+        );
       if (!runStart) continue;
       // fact11 D19: the run began no later than the shield's first absorb
       // for u since the shield last came off u — an APPLIED the log wrote
@@ -206,6 +224,8 @@ export function shieldDefenseless(
         side === "other" &&
         isStolenAuraAcquisition(u, id, startMs, tsOf(runStart))
       ) {
+        if (stolenSeen.has(id)) continue;
+        stolenSeen.add(id);
         ctx.violate(
           check,
           "stolen",
