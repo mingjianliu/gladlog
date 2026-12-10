@@ -1327,9 +1327,15 @@ export function missedCleanseEvents(
     units: roundUnitsForPurge,
     roundEndAtMs: roundEndForPurge,
   };
-  const inHand = (u: any, w: (typeof windows)[number]): readonly string[] =>
+  const inHand = (
+    u: ICombatUnit,
+    w: (typeof windows)[number],
+  ): readonly string[] =>
     removalIdsInHandForWindow(u, w, round);
-  const canRemoveNow = (u: any, w: (typeof windows)[number]): boolean =>
+  const canRemoveNow = (
+    u: ICombatUnit,
+    w: (typeof windows)[number],
+  ): boolean =>
     canRemoveAtWindow(u, w, round);
   return windows
     .filter(
