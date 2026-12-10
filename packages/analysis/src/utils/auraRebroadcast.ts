@@ -523,12 +523,14 @@ export function withReapplicationRefreshes<
       if (!a.spellId || !REAPPLYING_HIT_IDS_BY_AURA[a.spellId]) continue;
       const ev = a.logLine.event;
       if (ev === LogEvent.SPELL_AURA_REMOVED) {
-        if (!openNow.get(keyOf(a))) closesNothing.add(a);
+        const hadOwn = !!openNow.get(keyOf(a));
+        if (!hadOwn) closesNothing.add(a);
         openNow.set(keyOf(a), false);
         // a close the log wrote with no source closes the unit's one open
         // copy, whoever applied it — as the builder pairs it (codex
-        // 85-tk-L13-T540-2 #2)
-        if (!a.srcUnitId) {
+        // 85-tk-L13-T540-2 #2) — when it had no copy of its own to close
+        // (85-tk-L13-T540-3 #2)
+        if (!a.srcUnitId && !hadOwn) {
           const mine = `${a.spellId}|`;
           const open = [...openNow].filter(
             ([k, up]) =>

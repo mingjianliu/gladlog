@@ -413,6 +413,33 @@ describe("T540 — review round 1 (codex 85-tk-L13-T540-1)", () => {
     });
     expect(span(ivs, AGONY)).toEqual([[90, 155.4, true]]);
   });
+  it("第三轮 #1 上一段的按键不算进下一段:下一段的静默重按照样续", () => {
+    // applied 30, removed 40; applied 90 (ends 108), pressed 102 → 125.4
+    const lock = makeUnit("w", {
+      spellCastEvents: [30, 90, 102].map((s) =>
+        makeSpellCastEvent(AGONY, at(s), "t1", "Target", "w"),
+      ),
+    });
+    const target = makeUnit("t1", {
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, AGONY, at(30), "w", "t1"),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, AGONY, at(40), "w", "t1"),
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, AGONY, at(90), "w", "t1"),
+      ],
+      damageIn: [32, 34, 92, 100, 104, 109.7].map((s) =>
+        periodic(AGONY, "w", s),
+      ),
+    } as never);
+    const combat = {
+      startTime: T0,
+      endTime: at(300),
+      units: { t1: target, w: lock },
+    };
+    const ivs = buildAuraIntervals(target, combat).filter(
+      (iv) => iv.spellId === AGONY,
+    );
+    expect(ivs.map((iv) => iv.toS)).toEqual([40, 125.4]);
+  });
   it("#2 推算出的到期不是「看见还在」:carriedToMs 停在最后一跳", () => {
     const [iv] = agony({ presses: [102], ticks: [100, 108.5, 109.7] });
     expect(iv!.toS).toBeCloseTo(125.4, 3);
@@ -514,6 +541,38 @@ describe("T540 — review round 1 (codex 85-tk-L13-T540-1)", () => {
       [10, 18, false],
       [22, 30, false],
     ]);
+  });
+  it("第三轮 #2 没写来源的结束行有自己的那一份可关:不连带关掉别人的", () => {
+    const anon = (e: LogEvent, sec: number) => ({
+      ...makeAuraEvent(e, RUNE, at(sec), "src", "t1"),
+      srcUnitId: "",
+      srcUnitName: "",
+    });
+    const rows = [
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, RUNE, at(10), "src", "t1"),
+      anon(LogEvent.SPELL_AURA_APPLIED, 14),
+      anon(LogEvent.SPELL_AURA_REMOVED, 18),
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, RUNE, at(22), "src", "t1"),
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, RUNE, at(22), "src", "t1"),
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, RUNE, at(30), "src", "t1"),
+    ];
+    const hit = makeDamageEvent(at(22.001), 100, "t1");
+    const target = makeUnit("t1", {
+      auraEvents: rows,
+      damageIn: [{ ...hit, spellId: "1286970", srcUnitId: "src" }],
+    } as never);
+    const combat = {
+      startTime: T0,
+      endTime: at(140),
+      units: { t1: target, src: makeUnit("src") },
+    };
+    const got = span(buildAuraIntervals(target, combat), RUNE).map(([f, t]) => [
+      f,
+      t,
+    ]);
+    expect(got).toContainEqual([10, 30]);
+    expect(got).toContainEqual([14, 18]);
+    expect(got).toHaveLength(2);
   });
   it("#5 一次命中只撑离它最近的那一行:旁边 45 ms 外的一对不算续时", () => {
     expect(

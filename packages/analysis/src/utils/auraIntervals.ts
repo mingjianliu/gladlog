@@ -898,7 +898,11 @@ export function buildAuraIntervalsUncached(
     const rowS = SILENT_REPRESS_ROW_MS / 1000;
     const steps = [
       ...o.renewedS.slice(1).map((at) => ({ at, ms: undefined })),
-      ...presses.map((ms) => ({ at: rel(ms), ms })),
+      // (this run's presses: one from before its opening row belongs to
+      // an earlier run — codex 85-tk-L13-T540-3 #1)
+      ...presses
+        .map((ms) => ({ at: rel(ms), ms }))
+        .filter((p) => p.at >= o.renewedS[0]!),
     ].sort((a, b) => a.at - b.at || (a.ms === undefined ? -1 : 1));
     let pressed = false;
     for (const { at, ms } of steps) {
