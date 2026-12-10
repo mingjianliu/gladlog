@@ -180,4 +180,43 @@ describe("hidden press capped by the caster's own copy on an ally (T550)", () =>
       ]),
     ).toBe(BATCH_MS - 1_000);
   });
+
+  it("a copy hopping off another unit is no press (codex -1b #2)", () => {
+    // 605 787ddef6 r1: Prayer of Mending off one ally, on the next 258 ms on
+    const cap = (actionOut: any[]) =>
+      sameCasterCopyCapMs(
+        { id: "rogue", actionOut } as any,
+        EVASION,
+        BATCH_MS,
+        {
+          lifeMs: 10_000,
+          pressMs: [],
+        },
+      );
+    const off = row(
+      LogEvent.SPELL_AURA_REMOVED,
+      EVASION,
+      BATCH_MS - 2_000,
+      "rogue",
+      "ally-2",
+    );
+    expect(cap([off, copyOnAlly(BATCH_MS - 1_742)])).toBe(BATCH_MS);
+    // more than a hop after it: a press of its own
+    expect(cap([off, copyOnAlly(BATCH_MS - 500)])).toBe(BATCH_MS - 500);
+  });
+
+  it("a copy lost its REMOVED: it re-lists for no longer than the aura's life (codex -1b #4)", () => {
+    const cap = (firstMs: number) =>
+      sameCasterCopyCapMs(
+        {
+          id: "rogue",
+          actionOut: [copyOnAlly(firstMs), copyOnAlly(BATCH_MS - 5_000)],
+        } as any,
+        EVASION,
+        BATCH_MS,
+        { lifeMs: 10_000, pressMs: [] },
+      );
+    expect(cap(BATCH_MS - 14_000)).toBe(BATCH_MS);
+    expect(cap(BATCH_MS - 16_000)).toBe(BATCH_MS - 5_000);
+  });
 });

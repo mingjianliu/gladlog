@@ -438,14 +438,18 @@ function hiddenPressAtRelisting(ctx: IRoundCtx): void {
         );
         const life = hiddenAuraLifeMs(String(anchor.spellId), u, ms);
         if (!end || !Number.isFinite(life)) continue;
-        const ran = tsOf(end) - ms;
+        // the aura found at the batch, its run measured from the instant the
+        // ledger dates the press (`pressMs`; codex 85-tk-L11-T550-1b #3: 605
+        // 5ed2de5a, a Roar dated 1.292 and gone at 9.294 read 3.1 s from
+        // its 6.225 batch)
+        const ran = tsOf(end) - r.pressMs;
         if (ran >= life - SHORT_BY_MS) continue;
         ctx.violate(
           HP,
           name,
           ms,
           factId,
-          `${u.name} ${name} dated ${at} by its re-listing; aura ${anchor.spellId} ended ${sec(ran)}s later of ${sec(life - 1000)}s — pressed about ${sec(life - 1000 - ran)}s earlier, unless it ended early`,
+          `${u.name} ${name} dated ${fmtS((r.pressMs - ctx.start) / 1000)} by its re-listing; aura ${anchor.spellId} ended ${sec(ran)}s later of ${sec(life - 1000)}s — pressed about ${sec(life - 1000 - ran)}s earlier, unless it ended early`,
         );
       }
     }

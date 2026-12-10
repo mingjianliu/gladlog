@@ -253,6 +253,11 @@ export function castlessImmunityPressesMs(
 /** A press row this close to the aura is the aura's own press, not a lost
  * one. */
 const PRESS_ROW_PAIR_MS = 1000;
+/** How soon after a copy of the caster's aura comes off one unit an APPLIED
+ * of it on another is that copy moving on, not a press (Prayer of Mending's
+ * bounce: 605 787ddef6 r1, off one ally at 11.566 and on the next at 11.824
+ * — codex 85-tk-L11-T550-1b #2). */
+const COPY_HOP_MS = 1000;
 /** A carrier's press row beside the aura it put up: the same instant, the
  * rows' own order apart (Divine Hymn's cast 1 ms after its Guardian Spirit,
  * b81efd46 r1). */
@@ -863,13 +868,17 @@ export function chargelessOwnAuraMs(
  * REMOVED since its earlier APPLIED) is that copy's, not a press's (codex
  * 85-tk-L11-T550-1 #1: 1215 dac75479 r6, Dream Breath logged at 16.071 and
  * on the ally at 16.072, re-listed in the ally's 18.993 batch — the
- * caster's 25.118 batch was dated 18.993). `batchMs` when there is none.
+ * caster's 25.118 batch was dated 18.993) — for no longer than the aura's
+ * life (a lost REMOVED; codex 1b #4); and that is no hop of a copy off
+ * another unit (`COPY_HOP_MS`; codex 1b #2: a Prayer of Mending bounce
+ * dated a spend the log never had). `batchMs` when there is none.
  * 04941e19 0:03: Stampeding Roar 77764 on an ally from the druid at
  * 0:00.311, the druid's own copy listed at 0:03.661, all three removed
  * together at 0:08.317.
  */
 export function sameCasterCopyCapMs(
-  unit: Pick<ICombatUnit, "id"> & Partial<Pick<ICombatUnit, "actionOut">>,
+  unit: Pick<ICombatUnit, "id"> &
+    Partial<Pick<ICombatUnit, "actionOut" | "auraEvents">>,
   auraId: string,
   batchMs: number,
   opts: {
@@ -889,21 +898,43 @@ export function sameCasterCopyCapMs(
       (b.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
         b.logLine.event === LogEvent.SPELL_AURA_REMOVED),
   );
-  /** an APPLIED on `dest` before `b` with no REMOVED there since */
+  /** an APPLIED on `dest` inside the aura's life before `b` with no
+   * REMOVED there since */
   const relisting = (b: (typeof copies)[number]): boolean => {
-    let up = false;
+    let upAt: number | undefined;
     for (const c of copies) {
-      if (c === b) return up;
+      if (c === b)
+        return upAt !== undefined && b.logLine.timestamp - upAt <= opts.lifeMs;
       if (c.destUnitId !== b.destUnitId) continue;
-      up = c.logLine.event === LogEvent.SPELL_AURA_APPLIED;
+      upAt =
+        c.logLine.event === LogEvent.SPELL_AURA_APPLIED
+          ? c.logLine.timestamp
+          : undefined;
     }
     return false;
   };
+  // a copy of the caster's coming off any unit, the caster's own included
+  const offAt = [
+    ...copies.filter((c) => c.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+    ...(unit.auraEvents ?? []).filter(
+      (a) =>
+        a.spellId === auraId &&
+        a.srcUnitId === unit.id &&
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED,
+    ),
+  ].map((c) => ({ ms: c.logLine.timestamp, dest: c.destUnitId }));
+  const hop = (b: (typeof copies)[number]): boolean =>
+    offAt.some(
+      (o) =>
+        o.dest !== b.destUnitId &&
+        o.ms <= b.logLine.timestamp &&
+        b.logLine.timestamp - o.ms <= COPY_HOP_MS,
+    );
   for (const b of copies) {
     if (b.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
     const t = b.logLine.timestamp;
     if (t < lo || t >= best) continue;
-    if (relisting(b)) continue;
+    if (relisting(b) || hop(b)) continue;
     if (opts.pressMs.some((p) => p >= t - PRESS_ROW_PAIR_MS && p <= batchMs))
       continue;
     best = t;
