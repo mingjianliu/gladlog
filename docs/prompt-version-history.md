@@ -9894,3 +9894,32 @@ ledger presses -> 0, no rendered line). Eval: scan5 t318 reads Chi
 Torpedo as off the global cooldown and judges a re-press without later
 triggers (T537). Dead code: formatEnemyCDTimelineForContext removed
 (T636, R192).
+
+v727 (2026-12-10; pipeline B290: T511 T577 T578 T580 T581 T582 T590 T592
+T619 T620 T632 T641 T642 T643 T648 T652 T653): KILL ATTEMPTS: the
+`FAILED: not enough damage (<shield> absorbed Nk)` clause never names
+Tranquility, whose healing is logged as absorbs (T511, R147 / R168; 1215 3
+lines, 605 0), and one shield logged under two aura ids (Chi Cocoon 406220
+and 1260681) is one entry with its amounts summed and the 50k floor read on
+the sum (T653; doubled clauses 605 1 -> 0). Desktop: the stats table reads
+the kit's CC seconds (overlapping controls once, dispel-backlash silences
+out; T592, GH #252, 490 of the cover set's rows move); a fully decided 3-3
+Solo Shuffle lobby is a Draw (parser, T619, R172; 206 of 746 r2100 lobbies)
+and reads as even on the dashboard, the stats notebook and the match list,
+which gains a Draw filter (T620, T652, R211); a recording light in the top
+bar and a "played without recording" banner (T580); advanced-logging help
+in onboarding and the replay empty state (T581); first-visit tips on the
+report and replay (T582); API-key onboarding in Settings and a no-AI note in
+the AI panel (T641, R200); Settings -> Storage frees only data the app
+rebuilds, never raw.txt (T642, R202); the no-candidates text says "no one on
+your team died" (T632, R186); WoW folder auto-detection scans every drive
+and reads .flavor.info (T577); the main window refuses navigation away from
+the app (T578). Eval / docs: scan5 t318 counts only DB2 on-GCD casts as
+starting the global cooldown and sets aside a queued press (T590); explore
+tests skip an empty local library (T648); the parallel-sessions skill names
+the pipeline's worktree setup (T643).
+Corrections to v726 (codex 80-WSL-B289-1): a Voidrush Collapsing Star takes
+10 s off the running Voidblade / Pierce the Veil pool (a late Star makes it
+ready at the Star), not "20 s after" it; T528 also moves derived kick facts
+such as kickersInRange, not only range values (the 145 | 164 rows stand);
+Lead the Charge's 3 s applies only with the Divine Steed within 12 yd.
