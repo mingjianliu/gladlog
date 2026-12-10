@@ -63,4 +63,38 @@ describe("首次进入小提示(T582)", () => {
     expect(screen.queryByTestId("coach-report")).toBeNull();
     expect(screen.queryByTestId("coach-replay")).toBeNull();
   });
+
+  it("关掉再打开(回放切出纯地图又切回)→ 卡按存下的状态出现", () => {
+    const { rerender } = render(<CoachMarks view="report" enabled={false} />);
+    expect(screen.queryByTestId("coach-report")).toBeNull();
+    rerender(<CoachMarks view="report" enabled />);
+    expect(screen.getByTestId("coach-report")).toBeTruthy();
+  });
+
+  // last in the file: a dismissal that could not be saved holds for the rest
+  // of the session (module state)
+  it("存不进 localStorage 时「知道了」本次会话内仍然有效(review #7)", () => {
+    const real = localStorage.setItem;
+    Object.defineProperty(localStorage, "setItem", {
+      configurable: true,
+      value: () => {
+        throw new DOMException("full", "QuotaExceededError");
+      },
+    });
+    try {
+      const { unmount } = render(<CoachMarks view="replay" enabled />);
+      fireEvent.click(
+        screen.getByTestId("coach-replay").querySelector("button")!,
+      );
+      expect(screen.queryByTestId("coach-replay")).toBeNull();
+      unmount();
+      render(<CoachMarks view="replay" enabled />);
+      expect(screen.queryByTestId("coach-replay")).toBeNull();
+    } finally {
+      Object.defineProperty(localStorage, "setItem", {
+        configurable: true,
+        value: real,
+      });
+    }
+  });
 });

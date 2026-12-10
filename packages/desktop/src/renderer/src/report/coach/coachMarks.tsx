@@ -13,13 +13,24 @@ import { useT } from "../../i18n/LangProvider";
 export type CoachView = "report" | "replay";
 
 export const COACH_TIPS: Record<CoachView, MessageKey[]> = {
-  report: ["report.coach.deaths", "report.coach.bands", "report.coach.drag"],
+  report: [
+    "report.coach.deaths",
+    "report.coach.bands",
+    "report.coach.drag",
+    "report.coach.stats",
+  ],
   replay: ["report.coach.chips", "report.coach.casts"],
 };
 
 const storageKey = (view: CoachView) => `gladlog.coachMarks.${view}`;
 
+/** Views dismissed in this session whose "seen" could not be written (a
+ * full or refused localStorage): "Got it" still holds until the app
+ * restarts (T582 review #7). */
+const dismissedUnsaved = new Set<CoachView>();
+
 function seen(view: CoachView): boolean {
+  if (dismissedUnsaved.has(view)) return true;
   try {
     return localStorage.getItem(storageKey(view)) === "1";
   } catch {
@@ -31,7 +42,7 @@ function markSeen(view: CoachView): void {
   try {
     localStorage.setItem(storageKey(view), "1");
   } catch {
-    /* no storage */
+    dismissedUnsaved.add(view);
   }
 }
 
@@ -43,8 +54,10 @@ export function markAllCoachMarksSeen(): void {
 
 /**
  * The view's coach-mark card, once: nothing when `enabled` is false (only
- * the app shell turns them on), when this view's marks were dismissed
- * before, or after "Got it".
+ * the app shell turns them on — and the views turn it off where the controls
+ * a tip names are not drawn), when this view's marks were dismissed before,
+ * or after "Got it". "Seen" is read on each render, so a card switched off
+ * and on again (the replay's map-only layout) follows the stored state.
  */
 export function CoachMarks({
   view,
@@ -54,8 +67,8 @@ export function CoachMarks({
   enabled: boolean;
 }) {
   const { t } = useT();
-  const [open, setOpen] = useState(() => enabled && !seen(view));
-  if (!enabled || !open) return null;
+  const [, setDismissed] = useState(false);
+  if (!enabled || seen(view)) return null;
   return (
     <div className="rpt-coach" role="note" data-testid={`coach-${view}`}>
       <span className="rpt-coach-title">{t("report.coach.title")}</span>
@@ -68,7 +81,7 @@ export function CoachMarks({
         type="button"
         onClick={() => {
           markSeen(view);
-          setOpen(false);
+          setDismissed(true);
         }}
       >
         {t("report.coach.gotIt")}

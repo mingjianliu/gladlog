@@ -334,9 +334,10 @@ export const enReportCards = {
   "report.shuffle.pillLoss": " · L",
   "report.coach.title": "Tips",
   "report.coach.deaths": "Click a death marker on the timeline to open that death's recap.",
-  "report.coach.bands": "Click a shaded band on the timeline to watch that moment in the replay.",
-  "report.coach.drag": "Drag across the timeline to focus the numbers on that stretch of the match.",
+  "report.coach.bands": "Click a full-height burst or vulnerability band on the timeline to watch that moment in the replay; the thin shaded pressure strip selects its time span instead.",
+  "report.coach.drag": "Drag across the timeline to narrow the meters (Stats included) and the mistake list to that stretch; the match overview keeps its whole-match counts.",
+  "report.coach.stats": "The meters' Stats mode lists each player's interrupts, crowd control and dispels.",
   "report.coach.chips": "Click a player's name above the cast lanes to show or hide their lane.",
-  "report.coach.casts": "Click a cast in a lane to jump the replay to it.",
+  "report.coach.casts": "Click a row in a cast lane to jump the replay to the cast that starts the row.",
   "report.coach.gotIt": "Got it",
 };

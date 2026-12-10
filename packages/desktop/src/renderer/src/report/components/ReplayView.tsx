@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { MessageKey } from "../../../../shared/i18n";
 import { AdvancedLoggingHelp } from "../../components/AdvancedLoggingHelp";
 import { useT } from "../../i18n/LangProvider";
+import { CoachMarks } from "../coach/coachMarks";
 import arenaFloorsJson from "../data/arenaFloors.json";
 import { arenaMap, arenaPx, arenaToPx } from "../data/arenaMaps";
 import { classColor, classGlyph, specIconName } from "../data/gameConstants";
@@ -83,8 +84,11 @@ export function ReplayView({
   onMomentDive,
   deathRecaps,
   finish,
+  coachMarks,
 }: {
   source: ReportSource;
+  /** The first-visit tips card (T582): on in the app shell only */
+  coachMarks?: boolean;
   /** The header's finish death (MatchReport's `finishDeath` pick: user
    * ruling R161, pipeline T521): "watch the death" jumps to this death —
    * its unit, its instant — and is shown only when that unit has a track
@@ -417,6 +421,9 @@ export function ReplayView({
 
   return (
     <div className="rpt-replay">
+      {/* T582 review #5: the chip and cast tips need the lanes — none in
+          the map-only layout */}
+      {mode !== "map" && <CoachMarks view="replay" enabled={!!coachMarks} />}
       <div className="rpt-replay-layout-seg rpt-mode-seg">
         {LAYOUT_MODES.map(([value, label]) => (
           <button

@@ -1122,7 +1122,8 @@ export function MatchReport({
         {view === "report" && !L1 && (
           <ReportBodySkeleton teamSizes={skeletonTeamSizes} />
         )}
-        {view === "report" && L1 && (
+        {/* T582 review #1: at L2, with the death recaps a marker click opens */}
+        {view === "report" && L2 && (
           <CoachMarks view="report" enabled={coachMarks} />
         )}
         {view === "report" && L1 && (
@@ -1407,9 +1408,6 @@ export function MatchReport({
           />
         )}
         {view === "replay" && (
-          <CoachMarks view="replay" enabled={coachMarks} />
-        )}
-        {view === "replay" && (
           <ReplayView
             source={source}
             seekReq={seekReq}
@@ -1419,6 +1417,7 @@ export function MatchReport({
             onMomentDive={handleMomentDive}
             deathRecaps={deathRecaps}
             finish={lastDeath}
+            coachMarks={coachMarks}
           />
         )}
         {/* not gated on `timeline`: a round switch restarts the staged fill

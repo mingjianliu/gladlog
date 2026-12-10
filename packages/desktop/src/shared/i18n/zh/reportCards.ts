@@ -315,9 +315,10 @@ export const zhReportCards = {
   "report.shuffle.pillLoss": " · 负",
   "report.coach.title": "小提示",
   "report.coach.deaths": "点时间轴上的阵亡标记,打开那次阵亡的复盘。",
-  "report.coach.bands": "点时间轴上的阴影区,回放跳到那一刻。",
-  "report.coach.drag": "在时间轴上拖出一段,数字只统计那一段。",
+  "report.coach.bands": "点时间轴上贯穿全高的爆发或易伤色带,回放跳到那一刻;细的压力阴影条则是选中那一段时间。",
+  "report.coach.drag": "在时间轴上拖出一段,榜单(含「统计」)和失误列表只算这一段;比赛概览仍是整场的数。",
+  "report.coach.stats": "榜单的「统计」模式列出每名玩家的打断、控制和驱散。",
   "report.coach.chips": "点施法泳道上方的玩家名,显示或隐藏这名玩家的泳道。",
-  "report.coach.casts": "点泳道里的一次施法,回放跳到那一下。",
+  "report.coach.casts": "点泳道里的一行施法,回放跳到这一行开头的那次施法。",
   "report.coach.gotIt": "知道了",
 };
