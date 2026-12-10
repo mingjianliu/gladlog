@@ -199,9 +199,24 @@ for (const f of files) {
       for (const e of unit.auraEvents ?? []) {
         if (e.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
         if (!e.spellId || e.destUnitId !== unit.id) continue;
-        const casts = targetCasts.get(e.srcUnitId ?? "");
-        if (!casts) continue;
         const t = e.logLine.timestamp as number;
+        // the row's own source, or for a source-less row the player who
+        // pressed it (codex 85-tk-L13-T594-1 #1: Anti-Magic Zone's 145629
+        // never became 51052's alias and the scan measured another aura)
+        const casts =
+          targetCasts.get(e.srcUnitId ?? "") ??
+          targetCasts.get(
+            casterUnitOfAuraRow(
+              legacy.units as Record<
+                string,
+                { id: string; info?: unknown; ownerId?: string }
+              >,
+              e.srcUnitId,
+              e.spellId,
+              t,
+            )?.id ?? "",
+          );
+        if (!casts) continue;
         for (const c of casts) {
           if (t < c.t || t > c.t + 300) continue;
           const m = coApplied.get(c.id) ?? new Map<string, number>();

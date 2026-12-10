@@ -363,7 +363,12 @@ function perAppRuns(
       const srcId = r.srcUnitId;
       const t = r.toMs;
       const o = { t: r.fromMs };
-      const src = casterUnitOf(legacy.units, srcId);
+      // a source-less zone is its presser's row, as in the cell report
+      // below (codex 85-tk-L13-T594-1 #2: `--per-app 145629` emitted no row
+      // for the applications `--detail` counted)
+      const src =
+        casterUnitOfAuraRow(legacy.units, srcId, spellId, r.fromMs) ??
+        casterUnitOf(legacy.units, srcId);
       if (!src?.info) continue;
       const cut =
         legacy.endTime - t < 1000 ||
