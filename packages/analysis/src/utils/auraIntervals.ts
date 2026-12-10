@@ -23,6 +23,7 @@ import {
   PANDEMIC_CARRY_SHARE,
 } from "./buffDuration";
 import type { CastParamCaster } from "./castParam";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { ccFullDurationForCaster } from "./ccDuration";
 import {
   chargelessOwnAuraMs,
@@ -1171,12 +1172,26 @@ export function buildAuraIntervalsUncached(
       // The 74.479 s cast in beb7317a r1 went to a different player.
       // Preserve same-target and targetless/unknown casts as split evidence.
       const presses = caster?.spellCastEvents ?? [];
+      // A cast the run's last anchor row (its APPLIED or REFRESH) already
+      // answers is no evidence of another press (codex 85-tk-L2-T539-1 #1:
+      // 4bba0c31, the 548.310 s cast and its native REFRESH, then a re-list
+      // at 549.201 s split the copy; the REMOVED at 561.010 s closes the
+      // original one). The anchor row may lead its cast row by the cast-row
+      // lag.
+      const anchorMs =
+        existing === undefined
+          ? -Infinity
+          : combat.startTime +
+            existing.lastSeenS * 1000 +
+            AURA_BEFORE_CAST_ROW_MAX_MS;
       const castRows = fullRefresh
         ? presses.filter(
             (c) =>
-              !c.destUnitId ||
-              c.destUnitId === unit.id ||
-              !(combat.units?.[c.destUnitId] ?? casterOf(c.destUnitId))?.info,
+              c.logLine.timestamp > anchorMs &&
+              (!c.destUnitId ||
+                c.destUnitId === unit.id ||
+                !(combat.units?.[c.destUnitId] ?? casterOf(c.destUnitId))
+                  ?.info),
           )
         : presses;
       const rebroadcast =
@@ -1319,7 +1334,14 @@ export function buildAuraIntervalsUncached(
       if (existing) {
         const blaze = existing.empyrealBlaze;
         if (blaze) {
-          const previous = blaze.capsS[blaze.capsS.length - 1];
+          // after a refresh priced at the base length (a late one), the
+          // run's cap is that anchor's own, not none (codex 85-tk-L2-T539-1
+          // #2: efc489ee, a late REFRESH at 117.855 s, the next at 119.156 s)
+          const last = blaze.capsS[blaze.capsS.length - 1];
+          const lastD =
+            last === undefined ? capDuration(id, existing, a.srcUnitId) : null;
+          const previous =
+            last ?? (lastD === null ? undefined : existing.lastSeenS + lastD);
           nativeHolyFireRefreshes ??= new Set(
             unit.auraEvents.filter(
               (r) =>

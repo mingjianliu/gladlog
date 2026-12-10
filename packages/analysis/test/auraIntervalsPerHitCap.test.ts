@@ -337,6 +337,19 @@ describe("Holy Fire extends an observed Empyreal Blaze copy (GH #251, T332)", ()
     expect(iv).toMatchObject({ fromS: 50, toS: 62, inferredEnd: true });
   });
 
+  it("does not split the copy at a re-list beside the cast its own refresh answered (codex 85-tk-L2-T539-1 #1, 4bba0c31)", () => {
+    const iv = replay({
+      rows: [applied(50), refreshed(51.302), applied(52.193), removed(64.002)],
+      casts: [cast(50, "enemy-1"), cast(51.302, "enemy-1")],
+    });
+    expect(iv.map(({ fromS, toS }) => [fromS, toS])).toEqual([[50, 64.002]]);
+  });
+
+  it("extends from a late refresh's base cap on the next native refresh (codex 85-tk-L2-T539-1 #2, efc489ee)", () => {
+    const [iv] = replay({ rows: [applied(50), refreshed(58), refreshed(60)] });
+    expect(iv).toMatchObject({ fromS: 50, toS: 72, inferredEnd: true });
+  });
+
   it("does not extend an orphan or expired refresh, or infer uptime after a death", () => {
     expect(replay({ rows: [refreshed(63.972)] })[0]?.toS).toBeCloseTo(70.972);
     expect(replay({ rows: [applied(50), refreshed(58)] })[0]?.toS).toBe(65);
