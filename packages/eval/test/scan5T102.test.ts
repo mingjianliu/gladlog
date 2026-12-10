@@ -166,6 +166,22 @@ describe("resCcConcurrentDropped", () => {
     expect(scan(10, "1/Frost Nova-3s[root]", u, threes)).toBe(0);
   });
 
+  it("the round's end marker reads as the seconds to the round's end, not NaN (codex 85-tk-L11-T555-1 #6)", () => {
+    const u = {
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, FROST_NOVA, "Frost Nova", 8, "e1"),
+        aura(LogEvent.SPELL_AURA_REMOVED, FROST_NOVA, "Frost Nova", 11, "e1"),
+        aura(LogEvent.SPELL_AURA_APPLIED, FROST_NOVA, "Frost Nova", 9, "e2"),
+        aura(LogEvent.SPELL_AURA_REMOVED, FROST_NOVA, "Frost Nova", 11.9, "e2"),
+      ],
+    };
+    expect(
+      scan(10, "1/Frost Nova-on when the round ended[root]", u, {
+        deathS: 12.5,
+      }),
+    ).toBe(0);
+  });
+
   it("a kick keeps its full lockout past the round's end (codex 85-tk-L-T102-1c #3)", () => {
     const u = { actionIn: [kick("e1", 9.5, "116"), kick("e2", 9.9, "2061")] };
     expect(scan(10, "1/Wind Shear-1s[kick]", u, { deathS: 10.1 })).toBe(1);

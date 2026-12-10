@@ -14,13 +14,23 @@ const at = (s: number) => START + s * 1000;
 const POLY = "118";
 const BASH = "5211";
 
-const aura = (event: string, id: string, name: string, s: number) => ({
+const KIDNEY = "408";
+const CYCLONE = "33786";
+
+const aura = (
+  event: string,
+  id: string,
+  name: string,
+  s: number,
+  src = "e1",
+) => ({
   timestamp: at(s),
   logLine: { event, timestamp: at(s) },
   spellId: id,
   spellName: name,
-  srcUnitId: "e1",
+  srcUnitId: src,
   destUnitId: "u",
+  auraType: "DEBUFF",
 });
 const cast = (id: string, s: number) => ({
   timestamp: at(s),
@@ -103,5 +113,24 @@ describe("scan5 resCcRoundEndText control bounds (T555)", () => {
     expect(scan(25, "1/Mighty Bash-1s", auras, casts, 26.879)).toEqual([
       "seconds",
     ]);
+  });
+  it("no end row: the caster's full length, though no effect row has one (codex -1 #2)", () => {
+    // Kidney Shot applied at 30.0, no REMOVED, the round ends at 32.5
+    const auras = [aura("SPELL_AURA_APPLIED", KIDNEY, "Kidney Shot", 30)];
+    const casts = [cast(KIDNEY, 29.99)];
+    expect(scan(31, "1/Kidney Shot-1s", auras, casts, 32.5)).toEqual([
+      "seconds",
+    ]);
+    expect(
+      scan(31, "1/Kidney Shot-on when the round ended", auras, casts, 32.5),
+    ).toEqual([]);
+  });
+  it("a control reflected back onto its holder is read (codex -1 #3)", () => {
+    // 445c32d4 r4 shape: the holder's own Cyclone, logged self-applied
+    const auras = [
+      aura("SPELL_AURA_APPLIED", CYCLONE, "Cyclone", 76.9, "u"),
+      aura("SPELL_AURA_REMOVED", CYCLONE, "Cyclone", 82.9, "u"),
+    ];
+    expect(scan(79, "1/Cyclone-1s", auras, [], 79.5)).toEqual(["seconds"]);
   });
 });

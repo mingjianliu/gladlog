@@ -19,6 +19,14 @@
  * ruling A51 — 869a16c0 r2 1:06, a Polymorph recast at 67.0 s whose first cast
  * printed `-1s` to the recast).
  *
+ * A control with no end row runs its caster's full length
+ * (`ccFullDurationForCaster`, the analysis's `pendingEnd`; codex
+ * 85-tk-L11-T555-1 #2: Kidney Shot has no `spellEffectData` length and went
+ * unread), to the combat's end with none, and a re-application of it closes
+ * it no later; a control the holder's own row puts on it was reflected back
+ * (`isDrHistorySource`, ruling A52; #3: 1215 445c32d4 r4, a reflected
+ * Cyclone logged self-applied went unread).
+ *
  *  - `resCcRoundEndText`: every hard-CC / root / disarm entry of a `[RES]`
  *    `cc:` (a kick keeps its full lockout and is not read), matched by name
  *    to the unit's controls on it in the row's second. Kind `seconds`: every
@@ -29,19 +37,21 @@ import {
   RES_CC_REMAINING_RE_SRC,
   RES_CC_ROUND_END_TEXT,
 } from "@gladlog/analysis/src/context/resLedgerPrune";
-import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   dropAuraRebroadcasts,
   dropSupersededAuraBreaks,
 } from "@gladlog/analysis/src/utils/auraRebroadcast";
+import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration";
 import {
   ccRecastBetween,
   ccRecastSplitsResend,
+  isDrHistorySource,
 } from "@gladlog/analysis/src/utils/drAnalysis";
 import {
   roundEndMs,
   stillOnAtRoundEnd,
 } from "@gladlog/analysis/src/utils/roundEnd";
+import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import {
   APPLIED,
@@ -71,6 +81,7 @@ interface IControl {
 }
 
 function controlsOf(ctx: IRoundCtx, unit: any, roundEnd: number): IControl[] {
+  const endTime = Number(ctx.legacy?.endTime ?? roundEnd);
   const enemy = new Set(
     ctx.units
       .filter((u) => u.reaction !== unit.reaction)
@@ -94,13 +105,30 @@ function controlsOf(ctx: IRoundCtx, unit: any, roundEnd: number): IControl[] {
   };
   const out: IControl[] = [];
   auras.forEach((a, i) => {
-    if (ev(a) !== APPLIED || !enemy.has(a.srcUnitId)) return;
     const id = String(a.spellId ?? "");
-    const lenS = spellEffectData[id]?.durationSeconds;
+    const reflected =
+      a.srcUnitId === unit.id &&
+      unit.reaction === CombatUnitReaction.Friendly &&
+      isDrHistorySource(unit.id, a.srcUnitId, id, a.auraType);
+    if (ev(a) !== APPLIED || (!enemy.has(a.srcUnitId) && !reflected)) return;
+    const full = ccFullDurationForCaster(id, byId.get(a.srcUnitId));
+    const endOf = (fromMs: number) =>
+      full === undefined ? endTime : Math.min(endTime, fromMs + full * 1000);
     let from = tsOf(a);
     for (const r of auras.slice(i + 1)) {
       if (String(r.spellId) !== id) continue;
       const sameSrc = r.srcUnitId === a.srcUnitId;
+      if (ev(r) === APPLIED && sameSrc) {
+        // re-applied with no end row between: the first closes no later
+        const to = Math.min(tsOf(r), endOf(from));
+        out.push({
+          name: nameOf(id, a.spellName),
+          from,
+          to,
+          roundEnded: stillOnAtRoundEnd(to, true, roundEnd),
+        });
+        return;
+      }
       if (
         ev(r) === REFRESH &&
         sameSrc &&
@@ -125,8 +153,7 @@ function controlsOf(ctx: IRoundCtx, unit: any, roundEnd: number): IControl[] {
         return;
       }
     }
-    if (!lenS) return;
-    const to = from + lenS * 1000;
+    const to = endOf(from);
     out.push({
       name: nameOf(id, a.spellName),
       from,

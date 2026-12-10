@@ -197,13 +197,19 @@ export function run(ctx: IRoundCtx): void {
             (b, x) => (!b || x.iv.to > b.iv.to ? x : b),
             undefined,
           );
+        // the round's end marker reads as the seconds to the round's end
+        // (codex 85-tk-L11-T555-1 #6: as a number it was NaN, and the
+        // nearest-match fallback took the first instance)
+        const wantS =
+          en.text === RES_CC_ROUND_END_TEXT
+            ? (roundEnd - ms) / 1000
+            : renderedS(en.text);
         const pick =
           exact ??
           same.reduce<(typeof same)[number] | undefined>(
             (b, x) =>
               !b ||
-              Math.abs(leftS(x.iv) - renderedS(en.text)) <
-                Math.abs(leftS(b.iv) - renderedS(en.text))
+              Math.abs(leftS(x.iv) - wantS) < Math.abs(leftS(b.iv) - wantS)
                 ? x
                 : b,
             undefined,
