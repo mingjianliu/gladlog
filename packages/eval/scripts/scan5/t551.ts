@@ -78,13 +78,16 @@ export function run(ctx: IRoundCtx): void {
         l.slice(0, 160),
       );
     }
-    // a side the tick lists: a friends-only tick leaves the enemies out on
-    // purpose (codex 85-tk-L11-T551-1b #5)
+    // the owner's side on every tick; the other side only on a tick that
+    // lists it — a friends-only tick leaves the enemies out on purpose
+    // (codex 85-tk-L11-T551-1b #5; 1c #2: 605 4d0e0c78 r0 0:27, an
+    // enemies-only tick left the 95 % friendly Druid off)
     const sides = new Set(
       [...printedPids].map((p) => (ctx.unitOfPid(p) as any)?.reaction),
     );
+    const ownSide = (ctx.owner as any)?.reaction;
     for (const unit of ctx.players as any[]) {
-      if (!sides.has(unit.reaction)) continue;
+      if (unit.reaction !== ownSide && !sides.has(unit.reaction)) continue;
       const pid = [...printedPids].find((p) => ctx.unitOfPid(p) === unit);
       if (pid !== undefined) continue;
       const r = readAt(unit, tMs);

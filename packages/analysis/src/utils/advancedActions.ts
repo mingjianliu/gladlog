@@ -285,7 +285,8 @@ function healLoggedBetween(
  * max: `A` ≈ `B` × m1 / m0), and every old-max row between rose off `B` by at
  * least `NEITHER_SCALE_MIN_JUMP_PCT` more than the heals and hits between
  * explain, is none of `staleMaxHpNewMax`'s rows (read over the new max) and
- * is no reading `A` recovers on the old scale (codex 85-tk-L11-T551-1b #1:
+ * is no reading `A` recovers on the old scale better than on the new
+ * (codex 85-tk-L11-T551-1b #1 / 1c #1:
  * 605 ba4a6967 r0, an unlogged rise under Polymorph and then 872,556 /
  * 982,480 rescaled whole to 959,819 / 1,080,728 — the rows were real and
  * the 5:43 tick read 72 % for 76 %).
@@ -327,13 +328,27 @@ export function neitherScaleHpRows(
       if (B.advancedActorMaxHp !== m0) break;
       if (t - rows[i + 1]!.logLine.timestamp > lookbackMs) break;
       if (t - B.logLine.timestamp > NEITHER_SCALE_BASELINE_MS) break;
-      // `A` recovers `r` on the old scale: `r` + the net since, over m0
-      const recovers = (r: IAdvancedAction) =>
+      // how far `A` lies from `r` + the net since, in points: read on the
+      // old scale (over m0) and on the new (the current already rescaled or
+      // granted, over m1)
+      const offOld = (r: IAdvancedAction) =>
         Math.abs(
           (100 * A.advancedActorCurrentHp) / m1 -
             (100 * (r.advancedActorCurrentHp + net(r, A))) / m0,
-        ) <= STALE_MAX_HP_RECOVERED_PCT;
-      if (!recovers(B)) continue;
+        );
+      const offNew = (r: IAdvancedAction) =>
+        (100 *
+          Math.abs(
+            A.advancedActorCurrentHp - (r.advancedActorCurrentHp + net(r, A)),
+          )) /
+        m1;
+      // `A` recovers `r` as an old-scale reading — and better than as one
+      // already on the new scale (codex 85-tk-L11-T551-1c #1: 605 1fe176c6
+      // r0 3:04, 491,168 under the old max with Ancestral Vigor's grant on
+      // it, 1.8 points off the old scale and 0 off the new, read 40 for 36)
+      const recovers = (r: IAdvancedAction) =>
+        offOld(r) <= STALE_MAX_HP_RECOVERED_PCT && offOld(r) < offNew(r);
+      if (offOld(B) > STALE_MAX_HP_RECOVERED_PCT) continue;
       const mid = rows.slice(i + 1, j);
       const carried = (r: IAdvancedAction) =>
         Math.min(m0, Math.max(0, B.advancedActorCurrentHp + net(B, r)));

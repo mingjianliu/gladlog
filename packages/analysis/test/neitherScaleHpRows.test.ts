@@ -237,4 +237,19 @@ describe("rows on neither scale (T551)", () => {
     } as any);
     expect(neitherScaleHpRows(u).size).toBe(1);
   });
+
+  it("a row already on the new scale within 5 points of the old one stays in the run (codex -1c #1)", () => {
+    // 605 1fe176c6 r0 3:04 shape: 491,168 under the old max with the grant
+    // on it, the new max's first row a 168 hit later at 491,000
+    const u = makeUnit("unit-1", {
+      advancedActions: [
+        row(1_000, 1_227_876, 400_000),
+        row(1_100, 1_227_876, 491_168),
+        row(1_300, 1_352_876, 491_000),
+      ],
+      damageIn: [{ effectiveAmount: -168, logLine: { timestamp: T + 1_200 } }],
+    } as any);
+    expect(values(u)).toEqual([back(491_168, 1_227_876, 1_352_876)]);
+    expect(Math.round(getUnitHpAtTimestamp(u, T + 1_150)!)).toBe(36);
+  });
 });

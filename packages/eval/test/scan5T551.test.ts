@@ -43,6 +43,7 @@ function scan(line: string, druidReaction = 1): string[] {
     lines: [line],
     units: [d, mage],
     players: [d, mage],
+    owner: mage,
     start: START,
     unitOfPid: (pid: string) =>
       pid === "1" ? d : pid === "2" ? mage : undefined,
@@ -62,6 +63,9 @@ describe("scan5 neitherScaleTickRead (T551)", () => {
   });
   it("an enemy left off a friends-only tick: not read (codex -1b #5)", () => {
     expect(scan("0:27  [STATE]   friends 2(FMage):74", 2)).toEqual([]);
+  });
+  it("a friendly left off an enemies-only tick: omitted (codex -1c #2)", () => {
+    expect(scan("0:27  [STATE]   enemies 3(DWarlock):99")).toEqual(["omitted"]);
   });
   it("the unit printed at its reading: clean", () => {
     expect(scan("0:27  [STATE]   friends 1(FDruid):95 2(FMage):74")).toEqual(
