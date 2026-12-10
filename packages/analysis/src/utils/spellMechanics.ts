@@ -236,6 +236,64 @@ export function mechanicStateOf(
   return null;
 }
 
+/** DB2 SpellEffect.EffectAura types that take control of the holder, as
+ * `ctrlAura` lists them: MOD_STUN, MOD_CONFUSE, MOD_FEAR. */
+const STUN_AURA_TYPE = 12;
+const CONFUSE_AURA_TYPE = 5;
+const FEAR_AURA_TYPE = 7;
+/** …and the two that are a control with no usable-while attribute of their
+ * own: MOD_PACIFY_SILENCE (Hex) and type 298 (Asphyxiate 221562). */
+const PACIFY_SILENCE_AURA_TYPE = 60;
+const ASPHYXIATE_AURA_TYPE = 298;
+
+/** The state a control aura puts its holder in, for the usable-while
+ * attributes — read from the aura's own DB2 control aura TYPE as well as its
+ * mechanic (pipeline T659, user ruling R218, 2026-12-09):
+ *  - `stunned`: the stun mechanic (`mechanicStateOf`) — "Allow While
+ *    Stunned" (163) and "Allow While Stunned by Stun Mechanic" (378);
+ *  - `stunAura`: a MOD_STUN aura of another mechanic (Freezing Trap, Ring of
+ *    Frost, Paralysis, Gouge, Sap, Imprison, Cyclone, Song of Chi-Ji) — 163
+ *    only; 378 does not reach it;
+ *  - `confused`: a MOD_CONFUSE aura (a disorient, Polymorph, Incapacitating
+ *    Roar) — "Allow While Confused" (178);
+ *  - `feared`: a MOD_FEAR aura (a fear, a horror, Sleep Walk, Seduction) —
+ *    "Allow While Fleeing" (177).
+ * With no control aura type on record the mechanic alone decides, as before.
+ * Null: no usable-while attribute applies (Hex, Mind Control, an aura the
+ * table does not know).
+ *
+ * 605 | 1215, presses of cooldown buttons inside each control
+ * (t639Count, eval-private T639-usable-under-control.md): 378-only buttons
+ * 737 | 727 inside a mechanic-stun and 0 | 1 inside every other hard
+ * control; 163 buttons 7 | 6 inside the other stun auras (those without 178)
+ * and 0 | 0 inside a confuse aura; 178 buttons 17 | 26 inside Polymorph. */
+export type ControlState = "stunned" | "stunAura" | "feared" | "confused";
+export function controlStateOf(auraSpellId: string): ControlState | null {
+  const e = SPELLS[auraSpellId];
+  const byMechanic = e?.mech === undefined ? null : mechanicStateOf(e.mech);
+  if (byMechanic === "stunned") return "stunned";
+  const types = e?.ctrlAura ?? [];
+  if (types.includes(STUN_AURA_TYPE)) return "stunAura";
+  if (types.includes(CONFUSE_AURA_TYPE)) return "confused";
+  if (types.includes(FEAR_AURA_TYPE)) return "feared";
+  return byMechanic;
+}
+
+/** Is this aura a control a full-school immunity (Divine Shield, Ice Block)
+ * ends when pressed inside it: one of its own DB2 effects is a stun, confuse,
+ * fear or pacify-silence aura, or Asphyxiate's type (T659, ruling R219 — the
+ * rows of T639 Table 4; a charm / possess is not among them). */
+export function auraIsPurgeableControl(auraSpellId: string): boolean {
+  return (SPELLS[auraSpellId]?.ctrlAura ?? []).some(
+    (t) =>
+      t === STUN_AURA_TYPE ||
+      t === CONFUSE_AURA_TYPE ||
+      t === FEAR_AURA_TYPE ||
+      t === PACIFY_SILENCE_AURA_TYPE ||
+      t === ASPHYXIATE_AURA_TYPE,
+  );
+}
+
 /** Spells whose aura grants immunity to `mech` (explicitly or to every
  * school) — the candidates for "the target could break or ignore it". */
 export function spellsBlockingMechanic(mech: number): string[] {

@@ -749,9 +749,18 @@ describe("hardCcLetsPress / spellPressBlockedAt — a fear or a disorient lets t
     // Barkskin goes through a fear, not through a Blind
     expect(hardCcLetsPress(iv(BLIND), BARKSKIN)).toBe(false);
   });
-  it("an incapacitate or polymorph has no such attribute: nothing goes through; nor through a lockout or a pet's interval", () => {
+  // restated for T659 (user ruling R218, 2026-12-09): until then "an
+  // incapacitate or polymorph has no such attribute: nothing goes through".
+  // The control is now read by its aura type too — Polymorph is a confuse
+  // aura (178), Paralysis a stun aura of another mechanic (163).
+  it("a polymorph reads the confused table and a Paralysis the Allow-While-Stunned bit (R218); nothing goes through a lockout or a pet's interval", () => {
     for (const cc of [POLYMORPH, PARALYSIS])
-      expect(hardCcLetsPress(iv(cc), DARK_PACT), cc).toBe(false);
+      expect(hardCcLetsPress(iv(cc), DARK_PACT), cc).toBe(true);
+    // Barkskin has no Allow While Confused; Obsidian Scales no attribute
+    expect(hardCcLetsPress(iv(POLYMORPH), BARKSKIN)).toBe(false);
+    expect(hardCcLetsPress(iv(PARALYSIS), BARKSKIN)).toBe(true);
+    for (const cc of [POLYMORPH, PARALYSIS])
+      expect(hardCcLetsPress(iv(cc), OBSIDIAN_SCALES), cc).toBe(false);
     expect(hardCcLetsPress({ spellId: FEAR, lockout: true }, DARK_PACT)).toBe(
       false,
     );
@@ -762,7 +771,8 @@ describe("hardCcLetsPress / spellPressBlockedAt — a fear or a disorient lets t
       ),
     ).toBe(false);
   });
-  it("spellPressBlockedAt: under a Fear, Dark Pact is pressable and Obsidian Scales is not; under a Polymorph neither", () => {
+  // restated for T659 (R218): "under a Polymorph neither" until then
+  it("spellPressBlockedAt: under a Fear or a Polymorph, Dark Pact is pressable and Obsidian Scales is not", () => {
     const aura = (spellId: string, event: LogEvent, t: number) => ({
       spellId,
       srcUnitId: "Enemy-1",
@@ -790,7 +800,8 @@ describe("hardCcLetsPress / spellPressBlockedAt — a fear or a disorient lets t
       undefined,
       true,
     );
-    expect(sheeped(DARK_PACT, 12_000)).toBe(true);
+    expect(sheeped(DARK_PACT, 12_000)).toBe(false);
+    expect(sheeped(OBSIDIAN_SCALES, 12_000)).toBe(true);
   });
   // T440 (codex 85-tk-L3-T440-1 #3, 32b6a359 r5 0:12): the same reading for
   // a set of spells — STAYED IN's "you could not cast for Ns of it"

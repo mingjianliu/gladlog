@@ -831,8 +831,11 @@ export function deathWindowFreedom(
           roundUnits,
           optionOnSelf,
           // T656 (ruling R214): at a death a big life-saving immunity
-          // pressed through the stun IS the save — the game's answer
-          { lifeSavingCounts: true },
+          // pressed through the stun IS the save — the game's answer.
+          // T659 (rulings R218 / R219): and any other hard control is read
+          // per spell too — what its aura type lets through, the breakers
+          // that end it, Divine Shield / Ice Block under every control
+          { lifeSavingCounts: true, hardCcPerSpell: true },
         );
   // fact3 D12 (20e0f243 5:57): a stretch the unit could not pay for the
   // option is no stretch free to cast it (`unaffordableIntervals`, the

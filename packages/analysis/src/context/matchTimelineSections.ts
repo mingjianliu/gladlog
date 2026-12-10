@@ -8,6 +8,7 @@ import { PERIODIC_DAMAGE_AURA_IDS } from "../data/periodicAuraGenerated";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
+import { controlLetsPress } from "../utils/cannotCastIntervals";
 import {
   breakableCcBeforeDeath,
   deathCutCcBeforeDeath,
@@ -1133,7 +1134,32 @@ export function emitFriendlyDeathEntries<S>(params: {
                 summary
                   ? lockoutWindowCcSpellIds(summary, death.atSeconds)
                   : undefined,
-              )),
+              )) ||
+            // T659 (user rulings R218 / R219): …or every control of the
+            // window lets the button through — by its aura type as well as
+            // its mechanic, a breaker that ends it, Divine Shield / Ice Block
+            // under any control (the death line keeps the game's answer for
+            // those, R214). `controlLetsPress`, the one predicate.
+            (!!summary &&
+              (() => {
+                const ccIds = lockoutWindowCcSpellIds(
+                  summary,
+                  death.atSeconds,
+                );
+                const pvpTalentIds = new Set<string>(
+                  dyingUnit.info?.pvpTalents ?? [],
+                );
+                return (
+                  ccIds.length > 0 &&
+                  ccIds.every((ccId) =>
+                    controlLetsPress(
+                      { spellId: ccId, lockout: false },
+                      cd.spellId,
+                      { pvpTalentIds, onSelf: true, lifeSavingCounts: true },
+                    ),
+                  )
+                );
+              })()),
         )
         // Forbearance: a paladin can't press Spellwarding/BoP/LoH/Divine Shield if it self-applied
         // Forbearance in the last 30s — don't list those as "unused" (false accusation).

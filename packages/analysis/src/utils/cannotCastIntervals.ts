@@ -27,6 +27,8 @@ import { castingLockIntervalsOf } from "./castingLocks";
 import { isCompanionCastRow } from "./castPress";
 import { charmedAt } from "./charmedPlayer";
 import {
+  CONTROL_ENDING_BUTTON_IDS,
+  FULL_SCHOOL_PURGE_IDS,
   isLifeSavingImmunity,
   lockCastsOf,
   playerTalentIdSets,
@@ -36,6 +38,7 @@ import {
   unitCooldownOf,
   USABLE_WHILE_CONFUSED_SPELL_IDS,
   USABLE_WHILE_FEARED_SPELL_IDS,
+  USABLE_WHILE_STUN_AURA_SPELL_IDS,
   usableWhileStunned,
   usableWhileStunnedInJudgment,
 } from "./cooldowns";
@@ -52,12 +55,14 @@ import {
   lateOverrideSpansInLock,
 } from "./lockLateOverride";
 import {
+  auraIsPurgeableControl,
   ccMechanicOf,
+  controlStateOf,
+  explicitlyBreaksMechanic,
   isSchoolLockExemptCast,
   isSilenceableCast,
   isUnsilenceableCast,
   isWeaponRequiredCast,
-  mechanicStateOf,
 } from "./spellMechanics";
 import {
   deathStripOf,
@@ -632,14 +637,27 @@ export function stunLetsPress(
 
 /**
  * Does the game let the unit press `spellId` THROUGH a hard CC that is not
- * a stun? Read per CC from the aura's own DB2 mechanic
- * (`ccMechanicOf` → `mechanicStateOf`): under a fear / horror only a spell
- * carrying "Allow While Fleeing" (`USABLE_WHILE_FEARED_SPELL_IDS`), under a
- * disorient only one carrying "Allow While Confused"
- * (`USABLE_WHILE_CONFUSED_SPELL_IDS`) — the tables `ccTargetState`'s
- * break-tool reading already uses. An incapacitate, polymorph, sap or sleep
- * has no such official attribute and lets nothing through; nor does an aura
- * with no mechanic on record, a kick lockout, or an interval on a pet.
+ * a mechanic-stun? Read per CC from the aura's own DB2 control aura type as
+ * well as its mechanic (`controlStateOf`, pipeline T659, user ruling R218):
+ *  - a fear aura (a fear, a horror, Sleep Walk, Seduction): a spell carrying
+ *    "Allow While Fleeing" (`USABLE_WHILE_FEARED_SPELL_IDS`);
+ *  - a confuse aura (a disorient, Polymorph, Incapacitating Roar): "Allow
+ *    While Confused" (`USABLE_WHILE_CONFUSED_SPELL_IDS`);
+ *  - a stun aura of another mechanic (Freezing Trap, Paralysis, Gouge, Sap,
+ *    Imprison, Cyclone): "Allow While Stunned" itself
+ *    (`USABLE_WHILE_STUN_AURA_SPELL_IDS`); a 378-only button (Pain
+ *    Suppression, Divine Protection) stays stopped.
+ * And the buttons that end the control without an attribute (ruling R219):
+ *  - a designed breaker (`CONTROL_ENDING_BUTTON_IDS`) under a control whose
+ *    mechanic is on its own DB2 mechanic-immunity aura — Berserker Shout
+ *    under a fear, a Sap, a Gouge;
+ *  - a full-school immunity purge (Divine Shield, Ice Block —
+ *    `FULL_SCHOOL_PURGE_IDS`) under any stun, confuse, fear or pacify-silence
+ *    aura, for a reader that passes `lifeSavingCounts` only: both are big
+ *    life-saving immunities, and no judgment counts one as a way out of a
+ *    control (T656, ruling R214 — the cheaper-defensive note included).
+ * Hex, Mind Control and an aura with no state on record let nothing else
+ * through; nor does a kick lockout, or an interval on a pet.
  * Pipeline T187: `stunLetsPress` knows the stun dimension only, so the
  * cheaper-defensive note left every non-stun hard CC unjudged (605: 39
  * offers printed inside one).
@@ -647,19 +665,53 @@ export function stunLetsPress(
 export function hardCcLetsPress(
   iv: Pick<NamedCannotCastInterval, "lockout" | "spellId" | "onPetId">,
   spellId: string,
+  ctx: { lifeSavingCounts?: boolean } = {},
 ): boolean {
   if (iv.lockout || iv.onPetId !== undefined) return false;
-  // T656 (R214): a big life-saving immunity is never pressed through a
-  // control in a judgment (the cheaper-defensive note included — user:
-  // 「所有控制都不考虑」)
-  if (isLifeSavingImmunity(spellId)) return false;
+  if (isLifeSavingImmunity(spellId))
+    return (
+      !!ctx.lifeSavingCounts &&
+      FULL_SCHOOL_PURGE_IDS.has(spellId) &&
+      auraIsPurgeableControl(iv.spellId)
+    );
   const mech = ccMechanicOf(iv.spellId);
-  const state = mech === undefined ? null : mechanicStateOf(mech);
+  if (
+    mech !== undefined &&
+    CONTROL_ENDING_BUTTON_IDS.has(spellId) &&
+    explicitlyBreaksMechanic(spellId, mech)
+  )
+    return true;
+  const state = controlStateOf(iv.spellId);
   return state === "feared"
     ? USABLE_WHILE_FEARED_SPELL_IDS.has(spellId)
     : state === "confused"
       ? USABLE_WHILE_CONFUSED_SPELL_IDS.has(spellId)
-      : false;
+      : state === "stunAura"
+        ? USABLE_WHILE_STUN_AURA_SPELL_IDS.has(spellId)
+        : false;
+}
+
+/**
+ * THE usable-under-control predicate (pipeline T659, rulings R218 / R219):
+ * does the game let the unit press `spellId` through this control aura — a
+ * mechanic-stun (`stunLetsPress`) or any other hard CC (`hardCcLetsPress`)?
+ * One export for analysis and the gate (scan5/t100 imports it; registered in
+ * docs/predicate-index.md). `lifeSavingCounts`: the death readers' and
+ * cc-avoidable's reading, the game's answer for Divine Shield / Ice Block;
+ * every judgment reader leaves it off (ruling R214).
+ */
+export function controlLetsPress(
+  iv: Pick<NamedCannotCastInterval, "lockout" | "spellId" | "onPetId">,
+  spellId: string,
+  ctx: {
+    pvpTalentIds?: ReadonlySet<string>;
+    onSelf?: boolean;
+    lifeSavingCounts?: boolean;
+  } = {},
+): boolean {
+  return isStunDrAura(iv.spellId)
+    ? stunLetsPress(iv, spellId, ctx)
+    : hardCcLetsPress(iv, spellId, ctx);
 }
 
 /**
@@ -746,9 +798,10 @@ export function pressBlockedIntervalsForSpells(
    * game does not let the spell through it (`hardCcStopsSpell` — Dispersion
    * through a Fear), `spellPressBlockedAt`'s reading for a set of spells.
    * Off, every such CC stops every spell (the unasked reading).
-   * `lifeSavingCounts`: a stun lets a big life-saving immunity through, the
-   * game's answer — the death readers only (T656, ruling R214;
-   * `stunLetsPress`). */
+   * `lifeSavingCounts`: a control lets a big life-saving immunity through,
+   * the game's answer — the death readers only (T656, ruling R214; a stun
+   * by `stunLetsPress`, any other hard CC by `hardCcLetsPress` when
+   * `hardCcPerSpell` is on, T659 / R219). */
   opts: { hardCcPerSpell?: boolean; lifeSavingCounts?: boolean } = {},
 ): NamedCannotCastInterval[] {
   const { pvpTalentIds } = playerTalentIdSets(unit);
@@ -766,7 +819,8 @@ export function pressBlockedIntervalsForSpells(
         onSelf,
         lifeSavingCounts: opts.lifeSavingCounts,
       }) &&
-      (!opts.hardCcPerSpell || hardCcStopsSpell(iv, spellId)),
+      (!opts.hardCcPerSpell ||
+        hardCcStopsSpell(iv, spellId, opts.lifeSavingCounts)),
   );
 }
 
@@ -777,6 +831,7 @@ export function pressBlockedIntervalsForSpells(
 function hardCcStopsSpell(
   iv: NamedCannotCastInterval,
   spellId: string,
+  lifeSavingCounts?: boolean,
 ): boolean {
   return (
     !!iv.lockout ||
@@ -784,7 +839,7 @@ function hardCcStopsSpell(
     !!iv.self ||
     !isHardCcAura(iv.spellId) ||
     isStunDrAura(iv.spellId) ||
-    !hardCcLetsPress(iv, spellId)
+    !hardCcLetsPress(iv, spellId, { lifeSavingCounts })
   );
 }
 

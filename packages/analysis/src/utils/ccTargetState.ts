@@ -167,7 +167,9 @@ export function breakToolsFor(
   // usable-while table says it can be pressed in that state. Under a stun it
   // can: both are on the immunity-purge route (user ruling U-T1, 2026-10-06,
   // reversing 2026-09-04 — `USABLE_WHILE_STUNNED_BY_PURGE_IDS`); the feared
-  // and confused tables still leave them out.
+  // and confused tables still leave them out. (R219, 2026-12-09, reversed
+  // that for the death readers — `controlLetsPress` with `lifeSavingCounts`;
+  // here R214 keeps both out under every control, below.)
   // An immunity only counts when it lands on its caster: Cyclone, Imprison
   // and Banish make their TARGET immune (official ImplicitTarget = enemy;
   // corpus: Cyclone's aura on the caster 5 times of 1,052, Imprison 0 / 38,

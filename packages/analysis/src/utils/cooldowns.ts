@@ -104,6 +104,7 @@ import {
 import {
   STUN_PURGE_GENERATED,
   USABLE_WHILE_CC_GENERATED,
+  USABLE_WHILE_STUN_AURA_GENERATED,
 } from "../data/usableWhileCcGenerated";
 import { hpReadingMaxHp, hpReadingRows } from "./advancedActions";
 import { allyCopyRecipient } from "./allyCopyWall";
@@ -699,6 +700,42 @@ export const USABLE_WHILE_CONFUSED_SPELL_IDS = new Set<string>([
   ...USABLE_WHILE_CC_GENERATED.confused,
 ]);
 
+/** Usable inside a stun AURA of another mechanic (Freezing Trap, Paralysis,
+ * Gouge, Sap, Imprison, Cyclone — `controlStateOf` "stunAura"): named bit 163
+ * "Allow While Stunned" itself; the 378-only buttons (Pain Suppression,
+ * Guardian Spirit, Divine Protection, Thunderstorm) are let through by a
+ * mechanic-stun alone. Pipeline T659, user ruling R218. */
+export const USABLE_WHILE_STUN_AURA_SPELL_IDS: ReadonlySet<string> =
+  USABLE_WHILE_STUN_AURA_GENERATED;
+
+/**
+ * Buttons that END a control from inside it and carry no usable-while
+ * attribute: the designed breakers the user ruled usable there (pipeline
+ * T659, ruling R219, 2026-12-09). Each counts under a control whose mechanic
+ * is on the button's own DB2 mechanic-immunity aura (aura 77 —
+ * `explicitlyBreaksMechanic`), which is where the logs show it ending one
+ * (605 | 1215, presses in the control's last 100 ms, t639Count Table 4):
+ *  - Berserker Shout 384100 / Berserker Rage 18499 — fear 240 | 150 and
+ *    38 | 19, Sap 12 | 8, Gouge / Paralysis 12 | 7, Incapacitating Roar
+ *    17 | 15 and 5 | 1 (DB2 mechanics 5, 14, 30);
+ *  - Lichborne 49039 — fear 123 | 61, Sleep Walk 5 | 3, Mind Control 6 | 0;
+ *    Will of the Forsaken 7744 — fear 290 | 239, sleep 55 | 67, Mind Control
+ *    8 | 6 (DB2 mechanics 1, 5, 10).
+ * 17 such presses were read against their raw rows: the control's
+ * SPELL_AURA_REMOVED is in the press's own millisecond or up to 11 ms before
+ * it, never a BROKEN.
+ * Not every aura-77 spell belongs here — the immunity says nothing about the
+ * button being pressable inside the control. Add one only with a ruling and
+ * the same two legs (the DB2 mechanic and presses that end the control).
+ * Registered in curatedIdRegistry.
+ */
+export const CONTROL_ENDING_BUTTON_IDS: ReadonlySet<string> = new Set([
+  "384100", // Berserker Shout
+  "18499", // Berserker Rage
+  "49039", // Lichborne
+  "7744", // Will of the Forsaken
+]);
+
 const EVERY_SCHOOL_MASK = 0x7f;
 
 /**
@@ -907,6 +944,25 @@ export function usableWhileStunnedInJudgment(
     usableWhileStunned(spellId, pvpTalentIds, selfCastUnderStuns)
   );
 }
+
+/**
+ * The immunity purge with every school — Divine Shield, Ice Block
+ * (`STUN_PURGE_GENERATED` rows whose school mask is full). Pressed inside a
+ * control it ends it, a stun or any other (pipeline T659, user ruling R219,
+ * reversing the 2026-09-04 "not while feared or confused": 605 | 1215,
+ * Divine Shield in the last 100 ms of a Polymorph 22 | 8, a disorient
+ * 18 | 10, a fear 66 | 17, a Cyclone 11 | 9, a Freezing Trap 17 | 8; Ice
+ * Block of a Cyclone 9 | 4, a horror 7 | 2). Both are life-saving immunities
+ * (R214), so only a reader that passes `lifeSavingCounts` counts them.
+ * Icebound Fortitude purges by the stun mechanic alone and is not here.
+ */
+export const FULL_SCHOOL_PURGE_IDS: ReadonlySet<string> = new Set(
+  Object.entries(STUN_PURGE_GENERATED)
+    .filter(
+      ([, r]) => (r.schoolMask & EVERY_SCHOOL_MASK) === EVERY_SCHOOL_MASK,
+    )
+    .map(([id]) => id),
+);
 
 /**
  * Forbearance: Paladin's Divine Shield / Lay on Hands / Blessing of Protection / Blessing of Spellwarding

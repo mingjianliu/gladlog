@@ -22,7 +22,7 @@
  *    alternative through, or a disarm of a weapon spell (kind `disarm`).
  *    Kind `control` (a fear / incapacitate / disorient — T187): an offer
  *    inside a hard CC that is not a stun and that the game does not let the
- *    alternative through (`hardCcLetsPress`: DB2's "Allow While Fleeing" /
+ *    alternative through (`controlLetsPress`: DB2's "Allow While Fleeing" /
  *    "Allow While Confused" per the aura's own mechanic). An offer the
  *    table lets through is counted out of the total (`control let through
  *    | <state>`). Per spell,
@@ -39,8 +39,8 @@ import { spellSchoolMask } from "@gladlog/analysis/src/data/spellSchools";
 import { disarmSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import {
   castBlockingAuraIntervals,
+  controlLetsPress,
   enemySourceIds,
-  hardCcLetsPress,
   intervalBlocksSpell,
   isHardCcAura,
   isSilenceEffectAura,
@@ -52,14 +52,12 @@ import {
 import {
   extractMajorCooldowns,
   playerTalentIdSets,
-  usableWhileStunnedInJudgment,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { isStunDrAura } from "@gladlog/analysis/src/utils/drAnalysis";
 import { kickLockoutSecondsFor } from "@gladlog/analysis/src/utils/kickLockout";
 import {
-  ccMechanicOf,
+  controlStateOf,
   isWeaponRequiredCast,
-  mechanicStateOf,
 } from "@gladlog/analysis/src/utils/spellMechanics";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
@@ -84,16 +82,19 @@ export const CHECKS = [
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   "cheaperLocked|control let through | feared",
   "cheaperLocked|control let through | confused",
+  "cheaperLocked|control let through | stunAura",
   // the tables' forward check is an inventory: the spell is in the detail
   "castInsideNonStunCc|feared | in the table",
   "castInsideNonStunCc|feared | NOT in the table",
   "castInsideNonStunCc|confused | in the table",
   "castInsideNonStunCc|confused | NOT in the table",
+  // a stun aura of another mechanic (trap, Paralysis, Sap, Cyclone), R218
+  "castInsideNonStunCc|stunAura | in the table",
+  "castInsideNonStunCc|stunAura | NOT in the table",
 ]);
-const stateOfAura = (auraId: string) => {
-  const mech = ccMechanicOf(auraId);
-  return mech === undefined ? null : mechanicStateOf(mech);
-};
+// the product's own reading of the control (T659, ruling R218: aura type as
+// well as mechanic)
+const stateOfAura = controlStateOf;
 
 interface ILock {
   from: number;
@@ -244,7 +245,7 @@ export function run(ctx: IRoundCtx): void {
         ctx.bump(C);
         ctx.violate(
           C,
-          `${stateOfAura(cc.spellId)} | ${hardCcLetsPress({ ...cc }, id) ? "in the table" : "NOT in the table"}`,
+          `${stateOfAura(cc.spellId)} | ${controlLetsPress({ ...cc }, id) ? "in the table" : "NOT in the table"}`,
           ms,
           `${ctx.roundKey}|${ctx.owner.id}|${id}|${ms}`,
           `${nameOf(id)} (${id}) cast ${((ms - cc.from) / 1000).toFixed(1)}s into ${nameOf(cc.spellId, cc.spellId)}`,
@@ -316,15 +317,18 @@ export function run(ctx: IRoundCtx): void {
             : iv.kind === "control"
               ? isStunDrAura(iv.spellId)
                 ? // the note's own reading (T656, ruling R214: no big
-                  // life-saving immunity through the stun)
-                  !usableWhileStunnedInJudgment(alt.spellId, pvpTalents)
+                  // life-saving immunity through the stun) — the product's
+                  // one usable-under-control predicate (T659)
+                  !controlLetsPress(iv, alt.spellId, {
+                    pvpTalentIds: pvpTalents,
+                  })
                 : true
               : intervalBlocksSpell(iv, alt.spellId)),
       );
       const stops = (iv: ILock): boolean =>
         iv.kind !== "control" ||
         isStunDrAura(iv.spellId) ||
-        !hardCcLetsPress(iv, alt.spellId);
+        !controlLetsPress(iv, alt.spellId, { pvpTalentIds: pvpTalents });
       // a counted blocker wins over an unjudged (non-stun) control that
       // overlaps it (codex 85-tk-L-T100-1b #2)
       // a blocker that stops the alternative wins over a fear / disorient

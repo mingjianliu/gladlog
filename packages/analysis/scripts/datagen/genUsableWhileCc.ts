@@ -136,6 +136,13 @@ export const NAMED_BITS: Readonly<
   confused: [{ index: 178, name: "Allow While Confused" }],
 };
 
+/** Attributes_5 bit 3, "Allow While Stunned" alone — the bit a stun AURA of
+ * another mechanic (Freezing Trap, Paralysis, Gouge, Sap, Imprison, Cyclone)
+ * lets a button through; 378 "by Stun Mechanic" does not reach those
+ * (pipeline T659, user ruling R218: presses of 378-only buttons 737 | 727
+ * inside a mechanic-stun, 0 | 1 inside every other hard control). */
+export const ALLOW_WHILE_STUNNED_BIT = 163;
+
 /** Attributes_1 bit 15, "Immunity Purges Effect". */
 export const IMMUNITY_PURGES_EFFECT_BIT = 47;
 /** SpellEffect.EffectAura: SCHOOL_IMMUNITY / MECHANIC_IMMUNITY. */
@@ -189,6 +196,16 @@ export const ANCHOR_HAND_EXEMPTIONS: Readonly<
   feared: new Set<string>(["7744"]), // Will of the Forsaken — removes fear, castable while feared, no 177
   confused: new Set<string>(),
 };
+
+/** Controls for the 163-only subset (R218), asserted before writing. */
+const STUN_AURA_CONTROLS: Array<[string, boolean, string]> = [
+  ["22812", true, "Barkskin — 163, pressed inside Gouge / Paralysis / Sap"],
+  ["108416", true, "Dark Pact — 163"],
+  ["33206", false, "Pain Suppression — 378 only"],
+  ["47788", false, "Guardian Spirit — 378 only"],
+  ["498", false, "Divine Protection — 378 only"],
+  ["51490", false, "Thunderstorm — 378 only"],
+];
 
 /** Positive controls asserted before anything is written. */
 const CONTROLS: Array<[Dimension, string, boolean, string]> = [
@@ -430,6 +447,19 @@ export async function main(): Promise<void> {
     }
   }
   for (const dim of DIMENSIONS) sets[dim] = sortedIds(sets[dim]);
+  // R218: the subset of `stunned` that carries bit 163 itself
+  const stunAura = sets.stunned.filter((id) =>
+    attrBit(byId.get(id)!, ALLOW_WHILE_STUNNED_BIT),
+  );
+  for (const [id, expected, why] of STUN_AURA_CONTROLS) {
+    if (stunAura.includes(id) !== expected) {
+      console.error(
+        `[genUsableWhileCc] STUN-AURA CONTROL FAILED: ${id} expected ${expected} — ${why}`,
+      );
+      process.exit(1);
+      return;
+    }
+  }
   // The purge route, same corpus restriction. An id the named bits already
   // admit is left out (Will to Survive: nothing to add), and so is the signed
   // conditional layer.
@@ -495,7 +525,10 @@ export async function main(): Promise<void> {
     }.\n` +
     ` *   Nominated by the route and withheld by user ruling (cooldowns.ts\n` +
     ` *   STUN_PURGE_WITHHELD_IDS): ${purgeWithheld.map((id) => `${id} ${spellNames[id] ?? ""}`).join(", ") || "none"}.\n` +
-    ` * ${countsLine} stunnedByPurge:${Object.keys(purge).length}\n` +
+    ` * Stun aura of another mechanic (R218): the ${stunAura.length} ids of \`stunned\` that\n` +
+    ` *   carry 163 itself (USABLE_WHILE_STUN_AURA_GENERATED); the other ${sets.stunned.length - stunAura.length} carry\n` +
+    ` *   378 only and are let through by a mechanic-stun alone.\n` +
+    ` * ${countsLine} stunAura:${stunAura.length} stunnedByPurge:${Object.keys(purge).length}\n` +
     DIMENSIONS.map((d) => ` * ${d} sample: ${sample(d) || "(none)"}`).join(
       "\n",
     ) +
@@ -510,6 +543,12 @@ export async function main(): Promise<void> {
       (d) => `  ${d}: new Set(\n    ${JSON.stringify(sets[d])},\n  ),`,
     ).join("\n") +
     `\n};\n\n` +
+    `/** The ids of \`stunned\` that carry "Allow While Stunned" (163) itself —\n` +
+    ` * what a stun AURA of another mechanic (Freezing Trap, Paralysis, Gouge,\n` +
+    ` * Sap, Imprison, Cyclone) lets through (ruling R218). */\n` +
+    `export const USABLE_WHILE_STUN_AURA_GENERATED: ReadonlySet<string> = new Set(\n` +
+    `  ${JSON.stringify(stunAura)},\n` +
+    `);\n\n` +
     `/** The immunity route to "usable while stunned" (see the header): spell →\n` +
     ` * the school mask its own immunity covers (0 = none) and whether it is\n` +
     ` * immune to the stun mechanic itself. The immunity lands on the CASTER —\n` +

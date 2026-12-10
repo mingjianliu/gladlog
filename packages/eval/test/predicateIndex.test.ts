@@ -1058,6 +1058,36 @@ const INDEX_A: PredicateRow[] = [
     mod: ccTargetState,
   },
   {
+    file: `${A}/utils/cannotCastIntervals.ts`,
+    symbol: "controlLetsPress",
+    mod: cannotCastIntervals,
+  },
+  {
+    file: `${A}/utils/cannotCastIntervals.ts`,
+    symbol: "hardCcLetsPress",
+    mod: cannotCastIntervals,
+  },
+  {
+    file: `${A}/utils/spellMechanics.ts`,
+    symbol: "controlStateOf",
+    mod: spellMechanics,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "CONTROL_ENDING_BUTTON_IDS",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "FULL_SCHOOL_PURGE_IDS",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "USABLE_WHILE_STUN_AURA_SPELL_IDS",
+    mod: cooldowns,
+  },
+  {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "usableWhileStunned",
     mod: cooldowns,

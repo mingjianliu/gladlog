@@ -3352,8 +3352,9 @@ export function buildKillSequenceBlock(params: {
                     u.player.name === dyingUnit.name,
                     // T656 (ruling R214): the death line keeps a big
                     // life-saving immunity as pressable through the stun
-                    // (「快死时交就是保命」)
-                    { lifeSavingCounts: true },
+                    // (「快死时交就是保命」). T659 (R218 / R219): any
+                    // other hard control is read per spell as well
+                    { lifeSavingCounts: true, hardCcPerSpell: true },
                   ),
                   matchStartMs + Math.round(deathTime * 1000),
                 ),

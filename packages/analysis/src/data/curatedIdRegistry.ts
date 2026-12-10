@@ -126,6 +126,7 @@ import {
   AURA_ONLY_ACTIVATION_IDS,
   BASELINE_DEFENSIVE_BY_SPEC,
   CD_ROLE_TAGS,
+  CONTROL_ENDING_BUTTON_IDS,
   COOLDOWN_ON_DISPEL_IDS,
   DEAD_RELEASE_EFFECT_IDS,
   ENEMY_TARGET_DEFENSIVE_IDS,
@@ -1023,6 +1024,11 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("USABLE_WHILE_FEARED_GAP_IDS", "utils/cooldowns.ts", "cast", () =>
     set(USABLE_WHILE_FEARED_GAP_IDS),
+  ),
+  // T659, user ruling R219: the designed breakers that end a control from
+  // inside it and carry no usable-while attribute
+  t("CONTROL_ENDING_BUTTON_IDS", "utils/cooldowns.ts", "cast", () =>
+    set(CONTROL_ENDING_BUTTON_IDS),
   ),
   // T656, user ruling R214: the big life-saving immunities no judgment counts
   // as a way out of a control

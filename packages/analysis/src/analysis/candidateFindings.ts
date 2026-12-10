@@ -67,11 +67,11 @@ import {
 import {
   actWindowFor,
   cannotCastIntervalsForSpells,
+  controlLetsPress,
   enemySourceIds,
   healerLockIntervals,
   namedCannotCastIntervals,
   pressBlockedIntervalsForSpells,
-  stunLetsPress,
 } from "../utils/cannotCastIntervals";
 import {
   CAST_INTERRUPTED_REASONS,
@@ -4622,15 +4622,17 @@ function teamPlayEvents(
               pressIds,
               units,
             )
-              // a stun lets through only what the game lets through it
-              // (`stunLetsPress`, cd-hoarded's reading) — a silence, a fear
-              // or a lockout stops a usable-while-stunned tool like any
-              // other (codex 60-POSTHOC-04a #1: a silenced Mistweaver read
+              // a control lets through only what the game lets through it
+              // (`controlLetsPress`, T659 rulings R218 / R219: a stun as
+              // cd-hoarded reads it, any other hard CC by its aura type and
+              // the buttons that end it) — a silence or a lockout stops a
+              // usable-while-stunned tool like any other (codex
+              // 60-POSTHOC-04a #1: a silenced Mistweaver read
               // `avoidableWith=Peaceweaver`)
               .filter(
                 (b) =>
                   !pressIds.some((id) =>
-                    stunLetsPress(b, id, {
+                    controlLetsPress(b, id, {
                       onSelf: true,
                       // T656 (ruling R214): cc-avoidable keeps a big
                       // life-saving immunity as a way through the stun
