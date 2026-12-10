@@ -78,7 +78,13 @@ export function run(ctx: IRoundCtx): void {
         l.slice(0, 160),
       );
     }
+    // a side the tick lists: a friends-only tick leaves the enemies out on
+    // purpose (codex 85-tk-L11-T551-1b #5)
+    const sides = new Set(
+      [...printedPids].map((p) => (ctx.unitOfPid(p) as any)?.reaction),
+    );
     for (const unit of ctx.players as any[]) {
+      if (!sides.has(unit.reaction)) continue;
       const pid = [...printedPids].find((p) => ctx.unitOfPid(p) === unit);
       if (pid !== undefined) continue;
       const r = readAt(unit, tMs);

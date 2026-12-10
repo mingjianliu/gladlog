@@ -21,6 +21,7 @@ const row = (s: number, max: number, cur: number): any => ({
  * on the new max at 95 % */
 const druid = {
   id: "druid",
+  reaction: 1,
   name: "1(FDruid)",
   advancedActions: [
     row(26, 1_000_000, 950_000),
@@ -28,17 +29,23 @@ const druid = {
     row(27.3, 1_500_000, 1_425_000),
   ],
 };
-const mage = { id: "mage", name: "2(FMage)", advancedActions: [] };
+const mage = {
+  id: "mage",
+  name: "2(FMage)",
+  reaction: 1,
+  advancedActions: [],
+};
 
-function scan(line: string): string[] {
+function scan(line: string, druidReaction = 1): string[] {
   const kinds: string[] = [];
+  const d = { ...druid, reaction: druidReaction };
   run({
     lines: [line],
-    units: [druid, mage],
-    players: [druid, mage],
+    units: [d, mage],
+    players: [d, mage],
     start: START,
     unitOfPid: (pid: string) =>
-      pid === "1" ? druid : pid === "2" ? mage : undefined,
+      pid === "1" ? d : pid === "2" ? mage : undefined,
     bump: () => {},
     violate: (_c: string, kind: string) => kinds.push(kind),
   } as any);
@@ -52,6 +59,9 @@ beforeAll(async () => {
 describe("scan5 neitherScaleTickRead (T551)", () => {
   it("a unit left off at full while its reading is 95: omitted", () => {
     expect(scan("0:27  [STATE]   friends 2(FMage):74")).toEqual(["omitted"]);
+  });
+  it("an enemy left off a friends-only tick: not read (codex -1b #5)", () => {
+    expect(scan("0:27  [STATE]   friends 2(FMage):74", 2)).toEqual([]);
   });
   it("the unit printed at its reading: clean", () => {
     expect(scan("0:27  [STATE]   friends 1(FDruid):95 2(FMage):74")).toEqual(

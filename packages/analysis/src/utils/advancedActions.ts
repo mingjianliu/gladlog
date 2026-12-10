@@ -1,4 +1,5 @@
 import {
+  CombatUnitType,
   IAdvancedAction,
   ICombatUnit,
   loggedBetween,
@@ -232,22 +233,34 @@ const neitherScaleCache = new WeakMap<
   ReadonlyMap<IAdvancedAction, number>
 >();
 
-/** The heal a row carries for these readings: its effective amount, or —
- * where the parser zeroed it (a pet or guardian's heals, `convert.ts`) — its
- * amount (codex 85-tk-L11-T551-1 #3: 605 5305d5fa r0, a Raptor's 19,211
- * Chain Heal read as no heal and its row taken for a rescale). A full
- * overheal reads its amount too: it can only explain more of a rise, so a
- * row is taken for a rescale less often, and a carried reading is capped at
- * the max. */
+/** The parser zeroes every heal's effective amount on a pet or guardian
+ * (`convert.ts` `isPetOrGuardian`, by its kind or a `Pet-` GUID). */
+function healsZeroedByParser(
+  unit: Partial<Pick<ICombatUnit, "id" | "type">>,
+): boolean {
+  return (
+    unit.type === CombatUnitType.Pet ||
+    unit.type === CombatUnitType.Guardian ||
+    !!unit.id?.startsWith("Pet-")
+  );
+}
+
+/** The heal a row carries for these readings: its effective amount, or — on
+ * a unit whose heals the parser zeroed (`healsZeroedByParser`) — its amount
+ * (codex 85-tk-L11-T551-1 #3: 605 5305d5fa r0, a Raptor's 19,211 Chain Heal
+ * read as no heal and its row taken for a rescale). A player's full overheal
+ * is no heal (codex 85-tk-L11-T551-1b #4: 605 4d147ebf r0, a 54,891 Word of
+ * Glory all overheal read as a heal and the Bear Form rows went unseen). */
 function healLoggedBetween(
   heals: ICombatUnit["healIn"] | undefined,
   from: IAdvancedAction,
   to: IAdvancedAction,
+  zeroed: boolean,
 ): number {
   let sum = 0;
   for (const h of heals ?? [])
     if (loggedBetween(h.logLine, from.logLine, to.logLine))
-      sum += Math.abs(h.effectiveAmount || h.amount || 0);
+      sum += Math.abs((zeroed ? h.amount : h.effectiveAmount) || 0);
   return sum;
 }
 
@@ -257,11 +270,13 @@ function healLoggedBetween(
  * 927,117 / 1,100,020 = 84 %, then 1,066,184 / 1,100,020 = 97 % on the cast
  * row, then 1,387,069 / 1,644,523 = 84 % 537 ms later. Such a row's current
  * is on neither scale (65 % over the new max), so its logged current is no
- * HP reading: its reading is the one before the step carried by the heals
- * and hits logged since (`B` + them, over the old max) — the value this map
- * holds, which `hpReadingRows` reads in its place (codex 85-tk-L11-T551-1 #2:
- * 1215 a91a6313 r5, a 55,962 hit inside such rows; dropping them read the
- * pre-hit 53 % for 49 %).
+ * HP reading: its reading is `A`'s taken back over the heals and hits logged
+ * between (`A` − them, over the new max, as a current over the old max) —
+ * the value this map holds, which `hpReadingRows` reads in its place (codex
+ * 85-tk-L11-T551-1 #2: 1215 a91a6313 r5, a 55,962 hit inside such rows;
+ * dropping them read the pre-hit 53 % for 49 %. 1b #3: carried forward from
+ * `B` it read 48 %; 1b #2: 605 17664ae3 r1, Rallying Cry's additive grant
+ * inside the rows, carried forward it read 81 % for 84 %).
  *
  * Before the first new-max row `A` (max m1 > m0), within
  * `NEITHER_SCALE_LOOKBACK_MS`: the nearest old-max row `B` such that `A`
@@ -269,7 +284,11 @@ function healLoggedBetween(
  * logged between added to `B`'s current — the current was rescaled with the
  * max: `A` ≈ `B` × m1 / m0), and every old-max row between rose off `B` by at
  * least `NEITHER_SCALE_MIN_JUMP_PCT` more than the heals and hits between
- * explain and is none of `staleMaxHpNewMax`'s rows (read over the new max).
+ * explain, is none of `staleMaxHpNewMax`'s rows (read over the new max) and
+ * is no reading `A` recovers on the old scale (codex 85-tk-L11-T551-1b #1:
+ * 605 ba4a6967 r0, an unlogged rise under Polymorph and then 872,556 /
+ * 982,480 rescaled whole to 959,819 / 1,080,728 — the rows were real and
+ * the 5:43 tick read 72 % for 76 %).
  * A row between already on the new scale counts too (codex
  * 85-tk-L11-T551-1 #1: 1215 a91a6313 r2, a partial row and then one fully
  * rescaled under the old max — required to be on neither, the whole run
@@ -281,7 +300,7 @@ function healLoggedBetween(
  */
 export function neitherScaleHpRows(
   unit: Pick<ICombatUnit, "advancedActions" | "id"> &
-    Partial<Pick<ICombatUnit, "damageIn" | "healIn">>,
+    Partial<Pick<ICombatUnit, "damageIn" | "healIn" | "type">>,
   lookbackMs: number = NEITHER_SCALE_LOOKBACK_MS,
 ): ReadonlyMap<IAdvancedAction, number> {
   const sorted = getSortedAdvancedActions(unit);
@@ -293,8 +312,9 @@ export function neitherScaleHpRows(
   const rows = sorted.filter(
     (a) => a.advancedActorId === unit.id && a.advancedActorMaxHp > 0,
   );
+  const zeroed = healsZeroedByParser(unit);
   const net = (a: IAdvancedAction, b: IAdvancedAction) =>
-    healLoggedBetween(unit.healIn, a, b) -
+    healLoggedBetween(unit.healIn, a, b, zeroed) -
     amountLoggedBetween(unit.damageIn, a, b);
   for (let j = 1; j < rows.length; j++) {
     const A = rows[j]!;
@@ -307,23 +327,33 @@ export function neitherScaleHpRows(
       if (B.advancedActorMaxHp !== m0) break;
       if (t - rows[i + 1]!.logLine.timestamp > lookbackMs) break;
       if (t - B.logLine.timestamp > NEITHER_SCALE_BASELINE_MS) break;
-      const before = (100 * (B.advancedActorCurrentHp + net(B, A))) / m0;
-      if (
-        Math.abs((100 * A.advancedActorCurrentHp) / m1 - before) >
-        STALE_MAX_HP_RECOVERED_PCT
-      )
-        continue;
+      // `A` recovers `r` on the old scale: `r` + the net since, over m0
+      const recovers = (r: IAdvancedAction) =>
+        Math.abs(
+          (100 * A.advancedActorCurrentHp) / m1 -
+            (100 * (r.advancedActorCurrentHp + net(r, A))) / m0,
+        ) <= STALE_MAX_HP_RECOVERED_PCT;
+      if (!recovers(B)) continue;
       const mid = rows.slice(i + 1, j);
       const carried = (r: IAdvancedAction) =>
         Math.min(m0, Math.max(0, B.advancedActorCurrentHp + net(B, r)));
       const rescaled = mid.every(
         (r) =>
           !stale.has(r) &&
+          !recovers(r) &&
           (100 * (r.advancedActorCurrentHp - carried(r))) / m0 >=
             NEITHER_SCALE_MIN_JUMP_PCT,
       );
       if (!rescaled) continue;
-      for (const r of mid) out.set(r, carried(r));
+      // `A` taken back over the net since, as a current over m0
+      for (const r of mid)
+        out.set(
+          r,
+          Math.min(
+            m0,
+            Math.max(0, ((A.advancedActorCurrentHp - net(r, A)) * m0) / m1),
+          ),
+        );
       break;
     }
   }

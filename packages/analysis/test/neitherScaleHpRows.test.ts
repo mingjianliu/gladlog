@@ -3,9 +3,10 @@
  * T551 (GH #268 F1, 7792ca1a-r2 D3): a druid's shift into Bear Form wrote
  * rows whose current was partly rescaled ahead of the max — 97 % over the
  * old max between two 84 % readings. Such a row is on neither scale: its
- * reading is the one before the step carried by the heals and hits since
- * (`neitherScaleHpRows`, read in its place by `hpReadingRows`).
+ * reading is the first new-max row's taken back over the heals and hits
+ * between (`neitherScaleHpRows`, read in its place by `hpReadingRows`).
  */
+import { CombatUnitType } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -20,6 +21,11 @@ import { makeAdvancedAction, makeUnit } from "./ported/testHelpers";
 const T = 1_000_000;
 const row = (ms: number, max: number, cur: number): any =>
   makeAdvancedAction(T + ms, 0, 0, max, cur);
+/** a current over the new max `m1` as one over the old max `m0` */
+const back = (cur: number, m0: number, m1: number) =>
+  Math.round((cur * m0) / m1);
+const values = (u: any) =>
+  [...neitherScaleHpRows(u).values()].map((v) => Math.round(v));
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -45,24 +51,25 @@ describe("rows on neither scale (T551)", () => {
     const u = bear();
     const rows = [...neitherScaleHpRows(u)].map(([r, cur]) => [
       r.logLine.timestamp - T,
-      cur,
+      Math.round(cur),
     ]);
-    // each carries the reading before the step: 927,117 (no heal, no hit)
+    // each reads the new max's 1,387,069 taken back (no heal, no hit)
+    const v = back(1_387_069, 1_100_020, 1_644_523);
     expect(rows).toEqual([
-      [17_561, 927_117],
-      [17_656, 927_117],
+      [17_561, v],
+      [17_656, v],
     ]);
     expect(staleMaxHpRows(u).size).toBe(0);
     expect(
       hpReadingRows(u).map((r) => [
         r.logLine.timestamp - T,
-        r.advancedActorCurrentHp,
+        Math.round(r.advancedActorCurrentHp),
       ]),
     ).toEqual([
       [17_000, 930_000],
       [17_518, 927_117],
-      [17_561, 927_117],
-      [17_656, 927_117],
+      [17_561, v],
+      [17_656, v],
       [18_098, 1_387_069],
       [18_500, 1_387_069],
     ]);
@@ -106,7 +113,8 @@ describe("rows on neither scale (T551)", () => {
         row(1_400, 1_558_641, 848_342),
       ],
     } as any);
-    expect([...neitherScaleHpRows(u).values()]).toEqual([568_077, 568_077]);
+    const v = back(848_342, 1_042_560, 1_558_641);
+    expect(values(u)).toEqual([v, v]);
     expect(Math.round(getUnitHpAtTimestamp(u, T + 1_250)!)).toBe(54);
   });
 
@@ -126,13 +134,18 @@ describe("rows on neither scale (T551)", () => {
         },
       ],
     } as any);
-    expect([...neitherScaleHpRows(u).values()]).toEqual([600_000, 544_038]);
-    // 544,038 / 1,100,020 = 49 %, not the pre-hit 55 %
+    // the row before the hit: the new max's 808,000 + the hit, taken back
+    expect(values(u)).toEqual([
+      back(808_000 + 55_962, 1_100_020, 1_636_565),
+      back(808_000, 1_100_020, 1_636_565),
+    ]);
+    // 49 %, not the pre-hit 55 %
     expect(Math.round(getUnitHpAtTimestamp(u, T + 1_400)!)).toBe(49);
   });
 
   it("a pet's heal the parser zeroed still explains its rise (codex -1 #3)", () => {
-    const u = makeUnit("unit-1", {
+    const u = makeUnit("Pet-0-1", {
+      type: CombatUnitType.Pet,
       advancedActions: [
         row(1_000, 549_000, 495_636),
         row(1_100, 549_000, 514_847),
@@ -171,5 +184,57 @@ describe("rows on neither scale (T551)", () => {
       ],
     } as any);
     expect(neitherScaleHpRows(u).size).toBe(0);
+  });
+
+  it("a row the new max recovers on the old scale is a reading (codex -1b #1)", () => {
+    // 605 ba4a6967 r0: an unlogged rise under Polymorph, then 872,556 /
+    // 982,480 rescaled whole by 1.1 to the new max
+    const u = makeUnit("unit-1", {
+      advancedActions: [
+        row(1_000, 982_480, 835_000),
+        row(1_100, 982_480, 872_556),
+        row(1_300, 1_080_728, 959_812),
+      ],
+    } as any);
+    expect(neitherScaleHpRows(u).size).toBe(0);
+  });
+
+  it("an additive grant inside the rows is read back from the new max (codex -1b #2)", () => {
+    // 605 17664ae3 r1: Rallying Cry's 163,577 on the current under the old
+    // max, the new max 755 ms after a 5,621 hit, 13 healed between
+    const u = makeUnit("unit-1", {
+      advancedActions: [
+        row(1_000, 962_220, 783_270),
+        row(1_100, 962_220, 941_226),
+        row(1_855, 1_125_797, 941_239),
+      ],
+      damageIn: [
+        { effectiveAmount: -5_621, logLine: { timestamp: T + 1_050 } },
+      ],
+      healIn: [
+        { amount: 13, effectiveAmount: 13, logLine: { timestamp: T + 1_800 } },
+      ],
+    } as any);
+    expect(values(u)).toEqual([back(941_226, 962_220, 1_125_797)]);
+    expect(Math.round(getUnitHpAtTimestamp(u, T + 1_500)!)).toBe(84);
+  });
+
+  it("a player's full overheal is no heal (codex -1b #4)", () => {
+    // 605 4d147ebf r0: a Word of Glory all overheal into the shift
+    const u = makeUnit("unit-1", {
+      advancedActions: [
+        row(1_000, 1_100_020, 927_117),
+        row(1_100, 1_100_020, 1_066_184),
+        row(1_300, 1_644_523, 1_387_069),
+      ],
+      healIn: [
+        {
+          amount: 120_000,
+          effectiveAmount: 0,
+          logLine: { timestamp: T + 1_050 },
+        },
+      ],
+    } as any);
+    expect(neitherScaleHpRows(u).size).toBe(1);
   });
 });
