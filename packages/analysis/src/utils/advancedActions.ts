@@ -214,8 +214,14 @@ export function staleMaxHpNewMax(
 
 /** How far before a max-HP step up's first new-max row a row on neither
  * scale is looked for (`neitherScaleHpRows`): 7792ca1a-r2's Bear Form wrote
- * its first part-rescaled row 537 ms before the new max. */
+ * its first part-rescaled row 537 ms before the new max. Measured from the
+ * first such row, not from the reading before it (codex 85-tk-L11-T551-1
+ * #5: 605 4d147ebf r0, rows 250 ms ahead of the new max, the reading
+ * before them 1,440 ms). */
 export const NEITHER_SCALE_LOOKBACK_MS = 1000;
+/** How old the reading before such rows may be: the rows' readings are
+ * carried from it by the heals and hits logged since (T551-1 codex #5). */
+export const NEITHER_SCALE_BASELINE_MS = 3000;
 /** A row on neither scale rose off the reading before the step by at least
  * this, in HP points of the old max, more than the heals and hits between
  * explain. */
@@ -223,16 +229,39 @@ const NEITHER_SCALE_MIN_JUMP_PCT = 3;
 
 const neitherScaleCache = new WeakMap<
   IAdvancedAction[],
-  ReadonlySet<IAdvancedAction>
+  ReadonlyMap<IAdvancedAction, number>
 >();
+
+/** The heal a row carries for these readings: its effective amount, or —
+ * where the parser zeroed it (a pet or guardian's heals, `convert.ts`) — its
+ * amount (codex 85-tk-L11-T551-1 #3: 605 5305d5fa r0, a Raptor's 19,211
+ * Chain Heal read as no heal and its row taken for a rescale). A full
+ * overheal reads its amount too: it can only explain more of a rise, so a
+ * row is taken for a rescale less often, and a carried reading is capped at
+ * the max. */
+function healLoggedBetween(
+  heals: ICombatUnit["healIn"] | undefined,
+  from: IAdvancedAction,
+  to: IAdvancedAction,
+): number {
+  let sum = 0;
+  for (const h of heals ?? [])
+    if (loggedBetween(h.logLine, from.logLine, to.logLine))
+      sum += Math.abs(h.effectiveAmount || h.amount || 0);
+  return sum;
+}
 
 /**
  * T551 (GH #268 F1, 7792ca1a-r2 0:17.656, a druid into Bear Form): the rows a
  * max-HP step UP wrote with the current partly rescaled ahead of the max —
  * 927,117 / 1,100,020 = 84 %, then 1,066,184 / 1,100,020 = 97 % on the cast
  * row, then 1,387,069 / 1,644,523 = 84 % 537 ms later. Such a row's current
- * is on neither scale (65 % over the new max), so it is no HP reading at all:
- * `hpReadingRows` leaves it out, and a reading falls back to the row before.
+ * is on neither scale (65 % over the new max), so its logged current is no
+ * HP reading: its reading is the one before the step carried by the heals
+ * and hits logged since (`B` + them, over the old max) — the value this map
+ * holds, which `hpReadingRows` reads in its place (codex 85-tk-L11-T551-1 #2:
+ * 1215 a91a6313 r5, a 55,962 hit inside such rows; dropping them read the
+ * pre-hit 53 % for 49 %).
  *
  * Before the first new-max row `A` (max m1 > m0), within
  * `NEITHER_SCALE_LOOKBACK_MS`: the nearest old-max row `B` such that `A`
@@ -240,8 +269,13 @@ const neitherScaleCache = new WeakMap<
  * logged between added to `B`'s current — the current was rescaled with the
  * max: `A` ≈ `B` × m1 / m0), and every old-max row between rose off `B` by at
  * least `NEITHER_SCALE_MIN_JUMP_PCT` more than the heals and hits between
- * explain, and is not on the new scale either (those are `staleMaxHpNewMax`'s
- * rows, read over the new max). The scale-agnostic signature of a partial
+ * explain and is none of `staleMaxHpNewMax`'s rows (read over the new max).
+ * A row between already on the new scale counts too (codex
+ * 85-tk-L11-T551-1 #1: 1215 a91a6313 r2, a partial row and then one fully
+ * rescaled under the old max — required to be on neither, the whole run
+ * was refused and the 3:19 tick read 81 % at 54 %). The rows lie within
+ * `NEITHER_SCALE_LOOKBACK_MS` of `A`, `B` within
+ * `NEITHER_SCALE_BASELINE_MS`. The scale-agnostic signature of a partial
  * multiplicative rescale; Fortifying Brew's additive grant is
  * `staleMaxHpNewMax`'s.
  */
@@ -249,18 +283,18 @@ export function neitherScaleHpRows(
   unit: Pick<ICombatUnit, "advancedActions" | "id"> &
     Partial<Pick<ICombatUnit, "damageIn" | "healIn">>,
   lookbackMs: number = NEITHER_SCALE_LOOKBACK_MS,
-): ReadonlySet<IAdvancedAction> {
+): ReadonlyMap<IAdvancedAction, number> {
   const sorted = getSortedAdvancedActions(unit);
   const memo = lookbackMs === NEITHER_SCALE_LOOKBACK_MS;
   const cached = memo ? neitherScaleCache.get(sorted) : undefined;
   if (cached) return cached;
-  const out = new Set<IAdvancedAction>();
+  const out = new Map<IAdvancedAction, number>();
   const stale = staleMaxHpNewMax(unit);
   const rows = sorted.filter(
     (a) => a.advancedActorId === unit.id && a.advancedActorMaxHp > 0,
   );
   const net = (a: IAdvancedAction, b: IAdvancedAction) =>
-    amountLoggedBetween(unit.healIn, a, b) -
+    healLoggedBetween(unit.healIn, a, b) -
     amountLoggedBetween(unit.damageIn, a, b);
   for (let j = 1; j < rows.length; j++) {
     const A = rows[j]!;
@@ -271,7 +305,8 @@ export function neitherScaleHpRows(
     for (let i = j - 2; i >= 0; i--) {
       const B = rows[i]!;
       if (B.advancedActorMaxHp !== m0) break;
-      if (t - B.logLine.timestamp > lookbackMs) break;
+      if (t - rows[i + 1]!.logLine.timestamp > lookbackMs) break;
+      if (t - B.logLine.timestamp > NEITHER_SCALE_BASELINE_MS) break;
       const before = (100 * (B.advancedActorCurrentHp + net(B, A))) / m0;
       if (
         Math.abs((100 * A.advancedActorCurrentHp) / m1 - before) >
@@ -279,18 +314,16 @@ export function neitherScaleHpRows(
       )
         continue;
       const mid = rows.slice(i + 1, j);
-      const onNeither = mid.every((r) => {
-        if (stale.has(r)) return false;
-        const at = B.advancedActorCurrentHp + net(B, r);
-        return (
-          (100 * (r.advancedActorCurrentHp - at)) / m0 >=
-            NEITHER_SCALE_MIN_JUMP_PCT &&
-          Math.abs((100 * r.advancedActorCurrentHp) / m1 - (100 * at) / m0) >
-            STALE_MAX_HP_RECOVERED_PCT
-        );
-      });
-      if (!onNeither) continue;
-      for (const r of mid) out.add(r);
+      const carried = (r: IAdvancedAction) =>
+        Math.min(m0, Math.max(0, B.advancedActorCurrentHp + net(B, r)));
+      const rescaled = mid.every(
+        (r) =>
+          !stale.has(r) &&
+          (100 * (r.advancedActorCurrentHp - carried(r))) / m0 >=
+            NEITHER_SCALE_MIN_JUMP_PCT,
+      );
+      if (!rescaled) continue;
+      for (const r of mid) out.set(r, carried(r));
       break;
     }
   }
@@ -424,8 +457,9 @@ const hpReadingRowsCache = new WeakMap<IAdvancedAction[], IAdvancedAction[]>();
 
 /** The rows a point HP reading may stand on: every row up to the unit's
  * leaving the arena (`arenaLeaveCutIndex`), a stale-max one read over its new
- * max (`hpReadingMaxHp`, fact10 D18 / D33 — it used to be dropped), and none
- * on neither scale (`neitherScaleHpRows`, T551). */
+ * max (`hpReadingMaxHp`, fact10 D18 / D33 — it used to be dropped), and one
+ * on neither scale in a copy carrying its reading (`neitherScaleHpRows`,
+ * T551). */
 export function hpReadingRows(unit: LeaveUnit): IAdvancedAction[] {
   const rows = getSortedAdvancedActions(unit);
   const cut = arenaLeaveCutIndex(unit);
@@ -433,7 +467,10 @@ export function hpReadingRows(unit: LeaveUnit): IAdvancedAction[] {
   if (cut >= rows.length && neither.size === 0) return rows;
   const hit = hpReadingRowsCache.get(rows);
   if (hit) return hit;
-  const out = rows.slice(0, cut).filter((a) => !neither.has(a));
+  const out = rows.slice(0, cut).map((a) => {
+    const cur = neither.get(a);
+    return cur === undefined ? a : { ...a, advancedActorCurrentHp: cur };
+  });
   hpReadingRowsCache.set(rows, out);
   return out;
 }
